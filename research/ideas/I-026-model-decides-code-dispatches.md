@@ -1,6 +1,6 @@
 # I-026: The model decides, plain code dispatches
 
-> **Idea** · **ID:** I-026 · **Status:** candidate · **Date:** 2026-11-29
+> **Idea** · **ID:** I-026 · **Status:** adopted · **Date:** 2026-11-29
 > **Origin:** [S-165](../sources/social/dair-ai-top-papers-week-2026-11-29.md) · **Related:** Q4
 
 ## The idea
@@ -13,4 +13,4 @@ Unaided agents wasted about half their compute; this split removed over 80% of t
 Orchestration and cost control in Operations; matches "deterministic first".
 
 ## Verdict
-*Pending: your call.*
+Adopted after three independent Fable reviews, 2026-11-29. Already our design ("deterministic first"); adds that agents state the evidence they need in the work item. See F-001 principle 3.

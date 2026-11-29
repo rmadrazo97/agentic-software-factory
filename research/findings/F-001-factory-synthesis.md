@@ -94,12 +94,12 @@ These artifacts appear across several sources. They are candidates for the frame
 
 Each principle states its rationale and source. Proposed default: **adopt unless you object.**
 
-1. **Governed, not dark.** Humans approve plans, architecture, and changes to the factory itself. *Why:* agent-written tests can be gamed (StrongDM's own `return true` anecdote), circular verification is a real risk (Stanford CodeX commentary), and factories that modify CI do loosen checks even *with* human approval (arXiv *Instant Software Factories*: 7 of 40 CI-workflow PRs). A consulting client also needs an accountable human.
+1. **Governed, not dark.** Humans approve plans, architecture, and changes to the factory itself. *Why:* agent-written tests can be gamed (StrongDM's own `return true` anecdote), circular verification is a real risk (Stanford CodeX commentary), and factories that modify CI do loosen checks even *with* human approval (arXiv *Instant Software Factories*: 7 of 40 CI-workflow PRs). A consulting client also needs an accountable human. Observer agents **propose** changes to the factory; they never apply them on their own (S-165).
 2. **Thin core, fat skills.** The orchestrator only dispatches tasks, manages sandboxes, enforces budgets, and traces. Everything procedural (Git, PRs, migrations, triage) is a skill. *Why:* SOPs evolve declaratively and observers can improve them via PR.
-3. **Deterministic first.** Never use an LLM for something a linter, type check, or test can decide. Recurring LLM judgments graduate into code. *Why:* reliability. Spotify put deterministic verifiers first and later **removed** its LLM judge for being too rigid. Model review stays an *advisory* layer on top, never a hard merge gate.
+3. **Deterministic first.** Never use an LLM for something a linter, type check, or test can decide. Recurring LLM judgments graduate into code. *Why:* reliability. Spotify put deterministic verifiers first and later **removed** its LLM judge for being too rigid. Model review stays an *advisory* layer on top, never a hard merge gate. **The model decides, plain code dispatches:** agents state what evidence they need and judge it; the orchestrator runs tests, CI and compute jobs (I-026).
 4. **Cost-ordered verification.** Run cheap gates first and invoke expensive models last, only on candidates that pass everything before them.
 5. **Trace everything from day one.** Without traces there is no learning loop, no cost control, no audit trail, and no evidence for the client.
-6. **Specs start tiny and grow from real cases.** No 50-page constitution upfront. Use the graduation protocol: prose rule → eval item → deterministic guardrail → prune the prose.
+6. **Specs start tiny and grow from real cases.** No 50-page constitution upfront. Use the graduation protocol: prose rule → eval item → deterministic guardrail → prune the prose. Prune before promoting: run traces are the per-attempt records, every rule and skill has a usage counter, and unused lessons are deleted instead of becoming standing rules (I-027).
 7. **Isolation by default.** Use ephemeral sandboxes, worktrees, scoped short-lived credentials, no egress unless declared, and an author identity separate from the reviewer identity.
 8. **Plan-stripped adversarial review.** The reviewer never sees the implementer's reasoning.
 9. **Evidence over assertion.** No "done" without test output, and for UI changes, visual proof.
@@ -158,3 +158,6 @@ The research is strong on the **engine room** (harness, verification, traces, sk
 4. **Tooling constraints:** Claude-first (Agent SDK / Claude Code) or vendor-neutral from day one? GitHub only, or GitLab/Azure DevOps too? Any preferred cloud?
 5. **Team:** solo at first? When would you add people, and in what role (factory engineer vs. delivery lead)?
 6. **Ambition for the framework itself:** an internal method only, or eventually a product you license or open-source?
+
+## Changelog
+- 2026-11-29: principles 1, 3 and 6 extended after three independent Fable reviews, 2026-11-29 of S-165.

@@ -1,6 +1,6 @@
 # I-027: Keep each attempt; prune unused lessons
 
-> **Idea** · **ID:** I-027 · **Status:** candidate · **Date:** 2026-11-29
+> **Idea** · **ID:** I-027 · **Status:** adopted (modified) · **Date:** 2026-11-29
 > **Origin:** [S-165](../sources/social/dair-ai-top-papers-week-2026-11-29.md) · **Related:** Q22
 
 ## The idea
@@ -13,4 +13,4 @@ Both beat the alternatives in long-running agents, and pruning prevents rule and
 Learning loop and skill lifecycle (F-001): prune before promoting.
 
 ## Verdict
-*Pending: your call.*
+Adopted with changes after three independent Fable reviews, 2026-11-29: run traces already are the per-attempt records, so no new store; add a usage counter per rule and skill and a prune-before-promote step. See F-001 principle 6.

@@ -1,6 +1,6 @@
 # I-028: Judge factory self-improvement on held-out cases
 
-> **Idea** · **ID:** I-028 · **Status:** candidate · **Date:** 2026-11-29
+> **Idea** · **ID:** I-028 · **Status:** adopted (modified) · **Date:** 2026-11-29
 > **Origin:** [S-165](../sources/social/dair-ai-top-papers-week-2026-11-29.md) · **Related:** Q22
 
 ## The idea
@@ -13,4 +13,4 @@ LLMs improving their own system stall after one step and grade themselves on the
 Guardrail for observer agents and the shadow-then-promote loop (I-020).
 
 ## Verdict
-*Pending: your call.*
+Adopted with changes after three independent Fable reviews, 2026-11-29: for small clients, use shadow agreement on new live decisions instead of a held-out set; observers propose, a human approves. See F-006 implication 5.

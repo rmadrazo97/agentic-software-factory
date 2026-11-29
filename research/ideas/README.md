@@ -31,7 +31,7 @@ The candidates below were flagged by Claude while processing your sources (I-007
 | [I-022](I-022-bootstrap-then-persist-verify.md) | Bootstrap verification, then save it as a skill | candidate | S-149, S-162, S-155 | Q23 |
 | [I-023](I-023-validation-contract-first.md) | Validation contract before code | candidate | S-151, S-152 | Q23 |
 | [I-024](I-024-explore-then-freeze.md) | Explore live, then freeze into a fixed test | candidate | S-160, S-158 | Q23 |
-| [I-025](I-025-necessity-pruning-gate.md) | Necessity pruning before a change ships | candidate | S-165 | Q22 |
-| [I-026](I-026-model-decides-code-dispatches.md) | The model decides, plain code dispatches | candidate | S-165 | Q4 |
-| [I-027](I-027-attempt-records-prune-lessons.md) | Keep each attempt; prune unused lessons | candidate | S-165 | Q22 |
-| [I-028](I-028-held-out-self-improvement.md) | Judge factory self-improvement on held-out cases | candidate | S-165 | Q22 |
+| [I-025](I-025-necessity-pruning-gate.md) | Necessity pruning before a change ships | adopted (modified) | S-165 | Q22 |
+| [I-026](I-026-model-decides-code-dispatches.md) | The model decides, plain code dispatches | adopted | S-165 | Q4 |
+| [I-027](I-027-attempt-records-prune-lessons.md) | Keep each attempt; prune unused lessons | adopted (modified) | S-165 | Q22 |
+| [I-028](I-028-held-out-self-improvement.md) | Judge factory self-improvement on held-out cases | adopted (modified) | S-165 | Q22 |

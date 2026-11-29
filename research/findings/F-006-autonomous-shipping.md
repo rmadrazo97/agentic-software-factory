@@ -27,6 +27,9 @@ The factory can ship most work without people if three rules hold. **(1) Fail-cl
 2. **Review budget (Q19) is solved by routing:** most work never reaches a human; the rest arrives ranked in the digest, within the budget. Scope item turns green.
 3. **Learning loop:** record every human decision (approved unchanged, edited, rejected, reverted) per change class and agent; promote a class to a lower-effort lane only after it agrees in shadow mode.
 4. **Cleanup agents** (dead code, duplication) are part of maintenance, with code-health tripwires.
+5. **Shadow agreement for every factory change** (I-028): skills, rules and routing changes are scored in shadow mode on new live decisions (small clients have too few past cases for a held-out set) and approved by a human.
+6. **Waste metrics:** track code necessity (I-025) and spend on work that never merged, next to cost per change and in the weekly heartbeat.
+7. **The reviewer brief gets an advisory "necessity" line** (I-025).
 
 ## Changelog
 - 2026-11-29: created from the Q22 research batch.

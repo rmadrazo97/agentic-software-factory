@@ -18,6 +18,7 @@ The framework ships **no test tools**, only a method in skills. For each project
 2. **Q3 is answered:** the factory drafts the validation contract, a human approves it, and a separate validator (not the implementer) checks it. Paired eval cases (I-001) fit here.
 3. **Verify skills are code:** they're reviewed and versioned in the repo, and can graduate into fixed CI gates.
 4. **Evidence feeds the reviewer brief** (F-006, I-021).
+5. **Advisory necessity check** (I-025): the verify method tries removing parts of the change and reruns the tests, but only reports what looks unneeded. It runs in shadow mode first and never deletes code by itself, because small clients' test suites are often thin.
 
 ## Changelog
 - 2026-11-29: created from the Q23 research batch.

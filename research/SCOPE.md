@@ -18,9 +18,9 @@ Everything the factory must cover, with a traffic light per item. Updated with e
 | Ways of working | Sizing autonomous work to review capacity | 🟢 | F-003, F-006 |
 | Quality | Autonomous merge: auto-ship high-confidence work, route the rest to humans, learn the criteria | 🟢 | F-006 |
 | Quality | Reviewer brief instead of raw diffs | 🟢 | F-006 |
-| Quality | Necessity pruning: remove unneeded parts of agent changes | 🟡 | S-165, I-025 |
+| Quality | Necessity check: advisory, flags unneeded parts of agent changes | 🟢 | F-006, F-007, I-025 |
 | Learning | Code health: cleanup agents and duplication tripwires | 🟡 | F-006 |
-| Learning | Self-improvement judged on held-out cases; prune unused lessons | 🟡 | S-165, I-027, I-028 |
+| Learning | Self-improvement: observers propose, shadow agreement, prune unused lessons | 🟢 | F-001, F-006, I-027, I-028 |
 | Doors | Doors, not a harness | 🟢 | ADR-0003 |
 | Doors | CLI for engineers | 🟢 | ADR-0003 |
 | Doors | MCP for everyone else | 🟢 | ADR-0003 |
@@ -37,7 +37,7 @@ Everything the factory must cover, with a traffic light per item. Updated with e
 | Agents | Skills format and lifecycle | 🟢 | F-001, I-017 |
 | Agents | Shared context (AGENTS.md, decisions) | 🟡 | F-001, F-003 |
 | Agents | Company knowledge anyone can ask | 🟡 | F-005 |
-| Agents | Runners for the autonomous lanes | 🟡 | ADR-0003, F-004 |
+| Agents | Runners for the autonomous lanes (scored as model + runner pairs) | 🟡 | ADR-0003, F-004, S-165 |
 | Quality | Checks: deterministic first, cost-ordered | 🟢 | F-001 |
 | Quality | Approvals tiered by risk | 🟢 | F-003, I-011 |
 | Quality | Who writes acceptance tests | 🟢 | F-007, I-023 |
@@ -45,14 +45,15 @@ Everything the factory must cover, with a traffic light per item. Updated with e
 | Quality | Visual evidence: screenshots and video attached when closing work | 🟢 | F-007 |
 | Learning | Run tracing and improvement loop | 🟢 | F-001 |
 | Learning | Benchmarks and model routing | 🟡 | F-001 |
-| Learning | Absorbing model and harness updates | 🔴 | Q21 |
-| Security & governance | Sandboxes and isolation | 🟡 | Q8 |
+| Learning | Absorbing model and harness updates: pin, then pilot in shadow | 🟡 | Q21, S-165, I-020 |
+| Security & governance | Sandboxes and isolation (watch: live-forking sandboxes) | 🟡 | Q8, S-165 |
 | Security & governance | One factory per client, or shared | 🟡 | Q5 |
 | Security & governance | Zero-trust access and 24/7 security agents | 🟡 | F-005 |
 | Security & governance | Prompt injection through the doors | 🔴 | Q17 |
 | Security & governance | Compliance: SOC 2, DPAs, EU AI Act | 🔴 | Q18 |
 | Security & governance | Legal and IP | 🔴 | Q7 |
 | Operations | Cost per change and token budgets | 🟡 | F-001, Q4, I-026 |
+| Operations | Waste metrics: unneeded code and spend on work that never merged | 🟢 | F-006, I-025, I-026 |
 | Operations | Model provider terms | 🔴 | Q14 |
 | Operations | On-call: who answers at 3 a.m. | 🔴 | Q16 |
 | Client delivery | Handover and client understanding | 🟡 | Q6 |

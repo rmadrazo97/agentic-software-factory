@@ -1,6 +1,6 @@
 # I-025: Necessity pruning before a change ships
 
-> **Idea** · **ID:** I-025 · **Status:** candidate · **Date:** 2026-11-29
+> **Idea** · **ID:** I-025 · **Status:** adopted (modified) · **Date:** 2026-11-29
 > **Origin:** [S-165](../sources/social/dair-ai-top-papers-week-2026-11-29.md) · **Related:** Q22
 
 ## The idea
@@ -13,4 +13,4 @@ About 11% of agent code is unneeded and most of it changes behavior. Pruning kee
 Quality gate in the verification funnel; feeds the reviewer brief (I-021) and code-health tripwires (F-006).
 
 ## Verdict
-*Pending: your call.*
+Adopted with changes after three independent Fable reviews, 2026-11-29: **advisory only**. It runs in shadow mode first, never blocks and never deletes code by itself; it adds a "necessity" line to the reviewer brief (F-006) and a step in the verify method (F-007).
