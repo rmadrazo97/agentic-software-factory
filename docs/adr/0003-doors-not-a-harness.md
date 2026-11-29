@@ -1,6 +1,6 @@
 # ADR-0003: Doors, not a harness
 
-- **Status:** Proposed (direction set by you on 2026-11-29; awaiting final acceptance)
+- **Status:** Accepted (2026-11-29)
 - **Date:** 2026-11-29
 - **Evidence:** [F-004](../../research/findings/F-004-one-server-thin-clients.md), [F-003](../../research/findings/F-003-three-lanes-one-factory.md)
 - **Replaces:** an earlier draft of this ADR that made OpenCode the base everyone would use.
@@ -8,7 +8,7 @@
 ## Context
 People already have coding agents they like (Claude Code, Codex, Cursor, Copilot) or chat assistants (Claude, ChatGPT). Building or imposing our own harness adds code, forces a tool choice on clients, and goes against the thin-layer goal. The factory still has to run agents on its own for the autonomous lanes (development, maintenance and feature requests from end users).
 
-## Decision (proposed)
+## Decision
 1. **The factory is a headless service:** orchestration, context, agents (roles and skills), work items and gates, exposed through one API. It is not a harness.
 2. **People reach it through doors, using their own tools:**
    - **CLI** for experienced engineers, called from whatever agent they use (Claude Code, Codex, Cursor and so on), shipped with an Agent Skill that teaches their agent how to use it.

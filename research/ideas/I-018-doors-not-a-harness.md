@@ -1,6 +1,6 @@
 # I-018: Doors, not a harness
 
-> **Idea** · **ID:** I-018 · **Status:** liked (your idea) · **Date:** 2026-11-29
+> **Idea** · **ID:** I-018 · **Status:** adopted (your idea) · **Date:** 2026-11-29
 > **Origin:** own idea; supported by [S-044](../sources/platforms/warp-factories.md), [S-039](../sources/platforms/devin.md), [S-091](../sources/platforms/conductor-parallel-agents-and-cloud-multiplayer.md), [S-086](../sources/platforms/bloopai-vibe-kanban.md) · **Related:** [F-004](../findings/F-004-one-server-thin-clients.md), [ADR-0003](../../docs/adr/0003-doors-not-a-harness.md), Q10
 
 ## The idea
@@ -17,4 +17,4 @@ One API with a small set of actions; CLI, MCP and chat gateway are generated or 
 - People's own agents won't follow our skills unless loaded; ship skill packs per tool.
 
 ## Verdict
-Liked: you proposed it. Mark as adopted when you accept ADR-0003.
+Adopted with ADR-0003 (2026-11-29).

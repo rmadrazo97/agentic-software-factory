@@ -24,4 +24,4 @@ The candidates below were flagged by Claude while processing your sources (I-007
 | [I-015](I-015-act-as-requester.md) | Act as the person who asked | candidate | S-120, S-121, S-119 | Q10 |
 | [I-016](I-016-interface-ladder-by-size.md) | Interface ladder by company size | candidate | S-123, S-122, S-121 | Q10 |
 | [I-017](I-017-skills-in-agent-skills-format.md) | Write every skill in the Agent Skills format | candidate | S-095, S-096, S-097, S-099 | Q10 |
-| [I-018](I-018-doors-not-a-harness.md) | Doors, not a harness | liked (yours) | own idea · S-044, S-039 | Q10 |
+| [I-018](I-018-doors-not-a-harness.md) | Doors, not a harness | adopted (yours) | own idea · S-044, S-039 | Q10 |
