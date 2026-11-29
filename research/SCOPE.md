@@ -35,7 +35,7 @@ Everything the factory must cover, with a traffic light per item. Updated with e
 | Intake & specs | History analysis: learn how work is done, keep good practices, fix bad ones | 🟢 | F-010, S-247 to S-252 |
 | Intake & specs | Multiple apps in one factory, with shared context | 🟢 | F-010, I-037, I-038 |
 | Agents | Stack-agnostic: declare stacks and environments as code | 🟢 | F-010, I-037, I-039 |
-| Intake & specs | Starting a new product | 🔴 | — |
+| Intake & specs | Starting a new product | 🔴 | Q29 (research in progress) |
 | Agents | Roles and agent specs | 🟡 | F-001 |
 | Agents | Factory as code: versioned YAML manifests, packs, lockfile, guardrails | 🟢 | F-009, ADR-0004 |
 | Agents | Skills format and lifecycle | 🟢 | F-001, I-017 |

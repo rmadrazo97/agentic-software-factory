@@ -71,6 +71,7 @@ Questions we still want sources for, ordered by how much they block the design. 
 | Q26 | Identity and access: how do agents get short-lived, scoped credentials to implement and test without waiting on humans, with attribution (agent vs human), on-behalf-of consent, and agent-to-agent trust? | Phase 5, 6 | **Answered in draft by [F-013](findings/F-013-identity-and-access.md)** and the [identity design](../docs/identity/README.md) |
 | Q27 | Customer signals and traceability: how do customer signals (tickets, calls, feedback) enter the factory directly as requests, and how is every change traced from request to commit and back to the customer? | Phase 3, 4 | **Answered in draft by [F-014](findings/F-014-customer-signals-and-traceability.md)** and the [signals design](../docs/signals/README.md) |
 | Q28 | Security and isolation: how do we limit blast radius when an agent is compromised (injection passed between agents, poisoned memory, unpatched kernels, browsers and runtimes), and how strongly must agents be isolated? | Phase 5, 6 | Research in progress (2026-11-29), with Q17, Q5, Q18, Q7 |
+| Q29 | Starting a new product: how does the factory take a founder's idea to a first deployed, tested app that its normal lanes can evolve (discovery, stack choice, scaffold, first deploy, security baseline, handover to onboarding)? | Phase 3, 4 | Research in progress (2026-11-29) |
 
 ---
 
