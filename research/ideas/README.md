@@ -39,3 +39,5 @@ The candidates below were flagged by Claude while processing your sources (I-007
 | [I-030](I-030-capped-interview.md) | Capped interview with a stopping rule | candidate | S-174, S-180, S-169 | Q1 |
 | [I-031](I-031-delta-specs-linked-to-tests.md) | Delta specs linked to tests | candidate | S-175, S-177, S-176 | Q1 |
 | [I-032](I-032-approval-sets-lane.md) | Spec approval sets the shipping lane | candidate | S-170, S-166 | Q1 |
+| [I-033](I-033-data-context-pack.md) | Optional data-context pack (Auto Ontology) | candidate | S-246 | Q2 |
+| [I-034](I-034-draft-certify-learn-context.md) | Draft, certify, learn for context | candidate | S-246 | Q2 |

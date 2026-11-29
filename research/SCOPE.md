@@ -40,6 +40,8 @@ Everything the factory must cover, with a traffic light per item. Updated with e
 | Agents | Skills format and lifecycle | 🟢 | F-001, I-017 |
 | Agents | Shared context (AGENTS.md, decisions) | 🟡 | F-001, F-003 |
 | Agents | Company knowledge anyone can ask | 🟡 | F-005 |
+| Agents | Living context that grows with use (draft, certify, learn) | 🟡 | S-246, I-034, Q2 |
+| Agents | Data context for client databases (optional pack) | 🟡 | S-246, I-033 |
 | Agents | Runners for the autonomous lanes (scored as model + runner pairs) | 🟡 | ADR-0003, F-004, S-165 |
 | Quality | Checks: deterministic first, cost-ordered | 🟢 | F-001 |
 | Quality | Approvals tiered by risk | 🟢 | F-003, I-011 |
