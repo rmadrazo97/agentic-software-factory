@@ -41,6 +41,14 @@ Horthy argues that a "software factory" is mostly good, decades-old engineering 
 - **14:20–19:00 Anti-Slop Manifesto** (see separate record `horthy-slop-manifesto.md`): values, beliefs, resolutions; built with "Swyx and Philip"; says signers include people from ZoomInfo "and I think xAI and OpenAI".
 - **19:00–20:00 Close**: "give a [expletive] about what you're doing".
 
+### Additional details (from your copy of the transcript)
+- Cites Eno (Factory): *the factory mindset is about standardizing the process, not just the output.*
+- On the newest models: he hasn't yet tested the claim that telling Fable 5.2 it "owns the codebase" makes it keep the code clean; the benchmark was running at the time of the talk.
+- "Unify your forge": compares today's habit of pasting agent answers between colleagues in Slack to the old practice of mailing patches around, before GitHub centralized code. Designs and decisions should live next to the code.
+- The misspelling "Gabe Waransky" in our research documents comes from the auto-caption transcript; the author is Gabriel Orlanski.
+
+> Text cross-checked on 2026-11-29 against your copy of the auto-caption transcript.
+
 ## Key quotes
 1. "software factories is just good engineering" (2:20, also a slide)
 2. "unattended models don't do a great job of maintaining and improving codebase quality over time" (6:25)

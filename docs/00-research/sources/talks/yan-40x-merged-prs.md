@@ -24,6 +24,8 @@ A ~14-minute talk on how Cognition's own engineering team works with Devin. Over
 - **11:00–13:30 Example: Android app.** Engineer "Sam" had Devin maintain parity between the iOS app (blueprint) and a new Android app: persistent hooks on the codebase to monitor iOS changes, listening to Slack user feedback, live pixel-for-pixel QA against the iOS app, escalating only important decisions. After 44 days a working Android app (to be released); most days had zero human messages, and on those days Devin merged "upward of like 40, 50 PRs a day". Engineers mostly watch recordings in Slack. "It's not a slop application."
 - **13:30 Close.** Most teams are limited by ambition: "it's time to be ambitious."
 
+> Text cross-checked on 2026-11-29 against your copy of the auto-caption transcript. Your copy skips a passage in the middle (the vertical "pods" section); this record covers it from the full ai.engineer transcript.
+
 ## Key quotes
 1. "this 40x is a 40x in the number of merged PRs we are producing on our engineering team" (0:40)
 2. "by default, our entire software development process is just run by Devin from end to end" (2:00)
