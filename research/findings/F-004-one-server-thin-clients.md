@@ -2,12 +2,16 @@
 
 > **Finding** · **ID:** F-004 · **Status:** draft · **Date:** 2026-11-29
 > **Question:** Q10: How do employees interact with the factory at each company size, CLI first and then Slack, Teams and Telegram, keeping our layer thin?
-> **Sources:** S-095 to S-102, S-107 to S-124 (Q10 batch) · **Ideas:** I-013 to I-017 · **Feeds:** Phase 2, Phase 5, [ADR-0003 (proposed)](../../docs/adr/0003-cli-base-opencode-server.md)
+> **Sources:** S-095 to S-102, S-107 to S-124 (Q10 batch) · **Ideas:** I-013 to I-017 · **Feeds:** Phase 2, Phase 5, [ADR-0003 (proposed)](../../docs/adr/0003-doors-not-a-harness.md)
 
 ## Conclusion
 Don't build an interface; build **one shared execution server** and let every interface be a thin client of it. The best fit today is **OpenCode** (MIT, works with many model providers, client/server by design): our factory becomes **one server plugin, configuration and skill packs**, and the CLI MVP is OpenCode's own client. Chat apps are added through **one small gateway built on Vercel's Chat SDK** (one codebase for Slack, Teams and Telegram), where **a chat thread is a factory run**. The pieces we must build ourselves are small: the plugin, the gateway, and an **identity link** (chat user → factory user → git identity). Everything else is reused. Claude Code and Codex remain **adapters** for clients committed to those vendors, not the base.
 
-## The CLI base
+> **Revised 2026-11-29 after your direction ("a door to the system, not a harness").** The factory is a headless service; people use their **own** agents and reach it through three doors: a CLI (experienced engineers, from Claude Code, Codex, Cursor…), a remote MCP server (everyone else, from Claude, ChatGPT, Cursor…), and the chat gateway. OpenCode and the other harnesses below are **no longer the interface**; they are candidate **headless runners** for the autonomous lanes. See [ADR-0003](../../docs/adr/0003-doors-not-a-harness.md) and [I-018](../ideas/I-018-doors-not-a-harness.md).
+>
+> **Others do this already:** Warp's Factory MCP lets a local coding agent send work to a factory, take it over locally and hand it back [S-044]; Devin's MCP manages sessions, playbooks and knowledge from other tools [S-039]; Conductor and Vibe Kanban expose themselves as MCP servers for other agents [S-091, S-086]; 8090 exposes its knowledge base and automations through MCP [S-035]; Spotify's Honk is exposed through MCP [S-025]; Imprint found MCP-by-default important for non-engineers [S-076]. Codex removed its own MCP-server mode and stays an MCP client [S-096], so vendors are clients and the door is ours to provide.
+
+## Harness options (now: candidate headless runners for the autonomous lanes)
 
 | Option | License | Model providers | Shared server / multi-user | Fit |
 |---|---|---|---|---|
@@ -52,7 +56,7 @@ An independent study of 52,000 runs found that the best harness depends on the m
 | **Governance** | Owner approves everything | Identity link, contributor tiers | Roles, identity-provider groups, per-user and shared budgets, audit |
 
 ## Implications for the framework
-1. **Propose ADR-0003:** OpenCode server as the default execution service; Claude Code and Codex as harness adapters (decision is yours).
+1. **ADR-0003 (revised): doors, not a harness.** CLI, MCP and chat are thin clients of one API; harnesses are pluggable runners for the autonomous lanes.
 2. **The factory is packaged as a plugin + config + skills**, not a platform. This answers the advisor review's warning that the Core was turning into a platform (Q11).
 3. **One chat gateway** on Chat SDK, with "thread = run" and approvals mapped to F-003's risk tiers.
 4. **Build only three things:** the server plugin, the gateway, the identity link.
