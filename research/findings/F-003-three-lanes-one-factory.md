@@ -2,7 +2,7 @@
 
 > **Finding** · **ID:** F-003 · **Status:** draft · **Date:** 2026-11-29
 > **Question:** Q9: How do autonomous development, autonomous maintenance (AMS) and human working hours share one factory?
-> **Sources:** S-057 to S-092 (Q9 batch) · **Ideas:** I-007 to I-012 · **Feeds:** Phase 2 (actors & journeys), Phase 3 (operating model), Phase 4 (routing)
+> **Sources:** S-057 to S-091 and S-107 (Q9 batch) · **Ideas:** I-007 to I-012 · **Feeds:** Phase 2 (actors & journeys), Phase 3 (operating model), Phase 4 (routing)
 
 ## Conclusion
 Run the three ways of working as **lanes of one system**, not as three systems. They share one tracker (the single source of state), one set of skills and one set of gates. They differ only in **who starts the work** and **how approvals are handled**: autonomous lanes never approve their own gates, and they park questions for people. Every work item has an **accountable human** and an **executing agent**. The binding constraint is not agent capacity but **human review capacity**, so autonomous queues are sized to it and approvals are tiered by risk instead of one blanket human gate.
@@ -19,7 +19,7 @@ Run the three ways of working as **lanes of one system**, not as three systems. 
 
 ## Evidence
 
-**One system, different triggers.** gstack runs the same skills in four session kinds (interactive, headless, spawned, unattended) and never lets unattended runs approve their own gates [S-058]. Claude Code's scheduled tasks start from a schedule, API call or GitHub event, and each run is an ordinary session a human can open and continue [S-088]. HumanLayer and Conductor show scheduled and human sessions in the same workspace, where people can follow, steer or take over [S-085, S-091]. In Slack, anyone in the thread can steer or stop a run [S-092]. Imprint made Linear the single source of state for its agent fleet [S-076].
+**One system, different triggers.** gstack runs the same skills in four session kinds (interactive, headless, spawned, unattended) and never lets unattended runs approve their own gates [S-058]. Claude Code's scheduled tasks start from a schedule, API call or GitHub event, and each run is an ordinary session a human can open and continue [S-088]. HumanLayer and Conductor show scheduled and human sessions in the same workspace, where people can follow, steer or take over [S-085, S-091]. In Slack, anyone in the thread can steer or stop a run [S-107]. Imprint made Linear the single source of state for its agent fleet [S-076].
 
 **Accountable human, executing agent.** Linear makes an agent the *delegate* while a human stays the *assignee*, because "an agent cannot be held accountable"; triage rules can set both automatically [S-089, S-082]. epilot: whoever triggers an agent owns its output [S-067]. Intercom: the engineer who ships stays accountable after merge [S-069].
 

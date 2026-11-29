@@ -9,7 +9,7 @@
 > - **Retrieved:** 2026-11-29
 > - **Retrieval status:** 🟡 partial: overview, how-it-works and the retired Claude Code in Slack page read in full; setup, agent identity, connectors, security and data-lifecycle pages known only from their index descriptions.
 > - **Cited in:** —
-> - **Agenda:** Q10
+> - **Agenda:** Q9, Q10 (also absorbs S-092, an overlapping Q9 record lost to a filename collision)
 > - **Content policy:** notes only (copyrighted product docs)
 
 ## Summary

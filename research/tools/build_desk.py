@@ -33,6 +33,8 @@ sources.sort(key=lambda s: int(s["id"][2:]))
 SUMMARY = {
     "F-001": "A factory that pays off is governed, verifies with deterministic checks first, traces every run and turns human judgment into checks. Organized in six planes.",
     "F-002": "Every cited source exists and the architecture holds, but many numbers and attributions in the AI-generated documents were wrong. Quote only primary sources.",
+    "F-003": "Autonomous development, autonomous maintenance and human hours are lanes of one system: same tracker, skills and gates. Every item has an accountable human. Human review is the real limit, so approvals are tiered by risk.",
+    "F-004": "Run one shared execution server (OpenCode) with the factory as a plugin. The CLI is its client; Slack, Teams and Telegram connect through one small gateway. We build only the plugin, the gateway and an identity link.",
 }
 findings = []
 for f in sorted(glob.glob(os.path.join(R, "findings", "F-*.md"))):

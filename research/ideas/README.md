@@ -3,7 +3,7 @@
 Ideas worth keeping: from sources, or your own. Each card has a status you control:
 `candidate` (flagged, not yet judged) → `liked` (you want it considered) → `adopted` (used in the design) or `rejected` (with a reason). Start new ones from the [template](_template.md).
 
-The candidates below were flagged by Claude while processing your sources (I-007 to I-012 come from F-003). **They need your verdict.**
+The candidates below were flagged by Claude while processing your sources (I-007 to I-012 come from F-003, I-013 to I-017 from F-004). **They need your verdict.**
 
 | ID | Idea | Status | Origin | Agenda |
 |---|---|---|---|---|
@@ -19,3 +19,8 @@ The candidates below were flagged by Claude while processing your sources (I-007
 | [I-010](I-010-review-budget-wip-limit.md) | Review budget as the work-in-progress limit | candidate | S-079, S-080, S-070 | Q9 |
 | [I-011](I-011-risk-tiered-approvals.md) | Risk-tiered approvals instead of one human gate | candidate | S-077, S-069, S-090, S-080 | Q9 |
 | [I-012](I-012-contributor-tiers-in-git.md) | Contributor tiers by role, enforced in git | candidate | S-067, S-057, S-066, S-073 | Q9 |
+| [I-013](I-013-one-server-thin-clients.md) | One execution server, thin clients | candidate | S-097, S-100, S-115 | Q10 |
+| [I-014](I-014-thread-is-a-run.md) | A chat thread is a factory run | candidate | S-107, S-109, S-110, S-111 | Q10 |
+| [I-015](I-015-act-as-requester.md) | Act as the person who asked | candidate | S-120, S-121, S-119 | Q10 |
+| [I-016](I-016-interface-ladder-by-size.md) | Interface ladder by company size | candidate | S-123, S-122, S-121 | Q10 |
+| [I-017](I-017-skills-in-agent-skills-format.md) | Write every skill in the Agent Skills format | candidate | S-095, S-096, S-097, S-099 | Q10 |
