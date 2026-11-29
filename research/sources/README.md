@@ -39,7 +39,7 @@ The **inputs** of our research. One record per source, each with a permanent ID 
 | S-013 | [40x More Merged PRs With 2.7x the Engineers](talks/yan-40x-merged-prs.md) | ✅ | — |
 | S-140 | [Software Is Changing (Again) / "Software in the era of AI" (Andrej Karpathy, YC AI Startup School): the autonomy slider and the generation–verification loop](talks/learning-karpathy-software-3-autonomy-slider.md) | 🟡 | Q22 |
 
-## Articles, blog posts and guides (`articles/`), 73
+## Articles, blog posts and guides (`articles/`), 77
 
 | ID | Source | Status | Agenda |
 |---|---|---|---|
@@ -116,8 +116,12 @@ The **inputs** of our research. One record per source, each with a permanent ID 
 | S-261 | [AIM-Sandbox: AI agent sandbox benchmark of 11 providers](articles/sandbox-aimultiple-aim-sandbox-benchmark-11-providers.md) | 🟡 | Q8 |
 | S-263 | [Running Agents on Kubernetes with Agent Sandbox](articles/agentinfra-kuo-santa-barbara-running-agents-on-kubernetes.md) | ✅ | Q8 |
 | S-266 | [Long-horizon agents and durable execution](articles/agentinfra-prakash-fowler-long-horizon-agents-durable-execution.md) | ✅ | Q8 |
+| S-285 | [Monitoring Distributed Systems (Site Reliability Engineering, chapter 6)](articles/agentreqctl-google-sre-monitoring-distributed-systems-alerting.md) | ✅ | Q25 |
+| S-286 | [Death by a thousand slops / The end of the curl bug-bounty (+ curl's "On AI use in curl" contribution rules)](articles/agentreqctl-curl-ai-slop-reports-and-end-of-bug-bounty.md) | ✅ | Q25 |
+| S-287 | [A new breed of analyzers](articles/agentreqctl-curl-new-breed-of-analyzers.md) | ✅ | Q25 |
+| S-288 | [New era of slop security reports for open source](articles/agentreqctl-seth-larson-slop-security-reports.md) | ✅ | Q25 |
 
-## Papers (`papers/`), 15
+## Papers (`papers/`), 16
 
 | ID | Source | Status | Agenda |
 |---|---|---|---|
@@ -136,6 +140,7 @@ The **inputs** of our research. One record per source, each with a permanent ID 
 | S-249 | [Don't Touch My Code! Examining the Effects of Ownership on Software Quality](papers/history-bird-dont-touch-my-code-ownership.md) | ✅ | Q2 |
 | S-250 | [A Large-Scale Empirical Study of Just-in-Time Quality Assurance](papers/history-kamei-just-in-time-quality-assurance.md) | ✅ | Q2 |
 | S-251 | [Code Researcher: Deep Research Agent for Large Systems Code and Commit History](papers/history-code-researcher-commit-history-agent.md) | ✅ | Q2 |
+| S-290 | [Reducing False Positives in Static Bug Detection with LLMs: An Empirical Study in Industry](papers/agentreqctl-tencent-llm-false-positive-reduction-static-analysis.md) | 🟡 | Q25 |
 
 ## Social posts (X, Hacker News) (`social/`), 8
 
@@ -150,7 +155,7 @@ The **inputs** of our research. One record per source, each with a permanent ID 
 | S-165 | [Top AI Papers of the Week (DAIR.AI, 2026-11-29)](social/dair-ai-top-papers-week-2026-11-29.md) | ✅ | Q8, Q22, Q23 |
 | S-183 | [Thariq on X: "my favorite way to use Claude Code to build large features is spec based" (interview-me prompt)](social/elicit-thariq-interview-me-spec-x-post.md) | ✅ | Q1 |
 
-## Platforms and repositories (`platforms/`), 143
+## Platforms and repositories (`platforms/`), 151
 
 | ID | Source | Status | Agenda |
 |---|---|---|---|
@@ -297,6 +302,14 @@ The **inputs** of our research. One record per source, each with a permanent ID 
 | S-275 | [Okteto: ephemeral application environments on Kubernetes for developers, coding agents and pull requests (llms.txt brief), Preview Environments docs, and "Agentic Workflows" docs (Okteto agent skills and plugin)](platforms/portable-okteto-preview-environments-and-agents.md) | 🟡 | Q8 |
 | S-276 | [Browsers in containers for agent testing: Playwright "Docker" docs (official images, root vs non-root and seccomp, `--ipc=host`, remote Playwright Server), Playwright MCP Docker image and isolation flags, and docker-selenium (Dynamic Grid, drain after N sessions, Helm chart with KEDA autoscaling)](platforms/portable-browsers-in-containers-playwright-selenium.md) | ✅ | Q8 |
 | S-277 | [Mobile emulators for agent testing: Android emulator containers (google/android-emulator-container-scripts, budtmo/docker-android with MCP) and the iOS limit (Apple's macOS 27 software license: two macOS VMs per Mac, 24-hour minimum leases for CI services; Tart macOS VMs)](platforms/portable-mobile-emulators-android-containers-ios-macos-license.md) | ✅ | Q8 |
+| S-278 | [Sentry Seer: Autofix automation gates and stopping points, PR iteration, coding-agent handoff, AI-enhanced issue grouping (+ guest post "From 57 bugs to 1, thanks to Seer")](platforms/agentreq-sentry-seer-autofix-automation-and-issue-grouping.md) | ✅ | Q25 |
+| S-279 | [Cursor Bugbot: findings, severity, review limits, Autofix modes and loop caps, rules and acceptance analytics (+ "Closing the code review loop with Bugbot Autofix")](platforms/agentreq-cursor-bugbot-findings-autofix-and-limits.md) | ✅ | Q25 |
+| S-280 | [GitHub security campaigns, Copilot Autofix and agentic autofix for code scanning alerts](platforms/agentreq-github-security-campaigns-and-agentic-autofix.md) | ✅ | Q25 |
+| S-281 | [Datadog Bits AI SRE ("Bits Investigation"): automatic investigations and rate limits, Bits Remediation and Guardrails, Bits Code automations](platforms/agentreq-datadog-bits-investigation-remediation-guardrails-and-bits-code-automations.md) | ✅ | Q25 |
+| S-282 | [GitHub Agentic Workflows (`gh aw`): safe outputs for agent-raised issues (max, title prefix, dedupe, expiry, close-older, group-by-day), `noop`, staged mode and rate-limiting controls](platforms/agentreq-gh-aw-safe-outputs-create-issue-dedupe-and-limits.md) | ✅ | Q25 |
+| S-283 | [Google Jules: Suggested Tasks (proactive scanning) and Scheduled Tasks (+ "New updates make Jules a proactive AI partner" and "Continuous AI Overview")](platforms/agentreq-jules-suggested-and-scheduled-tasks.md) | ✅ | Q25 |
+| S-284 | [CodeRabbit: turning agent findings into tickets (Verify bugs and blockers, Deep Scan runtime verification, issue creation from chat, Issue Enrichment duplicate detection, ticket-triage automations and spend limits)](platforms/agentreq-coderabbit-verify-findings-deep-scan-and-issue-creation.md) | ✅ | Q25 |
+| S-289 | [Sentry: Issue Grouping (fingerprints, stack-trace grouping, AI-enhanced grouping)](platforms/agentreqctl-sentry-issue-grouping-fingerprints.md) | 🟡 | Q25 |
 
 ## Secondary: AI syntheses (`ai-syntheses/`), 12
 
