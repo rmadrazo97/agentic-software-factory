@@ -87,7 +87,7 @@ Questions we still want sources for, ordered by how much they block the design. 
 | D1: autonomy level / maturity ladder | ✅ Decided | Governed, and the ladder already exists: people levels (F-005) × app readiness 1–4 (F-010) × merge tier per change (F-006). Moving up is a human-merged Policy change. No new ladder |
 | D3: harness build vs. adopt | ✅ Decided | Adopt runners, build no harness ([ADR-0003](../docs/adr/0003-doors-not-a-harness.md)) |
 | D5: sandbox substrate | ✅ Decided | Closed in the [runtime design](../docs/runtime/README.md) by a separate review; its four owner questions are closed in the [decision log](../docs/decisions/README.md), round 2 |
-| D6: observability stack | ✅ Decided | Emit OpenTelemetry; Langfuse is the default backend (your decision, 2026-11-29). A client may point the export at its own backend. Design in progress: [telemetry](../docs/telemetry/README.md) |
+| D6: observability stack | ✅ Decided | Emit OpenTelemetry; Langfuse is the default backend (your decision, 2026-11-29). A client may point the export at its own backend. Designed: [telemetry](../docs/telemetry/README.md), [F-016](findings/F-016-telemetry.md) |
 | D7: control repo per client vs. shared core + overlays | ✅ Decided | One control repo per client (or `.factory/` in a single repo). The shared core ships as pinned packs. No overlays (ADR-0004) |
 | D8: launch sequencing | 🟡 Proposed | [01-vision §8](../docs/01-vision.md), awaiting your confirmation |
 

@@ -1,122 +1,146 @@
-# Telemetry — Design Draft v0
+# Telemetry
 
-> Status: **draft for review** · 2026-11-29 · Research: Q28, D6 (S-363 to S-367, with S-271, S-034) · Builds on: [security](../security/README.md), [identity](../identity/README.md), [runtime](../runtime/README.md), [signals](../signals/README.md), [factory-as-code](../factory-as-code/README.md), [decision 13](../decisions/README.md), ADR-0002. *(spike)* marks behaviour with no source record yet.
+> Final design, 2026-11-29, from [draft v0](drafts/v0.md) and reviews A, B, C in `drafts/`. Research: Q28, D6 (S-363 to S-367, with S-271, S-034). Builds on [security](../security/README.md), [identity](../identity/README.md), [runtime](../runtime/README.md), [signals](../signals/README.md), the [factory-as-code spec](../factory-as-code/README.md), [decision 13](../decisions/README.md) and ADR-0002. *(spike)* marks behaviour with no source record yet.
 
 ## Summary
-The factory emits **plain OpenTelemetry traces**; **Langfuse is the default backend** (decision 13). One run is one trace. The service writes the run, its steps and every security event; the harness adds model and tool calls. Everything passes through **one OpenTelemetry Collector** beside the service, which stamps identity, masks, holds the only backend key and exports. No key enters a sandbox. By default the approved brief is the only text that leaves. Telemetry serves debugging, cost, learning and alerting. It is not the audit record (the run log is) and not enforcement [S-367, S-366]. New surface: one container, one block of deployment config, no manifest field, seven invariants.
+The service emits **plain OpenTelemetry traces** over OTLP/HTTP, straight to the backend; **Langfuse is the default** (decision 13). One run is one trace: the run, its steps, every model call and every security event. **The sandbox emits nothing and holds no key.** Model calls are recorded by the run's proxy, so Langfuse's cost and token views work for every harness. Spans carry fixed fields only: no brief, prompt or code leaves. Telemetry is not the audit record (the run log is), not enforcement [S-366, S-367] and not the pager: the service pages people itself. New surface: no component, no manifest field, standard `OTEL_*` variables, five invariants.
 
 ## Service vs skill
-**The service** emits and renders the Collector config; the Collector stamps, masks and exports. **Skills** decide nothing; a learning-loop skill may later read traces [S-034]. **People** choose region and plan, read alerts and answer deletion requests.
+**The service** builds and exports every span and pages people. **Skills** decide nothing; a later learning-loop skill may read traces as untrusted data [S-034]. **People** own the Langfuse organisation and answer deletion requests.
 
 ## What is traced
-| Level | Content | Emitted by | Trust |
+| Level | Content | Source | Trust |
 |---|---|---|---|
-| Run | Lane, agent, app, trigger, outcome, total cost and turns | Service | Truth |
-| Step | One sandbox lifetime: duration, exit status, tokens, cost, commits exported | Service | Truth |
-| Model call | Model, tokens, duration, status (`gen_ai.*`) | Harness, in the sandbox | Evidence |
-| Tool call | Tool name, duration, status | Harness, in the sandbox | Evidence |
-| Security event | The 15 events of [security](../security/README.md), with its minimum attributes | Service; for proxy events, the service from the proxy's log | Truth |
+| Run | Lane, agent, app, trigger; outcome on a closing `run.end` span | Service | Truth |
+| Step | One sandbox lifetime: duration, exit status, commits exported | Service | Truth |
+| | Cost and turns from the harness result, as numbers | Harness result | Evidence |
+| Model call | Model, input and output tokens, duration, HTTP status (`gen_ai.*`) | The run's proxy log | Truth |
+| Security event | The 15 events of [security](../security/README.md) | Service; proxy events from the proxy log | Truth |
 
-- **Hierarchy** (F-001): trace → step → harness → generations and tool spans. Security events are zero-length spans under their step: Langfuse ingests traces, not OTel logs [S-363].
-- **The root** is a zero-length `run` span sent at start, so a run that waits for days is visible at once *(spike: rendering)*.
-- **Events without a run** (bad webhook signature, `operator.access`, `patch.stale`, factory-level `kill_switch`) go on one service trace per day.
-- **Harness spans are optional detail.** Coding-agent CLIs mostly do not emit OTel; the Claude Agent SDK needs the OpenInference instrumentor [S-366]. So cost and turns per step always come from the harness result, written by the service *(spike: the four harnesses)*. Transcript-reading hooks are not used: they put a key where the agent runs and fail open [S-366].
-- **Context version.** No integration captures context files [S-366]; the service records the `.factory/` and app commits.
+- **Model calls.** The run's Envoy already ends TLS on the model route to inject the key (identity). It also logs each call's model and token usage, and the service turns each line into a `generation` under the step *(spike 1: reading `usage` from a streamed response with Envoy's Lua filter or `ext_proc`)*. Langfuse prices known models from model and tokens *(spike 4)*. **If spike 1 fails:** one `generation` per model and step from the harness result, numbers only, marked evidence.
+- **No tool-call or prompt view in v1.** Harness spans need a route out of the sandbox, a Collector and a second pipeline: a later add-on. Transcript hooks are never used: they put a key where the agent runs and fail open [S-366].
+- **Root span.** A zero-length `run` span is sent at start, so a waiting run is visible; `run.end` carries the outcome, because an ended span cannot change *(spike 2: rendering)*.
+- **Events without a run** go on one `factory` trace per day.
 
-## Mapping onto Langfuse
-Emitters write neutral attributes (`factory.*`, `gen_ai.*`, `session.id`, `user.id`, `deployment.environment.name`). The Collector's Langfuse pipeline copies them to the `langfuse.*` keys that Langfuse filters on [S-363]. Langfuse names live in Collector config only.
+## Attribute allow-list and Langfuse mapping
+The service sets these on **every** span, as Langfuse's filters need [S-363]. No OTel Baggage: it travels to third-party APIs [S-363]. Nothing outside this table and the event table is exported.
 
-| Langfuse field | Value | Why |
+| Neutral attribute | Langfuse field | Value |
 |---|---|---|
-| Project | One per client; one ingest key | Keys are bound to a project [S-363, S-365] |
-| Trace | One run; trace ID derived from the run ID | Run log, commit run link and trace match without a lookup table |
-| Trace name | `<lane>/<agent>` | Readable lists |
-| Session | Work-item key | All runs of one item together; deletable as a unit [S-364] |
-| User | Requester's opaque ID (identity) | Cost per person; deletion by user. Never a name or email |
-| Tags | `app:<name>`, `lane:<name>`, `trigger:<name>`; `security` when a decision was `denied` or `refused` | Filters and alerts |
-| Metadata (`langfuse.trace.metadata.*`) | `run`, `work_item`, `app`, `agent`, `lane`, `harness`, `provider_plan`, `factory_commit`, `app_commit`, `origin` | Filterable; other attributes are stored but not filterable [S-363] |
-| Environment | Deployment name: `production`, `pilot`, `local` | Lowercase, at most 40 characters [S-363] |
-| Release | `.factory/` commit | Compare before and after a factory change |
-| Observation type | `span` (step), `agent`, `generation`, `tool`; `guardrail` for a `denied` or `refused` event, `event` otherwise | [S-367] |
-| Level | `WARNING` for `denied` and `refused`; `ERROR` for `tamper.signal` and `isolation.unavailable` | Alert filter |
+| Trace ID | Trace | Derived by the service from the run ID |
+| Root span name | Trace name | `<lane>/<agent>` |
+| `session.id` | Session | Work-item key |
+| `user.id` | User | Requester's opaque ID; never a name or email |
+| `deployment.environment.name` | Environment | `production`, `pilot`, `local`: lowercase, at most 40 characters [S-363] |
+| `factory.run`, `.app`, `.agent`, `.lane`, `.trigger`, `.work_item`, `.harness`, `.provider_plan`, `.app_commit` | `langfuse.trace.metadata.*` | Names, keys and commits |
+| `factory.factory_commit` | `langfuse.release` | `.factory/` commit |
+| `factory.event`, `.decision`, `.reason` and the event's extras | `langfuse.observation.metadata.*` | Fixed codes, registered names, hosts, counts |
+| — | `langfuse.observation.type` | `span` (run, step), `generation`, `guardrail` (`denied`, `refused`), `event` (other events) [S-367] |
+| — | `langfuse.observation.level` | Always set, never inferred: `WARNING` for `denied` and `refused`, `ERROR` for the three paged cases, else `DEFAULT` |
 
-The Collector sets these on every span. OTel Baggage is not used: it travels to third-party APIs [S-363].
+The `langfuse.*` aliases are always written: no switch. Another backend stores them as ordinary attributes. `langfuse.trace.public` is never set.
 
-## Who emits, and where the key lives
-```
-service ───────────────────────────────┐
-sandbox harness ─ OTLP, no key ─▶ run's Envoy ─ adds run header ─▶ Collector ─▶ Langfuse (or any OTLP backend)
-```
-- The harness gets one OTLP endpoint: a route on its own proxy, which adds a header naming the run. The Collector overwrites identity attributes from that header and marks the span `origin: sandbox` *(spike: `include_metadata`, `from_context`)*.
-- Langfuse authenticates OTLP with a long-lived project secret [S-363]. Only the Collector holds it, as an **Application**-permission key: it sends traces and reads none [S-364]. A leak writes noise into one client's project.
-- Langfuse accepts malformed spans [S-363], so a compromised agent can falsify its own trace: sandbox spans are evidence, and security events never come from the sandbox (security 8).
-- Transport is OTLP over HTTP; Langfuse has no gRPC [S-363].
+## Security events
+Each event is a zero-length span named after the event, with security's minimum attributes; a field an event lacks (no run, no requester) is omitted, never invented. **Parent:** the running step, else the run's root, else the day's `factory` trace.
 
-## Masking before export
-- **Default `capture: metadata`.** The Collector deletes prompts, completions, tool input and output, file content, URL paths and queries. Full capture would send source code and any echoed secret [S-366].
-- **The brief is the only text.** The run span carries the approved brief, already pattern-masked by signals. Security events carry names, hosts and reason codes.
-- **`capture: content`** is a deployment opt-in for the learning loop: prompts and tool output pass the same fixed patterns in the Collector. Advised only with a self-hosted backend or a signed DPA; patterns miss names (signals).
-- **Fail closed.** If masking fails, the batch is dropped. Every exporter gets the same masked stream. Langfuse's server-side masking is Enterprise-only and fails open [S-364]; we do not rely on it.
+| Event | Parent | Type · level | Extra attributes |
+|---|---|---|---|
+| `credential.issued` | Step | event · default | `name`, `class`, `expiry` |
+| `credential.injected` | Step; one span per step, name and host | event · default | `name`, `host`, `method`, `count` |
+| `credential.header_stripped` | Step; one per step and host | guardrail · warning | `host`, `count` |
+| `egress.denied` | Step; one per step, host and port | guardrail · warning | `host`, `port`, `internal`, `count` |
+| `isolation.unavailable` | Run | guardrail · **error** | `requested`, `available` |
+| `gate.refused` | Run, else `factory` | guardrail · warning | `gate` |
+| `brief.accepted` | Run | event · default | `acceptor` (ID), `credentials_shown` (names) |
+| `publish.refused` | Run | guardrail · warning | `check` |
+| `merge.decision` | Run | event, or guardrail · warning when declined | `tier`, `checks`, `never_auto_merge` |
+| `raise.cap_hit` | Step | guardrail · warning | `cap` |
+| `tool.hash_mismatch` | Step, else `factory` | guardrail · warning | `tool` |
+| `tamper.signal` | Run for `proxy_stopped` and `orphan`; `factory` for `webhook_signature` | guardrail · **error**; warning for `webhook_signature` | `signal` |
+| `kill_switch` | Run, else `factory` | event · default | `scope`, `actor` (ID) |
+| `operator.access` | `factory` | event · default | `operator` (ID), `expiry` |
+| `patch.stale` | `factory` | event · default | `component`, `age_days` |
 
-## Retention and GDPR deletion
-Traces hold a pseudonymous requester ID and the brief, so they are personal data.
+Counted spans keep volume down; the run log holds each occurrence.
 
-- **Retention equals the run log's** (runtime says 90 days, signals 30: follow-up). On Cloud Pro it is a project setting. Cloud Hobby and Core and self-hosted OSS have **no retention feature**: Cloud only limits viewing, OSS stores forever [S-364]. There, one scheduled job on the factory host deletes traces past the limit through the delete API *(spike: about 20 lines)*. Its full-access key stays with the job, never in the service or a sandbox.
-- **Deletion on request**: by user (requester ID), session (work-item key) or trace (run ID). It is asynchronous with no confirmation, so we re-query [S-364]. The ID-to-person mapping lives only in the service; deleting that row anonymises the rest.
-- **Limits we accept.** Datasets survive trace deletion [S-364], so v1 creates none. Without Enterprise, Langfuse cannot say who read a trace [S-364], and Cloud history is not replicated out of region [S-365]: traces hold little by default and the run log is the record.
+## Export and failure
+- **One emitter, direct.** OTLP/HTTP with protobuf; Langfuse has no gRPC [S-363]. Headers: `Authorization: Basic` (public and secret key) and `x-langfuse-ingestion-version: 4`, without which data lags up to 10 minutes [S-363].
+- **Two queues.** Run, step and security-event spans are exported **from run-log rows** with a cursor and retry, so an outage is refilled, up to retention *(spike 5: backdated spans)*. Model calls sit in a bounded memory queue: they are dropped oldest first, those gaps are permanent, and they cannot crowd out an event.
+- **Export never touches a run.** The health endpoint and the digest show the export backlog.
+
+## Keys and access
+- **The client owns the Langfuse organisation**: one organisation and one project per client, never one of ours holding several. Our people are invited by name as Viewers; each grant is an `operator.access` event. Langfuse logs trace reads only on Enterprise [S-364]: one more reason traces hold no text.
+- **The ingest key** is an **Application** key: it sends and cannot read [S-364]. It lives only in the service's secret store, never as a run credential, and is rotated yearly and after a factory-level kill.
+- **If it leaks**, an attacker forges spans, security events included, and burns quota. Bounds: the run log is the record, pages do not come from Langfuse, and trace readers treat traces as data (security 2).
+
+## Retention and deletion
+- **One number: 30 days**, for the run log and for traces. Runtime said 90 and signals 30; the run log holds briefs, so the shorter wins and [runtime](../runtime/README.md) is corrected.
+- **Cloud Pro and Enterprise:** a 30-day project retention setting. **Hobby, Core and self-hosted OSS have no retention feature** [S-364]. We add no delete job and no full-access key: what stays is opaque IDs, names and counts.
+- **Deletion on request:** the client's project Admin deletes by user ID in Langfuse and re-queries, because deletion is asynchronous [S-364]. The service then drops its ID-to-person row, which anonymises the rest. No datasets are created: they survive trace deletion [S-364]. Offboarding deletes the project.
 
 ## Alerts
-Langfuse alerts are static thresholds over a window, sent to Slack, PagerDuty or a signed webhook [S-367]. Three by default:
+- **The service pages** operator chat for the three `ERROR` cases: proxy stopped outside the service, orphan reaped, `isolation.unavailable`. No backend, quota or automation is involved.
+- **The rest is counted in the digest** (security): denied egress is normal agent behaviour and bad webhook signatures are internet noise.
+- **One Langfuse alert, from Startup up:** count of `WARNING` observations per day and environment, with the threshold set after two weeks of baseline [S-367] *(spike 3: level as a filter; if not, the digest count stands alone)*. The service accepts no webhook from the backend.
 
-| Alert | Condition | Goes to |
-|---|---|---|
-| Blocked actions | Count of `WARNING` observations tagged `security` above a threshold per hour, per environment | Operator chat |
-| Tamper | Any `ERROR` security observation | Operator chat, at once |
-| Silence | No run traces in a working day (`NO_DATA`) | Operator chat |
+## Configuration
+Deployment config only (spec rule 10): the standard variables, no new block.
 
-- **Nothing kills automatically** (security). Alerts go to people; the service accepts no webhook from the backend. There is no anomaly detection [S-367]; a daily trace sweep is a later add-on pack [S-034].
-- **Monitor the monitor.** Automations switch off after 5 failed deliveries [S-367]. The health endpoint reports failed exports; the digest warns.
-- *(Spike)* If alerts cannot filter on level and tag, the service also sends a boolean score `security.blocked` with a scores-only key [S-364, S-367]: the one Langfuse-specific call.
-
-## Setup per size
-| | Solo (1–5) | Startup (5–30) | SMB (50–150) |
-|---|---|---|---|
-| Backend | Langfuse Cloud, the client's region (EU by default) [S-365] | Langfuse Cloud Pro, same region | Self-hosted Langfuse, one per client, or the client's own OTLP backend |
-| Cost and effort | Free plan; no infrastructure | Paid plan; retention is a setting | Seven containers, 4 cores and 16 GiB at least; Helm for production [S-271] |
-| Retention | Scheduled delete job | Project retention | Delete job; Enterprise key only if audit logs are required [S-364] |
-| Alerts | Tamper only; the rest in the weekly digest | All three, watched by us on Line A | All three, plus a second export to the client's SOC |
-| Capture | `metadata` | `metadata`; `content` with a DPA | Client's choice |
-| Notes | — | — | `TELEMETRY_ENABLED=false`; needs no internet access [S-365] |
-
-**langfuse-lite** is for laptop trials and our conformance suite only: one process and one SQLite file, but beta and without authentication [S-271, S-365]. Bind it to localhost.
-
-## Swapping the backend
-Set `exporter: otlp` and change `endpoint` and `credential`. The neutral attributes still arrive; only the `langfuse.*` copies and the optional score call drop out. A second exporter (a SOC) is Collector config. `exporter: none` is allowed: the run log holds every event. Dashboards, alerts and history do not move.
-
-## Spec delta
-**Manifests: none.** The export target is deployment config (spec rule 10), like the adapter and backup target.
-
-```yaml
-telemetry:
-  exporter: langfuse          # langfuse | otlp | none
-  endpoint: https://cloud.langfuse.com/api/public/otel
-  credential: telemetry-ingest   # a name; the value is in the service's secret store
-  environment: production
-  capture: metadata           # metadata | content
-  retentionDays: 90
+```
+OTEL_EXPORTER_OTLP_ENDPOINT=https://cloud.langfuse.com/api/public/otel
+OTEL_EXPORTER_OTLP_PROTOCOL=http/protobuf
+OTEL_EXPORTER_OTLP_HEADERS=<secret store: Authorization=Basic …,x-langfuse-ingestion-version=4>
+OTEL_RESOURCE_ATTRIBUTES=deployment.environment.name=production
 ```
 
-The service renders the Collector config from this block. Follow-ups: security ("events" are spans), runtime (one more container at every size), signals and runtime (one retention number).
+**Swapping the backend** is the endpoint and the headers. Neutral attributes arrive; dashboards, the alert and history do not move. A client wanting two destinations points the endpoint at its own Collector. No endpoint means no export, which is valid: the run log holds every event and the service still pages.
 
 ## Service invariants
-1. No telemetry key is ever in a sandbox. Sandbox spans leave only through the run's proxy to the Collector.
-2. Run, app, requester, agent, lane, work item and environment are stamped outside the sandbox and overwrite anything a sandbox sent. Sandbox spans are marked as such.
-3. Security events come from the service and the proxy only (security 8). They are written to the run log first.
-4. Export never blocks, delays or fails a run. A dead backend loses telemetry, not work or audit.
-5. Masking runs before every export. If it fails, the batch is dropped. By default the brief is the only free text exported.
-6. One backend project and one ingest key per client; the ingest key cannot read.
-7. Nothing read back from the backend widens rights or triggers an action without a person (security 2).
+1. The sandbox holds no telemetry key and emits no telemetry. A value a sandbox reported is exported only as a number.
+2. The service exports only the fixed attributes above. Never brief, prompt, completion, tool input or output, file content, URL path, name or email.
+3. Security events are written to the run log first and exported from it. Export never blocks, delays or fails a run.
+4. Pages come from the service. Nothing read from the backend widens rights or starts an action (security 2).
+5. One backend organisation, project and send-only key per client. The key lives only in the service's secret store.
+
+Who may emit events is security 8.
+
+## Defaults per size
+| | Solo (1–5) | Startup (5–30) | SMB (50–150) |
+|---|---|---|---|
+| Backend | Langfuse Cloud Hobby, the client's region (EU by default; fixed at sign-up [S-365]) | Langfuse Cloud Pro, same region | Self-hosted Langfuse on the client's cluster, or the client's own OTLP backend |
+| Effort | No infrastructure | A paid plan | Seven containers, 4 cores and 16 GiB at least [S-271]; OSS with `TELEMETRY_ENABLED=false` [S-365] |
+| Retention | 30-day view; no text stored | 30-day project setting | Client policy; scheduled delete by API as a runbook note |
+| Paging | Service to chat | Service to chat | Service to the client's on-call |
+| Langfuse alert | None; weekly digest | Blocked actions, after baseline | Client's choice |
+| Our access | None standing | Named Viewers on Line A | Client's SSO |
+
+**langfuse-lite** is for laptop trials and our conformance suite only: one process, one SQLite file, beta, no authentication [S-271, S-365]. Bind it to localhost with `DO_NOT_TRACK=1`. It cannot test key scopes or alerts.
+
+## Decisions from review
+| Issue | Reviewer | Decision | Why |
+|---|---|---|---|
+| Collector | B vs v0 | Cut; the service exports directly | Its three jobs existed only for sandbox spans |
+| Per-model-call cost and tokens | B, owner | Kept, from the proxy log; harness-result fallback | The reason to use Langfuse; outside the sandbox; one path for four harnesses |
+| Sandbox OTLP route, harness and tool spans | A, B, C | Cut from v1 | An exfiltration channel (C B1); a route, a container and two spikes |
+| Allow-list or deny-list | A, C | Allow-list: the service builds every attribute | Nothing to mask, so nothing to miss |
+| Brief exported; `capture: content` | A, B, C | Never; the option is cut | Personal data at a third party with no DPA; the run ID links to the run log |
+| Forged `langfuse.*` keys and trace IDs | A | Closed: the sandbox sends nothing; IDs and levels are set by the service | No stamping step to get wrong |
+| Sandbox input silences events | C | Events replay from the run log; model calls on their own queue; the service pages | Thinner than two Collector pipelines |
+| Events "under their step" | A | Step, else run, else daily trace; missing fields omitted | Many events have no step or no run |
+| `credential.injected` per request | A | One counted span per step, name and host | Volume |
+| Root span cannot carry outcome | A | `run.end` span | Ended spans are immutable |
+| Ingestion header missing | A | Required header | Ten-minute lag otherwise |
+| Tags, inferred levels, `security.blocked` score | A, B | No tags; level always set; no score | Metadata filters; one fewer Langfuse-specific call |
+| Retention 90 or 30; delete job | A, B, C | 30 days; no job, no full-access key | The run log holds briefs; traces hold no text |
+| Who holds the organisation | C | The client; we are named Viewers | One phished operator must not read every client |
+| Ingest-key leak | C | Send-only, expiry, rotation; readers treat traces as data | "Noise" understated it |
+| Three alerts, pages "at once" | A, B, C | Three service pages; one Langfuse alert from Startup | Fatigue, quotas of 2 alerts, disabled automations [S-367] |
+| Config block; `exporter` switch or list | B, C | Standard `OTEL_*`; aliases always on; fan-out is the client's Collector | No new block or switch |
+| SMB Enterprise key with telemetry off | A | OSS only | The two cannot combine [S-365] |
+| Seven invariants | B | Five | Three restated security |
+
+## Follow-ups
+Security: minimum attributes hold "where they exist". Consulting kit: the compliance sheet names Langfuse's region and US parent, ClickHouse, Inc. [S-364]. Spikes 1 to 5 run before build.
 
 ## Open questions for the owner
-1. **Who holds the Langfuse account**: the client, or us with re-billing? (Same question as the keys in security.)
-2. **Is `capture: content` part of the paid learning-loop offer**, with the DPA as its precondition?
+None new. Who pays for the Langfuse plan follows security's question 1; either way the organisation is the client's.

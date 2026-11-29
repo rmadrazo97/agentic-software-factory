@@ -50,6 +50,7 @@ Everything the factory must cover, with a traffic light per item. Updated with e
 | Quality | Self-built QA gates: the factory creates per-project tests and picks the method | 🟢 | F-007 |
 | Quality | Visual evidence: screenshots and video attached when closing work | 🟢 | F-007 |
 | Learning | Run tracing and improvement loop | 🟢 | F-001 |
+| Learning | Telemetry: OpenTelemetry to Langfuse; every security event traced; sandbox emits nothing | 🟢 | F-016 |
 | Learning | Benchmarks and model routing | 🟡 | F-001 |
 | Learning | Absorbing model and harness updates: pin, then pilot in shadow | 🟡 | Q21, S-165, I-020 |
 | Security & governance | Sandboxes and isolation (microVM by default, isolation as a guardrail) | 🟢 | F-011 |

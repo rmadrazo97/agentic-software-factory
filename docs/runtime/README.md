@@ -75,7 +75,7 @@ Each adapter must deliver, and its conformance suite must prove:
 - Kill switch: stop the proxy, then destroy the sandbox.
 
 ## Postgres on one host
-Compose runs a Postgres container, not SQLite [S-272], so moving up a size is `pg_dump` and restore [S-273]. It ships a nightly dump to storage the client names; install is not complete until one restore has been tested. Run logs are kept 90 days (our default). On upgrade the service dumps, drains running steps and migrates forward only. The health endpoint reports backup age, disk, KVM and memory.
+Compose runs a Postgres container, not SQLite [S-272], so moving up a size is `pg_dump` and restore [S-273]. It ships a nightly dump to storage the client names; install is not complete until one restore has been tested. Run logs are kept 30 days (our default, one number with [signals](../signals/README.md) and [telemetry](../telemetry/README.md)). On upgrade the service dumps, drains running steps and migrates forward only. The health endpoint reports backup age, disk, KVM and memory.
 
 ## Stacks that do not fit
 No pools in v1 for stacks above the sandbox size, GPU, Android (needs `/dev/kvm`), iOS (needs Macs) [S-277] or Windows *(unverified)*. **The app's own CI is the test bed:** the service already returns CI results to the agent. Onboarding records the limit and proposes the lanes that fit.

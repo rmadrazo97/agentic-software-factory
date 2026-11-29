@@ -79,7 +79,7 @@ The digest labels such pull requests "changes what agents read"; there is no for
 ## Security events
 The service and the proxy, never the sandbox, emit these as OpenTelemetry events on the run's trace: to Langfuse by default (decision 13; transport and retention in [telemetry](../telemetry/README.md)). The run log in Postgres stays the audit record.
 
-**Minimum attributes on every event:** `run`, `app`, `requester` (opaque ID), `agent`, `work_item` (key), `decision` (`allowed`, `denied`, `refused`), and a fixed `reason` code. **Never:** secret values, tokens, brief or prompt text, customer text, URL paths or queries. Credentials and tools appear by registered name, destinations by host.
+**Minimum attributes on every event, where they exist** (mapping in [telemetry](../telemetry/README.md)): `run`, `app`, `requester` (opaque ID), `agent`, `work_item` (key), `decision` (`allowed`, `denied`, `refused`), and a fixed `reason` code. **Never:** secret values, tokens, brief or prompt text, customer text, URL paths or queries. Credentials and tools appear by registered name, destinations by host.
 
 | Event | Emitted when | Extra attributes |
 |---|---|---|

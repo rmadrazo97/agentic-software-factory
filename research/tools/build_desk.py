@@ -45,6 +45,7 @@ SUMMARY = {
     "F-013": "The sandbox holds no credentials. The service starts each sandbox behind an Envoy proxy that injects short-lived test credentials bound to endpoints. Forge access stays in the service. Proven open source is added by client size.",
     "F-014": "Customer signals stay in the client's tools. Items no member created need an accepted brief; runs read only that brief; git carries only a stamped key; a deploy step completes items and a person tells the customer.",
     "F-015": "Assume breach. A run holds no credentials, reaches only its proxy, runs in a microVM and leaves nothing trusted except its PR. Eight invariants and a security-event list sent to Langfuse.",
+    "F-016": "The service exports plain OpenTelemetry to Langfuse. One run is one trace; only allow-listed fields leave; every security event is mapped; the sandbox emits nothing.",
     "F-004": "Doors, not a harness. The factory is a headless service; people use their own agents (Claude Code, Codex, Cursor, Claude, ChatGPT) and reach it through a CLI, a remote MCP server and a chat gateway. Harnesses only run the autonomous lanes.",
 }
 findings = []
