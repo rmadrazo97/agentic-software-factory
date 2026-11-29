@@ -36,14 +36,14 @@ Everything the factory must cover, with a traffic light per item. Updated with e
 | Intake & specs | Multiple apps in one factory, with shared context | 🟢 | F-010, I-037, I-038 |
 | Agents | Stack-agnostic: declare stacks and environments as code | 🟢 | F-010, I-037, I-039 |
 | Intake & specs | Starting a new product | 🟢 | F-017 |
-| Agents | Roles and agent specs | 🟡 | F-001 |
+| Agents | Roles and agent specs | 🟢 | F-019 |
 | Agents | Factory as code: versioned YAML manifests, packs, lockfile, guardrails | 🟢 | F-009, ADR-0004 |
 | Agents | Skills format and lifecycle | 🟢 | F-001, I-017 |
 | Agents | Shared context (AGENTS.md, decisions) | 🟢 | F-018 |
 | Agents | Company knowledge anyone can ask | 🟢 | F-018 |
 | Agents | Living context that grows with use (draft, certify, learn) | 🟢 | F-018 |
 | Agents | Data context for client databases (optional pack) | 🟢 | F-018 (schema-only file in v1; pack deferred) |
-| Agents | Runners for the autonomous lanes (scored as model + runner pairs) | 🟡 | ADR-0003, F-004, S-165 |
+| Agents | Runners for the autonomous lanes (scored as model + runner pairs) | 🟢 | F-019 |
 | Quality | Checks: deterministic first, cost-ordered | 🟢 | F-001 |
 | Quality | Approvals tiered by risk | 🟢 | F-003, I-011 |
 | Quality | Who writes acceptance tests | 🟢 | F-007, I-023 |
@@ -52,7 +52,7 @@ Everything the factory must cover, with a traffic light per item. Updated with e
 | Learning | Run tracing and improvement loop | 🟢 | F-001 |
 | Learning | Telemetry: OpenTelemetry to Langfuse; every security event traced; sandbox emits nothing | 🟢 | F-016 |
 | Learning | Benchmarks and model routing | 🟡 | F-001 |
-| Learning | Absorbing model and harness updates: pin, then pilot in shadow | 🟡 | Q21, S-165, I-020 |
+| Learning | Absorbing model and harness updates: pin, then pilot in shadow | 🟢 | F-019 |
 | Security & governance | Sandboxes and isolation (microVM by default, isolation as a guardrail) | 🟢 | F-011 |
 | Operations | Portable factory runtime: one machine to cluster, containers | 🟢 | F-011 |
 | Operations | Agent runtime for idle-heavy, stateful work (suspend, resume, durable waits) | 🟢 | F-011 |

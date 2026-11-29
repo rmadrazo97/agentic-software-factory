@@ -22,5 +22,6 @@ The **outputs** of our research: reasoned conclusions that cite sources (`S-NNN`
 | [F-016](F-016-telemetry.md) | **Telemetry:** the service exports plain OpenTelemetry to Langfuse (default); one run is one trace; allow-listed fields only; every security event mapped; the sandbox emits nothing; client owns the Langfuse org | draft | Q28, D6 |
 | [F-017](F-017-starting-a-new-product.md) | **Starting a new product:** an ordinary app that starts empty; pitch, client-owned accounts and a human scaffold commit first, then onboarding, a walking skeleton, a baseline checklist and a human go-live gate; one skill, no packs in v1 | draft | Q29 |
 | [F-018](F-018-context-and-company-knowledge.md) | **Context and company knowledge:** Markdown in the client's git only; draft by PR, certify by merge; anyone asks through any door and gets checked quotes; learning only through reviewed changes; schema-only database context | draft | Q2, Q9, Q10 |
+| [F-019](F-019-agents-and-runners.md) | **Agents and runners:** two core agents; review is a verify skill in a fresh sandbox; runners scored as harness + model pairs by offline replay graded by held-out merged tests; human-merged promotion; pinned by digest | draft | Q21 |
 
 **Statuses:** `draft` (still being argued) · `stable` (we rely on it) · `superseded` (replaced; link to the successor).

@@ -1,124 +1,139 @@
-# Agents and Runners — Design Draft v0
+# Agents and Runners
 
-> Status: **draft for review** · 2026-11-29 · Closes scope items "Roles and agent specs", "Runners for the autonomous lanes" and "Absorbing model and harness updates". Research: F-001, F-004, F-006, F-007, S-102, S-165, I-017, I-020, I-028. Q21 has **no source records yet**: the upgrade section rests on those and on [security](../security/README.md), and is marked *(unverified)* where a provider fact is assumed. Builds on: [factory-as-code](../factory-as-code/README.md), [runtime](../runtime/README.md), [identity](../identity/README.md), [telemetry](../telemetry/README.md), [signals](../signals/README.md), [agent requests](../agent-requests/README.md), ADR-0002, ADR-0003.
+> Final design, 2026-11-29, from [draft v0](drafts/v0.md) and reviews A, B, C in `drafts/`. Research: Q21 (S-388 to S-393; S-389 to S-393 are partial reads, S-392 abstract only), F-001, F-006, I-017, I-020, I-028. Builds on [factory-as-code](../factory-as-code/README.md), [runtime](../runtime/README.md), [identity](../identity/README.md), [security](../security/README.md), [signals](../signals/README.md), [telemetry](../telemetry/README.md) and [agent requests](../agent-requests/README.md). It points to their invariants and does not repeat them.
 
 ## Summary
-`core` ships **three agents**: `implementer`, `sre` and `reviewer`. Every other "role" in the research is a **skill**. An agent file is a short role card; procedures stay in skills and limits stay in Runner and Policy. A factory starts with **one runner**. A second pair (harness + model tier) is added only after it wins on **the client's own replayed work**: one new door action, `replay`, reruns approved briefs on a candidate runner, the score comes from fixed checks and telemetry cost, and a human merges the promotion (I-020). Version upgrades use the same path. Manifest delta: one optional Lane field.
+`core` ships **two agents**, `implementer` and `sre`. Every other role is a skill. No agent reviews or approves: fixed checks and people decide what merges, and a review brief written in a fresh sandbox can only ask for more review. A factory starts with **one runner**, pinned exactly. A new harness or model is a **candidate runner**. It is scored on the client's own past work by one action, `replay`, which publishes nothing and is graded by tests the candidate never saw. A person promotes it by merging a `.factory/**` change. Manifest delta: none.
 
 ## Service vs skill
-| The service enforces (holds with no skill loaded, ADR-0003) | Skills decide |
+| The service enforces (holds with no skill loaded, ADR-0003) | Skills and people decide |
 |---|---|
-| Which agent, runner, tools and skills a run gets, from the protected branch | How to triage, spec, implement, verify, review and raise |
-| Exact harness version and the pinned model behind a tier; a run does not start if either is unavailable (no fallback, security invariant 6) | Which items to replay and how to read the score |
-| Limits, ceilings, sandbox, egress | When to stop and ask |
-| A review run exports no commits and can only raise the merge tier | What the reviewer brief says |
-| A replay run never merges and never enters the digest | Whether a candidate is worth a pilot |
-| Model, tokens and cost per call, from the proxy log | — |
+| Which agent, runner, tools and skills a run gets, from the protected branch | How to triage, spec, implement and verify |
+| Exact pins: harness by digest, one model ID per tier. No start without both | Which candidate to try, and when |
+| The step after green checks starts with no harness session | What the review brief says |
+| A replay run publishes nothing; a fixed grader scores it | Whether the score justifies promotion |
+| Cost and tokens per call, from the proxy log | — |
 
-People merge every `.factory/` change (always-human path) and change the model map.
+People merge every `.factory/**` change and edit the model map.
 
 ## Roles
-F-001 named Triager/SRE, Implementer, Reviewer and FinOps. A role becomes an **agent** only when it needs its own context, tools or runner. Otherwise it is a skill: portable across harnesses (I-017), and no extra prompt to maintain.
+A role becomes an agent only when it needs its own tools, skills or runner. Otherwise it is a skill, portable across harnesses (I-017).
 
-| `core` agent | Lane | Does | Never |
+| `core` agent | Lane | Delivers | Never |
 |---|---|---|---|
-| `implementer` | development | Turns an approved brief into a pull request with evidence (F-007) | Approves, merges, edits `.factory/` |
-| `sre` | maintenance | Alerts, CI failures, dependency and security updates, cleanup (F-006) | The same; no production credential (decision 7) |
-| `reviewer` | both, after checks are green | Reads the brief and the diff in a fresh sandbox, checks the validation contract (I-023), writes the reviewer brief (I-021) | Writes code, lowers a tier (F-006) |
-
-The reviewer is a separate agent because F-001 principle 8 and F-007 need a second context that never saw the implementer's reasoning, and agents never call each other (identity). It runs last, so its cost is spent only on changes that passed everything cheaper (F-001 principle 4).
-
-**Skills, not agents:**
+| `implementer` | development | A pull request with evidence, from an approved brief | Approves, merges, edits `.factory/` |
+| `sre` | maintenance | Fixes for alerts, CI failures, dependency and security updates | The same; holds no production credential (decision 7) |
 
 | Role in the research | Where it lives |
 |---|---|
-| Triager | `core:triage`, the lane's `intake` step: tool-less, outputs a draft brief only ([signals](../signals/README.md)) |
-| Analyst, architect, planner | `core:interview`, `core:spec`, `core:plan`, loaded by the implementer or by a person's own agent (F-008) |
-| QA, validator | `core:verify` and the per-app `verify-<app>` (F-007); the reviewer loads them |
-| Onboarder, product starter | `core:onboard`, `core:new-product`, run by a person through a door |
-| Observer, cleanup, security scan | `raise` skill plus a `schedule` trigger on the maintenance lane ([agent requests](../agent-requests/README.md)) |
-| FinOps | Nobody: telemetry cost views and the digest |
-| Runner scoring | `core:score`, run by a person through a door |
+| Triager | `core:triage`, the lane's `intake` skill ([signals](../signals/README.md)) |
+| Analyst, architect, planner | `core:interview`, `core:spec`, `core:plan` |
+| Reviewer, QA | `core:verify` and the per-app `verify-<app>` |
+| Observer, security scan | The `raise` skill on a `schedule` trigger |
+| FinOps, runner scoring | Nobody: telemetry views and the `replay` table |
 
-A client that wants an architect or a domain reviewer writes a local agent or takes one from a pack, as the `startup` example already does.
+A client that wants an architect writes a local agent or takes one from a pack.
 
-## How a role is specified
-The Agent kind stays as it is. F-001's AgentSpec fields map onto existing places, so nothing is said twice:
+**Role card.** The Agent kind is unchanged. The body has at most **40 lines**: who you are, what you deliver, what you never do, when to stop, what evidence "done" needs. It names skills and never repeats them. It names no model, harness or vendor (ADR-0002) and no client facts. The limit is a lint in the pack's CI, not a schema rule. Stack facts live in the app's `AGENTS.md`, limits in Runner and Policy.
 
-| AgentSpec idea (F-001) | Where it lives |
+## Review
+- Merge is decided by merge tiers (fixed checks) and people. A run never approves or merges (identity 6).
+- When checks are green, the run resumes in a new sandbox from branch, brief and run log (runtime). The service restores **no harness session**, so `core:verify` reads the change without the plan that produced it and writes the review brief.
+- The service then sets the status `factory/verify`. The `core` policy lists it in `mergeTiers.*.require`. A missing, failed or limit-stopped step leaves it unset, so the change gets full review.
+- The brief is **advisory**: same model, same harness, and a diff can fool it. It can raise a tier, never lower one.
+
+## Runners
+- **Day one:** one runner, `default`: OpenCode on `tier/coding-mid`, for both agents. `core` names this tier only.
+- **A pin is exact.** `harness.version` maps to one registered digest with auto-update off, as tools do (security 7). A tier maps to one exact model ID [S-388]; local weights are pinned by digest. Preview models are not mapped: their notice can be two weeks [S-388].
+- **A map entry is write-once.** A new model gets a new tier name (`tier/coding-mid-2`), so every model change is a diff to `runners.<name>.model`. `core` sets no `ceilings.models`; a client lists its tiers locally.
+- **A second runner needs a score.** The harness moves results as much as the model, and cost far more, so public rankings do not transfer [S-392, S-393].
+
+## Scoring: replay
+`replay --runner <name>` (Ship level; the caller is the requester) reruns past work on the candidate and on the incumbent, in the **same sandbox and limits** [S-391].
+
+- **Set:** the newest merged items of the last 30 days that have an approved brief and merged test changes, including ones a person had to finish. Private and cancelled items are excluded. Each pair runs every item three times [S-390]. The set is fixed before the first run [S-389].
+- **Run:** the item's agent starts from the stored brief and `factory.app_commit`. It has no work item, so it publishes nothing (signals 3): no branch, no pull request, no client CI. It has no `raise` tool. Rows expire with the original.
+- **Grade (held-out):** in a fresh sandbox with no model, the service adds the merged change's test files to the candidate's diff and runs the baseline test command ([onboarding](../onboarding/README.md)). The tests were never in the checkout, and the sandbox cannot reach the forge.
+- **Bounds:** only tiers on the accepted provider and plan (security 6); `dataBoundaries` apply. At most 200 runs per set, each inside the Runner's `limits`; the worst-case cost is shown first. Replays wait behind live work, and the digest shows their spend. Spans carry `factory.trigger: replay`.
+
+| Measure | Use |
 |---|---|
-| Identity, mandate, exit criteria | Agent Markdown body |
-| Procedures | `skills` |
-| Stack facts, commands | The app's `AGENTS.md` (onboarding) |
-| Permitted paths | Policy `areas` and merge tiers |
-| Runtime limits | Runner `limits`, Policy `ceilings` |
-| Tools | `tools`, bounded by `ceilings.tools` |
+| Items passed 3 of 3, per pair | Decides |
+| Regressions: incumbent passed, candidate did not | Decides; a person reads each |
+| Cost and tokens per passed item | Decides |
+| Sandbox and install failures | Shown apart, never counted as fails [S-391] |
+| Sample size and its bound (no regressions in 10 still allows about one in four) | Printed |
 
-**Body rules** (a checklist in the pack's contribution guide, not a schema):
-1. At most 40 lines: who you are, what you deliver, what you never do, when to stop and ask, what "done" needs as evidence (F-001 principle 9).
-2. Name skills, never repeat their steps.
-3. No harness tool names, model names or vendor features (ADR-0002). The service writes the harness config (security).
-4. No rule that the service enforces is stated as if the prompt enforced it: prompts explain, ceilings bound (I-003).
-5. No client facts in `core` bodies. Clients change lists with `extends` and leave the body empty.
+**Promote rule (our default).** No unread regression. Passes higher by three items or more; or within two (a tie [S-392]) and cost lower. Otherwise keep the pin. Under ten items the table is advisory.
 
-## Runners per lane
-The path already exists: lane → agent → `runner`. No routing engine and no per-task model choice: the model decides inside a run, and plain manifests decide which pair runs (I-026).
+## Upgrades
+1. **Propose.** The pack update bot or a person opens a pull request adding `runners.next`, after the 7-day release age (security). One variable changes: harness or model [S-392]. A new provider first needs the compliance sheet.
+2. **Score.** A person runs `replay --runner next`.
+3. **Promote.** A second pull request sets `runners.default` to the candidate and removes `next`, with the table in it. Rollback is `git revert`: the old pin stays registered.
+4. **Retirement.** Providers give at least 60 days [S-388]. The model map carries `retiresOn`; from 60 days out the "Needs you" digest shows the pin every time. A forced move needs a five-item replay and no unread regression. **There is no automatic fallback:** past the date, runs queue (security 6).
 
-- **Day one: one runner, `default`.** OpenCode (MIT, many providers [S-097]) on `tier/coding-mid`. All three agents use it.
-- **Tier names** in `core` are three: `tier/coding-small`, `tier/coding-mid`, `tier/reasoning-high`. The deployment's model map binds each to one **exact model ID** on the pinned provider and plan (security) *(unverified: every provider offers dated IDs)*.
-- **A second runner needs evidence.** The best harness depends on the model [S-102], and harness changes drove most gains in 4 of 5 domains [S-165], so public benchmarks do not transfer. Typical second runners, each added only after a replay: a cheaper pair for dependency updates, a stronger pair for the reviewer.
-- **Choosing a harness:** open source first; runs headless in the sandbox with service-written config; reads Agent Skills (I-017); reports cost and turns; manages its own context well [S-165].
+Skill and prompt changes are not replayed; they use shadow agreement on live decisions (F-006, I-028). We try each upgrade on our own factory first. That decides what to propose, never what a client promotes.
 
-## Scoring a pair: replay
-**One action, `replay <work-item> --runner <name>`** (Ship level). The service starts the item's original lane and agent on the named runner, from the **approved brief and the app commit the original run started from**. Both are already stored: the brief at approval, the commit as `factory.app_commit`. Run logs last 30 days, so the replay set is the last 30 days of the client's own work, plus items still in flight (shadow on live work, I-028).
-
-- The answer is not in the checkout, and the sandbox has no forge credential: held-out by construction [S-165].
-- The run publishes a draft pull request on `factory/replay/**` so client CI runs. The service never merges it and closes it after scoring. It does not count against `maxOpenPRs`.
-- Spans carry the existing environment value `pilot`, so production cost views stay clean.
-- The candidate is an ordinary `runners.<name>` entry, merged by a human and bounded by `ceilings`.
-
-**Score** (`core:score` builds the table from the service's records; it judges nothing):
-
-| Measure | Source | Trust |
-|---|---|---|
-| Passed: required checks green, run `done` within limits | Service, CI | Truth |
-| Regressions: items the incumbent passed and the candidate failed | Paired per item | Truth |
-| Cost and tokens per passed change | Proxy log (telemetry) | Truth |
-| Limit stops, denied actions, wall-clock time | Run log | Truth |
-| Diff size against the merged original (I-025) | Git | Advisory |
-| Reviewer brief on five items, read by a person | Reviewer run | Advisory |
-
-**Promote rule:** no regression that a person has not read and accepted, and cost per passed change not higher unless the pass count rose. The rule is paired because small samples show no more. Promotion is a human-merged change to `runners` (I-020, decision 10). The score table goes in the pull request. Rollback is `git revert`.
-
-Skill and prompt changes cannot be replayed (only the protected branch is applied); they keep shadow agreement on live decisions (F-006 implication 5).
-
-## Upgrades: pin, then pilot
-1. **Pin.** `harness.version` is exact; a tier maps to an exact model ID. Nothing floats, so nothing changes under a client unannounced.
-2. **Propose.** The update bot that already opens pack pull requests opens one adding the new pair as `runners.next`, after the same 7-day age (security). A new model first gets a temporary tier, `tier/<name>-next`, in the model map and in `ceilings.models`.
-3. **Pilot.** A person replays the default set and `core:score` posts the table.
-4. **Promote.** A second pull request bumps the live runner and removes `next`. For a model, a person repoints the tier in the model map.
-5. **Forced changes.** A provider retiring a model, or a security fix in a harness, skips the wait but not the replay; a five-item replay is the floor. The digest shows any pin with a known end date *(unverified: providers publish dates in a readable form)*.
-
-Across clients: each factory pilots on its own work. We run every upgrade on our own factory first; that only tells us what to propose, never what to promote, and no client data moves (decision 14).
+## Invariants
+Existing: identity 6; signals 2 and 3; security 1, 2, 6 and 7; runtime 4; agent requests 1 and 2. New:
+1. The step after green checks starts with no harness session.
+2. A harness runs only as registered, by digest; a model ID behind a tier never changes.
+3. A replay run has no work item, no `raise` and no forge effect, and waits behind live work.
+4. A replay is graded only by the service, with tests from the merged original.
 
 ## Defaults per size
 | | Solo (1–5) | Startup (5–30) | SMB (50–150) |
 |---|---|---|---|
-| Runners | `default` | `default`, plus one after a replay | Per lane, each after a replay |
-| Replay set (our default) | 10 items | 20 | 30, spread over apps |
-| Who replays and merges | The founder | Two people | Code owners |
-| Upgrade rhythm | When the bot proposes; batch monthly | The same | Client's change calendar |
+| Agents | `core` two | + local agents on a named need | + pack agents |
+| Runners | `default` | `default`; one more after a replay | Per lane, each after a replay |
+| Replay set | 10 items | 20 | 30, across apps |
+| Upgrade path | Merge `next`, run `replay`, read one table, merge or close; monthly at most | Two people | Code owners; change calendar |
+| Too few items | Under 5: keep the pin. If forced, the founder reads every pull request (nothing auto-merges) | The same | Not expected |
+| Providers | One | One | A second only with the compliance sheet |
 
-## Proposed delta
-| Where | Change | If refused |
+## New surface
+One door action (`replay`), one grader step, one status (`factory/verify`), one trigger value in telemetry, one model-map key (`retiresOn`), two digest lines, one pack lint, four invariants. No kind, field or ceiling. Named use: the owner's scope items "runners scored as pairs" and "pin, then pilot".
+
+## Values check
+| # | Test | Result |
 |---|---|---|
-| Manifest, Lane | One optional field, `review` (Agent ref). The service runs it once the fixed checks are green | The brief comes from `core:verify` inside the implementer's run; plan-stripped review is lost |
-| Service | One action, `replay`, and one invariant: "a replay run never merges, never enters the digest and counts against no review budget" | No per-client scoring; upgrades go live unpiloted |
-| Telemetry | None: `pilot` is set per run instead of per deployment | — |
+| 1 | Surface counted, tied to named uses | Pass: list above. Replay is heavier than a pilot lane; it closes a safety gap (unscored pairs on live work, forced moves unpiloted) |
+| 2 | Own tool, same actions on every door | Pass: `replay` is a door action |
+| 3 | Vendor replaceable by configuration | Pass: tiers and harness type only |
+| 4 | Nothing written that a proven project provides | Pass: harnesses, Agent Skills, git and Langfuse views are borrowed |
+| 5 | Holds if the agent is fooled | Pass: no brief means full review; the grader is held-out |
+| 6 | Finishes alone; widening needs a human merge | Pass: runner and model changes are `.factory/**` diffs |
+| 7 | Non-engineer, no local setup | Pass |
+| 8 | Evidence from an executed run | Pass: the table is in the promotion pull request |
+| 9 | Client holds and understands it | Pass: pins, set and scores are the client's |
 
-No new kind, no ceiling, no promotion field (stays deferred), no routing table.
+## Decisions from review
+| Issue | Reviewer | Decision | Why |
+|---|---|---|---|
+| Three agents, Lane `review` field | A, B, C | Two agents; `core:verify` after green, no session | No client named it; safety rests on merge tiers |
+| Reviewer fails open | C | `factory/verify` in `require`; brief advisory | Fail closed with an existing field |
+| Replay vs pilot lane vs offline | A, B, C | Offline `replay`, nothing published | Pilot lane is unpaired, single-run and slow for a solo; publishing broke signals 3 |
+| Side effects, private items, `raise` | A, C | No work item, no forge write, no `raise` | Three blockers closed by one rule |
+| Self-graded "passed" | A, C | Merged tests, applied by the service | Held-out by construction |
+| Merged-only set, small samples | C | Both pairs re-run three times; bound printed; tie band | The incumbent no longer passes by construction |
+| Probation | C | Cut | Merge tiers do not depend on the runner; revert is one click |
+| Maintenance events | A | Brief items only in v1 | Events cannot be reproduced; reopen on a named need |
+| Model repoint outside git | A | Write-once map entries | Promotion becomes a reviewed, revertible diff |
+| `-next` tier vs `ceilings.models` | A | `core` sets none | Intersect would block a local tier |
+| Replay cost | C | Run cap, queue order, digest line | No new field |
+| New provider in a pilot | C | Refused (security 6) | No terms accepted |
+| Retirement stops lanes | C | `retiresOn`, digest; no paging, no fallback | 60 days of weekly reminders; fallback would break security 6 |
+| Harness tags mutable | C | Digest, auto-update off | Same rule as tools |
+| Per-run `pilot`, `core:score`, extra tiers | A, B | Cut; a trigger value | Existing attributes do it |
+| I-028 for small clients | A | Advisory under ten items | Matches the adopted verdict |
+| Scheduled drift replay [S-388] | — | Cut | Digest pass rate and cost show drift |
+| 40 lines | B, C | Pack CI lint | A check, not a schema |
+| S-165 overread | A | Replaced by S-390 to S-393 | Read sources |
 
-## Open questions and spikes
-1. *(spike)* The four harness types run headless with service-written config and load the same skills unchanged.
-2. *(spike)* Replay from a 30-day-old commit: package drift and the 7-day release age may break installs.
-3. Read Q21 sources (provider deprecation policies) before this leaves draft.
+## Spikes before build
+1. The baseline command list runs the merged tests with no model.
+2. A 30-day-old commit still installs under the 7-day release age.
+3. The four harness types run headless from service-written config and load the same skills.
+
+## Owner questions
+Business only: is the monthly upgrade pilot part of a retainer, or the client's own task?

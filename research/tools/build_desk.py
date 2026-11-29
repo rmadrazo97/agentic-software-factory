@@ -48,6 +48,7 @@ SUMMARY = {
     "F-016": "The service exports plain OpenTelemetry to Langfuse. One run is one trace; only allow-listed fields leave; every security event is mapped; the sandbox emits nothing.",
     "F-017": "A new product is an ordinary app that starts empty: pitch, client-owned accounts, a human scaffold commit, onboarding, a walking skeleton, a baseline checklist, then a human go-live gate. One skill, no packs in v1.",
     "F-018": "Context is Markdown in the client's git only. Anyone asks through any door and gets checked quotes. Context learns only through reviewed pull requests; no memory store.",
+    "F-019": "Two core agents. Runners are scored as harness + model pairs by offline replay on the client's own work, graded by held-out tests. A person merges promotions; harnesses are pinned by digest.",
     "F-004": "Doors, not a harness. The factory is a headless service; people use their own agents (Claude Code, Codex, Cursor, Claude, ChatGPT) and reach it through a CLI, a remote MCP server and a chat gateway. Harnesses only run the autonomous lanes.",
 }
 findings = []
