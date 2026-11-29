@@ -116,7 +116,7 @@ The **inputs** of our research. One record per source, each with a permanent ID 
 | S-137 | [Where Do AI Coding Agents Fail? An Empirical Study of Failed Agentic Pull Requests in GitHub](papers/learning-ehsani-where-do-ai-coding-agents-fail.md) | ✅ | Q22 |
 | S-141 | [The Maintainability Gap: AI Code Quality in 2026](papers/sustain-gitclear-maintainability-gap-2026.md) | 🟡 | Q22 |
 
-## Social posts (X, Hacker News) (`social/`), 6
+## Social posts (X, Hacker News) (`social/`), 7
 
 | ID | Source | Status | Agenda |
 |---|---|---|---|
@@ -126,6 +126,7 @@ The **inputs** of our research. One record per source, each with a permanent ID 
 | S-057 | [What Happens When Everyone in Your Company Can Ship Code?](social/ashesh-jain-coram-everyone-ships-code.md) | ✅ | Q9 |
 | S-060 | [Garry Tan on X: the gstack launch thread (March 2026) and the Capy "software factory" posts (Sept–Oct 2026)](social/garrytan-gstack-launch-and-capy-x-posts.md) | 🟡 | Q9 |
 | S-080 | [Harvard researchers find AI coding agents shifted the bottleneck to code review (Hacker News discussion)](social/hn-ai-agents-shifted-bottleneck-to-code-review.md) | ✅ | Q9 |
+| S-165 | [Top AI Papers of the Week (DAIR.AI, 2026-11-29)](social/dair-ai-top-papers-week-2026-11-29.md) | ✅ | Q8, Q22, Q23 |
 
 ## Platforms and repositories (`platforms/`), 54
 

@@ -18,7 +18,9 @@ Everything the factory must cover, with a traffic light per item. Updated with e
 | Ways of working | Sizing autonomous work to review capacity | 🟢 | F-003, F-006 |
 | Quality | Autonomous merge: auto-ship high-confidence work, route the rest to humans, learn the criteria | 🟢 | F-006 |
 | Quality | Reviewer brief instead of raw diffs | 🟢 | F-006 |
+| Quality | Necessity pruning: remove unneeded parts of agent changes | 🟡 | S-165, I-025 |
 | Learning | Code health: cleanup agents and duplication tripwires | 🟡 | F-006 |
+| Learning | Self-improvement judged on held-out cases; prune unused lessons | 🟡 | S-165, I-027, I-028 |
 | Doors | Doors, not a harness | 🟢 | ADR-0003 |
 | Doors | CLI for engineers | 🟢 | ADR-0003 |
 | Doors | MCP for everyone else | 🟢 | ADR-0003 |
@@ -50,7 +52,7 @@ Everything the factory must cover, with a traffic light per item. Updated with e
 | Security & governance | Prompt injection through the doors | 🔴 | Q17 |
 | Security & governance | Compliance: SOC 2, DPAs, EU AI Act | 🔴 | Q18 |
 | Security & governance | Legal and IP | 🔴 | Q7 |
-| Operations | Cost per change and token budgets | 🟡 | F-001, Q4 |
+| Operations | Cost per change and token budgets | 🟡 | F-001, Q4, I-026 |
 | Operations | Model provider terms | 🔴 | Q14 |
 | Operations | On-call: who answers at 3 a.m. | 🔴 | Q16 |
 | Client delivery | Handover and client understanding | 🟡 | Q6 |
