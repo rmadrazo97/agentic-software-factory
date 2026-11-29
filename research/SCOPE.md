@@ -32,6 +32,7 @@ Everything the factory must cover, with a traffic light per item. Updated with e
 | Intake & specs | Customer signals as direct input; trace request to commit | 🟡 | F-005 |
 | Intake & specs | Turning client intent into specs | 🟢 | F-008 |
 | Intake & specs | Onboarding an existing codebase | 🟢 | F-010, I-035, I-036 |
+| Intake & specs | History analysis: learn how work is done, keep good practices, fix bad ones | 🟡 | onboarding draft, research in progress |
 | Intake & specs | Multiple apps in one factory, with shared context | 🟢 | F-010, I-037, I-038 |
 | Agents | Stack-agnostic: declare stacks and environments as code | 🟢 | F-010, I-037, I-039 |
 | Intake & specs | Starting a new product | 🔴 | — |
