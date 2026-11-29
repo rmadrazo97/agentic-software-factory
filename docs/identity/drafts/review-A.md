@@ -16,7 +16,7 @@
 
 **6. Docker MCP Gateway is misdescribed (§2).** S-307: it injects declared secrets into MCP *server* containers; no placeholders; egress not denied by default; single vendor, no foundation. OpenShell matches but is 0.x with no named production users. **Fix:** default to Envoy `credential_injector` (the pattern in S-298; add a source record for Envoy); OpenShell as candidate; drop the Gateway from this row.
 
-**7. "Every token names person and agent" is false.** Installation tokens act as `app[bot]` and carry no user; OpenBao leases carry neither [S-293, S-294]. **Fix:** say "every issue is recorded with both"; the service computes the intersection, or uses user-to-server tokens (8 h, native user ∩ app) [S-293].
+**7. "Every token names person and agent" is false.** Installation tokens act as `app[bot]` and carry no user; OpenBao leases carry neither [S-293, S-294]. **Fix:** say "every issue is recorded with both"; consider user-to-server tokens (8 h, user ∩ app) [S-293].
 
 **8. "Never more than the person who asked" contradicts F-005.** Propose-level people (support, sales) may have no repo access, yet their runs read the repo. **Fix:** levels bound write and merge reach; `Policy.apps`, `readers` and `dataBoundaries` bound reads.
 
@@ -24,7 +24,7 @@
 
 **10. `ceilings.credentials` is incomplete.** Ceilings are not per-lane in the spec; "named lanes" for production has no field. Unset means "no constraint": add a built-in default (none), a validation rule and a combine row (**intersect**).
 
-**11. "Unless a person grants more" (§7) loosens Policy.** Levels come from the protected branch and only intersect. **Fix:** external agents stay at Propose; only a Policy change raises them. Same for §6: a grant can never exceed a ceiling.
+**11. "Unless a person grants more" (§7) loosens Policy.** Levels come from the protected branch and only intersect. **Fix:** external agents stay at Propose; only a Policy change raises them. Grants never exceed a ceiling.
 
 **12. Merge authority is missing.** The spec says agent credentials cannot approve or merge always-human paths, and autonomous lanes never approve their own gates. **Fix:** run tokens get no merge or approve permission; the service merges under a separate identity after F-006 checks.
 
@@ -42,4 +42,4 @@
 **19.** OpenBao is OpenSSF **Sandbox**; GitLab comes from a news page, not the adopters list [S-311].
 **20.** GitHub-signed commits need API commits with no custom author [S-312, partial read]; harnesses commit with git.
 **21.** Okta, and Entra over SPIFFE, have no source.
-**22.** Say the draft revises F-004 to "act *for*" (delegation) [S-300]. CI test credentials (GitHub OIDC [S-293]) are missing.
+**22.** Say the draft revises F-004 to "act *for*" (delegation) [S-300].
