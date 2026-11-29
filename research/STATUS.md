@@ -68,6 +68,7 @@ Questions we still want sources for, ordered by how much they block the design. 
 | Q23 | How does the factory build its own QA gates per project (method, test cases, runtime: VM, browser, mobile device, CI) and attach visual evidence, without shipping these tools built in? | Phase 3, 4, 5 | **Answered in draft by [F-007](findings/F-007-self-built-qa-gates.md)**; ideas I-022 to I-024 |
 | Q24 | How is the whole factory defined as code: versioned YAML manifests with templates, inheritance, references to prompts, skills and tools, installable packages, pinning and validation (inspired by Kubernetes, Helm, Compose)? | Phase 4, 5 | **Answered by [F-009](findings/F-009-factory-as-code.md)** and the [spec](../docs/factory-as-code/README.md); [ADR-0004](../docs/adr/0004-factory-as-code.md) proposed |
 | Q25 | How do requests raised by factory agents (bugs, improvements, changes) enter the factory without flooding it: evidence, dedupe, priority, budgets, triage, routing? | Phase 3, 4 | Research in progress (2026-11-29): products with agent-raised work, controlling it |
+| Q26 | Identity and access: how do agents get short-lived, scoped credentials to implement and test without waiting on humans, with attribution (agent vs human), on-behalf-of consent, and agent-to-agent trust? | Phase 5, 6 | Research in progress (2026-11-29): workload identity, authorization/OBO/consent, agent trust and secret brokering |
 
 ---
 
