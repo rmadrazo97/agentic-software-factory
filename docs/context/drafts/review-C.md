@@ -2,7 +2,7 @@
 
 > 2026-11-29 · against [v0](v0.md) and the [values](../../values/README.md)
 
-**Values tests:** 1–4, 6, 7 yes · **5 no** (B1–B5) · **8 no** (B6, B7) · 9 yes, with a gap (D5).
+**Values tests:** 1–4, 6, 7 yes · **5 no** (B1–B5) · **8 no** (B6, B7) · 9 yes, with a gap (D4).
 
 ## Blockers
 
@@ -32,7 +32,7 @@
 - **D1. Poison in a feature PR.** The "changes what agents read" label must mark any pull request touching never-auto-merge paths. Each learned line names its source author.
 - **D2. Wrong certified context.** One rule: code wins; on conflict the run follows the code and raises a gap.
 - **D3. Cost.** `ask` has no cap: one chat loop drains the model key and queues builds. Fixed default: 20 per person per day. Schedule lanes skip when nothing merged since the last run.
-- **D5. When we leave.** `ask` and the lanes stop; files rot silently. Hand over a ten-line git script that lists stale files.
+- **D4. When we leave.** `ask` and the lanes stop; files rot silently. Hand over a ten-line git script that lists stale files.
 
 ## Defaults per size
 
