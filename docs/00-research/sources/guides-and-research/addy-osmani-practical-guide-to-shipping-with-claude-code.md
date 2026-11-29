@@ -96,6 +96,8 @@ The post is a hands-on playbook for handing the follow-up work after opening a p
 - Risk tiers set by a classifier from the change, not the author: low (none required after green automated checks), medium (one person), high (two people). CI workflow files always need a person. An agent's approval never fills a human slot.
 - Convergence: one PR went through more than 50 overnight review/fix rounds. They now have a **round cap: after three rounds the reviewer asks the author to reconsider the approach**, plus diff-only re-review and no repeated findings.
 
+> Text cross-checked on 2026-11-29 against a full copy of the X article you provided; the notes above match it. The replies under the post have nothing relevant.
+
 ## Key quotes
 1. "Claude Ship is three agents that tackle this work: Code Review, PR Steward (beta), and Claude Approvals (beta)." (The post-PR process)
 2. "It also pushes at most 3 times for a given issue, and then reports the attempted solutions." (Claude escalates bigger calls to you)

@@ -48,6 +48,15 @@ The article argues that prompt, context, loop and harness engineering are not sy
 
 **10 Learning path** (images, not inspected) and **Bottom line**: four layers of one stack. Karpathy named the context crisis, Cherny the loop shift, and production teams name the harness when benchmarks move without new models. Ask "Which layer is actually failing?" Ends with self-promotion links.
 
+### Additional details (from your full copy)
+- **Web analogy** used in the article: Prompt = the copy on one button label; Context = the full page layout plus the data fetched for that view; Loop = the user journey, e.g. a multi-step checkout; Harness = browser, server, database, auth and error handling.
+
+### Discussion under the post (replies, 2026-11-09 to 11-11)
+- **"The layer under all four" (Halfcycle, @Halfcycleai):** all four layers answer *how*; none asks *what should be built*. An agent repeating one mistake all night is often chasing a goal nobody checked. The missing layer is "the decisions nobody made", settled before any code. *(The reply also promotes the poster's product.)* **Relevant to our biggest gap: the discovery → spec stage that sits in front of the four layers.**
+- The other replies are general praise with no substance.
+
+> Text cross-checked on 2026-11-29 against a full copy you provided; the notes above match it.
+
 ## Key quotes
 1. "Nesting rule: Harness implements loops → each loop step assembles context → context contains prompts" (§01)
 2. "A team that rewrites prompts when the harness has no verification step will never fix silent failure loops." (intro)
