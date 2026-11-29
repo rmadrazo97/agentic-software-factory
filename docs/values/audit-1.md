@@ -54,11 +54,13 @@ From [audit 2](audit-2.md) and the context and agents follow-ups, where they tou
 
 | Item | Outcome |
 |---|---|
-| "No run until accepted" vs triage | Fixed in the spec: only the triage that drafts the brief runs first. Signals and agent-requests wording is outside these files |
 | Mask omits card-like numbers | Fixed: spec |
 | Never-auto-merge list copied without a pointer | Fixed: spec line is the norm and points to security |
 | Four CI checks missing from identity and onboarding | Fixed: identity "CI is a credential path too"; onboarding level 3 |
 | "Dumps are encrypted" only in security | Fixed: runtime, Postgres on one host |
 | Context: `ask` in the spec, `factory ask`, onboarding §9 | Fixed: one invariant line, a door-actions note under CLI, a decisions row; "run lessons" left onboarding's deferred list |
 | Agents: no harness session after green | Fixed: runtime now says session export is never used for that step. The spec already carried the agents line |
-| Run log is the audit record but expires after 30 days | Left for the owner |
+| Run log is the audit record but expires after 30 days | Fixed: runtime, Postgres on one host, per decision 27 (text 30 days; text-free audit rows 12 months; traces follow the backend, decision 28). Owner may veto the 12 |
+| Acceptance gate wording (decision 23) | Fixed: "no run except triage" in the spec and identity (Agent to agent); triage is the only pre-accept reader and has no tools |
+| Spec mask and never-auto-merge list against signals and security | Checked: both now match word for word |
+| `sbx` values exception (decision 31) | Recorded in the decision log; runtime points to the licence check |

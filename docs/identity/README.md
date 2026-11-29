@@ -63,7 +63,7 @@ Agents implement and test without stopping for a human, because **the sandbox ho
 
 ## Agent to agent
 - Inside the factory agents never call each other: the service passes work between runs.
-- External agents enter through the MCP door as OAuth clients [S-299, S-306]. They stay at Propose; only a Policy change raises that. Their items follow the agent-raised invariants (no run until a human accepts, never auto-merge) and their text is data.
+- External agents enter through the MCP door as OAuth clients [S-299, S-306]. They stay at Propose; only a Policy change raises that. Their items follow the agent-raised invariants (no run except triage until a human accepts; triage is the only pre-accept reader and has no tools; never auto-merge) and their text is data.
 - Third-party MCP servers use their own authorization server [S-299]. Their tokens are registered credentials like any other.
 
 ## Lethal trifecta
