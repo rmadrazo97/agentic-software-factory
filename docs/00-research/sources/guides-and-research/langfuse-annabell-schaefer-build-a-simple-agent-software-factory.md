@@ -52,6 +52,12 @@ Schäfer proposes a smaller, high-ROI alternative to fully autonomous software f
 
 **Differences between X and blog versions:** the blog version (Nov 24) orders the two levers the other way (error analysis first) and words a few sentences slightly differently ("many teams struggle to find time"). Otherwise the content, templates and steps match.
 
+### Discussion under the post (replies, 2026-11-26)
+- **Paired eval cases (Javier, @AngleRelay):** when a gray-area failure goes into the eval set, also add a near-identical case where the behavior was *fine*, changing one fact between the two. Running both before merge shows the fix catches the failure without breaking the good case. *Worth adopting in our graduation protocol.*
+- **Hard gates in code (Gerard Sans, @gerardsans):** links his post arguing that policy must be enforced in code (e.g. staged AST checks) that no agent can override, even after a human clicks "Approve". "Let the prompt explain a rule, never enforce one." *Supports our deterministic-first principle.*
+
+> Text cross-checked on 2026-11-29 against a full copy you provided; the notes above match it.
+
 ## Key quotes
 1. "A smaller, high-ROI starting point is an agent improver: a scheduled coding agent connected to your Langfuse traces that sweeps production daily, calibrates taste on gray areas, and turns approved fixes into PRs." (intro)
 2. "You don't need a heavier bot to get better PRs. Just richer traces." (Lever 1)
