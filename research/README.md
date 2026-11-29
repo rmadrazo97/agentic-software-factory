@@ -12,10 +12,11 @@ research/
 ├── ideas/           3. IDEAS     ideas you like (from sources or your own), ID I-NNN
 ├── findings/        4. OUTPUTS   reasoned conclusions that cite sources and ideas, ID F-NNN
 ├── STATUS.md        5. STATUS    coverage map, research agenda (open questions), pending items
-└── desk.html        CONTROL PANEL  source of the visual Research Desk (published as a private claude.ai artifact)
+├── desk.html        CONTROL PANEL  the visual Research Desk (published as a private claude.ai artifact)
+└── tools/           build_desk.py regenerates desk.html from these files (research tooling, not framework code)
 ```
 
-**Research Desk:** a visual control panel of everything here, where you can also record idea verdicts, answers and inbox links that Claude reads back: https://claude.ai/artifact/UAyrz3QCVXmdXDzbFqVPzJ (private to you). Claude republishes it whenever the research changes.
+**Research Desk:** https://claude.ai/artifact/UAyrz3QCVXmdXDzbFqVPzJ (private to you). Home shows the design stages; the Research stage lists findings, ideas, open questions and all sources. Rebuild with `python3 research/tools/build_desk.py` and republish after each research change.
 
 ## The workflow
 

@@ -1,0 +1,76 @@
+#!/usr/bin/env python3
+"""Build research/desk.html (the Research Desk) from the repo's research files."""
+import glob, json, os, re, sys
+
+REPO = sys.argv[1] if len(sys.argv) > 1 else "/home/user/agentic-software-factory"
+R = os.path.join(REPO, "research")
+GH = "https://github.com/rmadrazo97/agentic-software-factory/blob/claude/upbeat-clarke-9lexc9/"
+TYPES = [("talks", "Talks & videos"), ("articles", "Articles & guides"), ("papers", "Papers"),
+         ("social", "Social posts"), ("platforms", "Platforms & repos"), ("ai-syntheses", "AI syntheses (secondary)")]
+YOURS = {"S-002", "S-013", "S-015", "S-034", "S-010", "S-033"}
+
+def meta(txt, key):
+    m = re.search(r"\*\*" + re.escape(key) + r":\*\*\s*([^\n·]*)", txt)
+    return m.group(1).strip() if m else ""
+
+# ---- sources
+sources = []
+for folder, label in TYPES:
+    for f in sorted(glob.glob(os.path.join(R, "sources", folder, "**", "*.md"), recursive=True)):
+        txt = open(f, encoding="utf-8").read()
+        sid = meta(txt, "ID")
+        if not sid.startswith("S-"):
+            continue
+        st = meta(txt, "Retrieval status")[:2].strip()
+        st = {"✅": "full", "🟡": "partial", "🔴": "missing"}.get(st, "secondary" if folder == "ai-syntheses" else "full")
+        agenda = meta(txt, "Agenda")
+        sources.append(dict(id=sid, t=txt.split("\n", 1)[0].lstrip("# ").strip(), type=folder, st=st,
+                            q=re.findall(r"Q\d+", agenda), mine=sid in YOURS,
+                            url=GH + os.path.relpath(f, REPO)))
+sources.sort(key=lambda s: int(s["id"][2:]))
+
+# ---- findings
+SUMMARY = {
+    "F-001": "A factory that pays off is governed, verifies with deterministic checks first, traces every run and turns human judgment into checks. Organized in six planes.",
+    "F-002": "Every cited source exists and the architecture holds, but many numbers and attributions in the AI-generated documents were wrong. Quote only primary sources.",
+}
+findings = []
+for f in sorted(glob.glob(os.path.join(R, "findings", "F-*.md"))):
+    txt = open(f, encoding="utf-8").read()
+    fid = os.path.basename(f)[:5]
+    title = txt.split("\n", 1)[0].lstrip("# ").split(":", 1)[-1].strip()
+    status = (meta(txt, "Status") or "draft").split()[0]
+    summ = SUMMARY.get(fid)
+    if not summ:
+        m = re.search(r"## Conclusion\s*\n+(.+?)\n\n", txt, re.S)
+        summ = m.group(1).strip().replace("\n", " ") if m else ""
+        summ = re.sub(r"\[([^\]]+)\]\([^)]+\)", r"\1", summ).replace("**", "")
+        if len(summ) > 260: summ = summ[:257].rsplit(" ", 1)[0] + "…"
+    findings.append(dict(id=fid, t=title, st=status, s=summ, url=GH + os.path.relpath(f, REPO)))
+
+# ---- ideas
+ideas = []
+for f in sorted(glob.glob(os.path.join(R, "ideas", "I-*.md"))):
+    txt = open(f, encoding="utf-8").read()
+    ideas.append(dict(id=os.path.basename(f)[:5], t=txt.split("\n", 1)[0].split(":", 1)[-1].strip(),
+                      st=(meta(txt, "Status") or "candidate").split()[0], url=GH + os.path.relpath(f, REPO)))
+
+# ---- open questions
+status_md = open(os.path.join(R, "STATUS.md"), encoding="utf-8").read()
+questions = []
+for line in status_md.split("\n"):
+    m = re.match(r"\|\s*(Q\d+)\s*\|\s*([^|]+)\|", line)
+    if m:
+        q = re.sub(r"\[([^\]]+)\]\([^)]+\)", r"\1", m.group(2)).strip()
+        questions.append(dict(id=m.group(1), t=q))
+for q in questions:
+    q["t"] = re.sub(r"\s*\((?:Pricing follows|reframed)[^)]*\)", "", q["t"]).replace(" (reframed after the advisor review)", "").strip()
+gaps = [q for q in questions if int(q["id"][1:]) >= 11]
+questions = [q for q in questions if int(q["id"][1:]) < 11]
+
+data = dict(sources=sources, findings=findings, ideas=ideas, questions=questions, gaps=gaps,
+            types=TYPES, asof="2026-11-29")
+tpl = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "desk-template.html"), encoding="utf-8").read()
+out = tpl.replace("/*DATA*/", json.dumps(data, ensure_ascii=False).replace("<", "\\u003c"))
+open(os.path.join(R, "desk.html"), "w", encoding="utf-8").write(out)
+print(f"desk.html: {len(sources)} sources, {len(findings)} findings, {len(ideas)} ideas, {len(questions)} questions, {len(gaps)} gaps")

@@ -1,0 +1,175 @@
+<title>Factory Research Desk</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans+Condensed:wght@500;600;700&family=IBM+Plex+Sans:wght@400;500;600&display=swap">
+<style>
+/* Layout: a single column. Home is the line of stages; each stage opens its own page. */
+:root{
+  --bg:#EDF0EE; --panel:#F8FAF9; --panel-2:#E4E9E6; --ink:#15201C; --muted:#56645E; --line:#CFD7D3;
+  --accent:#0D6C77; --accent-soft:#D3E8EA; --ok:#2C7A4C; --ok-bg:#DCEFE3; --warn:#A86B12; --warn-bg:#F6E8CF; --none:#9AA49F;
+  --f-display:"IBM Plex Sans Condensed","Arial Narrow",system-ui,sans-serif;
+  --f-body:"IBM Plex Sans",system-ui,-apple-system,"Segoe UI",sans-serif;
+  --f-mono:"IBM Plex Mono",ui-monospace,Menlo,monospace;
+}
+@media (prefers-color-scheme: dark){:root:not([data-theme="light"]){
+  --bg:#0F1513; --panel:#161F1C; --panel-2:#1D2824; --ink:#E1E9E5; --muted:#97A59F; --line:#2B3732;
+  --accent:#55B7C0; --accent-soft:#16363A; --ok:#62C690; --ok-bg:#163226; --warn:#E3AA4C; --warn-bg:#3A2C12; --none:#5E6A65; color-scheme:dark}}
+:root[data-theme="dark"]{
+  --bg:#0F1513; --panel:#161F1C; --panel-2:#1D2824; --ink:#E1E9E5; --muted:#97A59F; --line:#2B3732;
+  --accent:#55B7C0; --accent-soft:#16363A; --ok:#62C690; --ok-bg:#163226; --warn:#E3AA4C; --warn-bg:#3A2C12; --none:#5E6A65; color-scheme:dark}
+*{box-sizing:border-box}
+body{background:var(--bg);color:var(--ink);font:15px/1.5 var(--f-body)}
+a{color:var(--accent)}
+h1,h2,h3{font-family:var(--f-display);margin:0;line-height:1.15;text-wrap:balance}
+.wrap{max-width:860px;margin:0 auto;padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px));padding-block:28px 64px;display:grid;gap:22px}
+.top{display:flex;justify-content:space-between;align-items:baseline;gap:12px;flex-wrap:wrap}
+.top h1{font-size:26px}
+.top .asof{font:12px var(--f-mono);color:var(--muted)}
+.back{font:600 13px var(--f-display);letter-spacing:.06em;text-transform:uppercase;text-decoration:none}
+.lede{margin:4px 0 0;color:var(--muted);max-width:62ch}
+.eyebrow{font:600 11px var(--f-display);letter-spacing:.12em;text-transform:uppercase;color:var(--muted)}
+/* stages */
+.stages{list-style:none;margin:0;padding:0;display:grid;gap:0}
+.stage{display:grid;grid-template-columns:42px minmax(0,1fr) auto;gap:14px;align-items:center;padding:14px 16px;background:var(--panel);border:1px solid var(--line);border-top-width:0;text-decoration:none;color:inherit}
+.stages li:first-child .stage{border-top-width:1px;border-radius:6px 6px 0 0}
+.stages li:last-child .stage{border-radius:0 0 6px 6px}
+.stage:hover{background:var(--panel-2)}
+.num{width:34px;height:34px;border-radius:50%;display:grid;place-items:center;font:600 14px var(--f-mono);border:2px solid var(--none);color:var(--muted)}
+.stage.active .num{border-color:var(--accent);color:var(--accent)}
+.stage.draft .num{border-color:var(--warn);color:var(--warn)}
+.stage h2{font-size:18px}
+.stage p{margin:2px 0 0;font-size:13.5px;color:var(--muted)}
+.chip{display:inline-flex;align-items:center;font:500 12px var(--f-body);padding:2px 9px;border-radius:999px;background:var(--panel-2);color:var(--muted);white-space:nowrap}
+.chip.active{background:var(--accent-soft);color:var(--accent)} .chip.draft,.chip.candidate,.chip.partial{background:var(--warn-bg);color:var(--warn)}
+.chip.stable,.chip.adopted,.chip.full,.chip.accepted{background:var(--ok-bg);color:var(--ok)}
+/* research page */
+.funnel{display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:15px}
+.funnel b{font:600 26px/1 var(--f-display);font-variant-numeric:tabular-nums;margin-right:4px}
+.funnel .step{background:var(--panel);border:1px solid var(--line);border-radius:6px;padding:10px 14px;display:flex;align-items:baseline}
+.funnel .arr{color:var(--muted)}
+section{display:grid;gap:10px}
+section > h2{font-size:20px}
+.list{display:grid;gap:8px}
+.item{display:grid;grid-template-columns:56px minmax(0,1fr) auto;gap:12px;align-items:start;padding:12px 14px;background:var(--panel);border:1px solid var(--line);border-radius:6px}
+.item .id{font:500 12.5px var(--f-mono);padding-top:2px}
+.item h3{font-size:16px;font-family:var(--f-body);font-weight:600}
+.item p{margin:3px 0 0;font-size:14px;color:var(--muted)}
+.rows{display:grid}
+.row{display:grid;grid-template-columns:52px minmax(0,1fr) auto;gap:10px;align-items:baseline;padding:7px 0;border-bottom:1px solid var(--line);font-size:14px}
+.row:last-child{border-bottom:0}
+.row .id{font:500 12px var(--f-mono);color:var(--muted)}
+.row a.t{color:inherit;text-decoration:none;overflow-wrap:anywhere}
+.row a.t:hover{text-decoration:underline}
+.dot{width:9px;height:9px;border-radius:50%;display:inline-block;background:var(--none)}
+.dot.full{background:var(--ok)} .dot.partial{background:var(--warn)}
+details{background:var(--panel);border:1px solid var(--line);border-radius:6px;padding:4px 14px}
+summary{cursor:pointer;padding:9px 0;font-weight:600;display:flex;justify-content:space-between;gap:10px}
+summary span{font:500 12.5px var(--f-mono);color:var(--muted)}
+details[open] summary{border-bottom:1px solid var(--line)}
+.qs{margin:0;padding:0;list-style:none;display:grid;gap:6px}
+.qs li{display:grid;grid-template-columns:44px minmax(0,1fr);gap:8px;padding:9px 12px;background:var(--panel);border:1px solid var(--line);border-radius:6px;font-size:14px}
+.qs .id{font:500 12px var(--f-mono);color:var(--muted);padding-top:1px}
+.qs .new{border-left:3px solid var(--warn)}
+.empty{padding:22px;border:1px dashed var(--line);border-radius:6px;color:var(--muted);text-align:center}
+.yours{font:500 11px var(--f-body);color:var(--accent);margin-left:6px}
+.legend{display:flex;gap:14px;flex-wrap:wrap;font-size:12.5px;color:var(--muted);align-items:center}
+.legend i{margin-right:5px;vertical-align:middle}
+a:focus-visible,summary:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+@media (max-width:560px){.stage{grid-template-columns:36px minmax(0,1fr)}.stage .chip{grid-column:2;justify-self:start}.item{grid-template-columns:48px minmax(0,1fr)}.item .chip{grid-column:2;justify-self:start}}
+</style>
+
+<div class="wrap" id="app"></div>
+
+<script>
+const D = /*DATA*/;
+const STAGES = [
+  {k:"research", n:0, name:"Research", why:"Collect sources, turn them into findings and ideas", st:"active"},
+  {k:"vision", n:1, name:"Vision & positioning", why:"What we sell, to whom, and why it wins", st:"draft", doc:"docs/01-vision.md"},
+  {k:"actors", n:2, name:"Actors & journeys", why:"Who works with the factory and how, from solo founders to SMBs", st:"next"},
+  {k:"operating", n:3, name:"Operating model", why:"Stages, gates and artifacts of the production line", st:"next"},
+  {k:"agents", n:4, name:"Agent architecture", why:"Roles, skills, loops and how work is routed", st:"next"},
+  {k:"platform", n:5, name:"Platform architecture", why:"CLI, chat surfaces, sandboxes, tracing, adapters", st:"next"},
+  {k:"governance", n:6, name:"Governance & risk", why:"Quality, security, IP and client data", st:"next"},
+  {k:"commercial", n:7, name:"Commercial model", why:"Offers, pricing and client reporting", st:"next"},
+  {k:"roadmap", n:8, name:"Decisions & roadmap", why:"ADRs and the MVP slice", st:"draft", adrs:[["ADR-0001","Two delivery models on one core","docs/adr/0001-two-delivery-models.md"],["ADR-0002","Vendor-neutral by design","docs/adr/0002-vendor-neutral-by-design.md"]]},
+];
+const STLBL = {active:"in progress", draft:"draft", next:"not started"};
+const GH = "https://github.com/rmadrazo97/agentic-software-factory/blob/claude/upbeat-clarke-9lexc9/";
+const h = (tag, attrs={}, ...kids) => { const e=document.createElement(tag); for (const [k,v] of Object.entries(attrs)) { if(k==="class") e.className=v; else if(k==="text") e.textContent=v; else e.setAttribute(k,v); } kids.flat().forEach(k=>{ if(k!=null) e.append(k); }); return e; };
+const link = (url, text, cls="") => h("a",{href:url,target:"_blank",rel:"noopener",class:cls,text});
+
+function home(){
+  const prim = D.sources.filter(s=>s.type!=="ai-syntheses").length;
+  return [
+    h("div",{class:"top"},h("h1",{text:"Factory Research Desk"}),h("span",{class:"asof",text:"as of "+D.asof})),
+    h("p",{class:"lede",text:"Designing the agentic software factory, stage by stage. We are in research: sources go in, solid findings and ideas come out, and the design stages build on them."}),
+    h("ol",{class:"stages"}, STAGES.map(s=>{
+      let note = s.why;
+      if(s.k==="research") note = `${prim} sources · ${D.findings.length} findings · ${D.ideas.length} ideas · ${D.questions.length+D.gaps.length} open questions`;
+      return h("li",{}, h("a",{class:"stage "+s.st, href:"#"+s.k},
+        h("span",{class:"num",text:String(s.n)}),
+        h("div",{},h("h2",{text:s.name}),h("p",{text:note})),
+        h("span",{class:"chip "+s.st,text:STLBL[s.st]})));
+    }))
+  ];
+}
+
+function research(){
+  const prim = D.sources.filter(s=>s.type!=="ai-syntheses");
+  const out = [];
+  out.push(h("a",{class:"back",href:"#home",text:"← Stages"}));
+  out.push(h("div",{},h("div",{class:"eyebrow",text:"Stage 0 · in progress"}),h("h1",{style:"font-size:28px",text:"Research"}),
+    h("p",{class:"lede",text:"Sources in, opinions out. Findings are what we now believe; ideas are proposals waiting for your verdict."})));
+  out.push(h("div",{class:"funnel"},
+    h("div",{class:"step"},h("b",{text:String(prim.length)}),"sources"),h("span",{class:"arr",text:"→"}),
+    h("div",{class:"step"},h("b",{text:String(D.findings.length)}),"findings"),h("span",{class:"arr",text:"+"}),
+    h("div",{class:"step"},h("b",{text:String(D.ideas.length)}),"ideas"),h("span",{class:"arr",text:"→"}),
+    h("div",{class:"step"},"next: design stages")));
+
+  out.push(h("section",{},h("h2",{text:"Findings: what we now believe"}),
+    h("div",{class:"list"}, D.findings.map(f=>h("div",{class:"item"},link(f.url,f.id,"id"),h("div",{},h("h3",{text:f.t}),h("p",{text:f.s})),h("span",{class:"chip "+f.st,text:f.st}))))));
+
+  out.push(h("section",{},h("h2",{text:"Ideas: proposals to adopt or reject"}),
+    h("div",{class:"rows"}, D.ideas.map(i=>h("div",{class:"row"},h("span",{class:"id",text:i.id}),link(i.url,i.t,"t"),h("span",{class:"chip "+i.st,text:i.st})))),
+    h("p",{class:"lede",style:"font-size:13.5px",text:"Tell me in chat which to adopt or reject."})));
+
+  const qs = D.questions.map(q=>h("li",{},h("span",{class:"id",text:q.id}),h("span",{text:q.t})));
+  const gs = D.gaps.map(g=>h("li",{class:"new"},h("span",{class:"id",text:g.id}),h("span",{text:g.t})));
+  out.push(h("section",{},h("h2",{text:"Still researching"}),h("ul",{class:"qs"},qs),
+    D.gaps.length?h("details",{},h("summary",{},"Gaps found by the advisor review",h("span",{text:String(D.gaps.length)})),
+      h("p",{class:"lede",style:"font-size:13.5px",text:"Our evidence comes mostly from large companies and vendors. These questions test whether small clients want this, and what we should not build."}),
+      h("ul",{class:"qs",style:"padding-bottom:12px"},gs)):null));
+
+  const groups = D.types.map(([k,label])=>{
+    const rows = D.sources.filter(s=>s.type===k);
+    if(!rows.length) return null;
+    return h("details",{},h("summary",{},label,h("span",{text:String(rows.length)})),
+      h("div",{class:"rows"}, rows.map(s=>h("div",{class:"row"},h("span",{class:"id",text:s.id}),
+        h("span",{},link(s.url,s.t,"t"), s.mine?h("span",{class:"yours",text:"yours"}):null),
+        h("span",{class:"dot "+s.st,title:s.st})))));
+  });
+  out.push(h("section",{},h("h2",{text:"Sources"}),
+    h("div",{class:"legend"},h("span",{},h("i",{class:"dot full"}),"read in full"),h("span",{},h("i",{class:"dot partial"}),"partial"),h("span",{},h("i",{class:"dot"}),"secondary")),
+    groups));
+  return out;
+}
+
+function stagePage(s){
+  const out=[h("a",{class:"back",href:"#home",text:"← Stages"}),
+    h("div",{},h("div",{class:"eyebrow",text:"Stage "+s.n+" · "+STLBL[s.st]}),h("h1",{style:"font-size:28px",text:s.name}),h("p",{class:"lede",text:s.why}))];
+  if(s.doc) out.push(h("div",{class:"item"},h("span",{class:"id",text:"DOC"}),h("div",{},h("h3",{text:"Current draft"}),h("p",{text:"Open questions on launch order, team, IP and naming are waiting on you."})),link(GH+s.doc,"Open")));
+  if(s.adrs) out.push(h("div",{class:"rows"},s.adrs.map(([id,t,p])=>h("div",{class:"row"},h("span",{class:"id",text:id}),link(GH+p,t,"t"),h("span",{class:"chip accepted",text:"accepted"})))));
+  if(!s.doc && !s.adrs) out.push(h("div",{class:"empty",text:"Not started. This stage begins once research has solid findings for it."}));
+  return out;
+}
+
+const KEYS = ["home", ...STAGES.map(s=>s.k)];
+function route(){
+  const k = KEYS.includes(location.hash.slice(1)) ? location.hash.slice(1) : "home";
+  const app = document.getElementById("app");
+  app.replaceChildren(...(k==="home" ? home() : k==="research" ? research() : stagePage(STAGES.find(s=>s.k===k))));
+  window.scrollTo(0,0);
+}
+window.addEventListener("hashchange", route);
+route();
+</script>
