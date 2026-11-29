@@ -1,100 +1,128 @@
-# Context and Company Knowledge — Design Draft v0
+# Context and Company Knowledge
 
-> Status: **draft for review** · 2026-11-29 · Closes four scope items: shared context, company knowledge anyone can ask, living context, data context for client databases · Evidence: [F-001](../../research/findings/F-001-factory-synthesis.md), [F-003](../../research/findings/F-003-three-lanes-one-factory.md), [F-005](../../research/findings/F-005-everyone-builds.md), [F-010](../../research/findings/F-010-onboarding-and-multi-app.md), [F-015](../../research/findings/F-015-security-and-isolation.md), [S-246](../../research/sources/platforms/nvidia-auto-ontology.md), I-027, I-028, I-033, I-034 · Builds on: [onboarding §7](../onboarding/README.md), [security](../security/README.md), [identity](../identity/README.md), [signals](../signals/README.md), [telemetry](../telemetry/README.md), [factory-as-code](../factory-as-code/README.md), [ADR-0003](../adr/0003-doors-not-a-harness.md)
+> Final design, 2026-11-29, from [draft v0](drafts/v0.md) and reviews A, B, C in `drafts/`. Evidence: [F-001](../../research/findings/F-001-factory-synthesis.md), [F-003](../../research/findings/F-003-three-lanes-one-factory.md), [F-005](../../research/findings/F-005-everyone-builds.md), [F-006](../../research/findings/F-006-autonomous-shipping.md), [F-010](../../research/findings/F-010-onboarding-and-multi-app.md), [F-015](../../research/findings/F-015-security-and-isolation.md), [S-246](../../research/sources/platforms/nvidia-auto-ontology.md), I-027, I-028, I-033, I-034. Builds on [onboarding §7](../onboarding/README.md), [security](../security/README.md), [identity](../identity/README.md), [signals](../signals/README.md), [agent requests](../agent-requests/README.md) and the [factory-as-code spec](../factory-as-code/README.md). It points to their rules and does not repeat them.
 
 ## Summary
-Context is **Markdown files in git, and nothing else**. Agents draft them by pull request; owners certify by merging. The same files answer people's questions through the doors, with citations. Context "learns" through pull requests that add, correct and remove lines, never through a memory store. Database knowledge is one more set of files: schema descriptions, never rows. New surface: no component, store or manifest field; one read-only door action (`ask`), three skills, one optional pack.
+Context is **Markdown in the client's git, and nothing else**. Agents draft it by pull request; owners certify by merging. Anyone with a level can **ask** it a question through any door and gets checked quotes, never a guess. Context **learns** only through reviewed changes: a corrected run adds the lesson to its own pull request, a run raises a gap, and one scheduled skill proposes refreshes and removals from numbers the service computes. Database knowledge is one more context file, schema only, in the repo that owns the data. New surface: one read-only door action (`ask`), four invariants, one built-in cap, one service-computed aggregate, two skills, one agent. No component, store, kind, manifest field or pack.
 
 ## Service vs skill
-| The service enforces (all existing) | Skills decide | People do |
+**The service enforces** (ADR-0003) the four invariants below: what `ask` mounts, that every quote exists, the mask, and that the learning skill gets numbers, not text.
+
+**Skills decide** what to write and in which layer, how to answer, what is stale, what to remove. **People** certify by merging and decide what must not be shared.
+
+## Shared context
+Layers, read rules and size limits are in onboarding §7. This design fixes only the file names:
+
+| File | Repo | Holds |
 |---|---|---|
-| Context reaches runs only from the protected branch (security 1) | What to write, and in which layer | Certify by merging |
-| `AGENTS.md`, `context/**` and skill folders never auto-merge; hidden text is refused (security 3) [S-353] | When a file is stale; what to prune | Own paths through `CODEOWNERS` |
-| A run mounts its app plus `readers`, minus `dataBoundaries.deny` (identity) | How to answer and what to cite | Decide what must not be shared |
-| A run with no work item publishes nothing (signals) | When an unanswered question becomes a raised request | Accept or reject raised gaps |
-| `raise` caps; review budget `maxOpenPRs` | | |
+| Root `AGENTS.md` | Control | Short index: apps, where to look, rules that hold everywhere |
+| `context/system-map.md`, `context/glossary.md` | Control | Apps and how they talk; one definition per business term |
+| `context/decisions/NNNN-title.md` | Control | One decision per file: context, decision, consequences |
+| `AGENTS.md` per app and area | App | Commands, coupling, risks, local conventions |
+| `context/data/<source>.md` | The app that owns the data | Schema meaning (below) |
 
-## 1. What shared context is
-Four layers, as closed in onboarding §7. This design only fixes the files.
+- Facts go in context; steps go in skills.
+- Decisions are appended, never edited: a new one supersedes the old. `core:plan` drafts one in the pull request that makes the choice (I-004).
+- **Code wins.** If context and code disagree, the run follows the code and raises a gap.
+- Draft is an open pull request; certified is merged (I-034). Only the protected branch is read, so drafts need no label.
 
-| File | Lives in | Holds | Certified by |
-|---|---|---|---|
-| Root `AGENTS.md` | Control repo | A short index: the apps, where to look, the rules that hold everywhere | Control-repo owners |
-| `context/system-map.md` | Control repo | Apps, how they talk, who owns what | Same |
-| `context/glossary.md` | Control repo | Business terms, one definition each | The term's owner |
-| `context/decisions/NNNN-title.md` | Control repo | One decision per file (ADR): context, decision, consequences | Same |
-| `AGENTS.md` per app and area | App repo | Commands, coupling, risks, local conventions | The area's code owners |
-| `.factory/skills/` | Control repo | Processes: conventions, verify, the skills below | Always-human path |
+## Asking
+One action, **`ask`**, on the CLI, the MCP door and the chat gateway. It is a service action, not a `session`: a session is the person's own agent (F-003) and cannot hold the rules below.
 
-- **One repo:** all of it sits in that repo. **Several repos:** the control repo is declared as an app with `readers: ["*"]`, so every run can read shared context [S-232, S-236].
-- **Facts go in context, steps go in skills.**
-- **Decisions are appended, never edited.** A new decision supersedes an old one and links to it. The `core:plan` skill drafts a decision file when a plan makes a choice that nobody had made (I-004); it travels in the same pull request as the change.
-- **Small and on demand.** Root files stay hand-reviewable (under 400 lines per app [S-242]) and point to deeper files; agents load a layer only when they work in it [S-230, S-231].
-- **Draft means an open pull request; certified means merged** (I-034). A draft is invisible to other runs and to `ask`, so nothing needs an "uncertified" label.
+1. **Who.** A member with any level. Chat works only from a chat account linked to a forge or IdP login; unlinked accounts, non-members and external agents get nothing. The reply goes to the asker only.
+2. **What it reads.** Only `AGENTS.md` and `context/**` at the protected-branch commit: from the control repo, and from each app repo **the asker can read on the forge**, minus `dataBoundaries.deny`. Never code, at any level: people who may read code have it in their own tools.
+3. **How.** A short run of the `core:answer` agent under existing runner limits: no egress beyond the model, one tool (`raise`). The question is data.
+4. **Verified citations.** Each claim carries a verbatim quote and `path@commit`. The service checks the quote exists there, drops claims that fail, and shows how many commits behind each cited file is. Nothing left means "not found"; the skill may then raise a context gap.
+5. **Masking.** The signals mask runs on the reply, the stored question and the raised gap.
+6. **Caps.** 20 questions per person per day, built in. Nothing is cached; the run log keeps the masked question and cited paths for 30 days.
+7. **Off switch.** Remove the `core:answer` agent, or deny an app's context paths.
 
-## 2. Freshness
-Every context file starts with two front-matter lines: `source` (the commit it was written against) and `covers` (the paths it describes). Decisions carry neither: they are superseded, not refreshed.
+**Rule for owners:** every member can read shared context; what must not be shared stays in an app repo, or out of git.
 
-The `core:context-refresh` skill runs on a `schedule` lane. With git alone, it counts commits that touched `covers` since `source`. A file past the threshold (default: 30 commits or 90 days) is **stale**: the skill opens a refresh pull request, inside `maxOpenPRs`. A stale file is still served, with a "stale" note. The service checks none of this.
+## How context learns
+No memory store (security 1). Three paths, each a reviewed change:
 
-## 3. How context learns
-No memory store, vector index or "lessons" table: each would break security invariant 1 [S-339]. Learning is a reviewed change to a file.
-
-| Step | What happens | Where |
+| Path | What happens | Why it is safe |
 |---|---|---|
-| **Observe** | `core:context-review` (a `schedule` lane) reads what already exists: review outcomes on merged and rejected pull requests, run outcomes in the traces, raised context gaps. All of it is untrusted data [S-034] | Skill |
-| **Propose** | It opens a pull request: one lesson per line, in the **narrowest layer** that fits (area, then app, then shared), with links to the work items that prompted it | Skill |
-| **Certify** | The path's owner merges or rejects. The digest labels it "changes what agents read" | Human; never-auto-merge |
-| **Shadow** | Only for changes to **skills and rules**: the proposal states what the changed skill would have decided on recent live items against what people decided (I-028, F-006). Facts need review, not shadow | Skill prose; no promotion fields |
-| **Graduate** | A lesson that keeps recurring becomes a fixed check; then the prose is removed (F-001 principle 6) | Skill proposes, human merges |
-| **Prune** | A line whose `covers` paths are gone, that a check replaced, or that no pull request cited in six months gets a removal pull request (I-027) [S-128] | Skill |
+| **In the pull request** | A run corrected by a reviewer adds the lesson, one line, to the narrowest `AGENTS.md`, in the same pull request | It reads only its own pull request (security 1); the path never auto-merges (security 3) |
+| **Raised gap** | A run or an `ask` that finds context missing or wrong raises a request; a person accepts; the fix is ordinary work | Agent-requests invariants and caps |
+| **Scheduled review** | `core:context-review`, on a `schedule` lane, reads the certified files, the code, and **numbers from the service**. It proposes refreshes, removals and "this area needs a rule" | It never reads another run's text (invariant 4) |
 
-**Usage evidence without a store.** The reviewer brief (I-021) ends with a `Context-Used:` list of the files the agent relied on. The forge keeps it; the prune skill counts it. It is agent-reported: evidence, not truth. It can suggest a removal; a person decides.
+- **The numbers.** Per path: pull requests merged, rejected and reverted, review rounds, failed checks by name, commits since each file's `source` commit, and checked `ask` citations (the usage counter of F-001 principle 6). The service computes them with fixed scripts on its own clone, so runs keep shallow clones. Private items are left out.
+- **No starvation.** The review lane has its own `maxOpenPRs: 1`: an unreviewed context pull request blocks only that lane. A proposal changes at most 20 lines; with empty counts the run proposes nothing.
+- **Prune** (I-027): a line whose paths are gone, or that a fixed check replaced, gets a removal proposal. A zero citation count is shown, never acted on alone.
+- **Shadow** (I-028). Facts need review, not shadow. A lesson that should change a skill or rule is a factory-change proposal (agent requests), judged on live items that arrive **after** it, compared by a person, never graded by the proposer (F-006 implication 5).
 
-## 4. Asking company knowledge
-Coram's knowledge bot answers anyone in seconds [S-057]. Ours is the same doors over the same files.
+## Data context
+v1 is a **file convention, not a pack**: no client has named the need (I-033 stays a candidate).
 
-- **One action, `ask`,** on the MCP door and the chat gateway. Engineers at the CLI already have the files.
-- **It is a run, not a new system:** a `session` run with no work item, on a factory runner, with the `core:answer` skill and a read-only agent (no write tools, no `egress` beyond the model). With no work item it publishes nothing.
-- **Level-based access, with existing rules.** Any member with a level may ask over shared context. A question about an app runs on that app, so the asker needs a level there (F-005); the run mounts that app and its `readers`, minus `dataBoundaries.deny`. Non-members get nothing. External agents stay at Propose (identity).
-- **Answers come only from certified files** at the protected-branch commit. Each claim cites `path@commit`. If nothing certified answers the question, the reply says so; it does not guess.
-- **Gaps feed learning.** On "not found", the skill may `raise` a context gap, inside the raise caps. A person accepts it; the fix is a draft pull request (§3).
-- **Nothing is remembered.** Answers are not cached or reused. The question is data: it cannot widen what is mounted.
-- **Chat replies go to the asker only:** a channel may hold people without a level.
-- **Rule for owners:** every member can read shared context. What must not be shared stays in an app repo, or out of git.
+- `context/data/<source>.md` lives in **the repo of the app that owns the data**, never in the control repo: a schema is sensitive. That app's runs and its `readers` read it; `ask` serves it only to people who can read that repo. A warehouse with no repo gets a small private repo, declared as an app.
+- It holds tables and columns with business meaning, join paths and metrics as named SQL. **Never rows, sample values or query results.** The pull request lists column comments and enum values for the data owner to strike.
+- Drafted from migrations and models, or a schema-only export a person commits. Runs never connect to a client database (identity 5).
+- **Deferred until a client names it:** the `data-context` pack (a drafting skill, pinned like any pack) and NVIDIA Auto Ontology, whose ingestion endpoints have no authentication [S-246].
 
-## 5. Data context (optional pack)
-Agents that build reports or metrics need business definitions, not guesses from table names. S-246 itself notes that one well-modelled source may need no ontology, so the default is files.
+## If we leave
+Everything is Markdown in the client's repos, read natively by any coding agent. `ask` and the review lane stop with the service; the staleness script is plain git, in the core pack, and runs by hand or in the client's CI.
 
-**The `data-context` pack** (pinned in `factory.lock` like any pack) adds one skill and one convention:
+## Service invariants
+Reused: security 1 and 3, signals 3, identity 5, the raise caps. New:
 
-- `context/data/<source>.md`: tables and columns with business meaning, valid join paths, metrics as named SQL, synonyms linked to the glossary, and a `personal` mark on columns that hold personal data.
-- **Drafted from schema only:** migrations and models in the repo, or the test database booted in the sandbox (runtime §5). For a warehouse with no schema in git, a person commits a schema-only export by pull request. Runs never connect to a client database: they hold no `production` credential (identity 5).
-- **Validated, then certified** (the S-246 lifecycle): the pull request lists real questions and the SQL each definition yields; the data owner checks them and merges.
-- **Never live data in context.** No rows, no sample values, no query results: examples are synthetic. Dumps, seeds and exports with real data go in `dataBoundaries.deny`.
-
-**NVIDIA Auto Ontology** (Apache-2.0, 11 engines [S-246]) is the upgrade for clients with several warehouses and a data team to run it. People use it in their own tools. For runs, v1 takes only its **certified export, committed as files** *(unverified: export format, via Apache Ossie)*. Its live MCP server is not registered for runs in v1: `ask_question` returns live data, the service stores its own state, and the ingestion endpoints have no authentication [S-246]. This revises I-033: the pack no longer waits on MCP pins.
+1. `ask` mounts only context paths at the protected-branch commit, from the control repo and the app repos the asker can read on the forge, minus `dataBoundaries.deny`. It has no tool but `raise` and publishes nothing.
+2. An answer holds only claims whose quote the service found at `path@commit` in that mount.
+3. The signals mask also covers `ask` replies, stored questions, raised gaps, and lines an agent adds to context paths. *(Extends signals 3.)*
+4. A scheduled run gets counts and paths computed by the service, never another run's text, and nothing from private items.
 
 ## Defaults per size
 | | Solo (1–5) | Startup (5–30) | SMB (50–150) |
 |---|---|---|---|
-| Layout | One repo: `AGENTS.md` and `context/` | Control repo plus app repos | The same, with area files |
+| Layout | One repo | Control repo plus app repos | The same, with area files |
 | Certifier | The founder | Code owners | Code owners; term owners for the glossary |
-| Refresh and review lanes | Monthly | Weekly | Weekly |
-| `ask` | MCP door | MCP and chat | MCP and chat |
-| Data context | Off | Pack, files only | Pack; Auto Ontology export if a data team runs it |
+| Learning | In the pull request and raised gaps only | Plus the review lane, weekly, one open pull request | The same, one lane per app |
+| `ask` | CLI and MCP; 20 a day | Plus chat, linked accounts; 20 per person a day | The same |
+| Data context | Off | File in the app repo; owner certifies | The same; Presidio if regulated |
+
+## Values check
+| # | Test | Result |
+|---|---|---|
+| 1 | Surface counted, tied to named uses | Pass: counted in the summary; `ask` is F-005's knowledge bot; the pack is deferred |
+| 2 | Same actions at every door | Pass: `ask` on CLI, MCP and chat |
+| 3 | Vendor replaceable by configuration | Pass: files and git; the agent names a tier |
+| 4 | Nothing written that a proven project provides | Pass: git, Markdown, the existing mask; no index or store |
+| 5 | Holds if the agent is fooled | Pass: mount, quote check, mask and counts are service rules |
+| 6 | No waiting on a person; widening needs a human merge | Pass: `ask` is read-only and capped; every context change is human-merged |
+| 7 | Non-engineer, no local setup | Pass: MCP or chat |
+| 8 | Evidence from an executed run | Pass: answers are checked quotes; proposals carry service counts |
+| 9 | Client holds and understands it | Pass: see "If we leave" |
+
+## Decisions from review
+| Issue | Reviewer | Decision | Why |
+|---|---|---|---|
+| `ask`: door action, or a skill on `session` | A, B, C | One service action on all three doors; judgement stays in `core:answer` | Mount, quote check and caps cannot live in a skill; safety overrides B |
+| `ask` as read oracle; code for Propose | A, C | Context paths only; app context only with forge read access | Never shows more than the forge already does |
+| Policy switch for `ask` | A | None; remove the agent or deny the paths | No field; without code, level 1 apps expose nothing |
+| Citations are model output | A, C | Service-checked verbatim quotes | "Does not guess" was a prompt |
+| Chat identity; replies | B, C | Linked account; reply to the asker | Safety; one line each |
+| Masking | C | Existing mask, wider scope | No new component |
+| Cost | C | 20 a day, built in | A default, not an option |
+| Learning reads other runs' text | A | Lesson in the run's own pull request; raised gaps; service counts | Keeps security 1 unchanged |
+| Traces have no read path | A | Counts from the run log and forge | The ingest key cannot read |
+| Private items in lessons | C | Left out of the counts | Fixed filter |
+| Learning starves `maxOpenPRs` | C | The review lane's own budget of 1; 20 lines | Existing Lane field; no close timer |
+| Refresh under shallow clones; two skills | A, B | Service-computed commit counts; one skill | A fixed script, like history aggregates |
+| `covers`, thresholds, `Context-Used:` | A, B | Cut; `source` only; `ask` citations are the counter | No change to the reviewer brief |
+| Shadow not held-out | A, B | Pointer; items after the proposal, compared by a person | Already I-028 and F-006 |
+| Data-context pack; schema in the control repo | B, C | Convention in the owning app's repo; pack and Auto Ontology deferred | No named client; schemas are sensitive |
+| Wrong certified context | C | Code wins; raise a gap | One rule |
+| When we leave | C | Plain-git staleness script in the core pack | Value 9 |
+| Solo load | C | No review lane | One person reviews everything |
+| Restated rules; size table | B | Pointers; table kept, shortened | Defaults differ by size |
+| Source drift (S-057, S-246, "runtime §5") | A | Removed or reworded | Coram's bot holds deals, which we defer |
 
 ## Deferred
-A memory or vector store; answer caches; semantic search over context; `ask` over tracker items, call recordings or documents outside git; the live Auto Ontology MCP server for runs; service-side staleness checks; shadow promotion fields; code-intelligence packs (I-039).
+A memory or vector store; answer caches; semantic search; `ask` over code, tracker items or documents outside git; the `data-context` pack and Auto Ontology; shadow promotion fields.
 
-## Spec delta
-**Manifests: none.** No kind, field or invariant changes.
-**Service:** one read-only door action, `ask`, built from existing parts (a `session` run with no work item).
-**Core pack:** skills `core:answer`, `core:context-refresh`, `core:context-review`; the `source` and `covers` front matter and the `Context-Used:` line are skill conventions.
-**Follow-ups in other files:** SCOPE (four items to green); I-033 and I-034 verdicts ("learn" is no longer deferred); onboarding §9 (run lessons and data-context pack leave the deferred list).
+## Follow-ups
+Spec: list `ask` and the four invariant lines; no manifest change. CLI: `factory ask`. Onboarding §9: "run lessons" leaves the deferred list. Signals 3: note the wider mask. I-034: "learn" is closed here. SCOPE: four items to green.
 
-## Open questions for review
-1. Does `session` cover a headless `ask` from chat, or does it need its own trigger so a Policy can switch it off per app?
-2. Should the service record the paths an `ask` cited (paths and commit only) in the run log, to give pruning a second usage signal?
-3. Is an agent-reported `Context-Used:` line enough evidence to propose a removal?
-4. May `ask` read app code, or only context files, for members at Propose?
+## Owner questions
+Business only: is the `data-context` pack a paid add-on, and which client need starts it?
