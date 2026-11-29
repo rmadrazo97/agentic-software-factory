@@ -64,6 +64,7 @@ Questions we still want sources for, ordered by how much they block the design. 
 | Q19 | Is the client's review capacity the real throughput limit? | Phase 3, 7 | Advisor review · PR acceptance and review-latency data; S-013, S-021 |
 | Q20 | Do installed factories (Line B) survive after the consultant leaves, and what does the client keep if we or a vendor disappear? | Phase 1, 7 | Advisor review · internal-platform adoption studies, Team Topologies, Backstage adoption |
 | Q21 | How are model and harness updates absorbed without regressions across clients? | Phase 5 | Advisor review · provider deprecation policies, eval-ops write-ups |
+| Q22 | How does the factory ship autonomously: decide which changes need a human (and how much review), learn those criteria from managers and users, and keep review sustainable as volume grows? | Phase 3, 4, 6 | Research in progress (2026-11-29): auto-merge mechanics, learning criteria, sustainable review |
 
 ---
 

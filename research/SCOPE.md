@@ -11,7 +11,8 @@ Everything the factory must cover, with a traffic light per item. Updated with e
 | Ways of working | Three lanes: autonomous development, autonomous maintenance, human hours | 🟢 | F-003 |
 | Ways of working | Ownership: accountable human, executing agent | 🟢 | F-003, I-008 |
 | Ways of working | "Needs you" digest and review windows | 🟢 | F-003, I-009 |
-| Ways of working | Sizing autonomous work to review capacity | 🟡 | F-003, Q19 |
+| Ways of working | Sizing autonomous work to review capacity | 🟡 | F-003, Q19, Q22 |
+| Quality | Autonomous merge: auto-ship high-confidence work, route the rest to humans, learn the criteria | 🟡 | F-003, I-011, Q22 |
 | Doors | Doors, not a harness | 🟢 | ADR-0003 |
 | Doors | CLI for engineers | 🟢 | ADR-0003 |
 | Doors | MCP for everyone else | 🟢 | ADR-0003 |
