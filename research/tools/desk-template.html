@@ -88,6 +88,14 @@ details[open] summary{border-bottom:1px solid var(--line)}
 .layer.l1{grid-template-columns:repeat(3,minmax(0,1fr))}
 .layer.l5{grid-template-columns:repeat(5,minmax(0,1fr))}
 .layer.l4{grid-template-columns:repeat(4,minmax(0,1fr))}
+.layer.l3{grid-template-columns:repeat(3,minmax(0,1fr))}
+.blk.door{border-left-width:5px}
+.blk.door.g{border-left-color:var(--g);background:var(--panel)} .blk.door.y{border-left-color:var(--y);background:var(--panel)} .blk.door.r{border-left-color:var(--r);background:var(--panel)}
+.blk.door b{display:flex;gap:8px;align-items:center;font-size:17px}
+.doorshared{font-size:12.5px;color:var(--muted);display:flex;flex-wrap:wrap;gap:4px;align-items:center}
+.di{display:inline-flex;gap:5px;align-items:center}
+.di .sw{width:9px;height:9px}
+
 .blk.people.agent{border-color:var(--accent);color:var(--accent)}
 .layer.l2{grid-template-columns:repeat(2,minmax(0,1fr))}
 .lbl{font:600 11px var(--f-display);letter-spacing:.12em;text-transform:uppercase;color:var(--muted);margin:4px 0 -2px}
@@ -109,7 +117,7 @@ details[open] summary{border-bottom:1px solid var(--line)}
 .scopecard:hover{background:var(--panel-2)}
 .scopecard h2{font-size:18px}
 .scopecard .tl{width:180px}
-@media (max-width:700px){.sys{grid-template-columns:1fr}.layer.l5{grid-template-columns:repeat(2,minmax(0,1fr))}.layer.l1,.layer.l4{grid-template-columns:1fr}.scopecard{grid-template-columns:1fr}.scopecard .tl{width:100%}}
+@media (max-width:700px){.sys{grid-template-columns:1fr}.layer.l5{grid-template-columns:repeat(2,minmax(0,1fr))}.layer.l1,.layer.l4,.layer.l3{grid-template-columns:1fr}.scopecard{grid-template-columns:1fr}.scopecard .tl{width:100%}}
 a:focus-visible,summary:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 @media (max-width:560px){.stage{grid-template-columns:36px minmax(0,1fr)}.stage .chip{grid-column:2;justify-self:start}.item{grid-template-columns:48px minmax(0,1fr)}.item .chip{grid-column:2;justify-self:start}}
 </style>
@@ -208,6 +216,14 @@ function blk(area, extra=""){
   el.addEventListener("click",e=>{ e.preventDefault(); document.getElementById(slug(area))?.scrollIntoView({behavior:"smooth"}); });
   return el;
 }
+
+function door(item,name,sub){
+  const s=D.scope.find(x=>x.item===item)||{st:"r"};
+  const el=h("a",{class:"blk door "+s.st,href:"#scope",title:TL[s.st]},h("b",{},h("i",{class:"sw "+s.st}),name),h("small",{text:sub}));
+  el.addEventListener("click",e=>{e.preventDefault();document.getElementById(slug("Doors"))?.scrollIntoView({behavior:"smooth"});});
+  return el;
+}
+function doorInline(item,label){ const s=D.scope.find(x=>x.item===item)||{st:"r"}; return h("span",{class:"di"},h("i",{class:"sw "+s.st}),label); }
 function scopePage(){
   const all=D.scope, c=k=>all.filter(i=>i.st===k).length;
   const out=[h("a",{class:"back",href:"#home",text:"← Stages"}),
@@ -224,7 +240,9 @@ function scopePage(){
         h("div",{class:"lbl",text:"Who asks"}),
         h("div",{class:"layer l4"},h("div",{class:"blk people",text:"Engineers, in their own agent"}),h("div",{class:"blk people",text:"Everyone else, via Claude, ChatGPT, chat"}),h("div",{class:"blk people",text:"Requesters asking for features"}),h("div",{class:"blk people agent",text:"Factory agents filing bugs and improvements"})),
         h("div",{class:"flowarrow",text:"↓"}),
-        h("div",{class:"lbl",text:"Doors"}), blk("Doors"),
+        h("div",{class:"lbl",text:"Doors"}),
+        h("div",{class:"layer l3"},door("CLI for engineers","CLI","engineers, from their own agent"),door("MCP for everyone else","MCP","from Claude, ChatGPT, Cursor"),door("Chat: Slack, Teams, Telegram","Chat","Slack · Teams · Telegram")),
+        h("div",{class:"doorshared"},"All doors share: one API · ",doorInline("Identity: act as the person who asked","identity")," · ",doorInline("Setup by company size","setup by company size")),
         h("div",{class:"flowarrow",text:"↓"}),
         h("div",{class:"lbl",text:"Factory service"}),
         h("div",{class:"layer l5"},blk("Intake & specs"),blk("Ways of working"),blk("Agents"),blk("Quality"),blk("Learning")),
