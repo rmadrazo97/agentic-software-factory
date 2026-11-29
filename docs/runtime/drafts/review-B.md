@@ -3,7 +3,7 @@
 > 2026-11-29 · Reviews [v0](v0.md) against F-011, [identity](../../identity/README.md) and ADR-0003.
 
 ## Verdict
-The two-halves split and "one image, state only in Postgres" are right. The rest is sized for a sandbox platform. The smallest runtime that works from laptop to cluster is **a run table, two adapters, three verbs, one renamed field.**
+The two-halves split and one Postgres-backed image are right. The rest is sized for a sandbox platform. The smallest runtime that works from laptop to cluster is **a run table, two adapters, three verbs, one renamed field.**
 
 What removes most of v0: **the sandbox is truly disposable.** Identity already makes the service take the commits out, so a waiting run needs no sandbox. Resume is a new sandbox on the run's branch.
 
@@ -13,7 +13,7 @@ What removes most of v0: **the sandbox is truly disposable.** Identity already m
 - The loop is a short fixed state machine. The long waits are a human or CI, arriving as a webhook that looks up a row. Nothing needs replay.
 - Rows survive a deploy; workflow code that waits for days needs versioning [S-266].
 - Do not hand-write the queue: use a proven Postgres job-queue library (needs a source record).
-- Cut Temporal: two engines are two code paths.
+- Cut Temporal: a second code path.
 
 **2. Two adapters in v1.**
 | Keep | Covers |
@@ -35,7 +35,7 @@ Cut or defer: E2B self-hosted (a second platform on one VPS), E2B cloud and Spri
 Cost: a resumed run reinstalls what the image lacks. Add pause later if measured resume time hurts.
 
 **4. Line A: run, without building a fleet.**
-Line A is the Startup row: one single-tenant VM per client, the same Compose file, operated by us. The cloud's VM is the tenant boundary: no multi-tenant code, no third adapter. Renting cannot be approved yet: identity needs all traffic forced through our proxy, and no source shows E2B cloud or Sprites can pin egress that way. Rent later, as a third adapter, when a client outgrows one box. Cost: no scale to zero; one box per client to patch.
+Line A is the Startup row: one VM per client, the same Compose file, operated by us. The cloud's VM is the tenant boundary: no multi-tenant code, no third adapter. Renting cannot be approved yet: identity needs all traffic forced through our proxy, and no source shows E2B cloud or Sprites can pin egress that way. Rent later, as a third adapter, when a client outgrows one box. Cost: no scale to zero; a box per client to patch.
 
 ## Minimal spec delta
 ```yaml
@@ -48,7 +48,7 @@ sandbox:
 ceilings:
   isolation: gvisor        # a floor, not a cap
 ```
-- No `provider`, `docker`, `warmPool` or `idle`.
+- No `provider`, `docker`, `warmPool`, `idle`.
 - **Combine:** `ceilings.isolation` takes the **max** in the order `container < gvisor < vm`. A Runner below it fails validation; never clamped.
 - **Default:** `vm`. Less must be written in a reviewed file.
 - Nested Docker needs no field: the app's `devcontainer.json` already says it.
@@ -57,15 +57,15 @@ ceilings:
 No new field. `egress` and `allowHosts` become the proxy's allowlist: `open` still goes through the proxy; `none` still reaches the model through it. Each adapter starts Envoy beside the sandbox (a second container, or a pod with a NetworkPolicy).
 
 ## Service invariants
-1. Only the service creates sandboxes: one run, one sandbox, one proxy. The proxy starts first; if it stops, the sandbox is destroyed.
+1. Only the service creates sandboxes: one run, one sandbox, one proxy. If the proxy stops, the sandbox is destroyed.
 2. Sandbox network is default-deny; the proxy is the only route and resolver. No path to other sandboxes, the service, Postgres or the host.
 3. Never the host Docker socket, privileged mode or host mounts.
 4. Isolation is never below the floor. If the adapter cannot deliver it, the run does not start.
 5. Nothing lives only in a sandbox. The service exports before destroy; every sandbox ends at `timeoutMinutes` or run end; a reaper removes orphans.
 6. Each state change is one Postgres transaction. Side effects are idempotent on run and step. Approvals expire.
-7. An adapter ships only if it passes one conformance suite, including egress-escape tests.
+7. An adapter ships only if it passes one conformance suite with egress-escape tests.
 
 ## Check before final
-- Does Docker Sandboxes run on a headless Linux VPS with KVM? If not, Solo-on-VPS gets `gvisor` at best and the default needs a decision.
+- Does Docker Sandboxes run on a headless Linux VPS? If not, a VPS gets `gvisor` at best and the default needs a decision.
 - The `docker` adapter gives the **service** the host Docker socket. Accept, or require rootless Docker?
 - Session export and resume across all four harnesses is assumed, not sourced.
