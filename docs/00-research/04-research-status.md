@@ -43,14 +43,14 @@ The sources name these items but don't describe them. Worth a targeted deep dive
 
 | Item | Where mentioned | Value to us | Priority |
 |---|---|---|---|
-| Dex Horthy's actual **12 Rules** list | landscape/01 §1.1 | A ready-made checklist to compare our principles against | High |
-| **StrongDM NLSpecs** format + digital-twin validation | landscape/05 §4.1 | Input for the missing discovery → spec stage (row 13) | High |
-| Anthropic **long-running harness** details (initializer/worker, `tests.json`, progress file) | landscape/02 §2.5 | Basis for `.factory/` state design | High |
-| **Arize 5-level maturity model** | landscape/01 §1.5 | Input for our autonomy ladder (D1) | Medium |
-| **Uber 6-term cost equation** | landscape/02 §2.4 | Input for unit-cost and pricing model | Medium |
-| **Osmani's `approvals.yml`** policy schema | landscape/04 §3.1 | Model for declarative human-gate policies | Medium |
+| Dex Horthy's actual **12 Rules** list | landscape/01 §1 | A ready-made checklist to compare our principles against | High |
+| **StrongDM NLSpecs** format + digital-twin validation | landscape/05 §1 | Input for the missing discovery → spec stage (row 13) | High |
+| Anthropic **long-running harness** details (initializer/worker, `tests.json`, progress file) | landscape/02 §6 | Basis for `.factory/` state design | High |
+| **Arize 5-level maturity model** | landscape/01 §5 | Input for our autonomy ladder (D1) | Medium |
+| **Uber 6-term cost equation** | landscape/02 §4 | Input for unit-cost and pricing model | Medium |
+| **Osmani's `approvals.yml`** policy schema | landscape/04 §1 | Model for declarative human-gate policies | Medium |
 | **Mastra Factory** and **software-factory-26** architectures | landscape/03 | Build-vs-adopt input (D3); OSS reference designs | Medium |
-| OpenAI **harness engineering** doc structure | landscape/02 §2.5 | `AGENTS.md` + `docs/` layout for client repos | Low (pattern already clear) |
+| OpenAI **harness engineering** doc structure | landscape/02 §5 | `AGENTS.md` + `docs/` layout for client repos | Low (pattern already clear) |
 
 ---
 
@@ -60,12 +60,12 @@ The sources name these items but don't describe them. Worth a targeted deep dive
 
 | Topic | Source A | Source B | Our position needed |
 |---|---|---|---|
-| LLM-as-judge | Warp keeps LLM scorers as online evaluators (landscape/01 §1.3) | Spotify *removed* the LLM judge in favor of deterministic checks (deep-dives/economics §4) | Proposed: LLMs may *score and advise*, but never as the sole merge gate. Needs an ADR (Phase 6). |
-| How Spotify's Honk verifies | "Replaced LLM judge with linters/ArchUnit" (economics) | "Decoupled agent runtime from CI verification" (landscape/02 §2.3) | Probably both are true; verify against the primary source |
+| LLM-as-judge | Warp keeps LLM scorers as online evaluators (landscape/01 §3) | Spotify *removed* the LLM judge in favor of deterministic checks (deep-dives/economics §4) | Proposed: LLMs may *score and advise*, but never as the sole merge gate. Needs an ADR (Phase 6). |
+| How Spotify's Honk verifies | "Replaced LLM judge with linters/ArchUnit" (economics) | "Decoupled agent runtime from CI verification" (landscape/02 §3) | Probably both are true; verify against the primary source |
 | Who wrote the Anthropic harness work | Attributed to Boris Cherny (deep-dives/git) | Attributed to Anthropic research (agent-specs) | Cosmetic; matters only for citations |
 
 ### 3.2 Likely synthesis artifacts (don't quote these)
-`SOURCE_IMAGE_1` placeholder; "Grok Bot" as the Langfuse improver agent; "Chef/Jeff" classifier names; stale model names (`claude-3-7-sonnet`, "GPT-5.5 at 15%").
+An image placeholder with no image (removed in translation, noted in landscape/04 §2); "Grok Bot" as the Langfuse improver agent; "Chef/Jeff" classifier names; stale model names (`claude-3-7-sonnet`, "GPT-5.5 at 15%").
 
 ### 3.3 Unverified headline metrics (check before any client-facing use)
 Stripe 9,000 PRs/week · Cognition 40x PRs / 2.7x engineers · Warp −63% cost/PR · Uber >70% of PRs and 3,600 skills · OpenAI ~1M LOC by 3 engineers · Spotify 1,000 PRs / 10 days · StrongDM $1,000/day · Ramp 30–50% of PRs · arXiv "Instant Software Factories" (40 CI-modifying PRs, 7 weakening checks) · Ronacher's P90 2.5 → 14 min and 10–15 repo ceiling · FinOps 15–20% savings.

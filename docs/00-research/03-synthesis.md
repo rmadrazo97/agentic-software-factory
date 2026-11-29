@@ -63,7 +63,7 @@ Two things run *through* the planes rather than sitting inside one:
 - **Day-1 (build)** and **Day-2 (operate/AMS)** are two *workloads* sharing the same machinery. Day-2 adds telemetry ingestion, an SRE role, FinOps, and circuit breakers.
 - **The four-layer agent stack** (Prompt → Context → Loop → Harness) is the *diagnostic lens* for any failure: fix it in the layer where it lives.
 
-Mapping to the source's "7-layer architecture" ([01-landscape/05 §4.3](01-landscape/05-theory-risks-and-reference-architecture.md)): Ingestion = plane 1; Orchestrator/Factory-as-Code = plane 2; Zero-trust security = plane 6; Ephemeral execution and the external harness = planes 3–4; Model routing = plane 2; Telemetry & self-improvement = plane 5.
+Mapping to the source's "7-layer architecture" ([01-landscape/05 §3](01-landscape/05-theory-risks-and-reference-architecture.md)): Ingestion = plane 1; Orchestrator/Factory-as-Code = plane 2; Zero-trust security = plane 6; Ephemeral execution and the external harness = planes 3–4; Model routing = plane 2; Telemetry & self-improvement = plane 5.
 
 ---
 
@@ -142,7 +142,7 @@ The research is strong on the **engine room** (harness, verification, traces, sk
 The uploaded documents read as **AI-assisted syntheses**, not primary sources. Before any number reaches a client deck, it should be checked against the original talk or post. Specific flags:
 
 - Model names are stale or illustrative (`claude-3-7-sonnet`, "GPT-5.5 at 15%"). Treat them as placeholders.
-- Some details look like synthesis artifacts: a `SOURCE_IMAGE_1` placeholder, "Grok Bot" in the Langfuse loop, and "Chef/Jeff" classifiers.
+- Some details look like synthesis artifacts: an image placeholder with no image, "Grok Bot" in the Langfuse loop, and "Chef/Jeff" classifiers.
 - Headline metrics need primary confirmation: Stripe 9,000 PRs/week, Warp's −63% cost/PR, Cognition 40x/2.7x, Uber >70% of PRs, StrongDM $1,000/day, the arXiv "Instant Software Factories" CI-weakening figures, and the Spotify "replaced the LLM judge" story. The sources disagree slightly on how Honk verifies changes.
 
 None of this changes the *architectural* conclusions, which are consistent across sources. It matters only for marketing and client claims. A verification pass (Phase 0b) can happen later and does not block design work.

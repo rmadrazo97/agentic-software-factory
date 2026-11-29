@@ -1,22 +1,24 @@
-# Otras Plataformas y Repositorios
+# Platforms and Reference Repositories
 
 > **Source card** · *Platforms & reference repositories*
-> - **Type:** Landscape index (Spanish) — comparison table
-> - **Covers:** Warp, Factory.ai, Mastra, Copilot, Cursor, Devin, 8090, Agentastic, Attractor, OSS blueprints
-> - **Maps to:** Build-vs-adopt input for ADR on harness/platform (D3)
-> - **Overlaps:** —
-> - **Reliability notes:** Vendor strengths/limits are opinions as of 2026; re-check before client use
-> - **Status:** verbatim content as provided; formatting normalized only
+> - **Type:** Landscape (translated and restructured from the original source index): comparison table
+> - **Covers:** Warp, Factory.ai, Mastra, GitHub Copilot, Cursor, Devin, 8090, Agentastic, Attractor, open-source blueprints
+> - **Maps to:** Build-vs-adopt input for the harness/platform decision (D3)
+> - **Overlaps:** None
+> - **Reliability notes:** Vendor strengths and limits are opinions as of 2026; re-check before client use
+> - **Status:** Content preserved; translated to English and reformatted
 
-| Plataforma / Herramienta | Enfoque Central | Puntos Fuertes | Limitaciones / Riesgos |
+---
+
+| Platform / tool | Core focus | Strengths | Limitations / risks |
 |---|---|---|---|
-| Warp Factories | Infraestructura de fábrica en la nube como código (agnóstica de modelos y harnesses ). | Definida en Git; evaluadores LLM en línea integrados; bucles de auto-mejora; soberanía de datos e inferencia propia. | Código cerrado; requiere entorno en la nube; sobredimensionado para desarrolladores individuales. |
-| Factory (Factory.ai) | Ciclo de vida del software totalmente agentico ( Droids especializados). | Cobertura de extremo a extremo (triaje, código, QA, seguridad, AutoWiki); opciones on-premise y air-gapped . | Integración directa SIEM y certificaciones ZDR no documentadas públicamente. |
-| Mastra Factory | Framework de código abierto (TypeScript/Apache 2.0) para fábricas de software. | Servidor de fábrica desacoplado de los repositorios; sandboxes , autenticación y modelos intercambiables. | Mayor sobrecarga de configuración inicial en comparación con plataformas SaaS llave en mano. |
-| GitHub Copilot Enterprise | Agente de código autónomo integrado nativamente en la plataforma GitHub. | Integración profunda con flujos de trabajo de GitHub, GitHub Actions y cumplimiento de seguridad empresarial. | Fuerte dependencia de la infraestructura de Microsoft/GitHub; opciones limitadas de residencia de datos. |
-| Cursor Background Agents | Agentes en segundo plano integrados con el IDE y terminal. | Alta ergonomía para el desarrollador e integración fluida en la interfaz local. | Carece de acuerdos documentados de ZDR e integración nativa con herramientas SIEM corporativas. |
-| Devin (Cognition) | Plataforma administrada de agentes autónomos de desarrollo. | Despliegue inmediato ( turnkey ); capacidad de ejecutar pruebas complejas y auto-mantener sus skills . | Bloqueo de proveedor ( vendor lock-in ) estructurado sobre cuotas y ecosistema de Cognition. |
-| 8090 / Agentastic | Especializaciones opuestas (Enterprise regulado vs. Ejecución local). | 8090: Cumplimiento para empresas altamente reguladas. Agentastic: Entorno multi-agente local gratuito sobre Mac/SSH. | 8090: Muy alto costo (\$1M+/año). Agentastic: Limitado a entornos locales DIY. |
-| Attractor (StrongDM) | Ejecutor de grafos de lenguaje natural para "Fábricas Oscuras" ( Dark Factories ). | Código abierto (Apache 2.0); no requiere intervención humana; validación contra universos de gemelos digitales. | Alto consumo de tokens (\$1,000/día por desarrollador); riesgo de verificación circular sin supervisión. |
-| software-factory-26 | Repositorio modelo de fábrica basada en habilidades e infraestructura. | Separación clara entre método ( skills en Markdown) y maquinaria (GitHub Actions y sandboxes con guardias JS). | Diseñado como plantilla de referencia; requiere adaptación para producción empresarial. |
-| Chipagosfinest/software-factory | Blueprint de integración de fábricas agenticas en el ecosistema GitHub 2026. | Uso de GitHub Agent HQ , perfiles en .github/agents/ y flujos agenticos (gh aw). | Alta dependencia de las características específicas lanzadas por GitHub en 2026\. |
+| **Warp Factories** | Cloud factory infrastructure as code (model- and harness-agnostic) | Defined in Git; built-in online LLM scorers; self-improvement loops; data and inference sovereignty | Closed source; requires a cloud environment; oversized for individual developers |
+| **Factory (Factory.ai)** | Fully agentic software lifecycle (specialized "Droids") | End-to-end coverage (triage, code, QA, security, AutoWiki); on-premise and air-gapped options | Direct SIEM integration and ZDR certifications not publicly documented |
+| **Mastra Factory** | Open-source framework (TypeScript, Apache 2.0) for software factories | Factory server decoupled from repositories; swappable sandboxes, auth and models | Higher initial setup overhead than turnkey SaaS platforms |
+| **GitHub Copilot Enterprise** | Autonomous coding agent built natively into GitHub | Deep integration with GitHub workflows, GitHub Actions and enterprise security compliance | Strong dependence on Microsoft/GitHub infrastructure; limited data-residency options |
+| **Cursor Background Agents** | Background agents integrated with the IDE and terminal | High developer ergonomics; smooth local integration | No documented ZDR agreements or native SIEM integration |
+| **Devin (Cognition)** | Managed autonomous development agent platform | Turnkey deployment; runs complex tests and maintains its own skills | Vendor lock-in through Cognition's quotas and ecosystem |
+| **8090 / Agentastic** | Opposite specializations: regulated enterprise vs. local execution | *8090:* compliance for highly regulated companies. *Agentastic:* free local multi-agent environment on Mac/SSH | *8090:* very high cost ($1M+/year). *Agentastic:* limited to DIY local setups |
+| **Attractor (StrongDM)** | Natural-language graph executor for "dark factories" | Open source (Apache 2.0); no human intervention required; validation against digital-twin universes | High token consumption (~$1,000/day per developer); risk of circular verification without oversight |
+| **software-factory-26** | Reference repository for a skills-and-infrastructure-based factory | Clean separation of *method* (Markdown skills) and *machinery* (GitHub Actions, sandboxes with JS guards) | A reference template; needs adaptation for enterprise production |
+| **Chipagosfinest/software-factory** | Blueprint for integrating agentic factories into the 2026 GitHub ecosystem | Uses GitHub Agent HQ, `.github/agents/` profiles and agentic workflows (`gh aw`) | Heavy dependence on GitHub features released in 2026 |

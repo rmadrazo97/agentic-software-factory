@@ -1,54 +1,66 @@
-# 3\. Marcos de Trabajo, Artículos Técnicos y Guías Prácticas
+# Frameworks and Practical Guides
 
 > **Source card** · *Frameworks & practical guides*
-> - **Type:** Landscape index (Spanish)
-> - **Covers:** Osmani (Claude Code shipping), Schaefer/Langfuse (improver loop), beamnxw (four-layer agent stack)
-> - **Maps to:** Verification, Learning; four-layer stack = diagnostic lens
-> - **Overlaps:** Langfuse loop expanded in `02-deep-dives/observability-and-learning/`
-> - **Reliability notes:** Contains synthesis artifacts (`SOURCE_IMAGE_1`, "Grok Bot")
-> - **Status:** verbatim content as provided; formatting normalized only
+> - **Type:** Landscape (translated and restructured from the original source index)
+> - **Covers:** Osmani (shipping with Claude Code), Schaefer/Langfuse (improver loop), beamnxw (four-layer agent stack)
+> - **Maps to:** Verification, Learning; the four-layer stack is our diagnostic lens
+> - **Overlaps:** The Langfuse loop is expanded in `02-deep-dives/observability-and-learning/`
+> - **Reliability notes:** Contains synthesis artifacts (an image placeholder, "Grok Bot")
+> - **Status:** Content preserved; translated to English and reformatted
 
-## 3.1. Addy Osmani (Anthropic / Claude Code Team) — "A practical guide to shipping with Claude Code"
+---
 
-* **Componentes Principales de**  ***Claude Ship***  **:**  
-  * **Code Review:**  Inspección profunda de Pull Requests mediante múltiples lentes analíticos con verificación adversarial.  
-  * **PR Steward:**  Agente encargado de mantener los PRs en estado verde (corrige CI, limpia conflictos y aplica correcciones de revisiones) sin atribución de aprobación o fusión.  
-  * **Claude Approvals:**  Motor de aprobación que aplica políticas declarativas definidas por el equipo en el archivo .claude/approvals.yml.  
-* **Comandos CLI Principales:**  
-  * /code-review: Ejecuta revisiones locales o en la nube (high, ultra, \--fix, \--comment).  
-  * /ship: Consolida cambios pendientes, crea la rama, publica el PR, ejecuta la revisión e inicia una sesión de observación ( *watch* ) de hasta 7 días.  
-  * /steward: Inicia la supervisión e iteración sobre un PR existente para resolver fallos de CI o conflictos.  
-* **Archivos de Configuración Requeridos:**  
-  * CLAUDE.md: Instrucciones de contexto generales para desarrollo local.  
-  * REVIEW.md: Reglas específicas de revisión de código para el repositorio.  
-  * .claude/skills/steward/SKILL.md: Guías y reglas de mantenimiento automatizado para los PRs.  
-  * .claude/skills/verify/SKILL.md: Comandos explícitos para el arranque y verificación de la aplicación.  
-* **Regla de Escalación:**  Si una verificación falla iterativamente tras 3 intentos, el agente detiene los reintentos autónomos y escala el problema directamente al autor humano.
+## 1. Addy Osmani (Claude Code team) — "A practical guide to shipping with Claude Code"
 
-## 3.2. Annabell Schaefer (Langfuse) — "Build a simple 'agent software factory'"
+**Main components of "Claude Ship"**
+- **Code Review:** deep PR inspection through multiple analytical lenses with adversarial verification.
+- **PR Steward:** an agent that keeps PRs green (fixes CI, resolves conflicts, applies review feedback) without being credited with approval or merge.
+- **Claude Approvals:** an approval engine that applies declarative team policies defined in `.claude/approvals.yml`.
 
-1. **Bucle del "Agente Mejorador":**  Sistema minimalista que conecta un agente programado (ej. Grok Bot) con las trazas de producción registradas en Langfuse.  
-2. **Cinco Elementos Base:**  
-   * *Trazas de producción completas:*  Captura de  *prompts* , llamadas a herramientas e I/O de herramientas.  
-   * *Mecanismo de selección de trazas:*  Filtrado por anomalías de telemetría (errores, latencia, costo) y señales de retroalimentación de usuarios.  
-   * *Especificación de calidad escrita:*  Documento vivo en docs/agent-quality.md.  
-   * *Barrido programado (*  *Scheduled sweep*  *):*  Rutina diaria que inspecciona las trazas contra la especificación.  
-   * *Agente de verificación y acción:*  Agente con acceso al repositorio capaz de ejecutar experimentos vía SDK y abrir PRs validados.  
-3. **Calibración Diaria de Zonas Grises y Graduación a Datasets (**  **SOURCE\_IMAGE\_1**  **):**  Ante situaciones ambiguas, el agente presenta de 2 a 3 ejemplos al desarrollador humano. La respuesta humana actualiza directamente el archivo docs/agent-quality.md. Como representa la arquitectura visual en SOURCE\_IMAGE\_1, la evaluación de estas zonas grises evoluciona progresivamente: las revisiones diarias efectuadas por los ingenieros se gradúan formalmente hacia Datasets estructurados en Langfuse. Estos Datasets sirven para ejecutar experimentos automatizados vía SDK y validar los experimentos antes de abrir cualquier PR en la base de código.
+**Main CLI commands**
+- `/code-review`: runs local or cloud reviews (`high`, `ultra`, `--fix`, `--comment`).
+- `/ship`: consolidates pending changes, creates the branch, publishes the PR, runs the review and starts a watch session of up to 7 days.
+- `/steward`: starts supervising and iterating on an existing PR to resolve CI failures or conflicts.
 
-## 3.3. beamnxw ./ (Karpathy, Cherny, Osmani) — "Context vs Prompt vs Loop vs Harness Engineering: The Four-Layer Agent Stack"
+**Required configuration files**
+- `CLAUDE.md`: general context instructions for local development.
+- `REVIEW.md`: repository-specific code-review rules.
+- `.claude/skills/steward/SKILL.md`: guidelines and rules for automated PR maintenance.
+- `.claude/skills/verify/SKILL.md`: explicit commands to boot and verify the application.
 
-* **La Pila de Agentes de Cuatro Capas:**
+**Escalation rule:** if a check fails repeatedly after 3 attempts, the agent stops retrying and escalates directly to the human author.
 
-| Capa | Unidad de Trabajo | Elementos de Diseño | Artefactos Típicos | Escenario Dominante |
+---
+
+## 2. Annabell Schaefer (Langfuse) — "Build a simple 'agent software factory'"
+
+1. **The "improver agent" loop:** a minimal system connecting a scheduled agent (e.g. "Grok Bot") to production traces recorded in Langfuse.
+2. **Five base elements:**
+   - *Complete production traces:* prompts, tool calls and tool I/O.
+   - *A trace-selection mechanism:* filtering by telemetry anomalies (errors, latency, cost) and user-feedback signals.
+   - *A written quality spec:* a living document at `docs/agent-quality.md`.
+   - *A scheduled sweep:* a daily routine that inspects traces against the spec.
+   - *A verification-and-action agent:* an agent with repository access that can run experiments via the SDK and open validated PRs.
+3. **Daily gray-area calibration and graduation to datasets:** in ambiguous cases the agent shows the human 2–3 examples, and the human's answer updates `docs/agent-quality.md` directly. Over time these daily reviews graduate into structured Langfuse Datasets, which are used to run automated experiments via the SDK and validate changes before any PR is opened. *(The original refers to an accompanying diagram that was not included.)*
+
+---
+
+## 3. beamnxw (drawing on Karpathy, Cherny, Osmani) — "Context vs Prompt vs Loop vs Harness Engineering: The Four-Layer Agent Stack"
+
+**The four-layer agent stack**
+
+| Layer | Unit of work | Design elements | Typical artifacts | Dominant scenario |
 |---|---|---|---|---|
-| 1\. Prompt Engineering | Un mensaje individual. | Redacción, formato, Chain-of-Thought , ejemplos few-shot . | System prompt , plantillas de usuario. | Tareas de un solo turno, prototipado inicial. |
-| 2\. Context Engineering | Paquete completo por llamada al LLM. | Selección de contenido, ordenamiento, presupuesto de tokens , caché. | CLAUDE.md, fragmentos RAG, herramientas activas, recorte de historial. | Agentes multiturno, consultas a bases de código, control de costos. |
-| 3\. Loop Engineering | Ejecución completa del trabajo. | Disparadores ( triggers ), definición de objetivos, acciones, verificación, memoria. | Especificaciones /goal, tareas programadas ( cron ), espejos de triaje. | Desarrollo autónomo de software, agentes desatendidos. |
-| 4\. Harness Engineering | Entorno de ejecución y runtime . | Aislamiento en sandbox , reintentos, puntos de control ( checkpoints ), logs. | Claude Code, LangGraph, orquestadores propietarios. | Confiabilidad en producción, ejecución segura de herramientas. |
+| **1. Prompt engineering** | A single message | Wording, formatting, chain-of-thought, few-shot examples | System prompt, user templates | Single-turn tasks, early prototyping |
+| **2. Context engineering** | The full package per LLM call | Content selection, ordering, token budget, caching | `CLAUDE.md`, RAG chunks, active tools, history trimming | Multi-turn agents, codebase queries, cost control |
+| **3. Loop engineering** | The complete job execution | Triggers, goal definition, actions, verification, memory | `/goal` specs, scheduled tasks (cron), triage mirrors | Autonomous software development, unattended agents |
+| **4. Harness engineering** | The execution environment and runtime | Sandbox isolation, retries, checkpoints, logs | Claude Code, LangGraph, proprietary orchestrators | Production reliability, safe tool execution |
 
-* **Matriz Diagnóstica de Fallos de Rendimiento:**  
-  * *El agente malinterpreta las instrucciones:*  Fallo en  **Prompt Engineering**  → Reescribir el  *prompt*  del sistema y agregar ejemplos  *few-shot* .  
-  * *El agente carece de contexto o archivos:*  Fallo en  **Context Engineering**  → Ajustar RAG, mapa de documentación o archivo CLAUDE.md.  
-  * *El agente se detiene antes de terminar o entra en bucle infinito:*  Fallo en  **Loop Engineering**  → Definir un objetivo verificable y ajustar el paso de autoverificación.  
-  * *Las llamadas a herramientas fallan, se duplican escrituras o se cuelgan procesos:*  Fallo en  **Harness Engineering**  → Implementar  *timeouts* ,  *checkpoints*  estables e idempotencia en las herramientas.
+**Diagnostic matrix for performance failures**
+
+| Symptom | Failing layer | Fix |
+|---|---|---|
+| The agent misreads instructions | Prompt | Rewrite the system prompt; add few-shot examples |
+| The agent lacks context or files | Context | Adjust RAG, the documentation map or `CLAUDE.md` |
+| The agent stops early or loops forever | Loop | Define a verifiable goal; tune the self-verification step |
+| Tool calls fail, writes are duplicated or processes hang | Harness | Add timeouts, stable checkpoints and idempotent tools |
