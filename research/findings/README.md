@@ -6,5 +6,6 @@ The **outputs** of our research: reasoned conclusions that cite sources (`S-NNN`
 |---|---|---|---|
 | [F-001](F-001-factory-synthesis.md) | **Factory synthesis:** a governed factory organized in six planes, with 12 principles, 8 decisions and the gaps a consulting framework must fill | stable (pending your review) | Phase 0 overview |
 | [F-002](F-002-primary-source-verification.md) | **Primary-source verification:** the architecture holds; many numbers and attributions in the AI-generated documents were wrong. Use the corrected versions | stable | "Can we trust the AI syntheses?" |
+| [F-003](F-003-three-lanes-one-factory.md) | **Three lanes, one factory:** autonomous development, autonomous maintenance and human hours share one tracker, one skill set and one set of gates. Every item has an accountable human; review capacity is the real limit, so approvals are tiered by risk | draft | Q9 |
 
 **Statuses:** `draft` (still being argued) · `stable` (we rely on it) · `superseded` (replaced; link to the successor).

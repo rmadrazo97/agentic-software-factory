@@ -3,7 +3,7 @@
 Ideas worth keeping: from sources, or your own. Each card has a status you control:
 `candidate` (flagged, not yet judged) → `liked` (you want it considered) → `adopted` (used in the design) or `rejected` (with a reason). Start new ones from the [template](_template.md).
 
-The six candidates below were flagged by Claude while processing your sources. **They need your verdict.**
+The candidates below were flagged by Claude while processing your sources (I-007 to I-012 come from F-003). **They need your verdict.**
 
 | ID | Idea | Status | Origin | Agenda |
 |---|---|---|---|---|
@@ -13,3 +13,9 @@ The six candidates below were flagged by Claude while processing your sources. *
 | [I-004](I-004-decisions-nobody-made.md) | A layer before the stack: "the decisions nobody made" | candidate | S-033, S-028 | Q1 |
 | [I-005](I-005-executive-summary-checkpoint.md) | Executive-summary checkpoint before verification | candidate | S-010 | Q6 |
 | [I-006](I-006-observe-mode-before-enforcement.md) | Observe mode before enforcement | candidate | S-015 | Q5 |
+| [I-007](I-007-three-lanes-one-system.md) | Three lanes, one system | candidate | S-058, S-088, S-085 | Q9 |
+| [I-008](I-008-assignee-and-delegate.md) | Accountable assignee, executing delegate | candidate | S-089, S-082, S-067 | Q9 |
+| [I-009](I-009-needs-you-digest.md) | A "Needs you" digest with review windows | candidate | S-059, S-075, S-076, S-065 | Q9 |
+| [I-010](I-010-review-budget-wip-limit.md) | Review budget as the work-in-progress limit | candidate | S-079, S-080, S-070 | Q9 |
+| [I-011](I-011-risk-tiered-approvals.md) | Risk-tiered approvals instead of one human gate | candidate | S-077, S-069, S-090, S-080 | Q9 |
+| [I-012](I-012-contributor-tiers-in-git.md) | Contributor tiers by role, enforced in git | candidate | S-067, S-057, S-066, S-073 | Q9 |
