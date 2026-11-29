@@ -66,6 +66,7 @@ Questions we still want sources for, ordered by how much they block the design. 
 | Q21 | How are model and harness updates absorbed without regressions across clients? | Phase 5 | Advisor review · provider deprecation policies, eval-ops write-ups |
 | Q22 | How does the factory ship autonomously: decide which changes need a human (and how much review), learn those criteria from managers and users, and keep review sustainable as volume grows? | Phase 3, 4, 6 | **Answered in draft by [F-006](findings/F-006-autonomous-shipping.md)**; ideas I-019 to I-021 |
 | Q23 | How does the factory build its own QA gates per project (method, test cases, runtime: VM, browser, mobile device, CI) and attach visual evidence, without shipping these tools built in? | Phase 3, 4, 5 | **Answered in draft by [F-007](findings/F-007-self-built-qa-gates.md)**; ideas I-022 to I-024 |
+| Q24 | How is the whole factory defined as code: versioned YAML manifests with templates, inheritance, references to prompts, skills and tools, installable packages, pinning and validation (inspired by Kubernetes, Helm, Compose)? | Phase 4, 5 | Research in progress (2026-11-29): agent-factory manifests, declarative config patterns, packaging and validation |
 
 ---
 

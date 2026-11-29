@@ -34,6 +34,7 @@ Everything the factory must cover, with a traffic light per item. Updated with e
 | Intake & specs | Onboarding an existing codebase | 🔴 | Q2 |
 | Intake & specs | Starting a new product | 🔴 | — |
 | Agents | Roles and agent specs | 🟡 | F-001 |
+| Agents | Factory as code: versioned YAML manifests, templates, packages | 🟡 | S-044, Q24 |
 | Agents | Skills format and lifecycle | 🟢 | F-001, I-017 |
 | Agents | Shared context (AGENTS.md, decisions) | 🟡 | F-001, F-003 |
 | Agents | Company knowledge anyone can ask | 🟡 | F-005 |
