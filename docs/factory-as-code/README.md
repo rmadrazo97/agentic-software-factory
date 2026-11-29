@@ -37,12 +37,15 @@ Names are DNS labels (`a-z`, `0-9`, `-`). `metadata.name` must equal the file na
 | `policies` | list of Policy refs | no | Guardrails in force. Every local policy file must be listed |
 | `runners.<name>` | Runner | yes, incl. `default` | How agents run |
 | `lanes.<name>` | Lane | yes, ≥1 | Who starts work (F-003) |
+| `apps.<name>` | App | no | Applications the factory works on. Omitted: the repo holding `.factory/` is the only app. See [onboarding](../onboarding/README.md) |
 
 **Runner:** `harness: {type, version}` (required; type is `opencode`, `claude-agent-sdk`, `codex-exec` or `goose`; version is exact), `model` (required, `tier/<name>`), `sandbox: {type: container|microvm, egress: none|package-mirrors|open, allowHosts: [host]}` (default `container`, `package-mirrors`), `limits: {maxTurns, maxBudgetUsd, timeoutMinutes}`.
 
 **Lane:** `triggers` (required; any of `backlog`, `schedule`, `request`, `alert`, `ci-failure`, `dependency-update`, `security-update`, `session`), `agent` (Agent ref; required unless `triggers` is only `session`), `intake` (Skill ref, F-008), `maxOpenPRs` (review budget).
 
 Autonomous lanes never approve their own gates: a service invariant, not a field.
+
+**App:** `repo` (required: HTTPS git URL, or `.` for this repo), `path` (subfolder in a monorepo), `environment` (path to the app's own `devcontainer.json`), `tasks: {build, test, run}` (commands or task addresses such as `//web:test`), `provides` (contracts this app publishes, e.g. `{openapi: openapi.yaml}`), `consumes` (list of app names whose contracts it uses), `minReadiness` (per-lane overrides of the readiness level, F-010). Every field except `repo` is **detected at onboarding when omitted**; a declared value overrides detection, and `factory explain` shows which values were detected. Detected values are written to `factory.lock` under `apps`, with each repo's onboarding commit.
 
 ### Agent
 | Field (`spec.`) | Type | Required | Meaning |
