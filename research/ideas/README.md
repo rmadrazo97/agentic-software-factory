@@ -3,7 +3,7 @@
 Ideas worth keeping: from sources, or your own. Each card has a status you control:
 `candidate` (flagged, not yet judged) → `liked` (you want it considered) → `adopted` (used in the design) or `rejected` (with a reason). Start new ones from the [template](_template.md).
 
-The candidates below were flagged by Claude while processing your sources (I-007 to I-012 come from F-003, I-013 to I-017 from F-004). **They need your verdict.**
+The ideas below were flagged by Claude while processing your sources (I-007 to I-012 come from F-003, I-013 to I-017 from F-004). Verdicts were set on 2026-11-29 in the [decision log](../../docs/decisions/README.md). Four stay `candidate` because nothing needs them yet: I-001, I-014, I-033 and I-039.
 
 | ID | Idea | Status | Origin | Agenda |
 |---|---|---|---|---|

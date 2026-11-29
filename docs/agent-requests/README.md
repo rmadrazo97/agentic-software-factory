@@ -72,7 +72,7 @@ An item with text and an optional patch, attached, not applied. Agents never wri
 | `maxRaisedPerDay` | 2 (built-in) | 5 |
 | `maxOpenRaised` | 3 (built-in) | 10 |
 | Digest | Weekly | Daily |
-| Triage | Us (Line A) for 30 days, then the founder | Code owners |
+| Triage | The founder | Code owners |
 | Private items | Founder | Ship level, kept small |
 
 ## Decisions from review
@@ -93,3 +93,5 @@ An item with text and an optional patch, attached, not applied. Agents never wri
 | "Nothing found", audit log | A, B | Skill and run log | No second store |
 | Misread S-279, S-286, S-290, S-280, "90 days" | A | Corrected | S-279 shows analytics, not throttling |
 | Profile, pause switches | C | Policy values and `tools` | Owner already controls both |
+
+Open questions: closed in the [decision log](../decisions/README.md).

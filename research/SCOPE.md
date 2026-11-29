@@ -25,7 +25,7 @@ Everything the factory must cover, with a traffic light per item. Updated with e
 | Doors | CLI for engineers | 🟢 | ADR-0003 |
 | Doors | MCP for everyone else | 🟢 | ADR-0003 |
 | Doors | Chat: Slack, Teams, Telegram | 🟢 | F-004 |
-| Doors | Identity: act for the person who asked | 🟢 | F-004, I-015, F-013 |
+| Doors | Identity: act for the person who asked | 🟢 | F-004, F-013 |
 | Doors | Setup by company size | 🟢 | F-004, I-016 |
 | Intake & specs | Feature requests into the factory: triage and routes | 🟢 | F-008, I-029 |
 | Intake & specs | Requests from agents: bugs, improvements and changes found by factory agents | 🟢 | F-012 |
@@ -37,7 +37,7 @@ Everything the factory must cover, with a traffic light per item. Updated with e
 | Agents | Stack-agnostic: declare stacks and environments as code | 🟢 | F-010, I-037, I-039 |
 | Intake & specs | Starting a new product | 🔴 | — |
 | Agents | Roles and agent specs | 🟡 | F-001 |
-| Agents | Factory as code: versioned YAML manifests, packs, lockfile, guardrails | 🟢 | F-009, ADR-0004 (proposed) |
+| Agents | Factory as code: versioned YAML manifests, packs, lockfile, guardrails | 🟢 | F-009, ADR-0004 |
 | Agents | Skills format and lifecycle | 🟢 | F-001, I-017 |
 | Agents | Shared context (AGENTS.md, decisions) | 🟡 | F-001, F-003 |
 | Agents | Company knowledge anyone can ask | 🟡 | F-005 |

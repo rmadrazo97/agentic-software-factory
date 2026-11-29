@@ -66,7 +66,7 @@ Questions we still want sources for, ordered by how much they block the design. 
 | Q21 | How are model and harness updates absorbed without regressions across clients? | Phase 5 | Advisor review · provider deprecation policies, eval-ops write-ups |
 | Q22 | How does the factory ship autonomously: decide which changes need a human (and how much review), learn those criteria from managers and users, and keep review sustainable as volume grows? | Phase 3, 4, 6 | **Answered in draft by [F-006](findings/F-006-autonomous-shipping.md)**; ideas I-019 to I-021 |
 | Q23 | How does the factory build its own QA gates per project (method, test cases, runtime: VM, browser, mobile device, CI) and attach visual evidence, without shipping these tools built in? | Phase 3, 4, 5 | **Answered in draft by [F-007](findings/F-007-self-built-qa-gates.md)**; ideas I-022 to I-024 |
-| Q24 | How is the whole factory defined as code: versioned YAML manifests with templates, inheritance, references to prompts, skills and tools, installable packages, pinning and validation (inspired by Kubernetes, Helm, Compose)? | Phase 4, 5 | **Answered by [F-009](findings/F-009-factory-as-code.md)** and the [spec](../docs/factory-as-code/README.md); [ADR-0004](../docs/adr/0004-factory-as-code.md) proposed |
+| Q24 | How is the whole factory defined as code: versioned YAML manifests with templates, inheritance, references to prompts, skills and tools, installable packages, pinning and validation (inspired by Kubernetes, Helm, Compose)? | Phase 4, 5 | **Answered by [F-009](findings/F-009-factory-as-code.md)** and the [spec](../docs/factory-as-code/README.md); [ADR-0004](../docs/adr/0004-factory-as-code.md) accepted |
 | Q25 | How do requests raised by factory agents (bugs, improvements, changes) enter the factory without flooding it: evidence, dedupe, priority, budgets, triage, routing? | Phase 3, 4 | **Answered in draft by [F-012](findings/F-012-agent-requests.md)** and the [agent requests design](../docs/agent-requests/README.md) |
 | Q26 | Identity and access: how do agents get short-lived, scoped credentials to implement and test without waiting on humans, with attribution (agent vs human), on-behalf-of consent, and agent-to-agent trust? | Phase 5, 6 | **Answered in draft by [F-013](findings/F-013-identity-and-access.md)** and the [identity design](../docs/identity/README.md) |
 | Q27 | Customer signals and traceability: how do customer signals (tickets, calls, feedback) enter the factory directly as requests, and how is every change traced from request to commit and back to the customer? | Phase 3, 4 | Research in progress (2026-11-29): signal intake, request-to-commit tracing, closing the loop |
@@ -81,11 +81,12 @@ Questions we still want sources for, ordered by how much they block the design. 
 | Phase 1: vision & positioning | 🟡 Draft | 4 open questions in [01-vision §11](../docs/01-vision.md) |
 | ADR-0001: two delivery models | ✅ Accepted | |
 | ADR-0002: vendor-neutral by design | ✅ Accepted | |
-| D1: autonomy level / maturity ladder | ❓ Open | Lean: governed, with a ladder. Cortex's 5 levels are now available as input |
-| D3: harness build vs. adopt | ❓ Open | Constrained by ADR-0002: adapters over existing harnesses |
-| D5: sandbox substrate | ❓ Open | Phase 5 |
-| D6: observability stack | ❓ Open | Must be OTel-native (ADR-0002) |
-| D7: control repo per client vs. shared core + overlays | ❓ Open | Lean: shared core + per-client overlays |
+| ADR-0004: factory as code | ✅ Accepted | 2026-11-29, as written; see the [decision log](../docs/decisions/README.md) |
+| D1: autonomy level / maturity ladder | ✅ Decided | Governed, and the ladder already exists: people levels (F-005) × app readiness 1–4 (F-010) × merge tier per change (F-006). Moving up is a human-merged Policy change. No new ladder |
+| D3: harness build vs. adopt | ✅ Decided | Adopt runners, build no harness ([ADR-0003](../docs/adr/0003-doors-not-a-harness.md)) |
+| D5: sandbox substrate | ✅ Decided | Closed in the [runtime design](../docs/runtime/README.md) by a separate review |
+| D6: observability stack | ✅ Decided | Emit OpenTelemetry, bundle no backend. The run log in Postgres is the default view; a client may point the export at its own backend |
+| D7: control repo per client vs. shared core + overlays | ✅ Decided | One control repo per client (or `.factory/` in a single repo). The shared core ships as pinned packs. No overlays (ADR-0004) |
 | D8: launch sequencing | 🟡 Proposed | [01-vision §8](../docs/01-vision.md), awaiting your confirmation |
 
 ---

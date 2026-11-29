@@ -1,13 +1,13 @@
 # ADR-0004: Factory as code
 
-- **Status:** Proposed (awaiting your decision)
+- **Status:** Accepted (2026-11-29)
 - **Date:** 2026-11-29
 - **Spec:** [docs/factory-as-code/README.md](../factory-as-code/README.md) · **Evidence:** [F-009](../../research/findings/F-009-factory-as-code.md)
 
 ## Context
 We want the whole factory defined in versioned files, like Kubernetes or Docker Compose define infrastructure: reviewable, installable from packs, pinned, validated, and still thin (ADR-0003).
 
-## Decision (proposed)
+## Decision
 1. The factory is defined in a `.factory/` folder of YAML and Markdown files using a Kubernetes-style envelope (`apiVersion`, `kind`, `metadata`, `spec`), API group placeholder `asf.dev/v1alpha1`.
 2. **Four kinds:** `Factory` (root: packs, runners, lanes), `Agent` (Markdown prompt with frontmatter), `Policy` (guardrails), `Pack` (publishable bundle). Processes stay in skills (Agent Skills `SKILL.md`), not in kinds.
 3. **One reuse mechanism:** `extends` on agents, one level deep. No templating, no overlays.
@@ -18,4 +18,4 @@ We want the whole factory defined in versioned files, like Kubernetes or Docker 
 ## Consequences
 - A newcomer can start with one file (examples/hello-world).
 - The spec is reviewed and safe by default: nothing auto-merges unless a policy allows it.
-- Open questions for you are listed at the end of the spec's review table and in the session summary.
+- Accepted as written, with MCP pins, signing and deeper `extends` deferred: see the [decision log](../decisions/README.md).

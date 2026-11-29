@@ -67,7 +67,7 @@ Autonomous lanes never approve their own gates: a service invariant, not a field
 | `mergeTiers.approveMerge` | `{maxLines, require}` | What may merge with one click |
 | `ceilings` | `{tools, models, egress, allowHosts, maxTurns, maxBudgetUsd, timeoutMinutes, maxOpenPRs, maxRaisedPerDay, maxOpenRaised}` | Upper bounds on Runner, Lane and Agent settings. `models`: the `tier/<name>` values a Runner may use. `maxRaisedPerDay`: requests one agent may raise per day. `maxOpenRaised`: undecided agent-raised requests across the factory. See [agent requests](../agent-requests/README.md) |
 | `dataBoundaries` | `{deny, history}` | What may reach a model. `deny`: paths never checked out into a sandbox or read into a model context. `history`: `none` (no history analysis, shallow clones), `aggregates` (fixed scripts compute pseudonymous statistics; agents get shallow clones; the default) or `full` (agents may also query git history) |
-| `packs.allow` | list of git URL patterns | Trusted pack sources |
+| `packs.allow` | list of git URL patterns | Trusted pack sources. Default: official packs only; a client adds its own org in a local policy |
 
 All fields are optional. All paths are relative to the app root. Anything not matched by a merge tier gets full review. Merge tiers use fixed checks only (paths, size, status checks); a model may raise a change to more review, never lower it.
 

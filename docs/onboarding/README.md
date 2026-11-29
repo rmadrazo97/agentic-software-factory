@@ -54,13 +54,14 @@ The service scores nothing. The skill computes a level from **fixed checks** and
 |---|---|---|
 | 1 Listed | Repo clones; secret scan clean or acknowledged | `session` only (always allowed) |
 | 2 Buildable | Build and test commands run in the sandbox; baseline recorded; `AGENTS.md` merged | + `request` |
-| 3 Verifiable | No failing tests outside the quarantine list; CI runs on every PR; `CODEOWNERS` covers the app; smoke boot passes | + `backlog`, `schedule`, `alert`, `ci-failure`, `dependency-update`, `security-update` |
+| 3 Verifiable | No failing tests outside the quarantine list; CI runs on every PR; `CODEOWNERS` covers the app; smoke boot passes; CI credential check passes ([identity](../identity/README.md)) | + `backlog`, `schedule`, `alert`, `ci-failure`, `dependency-update`, `security-update` |
 | 4 Trusted | Level 3; contract or end-to-end checks are required status checks | May be listed in `mergeTiers.autoMerge.apps` |
 
 - Later runs must add **no new failures against the baseline**. Flaky tests are quarantined, never deleted.
 - Readiness is necessary, not sufficient: merge tiers still decide every merge.
 - Validation fails if a listed app has no `Policy.apps` entry.
 - Fix PRs run through `session`, so level 1 is not a dead end.
+- One root `CODEOWNERS` line satisfies level 3; onboarding proposes it, so a solo founder is not held at level 2.
 
 ## 5. Apps
 ```yaml
@@ -116,4 +117,4 @@ Run-time detection; app graph fields; merge-order enforcement; service-side read
 | Step order | A, B | Baseline before assess; one skill | Outputs connect |
 | Hotspot, ownership, DORA | S-247 to S-252 | Corrected in §2 | Draft claims did not match sources |
 
-**Open question:** are the level criteria in §4 the right defaults?
+Open questions: closed in the [decision log](../decisions/README.md).

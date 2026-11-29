@@ -89,7 +89,7 @@ Nearly every run reads private code and untrusted text, so the third leg, sendin
 |---|---|---|---|
 | People | GitHub login | Client's IdP over OIDC | Client's IdP |
 | Run identity | Run table | Run table | SPIRE if the client has a platform team |
-| Secret values | Compose secrets | Compose secrets or cloud secret manager | Client's store (Vault, OpenBao, cloud) |
+| Secret values | Compose secrets, on an encrypted disk, files readable by the owner only | Compose secrets or cloud secret manager | Client's store (Vault, OpenBao, cloud) |
 | Test resources outside the sandbox | No | OpenBao leases, if someone operates it | Client's store |
 | Extra to operate | Nothing: the proxy is started by the service | Nothing by default | Client, with our runbook |
 | Production credentials for runs | None | None | None |
@@ -115,15 +115,12 @@ Nearly every run reads private code and untrusted text, so the third leg, sendin
 | External agents "granted more" | A | Propose only; Policy raises | Nothing loosens outside the protected branch |
 | Production credentials for named lanes | B, C | None for runs in v1 | Deploy is CI |
 | Requester leaves; lease ends mid-run | C | Level re-checked at issue; renew to timeout | Thinnest fix |
-| GitLab, Bitbucket | C | Same design: the token stays in the service. Token lifetimes need a source record | Not verified |
+| GitLab, Bitbucket | C | GitHub only in v1. Same design later: the token stays in the service. Token lifetimes need a source record | Not verified |
 | Misread sources (S-298, S-307, S-311, S-312, "every token") | A | Corrected | Kagenti does issue SPIFFE IDs [S-298] |
 | Audit store, gitsign, A2A mTLS, OPA | B | Run log; rest cut or watched | No second store |
 
 ## Follow-ups
 Runtime: the sandbox adapter must force all traffic through the proxy. Spike: Envoy TLS handling and per-path injection on the laptop and microVM providers.
 
-## Open questions for the owner
-1. **Forge access only in the service.** Safest and thinnest, but a harness cannot push or use `gh` itself. Accept?
-2. **No production credentials for runs in v1.** Does any client lane (alerts, operations) need one early?
-3. **GitHub only in v1,** with GitLab and Bitbucket after a source check?
-4. **Solo secrets as plain Compose secrets** on the host: acceptable, or require a cloud secret manager?
+## Open questions
+Closed in the [decision log](../decisions/README.md).

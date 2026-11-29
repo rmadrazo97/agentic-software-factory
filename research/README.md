@@ -49,10 +49,10 @@ inbox ──► sources (S) ──┬──► findings (F) ──► design doc
 
 | Area | Count | Index |
 |---|---|---|
-| Sources | 44 primary + 12 secondary | [sources/README.md](sources/README.md) |
-| Ideas | 6 candidates (awaiting your verdict) | [ideas/README.md](ideas/README.md) |
-| Findings | 2 | [findings/README.md](findings/README.md) |
-| Agenda | 8 open questions | [STATUS.md §2](STATUS.md) |
+| Sources | 300 records | [sources/README.md](sources/README.md) |
+| Ideas | 39 cards; 4 still candidates (see the [decision log](../docs/decisions/README.md)) | [ideas/README.md](ideas/README.md) |
+| Findings | 13 | [findings/README.md](findings/README.md) |
+| Agenda | Q1 to Q27 | [STATUS.md §2](STATUS.md) |
 
 ## Map: factory planes → key sources
 
