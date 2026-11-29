@@ -1,0 +1,583 @@
+<title>Factory Research Desk</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans+Condensed:wght@500;600;700&family=IBM+Plex+Sans:wght@400;500;600&display=swap">
+<style>
+/* Layout: a machine control board. Sticky mode-selector bar on top, panels on a grid below;
+   status is carried by chips and edge stripes, never by prose. */
+:root{
+  --bg:#EDF0EE; --panel:#F8FAF9; --panel-2:#E4E9E6; --ink:#15201C; --muted:#56645E; --line:#CFD7D3;
+  --accent:#0D6C77; --accent-soft:#D3E8EA; --accent-ink:#FFFFFF;
+  --ok:#2C7A4C; --ok-bg:#DCEFE3; --warn:#A86B12; --warn-bg:#F6E8CF; --bad:#AE3F2B; --bad-bg:#F5DDD7; --none:#8A9590;
+  --f-display:"IBM Plex Sans Condensed","Arial Narrow",system-ui,sans-serif;
+  --f-body:"IBM Plex Sans",system-ui,-apple-system,"Segoe UI",sans-serif;
+  --f-mono:"IBM Plex Mono",ui-monospace,"SFMono-Regular",Menlo,monospace;
+  --r:6px;
+}
+@media (prefers-color-scheme: dark){:root:not([data-theme="light"]){
+  --bg:#0F1513; --panel:#161F1C; --panel-2:#1D2824; --ink:#E1E9E5; --muted:#97A59F; --line:#2B3732;
+  --accent:#55B7C0; --accent-soft:#16363A; --accent-ink:#0A1315;
+  --ok:#62C690; --ok-bg:#163226; --warn:#E3AA4C; --warn-bg:#3A2C12; --bad:#E77D66; --bad-bg:#3C1E17; --none:#6C7973; color-scheme:dark}}
+:root[data-theme="dark"]{
+  --bg:#0F1513; --panel:#161F1C; --panel-2:#1D2824; --ink:#E1E9E5; --muted:#97A59F; --line:#2B3732;
+  --accent:#55B7C0; --accent-soft:#16363A; --accent-ink:#0A1315;
+  --ok:#62C690; --ok-bg:#163226; --warn:#E3AA4C; --warn-bg:#3A2C12; --bad:#E77D66; --bad-bg:#3C1E17; --none:#6C7973; color-scheme:dark}
+*{box-sizing:border-box}
+body{background:var(--bg);color:var(--ink);font:15px/1.5 var(--f-body)}
+body::before{content:"";position:fixed;inset:0 0 auto;height:env(safe-area-inset-top,0px);z-index:10;background:var(--panel)}
+a{color:var(--accent)}
+h1,h2,h3{font-family:var(--f-display);text-wrap:balance;margin:0;line-height:1.15}
+.wrap{max-width:1180px;margin:0 auto;padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px))}
+header.bar{position:sticky;top:env(safe-area-inset-top,0px);z-index:5;background:var(--panel);border-bottom:1px solid var(--line)}
+.bar .wrap{display:flex;align-items:center;gap:16px;flex-wrap:wrap;padding-block:10px}
+.brand{display:flex;align-items:baseline;gap:10px;margin-right:auto}
+.brand h1{font-size:20px;letter-spacing:.01em}
+.brand span{font:12px var(--f-mono);color:var(--muted)}
+nav.tabs{display:flex;gap:2px;background:var(--panel-2);border-radius:var(--r);padding:3px;overflow-x:auto;max-width:100%}
+nav.tabs a{font:600 13px var(--f-display);letter-spacing:.04em;text-transform:uppercase;color:var(--muted);text-decoration:none;padding:7px 12px;border-radius:4px;white-space:nowrap}
+nav.tabs a[aria-current="page"]{background:var(--panel);color:var(--ink);box-shadow:0 1px 0 var(--line)}
+nav.tabs a:focus-visible,button:focus-visible,input:focus-visible,textarea:focus-visible,select:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+main{padding-block:22px 64px}
+section.view{display:grid;gap:18px}
+.lede{color:var(--muted);max-width:68ch;margin:4px 0 0}
+.grid{display:grid;gap:14px;grid-template-columns:repeat(12,minmax(0,1fr))}
+.panel{background:var(--panel);border:1px solid var(--line);border-radius:var(--r);padding:16px;min-width:0}
+.panel h2{font-size:17px;letter-spacing:.02em;margin-bottom:10px}
+.eyebrow{font:600 11px var(--f-display);letter-spacing:.12em;text-transform:uppercase;color:var(--muted)}
+.c12{grid-column:span 12}.c8{grid-column:span 8}.c7{grid-column:span 7}.c6{grid-column:span 6}.c5{grid-column:span 5}.c4{grid-column:span 4}
+@media (max-width:900px){.c8,.c7,.c6,.c5,.c4{grid-column:span 12}}
+.mono{font-family:var(--f-mono);font-size:12.5px}
+.muted{color:var(--muted)}
+/* metric tiles */
+.tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px}
+.tile{background:var(--panel);border:1px solid var(--line);border-radius:var(--r);padding:12px 14px;display:grid;gap:2px;text-decoration:none;color:inherit}
+.tile b{font:600 30px/1 var(--f-display);font-variant-numeric:tabular-nums}
+.tile span{font-size:13px;color:var(--muted)}
+.tile.attn{border-color:var(--warn);background:linear-gradient(var(--warn-bg),var(--warn-bg)) top/100% 4px no-repeat,var(--panel)}
+/* phase track */
+.track{display:grid;grid-template-columns:repeat(9,minmax(0,1fr));gap:4px}
+.ph{border-top:5px solid var(--line);padding-top:6px;min-width:0}
+.ph b{display:block;font:600 12px var(--f-mono);color:var(--muted)}
+.ph span{display:block;font-size:12.5px;line-height:1.25}
+.ph.on{border-color:var(--accent)} .ph.draft{border-color:var(--warn)} .ph.go{border-color:var(--ok)}
+@media (max-width:700px){.track{grid-template-columns:repeat(3,minmax(0,1fr));row-gap:12px}}
+/* flow */
+.flow{display:flex;align-items:stretch;gap:0;overflow-x:auto;padding-bottom:4px}
+.node{flex:1 1 0;min-width:84px;background:var(--panel-2);border:1px solid var(--line);border-radius:var(--r);padding:10px 12px;text-decoration:none;color:inherit;display:grid;gap:2px}
+.node b{font:600 22px/1 var(--f-display);font-variant-numeric:tabular-nums}
+.node small{color:var(--muted);font-size:12px}
+.node .k{font:600 12px var(--f-display);letter-spacing:.08em;text-transform:uppercase}
+.arrow{flex:0 0 18px;display:grid;place-items:center;color:var(--muted)}
+/* chips */
+.chip{display:inline-flex;align-items:center;gap:5px;font:500 12px var(--f-body);padding:2px 8px;border-radius:999px;background:var(--panel-2);color:var(--ink);white-space:nowrap}
+.chip.ok{background:var(--ok-bg);color:var(--ok)} .chip.warn{background:var(--warn-bg);color:var(--warn)} .chip.bad{background:var(--bad-bg);color:var(--bad)} .chip.acc{background:var(--accent-soft);color:var(--accent)}
+.dot{width:8px;height:8px;border-radius:50%;background:currentColor;flex:none}
+/* coverage map */
+.cov{display:grid;grid-template-columns:repeat(auto-fill,minmax(170px,1fr));gap:6px}
+.cell{border:1px solid var(--line);border-left:5px solid var(--none);border-radius:4px;padding:7px 9px;background:var(--panel);font-size:13px;line-height:1.25;cursor:pointer;text-align:left;color:inherit;font-family:inherit}
+.cell .n{font:500 11px var(--f-mono);color:var(--muted)}
+.cell.ok{border-left-color:var(--ok)} .cell.warn{border-left-color:var(--warn)} .cell.bad{border-left-color:var(--bad)}
+.cell[aria-expanded="true"]{outline:2px solid var(--accent)}
+.covdetail{margin-top:10px;padding:10px 12px;border-radius:4px;background:var(--panel-2);font-size:13.5px}
+.legend{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}
+/* stacked bars */
+.sbar{display:flex;height:14px;border-radius:3px;overflow:hidden;background:var(--panel-2)}
+.sbar i{display:block;height:100%}
+.barrow{display:grid;grid-template-columns:120px minmax(0,1fr) 34px;gap:10px;align-items:center;font-size:13px}
+.barrow .v{font:500 12px var(--f-mono);text-align:right;font-variant-numeric:tabular-nums}
+.bars{display:grid;gap:8px}
+/* planes */
+.planes{display:grid;gap:8px}
+.plane{display:grid;grid-template-columns:200px minmax(0,1fr) auto;gap:14px;align-items:center;border:1px solid var(--line);border-radius:var(--r);padding:12px 14px;background:var(--panel)}
+.plane .pn{font:600 11px var(--f-mono);color:var(--accent)}
+.plane h3{font-size:17px}
+.plane .art{display:flex;gap:5px;flex-wrap:wrap}
+.plane button{justify-self:end}
+.plane.cross{border-style:dashed}
+.pipe{display:flex;align-items:center;gap:6px;color:var(--muted);font:600 11px var(--f-display);letter-spacing:.1em;text-transform:uppercase;padding-left:14px}
+@media (max-width:760px){.plane{grid-template-columns:1fr}.plane button{justify-self:start}}
+/* principles */
+.princ{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:6px;counter-reset:p}
+.princ li{list-style:none;counter-increment:p;padding:8px 10px;border-radius:4px;background:var(--panel-2);font-size:13.5px;line-height:1.3;display:flex;gap:8px}
+.princ li::before{content:counter(p,decimal-leading-zero);font:500 11px var(--f-mono);color:var(--accent);padding-top:2px}
+.princ{padding:0;margin:0}
+/* tables */
+.tblwrap{overflow-x:auto}
+table{border-collapse:collapse;width:100%;font-size:13.5px}
+th{font:600 11px var(--f-display);letter-spacing:.1em;text-transform:uppercase;color:var(--muted);text-align:left;padding:6px 8px;border-bottom:1px solid var(--line)}
+td{padding:8px;border-bottom:1px solid var(--line);vertical-align:top}
+tr:last-child td{border-bottom:0}
+/* sources */
+.filters{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.seg{display:flex;flex-wrap:wrap;gap:4px}
+.seg button,.btn{font:500 13px var(--f-body);border:1px solid var(--line);background:var(--panel);color:var(--ink);padding:5px 10px;border-radius:4px;cursor:pointer}
+.seg button[aria-pressed="true"]{background:var(--accent);border-color:var(--accent);color:var(--accent-ink)}
+.btn.primary{background:var(--accent);border-color:var(--accent);color:var(--accent-ink)}
+.btn:disabled{opacity:.5;cursor:not-allowed}
+input[type=search],input[type=text],input[type=url],textarea,select{font:14px var(--f-body);color:var(--ink);background:var(--panel);border:1px solid var(--line);border-radius:4px;padding:7px 9px;width:100%}
+textarea{min-height:64px;resize:vertical}
+.srclist{display:grid;gap:6px}
+.src{display:grid;grid-template-columns:64px minmax(0,1fr) auto;gap:12px;align-items:center;padding:9px 12px;border:1px solid var(--line);border-radius:4px;background:var(--panel)}
+.src .t{font-weight:500;line-height:1.3;overflow-wrap:anywhere}
+.src .w{font-size:12.5px;color:var(--muted)}
+.src .tags{display:flex;gap:4px;flex-wrap:wrap;justify-content:flex-end}
+@media (max-width:640px){.src{grid-template-columns:56px minmax(0,1fr)}.src .tags{grid-column:2;justify-content:flex-start}}
+/* corrections */
+.fixes{display:grid;grid-template-columns:repeat(auto-fill,minmax(280px,1fr));gap:10px}
+.fix{border:1px solid var(--line);border-radius:var(--r);overflow:hidden;background:var(--panel);display:grid}
+.fix .was{padding:9px 12px;background:var(--bad-bg);color:var(--ink);font-size:13.5px;text-decoration:line-through;text-decoration-color:var(--bad);text-decoration-thickness:1.5px}
+.fix .is{padding:9px 12px;font-size:13.5px}
+.fix .ref{padding:0 12px 9px;font:500 11.5px var(--f-mono);color:var(--muted)}
+/* ideas */
+.ideas{display:grid;grid-template-columns:repeat(auto-fill,minmax(320px,1fr));gap:12px}
+.idea{border:1px solid var(--line);border-top:4px solid var(--none);border-radius:var(--r);background:var(--panel);padding:14px;display:grid;gap:8px;align-content:start}
+.idea.liked{border-top-color:var(--accent)} .idea.adopted{border-top-color:var(--ok)} .idea.rejected{border-top-color:var(--bad)}
+.idea h3{font-size:17px}
+.idea p{margin:0;font-size:14px}
+.vrow{display:flex;gap:4px;flex-wrap:wrap}
+.vrow button{font:500 12.5px var(--f-body);border:1px solid var(--line);background:var(--panel);color:var(--ink);padding:4px 10px;border-radius:999px;cursor:pointer}
+.vrow button[aria-pressed="true"][data-v="liked"]{background:var(--accent);color:var(--accent-ink);border-color:var(--accent)}
+.vrow button[aria-pressed="true"][data-v="adopted"]{background:var(--ok);color:var(--accent-ink);border-color:var(--ok)}
+.vrow button[aria-pressed="true"][data-v="rejected"]{background:var(--bad);color:var(--accent-ink);border-color:var(--bad)}
+.vrow button[aria-pressed="true"][data-v="candidate"]{background:var(--panel-2);border-color:var(--muted)}
+.notice{font-size:13px;padding:8px 12px;border-radius:4px;background:var(--accent-soft);color:var(--ink)}
+.notice.warn{background:var(--warn-bg)}
+.saved{font-size:12px;color:var(--ok)}
+/* questions */
+.qs{display:grid;gap:10px}
+.q{display:grid;gap:6px;border:1px solid var(--line);border-left:4px solid var(--warn);border-radius:4px;padding:12px;background:var(--panel)}
+.q.done{border-left-color:var(--ok)}
+.q label{font-weight:600}
+.q .row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.inboxlist{display:grid;gap:6px;margin-top:10px}
+.ib{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;align-items:start;padding:8px 10px;border-radius:4px;background:var(--panel-2);font-size:13.5px}
+.ib .u{overflow-wrap:anywhere}
+.formrow{display:grid;grid-template-columns:minmax(0,2fr) minmax(0,2fr) 110px auto;gap:8px;align-items:end}
+@media (max-width:760px){.formrow{grid-template-columns:1fr}}
+.kv{display:grid;grid-template-columns:auto minmax(0,1fr);gap:4px 12px;font-size:13.5px}
+@media (prefers-reduced-motion:no-preference){.panel,.idea,.plane{transition:border-color .2s}}
+</style>
+
+<header class="bar">
+  <div class="wrap">
+    <div class="brand"><h1>Factory Research Desk</h1><span id="asof">research/ · as of 2026-11-29</span></div>
+    <nav class="tabs" aria-label="Views">
+      <a href="#overview">Overview</a><a href="#factory">Factory map</a><a href="#sources">Sources</a><a href="#findings">Findings</a><a href="#ideas">Ideas</a><a href="#agenda">Agenda &amp; inputs</a>
+    </nav>
+  </div>
+</header>
+
+<main class="wrap">
+
+<!-- OVERVIEW -->
+<section class="view" id="v-overview">
+  <div>
+    <div class="eyebrow">Agentic software factory · consulting framework</div>
+    <p class="lede">Where the research stands, what it says, and what is waiting on you. Open any tile to drill in.</p>
+  </div>
+  <div class="tiles" id="tiles"></div>
+  <div class="panel">
+    <h2>Design phases</h2>
+    <div class="track" id="track"></div>
+  </div>
+  <div class="grid">
+    <div class="panel c7">
+      <h2>Research pipeline</h2>
+      <div class="flow" id="flow"></div>
+      <p class="muted" style="font-size:13px;margin:10px 0 0">Capture in the inbox → record as sources (S) → keep ideas you like (I) → write findings (F) → design docs cite findings.</p>
+    </div>
+    <div class="panel c5">
+      <h2>What the primary sources said about our claims</h2>
+      <div class="bars" id="verdictbars"></div>
+      <p class="muted" style="font-size:13px;margin:10px 0 0">17 headline metrics from the AI-generated documents, checked against the originals. <a href="#findings">See corrections</a></p>
+    </div>
+  </div>
+  <div class="panel">
+    <h2>Coverage of the 21 design areas</h2>
+    <div class="cov" id="cov"></div>
+    <div class="legend"><span class="chip ok"><i class="dot"></i>well covered</span><span class="chip warn"><i class="dot"></i>partial</span><span class="chip bad"><i class="dot"></i>missing</span><span class="muted" style="font-size:12.5px">Select an area to see the gap.</span></div>
+    <div class="covdetail" id="covdetail" hidden></div>
+  </div>
+</section>
+
+<!-- FACTORY -->
+<section class="view" id="v-factory" hidden>
+  <div>
+    <div class="eyebrow">Finding F-001</div>
+    <h2 style="font-size:26px">A governed factory in six planes</h2>
+    <p class="lede">Code is cheap; human attention, verification and Day-2 maintenance are not. The factory that pays off is governed, verifies deterministically first, traces everything, and turns human judgment into checks.</p>
+  </div>
+  <div class="planes" id="planes"></div>
+  <div class="grid">
+    <div class="panel c7">
+      <h2>Principles we lean on</h2>
+      <ol class="princ" id="princ"></ol>
+    </div>
+    <div class="panel c5">
+      <h2>Decisions</h2>
+      <div class="tblwrap"><table id="decisions"><thead><tr><th>#</th><th>Decision</th><th>State</th></tr></thead><tbody></tbody></table></div>
+    </div>
+  </div>
+</section>
+
+<!-- SOURCES -->
+<section class="view" id="v-sources" hidden>
+  <div class="grid">
+    <div class="panel c7">
+      <h2>Source mix</h2>
+      <div class="bars" id="mixbars"></div>
+    </div>
+    <div class="panel c5">
+      <h2>Your original sources</h2>
+      <div id="mine" class="srclist"></div>
+    </div>
+  </div>
+  <div class="panel">
+    <div class="filters" style="margin-bottom:12px">
+      <div class="seg" id="ftype" role="group" aria-label="Type"></div>
+      <div class="seg" id="fplane" role="group" aria-label="Plane"></div>
+      <div style="flex:1 1 200px"><label for="q" class="eyebrow" hidden>Search</label><input id="q" type="search" placeholder="Search title or author"></div>
+    </div>
+    <div class="muted" id="count" style="font-size:13px;margin-bottom:8px"></div>
+    <div class="srclist" id="srclist"></div>
+  </div>
+</section>
+
+<!-- FINDINGS -->
+<section class="view" id="v-findings" hidden>
+  <div class="grid">
+    <div class="panel c6">
+      <div class="eyebrow">F-001 · stable</div>
+      <h2>Factory synthesis</h2>
+      <p style="margin:0 0 8px">A governed factory organized in six planes, 12 principles, 8 decisions, and the gaps a consultancy must fill.</p>
+      <a class="btn" target="_blank" rel="noopener" data-gh="research/findings/F-001-factory-synthesis.md">Open F-001</a>
+      <a class="btn" href="#factory">See the map</a>
+    </div>
+    <div class="panel c6">
+      <div class="eyebrow">F-002 · stable</div>
+      <h2>Primary-source verification</h2>
+      <p style="margin:0 0 8px">All 44 sources exist. The architecture holds; many numbers and attributions in the AI-generated documents were wrong. Quote only primary records.</p>
+      <a class="btn" target="_blank" rel="noopener" data-gh="research/findings/F-002-primary-source-verification.md">Open F-002</a>
+    </div>
+  </div>
+  <div class="panel">
+    <h2>What the sources corrected</h2>
+    <div class="fixes" id="fixes"></div>
+  </div>
+</section>
+
+<!-- IDEAS -->
+<section class="view" id="v-ideas" hidden>
+  <div>
+    <div class="eyebrow">Ideas · your verdict</div>
+    <p class="lede">Candidates flagged while processing your sources. Mark each one; your choices are saved here and I read them back when we work.</p>
+  </div>
+  <div class="notice" id="dbnote">Connecting to saved verdicts…</div>
+  <div class="ideas" id="ideas"></div>
+</section>
+
+<!-- AGENDA -->
+<section class="view" id="v-agenda" hidden>
+  <div class="panel">
+    <h2>Needs your input</h2>
+    <p class="muted" style="margin:0 0 10px;font-size:13.5px">These can't be researched. Answer here in a sentence or two; I pick them up from this page.</p>
+    <div class="qs" id="asks"></div>
+  </div>
+  <div class="panel">
+    <h2>Drop a source in the inbox</h2>
+    <form id="inboxform" class="formrow" autocomplete="off">
+      <div><label class="eyebrow" for="ib-url">Link or title</label><input id="ib-url" type="text" placeholder="https://… or a short description" required></div>
+      <div><label class="eyebrow" for="ib-note">Why it caught your eye</label><input id="ib-note" type="text" placeholder="optional"></div>
+      <div><label class="eyebrow" for="ib-q">Question</label><select id="ib-q"><option value="">—</option></select></div>
+      <button class="btn primary" type="submit" id="ib-add">Add</button>
+    </form>
+    <div class="inboxlist" id="inboxlist"></div>
+  </div>
+  <div class="panel">
+    <h2>Research agenda</h2>
+    <div class="tblwrap"><table id="agendatbl"><thead><tr><th>#</th><th>Open question</th><th>Blocks</th><th>Leads</th></tr></thead><tbody></tbody></table></div>
+  </div>
+</section>
+
+</main>
+
+<script>
+const DATA = {"src": [{"id": "S-001", "t": "The 5 levels of the AI software factory for enterprises (Cortex EVOLVE 2026 keynote)", "type": "talks", "st": "🟡", "who": "Anish Dhar", "path": "research/sources/talks/cortex-five-levels-enterprise-ai-software-factory.md", "pl": ["econ"], "mine": false}, {"id": "S-002", "t": "12 Rules for a Software Factory That Doesn't Ship Slop", "type": "talks", "st": "✅", "who": "Dex Horthy", "path": "research/sources/talks/horthy-12-rules-software-factory.md", "pl": ["p1", "p4"], "mine": true}, {"id": "S-003", "t": "Software Engineering Is Becoming Factory Engineering (slides: \"Self-Improving Software Factories: The New Open Source Model\")", "type": "talks", "st": "✅", "who": "Zach Lloyd", "path": "research/sources/talks/lloyd-factory-engineering-open-source.md", "pl": [], "mine": false}, {"id": "S-004", "t": "How to Build a Software Factory That Improves Itself", "type": "talks", "st": "✅", "who": "Zach Lloyd", "path": "research/sources/talks/lloyd-software-factory-improves-itself.md", "pl": ["p2", "p5"], "mine": false}, {"id": "S-005", "t": "Software Factory: Stop Looking at the Code", "type": "talks", "st": "🟡", "who": "Marcin Zubrzycki", "path": "research/sources/talks/marcin-zubrzycki-software-factory-stop-looking-at-the-code.md", "pl": [], "mine": false}, {"id": "S-006", "t": "Harness Engineering: Building the Production Cage for Powerful Domain Agents", "type": "talks", "st": "✅", "who": "Mike Chambers", "path": "research/sources/talks/mike-chambers-harness-engineering-production-cage.md", "pl": ["p3", "p6"], "mine": false}, {"id": "S-007", "t": "Patrick Collison on Claude Code at Stripe", "type": "talks", "st": "🟡", "who": "Patrick Collison", "path": "research/sources/talks/patrick-collison-claude-code-at-stripe.md", "pl": [], "mine": false}, {"id": "S-008", "t": "Practitioner content: harness guides and critiques of unattended factories", "type": "talks", "st": "🟡", "who": "multiple", "path": "research/sources/talks/practitioners-harness-guides-and-critiques.md", "pl": [], "mine": false}, {"id": "S-009", "t": "How Ramp engineers work with AI agents at every step (+ Geoff Charles, \"What product looks like when coding is solved\")", "type": "talks", "st": "🟡", "who": "Ramp. Primary: Austin Ray", "path": "research/sources/talks/ramp-how-engineers-work-with-ai-agents.md", "pl": [], "mine": false}, {"id": "S-010", "t": "Build the Workshop Before the Software Factory (slides: \"The Software Atelier\")", "type": "talks", "st": "✅", "who": "Armin Ronacher", "path": "research/sources/talks/ronacher-build-workshop-before-software-factory.md", "pl": ["p3"], "mine": true}, {"id": "S-011", "t": "Stripe's Minions now ship 9,000 pull requests a week", "type": "talks", "st": "🟡", "who": "Stripe Developers", "path": "research/sources/talks/stripe-orbit-minions-9000-prs-talk.md", "pl": ["p3"], "mine": false}, {"id": "S-012", "t": "Harnesses in AI: A Deep Dive", "type": "talks", "st": "✅", "who": "Tejas Kumar", "path": "research/sources/talks/tejas-kumar-harnesses-in-ai-deep-dive.md", "pl": ["p3"], "mine": false}, {"id": "S-013", "t": "40x More Merged PRs With 2.7x the Engineers", "type": "talks", "st": "✅", "who": "Walden Yan", "path": "research/sources/talks/yan-40x-merged-prs.md", "pl": ["p1", "p3", "p5"], "mine": true}, {"id": "S-014", "t": "Comprehension Debt - the hidden cost of AI generated code.", "type": "articles", "st": "✅", "who": "Addy Osmani", "path": "research/sources/articles/addy-osmani-comprehension-debt.md", "pl": [], "mine": false}, {"id": "S-015", "t": "A practical guide to shipping with Claude Code", "type": "articles", "st": "✅", "who": "Addy Osmani", "path": "research/sources/articles/addy-osmani-practical-guide-to-shipping-with-claude-code.md", "pl": ["p2", "p4", "p6"], "mine": true}, {"id": "S-016", "t": "Effective harnesses for long-running agents", "type": "articles", "st": "✅", "who": "Justin Young", "path": "research/sources/articles/anthropic-effective-harnesses-long-running-agents.md", "pl": ["p3"], "mine": false}, {"id": "S-017", "t": "No AI Slop: A Manifesto (slopmanifesto.com)", "type": "articles", "st": "✅", "who": "Collective: \"Written by the speakers and attende", "path": "research/sources/articles/horthy-slop-manifesto.md", "pl": [], "mine": false}, {"id": "S-018", "t": "Introducing Warp Factories - open, flexible infrastructure for building your software factory", "type": "articles", "st": "✅", "who": "Zach Lloyd", "path": "research/sources/articles/lloyd-introducing-warp-factories.md", "pl": ["p2"], "mine": false}, {"id": "S-019", "t": "Introducing Factory Benchmarks / WarpBench: Measuring Coding Agents", "type": "articles", "st": "✅", "who": "Zach Lloyd", "path": "research/sources/articles/lloyd-warp-factory-benchmarks.md", "pl": ["p5", "econ"], "mine": false}, {"id": "S-020", "t": "Harness engineering: leveraging Codex in an agent-first world", "type": "articles", "st": "✅", "who": "Ryan Lopopolo", "path": "research/sources/articles/openai-harness-engineering.md", "pl": [], "mine": false}, {"id": "S-021", "t": "Why We Built Our Own Background Agent (Ramp Inspect)", "type": "articles", "st": "✅", "who": "Zach Bruggeman", "path": "research/sources/articles/ramp-inspect-background-agent.md", "pl": ["p3"], "mine": false}, {"id": "S-022", "t": "We proactively fixed ~100 security issues in 6 days with 0 humans", "type": "articles", "st": "✅", "who": "Eli Block", "path": "research/sources/articles/ramp-security-agents-100-vulnerabilities.md", "pl": ["p1"], "mine": false}, {"id": "S-023", "t": "What is Codemode", "type": "articles", "st": "✅", "who": "Armin Ronacher", "path": "research/sources/articles/ronacher-what-is-codemode.md", "pl": ["p3"], "mine": false}, {"id": "S-024", "t": "How StrongDM's AI team build serious software without even looking at the code", "type": "articles", "st": "✅", "who": "Simon Willison", "path": "research/sources/articles/simon-willison-strongdm-software-factory.md", "pl": ["econ"], "mine": false}, {"id": "S-025", "t": "Spotify's background coding agent \"Honk\" (blog series Parts 1–4, plus QCon London 2026 talk)", "type": "articles", "st": "✅", "who": "Spotify Engineering. Parts 1–3: Max Charas and M", "path": "research/sources/articles/spotify-honk-background-coding-agents.md", "pl": ["p4"], "mine": false}, {"id": "S-026", "t": "Built by Agents, Tested by Agents, Trusted by Whom?", "type": "articles", "st": "✅", "who": "Eran Kahana", "path": "research/sources/articles/stanford-codex-built-by-agents-tested-by-agents.md", "pl": ["p4"], "mine": false}, {"id": "S-027", "t": "Minions: Stripe's one-shot, end-to-end coding agents (Parts 1 and 2)", "type": "articles", "st": "✅", "who": "Alistair Gray", "path": "research/sources/articles/stripe-minions-blog-series.md", "pl": ["p3"], "mine": false}, {"id": "S-028", "t": "Attractor (NLSpecs) and \"Software Factories And The Agentic Moment\"", "type": "articles", "st": "✅", "who": "StrongDM AI team", "path": "research/sources/articles/strongdm-attractor-nlspecs-and-software-factory.md", "pl": ["p4"], "mine": false}, {"id": "S-029", "t": "Running a Software Factory Efficiently at Uber Scale", "type": "articles", "st": "✅", "who": "Uday Kiran Medisetty", "path": "research/sources/articles/uber-efficient-software-factory.md", "pl": ["p2", "econ"], "mine": false}, {"id": "S-030", "t": "Instant Software Factories", "type": "papers", "st": "✅", "who": "Wenxin Jiang", "path": "research/sources/papers/jiang-lysenko-instant-software-factories.md", "pl": ["p4", "p6"], "mine": false}, {"id": "S-031", "t": "SlopCodeBench: Benchmarking How Coding Agents Degrade Over Long-Horizon Iterative Tasks", "type": "papers", "st": "✅", "who": "Gabriel Orlanski", "path": "research/sources/papers/orlanski-slopcodebench.md", "pl": ["p4"], "mine": false}, {"id": "S-032", "t": "Boris Cherny on self-verification loops (X post)", "type": "social", "st": "🟡", "who": "Boris Cherny", "path": "research/sources/social/anthropic-bcherny-self-verification-loops-x-post.md", "pl": [], "mine": false}, {"id": "S-033", "t": "Context vs Prompt vs Loop vs Harness Engineering: The Four-Layer Agent Stack", "type": "social", "st": "✅", "who": "beamnxw", "path": "research/sources/social/beamnxw-four-layer-agent-stack.md", "pl": ["p5"], "mine": true}, {"id": "S-034", "t": "Build a simple \"agent software factory\"", "type": "social", "st": "✅", "who": "Annabell Schäfer", "path": "research/sources/social/langfuse-annabell-schaefer-build-a-simple-agent-software-factory.md", "pl": ["p5", "p6"], "mine": true}, {"id": "S-035", "t": "8090 Software Factory®", "type": "platforms", "st": "🟡", "who": "8090 Solutions Inc.", "path": "research/sources/platforms/8090.md", "pl": [], "mine": false}, {"id": "S-036", "t": "Agentastic.dev: \"The multi-agent IDE for your AI software factory\"", "type": "platforms", "st": "🟡", "who": "Agentastic", "path": "research/sources/platforms/agentastic.md", "pl": [], "mine": false}, {"id": "S-037", "t": "Software Factory (Chipagosfinest/software-factory)", "type": "platforms", "st": "🟡", "who": "Alec Gutman", "path": "research/sources/platforms/chipagosfinest-software-factory.md", "pl": [], "mine": false}, {"id": "S-038", "t": "Cursor Cloud Agents (formerly Background Agents)", "type": "platforms", "st": "🟡", "who": "Cursor", "path": "research/sources/platforms/cursor-cloud-agents.md", "pl": [], "mine": false}, {"id": "S-039", "t": "Devin (Cognition)", "type": "platforms", "st": "🟡", "who": "Cognition AI", "path": "research/sources/platforms/devin.md", "pl": [], "mine": false}, {"id": "S-040", "t": "Factory (factory.ai): Droid, Missions and Factory for Enterprise", "type": "platforms", "st": "🟡", "who": "Factory", "path": "research/sources/platforms/factory-ai-droids.md", "pl": [], "mine": false}, {"id": "S-041", "t": "GitHub Copilot cloud agent (\"coding agent\"), Agent HQ, and GitHub Agentic Workflows (`gh aw`)", "type": "platforms", "st": "🟡", "who": "GitHub", "path": "research/sources/platforms/github-copilot-agents.md", "pl": [], "mine": false}, {"id": "S-042", "t": "Mastra Factory", "type": "platforms", "st": "✅", "who": "Mastra", "path": "research/sources/platforms/mastra-factory.md", "pl": ["p2"], "mine": false}, {"id": "S-043", "t": "Software Factory 26 (kore4lyf/software-factory-26)", "type": "platforms", "st": "✅", "who": "Korede Faleye", "path": "research/sources/platforms/software-factory-26.md", "pl": [], "mine": false}, {"id": "S-044", "t": "Warp Factories (and the Oz / Automation Platform beneath it)", "type": "platforms", "st": "✅", "who": "Warp", "path": "research/sources/platforms/warp-factories.md", "pl": ["p2"], "mine": false}, {"id": "S-045", "t": "Talks and Presentations", "type": "ai", "st": "2nd", "who": "Gemini synthesis", "path": "research/sources/ai-syntheses/landscape/01-talks-and-presentations.md", "pl": [], "mine": false}, {"id": "S-046", "t": "Enterprise Case Studies", "type": "ai", "st": "2nd", "who": "Gemini synthesis", "path": "research/sources/ai-syntheses/landscape/02-enterprise-case-studies.md", "pl": [], "mine": false}, {"id": "S-047", "t": "Platforms and Reference Repositories", "type": "ai", "st": "2nd", "who": "Gemini synthesis", "path": "research/sources/ai-syntheses/landscape/03-platforms-and-repositories.md", "pl": [], "mine": false}, {"id": "S-048", "t": "Frameworks and Practical Guides", "type": "ai", "st": "2nd", "who": "Gemini synthesis", "path": "research/sources/ai-syntheses/landscape/04-frameworks-and-guides.md", "pl": [], "mine": false}, {"id": "S-049", "t": "Theory, Risks and Reference Architecture", "type": "ai", "st": "2nd", "who": "Gemini synthesis", "path": "research/sources/ai-syntheses/landscape/05-theory-risks-and-reference-architecture.md", "pl": [], "mine": false}, {"id": "S-050", "t": "Source Matrix", "type": "ai", "st": "2nd", "who": "Gemini synthesis", "path": "research/sources/ai-syntheses/landscape/06-source-matrix.md", "pl": [], "mine": false}, {"id": "S-051", "t": "Agent Specs, Role Definitions, and Factory Soul: The Autonomous Engineering Constitution", "type": "ai", "st": "2nd", "who": "Gemini synthesis", "path": "research/sources/ai-syntheses/deep-dives/agent-design/agent-specs-and-constitution.md", "pl": [], "mine": false}, {"id": "S-052", "t": "Skill Authoring & Lifecycle Architecture in Autonomous Software Factories", "type": "ai", "st": "2nd", "who": "Gemini synthesis", "path": "research/sources/ai-syntheses/deep-dives/agent-design/skill-authoring-and-lifecycle.md", "pl": [], "mine": false}, {"id": "S-053", "t": "Git & Version History Management in Autonomous Software Factories", "type": "ai", "st": "2nd", "who": "Gemini synthesis", "path": "research/sources/ai-syntheses/deep-dives/delivery-workflow/git-and-version-history.md", "pl": [], "mine": false}, {"id": "S-054", "t": "The Economics of Autonomous Engineering: ROI in AI Software Factories (v3)", "type": "ai", "st": "2nd", "who": "Gemini synthesis", "path": "research/sources/ai-syntheses/deep-dives/economics/roi-and-maintenance-economics.md", "pl": [], "mine": false}, {"id": "S-055", "t": "Living Context & Scheduled Sweeps: The Evolving Quality Flywheel", "type": "ai", "st": "2nd", "who": "Gemini synthesis", "path": "research/sources/ai-syntheses/deep-dives/observability-and-learning/living-context-and-trace-sweeps.md", "pl": [], "mine": false}, {"id": "S-056", "t": "Production Tracing & Observability in Autonomous Software Factories", "type": "ai", "st": "2nd", "who": "Gemini synthesis", "path": "research/sources/ai-syntheses/deep-dives/observability-and-learning/production-tracing.md", "pl": [], "mine": false}], "cov": [{"n": 1, "a": "Agent roles & AgentSpec", "st": "🟡", "miss": "No roles for the *front* of the line: discovery/spec writer, architect/planner, QA/E2E, docs/handover writer", "feeds": "Ph 4"}, {"n": 2, "a": "Skills (format, lifecycle, registry)", "st": "✅", "miss": "Format is Claude-style; must become **harness-neutral** (ADR-0002)", "feeds": "Ph 4"}, {"n": 3, "a": "Git / PR workflow", "st": "✅", "miss": "GitHub-specific (`gh`); **who merges** (us vs. client) and how to adapt to each client's existing conventions", "feeds": "Ph 3, 5"}, {"n": 4, "a": "Verification funnel", "st": "✅", "miss": "Stance on **LLM-as-judge** is now clear from primary sources (F-002 §2.2): deterministic gates first, model review as an *advisory* layer. Still open: **who writes acceptance tests** to avoid circular verification (Stron", "feeds": "Ph 3, 6"}, {"n": 5, "a": "Observability & learning loop", "st": "✅", "miss": "Langfuse-specific (need OTel-neutral); **who does daily rulings across many clients** (your attention budget); per-client vs. cross-client learning", "feeds": "Ph 4, 5"}, {"n": 6, "a": "Execution / sandboxes", "st": "🟡", "miss": "No selection criteria, cost model, or client-hosted (Line B) variant", "feeds": "Ph 5"}, {"n": 7, "a": "Intake / event bus", "st": "🟡", "miss": "No intake design for *human* requests (feature asks from clients), only alerts and tickets", "feeds": "Ph 3, 5"}, {"n": 8, "a": "Control plane / orchestration", "st": "🟡", "miss": "No orchestration model (state machine, durable workflows, retries, human-gate mechanics)", "feeds": "Ph 5"}, {"n": 9, "a": "Model routing & cost", "st": "🟡", "miss": "Uber's 6-term equation now captured (users × sessions × turns × requests × tokens × price). Still missing: our own unit-cost model for pricing", "feeds": "Ph 5, 7"}, {"n": 10, "a": "Security & governance", "st": "🟡", "miss": "**Multi-tenant isolation** (Line A), secrets management, prompt injection via client data, compliance (SOC 2, GDPR), data retention", "feeds": "Ph 6"}, {"n": 11, "a": "Day-2 AMS", "st": "🟡", "miss": "SLO definitions, production-access model per client, incident communication with the client, on-call", "feeds": "Ph 3, 7"}, {"n": 12, "a": "Maturity model", "st": "🟡", "miss": "Our own autonomy ladder (decision D1)", "feeds": "Ph 1, 3"}, {"n": 13, "a": "Discovery → spec (front of the line)", "st": "🔴", "miss": "Everything: how vague business intent becomes machine-verifiable specs, plus the human gates on it", "feeds": "Ph 3"}, {"n": 14, "a": "Brownfield onboarding / readiness", "st": "🔴", "miss": "Assessment method, readiness scoring, `AGENTS.md` bootstrap, test-gap handling", "feeds": "Ph 3"}, {"n": 15, "a": "Greenfield bootstrapping", "st": "🔴", "miss": "Stack/architecture selection, scaffolding packs, first-deploy path", "feeds": "Ph 3, 4"}, {"n": 16, "a": "Migration method", "st": "🔴", "miss": "Fleet-wide change method, per-repo verification, rollout waves", "feeds": "Ph 3, 4"}, {"n": 17, "a": "Handover & comprehension", "st": "🔴", "miss": "Which artifacts the client receives and how we verify they *understand* them", "feeds": "Ph 3, 6"}, {"n": 18, "a": "Commercial model", "st": "🔴", "miss": "Pricing per offer, inference cost pass-through, sharing efficiency gains", "feeds": "Ph 7"}, {"n": 19, "a": "Legal / IP / liability", "st": "🔴", "miss": "Code ownership, license hygiene of generated code, provider data terms, liability for defects", "feeds": "Ph 6, 7"}, {"n": 20, "a": "Operator / team model", "st": "🟡", "miss": "❓ Solo vs. team; clients per operator; first hire", "feeds": "Ph 2"}, {"n": 21, "a": "Client value reporting", "st": "🔴", "miss": "Client-facing metrics and report format", "feeds": "Ph 7"}]};
+const GH = "https://github.com/rmadrazo97/agentic-software-factory/blob/claude/upbeat-clarke-9lexc9/";
+const $ = (s, r=document) => r.querySelector(s);
+const el = (tag, attrs={}, ...kids) => { const e=document.createElement(tag); for (const [k,v] of Object.entries(attrs)) { if (k==="class") e.className=v; else if (k==="text") e.textContent=v; else e.setAttribute(k,v); } for (const k of kids) if (k!=null) e.append(k); return e; };
+const stCls = s => s==="✅"?"ok":s==="🟡"?"warn":s==="🔴"?"bad":"";
+const stLbl = s => s==="✅"?"full":s==="🟡"?"partial":s==="🔴"?"missing":"secondary";
+document.querySelectorAll("[data-gh]").forEach(a=>a.href=GH+a.dataset.gh);
+
+const TYPES = {talks:"Talks", articles:"Articles", papers:"Papers", social:"Social", platforms:"Platforms", ai:"AI syntheses"};
+const PLANES = [
+ {k:"p1", n:"Plane 1", name:"Intake", sub:"forward pressure", art:["issues & specs","alerts","Slack","event bus","triage & dedupe"]},
+ {k:"p2", n:"Plane 2", name:"Control", sub:"factory-as-code", art:["agent specs","skills registry","policies","budgets","kill switch","model routing"]},
+ {k:"p3", n:"Plane 3", name:"Execution", sub:"harness & sandboxes", art:["ephemeral sandboxes","worktrees","scoped credentials",".factory/ state","roles"]},
+ {k:"p4", n:"Plane 4", name:"Verification", sub:"back pressure", art:["static checks","CI tests","E2E / preview","model review (advisory)","PR dossier","human gate"]},
+ {k:"p5", n:"Plane 5", name:"Observability & learning", sub:"the improvement loop", art:["traces","daily sweep","human rulings","living spec","eval sets","deterministic checks"]},
+ {k:"p6", n:"Cross-cutting", name:"Governance & security", sub:"applies to every plane", art:["zero-trust egress","author ≠ reviewer identity","diff backstop","audit log","cost caps"], cross:true},
+];
+const PRINCIPLES = ["Governed, not dark","Thin core, fat skills","Deterministic first; model review advises","Cost-ordered verification","Trace everything from day one","Specs start tiny and grow from real cases","Isolation by default","Plan-stripped adversarial review","Evidence over assertion","Bounded loops","Protect human attention","Workshop before factory"];
+const DECISIONS = [
+ ["D1","Autonomy level & maturity ladder","open","Lean: governed, with a ladder (Cortex's 5 levels as input)"],
+ ["D2","Delivery model","done","Both lines on one core · ADR-0001"],
+ ["D3","Harness: build vs adopt","open","Adapters over existing harnesses; Mastra is a candidate"],
+ ["D4","Model strategy","done","Vendor-neutral by design · ADR-0002"],
+ ["D5","Sandbox substrate","open","Phase 5"],
+ ["D6","Observability stack","open","Must be OpenTelemetry-native"],
+ ["D7","Control repo per client vs shared core","open","Lean: shared core + client overlays"],
+ ["D8","Launch sequencing","proposed","Readiness Assessment + Evolve + Operate first"],
+];
+const PHASES = [["0","Research","on"],["1","Vision","draft"],["2","Actors & journeys",""],["3","Operating model",""],["4","Agent architecture",""],["5","Platform",""],["6","Governance",""],["7","Commercial",""],["8","ADRs & roadmap","go"]];
+const PH_LBL = {on:"ongoing",draft:"draft",go:"2 ADRs accepted","":"not started"};
+const FIXES = [
+ ["Spotify replaced a costly, non-deterministic LLM judge","Deterministic checks came first. An LLM judge was added on top, vetoed ~25% of runs, then removed for being too rigid.","S-025"],
+ ["Unsupervised agents weakened security checks to force their tasks through","7 of 40 CI-workflow PRs loosened checks, with humans approving 534 of 541 PRs. No intentional gaming found.","S-030"],
+ ["Warp cut cost per PR 63% through benchmarking","$80 → $30 per PR, mostly from switching models (Warp blog).","S-019"],
+ ["OpenAI shipped ~1M lines to production with 3 engineers","~1M lines in an internal beta; the team grew from 3 to 7.","S-020"],
+ ["The 5-level maturity model is Arize's","It's Cortex's: Evangelists → Automations → Human-driven → Agent-driven → Autonomous.","S-001"],
+ ["Long-running harness by Boris Cherny, state in prd.json","By Justin Young (Nov 2025); state in feature_list.json.","S-016"],
+ ["Horthy published 12 rules","No written list. 2 rules are numbered on slides; 11 practices reconstructed from the transcript.","S-002"],
+ ["A Stanford paper proved reward hacking","A blog commentary. The `return true` anecdote is StrongDM's own.","S-026"],
+ ["\"AI Software Factory Deep Dive\" is a Warp talk","It's your own Gemini chat, the origin of the AI-generated documents.","inbox"],
+ ["8090 costs $1M+ per year","Published price: $200 per seat per month plus usage.","S-035"],
+];
+const VERDICTS = [["Confirmed",7,"ok"],["Differs / overstated",8,"warn"],["Not in any source",2,"bad"]];
+const IDEAS = [
+ {id:"I-001",t:"Paired eval cases",p:"Every failure that becomes an eval case gets a near-identical twin where the behavior was right. Proves a fix catches the failure without breaking good behavior.",o:"S-034",q:"Q3",pl:"Learning",f:"I-001-paired-eval-cases.md"},
+ {id:"I-002",t:"Plan by \"expected pain\"",p:"Planning depth = chance a decision must change later × cost of changing it. Settle schemas up front; don't debate button colors.",o:"S-002",q:"Q1",pl:"Intake / spec",f:"I-002-plan-by-expected-pain.md"},
+ {id:"I-003",t:"Enforce rules in code, explain them in prompts",p:"Policies that matter are deterministic gates no agent can override. Prompts only explain them.",o:"S-034 · S-025 · S-030",q:"Q3",pl:"Verification",f:"I-003-rules-in-code-not-prompts.md"},
+ {id:"I-004",t:"\"The decisions nobody made\" stage",p:"Before any agent work, surface and settle open decisions. Output: a decision log plus a spec with acceptance scenarios the client approves.",o:"S-033 · S-028",q:"Q1",pl:"Intake / spec",f:"I-004-decisions-nobody-made.md"},
+ {id:"I-005",t:"Executive-summary checkpoint",p:"Around 70% through a run, the agent writes a short summary and readable page of what it did and why. Keeps humans in step without reading every line.",o:"S-010",q:"Q6",pl:"Verification",f:"I-005-executive-summary-checkpoint.md"},
+ {id:"I-006",t:"Observe mode before enforcement",p:"Every new gate first logs what it would decide; humans compare for a week or two, then it's enforced.",o:"S-015",q:"Q5",pl:"Governance",f:"I-006-observe-mode-before-enforcement.md"},
+];
+const ASKS = [
+ ["B1","Launch order","Confirm Readiness Assessment + Evolve + Operate first, or name a first client / offer."],
+ ["B2","Team","Solo at launch? Who is the first hire: factory engineer or delivery lead?"],
+ ["B3","Framework IP","Proprietary, open core with proprietary packs, or licensed?"],
+ ["B4","Naming","Names for the framework and the offers (placeholders are fine)."],
+ ["B5","How you run discovery today","How do you get from a client's need to a spec today? The main input for the biggest gap."],
+ ["B6","Commercial realities","Typical rates, contract types clients accept, appetite for outcome-based pricing."],
+];
+const AGENDA = [
+ ["Q1","How do practitioners turn vague client intent into machine-verifiable specs?","Phase 3","S-028 · S-002 · S-033"],
+ ["Q2","How should an existing client codebase be assessed and onboarded for agents?","Phase 3","S-020 · S-015 · S-013"],
+ ["Q3","Who writes acceptance tests so verification isn't circular?","Phase 3, 6","S-028 · S-026 · S-030 · S-034"],
+ ["Q4","How to price agent-delivered work and pass through inference cost?","Phase 7","S-029 · S-019"],
+ ["Q5","How do others isolate multiple clients in one factory?","Phase 6","S-044 · S-039 · S-040 · S-042"],
+ ["Q6","What handover artifacts preserve client comprehension?","Phase 3, 6","S-014 · S-010"],
+ ["Q7","Legal and IP for agent-written code","Phase 6, 7","S-026"],
+ ["Q8","Sandbox options compared on cost, isolation, self-hosting","Phase 5","S-027 · S-021 · S-013"],
+];
+const byId = Object.fromEntries(DATA.src.map(s=>[s.id,s]));
+const srcLink = id => { const s=byId[id]; if(!s) return el("span",{class:"mono",text:id}); return el("a",{class:"mono",href:GH+s.path,target:"_blank",rel:"noopener",title:s.t,text:id}); };
+const linkIds = str => { const f=document.createDocumentFragment(); str.split(" · ").forEach((id,i)=>{ if(i) f.append(" · "); f.append(srcLink(id)); }); return f; };
+
+/* ---------- state from db ---------- */
+const state = {ideas:{}, answers:{}, inbox:[], db:null, canWrite:false, live:false};
+
+/* ---------- OVERVIEW ---------- */
+function renderTiles(){
+  const prim = DATA.src.filter(s=>s.type!=="ai");
+  const pending = IDEAS.filter(i=>!state.ideas[i.id] || (state.ideas[i.id].status||"candidate")==="candidate").length;
+  const unanswered = ASKS.filter(a=>!(state.answers[a[0]]?.text)).length;
+  const cov = DATA.cov;
+  const tiles = [
+    [prim.length,"primary sources","#sources"],
+    [DATA.src.length-prim.length,"AI syntheses (secondary)","#sources"],
+    [2,"findings","#findings"],
+    [pending,"ideas awaiting your verdict","#ideas",pending>0],
+    [unanswered,"questions waiting on you","#agenda",unanswered>0],
+    [cov.filter(c=>c.st==="🔴").length+" / "+cov.length,"design areas still missing","#overview"],
+  ];
+  const box=$("#tiles"); box.replaceChildren(...tiles.map(([v,l,h,attn])=>el("a",{class:"tile"+(attn?" attn":""),href:h},el("b",{text:String(v)}),el("span",{text:l}))));
+}
+function renderTrack(){
+  $("#track").replaceChildren(...PHASES.map(([n,t,s])=>el("div",{class:"ph "+s},el("b",{text:"P"+n+" · "+PH_LBL[s]}),el("span",{text:t}))));
+}
+function renderFlow(){
+  const prim = DATA.src.filter(s=>s.type!=="ai").length;
+  const nodes = [["Inbox",String(state.inbox.length+5),"waiting items","#agenda"],["Sources",String(DATA.src.length),prim+" primary · "+(DATA.src.length-prim)+" secondary","#sources"],["Ideas","6","candidates","#ideas"],["Findings","2","stable","#findings"],["Design","3","vision + 2 ADRs","#factory"]];
+  const f=$("#flow"); f.replaceChildren();
+  nodes.forEach(([k,b,s,h],i)=>{ if(i) f.append(el("div",{class:"arrow","aria-hidden":"true",text:"→"})); f.append(el("a",{class:"node",href:h},el("span",{class:"k",text:k}),el("b",{text:b}),el("small",{text:s}))); });
+}
+function renderVerdicts(){
+  const total = VERDICTS.reduce((a,v)=>a+v[1],0);
+  $("#verdictbars").replaceChildren(...VERDICTS.map(([l,n,c])=>el("div",{class:"barrow"},el("span",{text:l}),el("div",{class:"sbar"},Object.assign(el("i"),{style:`width:${n/total*100}%;background:var(--${c})`})),el("span",{class:"v",text:String(n)}))));
+}
+function renderCov(){
+  const box=$("#cov"), det=$("#covdetail");
+  box.replaceChildren(...DATA.cov.map(c=>{
+    const b=el("button",{class:"cell "+stCls(c.st),type:"button","aria-expanded":"false"},el("div",{class:"n",text:String(c.n).padStart(2,"0")+" · "+stLbl(c.st)}),el("div",{text:c.a}));
+    b.addEventListener("click",()=>{
+      const open=b.getAttribute("aria-expanded")==="true";
+      box.querySelectorAll(".cell").forEach(x=>x.setAttribute("aria-expanded","false"));
+      if(open){det.hidden=true;return;}
+      b.setAttribute("aria-expanded","true");
+      det.replaceChildren(el("b",{text:c.a}),el("div",{class:"muted",style:"margin:2px 0 6px;font-size:12.5px",text:"Feeds "+c.feeds}),el("div",{text:c.miss}));
+      det.hidden=false;
+    });
+    return b;
+  }));
+}
+
+/* ---------- FACTORY ---------- */
+function renderPlanes(){
+  const box=$("#planes"); box.replaceChildren();
+  PLANES.forEach((p,i)=>{
+    const n = DATA.src.filter(s=>s.pl.includes(p.k)).length;
+    const btn=el("button",{class:"btn",type:"button",text:n+" sources →"});
+    btn.addEventListener("click",()=>{ filt.plane=p.k; location.hash="sources"; renderFilters(); renderSources(); });
+    if(i===5) box.append(el("div",{class:"pipe",text:"Applies across all planes ↓"}));
+    else if(i>0) box.append(el("div",{class:"pipe","aria-hidden":"true",text:i===4?"↓ improvement PRs flow back to Control":"↓"}));
+    box.append(el("div",{class:"plane"+(p.cross?" cross":"")},
+      el("div",{},el("div",{class:"pn",text:p.n}),el("h3",{text:p.name}),el("div",{class:"muted",style:"font-size:12.5px",text:p.sub})),
+      el("div",{class:"art"},...p.art.map(a=>el("span",{class:"chip",text:a}))), btn));
+  });
+  $("#princ").replaceChildren(...PRINCIPLES.map(t=>el("li",{text:t})));
+  $("#decisions tbody").replaceChildren(...DECISIONS.map(([id,t,s,n])=>el("tr",{},el("td",{class:"mono",text:id}),el("td",{},el("div",{text:t}),el("div",{class:"muted",style:"font-size:12.5px",text:n})),el("td",{},el("span",{class:"chip "+(s==="done"?"ok":s==="proposed"?"acc":"warn"),text:s==="done"?"decided":s})))));
+}
+
+/* ---------- SOURCES ---------- */
+const filt = {type:"all", plane:"all", q:""};
+function renderMix(){
+  const types = Object.keys(TYPES);
+  const max = Math.max(...types.map(t=>DATA.src.filter(s=>s.type===t).length));
+  $("#mixbars").replaceChildren(...types.map(t=>{
+    const rows=DATA.src.filter(s=>s.type===t);
+    const full=rows.filter(s=>s.st==="✅").length, part=rows.filter(s=>s.st==="🟡").length, sec=rows.filter(s=>s.st==="2nd").length;
+    const bar=el("div",{class:"sbar",style:`width:${rows.length/max*100}%`});
+    [[full,"ok"],[part,"warn"],[sec,"none"]].forEach(([n,c])=>{ if(n) bar.append(Object.assign(el("i",{title:n+" "+(c==="ok"?"full":c==="warn"?"partial":"secondary")}),{style:`width:${n/rows.length*100}%;background:var(--${c})`})); });
+    return el("div",{class:"barrow"},el("span",{text:TYPES[t]}),el("div",{},bar),el("span",{class:"v",text:String(rows.length)}));
+  }), el("div",{class:"legend"},el("span",{class:"chip ok"},el("i",{class:"dot"}),"full content"),el("span",{class:"chip warn"},el("i",{class:"dot"}),"partial (missing transcript)"),el("span",{class:"chip"},el("i",{class:"dot",style:"color:var(--none)"}),"secondary")));
+  $("#mine").replaceChildren(...DATA.src.filter(s=>s.mine).map(srcRow));
+}
+function srcRow(s){
+  const tags=el("div",{class:"tags"},el("span",{class:"chip",text:TYPES[s.type]}),el("span",{class:"chip "+stCls(s.st),text:stLbl(s.st)}));
+  if(s.mine) tags.prepend(el("span",{class:"chip acc",text:"yours"}));
+  return el("div",{class:"src"},el("a",{class:"mono",href:GH+s.path,target:"_blank",rel:"noopener",text:s.id}),
+    el("div",{style:"min-width:0"},el("a",{class:"t",href:GH+s.path,target:"_blank",rel:"noopener",style:"color:inherit;text-decoration:none",text:s.t}),el("div",{class:"w",text:s.who})),tags);
+}
+function renderFilters(){
+  const mk=(box,opts,key)=>{ $(box).replaceChildren(...opts.map(([v,l])=>{ const b=el("button",{type:"button","aria-pressed":String(filt[key]===v),text:l}); b.addEventListener("click",()=>{filt[key]=v;renderFilters();renderSources();}); return b; })); };
+  mk("#ftype",[["all","All types"],...Object.entries(TYPES)],"type");
+  mk("#fplane",[["all","All planes"],["p1","Intake"],["p2","Control"],["p3","Execution"],["p4","Verification"],["p5","Learning"],["p6","Governance"],["econ","Economics"]],"plane");
+}
+function renderSources(){
+  const q=filt.q.trim().toLowerCase();
+  const rows=DATA.src.filter(s=>(filt.type==="all"||s.type===filt.type)&&(filt.plane==="all"||s.pl.includes(filt.plane))&&(!q||(s.t+" "+s.who+" "+s.id).toLowerCase().includes(q)));
+  $("#count").textContent = rows.length+" of "+DATA.src.length+" sources · open any to read the full record on GitHub";
+  $("#srclist").replaceChildren(...rows.map(srcRow));
+}
+$("#q").addEventListener("input",e=>{filt.q=e.target.value;renderSources();});
+
+/* ---------- FINDINGS ---------- */
+function renderFixes(){
+  $("#fixes").replaceChildren(...FIXES.map(([was,is,ref])=>el("div",{class:"fix"},el("div",{class:"was",text:was}),el("div",{class:"is",text:is}),el("div",{class:"ref"},ref==="inbox"?"your Gemini chat (in inbox)":srcLink(ref)))));
+}
+
+/* ---------- IDEAS ---------- */
+function renderIdeas(){
+  $("#ideas").replaceChildren(...IDEAS.map(i=>{
+    const cur = state.ideas[i.id]||{};
+    const status = cur.status||"candidate";
+    const card = el("article",{class:"idea "+status});
+    const vrow = el("div",{class:"vrow",role:"group","aria-label":"Verdict for "+i.id});
+    [["liked","Like"],["adopted","Adopt"],["rejected","Reject"],["candidate","Undecided"]].forEach(([v,l])=>{
+      const b=el("button",{type:"button","data-v":v,"aria-pressed":String(status===v),text:l});
+      b.disabled = !state.canWrite;
+      b.addEventListener("click",()=>saveIdea(i.id,{status:v, note:cur.note||""}));
+      vrow.append(b);
+    });
+    const noteId="note-"+i.id;
+    const ta=el("textarea",{id:noteId,placeholder:"Why? (optional)"}); ta.value=draftOf(noteId,cur.note||""); ta.disabled=!state.canWrite;
+    const saveBtn=el("button",{class:"btn",type:"button",text:"Save note"}); saveBtn.disabled=!state.canWrite;
+    const ok=el("span",{class:"saved"});
+    saveBtn.addEventListener("click",async()=>{ await saveIdea(i.id,{status, note:ta.value.trim()}); ok.textContent="Saved"; setTimeout(()=>ok.textContent="",2000); });
+    card.append(
+      el("div",{class:"row",style:"display:flex;justify-content:space-between;gap:8px;align-items:center"},el("a",{class:"mono",href:GH+"research/ideas/"+i.f,target:"_blank",rel:"noopener",text:i.id}),el("span",{class:"chip "+(status==="adopted"?"ok":status==="rejected"?"bad":status==="liked"?"acc":""),text:status})),
+      el("h3",{text:i.t}), el("p",{text:i.p}),
+      el("div",{class:"muted",style:"font-size:12.5px"},"From ",linkIds(i.o)," · ",i.pl," · ",i.q),
+      vrow, el("label",{for:noteId,class:"eyebrow",text:"Your note"}), ta, el("div",{style:"display:flex;gap:8px;align-items:center"},saveBtn,ok));
+    return card;
+  }));
+}
+async function saveIdea(id, body){
+  if(!state.db) return;
+  try{ await state.db.doc("ideas/"+id).set({...body, updatedAt:new Date().toISOString()}); }
+  catch(e){ showNote("Couldn't save ("+(e&&e.code||"error")+"). Tell me your verdict in chat instead.","warn"); }
+}
+
+/* ---------- AGENDA ---------- */
+function renderAsks(){
+  $("#asks").replaceChildren(...ASKS.map(([id,t,hint])=>{
+    const cur=state.answers[id]||{};
+    const taId="ans-"+id;
+    const ta=el("textarea",{id:taId,placeholder:hint}); ta.value=draftOf(taId,cur.text||""); ta.disabled=!state.canWrite;
+    const btn=el("button",{class:"btn primary",type:"button",text:"Save answer"}); btn.disabled=!state.canWrite;
+    const ok=el("span",{class:"saved"});
+    btn.addEventListener("click",async()=>{
+      if(!state.db) return;
+      try{ await state.db.doc("answers/"+id).set({text:ta.value.trim(), updatedAt:new Date().toISOString()}); ok.textContent="Saved"; setTimeout(()=>ok.textContent="",2000); }
+      catch(e){ ok.textContent="Couldn't save; tell me in chat"; }
+    });
+    return el("div",{class:"q"+(cur.text?" done":"")},el("label",{for:taId},el("span",{class:"mono muted",text:id+" "}),t),ta,el("div",{class:"row"},btn,ok,cur.updatedAt?el("span",{class:"muted",style:"font-size:12px",text:"Last saved "+new Date(cur.updatedAt).toLocaleString()}):null));
+  }));
+  $("#agendatbl tbody").replaceChildren(...AGENDA.map(([id,q,b,l])=>el("tr",{},el("td",{class:"mono",text:id}),el("td",{text:q}),el("td",{},el("span",{class:"chip",text:b})),el("td",{},linkIds(l)))));
+  const sel=$("#ib-q"); if(sel.options.length===1) AGENDA.forEach(([id])=>sel.append(el("option",{value:id,text:id})));
+}
+function renderInbox(){
+  const fixed=[["AI Software Factory Deep Dive (your Gemini chat)","optional, for traceability"],["4 YouTube transcripts to complete partial talks","S-001, S-005, S-007, S-009"]];
+  const box=$("#inboxlist"); box.replaceChildren();
+  fixed.forEach(([u,n])=>box.append(el("div",{class:"ib"},el("div",{},el("div",{class:"u",text:u}),el("div",{class:"muted",style:"font-size:12px",text:n})),el("span",{class:"chip",text:"in repo inbox"}))));
+  state.inbox.forEach(d=>{
+    const v=d.data(); const u=String(v.url||"");
+    const head = /^https:\/\//.test(u) ? el("a",{class:"u",href:u,target:"_blank",rel:"noopener",text:u}) : el("div",{class:"u",text:u});
+    const del=el("button",{class:"btn",type:"button",text:"Remove"}); del.disabled=!state.canWrite;
+    del.addEventListener("click",async()=>{ try{ await state.db.doc("inbox/"+d.id).delete(); }catch(e){} });
+    box.append(el("div",{class:"ib"},el("div",{},head,el("div",{class:"muted",style:"font-size:12px",text:[v.note,v.q].filter(Boolean).join(" · ")||"no note"})),el("div",{style:"display:flex;gap:6px;align-items:center"},el("span",{class:"chip acc",text:"new"}),del)));
+  });
+}
+$("#inboxform").addEventListener("submit",async e=>{
+  e.preventDefault();
+  if(!state.db||!state.canWrite) return;
+  const url=$("#ib-url").value.trim(); if(!url) return;
+  try{ await state.db.collection("inbox").add({url, note:$("#ib-note").value.trim(), q:$("#ib-q").value, createdAt:new Date().toISOString(), status:"new"}); e.target.reset(); }
+  catch(err){ showNote("Couldn't add to the inbox ("+(err&&err.code||"error")+"). Paste the link in chat instead.","warn"); }
+});
+
+/* ---------- routing ---------- */
+const VIEWS=["overview","factory","sources","findings","ideas","agenda"];
+function route(){
+  const v = VIEWS.includes(location.hash.slice(1)) ? location.hash.slice(1) : "overview";
+  VIEWS.forEach(x=>$("#v-"+x).hidden = x!==v);
+  document.querySelectorAll("nav.tabs a").forEach(a=>a.setAttribute("aria-current", a.getAttribute("href")==="#"+v ? "page":"false"));
+  window.scrollTo(0,0);
+}
+window.addEventListener("hashchange",route);
+
+function showNote(msg,kind){ const n=$("#dbnote"); n.textContent=msg; n.className="notice"+(kind?" "+kind:""); n.hidden=false; }
+const draftOf=(id,saved)=>{ const e=document.getElementById(id); return (e && e.value!==saved && document.body.contains(e)) ? e.value : saved; };
+function renderAll(){ renderTiles(); renderFlow(); renderIdeas(); renderAsks(); renderInbox(); }
+
+/* ---------- boot ---------- */
+renderTrack(); renderVerdicts(); renderCov(); renderPlanes(); renderMix(); renderFilters(); renderSources(); renderFixes(); renderAll(); route();
+showNote("Saving verdicts and answers needs the page open in claude.ai. Until then, tell me in chat.","warn");
+
+(async()=>{
+  if(!window.claude || !claude.use) return;
+  const [db,user] = await Promise.all([claude.use("db"), claude.use("user")]);
+  if(!db){ showNote("Saved verdicts aren't available in this view. Tell me your choices in chat.","warn"); return; }
+  state.db=db;
+  state.canWrite = user ? await user.canEdit() : false;
+  const timer=setTimeout(()=>showNote("Can't reach saved data yet; what you see may be out of date.","warn"),10000);
+  const done=()=>{ clearTimeout(timer); showNote(state.canWrite?"Your verdicts save automatically and I can read them back.":"Read-only: only the owner can record verdicts."); };
+  const onErr=e=>{ clearTimeout(timer); showNote("Saved data stopped updating ("+(e&&e.code||"error")+"). Reload to reconnect.","warn"); };
+  db.collection("ideas").onSnapshot(s=>{ state.ideas=Object.fromEntries(s.docs.map(d=>[d.id,d.data()])); if(!s.metadata.fromCache) done(); renderAll(); },onErr);
+  db.collection("answers").onSnapshot(s=>{ state.answers=Object.fromEntries(s.docs.map(d=>[d.id,d.data()])); renderAll(); },onErr);
+  db.collection("inbox").orderBy("createdAt","desc").onSnapshot(s=>{ state.inbox=s.docs; renderAll(); },onErr);
+  renderAll();
+})();
+</script>
