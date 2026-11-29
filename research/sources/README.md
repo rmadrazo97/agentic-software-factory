@@ -40,7 +40,7 @@ The **inputs** of our research. One record per source, each with a permanent ID 
 | S-140 | [Software Is Changing (Again) / "Software in the era of AI" (Andrej Karpathy, YC AI Startup School): the autonomy slider and the generation–verification loop](talks/learning-karpathy-software-3-autonomy-slider.md) | 🟡 | Q22 |
 | S-370 | [How to build an MVP (Michael Seibel, YC Startup Library) + "YC's essential startup advice"](talks/newprod-discover-yc-seibel-how-to-build-an-mvp.md) | ✅ | Q29 |
 
-## Articles, blog posts and guides (`articles/`), 102
+## Articles, blog posts and guides (`articles/`), 105
 
 | ID | Source | Status | Agenda |
 |---|---|---|---|
@@ -146,8 +146,11 @@ The **inputs** of our research. One record per source, each with a permanent ID 
 | S-374 | [Choose Boring Technology (Dan McKinley) + MonolithFirst (Martin Fowler)](articles/newprod-stack-mckinley-boring-technology-and-fowler-monolith-first.md) | ✅ | Q29 |
 | S-375 | [Agentic Coding Recommendations](articles/newprod-stack-ronacher-agentic-coding-recommendations.md) | ✅ | Q29 |
 | S-376 | [Octoverse 2025: "A new developer joins GitHub every second as AI leads TypeScript to #1" + "Why AI is pushing developers toward typed languages"](articles/newprod-stack-github-octoverse-2025-typed-languages-ai.md) | 🟡 | Q29 |
+| S-390 | [Demystifying evals for AI agents](articles/runners-anthropic-demystifying-evals-for-ai-agents.md) | 🟡 | Q21 |
+| S-391 | [Quantifying infrastructure noise in agentic coding evals](articles/runners-anthropic-infrastructure-noise-agentic-coding-evals.md) | 🟡 | Q21 |
+| S-393 | [Upgrading the model inside an agent product: "Not all model upgrades are upgrades" (Microsoft for Developers) + "Rebuilding Devin for Claude Sonnet 4.5: Lessons and Challenges" (Cognition)](articles/runners-practitioner-model-upgrades-microsoft-and-cognition.md) | 🟡 | Q21 |
 
-## Papers (`papers/`), 28
+## Papers (`papers/`), 29
 
 | ID | Source | Status | Agenda |
 |---|---|---|---|
@@ -179,6 +182,7 @@ The **inputs** of our research. One record per source, each with a permanent ID 
 | S-353 | [Malicious Agent Skills in the Wild: A Large-Scale Security Empirical Study (arXiv abstract page title: "Do Not Mention This to the User": Detecting and Understanding Malicious Agent Skills in the Wild)](papers/secops-liu-malicious-agent-skills-in-the-wild.md) | 🟡 | Q28, Q17 |
 | S-359 | [Copyright and Artificial Intelligence, Part 2: Copyrightability (+ Thaler v. Perlmutter, Supreme Court docket No. 25-449)](papers/comply-us-copyright-office-part2-copyrightability.md) | ✅ | Q7 |
 | S-381 | [OWASP Application Security Verification Standard 5.0.0 ("What is the ASVS?", levels, forking; Level 1 requirements) + OWASP Top 10:2025 category list](papers/newprod-ship-owasp-asvs5-level1-and-top10-2025.md) | ✅ | Q29 |
+| S-392 | [The Scaffold Effect in Coding Agents: Harness Choice as a Hidden Variable in Coding-Agent Evaluation (+ "Terminal-Bench Leaderboard Rankings: Luck or Skill?" and the Terminal-Bench leaderboard format)](papers/runners-scaffold-effect-and-terminal-bench-harness-model-pairs.md) | 🟡 | Q21 |
 
 ## Social posts (X, Hacker News) (`social/`), 8
 
@@ -193,7 +197,7 @@ The **inputs** of our research. One record per source, each with a permanent ID 
 | S-165 | [Top AI Papers of the Week (DAIR.AI, 2026-11-29)](social/dair-ai-top-papers-week-2026-11-29.md) | ✅ | Q8, Q22, Q23 |
 | S-183 | [Thariq on X: "my favorite way to use Claude Code to build large features is spec based" (interview-me prompt)](social/elicit-thariq-interview-me-spec-x-post.md) | ✅ | Q1 |
 
-## Platforms and repositories (`platforms/`), 210
+## Platforms and repositories (`platforms/`), 212
 
 | ID | Source | Status | Agenda |
 |---|---|---|---|
@@ -407,6 +411,8 @@ The **inputs** of our research. One record per source, each with a permanent ID 
 | S-385 | [Sentry docs: "Sentry for Next.js" (AI-powered `sentry init`, wizard, data collection, verify), "OpenTelemetry Protocol (OTLP)" and "Data Storage Location"](platforms/newprod-ship-sentry-init-otlp-and-data-location.md) | ✅ | Q29 |
 | S-386 | [Managed Postgres backups on startup platforms: Supabase "Database Backups" (daily backups, PITR, what is not covered) + Render "Backup and recovery for Render Postgres" (PITR, logical exports)](platforms/newprod-ship-managed-postgres-backups-supabase-render.md) | 🟡 | Q29 |
 | S-387 | [Production Readiness Checklist at Mercari (mercari/production-readiness-checklist): README, Production Readiness Level, Design and Pre-production Checklists, "Check Production Readiness" guide, concepts "Automated Rollback" and "Automatic Datastore Backups"](platforms/newprod-ship-mercari-production-readiness-checklist.md) | ✅ | Q29 |
+| S-388 | [Model lifecycle and pinning at the two main providers: Anthropic "Model IDs and versioning" + "Model deprecations"; OpenAI "Deprecations"](platforms/runners-anthropic-openai-model-pinning-and-deprecation-policies.md) | ✅ | Q21 |
+| S-389 | [Evals from your own traffic: OpenAI "Evaluation best practices" + Langfuse "Datasets" and "Experiments via SDK"](platforms/runners-openai-eval-best-practices-and-langfuse-datasets-experiments.md) | 🟡 | Q21 |
 
 ## Secondary: AI syntheses (`ai-syntheses/`), 12
 

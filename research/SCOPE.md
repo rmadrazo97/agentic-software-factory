@@ -39,10 +39,10 @@ Everything the factory must cover, with a traffic light per item. Updated with e
 | Agents | Roles and agent specs | 🟡 | F-001 |
 | Agents | Factory as code: versioned YAML manifests, packs, lockfile, guardrails | 🟢 | F-009, ADR-0004 |
 | Agents | Skills format and lifecycle | 🟢 | F-001, I-017 |
-| Agents | Shared context (AGENTS.md, decisions) | 🟡 | F-001, F-003 |
-| Agents | Company knowledge anyone can ask | 🟡 | F-005 |
-| Agents | Living context that grows with use (draft, certify, learn) | 🟡 | S-246, I-034, Q2 |
-| Agents | Data context for client databases (optional pack) | 🟡 | S-246, I-033 |
+| Agents | Shared context (AGENTS.md, decisions) | 🟢 | F-018 |
+| Agents | Company knowledge anyone can ask | 🟢 | F-018 |
+| Agents | Living context that grows with use (draft, certify, learn) | 🟢 | F-018 |
+| Agents | Data context for client databases (optional pack) | 🟢 | F-018 (schema-only file in v1; pack deferred) |
 | Agents | Runners for the autonomous lanes (scored as model + runner pairs) | 🟡 | ADR-0003, F-004, S-165 |
 | Quality | Checks: deterministic first, cost-ordered | 🟢 | F-001 |
 | Quality | Approvals tiered by risk | 🟢 | F-003, I-011 |

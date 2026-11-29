@@ -47,6 +47,7 @@ SUMMARY = {
     "F-015": "Assume breach. A run holds no credentials, reaches only its proxy, runs in a microVM and leaves nothing trusted except its PR. Eight invariants and a security-event list sent to Langfuse.",
     "F-016": "The service exports plain OpenTelemetry to Langfuse. One run is one trace; only allow-listed fields leave; every security event is mapped; the sandbox emits nothing.",
     "F-017": "A new product is an ordinary app that starts empty: pitch, client-owned accounts, a human scaffold commit, onboarding, a walking skeleton, a baseline checklist, then a human go-live gate. One skill, no packs in v1.",
+    "F-018": "Context is Markdown in the client's git only. Anyone asks through any door and gets checked quotes. Context learns only through reviewed pull requests; no memory store.",
     "F-004": "Doors, not a harness. The factory is a headless service; people use their own agents (Claude Code, Codex, Cursor, Claude, ChatGPT) and reach it through a CLI, a remote MCP server and a chat gateway. Harnesses only run the autonomous lanes.",
 }
 findings = []
