@@ -23,17 +23,17 @@ Scenario: the VPS reboots, or the provider drops a paused snapshot (Fly says sna
 Fix: one rule: **only Postgres and the run's git branch are durable.** The service pulls commits out after each step. Recovery = new sandbox from the prepared snapshot + the branch. Make `pause`, `fork` and `lease` optional capabilities; the required interface is `create`, `exec`, `expose`, `destroy`.
 
 **B5. Nothing bounds a hung or idle run.**
-Scenario: a looping agent keeps reporting "working", the lease keeps the sandbox awake for days, and a failed `destroy` leaves orphans that bill forever.
-Fix: `timeoutMinutes` is a **wall clock enforced by the service**; the lease cannot extend past it. `maxBudgetUsd` counts sandbox seconds as well as tokens. A factory-wide cap on concurrent sandboxes. An hourly reaper compares the provider's list with the run table and destroys the rest.
+Scenario: a looping agent reports "working", the lease keeps its sandbox awake for days, and failed `destroy` calls leave billing orphans.
+Fix: `timeoutMinutes` is a **wall clock enforced by the service**; the lease cannot extend past it. `maxBudgetUsd` counts sandbox seconds as well as tokens. A factory-wide cap on concurrent sandboxes. An hourly reaper destroys sandboxes the run table does not know.
 
 **B6. Embedded Postgres has no backup, retention or upgrade story.**
-Scenario: the disk fills with step outputs and logs, or the VPS dies, and the client loses every run record and the audit log.
-Fix: the Compose file ships a nightly `pg_dump` to the client's object storage, with a restore command that is tested. Run logs have a retention default. `factory upgrade` backs up, drains runs, migrates forward only.
+Scenario: the disk fills with logs, or the VPS dies and the audit log goes with it.
+Fix: Compose ships a nightly `pg_dump` to the client's object storage and a tested restore. Run logs have a retention default. `factory upgrade` backs up, drains runs, migrates forward only.
 
 ## Smaller findings
 - **Docker inside:** reject `docker: true` unless `isolation: vm`. Sysbox is not a VM boundary; drop it from the default path.
-- **Stacks that do not fit** (16 GB+, GPU, Windows/.NET Framework, iOS, Android): no pools in v1. The app's **own CI is the test bed**; the service already returns CI results to the agent. Onboarding records "not bootable in sandbox" and limits the lanes.
-- **Line A neighbours:** one factory stack and one database per client, never a shared control plane. Renting sandboxes moves the host-sharing problem to the provider.
+- **Stacks that do not fit** (16 GB+, GPU, Windows/.NET Framework, iOS, Android): no pools in v1. The app's **own CI is the test bed**; the service already returns CI results. Onboarding limits the lanes.
+- **Line A neighbours:** one factory stack and database per client; rented sandboxes leave host sharing to the provider.
 - **Durable layer:** start with **plain Postgres tables** (a run has about six states; the agent step cannot be replayed anyway). DBOS is light but adds workflow versioning to every upgrade. Cut the Temporal option. My judgement, not measured.
 - **Rent vs run:** rent for Line A. E2B Pro is $150/month plus per-second use (S-253); a Firecracker fleet is a team. Check region and data terms first; clients who refuse go to Line B.
 
