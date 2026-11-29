@@ -20,7 +20,7 @@ The **inputs** of our research. One record per source, each with a permanent ID 
 | 3 | *AI Software Factory Deep Dive* (your Gemini chat) | ⏳ not shared; see [../inbox.md](../inbox.md) |
 | 8 | Langfuse loop diagram | Redrawn inside [S-034](social/langfuse-annabell-schaefer-build-a-simple-agent-software-factory.md) |
 
-## Talks and videos (`talks/`), 14
+## Talks and videos (`talks/`), 15
 
 | ID | Source | Status | Agenda |
 |---|---|---|---|
@@ -38,8 +38,9 @@ The **inputs** of our research. One record per source, each with a permanent ID 
 | S-012 | [Harnesses in AI: A Deep Dive](talks/tejas-kumar-harnesses-in-ai-deep-dive.md) | ✅ | — |
 | S-013 | [40x More Merged PRs With 2.7x the Engineers](talks/yan-40x-merged-prs.md) | ✅ | — |
 | S-140 | [Software Is Changing (Again) / "Software in the era of AI" (Andrej Karpathy, YC AI Startup School): the autonomy slider and the generation–verification loop](talks/learning-karpathy-software-3-autonomy-slider.md) | 🟡 | Q22 |
+| S-370 | [How to build an MVP (Michael Seibel, YC Startup Library) + "YC's essential startup advice"](talks/newprod-discover-yc-seibel-how-to-build-an-mvp.md) | ✅ | Q29 |
 
-## Articles, blog posts and guides (`articles/`), 95
+## Articles, blog posts and guides (`articles/`), 102
 
 | ID | Source | Status | Agenda |
 |---|---|---|---|
@@ -138,8 +139,15 @@ The **inputs** of our research. One record per source, each with a permanent ID 
 | S-360 | [The AI Act Implementation Timeline: What Changes Under the AI Omnibus? (+ AI Act Article 3 definitions and Annex III, Orrick and Slovenian regulator (AKOS) summaries of the Digital Omnibus on AI)](articles/comply-fpf-eu-ai-act-omnibus-timeline.md) | 🟡 | Q18 |
 | S-361 | [AICPA proposes update of SOC 2 Trust Services Criteria (+ AICPA TQA 9561 on a service organization's use of AI, per Schneider Downs; CSA "The SOC 2 AI Gap" research note; CSA AI Controls Matrix to ISO/IEC 42001 mapping and STAR for AI)](articles/comply-aicpa-soc2-ai-and-csa-aicm-iso42001.md) | 🟡 | Q18 |
 | S-362 | [The End of "Silent AI": Emerging AI Exclusions, Coverage Fragmentation and Practical Implications (+ Insurance Journal, "Insurer Interest in AI Coverage Exclusions Growing as Risk Becomes Omnipresent")](articles/comply-fenwick-ai-insurance-exclusions.md) | 🟡 | Q18 |
+| S-368 | [Shape Up (Ryan Singer, 37signals): "Set Boundaries" (appetite), "Write the Pitch", "Place Your Bets" (new products: R&D, production and cleanup modes) and "Get One Piece Done"](articles/newprod-discover-shape-up-appetite-pitch-and-new-product-modes.md) | 🟡 | Q29 |
+| S-369 | [Walking skeleton and tracer bullets: Cockburn's definition (via Ward's Wiki), Hunt & Thomas on tracer bullets vs. prototypes (Artima), and Gojko Adzic's "skeleton on crutches"](articles/newprod-discover-walking-skeleton-tracer-bullets-and-crutches.md) | 🟡 | Q29 |
+| S-372 | [Vibe engineering (Simon Willison) + Agentic Engineering Patterns chapters "What is agentic engineering?", "Writing code is cheap now" and "Hoard things you know how to do"](articles/newprod-discover-willison-vibe-engineering-and-agentic-engineering.md) | ✅ | Q29 |
+| S-373 | [How to write a good spec for AI agents (Addy Osmani)](articles/newprod-discover-osmani-good-spec-for-ai-agents.md) | ✅ | Q29 |
+| S-374 | [Choose Boring Technology (Dan McKinley) + MonolithFirst (Martin Fowler)](articles/newprod-stack-mckinley-boring-technology-and-fowler-monolith-first.md) | ✅ | Q29 |
+| S-375 | [Agentic Coding Recommendations](articles/newprod-stack-ronacher-agentic-coding-recommendations.md) | ✅ | Q29 |
+| S-376 | [Octoverse 2025: "A new developer joins GitHub every second as AI leads TypeScript to #1" + "Why AI is pushing developers toward typed languages"](articles/newprod-stack-github-octoverse-2025-typed-languages-ai.md) | 🟡 | Q29 |
 
-## Papers (`papers/`), 27
+## Papers (`papers/`), 28
 
 | ID | Source | Status | Agenda |
 |---|---|---|---|
@@ -170,6 +178,7 @@ The **inputs** of our research. One record per source, each with a permanent ID 
 | S-350 | [We Have a Package for You! A Comprehensive Analysis of Package Hallucinations by Code Generating LLMs](papers/secops-spracklen-package-hallucinations-slopsquatting.md) | 🟡 | Q28, Q17 |
 | S-353 | [Malicious Agent Skills in the Wild: A Large-Scale Security Empirical Study (arXiv abstract page title: "Do Not Mention This to the User": Detecting and Understanding Malicious Agent Skills in the Wild)](papers/secops-liu-malicious-agent-skills-in-the-wild.md) | 🟡 | Q28, Q17 |
 | S-359 | [Copyright and Artificial Intelligence, Part 2: Copyrightability (+ Thaler v. Perlmutter, Supreme Court docket No. 25-449)](papers/comply-us-copyright-office-part2-copyrightability.md) | ✅ | Q7 |
+| S-381 | [OWASP Application Security Verification Standard 5.0.0 ("What is the ASVS?", levels, forking; Level 1 requirements) + OWASP Top 10:2025 category list](papers/newprod-ship-owasp-asvs5-level1-and-top10-2025.md) | ✅ | Q29 |
 
 ## Social posts (X, Hacker News) (`social/`), 8
 
@@ -184,7 +193,7 @@ The **inputs** of our research. One record per source, each with a permanent ID 
 | S-165 | [Top AI Papers of the Week (DAIR.AI, 2026-11-29)](social/dair-ai-top-papers-week-2026-11-29.md) | ✅ | Q8, Q22, Q23 |
 | S-183 | [Thariq on X: "my favorite way to use Claude Code to build large features is spec based" (interview-me prompt)](social/elicit-thariq-interview-me-spec-x-post.md) | ✅ | Q1 |
 
-## Platforms and repositories (`platforms/`), 199
+## Platforms and repositories (`platforms/`), 210
 
 | ID | Source | Status | Agenda |
 |---|---|---|---|
@@ -387,6 +396,17 @@ The **inputs** of our research. One record per source, each with a permanent ID 
 | S-365 | [Langfuse Cloud Data Regions & Availability, Data isolation, Deployment Strategies (self-hosted), Telemetry (self-hosted) and hostnames contacted, plus the current Docker Compose stack and langfuse-lite status](platforms/telemetry-langfuse-cloud-regions-isolation-and-self-host-egress.md) | ✅ | Q28 |
 | S-366 | [Tracing coding agents with Langfuse (Claude Code, OpenAI Codex, OpenCode, Goose) and Observability for Claude Agent SDK (Python and JS/TS) via OpenTelemetry](platforms/telemetry-langfuse-coding-agent-and-agent-sdk-tracing.md) | ✅ | Q28 |
 | S-367 | [Langfuse LLM Security & Guardrails (monitoring guardrails with traces and scores), Observation Types (`guardrail`), and Alerts (threshold alerts with Slack, PagerDuty, webhook and GitHub Actions automations)](platforms/telemetry-langfuse-security-guardrails-and-alerts.md) | ✅ | Q28 |
+| S-371 | [Kiro docs: "Steering" (foundation files `product.md`, `tech.md`, `structure.md`; inclusion modes; AGENTS.md) + "Your first project"](platforms/newprod-discover-kiro-steering-foundation-files.md) | ✅ | Q29 |
+| S-377 | [Rails as an "omakase" greenfield stack: Rails 7.2 new-app defaults (CI workflow, Brakeman, RuboCop, opt-in devcontainer), Rails 8.0 "No PaaS Required" (Kamal 2, Thruster, Solid Queue/Cache/Cable, SQLite in production, authentication generator) and Rails 8.1 Local CI](platforms/newprod-stack-rails-new-defaults-kamal-solid-local-ci.md) | ✅ | Q29 |
+| S-378 | [Laravel docs: "Starter Kits" and "Laravel Boost" (AI guidelines, agent skills, MCP server, documentation API)](platforms/newprod-stack-laravel-starter-kits-and-boost.md) | ✅ | Q29 |
+| S-379 | [Next.js: "How Next.js supports AI coding agents" (docs guide) + "Next.js 16.2: AI Improvements" + Vercel "AGENTS.md outperforms skills in our agent evals"](platforms/newprod-stack-nextjs-agent-ready-create-next-app.md) | ✅ | Q29 |
+| S-380 | [How AI app builders start a product: default stacks, deploy paths and exit routes in v0, Bolt, Lovable and Replit Agent (official docs)](platforms/newprod-stack-app-builders-v0-bolt-lovable-replit.md) | 🟡 | Q29 |
+| S-382 | [actions/starter-workflows (README, `ci/node.js.yml`, `code-scanning/dependency-review.yml`) + GitHub Docs "GitHub security features" (what is free on which plan)](platforms/newprod-ship-github-starter-workflows-and-free-security-features.md) | ✅ | Q29 |
+| S-383 | [First deploy, previews and rollback on a PaaS: Fly.io "Create an app with Fly Launch" and "Deploy an app"; Render "Preview Environments" and "Rollbacks"; Vercel "Environments" and "Instant Rollback"](platforms/newprod-ship-paas-first-deploy-previews-rollback-fly-render-vercel.md) | ✅ | Q29 |
+| S-384 | [Buy, don't build, auth and payments: Stripe "Go-live checklist" and "Skills for agents"; Clerk "Deploy your Clerk app to production"; Auth.js "Getting started" (now part of Better Auth)](platforms/newprod-ship-buy-auth-payments-stripe-golive-clerk-authjs.md) | ✅ | Q29 |
+| S-385 | [Sentry docs: "Sentry for Next.js" (AI-powered `sentry init`, wizard, data collection, verify), "OpenTelemetry Protocol (OTLP)" and "Data Storage Location"](platforms/newprod-ship-sentry-init-otlp-and-data-location.md) | ✅ | Q29 |
+| S-386 | [Managed Postgres backups on startup platforms: Supabase "Database Backups" (daily backups, PITR, what is not covered) + Render "Backup and recovery for Render Postgres" (PITR, logical exports)](platforms/newprod-ship-managed-postgres-backups-supabase-render.md) | 🟡 | Q29 |
+| S-387 | [Production Readiness Checklist at Mercari (mercari/production-readiness-checklist): README, Production Readiness Level, Design and Pre-production Checklists, "Check Production Readiness" guide, concepts "Automated Rollback" and "Automatic Datastore Backups"](platforms/newprod-ship-mercari-production-readiness-checklist.md) | ✅ | Q29 |
 
 ## Secondary: AI syntheses (`ai-syntheses/`), 12
 
