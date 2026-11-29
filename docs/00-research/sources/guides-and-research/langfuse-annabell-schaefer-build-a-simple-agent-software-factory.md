@@ -52,6 +52,22 @@ Schäfer proposes a smaller, high-ROI alternative to fully autonomous software f
 
 **Differences between X and blog versions:** the blog version (Nov 24) orders the two levers the other way (error analysis first) and words a few sentences slightly differently ("many teams struggle to find time"). Otherwise the content, templates and steps match.
 
+### The loop diagram (provided by you, 2026-11-29)
+The article's workflow diagram, redrawn here as text (the original image is not committed because this repo is public):
+
+```mermaid
+flowchart LR
+    WI["Written instructions<br/>(updated daily from feedback)"] -- reads --> SA
+    LF["Langfuse<br/>(traces, signals & scores)"] -- reads --> SA
+    SA["Scheduled agent, e.g. Grok Bot<br/>(daily issues + gray areas)"] --> HR{"Human review"}
+    HR -- "False alarm or your call" --> AU["agent updates"] -.-> WI
+    HR -- "Approved fix" --> EX["Run experiment (optional)<br/>Langfuse dataset check"]
+    EX --> PR["Open PR<br/>(trace links + fix)"]
+    PR -- "new traces" --> LF
+```
+
+**Reading it:** two inputs (the living spec and the traces) feed one scheduled agent. A single human gate splits the outcome: *rejections* update the written instructions (the dashed taste-calibration path), and *approvals* go through an optional regression experiment before a PR. The PR's effect shows up as new traces, closing the loop. This is the minimal shape of our **Learning plane** (03-synthesis §2).
+
 ### Discussion under the post (replies, 2026-11-26)
 - **Paired eval cases (Javier, @AngleRelay):** when a gray-area failure goes into the eval set, also add a near-identical case where the behavior was *fine*, changing one fact between the two. Running both before merge shows the fix catches the failure without breaking the good case. *Worth adopting in our graduation protocol.*
 - **Hard gates in code (Gerard Sans, @gerardsans):** links his post arguing that policy must be enforced in code (e.g. staged AST checks) that no agent can override, even after a human clicks "Approve". "Let the prompt explain a rule, never enforce one." *Supports our deterministic-first principle.*

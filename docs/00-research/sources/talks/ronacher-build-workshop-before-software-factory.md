@@ -26,6 +26,8 @@ Ronacher argues that before building a software factory (mass, unattended produc
 - **16:50–19:20 Codemode and classifier models.** Bash remains central, but orchestrating subagents and non-LLM decision/classifier models requires composing workflows. Credits Cloudflare with the idea: give the agent JavaScript (in addition to Bash) and route tool calls through it, so loops and concurrency run harness-side without passing through the context; state lives in the transcript; already possible in Codex and Pi. Classifier models (slide: "Fev, Clef, …"; spoken name transcribed as "Jeff"; his blog spells it "Jev") are cheap and fast and avoid the no-KV-cache penalty. Example: 3,000 incoming support requests; the agent writes an on-demand workflow once, each branch decision goes to the classifier (send to an agent vs. ask the customer for more info); "previously that would have taken you hours".
 - **19:20 Close: "We can build anything, but should we?"** Push toward more enjoyable and more ambitious software.
 
+> Text cross-checked on 2026-11-29 against your copy of the auto-caption transcript. It matches. Auto-caption errors in that copy: "Amin Ronaha" (Armin Ronacher), "artillery/atilier" (atelier), "Arendel" (Earendil), "vilvs" (Wildwuchs), "Jeff" (Jev); "Chef", used to analyze his sessions, is likely another mis-transcribed tool name.
+
 ## Key quotes
 1. "Most of us, me included, have not learned to use these tools well in the workshop" (slide 2, ~0:50)
 2. "the pi coding agent has not really changed in a year on the core harness" (~1:40)

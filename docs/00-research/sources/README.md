@@ -18,9 +18,9 @@ These 8 items are what you researched directly. The other records in this folder
 | 3 | *AI Software Factory Deep Dive* (your Gemini chat) | — | ⏳ **Not shared yet.** Please export or share it |
 | 4 | Addy Osmani: *A practical guide to shipping with Claude Code* (X article) | [guides-and-research/addy-osmani-practical-guide…](guides-and-research/addy-osmani-practical-guide-to-shipping-with-claude-code.md) | ✅ same guide as the claude.dev blog post |
 | 5 | Annabell Schäfer: *Build a simple "agent software factory"* (X) | [guides-and-research/langfuse-annabell-schaefer…](guides-and-research/langfuse-annabell-schaefer-build-a-simple-agent-software-factory.md) | ✅ |
-| 6 | Armin Ronacher: *Build the Workshop Before the Software Factory* (YouTube, AI Engineer) | [talks/ronacher-build-workshop-before-software-factory](talks/ronacher-build-workshop-before-software-factory.md) | ✅ full transcript (via ai.engineer) |
+| 6 | Armin Ronacher: *Build the Workshop Before the Software Factory* (YouTube, AI Engineer) | [talks/ronacher-build-workshop-before-software-factory](talks/ronacher-build-workshop-before-software-factory.md) | ✅ full transcript (via ai.engineer); cross-checked against your copy |
 | 7 | beamnxw: *The Four-Layer Agent Stack* (X) | [guides-and-research/beamnxw-four-layer-agent-stack](guides-and-research/beamnxw-four-layer-agent-stack.md) | ✅ |
-| 8 | Workflow diagram image (Langfuse / scheduled agent PR loop) | — | ⏳ **Not shared yet.** Please upload the image here |
+| 8 | Workflow diagram image (Langfuse / scheduled agent PR loop) | Redrawn in the [Langfuse record](guides-and-research/langfuse-annabell-schaefer-build-a-simple-agent-software-factory.md) | ✅ received; the image itself is not committed (public repo) |
 
 ## Talks (`talks/`), 17 records
 
