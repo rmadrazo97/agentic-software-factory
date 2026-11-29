@@ -1,6 +1,9 @@
 # Phase 1 — Vision & Positioning
 
-> Status: **draft for review** · Builds on [F-001](../research/findings/F-001-factory-synthesis.md) and [F-002](../research/findings/F-002-primary-source-verification.md) · Decisions: [ADR-0001](adr/0001-two-delivery-models.md), [ADR-0002](adr/0002-vendor-neutral-by-design.md) · Later: ADR-0003 to ADR-0005, the [values](values/README.md) and the [decision log](decisions/README.md); where they differ from this draft, they win
+> Status: **framing accepted; aligned with the values on 2026-11-29**. The offers, pricing and §11 stay open for the owner · Builds on [F-001](../research/findings/F-001-factory-synthesis.md) and [F-002](../research/findings/F-002-primary-source-verification.md) · Decisions: [ADR-0001](adr/0001-two-delivery-models.md), [ADR-0002](adr/0002-vendor-neutral-by-design.md) · Later: ADR-0003 to ADR-0005, the [values](values/README.md) and the [decision log](decisions/README.md); where they differ from this document, they win
+
+## Summary
+We sell software delivery and maintenance run by a governed AI factory, in two lines: we run it for the client (Line A), or we install it at the client (Line B). The factory is one thin service that people reach from their own tools, plus packs of agents, skills and policies kept in the client's git. Agents work without stopping inside fixed bounds; a human-merged Policy decides what may merge alone, and by default nothing does. The client keeps the code, the factory definition and the knowledge, and can leave us or any vendor. We launch on existing codebases and maintenance first. Open for the owner: the first client, the team, the IP model and the name (§11).
 
 ## 1. Framing inputs (decided)
 
@@ -34,8 +37,8 @@ These answers make the scope wide. The design therefore follows one rule: **one 
 
 Three properties set it apart from "a dev shop that uses AI":
 
-1. **Governed.** Humans own intent, architecture, and acceptance. Agents own execution. Every change arrives as an evidence-backed audit dossier.
-2. **Compounding.** Traces → rulings → evals → deterministic guardrails → reusable skills. Learning compounds within each client and, sanitized, across all clients.
+1. **Governed.** Humans own intent, architecture and the rules for what merges. Agents own execution. Every change arrives with evidence from an executed run.
+2. **Compounding.** Lessons from runs become reviewed context, skills and fixed checks, always through a human-merged change ([context](context/README.md)). Learning compounds within each client and, sanitized, across all clients.
 3. **Owned by the client.** The client ends every engagement understanding their system (ADRs, docs, runbooks, `AGENTS.md`), never locked into us or into an AI vendor.
 
 ---
@@ -46,8 +49,8 @@ The framework is three assets. Only the first two are code.
 
 | Asset | What it contains | Who benefits |
 |---|---|---|
-| **Factory Core** (platform) | Control plane, orchestrator, adapter interfaces (model, harness, sandbox, VCS, telemetry), verification funnel runner, trace pipeline, budgets/kill switch | Both delivery models; it is the same artifact on our infrastructure or the client's |
-| **Packs** (content) | Versioned bundles of AgentSpecs + skills + policies + eval sets for a work type or stack (e.g. `pack-ams`, `pack-migration-java`, `pack-greenfield-web`) | Reused across clients; where most of the IP accumulates |
+| **Factory Core** (platform) | One headless service: run table and queue in Postgres (no workflow engine), adapter interfaces (model, harness, sandbox, VCS, telemetry), merge-tier checks and gates, telemetry export, budgets/kill switch | Both delivery models; it is the same artifact on our infrastructure or the client's |
+| **Packs** (content) | Versioned bundles of agents + skills + policies for a work type or stack (e.g. `pack-ams`, `pack-migration-java`, `pack-greenfield-web`) | Reused across clients; where most of the IP accumulates |
 | **Method** (operating model) | Engagement playbooks, stage gates, roles, templates, client reporting, pricing | You and future team members; the client sees it as the "way we work" |
 
 ```
@@ -55,10 +58,10 @@ The framework is three assets. Only the first two are code.
 │ METHOD   playbooks · stage gates · roles · reporting · pricing   │
 ├──────────────────────────────────────────────────────────────────┤
 │ PACKS    greenfield │ brownfield │ AMS │ migration │ stack packs │
-│          (AgentSpecs + skills + policies + evals)                │
+│          (agents + skills + policies)                            │
 ├──────────────────────────────────────────────────────────────────┤
-│ CORE     control plane · orchestrator · verification funnel ·    │
-│          traces & learning loop · governance                     │
+│ CORE     one service · run queue · gates and merge tiers ·       │
+│          telemetry export · budgets                              │
 ├──────────────────────────────────────────────────────────────────┤
 │ ADAPTERS models │ harnesses │ sandboxes │ VCS │ telemetry │ issue│
 │          (Claude, OpenAI, OSS…) (Claude Agent SDK, Codex, …)     │
@@ -126,9 +129,9 @@ It also de-risks every subsequent engagement and covers the "brownfield onboardi
 
 1. **One core, many packs.** Work types (greenfield, brownfield, AMS, migration) differ in *intake, roles, and verification*, not in machinery. They are packs, not separate systems.
 2. **Portable deployment topology.** Both delivery models must run the *same* Core artifact. Line A runs it on our infrastructure, one VM (or namespace set) per client; Line B runs it single-tenant in the client's. Every infrastructure dependency goes through an adapter, with no hardcoded SaaS.
-3. **Five adapter seams (vendor neutrality):** model gateway, agent harness, sandbox provider, VCS/CI provider, telemetry backend (OTel-native). Issue trackers and chat (Linear/Jira, Slack/Teams) are a sixth, intake-side seam. See ADR-0002.
+3. **Five adapter seams (vendor neutrality; v1 builds one adapter per seam, GitHub first):** model gateway, agent harness, sandbox provider, VCS/CI provider, telemetry backend (OTel-native). Issue trackers and chat (Linear/Jira, Slack/Teams) are a sixth, intake-side seam. See ADR-0002.
 4. **Tenancy is the deployment boundary for Line A.** One VM (or namespace set) per client isolates sandboxes, credentials, traces and budgets, so the Core needs no tenancy code and packs have no overlays ([decision log](decisions/README.md), items 14 and 16). Cross-client learning flows *only* through sanitized, generic pack improvements.
-5. **Enterprise/regulated requirements set the bar for the Core**, even if startups come first: self-hostable everything, data residency, ZDR-capable model routes, audit log, SSO.
+5. **Enterprise and regulated needs are seams, not builds.** The Core is self-hostable and keeps a run log from day one, because every size needs both. SSO, data residency and ZDR model routes are reached through existing seams (the client's IdP, the deployment's location, the model map) and are built only when a client names them (values, "Thin by default").
 6. **Comprehension artifacts are deliverables.** Every offer produces ADRs, architecture docs, and runbooks as factory outputs with their own verification.
 
 ---
@@ -150,8 +153,8 @@ Designing for everything is right; **launching** everything is not. The architec
 
 ## 9. Non-goals
 
-- **No dark factory.** Human gates on intent, architecture, factory changes, and production deploys are non-negotiable.
-- **No new foundation model or new agent harness.** We build adapters and orchestration, not a competitor to Claude Code or Codex.
+- **No dark factory.** Humans own intent, architecture and factory changes: `.factory/**` is always human-merged, and no agent approves, merges or widens its own rights. What merges with no human is set by a human-merged Policy (`mergeTiers.autoMerge`; default: nothing). Production deploys are the client's CI with the client's own gates; runs hold no production credential ([decision log](decisions/README.md), items 7 and 10).
+- **No new foundation model or new agent harness.** We configure existing runners behind a seam (ADR-0003); we build no competitor to them.
 - **We don't make product decisions for the client.** We make their decisions executable and verifiable.
 - **We don't sell "lines of code" or "PR counts"** as value metrics to clients.
 
@@ -169,7 +172,9 @@ Designing for everything is right; **launching** everything is not. The architec
 
 ## 11. Open questions
 
+Business questions, for the owner. No design waits on them.
+
 1. **Beachhead:** do you accept the sequencing in §8, or do you have a first client or offer in mind?
 2. **Team:** solo at launch? When the first hire comes, factory engineer (platform) or delivery lead (client-facing)?
-3. **Framework IP:** keep Core and packs proprietary, open-source the Core while keeping packs proprietary, or license it? This affects Line B pricing and trust with enterprises.
-4. **Brand/naming:** a name for the framework and the offers (placeholder names are used above).
+3. **Framework IP:** keep Core and packs proprietary, open-source the Core while keeping packs proprietary, or license it? This affects Line B pricing and trust with enterprises. Design constraint whatever the answer (value 9): the client keeps a running copy, meaning its pack mirror and a self-hostable image.
+4. **Brand/naming:** a name for the framework and the offers (placeholder names are used above, and `asf.dev` / `asf-packs` in the spec).

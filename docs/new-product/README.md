@@ -26,6 +26,8 @@ A new product is an ordinary app that starts empty. People decide and own things
 | **6. Baseline** | Runs | Spec 2 cites the baseline checklist. Evidence per item sits in its pull requests. Re-running `core:onboard` step 4 then proposes level 3; level 4 once the end-to-end test is a required check | Checklist met, `HANDOVER.md` | Merge; merge the level change |
 | **7. Go live** | Person | The go-live checklist (below) | Launched product | Founder signs off |
 
+**Who scaffolds.** Step 3 needs a toolchain, once. An engineer at the client does it; for a founder without one, one of us does it in the guided session of step 2, pushing to the client's repo as an invited member. From step 4 on nobody needs local setup (everyone builds vs safe: no run works before `Policy.apps` exists, and no run pushes workflows).
+
 After step 4 the product is a normal app in the normal lanes. Scope then moves only by swap: a new item replaces one in scope or joins "later". When the appetite is spent, work stops and a person decides.
 
 ## Human gates
@@ -40,9 +42,9 @@ After step 4 the product is a normal app in the normal lanes. Scope then moves o
 One file in the app repo. It is called a pitch because F-008's "Brief" route is a different, smaller thing. Lines: problem, one user, **appetite** (a time budget), first slice, not in scope, stack, bought services, data region, regulated (y/n), mobile (y/n), repo public or private, monthly hosting ceiling. Appetite is a line of text, not a schema field.
 
 ## Stack
-v1 ships **no stack packs**: one reference file in the skill, for **Next.js with TypeScript and Postgres**. Its scaffolder is the only one that writes agent files itself [S-379], and the app builders use the same family [S-380]. A second reference is added when a client needs it; it becomes a pack when two clients share it.
+v1 ships **no stack packs**: one **replaceable reference file** in the skill, for **Next.js with TypeScript and Postgres**. The skill's instructions name no framework or platform; they follow the pitch's `stack` line and load the matching reference. Swapping the stack or the platform is one file and one pitch line: no service, manifest or Policy change (seams vs thin: one seam, one reference; [decision 29](../decisions/README.md)). Its scaffolder is the only one that writes agent files itself [S-379], and the app builders use the same family [S-380]. A second reference is added when a client needs it; it becomes a pack when two clients share it.
 - The rule is boring, one monolith, a fast test command and an official scaffolder [S-374, S-375]. "Typed" is a preference: the evidence is one practitioner and a correlation [S-375, S-376].
-- Default platform: Render, with a committed Dockerfile and `render.yaml`, expiring previews, and app and database in one account [S-383]. The client's own platform wins.
+- Default platform in the reference: Render, with a committed Dockerfile and `render.yaml`, expiring previews, and app and database in one account [S-383]. The client's own platform wins.
 - Off-list stack: a person scaffolds by hand, then `core:onboard` as for any codebase. We promise no fixed appetite.
 - Vendor knowledge: `AGENTS.md` links version-matched vendor docs. A vendor agent skill may be copied into the app repo at a pinned commit by a human-merged PR. No run executes a vendor installer (`stripe agent setup`, `npx skills`), and no vendor MCP server is registered in v1 [S-384].
 - Test-mode keys are `test`-class credentials and vendor hosts are `allowHosts` entries, both set by a person in `Policy`.

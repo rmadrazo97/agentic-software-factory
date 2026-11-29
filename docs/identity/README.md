@@ -59,7 +59,7 @@ Agents implement and test without stopping for a human, because **the sandbox ho
 - **Provider has no test mode:** record/replay stub, or a separate tenant with a spend cap. Otherwise that path is not tested autonomously.
 - **Deploy is CI, after the gates,** with CI's own OIDC federation [S-293].
 
-**CI is a credential path too:** a pull-request job runs agent-written code. Before an app gets an autonomous lane, onboarding checks that CI secrets and cloud OIDC trust are tied to the protected branch or a protected environment [S-293], that the App has no `workflows` or admin permission, and that a ruleset limits its pushes to `factory/**`.
+**CI is a credential path too:** a pull-request job runs agent-written code. Before an app gets an autonomous lane, onboarding checks that CI secrets and cloud OIDC trust are tied to the protected branch or a protected environment [S-293], that the App has no `workflows` or admin permission, and that a ruleset limits its pushes to `factory/**`. The same check holds four more fixed checks from [security](../security/README.md): jobs on `factory/**` branches get no secrets, a read-only token, no persistent self-hosted runner, and previews only behind a protected environment. It is the "CI credential check" of onboarding level 3.
 
 ## Agent to agent
 - Inside the factory agents never call each other: the service passes work between runs.

@@ -10,16 +10,16 @@ Agents find bugs, improvements and changes while they work. They do not act on t
 - One action, `raise`: a tool, bounded by `ceilings.tools`. Agents cannot create tracker items any other way [S-282].
 - The agent sends text, target app, `dedupeKey`, `private` and evidence. The service stamps `raisedBy` from the run's credential.
 - One raise per run; a scan is one batched item [S-282, S-280].
-- **Invariants:** (1) an agent-raised item starts no run until a human accepts it; (2) its fix never auto-merges; (3) only a human clears `private`. Invariants 1 and 2 hold for every item a member did not create: see [signals](../signals/README.md).
+- **Invariants:** (1) an agent-raised item starts no run except triage until a human accepts its brief; (2) its fix never auto-merges; (3) only a human clears `private`. Invariants 1 and 2 are [signals](../signals/README.md) invariant 1 applied to agent-raised items; the wording there governs. Triage is the only pre-accept reader and has no tools (signals 2).
 
 **The `raise` skill** decides what is worth raising, says what to change and who is affected [S-285], builds the key, attaches evidence, lists sources, and ends with "nothing found" otherwise [S-282]. Kinds (bug, security, improvement, factory change) are skill prose. Findings on an open pull request stay on it [S-279]. Dependency updates keep their own trigger.
 
 ## Admission and evidence
 The service admits a raise that is under the caps with a new key. It does not judge quality. Evidence is **re-run by a fixed check**, never accepted as stated:
 - A failing test or reproduction script runs in a sandbox.
-- A trace, alert or scanner finding ID must resolve in the service's store.
+- A run or trigger-event ID (an alert, a CI failure) must resolve in the run log, the service's only store. Traces are never read back (the key is send-only) and there is no alert or scanner store: a scanner finding counts only with a command the check can re-run.
 
-Anything else is labelled `unverified` and still admitted, because filters lose 12–25% of real findings [S-290]. Triage ranks it last. Checked evidence is what separates useful machine reports from slop [S-287, S-286].
+Anything else is labelled `unverified` and still admitted, because filters lose 12–25% of real findings [S-290]. Triage ranks it last. **It is counted, never pushed:** the digest shows `unverified` items as one count with a link and gives them no slot, so what is sent to a person always carries checked evidence (value 8). A person opens them by choice; expiry is unchanged. Checked evidence is what separates useful machine reports from slop [S-287, S-286].
 
 ## Dedupe
 - The key is opaque to the service. The skill builds it from the **target**, not the wording: error signature, or rule plus file and symbol [S-289].
@@ -53,7 +53,7 @@ Invariant 1 puts a human in every fix → raise → fix cycle; invariant 2 adds 
 
 ## Routing
 1. Items enter F-008 triage under the `request` trigger, gated by `Policy.apps.<name>.triggers`.
-2. The "Needs you" digest (F-003) shows at most 3 per digest (F-001 principle 11), with one-click close, and accept on the accept screen (whole brief, forge-authenticated session: [security](../security/README.md) 5) [S-283].
+2. The "Needs you" digest (F-003) shows at most 3 per digest (F-001 principle 11), checked evidence only, with one-click close. Accept is offered at every door and completes on the accept screen (whole brief, forge-authenticated session: [security](../security/README.md) 5); chat hands over with a link [S-283].
 3. The human who accepts becomes requester and accountable assignee (I-008). Their level sets the lane (F-005).
 4. Accepted work counts against the review budget (I-010) and follows the shipping tiers, minus auto-merge.
 5. Urgent production problems use the `alert` trigger, not a raise.

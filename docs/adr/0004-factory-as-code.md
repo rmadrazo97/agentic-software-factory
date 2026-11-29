@@ -2,6 +2,7 @@
 
 - **Status:** Accepted (2026-11-29)
 - **Date:** 2026-11-29
+- **Note (2026-11-29):** aligned with the values audit: built-in defaults are a floor that only a local policy moves; packs can be mirrored by the client; `harness.type` is a registered name; door actions such as `factory ask` are service actions (ADR-0003), not among the three verbs. See the spec.
 - **Spec:** [docs/factory-as-code/README.md](../factory-as-code/README.md) · **Evidence:** [F-009](../../research/findings/F-009-factory-as-code.md)
 
 ## Context

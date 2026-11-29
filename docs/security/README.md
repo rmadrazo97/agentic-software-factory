@@ -28,7 +28,7 @@ Assume every agent will be fooled and every kernel, browser and runtime has an u
 | What | Why it matters | Limit | Residual |
 |---|---|---|---|
 | The service (control plane) | Holds the App key, the model key and the root-equivalent runtime channel; parses sandbox output and webhooks | Invariant 2; webhooks are signature-checked; sandboxes cannot reach it. Outer wall: the forge's branch protection, which the App cannot change (identity: no admin, no `workflows`, pushes only to `factory/**`) | It can read mounted repos and merge whatever protection lets the App merge. So auto-merge is off by default |
-| Postgres | Briefs and the run log; no secret values | Only the service reaches it; dumps are encrypted; logs expire (signals) | Masked text of briefs |
+| Postgres | Briefs and the run log; no secret values | Only the service reaches it; dumps are encrypted; text expires after 30 days ([telemetry](../telemetry/README.md), Retention) | Masked text of briefs |
 | A run's proxy | Holds the model key and that run's test credentials | Outside the sandbox; one per run; stopped with it | The model key |
 | Model key | Spend; client code goes to the provider | One key per client; a spend cap set at the provider; rotated after a factory-level kill | Spend up to the cap |
 | Client CI | Runs agent-written code outside the proxy | The level 3 check, extended below | Code on a factory branch can leave through CI |
@@ -40,14 +40,14 @@ Assume every agent will be fooled and every kernel, browser and runtime has an u
 A **review test** for new lanes, tools and policies, not a service invariant: the service cannot tell what "untrusted input" is [S-336]. What is true of our runs:
 
 - An implementing run has untrusted text (A), private code (B), and state change or egress (C). C is **narrowed and fixed in advance**, not cut: the service writes only to the run's branch and pull request; egress is the model, read-only mirrors and `allowHosts` (identity, Lethal trifecta).
-- Triage reads raw text, has no tools and outputs only a draft brief (signals 2).
+- Triage is the only reader of raw text before accept; it has no tools and outputs only a draft brief (signals 1, 2).
 - Only `egress: open` opens C fully; invariant 4 refuses it with private code. No A/B/C tags.
 
 ## Memory, caches and resume
 - **No shared memory store outside git.** Learnings, context and skills change only by pull request (onboarding §7); a vector store or "lessons" table would break invariant 1.
 - **Caches** (sandbox images, generated context) are built by the service from protected-branch commits, keyed by app and commit. A run that changes its `devcontainer.json` builds an image for itself only.
 - **Resume inputs** (branch, CI output, pull-request comments) are untrusted. Rights come from Policy at each start.
-- **Briefs.** The accept screen shows the whole brief: fixed fields, capped length. Accept needs a forge-authenticated session; a chat click is not enough. The run starts from the snapshot stored at accept.
+- **Briefs.** The accept screen shows the whole brief: fixed fields, capped length. Every door offers accept, and it completes in a forge-authenticated session on the accept screen: chat hands over with a link, and a chat click alone is not enough (doors vs safe: safe wins, [decision 24](../decisions/README.md)). The run starts from the snapshot stored at accept.
 
 ## Files that agents load
 Review tires [S-334], so two fixed rules carry the load:
@@ -77,7 +77,7 @@ The digest labels such pull requests "changes what agents read"; there is no for
 - **Security lane:** an add-on pack, not a default: a `schedule` lane whose skill raises private requests [S-355].
 
 ## Security events
-The service and the proxy, never the sandbox, emit these as OpenTelemetry events on the run's trace: to Langfuse by default (decision 13; transport and retention in [telemetry](../telemetry/README.md)). The run log in Postgres stays the audit record.
+The service and the proxy, never the sandbox, emit these as OpenTelemetry events on the run's trace: to Langfuse by default (decision 13; transport and retention in [telemetry](../telemetry/README.md)). The run log in Postgres stays the audit record: its event rows hold no text and are kept 12 months ([telemetry](../telemetry/README.md), Retention).
 
 **Minimum attributes on every event, where they exist** (mapping in [telemetry](../telemetry/README.md)): `run`, `app`, `requester` (opaque ID), `agent`, `work_item` (key), `decision` (`allowed`, `denied`, `refused`), and a fixed `reason` code. **Never:** secret values, tokens, brief or prompt text, customer text, URL paths or queries. Credentials and tools appear by registered name, destinations by host.
 
@@ -112,7 +112,7 @@ The service's only part: each run records its pinned provider and plan.
 2. Everything that comes out of a sandbox, CI, a pull-request comment or another run is data. It never widens rights, and the service never executes it: it builds commits from exported files and runs no hooks or git config from a sandbox.
 3. Never-auto-merge paths always get a human, and hidden text in instruction and skill files is refused at publish.
 4. `egress: open` is refused when any mounted repo is private or the app lists a credential. Missing data fails closed. Mirror hosts are read-only.
-5. Accept needs a forge-authenticated session. The run starts from the brief stored at accept.
+5. Accept, from any door, needs a forge-authenticated session. The run starts from the brief stored at accept.
 6. A run uses only the provider and plan in the deployment's model map. If unavailable, it queues.
 7. A tool runs only as registered: pinned by digest, or by tool-list hash for a remote server. On mismatch it is refused.
 8. Security events come from the service and the proxy only, with the fixed attributes above and nothing else ([telemetry](../telemetry/README.md) 2).

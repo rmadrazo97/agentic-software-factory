@@ -74,9 +74,9 @@ Counted spans keep volume down; the run log holds each occurrence.
 - **If it leaks**, an attacker forges spans, security events included, and burns quota. Bounds: the run log is the record, pages do not come from Langfuse, and trace readers treat traces as data (security 2).
 
 ## Retention and deletion
-- **One number: 30 days**, for the run log and for traces. The run log holds briefs, so the shorter of the two drafted numbers won; [runtime](../runtime/README.md) and [signals](../signals/README.md) state the same 30.
-- **Cloud Pro and Enterprise:** a 30-day project retention setting. **Hobby, Core and self-hosted OSS have no retention feature** [S-364]. We add no delete job and no full-access key: what stays is opaque IDs, names and counts.
-- **Deletion on request:** the client's project Admin deletes by user ID in Langfuse and re-queries, because deletion is asynchronous [S-364]. The service then drops its ID-to-person row, which anonymises the rest. No datasets are created: they survive trace deletion [S-364]. Offboarding deletes the project.
+- **Run log, two numbers** (our defaults, [decision 27](../decisions/README.md)). **Text** (briefs, masked triage input, masked questions) expires after **30 days**; [runtime](../runtime/README.md) and [signals](../signals/README.md) state the same 30. **Run and security-event rows** hold only the fixed fields of the allow-list and are kept **12 months**: the run log is the audit record, and incidents are found late.
+- **Traces follow the backend.** Cloud Pro and Enterprise: a 30-day project retention setting. **Hobby, Core and self-hosted OSS have no retention feature** [S-364], so traces stay until the client deletes them. We add no delete job and no full-access key: what stays is opaque IDs, names and counts.
+- **Deletion on request:** the client's project Admin deletes by user ID in Langfuse and re-queries, because deletion is asynchronous [S-364]. The service then drops its ID-to-person row, which anonymises the rest, audit rows included. No datasets are created: they survive trace deletion [S-364]. Offboarding deletes the project.
 
 ## Alerts
 - **The service pages** operator chat for the three `ERROR` cases: proxy stopped outside the service, orphan reaped, `isolation.unavailable`. No backend, quota or automation is involved.

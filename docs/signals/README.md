@@ -25,7 +25,7 @@ An item created by a support integration, bot or customer is as attacker-writabl
 
 ## What a run reads
 - A run's context is the approved brief, stored at approval. The tracker door gives a run keys, status and briefs, never descriptions, comments, quotes or attachments.
-- Triage is the only step that reads raw item text. Its only output is a draft brief; it has no other tool.
+- Triage is the only step that reads raw item text, and the only run that starts before accept. It has no tools; its only output is a draft brief.
 - A signal linked after approval adds a count and a link. A changed brief needs a new approval.
 - A busy person can still approve a smuggled instruction. Two bounds remain: a person sees the diff (no auto-merge), and `areas[].maxTier` keeps sensitive paths such as billing at full review.
 
@@ -57,13 +57,13 @@ Support tools react to an item being **completed or cancelled**, not to a label 
 - The client's tool suggests links; a person confirms; a link is reversible [S-316]. The factory computes nothing.
 - A wrong link must not tell customer B about customer A: replies are per thread, written by a person, and the released comment holds only key, app and version. Private items never merge.
 - If any app repo is public, items that carry signals live in a private tracker. Onboarding checks this before the first lane starts.
-- **GDPR deletion** happens in the client's tools, where the text lives. Git holds keys. Run logs hold briefs and masked triage input and expire after 30 days (our default). Residual: a name left in an approved brief can reach a commit message.
+- **GDPR deletion** happens in the client's tools, where the text lives. Git holds keys. Run-log text (briefs, masked triage input) expires after 30 days (our default); event rows hold no text ([telemetry](../telemetry/README.md), Retention). Residual: a name left in an approved brief can reach a commit message.
 - The contract (DPA) names the model provider.
 
 ## Service invariants
-1. A work item that no member with a level created starts no run, on any trigger, until a member accepts its brief; its fix never auto-merges. *(Generalises agent-requests 1 and 2.)*
-2. A run reads the approved brief, never raw item text. Triage alone reads raw text and outputs only a draft brief.
-3. The service stamps the work-item key and run link on what it publishes, and masks fixed patterns in commit messages and pull-request text. A run with no work item publishes nothing. *(Extends identity 9.)*
+1. A work item that no member with a level created starts no run except triage, on any trigger, until a member accepts its brief; its fix never auto-merges. *(Agent-requests 1 and 2 are this rule.)*
+2. A run reads the approved brief, never raw item text. Triage alone reads raw text: before accept, with no tools, and its only output is a draft brief.
+3. The service stamps the work-item key and run link on what it publishes, and masks fixed patterns in commit messages and pull-request text. A run with no work item publishes nothing. *(Extends identity 9. [Context](../context/README.md) 3 widens the same mask to `ask` replies, stored questions, raised gaps and agent-added context lines; `ask` has no work item and publishes nothing.)*
 
 ## Defaults per size
 | | Solo (1–5) | Startup (5–30) | SMB (50–150) |

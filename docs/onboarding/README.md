@@ -56,7 +56,7 @@ The service scores nothing. The skill computes a level from **fixed checks** and
 |---|---|---|
 | 1 Listed | Repo clones; secret scan clean or acknowledged | `session` only (always allowed) |
 | 2 Buildable | Build and test commands run in the sandbox; baseline recorded; `AGENTS.md` merged | + `request` |
-| 3 Verifiable | No failing tests outside the quarantine list; CI runs on every PR; `CODEOWNERS` covers the app; smoke boot passes; CI credential check passes ([identity](../identity/README.md)) | + `backlog`, `schedule`, `alert`, `ci-failure`, `dependency-update`, `security-update` |
+| 3 Verifiable | No failing tests outside the quarantine list; CI runs on every PR; `CODEOWNERS` covers the app; smoke boot passes; CI credential check passes ([identity](../identity/README.md), including the four CI checks from [security](../security/README.md): on `factory/**` branches no secrets, a read-only token, no persistent self-hosted runner, previews only behind a protected environment) | + `backlog`, `schedule`, `alert`, `ci-failure`, `dependency-update`, `security-update` |
 | 4 Trusted | Level 3; contract or end-to-end checks are required status checks | May be listed in `mergeTiers.autoMerge.apps` |
 
 - Later runs must add **no new failures against the baseline**. Flaky tests are quarantined, never deleted.
@@ -92,14 +92,14 @@ One repo: `.factory/` lives in it. Several repos: `.factory/` lives in a small *
 | Processes (conventions, verify) | `.factory/skills/` | Human-merged only |
 | Generated (repo map, history aggregates) | Service cache, keyed by commit | Skills; never committed |
 
-Agents never write state under `.factory/`: it is always-human. Draft means an open PR; certified means merged. Each file records its source commit; a scheduled skill proposes refreshes. Context loads per app, on demand [S-230, S-231], through every door (ADR-0003).
+Agents never write state under `.factory/`: it is always-human. Draft means an open PR; certified means merged. Each file records its source commit; a scheduled skill proposes refreshes ([context](../context/README.md)). Context loads per app, on demand [S-230, S-231], through every door (ADR-0003).
 
 ## 8. Large and legacy code
 - Start at level 1 or 2; fix docs and tests first [S-220].
 - Big migrations use the `migrate` skill: sample, tune, sweep, throttled by `maxOpenPRs` [S-227, S-228].
 
 ## 9. Deferred
-Run-time detection; app graph fields; merge-order enforcement; service-side readiness scoring and automatic downgrade; named identities; run lessons; code-intelligence and data-context packs; per-app merge-tier paths.
+Run-time detection; app graph fields; merge-order enforcement; service-side readiness scoring and automatic downgrade; named identities; code-intelligence and data-context packs; per-app merge-tier paths. Run lessons are no longer deferred: see [context](../context/README.md).
 
 ## 10. Decisions from review
 | Issue | Reviewer | Decision | Why |

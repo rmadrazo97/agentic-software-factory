@@ -70,7 +70,7 @@
 | I-031 | adopted | `SPEC.md` deltas (F-008) |
 | I-032 | adopted | Accepting human's level sets the lane |
 | I-033 | candidate | Needs deferred MCP pins |
-| I-034 | adopted (modified) | Draft = open PR, certified = merged |
+| I-034 | adopted | Draft = open PR, certified = merged; "learn" closed in the context design (round 3, item 32) |
 
 I-012, I-018 and I-025 to I-028 were already adopted and are unchanged.
 
@@ -95,3 +95,31 @@ I-012, I-018 and I-025 to I-028 were already adopted and are unchanged.
 **Nuances.** Item 18: both deciders give the same Policy fallback; no difference. Item 19: decider 2's two conditions are taken (the default holds only if spike 1 passes; a licence check joins spike 1), because runtime invariant 9 already blocks shipping it unproven and the check is one line in an existing spike. Items 17 and 18: both deciders suggest an onboarding line (offer the client's CI preview; "host has KVM"). Not added here: the runtime health endpoint already reports KVM; the onboarding owner may add them.
 
 **Net effect:** no new component, field, adapter, store or spike. Removed: multi-tenancy as a Core concern.
+
+## Round 3 (values alignment)
+
+> 2026-11-29 · Closes the open items of [values audit 2](../values/audit-2.md) that touch agent-requests, signals, security, telemetry, new-product, context and the ideas. Rule: the smallest edit that passes the [values](../values/README.md) test; the Tensions table decides a pull. Items 27 and 30 are **defaults the owner can veto**.
+
+| # | Item | Decision | Why | Changed files |
+|---|---|---|---|---|
+| 23 | Triage runs before accept | One wording: a non-member item starts no run **except triage** until a member accepts its brief. Triage is the only pre-accept reader, has no tools and outputs only a draft brief | The gate was always on acting, not on drafting; the rule holds if triage is fooled (value 5) | signals 1 and 2, agent-requests, security |
+| 24 | Accept at the chat door | Every door offers accept; it completes in a forge-authenticated session on the accept screen. Chat hands over with a link | Doors vs safe: safe wins. Same action at every door (value 2), one stronger step | security 5, agent-requests |
+| 25 | `unverified` raises | Admitted, counted, never pushed: one digest count with a link, no digest slot | Filters lose real findings [S-290], so they stay; a person is sent only checked evidence (value 8) | agent-requests |
+| 26 | Evidence IDs | Run and trigger-event IDs resolve in the run log. No alert or scanner store; traces are never read back. A scanner finding counts only with a re-runnable command | The run log is the only store (value 4); the ingest key is send-only | agent-requests |
+| 27 | Run-log retention and the audit record | Text expires after 30 days. Run and security-event rows (fixed fields, no text) are kept 12 months. **Owner may veto the 12** | An audit record that is gone in 30 days fails value 5: incidents are found late. Text-free rows carry no deletion duty once the ID-to-person row is dropped | telemetry, security, signals. Runtime's "30 days" now means text |
+| 28 | Trace retention | Follows the backend: 30 days where the plan has the setting; elsewhere traces stay until the client deletes them. No delete job | "One number" was false on Hobby, Core and self-hosted [S-364]; traces hold no text | telemetry |
+| 29 | `core:new-product` names Next.js and Render | Kept, as one replaceable reference file. The skill's instructions name no framework or platform | Seams vs thin: thin. One seam (the pitch's `stack` line), one reference built | new-product |
+| 30 | Scaffold for a non-engineer founder | An engineer at the client, or one of us in the guided session. No local setup from step 4 on. **Owner may veto; price is a contract term** | Everyone builds vs safe: safe. No run works before `Policy.apps` exists | new-product |
+| 31 | `sbx` is not open source | Values exception, below | Decision 19 | none |
+| 32 | I-034 "learn" | Closed by the context design; the card is `adopted` | Corrections reach context only as reviewed changes | ideas README, I-034, context |
+| 33 | Where "failed a test, kept because" lives | The table below (values, How to use 3) | One place | this file |
+
+### Values exceptions
+
+| Design | Test failed | Kept because | Ends when |
+|---|---|---|---|
+| Runtime: default microVM `sbx` (decision 19) | 4 Borrow (not open source), 9 Client owns (licence unrecorded) | Free, nothing to operate; five adapter verbs confine it (ADR-0002); E2B Embed is the named fallback | Spike 1 records the licence. If the client could not keep running it without us, the default changes |
+| New product: stack reference names vendors (item 29) | 3 Seams (a vendor named inside a skill) | Seams vs thin; the file is replaceable and the instructions name none | A second reference exists, or it becomes a pack |
+| Security 5: chat cannot complete accept (item 24) | 2 Doors (one extra step in chat) | Doors vs safe: a chat click proves no identity. Proposed as a Tensions row; adding it needs an ADR | The chat door carries a forge-authenticated session |
+
+**Net effect:** no new component, kind, field or store. One retention number added (12 months for text-free audit rows). Left to other owners: the same triage wording in the factory-as-code spec and identity; "card-like numbers" in the spec's mask line; the four CI checks in identity and onboarding; "dumps are encrypted" and the two retention numbers in runtime.

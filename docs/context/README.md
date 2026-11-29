@@ -122,7 +122,7 @@ Reused: security 1 and 3, signals 3, identity 5, the raise caps. New:
 A memory or vector store; answer caches; semantic search; `ask` over code, tracker items or documents outside git; the `data-context` pack and Auto Ontology; shadow promotion fields.
 
 ## Follow-ups
-Spec: list `ask` and the four invariant lines; no manifest change. CLI: `factory ask`. Onboarding §9: "run lessons" leaves the deferred list. Signals 3: note the wider mask. I-034: "learn" is closed here. SCOPE: four items to green.
+Spec: list `ask` and the four invariant lines; no manifest change. CLI: `factory ask`. Onboarding §9: "run lessons" leaves the deferred list. Signals 3: the wider mask is noted (done). I-034: "learn" is closed here; the card is `adopted` (done, decision 32). SCOPE: four items to green.
 
 ## Owner questions
 Business only: is the `data-context` pack a paid add-on, and which client need starts it?

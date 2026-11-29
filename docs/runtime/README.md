@@ -16,7 +16,7 @@ Every run has two halves. The **control half** is a row in Postgres: it waits fo
 | Job | Component | Licence · status | Used from |
 |---|---|---|---|
 | Run state, queue, timers | Postgres tables; workers claim rows with `SKIP LOCKED` *(unverified)* | PostgreSQL | Solo |
-| Sandbox on one host | Docker Engine. MicroVM by Docker Sandboxes (`sbx`), the default if it passes spike 1, each with its own kernel and Docker daemon [S-259]; gVisor where there is no KVM *(unverified on Docker)* | `sbx` free, not stated open source [S-259]; gVisor Apache-2.0 *(unverified)* | Solo |
+| Sandbox on one host | Docker Engine. MicroVM by Docker Sandboxes (`sbx`), the default if it passes spike 1, each with its own kernel and Docker daemon [S-259]; gVisor where there is no KVM *(unverified on Docker)* | `sbx` free, not stated open source [S-259]: **licence check open** (spike 1), a recorded exception to values 4 and 9 until it passes; gVisor Apache-2.0 *(unverified)* | Solo |
 | Sandbox on a cluster | `agent-sandbox` with a gVisor or Kata RuntimeClass [S-260, S-262] | Apache-2.0 · Kubernetes SIG Apps, v1.x | SMB |
 | Egress | Envoy, one per sandbox ([identity](../identity/README.md)) | See identity | Solo |
 | Browsers | Pinned Playwright images inside the sandbox [S-276] | Apache-2.0 *(unverified)* | Solo |
@@ -43,7 +43,7 @@ Durable is not correct [S-266]: side effects carry a key of run and step, and ap
 | Proxy stops | The service destroys the sandbox and the run is queued again |
 | Postgres is lost | Restore from the last dump. The branches are in the forge |
 
-A run must resume from its branch, its brief and the run log alone; harness session export is an optimisation *(unverified for the four harnesses)*. Cost: a resumed run reinstalls what its image lacks. The image is built **inside a sandbox** from the app's `devcontainer.json` and cached by digest *(spike)*.
+A run must resume from its branch, its brief and the run log alone; harness session export is an optimisation *(unverified for the four harnesses)*, never used for the step after green checks ([agents](../agents/README.md), invariant 1). Cost: a resumed run reinstalls what its image lacks. The image is built **inside a sandbox** from the app's `devcontainer.json` and cached by digest *(spike)*.
 
 ## Sandbox interface
 **Required verbs:** `create`, `exec`, `putFiles`, `getFiles`, `destroy`. `create` takes the run ID, image, size, and the proxy's address and CA.
@@ -75,7 +75,7 @@ Each adapter must deliver, and its conformance suite must prove:
 - Kill switch: stop the proxy, then destroy the sandbox.
 
 ## Postgres on one host
-Compose runs a Postgres container, not SQLite [S-272], so moving up a size is `pg_dump` and restore [S-273]. It ships a nightly dump to storage the client names; install is not complete until one restore has been tested. Run logs are kept 30 days (our default, one number with [signals](../signals/README.md) and [telemetry](../telemetry/README.md)). On upgrade the service dumps, drains running steps and migrates forward only. The health endpoint reports backup age, disk, KVM and memory.
+Compose runs a Postgres container, not SQLite [S-272], so moving up a size is `pg_dump` and restore [S-273]. It ships a nightly dump, encrypted before it leaves the host with a standard tool (the key is a deployment secret; [security](../security/README.md)), to storage the client names; install is not complete until one restore has been tested. Run logs are kept 30 days (our default, one number with [signals](../signals/README.md) and [telemetry](../telemetry/README.md)). On upgrade the service dumps, drains running steps and migrates forward only. The health endpoint reports backup age, disk, KVM and memory.
 
 ## Stacks that do not fit
 No pools in v1 for stacks above the sandbox size, GPU, Android (needs `/dev/kvm`), iOS (needs Macs) [S-277] or Windows *(unverified)*. **The app's own CI is the test bed:** the service already returns CI results to the agent. Onboarding records the limit and proposes the lanes that fit.
@@ -166,10 +166,10 @@ Migration: `type: microvm` → `isolation: vm`; `type: container` → `isolation
 
 **6. Decisions from review.** Add: `| Sandbox isolation | [runtime](../runtime/README.md) | type → isolation; ceilings.isolation, min in the order vm < gvisor < container | A floor without max; the adapter is deployment config |`
 
-Not in this delta: a *pack* policy that sets `ceilings.isolation: container` (or `ceilings.egress: open`) where no local policy does would replace the built-in default and so loosen it.
+Closed after this delta: a *pack* policy that sets `ceilings.isolation: container` (or `ceilings.egress: open`) where no local policy does no longer loosens the built-in default. Built-in defaults are a floor for packs; only a local policy moves one (spec, Reuse and merging).
 
 ## Spikes before build
-1. Can `sbx`, and Docker with gVisor, be locked to an outside Envoy? How does the service, a Compose container, drive `sbx` on the host? Record the `sbx` licence terms before the first paid install. If `sbx` cannot be locked to the proxy, spike E2B Embed.
+1. Can `sbx`, and Docker with gVisor, be locked to an outside Envoy? How does the service, a Compose container, drive `sbx` on the host? **Licence check:** record the `sbx` licence terms (may a client run it commercially, and keep running it if we leave?) before the first paid install; a fail means E2B Embed. If `sbx` cannot be locked to the proxy, spike E2B Embed.
 2. Cold resume time; host size for the factory plus one client stack.
 3. Source records: a Postgres queue library, gVisor on Docker.
 

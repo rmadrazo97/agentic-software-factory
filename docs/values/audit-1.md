@@ -32,3 +32,33 @@
 **Passes.** Values 2, 7 and 8 fail nowhere. GitHub-only (decision 8) passes value 3 through "Seams vs thin".
 
 **For the owner (flag only):** vision §11 questions 1 to 4 and the `asf.dev` / `asf-packs` placeholders.
+
+## Resolution
+
+> 2026-11-29 · Alignment Fixer 1 · Files touched: factory-as-code, identity, runtime, onboarding, ADR-0004, 01-vision.
+
+| Item | Outcome |
+|---|---|
+| Pack policy loosens a built-in default (5 Safe) | Fixed: spec, Reuse and merging. Built-in defaults are a floor for packs; only a local policy moves one. Runtime's "not in this delta" line closed; ADR-0004 note |
+| `harness.type` names vendors (3 Seams) | Fixed: the spec lists no harness; `type` is a name registered in the deployment. The name stays in the manifest so a runner change is a human-merged diff; recorded in the spec's decisions table. Owner may confirm the exception |
+| Official packs only in our org (9 Owns) | Fixed: spec, Packs, "Mirrors": client mirror plus one `packs.allow` line |
+| `sbx` not open source (4 Borrow) | Marked in runtime as an open licence check (base table and spike 1), an exception to values 4 and 9 until it passes. The check itself is left for the owner, before the first paid install |
+| Vision §4: orchestrator, trace pipeline (1 Thin) | Fixed: Core row and diagram reworded; "AgentSpecs" and eval sets removed |
+| Vision §7.5: enterprise sets the Core's bar (1 Thin) | Fixed: seams now, built on a named need |
+| Vision §9: human gate on production deploys (6 Autonomy) | Fixed to the closed decisions (items 7 and 10): Policy bounds auto-merge, deploy is the client's CI. Owner may still overrule |
+| Vision: no summary, "draft" status | Fixed: summary added, status updated; §3 "Compounding" aligned with context |
+| Vision §11.3: Core and pack IP (9 Owns) | Left for the owner (business). One design constraint noted: the client keeps a running copy |
+| Vision §11 questions 1, 2, 4; `asf.dev` / `asf-packs` names | Left for the owner (business) |
+
+From [audit 2](audit-2.md) and the context and agents follow-ups, where they touch the same files:
+
+| Item | Outcome |
+|---|---|
+| "No run until accepted" vs triage | Fixed in the spec: only the triage that drafts the brief runs first. Signals and agent-requests wording is outside these files |
+| Mask omits card-like numbers | Fixed: spec |
+| Never-auto-merge list copied without a pointer | Fixed: spec line is the norm and points to security |
+| Four CI checks missing from identity and onboarding | Fixed: identity "CI is a credential path too"; onboarding level 3 |
+| "Dumps are encrypted" only in security | Fixed: runtime, Postgres on one host |
+| Context: `ask` in the spec, `factory ask`, onboarding §9 | Fixed: one invariant line, a door-actions note under CLI, a decisions row; "run lessons" left onboarding's deferred list |
+| Agents: no harness session after green | Fixed: runtime now says session export is never used for that step. The spec already carried the agents line |
+| Run log is the audit record but expires after 30 days | Left for the owner |

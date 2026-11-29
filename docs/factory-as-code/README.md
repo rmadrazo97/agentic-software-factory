@@ -3,7 +3,7 @@
 > Final spec, 2026-11-29, from [draft v0](drafts/v0.md) and reviews A, B, C in `drafts/`. `asf.dev` is a placeholder API group.
 
 ## Summary
-A factory is defined by a few YAML and Markdown files in `.factory/`, reviewed in git like Kubernetes or Compose files. Manifests **declare** packs, runners, lanes, agents and guardrails. Skills, harnesses and the service **do** the work. Surface: four kinds, one reuse mechanism (`extends`), one lockfile, three CLI verbs.
+A factory is defined by a few YAML and Markdown files in `.factory/`, reviewed in git like Kubernetes or Compose files. Manifests **declare** packs, runners, lanes, agents and guardrails. Skills, harnesses and the service **do** the work. Surface: four kinds, one reuse mechanism (`extends`), one lockfile, three manifest verbs on the CLI.
 
 ## Design rules
 1. **One envelope:** `apiVersion`, `kind`, `metadata.name`, `spec`. No `status`, labels or owner fields in files [S-200, S-208].
@@ -39,7 +39,7 @@ Names are DNS labels (`a-z`, `0-9`, `-`). `metadata.name` must equal the file na
 | `lanes.<name>` | Lane | yes, ≥1 | Who starts work (F-003) |
 | `apps.<name>` | App | no | Applications the factory works on. Omitted: the repo holding `.factory/` is the only app. See [onboarding](../onboarding/README.md) |
 
-**Runner:** `harness: {type, version}` (required; type is `opencode`, `claude-agent-sdk`, `codex-exec` or `goose`; version is exact), `model` (required, `tier/<name>`), `sandbox: {isolation: vm|gvisor|container, egress: none|package-mirrors|open, allowHosts: [host]}` (default `vm`, `package-mirrors`), `limits: {maxTurns, maxBudgetUsd, timeoutMinutes}`. `isolation` is the kernel boundary around the agent and the app it boots; which adapter delivers it is deployment config. `limits.timeoutMinutes` is wall-clock time summed over the run's sandboxes. See [runtime](../runtime/README.md).
+**Runner:** `harness: {type, version}` (required; `type` is the name of a harness registered in the deployment, like a tool name: the spec lists none; version is exact), `model` (required, `tier/<name>`), `sandbox: {isolation: vm|gvisor|container, egress: none|package-mirrors|open, allowHosts: [host]}` (default `vm`, `package-mirrors`), `limits: {maxTurns, maxBudgetUsd, timeoutMinutes}`. `isolation` is the kernel boundary around the agent and the app it boots; which adapter delivers it is deployment config. `limits.timeoutMinutes` is wall-clock time summed over the run's sandboxes. See [runtime](../runtime/README.md).
 
 **Lane:** `triggers` (required; any of `backlog`, `schedule`, `request`, `alert`, `ci-failure`, `dependency-update`, `security-update`, `session`), `agent` (Agent ref; required unless `triggers` is only `session`), `intake` (Skill ref, F-008), `maxOpenPRs` (review budget).
 
@@ -67,7 +67,7 @@ Autonomous lanes never approve their own gates: a service invariant, not a field
 | `mergeTiers.approveMerge` | `{maxLines, require}` | What may merge with one click |
 | `ceilings` | `{tools, models, egress, allowHosts, maxTurns, maxBudgetUsd, timeoutMinutes, maxOpenPRs, maxRaisedPerDay, maxOpenRaised, isolation}` | Upper bounds on Runner, Lane and Agent settings. `isolation`: the weakest sandbox isolation a Runner may request. `models`: the `tier/<name>` values a Runner may use. `maxRaisedPerDay`: requests one agent may raise per day. `maxOpenRaised`: undecided agent-raised requests across the factory. See [agent requests](../agent-requests/README.md) |
 | `dataBoundaries` | `{deny, history}` | What may reach a model. `deny`: paths never checked out into a sandbox or read into a model context. `history`: `none` (no history analysis, shallow clones), `aggregates` (fixed scripts compute pseudonymous statistics; agents get shallow clones; the default) or `full` (agents may also query git history) |
-| `packs.allow` | list of git URL patterns | Trusted pack sources. Default: official packs only; a client adds its own org in a local policy |
+| `packs.allow` | list of git URL patterns | Trusted pack sources. Default: official packs only; a client adds its own org, or its mirror of the official packs, in a local policy |
 
 All fields are optional. All paths are relative to the app root. Anything not matched by a merge tier gets full review. Merge tiers use fixed checks only (paths, size, status checks); a model may raise a change to more review, never lower it.
 
@@ -101,26 +101,29 @@ Reuse order: reference a pack's agents directly; `extends` one to change it; oth
 | Policy `dataBoundaries.deny` | **union** |
 | Policy `dataBoundaries.history` | **min** in the order `none` < `aggregates` < `full` |
 
-A policy that leaves a field unset adds no constraint. If no policy sets it, the built-in default applies. No field uses **max**: there is no way to loosen.
+A policy that leaves a field unset adds no constraint. If no policy sets it, the built-in default applies. No field uses **max**.
+
+**Built-in defaults are a floor for packs.** A pack policy combines with the built-in default by the same table, so it can never be looser than the default. Only a **local** policy (`.factory/policies/`, an always-human path) replaces a built-in default; pack policies then combine with it as above. Example: `ceilings.isolation: container` in a pack policy has no effect unless a local policy also sets it.
 
 ## Settings and guardrails
-**Settings** are Factory and Agent fields; local wins over pack. **Guardrails** are every field of `Policy`. They live in `.factory/policies/` and in pack `policies/`, and combine by the table above, so adding a policy can only tighten.
+**Settings** are Factory and Agent fields; local wins over pack. **Guardrails** are every field of `Policy`. They live in `.factory/policies/` and in pack `policies/`, and combine by the table above, so adding a policy can only tighten, and only a local policy can move a built-in default (see the floor rule above).
 
 - Validation fails if a setting exceeds a ceiling: an unlisted tool, a model tier outside `ceilings.models`, wider egress, weaker isolation, a higher limit, a pack outside `packs.allow`.
 - Validation fails if an app listed in `Factory.apps` has no `Policy.apps` entry in a local policy, or if a local policy names an app that is not listed. `Policy.apps` is a run-time gate, not a ceiling: the service refuses to start a run on an app for a trigger that is not allowed, and mounts only the run's own apps plus the apps that list them as `readers`.
 - `Policy.apps.<name>.credentials` is a run-time gate too: a run gets only the credentials listed for its app. A name that is not registered in the service fails apply. A credential never opens egress: its hosts must also pass the Runner's `egress` and `allowHosts`.
 - `ceilings.maxRaisedPerDay` and `ceilings.maxOpenRaised` are run-time gates too: at a cap the service refuses the `raise` action. Private items are counted separately against the same caps. `0` stops raising.
-- A work item that no member with a level created (agent-raised, external agent, integration, customer) starts no run, on any trigger, until a member accepts its brief, and its fix never auto-merges; only a human clears an agent-raised item's `private` flag: service invariants, not fields.
-- A run reads the approved brief, never raw item text; the service stamps the work-item key and run link on what it publishes and masks fixed patterns (emails, phone numbers, secrets) in commit messages and pull-request text; a run with no work item publishes nothing: service invariants, not fields. See [signals](../signals/README.md).
+- A work item that no member with a level created (agent-raised, external agent, integration, customer) starts no run, on any trigger, until a member accepts its brief (only the triage that drafts that brief runs first, and it publishes nothing), and its fix never auto-merges; only a human clears an agent-raised item's `private` flag: service invariants, not fields.
+- A run reads the approved brief, never raw item text; the service stamps the work-item key and run link on what it publishes and masks fixed patterns (emails, phone numbers, card-like numbers, secrets) in commit messages and pull-request text; a run with no work item publishes nothing: service invariants, not fields. See [signals](../signals/README.md).
 - For each pull request the service reads policies, `CODEOWNERS` and `factory.lock` from the **merge base on the protected default branch**, never from the PR head.
 - With several repos, policies and `factory.lock` always come from the protected default branch of the repo holding `.factory/` (the control repo); `CODEOWNERS` comes from the merge base of the repo the PR is in.
 - Built-in always-human paths: `.factory/**`, and `.github/**` and `CODEOWNERS` in every app repo. No file can remove them. Agent credentials cannot approve or merge them. Agents therefore never write state under `.factory/`: generated context is cached by the service from protected-branch commits, not committed.
 - The sandbox holds no forge credential, runs never receive a production credential, credentials and egress never widen during a run, and a run never approves or merges: service invariants, not fields. The service checks out, publishes to the run's own branch and pull request, and merges after the merge-tier checks.
 - A sandbox reaches the network only through its proxy, never runs below the Runner's `isolation` (if the deployment cannot deliver it, the run does not start), and runs nested Docker only at `vm`: service invariants, not fields.
-- Built-in never-auto-merge paths, in every app repo: agent instruction and skill files (`AGENTS.md`, `CLAUDE.md`, `context/**`, skill folders), harness and MCP config, sandbox definitions (`devcontainer.json`, Dockerfiles, Compose files) and package-manager config. Dependency manifests and lockfiles auto-merge only on the `dependency-update` and `security-update` triggers. No file can remove them.
+- Built-in never-auto-merge paths, in every app repo: agent instruction and skill files (`AGENTS.md`, `CLAUDE.md`, `context/**`, skill folders), harness and MCP config, sandbox definitions (`devcontainer.json`, Dockerfiles, Compose files) and package-manager config. Dependency manifests and lockfiles auto-merge only on the `dependency-update` and `security-update` triggers. No file can remove them. This line is the norm; [security](../security/README.md) explains it.
 - Nothing a run writes is read by a later run except through its own branch and pull request or a raised request; `egress: open` is refused when a mounted repo is private or the app lists a credential; a tool runs only as registered (pinned by digest or tool-list hash); a run uses only the provider and plan in the deployment's model map: service invariants, not fields. See [security](../security/README.md).
 - The sandbox holds no telemetry key and emits no telemetry; the service exports only fixed fields (names, opaque IDs, hosts, counts, reason codes), never brief, prompt or customer text; export never blocks a run: service invariants, not fields. The export target is deployment config. See [telemetry](../telemetry/README.md).
 - A harness runs only as registered (pinned by digest) and the model ID behind a tier never changes; the step after green checks starts with no harness session; a replay run publishes nothing and is graded only by the service: service invariants, not fields. See [agents](../agents/README.md).
+- `ask` mounts only context paths at the protected-branch commit, from repos the asker can read on the forge, minus `dataBoundaries.deny`; it has no tool but `raise` and publishes nothing; an answer holds only quotes the service found at `path@commit`; the mask also covers `ask` replies, stored questions, raised gaps and lines an agent adds to context paths; a scheduled run gets counts and paths computed by the service, never another run's text or anything from private items: service invariants, not fields. `ask` is capped at 20 questions per person per day, built in. See [context](../context/README.md).
 - Missing data fails closed.
 - Built-in defaults with no policy: everyone Propose, repository writers Build, nothing auto-merges, egress `package-mirrors` (registry hosts read-only; package installs with a 7-day minimum release age and install scripts off), isolation `vm`, only official packs allowed, history `aggregates`, no cross-app reading, no credentials beyond the model access every run needs, each agent may raise 2 requests a day with 3 open in total.
 - Manifests have no field for secret values. A Policy carries credential names only; what a name means (endpoints, where the value lives, test or production class) is service configuration, like tools.
@@ -128,7 +131,9 @@ A policy that leaves a field unset adds no constraint. If no policy sets it, the
 ## Packs
 A pack is a git repo with `pack.yaml`, `agents/`, `skills/` and `policies/`. The version is a SemVer tag; publishing is `git tag`. Packs cannot depend on packs, so there is no resolver and there are no version ranges. A bot opens update PRs.
 
-**Trust.** The pack's URL must match `packs.allow`, read from the protected branch. There are no signatures in v1alpha1: the pinned commit and content hash give integrity, and every lock change is an always-human path. Pack skills run only inside the runner sandbox. Pack policies can only tighten.
+**Trust.** The pack's URL must match `packs.allow`, read from the protected branch. There are no signatures in v1alpha1: the pinned commit and content hash give integrity, and every lock change is an always-human path. Pack skills run only inside the runner sandbox. Pack policies can only tighten: they never move a built-in default (Reuse and merging).
+
+**Mirrors.** A pack is a plain git repo, so nothing ties it to our org. A client that must keep running without us mirrors the packs it uses into its own org, points `packs.<alias>.git` at the mirror and adds one `packs.allow` line in a local policy. The lock's commit and content hash stay the same, so `factory install --frozen` proves the mirror is identical.
 
 **Lockfile** (`factory.lock`), one entry per pack:
 ```yaml
@@ -165,6 +170,8 @@ Errors read `file:line  rule-id  message  fix`.
 - `factory install` — fetch packs from the lock (`--frozen` in CI; `--update` rewrites the lock).
 - `factory explain [agent/<name>]` — print the effective config, with each value's origin file and line and the ceiling that bounds it. CI posts the before/after diff of this output on every PR that touches `.factory/`.
 
+These three verbs handle manifests. **Door actions** (such as `raise`, `ask` and `replay`; ADR-0003) are service actions, the same on every door; on the CLI door they read `factory ask`, `factory replay`. They add no manifest surface and are specified in their own designs ([context](../context/README.md), [agents](../agents/README.md), [agent requests](../agent-requests/README.md)).
+
 ## Deferred
 Overlays and per-environment config; typed `extends` parameters; list-append and prompt-append modes; OCI registries and signatures; pack dependencies and version ranges; per-executable approval for pack scripts; MCP server definitions and pins in manifests; shadow-mode promotion fields; labels and annotations; CEL rules and organisation rule bundles; SchemaStore publishing; mixed `apiVersion`s; run-time detection and app entries in the lock; app graph fields (`tasks`, `provides`, `consumes`) and merge-order enforcement; readiness scoring in the service; per-app merge-tier paths; named identities in history analysis; production credentials for runs; per-lane credentials; credential definitions in manifests; sandbox provider, size, warm-pool, idle, pause, fork and preview fields.
 
@@ -189,6 +196,10 @@ Overlays and per-environment config; typed `extends` parameters; list-append and
 | Security | [security](../security/README.md) | No field and no lock change: a built-in never-auto-merge list and four invariant lines; MCP pins stay service config | Fixed checks close memory, cache and exfiltration gaps without new surface |
 | Credentials | [identity](../identity/README.md) | One gate, `Policy.apps.<name>.credentials`; names only | Fits the `triggers` and `readers` pattern; no vendor or value in manifests |
 | Agents and runners | [agents](../agents/README.md) | No field: two `core` agents, one invariant line; `replay` is a door action; the model map and harness digests stay deployment config | Promotion is a human-merged change to `runners`; nothing new to declare |
+| Context | [context](../context/README.md) | No field: `ask` is a door action (`factory ask` on the CLI); one invariant line | Mount, quote check and cap cannot live in a skill |
+| Pack floor | [values audit 1](../values/audit-1.md) | Built-in defaults are a floor for pack policies; only a local policy moves one | A pack could loosen isolation or egress where no local policy set them |
+| `harness.type` names | values audit 1 | The spec lists no harness; `type` is a name registered in the deployment. The name and exact version stay in the manifest | Values 3 test passes: replacing a harness is a configuration edit. Kept in the manifest because a runner change must be a human-merged diff (agents) |
+| Pack source | values audit 1 | Client mirror, one `packs.allow` line | The client can install with us gone (value 9) |
 | CLI | A, B, C | Three verbs; `explain` kept | C's effective diff makes lock bumps reviewable |
 | Lane trigger field | — | `triggers`, not `on` | YAML 1.1 parsers read `on` as `true` |
 | Apply, versioning | A, B | No apply verb, A's semantics kept; full deprecation policy at beta | Merge is apply; nothing to migrate yet |

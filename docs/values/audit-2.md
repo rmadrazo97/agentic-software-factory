@@ -32,3 +32,27 @@
 - Security's 15 events match telemetry's table; invariant cross-references resolve.
 - Raise caps match the spec's defaults; decisions 16 to 22 match runtime, signals and security.
 - Tests 6 and 9 pass in all six files.
+
+## Resolution
+
+> 2026-11-29 · Alignment fixer 2. Decisions are in the [decision log](../decisions/README.md), round 3. "Other fixer" marks files outside this pass.
+
+| Item | Result |
+|---|---|
+| Chat door cannot accept | Fixed: security (Briefs, invariant 5), agent-requests Routing; decision 24 and a values exception. A "doors vs safe" Tensions row needs an ADR: other fixer or owner |
+| `unverified` raises reach a person | Fixed: agent-requests, Admission and Routing (counted, never pushed); decision 25 |
+| Evidence IDs and the missing store | Fixed: agent-requests, Admission (run log only); decision 26 |
+| "Starts no run" vs triage | Fixed: signals 1 and 2, agent-requests invariants, security Rule of Two; decision 23. Factory-as-code:113 and identity:113 need the same "except triage": other fixer |
+| "Card-like numbers" missing from the spec | Other fixer (spec) |
+| Four CI checks not in identity or onboarding | Other fixer |
+| "Dumps are encrypted" only in security | Other fixer (runtime) |
+| "One number: 30 days" for traces | Fixed: telemetry, Retention; decision 28 |
+| Run log is the audit record but expires | Fixed as a default: text 30 days, text-free audit rows 12 months (telemetry, security, signals); decision 27. **Owner may veto.** Runtime:78 should say the same: other fixer |
+| Never-auto-merge list copied in the spec | Other fixer (spec) |
+| Skill names Next.js and Render | Fixed: new-product, Stack (replaceable reference); decision 29 and a values exception |
+| Scaffold needs a local toolchain | Fixed: new-product, "Who scaffolds"; decision 30. **Owner may veto** |
+| `sbx` not open source | Recorded as a values exception (decision 31); the licence check stays with spike 1 |
+| No place for "failed a test, kept because" | Fixed: "Values exceptions" table in the decision log; decision 33 |
+| Context follow-ups: signals 3, I-034 | Fixed: signals 3 note; I-034 card, ideas README, verdict table; decision 32 |
+| Who contracts for keys; counsel and insurer | Left for the owner (business) |
+| Fixed scope vs fixed time | Left for the owner (business) |
