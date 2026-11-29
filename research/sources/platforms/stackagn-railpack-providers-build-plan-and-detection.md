@@ -35,7 +35,7 @@ Railpack builds container images from source "with minimal configuration"; it is
 2. Unopinionated runtime defaults (no timezone/locale by default).
 3. Make failures obvious when custom config will likely break the build.
 4. Allow overrides of any default.
-5. **Integration tests for everything:** "hundreds of example apps built and run in CI", preferring larger-scope integration tests (the repo's `examples/` folder holds 136 entries as cloned).
+5. **Integration tests for everything:** "Hundreds of example apps built and run in CI", preferring larger-scope integration tests (the repo's `examples/` folder holds 136 entries as cloned).
 
 ### Detection and versions (languages/node.md, languages/python.md)
 - **Node:** detected when `package.json` exists at the root. Node version priority: `RAILPACK_NODE_VERSION` → `devEngines.runtime` → `engines.node` → `.nvmrc` → `.node-version` → `mise.toml`/`.tool-versions` → `lts`. Package manager version from `devEngines.packageManager`/`packageManager`, the manager's `engines` field, the lockfile, or a default. **Monorepos:** npm/bun/yarn `workspaces` and `pnpm-workspace.yaml` are detected automatically and all workspace dependencies installed (examples include Nx + Next).
@@ -52,7 +52,7 @@ Railpack builds container images from source "with minimal configuration"; it is
 - Frontmatter `name: railpack` with a trigger-rich description. Tells the agent not to propose a Dockerfile as the fix; to fetch `railpack.com/llms.txt` as the docs index; and a workflow: inspect manifests, lockfiles, version files, start scripts and existing config (without exposing secrets) → generate a baseline with `railpack info .` and `railpack plan .` → apply the smallest documented override (env var for simple cases, `railpack.json` for structured ones) → regenerate and compare the plan → run a real build only if asked. Do not set one option through several mechanisms.
 
 ## Key quotes
-1. "It is the successor to [Nixpacks] and incorporates many of the learnings from running Nixpacks in production" (README)
+1. "It is the successor to Nixpacks and incorporates many of the learnings from running Nixpacks in production" (README)
 2. "The core can be thought of as a _compiler_." (Architecture overview)
 3. "The same input always produces the same plan." (Architecture overview, Input Ordering and Layering)
 4. "Zero config for all popular languages and frameworks." (Design goals)
