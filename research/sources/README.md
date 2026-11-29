@@ -114,7 +114,7 @@ The **inputs** of our research. One record per source, each with a permanent ID 
 | S-231 | [How Claude Code works in large codebases: Best practices and where to start](articles/multi-anthropic-claude-code-in-large-codebases-rollout.md) | 🟡 | Q2 |
 | S-243 | [Building a better repository map with tree sitter (+ aider docs: "Repository map" and "Supported languages")](articles/stackagn-aider-repo-map-tree-sitter.md) | ✅ | Q2 |
 
-## Papers (`papers/`), 12
+## Papers (`papers/`), 15
 
 | ID | Source | Status | Agenda |
 |---|---|---|---|
@@ -130,6 +130,9 @@ The **inputs** of our research. One record per source, each with a permanent ID 
 | S-137 | [Where Do AI Coding Agents Fail? An Empirical Study of Failed Agentic Pull Requests in GitHub](papers/learning-ehsani-where-do-ai-coding-agents-fail.md) | ✅ | Q22 |
 | S-141 | [The Maintainability Gap: AI Code Quality in 2026](papers/sustain-gitclear-maintainability-gap-2026.md) | 🟡 | Q22 |
 | S-228 | [How is Google using AI for internal code migrations?](papers/brown-google-ai-internal-code-migrations.md) | ✅ | Q2 |
+| S-249 | [Don't Touch My Code! Examining the Effects of Ownership on Software Quality](papers/history-bird-dont-touch-my-code-ownership.md) | ✅ | Q2 |
+| S-250 | [A Large-Scale Empirical Study of Just-in-Time Quality Assurance](papers/history-kamei-just-in-time-quality-assurance.md) | ✅ | Q2 |
+| S-251 | [Code Researcher: Deep Research Agent for Large Systems Code and Commit History](papers/history-code-researcher-commit-history-agent.md) | ✅ | Q2 |
 
 ## Social posts (X, Hacker News) (`social/`), 8
 
@@ -144,7 +147,7 @@ The **inputs** of our research. One record per source, each with a permanent ID 
 | S-165 | [Top AI Papers of the Week (DAIR.AI, 2026-11-29)](social/dair-ai-top-papers-week-2026-11-29.md) | ✅ | Q8, Q22, Q23 |
 | S-183 | [Thariq on X: "my favorite way to use Claude Code to build large features is spec based" (interview-me prompt)](social/elicit-thariq-interview-me-spec-x-post.md) | ✅ | Q1 |
 
-## Platforms and repositories (`platforms/`), 118
+## Platforms and repositories (`platforms/`), 121
 
 | ID | Source | Status | Agenda |
 |---|---|---|---|
@@ -266,6 +269,9 @@ The **inputs** of our research. One record per source, each with a permanent ID 
 | S-244 | [Serena ("The IDE for Your Coding Agent", oraios/serena): README, "The Project Workflow" (project config, indexing, onboarding and memories, multiple projects) and the onboarding prompt template](platforms/stackagn-serena-lsp-semantic-tools-onboarding-memories.md) | 🟡 | Q2 |
 | S-245 | [SCIP Code Intelligence Protocol (scip-code/scip): README, "Design rationale for SCIP", the `scip.proto` schema (Index, Symbol grammar, Relationship) and the `scip` CLI reference](platforms/stackagn-scip-code-intelligence-protocol.md) | 🟡 | Q2 |
 | S-246 | [NVIDIA Auto Ontology](platforms/nvidia-auto-ontology.md) | ✅ | Q2 |
+| S-247 | [Code Maat (adamtornhill/code-maat) README (+ git-of-theseus README)](platforms/history-code-maat-and-git-of-theseus.md) | ✅ | Q2 |
+| S-248 | [CodeScene documentation: "Technical Debt" (hotspots), "Change Coupling", "Knowledge Distribution", "Risk Analysis" and "Modus Operandi"](platforms/history-codescene-hotspots-coupling-knowledge-risk.md) | 🟡 | Q2 |
+| S-252 | [DORA's software delivery performance metrics (dora.dev guide) + Four Keys (dora-team/fourkeys) README and METRICS.md](platforms/history-dora-metrics-and-four-keys.md) | ✅ | Q2 |
 
 ## Secondary: AI syntheses (`ai-syntheses/`), 12
 
