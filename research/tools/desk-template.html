@@ -87,6 +87,8 @@ details[open] summary{border-bottom:1px solid var(--line)}
 .layer{display:grid;gap:8px}
 .layer.l1{grid-template-columns:repeat(3,minmax(0,1fr))}
 .layer.l5{grid-template-columns:repeat(5,minmax(0,1fr))}
+.layer.l4{grid-template-columns:repeat(4,minmax(0,1fr))}
+.blk.people.agent{border-color:var(--accent);color:var(--accent)}
 .layer.l2{grid-template-columns:repeat(2,minmax(0,1fr))}
 .lbl{font:600 11px var(--f-display);letter-spacing:.12em;text-transform:uppercase;color:var(--muted);margin:4px 0 -2px}
 .blk{background:var(--panel);border:1px solid var(--line);border-radius:6px;padding:10px 12px;display:grid;gap:7px;text-decoration:none;color:inherit;min-width:0}
@@ -107,7 +109,7 @@ details[open] summary{border-bottom:1px solid var(--line)}
 .scopecard:hover{background:var(--panel-2)}
 .scopecard h2{font-size:18px}
 .scopecard .tl{width:180px}
-@media (max-width:700px){.sys{grid-template-columns:1fr}.layer.l5{grid-template-columns:repeat(2,minmax(0,1fr))}.layer.l1{grid-template-columns:1fr}.scopecard{grid-template-columns:1fr}.scopecard .tl{width:100%}}
+@media (max-width:700px){.sys{grid-template-columns:1fr}.layer.l5{grid-template-columns:repeat(2,minmax(0,1fr))}.layer.l1,.layer.l4{grid-template-columns:1fr}.scopecard{grid-template-columns:1fr}.scopecard .tl{width:100%}}
 a:focus-visible,summary:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 @media (max-width:560px){.stage{grid-template-columns:36px minmax(0,1fr)}.stage .chip{grid-column:2;justify-self:start}.item{grid-template-columns:48px minmax(0,1fr)}.item .chip{grid-column:2;justify-self:start}}
 </style>
@@ -219,8 +221,8 @@ function scopePage(){
   out.push(h("section",{},h("h2",{text:"System map"}),
     h("div",{class:"sys"},
       h("div",{class:"main"},
-        h("div",{class:"lbl",text:"People"}),
-        h("div",{class:"layer l1"},h("div",{class:"blk people",text:"Engineers, in their own agent"}),h("div",{class:"blk people",text:"Everyone else, via Claude, ChatGPT, chat"}),h("div",{class:"blk people",text:"Requesters asking for features"})),
+        h("div",{class:"lbl",text:"Who asks"}),
+        h("div",{class:"layer l4"},h("div",{class:"blk people",text:"Engineers, in their own agent"}),h("div",{class:"blk people",text:"Everyone else, via Claude, ChatGPT, chat"}),h("div",{class:"blk people",text:"Requesters asking for features"}),h("div",{class:"blk people agent",text:"Factory agents filing bugs and improvements"})),
         h("div",{class:"flowarrow",text:"↓"}),
         h("div",{class:"lbl",text:"Doors"}), blk("Doors"),
         h("div",{class:"flowarrow",text:"↓"}),

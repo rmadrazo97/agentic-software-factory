@@ -19,6 +19,7 @@ Everything the factory must cover, with a traffic light per item. Updated with e
 | Doors | Identity: act as the person who asked | 🟢 | F-004, I-015 |
 | Doors | Setup by company size | 🟢 | F-004, I-016 |
 | Intake & specs | Feature requests into the factory | 🟡 | F-003, F-004 |
+| Intake & specs | Requests from agents: bugs, improvements and changes found by factory agents | 🟡 | F-001, F-003, S-004, S-013, S-034 |
 | Intake & specs | Turning client intent into specs | 🔴 | Q1 |
 | Intake & specs | Onboarding an existing codebase | 🔴 | Q2 |
 | Intake & specs | Starting a new product | 🔴 | — |
