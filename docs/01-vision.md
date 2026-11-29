@@ -1,6 +1,6 @@
 # Phase 1 — Vision & Positioning
 
-> Status: **draft for review** · Builds on [00-research/03-synthesis.md](00-research/03-synthesis.md) · Decisions: [ADR-0001](adr/0001-two-delivery-models.md), [ADR-0002](adr/0002-vendor-neutral-by-design.md)
+> Status: **draft for review** · Builds on [F-001](../research/findings/F-001-factory-synthesis.md) and [F-002](../research/findings/F-002-primary-source-verification.md) · Decisions: [ADR-0001](adr/0001-two-delivery-models.md), [ADR-0002](adr/0002-vendor-neutral-by-design.md)
 
 ## 1. Framing inputs (decided)
 

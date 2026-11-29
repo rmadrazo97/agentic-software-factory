@@ -8,7 +8,7 @@ Design record for an agentic software factory framework, used to deliver softwar
 
 | Phase | Topic | Document | Status |
 |---|---|---|---|
-| 0 | Research intake & synthesis | [docs/00-research/](docs/00-research/) | Complete, sources verified; see [status](docs/00-research/04-research-status.md) |
+| 0 | Research (ongoing, runs alongside design) | [research/](research/) | Sources verified; [findings](research/findings/), [agenda](research/STATUS.md) |
 | 1 | Vision & positioning | [docs/01-vision.md](docs/01-vision.md) | Draft for review |
 | 2 | Actors & engagement journeys | `docs/02-actors-and-journeys.md` | Not started |
 | 3 | Factory operating model (stages, gates, artifacts) | `docs/03-operating-model.md` | Not started |
@@ -17,3 +17,10 @@ Design record for an agentic software factory framework, used to deliver softwar
 | 6 | Quality, governance, security & risk | `docs/06-governance.md` | Not started |
 | 7 | Commercial model | `docs/07-commercial-model.md` | Not started |
 | 8 | Decisions (ADRs) & roadmap | [docs/adr/](docs/adr/), `docs/08-roadmap.md` | ADR-0001, ADR-0002 accepted |
+
+## Repository layout
+
+```
+research/   evidence: inbox → sources (S-NNN) → ideas (I-NNN) → findings (F-NNN); see research/README.md
+docs/       design: vision, operating model, architecture, ADRs; cites research findings
+```

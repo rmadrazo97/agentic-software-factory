@@ -1,0 +1,10 @@
+# Findings
+
+The **outputs** of our research: reasoned conclusions that cite sources (`S-NNN`) and ideas (`I-NNN`). Design docs cite findings. New findings start from the [template](_template.md) and answer a question from the [research agenda](../STATUS.md).
+
+| ID | Finding | Status | Answers |
+|---|---|---|---|
+| [F-001](F-001-factory-synthesis.md) | **Factory synthesis:** a governed factory organized in six planes, with 12 principles, 8 decisions and the gaps a consulting framework must fill | stable (pending your review) | Phase 0 overview |
+| [F-002](F-002-primary-source-verification.md) | **Primary-source verification:** the architecture holds; many numbers and attributions in the AI-generated documents were wrong. Use the corrected versions | stable | "Can we trust the AI syntheses?" |
+
+**Statuses:** `draft` (still being argued) · `stable` (we rely on it) · `superseded` (replaced; link to the successor).

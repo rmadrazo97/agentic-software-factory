@@ -1,0 +1,83 @@
+# Research Status
+
+> Last updated: 2026-11-29 · The living view of **what we know, what is missing, and what to research next**. Update it whenever a source or finding is added.
+> Legend: ✅ well covered · 🟡 partial · 🔴 missing · ❓ needs your input
+
+## 1. Coverage by design area
+
+How well the research supports each area we must design. **Feeds** = the phase that will consume it.
+
+| # | Design area | Status | What we have | What's missing / needs clarification | Feeds |
+|---|---|---|---|---|---|
+| 1 | Agent roles & AgentSpec | 🟡 | Schema; 4 role templates (Triager/SRE, Implementer, Reviewer, FinOps) | No roles for the *front* of the line: discovery/spec writer, architect/planner, QA/E2E, docs/handover writer | Ph 4 |
+| 2 | Skills (format, lifecycle, registry) | ✅ | Schema, progressive loading, crystallization flywheel, security rings, deprecation | Format is Claude-style; must become **harness-neutral** (ADR-0002) | Ph 4 |
+| 3 | Git / PR workflow | ✅ | Dual-level commits, `.factory/` state, worktrees, PR dossier, diff backstop | GitHub-specific (`gh`); **who merges** (us vs. client) and how to adapt to each client's existing conventions | Ph 3, 5 |
+| 4 | Verification funnel | ✅ | Cost-ordered 4-stage funnel; plan-stripped reviewer; evidence requirements | Stance on **LLM-as-judge** is now clear from primary sources ([F-002 §2.2](findings/F-002-primary-source-verification.md)): deterministic gates first, model review as an *advisory* layer. Still open: **who writes acceptance tests** to avoid circular verification (StrongDM holdout scenarios are a candidate) | Ph 3, 6 |
+| 5 | Observability & learning loop | ✅ | Trace hierarchy, trace selection, daily sweep, living spec, graduation protocol | Langfuse-specific (need OTel-neutral); **who does daily rulings across many clients** (your attention budget); per-client vs. cross-client learning | Ph 4, 5 |
+| 6 | Execution / sandboxes | 🟡 | Options named (E2B, Modal, devboxes), pre-warmed snapshots, suspend/resume | No selection criteria, cost model, or client-hosted (Line B) variant | Ph 5 |
+| 7 | Intake / event bus | 🟡 | Normalized bus, dedupe, circuit breakers, cheap classifiers | No intake design for *human* requests (feature asks from clients), only alerts and tickets | Ph 3, 5 |
+| 8 | Control plane / orchestration | 🟡 | Factory-as-code, concurrency caps, kill switch, observer PRs | No orchestration model (state machine, durable workflows, retries, human-gate mechanics) | Ph 5 |
+| 9 | Model routing & cost | 🟡 | Pareto routing, private replay benchmarks, budget caps | Uber's 6-term equation now captured (users × sessions × turns × requests × tokens × price). Still missing: our own unit-cost model for pricing | Ph 5, 7 |
+| 10 | Security & governance | 🟡 | Zero-trust egress, ephemeral tokens, dual identities, diff backstop, audit log | **Multi-tenant isolation** (Line A), secrets management, prompt injection via client data, compliance (SOC 2, GDPR), data retention | Ph 6 |
+| 11 | Day-2 AMS | 🟡 | Telemetry triage, read-only SRE, GitOps mutation, FinOps | SLO definitions, production-access model per client, incident communication with the client, on-call | Ph 3, 7 |
+| 12 | Maturity model | 🟡 | Cortex's 5 levels captured (1 Evangelists → 2 Automations → 3 Human-driven/agent-assisted → 4 Human-assisted/agent-driven → 5 Autonomous delivery); Ronacher's "workshop" | Our own autonomy ladder (decision D1) | Ph 1, 3 |
+| 13 | **Discovery → spec** (front of the line) | 🔴 | StrongDM NLSpecs and scenario/holdout validation now captured; Horthy's "plan by expected pain" | Everything: how vague business intent becomes machine-verifiable specs, plus the human gates on it | Ph 3 |
+| 14 | **Brownfield onboarding / readiness** | 🔴 | — | Assessment method, readiness scoring, `AGENTS.md` bootstrap, test-gap handling | Ph 3 |
+| 15 | **Greenfield bootstrapping** | 🔴 | — | Stack/architecture selection, scaffolding packs, first-deploy path | Ph 3, 4 |
+| 16 | **Migration method** | 🔴 | Case metrics only (Spotify) | Fleet-wide change method, per-repo verification, rollout waves | Ph 3, 4 |
+| 17 | **Handover & comprehension** | 🔴 | Problem is named (comprehension debt) | Which artifacts the client receives and how we verify they *understand* them | Ph 3, 6 |
+| 18 | **Commercial model** | 🔴 | — | Pricing per offer, inference cost pass-through, sharing efficiency gains | Ph 7 |
+| 19 | **Legal / IP / liability** | 🔴 | — | Code ownership, license hygiene of generated code, provider data terms, liability for defects | Ph 6, 7 |
+| 20 | **Operator / team model** | 🟡 | Warp's product vs. factory engineers; Cognition's 2–3 person pods | ❓ Solo vs. team; clients per operator; first hire | Ph 2 |
+| 21 | **Client value reporting** | 🔴 | Internal ROI scorecard only | Client-facing metrics and report format | Ph 7 |
+
+**Summary:** the *engine room* (rows 2–5) is well researched. The *front of the line* and the *business wrapper* (rows 13–21) are mostly missing. Most of those gaps are **design work, not research**: we will fill them in Phases 2–7 from your experience and judgment, not from more reading.
+
+---
+
+## 2. Research agenda (open questions)
+
+Questions we still want sources for, ordered by how much they block the design. Add sources to [inbox.md](inbox.md) against a question number.
+
+| # | Question | Blocks | Known leads |
+|---|---|---|---|
+| Q1 | How do practitioners turn vague client intent into machine-verifiable specs? | Phase 3 (row 13) | StrongDM NLSpecs and scenarios [S-028](sources/articles/strongdm-attractor-nlspecs-and-software-factory.md), Horthy's "expected pain" [S-002](sources/talks/horthy-12-rules-software-factory.md), the "decisions nobody made" reply [S-033](sources/social/beamnxw-four-layer-agent-stack.md) |
+| Q2 | How should an existing client codebase be assessed and onboarded for agents? | Phase 3 (row 14) | OpenAI AGENTS.md map [S-020](sources/articles/openai-harness-engineering.md), Osmani verify skill [S-015](sources/articles/addy-osmani-practical-guide-to-shipping-with-claude-code.md), Cognition's local-environment migration [S-013](sources/talks/yan-40x-merged-prs.md) |
+| Q3 | Who writes acceptance tests so verification isn't circular? | Phase 3, 6 (row 4) | StrongDM holdout scenarios [S-028](sources/articles/strongdm-attractor-nlspecs-and-software-factory.md), Stanford CodeX [S-026](sources/articles/stanford-codex-built-by-agents-tested-by-agents.md), arXiv study [S-030](sources/papers/jiang-lysenko-instant-software-factories.md), paired eval cases [S-034](sources/social/langfuse-annabell-schaefer-build-a-simple-agent-software-factory.md) |
+| Q4 | How do consultancies price agent-delivered work and pass through inference cost? | Phase 7 (row 18) | Uber cost equation [S-029](sources/articles/uber-efficient-software-factory.md), Warp cost per PR [S-019](sources/articles/lloyd-warp-factory-benchmarks.md) |
+| Q5 | How do others isolate multiple clients (tenancy, secrets, data) in one factory? | Phase 6 (row 10) | Deployment models of Warp [S-044](sources/platforms/warp-factories.md), Devin [S-039](sources/platforms/devin.md), Factory.ai [S-040](sources/platforms/factory-ai-droids.md), Mastra [S-042](sources/platforms/mastra-factory.md) |
+| Q6 | What handover artifacts actually preserve client comprehension? | Phase 3, 6 (row 17) | Osmani on comprehension debt [S-014](sources/articles/addy-osmani-comprehension-debt.md), Ronacher's executive summaries [S-010](sources/talks/ronacher-build-workshop-before-software-factory.md) |
+| Q7 | Legal/IP: ownership, licensing and liability for agent-written code | Phase 6, 7 (row 19) | Stanford CodeX [S-026](sources/articles/stanford-codex-built-by-agents-tested-by-agents.md) |
+| Q8 | Sandbox options compared on cost, isolation and self-hosting | Phase 5 (row 6) | Stripe devboxes [S-027](sources/articles/stripe-minions-blog-series.md), Ramp on Modal [S-021](sources/articles/ramp-inspect-background-agent.md), Cognition VMs [S-013](sources/talks/yan-40x-merged-prs.md) |
+
+---
+
+## 3. Design decisions that depend on research
+
+| Item | Status | Notes |
+|---|---|---|
+| Phase 0: research intake & synthesis | ✅ Complete, pending your review | This folder |
+| Phase 1: vision & positioning | 🟡 Draft | 4 open questions in [01-vision §11](../docs/01-vision.md) |
+| ADR-0001: two delivery models | ✅ Accepted | |
+| ADR-0002: vendor-neutral by design | ✅ Accepted | |
+| D1: autonomy level / maturity ladder | ❓ Open | Lean: governed, with a ladder. Cortex's 5 levels are now available as input |
+| D3: harness build vs. adopt | ❓ Open | Constrained by ADR-0002: adapters over existing harnesses |
+| D5: sandbox substrate | ❓ Open | Phase 5 |
+| D6: observability stack | ❓ Open | Must be OTel-native (ADR-0002) |
+| D7: control repo per client vs. shared core + overlays | ❓ Open | Lean: shared core + per-client overlays |
+| D8: launch sequencing | 🟡 Proposed | [01-vision §8](../docs/01-vision.md), awaiting your confirmation |
+
+---
+
+## 4. What needs **you** (can't be researched)
+
+1. **Launch sequencing / first client**: confirm or override 01-vision §8.
+2. **Team**: solo at launch? First hire's role?
+3. **Framework IP**: proprietary, open core, or licensed?
+4. **Naming** for the framework and offers.
+5. **Your delivery experience**: how you run discovery and specs with clients today. This is the main input for the missing front-of-line design (rows 13–17).
+6. **Commercial realities**: typical rates, contract types your clients accept, and appetite for outcome-based pricing (row 18).
+
+## 5. Pending inputs
+
+See [inbox.md](inbox.md).
