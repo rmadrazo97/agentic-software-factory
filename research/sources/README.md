@@ -39,7 +39,7 @@ The **inputs** of our research. One record per source, each with a permanent ID 
 | S-013 | [40x More Merged PRs With 2.7x the Engineers](talks/yan-40x-merged-prs.md) | ✅ | — |
 | S-140 | [Software Is Changing (Again) / "Software in the era of AI" (Andrej Karpathy, YC AI Startup School): the autonomy slider and the generation–verification loop](talks/learning-karpathy-software-3-autonomy-slider.md) | 🟡 | Q22 |
 
-## Articles, blog posts and guides (`articles/`), 54
+## Articles, blog posts and guides (`articles/`), 56
 
 | ID | Source | Status | Agenda |
 |---|---|---|---|
@@ -96,6 +96,8 @@ The **inputs** of our research. One record per source, each with a permanent ID 
 | S-152 | [Does your code match your spec? (+ Kiro docs: "Correctness with Property-based tests")](articles/selfqa-kiro-spec-property-based-testing.md) | 🟡 | Q23 |
 | S-153 | [The Death of Traditional Testing: Agentic Development Broke a 50-Year-Old Field, JiTTesting Can Revive It (+ "Catching Bugs Before They Land: JiTTesting's Human-on-the-Loop Approach at Full Scale" and the FSE 2026 paper)](articles/selfqa-meta-jit-catching-tests.md) | ✅ | Q23 |
 | S-154 | [Agentic manual testing / First run the tests (Agentic Engineering Patterns) + Introducing Showboat and Rodney, so agents can demo what they've built](articles/selfqa-willison-agentic-manual-testing-showboat.md) | ✅ | Q23 |
+| S-155 | [How we set up our cloud agent environment](articles/selfqa-cursor-cloud-agent-environment-cloud-doctor.md) | ✅ | Q23 |
+| S-156 | [Building a C compiler with a team of parallel Claudes](articles/selfqa-anthropic-carlini-c-compiler-agent-test-harness.md) | ✅ | Q23 |
 | S-161 | [Cursor agents can now control their own computers (+ Cloud Agents "Capabilities" docs)](articles/evidence-cursor-agent-computer-use-and-artifacts.md) | ✅ | Q23 |
 
 ## Papers (`papers/`), 11
@@ -206,7 +208,7 @@ The research documents you provided (generated with Gemini). Kept as-is for trac
 ## ID notes
 
 - Retired: S-092 merged into S-107 (same source; the record was lost to a filename collision).
-- Never assigned (ID ranges given to research agents that needed fewer records; not reused): S-062, S-063, S-064, S-074, S-093, S-094, S-103, S-104, S-105, S-106, S-155, S-156.
+- Never assigned (ID ranges given to research agents that needed fewer records; not reused): S-062, S-063, S-064, S-074, S-093, S-094, S-103, S-104, S-105, S-106.
 
 ## Known limitations
 

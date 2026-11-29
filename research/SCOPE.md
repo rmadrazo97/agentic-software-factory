@@ -36,9 +36,9 @@ Everything the factory must cover, with a traffic light per item. Updated with e
 | Agents | Runners for the autonomous lanes | 🟡 | ADR-0003, F-004 |
 | Quality | Checks: deterministic first, cost-ordered | 🟢 | F-001 |
 | Quality | Approvals tiered by risk | 🟢 | F-003, I-011 |
-| Quality | Who writes acceptance tests | 🟡 | Q3 |
-| Quality | Self-built QA gates: the factory creates per-project tests and picks the method | 🟡 | S-013, S-015, Q23 |
-| Quality | Visual evidence: screenshots and video attached when closing work | 🟡 | S-013, S-021, Q23 |
+| Quality | Who writes acceptance tests | 🟢 | F-007, I-023 |
+| Quality | Self-built QA gates: the factory creates per-project tests and picks the method | 🟢 | F-007 |
+| Quality | Visual evidence: screenshots and video attached when closing work | 🟢 | F-007 |
 | Learning | Run tracing and improvement loop | 🟢 | F-001 |
 | Learning | Benchmarks and model routing | 🟡 | F-001 |
 | Learning | Absorbing model and harness updates | 🔴 | Q21 |

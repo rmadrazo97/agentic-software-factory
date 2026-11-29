@@ -36,6 +36,7 @@ SUMMARY = {
     "F-003": "Autonomous development, autonomous maintenance and human hours are lanes of one system: same tracker, skills and gates. Every item has an accountable human. Human review is the real limit, so approvals are tiered by risk.",
     "F-005": "Everyone in the client company builds through the factory at their level: Ship, Build or Propose. Engineers build the rails. Zero trust, shared knowledge and a weekly heartbeat make it safe.",
     "F-006": "Fixed checks decide how far each change can go: auto-merge, one-click approve or full review; a model can only add review. Rules and agents earn trust in shadow mode. Humans get a short brief, not a diff.",
+    "F-007": "The framework ships a method, not test tools. Per project the factory saves its own verify skills, writes a validation contract before code, turns live checks into fixed tests, and attaches screenshots and video from real runs.",
     "F-004": "Doors, not a harness. The factory is a headless service; people use their own agents (Claude Code, Codex, Cursor, Claude, ChatGPT) and reach it through a CLI, a remote MCP server and a chat gateway. Harnesses only run the autonomous lanes.",
 }
 findings = []
