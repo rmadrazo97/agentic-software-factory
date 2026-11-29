@@ -36,7 +36,7 @@ Meta turns Willison's lethal trifecta (S-305) and Chromium's "Rule of 2" into a 
 1. "Prompt injection is a fundamental, unsolved weakness in all LLMs." (intro)
 2. "When this framework is followed, the severity of security risks is deterministically reduced." (intro)
 3. "the agent should not be permitted to operate autonomously and at a minimum requires supervision" (Agents Rule of Two)
-4. "Using author-lineage to filter all data sources processed within the agent's context window" (High-Velocity Internal Coder)
+4. "Using author-lineage to filter all data sources processed within the agent’s context window" (High-Velocity Internal Coder)
 5. "The Agents Rule of Two is a supplement — and not a substitute — for common security principles such as least-privilege." (Limitations)
 
 ## Verification of claims in our research
@@ -47,7 +47,7 @@ Meta turns Willison's lethal trifecta (S-305) and Chromium's "Rule of 2" into a 
 | docs/agent-requests: agent-raised items untrusted until a human accepts them | Fits [A] control: content from outside the trusted author set does not enter a privileged run until reviewed | ✅ consistent |
 
 ## Relevance to our framework
-**Status:** big-company design rule, endorsed by Willison and cited by OWASP LLM01:2026 (S-338) as a floor. The rule itself is **architectural** (capabilities per session); Meta's classifiers are a separate detection layer.
+**Status:** big-company design rule, cited by OWASP LLM01:2026 (S-338) as a floor. The rule itself is **architectural** (capabilities per session); Meta's classifiers are a separate detection layer.
 - **(a) Preventing or containing compromise:** make the Rule of Two a **Policy check per run**: each run declares which of [A] untrusted input, [B] private data or secrets, [C] state change or egress it holds, and the service refuses an autonomous [ABC] run. Our default implementing run is [BC] (private repo, pushes a branch); keep it [BC] by applying **author lineage** at intake: only tickets and issues from known requesters (contributor tiers) reach it, and outside text enters only after a human accepts it (agent-requests invariant 1 already does this for agent-raised items).
 - **(b) Limiting blast radius:** runs that must read the open web or public issues ([A]) run as [AC] with no private data and no secrets (research or triage run), or as [AB] with egress closed and output going only to a human-reviewed artifact. The **one-way switch** (browse first, then cut egress before touching private code) is cheap to implement in our proxy.
 - **(c) Keeping it light for solo and SMB clients:** this is a three-letter label per agent kind in the manifest plus one validation rule; no new component. It also gives clients a plain-language explanation of why some runs need approval.
