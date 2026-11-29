@@ -1,6 +1,6 @@
 # Decider 2, round 2: client and safe-operator lens (2026-11-29)
 
-Rule used: the lightest option that is still safe to run and easy to sell. Closes items 16 to 22 of [open-items-2.md](open-items-2.md).
+Closes items 16 to 22 of [open-items-2.md](open-items-2.md).
 
 | # | Decision | Why | File change |
 |---|---|---|---|
@@ -15,4 +15,4 @@ Rule used: the lightest option that is still safe to run and easy to sell. Close
 ## Notes for the consolidator
 - Items 16 and 17 reword accepted ADRs; no design changes.
 - Item 19 is the only conditional one: the default holds if spike 1 passes.
-- No item adds a component, field or store.
+- No new component, field or store.
