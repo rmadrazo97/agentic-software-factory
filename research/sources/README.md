@@ -39,7 +39,7 @@ The **inputs** of our research. One record per source, each with a permanent ID 
 | S-013 | [40x More Merged PRs With 2.7x the Engineers](talks/yan-40x-merged-prs.md) | ✅ | — |
 | S-140 | [Software Is Changing (Again) / "Software in the era of AI" (Andrej Karpathy, YC AI Startup School): the autonomy slider and the generation–verification loop](talks/learning-karpathy-software-3-autonomy-slider.md) | 🟡 | Q22 |
 
-## Articles, blog posts and guides (`articles/`), 70
+## Articles, blog posts and guides (`articles/`), 73
 
 | ID | Source | Status | Agenda |
 |---|---|---|---|
@@ -113,6 +113,9 @@ The **inputs** of our research. One record per source, each with a permanent ID 
 | S-227 | [Accelerating Large-Scale Test Migration with LLMs (Airbnb: 3.5K Enzyme test files to React Testing Library in 6 weeks)](articles/brown-airbnb-llm-test-migration-enzyme-rtl.md) | ✅ | Q2 |
 | S-231 | [How Claude Code works in large codebases: Best practices and where to start](articles/multi-anthropic-claude-code-in-large-codebases-rollout.md) | 🟡 | Q2 |
 | S-243 | [Building a better repository map with tree sitter (+ aider docs: "Repository map" and "Supported languages")](articles/stackagn-aider-repo-map-tree-sitter.md) | ✅ | Q2 |
+| S-261 | [AIM-Sandbox: AI agent sandbox benchmark of 11 providers](articles/sandbox-aimultiple-aim-sandbox-benchmark-11-providers.md) | 🟡 | Q8 |
+| S-263 | [Running Agents on Kubernetes with Agent Sandbox](articles/agentinfra-kuo-santa-barbara-running-agents-on-kubernetes.md) | ✅ | Q8 |
+| S-266 | [Long-horizon agents and durable execution](articles/agentinfra-prakash-fowler-long-horizon-agents-durable-execution.md) | ✅ | Q8 |
 
 ## Papers (`papers/`), 15
 
@@ -147,7 +150,7 @@ The **inputs** of our research. One record per source, each with a permanent ID 
 | S-165 | [Top AI Papers of the Week (DAIR.AI, 2026-11-29)](social/dair-ai-top-papers-week-2026-11-29.md) | ✅ | Q8, Q22, Q23 |
 | S-183 | [Thariq on X: "my favorite way to use Claude Code to build large features is spec based" (interview-me prompt)](social/elicit-thariq-interview-me-spec-x-post.md) | ✅ | Q1 |
 
-## Platforms and repositories (`platforms/`), 121
+## Platforms and repositories (`platforms/`), 143
 
 | ID | Source | Status | Agenda |
 |---|---|---|---|
@@ -272,6 +275,28 @@ The **inputs** of our research. One record per source, each with a permanent ID 
 | S-247 | [Code Maat (adamtornhill/code-maat) README (+ git-of-theseus README)](platforms/history-code-maat-and-git-of-theseus.md) | ✅ | Q2 |
 | S-248 | [CodeScene documentation: "Technical Debt" (hotspots), "Change Coupling", "Knowledge Distribution", "Risk Analysis" and "Modus Operandi"](platforms/history-codescene-hotspots-coupling-knowledge-risk.md) | 🟡 | Q2 |
 | S-252 | [DORA's software delivery performance metrics (dora.dev guide) + Four Keys (dora-team/fourkeys) README and METRICS.md](platforms/history-dora-metrics-and-four-keys.md) | ✅ | Q2 |
+| S-253 | [E2B: sandbox lifecycle, persistence (pause/resume), forking, auto-resume, billing and limits, BYOC, and the open-source E2B Runtime and E2B Embed](platforms/sandbox-e2b-firecracker-pause-fork-and-embed.md) | ✅ | Q8 |
+| S-254 | [Modal Sandboxes: guide (runtimes, lifetime, idle timeout, readiness probes, Docker in a Sandbox), Sandbox snapshots, and Sandbox pricing](platforms/sandbox-modal-sandboxes-runtimes-snapshots-and-pricing.md) | ✅ | Q8 |
+| S-255 | [Daytona: Sandboxes (container, Linux VM, Windows, macOS and GPU classes; lifecycle; automated stop/pause/archive/delete), Billing, Regions (bring your own compute), and the archived open-source repository](platforms/sandbox-daytona-sandbox-classes-lifecycle-and-billing.md) | 🟡 | Q8 |
+| S-256 | [Morph Cloud documentation: Pause/Resume, Branch, TTL, Wake-on-Request, Auto-Scale-to-Zero Agent Workspaces, Plans, FAQ, and the "Introducing Infinibranch" post](platforms/sandbox-morph-cloud-infinibranch-pause-branch-wake-on-request.md) | 🟡 | Q8 |
+| S-257 | [Fly.io: Machine suspend and resume (reference) + Sprites docs (overview, Lifecycle and Persistence, Services, Keeping a Sprite Running, Checkpoints)](platforms/sandbox-fly-machines-suspend-and-sprites.md) | ✅ | Q8 |
+| S-258 | [Platform-bundled sandboxes: Cloudflare Sandboxes on Containers (concepts, Sandbox lifetime, Containers architecture, pricing, limits) and Vercel Sandbox (overview, concepts, pricing)](platforms/sandbox-cloudflare-sandbox-and-vercel-sandbox.md) | ✅ | Q8 |
+| S-259 | [Local microVM sandboxes for agents: Docker Sandboxes (`sbx` CLI: overview, get started, architecture, isolation, MCP gateway, kits, local vs cloud, Sandboxes API, Docker Agentic Platform) + microsandbox (README)](platforms/sandbox-docker-sandboxes-sbx-mcp-gateway-and-microsandbox.md) | 🟡 | Q8 |
+| S-260 | [kubernetes-sigs/agent-sandbox: Sandbox CRD and controller (SIG Apps), extensions (SandboxTemplate, SandboxClaim, SandboxWarmPool), roadmap, performance-tuning guide and examples (Kata/Firecracker, gVisor GPU pod snapshots, Docker Sandboxes in a pod)](platforms/sandbox-kubernetes-sigs-agent-sandbox-crd.md) | 🟡 | Q8 |
+| S-262 | [kubernetes-sigs/agent-sandbox: Sandbox CRD, SandboxTemplate, SandboxClaim, SandboxWarmPool (+ suspend/resume KEP-0694, roadmap, performance guide, KEDA and pod-snapshot examples)](platforms/agentinfra-kubernetes-agent-sandbox-crd-warm-pools.md) | ✅ | Q8 |
+| S-264 | [Agent Substrate: zero-trust sandboxing for millions of agents on Kubernetes (repo + architecture doc + GKE docs + Google announcements)](platforms/agentinfra-google-agent-substrate-actors-on-warm-workers.md) | ✅ | Q8 |
+| S-265 | [Kubernetes building blocks for idle workloads: Checkpoint/Restore Working Group (CRIU), kubelet Checkpoint API, and HPA scale-to-zero (beta in v1.37)](platforms/agentinfra-kubernetes-checkpoint-restore-and-hpa-scale-to-zero.md) | ✅ | Q8 |
+| S-267 | [Temporal: durable execution for apps and AI agents (official info page, self-hosted deployment guide, Temporal Cloud pricing)](platforms/agentinfra-temporal-durable-execution-self-host-and-cloud-pricing.md) | 🟡 | Q8 |
+| S-268 | [Cloudflare: Agents SDK on Durable Objects, Durable Objects pricing (hibernation), Containers pricing, Sandbox SDK lifetime, Workflows `waitForEvent`](platforms/agentinfra-cloudflare-agents-durable-objects-containers-sandbox.md) | ✅ | Q8 |
+| S-269 | [DBOS Transact: lightweight durable workflows built on Postgres (README + architecture docs)](platforms/agentinfra-dbos-postgres-only-durable-workflows.md) | ✅ | Q8 |
+| S-270 | [OpenHands self-hosting: Agent Canvas architecture, single-container and VM installs, per-conversation Docker containers, Kubernetes (Helm) chart, Agent Server warm pools (deferred init) and Docker inside the Enterprise sandbox](platforms/portable-openhands-agent-canvas-self-hosting-and-sandboxes.md) | ✅ | Q8 |
+| S-271 | [Langfuse self-hosting: deployment options and architecture, Docker Compose sizes, Kubernetes (Helm), minimum infrastructure and scaling, upgrade policy, license keys, and langfuse-lite (one process, one SQLite file, for coding-agent sandboxes)](platforms/portable-langfuse-self-hosting-sizes-and-langfuse-lite.md) | ✅ | Q8 |
+| S-272 | [n8n self-hosting: install options, choosing the database (SQLite default, PostgreSQL for production), queue mode (main + Redis + workers, multi-main), production requirements, task runners as an isolation sidecar, and the Helm chart from single pod to queue mode](platforms/portable-n8n-sqlite-to-postgres-queue-mode-helm.md) | ✅ | Q8 |
+| S-273 | [Coder docs: architecture and install (single binary with built-in PostgreSQL, Docker, Kubernetes), workspace autostop and dormancy, prebuilt workspaces, "Sandbox agents" (kernel, network and secrets isolation, fast startup) and "Docker in workspaces" (Sysbox, Envbox, rootless Podman, privileged sidecar) + the Sysbox README](platforms/portable-coder-deployment-sandbox-agents-docker-in-workspaces.md) | 🟡 | Q8 |
+| S-274 | [Testcontainers: getting started (throwaway dependencies, random ports, wait strategies, Ryuk cleanup), supported container runtimes, the Docker Compose module, patterns for running tests inside a container (socket "wormhole" vs Docker-in-Docker), and Testcontainers Cloud](platforms/portable-testcontainers-compose-and-dind-patterns.md) | 🟡 | Q8 |
+| S-275 | [Okteto: ephemeral application environments on Kubernetes for developers, coding agents and pull requests (llms.txt brief), Preview Environments docs, and "Agentic Workflows" docs (Okteto agent skills and plugin)](platforms/portable-okteto-preview-environments-and-agents.md) | 🟡 | Q8 |
+| S-276 | [Browsers in containers for agent testing: Playwright "Docker" docs (official images, root vs non-root and seccomp, `--ipc=host`, remote Playwright Server), Playwright MCP Docker image and isolation flags, and docker-selenium (Dynamic Grid, drain after N sessions, Helm chart with KEDA autoscaling)](platforms/portable-browsers-in-containers-playwright-selenium.md) | ✅ | Q8 |
+| S-277 | [Mobile emulators for agent testing: Android emulator containers (google/android-emulator-container-scripts, budtmo/docker-android with MCP) and the iOS limit (Apple's macOS 27 software license: two macOS VMs per Mac, 24-hour minimum leases for CI services; Tart macOS VMs)](platforms/portable-mobile-emulators-android-containers-ios-macos-license.md) | ✅ | Q8 |
 
 ## Secondary: AI syntheses (`ai-syntheses/`), 12
 

@@ -40,6 +40,7 @@ SUMMARY = {
     "F-008": "Triage each request on size and risk and route it to the smallest path (Direct, Brief, Spec, Program). Ask only what the repo can't answer. Write a short delta spec linked to tests. All as skills.",
     "F-009": "The factory is a .factory/ folder of YAML and Markdown: 4 kinds (Factory, Agent, Policy, Pack), one reuse mechanism, guardrails that only tighten and are read from the protected branch, git packs pinned in a lockfile.",
     "F-010": "Onboard any codebase with skills: detect the stack, score readiness (it gates the lanes), bootstrap context as drafts, verify, then one onboarding PR. Many apps live in one factory; a cross-app change is one work item.",
+    "F-011": "Split every run: a durable control loop that waits for free on Postgres, and a sandbox that pauses while idle. The factory is one Postgres-backed image: Compose on one machine, Helm on a cluster. Apps boot inside sandboxes.",
     "F-004": "Doors, not a harness. The factory is a headless service; people use their own agents (Claude Code, Codex, Cursor, Claude, ChatGPT) and reach it through a CLI, a remote MCP server and a chat gateway. Harnesses only run the autonomous lanes.",
 }
 findings = []
