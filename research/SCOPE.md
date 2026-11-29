@@ -32,6 +32,8 @@ Everything the factory must cover, with a traffic light per item. Updated with e
 | Intake & specs | Customer signals as direct input; trace request to commit | 🟡 | F-005 |
 | Intake & specs | Turning client intent into specs | 🟢 | F-008 |
 | Intake & specs | Onboarding an existing codebase | 🔴 | Q2 |
+| Intake & specs | Multiple apps in one factory, with shared context | 🔴 | Q2 |
+| Agents | Stack-agnostic: declare stacks and environments as code | 🔴 | Q2 |
 | Intake & specs | Starting a new product | 🔴 | — |
 | Agents | Roles and agent specs | 🟡 | F-001 |
 | Agents | Factory as code: versioned YAML manifests, packs, lockfile, guardrails | 🟢 | F-009, ADR-0004 (proposed) |
