@@ -6,7 +6,7 @@ Everything the factory must cover, with a traffic light per item. Updated with e
 - 🟡 **Yellow:** researched, no conclusion yet
 - 🔴 **Red:** not researched yet
 
-> **Next up:** Intake & specs | Specs are solved (F-008); onboarding an existing codebase (Q2) and starting a new product are the last red items before Phase 3.
+> **Next up:** Intake & specs | Onboarding is drafted (F-010). Starting a new product is the last red item before Phase 3.
 
 | Area | Item | Status | Basis |
 |---|---|---|---|
@@ -31,9 +31,9 @@ Everything the factory must cover, with a traffic light per item. Updated with e
 | Intake & specs | Requests from agents: bugs, improvements and changes found by factory agents | 🟡 | F-001, F-003, S-004, S-013, S-034 |
 | Intake & specs | Customer signals as direct input; trace request to commit | 🟡 | F-005 |
 | Intake & specs | Turning client intent into specs | 🟢 | F-008 |
-| Intake & specs | Onboarding an existing codebase | 🔴 | Q2 |
-| Intake & specs | Multiple apps in one factory, with shared context | 🔴 | Q2 |
-| Agents | Stack-agnostic: declare stacks and environments as code | 🔴 | Q2 |
+| Intake & specs | Onboarding an existing codebase | 🟢 | F-010, I-035, I-036 |
+| Intake & specs | Multiple apps in one factory, with shared context | 🟢 | F-010, I-037, I-038 |
+| Agents | Stack-agnostic: declare stacks and environments as code | 🟢 | F-010, I-037, I-039 |
 | Intake & specs | Starting a new product | 🔴 | — |
 | Agents | Roles and agent specs | 🟡 | F-001 |
 | Agents | Factory as code: versioned YAML manifests, packs, lockfile, guardrails | 🟢 | F-009, ADR-0004 (proposed) |

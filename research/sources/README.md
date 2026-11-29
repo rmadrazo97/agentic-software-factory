@@ -39,7 +39,7 @@ The **inputs** of our research. One record per source, each with a permanent ID 
 | S-013 | [40x More Merged PRs With 2.7x the Engineers](talks/yan-40x-merged-prs.md) | ✅ | — |
 | S-140 | [Software Is Changing (Again) / "Software in the era of AI" (Andrej Karpathy, YC AI Startup School): the autonomy slider and the generation–verification loop](talks/learning-karpathy-software-3-autonomy-slider.md) | 🟡 | Q22 |
 
-## Articles, blog posts and guides (`articles/`), 69
+## Articles, blog posts and guides (`articles/`), 70
 
 | ID | Source | Status | Agenda |
 |---|---|---|---|
@@ -110,10 +110,11 @@ The **inputs** of our research. One record per source, each with a permanent ID 
 | S-188 | [Understanding Spec-Driven-Development: Kiro, spec-kit, and Tessl](articles/elicit-bockeler-sdd-tools-kiro-speckit-tessl.md) | ✅ | Q1 |
 | S-189 | [Spec-Driven Development: The Waterfall Strikes Back](articles/elicit-marmelab-sdd-waterfall-strikes-back.md) | ✅ | Q1 |
 | S-205 | [Declarative application management in Kubernetes](articles/decl-grant-declarative-application-management-kubernetes.md) | 🟡 | Q24 |
+| S-227 | [Accelerating Large-Scale Test Migration with LLMs (Airbnb: 3.5K Enzyme test files to React Testing Library in 6 weeks)](articles/brown-airbnb-llm-test-migration-enzyme-rtl.md) | ✅ | Q2 |
 | S-231 | [How Claude Code works in large codebases: Best practices and where to start](articles/multi-anthropic-claude-code-in-large-codebases-rollout.md) | 🟡 | Q2 |
 | S-243 | [Building a better repository map with tree sitter (+ aider docs: "Repository map" and "Supported languages")](articles/stackagn-aider-repo-map-tree-sitter.md) | ✅ | Q2 |
 
-## Papers (`papers/`), 11
+## Papers (`papers/`), 12
 
 | ID | Source | Status | Agenda |
 |---|---|---|---|
@@ -128,6 +129,7 @@ The **inputs** of our research. One record per source, each with a permanent ID 
 | S-136 | [Automating Low-Risk Code Review at Meta: RADAR, Risk Calibration, and Review Efficiency (+ "Diff Risk Score: AI-driven risk-aware software development")](papers/learning-meta-radar-diff-risk-score-auto-review.md) | ✅ | Q22 |
 | S-137 | [Where Do AI Coding Agents Fail? An Empirical Study of Failed Agentic Pull Requests in GitHub](papers/learning-ehsani-where-do-ai-coding-agents-fail.md) | ✅ | Q22 |
 | S-141 | [The Maintainability Gap: AI Code Quality in 2026](papers/sustain-gitclear-maintainability-gap-2026.md) | 🟡 | Q22 |
+| S-228 | [How is Google using AI for internal code migrations?](papers/brown-google-ai-internal-code-migrations.md) | ✅ | Q2 |
 
 ## Social posts (X, Hacker News) (`social/`), 8
 
@@ -142,7 +144,7 @@ The **inputs** of our research. One record per source, each with a permanent ID 
 | S-165 | [Top AI Papers of the Week (DAIR.AI, 2026-11-29)](social/dair-ai-top-papers-week-2026-11-29.md) | ✅ | Q8, Q22, Q23 |
 | S-183 | [Thariq on X: "my favorite way to use Claude Code to build large features is spec based" (interview-me prompt)](social/elicit-thariq-interview-me-spec-x-post.md) | ✅ | Q1 |
 
-## Platforms and repositories (`platforms/`), 110
+## Platforms and repositories (`platforms/`), 118
 
 | ID | Source | Status | Agenda |
 |---|---|---|---|
@@ -247,14 +249,22 @@ The **inputs** of our research. One record per source, each with a permanent ID 
 | S-222 | [Claude Code docs: "How Claude remembers your project" (`/init`, CLAUDE.md/AGENTS.md loading, rules, imports) and "Set up Claude Code in a monorepo or large codebase"](platforms/brown-claude-code-init-memory-and-large-codebases.md) | ✅ | Q2 |
 | S-223 | [Aider repository map: "Repository map" docs + "Building a better repository map with tree sitter" (+ `aider/repomap.py`)](platforms/brown-aider-repo-map-tree-sitter-pagerank.md) | ✅ | Q2 |
 | S-224 | [AWS Transform custom (transformation definitions as skills, continual learning, `atx` CLI) and AWS Transform continuous modernization (scheduled analyses, findings, remediation PRs)](platforms/brown-aws-transform-custom-and-continuous-modernization.md) | ✅ | Q2 |
+| S-225 | [Moderne agent tools: Prethink (pre-resolved codebase context in `.moderne/context/`) and the Moderne MCP server (LST-backed search and refactoring)](platforms/brown-moderne-prethink-and-mcp.md) | 🟡 | Q2 |
+| S-226 | [GitHub Copilot modernization: the Copilot CLI plugin (`microsoft/github-copilot-modernization`: assess → plan → execute, rulebook, batch `repos.json`) + Microsoft Learn pages on assessment and plan customisation](platforms/brown-github-copilot-modernization-plugin.md) | ✅ | Q2 |
 | S-229 | [Sourcegraph Batch Changes (batch specs, workspaces) and Agentic Batch Changes (plan, canary, staged rollout)](platforms/multi-sourcegraph-batch-changes-and-agentic-batch-changes.md) | 🟡 | Q2 |
 | S-230 | [Claude Code: set up a monorepo or large codebase (layered CLAUDE.md, claudeMdExcludes, sparse worktrees, additional directories, per-directory skills) and how memory files load](platforms/multi-claude-code-large-codebases-and-additional-directories.md) | ✅ | Q2 |
 | S-232 | [Polygraph by Nx: a "meta-harness" for cross-repo agent sessions (synthetic monorepo graph, linked PRs and CI, merge order, session memory), plus Nx's `configure-ai-agents`](platforms/multi-nx-polygraph-synthetic-monorepo-meta-harness.md) | 🟡 | Q2 |
+| S-233 | [Devin: environment blueprint tiers for multi-repo setups (enterprise → organization → repository, `post-build` cross-repo checks), repository indexing, DeepWiki steering (`.devin/wiki.json`) and Knowledge onboarding](platforms/multi-devin-blueprint-tiers-multi-repo-snapshot-and-deepwiki.md) | 🟡 | Q2 |
+| S-234 | [GitHub Copilot Spaces (shared, auto-synced context collections) and repository scope of Copilot cloud agent (single repo on Actions, multi-repo in cloud sandboxes)](platforms/multi-github-copilot-spaces-and-cloud-agent-repo-scope.md) | 🟡 | Q2 |
+| S-235 | [Pact: consumer-driven contract testing, the Pact Matrix, `record-deployment` and `can-i-deploy` (independent deploys of clients and servers)](platforms/multi-pact-consumer-contracts-and-can-i-deploy.md) | 🟡 | Q2 |
+| S-236 | [Polyrepo workspace manifests: Google's `repo` manifest format (`default.xml`) and Zephyr's west manifests (`west.yml`, imports, groups, freeze)](platforms/multi-repo-and-west-polyrepo-workspace-manifests.md) | 🟡 | Q2 |
 | S-238 | [Development Container Specification (`devcontainer.json`, Features, lifecycle scripts, lockfile, supporting tools) + Ona docs: "Set up your first environment", "Startup tasks & services" and the `.ona/config.yaml` schema](platforms/stackagn-dev-containers-spec-and-ona-environments.md) | ✅ | Q2 |
 | S-239 | [mise-en-place docs: "Coding agents", "AI assistants (MCP)", "Monorepo tasks", "Workspace project graph" and "Lockfile (mise.lock)"](platforms/stackagn-mise-tools-tasks-monorepo-and-agents.md) | ✅ | Q2 |
 | S-240 | [Cloud Native Buildpacks: Buildpack Interface Specification (Buildpack API 0.12: detection, order resolution, build plan, execution environments) + Project Descriptor (`project.toml`, schema 0.2)](platforms/stackagn-cloud-native-buildpacks-detection-and-project-descriptor.md) | 🟡 | Q2 |
 | S-241 | [Railpack (railwayapp/railpack, successor to Nixpacks): architecture overview, design goals, language providers and detection, `railpack.json`, CLI `plan`/`info`, and the bundled `SKILL.md`](platforms/stackagn-railpack-providers-build-plan-and-detection.md) | ✅ | Q2 |
 | S-242 | [Renovate docs: "Managers" (file matching) and "Installing and onboarding Renovate into repositories" (the "Configure Renovate" PR) + GitHub Linguist: "How Linguist works" and "Overrides"](platforms/stackagn-renovate-managers-onboarding-pr-and-linguist.md) | 🟡 | Q2 |
+| S-244 | [Serena ("The IDE for Your Coding Agent", oraios/serena): README, "The Project Workflow" (project config, indexing, onboarding and memories, multiple projects) and the onboarding prompt template](platforms/stackagn-serena-lsp-semantic-tools-onboarding-memories.md) | 🟡 | Q2 |
+| S-245 | [SCIP Code Intelligence Protocol (scip-code/scip): README, "Design rationale for SCIP", the `scip.proto` schema (Index, Symbol grammar, Relationship) and the `scip` CLI reference](platforms/stackagn-scip-code-intelligence-protocol.md) | 🟡 | Q2 |
 | S-246 | [NVIDIA Auto Ontology](platforms/nvidia-auto-ontology.md) | ✅ | Q2 |
 
 ## Secondary: AI syntheses (`ai-syntheses/`), 12
@@ -279,7 +289,7 @@ The research documents you provided (generated with Gemini). Kept as-is for trac
 ## ID notes
 
 - Retired: S-092 merged into S-107 (same source; the record was lost to a filename collision).
-- Never assigned (ID ranges given to research agents that needed fewer records; not reused): S-062, S-063, S-064, S-074, S-093, S-094, S-103, S-104, S-105, S-106, S-225, S-226, S-227, S-228, S-233, S-234, S-235, S-236, S-237, S-244, S-245.
+- Never assigned (ID ranges given to research agents that needed fewer records; not reused): S-062, S-063, S-064, S-074, S-093, S-094, S-103, S-104, S-105, S-106, S-237.
 
 ## Known limitations
 

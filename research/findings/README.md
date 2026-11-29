@@ -13,5 +13,6 @@ The **outputs** of our research: reasoned conclusions that cite sources (`S-NNN`
 | [F-007](F-007-self-built-qa-gates.md) | **Self-built QA gates:** the framework ships only a method; per project the factory bootstraps and saves verify skills, writes a validation contract before code, freezes live checks into fixed tests, and attaches evidence from real runs | draft | Q23, Q3 |
 | [F-008](F-008-intent-to-spec.md) | **Intent to spec:** triage on size and risk, route to the smallest path (Direct, Brief, Spec, Program), ask only what the repo can't answer, write a short delta spec linked to tests; three skills, no framework code | draft | Q1 |
 | [F-009](F-009-factory-as-code.md) | **Factory as code:** Kubernetes-style envelope, data not templates, guardrails that only tighten, manifest plus lockfile; consolidated into a 4-kind spec (ADR-0004, proposed) | draft | Q24 |
+| [F-010](F-010-onboarding-and-multi-app.md) | **Onboarding and multiple apps:** detect, score readiness, bootstrap context as drafts, one onboarding PR; apps as a graph in `factory.yaml`, cross-app changes as one work item, layered context loaded on demand | draft | Q2 |
 
 **Statuses:** `draft` (still being argued) · `stable` (we rely on it) · `superseded` (replaced; link to the successor).
