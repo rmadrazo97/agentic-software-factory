@@ -12,6 +12,7 @@ research/
 ├── ideas/           3. IDEAS     ideas you like (from sources or your own), ID I-NNN
 ├── findings/        4. OUTPUTS   reasoned conclusions that cite sources and ideas, ID F-NNN
 ├── STATUS.md        5. STATUS    coverage map, research agenda (open questions), pending items
+├── SCOPE.md         SCOPE MAP    everything the factory covers, with a traffic light per item
 ├── desk.html        CONTROL PANEL  the visual Research Desk (published as a private claude.ai artifact)
 └── tools/           build_desk.py regenerates desk.html from these files (research tooling, not framework code)
 ```

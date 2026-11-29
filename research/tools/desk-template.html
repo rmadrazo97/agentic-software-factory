@@ -6,17 +6,17 @@
 /* Layout: a single column. Home is the line of stages; each stage opens its own page. */
 :root{
   --bg:#EDF0EE; --panel:#F8FAF9; --panel-2:#E4E9E6; --ink:#15201C; --muted:#56645E; --line:#CFD7D3;
-  --accent:#0D6C77; --accent-soft:#D3E8EA; --ok:#2C7A4C; --ok-bg:#DCEFE3; --warn:#A86B12; --warn-bg:#F6E8CF; --none:#9AA49F;
+  --accent:#0D6C77; --accent-soft:#D3E8EA; --ok:#2C7A4C; --ok-bg:#DCEFE3; --warn:#A86B12; --warn-bg:#F6E8CF; --none:#9AA49F; --g:#2E8B57; --y:#D4A21E; --r:#C8442F;
   --f-display:"IBM Plex Sans Condensed","Arial Narrow",system-ui,sans-serif;
   --f-body:"IBM Plex Sans",system-ui,-apple-system,"Segoe UI",sans-serif;
   --f-mono:"IBM Plex Mono",ui-monospace,Menlo,monospace;
 }
 @media (prefers-color-scheme: dark){:root:not([data-theme="light"]){
   --bg:#0F1513; --panel:#161F1C; --panel-2:#1D2824; --ink:#E1E9E5; --muted:#97A59F; --line:#2B3732;
-  --accent:#55B7C0; --accent-soft:#16363A; --ok:#62C690; --ok-bg:#163226; --warn:#E3AA4C; --warn-bg:#3A2C12; --none:#5E6A65; color-scheme:dark}}
+  --accent:#55B7C0; --accent-soft:#16363A; --ok:#62C690; --ok-bg:#163226; --warn:#E3AA4C; --warn-bg:#3A2C12; --none:#5E6A65; --g:#4CB97A; --y:#E2B53C; --r:#E06A54; color-scheme:dark}}
 :root[data-theme="dark"]{
   --bg:#0F1513; --panel:#161F1C; --panel-2:#1D2824; --ink:#E1E9E5; --muted:#97A59F; --line:#2B3732;
-  --accent:#55B7C0; --accent-soft:#16363A; --ok:#62C690; --ok-bg:#163226; --warn:#E3AA4C; --warn-bg:#3A2C12; --none:#5E6A65; color-scheme:dark}
+  --accent:#55B7C0; --accent-soft:#16363A; --ok:#62C690; --ok-bg:#163226; --warn:#E3AA4C; --warn-bg:#3A2C12; --none:#5E6A65; --g:#4CB97A; --y:#E2B53C; --r:#E06A54; color-scheme:dark}
 *{box-sizing:border-box}
 body{background:var(--bg);color:var(--ink);font:15px/1.5 var(--f-body)}
 a{color:var(--accent)}
@@ -74,6 +74,40 @@ details[open] summary{border-bottom:1px solid var(--line)}
 .yours{font:500 11px var(--f-body);color:var(--accent);margin-left:6px}
 .legend{display:flex;gap:14px;flex-wrap:wrap;font-size:12.5px;color:var(--muted);align-items:center}
 .legend i{margin-right:5px;vertical-align:middle}
+/* scope map */
+.tl{display:flex;height:16px;border-radius:4px;overflow:hidden;background:var(--panel-2)}
+.tl i{display:block;height:100%}
+.g{background:var(--g)} .y{background:var(--y)} .r{background:var(--r)}
+.tlleg{display:flex;gap:16px;flex-wrap:wrap;font-size:13.5px}
+.tlleg span{display:inline-flex;gap:6px;align-items:center}
+.tlleg b{font:600 20px var(--f-display);font-variant-numeric:tabular-nums}
+.sw{width:12px;height:12px;border-radius:3px;display:inline-block}
+.sys{display:grid;gap:8px;grid-template-columns:minmax(0,1fr) 150px}
+.sys .main{display:grid;gap:8px;min-width:0}
+.layer{display:grid;gap:8px}
+.layer.l1{grid-template-columns:repeat(3,minmax(0,1fr))}
+.layer.l5{grid-template-columns:repeat(5,minmax(0,1fr))}
+.layer.l2{grid-template-columns:repeat(2,minmax(0,1fr))}
+.lbl{font:600 11px var(--f-display);letter-spacing:.12em;text-transform:uppercase;color:var(--muted);margin:4px 0 -2px}
+.blk{background:var(--panel);border:1px solid var(--line);border-radius:6px;padding:10px 12px;display:grid;gap:7px;text-decoration:none;color:inherit;min-width:0}
+.blk:hover{border-color:var(--accent)}
+.blk b{font:600 15px var(--f-display);line-height:1.15}
+.blk small{font:500 11.5px var(--f-mono);color:var(--muted)}
+.blk.people{background:var(--panel-2);border-style:dashed;text-align:center;font-size:13.5px}
+.blk.tall{height:100%;align-content:start}
+.flowarrow{text-align:center;color:var(--muted);font-size:13px;line-height:1}
+.areas{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:10px}
+.area{background:var(--panel);border:1px solid var(--line);border-radius:6px;padding:12px 14px;display:grid;gap:8px;align-content:start;scroll-margin-top:16px}
+.area h3{font-size:16px;display:flex;justify-content:space-between;gap:8px}
+.area ul{list-style:none;margin:0;padding:0;display:grid;gap:6px}
+.area li{display:grid;grid-template-columns:12px minmax(0,1fr);gap:8px;font-size:13.5px;line-height:1.3}
+.area li .sw{margin-top:3px}
+.area li em{font:normal 500 11.5px var(--f-mono);color:var(--muted);display:block}
+.scopecard{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:14px;align-items:center;padding:14px 16px;background:var(--panel);border:1px solid var(--line);border-radius:6px;text-decoration:none;color:inherit}
+.scopecard:hover{background:var(--panel-2)}
+.scopecard h2{font-size:18px}
+.scopecard .tl{width:180px}
+@media (max-width:700px){.sys{grid-template-columns:1fr}.layer.l5{grid-template-columns:repeat(2,minmax(0,1fr))}.layer.l1{grid-template-columns:1fr}.scopecard{grid-template-columns:1fr}.scopecard .tl{width:100%}}
 a:focus-visible,summary:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 @media (max-width:560px){.stage{grid-template-columns:36px minmax(0,1fr)}.stage .chip{grid-column:2;justify-self:start}.item{grid-template-columns:48px minmax(0,1fr)}.item .chip{grid-column:2;justify-self:start}}
 </style>
@@ -103,6 +137,7 @@ function home(){
   return [
     h("div",{class:"top"},h("h1",{text:"Factory Research Desk"}),h("span",{class:"asof",text:"as of "+D.asof})),
     h("p",{class:"lede",text:"Designing the agentic software factory, stage by stage. We are in research: sources go in, solid findings and ideas come out, and the design stages build on them."}),
+    h("a",{class:"scopecard",href:"#scope"},h("div",{},h("h2",{text:"Scope map"}),h("p",{class:"lede",style:"margin:2px 0 0;font-size:13.5px",text:`${D.scope.length} items: ${D.scope.filter(s=>s.st==="g").length} concluded, ${D.scope.filter(s=>s.st==="y").length} open, ${D.scope.filter(s=>s.st==="r").length} not researched`})),tlBar(D.scope)),
     h("ol",{class:"stages"}, STAGES.map(s=>{
       let note = s.why;
       if(s.k==="research") note = `${prim} sources · ${D.findings.length} findings · ${D.ideas.length} ideas · ${D.questions.length+D.gaps.length} open questions`;
@@ -154,6 +189,57 @@ function research(){
   return out;
 }
 
+
+const TL = {g:"Green: researched, with a conclusion", y:"Yellow: researched, no conclusion yet", r:"Red: not researched yet"};
+const AREAS = [...new Set(D.scope.map(s=>s.area))];
+const slug = a => "a-"+a.toLowerCase().replace(/[^a-z]+/g,"-");
+function tlBar(items){
+  const bar=h("div",{class:"tl",role:"img","aria-label":["g","y","r"].map(k=>items.filter(i=>i.st===k).length+" "+k).join(", ")});
+  ["g","y","r"].forEach(k=>{ const n=items.filter(i=>i.st===k).length; if(n) bar.append(h("i",{class:k,style:`width:${n/items.length*100}%`})); });
+  return bar;
+}
+function blk(area, extra=""){
+  const items=D.scope.filter(s=>s.area===area);
+  const c=k=>items.filter(i=>i.st===k).length;
+  const el=h("a",{class:"blk "+extra,href:"#scope"},
+    h("b",{text:area}), tlBar(items), h("small",{text:`${c("g")} green · ${c("y")} yellow · ${c("r")} red`}));
+  el.addEventListener("click",e=>{ e.preventDefault(); document.getElementById(slug(area))?.scrollIntoView({behavior:"smooth"}); });
+  return el;
+}
+function scopePage(){
+  const all=D.scope, c=k=>all.filter(i=>i.st===k).length;
+  const out=[h("a",{class:"back",href:"#home",text:"← Stages"}),
+    h("div",{},h("div",{class:"eyebrow",text:"Scope map"}),h("h1",{style:"font-size:28px",text:"What the factory covers"}),
+      h("p",{class:"lede",text:"Every area we must design, with a traffic light per item. Click an area to see its items."})),
+    h("div",{class:"tlleg"},
+      h("span",{},h("i",{class:"sw g"}),h("b",{text:String(c("g"))}),"concluded"),
+      h("span",{},h("i",{class:"sw y"}),h("b",{text:String(c("y"))}),"researched, open"),
+      h("span",{},h("i",{class:"sw r"}),h("b",{text:String(c("r"))}),"not researched")),
+    tlBar(all)];
+  out.push(h("section",{},h("h2",{text:"System map"}),
+    h("div",{class:"sys"},
+      h("div",{class:"main"},
+        h("div",{class:"lbl",text:"People"}),
+        h("div",{class:"layer l1"},h("div",{class:"blk people",text:"Engineers, in their own agent"}),h("div",{class:"blk people",text:"Everyone else, via Claude, ChatGPT, chat"}),h("div",{class:"blk people",text:"Requesters asking for features"})),
+        h("div",{class:"flowarrow",text:"↓"}),
+        h("div",{class:"lbl",text:"Doors"}), blk("Doors"),
+        h("div",{class:"flowarrow",text:"↓"}),
+        h("div",{class:"lbl",text:"Factory service"}),
+        h("div",{class:"layer l5"},blk("Intake & specs"),blk("Ways of working"),blk("Agents"),blk("Quality"),blk("Learning")),
+        h("div",{class:"flowarrow",text:"↓"}),
+        h("div",{class:"lbl",text:"Running it"}), blk("Operations"),
+        h("div",{class:"lbl",text:"Around it"}),
+        h("div",{class:"layer l2"},blk("Client delivery"),blk("Business"))),
+      h("div",{},h("div",{class:"lbl",text:"Across all"}),blk("Security & governance","tall")))));
+  out.push(h("section",{},h("h2",{text:"Items"}),
+    h("div",{class:"areas"}, AREAS.map(a=>{
+      const items=D.scope.filter(s=>s.area===a);
+      return h("div",{class:"area",id:slug(a)},h("h3",{},a,h("span",{class:"mono muted",style:"font:500 12px var(--f-mono)",text:String(items.length)})),
+        h("ul",{},items.map(i=>h("li",{},h("i",{class:"sw "+i.st,title:TL[i.st]}),h("span",{},i.item,h("em",{text:i.basis}))))));
+    }))));
+  return out;
+}
+
 function stagePage(s){
   const out=[h("a",{class:"back",href:"#home",text:"← Stages"}),
     h("div",{},h("div",{class:"eyebrow",text:"Stage "+s.n+" · "+STLBL[s.st]}),h("h1",{style:"font-size:28px",text:s.name}),h("p",{class:"lede",text:s.why}))];
@@ -163,11 +249,11 @@ function stagePage(s){
   return out;
 }
 
-const KEYS = ["home", ...STAGES.map(s=>s.k)];
+const KEYS = ["home","scope", ...STAGES.map(s=>s.k)];
 function route(){
   const k = KEYS.includes(location.hash.slice(1)) ? location.hash.slice(1) : "home";
   const app = document.getElementById("app");
-  app.replaceChildren(...(k==="home" ? home() : k==="research" ? research() : stagePage(STAGES.find(s=>s.k===k))));
+  app.replaceChildren(...(k==="home" ? home() : k==="scope" ? scopePage() : k==="research" ? research() : stagePage(STAGES.find(s=>s.k===k))));
   window.scrollTo(0,0);
 }
 window.addEventListener("hashchange", route);

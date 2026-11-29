@@ -70,9 +70,16 @@ for q in questions:
 gaps = [q for q in questions if int(q["id"][1:]) >= 11]
 questions = [q for q in questions if int(q["id"][1:]) < 11]
 
-data = dict(sources=sources, findings=findings, ideas=ideas, questions=questions, gaps=gaps,
+# ---- scope map
+scope = []
+for line in open(os.path.join(R, "SCOPE.md"), encoding="utf-8").read().split("\n"):
+    c = [x.strip() for x in line.strip().strip("|").split("|")]
+    if len(c) == 4 and c[2] in ("🟢", "🟡", "🔴"):
+        scope.append(dict(area=c[0], item=c[1], st={"🟢": "g", "🟡": "y", "🔴": "r"}[c[2]], basis=c[3]))
+
+data = dict(scope=scope, sources=sources, findings=findings, ideas=ideas, questions=questions, gaps=gaps,
             types=TYPES, asof="2026-11-29")
 tpl = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "desk-template.html"), encoding="utf-8").read()
 out = tpl.replace("/*DATA*/", json.dumps(data, ensure_ascii=False).replace("<", "\\u003c"))
 open(os.path.join(R, "desk.html"), "w", encoding="utf-8").write(out)
-print(f"desk.html: {len(sources)} sources, {len(findings)} findings, {len(ideas)} ideas, {len(questions)} questions, {len(gaps)} gaps")
+print(f"desk.html: {len(scope)} scope items, {len(sources)} sources, {len(findings)} findings, {len(ideas)} ideas, {len(questions)} questions, {len(gaps)} gaps")
