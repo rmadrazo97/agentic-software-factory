@@ -16,12 +16,12 @@ Every run has two halves. The **control half** is a row in Postgres: it waits fo
 | Job | Component | Licence · status | Used from |
 |---|---|---|---|
 | Run state, queue, timers | Postgres tables; workers claim rows with `SKIP LOCKED` *(unverified)* | PostgreSQL | Solo |
-| Sandbox on one host | Docker Engine. MicroVM by Docker Sandboxes (`sbx`), each with its own kernel and Docker daemon [S-259]; gVisor where there is no KVM *(unverified on Docker)* | `sbx` free, not stated open source [S-259]; gVisor Apache-2.0 *(unverified)* | Solo |
+| Sandbox on one host | Docker Engine. MicroVM by Docker Sandboxes (`sbx`), the default if it passes spike 1, each with its own kernel and Docker daemon [S-259]; gVisor where there is no KVM *(unverified on Docker)* | `sbx` free, not stated open source [S-259]; gVisor Apache-2.0 *(unverified)* | Solo |
 | Sandbox on a cluster | `agent-sandbox` with a gVisor or Kata RuntimeClass [S-260, S-262] | Apache-2.0 · Kubernetes SIG Apps, v1.x | SMB |
 | Egress | Envoy, one per sandbox ([identity](../identity/README.md)) | See identity | Solo |
 | Browsers | Pinned Playwright images inside the sandbox [S-276] | Apache-2.0 *(unverified)* | Solo |
 
-**Watch, not in v1:** DBOS (MIT, but free waiting is listed as an Enterprise feature [S-269]); Temporal [S-267]; E2B Embed (Apache-2.0, one machine, newer, host needs not read [S-253]); microsandbox (beta [S-259]); E2B cloud and Sprites (rented; Sprites networking not read [S-257]); Agent Substrate (very young [S-264]); memory snapshots (GKE only [S-262]); CRIU [S-265].
+**Watch, not in v1:** DBOS (MIT, but free waiting is listed as an Enterprise feature [S-269]); Temporal [S-267]; E2B Embed (Apache-2.0, one machine, newer, host needs not read [S-253]; the named fallback if `sbx` fails spike 1 or its terms change); microsandbox (beta [S-259]); E2B cloud and Sprites (rented; Sprites networking not read [S-257]); Agent Substrate (very young [S-264]); memory snapshots (GKE only [S-262]); CRIU [S-265].
 
 ## The run
 States: `queued → running ⇄ waiting → done | failed | cancelled`.
@@ -97,7 +97,7 @@ No pools in v1 for stacks above the sandbox size, GPU, Android (needs `/dev/kvm`
 |---|---|---|---|
 | Factory | Compose on a laptop to try it; one always-on Linux host with KVM for autonomous lanes | Same Compose file on the client's VM, or Line A | Helm on the client's cluster (Line B) |
 | Sandboxes | **Run**, same host: `docker`, `vm` | **Run**, same host. Line A: one VM per client, operated by us | `k8s`, Kata or gVisor |
-| Host without KVM | `gvisor` by a reviewed Policy; no nested Compose, so the app's CI tests | Choose a host with KVM | — |
+| Host without KVM | The run fails closed. `gvisor` only by a reviewed Policy; no nested Compose, so the app's CI tests | Choose a host with KVM | — |
 | State | Postgres container + nightly dump | The same, or managed Postgres | Client's Postgres |
 | Upgrades, backups | Client pulls the new image; backup built in | We do (Line A) | Client's platform team |
 | Heavy, mobile, GPU | App's CI | App's CI | App's CI |
@@ -169,12 +169,9 @@ Migration: `type: microvm` → `isolation: vm`; `type: container` → `isolation
 Not in this delta: a *pack* policy that sets `ceilings.isolation: container` (or `ceilings.egress: open`) where no local policy does would replace the built-in default and so loosen it.
 
 ## Spikes before build
-1. Can `sbx`, and Docker with gVisor, be locked to an outside Envoy? How does the service, a Compose container, drive `sbx` on the host?
+1. Can `sbx`, and Docker with gVisor, be locked to an outside Envoy? How does the service, a Compose container, drive `sbx` on the host? Record the `sbx` licence terms before the first paid install. If `sbx` cannot be locked to the proxy, spike E2B Embed.
 2. Cold resume time; host size for the factory plus one client stack.
 3. Source records: a Postgres queue library, gVisor on Docker.
 
 ## Open questions for the owner
-1. **Line A as one VM per client,** operated by us; rent only after a provider passes conformance. ADR-0001 says multi-tenant. Accept?
-2. **No live preview in v1:** reviewers get run evidence and the client's CI preview. ADR-0003 relies on previews for non-engineers. Enough?
-3. **Solo needs an always-on host with KVM;** a VPS without it gets `gvisor` and no nested Compose. Accept?
-4. **`sbx` as the default microVM on one host:** free, but not stated open source [S-259]. Accept, or spike E2B Embed (Apache-2.0, newer) first?
+None open: all four were closed on 2026-11-29 in the [decision log](../decisions/README.md), round 2, items 16 to 19.

@@ -2,6 +2,7 @@
 
 - **Status:** Accepted (2026-11-29)
 - **Date:** 2026-11-29
+- **Note (2026-11-29):** preview consequence reworded: v1 opens no live preview; see the [decision log](../decisions/README.md), round 2, item 17.
 - **Evidence:** [F-004](../../research/findings/F-004-one-server-thin-clients.md), [F-003](../../research/findings/F-003-three-lanes-one-factory.md)
 - **Replaces:** an earlier draft of this ADR that made OpenCode the base everyone would use.
 
@@ -22,6 +23,6 @@ People already have coding agents they like (Claude Code, Codex, Cursor, Copilot
 ## Consequences
 - Our code shrinks to the service, the CLI, the MCP server and the chat gateway, all over one API.
 - Clients keep their own tools, which lowers adoption friction and keeps us vendor-neutral.
-- Non-engineers never need a local dev setup: their work runs on factory runners and is checked through previews.
+- Non-engineers never need a local dev setup: their work runs on factory runners and is checked through run evidence on the pull request, plus the client's CI preview where one exists.
 - The MCP door is an attack surface for prompt injection (Q17); identity, contributor tiers and approval tiers must be enforced by the service, not by the client tool.
 - Agents in people's own tools won't follow our skills unless loaded; we ship skill packs and AGENTS.md for the major tools, and the gates catch the rest.

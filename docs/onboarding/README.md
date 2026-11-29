@@ -19,6 +19,8 @@ One skill with fixed scripts, run under the Runner limits and `Policy.ceilings`.
 
 A new codebase runs the same skill; step 3 is skipped. Nothing is applied silently.
 
+**Prerequisites checked in step 1** ([decision log](../decisions/README.md), round 2): the host can deliver the Runner's `isolation` (a KVM host for `vm`; otherwise runs fail closed unless a policy allows `gvisor`); if the client's CI builds preview environments, the report offers to link them as review evidence, since the factory opens no live previews in v1.
+
 ## 2. History analysis
 **What is computed** (per file, area and app; default window 24 months, 20,000 commits):
 - **Conventions:** commit and PR style, change size, review wait, branch flow.

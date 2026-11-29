@@ -77,3 +77,21 @@ I-012, I-018 and I-025 to I-028 were already adopted and are unchanged.
 **Bookkeeping beyond item 15:** I-035 to I-038 are marked adopted because the final onboarding design already uses them. I-039 stays a candidate: code-intelligence packs are deferred.
 
 **Net effect:** no new kind, field, component or ladder. Removed: the 30-day triage timer. Added: one level 3 check that identity already required, one `CODEOWNERS` sentence, two host conditions for Solo secrets.
+
+## Round 2
+
+> 2026-11-29 · Closes [open-items-2.md](drafts/open-items-2.md), from [decider 1](drafts/decider-1-round2.md) and [decider 2](drafts/decider-2-round2.md). They agree on all seven; the same rule applies to the two nuances, noted below. Onboarding is outside this pass.
+
+| # | Item | Decision | Why | Changed files |
+|---|---|---|---|---|
+| 16 | Line A tenancy | One VM (or namespace set) per client, operated by us. No pooled tenancy in v1; reopen when per-client patching hurts, near 20 clients | The cloud's VM is the tenant boundary, so the Core needs no tenancy code and both lines run the same Compose file (F-011) [S-348] | ADR-0001, runtime, STATUS |
+| 17 | Live previews | None in v1. Reviewers get run evidence on the pull request, plus the client's CI preview where one exists. Reopen `expose` on a named client need | No port is opened, so runtime invariant 2 has no exception [S-275] | ADR-0003, runtime |
+| 18 | Solo host without KVM | Autonomous lanes need one always-on Linux host with KVM. Without it the run fails closed; `gvisor` only by a reviewed Policy, no nested Compose, the app's CI tests. A laptop stays the way to try it | One default and one floor instead of per-host exceptions (runtime invariants 4, 5) [S-259, S-273] | runtime |
+| 19 | Default local microVM | `sbx`, if it passes spike 1. No E2B Embed spike first: it is the named fallback if `sbx` cannot be locked to the proxy or its terms change. Record the `sbx` licence terms before the first paid install | Free, nothing to operate [S-259]; five adapter verbs confine the lock-in (ADR-0002); E2B Embed's host needs are unread [S-253] | runtime |
+| 20 | Signals redaction default | Keep the built-in pattern mask. Presidio stays opt-in | No component, field or setting; opt-in only would send raw emails to the model provider [S-332] (F-014) | signals (pointer only) |
+| 21 | Cross-app items | Comments only; a person completes them. No per-item release state | The release step stays a stateless, client-owned CI job [S-322, S-323]; a wrong automatic "released" tells a customer something false [S-328] | signals (pointer only) |
+| 22 | Customer reply drafts | None. The factory drafts and sends nothing to customers in v1. Reopen only on a named client need | Drafting needs a support-tool credential and customer text inside a run; signals invariant 2 excludes both [S-314]. The reply queue is the support tool's feature [S-328] | signals (pointer only) |
+
+**Nuances.** Item 18: both deciders give the same Policy fallback; no difference. Item 19: decider 2's two conditions are taken (the default holds only if spike 1 passes; a licence check joins spike 1), because runtime invariant 9 already blocks shipping it unproven and the check is one line in an existing spike. Items 17 and 18: both deciders suggest an onboarding line (offer the client's CI preview; "host has KVM"). Not added here: the runtime health endpoint already reports KVM; the onboarding owner may add them.
+
+**Net effect:** no new component, field, adapter, store or spike. Removed: multi-tenancy as a Core concern.

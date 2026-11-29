@@ -97,6 +97,4 @@ Support tools react to an item being **completed or cancelled**, not to a label 
 | Misread S-315, S-318, S-325, S-321 | A | Corrected | S-316 alone supports "AI proposes, person verifies" |
 
 ## Owner questions
-1. Is the built-in pattern mask right as the default, or should redaction be opt-in only (lighter, but raw emails reach the model provider at triage)?
-2. Cross-app items get comments only and a person completes them. Acceptable, or is per-item release state worth building?
-3. Should the factory ever draft the customer reply for a person to send? v1 says no.
+None open: all three were closed on 2026-11-29 in the [decision log](../decisions/README.md), round 2, items 20 to 22.

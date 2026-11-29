@@ -56,7 +56,7 @@ Everything the factory must cover, with a traffic light per item. Updated with e
 | Operations | Portable factory runtime: one machine to cluster, containers | 🟢 | F-011 |
 | Operations | Agent runtime for idle-heavy, stateful work (suspend, resume, durable waits) | 🟢 | F-011 |
 | Quality | Booting client apps in containers to develop and test | 🟢 | F-007, F-011 |
-| Security & governance | One factory per client, or shared | 🟡 | Q5 |
+| Security & governance | One factory per client, or shared | 🟢 | Decision log (round 2): one factory per client; Line A one VM per client |
 | Security & governance | Data boundaries: keep code, history and identities from model providers | 🟢 | F-010 (onboarding design) |
 | Security & governance | Zero-trust access and 24/7 security agents | 🟡 | F-005 |
 | Security & governance | Agent identity and credentials: short-lived, scoped, attributed | 🟢 | F-013 |
