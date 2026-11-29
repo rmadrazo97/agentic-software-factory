@@ -53,6 +53,9 @@ Everything the factory must cover, with a traffic light per item. Updated with e
 | Learning | Benchmarks and model routing | 🟡 | F-001 |
 | Learning | Absorbing model and harness updates: pin, then pilot in shadow | 🟡 | Q21, S-165, I-020 |
 | Security & governance | Sandboxes and isolation (watch: live-forking sandboxes) | 🟡 | Q8, S-165 |
+| Operations | Portable factory runtime: one machine to cluster, containers | 🔴 | Q8 |
+| Operations | Agent runtime for idle-heavy, stateful work (suspend, resume, durable waits) | 🔴 | Q8 |
+| Quality | Booting client apps in containers to develop and test | 🟡 | F-007, Q8 |
 | Security & governance | One factory per client, or shared | 🟡 | Q5 |
 | Security & governance | Data boundaries: keep code, history and identities from model providers | 🟢 | F-010 (onboarding design) |
 | Security & governance | Zero-trust access and 24/7 security agents | 🟡 | F-005 |
