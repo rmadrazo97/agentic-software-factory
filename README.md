@@ -8,7 +8,7 @@ Design record for an agentic software factory framework, used to deliver softwar
 
 | Phase | Topic | Document | Status |
 |---|---|---|---|
-| 0 | Research intake & synthesis | [docs/00-research/](docs/00-research/) | Draft for review |
+| 0 | Research intake & synthesis | [docs/00-research/](docs/00-research/) | Complete, pending review; see [status](docs/00-research/04-research-status.md) |
 | 1 | Vision & positioning | [docs/01-vision.md](docs/01-vision.md) | Draft for review |
 | 2 | Actors & engagement journeys | `docs/02-actors-and-journeys.md` | Not started |
 | 3 | Factory operating model (stages, gates, artifacts) | `docs/03-operating-model.md` | Not started |

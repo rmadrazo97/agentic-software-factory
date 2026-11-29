@@ -1,5 +1,13 @@
 # The Economics of Autonomous Engineering: ROI in AI Software Factories (v3)
 
+> **Source card** · *ROI & maintenance economics*
+> - **Type:** Deep dive (English)
+> - **Covers:** Lifecycle cost, cost-ordered verification funnel, Day-2 AMS, compounding cost reduction, ROI scorecard
+> - **Maps to:** Economics, Verification, Day-2 workload
+> - **Overlaps:** Verification funnel also in `05-theory…`; trace→guardrail loop also in observability docs
+> - **Reliability notes:** Cost figures ($/task, −63%, 15–20% FinOps savings) unverified
+> - **Status:** verbatim content as provided; formatting normalized only
+
 Software factories succeed or fail on lifecycle economics. While generative models reduce initial code drafting costs to near zero, Day-2 operations—maintenance, telemetry triage, dependency updates, and bug remediation—consume 70% to 80% of total lifecycle expenditure. Unconstrained code generation creates comprehension debt, overwhelms human review capacity, and accelerates codebase fragmentation (*Wildwuchs*). True Return on Investment (ROI) requires balancing automated Day-1 development with autonomous Day-2 systems maintenance, while systematically using production usage to lower unit costs across the system.
 
 ---

@@ -1,5 +1,13 @@
 # Living Context & Scheduled Sweeps: The Evolving Quality Flywheel
 
+> **Source card** · *Living context & scheduled sweeps*
+> - **Type:** Deep dive (English)
+> - **Covers:** Living quality spec, sweep rules, context lifecycle (ingest → calibrate → graduate → crystallize → prune)
+> - **Maps to:** Learning plane, Context layer
+> - **Overlaps:** Overlaps `production-tracing.md`; unique part is the context lifecycle table (§3)
+> - **Reliability notes:** —
+> - **Status:** verbatim content as provided; formatting normalized only
+
 In autonomous software factories, stateless coding agents repeatedly solve the same edge cases and make the same architectural mistakes. Static instruction files rot quickly and bloat context windows. To build an engineering system that systematically compounds capability, teams combine three interlocking primitives: a **written sense of "good"** (a tiny, repo-level living spec), a **scheduled sweep** (a daily routine auditing production traces against that spec), and an **adaptive documentation lifecycle** (context engineering and doc-gardening that converts human taste into deterministic guardrails).
 
 ---

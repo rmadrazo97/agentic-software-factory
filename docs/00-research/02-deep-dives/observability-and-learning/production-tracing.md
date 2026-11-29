@@ -1,5 +1,13 @@
 # Production Tracing & Observability in Autonomous Software Factories
 
+> **Source card** · *Production tracing & observability*
+> - **Type:** Deep dive (English)
+> - **Covers:** Trace hierarchy mapped to the four-layer stack, trace selection, living quality spec, daily sweep, trace→guardrail flywheel, case-study table
+> - **Maps to:** Learning plane
+> - **Overlaps:** ~60% overlaps `living-context-and-trace-sweeps.md` (same spec template and sweep)
+> - **Reliability notes:** Assumes Langfuse; we need an OTel-neutral equivalent (ADR-0002)
+> - **Status:** verbatim content as provided; formatting normalized only
+
 In an autonomous AI software factory, production traces are not passive logs—they are the core operational substrate. When multi-agent systems execute complex development and maintenance workflows, prompt text and final git diffs alone are insufficient for governance. Full production traces capture every prompt version, retrieval payload, tool invocation, shell command, stdout/stderr, and model response across time. This continuous record enables both human engineers and automated observer agents to inspect runs step by step, calibrate system behavior, and convert runtime traces into deterministic defenses.
 
 ---

@@ -1,5 +1,13 @@
 # Agent Specs, Role Definitions, and Factory Soul: The Autonomous Engineering Constitution
 
+> **Source card** · *Agent specs & constitution*
+> - **Type:** Deep dive (English)
+> - **Covers:** AgentSpec schema, role templates (Triager/SRE, Implementer, Reviewer, FinOps), living constitution, graduation protocol
+> - **Maps to:** Control plane
+> - **Overlaps:** Living spec section duplicates the observability docs
+> - **Reliability notes:** Model names illustrative (`claude-3-7-sonnet`); some cited URLs unverified
+> - **Status:** verbatim content as provided; formatting normalized only
+
 In an industrial software factory, AI agents are not generic chatbots or unconstrained LLM loops—they function as autonomous software engineers executing within a shared organizational architecture. In traditional human engineering teams, maintaining high software craftsmanship, velocity, and architectural integrity requires a company culture: an onboarding manual, shared engineering values, clear role boundaries, and explicit standards for what to do and what to avoid. 
 
 When deploying autonomous agents across Day-1 development and Day-2 maintenance, organizations must codify this operational DNA into **Agent Specifications ("Agent Specs") and Behavioral Constitutions ("Agent Soul")**. Defined as code within a centralized Factory Control Plane, these specifications establish the values, responsibilities, runtime permissions, verification rituals, and living feedback loops that govern every automated employee in the factory fleet.

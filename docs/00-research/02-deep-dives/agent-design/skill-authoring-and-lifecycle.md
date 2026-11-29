@@ -1,5 +1,13 @@
 # Skill Authoring & Lifecycle Architecture in Autonomous Software Factories
 
+> **Source card** · *Skill authoring & lifecycle*
+> - **Type:** Deep dive (English)
+> - **Covers:** SKILL.md schema, crystallization flywheel, progressive loading, security rings, registry governance
+> - **Maps to:** Control plane, Context layer
+> - **Overlaps:** Git-as-a-skill example duplicates `git-and-version-history.md`
+> - **Reliability notes:** Skill format is Claude-style; must be made harness-neutral (ADR-0002)
+> - **Status:** verbatim content as provided; formatting normalized only
+
 In an autonomous software factory, **Skills** represent the standard operating procedures (SOPs), domain workflows, and tool execution recipes that agents use to perform specialized engineering work. Just as a company onboards human employees by training them on proven organizational processes, a software factory equips its agent fleet with standardized, versioned skills.
 
 Rather than being a static library, the factory operates as an adaptive ecosystem: it installs curated external skills, detects repetitive operational patterns from production traces and manager feedback, and autonomously crystallizes proven workflows into standardized, secure, and token-efficient skill packages.

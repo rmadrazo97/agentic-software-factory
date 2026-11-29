@@ -1,5 +1,13 @@
 # Git & Version History Management in Autonomous Software Factories
 
+> **Source card** · *Git & version history*
+> - **Type:** Deep dive (English)
+> - **Covers:** Dual-level commits/trailers, `.factory/` JSON state, branching & worktrees, PR audit dossier, git-lifecycle skill
+> - **Maps to:** Execution & Verification planes
+> - **Overlaps:** Skill packaging repeated in `skill-authoring-and-lifecycle.md`
+> - **Reliability notes:** GitHub/`gh`-specific; needs VCS-neutral form (ADR-0002)
+> - **Status:** verbatim content as provided; formatting normalized only
+
 In an autonomous software factory, version control is the primary operational boundary between machine-speed code generation and human-governed production software. As coding agent throughput scales—reaching dozens of pull requests per engineer daily and up to 9,000 merged PRs weekly in organizations like Stripe—unmanaged Git interactions trigger severe organizational gridlock: branch proliferation, git log pollution, commit spam, and review paralysis.
 
 To keep the core factory framework simple, maintainable, and adaptable, **Git and version history management is not implemented as complex proprietary engine code. Instead, it is authored and packaged as an installable, standardized Skill** (`skills/core/git-lifecycle/SKILL.md`). Packaging Git workflows as skills allows organizations to update branch lifecycles, commit conventions, and review templates declaratively without altering the factory's core orchestration harness.

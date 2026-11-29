@@ -1,6 +1,6 @@
 # Phase 0 — Research Synthesis
 
-> Status: **draft for review** · Inputs: the 7 documents in [`sources/`](sources/) · Next: answer the open questions in §8, then Phase 1 (Vision & Positioning).
+> Status: **complete — pending your review** · Inputs: [`01-landscape/`](01-landscape/) and [`02-deep-dives/`](02-deep-dives/) · What is still open: [04-research-status.md](04-research-status.md)
 
 This document distills the research into (1) a single thesis, (2) the recurring building blocks, (3) the principles we are inclined to adopt, (4) the tensions we must decide, and (5) the gaps the research does **not** cover but a consulting framework needs.
 
@@ -63,7 +63,7 @@ Two things run *through* the planes rather than sitting inside one:
 - **Day-1 (build)** and **Day-2 (operate/AMS)** are two *workloads* sharing the same machinery. Day-2 adds telemetry ingestion, an SRE role, FinOps, and circuit breakers.
 - **The four-layer agent stack** (Prompt → Context → Loop → Harness) is the *diagnostic lens* for any failure: fix it in the layer where it lives.
 
-Mapping to the source's "7-layer architecture" (sources-index §4.3): Ingestion = plane 1; Orchestrator/Factory-as-Code = plane 2; Zero-trust security = plane 6; Ephemeral execution and the external harness = planes 3–4; Model routing = plane 2; Telemetry & self-improvement = plane 5.
+Mapping to the source's "7-layer architecture" ([01-landscape/05 §4.3](01-landscape/05-theory-risks-and-reference-architecture.md)): Ingestion = plane 1; Orchestrator/Factory-as-Code = plane 2; Zero-trust security = plane 6; Ephemeral execution and the external harness = planes 3–4; Model routing = plane 2; Telemetry & self-improvement = plane 5.
 
 ---
 
@@ -112,13 +112,13 @@ Each principle states its rationale and source. Proposed default: **adopt unless
 | # | Decision | Options | Initial lean | Why it matters for you |
 |---|---|---|---|---|
 | D1 | **Autonomy level** | Dark factory ↔ governed factory ↔ assistive workshop | Governed, with a maturity ladder (L1 workshop → L3 governed autonomy) | Sets client risk, pricing, and liability |
-| D2 | **Delivery model** | (a) You run the factory and deliver software; (b) you install a factory at the client; (c) hybrid | Start with (a), productize toward (b) | Changes multi-tenancy, security, and the commercial model |
+| D2 | **Delivery model** | (a) You run the factory and deliver software; (b) you install a factory at the client; (c) hybrid | ✅ **Decided: both** ([ADR-0001](../adr/0001-two-delivery-models.md)) | Changes multi-tenancy, security, and the commercial model |
 | D3 | **Harness: build vs. adopt** | Claude Agent SDK / Claude Code headless; Mastra Factory (OSS); Warp/Factory.ai/Devin (SaaS); custom | Adopt an existing harness and own the control plane, skills, and learning loop | Ronacher: harnesses are stable and models improve underneath. Your IP is the *method*, not the runtime |
-| D4 | **Model strategy** | Single vendor vs. gateway with routing | Start single-vendor; design the AgentSpec so the model is a field, add routing once traces justify it | Avoids premature complexity while staying sovereign-ready |
+| D4 | **Model strategy** | Single vendor vs. gateway with routing | ✅ **Decided: vendor-neutral from day one** ([ADR-0002](../adr/0002-vendor-neutral-by-design.md)) | Avoids premature complexity while staying sovereign-ready |
 | D5 | **Sandbox substrate** | E2B (Firecracker), Modal (gVisor), Docker on own VMs, cloud dev envs | TBD by client constraints | Cost, data residency, client security reviews |
 | D6 | **Observability stack** | Langfuse (self-host/cloud), Arize, OTel-native | Langfuse self-hostable or OTel | Client data sovereignty; it is also the learning-loop substrate |
 | D7 | **Where control lives** | One factory control repo per client vs. shared core + client overlays | Shared `core/` + per-client overlay (`clients/<x>/`) | Lets learning compound *across* clients without leaking client data |
-| D8 | **Day-1 vs. Day-2 focus** | Greenfield builds, AMS/maintenance, or migrations first | Ask you (see §8) | AMS is recurring revenue and where the research puts the ROI |
+| D8 | **Day-1 vs. Day-2 focus** | Greenfield builds, AMS/maintenance, or migrations first | All four in scope; launch sequencing proposed in [01-vision §8](../01-vision.md) | AMS is recurring revenue and where the research puts the ROI |
 
 ---
 
@@ -149,7 +149,9 @@ None of this changes the *architectural* conclusions, which are consistent acros
 
 ---
 
-## 8. Open questions for you (blocking Phase 1)
+## 8. Open questions
+
+> **Answered 2026-11-29:** clients = startups, SMBs and enterprises; work = all four types; delivery = both lines; tooling = vendor-neutral. Items 5–6 are still open and are tracked in [01-vision §11](../01-vision.md).
 
 1. **Clients:** startups, SMBs, or enterprises? Regulated industries?
 2. **Work type first:** greenfield products, feature work on existing codebases, maintenance/AMS, or large migrations?
