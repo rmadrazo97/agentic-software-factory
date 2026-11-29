@@ -118,11 +118,85 @@ details[open] summary{border-bottom:1px solid var(--line)}
 .scopecard h2{font-size:18px}
 .scopecard .tl{width:180px}
 @media (max-width:700px){.sys{grid-template-columns:1fr}.layer.l5{grid-template-columns:repeat(2,minmax(0,1fr))}.layer.l1,.layer.l4,.layer.l3{grid-template-columns:1fr}.scopecard{grid-template-columns:1fr}.scopecard .tl{width:100%}}
+/* scope map v2 */
+.d{width:10px;height:10px;border-radius:50%;display:inline-block;flex:none;background:var(--none)}
+.d.g{background:var(--g)} .d.y{background:var(--y)} .d.r{background:var(--r)} .d.dim{opacity:.18}
+.nextbar{display:flex;flex-wrap:wrap;gap:8px 10px;align-items:baseline;padding:10px 14px;border:1px solid var(--accent);border-radius:8px;background:var(--accent-soft);font-size:14px}
+.nextpill{font:600 11px var(--f-display);letter-spacing:.08em;text-transform:uppercase;background:var(--accent);color:var(--panel);padding:2px 8px;border-radius:999px;white-space:nowrap}
+.toolbar{display:flex;flex-wrap:wrap;gap:10px;justify-content:space-between;align-items:center}
+.fchips{display:flex;flex-wrap:wrap;gap:6px}
+.fchip,.vt button{font:500 13px var(--f-body);display:inline-flex;gap:6px;align-items:center;border:1px solid var(--line);background:var(--panel);color:var(--ink);padding:6px 11px;border-radius:999px;cursor:pointer;min-height:34px}
+.fchip[aria-pressed="true"]{border-color:var(--ink);box-shadow:inset 0 0 0 1px var(--ink)}
+.fn{font:500 12px var(--f-mono);color:var(--muted)}
+.vt{display:flex;background:var(--panel-2);border-radius:999px;padding:3px;gap:2px}
+.vt button{border:0;background:transparent;min-height:30px;padding:4px 14px}
+.vt button[aria-pressed="true"]{background:var(--panel);box-shadow:0 1px 2px rgba(0,0,0,.12)}
+.map2{margin:0;display:grid;grid-template-columns:minmax(0,1fr) 168px;gap:12px 14px}
+.map2 .col{display:grid;gap:8px;min-width:0}
+.map2 .side{display:grid;align-content:start;gap:8px;min-width:0}
+.map2 .cap{grid-column:1/-1;font-size:13px;color:var(--muted)}
+.row4{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px}
+.row3{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+.row2{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+.who{border:1px dashed var(--line);border-radius:8px;padding:9px 10px;text-align:center;font-size:13.5px;background:var(--panel-2);display:grid;place-items:center;min-height:44px}
+.who.agent{border-color:var(--accent);color:var(--accent);background:var(--accent-soft);font:inherit;font-size:13.5px;cursor:pointer}
+.who.agent:hover{border-style:solid}
+.flow2{display:flex;align-items:center;justify-content:center;gap:8px;color:var(--muted);font:500 12px var(--f-mono);height:30px}
+.flow2 svg{width:10px;height:22px;flex:none}
+.ab,.door2{all:unset;box-sizing:border-box;cursor:pointer;background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:10px 12px;display:grid;gap:8px;align-content:start;min-width:0;transition:border-color .15s,transform .15s,opacity .15s}
+.ab:hover,.door2:hover{border-color:var(--accent)}
+.ab:focus-visible,.door2:focus-visible,.fchip:focus-visible,.vt button:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.ab.faded,.door2.faded{opacity:.35}
+.ab.next{border-color:var(--accent);box-shadow:0 0 0 1px var(--accent)}
+.ab.tall{height:auto;align-self:start}
+.nextpill.sm{justify-self:start;font-size:10px;padding:1px 7px}
+.sidenote{font-size:12px;color:var(--muted);border-left:2px dashed var(--line);padding-left:8px;align-self:start}
+.abh{display:flex;justify-content:space-between;gap:6px;align-items:flex-start}
+.abh b{font:600 15px/1.15 var(--f-display)}
+.dots{display:flex;flex-wrap:wrap;gap:4px}
+.abc{display:flex;gap:10px;font:500 12px var(--f-mono)}
+.abc .n{display:inline-flex;align-items:center;gap:4px} .abc .n::before{content:"";width:7px;height:7px;border-radius:2px;background:currentColor}
+.abc .n.cg{color:var(--g)} .abc .n.cy{color:var(--y)} .abc .n.cr{color:var(--r)}
+.door2{border-left:5px solid var(--none)} .door2.g{border-left-color:var(--g)} .door2.y{border-left-color:var(--y)} .door2.r{border-left-color:var(--r)}
+.dh{display:flex;gap:8px;align-items:center} .dh b{font:600 17px var(--f-display)}
+.door2 small{font-size:12px;color:var(--muted)}
+.svc{border:1.5px solid var(--line);border-radius:12px;padding:10px;display:grid;gap:8px;background:color-mix(in srgb,var(--panel-2) 45%,transparent)}
+.pipe2{display:grid;grid-template-columns:minmax(0,1fr) 14px minmax(0,1fr) 14px minmax(0,1fr) 14px minmax(0,1fr);gap:4px;align-items:stretch}
+.chev{display:grid;place-items:center;color:var(--muted);font-size:13px}
+.loop{display:grid;grid-template-columns:auto minmax(0,1fr);gap:10px;align-items:center}
+.loopl{font:500 12px var(--f-mono);color:var(--muted)}
+.dest{border:1.5px solid var(--ink);border-radius:8px;padding:10px;text-align:center;font:600 14px var(--f-display);letter-spacing:.02em}
+.tok{font:500 11.5px var(--f-mono);color:var(--accent);text-decoration:none;border:1px solid var(--line);border-radius:4px;padding:0 4px;white-space:nowrap}
+a.tok:hover{border-color:var(--accent)}
+.toks{display:flex;flex-wrap:wrap;gap:4px;margin-top:3px}
+#scrim{position:fixed;inset:0;background:rgba(0,0,0,.28);z-index:20}
+#drawer{position:fixed;z-index:21;background:var(--panel);color:var(--ink);box-shadow:-8px 0 30px rgba(0,0,0,.18);top:0;right:0;bottom:0;width:min(420px,100%);padding:calc(env(safe-area-inset-top,0px) + 16px) max(18px,env(safe-area-inset-right,0px)) calc(env(safe-area-inset-bottom,0px) + 18px) 18px;overflow-y:auto;transform:translateX(100%);transition:transform .18s ease}
+#drawer.open{transform:none}
+#drawer-close{float:right;all:unset;cursor:pointer;font-size:22px;line-height:1;padding:6px 10px;border-radius:6px;color:var(--muted)}
+#drawer-close:hover{background:var(--panel-2)} #drawer-close:focus-visible{outline:2px solid var(--accent)}
+#drawer h2{font-size:22px;margin:2px 0 10px}
+.nextwhy{font-size:13.5px;background:var(--accent-soft);padding:8px 10px;border-radius:6px;margin:10px 0 0}
+.dgroup{margin-top:14px} .dgroup h3{font:600 12px var(--f-display);letter-spacing:.08em;text-transform:uppercase;color:var(--muted);display:flex;gap:6px;align-items:center;margin-bottom:6px}
+.dgroup ul{list-style:none;margin:0;padding:0;display:grid;gap:8px}
+.dgroup li{padding:8px 10px;border:1px solid var(--line);border-radius:6px;font-size:14px;line-height:1.3}
+.area li .d{margin-top:4px} .area li em{font-style:normal;display:flex;flex-wrap:wrap;gap:4px;margin-top:3px}
+@media (max-width:760px){
+  .map2{grid-template-columns:1fr}
+  .row4{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .row3{grid-template-columns:1fr}
+  .pipe2{grid-template-columns:1fr}.chev{transform:rotate(90deg);height:14px}
+  .loop{grid-template-columns:1fr}
+  .map2 .side{grid-row:auto}
+  #drawer{top:auto;left:0;width:100%;max-height:78vh;border-radius:14px 14px 0 0;transform:translateY(100%);box-shadow:0 -8px 30px rgba(0,0,0,.2)}
+}
+@media (prefers-reduced-motion:reduce){#drawer,.ab,.door2{transition:none}}
 a:focus-visible,summary:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 @media (max-width:560px){.stage{grid-template-columns:36px minmax(0,1fr)}.stage .chip{grid-column:2;justify-self:start}.item{grid-template-columns:48px minmax(0,1fr)}.item .chip{grid-column:2;justify-self:start}}
 </style>
 
 <div class="wrap" id="app"></div>
+<div id="scrim" hidden></div>
+<aside id="drawer" hidden role="dialog" aria-modal="true" aria-labelledby="drawer-title"><button id="drawer-close" type="button" aria-label="Close">×</button><div id="drawer-body"></div></aside>
 
 <script>
 const D = /*DATA*/;
@@ -200,63 +274,118 @@ function research(){
 }
 
 
-const TL = {g:"Green: researched, with a conclusion", y:"Yellow: researched, no conclusion yet", r:"Red: not researched yet"};
+const TL = {g:"Concluded", y:"Researched, open", r:"Not researched"};
 const AREAS = [...new Set(D.scope.map(s=>s.area))];
 const slug = a => "a-"+a.toLowerCase().replace(/[^a-z]+/g,"-");
+let FILTER = "all";
 function tlBar(items){
-  const bar=h("div",{class:"tl",role:"img","aria-label":["g","y","r"].map(k=>items.filter(i=>i.st===k).length+" "+k).join(", ")});
+  const bar=h("div",{class:"tl",role:"img","aria-label":["g","y","r"].map(k=>items.filter(i=>i.st===k).length+" "+TL[k].toLowerCase()).join(", ")});
   ["g","y","r"].forEach(k=>{ const n=items.filter(i=>i.st===k).length; if(n) bar.append(h("i",{class:k,style:`width:${n/items.length*100}%`})); });
   return bar;
 }
-function blk(area, extra=""){
+function basisLinks(basis){
+  const f=document.createDocumentFragment();
+  basis.split(/,\s*/).filter(t=>t&&t!=="—").forEach((tok,i)=>{
+    if(i) f.append(" ");
+    const key = /^Q\d+/.test(tok) ? "Q" : tok;
+    const url = D.links[key];
+    f.append(url ? h("a",{class:"tok",href:url,target:"_blank",rel:"noopener",text:tok}) : h("span",{class:"tok",text:tok}));
+  });
+  return f;
+}
+const arrowSvg = () => { const ns="http://www.w3.org/2000/svg"; const s=document.createElementNS(ns,"svg"); s.setAttribute("viewBox","0 0 12 20"); s.setAttribute("aria-hidden","true"); s.innerHTML='<line x1="6" y1="0" x2="6" y2="14" stroke="currentColor" stroke-width="1.6"/><polygon points="1,13 11,13 6,20" fill="currentColor"/>'; return s; };
+const flow = label => h("div",{class:"flow2"},arrowSvg(),h("span",{text:label}));
+function areaBlock(area, opts={}){
   const items=D.scope.filter(s=>s.area===area);
+  const next = D.next && D.next.area===area;
+  const dots=h("div",{class:"dots","aria-hidden":"true"}, items.map(i=>h("i",{class:"d "+i.st+(FILTER!=="all"&&FILTER!==i.st?" dim":"")})));
   const c=k=>items.filter(i=>i.st===k).length;
-  const el=h("a",{class:"blk "+extra,href:"#scope"},
-    h("b",{text:area}), tlBar(items), h("small",{text:`${c("g")} green · ${c("y")} yellow · ${c("r")} red`}));
-  el.addEventListener("click",e=>{ e.preventDefault(); document.getElementById(slug(area))?.scrollIntoView({behavior:"smooth"}); });
-  return el;
+  const match = FILTER==="all" ? items.length : c(FILTER);
+  const b=h("button",{type:"button",class:"ab"+(opts.tall?" tall":"")+(next?" next":"")+(FILTER!=="all"&&!match?" faded":""),"aria-label":`${area}: ${c("g")} concluded, ${c("y")} open, ${c("r")} not researched. Open details.`},
+    next?h("span",{class:"nextpill sm",text:"Next up"}):null, h("span",{class:"abh"},h("b",{text:area})),
+    dots,
+    h("span",{class:"abc"},[["g","cg"],["y","cy"],["r","cr"]].filter(([k])=>c(k)).map(([k,cl])=>h("span",{class:"n "+cl,title:TL[k]},String(c(k))))));
+  b.addEventListener("click",()=>openDrawer(area,b));
+  return b;
 }
-
-function door(item,name,sub){
+function doorBox(item,name,sub){
   const s=D.scope.find(x=>x.item===item)||{st:"r"};
-  const el=h("a",{class:"blk door "+s.st,href:"#scope",title:TL[s.st]},h("b",{},h("i",{class:"sw "+s.st}),name),h("small",{text:sub}));
-  el.addEventListener("click",e=>{e.preventDefault();document.getElementById(slug("Doors"))?.scrollIntoView({behavior:"smooth"});});
-  return el;
+  const b=h("button",{type:"button",class:"door2 "+s.st+(FILTER!=="all"&&FILTER!==s.st?" faded":""),"aria-label":`${name} door: ${TL[s.st]}. Open details.`},
+    h("span",{class:"dh"},h("i",{class:"d "+s.st}),h("b",{text:name})),h("small",{text:sub}));
+  b.addEventListener("click",()=>openDrawer("Doors",b));
+  return b;
 }
-function doorInline(item,label){ const s=D.scope.find(x=>x.item===item)||{st:"r"}; return h("span",{class:"di"},h("i",{class:"sw "+s.st}),label); }
+function who(text, cls=""){
+  if(cls!=="agent") return h("div",{class:"who "+cls,text});
+  const b=h("button",{type:"button",class:"who agent","aria-label":"Factory agents: open requests from agents in Intake & specs"},text);
+  b.addEventListener("click",()=>openDrawer("Intake & specs",b)); return b;
+}
+let lastFocus=null;
+function openDrawer(area, from){
+  lastFocus=from;
+  const items=D.scope.filter(s=>s.area===area);
+  const groups=[["r","Not researched"],["y","Researched, open"],["g","Concluded"]];
+  const dr=document.getElementById("drawer"), body=document.getElementById("drawer-body");
+  body.replaceChildren(
+    h("div",{class:"eyebrow",text:"Scope area"}), h("h2",{id:"drawer-title",text:area}), tlBar(items),
+    ...(D.next&&D.next.area===area ? [h("p",{class:"nextwhy"},h("b",{text:"Next up. "}),D.next.why)] : []),
+    ...groups.filter(([k])=>items.some(i=>i.st===k)).map(([k,label])=>{ const g=items.filter(i=>i.st===k);
+      return h("section",{class:"dgroup"},h("h3",{},h("i",{class:"d "+k}),label+" · "+g.length),
+        h("ul",{},g.map(i=>h("li",{},h("span",{text:i.item}),h("span",{class:"toks"},basisLinks(i.basis))))));
+    }));
+  dr.hidden=false; document.getElementById("scrim").hidden=false;
+  requestAnimationFrame(()=>dr.classList.add("open"));
+  document.getElementById("drawer-close").focus();
+}
+function closeDrawer(){
+  const dr=document.getElementById("drawer"); if(dr.hidden) return;
+  dr.classList.remove("open"); document.getElementById("scrim").hidden=true;
+  setTimeout(()=>{dr.hidden=true;},180);
+  if(lastFocus) lastFocus.focus();
+}
+document.addEventListener("keydown",e=>{ if(e.key==="Escape") closeDrawer(); });
+let VIEW="map";
 function scopePage(){
   const all=D.scope, c=k=>all.filter(i=>i.st===k).length;
+  const chip=(k,label,n)=>{ const b=h("button",{type:"button",class:"fchip "+k,"aria-pressed":String(FILTER===k)},k!=="all"?h("i",{class:"d "+k}):null,label,h("span",{class:"fn",text:String(n)})); b.addEventListener("click",()=>{FILTER=k;route(true);}); return b; };
+  const vbtn=(k,label)=>{ const b=h("button",{type:"button","aria-pressed":String(VIEW===k),text:label}); b.addEventListener("click",()=>{VIEW=k;route(true);}); return b; };
   const out=[h("a",{class:"back",href:"#home",text:"← Stages"}),
     h("div",{},h("div",{class:"eyebrow",text:"Scope map"}),h("h1",{style:"font-size:28px",text:"What the factory covers"}),
-      h("p",{class:"lede",text:"Every area we must design, with a traffic light per item. Click an area to see its items."})),
-    h("div",{class:"tlleg"},
-      h("span",{},h("i",{class:"sw g"}),h("b",{text:String(c("g"))}),"concluded"),
-      h("span",{},h("i",{class:"sw y"}),h("b",{text:String(c("y"))}),"researched, open"),
-      h("span",{},h("i",{class:"sw r"}),h("b",{text:String(c("r"))}),"not researched")),
+      h("p",{class:"lede",text:"How work flows through the factory. Tap any block for its items."})),
+    D.next ? h("div",{class:"nextbar"},h("span",{class:"nextpill",text:"Next up"}),h("b",{text:D.next.area}),h("span",{class:"muted",text:D.next.why})) : null,
+    h("div",{class:"toolbar"},
+      h("div",{class:"fchips",role:"group","aria-label":"Filter by status"},chip("all","All",all.length),chip("g","Concluded",c("g")),chip("y","Open",c("y")),chip("r","Not researched",c("r"))),
+      h("div",{class:"vt",role:"group","aria-label":"View"},vbtn("map","Map"),vbtn("list","List"))),
     tlBar(all)];
-  out.push(h("section",{},h("h2",{text:"System map"}),
-    h("div",{class:"sys"},
-      h("div",{class:"main"},
+  if(VIEW==="map"){
+    out.push(h("figure",{class:"map2"},
+      h("div",{class:"col"},
         h("div",{class:"lbl",text:"Who asks"}),
-        h("div",{class:"layer l4"},h("div",{class:"blk people",text:"Engineers, in their own agent"}),h("div",{class:"blk people",text:"Everyone else, via Claude, ChatGPT, chat"}),h("div",{class:"blk people",text:"Requesters asking for features"}),h("div",{class:"blk people agent",text:"Factory agents filing bugs and improvements"})),
-        h("div",{class:"flowarrow",text:"↓"}),
+        h("div",{class:"row4"},who("Engineers"),who("Anyone in the company"),who("Requesters"),who("Factory agents","agent")),
+        flow("ask · build · propose"),
         h("div",{class:"lbl",text:"Doors"}),
-        h("div",{class:"layer l3"},door("CLI for engineers","CLI","engineers, from their own agent"),door("MCP for everyone else","MCP","from Claude, ChatGPT, Cursor"),door("Chat: Slack, Teams, Telegram","Chat","Slack · Teams · Telegram")),
-        h("div",{class:"doorshared"},"All doors share: one API · ",doorInline("Identity: act as the person who asked","identity")," · ",doorInline("Setup by company size","setup by company size")),
-        h("div",{class:"flowarrow",text:"↓"}),
-        h("div",{class:"lbl",text:"Factory service"}),
-        h("div",{class:"layer l5"},blk("Intake & specs"),blk("Ways of working"),blk("Agents"),blk("Quality"),blk("Learning")),
-        h("div",{class:"flowarrow",text:"↓"}),
-        h("div",{class:"lbl",text:"Running it"}), blk("Operations"),
-        h("div",{class:"lbl",text:"Around it"}),
-        h("div",{class:"layer l2"},blk("Client delivery"),blk("Business"))),
-      h("div",{},h("div",{class:"lbl",text:"Across all"}),blk("Security & governance","tall")))));
-  out.push(h("section",{},h("h2",{text:"Items"}),
-    h("div",{class:"areas"}, AREAS.map(a=>{
-      const items=D.scope.filter(s=>s.area===a);
-      return h("div",{class:"area",id:slug(a)},h("h3",{},a,h("span",{class:"mono muted",style:"font:500 12px var(--f-mono)",text:String(items.length)})),
-        h("ul",{},items.map(i=>h("li",{},h("i",{class:"sw "+i.st,title:TL[i.st]}),h("span",{},i.item,h("em",{text:i.basis}))))));
-    }))));
+        h("div",{class:"row3"},doorBox("CLI for engineers","CLI","from their own agent"),doorBox("MCP for everyone else","MCP","Claude, ChatGPT, Cursor"),doorBox("Chat: Slack, Teams, Telegram","Chat","Slack · Teams · Telegram")),
+        flow("one API"),
+        h("div",{class:"svc"},
+          h("div",{class:"lbl",text:"Factory service"}),
+          h("div",{class:"pipe2"},areaBlock("Intake & specs"),h("span",{class:"chev","aria-hidden":"true",text:"→"}),areaBlock("Ways of working"),h("span",{class:"chev","aria-hidden":"true",text:"→"}),areaBlock("Agents"),h("span",{class:"chev","aria-hidden":"true",text:"→"}),areaBlock("Quality")),
+          h("div",{class:"loop"},h("span",{class:"loopl"},"↺ learns from every run",h("br"),"↺ agents file new requests"),areaBlock("Learning"))),
+        flow("runs on"),
+        areaBlock("Operations"),
+        flow("ships to"),
+        h("div",{class:"dest",text:"Client's code and production"}),
+        h("div",{class:"lbl",text:"Around the factory"}),
+        h("div",{class:"row2"},areaBlock("Client delivery"),areaBlock("Business"))),
+      h("div",{class:"side"},h("div",{class:"lbl",text:"Across everything"}),areaBlock("Security & governance",{tall:true}),h("div",{class:"sidenote",text:"Applies to every layer: who may ask, what agents can touch, what ships."})),
+      h("figcaption",{class:"cap",text:"Requests enter through three doors, pass the factory's lanes, agents and quality gates, and ship to the client. Agents and learning feed back in."})));
+  } else {
+    out.push(h("div",{class:"areas"}, AREAS.map(a=>{
+      const items=D.scope.filter(s=>s.area===a && (FILTER==="all"||s.st===FILTER));
+      if(!items.length) return null;
+      return h("div",{class:"area",id:slug(a)},h("h3",{},a,h("span",{class:"fn",text:String(items.length)})),
+        h("ul",{},items.map(i=>h("li",{},h("i",{class:"d "+i.st,title:TL[i.st]}),h("span",{},i.item,h("em",{},basisLinks(i.basis)))))));
+    })));
+  }
   return out;
 }
 
@@ -270,12 +399,14 @@ function stagePage(s){
 }
 
 const KEYS = ["home","scope", ...STAGES.map(s=>s.k)];
-function route(){
+function route(keep){
   const k = KEYS.includes(location.hash.slice(1)) ? location.hash.slice(1) : "home";
   const app = document.getElementById("app");
   app.replaceChildren(...(k==="home" ? home() : k==="scope" ? scopePage() : k==="research" ? research() : stagePage(STAGES.find(s=>s.k===k))));
-  window.scrollTo(0,0);
+  if(!keep) window.scrollTo(0,0);
 }
-window.addEventListener("hashchange", route);
+window.addEventListener("hashchange", ()=>{ closeDrawer(); route(); });
+document.getElementById("scrim").addEventListener("click", closeDrawer);
+document.getElementById("drawer-close").addEventListener("click", closeDrawer);
 route();
 </script>

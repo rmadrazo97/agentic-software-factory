@@ -6,6 +6,8 @@ Everything the factory must cover, with a traffic light per item. Updated with e
 - 🟡 **Yellow:** researched, no conclusion yet
 - 🔴 **Red:** not researched yet
 
+> **Next up:** Intake & specs | Every lane and gate assumes a good spec, and turning client intent into specs (Q1) and onboarding existing code (Q2) are still red.
+
 | Area | Item | Status | Basis |
 |---|---|---|---|
 | Ways of working | Three lanes: autonomous development, autonomous maintenance, human hours | 🟢 | F-003 |

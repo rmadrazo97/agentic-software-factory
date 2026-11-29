@@ -80,7 +80,17 @@ for line in open(os.path.join(R, "SCOPE.md"), encoding="utf-8").read().split("\n
     if len(c) == 4 and c[2] in ("🟢", "🟡", "🔴"):
         scope.append(dict(area=c[0], item=c[1], st={"🟢": "g", "🟡": "y", "🔴": "r"}[c[2]], basis=c[3]))
 
-data = dict(scope=scope, sources=sources, findings=findings, ideas=ideas, questions=questions, gaps=gaps,
+nxt = re.search(r"\*\*Next up:\*\*\s*([^|\n]+)\|\s*([^\n]+)", open(os.path.join(R, "SCOPE.md"), encoding="utf-8").read())
+next_up = dict(area=nxt.group(1).strip(), why=nxt.group(2).strip()) if nxt else None
+# ---- link map for basis tokens
+links = {s["id"]: s["url"] for s in sources}
+for f in glob.glob(os.path.join(R, "findings", "F-*.md")) + glob.glob(os.path.join(R, "ideas", "I-*.md")):
+    links[os.path.basename(f)[:5]] = GH + os.path.relpath(f, REPO)
+for f in glob.glob(os.path.join(REPO, "docs", "adr", "*.md")):
+    links["ADR-" + os.path.basename(f)[:4]] = GH + os.path.relpath(f, REPO)
+links["Q"] = GH + "research/STATUS.md"
+
+data = dict(scope=scope, next=next_up, links=links, sources=sources, findings=findings, ideas=ideas, questions=questions, gaps=gaps,
             types=TYPES, asof="2026-11-29")
 tpl = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "desk-template.html"), encoding="utf-8").read()
 out = tpl.replace("/*DATA*/", json.dumps(data, ensure_ascii=False).replace("<", "\\u003c"))
