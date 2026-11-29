@@ -1,0 +1,34 @@
+apiVersion: asf.dev/v1alpha1
+kind: Policy
+metadata:
+  name: acme
+spec:
+  levels:                              # F-005
+    ship: ["@acme/engineering"]
+    build: ["@acme/design", "@acme/product"]
+    propose: ["*"]
+  areas:
+    - paths: ["apps/marketing/**"]
+      ship: ["@acme/marketing"]         # replaces the Ship teams for these paths
+    - paths: ["services/billing/**", "db/migrations/**"]
+      ship: ["@acme/billing-owners"]
+      maxTier: full-review              # always a human review
+  mergeTiers:                          # F-006: fixed checks only
+    autoMerge:
+      paths: ["docs/**", "apps/marketing/content/**"]
+      maxLines: 80
+      require: [ci-green, ai-review-pass]
+    approveMerge:
+      maxLines: 400
+      require: [ci-green, ai-review-pass, preview-deployed]
+  ceilings:
+    tools: [github, playwright, sentry]
+    egress: package-mirrors
+    allowHosts: [api.stripe.com]
+    maxTurns: 60
+    maxBudgetUsd: 10
+    timeoutMinutes: 45
+    maxOpenPRs: 10
+  packs:
+    allow:
+      - https://github.com/asf-packs/*

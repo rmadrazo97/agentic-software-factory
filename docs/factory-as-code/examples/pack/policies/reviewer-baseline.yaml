@@ -1,0 +1,9 @@
+# Optional. A factory opts in with `policies: [review-kit:reviewer-baseline]`.
+apiVersion: asf.dev/v1alpha1
+kind: Policy
+metadata:
+  name: reviewer-baseline
+spec:
+  ceilings:
+    egress: none
+    maxBudgetUsd: 3

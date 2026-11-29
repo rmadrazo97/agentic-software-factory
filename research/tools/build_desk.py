@@ -38,6 +38,7 @@ SUMMARY = {
     "F-006": "Fixed checks decide how far each change can go: auto-merge, one-click approve or full review; a model can only add review. Rules and agents earn trust in shadow mode. Humans get a short brief, not a diff.",
     "F-007": "The framework ships a method, not test tools. Per project the factory saves its own verify skills, writes a validation contract before code, turns live checks into fixed tests, and attaches screenshots and video from real runs.",
     "F-008": "Triage each request on size and risk and route it to the smallest path (Direct, Brief, Spec, Program). Ask only what the repo can't answer. Write a short delta spec linked to tests. All as skills.",
+    "F-009": "The factory is a .factory/ folder of YAML and Markdown: 4 kinds (Factory, Agent, Policy, Pack), one reuse mechanism, guardrails that only tighten and are read from the protected branch, git packs pinned in a lockfile.",
     "F-004": "Doors, not a harness. The factory is a headless service; people use their own agents (Claude Code, Codex, Cursor, Claude, ChatGPT) and reach it through a CLI, a remote MCP server and a chat gateway. Harnesses only run the autonomous lanes.",
 }
 findings = []

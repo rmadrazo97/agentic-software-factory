@@ -1,0 +1,170 @@
+# Factory as Code — manifest spec (v1alpha1)
+
+> Final spec, 2026-11-29, from [draft v0](drafts/v0.md) and reviews A, B, C in `drafts/`. `asf.dev` is a placeholder API group.
+
+## Summary
+A factory is defined by a few YAML and Markdown files in `.factory/`, reviewed in git like Kubernetes or Compose files. Manifests **declare** packs, runners, lanes, agents and guardrails. Skills, harnesses and the service **do** the work.
+
+## Design rules
+1. **One envelope:** `apiVersion`, `kind`, `metadata.name`, `spec`. No `status`, labels or owner fields in files [S-200, S-208].
+2. **Strict schemas.** One JSON Schema per kind. Unknown keys are errors. There are no extension keys [S-202, S-218].
+3. **Data, not templates.** No templating, variables or interpolation. One reuse mechanism: `extends` [S-204, S-193].
+4. **Settings request; guardrails bound.** A setting above a guardrail fails validation. It is never clamped [S-191, S-198].
+5. **Content stays in its own files.** A prompt is the Markdown body of an agent file. Skills are plain Agent Skills folders [S-210]. References are explicit names, never globs [S-204].
+6. **Manifest plus lockfile.** Packs are pinned to a tag, and the lock records the exact commit and content hash [S-209, S-214, S-215].
+7. **Guardrails come from the protected branch,** never from the pull request that changes them (F-006).
+8. **Apply is all-or-nothing** and the last valid version stays live [S-190].
+9. **Processes live in skills,** not in manifests or framework code (ADR-0003, F-007, F-008).
+10. **Capabilities, not vendors:** `model: tier/coding-mid`, mapped per deployment (ADR-0002).
+
+## File layout
+```
+.factory/
+  factory.yaml             # kind: Factory (exactly one)
+  factory.lock             # generated, committed, never hand-edited
+  agents/<name>.md         # kind: Agent: YAML frontmatter + prompt body
+  policies/<name>.yaml     # kind: Policy (guardrails)
+  skills/<name>/SKILL.md   # plain Agent Skills
+```
+Names are DNS labels (`a-z`, `0-9`, `-`). `metadata.name` must equal the file name. One YAML document per file. Review routing uses `CODEOWNERS`.
+
+## Kinds
+
+### Factory
+| Field (`spec.`) | Type | Required | Meaning |
+|---|---|---|---|
+| `packs.<alias>` | `{git, ref}` | no | `git`: HTTPS URL. `ref`: tag `vX.Y.Z` or full commit SHA. No branches |
+| `policies` | list of Policy refs | no | Guardrails in force. Every local policy file must be listed |
+| `runners.<name>` | Runner | yes, incl. `default` | How agents run |
+| `lanes.<name>` | Lane | yes, ≥1 | Who starts work (F-003) |
+
+**Runner:** `harness: {type, version}` (required; type is `opencode`, `claude-agent-sdk`, `codex-exec` or `goose`; version is exact), `model` (required, `tier/<name>`), `sandbox: {type: container|microvm, egress: none|package-mirrors|open, allowHosts: [host]}` (default `container`, `package-mirrors`), `limits: {maxTurns, maxBudgetUsd, timeoutMinutes}`.
+
+**Lane:** `triggers` (required; any of `backlog`, `schedule`, `request`, `alert`, `ci-failure`, `dependency-update`, `security-update`, `session`), `agent` (Agent ref; required unless `triggers` is only `session`), `intake` (Skill ref, F-008), `maxOpenPRs` (review budget).
+
+Autonomous lanes never approve their own gates: a service invariant, not a field.
+
+### Agent
+| Field (`spec.`) | Type | Required | Meaning |
+|---|---|---|---|
+| `extends` | Agent ref into a pack | no | Preset to inherit from |
+| `description` | string | no | One line |
+| `runner` | runner name | no | Default: `default` |
+| `skills` | list of Skill refs | no | Skills loaded for this role |
+| `tools` | list of names | no | Tool/MCP server names registered in the service |
+| *(body)* | Markdown | yes, unless `extends` | The prompt |
+
+### Policy
+| Field (`spec.`) | Type | Meaning |
+|---|---|---|
+| `levels.{ship,build,propose}` | list of host teams | Permission levels (F-005). `"*"` means linked organisation members |
+| `areas[]` | `{paths, ship, build, maxTier}` | For these paths, `ship`/`build` replace the level's teams. `maxTier`: `approve-merge` or `full-review` |
+| `mergeTiers.autoMerge` | `{paths, maxLines, require}` | What may merge with no human (F-006) |
+| `mergeTiers.approveMerge` | `{maxLines, require}` | What may merge with one click |
+| `ceilings` | `{tools, egress, allowHosts, maxTurns, maxBudgetUsd, timeoutMinutes, maxOpenPRs}` | Upper bounds on Runner, Lane and Agent settings |
+| `packs.allow` | list of git URL patterns | Trusted pack sources |
+
+All fields are optional. Anything not matched by a merge tier gets full review. Merge tiers use fixed checks only (paths, size, status checks); a model may raise a change to more review, never lower it.
+
+### Pack
+`pack.yaml` at the root of a pack repo: `metadata.name` plus `spec.description` and `spec.requires.api` (required, for example `asf.dev/v1alpha1`).
+
+## References
+`ref := [<pack-alias>:]<name>`
+- A bare name is local: `checkout-flow` is `.factory/skills/checkout-flow/`.
+- `core:verify` is `skills/verify/` in the pack with alias `core`. The alias must equal the pack's `metadata.name`.
+- The field decides the kind (`skills` → Skill, `agent` → Agent, `policies` → Policy).
+- Inside a pack, a bare name means the same pack.
+- A dangling reference is an error.
+
+## Reuse and merging
+Reuse order: reference a pack's agents directly; `extends` one to change it; otherwise copy the file. `extends` is single-parent and one level deep: pack agents cannot extend. All listed policies apply together.
+
+| What | Rule |
+|---|---|
+| Agent scalar (`description`, `runner`) | **replace** if set locally, else inherited |
+| Agent list (`skills`, `tools`) | **replace** the whole list if set locally. Lists never merge |
+| Agent Markdown body | **replace** if non-empty, else inherited |
+| Policy `levels.*`, area `ship`/`build` per path | **intersect** |
+| Policy `areas` | **union** of entries; `maxTier` takes the **most reviewed** |
+| Policy `mergeTiers.*.paths`, `ceilings.tools`, `ceilings.allowHosts`, `packs.allow` | **intersect** |
+| Policy `mergeTiers.*.require` | **union** |
+| Policy `maxLines`, `ceilings.max*`, `timeoutMinutes` | **min** |
+| Policy `ceilings.egress` | **min** in the order `none` < `package-mirrors` < `open` |
+
+A policy that leaves a field unset adds no constraint. If no policy sets it, the built-in default applies. No field uses **max**: there is no way to loosen.
+
+## Settings and guardrails
+**Settings** are Factory and Agent fields; local wins over pack. **Guardrails** are every field of `Policy`. They live in `.factory/policies/` and in pack `policies/`, and combine by the table above, so adding a policy can only tighten.
+
+- Validation fails if a setting exceeds a ceiling: an unlisted tool, wider egress, a higher limit, a pack outside `packs.allow`.
+- For each pull request the service reads policies, `CODEOWNERS` and `factory.lock` from the **merge base on the protected default branch**, never from the PR head.
+- Built-in always-human paths: `.factory/**`, `.github/**`, `CODEOWNERS`. No file can remove them. Agent credentials cannot approve or merge them.
+- Missing data fails closed.
+- Built-in defaults with no policy: everyone Propose, repository writers Build, nothing auto-merges, egress `package-mirrors`, only official packs allowed.
+- Manifests have no field for secrets. Credentials stay in the service.
+
+## Packs
+A pack is a git repo with `pack.yaml`, `agents/`, `skills/` and `policies/`. The version is a SemVer tag; publishing is `git tag`. Packs cannot depend on packs, so there is no resolver and there are no version ranges. A bot opens update PRs.
+
+**Trust.** The pack's URL must match `packs.allow`, read from the protected branch. There are no signatures in v1alpha1: the pinned commit and content hash give integrity, and every lock change is an always-human path. Pack skills run only inside the runner sandbox. Pack policies can only tighten.
+
+**Lockfile** (`factory.lock`), one entry per pack:
+```yaml
+lockVersion: 1
+packs:
+  core:
+    git: https://github.com/asf-packs/core
+    ref: v1.2.3
+    commit: 4b1e0a7c9d2f3a5b6c7d8e9f0a1b2c3d4e5f6a7b
+    contentHash: sha256:9f2c…   # hash of the pack's file tree
+```
+`factory install --frozen` fails if the lock is missing, disagrees with `factory.yaml`, or the fetched content does not match [S-214].
+
+## Validation
+The same layers run in the CLI, CI and the service:
+1. **Parse:** YAML 1.2; no anchors, duplicate keys or multiple documents [S-198].
+2. **Schema:** per file; unknown keys are errors [S-218].
+3. **Resolve:** references, `extends`, name equals path, lock matches.
+4. **Guardrails:** effective settings within the combined policies.
+
+Errors read `file:line  rule-id  message  fix`.
+
+## Versioning
+`v1alpha1` may break between releases. All files in one tree use one `apiVersion`, and unknown versions are refused. A Kubernetes-style deprecation policy and `factory migrate` arrive with `v1beta1` [S-201].
+
+## Apply
+- Only the service applies, from a merged commit on the protected branch.
+- `.factory/` at that commit is the whole desired state. A deleted file removes its resource.
+- If any layer fails, nothing changes: the last valid version stays live, the commit gets a failed status, and owners are alerted.
+- Runs in flight finish on the version they started with.
+
+## CLI
+- `factory validate` — run all layers locally or in CI.
+- `factory install` — fetch packs from the lock (`--frozen` in CI; `--update` rewrites the lock).
+- `factory explain [agent/<name>]` — print the effective config, with each value's origin file and line and the ceiling that bounds it. CI posts the before/after diff of this output on every PR that touches `.factory/`.
+
+## Deferred
+Overlays and per-environment config; typed `extends` parameters; list-append and prompt-append modes; OCI registries and signatures; pack dependencies and version ranges; per-executable approval for pack scripts; MCP server definitions and pins in manifests; shadow-mode promotion fields; labels and annotations; CEL rules and organisation rule bundles; SchemaStore publishing; mixed `apiVersion`s.
+
+## Decisions from review
+| Issue | Reviewer(s) | Decision | Why |
+|---|---|---|---|
+| Eight kinds | B, C | Four: Factory, Agent, Policy, Pack. Runner and Lane are maps in `factory.yaml` | Thinnest set that still separates settings from guardrails |
+| `Intake` kind | B, C | Deleted; a lane names an intake skill | Routes are prose, so they belong in a skill (F-008). Routes stay advisory |
+| `Door` kind | B, C | Deleted | Deployment config of the service (ADR-0003) |
+| Overlays vs `extends` | A, B | `extends` only, one level, replace-whole | One merge rule. A's patch-kind blocker disappears with overlays |
+| Body merge | A, B, C | Replace (B, A), not append (C) | Prompts are not a safety boundary; ceilings are |
+| Envelope | A, B | Keep `metadata`/`spec`; drop labels, annotations, owner, `x-` | B overruled on the wrapper: Kubernetes-consistent and room to grow without a break |
+| Guardrails self-edited in a PR | C | Read from the protected branch; built-in always-human paths | Safety hole; overrides thinness |
+| Tighten-only undefined | A, C | One combine table; areas replace level teams per path | Correctness |
+| Escalation through settings | A, C | `ceilings` in Policy; checked, not clamped | Safety hole |
+| Pack trust | B, C | Git-only, SHA plus content hash, `packs.allow`; no signing yet | Allowlist closes dependency confusion; signing waits for a registry |
+| Pack manifest and dependencies | A, B | Tiny `pack.yaml`; no dependencies or ranges | Name and API check are needed; a resolver is not |
+| Pack executables | C | No per-file approval | Lock changes are always human-reviewed and scripts run sandboxed |
+| MCP servers and secrets | A, B, C | Names only, bounded by `ceilings.tools`; no secret fields | Servers and tokens are service config; nothing to leak |
+| Identity; org rule bundle, CEL | A, B, C | Host teams, unknown users get Propose; rule engine cut | Maps onto the host (F-005); `Policy` already is the org rule |
+| CLI | A, B, C | Three verbs; `explain` kept | C's effective diff makes lock bumps reviewable |
+| Lane trigger field | — | `triggers`, not `on` | YAML 1.1 parsers read `on` as `true` |
+| Apply, versioning | A, B | No apply verb, A's semantics kept; full deprecation policy at beta | Merge is apply; nothing to migrate yet |
+| `promotion`, `selfApprove`, `owner` | B, C | Removed | Service state, service invariant, `CODEOWNERS` |

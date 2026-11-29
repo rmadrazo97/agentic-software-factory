@@ -1,0 +1,12 @@
+# A pack is a git repo: pack.yaml, agents/, skills/, policies/.
+# Publish a version with `git tag v0.1.0`. Use it from a factory with
+#   packs: { review-kit: { git: <repo URL>, ref: v0.1.0 } }
+#   lanes: { review: { triggers: [request], agent: review-kit:reviewer } }
+apiVersion: asf.dev/v1alpha1
+kind: Pack
+metadata:
+  name: review-kit          # factories must use this name as the pack alias
+spec:
+  description: A read-only code reviewer and its checklist.
+  requires:
+    api: asf.dev/v1alpha1

@@ -1,0 +1,41 @@
+apiVersion: asf.dev/v1alpha1
+kind: Factory
+metadata:
+  name: acme-web
+spec:
+  packs:
+    core:
+      git: https://github.com/asf-packs/core
+      ref: v1.2.3
+    stack-nextjs:
+      git: https://github.com/asf-packs/stack-nextjs
+      ref: v0.4.1
+  policies:
+    - core:baseline       # shipped by the pack; can only tighten
+    - acme                # .factory/policies/acme.yaml
+  runners:
+    default:
+      harness: { type: opencode, version: "1.8.4" }
+      model: tier/coding-mid
+      sandbox:
+        type: container
+        egress: package-mirrors
+        allowHosts: [api.stripe.com]
+      limits: { maxTurns: 40, maxBudgetUsd: 6, timeoutMinutes: 30 }
+    deep:
+      harness: { type: claude-agent-sdk, version: "0.9.2" }
+      model: tier/reasoning-high
+      sandbox: { type: microvm, egress: none }
+      limits: { maxTurns: 60, maxBudgetUsd: 10, timeoutMinutes: 45 }
+  lanes:
+    human-hours:
+      triggers: [session]
+    development:
+      triggers: [backlog, request, schedule]
+      agent: implementer            # .factory/agents/implementer.md
+      intake: core:triage
+      maxOpenPRs: 8
+    maintenance:
+      triggers: [alert, ci-failure, dependency-update, security-update]
+      agent: core:sre
+      maxOpenPRs: 5

@@ -205,11 +205,11 @@ const STAGES = [
   {k:"vision", n:1, name:"Vision & positioning", why:"What we sell, to whom, and why it wins", st:"draft", doc:"docs/01-vision.md"},
   {k:"actors", n:2, name:"Actors & journeys", why:"Who works with the factory and how, from solo founders to SMBs", st:"next"},
   {k:"operating", n:3, name:"Operating model", why:"Stages, gates and artifacts of the production line", st:"next"},
-  {k:"agents", n:4, name:"Agent architecture", why:"Roles, skills, loops and how work is routed", st:"next"},
+  {k:"agents", n:4, name:"Agent architecture", why:"Roles, skills, loops and how work is routed", st:"draft", doc:"docs/factory-as-code/README.md", note:"Factory as code spec: 4 kinds, guardrails, lockfile. ADR-0004 is proposed and waiting on you."},
   {k:"platform", n:5, name:"Platform architecture", why:"CLI, chat surfaces, sandboxes, tracing, adapters", st:"next"},
   {k:"governance", n:6, name:"Governance & risk", why:"Quality, security, IP and client data", st:"next"},
   {k:"commercial", n:7, name:"Commercial model", why:"Offers, pricing and client reporting", st:"next"},
-  {k:"roadmap", n:8, name:"Decisions & roadmap", why:"ADRs and the MVP slice: 3 accepted", st:"draft", adrs:[["ADR-0001","Two delivery models on one core","docs/adr/0001-two-delivery-models.md"],["ADR-0002","Vendor-neutral by design","docs/adr/0002-vendor-neutral-by-design.md"],["ADR-0003","Doors, not a harness: CLI, MCP and chat over one API","docs/adr/0003-doors-not-a-harness.md"]]},
+  {k:"roadmap", n:8, name:"Decisions & roadmap", why:"ADRs and the MVP slice: 3 accepted, 1 proposed", st:"draft", adrs:[["ADR-0001","Two delivery models on one core","docs/adr/0001-two-delivery-models.md"],["ADR-0002","Vendor-neutral by design","docs/adr/0002-vendor-neutral-by-design.md"],["ADR-0003","Doors, not a harness: CLI, MCP and chat over one API","docs/adr/0003-doors-not-a-harness.md"],["ADR-0004","Factory as code: 4 kinds, guardrails, lockfile","docs/adr/0004-factory-as-code.md","proposed"]]},
 ];
 const STLBL = {active:"in progress", draft:"draft", next:"not started"};
 const GH = "https://github.com/rmadrazo97/agentic-software-factory/blob/claude/upbeat-clarke-9lexc9/";
@@ -392,7 +392,7 @@ function scopePage(){
 function stagePage(s){
   const out=[h("a",{class:"back",href:"#home",text:"← Stages"}),
     h("div",{},h("div",{class:"eyebrow",text:"Stage "+s.n+" · "+STLBL[s.st]}),h("h1",{style:"font-size:28px",text:s.name}),h("p",{class:"lede",text:s.why}))];
-  if(s.doc) out.push(h("div",{class:"item"},h("span",{class:"id",text:"DOC"}),h("div",{},h("h3",{text:"Current draft"}),h("p",{text:"Open questions on launch order, team, IP and naming are waiting on you."})),link(GH+s.doc,"Open")));
+  if(s.doc) out.push(h("div",{class:"item"},h("span",{class:"id",text:"DOC"}),h("div",{},h("h3",{text:"Current draft"}),h("p",{text:s.note||"Open questions on launch order, team, IP and naming are waiting on you."})),link(GH+s.doc,"Open")));
   if(s.adrs) out.push(h("div",{class:"rows"},s.adrs.map(([id,t,p,st])=>h("div",{class:"row"},h("span",{class:"id",text:id}),link(GH+p,t,"t"),h("span",{class:"chip "+(st?"draft":"accepted"),text:st||"accepted"})))));
   if(!s.doc && !s.adrs) out.push(h("div",{class:"empty",text:"Not started. This stage begins once research has solid findings for it."}));
   return out;
