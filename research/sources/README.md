@@ -39,7 +39,7 @@ The **inputs** of our research. One record per source, each with a permanent ID 
 | S-013 | [40x More Merged PRs With 2.7x the Engineers](talks/yan-40x-merged-prs.md) | ✅ | — |
 | S-140 | [Software Is Changing (Again) / "Software in the era of AI" (Andrej Karpathy, YC AI Startup School): the autonomy slider and the generation–verification loop](talks/learning-karpathy-software-3-autonomy-slider.md) | 🟡 | Q22 |
 
-## Articles, blog posts and guides (`articles/`), 66
+## Articles, blog posts and guides (`articles/`), 67
 
 | ID | Source | Status | Agenda |
 |---|---|---|---|
@@ -109,6 +109,7 @@ The **inputs** of our research. One record per source, each with a permanent ID 
 | S-187 | [How we run an AI-native agency](articles/elicit-twistag-ai-native-agency-operating-model.md) | ✅ | Q1 |
 | S-188 | [Understanding Spec-Driven-Development: Kiro, spec-kit, and Tessl](articles/elicit-bockeler-sdd-tools-kiro-speckit-tessl.md) | ✅ | Q1 |
 | S-189 | [Spec-Driven Development: The Waterfall Strikes Back](articles/elicit-marmelab-sdd-waterfall-strikes-back.md) | ✅ | Q1 |
+| S-205 | [Declarative application management in Kubernetes](articles/decl-grant-declarative-application-management-kubernetes.md) | 🟡 | Q24 |
 
 ## Papers (`papers/`), 11
 
@@ -139,7 +140,7 @@ The **inputs** of our research. One record per source, each with a permanent ID 
 | S-165 | [Top AI Papers of the Week (DAIR.AI, 2026-11-29)](social/dair-ai-top-papers-week-2026-11-29.md) | ✅ | Q8, Q22, Q23 |
 | S-183 | [Thariq on X: "my favorite way to use Claude Code to build large features is spec based" (interview-me prompt)](social/elicit-thariq-interview-me-spec-x-post.md) | ✅ | Q1 |
 
-## Platforms and repositories (`platforms/`), 67
+## Platforms and repositories (`platforms/`), 96
 
 | ID | Source | Status | Agenda |
 |---|---|---|---|
@@ -210,6 +211,35 @@ The **inputs** of our research. One record per source, each with a permanent ID 
 | S-178 | [Agent OS v3 (Builder Methods): `/shape-spec`, `/plan-product` and standards injection; spec writing handed back to Plan Mode](platforms/specskills-agent-os-v3-shape-spec.md) | ✅ | Q1 |
 | S-180 | [Superpowers (obra): the `brainstorming` skill (size the work, short vs. full design doc, builder check, hard gate) and `writing-plans`](platforms/specskills-superpowers-brainstorming-and-writing-plans.md) | ✅ | Q1 |
 | S-181 | [Matt Pocock's skills: `grilling` (design-tree interview), `triage` (issue state machine and agent briefs), `to-spec` and `implement-spec`](platforms/specskills-mattpocock-skills-grilling-triage-to-spec.md) | ✅ | Q1 |
+| S-190 | [Factory definition as code (Warp Factories reference) + warp-factory-examples (schema v1alpha1)](platforms/fac-warp-factory-definition-schema-and-examples.md) | ✅ | Q24 |
+| S-191 | [GitHub Agentic Workflows: frontmatter reference, Imports (`imports:`, `import-schema`), and the `aw.yml` package manifest](platforms/fac-gh-aw-imports-import-schema-and-aw-yml-packages.md) | 🟡 | Q24 |
+| S-192 | [Claude Code: plugin manifest reference (`plugin.json`), marketplace reference (`marketplace.json`), plugin dependencies, subagent frontmatter and settings precedence](platforms/fac-claude-code-plugin-marketplace-manifests-and-settings-scopes.md) | 🟡 | Q24 |
+| S-193 | [goose Recipe Reference Guide (+ "Subrecipes For Specialized Tasks")](platforms/fac-goose-recipe-schema-subrecipes-and-template-inheritance.md) | 🟡 | Q24 |
+| S-194 | [CrewAI docs: Agents, Crews and Tasks (JSONC project configuration and classic `agents.yaml` / `tasks.yaml`)](platforms/fac-crewai-json-first-crews-and-classic-yaml.md) | 🟡 | Q24 |
+| S-195 | [AgentSchema (microsoft/AgentSchema) + Microsoft Agent Framework "Declarative Agents"](platforms/fac-microsoft-agentschema-and-agent-framework-declarative-agents.md) | 🟡 | Q24 |
+| S-196 | [Docker Agent (docker/cagent): YAML/HCL agent configuration, versioned schema, flavors and OCI distribution](platforms/fac-docker-agent-yaml-config-flavors-and-oci-distribution.md) | 🟡 | Q24 |
+| S-197 | [kagent `api.kagent.dev/v1alpha3`: Agent, AgentTemplate, Harness and EgressPolicy CRDs (+ "Kubernetes API type conventions", "Configuration and Compilation")](platforms/fac-kagent-v1alpha3-agent-template-harness-crds.md) | 🟡 | Q24 |
+| S-198 | [APM (Agent Package Manager): `apm.yml` manifest schema, `apm.lock.yaml` lockfile spec and `apm-policy.yml` policy schema](platforms/fac-microsoft-apm-manifest-lockfile-and-policy.md) | 🟡 | Q24 |
+| S-199 | [OpenCode docs: "Config" and "Agents" (V2)](platforms/fac-opencode-config-locations-precedence-and-agent-files.md) | 🟡 | Q24 |
+| S-200 | [Kubernetes object model (apiVersion/kind/metadata/spec/status), labels, selectors, annotations, and declarative vs imperative object management](platforms/decl-kubernetes-object-model-labels-and-declarative-management.md) | ✅ | Q24 |
+| S-201 | [Kubernetes API versioning (alpha/beta/stable, API groups) and the Kubernetes Deprecation Policy](platforms/decl-kubernetes-api-versioning-and-deprecation-policy.md) | ✅ | Q24 |
+| S-202 | [Kubernetes CustomResourceDefinitions (structural OpenAPI schemas, CEL validation rules, ratcheting, defaulting, pruning) and Server-Side Apply](platforms/decl-kubernetes-crd-schema-validation-and-server-side-apply.md) | 🟡 | Q24 |
+| S-203 | [Helm: Charts (Chart.yaml, values.yaml, values.schema.json, templates, dependencies, library charts) and OCI-based registries](platforms/decl-helm-charts-values-schema-dependencies-oci.md) | 🟡 | Q24 |
+| S-204 | [Kustomize: bases, overlays, components, versioning policy, and "Eschewed Features" (why no templating)](platforms/decl-kustomize-overlays-components-and-eschewed-features.md) | 🟡 | Q24 |
+| S-206 | [The Compose Specification: application model, versionless schema, extensions (`x-`), fragments, interpolation, merge/override files, `extends`, `include`, and profiles](platforms/decl-compose-specification-merge-include-profiles.md) | 🟡 | Q24 |
+| S-207 | [Terraform: modules, module sources and registry, version constraints, and the dependency lock file (`.terraform.lock.hcl`)](platforms/decl-terraform-modules-version-constraints-lock-file.md) | 🟡 | Q24 |
+| S-208 | [Backstage Software Catalog: descriptor format of catalog entities (`catalog-info.yaml`), entity references, and extending the model](platforms/decl-backstage-catalog-descriptor-format.md) | 🟡 | Q24 |
+| S-209 | [GitHub Actions: reusable workflows vs composite actions, pinning to a full commit SHA, and workflow dependency lockfiles (`actions.lock`)](platforms/decl-github-actions-reusable-workflows-pinning-lockfile.md) | 🟡 | Q24 |
+| S-210 | [Agent Skills specification (agentskills.io) and the client implementation guide](platforms/pkg-agent-skills-specification.md) | ✅ | Q24 |
+| S-211 | [skills: the CLI for the open agent skills ecosystem (`npx skills`, skills.sh, `skills-lock.json`)](platforms/pkg-vercel-skills-cli-and-skills-lock.md) | 🟡 | Q24 |
+| S-212 | [The MCP Registry and `server.json` (metadata, versions, packages, ownership verification)](platforms/pkg-mcp-registry-server-json.md) | ✅ | Q24 |
+| S-213 | [Claude Code plugin marketplaces: marketplace.json, plugin sources, versions and pinning](platforms/pkg-claude-code-plugin-marketplaces.md) | 🟡 | Q24 |
+| S-214 | [Dependency lock files: Terraform `.terraform.lock.hcl`, Go `go.sum` + checksum database, npm `package-lock.json` + `npm ci`](platforms/pkg-lockfiles-terraform-go-npm.md) | 🟡 | Q24 |
+| S-215 | [GitHub Actions: pinning actions to commit SHAs, and workflow dependency lockfiles (`actions.lock`)](platforms/pkg-github-actions-sha-pinning-and-workflow-lockfiles.md) | ✅ | Q24 |
+| S-216 | [Signatures and provenance for packages: Sigstore `cosign verify` / `verify-blob`, and npm provenance + trusted publishing](platforms/pkg-sigstore-cosign-and-npm-provenance.md) | 🟡 | Q24 |
+| S-217 | [ORAS and OCI artifacts: distributing non-container packages (policies, charts, configs) through OCI registries](platforms/pkg-oras-oci-artifacts-for-non-container-packages.md) | 🟡 | Q24 |
+| S-218 | [Editor and CI validation of YAML configs: JSON Schema Store (SchemaStore), Red Hat yaml-language-server, check-jsonschema](platforms/pkg-json-schema-schemastore-and-yaml-language-server.md) | 🟡 | Q24 |
+| S-219 | [Policy-as-code for config files: Conftest (OPA/Rego) and the Kyverno CLI](platforms/pkg-policy-as-code-conftest-and-kyverno-cli.md) | 🟡 | Q24 |
 
 ## Secondary: AI syntheses (`ai-syntheses/`), 12
 
