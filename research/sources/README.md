@@ -39,7 +39,7 @@ The **inputs** of our research. One record per source, each with a permanent ID 
 | S-013 | [40x More Merged PRs With 2.7x the Engineers](talks/yan-40x-merged-prs.md) | ✅ | — |
 | S-140 | [Software Is Changing (Again) / "Software in the era of AI" (Andrej Karpathy, YC AI Startup School): the autonomy slider and the generation–verification loop](talks/learning-karpathy-software-3-autonomy-slider.md) | 🟡 | Q22 |
 
-## Articles, blog posts and guides (`articles/`), 86
+## Articles, blog posts and guides (`articles/`), 95
 
 | ID | Source | Status | Agenda |
 |---|---|---|---|
@@ -125,12 +125,21 @@ The **inputs** of our research. One record per source, each with a permanent ID 
 | S-330 | [GitHub MCP Exploited: Accessing private repositories via MCP (+ Simon Willison, "GitHub MCP exploited")](articles/loop-invariant-github-mcp-issue-injection.md) | ✅ | Q27 |
 | S-333 | [Secure agents: architecture and sandboxing](articles/inject-lesse-secure-agents-architecture-and-sandboxing.md) | ✅ | Q17, Q28 |
 | S-336 | [Agents Rule of Two: A Practical Approach to AI Agent Security](articles/inject-meta-agents-rule-of-two.md) | ✅ | Q17, Q28 |
+| S-337 | [How Microsoft defends against indirect prompt injection attacks (+ FIDES information-flow control in Microsoft Agent Framework)](articles/inject-microsoft-spotlighting-prompt-shields-fides.md) | 🟡 | Q17, Q28 |
+| S-340 | [Prompt injection through the doors, three real cases: GitHub MCP Exploited (Invariant Labs), Supabase MCP can leak your entire SQL database (General Analysis), and AWS security bulletin for Amazon Q Developer for VS Code 1.84](articles/inject-incidents-github-mcp-supabase-mcp-amazon-q.md) | ✅ | Q17, Q28 |
 | S-342 | [Container escape history 2024–2025: runc "Leaky Vessels" (CVE-2024-21626), the November 2025 runc trio (CVE-2025-31133, CVE-2025-52565, CVE-2025-52881) and NVIDIAScape (CVE-2025-23266)](articles/isolate-runc-and-nvidia-container-escapes-2024-2025.md) | ✅ | Q28 |
+| S-343 | [Project Glasswing (launch page) + "Project Glasswing: An initial update"](articles/isolate-anthropic-project-glasswing-and-patch-bottleneck.md) | ✅ | Q28 |
+| S-344 | [AI-found vulnerabilities and shrinking exploit windows: DARPA "AIxCC results", Google "A summer of security" (Big Sleep), GTIG "2025 zero-day review", CSO Online "AI accelerates n-day attacks"](articles/isolate-ai-found-vulns-aixcc-big-sleep-and-exploit-timelines.md) | 🟡 | Q28 |
+| S-345 | [Architecting Security for Agentic Capabilities in Chrome](articles/isolate-chrome-agentic-browsing-security-architecture.md) | ✅ | Q28 |
 | S-349 | [Shai-Hulud and Shai-Hulud 2.0: self-replicating npm worms (CISA alert, GitHub's npm hardening plan, Datadog's 2.0 analysis)](articles/secops-shai-hulud-npm-worms-cisa-github-datadog.md) | ✅ | Q28, Q17 |
 | S-351 | [Dependency cooldowns: "We should all be using dependency cooldowns" (William Woodruff) + "Package Managers Need to Cool Down" (Andrew Nesbitt)](articles/secops-woodruff-nesbitt-dependency-cooldowns.md) | ✅ | Q28, Q17 |
 | S-352 | [MCP Security Notification: Tool Poisoning Attacks (Invariant Labs) + Introducing MCP-Scan, now Snyk Agent Scan](articles/secops-invariant-mcp-tool-poisoning-and-agent-scan.md) | ✅ | Q28, Q17 |
+| S-354 | [Introducing Prempti: Falco meets AI coding agents (Falco blog) + Three layers of open source defense for AI coding agents: OpenShell, Prempti and Falco (Sysdig)](articles/secops-falco-prempti-and-sysdig-three-layers.md) | ✅ | Q28 |
+| S-360 | [The AI Act Implementation Timeline: What Changes Under the AI Omnibus? (+ AI Act Article 3 definitions and Annex III, Orrick and Slovenian regulator (AKOS) summaries of the Digital Omnibus on AI)](articles/comply-fpf-eu-ai-act-omnibus-timeline.md) | 🟡 | Q18 |
+| S-361 | [AICPA proposes update of SOC 2 Trust Services Criteria (+ AICPA TQA 9561 on a service organization's use of AI, per Schneider Downs; CSA "The SOC 2 AI Gap" research note; CSA AI Controls Matrix to ISO/IEC 42001 mapping and STAR for AI)](articles/comply-aicpa-soc2-ai-and-csa-aicm-iso42001.md) | 🟡 | Q18 |
+| S-362 | [The End of "Silent AI": Emerging AI Exclusions, Coverage Fragmentation and Practical Implications (+ Insurance Journal, "Insurer Interest in AI Coverage Exclusions Growing as Risk Becomes Omnipresent")](articles/comply-fenwick-ai-insurance-exclusions.md) | 🟡 | Q18 |
 
-## Papers (`papers/`), 23
+## Papers (`papers/`), 27
 
 | ID | Source | Status | Agenda |
 |---|---|---|---|
@@ -155,8 +164,12 @@ The **inputs** of our research. One record per source, each with a permanent ID 
 | S-331 | [OWASP Top 10 for LLM Applications 2025: LLM01:2025 Prompt Injection and LLM02:2025 Sensitive Information Disclosure](papers/loop-owasp-llm-top10-2025-prompt-injection-sensitive-info.md) | ✅ | Q27 |
 | S-334 | [Design Patterns for Securing LLM Agents against Prompt Injections](papers/inject-design-patterns-securing-llm-agents-prompt-injection.md) | ✅ | Q17, Q28 |
 | S-335 | [Defeating Prompt Injections by Design (CaMeL)](papers/inject-camel-defeating-prompt-injections-by-design.md) | 🟡 | Q17, Q28 |
+| S-338 | [OWASP Top 10 for Agentic Applications 2026 (ASI01, ASI06, ASI07, ASI08) + OWASP Top 10 for LLM Applications 2026: LLM01:2026 Prompt Injection](papers/inject-owasp-agentic-top10-2026-and-llm01-2026.md) | 🟡 | Q17, Q28 |
+| S-339 | [Prompt Infection: LLM-to-LLM Prompt Injection within Multi-Agent Systems + Memory Injection Attacks on LLM Agents via Query-Only Interaction (MINJA)](papers/inject-prompt-infection-and-minja-memory-injection.md) | ✅ | Q28, Q17 |
+| S-348 | [SaaS Tenant Isolation Strategies: Isolating Resources in a Multi-Tenant Environment (AWS whitepaper) + Amazon Bedrock AgentCore "Use isolated sessions for agents"](papers/isolate-aws-saas-tenant-isolation-and-agentcore-session-microvms.md) | 🟡 | Q5, Q28 |
 | S-350 | [We Have a Package for You! A Comprehensive Analysis of Package Hallucinations by Code Generating LLMs](papers/secops-spracklen-package-hallucinations-slopsquatting.md) | 🟡 | Q28, Q17 |
 | S-353 | [Malicious Agent Skills in the Wild: A Large-Scale Security Empirical Study (arXiv abstract page title: "Do Not Mention This to the User": Detecting and Understanding Malicious Agent Skills in the Wild)](papers/secops-liu-malicious-agent-skills-in-the-wild.md) | 🟡 | Q28, Q17 |
+| S-359 | [Copyright and Artificial Intelligence, Part 2: Copyrightability (+ Thaler v. Perlmutter, Supreme Court docket No. 25-449)](papers/comply-us-copyright-office-part2-copyrightability.md) | ✅ | Q7 |
 
 ## Social posts (X, Hacker News) (`social/`), 8
 
@@ -171,7 +184,7 @@ The **inputs** of our research. One record per source, each with a permanent ID 
 | S-165 | [Top AI Papers of the Week (DAIR.AI, 2026-11-29)](social/dair-ai-top-papers-week-2026-11-29.md) | ✅ | Q8, Q22, Q23 |
 | S-183 | [Thariq on X: "my favorite way to use Claude Code to build large features is spec based" (interview-me prompt)](social/elicit-thariq-interview-me-spec-x-post.md) | ✅ | Q1 |
 
-## Platforms and repositories (`platforms/`), 191
+## Platforms and repositories (`platforms/`), 194
 
 | ID | Source | Status | Agenda |
 |---|---|---|---|
@@ -363,6 +376,9 @@ The **inputs** of our research. One record per source, each with a permanent ID 
 | S-329 | [Canny help center: "Linear integration", "Status change emails" and "Changelog" (status sync from the tracker notifies voters; changelog entries link to the requests they answer)](platforms/loop-canny-linear-status-sync-voter-emails-changelog.md) | 🟡 | Q27 |
 | S-332 | [Presidio: PII identification and anonymization SDK (README, project transition, Anonymizer docs, and the LiteLLM and "Data Protection toolkit for OpenAI" samples for masking LLM calls)](platforms/loop-presidio-pii-deidentification-before-llm-calls.md) | ✅ | Q27 |
 | S-341 | [Isolation runtimes and their threat models: gVisor "Security Model", Firecracker "Design" and "Production Host Setup", Kata Containers "Threat model"](platforms/isolate-firecracker-gvisor-kata-threat-models.md) | ✅ | Q28, Q5 |
+| S-346 | [How coding-agent platforms describe isolation and blast radius: Claude Code sandboxing (engineering post, docs, `sandbox-runtime`), OpenAI Codex ("Agent approvals & security", "Codex Cloud (Legacy): internet access", "Inside the Codex sandbox"), Cursor Cloud Agents ("Security overview")](platforms/isolate-agent-platform-sandboxes-claude-code-codex-cursor.md) | 🟡 | Q28, Q5 |
+| S-347 | [Runtime hardening and patched base images: Kubernetes "Pod Security Standards" and "User Namespaces", Docker Hardened Images (press release "Docker Makes Hardened Images Free, Open and Transparent for Everyone" + "Docker Hardened Images features")](platforms/isolate-k8s-pod-security-user-namespaces-and-docker-hardened-images.md) | 🟡 | Q28 |
+| S-355 | [OpenAI Aardvark, now Codex Security / Daybreak Defense Factory: an always-on agentic security scanner (announcement + current docs)](platforms/secops-openai-aardvark-codex-security.md) | 🟡 | Q28 |
 | S-356 | [Anthropic Commercial Terms of Service (+ Data Processing Addendum, Claude Code "Data usage" docs, Zero Data Retention scope, subprocessor list)](platforms/comply-anthropic-commercial-terms-dpa-zdr.md) | ✅ | Q18, Q7 |
 | S-357 | [GitHub Generative AI Services Terms (+ Microsoft Customer Copyright Commitment "Required Mitigations", Copilot code referencing docs, Copilot interaction-data policy update)](platforms/comply-github-genai-terms-copyright-commitment-code-referencing.md) | ✅ | Q7, Q18 |
 | S-358 | [OpenAI Services Agreement and Service Terms (output indemnity) (+ Google Cloud "Generative AI Indemnified Services" list)](platforms/comply-openai-services-agreement-output-indemnity.md) | 🟡 | Q7, Q18 |
@@ -389,7 +405,7 @@ The research documents you provided (generated with Gemini). Kept as-is for trac
 ## ID notes
 
 - Retired: S-092 merged into S-107 (same source; the record was lost to a filename collision).
-- Never assigned (ID ranges given to research agents that needed fewer records; not reused): S-062, S-063, S-064, S-074, S-093, S-094, S-103, S-104, S-105, S-106, S-237, S-337, S-338, S-339, S-340, S-343, S-344, S-345, S-346, S-347, S-348, S-354, S-355.
+- Never assigned (ID ranges given to research agents that needed fewer records; not reused): S-062, S-063, S-064, S-074, S-093, S-094, S-103, S-104, S-105, S-106, S-237.
 
 ## Known limitations
 
