@@ -23,7 +23,7 @@ How well the research supports each area we must design. **Feeds** = the phase t
 | 12 | Maturity model | 🟡 | Cortex's 5 levels captured (1 Evangelists → 2 Automations → 3 Human-driven/agent-assisted → 4 Human-assisted/agent-driven → 5 Autonomous delivery); Ronacher's "workshop" | Our own autonomy ladder (decision D1) | Ph 1, 3 |
 | 13 | **Discovery → spec** (front of the line) | 🔴 | StrongDM NLSpecs and scenario/holdout validation now captured; Horthy's "plan by expected pain" | Everything: how vague business intent becomes machine-verifiable specs, plus the human gates on it | Ph 3 |
 | 14 | **Brownfield onboarding / readiness** | 🔴 | — | Assessment method, readiness scoring, `AGENTS.md` bootstrap, test-gap handling | Ph 3 |
-| 15 | **Greenfield bootstrapping** | 🔴 | — | Stack/architecture selection, scaffolding packs, first-deploy path | Ph 3, 4 |
+| 15 | **Greenfield bootstrapping** | ✅ | [F-017](findings/F-017-starting-a-new-product.md), [new-product design](../docs/new-product/README.md) | Second stack reference when a client needs it | Ph 3, 4 |
 | 16 | **Migration method** | 🔴 | Case metrics only (Spotify) | Fleet-wide change method, per-repo verification, rollout waves | Ph 3, 4 |
 | 17 | **Handover & comprehension** | 🔴 | Problem is named (comprehension debt) | Which artifacts the client receives and how we verify they *understand* them | Ph 3, 6 |
 | 18 | **Commercial model** | 🔴 | — | Pricing per offer, inference cost pass-through, sharing efficiency gains | Ph 7 |
@@ -71,7 +71,7 @@ Questions we still want sources for, ordered by how much they block the design. 
 | Q26 | Identity and access: how do agents get short-lived, scoped credentials to implement and test without waiting on humans, with attribution (agent vs human), on-behalf-of consent, and agent-to-agent trust? | Phase 5, 6 | **Answered in draft by [F-013](findings/F-013-identity-and-access.md)** and the [identity design](../docs/identity/README.md) |
 | Q27 | Customer signals and traceability: how do customer signals (tickets, calls, feedback) enter the factory directly as requests, and how is every change traced from request to commit and back to the customer? | Phase 3, 4 | **Answered in draft by [F-014](findings/F-014-customer-signals-and-traceability.md)** and the [signals design](../docs/signals/README.md) |
 | Q28 | Security and isolation: how do we limit blast radius when an agent is compromised (injection passed between agents, poisoned memory, unpatched kernels, browsers and runtimes), and how strongly must agents be isolated? | Phase 5, 6 | **Answered in draft by [F-015](findings/F-015-security-and-isolation.md)** and the [security design](../docs/security/README.md) |
-| Q29 | Starting a new product: how does the factory take a founder's idea to a first deployed, tested app that its normal lanes can evolve (discovery, stack choice, scaffold, first deploy, security baseline, handover to onboarding)? | Phase 3, 4 | Research in progress (2026-11-29) |
+| Q29 | Starting a new product: how does the factory take a founder's idea to a first deployed, tested app that its normal lanes can evolve (discovery, stack choice, scaffold, first deploy, security baseline, handover to onboarding)? | Phase 3, 4 | **Answered in draft by [F-017](findings/F-017-starting-a-new-product.md)** and the [new-product design](../docs/new-product/README.md) |
 
 ---
 

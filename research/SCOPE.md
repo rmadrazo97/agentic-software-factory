@@ -6,7 +6,7 @@ Everything the factory must cover, with a traffic light per item. Updated with e
 - 🟡 **Yellow:** researched, no conclusion yet
 - 🔴 **Red:** not researched yet
 
-> **Next up:** Intake & specs | Security is designed (F-015). Starting a new product (Q29) is in research.
+> **Next up:** Client delivery | Every red design item is closed. What's left in red is business: proving value, installed factories after we leave, pricing, demand, small-company evidence, on-call, provider terms.
 
 | Area | Item | Status | Basis |
 |---|---|---|---|
@@ -35,7 +35,7 @@ Everything the factory must cover, with a traffic light per item. Updated with e
 | Intake & specs | History analysis: learn how work is done, keep good practices, fix bad ones | 🟢 | F-010, S-247 to S-252 |
 | Intake & specs | Multiple apps in one factory, with shared context | 🟢 | F-010, I-037, I-038 |
 | Agents | Stack-agnostic: declare stacks and environments as code | 🟢 | F-010, I-037, I-039 |
-| Intake & specs | Starting a new product | 🔴 | Q29 (research in progress) |
+| Intake & specs | Starting a new product | 🟢 | F-017 |
 | Agents | Roles and agent specs | 🟡 | F-001 |
 | Agents | Factory as code: versioned YAML manifests, packs, lockfile, guardrails | 🟢 | F-009, ADR-0004 |
 | Agents | Skills format and lifecycle | 🟢 | F-001, I-017 |
