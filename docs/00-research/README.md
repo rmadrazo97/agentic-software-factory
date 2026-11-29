@@ -24,13 +24,15 @@ Everything we learned before designing, organized from **broad → deep → dist
 │       ├── production-tracing.md
 │       └── living-context-and-trace-sweeps.md
 ├── 03-synthesis.md               DISTILLED: thesis, concept map, principles, decisions, gaps
-└── 04-research-status.md         STATUS: what's complete, what needs clarification
+├── 04-research-status.md         STATUS: what's complete, what needs clarification, verified corrections
+└── sources/                      PRIMARY: 44 records of the original talks, posts, papers, platforms
+    ├── talks/  ├── engineering-posts/  ├── guides-and-research/  └── platforms/
 ```
 
 ## How to read it
 
 1. **Short on time:** read [03-synthesis.md](03-synthesis.md), then [04-research-status.md](04-research-status.md).
-2. **Checking a claim:** find it in [01-landscape/06-source-matrix.md](01-landscape/06-source-matrix.md), then open the landscape or deep-dive file it points to.
+2. **Checking a claim:** look it up in [04-research-status §3](04-research-status.md) (verified corrections), then open the primary record in [sources/](sources/README.md).
 3. **Designing a specific plane:** use the map below.
 
 ## Map: sources → factory planes
@@ -52,4 +54,4 @@ The six planes are defined in [03-synthesis §2](03-synthesis.md).
 - **All documents are in English.** Source content is preserved. Formatting is standardized: one H1 per file, numbered `##` sections per file, real Markdown tables. Each file starts with a **source card** giving its type, coverage, overlaps and reliability notes.
 - The landscape files come from your comprehensive source index (Google Doc), translated, split by theme and renumbered. References use the form `landscape/NN §k`: file number and section within that file.
 - **Our own analysis lives only in `03-` and `04-`.** Source files are never edited to add opinions.
-- Metrics in the sources are **unverified**. See [04-research-status §3](04-research-status.md) before quoting any number to a client.
+- `01-landscape/` and `02-deep-dives/` are **secondary**: AI-assisted syntheses you provided, kept as-is. `sources/` holds the **primary** records. Where they disagree, the primary record wins. See [04-research-status §3](04-research-status.md) before quoting any number to a client.

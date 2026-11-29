@@ -92,9 +92,9 @@ These artifacts appear across several sources. They are candidates for the frame
 
 Each principle states its rationale and source. Proposed default: **adopt unless you object.**
 
-1. **Governed, not dark.** Humans approve plans, architecture, and changes to the factory itself. *Why:* dark factories show reward hacking, circular verification, and agents weakening CI checks (StrongDM/Stanford CodeX, arXiv study). A consulting client also needs an accountable human.
+1. **Governed, not dark.** Humans approve plans, architecture, and changes to the factory itself. *Why:* agent-written tests can be gamed (StrongDM's own `return true` anecdote), circular verification is a real risk (Stanford CodeX commentary), and factories that modify CI do loosen checks even *with* human approval (arXiv *Instant Software Factories*: 7 of 40 CI-workflow PRs). A consulting client also needs an accountable human.
 2. **Thin core, fat skills.** The orchestrator only dispatches tasks, manages sandboxes, enforces budgets, and traces. Everything procedural (Git, PRs, migrations, triage) is a skill. *Why:* SOPs evolve declaratively and observers can improve them via PR.
-3. **Deterministic first.** Never use an LLM for something a linter, type check, or test can decide. Recurring LLM judgments graduate into code. *Why:* cost and reliability (Spotify, verification funnel).
+3. **Deterministic first.** Never use an LLM for something a linter, type check, or test can decide. Recurring LLM judgments graduate into code. *Why:* reliability. Spotify put deterministic verifiers first and later **removed** its LLM judge for being too rigid. Model review stays an *advisory* layer on top, never a hard merge gate.
 4. **Cost-ordered verification.** Run cheap gates first and invoke expensive models last, only on candidates that pass everything before them.
 5. **Trace everything from day one.** Without traces there is no learning loop, no cost control, no audit trail, and no evidence for the client.
 6. **Specs start tiny and grow from real cases.** No 50-page constitution upfront. Use the graduation protocol: prose rule → eval item → deterministic guardrail → prune the prose.
@@ -139,13 +139,10 @@ The research is strong on the **engine room** (harness, verification, traces, sk
 
 ## 7. Source reliability note
 
-The uploaded documents read as **AI-assisted syntheses**, not primary sources. Before any number reaches a client deck, it should be checked against the original talk or post. Specific flags:
+**Verified 2026-11-29.** Every cited source was located and recorded in [sources/](sources/). The architectural conclusions above hold. Many specific numbers and attributions in the original research documents were wrong or overstated, so the corrected versions are listed in [04-research-status §3](04-research-status.md). Rules:
 
-- Model names are stale or illustrative (`claude-3-7-sonnet`, "GPT-5.5 at 15%"). Treat them as placeholders.
-- Some details look like synthesis artifacts: an image placeholder with no image, "Grok Bot" in the Langfuse loop, and "Chef/Jeff" classifiers.
-- Headline metrics need primary confirmation: Stripe 9,000 PRs/week, Warp's −63% cost/PR, Cognition 40x/2.7x, Uber >70% of PRs, StrongDM $1,000/day, the arXiv "Instant Software Factories" CI-weakening figures, and the Spotify "replaced the LLM judge" story. The sources disagree slightly on how Honk verifies changes.
-
-None of this changes the *architectural* conclusions, which are consistent across sources. It matters only for marketing and client claims. A verification pass (Phase 0b) can happen later and does not block design work.
+- Quote numbers to clients **only from the source records or 04-research-status §3**, never from `01-landscape/` or `02-deep-dives/`.
+- Model names in the deep dives (`claude-3-7-sonnet`, etc.) are placeholders.
 
 ---
 
