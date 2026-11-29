@@ -39,7 +39,7 @@ Names are DNS labels (`a-z`, `0-9`, `-`). `metadata.name` must equal the file na
 | `lanes.<name>` | Lane | yes, ≥1 | Who starts work (F-003) |
 | `apps.<name>` | App | no | Applications the factory works on. Omitted: the repo holding `.factory/` is the only app. See [onboarding](../onboarding/README.md) |
 
-**Runner:** `harness: {type, version}` (required; type is `opencode`, `claude-agent-sdk`, `codex-exec` or `goose`; version is exact), `model` (required, `tier/<name>`), `sandbox: {type: container|microvm, egress: none|package-mirrors|open, allowHosts: [host]}` (default `container`, `package-mirrors`), `limits: {maxTurns, maxBudgetUsd, timeoutMinutes}`.
+**Runner:** `harness: {type, version}` (required; type is `opencode`, `claude-agent-sdk`, `codex-exec` or `goose`; version is exact), `model` (required, `tier/<name>`), `sandbox: {isolation: vm|gvisor|container, egress: none|package-mirrors|open, allowHosts: [host]}` (default `vm`, `package-mirrors`), `limits: {maxTurns, maxBudgetUsd, timeoutMinutes}`. `isolation` is the kernel boundary around the agent and the app it boots; which adapter delivers it is deployment config. `limits.timeoutMinutes` is wall-clock time summed over the run's sandboxes. See [runtime](../runtime/README.md).
 
 **Lane:** `triggers` (required; any of `backlog`, `schedule`, `request`, `alert`, `ci-failure`, `dependency-update`, `security-update`, `session`), `agent` (Agent ref; required unless `triggers` is only `session`), `intake` (Skill ref, F-008), `maxOpenPRs` (review budget).
 
@@ -65,7 +65,7 @@ Autonomous lanes never approve their own gates: a service invariant, not a field
 | `areas[]` | `{apps, paths, ship, build, maxTier}` | For these paths, `ship`/`build` replace the level's teams. `maxTier`: `approve-merge` or `full-review`. `apps`: app names; omitted means every app |
 | `mergeTiers.autoMerge` | `{apps, paths, maxLines, require}` | What may merge with no human (F-006). `apps`: app names; omitted means every app |
 | `mergeTiers.approveMerge` | `{maxLines, require}` | What may merge with one click |
-| `ceilings` | `{tools, models, egress, allowHosts, maxTurns, maxBudgetUsd, timeoutMinutes, maxOpenPRs, maxRaisedPerDay, maxOpenRaised}` | Upper bounds on Runner, Lane and Agent settings. `models`: the `tier/<name>` values a Runner may use. `maxRaisedPerDay`: requests one agent may raise per day. `maxOpenRaised`: undecided agent-raised requests across the factory. See [agent requests](../agent-requests/README.md) |
+| `ceilings` | `{tools, models, egress, allowHosts, maxTurns, maxBudgetUsd, timeoutMinutes, maxOpenPRs, maxRaisedPerDay, maxOpenRaised, isolation}` | Upper bounds on Runner, Lane and Agent settings. `isolation`: the weakest sandbox isolation a Runner may request. `models`: the `tier/<name>` values a Runner may use. `maxRaisedPerDay`: requests one agent may raise per day. `maxOpenRaised`: undecided agent-raised requests across the factory. See [agent requests](../agent-requests/README.md) |
 | `dataBoundaries` | `{deny, history}` | What may reach a model. `deny`: paths never checked out into a sandbox or read into a model context. `history`: `none` (no history analysis, shallow clones), `aggregates` (fixed scripts compute pseudonymous statistics; agents get shallow clones; the default) or `full` (agents may also query git history) |
 | `packs.allow` | list of git URL patterns | Trusted pack sources. Default: official packs only; a client adds its own org in a local policy |
 
@@ -97,6 +97,7 @@ Reuse order: reference a pack's agents directly; `extends` one to change it; oth
 | Policy `mergeTiers.*.require` | **union** |
 | Policy `maxLines`, `ceilings.max*` (including `maxRaisedPerDay`, `maxOpenRaised`), `timeoutMinutes` | **min** |
 | Policy `ceilings.egress` | **min** in the order `none` < `package-mirrors` < `open` |
+| Policy `ceilings.isolation` | **min** in the order `vm` < `gvisor` < `container` |
 | Policy `dataBoundaries.deny` | **union** |
 | Policy `dataBoundaries.history` | **min** in the order `none` < `aggregates` < `full` |
 
@@ -105,7 +106,7 @@ A policy that leaves a field unset adds no constraint. If no policy sets it, the
 ## Settings and guardrails
 **Settings** are Factory and Agent fields; local wins over pack. **Guardrails** are every field of `Policy`. They live in `.factory/policies/` and in pack `policies/`, and combine by the table above, so adding a policy can only tighten.
 
-- Validation fails if a setting exceeds a ceiling: an unlisted tool, a model tier outside `ceilings.models`, wider egress, a higher limit, a pack outside `packs.allow`.
+- Validation fails if a setting exceeds a ceiling: an unlisted tool, a model tier outside `ceilings.models`, wider egress, weaker isolation, a higher limit, a pack outside `packs.allow`.
 - Validation fails if an app listed in `Factory.apps` has no `Policy.apps` entry in a local policy, or if a local policy names an app that is not listed. `Policy.apps` is a run-time gate, not a ceiling: the service refuses to start a run on an app for a trigger that is not allowed, and mounts only the run's own apps plus the apps that list them as `readers`.
 - `Policy.apps.<name>.credentials` is a run-time gate too: a run gets only the credentials listed for its app. A name that is not registered in the service fails apply. A credential never opens egress: its hosts must also pass the Runner's `egress` and `allowHosts`.
 - `ceilings.maxRaisedPerDay` and `ceilings.maxOpenRaised` are run-time gates too: at a cap the service refuses the `raise` action. Private items are counted separately against the same caps. `0` stops raising.
@@ -114,8 +115,9 @@ A policy that leaves a field unset adds no constraint. If no policy sets it, the
 - With several repos, policies and `factory.lock` always come from the protected default branch of the repo holding `.factory/` (the control repo); `CODEOWNERS` comes from the merge base of the repo the PR is in.
 - Built-in always-human paths: `.factory/**`, and `.github/**` and `CODEOWNERS` in every app repo. No file can remove them. Agent credentials cannot approve or merge them. Agents therefore never write state under `.factory/`: generated context is cached by the service, not committed.
 - The sandbox holds no forge credential, runs never receive a production credential, credentials and egress never widen during a run, and a run never approves or merges: service invariants, not fields. The service checks out, publishes to the run's own branch and pull request, and merges after the merge-tier checks.
+- A sandbox reaches the network only through its proxy, never runs below the Runner's `isolation` (if the deployment cannot deliver it, the run does not start), and runs nested Docker only at `vm`: service invariants, not fields.
 - Missing data fails closed.
-- Built-in defaults with no policy: everyone Propose, repository writers Build, nothing auto-merges, egress `package-mirrors`, only official packs allowed, history `aggregates`, no cross-app reading, no credentials beyond the model access every run needs, each agent may raise 2 requests a day with 3 open in total.
+- Built-in defaults with no policy: everyone Propose, repository writers Build, nothing auto-merges, egress `package-mirrors`, isolation `vm`, only official packs allowed, history `aggregates`, no cross-app reading, no credentials beyond the model access every run needs, each agent may raise 2 requests a day with 3 open in total.
 - Manifests have no field for secret values. A Policy carries credential names only; what a name means (endpoints, where the value lives, test or production class) is service configuration, like tools.
 
 ## Packs
@@ -159,7 +161,7 @@ Errors read `file:line  rule-id  message  fix`.
 - `factory explain [agent/<name>]` — print the effective config, with each value's origin file and line and the ceiling that bounds it. CI posts the before/after diff of this output on every PR that touches `.factory/`.
 
 ## Deferred
-Overlays and per-environment config; typed `extends` parameters; list-append and prompt-append modes; OCI registries and signatures; pack dependencies and version ranges; per-executable approval for pack scripts; MCP server definitions and pins in manifests; shadow-mode promotion fields; labels and annotations; CEL rules and organisation rule bundles; SchemaStore publishing; mixed `apiVersion`s; run-time detection and app entries in the lock; app graph fields (`tasks`, `provides`, `consumes`) and merge-order enforcement; readiness scoring in the service; per-app merge-tier paths; named identities in history analysis; production credentials for runs; per-lane credentials; credential definitions in manifests.
+Overlays and per-environment config; typed `extends` parameters; list-append and prompt-append modes; OCI registries and signatures; pack dependencies and version ranges; per-executable approval for pack scripts; MCP server definitions and pins in manifests; shadow-mode promotion fields; labels and annotations; CEL rules and organisation rule bundles; SchemaStore publishing; mixed `apiVersion`s; run-time detection and app entries in the lock; app graph fields (`tasks`, `provides`, `consumes`) and merge-order enforcement; readiness scoring in the service; per-app merge-tier paths; named identities in history analysis; production credentials for runs; per-lane credentials; credential definitions in manifests; sandbox provider, size, warm-pool, idle, pause, fork and preview fields.
 
 ## Decisions from review
 | Issue | Reviewer(s) | Decision | Why |
@@ -178,6 +180,7 @@ Overlays and per-environment config; typed `extends` parameters; list-append and
 | Pack executables | C | No per-file approval | Lock changes are always human-reviewed and scripts run sandboxed |
 | MCP servers and secrets | A, B, C | Names only, bounded by `ceilings.tools`; no secret fields | Servers and tokens are service config; nothing to leak |
 | Identity; org rule bundle, CEL | A, B, C | Host teams, unknown users get Propose; rule engine cut | Maps onto the host (F-005); `Policy` already is the org rule |
+| Sandbox isolation | [runtime](../runtime/README.md) | `type` → `isolation`; `ceilings.isolation`, min in the order `vm` < `gvisor` < `container` | A floor without max; the adapter is deployment config |
 | Credentials | [identity](../identity/README.md) | One gate, `Policy.apps.<name>.credentials`; names only | Fits the `triggers` and `readers` pattern; no vendor or value in manifests |
 | CLI | A, B, C | Three verbs; `explain` kept | C's effective diff makes lock bumps reviewable |
 | Lane trigger field | — | `triggers`, not `on` | YAML 1.1 parsers read `on` as `true` |

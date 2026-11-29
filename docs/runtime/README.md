@@ -1,63 +1,180 @@
-# Factory Runtime — Design Draft v0
+# Factory Runtime
 
-> Status: **draft for review** · 2026-11-29 · Evidence: [F-011](../../research/findings/F-011-runtime.md) · Extends: [factory-as-code spec](../factory-as-code/README.md) (`Runner.sandbox`)
+> Final design, 2026-11-29, from [draft v0](drafts/v0.md) and reviews A, B, C in `drafts/`. Research: Q8 (S-253 to S-277), [F-011](../../research/findings/F-011-runtime.md). Fits the [factory-as-code spec](../factory-as-code/README.md), [identity](../identity/README.md), [agent requests](../agent-requests/README.md), ADR-0001 to ADR-0003. Claims marked *(unverified)* have no source record yet.
 
-## In one paragraph
-Agents aren't web apps: they are **isolated, stateful, single-instance workloads that sit idle most of the time** [S-263]. So we split every run in two. A **durable control loop** lives in the factory and waits on Postgres without using compute [S-266, S-269]. A **disposable sandbox** does the work and is paused or stopped while the agent waits [S-253, S-270]. The factory itself is **one container image whose only state is Postgres**, run with Docker Compose on one machine or Helm on a cluster [S-273, S-271]. Sandboxes come from existing providers behind **one small interface**, chosen per client size. Client apps boot **inside** the sandbox, never on the host.
+## Summary
+Every run has two halves. The **control half** is a row in Postgres: it waits for people and CI at no cost and survives a crash. The **work half** is a **disposable sandbox** that exists only while the harness works. The service takes the commits out after each step, so waiting destroys the sandbox and resuming creates a new one on the run's branch. The factory is **one image plus Postgres**, on Compose or Helm, the shape Coder ships [S-273]. New surface: a run table, five adapter verbs, two adapters, one renamed Runner field, one ceiling, ten invariants. No workflow engine, pause, warm pool or rented fleet in v1.
 
-## 1. Two halves of every run
-| Half | Where | While waiting | Tool |
+## Service vs skill
+**The service enforces** (ADR-0003) the invariants below, and owns the run table, the adapter, the proxy and the reaper.
+
+**Skills decide** how to boot and test an app, from its `AGENTS.md`, `devcontainer.json` and Compose files, inside the sandbox.
+
+**The operator sets once**, in deployment config, never in manifests (spec rule 10): adapter, concurrent sandboxes, sandbox size, backup target.
+
+## The base
+| Job | Component | Licence · status | Used from |
 |---|---|---|---|
-| **Control loop** (state, steps, approvals, timers) | Factory service | Costs nothing: a row in Postgres | Durable workflows on Postgres (DBOS by default; Temporal for clients who already run it) [S-269, S-267, S-266] |
-| **Sandbox** (repo, harness, tools, app under test) | Sandbox provider | Paused (memory kept) → stopped (disk kept) → archived | Provider adapter [S-253, S-257, S-262] |
+| Run state, queue, timers | Postgres tables; workers claim rows with `SKIP LOCKED` *(unverified)* | PostgreSQL | Solo |
+| Sandbox on one host | Docker Engine. MicroVM by Docker Sandboxes (`sbx`), each with its own kernel and Docker daemon [S-259]; gVisor where there is no KVM *(unverified on Docker)* | `sbx` free, not stated open source [S-259]; gVisor Apache-2.0 *(unverified)* | Solo |
+| Sandbox on a cluster | `agent-sandbox` with a gVisor or Kata RuntimeClass [S-260, S-262] | Apache-2.0 · Kubernetes SIG Apps, v1.x | SMB |
+| Egress | Envoy, one per sandbox ([identity](../identity/README.md)) | See identity | Solo |
+| Browsers | Pinned Playwright images inside the sandbox [S-276] | Apache-2.0 *(unverified)* | Solo |
 
-Durable isn't the same as correct: steps need idempotency keys, approvals expire, workflows are versioned [S-266].
+**Watch, not in v1:** DBOS (MIT, but free waiting is listed as an Enterprise feature [S-269]); Temporal [S-267]; E2B Embed (Apache-2.0, one machine, newer, host needs not read [S-253]); microsandbox (beta [S-259]); E2B cloud and Sprites (rented; Sprites networking not read [S-257]); Agent Substrate (very young [S-264]); memory snapshots (GKE only [S-262]); CRIU [S-265].
 
-## 2. The factory's own deployment
-| Client size | How it runs | State |
+## The run
+States: `queued → running ⇄ waiting → done | failed | cancelled`.
+
+1. A worker claims the run and the service creates a sandbox and its proxy.
+2. The harness works. After each step the service takes the commits out and pushes them to the run's branch (identity step 6).
+3. When the run must wait for a person or CI, the service destroys the sandbox and stops the proxy. The answer arrives as a webhook that looks up the row; a laptop polls the forge instead.
+4. Resume is a new sandbox on the branch, with a new proxy and credentials issued again (identity step 7).
+
+Durable is not correct [S-266]: side effects carry a key of run and step, and approvals expire (14 days, our default).
+
+## What survives a crash
+**Only Postgres and the run's git branch are durable.**
+
+| Failure | Result |
+|---|---|
+| Service restarts | Rows remain. Runs marked `running` with no live sandbox are queued again from the last pushed commit, up to an attempt limit |
+| Host reboots or a sandbox dies | The same. Work not yet pushed in the current step is redone |
+| Proxy stops | The service destroys the sandbox and the run is queued again |
+| Postgres is lost | Restore from the last dump. The branches are in the forge |
+
+A run must resume from its branch, its brief and the run log alone; harness session export is an optimisation *(unverified for the four harnesses)*. Cost: a resumed run reinstalls what its image lacks. The image is built **inside a sandbox** from the app's `devcontainer.json` and cached by digest *(spike)*.
+
+## Sandbox interface
+**Required verbs:** `create`, `exec`, `putFiles`, `getFiles`, `destroy`. `create` takes the run ID, image, size, and the proxy's address and CA.
+
+**Optional capabilities, none used in v1:** `pause`/`resume`, `fork`, `expose`. Agents must always survive a cold resume, because most backends keep disk only [S-260, S-257]. Rules fixed in advance: the service drives every transition (provider auto-pause and wake-on-traffic stay off); each fork has its own proxy and run row; no fork or memory snapshot of a run holding an OpenBao lease.
+
+**Adapters in v1: two,** one per deployment.
+
+| Adapter | Where | Isolation it can deliver |
 |---|---|---|
-| Solo (1–5) | `docker compose up` on a laptop or small VPS (2 vCPU / 4 GB) | Embedded Postgres |
-| Startup (5–30) | Same Compose file on a VPS, or managed by us (Line A) | Postgres (managed or embedded) |
-| SMB (50–150) | Helm chart on the client's cluster (Line B) | Client's Postgres |
+| `docker` | Laptop, VPS, Line A VM: the Compose host | `vm` where the host has a hypervisor: macOS 14+, Windows 11, or Linux with KVM, which on a VM means nested virtualization [S-259]. Otherwise `gvisor` or `container` |
+| `k8s` | Client cluster | `vm` with Kata, which needs bare metal or nested virtualization [S-273]; `gvisor` |
 
-One image everywhere [S-270, S-271]; the only state is Postgres, so moving up a size is a database move, not a rewrite (avoid SQLite dead ends [S-272]). Secrets are injected at start, never baked into images [S-270].
+`docker` is built first, `k8s` when the first cluster client signs. A rented provider would be a third adapter.
 
-## 3. Sandboxes: one interface, adapters per provider
-**Interface:** `create`, `exec`, `pause`, `resume`, `fork`, `expose(port)`, `lease` (heartbeat that keeps a busy agent awake), `destroy` [S-253, S-256, S-257].
+## Egress contract with identity
+Each adapter must deliver, and its conformance suite must prove:
+- The sandbox network is default-deny. The run's Envoy, outside the sandbox, is the only route and the only resolver. UDP, IPv6, the metadata address, other sandboxes, the service, Postgres and the host are unreachable.
+- Nested Compose containers inherit this, so registries must be allowed by `egress` or `allowHosts`. `egress: none` still reaches the model through the proxy; `open` still passes through it.
+- Files move only by `putFiles` and `getFiles`. No host mounts and no `sbx` clone mode [S-259]: they bypass `dataBoundaries.deny`.
+- Provider secret stores and MCP gateways stay off [S-259, S-253].
 
-| Where | Default adapter | Why |
-|---|---|---|
-| Laptop | Docker Sandboxes (`sbx`): local microVM with its own Docker daemon [S-259] | Free, isolated, Compose works inside |
-| VPS | E2B self-hosted (Firecracker; pause keeps memory; fork) [S-253] | Open source (Apache-2.0), fast resume [S-261] |
-| Kubernetes | `agent-sandbox` resources with gVisor or Kata, warm pools [S-262, S-260] | Native to the client's cluster |
-| Managed by us | E2B cloud or Fly Sprites [S-253, S-257] | Pause/resume and wake on request |
-| Very large fleets (later) | Google Agent Substrate: many agents on few warm workers [S-264] | Density; v1.0, joining CNCF |
+**Previews stay behind the proxy because v1 opens no port.** Reviewers get run evidence (screenshots, Playwright traces, test output) attached to the pull request by the service, and the client's own CI preview where one exists [S-275]. The factory never deploys a pull request to a cluster: the app would run outside the proxy. If `expose` is added, it is reachable only through the service, behind forge login, with a time limit, never as a provider's public URL.
 
-**Lifecycle:** `running → paused → stopped → archived`, driven by idle timers; harness "working" status and the lease count as activity [S-270, S-260]. Snapshot a prepared environment once (dependencies installed, apps built) and fork from it for each task [S-253, S-256].
+## Hung runs and orphans
+- `limits.timeoutMinutes` is wall-clock time summed over the run's sandboxes, enforced by the service. Harness status cannot extend it. Waiting has no sandbox and does not count; it ends when the approval expires.
+- Deployment config caps concurrent sandboxes; further runs queue.
+- Adapters label what they create with the run ID. A reaper, at start and every few minutes, destroys sandboxes and proxies that match no `running` row (the Ryuk pattern [S-274]).
+- Kill switch: stop the proxy, then destroy the sandbox.
 
-## 4. Proposed change to `Runner.sandbox`
-Today's `type: container|microvm` mixes two choices [S-259 note]. Replace it with:
+## Postgres on one host
+Compose runs a Postgres container, not SQLite [S-272], so moving up a size is `pg_dump` and restore [S-273]. It ships a nightly dump to storage the client names; install is not complete until one restore has been tested. Run logs are kept 90 days (our default). On upgrade the service dumps, drains running steps and migrates forward only. The health endpoint reports backup age, disk, KVM and memory.
+
+## Stacks that do not fit
+No pools in v1 for stacks above the sandbox size, GPU, Android (needs `/dev/kvm`), iOS (needs Macs) [S-277] or Windows *(unverified)*. **The app's own CI is the test bed:** the service already returns CI results to the agent. Onboarding records the limit and proposes the lanes that fit.
+
+## Service invariants
+1. Only the service creates sandboxes: one live run, one sandbox, one proxy. If the proxy stops, the sandbox is destroyed.
+2. The proxy is the only way out of a sandbox and there is no way in.
+3. No host Docker socket, privileged mode or host mount ever enters a sandbox.
+4. Isolation is never below the Runner's value. If the deployment cannot deliver it, the run does not start.
+5. Nested Docker runs only at `vm`. Sysbox is not kernel isolation [S-273].
+6. Nothing lives only in a sandbox. The service exports before it destroys.
+7. Every sandbox ends at `timeoutMinutes` or run end. Orphans are reaped.
+8. Each state change is one Postgres transaction; side effects are idempotent; approvals expire.
+9. An adapter or capability is offered only after it passes conformance, including egress-escape tests.
+10. The channel to the host's sandbox runtime is root-equivalent. Only the service holds it.
+
+## Defaults per size
+| | Solo (1–5) | Startup (5–30) | SMB (50–150) |
+|---|---|---|---|
+| Factory | Compose on a laptop to try it; one always-on Linux host with KVM for autonomous lanes | Same Compose file on the client's VM, or Line A | Helm on the client's cluster (Line B) |
+| Sandboxes | **Run**, same host: `docker`, `vm` | **Run**, same host. Line A: one VM per client, operated by us | `k8s`, Kata or gVisor |
+| Host without KVM | `gvisor` by a reviewed Policy; no nested Compose, so the app's CI tests | Choose a host with KVM | — |
+| State | Postgres container + nightly dump | The same, or managed Postgres | Client's Postgres |
+| Upgrades, backups | Client pulls the new image; backup built in | We do (Line A) | Client's platform team |
+| Heavy, mobile, GPU | App's CI | App's CI | App's CI |
+
+Host size is unmeasured: Coder alone asks for 2 CPU and 4 GB [S-273] *(spike)*.
+
+**Rent vs run.** Run, for Solo and for Line A. No source shows that E2B cloud or Sprites can be locked to our proxy, and Line A needs no fleet when the cloud's VM is the tenant boundary. Cost: no scale to zero; one box per client to patch.
+
+## Decisions from review
+| Issue | Reviewer | Decision | Why |
+|---|---|---|---|
+| DBOS vs plain Postgres | A, B, C | Plain tables. DBOS on the watch list | Identity already needs the run table; nothing needs replay; free waiting in open-source DBOS is unconfirmed [S-269] |
+| Temporal option | B, C | Cut | A second code path |
+| Five adapters | A, B, C | Two: `docker`, `k8s` | Covers laptop to cluster |
+| E2B cloud as second adapter | C vs B | Not in v1 | Safety: the proxy lock is unproven on rented networks. Overrides C's lighter Solo VPS |
+| Identity missing from v0 | A, C | Egress contract and conformance suite | Blocker |
+| Eight verbs; pause as durability | A, B, C | Five required; pause, fork, expose optional and unused | Only Postgres and the branch are durable. Files verbs kept (A) because the service checks out and publishes |
+| `expose`, cluster previews | A, B, C | No port opened in v1; evidence and client CI | Thinner than C's private URL and closes A's blocker |
+| Hung runs, orphans | C | Service wall clock, sandbox cap, reaper | Blocker |
+| Sandbox seconds in `maxBudgetUsd` | C | Deferred until a rented adapter | Own hosts have no per-second price |
+| Embedded Postgres backup | C | Nightly dump, tested restore, retention | Blocker; the audit log lives there |
+| `factory doctor`, `factory upgrade` | C | Health endpoint and start-up steps | No new CLI verbs |
+| Solo VPS without KVM | A, C | Fails closed; `gvisor` only by Policy | Thinnest fix that keeps the floor |
+| Sysbox; `docker: true` | A, C | No field. Nested Docker only at `vm` | The `devcontainer.json` already says it |
+| `Runner.sandbox` with seven fields | A, B | `isolation`, `egress`, `allowHosts` | The rest is deployment config |
+| Isolation floor needs **max** | A vs B | `ceilings.isolation`, **min** in the order `vm < gvisor < container` | Keeps "no field uses max" |
+| "Default `vm` for autonomous lanes" | A | One default, `vm`, for every lane | The spec has no lane-aware defaults |
+| Heavy, mobile, GPU pools | B, C | App's CI | No pools to operate |
+| Misread sources (S-269, S-270, S-271, S-261, S-264, S-275) | A | Corrected or dropped | Only S-273 supports "one image, only Postgres" |
+
+## Spec delta
+For [`docs/factory-as-code/README.md`](../factory-as-code/README.md). `v1alpha1` may break, so there is no alias for `type`.
+
+**1. Runner paragraph.** Replace the `sandbox` clause with:
+
+> `sandbox: {isolation: vm|gvisor|container, egress: none|package-mirrors|open, allowHosts: [host]}` (default `vm`, `package-mirrors`)
+
+and add: "`isolation` is the kernel boundary around the agent and the app it boots. Which adapter delivers it is deployment config. `limits.timeoutMinutes` is wall-clock time summed over the run's sandboxes. See [runtime](../runtime/README.md)."
+
 ```yaml
+# Runner
 sandbox:
-  provider: auto            # auto | docker-sbx | e2b | k8s-agent-sandbox | sprites
-  isolation: vm             # container | gvisor | vm   (guardrail: Policy can set a minimum)
-  docker: true              # apps can run Compose inside
-  egress: package-mirrors   # unchanged
-  warmPool: 0               # opt-in
-  idle: { pauseAfter: 5m, stopAfter: 30m, deleteAfter: 7d }
+  isolation: vm            # was `type`. vm | gvisor | container. Default: vm
+  egress: package-mirrors  # unchanged
+  allowHosts: []           # unchanged
+# Policy
+ceilings:
+  isolation: vm            # weakest isolation a Runner may request
 ```
-`isolation` becomes a guardrail: `Policy.ceilings` sets the **minimum** (default `vm` for autonomous lanes).
+Migration: `type: microvm` → `isolation: vm`; `type: container` → `isolation: container`, which now also needs `ceilings.isolation: container` in a local policy.
 
-## 5. Booting and testing client apps
-- **Compose inside the sandbox**, using the app's own `devcontainer.json`/Compose files (F-010). Never mount the host Docker socket or run privileged; use a microVM or Sysbox [S-273, S-274].
-- **Previews on clusters:** for heavier stacks, deploy the PR to its own namespace or VM, test, post the URL, sleep when idle, delete on close [S-275].
-- **Browsers:** pinned Playwright images or isolated Playwright MCP profiles [S-276, S-157].
-- **Mobile:** Android emulators need hosts with `/dev/kvm` (a separate pool); iOS needs Macs because of Apple's license (two macOS VMs per Mac) [S-277].
+**2. Policy table, `ceilings` row.** Add `isolation` to the field list, and to the meaning: "`isolation`: the weakest sandbox isolation a Runner may request."
 
-## 6. Deferred
-- Raw checkpoint/restore (CRIU): Kubernetes can checkpoint but not restore yet [S-265].
-- GKE-only memory snapshots and Agent Substrate until a client needs that scale [S-262, S-264].
+**3. Combine table.** Add one row; "No field uses **max**" stays true:
 
-## 7. Open questions
-- DBOS (Postgres only) as the default durable layer, or keep it simpler with plain Postgres tables until needed?
-- Do we run our own sandboxes for Line A, or rent (E2B cloud, Sprites)?
+| What | Rule |
+|---|---|
+| Policy `ceilings.isolation` | **min** in the order `vm` < `gvisor` < `container` |
+
+**4. Settings and guardrails.**
+- "Validation fails if a setting exceeds a ceiling": add "weaker isolation" to the list.
+- Built-in defaults: add "isolation `vm`".
+- Add a bullet: "A sandbox reaches the network only through its proxy, never runs below the Runner's `isolation` (if the deployment cannot deliver it, the run does not start), and runs nested Docker only at `vm`: service invariants, not fields."
+
+**5. Deferred.** Add: "sandbox provider, size, warm-pool, idle, pause, fork and preview fields."
+
+**6. Decisions from review.** Add: `| Sandbox isolation | [runtime](../runtime/README.md) | type → isolation; ceilings.isolation, min in the order vm < gvisor < container | A floor without max; the adapter is deployment config |`
+
+Not in this delta: a *pack* policy that sets `ceilings.isolation: container` (or `ceilings.egress: open`) where no local policy does would replace the built-in default and so loosen it.
+
+## Spikes before build
+1. Can `sbx`, and Docker with gVisor, be locked to an outside Envoy? How does the service, a Compose container, drive `sbx` on the host?
+2. Cold resume time; host size for the factory plus one client stack.
+3. Source records: a Postgres queue library, gVisor on Docker.
+
+## Open questions for the owner
+1. **Line A as one VM per client,** operated by us; rent only after a provider passes conformance. ADR-0001 says multi-tenant. Accept?
+2. **No live preview in v1:** reviewers get run evidence and the client's CI preview. ADR-0003 relies on previews for non-engineers. Enough?
+3. **Solo needs an always-on host with KVM;** a VPS without it gets `gvisor` and no nested Compose. Accept?
+4. **`sbx` as the default microVM on one host:** free, but not stated open source [S-259]. Accept, or spike E2B Embed (Apache-2.0, newer) first?
