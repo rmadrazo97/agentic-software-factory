@@ -32,7 +32,7 @@ Everything the factory must cover, with a traffic light per item. Updated with e
 | Intake & specs | Customer signals as direct input; trace request to commit | 🟡 | F-005 |
 | Intake & specs | Turning client intent into specs | 🟢 | F-008 |
 | Intake & specs | Onboarding an existing codebase | 🟢 | F-010, I-035, I-036 |
-| Intake & specs | History analysis: learn how work is done, keep good practices, fix bad ones | 🟡 | onboarding draft, research in progress |
+| Intake & specs | History analysis: learn how work is done, keep good practices, fix bad ones | 🟢 | F-010, S-247 to S-252 |
 | Intake & specs | Multiple apps in one factory, with shared context | 🟢 | F-010, I-037, I-038 |
 | Agents | Stack-agnostic: declare stacks and environments as code | 🟢 | F-010, I-037, I-039 |
 | Intake & specs | Starting a new product | 🔴 | — |
@@ -54,6 +54,7 @@ Everything the factory must cover, with a traffic light per item. Updated with e
 | Learning | Absorbing model and harness updates: pin, then pilot in shadow | 🟡 | Q21, S-165, I-020 |
 | Security & governance | Sandboxes and isolation (watch: live-forking sandboxes) | 🟡 | Q8, S-165 |
 | Security & governance | One factory per client, or shared | 🟡 | Q5 |
+| Security & governance | Data boundaries: keep code, history and identities from model providers | 🟢 | F-010 (onboarding design) |
 | Security & governance | Zero-trust access and 24/7 security agents | 🟡 | F-005 |
 | Security & governance | Prompt injection through the doors | 🔴 | Q17 |
 | Security & governance | Compliance: SOC 2, DPAs, EU AI Act | 🔴 | Q18 |

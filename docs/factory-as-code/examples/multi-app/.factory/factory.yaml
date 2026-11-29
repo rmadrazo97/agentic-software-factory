@@ -1,4 +1,6 @@
 # A factory control repo for a client with three apps that talk to each other.
+# App fields are only what the service reads. Build and test commands, the app
+# graph and contracts live in each app's AGENTS.md (see docs/onboarding).
 apiVersion: asf.dev/v1alpha1
 kind: Factory
 metadata:
@@ -26,13 +28,13 @@ spec:
       intake: core:triage
       maxOpenPRs: 8
   apps:
+    shared:
+      repo: .                                  # this control repo: shared AGENTS.md and context/
     web:
-      repo: https://github.com/acme/web
-      consumes: [api]
-    mobile:
-      repo: https://github.com/acme/mobile
-      consumes: [api]
+      repo: https://github.com/acme/platform
+      path: apps/web                           # subfolder in a monorepo
     api:
       repo: https://github.com/acme/api
-      provides: { openapi: openapi.yaml }
-      tasks: { test: "make test" }        # detection found two test commands; this picks one
+      environment: tools/dev/devcontainer.json # not at a standard location
+    mobile:
+      repo: https://github.com/acme/mobile

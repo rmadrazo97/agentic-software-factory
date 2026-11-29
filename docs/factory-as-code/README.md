@@ -45,7 +45,7 @@ Names are DNS labels (`a-z`, `0-9`, `-`). `metadata.name` must equal the file na
 
 Autonomous lanes never approve their own gates: a service invariant, not a field.
 
-**App:** `repo` (required: HTTPS git URL, or `.` for this repo), `path` (subfolder in a monorepo), `environment` (path to the app's own `devcontainer.json`), `tasks: {build, test, run}` (commands or task addresses such as `//web:test`), `provides` (contracts this app publishes, e.g. `{openapi: openapi.yaml}`), `consumes` (list of app names whose contracts it uses), `minReadiness` (per-lane overrides of the readiness level, F-010). Every field except `repo` is **detected at onboarding when omitted**; a declared value overrides detection, and `factory explain` shows which values were detected. Detected values are written to `factory.lock` under `apps`, with each repo's onboarding commit.
+**App:** `repo` (required: HTTPS git URL, or `.` for this repo), `path` (subfolder in a monorepo; default: the repo root), `environment` (path to the app's own `devcontainer.json`, relative to the app root, if it is not at a standard location). The **app root** is `repo` plus `path`. These are the only fields: the service reads them to clone, scope and sandbox. Nothing is detected at run time. The onboarding skill writes these values in the onboarding PR, and what only agents read (build, test and run commands, the app graph, contracts) lives in each app's `AGENTS.md` and in skills. An app name used in a Policy must exist here.
 
 ### Agent
 | Field (`spec.`) | Type | Required | Meaning |
@@ -61,13 +61,15 @@ Autonomous lanes never approve their own gates: a service invariant, not a field
 | Field (`spec.`) | Type | Meaning |
 |---|---|---|
 | `levels.{ship,build,propose}` | list of host teams | Permission levels (F-005). `"*"` means linked organisation members |
-| `areas[]` | `{paths, ship, build, maxTier}` | For these paths, `ship`/`build` replace the level's teams. `maxTier`: `approve-merge` or `full-review` |
-| `mergeTiers.autoMerge` | `{paths, maxLines, require}` | What may merge with no human (F-006) |
+| `apps.<name>` | `{triggers, readers}` | Per-app gate. `triggers`: lane triggers that may start work on this app (`session` is always allowed and is not listed). `readers`: apps whose runs may read this app's repo (`"*"` means all). Default with no entry: every trigger; no readers |
+| `areas[]` | `{apps, paths, ship, build, maxTier}` | For these paths, `ship`/`build` replace the level's teams. `maxTier`: `approve-merge` or `full-review`. `apps`: app names; omitted means every app |
+| `mergeTiers.autoMerge` | `{apps, paths, maxLines, require}` | What may merge with no human (F-006). `apps`: app names; omitted means every app |
 | `mergeTiers.approveMerge` | `{maxLines, require}` | What may merge with one click |
-| `ceilings` | `{tools, egress, allowHosts, maxTurns, maxBudgetUsd, timeoutMinutes, maxOpenPRs}` | Upper bounds on Runner, Lane and Agent settings |
+| `ceilings` | `{tools, models, egress, allowHosts, maxTurns, maxBudgetUsd, timeoutMinutes, maxOpenPRs}` | Upper bounds on Runner, Lane and Agent settings. `models`: the `tier/<name>` values a Runner may use |
+| `dataBoundaries` | `{deny, history}` | What may reach a model. `deny`: paths never checked out into a sandbox or read into a model context. `history`: `none` (no history analysis, shallow clones), `aggregates` (fixed scripts compute pseudonymous statistics; agents get shallow clones; the default) or `full` (agents may also query git history) |
 | `packs.allow` | list of git URL patterns | Trusted pack sources |
 
-All fields are optional. Anything not matched by a merge tier gets full review. Merge tiers use fixed checks only (paths, size, status checks); a model may raise a change to more review, never lower it.
+All fields are optional. All paths are relative to the app root. Anything not matched by a merge tier gets full review. Merge tiers use fixed checks only (paths, size, status checks); a model may raise a change to more review, never lower it.
 
 ### Pack
 `pack.yaml` at the root of a pack repo: `metadata.name` plus `spec.description` and `spec.requires.api` (required, for example `asf.dev/v1alpha1`).
@@ -89,22 +91,27 @@ Reuse order: reference a pack's agents directly; `extends` one to change it; oth
 | Agent list (`skills`, `tools`) | **replace** the whole list if set locally. Lists never merge |
 | Agent Markdown body | **replace** if non-empty, else inherited |
 | Policy `levels.*`, area `ship`/`build` per path | **intersect** |
-| Policy `areas` | **union** of entries; `maxTier` takes the **most reviewed** |
-| Policy `mergeTiers.*.paths`, `ceilings.tools`, `ceilings.allowHosts`, `packs.allow` | **intersect** |
+| Policy `apps.<name>.triggers`, `apps.<name>.readers` | **intersect** |
+| Policy `areas` | **union** of entries (an entry's `apps` is part of the entry); `maxTier` takes the **most reviewed** |
+| Policy `mergeTiers.*.paths`, `mergeTiers.autoMerge.apps`, `ceilings.tools`, `ceilings.models`, `ceilings.allowHosts`, `packs.allow` | **intersect** |
 | Policy `mergeTiers.*.require` | **union** |
 | Policy `maxLines`, `ceilings.max*`, `timeoutMinutes` | **min** |
 | Policy `ceilings.egress` | **min** in the order `none` < `package-mirrors` < `open` |
+| Policy `dataBoundaries.deny` | **union** |
+| Policy `dataBoundaries.history` | **min** in the order `none` < `aggregates` < `full` |
 
 A policy that leaves a field unset adds no constraint. If no policy sets it, the built-in default applies. No field uses **max**: there is no way to loosen.
 
 ## Settings and guardrails
 **Settings** are Factory and Agent fields; local wins over pack. **Guardrails** are every field of `Policy`. They live in `.factory/policies/` and in pack `policies/`, and combine by the table above, so adding a policy can only tighten.
 
-- Validation fails if a setting exceeds a ceiling: an unlisted tool, wider egress, a higher limit, a pack outside `packs.allow`.
+- Validation fails if a setting exceeds a ceiling: an unlisted tool, a model tier outside `ceilings.models`, wider egress, a higher limit, a pack outside `packs.allow`.
+- Validation fails if an app listed in `Factory.apps` has no `Policy.apps` entry in a local policy, or if a local policy names an app that is not listed. `Policy.apps` is a run-time gate, not a ceiling: the service refuses to start a run on an app for a trigger that is not allowed, and mounts only the run's own apps plus the apps that list them as `readers`.
 - For each pull request the service reads policies, `CODEOWNERS` and `factory.lock` from the **merge base on the protected default branch**, never from the PR head.
-- Built-in always-human paths: `.factory/**`, `.github/**`, `CODEOWNERS`. No file can remove them. Agent credentials cannot approve or merge them.
+- With several repos, policies and `factory.lock` always come from the protected default branch of the repo holding `.factory/` (the control repo); `CODEOWNERS` comes from the merge base of the repo the PR is in.
+- Built-in always-human paths: `.factory/**`, and `.github/**` and `CODEOWNERS` in every app repo. No file can remove them. Agent credentials cannot approve or merge them. Agents therefore never write state under `.factory/`: generated context is cached by the service, not committed.
 - Missing data fails closed.
-- Built-in defaults with no policy: everyone Propose, repository writers Build, nothing auto-merges, egress `package-mirrors`, only official packs allowed.
+- Built-in defaults with no policy: everyone Propose, repository writers Build, nothing auto-merges, egress `package-mirrors`, only official packs allowed, history `aggregates`, no cross-app reading.
 - Manifests have no field for secrets. Credentials stay in the service.
 
 ## Packs
@@ -148,7 +155,7 @@ Errors read `file:line  rule-id  message  fix`.
 - `factory explain [agent/<name>]` — print the effective config, with each value's origin file and line and the ceiling that bounds it. CI posts the before/after diff of this output on every PR that touches `.factory/`.
 
 ## Deferred
-Overlays and per-environment config; typed `extends` parameters; list-append and prompt-append modes; OCI registries and signatures; pack dependencies and version ranges; per-executable approval for pack scripts; MCP server definitions and pins in manifests; shadow-mode promotion fields; labels and annotations; CEL rules and organisation rule bundles; SchemaStore publishing; mixed `apiVersion`s.
+Overlays and per-environment config; typed `extends` parameters; list-append and prompt-append modes; OCI registries and signatures; pack dependencies and version ranges; per-executable approval for pack scripts; MCP server definitions and pins in manifests; shadow-mode promotion fields; labels and annotations; CEL rules and organisation rule bundles; SchemaStore publishing; mixed `apiVersion`s; run-time detection and app entries in the lock; app graph fields (`tasks`, `provides`, `consumes`) and merge-order enforcement; readiness scoring in the service; per-app merge-tier paths; named identities in history analysis.
 
 ## Decisions from review
 | Issue | Reviewer(s) | Decision | Why |

@@ -1,81 +1,119 @@
-# Onboarding Existing Codebases and Multiple Apps — Design Draft v0
+# Onboarding Codebases and Multiple Apps — Final Design
 
-> Status: **draft for review** · 2026-11-29 · Evidence: [F-010](../../research/findings/F-010-onboarding-and-multi-app.md) · Extends: [factory-as-code spec](../factory-as-code/README.md) (ADR-0004, proposed)
+> Status: **final** · 2026-11-29 · From draft v0 and reviews A, B, C in `drafts/` · Evidence: [F-010](../../research/findings/F-010-onboarding-and-multi-app.md), S-220 to S-252 · Schema: [factory-as-code spec](../factory-as-code/README.md) · Example: [multi-app](../factory-as-code/examples/multi-app/.factory/factory.yaml)
 
-## In one paragraph
-The factory onboards any codebase, of any stack and size, with **skills plus fixed detectors**, not stack-specific code. It **detects** each app's stack, **reads the commit history** to learn how the team works and where risk lives, environment, tasks and dependencies; **declares only what detection misses** in `factory.yaml` under a new `apps` map; **scores readiness** per app, and that score gates which lanes may run; **bootstraps context** as drafts that an owner certifies; and does all of it in **one onboarding PR** that a human merges before anything else runs. One factory can hold many apps. A change that touches several apps is **one work item** with linked PRs, merged in a safe order and checked against the contracts between apps.
+## Summary
+One skill, `core:onboard`, onboards any codebase: new or existing, any stack, any size. It detects, baselines, analyses history, assesses readiness, drafts context, and opens PRs that a human merges. The schema adds three App fields and a few Policy guardrails. Everything else is Markdown and skills. One factory holds many apps. Shared context sits in the control repo. A cross-app change is one work item with one PR per repo.
 
-## 1. The onboarding flow (all skills)
-| Step | What happens | Output | Sources |
+## 1. The steps
+One skill with fixed scripts, run under the Runner limits and `Policy.ceilings`. It first prints an estimate (files, commits, cost) and waits. Apps are onboarded one at a time.
+
+| Step | Input | What happens | Output |
 |---|---|---|---|
-| **1. Detect** | Fixed detectors find languages, package managers, build/test/run commands, CI, the dev environment, generated/vendored code, and the app graph from manifests | Draft `apps` entries | S-240, S-241, S-242, S-239 |
-| **2. Score readiness** | Per app: build, tests, docs, CI health, security. Levels 1–5; gaps become fix PRs | Readiness report | S-220, S-224 |
-| **2b. Analyse history** | Read the commit and PR history: how work is done (commit and PR conventions, change size, review habits, tests written with code), where risk lives (hotspots = churn × complexity, files that always change together, reverts), and who knows what (ownership, bus factor) | History report; draft conventions skill; risk map | user request, research pending (S-247+) |
-| **3. Bootstrap context** | Repo map, `AGENTS.md` drafts per app and area, system map, glossary; marked **draft** | Context files | S-221, S-222, S-223, S-225 |
-| **4. Verify** | Build and test each app; boot the whole system once (smoke check); save verify skills (F-007) | Verify skills, evidence | S-233, S-149 |
-| **5. Onboarding PR** | One PR per repo with detected facts, readiness and context drafts. **Nothing else runs until a human merges it** | Merged `.factory/` | S-242 |
+| **1. Detect** | Repo URLs | Scripts find languages, commands, CI, dev environment, generated paths, sub-apps. Ambiguity is asked, never guessed [S-240, S-241] | App entries, command list, exclude list |
+| **2. Baseline** | Command list | Build and test **as found**. Tests run 3 times; differing results mean flaky. A red baseline never fails onboarding | Baseline: build status, failing and flaky tests |
+| **3. Analyse history** | Git log, exclude list | Fixed tools compute aggregates (§2) | History aggregates |
+| **4. Assess** | Baseline, aggregates, secret scan | Fixed criteria give a level per app (§4). Bad practices become gaps with proposed fix PRs | `onboarding-report.md`, proposed `Policy.apps` |
+| **5. Draft context** | Steps 1–4 | `AGENTS.md` per app and area (commands, coupling, risks), shared system map and glossary, a `conventions` skill, a `verify-<app>` skill | Context drafts |
+| **6. Onboarding PRs** | All outputs | Control-repo PR first: `factory.yaml`, policy, skills, report, shared context. Then one PR per app repo: `AGENTS.md` only. Hand-reviewable files only, under 400 lines per app [S-242] | An app is live when both PRs are merged |
 
-## 1b. What history analysis feeds
-The history report is input, not just a document:
-- **Keep the good practices:** observed conventions (commit style, PR size, branch flow, test habits) become a **project conventions skill** that agents follow, drafted for an owner to certify (I-034).
-- **Fix the bad ones:** problems (huge PRs, no tests with changes, frequent reverts, hotspots) become **readiness gaps** and proposed fix PRs, never silent changes.
-- **Risk map → policy:** hotspots, coupled files and single-owner areas become suggested `Policy.areas` with stricter merge tiers (F-006), and coupled files are reviewed together.
-- **Ownership → routing:** who changes what suggests reviewers and assignees (F-003), alongside `CODEOWNERS`.
-- **Baseline for value:** lead time, change size and revert rate at onboarding are the "before" numbers for proving value later (Q15).
+A new codebase runs the same skill; step 3 is skipped. Nothing is applied silently.
 
-Lanes are then enabled by readiness level, for example: level ≥2 for human hours and Propose-level requests, ≥3 for autonomous maintenance, ≥4 for autonomous development with auto-merge.
+## 2. History analysis
+**What is computed** (per file, area and app; default window 24 months, 20,000 commits):
+- **Conventions:** commit and PR style, change size, review wait, branch flow.
+- **Hotspots:** files ranked by **change frequency**, then prioritised by **low code health**. Health is a complexity tool where the language has one, else file size. History alone gives churn, not complexity [S-247, S-248].
+- **Coupling:** files that change together; across repos, by shared ticket ID [S-248].
+- **Ownership:** top-owner share and number of **minor contributors** (under 5% of commits). Many minor contributors is the risk signal; a strong owner goes with fewer defects. A single owner is only a continuity risk [S-249]. Agents are minor contributors everywhere, so area owners review their changes.
+- **Change risk:** large, widely spread changes are riskier [S-250]. Risk scores can raise review, never lower it.
+- **Delivery baseline, per app:** from git and the forge: change size, PR open-to-merge time, merge frequency, revert and hotfix rate. Only with deployment events: DORA change lead time, deployment frequency, change fail rate [S-252]. The report says what could not be computed. Numbers are a "before", never targets.
 
-## 2. Declaring apps (proposed addition to the `Factory` kind)
-`apps` is a map, like `runners` and `lanes`. Every field is optional except `repo`; anything left out is **detected**, and `factory explain` shows what was detected and where it came from.
+**What it feeds:**
+- Good practices go into the `conventions` skill.
+- Bad ones become gaps with proposed fix PRs.
+- Hotspots with low health or many minor contributors become suggested `Policy.areas` with `maxTier: full-review`.
+- Areas with no owner become suggested `CODEOWNERS` gaps for a human to fill.
 
+**Privacy rules:**
+- Fixed tools only (git, no model). Identities are merged with `.mailmap`; bots and the factory's identity are excluded.
+- Authors become pseudonyms before any model call.
+- Reports name teams and areas, never people. Ownership is a count or a share.
+- Routing uses `CODEOWNERS` and current teams only.
+
+## 3. Data boundaries
+Guardrails in `Policy`:
+- `dataBoundaries.deny`: paths never checked out into a sandbox or sent to a model. An app that cannot build without them stays at level 1.
+- `dataBoundaries.history`: `none`, `aggregates` (default) or `full`. Only `full` gives agents git history at run time [S-251].
+- `ceilings.models`: the model tiers that may see this client's code.
+- A fixed secret scan runs over history and every generated file, before any model call and before the PR opens. Findings are masked and listed by commit and path. They block the PR until acknowledged.
+
+## 4. Readiness gate
+The service scores nothing. The skill computes a level from **fixed checks** and proposes `Policy.apps.<name>.triggers`. That field is the guardrail; a human merging it is the gate.
+
+| Level | Criteria (all fixed checks) | Proposed |
+|---|---|---|
+| 1 Listed | Repo clones; secret scan clean or acknowledged | `session` only (always allowed) |
+| 2 Buildable | Build and test commands run in the sandbox; baseline recorded; `AGENTS.md` merged | + `request` |
+| 3 Verifiable | No failing tests outside the quarantine list; CI runs on every PR; `CODEOWNERS` covers the app; smoke boot passes | + `backlog`, `schedule`, `alert`, `ci-failure`, `dependency-update`, `security-update` |
+| 4 Trusted | Level 3; contract or end-to-end checks are required status checks | May be listed in `mergeTiers.autoMerge.apps` |
+
+- Later runs must add **no new failures against the baseline**. Flaky tests are quarantined, never deleted.
+- Readiness is necessary, not sufficient: merge tiers still decide every merge.
+- Validation fails if a listed app has no `Policy.apps` entry.
+- Fix PRs run through `session`, so level 1 is not a dead end.
+
+## 5. Apps
 ```yaml
 spec:
   apps:
-    web:
-      repo: https://github.com/acme/web          # or "." for this repo
-      path: apps/web                              # subfolder in a monorepo
-      environment: .devcontainer/devcontainer.json  # client's own file; detected if omitted
-      tasks: { build: "//web:build", test: "//web:test", run: "//web:dev" }
-      consumes: [api]                             # contracts it depends on
-    api:
-      repo: https://github.com/acme/api
-      provides: { openapi: openapi.yaml }         # the contract other apps consume
-      tasks: { test: "make test" }
-    mobile:
-      repo: https://github.com/acme/mobile
-      consumes: [api]
+    web: { repo: https://github.com/acme/platform, path: apps/web }
+    api: { repo: https://github.com/acme/api, environment: tools/dev/devcontainer.json }
 ```
+Final fields: `repo` (required), `path`, `environment`. The service reads only these. Commands, the app graph and contracts are in `AGENTS.md`. Nothing is detected at run time; the lock stays packs-only.
 
-Rules:
-- **Use the client's own files** for environments (`devcontainer.json`) and tasks; no factory-specific build schema [S-238, S-239].
-- **Detected, then corrected:** a declared field overrides detection; nothing is invented [S-240, S-241].
-- **Single repo:** `.factory/` lives in the app repo. **Several repos:** `.factory/` lives in a small **factory control repo** that lists them; `factory.lock` pins the repos' onboarding commits like a frozen manifest [S-236].
-- **Read across, write per repo:** agents may read sibling apps; every write is one branch and one PR per repo [S-234, S-230].
+One repo: `.factory/` lives in it. Several repos: `.factory/` lives in a small **control repo** [S-236]. Policies always come from its protected branch.
 
-## 3. Changes that span apps
-- **One work item, one plan, one agent per repo, linked PRs, one CI view** [S-232, S-229].
-- **Safe order:** consumers of a contract merge before the provider changes it; enforced by a fixed check, not by an agent [S-232].
-- **Contract checks before deploy:** consumer-driven contracts (Pact's `can-i-deploy`) or OpenAPI diffs added to `Policy.mergeTiers.*.require` [S-235].
-- **Canary first:** large fleet changes go to one app first, then in paused stages [S-229].
+## 6. Many apps
+- **Read:** a run reads its own app, plus apps that list it in `Policy.apps.<name>.readers`. Default: none. Shared context is the control repo declared as an app with `readers: ["*"]` [S-232].
+- **Write:** only the work item's apps; one branch and one PR per repo [S-234].
+- **Policy scope:** `areas[].apps` and `mergeTiers.autoMerge.apps` name apps. Paths are relative to the app root.
+- **Cross-app change:** one work item, one plan, linked PRs [S-229, S-232]. The `core:plan` skill uses **expand, migrate, contract**: the provider adds, consumers move, the provider removes. Every step is compatible, so no ordering engine is needed.
+- **Contracts:** Pact or OpenAPI-diff checks are the client's own CI checks, set as required status checks [S-235].
+- **Stalled PR:** merged ones stay, the work item is flagged, nothing is auto-reverted.
 
-## 4. Context that grows: one system, three layers
-| Layer | What | Who writes it | Lives in |
+## 7. Context
+| Layer | Lives in | Written by |
+|---|---|---|
+| Shared (system map, glossary, decisions) | Control repo: `AGENTS.md`, `context/` | Agents draft by PR; owners certify by merging |
+| Per app and area | `AGENTS.md` in the app repo | Same |
+| Processes (conventions, verify) | `.factory/skills/` | Human-merged only |
+| Generated (repo map, history aggregates) | Service cache, keyed by commit | Skills; never committed |
+
+Agents never write state under `.factory/`: it is always-human. Draft means an open PR; certified means merged. Each file records its source commit; a scheduled skill proposes refreshes. Context loads per app, on demand [S-230, S-231], through every door (ADR-0003).
+
+## 8. Large and legacy code
+- Start at level 1 or 2; fix docs and tests first [S-220].
+- Big migrations use the `migrate` skill: sample, tune, sweep, throttled by `maxOpenPRs` [S-227, S-228].
+
+## 9. Deferred
+Run-time detection; app graph fields; merge-order enforcement; service-side readiness scoring and automatic downgrade; named identities; run lessons; code-intelligence and data-context packs; per-app merge-tier paths.
+
+## 10. Decisions from review
+| Issue | Reviewer | Decision | Why |
 |---|---|---|---|
-| **Generated facts** | Repo map, symbol index, app graph, detected stack | Detectors and indexers, refreshed by the maintenance lane | `.factory/context/generated/` (never hand-edited) |
-| **Curated knowledge** | `AGENTS.md` per app and area, architecture notes, glossary, decisions | Agents draft, owners certify (draft → certified, I-034) | App repos and `.factory/context/` |
-| **Living specs and lessons** | Delta specs (F-008), run lessons with usage counters (I-027) | The factory, from usage | App repos (specs), `.factory/context/lessons/` |
+| Readiness gates lanes | A, B, C | No scoring engine (B); a per-app trigger list in `Policy` (A), four levels | A red-baseline app must stay human-only (C) |
+| Run-time detection, lock `apps` | A, B | Cut; the skill writes files | No detector code in the service |
+| `tasks`, `provides`, `consumes` | B, C | Cut; `AGENTS.md` | Only agents read them |
+| Agent-written `.factory/context/` | A, B | Moved out; generated facts cached | `.factory/**` is always-human |
+| Policy paths across repos | A | `apps` on areas and auto-merge | Ambiguity failed open |
+| Read-across too wide | C | `readers`, default none | Privacy hole beats thinness |
+| Code sent to models | C | `dataBoundaries`, `ceilings.models` | Privacy hole |
+| History identities | C | Pseudonyms; no named mode | Employee profiling |
+| Secrets in history | C | Fixed scan blocks the PR | Safety hole |
+| Red baseline | C | Recorded, not failed | Legacy code is often red |
+| Cost bounds | B, C | Existing ceilings plus an estimate; no `onboarding` block | No new schema |
+| Merge order | A, B, C | Expand-migrate-contract in a skill | "Consumers first" was wrong |
+| Step order | A, B | Baseline before assess; one skill | Outputs connect |
+| Hotspot, ownership, DORA | S-247 to S-252 | Corrected in §2 | Draft claims did not match sources |
 
-- Context is **loaded on demand per app**, never all at once [S-230, S-231].
-- All doors and agents reach it through one MCP tool set (search, get, cite), so engineers' own agents and factory agents read the same context (ADR-0003).
-- **Code intelligence is layered and installed as packs:** tree-sitter repo map everywhere → LSP symbol tools where the language supports it → SCIP indexes for cross-repo references [S-243, S-244, S-245].
-- **Data context** for client databases is an optional pack (I-033, S-246).
-
-## 5. Large and legacy codebases
-- **Fixed pipelines, model edits:** deterministic targeting of files, the model edits, validation errors are fed back for retries, and throughput is throttled to review capacity [S-228, S-227].
-- **Sample, tune, sweep:** run a change on a sample, tune the skill, then sweep the rest [S-227].
-- **Make the code readable first:** fix docs and tests before autonomous work [S-231].
-
-## 6. Open questions
-- Readiness level thresholds per lane: defaults above, or per client?
-- Does the factory control repo also hold shared context for all apps, or does each app repo keep its own with the control repo only indexing?
-- Which code-intelligence pack is the default (Serena, a SCIP indexer, or a plain repo map)?
+**Open question:** are the level criteria in §4 the right defaults?

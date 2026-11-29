@@ -43,6 +43,6 @@ The candidates below were flagged by Claude while processing your sources (I-007
 | [I-034](I-034-draft-certify-learn-context.md) | Draft, certify, learn for context | candidate | S-246 | Q2 |
 | [I-035](I-035-readiness-gates-lanes.md) | Readiness levels gate the lanes | candidate | S-220, S-224 | Q2 |
 | [I-036](I-036-onboarding-pr.md) | One onboarding PR, nothing runs before merge | candidate | S-242, S-222 | Q2 |
-| [I-037](I-037-apps-detected-then-declared.md) | Apps graph: detect, then declare only what's missed | candidate | S-240, S-241, S-226, S-236 | Q2 |
-| [I-038](I-038-cross-app-change-one-item.md) | A cross-app change is one work item | candidate | S-232, S-229, S-235 | Q2 |
+| [I-037](I-037-apps-detected-then-declared.md) | Apps graph: detect, then declare only what's missed | candidate (revised) | S-240, S-241, S-226, S-236 | Q2 |
+| [I-038](I-038-cross-app-change-one-item.md) | A cross-app change is one work item | candidate (revised) | S-232, S-229, S-235 | Q2 |
 | [I-039](I-039-layered-code-intelligence.md) | Layered code intelligence as packs | candidate | S-243, S-244, S-245 | Q2 |
