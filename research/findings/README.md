@@ -16,5 +16,6 @@ The **outputs** of our research: reasoned conclusions that cite sources (`S-NNN`
 | [F-010](F-010-onboarding-and-multi-app.md) | **Onboarding and multiple apps:** detect, score readiness, bootstrap context as drafts, one onboarding PR; apps as a graph in `factory.yaml`, cross-app changes as one work item, layered context loaded on demand | draft | Q2 |
 | [F-011](F-011-runtime.md) | **Runtime:** durable control loop plus disposable sandbox; one Postgres-backed image from laptop to cluster; sandboxes behind one interface with adapters per client size; apps boot inside the sandbox | draft | Q8 |
 | [F-012](F-012-agent-requests.md) | **Agent requests:** agents raise, never act; one `raise` action into normal intake, two caps, target-based dedupe, evidence re-run by fixed checks; a human accepts every item and its fix never auto-merges | draft | Q25 |
+| [F-013](F-013-identity-and-access.md) | **Identity and access:** the sandbox holds no credentials; the service starts each sandbox behind an Envoy proxy that injects short-lived test credentials bound to endpoints; forge access stays in the service; proven open source (forge app tokens, Envoy, OpenBao, SPIRE) added by client size | draft | Q26 |
 
 **Statuses:** `draft` (still being argued) · `stable` (we rely on it) · `superseded` (replaced; link to the successor).

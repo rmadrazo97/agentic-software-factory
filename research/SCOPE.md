@@ -6,7 +6,7 @@ Everything the factory must cover, with a traffic light per item. Updated with e
 - 🟡 **Yellow:** researched, no conclusion yet
 - 🔴 **Red:** not researched yet
 
-> **Next up:** Security & governance | Agent requests are closed (F-012). Identity and credentials (Q26) is in research.
+> **Next up:** Security & governance | Identity is designed (F-013). Prompt injection through the doors (Q17) is the next red security item.
 
 | Area | Item | Status | Basis |
 |---|---|---|---|
@@ -25,7 +25,7 @@ Everything the factory must cover, with a traffic light per item. Updated with e
 | Doors | CLI for engineers | 🟢 | ADR-0003 |
 | Doors | MCP for everyone else | 🟢 | ADR-0003 |
 | Doors | Chat: Slack, Teams, Telegram | 🟢 | F-004 |
-| Doors | Identity: act as the person who asked | 🟢 | F-004, I-015 |
+| Doors | Identity: act for the person who asked | 🟢 | F-004, I-015, F-013 |
 | Doors | Setup by company size | 🟢 | F-004, I-016 |
 | Intake & specs | Feature requests into the factory: triage and routes | 🟢 | F-008, I-029 |
 | Intake & specs | Requests from agents: bugs, improvements and changes found by factory agents | 🟢 | F-012 |
@@ -59,8 +59,8 @@ Everything the factory must cover, with a traffic light per item. Updated with e
 | Security & governance | One factory per client, or shared | 🟡 | Q5 |
 | Security & governance | Data boundaries: keep code, history and identities from model providers | 🟢 | F-010 (onboarding design) |
 | Security & governance | Zero-trust access and 24/7 security agents | 🟡 | F-005 |
-| Security & governance | Agent identity and credentials: short-lived, scoped, attributed | 🟡 | Q26, S-291 to S-312, identity draft v0 |
-| Security & governance | On-behalf-of consent and agent-to-agent trust | 🟡 | Q26, S-299 to S-306, identity draft v0 |
+| Security & governance | Agent identity and credentials: short-lived, scoped, attributed | 🟢 | F-013 |
+| Security & governance | On-behalf-of consent and agent-to-agent trust | 🟢 | F-013 |
 | Security & governance | Prompt injection through the doors | 🔴 | Q17 |
 | Security & governance | Compliance: SOC 2, DPAs, EU AI Act | 🔴 | Q18 |
 | Security & governance | Legal and IP | 🔴 | Q7 |
