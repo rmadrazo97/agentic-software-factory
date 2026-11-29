@@ -7,6 +7,21 @@ Every record follows [`_TEMPLATE.md`](_TEMPLATE.md): metadata, summary, detailed
 >
 > **Status legend:** ✅ full content read · 🟡 partial (the record says what's missing, usually a YouTube transcript blocked from our environment) · 🔴 not found. **No source came back 🔴.**
 
+## Your original source list
+
+These 8 items are what you researched directly. The other records in this folder come from citations *inside* the AI-assisted research documents. Those documents appear to have been generated with Gemini from these sources, which explains the extra, partly inaccurate details corrected in [04-research-status §3](../04-research-status.md).
+
+| # | Your source | Record(s) | Status |
+|---|---|---|---|
+| 1 | Dex Horthy: *12 Rules for a Software Factory That Doesn't Ship Slop* (YouTube, AI Engineer) | [talks/horthy-12-rules-software-factory](talks/horthy-12-rules-software-factory.md) | ✅ full transcript (via ai.engineer) |
+| 2 | Walden Yan: *40x More Merged PRs With 2.7x the Engineers* (YouTube, AI Engineer) | [talks/yan-40x-merged-prs](talks/yan-40x-merged-prs.md) | ✅ full transcript (via ai.engineer) |
+| 3 | *AI Software Factory Deep Dive* (your Gemini chat) | — | ⏳ **Not shared yet.** Please export or share it |
+| 4 | Addy Osmani: *A practical guide to shipping with Claude Code* (X article) | [guides-and-research/addy-osmani-practical-guide…](guides-and-research/addy-osmani-practical-guide-to-shipping-with-claude-code.md) | ✅ same guide as the claude.dev blog post |
+| 5 | Annabell Schäfer: *Build a simple "agent software factory"* (X) | [guides-and-research/langfuse-annabell-schaefer…](guides-and-research/langfuse-annabell-schaefer-build-a-simple-agent-software-factory.md) | ✅ |
+| 6 | Armin Ronacher: *Build the Workshop Before the Software Factory* (YouTube, AI Engineer) | [talks/ronacher-build-workshop-before-software-factory](talks/ronacher-build-workshop-before-software-factory.md) | ✅ full transcript (via ai.engineer) |
+| 7 | beamnxw: *The Four-Layer Agent Stack* (X) | [guides-and-research/beamnxw-four-layer-agent-stack](guides-and-research/beamnxw-four-layer-agent-stack.md) | ✅ |
+| 8 | Workflow diagram image (Langfuse / scheduled agent PR loop) | — | ⏳ **Not shared yet.** Please upload the image here |
+
 ## Talks (`talks/`), 17 records
 
 | Record | Source | Status |

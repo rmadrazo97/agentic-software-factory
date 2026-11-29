@@ -96,7 +96,7 @@ All 44 source records were found (none 🔴). The **architectural conclusions of
 | beamnxw four-layer stack | Empirical trace evidence | A conceptual explainer with no data |
 | Ronacher | Created Pi; classifier "Jeff"; Cloudflare triage, "orders of magnitude" token cuts | Pi was created by **Mario Zechner**; classifier is **"Jev"**; the Cloudflare and token claims aren't in his material |
 | Warp `roles/*.yaml` | Warp versions roles as YAML | Not in any Warp source; Warp uses `factory.yaml` with agent, scorer and runner files |
-| "AI Software Factory Deep Dive" (Lloyd) | A talk | **No such title found** |
+| "AI Software Factory Deep Dive" (Lloyd) | A Warp talk by Zach Lloyd | It is **your own Gemini chat**, not a public source (confirmed by your original source list). Not yet shared with us |
 | 5-level maturity model | Arize's | **Cortex's** |
 | IBM + AWS "production cages" | One joint deep dive on VPCs and tool-call governance | Two separate talks; "production cage" is only Chambers's title; VPCs and tool governance not covered |
 | Collison (Stripe) | Rollout of Claude Code at Stripe | Rollout details come from Anthropic's customer story (Scott MacVicar); Stripe runs six assistants |

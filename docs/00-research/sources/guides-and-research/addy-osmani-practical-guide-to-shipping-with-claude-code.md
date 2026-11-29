@@ -4,7 +4,7 @@
 > - **Author / org:** Addy Osmani (Anthropic, Claude Code team), published on the claude.dev blog
 > - **Type:** article
 > - **Date:** 2026-11-24 (category "Playbooks", 16 min read)
-> - **URL:** https://claude.dev/blog/the-work-after-you-open-a-pr/ (markdown version: https://claude.dev/blog/the-work-after-you-open-a-pr.md). Companion post also read for context: "How the Claude Code team does code review" (Osmani, Morgan Westlee Lunt, Qing Wang, 2026-10-15), https://claude.dev/blog/solving-code-review-at-anthropic/
+> - **URL:** https://claude.dev/blog/the-work-after-you-open-a-pr/ · also published as an X article (the link in your original source list; same guide, ~3,700 words, 2026-11-25): https://x.com/addyosmani/status/2125492213903978917 · (markdown version: https://claude.dev/blog/the-work-after-you-open-a-pr.md). Companion post also read for context: "How the Claude Code team does code review" (Osmani, Morgan Westlee Lunt, Qing Wang, 2026-10-15), https://claude.dev/blog/solving-code-review-at-anthropic/
 > - **Retrieved:** 2026-11-29
 > - **Retrieval status:** ✅ full content read (embedded figures/PNGs not inspected; all text, tables and code blocks read)
 > - **Cited in:** landscape/04 §1, landscape/06 (source matrix row "A practical guide to shipping with Claude Code"), indirectly landscape/05 §2 (comprehension debt is a separate record: `addy-osmani-comprehension-debt.md`)
