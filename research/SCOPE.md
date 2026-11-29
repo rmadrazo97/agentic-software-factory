@@ -6,7 +6,7 @@ Everything the factory must cover, with a traffic light per item. Updated with e
 - 🟡 **Yellow:** researched, no conclusion yet
 - 🔴 **Red:** not researched yet
 
-> **Next up:** Security & governance | Identity is designed (F-013). Prompt injection through the doors (Q17) is the next red security item.
+> **Next up:** Intake & specs | Security is designed (F-015). Starting a new product (Q29) is in research.
 
 | Area | Item | Status | Basis |
 |---|---|---|---|
@@ -58,12 +58,13 @@ Everything the factory must cover, with a traffic light per item. Updated with e
 | Quality | Booting client apps in containers to develop and test | 🟢 | F-007, F-011 |
 | Security & governance | One factory per client, or shared | 🟢 | Decision log (round 2): one factory per client; Line A one VM per client |
 | Security & governance | Data boundaries: keep code, history and identities from model providers | 🟢 | F-010 (onboarding design) |
-| Security & governance | Zero-trust access and 24/7 security agents | 🟡 | F-005 |
+| Security & governance | Zero-trust access and 24/7 security agents | 🟢 | F-015 (security lane is an add-on) |
 | Security & governance | Agent identity and credentials: short-lived, scoped, attributed | 🟢 | F-013 |
 | Security & governance | On-behalf-of consent and agent-to-agent trust | 🟢 | F-013 |
-| Security & governance | Prompt injection through the doors | 🔴 | Q17 |
-| Security & governance | Compliance: SOC 2, DPAs, EU AI Act | 🔴 | Q18 |
-| Security & governance | Legal and IP | 🔴 | Q7 |
+| Security & governance | Prompt injection through the doors | 🟢 | F-015, F-014 |
+| Security & governance | Blast radius: injection between agents, poisoned memory, unpatched core software | 🟢 | F-015 |
+| Security & governance | Compliance: SOC 2, DPAs, EU AI Act | 🟡 | F-015 (lightest set defined; consulting sheet to write, with counsel) |
+| Security & governance | Legal and IP | 🟡 | F-015, S-356 to S-359 (contract terms drafted; needs counsel) |
 | Operations | Cost per change and token budgets | 🟡 | F-001, Q4, I-026 |
 | Operations | Waste metrics: unneeded code and spend on work that never merged | 🟢 | F-006, I-025, I-026 |
 | Operations | Model provider terms | 🔴 | Q14 |

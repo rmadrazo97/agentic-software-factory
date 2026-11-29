@@ -184,7 +184,7 @@ The **inputs** of our research. One record per source, each with a permanent ID 
 | S-165 | [Top AI Papers of the Week (DAIR.AI, 2026-11-29)](social/dair-ai-top-papers-week-2026-11-29.md) | ✅ | Q8, Q22, Q23 |
 | S-183 | [Thariq on X: "my favorite way to use Claude Code to build large features is spec based" (interview-me prompt)](social/elicit-thariq-interview-me-spec-x-post.md) | ✅ | Q1 |
 
-## Platforms and repositories (`platforms/`), 194
+## Platforms and repositories (`platforms/`), 199
 
 | ID | Source | Status | Agenda |
 |---|---|---|---|
@@ -382,6 +382,11 @@ The **inputs** of our research. One record per source, each with a permanent ID 
 | S-356 | [Anthropic Commercial Terms of Service (+ Data Processing Addendum, Claude Code "Data usage" docs, Zero Data Retention scope, subprocessor list)](platforms/comply-anthropic-commercial-terms-dpa-zdr.md) | ✅ | Q18, Q7 |
 | S-357 | [GitHub Generative AI Services Terms (+ Microsoft Customer Copyright Commitment "Required Mitigations", Copilot code referencing docs, Copilot interaction-data policy update)](platforms/comply-github-genai-terms-copyright-commitment-code-referencing.md) | ✅ | Q7, Q18 |
 | S-358 | [OpenAI Services Agreement and Service Terms (output indemnity) (+ Google Cloud "Generative AI Indemnified Services" list)](platforms/comply-openai-services-agreement-output-indemnity.md) | 🟡 | Q7, Q18 |
+| S-363 | [Langfuse OpenTelemetry (OTEL) for LLM Observability: OTLP endpoint, authentication, attribute mapping (GenAI semantic conventions to traces, sessions, users, tags, metadata, environments) + Environments page](platforms/telemetry-langfuse-otel-ingestion-and-attribute-mapping.md) | ✅ | Q28 |
+| S-364 | [Langfuse data protection: Masking (client-side), Data Masking (server-side ingestion masking, EE), Data Retention, Data Deletion, Access Control (RBAC) and API key permissions, Audit Logs (incl. read-access logging), Managing Personal Data / GDPR, and the MIT vs `ee/` licence split in the repo](platforms/telemetry-langfuse-data-protection-masking-retention-rbac-audit.md) | ✅ | Q28 |
+| S-365 | [Langfuse Cloud Data Regions & Availability, Data isolation, Deployment Strategies (self-hosted), Telemetry (self-hosted) and hostnames contacted, plus the current Docker Compose stack and langfuse-lite status](platforms/telemetry-langfuse-cloud-regions-isolation-and-self-host-egress.md) | ✅ | Q28 |
+| S-366 | [Tracing coding agents with Langfuse (Claude Code, OpenAI Codex, OpenCode, Goose) and Observability for Claude Agent SDK (Python and JS/TS) via OpenTelemetry](platforms/telemetry-langfuse-coding-agent-and-agent-sdk-tracing.md) | ✅ | Q28 |
+| S-367 | [Langfuse LLM Security & Guardrails (monitoring guardrails with traces and scores), Observation Types (`guardrail`), and Alerts (threshold alerts with Slack, PagerDuty, webhook and GitHub Actions automations)](platforms/telemetry-langfuse-security-guardrails-and-alerts.md) | ✅ | Q28 |
 
 ## Secondary: AI syntheses (`ai-syntheses/`), 12
 
