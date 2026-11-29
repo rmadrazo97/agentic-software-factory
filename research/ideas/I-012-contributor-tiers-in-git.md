@@ -1,6 +1,6 @@
 # I-012: Contributor tiers by role, enforced in git
 
-> **Idea** · **ID:** I-012 · **Status:** candidate · **Date:** 2026-11-29
+> **Idea** · **ID:** I-012 · **Status:** adopted (refined) · **Date:** 2026-11-29
 > **Origin:** [S-067](../sources/articles/epilot-entire-company-ships-code-non-engineers.md), [S-057](../sources/social/ashesh-jain-coram-everyone-ships-code.md), [S-066](../sources/papers/anthropic-working-with-ai-enterprise-interviews.md), [S-073](../sources/papers/anthropic-ai-assistance-coding-skill-formation.md) · **Related:** [F-003](../findings/F-003-three-lanes-one-factory.md), Q9
 
 ## The idea
@@ -16,4 +16,4 @@ Role-based permissions mapped to the repository host's own permissions (our laye
 Where do non-engineers' builds go: product PRs or a separate internal-apps space (S-068)?
 
 ## Verdict
-*Pending: your call (liked / adopted / rejected).*
+Adopted 2026-11-29 and refined into three levels, Ship / Build / Propose, by role and area. See [F-005](../findings/F-005-everyone-builds.md).

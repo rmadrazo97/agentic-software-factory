@@ -11,6 +11,8 @@ Everything the factory must cover, with a traffic light per item. Updated with e
 | Ways of working | Three lanes: autonomous development, autonomous maintenance, human hours | 🟢 | F-003 |
 | Ways of working | Ownership: accountable human, executing agent | 🟢 | F-003, I-008 |
 | Ways of working | "Needs you" digest and review windows | 🟢 | F-003, I-009 |
+| Ways of working | Everyone builds: Ship, Build or Propose by role | 🟢 | F-005 |
+| Ways of working | Engineers build the rails (agents, safeguards, tests) | 🟢 | F-005 |
 | Ways of working | Sizing autonomous work to review capacity | 🟡 | F-003, Q19, Q22 |
 | Quality | Autonomous merge: auto-ship high-confidence work, route the rest to humans, learn the criteria | 🟡 | F-003, I-011, Q22 |
 | Doors | Doors, not a harness | 🟢 | ADR-0003 |
@@ -21,12 +23,14 @@ Everything the factory must cover, with a traffic light per item. Updated with e
 | Doors | Setup by company size | 🟢 | F-004, I-016 |
 | Intake & specs | Feature requests into the factory | 🟡 | F-003, F-004 |
 | Intake & specs | Requests from agents: bugs, improvements and changes found by factory agents | 🟡 | F-001, F-003, S-004, S-013, S-034 |
+| Intake & specs | Customer signals as direct input; trace request to commit | 🟡 | F-005 |
 | Intake & specs | Turning client intent into specs | 🔴 | Q1 |
 | Intake & specs | Onboarding an existing codebase | 🔴 | Q2 |
 | Intake & specs | Starting a new product | 🔴 | — |
 | Agents | Roles and agent specs | 🟡 | F-001 |
 | Agents | Skills format and lifecycle | 🟢 | F-001, I-017 |
 | Agents | Shared context (AGENTS.md, decisions) | 🟡 | F-001, F-003 |
+| Agents | Company knowledge anyone can ask | 🟡 | F-005 |
 | Agents | Runners for the autonomous lanes | 🟡 | ADR-0003, F-004 |
 | Quality | Checks: deterministic first, cost-ordered | 🟢 | F-001 |
 | Quality | Approvals tiered by risk | 🟢 | F-003, I-011 |
@@ -38,6 +42,7 @@ Everything the factory must cover, with a traffic light per item. Updated with e
 | Learning | Absorbing model and harness updates | 🔴 | Q21 |
 | Security & governance | Sandboxes and isolation | 🟡 | Q8 |
 | Security & governance | One factory per client, or shared | 🟡 | Q5 |
+| Security & governance | Zero-trust access and 24/7 security agents | 🟡 | F-005 |
 | Security & governance | Prompt injection through the doors | 🔴 | Q17 |
 | Security & governance | Compliance: SOC 2, DPAs, EU AI Act | 🔴 | Q18 |
 | Security & governance | Legal and IP | 🔴 | Q7 |
@@ -45,6 +50,7 @@ Everything the factory must cover, with a traffic light per item. Updated with e
 | Operations | Model provider terms | 🔴 | Q14 |
 | Operations | On-call: who answers at 3 a.m. | 🔴 | Q16 |
 | Client delivery | Handover and client understanding | 🟡 | Q6 |
+| Client delivery | Weekly heartbeat: 7–8 numbers instead of status reports | 🟡 | F-005 |
 | Client delivery | Proving value against the baseline | 🔴 | Q15 |
 | Client delivery | Installed factories after we leave | 🔴 | Q20 |
 | Business | Two delivery lines on one core | 🟢 | ADR-0001 |

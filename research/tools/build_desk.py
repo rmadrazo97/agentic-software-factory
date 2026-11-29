@@ -34,6 +34,7 @@ SUMMARY = {
     "F-001": "A factory that pays off is governed, verifies with deterministic checks first, traces every run and turns human judgment into checks. Organized in six planes.",
     "F-002": "Every cited source exists and the architecture holds, but many numbers and attributions in the AI-generated documents were wrong. Quote only primary sources.",
     "F-003": "Autonomous development, autonomous maintenance and human hours are lanes of one system: same tracker, skills and gates. Every item has an accountable human. Human review is the real limit, so approvals are tiered by risk.",
+    "F-005": "Everyone in the client company builds through the factory at their level: Ship, Build or Propose. Engineers build the rails. Zero trust, shared knowledge and a weekly heartbeat make it safe.",
     "F-004": "Doors, not a harness. The factory is a headless service; people use their own agents (Claude Code, Codex, Cursor, Claude, ChatGPT) and reach it through a CLI, a remote MCP server and a chat gateway. Harnesses only run the autonomous lanes.",
 }
 findings = []
@@ -67,8 +68,8 @@ for line in status_md.split("\n"):
         questions.append(dict(id=m.group(1), t=q))
 for q in questions:
     q["t"] = re.sub(r"\s*\((?:Pricing follows|reframed)[^)]*\)", "", q["t"]).replace(" (reframed after the advisor review)", "").strip()
-gaps = [q for q in questions if int(q["id"][1:]) >= 11]
-questions = [q for q in questions if int(q["id"][1:]) < 11]
+gaps = [q for q in questions if 11 <= int(q["id"][1:]) <= 21]
+questions = [q for q in questions if not 11 <= int(q["id"][1:]) <= 21]
 
 # ---- scope map
 scope = []

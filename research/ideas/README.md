@@ -18,7 +18,7 @@ The candidates below were flagged by Claude while processing your sources (I-007
 | [I-009](I-009-needs-you-digest.md) | A "Needs you" digest with review windows | candidate | S-059, S-075, S-076, S-065 | Q9 |
 | [I-010](I-010-review-budget-wip-limit.md) | Review budget as the work-in-progress limit | candidate | S-079, S-080, S-070 | Q9 |
 | [I-011](I-011-risk-tiered-approvals.md) | Risk-tiered approvals instead of one human gate | candidate | S-077, S-069, S-090, S-080 | Q9 |
-| [I-012](I-012-contributor-tiers-in-git.md) | Contributor tiers by role, enforced in git | candidate | S-067, S-057, S-066, S-073 | Q9 |
+| [I-012](I-012-contributor-tiers-in-git.md) | Contributor tiers by role, enforced in git (now Ship / Build / Propose) | adopted | S-067, S-057, S-066, S-073 | Q9 |
 | [I-013](I-013-one-server-thin-clients.md) | One execution server, thin clients | candidate | S-097, S-100, S-115 | Q10 |
 | [I-014](I-014-thread-is-a-run.md) | A chat thread is a factory run | candidate | S-107, S-109, S-110, S-111 | Q10 |
 | [I-015](I-015-act-as-requester.md) | Act as the person who asked | candidate | S-120, S-121, S-119 | Q10 |
