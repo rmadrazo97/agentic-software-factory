@@ -35,3 +35,7 @@ The candidates below were flagged by Claude while processing your sources (I-007
 | [I-026](I-026-model-decides-code-dispatches.md) | The model decides, plain code dispatches | adopted | S-165 | Q4 |
 | [I-027](I-027-attempt-records-prune-lessons.md) | Keep each attempt; prune unused lessons | adopted (modified) | S-165 | Q22 |
 | [I-028](I-028-held-out-self-improvement.md) | Judge factory self-improvement on held-out cases | adopted (modified) | S-165 | Q22 |
+| [I-029](I-029-two-axis-triage.md) | Two-axis triage, smallest route | candidate | S-166, S-170, S-176 | Q1 |
+| [I-030](I-030-capped-interview.md) | Capped interview with a stopping rule | candidate | S-174, S-180, S-169 | Q1 |
+| [I-031](I-031-delta-specs-linked-to-tests.md) | Delta specs linked to tests | candidate | S-175, S-177, S-176 | Q1 |
+| [I-032](I-032-approval-sets-lane.md) | Spec approval sets the shipping lane | candidate | S-170, S-166 | Q1 |

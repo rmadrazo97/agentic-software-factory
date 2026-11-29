@@ -43,7 +43,7 @@ Questions we still want sources for, ordered by how much they block the design. 
 
 | # | Question | Blocks | Known leads |
 |---|---|---|---|
-| Q1 | How do practitioners turn vague client intent into machine-verifiable specs? | Phase 3 (row 13) | StrongDM NLSpecs and scenarios [S-028](sources/articles/strongdm-attractor-nlspecs-and-software-factory.md), Horthy's "expected pain" [S-002](sources/talks/horthy-12-rules-software-factory.md), the "decisions nobody made" reply [S-033](sources/social/beamnxw-four-layer-agent-stack.md) |
+| Q1 | How do practitioners turn vague client intent into machine-verifiable specs? | Phase 3 (row 13) | **Answered in draft by [F-008](findings/F-008-intent-to-spec.md)**; ideas I-029 to I-032 |
 | Q2 | How should an existing client codebase be assessed and onboarded for agents? | Phase 3 (row 14) | OpenAI AGENTS.md map [S-020](sources/articles/openai-harness-engineering.md), Osmani verify skill [S-015](sources/articles/addy-osmani-practical-guide-to-shipping-with-claude-code.md), Cognition's local-environment migration [S-013](sources/talks/yan-40x-merged-prs.md) |
 | Q3 | Who writes acceptance tests so verification isn't circular? | Phase 3, 6 (row 4) | **Answered in draft by [F-007](findings/F-007-self-built-qa-gates.md)** (validation contract, I-023) |
 | Q4 | What is our cost per accepted change by task class, including human review time? (Pricing follows from it; reframed after the advisor review.) | Phase 7 (row 18) | Uber cost equation [S-029](sources/articles/uber-efficient-software-factory.md), Warp cost per PR [S-019](sources/articles/lloyd-warp-factory-benchmarks.md) |

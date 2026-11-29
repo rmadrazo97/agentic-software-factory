@@ -39,7 +39,7 @@ The **inputs** of our research. One record per source, each with a permanent ID 
 | S-013 | [40x More Merged PRs With 2.7x the Engineers](talks/yan-40x-merged-prs.md) | ✅ | — |
 | S-140 | [Software Is Changing (Again) / "Software in the era of AI" (Andrej Karpathy, YC AI Startup School): the autonomy slider and the generation–verification loop](talks/learning-karpathy-software-3-autonomy-slider.md) | 🟡 | Q22 |
 
-## Articles, blog posts and guides (`articles/`), 56
+## Articles, blog posts and guides (`articles/`), 66
 
 | ID | Source | Status | Agenda |
 |---|---|---|---|
@@ -99,6 +99,16 @@ The **inputs** of our research. One record per source, each with a permanent ID 
 | S-155 | [How we set up our cloud agent environment](articles/selfqa-cursor-cloud-agent-environment-cloud-doctor.md) | ✅ | Q23 |
 | S-156 | [Building a C compiler with a team of parallel Claudes](articles/selfqa-anthropic-carlini-c-compiler-agent-test-harness.md) | ✅ | Q23 |
 | S-161 | [Cursor agents can now control their own computers (+ Cloud Agents "Capabilities" docs)](articles/evidence-cursor-agent-computer-use-and-artifacts.md) | ✅ | Q23 |
+| S-167 | [Understanding Spec-Driven-Development: Kiro, spec-kit, and Tessl](articles/intake-boeckeler-understanding-sdd-kiro-speckit-tessl.md) | ✅ | Q1 |
+| S-168 | [Dynamic planning with agents (+ Cursor docs: "Plan Mode" and help page "Plan mode")](articles/intake-cursor-plan-mode-and-dynamic-planning.md) | ✅ | Q1 |
+| S-179 | [Best practices for Claude Code: "Interview me until you could write the spec", review against SPEC.md, and the pre-flight questions for unattended runs](articles/specskills-anthropic-claude-code-best-practices-interview-to-spec.md) | ✅ | Q1 |
+| S-182 | [My LLM codegen workflow atm](articles/elicit-harper-reed-llm-codegen-workflow-idea-honing.md) | ✅ | Q1 |
+| S-184 | [Stop Guessing, Start Asking: How AskUserQuestion Improves AI-Assisted Flutter Development](articles/elicit-vgv-askuserquestion-structured-interviews.md) | ✅ | Q1 |
+| S-185 | [AI Prototyping Is Changing How We Build Products at Uber](articles/elicit-uber-ai-prototyping-prd-sidekick.md) | 🟡 | Q1 |
+| S-186 | [How we replaced PRDs with AI prototypes (with our prompts)](articles/elicit-logrocket-mousa-prototypes-replace-prds.md) | ✅ | Q1 |
+| S-187 | [How we run an AI-native agency](articles/elicit-twistag-ai-native-agency-operating-model.md) | ✅ | Q1 |
+| S-188 | [Understanding Spec-Driven-Development: Kiro, spec-kit, and Tessl](articles/elicit-bockeler-sdd-tools-kiro-speckit-tessl.md) | ✅ | Q1 |
+| S-189 | [Spec-Driven Development: The Waterfall Strikes Back](articles/elicit-marmelab-sdd-waterfall-strikes-back.md) | ✅ | Q1 |
 
 ## Papers (`papers/`), 11
 
@@ -116,7 +126,7 @@ The **inputs** of our research. One record per source, each with a permanent ID 
 | S-137 | [Where Do AI Coding Agents Fail? An Empirical Study of Failed Agentic Pull Requests in GitHub](papers/learning-ehsani-where-do-ai-coding-agents-fail.md) | ✅ | Q22 |
 | S-141 | [The Maintainability Gap: AI Code Quality in 2026](papers/sustain-gitclear-maintainability-gap-2026.md) | 🟡 | Q22 |
 
-## Social posts (X, Hacker News) (`social/`), 7
+## Social posts (X, Hacker News) (`social/`), 8
 
 | ID | Source | Status | Agenda |
 |---|---|---|---|
@@ -127,8 +137,9 @@ The **inputs** of our research. One record per source, each with a permanent ID 
 | S-060 | [Garry Tan on X: the gstack launch thread (March 2026) and the Capy "software factory" posts (Sept–Oct 2026)](social/garrytan-gstack-launch-and-capy-x-posts.md) | 🟡 | Q9 |
 | S-080 | [Harvard researchers find AI coding agents shifted the bottleneck to code review (Hacker News discussion)](social/hn-ai-agents-shifted-bottleneck-to-code-review.md) | ✅ | Q9 |
 | S-165 | [Top AI Papers of the Week (DAIR.AI, 2026-11-29)](social/dair-ai-top-papers-week-2026-11-29.md) | ✅ | Q8, Q22, Q23 |
+| S-183 | [Thariq on X: "my favorite way to use Claude Code to build large features is spec based" (interview-me prompt)](social/elicit-thariq-interview-me-spec-x-post.md) | ✅ | Q1 |
 
-## Platforms and repositories (`platforms/`), 54
+## Platforms and repositories (`platforms/`), 67
 
 | ID | Source | Status | Agenda |
 |---|---|---|---|
@@ -186,6 +197,19 @@ The **inputs** of our research. One record per source, each with a permanent ID 
 | S-162 | [Devin docs: "Testing & Video Recordings" and "Computer Use"](platforms/evidence-devin-testing-and-video-recordings.md) | ✅ | Q23 |
 | S-163 | [GitHub Copilot cloud agent: its Actions development environment (`copilot-setup-steps.yml`) and the default Playwright browser](platforms/evidence-github-copilot-cloud-agent-environment-and-playwright.md) | 🟡 | Q23 |
 | S-164 | [MCP Server Plugin for Jenkins (jenkinsci/mcp-server-plugin)](platforms/evidence-jenkins-mcp-server-plugin.md) | ✅ | Q23 |
+| S-166 | [BMad Method v7: "Pick a Route", the four altitudes, and `bmad-build`'s oneshot/full routing](platforms/intake-bmad-method-v7-routes-altitudes-and-build-routing.md) | ✅ | Q1 |
+| S-169 | [Claude Code docs: "Best practices" (specific prompts, interview-to-SPEC.md, unattended-run checklist) and "Permission modes" (plan mode)](platforms/intake-claude-code-interview-to-spec-and-plan-mode.md) | ✅ | Q1 |
+| S-170 | [Factory docs: "Interaction Modes" (Normal, Spec and Mission Mode) and "Triage" automation](platforms/intake-factory-interaction-modes-and-triage.md) | ✅ | Q1 |
+| S-171 | [Devin docs: "When to Use Devin", "Ask Devin", "Linear" (skill labels) and "Auto-triage"](platforms/intake-devin-when-to-use-ask-devin-and-ticket-intake.md) | ✅ | Q1 |
+| S-172 | [GitHub docs: "Best practices for using GitHub Copilot to work on tasks" (+ "Syntax for issue forms")](platforms/intake-github-copilot-well-scoped-issues-and-issue-forms.md) | ✅ | Q1 |
+| S-173 | [Linear docs: "Triage", "Triage Intelligence" and "Linear Asks"](platforms/intake-linear-triage-intelligence-and-asks.md) | ✅ | Q1 |
+| S-174 | [GitHub Spec Kit: constitution, specify, clarify, plan, tasks, analyze, plus the `assess` and `bug` tracks](platforms/specskills-github-spec-kit.md) | ✅ | Q1 |
+| S-175 | [OpenSpec: change proposals, delta specs, "lite vs. full" rigor and archive-to-source-of-truth](platforms/specskills-openspec-change-proposals-and-delta-specs.md) | 🟡 | Q1 |
+| S-176 | [Kiro Specs: Feature Specs (EARS requirements), Bugfix Specs, Quick Spec and Analyze Requirements](platforms/specskills-kiro-specs-feature-bugfix-quick.md) | 🟡 | Q1 |
+| S-177 | [Tessl `tessl-labs/spec-driven-development` tile: requirement-gathering, spec-writer, spec-verification and work-review skills](platforms/specskills-tessl-spec-driven-development-tile.md) | 🟡 | Q1 |
+| S-178 | [Agent OS v3 (Builder Methods): `/shape-spec`, `/plan-product` and standards injection; spec writing handed back to Plan Mode](platforms/specskills-agent-os-v3-shape-spec.md) | ✅ | Q1 |
+| S-180 | [Superpowers (obra): the `brainstorming` skill (size the work, short vs. full design doc, builder check, hard gate) and `writing-plans`](platforms/specskills-superpowers-brainstorming-and-writing-plans.md) | ✅ | Q1 |
+| S-181 | [Matt Pocock's skills: `grilling` (design-tree interview), `triage` (issue state machine and agent briefs), `to-spec` and `implement-spec`](platforms/specskills-mattpocock-skills-grilling-triage-to-spec.md) | ✅ | Q1 |
 
 ## Secondary: AI syntheses (`ai-syntheses/`), 12
 
