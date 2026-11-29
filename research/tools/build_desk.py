@@ -35,6 +35,7 @@ SUMMARY = {
     "F-002": "Every cited source exists and the architecture holds, but many numbers and attributions in the AI-generated documents were wrong. Quote only primary sources.",
     "F-003": "Autonomous development, autonomous maintenance and human hours are lanes of one system: same tracker, skills and gates. Every item has an accountable human. Human review is the real limit, so approvals are tiered by risk.",
     "F-005": "Everyone in the client company builds through the factory at their level: Ship, Build or Propose. Engineers build the rails. Zero trust, shared knowledge and a weekly heartbeat make it safe.",
+    "F-006": "Fixed checks decide how far each change can go: auto-merge, one-click approve or full review; a model can only add review. Rules and agents earn trust in shadow mode. Humans get a short brief, not a diff.",
     "F-004": "Doors, not a harness. The factory is a headless service; people use their own agents (Claude Code, Codex, Cursor, Claude, ChatGPT) and reach it through a CLI, a remote MCP server and a chat gateway. Harnesses only run the autonomous lanes.",
 }
 findings = []

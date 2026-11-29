@@ -9,5 +9,6 @@ The **outputs** of our research: reasoned conclusions that cite sources (`S-NNN`
 | [F-003](F-003-three-lanes-one-factory.md) | **Three lanes, one factory:** autonomous development, autonomous maintenance and human hours share one tracker, one skill set and one set of gates. Every item has an accountable human; review capacity is the real limit, so approvals are tiered by risk | draft | Q9 |
 | [F-004](F-004-one-server-thin-clients.md) | **Doors, not a harness:** the factory is a headless service; people use their own agents and reach it through a CLI, a remote MCP server and a chat gateway, all thin clients of one API. Harnesses become pluggable runners for the autonomous lanes | draft | Q10 |
 | [F-005](F-005-everyone-builds.md) | **Everyone builds:** anyone in the client company ships through the factory at their level (Ship, Build or Propose); engineers build the rails; zero trust, shared knowledge and a weekly heartbeat make it safe | stable | Q9, Q10 |
+| [F-006](F-006-autonomous-shipping.md) | **Autonomous shipping:** fixed checks set how far a change can go (auto-merge, one-click approve, full review); trust is earned in shadow mode; humans get a brief, not a diff | draft | Q22, Q19 |
 
 **Statuses:** `draft` (still being argued) · `stable` (we rely on it) · `superseded` (replaced; link to the successor).

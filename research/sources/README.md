@@ -20,7 +20,7 @@ The **inputs** of our research. One record per source, each with a permanent ID 
 | 3 | *AI Software Factory Deep Dive* (your Gemini chat) | ⏳ not shared; see [../inbox.md](../inbox.md) |
 | 8 | Langfuse loop diagram | Redrawn inside [S-034](social/langfuse-annabell-schaefer-build-a-simple-agent-software-factory.md) |
 
-## Talks and videos (`talks/`), 13
+## Talks and videos (`talks/`), 14
 
 | ID | Source | Status | Agenda |
 |---|---|---|---|
@@ -37,8 +37,9 @@ The **inputs** of our research. One record per source, each with a permanent ID 
 | S-011 | [Stripe's Minions now ship 9,000 pull requests a week](talks/stripe-orbit-minions-9000-prs-talk.md) | 🟡 | — |
 | S-012 | [Harnesses in AI: A Deep Dive](talks/tejas-kumar-harnesses-in-ai-deep-dive.md) | ✅ | — |
 | S-013 | [40x More Merged PRs With 2.7x the Engineers](talks/yan-40x-merged-prs.md) | ✅ | — |
+| S-140 | [Software Is Changing (Again) / "Software in the era of AI" (Andrej Karpathy, YC AI Startup School): the autonomy slider and the generation–verification loop](talks/learning-karpathy-software-3-autonomy-slider.md) | 🟡 | Q22 |
 
-## Articles, blog posts and guides (`articles/`), 41
+## Articles, blog posts and guides (`articles/`), 54
 
 | ID | Source | Status | Agenda |
 |---|---|---|---|
@@ -83,8 +84,21 @@ The **inputs** of our research. One record per source, each with a permanent ID 
 | S-122 | [How We Achieved 100% Adoption of AI Coding Agents](articles/kapwing-100-percent-coding-agent-adoption.md) | ✅ | Q10 |
 | S-123 | [I Run a Solo Company with AI Agent Departments](articles/setas-solo-company-agent-departments.md) | ✅ | Q10 |
 | S-124 | [AI Coding Agents: Adoption Trends (+ Which AI Coding Tools Do Developers Actually Use at Work?)](articles/jetbrains-ai-coding-tool-adoption-surveys-2026.md) | ✅ | Q10 |
+| S-134 | [How to Make LLMs Shut Up (+ Greptile docs: "Memory and Learning", "Training the Learning System")](articles/learning-greptile-make-llms-shut-up-and-learning-docs.md) | ✅ | Q22 |
+| S-135 | [uReview: Scalable, Trustworthy GenAI for Code Review at Uber](articles/learning-uber-ureview-confidence-and-feedback.md) | ✅ | Q22 |
+| S-138 | [How we built Claude Code auto mode: a safer way to skip permissions](articles/learning-anthropic-claude-code-auto-mode-classifier.md) | ✅ | Q22 |
+| S-139 | [Using LLM-as-a-Judge For Evaluation: A Complete Guide](articles/learning-hamel-husain-llm-judge-critique-shadowing.md) | ✅ | Q22 |
+| S-142 | [Sensenmann: Code Deletion at Scale](articles/sustain-google-sensenmann-code-deletion-at-scale.md) | ✅ | Q22 |
+| S-146 | [Cursor agents can now control their own computers (+ Cloud Agents capabilities docs: artifacts in PRs)](articles/sustain-cursor-cloud-agents-computer-use-artifacts.md) | ✅ | Q22 |
+| S-148 | [How Generative and Agentic AI Shift Concern from Technical Debt to Cognitive Debt (+ "What I'm Hearing About Cognitive Debt (So Far)")](articles/sustain-storey-cognitive-debt.md) | ✅ | Q22 |
+| S-150 | [Building verification loops in Claude Code with skills](articles/selfqa-anthropic-verification-loops-with-skills.md) | ✅ | Q23 |
+| S-151 | [How Missions Work (+ Missions docs: "Planning & Validation")](articles/selfqa-factory-missions-validation-contract.md) | ✅ | Q23 |
+| S-152 | [Does your code match your spec? (+ Kiro docs: "Correctness with Property-based tests")](articles/selfqa-kiro-spec-property-based-testing.md) | 🟡 | Q23 |
+| S-153 | [The Death of Traditional Testing: Agentic Development Broke a 50-Year-Old Field, JiTTesting Can Revive It (+ "Catching Bugs Before They Land: JiTTesting's Human-on-the-Loop Approach at Full Scale" and the FSE 2026 paper)](articles/selfqa-meta-jit-catching-tests.md) | ✅ | Q23 |
+| S-154 | [Agentic manual testing / First run the tests (Agentic Engineering Patterns) + Introducing Showboat and Rodney, so agents can demo what they've built](articles/selfqa-willison-agentic-manual-testing-showboat.md) | ✅ | Q23 |
+| S-161 | [Cursor agents can now control their own computers (+ Cloud Agents "Capabilities" docs)](articles/evidence-cursor-agent-computer-use-and-artifacts.md) | ✅ | Q23 |
 
-## Papers (`papers/`), 8
+## Papers (`papers/`), 11
 
 | ID | Source | Status | Agenda |
 |---|---|---|---|
@@ -96,6 +110,9 @@ The **inputs** of our research. One record per source, each with a permanent ID 
 | S-079 | [Artificial Intelligence in the Firm: Bottlenecks in Software Production](papers/chen-stratton-ai-in-the-firm-review-bottleneck.md) | ✅ | Q9 |
 | S-084 | [AgenticFlict: A Large-Scale Dataset of Merge Conflicts in AI Coding Agent Pull Requests on GitHub](papers/ogenrwot-businge-agenticflict-merge-conflicts.md) | ✅ | Q9 |
 | S-102 | [When Agents Fail: Model or Harness—Who's to Blame?](papers/zhang-model-or-harness-who-to-blame.md) | 🟡 | Q10 |
+| S-136 | [Automating Low-Risk Code Review at Meta: RADAR, Risk Calibration, and Review Efficiency (+ "Diff Risk Score: AI-driven risk-aware software development")](papers/learning-meta-radar-diff-risk-score-auto-review.md) | ✅ | Q22 |
+| S-137 | [Where Do AI Coding Agents Fail? An Empirical Study of Failed Agentic Pull Requests in GitHub](papers/learning-ehsani-where-do-ai-coding-agents-fail.md) | ✅ | Q22 |
+| S-141 | [The Maintainability Gap: AI Code Quality in 2026](papers/sustain-gitclear-maintainability-gap-2026.md) | 🟡 | Q22 |
 
 ## Social posts (X, Hacker News) (`social/`), 6
 
@@ -108,7 +125,7 @@ The **inputs** of our research. One record per source, each with a permanent ID 
 | S-060 | [Garry Tan on X: the gstack launch thread (March 2026) and the Capy "software factory" posts (Sept–Oct 2026)](social/garrytan-gstack-launch-and-capy-x-posts.md) | 🟡 | Q9 |
 | S-080 | [Harvard researchers find AI coding agents shifted the bottleneck to code review (Hacker News discussion)](social/hn-ai-agents-shifted-bottleneck-to-code-review.md) | ✅ | Q9 |
 
-## Platforms and repositories (`platforms/`), 33
+## Platforms and repositories (`platforms/`), 54
 
 | ID | Source | Status | Agenda |
 |---|---|---|---|
@@ -145,6 +162,27 @@ The **inputs** of our research. One record per source, each with a permanent ID 
 | S-116 | [cc-connect: bridge local coding agents to chat apps](platforms/chenhg5-cc-connect.md) | 🟡 | Q10 |
 | S-117 | [OpenClaw: self-hosted multi-channel agent gateway](platforms/openclaw-gateway.md) | 🟡 | Q10 |
 | S-118 | [Claude Code Telegram Bot](platforms/overwirehq-claude-code-telegram.md) | 🟡 | Q10 |
+| S-125 | [Claude Approvals: policy file reference, classifiers, and GitHub rules](platforms/automerge-claude-approvals-policy-and-classifiers.md) | ✅ | Q22 |
+| S-126 | [Renovate automerge, Minimum Release Age and Merge Confidence (+ Dependabot auto-merge and cooldown)](platforms/automerge-renovate-dependabot-automerge-policies.md) | ✅ | Q22 |
+| S-127 | [Mergify: Merge Protections, auto-merge conditions, queue rules, two-step CI and Direct Merge](platforms/automerge-mergify-merge-protections-and-queue.md) | ✅ | Q22 |
+| S-128 | [Graphite: stack-aware merge queue, merge when ready, automations and Graphite Agent AI reviews](platforms/automerge-graphite-merge-queue-and-ai-reviews.md) | ✅ | Q22 |
+| S-129 | [GitHub: Copilot code review approvals, rulesets for pull requests, and the merge queue](platforms/automerge-github-rulesets-copilot-approvals-merge-queue.md) | ✅ | Q22 |
+| S-130 | [CodeRabbit: Merge Risk, approval risk limits, approval policies, and Triage (ranking and automation rules)](platforms/automerge-coderabbit-merge-risk-and-triage.md) | ✅ | Q22 |
+| S-131 | [gitStream (LinearB): `.cm` workflow automations for safe-change approval, review-time estimates and risk-based approval counts](platforms/automerge-linearb-gitstream-safe-change-automations.md) | ✅ | Q22 |
+| S-132 | [Aviator FlexReview (expertise-based reviewer routing, review SLOs, selective approval dismissal) and Aviator Verify (review model)](platforms/automerge-aviator-flexreview-and-verify.md) | ✅ | Q22 |
+| S-133 | [Learnings (CodeRabbit documentation)](platforms/learning-coderabbit-learnings.md) | ✅ | Q22 |
+| S-143 | [Devin Review (+ Autoapprover): a review UI built for agent-scale PRs](platforms/sustain-devin-review-and-autoapprover.md) | ✅ | Q22 |
+| S-144 | [GitHub stacked pull requests (gh-stack) and "Turn one giant AI-generated pull request to a reviewable stack"](platforms/sustain-github-gh-stack-stacked-prs.md) | ✅ | Q22 |
+| S-145 | [PR-Agent ("The Original Open-Source PR Reviewer"): review effort labels, deterministic risk checks, merge recommendation and gated auto-approval](platforms/sustain-pr-agent-risk-checks-and-gated-auto-approval.md) | ✅ | Q22 |
+| S-147 | [gitStream (linear-b/gitstream) policy-as-code PR routing (+ LinearB, "The AI code review bottleneck: why AI code waits 5x longer")](platforms/sustain-linearb-gitstream-review-routing.md) | ✅ | Q22 |
+| S-149 | [Claude Code bundled skills `/verify`, `/run` and `/run-skill-generator` (prompt texts as extracted by Piebald-AI/claude-code-system-prompts)](platforms/selfqa-claude-code-verify-run-skills.md) | ✅ | Q23 |
+| S-157 | [Playwright MCP (microsoft/playwright-mcp) and Playwright CLI (microsoft/playwright-cli)](platforms/evidence-playwright-mcp-and-cli.md) | ✅ | Q23 |
+| S-158 | [Playwright Test Agents: planner, generator and healer](platforms/evidence-playwright-test-agents.md) | ✅ | Q23 |
+| S-159 | [Chrome DevTools for agents (chrome-devtools-mcp)](platforms/evidence-chrome-devtools-mcp.md) | ✅ | Q23 |
+| S-160 | [Mobile MCP (mobile-next/mobile-mcp) and the "From Mobile MCP to CI" guide (Mobilewright)](platforms/evidence-mobile-mcp-and-mobilewright.md) | ✅ | Q23 |
+| S-162 | [Devin docs: "Testing & Video Recordings" and "Computer Use"](platforms/evidence-devin-testing-and-video-recordings.md) | ✅ | Q23 |
+| S-163 | [GitHub Copilot cloud agent: its Actions development environment (`copilot-setup-steps.yml`) and the default Playwright browser](platforms/evidence-github-copilot-cloud-agent-environment-and-playwright.md) | 🟡 | Q23 |
+| S-164 | [MCP Server Plugin for Jenkins (jenkinsci/mcp-server-plugin)](platforms/evidence-jenkins-mcp-server-plugin.md) | ✅ | Q23 |
 
 ## Secondary: AI syntheses (`ai-syntheses/`), 12
 
@@ -168,7 +206,7 @@ The research documents you provided (generated with Gemini). Kept as-is for trac
 ## ID notes
 
 - Retired: S-092 merged into S-107 (same source; the record was lost to a filename collision).
-- Never assigned (ID ranges given to research agents that needed fewer records; not reused): S-062, S-063, S-064, S-074, S-093, S-094, S-103, S-104, S-105, S-106.
+- Never assigned (ID ranges given to research agents that needed fewer records; not reused): S-062, S-063, S-064, S-074, S-093, S-094, S-103, S-104, S-105, S-106, S-155, S-156.
 
 ## Known limitations
 

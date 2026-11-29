@@ -13,8 +13,10 @@ Everything the factory must cover, with a traffic light per item. Updated with e
 | Ways of working | "Needs you" digest and review windows | 🟢 | F-003, I-009 |
 | Ways of working | Everyone builds: Ship, Build or Propose by role | 🟢 | F-005 |
 | Ways of working | Engineers build the rails (agents, safeguards, tests) | 🟢 | F-005 |
-| Ways of working | Sizing autonomous work to review capacity | 🟡 | F-003, Q19, Q22 |
-| Quality | Autonomous merge: auto-ship high-confidence work, route the rest to humans, learn the criteria | 🟡 | F-003, I-011, Q22 |
+| Ways of working | Sizing autonomous work to review capacity | 🟢 | F-003, F-006 |
+| Quality | Autonomous merge: auto-ship high-confidence work, route the rest to humans, learn the criteria | 🟢 | F-006 |
+| Quality | Reviewer brief instead of raw diffs | 🟢 | F-006 |
+| Learning | Code health: cleanup agents and duplication tripwires | 🟡 | F-006 |
 | Doors | Doors, not a harness | 🟢 | ADR-0003 |
 | Doors | CLI for engineers | 🟢 | ADR-0003 |
 | Doors | MCP for everyone else | 🟢 | ADR-0003 |

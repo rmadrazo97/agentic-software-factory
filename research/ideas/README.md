@@ -25,3 +25,6 @@ The candidates below were flagged by Claude while processing your sources (I-007
 | [I-016](I-016-interface-ladder-by-size.md) | Interface ladder by company size | candidate | S-123, S-122, S-121 | Q10 |
 | [I-017](I-017-skills-in-agent-skills-format.md) | Write every skill in the Agent Skills format | candidate | S-095, S-096, S-097, S-099 | Q10 |
 | [I-018](I-018-doors-not-a-harness.md) | Doors, not a harness | adopted (yours) | own idea · S-044, S-039 | Q10 |
+| [I-019](I-019-fail-closed-lanes.md) | Fail-closed shipping lanes | candidate | S-136, S-145, S-130, S-126 | Q22 |
+| [I-020](I-020-shadow-then-promote.md) | Shadow, then promote | candidate | S-125, S-143, S-128, S-136 | Q22 |
+| [I-021](I-021-reviewer-brief.md) | A brief, not a diff | candidate | S-143, S-147, S-146, S-144 | Q22 |
