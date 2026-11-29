@@ -44,6 +44,12 @@ The Docker MCP Gateway sits between MCP clients (agents) and the MCP servers it 
 ### Explicitly out of scope
 Prompt injection and tool-description poisoning (unless they bypass a gateway boundary); a malicious server abusing a secret or host it was **intentionally granted**; compromise of the local user, keychain or credential helper.
 
+### Adoption evidence (open-source criteria)
+- **License:** MIT (`LICENSE`, "Copyright (c) 2025 Docker"). No foundation: a single-vendor project owned by Docker.
+- **Release cadence:** 74 tags in total; 24 non-pre-release tags dated 2026; latest `v0.44.3` (tag dated 2026-10-26), counted from a treeless clone of the tags. Still 0.x, so no API stability promise.
+- **Who uses it:** it is the gateway behind Docker Desktop's MCP Toolkit and Docker Sandboxes (S-259). No adopters list or third-party production users were found in the repository.
+- **Agent frameworks:** any MCP client can connect to it (stdio, SSE or streaming HTTP); S-259 lists Claude Code, Codex and others running in Docker Sandboxes behind it.
+
 ## Key quotes
 1. "Docker MCP Gateway is a security boundary between MCP clients and the MCP servers that the gateway runs or connects to." (security.md, intro)
 2. "The code inside an enabled MCP server may be malicious." (security.md, Trust assumptions)
