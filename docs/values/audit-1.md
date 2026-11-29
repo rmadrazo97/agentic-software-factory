@@ -2,7 +2,7 @@
 
 > 2026-11-29 · Auditor 1 · Scope: the closed designs, ADR-0001 to 0004 and 01-vision, against the [values](README.md) and [decision log](../decisions/README.md). Line numbers are after the fixes.
 
-**Result:** 15 small fixes applied, 9 open items. No test fails in ADR-0001, ADR-0003 or ADR-0004.
+**Result:** 15 fixes, 9 open. No test fails in ADR-0001, ADR-0003 or ADR-0004.
 
 | Value | File | Finding | Action |
 |---|---|---|---|
