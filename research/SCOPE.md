@@ -59,8 +59,8 @@ Everything the factory must cover, with a traffic light per item. Updated with e
 | Security & governance | One factory per client, or shared | 🟡 | Q5 |
 | Security & governance | Data boundaries: keep code, history and identities from model providers | 🟢 | F-010 (onboarding design) |
 | Security & governance | Zero-trust access and 24/7 security agents | 🟡 | F-005 |
-| Security & governance | Agent identity and credentials: short-lived, scoped, attributed | 🔴 | Q26 |
-| Security & governance | On-behalf-of consent and agent-to-agent trust | 🔴 | Q26 |
+| Security & governance | Agent identity and credentials: short-lived, scoped, attributed | 🟡 | Q26, S-291 to S-312, identity draft v0 |
+| Security & governance | On-behalf-of consent and agent-to-agent trust | 🟡 | Q26, S-299 to S-306, identity draft v0 |
 | Security & governance | Prompt injection through the doors | 🔴 | Q17 |
 | Security & governance | Compliance: SOC 2, DPAs, EU AI Act | 🔴 | Q18 |
 | Security & governance | Legal and IP | 🔴 | Q7 |
