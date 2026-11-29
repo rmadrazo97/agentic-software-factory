@@ -51,7 +51,6 @@ SPIFFE is the CNCF-graduated standard for workload identity: a URI identifier (`
 - "all private keys (and corresponding certificates) are short lived, rotated frequently and automatically." (SPIFFE concepts)
 - "it is advised to use X.509-SVIDs whenever possible." (SPIFFE concepts, on JWT replay risk)
 - "the name is a convention for humans, not a permission grant." (Red Hat Kagenti post)
-- "SPIFFE IDs are tied to workloads, not people." (HashiCorp post)
 
 ## Verification of claims in our research
 | Claim in our research docs | What this source actually says | Verdict |
