@@ -1,19 +1,19 @@
 # Runtime v0 — Review B (thinness)
 
-> 2026-11-29 · Reviews [v0](v0.md) against F-011, the factory-as-code spec, [identity](../../identity/README.md) and ADR-0003.
+> 2026-11-29 · Reviews [v0](v0.md) against F-011, [identity](../../identity/README.md) and ADR-0003.
 
 ## Verdict
-The two-halves split and "one image, state only in Postgres" are right. The rest is sized for a sandbox platform: five adapters, eight verbs, four lifecycle states, two workflow engines, six new fields. The smallest runtime that works from laptop to cluster is **a run table, two adapters, three verbs, one renamed field.**
+The two-halves split and "one image, state only in Postgres" are right. The rest is sized for a sandbox platform. The smallest runtime that works from laptop to cluster is **a run table, two adapters, three verbs, one renamed field.**
 
-What removes most of v0: **the sandbox is truly disposable.** Identity already makes the service take commits out and publish them, so a waiting run needs no sandbox. Resume is a new sandbox on the run's branch.
+What removes most of v0: **the sandbox is truly disposable.** Identity already makes the service take the commits out, so a waiting run needs no sandbox. Resume is a new sandbox on the run's branch.
 
 ## Decisions
 **1. Plain Postgres tables, not DBOS.**
 - Identity already requires a run table for run identity, status and the kill switch. DBOS would add a second, opaque copy of that state.
-- The loop is a short fixed state machine (`queued → running → publishing → waiting → done/failed`). The long waits are a human or CI, arriving as a webhook that looks up a row. Nothing needs replay.
-- Rows survive a deploy. Workflow code that waits for days needs versioning [S-266].
-- Do not hand-write the queue: use one proven Postgres job-queue library (needs a source record).
-- Cut Temporal: two engines are two code paths. Revisit DBOS if a run ever needs fan-out with compensation.
+- The loop is a short fixed state machine. The long waits are a human or CI, arriving as a webhook that looks up a row. Nothing needs replay.
+- Rows survive a deploy; workflow code that waits for days needs versioning [S-266].
+- Do not hand-write the queue: use a proven Postgres job-queue library (needs a source record).
+- Cut Temporal: two engines are two code paths.
 
 **2. Two adapters in v1.**
 | Keep | Covers |
@@ -21,21 +21,21 @@ What removes most of v0: **the sandbox is truly disposable.** Identity already m
 | `docker` | Laptop and VPS, the same Compose host. MicroVM where the host has it [S-259], else gVisor or plain container |
 | `k8s` | Client cluster: `agent-sandbox` with gVisor or Kata [S-262] |
 
-Cut or defer: E2B self-hosted (a second platform on one VPS), E2B cloud and Sprites (see 4), Agent Substrate, mobile pools, CRIU. The adapter is **deployment config**, one per deployment, no `auto`. It is not a manifest field (rule 10).
+Cut or defer: E2B self-hosted (a second platform on one VPS), E2B cloud and Sprites (see 4), Agent Substrate, mobile pools. The adapter is **deployment config**, one per deployment, not a manifest field (rule 10).
 
 **3. Interface: `create`, `exec`, `destroy`.**
 | v0 item | Decision | Replaced by |
 |---|---|---|
 | `pause`, `resume`, 4 states | Cut | Running or gone. On wait, the service exports commits and the harness session, then destroys |
 | `fork`, snapshots | Cut | An OCI image built from the app's `devcontainer.json`, cached by digest |
-| `warmPool` | Cut | Helm values, if ever |
+| `warmPool` | Cut | — |
 | `lease`, `idle` timers | Cut | The sandbox lives while the harness runs, bounded by `limits.timeoutMinutes` |
 | `expose(port)` | Defer | Previews are the client's CI on the pull request [S-275]. ADR-0003 relies on previews: owner question |
 
-Cost: a resumed run reinstalls what the image does not hold. Add pause later, as an optional adapter capability, if measured resume time hurts.
+Cost: a resumed run reinstalls what the image lacks. Add pause later if measured resume time hurts.
 
 **4. Line A: run, without building a fleet.**
-Line A is the Startup row: one single-tenant VM per client, the same Compose file, operated by us. The cloud's VM is the tenant boundary: no multi-tenant code, no third adapter, no client code at a fourth party. Renting cannot be approved yet: identity needs all traffic forced through our proxy, and no source shows E2B cloud or Sprites can pin egress that way. Rent later, as a third adapter, when a client outgrows one box. Cost: no scale to zero; one box per client to patch.
+Line A is the Startup row: one single-tenant VM per client, the same Compose file, operated by us. The cloud's VM is the tenant boundary: no multi-tenant code, no third adapter. Renting cannot be approved yet: identity needs all traffic forced through our proxy, and no source shows E2B cloud or Sprites can pin egress that way. Rent later, as a third adapter, when a client outgrows one box. Cost: no scale to zero; one box per client to patch.
 
 ## Minimal spec delta
 ```yaml
@@ -48,24 +48,24 @@ sandbox:
 ceilings:
   isolation: gvisor        # a floor, not a cap
 ```
-- One rename, one ceiling. No `provider`, `docker`, `warmPool` or `idle`.
+- No `provider`, `docker`, `warmPool` or `idle`.
 - **Combine:** `ceilings.isolation` takes the **max** in the order `container < gvisor < vm`. A Runner below it fails validation; never clamped.
-- **Default:** `vm`. A host that cannot deliver it must say less in a reviewed file.
+- **Default:** `vm`. Less must be written in a reviewed file.
 - Nested Docker needs no field: the app's `devcontainer.json` already says it.
 
 ## Identity, with no new surface
-No new field. `egress` and `allowHosts` become the proxy's allowlist: `open` still goes through the proxy; `none` still reaches the model through it. `create` takes one extra argument, the proxy address. Each adapter starts Envoy beside the sandbox (a second container, or a pod with a NetworkPolicy).
+No new field. `egress` and `allowHosts` become the proxy's allowlist: `open` still goes through the proxy; `none` still reaches the model through it. Each adapter starts Envoy beside the sandbox (a second container, or a pod with a NetworkPolicy).
 
 ## Service invariants
 1. Only the service creates sandboxes: one run, one sandbox, one proxy. The proxy starts first; if it stops, the sandbox is destroyed.
-2. Sandbox network is default-deny. The proxy is the only route and resolver. No path to other sandboxes, the service, Postgres, the host or the metadata address.
-3. Never the host Docker socket, privileged mode or host mounts. Nested Docker runs only inside the isolation boundary.
+2. Sandbox network is default-deny; the proxy is the only route and resolver. No path to other sandboxes, the service, Postgres or the host.
+3. Never the host Docker socket, privileged mode or host mounts.
 4. Isolation is never below the floor. If the adapter cannot deliver it, the run does not start.
-5. Nothing lives only in a sandbox. The service exports before destroy; every sandbox ends at `timeoutMinutes` or run end; a reaper removes sandboxes with no live run row.
+5. Nothing lives only in a sandbox. The service exports before destroy; every sandbox ends at `timeoutMinutes` or run end; a reaper removes orphans.
 6. Each state change is one Postgres transaction. Side effects are idempotent on run and step. Approvals expire.
 7. An adapter ships only if it passes one conformance suite, including egress-escape tests.
 
 ## Check before final
 - Does Docker Sandboxes run on a headless Linux VPS with KVM? If not, Solo-on-VPS gets `gvisor` at best and the default needs a decision.
 - The `docker` adapter gives the **service** the host Docker socket. Accept, or require rootless Docker?
-- Harness session export and resume across all four harness types is assumed, not sourced.
+- Session export and resume across all four harnesses is assumed, not sourced.

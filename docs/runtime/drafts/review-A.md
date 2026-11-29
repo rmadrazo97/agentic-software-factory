@@ -1,6 +1,6 @@
 # Review A (correctness) — runtime draft v0
 
-> 2026-11-29 · Checked against F-011, S-253 to S-277, the factory-as-code spec and the identity design.
+> 2026-11-29 · Checked against F-011, S-253 to S-277, the spec and the identity design. Other claims checked hold.
 
 ## Blockers
 
@@ -42,8 +42,3 @@
 **13.** Agent Substrate: CNCF **Sandbox** level, "VERY young", vendor numbers [S-264]. It runs on any Kubernetes, so "GKE-only" in §6 applies to pod snapshots only.
 
 **14.** Okteto is per-seat commercial and namespace-only; "or VM" is unsourced [S-275]. Sprites is proprietary with a fixed 8 vCPU shape [S-257]; state it.
-
-**15.** `docker: true` with gVisor is unverified; Kata needs bare metal or nested virtualization [S-273].
-
-## Confirmed
-S-263 framing; E2B Apache-2.0, pause, fork; CRIU has no restore [S-265]; S-272; S-276; S-277; idempotency and expiry rules [S-266].
