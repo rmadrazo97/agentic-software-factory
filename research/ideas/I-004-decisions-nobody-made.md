@@ -1,6 +1,6 @@
 # I-004: A layer before the stack: "the decisions nobody made"
 
-> **Idea** · **ID:** I-004 · **Status:** candidate · **Date:** 2026-11-29
+> **Idea** · **ID:** I-004 · **Status:** adopted (modified) · **Date:** 2026-11-29
 > **Origin:** [S-033](../sources/social/beamnxw-four-layer-agent-stack.md), [S-028](../sources/articles/strongdm-attractor-nlspecs-and-software-factory.md) · **Related:** Q1 in [STATUS](../STATUS.md)
 
 ## The idea
@@ -16,4 +16,4 @@ A "Decision & Specification" stage at the front of the operating model, producin
 What format captures decisions so agents can check against them? How much of it can an agent elicit by interviewing the client?
 
 ## Verdict
-*Pending: your call (liked / adopted / rejected).*
+Adopted with changes, 2026-11-29: realised by the triage, interview and spec skills of F-008. No separate layer or stage is added.

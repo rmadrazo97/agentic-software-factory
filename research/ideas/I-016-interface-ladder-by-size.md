@@ -1,6 +1,6 @@
 # I-016: Interface ladder by company size
 
-> **Idea** · **ID:** I-016 · **Status:** candidate · **Date:** 2026-11-29
+> **Idea** · **ID:** I-016 · **Status:** adopted (modified) · **Date:** 2026-11-29
 > **Origin:** [S-123](../sources/articles/setas-solo-company-agent-departments.md), [S-122](../sources/articles/kapwing-100-percent-coding-agent-adoption.md), [S-121](../sources/articles/openai-codex-enterprise-roles-and-chat-identity.md) · **Related:** [F-004](../findings/F-004-one-server-thin-clients.md), Q10
 
 ## The idea
@@ -16,4 +16,4 @@ The default setup per offer and segment (Phase 2 and the service catalog).
 Is Teams demand at SMBs high enough to justify its setup cost early?
 
 ## Verdict
-*Pending: your call (liked / adopted / rejected).*
+Adopted with changes, 2026-11-29: as the defaults-per-size tables in the designs, with no extra mechanism. Offer packaging stays with the owner.

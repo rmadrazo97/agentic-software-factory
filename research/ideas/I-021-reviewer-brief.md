@@ -1,6 +1,6 @@
 # I-021: A brief, not a diff
 
-> **Idea** · **ID:** I-021 · **Status:** candidate · **Date:** 2026-11-29
+> **Idea** · **ID:** I-021 · **Status:** adopted · **Date:** 2026-11-29
 > **Origin:** [S-143](../sources/platforms/sustain-devin-review-and-autoapprover.md), [S-147](../sources/platforms/sustain-linearb-gitstream-review-routing.md), [S-146](../sources/articles/sustain-cursor-cloud-agents-computer-use-artifacts.md), [S-144](../sources/platforms/sustain-github-gh-stack-stacked-prs.md) · **Related:** [F-006](../findings/F-006-autonomous-shipping.md), Q22
 
 ## The idea
@@ -13,4 +13,4 @@ Keeps human review fast and sustainable as volume grows.
 Standard attachment for every PR that reaches a human; delivered through the digest.
 
 ## Verdict
-*Pending: your call.*
+Adopted 2026-11-29: the reviewer brief (F-006, F-007).

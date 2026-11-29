@@ -1,6 +1,6 @@
 # I-003: Enforce rules in code, explain them in prompts
 
-> **Idea** · **ID:** I-003 · **Status:** candidate · **Date:** 2026-11-29
+> **Idea** · **ID:** I-003 · **Status:** adopted · **Date:** 2026-11-29
 > **Origin:** [S-034](../sources/social/langfuse-annabell-schaefer-build-a-simple-agent-software-factory.md), [S-025](../sources/articles/spotify-honk-background-coding-agents.md), [S-030](../sources/papers/jiang-lysenko-instant-software-factories.md) · **Related:** Q3 in [STATUS](../STATUS.md)
 
 ## The idea
@@ -16,4 +16,4 @@ Strengthens principle 3, "deterministic first" (F-001 §4): agent-protected path
 Where is the line between a rule worth a linter and one that stays in prose?
 
 ## Verdict
-*Pending: your call (liked / adopted / rejected).*
+Adopted 2026-11-29: the service enforces, skills explain (ADR-0003, ADR-0004).

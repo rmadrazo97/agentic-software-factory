@@ -69,6 +69,7 @@ Questions we still want sources for, ordered by how much they block the design. 
 | Q24 | How is the whole factory defined as code: versioned YAML manifests with templates, inheritance, references to prompts, skills and tools, installable packages, pinning and validation (inspired by Kubernetes, Helm, Compose)? | Phase 4, 5 | **Answered by [F-009](findings/F-009-factory-as-code.md)** and the [spec](../docs/factory-as-code/README.md); [ADR-0004](../docs/adr/0004-factory-as-code.md) proposed |
 | Q25 | How do requests raised by factory agents (bugs, improvements, changes) enter the factory without flooding it: evidence, dedupe, priority, budgets, triage, routing? | Phase 3, 4 | **Answered in draft by [F-012](findings/F-012-agent-requests.md)** and the [agent requests design](../docs/agent-requests/README.md) |
 | Q26 | Identity and access: how do agents get short-lived, scoped credentials to implement and test without waiting on humans, with attribution (agent vs human), on-behalf-of consent, and agent-to-agent trust? | Phase 5, 6 | **Answered in draft by [F-013](findings/F-013-identity-and-access.md)** and the [identity design](../docs/identity/README.md) |
+| Q27 | Customer signals and traceability: how do customer signals (tickets, calls, feedback) enter the factory directly as requests, and how is every change traced from request to commit and back to the customer? | Phase 3, 4 | Research in progress (2026-11-29): signal intake, request-to-commit tracing, closing the loop |
 
 ---
 

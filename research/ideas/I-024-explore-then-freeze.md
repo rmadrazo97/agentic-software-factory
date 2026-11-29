@@ -1,6 +1,6 @@
 # I-024: Explore live, then freeze into a fixed test
 
-> **Idea** · **ID:** I-024 · **Status:** candidate · **Date:** 2026-11-29
+> **Idea** · **ID:** I-024 · **Status:** adopted · **Date:** 2026-11-29
 > **Origin:** [S-160](../sources/platforms/evidence-mobile-mcp-and-mobilewright.md), [S-158](../sources/platforms/evidence-playwright-test-agents.md) · **Related:** [F-007](../findings/F-007-self-built-qa-gates.md), Q23
 
 ## The idea
@@ -10,4 +10,4 @@ An agent proves a flow once in a real browser, device or VM, then writes it as a
 Expensive agent testing happens once; cheap fixed tests guard the flow forever after.
 
 ## Verdict
-*Pending: your call.*
+Adopted 2026-11-29: part of the verify method (F-007).

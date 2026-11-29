@@ -16,4 +16,4 @@ The interaction contract of the chat gateway; approval buttons map to the risk t
 How to handle Teams, which hides thread history from bots in some setups?
 
 ## Verdict
-*Pending: your call (liked / adopted / rejected).*
+Kept as a candidate, 2026-11-29: decide when the chat door is designed.

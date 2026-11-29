@@ -1,6 +1,6 @@
 # I-015: Act as the person who asked
 
-> **Idea** · **ID:** I-015 · **Status:** candidate · **Date:** 2026-11-29
+> **Idea** · **ID:** I-015 · **Status:** rejected · **Date:** 2026-11-29
 > **Origin:** [S-120](../sources/articles/pagerduty-slack-account-linking-and-permissions.md), [S-121](../sources/articles/openai-codex-enterprise-roles-and-chat-identity.md), [S-119](../sources/articles/github-chatops-hubot-deploys-and-on-call.md) · **Related:** [F-004](../findings/F-004-one-server-thin-clients.md), Q10
 
 ## The idea
@@ -16,4 +16,4 @@ One of the three things we build: the identity link. Permissions come from git a
 How do non-engineers without git accounts get an identity?
 
 ## Verdict
-*Pending: your call (liked / adopted / rejected).*
+Rejected 2026-11-29: superseded by F-013. Runs act *for* the requester, not *as* them.

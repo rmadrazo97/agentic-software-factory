@@ -1,6 +1,6 @@
 # I-008: Accountable assignee, executing delegate
 
-> **Idea** · **ID:** I-008 · **Status:** candidate · **Date:** 2026-11-29
+> **Idea** · **ID:** I-008 · **Status:** adopted · **Date:** 2026-11-29
 > **Origin:** [S-089](../sources/platforms/linear-agent-platform-and-cloud-coding-agent.md), [S-082](../sources/platforms/linear-agent-delegation.md), [S-067](../sources/articles/epilot-entire-company-ships-code-non-engineers.md) · **Related:** [F-003](../findings/F-003-three-lanes-one-factory.md), Q9
 
 ## The idea
@@ -16,4 +16,4 @@ The work-item model in the tracker; maps directly to Linear and similar tools ra
 Who is the default assignee for AMS items at a client with no engineers?
 
 ## Verdict
-*Pending: your call (liked / adopted / rejected).*
+Adopted 2026-11-29: used by agent requests and identity (F-003).

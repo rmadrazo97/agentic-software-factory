@@ -16,4 +16,4 @@ Part of the graduation protocol in the Learning plane (F-001 §4, principle 6): 
 Who constructs the "good twin" (the agent or the human)? How do we keep pairs from drifting as the product changes?
 
 ## Verdict
-*Pending: your call (liked / adopted / rejected).*
+Kept as a candidate, 2026-11-29: skill content for the validation contract (F-007), not a design element yet. Revisit when the eval set is designed.

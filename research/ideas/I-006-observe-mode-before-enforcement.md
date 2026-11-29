@@ -1,6 +1,6 @@
 # I-006: Observe mode before enforcement
 
-> **Idea** · **ID:** I-006 · **Status:** candidate · **Date:** 2026-11-29
+> **Idea** · **ID:** I-006 · **Status:** rejected · **Date:** 2026-11-29
 > **Origin:** [S-015](../sources/articles/addy-osmani-practical-guide-to-shipping-with-claude-code.md) · **Related:** Q5 in [STATUS](../STATUS.md)
 
 ## The idea
@@ -16,4 +16,4 @@ The default rollout for every new gate or autonomy level, in both delivery lines
 How long is long enough to observe? What agreement rate unlocks enforcement?
 
 ## Verdict
-*Pending: your call (liked / adopted / rejected).*
+Rejected 2026-11-29 as a duplicate: merged into shadow, then promote (I-020).

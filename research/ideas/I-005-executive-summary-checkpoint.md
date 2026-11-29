@@ -1,6 +1,6 @@
 # I-005: Executive-summary checkpoint before verification
 
-> **Idea** · **ID:** I-005 · **Status:** candidate · **Date:** 2026-11-29
+> **Idea** · **ID:** I-005 · **Status:** rejected · **Date:** 2026-11-29
 > **Origin:** [S-010](../sources/talks/ronacher-build-workshop-before-software-factory.md) · **Related:** Q6 in [STATUS](../STATUS.md)
 
 ## The idea
@@ -16,4 +16,4 @@ A standard artifact in the PR audit dossier (Verification plane), and the raw ma
 Does a summary written by the same agent hide its mistakes? Should a reviewer agent write it instead?
 
 ## Verdict
-*Pending: your call (liked / adopted / rejected).*
+Rejected 2026-11-29: the reviewer brief (I-021) carries the summary.

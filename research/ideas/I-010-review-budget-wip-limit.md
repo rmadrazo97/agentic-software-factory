@@ -1,6 +1,6 @@
 # I-010: Review budget as the work-in-progress limit
 
-> **Idea** · **ID:** I-010 · **Status:** candidate · **Date:** 2026-11-29
+> **Idea** · **ID:** I-010 · **Status:** adopted · **Date:** 2026-11-29
 > **Origin:** [S-079](../sources/papers/chen-stratton-ai-in-the-firm-review-bottleneck.md), [S-080](../sources/social/hn-ai-agents-shifted-bottleneck-to-code-review.md), [S-070](../sources/articles/shopify-reflexive-ai-memo-and-engineering-playbook.md) · **Related:** [F-003](../findings/F-003-three-lanes-one-factory.md), Q9
 
 ## The idea
@@ -16,4 +16,4 @@ A per-client setting in the control plane; also a basis for pricing and SLOs (Q4
 How to measure a client's real review capacity before the engagement starts?
 
 ## Verdict
-*Pending: your call (liked / adopted / rejected).*
+Adopted 2026-11-29: `maxOpenPRs` in the spec (F-003).

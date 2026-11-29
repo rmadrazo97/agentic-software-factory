@@ -10,4 +10,4 @@ Offer NVIDIA Auto Ontology as an optional pack for clients with databases: its t
 Agents building data features use certified business definitions instead of guessing from table names.
 
 ## Verdict
-*Pending: your call.*
+Kept as a candidate, 2026-11-29: an optional pack that needs MCP pins, which are deferred. Nothing to build now.

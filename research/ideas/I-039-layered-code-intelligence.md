@@ -10,4 +10,4 @@ Repo map (tree-sitter) everywhere, LSP symbol tools where available, SCIP indexe
 Works on any language, scales to large codebases, and stays out of our core.
 
 ## Verdict
-*Pending: your call.*
+Kept as a candidate, 2026-11-29: code-intelligence packs are deferred (onboarding §9).

@@ -1,6 +1,6 @@
 # I-019: Fail-closed shipping lanes
 
-> **Idea** · **ID:** I-019 · **Status:** candidate · **Date:** 2026-11-29
+> **Idea** · **ID:** I-019 · **Status:** adopted · **Date:** 2026-11-29
 > **Origin:** [S-136](../sources/papers/learning-meta-radar-diff-risk-score-auto-review.md), [S-145](../sources/platforms/sustain-pr-agent-risk-checks-and-gated-auto-approval.md), [S-130](../sources/platforms/automerge-coderabbit-merge-risk-and-triage.md), [S-126](../sources/platforms/automerge-renovate-dependabot-automerge-policies.md) · **Related:** [F-006](../findings/F-006-autonomous-shipping.md), Q22
 
 ## The idea
@@ -13,4 +13,4 @@ Lets most work ship with no human while keeping risky changes safe, even when a 
 The core of the quality plane; the lane rules live in a per-client policy file.
 
 ## Verdict
-*Pending: your call.*
+Adopted 2026-11-29: fixed checks cap the lane (F-006).

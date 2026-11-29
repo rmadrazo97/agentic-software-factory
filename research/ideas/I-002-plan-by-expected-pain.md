@@ -1,6 +1,6 @@
 # I-002: Plan by "expected pain"
 
-> **Idea** · **ID:** I-002 · **Status:** candidate · **Date:** 2026-11-29
+> **Idea** · **ID:** I-002 · **Status:** rejected · **Date:** 2026-11-29
 > **Origin:** [S-002](../sources/talks/horthy-12-rules-software-factory.md) · **Related:** Q1 in [STATUS](../STATUS.md)
 
 ## The idea
@@ -16,4 +16,4 @@ A rule in the Specification stage of the operating model (Phase 3): each work it
 Can expected pain be estimated consistently (a checklist or a classifier)? How does it map to client approval gates?
 
 ## Verdict
-*Pending: your call (liked / adopted / rejected).*
+Rejected 2026-11-29: covered by two-axis triage (I-029).
