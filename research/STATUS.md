@@ -50,6 +50,7 @@ Questions we still want sources for, ordered by how much they block the design. 
 | Q7 | Legal/IP: ownership, licensing and liability for agent-written code | Phase 6, 7 (row 19) | Stanford CodeX [S-026](sources/articles/stanford-codex-built-by-agents-tested-by-agents.md) |
 | Q8 | Sandbox options compared on cost, isolation and self-hosting | Phase 5 (row 6) | Stripe devboxes [S-027](sources/articles/stripe-minions-blog-series.md), Ramp on Modal [S-021](sources/articles/ramp-inspect-background-agent.md), Cognition VMs [S-013](sources/talks/yan-40x-merged-prs.md) |
 | Q9 | How do autonomous development, autonomous maintenance (AMS) and human working hours (any employee, agent-first) share one factory? | Phase 2, 3, 5 (rows 7, 8, 11, 20) | Research in progress (2026-11-29): your X article (asheshjain399), Garry Tan's gstack, plus org/role, always-on and tooling sources |
+| Q10 | How do employees interact with the factory at each company size (solo 1–5, startup 5–30, SMB 50–150)? CLI first (built on an existing harness), then Slack, Teams and Telegram, keeping our layer thin | Phase 2, 4, 5 | Research in progress (2026-11-29): CLI harness candidates, chat-platform integrations, multi-user governance |
 
 ---
 
