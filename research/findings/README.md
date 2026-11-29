@@ -15,5 +15,6 @@ The **outputs** of our research: reasoned conclusions that cite sources (`S-NNN`
 | [F-009](F-009-factory-as-code.md) | **Factory as code:** Kubernetes-style envelope, data not templates, guardrails that only tighten, manifest plus lockfile; consolidated into a 4-kind spec (ADR-0004, proposed) | draft | Q24 |
 | [F-010](F-010-onboarding-and-multi-app.md) | **Onboarding and multiple apps:** detect, score readiness, bootstrap context as drafts, one onboarding PR; apps as a graph in `factory.yaml`, cross-app changes as one work item, layered context loaded on demand | draft | Q2 |
 | [F-011](F-011-runtime.md) | **Runtime:** durable control loop plus disposable sandbox; one Postgres-backed image from laptop to cluster; sandboxes behind one interface with adapters per client size; apps boot inside the sandbox | draft | Q8 |
+| [F-012](F-012-agent-requests.md) | **Agent requests:** agents raise, never act; one `raise` action into normal intake, two caps, target-based dedupe, evidence re-run by fixed checks; a human accepts every item and its fix never auto-merges | draft | Q25 |
 
 **Statuses:** `draft` (still being argued) · `stable` (we rely on it) · `superseded` (replaced; link to the successor).

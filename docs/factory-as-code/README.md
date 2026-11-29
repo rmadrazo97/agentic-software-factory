@@ -65,7 +65,7 @@ Autonomous lanes never approve their own gates: a service invariant, not a field
 | `areas[]` | `{apps, paths, ship, build, maxTier}` | For these paths, `ship`/`build` replace the level's teams. `maxTier`: `approve-merge` or `full-review`. `apps`: app names; omitted means every app |
 | `mergeTiers.autoMerge` | `{apps, paths, maxLines, require}` | What may merge with no human (F-006). `apps`: app names; omitted means every app |
 | `mergeTiers.approveMerge` | `{maxLines, require}` | What may merge with one click |
-| `ceilings` | `{tools, models, egress, allowHosts, maxTurns, maxBudgetUsd, timeoutMinutes, maxOpenPRs}` | Upper bounds on Runner, Lane and Agent settings. `models`: the `tier/<name>` values a Runner may use |
+| `ceilings` | `{tools, models, egress, allowHosts, maxTurns, maxBudgetUsd, timeoutMinutes, maxOpenPRs, maxRaisedPerDay, maxOpenRaised}` | Upper bounds on Runner, Lane and Agent settings. `models`: the `tier/<name>` values a Runner may use. `maxRaisedPerDay`: requests one agent may raise per day. `maxOpenRaised`: undecided agent-raised requests across the factory. See [agent requests](../agent-requests/README.md) |
 | `dataBoundaries` | `{deny, history}` | What may reach a model. `deny`: paths never checked out into a sandbox or read into a model context. `history`: `none` (no history analysis, shallow clones), `aggregates` (fixed scripts compute pseudonymous statistics; agents get shallow clones; the default) or `full` (agents may also query git history) |
 | `packs.allow` | list of git URL patterns | Trusted pack sources |
 
@@ -95,7 +95,7 @@ Reuse order: reference a pack's agents directly; `extends` one to change it; oth
 | Policy `areas` | **union** of entries (an entry's `apps` is part of the entry); `maxTier` takes the **most reviewed** |
 | Policy `mergeTiers.*.paths`, `mergeTiers.autoMerge.apps`, `ceilings.tools`, `ceilings.models`, `ceilings.allowHosts`, `packs.allow` | **intersect** |
 | Policy `mergeTiers.*.require` | **union** |
-| Policy `maxLines`, `ceilings.max*`, `timeoutMinutes` | **min** |
+| Policy `maxLines`, `ceilings.max*` (including `maxRaisedPerDay`, `maxOpenRaised`), `timeoutMinutes` | **min** |
 | Policy `ceilings.egress` | **min** in the order `none` < `package-mirrors` < `open` |
 | Policy `dataBoundaries.deny` | **union** |
 | Policy `dataBoundaries.history` | **min** in the order `none` < `aggregates` < `full` |
@@ -107,11 +107,13 @@ A policy that leaves a field unset adds no constraint. If no policy sets it, the
 
 - Validation fails if a setting exceeds a ceiling: an unlisted tool, a model tier outside `ceilings.models`, wider egress, a higher limit, a pack outside `packs.allow`.
 - Validation fails if an app listed in `Factory.apps` has no `Policy.apps` entry in a local policy, or if a local policy names an app that is not listed. `Policy.apps` is a run-time gate, not a ceiling: the service refuses to start a run on an app for a trigger that is not allowed, and mounts only the run's own apps plus the apps that list them as `readers`.
+- `ceilings.maxRaisedPerDay` and `ceilings.maxOpenRaised` are run-time gates too: at a cap the service refuses the `raise` action. Private items are counted separately against the same caps. `0` stops raising.
+- An agent-raised request starts no run until a human accepts it, its fix never auto-merges, and only a human clears its `private` flag: service invariants, not fields.
 - For each pull request the service reads policies, `CODEOWNERS` and `factory.lock` from the **merge base on the protected default branch**, never from the PR head.
 - With several repos, policies and `factory.lock` always come from the protected default branch of the repo holding `.factory/` (the control repo); `CODEOWNERS` comes from the merge base of the repo the PR is in.
 - Built-in always-human paths: `.factory/**`, and `.github/**` and `CODEOWNERS` in every app repo. No file can remove them. Agent credentials cannot approve or merge them. Agents therefore never write state under `.factory/`: generated context is cached by the service, not committed.
 - Missing data fails closed.
-- Built-in defaults with no policy: everyone Propose, repository writers Build, nothing auto-merges, egress `package-mirrors`, only official packs allowed, history `aggregates`, no cross-app reading.
+- Built-in defaults with no policy: everyone Propose, repository writers Build, nothing auto-merges, egress `package-mirrors`, only official packs allowed, history `aggregates`, no cross-app reading, each agent may raise 2 requests a day with 3 open in total.
 - Manifests have no field for secrets. Credentials stay in the service.
 
 ## Packs

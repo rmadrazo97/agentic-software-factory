@@ -155,7 +155,7 @@ The **inputs** of our research. One record per source, each with a permanent ID 
 | S-165 | [Top AI Papers of the Week (DAIR.AI, 2026-11-29)](social/dair-ai-top-papers-week-2026-11-29.md) | ✅ | Q8, Q22, Q23 |
 | S-183 | [Thariq on X: "my favorite way to use Claude Code to build large features is spec based" (interview-me prompt)](social/elicit-thariq-interview-me-spec-x-post.md) | ✅ | Q1 |
 
-## Platforms and repositories (`platforms/`), 151
+## Platforms and repositories (`platforms/`), 153
 
 | ID | Source | Status | Agenda |
 |---|---|---|---|
@@ -310,6 +310,8 @@ The **inputs** of our research. One record per source, each with a permanent ID 
 | S-283 | [Google Jules: Suggested Tasks (proactive scanning) and Scheduled Tasks (+ "New updates make Jules a proactive AI partner" and "Continuous AI Overview")](platforms/agentreq-jules-suggested-and-scheduled-tasks.md) | ✅ | Q25 |
 | S-284 | [CodeRabbit: turning agent findings into tickets (Verify bugs and blockers, Deep Scan runtime verification, issue creation from chat, Issue Enrichment duplicate detection, ticket-triage automations and spend limits)](platforms/agentreq-coderabbit-verify-findings-deep-scan-and-issue-creation.md) | ✅ | Q25 |
 | S-289 | [Sentry: Issue Grouping (fingerprints, stack-trace grouping, AI-enhanced grouping)](platforms/agentreqctl-sentry-issue-grouping-fingerprints.md) | 🟡 | Q25 |
+| S-299 | [Model Context Protocol: Authorization (protocol revision 2026-07-28), Authorization Security Considerations, and the MCP Authorization Extensions (Enterprise-Managed Authorization, OAuth Client Credentials)](platforms/obo-mcp-authorization-spec-2026-07-28.md) | 🟡 | Q26 |
+| S-306 | [Agent2Agent (A2A) Protocol Specification v1.0.x: §7 Authentication and Authorization (incl. In-Task Authorization), §8.4 Agent Card Signing, §13 Security Considerations + "Enterprise Implementation of A2A" topic page](platforms/trust-a2a-protocol-auth-in-task-authorization-signed-agent-cards.md) | ✅ | Q26 |
 
 ## Secondary: AI syntheses (`ai-syntheses/`), 12
 
@@ -333,7 +335,7 @@ The research documents you provided (generated with Gemini). Kept as-is for trac
 ## ID notes
 
 - Retired: S-092 merged into S-107 (same source; the record was lost to a filename collision).
-- Never assigned (ID ranges given to research agents that needed fewer records; not reused): S-062, S-063, S-064, S-074, S-093, S-094, S-103, S-104, S-105, S-106, S-237.
+- Never assigned (ID ranges given to research agents that needed fewer records; not reused): S-062, S-063, S-064, S-074, S-093, S-094, S-103, S-104, S-105, S-106, S-237, S-291, S-292, S-293, S-294, S-295, S-296, S-297, S-298, S-300, S-301, S-302, S-303, S-304, S-305.
 
 ## Known limitations
 

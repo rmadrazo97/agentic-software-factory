@@ -6,7 +6,7 @@ Everything the factory must cover, with a traffic light per item. Updated with e
 - 🟡 **Yellow:** researched, no conclusion yet
 - 🔴 **Red:** not researched yet
 
-> **Next up:** Intake & specs | Onboarding is drafted (F-010). Starting a new product is the last red item before Phase 3.
+> **Next up:** Security & governance | Agent requests are closed (F-012). Identity and credentials (Q26) is in research.
 
 | Area | Item | Status | Basis |
 |---|---|---|---|
@@ -28,7 +28,7 @@ Everything the factory must cover, with a traffic light per item. Updated with e
 | Doors | Identity: act as the person who asked | 🟢 | F-004, I-015 |
 | Doors | Setup by company size | 🟢 | F-004, I-016 |
 | Intake & specs | Feature requests into the factory: triage and routes | 🟢 | F-008, I-029 |
-| Intake & specs | Requests from agents: bugs, improvements and changes found by factory agents | 🟡 | F-001, F-003, S-004, S-013, S-034 |
+| Intake & specs | Requests from agents: bugs, improvements and changes found by factory agents | 🟢 | F-012 |
 | Intake & specs | Customer signals as direct input; trace request to commit | 🟡 | F-005 |
 | Intake & specs | Turning client intent into specs | 🟢 | F-008 |
 | Intake & specs | Onboarding an existing codebase | 🟢 | F-010, I-035, I-036 |
