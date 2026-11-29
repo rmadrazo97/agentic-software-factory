@@ -29,7 +29,7 @@ Everything the factory must cover, with a traffic light per item. Updated with e
 | Doors | Setup by company size | 🟢 | F-004, I-016 |
 | Intake & specs | Feature requests into the factory: triage and routes | 🟢 | F-008, I-029 |
 | Intake & specs | Requests from agents: bugs, improvements and changes found by factory agents | 🟢 | F-012 |
-| Intake & specs | Customer signals as direct input; trace request to commit | 🟡 | F-005 |
+| Intake & specs | Customer signals as direct input; trace request to commit | 🟢 | F-014 |
 | Intake & specs | Turning client intent into specs | 🟢 | F-008 |
 | Intake & specs | Onboarding an existing codebase | 🟢 | F-010, I-035, I-036 |
 | Intake & specs | History analysis: learn how work is done, keep good practices, fix bad ones | 🟢 | F-010, S-247 to S-252 |

@@ -43,6 +43,7 @@ SUMMARY = {
     "F-011": "One Postgres-backed image, Compose to Helm. A plain Postgres run table holds all state; sandboxes are disposable, isolated (microVM by default) and reach the network only through their proxy. Two adapters: docker, then k8s.",
     "F-012": "Agents raise requests, never act on them. One raise action, two caps, dedupe on the target, evidence re-run by fixed checks. A human accepts every item, and its fix never auto-merges.",
     "F-013": "The sandbox holds no credentials. The service starts each sandbox behind an Envoy proxy that injects short-lived test credentials bound to endpoints. Forge access stays in the service. Proven open source is added by client size.",
+    "F-014": "Customer signals stay in the client's tools. Items no member created need an accepted brief; runs read only that brief; git carries only a stamped key; a deploy step completes items and a person tells the customer.",
     "F-004": "Doors, not a harness. The factory is a headless service; people use their own agents (Claude Code, Codex, Cursor, Claude, ChatGPT) and reach it through a CLI, a remote MCP server and a chat gateway. Harnesses only run the autonomous lanes.",
 }
 findings = []

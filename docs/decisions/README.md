@@ -20,7 +20,7 @@
 | 10 | D1 autonomy ladder | Governed. The ladder already exists: people levels × app readiness × merge tier. Moving up is a human-merged Policy change | Three existing controls cover it (F-005, F-006, F-010) | STATUS §3 |
 | 11 | D3 harness | Adopt runners, build no harness | Already decided by ADR-0003 | STATUS §3 |
 | 12 | D5 sandbox | Closed in the runtime design | Separate review | STATUS §3 (pointer) |
-| 13 | D6 observability | Emit OpenTelemetry, bundle no backend. The run log in Postgres is the default view | ADR-0002 needs OTel; Postgres is the only state (F-011) | STATUS §3 |
+| 13 | D6 observability | Emit OpenTelemetry; **Langfuse is the default backend** (owner's decision, 2026-11-29; design in [telemetry](../telemetry/README.md)). A client may point the export at its own backend | ADR-0002 needs OTel; Postgres is the only state (F-011) | STATUS §3 |
 | 14 | D7 control repo | One per client, or `.factory/` in a single repo. Shared core ships as pinned packs. No overlays | Packs with a lock are the one reuse mechanism (ADR-0004) | STATUS §3 |
 | 15 | Ideas I-001 to I-034 | See the verdicts below | Most were already used by findings | ideas README and cards |
 

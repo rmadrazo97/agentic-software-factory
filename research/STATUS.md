@@ -69,7 +69,7 @@ Questions we still want sources for, ordered by how much they block the design. 
 | Q24 | How is the whole factory defined as code: versioned YAML manifests with templates, inheritance, references to prompts, skills and tools, installable packages, pinning and validation (inspired by Kubernetes, Helm, Compose)? | Phase 4, 5 | **Answered by [F-009](findings/F-009-factory-as-code.md)** and the [spec](../docs/factory-as-code/README.md); [ADR-0004](../docs/adr/0004-factory-as-code.md) accepted |
 | Q25 | How do requests raised by factory agents (bugs, improvements, changes) enter the factory without flooding it: evidence, dedupe, priority, budgets, triage, routing? | Phase 3, 4 | **Answered in draft by [F-012](findings/F-012-agent-requests.md)** and the [agent requests design](../docs/agent-requests/README.md) |
 | Q26 | Identity and access: how do agents get short-lived, scoped credentials to implement and test without waiting on humans, with attribution (agent vs human), on-behalf-of consent, and agent-to-agent trust? | Phase 5, 6 | **Answered in draft by [F-013](findings/F-013-identity-and-access.md)** and the [identity design](../docs/identity/README.md) |
-| Q27 | Customer signals and traceability: how do customer signals (tickets, calls, feedback) enter the factory directly as requests, and how is every change traced from request to commit and back to the customer? | Phase 3, 4 | Research in progress (2026-11-29): signal intake, request-to-commit tracing, closing the loop |
+| Q27 | Customer signals and traceability: how do customer signals (tickets, calls, feedback) enter the factory directly as requests, and how is every change traced from request to commit and back to the customer? | Phase 3, 4 | **Answered in draft by [F-014](findings/F-014-customer-signals-and-traceability.md)** and the [signals design](../docs/signals/README.md) |
 | Q28 | Security and isolation: how do we limit blast radius when an agent is compromised (injection passed between agents, poisoned memory, unpatched kernels, browsers and runtimes), and how strongly must agents be isolated? | Phase 5, 6 | Research in progress (2026-11-29), with Q17, Q5, Q18, Q7 |
 
 ---
@@ -86,7 +86,7 @@ Questions we still want sources for, ordered by how much they block the design. 
 | D1: autonomy level / maturity ladder | ✅ Decided | Governed, and the ladder already exists: people levels (F-005) × app readiness 1–4 (F-010) × merge tier per change (F-006). Moving up is a human-merged Policy change. No new ladder |
 | D3: harness build vs. adopt | ✅ Decided | Adopt runners, build no harness ([ADR-0003](../docs/adr/0003-doors-not-a-harness.md)) |
 | D5: sandbox substrate | ✅ Decided | Closed in the [runtime design](../docs/runtime/README.md) by a separate review |
-| D6: observability stack | ✅ Decided | Emit OpenTelemetry, bundle no backend. The run log in Postgres is the default view; a client may point the export at its own backend |
+| D6: observability stack | ✅ Decided | Emit OpenTelemetry; Langfuse is the default backend (your decision, 2026-11-29). A client may point the export at its own backend. Design in progress: [telemetry](../docs/telemetry/README.md) |
 | D7: control repo per client vs. shared core + overlays | ✅ Decided | One control repo per client (or `.factory/` in a single repo). The shared core ships as pinned packs. No overlays (ADR-0004) |
 | D8: launch sequencing | 🟡 Proposed | [01-vision §8](../docs/01-vision.md), awaiting your confirmation |
 

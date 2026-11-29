@@ -10,7 +10,7 @@ Agents find bugs, improvements and changes while they work. They do not act on t
 - One action, `raise`: a tool, bounded by `ceilings.tools`. Agents cannot create tracker items any other way [S-282].
 - The agent sends text, target app, `dedupeKey`, `private` and evidence. The service stamps `raisedBy` from the run's credential.
 - One raise per run; a scan is one batched item [S-282, S-280].
-- **Invariants:** (1) an agent-raised item starts no run until a human accepts it; (2) its fix never auto-merges; (3) only a human clears `private`.
+- **Invariants:** (1) an agent-raised item starts no run until a human accepts it; (2) its fix never auto-merges; (3) only a human clears `private`. Invariants 1 and 2 hold for every item a member did not create: see [signals](../signals/README.md).
 
 **The `raise` skill** decides what is worth raising, says what to change and who is affected [S-285], builds the key, attaches evidence, lists sources, and ends with "nothing found" otherwise [S-282]. Kinds (bug, security, improvement, factory change) are skill prose. Findings on an open pull request stay on it [S-279]. Dependency updates keep their own trigger.
 
