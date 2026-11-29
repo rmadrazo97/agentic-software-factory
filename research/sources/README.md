@@ -39,7 +39,7 @@ The **inputs** of our research. One record per source, each with a permanent ID 
 | S-013 | [40x More Merged PRs With 2.7x the Engineers](talks/yan-40x-merged-prs.md) | ✅ | — |
 | S-140 | [Software Is Changing (Again) / "Software in the era of AI" (Andrej Karpathy, YC AI Startup School): the autonomy slider and the generation–verification loop](talks/learning-karpathy-software-3-autonomy-slider.md) | 🟡 | Q22 |
 
-## Articles, blog posts and guides (`articles/`), 78
+## Articles, blog posts and guides (`articles/`), 86
 
 | ID | Source | Status | Agenda |
 |---|---|---|---|
@@ -121,8 +121,16 @@ The **inputs** of our research. One record per source, each with a permanent ID 
 | S-287 | [A new breed of analyzers](articles/agentreqctl-curl-new-breed-of-analyzers.md) | ✅ | Q25 |
 | S-288 | [New era of slop security reports for open source](articles/agentreqctl-seth-larson-slop-security-reports.md) | ✅ | Q25 |
 | S-305 | [The lethal trifecta for AI agents: private data, untrusted content, and external communication](articles/obo-willison-lethal-trifecta.md) | ✅ | Q26 |
+| S-314 | [How to turn a Zendesk or Intercom ticket into a Cursor agent task (+ "Is It Safe to Give Your Coding Agent Access to Customer Support Data?")](articles/signals-modem-support-tickets-to-coding-agents-scoping.md) | ✅ | Q27 |
+| S-330 | [GitHub MCP Exploited: Accessing private repositories via MCP (+ Simon Willison, "GitHub MCP exploited")](articles/loop-invariant-github-mcp-issue-injection.md) | ✅ | Q27 |
+| S-333 | [Secure agents: architecture and sandboxing](articles/inject-lesse-secure-agents-architecture-and-sandboxing.md) | ✅ | Q17, Q28 |
+| S-336 | [Agents Rule of Two: A Practical Approach to AI Agent Security](articles/inject-meta-agents-rule-of-two.md) | ✅ | Q17, Q28 |
+| S-342 | [Container escape history 2024–2025: runc "Leaky Vessels" (CVE-2024-21626), the November 2025 runc trio (CVE-2025-31133, CVE-2025-52565, CVE-2025-52881) and NVIDIAScape (CVE-2025-23266)](articles/isolate-runc-and-nvidia-container-escapes-2024-2025.md) | ✅ | Q28 |
+| S-349 | [Shai-Hulud and Shai-Hulud 2.0: self-replicating npm worms (CISA alert, GitHub's npm hardening plan, Datadog's 2.0 analysis)](articles/secops-shai-hulud-npm-worms-cisa-github-datadog.md) | ✅ | Q28, Q17 |
+| S-351 | [Dependency cooldowns: "We should all be using dependency cooldowns" (William Woodruff) + "Package Managers Need to Cool Down" (Andrew Nesbitt)](articles/secops-woodruff-nesbitt-dependency-cooldowns.md) | ✅ | Q28, Q17 |
+| S-352 | [MCP Security Notification: Tool Poisoning Attacks (Invariant Labs) + Introducing MCP-Scan, now Snyk Agent Scan](articles/secops-invariant-mcp-tool-poisoning-and-agent-scan.md) | ✅ | Q28, Q17 |
 
-## Papers (`papers/`), 18
+## Papers (`papers/`), 23
 
 | ID | Source | Status | Agenda |
 |---|---|---|---|
@@ -144,6 +152,11 @@ The **inputs** of our research. One record per source, each with a permanent ID 
 | S-290 | [Reducing False Positives in Static Bug Detection with LLMs: An Empirical Study in Industry](papers/agentreqctl-tencent-llm-false-positive-reduction-static-analysis.md) | 🟡 | Q25 |
 | S-291 | [AI Identity Management System (draft-ietf-wimse-aims-01)](papers/wid-ietf-wimse-aims-agent-identity-management.md) | ✅ | Q26 |
 | S-300 | [OAuth 2.0 Token Exchange (RFC 8693)](papers/obo-rfc8693-oauth-token-exchange-act-claim.md) | ✅ | Q26 |
+| S-331 | [OWASP Top 10 for LLM Applications 2025: LLM01:2025 Prompt Injection and LLM02:2025 Sensitive Information Disclosure](papers/loop-owasp-llm-top10-2025-prompt-injection-sensitive-info.md) | ✅ | Q27 |
+| S-334 | [Design Patterns for Securing LLM Agents against Prompt Injections](papers/inject-design-patterns-securing-llm-agents-prompt-injection.md) | ✅ | Q17, Q28 |
+| S-335 | [Defeating Prompt Injections by Design (CaMeL)](papers/inject-camel-defeating-prompt-injections-by-design.md) | 🟡 | Q17, Q28 |
+| S-350 | [We Have a Package for You! A Comprehensive Analysis of Package Hallucinations by Code Generating LLMs](papers/secops-spracklen-package-hallucinations-slopsquatting.md) | 🟡 | Q28, Q17 |
+| S-353 | [Malicious Agent Skills in the Wild: A Large-Scale Security Empirical Study (arXiv abstract page title: "Do Not Mention This to the User": Detecting and Understanding Malicious Agent Skills in the Wild)](papers/secops-liu-malicious-agent-skills-in-the-wild.md) | 🟡 | Q28, Q17 |
 
 ## Social posts (X, Hacker News) (`social/`), 8
 
@@ -158,7 +171,7 @@ The **inputs** of our research. One record per source, each with a permanent ID 
 | S-165 | [Top AI Papers of the Week (DAIR.AI, 2026-11-29)](social/dair-ai-top-papers-week-2026-11-29.md) | ✅ | Q8, Q22, Q23 |
 | S-183 | [Thariq on X: "my favorite way to use Claude Code to build large features is spec based" (interview-me prompt)](social/elicit-thariq-interview-me-spec-x-post.md) | ✅ | Q1 |
 
-## Platforms and repositories (`platforms/`), 170
+## Platforms and repositories (`platforms/`), 191
 
 | ID | Source | Status | Agenda |
 |---|---|---|---|
@@ -332,6 +345,27 @@ The **inputs** of our research. One record per source, each with a permanent ID 
 | S-310 | [SPIFFE and SPIRE (CNCF graduated): READMEs and ADOPTERS + Anthropic's "Use WIF with SPIFFE" (authenticating SPIRE workloads to the Claude API with JWT-SVIDs)](platforms/trust-spiffe-spire-workload-identity-and-claude-wif.md) | ✅ | Q26 |
 | S-311 | [OpenBao (OpenSSF): README, Charter, Governance, Maintainers, Adopters and News pages, and docs on leases, database dynamic secrets and JWT/OIDC auth](platforms/trust-openbao-secrets-dynamic-leases-jwt-auth-adoption.md) | 🟡 | Q26 |
 | S-312 | [Gitsign (Sigstore): keyless Git commit signing with OIDC/workload identity (README, committer verification, keyring cache) + GitHub "About commit signature verification" (bot signatures)](platforms/trust-gitsign-keyless-commit-signing-and-github-bot-verification.md) | 🟡 | Q26 |
+| S-313 | [Linear docs: "Customer Requests", "Intercom" (incl. "Create with Linear Agent"), "Gong" (recording intake) + the "Intake" product page](platforms/signals-linear-customer-requests-intercom-gong-intake.md) | ✅ | Q27 |
+| S-315 | [Plain docs: Linear integration and "Close the loop" status, Top issues, Sidekick Agent (actions and approvals, in workflows), Connect Devin, and "AI and your data"](platforms/signals-plain-close-the-loop-top-issues-sidekick.md) | ✅ | Q27 |
+| S-316 | [Productboard help center: "Link feedback to feature ideas via insights", "Link insights automatically with Productboard AI" and "Customer feedback management in Spark"](platforms/signals-productboard-insights-ai-autolinking.md) | ✅ | Q27 |
+| S-317 | [Sentry docs: "User Feedback" (widget, crash-report modal, AI summaries, spam detection, issue creation), "User Feedback Basics" (tags for routing) and "Associate Commits › Resolve Issues by Commit"](platforms/signals-sentry-user-feedback-and-resolve-by-commit.md) | 🟡 | Q27 |
+| S-318 | [GitHub Agentic Workflows (`github/gh-aw`): "Security Architecture" (content sanitization of user-generated text, SafeOutputs) and "GitHub Integrity Filtering" (`min-integrity`, approval labels) + InfoQ on the "GitLost" prompt injection](platforms/signals-gh-aw-content-sanitization-integrity-filtering.md) | 🟡 | Q27 |
+| S-319 | [Enterpret: "How Enterpret Classifies Customer Feedback Under the Hood: The 6 Stages", "The 5 Steps to Redact PII From Customer Feedback" and help center "Enterpret Features Explained"](platforms/signals-enterpret-taxonomy-classification-and-pii-redaction.md) | ✅ | Q27 |
+| S-320 | [Linking code to tracker items: GitHub "Linking a pull request to an issue", GitLab "Managing issues" (automatic closing) and "Crosslinking issues", Jira "Reference work items in your development work"](platforms/trace-github-gitlab-jira-issue-linking-and-closing-keywords.md) | 🟡 | Q27 |
+| S-321 | [Git trailers as trace links: `git interpret-trailers`, Linux kernel `Link:` / `Closes:` / `Fixes:` / `Reported-by:` tags, Gerrit `Change-Id`, and Conventional Commits footers](platforms/trace-git-trailers-kernel-link-fixes-gerrit-change-id-conventional-commits.md) | ✅ | Q27 |
+| S-322 | [Linear: GitHub integration (branch names, magic words, PR status automation, linkbacks) and Releases (CI/CD release pipelines, `linear-release` CLI)](platforms/trace-linear-github-magic-words-and-releases.md) | ✅ | Q27 |
+| S-323 | [Commit → release → issue resolved: Sentry Releases and "Associate Commits", Datadog DORA deployment events, and semantic-release's GitHub success comments and `released` labels](platforms/trace-sentry-releases-datadog-deployments-semantic-release-comments.md) | 🟡 | Q27 |
+| S-324 | [How coding agents record the originating request: Copilot `Agent-Logs-Url` trailer, Claude Code `Co-Authored-By` / `Claude-Session` attribution, Devin PR template (session URL + requester), Cursor cloud-agent metadata and commit credit, Factory Linear delegation, and the Linux kernel's tool-generated-content rules](platforms/trace-ai-agents-session-links-trailers-and-requester-in-prs.md) | 🟡 | Q27 |
+| S-325 | [Agent Trace: an open specification for AI code attribution (v0.1.0 RFC) + Cognition "Agent Trace" post + Thoughtworks Technology Radar blip](platforms/trace-agent-trace-spec-ai-code-attribution.md) | 🟡 | Q27 |
+| S-326 | [OpenFastTrace (OFT): requirement tracing with Markdown spec items and coverage tags in code and tests (user guide, input formats, and the project's agent skills)](platforms/trace-openfasttrace-requirement-ids-in-code-and-tests.md) | ✅ | Q27 |
+| S-327 | [@semantic-release/github: `successComment`, `successCommentCondition` and `releasedLabels` (comment "resolved in version X" on every issue and PR a release ships)](platforms/loop-semantic-release-github-success-comment-released-label.md) | ✅ | Q27 |
+| S-328 | [Plain and Pylon: linking support threads to Linear issues, and the "Close the Loop" / "Waiting On You" status when the linked issue is done](platforms/loop-plain-pylon-linear-close-the-loop-status.md) | 🟡 | Q27 |
+| S-329 | [Canny help center: "Linear integration", "Status change emails" and "Changelog" (status sync from the tracker notifies voters; changelog entries link to the requests they answer)](platforms/loop-canny-linear-status-sync-voter-emails-changelog.md) | 🟡 | Q27 |
+| S-332 | [Presidio: PII identification and anonymization SDK (README, project transition, Anonymizer docs, and the LiteLLM and "Data Protection toolkit for OpenAI" samples for masking LLM calls)](platforms/loop-presidio-pii-deidentification-before-llm-calls.md) | ✅ | Q27 |
+| S-341 | [Isolation runtimes and their threat models: gVisor "Security Model", Firecracker "Design" and "Production Host Setup", Kata Containers "Threat model"](platforms/isolate-firecracker-gvisor-kata-threat-models.md) | ✅ | Q28, Q5 |
+| S-356 | [Anthropic Commercial Terms of Service (+ Data Processing Addendum, Claude Code "Data usage" docs, Zero Data Retention scope, subprocessor list)](platforms/comply-anthropic-commercial-terms-dpa-zdr.md) | ✅ | Q18, Q7 |
+| S-357 | [GitHub Generative AI Services Terms (+ Microsoft Customer Copyright Commitment "Required Mitigations", Copilot code referencing docs, Copilot interaction-data policy update)](platforms/comply-github-genai-terms-copyright-commitment-code-referencing.md) | ✅ | Q7, Q18 |
+| S-358 | [OpenAI Services Agreement and Service Terms (output indemnity) (+ Google Cloud "Generative AI Indemnified Services" list)](platforms/comply-openai-services-agreement-output-indemnity.md) | 🟡 | Q7, Q18 |
 
 ## Secondary: AI syntheses (`ai-syntheses/`), 12
 
@@ -355,7 +389,7 @@ The research documents you provided (generated with Gemini). Kept as-is for trac
 ## ID notes
 
 - Retired: S-092 merged into S-107 (same source; the record was lost to a filename collision).
-- Never assigned (ID ranges given to research agents that needed fewer records; not reused): S-062, S-063, S-064, S-074, S-093, S-094, S-103, S-104, S-105, S-106, S-237.
+- Never assigned (ID ranges given to research agents that needed fewer records; not reused): S-062, S-063, S-064, S-074, S-093, S-094, S-103, S-104, S-105, S-106, S-237, S-337, S-338, S-339, S-340, S-343, S-344, S-345, S-346, S-347, S-348, S-354, S-355.
 
 ## Known limitations
 
