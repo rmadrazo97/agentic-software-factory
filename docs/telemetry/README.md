@@ -1,12 +1,12 @@
 # Telemetry — Design Draft v0
 
-> Status: **draft for review** · 2026-11-29 · Research: Q28, D6 (S-363 to S-367, with S-271, S-034) · Builds on: [security](../security/README.md), [identity](../identity/README.md), [runtime](../runtime/README.md), [signals](../signals/README.md), [factory-as-code](../factory-as-code/README.md), [decision 13](../decisions/README.md), ADR-0002. Collector behaviour marked *(spike)* is not yet in a source record.
+> Status: **draft for review** · 2026-11-29 · Research: Q28, D6 (S-363 to S-367, with S-271, S-034) · Builds on: [security](../security/README.md), [identity](../identity/README.md), [runtime](../runtime/README.md), [signals](../signals/README.md), [factory-as-code](../factory-as-code/README.md), [decision 13](../decisions/README.md), ADR-0002. *(spike)* marks behaviour with no source record yet.
 
 ## Summary
-The factory emits **plain OpenTelemetry traces**; **Langfuse is the default backend** (decision 13). One run is one trace. The service writes the run, its steps and every security event; the harness adds model and tool calls. Everything passes through **one OpenTelemetry Collector** beside the service: it stamps identity, masks, holds the only backend key and exports. No key enters a sandbox. By default no prompt, code or customer text leaves: the approved brief is the only text. Telemetry serves debugging, cost, learning and alerting. It is not the audit record (the run log is) and not enforcement [S-367, S-366]. New surface: one container, one block of deployment config, no manifest field, seven invariants.
+The factory emits **plain OpenTelemetry traces**; **Langfuse is the default backend** (decision 13). One run is one trace. The service writes the run, its steps and every security event; the harness adds model and tool calls. Everything passes through **one OpenTelemetry Collector** beside the service, which stamps identity, masks, holds the only backend key and exports. No key enters a sandbox. By default the approved brief is the only text that leaves. Telemetry serves debugging, cost, learning and alerting. It is not the audit record (the run log is) and not enforcement [S-367, S-366]. New surface: one container, one block of deployment config, no manifest field, seven invariants.
 
 ## Service vs skill
-**The service** emits runs, steps and security events and renders the Collector config. **The Collector** stamps, masks and exports. **Skills** decide nothing; a learning-loop skill may later read traces [S-034]. **People** choose region and plan, read alerts and answer deletion requests.
+**The service** emits and renders the Collector config; the Collector stamps, masks and exports. **Skills** decide nothing; a learning-loop skill may later read traces [S-034]. **People** choose region and plan, read alerts and answer deletion requests.
 
 ## What is traced
 | Level | Content | Emitted by | Trust |
@@ -20,7 +20,7 @@ The factory emits **plain OpenTelemetry traces**; **Langfuse is the default back
 - **Hierarchy** (F-001): trace → step → harness → generations and tool spans. Security events are zero-length spans under their step: Langfuse ingests traces, not OTel logs [S-363].
 - **The root** is a zero-length `run` span sent at start, so a run that waits for days is visible at once *(spike: rendering)*.
 - **Events without a run** (bad webhook signature, `operator.access`, `patch.stale`, factory-level `kill_switch`) go on one service trace per day.
-- **Harness spans are optional detail.** Coding-agent CLIs mostly do not emit OTel; the Claude Agent SDK needs the OpenInference instrumentor [S-366]. Cost and turns per step therefore always come from the harness result, written by the service *(spike: the four harnesses)*. We do not use the transcript-reading hooks: they put a key where the agent runs and fail open [S-366].
+- **Harness spans are optional detail.** Coding-agent CLIs mostly do not emit OTel; the Claude Agent SDK needs the OpenInference instrumentor [S-366]. So cost and turns per step always come from the harness result, written by the service *(spike: the four harnesses)*. Transcript-reading hooks are not used: they put a key where the agent runs and fail open [S-366].
 - **Context version.** No integration captures context files [S-366]; the service records the `.factory/` and app commits.
 
 ## Mapping onto Langfuse
@@ -49,26 +49,24 @@ sandbox harness ─ OTLP, no key ─▶ run's Envoy ─ adds run header ─▶ C
 ```
 - The harness gets one OTLP endpoint: a route on its own proxy, which adds a header naming the run. The Collector overwrites identity attributes from that header and marks the span `origin: sandbox` *(spike: `include_metadata`, `from_context`)*.
 - Langfuse authenticates OTLP with a long-lived project secret [S-363]. Only the Collector holds it, as an **Application**-permission key: it sends traces and reads none [S-364]. A leak writes noise into one client's project.
-- Langfuse accepts malformed spans [S-363], so a compromised agent can falsify its own trace. Sandbox spans are evidence; security events never come from the sandbox (security 8).
+- Langfuse accepts malformed spans [S-363], so a compromised agent can falsify its own trace: sandbox spans are evidence, and security events never come from the sandbox (security 8).
 - Transport is OTLP over HTTP; Langfuse has no gRPC [S-363].
 
 ## Masking before export
 - **Default `capture: metadata`.** The Collector deletes prompts, completions, tool input and output, file content, URL paths and queries. Full capture would send source code and any echoed secret [S-366].
 - **The brief is the only text.** The run span carries the approved brief, already pattern-masked by signals. Security events carry names, hosts and reason codes.
 - **`capture: content`** is a deployment opt-in for the learning loop: prompts and tool output pass the same fixed patterns in the Collector. Advised only with a self-hosted backend or a signed DPA; patterns miss names (signals).
-- **Fail closed.** If masking fails, the batch is dropped. Every exporter gets the same masked stream [S-364]. Langfuse's server-side masking is Enterprise-only and fails open by default [S-364]; we do not rely on it.
+- **Fail closed.** If masking fails, the batch is dropped. Every exporter gets the same masked stream. Langfuse's server-side masking is Enterprise-only and fails open [S-364]; we do not rely on it.
 
 ## Retention and GDPR deletion
 Traces hold a pseudonymous requester ID and the brief, so they are personal data.
 
 - **Retention equals the run log's** (runtime says 90 days, signals 30: follow-up). On Cloud Pro it is a project setting. Cloud Hobby and Core and self-hosted OSS have **no retention feature**: Cloud only limits viewing, OSS stores forever [S-364]. There, one scheduled job on the factory host deletes traces past the limit through the delete API *(spike: about 20 lines)*. Its full-access key stays with the job, never in the service or a sandbox.
 - **Deletion on request**: by user (requester ID), session (work-item key) or trace (run ID). It is asynchronous with no confirmation, so we re-query [S-364]. The ID-to-person mapping lives only in the service; deleting that row anonymises the rest.
-- **Datasets** survive trace deletion [S-364]; v1 creates none.
-- **No audit log without Enterprise** [S-364]: Langfuse cannot say who read a trace. Traces hold little by default, and the run log is the audit record.
-- **Cloud history** is not replicated out of region [S-365]; accepted, for the same reason.
+- **Limits we accept.** Datasets survive trace deletion [S-364], so v1 creates none. Without Enterprise, Langfuse cannot say who read a trace [S-364], and Cloud history is not replicated out of region [S-365]: traces hold little by default and the run log is the record.
 
 ## Alerts
-Langfuse alerts are static thresholds over a window, sent to Slack, PagerDuty or a signed webhook; self-hosted needs v4 [S-367]. Three by default:
+Langfuse alerts are static thresholds over a window, sent to Slack, PagerDuty or a signed webhook [S-367]. Three by default:
 
 | Alert | Condition | Goes to |
 |---|---|---|
@@ -76,10 +74,9 @@ Langfuse alerts are static thresholds over a window, sent to Slack, PagerDuty or
 | Tamper | Any `ERROR` security observation | Operator chat, at once |
 | Silence | No run traces in a working day (`NO_DATA`) | Operator chat |
 
-- **Nothing kills automatically** (security). Alerts go to people; the service accepts no webhook from the backend.
+- **Nothing kills automatically** (security). Alerts go to people; the service accepts no webhook from the backend. There is no anomaly detection [S-367]; a daily trace sweep is a later add-on pack [S-034].
 - **Monitor the monitor.** Automations switch off after 5 failed deliveries [S-367]. The health endpoint reports failed exports; the digest warns.
 - *(Spike)* If alerts cannot filter on level and tag, the service also sends a boolean score `security.blocked` with a scores-only key [S-364, S-367]: the one Langfuse-specific call.
-- No anomaly detection [S-367]. An add-on pack may later sweep traces daily and report [S-034].
 
 ## Setup per size
 | | Solo (1–5) | Startup (5–30) | SMB (50–150) |
