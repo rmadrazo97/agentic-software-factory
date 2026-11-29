@@ -4,6 +4,8 @@ Design record for an agentic software factory framework, used to deliver softwar
 
 > **Status: design phase.** No implementation until the full system design is complete.
 
+**Values:** every design follows the nine [framework values](docs/values/README.md) ([ADR-0005](docs/adr/0005-framework-values.md)).
+
 ## Design process
 
 | Phase | Topic | Document | Status |
