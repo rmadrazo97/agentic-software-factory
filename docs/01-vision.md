@@ -1,6 +1,6 @@
 # Phase 1 — Vision & Positioning
 
-> Status: **draft for review** · Builds on [F-001](../research/findings/F-001-factory-synthesis.md) and [F-002](../research/findings/F-002-primary-source-verification.md) · Decisions: [ADR-0001](adr/0001-two-delivery-models.md), [ADR-0002](adr/0002-vendor-neutral-by-design.md)
+> Status: **draft for review** · Builds on [F-001](../research/findings/F-001-factory-synthesis.md) and [F-002](../research/findings/F-002-primary-source-verification.md) · Decisions: [ADR-0001](adr/0001-two-delivery-models.md), [ADR-0002](adr/0002-vendor-neutral-by-design.md) · Later: ADR-0003 to ADR-0005, the [values](values/README.md) and the [decision log](decisions/README.md); where they differ from this draft, they win
 
 ## 1. Framing inputs (decided)
 
@@ -74,7 +74,7 @@ Two service lines share one entry offer.
 
 ### Entry offer (both lines): **Factory Readiness Assessment**
 A fixed-scope, short engagement (proposed 1–2 weeks). It reviews the client's codebase(s), tests, CI, environments, and constraints, and delivers:
-- a readiness score
+- a readiness level per app (fixed checks, no score; see [onboarding](onboarding/README.md) §4)
 - an `AGENTS.md` bootstrap
 - a test and verification gap list
 - a sandbox feasibility check
@@ -125,9 +125,9 @@ It also de-risks every subsequent engagement and covers the "brownfield onboardi
 ## 7. Design implications of the framing answers
 
 1. **One core, many packs.** Work types (greenfield, brownfield, AMS, migration) differ in *intake, roles, and verification*, not in machinery. They are packs, not separate systems.
-2. **Portable deployment topology.** Both delivery models must run the *same* Core artifact. Line A runs it multi-tenant on our infrastructure; Line B runs it single-tenant in the client's. Every infrastructure dependency goes through an adapter, with no hardcoded SaaS.
+2. **Portable deployment topology.** Both delivery models must run the *same* Core artifact. Line A runs it on our infrastructure, one VM (or namespace set) per client; Line B runs it single-tenant in the client's. Every infrastructure dependency goes through an adapter, with no hardcoded SaaS.
 3. **Five adapter seams (vendor neutrality):** model gateway, agent harness, sandbox provider, VCS/CI provider, telemetry backend (OTel-native). Issue trackers and chat (Linear/Jira, Slack/Teams) are a sixth, intake-side seam. See ADR-0002.
-4. **Multi-tenancy is first-class for Line A.** Per-client isolation of sandboxes, credentials, traces, packs overlays, and budgets. Cross-client learning flows *only* through sanitized, generic pack improvements.
+4. **Tenancy is the deployment boundary for Line A.** One VM (or namespace set) per client isolates sandboxes, credentials, traces and budgets, so the Core needs no tenancy code and packs have no overlays ([decision log](decisions/README.md), items 14 and 16). Cross-client learning flows *only* through sanitized, generic pack improvements.
 5. **Enterprise/regulated requirements set the bar for the Core**, even if startups come first: self-hostable everything, data residency, ZDR-capable model routes, audit log, SSO.
 6. **Comprehension artifacts are deliverables.** Every offer produces ADRs, architecture docs, and runbooks as factory outputs with their own verification.
 

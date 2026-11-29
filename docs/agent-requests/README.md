@@ -53,7 +53,7 @@ Invariant 1 puts a human in every fix → raise → fix cycle; invariant 2 adds 
 
 ## Routing
 1. Items enter F-008 triage under the `request` trigger, gated by `Policy.apps.<name>.triggers`.
-2. The "Needs you" digest (F-003) shows at most 3 per digest (F-001 principle 11), with one-click accept or close [S-283].
+2. The "Needs you" digest (F-003) shows at most 3 per digest (F-001 principle 11), with one-click close, and accept on the accept screen (whole brief, forge-authenticated session: [security](../security/README.md) 5) [S-283].
 3. The human who accepts becomes requester and accountable assignee (I-008). Their level sets the lane (F-005).
 4. Accepted work counts against the review budget (I-010) and follows the shipping tiers, minus auto-merge.
 5. Urgent production problems use the `alert` trigger, not a raise.

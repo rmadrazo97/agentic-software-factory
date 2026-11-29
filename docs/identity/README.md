@@ -38,7 +38,7 @@ Agents implement and test without stopping for a human, because **the sandbox ho
 | Service | The GitHub App; its deployment credentials | Shown as `<app>[bot]` [S-293] |
 
 - Levels decide whether a run starts and how far its change goes (F-005, F-006). Policy (`apps`, `readers`, `dataBoundaries`) bounds reads, not the requester's own repo access.
-- Where SPIRE is used, the proxy holds the SVID, never the sandbox [S-310, S-291]. It lets a run call the Claude API with no static key [S-310].
+- Where SPIRE is used, the proxy holds the SVID, never the sandbox [S-310, S-291]. It lets a run call a model provider's API with no static key (shown for the Claude API [S-310]).
 
 ## How a run gets credentials
 1. A work item is accepted. The accept screen lists the credential names the run will get. That is the consent: there is no grant table.
@@ -47,12 +47,12 @@ Agents implement and test without stopping for a human, because **the sandbox ho
 4. The proxy is the only route out and the only resolver. The network denies the rest: UDP, direct IPv6, the cloud metadata address, tools that ignore proxy settings. For credentialed hosts the proxy ends TLS with a per-sandbox CA [S-308]; clients that pin certificates fail.
 5. Each credential is bound to **host + method + path prefix**, and its hosts must also be in the runner's `allowHosts`. The proxy removes credential headers the sandbox sends, so an injected agent cannot bring an attacker's token.
 6. The service takes the commits out of the sandbox and publishes them to the run's own branch and pull request. CI results and review comments reach the agent through a service tool.
-7. The service renews credentials up to the run's timeout. Pause stops injection; resume issues again.
+7. The service renews credentials up to the run's timeout. Waiting stops the proxy, so injection ends; resume issues again (runtime, The run).
 
 **Kill switch** (run, app or factory): stop the proxy. The sandbox held nothing, so all use ends. Then revoke the installation token and the run's OpenBao token, which revokes its leases [S-311].
 
 ## Testing credentials
-- **First choice:** databases, queues and stubs boot inside the sandbox (runtime §5). No credential.
+- **First choice:** databases, queues and stubs boot inside the sandbox ([runtime](../runtime/README.md), Service vs skill). No credential.
 - **Provider test keys** (payment, mail): injected by the proxy. They are long-lived secrets, so each has an owner and a rotation date.
 - **Shared database or cloud outside the sandbox:** a wire protocol cannot be injected, so the password must enter the sandbox. Allowed only as a per-run OpenBao lease on a test resource, one OpenBao token per run [S-311]. This is the one exception to "the sandbox holds nothing". Not offered at Solo.
 - **Class.** A human sets `test` or `production` at registration. The service runs fixed checks where it can (key prefix, host not on the production list) and records who attested. Runs never receive `production`.
@@ -81,7 +81,7 @@ Nearly every run reads private code and untrusted text, so the third leg, sendin
 5. Runs never receive a `production` credential.
 6. The sandbox has no forge credential. The service publishes only to the run's branch and pull request, and merges only after the F-006 checks. A run never approves or merges.
 7. Credentials and egress are fixed at run start. Each credential ends at one hour or run end, whichever is first.
-8. The requester's level is re-checked at every issue. If it is gone, the run pauses and the digest asks for a new accountable person.
+8. The requester's level is re-checked at every issue. If it is gone, the run waits and the digest asks for a new accountable person.
 9. The service stamps identity; every issue and injection is recorded.
 
 ## Defaults per size

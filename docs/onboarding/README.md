@@ -3,7 +3,7 @@
 > Status: **final** · 2026-11-29 · From draft v0 and reviews A, B, C in `drafts/` · Evidence: [F-010](../../research/findings/F-010-onboarding-and-multi-app.md), S-220 to S-252 · Schema: [factory-as-code spec](../factory-as-code/README.md) · Example: [multi-app](../factory-as-code/examples/multi-app/.factory/factory.yaml)
 
 ## Summary
-One skill, `core:onboard`, onboards any codebase: new or existing, any stack, any size. It detects, baselines, analyses history, assesses readiness, drafts context, and opens PRs that a human merges. The schema adds three App fields and a few Policy guardrails. Everything else is Markdown and skills. One factory holds many apps. Shared context sits in the control repo. A cross-app change is one work item with one PR per repo.
+One skill, `core:onboard`, onboards any codebase: new or existing, any stack, any size. It detects, baselines, analyses history, assesses readiness, drafts context, and opens PRs that a human merges. The schema adds three App fields and seven Policy fields (`apps.<name>.triggers` and `readers`, `areas[].apps`, `mergeTiers.autoMerge.apps`, `dataBoundaries.deny` and `history`, `ceilings.models`). Everything else is Markdown and skills. One factory holds many apps. Shared context sits in the control repo. A cross-app change is one work item with one PR per repo.
 
 ## 1. The steps
 One skill with fixed scripts, run under the Runner limits and `Policy.ceilings`. It first prints an estimate (files, commits, cost) and waits. Apps are onboarded one at a time.

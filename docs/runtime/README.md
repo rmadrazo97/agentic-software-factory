@@ -129,7 +129,7 @@ Host size is unmeasured: Coder alone asks for 2 CPU and 4 GB [S-273] *(spike)*.
 | Misread sources (S-269, S-270, S-271, S-261, S-264, S-275) | A | Corrected or dropped | Only S-273 supports "one image, only Postgres" |
 
 ## Spec delta
-For [`docs/factory-as-code/README.md`](../factory-as-code/README.md). `v1alpha1` may break, so there is no alias for `type`.
+For [`docs/factory-as-code/README.md`](../factory-as-code/README.md). `v1alpha1` may break, so there is no alias for `type`. Items 1 to 6 are applied in the spec.
 
 **1. Runner paragraph.** Replace the `sandbox` clause with:
 

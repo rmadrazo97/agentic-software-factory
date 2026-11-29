@@ -3,7 +3,7 @@
 > Final spec, 2026-11-29, from [draft v0](drafts/v0.md) and reviews A, B, C in `drafts/`. `asf.dev` is a placeholder API group.
 
 ## Summary
-A factory is defined by a few YAML and Markdown files in `.factory/`, reviewed in git like Kubernetes or Compose files. Manifests **declare** packs, runners, lanes, agents and guardrails. Skills, harnesses and the service **do** the work.
+A factory is defined by a few YAML and Markdown files in `.factory/`, reviewed in git like Kubernetes or Compose files. Manifests **declare** packs, runners, lanes, agents and guardrails. Skills, harnesses and the service **do** the work. Surface: four kinds, one reuse mechanism (`extends`), one lockfile, three CLI verbs.
 
 ## Design rules
 1. **One envelope:** `apiVersion`, `kind`, `metadata.name`, `spec`. No `status`, labels or owner fields in files [S-200, S-208].

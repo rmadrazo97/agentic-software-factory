@@ -8,7 +8,7 @@ Customer signals (tickets, calls, feedback) stay in **the client's own tools**, 
 ## Service vs skill
 **The service enforces** (ADR-0003) three invariants: the acceptance gate, what a run reads, and what it publishes.
 
-**Skills and the client's tools do the rest.** The triage skill (F-008) gains one paragraph: a signal is a request with a quote and a link; read the tool's count of distinct accounts; raise any change whose brief was drafted from customer text to approve-merge. Linking, dedupe, counts and the reply queue are the support tool's features. Onboarding sets a few tool options.
+**Skills and the client's tools do the rest.** The triage skill (F-008) gains one paragraph: a signal is a request with a quote and a link; read the count of distinct accounts shown on the tracker item; raise any change whose brief was drafted from customer text to approve-merge. Linking, dedupe, counts and the reply queue are the support tool's features. Onboarding sets a few tool options.
 
 ## Signals in
 - Linear Customer Requests, Plain and Pylon link a thread to an issue [S-313, S-328]. Gong intake is Linear Enterprise only [S-313]; Sentry feedback carries the error, not the customer [S-317].

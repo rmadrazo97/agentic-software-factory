@@ -74,7 +74,7 @@ Counted spans keep volume down; the run log holds each occurrence.
 - **If it leaks**, an attacker forges spans, security events included, and burns quota. Bounds: the run log is the record, pages do not come from Langfuse, and trace readers treat traces as data (security 2).
 
 ## Retention and deletion
-- **One number: 30 days**, for the run log and for traces. Runtime said 90 and signals 30; the run log holds briefs, so the shorter wins and [runtime](../runtime/README.md) is corrected.
+- **One number: 30 days**, for the run log and for traces. The run log holds briefs, so the shorter of the two drafted numbers won; [runtime](../runtime/README.md) and [signals](../signals/README.md) state the same 30.
 - **Cloud Pro and Enterprise:** a 30-day project retention setting. **Hobby, Core and self-hosted OSS have no retention feature** [S-364]. We add no delete job and no full-access key: what stays is opaque IDs, names and counts.
 - **Deletion on request:** the client's project Admin deletes by user ID in Langfuse and re-queries, because deletion is asynchronous [S-364]. The service then drops its ID-to-person row, which anonymises the rest. No datasets are created: they survive trace deletion [S-364]. Offboarding deletes the project.
 
@@ -140,7 +140,7 @@ Who may emit events is security 8.
 | Seven invariants | B | Five | Three restated security |
 
 ## Follow-ups
-Security: minimum attributes hold "where they exist". Consulting kit: the compliance sheet names Langfuse's region and US parent, ClickHouse, Inc. [S-364]. Spikes 1 to 5 run before build.
+Security: minimum attributes hold "where they exist" (done). Consulting kit: the compliance sheet names Langfuse's region and US parent, ClickHouse, Inc. [S-364]. Spikes 1 to 5 run before build.
 
 ## Open questions for the owner
 None new. Who pays for the Langfuse plan follows security's question 1; either way the organisation is the client's.

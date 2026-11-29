@@ -10,7 +10,7 @@ A new product is an ordinary app that starts empty. People decide and own things
 - No run touches an app without a `Policy.apps` entry (onboarding §4).
 - `.github/**` and `CODEOWNERS` are always-human; the App has no `workflows` permission, so it cannot push them at all (identity).
 - Runs never receive a `production` credential. Deploy is the client's CI.
-- `AGENTS.md`, Dockerfiles, skill folders and package-manager config never auto-merge; auto-merge needs level 4.
+- `AGENTS.md`, Dockerfiles, skill folders and package-manager config never auto-merge ([security](../security/README.md) 3 holds the full list); auto-merge needs level 4.
 - Run cost is bounded by `ceilings.maxBudgetUsd`, `maxTurns`, `timeoutMinutes` and `maxOpenPRs`.
 
 **The `core:new-product` skill** holds the judgement: the pitch interview, the stack reference, the baseline and go-live checklists, and the `HANDOVER.md` template.

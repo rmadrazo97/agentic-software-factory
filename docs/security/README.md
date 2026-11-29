@@ -3,7 +3,7 @@
 > Final design, 2026-11-29, from [draft v0](drafts/v0.md) and reviews A, B, C in `drafts/`. Research: Q17, Q28, Q5, Q18, Q7 (S-333 to S-362, with S-305). Builds on [identity](../identity/README.md), [runtime](../runtime/README.md), [agent requests](../agent-requests/README.md), [signals](../signals/README.md), [onboarding](../onboarding/README.md) and the [factory-as-code spec](../factory-as-code/README.md). It points to their invariants and does not repeat them. Claims from S-356 to S-362 are *(unverified)* summarised reads.
 
 ## Summary
-Assume every agent will be fooled and every kernel, browser and runtime has an unpatched bug: flaws are found faster than they are patched [S-343, S-344], and plain containers do not contain untrusted code [S-333, S-342]. Defence is therefore **architectural, not detection** [S-338, S-337]: a compromised run holds nothing worth stealing, reaches only what it was given, and leaves nothing a later run trusts. Identity and runtime deliver most of this. This document is the **blast-radius index** and closes the gaps: memory and caches, files that agents load, the service itself, client CI, and us. New surface: no component, no manifest field, eight invariants, one event list.
+Assume every agent will be fooled and every kernel, browser and runtime has an unpatched bug: flaws are found faster than they are patched [S-343, S-344], and plain containers do not contain untrusted code [S-333, S-342]. Defence is therefore **architectural, not detection** [S-338, S-337]: a compromised run holds nothing worth stealing, reaches only what it was given, and leaves nothing a later run trusts. Identity and runtime deliver most of this. This document is the **blast-radius index** and closes the gaps: memory and caches, files that agents load, the service itself, client CI, and us. New surface: no component, no manifest field, eight invariants, one built-in never-auto-merge list, four CI checks, one event list.
 
 ## Service vs skill
 **The service enforces** (ADR-0003) the invariants below and emits the security events. **Skills decide** nothing here. **People** review what agents will read later, register tools and credentials, pull the kill switch and patch hosts.
@@ -115,7 +115,7 @@ The service's only part: each run records its pinned provider and plan.
 5. Accept needs a forge-authenticated session. The run starts from the brief stored at accept.
 6. A run uses only the provider and plan in the deployment's model map. If unavailable, it queues.
 7. A tool runs only as registered: pinned by digest, or by tool-list hash for a remote server. On mismatch it is refused.
-8. Security events come from the service and the proxy only, with masked values.
+8. Security events come from the service and the proxy only, with the fixed attributes above and nothing else ([telemetry](../telemetry/README.md) 2).
 
 **Deployment rule:** nothing in the second blast-radius table is shared between clients.
 
@@ -161,7 +161,7 @@ The service's only part: each run records its pinned provider and plan.
 | Compliance | A, B | A consulting sheet; corrected claims; pointer only | Not isolation; several claims overreached |
 
 ## Follow-ups
-Identity and onboarding: the four CI checks at level 3. Telemetry: carry the event list. Consulting kit: the compliance sheet. Runtime spike 1: read-only mirror hosts in Envoy.
+Identity and onboarding: the four CI checks at level 3. Telemetry: carry the event list (done in [telemetry](../telemetry/README.md)). Consulting kit: the compliance sheet. Runtime spike 1: read-only mirror hosts in Envoy.
 
 ## Open questions for the owner
 Business only:
