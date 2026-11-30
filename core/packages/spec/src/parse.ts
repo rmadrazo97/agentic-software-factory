@@ -75,7 +75,7 @@ export function parseYaml(file: string, text: string, lineOffset = 0): ParseResu
         'parse',
         'parse.multiple-documents',
         file,
-        lineOf(lc, second.range[0], lineOffset),
+        lineOf(lc, second.range?.[0], lineOffset),
         `file holds ${docs.length} YAML documents; one is allowed`,
         'Remove the `---` separator and keep one document per file.',
       ),

@@ -368,7 +368,12 @@ describe('factory start, up, logout', () => {
     expect(t.launches).toHaveLength(1);
     const [l] = t.launches;
     expect(l?.opts).toEqual({ key: 'ASF-2', agent: 'claude' });
-    expect(l?.deps).toMatchObject({ apiToken: API_TOKEN, kitText: SESSION_KIT, mcpUrl: 'http://127.0.0.1:1/mcp', cwd: t.home });
+    expect(l?.deps).toMatchObject({
+      apiToken: API_TOKEN,
+      kitText: SESSION_KIT,
+      mcpUrl: 'http://127.0.0.1:1/mcp',
+      cwd: t.home,
+    });
     expect(typeof l?.deps.api.status).toBe('function');
     expect(t.stdout()).toContain('Worktree /tmp/my-app-ASF-2 on session/ASF-2');
     expect(t.stdout()).not.toContain(API_TOKEN);

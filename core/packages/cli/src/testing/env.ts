@@ -106,7 +106,14 @@ export async function makeTestEnv(o: TestEnvOptions = {}): Promise<TestEnv> {
       o.launcher ??
       (async (opts, startDeps) => {
         launches.push({ opts, deps: startDeps });
-        return { ok: true, worktree: '/tmp/my-app-ASF-2', branch: 'session/ASF-2', created: true, exitCode: 0, signal: null };
+        return {
+          ok: true,
+          worktree: '/tmp/my-app-ASF-2',
+          branch: 'session/ASF-2',
+          created: true,
+          exitCode: 0,
+          signal: null,
+        };
       }),
     loadSessionKit: async () => SESSION_KIT,
     runScript: async (path, args) => {
