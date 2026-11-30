@@ -1,6 +1,10 @@
 {
   "$schema": "./node_modules/@biomejs/biome/configuration_schema.json",
-  "vcs": { "enabled": true, "clientKind": "git", "useIgnoreFile": true },
+  "vcs": {
+    "enabled": true,
+    "clientKind": "git",
+    "useIgnoreFile": true
+  },
   "files": {
     "ignoreUnknown": true,
     "includes": [
@@ -10,7 +14,8 @@
       "!**/coverage",
       "!**/*.tsbuildinfo",
       "!pnpm-lock.yaml",
-      "!packages/spec/src/generated"
+      "!packages/spec/src/generated",
+      "!.build"
     ]
   },
   "formatter": {
@@ -28,8 +33,27 @@
       "arrowParentheses": "always"
     }
   },
-  "json": { "formatter": { "enabled": true } },
-  "assist": { "enabled": true, "actions": { "source": { "organizeImports": "on" } } },
+  "json": {
+    "formatter": {
+      "enabled": true
+    }
+  },
+  "markdown": {
+    "formatter": {
+      "enabled": false
+    },
+    "linter": {
+      "enabled": false
+    }
+  },
+  "assist": {
+    "enabled": true,
+    "actions": {
+      "source": {
+        "organizeImports": "on"
+      }
+    }
+  },
   "linter": {
     "enabled": true,
     "rules": {

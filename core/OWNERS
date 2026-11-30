@@ -49,6 +49,7 @@ packs/core/**                                   WP-6    standard
 packages/cli/**                                 WP-7    standard
 packages/launcher/**                            WP-8    standard
 packages/mcp/**                                 WP-9    standard
+packages/slack/**                               WP-slack standard
 packages/service/src/main.ts                    WP-10   standard
 packages/service/src/wiring.ts                  WP-10   standard
 packages/service/src/http.ts                    WP-10   standard

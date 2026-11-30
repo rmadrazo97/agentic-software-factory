@@ -40,11 +40,18 @@ module.exports = {
       to: { path: FIRST_PARTY, pathNot: ['^packages/(cli|api|spec|launcher)/'] },
     },
     {
-      name: 'launcher-and-mcp-import-only-api',
-      comment: 'launcher and mcp import api only.',
+      name: 'launcher-mcp-slack-import-only-api',
+      comment: 'launcher, mcp and the Slack door import api only.',
       severity: 'error',
-      from: { path: '^packages/(launcher|mcp)/' },
+      from: { path: '^packages/(launcher|mcp|slack)/' },
       to: { path: FIRST_PARTY, pathNot: ['^packages/$1/', '^packages/api/'] },
+    },
+    {
+      name: 'slack-npm-only-slack',
+      comment: 'The Slack door uses no npm package other than @slack/* (tests may use their dev tools).',
+      severity: 'error',
+      from: { path: '^packages/slack/', pathNot: TEST_CODE },
+      to: { dependencyTypes: ['npm', 'npm-dev', 'npm-peer', 'npm-optional', 'npm-no-pkg', 'npm-unknown'], pathNot: '(^|/)@slack/' },
     },
     {
       name: 'api-imports-no-workspace-package',
