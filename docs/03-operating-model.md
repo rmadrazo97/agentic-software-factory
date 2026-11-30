@@ -168,7 +168,7 @@ Each closes from existing rules. Nothing was added.
 
 ## Open for the owner
 
-1. **Lane B work items for non-alert events.** A run with no work item publishes nothing ([signals]), yet update, CI-failure and curator runs must reach a pull request. No decision says who opens their item or whether it needs an accept. Review A's thinnest option: the service opens the item from fixed event fields, with no prose and so nothing to accept. It needs one decision-log line.
+None. Lane B events that are not alerts get their item from the service, built from fixed event fields with nothing to accept (decision 50).
 
 [F-003]: ../research/findings/F-003-three-lanes-one-factory.md
 [F-006]: ../research/findings/F-006-autonomous-shipping.md

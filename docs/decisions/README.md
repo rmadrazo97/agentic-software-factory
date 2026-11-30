@@ -274,9 +274,22 @@ I-012, I-018 and I-025 to I-028 were already adopted and are unchanged.
 |---|---|---|---|---|
 | 48 | The attended lane | Lane C ("human hours") is renamed the **attended lane**; lanes A and B are the unattended lanes. A person's own `session` pull requests appear in their "Needs you"; the `session` lane's `maxOpenPRs` limits how many reach reviewers; handoff runs through the item branch in both directions with no lock; a launcher takeover check guards sandbox-written files. Spec delta none; no new service action, store, field or telemetry attribute. Cut: automatic CI fix-up (needs O1), state hook, new brief fields, service-side conflict check, `TRACEPARENT` | Practitioners settle near three parallel threads and review is the limit [S-565, S-571, S-566]; tools hand off through the branch [S-591, S-593]; reviews A, B and C | [attended lane](../attended-lane/README.md); one line in the [operating model](../03-operating-model.md); F-029 |
 
+## Round 10 (owner answers, 2026-11-30)
+
+> 2026-11-30 · The owner answered the open items from Phases 2 and 3 and the attended lane, one by one. C6, P7, T1, K4a and K5 stay deferred.
+
+| # | Item | Decision | Why | Changed files |
+|---|---|---|---|---|
+| 49 | A3 Reviewer for a client with no engineer | **The client reviews.** The founder is the code owner and approves; we stay at Build and are never the only approver of a run we started. The rescue pilot is unblocked | The owner's choice. A non-technical reviewer is weaker, so the fixed checks, merge tiers and the "never auto-merge" list carry the weight; the client may still invite a reviewer | [actors & journeys](../02-actors-and-journeys.md) |
+| 50 | O1 Work items for lane B events that are not alerts | **The service opens the item** from fixed event fields (dependency update, CI failure, curator), with no free text, so there is nothing to accept. The same gates apply at the pull request | Review A's thinnest option; no prose means no injection path through the item | [operating model](../03-operating-model.md) |
+| 51 | A1 Digest cadence at Startup | **Weekly digest, plus a daily "needs you" message** only on days something waits | Protects attention; matches Solo weekly and SMB daily | [actors & journeys](../02-actors-and-journeys.md) |
+| 52 | A2 What an external agent reads | **Status on all items**: status words only (queued, accepted, in review, done, declined); never brief text, code or names | The owner's choice. It can reveal what the client is working on; the client can switch it off per agent | [actors & journeys](../02-actors-and-journeys.md) |
+| 53 | B1 Price of the attended lane's cap | **Not priced in v1.** The `session` lane's `maxOpenPRs` is set at onboarding to the client's reviewers | It is the client's own engineers' work | [attended lane](../attended-lane/README.md) |
+| 54 | B2 Which offers include the attended lane | **Every offer** in this first version and the PoC | It adds no machinery | [attended lane](../attended-lane/README.md) |
+
 ## Open for the owner
 
-Mostly business. A3 blocks the rescue pilot; nothing else waits on these. The owner answered this list on 2026-11-30: see [Round 7](#round-7-owner-answers-2026-11-30), the [answers file](owner-answers-2026-11-30.md) and the draft they answer, [suggested-answers.md](suggested-answers.md). IDs follow those files.
+Business only. No design waits on these. The owner answered this list on 2026-11-30: see [Round 7](#round-7-owner-answers-2026-11-30), the [answers file](owner-answers-2026-11-30.md) and the draft they answer, [suggested-answers.md](suggested-answers.md). IDs follow those files.
 
 **Still open**
 
@@ -287,12 +300,6 @@ Mostly business. A3 blocks the rescue pilot; nothing else waits on these. The ow
 | T1 | First hire: when, and factory engineer or engagement lead (vision §11; operator model) | Undecided. Solo at launch is decided |
 | K4a | Whether passing model usage through to a client counts as "resale" under provider terms; a written answer from Anthropic on a person's "own work" on a seat, including personal mode ([model access](../model-access/README.md)) | Resale: skipped at this early stage. The written question to Anthropic: **recommended, the owner's choice**. Personal mode is on for the owner's PoC only (decision 47) and stays off for every client until Anthropic answers |
 | K5 | Wording of the Additional Terms, the process warranty and the remedy; governing law and non-US jurisdictions (compliance) | Skipped at this early stage |
-| A1 | Digest cadence for Startup clients ([actors & journeys](../02-actors-and-journeys.md)) | Open |
-| A2 | Whether an external agent may read an item's status through a door ([actors & journeys](../02-actors-and-journeys.md)) | Open |
-| A3 | Who reviews app code for a client with no engineer, and at which people level; the rescue pilot waits on it ([actors & journeys](../02-actors-and-journeys.md)) | Open; blocks the rescue pilot |
-| O1 | How lane B runs that are not alerts (dependency update, CI failure, curator) get a work item ([operating model](../03-operating-model.md)) | Open |
-| B1 | Whether Evolve prices the `session` lane's review limit (its `maxOpenPRs`) ([attended lane](../attended-lane/README.md)) | Open |
-| B2 | Whether the attended lane comes with every offer or with Evolve only ([attended lane](../attended-lane/README.md)) | Open |
 
 **Answered** (Round 7)
 - **Contracts and accounts:** C1 to C5 and C7.

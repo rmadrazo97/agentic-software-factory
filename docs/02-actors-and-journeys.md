@@ -206,16 +206,14 @@ Everyone reads one digest, filtered by what they can read on the forge. "Needs y
 
 ## 7. Gaps from the draft, closed
 
-1. **Digest cadence for a Startup.** Weekly at Solo, daily at SMB. Startup: open for the owner.
+1. **Digest cadence for a Startup.** Weekly at Solo, daily at SMB. Startup: weekly, plus a daily "needs you" message only when something waits (decision 51).
 2. **Finance and security as actors.** No new role. F-005 puts finance and support at Propose; compliance names the security contact; shadowing names the DPO.
-3. **What an external agent sees.** Propose only; its text is data; `ask` gives it nothing. Whether it reads item status: open for the owner.
-4. **Our people level on app code.** Invited members, so Build by the built-in default. Ship needs a client-merged Policy naming our team and two of ours; a solo firm cannot use it. Who reviews for a client with no engineer: open for the owner.
+3. **What an external agent sees.** Propose only; its text is data; `ask` gives it nothing. It reads status words on all items, never brief text, code or names; the client can switch this off per agent (decision 52).
+4. **Our people level on app code.** Invited members, so Build by the built-in default. Ship needs a client-merged Policy naming our team and two of ours; a solo firm cannot use it. A client with no engineer reviews itself: the founder is the code owner and approves (decision 49).
 
 ## 8. Open
 
-1. Digest cadence at Startup.
-2. Whether an external agent can read item status.
-3. Who reviews app code for a client with no engineer, and at which people level. The rescue pilot (J3) waits on it.
+None. Decisions 49, 51 and 52 closed the three items; the rescue pilot (J3) is unblocked.
 
 ## Sources
 [Vision](01-vision.md) · [values](values/README.md) · [decision log](decisions/README.md) (decisions 1–47, owner answers 2026-11-30) · [architecture model](architecture/model.md) · [F-003](../research/findings/F-003-three-lanes-one-factory.md), [F-005](../research/findings/F-005-everyone-builds.md), [F-006](../research/findings/F-006-autonomous-shipping.md) · the designs under `docs/<topic>/README.md` named in each journey.

@@ -128,7 +128,7 @@ At Solo one person is requester and reviewer; auto-merge is off (security).
 | Hold with no end; start stops anyone's run | A, B, C | No hold. Start refuses on a live run and stops nothing | Branch rules already give one writer; no new action |
 | Advisory cap does not protect reviewers | C | Lane `maxOpenPRs` gates the review step; the print stays advisory | Attention wins (tensions); our surface, not their tool |
 | `maxOpenPRs` with two meanings; spec sentence | A, B | One meaning, per lane; spec delta none | The per-person count is a print |
-| Fix-up (babysitting) | A, B, C | Cut; the client's tools. Reopen after O1 closes, on a named need | Rests on open item O1; vendors ship it |
+| Fix-up (babysitting) | A, B, C | Cut; the client's tools. Reopen on a named need now that O1 is closed (decision 50) | Rests on open item O1; vendors ship it |
 | State hook | B, C | Cut | One harness; activity monitoring (K6) |
 | `TRACEPARENT`, resource attribute | A, B, C | Cut both | No run, so no trace; harness records carry an email |
 | Brief fields "allowed paths", "done when" | B | Cut; plan-first is kit text | Acceptance criteria and path tiers exist |
@@ -142,6 +142,6 @@ At Solo one person is requester and reviewer; auto-merge is off (security).
 
 **Pointer for other owners, no edit made:** F-003 still says "human hours".
 
-## Owner questions (business)
-1. **Price.** The `session` lane's number is not a paid review slot here. Should Evolve price it, or include a fixed number?
-2. **Offer.** Is the attended lane part of every offer, or only where the client's engineers are in scope (Evolve)?
+## Owner decisions
+1. **Price.** Not priced in v1; the `session` lane's number is set at onboarding (decision 53).
+2. **Offer.** In every offer in this first version and the PoC (decision 54).
