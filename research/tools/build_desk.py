@@ -54,6 +54,7 @@ SUMMARY = {
     "F-022": "An eight-number weekly heartbeat from data we already hold, against the client's own baseline. Handover is judged by client people doing real changes; the client holds everything from week one.",
     "F-023": "One code-health ratchet in the client's CI, compared with the merge base; limits on an always-human path; cleanup through existing raise and migrate.",
     "F-024": "Cost per accepted change from the proxy log plus review minutes. Hard per-run cap at the proxy, monthly cap with a reserve for urgent work, fixed model tiers and no router.",
+    "F-025": "Lanes use a client-owned metered credential at the proxy; people bring their own seats through the doors. Lanes never run on Claude subscriptions.",
     "F-004": "Doors, not a harness. The factory is a headless service; people use their own agents (Claude Code, Codex, Cursor, Claude, ChatGPT) and reach it through a CLI, a remote MCP server and a chat gateway. Harnesses only run the autonomous lanes.",
 }
 findings = []

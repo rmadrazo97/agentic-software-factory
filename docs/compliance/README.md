@@ -29,7 +29,7 @@ One page, in the client's control repo under `.factory/` (always-human) *(spike:
 
 | Block | Content |
 |---|---|
-| Providers and terms | Provider, plan, who holds the contract, **terms version and date read**. Commercial terms only, never a consumer seat; sources say these terms bar training on client content [S-356, S-357, S-358]. Enforced by contract only |
+| Providers and terms | Provider, plan, who holds the contract, **terms version and date read**. Commercial terms only for lanes, never a consumer seat; a person's own seat is listed with its plan ([model-access](../model-access/README.md)); sources say these terms bar training on client content [S-356, S-357, S-358]. Enforced by contract only |
 | Sub-processors | Two lists, each row name, country, task [S-439]. **Ours:** what we contract (the Line A host only under operator-model's our-account exception; the provider if we hold that contract). **The client's own vendors:** the cloud account that holds a Line A host (the default), forge, Langfuse organisation (region, US parent [S-364]), provider if theirs |
 | Review | Which merge tiers are on. See "Reviewed" below |
 | Run boundaries | Filled from the deployment's Policy: egress setting, credentials outside the sandbox (identity). Runner feedback and non-essential uploads are disabled in runner config [S-356] |

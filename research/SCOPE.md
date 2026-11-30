@@ -68,7 +68,7 @@ Everything the factory must cover, with a traffic light per item. Updated with e
 | Security & governance | Legal and IP | 🟢 | F-021 (counsel reviews before first use) |
 | Operations | Cost per change and token budgets | 🟢 | F-024 |
 | Operations | Waste metrics: unneeded code and spend on work that never merged | 🟢 | F-006, I-025, I-026 |
-| Operations | Model provider terms | 🔴 | Q14 (research in progress) |
+| Operations | Model provider terms | 🟢 | F-025 |
 | Operations | On-call: who answers at 3 a.m. | 🟢 | F-020: working hours; the factory stops safely and queues work |
 | Client delivery | Handover and client understanding | 🟢 | F-022 |
 | Client delivery | Weekly heartbeat: 7–8 numbers instead of status reports | 🟢 | F-022 |

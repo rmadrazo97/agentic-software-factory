@@ -186,6 +186,7 @@ Business only. No design waits on these; some block a first paid install.
 2. Are we a processor; does the forwarded provider notice meet the 72 hours; does the DPA meet a GDPR client's Art. 28 needs?
 3. Our EU AI Act role on each line, and whether a factory under our name makes us a "provider".
 4. The sub-processor notice gap (a provider's 15 days against our 10 business days plus 30).
+4a. Whether passing model usage through to a client counts as "resale" under provider terms ([model access](../model-access/README.md)); and a written answer from Anthropic on what counts as a person's "own work" on a seat.
 5. Wording of the Additional Terms, the process warranty and the remedy; governing law and non-US jurisdictions.
 
 **Licence checks**
