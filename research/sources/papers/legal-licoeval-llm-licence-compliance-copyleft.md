@@ -23,7 +23,7 @@ The paper measures the "copyleft contamination" risk directly. It first builds a
 - The standard is deliberately precision-first (a "minimum" standard), so real derived code below the threshold is missed; recall is unknown.
 
 **Benchmark and results (Sections IV–V)**
-- 4,187 function-level snippets; licences: permissive 3,073 (73.4%), weak copyleft 369 (8.8%), strong copyleft 745 (17.8%, computed from their counts); most common copyleft licences GPL-2.0-or-later (375) and GPL-3.0-or-later (220).
+- 4,187 function-level snippets; licences: permissive 3,073 (73.4%), weak copyleft 369 (8.8%), strong copyleft 745 (17.8%); most common copyleft licences GPL-2.0-or-later (375) and GPL-3.0-or-later (220).
 - Setup: one-shot, greedy decoding (temperature 0), 14 LLMs with HumanEval pass@1 above 0.5.
 - Strikingly similar outputs (count, share): GPT-3.5-Turbo 29 (0.69%), GPT-4-Turbo 25 (0.60%), GPT-4o 47 (1.12%), Gemini-1.5-Pro 41 (0.98%), Claude-3.5-Sonnet 84 (2.01%), Qwen2-7B-Instruct 20 (0.48%), GLM-4-9B-Chat 0, Llama-3-8B-Instruct 1 (0.02%), DeepSeek-Coder-V2 37 (0.88%), CodeQwen1.5-7B-Chat 17 (0.41%), StarCoder2-15B-Instruct 13 (0.31%), Codestral-22B 91 (2.17%), CodeGemma-7B-IT 3 (0.07%), WizardCoder-Python-13B 27 (0.64%).
 - Licence accuracy on those copies: GPT-4o best overall (0.74); DeepSeek-Coder-V2 gave none. For copyleft copies, every model scored 0.0 except Claude-3.5-Sonnet (0.4, i.e. 2 of 5).
