@@ -1,0 +1,182 @@
+// A thin wrapper over the reference `FakeSandbox` (plan §4) that plays the agent's side of a
+// step where `fake-claude.mjs` cannot: it reads `get_step_input` through the real MCP door with
+// the step's token (as `claude` would), records what each step was given, plants extra files in
+// the worktree after a step (scenario d's case variants, m's denied path) and can freeze, as a
+// crashed service process would (scenario k). Everything else is FakeSandbox, unchanged.
+import { readdir, readFile, writeFile, mkdir } from 'node:fs/promises';
+import { dirname, join, relative } from 'node:path';
+import type { Readable } from 'node:stream';
+import { MCP_SERVER_NAME, type StepInput } from '@asf/api';
+import { readStepInput } from '@asf/mcp';
+import { type ExecReq, type ExecRes, type Sandbox, type SandboxHandle, STEP_DIRS } from '@asf/seams';
+import type { FakeSandbox } from '@asf/seams/fakes';
+
+export type ExecKind = 'triage' | 'build-or-fix' | 'verify' | 'version';
+
+export interface ExecRecord {
+  kind: ExecKind;
+  handle: SandboxHandle;
+  argv: string[];
+  env: Record<string, string>;
+  stdin: string;
+  /** Worktree paths (files) when the step started: what the checkout gave the agent. */
+  worktree: string[];
+  /** Every file under the step's `harness/` folder, path → content. */
+  harnessFiles: Record<string, string>;
+  /** What `get_step_input` served for the step's token, when the step has one. */
+  input?: StepInput;
+  /** The MCP door's refusal for the step's token, if it refused. */
+  inputRefusal?: string;
+}
+
+function execKind(argv: readonly string[]): ExecKind {
+  if (argv.includes('--version')) return 'version';
+  const i = argv.indexOf('--tools');
+  const tools = i >= 0 ? (argv[i + 1] ?? '') : '';
+  if (tools === '') return 'triage';
+  return tools.includes('Edit') ? 'build-or-fix' : 'verify';
+}
+
+async function listFiles(root: string, dir = root): Promise<string[]> {
+  const out: string[] = [];
+  let entries: import('node:fs').Dirent[];
+  try {
+    entries = await readdir(dir, { withFileTypes: true });
+  } catch {
+    return out;
+  }
+  for (const e of entries) {
+    const p = join(dir, e.name);
+    if (e.isDirectory()) {
+      if (e.name === '.git' && dir === root) continue;
+      out.push(...(await listFiles(root, p)));
+    } else out.push(relative(root, p));
+  }
+  return out.sort();
+}
+
+export class ScriptedSandbox implements Sandbox {
+  readonly adapter: string;
+  readonly execs: ExecRecord[] = [];
+  /** Read `get_step_input` before each step that has a token (default on). */
+  readInputs = true;
+  private plants: Record<string, string>[] = [];
+  private frozen = false;
+  private released = false;
+  private parked: (() => void)[] = [];
+
+  constructor(readonly inner: FakeSandbox) {
+    this.adapter = inner.adapter;
+  }
+
+  delivers() {
+    return this.inner.delivers();
+  }
+
+  /** After the next build or fix step's agent ends, these files appear in its worktree. */
+  plantAfterNextEdit(files: Record<string, string>): void {
+    this.plants.push(files);
+  }
+
+  /**
+   * The service process "crashes": every call in flight or to come never returns. The real
+   * processes in the sandbox are left as they are (the next service's recovery ends them).
+   */
+  freeze(): void {
+    this.frozen = true;
+  }
+
+  /** Frozen calls now fail, so the dead service's stuck code can unwind and be stopped. */
+  release(): void {
+    this.released = true;
+    for (const p of this.parked.splice(0)) p();
+  }
+
+  private guard<T>(p: () => Promise<T>): Promise<T> {
+    if (this.frozen) return this.park();
+    return p().then(
+      (v) => (this.frozen ? this.park<T>() : v),
+      (e: unknown) => (this.frozen ? this.park<T>() : Promise.reject(e)),
+    );
+  }
+
+  private park<T>(): Promise<T> {
+    const gone = () => new Error('service process is gone');
+    if (this.released) return Promise.reject(gone());
+    return new Promise<T>((_, reject) => {
+      this.parked.push(() => reject(gone()));
+    });
+  }
+
+  create(runId: string, stepId: string, opts: { image?: string; size?: string }): Promise<SandboxHandle> {
+    return this.guard(() => this.inner.create(runId, stepId, opts));
+  }
+
+  putFiles(h: SandboxHandle, tar: Readable, destRel: string): Promise<void> {
+    return this.guard(() => this.inner.putFiles(h, tar, destRel));
+  }
+
+  exec(h: SandboxHandle, req: ExecReq): Promise<ExecRes> {
+    return this.guard(async () => {
+      const kind = execKind(req.argv);
+      if (kind === 'version') return this.inner.exec(h, req);
+      const dir = this.inner.pathOf(h);
+      const harnessDir = join(dir, STEP_DIRS.harness);
+      const harnessFiles: Record<string, string> = {};
+      for (const f of await listFiles(harnessDir)) harnessFiles[f] = await readFile(join(harnessDir, f), 'utf8');
+      const rec: ExecRecord = {
+        kind,
+        handle: h,
+        argv: [...req.argv],
+        env: { ...req.env },
+        stdin: req.stdin ?? '',
+        worktree: await listFiles(join(dir, STEP_DIRS.worktree)),
+        harnessFiles,
+      };
+      this.execs.push(rec);
+      if (this.readInputs) await this.readInput(rec);
+      const res = await this.inner.exec(h, req);
+      const plant = kind === 'build-or-fix' ? this.plants.shift() : undefined;
+      if (plant) {
+        for (const [p, content] of Object.entries(plant)) {
+          const target = join(dir, STEP_DIRS.worktree, p);
+          await mkdir(dirname(target), { recursive: true });
+          await writeFile(target, content);
+        }
+      }
+      return res;
+    });
+  }
+
+  /** What `claude` does first in a build, fix or verify step: `get_step_input` with its token. */
+  private async readInput(rec: ExecRecord): Promise<void> {
+    const raw = rec.harnessFiles['mcp.json'];
+    if (!raw) return;
+    const cfg = JSON.parse(raw) as {
+      mcpServers: Record<string, { url: string; headers: { Authorization: string } } | undefined>;
+    };
+    const server = cfg.mcpServers[MCP_SERVER_NAME];
+    if (!server) return;
+    const token = server.headers.Authorization.replace(/^Bearer /, '');
+    const r = await readStepInput({ url: server.url, token });
+    if (r.ok) rec.input = r.input;
+    else rec.inputRefusal = r.refusal;
+  }
+
+  getFiles(h: SandboxHandle, what: { kind: 'worktree'; srcRel: string }): Promise<Readable> {
+    return this.guard(() => this.inner.getFiles(h, what));
+  }
+
+  destroy(h: SandboxHandle): Promise<void> {
+    return this.guard(() => this.inner.destroy(h));
+  }
+
+  list(runId?: string): Promise<SandboxHandle[]> {
+    return this.guard(() => this.inner.list(runId));
+  }
+
+  /** Steps of one kind, in order. */
+  of(kind: ExecKind): ExecRecord[] {
+    return this.execs.filter((e) => e.kind === kind);
+  }
+}

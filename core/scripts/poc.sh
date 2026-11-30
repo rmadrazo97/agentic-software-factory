@@ -231,7 +231,7 @@ asf_pg_stop() {
 asf_pg_psql() {
   local db=$1 sql=$2 bin
   bin="$(asf_pg_bin)" || return 1
-  "$bin/psql" -X -q -v ON_ERROR_STOP=1 -h "$ASF_PG_SOCKET_DIR" -p "$ASF_PG_PORT" -U "$ASF_PG_ADMIN" -d "$db" -tAc "$sql"
+  PGOPTIONS="-c client_min_messages=warning" "$bin/psql" -X -q -v ON_ERROR_STOP=1 -h "$ASF_PG_SOCKET_DIR" -p "$ASF_PG_PORT" -U "$ASF_PG_ADMIN" -d "$db" -tAc "$sql"
 }
 
 asf_pg_url() { # role
@@ -468,7 +468,10 @@ asf_install_service() {
     asf_ok "wrote $dir/$ASF_LAUNCHD_SERVICE.plist and $ASF_LAUNCHD_SLACK.plist"
     uid="$(id -u)"
     launchctl bootout "gui/$uid/$ASF_LAUNCHD_SERVICE" >/dev/null 2>&1 || true
-    launchctl bootstrap "gui/$uid" "$dir/$ASF_LAUNCHD_SERVICE.plist" || asf_warn "launchctl bootstrap failed"
+    if ! launchctl bootstrap "gui/$uid" "$dir/$ASF_LAUNCHD_SERVICE.plist"; then
+      asf_warn "launchctl bootstrap failed: the agents are written but not loaded; use factory up"
+      return 0
+    fi
     launchctl bootout "gui/$uid/$ASF_LAUNCHD_SLACK" >/dev/null 2>&1 || true
     if [ -f "$ASF_SLACK_YAML" ]; then
       launchctl bootstrap "gui/$uid" "$dir/$ASF_LAUNCHD_SLACK.plist" || asf_warn "launchctl bootstrap failed"
@@ -486,7 +489,8 @@ asf_install_service() {
         systemctl --user enable "$ASF_UNIT_SLACK.service" >/dev/null 2>&1 || asf_warn "systemctl --user enable failed"
       fi
     else
-      asf_warn "no systemd user session here: the units are written but not enabled"
+      asf_warn "no systemd user session here: the units are written but not enabled; use factory up"
+      return 0
     fi
   fi
   asf_state_set user-service installed
@@ -615,7 +619,7 @@ asf_poc_main() {
       asf_exec_slack
       ;;
     *)
-      sed -n '2,13p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' >&2
+      awk 'NR > 1 && /^#/ { sub(/^# ?/, ""); print; next } NR > 1 { exit }' "${BASH_SOURCE[0]}" >&2
       exit 2
       ;;
   esac

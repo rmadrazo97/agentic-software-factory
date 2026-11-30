@@ -1,0 +1,1140 @@
+#!/usr/bin/env bash
+# poc-setup.sh: the owner's one-time setup of the factory PoC (plan §1 "Once", §3, §11; WP-16).
+#
+#   scripts/poc-setup.sh [--no-github] [--no-slack] [--redo <step>] [--claude-version <v>]
+#   scripts/poc-setup.sh --init-repo <path> [--no-github] [--yes] [--push] [--repo <owner/name>]
+#                                           [--model-id <id>] [--claude-version <v>]
+#
+# Setup prints each step and can be run again: a step that is done says so and is skipped.
+#   1 tools, and `factory` linked into ~/.local/bin     6 "extra usage is off", with the date
+#   2 the Lima VM `asf`, provisioned (vm/provision.sh)  7 Slack (--no-slack skips it)
+#   3 private Postgres (unix socket only), migrated     8 service.yaml, checked by the service's loader
+#   4 the GitHub App (new-App page, ID, client ID, key) 9 the user service, if you want one
+#   5 the claude login command (VM)                    10 `factory status`
+# --redo <step> asks again for a step already done: github, slack, extra-usage, vm.
+#
+# --init-repo shows the three rulesets and applies them through your own `gh` session, writes
+# branch `asf-init` (.factory/, CODEOWNERS, an AGENTS.md stub, read-only `permissions` on
+# workflows that lack one) without touching your working tree, and runs the CI credential check.
+#
+# --no-github touches no GitHub at all (CI and offline runs): no `gh`, no App page, no rulesets,
+# no push, no live CI check. Values a step needs may come from the environment instead:
+# ASF_OWNER_LOGIN, ASF_OWNER_ID, ASF_GITHUB_APP_ID, ASF_GITHUB_CLIENT_ID, ASF_GITHUB_APP_KEY
+# (a key file path), ASF_CLAUDE_VERSION, ASF_MODEL_ID. Without a terminal every question is
+# skipped and listed at the end as still to do.
+#
+# Nothing here prints a token or a key. Secrets are read without echo and written to 0600 files
+# in ~/.config/asf (0700).
+set -euo pipefail
+
+ASF_CORE_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
+# shellcheck source=scripts/poc.sh
+. "$ASF_CORE_DIR/scripts/poc.sh"
+
+readonly MIN_NODE=22.22
+readonly DEFAULT_MODEL_ID=claude-opus-5-5
+readonly CLAUDE_VERSION_RE='^[0-9]+\.[0-9]+\.[0-9]+$'
+readonly LOGIN_RE='^[A-Za-z0-9][A-Za-z0-9-]{0,38}$'
+readonly REPO_RE='^[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9._-]{1,100}$'
+readonly MODEL_RE='^[A-Za-z0-9][A-Za-z0-9._:@/-]{0,127}$'
+
+no_github=0
+no_slack=0
+assume_yes=0
+push=0
+init_path=''
+repo_arg=''
+redo=' '
+claude_version_arg="${ASF_CLAUDE_VERSION:-}"
+model_id_arg="${ASF_MODEL_ID:-}"
+pending=()
+step_no=0
+
+usage() {
+  awk 'NR > 1 && /^#/ { sub(/^# ?/, ""); print; next } NR > 1 { exit }' "${BASH_SOURCE[0]}" >&2
+  exit 2
+}
+
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    --no-github) no_github=1 ;;
+    --no-slack) no_slack=1 ;;
+    --yes) assume_yes=1 ;;
+    --push) push=1 ;;
+    --init-repo)
+      [ "$#" -ge 2 ] || usage
+      init_path=$2
+      shift
+      ;;
+    --repo)
+      [ "$#" -ge 2 ] || usage
+      repo_arg=$2
+      shift
+      ;;
+    --redo)
+      [ "$#" -ge 2 ] || usage
+      case "$2" in github | slack | extra-usage | vm) redo="$redo$2 " ;; *) usage ;; esac
+      shift
+      ;;
+    --claude-version)
+      [ "$#" -ge 2 ] || usage
+      claude_version_arg=$2
+      shift
+      ;;
+    --model-id)
+      [ "$#" -ge 2 ] || usage
+      model_id_arg=$2
+      shift
+      ;;
+    -h | --help) usage ;;
+    *) usage ;;
+  esac
+  shift
+done
+
+if [ -n "$claude_version_arg" ] && ! [[ $claude_version_arg =~ $CLAUDE_VERSION_RE ]]; then
+  asf_die "--claude-version must be an exact version such as 2.1.3"
+fi
+if [ -n "$model_id_arg" ] && ! [[ $model_id_arg =~ $MODEL_RE ]]; then
+  asf_die "--model-id is not a model ID"
+fi
+
+interactive=0
+if [ -t 0 ] && [ -t 1 ] && [ -z "${ASF_NONINTERACTIVE:-}" ]; then interactive=1; fi
+
+# ---- helpers ----
+
+step() {
+  step_no=$((step_no + 1))
+  printf '\n==> %s. %s\n' "$step_no" "$*"
+}
+
+todo() {
+  pending+=("$*")
+  printf '   to do: %s\n' "$*"
+}
+
+redoing() { case "$redo" in *" $1 "*) return 0 ;; *) return 1 ;; esac }
+
+ask() { # prompt, default → answer on stdout (prompt on stderr)
+  local a
+  read -r -p "   $1${2:+ [$2]}: " a </dev/tty || a=''
+  printf '%s\n' "${a:-${2:-}}"
+}
+
+confirm() { # prompt → 0 on y/yes
+  local a
+  if [ "$assume_yes" = 1 ]; then return 0; fi
+  [ "$interactive" = 1 ] || return 1
+  read -r -p "   $1 [y/N]: " a </dev/tty || a=''
+  case "$a" in y | Y | yes | YES | Yes) return 0 ;; *) return 1 ;; esac
+}
+
+lower() { printf '%s' "$1" | tr '[:upper:]' '[:lower:]'; }
+
+version_ge() { # a b → a >= b, dotted numbers
+  local IFS=.
+  # shellcheck disable=SC2206 # splitting on dots is the point
+  local a=($1) b=($2) i
+  for i in 0 1 2; do
+    if [ "${a[i]:-0}" -gt "${b[i]:-0}" ]; then return 0; fi
+    if [ "${a[i]:-0}" -lt "${b[i]:-0}" ]; then return 1; fi
+  done
+  return 0
+}
+
+open_url() {
+  case "$(asf_os)" in
+    Darwin) open "$1" >/dev/null 2>&1 || true ;;
+    *) if command -v xdg-open >/dev/null 2>&1; then xdg-open "$1" >/dev/null 2>&1 || true; fi ;;
+  esac
+}
+
+# Small Node helpers over the built packages (the service's own config loader and CI-check
+# rules, the Slack door's config loader): setup checks with the same code that later runs.
+asf_js() { ASF_CORE_DIR="$ASF_CORE_DIR" node "$work_dir/helpers.mjs" "$@"; }
+
+asf_js_source() {
+  cat <<'JS'
+import { readFileSync, writeFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import { pathToFileURL } from 'node:url';
+
+const core = process.env.ASF_CORE_DIR;
+const [cmd, ...args] = process.argv.slice(2);
+const load = (rel) => import(pathToFileURL(`${core}/${rel}`).href);
+const stdin = () => readFileSync(0, 'utf8');
+const line = (f) => `${f.file}:${f.line ?? 0} ${f.rule} ${f.fix}`;
+
+async function gates() {
+  try {
+    return await load('packages/service/dist/gates/index.js');
+  } catch {
+    console.error('the CI check is not built: run pnpm build in core/');
+    process.exit(3);
+  }
+}
+
+switch (cmd) {
+  case 'service-config': {
+    const cfg = await load('packages/service/dist/config.js');
+    try {
+      const c = await cfg.loadServiceConfig(args[0]);
+      await cfg.readApiToken(c.apiTokenPath);
+      await cfg.readPrivateFile(c.githubApp.privateKeyPath);
+      console.log('ok');
+    } catch (e) {
+      console.log(`${e.code ?? e.name}: ${e.message}`);
+      process.exit(1);
+    }
+    break;
+  }
+  case 'slack-config': {
+    const cfg = await load('packages/slack/dist/config.js');
+    try {
+      await cfg.loadSlackConfig(args[0]);
+      console.log('ok');
+    } catch (e) {
+      console.log(`${e.name}: ${e.message}`);
+      process.exit(1);
+    }
+    break;
+  }
+  case 'slack-field': {
+    // Prints one field of a Slack Web API reply, or `error <code>`; never the whole reply.
+    let j;
+    try {
+      j = JSON.parse(stdin());
+    } catch {
+      console.log('error bad-reply');
+      process.exit(1);
+    }
+    if (j.ok !== true) {
+      console.log(`error ${typeof j.error === 'string' ? j.error.replace(/[^a-z_]/g, '') : 'unknown'}`);
+      process.exit(1);
+    }
+    const v = args[0].split('.').reduce((o, k) => (o == null ? o : o[k]), j);
+    console.log(typeof v === 'string' && /^[A-Za-z0-9]+$/.test(v) ? v : 'error missing-field');
+    break;
+  }
+  case 'codeowners': {
+    // codeowners <login> <path> <file>: failures of the file GitHub would use, as `file:line rule fix`.
+    const g = await gates();
+    const [login, path, file] = args;
+    const picked = path ? { path, text: readFileSync(file, 'utf8') } : null;
+    const out = g.checkCodeowners(picked, login);
+    for (const f of out) console.log(line(f));
+    process.exit(out.length > 0 ? 1 : 0);
+    break;
+  }
+  case 'workflow-permissions': {
+    // workflow-permissions <in> <out>: adds a top-level read-only `permissions` block when the
+    // workflow has none, as text right before `jobs:` so nothing else in the file changes.
+    const require = createRequire(`${core}/packages/service/package.json`);
+    const { parseDocument, isMap } = require('yaml');
+    const text = readFileSync(args[0], 'utf8');
+    const doc = parseDocument(text);
+    if (doc.errors.length > 0 || !isMap(doc.contents) || doc.contents.has('permissions')) {
+      writeFileSync(args[1], text);
+      console.log('unchanged');
+      break;
+    }
+    const block = 'permissions:\n  contents: read\n\n';
+    const m = /^jobs:/m.exec(text);
+    const next = m ? text.slice(0, m.index) + block + text.slice(m.index) : `${text.replace(/\n*$/, '\n')}\n${block}`;
+    writeFileSync(args[1], next);
+    console.log('added');
+    break;
+  }
+  case 'workflow-check': {
+    const g = await gates();
+    const out = g.checkWorkflow(args[0], readFileSync(args[1], 'utf8'));
+    for (const f of out) console.log(line(f));
+    process.exit(out.length > 0 ? 1 : 0);
+    break;
+  }
+  case 'ci-check': {
+    // ci-check <owner/name> <login> <id> <appId> <clientId> <keyPath> <mirrorRoot>: the live
+    // check of plan §11, as the App, with the service's own code.
+    const g = await gates();
+    const { createGitHubForge } = await load('packages/forge-github/dist/index.js');
+    const cfg = await load('packages/service/dist/config.js');
+    const [slug, login, id, appId, clientId, keyPath, mirrorRoot] = args;
+    const [owner, name] = slug.split('/');
+    const privateKey = (await cfg.readPrivateFile(keyPath)).toString('utf8');
+    const forge = createGitHubForge({ appId: Number(appId), privateKey, clientId, mirrorRoot });
+    const r = await g.runCiCheck({ forge, repo: { owner, name }, owner: { login, id: Number(id) } });
+    for (const f of r.failures) console.log(line(f));
+    process.exit(r.failures.length > 0 ? 1 : 0);
+    break;
+  }
+  default:
+    console.error(`asf_js: unknown command ${cmd}`);
+    process.exit(2);
+}
+JS
+}
+
+# ---- 1. tools ----
+
+step_tools() {
+  local v missing=0 wrapper
+  step "Tools; link factory into ~/.local/bin"
+  command -v node >/dev/null 2>&1 || asf_die "Node.js >= $MIN_NODE is required"
+  v="$(node -p 'process.versions.node')"
+  version_ge "$v" "$MIN_NODE" || asf_die "Node.js >= $MIN_NODE is required (found $v)"
+  asf_ok "node $v"
+  for t in git ssh ssh-keygen tar awk; do
+    if ! command -v "$t" >/dev/null 2>&1; then
+      printf '   missing: %s\n' "$t" >&2
+      missing=1
+    fi
+  done
+  [ "$missing" = 0 ] || asf_die "install the missing tools and run setup again"
+  local pg
+  pg="$(asf_pg_bin)" || asf_die "PostgreSQL 16 binaries not found: install them (macOS: brew install postgresql@16; Linux: postgresql-16) or set PG_BIN"
+  asf_pg_version_ok "$pg" || asf_die "PostgreSQL 16 is required: $pg holds $("$pg/postgres" --version)"
+  asf_ok "PostgreSQL 16 ($pg)"
+  if [ "$no_github" = 0 ]; then
+    command -v gh >/dev/null 2>&1 || asf_die "the GitHub CLI (gh) is required (or run with --no-github)"
+    gh auth status >/dev/null 2>&1 || asf_die "gh is not logged in: run gh auth login"
+    asf_ok "gh (logged in)"
+  fi
+  if asf_have_lima; then
+    v="$(limactl --version 2>/dev/null | awk '{ print $NF }')"
+    v="${v#v}"
+    if ! version_ge "${v:-0}" 1.0; then asf_die "Lima >= 1.0 is required (found ${v:-unknown})"; fi
+    asf_ok "Lima $v"
+  else
+    asf_warn "Lima (limactl) not found: the VM step is skipped"
+  fi
+  for f in packages/cli/dist/bin.js packages/service/dist/main.js packages/slack/dist/main.js \
+    packages/store/node_modules/.bin/node-pg-migrate; do
+    [ -e "$ASF_CORE_DIR/$f" ] || asf_die "core is not built ($f missing): run corepack enable && pnpm install --frozen-lockfile && pnpm build in core/"
+  done
+  asf_ok "core is built"
+
+  asf_private_dir "$ASF_CONFIG_DIR"
+  asf_private_dir "$ASF_STATE_DIR"
+  asf_private_dir "$ASF_DATA_DIR"
+  asf_private_dir "$ASF_LOG_DIR"
+  asf_private_dir "$ASF_RUN_DIR"
+
+  mkdir -p "$HOME/.local/bin"
+  wrapper="$(printf '#!/bin/sh\n# Written by core/scripts/poc-setup.sh.\nexec node "%s" "$@"\n' "$ASF_CORE_DIR/packages/cli/dist/bin.js")"
+  if [ ! -f "$HOME/.local/bin/factory" ] || [ "$(cat "$HOME/.local/bin/factory")" != "$wrapper" ]; then
+    printf '%s\n' "$wrapper" >"$HOME/.local/bin/factory"
+    chmod 0755 "$HOME/.local/bin/factory"
+  fi
+  asf_ok "factory → $HOME/.local/bin/factory"
+  case ":$PATH:" in
+    *":$HOME/.local/bin:"*) ;;
+    *) todo "add ~/.local/bin to your PATH (e.g. in ~/.zshrc or ~/.bashrc)" ;;
+  esac
+
+  # The loopback API's bearer token: random, never printed.
+  if [ ! -s "$ASF_API_TOKEN" ] || ! grep -Eq '^[A-Za-z0-9._~+/=-]{32,256}$' "$ASF_API_TOKEN"; then
+    od -An -tx1 -N32 /dev/urandom | tr -d ' \n' | asf_write_private "$ASF_API_TOKEN"
+    asf_ok "API token created ($ASF_API_TOKEN)"
+  else
+    chmod 0600 "$ASF_API_TOKEN"
+    asf_ok "API token present"
+  fi
+  # The service's runner key for the VM (asf-ctl). It can only run the runner.
+  if [ ! -f "$ASF_VM_KEY" ]; then
+    ssh-keygen -q -t ed25519 -N '' -C asf-ctl -f "$ASF_VM_KEY" >/dev/null
+    asf_ok "VM runner key created ($ASF_VM_KEY)"
+  else
+    asf_ok "VM runner key present"
+  fi
+  chmod 0600 "$ASF_VM_KEY"
+
+  [ -z "${ASF_API_PORT:-}" ] || asf_state_set api-port "$ASF_API_PORT"
+  [ -z "${ASF_MCP_PORT:-}" ] || asf_state_set mcp-port "$ASF_MCP_PORT"
+  [ -z "${ASF_DAILY_RUN_CAP:-}" ] || asf_state_set daily-run-cap "$ASF_DAILY_RUN_CAP"
+}
+
+# ---- 2. the VM ----
+
+claude_version() { # the pinned harness version, or nothing
+  if [ -n "$claude_version_arg" ]; then printf '%s\n' "$claude_version_arg"; else asf_state_get claude-version; fi
+}
+
+ensure_ssh_include() {
+  local cfg="$HOME/.ssh/config" inc="Include $ASF_SSH_CONFIG"
+  asf_private_dir "$HOME/.ssh"
+  if [ -f "$cfg" ] && grep -Fqx "$inc" "$cfg"; then return 0; fi
+  # An Include must come before any Host block to apply to every host lookup.
+  {
+    printf '%s\n' "# The factory VM's runner login (core/scripts/poc-setup.sh)." "$inc" ""
+    if [ -f "$cfg" ]; then cat "$cfg"; fi
+  } | asf_write_private "$cfg"
+  asf_ok "added '$inc' at the top of ~/.ssh/config"
+}
+
+step_vm() {
+  local st stage log out ver line
+  step "Lima VM '$ASF_VM_NAME' from vm/lima.yaml, provisioned"
+  if ! asf_have_lima; then
+    asf_skip "Lima is not installed"
+    if [ -n "$claude_version_arg" ]; then
+      # Recorded so the config can be written and checked; the VM probe fails until it exists.
+      asf_state_set claude-version "$claude_version_arg"
+      asf_ok "harness version $claude_version_arg recorded (not installed: no VM)"
+    fi
+    todo "install Lima >= 1.0 (macOS: brew install lima; Linux: see the README) and run setup again; until then no run can start"
+    return 0
+  fi
+  st="$(asf_vm_status)"
+  if [ -z "$st" ]; then
+    log="$ASF_RUN_DIR/limactl-create.log"
+    asf_say "   creating the VM (downloads an Ubuntu image the first time; a few minutes)"
+    limactl create --tty=false --name="$ASF_VM_NAME" "$ASF_CORE_DIR/vm/lima.yaml" >"$log" 2>&1 || {
+      tail -n 20 "$log" >&2
+      asf_die "limactl create failed (log: $log)"
+    }
+  fi
+  asf_vm_start
+  asf_ok "VM running"
+
+  ver="$(claude_version)"
+  if [ -n "$(asf_state_get provisioned)" ] && [ "$(asf_state_get provisioned)" = "${ver:-x}" ] && ! redoing vm &&
+    [ -z "$claude_version_arg" ]; then
+    asf_ok "provisioned (claude $ver)"
+  else
+    stage="$work_dir/provision"
+    rm -rf "$stage"
+    mkdir -p "$stage"
+    cp "$ASF_CORE_DIR/vm/provision.sh" "$ASF_CORE_DIR/vm/asf-runner" "$ASF_CORE_DIR/vm/nftables.conf" "$stage/"
+    cp -R "$ASF_CORE_DIR/vm/skel" "$stage/skel"
+    cp "$ASF_VM_KEY.pub" "$stage/asf-ctl.pub"
+    printf 'claude_version=%s\napi_port=%s\nmcp_port=%s\n' "$ver" "$(asf_api_port)" "$(asf_mcp_port)" >"$stage/provision.env"
+    log="$ASF_RUN_DIR/provision.log"
+    asf_say "   provisioning (users, runner, sshd, nftables, claude ${ver:-latest}); log: $log"
+    # No host folder is mounted: the files travel as a tar on stdin.
+    # shellcheck disable=SC2016 # the script runs in the VM
+    if ! tar -C "$stage" -cf - . | limactl shell --workdir / "$ASF_VM_NAME" sudo bash -c \
+      'set -e; d=/var/lib/asf-provision; rm -rf "$d"; install -d -m 0700 "$d"; tar -x -f - -C "$d" --no-same-owner; exec bash "$d/provision.sh" --src "$d"' \
+      >"$log" 2>&1; then
+      rm -rf "$stage"
+      tail -n 20 "$log" >&2
+      asf_die "provisioning failed (log: $log)"
+    fi
+    rm -rf "$stage"
+    line="$(grep '^ASF-PROVISION-OK ' "$log" | tail -n 1)"
+    [ -n "$line" ] || asf_die "provisioning did not finish (log: $log)"
+    ver="$(printf '%s\n' "$line" | awk '{ print $2 }')"
+    [[ $ver =~ $CLAUDE_VERSION_RE ]] || asf_die "provisioning reported a bad claude version"
+    if [ -n "$(asf_state_get claude-version)" ] && [ "$(asf_state_get claude-version)" != "$ver" ]; then
+      todo "change runners.default.harness.version to \"$ver\" in the control repo's .factory/factory.yaml (a human-merged pull request); runs refuse until it matches"
+    fi
+    asf_state_set claude-version "$ver"
+    asf_state_set provisioned "$ver"
+    asf_ok "provisioned; claude $ver pinned at /opt/asf/harness/$ver/bin/claude"
+  fi
+
+  out="$(limactl shell --workdir / "$ASF_VM_NAME" cat /etc/ssh/ssh_host_ed25519_key.pub)"
+  printf '%s\n' "$out" | awk -v h="$ASF_VM_ALIAS" '$1 == "ssh-ed25519" { print h, $1, $2 }' | asf_write_private "$ASF_VM_KNOWN_HOSTS"
+  [ -s "$ASF_VM_KNOWN_HOSTS" ] || asf_die "could not read the VM's host key"
+  ensure_ssh_include
+  if ssh -o BatchMode=yes -o ConnectTimeout=15 "$ASF_VM_TARGET" list >/dev/null 2>&1; then
+    asf_ok "the service's ssh login reaches the runner ($ASF_VM_TARGET)"
+  else
+    asf_warn "ssh $ASF_VM_TARGET list failed: see the README, troubleshooting"
+    todo "make 'ssh $ASF_VM_TARGET list' succeed (README, troubleshooting)"
+  fi
+}
+
+# ---- 3. Postgres ----
+
+step_postgres() {
+  step "Private Postgres (unix socket only), migrated"
+  asf_pg_start
+  asf_ok "running on $ASF_PG_SOCKET_DIR (no TCP listener)"
+  asf_pg_migrate
+  asf_ok "database '$ASF_PG_DB' migrated; service role '$ASF_PG_SERVICE_ROLE' is a member of asf_service"
+}
+
+# ---- 4. GitHub App ----
+
+store_app_key() { # source path
+  local src=$1
+  src="${src/#\~/$HOME}"
+  [ -f "$src" ] || asf_die "no file at $src"
+  # Checked without printing: a PEM private key.
+  grep -Eq '^-----BEGIN (RSA )?PRIVATE KEY-----$' "$src" || asf_die "$src is not a PEM private key"
+  asf_write_private "$ASF_APP_KEY" <"$src"
+  asf_state_set app-key-path "$ASF_APP_KEY"
+  asf_ok "App key copied to $ASF_APP_KEY (0600)"
+}
+
+step_github() {
+  local login id app client key
+  step "GitHub App (permissions of plan §11)"
+  # Environment values (CI, scripted runs) count in both modes.
+  if [ -n "${ASF_OWNER_LOGIN:-}" ]; then
+    [[ $ASF_OWNER_LOGIN =~ $LOGIN_RE && ${ASF_OWNER_ID:-} =~ ^[1-9][0-9]{0,18}$ ]] || asf_die "ASF_OWNER_LOGIN/ASF_OWNER_ID are malformed"
+    asf_state_set owner-login "$ASF_OWNER_LOGIN"
+    asf_state_set owner-id "$ASF_OWNER_ID"
+  fi
+  if [ -n "${ASF_GITHUB_APP_ID:-}" ]; then
+    [[ $ASF_GITHUB_APP_ID =~ ^[1-9][0-9]{0,11}$ && ${ASF_GITHUB_CLIENT_ID:-} =~ ^[A-Za-z0-9._-]{1,64}$ ]] ||
+      asf_die "ASF_GITHUB_APP_ID/ASF_GITHUB_CLIENT_ID are malformed"
+    [ -n "${ASF_GITHUB_APP_KEY:-}" ] || asf_die "ASF_GITHUB_APP_KEY (the key file path) is required with ASF_GITHUB_APP_ID"
+    asf_state_set app-id "$ASF_GITHUB_APP_ID"
+    asf_state_set client-id "$ASF_GITHUB_CLIENT_ID"
+    store_app_key "$ASF_GITHUB_APP_KEY"
+  fi
+
+  if [ "$no_github" = 0 ]; then
+    login="$(gh api user --jq .login)"
+    id="$(gh api user --jq .id)"
+    [[ $login =~ $LOGIN_RE && $id =~ ^[1-9][0-9]{0,18}$ ]] || asf_die "gh api user returned an unexpected login or ID"
+    asf_state_set owner-login "$login"
+    asf_state_set owner-id "$id"
+    asf_ok "owner: $login (ID $id)"
+  elif [ -n "$(asf_state_get owner-login)" ]; then
+    asf_ok "owner: $(asf_state_get owner-login) (ID $(asf_state_get owner-id))"
+  else
+    asf_skip "owner login (--no-github; set ASF_OWNER_LOGIN and ASF_OWNER_ID)"
+    todo "record the owner: run setup without --no-github (or with ASF_OWNER_LOGIN and ASF_OWNER_ID)"
+  fi
+
+  app="$(asf_state_get app-id)"
+  client="$(asf_state_get client-id)"
+  key="$(asf_state_get app-key-path)"
+  if [ -n "$app" ] && [ -n "$client" ] && [ -f "$key" ] && ! redoing github; then
+    asf_ok "App $app (client ID $client), key $key"
+    return 0
+  fi
+  if [ "$no_github" = 1 ]; then
+    asf_skip "the GitHub App (--no-github)"
+    todo "create the GitHub App: run setup without --no-github"
+    return 0
+  fi
+  if [ "$interactive" = 0 ]; then
+    asf_skip "the GitHub App needs a terminal"
+    todo "create the GitHub App: run setup in a terminal"
+    return 0
+  fi
+  local url
+  url="$(head -n 1 "$ASF_CORE_DIR/github/app-url.txt")"
+  cat <<EOF
+   Create the factory's GitHub App. The page opens with these permissions filled in:
+     Contents, Pull requests, Commit statuses: read and write. Checks, Metadata: read.
+     Administration, Workflows, Secrets, Actions: none. Webhook: inactive.
+   On the page:
+     1. Type a name (App names are global, e.g. "asf-$(asf_state_get owner-login)").
+     2. Tick "Enable Device Flow" and keep "Expire user authorization tokens" ticked.
+     3. "Only on this account". Create the App.
+     4. Note the App ID and the Client ID. "Generate a private key" downloads a .pem file.
+     5. "Install App" → only select repositories → the repos the factory will work on.
+   URL: $url
+EOF
+  open_url "$url"
+  app="$(ask "App ID" "$app")"
+  [[ $app =~ ^[1-9][0-9]{0,11}$ ]] || asf_die "an App ID is a number"
+  client="$(ask "Client ID" "$client")"
+  [[ $client =~ ^[A-Za-z0-9._-]{1,64}$ ]] || asf_die "that is not a client ID"
+  key="$(ask "Path of the downloaded .pem key" "")"
+  store_app_key "$key"
+  asf_state_set app-id "$app"
+  asf_state_set client-id "$client"
+  asf_ok "App $app (client ID $client)"
+  todo "delete the downloaded key file ($key); the factory uses its own copy"
+}
+
+# ---- 5. claude login ----
+
+step_login() {
+  step "claude login for the run user (in the VM)"
+  if ! asf_have_lima || [ "$(asf_vm_status)" != Running ]; then
+    asf_skip "no VM"
+    todo "sign in to claude in the VM once it exists: limactl shell $ASF_VM_NAME sudo -iu asf-run claude"
+    return 0
+  fi
+  # Only the file's presence is checked; nobody opens it (S0 question 3 names the login files).
+  if limactl shell --workdir / "$ASF_VM_NAME" sudo test -f /home/asf-run/.claude/.credentials.json; then
+    asf_ok "the run user has a claude login"
+    return 0
+  fi
+  asf_say "   Sign in as the run user, check /status (your plan), then exit:"
+  asf_say "     limactl shell $ASF_VM_NAME sudo -iu asf-run claude"
+  if [ "$interactive" = 1 ]; then
+    ask "Press Enter when you have signed in (or type skip)" "" >/dev/null
+    if limactl shell --workdir / "$ASF_VM_NAME" sudo test -f /home/asf-run/.claude/.credentials.json; then
+      asf_ok "the run user has a claude login"
+      return 0
+    fi
+  fi
+  todo "sign in: limactl shell $ASF_VM_NAME sudo -iu asf-run claude"
+}
+
+# ---- 6. extra usage ----
+
+step_extra_usage() {
+  local d
+  step "Extra usage is off on your Claude plan"
+  d="$(asf_state_get extra-usage-off)"
+  if [ -n "$d" ] && ! redoing extra-usage; then
+    asf_ok "confirmed on $d"
+    return 0
+  fi
+  if [ "$interactive" = 0 ] || [ "$assume_yes" = 1 ]; then
+    # Never confirmed on the owner's behalf, not even with --yes: no run starts until it is.
+    asf_skip "needs your own confirmation in a terminal"
+    todo "confirm that extra usage is off: run setup in a terminal (no run starts until then)"
+    return 0
+  fi
+  asf_say "   Runs use your own plan (route 'seat'). Check claude.ai → Settings → Usage: extra usage must be off,"
+  asf_say "   so a run that hits the plan limit stops instead of spending money."
+  if [ "$(ask "Type 'off' to confirm extra usage is off" "")" = off ]; then
+    d="$(date -u +%Y-%m-%d)"
+    asf_state_set extra-usage-off "$d"
+    asf_ok "confirmed on $d"
+  else
+    todo "confirm that extra usage is off: run setup --redo extra-usage"
+  fi
+}
+
+# ---- 7. Slack ----
+
+slack_call() { # method, token, then curl --data-urlencode args; prints the reply
+  local method=$1 token=$2
+  shift 2
+  # The token goes to curl on stdin as a config line, never in its argv.
+  printf 'header = "Authorization: Bearer %s"\n' "$token" |
+    curl -sS --max-time 20 -K - "$@" "https://slack.com/api/$method"
+}
+
+step_slack() {
+  local bot app user team channel out
+  step "Slack door (about 5 minutes; --no-slack skips it)"
+  if [ "$no_slack" = 1 ]; then
+    asf_skip "--no-slack"
+    return 0
+  fi
+  if [ -f "$ASF_SLACK_YAML" ] && ! redoing slack; then
+    if out="$(asf_js slack-config "$ASF_SLACK_YAML")"; then
+      asf_ok "configured ($ASF_SLACK_YAML)"
+    else
+      asf_warn "$ASF_SLACK_YAML: $out"
+      todo "fix the Slack config: run setup --redo slack"
+    fi
+    return 0
+  fi
+  if [ "$interactive" = 0 ]; then
+    asf_skip "needs a terminal (optional; the CLI does everything)"
+    return 0
+  fi
+  command -v curl >/dev/null 2>&1 || asf_die "curl is required for the Slack step (or use --no-slack)"
+  if ! confirm "Set up the Slack door now?"; then
+    asf_skip "not now (run setup --redo slack later)"
+    return 0
+  fi
+  cat <<EOF
+   1. Slack → "Create New App" → "From an app manifest" → your workspace → paste:
+------------------------------------------------------------------------
+$(cat "$ASF_CORE_DIR/slack/manifest.yaml")
+------------------------------------------------------------------------
+   2. "Install to Workspace". Copy the Bot User OAuth Token (xoxb-…).
+   3. Basic Information → App-Level Tokens → generate one with the scope connections:write (xapp-…).
+   4. Your member ID: your Slack profile → ⋮ → "Copy member ID" (U…).
+EOF
+  read -r -s -p "   Bot token (xoxb-…, not shown): " bot </dev/tty
+  echo
+  [[ $bot =~ ^xoxb-[A-Za-z0-9-]{10,250}$ ]] || asf_die "that is not a bot token"
+  read -r -s -p "   App-level token (xapp-…, not shown): " app </dev/tty
+  echo
+  [[ $app =~ ^xapp-[A-Za-z0-9-]{10,250}$ ]] || asf_die "that is not an app-level token"
+  user="$(ask "Your member ID" "")"
+  [[ $user =~ ^[UW][A-Z0-9]{2,20}$ ]] || asf_die "that is not a Slack member ID"
+
+  out="$(slack_call auth.test "$bot" | asf_js slack-field team_id)" || asf_die "Slack refused the bot token ($out)"
+  team="$out"
+  printf '%s\n' "# Written by core/scripts/poc-setup.sh. Read only by the Slack door (0600)." \
+    "# Rotate: create new tokens in Slack, then run setup --redo slack." \
+    "workspaceId: $team" "userId: $user" "botToken: $bot" "appToken: $app" | asf_write_private "$ASF_SLACK_YAML"
+  asf_ok "wrote $ASF_SLACK_YAML (0600), workspace $team"
+  out="$(asf_js slack-config "$ASF_SLACK_YAML")" || asf_die "the Slack door refuses $ASF_SLACK_YAML: $out"
+
+  if channel="$(slack_call conversations.open "$bot" --data-urlencode "users=$user" | asf_js slack-field channel.id)" &&
+    out="$(slack_call chat.postMessage "$bot" --data-urlencode "channel=$channel" \
+      --data-urlencode "text=Factory setup: this DM is the factory's Slack door. Start it with factory up." |
+      asf_js slack-field ts)"; then
+    asf_ok "test message sent to your DM"
+  else
+    asf_warn "the test message failed (${out:-$channel}); check the app's scopes and that it is installed"
+    todo "check the Slack app (README, troubleshooting), then run setup --redo slack"
+  fi
+  unset bot app
+}
+
+# ---- 8. service config, user service, status ----
+
+service_yaml_missing() { # sets `missing` to the values service.yaml still lacks
+  missing=()
+  [ -n "$(asf_state_get control-repo)" ] || missing+=("control repo (run --init-repo)")
+  [ -n "$(asf_state_get owner-login)" ] && [ -n "$(asf_state_get owner-id)" ] || missing+=("owner")
+  [ -n "$(asf_state_get app-id)" ] && [ -n "$(asf_state_get client-id)" ] && [ -n "$(asf_state_get app-key-path)" ] ||
+    missing+=("GitHub App")
+  [ -n "$(asf_state_get claude-version)" ] || missing+=("harness version (VM step)")
+}
+
+render_service_yaml() { # prints service.yaml; call service_yaml_missing first
+  local extra cap
+  extra="$(asf_state_get extra-usage-off)"
+  cap="$(asf_state_get daily-run-cap)"
+  cat <<EOF
+# Written by core/scripts/poc-setup.sh; run setup again to change it. It names files that hold
+# secrets and never holds a secret itself (plan §3). Read only by the service.
+controlRepo: "$(asf_state_get control-repo)"
+owner:
+  login: "$(asf_state_get owner-login)"
+  id: $(asf_state_get owner-id)
+githubApp:
+  appId: $(asf_state_get app-id)
+  clientId: "$(asf_state_get client-id)"
+  privateKeyPath: "$(asf_state_get app-key-path)"
+postgres:
+  url: "$(asf_pg_url "$ASF_PG_SERVICE_ROLE")"
+vm:
+  sshTarget: "$ASF_VM_TARGET"
+  sshKeyPath: "$ASF_VM_KEY"
+ports:
+  api: $(asf_api_port)
+  mcp: $(asf_mcp_port)
+dailyRunCap: ${cap:-10}
+harnessBinaryPath: "/opt/asf/harness/$(asf_state_get claude-version)/bin/claude"
+extraUsageOffConfirmedAt: $(if [ -n "$extra" ]; then printf '"%s"' "$extra"; else printf 'null'; fi)
+apiTokenPath: "$ASF_API_TOKEN"
+EOF
+}
+
+step_service_config() {
+  local text out
+  step "Service config ($ASF_SERVICE_YAML)"
+  service_yaml_missing
+  if [ "${#missing[@]}" -gt 0 ]; then
+    asf_skip "still missing: $(printf '%s; ' "${missing[@]}" | sed 's/; $//')"
+    todo "finish the steps above; service.yaml is written once nothing is missing"
+    return 0
+  fi
+  text="$(render_service_yaml)"
+  if [ -f "$ASF_SERVICE_YAML" ] && [ "$(cat "$ASF_SERVICE_YAML")" = "$text" ]; then
+    asf_ok "unchanged"
+  else
+    printf '%s\n' "$text" | asf_write_private "$ASF_SERVICE_YAML"
+    asf_ok "written (0600)"
+  fi
+  if out="$(asf_js service-config "$ASF_SERVICE_YAML")"; then
+    asf_ok "the service accepts it"
+  else
+    asf_warn "the service refuses it: $out"
+    todo "fix service.yaml ($out)"
+  fi
+}
+
+step_user_service() {
+  step "Start at login (user service: $(asf_unit_kind))"
+  if asf_unit_installed; then
+    asf_ok "installed (poc.sh uninstall-service removes it)"
+    return 0
+  fi
+  if [ "$interactive" = 1 ] && [ -f "$ASF_SERVICE_YAML" ] && confirm "Install a user service so the factory starts when you log in?"; then
+    asf_install_service
+  else
+    asf_skip "not installed: start by hand with factory up (or run scripts/poc.sh install-service)"
+  fi
+}
+
+step_status() {
+  local code=0
+  step "factory status"
+  node "$ASF_CORE_DIR/packages/cli/dist/bin.js" status || code=$?
+  if [ "$code" != 0 ]; then
+    asf_say "   (the service is not running; start it with: factory up)"
+  fi
+}
+
+summary() {
+  local p
+  printf '\n'
+  if [ "${#pending[@]}" -eq 0 ]; then
+    asf_say "Setup complete. Every day: factory up; factory status."
+  else
+    asf_say "Still to do:"
+    for p in "${pending[@]}"; do printf '  - %s\n' "$p"; done
+    asf_say "Run setup again after any of them; finished steps are skipped."
+  fi
+}
+
+# ---- --init-repo ----
+
+repo_slug_from_origin() { # path → owner/name of a github.com origin, or nothing
+  local url
+  url="$(git -C "$1" -c core.fsmonitor=false remote get-url origin 2>/dev/null || true)"
+  printf '%s\n' "$url" | sed -E -n \
+    -e 's#^(https://|ssh://git@|git@)github\.com[:/]([A-Za-z0-9-]+)/([A-Za-z0-9._-]+)$#\2/\3#p' |
+    sed -E 's#\.git$##'
+}
+
+app_name_for() { # repo name → an app name (AppNameSchema)
+  local n
+  n="$(lower "$1" | sed -E 's/[^a-z0-9._-]+/-/g; s/^[^a-z0-9]+//' | cut -c1-63)"
+  printf '%s\n' "${n:-app}"
+}
+
+g() { git -C "$repo_dir" -c core.fsmonitor=false -c core.hooksPath=/dev/null "$@"; }
+
+blob_at() { # rev path → content on stdout (fails when absent)
+  [ "$(g cat-file -t "$1:$2" 2>/dev/null)" = blob ] || return 1
+  g cat-file blob "$1:$2"
+}
+
+stage_file() { # path, source file
+  local sha
+  sha="$(g hash-object -w -- "$2")"
+  GIT_INDEX_FILE="$index" g update-index --add --cacheinfo "100644,$sha,$1"
+  changed+=("$1")
+}
+
+factory_yaml() { # app name, owner login, harness version
+  cat <<EOF
+# The factory's configuration (plan §9). Written by core/scripts/poc-setup.sh --init-repo.
+# Changes merge only by a human-reviewed pull request; the service reads them at the protected head.
+apiVersion: asf.dev/v1alpha1
+kind: Factory
+metadata: { name: $(app_name_for "$2") }
+spec:
+  packs: { core: { git: https://github.com/asf-packs/core, ref: v0.1.0 } }
+  policies: [local]
+  runners:
+    default:
+      harness: { type: claude-code, version: "$3" }
+      model: tier/coding-mid
+      limits: { maxTurns: 60, timeoutMinutes: 45 }
+  lanes:
+    development: { triggers: [request], agent: core:implementer, intake: core:triage, maxOpenPRs: 2 }
+    attended: { triggers: [session], maxOpenPRs: 2 }
+  apps:
+    $1: { repo: . }
+EOF
+}
+
+policy_yaml() { # app name
+  cat <<EOF
+# The owner's policy (plan §9). Written by core/scripts/poc-setup.sh --init-repo.
+apiVersion: asf.dev/v1alpha1
+kind: Policy
+metadata: { name: local }
+spec:
+  apps: { $1: { triggers: [request] } }
+  mergeTiers: { approveMerge: { maxLines: 200, require: [factory/verify] } }
+  ceilings: { maxTurns: 80, timeoutMinutes: 60, maxOpenPRs: 3, models: [tier/coding-mid] }
+  dataBoundaries: { deny: [".env*", "secrets/**"] }
+EOF
+}
+
+models_yaml() { # model id
+  cat <<EOF
+# The model map (plan §9, decision D11). A tier's model ID is write-once: the service refuses a
+# commit that changes one. Written by core/scripts/poc-setup.sh --init-repo.
+provider: anthropic
+plan: seat
+tiers: { tier/coding-mid: $1 }
+EOF
+}
+
+agents_stub() {
+  cat <<'EOF'
+# AGENTS.md
+
+Instructions for coding agents working in this repository (the factory's runs and your own
+`claude` sessions read this file). Keep it short and factual.
+
+## Build and test
+
+- Install: <command>
+- Test: <command>
+- Lint: <command>
+
+## Conventions
+
+- <what a change must follow here>
+EOF
+}
+
+show_and_apply_rulesets() {
+  local f name id existing out
+  asf_say "   The three rulesets (core/github/rulesets/):"
+  for f in "$ASF_CORE_DIR"/github/rulesets/*.json; do
+    printf '\n   --- %s\n' "$(basename "$f")"
+    sed 's/^/   /' "$f"
+  done
+  printf '\n'
+  if ! confirm "Apply these rulesets to $slug through your gh session?"; then
+    asf_skip "rulesets not applied (rerun with a terminal, or --yes)"
+    todo "apply the rulesets: poc-setup.sh --init-repo $init_path"
+    return 0
+  fi
+  existing="$(gh api "repos/$slug/rulesets" --jq '.[] | "\(.id) \(.name)"' 2>/dev/null)" || existing=''
+  for f in "$ASF_CORE_DIR"/github/rulesets/*.json; do
+    name="$(node -p 'JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")).name' "$f")"
+    id="$(printf '%s\n' "$existing" | awk -v n="$name" '$2 == n { print $1; exit }')"
+    if [ -n "$id" ]; then
+      out="$(gh api -X PUT "repos/$slug/rulesets/$id" --input "$f" 2>&1 >/dev/null)" || {
+        rules_error "$name" "$out"
+        return 0
+      }
+      asf_ok "updated ruleset $name"
+    else
+      out="$(gh api -X POST "repos/$slug/rulesets" --input "$f" 2>&1 >/dev/null)" || {
+        rules_error "$name" "$out"
+        return 0
+      }
+      asf_ok "created ruleset $name"
+    fi
+  done
+}
+
+rules_error() {
+  asf_warn "GitHub refused ruleset $1: $2"
+  if [ "$repo_private" = true ]; then
+    asf_warn "rulesets on a private repository of a personal account need a paid GitHub plan (Pro)"
+  fi
+  todo "apply the rulesets to $slug (see the warning above), then run --init-repo again"
+}
+
+init_repo() {
+  local login id ver model app base base_tree tree commit old parent tmp f p out picked rc
+  local -a workflows
+  changed=()
+  step "Repository $init_path"
+  repo_dir="$(cd "$init_path" 2>/dev/null && git -c core.fsmonitor=false rev-parse --show-toplevel 2>/dev/null)" ||
+    asf_die "$init_path is not a git repository"
+  slug="${repo_arg:-$(repo_slug_from_origin "$repo_dir")}"
+  [[ $slug =~ $REPO_RE ]] || asf_die "no github.com origin in $repo_dir: pass --repo <owner/name>"
+
+  login="${ASF_OWNER_LOGIN:-$(asf_state_get owner-login)}"
+  id="${ASF_OWNER_ID:-$(asf_state_get owner-id)}"
+  if [ -z "$login" ] && [ "$no_github" = 0 ]; then
+    login="$(gh api user --jq .login)"
+    id="$(gh api user --jq .id)"
+  fi
+  [[ $login =~ $LOGIN_RE ]] || asf_die "the owner login is unknown: run setup first (or set ASF_OWNER_LOGIN)"
+  # Decision 47: the factory works only on repositories in the owner's own account.
+  [ "$(lower "${slug%%/*}")" = "$(lower "$login")" ] || asf_die "$slug is not in your account ($login): the PoC works only on your own repositories"
+  asf_ok "$slug, owner $login"
+
+  repo_private=unknown
+  default_branch=''
+  if [ "$no_github" = 0 ]; then
+    out="$(gh api "repos/$slug" --jq '"\(.private) \(.default_branch) \(.permissions.admin)"')" || asf_die "gh cannot read $slug"
+    repo_private="$(printf '%s' "$out" | awk '{ print $1 }')"
+    default_branch="$(printf '%s' "$out" | awk '{ print $2 }')"
+    [ "$(printf '%s' "$out" | awk '{ print $3 }')" = true ] || asf_die "you are not an admin of $slug"
+    step "Rulesets (plan §11)"
+    show_and_apply_rulesets
+    g fetch -q origin "+refs/heads/$default_branch:refs/remotes/origin/$default_branch" || asf_die "git fetch origin failed"
+    base="$(g rev-parse --verify -q "refs/remotes/origin/$default_branch^{commit}")"
+  else
+    default_branch="$(g symbolic-ref -q --short refs/remotes/origin/HEAD 2>/dev/null | sed 's#^origin/##')" || true
+    if [ -n "$default_branch" ] && base="$(g rev-parse --verify -q "refs/remotes/origin/$default_branch^{commit}")"; then
+      :
+    else
+      default_branch="$(g symbolic-ref -q --short HEAD || echo main)"
+      base="$(g rev-parse --verify -q "HEAD^{commit}")" || asf_die "$repo_dir has no commit"
+    fi
+  fi
+
+  step "Branch asf-init (from $default_branch at ${base:0:12})"
+  ver="$(claude_version)"
+  [[ $ver =~ $CLAUDE_VERSION_RE ]] || asf_die "the harness version is unknown: run setup (VM step) first, or pass --claude-version"
+  model="${model_id_arg:-$(asf_state_get model-id)}"
+  if [ -z "$model" ]; then
+    if [ "$interactive" = 1 ]; then model="$(ask "Model ID for tier/coding-mid (write-once)" "$DEFAULT_MODEL_ID")"; else model=$DEFAULT_MODEL_ID; fi
+  fi
+  [[ $model =~ $MODEL_RE ]] || asf_die "that is not a model ID"
+  app="$(app_name_for "${slug#*/}")"
+
+  tmp="$work_dir/init"
+  mkdir -p "$tmp"
+  index="$tmp/index"
+  GIT_INDEX_FILE="$index" g read-tree "$base"
+  base_tree="$(g rev-parse "$base^{tree}")"
+
+  # .factory/: only where the default branch has none; an existing one is yours.
+  local control
+  control="$(asf_state_get control-repo)"
+  if [ -n "$control" ] && [ "$(lower "$control")" != "$(lower "$slug")" ]; then
+    asf_warn "the control repo is $control: .factory/ is not written here (list this repo under apps in $control instead)"
+  elif blob_at "$base" .factory/factory.yaml >/dev/null; then
+    asf_ok ".factory/ exists on $default_branch: left as it is"
+  else
+    mkdir -p "$tmp/check/.factory/policies"
+    factory_yaml "$app" "$login" "$ver" >"$tmp/check/.factory/factory.yaml"
+    policy_yaml "$app" >"$tmp/check/.factory/policies/local.yaml"
+    models_yaml "$model" >"$tmp/check/.factory/models.yaml"
+    # The same validation the service runs (factory validate), before anything is written.
+    if ! out="$(cd "$tmp/check" && node "$ASF_CORE_DIR/packages/cli/dist/bin.js" validate . 2>&1)"; then
+      printf '%s\n' "$out" >&2
+      rm -rf "$tmp"
+      asf_die "the generated .factory/ does not validate (findings above)"
+    fi
+    stage_file .factory/factory.yaml "$tmp/check/.factory/factory.yaml"
+    stage_file .factory/policies/local.yaml "$tmp/check/.factory/policies/local.yaml"
+    stage_file .factory/models.yaml "$tmp/check/.factory/models.yaml"
+    asf_state_set model-id "$model"
+    asf_ok ".factory/ (app '$app', claude $ver, tier/coding-mid → $model) validates"
+  fi
+
+  # CODEOWNERS: the file GitHub uses must say `* @<owner>` and nothing else.
+  picked=''
+  for p in .github/CODEOWNERS CODEOWNERS docs/CODEOWNERS; do
+    if blob_at "$base" "$p" >"$tmp/codeowners" 2>/dev/null; then
+      picked=$p
+      break
+    fi
+  done
+  if [ -n "$picked" ] && asf_js codeowners "$login" "$picked" "$tmp/codeowners" >/dev/null; then
+    asf_ok "$picked already holds * @$login"
+  else
+    [ -n "$picked" ] || picked=CODEOWNERS
+    printf '# Every path needs the owner'"'"'s code-owner review (plan §11). Written by poc-setup.sh --init-repo.\n* @%s\n' "$login" >"$tmp/codeowners.new"
+    stage_file "$picked" "$tmp/codeowners.new"
+    asf_ok "$picked: * @$login"
+  fi
+
+  if blob_at "$base" AGENTS.md >/dev/null; then
+    asf_ok "AGENTS.md exists: left as it is"
+  else
+    agents_stub >"$tmp/agents.md"
+    stage_file AGENTS.md "$tmp/agents.md"
+    asf_ok "AGENTS.md stub (fill in your build and test commands)"
+  fi
+
+  workflows=()
+  while IFS= read -r p; do
+    case "$p" in .github/workflows/*.yml | .github/workflows/*.yaml) workflows+=("$p") ;; esac
+  done < <(g ls-tree --name-only "$base" -- .github/workflows/ 2>/dev/null || true)
+  for p in "${workflows[@]+"${workflows[@]}"}"; do
+    blob_at "$base" "$p" >"$tmp/wf.in" || continue
+    if [ "$(asf_js workflow-permissions "$tmp/wf.in" "$tmp/wf.out")" = added ]; then
+      stage_file "$p" "$tmp/wf.out"
+      asf_ok "$p: added a read-only permissions block"
+    fi
+  done
+
+  tree="$(GIT_INDEX_FILE="$index" g write-tree)"
+  old="$(g rev-parse --verify -q refs/heads/asf-init || true)"
+  if [ "$tree" = "$base_tree" ]; then
+    asf_ok "nothing to change on $default_branch: no asf-init needed"
+  else
+    if [ -n "$old" ]; then
+      parent="$(g rev-parse --verify -q "$old^" || true)"
+      if [ "$(g rev-parse "$old^{tree}")" = "$tree" ] && [ "$parent" = "$base" ]; then
+        commit=$old
+      elif ! g log -1 --format=%B "$old" | grep -qx 'Asf-Setup: init' || [ "$(g rev-list --count "$base..$old")" -gt 1 ]; then
+        rm -rf "$tmp"
+        asf_die "branch asf-init exists with commits setup did not write: rename or delete it, then run again"
+      fi
+    fi
+    if [ -z "${commit:-}" ]; then
+      # Your git identity authors the commit; without one, your GitHub noreply address.
+      if [ -z "$(g config user.email || true)" ]; then
+        export GIT_AUTHOR_NAME="$login" GIT_COMMITTER_NAME="$login"
+        export GIT_AUTHOR_EMAIL="${id:-0}+$login@users.noreply.github.com" GIT_COMMITTER_EMAIL="${id:-0}+$login@users.noreply.github.com"
+      fi
+      commit="$(printf 'Set up the factory (asf-init)\n\nAdds .factory/, CODEOWNERS, AGENTS.md and read-only workflow permissions\nwhere missing (docs/poc/plan.md §1, §9, §11).\n\nAsf-Setup: init\n' | g commit-tree "$tree" -p "$base")"
+      g update-ref refs/heads/asf-init "$commit" "${old:-}"
+    fi
+    asf_ok "asf-init at ${commit:0:12} (your working tree and current branch are untouched)"
+  fi
+
+  # What the CI credential check will see once asf-init is merged (local files only).
+  step "CI credential check (plan §11)"
+  local ref="${commit:-$base}" lf=0
+  for p in .github/CODEOWNERS CODEOWNERS docs/CODEOWNERS; do
+    if blob_at "$ref" "$p" >"$tmp/co" 2>/dev/null; then
+      asf_js codeowners "$login" "$p" "$tmp/co" || lf=1
+      break
+    fi
+  done
+  for p in "${workflows[@]+"${workflows[@]}"}"; do
+    blob_at "$ref" "$p" >"$tmp/wf" || continue
+    asf_js workflow-check "$p" "$tmp/wf" || lf=1
+  done
+  if [ "$lf" = 0 ]; then asf_ok "files after asf-init: no failure"; else todo "fix the file failures above (file:line rule fix) in $slug"; fi
+
+  if [ "$no_github" = 1 ]; then
+    asf_skip "live check (--no-github): installation, rulesets and the probe are checked by factory status"
+  else
+    local app_id client key
+    app_id="$(asf_state_get app-id)"
+    client="$(asf_state_get client-id)"
+    key="$(asf_state_get app-key-path)"
+    if [ -z "$app_id" ] || [ ! -f "$key" ]; then
+      asf_skip "live check: the GitHub App is not set up yet"
+    else
+      rc=0
+      asf_js ci-check "$slug" "$login" "${id:-$(asf_state_get owner-id)}" "$app_id" "$client" "$key" "$tmp/mirrors" || rc=$?
+      if [ "$rc" = 0 ]; then
+        asf_ok "live check passed"
+      else
+        asf_say "   (failures on CODEOWNERS or workflows clear once asf-init is merged; factory status re-runs the check)"
+        todo "make the CI credential check pass for $slug (factory status shows it)"
+      fi
+    fi
+
+    if [ -n "${commit:-}" ]; then
+      if [ "$push" = 1 ] || confirm "Push asf-init to origin?"; then
+        g push -q origin refs/heads/asf-init:refs/heads/asf-init || asf_die "git push failed"
+        asf_ok "pushed: open https://github.com/$slug/compare/$default_branch...asf-init?expand=1"
+        todo "open the asf-init pull request and merge it as repository admin"
+      else
+        todo "push asf-init (git push origin asf-init), open the pull request and merge it as admin"
+      fi
+    fi
+  fi
+  rm -rf "$tmp"
+
+  if [ -z "$(asf_state_get control-repo)" ]; then
+    asf_state_set control-repo "$slug"
+    asf_ok "control repo: $slug"
+  fi
+  step_service_config
+}
+
+# ---- main ----
+
+work_dir="$(mktemp -d "${TMPDIR:-/tmp}/asf-setup.XXXXXX")"
+trap 'rm -rf "$work_dir"' EXIT
+asf_js_source >"$work_dir/helpers.mjs"
+
+main() {
+  if [ -n "$init_path" ]; then
+    asf_private_dir "$ASF_CONFIG_DIR"
+    asf_private_dir "$ASF_STATE_DIR"
+    if [ "$no_github" = 0 ]; then
+      command -v gh >/dev/null 2>&1 || asf_die "the GitHub CLI (gh) is required (or --no-github)"
+      gh auth status >/dev/null 2>&1 || asf_die "gh is not logged in: run gh auth login"
+    fi
+    init_repo
+    summary
+    return 0
+  fi
+  step_tools
+  step_vm
+  step_postgres
+  step_github
+  step_login
+  step_extra_usage
+  step_slack
+  step_service_config
+  step_user_service
+  step_status
+  summary
+}
+
+main

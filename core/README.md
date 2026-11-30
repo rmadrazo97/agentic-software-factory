@@ -1,0 +1,201 @@
+# Factory Core PoC v0.1: runbook
+
+How to set up and run the factory on your own machine (macOS or Linux), following
+[the PoC plan](../docs/poc/plan.md) §1. The code is in `packages/`. This page covers setup, daily use,
+the files setup writes, troubleshooting, and the checks that only you can run.
+
+The factory runs on your machine and works only on your own GitHub repositories. Every agent run
+happens inside one Lima VM. That VM holds only the `claude` login and the run folders. The
+service, Postgres, the GitHub App key and the API token stay on your host, and the VM cannot
+connect to the host.
+
+## 1. Before you start
+
+| Tool | macOS | Linux |
+|---|---|---|
+| Node.js ≥ 22.22, with corepack | `brew install node@22` | nodejs.org or your distro |
+| Lima ≥ 1.0 | `brew install lima` | release tarball from github.com/lima-vm/lima; needs `qemu-system-x86_64` (or `-aarch64`) and access to `/dev/kvm` |
+| PostgreSQL 16 binaries (no server needs to run) | `brew install postgresql@16` | `postgresql-16` (Debian/Ubuntu), or set `PG_BIN` |
+| GitHub CLI, logged in | `brew install gh && gh auth login` | cli.github.com, then `gh auth login` |
+| git, ssh, curl | included | your distro |
+
+You also need a Claude plan for the `claude` login, and admin rights on the repositories the
+factory will work on. Rulesets on a **private repository of a personal account need a paid
+GitHub plan** (Pro); setup tells you if GitHub refuses them.
+
+## 2. Once (target: under 60 minutes)
+
+```sh
+git clone <private repo> asf && cd asf/core
+corepack enable && pnpm install --frozen-lockfile && pnpm build
+./scripts/poc-setup.sh
+```
+
+Setup prints each step. You can run it again at any time: a finished step says `ok` and is
+skipped, and the end of the output lists what is still to do.
+
+1. **Tools.** Checks the tools above and links `factory` into `~/.local/bin` (add that folder to
+   your `PATH` if setup says so). Creates the API token and the VM key.
+2. **VM.** Creates the Lima VM `asf` from `vm/lima.yaml` (no host folders, no port forwarding)
+   and runs `vm/provision.sh` inside it. It installs the users `asf-run` and `asf-ctl`, the
+   root-owned runner, the sudoers line, the sshd rules, the nftables rule, and the pinned `claude`
+   under `/opt/asf/harness/<version>/`. The first time, it pins the latest Claude Code. Use
+   `--claude-version <x.y.z>` to choose a version.
+3. **Postgres.** Starts a private PostgreSQL 16 in `~/.local/share/asf/pg`. It listens on a unix
+   socket in a 0700 folder and has no TCP port. Setup migrates it and creates the service's role.
+4. **GitHub App.** Opens GitHub's "new App" page with the permissions already filled in. On that
+   page you:
+   - type a name;
+   - tick **Enable Device Flow** and keep "Expire user authorization tokens" ticked;
+   - create the App, generate a private key, and install the App on your repositories.
+
+   Then paste the App ID, the client ID and the path of the downloaded `.pem` file. Setup copies
+   the key to `~/.config/asf/github-app.pem` (0600). After that, delete the download.
+5. **claude login.** Run the command setup prints, sign in, check `/status`, and exit:
+   `limactl shell asf sudo -iu asf-run claude`
+6. **Extra usage.** Check claude.ai → Settings → Usage and type `off` to confirm that extra
+   usage is off. Setup stores the date. Until you confirm, no run starts.
+7. **Slack** (optional, about 5 minutes; `--no-slack` skips it). Paste the printed manifest into
+   Slack ("Create New App" → "From an app manifest") and install the app. Create an app-level
+   token with the scope `connections:write`. Then give setup the bot token, the app-level token
+   and your member ID (the tokens are read without echo). Setup reads the workspace from Slack,
+   writes `~/.config/asf/slack.yaml` (0600) and sends a test message to your DM.
+8. **Service config.** Writes `~/.config/asf/service.yaml` (0600) once nothing is missing, and
+   checks it with the service's own loader. The control repo is set by `--init-repo`, so the
+   first full run asks you to do that.
+9. **User service** (optional). Installs a launchd agent (macOS) or a `systemd --user` unit
+   (Linux), so the factory starts when you log in.
+10. **`factory status`.** Shows the factory's health.
+
+Then prepare each repository:
+
+```sh
+./scripts/poc-setup.sh --init-repo ~/src/my-app
+```
+
+- **Rulesets.** It shows the three rulesets (`github/rulesets/`) and, after you confirm, applies
+  them through your own `gh` session. Running it again updates them in place.
+- **Branch `asf-init`.** It writes the branch from the default branch on origin, using git
+  plumbing only, so your working tree and your current branch are not touched. The branch holds:
+  - `.factory/` (three files, validated with `factory validate` first);
+  - `CODEOWNERS` (`* @you`);
+  - an `AGENTS.md` stub;
+  - a read-only `permissions` block on each workflow that has none.
+
+  An existing `.factory/` or `AGENTS.md` is left as it is. The first repository you prepare
+  becomes the control repo.
+- **CI credential check.** It runs the check of plan §11 with the service's own code and prints
+  `file:line rule fix` for each failure. The CODEOWNERS and workflow failures clear once
+  `asf-init` is merged.
+- **Push.** It asks whether to push `asf-init` (`--push` pushes without asking). Open the pull
+  request and merge it yourself as repository admin. Ruleset 1 lets an admin bypass in
+  pull-request mode.
+
+The model ID for `tier/coding-mid` is asked once (default `claude-opus-5-5`) and is write-once
+afterwards. You can set it with `--model-id`.
+
+## 3. Every day
+
+```sh
+factory up                 # Postgres, VM, service on 127.0.0.1, Slack door if set up (or the user service)
+factory status             # applied .factory commit, harness pin, VM probe, CI check: all "ok"
+cd ~/src/my-app
+factory request --wait "Add a --json flag to the export command"
+factory status ASF-1 --watch
+factory needs-you
+factory start ASF-2 --agent claude
+factory retry ASF-3 · factory kill ASF-3 · factory pause · factory resume
+```
+
+The CLI command `factory up` runs `scripts/poc.sh up`. The script itself has more commands:
+- `scripts/poc.sh down` stops the service and the Slack door; `down --all` also stops Postgres
+  and the VM.
+- `scripts/poc.sh status` shows which local processes are running.
+- `scripts/poc.sh install-service` and `uninstall-service` add or remove the user service.
+
+The logs are `~/.local/share/asf/logs/service.log` and `slack.log`. The service and the door
+start with a clean environment: `HOME`, `PATH`, `LANG`, `USER`, `LOGNAME` and `TMPDIR` only.
+Nothing else from your shell (such as `GITHUB_TOKEN` or `ANTHROPIC_API_KEY`) reaches them.
+
+## 4. Files
+
+| Path | What | Mode |
+|---|---|---|
+| `~/.config/asf/service.yaml` | Service config: names files, never holds a secret | 0600 |
+| `~/.config/asf/api-token` | Loopback API bearer token (CLI, door, launcher) | 0600 |
+| `~/.config/asf/github-app.pem` | GitHub App private key | 0600 |
+| `~/.config/asf/user-token` | 8-hour GitHub user token from device flow (CLI only) | 0600 |
+| `~/.config/asf/slack.yaml` | Slack workspace ID, member ID, bot and app-level tokens | 0600 |
+| `~/.config/asf/vm_ed25519`, `vm_known_hosts`, `ssh_config` | The service's runner login to the VM | 0600 |
+| `~/.config/asf/setup/` | Setup's answers, one value per file (App ID, client ID, key path, owner, control repo, harness version, model ID, extra-usage date) | 0600 |
+| `~/.local/share/asf/pg/` | Postgres data and socket (`run/`) | 0700 |
+| `~/.local/share/asf/mirrors/` | The service's bare mirrors | 0700 |
+| `~/.ssh/config` | Setup adds one line at the top: `Include ~/.config/asf/ssh_config` | |
+
+Environment overrides: `ASF_PG_DIR`, `ASF_PG_PORT` (it names the socket only), `PG_BIN`,
+`ASF_API_PORT`, `ASF_MCP_PORT`, `ASF_DAILY_RUN_CAP`. Set them when you run setup; setup records
+them.
+
+## 5. Changing things
+
+- **Upgrade `claude`.** Run `./scripts/poc-setup.sh --claude-version <x.y.z>`. Then change
+  `runners.default.harness.version` in the control repo's `.factory/factory.yaml` and merge that
+  pull request yourself. Runs refuse until the two match (invariant 4).
+- **Rotate the Slack tokens.** Create new ones in Slack, then run `./scripts/poc-setup.sh --redo slack`.
+- **Other GitHub App, new key.** Run `./scripts/poc-setup.sh --redo github`.
+- **Re-provision the VM** (for example after editing `vm/`): `--redo vm`. To start over:
+  `limactl delete asf`, then run setup.
+
+## 6. Troubleshooting
+
+| Symptom | Fix |
+|---|---|
+| `core is not built` | `pnpm install --frozen-lockfile && pnpm build` in `core/` |
+| `PostgreSQL 16 binaries not found` | Install them, or `export PG_BIN=/path/to/pg16/bin` |
+| `Postgres did not start` | Read `~/.local/share/asf/pg/postgres.log`. A stale `postmaster.pid` after a crash: `scripts/poc.sh down --all`, then `factory up` |
+| `limactl create failed` | Read `~/.local/share/asf/run/limactl-create.log`. Linux: check that `qemu-system-*` is installed and that you can open `/dev/kvm` |
+| `provisioning failed` | Read `~/.local/share/asf/run/provision.log`. The VM needs internet access for apt and npm |
+| `ssh asf-ctl@asf-vm list` fails | Check that `~/.ssh/config` starts with the Include line and that `~/.config/asf/ssh_config` exists (`factory up` rewrites it). `ssh -v asf-ctl@asf-vm list` shows the step that fails |
+| `factory status`: VM probe `host-reachable` | The nftables rule is not loaded in the VM: `limactl shell asf sudo systemctl status asf-nftables`. No run starts until the probe passes |
+| `factory status`: pin mismatch | The VM's `claude` and `.factory/factory.yaml` disagree; see "Upgrade `claude`" |
+| Rulesets refused (403/422) | A private repository of a personal account needs GitHub Pro; or you are not an admin |
+| CI check `branch-app-bypass` or `probe-ref-created` | Run `--init-repo` again to re-apply the rulesets |
+| `branch asf-init exists with commits setup did not write` | Rename or delete your own `asf-init` branch, then run again |
+| Slack door does not start | `~/.local/share/asf/logs/slack.log` has a one-line reason (file mode, a token for another workspace) |
+| `cannot reach the factory service` | `factory up`; then read `service.log` |
+
+## 7. What spike S0 checks, and what setup assumes until then
+
+Spike S0 (plan §5) runs by hand on your machine before the build. Until its results are in
+`spikes/s0/RESULTS.md`, setup takes the safer choice:
+
+| S0 question | Setup assumes | If S0 says otherwise |
+|---|---|---|
+| 1. Headless permission mode | `dontAsk`, never `bypassPermissions` | Stop the project |
+| 3. Auto-update switch, login keep-list | `DISABLE_AUTOUPDATER=1` and `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1` in `vm/skel`. The harness is root-owned, so `claude` cannot update itself. The login check looks for `~/.claude/.credentials.json` | Edit `vm/skel` and the runner's keep-list, then `--redo vm` |
+| 4. Host closed from the VM; `ssh -R` carries MCP | `plain: true`, `mounts: []` and the nftables rule. DNS goes only through the VM's local resolver (127.0.0.53) | Fix `vm/lima.yaml` or `vm/nftables.conf` before wave 3 |
+| 5. Rulesets, admin bypass, device flow | The shapes in `github/rulesets/` | Adjust ruleset 1 |
+
+## 8. Manual acceptance (only on your machine)
+
+CI runs `poc-setup.sh --no-github` twice in a job that has no Lima and no GitHub. Only you can
+check the rest:
+
+- [ ] A clean run of §2 on **macOS** and on **Linux**, each ending with `factory status` all
+      `ok`, in under 60 minutes.
+- [ ] Setup run a second time changes nothing and reports every step `ok`.
+- [ ] `--init-repo` on a throwaway repository: the three rulesets appear under Settings → Rules.
+      You merge `asf-init` as admin. The CI credential check then passes in `factory status`.
+- [ ] From the VM, the host's ports do not answer. Run
+      `limactl shell asf sudo -u asf-run curl -m 3 http://192.168.5.2:7461` (it must fail), and
+      `factory status` must show the VM probe `ok`.
+- [ ] A search of the VM finds no forge token and no Slack token. Run
+      `limactl shell asf sudo grep -rIl -e ghs_ -e ghu_ -e xoxb- -e xapp- / --exclude-dir=proc --exclude-dir=sys`;
+      it must print nothing.
+- [ ] A file planted in `/home/asf-run` is gone at the next step, and `kill` leaves no `asf-run`
+      process (`limactl shell asf pgrep -u asf-run` prints nothing).
+- [ ] `factory up` with the user service installed starts the service after a logout and login.
+- [ ] Slack: the test message arrives. A `request` from your DM reaches its merge post, with
+      accept done on the CLI. A message to the app in a channel does nothing.
+- [ ] Your sheet has the exception rows for decisions 47 and 55, with the plan, the date and
+      "extra usage off".
