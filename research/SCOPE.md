@@ -77,6 +77,6 @@ Everything the factory must cover, with a traffic light per item. Updated with e
 | Business | Two delivery lines on one core | 🟢 | ADR-0001 |
 | Business | Vendor neutrality | 🟢 | ADR-0002 |
 | Business | Team and operator model | 🟢 | F-020 (first hires are yours) |
-| Business | Pricing | 🔴 | Q4, Q12 |
-| Business | Demand and competitors | 🔴 | Q11, Q12 |
-| Business | Evidence from small companies | 🔴 | Q13 |
+| Business | Pricing | 🔴 | Q4, Q12 (research in progress) |
+| Business | Demand and competitors | 🔴 | Q11, Q12 (research in progress) |
+| Business | Evidence from small companies | 🔴 | Q13 (research in progress) |
