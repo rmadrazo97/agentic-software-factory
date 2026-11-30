@@ -1,120 +1,126 @@
-# Client Delivery: Heartbeat and Handover — Design Draft v0
+# Client Delivery: Heartbeat and Handover
 
-> Status: **draft for review** · 2026-11-30 · Closes the scope items "Handover and client understanding" (Q6, Q20) and "Weekly heartbeat: 7–8 numbers instead of status reports" (F-005, Q15). Research: S-422 to S-435, with S-014, S-057, S-147; F-003, F-005, F-006. Builds on: [telemetry](../telemetry/README.md), [signals](../signals/README.md), [context](../context/README.md), [new-product](../new-product/README.md), [onboarding](../onboarding/README.md), [agents](../agents/README.md), [factory-as-code](../factory-as-code/README.md), [operator model](../operator-model/README.md), [vision](../01-vision.md), [decisions](../decisions/README.md). *(spike)* marks a mechanism with no source record yet.
+> Final design, 2026-11-30, from [draft v0](drafts/v0.md) and reviews A, B, C in `drafts/`. Closes "Handover and client understanding" (Q6, Q20) and "Weekly heartbeat" (F-005, Q15). Research: S-422 to S-435, S-014, S-057, S-147. Fits F-003, F-005, F-006, [telemetry](../telemetry/README.md), [signals](../signals/README.md), [onboarding](../onboarding/README.md), [new-product](../new-product/README.md), [operator model](../operator-model/README.md), [runtime](../runtime/README.md), [cost](../cost/README.md) and [code health](../code-health/README.md). "Ours" marks a default with no source; *(spike)* marks behaviour not yet proven.
 
 ## Summary
-Two things a client sees from us, both built from what the factory already records.
+The client sees two things from us, both built from what the factory already records.
 
-- **The heartbeat** is eight numbers per app in the weekly digest. Speed is never shown without stability. Each number is computed from recorded events and set beside the client's own "before" from onboarding. Nobody fills in a survey, and nobody is ranked.
-- **Handover** is judged by one question: can the client's own people handle a change request without us? Documents do not answer it. Four exit checks do, and each is an ordinary work item that a client person completes.
-- **The client keeps everything**: code, factory definition, context, packs, the service image, the run log, the accounts.
-- **An installed factory stays alive** while two client people own it, use it and merge its updates.
+- **The heartbeat** is at most eight numbers per app, at the top of the weekly digest. **This design is its only home**: cost and code health define inputs, and no other design adds a standing weekly number. Speed is never shown without stability. A "before" is shown only where it is computed by the same rule.
+- **Handover** is not a phase. From month one, client people lead changes and run the "Needs you" queue. Three exit checks and one `CODEOWNERS` line confirm it, recorded in the existing `HANDOVER.md`.
+- **Nothing is produced at exit.** The client holds the dump, the image and the handover file from week one, so an abrupt exit loses nothing.
+- **A factory with no owner stops merging alone.**
 
-Spec delta: none. New surface: one digest block, one skill, one plain-git script.
+Spec delta: none. New surface: one digest block, two digest lines, one fixed merge rule, one invariant. No skill and no script beyond the heartbeat's.
 
 ## Service vs skill
-**The service** computes the heartbeat with one fixed script and shows it in the digest. It enforces nothing new. **The `core:handover` skill** drafts the exit work items, writes teach-back questions from `context/`, and fills the `HANDOVER.md` template. **People** lead the changes, judge the teach-back and sign the exit.
+**The service** computes the heartbeat with one fixed script, shows it in the digest, and applies the no-owner rule. **Skills:** none new; the `HANDOVER.md` template in `core:new-product` gains one section. **People** lead changes, do the teach-back, and merge the exit pull request.
 
 ## The heartbeat
-Coram replaced status reports with seven or eight weekly numbers, each with a defined "good" [S-057]. Ours are chosen to pull against each other, so that no single number can look good while the system gets worse [S-433].
+Coram replaced status reports with seven or eight weekly numbers [S-057]. Ours pull against each other, so none can look good while the system gets worse [S-433].
 
-| # | Number | Computed from | Onboarding "before" |
+| # | Number | Rule | Before |
 |---|---|---|---|
-| 1 | **Changes released** per week | "released in `<app>@<version>`" comments from the client's release step (signals) | Merge frequency; deployment frequency where deploy events existed |
-| 2 | **Lead time**, accepted brief to released: median and p75 | `brief.accepted` in the run log; the release step's completion time on the tracker item | DORA change lead time where deploy events existed; else none, and the report says so |
-| 3 | **Change fail rate**: releases rolled back or reverted ÷ releases | "rolled back" comments; forge reverts carrying the same `Refs:` key | Revert and hotfix rate |
-| 4 | **Change size**: median changed lines per merged pull request | Forge | Change size |
-| 5 | **Review load**: pull requests waiting on a person ÷ `maxOpenPRs`, and median wait from ready to first human review | Forge timestamps; the lane's `maxOpenPRs` | Review wait |
-| 6 | **Acceptance**: factory pull requests merged within 14 days ÷ opened | Forge; run link stamped on each pull request | None: new with the factory |
-| 7 | **Cost per merged change** | Run cost in the run log, summed per work-item key ÷ merged keys | None |
-| 8 | **Spend on unmerged work**: share of the week's cost on items closed unmerged or open past 30 days | The same, joined to forge state | None |
+| 1 | **Changes released** | Work items completed in the window and not reopened. Item status through the tracker door | None |
+| 2 | **Lead time**, median | From `brief.accepted`, or from run start on event-triggered lanes, to item completion | None |
+| 3 | **Change fail rate** | Merged changes reverted or hotfixed ÷ merged changes, by onboarding's rule; after install, reopened items are added | Yes |
+| 4 | **Review wait**, median | Pull request ready to first human review [S-147, S-435] | Yes |
+| 5 | **Merge rate** | Factory pull requests that needed a person, merged within 30 days ÷ opened [S-435]. Auto-merged ones are excluded | None |
+| 6 | **Model cost per accepted change** | As [cost](../cost/README.md) defines it: proxy-log tokens of every run, failed ones included, ÷ accepted changes | None |
+| 7 | **Review minutes per accepted change** | As cost defines it *(cost spike 2)* | Yes |
+| 8 | **Health-gate trips** | Failed `code-health` checks, as [code health](../code-health/README.md) defines them | None |
 
 **Rules**
-- **Speed with stability.** Numbers 1 and 2 are always rendered with 3 and 4. Size is how AI output turns into instability [S-431]; one vendor data set found review time up 91% and change size up 154% at high adoption [S-434], and agent pull requests waited 5.3 times longer for pickup [S-147, S-435].
-- **Against the client's own baseline**, never against vendor bands or DORA's survey tiers [S-431, S-432]. The baseline is the onboarding report, in the client's git. A number with no "before" says so; its first four weeks become the reference.
-- **Per app, never blended**; lanes are a breakdown [S-432]. **Never per person**: rows are grouped by app and lane, and telemetry holds only opaque IDs [S-430, S-433].
-- **No self-reported time saved.** Developers who felt 20% faster were measured 19% slower [S-429]. The footer reads: "measured from events; not a with-and-without-AI comparison".
-- **Medians and p75**, because times are skewed [S-435].
-- **Cost.** The service reads its own run log, never Langfuse: the ingest key cannot read, and traces are never read back (decision 26). Langfuse's session view, keyed by work item, is the link for detail. On a flat-rate plan the figure is the harness's notional cost, and the digest labels it so.
-- **What it cannot show:** understanding. Velocity and DORA numbers are blind to comprehension debt [S-014]. The exit checks below cover that.
+- **Eight is the cap.** Other designs get event lines (shown only when a threshold trips, such as 80% of the monthly budget) and detail behind each number's link: p75, waste by reason, cache share, debt left, change size.
+- **Speed with stability.** Numbers 1 and 2 are always rendered with 3, and 5 beside 3, so rubber-stamping shows [S-431, S-434].
+- **Like-for-like baseline.** At install the same script runs once over the pre-install history and commits the result beside the onboarding report. Only 3, 4 and 7 have inputs from before. For the others the first four weeks become the reference, and the block says so. The one asymmetry (reopened items in 3) can only count against us. No vendor bands, no survey tiers [S-431, S-432].
+- **Release data.** Completion is read as item status, so the client's CI release step and a tracker's native releases count alike. A cross-app item counts when a person completes it (decision 21). A rollback reopens the item (signals): it leaves 1 and joins 3. With no release step, 1 and 2 read "no release data", never zero. The service still reads no deploy event.
+- **Small counts.** Every number shows its count. Under 10 events in the week, the window is the last four weeks. Under 10 there too, the block shows counts and totals only (this replaces cost's five).
+- **No per-person numbers.** A lane breakdown needs three people active in it; otherwise it rolls up to the app. Numbers 4 and 7 need three reviewers in the window, or they are hidden: at Solo the block has six numbers. Rows carry opaque IDs only (telemetry) [S-430, S-433].
+- **Cost.** The service reads its own per-run sums (cost invariant 1), never traces (decision 26). On a flat-rate plan number 6 is labelled "at list price, not a bill". If telemetry spike 1 fails it is labelled "harness-reported".
+- **Every run counts** in 6, with or without a work item; replay spend stays apart (cost).
+- **No self-reported time saved** [S-429]. Footer: "measured from events; not a with-and-without-AI comparison".
+- **Readers.** The block shows only apps the reader can read on the forge, cost included.
 
-**Where it shows.** One block at the top of the weekly digest, at every door (CLI, MCP, chat), for apps the reader can read on the forge. The digest already carries the "Needs you" items; the weekly meeting is built on it (operator model). No dashboard and no store: the script recomputes from the run log (rows kept 12 months), the forge and the tracker.
+**A miss.** Number 3 or 4 worse than its reference for two windows, each with at least 10 events, adds one line naming the lever: lower `maxOpenPRs` or shrink `mergeTiers.autoMerge`. Code health's "trend worsens" line is this line. A person makes the change by pull request.
 
-**A miss.** A fail rate above baseline, or review load above 1.0, for two weeks adds one line that names the lever: lower `maxOpenPRs` or shrink `mergeTiers.autoMerge`. A person makes that change by pull request. Nothing changes by itself.
+**No store, no dashboard.** The script recomputes from the run log (rows kept 12 months), the forge and the tracker door. Understanding is not measurable this way [S-014]; the exit checks cover it.
 
 ## Handover
-A program stays alive only while people hold its theory and can answer modification requests [S-422]. Agents may draft intent (decisions, context), but shared understanding must be rebuilt by people, and merging a document is not proof of it [S-427, S-014]. So the exit is a set of work items in the client's tracker, each with an accountable client person [S-424].
+A program lives while people hold its theory [S-422]; merging a document proves nothing [S-427, S-014]. There is no handover phase [S-424]: the work below starts in month one, and exit only confirms it.
 
-| Exit check | What the client does | Evidence | Source |
-|---|---|---|---|
-| **Client-led change**, one per app | A named owner takes a real request from brief to release through their own door. We advise only | The item's run links and release comment | S-422, S-424 |
-| **Teach-back**, one per app | The owner sketches their area, then explains one agent-written change (plan, how it was verified) and one decision record. One of us checks it against `context/system-map.md` and the run's evidence. Gaps become raised context gaps | Checklist in the handover pull request | S-427, S-428 |
-| **Reverse-shadow window** | Client owners run the "Needs you" queue as primary; we watch. The window includes one Policy change, one pack-update merge and one emergency-key drill | Digest for the window; drill result | S-425 |
-| **Bus-factor script** | Plain git plus the forge, in the core pack. Per app and for `.factory/**` it counts the people who **led or merged** changes, not commit authors, since agents write most commits. Pass: at least two client people, both with merge rights | Script output: counts, no names | S-426 |
+| Exit check | What the client does | Evidence |
+|---|---|---|
+| **Client-led change**, one per app | A named owner takes a real request from brief to release through their own door. We advise only | The item's run links |
+| **Teach-back**, one per app | The owner explains one agent-written change and one decision record. Questions come from `ask` (context). Gaps become raised context gaps | "Done, date" and the gap links. No grading in git |
+| **Client primary** | Client owners run "Needs you" as primary for a window that includes one Policy change, one pack-update merge and one drill [S-425] | The window's digests |
+| **Two owners** | `CODEOWNERS` for `.factory/**` names two client people, each of whom led a client-led change | The file |
 
-Before the window closes, the owner merges one "next intentions" decision record [S-423]. Evidence lands in one pull request that updates `HANDOVER.md` (new-product) with three sections: code, engineering, process [S-424]. An existing codebase gets the same file.
+- **Record.** `HANDOVER.md` exists from onboarding (new-product; `core:onboard` proposes the same file for an existing codebase). Its template gains one section: the four checks, the owners, where the dump and image live, and next intentions [S-423].
+- **No bus-factor script.** Checks 1 and 4 prove the same thing, and the measure is unproven on agent-written repos [S-426].
+- **Exit with open checks is allowed.** They are listed in `HANDOVER.md`, and the exit pull request empties `mergeTiers.autoMerge`. The client merges it; widening again is their own pull request.
 
-**Honest limits.** The bus-factor measure was built for human commits and is unproven on agent-written repos [S-426]. The teach-back evidence comes from students using a chat assistant [S-428]. No source gives a tested exit threshold [S-424]. A solo founder cannot reach two owners: the script records the gap, and the founder names a backup person.
-
-## What the client keeps
-Everything that runs (value 9):
-
-| Asset | Where it lives |
-|---|---|
-| Code, `AGENTS.md`, `context/**`, decisions | The client's repos |
-| `.factory/`: policies, skills, lock | The client's control repo |
-| Packs | The client's mirror, one `packs.allow` line (factory-as-code) |
-| Service image | A pinned, self-hostable image (vision §11.3) |
-| Run log | Postgres on the client's host; on Line A, a dump at exit |
-| Traces and cost history | The client's Langfuse organisation |
-| Forge, platform and vendor accounts | Client-owned organisations |
-| Emergency key | The client's vault (operator model) |
-| Baseline and heartbeat | The onboarding report in git; recomputable from the above |
-
-If the service stops, context and skills are plain Markdown that any coding agent reads (context).
+## Continuous export
+- **Dump.** The nightly encrypted dump (runtime) goes to client-held storage on both lines, and the client's vault holds the dump key beside the emergency key. Each 90-day drill (operator model 6) also decrypts and lists the latest dump.
+- **Image.** The pinned image sits in the client's registry beside its pack mirror from week one (vision §11.3).
+- Everything else already lives in the client's repos, forge, tracker and backend organisation (value 9). Context and skills are plain Markdown any coding agent reads.
 
 ## After we leave (Q20)
-Abandoned projects survived in 41% of cases, and mostly when someone who **used** the project and had push access took over [S-426]. A platform that carries the practice needs far less handover per app [S-425]. So:
+New maintainers of surviving projects were mostly people who used them [S-426].
 
-1. **Two owners.** `CODEOWNERS` for `.factory/**` names two client people. The bus-factor script runs quarterly in the client's CI.
-2. **Updates stay pull requests.** Pack, image and runner updates arrive as pull requests the client merges (security, agents). With no upstream, the factory runs on its pins, and the digest lines that already exist (`patch.stale`, `retiresOn`) say what is ageing.
-3. **Use is visible.** Zero released changes for four weeks is a digest line.
-4. **The drill continues**: emergency key and kill switch, every 90 days.
-5. **B3 Factory Care is optional.** It supplies updates and a responsive maintainer; the factory does not need us in order to run.
+1. **No owner, no auto-merge.** If no person in `CODEOWNERS` for `.factory/**` has merged a pull request or accepted a brief for **8 weeks** (ours), or the file names nobody, the service decides every merge as approve-merge. One digest line and one chat notice say so. An owner's next merge lifts it. Runs continue; pull requests queue under `maxOpenPRs`.
+2. **Duties have doers.** The two owners hold the drill; "days since last drill" is the alarm (operator model).
+3. Updates stay pull requests (security, agents). B3 Factory Care is optional.
+
+## Invariants
+Existing: decision 26; telemetry 1 to 3; signals 1; cost 1; always-human `.factory/**`; operator model 6. New:
+1. With no active owner of `.factory/**`, nothing auto-merges.
 
 ## Defaults per size
 | | Solo (1–5) | Startup (5–30) | SMB (50–150) |
 |---|---|---|---|
-| Heartbeat | One app; CLI or chat | Per app; chat; weekly meeting | Per app and lane; client's on-call sees 3 and 5 |
-| Client-led change | One, by the founder | One per app | One per app and area owner |
-| Teach-back | 30 minutes | One hour per app | Per area |
-| Reverse shadow | 1 week | 2 weeks | 4 weeks |
-| Bus factor | Founder plus a named backup | 2 with merge rights | 2 per app and for `.factory/**` |
-| Line | A: checks at contract end | A or B | B: checks close B2 Calibrate |
-
-## New surface
-One digest block (eight lines and a footer) from one fixed script; one skill, `core:handover` (checklist, teach-back questions, the `HANDOVER.md` template moved from `core:new-product`); one plain-git script; two digest lines (miss, no use). No component, kind, field, store, event or door action. Named uses: the owner's two scope items, F-005, F-006 implication 6.
+| Window | Rolling four weeks | Weekly, counts shown | Weekly |
+| Breakdown | App; six numbers | Lane at three people | App and lane |
+| Client-led change | One, by the founder | One per app | Per app and area |
+| Client primary | 1 week | 2 weeks | 4 weeks |
+| Second owner | A named backup who holds the emergency key and does one drill before exit | Second owner | Two per app |
+| Checks confirm | Line A: from month one | A or B | B: close of B2 Calibrate |
 
 ## Values check
 | # | Test | Result |
 |---|---|---|
-| 1 | Surface counted, tied to named uses | Pass: list above |
-| 2 | Own tool, same actions on every door | Pass: the digest at every door; exit checks are tracker items |
-| 3 | Vendor replaceable by configuration | Pass: numbers come from the run log, forge and tracker seams; none from Langfuse |
-| 4 | Nothing written that a proven project provides | Pass: DORA definitions, git, the forge API; one small script each |
-| 5 | Holds if the agent is fooled | Pass: fixed scripts over service records; cost uses numbers reported by the harness, labelled as such |
-| 6 | Finishes alone; widening needs a human merge | Pass: nothing waits on the heartbeat; a miss only suggests a pull request |
-| 7 | Non-engineer, no local setup | Pass: the digest in chat; a client-led change through any door |
-| 8 | Evidence from an executed run | Pass: every number is computed from events; exit checks cite runs and releases |
-| 9 | Client holds and understands it | Pass, with the solo limit above: holding is the table, understanding is the four checks |
+| 1 | Surface counted | Pass: Summary. Uses: the two scope items, F-005, F-006 |
+| 2 | Doors | Pass: the digest at every door; checks are tracker items |
+| 3 | Seams | Pass: run log, forge and tracker door; nothing from the backend |
+| 4 | Borrow | Pass: forge and tracker data, onboarding's rules; one script |
+| 5 | Fooled agent | Pass: cost from the proxy log; the no-owner rule only narrows |
+| 6 | Autonomy | Pass: nothing waits on the heartbeat; lifting the rule takes a human merge |
+| 7 | Non-engineer | Pass |
+| 8 | Evidence | Pass: every number has its count and links to runs |
+| 9 | Client owns | Pass for holding. **Exception at Solo** for "understands": one owner plus a backup ([values exceptions](../decisions/README.md)) |
 
-## Spikes before build
-1. Completion time of a tracker item, read through the tracker door.
-2. "Led or merged" from forge data, on one agent-heavy repository.
-3. One heartbeat computed by hand for our own factory.
+## Decisions from review
+| Issue | Reviewer | Decision | Why |
+|---|---|---|---|
+| Cost from the harness | A | Cost's proxy-log definition | Value 5 |
+| Two heartbeats, twelve numbers | A, B | One block here, capped at eight | One home |
+| Change size, unmerged spend, open ÷ cap, p75 | B | Cut to detail | Gated, or already inside 5 and 6 |
+| Lead-time start on event lanes | A | Run start | No accept exists there |
+| Native releases, cross-app, rollback | A | Item status and reopen | Already at the tracker door |
+| Unlike baselines | A, C | Same script on both sides, or none | Honest as contract proof |
+| Small counts | C | Count shown; minimum 10 | No panic line |
+| Per-person at small sizes | C | Roll up or hide under three | S-430 |
+| `core:handover`, template move | A, B | Extend the existing template | Runs once; fixed list |
+| Bus-factor script, quarterly job | B | Cut | Checks 1 and 4 cover it |
+| Line A abrupt exit | C | Dump and image client-held from week one | Value 9 |
+| Solo backup | C | Holds the key, one drill; exception recorded | A name is not an owner |
+| Never-owning client | C | Start in month one; exit empties auto-merge; 8-week rule | An end state; thin wins over a deadline |
+| "14 days"; S-426 misread; vision §11.3 | A | 30 [S-435]; corrected; cited as a constraint | Sources |
 
-## Owner questions (business, not decided here)
-1. Is passing the exit checks a contract term, and who pays for the client's hours?
-2. May a solo founder exit with one owner and a named backup?
-3. Is the heartbeat the proof of value in the contract (Q15), or information only?
-4. Does a Line A exit include the image and run-log dump at no charge?
+## Spikes
+1. Item completion and reopen times through the tracker door.
+2. One heartbeat computed by hand for our own factory.
+
+## Owner questions (business)
+1. Are the exit checks a contract term, and who pays for the client's hours?
+2. Is the heartbeat the contract's proof of value (Q15), or information only?
+3. On what terms does a departing client keep the image (vision §11.3)?

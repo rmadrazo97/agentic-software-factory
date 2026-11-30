@@ -55,7 +55,7 @@ v1 ships **no stack packs**: one **replaceable reference file** in the skill, fo
 | `pitch.md` | Skill; owner approves | Replaces draft's `brief.md` and `product.md` |
 | `AGENTS.md` | `core:onboard`, once | Outside the framework's own block where one exists. No `tech.md` or `structure.md` |
 | Specs 1 and 2 | F-008 spec skill | Skeleton, baseline |
-| `HANDOVER.md` | Spec 2 | Accounts and owners; plans and prices against the hosting ceiling; rollback and restore commands (a rollback pauses auto-deploy on Render and Vercel [S-383]); one exit line per bought service (user export, `pg_dump`) |
+| `HANDOVER.md` | Spec 2 | Accounts and owners; plans and prices against the hosting ceiling; rollback and restore commands (a rollback pauses auto-deploy on Render and Vercel [S-383]); one exit line per bought service (user export, `pg_dump`); the exit section of [delivery](../delivery/README.md) |
 
 ## Baseline checklist
 A file in the skill, not a readiness gate. Items: SHA-pinned CI with a `permissions` block; Dependabot; error tracking with a test error and `dataCollection` set [S-385]; health check; JSON logs and OpenTelemetry export; scheduled `pg_dump` until go-live [S-386]; a forked ASVS Level 1 list [S-381, S-387]. Bought auth covers most of the 28 auth, session, token and OAuth items among the 70 at Level 1, about 40%. The rest (headers, server-side authorisation, uploads) are checked in the app. ASVS excludes backups, so they are separate items. Secret scanning and CodeQL are free only on public repos [S-382].
