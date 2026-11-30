@@ -154,6 +154,7 @@ const configView = ACTIONS.config.output.parse({
   lanes: { development: { maxOpenPRs: 2 }, attended: { maxOpenPRs: 2 } },
   dailyRunCap: 10,
   paused: false,
+  session: { kitText: 'Session kit.\n', mcpUrl: 'http://127.0.0.1:7462/mcp' },
 });
 
 function stubApi(status: () => ActionOutput<'status'>, openSessionPrs = 1): LauncherApi & { calls: string[] } {

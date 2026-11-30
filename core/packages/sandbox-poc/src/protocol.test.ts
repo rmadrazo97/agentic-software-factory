@@ -143,13 +143,13 @@ describe('sshChannel', () => {
       '--',
       'asf-ctl@vm',
     ]);
-    expect(ch.execPrefix?.slice(-6)).toEqual([
+    expect(ch.execPrefix?.slice(-5)).toEqual([
       'ExitOnForwardFailure=yes',
       '-R',
       '127.0.0.1:7462:127.0.0.1:7462',
       '--',
       'asf-ctl@vm',
-    ].slice(-6) as string[]);
+    ]);
     expect(ch.execPrefix).not.toContain('ClearAllForwardings=yes');
     expect(sshChannel({ target: 'a@b' }).execPrefix).toBeUndefined();
   });
