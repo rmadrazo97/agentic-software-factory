@@ -123,7 +123,8 @@
       "id": "8",
       "name": "Launcher",
       "wave": "1",
-      "status": "in-progress"
+      "status": "done",
+      "tests": 45
     },
     {
       "id": "9",
