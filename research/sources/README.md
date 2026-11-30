@@ -42,7 +42,7 @@ The **inputs** of our research. One record per source, each with a permanent ID 
 | S-454 | [Where McKinsey—and Consulting—Go From Here (HBR IdeaCast, episode 1060)](talks/operator-a-hbr-ideacast-sternfels-mckinsey-agents-and-outcomes.md) | ✅ | Q32 |
 | S-500 | [Running data-driven evaluations of AI engineering tools (Engineering Enablement podcast, episode 92)](talks/value-a-dx-podcast-data-driven-evaluations-of-ai-engineering-tools.md) | ✅ | Q15 |
 
-## Articles, blog posts and guides (`articles/`), 135
+## Articles, blog posts and guides (`articles/`), 148
 
 | ID | Source | Status | Agenda |
 |---|---|---|---|
@@ -181,8 +181,21 @@ The **inputs** of our research. One record per source, each with a permanent ID 
 | S-512 | [World's Largest Brands Infected With Malware Via Optimizely (Report URI)](articles/xsec-reporturi-optimizely-script-compromise-2026.md) | ✅ | Q28, Q17 |
 | S-518 | [Introducing LangSmith Context Hub + "How to give your agent memory" + Managed Deep Agents docs: "Add memory" and "Add schedules" (LangChain)](articles/xchase-langchain-context-hub-memory-loop-and-managed-memory.md) | 🟡 | Q2, Q22 |
 | S-519 | [How we built LangChain's GTM Agent (+ "The components of building a company harness")](articles/xchase-langchain-gtm-agent-and-company-harness.md) | ✅ | Q22, Q9 |
+| S-523 | [Software development rate benchmarks, 2025–2026: Accelerance "Price Pressure and Performance: The New Equation for Global Dev Rates" (+ 2026 rates guide landing page), Clutch "Software Development Company Pricing Guide 2026", Techreviewer "Software development companies rates in 2025", and ITJobsWatch UK contract day rates for Software Engineer](articles/pricing-dev-rate-benchmarks-accelerance-clutch-itjobswatch-2026.md) | 🟡 | Q4, Q12 |
+| S-525 | [How managed service providers price: Kaseya "MSP Pricing: A Guide to Managed IT Services Pricing" (2023 Global MSP Benchmark data), ScalePad "2026 MSP Trends Report" (financial performance chapter) and N-able "MSP Pricing Guide: Security-Inclusive Tiers That Scale"](articles/pricing-msp-pricing-models-kaseya-scalepad-nable.md) | 🟡 | Q12, Q4 |
+| S-526 | [When agent pricing units move: Cursor "Clarifying our pricing" (July 2025), Replit "Effort-Based Pricing Recap" (July 2025) and The Register on Replit Agent 3 bills (September 2025), with ICONIQ "2026 State of AI: The Builder's Economy" on pricing-model mix](articles/pricing-agent-unit-pricing-backlash-cursor-replit-iconiq.md) | 🟡 | Q4, Q12 |
+| S-527 | [Pricing strategies in the era of AI: why hourly billing no longer works](articles/pricing-madewithlove-hourly-billing-in-the-ai-era.md) | ✅ | Q12, Q4 |
+| S-529 | [What small businesses actually spend on AI: Bluevine "2026 Small Business AI Trends Report" and Ramp AI Index "How much does it cost to be AI-pilled?" (June 2026)](articles/pricing-smb-ai-spend-bluevine-ramp.md) | 🟡 | Q12 |
+| S-533 | [Stack Overflow Developer Survey 2026: "AI" and "Work" sections (+ 2025 "AI" section: agents, trust and humans in the loop)](articles/market-stack-overflow-developer-survey-2026-2025-ai-and-work.md) | ✅ | Q12, Q11 |
+| S-534 | [Large Firms With at Least 20 Employees Biggest AI Users (U.S. Census Bureau, Business Trends and Outlook Survey)](articles/market-census-btos-ai-use-by-firm-size-2026.md) | ✅ | Q12 |
+| S-535 | [Once worth over $1B, Microsoft-backed Builder.ai is running out of money (TechCrunch) (+ Wikipedia "Builder.ai")](articles/market-builder-ai-collapse-2025.md) | 🟡 | Q12 |
+| S-536 | [AI slop is good for business if you know what you're doing (The Register) (+ Upwork "Reports Third Quarter 2026 Financial Results")](articles/market-vibe-code-cleanup-register-and-upwork-q3-2026.md) | ✅ | Q12 |
+| S-543 | [Thoughts On A Month With Devin](articles/smb-answerai-month-with-devin.md) | ✅ | Q13 |
+| S-555 | [Learning an expert's work by watching it: Contextual Inquiry (Holtzblatt & Beyer), "Cognitive Apprenticeship: Making Thinking Visible" (Collins, Brown & Holum) and "On Pair Programming" (Böckeler & Siessegger)](articles/shadow-b-apprenticeship-contextual-inquiry-cognitive-apprenticeship-pairing.md) | 🟡 | Q33 |
+| S-556 | [Observing employees in the EU: GDPR Art. 88, WP29 Opinion 2/2017 on data processing at work (WP249) and DPIA guidelines (WP248), German works-council co-determination (BetrVG §87(1) no. 6, with BAG case law and the ArbG Hamburg ChatGPT order), and the EU AI Act (Art. 5(1)(f), Annex III point 4, Art. 26(7))](articles/shadow-b-eu-workplace-monitoring-gdpr-art88-wp249-betrvg87-ai-act.md) | 🟡 | Q33 |
+| S-557 | [Observing employees in the US: New York Civil Rights Law §52-c, Connecticut §31-48d as replaced by Public Act 26-73, California's 2026 workplace-AI laws (SB 947, AB 1331, AB 1883, SB 951), and the NLRB's rescinded electronic-monitoring memo (GC 23-02 / GC 25-05)](articles/shadow-b-us-electronic-monitoring-ny-ct-ca-nlrb.md) | 🟡 | Q33 |
 
-## Papers (`papers/`), 63
+## Papers (`papers/`), 74
 
 | ID | Source | Status | Agenda |
 |---|---|---|---|
@@ -249,6 +262,17 @@ The **inputs** of our research. One record per source, each with a permanent ID 
 | S-514 | [Payment Page Security and Preventing E-Skimming: Guidance for PCI DSS Requirements 6.4.3 and 11.6.1 (PCI SSC information supplement, v1.0)](papers/xsec-pci-ssc-payment-page-security-6-4-3-11-6-1.md) | ✅ | Q28, Q17 |
 | S-515 | [Randomized Controlled Trials for Phishing Triage Agent](papers/xsec-bono-phishing-triage-agent-rct.md) | 🟡 | Q28, Q17 |
 | S-521 | [Agentic Context Engineering: Evolving Contexts for Self-Improving Language Models (ACE)](papers/xchase-ace-agentic-context-engineering-generator-reflector-curator.md) | 🟡 | Q22 |
+| S-537 | [AI Coding Agents on GitHub: Repository Popularity as a Hidden Confounder in the Acceptance of 2.4 Million Agent-Authored Pull Requests (+ AIDev dataset papers: "The Rise of AI Teammates in Software Engineering (SE) 3.0" and "AIDev: Studying AI Coding Agents on GitHub")](papers/smb-bhavnagri-repo-popularity-confounder-agent-prs.md) | 🟡 | Q13 |
+| S-538 | [Comparing AI Coding Agents: A Task-Stratified Analysis of Pull Request Acceptance (+ "On the Use of Agentic Coding: An Empirical Study of Pull Requests on GitHub" and "How Do AI Coding Agents Contribute to Software Development? An Empirical Study of Agentic Pull Requests")](papers/smb-task-class-acceptance-pinna-watanabe-mazloomzadeh.md) | 🟡 | Q13 |
+| S-539 | [Many SWE-bench-Passing PRs Would Not Be Merged into Main (+ "Research Update: Towards Reconciling Slowdown with Time Horizons", algorithmic vs holistic evaluation)](papers/smb-metr-maintainer-review-vs-test-pass.md) | 🟡 | Q13 |
+| S-540 | [SWE-Bench Pro: Can AI Agents Solve Long-Horizon Software Engineering Tasks? (+ OpenAI, "Why we no longer evaluate SWE-bench Verified" and "Separating signal from noise in coding evaluations")](papers/smb-swe-bench-pro-and-openai-benchmark-audits.md) | 🟡 | Q13 |
+| S-541 | [SWE-Lancer: Can Frontier LLMs Earn $1 Million from Real-World Freelance Software Engineering?](papers/smb-swe-lancer-freelance-tasks.md) | 🟡 | Q13 |
+| S-542 | [Test Coverage Analysis of Agentic Pull Requests (+ "Are 'Solved Issues' in SWE-bench Really Solved Correctly? An Empirical Study")](papers/smb-weak-tests-agent-pr-coverage-and-patchdiff.md) | 🟡 | Q13 |
+| S-544 | [Automating the Enterprise with Foundation Models (ECLAIR)](papers/shadow-a-eclair-automating-enterprise-foundation-models.md) | ✅ | Q33 |
+| S-545 | [WONDERBREAD: A Benchmark for Evaluating Multimodal Foundation Models on Business Process Management Tasks](papers/shadow-a-wonderbread-bpm-benchmark-sop-generation.md) | 🟡 | Q33 |
+| S-546 | [Agent Workflow Memory](papers/shadow-a-agent-workflow-memory.md) | 🟡 | Q33 |
+| S-547 | [Learning computer-use workflows from tutorials and screen-recorded videos: AgentTrek, Synatra, OS-Genesis, VideoAgentTrek, and inference-time learning from online videos](papers/shadow-a-learning-workflows-from-tutorials-and-videos.md) | 🟡 | Q33 |
+| S-553 | [Learning skills from agent experience: Voyager (skill library), Agent Workflow Memory, Letta "Skill Learning" and SkillLearnBench](papers/shadow-b-skill-libraries-voyager-awm-letta-skilllearnbench.md) | 🟡 | Q33 |
 
 ## Social posts (X, Hacker News) (`social/`), 10
 
@@ -265,7 +289,7 @@ The **inputs** of our research. One record per source, each with a permanent ID 
 | S-510 | [Proactive Defense: How our Software Factory Secures Itself (X post + X article by Kyle Mistele, Factory)](social/xsec-mistele-factory-proactive-defense-x-article.md) | ✅ | Q28, Q17 |
 | S-517 | [How to build a knowledge factory (X post + X article by Harrison Chase, LangChain)](social/xchase-chase-knowledge-factory-x-article.md) | ✅ | Q2, Q22, Q25 |
 
-## Platforms and repositories (`platforms/`), 273
+## Platforms and repositories (`platforms/`), 284
 
 | ID | Source | Status | Agenda |
 |---|---|---|---|
@@ -542,6 +566,17 @@ The **inputs** of our research. One record per source, each with a permanent ID 
 | S-516 | [Agentic alert triage in production SOC products: Microsoft Defender "Security Copilot Phishing Triage Agent" + Google Security Operations "Triage Agent"](platforms/xsec-microsoft-google-soc-triage-agents.md) | 🟡 | Q28, Q17 |
 | S-520 | [Open Knowledge Format (OKF) v0.3: specification, reference agent and `okf-generate` / `okf-consume` skills](platforms/xchase-open-knowledge-format-okf-v0-3.md) | 🟡 | Q2, Q22 |
 | S-522 | [Letta docs: "MemFS" (git-backed memory), "Memory & dreaming" and "Shared memory" + the paper "Sleep-time Compute: Beyond Inference Scaling at Test-time"](platforms/xchase-letta-memfs-dreaming-and-sleep-time-compute.md) | 🟡 | Q22, Q28 |
+| S-524 | [Productized "unlimited requests" development subscriptions: AgentFirst, Codirity and Autive pricing pages and FAQs, Figue "Best unlimited development subscriptions in 2026" (comparison of 11 offers), and GitStart's "only pay for code you merge" listing](platforms/pricing-productized-dev-subscriptions-agentfirst-codirity-autive.md) | 🟡 | Q12, Q4 |
+| S-528 | [How model costs are passed through to the payer: Zed "Pricing" (API list price +10%), Kilo Code "Pricing" (provider rates with no markup, 5% fee on credit purchases) and Standard Compute "Bill AI coding costs to clients" (key per client project)](platforms/pricing-model-cost-passthrough-zed-kilo-standardcompute.md) | ✅ | Q4, Q12 |
+| S-530 | [Claude Ship: Code Review, PR Steward and Claude Approvals (`.claude/approvals.yml`) + Code Review costs](platforms/market-claude-ship-code-review-steward-approvals.md) | ✅ | Q11, Q12 |
+| S-531 | [Cursor: PR Routing & Approval (`APPROVAL_POLICY.md`), Origin (Cursor's git forge, early beta), Projects and Automations (+ release notes, Nov 2026)](platforms/market-cursor-pr-routing-approval-origin-projects.md) | ✅ | Q11, Q12 |
+| S-532 | [OpenAI Codex docs ("Code review", "Auto-review", "Scheduled tasks", "Governance", "Pricing") + Google Cloud blog "Expanding Google Antigravity for enterprise customers" (with a cross-vendor competitor table)](platforms/market-codex-governance-and-google-antigravity-enterprise.md) | 🟡 | Q11, Q12 |
+| S-548 | [Task mining recorders: UiPath Task Mining and Microsoft Power Automate task mining (process mining capability)](platforms/shadow-a-uipath-microsoft-task-mining-recorders.md) | ✅ | Q33 |
+| S-549 | [Continuous desktop observation for AI agents: Skan AI (Agentic Operating Procedures, PRISM, privacy-first guide) and KYP.ai (private-by-design process intelligence)](platforms/shadow-a-skan-kyp-desktop-observation-privacy.md) | 🟡 | Q33 |
+| S-550 | [SOP-from-recording tools: Scribe (security page, Smart Blur), Tango (blur help articles), Loom AI workflows](platforms/shadow-a-scribe-tango-loom-sop-from-recording.md) | ✅ | Q33 |
+| S-551 | [Anthropic `skill-creator` (anthropics/skills) + "Skill authoring best practices" (Claude Platform docs)](platforms/shadow-b-anthropic-skill-creator-and-skill-authoring-practices.md) | ✅ | Q33 |
+| S-552 | [Mining a developer's own agent sessions: Claude Code `/insights` and auto memory, Lance Martin's "Claude Diary", and the rise and removal of Cursor Memories](platforms/shadow-b-session-mining-claude-insights-auto-memory-diary-cursor-memories.md) | 🟡 | Q33 |
+| S-554 | [Recording how people work: UiPath Task Mining (privacy controls, assisted vs unassisted recording) and asciinema (terminal recording)](platforms/shadow-b-uipath-task-mining-and-asciinema-recording-controls.md) | 🟡 | Q33 |
 
 ## Secondary: AI syntheses (`ai-syntheses/`), 12
 

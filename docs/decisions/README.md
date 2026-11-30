@@ -188,6 +188,18 @@ Business only. No design waits on these; some block a first paid install.
 5. Reword A1 Build from "fixed-scope milestones" to fixed time, variable scope (new-product)?
 6. Do we publish our own cost per accepted change as a sales reference? Only after cost spike 2, never dollars without minutes (cost).
 7. Names for the framework and the offers (vision §11).
+8. The two value terms: what the client is owed at "no better", and at "cannot tell or no history" (value; replaces delivery's question, Contracts 5).
+9. Any per-unit price at all? If so, the unit is cost's accepted change, listed by key (value).
+10. Which buyer first: tech-native small teams, or non-technical founders through "rescue, then operate"? Refines 1 ([business](../business/README.md), first draft; also 11 to 19).
+11. Units: accept the app under care and the review slot, and so reword A2 Evolve from "features/fixes per month" to slots?
+12. Approve the hypothesised price bands for pilots, and in which currency?
+13. Pilot terms: a lower pilot price in return for data and a reference, or full price from the first client?
+14. Rescue of an AI-built codebase: a named entry offer, or a variant of the assessment?
+15. Positioning: replace "governed pipeline" with "run for you, across tools, sized to your reviewers" in the vision?
+16. Commitment: month to month with a pause, or a minimum term tied to the week-24 value note?
+17. Published prices: on the site, or by proposal only?
+18. Channel: direct, or listed where small firms already buy outside talent?
+19. Pilot capacity: how many pilots can one operator take, given one onboarding at a time (operator model)?
 
 **Team**
 1. Solo at launch? First hire: when, and factory engineer or engagement lead (vision §11; operator model)?

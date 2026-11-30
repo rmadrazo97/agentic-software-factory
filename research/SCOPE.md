@@ -78,6 +78,6 @@ Everything the factory must cover, with a traffic light per item. Updated with e
 | Business | Two delivery lines on one core | 🟢 | ADR-0001 |
 | Business | Vendor neutrality | 🟢 | ADR-0002 |
 | Business | Team and operator model | 🟢 | F-020 (first hires are yours) |
-| Business | Pricing | 🔴 | Q4, Q12 (research in progress) |
-| Business | Demand and competitors | 🔴 | Q11, Q12 (research in progress) |
-| Business | Evidence from small companies | 🔴 | Q13 (research in progress) |
+| Business | Pricing | 🟡 | F-027 first proposal (review slots, fee per app, no token markup); validate in pilots |
+| Business | Demand and competitors | 🟡 | F-027 first proposal (vendors ship merge tiers; gap = cross-vendor, client-owned operation); validate in pilots |
+| Business | Evidence from small companies | 🟡 | F-027 (task-class priors; measure on the client's own repo); validate in pilots |

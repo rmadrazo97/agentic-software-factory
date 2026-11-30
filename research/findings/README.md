@@ -30,5 +30,6 @@ The **outputs** of our research: reasoned conclusions that cite sources (`S-NNN`
 | [F-024](F-024-cost-and-routing.md) | **Cost and routing:** cost per accepted change from the proxy log plus review minutes; hard per-run cap at the proxy, fail closed; monthly cap with a reserve; fixed model tiers, no router | draft | Q4, Q31 |
 | [F-025](F-025-model-access.md) | **Model access:** lanes use a client-owned metered credential at the proxy, in an account separate from the live product; people bring their own seats through the doors; lanes never run on Claude subscriptions; the adapter injects only API-key or federated credentials | draft | Q14 |
 | [F-026](F-026-proving-value.md) | **Proving value:** client-pinned criteria and a weekly baseline series; before/after against the team's own history with a placebo check; fixed verdict rule (better / no better / cannot tell); saved time as capacity, not cash | draft | Q15 |
+| [F-027](F-027-business-first-proposal.md) | **Business first proposal:** sell the cross-vendor, client-owned operation vendors don't; price by review slot with model spend on the client's account; task-class priors; five pilot hypotheses | draft (pilots pending) | Q4, Q11, Q12, Q13 |
 
 **Statuses:** `draft` (still being argued) · `stable` (we rely on it) · `superseded` (replaced; link to the successor).
