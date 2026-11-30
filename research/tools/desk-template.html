@@ -90,12 +90,12 @@ h1,h2,h3{font-family:var(--f-display);margin:0;line-height:1.15;text-wrap:balanc
 .stages li:last-child .stage{border-radius:0 0 6px 6px}
 .stage:hover{background:var(--panel-2)}
 .num{width:34px;height:34px;border-radius:50%;display:grid;place-items:center;font:600 14px var(--f-mono);border:2px solid var(--none);color:var(--muted)}
-.stage.active .num{border-color:var(--accent);color:var(--accent)}
+.stage.active .num{border-color:var(--accent);color:var(--accent)} .stage.done .num{border-color:var(--ok);color:var(--ok)}
 .stage.draft .num{border-color:var(--warn);color:var(--warn)}
 .stage h2{font-size:18px}
 .stage p{margin:2px 0 0;font-size:13.5px;color:var(--muted)}
 .chip{display:inline-flex;align-items:center;font:500 12px var(--f-body);padding:2px 9px;border-radius:999px;background:var(--panel-2);color:var(--muted);white-space:nowrap}
-.chip.active{background:var(--accent-soft);color:var(--accent)} .chip.draft,.chip.candidate,.chip.partial{background:var(--warn-bg);color:var(--warn)}
+.chip.active{background:var(--accent-soft);color:var(--accent)} .chip.done{background:var(--ok-bg);color:var(--ok)} .chip.draft,.chip.candidate,.chip.partial{background:var(--warn-bg);color:var(--warn)}
 .chip.stable,.chip.adopted,.chip.full,.chip.accepted{background:var(--ok-bg);color:var(--ok)}
 /* research page */
 .narrow{max-width:860px;display:grid;gap:22px}
@@ -315,7 +315,7 @@ button.tok:hover{border-color:var(--accent)} button.tok:focus-visible{outline:2p
 <script>
 const D = /*DATA*/;
 const STAGES = [
-  {k:"research", n:0, name:"Research", why:"Collect sources, turn them into findings and ideas", st:"active"},
+  {k:"research", n:0, name:"Research", why:"Collect sources, turn them into findings and ideas", st:"done"},
   {k:"vision", n:1, name:"Vision & positioning", why:"What we sell, to whom, and why it wins", st:"draft", doc:"docs/01-vision.md"},
   {k:"actors", n:2, name:"Actors & journeys", why:"Who works with the factory and how, from solo founders to SMBs", st:"next"},
   {k:"operating", n:3, name:"Operating model", why:"Stages, gates and artifacts of the production line", st:"next"},
@@ -325,7 +325,7 @@ const STAGES = [
   {k:"commercial", n:7, name:"Commercial model", why:"Offers, pricing and client reporting", st:"next"},
   {k:"roadmap", n:8, name:"Decisions & roadmap", why:"ADRs and the MVP slice: 4 accepted; decision log closes 15 items", st:"draft", adrs:[["ADR-0001","Two delivery models on one core","docs/adr/0001-two-delivery-models.md"],["ADR-0002","Vendor-neutral by design","docs/adr/0002-vendor-neutral-by-design.md"],["ADR-0003","Doors, not a harness: CLI, MCP and chat over one API","docs/adr/0003-doors-not-a-harness.md"],["ADR-0004","Factory as code: 4 kinds, guardrails, lockfile","docs/adr/0004-factory-as-code.md"]]},
 ];
-const STLBL = {active:"in progress", draft:"draft", next:"not started"};
+const STLBL = {done:"complete", active:"in progress", draft:"draft", next:"not started"};
 const TL = {g:"Concluded", y:"Researched, open", r:"Not researched"};
 const LIGHT = {g:"Green", y:"Yellow", r:"Red"};
 const h = (tag, attrs={}, ...kids) => { const e=document.createElement(tag); for (const [k,v] of Object.entries(attrs)) { if(v==null||v===false) continue; if(k==="class") e.className=v; else if(k==="text") e.textContent=v; else if(k==="html") e.innerHTML=v; else e.setAttribute(k,v); } kids.flat().forEach(k=>{ if(k!=null) e.append(k); }); return e; };
