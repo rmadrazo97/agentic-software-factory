@@ -167,12 +167,30 @@ I-012, I-018 and I-025 to I-028 were already adopted and are unchanged.
 
 **Contradictions fixed in the wrap-up:** agents (`sre` row: an `alert` run with no work item publishes nothing); context (the curator reads the disagreeing files itself, never the gap's text); operator model (the fourth page stops nothing and goes to code owners). Benign verdicts and "traces are never read back" needed no change.
 
-### Open for the owner
+## Round 6 (business)
+
+> 2026-11-30 · Closes three scope items: Pricing, Demand and competitors, Evidence from small companies (F-027). The owner asked for them closed. The method is decided; every price and threshold stays a starting hypothesis that the pilots tune. Each row is a pointer; [business](../business/README.md) holds the rule. No design, component, kind or field changes.
+
+| # | Item | Decision | Why | Design |
+|---|---|---|---|---|
+| 42 | Pricing model | A2 Evolve by review slot (one unit of `maxOpenPRs`); A4 Operate at a fixed monthly fee per app under care; a paid Readiness Assessment credited against month one; model spend on the client's own capped account, no markup, not on our invoice; month to month with a pause. Never tokens, hours, headcount, pull requests or outcomes nobody can verify | Review is the scarce unit (value 8) and the buyer can count it [S-524, S-525]; effort units ended in refunds [S-526]; token margin is 0 to 10% [S-528] | [business](../business/README.md) §1, §3 |
+| 43 | Positioning against vendors | "Governed and run for you, across tools, sized to your reviewers": cross-vendor, client-owned, with an accountable person. "Governed pipeline" alone is retired. "Rescue, then operate" is the entry offer for non-technical founders, as a fixed-scope variant of the assessment | Vendors ship the parts for their own stacks; the operation is the gap [S-530 to S-532]. Founders already pay for cleanup of AI-built apps [S-536]; every claim must be checkable [S-535] | [business](../business/README.md) §1 |
+| 44 | Task-class policy | Low-risk classes first (chores, docs, style, CI). Features and fixes stay in full review until the client's own data agrees; widening is the client's merged Policy. A change whose changed lines no test runs never reaches auto-merge. Only the client's own numbers are quoted | Class decides more than the agent [S-538]; public rates overstate private code [S-537, S-540]; weak tests hide failure [S-542] (values 5, 6) | [business](../business/README.md) §1 |
+| 45 | Should `mergeTiers` generate vendors' policy files? | No, not in v1. `mergeTiers` stays the single source and fixed checks stay the gate. A vendor's approval product may run as one more client-owned required status; it never lowers a tier. Reopen on a named client need after H5 passes; then as an adapter, with no vendor name in a manifest | Values 3 and 1: no vendor format in the Core, no build for a client we have not met. Value 5: a vendor's approval can be a model's judgement [S-530, S-531] | No change to the [factory-as-code spec](../factory-as-code/README.md) |
+| 46 | Pilot plan becomes the calibration plan | H1 to H5 each tune named numbers on a set date: H1 after 10 conversations or 6 weeks; H2 and H3 at weeks 12 and 24; H4 at day 30 and week 12; H5 after 4 weeks. A failure changes a number or narrows an offer, not decisions 42 to 45 | Numbers are ours until a client's data exists; week 24 governs ([value](../value/README.md)) | [business](../business/README.md) §4 |
+
+**Pointers for other owners, no edit made:** vision §5 (A2 Evolve "features/fixes per month" becomes slots) and §6 (the "governed pipeline" row); a diff-coverage job template and onboarding gap line (code health, onboarding); a task-class label on work items (delivery); base-branch policy read and observe mode as a check of the spec [S-530]; F-027's status line.
+
+**Owner questions closed:** units, rescue, positioning and commitment (were Pricing 11, 14, 15, 16); the model-account half of Contracts 1. Pricing 12 onward is renumbered below.
+
+**Net effect:** no new component, kind, field, adapter or store.
+
+## Open for the owner
 
 Business only. No design waits on these; some block a first paid install.
 
 **Contracts and accounts**
-1. Who contracts for the GitHub App and the model account and pays the bill: the client, or us and re-billed? It sets the sub-processor lists and who pays for Langfuse (security 1; cost; compliance; telemetry).
+1. Who contracts for the GitHub App and Langfuse and pays those bills: the client, or us and re-billed? The model account is the client's (decisions 41, 42); H4 may reopen it. It sets the sub-processor lists (security 1; cost; compliance; telemetry).
 2. Do we offer a Line A host in our own cloud account at all, and at what price (operator model)?
 3. Response terms: the working-day numbers, closure weeks and credits; does a partner sell 24/7 (operator model)?
 4. Are the exit checks a contract term, and who pays for the client's hours (delivery)?
@@ -190,18 +208,14 @@ Business only. No design waits on these; some block a first paid install.
 7. Names for the framework and the offers (vision §11).
 8. The two value terms: what the client is owed at "no better", and at "cannot tell or no history" (value; replaces delivery's question, Contracts 5).
 9. Any per-unit price at all? If so, the unit is cost's accepted change, listed by key (value).
-10. Which buyer first: tech-native small teams, or non-technical founders through "rescue, then operate"? Refines 1 ([business](../business/README.md), first draft; also 11 to 19).
-11. Units: accept the app under care and the review slot, and so reword A2 Evolve from "features/fixes per month" to slots?
-12. Approve the hypothesised price bands for pilots, and in which currency?
-13. Pilot terms: a lower pilot price in return for data and a reference, or full price from the first client?
-14. Rescue of an AI-built codebase: a named entry offer, or a variant of the assessment?
-15. Positioning: replace "governed pipeline" with "run for you, across tools, sized to your reviewers" in the vision?
-16. Commitment: month to month with a pause, or a minimum term tied to the week-24 value note?
-17. Published prices: on the site, or by proposal only?
-18. Channel: direct, or listed where small firms already buy outside talent?
-19. Pilot capacity: how many pilots can one operator take, given one onboarding at a time (operator model)?
-20. Is a shadowed production line priced on its own, or part of onboarding and the retainer ([shadowing](../shadowing/README.md))?
-21. Do we decline a client who will not sign the shadowing purpose-limit term ([shadowing](../shadowing/README.md))?
+10. Which buyer first in sales: tech-native small teams, or non-technical founders through "rescue, then operate"? Both entries are decided (decision 43); this refines 1 ([business](../business/README.md) §5; also 11 to 15).
+11. The price points inside the hypothesised bands for pilots, and the currency.
+12. Pilot terms: a lower pilot price in return for data and a reference, or full price from the first client?
+13. Published prices: on the site, or by proposal only?
+14. Channel: direct, or listed where small firms already buy outside talent?
+15. Pilot capacity: how many pilots can one operator take, given one onboarding at a time (operator model)?
+16. Is a shadowed production line priced on its own, or part of onboarding and the retainer ([shadowing](../shadowing/README.md))?
+17. Do we decline a client who will not sign the shadowing purpose-limit term ([shadowing](../shadowing/README.md))?
 
 **Team**
 1. Solo at launch? First hire: when, and factory engineer or engagement lead (vision §11; operator model)?

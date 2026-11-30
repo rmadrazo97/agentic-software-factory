@@ -6,7 +6,7 @@ Everything the factory must cover, with a traffic light per item. Updated with e
 - 🟡 **Yellow:** researched, no conclusion yet
 - 🔴 **Red:** not researched yet
 
-> **Next up:** Business | Every design item is green. The only open items are pricing, demand and competitors, and small-company evidence: first proposal in F-027, to be validated in PoCs and pilots.
+> **Next up:** Pilots | Every scope item is green. Next is running PoCs and pilots to calibrate prices and thresholds (decision 46) and answering the open owner list.
 
 | Area | Item | Status | Basis |
 |---|---|---|---|
@@ -78,6 +78,6 @@ Everything the factory must cover, with a traffic light per item. Updated with e
 | Business | Two delivery lines on one core | 🟢 | ADR-0001 |
 | Business | Vendor neutrality | 🟢 | ADR-0002 |
 | Business | Team and operator model | 🟢 | F-020 (first hires are yours) |
-| Business | Pricing | 🟡 | F-027 first proposal (review slots, fee per app, no token markup); validate in pilots |
-| Business | Demand and competitors | 🟡 | F-027 first proposal (vendors ship merge tiers; gap = cross-vendor, client-owned operation); validate in pilots |
-| Business | Evidence from small companies | 🟡 | F-027 (task-class priors; measure on the client's own repo); validate in pilots |
+| Business | Pricing | 🟢 | F-027 v1 decided (decision 42); numbers calibrated in pilots |
+| Business | Demand and competitors | 🟢 | F-027 v1 decided (decisions 43, 45) |
+| Business | Evidence from small companies | 🟢 | F-027 v1 decided (decision 44); calibrated in pilots (46) |

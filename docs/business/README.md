@@ -1,15 +1,67 @@
-# Business Proposal: Market, Evidence and Pricing
+# Business: Market, Evidence and Pricing
 
-> **First draft — to be validated in PoCs and pilots.** 2026-11-30. Covers three scope items: Pricing (Q4, Q12), Demand and competitors (Q11, Q12) and Evidence from small companies (Q13). Research: S-523 to S-543, S-503 to S-508, S-411. Fits the [vision](../01-vision.md), [value](../value/README.md), [cost](../cost/README.md), [model access](../model-access/README.md), [operator model](../operator-model/README.md), [delivery](../delivery/README.md), [code health](../code-health/README.md), the [factory-as-code spec](../factory-as-code/README.md) and the [decision log](../decisions/README.md). "Ours" marks a number or reading with no source: a hypothesis. Every price and every threshold here is ours. Nothing here changes a design.
+> **v1 decided; numbers calibrated in pilots.** 2026-11-30. Closes three scope items: Pricing (Q4, Q12), Demand and competitors (Q11, Q12) and Evidence from small companies (Q13). Finding: [F-027](../../research/findings/F-027-business-first-proposal.md). Research: S-523 to S-543, S-503 to S-508, S-411. Recorded in the [decision log](../decisions/README.md) (round 6, decisions 42 to 46). Fits the [vision](../01-vision.md), [values](../values/README.md), [value](../value/README.md), [cost](../cost/README.md), [model access](../model-access/README.md), [operator model](../operator-model/README.md), [delivery](../delivery/README.md), [code health](../code-health/README.md) and the [factory-as-code spec](../factory-as-code/README.md).
+>
+> **How to read it.** The method is decided. Every price and every threshold is a starting hypothesis, marked "ours", that the pilots tune (section 4). Nothing here edits a design; follow-ups for other owners are pointers.
 
 ## Summary
-- **The parts are now a commodity; the operation is not.** Anthropic, Cursor and GitHub ship approval policies, review agents and fix agents for their own stacks [S-530, S-531, S-532]. None of the vendors read sells a cross-vendor, client-owned operation sized to the client's reviewers and run by someone accountable [S-532].
-- **Demand is split in two.** Tech-native small teams already use agents and would buy method and gates. Non-technical founders buy an outcome, often after an AI-built app went wrong: "rescue, then operate" [S-534, S-536].
-- **We cannot promise a completion rate.** Public figures overstate what agents finish on small private code [S-537, S-540]. We promise process facts and measure the rest per client.
-- **Price proposal:** a paid assessment credited to month one, then a fixed monthly fee per app under care or per review slot. Model spend sits on the client's own capped account with no markup. We never price on tokens, hours or outcomes nobody can verify.
-- **Five hypotheses** go to PoCs and pilots before any of this is concluded.
+- **We sell the operation, not the parts.** Vendors now ship approval policies and review agents for their own stacks. We sell a cross-vendor, client-owned operation sized to the client's reviewers, with a person who answers for it.
+- **We price by what the buyer can count:** a review slot or an app under care, at a fixed monthly fee, after a paid assessment that is credited. Model spend stays on the client's own capped account.
+- **We promise process facts and quote only the client's own numbers.** Work starts with low-risk classes; features and fixes stay in review until the client's data says otherwise.
+- **The Core does not generate vendors' policy files.** `mergeTiers` stays one source, checked by fixed checks.
+- **Five hypotheses (H1 to H5) calibrate the numbers,** each with a date.
 
-## 1. Market and competitors
+## 1. Decisions
+
+### Pricing model (decision 42)
+| # | Decision | Why |
+|---|---|---|
+| P1 | **A2 Evolve is sold by review slot.** A slot is one factory pull request open for review at a time: one unit of `maxOpenPRs`, with an unlimited queue behind it | Review is the scarce resource (value 8); dev subscriptions already price a workstream this way [S-524] |
+| P2 | **A4 Operate is a fixed monthly fee per app under care,** tiered by readiness level | The buyer can count apps, as an MSP prices a device [S-525] |
+| P3 | **The Readiness Assessment is paid and credited against month one** | A paid first step filters buyers and is market practice [S-524] |
+| P4 | **Model spend sits on the client's own account, under a cap the client merged, with no markup and no line on our invoice** | The market margin is 0 to 10% [S-528]; our fee is never indexed to spend ([model access](../model-access/README.md)); value 9 |
+| P5 | **Month to month, with a pause when the queue is empty.** Price changes get one cycle's dated notice | [S-524]; effort-unit changes without notice ended in refunds [S-526] |
+| P6 | **We never price on tokens, hours, headcount, pull requests or outcomes nobody can verify** | Table in section 3 |
+| P7 | **Every proposal carries an exclusion list and one comparison line:** the fee as contractor days at a named, dated benchmark, never against AI tool spend | [S-525], [S-523], [S-529] |
+
+Slots are sold only while the operator model's intake rule shows room (changes we review per operator per week) and the client's own reviewers can keep up. A price per accepted change is the only per-unit price the designs could support; it stays an owner question.
+
+### Positioning (decision 43)
+| # | Decision | Why |
+|---|---|---|
+| M1 | **Against vendors we say: "governed and run for you, across tools, sized to your reviewers."** "Governed pipeline" alone is retired | Every vendor read sells parts for its own agent; none sells the operation [S-530, S-531, S-532] |
+| M2 | **Three things carry the claim:** one source of truth that survives a change of agent or forge; policy, run log and accounts in the client's hands; a queue limit, one "Needs you" queue and an accountable person | The gap is "a service gap, not a software gap" [S-531]; values 3, 8, 9 |
+| M3 | **Two buyers, two entries.** Tech-native small teams buy method, gates and a review budget on their own tools. Non-technical founders buy an outcome | AI use is low and flat at the smallest firms, high among developers [S-534, S-533] |
+| M4 | **"Rescue, then operate" is the entry offer for non-technical founders.** It is a fixed-scope variant of the Readiness Assessment, not a new offer: tests on money and permission paths, a security sweep, `AGENTS.md`, a runbook; then A4 Operate | Founders already pay for "vibe code cleanup" [S-536]; value 1 |
+| M5 | **Every claim is one the buyer can check:** evidence from an executed run on each change, `.factory/` in the client's git, the run log in the client's own cloud account by default. "Factory economics" stays a target until measured | Builder.ai: the demand was real and buyers are now suspicious [S-535] |
+
+### Task-class policy (decision 44)
+| # | Decision | Why |
+|---|---|---|
+| T1 | **Work starts with low-risk classes:** chores, docs, style and CI | They finish most often in public data [S-538] |
+| T2 | **Features and fixes stay in full review until the client's own data agrees.** Widening is the client's merged Policy change, never ours | Public rates overstate private code [S-537, S-540]; value 6 |
+| T3 | **Diff-coverage rule: a change whose changed lines no test runs never reaches auto-merge,** whatever its class. Where the client's CI reports no coverage, no code path enters `autoMerge` | 64.8% of merged Python agent pull requests have no changed line executed [S-542]; value 5 |
+| T4 | **We quote only the client's own numbers.** No benchmark, public merge rate, vendor multiplier or "X times faster" appears in a proposal | [S-537, S-540, S-505 to S-507] |
+| T5 | **For a Solo client the proposal says the expected value verdict is "cannot tell"** before the sale | [value](../value/README.md) §5 |
+
+T3 needs no spec change: it is a status check from a borrowed coverage tool in the client's CI, listed in `mergeTiers.autoMerge.require`. Pointers for other owners: a job template and the onboarding gap line (code health, onboarding); a task-class label on each item, which no design holds yet (delivery).
+
+### Should `mergeTiers` generate vendors' own policy files? (decision 45)
+**No, not in v1.** `mergeTiers` in the client's `.factory/` stays the single source, and our fixed checks stay the gate.
+
+| Value | Reading |
+|---|---|
+| 3 Seams, not vendors | A generator puts three vendors' file formats into the Core. If one is ever built it is an adapter outside the manifest; no vendor name enters a Policy |
+| 1 Thin by default | No client has named the need. We do not build for a client we have not met |
+| 5 Safe by structure | A vendor's approval can be a model's judgement [S-530, S-531]. It may add review; it never lowers a tier |
+| 4 Borrow proven parts | The vendor policies are beta and single-stack; not yet proven parts to lean on |
+
+**What changes: nothing in the factory-as-code spec.** No generator, no adapter, no field. A client that already runs a vendor's approval product keeps it as one more required status, hand-written and owned by the client. Two details from the sources go to the spec's owner as a check, not an edit: policy is read from the base branch, and any new gate starts in observe mode [S-530]. **Reopen** when a client names the need and H5 has passed.
+
+### Calibration (decision 46)
+The pilot plan is now the calibration plan (section 4). A failed hypothesis changes a number, or narrows an offer. It does not reopen decisions 42 to 45, except where the plan says so.
+
+## 2. Evidence
 
 ### What vendors ship natively
 | Vendor | Approval policy / merge tiers | Review and fix agents | Gap left |
@@ -22,17 +74,6 @@
 
 The full table, with Devin, Factory and 8090, is in S-532. Copilot, Cursor and the three Anthropic services meter usage at about API token rates; Devin bills its own compute unit at a contract rate [S-411, S-530].
 
-### The gap
-Every vendor sells factory parts for its own agent [S-532]. Three things are left:
-1. **Cross-vendor.** One source of truth that survives a change of agent or forge.
-2. **Client-owned.** Policy, run log and accounts in the client's hands (value 9).
-3. **Sized to the client's reviewers, and run by someone.** A queue limit (`maxOpenPRs`), one "Needs you" queue, and a person who writes the policies and answers for the result. S-531 calls this "a service gap, not a software gap".
-
-### What this means for the Core (a design question, not a change)
-S-530 and S-531 each suggest the same thing: `mergeTiers` in `.factory/` could **generate** the vendor's own policy files (`.claude/approvals.yml`, `APPROVAL_POLICY.md`, GitHub rulesets) instead of our building an approval engine, with our fixed checks kept as the required gate. This fits values 1 and 4. It pulls against value 3 (vendor names would live in an adapter, never in a manifest) and value 5 (a vendor's approval can be a model's judgement). **This document does not decide it;** H5 tests it.
-
-**Positioning consequence.** "Governed pipeline" no longer sets us apart from in-house developers with Cursor or Copilot (vision §6). "Governed and run for you, across tools, sized to your reviewers" still does [S-532].
-
 ### Demand signals
 | Signal | Reading |
 |---|---|
@@ -41,12 +82,7 @@ S-530 and S-531 each suggest the same thing: `mergeTiers` in `.factory/` could *
 | Over 70% of developers use AI daily; only 37.5% of agent users said quality improved (2025); "company of one" rose from 4% to 10% [S-533] | Tech-native teams self-serve the tools and lack the gates |
 | Firms now sell "vibe code cleanup"; Upwork's AI-skilled spend grew 55% and its SMB plan 132% while the total fell [S-536] | Non-technical founders pay to make AI-built apps safe and maintained |
 
-**Two buyers (our reading).** (1) Tech-native small teams: method, gates and a review budget on their own tools. (2) Non-technical founders: an outcome. For the second, the entry is **rescue, then operate**: the Readiness Assessment accepts an AI-built codebase at a fixed scope (ours: tests on money and permission paths, a security sweep, `AGENTS.md`, a runbook), then A4 Operate [S-536].
-
-**The Builder.ai lesson.** It raised over $450M selling AI-built custom software to non-technical buyers, then entered insolvency in 2025 after reports of overstated revenue; earlier reports said human engineers did work sold as automation [S-535]. Ours: the demand was real, and buyers will now be suspicious. Our answer is already designed: evidence from an executed run on every change, `.factory/` in the client's git, the run log on a host in the client's own cloud account by default (operator model), and only numbers the client can recompute. "Factory economics" stays a target until we have measured it.
-
-## 2. Evidence from small companies
-
+### Small companies
 | Finding | Number | Source |
 |---|---|---|
 | Task class matters more than the agent | Merged: chore 84%, docs 82%, style 78%, CI 75%; feat and fix 66%; test 62%; perf 55% (repos with 100+ stars) | S-538 |
@@ -58,7 +94,7 @@ S-530 and S-531 each suggest the same thing: `mergeTiers` in `.factory/` could *
 | Unprepared small repos | 3 of 20 tasks succeeded; every change to an existing project failed (2024, dated) | S-543 |
 | Real paid tickets | 26.2% solved by the best early-2025 model; bug fixes 28.4%, features 14.3% | S-541 |
 
-All of this is open-source or benchmark data. None comes from our clients.
+All of this is open-source or benchmark data. None comes from our clients, which is why T4 holds.
 
 | We can promise (process facts) | We must measure per client | We never claim |
 |---|---|---|
@@ -68,18 +104,9 @@ All of this is open-source or benchmark data. None comes from our clients.
 | Work starts with the classes that finish most often in public data: chores, docs, CI (ours, from S-538) | Model cost and review minutes per accepted change (heartbeat 6, 7) | That "merged" means "good" on a weakly tested app [S-542] |
 | The client holds code, policy, run log and accounts from week one | Share of changed lines run by a test (read by hand, only where the client's CI reports it) | |
 
-For a Solo client the expected value verdict is "cannot tell" ([value](../value/README.md) §5). The proposal must say so before the sale.
+## 3. Prices: starting hypotheses
 
-## 3. Pricing proposal
-
-**Principles**
-1. **One fixed monthly fee, on a unit the buyer can count.** The app under care, as an MSP prices a device [S-525], or the review slot, as dev subscriptions price a workstream [S-524].
-2. **A review slot** is one factory pull request open for review at a time: one unit of `maxOpenPRs`, with an unlimited queue behind it (ours). Slots are sold only while the operator model's intake rule shows room (changes we review per operator per week) and the client's own reviewers can keep up.
-3. **Model spend is the client's.** Its own account, its own merged monthly cap, no markup and no line on our invoice ([model access](../model-access/README.md); market range 0–10% [S-528]). The first cap is cost's size default, re-sized after 30 days to 120% of the measured month ([cost](../cost/README.md)). The assessment proposes the value note's reference spend, with headroom: by one vendor's estimate a busy day costs about eight times a typical one [S-528].
-4. **A paid first step, credited.** The assessment fee is credited against month one [S-524].
-5. **Month to month, with a pause** when the queue is empty [S-524]. Price changes get one cycle's dated notice (ours, after S-526).
-
-**Offers and hypothesised ranges (USD, launch offers only)**
+All bands are ours, in USD, for launch offers only. The owner sets the price points inside them (decision log, Pricing 11).
 
 | Offer | Unit | Hypothesis (ours) | Nearest sourced anchor |
 |---|---|---|---|
@@ -89,11 +116,11 @@ For a Solo client the expected value verdict is "cannot tell" ([value](../value/
 | A2 Evolve | Per review slot, per month | $2,500–5,000 first slot; about $1,500 each extra | Subscriptions from $800 to "from $4,900" a month; extra slot $1,500 [S-524] |
 | Model spend | Client's account, capped | Cap from cost's defaults; reference from the assessment | [S-528], [cost](../cost/README.md) |
 
-A1 Build, A3 Modernize and Line B are not priced in this draft; they launch later (vision §8). Each proposal carries one comparison line: our monthly fee as contractor days at a named, dated benchmark (UK contract median £560 a day [S-523]), never against AI tool spend [S-529].
+A1 Build, A3 Modernize and Line B are not priced; they launch later (vision §8). The first cap is cost's size default, re-sized after 30 days to 120% of the measured month ([cost](../cost/README.md)). The assessment states the reference spend with headroom: by one vendor's estimate a busy day costs about eight times a typical one [S-528].
 
-**Outside the flat fee** (an explicit exclusion list in every proposal [S-525]): new features under Operate; migrations; cleanup campaigns and the guided scaffold session (both already open owner questions); out-of-hours and production on-call, which we do not give ([operator model](../operator-model/README.md)); the client's hosting, seats, telemetry plan and model spend; legal and compliance work.
+**Outside the flat fee** (the exclusion list of P7): new features under Operate; migrations; cleanup campaigns and the guided scaffold session (both open owner questions); out-of-hours and production on-call, which we do not give ([operator model](../operator-model/README.md)); the client's hosting, seats, telemetry plan and model spend; legal and compliance work.
 
-**Never price on**
+**Never price on** (P6)
 
 | Never | Why |
 |---|---|
@@ -104,34 +131,32 @@ A1 Build, A3 Modernize and Line B are not priced in this draft; they launch late
 | Outcomes nobody can verify | A vendor's unit is a billing definition [S-503]; outcome pricing needs high autonomy and clean attribution [S-504] |
 | Pull requests, lines or merge rate | Vision §9; merge rate is not quality [S-537] |
 
-A price per accepted change is the only unit the designs could support. It stays open (decision log, Pricing 9).
+## 4. Calibration plan
 
-## 4. PoC and pilot plan
+Sample: our own factory first, then two or three pilot clients for 12 weeks each, which is the first value note. Small counts follow delivery's rule (10 events minimum). All thresholds are ours.
 
-Sample overall: our own factory first, then two or three pilot clients for 12 weeks each, which is the first value note. Small counts follow delivery's rule (10 events minimum). All thresholds are ours.
+| # | Hypothesis | Measure (design that produces it, or "by hand") | Starting threshold (ours) | Number it tunes | Revisited | If it fails |
+|---|---|---|---|---|---|---|
+| H1 | Buyers pay for the assessment and continue | By hand: assessments sold ÷ qualified conversations; how many start a monthly plan. At least one is an AI-built codebase, with readiness recorded before and after | 3 of 10 buy; at least 2 continue | Assessment and rescue fees | After 10 conversations or 6 weeks, whichever is first | Change the fee or the framing; test a free first call |
+| H2 | The task-class order holds on client code | Heartbeat 5 (delivery) split by a hand-added class label; merged unchanged against edited, by hand; heartbeat 3 against the baseline (value) | Low-risk classes at 75% or more with number 3 not worse; feat and fix at 50% or more | The class list in T1; the bar for T2 | Week 12 of each pilot, with 10+ items per class; confirmed at week 24 | Narrow Operate to the classes that hold; drop any throughput wording |
+| H3 | A flat fee per slot pays for our review time | Heartbeat 7 (needs cost spike 2); changes we review per operator per week (operator model); our hours per client, by hand | Fee ÷ our days at or above the contractor benchmark [S-523]; reviews inside the agreed window | Operate and slot fees; slots per operator | Week 12 of each pilot; again at week 24 | Raise the price, cut slots per operator, or price onboarding apart |
+| H4 | Client-held, capped model spend is accepted and predictable | Heartbeat 6; monthly spend against the reference and days at 80% or more (value note); cost's 100% line | No month stopped at the cap; spend within half to double the reference; no client asks us to hold the bill | Cap headroom; reference spend | Day 30 (cost's re-size), then week 12 | Widen the stated headroom. Only if clients refuse to hold the account does P4 reopen (decision log, Contracts 1) |
+| H5 | Vendor policy files could carry our tiers | By hand on our own factory: one tier written in a vendor's policy file in observe mode; count decisions that differ from our fixed checks | No change passes the vendor gate that our checks would stop | None; it is the reopening test for decision 45 | After 4 weeks, one vendor, 10+ changes | Decision 45 stands; record why |
 
-| # | Hypothesis | Measure (design that produces it, or "by hand") | Success (ours) | Sample | What changes if it fails |
-|---|---|---|---|---|---|
-| H1 | Buyers pay for the assessment and continue | By hand, no design: assessments sold ÷ qualified conversations; how many start a monthly plan | 3 of 10 buy; at least 2 of those continue | 10 conversations, 6 weeks | Change the fee or the framing; test a free first call |
-| H2 | The task-class order holds on client code | Heartbeat 5 (delivery) split by a hand-added class label; merged unchanged against edited, by hand; heartbeat 3 against the baseline (value) | Low-risk classes at 75% or more with number 3 not worse; feat and fix at 50% or more | 2–3 clients, 12 weeks, 10+ items per class | Narrow Operate to the classes that hold; drop any throughput wording |
-| H3 | A flat fee per slot pays for our review time | Heartbeat 7 (needs cost spike 2); changes we review per operator per week (operator model); our hours per client, logged by hand | Fee ÷ our days at or above the contractor benchmark [S-523]; reviews inside the agreed window | Same pilots | Raise the price, cut slots per operator, or price onboarding apart |
-| H4 | Client-held, capped model spend is accepted and predictable | Heartbeat 6; monthly spend against the reference and days at 80% or more (value note); cost's 100% line | No month stopped at the cap; spend within half to double the reference; no client asks us to hold the bill | Same pilots | Revisit who holds the account (decision log, Contracts 1); widen the stated headroom |
-| H5 | Vendor policy files can carry our tiers | By hand on our own factory: write one tier by hand in a vendor's policy file in observe mode; count decisions that differ from our fixed checks | No change passes the vendor gate that our checks would stop | Our repo, 4 weeks, one vendor, 10+ changes | Keep the thin fallback check as the gate; record why |
+**Rules for changing a number.** A number changes only on its revisit date, by a dated line in this document. Existing clients get one cycle's notice (P5). No price changes inside a pilot. A threshold that cannot be measured reads "cannot tell" and the number stays.
 
-H2 needs a task-class label on each item. S-538 proposes a tracker label; no design holds it yet, so the pilot adds it by hand. "Rescue, then operate" is tested inside H1: at least one of the assessments should be an AI-built codebase, with the readiness level recorded before and after.
+## 5. Owner questions
 
-## 5. Owner questions (business only)
+**Closed here** (were Pricing 11, 14, 15, 16): units; rescue as a variant of the assessment; the positioning line; month to month with a pause. The model account half of Contracts 1 is decided by P4.
 
-**Already open elsewhere, and assumed here:** who holds and pays the model account (decision log, Contracts 1; this draft assumes the client); the terms at "no better" and "cannot tell", and any per-unit price (Pricing 8 and 9, from value); whether the heartbeat is contract proof (Contracts 5); launch order (Pricing 1); cleanup, upgrade pilot and per-client operating work in or out of the retainer (Pricing 2); publishing our cost per accepted change (Pricing 6); whether pass-through counts as resale (Counsel 4a).
+**Pointers, no edit made:** the vision's A2 Evolve wording ("features/fixes per month" becomes slots) and its §6 "governed pipeline" row.
 
-**New** (decision log, Pricing 10 to 19)
-1. **Which buyer first:** tech-native small teams, or non-technical founders through "rescue, then operate"? It refines launch order.
-2. **Units:** do you accept the app under care and the review slot, and so reword A2 Evolve from "features/fixes per month" to slots?
-3. **Ranges:** do you approve the hypothesised bands for pilots, and in which currency?
-4. **Pilot terms:** a lower pilot price in return for data and a reference, or full price from the first client?
-5. **Rescue:** a named entry offer, or a variant of the assessment?
-6. **Positioning:** replace "governed pipeline" with "run for you, across tools, sized to your reviewers" in the vision?
-7. **Commitment:** month to month with a pause, or a minimum term tied to the week-24 note?
-8. **Published prices:** on the site, or by proposal only?
-9. **Channel:** direct, or listed where small firms already buy outside talent [S-536]?
-10. **Pilot capacity:** how many pilots can one operator take, given one onboarding at a time?
+**Still open** (decision log, Pricing 10 to 15)
+1. **Which buyer first** in sales: tech-native small teams, or non-technical founders? It refines launch order.
+2. **Price points and currency:** the figures inside the bands of section 3.
+3. **Pilot terms:** a lower pilot price in return for data and a reference, or full price from the first client?
+4. **Published prices:** on the site, or by proposal only?
+5. **Channel:** direct, or listed where small firms already buy outside talent [S-536]?
+6. **Pilot capacity:** how many pilots can one operator take, given one onboarding at a time?
+
+Open elsewhere and unchanged: the terms at "no better" and "cannot tell", and any per-unit price (Pricing 8 and 9); whether the heartbeat is contract proof (Contracts 5); launch order (Pricing 1); cleanup, upgrade pilot and operating work in or out of the retainer (Pricing 2); publishing our cost per accepted change (Pricing 6); whether pass-through counts as resale (Counsel 4a).
