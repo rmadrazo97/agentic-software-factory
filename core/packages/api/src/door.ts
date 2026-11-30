@@ -23,9 +23,7 @@ export const SlackChannelIdSchema = z.string().regex(/^D[A-Z0-9]{2,20}$/);
  * user stands for the owner (decision 47). It is checked by the door before any parse
  * (invariant 17) and is never sent to the service, stored or logged.
  */
-export const SlackPinSchema = z
-  .object({ workspaceId: SlackWorkspaceIdSchema, userId: SlackUserIdSchema })
-  .strict();
+export const SlackPinSchema = z.object({ workspaceId: SlackWorkspaceIdSchema, userId: SlackUserIdSchema }).strict();
 export type SlackPin = z.infer<typeof SlackPinSchema>;
 
 /**

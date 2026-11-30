@@ -10,4 +10,8 @@ export const EXEC_STDOUT_CAP_BYTES = 1024 * 1024;
 export const EXEC_STDERR_CAP_BYTES = 64 * 1024;
 
 /** Caps the publish step applies to a worktree tar (WP-13 enforces; sandboxes need not). */
-export const WORKTREE_TAR_CAPS = { maxEntryBytes: 10 * 1024 * 1024, maxTotalBytes: 200 * 1024 * 1024, maxEntries: 50_000 } as const;
+export const WORKTREE_TAR_CAPS = {
+  maxEntryBytes: 10 * 1024 * 1024,
+  maxTotalBytes: 200 * 1024 * 1024,
+  maxEntries: 50_000,
+} as const;

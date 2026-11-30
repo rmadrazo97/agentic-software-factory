@@ -1,9 +1,9 @@
 // Stored records as the service sees them (plan §8). camelCase of the §8 columns; the store
 // maps rows to these. Text columns hold masked text only; `run_text` bodies are fetched
 // separately so a record never carries free text by accident.
-import type { DraftBrief } from './steps.js';
-import type { StepKind } from './steps.js';
+
 import type { HarnessErrorCode } from './events.js';
+import type { Repo } from './ids.js';
 import type {
   BriefStatus,
   ItemState,
@@ -18,7 +18,7 @@ import type {
   Tier,
   WaitKind,
 } from './states.js';
-import type { Repo } from './ids.js';
+import type { DraftBrief, StepKind } from './steps.js';
 
 export interface WorkItem {
   id: string;

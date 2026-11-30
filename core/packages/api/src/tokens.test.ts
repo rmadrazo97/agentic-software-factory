@@ -22,9 +22,17 @@ describe('session tokens', () => {
   });
   it('refuse a wrong key, a tampered item, expiry and length', () => {
     expect(verifySessionToken(t, { apiToken: 'x'.repeat(48), now })).toEqual({ ok: false, reason: 'bad-signature' });
-    expect(verifySessionToken(t.replace('ASF-7', 'ASF-8'), { apiToken, now })).toEqual({ ok: false, reason: 'bad-signature' });
-    expect(verifySessionToken(t, { apiToken, now: new Date(now.getTime() + 7200_000) })).toEqual({ ok: false, reason: 'expired' });
+    expect(verifySessionToken(t.replace('ASF-7', 'ASF-8'), { apiToken, now })).toEqual({
+      ok: false,
+      reason: 'bad-signature',
+    });
+    expect(verifySessionToken(t, { apiToken, now: new Date(now.getTime() + 7200_000) })).toEqual({
+      ok: false,
+      reason: 'expired',
+    });
     expect(verifySessionToken('nope', { apiToken, now })).toEqual({ ok: false, reason: 'malformed' });
-    expect(() => deriveSessionToken({ apiToken, key: 'ASF-7', expiresAt: new Date(now.getTime() + 25 * 3600_000), now })).toThrow();
+    expect(() =>
+      deriveSessionToken({ apiToken, key: 'ASF-7', expiresAt: new Date(now.getTime() + 25 * 3600_000), now }),
+    ).toThrow();
   });
 });

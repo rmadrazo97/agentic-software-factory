@@ -19,7 +19,16 @@ import {
 } from '@asf/api';
 import { HARNESS_DIR_FROM_CWD, STEP_DIRS } from '../layout.js';
 import { PREFLIGHT_RULES } from '../rules.js';
-import type { Harness, HarnessResult, LaunchInput, LaunchPlan, PreflightInput, Refusal, Sandbox, SandboxHandle } from '../types.js';
+import type {
+  Harness,
+  HarnessResult,
+  LaunchInput,
+  LaunchPlan,
+  PreflightInput,
+  Refusal,
+  Sandbox,
+  SandboxHandle,
+} from '../types.js';
 import { FAKE_CLAUDE_ENV, type FakeClaudeBehaviour, fakeClaudeSource } from './fake-claude.js';
 
 export interface FakeClaudeScript {
@@ -72,7 +81,12 @@ export class FakeHarness implements Harness {
   }
 
   async version(sb: Sandbox, h: SandboxHandle): Promise<string> {
-    const res = await sb.exec(h, { argv: [this.binPath, '--version'], env: this.env(), cwdRel: STEP_DIRS.worktree, timeoutMs: 30_000 });
+    const res = await sb.exec(h, {
+      argv: [this.binPath, '--version'],
+      env: this.env(),
+      cwdRel: STEP_DIRS.worktree,
+      timeoutMs: 30_000,
+    });
     const v = res.exitCode === 0 ? parseClaudeVersion(res.stdout) : null;
     if (!v) throw new Error('harness version not found');
     return v;
@@ -81,12 +95,17 @@ export class FakeHarness implements Harness {
   preflight(i: PreflightInput): Refusal[] {
     const out: Refusal[] = [];
     for (const v of this.clearList) {
-      if (i.hostEnv[v] !== undefined) out.push({ rule: PREFLIGHT_RULES.clearList, message: `${v} is set; unset it before starting runs` });
+      if (i.hostEnv[v] !== undefined)
+        out.push({ rule: PREFLIGHT_RULES.clearList, message: `${v} is set; unset it before starting runs` });
     }
     const paths = new Set([...i.protectedFiles.keys(), ...i.worktreeFiles.keys()]);
     for (const p of [...paths].sort()) {
       if (i.protectedFiles.get(p) !== i.worktreeFiles.get(p)) {
-        out.push({ rule: PREFLIGHT_RULES.harnessConfig, message: 'harness config differs from the protected branch', path: p });
+        out.push({
+          rule: PREFLIGHT_RULES.harnessConfig,
+          message: 'harness config differs from the protected branch',
+          path: p,
+        });
       }
     }
     return out;
@@ -171,7 +190,10 @@ export function parseClaudeResult(stdout: string): HarnessResult {
   if (o.subtype === 'error_max_structured_output_retries') return { ...base, errorCode: 'bad-output' };
   if (o.subtype !== 'success') return { ...base, errorCode: 'crash' };
   if (o.is_error === true) {
-    return { ...base, errorCode: typeof o.result === 'string' && PLAN_LIMIT_RE.test(o.result) ? 'plan-limit' : 'crash' };
+    return {
+      ...base,
+      errorCode: typeof o.result === 'string' && PLAN_LIMIT_RE.test(o.result) ? 'plan-limit' : 'crash',
+    };
   }
   let structured: unknown = o.structured_output;
   if (structured === undefined && typeof o.result === 'string') {

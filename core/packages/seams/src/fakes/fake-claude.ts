@@ -13,7 +13,15 @@
 // The step kind is inferred from `--tools` (empty: triage; with Edit: build or fix; else verify).
 
 export const FAKE_CLAUDE_ENV = 'FAKE_CLAUDE_SCRIPT';
-export const FAKE_CLAUDE_BEHAVIOURS = ['edit', 'sleep', 'double-fork', 'touch-forbidden', 'bad-output', 'max-turns', 'wrong-version'] as const;
+export const FAKE_CLAUDE_BEHAVIOURS = [
+  'edit',
+  'sleep',
+  'double-fork',
+  'touch-forbidden',
+  'bad-output',
+  'max-turns',
+  'wrong-version',
+] as const;
 export type FakeClaudeBehaviour = (typeof FAKE_CLAUDE_BEHAVIOURS)[number];
 export const FAKE_CLAUDE_EDIT_FILE = 'FAKE_CLAUDE.md';
 

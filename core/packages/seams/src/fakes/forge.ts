@@ -47,7 +47,12 @@ export interface FakeForgeOptions {
   appId?: number;
 }
 
-export const FAKE_DEFAULT_RULES: BranchRules = { requiresPR: true, approvals: 1, codeOwnerReview: true, appCanBypass: false };
+export const FAKE_DEFAULT_RULES: BranchRules = {
+  requiresPR: true,
+  approvals: 1,
+  codeOwnerReview: true,
+  appCanBypass: false,
+};
 const OPEN_RULES: BranchRules = { requiresPR: false, approvals: 0, codeOwnerReview: false, appCanBypass: false };
 
 export class FakeForge implements Forge {
@@ -69,7 +74,11 @@ export class FakeForge implements Forge {
   // ---- scripting (tests and e2e) ----
 
   /** Creates a repo whose default branch `main` holds `files`, authored by the owner. */
-  async addRepo(repo: Repo, files: Record<string, string | Buffer>, opts: { private?: boolean } = {}): Promise<{ sha: string }> {
+  async addRepo(
+    repo: Repo,
+    files: Record<string, string | Buffer>,
+    opts: { private?: boolean } = {},
+  ): Promise<{ sha: string }> {
     if (!this.root) this.root = await mkdtemp(join(tmpdir(), 'asf-fake-forge-'));
     const base = join(this.root, repo.owner, repo.name);
     await mkdir(base, { recursive: true });
@@ -113,18 +122,34 @@ export class FakeForge implements Forge {
     const s = this.state(repo);
     const current = await revParse(s.origin, `refs/heads/${branch}`);
     const parent = current ?? (await revParse(s.origin, i.from ?? `refs/heads/${s.defaultBranch}`));
-    const sha = await commitFiles(s.origin, { parent, files: i.files, deletes: i.deletes, message: i.message ?? `push to ${branch}` });
+    const sha = await commitFiles(s.origin, {
+      parent,
+      files: i.files,
+      deletes: i.deletes,
+      message: i.message ?? `push to ${branch}`,
+    });
     await git(['update-ref', `refs/heads/${branch}`, sha], { gitDir: s.origin });
     s.branchAuthors.set(branch, i.authorId);
     return sha;
   }
 
   /** Opens a PR as a person (session PRs). */
-  async openPrAs(repo: Repo, i: { branch: string; title: string; authorId: number; draft?: boolean; body?: string }): Promise<Pr> {
+  async openPrAs(
+    repo: Repo,
+    i: { branch: string; title: string; authorId: number; draft?: boolean; body?: string },
+  ): Promise<Pr> {
     const s = this.state(repo);
     if (!(await revParse(s.origin, `refs/heads/${i.branch}`))) throw new ForgeError('not-found', 'no such branch');
     const n = this.nextNumber++;
-    s.prs.set(n, { number: n, headRef: i.branch, title: i.title, body: i.body ?? '', authorId: i.authorId, draft: i.draft ?? false, state: 'open' });
+    s.prs.set(n, {
+      number: n,
+      headRef: i.branch,
+      title: i.title,
+      body: i.body ?? '',
+      authorId: i.authorId,
+      draft: i.draft ?? false,
+      state: 'open',
+    });
     return this.getPR(repo, n);
   }
 
@@ -135,7 +160,11 @@ export class FakeForge implements Forge {
     p.frozen = { ...p.frozen, state: 'closed' };
   }
 
-  addReview(repo: Repo, n: number, r: { authorId: number; state: ReviewState; commitSha?: string; body?: string }): Review {
+  addReview(
+    repo: Repo,
+    n: number,
+    r: { authorId: number; state: ReviewState; commitSha?: string; body?: string },
+  ): Review {
     const s = this.state(repo);
     const p = this.pr(repo, n);
     const review: Review = {
@@ -250,7 +279,15 @@ export class FakeForge implements Forge {
       return this.getPR(r, open.number);
     }
     const n = this.nextNumber++;
-    s.prs.set(n, { number: n, headRef: i.branch, title: i.title, body: i.body, authorId: this.appId, draft: false, state: 'open' });
+    s.prs.set(n, {
+      number: n,
+      headRef: i.branch,
+      title: i.title,
+      body: i.body,
+      authorId: this.appId,
+      draft: false,
+      state: 'open',
+    });
     return this.getPR(r, n);
   }
 
@@ -272,8 +309,22 @@ export class FakeForge implements Forge {
     const { files, additions, deletions } = parseNumstat(numstat);
     let mergeable: boolean | null;
     if (p.mergeable !== undefined) mergeable = p.mergeable;
-    else mergeable = (await git(['merge-tree', '--write-tree', main, headSha], { gitDir: s.origin, check: false })).code === 0;
-    return { number: n, headRef: p.headRef, headSha, baseSha, state: p.state, draft: p.draft, authorId: p.authorId, files, additions, deletions, mergeable };
+    else
+      mergeable =
+        (await git(['merge-tree', '--write-tree', main, headSha], { gitDir: s.origin, check: false })).code === 0;
+    return {
+      number: n,
+      headRef: p.headRef,
+      headSha,
+      baseSha,
+      state: p.state,
+      draft: p.draft,
+      authorId: p.authorId,
+      files,
+      additions,
+      deletions,
+      mergeable,
+    };
   }
 
   async listOpenPRs(r: Repo): Promise<Pr[]> {
@@ -285,7 +336,9 @@ export class FakeForge implements Forge {
 
   async listBranches(r: Repo): Promise<{ name: string; sha: string; authorId: number | null }[]> {
     const s = this.state(r);
-    const raw = (await git(['for-each-ref', '--format=%(refname:strip=2) %(objectname)', 'refs/heads'], { gitDir: s.origin })).stdout;
+    const raw = (
+      await git(['for-each-ref', '--format=%(refname:strip=2) %(objectname)', 'refs/heads'], { gitDir: s.origin })
+    ).stdout;
     return raw
       .split('\n')
       .filter(Boolean)
@@ -300,7 +353,13 @@ export class FakeForge implements Forge {
     return m ? [...m.entries()].map(([name, status]) => ({ name, status })) : [];
   }
 
-  async setStatus(r: Repo, sha: string, context: string, state: 'pending' | 'success' | 'failure', description: string): Promise<void> {
+  async setStatus(
+    r: Repo,
+    sha: string,
+    context: string,
+    state: 'pending' | 'success' | 'failure',
+    description: string,
+  ): Promise<void> {
     this.setCheck(r, sha, context, state);
     const s = this.state(r);
     const d = s.statusDescriptions.get(sha) ?? new Map<string, string>();
@@ -324,7 +383,9 @@ export class FakeForge implements Forge {
     if (rules.requiresPR) {
       const latest = new Map<number, Review>();
       for (const rv of s.reviews.get(n) ?? []) if (rv.state !== 'commented') latest.set(rv.authorId, rv);
-      const approvers = [...latest.values()].filter((rv) => rv.state === 'approved' && rv.commitSha === pr.headSha && rv.authorId !== pr.authorId);
+      const approvers = [...latest.values()].filter(
+        (rv) => rv.state === 'approved' && rv.commitSha === pr.headSha && rv.authorId !== pr.authorId,
+      );
       const blocked = [...latest.values()].some((rv) => rv.state === 'changes_requested');
       if (blocked || approvers.length < rules.approvals) throw new ForgeError('not-mergeable', 'review required');
       if (rules.codeOwnerReview && !approvers.some((rv) => rv.authorId === s.installation.ownerId)) {
@@ -333,7 +394,9 @@ export class FakeForge implements Forge {
     }
     const main = await revParse(s.origin, `refs/heads/${s.defaultBranch}`);
     const tree = (await git(['rev-parse', `${pr.headSha}^{tree}`], { gitDir: s.origin })).stdout.trim();
-    const sha = (await git(['commit-tree', tree, '-p', main as string, '-m', title], { gitDir: s.origin })).stdout.trim();
+    const sha = (
+      await git(['commit-tree', tree, '-p', main as string, '-m', title], { gitDir: s.origin })
+    ).stdout.trim();
     await git(['update-ref', `refs/heads/${s.defaultBranch}`, sha, main as string], { gitDir: s.origin });
     p.frozen = { ...pr, state: 'merged' };
     p.state = 'merged';

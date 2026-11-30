@@ -37,7 +37,9 @@ export function hashRunToken(token: string): string {
 }
 
 function sessionMac(apiToken: string, key: string, expirySec: number): string {
-  return createHmac('sha256', apiToken).update(`${SESSION_MAC_LABEL}\n${key}\n${expirySec}`, 'utf8').digest('base64url');
+  return createHmac('sha256', apiToken)
+    .update(`${SESSION_MAC_LABEL}\n${key}\n${expirySec}`, 'utf8')
+    .digest('base64url');
 }
 
 /**

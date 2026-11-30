@@ -162,7 +162,8 @@ export function harnessContract(name: string, make: () => Promise<HarnessContrac
       it('tools, allowed tools, turns and model follow the step table', () => {
         const split = (v: string | undefined) => (v === undefined || v === '' ? [] : v.split(','));
         expect(split(argv.options.get('--tools')).sort()).toEqual([...tools.tools].sort());
-        if (tools.allowedTools) expect(split(argv.options.get('--allowedTools')).sort()).toEqual([...tools.allowedTools].sort());
+        if (tools.allowedTools)
+          expect(split(argv.options.get('--allowedTools')).sort()).toEqual([...tools.allowedTools].sort());
         const turns = tools.maxTurns === 'limits' ? 60 : tools.maxTurns;
         expect(argv.options.get('--max-turns')).toBe(String(turns));
         expect(argv.options.get('--model')).toBe('model-id-placeholder');
@@ -197,9 +198,19 @@ export function harnessContract(name: string, make: () => Promise<HarnessContrac
 
       it('stdin text appears only on stdin; the token only in the MCP config (invariant 6)', () => {
         expect(plan.stdin).toBe(MARK_STDIN);
-        const elsewhere = [...plan.argv, ...Object.keys(plan.env), ...Object.values(plan.env), ...plan.files.map((f) => f.content + f.pathRel)];
+        const elsewhere = [
+          ...plan.argv,
+          ...Object.keys(plan.env),
+          ...Object.values(plan.env),
+          ...plan.files.map((f) => f.content + f.pathRel),
+        ];
         for (const s of elsewhere) expect(s).not.toContain('STDIN-MARKER-7f3a9c');
-        const notMcp = [...plan.argv, ...Object.values(plan.env), plan.stdin, ...plan.files.filter((f) => !f.content.includes('mcpServers')).map((f) => f.content)];
+        const notMcp = [
+          ...plan.argv,
+          ...Object.values(plan.env),
+          plan.stdin,
+          ...plan.files.filter((f) => !f.content.includes('mcpServers')).map((f) => f.content),
+        ];
         for (const s of notMcp) expect(s).not.toContain(MARK_TOKEN);
         for (const s of plan.argv) expect(s).not.toContain(MARK_KIT);
       });
@@ -213,28 +224,52 @@ export function harnessContract(name: string, make: () => Promise<HarnessContrac
       it('refuses once per clear-list variable, naming it and never its value', () => {
         const same = new Map([['.claude/settings.json', 'a'.repeat(64)]]);
         for (const v of hs.clearList) {
-          const r = hs.preflight({ hostEnv: { PATH: '/usr/bin', [v]: 'secret-value-123' }, protectedFiles: same, worktreeFiles: same });
+          const r = hs.preflight({
+            hostEnv: { PATH: '/usr/bin', [v]: 'secret-value-123' },
+            protectedFiles: same,
+            worktreeFiles: same,
+          });
           expect(r, v).toHaveLength(1);
           expect(r[0]?.rule).toBe(PREFLIGHT_RULES.clearList);
           expect(r[0]?.message).toContain(v);
           expect(JSON.stringify(r)).not.toContain('secret-value-123');
         }
         const all = Object.fromEntries(hs.clearList.map((v) => [v, '']));
-        expect(hs.preflight({ hostEnv: all, protectedFiles: same, worktreeFiles: same })).toHaveLength(hs.clearList.length);
+        expect(hs.preflight({ hostEnv: all, protectedFiles: same, worktreeFiles: same })).toHaveLength(
+          hs.clearList.length,
+        );
       });
       it('passes a clean host with matching harness config', () => {
         const same = new Map([['.claude/settings.json', 'a'.repeat(64)]]);
-        expect(hs.preflight({ hostEnv: { PATH: '/usr/bin', HOME: '/h' }, protectedFiles: same, worktreeFiles: new Map(same) })).toEqual([]);
+        expect(
+          hs.preflight({
+            hostEnv: { PATH: '/usr/bin', HOME: '/h' },
+            protectedFiles: same,
+            worktreeFiles: new Map(same),
+          }),
+        ).toEqual([]);
         expect(hs.preflight({ hostEnv: {}, protectedFiles: new Map(), worktreeFiles: new Map() })).toEqual([]);
       });
       it('refuses harness config that differs from the protected head', () => {
         const prot = new Map([['.claude/settings.json', 'a'.repeat(64)]]);
-        const changed = hs.preflight({ hostEnv: {}, protectedFiles: prot, worktreeFiles: new Map([['.claude/settings.json', 'b'.repeat(64)]]) });
-        expect(changed).toEqual([expect.objectContaining({ rule: PREFLIGHT_RULES.harnessConfig, path: '.claude/settings.json' })]);
-        const added = hs.preflight({ hostEnv: {}, protectedFiles: prot, worktreeFiles: new Map([...prot, ['.mcp.json', 'c'.repeat(64)]]) });
+        const changed = hs.preflight({
+          hostEnv: {},
+          protectedFiles: prot,
+          worktreeFiles: new Map([['.claude/settings.json', 'b'.repeat(64)]]),
+        });
+        expect(changed).toEqual([
+          expect.objectContaining({ rule: PREFLIGHT_RULES.harnessConfig, path: '.claude/settings.json' }),
+        ]);
+        const added = hs.preflight({
+          hostEnv: {},
+          protectedFiles: prot,
+          worktreeFiles: new Map([...prot, ['.mcp.json', 'c'.repeat(64)]]),
+        });
         expect(added).toEqual([expect.objectContaining({ rule: PREFLIGHT_RULES.harnessConfig, path: '.mcp.json' })]);
         const removed = hs.preflight({ hostEnv: {}, protectedFiles: prot, worktreeFiles: new Map() });
-        expect(removed).toEqual([expect.objectContaining({ rule: PREFLIGHT_RULES.harnessConfig, path: '.claude/settings.json' })]);
+        expect(removed).toEqual([
+          expect.objectContaining({ rule: PREFLIGHT_RULES.harnessConfig, path: '.claude/settings.json' }),
+        ]);
       });
     });
 

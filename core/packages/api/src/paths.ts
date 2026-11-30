@@ -22,7 +22,10 @@ const segmentCache = new Map<string, RegExp>();
 function segmentRegex(seg: string): RegExp {
   let re = segmentCache.get(seg);
   if (!re) {
-    const body = seg.replace(/[.+^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '[^/]*').replace(/\?/g, '[^/]');
+    const body = seg
+      .replace(/[.+^${}()|[\]\\]/g, '\\$&')
+      .replace(/\*/g, '[^/]*')
+      .replace(/\?/g, '[^/]');
     re = new RegExp(`^${body}$`);
     segmentCache.set(seg, re);
   }
@@ -68,7 +71,10 @@ export const FORBIDDEN_PATHS = {
   'nested-git': ['.git'],
 } as const satisfies Record<string, readonly string[]>;
 export type ForbiddenClass = keyof typeof FORBIDDEN_PATHS | 'denied';
-export const FORBIDDEN_CLASSES: readonly ForbiddenClass[] = ['denied', ...(Object.keys(FORBIDDEN_PATHS) as (keyof typeof FORBIDDEN_PATHS)[])];
+export const FORBIDDEN_CLASSES: readonly ForbiddenClass[] = [
+  'denied',
+  ...(Object.keys(FORBIDDEN_PATHS) as (keyof typeof FORBIDDEN_PATHS)[]),
+];
 
 /**
  * The forbidden class a changed path falls in, or null. An unsafe path (absolute, `..`) is
@@ -97,7 +103,16 @@ export const ALWAYS_HUMAN_PATHS = ['.factory/**', '.github/**', 'CODEOWNERS'] as
 export const NEVER_AUTO_MERGE_PATHS = {
   instruction: ['AGENTS.md', 'AGENTS.override.md', 'CLAUDE.md', 'CLAUDE.local.md', 'context/**'],
   skill: ['skills/**', '.agents', 'SKILL.md'],
-  'harness-config': ['.claude', '.mcp.json', '.codex', '.opencode', 'opencode.json', 'opencode.jsonc', '.gemini', '.cursor'],
+  'harness-config': [
+    '.claude',
+    '.mcp.json',
+    '.codex',
+    '.opencode',
+    'opencode.json',
+    'opencode.jsonc',
+    '.gemini',
+    '.cursor',
+  ],
   'sandbox-definition': [
     'devcontainer.json',
     '.devcontainer.json',
@@ -215,7 +230,11 @@ export function sessionBranch(key: string): string {
   return `${SESSION_BRANCH_PREFIX}${key}`;
 }
 export function isFactoryBranch(branch: string): boolean {
-  return branch.startsWith(FACTORY_BRANCH_PREFIX) && pathSegments(branch) !== null && branch.length > FACTORY_BRANCH_PREFIX.length;
+  return (
+    branch.startsWith(FACTORY_BRANCH_PREFIX) &&
+    pathSegments(branch) !== null &&
+    branch.length > FACTORY_BRANCH_PREFIX.length
+  );
 }
 
 /** The commit status the service sets from the review brief (§6). */

@@ -62,7 +62,12 @@ export function sandboxVmContract(name: string, make: () => Promise<SandboxVmCon
       const sb = env.sandbox;
       const h = await sb.create(randomUUID(), randomUUID(), {});
       await expect(
-        sb.exec(h, { argv: ['/bin/sh', '-c', 'true'], env: { PATH: '/usr/bin:/bin' }, cwdRel: STEP_DIRS.worktree, timeoutMs: 10_000 }),
+        sb.exec(h, {
+          argv: ['/bin/sh', '-c', 'true'],
+          env: { PATH: '/usr/bin:/bin' },
+          cwdRel: STEP_DIRS.worktree,
+          timeoutMs: 10_000,
+        }),
       ).rejects.toThrow();
       const ok = await sb.exec(h, harnessExec());
       expect(ok.exitCode).toBe(0);

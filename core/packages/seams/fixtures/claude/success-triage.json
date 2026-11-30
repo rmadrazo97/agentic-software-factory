@@ -41,10 +41,7 @@
     "route": "direct",
     "title": "Add a --json flag to the export command",
     "intent": "The export command prints a table. Add a --json flag that prints the same rows as a JSON array.",
-    "acceptance": [
-      "`export --json` prints a JSON array of the rows",
-      "Without --json the output is unchanged"
-    ],
+    "acceptance": ["`export --json` prints a JSON array of the rows", "Without --json the output is unchanged"],
     "questions": []
   }
 }

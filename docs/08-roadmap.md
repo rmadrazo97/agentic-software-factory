@@ -62,7 +62,7 @@
   - Core as a pinned pack: `install --frozen`, the lock, the resolve layer, policy combining.
   - `core:onboard` on a second repo. Spike PoC-2.
 - **Closes:** runtime's run and crash rules; onboarding §1 and §4; the spec's Packs and lock; value 2 for two doors.
-- **Exit check:** the second repo goes live only through merged onboarding pull requests. A run survives a restart. `--frozen` fails on a tampered pack. Every CLI action answers on the MCP door, and on the Slack door with accept by hand-over.
+- **Exit check:** the second repo goes live only through merged onboarding pull requests. A run survives a restart. `--frozen` fails on a tampered pack. Every CLI action answers on the MCP door and the Slack door; on both, accept is a hand-over to `factory accept`.
 - **Exceptions retired:** proposed decision 57.
 
 ## v0.4 Observation

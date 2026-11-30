@@ -22,7 +22,11 @@ describe('fake-claude behaviours through FakeSandbox', () => {
     hs.cleanup();
   });
 
-  async function runStep(kind: 'triage' | 'build' | 'verify', behaviour?: Parameters<FakeHarness['setScript']>[0], timeoutMs = 20_000) {
+  async function runStep(
+    kind: 'triage' | 'build' | 'verify',
+    behaviour?: Parameters<FakeHarness['setScript']>[0],
+    timeoutMs = 20_000,
+  ) {
     hs.setScript(behaviour);
     const h = await sb.create(randomUUID(), randomUUID(), {});
     await sb.putFiles(h, tarFromFiles({ 'README.md': 'app\n' }), STEP_DIRS.worktree);
@@ -35,8 +39,18 @@ describe('fake-claude behaviours through FakeSandbox', () => {
       kitText: 'kit',
       stdinText: kind === 'triage' ? 'Add a --json flag\nplease' : 'Fetch your input.',
     });
-    await sb.putFiles(h, tarFromFiles(Object.fromEntries(plan.files.map((f) => [f.pathRel, f.content]))), STEP_DIRS.harness);
-    const res = await sb.exec(h, { argv: plan.argv, env: plan.env, cwdRel: STEP_DIRS.worktree, stdin: plan.stdin, timeoutMs });
+    await sb.putFiles(
+      h,
+      tarFromFiles(Object.fromEntries(plan.files.map((f) => [f.pathRel, f.content]))),
+      STEP_DIRS.harness,
+    );
+    const res = await sb.exec(h, {
+      argv: plan.argv,
+      env: plan.env,
+      cwdRel: STEP_DIRS.worktree,
+      stdin: plan.stdin,
+      timeoutMs,
+    });
     return { h, res };
   }
 

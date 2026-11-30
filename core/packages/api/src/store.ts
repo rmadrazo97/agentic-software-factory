@@ -12,18 +12,9 @@
 // - No method takes or returns a secret (tokens are hashed by the caller).
 import type { Actor, LogEntryInput, RunLogEntry } from './events.js';
 import type { Repo } from './ids.js';
-import type {
-  AppCheck,
-  Brief,
-  FactoryState,
-  NewRun,
-  Run,
-  RunStep,
-  StepEnd,
-  WorkItem,
-} from './records.js';
-import type { DraftBrief, StepKind } from './steps.js';
+import type { AppCheck, Brief, FactoryState, NewRun, Run, RunStep, StepEnd, WorkItem } from './records.js';
 import type { ItemState, RunReason, RunState, RunTextKind, Tier, WaitKind } from './states.js';
+import type { DraftBrief, StepKind } from './steps.js';
 
 /** Thrown when an expected state, version or lock does not hold. Nothing was written. */
 export class StoreConflictError extends Error {
@@ -90,7 +81,13 @@ export interface StoreQueries {
    * Stores a draft (masked, validated) as the next version, marks older drafts `superseded`,
    * moves the item `created → triaged` and logs `brief.drafted`. One transaction.
    */
-  insertDraftBrief(i: { workItemId: string; body: DraftBrief; sha256: string; expiresAt: Date; actor: Actor }): Promise<Brief>;
+  insertDraftBrief(i: {
+    workItemId: string;
+    body: DraftBrief;
+    sha256: string;
+    expiresAt: Date;
+    actor: Actor;
+  }): Promise<Brief>;
   getBrief(id: string): Promise<Brief | null>;
   /** Highest version, any status. */
   getLatestBrief(workItemId: string): Promise<Brief | null>;
@@ -149,7 +146,13 @@ export interface StoreQueries {
 
   // ---- steps ----
   /** Starts a step (`running`), seq = next for the item; logs `step.started`. `runId` null for triage. */
-  startStep(i: { runId: string | null; workItemId: string; kind: StepKind; mcpTokenHash: string | null; actor: Actor }): Promise<RunStep>;
+  startStep(i: {
+    runId: string | null;
+    workItemId: string;
+    kind: StepKind;
+    mcpTokenHash: string | null;
+    actor: Actor;
+  }): Promise<RunStep>;
   /** Ends a step; logs `step.ended` with the same facts. Refuses a step that is not `running`. */
   finishStep(id: string, end: StepEnd, actor: Actor): Promise<RunStep>;
   setStepCommit(id: string, commitSha: string): Promise<void>;
@@ -171,7 +174,12 @@ export interface StoreQueries {
   getFactoryState(): Promise<FactoryState>;
   setPaused(i: { paused: boolean; reason: string | null; killLive: boolean; actor: Actor }): Promise<FactoryState>;
   /** Records an applied `.factory/` commit. Refuses (StoreConflictError 'version') a changed model ID for an existing tier. */
-  setApplied(i: { controlRepo: Repo; commit: string; modelMap: Record<string, string>; actor: Actor }): Promise<FactoryState>;
+  setApplied(i: {
+    controlRepo: Repo;
+    commit: string;
+    modelMap: Record<string, string>;
+    actor: Actor;
+  }): Promise<FactoryState>;
   setLastFailed(i: { commit: string; problems: number; rules: string[]; actor: Actor }): Promise<FactoryState>;
 
   // ---- CI credential check cache ----
@@ -192,7 +200,10 @@ export interface Store extends StoreQueries {
    * triage included, runs inside it. With `wait: false`, returns `{ acquired: false }` at once
    * when another holder has it.
    */
-  withSandboxSlot<T>(fn: () => Promise<T>, opts: { wait: boolean }): Promise<{ acquired: true; value: T } | { acquired: false }>;
+  withSandboxSlot<T>(
+    fn: () => Promise<T>,
+    opts: { wait: boolean },
+  ): Promise<{ acquired: true; value: T } | { acquired: false }>;
   /** `SELECT 1` for health. */
   ping(): Promise<void>;
   close(): Promise<void>;

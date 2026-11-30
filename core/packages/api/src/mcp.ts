@@ -24,7 +24,15 @@ export interface McpDoorOptions {
 }
 
 /** Refusal codes the MCP door answers with (as an MCP tool error); no other detail is given. */
-export const MCP_REFUSALS = ['no-token', 'malformed', 'bad-signature', 'expired', 'too-long', 'not-running', 'no-brief'] as const;
+export const MCP_REFUSALS = [
+  'no-token',
+  'malformed',
+  'bad-signature',
+  'expired',
+  'too-long',
+  'not-running',
+  'no-brief',
+] as const;
 export type McpRefusal = (typeof MCP_REFUSALS)[number];
 
 export interface McpDoor {

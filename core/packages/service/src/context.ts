@@ -13,6 +13,7 @@ import type { Readable } from 'node:stream';
 import type {
   ActionInput,
   ActionOutput,
+  Actor,
   CorePack,
   DoorKind,
   EffectiveConfig,
@@ -21,14 +22,14 @@ import type {
   PublishCheck,
   Repo,
   RunReason,
+  SessionInput,
   SpecApi,
   SpecProblem,
   StepInput,
   StepInputSource,
   StepKind,
   Store,
-  SessionInput,
-  Actor,
+  TierReason,
 } from '@asf/api';
 import type { Clock, Forge, Harness, HarnessResult, ModelRoute, Pr, Sandbox, Telemetry } from '@asf/seams';
 
@@ -91,7 +92,10 @@ export interface Caller {
  * An action handler. Validated input in, output out (WP-10 validates both with the catalogue
  * and masks nothing further: handlers return masked text). Throw `ApiError` to refuse.
  */
-export type ActionHandler<N extends HttpActionName> = (input: ActionInput<N>, caller: Caller) => Promise<ActionOutput<N>>;
+export type ActionHandler<N extends HttpActionName> = (
+  input: ActionInput<N>,
+  caller: Caller,
+) => Promise<ActionOutput<N>>;
 
 /**
  * The route table WP-10 builds from the catalogue. Each HTTP action has exactly one handler,
@@ -225,14 +229,20 @@ export interface CiCheckResult {
 
 export interface TierDecision {
   tier: 'approve-merge' | 'full-review';
-  reasons: import('@asf/api').TierReason[];
+  reasons: TierReason[];
 }
 
 export interface Gates {
   /** The CI credential check of §11 for one app, cached per `.github` tree SHA. Fails closed. */
   ciCheck(app: string): Promise<CiCheckResult>;
   /** The merge tier of a PR (§12). Missing data gives full review. Pure apart from its inputs. */
-  tier(i: { app: string; pr: Pr; checks: { name: string; status: string }[]; config: EffectiveConfig; diffTruncated: boolean }): TierDecision;
+  tier(i: {
+    app: string;
+    pr: Pr;
+    checks: { name: string; status: string }[];
+    config: EffectiveConfig;
+    diffTruncated: boolean;
+  }): TierDecision;
 }
 
 // ---- the context ----

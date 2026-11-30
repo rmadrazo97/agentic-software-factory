@@ -1,6 +1,6 @@
 // Small tar helpers for tests, fakes and contract suites. Not a hardened parser: the publish
 // step (WP-13) has its own strict reader that refuses hostile entries.
-import { Readable } from 'node:stream';
+import type { Readable } from 'node:stream';
 import tar from 'tar-stream';
 
 export type TarEntry =
@@ -30,7 +30,11 @@ export function tarFromEntries(entries: readonly TarEntry[]): Readable {
 /** A tar stream of plain files, `path → content`. */
 export function tarFromFiles(files: Record<string, string | Buffer>): Readable {
   return tarFromEntries(
-    Object.entries(files).map(([path, c]) => ({ path, type: 'file' as const, content: Buffer.isBuffer(c) ? c : Buffer.from(c) })),
+    Object.entries(files).map(([path, c]) => ({
+      path,
+      type: 'file' as const,
+      content: Buffer.isBuffer(c) ? c : Buffer.from(c),
+    })),
   );
 }
 
@@ -78,5 +82,3 @@ export async function streamToBuffer(s: Readable): Promise<Buffer> {
   for await (const c of s) chunks.push(Buffer.isBuffer(c) ? c : Buffer.from(c as string));
   return Buffer.concat(chunks);
 }
-
-

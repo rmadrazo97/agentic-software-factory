@@ -59,7 +59,13 @@ export function findHiddenText(text: string): HiddenTextHit[] {
         : inRanges(cp, INVISIBLE_CODE_POINTS)
           ? 'invisible'
           : null;
-      if (kind) hits.push({ kind, line: li + 1, column: col, codePoint: `U+${cp.toString(16).toUpperCase().padStart(4, '0')}` });
+      if (kind)
+        hits.push({
+          kind,
+          line: li + 1,
+          column: col,
+          codePoint: `U+${cp.toString(16).toUpperCase().padStart(4, '0')}`,
+        });
     }
     const at = lineText.indexOf('<!--');
     if (at >= 0) hits.push({ kind: 'html-comment', line: li + 1, column: [...lineText.slice(0, at)].length + 1 });

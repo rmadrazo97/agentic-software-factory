@@ -4,7 +4,7 @@ import { briefSha256, canonicalJson } from './canonical.js';
 import { createApiClient } from './client.js';
 import { ApiError } from './errors.js';
 import { LOG_EVENTS, parseLogEntry } from './events.js';
-import { STEP_KINDS, stepOutputJsonSchema, STEP_OUTPUT_SCHEMAS } from './steps.js';
+import { STEP_KINDS, STEP_OUTPUT_SCHEMAS, stepOutputJsonSchema } from './steps.js';
 
 describe('catalogue', () => {
   it('holds exactly the v0.1 actions', () => {
@@ -15,7 +15,8 @@ describe('catalogue', () => {
   it('gives the Slack door no accept and no retry (decision 57)', () => {
     expect(doorHolds('slack', 'accept')).toBe(false);
     expect(doorHolds('slack', 'retry')).toBe(false);
-    for (const n of ['request', 'status', 'needsYou', 'pause', 'resume', 'kill'] as const) expect(doorHolds('slack', n)).toBe(true);
+    for (const n of ['request', 'status', 'needsYou', 'pause', 'resume', 'kill'] as const)
+      expect(doorHolds('slack', n)).toBe(true);
     expect(doorHolds('mcp', 'getStepInput')).toBe(true);
     expect(HTTP_ACTION_NAMES).not.toContain('getStepInput');
   });
@@ -49,12 +50,25 @@ describe('step output schemas', () => {
 
 describe('events', () => {
   it('refuse free text in data', () => {
-    const base = { workItemId: null, runId: null, stepId: null, decision: 'ok', reason: null, actor: 'service' } as const;
+    const base = {
+      workItemId: null,
+      runId: null,
+      stepId: null,
+      decision: 'ok',
+      reason: null,
+      actor: 'service',
+    } as const;
     expect(() => parseLogEntry({ ...base, event: 'factory.resumed', data: {} })).not.toThrow();
     expect(() =>
-      parseLogEntry({ ...base, event: 'factory.resumed', data: { note: 'free text' } as unknown as Record<string, never> }),
+      parseLogEntry({
+        ...base,
+        event: 'factory.resumed',
+        data: { note: 'free text' } as unknown as Record<string, never>,
+      }),
     ).toThrow();
-    expect(() => parseLogEntry({ ...base, actor: 'mallory' as 'service', event: 'factory.resumed', data: {} })).toThrow();
+    expect(() =>
+      parseLogEntry({ ...base, actor: 'mallory' as 'service', event: 'factory.resumed', data: {} }),
+    ).toThrow();
     expect(Object.keys(LOG_EVENTS).length).toBeGreaterThan(10);
   });
 });
@@ -71,7 +85,9 @@ describe('client', () => {
   const fakeFetch = (async (url: URL, init: RequestInit) => {
     calls.push({ url: String(url), init });
     if (String(url).endsWith('/v1/retry')) {
-      return new Response(JSON.stringify({ error: { code: 'conflict', message: 'run active', rule: 'run-active' } }), { status: 409 });
+      return new Response(JSON.stringify({ error: { code: 'conflict', message: 'run active', rule: 'run-active' } }), {
+        status: 409,
+      });
     }
     return new Response(JSON.stringify({ paused: true }), { status: 200 });
   }) as unknown as typeof fetch;
@@ -90,13 +106,23 @@ describe('client', () => {
     expect(JSON.stringify(calls[0])).not.toContain('U0123');
   });
   it('refuses an action the door lacks before sending', async () => {
-    const c = createApiClient({ baseUrl: 'http://127.0.0.1:1', apiToken: 't', door: { kind: 'slack', pin: { workspaceId: 'T0123', userId: 'U0123' } }, fetch: fakeFetch });
+    const c = createApiClient({
+      baseUrl: 'http://127.0.0.1:1',
+      apiToken: 't',
+      door: { kind: 'slack', pin: { workspaceId: 'T0123', userId: 'U0123' } },
+      fetch: fakeFetch,
+    });
     const n = calls.length;
     await expect(c.retry({ key: 'ASF-1' })).rejects.toMatchObject({ code: 'forbidden' });
     expect(calls.length).toBe(n);
   });
   it('maps error bodies', async () => {
-    const c = createApiClient({ baseUrl: 'http://127.0.0.1:1', apiToken: 't', door: { kind: 'cli' }, fetch: fakeFetch });
+    const c = createApiClient({
+      baseUrl: 'http://127.0.0.1:1',
+      apiToken: 't',
+      door: { kind: 'cli' },
+      fetch: fakeFetch,
+    });
     const e = await c.retry({ key: 'ASF-1' }).catch((x: unknown) => x);
     expect(e).toBeInstanceOf(ApiError);
     expect(e).toMatchObject({ code: 'conflict', rule: 'run-active', status: 409 });

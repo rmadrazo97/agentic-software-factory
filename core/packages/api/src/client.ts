@@ -1,7 +1,7 @@
 // Typed client of the loopback API, used by every HTTP door (CLI, Slack). It sends the door
 // kind, never the Slack pin. Inputs are validated before sending and outputs after receiving,
 // so a door renders only fields the catalogue declares.
-import { ACTIONS, type ActionInput, type ActionOutput, type HttpActionName, HTTP_ACTION_NAMES } from './actions.js';
+import { ACTIONS, type ActionInput, type ActionOutput, HTTP_ACTION_NAMES, type HttpActionName } from './actions.js';
 import type { DoorIdentity } from './door.js';
 import { DOOR_HEADER } from './door.js';
 import { ApiError, ApiErrorBodySchema } from './errors.js';

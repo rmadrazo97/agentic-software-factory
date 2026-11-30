@@ -1,7 +1,7 @@
 // The `CorePack` type (C7). Built in for v0.1 (`packs.core` resolves to it; no lock is read).
 // `@asf/pack-core` (WP-6) exports one value of this type; the service reads it through
 // `ServiceContext.pack`. All text is fixed: none of it ever holds request, brief or repo text.
-import type { InputKind, StepKind } from './steps.js';
+import type { StepKind } from './steps.js';
 
 export interface PackAgent {
   /** `core:implementer`. */
@@ -37,6 +37,4 @@ export interface CorePack {
   triageStdin(maskedRequest: string): string;
   /** Kit start text for `factory start` sessions (`--append-system-prompt-file`). */
   readonly sessionKitText: string;
-  /** Which input kind each fixed text asks the agent to fetch with `get_step_input`. */
-  readonly inputKinds: Readonly<Record<Exclude<StepKind, 'triage'>, InputKind>>;
 }

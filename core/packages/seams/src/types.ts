@@ -64,7 +64,11 @@ export interface Sandbox {
   readonly adapter: string;
   delivers(): { isolation: Delivered; egress: Egress };
   /** Throws `SandboxRefused` (with every refusal) when a fail-closed check fails. */
-  create(runId: string, stepId: string, opts: { image?: string; size?: string; proxy?: ProxySpec }): Promise<SandboxHandle>;
+  create(
+    runId: string,
+    stepId: string,
+    opts: { image?: string; size?: string; proxy?: ProxySpec },
+  ): Promise<SandboxHandle>;
   /**
    * Extracts a tar stream into `destRel` of the step folder. When `destRel` is
    * `STEP_DIRS.worktree`, the sandbox also runs `git init` and makes a base commit there.
@@ -205,7 +209,13 @@ export interface Forge {
   listBranches(r: Repo): Promise<{ name: string; sha: string; authorId: number | null }[]>;
   /** Check runs and commit statuses on `sha`, merged, the latest per name. */
   checks(r: Repo, sha: string): Promise<{ name: string; status: ForgeCheckStatus }[]>;
-  setStatus(r: Repo, sha: string, context: string, state: 'pending' | 'success' | 'failure', description: string): Promise<void>;
+  setStatus(
+    r: Repo,
+    sha: string,
+    context: string,
+    state: 'pending' | 'success' | 'failure',
+    description: string,
+  ): Promise<void>;
   reviews(r: Repo, n: number): Promise<Review[]>;
   /** Squash-merges only if the head is `expectHeadSha` (`head-mismatch` otherwise). */
   merge(r: Repo, n: number, expectHeadSha: string, title: string): Promise<{ sha: string }>;

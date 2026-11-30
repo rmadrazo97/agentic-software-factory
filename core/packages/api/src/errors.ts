@@ -33,7 +33,10 @@ export const ApiErrorBodySchema = z
       .object({
         code: z.enum(API_ERROR_CODES),
         /** A rule code, e.g. `not-owner`, `route-unsupported`. */
-        rule: z.string().regex(/^[a-z0-9-]{1,64}$/).optional(),
+        rule: z
+          .string()
+          .regex(/^[a-z0-9-]{1,64}$/)
+          .optional(),
         message: z.string().max(500),
         problems: z.array(SpecProblemSchema).optional(),
       })

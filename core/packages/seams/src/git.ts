@@ -44,7 +44,11 @@ export function git(
         encoding: 'buffer',
       },
       (err, stdout, stderr) => {
-        const code = err ? (typeof (err as { code?: unknown }).code === 'number' ? ((err as { code: number }).code) : 1) : 0;
+        const code = err
+          ? typeof (err as { code?: unknown }).code === 'number'
+            ? (err as { code: number }).code
+            : 1
+          : 0;
         const res = { stdout: stdout.toString('utf8'), stdoutBuffer: stdout, stderr: stderr.toString('utf8'), code };
         if (code !== 0 && o.check !== false) reject(new Error(`git ${args[0]} failed (${code}): ${res.stderr.trim()}`));
         else resolve(res);
@@ -67,7 +71,13 @@ export async function revParse(gitDir: string, ref: string): Promise<string | nu
  */
 export async function commitFiles(
   gitDir: string,
-  i: { parent: string | null; files?: Record<string, string | Buffer>; deletes?: string[]; message: string; env?: Record<string, string> },
+  i: {
+    parent: string | null;
+    files?: Record<string, string | Buffer>;
+    deletes?: string[];
+    message: string;
+    env?: Record<string, string>;
+  },
 ): Promise<string> {
   const tmp = await mkdtemp(join(tmpdir(), 'asf-index-'));
   const env = { GIT_INDEX_FILE: join(tmp, 'index'), ...i.env };

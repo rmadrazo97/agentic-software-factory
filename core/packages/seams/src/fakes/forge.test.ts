@@ -47,7 +47,12 @@ describe('FakeForge scripting', () => {
     const repo = fakeRepo();
     await forge.addRepo(repo, { 'a.txt': 'a\n' });
     await forge.pushAs(repo, 'session/ASF-2', { authorId: forge.owner.id, files: { 'a.txt': 'changed\n' } });
-    const pr = await forge.openPrAs(repo, { branch: 'session/ASF-2', title: 'mine', authorId: forge.owner.id, draft: true });
+    const pr = await forge.openPrAs(repo, {
+      branch: 'session/ASF-2',
+      title: 'mine',
+      authorId: forge.owner.id,
+      draft: true,
+    });
     expect(pr).toMatchObject({ authorId: forge.owner.id, draft: true, files: ['a.txt'] });
     expect((await forge.listBranches(repo)).find((b) => b.name === 'session/ASF-2')?.authorId).toBe(forge.owner.id);
     forge.setRefCreate(repo, 'created');

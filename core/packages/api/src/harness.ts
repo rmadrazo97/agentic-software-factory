@@ -21,7 +21,10 @@ export const CLAUDE_PERMISSION_PROMPTS = 'none';
 
 /** Per step kind: `--tools`, `--allowedTools` (null: flag absent), whether the `factory` MCP server is configured, turns. */
 export const STEP_TOOLS: Readonly<
-  Record<StepKind, { tools: readonly string[]; allowedTools: readonly string[] | null; mcp: boolean; maxTurns: number | 'limits' }>
+  Record<
+    StepKind,
+    { tools: readonly string[]; allowedTools: readonly string[] | null; mcp: boolean; maxTurns: number | 'limits' }
+  >
 > = {
   triage: { tools: [], allowedTools: null, mcp: false, maxTurns: STEP_LIMITS.triageTurns },
   build: {

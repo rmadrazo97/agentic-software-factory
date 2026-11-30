@@ -53,8 +53,6 @@
       }
     ],
     "risks": [],
-    "focus": [
-      "src/export.ts"
-    ]
+    "focus": ["src/export.ts"]
   }
 }

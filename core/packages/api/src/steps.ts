@@ -143,9 +143,7 @@ export const FixInputSchema = z
     app: AppNameSchema,
     brief: BriefInputSchema,
     failedChecks: z
-      .array(
-        z.object({ name: text(STEP_LIMITS.checkName), conclusion: z.enum(CHECK_STATUSES) }).strict(),
-      )
+      .array(z.object({ name: text(STEP_LIMITS.checkName), conclusion: z.enum(CHECK_STATUSES) }).strict())
       .max(STEP_LIMITS.failedChecksMax),
     /** The owner's "request changes" review, masked. Absent when the fix is for red checks only. */
     reviewText: z.string().max(STEP_LIMITS.reviewText).optional(),

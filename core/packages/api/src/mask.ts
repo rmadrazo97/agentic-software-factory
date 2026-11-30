@@ -29,12 +29,28 @@ function luhnValid(digits: string): boolean {
 
 export const MASK_RULES: readonly MaskRule[] = [
   // PEM blocks first: they span lines and hold base64 the other rules would cut up.
-  { name: 'pem-block', pattern: /-----BEGIN [A-Z0-9 ]{1,40}-----[\s\S]*?-----END [A-Z0-9 ]{1,40}-----/g, replace: '[pem]' },
+  {
+    name: 'pem-block',
+    pattern: /-----BEGIN [A-Z0-9 ]{1,40}-----[\s\S]*?-----END [A-Z0-9 ]{1,40}-----/g,
+    replace: '[pem]',
+  },
   { name: 'pem-unterminated', pattern: /-----BEGIN [A-Z0-9 ]{1,40}-----[\s\S]*$/g, replace: '[pem]' },
   { name: 'anthropic-key', pattern: /sk-ant-[A-Za-z0-9_-]{8,}/g, replace: '[anthropic-key]' },
-  { name: 'github-token', pattern: /\b(?:gh[pousr]_[A-Za-z0-9]{20,255}|github_pat_[A-Za-z0-9_]{20,255})/g, replace: '[github-token]' },
-  { name: 'slack-token', pattern: /\b(?:xox[abposre]-[A-Za-z0-9-]{6,}|xapp-[A-Za-z0-9-]{6,})/g, replace: '[slack-token]' },
-  { name: 'factory-token', pattern: /\b(?:asfr_[A-Za-z0-9_-]{16,}|asfs\.ASF-[0-9]+\.[0-9]+\.[A-Za-z0-9_-]{16,})/g, replace: '[factory-token]' },
+  {
+    name: 'github-token',
+    pattern: /\b(?:gh[pousr]_[A-Za-z0-9]{20,255}|github_pat_[A-Za-z0-9_]{20,255})/g,
+    replace: '[github-token]',
+  },
+  {
+    name: 'slack-token',
+    pattern: /\b(?:xox[abposre]-[A-Za-z0-9-]{6,}|xapp-[A-Za-z0-9-]{6,})/g,
+    replace: '[slack-token]',
+  },
+  {
+    name: 'factory-token',
+    pattern: /\b(?:asfr_[A-Za-z0-9_-]{16,}|asfs\.ASF-[0-9]+\.[0-9]+\.[A-Za-z0-9_-]{16,})/g,
+    replace: '[factory-token]',
+  },
   {
     name: 'authorization-header',
     pattern: /\b(authorization\s*[:=]\s*)(?:(?:bearer|basic|token|bot)\s+)?[^\s"',;]{6,}/gi,
@@ -51,8 +67,16 @@ export const MASK_RULES: readonly MaskRule[] = [
     pattern: /(?<![\w.-])\d(?:[ -]?\d){12,18}(?![\w.-])/g,
     replace: (m) => (luhnValid(m.replace(/[ -]/g, '')) ? '[card]' : m),
   },
-  { name: 'phone-international', pattern: /(?<![\w+])\+\d{1,3}(?:[ .-]?\(?\d{1,4}\)?){2,5}(?![\w.])/g, replace: '[phone]' },
-  { name: 'phone-national', pattern: /(?<![\w.(-])(?:\(\d{3}\) ?|\d{3}[ .-])\d{3}[ .-]\d{4}(?![\w.-])/g, replace: '[phone]' },
+  {
+    name: 'phone-international',
+    pattern: /(?<![\w+])\+\d{1,3}(?:[ .-]?\(?\d{1,4}\)?){2,5}(?![\w.])/g,
+    replace: '[phone]',
+  },
+  {
+    name: 'phone-national',
+    pattern: /(?<![\w.(-])(?:\(\d{3}\) ?|\d{3}[ .-])\d{3}[ .-]\d{4}(?![\w.-])/g,
+    replace: '[phone]',
+  },
   { name: 'phone-trunk', pattern: /(?<![\w.-])0\d{2,4}[ .-]\d{3,4}[ .-]\d{3,4}(?![\w.-])/g, replace: '[phone]' },
 ];
 

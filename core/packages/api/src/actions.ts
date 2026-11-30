@@ -10,8 +10,15 @@ import { z } from 'zod';
 import { ConfigViewSchema } from './config.js';
 import type { DoorKind } from './door.js';
 import { RunLogEntryWireSchema } from './events.js';
-import { AppNameSchema, BranchNameSchema, Sha256HexSchema, TimestampSchema, UuidSchema, WorkItemKeySchema } from './ids.js';
 import { GET_STEP_INPUT_TOOL } from './harness.js';
+import {
+  AppNameSchema,
+  BranchNameSchema,
+  Sha256HexSchema,
+  TimestampSchema,
+  UuidSchema,
+  WorkItemKeySchema,
+} from './ids.js';
 import {
   ITEM_STATES,
   ROUTES,
@@ -48,7 +55,13 @@ function action<I extends z.ZodType, O extends z.ZodType, P extends `/v1/${strin
 const title = z.string().max(STEP_LIMITS.title);
 const url = z.url();
 const CheckViewSchema = z
-  .object({ status: z.enum(['ok', 'fail', 'unknown']), rule: z.string().regex(/^[a-z0-9-]{1,64}$/).optional() })
+  .object({
+    status: z.enum(['ok', 'fail', 'unknown']),
+    rule: z
+      .string()
+      .regex(/^[a-z0-9-]{1,64}$/)
+      .optional(),
+  })
   .strict();
 export type CheckView = z.infer<typeof CheckViewSchema>;
 
@@ -84,7 +97,14 @@ export const OpenItemRowSchema = z
   .strict();
 export type OpenItemRow = z.infer<typeof OpenItemRowSchema>;
 
-export const SESSION_ROW_STATES = ['draft', 'in_review', 'changes_requested', 'checks_red', 'base_conflict', 'approved'] as const;
+export const SESSION_ROW_STATES = [
+  'draft',
+  'in_review',
+  'changes_requested',
+  'checks_red',
+  'base_conflict',
+  'approved',
+] as const;
 
 /**
  * A "Needs you" row. `id` is stable across calls while the row means the same thing, so a door
@@ -175,9 +195,7 @@ export const ACTIONS = {
   request: action({
     name: 'request',
     summary: 'Create a work item; triage starts',
-    input: z
-      .object({ app: AppNameSchema, text: z.string().min(1).max(STEP_LIMITS.requestText) })
-      .strict(),
+    input: z.object({ app: AppNameSchema, text: z.string().min(1).max(STEP_LIMITS.requestText) }).strict(),
     output: z.object({ key: WorkItemKeySchema, state: z.literal('created') }).strict(),
     doors: ['cli', 'slack'],
     path: '/v1/request',
@@ -247,7 +265,10 @@ export const ACTIONS = {
             .object({
               postgres: CheckViewSchema,
               vm: CheckViewSchema,
-              harnessPin: CheckViewSchema.extend({ pinned: z.string().nullable(), found: z.string().nullable() }).strict(),
+              harnessPin: CheckViewSchema.extend({
+                pinned: z.string().nullable(),
+                found: z.string().nullable(),
+              }).strict(),
               config: CheckViewSchema.extend({
                 appliedCommit: z.string().nullable(),
                 lastFailedCommit: z.string().nullable(),
@@ -256,7 +277,14 @@ export const ACTIONS = {
                 CheckViewSchema.extend({
                   app: AppNameSchema,
                   failures: z.array(
-                    z.object({ file: z.string(), line: z.number().int().nullable(), rule: z.string(), fix: z.string() }).strict(),
+                    z
+                      .object({
+                        file: z.string(),
+                        line: z.number().int().nullable(),
+                        rule: z.string(),
+                        fix: z.string(),
+                      })
+                      .strict(),
                   ),
                 }).strict(),
               ),
@@ -326,10 +354,7 @@ export const ACTIONS = {
   kill: action({
     name: 'kill',
     summary: 'Kill one item’s run, or everything (kill --all)',
-    input: z.union([
-      z.object({ key: WorkItemKeySchema }).strict(),
-      z.object({ all: z.literal(true) }).strict(),
-    ]),
+    input: z.union([z.object({ key: WorkItemKeySchema }).strict(), z.object({ all: z.literal(true) }).strict()]),
     output: z
       .object({
         cancelled: z.array(z.object({ key: WorkItemKeySchema, runId: UuidSchema }).strict()),

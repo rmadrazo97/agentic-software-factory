@@ -12,3 +12,4 @@ export {
 export { listLocalProcesses } from './processes.js';
 export { type SandboxContractEnv, sandboxContract } from './sandbox.js';
 export { ROOT_TESTS_ENABLED, type SandboxVmContractEnv, sandboxVmContract } from './sandbox-vm.js';
+export { clockContract, modelRouteContract, telemetryContract } from './small.js';

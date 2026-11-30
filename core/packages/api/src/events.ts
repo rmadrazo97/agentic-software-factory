@@ -4,7 +4,6 @@
 // is strict, so an unknown field is refused rather than stored.
 import { z } from 'zod';
 import { AppNameSchema, ForgeUserIdSchema, Sha256HexSchema, ShaSchema, UuidSchema, WorkItemKeySchema } from './ids.js';
-import { CHECK_STATUSES, STEP_KINDS, VERDICTS } from './steps.js';
 import {
   ITEM_STATES,
   ROUTES,
@@ -16,6 +15,7 @@ import {
   TIERS,
   WAIT_KINDS,
 } from './states.js';
+import { CHECK_STATUSES, STEP_KINDS, VERDICTS } from './steps.js';
 
 /** The `decision` column: what the service decided at this event. */
 export const DECISIONS = ['ok', 'refused', 'failed', 'cancelled', 'info'] as const;
@@ -69,15 +69,42 @@ export const LOG_EVENTS = {
   /** Any item state move; `reason` column set on failed/cancelled. */
   'item.transition': z.object({ from: z.enum(ITEM_STATES), to: z.enum(ITEM_STATES) }).strict(),
   /** A request from anyone but the configured owner (invariant 1). Nothing starts. */
-  'request.refused': z.object({ requesterId: ForgeUserIdSchema.nullable(), check: z.enum(['not-owner', 'repo-not-owned', 'unknown-app', 'paused']) }).strict(),
+  'request.refused': z
+    .object({
+      requesterId: ForgeUserIdSchema.nullable(),
+      check: z.enum(['not-owner', 'repo-not-owned', 'unknown-app', 'paused']),
+    })
+    .strict(),
   'brief.drafted': z
-    .object({ briefId: id, version: z.number().int().positive(), route: z.enum(ROUTES), acceptance: count, questions: count })
+    .object({
+      briefId: id,
+      version: z.number().int().positive(),
+      route: z.enum(ROUTES),
+      acceptance: count,
+      questions: count,
+    })
     .strict(),
   'brief.accepted': z
-    .object({ briefId: id, version: z.number().int().positive(), sha256: Sha256HexSchema, acceptorId: ForgeUserIdSchema })
+    .object({
+      briefId: id,
+      version: z.number().int().positive(),
+      sha256: Sha256HexSchema,
+      acceptorId: ForgeUserIdSchema,
+    })
     .strict(),
   'brief.refused': z
-    .object({ check: z.enum(['bad-token', 'not-owner', 'stale-version', 'sha-mismatch', 'route-unsupported', 'expired', 'key-mismatch', 'door']) })
+    .object({
+      check: z.enum([
+        'bad-token',
+        'not-owner',
+        'stale-version',
+        'sha-mismatch',
+        'route-unsupported',
+        'expired',
+        'key-mismatch',
+        'door',
+      ]),
+    })
     .strict(),
   'brief.expired': z.object({ briefId: id }).strict(),
   'run.created': z.object({ trigger: z.enum(RUN_TRIGGERS), briefId: id }).strict(),
@@ -87,7 +114,9 @@ export const LOG_EVENTS = {
     .strict(),
   'run.claimed': z.object({ workerId: z.string().regex(/^[A-Za-z0-9-]{1,64}$/) }).strict(),
   /** A start check failed; the run stays queued (or fails, for `harness-version` and `preflight`). */
-  'run.start_refused': z.object({ check: z.enum(START_CHECKS), rules: z.array(z.string().regex(/^[a-z0-9-]{1,64}$/)).max(20) }).strict(),
+  'run.start_refused': z
+    .object({ check: z.enum(START_CHECKS), rules: z.array(z.string().regex(/^[a-z0-9-]{1,64}$/)).max(20) })
+    .strict(),
   'step.started': z.object({ kind: z.enum(STEP_KINDS), seq: z.number().int().positive() }).strict(),
   'step.ended': z
     .object({
@@ -106,23 +135,42 @@ export const LOG_EVENTS = {
   'publish.refused': z.object({ check: z.enum(PUBLISH_CHECKS), paths: count }).strict(),
   'checks.finished': z.object({ headSha: ShaSchema, green: z.boolean(), failed: count, pending: count }).strict(),
   'review.received': z
-    .object({ reviewId: z.number().int().positive(), state: z.enum(['approved', 'changes_requested', 'commented']), commitSha: ShaSchema, onHead: z.boolean() })
+    .object({
+      reviewId: z.number().int().positive(),
+      state: z.enum(['approved', 'changes_requested', 'commented']),
+      commitSha: ShaSchema,
+      onHead: z.boolean(),
+    })
     .strict(),
   'verify.done': z
-    .object({ verdict: z.enum(VERDICTS), allMet: z.boolean(), diffTruncated: z.boolean(), statusSet: z.enum(CHECK_STATUSES).nullable() })
+    .object({
+      verdict: z.enum(VERDICTS),
+      allMet: z.boolean(),
+      diffTruncated: z.boolean(),
+      statusSet: z.enum(CHECK_STATUSES).nullable(),
+    })
     .strict(),
   'tier.chosen': z.object({ tier: z.enum(TIERS), reasons: z.array(z.enum(TIER_REASONS)) }).strict(),
   'merge.decision': z
-    .object({ tier: z.enum(TIERS), merged: z.boolean(), check: z.enum(['merged', 'not-owner', 'not-head', 'checks-not-green', 'not-mergeable', 'head-mismatch']), mergeSha: ShaSchema.nullable() })
+    .object({
+      tier: z.enum(TIERS),
+      merged: z.boolean(),
+      check: z.enum(['merged', 'not-owner', 'not-head', 'checks-not-green', 'not-mergeable', 'head-mismatch']),
+      mergeSha: ShaSchema.nullable(),
+    })
     .strict(),
   /** A fix step was started for red checks or a changes-requested review. */
   'fix.started': z.object({ cause: z.enum(['checks', 'review']), fixSteps: count }).strict(),
-  'kill_switch': z.object({ scope: z.enum(['run', 'factory']), killLive: z.boolean() }).strict(),
+  kill_switch: z.object({ scope: z.enum(['run', 'factory']), killLive: z.boolean() }).strict(),
   'factory.paused': z.object({ killLive: z.boolean() }).strict(),
   'factory.resumed': z.object({}).strict(),
   'config.applied': z.object({ commit: ShaSchema }).strict(),
-  'config.refused': z.object({ commit: ShaSchema, problems: count, rules: z.array(z.string().regex(/^[a-z0-9.-]{1,64}$/)).max(20) }).strict(),
-  'ci_check.result': z.object({ app: AppNameSchema, treeSha: ShaSchema, passed: z.boolean(), failures: count }).strict(),
+  'config.refused': z
+    .object({ commit: ShaSchema, problems: count, rules: z.array(z.string().regex(/^[a-z0-9.-]{1,64}$/)).max(20) })
+    .strict(),
+  'ci_check.result': z
+    .object({ app: AppNameSchema, treeSha: ShaSchema, passed: z.boolean(), failures: count })
+    .strict(),
 } as const satisfies Record<string, z.ZodType>;
 
 export type LogEventName = keyof typeof LOG_EVENTS;

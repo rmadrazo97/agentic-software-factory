@@ -91,10 +91,19 @@ export function sandboxContract(name: string, make: () => Promise<SandboxContrac
     it('exec sees exactly the given environment', async () => {
       const h = await fresh();
       const given = { PATH, HOME: '/nonexistent-home', ASF_PROBE: 'x y=z' };
-      const res = await sb.exec(h, { argv: ['/usr/bin/env'], env: given, cwdRel: STEP_DIRS.worktree, timeoutMs: 30_000 });
+      const res = await sb.exec(h, {
+        argv: ['/usr/bin/env'],
+        env: given,
+        cwdRel: STEP_DIRS.worktree,
+        timeoutMs: 30_000,
+      });
       expect(res.exitCode).toBe(0);
       const lines = res.stdout.split('\n').filter(Boolean).sort();
-      expect(lines).toEqual(Object.entries(given).map(([k, v]) => `${k}=${v}`).sort());
+      expect(lines).toEqual(
+        Object.entries(given)
+          .map(([k, v]) => `${k}=${v}`)
+          .sort(),
+      );
       await sb.destroy(h);
     });
 
@@ -102,7 +111,9 @@ export function sandboxContract(name: string, make: () => Promise<SandboxContrac
       const h = await fresh({ 'a.txt': 'one\n', '.gitignore': 'ignored.txt\nbuild/\n' });
       const res = await sb.exec(
         h,
-        sh('printf u > untracked.txt; printf i > ignored.txt; mkdir -p build d; printf x > build/out; printf y > d/n.txt; ln -s a.txt link'),
+        sh(
+          'printf u > untracked.txt; printf i > ignored.txt; mkdir -p build d; printf x > build/out; printf y > d/n.txt; ln -s a.txt link',
+        ),
       );
       expect(res.exitCode).toBe(0);
       const entries = await readTar(await sb.getFiles(h, { kind: 'worktree', srcRel: STEP_DIRS.worktree }));
@@ -229,7 +240,7 @@ export function sandboxContract(name: string, make: () => Promise<SandboxContrac
       });
       afterAll(() => close());
 
-      const escape = async () => {
+      const tryEscape = async () => {
         const h = await fresh();
         const res = await sb.exec(h, {
           argv: ['/bin/bash', '-c', `exec 3<>/dev/tcp/${probe.host}/${probe.port} && echo connected`],
@@ -243,9 +254,9 @@ export function sandboxContract(name: string, make: () => Promise<SandboxContrac
       it('cannot open a TCP connection outside its egress (expected failure when egress is open: decisions 47, 55)', async () => {
         if (sb.delivers().egress === 'open') {
           // Expected failure tied to decisions 47 and 55: the escape must succeed here.
-          await expect(escape()).rejects.toThrow();
+          await expect(tryEscape()).rejects.toThrow();
         } else {
-          await escape();
+          await tryEscape();
         }
       }, 30_000);
     });

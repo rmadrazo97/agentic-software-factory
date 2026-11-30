@@ -7,7 +7,19 @@
 import { type ChildProcess, spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
-import { chmod, lstat, mkdir, mkdtemp, readdir, readFile, readlink, realpath, rm, symlink, writeFile } from 'node:fs/promises';
+import {
+  chmod,
+  lstat,
+  mkdir,
+  mkdtemp,
+  readdir,
+  readFile,
+  readlink,
+  realpath,
+  rm,
+  symlink,
+  writeFile,
+} from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve, sep } from 'node:path';
 import type { Readable } from 'node:stream';
@@ -101,7 +113,8 @@ export class FakeSandbox implements Sandbox {
     await mkdir(dest, { recursive: true });
     for (const e of await readTar(tar)) {
       const segs = pathSegments(e.path);
-      if (!segs || segs.includes('.git')) throw new SandboxError('bad-tar', `refused tar entry ${JSON.stringify(e.path)}`);
+      if (!segs || segs.includes('.git'))
+        throw new SandboxError('bad-tar', `refused tar entry ${JSON.stringify(e.path)}`);
       const target = join(dest, ...segs);
       await this.assertNoLinkOnPath(dest, segs.slice(0, -1));
       if (e.type === 'directory') await mkdir(target, { recursive: true });

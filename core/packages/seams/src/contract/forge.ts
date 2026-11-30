@@ -116,9 +116,16 @@ export function forgeContract(name: string, make: () => Promise<ForgeContractEnv
       expect(latest).toEqual([{ name: VERIFY_STATUS_CONTEXT, status: 'failure' }]);
 
       await f.comment(r, pr1.number, 'review brief');
-      await env.arrangeReview(pr1.number, { authorId: env.user.id, state: 'changes_requested', commitSha: c1, body: 'fix it' });
+      await env.arrangeReview(pr1.number, {
+        authorId: env.user.id,
+        state: 'changes_requested',
+        commitSha: c1,
+        body: 'fix it',
+      });
       const reviews = await f.reviews(r, pr1.number);
-      expect(reviews).toContainEqual(expect.objectContaining({ authorId: env.user.id, state: 'changes_requested', commitSha: c1, body: 'fix it' }));
+      expect(reviews).toContainEqual(
+        expect.objectContaining({ authorId: env.user.id, state: 'changes_requested', commitSha: c1, body: 'fix it' }),
+      );
       for (const rv of reviews) expect(Number.isInteger(rv.id)).toBe(true);
     });
 
