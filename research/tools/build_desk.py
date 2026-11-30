@@ -268,7 +268,39 @@ for root, dirs, names in os.walk(REPO):
         md_text[p] = txt
 mdz = base64.b64encode(gzip.compress(json.dumps(md_text, ensure_ascii=False).encode("utf-8"), 9)).decode("ascii")
 
-data = dict(scope=scope, next=next_up, links=links, sources=sources, findings=findings, ideas=ideas, questions=questions, gaps=gaps,
+# ---- roadmap: the rung ladder (docs/08-roadmap.md) + build progress (docs/poc/progress.json), read at build time
+ROAD = os.path.join(DOCS, "08-roadmap.md")
+road_md = open(ROAD, encoding="utf-8").read()
+prog_path = os.path.join(DOCS, "poc", "progress.json")
+prog = json.load(open(prog_path, encoding="utf-8")) if os.path.exists(prog_path) else {}
+heads = {}  # rung id -> its "## v0.x ..." heading text, for the reader's anchor
+for m in re.finditer(r"^## (v\d+\.[\dx]+\b.*?)\s*$", road_md, re.M):
+    heads[m.group(1).split()[0]] = m.group(1)
+ladder = []
+for line in section(road_md, r"The ladder").split("\n"):
+    c = cells(line)
+    if len(c) == 3 and re.match(r"v\d+\.[\dx]+\b", c[0]):
+        rid, _, name = c[0].partition(" ")
+        ladder.append(dict(id=rid, name=name.strip(), can=inline(c[1]), route=inline(c[2])))
+ids = [r["id"] for r in ladder]
+for r in prog.get("rungs", []):  # a rung in progress.json but not in the table still shows
+    if r.get("id") not in ids:
+        ladder.append(dict(id=r["id"], name=r.get("name", ""), can="", route="")); ids.append(r["id"])
+pst = {r.get("id"): r.get("status", "planned") for r in prog.get("rungs", [])}
+for r in ladder:
+    r["st"] = pst.get(r["id"], "planned")
+    r["head"] = heads.get(r["id"], "")
+    if r["route"] in ("The same", "The same."):  # repeat the route the rung inherits
+        prev = next((x["route"] for x in reversed(ladder[:ladder.index(r)]) if x["route"] not in ("The same", "The same.")), "")
+        r["route"], r["same"] = prev, True
+roadmap = dict(p=RP(ROAD), plan="docs/poc/plan.md", rungs=ladder, current=prog.get("current_rung", ""),
+               updated=prog.get("updated", ""),
+               wps=[dict(id=str(w.get("id", "")), name=w.get("name", ""), wave=str(w.get("wave", "")),
+                         st=w.get("status", "todo"), tests=w.get("tests")) for w in prog.get("work_packages", [])])
+if not ladder:
+    print("warning: no rungs parsed from docs/08-roadmap.md", file=sys.stderr)
+
+data = dict(roadmap=roadmap, scope=scope, next=next_up, links=links, sources=sources, findings=findings, ideas=ideas, questions=questions, gaps=gaps,
             types=TYPES, asof="2026-11-30", components=components, files=md_files,
             diagrams=[{k: v for k, v in d.items() if k != "svg"} for d in diagrams])
 templates = '<template id="svg-hero">' + hero + "</template>\n" + "\n".join(
@@ -280,5 +312,6 @@ out = (tpl.replace("/*DATA*/", json.dumps(data, ensure_ascii=False).replace("<",
 open(os.path.join(R, "desk.html"), "w", encoding="utf-8").write(out)
 print(f"desk.html: {len(components)} components, {len(diagrams)} diagrams, {len(scope)} scope items "
       f"({len(scope) - len(mapped)} not tied to a component), {len(sources)} sources, {len(findings)} findings, "
-      f"{len(ideas)} ideas, {len(questions)} questions, {len(gaps)} gaps, {len(md_files)} files embedded, "
+      f"{len(ideas)} ideas, {len(questions)} questions, {len(gaps)} gaps, {len(ladder)} rungs, "
+      f"{len(roadmap['wps'])} work packages, {len(md_files)} files embedded, "
       f"{len(out.encode('utf-8'))//1024} KB")
