@@ -10,12 +10,10 @@
 
 ## 1. Language and libraries
 **TypeScript (strict, ES modules) on Node 22.**
-- **Doors:** the reference MCP SDK is TypeScript; Slack's official Bolt (for the later chat door) is JavaScript.
-- **Forge:** Octokit is GitHub's own SDK, with App auth.
-- **One action catalogue:** a single Zod definition per action feeds the API, CLI and MCP door, so "same actions on every door" (value 2) is a type check.
-- **Value 9:** the client keeps readable code under its perpetual licence (L1).
-- **Runner-up Go** (official MCP SDK v1.9, go-github, pgx, OTel Go; single binary): loses on chat SDKs and one shared action schema. **Python** loses on licences: PyGithub and psycopg are LGPL-3.0 under a proprietary core.
-- Node 22 reaches end of life April 2027 *(unverified)*: CI tests 22 and 24; move to 24 before the first client.
+- The reference MCP SDK is TypeScript; Octokit is GitHub's own SDK; Slack's Bolt (later chat door) is JavaScript.
+- One Zod definition per action feeds the API, CLI and MCP door, so value 2 is a type check.
+- **Runner-up Go** (MCP SDK v1.9, go-github, pgx, OTel Go; one binary) loses on chat SDKs and the shared action schema. **Python** loses on licences: PyGithub and psycopg are LGPL-3.0.
+- Node 22 ends life April 2027 *(unverified)*: CI tests 22 and 24; move to 24 before the first client.
 
 | Job | Library | Licence | Version |
 |---|---|---|---|
@@ -69,16 +67,13 @@ The service imports `seams` only. One wiring file maps deployment config to adap
 | Telemetry (C11) | `startRun`, `step`, `generation`, `event`, `endRun` | OTel; exports only if `OTEL_EXPORTER_OTLP_ENDPOINT` is set | Unchanged; the backend is configuration |
 | Store (C3) | Not a vendor seam: Postgres is the borrowed part | Postgres 16 in Compose | Client's Postgres |
 
-**The PoC run** (the runner is the harness inside the sandbox):
-1. The service checks out the app at the protected commit, minus `dataBoundaries.deny` paths.
-2. `putFiles` copies the files into the `asf-run` user's run folder.
-3. Preflight refuses to start if `.claude/**` or `.mcp.json` differ from the protected branch, or if a clear-list variable is set (`ANTHROPIC_API_KEY`, `CLAUDE_CODE_OAUTH_TOKEN`, …).
-4. `exec` runs `claude -p` through `sudo -u asf-run` and one fixed wrapper (a single sudoers line), with an environment built from an allow-list. Flags: `--mcp-config --strict-mcp-config`, `--max-turns`, a narrow `--allowedTools`, `--output-format json`. Never `bypassPermissions` or `--bare`.
-5. `getFiles` returns a `git bundle`, which the service fetches as data before pushing the run's branch.
+**The PoC run** (runner = harness inside sandbox):
+1. The service checks out the app at the protected commit, minus `dataBoundaries.deny` paths; `putFiles` copies it into `asf-run`'s run folder. A copy, not a `git worktree` of the service's mirror, which would share `.git` and its config across the user boundary.
+2. Preflight refuses if `.claude/**` or `.mcp.json` differ from the protected branch, or a clear-list variable (`ANTHROPIC_API_KEY`, `CLAUDE_CODE_OAUTH_TOKEN`, …) is set.
+3. `exec` runs `claude -p` via `sudo -u asf-run` and one fixed wrapper (one sudoers line), environment from an allow-list, with `--mcp-config --strict-mcp-config`, `--max-turns`, a narrow `--allowedTools`, `--output-format json`; never `bypassPermissions` or `--bare`.
+4. `getFiles` returns a `git bundle`; the service fetches it as data and pushes the run's branch.
 
-**Copy, not worktree.** Each run gets its own copy rather than a `git worktree` of the service's mirror. A worktree would share `.git` and its config across the user boundary.
-
-**Isolation gap.** `local-user` delivers none of `vm`, `gvisor` or `container`, so runtime invariant 4 would refuse every run. The service accepts it only on route `seat` inside decision 47's scope, and records `isolation: user` on the run row. This needs one line added to decision 47's exception row. No spec field changes.
+**Isolation gap.** `local-user` delivers none of `vm`, `gvisor`, `container`, so runtime invariant 4 would refuse every run. The service accepts it only on route `seat` inside decision 47's scope and records `isolation: user` on the run row: one line to add to decision 47's exception row, no spec field.
 
 **Forge: a GitHub App, not a PAT.** With a PAT the owner authors every run PR, and GitHub does not let authors approve their own PRs, so the review gate breaks. A PAT also loses `<app>[bot]` attribution and per-request narrowing, lasts months, and its adapter would be thrown away before the first client. The App is the identity design as written: 1-hour tokens narrowed per request, pushes limited to `factory/**` by a ruleset, no `workflows` or admin permission, webhook inactive (it polls). Setup is about five minutes with GitHub's manifest flow; the key is a 0600 file in a 0700 folder `asf-run` cannot read.
 
