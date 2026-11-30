@@ -12,12 +12,12 @@
 @media (prefers-color-scheme: dark){:root:not([data-theme="light"]){--paper:#0F1513;--ink:#E1E9E5;--muted:#97A59F;--rule:#2B3732;--accent:#55B7C0}}
 :root[data-theme="dark"]{--paper:#0F1513;--ink:#E1E9E5;--muted:#97A59F;--rule:#2B3732;--accent:#55B7C0}
 body{font-family:'IBM Plex Sans',system-ui,sans-serif;background:var(--paper);color:var(--ink);padding:40px 16px}
-.frame{max-width:1432px;margin:0 auto}
+.frame{max-width:1560px;margin:0 auto}
 .eyebrow{font-family:'IBM Plex Mono',ui-monospace,monospace;font-size:.68rem;font-weight:500;letter-spacing:.18em;text-transform:uppercase;color:var(--muted);margin-bottom:.5rem}
 h1{font-family:'IBM Plex Sans Condensed','Arial Narrow',sans-serif;font-weight:600;font-size:clamp(1.5rem,2.4vw + .75rem,2rem);line-height:1.15;letter-spacing:-.01em;margin-bottom:.4rem}
 .sub{color:var(--muted);font-size:.95rem;margin-bottom:1.5rem;max-width:72ch}
 .diagram-container{width:100%;overflow-x:auto}
-.diagram-container svg{width:100%;min-width:1424px;display:block}
+.diagram-container svg{width:100%;min-width:1552px;display:block}
 .foot{font-family:'IBM Plex Mono',ui-monospace,monospace;font-size:.7rem;color:var(--muted);border-top:1px solid var(--rule);margin-top:1.25rem;padding-top:.75rem}
 @media print{.diagram-container{overflow-x:visible}.diagram-container svg{min-width:0}}
 </style>
@@ -28,9 +28,9 @@ h1{font-family:'IBM Plex Sans Condensed','Arial Narrow',sans-serif;font-weight:6
 <h1>Request to released change</h1>
 <p class="sub">Nine steps across four owners. Nothing runs until a member accepts the brief; the merge tier is picked by fixed checks.</p>
 <div class="diagram-container">
-<svg class="asf" viewBox="0 0 1424 496" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="request-to-release-title request-to-release-desc">
+<svg class="asf" viewBox="0 0 1552 496" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="request-to-release-title request-to-release-desc">
 <title id="request-to-release-title">Request to released change</title>
-<desc id="request-to-release-desc">Swimlane of flow (a): a person asks through a door, the triage skill drafts a brief, a member accepts it, the service starts a sandbox, the implementer builds, the service picks a merge tier and merges, client CI deploys, and the person replies to the customer.</desc>
+<desc id="request-to-release-desc">Swimlane of flow (a): a person asks through a door, the triage skill drafts a brief, a member accepts it, the service starts a sandbox, the implementer builds without forge access, the service publishes the run branch and PR, picks a merge tier and merges, client CI deploys, and the person replies to the customer.</desc>
 <style>
 .asf{--paper:#EDF0EE;--paper2:#F8FAF9;--ink:#15201C;--muted:#56645E;--rule:#CFD7D3;--accent:#0D6C77;--accent-tint:#D3E8EA;--green:#2E8B57;--yellow:#D4A21E;--red:#C8442F;--ink-02:rgba(21,32,28,0.02);--ink-03:rgba(21,32,28,0.03);--ink-05:rgba(21,32,28,0.05);--ink-09:rgba(21,32,28,0.09);--ink-12:rgba(21,32,28,0.12);--ink-30:rgba(21,32,28,0.30);--ink-45:rgba(21,32,28,0.45);--muted-10:rgba(86,100,94,0.10);--muted-45:rgba(86,100,94,0.45);--accent-05:rgba(13,108,119,0.06);--accent-50:rgba(13,108,119,0.50);--f-title:'IBM Plex Sans Condensed','Arial Narrow',sans-serif;--f-sans:'IBM Plex Sans',system-ui,sans-serif;--f-mono:'IBM Plex Mono',ui-monospace,monospace}
 @media (prefers-color-scheme: dark){.asf{--paper:#0F1513;--paper2:#161F1C;--ink:#E1E9E5;--muted:#97A59F;--rule:#2B3732;--accent:#55B7C0;--accent-tint:rgba(85,183,192,0.14);--green:#4CAF7A;--yellow:#E0B43C;--red:#E0664F;--ink-02:rgba(225,233,229,0.02);--ink-03:rgba(225,233,229,0.03);--ink-05:rgba(225,233,229,0.05);--ink-09:rgba(225,233,229,0.09);--ink-12:rgba(225,233,229,0.12);--ink-30:rgba(225,233,229,0.30);--ink-45:rgba(225,233,229,0.45);--muted-10:rgba(151,165,159,0.10);--muted-45:rgba(151,165,159,0.45);--accent-05:rgba(85,183,192,0.06);--accent-50:rgba(85,183,192,0.50)}}
@@ -94,39 +94,39 @@ h1{font-family:'IBM Plex Sans Condensed','Arial Narrow',sans-serif;font-weight:6
 </style>
 <defs><marker id="request-to-release-m" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon class="m" points="0 0, 8 3, 0 6"/></marker><marker id="request-to-release-m-accent" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon class="m-accent" points="0 0, 8 3, 0 6"/></marker><marker id="request-to-release-m-red" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon class="m-red" points="0 0, 8 3, 0 6"/></marker></defs>
 <rect class="bg" width="100%" height="100%"/>
-<rect class="lane-tint" x="40" y="40" width="1344" height="96"/>
-<line class="hair" x1="40" y1="40" x2="1384" y2="40"/>
+<rect class="lane-tint" x="40" y="40" width="1472" height="96"/>
+<line class="hair" x1="40" y1="40" x2="1512" y2="40"/>
 <text class="t-zone" x="52" y="80">PERSON,</text>
 <text class="t-zone" x="52" y="92">MEMBER</text>
-<line class="hair" x1="40" y1="136" x2="1384" y2="136"/>
+<line class="hair" x1="40" y1="136" x2="1512" y2="136"/>
 <text class="t-zone" x="52" y="176">AGENTS</text>
 <text class="t-zone" x="52" y="188">AND SKILLS</text>
-<rect class="lane-tint" x="40" y="232" width="1344" height="96"/>
-<line class="hair" x1="40" y1="232" x2="1384" y2="232"/>
+<rect class="lane-tint" x="40" y="232" width="1472" height="96"/>
+<line class="hair" x1="40" y1="232" x2="1512" y2="232"/>
 <text class="t-zone" x="52" y="272">FACTORY</text>
 <text class="t-zone" x="52" y="284">SERVICE</text>
-<line class="hair" x1="40" y1="328" x2="1384" y2="328"/>
+<line class="hair" x1="40" y1="328" x2="1512" y2="328"/>
 <text class="t-zone" x="52" y="374">CLIENT CI</text>
-<line class="hair" x1="40" y1="424" x2="1384" y2="424"/>
+<line class="hair" x1="40" y1="424" x2="1512" y2="424"/>
 <line class="hair" x1="152" y1="40" x2="152" y2="424"/>
 <path class="c" d="M 280,88 L 284,88 Q 292,88 292,96 L 292,176 Q 292,184 300,184 L 304,184" marker-end="url(#request-to-release-m)"/>
 <path class="c" d="M 416,184 L 420,184 Q 428,184 428,176 L 428,96 Q 428,88 436,88 L 440,88" marker-end="url(#request-to-release-m)"/>
 <path class="c-accent" d="M 552,88 L 556,88 Q 564,88 564,96 L 564,272 Q 564,280 572,280 L 576,280" marker-end="url(#request-to-release-m-accent)"/>
 <path class="c" d="M 688,280 L 692,280 Q 700,280 700,272 L 700,192 Q 700,184 708,184 L 712,184" marker-end="url(#request-to-release-m)"/>
-<path class="c" d="M 824,184 L 828,184 Q 836,184 836,192 L 836,272 Q 836,280 844,280 L 848,280" marker-end="url(#request-to-release-m)"/>
-<path class="c" d="M 960,280 L 984,280" marker-end="url(#request-to-release-m)"/>
-<path class="c" d="M 1096,280 L 1100,280 Q 1108,280 1108,288 L 1108,368 Q 1108,376 1116,376 L 1120,376" marker-end="url(#request-to-release-m)"/>
-<path class="c" d="M 1232,376 L 1236,376 Q 1244,376 1244,368 L 1244,96 Q 1244,88 1252,88 L 1256,88" marker-end="url(#request-to-release-m)"/>
+<path class="c" d="M 880,184 L 884,184 Q 892,184 892,192 L 892,272 Q 892,280 900,280 L 904,280" marker-end="url(#request-to-release-m)"/>
+<path class="c" d="M 1088,280 L 1112,280" marker-end="url(#request-to-release-m)"/>
+<path class="c" d="M 1224,280 L 1228,280 Q 1236,280 1236,288 L 1236,368 Q 1236,376 1244,376 L 1248,376" marker-end="url(#request-to-release-m)"/>
+<path class="c" d="M 1360,376 L 1364,376 Q 1372,376 1372,368 L 1372,96 Q 1372,88 1380,88 L 1384,88" marker-end="url(#request-to-release-m)"/>
 <g><rect class="mask" x="168" y="56" width="112" height="64" rx="6"/><rect class="n-input" x="168" y="56" width="112" height="64" rx="6"/><rect class="tag" x="176" y="62" width="20" height="12" rx="2"/><text class="t-tag" x="186" y="70.5" text-anchor="middle">01</text><text class="t-name" x="224" y="94" text-anchor="middle">Ask</text><text class="t-sub" x="224" y="109" text-anchor="middle">any door</text></g>
 <g><rect class="mask" x="304" y="152" width="112" height="64" rx="6"/><rect class="n" x="304" y="152" width="112" height="64" rx="6"/><rect class="tag" x="312" y="158" width="20" height="12" rx="2"/><text class="t-tag" x="322" y="166.5" text-anchor="middle">02</text><text class="t-name" x="360" y="190" text-anchor="middle">Route + brief</text><text class="t-sub" x="360" y="205" text-anchor="middle">core:triage</text></g>
 <g><rect class="mask" x="440" y="56" width="112" height="64" rx="6"/><rect class="n-focal" x="440" y="56" width="112" height="64" rx="6"/><rect class="tag-focal" x="448" y="62" width="20" height="12" rx="2"/><text class="t-tag-focal" x="458" y="70.5" text-anchor="middle">03</text><text class="t-name" x="496" y="94" text-anchor="middle">Accept brief</text><text class="t-sub" x="496" y="109" text-anchor="middle">lists credentials</text></g>
 <g><rect class="mask" x="576" y="248" width="112" height="64" rx="6"/><rect class="n" x="576" y="248" width="112" height="64" rx="6"/><rect class="tag" x="584" y="254" width="20" height="12" rx="2"/><text class="t-tag" x="594" y="262.5" text-anchor="middle">04</text><text class="t-name" x="632" y="286" text-anchor="middle">Start run</text><text class="t-sub" x="632" y="301" text-anchor="middle">sandbox + proxy</text></g>
-<g><rect class="mask" x="712" y="152" width="112" height="64" rx="6"/><rect class="n" x="712" y="152" width="112" height="64" rx="6"/><rect class="tag" x="720" y="158" width="20" height="12" rx="2"/><text class="t-tag" x="730" y="166.5" text-anchor="middle">05</text><text class="t-name" x="768" y="190" text-anchor="middle">Build, verify</text><text class="t-sub" x="768" y="205" text-anchor="middle">implementer</text></g>
-<g><rect class="mask" x="848" y="248" width="112" height="64" rx="6"/><rect class="n" x="848" y="248" width="112" height="64" rx="6"/><rect class="tag" x="856" y="254" width="20" height="12" rx="2"/><text class="t-tag" x="866" y="262.5" text-anchor="middle">06</text><text class="t-name" x="904" y="286" text-anchor="middle">Review brief</text><text class="t-sub" x="904" y="301" text-anchor="middle">fresh session</text></g>
-<g><rect class="mask" x="984" y="248" width="112" height="64" rx="6"/><rect class="n" x="984" y="248" width="112" height="64" rx="6"/><rect class="tag" x="992" y="254" width="56" height="12" rx="2"/><text class="t-tag" x="1020" y="262.5" text-anchor="middle">07 · TIER</text><text class="t-name" x="1040" y="286" text-anchor="middle">Merge by tier</text><text class="t-sub" x="1040" y="301" text-anchor="middle">human or service</text></g>
-<g><rect class="mask" x="1120" y="344" width="112" height="64" rx="6"/><rect class="n" x="1120" y="344" width="112" height="64" rx="6"/><rect class="tag" x="1128" y="350" width="20" height="12" rx="2"/><text class="t-tag" x="1138" y="358.5" text-anchor="middle">08</text><text class="t-name" x="1176" y="382" text-anchor="middle">Deploy</text><text class="t-sub" x="1176" y="397" text-anchor="middle">marks released</text></g>
-<g><rect class="mask" x="1256" y="56" width="112" height="64" rx="6"/><rect class="n-input" x="1256" y="56" width="112" height="64" rx="6"/><rect class="tag" x="1264" y="62" width="20" height="12" rx="2"/><text class="t-tag" x="1274" y="70.5" text-anchor="middle">09</text><text class="t-name" x="1312" y="94" text-anchor="middle">Reply</text><text class="t-sub" x="1312" y="109" text-anchor="middle">to the customer</text></g>
-<line class="hair" x1="40" y1="448" x2="1384" y2="448"/><text class="t-leghead" x="40" y="468">LEGEND</text><rect class="n-input" x="120" y="460" width="16" height="10" rx="2"/><text class="t-leg" x="142" y="468">Person step</text><rect class="n-focal" x="217.48000000000002" y="460" width="16" height="10" rx="2"/><text class="t-leg" x="239.48000000000002" y="468">Accept: the member becomes accountable</text><rect class="n" x="441.32000000000005" y="460" width="16" height="10" rx="2"/><text class="t-leg" x="463.32000000000005" y="468">Factory or client step</text><line class="c" x1="590.2800000000001" y1="465" x2="618.2800000000001" y2="465" marker-end="url(#request-to-release-m)"/><text class="t-leg" x="624.2800000000001" y="468">Handoff</text><line class="c-accent" x1="681.0400000000001" y1="465" x2="709.0400000000001" y2="465" marker-end="url(#request-to-release-m-accent)"/><text class="t-leg" x="715.0400000000001" y="468">Accepted brief starts the run</text>
+<g><rect class="mask" x="712" y="152" width="168" height="64" rx="6"/><rect class="n" x="712" y="152" width="168" height="64" rx="6"/><rect class="tag" x="720" y="158" width="20" height="12" rx="2"/><text class="t-tag" x="730" y="166.5" text-anchor="middle">05</text><text class="t-name" x="796" y="190" text-anchor="middle">Build, verify</text><text class="t-sub" x="796" y="205" text-anchor="middle">implementer, no forge access</text></g>
+<g><rect class="mask" x="904" y="248" width="184" height="64" rx="6"/><rect class="n" x="904" y="248" width="184" height="64" rx="6"/><rect class="tag" x="912" y="254" width="20" height="12" rx="2"/><text class="t-tag" x="922" y="262.5" text-anchor="middle">06</text><text class="t-name" x="996" y="286" text-anchor="middle">Publish, review brief</text><text class="t-sub" x="996" y="301" text-anchor="middle">run branch + PR · fresh session</text></g>
+<g><rect class="mask" x="1112" y="248" width="112" height="64" rx="6"/><rect class="n" x="1112" y="248" width="112" height="64" rx="6"/><rect class="tag" x="1120" y="254" width="56" height="12" rx="2"/><text class="t-tag" x="1148" y="262.5" text-anchor="middle">07 · TIER</text><text class="t-name" x="1168" y="286" text-anchor="middle">Merge by tier</text><text class="t-sub" x="1168" y="301" text-anchor="middle">human or service</text></g>
+<g><rect class="mask" x="1248" y="344" width="112" height="64" rx="6"/><rect class="n" x="1248" y="344" width="112" height="64" rx="6"/><rect class="tag" x="1256" y="350" width="20" height="12" rx="2"/><text class="t-tag" x="1266" y="358.5" text-anchor="middle">08</text><text class="t-name" x="1304" y="382" text-anchor="middle">Deploy</text><text class="t-sub" x="1304" y="397" text-anchor="middle">marks released</text></g>
+<g><rect class="mask" x="1384" y="56" width="112" height="64" rx="6"/><rect class="n-input" x="1384" y="56" width="112" height="64" rx="6"/><rect class="tag" x="1392" y="62" width="20" height="12" rx="2"/><text class="t-tag" x="1402" y="70.5" text-anchor="middle">09</text><text class="t-name" x="1440" y="94" text-anchor="middle">Reply</text><text class="t-sub" x="1440" y="109" text-anchor="middle">to the customer</text></g>
+<line class="hair" x1="40" y1="448" x2="1512" y2="448"/><text class="t-leghead" x="40" y="468">LEGEND</text><rect class="n-input" x="120" y="460" width="16" height="10" rx="2"/><text class="t-leg" x="142" y="468">Person step</text><rect class="n-focal" x="217.48000000000002" y="460" width="16" height="10" rx="2"/><text class="t-leg" x="239.48000000000002" y="468">Accept: the member becomes accountable</text><rect class="n" x="441.32000000000005" y="460" width="16" height="10" rx="2"/><text class="t-leg" x="463.32000000000005" y="468">Factory or client step</text><line class="c" x1="590.2800000000001" y1="465" x2="618.2800000000001" y2="465" marker-end="url(#request-to-release-m)"/><text class="t-leg" x="624.2800000000001" y="468">Handoff</text><line class="c-accent" x1="681.0400000000001" y1="465" x2="709.0400000000001" y2="465" marker-end="url(#request-to-release-m-accent)"/><text class="t-leg" x="715.0400000000001" y="468">Accepted brief starts the run</text>
 </svg>
 </div>
 <p class="foot">Source: docs/architecture/model.md §5 flow (a). Design phase: nothing is built.</p>

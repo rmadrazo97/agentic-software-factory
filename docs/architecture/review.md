@@ -48,3 +48,35 @@ Reviewed 2026-11-30 against `model.md`, the cited designs and `values`. Most imp
 ## Outside the diagrams
 
 - `docs/delivery/README.md` line 9 says "Three exit checks and one `CODEOWNERS` line"; its own table and decision 36 say four. The diagrams use four.
+
+## Resolution
+
+Applied 2026-11-30 to the HTML (and `01-overview.svg`); every changed PNG re-rendered at 2x and checked in light and dark. 05 was unchanged.
+
+1. Fixed. C5 → C9 removed; new unnumbered external node "Registries, allowed hosts" (group id `ext-hosts`) left of C10, with C5 → it labelled `READ-ONLY HOSTS`.
+2. Fixed. C8 → C4 removed; C8 → C2 dashed, `PROTECTED-BRANCH READ`; C2 → C4 is `CREATE, FILES, DESTROY`. C4 and C5 moved right (C5 narrowed) so the longer label fits.
+3. Fixed. Red line relabelled `NO FORGE OR PROD CRED`, still stopping at the client-zone boundary; `desc` updated.
+4. Fixed. Start node `1` "Created" (`request · signal` / `raise · trigger`, two lines) with `TRIAGE STARTS` to Triaged. Canvas widened to 1520.
+5. Fixed. Tag `6 · TIER`, sub-label `fixed checks pick the tier`.
+6. Fixed. Arrow labelled `CLOSE · RAISE EXPIRES 14 D`.
+7. Fixed. 05 sub-label `implementer, no forge access`; 06 is "Publish, review brief", `run branch + PR · fresh session`. Both nodes widened, canvas 1552.
+8. Fixed. f4 already read `never the script`; f5 is `count or raise · no publish` (node widened, canvas 1328).
+9. Fixed. f5 → f6 labelled `SUSPECTED MALICIOUS`.
+10. Fixed. e4 → OpenRouter now teal with the accent marker, like the Anthropic call; legend already read "Call carrying the injected key"; the plain-call entry is now "Call, no key". Teal fill stays on node 2 only.
+11. Fixed. Launch → seat labelled `DIRECT, NOT VIA PROXY`; node 6 sub-label `seat pays · session PR`.
+12. Fixed. Dashed arrow relabelled `PROPOSED IN THE PR` and redrawn orthogonal (it was diagonal); 07 → Context is a solid teal `CERTIFIED` line. Legend: "Proposes (dashed)", "Merge writes to context".
+13. Fixed. c7 `live keys, gate removed`; c2 `client-owned, region`. Columns 2, 4 and 7 widened so the labels fit (canvas 1360).
+14. Fixed. b4 `secret scan, no model`.
+15. Fixed. Labels `CHECKOUT, PUBLISH, MERGE`, `WEBHOOKS, CI, ALERTS`, `HOSTS PROTECTED BRANCH`. To give the last one room, C9 → C6 now leaves C9's right edge, and the template arrow enters C9 from below.
+16. Fixed. Column numbers removed (words kept); nodes retagged 1–7 to match the README list.
+17. Fixed. Middle band drawn with `PRIMARY PHASES` at its left edge, like the other two bands.
+18. Fixed. Dashed Released → Queued arrow `ROLLED BACK: REOPENS` (hops the limit arrow); the go-live note kept; the rollback note dropped as redundant.
+19. Fixed. Context uses the neutral store fill and normal border; teal is on 07 and its arrow only.
+20. Fixed differently. `CHECKOUT, PUBLISH, MERGE` now sits on its horizontal run, left of centre. `CREDS, STOP` was rerouted under the sandbox (C2 bottom → C5 bottom), so only three lines stack above it. Labels are staggered.
+21. Fixed. `TEMPLATES` sits beside the vertical dashed segment at mid-height; `OWN SEAT` is inside the person zone.
+22. Fixed. Stage 02 reads "Host in the client's cloud, GitHub App, compliance sheet signed" (three lines).
+23. Fixed. Lane renamed `PROVIDER` / `ORG OR SEAT`.
+
+Also changed: 01 subtitle now says five trust zones (it said four; the README and the drawing have five). `desc` text was updated where the content changed (01, 02, 03, 04, 06, 07, 10).
+
+Not changed: several labels the review specifies exceed the diagram-design skill's 14-character label limit (for example `CLOSE · RAISE EXPIRES 14 D`). They were kept as specified, each on an opaque mask with its gap. The `docs/delivery/README.md` line 9 mismatch is outside the diagrams and was left alone.
