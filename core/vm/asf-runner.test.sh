@@ -375,6 +375,15 @@ root_cases() {
   check 'root: create passes again once the probe fails' test $? = 0
   root_runner destroy r3 s1
 
+  local linger=/var/lib/systemd/linger made_linger=0
+  [ -d "$linger" ] || { mkdir -p "$linger" && made_linger=1; }
+  touch "$linger/$U"
+  out=$(root_runner create r3 s1)
+  rc=$?
+  rm -f "$linger/$U"
+  [ "$made_linger" = 1 ] && rmdir "$linger"
+  check 'root: create refuses while a scheduled job or linger exists' test "$rc" = 3 -a "$out" = 'refused scheduled-job'
+
   # put defence in depth: the run user's tar refuses an escaping member too.
   printf 'x' >"$TMP/esc"
   tar -C "$TMP" -cf "$TMP/esc.tar" --transform 's,^esc$,../esc-out,' esc

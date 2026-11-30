@@ -5,7 +5,8 @@
 # `sudo /usr/local/lib/asf/asf-runner` (the VM's one sudoers line, keeping SSH_ORIGINAL_COMMAND),
 # so the words of the ssh command select one verb:
 #
-#   create  <run> <step>             fail-closed checks, then a fresh step folder
+#   create  <run> <step>             fail-closed checks (no run-user process, scheduled job or host
+#                                    mount; the host unreachable), then a fresh step folder
 #   put     <run> <step> <dest>      extract a tar from stdin as the run user (worktree: git init + base commit)
 #   exec    <run> <step> <seconds>   reset the home, run the argv of the stdin header as the run user
 #                                    under `timeout -k 5`, then kill every run-user process
@@ -311,6 +312,19 @@ host_mount_present() {
   return 1
 }
 
+# A cron table, an at job or a linger flag for the run user (plan §3: none may exist). The
+# exec identity has no_new_privs, so the setuid/setgid `crontab` and `at` cannot add one.
+scheduled_job_present() {
+  local f
+  for f in "/var/spool/cron/crontabs/$RUN_USER" "/var/spool/cron/$RUN_USER" "/var/lib/systemd/linger/$RUN_USER"; do
+    [ -e "$f" ] || [ -L "$f" ] && return 0
+  done
+  for f in /var/spool/cron/atjobs /var/spool/at; do
+    [ -d "$f" ] && [ -n "$(find "$f" -mindepth 1 -user "$RUN_UID" -print -quit 2>/dev/null)" ] && return 0
+  done
+  return 1
+}
+
 gateways() { # default IPv4 gateways from the routing table
   local dest gw
   while read -r _ dest gw _; do
@@ -347,6 +361,7 @@ cmd_create() {
       host_reachable && refusals+=(host-reachable)
     fi
     host_mount_present && refusals+=(host-mount)
+    scheduled_job_present && refusals+=(scheduled-job)
     # A refused create still ends the leftover, so it can do no more and the next create can pass.
     if ! kill_all && [[ " ${refusals[*]} " != *" leftover-process "* ]]; then refusals+=(leftover-process); fi
     if [ "${#refusals[@]}" -gt 0 ]; then
