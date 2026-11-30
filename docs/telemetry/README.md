@@ -69,7 +69,7 @@ Counted spans keep volume down; the run log holds each occurrence.
 - **Export never touches a run.** The health endpoint and the digest show the export backlog.
 
 ## Keys and access
-- **The client owns the Langfuse organisation**: one organisation and one project per client, never one of ours holding several. Our people are invited by name as Viewers; each grant is an `operator.access` event. Langfuse logs trace reads only on Enterprise [S-364]: one more reason traces hold no text.
+- **The client owns the Langfuse organisation**: one organisation and one project per client, never one of ours holding several. Our people are invited by name as Viewers; the organisation's member list is the record of each grant ([operator model](../operator-model/README.md)). Langfuse logs trace reads only on Enterprise [S-364]: one more reason traces hold no text.
 - **The ingest key** is an **Application** key: it sends and cannot read [S-364]. It lives only in the service's secret store, never as a run credential, and is rotated yearly and after a factory-level kill.
 - **If it leaks**, an attacker forges spans, security events included, and burns quota. Bounds: the run log is the record, pages do not come from Langfuse, and trace readers treat traces as data (security 2).
 

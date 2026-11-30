@@ -58,7 +58,7 @@ Questions we still want sources for, ordered by how much they block the design. 
 | Q13 | What share of real tickets do agents finish to merge on small, weakly tested codebases, by task class? | Phase 3, 7 (autonomy ladder, SLOs) | Advisor review · METR studies, DORA AI reports, GitClear, our own pilot |
 | Q14 | What do model providers' terms allow for automated, multi-client, 24/7 use, and who should hold the model contract? | Phase 5, 7 | Advisor review · Anthropic and OpenAI commercial and usage terms, rate-limit tiers |
 | Q15 | How do we prove the factory beats the client's baseline, and what is the client's all-in monthly cost with its variance? | Phase 7 (value reporting, pricing) | Advisor review · DORA/SPACE baselining, before/after designs |
-| Q16 | Who answers at 3 a.m.? Human response model, production access and continuity for a solo operator | Phase 3, 6 | Advisor review · MSP/AMS contracts, SRE on-call practice, insurer stance on AI-written code |
+| Q16 | Who answers at 3 a.m.? Human response model, production access and continuity for a solo operator | Phase 3, 6 | **Answered in draft by [F-020](findings/F-020-operator-model.md)** and the [operator model](../docs/operator-model/README.md) |
 | Q17 | How are chat and ticket intake secured against prompt injection and unauthorized requesters? | Phase 5, 6 | **Answered in draft by [F-015](findings/F-015-security-and-isolation.md)** with [F-014](findings/F-014-customer-signals-and-traceability.md) |
 | Q18 | What does client procurement require of a tiny vendor (SOC 2/ISO mapping, DPAs, EU AI Act, E&O insurance)? | Phase 6, 7 | Partly answered by [F-015](findings/F-015-security-and-isolation.md): lightest set defined; needs counsel and the consulting sheet |
 | Q19 | Is the client's review capacity the real throughput limit? | Phase 3, 7 | Advisor review · PR acceptance and review-latency data; S-013, S-021 |
@@ -74,7 +74,7 @@ Questions we still want sources for, ordered by how much they block the design. 
 | Q29 | Starting a new product: how does the factory take a founder's idea to a first deployed, tested app that its normal lanes can evolve (discovery, stack choice, scaffold, first deploy, security baseline, handover to onboarding)? | Phase 3, 4 | **Answered in draft by [F-017](findings/F-017-starting-a-new-product.md)** and the [new-product design](../docs/new-product/README.md) |
 | Q30 | Code health: how does the factory keep agent-written code healthy over time (cleanup agents, duplication tripwires, health metrics, refactoring at scale)? | Phase 4, 6 | Research in progress (2026-11-30) |
 | Q31 | Model routing: how are tasks routed to models and runners by class, cost and risk, with token budgets per change? | Phase 5, 7 | Research in progress (2026-11-30), with Q4 |
-| Q32 | Team and operator model: who runs factories for clients, how many clients per operator, which roles and first hires? | Phase 2, 7 | Research in progress (2026-11-30) |
+| Q32 | Team and operator model: who runs factories for clients, how many clients per operator, which roles and first hires? | Phase 2, 7 | **Answered in draft by [F-020](findings/F-020-operator-model.md)** and the [operator model](../docs/operator-model/README.md) |
 
 ---
 

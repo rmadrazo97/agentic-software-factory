@@ -69,14 +69,14 @@ Everything the factory must cover, with a traffic light per item. Updated with e
 | Operations | Cost per change and token budgets | 🟡 | F-001, Q4, I-026 |
 | Operations | Waste metrics: unneeded code and spend on work that never merged | 🟢 | F-006, I-025, I-026 |
 | Operations | Model provider terms | 🔴 | Q14 |
-| Operations | On-call: who answers at 3 a.m. | 🔴 | Q16 |
+| Operations | On-call: who answers at 3 a.m. | 🟢 | F-020: working hours; the factory stops safely and queues work |
 | Client delivery | Handover and client understanding | 🟡 | Q6 |
 | Client delivery | Weekly heartbeat: 7–8 numbers instead of status reports | 🟡 | F-005 |
 | Client delivery | Proving value against the baseline | 🔴 | Q15 |
 | Client delivery | Installed factories after we leave | 🔴 | Q20 |
 | Business | Two delivery lines on one core | 🟢 | ADR-0001 |
 | Business | Vendor neutrality | 🟢 | ADR-0002 |
-| Business | Team and operator model | 🟡 | F-003 |
+| Business | Team and operator model | 🟢 | F-020 (first hires are yours) |
 | Business | Pricing | 🔴 | Q4, Q12 |
 | Business | Demand and competitors | 🔴 | Q11, Q12 |
 | Business | Evidence from small companies | 🔴 | Q13 |

@@ -23,5 +23,6 @@ The **outputs** of our research: reasoned conclusions that cite sources (`S-NNN`
 | [F-017](F-017-starting-a-new-product.md) | **Starting a new product:** an ordinary app that starts empty; pitch, client-owned accounts and a human scaffold commit first, then onboarding, a walking skeleton, a baseline checklist and a human go-live gate; one skill, no packs in v1 | draft | Q29 |
 | [F-018](F-018-context-and-company-knowledge.md) | **Context and company knowledge:** Markdown in the client's git only; draft by PR, certify by merge; anyone asks through any door and gets checked quotes; learning only through reviewed changes; schema-only database context | draft | Q2, Q9, Q10 |
 | [F-019](F-019-agents-and-runners.md) | **Agents and runners:** two core agents; review is a verify skill in a fresh sandbox; runners scored as harness + model pairs by offline replay graded by held-out merged tests; human-merged promotion; pinned by digest | draft | Q21 |
+| [F-020](F-020-operator-model.md) | **Team and operator model:** a builder and a delivery owner per client; client-owned hosts; no standing access (30-minute grants, client co-approval); two release rings; working-hours response with a safe stop | draft | Q32, Q16 |
 
 **Statuses:** `draft` (still being argued) · `stable` (we rely on it) · `superseded` (replaced; link to the successor).

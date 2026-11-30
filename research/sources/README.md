@@ -20,7 +20,7 @@ The **inputs** of our research. One record per source, each with a permanent ID 
 | 3 | *AI Software Factory Deep Dive* (your Gemini chat) | ⏳ not shared; see [../inbox.md](../inbox.md) |
 | 8 | Langfuse loop diagram | Redrawn inside [S-034](social/langfuse-annabell-schaefer-build-a-simple-agent-software-factory.md) |
 
-## Talks and videos (`talks/`), 15
+## Talks and videos (`talks/`), 16
 
 | ID | Source | Status | Agenda |
 |---|---|---|---|
@@ -39,8 +39,9 @@ The **inputs** of our research. One record per source, each with a permanent ID 
 | S-013 | [40x More Merged PRs With 2.7x the Engineers](talks/yan-40x-merged-prs.md) | ✅ | — |
 | S-140 | [Software Is Changing (Again) / "Software in the era of AI" (Andrej Karpathy, YC AI Startup School): the autonomy slider and the generation–verification loop](talks/learning-karpathy-software-3-autonomy-slider.md) | 🟡 | Q22 |
 | S-370 | [How to build an MVP (Michael Seibel, YC Startup Library) + "YC's essential startup advice"](talks/newprod-discover-yc-seibel-how-to-build-an-mvp.md) | ✅ | Q29 |
+| S-454 | [Where McKinsey—and Consulting—Go From Here (HBR IdeaCast, episode 1060)](talks/operator-a-hbr-ideacast-sternfels-mckinsey-agents-and-outcomes.md) | ✅ | Q32 |
 
-## Articles, blog posts and guides (`articles/`), 105
+## Articles, blog posts and guides (`articles/`), 129
 
 | ID | Source | Status | Agenda |
 |---|---|---|---|
@@ -149,8 +150,32 @@ The **inputs** of our research. One record per source, each with a permanent ID 
 | S-390 | [Demystifying evals for AI agents](articles/runners-anthropic-demystifying-evals-for-ai-agents.md) | 🟡 | Q21 |
 | S-391 | [Quantifying infrastructure noise in agentic coding evals](articles/runners-anthropic-infrastructure-noise-agentic-coding-evals.md) | 🟡 | Q21 |
 | S-393 | [Upgrading the model inside an agent product: "Not all model upgrades are upgrades" (Microsoft for Developers) + "Rebuilding Devin for Claude Sonnet 4.5: Lessons and Challenges" (Cognition)](articles/runners-practitioner-model-upgrades-microsoft-and-cognition.md) | 🟡 | Q21 |
+| S-400 | [Maintainability sensors for coding agents](articles/health-a-bockeler-maintainability-sensors-coding-agents.md) | ✅ | Q30 |
+| S-404 | [Automating dead code cleanup (Meta SCARF, part 2 of the "automating product deprecation" series)](articles/health-b-meta-scarf-automating-dead-code-cleanup.md) | ✅ | Q30 |
+| S-405 | [Meet the Workflows: Continuous Simplicity + Continuous Refactoring (Peli's Agent Factory, GitHub Agentic Workflows), with the `code-simplifier` and `duplicate-code-detector` workflow files](articles/health-b-gh-aw-continuous-simplicity-and-refactoring.md) | ✅ | Q30 |
+| S-406 | [The 25 Percent Rule for Tackling Technical Debt](articles/health-b-shopify-25-percent-rule-tech-debt.md) | ✅ | Q30 |
+| S-412 | [Managing AI Token Costs from Direct Model Provider APIs (FinOps Foundation paper)](articles/cost-a-finops-foundation-managing-ai-token-costs.md) | ✅ | Q4, Q31 |
+| S-413 | [Cost per merged PR from real teams: "Is 'Tokenmaxxing' Cost Effective? New data from Jellyfish explains" (Jellyfish) + "What We Actually Spend: AI ROI at $29 per Merged PR" (CampusIQ)](articles/cost-a-cost-per-merged-pr-jellyfish-and-campusiq.md) | ✅ | Q4 |
+| S-423 | [Documenting Architecture Decisions (+ Thoughtworks Technology Radar blip "Lightweight Architecture Decision Records")](articles/handover-nygard-documenting-architecture-decisions.md) | ✅ | Q6, Q20 |
+| S-424 | [Ownership Transfer of an Agile Program (+ "Introduction to Agile Knowledge Transfer")](articles/handover-thoughtworks-agile-ownership-transfer.md) | ✅ | Q6, Q20 |
+| S-425 | [The Evolving SRE Engagement Model (ch. 32) + Accelerating SREs to On-Call and Beyond (ch. 28), *Site Reliability Engineering* (Google)](articles/handover-google-sre-prr-engagement-and-oncall-training.md) | ✅ | Q6, Q20 |
+| S-430 | [Measuring AI code assistants and agents: the DX AI Measurement Framework (+ DX Core 4 page)](articles/heartbeat-dx-ai-measurement-framework.md) | ✅ | Q15 |
+| S-434 | [The AI Productivity Paradox Report 2025 (Faros AI) + "The Acceleration Whiplash" (AI Engineering Report Q2 2026)](articles/heartbeat-faros-ai-productivity-paradox-2025-2026.md) | 🟡 | Q15 |
+| S-438 | [GDPR Article 28 "Processor" (+ European Commission, "New Standard Contractual Clauses – Questions and Answers"; status of the EU-US Data Privacy Framework after Latombe)](articles/comply-b-gdpr-art28-and-eu-sccs-commission-qa.md) | 🟡 | Q18 |
+| S-440 | [How Much Does a SOC 2 Audit Cost? (Drata) (+ Vanta, "SOC 2 Type 1 vs. Type 2: What's the difference?")](articles/comply-b-drata-vanta-soc2-cost-and-type1-vs-type2.md) | 🟡 | Q18 |
+| S-445 | [What should my contract say about AI? Protection vs operational reality (+ King & Wood Mallesons, "The DTA's model AI clauses: suppliers using AI in service delivery to government")](articles/legal-linklaters-kwm-ai-clauses-incidental-use-consent.md) | 🟡 | Q7 |
+| S-449 | [Deloitte refunds Aussie gov after AI fabrications slip into $440K welfare report (+ CFO Dive report on the refund amount, 2025-10-21; exact headline not captured)](articles/legal-deloitte-australia-ai-report-refund-disclosure.md) | 🟡 | Q7 |
+| S-450 | [What are Forward Deployed Engineers, and why are they so in demand?](articles/operator-a-pragmatic-engineer-forward-deployed-engineers.md) | ✅ | Q32 |
+| S-451 | [Forward deployed engineering job postings: Palantir (Delta), OpenAI (FDE, Deployment Lead, FDE Manager) and Anthropic (FDE, FDE Manager)](articles/operator-a-fde-job-postings-palantir-openai-anthropic.md) | ✅ | Q32 |
+| S-452 | [Shipping and scaling AI agents (+ "Meet the AI agent engineer" and "The agent development life cycle")](articles/operator-a-sierra-agent-engineer-and-pm-per-deployment.md) | ✅ | Q32 |
+| S-453 | [The $4.6T Services-as-Software opportunity: Lessons from the first year (+ General Catalyst: "The Future of Services" and "Our Investment in Titan")](articles/operator-a-service-as-software-fde-and-ai-enabled-rollups.md) | ✅ | Q32 |
+| S-455 | [2023 MSP Benchmark Survey: Where Executives Differ From Their Tech Partners (+ Kaseya "2026 State of the MSP" report)](articles/operator-a-kaseya-msp-benchmark-technician-ratios.md) | 🟡 | Q32 |
+| S-456 | [AI coding in 2026 (LANARS: what changed in software this year)](articles/operator-a-lanars-senior-only-ai-consultancy.md) | ✅ | Q32 |
+| S-460 | [Kaseya VSA supply-chain ransomware (July 2021): DIVD "Kaseya VSA Limited Disclosure", Kaseya "Incident Overview & Technical Details", CISA-FBI guidance (+ joint advisory AA22-131A "Protecting Against Cyber Threats to Managed Service Providers and their Customers")](articles/operator-b-kaseya-vsa-2021-and-cisa-msp-advisory.md) | 🟡 | Q32 |
+| S-461 | [Microsoft Azure "Advancing safe deployment practices" (+ CrowdStrike "External Technical Root Cause Analysis — Channel File 291")](articles/operator-b-azure-safe-deployment-and-crowdstrike-staged-content.md) | 🟡 | Q32 |
+| S-462 | [Google SRE book, chapter 11 "Being On-Call" (+ Increment, "On-call at any size")](articles/operator-b-google-sre-on-call-and-increment-on-call-at-any-size.md) | 🟡 | Q16, Q32 |
 
-## Papers (`papers/`), 29
+## Papers (`papers/`), 52
 
 | ID | Source | Status | Agenda |
 |---|---|---|---|
@@ -183,6 +208,29 @@ The **inputs** of our research. One record per source, each with a permanent ID 
 | S-359 | [Copyright and Artificial Intelligence, Part 2: Copyrightability (+ Thaler v. Perlmutter, Supreme Court docket No. 25-449)](papers/comply-us-copyright-office-part2-copyrightability.md) | ✅ | Q7 |
 | S-381 | [OWASP Application Security Verification Standard 5.0.0 ("What is the ASVS?", levels, forking; Level 1 requirements) + OWASP Top 10:2025 category list](papers/newprod-ship-owasp-asvs5-level1-and-top10-2025.md) | ✅ | Q29 |
 | S-392 | [The Scaffold Effect in Coding Agents: Harness Choice as a Hidden Variable in Coding-Agent Evaluation (+ "Terminal-Bench Leaderboard Rankings: Luck or Skill?" and the Terminal-Bench leaderboard format)](papers/runners-scaffold-effect-and-terminal-bench-harness-model-pairs.md) | 🟡 | Q21 |
+| S-394 | [Speed at the Cost of Quality: How Cursor AI Increases Short-Term Velocity and Long-Term Complexity in Open-Source Projects (arXiv title v2: "Does AI-Assisted Coding Deliver? A Difference-in-Differences Study of Cursor's Impact on Software Projects") + follow-up "AI IDEs or Autonomous Agents? Measuring the Impact of Coding Agents on Software Development"](papers/health-a-he-cursor-adoption-velocity-vs-quality-did.md) | 🟡 | Q30 |
+| S-395 | [Code for Machines, Not Just Humans: Quantifying AI-Friendliness with Code Health Metrics (+ "CodeHealth Predicts the Token Cost of Agentic Code Review" and the CodeScene CodeHealth MCP server's agent guidance)](papers/health-a-codescene-code-health-ai-friendliness-and-agent-review-cost.md) | 🟡 | Q30 |
+| S-396 | [DORA: 2024 Accelerate State of DevOps Report (chapter "Exploring the downstream impact of AI") + 2025 State of AI-assisted Software Development (AI outcomes and the DORA AI Capabilities Model)](papers/health-a-dora-2024-2025-ai-delivery-stability.md) | 🟡 | Q30 |
+| S-401 | [Software Engineering at Google, Chapter 22: "Large-Scale Changes" (Rosie, the TAP train, global approvers)](papers/health-b-google-swe-book-large-scale-changes-rosie.md) | ✅ | Q30 |
+| S-402 | [How is Google using AI for internal code migrations?](papers/health-b-google-llm-code-migrations-experience-report.md) | ✅ | Q30 |
+| S-403 | [Piranha: Reducing Feature Flag Debt at Uber (+ "Introducing Piranha: An Open Source Tool to Automatically Delete Stale Code")](papers/health-b-uber-piranha-stale-feature-flags.md) | 🟡 | Q30 |
+| S-410 | [Published per-task costs for coding agents: SWE-bench Verified "Bash Only" leaderboard cost data (mini-SWE-agent runs) + mini-SWE-agent's per-task limits + "Holistic Agent Leaderboard: The Missing Infrastructure for AI Agent Evaluation" (HAL)](papers/cost-a-swebench-cost-per-instance-and-hal-cost-accuracy.md) | 🟡 | Q4, Q31 |
+| S-414 | [The human side of a change's cost: "Modern Code Review: A Case Study at Google" (ICSE-SEIP 2018) + Faros AI "The AI Productivity Paradox Report 2025" + "Automating Low-Risk Code Review at Meta: RADAR, Risk Calibration, and Review Efficiency" (arXiv 2026)](papers/cost-a-human-review-cost-google-faros-meta-radar.md) | 🟡 | Q4 |
+| S-415 | [RouteLLM: Learning to Route LLMs with Preference Data (+ LMSYS blog post) and FrugalGPT: How to Use Large Language Models While Reducing Cost and Improving Performance](papers/cost-b-routellm-and-frugalgpt-routing-cascades.md) | 🟡 | Q31 |
+| S-416 | [Scrouting: Cost-Aware Routing of Coding Agents by Scouting the Repository First (+ "Beyond Leaderboard Ranks: Selecting Software Engineering Agents Under Budget Constraints")](papers/cost-b-scrouting-and-budget-constrained-agent-selection.md) | 🟡 | Q31 |
+| S-417 | [Reducing Inference Cost of Coding Agents with Timeout Cascades (+ "SWE-Router: Routing in Multi-turn Agentic Software Engineering Tasks")](papers/cost-b-timeout-cascades-and-swe-router.md) | 🟡 | Q31 |
+| S-422 | [Programming as Theory Building](papers/handover-naur-programming-as-theory-building-1985.md) | ✅ | Q6, Q20 |
+| S-426 | [On the abandonment and survival of open source projects: An empirical investigation](papers/handover-avelino-truck-factor-abandonment-survival.md) | ✅ | Q20, Q6 |
+| S-427 | [From Technical Debt to Cognitive and Intent Debt: Rethinking Software Health in the Age of AI](papers/handover-storey-triple-debt-technical-cognitive-intent.md) | ✅ | Q6, Q20 |
+| S-428 | [Grasping AI Reliance in Program Comprehension and Coding through the AIRELI Persona Taxonomy](papers/handover-alakmeh-aireli-ai-reliance-program-comprehension.md) | ✅ | Q6 |
+| S-429 | [Measuring the Impact of Early-2025 AI on Experienced Open-Source Developer Productivity (+ METR's February 2026 follow-up, "uplift update")](papers/heartbeat-metr-developer-productivity-rct-2025-2026.md) | 🟡 | Q15 |
+| S-431 | [Accelerate State of DevOps Report 2024 (DORA): AI adoption, rework rate and the two-factor view of delivery performance](papers/heartbeat-dora-2024-accelerate-state-of-devops-ai.md) | ✅ | Q15 |
+| S-432 | [State of AI-assisted Software Development 2025 (DORA report)](papers/heartbeat-dora-2025-state-of-ai-assisted-software-development.md) | 🟡 | Q15 |
+| S-433 | [The SPACE of Developer Productivity: There's more to it than you think](papers/heartbeat-space-developer-productivity-2021.md) | ✅ | Q15 |
+| S-435 | [LinearB 2026 Software Engineering Benchmarks Report (full PDF) + Jellyfish "2025 AI Metrics in Review"](papers/heartbeat-linearb-2026-benchmarks-and-jellyfish-ai-metrics.md) | 🟡 | Q15 |
+| S-437 | [Generative AI Vendor Risk Assessment Guide (+ CSA, "Revamping Third-Party Vendor Assessments for the Age of Large Language Models")](papers/comply-b-fsisac-genai-vendor-risk-assessment-guide.md) | ✅ | Q18 |
+| S-446 | [Doe v. GitHub, Inc., No. 24-7700 (9th Cir. Sept. 16, 2026) (opinion)](papers/legal-doe-v-github-ninth-circuit-dmca-2026.md) | ✅ | Q7 |
+| S-448 | [LiCoEval: Evaluating LLMs on License Compliance in Code Generation](papers/legal-licoeval-llm-licence-compliance-copyleft.md) | ✅ | Q7 |
 
 ## Social posts (X, Hacker News) (`social/`), 8
 
@@ -197,7 +245,7 @@ The **inputs** of our research. One record per source, each with a permanent ID 
 | S-165 | [Top AI Papers of the Week (DAIR.AI, 2026-11-29)](social/dair-ai-top-papers-week-2026-11-29.md) | ✅ | Q8, Q22, Q23 |
 | S-183 | [Thariq on X: "my favorite way to use Claude Code to build large features is spec based" (interview-me prompt)](social/elicit-thariq-interview-me-spec-x-post.md) | ✅ | Q1 |
 
-## Platforms and repositories (`platforms/`), 212
+## Platforms and repositories (`platforms/`), 234
 
 | ID | Source | Status | Agenda |
 |---|---|---|---|
@@ -413,6 +461,28 @@ The **inputs** of our research. One record per source, each with a permanent ID 
 | S-387 | [Production Readiness Checklist at Mercari (mercari/production-readiness-checklist): README, Production Readiness Level, Design and Pre-production Checklists, "Check Production Readiness" guide, concepts "Automated Rollback" and "Automatic Datastore Backups"](platforms/newprod-ship-mercari-production-readiness-checklist.md) | ✅ | Q29 |
 | S-388 | [Model lifecycle and pinning at the two main providers: Anthropic "Model IDs and versioning" + "Model deprecations"; OpenAI "Deprecations"](platforms/runners-anthropic-openai-model-pinning-and-deprecation-policies.md) | ✅ | Q21 |
 | S-389 | [Evals from your own traffic: OpenAI "Evaluation best practices" + Langfuse "Datasets" and "Experiments via SDK"](platforms/runners-openai-eval-best-practices-and-langfuse-datasets-experiments.md) | 🟡 | Q21 |
+| S-397 | [SonarQube quality gates: "Introduction to quality gates" (Sonar way, new code, fudge factor), "Quality gate for agentic AI" (Sonar way for agentic AI), "Set your AI standards" (AI Code Assurance), the earlier "Quality gates for AI code" page, and the duplication and complexity metric definitions](platforms/health-a-sonarqube-quality-gates-agentic-ai-duplication.md) | ✅ | Q30 |
+| S-398 | [jscpd: copy/paste detector for 220+ languages (README, "AI-Ready Integrations", Rust engine docs on baseline and health score)](platforms/health-a-jscpd-duplication-baseline-health-score.md) | ✅ | Q30 |
+| S-399 | [Architecture fitness functions as tests: "Fitness function-driven development" (Thoughtworks) + ArchUnit (README, user guide "Freezing Arch Rules") + dependency-cruiser (README, CLI `--baseline` / `--ignore-known`, metrics)](platforms/health-a-fitness-functions-archunit-freeze-dependency-cruiser-baseline.md) | 🟡 | Q30 |
+| S-407 | [Deterministic cleanup engines: OpenRewrite recipes (dry-run patch, CI gate, licensing), Knip (unused files, exports and dependencies; auto-fix; gradual adoption) and Vulture (Python dead code with confidence levels)](platforms/health-b-openrewrite-knip-vulture-deterministic-cleanup.md) | 🟡 | Q30 |
+| S-408 | [How Anthropic's harnesses meter and cap agent spend: Claude Code "Manage costs effectively", Agent SDK "Track cost and usage" and "How the agent loop works" (turns and budget), Managed Agents "Session budgets", and Messages API "Task budgets"](platforms/cost-a-claude-code-costs-and-agent-run-budgets.md) | ✅ | Q4, Q31 |
+| S-409 | [Price levers below the model choice: Anthropic "Pricing" (prompt caching, Batch API, fast mode, data residency, Managed Agents runtime) + OpenAI API "Pricing" (Batch, Flex, Fast/Ultrafast, background discounts) and "Prompt caching" guide](platforms/cost-a-prompt-caching-batch-and-tier-pricing-anthropic-openai.md) | ✅ | Q4, Q31 |
+| S-411 | [How agent products price a task: Devin (pricing page, "Usage" and "Enterprise" billing docs: ACUs, sleep, budget tree), GitHub Copilot ("Requests in GitHub Copilot", "GitHub Copilot is moving to usage-based billing", "Updates to GitHub Copilot billing and plans") and Cursor ("Pricing" docs)](platforms/cost-a-agent-product-pricing-devin-copilot-cursor.md) | 🟡 | Q4 |
+| S-418 | [LiteLLM Router docs: "Router - Load Balancing" (strategies, fallbacks, retries, cooldowns, pre-call checks), "Auto Routing" (complexity router) and "Tag Based Routing"](platforms/cost-b-litellm-router-fallbacks-tags-and-complexity-routing.md) | ✅ | Q31 |
+| S-419 | [OpenRouter routers: "Auto Router" and "Auto Code" docs + "Model routing benchmarks" (live leaderboard of routers vs single models)](platforms/cost-b-openrouter-auto-code-and-router-benchmarks.md) | ✅ | Q31 |
+| S-420 | [Claude Code model routing: "Model configuration" (aliases, `opusplan`, `fallbackModel`, `availableModels`, effort), "Subagents" (model precedence, built-in Explore/Plan), "Escalate hard decisions with the advisor tool" (+ Anthropic blog "The advisor strategy")](platforms/cost-b-claude-code-opusplan-subagent-models-and-advisor.md) | 🟡 | Q31 |
+| S-421 | [Coding tools' built-in routing: Cursor Router ("Auto": Cost / Balance / Intelligence) + Aider architect/editor mode and weak model ("Separating code reasoning and editing")](platforms/cost-b-cursor-router-and-aider-architect-editor.md) | ✅ | Q31 |
+| S-436 | [Vendor Security Alliance Questionnaire 2027 (CORE and FULL) (+ CSA "CAIQ-Lite: The Lighter-weight Security Assessment Option" and CSA STAR Self-Assessment page)](platforms/comply-b-vsa-2027-questionnaires-and-csa-caiq-lite-star.md) | 🟡 | Q18 |
+| S-439 | [Common Paper Data Processing Agreement, Version 1.1 (Cover Page + Standard Terms)](platforms/comply-b-common-paper-dpa-v1-1.md) | 🟡 | Q18 |
+| S-441 | [Plausible Analytics: Compliance and security for vendor reviews (+ Security Practices page and About page)](platforms/comply-b-plausible-compliance-security-pages.md) | 🟡 | Q18 |
+| S-442 | [CodeRabbit Data Processing Addendum, Master Subscription Agreement (AI terms) and "Our security posture" (+ Cursor Security page)](platforms/comply-b-coderabbit-dpa-msa-and-cursor-security.md) | 🟡 | Q18 |
+| S-443 | [Bonterms Professional Services Agreement (Version 1.2)](platforms/legal-bonterms-psa-open-source-no-copyleft.md) | ✅ | Q7 |
+| S-444 | [Common Paper Professional Services Agreement (Version 1.1) (+ Common Paper AI Addendum v1.0 and the 2026 SaaS Contract Benchmark Report)](platforms/legal-common-paper-psa-ai-addendum-benchmark.md) | ✅ | Q7 |
+| S-447 | [Open-source licence compliance tooling: ScanCode Toolkit, OSS Review Toolkit (ORT) and the SCANOSS snippet scanner (+ ORT's AI usage policy)](platforms/legal-scancode-ort-scanoss-licence-compliance.md) | ✅ | Q7 |
+| S-457 | [GitLab Dedicated: "Maintenance operations", "Releases and versioning", "Access controls" (+ GitLab runbook "Breakglass" for Cells)](platforms/operator-b-gitlab-dedicated-maintenance-releases-breakglass.md) | 🟡 | Q32, Q16 |
+| S-458 | [Sourcegraph handbook: "Managed Instance technical documentation", "Upgrading a Cloud instance" and Cloud team SLAs](platforms/operator-b-sourcegraph-managed-instances-release-stages-upgrade-prs.md) | 🟡 | Q32, Q16 |
+| S-459 | [Replicated docs: "About channels and releases", "Updating applications" (Admin Console) and "About instance and event data"](platforms/operator-b-replicated-channels-customer-controlled-updates-instance-insights.md) | 🟡 | Q32 |
+| S-463 | [Microsoft Entra "Manage emergency access admin accounts" (+ AWS Well-Architected "SEC03-BP03 Establish emergency access process")](platforms/operator-b-entra-emergency-access-and-aws-emergency-access-process.md) | ✅ | Q16, Q32 |
 
 ## Secondary: AI syntheses (`ai-syntheses/`), 12
 

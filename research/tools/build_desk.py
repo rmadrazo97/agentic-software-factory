@@ -49,6 +49,7 @@ SUMMARY = {
     "F-017": "A new product is an ordinary app that starts empty: pitch, client-owned accounts, a human scaffold commit, onboarding, a walking skeleton, a baseline checklist, then a human go-live gate. One skill, no packs in v1.",
     "F-018": "Context is Markdown in the client's git only. Anyone asks through any door and gets checked quotes. Context learns only through reviewed pull requests; no memory store.",
     "F-019": "Two core agents. Runners are scored as harness + model pairs by offline replay on the client's own work, graded by held-out tests. A person merges promotions; harnesses are pinned by digest.",
+    "F-020": "A builder and a delivery owner per client. Hosts in the client's account, no standing access, two release rings, working-hours response; the factory stops safely and queues work.",
     "F-004": "Doors, not a harness. The factory is a headless service; people use their own agents (Claude Code, Codex, Cursor, Claude, ChatGPT) and reach it through a CLI, a remote MCP server and a chat gateway. Harnesses only run the autonomous lanes.",
 }
 findings = []

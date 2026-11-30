@@ -1,120 +1,151 @@
-# Team and Operator Model — Design Draft v0
+# Team and Operator Model
 
-> Status: **draft for review** · 2026-11-30 · Closes the scope item "Team and operator model" (Q32) and answers Q16 "who answers at 3 a.m.". Research: S-450 to S-463, with S-003, S-004, S-013, F-003, F-005. Builds on: [vision](../01-vision.md), [runtime](../runtime/README.md), [security](../security/README.md), [agents](../agents/README.md), [telemetry](../telemetry/README.md), [decisions](../decisions/README.md) 14 and 16. *(spike)* marks a number or mechanism with no source record yet.
+> Final design, 2026-11-30, from [draft v0](drafts/v0.md) and reviews A, B, C in `drafts/`. Research: Q32 and Q16 (S-450 to S-463). Fits F-003, F-005, the [vision](../01-vision.md), [security](../security/README.md), [telemetry](../telemetry/README.md), [runtime](../runtime/README.md), [agents](../agents/README.md), [identity](../identity/README.md) and [decisions](../decisions/README.md) 7, 14 and 16. *(spike)* and *(unverified)* mark claims with no source record.
 
 ## Summary
-This design is about **us**, the firm that runs or installs factories. It adds nothing to the service.
+This design is about **us**, the firm that runs or installs factories. It adds no component, kind, field, event or door action to the service.
 
-- **Two roles, one person at first.** The *engagement lead* owns the client; the *factory engineer* owns the factory and the packs.
-- **Capacity is counted in changes we review**, not in clients or agents. We take a new client only when the review budget has room.
-- **Every client is a separate install, and nothing reaches all of them at once.** Releases go out in three rings, as pull requests. Our access is per client, time-limited and logged. The client holds an emergency key and tests it every 90 days.
-- **We answer in business hours.** At night a broken factory queues work and fails closed; the client's product is not touched. We do not sell 24/7 until we can staff it.
-- **Field work becomes packs**, never a fork per client.
+- **Two roles, one person at first:** the engagement lead owns the client, the factory engineer owns the factory and the packs.
+- **The client owns the ground.** A Line A host lives in the client's own cloud account. We work in it with a grant that covers one client and expires in 30 minutes.
+- **Nothing of ours reaches two clients.** Each client's own update bot proposes a release, and the client approves it. We never merge a factory change alone.
+- **Releases stop when we stop.** A release reaches clients only after a person of ours promotes it, so a holiday or a hospital stay needs no lock.
+- **We answer in working days.** At night a broken factory queues work and fails closed. The client can stop, keep or move its factory without us.
 
-Spec delta: none. Pricing, contract terms and hiring dates are flagged for the owner, not decided.
+Spec delta: none.
 
-## Service vs people
-**The service** already does its part: it queues, fails closed, pages three errors, records `operator.access` and `patch.stale`, and has a kill switch. **People** (this document) decide who takes a client, who reviews, who releases and who answers. **Skills** decide nothing here.
+## Service vs skill
+**The service** already queues, fails closed, pages three errors, has a kill switch and records `kill_switch`, `operator.access` and `patch.stale`. **Skills** decide nothing here. **People** (this document) decide who takes a client, who promotes a release and who answers.
 
-## Roles
-A role is a set of duties, not a job. Field sources split delivery ownership from building [S-451, S-452] and client work from shared-capability work [S-450, S-003, S-004].
+## Already decided elsewhere
+| Rule | Where |
+|---|---|
+| Update pull requests are pinned, wait 7 days, and the client merges; security fixes skip the wait with human review | security, Supply chain |
+| One factory per client, no shared key; one VM per client, reviewed near 20 clients | security; decision 16 |
+| Runs queue, the service fails closed, three pages, nightly encrypted dump to storage the client names | runtime, telemetry |
+| The client owns the Langfuse organisation; we are named Viewers | telemetry |
+| Runs hold no production credentials; no pack or service fork per client | decisions 7, 14 |
+| We try each upgrade on our own factory first; that never decides a `replay` promotion | agents |
+| The client keeps the daily review queue | F-003 |
 
+## Roles and capacity
 | Role | Owns | Does not own |
 |---|---|---|
-| **Engagement lead** | One client: the Readiness Assessment, scope, the weekly meeting built on the digest, review routing. The only human channel to the client [S-451, S-452] | Pack code |
-| **Factory engineer** | The client's `.factory/` tuning, local skills, packs, releases and rings, Line A hosts, the three pages | Commitments to the client |
-| **Second person** (a rule, not a role) | Signs any engagement outside pack defaults, and any write access to a client's factory [S-453, S-454, S-457] | — |
+| **Engagement lead** | One client: assessment, scope, the weekly meeting built on the digest. The one human channel to the client [S-451, S-452] | Pack code |
+| **Factory engineer** | Packs, releases, the client's `.factory/` proposals, Line A hosts, the three pages [S-450] | Commitments to the client |
 
-The client keeps the daily review through its own "Needs you" queue [S-452, F-003]. We review only where the contract gives one of us the Ship level (F-005).
+- **Intake unit: changes we review per operator per week**, from the forge's review records. Review is the limit (F-003), and client counts hide very different work [S-455]. The vision's "clients per operator" stays as a reported result.
+- **New client rule:** only when the operator's last four weeks show room and reviews met the agreed window. One onboarding at a time.
+- Skilled review is the scarce input [S-455, S-456]. Who to hire, and when, is an owner question.
 
-## Capacity
-- **Unit: reviewed changes per operator per week.** Review is the limit (F-003), and counts of clients or endpoints hide very different work [S-455]. The count comes from the forge's review records; update pull requests we merge count too.
-- **Budget.** Each operator sets a weekly review budget and corrects it from four weeks of real numbers. We start with no published figure: no source supports one [S-455].
-- **New client rule.** Take a client only when the last four weeks used under 70% of the budget *(spike: the 70%)* and reviews met the agreed window. One onboarding per operator at a time.
-- **Fixed cost per client:** the weekly meeting, patching (Line A) and about one hour per quarter for the drill [S-463].
-- **Ceiling.** One VM per client is reviewed again near 20 clients (decision 16).
+## Where Line A hosts live
+**Default: the client's own cloud account.** The client is the account owner; we create the host in the onboarding session and hold one role there. Decision 16's "operated by us" is unchanged. The break-glass path is then the client's own account owner login, not a key we seal [S-463].
 
-## First hires
-1. **A senior who can review any change in a client's stack**, taking the role the founder is weaker in [S-451, S-456, S-450]. Not a junior and not a ticket handler: skilled review is the scarce input [S-455].
-2. **The other role.** From here, groups of two or three share a set of clients [S-013, S-450].
-3. Operations (billing, procurement) stays with the owner until it hurts [S-453].
+**Exception: our account**, for a client that cannot or will not hold one. It fails values 5 and 9, so it is a recorded [values exception](../decisions/README.md) with four conditions: one cloud project per client [S-457, S-460]; the client is co-owner and the project can be transferred; the dump goes to client-held storage with the client's key; our account root is sealed behind a hardware key.
 
-Juniors, if hired, work at the Build level with a senior merge [S-456]. Before the first hire, the solo operator names a backstop outside the firm (below).
+The GitHub App is installed on the client's organisation, so its owner can always suspend it, whoever contracts for it (security, owner question 1).
 
-## One operator, many installs
-The dangerous asset is not one client's factory but the ability to act on all of them at once [S-460]. So:
+## Access without standing rights
+| Path | Rule |
+|---|---|
+| **Merging `.factory/**`** | Our people hold no merge right alone. Branch protection in the client's repo requires a client code owner's approval on `.factory/**`. We author and explain; the client approves. This is the only route for a solo firm |
+| **Delegated merge** (firm of two or more, on the client's written request) | A client-merged Policy change names our team. Two different people of ours must approve. Honest limit: this is a standing right, for one client, never held by one person |
+| **Host session** | A grant in the account that holds the host: one client, 30 minutes by default [S-457], with a work-item link, issued by the cloud's own access feature *(spike)*. Reading needs no approver. Writing needs one: our colleague, or the client's contact at a solo firm. Hardware key; no long-lived token on a laptop |
+| **Traces** | The client invites us as Viewers and removes us at exit; its member list is the record |
+| **Urgent stop** | The kill switch, by the client or by us. Never a faster merge |
 
-1. **No fleet-wide command channel.** No agent on a client host takes commands from us. No shared key. A fleet fix is N pull requests.
-2. **One fleet list**, a file in our own repo: client, line, ring, pause, maintenance window, last drill. It holds no credential and no client data.
-3. **Rings for every release**: service image, packs, skills, model map. Content is code [S-461].
+**Who emits `operator.access`.** The service, from one source: a session hook on the host (`pam_exec`, a standard part) that reports each open and close to it *(spike)*. It fires for our sessions and for the client's owner login alike. Someone with root can silence a hook, so the record that counts is the client's cloud audit log, which we cannot edit. The digest lists sessions from the event. The service cannot see a Viewer invite and emits nothing for it.
 
-| Ring | Who | When | Moves on if |
-|---|---|---|---|
-| 0 | Our own factory | During the 7-day release age (security) | No new `ERROR` page; no rise in failed runs or `gate.refused` |
-| 1 | One or two clients who agreed | Day 7, for at least 3 working days | The same, and the client's CI is green on the pull request |
-| 2 | Everyone else | After ring 1 | — |
+**Drills emit no new event.** Every 90 days [S-463] (a default the contract may change) the client's contact signs in as account owner, reads the health endpoint and pulls the factory kill switch while the queue is idle. The service records the ordinary `operator.access` and `kill_switch`. Restarting the service is the release step *(unverified: identity defines only the pull)*. The date goes in the fleet list and the weekly meeting. One restore of the dump is tested at install (runtime) and once a year.
 
-A new patch restarts the rings [S-458]. A client may set `pause`. A **change lock** (one date range in the fleet list) stops all release pull requests when we are away [S-457]. **Bypass:** only for a vulnerability under active attack, recorded in the pull request [S-461].
+## Releases: two rings
+| Ring | Who | When |
+|---|---|---|
+| 0 | Our own factory | During the 7-day release age |
+| 1 | Every client | After a person of ours promotes the release to the stable channel [S-459] |
 
-4. **Who merges.** The client (security). On Line A an operator merges under a per-client grant named in the contract [S-458]. Rings decide what we propose, never what a client's `replay` promotes (agents).
-5. **Access.** None standing. A grant covers one client, lasts at most 60 minutes, links a work item and writes `operator.access` [S-457] *(spike: the grant mechanism per cloud)*. In Langfuse we stay named Viewers of the client's organisation (telemetry). The client's digest lists every session.
-6. **Emergency key.** The **client** holds a sealed credential to its factory host and the GitHub App's admin, in its own vault [S-463]. Every 90 days someone other than the usual operator signs in with it, reads the health endpoint, and pulls and releases the kill switch. The result goes in the digest.
-7. **Leaving.** At contract end we revoke our access and our people's invitations; the client keeps everything [S-460].
+- **Who opens the pull request:** each client's own update bot, which follows the stable channel. No central bot, so no credential of ours writes to two clients [S-460].
+- **Promotion** needs no new `ERROR` page and no rise in failed runs on ring 0. The release notes carry those numbers. A second person promotes where one exists.
+- **The rollout staggers itself:** every client approves at its own time. A client that waits is not "paused"; we support the current and the previous release [S-457], and `patch.stale` already warns.
+- **Security releases** skip the 7 days (security) and keep one day on ring 0.
+- **A third ring** (one canary client) is not built. Reopen when a bad release passes ring 0 and reaches a client, or near 20 clients [S-458].
+- **Fleet list:** one file in our repo with client, line, account owner, version and last drill. No credential, no client data.
 
-## Response hours (Q16)
+## Response and absence (Q16)
 | Question | Answer |
 |---|---|
-| Who answers at 3 a.m.? | For the **factory**: nobody, by design. For the client's **product**: the client or its existing provider. Runs hold no production credentials (decision 7) |
-| Why is waiting safe? | Runs queue in Postgres, branches survive, the service fails closed (runtime). The three `ERROR` pages mean the service has already stopped the run |
-| What can the client do without us? | Pull the kill switch; use the emergency key |
-| What do we promise? | Business hours, next working day for a factory fault. The exact hours are a contract term |
-| How do we respond? | Judge and roll back; `sre` already proposes fixes [S-456]. Each page links a one-page runbook, and a repeated page becomes a fix [S-462] |
-| What would 24/7 need? | About **eight people** on one rotation, each on call at most a quarter of the time [S-462]. Below that we do not promise minutes at night. A partner may cover it; that is a business choice |
+| Who answers at 3 a.m.? | For the factory: nobody, by design; waiting is safe (runtime). For the client's product: the client's own on-call or hosting provider |
+| What do we promise? | "We acknowledge a factory fault within two working days, outside closures announced 14 days ahead. We promise no resolution time." The numbers are contract terms |
+| What does A4 "retainer with SLOs" mean? | Working-day targets for triage, root cause and fixes, delivered through the factory's queue. Not production on-call |
+| Does the factory touch the product at night? | By default nothing merges alone. Where a Policy lets a tier merge alone, the client's CI should freeze deploys outside staffed hours |
+| What would 24/7 need? | About eight people on one rotation [S-462], or a partner. We do not promise night minutes below that |
+
+**A solo operator's unplanned absence:**
+- **Lock:** nobody holds one. Nothing is promoted, so no client is offered a release.
+- **Pages:** the three pages and `patch.stale` also go to the client's named contact, a second chat destination in deployment config *(unverified)*. Each page means the service has already stopped the run.
+- **Access:** the client, as account owner. It needs nobody's permission to stop, restart or keep running.
+- **Backstop:** a named person outside the firm holds the runbook and no access. After two working days without an acknowledgement, the client may give the backstop a grant in its own account.
 
 ## Field work becomes packs
-1. A client's quirks live in its own `.factory/` Policy and `AGENTS.md` [S-453].
-2. A new skill lands first in the client's repo: they own it (value 9).
-3. If it is generic, the factory engineer opens a **sanitized** pack pull request: no client name, code or data. If not, it is marked client-specific [S-450, S-451].
-4. **Never a fork** of a pack or of the service for one client (decision 14).
-5. Pack changes ride the rings. We track pack items reused per client [S-451].
+A new skill lands first in the client's repo, which owns it. If it is generic, the factory engineer opens a sanitized pack pull request with no client name, code or data [S-450, S-451]. It rides the two rings.
 
-## Defaults per firm size (ours)
-| | Solo | 2–3 people | 5+ people |
-|---|---|---|---|
-| Roles | One person holds both | One each; each covers the other | Groups of 2–3 per set of clients [S-013] |
-| Second person | A named backstop outside the firm: the client's tech lead or a partner, holding the runbook [S-463] | The colleague | Inside the group |
-| Write access | Every session in the client's digest | Colleague's acknowledgement first | The same |
-| Pack change review | Ring 0 is the check | Colleague | Code owners |
-| Hours | Business hours; change lock for holidays | Business hours; a pager week with a backstop | Longer hours possible; 24/7 only near eight on rotation |
-| Rings | 0 and 2; ring 1 from three clients | 0, 1, 2 | The same |
-| Capacity view | Own review budget | Per operator; each client has a backup reviewer | Per group |
+## Invariants
+Pointers first: security 1 to 7, telemetry 4, runtime's fail-closed rules, decisions 7, 14 and 16. New here:
+1. No credential, bot or agent of ours can act on two clients.
+2. No person of ours merges `.factory/**` alone.
+3. Host access is a per-client, time-limited grant in the account that holds the host.
+4. A release reaches clients only after a person promotes it; absence stops releases.
+5. The client can stop, restart and keep its factory without us.
 
-**Honest limit at Solo:** one person is engagement lead, factory engineer and operator. The client-held key, the digest and the outside backstop are the checks.
+## Defaults per size (our firm)
+| | Solo | 2–3 people |
+|---|---|---|
+| Roles | One person holds both | One each; each covers the other |
+| `.factory/**` merge | Client approves | Client approves; delegated merge on request, two of ours |
+| Write-grant approver | Client's contact | Colleague |
+| Promotion | Ring 0 is the check | Colleague confirms |
+| Response | Two working days; announced closures | Next working day; cover for leave |
+| Backstop | A named outside person with the runbook | The colleague |
+
+**Honest limit at Solo:** one person writes a pack, promotes it and explains it to the client. The 7 days, ring 0 and the client's approval are the checks; a patient attacker in our build remains (security).
 
 ## New surface
-In the service: no component, kind, field, event or door action. Two digest lines (operator sessions; days since the last drill), from events that already exist. On our side: one fleet list, one ring policy, one runbook per page, one sealed key per client. Named use: the owner's scope item and Q16.
+In the service: nothing. In deployment setup: one session hook and a second page destination. On our side: one fleet list, one stable channel, one runbook page. Named use: the owner's scope item Q32 and Q16.
 
 ## Values check
 | # | Test | Result |
 |---|---|---|
-| 1 | Surface counted, tied to named uses | Pass: list above |
-| 2 | Own tool, same actions on every door | Pass: no new action; the client meets us through digest and chat |
-| 3 | Vendor replaceable by configuration | Pass: grants and keys are the client's cloud's own; nothing here names a vendor in a manifest |
-| 4 | Nothing written that a proven project provides | Pass: git tags, pull requests, CI, cloud roles |
-| 5 | Holds if the agent is fooled | Pass: no agent holds operator access; one phished operator reaches one client for 60 minutes |
-| 6 | Finishes alone; widening needs a human merge | Pass: runs queue at night; releases are human-merged |
-| 7 | Non-engineer, no local setup | Pass: the client's work with us is the digest and one weekly meeting |
-| 8 | Evidence from an executed run | Pass: release pull requests carry ring results and health output; drills are executed |
-| 9 | Client holds and understands it | Pass: the key, the logs and the merge are the client's; on Line A we merge only by a written grant |
+| 1 | Surface counted, tied to named uses | Pass: list above; no change lock, pause field, third ring or drill event |
+| 2 | Own tool, same actions on every door | Pass: no new action; approvals happen in the client's forge and cloud |
+| 3 | Vendor replaceable by configuration | Pass: grants and audit logs are the cloud's own; none is named |
+| 4 | Nothing written that a proven project provides | Pass: branch protection, cloud roles, PAM, channels |
+| 5 | Holds if the agent is fooled | Pass: no agent holds operator access; a stolen operator session reaches one client for 30 minutes and merges nothing. **Exception** in our account |
+| 6 | Finishes alone; widening needs a human merge | Pass: runs never wait on us; releases are human-approved |
+| 7 | Non-engineer, no local setup | Pass: the client approves in a browser and reads the digest |
+| 8 | Evidence from an executed run | Pass: release notes carry ring 0 results; drills are executed |
+| 9 | Client holds and understands it | Pass: account, repo, traces and dump are the client's. **Exception** in our account |
 
-## Spikes before build
-1. The 7-day age, the rings and the 14-day `patch.stale` fit without a false warning.
-2. A 60-minute, per-client grant on the first Line A cloud.
-3. One full drill on our own factory, timed.
+## Decisions from review
+| Issue | Reviewer | Decision | Why |
+|---|---|---|---|
+| Line A in our cloud is standing access | A, C | Client's account by default; ours is a values exception | Values 5 and 9 |
+| Operator merge is a standing right | A, C | Client co-approval; delegation needs two of ours | No single person reaches every client |
+| `operator.access` has no writer | A, B | Host session hook; cloud audit log is the record | No door action |
+| "Days since last drill" has no event | A, B | No drill event; date in the fleet list | Existing events suffice |
+| Central bot opening release pull requests | A | Each client's own bot follows a channel | No shared key |
+| Three rings, consent ring, big bang | B, C | Two rings; clients approve at their own time | Ring 1 served clients we have not met |
+| Change lock, `pause` | B, C | Cut; promotion is manual, waiting is the client's choice | Fail-safe in absence |
+| Unplanned absence | C | Pages to the client too; backstop by client grant | Table above |
+| Promise breaks on a holiday | C | Acknowledgement only, announced closures | Solo is one person |
+| Security bypass narrower than security | A | Skip the 7 days, one day on ring 0 | Matches security |
+| "First hires" section, 5+ column, 70% figure, reuse metric | B | Cut | Owner's question; a firm we are not |
+| Emergency key | A, B, C | The client's own account owner login | Follows from account ownership |
 
-## Owner questions (business, not decided here)
-1. Response hours, credits and any 24/7 add-on or partner.
-2. Does the vision's A4 "retainer with SLOs" mean business-hours targets? This design assumes yes.
-3. Contract terms: the Line A merge grant, the right to reuse sanitized field work in packs, offboarding.
-4. Price of the fixed per-client cost (meeting, patching, drill).
-5. When to make the first hire, and who the solo backstop is.
+## Spikes
+1. A 30-minute, per-client grant and the session hook on the first Line A cloud.
+2. `patch.stale` counts from the day a release is offered, not published.
+3. One timed drill on our own factory.
+
+## Owner questions (business only)
+1. **First hires:** when, which role first, and who the solo backstop is.
+2. **Response terms:** the working-day numbers, closure weeks, credits, the price of the fixed per-client work, and whether a partner sells 24/7.
+3. **Our cloud account:** offer the exception at all, and at what price? (With security's question on who contracts for the keys.)
