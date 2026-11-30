@@ -51,7 +51,7 @@ Everything the factory must cover, with a traffic light per item. Updated with e
 | Quality | Visual evidence: screenshots and video attached when closing work | 🟢 | F-007 |
 | Learning | Run tracing and improvement loop | 🟢 | F-001 |
 | Learning | Telemetry: OpenTelemetry to Langfuse; every security event traced; sandbox emits nothing | 🟢 | F-016 |
-| Learning | Benchmarks and model routing | 🟡 | F-001 |
+| Learning | Benchmarks and model routing | 🟢 | F-024, F-019 |
 | Learning | Absorbing model and harness updates: pin, then pilot in shadow | 🟢 | F-019 |
 | Security & governance | Sandboxes and isolation (microVM by default, isolation as a guardrail) | 🟢 | F-011 |
 | Operations | Portable factory runtime: one machine to cluster, containers | 🟢 | F-011 |
@@ -66,14 +66,14 @@ Everything the factory must cover, with a traffic light per item. Updated with e
 | Security & governance | Blast radius: injection between agents, poisoned memory, unpatched core software | 🟢 | F-015 |
 | Security & governance | Compliance: SOC 2, DPAs, EU AI Act | 🟢 | F-021 (counsel reviews before first use) |
 | Security & governance | Legal and IP | 🟢 | F-021 (counsel reviews before first use) |
-| Operations | Cost per change and token budgets | 🟡 | F-001, Q4, I-026 |
+| Operations | Cost per change and token budgets | 🟢 | F-024 |
 | Operations | Waste metrics: unneeded code and spend on work that never merged | 🟢 | F-006, I-025, I-026 |
 | Operations | Model provider terms | 🔴 | Q14 |
 | Operations | On-call: who answers at 3 a.m. | 🟢 | F-020: working hours; the factory stops safely and queues work |
 | Client delivery | Handover and client understanding | 🟢 | F-022 |
 | Client delivery | Weekly heartbeat: 7–8 numbers instead of status reports | 🟢 | F-022 |
 | Client delivery | Proving value against the baseline | 🔴 | Q15 |
-| Client delivery | Installed factories after we leave | 🔴 | Q20 |
+| Client delivery | Installed factories after we leave | 🟢 | F-022, F-020 (client holds everything from week one; no-owner rule) |
 | Business | Two delivery lines on one core | 🟢 | ADR-0001 |
 | Business | Vendor neutrality | 🟢 | ADR-0002 |
 | Business | Team and operator model | 🟢 | F-020 (first hires are yours) |

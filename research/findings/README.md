@@ -27,5 +27,6 @@ The **outputs** of our research: reasoned conclusions that cite sources (`S-NNN`
 | [F-021](F-021-compliance-and-legal.md) | **Compliance and legal:** one hand-filled sheet, two Common Paper cover pages, one licence-check CI template, one broker letter; SOC 2 only on a buyer's request; research, not legal advice | draft | Q18, Q7 |
 | [F-022](F-022-client-delivery.md) | **Client delivery:** an eight-number heartbeat from the run log, forge and releases, against a like-for-like baseline, no per-person numbers; handover judged by client people doing real changes; client holds dump and image from week one | draft | Q6, Q20, Q15 |
 | [F-023](F-023-code-health.md) | **Code health:** one `code-health` ratchet in client CI against the merge base; limits on an always-human path; cleanup via existing `raise` and `migrate`; no new skill, lane or field | draft | Q30 |
+| [F-024](F-024-cost-and-routing.md) | **Cost and routing:** cost per accepted change from the proxy log plus review minutes; hard per-run cap at the proxy, fail closed; monthly cap with a reserve; fixed model tiers, no router | draft | Q4, Q31 |
 
 **Statuses:** `draft` (still being argued) · `stable` (we rely on it) · `superseded` (replaced; link to the successor).
