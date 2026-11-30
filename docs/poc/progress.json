@@ -66,7 +66,8 @@
       "id": "0b",
       "name": "Contracts",
       "wave": "0",
-      "status": "in-progress"
+      "status": "done",
+      "tests": 187
     },
     {
       "id": "0c",
@@ -79,55 +80,55 @@
       "id": "1",
       "name": "Store",
       "wave": "1",
-      "status": "todo"
+      "status": "in-progress"
     },
     {
       "id": "2",
       "name": "Spec",
       "wave": "1",
-      "status": "todo"
+      "status": "in-progress"
     },
     {
       "id": "3",
       "name": "Sandbox",
       "wave": "1",
-      "status": "todo"
+      "status": "in-progress"
     },
     {
       "id": "4",
       "name": "Harness",
       "wave": "1",
-      "status": "todo"
+      "status": "in-progress"
     },
     {
       "id": "5",
       "name": "Forge",
       "wave": "1",
-      "status": "todo"
+      "status": "in-progress"
     },
     {
       "id": "6",
       "name": "Core pack",
       "wave": "1",
-      "status": "todo"
+      "status": "in-progress"
     },
     {
       "id": "7",
       "name": "CLI",
       "wave": "1",
-      "status": "todo"
+      "status": "in-progress"
     },
     {
       "id": "8",
       "name": "Launcher",
       "wave": "1",
-      "status": "todo"
+      "status": "in-progress"
     },
     {
       "id": "9",
       "name": "MCP",
       "wave": "1",
-      "status": "todo"
+      "status": "in-progress"
     },
     {
       "id": "10",
