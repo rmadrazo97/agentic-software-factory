@@ -17,5 +17,9 @@ So the factory has two modes:
 
 Plan API credits can top up lane funding. Lanes cannot run on Claude subscriptions. The model adapter injects only API-key or federated credentials, so a subscription token cannot drive a lane.
 
+## Revision (2026-11-30)
+At the owner's request: Anthropic's API is the default lane route and OpenRouter is a built-in, selectable route (client's own BYOK key, model and host pinned, fallbacks off). `factory start <item> --agent …` launches a person's own logged-in Claude Code, Codex, Gemini CLI, Copilot CLI, OpenCode or goose locally, with the brief passed only as MCP data [S-485 to S-495]. An opt-in personal mode (lanes on the owner's Claude Code subscription, own machine only) is designed but off and unbuilt: the sources read it as not allowed or unclear, so it waits for Anthropic's written answer and a sandbox spike.
+
 ## Changelog
+- 2026-11-30: revised (routes, launcher, personal mode) after two more Fable reviews.
 - 2026-11-30: created from the Q14 research and three Fable reviews, checked against the framework values (ADR-0005).

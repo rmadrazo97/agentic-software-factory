@@ -42,7 +42,7 @@ The **inputs** of our research. One record per source, each with a permanent ID 
 | S-454 | [Where McKinsey—and Consulting—Go From Here (HBR IdeaCast, episode 1060)](talks/operator-a-hbr-ideacast-sternfels-mckinsey-agents-and-outcomes.md) | ✅ | Q32 |
 | S-500 | [Running data-driven evaluations of AI engineering tools (Engineering Enablement podcast, episode 92)](talks/value-a-dx-podcast-data-driven-evaluations-of-ai-engineering-tools.md) | ✅ | Q15 |
 
-## Articles, blog posts and guides (`articles/`), 132
+## Articles, blog posts and guides (`articles/`), 134
 
 | ID | Source | Status | Agenda |
 |---|---|---|---|
@@ -178,6 +178,8 @@ The **inputs** of our research. One record per source, each with a permanent ID 
 | S-504 | [Outcome-based pricing for AI agents (+ "Outcomemaxxing")](articles/value-b-sierra-outcome-based-pricing-and-outcomemaxxing.md) | ✅ | Q15 |
 | S-507 | [How Nubank refactors millions of lines of code to improve engineering efficiency with Devin (+ "Devin's 2025 Performance Review")](articles/value-b-devin-nubank-case-study-and-annual-review.md) | ✅ | Q15 |
 | S-508 | [Analyst and press signals on AI cost variance and ROI: Gartner's "Inference Paradox" (agentic cost per workflow up >5× through 2028), "CFOs Need to Rethink the ROI of AI Investments", "GenAI cost per resolution will exceed offshore human agent costs by 2030", and Fortune on Uber's AI coding spend](articles/value-b-gartner-inference-paradox-cfo-roi-and-uber-ai-spend.md) | 🟡 | Q15 |
+| S-512 | [World's Largest Brands Infected With Malware Via Optimizely (Report URI)](articles/xsec-reporturi-optimizely-script-compromise-2026.md) | ✅ | Q28, Q17 |
+| S-518 | [Introducing LangSmith Context Hub + "How to give your agent memory" + Managed Deep Agents docs: "Add memory" and "Add schedules" (LangChain)](articles/xchase-langchain-context-hub-memory-loop-and-managed-memory.md) | 🟡 | Q2, Q22 |
 
 ## Papers (`papers/`), 60
 
@@ -244,7 +246,7 @@ The **inputs** of our research. One record per source, each with a permanent ID 
 | S-505 | [DORA ROI of AI-assisted Software Development (v. 2026.1)](papers/value-b-dora-roi-of-ai-assisted-software-development-2026.md) | ✅ | Q15 |
 | S-506 | [The Total Economic Impact™ of GitLab Duo Agent Platform (Forrester Consulting, commissioned by GitLab) + Forrester "Methodologies: Total Economic Impact"](papers/value-b-forrester-tei-gitlab-duo-agent-platform.md) | ✅ | Q15 |
 
-## Social posts (X, Hacker News) (`social/`), 8
+## Social posts (X, Hacker News) (`social/`), 10
 
 | ID | Source | Status | Agenda |
 |---|---|---|---|
@@ -256,8 +258,10 @@ The **inputs** of our research. One record per source, each with a permanent ID 
 | S-080 | [Harvard researchers find AI coding agents shifted the bottleneck to code review (Hacker News discussion)](social/hn-ai-agents-shifted-bottleneck-to-code-review.md) | ✅ | Q9 |
 | S-165 | [Top AI Papers of the Week (DAIR.AI, 2026-11-29)](social/dair-ai-top-papers-week-2026-11-29.md) | ✅ | Q8, Q22, Q23 |
 | S-183 | [Thariq on X: "my favorite way to use Claude Code to build large features is spec based" (interview-me prompt)](social/elicit-thariq-interview-me-spec-x-post.md) | ✅ | Q1 |
+| S-510 | [Proactive Defense: How our Software Factory Secures Itself (X post + X article by Kyle Mistele, Factory)](social/xsec-mistele-factory-proactive-defense-x-article.md) | ✅ | Q28, Q17 |
+| S-517 | [How to build a knowledge factory (X post + X article by Harrison Chase, LangChain)](social/xchase-chase-knowledge-factory-x-article.md) | ✅ | Q2, Q22, Q25 |
 
-## Platforms and repositories (`platforms/`), 268
+## Platforms and repositories (`platforms/`), 270
 
 | ID | Source | Status | Agenda |
 |---|---|---|---|
@@ -529,6 +533,8 @@ The **inputs** of our research. One record per source, each with a permanent ID 
 | S-495 | [Launching a person's local agent from a work item by link: Linear changelog "Deeplink to AI coding tools" (2026-02-26), Jira "Open a Jira work item in an AI coding tool" (+ Atlassian blog, 2026-06-16), Claude Code "Launch sessions from links" (`claude-cli://`) and Codex/ChatGPT desktop "Deep links" (`codex://`)](platforms/launch-tracker-deeplinks-linear-jira-claude-cli-codex.md) | ✅ | Q14, Q10 |
 | S-503 | [What a "per-outcome" unit really counts: Intercom "Fin AI Agent outcomes" (resolutions, Procedure handoffs, qualifications), Zendesk "About automated resolution tiers" (verified, contained, assisted escalation) and Salesforce "Flexible Agentforce pricing" (Flex Credits per action, $2 per conversation)](platforms/value-b-outcome-units-intercom-fin-zendesk-salesforce.md) | ✅ | Q15 |
 | S-509 | [Buying predictability with commitments: Microsoft Foundry "Provisioned throughput billing and cost management" (PTU hourly vs Azure Reservations), Amazon Bedrock "Increase model invocation capacity with Provisioned Throughput", and Anthropic "Service tiers" (Priority Tier commitments, now legacy)](platforms/value-b-committed-capacity-azure-ptu-bedrock-anthropic-priority.md) | ✅ | Q15 |
+| S-511 | [Factory docs: "Custom Automations" (schedule, Slack, GitHub and webhook triggers) + "Droid Computers" overview](platforms/xsec-factory-custom-automations-and-droid-computers.md) | ✅ | Q28, Q17 |
+| S-513 | [Subresource Integrity and the Integrity-Policy header (MDN "Subresource Integrity" + MDN "Integrity-Policy" + MDN browser-compat data + Scott Helme, "Integrity Policy - Monitoring and Enforcing the use of SRI")](platforms/xsec-mdn-sri-and-integrity-policy.md) | 🟡 | Q28, Q17 |
 
 ## Secondary: AI syntheses (`ai-syntheses/`), 12
 
@@ -552,7 +558,7 @@ The research documents you provided (generated with Gemini). Kept as-is for trac
 ## ID notes
 
 - Retired: S-092 merged into S-107 (same source; the record was lost to a filename collision).
-- Never assigned (ID ranges given to research agents that needed fewer records; not reused): S-062, S-063, S-064, S-074, S-093, S-094, S-103, S-104, S-105, S-106, S-237.
+- Never assigned (ID ranges given to research agents that needed fewer records; not reused): S-062, S-063, S-064, S-074, S-093, S-094, S-103, S-104, S-105, S-106, S-237, S-514, S-515, S-516.
 
 ## Known limitations
 
