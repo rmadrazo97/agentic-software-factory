@@ -130,7 +130,7 @@ Terminal outcomes: **released** (completed), **cancelled** or closed by a person
 4. Proxy: strips inbound auth, injects the key, counts spend per call (`identity`, `cost`).
 5. `factory start <item> --agent <name>`: launches the person's logged-in agent locally; the brief arrives only as an MCP tool result; work lands as a `session` PR.
 6. Launcher: clears API-key variables; the person's seat pays; the factory never sees the login.
-7. Personal mode (route `seat`): refused until Anthropic confirms in writing and an isolation spike passes. Not built.
+7. Personal mode (route `seat`): enabled for the owner's PoC only (decision 47), on the owner's own machine, repos and seat. For any client: refused until Anthropic confirms in writing and an isolation spike passes.
 
 **(f) Security alert: browser scripts** (`security`)
 1. Sensor (client CI, no model): hashes inventoried scripts and headers on a schedule.

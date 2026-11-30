@@ -108,7 +108,7 @@ Only an owner's merge certifies it; context paths never auto-merge. [HTML](diagr
 ![Model access routes](diagrams/07-model-access.png)
 
 Flow (e): runs reach models only through the proxy with a client-owned key.
-A person's own seat is used only by their own agent; personal mode is not built. [HTML](diagrams/07-model-access.html)
+A person's own seat is used only by their own agent; personal mode is enabled for the owner's PoC only (decision 47) and is off for every client. [HTML](diagrams/07-model-access.html)
 
 1. Person picks the route by PR to the model map ([model-access](../model-access/README.md), [cost](../cost/README.md)).
 2. Anthropic API (default): client-owned org, workspace key at the proxy ([model-access](../model-access/README.md)).

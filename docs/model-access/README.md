@@ -1,13 +1,13 @@
 # Model Access
 
-> Final design, 2026-11-30, from drafts [v0](drafts/v0.md) and [v1](drafts/v1.md) and five reviews in `drafts/`. Closes "Model provider terms" (Q14) and four owner requests. Research: S-464 to S-495. Fits ADR-0002, ADR-0003, [identity](../identity/README.md), [cost](../cost/README.md), [security](../security/README.md) and [compliance](../compliance/README.md). "Ours" marks our rule, not a provider's.
+> Final design, 2026-11-30, from drafts [v0](drafts/v0.md) and [v1](drafts/v1.md) and five reviews in `drafts/`. Closes "Model provider terms" (Q14) and four owner requests. Research: S-464 to S-495. Fits ADR-0002, ADR-0003, [identity](../identity/README.md), [cost](../cost/README.md), [security](../security/README.md) and [compliance](../compliance/README.md). "Ours" marks our rule, not a provider's. **Revised 2026-11-30 by decision 47:** personal mode is enabled for the owner's PoC only.
 
 ## Summary
 - **Lanes run on a metered, per-token credential the client owns**, held only at the run proxy (identity 2, 3). Two routes are built in: **Anthropic's API**, the default, and **OpenRouter**, selectable per factory at onboarding (for Claude through the client's own Anthropic key, or a second vendor). Cloud routes are built when a client asks.
 - **People use their own subscription in their own agent.** `factory start <item> --agent claude` opens the person's logged-in agent on their own machine, with the factory's MCP door. Their seat pays. The factory never sees the login.
-- **Personal mode is designed, off, and not built.** A solo founder's lanes on their own Claude Code subscription, on their own machine: our sources read this as **not allowed or unclear** [S-478, S-479, S-471], so it waits on two gates.
+- **Personal mode is enabled for the owner's PoC only (decision 47).** The owner's unattended lanes run on the owner's own Claude Code subscription, on the owner's own machine, for the owner's own repos. Our sources read this as **not allowed or unclear** [S-478, S-479, S-471]; the owner accepts that risk to their own account. It fails value 5 and is recorded as a values exception. For every client it stays off, behind two gates.
 
-Spec delta: none. New surface: one invariant, one adapter rule, a second host on the adapter, one CLI verb, one reserved route value (`seat`), kit rows.
+Spec delta: none. New surface: one invariant, one adapter rule, a second host on the adapter, one CLI verb, one route value (`seat`, used only by the owner's PoC), one PoC-only runner launch, kit rows.
 
 ## Service vs skill
 Service: injects the credential. CLI: launches a person's agent. Skills: nothing. People: choose the route (cost's "provider and plan") by pull request to the model map. Kit: sheet rows, launch table.
@@ -33,7 +33,7 @@ OpenRouter rules:
 - **Cost:** a second contract that can end without notice, a $100 liability floor, a US processor, the client's vendor keys stored there [S-485, S-488].
 
 ## Structural refusal
-The proxy builds the model credential itself, in two forms only: the route's API-key header, or a federated token. No adapter sends a subscription bearer or reads a login file. We hold no person's plan token, even where a provider allows it [S-482, S-483] (ours).
+The proxy builds the model credential itself, in two forms only: the route's API-key header, or a federated token. No adapter sends a subscription bearer or reads a login file. We hold no person's plan token, even where a provider allows it [S-482, S-483] (ours). This holds in the owner's PoC too: there the proxy injects nothing for the model, and the owner's own `claude` CLI uses its own stored login ([personal mode](#personal-mode-enabled-for-the-owners-poc-only-decision-47)).
 
 ## Whose account, and limits
 - **The client owns every account on the route** (value 9). An account cannot be assigned later [S-464]. We do not resell, link billing or mark up; our fees are never indexed to token spend (ours).
@@ -66,21 +66,67 @@ Rules (ours):
 
 Flags are in the dated kit launch table. That a local launch is "ordinary use" is our reading; Zed, Conductor and Linear use the same pattern [S-491, S-494, S-495]. ACP comes on a named need, never for a Claude subscription.
 
-## Personal mode (off, not built)
-**What the sources say.** Unattended `claude -p` lanes are "not allowed on Pro/Max/Ultra credentials" and "unclear at best" on Team or Enterprise [S-478(c)]. Lanes on subscription tokens inside a product we deliver are "not allowed" [S-479]; plans are never for lanes [S-471]. `claude -p` runs through the SDK [S-492], so "the CLI, not the SDK" is no defence. A person's own scripts on their own login are allowed [S-479]; a factory we deliver is not clearly that. The stake is the founder's whole Claude account.
+## Personal mode (enabled for the owner's PoC only, decision 47)
+**The decision.** The owner, 2026-11-30: "For unattended lanes, make it use the Claude Code subscription for the PoC." It is the owner's decision for the owner's own account. It revises decision 41 for the PoC only. Nothing here is offered to a client.
 
-**Two gates.** The service refuses route `seat` until both are on the sheet:
-1. **Anthropic confirms in writing** (counsel question 4a in the [decision log](../decisions/README.md)).
-2. **A spike proves**, for `claude -p` and the SDK path: sandboxed agent commands cannot read the stored login, and hooks or settings from the run's worktree cannot run. Today `-p` runs a project's hooks in a never-trusted folder, and `--bare`, which skips them, cannot use a subscription [S-492].
+**Scope.** Route `seat` starts a run only inside all of these:
+- **The owner's own machine.** Never a server, a rented host, a client's machine or Line A. The service listens on loopback with no inbound door, and polls the forge (runtime, The run).
+- **The owner's own repos and work items.** Never client work, and never a team.
+- **The owner is the only person with a level and the only requester.** An item from anyone else starts no run on this route, triage included. A pull request adding a second level-holder fails unless it changes the route.
+- **It ends** when the PoC ends or the first client signs, whichever is first. Before any client work the route changes to a key route.
+- **It is not a feature.** We do not show, sell or advertise "use your plan in the factory" [S-478].
 
-**What it loses.** Model traffic skips the proxy. So cost invariants 1 to 3 do not hold (no proxy cost cap, no spend on the run row), the model host has no endpoint binding, and a login sits where agent commands run.
+Lanes that need the always-on host (`alert`) do not run in the PoC: the machine is a laptop (runtime, security).
 
-**Bounds if ever enabled** (opt-in, solo only):
-- One person holds a level and is the item's requester. The service listens on loopback with no inbound door.
-- Stored login only, never a `setup-token`. Settings from user scope and the protected branch only. No start if a variable on the clear list is set.
+**How it runs.**
+- The factory's runner adapter gets one PoC-only launch. It starts the owner's **unmodified, logged-in `claude` CLI**, headless, in the run's worktree: `claude -p`, with `--mcp-config <factory.json>` and `--strict-mcp-config`, `--append-system-prompt-file <fixed kit text>`, `--max-turns` from `limits.maxTurns`, and `--allowedTools` with a narrow list [S-492].
+- **Permission mode.** S-492 lists the modes, not what each allows headless. The mode that lets a narrow tool list run with no prompt is *(spike)*. Never `bypassPermissions`.
+- **Not `--bare`:** bare mode cannot use a subscription [S-492].
+- **Never the Agent SDK** as a library in the factory, and no ACP adapter. Stated plainly: `claude -p` itself runs through the SDK inside the CLI [S-492], so this is a design rule, not a terms defence.
+- **Never a `setup-token`.** No token is minted, copied into the factory, or set as `CLAUDE_CODE_OAUTH_TOKEN` [S-479]. The adapter does not start if that variable, or any variable on the launcher's clear list, is set: billing or identity would move silently.
+- **The factory never reads, stores or forwards the login.** The owner signs in once, by hand, through Anthropic's own flow. The CLI reads its own stored login (the keychain or `~/.claude/.credentials.json` [S-476]); no factory code opens either.
+- **The brief is data,** as for `factory start`: it arrives only as an MCP tool result. The owner runs the MCP server's OAuth once (`claude mcp login`, user scope) [S-492].
+- **The rest of the run is unchanged.** The service takes the commits out, holds the forge access (decision 6), opens the pull request and applies the same gates and `maxOpenPRs`.
 - One concurrent run and a daily run cap, counted by the service. Extra usage off, stated on the sheet.
-- **A dormant key route from day one**: onboarding creates the Console organisation anyway. A pull request adding a second level-holder fails unless it changes the route.
-- A Values-exceptions row (value 5; cost 1 to 3) with an end condition. None exists now: nothing is built.
+
+**Containment for the PoC.** The former gate 2 is now a PoC task, not a blocker. Status is one of: *by construction* (our own check, no CLI behaviour assumed), *sourced* (the vendor's documentation says so; we have not tested it), or *(spike)*.
+
+| Risk | PoC control | Status |
+|---|---|---|
+| The worktree's `.mcp.json` servers connect in `-p` with no trust prompt [S-492] | `--strict-mcp-config`: only the factory's server loads | Sourced [S-492] |
+| MCP servers or approvals from other scopes | A dedicated OS user or VM for the PoC, whose user scope holds only the factory's server | By construction |
+| Hooks and settings from the worktree run in `-p`, even in a never-trusted folder; `--bare`, which skips them, cannot use a subscription [S-492] | The adapter starts or resumes only if `.claude/**` and `.mcp.json` in the worktree match the protected branch byte for byte. The repos are the owner's own, so what loads is what the owner merged. A run that changes those paths gets no next step and goes to full review | By construction, at start and resume only |
+| The agent writes a hook or setting mid-run | No sourced switch. To test: is a changed settings file re-read in a running session; can a user-scope setting or `--settings` file turn project hooks off; does starting outside the worktree with `--add-dir` skip project settings; can a tool rule deny writes to `.claude/**` | *(spike)* |
+| **Agent-run commands can read the stored login** | **Not contained on day one.** The CLI and the commands it runs are one OS user. What bounds the loss: a dedicated VM on the owner's machine (runtime `vm`), or at least a separate OS user, that holds only this login and the worktrees. No forge token (decision 6), SSH key, browser profile or other secret is there | Bounded by construction; unreadable only after the spike |
+| Making the login unreadable | Two candidates. A: no built-in shell or file tools; commands run only through a factory MCP tool into a runtime sandbox that has no host mount (runtime 3). B: commands run as a second OS user. Pass: a hostile worktree cannot print the login | *(spike)* |
+| A stolen login leaves the machine | The VM's only way out is the run proxy (runtime 2), with the model and login hosts allowlisted as pass-through. Which hosts, and whether the CLI works behind the proxy, are untested. This narrows where a login can go; it does not hide it | *(spike)* |
+| Customer text steers the run | The owner is the only requester; no non-member item starts a run | By construction |
+
+Until the two login spikes pass, the PoC runs with a readable login inside a VM that holds nothing else. That is the accepted exception, not a pass.
+
+**What it loses, and the substitutes.**
+
+| Lost | Why | Substitute for the PoC |
+|---|---|---|
+| The proxy cost cap (cost invariants 1 to 3): no dollars on the run row, no `maxBudgetUsd`, no monthly cap | Model traffic carries the owner's login, so the proxy cannot count or refuse it | The plan's own limits [S-471]; extra usage off; `limits.timeoutMinutes`, enforced by the service; `--max-turns` (print mode [S-492], a harness stop, so a courtesy); one run at a time and the daily run cap. They bound use, not money. `--max-budget-usd` is a client-side estimate [S-492] and is not relied on |
+| Endpoint binding for the model host; the check that the answering provider matches the model map | The proxy injects nothing and reads nothing on that route | A narrow `--allowedTools` list; the sandbox and the egress allowlist still apply where the spikes allow |
+| "The sandbox holds no credentials" (identity) | The login must be where the CLI runs | The containment table |
+| A priced run | No price row exists for a seat | The run row says `seat, uncounted`, as `session` work does (cost) |
+
+**Still recorded.** The run log keeps a row per run: lane, item, requester, turns, duration, result, and `route: seat`. Telemetry records the run as designed; any usage figure is harness-reported, as evidence only.
+
+**Terms, honestly.**
+- Our sources read unattended `claude -p` lanes as "not allowed on Pro/Max/Ultra credentials" and "unclear at best" on Team or Enterprise [S-478(c)]. Plans are never for lanes [S-471]. Advertised plan limits "assume ordinary, individual usage" [S-478].
+- The nearest allowed pattern is a developer running `claude -p` on their own repos on their own login [S-479]. The PoC is shaped like that: one person, own machine, own repos. But it is a factory running lanes without a person present, which S-478 reads as not allowed on a consumer plan. We do not claim the PoC is allowed.
+- Anthropic may enforce "without prior notice" [S-478]. **The stake is the owner's whole Claude account.** The owner accepts that risk, for their own account, for the PoC.
+- The sheet records the owner's plan, this reading and its date.
+- **Recommended, the owner's choice (K4a):** send Anthropic the written question: "May a solo person run their own factory lanes on their own machine through their logged-in `claude` CLI, on their own seat?" A "no" ends the PoC route at once. Until an answer comes, this section stands as written.
+
+**Ending it.** One pull request changes the route to the Anthropic API; onboarding creates the Console organisation then, or earlier if the owner wants the switch ready. The owner signs out in the PoC user or VM and deletes it. The exception row is marked ended.
+
+**For any client: still off, two gates.** The service refuses route `seat` outside the scope above until both are on the sheet:
+1. **Anthropic confirms in writing** (K4a in the [decision log](../decisions/README.md)).
+2. **The containment spikes pass**, for `claude -p`: sandboxed agent commands cannot read the stored login, and hooks or settings from the run's worktree cannot run.
 
 ## Ours and unclear
 Provider prohibitions are sheet kit. Beyond them:
@@ -97,7 +143,7 @@ Provider prohibitions are sheet kit. Beyond them:
 ## Invariants
 Pointers: identity 2, 3; security 6; cost 1 to 3 (dedicated key, `session` uncounted).
 
-**New (1):** For model calls the service injects only an API-key or federated credential and holds no subscription login. No lane runs on a subscription; route `seat` is refused.
+**New (1):** For model calls the service injects only an API-key or federated credential and holds no subscription login. No lane runs on a subscription and route `seat` is refused, with one recorded exception: the owner's PoC (decision 47), inside the scope above. The first sentence has no exception.
 
 ## Defaults per size
 | | Solo | Startup | SMB |
@@ -107,22 +153,22 @@ Pointers: identity 2, 3; security 6; cost 1 to 3 (dedicated key, `session` uncou
 | Lane organisation | New, factory-only | Separate if the product is live | Separate |
 | Credential | Scoped key | Key, or federation | Federation |
 | Seats | Team (2), or Max listed as consumer | Team | Enterprise or Copilot; managed settings force the login organisation |
-| Personal mode | Not built; then opt-in | Refused | Refused |
+| Personal mode | **The owner's PoC only** (decision 47). For a client: off, behind the two gates | Refused | Refused |
 
 `factory start` is on at every size.
 
 ## Values check
 | # | Test | Result |
 |---|---|---|
-| 1 | Surface counted | Pass: counted in the Summary. Named uses: Q14; the owner's requests; OpenRouter for a second vendor |
+| 1 | Surface counted | Pass: counted in the Summary. Named uses: Q14; the owner's requests; OpenRouter for a second vendor; the owner's PoC for route `seat` (decision 47) |
 | 2 | Own tool, every door | Pass: `start` adds no service action; every door shows the same line |
 | 3 | Vendor by configuration | Pass: route and agent are a map value and a table row. Two routes built by owner decision (seams vs thin) |
 | 4 | Borrowed parts | Pass: provider workspaces, limits, vendor CLIs, git worktrees |
-| 5 | Holds if fooled | Pass as built: the proxy injects two forms only, checks the answering provider, and the launcher passes the brief as data. **Personal mode: fail.** It is not built; enabling it needs the exception row |
-| 6 | Finishes alone | Pass: lanes need no seat; at a limit they queue; routes change by human-merged edit |
+| 5 | Holds if fooled | Pass for client routes: the proxy injects two forms only, checks the answering provider, and the launcher passes the brief as data. **Personal mode: fail.** A login sits where agent commands run, and model traffic has no cap or endpoint binding at the proxy. The owner enabled it for the PoC only; the exception row is in the [decision log](../decisions/README.md#values-exceptions) (decision 47), with its mitigations and end condition |
+| 6 | Finishes alone | Pass: client lanes need no seat; at a limit they queue; routes change by human-merged edit. PoC: runs queue at the plan limit; there is no dollar cap (cost 1 to 3 do not hold), so turns and time bound a run |
 | 7 | Non-engineer | Pass: `request` runs on the lane credential. `start` is not the non-engineer path |
 | 8 | Evidence | Pass: seat work meets the same gates and `maxOpenPRs` |
-| 9 | Client owns | Pass: every account, key, bill and sheet row is the client's |
+| 9 | Client owns | Pass: every account, key, bill and sheet row is the client's. The PoC has no client: the seat, machine and repos are the owner's |
 
 ## Decisions from review
 Earlier rows (two modes, separate organisation, no linked billing, limits sum) stand; see [v1](drafts/v1.md).
@@ -141,9 +187,10 @@ Earlier rows (two modes, separate organisation, no linked billing, limits sum) s
 | OpenRouter's use; second vendor | A, C, owner | Built in and selectable at onboarding (owner's request, 2026-11-30); one exclusive BYOK key and sheet row per vendor; the model and host pin still holds per lane | The owner wants it supported; reviewers' one-provider concern is met by the per-lane pin |
 | `goose`, ACP | A | Claude by API key only; ACP never for a Claude subscription | Deprecated path; SDK adapter |
 | Passthrough | Owner | Refused | Anthropic's rule too |
+| Personal mode for the PoC | Owner, 2026-11-30 (decision 47) | Enabled for the owner's PoC only: own machine, own repos, own seat. Gate 2 becomes a PoC task. Both gates stay for any client | "For unattended lanes, make it use the Claude Code subscription for the PoC." The owner accepts the risk to their own account; revises the two rows above on personal mode for the PoC only |
 
 ## Open
-- **Owner:** none new (decision log: owner question 1, counsel 4a).
+- **Owner:** the written question to Anthropic (K4a) is recommended and is the owner's choice; it no longer blocks the PoC.
 - **Unverified:** whether a separate organisation contains a suspension; OpenRouter's DPA Schedule 3 [S-486].
-- **Spikes:** gate 2; a subscription token sent as a key is rejected, per route; OpenRouter's response names the provider.
+- **Spikes:** the PoC containment items marked *(spike)* above (the former gate 2), run as PoC tasks; a subscription token sent as a key is rejected, per route; OpenRouter's response names the provider.
 - **Elsewhere, one line each when OpenRouter is first used:** compliance (vendor list), cost (invoice check), identity (model host).

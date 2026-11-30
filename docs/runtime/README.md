@@ -59,6 +59,8 @@ A run must resume from its branch, its brief and the run log alone; harness sess
 
 `docker` is built first, `k8s` when the first cluster client signs. A rented provider would be a third adapter.
 
+**The owner's PoC (decision 47).** On route `seat` the harness is the owner's own logged-in `claude` CLI, in a dedicated VM or OS user on the owner's machine. That place holds a login, so "the sandbox holds nothing" does not hold there: a recorded values exception, with its containment spikes in [model access](../model-access/README.md).
+
 ## Egress contract with identity
 Each adapter must deliver, and its conformance suite must prove:
 - The sandbox network is default-deny. The run's Envoy, outside the sandbox, is the only route and the only resolver. UDP, IPv6, the metadata address, other sandboxes, the service, Postgres and the host are unreachable.

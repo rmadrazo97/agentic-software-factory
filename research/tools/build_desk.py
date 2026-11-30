@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """Build research/desk.html (the Research Desk) from the repo's research files."""
-import glob, json, os, re, sys
+import base64, glob, gzip, json, os, re, sys
 
 REPO = sys.argv[1] if len(sys.argv) > 1 else "/home/user/agentic-software-factory"
 R = os.path.join(REPO, "research")
-GH = "https://github.com/rmadrazo97/agentic-software-factory/blob/claude/upbeat-clarke-9lexc9/"
+RP = lambda f: os.path.relpath(f, REPO)  # repo-relative path; every file opens in the page's own reader
 TYPES = [("talks", "Talks & videos"), ("articles", "Articles & guides"), ("papers", "Papers"),
          ("social", "Social posts"), ("platforms", "Platforms & repos"), ("ai-syntheses", "AI syntheses (secondary)")]
 YOURS = {"S-002", "S-013", "S-015", "S-034", "S-010", "S-033"}
@@ -26,7 +26,7 @@ for folder, label in TYPES:
         agenda = meta(txt, "Agenda")
         sources.append(dict(id=sid, t=txt.split("\n", 1)[0].lstrip("# ").strip(), type=folder, st=st,
                             q=re.findall(r"Q\d+", agenda), mine=sid in YOURS,
-                            url=GH + os.path.relpath(f, REPO)))
+                            p=RP(f)))
 sources.sort(key=lambda s: int(s["id"][2:]))
 
 # ---- findings
@@ -72,14 +72,14 @@ for f in sorted(glob.glob(os.path.join(R, "findings", "F-*.md"))):
         summ = m.group(1).strip().replace("\n", " ") if m else ""
         summ = re.sub(r"\[([^\]]+)\]\([^)]+\)", r"\1", summ).replace("**", "")
         if len(summ) > 260: summ = summ[:257].rsplit(" ", 1)[0] + "…"
-    findings.append(dict(id=fid, t=title, st=status, s=summ, url=GH + os.path.relpath(f, REPO)))
+    findings.append(dict(id=fid, t=title, st=status, s=summ, p=RP(f)))
 
 # ---- ideas
 ideas = []
 for f in sorted(glob.glob(os.path.join(R, "ideas", "I-*.md"))):
     txt = open(f, encoding="utf-8").read()
     ideas.append(dict(id=os.path.basename(f)[:5], t=txt.split("\n", 1)[0].split(":", 1)[-1].strip(),
-                      st=(meta(txt, "Status") or "candidate").split()[0], url=GH + os.path.relpath(f, REPO)))
+                      st=(meta(txt, "Status") or "candidate").split()[0], p=RP(f)))
 
 # ---- open questions
 status_md = open(os.path.join(R, "STATUS.md"), encoding="utf-8").read()
@@ -104,12 +104,12 @@ for line in open(os.path.join(R, "SCOPE.md"), encoding="utf-8").read().split("\n
 nxt = re.search(r"\*\*Next up:\*\*\s*([^|\n]+)\|\s*([^\n]+)", open(os.path.join(R, "SCOPE.md"), encoding="utf-8").read())
 next_up = dict(area=nxt.group(1).strip(), why=nxt.group(2).strip()) if nxt else None
 # ---- link map for basis tokens
-links = {s["id"]: s["url"] for s in sources}
+links = {s["id"]: s["p"] for s in sources}
 for f in glob.glob(os.path.join(R, "findings", "F-*.md")) + glob.glob(os.path.join(R, "ideas", "I-*.md")):
-    links[os.path.basename(f)[:5]] = GH + os.path.relpath(f, REPO)
+    links[os.path.basename(f)[:5]] = RP(f)
 for f in glob.glob(os.path.join(REPO, "docs", "adr", "*.md")):
-    links["ADR-" + os.path.basename(f)[:4]] = GH + os.path.relpath(f, REPO)
-links["Q"] = GH + "research/STATUS.md"
+    links["ADR-" + os.path.basename(f)[:4]] = RP(f)
+links["Q"] = "research/STATUS.md"
 
 # ---- architecture (docs/architecture/model.md, README.md, diagrams/)
 A = os.path.join(REPO, "docs", "architecture")
@@ -207,9 +207,14 @@ mapped = {i for comp in components for i in comp["scope"]}
 # diagrams: caption + steps from README, <svg> from each diagrams/NN-*.html
 readme = open(os.path.join(A, "README.md"), encoding="utf-8").read()
 def mdlinks(t, base):
+    """[label](rel/path.md) -> an in-page button that opens the file in the reader."""
     def rep(m):
-        target = os.path.normpath(os.path.join(base, m.group(2)))
-        return '<a href="' + GH + os.path.relpath(target, REPO) + '" target="_blank" rel="noopener">' + m.group(1) + "</a>"
+        target = os.path.normpath(os.path.join(base, m.group(2).split("#")[0]))
+        if os.path.isdir(target) and os.path.exists(os.path.join(target, "README.md")):
+            target = os.path.join(target, "README.md")
+        if target.endswith(".md") and os.path.exists(target):
+            return '<button type="button" class="sref" data-file="' + RP(target) + '">' + m.group(1) + "</button>"
+        return '<span class="sref">' + m.group(1) + "</span>"
     return re.sub(r"\[([^\]]+)\]\(([^)]+)\)", rep, t)
 def svg_of(path):
     s = open(path, encoding="utf-8").read()
@@ -241,21 +246,39 @@ for m in re.finditer(r"^## (\d\d) (.+?)\n(.*?)(?=^## |\Z)", readme, re.S | re.M)
 hero, hero_css = svg_of(os.path.join(A, "diagrams", "01-overview.svg"))
 svg_css = svg_css or hero_css
 
-# shorten repeated GitHub prefixes: the page adds GH back
-def rel(u): return u[len(GH):] if u.startswith(GH) else u
-for coll in (sources, findings, ideas):
-    for x in coll: x["url"] = rel(x["url"])
-links = {k: rel(v) for k, v in links.items()}
+# ---- every Markdown file in the repo, embedded once as gzip+base64 JSON {path: text}
+md_files, md_text = [], {}
+for root, dirs, names in os.walk(REPO):
+    dirs[:] = sorted(d for d in dirs if d not in (".git", "node_modules"))
+    for n in sorted(names):
+        if not n.endswith(".md"):
+            continue
+        f = os.path.join(root, n)
+        txt = open(f, encoding="utf-8").read()
+        p = RP(f)
+        first = next((l for l in txt.split("\n") if l.startswith("# ")), "")
+        title = re.sub(r"\[([^\]]+)\]\([^)]+\)", r"\1", first[2:]).replace("`", "").strip() or n[:-3]
+        tag = meta(txt, "ID") if "/sources/" in p else ""
+        if not tag.startswith("S-"): tag = ""
+        bm = re.match(r"(F-\d{3}|I-\d{3})", n)
+        if bm and ("/findings/" in p or "/ideas/" in p): tag = bm.group(1)
+        if p.startswith("docs/adr/") and re.match(r"\d{4}-", n): tag = "ADR-" + n[:4]
+        title = re.sub(r"^(?:F|I)-\d{3}:\s*", "", title)
+        md_files.append([p, title, tag])
+        md_text[p] = txt
+mdz = base64.b64encode(gzip.compress(json.dumps(md_text, ensure_ascii=False).encode("utf-8"), 9)).decode("ascii")
 
 data = dict(scope=scope, next=next_up, links=links, sources=sources, findings=findings, ideas=ideas, questions=questions, gaps=gaps,
-            types=TYPES, asof="2026-11-30", gh=GH, components=components,
+            types=TYPES, asof="2026-11-30", components=components, files=md_files,
             diagrams=[{k: v for k, v in d.items() if k != "svg"} for d in diagrams])
 templates = '<template id="svg-hero">' + hero + "</template>\n" + "\n".join(
     '<template id="svg-%s">%s</template>' % (d["n"], d["svg"]) for d in diagrams)
 tpl = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "desk-template.html"), encoding="utf-8").read()
 out = (tpl.replace("/*DATA*/", json.dumps(data, ensure_ascii=False).replace("<", "\\u003c"))
-          .replace("/*SVGCSS*/", svg_css).replace("<!--SVGS-->", templates))
+          .replace("/*SVGCSS*/", svg_css).replace("<!--SVGS-->", templates)
+          .replace("<!--MDZ-->", '<script type="application/octet-stream" id="mdz">' + mdz + "</script>"))
 open(os.path.join(R, "desk.html"), "w", encoding="utf-8").write(out)
 print(f"desk.html: {len(components)} components, {len(diagrams)} diagrams, {len(scope)} scope items "
       f"({len(scope) - len(mapped)} not tied to a component), {len(sources)} sources, {len(findings)} findings, "
-      f"{len(ideas)} ideas, {len(questions)} questions, {len(gaps)} gaps, {len(out)//1024} KB")
+      f"{len(ideas)} ideas, {len(questions)} questions, {len(gaps)} gaps, {len(md_files)} files embedded, "
+      f"{len(out.encode('utf-8'))//1024} KB")

@@ -87,7 +87,7 @@ The digest labels such pull requests "changes what agents read"; there is no for
 | The post [S-510, S-511] | Here |
 |---|---|
 | A fixed scheduled job hashes and diffs; no polling agent | Kept. The sensor lives in the client's CI and works without us |
-| The alarm wakes an agent in the cloud, never on a laptop | Kept, and already true: `alert` lanes need the always-on host (runtime), and no lane runs on route `seat` (model-access 1) |
+| The alarm wakes an agent in the cloud, never on a laptop | Kept, and already true: `alert` lanes need the always-on host (runtime), and no lane runs on route `seat` (model-access 1). The owner's PoC on route `seat` (decision 47) runs no `alert` lane |
 | The agent reads the diff and may fetch the scripts | Changed. The run reads fixed fields only; the diff is for the person |
 | Benign is closed silently | Changed. Counted and shown; it closes and merges nothing |
 | Malicious: the agent opens a quarantine pull request | Changed. A private request and a page; a person opens or merges any change |

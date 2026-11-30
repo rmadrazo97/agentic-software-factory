@@ -60,6 +60,7 @@ Not counted: sandbox hosts, the telemetry plan, our fee; elsewhere such costs ar
 - The factory's key and provider workspace are dedicated: nothing else spends on them. A shared key undercounts and lets the provider cap cut steps mid-run.
 - Lane runs use metered commercial terms (compliance). On a flat-rate plan the caps count at list price: they bound use, not money, and delivery labels the number.
 - `session` work on a person's own tool does not pass the proxy. It is not counted and not capped: it is that person's seat.
+- The owner's PoC lanes on route `seat` (decision 47) do not pass the proxy either: invariants 1 to 3 do not hold for them, a recorded values exception. Plan limits, `timeoutMinutes`, `maxTurns` and a daily run cap bound use, not money ([model access](../model-access/README.md)).
 
 ## Caching and batch
 Prompt caching stays on as the harness ships it, default TTL: in an agent loop the cache-read price drives cost [S-409, S-029]. **A gateway's response or semantic cache is forbidden**: it would hand one run's output to another (security 1). It is a deployment-checklist line *(unverified: no start-up check)*. No batch in v1: every call sits inside a harness loop.

@@ -1,0 +1,142 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>How a lane run executes</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans+Condensed:ital,wght@0,500;0,600;1,400&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+*,*::before,*::after{box-sizing:border-box;margin:0;padding:0}
+:root{--paper:#EDF0EE;--ink:#15201C;--muted:#56645E;--rule:#CFD7D3;--accent:#0D6C77}
+@media (prefers-color-scheme: dark){:root:not([data-theme="light"]){--paper:#0F1513;--ink:#E1E9E5;--muted:#97A59F;--rule:#2B3732;--accent:#55B7C0}}
+:root[data-theme="dark"]{--paper:#0F1513;--ink:#E1E9E5;--muted:#97A59F;--rule:#2B3732;--accent:#55B7C0}
+body{font-family:'IBM Plex Sans',system-ui,sans-serif;background:var(--paper);color:var(--ink);padding:40px 16px}
+.frame{max-width:1408px;margin:0 auto}
+.eyebrow{font-family:'IBM Plex Mono',ui-monospace,monospace;font-size:.68rem;font-weight:500;letter-spacing:.18em;text-transform:uppercase;color:var(--muted);margin-bottom:.5rem}
+h1{font-family:'IBM Plex Sans Condensed','Arial Narrow',sans-serif;font-weight:600;font-size:clamp(1.5rem,2.4vw + .75rem,2rem);line-height:1.15;letter-spacing:-.01em;margin-bottom:.4rem}
+.sub{color:var(--muted);font-size:.95rem;margin-bottom:1.5rem;max-width:72ch}
+.diagram-container{width:100%;overflow-x:auto}
+.diagram-container svg{width:100%;min-width:1400px;display:block}
+.foot{font-family:'IBM Plex Mono',ui-monospace,monospace;font-size:.7rem;color:var(--muted);border-top:1px solid var(--rule);margin-top:1.25rem;padding-top:.75rem}
+@media print{.diagram-container{overflow-x:visible}.diagram-container svg{min-width:0}}
+</style>
+</head>
+<body>
+<main class="frame">
+<p class="eyebrow">Architecture · 11 sequence · one lane run</p>
+<h1>How a lane run executes</h1>
+<p class="sub">The service drives five sandbox verbs; the harness runs headless inside the sandbox and reaches the model only through the proxy, which adds the client's API key.</p>
+<div class="diagram-container">
+<svg class="asf" viewBox="0 0 1400 820" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="run-execution-title run-execution-desc">
+<title id="run-execution-title">How a lane run executes</title>
+<desc id="run-execution-desc">Sequence of one autonomous lane run: the service starts a proxy holding the client key, creates a sandbox, puts the checkout, brief, skills and harness config into it, execs the pinned harness headless, the harness calls the model only through the proxy which injects the key, the service takes the diff and evidence out, publishes the pull request, destroys the sandbox while client CI runs, and merges by tier.</desc>
+<style>
+.asf{--paper:#EDF0EE;--paper2:#F8FAF9;--ink:#15201C;--muted:#56645E;--rule:#CFD7D3;--accent:#0D6C77;--accent-tint:#D3E8EA;--green:#2E8B57;--yellow:#D4A21E;--red:#C8442F;--ink-02:rgba(21,32,28,0.02);--ink-03:rgba(21,32,28,0.03);--ink-05:rgba(21,32,28,0.05);--ink-09:rgba(21,32,28,0.09);--ink-12:rgba(21,32,28,0.12);--ink-30:rgba(21,32,28,0.30);--ink-45:rgba(21,32,28,0.45);--muted-10:rgba(86,100,94,0.10);--muted-45:rgba(86,100,94,0.45);--accent-05:rgba(13,108,119,0.06);--accent-50:rgba(13,108,119,0.50);--f-title:'IBM Plex Sans Condensed','Arial Narrow',sans-serif;--f-sans:'IBM Plex Sans',system-ui,sans-serif;--f-mono:'IBM Plex Mono',ui-monospace,monospace}
+@media (prefers-color-scheme: dark){.asf{--paper:#0F1513;--paper2:#161F1C;--ink:#E1E9E5;--muted:#97A59F;--rule:#2B3732;--accent:#55B7C0;--accent-tint:rgba(85,183,192,0.14);--green:#4CAF7A;--yellow:#E0B43C;--red:#E0664F;--ink-02:rgba(225,233,229,0.02);--ink-03:rgba(225,233,229,0.03);--ink-05:rgba(225,233,229,0.05);--ink-09:rgba(225,233,229,0.09);--ink-12:rgba(225,233,229,0.12);--ink-30:rgba(225,233,229,0.30);--ink-45:rgba(225,233,229,0.45);--muted-10:rgba(151,165,159,0.10);--muted-45:rgba(151,165,159,0.45);--accent-05:rgba(85,183,192,0.06);--accent-50:rgba(85,183,192,0.50)}}
+:root[data-theme="light"] .asf,.asf[data-theme="light"]{--paper:#EDF0EE;--paper2:#F8FAF9;--ink:#15201C;--muted:#56645E;--rule:#CFD7D3;--accent:#0D6C77;--accent-tint:#D3E8EA;--green:#2E8B57;--yellow:#D4A21E;--red:#C8442F;--ink-02:rgba(21,32,28,0.02);--ink-03:rgba(21,32,28,0.03);--ink-05:rgba(21,32,28,0.05);--ink-09:rgba(21,32,28,0.09);--ink-12:rgba(21,32,28,0.12);--ink-30:rgba(21,32,28,0.30);--ink-45:rgba(21,32,28,0.45);--muted-10:rgba(86,100,94,0.10);--muted-45:rgba(86,100,94,0.45);--accent-05:rgba(13,108,119,0.06);--accent-50:rgba(13,108,119,0.50)}
+:root[data-theme="dark"] .asf,.asf[data-theme="dark"]{--paper:#0F1513;--paper2:#161F1C;--ink:#E1E9E5;--muted:#97A59F;--rule:#2B3732;--accent:#55B7C0;--accent-tint:rgba(85,183,192,0.14);--green:#4CAF7A;--yellow:#E0B43C;--red:#E0664F;--ink-02:rgba(225,233,229,0.02);--ink-03:rgba(225,233,229,0.03);--ink-05:rgba(225,233,229,0.05);--ink-09:rgba(225,233,229,0.09);--ink-12:rgba(225,233,229,0.12);--ink-30:rgba(225,233,229,0.30);--ink-45:rgba(225,233,229,0.45);--muted-10:rgba(151,165,159,0.10);--muted-45:rgba(151,165,159,0.45);--accent-05:rgba(85,183,192,0.06);--accent-50:rgba(85,183,192,0.50)}
+.asf .bg,.asf .mask{fill:var(--paper)}
+.asf .zone{fill:var(--ink-02);stroke:var(--ink-30);stroke-width:.8;stroke-dasharray:6 4}
+.asf .zone-in{fill:var(--ink-03);stroke:var(--ink-45);stroke-width:.8;stroke-dasharray:3 3}
+.asf .band{fill:var(--ink-02);stroke:var(--ink-12);stroke-width:.8}
+.asf .lane-tint{fill:var(--ink-02)}
+.asf .hair{stroke:var(--ink-12);stroke-width:.8;fill:none}
+.asf .n{fill:var(--paper2);stroke:var(--ink);stroke-width:1}
+.asf .n-focal{fill:var(--accent-tint);stroke:var(--accent);stroke-width:1.2}
+.asf .n-store{fill:var(--ink-05);stroke:var(--muted);stroke-width:1}
+.asf .n-ext{fill:var(--ink-03);stroke:var(--ink-30);stroke-width:1}
+.asf .n-input{fill:var(--muted-10);stroke:var(--muted);stroke-width:1}
+.asf .n-opt{fill:var(--ink-02);stroke:var(--ink-45);stroke-width:1;stroke-dasharray:4 3}
+.asf .n-term{fill:var(--ink-05);stroke:var(--muted);stroke-width:1}
+.asf .n-term-fail{fill:var(--ink-05);stroke:var(--muted);stroke-width:1.5;stroke-dasharray:3 3}
+.asf .n-wait{fill:var(--paper);stroke:var(--muted);stroke-width:1;stroke-dasharray:5 4}
+.asf .n-hub{fill:var(--ink);stroke:var(--ink);stroke-width:1}
+.asf .tag{fill:none;stroke:var(--muted-45);stroke-width:.8}
+.asf .tag-focal{fill:none;stroke:var(--accent-50);stroke-width:.8}
+.asf text{font-family:var(--f-sans)}
+.asf .t-name{font-family:var(--f-sans);font-weight:600;font-size:12px;fill:var(--ink)}
+.asf .t-name-hub{font-family:var(--f-sans);font-weight:600;font-size:14px;fill:var(--paper)}
+.asf .t-sub{font-family:var(--f-mono);font-size:9px;fill:var(--muted)}
+.asf .t-sub-hub{font-family:var(--f-mono);font-size:9px;fill:var(--paper);opacity:.8}
+.asf .t-tag{font-family:var(--f-mono);font-size:7px;letter-spacing:.08em;fill:var(--muted)}
+.asf .t-tag-focal{font-family:var(--f-mono);font-size:7px;letter-spacing:.08em;fill:var(--accent)}
+.asf .t-lbl{font-family:var(--f-mono);font-size:8px;letter-spacing:.06em;fill:var(--muted)}
+.asf .t-lbl-accent{font-family:var(--f-mono);font-size:8px;letter-spacing:.06em;fill:var(--accent)}
+.asf .t-lbl-red{font-family:var(--f-mono);font-size:8px;letter-spacing:.06em;fill:var(--ink)}
+.asf .t-zone{font-family:var(--f-mono);font-size:8px;letter-spacing:.14em;fill:var(--muted)}
+.asf .t-zone-accent{font-family:var(--f-mono);font-size:8px;letter-spacing:.14em;fill:var(--accent)}
+.asf .t-leg{font-family:var(--f-sans);font-size:9px;fill:var(--muted)}
+.asf .t-leghead{font-family:var(--f-mono);font-size:8px;letter-spacing:.18em;fill:var(--muted)}
+.asf .t-head{font-family:var(--f-sans);font-weight:600;font-size:14px;fill:var(--ink)}
+.asf .t-callout{font-family:var(--f-title);font-style:italic;font-size:14px;fill:var(--muted)}
+.asf .t-num{font-family:var(--f-mono);font-size:8px;font-weight:600;letter-spacing:.14em;fill:var(--muted)}
+.asf .t-num-accent{font-family:var(--f-mono);font-size:8px;font-weight:600;letter-spacing:.14em;fill:var(--accent)}
+.asf .t-name-accent{font-family:var(--f-sans);font-weight:600;font-size:12px;fill:var(--accent)}
+.asf .t-note{font-family:var(--f-sans);font-size:11px;fill:var(--muted)}
+.asf .t-mono-ink{font-family:var(--f-mono);font-size:9px;fill:var(--ink)}
+.asf .c{fill:none;stroke:var(--muted);stroke-width:1.2}
+.asf .c-accent{fill:none;stroke:var(--accent);stroke-width:1.4}
+.asf .c-dash{fill:none;stroke:var(--muted);stroke-width:1;stroke-dasharray:5 4}
+.asf .c-red{fill:none;stroke:var(--red);stroke-width:1.4;stroke-dasharray:6 3}
+.asf .c-ring{fill:none;stroke:var(--muted);stroke-width:1.2}
+.asf .stop{stroke:var(--red);stroke-width:2.4;stroke-linecap:round;fill:none}
+.asf .m{fill:var(--muted)} .asf .m-accent{fill:var(--accent)} .asf .m-red{fill:var(--red)}
+.asf .dot-green{fill:var(--green)} .asf .dot-yellow{fill:var(--yellow)}
+.asf .dot-ink{fill:var(--ink)}
+.asf .rail-a{fill:var(--ink-05)} .asf .rail-b{fill:var(--ink-09)} .asf .rail-f{fill:var(--accent-tint)}
+.asf .med{fill:var(--paper);stroke:var(--ink);stroke-width:1}
+.asf .med-f{fill:var(--accent-tint);stroke:var(--accent);stroke-width:1.2}
+.asf .ico{color:var(--ink)} .asf .ico-f{color:var(--accent)}
+.asf .guide{stroke:var(--rule);stroke-width:1} .asf .guide-f{stroke:var(--accent);stroke-width:1}
+.asf .accent-line{stroke:var(--accent);stroke-width:1}
+.asf .chip{fill:var(--ink-09)} .asf .chip-f{fill:var(--accent-tint);stroke:var(--accent);stroke-width:.8}
+</style>
+<defs><marker id="run-execution-m" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon class="m" points="0 0, 8 3, 0 6"/></marker><marker id="run-execution-m-accent" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon class="m-accent" points="0 0, 8 3, 0 6"/></marker><marker id="run-execution-m-red" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon class="m-red" points="0 0, 8 3, 0 6"/></marker></defs>
+<rect class="bg" width="100%" height="100%"/>
+<line x1="112" y1="112" x2="112" y2="724" stroke="var(--ink-30)" stroke-width="1" stroke-dasharray="3 3"/><line x1="328" y1="112" x2="328" y2="724" stroke="var(--ink-30)" stroke-width="1" stroke-dasharray="3 3"/><line x1="552" y1="112" x2="552" y2="724" stroke="var(--ink-30)" stroke-width="1" stroke-dasharray="3 3"/><line x1="768" y1="112" x2="768" y2="724" stroke="var(--ink-30)" stroke-width="1" stroke-dasharray="3 3"/><line x1="960" y1="112" x2="960" y2="724" stroke="var(--ink-30)" stroke-width="1" stroke-dasharray="3 3"/><rect x="480" y="324" width="504" height="128" rx="4" fill="var(--ink-02)" stroke="var(--ink-30)" stroke-width="1"/><rect class="mask" x="480" y="324" width="40" height="16" rx="2" stroke="var(--ink-30)" stroke-width="1"/><text class="t-tag" x="500" y="335" text-anchor="middle" style="letter-spacing:.12em;font-size:8px">LOOP</text><text class="t-lbl" x="564" y="338">[each model call]</text><rect x="324" y="136" width="8" height="564" fill="var(--ink-05)" stroke="var(--muted)" stroke-width=".8"/><rect x="764" y="160" width="8" height="412" fill="var(--ink-05)" stroke="var(--muted)" stroke-width=".8"/><rect x="548" y="212" width="8" height="360" fill="var(--ink-05)" stroke="var(--muted)" stroke-width=".8"/><rect x="108" y="540" width="8" height="100" fill="var(--ink-05)" stroke="var(--muted)" stroke-width=".8"/>
+<path class="c" d="M 332,164 L 764,164" marker-end="url(#run-execution-m)"/>
+<path class="c" d="M 332,216 L 548,216" marker-end="url(#run-execution-m)"/>
+<path class="c" d="M 332,252 L 548,252" marker-end="url(#run-execution-m)"/>
+<path class="c-accent" d="M 332,300 L 548,300" marker-end="url(#run-execution-m-accent)"/>
+<path class="c" d="M 556,368 L 764,368" marker-end="url(#run-execution-m)"/>
+<path class="c" d="M 772,400 L 956,400" marker-end="url(#run-execution-m)"/>
+<path class="c-dash" d="M 764,436 L 556,436" marker-end="url(#run-execution-m)"/>
+<path class="c" d="M 332,496 L 548,496" marker-end="url(#run-execution-m)"/>
+<path class="c" d="M 324,536 L 116,536" marker-end="url(#run-execution-m)"/>
+<path class="c" d="M 332,568 L 548,568" marker-end="url(#run-execution-m)"/>
+<path class="c-dash" d="M 116,640 L 324,640" marker-end="url(#run-execution-m)"/>
+<path class="c" d="M 324,688 L 116,688" marker-end="url(#run-execution-m)"/>
+<rect class="mask" x="612" y="146" width="96" height="12" rx="2"/><text class="t-lbl" x="660" y="155" text-anchor="middle">START · LOAD KEY</text>
+<rect class="mask" x="418" y="198" width="44" height="12" rx="2"/><text class="t-lbl" x="440" y="207" text-anchor="middle">create</text>
+<rect class="mask" x="412" y="234" width="56" height="12" rx="2"/><text class="t-lbl" x="440" y="243" text-anchor="middle">putFiles</text>
+<rect class="mask" x="402" y="282" width="76" height="12" rx="2"/><text class="t-lbl-accent" x="440" y="291" text-anchor="middle">exec HARNESS</text>
+<rect class="mask" x="622" y="350" width="76" height="12" rx="2"/><text class="t-lbl" x="660" y="359" text-anchor="middle">CALL, NO KEY</text>
+<rect class="mask" x="826" y="382" width="76" height="12" rx="2"/><text class="t-lbl" x="864" y="391" text-anchor="middle">+ CLIENT KEY</text>
+<rect class="mask" x="620" y="418" width="80" height="12" rx="2"/><text class="t-lbl" x="660" y="427" text-anchor="middle">REPLY · SPEND</text>
+<rect class="mask" x="412" y="478" width="56" height="12" rx="2"/><text class="t-lbl" x="440" y="487" text-anchor="middle">getFiles</text>
+<rect class="mask" x="188" y="518" width="64" height="12" rx="2"/><text class="t-lbl" x="220" y="527" text-anchor="middle">PUBLISH PR</text>
+<rect class="mask" x="398" y="550" width="84" height="12" rx="2"/><text class="t-lbl" x="440" y="559" text-anchor="middle">destroy · STOP</text>
+<rect class="mask" x="190" y="622" width="60" height="12" rx="2"/><text class="t-lbl" x="220" y="631" text-anchor="middle">CI RESULT</text>
+<rect class="mask" x="180" y="670" width="80" height="12" rx="2"/><text class="t-lbl" x="220" y="679" text-anchor="middle">MERGE BY TIER</text>
+<g><rect class="mask" x="28" y="56" width="168" height="56" rx="6"/><rect class="n-ext" x="28" y="56" width="168" height="56" rx="6"/><rect class="tag" x="36" y="62" width="40" height="12" rx="2"/><text class="t-tag" x="56" y="70.5" text-anchor="middle">CLIENT</text><text class="t-name" x="112" y="90" text-anchor="middle">Forge and CI</text><text class="t-sub" x="112" y="105" text-anchor="middle">GitHub · client CI</text></g>
+<g><rect class="mask" x="244" y="56" width="168" height="56" rx="6"/><rect class="n" x="244" y="56" width="168" height="56" rx="6"/><rect class="tag" x="252" y="62" width="44" height="12" rx="2"/><text class="t-tag" x="274" y="70.5" text-anchor="middle">SERVICE</text><text class="t-name" x="328" y="90" text-anchor="middle">Factory service</text><text class="t-sub" x="328" y="105" text-anchor="middle">run table · adapter</text></g>
+<g><rect class="mask" x="468" y="56" width="168" height="56" rx="6"/><rect class="n-focal" x="468" y="56" width="168" height="56" rx="6"/><rect class="tag-focal" x="476" y="62" width="44" height="12" rx="2"/><text class="t-tag-focal" x="498" y="70.5" text-anchor="middle">SANDBOX</text><text class="t-name" x="552" y="90" text-anchor="middle">Sandbox + harness</text><text class="t-sub" x="552" y="105" text-anchor="middle">microVM · no keys</text></g>
+<g><rect class="mask" x="684" y="56" width="168" height="56" rx="6"/><rect class="n-focal" x="684" y="56" width="168" height="56" rx="6"/><rect class="tag-focal" x="692" y="62" width="36" height="12" rx="2"/><text class="t-tag-focal" x="710" y="70.5" text-anchor="middle">PROXY</text><text class="t-name" x="768" y="90" text-anchor="middle">Run proxy</text><text class="t-sub" x="768" y="105" text-anchor="middle">Envoy · only exit</text></g>
+<g><rect class="mask" x="876" y="56" width="168" height="56" rx="6"/><rect class="n-ext" x="876" y="56" width="168" height="56" rx="6"/><rect class="tag" x="884" y="62" width="28" height="12" rx="2"/><text class="t-tag" x="898" y="70.5" text-anchor="middle">EXT</text><text class="t-name" x="960" y="90" text-anchor="middle">Model API</text><text class="t-sub" x="960" y="105" text-anchor="middle">Anthropic default</text></g>
+<text class="t-lbl" x="340" y="132">accepted item: queued → running</text>
+<text class="t-sub" x="564" y="220">run ID, image, size, proxy addr + CA</text>
+<text class="t-sub" x="564" y="256">checkout · brief · skills · config</text>
+<text class="t-sub" x="564" y="304">pinned harness, headless (panel →)</text>
+<text class="t-sub" x="564" y="500">commits, diff, evidence</text>
+<text class="t-sub" x="564" y="572">sandbox + proxy gone while CI runs</text>
+<text class="t-sub" x="340" y="644">webhook; a laptop polls</text>
+<text class="t-sub" x="340" y="692">after a fresh-sandbox review brief</text>
+<rect class="mask" x="1072" y="56" width="296" height="496" rx="6"/><rect class="n-store" x="1072" y="56" width="296" height="496" rx="6"/><text class="t-zone-accent" x="1088" y="80">exec · HEADLESS COMMAND BY TYPE</text><text class="t-name" x="1088" y="116">Claude Code</text><text class="t-mono-ink" x="1088" y="134" xml:space="preserve">claude -p "&lt;prompt&gt;"</text><text class="t-mono-ink" x="1088" y="150" xml:space="preserve">  --mcp-config &lt;file&gt; --strict-mcp-config</text><text class="t-mono-ink" x="1088" y="166" xml:space="preserve">  --append-system-prompt-file &lt;kit text&gt;</text><text class="t-mono-ink" x="1088" y="182" xml:space="preserve">  --max-turns &lt;n&gt;</text><text class="t-sub" x="1088" y="198">--bare skips repo hooks but needs an API</text><text class="t-sub" x="1088" y="213">key; whether skills still load: spike</text><text class="t-name" x="1088" y="236">Codex</text><text class="t-mono-ink" x="1088" y="254" xml:space="preserve">codex exec "&lt;task&gt;" --ephemeral --json</text><text class="t-mono-ink" x="1088" y="270" xml:space="preserve">  --sandbox workspace-write</text><text class="t-mono-ink" x="1088" y="286" xml:space="preserve">  -c mcp_servers.&lt;name&gt;.url=&lt;url&gt;</text><text class="t-sub" x="1088" y="302">exact -c key path: spike</text><text class="t-name" x="1088" y="325">OpenCode · day-one runner</text><text class="t-mono-ink" x="1088" y="343" xml:space="preserve">opencode run "&lt;prompt&gt;"</text><text class="t-sub" x="1088" y="359">MCP servers in the service-written</text><text class="t-sub" x="1088" y="374">opencode.jsonc (mcp.servers)</text><text class="t-name" x="1088" y="397">goose</text><text class="t-mono-ink" x="1088" y="415" xml:space="preserve">goose run -t "&lt;text&gt;" --system &lt;text&gt;</text><text class="t-mono-ink" x="1088" y="431" xml:space="preserve">  --with-streamable-http-extension &lt;url&gt;</text><text class="t-mono-ink" x="1088" y="447" xml:space="preserve">  --max-turns &lt;n&gt;</text><line class="hair" x1="1088" y1="463" x2="1352" y2="463"/><text class="t-sub" x="1088" y="483">The service writes the config; the runner</text><text class="t-sub" x="1088" y="498">pins harness (digest) and model tier.</text><text class="t-sub" x="1088" y="513">Pointing each harness at the proxy</text><text class="t-sub" x="1088" y="528">with no real key in the sandbox: spike.</text><text class="t-callout" x="1076" y="588">If CI fails or a person must answer,</text><text class="t-callout" x="1076" y="606">the run waits with no sandbox. Resume</text><text class="t-callout" x="1076" y="624">is create again on the run's branch,</text><text class="t-callout" x="1076" y="642">with a new proxy and fresh credentials.</text>
+<line class="hair" x1="40" y1="764" x2="1360" y2="764"/><text class="t-leghead" x="40" y="784">LEGEND</text><rect class="n-focal" x="120" y="776" width="16" height="10" rx="2"/><text class="t-leg" x="142" y="784">Focal: sandbox and proxy</text><rect class="n" x="278.32" y="776" width="16" height="10" rx="2"/><text class="t-leg" x="300.32" y="784">Factory</text><rect class="n-ext" x="357.08" y="776" width="16" height="10" rx="2"/><text class="t-leg" x="379.08" y="784">Client or external</text><line class="c" x1="487.32" y1="781" x2="515.3199999999999" y2="781" marker-end="url(#run-execution-m)"/><text class="t-leg" x="521.3199999999999" y="784">Call</text><line class="c-accent" x1="564.04" y1="781" x2="592.04" y2="781" marker-end="url(#run-execution-m-accent)"/><text class="t-leg" x="598.04" y="784">Harness start</text><line class="c-dash" x1="682.88" y1="781" x2="710.88" y2="781" marker-end="url(#run-execution-m)"/><text class="t-leg" x="716.88" y="784">Reply or async result</text>
+</svg>
+</div>
+<p class="foot">Source: docs/runtime, docs/agents, docs/identity, docs/factory-as-code; flags from S-492 and S-493. Design phase: nothing is built; (spike) marks what is unproven.</p>
+</main>
+</body>
+</html>
