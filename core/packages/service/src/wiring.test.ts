@@ -72,12 +72,25 @@ const run = {
 function importer(over: Record<string, Record<string, unknown>> = {}): ModuleImporter {
   const table: Record<string, Record<string, unknown>> = {
     [MODULE_EXPORTS.intake.path]: { intakeModule: aModule('intake') },
-    [MODULE_EXPORTS.run.path]: { createRunParts: () => run },
-    [MODULE_EXPORTS.publish.path]: {
-      createPublisher: () => ({ checkout: async () => {}, publishStep: async () => {} }),
+    [MODULE_EXPORTS.run.path]: {
+      createRunParts: (c: unknown) => {
+        expect(c).toBe(ctx);
+        return run;
+      },
     },
-    [MODULE_EXPORTS.review.path]: { reviewModule: () => aModule('review') },
-    [MODULE_EXPORTS.gates.path]: { createGates: () => ({ ciCheck: async () => {}, tier: () => {} }) },
+    [MODULE_EXPORTS.publish.path]: {
+      createPublisher: (c: unknown) => {
+        expect(c).toBe(theCtx);
+        return { checkout: async () => {}, publishStep: async () => {} };
+      },
+    },
+    [MODULE_EXPORTS.review.path]: { createReviewModule: () => aModule('review') },
+    [MODULE_EXPORTS.gates.path]: {
+      createGates: (c: unknown) => {
+        expect(c).toBe(theCtx);
+        return { ciCheck: async () => {}, tier: () => {} };
+      },
+    },
     ...over,
   };
   return async (path) => {
@@ -96,21 +109,16 @@ describe('defaultServiceParts', () => {
     expect(parts.stepInputs).toBe(run.stepInputs);
   });
 
-  it('adds an optional publish module', async () => {
+  it('takes a module object as well as a module factory', async () => {
     const parts = await defaultServiceParts(
-      importer({
-        [MODULE_EXPORTS.publish.path]: {
-          createPublisher: () => ({ checkout: async () => {}, publishStep: async () => {} }),
-          publishModule: aModule('publish'),
-        },
-      }),
+      importer({ [MODULE_EXPORTS.review.path]: { createReviewModule: aModule('review') } }),
     )(ctx);
-    expect(parts.modules.map((m) => m.name)).toContain('publish');
+    expect(parts.modules.map((m) => m.name)).toEqual(['intake', 'run', 'review']);
   });
 
   it('fails closed on a missing folder, export or method', async () => {
     await expect(defaultServiceParts(importer({ [MODULE_EXPORTS.review.path]: {} }))(ctx)).rejects.toThrow(
-      /does not export reviewModule/,
+      /does not export createReviewModule/,
     );
     await expect(
       defaultServiceParts(importer({ [MODULE_EXPORTS.gates.path]: { createGates: () => ({ tier: () => {} }) } }))(ctx),
@@ -126,5 +134,10 @@ describe('defaultServiceParts', () => {
   it('imports a module folder relative to wiring.ts', async () => {
     const intake = await importServiceModule(MODULE_EXPORTS.intake.path);
     expect((intake.intakeModule as Module | undefined)?.name).toBe('intake');
+  });
+
+  it('assembles the real WP-11..14 modules', async () => {
+    const parts = await defaultServiceParts()(ctx);
+    expect(parts.modules.map((m) => m.name).sort()).toEqual(['intake', 'review', 'run']);
   });
 });

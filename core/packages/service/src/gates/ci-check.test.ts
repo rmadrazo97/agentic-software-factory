@@ -1,0 +1,195 @@
+// The CI credential check (plan §11, invariant 14): one failing fixture per check rule, on
+// FakeForge; then `Gates.ciCheck` with its per-tree cache and log row on the real store.
+import { ForgeError, type Forge, type Repo } from '@asf/seams';
+import { FakeForge, fakeRepo } from '@asf/seams/fakes';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { baseUrl, freshDatabase, type TestDb } from '../review/testing/db.js';
+import { makeHarness } from '../review/testing/context.js';
+import { EMPTY_TREE_SHA, formatCiFailure, runCiCheck } from './ci-check.js';
+import { checkCodeowners } from './codeowners.js';
+import { CI_CHECK_TTL_MS } from './gates.js';
+
+const WORKFLOW = `on: [push, pull_request]
+permissions: { contents: read }
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps: [{ run: make test }]
+`;
+
+describe('runCiCheck', () => {
+  let forge: FakeForge;
+  let repo: Repo;
+  const owner = () => ({ ...forge.owner });
+  const rules = async (f: Forge = forge) =>
+    (await runCiCheck({ forge: f, repo, owner: owner() })).failures.map((x) => `${x.file}:${x.rule}`);
+
+  beforeEach(async () => {
+    forge = new FakeForge();
+    repo = fakeRepo(forge.owner.login);
+    await forge.addRepo(repo, { CODEOWNERS: `* @${forge.owner.login}\n`, '.github/workflows/ci.yml': WORKFLOW });
+  });
+  afterEach(async () => {
+    await forge.cleanup();
+  });
+
+  it('passes a repo set up as §11 says, and reports the .github tree', async () => {
+    const r = await runCiCheck({ forge, repo, owner: owner() });
+    expect(r.failures).toEqual([]);
+    expect(r.treeSha).toMatch(/^[0-9a-f]{40}$/);
+    expect(r.treeSha).not.toBe(EMPTY_TREE_SHA);
+  });
+
+  it('rule 1: an administration or workflows permission fails, at any level', async () => {
+    forge.setInstallation(repo, { permissions: { contents: 'write', administration: 'read', workflows: 'write' } });
+    expect(await rules()).toEqual([
+      'github:installation:app-permission-administration',
+      'github:installation:app-permission-workflows',
+    ]);
+  });
+
+  it("rule 1: an installation on someone else's account fails", async () => {
+    forge.setInstallation(repo, { ownerId: 555 });
+    expect(await rules()).toEqual(['github:installation:installation-owner']);
+  });
+
+  it('rule 2: no pull request required fails', async () => {
+    forge.setBranchRules(repo, 'main', { requiresPR: false, approvals: 1, codeOwnerReview: true, appCanBypass: false });
+    expect(await rules()).toEqual(['github:rulesets:branch-requires-pr']);
+  });
+
+  it('rule 2: zero approvals fails', async () => {
+    forge.setBranchRules(repo, 'main', { requiresPR: true, approvals: 0, codeOwnerReview: true, appCanBypass: false });
+    expect(await rules()).toEqual(['github:rulesets:branch-approvals']);
+  });
+
+  it('rule 2: no code-owner review fails', async () => {
+    forge.setBranchRules(repo, 'main', { requiresPR: true, approvals: 1, codeOwnerReview: false, appCanBypass: false });
+    expect(await rules()).toEqual(['github:rulesets:branch-code-owner-review']);
+  });
+
+  it('rule 2: an App bypass fails, and an unreadable bypass list fails closed', async () => {
+    forge.setBranchRules(repo, 'main', { requiresPR: true, approvals: 1, codeOwnerReview: true, appCanBypass: true });
+    expect(await rules()).toEqual(['github:rulesets:branch-app-bypass']);
+    forge.setBranchRules(repo, 'main', { requiresPR: true, approvals: 1, codeOwnerReview: true, appCanBypass: null });
+    expect(await rules()).toEqual(['github:rulesets:branch-app-bypass']);
+  });
+
+  it('rule 2: CODEOWNERS missing, or not `* @owner`', async () => {
+    await forge.pushAs(repo, 'main', { authorId: forge.owner.id, deletes: ['CODEOWNERS'] });
+    expect(await rules()).toEqual(['CODEOWNERS:codeowners-missing']);
+    await forge.pushAs(repo, 'main', { authorId: forge.owner.id, files: { '.github/CODEOWNERS': '* @someone\n' } });
+    expect(await rules()).toEqual(['.github/CODEOWNERS:codeowners-owner', '.github/CODEOWNERS:codeowners-other-owner']);
+  });
+
+  it('rule 3: a ref created outside factory/** fails; a probe that cannot run fails closed', async () => {
+    forge.setRefCreate(repo, 'created');
+    expect(await rules()).toEqual(['github:probe:probe-ref-created']);
+    forge.setRefCreate(repo, 'refused');
+    const broken = new Proxy(forge, {
+      get(t, p, r) {
+        if (p === 'probeRefCreate') return async () => Promise.reject(new ForgeError('unavailable', 'down'));
+        return Reflect.get(t, p, r);
+      },
+    });
+    expect(await rules(broken)).toEqual(['github:probe:data-unavailable']);
+  });
+
+  it('rule 4: an in-scope workflow that breaks a rule fails with file:line', async () => {
+    await forge.pushAs(repo, 'main', {
+      authorId: forge.owner.id,
+      files: { '.github/workflows/ci.yml': WORKFLOW.replace('contents: read', 'contents: write') },
+    });
+    const r = await runCiCheck({ forge, repo, owner: owner() });
+    expect(r.failures.map(formatCiFailure)).toEqual([
+      '.github/workflows/ci.yml:2 workflow-permissions-write set every permission to read or none (or use `read-all`)',
+    ]);
+  });
+
+  it('rule 4: an unparsable workflow fails; a non-workflow file is ignored', async () => {
+    await forge.pushAs(repo, 'main', {
+      authorId: forge.owner.id,
+      files: { '.github/workflows/bad.yaml': 'on: [push\n', '.github/workflows/notes.md': 'on: [push\n' },
+    });
+    expect(await rules()).toEqual(['.github/workflows/bad.yaml:workflow-unparsable']);
+  });
+
+  it('an unreadable repo fails closed with no tree', async () => {
+    const r = await runCiCheck({ forge, repo: { owner: 'owner', name: 'missing' }, owner: owner() });
+    expect(r.treeSha).toBeNull();
+    expect(r.failures.map((f) => f.rule)).toEqual(['data-unavailable']);
+  });
+
+  it('a repo with no .github folder reads as the empty tree', async () => {
+    const bare = fakeRepo(forge.owner.login);
+    await forge.addRepo(bare, { CODEOWNERS: `* @${forge.owner.login}\n` });
+    const r = await runCiCheck({ forge, repo: bare, owner: owner() });
+    expect(r).toMatchObject({ treeSha: EMPTY_TREE_SHA, failures: [] });
+  });
+});
+
+describe('checkCodeowners', () => {
+  it('needs `* @owner` and no rule for anyone else or for no one', () => {
+    const f = (text: string) => checkCodeowners({ path: 'CODEOWNERS', text }, 'Octo').map((x) => `${x.line}:${x.rule}`);
+    expect(f('# owners\n* @octo # me\n/docs/ @Octo\n')).toEqual([]);
+    expect(f('* @octo\n/src/ @other\n')).toEqual(['2:codeowners-other-owner']);
+    expect(f('* @octo\n/vendor/\n')).toEqual(['2:codeowners-other-owner']);
+    expect(f('* @octo @other\n')).toEqual(['null:codeowners-owner', '1:codeowners-other-owner']);
+    expect(f('/src/ @octo\n')).toEqual(['null:codeowners-owner']);
+  });
+});
+
+const d = baseUrl ? describe : describe.skip;
+
+d('Gates.ciCheck', () => {
+  let db: TestDb;
+  beforeAll(async () => {
+    db = await freshDatabase('gates');
+  });
+  afterAll(async () => {
+    await db?.drop();
+  });
+
+  it('stores the result per .github tree, logs it, and reuses it within the TTL', async () => {
+    const h = await makeHarness(db.store);
+    let probes = 0;
+    const probe = h.forge.probeRefCreate.bind(h.forge);
+    h.forge.probeRefCreate = async (r, ref) => {
+      probes += 1;
+      return probe(r, ref);
+    };
+    const first = await h.ctx.gates.ciCheck('my-app');
+    expect(first).toMatchObject({ passed: true, failures: [] });
+    expect(first.treeSha).toBe(EMPTY_TREE_SHA);
+    expect(await db.store.getAppCheck('my-app', 'ci-credentials', EMPTY_TREE_SHA)).toMatchObject({ result: 'pass' });
+    const logged = (await db.store.listLog({})).filter((e) => e.event === 'ci_check.result');
+    expect(logged.at(-1)?.data).toEqual({ app: 'my-app', treeSha: EMPTY_TREE_SHA, passed: true, failures: 0 });
+
+    await h.ctx.gates.ciCheck('my-app');
+    expect(probes).toBe(1);
+    h.clock.advance(CI_CHECK_TTL_MS.pass);
+    await h.ctx.gates.ciCheck('my-app');
+    expect(probes).toBe(2);
+
+    // A new .github tree is a new key: checked at once, and a failure is stored as such.
+    await h.forge.pushAs(h.repo, 'main', {
+      authorId: h.forge.owner.id,
+      files: { '.github/workflows/ci.yml': 'on: pull_request_target\npermissions: {}\njobs: {}\n' },
+    });
+    const bad = await h.ctx.gates.ciCheck('my-app');
+    expect(bad.passed).toBe(false);
+    expect(bad.failures.map((f) => f.rule)).toEqual(['workflow-trigger']);
+    expect(probes).toBe(3);
+    const cached = await h.ctx.gates.ciCheck('my-app');
+    expect(cached).toEqual(bad);
+    await h.forge.cleanup();
+  });
+
+  it('fails closed without an applied config or for an unknown app', async () => {
+    const h = await makeHarness(db.store);
+    expect((await h.ctx.gates.ciCheck('other')).failures.map((f) => f.rule)).toEqual(['unknown-app']);
+    h.config.current = null;
+    expect(await h.ctx.gates.ciCheck('my-app')).toMatchObject({ passed: false, treeSha: null });
+    await h.forge.cleanup();
+  });
+});
