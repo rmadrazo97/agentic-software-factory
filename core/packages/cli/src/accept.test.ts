@@ -173,6 +173,7 @@ describe('factory accept', () => {
     t.answers.push(null);
     await t.run('accept', 'ASF-1');
     const out = t.stdout();
+    // biome-ignore lint/suspicious/noControlCharactersInRegex: the test looks for them.
     expect(out).not.toMatch(/[\u001b\u0007‮​]/);
     expect(out).toContain('Evil \\u{1b}]0;pwned\\u{7} title');
   });

@@ -5,6 +5,7 @@ import type { ActionOutput, BriefView, ConfigView, NeedsYouRow, RunLogEntryWire 
 
 // C0 controls except tab and newline, DEL, C1 controls, bidi controls, zero-width and other
 // invisible format characters, tag characters. Shown as \u{…} so nothing is hidden or executed.
+// biome-ignore lint/suspicious/noControlCharactersInRegex: finding control characters is the point.
 const UNSAFE = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f­؜᠎​-‏‪-‮⁠-⁤⁦-⁯﻿￹-￻]|[\u{e0000}-\u{e007f}]/gu;
 
 export function clean(text: string): string {

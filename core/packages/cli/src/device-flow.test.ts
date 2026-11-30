@@ -28,6 +28,10 @@ afterEach(async () => {
   await t.cleanup();
 });
 
+function userTokenOf(i: number): unknown {
+  return (t.server.callsOf('accept')[i]?.body as { userToken?: unknown } | undefined)?.userToken;
+}
+
 function deviceCode() {
   return nock('https://github.com')
     .post('/login/device/code', (b: Record<string, unknown>) => b.client_id === CLIENT_ID)
@@ -72,7 +76,7 @@ describe('GitHub device flow (nock)', () => {
     for (const s of scopes) expect(s.isDone()).toBe(true);
     expect(t.stderr()).toContain('open https://github.com/login/device and enter WXYZ-9876');
 
-    expect((t.server.callsOf('accept')[0]?.body as { userToken: string }).userToken).toBe('ghu_fromdeviceflow');
+    expect(userTokenOf(0)).toBe('ghu_fromdeviceflow');
     const path = join(t.home, '.config/asf/user-token');
     expect((await stat(path)).mode & 0o777).toBe(0o600);
     const cached = await readFile(path, 'utf8');
@@ -83,7 +87,7 @@ describe('GitHub device flow (nock)', () => {
     // A second accept an hour later: no GitHub call at all (nock has no interceptor left).
     t.clock.advance(3600_000);
     expect(await t.run('accept', 'ASF-1')).toBe(0);
-    expect((t.server.callsOf('accept')[1]?.body as { userToken: string }).userToken).toBe('ghu_fromdeviceflow');
+    expect(userTokenOf(1)).toBe('ghu_fromdeviceflow');
     expect(nock.pendingMocks()).toEqual([]);
   });
 

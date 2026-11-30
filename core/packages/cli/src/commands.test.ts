@@ -105,7 +105,7 @@ describe('factory status', () => {
       }),
       itemStatus({ state: 'merged', run: run({ state: 'done' }), events: [ev(3, 'merge.decision', {})], lastLogId: 3 }),
     ];
-    t.server.on('status', (_i, n) => answers[n - 1] ?? answers[3]!);
+    t.server.on('status', (_i, n) => answers[Math.min(n, answers.length) - 1] as (typeof answers)[number]);
     expect(await t.run('status', 'ASF-1', '--watch')).toBe(0);
     expect(t.server.callsOf('status').map((c) => c.body)).toEqual([
       { key: 'ASF-1' },
