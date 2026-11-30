@@ -19,13 +19,13 @@ factory digest                  # raised per agent; number 8 (health-gate trips)
 
 | In v0.5 | Out (rung) |
 |---|---|
-| `raise` as a run-token MCP tool in `build` and `fix` steps; one per run; both caps; dedupe; 14-day expiry; `private` as a flag and a separate count | Scans and cleanup campaigns (they need `schedule`, an open roadmap item). Factory-change patches. Near-duplicate suggestions |
+| `raise` as a run-token MCP tool in `build` and `fix` steps; one per run; both caps; dedupe; 14-day expiry | Scans and cleanup campaigns (they need `schedule`, an open roadmap item). Factory-change patches. Near-duplicate suggestions |
 | The evidence re-run: a command, a run ID, a quoted path | Trigger-event IDs (v1.x). Pages for a private raise (v0.8) |
 | `code-health` in `mergeTiers.*.require`: the job template, the comparison step (spike CH-1), the onboarding gap lines, heartbeat number 8 | Architecture and dead-code ratchets; OpenRewrite |
 | The `diff-coverage` job template, after its short design (§12) | Coverage read from anything but a CI status (v0.1 D3 stands) |
-| The auto-merge **report**: `mergeTiers.autoMerge` is read, "would auto-merge" is recorded with its blockers | A merge with no human, on any path, by any switch. Dependency-update triggers. Levels; clearing `private` (v0.8) |
+| The auto-merge **report**: `mergeTiers.autoMerge` is read, "would auto-merge" is recorded with its blockers | A merge with no human, on any path, by any switch. Levels; clearing `private` (v0.8) |
 
-**New surface, counted (value 1).** One agent tool (`raise`); one action (`close`); one seam field; one migration; one service module (`raise`) and one pure function; six log events; two CI job templates. No new `.factory/` field: four leaves move in the subset table. No `auto-merge` value joins `TIERS`.
+**New surface (value 1).** One agent tool; one action (`close`); one seam field; one migration; one service module and one pure function; six log events; two CI job templates. No new `.factory/` field: four leaves move in the subset table.
 
 ## 3. How each part works
 
@@ -124,9 +124,9 @@ One forward-only migration; the prefix is provisional.
                raised_by text NULL, raised_run_id uuid NULL REFERENCES runs, dedupe_key text NULL,
                private boolean NOT NULL DEFAULT false, evidence text NULL, occurrences int NOT NULL DEFAULT 1,
                close_reason text NULL, closed_at timestamptz NULL, regression_of uuid NULL REFERENCES work_items
-               CHECK ((origin = 'agent') = (raised_by IS NOT NULL AND raised_run_id IS NOT NULL AND dedupe_key IS NOT NULL))
-               UNIQUE (raised_run_id)                                   -- one raise per run
-               UNIQUE (app, dedupe_key) WHERE state IN ('created','triaged','queued','running','in_review')
+               CHECK: the three raise columns are set exactly when origin = 'agent'
+               UNIQUE (raised_run_id)
+               UNIQUE (app, dedupe_key) WHERE the item is open
                TRIGGER: origin never changes; private never goes true -> false
   raise_occurrences: work_item_id, run_id, at; PRIMARY KEY (work_item_id, run_id)
   runs:        would_auto_merge boolean NULL, auto_merge_blockers text[] NULL
@@ -136,12 +136,12 @@ Caps and blocks are counted on read. `runs.tier` keeps its two-value check.
 
 ## 7. Safety invariants
 
-Tests are `inv-NN`; numbers continue v0.4 §7 and are provisional.
+Tests are `inv-NN`, continuing v0.4 §7.
 
 | # | Invariant | Enforced by | Test |
 |---|---|---|---|
 | 38 | An agent-raised item starts no run except triage until a person accepts, and its fix never auto-merges (agent requests 1, 2) | `origin`; accept is CLI-only; the `agent-raised` blocker | Unit: no trigger or `retry` queues it. E (av) |
-| 39 | Raise caps hold with no skill loaded | 3.1 order; counts read in the admitting transaction; the unique indexes | Table per check. Concurrent raises at the cap admit exactly the remainder. `0` refuses all. An occurrence uses no cap. E (aw) |
+| 39 | Raise caps hold with no skill loaded | 3.1 order; counts read in the admitting transaction; the unique indexes | Table per check. Concurrent raises at the cap admit exactly the remainder. E (aw) |
 | 40 | Evidence is re-run, never believed | 3.2; the label is set only by the check | Unit per kind and exit code; an `unverified` item is in no row or post. E (ax) |
 | 41 | Raised text is data | Mask and hidden-text scan; the fix starts from the accepted brief | Canary: raised text is in no argv, file, log row or span |
 | 42 | **A model can raise a change to more review, never lower it** | `tier` and `autoMergeReport` take no model output but the verify status; `private` and `origin` are one-way in the database | Property test: for fixed facts, every verify outcome gives a blocker set ⊇ the `pass` set and never a lower tier. A green status outside `require`, such as a vendor's approval (decision 45), removes no blocker. `private = false` is refused |
@@ -177,7 +177,7 @@ Tests are `inv-NN`; numbers continue v0.4 §7 and are provisional.
 
 ## 9. End-to-end scenarios
 
-After v0.4's (an) to (au), on the fakes with real Postgres:
+After v0.4's (au):
 - **(av)** A build step raises with a failing script. The item is `checked`, triaged, in `needsYou`; no run exists. `factory accept` starts one; its pull request reports `agent-raised` and merges only on approval.
 - **(aw)** Caps: a second raise in one run, a third in a day and, two days on, a fourth open item are each refused with their code; the two cap refusals write `raise.cap_hit`. A repeat key adds an occurrence. `close --reason wrong` blocks the key; day 91 admits it.
 - **(ax)** A raise with `exit 0` evidence and one with none: both `unverified`, the digest says `unverified: 2` and shows no row. Day 15: both `expired`; a private one stays.
@@ -193,12 +193,12 @@ After v0.4's (an) to (au), on the fakes with real Postgres:
    - **A red `code-health` forces full review**: one real pull request that adds a lint warning shows `required-status-not-green`.
    - **A change whose changed lines no test runs is never reported as "would auto-merge"**: one real code change with no test, and one in a repo without the job.
    - **A raise past its cap is refused**: a third real raise in a day returns `cap-per-day`, with its `guardrail` span in Langfuse.
-3. One real agent-raised item went from raise to merged fix through `factory accept`. One real `docs/**` change was reported `would` and merged by the owner's approval.
+3. One real agent-raised item reached a merged fix through `factory accept`; one real `docs/**` change was reported `would` and merged on the owner's approval.
 4. S5 is recorded. A run-log query over `merge.decision` shows no merge without the owner's approval.
 
 ## 11. What stays manual
 
-- Committing both workflows and their config under `.github/` in each app repo (the App has no `workflows` permission), and pinning tool versions.
+- Committing both workflows and their config under `.github/` in each app repo (the App has no `workflows` permission).
 - Setting `code-health` as a required status and the bypass list, where the forge plan allows.
 - Merging the Policy change that adds `code-health` to `require`, an `autoMerge` block for `docs/**`, and `raise` to `ceilings.tools`.
 - Deciding agent-raised items; reading the would-auto-merge counts (decision 46's calibration input); turning the clone ratchet on after a month.
@@ -216,7 +216,7 @@ After v0.4's (an) to (au), on the fakes with real Postgres:
 | # | Call | Recommendation |
 |---|---|---|
 | 1 | `diff-coverage` as a built-in rule, or only a name the Policy lists in `autoMerge.require` (business T3's wording) | Built in: decision 44 says "never", and a forgotten line must not open the door (value 5). Confirm before v0.7 |
-| 2 | Showing "would auto-merge" on the pull request | No: `status` and the digest only, so the review is not biased and the comparison in decision 46 stays clean |
+| 2 | Showing "would auto-merge" on the pull request | No: `status` and the digest only, so the review is not biased |
 | 3 | The command check proves "runs and fails", not "the finding is true" | Accept; a person still reads the brief |
 | 4 | The evidence script runs in the PoC VM, which holds the login (decision 55) | Accept inside decision 47's scope: the agent that wrote it ran there already. Revisit with v0.6 |
 | 5 | `private` cannot be cleared in v0.5 | Keep one-way until levels exist (v0.8) |
