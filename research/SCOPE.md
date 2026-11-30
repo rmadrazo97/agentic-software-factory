@@ -72,7 +72,7 @@ Everything the factory must cover, with a traffic light per item. Updated with e
 | Operations | On-call: who answers at 3 a.m. | 🟢 | F-020: working hours; the factory stops safely and queues work |
 | Client delivery | Handover and client understanding | 🟢 | F-022 |
 | Client delivery | Weekly heartbeat: 7–8 numbers instead of status reports | 🟢 | F-022 |
-| Client delivery | Proving value against the baseline | 🔴 | Q15 |
+| Client delivery | Proving value against the baseline | 🔴 | Q15 (research in progress) |
 | Client delivery | Installed factories after we leave | 🟢 | F-022, F-020 (client holds everything from week one; no-owner rule) |
 | Business | Two delivery lines on one core | 🟢 | ADR-0001 |
 | Business | Vendor neutrality | 🟢 | ADR-0002 |
