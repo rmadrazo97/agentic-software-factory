@@ -1,0 +1,197 @@
+// The loopback API (plan §10, decision 57): one `POST` route per HTTP action in the catalogue,
+// generated from `ACTIONS`, nothing else. Every request must:
+//   - arrive on 127.0.0.1 with a loopback `Host` header and no `Origin` (no browser, no rebinding);
+//   - carry the API bearer token (constant-time compare);
+//   - name a door (`x-asf-door: cli|slack`) that holds the action (`doorHolds`);
+//   - have a body that parses with the action's input schema.
+// Handlers come from the module named in `ACTION_OWNERS`; the output is validated with the
+// action's output schema before it is sent. Errors carry fixed text and codes only.
+import { createHash, timingSafeEqual } from 'node:crypto';
+import type { AddressInfo } from 'node:net';
+import {
+  ACTIONS,
+  type ActionName,
+  API_ERROR_STATUS,
+  ApiError,
+  type ApiErrorBody,
+  type ApiErrorCode,
+  DOOR_HEADER,
+  type DoorKind,
+  doorHolds,
+  HTTP_ACTION_NAMES,
+  type HttpActionName,
+  LOOPBACK_HOST,
+  mask,
+  ownerActor,
+  StoreConflictError,
+} from '@asf/api';
+import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest } from 'fastify';
+import { ACTION_OWNERS, type ActionHandler, type Caller, type Http, type ModuleName, type ServiceLogger } from './context.js';
+
+/** Largest request body: the biggest input is a request text (≤ 8000 chars) in JSON. */
+export const MAX_BODY_BYTES = 64 * 1024;
+const RULE_RE = /^[a-z0-9-]{1,64}$/;
+const HTTP_DOORS: readonly Caller['door'][] = ['cli', 'slack'];
+
+export interface HttpApiOptions {
+  apiToken: string;
+  owner: { login: string; id: number };
+  log: ServiceLogger;
+  /** Told when a door calls an action it does not hold (e.g. Slack calling `accept`), after the refusal. */
+  onDoorRefused?: (name: HttpActionName, door: Caller['door']) => Promise<void>;
+}
+
+export interface HttpApi {
+  /** The route table as one module sees it: it may register only the actions it owns. */
+  forModule(module: ModuleName): Http;
+  /** HTTP actions with no handler (the service refuses to start unless empty). */
+  missing(): HttpActionName[];
+  /** Binds 127.0.0.1:`port` (0: any free port). Refuses to listen with a handler missing. */
+  listen(port: number): Promise<string>;
+  close(): Promise<void>;
+  /** For tests: the Fastify instance (`inject`). */
+  readonly server: FastifyInstance;
+}
+
+export class HttpSetupError extends Error {
+  override readonly name = 'HttpSetupError';
+}
+
+function sha256(s: string): Buffer {
+  return createHash('sha256').update(s, 'utf8').digest();
+}
+
+function errorBody(code: ApiErrorCode, message: string, rule?: string): ApiErrorBody {
+  const safeRule = rule !== undefined && RULE_RE.test(rule) ? rule : undefined;
+  return { error: { code, message: mask(message).slice(0, 500), ...(safeRule ? { rule: safeRule } : {}) } };
+}
+
+function send(reply: FastifyReply, code: ApiErrorCode, message: string, rule?: string): FastifyReply {
+  return reply.code(API_ERROR_STATUS[code]).type('application/json').send(errorBody(code, message, rule));
+}
+
+/** `127.0.0.1:<port>` or `localhost:<port>` (DNS-rebinding guard). */
+function loopbackHost(host: string | undefined, port: number): boolean {
+  if (host === undefined) return false;
+  return host === `${LOOPBACK_HOST}:${port}` || host === `localhost:${port}`;
+}
+
+export function createHttpApi(o: HttpApiOptions): HttpApi {
+  const tokenDigest = sha256(o.apiToken);
+  const handlers = new Map<HttpActionName, ActionHandler<HttpActionName>>();
+  let boundPort = -1;
+
+  const app = Fastify({
+    logger: false,
+    bodyLimit: MAX_BODY_BYTES,
+    forceCloseConnections: true,
+    return503OnClosing: true,
+    // Bodies are parsed only by the action's Zod schema; no prototype keys survive JSON.parse.
+    onProtoPoisoning: 'error',
+    onConstructorPoisoning: 'error',
+  });
+
+  // Before any body is read: loopback, no browser, bearer token, door header.
+  app.addHook('onRequest', async (req, reply) => {
+    if (req.socket.remoteAddress !== LOOPBACK_HOST && req.socket.remoteAddress !== '::ffff:127.0.0.1') {
+      return send(reply, 'forbidden', 'loopback only', 'not-loopback');
+    }
+    if (!loopbackHost(req.headers.host, boundPort)) return send(reply, 'forbidden', 'bad host header', 'host');
+    if (req.headers.origin !== undefined) return send(reply, 'forbidden', 'browser requests are refused', 'origin');
+    const auth = req.headers.authorization;
+    const m = typeof auth === 'string' ? /^Bearer ([^\s]+)$/.exec(auth) : null;
+    if (!m?.[1] || !timingSafeEqual(sha256(m[1]), tokenDigest)) {
+      return send(reply, 'unauthorized', 'missing or bad API token');
+    }
+    return undefined;
+  });
+
+  app.setNotFoundHandler((_req, reply) => send(reply, 'not-found', 'no such action'));
+
+  app.setErrorHandler((err: unknown, _req, reply) => {
+    const e = err as { statusCode?: number; code?: string; name?: string };
+    if (typeof e.statusCode === 'number' && e.statusCode >= 400 && e.statusCode < 500) {
+      if (e.statusCode === 413) return send(reply, 'invalid-input', 'request body too large', 'too-large');
+      return send(reply, 'invalid-input', 'request body is not valid JSON', 'bad-body');
+    }
+    o.log.error('http.error', { error: typeof e.name === 'string' ? e.name : 'unknown' });
+    return send(reply, 'internal', 'internal error');
+  });
+
+  for (const name of HTTP_ACTION_NAMES) {
+    const def = ACTIONS[name];
+    app.post(def.path as string, async (req: FastifyRequest, reply: FastifyReply) => {
+      const started = Date.now();
+      const doorHeader = req.headers[DOOR_HEADER];
+      const door = HTTP_DOORS.find((d) => d === doorHeader);
+      if (door === undefined) return send(reply, 'forbidden', 'unknown door', 'door');
+      if (!doorHolds(door as DoorKind, name as ActionName)) {
+        o.log.warn('http.door_refused', { action: name, door });
+        await o.onDoorRefused?.(name, door).catch(() => o.log.error('http.door_refused_log_failed'));
+        return send(reply, 'forbidden', `the ${door} door does not hold ${name}`, 'door');
+      }
+      const handler = handlers.get(name);
+      if (!handler) return send(reply, 'unavailable', 'action not available', 'no-handler');
+
+      const input = def.input.safeParse(req.body ?? {});
+      if (!input.success) {
+        const fields = [...new Set(input.error.issues.map((i) => i.path.join('.') || '(body)'))].slice(0, 10);
+        return send(reply, 'invalid-input', `invalid input: ${fields.join(', ')}`, 'schema');
+      }
+      const caller: Caller = { door, owner: { ...o.owner }, actor: ownerActor(o.owner.id, door) };
+      try {
+        const out = await handler(input.data as never, caller);
+        const checked = def.output.safeParse(out);
+        if (!checked.success) {
+          o.log.error('http.bad_output', { action: name });
+          return send(reply, 'internal', 'internal error', 'bad-output');
+        }
+        o.log.info('http.ok', { action: name, door, ms: Date.now() - started });
+        return reply.code(200).type('application/json').send(checked.data);
+      } catch (e) {
+        if (e instanceof ApiError) {
+          o.log.info('http.refused', { action: name, door, code: e.code, rule: e.rule ?? null });
+          return send(reply, e.code, e.message, e.rule);
+        }
+        if (e instanceof StoreConflictError) {
+          o.log.info('http.conflict', { action: name, door, code: e.code });
+          return e.code === 'not-found'
+            ? send(reply, 'not-found', 'not found')
+            : send(reply, 'conflict', 'state changed; try again', e.code);
+        }
+        o.log.error('http.handler_failed', { action: name, door, error: e instanceof Error ? e.name : 'unknown' });
+        return send(reply, 'internal', 'internal error');
+      }
+    });
+  }
+
+  return {
+    server: app,
+    forModule(module: ModuleName): Http {
+      return {
+        handle<N extends HttpActionName>(name: N, handler: ActionHandler<N>): void {
+          if (!HTTP_ACTION_NAMES.includes(name)) throw new HttpSetupError(`${String(name)} is not an HTTP action`);
+          if (ACTION_OWNERS[name] !== module) {
+            throw new HttpSetupError(`${name} belongs to ${ACTION_OWNERS[name]}, not ${module}`);
+          }
+          if (handlers.has(name)) throw new HttpSetupError(`${name} has a handler already`);
+          handlers.set(name, handler as unknown as ActionHandler<HttpActionName>);
+        },
+      };
+    },
+    missing: () => HTTP_ACTION_NAMES.filter((n) => !handlers.has(n)),
+    async listen(port: number): Promise<string> {
+      const missing = HTTP_ACTION_NAMES.filter((n) => !handlers.has(n));
+      if (missing.length > 0) throw new HttpSetupError(`no handler for ${missing.join(', ')}`);
+      await app.listen({ host: LOOPBACK_HOST, port, exclusive: true });
+      const addr = app.server.address() as AddressInfo;
+      if (addr.address !== LOOPBACK_HOST) {
+        await app.close();
+        throw new HttpSetupError('the API is not bound to loopback');
+      }
+      boundPort = addr.port;
+      return `http://${LOOPBACK_HOST}:${addr.port}`;
+    },
+    close: () => app.close(),
+  };
+}

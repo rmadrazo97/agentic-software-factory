@@ -44,7 +44,11 @@ export function requestApp(
     // `request`, an unknown target. The API answer names the real rule.
     return {
       ok: false,
-      refusal: { check: 'unknown-app', rule: 'trigger-not-allowed', message: 'the app does not allow the request trigger' },
+      refusal: {
+        check: 'unknown-app',
+        rule: 'trigger-not-allowed',
+        message: 'the app does not allow the request trigger',
+      },
     };
   }
   return { ok: true, repo: entry.repo };

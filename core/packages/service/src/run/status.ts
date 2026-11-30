@@ -1,0 +1,192 @@
+// The `status` action (plan §10): factory health and open items, or one item with its brief,
+// run, step, elapsed time and log events. Codes, IDs, counts and masked titles only.
+import {
+  ACCEPTABLE_ROUTES,
+  type ActionInput,
+  type ActionOutput,
+  ApiError,
+  type Brief,
+  type BriefView,
+  OPEN_ITEM_STATES,
+  type OpenItemRow,
+  type Repo,
+  type Run,
+  type RunLogEntry,
+  type RunLogEntryWire,
+  type WorkItem,
+} from '@asf/api';
+import type { ServiceContext } from '../context.js';
+import { utcDayStart } from './limits.js';
+
+export type FactoryStatus = Extract<ActionOutput<'status'>, { kind: 'factory' }>;
+export type ItemStatus = Extract<ActionOutput<'status'>, { kind: 'item' }>;
+export type FactoryHealth = FactoryStatus['health'];
+
+/** WP-10's `health.ts` supplies the real one (VM probe, harness pin, CI check per app). */
+export type HealthProvider = (ctx: ServiceContext) => Promise<FactoryHealth>;
+
+const EVENTS_PER_PAGE = 200;
+const ISO_DATE = /^\d{4}-\d{2}-\d{2}/;
+
+export async function status(ctx: ServiceContext, input: ActionInput<'status'>, health: HealthProvider) {
+  return input.key === undefined ? factoryStatus(ctx, health) : itemStatus(ctx, input.key, input.sinceLogId);
+}
+
+async function factoryStatus(ctx: ServiceContext, health: HealthProvider): Promise<FactoryStatus> {
+  const state = await ctx.store.getFactoryState();
+  const used = await ctx.store.countRunsStartedSince(utcDayStart(ctx.clock.now()));
+  const running = await ctx.store.getRunningStep();
+  const liveItem = running ? await ctx.store.getWorkItem(running.workItemId) : null;
+  const open = await ctx.store.listWorkItems({ states: OPEN_ITEM_STATES, limit: 200 });
+  const items: OpenItemRow[] = [];
+  for (const item of open) items.push((await itemRow(ctx, item)).row);
+  return {
+    kind: 'factory',
+    health: await health(ctx),
+    paused: state.paused,
+    pauseReason: state.pauseReason,
+    dailyRuns: { used, cap: ctx.config.dailyRunCap },
+    liveStep:
+      running && liveItem ? { key: liveItem.key, kind: running.kind, startedAt: running.startedAt.toISOString() } : null,
+    items,
+  };
+}
+
+async function itemStatus(ctx: ServiceContext, key: string, sinceLogId: number | undefined): Promise<ItemStatus> {
+  const item = await ctx.store.getWorkItemByKey(key);
+  if (!item) throw new ApiError('not-found', 'no such item', 'unknown-key');
+  const { row, run, brief } = await itemRow(ctx, item);
+  const steps = await ctx.store.listSteps({ workItemId: item.id });
+  const step = steps.reduce<(typeof steps)[number] | null>((a, s) => (a === null || s.seq > a.seq ? s : a), null);
+  const events = await ctx.store.listLog({
+    workItemId: item.id,
+    ...(sinceLogId !== undefined ? { afterId: sinceLogId } : {}),
+    limit: EVENTS_PER_PAGE,
+  });
+  let elapsedMs = run?.wallMs ?? 0;
+  if (run && step && step.runId === run.id && step.state === 'running') {
+    elapsedMs += Math.max(0, ctx.clock.now().getTime() - step.startedAt.getTime());
+  }
+  return {
+    kind: 'item',
+    item: { ...row, route: item.route, createdAt: item.createdAt.toISOString() },
+    brief: brief ? briefView(brief) : null,
+    run: run
+      ? {
+          id: run.id,
+          state: run.state,
+          waitKind: run.waitKind,
+          reason: run.reason,
+          branch: run.branch,
+          prNumber: run.prNumber,
+          prUrl: row.prUrl,
+          tier: run.tier,
+          fixSteps: run.fixSteps,
+          turns: run.turns,
+          harnessVersion: run.harnessVersion,
+          modelId: run.modelId,
+          createdAt: run.createdAt.toISOString(),
+          elapsedMs: Math.round(elapsedMs),
+        }
+      : null,
+    step: step
+      ? {
+          kind: step.kind,
+          seq: step.seq,
+          state: step.state,
+          startedAt: step.startedAt.toISOString(),
+          endedAt: step.endedAt?.toISOString() ?? null,
+        }
+      : null,
+    events: events.map(wireEvent),
+    lastLogId: events.at(-1)?.id ?? sinceLogId ?? 0,
+  };
+}
+
+async function itemRow(
+  ctx: ServiceContext,
+  item: WorkItem,
+): Promise<{ row: OpenItemRow; run: Run | null; brief: Brief | null }> {
+  const run = (await ctx.store.listRuns({ workItemId: item.id, limit: 1 }))[0] ?? null;
+  const brief = await ctx.store.getLatestBrief(item.id);
+  const repo = ctx.factory.current()?.apps[item.app]?.repo ?? null;
+  return {
+    run,
+    brief,
+    row: {
+      key: item.key,
+      app: item.app,
+      state: item.state,
+      reason: run?.reason ?? null,
+      title: brief?.body.title ?? null,
+      runState: run?.state ?? null,
+      waitKind: run?.waitKind ?? null,
+      tier: run?.tier ?? null,
+      prNumber: run?.prNumber ?? null,
+      prUrl: run?.prNumber && repo ? prUrl(repo, run.prNumber) : null,
+      updatedAt: item.updatedAt.toISOString(),
+    },
+  };
+}
+
+export function prUrl(repo: Repo, n: number): string {
+  return `https://github.com/${encodeURIComponent(repo.owner)}/${encodeURIComponent(repo.name)}/pull/${n}`;
+}
+
+function briefView(b: Brief): BriefView {
+  return {
+    ...b.body,
+    version: b.version,
+    status: b.status,
+    sha256: b.sha256,
+    acceptable: ACCEPTABLE_ROUTES.includes(b.body.route),
+    expiresAt: b.expiresAt.toISOString(),
+  };
+}
+
+function wireEvent(e: RunLogEntry): RunLogEntryWire {
+  return {
+    id: e.id,
+    at: e.at.toISOString(),
+    event: e.event,
+    decision: e.decision,
+    reason: e.reason,
+    actor: e.actor,
+    runId: e.runId,
+    stepId: e.stepId,
+    data: { ...e.data },
+  };
+}
+
+/**
+ * Health from what the run module can see without probing: Postgres, the applied config and
+ * the pin it names. VM, found harness version and CI check read `unknown` until WP-10's provider
+ * replaces this (fail visible, never a false "ok").
+ */
+export const basicHealth: HealthProvider = async (ctx) => {
+  let postgres: FactoryHealth['postgres'] = { status: 'ok' };
+  let applied: string | null = null;
+  let lastFailed: string | null = null;
+  try {
+    await ctx.store.ping();
+    const s = await ctx.store.getFactoryState();
+    applied = s.appliedCommit;
+    lastFailed = s.lastFailedCommit;
+  } catch {
+    postgres = { status: 'fail', rule: 'postgres-unreachable' };
+  }
+  const current = ctx.factory.current();
+  const confirmed = ctx.config.extraUsageOffConfirmedAt;
+  return {
+    postgres,
+    vm: { status: 'unknown' },
+    harnessPin: { status: 'unknown', pinned: current?.runner.harness.version ?? null, found: null },
+    config: {
+      ...(current ? { status: 'ok' as const } : { status: 'fail' as const, rule: 'no-applied-config' }),
+      appliedCommit: applied,
+      lastFailedCommit: lastFailed,
+    },
+    ciCheck: [],
+    extraUsageOffConfirmedAt: confirmed && ISO_DATE.test(confirmed) ? confirmed.slice(0, 10) : null,
+  };
+};

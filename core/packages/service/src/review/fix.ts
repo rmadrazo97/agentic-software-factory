@@ -1,0 +1,159 @@
+// A fix step (plan §6, §12; D16): red checks or the owner's "request changes" start one, within
+// the run's budget of two. The step runs on the branch head, publishes what exists, and the run
+// goes back to waiting on CI (then verify again).
+import {
+  type EffectiveConfig,
+  type FixInput,
+  FixInputSchema,
+  type LogEntryInput,
+  mask,
+  type Pr,
+  type Repo,
+  type Run,
+  STEP_LIMITS,
+  StepReportSchema,
+  StoreConflictError,
+  type WorkItem,
+} from '@asf/api';
+import type { Review } from '@asf/seams';
+import type { ServiceContext } from '../context.js';
+import { inline } from './render.js';
+import { type Check, fixAllowed } from './rules.js';
+import {
+  briefInput,
+  budgetLeftMs,
+  chargeStep,
+  DAY_MS,
+  errorName,
+  failRun,
+  publishReason,
+  runRow,
+  runStep,
+  SERVICE,
+  TEXT_EXPIRY_DAYS,
+} from './steps.js';
+
+export interface FixRequest {
+  run: Run;
+  item: WorkItem;
+  pr: Pr;
+  repo: Repo;
+  config: EffectiveConfig;
+  cause: 'checks' | 'review';
+  failedChecks: readonly Check[];
+  /** The owner's changes-requested review (cause `review`). */
+  review?: Review;
+  /** Log rows to write in the same transaction as the fix start (newly seen reviews). */
+  extraLog?: readonly LogEntryInput[];
+}
+
+/** Cut to `max` UTF-16 units without splitting a surrogate pair. */
+function cut(text: string, max: number): string {
+  if (text.length <= max) return text;
+  const end = /[\uD800-\uDBFF]/.test(text.charAt(max - 1)) ? max - 1 : max;
+  return text.slice(0, end);
+}
+
+export async function startFix(ctx: ServiceContext, f: FixRequest): Promise<void> {
+  const { run } = f;
+  const seen = f.extraLog ?? [];
+  const endWith = async (reason: 'checks' | 'limit' | 'harness') => {
+    for (const row of seen) await ctx.store.appendLog(row);
+    await failRun(ctx, run.id, reason);
+  };
+  if (!fixAllowed(run.fixSteps)) return endWith('checks');
+  const budgetMs = budgetLeftMs(run, f.config.runner.timeoutMinutes);
+  if (budgetMs <= 0) return endWith('limit');
+  const brief = await ctx.store.getBrief(run.briefId);
+  if (!brief || !run.headSha) return endWith('harness');
+
+  const now = ctx.clock.now();
+  const reviewText = f.review ? cut(mask(f.review.body), STEP_LIMITS.reviewText) : undefined;
+  if (reviewText !== undefined) {
+    await ctx.store.putText('review_text', reviewText, new Date(now.getTime() + TEXT_EXPIRY_DAYS * DAY_MS));
+  }
+  const input: FixInput = FixInputSchema.parse({
+    kind: 'fix',
+    key: f.item.key,
+    app: run.app,
+    brief: briefInput(brief.body),
+    failedChecks: f.failedChecks
+      .slice(0, STEP_LIMITS.failedChecksMax)
+      .map((c) => ({ name: inline(c.name, STEP_LIMITS.checkName) || 'check', conclusion: c.status })),
+    ...(reviewText !== undefined ? { reviewText } : {}),
+  });
+
+  const fixSteps = run.fixSteps + 1;
+  try {
+    await ctx.store.tx(async (q) => {
+      // The review that asked for this fix is recorded with it, so it is acted on exactly once.
+      for (const row of seen) await q.appendLog(row);
+      await q.moveRun(run.id, {
+        from: 'waiting',
+        to: 'running',
+        actor: SERVICE,
+        ...(f.item.state === 'in_review' ? { item: { from: 'in_review' as const, to: 'running' as const } } : {}),
+      });
+      await q.updateRun(run.id, { fixSteps });
+      await q.appendLog({
+        ...runRow(run),
+        event: 'fix.started',
+        data: { cause: f.cause, fixSteps },
+        decision: 'ok',
+      });
+    });
+  } catch (err) {
+    if (err instanceof StoreConflictError) return; // killed or moved meanwhile
+    throw err;
+  }
+
+  const outcome = await runStep(ctx, {
+    kind: 'fix',
+    workItemId: run.workItemId,
+    runId: run.id,
+    stdinText: ctx.pack.stdin.fix,
+    input,
+    checkout: { repo: f.repo, commit: run.headSha },
+    budgetMs,
+  });
+  if (outcome.kind === 'refused') return failRun(ctx, run.id, outcome.reason);
+  const { result } = outcome;
+  await chargeStep(ctx, run.id, result);
+
+  // On timeout or kill the service still publishes what exists (§7), then ends the run.
+  let refused: ReturnType<typeof publishReason> | null = null;
+  if (result.worktree) {
+    try {
+      const p = await ctx.publisher.publishStep(run.id, result.stepId, result.worktree);
+      if (p.kind === 'refused') refused = publishReason(p.check);
+    } catch (err) {
+      ctx.log.warn('review.publish_error', { runId: run.id, error: errorName(err) });
+      if (!result.killed) return failRun(ctx, run.id, 'interrupted');
+    }
+  }
+  if (result.killed) return; // RunControl already cancelled the run
+  if (refused) return failRun(ctx, run.id, refused);
+  if (result.timedOut) return failRun(ctx, run.id, 'limit');
+  const report = result.result.ok ? StepReportSchema.safeParse(result.result.structured) : null;
+  if (!report?.success) return failRun(ctx, run.id, 'harness');
+
+  const summary = mask(report.data.summary);
+  await ctx.store.putText('report', summary, new Date(now.getTime() + TEXT_EXPIRY_DAYS * DAY_MS));
+  const tests = report.data.testsRun.map((t) => `- ${t.passed ? 'passed' : 'failed'}: \`${inline(t.command, 300).replace(/`/g, "'")}\``);
+  const body = [
+    `### Fix step ${fixSteps} · ${f.item.key} · run ${run.id}`,
+    `Cause: ${f.cause === 'checks' ? 'red checks' : 'changes requested'}.`,
+    '',
+    "**Agent's claim (not verified)**",
+    '',
+    `> ${inline(summary, STEP_LIMITS.reportSummary)}`,
+    ...(tests.length > 0 ? ['', ...tests] : []),
+  ].join('\n');
+  await ctx.forge.comment(f.repo, f.pr.number, body).catch(() => ctx.log.warn('review.comment_failed', { runId: run.id }));
+
+  try {
+    await ctx.store.moveRun(run.id, { from: 'running', to: 'waiting', waitKind: 'ci', actor: SERVICE });
+  } catch (err) {
+    if (!(err instanceof StoreConflictError)) throw err;
+  }
+}

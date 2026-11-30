@@ -2,8 +2,17 @@
 // data by the pack; no tool, no checkout, no run row. Output: a `DraftBrief`, validated with its
 // Zod shape, masked, and validated again. Anything else fails the item: a bad output is never
 // repaired, truncated or guessed.
-import { briefSha256, DRAFT_BRIEF_EXPIRY_DAYS, type DraftBrief, DraftBriefSchema, type RunReason, type WorkItem } from '@asf/api';
-import { type RunStepResult, StartRefused, type ServiceContext } from '../context.js';
+import {
+  briefSha256,
+  DRAFT_BRIEF_EXPIRY_DAYS,
+  type DraftBrief,
+  DraftBriefSchema,
+  type Mask,
+  type RunReason,
+  StoreConflictError,
+  type WorkItem,
+} from '@asf/api';
+import { type RunStepResult, type ServiceContext, StartRefused } from '../context.js';
 import { DAY_MS, requestApp } from './common.js';
 
 /** Wall-clock budget for one triage step (two turns, no tools), capped by the Runner's timeout. */
@@ -18,19 +27,19 @@ export type TriageOutcome =
  * The step result to an outcome. Pure. The order matters: a killed or timed-out step fails even
  * if it printed something that parses.
  */
-export function triageOutcome(r: Pick<RunStepResult, 'result' | 'timedOut' | 'killed'>): TriageOutcome {
+export function triageOutcome(r: Pick<RunStepResult, 'result' | 'timedOut' | 'killed'>, mask: Mask): TriageOutcome {
   if (r.killed) return { kind: 'cancelled', reason: 'killed' };
   if (r.timedOut) return { kind: 'failed', reason: 'limit' };
   if (!r.result.ok || r.result.structured === undefined) return { kind: 'failed', reason: 'harness' };
   const first = DraftBriefSchema.safeParse(r.result.structured);
   if (!first.success) return { kind: 'failed', reason: 'harness' };
   // Mask every string, then check the shape again: masking can lengthen a field past its cap.
-  const masked = DraftBriefSchema.safeParse(maskBrief(first.data));
+  const masked = DraftBriefSchema.safeParse(maskBrief(first.data, mask));
   if (!masked.success) return { kind: 'failed', reason: 'harness' };
   return { kind: 'draft', body: masked.data, sha256: briefSha256(masked.data) };
 }
 
-function maskBrief(b: DraftBrief, mask: (s: string) => string = defaultMask): DraftBrief {
+function maskBrief(b: DraftBrief, mask: Mask): DraftBrief {
   return {
     route: b.route,
     title: mask(b.title),
@@ -38,13 +47,6 @@ function maskBrief(b: DraftBrief, mask: (s: string) => string = defaultMask): Dr
     acceptance: b.acceptance.map(mask),
     questions: b.questions.map(mask),
   };
-}
-
-let defaultMask: (s: string) => string = (s) => s;
-
-/** Wires the service's one `mask` into `triageOutcome` (set once by the module). */
-export function useMask(mask: (s: string) => string): void {
-  defaultMask = mask;
 }
 
 const START_REFUSED_REASON: Record<StartRefused['check'], RunReason> = {
@@ -105,27 +107,43 @@ async function runTriage(ctx: ServiceContext, item: WorkItem, maskedText: string
     }
     return;
   }
-  const outcome = triageOutcome(result);
+  const outcome = triageOutcome(result, ctx.mask);
   if (outcome.kind === 'failed') {
     ctx.log.warn('intake.triage.failed', { key: item.key, reason: outcome.reason });
     await fail(ctx, item, outcome.reason);
     return;
   }
   if (outcome.kind === 'cancelled') {
-    await ctx.store.moveItem(item.id, { from: 'created', to: 'cancelled', reason: 'killed', actor: 'service' });
+    await moved(ctx, item, () =>
+      ctx.store.moveItem(item.id, { from: 'created', to: 'cancelled', reason: 'killed', actor: 'service' }),
+    );
     return;
   }
   const now = ctx.clock.now();
-  await ctx.store.insertDraftBrief({
-    workItemId: item.id,
-    body: outcome.body,
-    sha256: outcome.sha256,
-    expiresAt: new Date(now.getTime() + DRAFT_BRIEF_EXPIRY_DAYS * DAY_MS),
-    actor: 'service',
-  });
+  await moved(ctx, item, () =>
+    ctx.store.insertDraftBrief({
+      workItemId: item.id,
+      body: outcome.body,
+      sha256: outcome.sha256,
+      expiresAt: new Date(now.getTime() + DRAFT_BRIEF_EXPIRY_DAYS * DAY_MS),
+      actor: 'service',
+    }),
+  );
   ctx.log.info('intake.triage.drafted', { key: item.key, route: outcome.body.route });
 }
 
 async function fail(ctx: ServiceContext, item: WorkItem, reason: RunReason): Promise<void> {
-  await ctx.store.moveItem(item.id, { from: 'created', to: 'failed', reason, actor: 'service' });
+  await moved(ctx, item, () =>
+    ctx.store.moveItem(item.id, { from: 'created', to: 'failed', reason, actor: 'service' }),
+  );
+}
+
+/** The item may have moved meanwhile (e.g. cancelled): the store refused and wrote nothing. */
+async function moved(ctx: ServiceContext, item: WorkItem, write: () => Promise<unknown>): Promise<void> {
+  try {
+    await write();
+  } catch (e) {
+    if (!(e instanceof StoreConflictError)) throw e;
+    ctx.log.warn('intake.triage.item-moved', { key: item.key, code: e.code });
+  }
 }

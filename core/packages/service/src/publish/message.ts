@@ -1,0 +1,80 @@
+// Commit message and pull-request text (§7 steps 6–7, invariant 15). Every string that came
+// from a person or a model is masked; the commit subject is one line; trailers carry only the
+// key and the run ID (no agent text). In the PR body, brief and agent text sit inside code
+// fences, so they cannot render as links, images or @-mentions.
+import { type DraftBrief, type Mask, type StepKind, type StepReport, TRAILER_REFS, TRAILER_RUN } from '@asf/api';
+
+export const SUBJECT_MAX = 72;
+export const PR_TITLE_MAX = 120;
+
+/** One line: control characters and line breaks become spaces, runs of spaces collapse. */
+export function oneLine(text: string, max: number): string {
+  let flat = '';
+  for (const ch of text) {
+    const c = ch.codePointAt(0) as number;
+    flat += c < 0x20 || c === 0x7f || c === 0x2028 || c === 0x2029 ? ' ' : ch;
+  }
+  flat = flat.replace(/\s+/gu, ' ').trim();
+  const chars = [...flat];
+  return chars.length <= max ? flat : `${chars.slice(0, max - 1).join('')}…`;
+}
+
+export function commitMessage(i: {
+  key: string;
+  runId: string;
+  kind: StepKind;
+  title: string | null;
+  changed: number;
+  mask: Mask;
+}): string {
+  const title = i.title ? oneLine(i.mask(i.title), SUBJECT_MAX - i.key.length - 2) : `${i.kind} step`;
+  return [
+    `${i.key}: ${title}`,
+    '',
+    `Factory ${i.kind} step; ${i.changed} path(s) changed.`,
+    '',
+    `${TRAILER_REFS}: ${i.key}`,
+    `${TRAILER_RUN}: ${i.runId}`,
+    '',
+  ].join('\n');
+}
+
+export function prTitle(i: { key: string; title: string | null; mask: Mask }): string {
+  const title = i.title ? oneLine(i.mask(i.title), PR_TITLE_MAX - i.key.length - 2) : 'factory change';
+  return `${i.key}: ${title}`;
+}
+
+/** A fenced block whose fence is longer than any backtick run inside `text`. */
+export function fenced(text: string): string {
+  const longest = Math.max(0, ...[...text.matchAll(/`+/gu)].map((m) => m[0].length));
+  const fence = '`'.repeat(Math.max(3, longest + 1));
+  return `${fence}text\n${text}\n${fence}`;
+}
+
+export function prBody(i: {
+  key: string;
+  runId: string;
+  kind: StepKind;
+  brief: DraftBrief | null;
+  report: StepReport | null;
+  changed: number;
+  mask: Mask;
+}): string {
+  const m = i.mask;
+  const parts: string[] = [`Factory run for **${i.key}** (run \`${i.runId}\`).`, ''];
+  if (i.brief) {
+    parts.push('### Brief', '', fenced(m(i.brief.intent)), '', '### Acceptance', '');
+    parts.push(fenced(i.brief.acceptance.map((a, n) => `${n + 1}. ${oneLine(m(a), 300)}`).join('\n')), '');
+  }
+  parts.push(`Last step: \`${i.kind}\`, ${i.changed} path(s) changed.`, '');
+  if (i.report) {
+    parts.push("### Agent's claim (not verified)", '', fenced(m(i.report.summary)));
+    if (i.report.testsRun.length > 0) {
+      const tests = i.report.testsRun.map((t) => `${t.passed ? 'passed' : 'failed'}: ${oneLine(m(t.command), 200)}`);
+      parts.push('', fenced(tests.join('\n')));
+    }
+    parts.push('');
+  }
+  parts.push('Review this change before approving. The factory merges only on the owner’s approval of the head.');
+  return parts.join('\n');
+}

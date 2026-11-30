@@ -1,0 +1,150 @@
+import { chmod, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import {
+  checkPostgresUrl,
+  loadServiceConfig,
+  parseServiceConfig,
+  readApiToken,
+  readPrivateFile,
+  ServiceConfigError,
+} from './config.js';
+
+const VALID = {
+  controlRepo: 'octo/my-app',
+  owner: { login: 'octo', id: 4242 },
+  githubApp: { appId: 12, clientId: 'Iv1.abc123', privateKeyPath: '/home/octo/.config/asf/app.pem' },
+  postgres: { url: 'postgresql://asf@localhost/asf?host=/home/octo/.local/state/asf/pg' },
+  vm: { sshTarget: 'asf-ctl@lima-asf', sshKeyPath: '/home/octo/.lima/_config/user' },
+  harnessBinaryPath: '/opt/asf/harness/2.1.7/claude',
+  apiTokenPath: '/home/octo/.config/asf/api-token',
+};
+
+let dir: string;
+beforeAll(async () => {
+  dir = await mkdtemp(join(tmpdir(), 'asf-wp10-config-'));
+});
+afterAll(async () => {
+  await rm(dir, { recursive: true, force: true });
+});
+
+async function file(name: string, content: string, mode = 0o600): Promise<string> {
+  const p = join(dir, name);
+  await writeFile(p, content);
+  await chmod(p, mode);
+  return p;
+}
+
+function codeOf(fn: () => unknown): string | null {
+  try {
+    fn();
+    return null;
+  } catch (e) {
+    return e instanceof ServiceConfigError ? e.code : 'other';
+  }
+}
+
+describe('parseServiceConfig', () => {
+  it('fills defaults and splits owner/name', () => {
+    const c = parseServiceConfig(VALID);
+    expect(c.controlRepo).toEqual({ owner: 'octo', name: 'my-app' });
+    expect(c.ports).toEqual({ api: 7461, mcp: 7462 });
+    expect(c.dailyRunCap).toBe(10);
+    expect(c.extraUsageOffConfirmedAt).toBeNull();
+    expect(c.environment).toBe('local');
+    expect(c.workerId).toMatch(/^[A-Za-z0-9-]+$/);
+  });
+
+  it('refuses a control repo outside the owner account (decision 47)', () => {
+    expect(codeOf(() => parseServiceConfig({ ...VALID, controlRepo: 'someone/else' }))).toBe('not-owner-repo');
+  });
+
+  it('refuses unknown keys and inline secrets', () => {
+    expect(codeOf(() => parseServiceConfig({ ...VALID, apiToken: 'x'.repeat(40) }))).toBe('invalid');
+    expect(codeOf(() => parseServiceConfig({ ...VALID, githubApp: { ...VALID.githubApp, privateKey: 'pem' } }))).toBe(
+      'invalid',
+    );
+  });
+
+  it('refuses relative paths, equal ports and a bad extra-usage date', () => {
+    expect(codeOf(() => parseServiceConfig({ ...VALID, apiTokenPath: 'api-token' }))).toBe('invalid');
+    expect(codeOf(() => parseServiceConfig({ ...VALID, ports: { api: 9000, mcp: 9000 } }))).toBe('invalid');
+    expect(codeOf(() => parseServiceConfig({ ...VALID, extraUsageOffConfirmedAt: 'yesterday' }))).toBe('invalid');
+    expect(parseServiceConfig({ ...VALID, extraUsageOffConfirmedAt: '2026-11-30' }).extraUsageOffConfirmedAt).toBe(
+      '2026-11-30',
+    );
+  });
+
+  it('names fields, never values, in its error', () => {
+    try {
+      parseServiceConfig({ ...VALID, vm: { sshTarget: 'ghp_secretvalue123', sshKeyPath: '/k' } });
+      expect.unreachable();
+    } catch (e) {
+      expect((e as ServiceConfigError).fields).toContain('vm.sshTarget');
+      expect((e as Error).message).not.toContain('ghp_secretvalue123');
+    }
+  });
+});
+
+describe('checkPostgresUrl', () => {
+  it('accepts a unix socket or loopback, refuses remote hosts and passwords', () => {
+    expect(checkPostgresUrl('postgresql://postgres@localhost:5432/postgres?host=/tmp/pg')).toBeNull();
+    expect(checkPostgresUrl('postgres://asf@127.0.0.1/asf')).toBeNull();
+    expect(checkPostgresUrl('postgres://asf@db.example.com/asf')).not.toBeNull();
+    expect(checkPostgresUrl('postgres://asf:hunter2@localhost/asf')).not.toBeNull();
+    expect(checkPostgresUrl('postgres://asf@localhost/asf?host=relative')).not.toBeNull();
+    expect(checkPostgresUrl('mysql://localhost/x')).not.toBeNull();
+    expect(codeOf(() => parseServiceConfig({ ...VALID, postgres: { url: 'postgres://a:b@localhost/x' } }))).toBe(
+      'postgres-url',
+    );
+  });
+});
+
+describe('loadServiceConfig', () => {
+  const yaml = [
+    'controlRepo: octo/my-app',
+    'owner: { login: octo, id: 4242 }',
+    'githubApp: { appId: 12, clientId: Iv1.abc123, privateKeyPath: ~/.config/asf/app.pem }',
+    'postgres: { url: "postgresql://asf@localhost/asf?host=/run/asf-pg" }',
+    'vm: { sshTarget: asf-ctl@lima-asf, sshKeyPath: ~/.lima/_config/user }',
+    'harnessBinaryPath: /opt/asf/harness/2.1.7/claude',
+    'extraUsageOffConfirmedAt: 2026-11-30',
+    '',
+  ].join('\n');
+
+  it('reads a 0600 file, expands ~ and defaults the token path', async () => {
+    const p = await file('service.yaml', yaml);
+    const c = await loadServiceConfig(p, '/home/octo');
+    expect(c.githubApp.privateKeyPath).toBe('/home/octo/.config/asf/app.pem');
+    expect(c.apiTokenPath).toBe('/home/octo/.config/asf/api-token');
+    expect(c.extraUsageOffConfirmedAt).toBe('2026-11-30');
+  });
+
+  it('refuses a file wider than 0600', async () => {
+    const p = await file('wide.yaml', yaml, 0o644);
+    await expect(loadServiceConfig(p, '/home/octo')).rejects.toMatchObject({ code: 'mode' });
+  });
+
+  it('refuses YAML aliases and duplicate keys', async () => {
+    const p = await file('dup.yaml', `${yaml}dailyRunCap: 3\ndailyRunCap: 4\n`);
+    await expect(loadServiceConfig(p, '/home/octo')).rejects.toMatchObject({ code: 'yaml' });
+  });
+
+  it('refuses a missing file and a symlink', async () => {
+    await expect(loadServiceConfig(join(dir, 'nope.yaml'))).rejects.toMatchObject({ code: 'missing' });
+    const target = await file('target.yaml', yaml);
+    const link = join(dir, 'link.yaml');
+    await symlink(target, link);
+    await expect(readPrivateFile(link)).rejects.toMatchObject({ code: 'not-a-file' });
+  });
+});
+
+describe('readApiToken', () => {
+  it('reads a 0600 token and refuses a wide or short one', async () => {
+    const good = 'a'.repeat(43);
+    expect(await readApiToken(await file('tok', `${good}\n`))).toBe(good);
+    await expect(readApiToken(await file('tok-wide', good, 0o640))).rejects.toMatchObject({ code: 'mode' });
+    await expect(readApiToken(await file('tok-short', 'short'))).rejects.toMatchObject({ code: 'token' });
+  });
+});

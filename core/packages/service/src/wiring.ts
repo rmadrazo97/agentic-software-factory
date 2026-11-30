@@ -1,0 +1,154 @@
+// The one wiring file (plan §3): maps the service config to the real adapters, and assembles the
+// service modules. It is the only file that imports an adapter package (dependency-cruiser rule
+// `only-wiring-imports-adapters`); everything else sees the seams.
+import { homedir } from 'node:os';
+import { join } from 'node:path';
+import type { StepInputSource } from '@asf/api';
+import { createGitHubForge } from '@asf/forge-github';
+import { ClaudeHarness } from '@asf/harness-claude';
+import { PocVmSandbox, sshChannel } from '@asf/sandbox-poc';
+import { type ModelRoute, noopTelemetry, systemClock } from '@asf/seams';
+import { readPrivateFile } from './config.js';
+import type {
+  Gates,
+  Module,
+  Publisher,
+  RunControl,
+  ServiceAdapters,
+  ServiceConfig,
+  ServiceContext,
+  StepExecutor,
+} from './context.js';
+import type { ServiceParts, ServicePartsFactory } from './loop.js';
+
+/**
+ * Route `seat` (plan §3: "one constant in wiring"): the owner's own plan inside decision 47's
+ * scope. It adds nothing to the step environment, sets no proxy and counts no spend.
+ */
+export const SEAT_ROUTE: ModelRoute = Object.freeze({
+  name: 'seat',
+  countsSpend: false,
+  prepare: async () => ({ env: {} }),
+});
+
+export interface WiringOptions {
+  /** Host folder for the forge's bare mirrors (default `~/.local/share/asf/mirrors`). */
+  mirrorRoot?: string;
+}
+
+/** The real adapters for `startService`. Reads the App key from its 0600 file; makes no network call. */
+export async function createAdapters(config: ServiceConfig, opts: WiringOptions = {}): Promise<ServiceAdapters> {
+  const privateKey = (await readPrivateFile(config.githubApp.privateKeyPath)).toString('utf8');
+  const forge = createGitHubForge({
+    appId: config.githubApp.appId,
+    clientId: config.githubApp.clientId,
+    privateKey,
+    mirrorRoot: opts.mirrorRoot ?? join(homedir(), '.local', 'share', 'asf', 'mirrors'),
+  });
+  const sandbox = new PocVmSandbox({
+    channel: sshChannel({ target: config.vm.sshTarget, identityFile: config.vm.sshKeyPath, mcpPort: config.ports.mcp }),
+  });
+  const harness = new ClaudeHarness({ binaryPath: config.harnessBinaryPath });
+  return { forge, sandbox, harness, route: SEAT_ROUTE, telemetry: noopTelemetry, clock: systemClock };
+}
+
+// ---- modules ----
+
+/**
+ * What each module folder's `index.ts` exports for the default assembly (WP-11..14). The context
+ * getter is valid once `startService` has built the context; call it lazily, not in the factory.
+ */
+export const MODULE_EXPORTS = {
+  intake: { path: './intake/index.js', module: 'intakeModule' },
+  run: { path: './run/index.js', parts: 'createRunParts' },
+  publish: { path: './publish/index.js', parts: 'createPublisher', module: 'publishModule' },
+  review: { path: './review/index.js', module: 'reviewModule' },
+  gates: { path: './gates/index.js', parts: 'createGates' },
+} as const;
+
+export type ModuleImporter = (path: string) => Promise<Record<string, unknown>>;
+
+export class ModuleWiringError extends Error {
+  override readonly name = 'ModuleWiringError';
+}
+
+const defaultImporter: ModuleImporter = async (path) => (await import(path)) as Record<string, unknown>;
+
+function isModule(v: unknown): v is Module {
+  return typeof v === 'object' && v !== null && typeof (v as Module).register === 'function';
+}
+
+function hasMethods<T>(v: unknown, methods: readonly string[], what: string): T {
+  if (typeof v !== 'object' || v === null || methods.some((m) => typeof (v as Record<string, unknown>)[m] !== 'function')) {
+    throw new ModuleWiringError(`${what} does not implement ${methods.join(', ')}`);
+  }
+  return v as T;
+}
+
+function exported(mod: Record<string, unknown>, name: string, path: string): unknown {
+  const v = mod[name];
+  if (v === undefined) throw new ModuleWiringError(`${path} does not export ${name}`);
+  return v;
+}
+
+/** A module export may be the module itself or a factory taking the context getter. */
+function moduleFrom(v: unknown, ctx: () => ServiceContext, what: string): Module {
+  const m = typeof v === 'function' ? (v as (c: () => ServiceContext) => unknown)(ctx) : v;
+  if (!isModule(m)) throw new ModuleWiringError(`${what} is not a Module`);
+  return m;
+}
+
+/**
+ * The default assembly of WP-11..14 (fails closed: a missing export refuses start-up).
+ *   intake/index.ts   intakeModule: Module
+ *   run/index.ts      createRunParts(ctx): { module: Module; steps: StepExecutor; control: RunControl; stepInputs: StepInputSource }
+ *   publish/index.ts  createPublisher(ctx): Publisher; optional publishModule: Module
+ *   review/index.ts   reviewModule: Module (or a factory taking ctx)
+ *   gates/index.ts    createGates(ctx): Gates
+ */
+export function defaultServiceParts(importer: ModuleImporter = defaultImporter): ServicePartsFactory {
+  return async (ctx) => {
+    const load = async (path: string) => {
+      try {
+        return await importer(path);
+      } catch {
+        throw new ModuleWiringError(`${path} could not be loaded`);
+      }
+    };
+    const E = MODULE_EXPORTS;
+    const [intake, run, publish, review, gates] = await Promise.all([
+      load(E.intake.path),
+      load(E.run.path),
+      load(E.publish.path),
+      load(E.review.path),
+      load(E.gates.path),
+    ]);
+
+    const runFactory = exported(run, E.run.parts, E.run.path);
+    if (typeof runFactory !== 'function') throw new ModuleWiringError(`${E.run.parts} is not a function`);
+    const runParts = runFactory(ctx) as Record<string, unknown>;
+    const publisherFactory = exported(publish, E.publish.parts, E.publish.path);
+    const gatesFactory = exported(gates, E.gates.parts, E.gates.path);
+    if (typeof publisherFactory !== 'function' || typeof gatesFactory !== 'function') {
+      throw new ModuleWiringError('createPublisher and createGates must be functions');
+    }
+
+    const modules: Module[] = [
+      moduleFrom(exported(intake, E.intake.module, E.intake.path), ctx, 'intakeModule'),
+      moduleFrom(runParts.module, ctx, 'createRunParts().module'),
+      moduleFrom(exported(review, E.review.module, E.review.path), ctx, 'reviewModule'),
+    ];
+    if (publish[E.publish.module] !== undefined) {
+      modules.push(moduleFrom(publish[E.publish.module], ctx, 'publishModule'));
+    }
+    const parts: ServiceParts = {
+      modules,
+      steps: hasMethods<StepExecutor>(runParts.steps, ['runStep'], 'steps'),
+      control: hasMethods<RunControl>(runParts.control, ['kill', 'pause', 'resume', 'paused'], 'control'),
+      stepInputs: hasMethods<StepInputSource>(runParts.stepInputs, ['forRunToken', 'forSession'], 'stepInputs'),
+      publisher: hasMethods<Publisher>(publisherFactory(ctx), ['checkout', 'publishStep'], 'publisher'),
+      gates: hasMethods<Gates>(gatesFactory(ctx), ['ciCheck', 'tier'], 'gates'),
+    };
+    return parts;
+  };
+}

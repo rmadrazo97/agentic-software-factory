@@ -1,0 +1,34 @@
+# Slack app manifest for the factory's Slack door (plan §10, WP-17).
+# Paste it into Slack: "Create New App" → "From an app manifest", then install the app in your
+# workspace. Create an app-level token with the single scope `connections:write` (Basic
+# Information → App-Level Tokens): Socket Mode needs it, and a manifest cannot request it.
+# Socket Mode only: no request URLs, no slash commands, no interactivity, no public endpoint.
+_metadata:
+  major_version: 2
+  minor_version: 1
+display_information:
+  name: Factory
+  description: The owner's software factory, in a DM. Accept stays on the CLI.
+features:
+  app_home:
+    home_tab_enabled: false
+    messages_tab_enabled: true
+    messages_tab_read_only_enabled: false
+  bot_user:
+    display_name: factory
+    always_online: false
+oauth_config:
+  scopes:
+    bot:
+      - chat:write
+      - im:history
+      - im:write
+settings:
+  event_subscriptions:
+    bot_events:
+      - message.im
+  interactivity:
+    is_enabled: false
+  org_deploy_enabled: false
+  socket_mode_enabled: true
+  token_rotation_enabled: false

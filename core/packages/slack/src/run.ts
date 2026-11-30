@@ -1,0 +1,59 @@
+// The door's process (plan §10): read the two 0600 files, connect to Slack, poll the service.
+// `factory up` starts it with `node packages/slack/dist/main.js` when `slack.yaml` exists.
+import { homedir } from 'node:os';
+import { createApiClient } from '@asf/api';
+import { createBoltSlackPort } from './bolt.js';
+import { apiBaseUrl, doorPaths, loadApiToken, loadSlackConfig } from './config.js';
+import { type Door, type SlackApi, startDoor } from './door.js';
+import { type DoorLogger, errorName } from './log.js';
+import { createNotifier, type Notifier } from './notifier.js';
+import type { SlackPort } from './port.js';
+
+export interface RunDeps {
+  homeDir?: string;
+  env?: NodeJS.ProcessEnv;
+  logger: DoorLogger;
+  /** Tests: replace the Bolt port and the HTTP client. */
+  makePort?: (config: Awaited<ReturnType<typeof loadSlackConfig>>) => SlackPort;
+  makeApi?: (baseUrl: string, apiToken: string, pin: { workspaceId: string; userId: string }) => SlackApi;
+  pollMs?: number;
+}
+
+export interface RunningDoor {
+  door: Door;
+  notifier: Notifier;
+  stop(): Promise<void>;
+}
+
+export async function runSlackDoor(d: RunDeps): Promise<RunningDoor> {
+  const paths = doorPaths(d.homeDir ?? homedir());
+  const config = await loadSlackConfig(paths.slackConfig);
+  const apiToken = await loadApiToken(paths.apiToken);
+  const pin = { workspaceId: config.workspaceId, userId: config.userId };
+  const baseUrl = apiBaseUrl(d.env ?? process.env);
+  const api: SlackApi = d.makeApi
+    ? d.makeApi(baseUrl, apiToken, pin)
+    : createApiClient({ baseUrl, apiToken, door: { kind: 'slack', pin } });
+  const port = d.makePort ? d.makePort(config) : createBoltSlackPort({ config, logger: d.logger });
+  const door = await startDoor({ port, api, pin, logger: d.logger });
+  const notifier = createNotifier({
+    api,
+    post: door.post,
+    logger: d.logger,
+    ...(d.pollMs ? { intervalMs: d.pollMs } : {}),
+  });
+  await notifier.start();
+  d.logger.info('started');
+  return {
+    door,
+    notifier,
+    async stop() {
+      notifier.stop();
+      try {
+        await door.stop();
+      } catch (e) {
+        d.logger.warn(`stop failed (${errorName(e)})`);
+      }
+    },
+  };
+}

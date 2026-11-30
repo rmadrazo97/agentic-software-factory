@@ -1,0 +1,182 @@
+// The CI credential check (plan §11; invariant 14; decision D2). Fixed, fails closed. Runs the
+// four rules against one app's repo at its protected head and returns `file:line rule fix`
+// failures. Any read that fails is itself a failure (`data-unavailable`), never a pass.
+import { randomBytes } from 'node:crypto';
+import type { Repo } from '@asf/api';
+import { type Forge, git, revParse } from '@asf/seams';
+import { CODEOWNERS_PATHS, checkCodeowners, pickCodeowners } from './codeowners.js';
+import { type CheckFailure, checkWorkflow, isWorkflowPath } from './workflows.js';
+
+/** The empty tree's SHA: the `.github` tree of a head without a `.github` folder. */
+export const EMPTY_TREE_SHA = '4b825dc642cb6eb9a060e54bf8d69288fbee4904';
+
+/** Pseudo-files for rules that read GitHub settings, not a file. */
+export const SETTINGS_FILES = {
+  installation: 'github:installation',
+  rules: 'github:rulesets',
+  probe: 'github:probe',
+} as const;
+
+export const SETTINGS_FIX = {
+  'app-permission-administration': 'remove the Administration permission from the GitHub App',
+  'app-permission-workflows': 'remove the Workflows permission from the GitHub App',
+  'installation-owner': "install the App only on the owner's own account",
+  'branch-requires-pr': 'apply ruleset 1 (pull request required on the default branch): poc-setup.sh --init-repo',
+  'branch-approvals': 'require at least one approval in ruleset 1',
+  'branch-code-owner-review': 'require code-owner review in ruleset 1',
+  'branch-app-bypass': 'remove the App from every bypass list of ruleset 1',
+  'probe-ref-created': 'apply ruleset 2 (restrict branch creation outside factory/**): poc-setup.sh --init-repo',
+  'data-unavailable': 'make the repository and its settings readable by the App, then run the check again',
+} as const;
+type SettingsRule = keyof typeof SETTINGS_FIX;
+
+function failure(file: string, rule: SettingsRule, line: number | null = null): CheckFailure {
+  return { file, line, rule, fix: SETTINGS_FIX[rule] };
+}
+
+export interface CiCheckInput {
+  forge: Forge;
+  repo: Repo;
+  owner: { login: string; id: number };
+}
+
+export interface CiCheckRun {
+  /** The protected head the check read; null when it could not be read. */
+  head: string | null;
+  /** Tree SHA of `.github` at `head` (the empty tree when absent); null when unreadable. */
+  treeSha: string | null;
+  failures: CheckFailure[];
+}
+
+/** Reads the protected head and its `.github` tree SHA without running any rule (the cache key). */
+export async function readProtectedTree(
+  forge: Forge,
+  repo: Repo,
+): Promise<{ head: string; treeSha: string; gitDir: string } | null> {
+  try {
+    const { sha } = await forge.defaultBranch(repo);
+    const { gitDir } = await forge.mirror(repo);
+    // The mirror may lag the API by a push; a head it lacks is unreadable (fail closed).
+    if ((await revParse(gitDir, sha)) !== sha) return null;
+    const tree = await git(['rev-parse', '--verify', '--quiet', `${sha}:.github`], { gitDir, check: false });
+    const treeSha = tree.code === 0 ? tree.stdout.trim() : EMPTY_TREE_SHA;
+    if (tree.code === 0) {
+      const type = await git(['cat-file', '-t', treeSha], { gitDir, check: false });
+      if (type.stdout.trim() !== 'tree') return null;
+    }
+    return { head: sha, treeSha, gitDir };
+  } catch {
+    return null;
+  }
+}
+
+export async function runCiCheck(
+  i: CiCheckInput,
+  read?: { head: string; treeSha: string; gitDir: string } | null,
+): Promise<CiCheckRun> {
+  const tree = read === undefined ? await readProtectedTree(i.forge, i.repo) : read;
+  if (!tree) {
+    return { head: null, treeSha: null, failures: [failure(SETTINGS_FILES.rules, 'data-unavailable')] };
+  }
+  const failures = [
+    ...(await installationRule(i)),
+    ...(await branchRule(i, tree.gitDir, tree.head)),
+    ...(await probeRule(i)),
+    ...(await workflowRule(tree.gitDir, tree.head)),
+  ];
+  return { head: tree.head, treeSha: tree.treeSha, failures };
+}
+
+// Rule 1: the installation holds no `administration` or `workflows` permission, and is the owner's.
+async function installationRule(i: CiCheckInput): Promise<CheckFailure[]> {
+  const f = SETTINGS_FILES.installation;
+  try {
+    const inst = await i.forge.installation(i.repo);
+    const out: CheckFailure[] = [];
+    // Any level, even read, fails: the App must not hold these at all (§11).
+    if ('administration' in inst.permissions) out.push(failure(f, 'app-permission-administration'));
+    if ('workflows' in inst.permissions) out.push(failure(f, 'app-permission-workflows'));
+    if (inst.ownerId !== i.owner.id) out.push(failure(f, 'installation-owner'));
+    return out;
+  } catch {
+    return [failure(f, 'data-unavailable')];
+  }
+}
+
+// Rule 2: ruleset 1 on the default branch, and CODEOWNERS at the protected head.
+async function branchRule(i: CiCheckInput, gitDir: string, head: string): Promise<CheckFailure[]> {
+  const f = SETTINGS_FILES.rules;
+  const out: CheckFailure[] = [];
+  try {
+    const { name } = await i.forge.defaultBranch(i.repo);
+    const rules = await i.forge.branchRules(i.repo, name);
+    if (rules.requiresPR !== true) out.push(failure(f, 'branch-requires-pr'));
+    if (!(rules.approvals >= 1)) out.push(failure(f, 'branch-approvals'));
+    if (rules.codeOwnerReview !== true) out.push(failure(f, 'branch-code-owner-review'));
+    // `null` means the bypass list could not be read: fail closed.
+    if (rules.appCanBypass !== false) out.push(failure(f, 'branch-app-bypass'));
+  } catch {
+    out.push(failure(f, 'data-unavailable'));
+  }
+  try {
+    const files = new Map<string, Buffer | null>();
+    for (const p of CODEOWNERS_PATHS) files.set(p, await readBlob(gitDir, head, p));
+    out.push(...checkCodeowners(pickCodeowners(files), i.owner.login));
+  } catch {
+    out.push(failure('CODEOWNERS', 'data-unavailable'));
+  }
+  return out;
+}
+
+// Rule 3: the App tries to create a ref outside `factory/**` and must be refused.
+async function probeRule(i: CiCheckInput): Promise<CheckFailure[]> {
+  const ref = `asf-probe/${randomBytes(6).toString('hex')}`;
+  try {
+    const r = await i.forge.probeRefCreate(i.repo, ref);
+    return r === 'refused' ? [] : [failure(SETTINGS_FILES.probe, 'probe-ref-created')];
+  } catch {
+    return [failure(SETTINGS_FILES.probe, 'data-unavailable')];
+  }
+}
+
+// Rule 4: every workflow at the protected head.
+async function workflowRule(gitDir: string, head: string): Promise<CheckFailure[]> {
+  const dir = await git(['cat-file', '-t', `${head}:.github/workflows`], { gitDir, check: false });
+  if (dir.code === 0 && dir.stdout.trim() !== 'tree') {
+    return [{ file: '.github/workflows', line: null, rule: 'workflow-unparsable', fix: 'make .github/workflows a folder' }];
+  }
+  const ls = await git(['ls-tree', '-z', head, '--', '.github/workflows/'], { gitDir, check: false });
+  if (ls.code !== 0) return [failure('.github/workflows', 'data-unavailable')];
+  const out: CheckFailure[] = [];
+  for (const rec of ls.stdout.split('\0').filter(Boolean)) {
+    const tab = rec.indexOf('\t');
+    const [mode, type, sha] = rec.slice(0, tab).split(' ');
+    const path = rec.slice(tab + 1);
+    if (!isWorkflowPath(path)) continue;
+    // A symlink or submodule where a workflow belongs cannot be read as one: fail closed.
+    if (type !== 'blob' || mode === '120000' || !sha) {
+      out.push({ file: path, line: null, rule: 'workflow-unparsable', fix: 'make the workflow a regular file' });
+      continue;
+    }
+    const blob = await git(['cat-file', 'blob', sha], { gitDir, check: false });
+    if (blob.code !== 0) {
+      out.push(failure(path, 'data-unavailable'));
+      continue;
+    }
+    out.push(...checkWorkflow(path, blob.stdoutBuffer.toString('utf8')));
+  }
+  return out;
+}
+
+async function readBlob(gitDir: string, head: string, path: string): Promise<Buffer | null> {
+  const t = await git(['cat-file', '-t', `${head}:${path}`], { gitDir, check: false });
+  if (t.code !== 0) return null;
+  if (t.stdout.trim() !== 'blob') return null;
+  const r = await git(['cat-file', 'blob', `${head}:${path}`], { gitDir });
+  return r.stdoutBuffer;
+}
+
+/** `file:line rule fix`, the one output format of the check (plan §11). */
+export function formatCiFailure(f: CheckFailure): string {
+  return `${f.file}:${f.line ?? 0} ${f.rule} ${f.fix}`;
+}

@@ -149,7 +149,8 @@
       "id": "11",
       "name": "Intake",
       "wave": "2",
-      "status": "in-progress"
+      "status": "done",
+      "tests": 51
     },
     {
       "id": "12",

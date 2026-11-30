@@ -1,0 +1,189 @@
+// `needsYou` (plan §10): briefs waiting (at most three rows), run pull requests by tier, failed
+// runs with reason and branch, and the owner's own session rows with overlap. Read only.
+// Every string is masked and capped here; rows the service cannot build are reported as missing
+// (`forgeUnavailable`), never as an empty list.
+import {
+  ACCEPTABLE_ROUTES,
+  type ActionInput,
+  type ActionOutput,
+  ApiError,
+  type NeedsYouRow,
+  type Run,
+  TIER_REASONS,
+  type TierReason,
+} from '@asf/api';
+import type { ServiceContext } from '../context.js';
+import { branchUrl, displayLine, prUrl, repoOf } from './common.js';
+import { type AppSessionRows, readSessionRows } from './session-rows.js';
+
+/** At most this many `brief` rows; `briefsTotal` counts them all. */
+export const MAX_BRIEF_ROWS = 3;
+
+type Row<K extends NeedsYouRow['kind']> = Extract<NeedsYouRow, { kind: K }>;
+const TIER_ORDER = { 'approve-merge': 0, 'full-review': 1 } as const;
+
+export async function handleNeedsYou(
+  ctx: ServiceContext,
+  input: ActionInput<'needsYou'>,
+): Promise<ActionOutput<'needsYou'>> {
+  const config = ctx.factory.current();
+  if (input.app !== undefined && config && !Object.hasOwn(config.apps, input.app)) {
+    throw new ApiError('not-found', 'unknown app', 'unknown-app');
+  }
+  const app = input.app;
+  const now = ctx.clock.now();
+  let unavailable = config === null; // no applied config: the app list (and so session rows) is unknown
+
+  const briefs = await briefRows(ctx, app, now);
+  const runPrs = await runPrRows(ctx, app);
+  const failed = await failedRunRows(ctx, app);
+  unavailable ||= runPrs.missing || failed.missing;
+
+  // Session rows: every configured app is read (the open count is across apps); rows are filtered.
+  const session: AppSessionRows = { prs: [], branches: [] };
+  let openSessionPrs = 0;
+  const seen = new Set<string>();
+  for (const [name, { repo }] of Object.entries(config?.apps ?? {}).sort(([a], [b]) => a.localeCompare(b))) {
+    const repoKey = `${repo.owner}/${repo.name}`.toLowerCase();
+    if (seen.has(repoKey)) continue; // two apps on one repo: one set of rows, under the first name
+    seen.add(repoKey);
+    try {
+      const rows = await readSessionRows(ctx.forge, name, repo, ctx.config.owner.id);
+      openSessionPrs += rows.prs.length;
+      if (app === undefined || app === name) {
+        session.prs.push(...rows.prs);
+        session.branches.push(...rows.branches);
+      }
+    } catch {
+      ctx.log.warn('intake.needs-you.forge-unavailable', { app: name });
+      unavailable = true;
+    }
+  }
+
+  return {
+    rows: [...briefs.rows, ...runPrs.rows, ...failed.rows, ...session.prs, ...session.branches],
+    briefsTotal: briefs.total,
+    openSessionPrs,
+    forgeUnavailable: unavailable,
+  };
+}
+
+/** Drafts waiting for accept, soonest to expire first. */
+async function briefRows(
+  ctx: ServiceContext,
+  app: string | undefined,
+  now: Date,
+): Promise<{ rows: Row<'brief'>[]; total: number }> {
+  const items = await ctx.store.listWorkItems({ states: ['triaged'], ...(app ? { app } : {}), limit: 1000 });
+  const all: Row<'brief'>[] = [];
+  for (const item of items) {
+    const b = await ctx.store.getLatestBrief(item.id);
+    if (b?.status !== 'draft' || b.expiresAt.getTime() <= now.getTime()) continue;
+    all.push({
+      kind: 'brief',
+      id: `brief:${item.key}:${b.version}`,
+      key: item.key,
+      app: item.app,
+      title: displayLine(b.body.title),
+      route: b.body.route,
+      acceptable: ACCEPTABLE_ROUTES.includes(b.body.route),
+      version: b.version,
+      acceptanceCount: b.body.acceptance.length,
+      questionCount: b.body.questions.length,
+      expiresAt: b.expiresAt.toISOString(),
+    });
+  }
+  all.sort((a, b) => a.expiresAt.localeCompare(b.expiresAt) || a.key.localeCompare(b.key));
+  return { rows: all.slice(0, MAX_BRIEF_ROWS), total: all.length };
+}
+
+/** Live runs with a pull request and a chosen tier, approve-merge first. */
+async function runPrRows(
+  ctx: ServiceContext,
+  app: string | undefined,
+): Promise<{ rows: Row<'run-pr'>[]; missing: boolean }> {
+  const runs = await ctx.store.listRuns({ states: ['running', 'waiting'], ...(app ? { app } : {}), limit: 1000 });
+  const rows: Row<'run-pr'>[] = [];
+  let missing = false;
+  for (const run of runs) {
+    if (run.prNumber === null || run.tier === null) continue;
+    const repo = repoOf(ctx.factory.current(), run.app);
+    const facts = await runFacts(ctx, run);
+    if (!repo || !facts) {
+      missing = true;
+      continue;
+    }
+    rows.push({
+      kind: 'run-pr',
+      id: `run-pr:${run.id}:${run.tier}`,
+      key: facts.key,
+      app: run.app,
+      runId: run.id,
+      title: facts.title,
+      prNumber: run.prNumber,
+      prUrl: prUrl(repo, run.prNumber),
+      tier: run.tier,
+      tierReasons: await tierReasons(ctx, run.id),
+      state: run.state,
+      waitKind: run.waitKind,
+    });
+  }
+  rows.sort((a, b) => TIER_ORDER[a.tier] - TIER_ORDER[b.tier] || a.key.localeCompare(b.key));
+  return { rows, missing };
+}
+
+/** Failed items whose latest run failed: the reason, and the branch when it was pushed. */
+async function failedRunRows(
+  ctx: ServiceContext,
+  app: string | undefined,
+): Promise<{ rows: Row<'failed-run'>[]; missing: boolean }> {
+  const items = await ctx.store.listWorkItems({ states: ['failed'], ...(app ? { app } : {}), limit: 1000 });
+  const rows: Row<'failed-run'>[] = [];
+  let missing = false;
+  for (const item of items) {
+    const [run] = await ctx.store.listRuns({ workItemId: item.id, limit: 1 });
+    if (run?.state !== 'failed' || run.reason === null) continue; // triage failures have no run
+    const repo = repoOf(ctx.factory.current(), run.app);
+    const facts = await runFacts(ctx, run);
+    if (!repo || !facts) {
+      missing = true;
+      continue;
+    }
+    const pushed = run.headSha !== null;
+    rows.push({
+      kind: 'failed-run',
+      id: `failed-run:${run.id}`,
+      key: item.key,
+      app: run.app,
+      runId: run.id,
+      title: facts.title,
+      reason: run.reason,
+      branch: pushed ? run.branch : null,
+      branchUrl: pushed ? branchUrl(repo, run.branch) : null,
+      prNumber: run.prNumber,
+      prUrl: run.prNumber !== null ? prUrl(repo, run.prNumber) : null,
+    });
+  }
+  return { rows, missing };
+}
+
+async function runFacts(ctx: ServiceContext, run: Run): Promise<{ key: string; title: string } | null> {
+  const [item, brief] = await Promise.all([ctx.store.getWorkItem(run.workItemId), ctx.store.getBrief(run.briefId)]);
+  if (!item || !brief) return null;
+  return { key: item.key, title: displayLine(brief.body.title) };
+}
+
+/** The reasons of the run's latest `tier.chosen` row (the run row keeps only the tier). */
+async function tierReasons(ctx: ServiceContext, runId: string): Promise<TierReason[]> {
+  let afterId: number | undefined;
+  let reasons: TierReason[] = [];
+  for (;;) {
+    const page = await ctx.store.listLog({ runId, limit: 1000, ...(afterId !== undefined ? { afterId } : {}) });
+    for (const e of page) {
+      if (e.event === 'tier.chosen') reasons = e.data.reasons.filter((r) => TIER_REASONS.includes(r));
+    }
+    const last = page.at(-1);
+    if (page.length < 1000 || !last) return reasons;
+    afterId = last.id;
+  }
+}

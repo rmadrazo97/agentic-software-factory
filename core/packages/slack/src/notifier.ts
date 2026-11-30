@@ -1,0 +1,172 @@
+// Notifications (plan §10): poll `needsYou` and `status` every 15 seconds, compare with the last
+// answer held in memory and post each change to the owner's DM: a new or cleared needs-you row,
+// and an item's state transition. The first answer is the baseline (one "connected" line, no
+// diff). The same answer twice posts nothing. Nothing is stored.
+import type { NeedsYouRow, OpenItemRow } from '@asf/api';
+import type { SlackApi } from './door.js';
+import { type DoorLogger, errorName } from './log.js';
+import * as t from './templates.js';
+
+export const POLL_INTERVAL_MS = 15_000;
+
+const SESSION_KINDS: ReadonlySet<NeedsYouRow['kind']> = new Set(['session-pr', 'session-branch']);
+
+interface Baseline {
+  rows: Map<string, NeedsYouRow>;
+  items: Map<string, t.ItemSnapshot>;
+}
+
+export interface NotifierOptions {
+  api: Pick<SlackApi, 'needsYou' | 'status'>;
+  post: (text: string) => Promise<boolean>;
+  logger: DoorLogger;
+  intervalMs?: number;
+}
+
+export interface Notifier {
+  /** One poll and compare. Safe to call while another is running (the second is skipped). */
+  tick(): Promise<void>;
+  /** Runs the first tick, then one every `intervalMs` until `stop`. */
+  start(): Promise<void>;
+  stop(): void;
+}
+
+function snapshot(i: OpenItemRow): t.ItemSnapshot {
+  return {
+    key: i.key,
+    state: i.state,
+    runState: i.runState,
+    waitKind: i.waitKind,
+    reason: i.reason,
+    tier: i.tier,
+    prNumber: i.prNumber,
+    prUrl: i.prUrl,
+  };
+}
+
+function sameSnapshot(a: t.ItemSnapshot, b: t.ItemSnapshot): boolean {
+  return (
+    a.state === b.state &&
+    a.runState === b.runState &&
+    a.waitKind === b.waitKind &&
+    a.reason === b.reason &&
+    a.tier === b.tier &&
+    a.prNumber === b.prNumber &&
+    a.prUrl === b.prUrl
+  );
+}
+
+export function createNotifier(o: NotifierOptions): Notifier {
+  const intervalMs = o.intervalMs ?? POLL_INTERVAL_MS;
+  let baseline: Baseline | null = null;
+  let announced = false;
+  let unreachable = false;
+  let busy = false;
+  let timer: NodeJS.Timeout | null = null;
+  let stopped = false;
+
+  async function read(previous: Baseline | null): Promise<Baseline> {
+    const [needs, status] = await Promise.all([o.api.needsYou({}), o.api.status({})]);
+    if (status.kind !== 'factory') throw new Error('status without a key answered for one item');
+    const rows = new Map(needs.rows.map((r) => [r.id, r]));
+    // Session rows are read from the forge on each call; when it did not answer they are
+    // missing, not cleared (fail visible), so keep the last known ones.
+    if (needs.forgeUnavailable && previous) {
+      for (const [id, r] of previous.rows) if (SESSION_KINDS.has(r.kind) && !rows.has(id)) rows.set(id, r);
+    }
+    return { rows, items: new Map(status.items.map((i) => [i.key, snapshot(i)])) };
+  }
+
+  /** The final state of an item that left the open list (merged, failed, cancelled). */
+  async function finalState(key: string): Promise<string> {
+    try {
+      const s = await o.api.status({ key });
+      if (s.kind !== 'item') return t.noLongerOpen(key);
+      return t.stateChanged({
+        key,
+        state: s.item.state,
+        runState: s.run?.state ?? s.item.runState,
+        waitKind: s.run?.waitKind ?? s.item.waitKind,
+        reason: s.item.reason ?? s.run?.reason ?? null,
+        tier: s.item.tier,
+        prNumber: s.item.prNumber,
+        prUrl: s.item.prUrl,
+      });
+    } catch (e) {
+      o.logger.warn(`status of a closed item failed (${errorName(e)})`);
+      return t.noLongerOpen(key);
+    }
+  }
+
+  async function diff(prev: Baseline, next: Baseline): Promise<string[]> {
+    const posts: string[] = [];
+    for (const [key, item] of next.items) {
+      const before = prev.items.get(key);
+      // A new item in `created` was just requested by the owner, who already has its key.
+      if (before ? !sameSnapshot(before, item) : item.state !== 'created') posts.push(t.stateChanged(item));
+    }
+    for (const key of prev.items.keys()) if (!next.items.has(key)) posts.push(await finalState(key));
+    for (const [id, row] of next.rows) if (!prev.rows.has(id)) posts.push(t.rowAdded(row));
+    for (const [id, row] of prev.rows) if (!next.rows.has(id)) posts.push(t.rowCleared(row));
+    return posts;
+  }
+
+  async function tick(): Promise<void> {
+    if (busy) return;
+    busy = true;
+    try {
+      let next: Baseline;
+      try {
+        next = await read(baseline);
+      } catch (e) {
+        o.logger.warn(`poll failed (${errorName(e)})`);
+        if (!announced) {
+          announced = true;
+          await o.post(t.connected(false));
+        } else if (baseline && !unreachable) {
+          await o.post(t.serviceUnreachable());
+        }
+        unreachable = true;
+        return;
+      }
+      if (!announced) {
+        announced = true;
+        baseline = next;
+        unreachable = false;
+        await o.post(t.connected(true));
+        return;
+      }
+      if (unreachable) await o.post(t.serviceBack());
+      unreachable = false;
+      if (!baseline) {
+        baseline = next;
+        return;
+      }
+      const posts = await diff(baseline, next);
+      baseline = next;
+      for (const p of posts) await o.post(p);
+    } finally {
+      busy = false;
+    }
+  }
+
+  function schedule(): void {
+    if (stopped) return;
+    timer = setTimeout(() => {
+      void tick().finally(schedule);
+    }, intervalMs);
+  }
+
+  return {
+    tick,
+    async start() {
+      await tick();
+      schedule();
+    },
+    stop() {
+      stopped = true;
+      if (timer) clearTimeout(timer);
+      timer = null;
+    },
+  };
+}
