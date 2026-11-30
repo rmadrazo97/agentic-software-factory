@@ -211,7 +211,13 @@ describe('inv-09: a change to a guardrail is refused (forbidden-path), no PR', (
       (f) => f.set('s', { path: 's', type: 'symlink', linkTarget: '.claude/settings.json' }),
     ],
     ['symlink to .env', (f) => f.set('l', { path: 'l', type: 'symlink', linkTarget: '.env' })],
-    ['symlink named .claude', (f) => f.set('.claude', { path: '.claude', type: 'symlink', linkTarget: 'src' })],
+    [
+      'replace .claude with a symlink',
+      (f) => {
+        f.delete('.claude/settings.json');
+        f.set('.claude', { path: '.claude', type: 'symlink', linkTarget: 'src' });
+      },
+    ],
   ];
   for (const [name, edit] of edits) {
     it(name, async () => {

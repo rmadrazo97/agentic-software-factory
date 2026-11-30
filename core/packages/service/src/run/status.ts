@@ -47,7 +47,9 @@ async function factoryStatus(ctx: ServiceContext, health: HealthProvider): Promi
     pauseReason: state.pauseReason,
     dailyRuns: { used, cap: ctx.config.dailyRunCap },
     liveStep:
-      running && liveItem ? { key: liveItem.key, kind: running.kind, startedAt: running.startedAt.toISOString() } : null,
+      running && liveItem
+        ? { key: liveItem.key, kind: running.kind, startedAt: running.startedAt.toISOString() }
+        : null,
     items,
   };
 }

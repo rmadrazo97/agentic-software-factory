@@ -5,9 +5,9 @@
 // once per run and refusal, not on every tick.
 import {
   type BuildInput,
-  StepReportSchema,
   type Run,
   type StartCheck,
+  StepReportSchema,
   StoreConflictError,
   type WorkItem,
 } from '@asf/api';
@@ -78,8 +78,11 @@ export class Worker {
     if (await ctx.store.getRunningStep()) return;
 
     const refused: Run[] = [];
-    let chosen: { run: Run; item: WorkItem; config: NonNullable<ReturnType<ServiceContext['factory']['current']>> } | null =
-      null;
+    let chosen: {
+      run: Run;
+      item: WorkItem;
+      config: NonNullable<ReturnType<ServiceContext['factory']['current']>>;
+    } | null = null;
     try {
       for (let n = 0; n < this.maxClaims && !chosen; n += 1) {
         const run = await ctx.store.claimNextRun({
@@ -153,7 +156,7 @@ export class Worker {
     }
     const brief = await ctx.store.getBrief(run.briefId);
     const repo = config.apps[run.app]?.repo;
-    if (!brief || brief.status !== 'accepted' || !repo) {
+    if (brief?.status !== 'accepted' || !repo) {
       // Invariant 13: the run reads only its stored, accepted snapshot; nothing else will do.
       await failRun(ctx, run.id, 'preflight');
       return;

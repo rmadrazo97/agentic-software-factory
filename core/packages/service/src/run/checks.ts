@@ -30,7 +30,8 @@ export async function runStartChecks(ctx: CheckCtx, run: Run, item: WorkItem): P
   if (!config) return refuse('config-invalid', ['no-applied-config']);
   const app = config.apps[run.app];
   if (!app) return refuse('config-invalid', ['unknown-app']);
-  if (!config.policy.apps[run.app]?.triggers.includes('request')) return refuse('config-invalid', ['trigger-not-allowed']);
+  if (!config.policy.apps[run.app]?.triggers.includes('request'))
+    return refuse('config-invalid', ['trigger-not-allowed']);
 
   if ((await ctx.store.getFactoryState()).paused) return refuse('paused', ['paused']);
 

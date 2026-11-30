@@ -2,13 +2,7 @@
 // in memory against the SHA-256 of its run token for exactly as long as the executor runs the
 // step, and is served only while the step row is `running`: never written to argv, env, a file
 // or the database. A session input is the item's accepted brief, read from the store.
-import {
-  ACCEPTABLE_ROUTES,
-  type SessionInput,
-  type StepInput,
-  type StepInputSource,
-  type Store,
-} from '@asf/api';
+import { ACCEPTABLE_ROUTES, type SessionInput, type StepInput, type StepInputSource, type Store } from '@asf/api';
 
 export type RunStepInput = Exclude<StepInput, SessionInput>;
 

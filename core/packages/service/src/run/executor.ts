@@ -16,8 +16,8 @@ import {
   MCP_PATH,
   matchAny,
   type Run,
-  StoreConflictError,
   type StepEnd,
+  StoreConflictError,
   stepOutputJsonSchema,
 } from '@asf/api';
 import {
@@ -26,9 +26,9 @@ import {
   type HarnessResult,
   readTar,
   SandboxError,
+  type SandboxHandle,
   SandboxRefused,
   STEP_DIRS,
-  type SandboxHandle,
   type TarEntry,
   tarFromEntries,
 } from '@asf/seams';
@@ -88,7 +88,8 @@ export class Executor implements StepExecutor {
     const ctx = this.ctx();
     const t0 = this.mono();
     if (entry.killed) throw new StoreConflictError('state', 'step killed before it started');
-    if ((i.kind === 'triage') !== (i.runId === undefined)) throw new Error('triage has no run; every other step has one');
+    if ((i.kind === 'triage') !== (i.runId === undefined))
+      throw new Error('triage has no run; every other step has one');
     if (i.kind !== 'triage' && i.input?.kind !== i.kind) throw new Error('step input kind differs from the step kind');
 
     const config = ctx.factory.current();
@@ -305,7 +306,8 @@ export class Executor implements StepExecutor {
     if (run) {
       try {
         const now = await ctx.store.getRun(run.id);
-        if (now) await ctx.store.updateRun(run.id, { wallMs: now.wallMs + end.wallMs, turns: now.turns + (end.turns ?? 0) });
+        if (now)
+          await ctx.store.updateRun(run.id, { wallMs: now.wallMs + end.wallMs, turns: now.turns + (end.turns ?? 0) });
       } catch {
         ctx.log.error('run.update_wall_failed', { runId: run.id });
       }
@@ -339,7 +341,8 @@ export function harnessConfigHashes(entries: readonly TarEntry[]): Map<string, s
   for (const e of entries) {
     if (!matchAny(FORBIDDEN_PATHS['harness-config'], e.path)) continue;
     if (e.type === 'file') out.set(e.path, createHash('sha256').update(e.content).digest('hex'));
-    else if (e.type === 'symlink') out.set(e.path, createHash('sha256').update(`symlink:${e.linkTarget}`).digest('hex'));
+    else if (e.type === 'symlink')
+      out.set(e.path, createHash('sha256').update(`symlink:${e.linkTarget}`).digest('hex'));
     else if (e.type === 'other') out.set(e.path, createHash('sha256').update(`other:${e.tarType}`).digest('hex'));
   }
   return out;

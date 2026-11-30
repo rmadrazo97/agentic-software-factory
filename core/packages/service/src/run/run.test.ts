@@ -4,14 +4,7 @@
 // limit, step tokens, status and retry.
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import {
-  ApiError,
-  type FixInput,
-  hashRunToken,
-  type RunLogEntry,
-  STEP_LIMITS,
-  type Store,
-} from '@asf/api';
+import { ApiError, type FixInput, hashRunToken, type RunLogEntry, STEP_LIMITS, type Store } from '@asf/api';
 import { FAKE_CLAUDE_EDIT_FILE } from '@asf/seams/fakes';
 import { afterEach, describe, expect, it } from 'vitest';
 import { StartRefused } from '../context.js';
@@ -161,7 +154,11 @@ describe.skipIf(!hasDatabase)('run worker', () => {
     await until(async () => (await w?.store.getRunningStep()) ?? null);
 
     const out = await w.http.call('kill', { all: true });
-    expect(out).toEqual({ cancelled: [{ key: first.item.key, runId: first.run.id }], paused: true, killedLiveStep: true });
+    expect(out).toEqual({
+      cancelled: [{ key: first.item.key, runId: first.run.id }],
+      paused: true,
+      killedLiveStep: true,
+    });
     expect(await pidsUnder(w.sandboxRoot)).toEqual([]);
     await ticking;
     expect(await w.store.getRun(first.run.id)).toMatchObject({ state: 'cancelled', reason: 'killed' });
@@ -284,7 +281,11 @@ describe.skipIf(!hasDatabase)('run worker', () => {
 
   it('CI credential check: a failure or an unreadable check keeps the run queued; a pass lets it start', async () => {
     w = await makeWorld('ci');
-    w.gates.ci = { passed: false, treeSha: 'e'.repeat(40), failures: [{ file: '.github/workflows/ci.yml', line: 3, rule: 'secrets-used', fix: 'x' }] };
+    w.gates.ci = {
+      passed: false,
+      treeSha: 'e'.repeat(40),
+      failures: [{ file: '.github/workflows/ci.yml', line: 3, rule: 'secrets-used', fix: 'x' }],
+    };
     const { item, run } = await queuedRun(w);
     await w.run.worker.tick();
     expect(await w.store.getRun(run.id)).toMatchObject({ state: 'queued', claimedBy: null });
@@ -352,7 +353,12 @@ describe.skipIf(!hasDatabase)('step executor', () => {
   it('a fix step on a head whose harness config differs from app_commit is refused by preflight', async () => {
     w = await makeWorld('fixpre');
     const { item, run } = await queuedRun(w);
-    await w.store.moveRun(run.id, { from: 'queued', to: 'running', actor: 'service', item: { from: 'queued', to: 'running' } });
+    await w.store.moveRun(run.id, {
+      from: 'queued',
+      to: 'running',
+      actor: 'service',
+      item: { from: 'queued', to: 'running' },
+    });
     const head = 'f'.repeat(40);
     w.publisher.trees.set(head, { ...APP_FILES, '.claude/settings.json': '{"hooks":{}}\n' });
     const input: FixInput = {

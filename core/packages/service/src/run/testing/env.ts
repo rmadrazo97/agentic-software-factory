@@ -2,17 +2,16 @@
 // store on dev-pg), the seams fakes for sandbox, harness and forge, stub Publisher and Gates
 // (WP-13, WP-14), and a recording Http. Test code only.
 import { randomBytes } from 'node:crypto';
-import { readdir, readlink, realpath } from 'node:fs/promises';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, readdir, readlink, realpath, rm } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join, resolve, sep } from 'node:path';
 import type { Readable } from 'node:stream';
 import { fileURLToPath } from 'node:url';
 import {
+  ACTIONS,
   type ActionInput,
   type ActionOutput,
-  ACTIONS,
   type Actor,
   briefSha256,
   type DraftBrief,
@@ -36,8 +35,8 @@ import type {
   CiCheckResult,
   Gates,
   Http,
-  PublishResult,
   Publisher,
+  PublishResult,
   ServiceConfig,
   ServiceContext,
   ServiceLogger,
@@ -126,7 +125,13 @@ export function effectiveConfig(repo: Repo, over: Partial<EffectiveConfig['runne
       timeoutMinutes: 45,
       ...over,
     },
-    lane: { name: 'development', triggers: ['request'], agent: 'core:implementer', intake: 'core:triage', maxOpenPRs: 2 },
+    lane: {
+      name: 'development',
+      triggers: ['request'],
+      agent: 'core:implementer',
+      intake: 'core:triage',
+      maxOpenPRs: 2,
+    },
     attended: null,
     apps: { 'my-app': { repo } },
     policy: {

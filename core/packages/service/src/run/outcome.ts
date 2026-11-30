@@ -12,7 +12,9 @@ import {
 import type { ServiceContext } from '../context.js';
 
 /** The run reason for a publish refusal (§7). The PoC has no code for a bad tar or a moved head. */
-export function publishRefusalReason(check: PublishCheck): Extract<RunReason, 'forbidden-path' | 'hidden-text' | 'harness' | 'checks'> {
+export function publishRefusalReason(
+  check: PublishCheck,
+): Extract<RunReason, 'forbidden-path' | 'hidden-text' | 'harness' | 'checks'> {
   switch (check) {
     case 'forbidden-path':
       return 'forbidden-path';
