@@ -6,7 +6,7 @@
 
 ## Checked
 - **npm:** every version and licence in stack §1 is real.
-- **`claude -p`:** one live call accepted `--output-format json --max-turns --model --append-system-prompt-file --mcp-config --strict-mcp-config --allowedTools`. The second and fifth are hidden from `--help`. Result fields: `subtype`, `is_error`, `num_turns`, `result`, `total_cost_usd`, `permission_denials`, `terminal_reason`.
+- **`claude -p`:** one live call accepted `--output-format json --max-turns --model --append-system-prompt-file --mcp-config --strict-mcp-config --allowedTools`. The second and fourth are hidden from `--help`. Result fields: `subtype`, `is_error`, `num_turns`, `result`, `total_cost_usd`, `permission_denials`, `terminal_reason`.
 - **Unverified:** tool behaviour under any permission mode (PoC-1); the auto-update switch; every GitHub claim.
 
 ## Issues
