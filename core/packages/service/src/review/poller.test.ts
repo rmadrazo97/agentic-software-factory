@@ -195,6 +195,23 @@ d('review poller', () => {
     expect(await db.store.getRun(run.id)).toMatchObject({ state: 'failed', reason: 'forbidden-path' });
   });
 
+  it('a fix step at the time limit publishes what exists, then fails (limit); a killed one publishes nothing', async () => {
+    const a = await waitingRun(h);
+    h.forge.setCheck(h.repo, a.run.headSha as string, 'ci/test', 'failure');
+    h.steps.push({ edit: true, timedOut: true, result: { ok: false } });
+    await tick();
+    expect(h.publisher.calls).toBe(1);
+    const after = await db.store.getRun(a.run.id);
+    expect(after).toMatchObject({ state: 'failed', reason: 'limit' });
+    expect(after?.headSha).not.toBe(a.run.headSha);
+
+    const b = await waitingRun(h);
+    h.forge.setCheck(h.repo, b.run.headSha as string, 'ci/test', 'failure');
+    h.steps.push({ edit: true, killed: true });
+    await tick();
+    expect(h.publisher.calls).toBe(1);
+  });
+
   it('pause blocks new fix and verify steps', async () => {
     const { run } = await waitingRun(h);
     await green(run.headSha as string);

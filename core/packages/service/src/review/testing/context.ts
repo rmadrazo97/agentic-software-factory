@@ -134,6 +134,11 @@ export class ScriptedSteps implements StepExecutor {
       },
       'service',
     );
+    // As WP-12's executor does: the step's wall time and turns count against the run.
+    if (i.runId) {
+      const run = await this.store.getRun(i.runId);
+      if (run) await this.store.updateRun(run.id, { wallMs: run.wallMs + wallMs, turns: run.turns + result.turns });
+    }
     return {
       stepId: step.id,
       result,

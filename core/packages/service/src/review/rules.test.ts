@@ -68,6 +68,7 @@ describe('fix budget', () => {
     expect(publishReason('forbidden-path')).toBe('forbidden-path');
     expect(publishReason('hidden-text')).toBe('hidden-text');
     expect(publishReason('bad-tar')).toBe('harness');
+    expect(publishReason('head-moved')).toBe('checks');
   });
 });
 

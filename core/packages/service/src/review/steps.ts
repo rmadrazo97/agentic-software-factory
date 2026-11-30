@@ -3,7 +3,6 @@
 import {
   type Actor,
   type BriefInput,
-  type LogEntryInput,
   type PublishCheck,
   type Run,
   type RunReason,
@@ -40,16 +39,6 @@ export async function runStep(ctx: ServiceContext, req: RunStepRequest): Promise
   }
 }
 
-/** Adds a step's wall time and turns to the run (the service owns the wall clock). */
-export async function chargeStep(ctx: ServiceContext, runId: string, result: RunStepResult): Promise<void> {
-  const run = await ctx.store.getRun(runId);
-  if (!run) return;
-  await ctx.store.updateRun(runId, {
-    wallMs: run.wallMs + Math.max(0, Math.round(result.wallMs)),
-    turns: run.turns + Math.max(0, result.result.turns),
-  });
-}
-
 /**
  * Fails the run (and its item) with `reason`, unless it already ended (a kill raced us).
  * Every move is one transaction with its log rows (the store writes them).
@@ -70,10 +59,13 @@ export async function failRun(ctx: ServiceContext, runId: string, reason: RunRea
   }
 }
 
-/** The run reason for a publish refusal. Hostile tars and moved heads have no reason code of their own. */
+/**
+ * The run reason for a publish refusal, as the worker (WP-12) maps it: an unusable tar is a bad
+ * output (`harness`); a moved head means the branch changed under the step (`checks`).
+ */
 export function publishReason(check: PublishCheck): RunReason {
   if (check === 'forbidden-path' || check === 'hidden-text') return check;
-  return 'harness';
+  return check === 'head-moved' ? 'checks' : 'harness';
 }
 
 export function briefInput(body: { title: string; intent: string; acceptance: string[] }): BriefInput {
@@ -84,8 +76,6 @@ export function briefInput(body: { title: string; intent: string; acceptance: st
 export function runRow(run: Run, stepId: string | null = null) {
   return { workItemId: run.workItemId, runId: run.id, stepId, reason: null, actor: SERVICE } as const;
 }
-
-export type LogRow = LogEntryInput;
 
 export function errorName(err: unknown): string {
   if (err instanceof Error) {

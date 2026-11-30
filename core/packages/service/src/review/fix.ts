@@ -21,7 +21,6 @@ import { type Check, fixAllowed } from './rules.js';
 import {
   briefInput,
   budgetLeftMs,
-  chargeStep,
   DAY_MS,
   errorName,
   failRun,
@@ -117,24 +116,28 @@ export async function startFix(ctx: ServiceContext, f: FixRequest): Promise<void
   });
   if (outcome.kind === 'refused') return failRun(ctx, run.id, outcome.reason);
   const { result } = outcome;
-  await chargeStep(ctx, run.id, result);
-
-  // On timeout or kill the service still publishes what exists (§7), then ends the run.
-  let refused: ReturnType<typeof publishReason> | null = null;
-  if (result.worktree) {
+  // A kill cancelled the run and ended the step: nothing is published (as the worker does).
+  if (result.killed) return;
+  const publish = async () => {
+    if (!result.worktree) return null;
     try {
-      const p = await ctx.publisher.publishStep(run.id, result.stepId, result.worktree);
-      if (p.kind === 'refused') refused = publishReason(p.check);
+      return await ctx.publisher.publishStep(run.id, result.stepId, result.worktree);
     } catch (err) {
       ctx.log.warn('review.publish_error', { runId: run.id, error: errorName(err) });
-      if (!result.killed) return failRun(ctx, run.id, 'interrupted');
+      return null;
     }
+  };
+  if (result.timedOut) {
+    // §7, §12: at the limit, publish what exists, then fail with `limit` (or the publish refusal).
+    const p = await publish();
+    return failRun(ctx, run.id, p?.kind === 'refused' ? publishReason(p.check) : 'limit');
   }
-  if (result.killed) return; // RunControl already cancelled the run
-  if (refused) return failRun(ctx, run.id, refused);
-  if (result.timedOut) return failRun(ctx, run.id, 'limit');
   const report = result.result.ok ? StepReportSchema.safeParse(result.result.structured) : null;
   if (!report?.success) return failRun(ctx, run.id, 'harness');
+  const p = await publish();
+  if (!p) return failRun(ctx, run.id, 'sandbox');
+  if (p.kind === 'refused') return failRun(ctx, run.id, publishReason(p.check));
+  // `unchanged`: the fix changed nothing. It still counts; CI and verify read the same head again.
 
   const summary = mask(report.data.summary);
   await ctx.store.putText('report', summary, new Date(now.getTime() + TEXT_EXPIRY_DAYS * DAY_MS));

@@ -23,17 +23,7 @@ import { areaCapHits, chooseTier, coverageFact, neverAutoMergeHits, stricterTier
 import { readDiff } from './diff.js';
 import { inline, renderReviewComment } from './render.js';
 import { allCriteriaMet, type Check, ciGreen, verifyStatus } from './rules.js';
-import {
-  briefInput,
-  budgetLeftMs,
-  chargeStep,
-  DAY_MS,
-  failRun,
-  runRow,
-  runStep,
-  SERVICE,
-  TEXT_EXPIRY_DAYS,
-} from './steps.js';
+import { briefInput, budgetLeftMs, DAY_MS, failRun, runRow, runStep, SERVICE, TEXT_EXPIRY_DAYS } from './steps.js';
 
 export interface VerifyRequest {
   run: Run;
@@ -77,7 +67,6 @@ export async function startVerify(ctx: ServiceContext, v: VerifyRequest): Promis
   });
   if (outcome.kind === 'refused') return failRun(ctx, run.id, outcome.reason);
   const { result } = outcome;
-  await chargeStep(ctx, run.id, result);
   if (result.killed) return;
   // A limit after green checks keeps the PR and leaves `factory/verify` unset (§12).
   if (result.timedOut) return failRun(ctx, run.id, 'limit');
