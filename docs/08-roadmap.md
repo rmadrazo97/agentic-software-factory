@@ -1,6 +1,6 @@
 # Phase 8 — Roadmap: from the first version to the full design
 
-> **Status: v1 — 2026-11-30, after reviews A–E.** Proposal for the owner. It adds no design; it orders what the [design inventory](poc/inputs/design-inventory.md) and [vision](01-vision.md) §8 already hold. The first rung is specified in the [PoC plan](poc/plan.md).
+> **Status: v1 — 2026-11-30, after reviews A–E · Slack door added 2026-11-30.** Proposal for the owner. It adds no design; it orders what the [design inventory](poc/inputs/design-inventory.md) and [vision](01-vision.md) §8 already hold. The first rung is specified in the [PoC plan](poc/plan.md).
 
 ## Summary
 
@@ -13,7 +13,7 @@
 
 | Rung | You can now | Route, sandbox |
 |---|---|---|
-| v0.1 Loop | Request a change and merge its pull request; start your own session on an item; see your own pull requests in one list | `seat`, PoC VM |
+| v0.1 Loop | Request a change and merge its pull request; start your own session on an item; see your own pull requests in one list; request and follow work from your Slack DM | `seat`, PoC VM |
 | v0.2 Attended | Take over a run's branch safely; hand a session to the factory; keep reviews inside a budget | The same |
 | v0.3 Full line | Run spec work; survive a crash; add a second repo; use the MCP door | The same |
 | v0.4 Observation | See events, a digest and `explain` | The same |
@@ -29,6 +29,7 @@
   - The short path: `request`, triage, `accept`, one run in the PoC VM, a pull request with a review brief and a tier, a merge after the owner approves.
   - Fix steps, `retry`, kill switch, pause, the run log, a strict subset of `.factory/`.
   - The attended slice: `factory start <item> --agent claude`, and the owner's own `session` pull requests and branches in "Needs you", with overlap.
+  - A minimal Slack door (owner request): Socket Mode, the owner's DM in one pinned workspace; `request`, `status`, `needs-you`, `pause`, `resume`, `kill`, and notifications. Accept is handed over to the CLI (decision 24).
 - **Closes:** C1 to C3, C6 (subset), C7 (three skills), C9. Decisions 6, 23, 24; 54 in part. Security invariants 2, 3 and 5. Identity's CI credential check.
 - **Exit check:**
   - Five real changes merged, each with a key, a run ID, a review brief and a tier.
@@ -36,6 +37,7 @@
   - A step that edits `.claude/settings.json` opens no pull request.
   - `kill` leaves no process of the run user. A run past its timeout fails with its branch pushed.
   - No forge token is found in the VM, and the host's ports do not answer from it.
+  - One change goes from a Slack `request` to its merge post with accept done on the CLI. A message from any other user or channel starts nothing.
 - **Exceptions:** opens decision 47's row in practice, and proposed decisions 55, 56 and 57.
 
 ## v0.2 Attended
@@ -56,11 +58,11 @@
 - **Adds:**
   - The Spec route with parked questions. Waiting ends the sandbox; the run resumes from its branch.
   - Crash requeue from the last pushed commit.
-  - The MCP door with OAuth, offering the same actions as the CLI. The launcher moves to it.
+  - The MCP door with OAuth, offering the same actions as the CLI. The launcher moves to it. The Slack door gains `retry`.
   - Core as a pinned pack: `install --frozen`, the lock, the resolve layer, policy combining.
   - `core:onboard` on a second repo. Spike PoC-2.
 - **Closes:** runtime's run and crash rules; onboarding §1 and §4; the spec's Packs and lock; value 2 for two doors.
-- **Exit check:** the second repo goes live only through merged onboarding pull requests. A run survives a restart. `--frozen` fails on a tampered pack. Every CLI action answers on the MCP door.
+- **Exit check:** the second repo goes live only through merged onboarding pull requests. A run survives a restart. `--frozen` fails on a tampered pack. Every CLI action answers on the MCP door, and on the Slack door with accept by hand-over.
 - **Exceptions retired:** proposed decision 57.
 
 ## v0.4 Observation
@@ -120,7 +122,7 @@ For the first paid pilots (vision §8, step 2): at most two, one onboarding at a
 
 ## v1.x Full design
 
-- **Adds, each on a named client need:** chat door; `ask`, curator; security pack; shadowing; `core:new-product`; campaigns, `migrate`; OpenRouter, cloud routes; `k8s`, Line B; OpenBao, SPIRE, Presidio; multi-app; webhooks.
+- **Adds, each on a named client need:** the full chat door (other workspaces and users, Teams, OAuth install, the accept-screen link); `ask`, curator; security pack; shadowing; `core:new-product`; campaigns, `migrate`; OpenRouter, cloud routes; `k8s`, Line B; OpenBao, SPIRE, Presidio; multi-app; webhooks.
 - **Closes:** context; security's proactive defence; shadowing; new product; decisions 29, 30, 39 and 40.
 - **Exit check:** each item passes its own design's values check.
 
@@ -131,7 +133,7 @@ For the first paid pilots (vision §8, step 2): at most two, one onboarding at a
 | PoC VM isolation and open egress (proposed decision 55) | v0.1 | v0.6 | The `poc-vm` adapter is gone; the conformance suite has no expected failure |
 | Personal mode, route `seat` (decision 47) | v0.1 | v0.7, or at once on a "no" from Anthropic, or when the first client signs | The service refuses `seat`; the owner has signed out |
 | Items in the service table (proposed decision 56) | v0.1 | v0.8 | Items live in the client's tracker |
-| CLI and MCP doors differ (proposed decision 57) | v0.1 | v0.3 | One catalogue, two doors, the same actions |
+| CLI, MCP and Slack doors differ (proposed decision 57) | v0.1 | v0.3 | One catalogue, three doors, the same actions |
 
 ## Order and triggers
 

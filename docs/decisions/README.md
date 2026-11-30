@@ -295,7 +295,7 @@ I-012, I-018 and I-025 to I-028 were already adopted and are unchanged.
 |---|---|---|
 | 55 | PoC runner isolation and egress | Inside decision 47's scope only: runs use a dedicated Lima VM on the owner's machine that holds only the `claude` login and run folders; egress is open; the service, Postgres and the GitHub App key stay outside. Sets aside runtime invariants 1, 2, 4 and 9 and security invariant 4 for the owner's own repos; recorded on each run row. No OS-user mode. Ends with decision 47, or when the E2B adapter passes conformance (v0.6). A values exception |
 | 56 | Items in the service table | Until the tracker door, work items live in the service's Postgres. Fails value 9; ends at the launch-ready rung (v0.8) |
-| 57 | Doors differ in the PoC | The CLI holds every action; the MCP door holds `get_step_input` only, with a token in place of OAuth. Fails value 2; ends at v0.3 |
+| 57 | Doors differ in the PoC | The CLI holds every action. The MCP door holds `get_step_input` only, with a token in place of OAuth. The Slack door (owner request) holds `request`, `status`, `needsYou`, `pause`, `resume` and `kill`, for one workspace and one user pinned in local config; it lacks `retry` and hands accept over to the CLI (decision 24). Fails value 2; ends at v0.3, when one catalogue serves all three doors |
 
 ## Open for the owner
 

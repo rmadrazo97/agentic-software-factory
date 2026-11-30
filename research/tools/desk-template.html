@@ -293,6 +293,74 @@ button.tok:hover{border-color:var(--accent)} button.tok:focus-visible{outline:2p
 .frow .id{font:500 12px var(--f-mono);color:var(--muted);padding-top:2px}
 .hit{font:500 11px var(--f-body);color:var(--warn);margin-left:20px;display:block}
 .fgroup details + details{margin-top:6px}
+/* roadmap: rung ladder + build progress */
+.pips{display:flex;gap:3px;flex:none}
+.pips i{width:16px;height:8px;border-radius:2px;background:var(--panel-2);box-shadow:inset 0 0 0 1px var(--line)}
+.pips i.done{background:var(--ok);box-shadow:none} .pips i.building{background:var(--accent);box-shadow:none}
+.pips i.cur{outline:2px solid var(--accent);outline-offset:1px}
+.pbar{display:flex;height:10px;border-radius:999px;overflow:hidden;background:var(--panel-2);min-width:0}
+.pbar i{display:block;height:100%} .pbar .done{background:var(--ok)} .pbar .prog{background:var(--accent)}
+.bstrip{display:flex;flex-wrap:wrap;gap:8px 14px;align-items:center;padding:10px 16px;background:var(--panel);border:1px solid var(--line);border-radius:10px;text-decoration:none;color:inherit;font-size:14px}
+.bstrip:hover{border-color:var(--accent)}
+.bstrip .bnow{display:flex;gap:8px;align-items:baseline;min-width:0}
+.bstrip .pbar{flex:1 1 140px}
+.bstrip .fn{white-space:nowrap}
+.rmsum{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.1fr);gap:14px 28px;align-items:center;padding:16px 18px;background:var(--panel);border:1px solid var(--accent);border-radius:10px}
+.rmsum h2{font-size:24px;display:flex;gap:10px;align-items:baseline;flex-wrap:wrap}
+.rmsum h2 .rid{font:500 15px var(--f-mono);color:var(--accent)}
+.rmsum p{margin:4px 0 0;font-size:14px;color:var(--muted)}
+.rmprog{display:grid;gap:8px;min-width:0}
+.rmnums{display:flex;flex-wrap:wrap;gap:4px 14px;font-size:13px;color:var(--muted)}
+.rmnums b{font:600 18px var(--f-display);color:var(--ink);font-variant-numeric:tabular-nums;margin-right:3px}
+.rmnums span{display:inline-flex;align-items:center;gap:5px}
+.rmnums i{width:9px;height:9px;border-radius:2px;background:var(--panel-2);box-shadow:inset 0 0 0 1px var(--line)}
+.rmnums i.done{background:var(--ok);box-shadow:none} .rmnums i.prog{background:var(--accent);box-shadow:none} .rmnums i.owner{background:var(--warn);box-shadow:none}
+.rmowner{font-size:13px;padding:7px 10px;border-radius:6px;background:var(--warn-bg);color:var(--ink)}
+.rmowner b{color:var(--warn);font-weight:600}
+.rmgrid{display:grid;grid-template-columns:minmax(0,5fr) minmax(0,6fr);gap:22px 28px;align-items:start}
+.rmgrid > section{min-width:0}
+.rmgrid h2 small,.rmsec h2 small{font:500 13px var(--f-mono);color:var(--muted);margin-left:6px}
+.ladder{list-style:none;margin:0;padding:0;display:grid;gap:8px}
+.ladder li{position:relative;display:grid;grid-template-columns:34px minmax(0,1fr);gap:12px}
+.ladder li::before{content:"";position:absolute;left:16px;top:0;bottom:-8px;width:2px;background:var(--line)}
+.ladder li:first-child::before{top:30px} .ladder li:last-child::before{bottom:calc(100% - 30px)}
+.ladder li.done::before{background:var(--ok)}
+.rnode{position:relative;z-index:1;width:34px;height:34px;margin-top:13px;border-radius:50%;display:grid;place-items:center;border:2px solid var(--none);background:var(--bg);color:var(--muted);font:600 13px var(--f-mono)}
+li.done .rnode{border-color:var(--ok);background:var(--ok);color:var(--panel)}
+li.building .rnode{border-color:var(--accent);color:var(--accent);box-shadow:0 0 0 4px var(--accent-soft)}
+li.building .rnode::after{content:"";width:12px;height:12px;border-radius:50%;background:var(--accent)}
+.rung{all:unset;box-sizing:border-box;cursor:pointer;display:grid;gap:4px;min-width:0;padding:10px 14px;background:var(--panel);border:1px solid var(--line);border-radius:8px}
+.rung:hover{border-color:var(--accent)} .rung:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+li.cur .rung{border-color:var(--accent);box-shadow:0 0 0 1px var(--accent);background:color-mix(in srgb,var(--accent-soft) 55%,var(--panel))}
+li.planned .rung{background:color-mix(in srgb,var(--panel) 60%,transparent)}
+.rh{display:flex;gap:8px;align-items:baseline;flex-wrap:wrap}
+.rh .rid{font:500 12.5px var(--f-mono);color:var(--muted)} li.cur .rh .rid{color:var(--accent)}
+.rh b{font:600 17px/1.2 var(--f-display)}
+.rh .chip{margin-left:auto}
+.rcan{font-size:13.5px;line-height:1.4}
+.rroute{font:500 11.5px var(--f-mono);color:var(--muted);display:flex;gap:6px;flex-wrap:wrap;align-items:baseline}
+.rroute.same{opacity:.7}
+.rroute code{font-size:11.5px}
+.ropen{font:500 11.5px var(--f-mono);color:var(--accent)}
+.waves{display:grid;gap:10px}
+.wave{display:grid;grid-template-columns:92px minmax(0,1fr);gap:8px 12px;align-items:start;padding-top:10px;border-top:1px solid var(--line)}
+.wave:first-child{border-top:0;padding-top:0}
+.wlab{display:grid;gap:2px;padding-top:6px}
+.wlab b{font:600 14px var(--f-display);letter-spacing:.02em}
+.wlab span{font:500 11.5px var(--f-mono);color:var(--muted)}
+.wps{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:6px}
+.wp{display:grid;gap:4px;align-content:start;padding:7px 10px;background:var(--panel);border:1px solid var(--line);border-left:4px solid var(--none);border-radius:6px;font-size:13.5px;line-height:1.25;min-width:0}
+.wp.done{border-left-color:var(--ok)} .wp.in-progress{border-left-color:var(--accent)} .wp.owner{border-left-color:var(--warn);border-style:dashed solid dashed solid;border-left-style:solid}
+.wp .wh{display:flex;gap:6px;align-items:baseline;min-width:0}
+.wp .wh code{flex:none;font-size:11.5px}
+.wp .wh span{min-width:0;overflow-wrap:anywhere}
+.wp .wm{display:flex;gap:6px;align-items:center;flex-wrap:wrap}
+.wp .chip{font-size:11px;padding:1px 7px}
+.chip.owner{background:var(--warn-bg);color:var(--warn)}
+.wp .tn{font:500 11px var(--f-mono);color:var(--muted)}
+.rmsec{display:grid;gap:10px}
+@media (max-width:980px){.rmgrid{grid-template-columns:minmax(0,1fr)}}
+@media (max-width:700px){.rmsum{grid-template-columns:minmax(0,1fr);padding:14px}.wave{grid-template-columns:minmax(0,1fr)}.wlab{display:flex;gap:8px;align-items:baseline;padding-top:0}.wps{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media (max-width:860px){.card.wide{grid-column:span 2}}
 @media (max-width:760px){#reader{width:100%}.rhead{padding-left:max(12px,env(safe-area-inset-left,0px))}#reader .md{padding-left:max(16px,env(safe-area-inset-left,0px))}.frow{grid-template-columns:64px minmax(0,1fr)}}
 @media (prefers-reduced-motion:reduce){#reader,.fbtn::before{transition:none}}
@@ -323,7 +391,7 @@ const STAGES = [
   {k:"platform", n:5, name:"Platform architecture", why:"CLI, chat surfaces, sandboxes, tracing, adapters", st:"draft", doc:"docs/architecture/README.md", note:"Ten architecture diagrams drawn from one model. See the Diagrams page."},
   {k:"governance", n:6, name:"Governance & risk", why:"Quality, security, IP and client data", st:"next"},
   {k:"commercial", n:7, name:"Commercial model", why:"Offers, pricing and client reporting", st:"next"},
-  {k:"roadmap", n:8, name:"Decisions & roadmap", why:"ADRs and the MVP slice: 5 accepted; decision log holds 54 decisions", st:"draft", adrs:[["ADR-0001","Two delivery models on one core","docs/adr/0001-two-delivery-models.md"],["ADR-0002","Vendor-neutral by design","docs/adr/0002-vendor-neutral-by-design.md"],["ADR-0003","Doors, not a harness: CLI, MCP and chat over one API","docs/adr/0003-doors-not-a-harness.md"],["ADR-0004","Factory as code: 4 kinds, guardrails, lockfile","docs/adr/0004-factory-as-code.md"],["ADR-0005","Framework values","docs/adr/0005-framework-values.md"]]},
+  {k:"decisions", n:8, name:"Decisions & roadmap", why:"ADRs and the MVP slice: 5 accepted; decision log holds 54 decisions", st:"draft", doc:"docs/08-roadmap.md", note:"Nine rungs from v0.1 Loop to v1.x Full design. Build progress is on the Roadmap page.", adrs:[["ADR-0001","Two delivery models on one core","docs/adr/0001-two-delivery-models.md"],["ADR-0002","Vendor-neutral by design","docs/adr/0002-vendor-neutral-by-design.md"],["ADR-0003","Doors, not a harness: CLI, MCP and chat over one API","docs/adr/0003-doors-not-a-harness.md"],["ADR-0004","Factory as code: 4 kinds, guardrails, lockfile","docs/adr/0004-factory-as-code.md"],["ADR-0005","Framework values","docs/adr/0005-framework-values.md"]]},
 ];
 const STLBL = {done:"complete", active:"in progress", draft:"draft", next:"not started"};
 const TL = {g:"Concluded", y:"Researched, open", r:"Not researched"};

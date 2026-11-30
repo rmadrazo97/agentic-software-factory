@@ -296,7 +296,7 @@ for r in ladder:
 roadmap = dict(p=RP(ROAD), plan="docs/poc/plan.md", rungs=ladder, current=prog.get("current_rung", ""),
                updated=prog.get("updated", ""),
                wps=[dict(id=str(w.get("id", "")), name=w.get("name", ""), wave=str(w.get("wave", "")),
-                         st=w.get("status", "todo"), tests=w.get("tests")) for w in prog.get("work_packages", [])])
+                         st=w.get("status", "todo"), tests=w.get("tests"), rung=w.get("rung")) for w in prog.get("work_packages", [])])
 if not ladder:
     print("warning: no rungs parsed from docs/08-roadmap.md", file=sys.stderr)
 
