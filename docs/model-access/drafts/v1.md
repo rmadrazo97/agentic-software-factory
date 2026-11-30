@@ -1,16 +1,17 @@
 # Model Access
 
-> Final design, revised 2026-11-30 for two owner requests: OpenRouter as a built-in route, and launch with your own agent. Drafts and reviews are in `drafts/` ([v1](drafts/v1.md) is this text). Closes "Model provider terms" (Q14). Research: S-464 to S-495. Fits ADR-0002, ADR-0003, [identity](../identity/README.md), [cost](../cost/README.md), [security](../security/README.md) and [compliance](../compliance/README.md). "Ours" marks a rule that is ours, not a provider's.
+> Final design, revised 2026-11-30 for three owner requests: OpenRouter as a built-in route, launch with your own agent, and personal mode. Drafts and reviews are in `drafts/` ([v1](drafts/v1.md) is this text). Closes "Model provider terms" (Q14). Research: S-464 to S-495. Fits ADR-0002, ADR-0003, [identity](../identity/README.md), [cost](../cost/README.md), [security](../security/README.md) and [compliance](../compliance/README.md). "Ours" marks a rule that is ours, not a provider's.
 
 ## Summary
 The factory reaches models in two ways.
 
 - **Lanes run on a metered, per-token credential the client owns.** Two routes are built in: **Anthropic's API** (the default) and **OpenRouter**. Cloud routes (Bedrock, Google, Azure) are built when a client asks. The credential sits only at the run proxy.
 - **People use their own subscription in their own agent.** `factory start <item> --agent claude` opens the person's logged-in Claude Code, Codex, Gemini CLI, Copilot CLI, OpenCode or goose on their own machine, with the item's brief and the factory's MCP door. Their seat does the model work. The factory never sees their login.
+- **Personal mode (opt-in, solo only).** When the whole factory runs on one person's own machine and serves only that person's items, lanes may run on that person's own Claude Code subscription. Status: our reading, flagged, to confirm with Anthropic.
 
-**What does not work, and we do not design around it:** factory lanes cannot run on subscriptions. A seat is one named person, and a third party may not hold or route a subscription login [S-478, S-480].
+**What does not work, and we do not design around it:** a team's lanes cannot run on subscriptions. A seat is one named person, and a third party may not hold or route a subscription login [S-478, S-480].
 
-Spec delta: none. New surface: **one invariant**, one adapter rule, a second route on the same adapter, **one CLI verb**, kit rows.
+Spec delta: none. New surface: **two invariants**, one adapter rule, a second route on the same adapter, one model-map route value (`seat`), **one CLI verb**, kit rows.
 
 ## Service vs skill
 **The service** injects only API-key or federated credentials for model calls. **The CLI** launches a person's agent locally and touches no token. **Skills** decide nothing here. **People** choose route and account by pull request to the model map and the sheet. Sheet rows and the launch table are **kit**.
@@ -49,7 +50,7 @@ The route is a model-map value (cost), changed by a human-merged edit.
 ## Structural refusal
 An attestation fails value 5, so the rule sits in the adapter. For a model host the proxy builds the credential itself, in two forms only: the route's **API-key header**, or a **token it obtained by federation**. No adapter sends a subscription bearer or reads a vendor login file. A subscription token registered as a key is sent as a key, and the provider rejects it *(spike, per route; where header forms match, the binding to host and path (identity, step 5) is the wall)*.
 
-We hold no person's plan token for any provider, even where one allows it [S-483, S-482] (ours).
+We hold no person's plan token for any provider, even where one allows it [S-483, S-482] (ours). Personal mode (below) does not change the proxy: there, model traffic never reaches it.
 
 ## Whose account
 - **The client owns every account on the route** (value 9): contract, key, bill, retention, tier. An account cannot be assigned later [S-464]. Our holding the OpenRouter organisation would look like the resale its terms forbid [S-485].
@@ -64,7 +65,7 @@ We hold no person's plan token for any provider, even where one allows it [S-483
 
 ## People's seats
 - Each person signs in to the vendor's tool with their own plan, one seat per named person [S-478, S-480].
-- Lanes are always on commercial terms. The factory cannot check a seat it never sees, so the sheet lists each seat's plan.
+- Outside personal mode, lanes are always on commercial terms. The factory cannot check a seat it never sees, so the sheet lists each seat's plan.
 - **Personal automation** (`setup-token` in a person's own CI) [S-479] is one sheet row: "permitted by the provider for the person; not supported by us". The token never goes in app-repo or organisation secrets.
 
 ## Launch with your own agent
@@ -92,6 +93,30 @@ Rules (ours):
 
 Each row has a date and a terms note. That a local launch is "ordinary use" is our reading, shared by Zed, Conductor and Linear [S-491, S-494, S-495]. The `gemini` row is flagged.
 
+## Personal mode: lanes on your own Claude subscription
+Opt-in, off by default: the model-map route `seat`. No manifest field.
+
+**Conditions.** The service checks the first two and refuses the run otherwise. The third is the person's statement on the sheet.
+1. Exactly one person holds a level in the factory.
+2. That person is the item's requester and accountable human. Items raised by anyone else wait for a key route.
+3. The whole factory runs on that person's own machine (the laptop install). Never a team, a server or Line A.
+
+**How it runs.** The runner is the person's unmodified, logged-in `claude` CLI, headless (`claude -p --strict-mcp-config` [S-492]), never the Agent SDK. The CLI uses its own stored login, or a `setup-token` the person set themselves. The factory never reads, stores or forwards either, and clears `ANTHROPIC_API_KEY`, which `-p` would otherwise use [S-479]. Limits are the plan's own; at a limit runs queue, with no switch to a key.
+
+**What it loses.** Model traffic goes from the CLI straight to Anthropic, not through our proxy. So there is no proxy cost cap (`monthlyBudgetUsd` does not count these runs), no endpoint binding on the model host, and a login sits on the machine where agent-run commands execute. **Substitutes:** the plan's limits, the run's caps in turns and time, `maxOpenPRs`, and the sandbox, which still confines the agent's commands and other egress and must keep the CLI's credential store out of their reach *(spike)*. Gates are unchanged.
+
+| Point | Status | Source |
+|---|---|---|
+| A person's own `claude -p` scripts on their own repos, on their login or own `setup-token` | **Allowed**: documented for "CI pipelines and scripts" | S-479 |
+| The same, started by a factory on that person's machine that holds no token | **Allowed with conditions** (our reading): unmodified CLI, own work, nobody in between | S-478, S-471 |
+| A product relying on it; sustained unattended volume | **Unclear**: products are told to use API keys; plan limits "assume ordinary, individual usage" | S-478 |
+| Pro, Max, Ultra | Consumer terms; automation only where explicitly permitted. The sheet names the plan | S-480 |
+| A team, other people's items, a server, a container holding the token, the Agent SDK | **Not allowed or contested**; refused | S-478, S-480, S-471 |
+
+The row is **flagged**: confirm in writing with Anthropic (decision-log counsel question 4a) before anyone depends on it. If the basis goes, the person adds a key.
+
+**Codex.** The same pattern may fit `codex exec` on a saved ChatGPT login [S-492]. OpenAI documents it for a person's own local scripts, yet calls API keys the right way for automation [S-481, S-482]. Not built; reopen on a named need.
+
 ## What providers prohibit, and what is ours
 | Rule | Whose | Source |
 |---|---|---|
@@ -107,12 +132,14 @@ Each row has a date and a terms note. That a local launch is "ordinary use" is o
 | Subscription passthrough at a gateway; account pools that rotate on a limit | Ours | S-489, S-466 |
 
 ## When terms change
-Each sheet and launch row pins terms version and date. Rows that are beta, preview or enforceable without notice are flagged, and **no lane depends on a flagged row**. When a route loses its basis, a person removes it from the model map and runs queue: no automatic switch to other terms (security 6).
+Each sheet and launch row pins terms version and date. Rows that are beta, preview or enforceable without notice are flagged, and outside personal mode **no lane depends on a flagged row**. When a route loses its basis, a person removes it from the model map and runs queue: no automatic switch to other terms (security 6).
 
 ## Invariants
 Pointers: identity 2, 3; security 6; cost (dedicated key, `session` uncounted).
 
-**New (1):** for model calls the service injects only an API-key or federated credential. A subscription login never starts or serves a lane run.
+**New (2):**
+1. For model calls the service injects only an API-key or federated credential, and holds no subscription login.
+2. A subscription serves a lane run only on route `seat`, only when one person holds a level and is the item's requester.
 
 ## Defaults per size
 | | Solo | Startup | SMB |
@@ -123,17 +150,18 @@ Pointers: identity 2, 3; security 6; cost (dedicated key, `session` uncounted).
 | Budget | At most the tier cap | Prepaid tier | Agreement |
 | Seats | Team (2), or Max listed as consumer | Team | Enterprise or Copilot |
 | `factory start` | On | On | On |
-| Personal automation | Unsupported | Unsupported | Unsupported |
+| Personal mode | Off; opt-in on a laptop install | Refused | Refused |
+| Personal automation in a person's own CI | Unsupported | Unsupported | Unsupported |
 
 ## Values check
 | # | Test | Result |
 |---|---|---|
-| 1 | Surface counted | Pass: one invariant, one adapter rule, one more host on the adapter, one CLI verb; kit: sheet rows, launch table, onboarding lines. Named uses: Q14; both owner requests |
+| 1 | Surface counted | Pass: two invariants, one adapter rule, one more host on the adapter, one route value, one CLI verb; kit: sheet rows, launch table, onboarding lines. Named uses: Q14; three owner requests |
 | 2 | Own tool, every door | Pass: `start` adds no service action; it calls existing ones and starts the person's own agent. MCP and chat show the same line and link |
 | 3 | Vendor by configuration | Pass: route and agent are a model-map value and a table row. Two routes built, by owner decision (seams vs thin) |
 | 4 | Borrowed parts | Pass: provider workspaces, guardrails, spend limits, vendor CLIs, git worktrees, ACP later |
-| 5 | Holds if fooled | Pass: the proxy strips inbound auth and injects two forms only; the routing pin is in the provider account; the launcher holds no token and the gates are server-side |
-| 6 | Finishes alone | Pass: lanes need no person's seat; at a limit they queue |
+| 5 | Holds if fooled | Pass: the proxy strips inbound auth and injects two forms only; the routing pin is in the provider account; the launcher holds no token and the gates are server-side. **Personal mode is weaker by choice:** no proxy cap or binding; two fixed checks, plan limits, sandbox; the machine condition is a statement |
+| 6 | Finishes alone | Pass: lanes need no person's seat (personal mode: the owner's own); at a limit they queue |
 | 7 | Non-engineer | Pass: `request` runs on the lane credential. `start` needs a local install and is not the non-engineer path |
 | 8 | Evidence | Pass: seat work meets the same gates |
 | 9 | Client owns | Pass: every account, key, bill and sheet row is the client's; BYOK keeps calls in the client's Anthropic organisation |
@@ -145,6 +173,7 @@ Pointers: identity 2, 3; security 6; cost (dedicated key, `session` uncounted).
 | OpenRouter account and upstream | Owner | Client-held; BYOK, exclusive; guardrail pin; key limit counts BYOK | Client's contract; one set of terms; one cap |
 | OpenRouter subscription passthrough | Owner | Refused; proxy strips inbound auth | Value 5; a login never reaches a lane |
 | Launch from any provider | Owner | One CLI verb, local, unmodified CLI, per-session injection, inert deep links | Seat pays within each provider's terms; no manifest field |
+| Lanes on a Claude subscription | Owner | Opt-in personal mode: one person, own machine, own items, unmodified `claude -p`, no token held; flagged | Allowed for a person's own scripts; unclear beyond; refused for teams and servers |
 | SDK or ACP launcher | Owner | CLI flags now; ACP on a named need; never the Agent SDK | Grey zone for Claude subscriptions |
 | Four modes | B | Two | Modes 3 and 4 added no lane |
 | Check is an attestation | C | Adapter injects two credential forms only | Value 5; overrides B's "one registry line" |
@@ -160,7 +189,7 @@ Pointers: identity 2, 3; security 6; cost (dedicated key, `session` uncounted).
 | Three provider tables, restated designs | B | One table; pointers | Thin |
 
 ## Open
-- **Owner:** who holds and pays the model account ([decision log](../decisions/README.md) owner question 1). Ask Anthropic in writing where "a person's own work" ends, and whether a local launcher is ordinary use.
+- **Owner:** who holds and pays the model account ([decision log](../decisions/README.md) owner question 1). Ask Anthropic in writing where "a person's own work" ends, whether a local launcher is ordinary use, and whether personal mode is permitted (counsel question 4a).
 - **Unverified:** plan-credit terms on consumer plans; whether a separate organisation contains a suspension; OpenRouter's DPA Schedule 3 [S-486].
-- **Spikes:** a subscription token sent as a key is rejected, per route; setup-token revocation; Codex's per-run MCP key path.
+- **Spikes:** the sandbox keeps the CLI's credential store from agent-run commands in personal mode; a subscription token sent as a key is rejected, per route; setup-token revocation; Codex's per-run MCP key path.
 - **One line each elsewhere:** compliance (OpenRouter and its pinned upstream in the client's vendor list); cost (OpenRouter in the invoice check); identity (`openrouter.ai` as a model host).
