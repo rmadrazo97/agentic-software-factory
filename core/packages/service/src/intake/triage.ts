@@ -1,0 +1,131 @@
+// The triage step (plan §6, decision 23). Input: the masked request text on stdin, framed as
+// data by the pack; no tool, no checkout, no run row. Output: a `DraftBrief`, validated with its
+// Zod shape, masked, and validated again. Anything else fails the item: a bad output is never
+// repaired, truncated or guessed.
+import { briefSha256, DRAFT_BRIEF_EXPIRY_DAYS, type DraftBrief, DraftBriefSchema, type RunReason, type WorkItem } from '@asf/api';
+import { type RunStepResult, StartRefused, type ServiceContext } from '../context.js';
+import { DAY_MS, requestApp } from './common.js';
+
+/** Wall-clock budget for one triage step (two turns, no tools), capped by the Runner's timeout. */
+export const TRIAGE_BUDGET_MS = 10 * 60 * 1000;
+
+export type TriageOutcome =
+  | { kind: 'draft'; body: DraftBrief; sha256: string }
+  | { kind: 'failed'; reason: RunReason }
+  | { kind: 'cancelled'; reason: 'killed' };
+
+/**
+ * The step result to an outcome. Pure. The order matters: a killed or timed-out step fails even
+ * if it printed something that parses.
+ */
+export function triageOutcome(r: Pick<RunStepResult, 'result' | 'timedOut' | 'killed'>): TriageOutcome {
+  if (r.killed) return { kind: 'cancelled', reason: 'killed' };
+  if (r.timedOut) return { kind: 'failed', reason: 'limit' };
+  if (!r.result.ok || r.result.structured === undefined) return { kind: 'failed', reason: 'harness' };
+  const first = DraftBriefSchema.safeParse(r.result.structured);
+  if (!first.success) return { kind: 'failed', reason: 'harness' };
+  // Mask every string, then check the shape again: masking can lengthen a field past its cap.
+  const masked = DraftBriefSchema.safeParse(maskBrief(first.data));
+  if (!masked.success) return { kind: 'failed', reason: 'harness' };
+  return { kind: 'draft', body: masked.data, sha256: briefSha256(masked.data) };
+}
+
+function maskBrief(b: DraftBrief, mask: (s: string) => string = defaultMask): DraftBrief {
+  return {
+    route: b.route,
+    title: mask(b.title),
+    intent: mask(b.intent),
+    acceptance: b.acceptance.map(mask),
+    questions: b.questions.map(mask),
+  };
+}
+
+let defaultMask: (s: string) => string = (s) => s;
+
+/** Wires the service's one `mask` into `triageOutcome` (set once by the module). */
+export function useMask(mask: (s: string) => string): void {
+  defaultMask = mask;
+}
+
+const START_REFUSED_REASON: Record<StartRefused['check'], RunReason> = {
+  'harness-version': 'harness',
+  preflight: 'preflight',
+  'sandbox-refused': 'sandbox',
+};
+
+/**
+ * Triages the oldest `created` item, if one may start now. At most one step per call (the loop
+ * calls `tick` one at a time; the executor holds the sandbox slot). Returns the item's key, or
+ * null when nothing ran.
+ */
+export async function triageNext(ctx: ServiceContext): Promise<string | null> {
+  const config = ctx.factory.current();
+  if (!config) return null; // fail closed: no applied configuration, nothing starts
+  if (await ctx.control.paused()) return null;
+  const created = await ctx.store.listWorkItems({ states: ['created'], limit: 1000 });
+  for (const item of created.reverse()) {
+    // Invariant 1: only the owner's items start anything, triage included. Such an item cannot
+    // be created today (request refuses); if the owner in service.yaml changed, it waits, unstarted.
+    if (item.requesterId !== ctx.config.owner.id) continue;
+    if (!requestApp(config, item.app).ok) continue;
+    const steps = await ctx.store.listSteps({ workItemId: item.id });
+    if (steps.some((s) => s.state === 'running')) continue;
+    if (steps.length > 0) {
+      // An earlier triage ended without a draft (restart: `failInterrupted`). No requeue in v0.1.
+      await fail(ctx, item, 'interrupted');
+      return item.key;
+    }
+    const text = item.requestTextId ? await ctx.store.getText(item.requestTextId) : null;
+    if (text === null) {
+      await fail(ctx, item, 'expired');
+      return item.key;
+    }
+    await runTriage(ctx, item, text, Math.min(TRIAGE_BUDGET_MS, config.runner.timeoutMinutes * 60_000));
+    return item.key;
+  }
+  return null;
+}
+
+async function runTriage(ctx: ServiceContext, item: WorkItem, maskedText: string, budgetMs: number): Promise<void> {
+  let result: RunStepResult;
+  try {
+    result = await ctx.steps.runStep({
+      kind: 'triage',
+      workItemId: item.id,
+      stdinText: ctx.pack.triageStdin(maskedText),
+      budgetMs,
+    });
+  } catch (e) {
+    if (e instanceof StartRefused) {
+      ctx.log.warn('intake.triage.start-refused', { key: item.key, check: e.check });
+      await fail(ctx, item, START_REFUSED_REASON[e.check]);
+    } else {
+      ctx.log.error('intake.triage.error', { key: item.key, error: e instanceof Error ? e.name : 'unknown' });
+      await fail(ctx, item, 'sandbox');
+    }
+    return;
+  }
+  const outcome = triageOutcome(result);
+  if (outcome.kind === 'failed') {
+    ctx.log.warn('intake.triage.failed', { key: item.key, reason: outcome.reason });
+    await fail(ctx, item, outcome.reason);
+    return;
+  }
+  if (outcome.kind === 'cancelled') {
+    await ctx.store.moveItem(item.id, { from: 'created', to: 'cancelled', reason: 'killed', actor: 'service' });
+    return;
+  }
+  const now = ctx.clock.now();
+  await ctx.store.insertDraftBrief({
+    workItemId: item.id,
+    body: outcome.body,
+    sha256: outcome.sha256,
+    expiresAt: new Date(now.getTime() + DRAFT_BRIEF_EXPIRY_DAYS * DAY_MS),
+    actor: 'service',
+  });
+  ctx.log.info('intake.triage.drafted', { key: item.key, route: outcome.body.route });
+}
+
+async function fail(ctx: ServiceContext, item: WorkItem, reason: RunReason): Promise<void> {
+  await ctx.store.moveItem(item.id, { from: 'created', to: 'failed', reason, actor: 'service' });
+}

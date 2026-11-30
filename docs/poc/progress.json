@@ -94,7 +94,8 @@
       "id": "3",
       "name": "Sandbox",
       "wave": "1",
-      "status": "in-progress"
+      "status": "done",
+      "tests": 82
     },
     {
       "id": "4",
