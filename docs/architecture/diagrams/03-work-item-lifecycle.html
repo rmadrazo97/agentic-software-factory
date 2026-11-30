@@ -1,0 +1,143 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Lifecycle of a work item</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans+Condensed:ital,wght@0,500;0,600;1,400&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+*,*::before,*::after{box-sizing:border-box;margin:0;padding:0}
+:root{--paper:#EDF0EE;--ink:#15201C;--muted:#56645E;--rule:#CFD7D3;--accent:#0D6C77}
+@media (prefers-color-scheme: dark){:root:not([data-theme="light"]){--paper:#0F1513;--ink:#E1E9E5;--muted:#97A59F;--rule:#2B3732;--accent:#55B7C0}}
+:root[data-theme="dark"]{--paper:#0F1513;--ink:#E1E9E5;--muted:#97A59F;--rule:#2B3732;--accent:#55B7C0}
+body{font-family:'IBM Plex Sans',system-ui,sans-serif;background:var(--paper);color:var(--ink);padding:40px 16px}
+.frame{max-width:1528px;margin:0 auto}
+.eyebrow{font-family:'IBM Plex Mono',ui-monospace,monospace;font-size:.68rem;font-weight:500;letter-spacing:.18em;text-transform:uppercase;color:var(--muted);margin-bottom:.5rem}
+h1{font-family:'IBM Plex Sans Condensed','Arial Narrow',sans-serif;font-weight:600;font-size:clamp(1.5rem,2.4vw + .75rem,2rem);line-height:1.15;letter-spacing:-.01em;margin-bottom:.4rem}
+.sub{color:var(--muted);font-size:.95rem;margin-bottom:1.5rem;max-width:72ch}
+.diagram-container{width:100%;overflow-x:auto}
+.diagram-container svg{width:100%;min-width:1520px;display:block}
+.foot{font-family:'IBM Plex Mono',ui-monospace,monospace;font-size:.7rem;color:var(--muted);border-top:1px solid var(--rule);margin-top:1.25rem;padding-top:.75rem}
+@media print{.diagram-container{overflow-x:visible}.diagram-container svg{min-width:0}}
+</style>
+</head>
+<body>
+<main class="frame">
+<p class="eyebrow">Architecture · 03 lifecycle phase map</p>
+<h1>Lifecycle of a work item</h1>
+<p class="sub">One item from triage to release. Numbers match the lifecycle table; a member accepts every brief before a run starts.</p>
+<div class="diagram-container">
+<svg class="asf" viewBox="0 0 1520 600" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="work-item-lifecycle-title work-item-lifecycle-desc">
+<title id="work-item-lifecycle-title">Lifecycle of a work item</title>
+<desc id="work-item-lifecycle-desc">Lifecycle phase map of one work item: Created, Triaged, Queued, Running, In review and Merged on the primary rail, Awaiting accept and Waiting in the wait band, Closed and Failed as terminal outcomes, release by the client CI as the end state, and a rollback that reopens the item to Queued.</desc>
+<style>
+.asf{--paper:#EDF0EE;--paper2:#F8FAF9;--ink:#15201C;--muted:#56645E;--rule:#CFD7D3;--accent:#0D6C77;--accent-tint:#D3E8EA;--green:#2E8B57;--yellow:#D4A21E;--red:#C8442F;--ink-02:rgba(21,32,28,0.02);--ink-03:rgba(21,32,28,0.03);--ink-05:rgba(21,32,28,0.05);--ink-09:rgba(21,32,28,0.09);--ink-12:rgba(21,32,28,0.12);--ink-30:rgba(21,32,28,0.30);--ink-45:rgba(21,32,28,0.45);--muted-10:rgba(86,100,94,0.10);--muted-45:rgba(86,100,94,0.45);--accent-05:rgba(13,108,119,0.06);--accent-50:rgba(13,108,119,0.50);--f-title:'IBM Plex Sans Condensed','Arial Narrow',sans-serif;--f-sans:'IBM Plex Sans',system-ui,sans-serif;--f-mono:'IBM Plex Mono',ui-monospace,monospace}
+@media (prefers-color-scheme: dark){.asf{--paper:#0F1513;--paper2:#161F1C;--ink:#E1E9E5;--muted:#97A59F;--rule:#2B3732;--accent:#55B7C0;--accent-tint:rgba(85,183,192,0.14);--green:#4CAF7A;--yellow:#E0B43C;--red:#E0664F;--ink-02:rgba(225,233,229,0.02);--ink-03:rgba(225,233,229,0.03);--ink-05:rgba(225,233,229,0.05);--ink-09:rgba(225,233,229,0.09);--ink-12:rgba(225,233,229,0.12);--ink-30:rgba(225,233,229,0.30);--ink-45:rgba(225,233,229,0.45);--muted-10:rgba(151,165,159,0.10);--muted-45:rgba(151,165,159,0.45);--accent-05:rgba(85,183,192,0.06);--accent-50:rgba(85,183,192,0.50)}}
+:root[data-theme="light"] .asf,.asf[data-theme="light"]{--paper:#EDF0EE;--paper2:#F8FAF9;--ink:#15201C;--muted:#56645E;--rule:#CFD7D3;--accent:#0D6C77;--accent-tint:#D3E8EA;--green:#2E8B57;--yellow:#D4A21E;--red:#C8442F;--ink-02:rgba(21,32,28,0.02);--ink-03:rgba(21,32,28,0.03);--ink-05:rgba(21,32,28,0.05);--ink-09:rgba(21,32,28,0.09);--ink-12:rgba(21,32,28,0.12);--ink-30:rgba(21,32,28,0.30);--ink-45:rgba(21,32,28,0.45);--muted-10:rgba(86,100,94,0.10);--muted-45:rgba(86,100,94,0.45);--accent-05:rgba(13,108,119,0.06);--accent-50:rgba(13,108,119,0.50)}
+:root[data-theme="dark"] .asf,.asf[data-theme="dark"]{--paper:#0F1513;--paper2:#161F1C;--ink:#E1E9E5;--muted:#97A59F;--rule:#2B3732;--accent:#55B7C0;--accent-tint:rgba(85,183,192,0.14);--green:#4CAF7A;--yellow:#E0B43C;--red:#E0664F;--ink-02:rgba(225,233,229,0.02);--ink-03:rgba(225,233,229,0.03);--ink-05:rgba(225,233,229,0.05);--ink-09:rgba(225,233,229,0.09);--ink-12:rgba(225,233,229,0.12);--ink-30:rgba(225,233,229,0.30);--ink-45:rgba(225,233,229,0.45);--muted-10:rgba(151,165,159,0.10);--muted-45:rgba(151,165,159,0.45);--accent-05:rgba(85,183,192,0.06);--accent-50:rgba(85,183,192,0.50)}
+.asf .bg,.asf .mask{fill:var(--paper)}
+.asf .zone{fill:var(--ink-02);stroke:var(--ink-30);stroke-width:.8;stroke-dasharray:6 4}
+.asf .zone-in{fill:var(--ink-03);stroke:var(--ink-45);stroke-width:.8;stroke-dasharray:3 3}
+.asf .band{fill:var(--ink-02);stroke:var(--ink-12);stroke-width:.8}
+.asf .lane-tint{fill:var(--ink-02)}
+.asf .hair{stroke:var(--ink-12);stroke-width:.8;fill:none}
+.asf .n{fill:var(--paper2);stroke:var(--ink);stroke-width:1}
+.asf .n-focal{fill:var(--accent-tint);stroke:var(--accent);stroke-width:1.2}
+.asf .n-store{fill:var(--ink-05);stroke:var(--muted);stroke-width:1}
+.asf .n-ext{fill:var(--ink-03);stroke:var(--ink-30);stroke-width:1}
+.asf .n-input{fill:var(--muted-10);stroke:var(--muted);stroke-width:1}
+.asf .n-opt{fill:var(--ink-02);stroke:var(--ink-45);stroke-width:1;stroke-dasharray:4 3}
+.asf .n-term{fill:var(--ink-05);stroke:var(--muted);stroke-width:1}
+.asf .n-term-fail{fill:var(--ink-05);stroke:var(--muted);stroke-width:1.5;stroke-dasharray:3 3}
+.asf .n-wait{fill:var(--paper);stroke:var(--muted);stroke-width:1;stroke-dasharray:5 4}
+.asf .n-hub{fill:var(--ink);stroke:var(--ink);stroke-width:1}
+.asf .tag{fill:none;stroke:var(--muted-45);stroke-width:.8}
+.asf .tag-focal{fill:none;stroke:var(--accent-50);stroke-width:.8}
+.asf text{font-family:var(--f-sans)}
+.asf .t-name{font-family:var(--f-sans);font-weight:600;font-size:12px;fill:var(--ink)}
+.asf .t-name-hub{font-family:var(--f-sans);font-weight:600;font-size:14px;fill:var(--paper)}
+.asf .t-sub{font-family:var(--f-mono);font-size:9px;fill:var(--muted)}
+.asf .t-sub-hub{font-family:var(--f-mono);font-size:9px;fill:var(--paper);opacity:.8}
+.asf .t-tag{font-family:var(--f-mono);font-size:7px;letter-spacing:.08em;fill:var(--muted)}
+.asf .t-tag-focal{font-family:var(--f-mono);font-size:7px;letter-spacing:.08em;fill:var(--accent)}
+.asf .t-lbl{font-family:var(--f-mono);font-size:8px;letter-spacing:.06em;fill:var(--muted)}
+.asf .t-lbl-accent{font-family:var(--f-mono);font-size:8px;letter-spacing:.06em;fill:var(--accent)}
+.asf .t-lbl-red{font-family:var(--f-mono);font-size:8px;letter-spacing:.06em;fill:var(--ink)}
+.asf .t-zone{font-family:var(--f-mono);font-size:8px;letter-spacing:.14em;fill:var(--muted)}
+.asf .t-zone-accent{font-family:var(--f-mono);font-size:8px;letter-spacing:.14em;fill:var(--accent)}
+.asf .t-leg{font-family:var(--f-sans);font-size:9px;fill:var(--muted)}
+.asf .t-leghead{font-family:var(--f-mono);font-size:8px;letter-spacing:.18em;fill:var(--muted)}
+.asf .t-head{font-family:var(--f-sans);font-weight:600;font-size:14px;fill:var(--ink)}
+.asf .t-callout{font-family:var(--f-title);font-style:italic;font-size:14px;fill:var(--muted)}
+.asf .t-num{font-family:var(--f-mono);font-size:8px;font-weight:600;letter-spacing:.14em;fill:var(--muted)}
+.asf .t-num-accent{font-family:var(--f-mono);font-size:8px;font-weight:600;letter-spacing:.14em;fill:var(--accent)}
+.asf .t-name-accent{font-family:var(--f-sans);font-weight:600;font-size:12px;fill:var(--accent)}
+.asf .t-note{font-family:var(--f-sans);font-size:11px;fill:var(--muted)}
+.asf .t-mono-ink{font-family:var(--f-mono);font-size:9px;fill:var(--ink)}
+.asf .c{fill:none;stroke:var(--muted);stroke-width:1.2}
+.asf .c-accent{fill:none;stroke:var(--accent);stroke-width:1.4}
+.asf .c-dash{fill:none;stroke:var(--muted);stroke-width:1;stroke-dasharray:5 4}
+.asf .c-red{fill:none;stroke:var(--red);stroke-width:1.4;stroke-dasharray:6 3}
+.asf .c-ring{fill:none;stroke:var(--muted);stroke-width:1.2}
+.asf .stop{stroke:var(--red);stroke-width:2.4;stroke-linecap:round;fill:none}
+.asf .m{fill:var(--muted)} .asf .m-accent{fill:var(--accent)} .asf .m-red{fill:var(--red)}
+.asf .dot-green{fill:var(--green)} .asf .dot-yellow{fill:var(--yellow)}
+.asf .dot-ink{fill:var(--ink)}
+.asf .rail-a{fill:var(--ink-05)} .asf .rail-b{fill:var(--ink-09)} .asf .rail-f{fill:var(--accent-tint)}
+.asf .med{fill:var(--paper);stroke:var(--ink);stroke-width:1}
+.asf .med-f{fill:var(--accent-tint);stroke:var(--accent);stroke-width:1.2}
+.asf .ico{color:var(--ink)} .asf .ico-f{color:var(--accent)}
+.asf .guide{stroke:var(--rule);stroke-width:1} .asf .guide-f{stroke:var(--accent);stroke-width:1}
+.asf .accent-line{stroke:var(--accent);stroke-width:1}
+.asf .chip{fill:var(--ink-09)} .asf .chip-f{fill:var(--accent-tint);stroke:var(--accent);stroke-width:.8}
+</style>
+<defs><marker id="work-item-lifecycle-m" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon class="m" points="0 0, 8 3, 0 6"/></marker><marker id="work-item-lifecycle-m-accent" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon class="m-accent" points="0 0, 8 3, 0 6"/></marker><marker id="work-item-lifecycle-m-red" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon class="m-red" points="0 0, 8 3, 0 6"/></marker></defs>
+<rect class="bg" width="100%" height="100%"/>
+<rect class="band" x="24" y="56" width="1472" height="128" rx="8"/><rect class="mask" x="48" y="50" width="140" height="12" rx="2"/><text class="t-zone" x="54" y="59">WAITS AND HUMAN GATES</text>
+<rect class="band" x="24" y="216" width="1472" height="152" rx="8"/><rect class="mask" x="48" y="210" width="100" height="12" rx="2"/><text class="t-zone" x="54" y="219">PRIMARY PHASES</text>
+<rect class="band" x="24" y="384" width="1472" height="136" rx="8"/><rect class="mask" x="48" y="378" width="116" height="12" rx="2"/><text class="t-zone" x="54" y="387">TERMINAL OUTCOMES</text>
+<path class="c" d="M 160,268 L 256,268" marker-end="url(#work-item-lifecycle-m)"/>
+<path class="c" d="M 408,232 L 408,168" marker-end="url(#work-item-lifecycle-m)"/>
+<path class="c-accent" d="M 544,168 L 544,232" marker-end="url(#work-item-lifecycle-m-accent)"/>
+<path class="c" d="M 640,268 L 720,268" marker-end="url(#work-item-lifecycle-m)"/>
+<path class="c-dash" d="M 752,232 L 752,168" marker-end="url(#work-item-lifecycle-m)"/>
+<path class="c-dash" d="M 840,168 L 840,232" marker-end="url(#work-item-lifecycle-m)"/>
+<path class="c" d="M 872,268 L 968,268" marker-end="url(#work-item-lifecycle-m)"/>
+<path class="c" d="M 1128,268 L 1224,268" marker-end="url(#work-item-lifecycle-m)"/>
+<path class="c" d="M 1376,268 L 1456,268" marker-end="url(#work-item-lifecycle-m)"/>
+<path class="c" d="M 376,132 L 40,132 Q 32,132 32,140 L 32,452 Q 32,460 40,460 L 56,460" marker-end="url(#work-item-lifecycle-m)"/>
+<path class="c" d="M 796,304 L 796,424" marker-end="url(#work-item-lifecycle-m)"/>
+<path class="c-dash" d="M 1464,276 L 1464,344 Q 1464,352 1456,352 L 804,352 a 8,8 0 0,0 -16,0 L 608,352 Q 600,352 600,344 L 600,304" marker-end="url(#work-item-lifecycle-m)"/>
+<rect class="mask" x="172" y="248" width="72" height="12" rx="2"/><text class="t-lbl" x="208" y="257" text-anchor="middle">TRIAGE STARTS</text>
+<rect class="mask" x="328" y="194" width="72" height="12" rx="2"/><text class="t-lbl" x="364" y="203" text-anchor="middle">BRIEF READY</text>
+<rect class="mask" x="552" y="194" width="44" height="12" rx="2"/><text class="t-lbl-accent" x="574" y="203" text-anchor="middle">ACCEPT</text>
+<rect class="mask" x="656" y="248" width="48" height="12" rx="2"/><text class="t-lbl" x="680" y="257" text-anchor="middle">CLAIMED</text>
+<rect class="mask" x="688" y="194" width="56" height="12" rx="2"/><text class="t-lbl" x="716" y="203" text-anchor="middle">QUESTION</text>
+<rect class="mask" x="848" y="194" width="44" height="12" rx="2"/><text class="t-lbl" x="870" y="203" text-anchor="middle">ANSWER</text>
+<rect class="mask" x="882" y="248" width="76" height="12" rx="2"/><text class="t-lbl" x="920" y="257" text-anchor="middle">GREEN CHECKS</text>
+<rect class="mask" x="1136" y="248" width="80" height="12" rx="2"/><text class="t-lbl" x="1176" y="257" text-anchor="middle">MERGE BY TIER</text>
+<rect class="mask" x="1386" y="248" width="60" height="12" rx="2"/><text class="t-lbl" x="1416" y="257" text-anchor="middle">CI DEPLOY</text>
+<rect class="mask" x="132" y="112" width="144" height="12" rx="2"/><text class="t-lbl" x="204" y="121" text-anchor="middle">CLOSE · RAISE EXPIRES 14 D</text>
+<rect class="mask" x="804" y="392" width="40" height="12" rx="2"/><text class="t-lbl" x="824" y="401" text-anchor="middle">LIMIT</text>
+<rect class="mask" x="1040" y="332" width="112" height="12" rx="2"/><text class="t-lbl" x="1096" y="341" text-anchor="middle">ROLLED BACK: REOPENS</text>
+<g><rect class="mask" x="48" y="232" width="112" height="72" rx="8"/><rect class="n-input" x="48" y="232" width="112" height="72" rx="8"/><rect class="tag" x="56" y="238" width="16" height="12" rx="2"/><text class="t-tag" x="64" y="246.5" text-anchor="middle">1</text><text class="t-name" x="104" y="268" text-anchor="middle">Created</text><text class="t-sub" x="104" y="283" text-anchor="middle">request · signal</text><text class="t-sub" x="104" y="295" text-anchor="middle">raise · trigger</text></g>
+<g><rect class="mask" x="256" y="232" width="152" height="72" rx="8"/><rect class="n" x="256" y="232" width="152" height="72" rx="8"/><rect class="tag" x="264" y="238" width="16" height="12" rx="2"/><text class="t-tag" x="272" y="246.5" text-anchor="middle">2</text><text class="t-name" x="332" y="276" text-anchor="middle">Triaged</text><text class="t-sub" x="332" y="291" text-anchor="middle">route + brief, no tools</text></g>
+<g><rect class="mask" x="488" y="232" width="152" height="72" rx="8"/><rect class="n" x="488" y="232" width="152" height="72" rx="8"/><rect class="tag" x="496" y="238" width="16" height="12" rx="2"/><text class="t-tag" x="504" y="246.5" text-anchor="middle">4</text><text class="t-name" x="564" y="276" text-anchor="middle">Queued</text><text class="t-sub" x="564" y="291" text-anchor="middle">budget · open-PR room</text></g>
+<g><rect class="mask" x="720" y="232" width="152" height="72" rx="8"/><rect class="n" x="720" y="232" width="152" height="72" rx="8"/><rect class="tag" x="728" y="238" width="16" height="12" rx="2"/><text class="t-tag" x="736" y="246.5" text-anchor="middle">5</text><text class="t-name" x="796" y="276" text-anchor="middle">Running</text><text class="t-sub" x="796" y="291" text-anchor="middle">sandbox + proxy live</text></g>
+<g><rect class="mask" x="968" y="232" width="160" height="72" rx="8"/><rect class="n" x="968" y="232" width="160" height="72" rx="8"/><rect class="tag" x="976" y="238" width="52" height="12" rx="2"/><text class="t-tag" x="1002" y="246.5" text-anchor="middle">6 · TIER</text><text class="t-name" x="1048" y="276" text-anchor="middle">In review</text><text class="t-sub" x="1048" y="291" text-anchor="middle">fixed checks pick the tier</text></g>
+<g><rect class="mask" x="1224" y="232" width="152" height="72" rx="8"/><rect class="n" x="1224" y="232" width="152" height="72" rx="8"/><rect class="tag" x="1232" y="238" width="16" height="12" rx="2"/><text class="t-tag" x="1240" y="246.5" text-anchor="middle">7</text><text class="t-name" x="1300" y="276" text-anchor="middle">Merged</text><text class="t-sub" x="1300" y="291" text-anchor="middle">tier checks passed</text></g>
+<g><rect class="mask" x="376" y="96" width="200" height="72" rx="8"/><rect class="n-focal" x="376" y="96" width="200" height="72" rx="8"/><rect class="tag-focal" x="384" y="102" width="56" height="12" rx="2"/><text class="t-tag-focal" x="412" y="110.5" text-anchor="middle">3 · HUMAN</text><text class="t-name" x="476" y="140" text-anchor="middle">Awaiting accept</text><text class="t-sub" x="476" y="155" text-anchor="middle">"Needs you" digest</text></g>
+<g><rect class="mask" x="720" y="96" width="152" height="72" rx="8"/><rect class="n-wait" x="720" y="96" width="152" height="72" rx="8"/><rect class="tag" x="728" y="102" width="52" height="12" rx="2"/><text class="t-tag" x="754" y="110.5" text-anchor="middle">5 · WAIT</text><text class="t-name" x="796" y="140" text-anchor="middle">Waiting</text><text class="t-sub" x="796" y="155" text-anchor="middle">parked question</text></g>
+<g><rect class="mask" x="56" y="424" width="160" height="72" rx="8"/><rect class="n-term" x="56" y="424" width="160" height="72" rx="8"/><rect class="tag" x="64" y="430" width="52" height="12" rx="2"/><text class="t-tag" x="90" y="438.5" text-anchor="middle">TERMINAL</text><text class="t-name" x="136" y="468" text-anchor="middle">Closed</text><text class="t-sub" x="136" y="483" text-anchor="middle">cancelled · expired</text></g>
+<g><rect class="mask" x="720" y="424" width="152" height="72" rx="8"/><rect class="n-term-fail" x="720" y="424" width="152" height="72" rx="8"/><rect class="tag" x="728" y="430" width="52" height="12" rx="2"/><text class="t-tag" x="754" y="438.5" text-anchor="middle">TERMINAL</text><text class="t-name" x="796" y="468" text-anchor="middle">Failed</text><text class="t-sub" x="796" y="483" text-anchor="middle">limit before green</text></g>
+<circle cx="1464" cy="268" r="8" fill="var(--paper)" stroke="var(--ink)" stroke-width="1.2"/><circle class="dot-ink" cx="1464" cy="268" r="5"/>
+<text class="t-name" x="1452" y="302" text-anchor="end">Released</text><text class="t-sub" x="1452" y="317" text-anchor="end">8 · client CI</text>
+<text class="t-callout" x="1224" y="462">Go-live and deploy stay client-owned.</text>
+<line class="hair" x1="40" y1="544" x2="1480" y2="544"/><text class="t-leghead" x="40" y="564">LEGEND</text><rect class="n-input" x="120" y="556" width="16" height="10" rx="2"/><text class="t-leg" x="142" y="564">Created</text><rect class="n" x="198" y="556" width="16" height="10" rx="2"/><text class="t-leg" x="220" y="564">Phase</text><rect class="n-focal" x="267" y="556" width="16" height="10" rx="2"/><text class="t-leg" x="289" y="564">Accept: the accountable gate</text><rect class="n-wait" x="442" y="556" width="16" height="10" rx="2"/><text class="t-leg" x="464" y="564">Wait</text><rect class="n-term" x="506" y="556" width="16" height="10" rx="2"/><text class="t-leg" x="528" y="564">Terminal</text><rect class="n-term-fail" x="589" y="556" width="16" height="10" rx="2"/><text class="t-leg" x="611" y="564">Failed</text><circle class="dot-ink" cx="669" cy="561" r="3"/><circle cx="669" cy="561" r="6" fill="none" stroke="var(--ink)" stroke-width="1"/><text class="t-leg" x="681" y="564">Released</text><line class="c-dash" x1="742" y1="561" x2="770" y2="561" marker-end="url(#work-item-lifecycle-m)"/><text class="t-leg" x="776" y="564">Wait, resume, roll back</text>
+</svg>
+</div>
+<p class="foot">Source: docs/architecture/model.md §4 lifecycle of a work item. Design phase: nothing is built.</p>
+</main>
+</body>
+</html>

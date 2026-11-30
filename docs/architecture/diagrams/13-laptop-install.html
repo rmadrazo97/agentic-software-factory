@@ -1,0 +1,128 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>The factory on one laptop</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans+Condensed:ital,wght@0,500;0,600;1,400&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+*,*::before,*::after{box-sizing:border-box;margin:0;padding:0}
+:root{--paper:#EDF0EE;--ink:#15201C;--muted:#56645E;--rule:#CFD7D3;--accent:#0D6C77}
+@media (prefers-color-scheme: dark){:root:not([data-theme="light"]){--paper:#0F1513;--ink:#E1E9E5;--muted:#97A59F;--rule:#2B3732;--accent:#55B7C0}}
+:root[data-theme="dark"]{--paper:#0F1513;--ink:#E1E9E5;--muted:#97A59F;--rule:#2B3732;--accent:#55B7C0}
+body{font-family:'IBM Plex Sans',system-ui,sans-serif;background:var(--paper);color:var(--ink);padding:40px 16px}
+.frame{max-width:1408px;margin:0 auto}
+.eyebrow{font-family:'IBM Plex Mono',ui-monospace,monospace;font-size:.68rem;font-weight:500;letter-spacing:.18em;text-transform:uppercase;color:var(--muted);margin-bottom:.5rem}
+h1{font-family:'IBM Plex Sans Condensed','Arial Narrow',sans-serif;font-weight:600;font-size:clamp(1.5rem,2.4vw + .75rem,2rem);line-height:1.15;letter-spacing:-.01em;margin-bottom:.4rem}
+.sub{color:var(--muted);font-size:.95rem;margin-bottom:1.5rem;max-width:72ch}
+.diagram-container{width:100%;overflow-x:auto}
+.diagram-container svg{width:100%;min-width:1400px;display:block}
+.foot{font-family:'IBM Plex Mono',ui-monospace,monospace;font-size:.7rem;color:var(--muted);border-top:1px solid var(--rule);margin-top:1.25rem;padding-top:.75rem}
+@media print{.diagram-container{overflow-x:visible}.diagram-container svg{min-width:0}}
+</style>
+</head>
+<body>
+<main class="frame">
+<p class="eyebrow">Architecture · 13 deployment · laptop install</p>
+<h1>The factory on one laptop</h1>
+<p class="sub">One Compose file runs the whole factory on a laptop to try it; autonomous lanes want one always-on Linux host with KVM. Waits cost nothing: the laptop polls the forge.</p>
+<div class="diagram-container">
+<svg class="asf" viewBox="0 0 1400 788" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="laptop-install-title laptop-install-desc">
+<title id="laptop-install-title">The factory on one laptop</title>
+<desc id="laptop-install-desc">Deployment of the laptop install: a Compose project with the factory service and Postgres, one Envoy run proxy per sandbox, and a microVM sandbox runtime (E2B Embed by default) on the laptop; the person's own Claude Code runs on the laptop outside the sandbox and reaches the factory through the MCP door; the forge and the model provider are outside.</desc>
+<style>
+.asf{--paper:#EDF0EE;--paper2:#F8FAF9;--ink:#15201C;--muted:#56645E;--rule:#CFD7D3;--accent:#0D6C77;--accent-tint:#D3E8EA;--green:#2E8B57;--yellow:#D4A21E;--red:#C8442F;--ink-02:rgba(21,32,28,0.02);--ink-03:rgba(21,32,28,0.03);--ink-05:rgba(21,32,28,0.05);--ink-09:rgba(21,32,28,0.09);--ink-12:rgba(21,32,28,0.12);--ink-30:rgba(21,32,28,0.30);--ink-45:rgba(21,32,28,0.45);--muted-10:rgba(86,100,94,0.10);--muted-45:rgba(86,100,94,0.45);--accent-05:rgba(13,108,119,0.06);--accent-50:rgba(13,108,119,0.50);--f-title:'IBM Plex Sans Condensed','Arial Narrow',sans-serif;--f-sans:'IBM Plex Sans',system-ui,sans-serif;--f-mono:'IBM Plex Mono',ui-monospace,monospace}
+@media (prefers-color-scheme: dark){.asf{--paper:#0F1513;--paper2:#161F1C;--ink:#E1E9E5;--muted:#97A59F;--rule:#2B3732;--accent:#55B7C0;--accent-tint:rgba(85,183,192,0.14);--green:#4CAF7A;--yellow:#E0B43C;--red:#E0664F;--ink-02:rgba(225,233,229,0.02);--ink-03:rgba(225,233,229,0.03);--ink-05:rgba(225,233,229,0.05);--ink-09:rgba(225,233,229,0.09);--ink-12:rgba(225,233,229,0.12);--ink-30:rgba(225,233,229,0.30);--ink-45:rgba(225,233,229,0.45);--muted-10:rgba(151,165,159,0.10);--muted-45:rgba(151,165,159,0.45);--accent-05:rgba(85,183,192,0.06);--accent-50:rgba(85,183,192,0.50)}}
+:root[data-theme="light"] .asf,.asf[data-theme="light"]{--paper:#EDF0EE;--paper2:#F8FAF9;--ink:#15201C;--muted:#56645E;--rule:#CFD7D3;--accent:#0D6C77;--accent-tint:#D3E8EA;--green:#2E8B57;--yellow:#D4A21E;--red:#C8442F;--ink-02:rgba(21,32,28,0.02);--ink-03:rgba(21,32,28,0.03);--ink-05:rgba(21,32,28,0.05);--ink-09:rgba(21,32,28,0.09);--ink-12:rgba(21,32,28,0.12);--ink-30:rgba(21,32,28,0.30);--ink-45:rgba(21,32,28,0.45);--muted-10:rgba(86,100,94,0.10);--muted-45:rgba(86,100,94,0.45);--accent-05:rgba(13,108,119,0.06);--accent-50:rgba(13,108,119,0.50)}
+:root[data-theme="dark"] .asf,.asf[data-theme="dark"]{--paper:#0F1513;--paper2:#161F1C;--ink:#E1E9E5;--muted:#97A59F;--rule:#2B3732;--accent:#55B7C0;--accent-tint:rgba(85,183,192,0.14);--green:#4CAF7A;--yellow:#E0B43C;--red:#E0664F;--ink-02:rgba(225,233,229,0.02);--ink-03:rgba(225,233,229,0.03);--ink-05:rgba(225,233,229,0.05);--ink-09:rgba(225,233,229,0.09);--ink-12:rgba(225,233,229,0.12);--ink-30:rgba(225,233,229,0.30);--ink-45:rgba(225,233,229,0.45);--muted-10:rgba(151,165,159,0.10);--muted-45:rgba(151,165,159,0.45);--accent-05:rgba(85,183,192,0.06);--accent-50:rgba(85,183,192,0.50)}
+.asf .bg,.asf .mask{fill:var(--paper)}
+.asf .zone{fill:var(--ink-02);stroke:var(--ink-30);stroke-width:.8;stroke-dasharray:6 4}
+.asf .zone-in{fill:var(--ink-03);stroke:var(--ink-45);stroke-width:.8;stroke-dasharray:3 3}
+.asf .band{fill:var(--ink-02);stroke:var(--ink-12);stroke-width:.8}
+.asf .lane-tint{fill:var(--ink-02)}
+.asf .hair{stroke:var(--ink-12);stroke-width:.8;fill:none}
+.asf .n{fill:var(--paper2);stroke:var(--ink);stroke-width:1}
+.asf .n-focal{fill:var(--accent-tint);stroke:var(--accent);stroke-width:1.2}
+.asf .n-store{fill:var(--ink-05);stroke:var(--muted);stroke-width:1}
+.asf .n-ext{fill:var(--ink-03);stroke:var(--ink-30);stroke-width:1}
+.asf .n-input{fill:var(--muted-10);stroke:var(--muted);stroke-width:1}
+.asf .n-opt{fill:var(--ink-02);stroke:var(--ink-45);stroke-width:1;stroke-dasharray:4 3}
+.asf .n-term{fill:var(--ink-05);stroke:var(--muted);stroke-width:1}
+.asf .n-term-fail{fill:var(--ink-05);stroke:var(--muted);stroke-width:1.5;stroke-dasharray:3 3}
+.asf .n-wait{fill:var(--paper);stroke:var(--muted);stroke-width:1;stroke-dasharray:5 4}
+.asf .n-hub{fill:var(--ink);stroke:var(--ink);stroke-width:1}
+.asf .tag{fill:none;stroke:var(--muted-45);stroke-width:.8}
+.asf .tag-focal{fill:none;stroke:var(--accent-50);stroke-width:.8}
+.asf text{font-family:var(--f-sans)}
+.asf .t-name{font-family:var(--f-sans);font-weight:600;font-size:12px;fill:var(--ink)}
+.asf .t-name-hub{font-family:var(--f-sans);font-weight:600;font-size:14px;fill:var(--paper)}
+.asf .t-sub{font-family:var(--f-mono);font-size:9px;fill:var(--muted)}
+.asf .t-sub-hub{font-family:var(--f-mono);font-size:9px;fill:var(--paper);opacity:.8}
+.asf .t-tag{font-family:var(--f-mono);font-size:7px;letter-spacing:.08em;fill:var(--muted)}
+.asf .t-tag-focal{font-family:var(--f-mono);font-size:7px;letter-spacing:.08em;fill:var(--accent)}
+.asf .t-lbl{font-family:var(--f-mono);font-size:8px;letter-spacing:.06em;fill:var(--muted)}
+.asf .t-lbl-accent{font-family:var(--f-mono);font-size:8px;letter-spacing:.06em;fill:var(--accent)}
+.asf .t-lbl-red{font-family:var(--f-mono);font-size:8px;letter-spacing:.06em;fill:var(--ink)}
+.asf .t-zone{font-family:var(--f-mono);font-size:8px;letter-spacing:.14em;fill:var(--muted)}
+.asf .t-zone-accent{font-family:var(--f-mono);font-size:8px;letter-spacing:.14em;fill:var(--accent)}
+.asf .t-leg{font-family:var(--f-sans);font-size:9px;fill:var(--muted)}
+.asf .t-leghead{font-family:var(--f-mono);font-size:8px;letter-spacing:.18em;fill:var(--muted)}
+.asf .t-head{font-family:var(--f-sans);font-weight:600;font-size:14px;fill:var(--ink)}
+.asf .t-callout{font-family:var(--f-title);font-style:italic;font-size:14px;fill:var(--muted)}
+.asf .t-num{font-family:var(--f-mono);font-size:8px;font-weight:600;letter-spacing:.14em;fill:var(--muted)}
+.asf .t-num-accent{font-family:var(--f-mono);font-size:8px;font-weight:600;letter-spacing:.14em;fill:var(--accent)}
+.asf .t-name-accent{font-family:var(--f-sans);font-weight:600;font-size:12px;fill:var(--accent)}
+.asf .t-note{font-family:var(--f-sans);font-size:11px;fill:var(--muted)}
+.asf .t-mono-ink{font-family:var(--f-mono);font-size:9px;fill:var(--ink)}
+.asf .c{fill:none;stroke:var(--muted);stroke-width:1.2}
+.asf .c-accent{fill:none;stroke:var(--accent);stroke-width:1.4}
+.asf .c-dash{fill:none;stroke:var(--muted);stroke-width:1;stroke-dasharray:5 4}
+.asf .c-red{fill:none;stroke:var(--red);stroke-width:1.4;stroke-dasharray:6 3}
+.asf .c-ring{fill:none;stroke:var(--muted);stroke-width:1.2}
+.asf .stop{stroke:var(--red);stroke-width:2.4;stroke-linecap:round;fill:none}
+.asf .m{fill:var(--muted)} .asf .m-accent{fill:var(--accent)} .asf .m-red{fill:var(--red)}
+.asf .dot-green{fill:var(--green)} .asf .dot-yellow{fill:var(--yellow)}
+.asf .dot-ink{fill:var(--ink)}
+.asf .rail-a{fill:var(--ink-05)} .asf .rail-b{fill:var(--ink-09)} .asf .rail-f{fill:var(--accent-tint)}
+.asf .med{fill:var(--paper);stroke:var(--ink);stroke-width:1}
+.asf .med-f{fill:var(--accent-tint);stroke:var(--accent);stroke-width:1.2}
+.asf .ico{color:var(--ink)} .asf .ico-f{color:var(--accent)}
+.asf .guide{stroke:var(--rule);stroke-width:1} .asf .guide-f{stroke:var(--accent);stroke-width:1}
+.asf .accent-line{stroke:var(--accent);stroke-width:1}
+.asf .chip{fill:var(--ink-09)} .asf .chip-f{fill:var(--accent-tint);stroke:var(--accent);stroke-width:.8}
+</style>
+<defs><marker id="laptop-install-m" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon class="m" points="0 0, 8 3, 0 6"/></marker><marker id="laptop-install-m-accent" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon class="m-accent" points="0 0, 8 3, 0 6"/></marker><marker id="laptop-install-m-red" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon class="m-red" points="0 0, 8 3, 0 6"/></marker></defs>
+<rect class="bg" width="100%" height="100%"/>
+<rect class="zone" x="40" y="72" width="952" height="528" rx="8"/><rect class="mask" x="52" y="66" width="144" height="12" rx="2"/><text class="t-zone" x="58" y="75">YOUR LAPTOP · ONE HOST</text>
+<rect class="zone-in" x="312" y="104" width="664" height="440" rx="8"/><rect class="mask" x="324" y="98" width="152" height="12" rx="2"/><text class="t-zone" x="330" y="107">DOCKER ENGINE · COMPOSE</text>
+<rect class="zone" x="1024" y="72" width="336" height="528" rx="8"/><rect class="mask" x="1036" y="66" width="56" height="12" rx="2"/><text class="t-zone" x="1042" y="75">OUTSIDE</text>
+<path class="c" d="M 172,352 L 172,224 Q 172,216 180,216 L 336,216" marker-end="url(#laptop-install-m)"/>
+<path class="c-dash" d="M 172,464 L 172,560 Q 172,568 180,568 L 1264,568 Q 1272,568 1272,560 L 1272,472" marker-end="url(#laptop-install-m)"/>
+<path class="c" d="M 432,288 L 432,352" marker-end="url(#laptop-install-m)"/>
+<path class="c" d="M 616,192 L 696,192" marker-end="url(#laptop-install-m)"/>
+<path class="c" d="M 824,352 L 824,248" marker-end="url(#laptop-install-m)"/>
+<path class="c-accent" d="M 952,232 L 1188,232 Q 1196,232 1196,240 L 1196,400" marker-end="url(#laptop-install-m-accent)"/>
+<path class="c" d="M 576,152 L 576,136 Q 576,128 584,128 L 1056,128" marker-end="url(#laptop-install-m)"/>
+<rect class="mask" x="180" y="278" width="56" height="12" rx="2"/><text class="t-lbl" x="208" y="287" text-anchor="middle">MCP DOOR</text>
+<rect class="mask" x="1120" y="548" width="60" height="12" rx="2"/><text class="t-lbl" x="1150" y="557" text-anchor="middle">YOUR PLAN</text>
+<rect class="mask" x="448" y="314" width="124" height="12" rx="2"/><text class="t-lbl" x="510" y="323" text-anchor="middle">create · exec · files</text>
+<rect class="mask" x="636" y="172" width="40" height="12" rx="2"/><text class="t-lbl" x="656" y="181" text-anchor="middle">START</text>
+<rect class="mask" x="832" y="294" width="64" height="12" rx="2"/><text class="t-lbl" x="864" y="303" text-anchor="middle">ALL EGRESS</text>
+<rect class="mask" x="1128" y="310" width="60" height="12" rx="2"/><text class="t-lbl-accent" x="1158" y="319" text-anchor="middle">+ API KEY</text>
+<rect class="mask" x="616" y="108" width="80" height="12" rx="2"/><text class="t-lbl" x="656" y="117" text-anchor="middle">CHECKOUT · PR</text>
+<g><rect class="mask" x="64" y="352" width="216" height="112" rx="6"/><rect class="n-input" x="64" y="352" width="216" height="112" rx="6"/><rect class="tag" x="72" y="358" width="104" height="12" rx="2"/><text class="t-tag" x="124" y="366.5" text-anchor="middle">OUTSIDE THE SANDBOX</text><text class="t-name" x="80" y="392" text-anchor="start">Your Claude Code</text><rect x="80" y="408" width="184" height="24" rx="4" fill="var(--ink-05)" stroke="var(--muted)" stroke-width=".8"/><text class="t-name" x="90" y="424" style="font-size:11px">claude</text><text class="t-sub" x="254" y="424" text-anchor="end">your plan login</text><text class="t-sub" x="80" y="452">interactive · factory start</text></g>
+<g><rect class="mask" x="336" y="152" width="280" height="136" rx="6"/><rect class="n" x="336" y="152" width="280" height="136" rx="6"/><rect class="tag" x="344" y="158" width="44" height="12" rx="2"/><text class="t-tag" x="366" y="166.5" text-anchor="middle">COMPOSE</text><text class="t-name" x="352" y="192" text-anchor="start">Factory service</text><rect x="352" y="204" width="248" height="24" rx="4" fill="var(--ink-05)" stroke="var(--muted)" stroke-width=".8"/><text class="t-name" x="362" y="220" style="font-size:11px">factory</text><text class="t-sub" x="590" y="220" text-anchor="end">one image</text><rect x="352" y="244" width="248" height="24" rx="4" fill="var(--ink-05)" stroke="var(--muted)" stroke-width=".8"/><text class="t-name" x="362" y="260" style="font-size:11px">Postgres</text><text class="t-sub" x="590" y="260" text-anchor="end">container · nightly dump</text></g>
+<g><rect class="mask" x="696" y="152" width="256" height="96" rx="6"/><rect class="n-focal" x="696" y="152" width="256" height="96" rx="6"/><rect class="tag-focal" x="704" y="158" width="64" height="12" rx="2"/><text class="t-tag-focal" x="736" y="166.5" text-anchor="middle">PER SANDBOX</text><text class="t-name" x="712" y="192" text-anchor="start">Run proxy</text><rect x="712" y="208" width="224" height="24" rx="4" fill="var(--ink-05)" stroke="var(--muted)" stroke-width=".8"/><text class="t-name" x="722" y="224" style="font-size:11px">Envoy</text><text class="t-sub" x="926" y="224" text-anchor="end">only exit · key</text></g>
+<g><rect class="mask" x="336" y="352" width="616" height="160" rx="6"/><rect class="n-focal" x="336" y="352" width="616" height="160" rx="6"/><rect class="tag-focal" x="344" y="358" width="112" height="12" rx="2"/><text class="t-tag-focal" x="400" y="366.5" text-anchor="middle">MICROVM · ONE PER RUN</text><text class="t-name" x="352" y="392" text-anchor="start">Sandbox runtime</text><rect x="352" y="408" width="288" height="24" rx="4" fill="var(--accent-tint)" stroke="var(--accent)" stroke-width=".8"/><text class="t-name" x="362" y="424" style="font-size:11px">E2B Embed</text><text class="t-sub" x="630" y="424" text-anchor="end">default · Linux KVM</text><rect x="352" y="440" width="288" height="24" rx="4" fill="var(--ink-05)" stroke="var(--muted)" stroke-width=".8"/><text class="t-name" x="362" y="456" style="font-size:11px">sbx</text><text class="t-sub" x="630" y="456" text-anchor="end">optional · Docker terms</text><rect x="352" y="472" width="288" height="24" rx="4" fill="var(--ink-05)" stroke="var(--muted)" stroke-width=".8"/><text class="t-name" x="362" y="488" style="font-size:11px">gVisor</text><text class="t-sub" x="630" y="488" text-anchor="end">no KVM · by Policy</text><rect x="656" y="408" width="280" height="24" rx="4" fill="var(--ink-05)" stroke="var(--muted)" stroke-width=".8"/><text class="t-name" x="666" y="424" style="font-size:11px">harness</text><text class="t-sub" x="926" y="424" text-anchor="end">pinned by digest</text><rect x="656" y="440" width="280" height="24" rx="4" fill="var(--ink-05)" stroke="var(--muted)" stroke-width=".8"/><text class="t-name" x="666" y="456" style="font-size:11px">app under test</text><text class="t-sub" x="926" y="456" text-anchor="end">devcontainer</text></g>
+<g><rect class="mask" x="1056" y="104" width="280" height="72" rx="6"/><rect class="n-ext" x="1056" y="104" width="280" height="72" rx="6"/><rect class="tag" x="1064" y="110" width="28" height="12" rx="2"/><text class="t-tag" x="1078" y="118.5" text-anchor="middle">EXT</text><text class="t-name" x="1196" y="146" text-anchor="middle">Forge and CI</text><text class="t-sub" x="1196" y="161" text-anchor="middle">GitHub App · client CI</text></g>
+<g><rect class="mask" x="1056" y="400" width="280" height="72" rx="6"/><rect class="n-ext" x="1056" y="400" width="280" height="72" rx="6"/><rect class="tag" x="1064" y="406" width="28" height="12" rx="2"/><text class="t-tag" x="1078" y="414.5" text-anchor="middle">EXT</text><text class="t-name" x="1196" y="442" text-anchor="middle">Model provider</text><text class="t-sub" x="1196" y="457" text-anchor="middle">Anthropic API · your plan</text></g>
+<text class="t-callout" x="40" y="636">A microVM needs hardware virtualisation. Linux: KVM. macOS: E2B Embed</text><text class="t-callout" x="40" y="655">only inside a Linux VM (spike); sbx claims macOS 14+ but is optional</text><text class="t-callout" x="40" y="674">and waits on Docker's written terms. No KVM: the run fails closed;</text><text class="t-callout" x="40" y="693">gVisor only by a reviewed Policy, with no nested Compose.</text>
+<text class="t-callout" x="720" y="636">Owner's PoC (decision 47): headless claude -p on the owner's own</text><text class="t-callout" x="720" y="655">login, in a dedicated VM or OS user on this laptop that holds only</text><text class="t-callout" x="720" y="674">that login and the worktrees. Its model calls skip the proxy: plan</text><text class="t-callout" x="720" y="693">limits are the cap. Not for client work; alert lanes stay off.</text>
+<line class="hair" x1="40" y1="740" x2="1360" y2="740"/><text class="t-leghead" x="40" y="760">LEGEND</text><rect class="n-focal" x="120" y="752" width="16" height="10" rx="2"/><text class="t-leg" x="142" y="760">Focal: sandbox and proxy</text><rect class="n" x="278.32" y="752" width="16" height="10" rx="2"/><text class="t-leg" x="300.32" y="760">Factory container</text><rect class="n-input" x="403.88" y="752" width="16" height="10" rx="2"/><text class="t-leg" x="425.88" y="760">Your own tool</text><rect class="n-ext" x="510.72" y="752" width="16" height="10" rx="2"/><text class="t-leg" x="532.72" y="760">Outside the laptop</text><rect class="zone" x="640.96" y="751" width="22" height="12" rx="3"/><text class="t-leg" x="668.96" y="760">Host or network boundary</text><line class="c-accent" x1="805.28" y1="757" x2="833.28" y2="757" marker-end="url(#laptop-install-m-accent)"/><text class="t-leg" x="839.28" y="760">Model call, key added</text><line class="c" x1="961.56" y1="757" x2="989.56" y2="757" marker-end="url(#laptop-install-m)"/><text class="t-leg" x="995.56" y="760">Call</text><line class="c-dash" x1="1038.28" y1="757" x2="1066.28" y2="757" marker-end="url(#laptop-install-m)"/><text class="t-leg" x="1072.28" y="760">Your plan, no proxy</text>
+</svg>
+</div>
+<p class="foot">Source: docs/runtime (base, adapters, defaults per size), docs/identity, docs/model-access; S-561 for E2B Embed on macOS. Design phase: nothing is built; (spike) marks what is unproven.</p>
+</main>
+</body>
+</html>

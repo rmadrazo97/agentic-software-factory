@@ -1,0 +1,24 @@
+# The whole factory. Then run: factory install && factory validate
+# (install writes factory.lock; commit both files).
+# No policy is listed, so the built-in safe defaults apply:
+# nothing auto-merges and every change is reviewed by a person.
+apiVersion: asf.dev/v1alpha1
+kind: Factory
+metadata:
+  name: hello
+spec:
+  packs:
+    core:
+      git: https://github.com/asf-packs/core
+      ref: v1.2.3
+  runners:
+    default:
+      harness: { type: opencode, version: "1.8.4" }
+      model: tier/coding-mid
+  lanes:
+    human-hours:
+      triggers: [session]
+    development:
+      triggers: [backlog, request]
+      agent: core:implementer
+      intake: core:triage

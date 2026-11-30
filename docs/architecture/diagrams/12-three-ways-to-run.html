@@ -1,0 +1,126 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Three ways to run agents</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans+Condensed:ital,wght@0,500;0,600;1,400&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+*,*::before,*::after{box-sizing:border-box;margin:0;padding:0}
+:root{--paper:#EDF0EE;--ink:#15201C;--muted:#56645E;--rule:#CFD7D3;--accent:#0D6C77}
+@media (prefers-color-scheme: dark){:root:not([data-theme="light"]){--paper:#0F1513;--ink:#E1E9E5;--muted:#97A59F;--rule:#2B3732;--accent:#55B7C0}}
+:root[data-theme="dark"]{--paper:#0F1513;--ink:#E1E9E5;--muted:#97A59F;--rule:#2B3732;--accent:#55B7C0}
+body{font-family:'IBM Plex Sans',system-ui,sans-serif;background:var(--paper);color:var(--ink);padding:40px 16px}
+.frame{max-width:1408px;margin:0 auto}
+.eyebrow{font-family:'IBM Plex Mono',ui-monospace,monospace;font-size:.68rem;font-weight:500;letter-spacing:.18em;text-transform:uppercase;color:var(--muted);margin-bottom:.5rem}
+h1{font-family:'IBM Plex Sans Condensed','Arial Narrow',sans-serif;font-weight:600;font-size:clamp(1.5rem,2.4vw + .75rem,2rem);line-height:1.15;letter-spacing:-.01em;margin-bottom:.4rem}
+.sub{color:var(--muted);font-size:.95rem;margin-bottom:1.5rem;max-width:72ch}
+.diagram-container{width:100%;overflow-x:auto}
+.diagram-container svg{width:100%;min-width:1400px;display:block}
+.foot{font-family:'IBM Plex Mono',ui-monospace,monospace;font-size:.7rem;color:var(--muted);border-top:1px solid var(--rule);margin-top:1.25rem;padding-top:.75rem}
+@media print{.diagram-container{overflow-x:visible}.diagram-container svg{min-width:0}}
+</style>
+</head>
+<body>
+<main class="frame">
+<p class="eyebrow">Architecture · 12 architecture · three ways to run</p>
+<h1>Three ways to run agents</h1>
+<p class="sub">Lanes run on a client-owned API key through the proxy; factory start opens your own agent on your own plan; personal mode runs lanes on the owner's Claude plan, for the owner's PoC only.</p>
+<div class="diagram-container">
+<svg class="asf" viewBox="0 0 1400 600" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="three-ways-to-run-title three-ways-to-run-desc">
+<title id="three-ways-to-run-title">Three ways to run agents</title>
+<desc id="three-ways-to-run-desc">Three routes: factory lanes run in the sandbox on a client-owned per-token API key injected by the proxy, on any host including a laptop; factory start opens a person's own logged-in agent interactively on their subscription with the factory reached over MCP; personal mode runs headless lanes on the owner's own Claude subscription for the owner's proof of concept only, with who pays and the terms status for each.</desc>
+<style>
+.asf{--paper:#EDF0EE;--paper2:#F8FAF9;--ink:#15201C;--muted:#56645E;--rule:#CFD7D3;--accent:#0D6C77;--accent-tint:#D3E8EA;--green:#2E8B57;--yellow:#D4A21E;--red:#C8442F;--ink-02:rgba(21,32,28,0.02);--ink-03:rgba(21,32,28,0.03);--ink-05:rgba(21,32,28,0.05);--ink-09:rgba(21,32,28,0.09);--ink-12:rgba(21,32,28,0.12);--ink-30:rgba(21,32,28,0.30);--ink-45:rgba(21,32,28,0.45);--muted-10:rgba(86,100,94,0.10);--muted-45:rgba(86,100,94,0.45);--accent-05:rgba(13,108,119,0.06);--accent-50:rgba(13,108,119,0.50);--f-title:'IBM Plex Sans Condensed','Arial Narrow',sans-serif;--f-sans:'IBM Plex Sans',system-ui,sans-serif;--f-mono:'IBM Plex Mono',ui-monospace,monospace}
+@media (prefers-color-scheme: dark){.asf{--paper:#0F1513;--paper2:#161F1C;--ink:#E1E9E5;--muted:#97A59F;--rule:#2B3732;--accent:#55B7C0;--accent-tint:rgba(85,183,192,0.14);--green:#4CAF7A;--yellow:#E0B43C;--red:#E0664F;--ink-02:rgba(225,233,229,0.02);--ink-03:rgba(225,233,229,0.03);--ink-05:rgba(225,233,229,0.05);--ink-09:rgba(225,233,229,0.09);--ink-12:rgba(225,233,229,0.12);--ink-30:rgba(225,233,229,0.30);--ink-45:rgba(225,233,229,0.45);--muted-10:rgba(151,165,159,0.10);--muted-45:rgba(151,165,159,0.45);--accent-05:rgba(85,183,192,0.06);--accent-50:rgba(85,183,192,0.50)}}
+:root[data-theme="light"] .asf,.asf[data-theme="light"]{--paper:#EDF0EE;--paper2:#F8FAF9;--ink:#15201C;--muted:#56645E;--rule:#CFD7D3;--accent:#0D6C77;--accent-tint:#D3E8EA;--green:#2E8B57;--yellow:#D4A21E;--red:#C8442F;--ink-02:rgba(21,32,28,0.02);--ink-03:rgba(21,32,28,0.03);--ink-05:rgba(21,32,28,0.05);--ink-09:rgba(21,32,28,0.09);--ink-12:rgba(21,32,28,0.12);--ink-30:rgba(21,32,28,0.30);--ink-45:rgba(21,32,28,0.45);--muted-10:rgba(86,100,94,0.10);--muted-45:rgba(86,100,94,0.45);--accent-05:rgba(13,108,119,0.06);--accent-50:rgba(13,108,119,0.50)}
+:root[data-theme="dark"] .asf,.asf[data-theme="dark"]{--paper:#0F1513;--paper2:#161F1C;--ink:#E1E9E5;--muted:#97A59F;--rule:#2B3732;--accent:#55B7C0;--accent-tint:rgba(85,183,192,0.14);--green:#4CAF7A;--yellow:#E0B43C;--red:#E0664F;--ink-02:rgba(225,233,229,0.02);--ink-03:rgba(225,233,229,0.03);--ink-05:rgba(225,233,229,0.05);--ink-09:rgba(225,233,229,0.09);--ink-12:rgba(225,233,229,0.12);--ink-30:rgba(225,233,229,0.30);--ink-45:rgba(225,233,229,0.45);--muted-10:rgba(151,165,159,0.10);--muted-45:rgba(151,165,159,0.45);--accent-05:rgba(85,183,192,0.06);--accent-50:rgba(85,183,192,0.50)}
+.asf .bg,.asf .mask{fill:var(--paper)}
+.asf .zone{fill:var(--ink-02);stroke:var(--ink-30);stroke-width:.8;stroke-dasharray:6 4}
+.asf .zone-in{fill:var(--ink-03);stroke:var(--ink-45);stroke-width:.8;stroke-dasharray:3 3}
+.asf .band{fill:var(--ink-02);stroke:var(--ink-12);stroke-width:.8}
+.asf .lane-tint{fill:var(--ink-02)}
+.asf .hair{stroke:var(--ink-12);stroke-width:.8;fill:none}
+.asf .n{fill:var(--paper2);stroke:var(--ink);stroke-width:1}
+.asf .n-focal{fill:var(--accent-tint);stroke:var(--accent);stroke-width:1.2}
+.asf .n-store{fill:var(--ink-05);stroke:var(--muted);stroke-width:1}
+.asf .n-ext{fill:var(--ink-03);stroke:var(--ink-30);stroke-width:1}
+.asf .n-input{fill:var(--muted-10);stroke:var(--muted);stroke-width:1}
+.asf .n-opt{fill:var(--ink-02);stroke:var(--ink-45);stroke-width:1;stroke-dasharray:4 3}
+.asf .n-term{fill:var(--ink-05);stroke:var(--muted);stroke-width:1}
+.asf .n-term-fail{fill:var(--ink-05);stroke:var(--muted);stroke-width:1.5;stroke-dasharray:3 3}
+.asf .n-wait{fill:var(--paper);stroke:var(--muted);stroke-width:1;stroke-dasharray:5 4}
+.asf .n-hub{fill:var(--ink);stroke:var(--ink);stroke-width:1}
+.asf .tag{fill:none;stroke:var(--muted-45);stroke-width:.8}
+.asf .tag-focal{fill:none;stroke:var(--accent-50);stroke-width:.8}
+.asf text{font-family:var(--f-sans)}
+.asf .t-name{font-family:var(--f-sans);font-weight:600;font-size:12px;fill:var(--ink)}
+.asf .t-name-hub{font-family:var(--f-sans);font-weight:600;font-size:14px;fill:var(--paper)}
+.asf .t-sub{font-family:var(--f-mono);font-size:9px;fill:var(--muted)}
+.asf .t-sub-hub{font-family:var(--f-mono);font-size:9px;fill:var(--paper);opacity:.8}
+.asf .t-tag{font-family:var(--f-mono);font-size:7px;letter-spacing:.08em;fill:var(--muted)}
+.asf .t-tag-focal{font-family:var(--f-mono);font-size:7px;letter-spacing:.08em;fill:var(--accent)}
+.asf .t-lbl{font-family:var(--f-mono);font-size:8px;letter-spacing:.06em;fill:var(--muted)}
+.asf .t-lbl-accent{font-family:var(--f-mono);font-size:8px;letter-spacing:.06em;fill:var(--accent)}
+.asf .t-lbl-red{font-family:var(--f-mono);font-size:8px;letter-spacing:.06em;fill:var(--ink)}
+.asf .t-zone{font-family:var(--f-mono);font-size:8px;letter-spacing:.14em;fill:var(--muted)}
+.asf .t-zone-accent{font-family:var(--f-mono);font-size:8px;letter-spacing:.14em;fill:var(--accent)}
+.asf .t-leg{font-family:var(--f-sans);font-size:9px;fill:var(--muted)}
+.asf .t-leghead{font-family:var(--f-mono);font-size:8px;letter-spacing:.18em;fill:var(--muted)}
+.asf .t-head{font-family:var(--f-sans);font-weight:600;font-size:14px;fill:var(--ink)}
+.asf .t-callout{font-family:var(--f-title);font-style:italic;font-size:14px;fill:var(--muted)}
+.asf .t-num{font-family:var(--f-mono);font-size:8px;font-weight:600;letter-spacing:.14em;fill:var(--muted)}
+.asf .t-num-accent{font-family:var(--f-mono);font-size:8px;font-weight:600;letter-spacing:.14em;fill:var(--accent)}
+.asf .t-name-accent{font-family:var(--f-sans);font-weight:600;font-size:12px;fill:var(--accent)}
+.asf .t-note{font-family:var(--f-sans);font-size:11px;fill:var(--muted)}
+.asf .t-mono-ink{font-family:var(--f-mono);font-size:9px;fill:var(--ink)}
+.asf .c{fill:none;stroke:var(--muted);stroke-width:1.2}
+.asf .c-accent{fill:none;stroke:var(--accent);stroke-width:1.4}
+.asf .c-dash{fill:none;stroke:var(--muted);stroke-width:1;stroke-dasharray:5 4}
+.asf .c-red{fill:none;stroke:var(--red);stroke-width:1.4;stroke-dasharray:6 3}
+.asf .c-ring{fill:none;stroke:var(--muted);stroke-width:1.2}
+.asf .stop{stroke:var(--red);stroke-width:2.4;stroke-linecap:round;fill:none}
+.asf .m{fill:var(--muted)} .asf .m-accent{fill:var(--accent)} .asf .m-red{fill:var(--red)}
+.asf .dot-green{fill:var(--green)} .asf .dot-yellow{fill:var(--yellow)}
+.asf .dot-ink{fill:var(--ink)}
+.asf .rail-a{fill:var(--ink-05)} .asf .rail-b{fill:var(--ink-09)} .asf .rail-f{fill:var(--accent-tint)}
+.asf .med{fill:var(--paper);stroke:var(--ink);stroke-width:1}
+.asf .med-f{fill:var(--accent-tint);stroke:var(--accent);stroke-width:1.2}
+.asf .ico{color:var(--ink)} .asf .ico-f{color:var(--accent)}
+.asf .guide{stroke:var(--rule);stroke-width:1} .asf .guide-f{stroke:var(--accent);stroke-width:1}
+.asf .accent-line{stroke:var(--accent);stroke-width:1}
+.asf .chip{fill:var(--ink-09)} .asf .chip-f{fill:var(--accent-tint);stroke:var(--accent);stroke-width:.8}
+</style>
+<defs><marker id="three-ways-to-run-m" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon class="m" points="0 0, 8 3, 0 6"/></marker><marker id="three-ways-to-run-m-accent" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon class="m-accent" points="0 0, 8 3, 0 6"/></marker><marker id="three-ways-to-run-m-red" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon class="m-red" points="0 0, 8 3, 0 6"/></marker></defs>
+<rect class="bg" width="100%" height="100%"/>
+<text class="t-zone" x="232" y="68">FACTORY SIDE</text><text class="t-zone" x="472" y="68">AGENT</text><text class="t-zone" x="712" y="68">MODEL ACCOUNT</text><text class="t-zone" x="904" y="68">WHO PAYS</text><text class="t-zone" x="1136" y="68">TERMS · OUR READING</text><line class="hair" x1="40" y1="88" x2="1360" y2="88"/><rect class="lane-tint" x="40" y="232" width="1320" height="144"/><line class="hair" x1="40" y1="232" x2="1360" y2="232"/><line class="hair" x1="40" y1="376" x2="1360" y2="376"/><line class="hair" x1="40" y1="520" x2="1360" y2="520"/><line class="hair" x1="880" y1="88" x2="880" y2="520"/><text class="t-zone" x="56" y="128">1 · FACTORY LANES</text><text class="t-note" x="56" y="150">Autonomous, in a sandbox,</text><text class="t-note" x="56" y="166">on a per-token API key.</text><text class="t-note" x="56" y="182">Any host, a laptop too.</text><text class="t-zone" x="56" y="272">2 · FACTORY START</text><text class="t-note" x="56" y="294">Your own agent, interactive,</text><text class="t-note" x="56" y="310">you at the keyboard.</text><text class="t-note" x="56" y="326">Laptop or desktop.</text><text class="t-zone" x="56" y="416">3 · PERSONAL MODE</text><text class="t-note" x="56" y="438">Headless lanes on the owner's</text><text class="t-note" x="56" y="454">own Claude plan. Owner's PoC</text><text class="t-note" x="56" y="470">only (decision 47); never</text><text class="t-note" x="56" y="486">for client work.</text><text class="t-name" x="904" y="128">The client</text><text class="t-note" x="904" y="148">Its own API organisation, per</text><text class="t-note" x="904" y="164">token; the proxy caps spend.</text><text class="t-name" x="904" y="272">The person</text><text class="t-note" x="904" y="292">Their own subscription. The</text><text class="t-note" x="904" y="308">launcher clears API-key variables.</text><text class="t-name" x="904" y="416">The owner</text><text class="t-note" x="904" y="436">Their own Claude plan. Plan</text><text class="t-note" x="904" y="452">limits replace the proxy cap.</text><circle cx="1140" cy="124" r="4" fill="var(--green)"/><text class="t-name" x="1152" y="128">Allowed</text><text class="t-note" x="1152" y="148">Commercial API terms; Anthropic</text><text class="t-note" x="1152" y="164">API default, OpenRouter or cloud.</text><circle cx="1140" cy="268" r="4" fill="var(--green)"/><text class="t-name" x="1152" y="272">Allowed</text><text class="t-note" x="1152" y="292">Ordinary use of the person's own</text><text class="t-note" x="1152" y="308">CLI [S-478]. No -p, no skip flags.</text><circle cx="1140" cy="412" r="4" fill="var(--red)"/><text class="t-name" x="1152" y="416">Not allowed or unclear</text><text class="t-note" x="1152" y="436">Pro/Max: not allowed; Team, Ent.:</text><text class="t-note" x="1152" y="452">unclear [S-478]. Owner takes the</text><text class="t-note" x="1152" y="468">risk, asks Anthropic in writing.</text>
+<path class="c" d="M 392,160 L 472,160" marker-end="url(#three-ways-to-run-m)"/>
+<path class="c-accent" d="M 632,160 L 712,160" marker-end="url(#three-ways-to-run-m-accent)"/>
+<path class="c" d="M 472,304 L 392,304" marker-end="url(#three-ways-to-run-m)"/>
+<path class="c" d="M 632,304 L 712,304" marker-end="url(#three-ways-to-run-m)"/>
+<path class="c-dash" d="M 392,448 L 472,448" marker-end="url(#three-ways-to-run-m)"/>
+<path class="c-dash" d="M 632,448 L 712,448" marker-end="url(#three-ways-to-run-m)"/>
+<rect class="mask" x="400" y="140" width="64" height="12" rx="2"/><text class="t-lbl" x="432" y="149" text-anchor="middle">ALL EGRESS</text>
+<rect class="mask" x="642" y="140" width="60" height="12" rx="2"/><text class="t-lbl-accent" x="672" y="149" text-anchor="middle">+ API KEY</text>
+<rect class="mask" x="396" y="284" width="72" height="12" rx="2"/><text class="t-lbl" x="432" y="293" text-anchor="middle">MCP · OAUTH</text>
+<rect class="mask" x="642" y="284" width="60" height="12" rx="2"/><text class="t-lbl" x="672" y="293" text-anchor="middle">OWN LOGIN</text>
+<rect class="mask" x="402" y="428" width="60" height="12" rx="2"/><text class="t-lbl" x="432" y="437" text-anchor="middle">claude -p</text>
+<rect class="mask" x="642" y="428" width="60" height="12" rx="2"/><text class="t-lbl" x="672" y="437" text-anchor="middle">OWN LOGIN</text>
+<g><rect class="mask" x="232" y="128" width="160" height="64" rx="6"/><rect class="n" x="232" y="128" width="160" height="64" rx="6"/><rect class="tag" x="240" y="134" width="44" height="12" rx="2"/><text class="t-tag" x="262" y="142.5" text-anchor="middle">SERVICE</text><text class="t-name" x="312" y="166" text-anchor="middle">Service + sandbox</text><text class="t-sub" x="312" y="181" text-anchor="middle">harness · no keys</text></g>
+<g><rect class="mask" x="472" y="128" width="160" height="64" rx="6"/><rect class="n-focal" x="472" y="128" width="160" height="64" rx="6"/><rect class="tag-focal" x="480" y="134" width="36" height="12" rx="2"/><text class="t-tag-focal" x="498" y="142.5" text-anchor="middle">PROXY</text><text class="t-name" x="552" y="166" text-anchor="middle">Run proxy</text><text class="t-sub" x="552" y="181" text-anchor="middle">injects client key</text></g>
+<g><rect class="mask" x="712" y="128" width="160" height="64" rx="6"/><rect class="n-ext" x="712" y="128" width="160" height="64" rx="6"/><rect class="tag" x="720" y="134" width="28" height="12" rx="2"/><text class="t-tag" x="734" y="142.5" text-anchor="middle">API</text><text class="t-name" x="792" y="166" text-anchor="middle">Model API</text><text class="t-sub" x="792" y="181" text-anchor="middle">client-owned org</text></g>
+<g><rect class="mask" x="232" y="272" width="160" height="64" rx="6"/><rect class="n" x="232" y="272" width="160" height="64" rx="6"/><rect class="tag" x="240" y="278" width="52" height="12" rx="2"/><text class="t-tag" x="266" y="286.5" text-anchor="middle">MCP DOOR</text><text class="t-name" x="312" y="310" text-anchor="middle">Factory service</text><text class="t-sub" x="312" y="325" text-anchor="middle">brief as tool result</text></g>
+<g><rect class="mask" x="472" y="272" width="160" height="64" rx="6"/><rect class="n-focal" x="472" y="272" width="160" height="64" rx="6"/><rect class="tag-focal" x="480" y="278" width="44" height="12" rx="2"/><text class="t-tag-focal" x="502" y="286.5" text-anchor="middle">OWN CLI</text><text class="t-name" x="552" y="310" text-anchor="middle">Your agent</text><text class="t-sub" x="552" y="325" text-anchor="middle">claude · codex · …</text></g>
+<g><rect class="mask" x="712" y="272" width="160" height="64" rx="6"/><rect class="n-ext" x="712" y="272" width="160" height="64" rx="6"/><rect class="tag" x="720" y="278" width="32" height="12" rx="2"/><text class="t-tag" x="736" y="286.5" text-anchor="middle">SEAT</text><text class="t-name" x="792" y="310" text-anchor="middle">Your plan</text><text class="t-sub" x="792" y="325" text-anchor="middle">your login, no key</text></g>
+<g><rect class="mask" x="232" y="416" width="160" height="64" rx="6"/><rect class="n" x="232" y="416" width="160" height="64" rx="6"/><rect class="tag" x="240" y="422" width="52" height="12" rx="2"/><text class="t-tag" x="266" y="430.5" text-anchor="middle">LOOPBACK</text><text class="t-name" x="312" y="454" text-anchor="middle">Factory service</text><text class="t-sub" x="312" y="469" text-anchor="middle">one run, daily cap</text></g>
+<g><rect class="mask" x="472" y="416" width="160" height="64" rx="6"/><rect class="n-opt" x="472" y="416" width="160" height="64" rx="6"/><rect class="tag" x="480" y="422" width="52" height="12" rx="2"/><text class="t-tag" x="506" y="430.5" text-anchor="middle">POC ONLY</text><text class="t-name" x="552" y="454" text-anchor="middle">Headless claude</text><text class="t-sub" x="552" y="469" text-anchor="middle">own VM or OS user</text></g>
+<g><rect class="mask" x="712" y="416" width="160" height="64" rx="6"/><rect class="n-ext" x="712" y="416" width="160" height="64" rx="6"/><rect class="tag" x="720" y="422" width="32" height="12" rx="2"/><text class="t-tag" x="736" y="430.5" text-anchor="middle">SEAT</text><text class="t-name" x="792" y="454" text-anchor="middle">Owner's plan</text><text class="t-sub" x="792" y="469" text-anchor="middle">no proxy in the path</text></g>
+<circle cx="1084" cy="569" r="3.5" fill="var(--red)"/><text class="t-leg" x="1092" y="572">Not allowed or unclear</text>
+<line class="hair" x1="40" y1="552" x2="1360" y2="552"/><text class="t-leghead" x="40" y="572">LEGEND</text><rect class="n-focal" x="120" y="564" width="16" height="10" rx="2"/><text class="t-leg" x="142" y="572">Focal: the default paths</text><rect class="n" x="278.32" y="564" width="16" height="10" rx="2"/><text class="t-leg" x="300.32" y="572">Factory</text><rect class="n-ext" x="357.08" y="564" width="16" height="10" rx="2"/><text class="t-leg" x="379.08" y="572">Model account</text><rect class="n-opt" x="463.91999999999996" y="564" width="16" height="10" rx="2"/><text class="t-leg" x="485.91999999999996" y="572">Owner's PoC only</text><line class="c-accent" x1="584.8" y1="569" x2="612.8" y2="569" marker-end="url(#three-ways-to-run-m-accent)"/><text class="t-leg" x="618.8" y="572">Key added by the proxy</text><line class="c" x1="745.76" y1="569" x2="773.76" y2="569" marker-end="url(#three-ways-to-run-m)"/><text class="t-leg" x="779.76" y="572">Call</text><line class="c-dash" x1="822.48" y1="569" x2="850.48" y2="569" marker-end="url(#three-ways-to-run-m)"/><text class="t-leg" x="856.48" y="572">PoC path, skips the proxy</text><circle class="dot-green" cx="1001.48" cy="569" r="3.5"/><text class="t-leg" x="1009.48" y="572">Allowed</text>
+</svg>
+</div>
+<p class="foot">Source: docs/model-access, docs/runtime, docs/identity; terms S-478 to S-480. Personal mode: decision 47, owner's PoC only, not for client work. Design phase: nothing is built.</p>
+</main>
+</body>
+</html>

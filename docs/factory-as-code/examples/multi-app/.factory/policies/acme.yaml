@@ -1,0 +1,53 @@
+# Guardrails for the three apps. The onboarding PR proposed the `apps` block from
+# each app's readiness level; a human merged it.
+apiVersion: asf.dev/v1alpha1
+kind: Policy
+metadata:
+  name: acme
+spec:
+  levels:                              # F-005
+    ship: ["@acme/engineering"]
+    build: ["@acme/design", "@acme/product"]
+    propose: ["*"]
+  apps:                                # `session` is always allowed and is not listed
+    shared:
+      triggers: [request, backlog]
+      readers: ["*"]                   # shared context: every run may read it
+    api:                               # readiness level 3
+      triggers: [request, backlog, alert, ci-failure, dependency-update]
+      readers: [web, mobile]           # consumers may read the provider
+    web:                               # readiness level 4
+      triggers: [request, backlog, alert, ci-failure, dependency-update]
+    mobile:                            # readiness level 2: red baseline, requests only
+      triggers: [request]
+  areas:
+    - apps: [api]
+      paths: ["openapi.yaml", "db/migrations/**"]   # relative to the app root
+      ship: ["@acme/api-owners"]
+      maxTier: full-review             # hotspot with many minor contributors
+    - apps: [shared]
+      paths: ["AGENTS.md", "context/**"]
+      ship: ["@acme/architects"]       # owners certify shared context by merging
+  mergeTiers:                          # F-006: fixed checks only
+    autoMerge:
+      apps: [web]                      # only level-4 apps
+      paths: ["docs/**"]
+      maxLines: 80
+      require: [ci-green, ai-review-pass]
+    approveMerge:
+      maxLines: 400
+      require: [ci-green, ai-review-pass, api-contract]   # api-contract: the client's own CI check
+  ceilings:
+    tools: [github, playwright, sentry]
+    models: [tier/coding-mid, tier/coding-small]
+    egress: package-mirrors
+    maxTurns: 60
+    maxBudgetUsd: 10
+    timeoutMinutes: 45
+    maxOpenPRs: 10
+  dataBoundaries:
+    deny: ["**/*.pem", "**/.env*", "legacy/billing/**"]
+    history: aggregates                # pseudonymous statistics only
+  packs:
+    allow:
+      - https://github.com/asf-packs/*

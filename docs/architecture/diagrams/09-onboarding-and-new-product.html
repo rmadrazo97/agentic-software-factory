@@ -1,0 +1,157 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Onboarding and starting a new product</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans+Condensed:ital,wght@0,500;0,600;1,400&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+*,*::before,*::after{box-sizing:border-box;margin:0;padding:0}
+:root{--paper:#EDF0EE;--ink:#15201C;--muted:#56645E;--rule:#CFD7D3;--accent:#0D6C77}
+@media (prefers-color-scheme: dark){:root:not([data-theme="light"]){--paper:#0F1513;--ink:#E1E9E5;--muted:#97A59F;--rule:#2B3732;--accent:#55B7C0}}
+:root[data-theme="dark"]{--paper:#0F1513;--ink:#E1E9E5;--muted:#97A59F;--rule:#2B3732;--accent:#55B7C0}
+body{font-family:'IBM Plex Sans',system-ui,sans-serif;background:var(--paper);color:var(--ink);padding:40px 16px}
+.frame{max-width:1368px;margin:0 auto}
+.eyebrow{font-family:'IBM Plex Mono',ui-monospace,monospace;font-size:.68rem;font-weight:500;letter-spacing:.18em;text-transform:uppercase;color:var(--muted);margin-bottom:.5rem}
+h1{font-family:'IBM Plex Sans Condensed','Arial Narrow',sans-serif;font-weight:600;font-size:clamp(1.5rem,2.4vw + .75rem,2rem);line-height:1.15;letter-spacing:-.01em;margin-bottom:.4rem}
+.sub{color:var(--muted);font-size:.95rem;margin-bottom:1.5rem;max-width:72ch}
+.diagram-container{width:100%;overflow-x:auto}
+.diagram-container svg{width:100%;min-width:1360px;display:block}
+.foot{font-family:'IBM Plex Mono',ui-monospace,monospace;font-size:.7rem;color:var(--muted);border-top:1px solid var(--rule);margin-top:1.25rem;padding-top:.75rem}
+@media print{.diagram-container{overflow-x:visible}.diagram-container svg{min-width:0}}
+</style>
+</head>
+<body>
+<main class="frame">
+<p class="eyebrow">Architecture · 09 swimlanes · flows b and c</p>
+<h1>Onboarding and starting a new product</h1>
+<p class="sub">An existing codebase goes live only when a human merges the control-repo PR and then the app PR; a new product goes live only when its founder removes the gate.</p>
+<div class="diagram-container">
+<svg class="asf" viewBox="0 0 1360 776" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="onboarding-and-new-product-title onboarding-and-new-product-desc">
+<title id="onboarding-and-new-product-title">Onboarding and starting a new product</title>
+<desc id="onboarding-and-new-product-desc">Two swimlanes. Flow (b): the onboard skill estimates, detects stacks, baselines and drafts context, fixed scripts scan history and secrets, and a human merges the PRs. Flow (c): an owner approves a pitch, a person sets up accounts and a scaffold, factory runs build a walking skeleton and handover, and the founder goes live.</desc>
+<style>
+.asf{--paper:#EDF0EE;--paper2:#F8FAF9;--ink:#15201C;--muted:#56645E;--rule:#CFD7D3;--accent:#0D6C77;--accent-tint:#D3E8EA;--green:#2E8B57;--yellow:#D4A21E;--red:#C8442F;--ink-02:rgba(21,32,28,0.02);--ink-03:rgba(21,32,28,0.03);--ink-05:rgba(21,32,28,0.05);--ink-09:rgba(21,32,28,0.09);--ink-12:rgba(21,32,28,0.12);--ink-30:rgba(21,32,28,0.30);--ink-45:rgba(21,32,28,0.45);--muted-10:rgba(86,100,94,0.10);--muted-45:rgba(86,100,94,0.45);--accent-05:rgba(13,108,119,0.06);--accent-50:rgba(13,108,119,0.50);--f-title:'IBM Plex Sans Condensed','Arial Narrow',sans-serif;--f-sans:'IBM Plex Sans',system-ui,sans-serif;--f-mono:'IBM Plex Mono',ui-monospace,monospace}
+@media (prefers-color-scheme: dark){.asf{--paper:#0F1513;--paper2:#161F1C;--ink:#E1E9E5;--muted:#97A59F;--rule:#2B3732;--accent:#55B7C0;--accent-tint:rgba(85,183,192,0.14);--green:#4CAF7A;--yellow:#E0B43C;--red:#E0664F;--ink-02:rgba(225,233,229,0.02);--ink-03:rgba(225,233,229,0.03);--ink-05:rgba(225,233,229,0.05);--ink-09:rgba(225,233,229,0.09);--ink-12:rgba(225,233,229,0.12);--ink-30:rgba(225,233,229,0.30);--ink-45:rgba(225,233,229,0.45);--muted-10:rgba(151,165,159,0.10);--muted-45:rgba(151,165,159,0.45);--accent-05:rgba(85,183,192,0.06);--accent-50:rgba(85,183,192,0.50)}}
+:root[data-theme="light"] .asf,.asf[data-theme="light"]{--paper:#EDF0EE;--paper2:#F8FAF9;--ink:#15201C;--muted:#56645E;--rule:#CFD7D3;--accent:#0D6C77;--accent-tint:#D3E8EA;--green:#2E8B57;--yellow:#D4A21E;--red:#C8442F;--ink-02:rgba(21,32,28,0.02);--ink-03:rgba(21,32,28,0.03);--ink-05:rgba(21,32,28,0.05);--ink-09:rgba(21,32,28,0.09);--ink-12:rgba(21,32,28,0.12);--ink-30:rgba(21,32,28,0.30);--ink-45:rgba(21,32,28,0.45);--muted-10:rgba(86,100,94,0.10);--muted-45:rgba(86,100,94,0.45);--accent-05:rgba(13,108,119,0.06);--accent-50:rgba(13,108,119,0.50)}
+:root[data-theme="dark"] .asf,.asf[data-theme="dark"]{--paper:#0F1513;--paper2:#161F1C;--ink:#E1E9E5;--muted:#97A59F;--rule:#2B3732;--accent:#55B7C0;--accent-tint:rgba(85,183,192,0.14);--green:#4CAF7A;--yellow:#E0B43C;--red:#E0664F;--ink-02:rgba(225,233,229,0.02);--ink-03:rgba(225,233,229,0.03);--ink-05:rgba(225,233,229,0.05);--ink-09:rgba(225,233,229,0.09);--ink-12:rgba(225,233,229,0.12);--ink-30:rgba(225,233,229,0.30);--ink-45:rgba(225,233,229,0.45);--muted-10:rgba(151,165,159,0.10);--muted-45:rgba(151,165,159,0.45);--accent-05:rgba(85,183,192,0.06);--accent-50:rgba(85,183,192,0.50)}
+.asf .bg,.asf .mask{fill:var(--paper)}
+.asf .zone{fill:var(--ink-02);stroke:var(--ink-30);stroke-width:.8;stroke-dasharray:6 4}
+.asf .zone-in{fill:var(--ink-03);stroke:var(--ink-45);stroke-width:.8;stroke-dasharray:3 3}
+.asf .band{fill:var(--ink-02);stroke:var(--ink-12);stroke-width:.8}
+.asf .lane-tint{fill:var(--ink-02)}
+.asf .hair{stroke:var(--ink-12);stroke-width:.8;fill:none}
+.asf .n{fill:var(--paper2);stroke:var(--ink);stroke-width:1}
+.asf .n-focal{fill:var(--accent-tint);stroke:var(--accent);stroke-width:1.2}
+.asf .n-store{fill:var(--ink-05);stroke:var(--muted);stroke-width:1}
+.asf .n-ext{fill:var(--ink-03);stroke:var(--ink-30);stroke-width:1}
+.asf .n-input{fill:var(--muted-10);stroke:var(--muted);stroke-width:1}
+.asf .n-opt{fill:var(--ink-02);stroke:var(--ink-45);stroke-width:1;stroke-dasharray:4 3}
+.asf .n-term{fill:var(--ink-05);stroke:var(--muted);stroke-width:1}
+.asf .n-term-fail{fill:var(--ink-05);stroke:var(--muted);stroke-width:1.5;stroke-dasharray:3 3}
+.asf .n-wait{fill:var(--paper);stroke:var(--muted);stroke-width:1;stroke-dasharray:5 4}
+.asf .n-hub{fill:var(--ink);stroke:var(--ink);stroke-width:1}
+.asf .tag{fill:none;stroke:var(--muted-45);stroke-width:.8}
+.asf .tag-focal{fill:none;stroke:var(--accent-50);stroke-width:.8}
+.asf text{font-family:var(--f-sans)}
+.asf .t-name{font-family:var(--f-sans);font-weight:600;font-size:12px;fill:var(--ink)}
+.asf .t-name-hub{font-family:var(--f-sans);font-weight:600;font-size:14px;fill:var(--paper)}
+.asf .t-sub{font-family:var(--f-mono);font-size:9px;fill:var(--muted)}
+.asf .t-sub-hub{font-family:var(--f-mono);font-size:9px;fill:var(--paper);opacity:.8}
+.asf .t-tag{font-family:var(--f-mono);font-size:7px;letter-spacing:.08em;fill:var(--muted)}
+.asf .t-tag-focal{font-family:var(--f-mono);font-size:7px;letter-spacing:.08em;fill:var(--accent)}
+.asf .t-lbl{font-family:var(--f-mono);font-size:8px;letter-spacing:.06em;fill:var(--muted)}
+.asf .t-lbl-accent{font-family:var(--f-mono);font-size:8px;letter-spacing:.06em;fill:var(--accent)}
+.asf .t-lbl-red{font-family:var(--f-mono);font-size:8px;letter-spacing:.06em;fill:var(--ink)}
+.asf .t-zone{font-family:var(--f-mono);font-size:8px;letter-spacing:.14em;fill:var(--muted)}
+.asf .t-zone-accent{font-family:var(--f-mono);font-size:8px;letter-spacing:.14em;fill:var(--accent)}
+.asf .t-leg{font-family:var(--f-sans);font-size:9px;fill:var(--muted)}
+.asf .t-leghead{font-family:var(--f-mono);font-size:8px;letter-spacing:.18em;fill:var(--muted)}
+.asf .t-head{font-family:var(--f-sans);font-weight:600;font-size:14px;fill:var(--ink)}
+.asf .t-callout{font-family:var(--f-title);font-style:italic;font-size:14px;fill:var(--muted)}
+.asf .t-num{font-family:var(--f-mono);font-size:8px;font-weight:600;letter-spacing:.14em;fill:var(--muted)}
+.asf .t-num-accent{font-family:var(--f-mono);font-size:8px;font-weight:600;letter-spacing:.14em;fill:var(--accent)}
+.asf .t-name-accent{font-family:var(--f-sans);font-weight:600;font-size:12px;fill:var(--accent)}
+.asf .t-note{font-family:var(--f-sans);font-size:11px;fill:var(--muted)}
+.asf .t-mono-ink{font-family:var(--f-mono);font-size:9px;fill:var(--ink)}
+.asf .c{fill:none;stroke:var(--muted);stroke-width:1.2}
+.asf .c-accent{fill:none;stroke:var(--accent);stroke-width:1.4}
+.asf .c-dash{fill:none;stroke:var(--muted);stroke-width:1;stroke-dasharray:5 4}
+.asf .c-red{fill:none;stroke:var(--red);stroke-width:1.4;stroke-dasharray:6 3}
+.asf .c-ring{fill:none;stroke:var(--muted);stroke-width:1.2}
+.asf .stop{stroke:var(--red);stroke-width:2.4;stroke-linecap:round;fill:none}
+.asf .m{fill:var(--muted)} .asf .m-accent{fill:var(--accent)} .asf .m-red{fill:var(--red)}
+.asf .dot-green{fill:var(--green)} .asf .dot-yellow{fill:var(--yellow)}
+.asf .dot-ink{fill:var(--ink)}
+.asf .rail-a{fill:var(--ink-05)} .asf .rail-b{fill:var(--ink-09)} .asf .rail-f{fill:var(--accent-tint)}
+.asf .med{fill:var(--paper);stroke:var(--ink);stroke-width:1}
+.asf .med-f{fill:var(--accent-tint);stroke:var(--accent);stroke-width:1.2}
+.asf .ico{color:var(--ink)} .asf .ico-f{color:var(--accent)}
+.asf .guide{stroke:var(--rule);stroke-width:1} .asf .guide-f{stroke:var(--accent);stroke-width:1}
+.asf .accent-line{stroke:var(--accent);stroke-width:1}
+.asf .chip{fill:var(--ink-09)} .asf .chip-f{fill:var(--accent-tint);stroke:var(--accent);stroke-width:.8}
+</style>
+<defs><marker id="onboarding-and-new-product-m" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon class="m" points="0 0, 8 3, 0 6"/></marker><marker id="onboarding-and-new-product-m-accent" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon class="m-accent" points="0 0, 8 3, 0 6"/></marker><marker id="onboarding-and-new-product-m-red" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon class="m-red" points="0 0, 8 3, 0 6"/></marker></defs>
+<rect class="bg" width="100%" height="100%"/>
+<text class="t-head" x="40" y="48">b · Onboarding an existing codebase</text>
+<rect class="lane-tint" x="40" y="64" width="1280" height="96"/>
+<line class="hair" x1="40" y1="64" x2="1320" y2="64"/>
+<text class="t-zone" x="52" y="104">CORE:ONBOARD</text>
+<text class="t-zone" x="52" y="116">SKILL</text>
+<line class="hair" x1="40" y1="160" x2="1320" y2="160"/>
+<text class="t-zone" x="52" y="200">FIXED</text>
+<text class="t-zone" x="52" y="212">SCRIPTS</text>
+<rect class="lane-tint" x="40" y="256" width="1280" height="96"/>
+<line class="hair" x1="40" y1="256" x2="1320" y2="256"/>
+<text class="t-zone" x="52" y="302">HUMAN</text>
+<line class="hair" x1="40" y1="352" x2="1320" y2="352"/>
+<line class="hair" x1="152" y1="64" x2="152" y2="352"/>
+<text class="t-head" x="40" y="400">c · Starting a new product</text>
+<rect class="lane-tint" x="40" y="416" width="1280" height="96"/>
+<line class="hair" x1="40" y1="416" x2="1320" y2="416"/>
+<text class="t-zone" x="52" y="456">OWNER,</text>
+<text class="t-zone" x="52" y="468">FOUNDER</text>
+<line class="hair" x1="40" y1="512" x2="1320" y2="512"/>
+<text class="t-zone" x="52" y="558">PERSON</text>
+<rect class="lane-tint" x="40" y="608" width="1280" height="96"/>
+<line class="hair" x1="40" y1="608" x2="1320" y2="608"/>
+<text class="t-zone" x="52" y="648">FACTORY</text>
+<text class="t-zone" x="52" y="660">SKILL + RUNS</text>
+<line class="hair" x1="40" y1="704" x2="1320" y2="704"/>
+<line class="hair" x1="152" y1="416" x2="152" y2="704"/>
+<path class="c" d="M 280,112 L 304,112" marker-end="url(#onboarding-and-new-product-m)"/>
+<path class="c" d="M 440,112 L 464,112" marker-end="url(#onboarding-and-new-product-m)"/>
+<path class="c" d="M 576,112 L 580,112 Q 588,112 588,120 L 588,200 Q 588,208 596,208 L 600,208" marker-end="url(#onboarding-and-new-product-m)"/>
+<path class="c" d="M 736,208 L 740,208 Q 748,208 748,200 L 748,120 Q 748,112 756,112 L 760,112" marker-end="url(#onboarding-and-new-product-m)"/>
+<path class="c" d="M 872,112 L 896,112" marker-end="url(#onboarding-and-new-product-m)"/>
+<path class="c" d="M 1008,112 L 1012,112 Q 1020,112 1020,120 L 1020,296 Q 1020,304 1028,304 L 1032,304" marker-end="url(#onboarding-and-new-product-m)"/>
+<path class="c" d="M 1168,304 L 1192,304" marker-end="url(#onboarding-and-new-product-m)"/>
+<path class="c" d="M 280,464 L 284,464 Q 292,464 292,472 L 292,552 Q 292,560 300,560 L 304,560" marker-end="url(#onboarding-and-new-product-m)"/>
+<path class="c" d="M 440,560 L 464,560" marker-end="url(#onboarding-and-new-product-m)"/>
+<path class="c" d="M 576,560 L 580,560 Q 588,560 588,568 L 588,648 Q 588,656 596,656 L 600,656" marker-end="url(#onboarding-and-new-product-m)"/>
+<path class="c" d="M 736,656 L 760,656" marker-end="url(#onboarding-and-new-product-m)"/>
+<path class="c" d="M 872,656 L 896,656" marker-end="url(#onboarding-and-new-product-m)"/>
+<path class="c" d="M 1008,656 L 1012,656 Q 1020,656 1020,648 L 1020,472 Q 1020,464 1028,464 L 1032,464" marker-end="url(#onboarding-and-new-product-m)"/>
+<g><rect class="mask" x="168" y="80" width="112" height="64" rx="6"/><rect class="n" x="168" y="80" width="112" height="64" rx="6"/><rect class="tag" x="176" y="86" width="20" height="12" rx="2"/><text class="t-tag" x="186" y="94.5" text-anchor="middle">01</text><text class="t-name" x="224" y="118" text-anchor="middle">Estimate</text><text class="t-sub" x="224" y="133" text-anchor="middle">waits for a person</text></g>
+<g><rect class="mask" x="304" y="80" width="136" height="64" rx="6"/><rect class="n" x="304" y="80" width="136" height="64" rx="6"/><rect class="tag" x="312" y="86" width="20" height="12" rx="2"/><text class="t-tag" x="322" y="94.5" text-anchor="middle">02</text><text class="t-name" x="372" y="118" text-anchor="middle">Detect stacks</text><text class="t-sub" x="372" y="133" text-anchor="middle">asks if unclear</text></g>
+<g><rect class="mask" x="464" y="80" width="112" height="64" rx="6"/><rect class="n" x="464" y="80" width="112" height="64" rx="6"/><rect class="tag" x="472" y="86" width="20" height="12" rx="2"/><text class="t-tag" x="482" y="94.5" text-anchor="middle">03</text><text class="t-name" x="520" y="118" text-anchor="middle">Baseline</text><text class="t-sub" x="520" y="133" text-anchor="middle">flags flaky tests</text></g>
+<g><rect class="mask" x="600" y="176" width="136" height="64" rx="6"/><rect class="n" x="600" y="176" width="136" height="64" rx="6"/><rect class="tag" x="608" y="182" width="20" height="12" rx="2"/><text class="t-tag" x="618" y="190.5" text-anchor="middle">04</text><text class="t-name" x="668" y="214" text-anchor="middle">Scan history</text><text class="t-sub" x="668" y="229" text-anchor="middle">secret scan, no model</text></g>
+<g><rect class="mask" x="760" y="80" width="112" height="64" rx="6"/><rect class="n" x="760" y="80" width="112" height="64" rx="6"/><rect class="tag" x="768" y="86" width="20" height="12" rx="2"/><text class="t-tag" x="778" y="94.5" text-anchor="middle">05</text><text class="t-name" x="816" y="118" text-anchor="middle">Readiness 1–4</text><text class="t-sub" x="816" y="133" text-anchor="middle">proposes triggers</text></g>
+<g><rect class="mask" x="896" y="80" width="112" height="64" rx="6"/><rect class="n" x="896" y="80" width="112" height="64" rx="6"/><rect class="tag" x="904" y="86" width="20" height="12" rx="2"/><text class="t-tag" x="914" y="94.5" text-anchor="middle">06</text><text class="t-name" x="952" y="118" text-anchor="middle">Draft context</text><text class="t-sub" x="952" y="133" text-anchor="middle">AGENTS.md, verify</text></g>
+<g><rect class="mask" x="1032" y="272" width="136" height="64" rx="6"/><rect class="n-focal" x="1032" y="272" width="136" height="64" rx="6"/><rect class="tag-focal" x="1040" y="278" width="20" height="12" rx="2"/><text class="t-tag-focal" x="1050" y="286.5" text-anchor="middle">07</text><text class="t-name" x="1100" y="310" text-anchor="middle">Merge PRs</text><text class="t-sub" x="1100" y="325" text-anchor="middle">control, then app</text></g>
+<g><rect class="mask" x="1192" y="272" width="112" height="64" rx="6"/><rect class="n-input" x="1192" y="272" width="112" height="64" rx="6"/><rect class="tag" x="1200" y="278" width="20" height="12" rx="2"/><text class="t-tag" x="1210" y="286.5" text-anchor="middle">08</text><text class="t-name" x="1248" y="310" text-anchor="middle">Widen later</text><text class="t-sub" x="1248" y="325" text-anchor="middle">level-change PRs</text></g>
+<g><rect class="mask" x="168" y="432" width="112" height="64" rx="6"/><rect class="n-input" x="168" y="432" width="112" height="64" rx="6"/><rect class="tag" x="176" y="438" width="20" height="12" rx="2"/><text class="t-tag" x="186" y="446.5" text-anchor="middle">01</text><text class="t-name" x="224" y="470" text-anchor="middle">Pitch</text><text class="t-sub" x="224" y="485" text-anchor="middle">owner approves</text></g>
+<g><rect class="mask" x="304" y="528" width="136" height="64" rx="6"/><rect class="n-input" x="304" y="528" width="136" height="64" rx="6"/><rect class="tag" x="312" y="534" width="20" height="12" rx="2"/><text class="t-tag" x="322" y="542.5" text-anchor="middle">02</text><text class="t-name" x="372" y="566" text-anchor="middle">Accounts</text><text class="t-sub" x="372" y="581" text-anchor="middle">client-owned, region</text></g>
+<g><rect class="mask" x="464" y="528" width="112" height="64" rx="6"/><rect class="n-input" x="464" y="528" width="112" height="64" rx="6"/><rect class="tag" x="472" y="534" width="20" height="12" rx="2"/><text class="t-tag" x="482" y="542.5" text-anchor="middle">03</text><text class="t-name" x="520" y="566" text-anchor="middle">Scaffold</text><text class="t-sub" x="520" y="581" text-anchor="middle">one commit, CI</text></g>
+<g><rect class="mask" x="600" y="624" width="136" height="64" rx="6"/><rect class="n" x="600" y="624" width="136" height="64" rx="6"/><rect class="tag" x="608" y="630" width="20" height="12" rx="2"/><text class="t-tag" x="618" y="638.5" text-anchor="middle">04</text><text class="t-name" x="668" y="662" text-anchor="middle">Onboard, L2</text><text class="t-sub" x="668" y="677" text-anchor="middle">human merges</text></g>
+<g><rect class="mask" x="760" y="624" width="112" height="64" rx="6"/><rect class="n" x="760" y="624" width="112" height="64" rx="6"/><rect class="tag" x="768" y="630" width="20" height="12" rx="2"/><text class="t-tag" x="778" y="638.5" text-anchor="middle">05</text><text class="t-name" x="816" y="662" text-anchor="middle">Skeleton</text><text class="t-sub" x="816" y="677" text-anchor="middle">test mode, gated</text></g>
+<g><rect class="mask" x="896" y="624" width="112" height="64" rx="6"/><rect class="n" x="896" y="624" width="112" height="64" rx="6"/><rect class="tag" x="904" y="630" width="20" height="12" rx="2"/><text class="t-tag" x="914" y="638.5" text-anchor="middle">06</text><text class="t-name" x="952" y="662" text-anchor="middle">Baseline</text><text class="t-sub" x="952" y="677" text-anchor="middle">HANDOVER.md, L3–4</text></g>
+<g><rect class="mask" x="1032" y="432" width="136" height="64" rx="6"/><rect class="n-focal" x="1032" y="432" width="136" height="64" rx="6"/><rect class="tag-focal" x="1040" y="438" width="20" height="12" rx="2"/><text class="t-tag-focal" x="1050" y="446.5" text-anchor="middle">07</text><text class="t-name" x="1100" y="470" text-anchor="middle">Go live</text><text class="t-sub" x="1100" y="485" text-anchor="middle">live keys, gate removed</text></g>
+<line class="hair" x1="40" y1="728" x2="1320" y2="728"/><text class="t-leghead" x="40" y="748">LEGEND</text><rect class="n-input" x="120" y="740" width="16" height="10" rx="2"/><text class="t-leg" x="142" y="748">Person step</text><rect class="n" x="217.48000000000002" y="740" width="16" height="10" rx="2"/><text class="t-leg" x="239.48000000000002" y="748">Skill, script or run step</text><rect class="n-focal" x="380.48" y="740" width="16" height="10" rx="2"/><text class="t-leg" x="402.48" y="748">Human gate in focus</text><line class="c" x1="515.4" y1="745" x2="543.4" y2="745" marker-end="url(#onboarding-and-new-product-m)"/><text class="t-leg" x="549.4" y="748">Handoff</text>
+</svg>
+</div>
+<p class="foot">Source: docs/architecture/model.md §5 flows (b) and (c). Design phase: nothing is built.</p>
+</main>
+</body>
+</html>

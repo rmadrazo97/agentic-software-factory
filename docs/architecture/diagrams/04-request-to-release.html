@@ -1,0 +1,135 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Request to released change</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans+Condensed:ital,wght@0,500;0,600;1,400&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+*,*::before,*::after{box-sizing:border-box;margin:0;padding:0}
+:root{--paper:#EDF0EE;--ink:#15201C;--muted:#56645E;--rule:#CFD7D3;--accent:#0D6C77}
+@media (prefers-color-scheme: dark){:root:not([data-theme="light"]){--paper:#0F1513;--ink:#E1E9E5;--muted:#97A59F;--rule:#2B3732;--accent:#55B7C0}}
+:root[data-theme="dark"]{--paper:#0F1513;--ink:#E1E9E5;--muted:#97A59F;--rule:#2B3732;--accent:#55B7C0}
+body{font-family:'IBM Plex Sans',system-ui,sans-serif;background:var(--paper);color:var(--ink);padding:40px 16px}
+.frame{max-width:1560px;margin:0 auto}
+.eyebrow{font-family:'IBM Plex Mono',ui-monospace,monospace;font-size:.68rem;font-weight:500;letter-spacing:.18em;text-transform:uppercase;color:var(--muted);margin-bottom:.5rem}
+h1{font-family:'IBM Plex Sans Condensed','Arial Narrow',sans-serif;font-weight:600;font-size:clamp(1.5rem,2.4vw + .75rem,2rem);line-height:1.15;letter-spacing:-.01em;margin-bottom:.4rem}
+.sub{color:var(--muted);font-size:.95rem;margin-bottom:1.5rem;max-width:72ch}
+.diagram-container{width:100%;overflow-x:auto}
+.diagram-container svg{width:100%;min-width:1552px;display:block}
+.foot{font-family:'IBM Plex Mono',ui-monospace,monospace;font-size:.7rem;color:var(--muted);border-top:1px solid var(--rule);margin-top:1.25rem;padding-top:.75rem}
+@media print{.diagram-container{overflow-x:visible}.diagram-container svg{min-width:0}}
+</style>
+</head>
+<body>
+<main class="frame">
+<p class="eyebrow">Architecture · 04 swimlane · flow a</p>
+<h1>Request to released change</h1>
+<p class="sub">Nine steps across four owners. Nothing runs until a member accepts the brief; the merge tier is picked by fixed checks.</p>
+<div class="diagram-container">
+<svg class="asf" viewBox="0 0 1552 496" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="request-to-release-title request-to-release-desc">
+<title id="request-to-release-title">Request to released change</title>
+<desc id="request-to-release-desc">Swimlane of flow (a): a person asks through a door, the triage skill drafts a brief, a member accepts it, the service starts a sandbox, the implementer builds without forge access, the service publishes the run branch and PR, picks a merge tier and merges, client CI deploys, and the person replies to the customer.</desc>
+<style>
+.asf{--paper:#EDF0EE;--paper2:#F8FAF9;--ink:#15201C;--muted:#56645E;--rule:#CFD7D3;--accent:#0D6C77;--accent-tint:#D3E8EA;--green:#2E8B57;--yellow:#D4A21E;--red:#C8442F;--ink-02:rgba(21,32,28,0.02);--ink-03:rgba(21,32,28,0.03);--ink-05:rgba(21,32,28,0.05);--ink-09:rgba(21,32,28,0.09);--ink-12:rgba(21,32,28,0.12);--ink-30:rgba(21,32,28,0.30);--ink-45:rgba(21,32,28,0.45);--muted-10:rgba(86,100,94,0.10);--muted-45:rgba(86,100,94,0.45);--accent-05:rgba(13,108,119,0.06);--accent-50:rgba(13,108,119,0.50);--f-title:'IBM Plex Sans Condensed','Arial Narrow',sans-serif;--f-sans:'IBM Plex Sans',system-ui,sans-serif;--f-mono:'IBM Plex Mono',ui-monospace,monospace}
+@media (prefers-color-scheme: dark){.asf{--paper:#0F1513;--paper2:#161F1C;--ink:#E1E9E5;--muted:#97A59F;--rule:#2B3732;--accent:#55B7C0;--accent-tint:rgba(85,183,192,0.14);--green:#4CAF7A;--yellow:#E0B43C;--red:#E0664F;--ink-02:rgba(225,233,229,0.02);--ink-03:rgba(225,233,229,0.03);--ink-05:rgba(225,233,229,0.05);--ink-09:rgba(225,233,229,0.09);--ink-12:rgba(225,233,229,0.12);--ink-30:rgba(225,233,229,0.30);--ink-45:rgba(225,233,229,0.45);--muted-10:rgba(151,165,159,0.10);--muted-45:rgba(151,165,159,0.45);--accent-05:rgba(85,183,192,0.06);--accent-50:rgba(85,183,192,0.50)}}
+:root[data-theme="light"] .asf,.asf[data-theme="light"]{--paper:#EDF0EE;--paper2:#F8FAF9;--ink:#15201C;--muted:#56645E;--rule:#CFD7D3;--accent:#0D6C77;--accent-tint:#D3E8EA;--green:#2E8B57;--yellow:#D4A21E;--red:#C8442F;--ink-02:rgba(21,32,28,0.02);--ink-03:rgba(21,32,28,0.03);--ink-05:rgba(21,32,28,0.05);--ink-09:rgba(21,32,28,0.09);--ink-12:rgba(21,32,28,0.12);--ink-30:rgba(21,32,28,0.30);--ink-45:rgba(21,32,28,0.45);--muted-10:rgba(86,100,94,0.10);--muted-45:rgba(86,100,94,0.45);--accent-05:rgba(13,108,119,0.06);--accent-50:rgba(13,108,119,0.50)}
+:root[data-theme="dark"] .asf,.asf[data-theme="dark"]{--paper:#0F1513;--paper2:#161F1C;--ink:#E1E9E5;--muted:#97A59F;--rule:#2B3732;--accent:#55B7C0;--accent-tint:rgba(85,183,192,0.14);--green:#4CAF7A;--yellow:#E0B43C;--red:#E0664F;--ink-02:rgba(225,233,229,0.02);--ink-03:rgba(225,233,229,0.03);--ink-05:rgba(225,233,229,0.05);--ink-09:rgba(225,233,229,0.09);--ink-12:rgba(225,233,229,0.12);--ink-30:rgba(225,233,229,0.30);--ink-45:rgba(225,233,229,0.45);--muted-10:rgba(151,165,159,0.10);--muted-45:rgba(151,165,159,0.45);--accent-05:rgba(85,183,192,0.06);--accent-50:rgba(85,183,192,0.50)}
+.asf .bg,.asf .mask{fill:var(--paper)}
+.asf .zone{fill:var(--ink-02);stroke:var(--ink-30);stroke-width:.8;stroke-dasharray:6 4}
+.asf .zone-in{fill:var(--ink-03);stroke:var(--ink-45);stroke-width:.8;stroke-dasharray:3 3}
+.asf .band{fill:var(--ink-02);stroke:var(--ink-12);stroke-width:.8}
+.asf .lane-tint{fill:var(--ink-02)}
+.asf .hair{stroke:var(--ink-12);stroke-width:.8;fill:none}
+.asf .n{fill:var(--paper2);stroke:var(--ink);stroke-width:1}
+.asf .n-focal{fill:var(--accent-tint);stroke:var(--accent);stroke-width:1.2}
+.asf .n-store{fill:var(--ink-05);stroke:var(--muted);stroke-width:1}
+.asf .n-ext{fill:var(--ink-03);stroke:var(--ink-30);stroke-width:1}
+.asf .n-input{fill:var(--muted-10);stroke:var(--muted);stroke-width:1}
+.asf .n-opt{fill:var(--ink-02);stroke:var(--ink-45);stroke-width:1;stroke-dasharray:4 3}
+.asf .n-term{fill:var(--ink-05);stroke:var(--muted);stroke-width:1}
+.asf .n-term-fail{fill:var(--ink-05);stroke:var(--muted);stroke-width:1.5;stroke-dasharray:3 3}
+.asf .n-wait{fill:var(--paper);stroke:var(--muted);stroke-width:1;stroke-dasharray:5 4}
+.asf .n-hub{fill:var(--ink);stroke:var(--ink);stroke-width:1}
+.asf .tag{fill:none;stroke:var(--muted-45);stroke-width:.8}
+.asf .tag-focal{fill:none;stroke:var(--accent-50);stroke-width:.8}
+.asf text{font-family:var(--f-sans)}
+.asf .t-name{font-family:var(--f-sans);font-weight:600;font-size:12px;fill:var(--ink)}
+.asf .t-name-hub{font-family:var(--f-sans);font-weight:600;font-size:14px;fill:var(--paper)}
+.asf .t-sub{font-family:var(--f-mono);font-size:9px;fill:var(--muted)}
+.asf .t-sub-hub{font-family:var(--f-mono);font-size:9px;fill:var(--paper);opacity:.8}
+.asf .t-tag{font-family:var(--f-mono);font-size:7px;letter-spacing:.08em;fill:var(--muted)}
+.asf .t-tag-focal{font-family:var(--f-mono);font-size:7px;letter-spacing:.08em;fill:var(--accent)}
+.asf .t-lbl{font-family:var(--f-mono);font-size:8px;letter-spacing:.06em;fill:var(--muted)}
+.asf .t-lbl-accent{font-family:var(--f-mono);font-size:8px;letter-spacing:.06em;fill:var(--accent)}
+.asf .t-lbl-red{font-family:var(--f-mono);font-size:8px;letter-spacing:.06em;fill:var(--ink)}
+.asf .t-zone{font-family:var(--f-mono);font-size:8px;letter-spacing:.14em;fill:var(--muted)}
+.asf .t-zone-accent{font-family:var(--f-mono);font-size:8px;letter-spacing:.14em;fill:var(--accent)}
+.asf .t-leg{font-family:var(--f-sans);font-size:9px;fill:var(--muted)}
+.asf .t-leghead{font-family:var(--f-mono);font-size:8px;letter-spacing:.18em;fill:var(--muted)}
+.asf .t-head{font-family:var(--f-sans);font-weight:600;font-size:14px;fill:var(--ink)}
+.asf .t-callout{font-family:var(--f-title);font-style:italic;font-size:14px;fill:var(--muted)}
+.asf .t-num{font-family:var(--f-mono);font-size:8px;font-weight:600;letter-spacing:.14em;fill:var(--muted)}
+.asf .t-num-accent{font-family:var(--f-mono);font-size:8px;font-weight:600;letter-spacing:.14em;fill:var(--accent)}
+.asf .t-name-accent{font-family:var(--f-sans);font-weight:600;font-size:12px;fill:var(--accent)}
+.asf .t-note{font-family:var(--f-sans);font-size:11px;fill:var(--muted)}
+.asf .t-mono-ink{font-family:var(--f-mono);font-size:9px;fill:var(--ink)}
+.asf .c{fill:none;stroke:var(--muted);stroke-width:1.2}
+.asf .c-accent{fill:none;stroke:var(--accent);stroke-width:1.4}
+.asf .c-dash{fill:none;stroke:var(--muted);stroke-width:1;stroke-dasharray:5 4}
+.asf .c-red{fill:none;stroke:var(--red);stroke-width:1.4;stroke-dasharray:6 3}
+.asf .c-ring{fill:none;stroke:var(--muted);stroke-width:1.2}
+.asf .stop{stroke:var(--red);stroke-width:2.4;stroke-linecap:round;fill:none}
+.asf .m{fill:var(--muted)} .asf .m-accent{fill:var(--accent)} .asf .m-red{fill:var(--red)}
+.asf .dot-green{fill:var(--green)} .asf .dot-yellow{fill:var(--yellow)}
+.asf .dot-ink{fill:var(--ink)}
+.asf .rail-a{fill:var(--ink-05)} .asf .rail-b{fill:var(--ink-09)} .asf .rail-f{fill:var(--accent-tint)}
+.asf .med{fill:var(--paper);stroke:var(--ink);stroke-width:1}
+.asf .med-f{fill:var(--accent-tint);stroke:var(--accent);stroke-width:1.2}
+.asf .ico{color:var(--ink)} .asf .ico-f{color:var(--accent)}
+.asf .guide{stroke:var(--rule);stroke-width:1} .asf .guide-f{stroke:var(--accent);stroke-width:1}
+.asf .accent-line{stroke:var(--accent);stroke-width:1}
+.asf .chip{fill:var(--ink-09)} .asf .chip-f{fill:var(--accent-tint);stroke:var(--accent);stroke-width:.8}
+</style>
+<defs><marker id="request-to-release-m" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon class="m" points="0 0, 8 3, 0 6"/></marker><marker id="request-to-release-m-accent" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon class="m-accent" points="0 0, 8 3, 0 6"/></marker><marker id="request-to-release-m-red" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon class="m-red" points="0 0, 8 3, 0 6"/></marker></defs>
+<rect class="bg" width="100%" height="100%"/>
+<rect class="lane-tint" x="40" y="40" width="1472" height="96"/>
+<line class="hair" x1="40" y1="40" x2="1512" y2="40"/>
+<text class="t-zone" x="52" y="80">PERSON,</text>
+<text class="t-zone" x="52" y="92">MEMBER</text>
+<line class="hair" x1="40" y1="136" x2="1512" y2="136"/>
+<text class="t-zone" x="52" y="176">AGENTS</text>
+<text class="t-zone" x="52" y="188">AND SKILLS</text>
+<rect class="lane-tint" x="40" y="232" width="1472" height="96"/>
+<line class="hair" x1="40" y1="232" x2="1512" y2="232"/>
+<text class="t-zone" x="52" y="272">FACTORY</text>
+<text class="t-zone" x="52" y="284">SERVICE</text>
+<line class="hair" x1="40" y1="328" x2="1512" y2="328"/>
+<text class="t-zone" x="52" y="374">CLIENT CI</text>
+<line class="hair" x1="40" y1="424" x2="1512" y2="424"/>
+<line class="hair" x1="152" y1="40" x2="152" y2="424"/>
+<path class="c" d="M 280,88 L 284,88 Q 292,88 292,96 L 292,176 Q 292,184 300,184 L 304,184" marker-end="url(#request-to-release-m)"/>
+<path class="c" d="M 416,184 L 420,184 Q 428,184 428,176 L 428,96 Q 428,88 436,88 L 440,88" marker-end="url(#request-to-release-m)"/>
+<path class="c-accent" d="M 552,88 L 556,88 Q 564,88 564,96 L 564,272 Q 564,280 572,280 L 576,280" marker-end="url(#request-to-release-m-accent)"/>
+<path class="c" d="M 688,280 L 692,280 Q 700,280 700,272 L 700,192 Q 700,184 708,184 L 712,184" marker-end="url(#request-to-release-m)"/>
+<path class="c" d="M 880,184 L 884,184 Q 892,184 892,192 L 892,272 Q 892,280 900,280 L 904,280" marker-end="url(#request-to-release-m)"/>
+<path class="c" d="M 1088,280 L 1112,280" marker-end="url(#request-to-release-m)"/>
+<path class="c" d="M 1224,280 L 1228,280 Q 1236,280 1236,288 L 1236,368 Q 1236,376 1244,376 L 1248,376" marker-end="url(#request-to-release-m)"/>
+<path class="c" d="M 1360,376 L 1364,376 Q 1372,376 1372,368 L 1372,96 Q 1372,88 1380,88 L 1384,88" marker-end="url(#request-to-release-m)"/>
+<g><rect class="mask" x="168" y="56" width="112" height="64" rx="6"/><rect class="n-input" x="168" y="56" width="112" height="64" rx="6"/><rect class="tag" x="176" y="62" width="20" height="12" rx="2"/><text class="t-tag" x="186" y="70.5" text-anchor="middle">01</text><text class="t-name" x="224" y="94" text-anchor="middle">Ask</text><text class="t-sub" x="224" y="109" text-anchor="middle">any door</text></g>
+<g><rect class="mask" x="304" y="152" width="112" height="64" rx="6"/><rect class="n" x="304" y="152" width="112" height="64" rx="6"/><rect class="tag" x="312" y="158" width="20" height="12" rx="2"/><text class="t-tag" x="322" y="166.5" text-anchor="middle">02</text><text class="t-name" x="360" y="190" text-anchor="middle">Route + brief</text><text class="t-sub" x="360" y="205" text-anchor="middle">core:triage</text></g>
+<g><rect class="mask" x="440" y="56" width="112" height="64" rx="6"/><rect class="n-focal" x="440" y="56" width="112" height="64" rx="6"/><rect class="tag-focal" x="448" y="62" width="20" height="12" rx="2"/><text class="t-tag-focal" x="458" y="70.5" text-anchor="middle">03</text><text class="t-name" x="496" y="94" text-anchor="middle">Accept brief</text><text class="t-sub" x="496" y="109" text-anchor="middle">lists credentials</text></g>
+<g><rect class="mask" x="576" y="248" width="112" height="64" rx="6"/><rect class="n" x="576" y="248" width="112" height="64" rx="6"/><rect class="tag" x="584" y="254" width="20" height="12" rx="2"/><text class="t-tag" x="594" y="262.5" text-anchor="middle">04</text><text class="t-name" x="632" y="286" text-anchor="middle">Start run</text><text class="t-sub" x="632" y="301" text-anchor="middle">sandbox + proxy</text></g>
+<g><rect class="mask" x="712" y="152" width="168" height="64" rx="6"/><rect class="n" x="712" y="152" width="168" height="64" rx="6"/><rect class="tag" x="720" y="158" width="20" height="12" rx="2"/><text class="t-tag" x="730" y="166.5" text-anchor="middle">05</text><text class="t-name" x="796" y="190" text-anchor="middle">Build, verify</text><text class="t-sub" x="796" y="205" text-anchor="middle">implementer, no forge access</text></g>
+<g><rect class="mask" x="904" y="248" width="184" height="64" rx="6"/><rect class="n" x="904" y="248" width="184" height="64" rx="6"/><rect class="tag" x="912" y="254" width="20" height="12" rx="2"/><text class="t-tag" x="922" y="262.5" text-anchor="middle">06</text><text class="t-name" x="996" y="286" text-anchor="middle">Publish, review brief</text><text class="t-sub" x="996" y="301" text-anchor="middle">run branch + PR · fresh session</text></g>
+<g><rect class="mask" x="1112" y="248" width="112" height="64" rx="6"/><rect class="n" x="1112" y="248" width="112" height="64" rx="6"/><rect class="tag" x="1120" y="254" width="56" height="12" rx="2"/><text class="t-tag" x="1148" y="262.5" text-anchor="middle">07 · TIER</text><text class="t-name" x="1168" y="286" text-anchor="middle">Merge by tier</text><text class="t-sub" x="1168" y="301" text-anchor="middle">human or service</text></g>
+<g><rect class="mask" x="1248" y="344" width="112" height="64" rx="6"/><rect class="n" x="1248" y="344" width="112" height="64" rx="6"/><rect class="tag" x="1256" y="350" width="20" height="12" rx="2"/><text class="t-tag" x="1266" y="358.5" text-anchor="middle">08</text><text class="t-name" x="1304" y="382" text-anchor="middle">Deploy</text><text class="t-sub" x="1304" y="397" text-anchor="middle">marks released</text></g>
+<g><rect class="mask" x="1384" y="56" width="112" height="64" rx="6"/><rect class="n-input" x="1384" y="56" width="112" height="64" rx="6"/><rect class="tag" x="1392" y="62" width="20" height="12" rx="2"/><text class="t-tag" x="1402" y="70.5" text-anchor="middle">09</text><text class="t-name" x="1440" y="94" text-anchor="middle">Reply</text><text class="t-sub" x="1440" y="109" text-anchor="middle">to the customer</text></g>
+<line class="hair" x1="40" y1="448" x2="1512" y2="448"/><text class="t-leghead" x="40" y="468">LEGEND</text><rect class="n-input" x="120" y="460" width="16" height="10" rx="2"/><text class="t-leg" x="142" y="468">Person step</text><rect class="n-focal" x="217.48000000000002" y="460" width="16" height="10" rx="2"/><text class="t-leg" x="239.48000000000002" y="468">Accept: the member becomes accountable</text><rect class="n" x="441.32000000000005" y="460" width="16" height="10" rx="2"/><text class="t-leg" x="463.32000000000005" y="468">Factory or client step</text><line class="c" x1="590.2800000000001" y1="465" x2="618.2800000000001" y2="465" marker-end="url(#request-to-release-m)"/><text class="t-leg" x="624.2800000000001" y="468">Handoff</text><line class="c-accent" x1="681.0400000000001" y1="465" x2="709.0400000000001" y2="465" marker-end="url(#request-to-release-m-accent)"/><text class="t-leg" x="715.0400000000001" y="468">Accepted brief starts the run</text>
+</svg>
+</div>
+<p class="foot">Source: docs/architecture/model.md §5 flow (a). Design phase: nothing is built.</p>
+</main>
+</body>
+</html>

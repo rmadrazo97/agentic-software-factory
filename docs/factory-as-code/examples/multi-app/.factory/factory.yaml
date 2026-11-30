@@ -1,0 +1,40 @@
+# A factory control repo for a client with three apps that talk to each other.
+# App fields are only what the service reads. Build and test commands, the app
+# graph and contracts live in each app's AGENTS.md (see docs/onboarding).
+apiVersion: asf.dev/v1alpha1
+kind: Factory
+metadata:
+  name: acme-platform
+spec:
+  packs:
+    core:
+      git: https://github.com/asf-packs/core
+      ref: v1.2.3
+  policies: [acme]
+  runners:
+    default:
+      harness: { type: opencode, version: "1.8.4" }
+      model: tier/coding-mid
+  lanes:
+    human-hours:
+      triggers: [session]
+    maintenance:
+      triggers: [alert, ci-failure, dependency-update]
+      agent: core:sre
+      maxOpenPRs: 5
+    development:
+      triggers: [backlog, request]
+      agent: core:implementer
+      intake: core:triage
+      maxOpenPRs: 8
+  apps:
+    shared:
+      repo: .                                  # this control repo: shared AGENTS.md and context/
+    web:
+      repo: https://github.com/acme/platform
+      path: apps/web                           # subfolder in a monorepo
+    api:
+      repo: https://github.com/acme/api
+      environment: tools/dev/devcontainer.json # not at a standard location
+    mobile:
+      repo: https://github.com/acme/mobile
