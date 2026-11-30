@@ -172,6 +172,8 @@ Errors read `file:line  rule-id  message  fix`.
 
 These three verbs handle manifests. **Door actions** (such as `raise`, `ask` and `replay`; ADR-0003) are service actions, the same on every door; on the CLI door they read `factory ask`, `factory replay`. They add no manifest surface and are specified in their own designs ([context](../context/README.md), [agents](../agents/README.md), [agent requests](../agent-requests/README.md)).
 
+`factory start <item> --agent <name>` is a local launcher on the CLI door: it starts the person's own logged-in agent with the item's brief. It is not a manifest verb, a field or a new service action ([model access](../model-access/README.md)).
+
 ## Deferred
 Overlays and per-environment config; typed `extends` parameters; list-append and prompt-append modes; OCI registries and signatures; pack dependencies and version ranges; per-executable approval for pack scripts; MCP server definitions and pins in manifests; shadow-mode promotion fields; labels and annotations; CEL rules and organisation rule bundles; SchemaStore publishing; mixed `apiVersion`s; run-time detection and app entries in the lock; app graph fields (`tasks`, `provides`, `consumes`) and merge-order enforcement; readiness scoring in the service; per-app merge-tier paths; named identities in history analysis; production credentials for runs; per-lane credentials; credential definitions in manifests; sandbox provider, size, warm-pool, idle, pause, fork and preview fields.
 
