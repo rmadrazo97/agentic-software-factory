@@ -27,14 +27,14 @@ Coram replaced status reports with seven or eight weekly numbers [S-057]. Ours p
 | 5 | **Merge rate** | Factory pull requests that needed a person, merged within 30 days ÷ opened [S-435]. Auto-merged ones are excluded | None |
 | 6 | **Model cost per accepted change** | As [cost](../cost/README.md) defines it: proxy-log tokens of every run, failed ones included, ÷ accepted changes | None |
 | 7 | **Review minutes per accepted change** | As cost defines it *(cost spike 2)* | Yes |
-| 8 | **Health-gate trips** | Failed `code-health` checks, as [code health](../code-health/README.md) defines them | None |
+| 8 | **Health-gate trips** | Failed `code-health` checks, as [code health](../code-health/README.md) defines them; "not measured" where no job runs | None |
 
 **Rules**
 - **Eight is the cap.** Other designs get event lines (shown only when a threshold trips, such as 80% of the monthly budget) and detail behind each number's link: p75, waste by reason, cache share, debt left, change size.
 - **Speed with stability.** Numbers 1 and 2 are always rendered with 3, and 5 beside 3, so rubber-stamping shows [S-431, S-434].
 - **Like-for-like baseline.** At install the same script runs once over the pre-install history and commits the result beside the onboarding report. Only 3, 4 and 7 have inputs from before. For the others the first four weeks become the reference, and the block says so. The one asymmetry (reopened items in 3) can only count against us. No vendor bands, no survey tiers [S-431, S-432].
 - **Release data.** Completion is read as item status, so the client's CI release step and a tracker's native releases count alike. A cross-app item counts when a person completes it (decision 21). A rollback reopens the item (signals): it leaves 1 and joins 3. With no release step, 1 and 2 read "no release data", never zero. The service still reads no deploy event.
-- **Small counts.** Every number shows its count. Under 10 events in the week, the window is the last four weeks. Under 10 there too, the block shows counts and totals only (this replaces cost's five).
+- **Small counts.** Every number shows its count. Under 10 events in the week, the window is the last four weeks. Under 10 there too, the block shows counts and totals only.
 - **No per-person numbers.** A lane breakdown needs three people active in it; otherwise it rolls up to the app. Numbers 4 and 7 need three reviewers in the window, or they are hidden: at Solo the block has six numbers. Rows carry opaque IDs only (telemetry) [S-430, S-433].
 - **Cost.** The service reads its own per-run sums (cost invariant 1), never traces (decision 26). On a flat-rate plan number 6 is labelled "at list price, not a bill". If telemetry spike 1 fails it is labelled "harness-reported".
 - **Every run counts** in 6, with or without a work item; replay spend stays apart (cost).
@@ -60,7 +60,7 @@ A program lives while people hold its theory [S-422]; merging a document proves 
 - **Exit with open checks is allowed.** They are listed in `HANDOVER.md`, and the exit pull request empties `mergeTiers.autoMerge`. The client merges it; widening again is their own pull request.
 
 ## Continuous export
-- **Dump.** The nightly encrypted dump (runtime) goes to client-held storage on both lines, and the client's vault holds the dump key beside the emergency key. Each 90-day drill (operator model 6) also decrypts and lists the latest dump.
+- **Dump.** The nightly encrypted dump (runtime) goes to client-held storage on both lines, and the client's vault holds the dump key beside its account-owner login, the break-glass path (operator model). Each 90-day drill (operator model, Access) also decrypts and lists the latest dump.
 - **Image.** The pinned image sits in the client's registry beside its pack mirror from week one (vision §11.3).
 - Everything else already lives in the client's repos, forge, tracker and backend organisation (value 9). Context and skills are plain Markdown any coding agent reads.
 
@@ -72,7 +72,7 @@ New maintainers of surviving projects were mostly people who used them [S-426].
 3. Updates stay pull requests (security, agents). B3 Factory Care is optional.
 
 ## Invariants
-Existing: decision 26; telemetry 1 to 3; signals 1; cost 1; always-human `.factory/**`; operator model 6. New:
+Existing: decision 26; telemetry 1 to 3; signals 1; cost 1; always-human `.factory/**`; operator model's drill. New:
 1. With no active owner of `.factory/**`, nothing auto-merges.
 
 ## Defaults per size
@@ -82,7 +82,7 @@ Existing: decision 26; telemetry 1 to 3; signals 1; cost 1; always-human `.facto
 | Breakdown | App; six numbers | Lane at three people | App and lane |
 | Client-led change | One, by the founder | One per app | Per app and area |
 | Client primary | 1 week | 2 weeks | 4 weeks |
-| Second owner | A named backup who holds the emergency key and does one drill before exit | Second owner | Two per app |
+| Second owner | A named backup who holds the break-glass login (operator model) and does one drill before exit | Second owner | Two per app |
 | Checks confirm | Line A: from month one | A or B | B: close of B2 Calibrate |
 
 ## Values check

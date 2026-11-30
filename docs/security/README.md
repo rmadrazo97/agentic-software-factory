@@ -100,7 +100,7 @@ The service and the proxy, never the sandbox, emit these as OpenTelemetry events
 | `patch.stale` | Host or image updates are older than 14 days | component, age |
 
 ## Compliance
-Consulting material, not service design: a one-page **"AI use and compliance" sheet** per client, from a consulting-kit template (follow-up), reviewed by counsel. It lists:
+Consulting material, not service design, specified in [compliance](../compliance/README.md), which governs where this summary differs: a one-page **"AI use and compliance" sheet** per client, from a consulting-kit template, reviewed by counsel. It lists:
 - provider, plan and terms: no training on client content; SOC 2 report on request [S-356];
 - our EU AI Act role: deployer while we operate the factory, possibly provider for a product under our name; coding agents are not high-risk by default; the AI-literacy duty applies now [S-360];
 - contract: no copyright warranty for AI-written parts [S-359, US only]; liability cap and written AI-coverage confirmation [S-362].
@@ -161,7 +161,7 @@ The service's only part: each run records its pinned provider and plan.
 | Compliance | A, B | A consulting sheet; corrected claims; pointer only | Not isolation; several claims overreached |
 
 ## Follow-ups
-Identity and onboarding: the four CI checks at level 3. Telemetry: carry the event list (done in [telemetry](../telemetry/README.md)). Consulting kit: the compliance sheet. Runtime spike 1: read-only mirror hosts in Envoy.
+Identity and onboarding: the four CI checks at level 3. Telemetry: carry the event list (done in [telemetry](../telemetry/README.md)). Consulting kit: the compliance sheet (done in [compliance](../compliance/README.md)). Runtime spike 1: read-only mirror hosts in Envoy.
 
 ## Open questions for the owner
 Business only:

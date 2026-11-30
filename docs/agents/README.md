@@ -61,6 +61,7 @@ A client that wants an architect writes a local agent or takes one from a pack.
 | Items passed 3 of 3, per pair | Decides |
 | Regressions: incumbent passed, candidate did not | Decides; a person reads each |
 | Cost and tokens per passed item | Decides |
+| Cost of failed items; highest cost of a passed item | Shown; the second sizes `maxBudgetUsd` ([cost](../cost/README.md)) |
 | Sandbox and install failures | Shown apart, never counted as fails [S-391] |
 | Sample size and its bound (no regressions in 10 still allows about one in four) | Printed |
 

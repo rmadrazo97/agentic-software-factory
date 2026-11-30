@@ -55,7 +55,7 @@ The GitHub App is installed on the client's organisation, so its owner can alway
 
 **Who emits `operator.access`.** The service, from one source: a session hook on the host (`pam_exec`, a standard part) that reports each open and close to it *(spike)*. It fires for our sessions and for the client's owner login alike. Someone with root can silence a hook, so the record that counts is the client's cloud audit log, which we cannot edit. The digest lists sessions from the event. The service cannot see a Viewer invite and emits nothing for it.
 
-**Drills emit no new event.** Every 90 days [S-463] (a default the contract may change) the client's contact signs in as account owner, reads the health endpoint and pulls the factory kill switch while the queue is idle. The service records the ordinary `operator.access` and `kill_switch`. Restarting the service is the release step *(unverified: identity defines only the pull)*. The date goes in the fleet list and the weekly meeting. One restore of the dump is tested at install (runtime) and once a year.
+**Drills emit no new event.** Every 90 days [S-463] (a default the contract may change) the client's contact signs in as account owner, reads the health endpoint and pulls the factory kill switch while the queue is idle, then decrypts and lists the latest dump ([delivery](../delivery/README.md)). The service records the ordinary `operator.access` and `kill_switch`. Restarting the service is the release step *(unverified: identity defines only the pull)*. The date goes in the fleet list and the weekly meeting. One restore of the dump is tested at install (runtime) and once a year.
 
 ## Releases: two rings
 | Ring | Who | When |
@@ -83,7 +83,7 @@ The GitHub App is installed on the client's organisation, so its owner can alway
 - **Lock:** nobody holds one. Nothing is promoted, so no client is offered a release.
 - **Pages:** the three pages and `patch.stale` also go to the client's named contact, a second chat destination in deployment config *(unverified)*. Each page means the service has already stopped the run.
 - **Access:** the client, as account owner. It needs nobody's permission to stop, restart or keep running.
-- **Backstop:** a named person outside the firm holds the runbook and no access. After two working days without an acknowledgement, the client may give the backstop a grant in its own account.
+- **Backstop:** a named person outside the firm holds the runbook and no access, and receives forwarded security notices ([compliance](../compliance/README.md)). After two working days without an acknowledgement, the client may give the backstop a grant in its own account.
 
 ## Field work becomes packs
 A new skill lands first in the client's repo, which owns it. If it is generic, the factory engineer opens a sanitized pack pull request with no client name, code or data [S-450, S-451]. It rides the two rings.

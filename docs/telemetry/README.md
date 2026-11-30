@@ -14,7 +14,7 @@ The service emits **plain OpenTelemetry traces** over OTLP/HTTP, straight to the
 | Run | Lane, agent, app, trigger; outcome on a closing `run.end` span | Service | Truth |
 | Step | One sandbox lifetime: duration, exit status, commits exported | Service | Truth |
 | | Cost and turns from the harness result, as numbers | Harness result | Evidence |
-| Model call | Model, input and output tokens, duration, HTTP status (`gen_ai.*`) | The run's proxy log | Truth |
+| Model call | Model, input, output, cache-read and cache-write tokens ([cost](../cost/README.md)), duration, HTTP status (`gen_ai.*`) | The run's proxy log | Truth |
 | Security event | The 15 events of [security](../security/README.md) | Service; proxy events from the proxy log | Truth |
 
 - **Model calls.** The run's Envoy already ends TLS on the model route to inject the key (identity). It also logs each call's model and token usage, and the service turns each line into a `generation` under the step *(spike 1: reading `usage` from a streamed response with Envoy's Lua filter or `ext_proc`)*. Langfuse prices known models from model and tokens *(spike 4)*. **If spike 1 fails:** one `generation` per model and step from the harness result, numbers only, marked evidence.

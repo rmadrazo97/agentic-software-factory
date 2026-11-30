@@ -30,7 +30,7 @@ One page, in the client's control repo under `.factory/` (always-human) *(spike:
 | Block | Content |
 |---|---|
 | Providers and terms | Provider, plan, who holds the contract, **terms version and date read**. Commercial terms only, never a consumer seat; sources say these terms bar training on client content [S-356, S-357, S-358]. Enforced by contract only |
-| Sub-processors | Two lists, each row name, country, task [S-439]. **Ours:** what we contract (Line A host; the provider if we hold that contract). **The client's own vendors:** forge, Langfuse organisation (region, US parent [S-364]), provider if theirs |
+| Sub-processors | Two lists, each row name, country, task [S-439]. **Ours:** what we contract (the Line A host only under operator-model's our-account exception; the provider if we hold that contract). **The client's own vendors:** the cloud account that holds a Line A host (the default), forge, Langfuse organisation (region, US parent [S-364]), provider if theirs |
 | Review | Which merge tiers are on. See "Reviewed" below |
 | Run boundaries | Filled from the deployment's Policy: egress setting, credentials outside the sandbox (identity). Runner feedback and non-essential uploads are disabled in runner config [S-356] |
 | Retention and personal data | The table below |
@@ -39,7 +39,7 @@ One page, in the client's control repo under `.factory/` (always-human) *(spike:
 | Residual | Agents write most of the code. A small share of generated functions can closely match public code [S-448]; no scanner finds all of it |
 
 ### "Reviewed"
-The sheet never says "every change is reviewed by a person". It says: every change passes the fixed checks; a person approves changes on the tiers listed; **on auto-merge tiers no person reviews before merge**. No agent approves or merges (value 6). The approver is the forge's pull-request review record, not the merger field, which may show the App. The requester stamp is in the 12-month run rows.
+The sheet never says "every change is reviewed by a person". It says: every change passes the fixed checks; a person approves changes on the tiers listed; **on auto-merge tiers no person reviews before merge**. No agent approves or merges (value 6). The approver is the forge's pull-request review record, not the merger field, which may show the App. The requester stamp is in the retained run rows (decision 27).
 
 ### Retention and personal data
 No number is fixed text. Each is a pointer, filled at signature.
@@ -148,4 +148,4 @@ Listed for counsel; they block first use of a document, not the design.
 2. Licence terms for core and packs (vision question 3).
 3. The cap amount, and whether to offer a higher IP cap at all.
 
-Follow-ups, not made here: security's Compliance section points to this design; new-product's baseline checklist lists the licence check; runtime states a dump retention.
+Follow-ups, applied in [round 4](../decisions/README.md): security's Compliance section points to this design; new-product's baseline checklist lists the licence check; runtime states a dump retention.

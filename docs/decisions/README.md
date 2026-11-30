@@ -121,7 +121,75 @@ I-012, I-018 and I-025 to I-028 were already adopted and are unchanged.
 | Runtime: default microVM `sbx` (decision 19) | 4 Borrow (not open source), 9 Client owns (licence unrecorded) | Free, nothing to operate; five adapter verbs confine it (ADR-0002); E2B Embed is the named fallback | Spike 1 records the licence. If the client could not keep running it without us, the default changes |
 | New product: stack reference names vendors (item 29) | 3 Seams (a vendor named inside a skill) | Seams vs thin; the file is replaceable and the instructions name none | A second reference exists, or it becomes a pack |
 | Operator model: a Line A host in our cloud account | 5 Safe (our account admin reaches the host without a grant), 9 Client owns | Some clients cannot or will not hold a cloud account. One project per client, client co-owner, dump in client-held storage, root sealed | The project is transferred to the client; at contract end at the latest |
-| Delivery: Solo exit with one owner and a named backup | 9 Client owns (the "understands" half: one person holds the theory) | A solo founder cannot name two owners; the backup holds the emergency key and does one drill; with no active owner nothing auto-merges ([delivery](../delivery/README.md)) | A second person leads a change |
+| Delivery: Solo exit with one owner and a named backup | 9 Client owns (the "understands" half: one person holds the theory) | A solo founder cannot name two owners; the backup holds the break-glass login (operator model) and does one drill; with no active owner nothing auto-merges ([delivery](../delivery/README.md)) | A second person leads a change |
 | Security 5: chat cannot complete accept (item 24) | 2 Doors (one extra step in chat) | Doors vs safe: a chat click proves no identity. Proposed as a Tensions row; adding it needs an ADR | The chat door carries a forge-authenticated session |
 
 **Net effect:** no new component, kind, field or store. One retention number added (12 months for text-free audit rows). Left to other owners: the same triage wording in the factory-as-code spec and identity; "card-like numbers" in the spec's mask line; the four CI checks in identity and onboarding; "dumps are encrypted" and the two retention numbers in runtime.
+
+## Round 4 (yellow items)
+
+> 2026-11-30 · Records the five designs finalised from the yellow scope items, each from a draft and three reviews, and the wrap-up check of them against each other and the closed designs. No design decision changed here. Each row is a pointer; the design holds the rule.
+
+| # | Item | Decision | Why | Design |
+|---|---|---|---|---|
+| 34 | Code health | One `code-health` job in the client's CI fails a change that is worse than its merge base; no stored baseline. Red means full review (`mergeTiers.*.require`) and, where a person sets it, a forge required status. Old debt is paid by cleanup campaigns that reuse `raise` and `migrate` | Prompts do not stop decay; limits live under `.github/**`, which no agent can merge. No spec delta, no service code | [code-health](../code-health/README.md) |
+| 35 | Cost and routing | The service counts spend at the run's proxy, prices each call once and stores it on the run row. A hard cap per run; one monthly cap with the last fifth reserved for human-accepted work. Fixed tiers: no router, no fallback, no free model. Cost defines "per accepted change" | Count, store and stop sit outside the sandbox (value 5); count mode fails closed until telemetry spike 1 passes | [cost](../cost/README.md) |
+| 36 | Heartbeat and handover | The heartbeat is at most eight numbers per app and lives only in delivery. Handover is four exit checks from month one, not a phase. Dump and image are client-held from week one. With no active owner of `.factory/**` nothing auto-merges | One home for weekly numbers; speed never shown without stability; an abrupt exit loses nothing (value 9) | [delivery](../delivery/README.md) |
+| 37 | Compliance and legal | A kit, not service code: one sheet, two Common Paper cover pages, one licence-check CI template, one broker letter. A process warranty, never "cannot infringe". Dependency licence check on; snippet scan off. Security notices forward to the client and our backstop. SOC 2 only on a named buyer's written request | Buyers get recorded facts and standard documents; retention is a pointer to decisions 27 and 28; nothing is used before counsel reads it | [compliance](../compliance/README.md) |
+| 38 | Team and operator model | A Line A host lives in the client's cloud account by default. None of us merges `.factory/**` alone. Host access is a per-client, 30-minute grant. Two release rings; a person promotes. We acknowledge within two working days; no night promise | Nothing of ours reaches two clients; absence stops releases and the client can run without us | [operator-model](../operator-model/README.md) |
+
+### Contradictions fixed in the wrap-up
+
+| Where | Was | Now |
+|---|---|---|
+| Delivery, this file's exceptions table | "The emergency key" | The client's account-owner login, as operator model decided |
+| Delivery | "Operator model 6" (no such item) | Operator model's drill; the drill there now also lists the dump |
+| Delivery | Small counts "replace cost's five" | Cut: cost already defers to delivery's 10 |
+| Delivery | Number 8 had no degraded reading | "Not measured" where no job runs, as code health says |
+| Compliance | The Line A host is our sub-processor | Only under the our-account exception; by default it is the client's own vendor |
+| Compliance | "12-month run rows" | A pointer to decision 27 |
+| Cost | Solo key is "the client's account" | The holder is security's open question 1 |
+| Operator model | The backstop's incident duty was only in compliance | One pointer |
+
+**Follow-ups applied:** agents (replay cost columns); telemetry (cache token counts); factory-as-code (the model map under `.factory/**`; `.github/code-health/` and `.github/licence-policy.yml` covered by always-human `.github/**`); security (Compliance points to the design); new-product (licence check in the baseline checklist); runtime (dump retention).
+
+**Values:** no new failed test. The two exceptions these designs need (our cloud account; Solo exit with one owner) are already in the table above.
+
+### Open for the owner
+
+Business only. No design waits on these; some block a first paid install.
+
+**Contracts and accounts**
+1. Who contracts for the GitHub App and the model account and pays the bill: the client, or us and re-billed? It sets the sub-processor lists and who pays for Langfuse (security 1; cost; compliance; telemetry).
+2. Do we offer a Line A host in our own cloud account at all, and at what price (operator model)?
+3. Response terms: the working-day numbers, closure weeks and credits; does a partner sell 24/7 (operator model)?
+4. Are the exit checks a contract term, and who pays for the client's hours (delivery)?
+5. Is the heartbeat the contract's proof of value, or information only (delivery)?
+6. The liability cap, and whether to offer a higher IP cap at all (compliance).
+7. Veto, if wanted, on the 12 months of text-free audit rows (decision 27).
+
+**Pricing and offers**
+1. Launch order: accept the vision's sequencing, or start from a first client or offer (vision §11)?
+2. Retainer or priced apart: cleanup campaigns (code health), the monthly upgrade pilot (agents), the fixed per-client operating work (operator model).
+3. Price of the guided scaffold session for a non-engineer founder; veto on decision 30.
+4. Is the `data-context` pack a paid add-on, and which client need starts it (context)?
+5. Reword A1 Build from "fixed-scope milestones" to fixed time, variable scope (new-product)?
+6. Do we publish our own cost per accepted change as a sales reference? Only after cost spike 2, never dollars without minutes (cost).
+7. Names for the framework and the offers (vision §11).
+
+**Team**
+1. Solo at launch? First hire: when, and factory engineer or engagement lead (vision §11; operator model)?
+2. Who is the solo backstop: the named outside person with the runbook, who also receives security notices (operator model; compliance)?
+
+**Counsel**
+1. Engage counsel and the broker before the first paid install; what if the broker will not confirm AI cover in writing (security 2; compliance)?
+2. Are we a processor; does the forwarded provider notice meet the 72 hours; does the DPA meet a GDPR client's Art. 28 needs?
+3. Our EU AI Act role on each line, and whether a factory under our name makes us a "provider".
+4. The sub-processor notice gap (a provider's 15 days against our 10 business days plus 30).
+5. Wording of the Additional Terms, the process warranty and the remedy; governing law and non-US jurisdictions.
+
+**Licence checks**
+1. Licence terms for Core and packs: proprietary, open Core, or licensed; and the terms on which a departing client keeps the image (vision §11; compliance; delivery).
+2. A legal read of the Moderne Source Available License before we run those OpenRewrite recipes for a fee (code health).
+3. The `sbx` licence terms, recorded before the first paid install (decision 19; runtime spike 1).
+4. Envoy's licence has no source record yet (identity).

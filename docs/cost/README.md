@@ -86,7 +86,7 @@ Dollar figures are ours, until measured.
 | Monthly cap, first month | $300 | $1,500 | $5,000 |
 | After 30 days | 120% of the measured month | The same | The same, reviewed quarterly |
 | Day notice | 10% of the month | 10% | 5% |
-| Key | Dedicated, the client's account | The same | Dedicated workspace, contract rate in `prices` |
+| Key | Dedicated; the account holder is security's question 1 | The same | Dedicated workspace, contract rate in `prices` |
 | Routing | One runner | A second after a replay | Per lane, each after a replay |
 
 ## Values check
@@ -125,7 +125,7 @@ Dollar figures are ours, until measured.
 
 ## Spikes and follow-ups
 - **Spike 1** (telemetry's): Envoy reads streamed `usage` and closes one route on a live proxy. **Spike 2:** review minutes against a week of hand-timed reviews.
-- One line each, for their owners: agents (two replay columns); telemetry (two cache counts on `generation`); spec (the model map's path under `.factory/`).
+- One line each, applied in [round 4](../decisions/README.md): agents (two replay columns); telemetry (two cache counts on `generation`); spec (the model map's path under `.factory/`).
 
 ## Owner questions
 1. Who holds the model account and pays the bill: security's question 1.
