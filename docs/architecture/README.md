@@ -116,7 +116,7 @@ A person's own seat is used only by their own agent; personal mode is enabled fo
 4. Proxy strips auth, injects the key, counts spend ([identity](../identity/README.md), [cost](../cost/README.md)).
 5. `factory start` launches the person's own agent; work lands as a `session` PR ([model-access](../model-access/README.md)).
 6. Launcher clears API-key variables; the seat pays ([model-access](../model-access/README.md)).
-7. Personal mode (route `seat`): off and not built; refused until Anthropic confirms in writing and an isolation spike passes ([model-access](../model-access/README.md)).
+7. Personal mode (route `seat`): enabled for the owner's PoC only (decision 47), on the owner's own machine, repos and seat; for any client refused until Anthropic confirms in writing and the containment spikes pass ([model-access](../model-access/README.md)).
 
 ## 08 Client engagement
 
@@ -182,3 +182,48 @@ The alert run never reads the script and publishes nothing; a shadowed skill rea
 - g6. The person shadowed reviews; a second `.factory/**` owner merges ([shadowing](../shadowing/README.md)).
 - g7. Self-test, no-skill baseline, five shadow runs at full review ([shadowing](../shadowing/README.md)).
 - g8. A later Policy PR attaches the skill to a lane ([shadowing](../shadowing/README.md)).
+
+## 11 How a lane run executes
+
+![How a lane run executes](diagrams/11-run-execution.png)
+
+One autonomous lane run as a sequence: five sandbox verbs, a headless harness, and the proxy as the only exit.
+The panel lists the headless command per harness type; (spike) marks what is unproven. [HTML](diagrams/11-run-execution.html)
+
+1. A worker claims the accepted item; the service starts the run's proxy and loads the client's model key ([runtime](../runtime/README.md), [identity](../identity/README.md)).
+2. `create` with run ID, image, size, and the proxy's address and CA ([runtime](../runtime/README.md)).
+3. `putFiles`: the service's checkout, the brief, skills and the service-written harness config ([identity](../identity/README.md), [agents](../agents/README.md)).
+4. `exec` the pinned harness headless: `claude -p`, `codex exec`, `opencode run` or `goose run` ([agents](../agents/README.md), [factory-as-code](../factory-as-code/README.md), [execution](execution.md)).
+5. Each model call leaves only through the proxy, which strips auth, injects the key and counts spend ([identity](../identity/README.md), [model-access](../model-access/README.md)).
+6. `getFiles` takes out commits, diff and evidence; the service publishes the run's branch and pull request ([identity](../identity/README.md)).
+7. `destroy` and stop the proxy while CI runs; resume is a new sandbox on the branch ([runtime](../runtime/README.md)).
+8. CI result by webhook, or polling on a laptop; a fresh sandbox writes the review brief; the service merges by tier ([agents](../agents/README.md), [delivery](../delivery/README.md)).
+
+## 12 Three ways to run
+
+![Three ways to run agents](diagrams/12-three-ways-to-run.png)
+
+Lanes on a client-owned API key, your own agent by `factory start`, and personal mode for the owner's PoC only.
+Rows show who pays and our reading of the terms; red means the sources read it as not allowed or unclear. [HTML](diagrams/12-three-ways-to-run.html)
+
+1. Factory lanes: sandboxed, headless, on a per-token API key held at the proxy; any host, a laptop too ([model-access](../model-access/README.md), [runtime](../runtime/README.md)).
+2. The client's own API organisation pays per token; the proxy caps spend ([model-access](../model-access/README.md), [cost](../cost/README.md)).
+3. `factory start <item> --agent …` opens your logged-in CLI interactively in the item's worktree; the brief arrives over MCP ([model-access](../model-access/README.md), [factory-as-code](../factory-as-code/README.md)).
+4. Your own plan pays; the launcher clears API-key variables; allowed as ordinary use ([model-access](../model-access/README.md)).
+5. Personal mode: the owner's unmodified `claude -p` on the owner's own login, own machine, own repos; owner's PoC only, decision 47 ([model-access](../model-access/README.md), [decisions](../decisions/README.md)).
+6. Sources read unattended lanes on Pro/Max as not allowed and on Team or Enterprise as unclear; the owner takes the risk and asks Anthropic in writing ([model-access](../model-access/README.md)).
+
+## 13 Laptop install
+
+![The factory on one laptop](diagrams/13-laptop-install.png)
+
+One Compose file on one laptop: service, Postgres, one proxy per sandbox and a microVM runtime; your Claude Code stays outside the sandbox.
+A microVM needs KVM; on macOS the runtime choice decides it, marked (spike) where unproven. [HTML](diagrams/13-laptop-install.html)
+
+1. Compose runs the factory image and a Postgres container with a nightly dump ([runtime](../runtime/README.md)).
+2. The service starts one Envoy proxy per sandbox; it is the only exit ([identity](../identity/README.md), [runtime](../runtime/README.md)).
+3. Sandbox runtime: E2B Embed by default (Linux with KVM; on a Mac only inside a Linux VM, *(spike)*); `sbx` optional; gVisor only by a reviewed Policy ([runtime](../runtime/README.md)).
+4. No KVM: the run fails closed. Autonomous lanes want one always-on Linux host with KVM ([runtime](../runtime/README.md)).
+5. Your Claude Code runs on the laptop, outside the sandbox, and reaches the factory through the MCP door on your own plan ([model-access](../model-access/README.md)).
+6. The service checks out and publishes through the GitHub App, and polls the forge from a laptop ([identity](../identity/README.md), [runtime](../runtime/README.md)).
+7. Owner's PoC: `claude -p` on the owner's login in a dedicated VM or OS user that holds nothing else; no proxy cap ([model-access](../model-access/README.md)).
