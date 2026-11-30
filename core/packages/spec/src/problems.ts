@@ -27,10 +27,11 @@ const QUOTE_MAX = 60;
 
 /** A manifest value quoted for a message: one line, capped, masked. */
 export function quote(value: unknown): string {
-  let text = typeof value === 'string' ? value : JSON.stringify(value) ?? String(value);
+  // Mask before capping, so a cut cannot hide a secret from the mask's patterns.
+  let text = mask(typeof value === 'string' ? value : (JSON.stringify(value) ?? String(value)));
   text = text.replace(/[\u0000-\u001f\u007f]/g, '?');
   if (text.length > QUOTE_MAX) text = `${text.slice(0, QUOTE_MAX - 1)}…`;
-  return `'${mask(text)}'`;
+  return `'${text}'`;
 }
 
 export function problem(

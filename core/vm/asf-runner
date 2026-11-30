@@ -152,7 +152,7 @@ target_pids() {
       [ "$state" = Z ] || [ "$state" = X ] && continue
       [[ $uids == *" $RUN_UID "* ]] && printf '%s\n' "$pid"
     else
-      stat=$(<"$p/stat") 2>/dev/null || continue
+      { stat=$(<"$p/stat"); } 2>/dev/null || continue
       rest=${stat##*) }
       read -r state _ _ sess _ <<<"$rest"
       [ "$state" = Z ] || [ "$state" = X ] && continue
@@ -368,9 +368,9 @@ cmd_create() {
 git_as_run_user() {
   local wt=$1
   shift
-  as_run_user env -i PATH="$PATH" HOME=/nonexistent LANG=C GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null \
-    GIT_TERMINAL_PROMPT=0 GIT_AUTHOR_NAME=asf GIT_AUTHOR_EMAIL=asf@invalid GIT_COMMITTER_NAME=asf \
-    GIT_COMMITTER_EMAIL=asf@invalid -C "$wt" -- \
+  as_run_user env -i -C "$wt" -- PATH="$PATH" HOME=/nonexistent LANG=C GIT_CONFIG_NOSYSTEM=1 \
+    GIT_CONFIG_GLOBAL=/dev/null GIT_TERMINAL_PROMPT=0 GIT_AUTHOR_NAME=asf GIT_AUTHOR_EMAIL=asf@invalid \
+    GIT_COMMITTER_NAME=asf GIT_COMMITTER_EMAIL=asf@invalid \
     git -c core.hooksPath=/dev/null -c core.fsmonitor=false -c core.untrackedCache=false "$@"
 }
 
@@ -408,8 +408,8 @@ cmd_get() {
   KILL_DIR=$d
   wt=$d/worktree
   kill_all "" "$d" || die "$E_KILL" "a run-user process survived the kill"
-  as_run_user env -i PATH="$PATH" HOME=/nonexistent LANG=C GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null \
-    -C "$wt" -- /bin/bash -c '
+  as_run_user env -i -C "$wt" -- PATH="$PATH" HOME=/nonexistent LANG=C GIT_CONFIG_NOSYSTEM=1 \
+    GIT_CONFIG_GLOBAL=/dev/null /bin/bash -c '
       set -o pipefail
       git -c core.hooksPath=/dev/null -c core.fsmonitor=false -c core.untrackedCache=false \
         ls-files -z --cached --others --exclude-standard --deduplicate |

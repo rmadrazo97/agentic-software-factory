@@ -119,7 +119,8 @@
       "id": "7",
       "name": "CLI",
       "wave": "1",
-      "status": "in-progress"
+      "status": "done",
+      "tests": 60
     },
     {
       "id": "8",
