@@ -43,20 +43,102 @@ Terminal outcomes: released, cancelled, expired, failed, rolled back (model §4)
 
 "Done by" names an agent, skill, service or person. Skills hold judgement; the service holds every rule (ADR-0003).
 
-| Stage | Entry | Done by | Gate: what must be true | Artefacts | Design |
-|---|---|---|---|---|---|
-| **1. Intake** | A member asks through any door (CLI, MCP, chat); a signal is linked to a tracker item; an agent raises; an event fires | Person, the client's support tool, an agent's `raise` tool, the service | **Fixed.** The trigger is allowed for the app (`Policy.apps.<name>.triggers`). A raise is under `maxRaisedPerDay` and `maxOpenRaised`, one per run, with a new `dedupeKey`. Raise evidence is re-run by a fixed check, else labelled `unverified` | Work item with an opaque key; for a raise: key, evidence result, `raisedBy` | [signals], [agent-requests], [spec] |
-| **2. Triage** | Item created | `core:triage`, the lane's `intake` skill. No tools. The only reader of raw item text, masked by the service | **None.** Routes are advisory. The only output is a draft brief (signals 2, decision 23) | Draft brief, route, suggested near-duplicates | [F-008], [signals] |
-| **3. Spec or brief** | Route chosen | `core:interview` (0–3 questions on Brief, at most 5 on Spec, each with a recommended answer), `core:spec`; for a new product, `core:new-product` | **None.** The skill stops when a fresh builder would have no material question. Risk flags push a change up a route | Direct: the request itself. Brief: intent and acceptance criteria. Spec: `SPEC.md`, delta requirements with WHEN/THEN scenarios, each linked to a test. This is the **validation contract** ([F-007]). Program: several small specs; `pitch.md` for a new product | [F-008], [F-007], [new-product] |
-| **4. Accept** | The brief is in the "Needs you" digest: at most 3 per digest, checked evidence only | A member with a level, on the accept screen, which shows the whole brief and the credential names the run will get | **Human.** A forge-authenticated session (security 5, decision 24). The acceptor becomes requester and accountable human; their level (Ship, Build, Propose) sets the lane. A changed brief needs a new accept | Brief snapshot stored at accept; `brief.accepted` event | [signals], [security], [identity] |
-| **5. Plan** | Accepted brief stored; budget, `maxOpenPRs` and sandbox slots have room; a worker claims the run | Service starts sandbox and proxy; `implementer` or `sre` runs `core:plan` | **Fixed, at run start.** The deployment can deliver the Runner's isolation (runtime 4); harness and model are pinned (agents 2); the model has a price row (cost 3); provider and plan match the model map (security 6); credentials are those listed for the app (identity 1); the requester still holds a level (identity 8) | Run row; plan; a decision record drafted in the same pull request when a choice is made. A cross-app change is one item and one plan, with one pull request per repo | [runtime], [agents], [onboarding], [context] |
-| **6. Build** | Sandbox running | The agent, through a pinned harness, in a disposable microVM. The service exports commits after each step and publishes them | **Fixed.** `maxTurns`, `maxBudgetUsd`, `timeoutMinutes`; proxy-only egress; the service publishes only to the run's branch and pull request, refuses hidden text in instruction files and stamps the key (signals 3, security 3) | Branch `factory/**`; commits with `Refs: <key>` and the run link; pull request; spend per call on the run row; security events | [runtime], [identity], [cost] |
-| **7. Verify** | Commits published | In the run: `core:verify` and the app's `verify-<app>` skill check the contract and capture evidence from executed commands. Then the client's CI. After green checks, a **fresh sandbox with no harness session** runs `core:verify`, which writes the review brief (agents 1) | **Fixed.** Required status checks are green, including the `code-health` ratchet (head may not exceed merge base). The service sets `factory/verify`; missing, failed or limit-stopped leaves it unset | Evidence on the pull request (screenshots, traces, test output); CI check runs with base → head counts; reviewer brief; `factory/verify` status | [F-007], [agents], [code-health] |
-| **8. Review** | Pull request with brief and evidence | Nobody at auto-merge. A person at approve-merge (one click) or full review. A code owner on always-human paths | **Human, by tier.** The brief is advisory: it can raise a tier, never lower one | Review comments and review events; a corrected run adds a one-line lesson to the same pull request | [F-006], [agents], [context] |
-| **9. Merge tier** | Checks reported | The service, from policies, `CODEOWNERS` and lock at the **merge base on the protected branch** | **Fixed.** Paths, size, required statuses. Unmatched means full review. Never auto-merge: the built-in path list, non-member and agent-raised items, apps below level 4, a factory with no active owner. `areas[].maxTier` caps sensitive paths | `merge.decision` event; merged commit with the key in its title; tracker status "Merged" | [spec], [security], [delivery] |
-| **10. Release** | Merge to the protected branch | The client's CI deploys. A client-owned step reads the keys in deployed commits, comments and completes the item. A person replies to the customer | **Client-owned.** The protected deploy environment; runs never hold a production credential (identity 5). For a new product, go-live is the founder's sign-off. The release step is not an invariant: its failure is safe | Release comment "released in `<app>@<version>`"; item completed; reply from the support queue | [signals], [new-product] |
-| **11. Observe** | Any state change | The service: run log, OpenTelemetry export, digest, heartbeat script, pages | **None.** Export never blocks a run (telemetry 3). Thresholds add event lines; three errors page | Run-log rows; traces; digest; heartbeat of at most eight numbers; value note | [telemetry], [delivery], [value], [cost] |
-| **12. Learn** | A correction, a gap, a count, a new runner or a shadowed task | The corrected run; the `raise` skill; the curator (`core:context-review`, schedule lane); people; `replay` for runners | **Human merge, always.** Context paths never auto-merge; `.factory/**` is always-human. Skill and rule changes are proposals, shadow-compared by a person on later live items | Lesson line; context-gap item; curator pull request of at most 20 lines; factory-change proposal; replay table in a promotion pull request | [context], [agent-requests], [agents], [shadowing] |
+### 1. Intake
+
+- **Entry:** A member asks through any door (CLI, MCP, chat); a signal is linked to a tracker item; an agent raises; an event fires.
+- **Done by:** Person, the client's support tool, an agent's `raise` tool, the service.
+- **Gate:** **Fixed.** The trigger is allowed for the app (`Policy.apps.<name>.triggers`). A raise is under `maxRaisedPerDay` and `maxOpenRaised`, one per run, with a new `dedupeKey`. Raise evidence is re-run by a fixed check, else labelled `unverified`.
+- **Artefacts:** Work item with an opaque key; for a raise: key, evidence result, `raisedBy`.
+- **Design:** [signals], [agent-requests], [spec].
+
+### 2. Triage
+
+- **Entry:** Item created.
+- **Done by:** `core:triage`, the lane's `intake` skill. No tools. The only reader of raw item text, masked by the service.
+- **Gate:** **None.** Routes are advisory. The only output is a draft brief (signals 2, decision 23).
+- **Artefacts:** Draft brief, route, suggested near-duplicates.
+- **Design:** [F-008], [signals].
+
+### 3. Spec or brief
+
+- **Entry:** Route chosen.
+- **Done by:** `core:interview` (0–3 questions on Brief, at most 5 on Spec, each with a recommended answer), `core:spec`; for a new product, `core:new-product`.
+- **Gate:** **None.** The skill stops when a fresh builder would have no material question. Risk flags push a change up a route.
+- **Artefacts:** Direct: the request itself. Brief: intent and acceptance criteria. Spec: `SPEC.md`, delta requirements with WHEN/THEN scenarios, each linked to a test. This is the **validation contract** ([F-007]). Program: several small specs; `pitch.md` for a new product.
+- **Design:** [F-008], [F-007], [new-product].
+
+### 4. Accept
+
+- **Entry:** The brief is in the "Needs you" digest: at most 3 per digest, checked evidence only.
+- **Done by:** A member with a level, on the accept screen, which shows the whole brief and the credential names the run will get.
+- **Gate:** **Human.** A forge-authenticated session (security 5, decision 24). The acceptor becomes requester and accountable human; their level (Ship, Build, Propose) sets the lane. A changed brief needs a new accept.
+- **Artefacts:** Brief snapshot stored at accept; `brief.accepted` event.
+- **Design:** [signals], [security], [identity].
+
+### 5. Plan
+
+- **Entry:** Accepted brief stored; budget, `maxOpenPRs` and sandbox slots have room; a worker claims the run.
+- **Done by:** Service starts sandbox and proxy; `implementer` or `sre` runs `core:plan`.
+- **Gate:** **Fixed, at run start.** The deployment can deliver the Runner's isolation (runtime 4); harness and model are pinned (agents 2); the model has a price row (cost 3); provider and plan match the model map (security 6); credentials are those listed for the app (identity 1); the requester still holds a level (identity 8).
+- **Artefacts:** Run row; plan; a decision record drafted in the same pull request when a choice is made. A cross-app change is one item and one plan, with one pull request per repo.
+- **Design:** [runtime], [agents], [onboarding], [context].
+
+### 6. Build
+
+- **Entry:** Sandbox running.
+- **Done by:** The agent, through a pinned harness, in a disposable microVM. The service exports commits after each step and publishes them.
+- **Gate:** **Fixed.** `maxTurns`, `maxBudgetUsd`, `timeoutMinutes`; proxy-only egress; the service publishes only to the run's branch and pull request, refuses hidden text in instruction files and stamps the key (signals 3, security 3).
+- **Artefacts:** Branch `factory/**`; commits with `Refs: <key>` and the run link; pull request; spend per call on the run row; security events.
+- **Design:** [runtime], [identity], [cost].
+
+### 7. Verify
+
+- **Entry:** Commits published.
+- **Done by:** In the run: `core:verify` and the app's `verify-<app>` skill check the contract and capture evidence from executed commands. Then the client's CI. After green checks, a **fresh sandbox with no harness session** runs `core:verify`, which writes the review brief (agents 1).
+- **Gate:** **Fixed.** Required status checks are green, including the `code-health` ratchet (head may not exceed merge base). The service sets `factory/verify`; missing, failed or limit-stopped leaves it unset, so the change gets full review.
+- **Artefacts:** Evidence on the pull request (screenshots, traces, test output); CI check runs with base → head counts; reviewer brief; `factory/verify` status.
+- **Design:** [F-007], [agents], [code-health].
+
+### 8. Review
+
+- **Entry:** Pull request with brief and evidence.
+- **Done by:** Nobody at auto-merge. A person at approve-merge (one click) or full review. A code owner on always-human paths.
+- **Gate:** **Human, by tier.** The brief is advisory: it can raise a tier, never lower one.
+- **Artefacts:** Review comments and review events; a corrected run adds a one-line lesson to the same pull request.
+- **Design:** [F-006], [agents], [context].
+
+### 9. Merge tier
+
+- **Entry:** Checks reported.
+- **Done by:** The service, from policies, `CODEOWNERS` and lock at the **merge base on the protected branch**.
+- **Gate:** **Fixed.** Paths, size, required statuses. Unmatched means full review. Never auto-merge: the built-in path list, non-member and agent-raised items, apps below level 4, a factory with no active owner. `areas[].maxTier` caps sensitive paths.
+- **Artefacts:** `merge.decision` event; merged commit with the key in its title; tracker status "Merged".
+- **Design:** [spec], [security], [delivery].
+
+### 10. Release
+
+- **Entry:** Merge to the protected branch.
+- **Done by:** The client's CI deploys. A client-owned step reads the keys in deployed commits, comments and completes the item. A person replies to the customer.
+- **Gate:** **Client-owned.** The protected deploy environment; runs never hold a production credential (identity 5). For a new product, go-live is the founder's sign-off. The release step is not an invariant: its failure is safe.
+- **Artefacts:** Release comment "released in `<app>@<version>`"; item completed; reply from the support queue.
+- **Design:** [signals], [new-product].
+
+### 11. Observe
+
+- **Entry:** Any state change.
+- **Done by:** The service: run log, OpenTelemetry export, digest, heartbeat script, pages.
+- **Gate:** **None.** Export never blocks a run (telemetry 3). Thresholds add event lines; three errors page.
+- **Artefacts:** Run-log rows; traces; digest; heartbeat of at most eight numbers; value note.
+- **Design:** [telemetry], [delivery], [value], [cost].
+
+### 12. Learn
+
+- **Entry:** A correction, a gap, a count, a new runner or a shadowed task.
+- **Done by:** The corrected run; the `raise` skill; the curator (`core:context-review`, schedule lane); people; `replay` for runners.
+- **Gate:** **Human merge, always.** Context paths never auto-merge; `.factory/**` is always-human. Skill and rule changes are proposals, shadow-compared by a person on later live items.
+- **Artefacts:** Lesson line; context-gap item; curator pull request of at most 20 lines; factory-change proposal; replay table in a promotion pull request.
+- **Design:** [context], [agent-requests], [agents], [shadowing].
+
 
 Notes that hold across stages:
 
@@ -200,7 +282,7 @@ Human review is the binding constraint ([F-003]), so every limit below protects 
 | Concurrent sandboxes | Host load | Deployment config | Runs queue |
 | Run limits | One run | 40 turns, $6, 30 min (Solo); 60, $10, 45 (Startup); from replay (SMB). Ours | Before green checks: `failed`, to the digest. After: full review |
 | `monthlyBudgetUsd` | All model spend on the factory's key | $300, $1,500, $5,000 in month one (ours) | 80%: only human-accepted briefs and alerts start. 100%: nothing starts |
-| Replay | Scoring spend | At most 200 runs per set; waits behind live work | Queues; stops at 80% |
+| Replay | Scoring spend | At most 200 runs per set; waits behind live work | Queues; from 80% of the monthly budget no replay starts |
 | `ask` | Questions | 20 per person per day, built in | Refused |
 
 **Queueing.** At a limit work queues; it is never dropped silently and never retried with a higher cap. On resume, human-accepted items go first, by accept time ([cost]).
