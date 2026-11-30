@@ -70,8 +70,8 @@ Everything the factory must cover, with a traffic light per item. Updated with e
 | Operations | Waste metrics: unneeded code and spend on work that never merged | 🟢 | F-006, I-025, I-026 |
 | Operations | Model provider terms | 🔴 | Q14 |
 | Operations | On-call: who answers at 3 a.m. | 🟢 | F-020: working hours; the factory stops safely and queues work |
-| Client delivery | Handover and client understanding | 🟡 | Q6 |
-| Client delivery | Weekly heartbeat: 7–8 numbers instead of status reports | 🟡 | F-005 |
+| Client delivery | Handover and client understanding | 🟢 | F-022 |
+| Client delivery | Weekly heartbeat: 7–8 numbers instead of status reports | 🟢 | F-022 |
 | Client delivery | Proving value against the baseline | 🔴 | Q15 |
 | Client delivery | Installed factories after we leave | 🔴 | Q20 |
 | Business | Two delivery lines on one core | 🟢 | ADR-0001 |
