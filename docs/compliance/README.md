@@ -1,109 +1,151 @@
-# Compliance and Legal — Design Draft v0
+# Compliance and Legal
 
-> Status: **draft for review** · 2026-11-30 · Research: Q18, Q7 (S-356 to S-362, S-436 to S-449) · Builds on: [security](../security/README.md) (Compliance), [identity](../identity/README.md), [telemetry](../telemetry/README.md), [context](../context/README.md), [runtime](../runtime/README.md), [new-product](../new-product/README.md), [decisions](../decisions/README.md) 27 and 28
+> Final design, 2026-11-30, from [draft v0](drafts/v0.md) and reviews A, B, C in `drafts/`. Research: Q18 and Q7 (S-356 to S-362, S-364, S-436 to S-449). Closes "Compliance: SOC 2, DPAs, EU AI Act" and "Legal and IP". Fits [security](../security/README.md) (Compliance), [identity](../identity/README.md), [telemetry](../telemetry/README.md), [runtime](../runtime/README.md), [operator-model](../operator-model/README.md), the [factory-as-code spec](../factory-as-code/README.md) and [decisions](../decisions/README.md) 20, 27, 28.
 
-> **Not legal advice.** This is a design for a consulting kit. Every document below needs counsel, and the insurance step a broker, before first use. Source claims are summarised reads, not checked against the original texts; each is re-read at signature.
+> **Not legal advice.** This is a design for a consulting kit. Nothing below is a legal conclusion: where it describes law or contract terms it reports what a source record says, and counsel confirms it. Source records are summarised reads, not checked against the original texts. No document is used before counsel has read it, and no insurance statement before the broker has written it.
 
 ## Summary
-Buyers ask a vendor whose agents read their code the same things: does it train a model, who else sees it, who reviewed the output, who owns it, what if it copies someone. We answer with **facts the factory already records** and **standard documents we fill in but do not write**. Each client gets a one-page "AI use and compliance" sheet at signature. Behind it sit a standard DPA, a standard services contract with a short AI schedule, a trust page, and one CI job that scans every change for licences and copied code. We promise process (scanned, reviewed, disclosed), never "this code cannot infringe". SOC 2 waits for a named buyer. New surface: **nothing in the service or the spec**; five kit documents, one CI job template, one broker letter.
+Buyers ask a vendor whose agents read their code the same things: does it train a model, who else sees the code, who reviewed the output, who owns it, what happens if it copies someone. We answer with **facts the factory already records** and **standard documents we fill in**. Each client gets one hand-filled "AI use and compliance" sheet at signature. Behind it sit two standard cover pages (data processing, services), one licence check in the client's CI and one broker letter. We promise a process (checked, reviewed as the sheet says, disclosed, fixed on notice), never "this code cannot infringe". SOC 2 starts only when a named buyer asks in writing.
 
-## Factory behaviour or consulting document
-| Part | Kind | Built from |
+**New surface:** nothing in the service or the spec. The kit holds **one sheet, two cover pages, one CI template, one broker letter**.
+
+## Service vs kit
+**The service** adds nothing. It already records the pinned provider and plan per run (security invariant 6), the requester and agent stamps (identity), and the retained rows (decisions 27, 28).
+
+**The kit** (documents and one CI file; people fill and merge them):
+
+| Item | Named use | Built from |
 |---|---|---|
-| Provider and plan per run | Factory, exists | Security invariant 6 |
-| Requester and agent stamps; review and merge record | Factory and forge, exist | Identity; the client's pull-request history |
-| Retention numbers | Factory, exist | Decisions 27, 28 |
-| Licence and snippet scan, SBOM | Client CI job (kit template) | Proven scanners [S-447] |
-| The sheet | Kit template; facts table generated | Model map and deployment config |
-| Trust page, DPA cover page, questionnaire | Kit documents | The sheet and the security invariants |
-| Services contract, AI schedule | Kit documents | Standard texts [S-444] |
-| Insurance confirmation | Owner task | Broker [S-362] |
+| The sheet | Buyer questions; AI schedule of the contract; sub-processor list; incident contacts | Hand-filled template |
+| DPA cover page | A client whose data we process | Common Paper DPA v1.1, terms unedited (CC BY 4.0) [S-439] |
+| Services cover page | Every engagement | Common Paper PSA (CC BY) [S-444]. Its Additional Terms (below) are **custom drafting by counsel**, not fill-in |
+| CI template | A client with no licence check of its own | ScanCode with a licence policy file [S-447] |
+| Broker letter | Before the first paid install, and at renewal | Broker [S-362] |
+
+Cut: trust page (the published blank sheet is the DPA's "security policy URL"), sheet generator, self-hosted snippet engine, SBOM on every delivery, VSA questionnaire, Bonterms as a second option. A buyer questionnaire is answered from the sheet when one arrives.
 
 ## The sheet
-One page, a file in the client's git beside the model map, handed over **at signature, not on request** [S-449]. It doubles as the contract's AI schedule [S-445] and as the AI-use inventory insurers ask for [S-362].
+One page, in the client's control repo under `.factory/` (always-human) *(spike: validation ignores a non-manifest file; else `.github/`)*. Handed over at signature, not on request [S-449]. A person fills it; a Policy change that alters a line (a merge tier, egress, the provider) edits the sheet in the same human-merged pull request.
 
-| Block | Content | Source |
-|---|---|---|
-| Providers and terms | Provider, plan, who holds the contract. Commercial terms only, never a consumer seat: no training on client content [S-356, S-357, S-358] | Model map |
-| Sub-processors | Model provider, forge, sandbox host, telemetry backend, snippet knowledge base | Generated; changed in the same pull request as the model map |
-| AI data answers | Five fixed lines, below | Fixed text plus generated values |
-| EU AI Act role | Line A: we are the deployer. Coding agents are not high-risk by default. AI-literacy record: the onboarding walkthrough and who attended. No per-person scoring. The factory sends nothing to customers (decision 22), so no bot to label [S-360] | Fixed text |
-| Retention | Provider: 30 days standard, zero retention only where the plan has it, never promised by default [S-356, S-442]. Run-log text 30 days, text-free rows 12 months. Traces follow the client's own Langfuse plan. Sandboxes are destroyed at run end | Decisions 27, 28; runtime |
+| Block | Content |
+|---|---|
+| Providers and terms | Provider, plan, who holds the contract, **terms version and date read**. Commercial terms only, never a consumer seat; sources say these terms bar training on client content [S-356, S-357, S-358]. Enforced by contract only |
+| Sub-processors | Two lists, each row name, country, task [S-439]. **Ours:** what we contract (Line A host; the provider if we hold that contract). **The client's own vendors:** forge, Langfuse organisation (region, US parent [S-364]), provider if theirs |
+| Review | Which merge tiers are on. See "Reviewed" below |
+| Run boundaries | Filled from the deployment's Policy: egress setting, credentials outside the sandbox (identity). Runner feedback and non-essential uploads are disabled in runner config [S-356] |
+| Retention and personal data | The table below |
+| Incident contacts | The client's security contact, our mailbox, our backstop |
+| EU AI Act | Role: **counsel to confirm per client.** Working position on Line A: deployer; security notes "possibly provider" under our name. S-360 reads coding agents as outside the high-risk list by default. AI-literacy: date of the onboarding walkthrough |
+| Residual | Agents write most of the code. A small share of generated functions can closely match public code [S-448]; no scanner finds all of it |
 
-**AI data answers** [S-437], liftable into any questionnaire:
-1. **Training:** none, by provider contract.
-2. **Retention:** the block above; code and history stay in the client's git.
-3. **Models and fourth parties:** the pinned provider and plan, recorded per run; no fallback to other terms.
-4. **Human review:** fixed merge tiers; no agent approves or merges; auto-merge is off unless the client turned it on, and the sheet says which tiers are on.
-5. **Prompt injection:** credentials stay outside the sandbox, egress is allow-listed, all input is data.
+### "Reviewed"
+The sheet never says "every change is reviewed by a person". It says: every change passes the fixed checks; a person approves changes on the tiers listed; **on auto-merge tiers no person reviews before merge**. No agent approves or merges (value 6). The approver is the forge's pull-request review record, not the merger field, which may show the App. The requester stamp is in the 12-month run rows.
 
-A provider swap stays a configuration edit (value 3) **plus a notice step**: a sub-processor change needs notice and an objection window [S-438].
+### Retention and personal data
+No number is fixed text. Each is a pointer, filled at signature.
 
-## Trust page, DPA, questionnaire
-- **Trust page.** One static page of ours, no trust-centre product [S-441]: "how a run touches your code" in one paragraph [S-442], the security invariants as plain facts, the AI data answers and the DPA. It is the "security policy URL" the DPA needs before any certification exists [S-439].
-- **DPA.** Common Paper DPA v1.1 (CC BY 4.0, attributed), terms unedited, cover page pre-filled [S-439]. It brings in the EU standard clauses, which meet GDPR Art. 28 [S-438]. Data categories: source code, commit metadata, issue text; we process no personal data on purpose. The sub-processor field points at the sheet. If the client prefers its own DPA, we sign that [S-356].
-- **Questionnaire.** One VSA CORE 2027, answered about ourselves at the first buyer request, refreshed yearly [S-436]. **Licence limit:** the VSA may not be used "in connection with a security consulting" service, so its files never ship in the kit or sit in a client repo. CAIQ-Lite only when a buyer names it.
+| Where | What | Kept | Who deletes |
+|---|---|---|---|
+| Client's git and tracker | Code, author names and emails, issue text | The client's choice; git history cannot forget | Client |
+| Run log | Brief text (masked, decision 20) | Decision 27 (text) | Service, by expiry |
+| Run log | Text-free rows | Decision 27 (rows); dropping the ID-to-person row ends the link | Service; us on request |
+| Nightly dumps (runtime) | A copy of the run log, text included | The lifecycle rule on the client's storage; kit default 30 days, so text can outlive decision 27 by that long | Client's storage |
+| Traces | No text (telemetry) | Decision 28: on Langfuse Hobby (the Solo default), Core and self-hosted they **stay until the client deletes them** | Client |
+| Provider | Prompts and outputs | The pinned plan's terms, read at signature. Zero retention is never promised by default [S-356] | Provider |
+| Sandbox | Working copy | Destroyed at run end (runtime) | Service |
+
+**Personal data.** We do process some: client staff (names, emails, forge handles, requester stamps) and customers who appear in issue text. Sources suggest this makes us a processor [S-438]; counsel confirms. A **data-subject request** goes to the client; within our DPA duty to assist [S-439 §6] we work down the table and report what cannot be erased (git history).
+
+## Incidents and the 72-hour notice
+Common Paper binds us to notify within 72 hours of awareness; one provider gives us 48 [S-439, S-356]. [Operator-model](../operator-model/README.md) covers factory faults and business hours, not data incidents, so the path is here:
+
+1. Provider, host and forge security notices go to **one mailbox that forwards, unread, to each client's security contact and to our backstop** (operator-model's named second person). The client hears even when the owner is ill or under a change lock.
+2. The backstop holds the notice template (one paragraph in the sheet) and may send it.
+3. Where the client holds the provider contract, the notice reaches the client directly.
+4. Our assessment follows the forward. Whether the forward counts as notice: counsel.
+
+## Provider terms change
+The sheet is a snapshot with a terms version and date. The owner re-reads provider terms quarterly and on every notice in the mailbox. On a change we tell the client. The client's remedies are **pause** (runs queue; no fallback to other terms, security invariant 6) or **swap** (a configuration edit, value 3, plus the DPA's sub-processor notice). Our notice window (10 business days plus 30 to object) is longer than one provider's 15 days [S-439, S-356]; the sheet states the gap and pause covers it.
+
+## Contracts
+- **DPA.** Common Paper, cover page only. Client paper is signed only inside a floor (72-hour notice, capped liability) and after counsel.
+- **Services.** Additional Terms for counsel to draft: deliverables assigned "to the extent rights exist"; core and packs as pre-existing materials the client can keep running (value 9); no promise that AI-written parts are copyrightable (S-359, US only, reads human review alone as not authorship); a **process warranty** in place of a flat non-infringement promise; provider indemnities described, never passed on [S-356, S-358].
+- **Process warranty:** no knowing copying; dependencies checked against the allow-list; where the snippet scan is on, matches the scanner reported at the configured threshold were decided by a person.
+- **Remedy after delivery:** on notice of a match, from a scanner or a third party, we replace or remove the code, inside the cap.
+- **Cap:** one general cap covers the remedy. A higher IP cap only with the broker letter in hand, never above the insured limit.
+- **If a buyer's security team rejects the kit:** Line B. The client holds the host and the provider contracts.
+
+## Licence and snippet checks
+| Check | Default | Where | On a hit |
+|---|---|---|---|
+| Dependency licences | **On** | A required check on every pull request, named in `mergeTiers.*.require`. The client's existing tool if it has one; else the kit template | The check fails; the run swaps the dependency. Results in the job summary (read-only token) |
+| Snippet scan (SCANOSS) | **Off** | Only with the client's written yes on the sheet, and after a spike shows what the public knowledge base receives [S-447] *(spike)*. Runs on the **protected branch after merge**, never on `factory/**` | Opens a tracker item for a person |
+
+- **No auto-rework.** No run ever receives a snippet score, so none can rename code until the score drops. A hit is a non-member item: it starts no run until a member accepts its brief (signals invariant 1).
+- **Decisions are always-human.** Allow-list, threshold and snippet decisions live in one file, `.github/licence-policy.yml`. `.github/**` is a built-in always-human path and the App cannot push it (spec, identity). The job reads it from the protected branch.
+- With the scan off, the warranty's snippet line is struck and the sheet says so.
 
 ## SOC 2
-Not started by default (value 1). **Trigger:** a named buyer requires a report in writing, or runs bank-style level 3 due diligence [S-437]. Then: Security criterion only, the factory service only, the model provider carved out as a subservice organisation [S-361], and straight to a three-month Type 2 unless that deal needs a Type 1 now [S-440]. Budget about $25,000 to $30,000 for the first year [S-440]. Most evidence is a by-product of runs and must stay exportable from any compliance tool. AI-specific criteria are an exposure draft, for engagements from 2027-12-31 if approved [S-361].
+Not started. **Trigger:** a named buyer asks for a report in writing. Scope then: Security criterion, the factory service only, the model provider as a subservice organisation [S-361]. Cost and sequencing are in S-440.
 
-## Services contract
-- **Standard, not bespoke:** Common Paper PSA, cover page only (CC BY) [S-444]. Bonterms is the fallback if counsel prefers its open-source clause [S-443].
-- **Ownership:** deliverables assigned to the client "to the extent rights exist". Core and packs are pre-existing materials, licensed so the client can keep running them if we leave (value 9). No warranty that AI-written parts are copyrightable [S-359].
-- **Narrowed IP warranty:** process promises replace the standard's flat non-infringement promise: no knowing copying; every delivered change scanned, copyleft matches removed, other matches attributed; provider filters left on. Provider indemnities exclude modified and combined output, so they are described, never passed on [S-356, S-358].
-- **Caps:** general cap at fees paid [S-444]; the IP indemnity for agent-written code capped at a higher fixed amount, not unlimited [S-443].
-- **Open source:** one SOW line pre-authorises permissive licences listed in the delivered SBOM [S-444].
-- **AI schedule:** the sheet. Our use is outcome-driving in a closed system, consented to once, not per use [S-445]. It states the residual plainly: a small share of generated functions can closely match public code [S-448].
+## Invariants
+Pointers only; none new.
+1. Pinned provider and plan, no fallback: security invariant 6.
+2. `.github/**` and `.factory/**` always human: spec, identity.
+3. No agent approves or merges: value 6, F-006.
+4. Non-member items start no run before accept: signals invariant 1.
 
-## Licence and snippet scanning
-One job template in the **client's CI**, on every pull request; we build nothing [S-447]. A model cannot say where its code came from [S-448], and near-verbatim copying is the exposure the courts left open [S-446].
+## Defaults per size
+| | Solo | Startup | SMB |
+|---|---|---|---|
+| Licence check | Kit template | Kit template | Client's own tool |
+| Snippet scan | Off | Off; on with a written yes | Client's own scanner |
+| DPA | Common Paper | Common Paper | Client paper, inside the floor |
+| Incident contact | Founder, plus our backstop | Client security contact | Client security team |
+| SOC 2 | No | No | On a named buyer's written request |
 
-| Check | Default tool | Result |
+## Values check
+| # | Test | Result |
 |---|---|---|
-| Dependency licences | ScanCode | Fails on a licence outside the allow-list; copyleft is never on it by default |
-| Copied snippets, on the diff | SCANOSS | Fails on a copyleft match above the score threshold; other matches are listed with licence and attribution in the pull request |
-| SBOM | Same job | SPDX or CycloneDX file attached to every delivery |
+| 1 | Surface counted, tied to use | Pass: five kit items, each with a named use; one policy file |
+| 2 | Own tool, same actions at every door | Pass: files in git and CI checks; no new action |
+| 3 | Vendor replaceable by configuration | Pass: no provider number or name is fixed text; scanners are the client's CI config. The notice step is contractual |
+| 4 | Nothing written that exists | Pass: standard DPA, contract and scanners. The Additional Terms are the thin layer, written by counsel |
+| 5 | Holds if the agent is fooled | Pass: decisions sit where the App cannot push; no run sees a snippet score. Provider terms are contract-enforced, and the sheet says so |
+| 6 | Finishes alone; widening is human-merged | Pass: checks are fixed; a snippet hit queues for a person without stopping other runs |
+| 7 | Non-engineer, no local setup | Pass: one page, read in the forge |
+| 8 | Evidence from an executed run | Pass: check results, review record, stamps |
+| 9 | Client holds it if we leave | Pass: sheet, policy file and CI job are in the client's repos. Depends on the core and pack licence (owner question 2) |
 
-- The check name goes into the existing `mergeTiers.*.require` and branch protection. A failed scan is a failed check: the run reworks it without a person.
-- The allow-list sits in the workflow file, which the App cannot push (identity). Snippet decisions are read from the protected branch, never from the pull request under test.
-- The public snippet knowledge base receives fingerprints of client code. The sheet records the client's yes; otherwise the engine is self-hosted, or the scan is off and the contract's snippet promise is struck [S-447].
-- The job needs no secrets, so it passes the four CI checks (security).
+## Decisions from review
+| Issue | Reviewer | Decision | Why |
+|---|---|---|---|
+| Snippet decisions could auto-merge | A, B, C | One file under `.github/**` | Already always-human; no spec delta |
+| Retention misstated | A, B, C | Pointers to decisions 27 and 28; dumps and "until deleted" stated | Numbers drift; three were wrong |
+| Sources read as legal conclusions | A | "Sources say", counsel confirms | Not legal advice |
+| "Reviewed" untrue on auto-merge | A | Per-tier wording; approver is the forge review record | Honest promise |
+| No incident path | C | Forwarding mailbox, backstop, template | Blocker; reuses operator-model's backstop |
+| "No personal data" | C | Categories named; data-subject path | It was wrong |
+| Snippet promise and evasion | B, C | Off by default; post-merge; a person decides; remedy clause | Thinner and safer than three modes |
+| Public knowledge base by default | B, C | Written yes after a spike | Unverified what is sent |
+| Provider terms change | C | Version and date; quarterly re-read; pause or swap | Sheet is a snapshot |
+| Generated sheet, trust page, SBOM, VSA, Bonterms, SOC 2 plan | B | Cut | No named use yet |
+| Listing matches needs a write token | A, C | Job summary; items opened from the protected branch | Keeps the read-only token check |
+| Client DPA; buyer rejects kit; caps | C | Floor; Line B; one cap, tied to the insured limit | Bounded promises |
 
-## Disclosure and evidence of human review
-The sheet says up front that agents write most of the code [S-449]. Evidence already exists per change: the service's requester and agent stamps, the checks that ran, the scan result, and the forge's record of who reviewed and merged. That record also supports the client's copyright position [S-359]. Records on request [S-445] come from pull-request history and the 12-month run rows. Brief text expires after 30 days, so the kit promises nothing that depends on it.
+## Questions for counsel
+Listed for counsel; they block first use of a document, not the design.
+1. Are we a processor, and is the forwarded provider notice enough for the 72 hours?
+2. Our EU AI Act role on Line A and Line B; does a factory under our name make us a "provider" [S-360]?
+3. Does the DPA, with the standard clauses it brings in, meet the client's Art. 28 needs where the client is already under GDPR [S-438]?
+4. The sub-processor notice gap (15 days against 10 business days plus 30).
+5. Wording of the Additional Terms, the process warranty and the remedy.
+6. Governing law, and jurisdictions beyond the US: S-359 and S-446 are US only, and S-446 is one circuit.
+7. What to do if the broker will not confirm AI cover in writing.
 
-## Insurance
-Before the first paid install and at every renewal, the broker confirms **in writing** that tech E&O and cyber cover services performed with AI tools, with no AI exclusion [S-362]. The contract caps remain the real limit.
+## Owner questions (business)
+1. Who holds the model and forge contracts: the client, or us and re-billed (security question 1)? It sets the sub-processor lists.
+2. Licence terms for core and packs (vision question 3).
+3. The cap amount, and whether to offer a higher IP cap at all.
 
-## Spec delta
-**None.** No component, kind, field, door action, store or invariant. One possible addition if review asks: the snippet-decision file on the built-in never-auto-merge list. Follow-ups: security's Compliance section points here; `HANDOVER.md` links the sheet.
-
-## Values review
-| # | Test | Answer |
-|---|---|---|
-| 1 | Surface counted, tied to use | Yes: five documents, one CI job, one letter. Questionnaire and SOC 2 wait for a named buyer |
-| 2 | Own tool, same actions at every door | Yes: files in git and checks on pull requests; no new action |
-| 3 | Vendor replaceable by configuration | Yes: scanners and providers are config; the sheet regenerates. The notice step is legal, not technical |
-| 4 | Nothing written that exists | Yes: standard DPA, contract, questionnaire and scanners |
-| 5 | Holds if the agent is fooled | Yes: a CI gate and provider contracts, not a prompt not to copy |
-| 6 | Finishes without a person; widening is human-merged | Yes: the scan is a fixed check; the allow-list is outside the App's reach |
-| 7 | Non-engineer, no local setup | Yes: one page, readable in the forge |
-| 8 | Evidence from an executed run | Yes: scan result, SBOM and stamps come from the run and its CI |
-| 9 | Client holds it if we leave | Yes, except the VSA answers, which the licence keeps with us; they describe us, not the client |
-
-## Questions for the owner and counsel
-Listed, not decided.
-
-| For | Question |
-|---|---|
-| Owner | Who holds the model and forge contracts (security question 1)? If the client does, the provider is not our sub-processor, and the sheet and DPA change |
-| Owner | Licence terms for core and packs (vision question 3): the pre-existing-materials clause depends on them |
-| Owner | The amount of the higher IP cap, and whether to offer one |
-| Owner | Snippet scan on by default, given the public knowledge base and a triage load of perhaps 1 to 2% of non-trivial functions [S-448], unmeasured on our runs? |
-| Owner | Keep 12-month audit rows (decision 27)? The sheet quotes the number |
-| Counsel | Line B: the client is the deployer. Does installing a factory under our name make us an AI Act "provider" [S-360]? Are we a processor at all? |
-| Counsel | The DPA gives clients 30 days to object to a new sub-processor; the provider gives us 15 [S-439, S-356]. Change the cover page, or accept the gap? |
-| Counsel | Does the VSA licence let a consulting firm answer the questionnaire about itself [S-436]? |
-| Counsel | Wording of the narrowed warranty [S-444]; Common Paper or Bonterms |
-| Counsel | Governing law, and jurisdictions beyond the US and EU: the copyright and case-law sources are US only [S-359, S-446], and the Copilot contract claims are still pending |
-| Counsel | What to do if the insurer refuses written confirmation |
+Follow-ups, not made here: security's Compliance section points to this design; new-product's baseline checklist lists the licence check; runtime states a dump retention.

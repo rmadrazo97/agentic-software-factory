@@ -64,8 +64,8 @@ Everything the factory must cover, with a traffic light per item. Updated with e
 | Security & governance | On-behalf-of consent and agent-to-agent trust | 🟢 | F-013 |
 | Security & governance | Prompt injection through the doors | 🟢 | F-015, F-014 |
 | Security & governance | Blast radius: injection between agents, poisoned memory, unpatched core software | 🟢 | F-015 |
-| Security & governance | Compliance: SOC 2, DPAs, EU AI Act | 🟡 | F-015 (lightest set defined; consulting sheet to write, with counsel) |
-| Security & governance | Legal and IP | 🟡 | F-015, S-356 to S-359 (contract terms drafted; needs counsel) |
+| Security & governance | Compliance: SOC 2, DPAs, EU AI Act | 🟢 | F-021 (counsel reviews before first use) |
+| Security & governance | Legal and IP | 🟢 | F-021 (counsel reviews before first use) |
 | Operations | Cost per change and token budgets | 🟡 | F-001, Q4, I-026 |
 | Operations | Waste metrics: unneeded code and spend on work that never merged | 🟢 | F-006, I-025, I-026 |
 | Operations | Model provider terms | 🔴 | Q14 |

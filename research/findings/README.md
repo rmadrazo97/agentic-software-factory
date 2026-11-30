@@ -24,5 +24,6 @@ The **outputs** of our research: reasoned conclusions that cite sources (`S-NNN`
 | [F-018](F-018-context-and-company-knowledge.md) | **Context and company knowledge:** Markdown in the client's git only; draft by PR, certify by merge; anyone asks through any door and gets checked quotes; learning only through reviewed changes; schema-only database context | draft | Q2, Q9, Q10 |
 | [F-019](F-019-agents-and-runners.md) | **Agents and runners:** two core agents; review is a verify skill in a fresh sandbox; runners scored as harness + model pairs by offline replay graded by held-out merged tests; human-merged promotion; pinned by digest | draft | Q21 |
 | [F-020](F-020-operator-model.md) | **Team and operator model:** a builder and a delivery owner per client; client-owned hosts; no standing access (30-minute grants, client co-approval); two release rings; working-hours response with a safe stop | draft | Q32, Q16 |
+| [F-021](F-021-compliance-and-legal.md) | **Compliance and legal:** one hand-filled sheet, two Common Paper cover pages, one licence-check CI template, one broker letter; SOC 2 only on a buyer's request; research, not legal advice | draft | Q18, Q7 |
 
 **Statuses:** `draft` (still being argued) · `stable` (we rely on it) · `superseded` (replaced; link to the successor).
