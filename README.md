@@ -11,7 +11,7 @@ Design record for an agentic software factory framework, used to deliver softwar
 | Phase | Topic | Document | Status |
 |---|---|---|---|
 | 0 | Research | [research/](research/) | **Complete** (2026-11-30): 549 sources, 28 findings, every scope item green; [designs](docs/), [decision log](docs/decisions/README.md), [architecture](docs/architecture/README.md) |
-| 1 | Vision & positioning | [docs/01-vision.md](docs/01-vision.md) | Draft for review |
+| 1 | Vision & positioning | [docs/01-vision.md](docs/01-vision.md) | v1 |
 | 2 | Actors & engagement journeys | `docs/02-actors-and-journeys.md` | Not started |
 | 3 | Factory operating model (stages, gates, artifacts) | `docs/03-operating-model.md` | Not started |
 | 4 | Agent architecture (roles, specs, skills, loops) | `docs/04-agent-architecture.md` | Not started |

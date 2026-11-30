@@ -1,180 +1,152 @@
 # Phase 1 — Vision & Positioning
 
-> Status: **framing accepted; aligned with the values on 2026-11-29**. The offers, pricing and §11 stay open for the owner · Builds on [F-001](../research/findings/F-001-factory-synthesis.md) and [F-002](../research/findings/F-002-primary-source-verification.md) · Decisions: [ADR-0001](adr/0001-two-delivery-models.md), [ADR-0002](adr/0002-vendor-neutral-by-design.md) · Later: ADR-0003 to ADR-0005, the [values](values/README.md) and the [decision log](decisions/README.md); where they differ from this document, they win
+> Status: **v1 — 2026-11-30** · Section numbers are kept from the draft, because other designs cite them (§5, §8, §9, §11) · Decisions: [ADR-0001](adr/0001-two-delivery-models.md) to [ADR-0005](adr/0005-framework-values.md), the [values](values/README.md) and the [decision log](decisions/README.md) (decisions 1–47, Round 7 owner answers) · Evidence: [F-001](../research/findings/F-001-factory-synthesis.md), [F-027](../research/findings/F-027-business-first-proposal.md) · Every price is a starting point that the pilots tune ([business](business/README.md) §4)
 
 ## Summary
-We sell software delivery and maintenance run by a governed AI factory, in two lines: we run it for the client (Line A), or we install it at the client (Line B). The factory is one thin service that people reach from their own tools, plus packs of agents, skills and policies kept in the client's git. Agents work without stopping inside fixed bounds; a human-merged Policy decides what may merge alone, and by default nothing does. The client keeps the code, the factory definition and the knowledge, and can leave us or any vendor. We launch on existing codebases and maintenance first. Open for the owner: the first client, the team, the IP model and the name (§11).
+We sell software delivery and maintenance as an operation: governed, run for the client, across tools, sized to the client's reviewers. Agents do the work inside fixed bounds. Every change arrives with evidence from an executed run, and nothing merges alone unless the client has merged a Policy that says so. The client holds the code, the factory definition, the run log and every account, and can stop, keep or move its factory without us. We start with a proof of concept on the owner's own repos, then launch on existing codebases: a paid assessment, then Evolve and Operate at fixed monthly fees. We lead with tech-native small teams.
 
-## 1. Framing inputs (decided)
+## 1. Framing (decided)
 
 | Question | Answer |
 |---|---|
-| Client segments | Startups, SMBs, Enterprises |
-| Work types | Greenfield products, existing codebases, maintenance/AMS, migrations/modernization |
-| Delivery model | **Both**, as separate offers: managed delivery (we run the factory) and factory enablement (installed at the client) |
-| Tooling stance | **Vendor-neutral from day one** across models, agent harnesses, sandboxes, VCS, and observability |
+| Buyers | Tech-native small teams first. Non-technical founders through "rescue, then operate". Enterprises later, through Modernize and Line B |
+| Work types | Existing codebases and maintenance first; new products and migrations later (§8) |
+| Delivery model | Two lines ([ADR-0001](adr/0001-two-delivery-models.md)): we run the factory for the client (Line A), or we install it at the client (Line B). Line A launches first |
+| Tooling | Vendor-neutral by seams ([ADR-0002](adr/0002-vendor-neutral-by-design.md)). v1 designs every seam and builds one adapter for each |
+| Team | Solo at launch |
 
-These answers make the scope wide. The design therefore follows one rule: **one core, many packs.** Everything segment-specific or work-type-specific is a pluggable pack on top of a single shared core. §7 covers how we avoid building everything at once.
+## 2. The problem and who it is for
 
----
+AI tools made writing code cheap. They did not make shipping and owning software cheap.
 
-## 2. Problem statement
+- Teams that adopt agents ad hoc get more pull requests than their reviewers can read, changes no test runs, and bills nobody capped.
+- Vendors now ship approval policies and review agents, each for its own stack. Nobody writes the policy for the client, sizes the queue to the client's reviewers, or answers for the result. The gap is a service gap, not a software gap.
+- Non-technical founders hold apps built with AI that nobody has made safe or maintains.
 
-**For clients**
-- AI coding tools made *writing* code cheap but did not make *shipping and owning* software cheap. Teams adopting agents ad hoc get slop, comprehension debt, unpredictable token bills, and security exposure from agents running with developer credentials.
-- Most software budget goes to keeping systems alive (70–80% of lifecycle cost), and that work is still ticket-by-ticket manual labor.
-- Enterprises want the productivity numbers they see from Stripe, Ramp, and Spotify but lack the platform team to build a governed factory themselves.
+**Buyers, in order** (owner, P10):
 
-**For the consultant (you)**
-- Traditional consulting scales linearly with hours. Your attention is the bottleneck: research suggests roughly 10–15 actively maintained projects per person even with agents.
-- Without a repeatable system, every engagement re-learns the same lessons. Nothing compounds.
+| Order | Buyer | What they buy | Entry |
+|---|---|---|---|
+| 1 | Tech-native small teams. They already use AI tools daily and lack the gates | Method, gates and a review budget, on their own tools | Readiness Assessment |
+| 2 | Non-technical founders with an AI-built app. One such client is a pilot | An outcome: an app that is safe and looked after | Rescue, then Operate |
 
----
+We segment by AI maturity, not by headcount. We are compared with a contractor or a hire, never with AI tool spend.
 
 ## 3. Vision
 
-> **A governed, vendor-neutral software factory that turns business intent into verified, understood, maintainable software, and gets cheaper and better with every engagement.**
+> **A thin, governed software factory that turns a client's intent into verified, understood, maintainable software, on the client's own tools and accounts.**
 
-Three properties set it apart from "a dev shop that uses AI":
+- **Governed.** People own intent, architecture and the rules for what merges. Agents own execution.
+- **Checkable.** Every claim is one the buyer can verify: evidence on each change, `.factory/` in the client's git, the run log in the client's cloud account.
+- **Owned by the client.** See §7.
 
-1. **Governed.** Humans own intent, architecture and the rules for what merges. Agents own execution. Every change arrives with evidence from an executed run.
-2. **Compounding.** Lessons from runs become reviewed context, skills and fixed checks, always through a human-merged change ([context](context/README.md)). Learning compounds within each client and, sanitized, across all clients.
-3. **Owned by the client.** The client ends every engagement understanding their system (ADRs, docs, runbooks, `AGENTS.md`), never locked into us or into an AI vendor.
+**The values in one line:** a thin, safe factory that anyone in the company can use with their own tools, and that the client can keep or leave ([nine values](values/README.md), ADR-0005).
 
----
+## 4. How it works
 
-## 4. What the framework *is*
+The factory is one headless service with one Postgres store. People reach it from their own tools through three doors (CLI, MCP, chat) that offer the same actions. Its definition lives in `.factory/` in the client's git: agents, skills, policies and pinned packs. For each accepted item the service starts a vendor's agent harness, headless, in a disposable sandbox that holds no credentials. A proxy is the only way out: it adds the client's model key, counts spend and stops at the client's cap. The service publishes a pull request with evidence from the run; the client's CI checks it; fixed checks, not models, decide the merge tier. Deploys stay in the client's CI. Each client has its own host, in its own cloud account. v1 builds one adapter per seam: GitHub, the Anthropic API (OpenRouter selectable), an open-source sandbox and OpenTelemetry. See the [architecture](architecture/README.md) and [how runs execute](architecture/execution.md).
 
-The framework is three assets. Only the first two are code.
+## 5. What we sell
 
-| Asset | What it contains | Who benefits |
-|---|---|---|
-| **Factory Core** (platform) | One headless service: run table and queue in Postgres (no workflow engine), adapter interfaces (model, harness, sandbox, VCS, telemetry), merge-tier checks and gates, telemetry export, budgets/kill switch | Both delivery models; it is the same artifact on our infrastructure or the client's |
-| **Packs** (content) | Versioned bundles of agents + skills + policies for a work type or stack (e.g. `pack-ams`, `pack-migration-java`, `pack-greenfield-web`) | Reused across clients; where most of the IP accumulates |
-| **Method** (operating model) | Engagement playbooks, stage gates, roles, templates, client reporting, pricing | You and future team members; the client sees it as the "way we work" |
+**Launch offers** (USD; owner, P11). We publish the fixed prices and "from" prices for the monthly offers (P13).
 
-```
-┌──────────────────────────────────────────────────────────────────┐
-│ METHOD   playbooks · stage gates · roles · reporting · pricing   │
-├──────────────────────────────────────────────────────────────────┤
-│ PACKS    greenfield │ brownfield │ AMS │ migration │ stack packs │
-│          (agents + skills + policies)                            │
-├──────────────────────────────────────────────────────────────────┤
-│ CORE     one service · run queue · gates and merge tiers ·       │
-│          telemetry export · budgets                              │
-├──────────────────────────────────────────────────────────────────┤
-│ ADAPTERS models │ harnesses │ sandboxes │ VCS │ telemetry │ issue│
-│          (Claude, OpenAI, OSS…) (Claude Agent SDK, Codex, …)     │
-│          (E2B, Modal, Docker…) (GitHub, GitLab, ADO…)            │
-└──────────────────────────────────────────────────────────────────┘
-```
-
----
-
-## 5. Service catalog (draft)
-
-Two service lines share one entry offer.
-
-### Entry offer (both lines): **Factory Readiness Assessment**
-A fixed-scope, short engagement (proposed 1–2 weeks). It reviews the client's codebase(s), tests, CI, environments, and constraints, and delivers:
-- a readiness level per app (fixed checks, no score; see [onboarding](onboarding/README.md) §4)
-- an `AGENTS.md` bootstrap
-- a test and verification gap list
-- a sandbox feasibility check
-- a recommended offer
-
-It also de-risks every subsequent engagement and covers the "brownfield onboarding" gap from the research.
-
-### Line A: **Managed Delivery** (we run the factory, client receives software)
-
-| Offer | Work type | Shape | Fits best |
+| Offer | Shape | Unit | Starting price |
 |---|---|---|---|
-| **A1 Build** | Greenfield | Fixed time, variable scope, from spec to production | Startups, SMB new products |
-| **A2 Evolve** | Existing codebases | Throughput subscription (features/fixes per month) | SMBs, startups post-MVP |
-| **A3 Modernize** | Migrations | Fixed-scope program with per-repo or per-module pricing | Enterprises, SMBs on legacy |
-| **A4 Operate** | Maintenance / AMS | Monthly retainer with SLOs (triage, RCA, fixes, deps, FinOps) | All; the recurring-revenue anchor |
+| **Readiness Assessment** | Fixed scope, 1–2 weeks: readiness level per app, `AGENTS.md`, test and verification gaps, a recommended offer | Fixed fee | $2,000, credited against month one |
+| **Rescue** | A fixed-scope variant of the assessment for AI-built codebases: tests on money and permission paths, a security sweep, `AGENTS.md`, a runbook. Then Operate | Fixed fee | $5,000 |
+| **A2 Evolve** | Changes to an existing codebase, month to month | Review slot: one factory pull request open for review at a time, with an unlimited queue behind it | From $3,500 a month; $1,500 per extra slot |
+| **A4 Operate** | Care for an app: triage, fixes, dependencies | App under care, tiered by readiness level | From $1,500 per app a month |
 
-### Line B: **Factory Enablement** (factory installed and operated at the client)
+**Terms for every launch offer**
+- **Model spend** sits on the client's own account, under a cap the client merged. No markup, no line on our invoice.
+- **Month to month,** with a pause when the queue is empty. A price change gets one cycle's dated notice.
+- **Pilot terms** (P12): list price; the first three clients get 25% off for 12 weeks in return for data and a reference.
+- **Work starts with low-risk classes:** chores, docs, style and CI. Features and fixes stay in full review until the client's own data says otherwise. Widening is the client's merged Policy change.
+- **Response:** we acknowledge within 2 working days. No 24/7 ([operator model](operator-model/README.md)).
+- **Direct sales only.** Slots are sold only while our own review capacity and the client's reviewers have room.
 
-| Offer | Shape | Fits best |
-|---|---|---|
-| **B1 Install** | Deploy Factory Core plus relevant packs into the client's cloud and VCS; configure adapters, policies, and identities | Enterprises, regulated orgs |
-| **B2 Calibrate** | Run the learning loop alongside the client team for N weeks: daily sweeps, rulings, graduation to evals and linters | Same |
-| **B3 Factory Care** | Ongoing subscription for core and pack updates, new skills, model re-benchmarking, and advisory | Same; recurring |
+**Priced apart, never inside the flat fee** (P2 and the exclusion list in [business](business/README.md) §3)
 
-### Segment × offer fit
+| Item | Note |
+|---|---|
+| Cleanup campaigns, the monthly upgrade pilot, fixed operating work | Each quoted on its own |
+| New features under Operate; migrations | Evolve, or a later offer |
+| Guided scaffold session, for a founder with no engineer | $2,000, credited against the first month |
+| The client's hosting, seats, telemetry plan and model spend | The client's own accounts |
+| Legal and compliance work | Not ours to give |
 
-| | A1 Build | A2 Evolve | A3 Modernize | A4 Operate | B Enablement |
-|---|---|---|---|---|---|
-| **Startups** | ●●● | ●●● | ● | ●● | — |
-| **SMBs** | ●● | ●●● | ●● | ●●● | ● |
-| **Enterprises** | ● | ●● | ●●● | ●● | ●●● |
+**Later offers, not yet priced** (§8)
 
----
+| Offer | Shape |
+|---|---|
+| **A1 Build** | A new product, at fixed time and variable scope (P5) |
+| **A3 Modernize** | A migration programme, fixed scope |
+| **Line B Enablement** | Install the factory in the client's cloud, calibrate it with the client's team, then care for it by subscription |
 
 ## 6. Positioning
 
-| Alternative | Their weakness | Our answer |
+**Against vendors we say: "governed and run for you, across tools, sized to your reviewers."** Three things carry it: one source of truth that survives a change of agent or forge; policy, run log and accounts in the client's hands; a queue limit, one "Needs you" queue and an accountable person.
+
+| Alternative | What it leaves open | Our answer |
 |---|---|---|
-| Traditional dev shop / outsourcing | Linear cost, slow, knowledge leaves with people | Factory economics, compounding packs, documented ownership |
-| SaaS agent platforms (Devin, Factory.ai, Warp, Copilot agents) | Tool, not outcome; vendor lock-in; client must build the governance and method | Outcome-based delivery, or vendor-neutral install with the method included |
-| In-house devs + Copilot/Cursor | Ad hoc, ungoverned, no learning loop, no cost control | Governed pipeline, evidence-based PRs, traces, budgets |
-| "Dark factory" vendors | Reward hacking, CI weakening, unaccountable output | Human-governed gates; deterministic verification; audit trail |
+| Vendor agents and approval products (Anthropic, Cursor, Copilot, Codex) | Parts for one vendor's stack; the client writes the policy and absorbs the review load | The operation, across vendors. A vendor's approval may add a required check; it never lowers a tier |
+| In-house developers with AI tools | No gates, no cap, no limit on open pull requests | Fixed checks, a client-merged cap, a queue sized to review capacity |
+| Contractor or dev shop | Billed by the hour; knowledge leaves with the people | A flat fee per slot or app; handover starts in month one |
+| "Dark factory" and unverifiable AI claims | Buyers are suspicious after Builder.ai | Process facts the buyer can check; only the client's own numbers |
 
-**One-liner (draft):** *"We deliver and maintain software with a governed AI factory. You get production-grade code with proof that it works, documentation you can own, and costs that go down over time, on your choice of models and infrastructure."*
+"Governed pipeline" alone is retired. "Factory economics" stays a target until measured.
 
----
+## 7. What the client always owns
 
-## 7. Design implications of the framing answers
-
-1. **One core, many packs.** Work types (greenfield, brownfield, AMS, migration) differ in *intake, roles, and verification*, not in machinery. They are packs, not separate systems.
-2. **Portable deployment topology.** Both delivery models must run the *same* Core artifact. Line A runs it on a host we operate, in the client's cloud account by default ([operator model](operator-model/README.md)), one VM (or namespace set) per client; Line B runs it single-tenant in the client's. Every infrastructure dependency goes through an adapter, with no hardcoded SaaS.
-3. **Five adapter seams (vendor neutrality; v1 builds one adapter per seam, GitHub first):** model gateway, agent harness, sandbox provider, VCS/CI provider, telemetry backend (OTel-native). Issue trackers and chat (Linear/Jira, Slack/Teams) are a sixth, intake-side seam. See ADR-0002.
-4. **Tenancy is the deployment boundary for Line A.** One VM (or namespace set) per client isolates sandboxes, credentials, traces and budgets, so the Core needs no tenancy code and packs have no overlays ([decision log](decisions/README.md), items 14 and 16). Cross-client learning flows *only* through sanitized, generic pack improvements.
-5. **Enterprise and regulated needs are seams, not builds.** The Core is self-hostable and keeps a run log from day one, because every size needs both. SSO, data residency and ZDR model routes are reached through existing seams (the client's IdP, the deployment's location, the model map) and are built only when a client names them (values, "Thin by default").
-6. **Comprehension artifacts are deliverables.** Every offer produces ADRs, architecture docs, and runbooks as factory outputs with their own verification.
-
----
-
-## 8. Scope risk and sequencing (recommendation)
-
-Designing for everything is right; **launching** everything is not. The architecture covers all four work types and both lines. The go-to-market should sequence:
-
-| Step | Launch | Why first |
-|---|---|---|
-| 1 | **Readiness Assessment + A2 Evolve + A4 Operate** on brownfield codebases | Existing code means existing tests and real tickets, so the verification funnel has something to grip. AMS gives recurring revenue and the strongest ROI story. Generates the traces that seed the learning loop. |
-| 2 | **A1 Build** (greenfield) | Needs a mature spec stage (discovery → machine-verifiable spec). Built on lessons from step 1. |
-| 3 | **A3 Modernize** | High value, but needs stack-specific packs and benchmarks proven on real repos. |
-| 4 | **Line B Enablement** | Productize once Core and packs are battle-tested on our own infrastructure. Enterprises will ask for references from Line A. |
-
-> Accepted by the owner on 2026-11-30 ([decision log](decisions/README.md#round-7-owner-answers-2026-11-30), Round 7).
-
----
-
-## 9. Non-goals
-
-- **No dark factory.** Humans own intent, architecture and factory changes: `.factory/**` is always human-merged, and no agent approves, merges or widens its own rights. What merges with no human is set by a human-merged Policy (`mergeTiers.autoMerge`; default: nothing). Production deploys are the client's CI with the client's own gates; runs hold no production credential ([decision log](decisions/README.md), items 7 and 10).
-- **No new foundation model or new agent harness.** We configure existing runners behind a seam (ADR-0003); we build no competitor to them.
-- **We don't make product decisions for the client.** We make their decisions executable and verifiable.
-- **We don't sell "lines of code" or "PR counts"** as value metrics to clients.
-
----
-
-## 10. Success criteria (to be quantified in Phase 7)
-
-| For | Measure |
+| The client holds | Where |
 |---|---|
-| Clients | Lead time from approved spec to production; escaped-defect rate; rollback rate ≤ human baseline; AMS SLO attainment; cost per delivered change trending down |
-| The business | Revenue per hour of your attention; recurring share of revenue (A4 + B3); gross margin after inference cost; clients per operator |
-| The framework | Cost per task down ≥30% per year per pack; % of recurring rules graduated to deterministic checks; incident recurrence ≈ 0 for crystallized guardrails |
+| The code, `AGENTS.md` and context | Its own repos |
+| The factory definition: policies, agents, skills, its pack mirror | `.factory/` in its own git |
+| The host, the run log, the database dump and a self-hostable image | Its own cloud account, from week one |
+| The model account, keys, cap and bill; its GitHub and telemetry accounts | Its own contracts |
+| A perpetual licence to keep and run the Core and packs it has (L1) | The contract |
 
----
+Handover is not a phase. Client people lead changes from month one, and four exit checks, a contract term, confirm it ([delivery](delivery/README.md)). An abrupt exit loses nothing.
 
-## 11. Open questions
+## 8. Launch sequence
 
-Business questions, for the owner. No design waits on them. Answered on 2026-11-30 ([decision log](decisions/README.md#round-7-owner-answers-2026-11-30), Round 7) except where marked open.
+The owner accepted the order of steps 2 to 5 on 2026-11-30 (P1). Decision 47 puts the proof of concept first.
 
-1. **Beachhead:** answered: the sequencing in §8 is accepted.
-2. **Team:** answered: solo at launch. **Open:** when the first hire comes, factory engineer (platform) or delivery lead (client-facing)?
-3. **Framework IP:** answered: Core and packs are proprietary; every client gets a perpetual licence to keep and run what it has. Design constraint whatever the answer (value 9): the client keeps a running copy, meaning its pack mirror and a self-hostable image.
-4. **Brand/naming:** **open:** decided later, after a trademark check; the placeholder names stay (above, and `asf.dev` / `asf-packs` in the spec).
+| Step | Launch | Why here |
+|---|---|---|
+| 1 | **Proof of concept** on the owner's own machine and repos | It tests the factory before any client depends on it, and runs the containment spikes and hypothesis H5 |
+| 2 | **Assessment (and Rescue) + A2 Evolve + A4 Operate** on existing codebases | Existing code has tests and real tickets for the checks to grip; Operate gives recurring revenue. At most two pilots at once, one onboarding at a time (P15) |
+| 3 | **A1 Build** | Needs the spec stage, built on step 2's lessons |
+| 4 | **A3 Modernize** | Needs stack packs proven on real repos |
+| 5 | **Line B Enablement** | Needs references from Line A; counsel confirms our role first (K3) |
+
+**The PoC (decision 47).** The owner's unattended lanes run on the owner's own Claude Code subscription, through the owner's logged-in `claude` CLI: one person, own machine, own repos. Our sources read this as not allowed or unclear under the provider's terms, and it fails value 5, so it is a recorded values exception that the owner accepts for their own account. It is never offered to a client. It ends when the PoC ends or the first client signs; before any client work the route changes to a metered key ([model access](model-access/README.md)).
+
+## 9. What we will not do
+
+- **No dark factory.** `.factory/**` is always human-merged. No agent approves, merges or widens its own rights. By default nothing merges alone, and a change whose changed lines no test runs never does.
+- **No production credentials in a run,** and no production on-call. Deploys are the client's CI.
+- **No new model and no new agent harness.** We configure existing runners ([ADR-0003](adr/0003-doors-not-a-harness.md)).
+- **No product decisions for the client.** We make their decisions executable and verifiable.
+- **No price on tokens, hours, headcount, pull requests, lines or outcomes nobody can verify.** No per-unit price (P9). No markup on model spend.
+- **No claim the buyer cannot check.** No benchmark, public merge rate, vendor multiplier or "X times faster" in a proposal.
+- **No client state where only we control it.** No host in our cloud at launch (C2); no shared tenancy.
+- **No subscription login for client work.** Client lanes run on a metered credential the client owns.
+- **Nothing built for a client we have not met.** Other forges, SSO and cloud model routes wait for a named need.
+- **Not yet:** a client already under GDPR, or any high-risk use under the EU AI Act, until counsel answers (K2, K3).
+
+## 10. How we prove value
+
+The client merges criteria and a baseline before the first lane opens. A value note at weeks 12 and 24 gives each judged number one word: better, no better, cannot tell ([value](value/README.md)). "No better" credits the last month and exit is free. For a Solo client we say before the sale that "cannot tell" is the expected verdict. The weekly heartbeat is information only. Five hypotheses (H1 to H5) tune our prices and thresholds on set dates ([business](business/README.md) §4).
+
+## 11. Open items
+
+Only what the [decision log](decisions/README.md#open-for-the-owner) still lists as open. No design waits on these.
+
+| # | Question | Status |
+|---|---|---|
+| P7 | Names for the framework and the offers | Later, after a trademark check; placeholders stay |
+| T1 | First hire: when, and factory engineer or engagement lead | Undecided; solo at launch is decided |
+| C6 | The liability cap, and whether to offer a higher IP cap | Deferred at this early stage |
+| K4a | Whether passing model usage through counts as resale; a written answer from Anthropic on a person's "own work" on a seat | Skipped for now. The written question is recommended and is the owner's choice |
+| K5 | Additional Terms, the process warranty and remedy, governing law | Skipped at this early stage |
