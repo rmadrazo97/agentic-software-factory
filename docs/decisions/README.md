@@ -155,6 +155,18 @@ I-012, I-018 and I-025 to I-028 were already adopted and are unchanged.
 
 **Values:** no new failed test. The two exceptions these designs need (our cloud account; Solo exit with one owner) are already in the table above.
 
+## Round 5 (owner references)
+
+> 2026-11-30 · Records two amendments made from references the owner supplied, and the model-access revision. Each row is a pointer; the design holds the rule. No new component, kind, manifest field or store.
+
+| # | Item | Decision | Why | Design |
+|---|---|---|---|---|
+| 39 | Proactive defence: browser scripts [S-510 to S-516] | In the security add-on pack: a fixed sensor in the client's CI hashes third-party scripts and is the only writer of the baseline, under always-human `.github/script-monitor/`. An `alert` run reads fixed fields only, publishes nothing and may raise once. Benign is counted and never closes or merges. Suspected malicious is a private raise and a fourth service page; a person opens any change | A restrictive CSP is the control, the monitor the backstop; reviewers over-trust a model's "benign"; a wrong verdict must not stop checkout at night | [security](../security/README.md#proactive-defence-browser-scripts); page and digest line in [telemetry](../telemetry/README.md) |
+| 40 | Knowledge factory [S-517 to S-522] | Chase's three kinds are named as our context taxonomy. One curator skill, `core:context-review`, makes small edits from certified files, code and service counts; it never reads another run's text, gap text or traces (decision 26). The in-PR lesson stays. One optional key, `stale_after`. A raise naming a context path is checked only by a service-found quote | Every context change stays human-merged; invariant 4 is unchanged; a full rewrite destroys a context [S-521] | [context](../context/README.md); evidence rule in [agent-requests](../agent-requests/README.md); role in [agents](../agents/README.md) |
+| 41 | Model access, revised | Lanes run on a metered credential the client owns: Anthropic's API by default, OpenRouter selectable per factory at onboarding. `factory start <item> --agent …` opens a person's own logged-in agent on their own seat. Personal mode (route `seat`) is designed, off and not built, behind two gates: Anthropic's written confirmation and a spike | Provider terms read subscription lanes as not allowed or unclear; people keep their own tools (value 2) | [model-access](../model-access/README.md) |
+
+**Contradictions fixed in the wrap-up:** agents (`sre` row: an `alert` run with no work item publishes nothing); context (the curator reads the disagreeing files itself, never the gap's text); operator model (the fourth page stops nothing and goes to code owners). Benign verdicts and "traces are never read back" needed no change.
+
 ### Open for the owner
 
 Business only. No design waits on these; some block a first paid install.

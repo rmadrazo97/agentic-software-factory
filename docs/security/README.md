@@ -232,7 +232,7 @@ The service's only part: each run records its pinned provider and plan.
 | Policy field; invariant 3 clause; lesson file; extra pointers | Proactive A, B | Cut. `areas[].maxTier` is the right field if a client wants one | Restatements, or a field that does not exist |
 
 ## Follow-ups
-Identity and onboarding: the four CI checks at level 3. Telemetry: carry the event list (done in [telemetry](../telemetry/README.md)). Consulting kit: the compliance sheet (done in [compliance](../compliance/README.md)). Runtime spike 1: read-only mirror hosts in Envoy. Telemetry, Alerts: a fourth service page, for a private raise from an `alert`-triggered run, and the digest line. Compliance: the browser-scripts sheet line (done).
+Identity and onboarding: the four CI checks at level 3. Telemetry: carry the event list (done in [telemetry](../telemetry/README.md)). Consulting kit: the compliance sheet (done in [compliance](../compliance/README.md)). Runtime spike 1: read-only mirror hosts in Envoy. Telemetry, Alerts: a fourth service page, for a private raise from an `alert`-triggered run, and the digest line (done). Compliance: the browser-scripts sheet line (done).
 
 ## Open questions for the owner
 Business only:

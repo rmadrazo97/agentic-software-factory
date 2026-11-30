@@ -80,7 +80,8 @@ Counted spans keep volume down; the run log holds each occurrence.
 
 ## Alerts
 - **The service pages** operator chat for the three `ERROR` cases: proxy stopped outside the service, orphan reaped, `isolation.unavailable`. No backend, quota or automation is involved.
-- **The rest is counted in the digest** (security): denied egress is normal agent behaviour and bad webhook signatures are internet noise.
+- **A fourth page, not an error:** a `private` raise from an `alert`-triggered run, once per key, naming the app's code owners, with fixed fields and links only ([security](../security/README.md), Proactive defence). The rule is generic: no pack path enters the service. It stops nothing and has no acknowledgement.
+- **The rest is counted in the digest** (security): denied egress is normal agent behaviour and bad webhook signatures are internet noise. In a week with alerts the digest adds one line: alerts, judged benign, raised, capped.
 - **One Langfuse alert, from Startup up:** count of `WARNING` observations per day and environment, with the threshold set after two weeks of baseline [S-367] *(spike 3: level as a filter; if not, the digest count stands alone)*. The service accepts no webhook from the backend.
 
 ## Configuration
@@ -135,6 +136,7 @@ Who may emit events is security 8.
 | Who holds the organisation | C | The client; we are named Viewers | One phished operator must not read every client |
 | Ingest-key leak | C | Send-only, expiry, rotation; readers treat traces as data | "Noise" understated it |
 | Three alerts, pages "at once" | A, B, C | Three service pages; one Langfuse alert from Startup | Fatigue, quotas of 2 alerts, disabled automations [S-367] |
+| Urgency of a script alert | Security amendment, 2026-11-30 | A fourth service page: a private raise from an `alert`-triggered run; one digest line | About 17 hours of exposure [S-512]; thin vs safe: safe wins |
 | Config block; `exporter` switch or list | B, C | Standard `OTEL_*`; aliases always on; fan-out is the client's Collector | No new block or switch |
 | SMB Enterprise key with telemetry off | A | OSS only | The two cannot combine [S-365] |
 | Seven invariants | B | Five | Three restated security |

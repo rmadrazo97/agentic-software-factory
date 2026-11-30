@@ -33,7 +33,7 @@ What Chase calls knowledge [S-517] we call context. His three kinds are our taxo
 - Decisions are appended, never edited: a new one supersedes the old. `core:plan` drafts one in the pull request that makes the choice (I-004).
 - **Code wins.** If context and code disagree, the run follows the code and raises a gap.
 - Draft is an open pull request; certified is merged (I-034). Only the protected branch is read, so drafts need no label.
-- **Two certified files disagree.** Inside an app, the narrower file wins; otherwise the line merged later wins. The run raises a gap, and the curator proposes removing the loser. Across repos a conflict is raised, never fixed.
+- **Two certified files disagree.** Inside an app, the narrower file wins; otherwise the line merged later wins. The run raises a gap; the curator, which reads both files itself and never the gap's text (invariant 4), proposes removing the loser. Across repos a conflict is raised, never fixed.
 - **`stale_after`**, one optional frontmatter key, name and meaning from OKF [S-520]: an instant after which a dated fact needs a re-check. It means "re-check", not "false". Owners set it; no agent invents one; an unreadable value counts as overdue. An overdue file stays certified: the staleness script lists it, `ask` shows "overdue" beside "commits behind", and the curator's next pull request proposes a refresh or a removal. We add no `sources`, `owner` or trust key: `sources` sits one letter from the existing `source` commit, and `CODEOWNERS`, "merged" and the importing pull request already say the rest.
 
 ## Asking
@@ -151,7 +151,7 @@ Reused: security 1 and 3, signals 3, identity 5, the raise caps. New:
 A memory or vector store; answer caches; semantic search; `ask` over code, tracker items or documents outside git; the `data-context` pack and Auto Ontology; shadow promotion fields; a curator that reads traces, chat or wikis; knowledge for non-engineering work (GTM, content).
 
 ## Follow-ups
-Spec: list `ask` and the four invariant lines; no manifest change. CLI: `factory ask`. Onboarding §9: "run lessons" leaves the deferred list. Signals 3: the wider mask is noted (done). I-034: "learn" is closed here; the card is `adopted` (done, decision 32). SCOPE: four items to green. From the 2026-11-30 amendment: agent requests, evidence: the context-path quote check; agents role table: "Curator: `core:context-review`"; staleness script and `ask`: the overdue flag; one decision-log entry; telemetry and agent-requests trace wording (done).
+Spec: list `ask` and the four invariant lines; no manifest change. CLI: `factory ask`. Onboarding §9: "run lessons" leaves the deferred list. Signals 3: the wider mask is noted (done). I-034: "learn" is closed here; the card is `adopted` (done, decision 32). SCOPE: four items to green. From the 2026-11-30 amendment: agent requests, evidence: the context-path quote check (done); agents role table: "Curator: `core:context-review`" (done); staleness script and `ask`: the overdue flag; one decision-log entry (done, decision 40); telemetry and agent-requests trace wording (done).
 
 ## Owner questions
 Business only: is the `data-context` pack a paid add-on, and which client need starts it?

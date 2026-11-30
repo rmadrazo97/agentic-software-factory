@@ -18,6 +18,7 @@ Agents find bugs, improvements and changes while they work. They do not act on t
 The service admits a raise that is under the caps with a new key. It does not judge quality. Evidence is **re-run by a fixed check**, never accepted as stated:
 - A failing test or reproduction script runs in a sandbox.
 - A run or trigger-event ID (an alert, a CI failure) must resolve in the run log, the service's only store. Traces are never read back (the key is send-only) and there is no alert or scanner store: a scanner finding counts only with a command the check can re-run.
+- A raise that names a context path counts as checked only with a verbatim quote the service finds at `path@commit` in code or a merged file. The raiser's own run ID alone does not count ([context](../context/README.md), invariant 2).
 
 Anything else is labelled `unverified` and still admitted, because filters lose 12–25% of real findings [S-290]. Triage ranks it last. **It is counted, never pushed:** the digest shows `unverified` items as one count with a link and gives them no slot, so what is sent to a person always carries checked evidence (value 8). A person opens them by choice; expiry is unchanged. Checked evidence is what separates useful machine reports from slop [S-287, S-286].
 

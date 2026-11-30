@@ -81,7 +81,7 @@ The GitHub App is installed on the client's organisation, so its owner can alway
 
 **A solo operator's unplanned absence:**
 - **Lock:** nobody holds one. Nothing is promoted, so no client is offered a release.
-- **Pages:** the three pages and `patch.stale` also go to the client's named contact, a second chat destination in deployment config *(unverified)*. Each page means the service has already stopped the run.
+- **Pages:** the three pages and `patch.stale` also go to the client's named contact, a second chat destination in deployment config *(unverified)*. Each page means the service has already stopped the run. The fourth page (a private raise from an `alert`-triggered run, [security](../security/README.md)) stops nothing; the app's code owners answer it.
 - **Access:** the client, as account owner. It needs nobody's permission to stop, restart or keep running.
 - **Backstop:** a named person outside the firm holds the runbook and no access, and receives forwarded security notices ([compliance](../compliance/README.md)). After two working days without an acknowledgement, the client may give the backstop a grant in its own account.
 

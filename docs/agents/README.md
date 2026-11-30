@@ -22,7 +22,7 @@ A role becomes an agent only when it needs its own tools, skills or runner. Othe
 | `core` agent | Lane | Delivers | Never |
 |---|---|---|---|
 | `implementer` | development | A pull request with evidence, from an approved brief | Approves, merges, edits `.factory/` |
-| `sre` | maintenance | Fixes for alerts, CI failures, dependency and security updates | The same; holds no production credential (decision 7) |
+| `sre` | maintenance | Fixes for alerts, CI failures, dependency and security updates. An `alert` run with no work item publishes nothing: at most one `raise` (signals 3; [security](../security/README.md)) | The same; holds no production credential (decision 7) |
 
 | Role in the research | Where it lives |
 |---|---|
@@ -30,6 +30,7 @@ A role becomes an agent only when it needs its own tools, skills or runner. Othe
 | Analyst, architect, planner | `core:interview`, `core:spec`, `core:plan` |
 | Reviewer, QA | `core:verify` and the per-app `verify-<app>` |
 | Observer, security scan | The `raise` skill on a `schedule` trigger |
+| Curator | `core:context-review` on a `schedule` lane ([context](../context/README.md)) |
 | FinOps, runner scoring | Nobody: telemetry views and the `replay` table |
 
 A client that wants an architect writes a local agent or takes one from a pack.
