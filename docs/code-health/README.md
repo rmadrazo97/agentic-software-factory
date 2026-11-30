@@ -41,7 +41,7 @@ Two layers, set by different hands.
 
 The onboarding report lists a missing job or a missing required status as a gap. `core:onboard` proposes no app for `autoMerge.apps` while either is missing.
 
-**Degraded mode.** Forge plan without required statuses: the factory layer alone holds, so red means full review. No CI, or no tool for the language: no ratchets, no campaigns, and delivery's input (section 4) is empty.
+**Degraded mode.** Forge plan without required statuses: the factory layer alone holds, so red means full review. No CI, or no tool for the language: no ratchets, no campaigns, and delivery's number 8 reads "not measured" (section 4).
 
 **Bypass: merge over red.** A hotfix or a revert may be red, because a revert re-adds deleted code. The exit is the forge's own bypass, limited by the ruleset to named people *(unverified per forge plan)*. The founder ticks it and merges; the gate stays on. Agents cannot use it: the App is not on the bypass list. Because the baseline is the merge base, the next pull request is compared with the new main and is not red. A merge over red stays visible on the forge as a merged pull request with a failed check.
 
@@ -58,7 +58,13 @@ No new skill and no lane. A campaign is one app, one finding type, one work item
 **Budget.** Review slots, not agent time [S-402]. No percentage target; Shopify reserves 25% of time as a reference [S-406]. Large debt (a rewrite) is a person's request. Pause: close the item, or remove the schedule.
 
 ## 4. Input for the heartbeat
-This design adds no number, digest line or store. [Delivery](../delivery/README.md) owns the heartbeat. The one input it can use is **the `code-health` check on the forge**: conclusion per pull request, by lane through the run link, including merged-while-failed. Context already counts it as "failed checks by name". Debt totals stay in the job summary and the client's own tool.
+[Delivery](../delivery/README.md) owns the heartbeat; this design adds no number, digest line or store. It defines the one input delivery reads for number 8, **health-gate trips**:
+
+- **A trip** is one pull request whose latest `code-health` check run on its final head commit concluded failed. Re-runs and earlier commits of the same pull request do not add trips. A pull request merged while failed (the bypass) is a trip and is marked as such.
+- **Source:** the forge's check runs, by name, per app, with the lane from the run link. Context already counts the same events as "failed checks by name".
+- **No trip is recorded** in degraded mode; delivery shows the number as not measured.
+
+Debt left and other trends are detail behind that number's link (delivery), read from the job summary or the client's own tool. A worsening trend is delivery's "miss" line, not a line of this design.
 
 ## 5. Licences
 jscpd and Vulture are MIT, Knip ISC, ArchUnit Apache-2.0 [S-398, S-407, S-399]. **OpenRewrite:** the core and build plugins are Apache-2.0, but many recipes and the newer language modules are under the Moderne Source Available License, which forbids paid services that run them [S-407]. The reference file names no recipe. We run none of those recipes, and no factory we operate does, until the legal read below. A client may run them in its own CI under its own name; onboarding flags them.
@@ -98,10 +104,10 @@ Pointers only: the spec's always-human paths and "a model may raise a change to 
 | `core:cleanup`, `cleanup` lane, spike 1 | A, B | Cut: `raise` scans, `migrate` sweeps, the accepter's lane caps | Existing parts; no service code |
 | One click against full review | A, B | Code-only sweeps one click; `.github/code-health/` always full review | Sweeps never touch limits |
 | Slice evidence is the agent's claim | C | The CI job prints the counts | No new service re-run |
-| Two heartbeat numbers, spike 2, three digest lines | A, B | Cut; one input defined | Delivery owns the heartbeat |
+| Two heartbeat numbers, spike 2, three digest lines | A, B | Cut; the input for delivery's number 8 defined | Delivery owns the heartbeat |
 | Skipped jobs, no CI, no required statuses | C | Job always reports; degraded mode stated | Fail closed |
 | Shared-package deletions, gaming | C | Reference-file skips; per-rule counts; no exemption | Bounded by a human click |
-| Re-acceptance after 90 days, stall guard | C | Not added: `maxOpenPRs` stops the sweep; heartbeat 8 shows unmerged spend | No new timer |
+| Re-acceptance after 90 days, stall guard | C | Not added: `maxOpenPRs` stops the sweep; delivery's merge rate (number 5) shows the stall | No new timer |
 | Five signals; "one per app"; tidy-what-you-touch | A, B, C | Three defaults; `maxOpenPRs` is per lane; role rule cut | Defaults, not options |
 | Licences section | B | One caveat kept | Touches the consulting model |
 | Citations (S-031, S-401, S-406, S-394, S-398, 90 days, 20 lines) | A | Corrected | As review A |

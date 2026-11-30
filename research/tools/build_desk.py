@@ -52,6 +52,7 @@ SUMMARY = {
     "F-020": "A builder and a delivery owner per client. Hosts in the client's account, no standing access, two release rings, working-hours response; the factory stops safely and queues work.",
     "F-021": "A small compliance kit: one sheet, two Common Paper cover pages, one licence-check CI template, one broker letter. SOC 2 only when a buyer asks. Counsel reviews before first use.",
     "F-022": "An eight-number weekly heartbeat from data we already hold, against the client's own baseline. Handover is judged by client people doing real changes; the client holds everything from week one.",
+    "F-023": "One code-health ratchet in the client's CI, compared with the merge base; limits on an always-human path; cleanup through existing raise and migrate.",
     "F-004": "Doors, not a harness. The factory is a headless service; people use their own agents (Claude Code, Codex, Cursor, Claude, ChatGPT) and reach it through a CLI, a remote MCP server and a chat gateway. Harnesses only run the autonomous lanes.",
 }
 findings = []

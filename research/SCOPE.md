@@ -19,7 +19,7 @@ Everything the factory must cover, with a traffic light per item. Updated with e
 | Quality | Autonomous merge: auto-ship high-confidence work, route the rest to humans, learn the criteria | 🟢 | F-006 |
 | Quality | Reviewer brief instead of raw diffs | 🟢 | F-006 |
 | Quality | Necessity check: advisory, flags unneeded parts of agent changes | 🟢 | F-006, F-007, I-025 |
-| Learning | Code health: cleanup agents and duplication tripwires | 🟡 | F-006 |
+| Learning | Code health: cleanup agents and duplication tripwires | 🟢 | F-023 |
 | Learning | Self-improvement: observers propose, shadow agreement, prune unused lessons | 🟢 | F-001, F-006, I-027, I-028 |
 | Doors | Doors, not a harness | 🟢 | ADR-0003 |
 | Doors | CLI for engineers | 🟢 | ADR-0003 |
