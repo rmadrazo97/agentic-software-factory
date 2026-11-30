@@ -26,7 +26,7 @@ We propose a small managed service that runs coding agents under fixed rules. Ag
 | Partial | Devin (an auto-approver); Factory (review automations) | One vendor's agent; the client runs it |
 | None published | OpenAI Codex; Google Antigravity | Reporting, spend caps and audit only |
 
-In the documents we read, no vendor writes the client's policy, sizes the queue to its reviewers, or answers for the result. Agencies (Redwerk, Slopfix) sell cleanup of AI-built apps [28]; we did not check their terms.
+In the documents we read, no vendor writes the client's policy, sizes the queue to its reviewers, or answers for the result.
 
 Public results overstate what a small company will see on its own code [7]:
 
@@ -124,7 +124,7 @@ For existing codebases. Prices are USD **starting points that the pilots tune** 
 | Our fee | Us | Fixed | As above |
 | Model spend | The client's provider; no markup, never on our invoice | Variable, capped | First-month cap: $300 (up to 5 people), $1,500 (6–30), $5,000 (50–150); none set for 31–49. Then 120% of the measured month. Our guesses [19] |
 | Host | The client's cloud | Fixed, unpriced | One always-on Linux host with KVM; cost unmeasured *(spike)* |
-| Seats and plans | The client's vendors | Per seat, unpriced | Code host, CI, telemetry, tools. Vendor agent plans we read list at $8–500 a month, plus usage [27] |
+| Seats | The client's vendors | Per seat, unpriced | Code host, CI, telemetry, tools. Vendor agent plans we read list at $8–500 a month, plus usage [27] |
 
 **Example:** one Evolve slot, up to 5 people, month one, list price. $3,500 fee + at most $300 model spend = **at most $3,800**, plus host and seats. The $2,000 assessment already paid counts toward the fee.
 
@@ -145,7 +145,7 @@ We never price on tokens, hours, pull requests or unverifiable outcomes.
 1. Tech-native small teams that use AI tools daily and lack the gates.
 2. Non-technical founders with an AI-built app: Rescue, then Operate. One such client, as a pilot.
 
-Demand is unproven. Firms already sell cleanup of AI-built apps [28], yet 33% of small-business owners spend nothing on AI [6].
+Demand is unproven. Agencies (Redwerk, Slopfix) already sell cleanup of AI-built apps; we did not check their terms [28]. Yet 33% of small-business owners spend nothing on AI [6].
 
 **Not for (today):** clients already under GDPR, or any high-risk use under the EU AI Act, until counsel has answered [26]; teams that need 24/7 response or production on-call; teams not on GitHub, or that need SSO or cloud model providers on day one; anyone who wants no human in the loop or a promised speed multiplier; enterprises.
 
@@ -154,7 +154,7 @@ Demand is unproven. Firms already sell cleanup of AI-built apps [28], yet 33% of
 - **Nothing is built;** there is no client evidence. Prices and thresholds are hypotheses, tested on set dates [6]. Two decide the business. *Buyers pay:* 3 of 10 qualified conversations buy the assessment and at least 2 continue (after 10 conversations or 6 weeks). *The fee covers our time:* fee per day of our work at or above a contractor benchmark, reviews inside the agreed window (weeks 12 and 24).
 - **Solo operator.** At most two pilots at once: two Evolve slots at 25% off are $5,250 a month. When to hire is undecided. Factory updates stop when we stop. The client's runs and deploys continue; a broken factory queues work and stops [20].
 - **Legal items deferred.** Contract terms are not drafted. We do not resell or re-bill model access: the client contracts with and pays the provider. Counsel has yet to confirm that this is not resale [26].
-- **Vendors move fast.** v1 is as limited as the vendors above: GitHub and one model provider. A vendor can ship fixed checks, a capped queue and a client-held run log. We bet small companies will pay for the service around them. That bet could be wrong.
+- **Vendors move fast.** v1 is as limited as theirs: GitHub and one model provider. They can ship fixed checks, a capped queue and a client-held run log. We bet small companies will pay for the service, not the features. That bet could be wrong.
 - **Precedent.** Builder.ai sold AI-built software as a service, reportedly overstated its automation, and entered insolvency in 2025 [28].
 
 ## 10. References
