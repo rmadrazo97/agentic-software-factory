@@ -38,7 +38,9 @@ export function link(url: string | null, label: string): string {
     return '';
   }
   if (u.protocol !== 'https:' && u.protocol !== 'http:') return '';
-  const href = mask(u.toString()).replace(/[<>|\s]/g, encodeURIComponent).replace(/&/g, '&amp;');
+  const href = mask(u.toString())
+    .replace(/[<>|\s]/g, encodeURIComponent)
+    .replace(/&/g, '&amp;');
   return `<${href}|${escapeSlack(label)}>`;
 }
 
@@ -260,7 +262,8 @@ export function needsYou(n: NeedsYou): string {
   lines.push(n.rows.length ? `Needs you (${n.rows.length}):` : 'Nothing needs you.');
   for (const r of n.rows) lines.push(`• ${needsYouRow(r)}`);
   const shown = n.rows.filter((r) => r.kind === 'brief').length;
-  if (n.briefsTotal > shown) lines.push(`${n.briefsTotal - shown} more brief(s) waiting; \`factory needs-you\` lists them.`);
+  if (n.briefsTotal > shown)
+    lines.push(`${n.briefsTotal - shown} more brief(s) waiting; \`factory needs-you\` lists them.`);
   if (n.forgeUnavailable) lines.push('Session rows are missing: GitHub did not answer.');
   return lines.join('\n');
 }

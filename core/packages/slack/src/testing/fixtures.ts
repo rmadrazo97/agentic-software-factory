@@ -64,7 +64,9 @@ export function briefView(over: Partial<BriefView> = {}): BriefView {
   };
 }
 
-export function itemStatus(over: Partial<ItemStatus> & { item?: Partial<ItemStatus['item']> } = {}): ItemStatus {
+export function itemStatus(
+  over: Partial<Omit<ItemStatus, 'item'>> & { item?: Partial<ItemStatus['item']> } = {},
+): ItemStatus {
   const { item, ...rest } = over;
   return {
     kind: 'item',

@@ -174,7 +174,8 @@
       "id": "17",
       "name": "Slack door",
       "wave": "2",
-      "status": "in-progress"
+      "status": "done",
+      "tests": 112
     },
     {
       "id": "15",

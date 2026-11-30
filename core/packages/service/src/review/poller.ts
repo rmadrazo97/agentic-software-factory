@@ -1,0 +1,197 @@
+// The PR poller (plan §3 step 6, §12). Each tick walks every run waiting on CI or review, oldest
+// first, and moves it on: CI wait → fix (red) or verify (finished) → review wait → merge on the
+// owner's approval, fix on "request changes", cancel on close or expiry. A run whose facts
+// cannot be read is left where it is (fail closed) and tried again next tick.
+import {
+  type EffectiveConfig,
+  type LogEntryInput,
+  type Run,
+  ShaSchema,
+  StoreConflictError,
+} from '@asf/api';
+import type { Pr, Repo, Review } from '@asf/seams';
+import type { ServiceContext } from '../context.js';
+import { startFix } from './fix.js';
+import { finishMerged, tryMerge } from './merge.js';
+import { ciChecks, ciState, NO_CHECKS_GRACE_MS, reviewAction } from './rules.js';
+import { errorName, runRow, SERVICE } from './steps.js';
+import { startVerify } from './verify.js';
+
+/** In-memory poller state. Losing it (restart) only delays a decision or repeats a log row. */
+export interface PollerMemory {
+  /** `<run>:<head>` → when the head was first seen with no check at all. */
+  noChecksSince: Map<string, number>;
+  /** `<run>:<head>:<check>` merge refusals already logged. */
+  mergeLogged: Set<string>;
+}
+
+export function newPollerMemory(): PollerMemory {
+  return { noChecksSince: new Map(), mergeLogged: new Set() };
+}
+
+export interface PollerOptions {
+  noChecksGraceMs?: number;
+}
+
+export async function pollReviews(ctx: ServiceContext, mem: PollerMemory, opts: PollerOptions = {}): Promise<void> {
+  // Nothing moves without an applied Policy: no repo map, no limits, no tier (invariant 16).
+  const config = ctx.factory.current();
+  if (!config) return;
+  const runs = [
+    ...(await ctx.store.listRuns({ states: ['waiting'], waitKind: 'review' })),
+    ...(await ctx.store.listRuns({ states: ['waiting'], waitKind: 'ci' })),
+  ].sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime());
+  for (const listed of runs) {
+    try {
+      // Re-read: an earlier run's step may have taken minutes, and a kill may have landed.
+      const run = await ctx.store.getRun(listed.id);
+      if (!run || run.state !== 'waiting') continue;
+      await pollRun(ctx, mem, config, run, opts);
+    } catch (err) {
+      ctx.log.warn('review.poll_failed', { runId: listed.id, error: errorName(err) });
+    }
+  }
+}
+
+async function pollRun(
+  ctx: ServiceContext,
+  mem: PollerMemory,
+  config: EffectiveConfig,
+  run: Run,
+  opts: PollerOptions,
+): Promise<void> {
+  const now = ctx.clock.now();
+  if (run.waitKind === 'review' && run.expiresAt && run.expiresAt.getTime() <= now.getTime()) {
+    await ctx.control.kill(run.id, 'expired', SERVICE);
+    return;
+  }
+  const repo = config.apps[run.app]?.repo;
+  const item = await ctx.store.getWorkItem(run.workItemId);
+  if (!repo || !item || run.prNumber === null || run.headSha === null) {
+    ctx.log.warn('review.run_unreadable', { runId: run.id });
+    return;
+  }
+  const pr = await ctx.forge.getPR(repo, run.prNumber);
+  if (pr.state === 'closed') {
+    await ctx.control.kill(run.id, 'closed', SERVICE);
+    return;
+  }
+  if (pr.state === 'merged') {
+    await finishMerged(ctx, run, item, null);
+    return;
+  }
+  if (pr.headSha !== run.headSha) {
+    await headMoved(ctx, run, pr);
+    return;
+  }
+  const checks = ciChecks(await ctx.forge.checks(repo, pr.headSha));
+  if (run.waitKind === 'ci') await ciPhase(ctx, mem, { config, run, item, pr, repo, checks }, opts);
+  else await reviewPhase(ctx, mem, { config, run, item, pr, repo, checks });
+}
+
+type Facts = {
+  config: EffectiveConfig;
+  run: Run;
+  item: NonNullable<Awaited<ReturnType<ServiceContext['store']['getWorkItem']>>>;
+  pr: Pr;
+  repo: Repo;
+  checks: ReturnType<typeof ciChecks>;
+};
+
+/**
+ * Someone else pushed the factory branch (only an admin can). What was verified is gone: record
+ * the new head and wait on CI again, so the new head is checked and verified before any merge.
+ */
+async function headMoved(ctx: ServiceContext, run: Run, pr: Pr): Promise<void> {
+  if (!ShaSchema.safeParse(pr.headSha).success) return;
+  try {
+    await ctx.store.tx(async (q) => {
+      await q.updateRun(run.id, { headSha: pr.headSha, tier: null });
+      if (run.waitKind === 'review') {
+        await q.moveRun(run.id, {
+          from: 'waiting',
+          to: 'waiting',
+          waitKind: 'ci',
+          actor: SERVICE,
+          item: { from: 'in_review', to: 'running' },
+        });
+      }
+    });
+  } catch (err) {
+    if (!(err instanceof StoreConflictError)) throw err;
+  }
+}
+
+async function ciPhase(ctx: ServiceContext, mem: PollerMemory, f: Facts, opts: PollerOptions): Promise<void> {
+  const state = ciState(f.checks);
+  if (state.kind === 'pending') return;
+  if (state.kind === 'none') {
+    const k = `${f.run.id}:${f.pr.headSha}`;
+    const now = ctx.clock.now().getTime();
+    const since = mem.noChecksSince.get(k) ?? now;
+    mem.noChecksSince.set(k, since);
+    if (now - since < (opts.noChecksGraceMs ?? NO_CHECKS_GRACE_MS)) return;
+  }
+  // Pause blocks every new step (fix and verify included); the run waits.
+  if (await ctx.control.paused()) return;
+  mem.noChecksSince.delete(`${f.run.id}:${f.pr.headSha}`);
+  const failed = state.kind === 'red' ? state.failed.length : 0;
+  await ctx.store.appendLog({
+    ...runRow(f.run),
+    event: 'checks.finished',
+    data: { headSha: f.pr.headSha, green: state.kind === 'green', failed, pending: 0 },
+    decision: 'info',
+  });
+  if (state.kind === 'red') {
+    await startFix(ctx, { ...f, cause: 'checks', failedChecks: state.failed });
+    return;
+  }
+  await startVerify(ctx, f);
+}
+
+async function reviewPhase(ctx: ServiceContext, mem: PollerMemory, f: Facts): Promise<void> {
+  const ownerId = ctx.config.owner.id;
+  // A review with no readable commit or author cannot approve or request anything.
+  const reviews = (await ctx.forge.reviews(f.repo, f.pr.number)).filter(
+    (r) => ShaSchema.safeParse(r.commitSha).success && Number.isSafeInteger(r.authorId) && r.authorId > 0,
+  );
+  const handled = await receivedReviewIds(ctx, f.run.id);
+  const fresh = reviews.filter((r) => !handled.has(r.id)).map((r) => receivedRow(f.run, r, f.pr.headSha));
+  const action = reviewAction({ reviews, ownerId, headSha: f.pr.headSha, handled });
+
+  if (action.kind === 'fix') {
+    if (await ctx.control.paused()) return;
+    await startFix(ctx, { ...f, cause: 'review', failedChecks: [], review: action.review, extraLog: fresh });
+    return;
+  }
+  for (const row of fresh) await ctx.store.appendLog(row);
+  if (action.kind !== 'merge') return;
+  await tryMerge(ctx, f, (check) => {
+    const k = `${f.run.id}:${f.pr.headSha}:${check}`;
+    if (mem.mergeLogged.has(k)) return false;
+    mem.mergeLogged.add(k);
+    return true;
+  });
+}
+
+function receivedRow(run: Run, r: Review, headSha: string): LogEntryInput {
+  return {
+    ...runRow(run),
+    actor: `forge:${r.authorId}`,
+    event: 'review.received',
+    data: { reviewId: r.id, state: r.state, commitSha: r.commitSha, onHead: r.commitSha === headSha },
+    decision: 'info',
+  };
+}
+
+/** Review IDs this run has already recorded (and so acted on). */
+async function receivedReviewIds(ctx: ServiceContext, runId: string): Promise<Set<number>> {
+  const ids = new Set<number>();
+  let afterId: number | undefined;
+  for (;;) {
+    const page = await ctx.store.listLog({ runId, ...(afterId !== undefined ? { afterId } : {}), limit: 1000 });
+    for (const e of page) if (e.event === 'review.received') ids.add(e.data.reviewId);
+    if (page.length < 1000) return ids;
+    afterId = page[page.length - 1]?.id;
+  }
+}

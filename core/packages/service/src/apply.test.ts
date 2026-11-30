@@ -48,7 +48,12 @@ function memoryStore(): StateStore {
         const was = s.state.modelMap[tier];
         if (was !== undefined && was !== id) throw new StoreConflictError('version', 'changed');
       }
-      s.state = { ...s.state, controlRepo: i.controlRepo, appliedCommit: i.commit, modelMap: { ...s.state.modelMap, ...i.modelMap } };
+      s.state = {
+        ...s.state,
+        controlRepo: i.controlRepo,
+        appliedCommit: i.commit,
+        modelMap: { ...s.state.modelMap, ...i.modelMap },
+      };
       s.applied.push(i.commit);
       return s.state;
     },
@@ -127,7 +132,9 @@ describe('createAppliedConfig', () => {
   it('refuses a commit that changes a tier model ID, and one that removes a tier', async () => {
     const applied = make();
     await applied.refresh();
-    const changed = await push({ '.factory/models.yaml': `provider: anthropic\nplan: seat\ntiers: { tier/coding-mid: other-model }\n` });
+    const changed = await push({
+      '.factory/models.yaml': `provider: anthropic\nplan: seat\ntiers: { tier/coding-mid: other-model }\n`,
+    });
     const r = await applied.refresh();
     expect(r).toMatchObject({ applied: false, commit: changed });
     expect(r.problems.map((p) => p.rule)).toEqual(['model-map.tier-changed']);

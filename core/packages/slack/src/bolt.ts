@@ -2,6 +2,9 @@
 // dials out over a WebSocket; it opens no port and needs no public URL (inv 1). At start it
 // checks that the bot token belongs to the pinned workspace and opens the DM with the pinned
 // user; it posts only to that DM. Tokens go to Bolt and nowhere else.
+
+import type { SlackDoorConfig } from '@asf/api';
+import { SlackChannelIdSchema } from '@asf/api';
 import {
   App,
   type Logger,
@@ -10,8 +13,6 @@ import {
   SocketModeReceiver,
   type webApi,
 } from '@slack/bolt';
-import type { SlackDoorConfig } from '@asf/api';
-import { SlackChannelIdSchema } from '@asf/api';
 import { type DoorLogger, errorName } from './log.js';
 import type { InboundMessage, MessageHandler, SlackPort, SlackSession } from './port.js';
 

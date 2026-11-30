@@ -5,7 +5,6 @@ import {
   type EffectiveConfig,
   FACTORY_FILES,
   maskDeep,
-  type Pr,
   type Repo,
   REVIEW_WAIT_EXPIRY_DAYS,
   type ReviewBrief,
@@ -18,7 +17,7 @@ import {
   VerifyInputSchema,
   type WorkItem,
 } from '@asf/api';
-import { git } from '@asf/seams';
+import { git, type Pr } from '@asf/seams';
 import type { ServiceContext, TierDecision } from '../context.js';
 import { areaCapHits, chooseTier, coverageFact, neverAutoMergeHits, stricterTier } from '../gates/tier.js';
 import { readDiff } from './diff.js';

@@ -26,7 +26,14 @@ import {
   StoreConflictError,
 } from '@asf/api';
 import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest } from 'fastify';
-import { ACTION_OWNERS, type ActionHandler, type Caller, type Http, type ModuleName, type ServiceLogger } from './context.js';
+import {
+  ACTION_OWNERS,
+  type ActionHandler,
+  type Caller,
+  type Http,
+  type ModuleName,
+  type ServiceLogger,
+} from './context.js';
 
 /** Largest request body: the biggest input is a request text (≤ 8000 chars) in JSON. */
 export const MAX_BODY_BYTES = 64 * 1024;
@@ -67,7 +74,10 @@ function errorBody(code: ApiErrorCode, message: string, rule?: string): ApiError
 }
 
 function send(reply: FastifyReply, code: ApiErrorCode, message: string, rule?: string): FastifyReply {
-  return reply.code(API_ERROR_STATUS[code]).type('application/json').send(errorBody(code, message, rule));
+  return reply
+    .code(API_ERROR_STATUS[code])
+    .type('application/json')
+    .send(errorBody(code, message, rule));
 }
 
 /** `127.0.0.1:<port>` or `localhost:<port>` (DNS-rebinding guard). */

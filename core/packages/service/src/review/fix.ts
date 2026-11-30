@@ -7,7 +7,6 @@ import {
   FixInputSchema,
   type LogEntryInput,
   mask,
-  type Pr,
   type Repo,
   type Run,
   STEP_LIMITS,
@@ -15,7 +14,7 @@ import {
   StoreConflictError,
   type WorkItem,
 } from '@asf/api';
-import type { Review } from '@asf/seams';
+import type { Pr, Review } from '@asf/seams';
 import type { ServiceContext } from '../context.js';
 import { inline } from './render.js';
 import { type Check, fixAllowed } from './rules.js';

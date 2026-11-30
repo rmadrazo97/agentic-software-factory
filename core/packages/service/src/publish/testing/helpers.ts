@@ -90,7 +90,12 @@ export class StubStore implements PublisherStore {
 export function configFor(deny: string[]): EffectiveConfig {
   return {
     commit: 'a'.repeat(40),
-    runner: { harness: { type: 'claude-code', version: '2.0.0' }, model: 'tier/coding-mid', maxTurns: 60, timeoutMinutes: 45 },
+    runner: {
+      harness: { type: 'claude-code', version: '2.0.0' },
+      model: 'tier/coding-mid',
+      maxTurns: 60,
+      timeoutMinutes: 45,
+    },
     lane: {
       name: 'development',
       triggers: ['request'],

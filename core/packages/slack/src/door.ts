@@ -73,7 +73,10 @@ export async function startDoor(o: DoorOptions): Promise<Door> {
     }
   }
 
-  async function call<T>(action: string, f: () => Promise<T>): Promise<{ ok: true; value: T } | { ok: false; reply: string }> {
+  async function call<T>(
+    action: string,
+    f: () => Promise<T>,
+  ): Promise<{ ok: true; value: T } | { ok: false; reply: string }> {
     try {
       return { ok: true, value: await f() };
     } catch (e) {

@@ -29,7 +29,9 @@ beforeEach(() => {
   needsOver = {};
   stub.on('needsYou', () => needsYou(rows, needsOver));
   stub.on('status', (i) =>
-    i.key ? itemStatus({ item: { key: i.key, state: 'merged', prNumber: 12, prUrl: PR_URL } }) : factoryStatus({ items }),
+    i.key
+      ? itemStatus({ item: { key: i.key, state: 'merged', prNumber: 12, prUrl: PR_URL } })
+      : factoryStatus({ items }),
   );
   notifier = createNotifier({
     api: stub.client(),

@@ -1,0 +1,260 @@
+// The loopback API: routes from the catalogue, loopback only, bearer token, door identity,
+// validated input and output, fixed error text. Driven through the real door client and raw
+// requests.
+import { request as httpRequest } from 'node:http';
+import {
+  ACTIONS,
+  type ActionInput,
+  type ActionOutput,
+  ApiError,
+  createApiClient,
+  DOOR_HEADER,
+  HTTP_ACTION_NAMES,
+  type HttpActionName,
+  StoreConflictError,
+} from '@asf/api';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { ACTION_OWNERS, type ActionHandler, type Caller, type ServiceLogger } from './context.js';
+import { createHttpApi, type HttpApi, HttpSetupError } from './http.js';
+
+const TOKEN = 'T'.repeat(48);
+const OWNER = { login: 'octo', id: 4242 };
+const quiet: ServiceLogger = { info() {}, warn() {}, error() {} };
+
+let api: HttpApi;
+let url: string;
+let calls: { name: string; caller: Caller; input: unknown }[];
+let doorRefusals: string[];
+let next: Partial<Record<HttpActionName, () => Promise<unknown>>>;
+
+const outputs: { [N in HttpActionName]?: ActionOutput<N> } = {
+  request: { key: 'ASF-1', state: 'created' },
+  pause: { paused: true },
+  resume: { paused: false },
+  retry: { key: 'ASF-1', runId: '00000000-0000-4000-8000-000000000001', state: 'queued' },
+  accept: { key: 'ASF-1', runId: '00000000-0000-4000-8000-000000000001', state: 'queued' },
+};
+
+function registerAll(a: HttpApi): void {
+  for (const name of HTTP_ACTION_NAMES) {
+    const handler: ActionHandler<HttpActionName> = async (input, caller) => {
+      calls.push({ name, caller, input });
+      const n = next[name];
+      if (n) return (await n()) as never;
+      return outputs[name] as never;
+    };
+    a.forModule(ACTION_OWNERS[name]).handle(name, handler);
+  }
+}
+
+beforeEach(async () => {
+  calls = [];
+  doorRefusals = [];
+  next = {};
+  api = createHttpApi({
+    apiToken: TOKEN,
+    owner: OWNER,
+    log: quiet,
+    onDoorRefused: async (name, door) => {
+      doorRefusals.push(`${door}:${name}`);
+    },
+  });
+  registerAll(api);
+  url = await api.listen(0);
+});
+afterEach(async () => {
+  await api.close();
+});
+
+const cli = () => createApiClient({ baseUrl: url, apiToken: TOKEN, door: { kind: 'cli' } });
+
+async function raw(
+  path: string,
+  o: { body?: string; token?: string | null; door?: string | null; headers?: Record<string, string> } = {},
+): Promise<{
+  status: number;
+  json: { error?: { code: string; rule?: string; message: string } } & Record<string, unknown>;
+  text: string;
+}> {
+  const headers: Record<string, string> = { 'content-type': 'application/json', ...o.headers };
+  if (o.token !== null) headers.authorization = `Bearer ${o.token ?? TOKEN}`;
+  if (o.door !== null) headers[DOOR_HEADER] = o.door ?? 'cli';
+  const res = await fetch(`${url}${path}`, { method: 'POST', headers, body: o.body ?? '{}' });
+  const text = await res.text();
+  return { status: res.status, json: JSON.parse(text), text };
+}
+
+describe('routes', () => {
+  it('serves exactly the catalogue HTTP actions on 127.0.0.1', async () => {
+    expect(url).toMatch(/^http:\/\/127\.0\.0\.1:\d+$/);
+    const address = api.server.server.address();
+    expect(typeof address === 'object' && address?.address).toBe('127.0.0.1');
+    for (const n of HTTP_ACTION_NAMES) expect(ACTIONS[n].path).toMatch(/^\/v1\//);
+    expect((await raw('/v1/get-step-input')).status).toBe(404);
+    expect((await raw('/v1/nope')).json.error?.code).toBe('not-found');
+  });
+
+  it('calls the handler with the owner as caller, through the CLI door client', async () => {
+    const out = await cli().request({ app: 'my-app', text: 'add a flag' });
+    expect(out).toEqual({ key: 'ASF-1', state: 'created' });
+    expect(calls).toEqual([
+      {
+        name: 'request',
+        input: { app: 'my-app', text: 'add a flag' },
+        caller: { door: 'cli', owner: OWNER, actor: 'owner:4242@cli' },
+      },
+    ]);
+  });
+
+  it('marks a Slack call with the slack actor', async () => {
+    const slack = createApiClient({
+      baseUrl: url,
+      apiToken: TOKEN,
+      door: { kind: 'slack', pin: { workspaceId: 'T0001', userId: 'U0001' } },
+    });
+    await slack.pause({});
+    expect(calls[0]?.caller.actor).toBe('owner:4242@slack');
+  });
+});
+
+describe('refusals', () => {
+  it('refuses a missing or wrong token before any handler', async () => {
+    expect((await raw('/v1/pause', { token: null })).status).toBe(401);
+    const bad = await raw('/v1/pause', { token: 'x'.repeat(48) });
+    expect(bad.status).toBe(401);
+    expect(bad.json.error?.code).toBe('unauthorized');
+    expect(calls).toEqual([]);
+  });
+
+  it('refuses an action the door does not hold: Slack never reaches accept or retry', async () => {
+    const input: ActionInput<'accept'> = {
+      key: 'ASF-1',
+      confirmKey: 'ASF-1',
+      version: 1,
+      sha256: 'a'.repeat(64),
+      userToken: 'ghu_xxxxxxxxxxxxxxxxxxxx',
+    };
+    const accept = await raw('/v1/accept', { door: 'slack', body: JSON.stringify(input) });
+    expect(accept.status).toBe(403);
+    expect(accept.json.error).toMatchObject({ code: 'forbidden', rule: 'door' });
+    expect(accept.text).not.toContain('ghu_');
+    const retry = await raw('/v1/retry', { door: 'slack', body: JSON.stringify({ key: 'ASF-1' }) });
+    expect(retry.status).toBe(403);
+    expect(calls).toEqual([]);
+    expect(doorRefusals).toEqual(['slack:accept', 'slack:retry']);
+  });
+
+  it('refuses a missing, unknown or mcp door header', async () => {
+    for (const door of [null, 'mcp', 'browser']) {
+      const r = await raw('/v1/pause', { door });
+      expect(r.status).toBe(403);
+      expect(r.json.error?.rule).toBe('door');
+    }
+    expect(calls).toEqual([]);
+  });
+
+  it('refuses a browser (Origin) and a non-loopback Host header', async () => {
+    const origin = await raw('/v1/pause', { headers: { origin: 'http://evil.example' } });
+    expect(origin.status).toBe(403);
+    expect(origin.json.error?.rule).toBe('origin');
+    const port = new URL(url).port;
+    const status = await new Promise<number>((resolve, reject) => {
+      const req = httpRequest(
+        {
+          host: '127.0.0.1',
+          port,
+          path: '/v1/pause',
+          method: 'POST',
+          headers: {
+            host: `evil.example:${port}`,
+            authorization: `Bearer ${TOKEN}`,
+            [DOOR_HEADER]: 'cli',
+            'content-type': 'application/json',
+          },
+        },
+        (res) => {
+          res.resume();
+          resolve(res.statusCode ?? 0);
+        },
+      );
+      req.on('error', reject);
+      req.end('{}');
+    });
+    expect(status).toBe(403);
+    expect(calls).toEqual([]);
+  });
+
+  it('refuses invalid input without echoing it', async () => {
+    const r = await raw('/v1/request', {
+      body: JSON.stringify({ app: 'my-app', text: '', extra: 'sk-ant-api03-secret' }),
+    });
+    expect(r.status).toBe(400);
+    expect(r.json.error).toMatchObject({ code: 'invalid-input', rule: 'schema' });
+    expect(r.text).not.toContain('sk-ant');
+    const notJson = await raw('/v1/pause', { body: '{"a":' });
+    expect(notJson.status).toBe(400);
+    const big = await raw('/v1/request', { body: JSON.stringify({ app: 'a', text: 'x'.repeat(70_000) }) });
+    expect(big.status).toBe(400);
+    expect(calls).toEqual([]);
+  });
+
+  it('never sends an output the catalogue does not allow', async () => {
+    next.pause = async () => ({ paused: true, leaked: 'ghp_abcdefghijklmnopqrstuvwxyz0123456789' });
+    const r = await raw('/v1/pause');
+    expect(r.status).toBe(500);
+    expect(r.json.error).toMatchObject({ code: 'internal', rule: 'bad-output' });
+    expect(r.text).not.toContain('ghp_');
+  });
+
+  it('maps ApiError, StoreConflictError and other errors to fixed answers', async () => {
+    next.request = async () => {
+      throw new ApiError('refused', 'the app is not configured', 'unknown-app');
+    };
+    await expect(cli().request({ app: 'x', text: 'y' })).rejects.toMatchObject({
+      code: 'refused',
+      rule: 'unknown-app',
+      status: 422,
+    });
+    next.retry = async () => {
+      throw new StoreConflictError('state', 'run moved');
+    };
+    await expect(cli().retry({ key: 'ASF-1' })).rejects.toMatchObject({ code: 'conflict', status: 409 });
+    next.resume = async () => {
+      throw new StoreConflictError('not-found', 'x');
+    };
+    await expect(cli().resume({})).rejects.toMatchObject({ code: 'not-found' });
+    next.pause = async () => {
+      throw new Error('connect ECONNREFUSED postgres://asf:hunter2@db');
+    };
+    const r = await raw('/v1/pause');
+    expect(r.status).toBe(500);
+    expect(r.json.error).toEqual({ code: 'internal', message: 'internal error' });
+  });
+
+  it('masks secrets in an ApiError message', async () => {
+    next.request = async () => {
+      throw new ApiError('refused', 'bad xoxb-1234-5678-abcdefghij');
+    };
+    const r = await raw('/v1/request', { body: JSON.stringify({ app: 'a', text: 'b' }) });
+    expect(r.text).not.toContain('xoxb-1234');
+  });
+});
+
+describe('route table', () => {
+  it('lets a module register only the actions it owns, once', () => {
+    const a = createHttpApi({ apiToken: TOKEN, owner: OWNER, log: quiet });
+    const h: ActionHandler<'config'> = async () => {
+      throw new Error('unused');
+    };
+    expect(() => a.forModule('intake').handle('config', h)).toThrow(HttpSetupError);
+    a.forModule('core').handle('config', h);
+    expect(() => a.forModule('core').handle('config', h)).toThrow(HttpSetupError);
+    expect(a.missing()).toEqual(HTTP_ACTION_NAMES.filter((n) => n !== 'config'));
+  });
+
+  it('refuses to listen with a handler missing', async () => {
+    const a = createHttpApi({ apiToken: TOKEN, owner: OWNER, log: quiet });
+    await expect(a.listen(0)).rejects.toThrow(/no handler/);
+    await a.close();
+  });
+});

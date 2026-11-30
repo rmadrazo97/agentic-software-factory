@@ -1,0 +1,367 @@
+// The review poller on the real store (dev-pg) and FakeForge, with WP-12/13 stubbed.
+// Scenarios (i) red checks → two fix steps → failed (checks), (j) changes requested → one fix →
+// merge, and the merge, expiry, close and fail-closed rules of §12.
+import { REVIEW_WAIT_EXPIRY_DAYS, type RunLogEntry, VERIFY_STATUS_CONTEXT } from '@asf/api';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { StartRefused } from '../context.js';
+import { createReviewModule } from './module.js';
+import { newPollerMemory, type PollerMemory, pollReviews } from './poller.js';
+import { baseUrl, freshDatabase, type TestDb } from './testing/db.js';
+import { type Harness, makeHarness, reviewBrief, STEP_REPORT, waitingRun } from './testing/context.js';
+
+const DAY = 24 * 60 * 60 * 1000;
+const d = baseUrl ? describe : describe.skip;
+
+d('review poller', () => {
+  let db: TestDb;
+  let h: Harness;
+  let mem: PollerMemory;
+  const tick = () => pollReviews(h.ctx, mem, { noChecksGraceMs: 60_000 });
+  const events = async (runId: string): Promise<RunLogEntry[]> => h.ctx.store.listLog({ runId });
+  const named = async (runId: string, event: string) => (await events(runId)).filter((e) => e.event === event);
+
+  beforeAll(async () => {
+    db = await freshDatabase('review');
+  });
+  afterAll(async () => {
+    await db?.drop();
+  });
+  beforeEach(async () => {
+    h = await makeHarness(db.store);
+    mem = newPollerMemory();
+  });
+  afterEach(async () => {
+    // Earlier tests' runs stay in the shared database: end every open one so ticks see only ours.
+    for (const r of await db.store.listRuns({ states: ['waiting', 'running', 'queued'] })) {
+      await h.control.kill(r.id, 'killed', 'service');
+    }
+    await h.forge.cleanup();
+  });
+
+  async function green(head: string) {
+    h.forge.setCheck(h.repo, head, 'ci/test', 'success');
+  }
+
+  it('waits while a check is pending', async () => {
+    const { run } = await waitingRun(h);
+    h.forge.setCheck(h.repo, run.headSha as string, 'ci/test', 'pending');
+    await tick();
+    expect(h.steps.calls).toHaveLength(0);
+    expect((await db.store.getRun(run.id))?.waitKind).toBe('ci');
+  });
+
+  it('red checks start a fix step with the failed checks, then CI again (check rule: red)', async () => {
+    const { run } = await waitingRun(h);
+    h.forge.setCheck(h.repo, run.headSha as string, 'ci/test', 'failure');
+    h.forge.setCheck(h.repo, run.headSha as string, 'ci/lint', 'success');
+    h.steps.push({ edit: true, result: { structured: STEP_REPORT } });
+    await tick();
+    expect(h.steps.calls).toHaveLength(1);
+    const call = h.steps.calls[0];
+    expect(call?.kind).toBe('fix');
+    expect(call?.input).toMatchObject({ kind: 'fix', failedChecks: [{ name: 'ci/test', conclusion: 'failure' }] });
+    expect(call?.input).not.toHaveProperty('reviewText');
+    expect(call?.checkout?.commit).toBe(run.headSha);
+    expect(call?.budgetMs).toBe(45 * 60_000 - 5 * 60_000);
+    const after = await db.store.getRun(run.id);
+    expect(after).toMatchObject({ state: 'waiting', waitKind: 'ci', fixSteps: 1, wallMs: 6 * 60_000 });
+    expect(after?.headSha).not.toBe(run.headSha);
+    expect((await named(run.id, 'fix.started'))[0]?.data).toEqual({ cause: 'checks', fixSteps: 1 });
+    expect(h.forge.comments(h.repo, run.prNumber as number).at(-1)).toContain("Agent's claim (not verified)");
+  });
+
+  it('(i) red checks: two fix steps, then failed (checks)', async () => {
+    const { run, item } = await waitingRun(h);
+    for (let i = 0; i < 3; i += 1) {
+      const cur = await db.store.getRun(run.id);
+      h.forge.setCheck(h.repo, cur?.headSha as string, 'ci/test', 'failure');
+      h.steps.push({ edit: true, result: { structured: STEP_REPORT } });
+      await tick();
+    }
+    expect(h.steps.calls.map((c) => c.kind)).toEqual(['fix', 'fix']);
+    expect(await db.store.getRun(run.id)).toMatchObject({ state: 'failed', reason: 'checks', fixSteps: 2 });
+    expect((await db.store.getWorkItem(item.id))?.state).toBe('failed');
+  });
+
+  it('green checks run verify: review brief posted, factory/verify set, tier chosen, review wait with expiry', async () => {
+    const { run, item } = await waitingRun(h);
+    await green(run.headSha as string);
+    h.steps.push({ result: { structured: reviewBrief('pass') } });
+    await tick();
+    const call = h.steps.calls[0];
+    expect(call?.kind).toBe('verify');
+    expect(call?.input).toMatchObject({ kind: 'verify', headSha: run.headSha, diffTruncated: false });
+    expect((call?.input as { diff: string }).diff).toContain('+export const json = true;');
+    const after = await db.store.getRun(run.id);
+    expect(after).toMatchObject({ state: 'waiting', waitKind: 'review', tier: 'approve-merge' });
+    expect(after?.expiresAt?.getTime()).toBe(h.clock.now().getTime() + REVIEW_WAIT_EXPIRY_DAYS * DAY);
+    expect((await db.store.getWorkItem(item.id))?.state).toBe('in_review');
+    const checks = await h.forge.checks(h.repo, run.headSha as string);
+    expect(checks).toContainEqual({ name: VERIFY_STATUS_CONTEXT, status: 'success' });
+    const comment = h.forge.comments(h.repo, run.prNumber as number).at(-1) ?? '';
+    expect(comment).toContain(`Review brief · ${item.key} · run ${run.id}`);
+    expect(comment).toContain('tier **approve-merge**');
+    expect(comment).toContain('Coverage: unknown');
+    expect((await named(run.id, 'verify.done'))[0]?.data).toEqual({
+      verdict: 'pass',
+      allMet: true,
+      diffTruncated: false,
+      statusSet: 'success',
+    });
+    expect((await named(run.id, 'tier.chosen'))[0]?.data).toEqual({ tier: 'approve-merge', reasons: [] });
+  });
+
+  it('a verdict short of pass sets factory/verify to failure and gives full review', async () => {
+    const { run } = await waitingRun(h);
+    await green(run.headSha as string);
+    h.steps.push({ result: { structured: reviewBrief('pass', 'no') } });
+    await tick();
+    expect(await h.forge.checks(h.repo, run.headSha as string)).toContainEqual({
+      name: VERIFY_STATUS_CONTEXT,
+      status: 'failure',
+    });
+    const after = await db.store.getRun(run.id);
+    expect(after?.tier).toBe('full-review');
+    expect((await named(run.id, 'tier.chosen'))[0]?.data).toEqual({
+      tier: 'full-review',
+      reasons: ['required-status-not-green'],
+    });
+  });
+
+  it('no checks at all: waits out the grace period, then verify with full review (no-checks)', async () => {
+    const { run } = await waitingRun(h);
+    h.steps.push({ result: { structured: reviewBrief('pass') } });
+    await tick();
+    expect(h.steps.calls).toHaveLength(0);
+    h.clock.advance(61_000);
+    await tick();
+    expect(h.steps.calls.map((c) => c.kind)).toEqual(['verify']);
+    expect(await h.forge.checks(h.repo, run.headSha as string)).toContainEqual({
+      name: VERIFY_STATUS_CONTEXT,
+      status: 'failure',
+    });
+    expect((await named(run.id, 'tier.chosen'))[0]?.data).toMatchObject({ tier: 'full-review' });
+    expect((await named(run.id, 'tier.chosen'))[0]?.data.reasons).toContain('no-checks');
+  });
+
+  it('a bad verify output fails the run (harness); a verify timeout fails it (limit) and leaves factory/verify unset', async () => {
+    const a = await waitingRun(h);
+    await green(a.run.headSha as string);
+    h.steps.push({ result: { structured: { verdict: 'pass' } } });
+    await tick();
+    expect(await db.store.getRun(a.run.id)).toMatchObject({ state: 'failed', reason: 'harness' });
+
+    const b = await waitingRun(h);
+    await green(b.run.headSha as string);
+    h.steps.push({ timedOut: true, result: { ok: false } });
+    await tick();
+    expect(await db.store.getRun(b.run.id)).toMatchObject({ state: 'failed', reason: 'limit' });
+    const checks = await h.forge.checks(h.repo, b.run.headSha as string);
+    expect(checks.find((c) => c.name === VERIFY_STATUS_CONTEXT)).toBeUndefined();
+  });
+
+  it('a start refusal fails the run with its reason', async () => {
+    const { run } = await waitingRun(h);
+    await green(run.headSha as string);
+    h.steps.push({ throws: new StartRefused('harness-version', ['wrong-version']) });
+    await tick();
+    expect(await db.store.getRun(run.id)).toMatchObject({ state: 'failed', reason: 'preflight' });
+  });
+
+  it('no wall-clock budget left fails the run with limit and starts nothing', async () => {
+    const { run } = await waitingRun(h);
+    await db.store.updateRun(run.id, { wallMs: 45 * 60_000 });
+    await green(run.headSha as string);
+    await tick();
+    expect(h.steps.calls).toHaveLength(0);
+    expect(await db.store.getRun(run.id)).toMatchObject({ state: 'failed', reason: 'limit' });
+  });
+
+  it('a fix step whose change publish refuses fails the run (forbidden-path)', async () => {
+    const { run } = await waitingRun(h);
+    h.forge.setCheck(h.repo, run.headSha as string, 'ci/test', 'failure');
+    h.publisher.next = 'refuse-forbidden';
+    h.steps.push({ edit: true, result: { structured: STEP_REPORT } });
+    await tick();
+    expect(await db.store.getRun(run.id)).toMatchObject({ state: 'failed', reason: 'forbidden-path' });
+  });
+
+  it('pause blocks new fix and verify steps', async () => {
+    const { run } = await waitingRun(h);
+    await green(run.headSha as string);
+    h.control.isPaused = true;
+    await tick();
+    expect(h.steps.calls).toHaveLength(0);
+    expect((await db.store.getRun(run.id))?.waitKind).toBe('ci');
+  });
+
+  describe('in review', () => {
+    async function inReview() {
+      const w = await waitingRun(h);
+      await green(w.run.headSha as string);
+      h.steps.push({ result: { structured: reviewBrief('pass') } });
+      await tick();
+      expect((await db.store.getRun(w.run.id))?.waitKind).toBe('review');
+      return w;
+    }
+
+    it("merges on the owner's approval of the head: run done, item merged, key in the title", async () => {
+      const { run, item } = await inReview();
+      h.forge.addReview(h.repo, run.prNumber as number, {
+        authorId: h.forge.owner.id,
+        state: 'approved',
+        commitSha: run.headSha as string,
+      });
+      await tick();
+      expect(await db.store.getRun(run.id)).toMatchObject({ state: 'done' });
+      expect((await db.store.getWorkItem(item.id))?.state).toBe('merged');
+      const pr = await h.forge.getPR(h.repo, run.prNumber as number);
+      expect(pr.state).toBe('merged');
+      const decision = (await named(run.id, 'merge.decision'))[0];
+      expect(decision?.data).toMatchObject({ merged: true, check: 'merged', tier: 'approve-merge' });
+      expect(decision?.data.mergeSha).toMatch(/^[0-9a-f]{40}$/);
+      const main = await h.forge.defaultBranch(h.repo);
+      expect(main.sha).toBe(decision?.data.mergeSha);
+    });
+
+    it("never merges on someone else's approval, nor on an approval of an older commit", async () => {
+      const { run } = await inReview();
+      const n = run.prNumber as number;
+      h.forge.addReview(h.repo, n, { authorId: 777, state: 'approved', commitSha: run.headSha as string });
+      await tick();
+      const base = await h.forge.defaultBranch(h.repo);
+      h.forge.addReview(h.repo, n, { authorId: h.forge.owner.id, state: 'approved', commitSha: base.sha });
+      await tick();
+      expect(await db.store.getRun(run.id)).toMatchObject({ state: 'waiting', waitKind: 'review' });
+      expect((await h.forge.getPR(h.repo, n)).state).toBe('open');
+      expect((await named(run.id, 'review.received')).map((e) => e.actor)).toEqual(['forge:777', `forge:${h.forge.owner.id}`]);
+    });
+
+    it('does not merge while a CI check is red, even with the approval', async () => {
+      const { run } = await inReview();
+      h.forge.setCheck(h.repo, run.headSha as string, 'ci/late', 'failure');
+      h.forge.addReview(h.repo, run.prNumber as number, {
+        authorId: h.forge.owner.id,
+        state: 'approved',
+        commitSha: run.headSha as string,
+      });
+      await tick();
+      await tick();
+      expect((await db.store.getRun(run.id))?.state).toBe('waiting');
+      const refusals = await named(run.id, 'merge.decision');
+      expect(refusals.map((e) => e.data.check)).toEqual(['checks-not-green']);
+    });
+
+    it('(j) changes requested starts exactly one fix step, then CI, verify and merge', async () => {
+      const { run, item } = await inReview();
+      const n = run.prNumber as number;
+      h.forge.addReview(h.repo, n, {
+        authorId: h.forge.owner.id,
+        state: 'changes_requested',
+        commitSha: run.headSha as string,
+        body: 'Please also handle --pretty. Token ghp_abcdefghijklmnopqrstuvwxyz0123456789 is not for you.',
+      });
+      h.steps.push({ edit: true, result: { structured: STEP_REPORT } });
+      await tick();
+      expect(h.steps.calls.map((c) => c.kind)).toEqual(['verify', 'fix']);
+      const fix = h.steps.calls[1]?.input as { reviewText?: string; failedChecks: unknown[] };
+      expect(fix.reviewText).toContain('Please also handle --pretty.');
+      expect(fix.reviewText).not.toContain('ghp_abcdefghijklmnopqrstuvwxyz0123456789');
+      expect(fix.failedChecks).toEqual([]);
+      let cur = await db.store.getRun(run.id);
+      expect(cur).toMatchObject({ state: 'waiting', waitKind: 'ci', fixSteps: 1 });
+      expect((await db.store.getWorkItem(item.id))?.state).toBe('running');
+      expect((await named(run.id, 'fix.started'))[0]?.data).toEqual({ cause: 'review', fixSteps: 1 });
+
+      // CI on the new head, then verify again.
+      await green(cur?.headSha as string);
+      h.steps.push({ result: { structured: reviewBrief('pass') } });
+      await tick();
+      cur = await db.store.getRun(run.id);
+      expect(cur?.waitKind).toBe('review');
+      // The old request is handled: no second fix step on later ticks.
+      await tick();
+      expect(h.steps.calls.map((c) => c.kind)).toEqual(['verify', 'fix', 'verify']);
+
+      h.forge.addReview(h.repo, n, { authorId: h.forge.owner.id, state: 'approved', commitSha: cur?.headSha as string });
+      await tick();
+      expect((await db.store.getRun(run.id))?.state).toBe('done');
+      expect((await db.store.getWorkItem(item.id))?.state).toBe('merged');
+    });
+
+    it("someone else's request for changes starts nothing", async () => {
+      const { run } = await inReview();
+      h.forge.addReview(h.repo, run.prNumber as number, {
+        authorId: 777,
+        state: 'changes_requested',
+        commitSha: run.headSha as string,
+        body: 'rewrite it all',
+      });
+      await tick();
+      expect(h.steps.calls.map((c) => c.kind)).toEqual(['verify']);
+      expect((await db.store.getRun(run.id))?.waitKind).toBe('review');
+    });
+
+    it('changes requested with the fix budget spent fails the run (checks)', async () => {
+      const { run } = await inReview();
+      await db.store.updateRun(run.id, { fixSteps: 2 });
+      h.forge.addReview(h.repo, run.prNumber as number, {
+        authorId: h.forge.owner.id,
+        state: 'changes_requested',
+        commitSha: run.headSha as string,
+        body: 'more',
+      });
+      await tick();
+      expect(await db.store.getRun(run.id)).toMatchObject({ state: 'failed', reason: 'checks' });
+      expect(await named(run.id, 'review.received')).toHaveLength(1);
+    });
+
+    it('a review wait expires after 14 days: the run is cancelled (expired)', async () => {
+      const { run } = await inReview();
+      h.clock.advance(REVIEW_WAIT_EXPIRY_DAYS * DAY - 1000);
+      await tick();
+      expect((await db.store.getRun(run.id))?.state).toBe('waiting');
+      h.clock.advance(1000);
+      await tick();
+      expect(h.control.kills).toContainEqual({ runId: run.id, reason: 'expired' });
+      expect(await db.store.getRun(run.id)).toMatchObject({ state: 'cancelled', reason: 'expired' });
+    });
+
+    it('a closed pull request cancels the run (closed)', async () => {
+      const { run } = await inReview();
+      await h.forge.closePr(h.repo, run.prNumber as number);
+      await tick();
+      expect(await db.store.getRun(run.id)).toMatchObject({ state: 'cancelled', reason: 'closed' });
+    });
+
+    it('a head pushed by someone else goes back to CI and verify before any merge', async () => {
+      const { run } = await inReview();
+      const moved = await h.forge.pushAs(h.repo, run.branch, { authorId: h.forge.owner.id, files: { 'x.txt': 'x\n' } });
+      h.forge.addReview(h.repo, run.prNumber as number, { authorId: h.forge.owner.id, state: 'approved', commitSha: moved });
+      await tick();
+      expect(await db.store.getRun(run.id)).toMatchObject({ state: 'waiting', waitKind: 'ci', headSha: moved, tier: null });
+      expect((await h.forge.getPR(h.repo, run.prNumber as number)).state).toBe('open');
+    });
+  });
+
+  it('the module ticks the poller and holds no HTTP action', async () => {
+    const m = createReviewModule();
+    expect(m.name).toBe('review');
+    const handled: string[] = [];
+    m.register(h.ctx, { handle: (name) => void handled.push(name) });
+    expect(handled).toEqual([]);
+    const { run } = await waitingRun(h);
+    h.forge.setCheck(h.repo, run.headSha as string, 'ci/test', 'pending');
+    await m.tick?.(h.ctx);
+    expect((await db.store.getRun(run.id))?.waitKind).toBe('ci');
+  });
+
+  it('without an applied Policy nothing moves (fail closed)', async () => {
+    const { run } = await waitingRun(h);
+    await green(run.headSha as string);
+    h.config.current = null;
+    await tick();
+    expect(h.steps.calls).toHaveLength(0);
+    expect((await db.store.getRun(run.id))?.waitKind).toBe('ci');
+  });
+});

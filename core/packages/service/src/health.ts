@@ -44,7 +44,10 @@ export interface HealthDeps {
 const RULE_RE = /^[a-z0-9-]{1,64}$/;
 /** A rule code safe for `CheckView.rule` (codes only, never text). */
 function rule(code: string): string {
-  const c = code.toLowerCase().replace(/[^a-z0-9-]+/g, '-').slice(0, 64);
+  const c = code
+    .toLowerCase()
+    .replace(/[^a-z0-9-]+/g, '-')
+    .slice(0, 64);
   return RULE_RE.test(c) ? c : 'unknown';
 }
 
@@ -148,7 +151,12 @@ export function createHealth(deps: HealthDeps): HealthReporter {
       const lastFailedCommit = state?.lastFailedCommit ?? null;
       const config: FactoryHealth['config'] =
         cfg === null
-          ? { status: 'fail', rule: lastFailedCommit ? 'config-invalid' : 'not-applied', appliedCommit, lastFailedCommit }
+          ? {
+              status: 'fail',
+              rule: lastFailedCommit ? 'config-invalid' : 'not-applied',
+              appliedCommit,
+              lastFailedCommit,
+            }
           : deps.factory.lastProblems().length > 0
             ? // Running on the last valid version; the head was refused.
               { status: 'fail', rule: 'config-invalid', appliedCommit, lastFailedCommit }

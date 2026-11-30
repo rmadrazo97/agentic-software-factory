@@ -1,6 +1,7 @@
 import { ApiError, type HttpActionName } from '@asf/api';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { type Door, startDoor } from './door.js';
+import type { InboundMessage } from './port.js';
 import { DM, FakeSlack, ownerMessage, PIN } from './testing/fake-slack.js';
 import {
   briefView,
@@ -81,7 +82,9 @@ describe('each command calls exactly one catalogue action', () => {
     await slack.deliver(ownerMessage('request Add a flag'));
     expect(names()).toEqual(['config', 'request']);
     expect(stub.callsOf('request')[0]?.body).toEqual({ app: 'my-app', text: 'Add a flag' });
-    expect(slack.posts).toEqual(['ASF-7 created; triage started. I will post the brief summary here when it is ready.']);
+    expect(slack.posts).toEqual([
+      'ASF-7 created; triage started. I will post the brief summary here when it is ready.',
+    ]);
   });
 
   it('request without --app and several apps asks for --app and requests nothing', async () => {
@@ -102,7 +105,7 @@ describe('each command calls exactly one catalogue action', () => {
 });
 
 describe('identity (inv 17): wrong workspace, user or channel', () => {
-  const wrong = {
+  const wrong: Record<string, Partial<InboundMessage>> = {
     'wrong-workspace': { workspaceId: 'T0OTHER01', otherTeamIds: ['T0OTHER01'] },
     'wrong-workspace (event team)': { otherTeamIds: ['T0OTHER01'] },
     'wrong-workspace (shared channel)': { externalShared: true },
@@ -110,7 +113,7 @@ describe('identity (inv 17): wrong workspace, user or channel', () => {
     'wrong-channel': { channelId: 'D0OTHERDM1' },
     'wrong-channel (a public channel)': { channelId: 'C0PUBLIC01', channelType: 'channel' },
     'wrong-channel (type)': { channelType: 'mpim' },
-  } as const;
+  };
   for (const [label, over] of Object.entries(wrong)) {
     it(`${label}: dropped, calls nothing, no reply, stores no ID`, async () => {
       const m = ownerMessage('request --app my-app Add a flag', over);
@@ -244,7 +247,10 @@ describe('replies are fixed templates, masked', () => {
       factoryStatus({ items: [openItem({ key: 'ASF-9', state: 'in_review', title: long.slice(0, 80) })] }),
     );
     stub.on('needsYou', () =>
-      needsYou([runPrRow({ title: `<!channel> ${GH_TOKEN} <https://evil.example|x>` }), runPrRow({ id: 'r2', title: 'mail owner@example.com' })]),
+      needsYou([
+        runPrRow({ title: `<!channel> ${GH_TOKEN} <https://evil.example|x>` }),
+        runPrRow({ id: 'r2', title: 'mail owner@example.com' }),
+      ]),
     );
     await slack.deliver(ownerMessage('status'));
     await slack.deliver(ownerMessage('needs-you'));

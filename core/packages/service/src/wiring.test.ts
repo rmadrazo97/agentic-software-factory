@@ -1,0 +1,129 @@
+import { generateKeyPairSync } from 'node:crypto';
+import { chmod, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { parseServiceConfig } from './config.js';
+import type { Module, ServiceContext } from './context.js';
+import {
+  createAdapters,
+  defaultServiceParts,
+  importServiceModule,
+  MODULE_EXPORTS,
+  type ModuleImporter,
+  ModuleWiringError,
+  SEAT_ROUTE,
+} from './wiring.js';
+
+let dir: string;
+let keyPath: string;
+beforeAll(async () => {
+  dir = await mkdtemp(join(tmpdir(), 'asf-wp10-wiring-'));
+  const { privateKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
+  keyPath = join(dir, 'app.pem');
+  await writeFile(keyPath, privateKey.export({ type: 'pkcs1', format: 'pem' }));
+  await chmod(keyPath, 0o600);
+});
+afterAll(async () => {
+  await rm(dir, { recursive: true, force: true });
+});
+
+const config = (privateKeyPath: string) =>
+  parseServiceConfig({
+    controlRepo: 'octo/my-app',
+    owner: { login: 'octo', id: 4242 },
+    githubApp: { appId: 12, clientId: 'Iv1.abc123', privateKeyPath },
+    postgres: { url: 'postgresql://asf@localhost/asf?host=/run/pg' },
+    vm: { sshTarget: 'asf-ctl@lima-asf', sshKeyPath: '/home/octo/.lima/_config/user' },
+    harnessBinaryPath: '/opt/asf/harness/2.1.7/claude',
+    apiTokenPath: '/home/octo/.config/asf/api-token',
+  });
+
+describe('createAdapters', () => {
+  it('maps the config to the poc-vm sandbox, the claude harness and route seat, with no network call', async () => {
+    const a = await createAdapters(config(keyPath), { mirrorRoot: join(dir, 'mirrors') });
+    expect(a.sandbox.adapter).toBe('poc-vm');
+    expect(a.sandbox.delivers()).toEqual({ isolation: 'poc-vm', egress: 'open' });
+    expect(a.harness.type).toBe('claude-code');
+    expect(a.route).toBe(SEAT_ROUTE);
+    expect(a.route.countsSpend).toBe(false);
+    expect(await a.route.prepare({ runId: 'r' })).toEqual({ env: {} });
+    expect(a.apiToken).toBeUndefined();
+  });
+
+  it('refuses an App key file wider than 0600', async () => {
+    const wide = join(dir, 'wide.pem');
+    await writeFile(wide, 'not a key');
+    await chmod(wide, 0o644);
+    await expect(createAdapters(config(wide))).rejects.toMatchObject({ code: 'mode' });
+  });
+});
+
+const ctx = () => ({}) as ServiceContext;
+const aModule = (name: Module['name']): Module => ({ name, register() {} });
+const run = {
+  module: aModule('run'),
+  steps: { runStep: async () => ({}) },
+  control: { kill: async () => {}, pause: async () => {}, resume: async () => {}, paused: async () => false },
+  stepInputs: { forRunToken: async () => null, forSession: async () => null },
+};
+
+function importer(over: Record<string, Record<string, unknown>> = {}): ModuleImporter {
+  const table: Record<string, Record<string, unknown>> = {
+    [MODULE_EXPORTS.intake.path]: { intakeModule: aModule('intake') },
+    [MODULE_EXPORTS.run.path]: { createRunParts: () => run },
+    [MODULE_EXPORTS.publish.path]: {
+      createPublisher: () => ({ checkout: async () => {}, publishStep: async () => {} }),
+    },
+    [MODULE_EXPORTS.review.path]: { reviewModule: () => aModule('review') },
+    [MODULE_EXPORTS.gates.path]: { createGates: () => ({ ciCheck: async () => {}, tier: () => {} }) },
+    ...over,
+  };
+  return async (path) => {
+    const m = table[path];
+    if (!m) throw new Error('not found');
+    return m;
+  };
+}
+
+describe('defaultServiceParts', () => {
+  it('assembles WP-11..14 from their exports', async () => {
+    const parts = await defaultServiceParts(importer())(ctx);
+    expect(parts.modules.map((m) => m.name)).toEqual(['intake', 'run', 'review']);
+    expect(parts.steps).toBe(run.steps);
+    expect(parts.control).toBe(run.control);
+    expect(parts.stepInputs).toBe(run.stepInputs);
+  });
+
+  it('adds an optional publish module', async () => {
+    const parts = await defaultServiceParts(
+      importer({
+        [MODULE_EXPORTS.publish.path]: {
+          createPublisher: () => ({ checkout: async () => {}, publishStep: async () => {} }),
+          publishModule: aModule('publish'),
+        },
+      }),
+    )(ctx);
+    expect(parts.modules.map((m) => m.name)).toContain('publish');
+  });
+
+  it('fails closed on a missing folder, export or method', async () => {
+    await expect(defaultServiceParts(importer({ [MODULE_EXPORTS.review.path]: {} }))(ctx)).rejects.toThrow(
+      /does not export reviewModule/,
+    );
+    await expect(
+      defaultServiceParts(importer({ [MODULE_EXPORTS.gates.path]: { createGates: () => ({ tier: () => {} }) } }))(ctx),
+    ).rejects.toBeInstanceOf(ModuleWiringError);
+    await expect(
+      defaultServiceParts(async (p) => {
+        if (p === MODULE_EXPORTS.run.path) throw new Error('missing');
+        return importer()(p);
+      })(ctx),
+    ).rejects.toThrow(/could not be loaded/);
+  });
+
+  it('imports a module folder relative to wiring.ts', async () => {
+    const intake = await importServiceModule(MODULE_EXPORTS.intake.path);
+    expect((intake.intakeModule as Module | undefined)?.name).toBe('intake');
+  });
+});

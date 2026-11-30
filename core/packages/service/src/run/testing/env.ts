@@ -1,0 +1,437 @@
+// Test support for the run module (WP-12): a fresh Postgres database per test file (the real
+// store on dev-pg), the seams fakes for sandbox, harness and forge, stub Publisher and Gates
+// (WP-13, WP-14), and a recording Http. Test code only.
+import { randomBytes } from 'node:crypto';
+import { readdir, readlink, realpath } from 'node:fs/promises';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { createRequire } from 'node:module';
+import { tmpdir } from 'node:os';
+import { join, resolve, sep } from 'node:path';
+import type { Readable } from 'node:stream';
+import { fileURLToPath } from 'node:url';
+import {
+  type ActionInput,
+  type ActionOutput,
+  ACTIONS,
+  type Actor,
+  briefSha256,
+  type DraftBrief,
+  type EffectiveConfig,
+  type HttpActionName,
+  mask,
+  ownerActor,
+  type Repo,
+  type Run,
+  type Store,
+  type WorkItem,
+} from '@asf/api';
+import { corePack } from '@asf/pack-core';
+import { readTar, type TarEntry, tarFromEntries } from '@asf/seams';
+import { FakeClock, FakeForge, FakeHarness, FakeSandbox, fakeRepo, fakeSeatRoute } from '@asf/seams/fakes';
+import { migrate, openStore } from '@asf/store';
+import type {
+  ActionHandler,
+  AppliedConfig,
+  Caller,
+  CiCheckResult,
+  Gates,
+  Http,
+  PublishResult,
+  Publisher,
+  ServiceConfig,
+  ServiceContext,
+  ServiceLogger,
+} from '../../context.js';
+import { createRunModule, type RunModule, type RunModuleOptions } from '../index.js';
+
+// `pg` is a dependency of @asf/store, not of the service: load it from there (test code only).
+interface PgClient {
+  connect(): Promise<void>;
+  query(sql: string): Promise<unknown>;
+  end(): Promise<void>;
+}
+const storeManifest = fileURLToPath(new URL('../../../node_modules/@asf/store/package.json', import.meta.url));
+const pg = createRequire(storeManifest)('pg') as { Client: new (o: { connectionString: string }) => PgClient };
+
+const baseUrl = process.env.DATABASE_URL;
+if (!baseUrl && process.env.CI) throw new Error('DATABASE_URL must be set in CI');
+export const hasDatabase = Boolean(baseUrl);
+
+function urlFor(database: string): string {
+  const url = new URL(baseUrl ?? '');
+  url.pathname = `/${database}`;
+  return url.toString();
+}
+
+async function admin(sql: string): Promise<void> {
+  const c = new pg.Client({ connectionString: urlFor('postgres') });
+  await c.connect();
+  try {
+    await c.query(sql);
+  } finally {
+    await c.end();
+  }
+}
+
+export interface TestDb {
+  store: Store;
+  drop(): Promise<void>;
+}
+
+export async function freshDatabase(tag: string): Promise<TestDb> {
+  const name = `asf_wp12_${tag}_${randomBytes(5).toString('hex')}`;
+  await admin(`CREATE DATABASE ${name}`);
+  const url = urlFor(name);
+  await migrate({ databaseUrl: url });
+  const store = await openStore({ databaseUrl: url, poolMax: 6 });
+  return {
+    store,
+    async drop() {
+      await store.close().catch(() => undefined);
+      await admin(`DROP DATABASE IF EXISTS ${name} WITH (FORCE)`);
+    },
+  };
+}
+
+// ---- fixtures ----
+
+export const OWNER = { login: 'owner', id: 1001 } as const; // FakeForge's default owner
+export const OWNER_ACTOR: Actor = ownerActor(OWNER.id, 'cli');
+export const PIN = '2.1.332'; // FakeHarness's default `--version`
+export const MODEL_ID = 'claude-model-mid';
+export const SHA_C = 'c'.repeat(40);
+export const DAY = 24 * 60 * 60 * 1000;
+
+export const BRIEF: DraftBrief = {
+  route: 'direct',
+  title: 'Add a --json flag to export',
+  intent: 'BRIEF-INTENT-MARKER: the export command prints JSON when --json is given.',
+  acceptance: ['`export --json` prints valid JSON'],
+  questions: [],
+};
+
+export const APP_FILES: Record<string, string> = {
+  'README.md': '# app\n',
+  'src/a.ts': 'export const a = 1;\n',
+  '.claude/settings.json': '{"permissions":{}}\n',
+};
+
+export function effectiveConfig(repo: Repo, over: Partial<EffectiveConfig['runner']> = {}): EffectiveConfig {
+  return {
+    commit: SHA_C,
+    runner: {
+      harness: { type: 'claude-code', version: PIN },
+      model: 'tier/coding-mid',
+      maxTurns: 60,
+      timeoutMinutes: 45,
+      ...over,
+    },
+    lane: { name: 'development', triggers: ['request'], agent: 'core:implementer', intake: 'core:triage', maxOpenPRs: 2 },
+    attended: null,
+    apps: { 'my-app': { repo } },
+    policy: {
+      name: 'local',
+      apps: { 'my-app': { triggers: ['request'] } },
+      areas: [],
+      approveMerge: { maxLines: 200, require: ['factory/verify'] },
+      ceilings: { maxTurns: 80, timeoutMinutes: 60, maxOpenPRs: 3, models: ['tier/coding-mid'] },
+      deny: ['.env*', 'secrets/**'],
+    },
+    models: { provider: 'anthropic', plan: 'seat', tiers: { 'tier/coding-mid': MODEL_ID } },
+  };
+}
+
+export function caller(door: 'cli' | 'slack' = 'cli'): Caller {
+  return { door, owner: { ...OWNER }, actor: ownerActor(OWNER.id, door) };
+}
+
+// ---- recorders and stubs ----
+
+export class RecordingHttp implements Http {
+  private readonly handlers = new Map<HttpActionName, ActionHandler<HttpActionName>>();
+  handle<N extends HttpActionName>(name: N, handler: ActionHandler<N>): void {
+    this.handlers.set(name, handler as unknown as ActionHandler<HttpActionName>);
+  }
+  /** Calls a handler with validated input and validates its output against the catalogue. */
+  async call<N extends HttpActionName>(name: N, input: ActionInput<N>, c: Caller = caller()): Promise<ActionOutput<N>> {
+    const h = this.handlers.get(name);
+    if (!h) throw new Error(`no handler for ${name}`);
+    const parsed = ACTIONS[name].input.parse(input) as ActionInput<N>;
+    const out = await (h as unknown as ActionHandler<N>)(parsed, c);
+    return ACTIONS[name].output.parse(out) as ActionOutput<N>;
+  }
+  names(): HttpActionName[] {
+    return [...this.handlers.keys()];
+  }
+}
+
+export class RecordingLog implements ServiceLogger {
+  readonly lines: { level: string; event: string; fields?: Record<string, unknown> }[] = [];
+  info(event: string, fields?: Record<string, string | number | boolean | null>): void {
+    this.lines.push({ level: 'info', event, ...(fields ? { fields } : {}) });
+  }
+  warn(event: string, fields?: Record<string, string | number | boolean | null>): void {
+    this.lines.push({ level: 'warn', event, ...(fields ? { fields } : {}) });
+  }
+  error(event: string, fields?: Record<string, string | number | boolean | null>): void {
+    this.lines.push({ level: 'error', event, ...(fields ? { fields } : {}) });
+  }
+}
+
+/** WP-13 stand-in: checkout from fixed files; publish records the worktree entries and "opens" a PR. */
+export class StubPublisher implements Publisher {
+  readonly published: { runId: string; stepId: string; entries: TarEntry[] }[] = [];
+  /** Files per commit; `default` for any other commit. */
+  readonly trees = new Map<string, Record<string, string>>();
+  next: PublishResult['kind'] | { refused: Extract<PublishResult, { kind: 'refused' }>['check'] } = 'published';
+  private pr = 0;
+
+  constructor(private readonly store: () => Store) {}
+
+  async checkout(i: { repo: Repo; commit: string; deny: readonly string[] }): Promise<Readable> {
+    const files = this.trees.get(i.commit) ?? APP_FILES;
+    const entries: TarEntry[] = Object.entries(files)
+      .filter(([p]) => !i.deny.some((d) => p.startsWith(d.replace(/\*+.*$/, ''))))
+      .map(([path, c]) => ({ path, type: 'file', content: Buffer.from(c) }));
+    return tarFromEntries(entries);
+  }
+
+  async publishStep(runId: string, stepId: string, worktree: Readable): Promise<PublishResult> {
+    const entries = await readTar(worktree);
+    this.published.push({ runId, stepId, entries });
+    if (this.next === 'unchanged') return { kind: 'unchanged' };
+    if (typeof this.next === 'object') return { kind: 'refused', check: this.next.refused, paths: [] };
+    this.pr += 1;
+    const head = 'd'.repeat(40);
+    const run = await this.store().updateRun(runId, { prNumber: this.pr, headSha: head });
+    return { kind: 'published', commit: head, changedPaths: [], prNumber: this.pr, branch: run.branch };
+  }
+}
+
+export class StubGates implements Gates {
+  ci: CiCheckResult | 'throw' = { passed: true, treeSha: 'e'.repeat(40), failures: [] };
+  calls = 0;
+  async ciCheck(_app: string): Promise<CiCheckResult> {
+    this.calls += 1;
+    if (this.ci === 'throw') throw new Error('forge down');
+    return this.ci;
+  }
+  tier(): ReturnType<Gates['tier']> {
+    return { tier: 'full-review', reasons: ['data-unavailable'] };
+  }
+}
+
+export class StubApplied implements AppliedConfig {
+  constructor(public config: EffectiveConfig | null) {}
+  current(): EffectiveConfig | null {
+    return this.config;
+  }
+  async refresh(): Promise<{ applied: boolean; commit: string; problems: [] }> {
+    return { applied: true, commit: this.config?.commit ?? SHA_C, problems: [] };
+  }
+  lastProblems(): [] {
+    return [];
+  }
+}
+
+// ---- the world ----
+
+export interface World {
+  db: TestDb;
+  store: Store;
+  ctx: ServiceContext;
+  run: RunModule;
+  http: RecordingHttp;
+  forge: FakeForge;
+  repo: Repo;
+  sandbox: FakeSandbox;
+  sandboxRoot: string;
+  harness: FakeHarness;
+  publisher: StubPublisher;
+  gates: StubGates;
+  applied: StubApplied;
+  clock: FakeClock;
+  log: RecordingLog;
+  config: ServiceConfig;
+  hostEnv: Record<string, string | undefined>;
+  close(): Promise<void>;
+}
+
+export async function makeWorld(
+  tag: string,
+  o: { config?: Partial<ServiceConfig>; module?: RunModuleOptions } = {},
+): Promise<World> {
+  const db = await freshDatabase(tag);
+  const forge = new FakeForge();
+  const repo = fakeRepo();
+  await forge.addRepo(repo, APP_FILES);
+  const sandboxRoot = await realpath(await mkdtemp(join(tmpdir(), 'asf-wp12-sb-')));
+  const sandbox = new FakeSandbox({ root: sandboxRoot });
+  const harness = new FakeHarness();
+  const applied = new StubApplied(effectiveConfig(repo));
+  const publisher = new StubPublisher(() => db.store);
+  const gates = new StubGates();
+  const clock = new FakeClock(new Date());
+  const log = new RecordingLog();
+  const hostEnv: Record<string, string | undefined> = {};
+  const config: ServiceConfig = {
+    controlRepo: repo,
+    owner: { ...OWNER },
+    githubApp: { appId: 1, clientId: 'Iv1.test', privateKeyPath: '/nonexistent/key.pem' },
+    postgres: { url: 'postgresql:///unused' },
+    vm: { sshTarget: 'unused', sshKeyPath: '/nonexistent' },
+    ports: { api: 7461, mcp: 7462 },
+    dailyRunCap: 10,
+    harnessBinaryPath: harness.binPath,
+    extraUsageOffConfirmedAt: '2026-11-30',
+    apiTokenPath: '/nonexistent/token',
+    workerId: 'worker-1',
+    environment: 'local',
+    ...o.config,
+  };
+  let ctx: ServiceContext | null = null;
+  const run = createRunModule({
+    ctx: () => {
+      if (!ctx) throw new Error('ctx not built');
+      return ctx;
+    },
+    executor: { backstopGraceMs: 3000 },
+    control: { killWaitMs: 15_000 },
+    ...o.module,
+  });
+  ctx = {
+    config,
+    store: db.store,
+    forge,
+    sandbox,
+    harness,
+    route: fakeSeatRoute,
+    telemetry: { startRun() {}, step() {}, generation() {}, event() {}, endRun() {} },
+    spec: {
+      load: () => ({ ok: false, problems: [] }),
+      checkModelMap: () => [],
+    },
+    pack: corePack,
+    clock,
+    mask,
+    steps: run.steps,
+    publisher,
+    control: run.control,
+    factory: applied,
+    gates,
+    stepInputs: run.stepInputs,
+    hostEnv,
+    log,
+  };
+  const http = new RecordingHttp();
+  run.module.register(ctx, http);
+  return {
+    db,
+    store: db.store,
+    ctx,
+    run,
+    http,
+    forge,
+    repo,
+    sandbox,
+    sandboxRoot,
+    harness,
+    publisher,
+    gates,
+    applied,
+    clock,
+    log,
+    config,
+    hostEnv,
+    async close() {
+      await run.worker.whenIdle().catch(() => undefined);
+      await sandbox.cleanup().catch(() => undefined);
+      harness.cleanup();
+      await forge.cleanup().catch(() => undefined);
+      await db.drop();
+      await rm(sandboxRoot, { recursive: true, force: true });
+    },
+  };
+}
+
+/** An item through triage and accept: a queued run on `my-app` at the repo's head. */
+export async function queuedRun(w: World, brief: DraftBrief = BRIEF): Promise<{ item: WorkItem; run: Run }> {
+  const item = await w.store.createWorkItem({
+    app: 'my-app',
+    requesterId: OWNER.id,
+    requesterLogin: OWNER.login,
+    maskedRequestText: 'please add a json flag',
+    textExpiresAt: new Date(Date.now() + 30 * DAY),
+    actor: OWNER_ACTOR,
+  });
+  const draft = await w.store.insertDraftBrief({
+    workItemId: item.id,
+    body: brief,
+    sha256: briefSha256(brief),
+    expiresAt: new Date(Date.now() + 14 * DAY),
+    actor: 'service',
+  });
+  const head = await w.forge.defaultBranch(w.repo);
+  const { run } = await w.store.acceptBrief({
+    briefId: draft.id,
+    version: draft.version,
+    sha256: draft.sha256,
+    acceptedBy: OWNER.id,
+    at: new Date(),
+    run: {
+      workItemId: item.id,
+      app: 'my-app',
+      lane: 'development',
+      agent: 'core:implementer',
+      route: 'seat',
+      spendNote: 'seat, uncounted',
+      isolationDelivered: 'poc-vm',
+      egressDelivered: 'open',
+      harnessType: 'claude-code',
+      harnessVersion: PIN,
+      modelTier: 'tier/coding-mid',
+      modelId: MODEL_ID,
+      factoryCommit: SHA_C,
+      appCommit: head.sha,
+      branch: `factory/${item.key}-pending`,
+    },
+    actor: OWNER_ACTOR,
+  });
+  const fixed = await w.store.updateRun(run.id, { branch: `factory/${item.key}-${run.id}` });
+  return { item: (await w.store.getWorkItem(item.id)) ?? item, run: fixed };
+}
+
+// ---- processes ----
+
+/** PIDs of every process whose cwd is inside `dir` (Linux `/proc`). */
+export async function pidsUnder(dir: string): Promise<number[]> {
+  let names: string[];
+  try {
+    names = await readdir('/proc');
+  } catch {
+    return [];
+  }
+  const root = resolve(dir);
+  const out: number[] = [];
+  for (const n of names) {
+    if (!/^\d+$/.test(n) || Number(n) === process.pid) continue;
+    try {
+      const cwd = await readlink(`/proc/${n}/cwd`);
+      if (cwd === root || cwd.startsWith(root + sep)) out.push(Number(n));
+    } catch {
+      // gone or not ours
+    }
+  }
+  return out;
+}
+
+/** Polls `fn` every 25 ms until it returns a truthy value or `ms` passes. */
+export async function until<T>(fn: () => Promise<T>, ms = 10_000): Promise<T> {
+  const end = Date.now() + ms;
+  for (;;) {
+    const v = await fn();
+    if (v) return v;
+    if (Date.now() > end) throw new Error('timed out waiting');
+    await new Promise((r) => setTimeout(r, 25));
+  }
+}

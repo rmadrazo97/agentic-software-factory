@@ -1,0 +1,275 @@
+// `startService` end to end on real Postgres (skipped without DATABASE_URL), with the seams fakes
+// for forge, sandbox and harness, and stub WP-11..14 parts. Covers the start-up checks, the
+// routes, the `config` action, the protected-head apply on the real store (acceptance: the last
+// valid version survives a bad commit; a changed tier ID is refused) and health.
+import { execFile } from 'node:child_process';
+import { randomBytes } from 'node:crypto';
+import { existsSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { promisify } from 'node:util';
+import { ApiError, createApiClient, DOOR_HEADER, type HttpActionName, type Repo, type Store } from '@asf/api';
+import { corePack } from '@asf/pack-core';
+import { FakeForge, FakeHarness, FakeSandbox, fakeSeatRoute } from '@asf/seams/fakes';
+import { migrate, openStore } from '@asf/store';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { parseServiceConfig } from './config.js';
+import {
+  ACTION_OWNERS,
+  type ActionHandler,
+  type Module,
+  type RunningService,
+  type ServiceConfig,
+  type ServiceLogger,
+} from './context.js';
+import type { ServiceParts } from './loop.js';
+import { type CoreContext, ServiceStartError, startService } from './main.js';
+
+const run = promisify(execFile);
+const baseUrl = process.env.DATABASE_URL;
+if (!baseUrl && process.env.CI) throw new Error('DATABASE_URL must be set in CI');
+
+const PG_BIN = [process.env.PG_BIN, '/usr/lib/postgresql/16/bin', '/opt/homebrew/opt/postgresql@16/bin'].find(
+  (d): d is string => typeof d === 'string' && existsSync(join(d, 'psql')),
+);
+const psql = (url: string, sql: string) => run(PG_BIN ? join(PG_BIN, 'psql') : 'psql', ['-qAt', '-d', url, '-c', sql]);
+const urlFor = (db: string) => {
+  const u = new URL(baseUrl ?? '');
+  u.pathname = `/${db}`;
+  return u.toString();
+};
+
+const FIXTURE = fileURLToPath(new URL('../../spec/src/testing/fixtures/v0.1/.factory/', import.meta.url));
+const read = (p: string) => readFileSync(join(FIXTURE, p), 'utf8');
+const GOOD_FILES = {
+  '.factory/factory.yaml': read('factory.yaml'),
+  '.factory/policies/local.yaml': read('policies/local.yaml'),
+  '.factory/models.yaml': read('models.yaml'),
+};
+const OWNER = { login: 'owner', id: 1001 };
+const REPO: Repo = { owner: 'owner', name: 'my-app' };
+const TOKEN = randomBytes(32).toString('base64url');
+const quiet: ServiceLogger = { info() {}, warn() {}, error() {} };
+
+const dbName = `asf_wp10_main_${randomBytes(5).toString('hex')}`;
+let dbUrl = '';
+
+describe.skipIf(!baseUrl)('startService', () => {
+  beforeAll(async () => {
+    await psql(urlFor('postgres'), `CREATE DATABASE ${dbName}`);
+    dbUrl = urlFor(dbName);
+    await migrate({ databaseUrl: dbUrl });
+  }, 60_000);
+  afterAll(async () => {
+    if (baseUrl) await psql(urlFor('postgres'), `DROP DATABASE IF EXISTS ${dbName} WITH (FORCE)`);
+  });
+
+  let forge: FakeForge;
+  let sandbox: FakeSandbox;
+  let store: Store;
+  let svc: RunningService | null;
+  let ticks: string[];
+
+  beforeEach(async () => {
+    forge = new FakeForge({ owner: OWNER });
+    await forge.addRepo(REPO, { ...GOOD_FILES, 'README.md': 'app\n' });
+    sandbox = new FakeSandbox();
+    store = await openStore({ databaseUrl: dbUrl });
+    svc = null;
+    ticks = [];
+  });
+  afterEach(async () => {
+    await svc?.stop();
+    await store.close();
+    await sandbox.cleanup();
+    await forge.cleanup();
+  });
+
+  const config = (over: Partial<Record<string, unknown>> = {}): ServiceConfig =>
+    parseServiceConfig({
+      controlRepo: REPO,
+      owner: OWNER,
+      githubApp: { appId: 1, clientId: 'Iv1.test', privateKeyPath: '/nonexistent/app.pem' },
+      postgres: { url: dbUrl },
+      vm: { sshTarget: 'asf-ctl@vm', sshKeyPath: '/nonexistent/key' },
+      ports: { api: 0, mcp: 0 },
+      harnessBinaryPath: '/opt/asf/harness/2.1.7/claude',
+      extraUsageOffConfirmedAt: '2026-11-30',
+      apiTokenPath: '/nonexistent/api-token',
+      ...over,
+    });
+
+  /** Stub WP-11..14: every action they own answers `refused`; ticks are recorded. */
+  function parts(omit: HttpActionName[] = []): ServiceParts {
+    const owned = (name: Module['name']): Module => ({
+      name,
+      register(_ctx, http) {
+        for (const [action, owner] of Object.entries(ACTION_OWNERS) as [HttpActionName, string][]) {
+          if (owner !== name || omit.includes(action)) continue;
+          const h: ActionHandler<HttpActionName> = async () => {
+            throw new ApiError('refused', 'stub', 'stub');
+          };
+          http.handle(action, h);
+        }
+      },
+      async tick() {
+        ticks.push(name);
+      },
+    });
+    return {
+      modules: [owned('intake'), owned('run'), owned('review')],
+      steps: { runStep: async () => Promise.reject(new Error('unused')) },
+      control: { kill: async () => {}, pause: async () => {}, resume: async () => {}, paused: async () => false },
+      stepInputs: { forRunToken: async () => null, forSession: async () => null },
+      publisher: {
+        checkout: async () => Promise.reject(new Error('unused')),
+        publishStep: async () => Promise.reject(new Error('unused')),
+      },
+      gates: {
+        ciCheck: async () => ({ passed: true, treeSha: 'd'.repeat(40), failures: [] }),
+        tier: () => ({ tier: 'full-review', reasons: [] }),
+      },
+    };
+  }
+
+  const start = async (o: { version?: string; omit?: HttpActionName[]; cfg?: ServiceConfig } = {}) =>
+    startService(
+      o.cfg ?? config(),
+      {
+        forge,
+        sandbox,
+        harness: new FakeHarness({ version: o.version ?? '2.1.7' }),
+        route: fakeSeatRoute,
+        apiToken: TOKEN,
+        hostEnv: {},
+      },
+      { parts: () => parts(o.omit), loop: { auto: false }, store, log: quiet },
+    );
+  const cli = (s: RunningService) => createApiClient({ baseUrl: s.apiUrl, apiToken: TOKEN, door: { kind: 'cli' } });
+
+  it('starts on loopback, applies the protected head and serves config with the session kit', async () => {
+    svc = await start();
+    expect(svc.apiUrl).toMatch(/^http:\/\/127\.0\.0\.1:\d+$/);
+    expect(svc.mcpUrl).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/mcp$/);
+    const head = (await forge.defaultBranch(REPO)).sha;
+    const view = await cli(svc).config({});
+    expect(view).toMatchObject({
+      controlRepo: REPO,
+      owner: OWNER,
+      appliedCommit: head,
+      lastFailedCommit: null,
+      problems: [],
+      apps: [{ name: 'my-app', repo: REPO, url: 'https://github.com/owner/my-app' }],
+      runner: { harnessVersion: '2.1.7', modelTier: 'tier/coding-mid', modelId: 'model-id-from-setup' },
+      lanes: { development: { maxOpenPRs: 2 }, attended: { maxOpenPRs: 2 } },
+      dailyRunCap: 10,
+      paused: false,
+      session: { kitText: corePack.sessionKitText, mcpUrl: svc.mcpUrl },
+    });
+    // The MCP door is up and refuses a call without a token.
+    const mcp = await fetch(svc.mcpUrl, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: '{}',
+    });
+    expect(mcp.status).toBeGreaterThanOrEqual(400);
+  });
+
+  it('health reports Postgres, the harness pin and the VM probe', async () => {
+    svc = await start();
+    const h = await (svc.ctx as CoreContext).health.report();
+    expect(h.postgres).toEqual({ status: 'ok' });
+    expect(h.vm).toEqual({ status: 'ok' });
+    expect(h.harnessPin).toEqual({ status: 'ok', pinned: '2.1.7', found: '2.1.7' });
+    expect(h.config.status).toBe('ok');
+    expect(h.ciCheck).toEqual([{ app: 'my-app', status: 'ok', failures: [] }]);
+    expect(await sandbox.list()).toEqual([]);
+  });
+
+  it('starts with a wrong pin but shows it failed', async () => {
+    svc = await start({ version: '2.1.9' });
+    const h = await (svc.ctx as CoreContext).health.report();
+    expect(h.harnessPin).toEqual({ status: 'fail', rule: 'harness-version', pinned: '2.1.7', found: '2.1.9' });
+  });
+
+  it('keeps the last valid version on a bad commit and refuses a changed tier ID (real store)', async () => {
+    svc = await start();
+    const good = (await forge.defaultBranch(REPO)).sha;
+    const bad = await forge.pushAs(REPO, 'main', { authorId: OWNER.id, files: { '.factory/factory.yaml': 'kind: [' } });
+    const afterBad = await cli(svc).config({ refresh: true });
+    expect(afterBad.appliedCommit).toBe(good);
+    expect(afterBad.lastFailedCommit).toBe(bad);
+    expect(afterBad.problems.length).toBeGreaterThan(0);
+    expect(svc.ctx.factory.current()?.commit).toBe(good);
+
+    const changed = await forge.pushAs(REPO, 'main', {
+      authorId: OWNER.id,
+      files: {
+        '.factory/factory.yaml': GOOD_FILES['.factory/factory.yaml'],
+        '.factory/models.yaml': 'provider: anthropic\nplan: seat\ntiers: { tier/coding-mid: another-model }\n',
+      },
+    });
+    const afterChange = await cli(svc).config({ refresh: true });
+    expect(afterChange.appliedCommit).toBe(good);
+    expect(afterChange.lastFailedCommit).toBe(changed);
+    expect(afterChange.problems.map((p) => p.rule)).toEqual(['model-map.tier-changed']);
+    expect(afterChange.runner?.modelId).toBe('model-id-from-setup');
+    const state = await store.getFactoryState();
+    expect(state).toMatchObject({ appliedCommit: good, lastFailedCommit: changed });
+    expect(state.modelMap).toEqual({ 'tier/coding-mid': 'model-id-from-setup' });
+    const events = (await store.listLog({})).map((e) => e.event);
+    expect(events.filter((e) => e === 'config.refused')).toHaveLength(2);
+
+    const h = await (svc.ctx as CoreContext).health.report();
+    expect(h.config).toMatchObject({ status: 'fail', rule: 'config-invalid', appliedCommit: good });
+  });
+
+  it('ticks core and then the modules in order', async () => {
+    svc = await start();
+    await svc.tick();
+    expect(ticks).toEqual(['intake', 'run', 'review']);
+  });
+
+  it('refuses accept through the Slack door and logs it', async () => {
+    svc = await start();
+    const res = await fetch(`${svc.apiUrl}/v1/accept`, {
+      method: 'POST',
+      headers: { authorization: `Bearer ${TOKEN}`, [DOOR_HEADER]: 'slack', 'content-type': 'application/json' },
+      body: JSON.stringify({
+        key: 'ASF-1',
+        confirmKey: 'ASF-1',
+        version: 1,
+        sha256: 'a'.repeat(64),
+        userToken: 'ghu_x',
+      }),
+    });
+    expect(res.status).toBe(403);
+    const rows = (await store.listLog({})).filter((e) => e.event === 'brief.refused');
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({ data: { check: 'door' }, actor: 'owner:1001@slack', decision: 'refused' });
+  });
+
+  it('refuses to start when an action has no handler', async () => {
+    await expect(start({ omit: ['needsYou'] })).rejects.toMatchObject({ name: 'ServiceStartError', code: 'routes' });
+  });
+
+  it('refuses to start when Postgres is unreachable', async () => {
+    const cfg = config({ postgres: { url: 'postgresql://asf@localhost:1/asf?host=/nonexistent-socket-dir' } });
+    await expect(
+      startService(
+        cfg,
+        { forge, sandbox, harness: new FakeHarness(), route: fakeSeatRoute, apiToken: TOKEN },
+        { parts: () => parts(), loop: { auto: false }, log: quiet },
+      ),
+    ).rejects.toBeInstanceOf(ServiceStartError);
+  });
+
+  it('stops: the API no longer answers', async () => {
+    svc = await start();
+    const url = svc.apiUrl;
+    await svc.stop();
+    await svc.stop();
+    svc = null;
+    await expect(fetch(`${url}/v1/config`, { method: 'POST' })).rejects.toThrow();
+  });
+});

@@ -8,7 +8,7 @@ import { file, rawTar, rawTarBuffer } from './testing/helpers.js';
 
 async function packWith(headers: Parameters<tar.Pack['entry']>[0][]): Promise<Readable> {
   const pack = tar.pack();
-  for (const h of headers) pack.entry(h);
+  for (const h of headers) pack.entry(h, Buffer.alloc(0));
   pack.finalize();
   const chunks: Buffer[] = [];
   for await (const c of pack) chunks.push(c as Buffer);
@@ -108,7 +108,12 @@ describe('inv-11: hostile tar entries are refused', () => {
       'bad-tar',
       'duplicate-path',
     ],
-    ['no end marker (truncated)', rawTar([{ name: 'a', type: '0', content: 'x' }], { endMarker: false }), 'bad-tar', 'no-end-marker'],
+    [
+      'no end marker (truncated)',
+      rawTar([{ name: 'a', type: '0', content: 'x' }], { endMarker: false }),
+      'bad-tar',
+      'no-end-marker',
+    ],
     ['empty stream', Readable.from([Buffer.alloc(0)]), 'bad-tar', 'no-end-marker'],
     ['garbage', Readable.from([Buffer.from('not a tar at all'.repeat(64))]), 'bad-tar', 'malformed'],
     [
@@ -117,7 +122,12 @@ describe('inv-11: hostile tar entries are refused', () => {
       'bad-tar',
       'malformed',
     ],
-    ['symlink with content', rawTar([{ name: 'l', type: '2', linkname: 'a', content: 'zz' }]), 'bad-tar', 'non-file-with-content'],
+    [
+      'symlink with content',
+      rawTar([{ name: 'l', type: '2', linkname: 'a', content: 'zz' }]),
+      'bad-tar',
+      'non-file-with-content',
+    ],
     [
       'pax-path traversal',
       () => packWith([{ name: 'x'.repeat(120).concat('/../../../escape'), type: 'file', size: 0 }]),

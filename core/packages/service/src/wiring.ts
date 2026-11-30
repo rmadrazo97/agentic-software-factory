@@ -72,14 +72,19 @@ export class ModuleWiringError extends Error {
   override readonly name = 'ModuleWiringError';
 }
 
-const defaultImporter: ModuleImporter = async (path) => (await import(path)) as Record<string, unknown>;
+/** Imports a module folder relative to this file (`dist/` in production, `src/` under Vitest). */
+export const importServiceModule: ModuleImporter = async (path) => (await import(path)) as Record<string, unknown>;
 
 function isModule(v: unknown): v is Module {
   return typeof v === 'object' && v !== null && typeof (v as Module).register === 'function';
 }
 
 function hasMethods<T>(v: unknown, methods: readonly string[], what: string): T {
-  if (typeof v !== 'object' || v === null || methods.some((m) => typeof (v as Record<string, unknown>)[m] !== 'function')) {
+  if (
+    typeof v !== 'object' ||
+    v === null ||
+    methods.some((m) => typeof (v as Record<string, unknown>)[m] !== 'function')
+  ) {
     throw new ModuleWiringError(`${what} does not implement ${methods.join(', ')}`);
   }
   return v as T;
@@ -106,7 +111,7 @@ function moduleFrom(v: unknown, ctx: () => ServiceContext, what: string): Module
  *   review/index.ts   reviewModule: Module (or a factory taking ctx)
  *   gates/index.ts    createGates(ctx): Gates
  */
-export function defaultServiceParts(importer: ModuleImporter = defaultImporter): ServicePartsFactory {
+export function defaultServiceParts(importer: ModuleImporter = importServiceModule): ServicePartsFactory {
   return async (ctx) => {
     const load = async (path: string) => {
       try {

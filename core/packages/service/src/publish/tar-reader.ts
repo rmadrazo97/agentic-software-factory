@@ -6,7 +6,6 @@
 // the size caps. A symlink is kept as a link (its target becomes the blob).
 import { posix } from 'node:path';
 import type { Readable } from 'node:stream';
-import { Transform } from 'node:stream';
 import tar from 'tar-stream';
 
 export interface TarLimits {
@@ -135,28 +134,12 @@ export function readWorktreeTar(source: Readable, limits: TarLimits = DEFAULT_TA
     const finish = (r: TarReadResult): void => {
       if (settled) return;
       settled = true;
-      if (!r.ok) {
-        source.unpipe();
-        source.destroy();
-        extract.destroy();
-      }
+      if (!r.ok) extract.destroy();
       resolve(r);
     };
     const fail = (err: unknown): void => {
       finish(err instanceof Refused ? err.refusal : refusal('bad-tar', 'malformed'));
     };
-
-    const counter = new Transform({
-      transform(chunk: Buffer, _enc, cb) {
-        streamBytes += chunk.length;
-        if (streamBytes > maxStreamBytes) {
-          cb(new Refused(refusal('too-large', 'stream-too-large')));
-          return;
-        }
-        tail = Buffer.concat([tail, chunk]).subarray(-1024);
-        cb(null, chunk);
-      },
-    });
 
     extract.on('entry', (header, body, next) => {
       try {
@@ -209,9 +192,7 @@ export function readWorktreeTar(source: Readable, limits: TarLimits = DEFAULT_TA
           entries.push({ kind: 'file', path: name, executable, content: Buffer.concat(chunks) });
           next();
         });
-        body.on('error', fail);
       } catch (err) {
-        body.resume();
         fail(err);
       }
     });
@@ -221,15 +202,31 @@ export function readWorktreeTar(source: Readable, limits: TarLimits = DEFAULT_TA
         finish(refusal('bad-tar', 'no-end-marker'));
         return;
       }
-      const shape = shapeProblem(entries);
-      finish(shape ?? { ok: true, entries });
+      finish(shapeProblem(entries) ?? { ok: true, entries });
     });
     extract.on('error', fail);
-    counter.on('error', (err) => {
-      fail(err);
-    });
-    source.on('error', () => fail(new Refused(refusal('bad-tar', 'stream-error'))));
-    source.pipe(counter).pipe(extract);
+
+    // Feed the parser by hand (the source may be a Node or a streamx stream), stopping at once on
+    // a refusal; leaving the loop early destroys the source.
+    (async () => {
+      for await (const c of source as AsyncIterable<unknown>) {
+        if (settled) return;
+        const chunk = Buffer.isBuffer(c) ? c : Buffer.from(c as Uint8Array);
+        streamBytes += chunk.length;
+        if (streamBytes > maxStreamBytes) {
+          finish(refusal('too-large', 'stream-too-large'));
+          return;
+        }
+        tail = Buffer.concat([tail.subarray(-1024), chunk.subarray(-1024)]).subarray(-1024);
+        if (!extract.write(chunk)) {
+          await new Promise<void>((resolveDrain) => {
+            extract.once('drain', resolveDrain);
+            extract.once('close', resolveDrain);
+          });
+        }
+      }
+      if (!settled) extract.end(undefined);
+    })().catch(() => fail(new Refused(refusal('bad-tar', 'stream-error'))));
   });
 }
 

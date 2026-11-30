@@ -15,7 +15,14 @@ e:
   g: null
 h:
 `;
-    expect(parseYamlLite(text)).toEqual({ a: 1, b: 'two # not a comment', c: "it's", d: true, e: { f: ['x:y', 'z'], g: null }, h: null });
+    expect(parseYamlLite(text)).toEqual({
+      a: 1,
+      b: 'two # not a comment',
+      c: "it's",
+      d: true,
+      e: { f: ['x:y', 'z'], g: null },
+      h: null,
+    });
   });
 
   it('empty input is null', () => {

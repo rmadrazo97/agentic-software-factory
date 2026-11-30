@@ -92,9 +92,7 @@ export const ServiceConfigSchema = z
           }),
       })
       .strict(),
-    vm: z
-      .object({ sshTarget: z.string().regex(/^[A-Za-z0-9._-]+@[A-Za-z0-9._-]+$/), sshKeyPath: absPath })
-      .strict(),
+    vm: z.object({ sshTarget: z.string().regex(/^[A-Za-z0-9._-]+@[A-Za-z0-9._-]+$/), sshKeyPath: absPath }).strict(),
     ports: z.object({ api: port, mcp: port }).strict().default({ api: DEFAULT_PORTS.api, mcp: DEFAULT_PORTS.mcp }),
     dailyRunCap: z.number().int().min(0).max(1000).default(10),
     harnessBinaryPath: absPath,
@@ -124,7 +122,8 @@ export function parseServiceConfig(raw: unknown): ServiceConfig {
     const fields = [...new Set(r.error.issues.map((i) => i.path.join('.') || '(root)'))];
     const notOwner = r.error.issues.some((i) => i.path[0] === 'controlRepo' && i.code === 'custom');
     const pg = r.error.issues.some((i) => i.path[0] === 'postgres' && i.code === 'custom');
-    if (notOwner) throw new ServiceConfigError('not-owner-repo', 'the control repo is not in the owner account', fields);
+    if (notOwner)
+      throw new ServiceConfigError('not-owner-repo', 'the control repo is not in the owner account', fields);
     if (pg) throw new ServiceConfigError('postgres-url', 'postgres must be local, with no password in the URL', fields);
     throw new ServiceConfigError('invalid', `service config invalid: ${fields.join(', ')}`, fields);
   }

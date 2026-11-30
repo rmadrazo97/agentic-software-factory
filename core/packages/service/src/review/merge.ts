@@ -1,8 +1,8 @@
 // Merge by the App (plan §12 "Merge"; D12): only on an approval whose author is the configured
 // owner and whose commit is the head, with no CI check pending or failing and the pull request
 // mergeable. The forge's `merge` also takes the expected head, so a push in between refuses it.
-import { type LogEventData, maskLine, type Pr, type Repo, type Run, StoreConflictError, type WorkItem } from '@asf/api';
-import { ForgeError } from '@asf/seams';
+import { type LogEventData, maskLine, type Repo, type Run, StoreConflictError, type WorkItem } from '@asf/api';
+import { ForgeError, type Pr } from '@asf/seams';
 import type { ServiceContext } from '../context.js';
 import { type Check, ciState } from './rules.js';
 import { runRow, SERVICE } from './steps.js';

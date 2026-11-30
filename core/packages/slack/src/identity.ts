@@ -11,7 +11,10 @@ export type DropReason = (typeof DROP_REASONS)[number];
 export const IGNORE_REASONS = ['bot', 'subtype', 'file', 'thread', 'no-event-id', 'duplicate', 'empty'] as const;
 export type IgnoreReason = (typeof IGNORE_REASONS)[number];
 
-export type Verdict = { kind: 'accept' } | { kind: 'drop'; reason: DropReason } | { kind: 'ignore'; reason: IgnoreReason };
+export type Verdict =
+  | { kind: 'accept' }
+  | { kind: 'drop'; reason: DropReason }
+  | { kind: 'ignore'; reason: IgnoreReason };
 
 export function checkIdentity(m: InboundMessage, pin: SlackPin, dmChannelId: string): Verdict {
   if (m.workspaceId !== pin.workspaceId || m.externalShared || m.otherTeamIds.some((t) => t !== pin.workspaceId)) {

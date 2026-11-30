@@ -70,7 +70,14 @@ function envelope(eventId: string, event: Record<string, unknown>, teamId: strin
     type: 'event_callback',
     event_id: eventId,
     event_time: 1764500000,
-    event: { type: 'message', channel: DM, user: PIN.userId, ts: `1764500000.${eventId}`, channel_type: 'im', ...event },
+    event: {
+      type: 'message',
+      channel: DM,
+      user: PIN.userId,
+      ts: `1764500000.${eventId}`,
+      channel_type: 'im',
+      ...event,
+    },
   };
 }
 

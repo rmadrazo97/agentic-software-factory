@@ -221,10 +221,16 @@ export async function startService(
     }
 
     let mcpUrl = mcpUrlFor(config.ports.mcp);
-    const core = coreModule(factory, health, () => mcpUrl, () => clock.now(), {
-      applyMs: options.applyEveryMs ?? DEFAULT_APPLY_EVERY_MS,
-      probeMs: options.probeEveryMs ?? DEFAULT_PROBE_EVERY_MS,
-    });
+    const core = coreModule(
+      factory,
+      health,
+      () => mcpUrl,
+      () => clock.now(),
+      {
+        applyMs: options.applyEveryMs ?? DEFAULT_APPLY_EVERY_MS,
+        probeMs: options.probeEveryMs ?? DEFAULT_PROBE_EVERY_MS,
+      },
+    );
     const modules = [core, ...parts.modules];
 
     const http: HttpApi = createHttpApi({

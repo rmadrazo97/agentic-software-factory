@@ -31,6 +31,8 @@ export function ownerMessage(text: string, over: Partial<InboundMessage> = {}): 
 
 export class FakeSlack implements SlackPort {
   readonly posts: string[] = [];
+  /** Every post ever made (`take` does not clear it). */
+  readonly history: string[] = [];
   started = false;
   stopped = false;
   private handler: MessageHandler | null = null;
@@ -50,6 +52,7 @@ export class FakeSlack implements SlackPort {
       throw new Error('fake post failure');
     }
     this.posts.push(text);
+    this.history.push(text);
   }
 
   async stop(): Promise<void> {
