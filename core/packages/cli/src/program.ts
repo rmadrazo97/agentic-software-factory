@@ -4,7 +4,14 @@ import { ApiError, WorkItemKeySchema } from '@asf/api';
 import { Command, CommanderError, InvalidArgumentError } from 'commander';
 import { ZodError } from 'zod';
 import { acceptCommand, requestCommand } from './commands/accept.js';
-import { configCommand, killCommand, needsYouCommand, pauseCommand, resumeCommand, retryCommand } from './commands/control.js';
+import {
+  configCommand,
+  killCommand,
+  needsYouCommand,
+  pauseCommand,
+  resumeCommand,
+  retryCommand,
+} from './commands/control.js';
 import { logoutCommand, startCommand, upCommand, validateCommand } from './commands/local.js';
 import { statusCommand } from './commands/status.js';
 import { type Connection, connect } from './connect.js';
@@ -140,9 +147,7 @@ export function buildProgram(deps: CliDeps, setResult: (code: ExitCode) => void)
     .description('The applied .factory configuration')
     .option('--refresh', 'read the control repo’s protected head now')
     .option('--json', 'print the answer as JSON')
-    .action(
-      run(async (o: { refresh?: boolean; json?: boolean }) => configCommand(deps, (await api()).client, o)),
-    );
+    .action(run(async (o: { refresh?: boolean; json?: boolean }) => configCommand(deps, (await api()).client, o)));
 
   program
     .command('validate')

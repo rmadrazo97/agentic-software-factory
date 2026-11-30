@@ -162,9 +162,8 @@ export async function getRunningStep(db: Db): Promise<RunStep | null> {
 
 export async function findRunningStepByTokenHash(db: Db, hash: string): Promise<RunStep | null> {
   if (!HASH.test(hash)) return null;
-  const rows = await db.query(
-    `SELECT ${STEP_COLUMNS} FROM run_steps WHERE state = 'running' AND mcp_token_hash = $1`,
-    [hash],
-  );
+  const rows = await db.query(`SELECT ${STEP_COLUMNS} FROM run_steps WHERE state = 'running' AND mcp_token_hash = $1`, [
+    hash,
+  ]);
   return rows[0] ? toStep(rows[0]) : null;
 }

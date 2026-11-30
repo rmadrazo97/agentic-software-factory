@@ -1,0 +1,497 @@
+// The GitHub App forge adapter (C9, plan §4, §11). REST through Octokit as the App's
+// installation (one token per repository); git over HTTPS for the mirror and `factory/**` pushes.
+// The service polls: there is no webhook (the App's webhook is inactive).
+import { existsSync } from 'node:fs';
+import { mkdir } from 'node:fs/promises';
+import { dirname, join } from 'node:path';
+import type { BranchRules, Forge, ForgeCheckStatus, Pr, Repo, Review } from '@asf/seams';
+import { ForgeError, git, revParse } from '@asf/seams';
+import { AppAuth, type Kit, makeKit } from './auth.js';
+import { call, githubMessage, statusOf, toForgeError } from './errors.js';
+import { GitTransport } from './git-transport.js';
+import {
+  type BypassView,
+  type CheckRunLike,
+  mapBranchRules,
+  mapPull,
+  mapReview,
+  mergeChecks,
+  type StatusLike,
+} from './mapping.js';
+import { checkRepo, isFactoryBranch, isSha, isTreePath, isValidBranchName } from './names.js';
+import { type GitHubForgeOptions, type ResolvedOptions, resolveOptions } from './options.js';
+
+/** GitHub's limits on text fields; longer text is cut, not refused (the service masks before). */
+export const TEXT_LIMITS = { title: 256, body: 65536, statusDescription: 140, commitTitle: 250 } as const;
+/** At most this many pages (100 each) of activity are read to find who pushed a branch. */
+const ACTIVITY_PAGES = 3;
+
+function cut(s: string, n: number): string {
+  return s.length <= n ? s : s.slice(0, n);
+}
+
+const TOKEN_RE = /^[A-Za-z0-9_]{8,255}$/;
+
+export class GitHubForge implements Forge {
+  private readonly o: ResolvedOptions;
+  private readonly auth: AppAuth;
+  private readonly transport: GitTransport;
+  private readonly userKit: Kit;
+  private readonly locks = new Map<string, Promise<unknown>>();
+
+  constructor(options: GitHubForgeOptions) {
+    this.o = resolveOptions(options);
+    this.auth = new AppAuth(this.o);
+    this.transport = new GitTransport(this.o);
+    // A user token is tried once: no retry, no throttling queue holding it.
+    this.userKit = makeKit({ ...this.o, retries: 0, throttle: false }, null);
+  }
+
+  private kit(r: Repo): Kit {
+    return this.auth.repoKit(checkRepo(r));
+  }
+
+  private async withLock<T>(key: string, fn: () => Promise<T>): Promise<T> {
+    const prev = this.locks.get(key) ?? Promise.resolve();
+    const next = prev.then(fn, fn);
+    const settled = next.then(
+      () => undefined,
+      () => undefined,
+    );
+    this.locks.set(key, settled);
+    try {
+      return await next;
+    } finally {
+      if (this.locks.get(key) === settled) this.locks.delete(key);
+    }
+  }
+
+  // ---- git ----
+
+  private mirrorDir(r: Repo): string {
+    return join(this.o.mirrorRoot, r.owner.toLowerCase(), `${r.name.toLowerCase()}.git`);
+  }
+
+  async mirror(r: Repo): Promise<{ gitDir: string }> {
+    checkRepo(r);
+    const gitDir = this.mirrorDir(r);
+    return this.withLock(gitDir, async () => {
+      if (!existsSync(gitDir)) await mkdir(dirname(gitDir), { recursive: true, mode: 0o700 });
+      // Re-applied on every call: a mirror's config is never trusted to have kept hooks off.
+      await this.transport.initBare(gitDir);
+      await this.transport.fetchHeads(r, gitDir, await this.auth.installationToken(r));
+      return { gitDir };
+    });
+  }
+
+  /** Makes sure `sha` is in the mirror (fetching it if needed) and returns the mirror. */
+  private async mirrorWith(r: Repo, sha: string): Promise<string> {
+    const gitDir = this.mirrorDir(r);
+    if (existsSync(gitDir) && (await revParse(gitDir, sha)) === sha) return gitDir;
+    await this.mirror(r);
+    if ((await revParse(gitDir, sha)) === sha) return gitDir;
+    const ok = await this.withLock(gitDir, async () =>
+      this.transport.fetchCommit(r, gitDir, sha, await this.auth.installationToken(r)),
+    );
+    if (!ok || (await revParse(gitDir, sha)) !== sha) throw new ForgeError('not-found', 'commit not in the mirror');
+    return gitDir;
+  }
+
+  async defaultBranch(r: Repo): Promise<{ name: string; sha: string }> {
+    const kit = this.kit(r);
+    const { data: repo } = await call('GET repository', () => kit.rest.repos.get({ owner: r.owner, repo: r.name }));
+    const name = repo.default_branch;
+    const sha = await this.refSha(r, name);
+    if (!sha) throw new ForgeError('not-found', 'empty repository');
+    return { name, sha };
+  }
+
+  /** The commit `refs/heads/<branch>` points at, or null when the branch does not exist. */
+  private async refSha(r: Repo, branch: string): Promise<string | null> {
+    const kit = this.kit(r);
+    try {
+      const { data } = await kit.rest.git.getRef({ owner: r.owner, repo: r.name, ref: `heads/${branch}` });
+      // A prefix match answers with a list; only an exact ref counts.
+      if (Array.isArray(data)) return null;
+      if (data.ref !== `refs/heads/${branch}` || data.object.type !== 'commit') return null;
+      return data.object.sha;
+    } catch (e) {
+      // 404: no such ref. 409: the repository is empty.
+      if (statusOf(e) === 404 || statusOf(e) === 409) return null;
+      throw toForgeError(e, 'GET ref');
+    }
+  }
+
+  async readProtected(r: Repo, paths: string[]): Promise<{ commit: string; files: Map<string, Buffer | null> }> {
+    const { sha } = await this.defaultBranch(r);
+    const gitDir = await this.mirrorWith(r, sha);
+    const files = new Map<string, Buffer | null>();
+    for (const p of paths) {
+      if (!isTreePath(p)) {
+        files.set(p, null);
+        continue;
+      }
+      const res = await git(['cat-file', 'blob', `${sha}:${p}`], { gitDir, check: false });
+      files.set(p, res.code === 0 ? res.stdoutBuffer : null);
+    }
+    return { commit: sha, files };
+  }
+
+  async push(r: Repo, gitDir: string, commit: string, branch: string, expectHead: string | null): Promise<void> {
+    checkRepo(r);
+    if (!isFactoryBranch(branch)) throw new ForgeError('refused-branch', 'the App pushes only to factory/**');
+    const sha = await revParse(gitDir, commit);
+    if (!sha) throw new ForgeError('not-found', 'commit not in the given repository');
+    const current = await this.refSha(r, branch);
+    if (current !== expectHead) throw new ForgeError('head-moved', 'the branch head moved');
+    if (current) {
+      const ff = await git(['merge-base', '--is-ancestor', current, sha], { gitDir, check: false });
+      if (ff.code !== 0) throw new ForgeError('not-fast-forward', 'not a fast-forward');
+    }
+    const outcome = await this.transport.push(r, gitDir, sha, branch, await this.auth.installationToken(r));
+    switch (outcome) {
+      case 'ok':
+        return;
+      case 'rejected-non-fast-forward':
+        // Our own check passed, so the branch moved between the check and the push.
+        throw new ForgeError('head-moved', 'the branch head moved');
+      case 'rejected-other':
+        throw new ForgeError('refused-branch', 'GitHub refused the push');
+      default:
+        throw new ForgeError('unavailable', 'push failed');
+    }
+  }
+
+  // ---- pull requests ----
+
+  private async findOpenPr(r: Repo, branch: string): Promise<number | null> {
+    const kit = this.kit(r);
+    const { data } = await call('GET pull requests', () =>
+      kit.rest.pulls.list({ owner: r.owner, repo: r.name, state: 'open', head: `${r.owner}:${branch}`, per_page: 10 }),
+    );
+    const own = data.filter((p) => p.head.ref === branch);
+    return own.length > 0 ? Math.min(...own.map((p) => p.number)) : null;
+  }
+
+  async openOrUpdatePR(r: Repo, i: { branch: string; title: string; body: string }): Promise<Pr> {
+    checkRepo(r);
+    if (!isFactoryBranch(i.branch)) throw new ForgeError('refused-branch', 'the App opens pull requests only from factory/**');
+    const kit = this.kit(r);
+    const title = cut(i.title, TEXT_LIMITS.title);
+    const body = cut(i.body, TEXT_LIMITS.body);
+    const update = async (n: number): Promise<Pr> => {
+      await call('PATCH pull request', () =>
+        kit.rest.pulls.update({ owner: r.owner, repo: r.name, pull_number: n, title, body }),
+      );
+      return this.getPR(r, n);
+    };
+    const existing = await this.findOpenPr(r, i.branch);
+    if (existing !== null) return update(existing);
+    const { name: base } = await this.defaultBranch(r);
+    try {
+      const { data } = await kit.rest.pulls.create({
+        owner: r.owner,
+        repo: r.name,
+        head: i.branch,
+        base,
+        title,
+        body,
+        draft: false,
+        maintainer_can_modify: false,
+      });
+      return this.getPR(r, data.number);
+    } catch (e) {
+      // 422 when a pull request for the branch appeared meanwhile: update that one.
+      if (statusOf(e) === 422) {
+        const again = await this.findOpenPr(r, i.branch);
+        if (again !== null) return update(again);
+        throw new ForgeError('not-found', 'GitHub refused the pull request (no such branch?)');
+      }
+      throw toForgeError(e, 'POST pull request');
+    }
+  }
+
+  async getPR(r: Repo, n: number): Promise<Pr> {
+    const kit = this.kit(r);
+    const { data: pull } = await call('GET pull request', () =>
+      kit.rest.pulls.get({ owner: r.owner, repo: r.name, pull_number: n }),
+    );
+    const files = await call('GET pull request files', () =>
+      kit.paginate(kit.rest.pulls.listFiles, { owner: r.owner, repo: r.name, pull_number: n, per_page: 100 }),
+    );
+    const { data: cmp } = await call('GET compare', () =>
+      kit.rest.repos.compareCommitsWithBasehead({
+        owner: r.owner,
+        repo: r.name,
+        basehead: `${pull.base.sha}...${pull.head.sha}`,
+        per_page: 1,
+      }),
+    );
+    return mapPull(pull, files, cmp.merge_base_commit.sha);
+  }
+
+  async listOpenPRs(r: Repo): Promise<Pr[]> {
+    const kit = this.kit(r);
+    const pulls = await call('GET pull requests', () =>
+      kit.paginate(kit.rest.pulls.list, { owner: r.owner, repo: r.name, state: 'open', per_page: 100 }),
+    );
+    const out: Pr[] = [];
+    for (const p of pulls) out.push(await this.getPR(r, p.number));
+    return out;
+  }
+
+  async listBranches(r: Repo): Promise<{ name: string; sha: string; authorId: number | null }[]> {
+    const kit = this.kit(r);
+    const branches = await call('GET branches', () =>
+      kit.paginate(kit.rest.repos.listBranches, { owner: r.owner, repo: r.name, per_page: 100 }),
+    );
+    const pushers = await this.pushers(r);
+    const out: { name: string; sha: string; authorId: number | null }[] = [];
+    for (const b of branches) {
+      const ref = `refs/heads/${b.name}`;
+      let authorId = pushers.get(`${ref} ${b.commit.sha}`) ?? null;
+      if (authorId === null) authorId = await this.commitAuthor(r, b.commit.sha);
+      out.push({ name: b.name, sha: b.commit.sha, authorId });
+    }
+    return out;
+  }
+
+  /**
+   * Who pushed each branch head: `"<ref> <after sha>"` → actor ID, from the repository activity
+   * list (newest first). *(verify: the activity API with an installation token.)* Unreadable
+   * activity gives an empty map, and the commit author is used instead.
+   */
+  private async pushers(r: Repo): Promise<Map<string, number>> {
+    const kit = this.kit(r);
+    const out = new Map<string, number>();
+    try {
+      let page = 0;
+      for await (const res of kit.paginate.iterator(kit.rest.repos.listActivities, {
+        owner: r.owner,
+        repo: r.name,
+        per_page: 100,
+        direction: 'desc',
+      })) {
+        for (const a of res.data) {
+          if (a.activity_type === 'branch_deletion' || !a.actor) continue;
+          const k = `${a.ref} ${a.after}`;
+          if (!out.has(k)) out.set(k, a.actor.id);
+        }
+        if (++page >= ACTIVITY_PAGES) break;
+      }
+    } catch (e) {
+      const s = statusOf(e);
+      if (s !== 403 && s !== 404) throw toForgeError(e, 'GET activity');
+    }
+    return out;
+  }
+
+  private async commitAuthor(r: Repo, sha: string): Promise<number | null> {
+    const kit = this.kit(r);
+    const { data } = await call('GET commit', () => kit.rest.repos.getCommit({ owner: r.owner, repo: r.name, ref: sha }));
+    return data.author && typeof data.author.id === 'number' ? data.author.id : null;
+  }
+
+  // ---- checks and statuses ----
+
+  async checks(r: Repo, sha: string): Promise<{ name: string; status: ForgeCheckStatus }[]> {
+    if (!isSha(sha)) throw new ForgeError('not-found', 'not a commit SHA');
+    const kit = this.kit(r);
+    const runs = await call('GET check runs', () =>
+      kit.paginate(kit.rest.checks.listForRef, { owner: r.owner, repo: r.name, ref: sha, filter: 'latest', per_page: 100 }),
+    );
+    const statuses = await call('GET statuses', () =>
+      kit.paginate(kit.rest.repos.listCommitStatusesForRef, { owner: r.owner, repo: r.name, ref: sha, per_page: 100 }),
+    );
+    const latest = new Map<string, StatusLike>();
+    for (const s of statuses) {
+      const cur = latest.get(s.context);
+      if (!cur || (cur.id ?? 0) < s.id) latest.set(s.context, { id: s.id, context: s.context, state: s.state });
+    }
+    const runRows: CheckRunLike[] = runs.map((c) => ({ id: c.id, name: c.name, status: c.status, conclusion: c.conclusion }));
+    return mergeChecks(runRows, [...latest.values()]);
+  }
+
+  async setStatus(
+    r: Repo,
+    sha: string,
+    context: string,
+    state: 'pending' | 'success' | 'failure',
+    description: string,
+  ): Promise<void> {
+    if (!isSha(sha)) throw new ForgeError('not-found', 'not a commit SHA');
+    const kit = this.kit(r);
+    await call('POST status', () =>
+      kit.rest.repos.createCommitStatus({
+        owner: r.owner,
+        repo: r.name,
+        sha,
+        state,
+        context,
+        description: cut(description, TEXT_LIMITS.statusDescription),
+      }),
+    );
+  }
+
+  // ---- reviews, merge, comments ----
+
+  async reviews(r: Repo, n: number): Promise<Review[]> {
+    const kit = this.kit(r);
+    const rows = await call('GET reviews', () =>
+      kit.paginate(kit.rest.pulls.listReviews, { owner: r.owner, repo: r.name, pull_number: n, per_page: 100 }),
+    );
+    const out: Review[] = [];
+    for (const row of rows) {
+      const m = mapReview({
+        id: row.id,
+        user: row.user ? { id: row.user.id } : null,
+        state: row.state,
+        commit_id: row.commit_id,
+        body: row.body,
+      });
+      if (m) out.push(m);
+    }
+    return out;
+  }
+
+  async merge(r: Repo, n: number, expectHeadSha: string, title: string): Promise<{ sha: string }> {
+    const kit = this.kit(r);
+    const { data: pull } = await call('GET pull request', () =>
+      kit.rest.pulls.get({ owner: r.owner, repo: r.name, pull_number: n }),
+    );
+    if (pull.state !== 'open' || pull.merged) throw new ForgeError('not-mergeable', 'pull request is not open');
+    if (pull.head.sha !== expectHeadSha) throw new ForgeError('head-mismatch', 'head moved');
+    try {
+      const { data } = await kit.rest.pulls.merge({
+        owner: r.owner,
+        repo: r.name,
+        pull_number: n,
+        sha: expectHeadSha,
+        merge_method: 'squash',
+        commit_title: cut(title, TEXT_LIMITS.commitTitle),
+      });
+      if (!data.merged || !isSha(data.sha)) throw new ForgeError('not-mergeable', 'GitHub did not merge');
+      return { sha: data.sha };
+    } catch (e) {
+      if (e instanceof ForgeError) throw e;
+      const s = statusOf(e);
+      // 409: the head is no longer `sha`. 405: not mergeable (rules, conflicts, state).
+      if (s === 409) throw new ForgeError('head-mismatch', 'head moved');
+      if (s === 405 || s === 422) throw new ForgeError('not-mergeable', 'GitHub refused the merge');
+      throw toForgeError(e, 'PUT merge');
+    }
+  }
+
+  async comment(r: Repo, n: number, body: string): Promise<void> {
+    const kit = this.kit(r);
+    await call('POST comment', () =>
+      kit.rest.issues.createComment({ owner: r.owner, repo: r.name, issue_number: n, body: cut(body, TEXT_LIMITS.body) }),
+    );
+  }
+
+  // ---- identity, installation, rules ----
+
+  /**
+   * The device-flow check (plan §10, inv 13). Local first: a GitHub App user token (`ghu_`), sane
+   * characters. Then one `GET /user` with it, no retry. If GitHub names the OAuth client and it
+   * is not this App, refused. The token is never stored, logged or put into an error.
+   */
+  async verifyUserSession(userToken: string): Promise<{ login: string; id: number }> {
+    const bad = (): ForgeError => new ForgeError('bad-token', 'the user session was not accepted');
+    if (typeof userToken !== 'string' || !TOKEN_RE.test(userToken)) throw bad();
+    if (!this.o.userTokenPrefixes.some((p) => userToken.startsWith(p))) throw bad();
+    let res: Awaited<ReturnType<Kit['rest']['users']['getAuthenticated']>>;
+    try {
+      res = await this.userKit.rest.users.getAuthenticated({ headers: { authorization: `token ${userToken}` } });
+    } catch {
+      throw bad();
+    }
+    const clientId = res.headers['x-oauth-client-id'];
+    if (this.o.clientId !== null && typeof clientId === 'string' && clientId !== this.o.clientId) throw bad();
+    const { id, login } = res.data;
+    if (!Number.isInteger(id) || id <= 0 || typeof login !== 'string' || login.length === 0) throw bad();
+    return { login, id };
+  }
+
+  async installation(r: Repo): Promise<{ permissions: Record<string, string>; ownerId: number; private: boolean }> {
+    checkRepo(r);
+    const { data: inst } = await call('GET installation', () =>
+      this.auth.appKit.rest.apps.getRepoInstallation({ owner: r.owner, repo: r.name }),
+    );
+    const kit = this.kit(r);
+    const { data: repo } = await call('GET repository', () => kit.rest.repos.get({ owner: r.owner, repo: r.name }));
+    const permissions: Record<string, string> = {};
+    for (const [k, v] of Object.entries(inst.permissions ?? {})) if (typeof v === 'string') permissions[k] = v;
+    return { permissions, ownerId: repo.owner.id, private: repo.private };
+  }
+
+  async branchRules(r: Repo, branch: string): Promise<BranchRules> {
+    if (!isValidBranchName(branch)) throw new ForgeError('not-found', 'not a branch name');
+    const kit = this.kit(r);
+    const rules = await call('GET branch rules', () =>
+      kit.paginate(kit.rest.repos.getBranchRules, { owner: r.owner, repo: r.name, branch, per_page: 100 }),
+    );
+    const ids = new Set<number>();
+    for (const rule of rules) if (rule.type === 'pull_request' && typeof rule.ruleset_id === 'number') ids.add(rule.ruleset_id);
+    const bypass = new Map<number, BypassView>();
+    for (const id of ids) bypass.set(id, await this.bypassView(r, id));
+    return mapBranchRules(
+      rules.map((x) => ({
+        type: x.type,
+        ruleset_id: x.ruleset_id,
+        parameters: 'parameters' in x ? (x.parameters as Record<string, unknown> | undefined) : undefined,
+      })),
+      bypass,
+    );
+  }
+
+  /** `current_user_can_bypass` of one ruleset as the App sees it; undefined when GitHub does not say. */
+  private async bypassView(r: Repo, id: number): Promise<BypassView> {
+    const kit = this.kit(r);
+    try {
+      const { data } = await kit.rest.repos.getRepoRuleset({
+        owner: r.owner,
+        repo: r.name,
+        ruleset_id: id,
+        includes_parents: true,
+      });
+      const v = data.current_user_can_bypass;
+      return v === 'always' || v === 'pull_requests_only' || v === 'never' || v === 'exempt' ? v : undefined;
+    } catch (e) {
+      const s = statusOf(e);
+      if (s === 403 || s === 404) return undefined;
+      throw toForgeError(e, 'GET ruleset');
+    }
+  }
+
+  /**
+   * Tries to create `refs/heads/<ref>` at the default head as the App (CI credential check, rule 3).
+   * `refused` only on GitHub's refusal (403, or 422 naming a rule); any other failure throws, so a
+   * broken probe never reads as a pass. A created ref is deleted again.
+   */
+  async probeRefCreate(r: Repo, ref: string): Promise<'refused' | 'created'> {
+    if (isFactoryBranch(ref)) return 'refused';
+    if (!isValidBranchName(ref)) throw new ForgeError('not-found', 'not a branch name');
+    const { sha } = await this.defaultBranch(r);
+    const kit = this.kit(r);
+    try {
+      await kit.rest.git.createRef({ owner: r.owner, repo: r.name, ref: `refs/heads/${ref}`, sha });
+    } catch (e) {
+      const s = statusOf(e);
+      const msg = githubMessage(e);
+      if (s === 403 && !/rate limit/i.test(msg)) return 'refused';
+      if (s === 422 && /rule|restrict|protect|cannot create/i.test(msg) && !/already exists/i.test(msg)) return 'refused';
+      throw toForgeError(e, 'POST ref (probe)');
+    }
+    try {
+      await kit.rest.git.deleteRef({ owner: r.owner, repo: r.name, ref: `heads/${ref}` });
+    } catch {
+      // The answer stands; a leftover probe ref is visible in the branch list.
+    }
+    return 'created';
+  }
+}
+
+export function createGitHubForge(options: GitHubForgeOptions): Forge {
+  return new GitHubForge(options);
+}

@@ -20,7 +20,8 @@ export async function insertDraftBrief(
   i: { workItemId: string; body: DraftBrief; sha256: string; expiresAt: Date; actor: Actor },
 ): Promise<Brief> {
   const parsed = DraftBriefSchema.safeParse(i.body);
-  if (!parsed.success) throw new StoreInputError('brief', 'draft brief does not match its shape', { cause: parsed.error });
+  if (!parsed.success)
+    throw new StoreInputError('brief', 'draft brief does not match its shape', { cause: parsed.error });
   const body = parsed.data;
   // The hash `accept` must name is the hash of what is stored (invariant 13).
   if (briefSha256(body) !== i.sha256) throw new StoreInputError('brief', 'sha256 is not the hash of the body');
@@ -102,10 +103,9 @@ export async function acceptBrief(
     // Re-read under the item lock: a concurrent draft or accept holds the same lock.
     const locked = await t.query(`SELECT ${BRIEF_COLUMNS} FROM briefs WHERE id = $1 FOR UPDATE`, [i.briefId]);
     const brief = toBrief(locked[0] ?? {});
-    const latest = await t.query<{ v: number }>(
-      'SELECT max(version)::int AS v FROM briefs WHERE work_item_id = $1',
-      [item.id],
-    );
+    const latest = await t.query<{ v: number }>('SELECT max(version)::int AS v FROM briefs WHERE work_item_id = $1', [
+      item.id,
+    ]);
     if (brief.status !== 'draft') throw new StoreConflictError('state', `brief is ${brief.status}`);
     if (brief.version !== latest[0]?.v || brief.version !== i.version) {
       throw new StoreConflictError('version', 'brief is not the latest draft at that version');
@@ -121,13 +121,20 @@ export async function acceptBrief(
       [brief.id, i.acceptedBy, i.at],
     );
     const run = await insertRun(t, { ...i.run, briefId: brief.id }, 'request');
-    const common = { workItemId: item.id, runId: run.id, stepId: null, decision: 'ok', reason: null, actor: i.actor };
+    const common = {
+      workItemId: item.id,
+      runId: run.id,
+      stepId: null,
+      decision: 'ok',
+      reason: null,
+      actor: i.actor,
+    } as const;
     await appendLog(t, {
       ...common,
       event: 'brief.accepted',
       data: { briefId: brief.id, version: brief.version, sha256: brief.sha256, acceptorId: i.acceptedBy },
-    } as const);
-    await appendLog(t, { ...common, event: 'run.created', data: { trigger: 'request', briefId: brief.id } } as const);
+    });
+    await appendLog(t, { ...common, event: 'run.created', data: { trigger: 'request', briefId: brief.id } });
     await moveItemIn(t, item.id, { from: 'triaged', to: 'queued', actor: i.actor }, { runId: run.id, stepId: null });
     return { brief: toBrief(accepted[0] ?? {}), run };
   });

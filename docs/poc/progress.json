@@ -111,7 +111,8 @@
       "id": "6",
       "name": "Core pack",
       "wave": "1",
-      "status": "in-progress"
+      "status": "done",
+      "tests": 41
     },
     {
       "id": "7",

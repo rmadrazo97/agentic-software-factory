@@ -4,8 +4,8 @@ export { githubDeviceFlow } from './device-flow.js';
 export { CliError, EXIT, type ExitCode } from './errors.js';
 export { LocalFileError, readPrivateFile, writePrivateFile } from './local-files.js';
 export { buildProgram, main } from './program.js';
-export { clean } from './render.js';
 export { realDeps } from './real-deps.js';
+export { clean } from './render.js';
 export {
   dropUserToken,
   getUserToken,

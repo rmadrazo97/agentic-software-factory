@@ -71,7 +71,8 @@ export async function loadLauncher(): Promise<Launcher> {
   }
   for (const name of ['start', 'startSession', 'runStart']) {
     const f = mod[name];
-    if (typeof f === 'function') return { start: (r) => Promise.resolve(f(r)).then((c) => (typeof c === 'number' ? c : 0)) };
+    if (typeof f === 'function')
+      return { start: (r) => Promise.resolve(f(r)).then((c) => (typeof c === 'number' ? c : 0)) };
   }
   throw new CliError('@asf/launcher does not export start(): `factory start` is not available in this build');
 }

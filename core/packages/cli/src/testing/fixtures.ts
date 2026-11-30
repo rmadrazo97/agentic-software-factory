@@ -1,5 +1,5 @@
 // Canned answers shaped by the catalogue (the stub server validates them again). Test code only.
-import { type ActionOutput, briefSha256, type BriefView, type ConfigView, type DraftBrief } from '@asf/api';
+import { type ActionOutput, type BriefView, briefSha256, type ConfigView, type DraftBrief } from '@asf/api';
 
 export const RUN_ID = '0b0d7a52-4f7c-4e43-9a51-6f1d2c3b4a59';
 export const BRIEF_ID = '7c1e5f0a-2b3d-4c5e-8f9a-0b1c2d3e4f50';

@@ -1,7 +1,4 @@
 {
   "summary": "Added a --json flag to the export command. With the flag, the records are printed as a JSON array; without it, the existing table code runs unchanged. Added two tests: one parses the JSON output and counts the records, one compares the table output with a stored copy.",
-  "testsRun": [
-    { "command": "npm test", "passed": true },
-    { "command": "npm run lint", "passed": true }
-  ]
+  "testsRun": [{ "command": "npm test", "passed": true }, { "command": "npm run lint", "passed": true }]
 }

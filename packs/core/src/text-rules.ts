@@ -10,7 +10,8 @@ export interface TextCheck {
   readonly forgeNeutral: boolean;
 }
 
-const vendorPattern = (names: readonly string[]) => new RegExp(`(?<![A-Za-z0-9])(${names.join('|')})(?![A-Za-z0-9])`, 'i');
+const vendorPattern = (names: readonly string[]) =>
+  new RegExp(`(?<![A-Za-z0-9])(${names.join('|')})(?![A-Za-z0-9])`, 'i');
 const MODEL_VENDORS = vendorPattern(VENDOR_NAMES);
 const ALL_VENDORS = vendorPattern([...VENDOR_NAMES, ...FORGE_VENDOR_NAMES]);
 // C0 controls other than tab and newline, DEL, and C1 controls.
@@ -20,7 +21,8 @@ const CONTROL = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/;
 /** `firstLine` is the file line of `text`'s first line (frontmatter bodies start later). */
 export function checkText(file: string, text: string, check: TextCheck, firstLine = 1): PackProblem[] {
   const problems: PackProblem[] = [];
-  const add = (line: number, rule: PackProblem['rule'], message: string) => problems.push({ file, line, rule, message });
+  const add = (line: number, rule: PackProblem['rule'], message: string) =>
+    problems.push({ file, line, rule, message });
 
   if (Buffer.byteLength(text, 'utf8') > TEXT_FILE_MAX_BYTES) {
     add(0, 'too-large', `larger than ${TEXT_FILE_MAX_BYTES} bytes`);
@@ -36,7 +38,8 @@ export function checkText(file: string, text: string, check: TextCheck, firstLin
     const line = i + firstLine;
     if (CONTROL.test(lineText)) add(line, 'control-char', 'a control character (carriage returns included)');
     const vendor = vendors.exec(lineText);
-    if (vendor) add(line, 'vendor-name', `names a vendor, model or harness ("${vendor[1]}"); pack text is vendor-neutral`);
+    if (vendor)
+      add(line, 'vendor-name', `names a vendor, model or harness ("${vendor[1]}"); pack text is vendor-neutral`);
     for (const marker of PLACEHOLDER_MARKERS) {
       if (lineText.includes(marker)) add(line, 'placeholder', `holds "${marker}"; kit text is fixed, never a template`);
     }

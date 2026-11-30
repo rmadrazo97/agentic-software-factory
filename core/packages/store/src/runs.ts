@@ -88,7 +88,12 @@ export async function createRetryRun(
       reason: null,
       actor: i.actor,
     });
-    await moveItemIn(t, i.workItemId, { from: 'failed', to: 'queued', actor: i.actor }, { runId: run.id, stepId: null });
+    await moveItemIn(
+      t,
+      i.workItemId,
+      { from: 'failed', to: 'queued', actor: i.actor },
+      { runId: run.id, stepId: null },
+    );
     return { ...run, trigger: 'retry' };
   });
 }
@@ -132,10 +137,7 @@ export async function listRuns(
  * `FOR UPDATE SKIP LOCKED` and stamps the claim; a row another worker is claiming is skipped,
  * and a row it already claimed fails the re-check of the WHERE clause on the new version.
  */
-export async function claimNextRun(
-  db: Db,
-  i: { workerId: string; now: Date; leaseMs: number },
-): Promise<Run | null> {
+export async function claimNextRun(db: Db, i: { workerId: string; now: Date; leaseMs: number }): Promise<Run | null> {
   if (!WORKER_ID.test(i.workerId)) throw new StoreInputError('worker-id', 'worker id must match [A-Za-z0-9-]{1,64}');
   if (!Number.isFinite(i.leaseMs) || i.leaseMs <= 0) throw new StoreInputError('run', 'leaseMs must be positive');
   return db.atomic(async (t) => {

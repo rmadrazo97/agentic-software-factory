@@ -1,0 +1,184 @@
+import { stat } from 'node:fs/promises';
+import { join } from 'node:path';
+import { ApiError } from '@asf/api';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { makeTestEnv, type TestEnv } from './testing/env.js';
+import { briefView, configView, DRAFT, itemStatus, RUN_ID } from './testing/fixtures.js';
+
+let t: TestEnv;
+beforeEach(async () => {
+  t = await makeTestEnv();
+});
+afterEach(async () => {
+  await t.cleanup();
+});
+
+function triaged(over: Parameters<typeof briefView>[0] = {}, body = DRAFT) {
+  return itemStatus({ state: 'triaged', brief: briefView(over, body) });
+}
+
+describe('factory request', () => {
+  it('sends the text for the app whose repo matches the folder origin, through the cli door', async () => {
+    t.server.on('config', () => configView());
+    t.server.on('request', () => ({ key: 'ASF-1', state: 'created' }));
+    expect(await t.run('request', 'Add a --json flag', 'to export')).toBe(0);
+    const [call] = t.server.callsOf('request');
+    expect(call?.body).toEqual({ app: 'my-app', text: 'Add a --json flag to export' });
+    expect(call?.door).toBe('cli');
+    expect(t.stdout()).toContain('ASF-1 created for my-app');
+  });
+
+  it('uses --app as given, without reading the config', async () => {
+    t.server.on('request', () => ({ key: 'ASF-2', state: 'created' }));
+    expect(await t.run('request', '--app', 'other', 'hello')).toBe(0);
+    expect(t.server.callsOf('config')).toHaveLength(0);
+    expect(t.server.callsOf('request')[0]?.body).toEqual({ app: 'other', text: 'hello' });
+  });
+
+  it('refuses to guess when the origin matches no app', async () => {
+    await t.cleanup();
+    t = await makeTestEnv({ origin: 'https://github.com/someone/else.git' });
+    t.server.on('config', () => configView());
+    expect(await t.run('request', 'hello')).toBe(2);
+    expect(t.server.callsOf('request')).toHaveLength(0);
+    expect(t.stderr()).toContain('no app has repo someone/else; pass --app');
+  });
+
+  it('--wait polls until triage ends, prints the brief and accepts on the typed key', async () => {
+    t.server.on('request', () => ({ key: 'ASF-1', state: 'created' }));
+    t.server.on('status', (_i, n) => (n < 3 ? itemStatus({ state: 'created' }) : triaged()));
+    t.server.on('accept', (i) => ({ key: i.key, runId: RUN_ID, state: 'queued' }));
+    t.answers.push('ASF-1');
+    expect(await t.run('request', '--app', 'my-app', '--wait', 'Add a --json flag')).toBe(0);
+    expect(t.server.callsOf('status')).toHaveLength(3);
+    expect(t.stdout()).toContain('Add a --json flag that prints the same rows as JSON.');
+    expect(t.prompts[0]).toContain('Type ASF-1 to accept');
+    expect(t.server.callsOf('accept')[0]?.body).toEqual({
+      key: 'ASF-1',
+      confirmKey: 'ASF-1',
+      version: 1,
+      sha256: briefView().sha256,
+      userToken: 'ghu_testtoken1',
+    });
+  });
+
+  it('--wait stops at a failed triage without accepting', async () => {
+    t.server.on('request', () => ({ key: 'ASF-1', state: 'created' }));
+    t.server.on('status', () => itemStatus({ state: 'failed', reason: 'harness' }));
+    expect(await t.run('request', '--app', 'my-app', '--wait', 'x')).toBe(1);
+    expect(t.server.callsOf('accept')).toHaveLength(0);
+    expect(t.stdout()).toContain('state: failed (harness)');
+  });
+
+  it('--wait gives up after --timeout minutes', async () => {
+    t.server.on('request', () => ({ key: 'ASF-1', state: 'created' }));
+    t.server.on('status', () => itemStatus({ state: 'created' }));
+    expect(await t.run('request', '--app', 'my-app', '--wait', '--timeout', '1', 'x')).toBe(1);
+    expect(t.stderr()).toContain('triage of ASF-1 has not ended');
+  });
+});
+
+describe('factory accept', () => {
+  it('prints the whole brief before asking', async () => {
+    t.server.on('status', () => triaged({}, { ...DRAFT, questions: ['Which commands?'] }));
+    t.answers.push(null);
+    expect(await t.run('accept', 'ASF-1')).toBe(1);
+    const out = t.stdout();
+    expect(out).toContain('ASF-1  Add a --json flag to the export command');
+    expect(out).toContain('  The export command prints a table.');
+    expect(out).toContain('  1. `export --json` prints valid JSON');
+    expect(out).toContain('  2. Without the flag the output is unchanged');
+    expect(out).toContain('  1. Which commands?');
+    expect(out).toContain(`sha256: ${briefView({}, { ...DRAFT, questions: ['Which commands?'] }).sha256}`);
+  });
+
+  it('sends nothing and signs in to nothing when the typed key differs', async () => {
+    t.server.on('status', () => triaged());
+    t.answers.push('ASF-12');
+    expect(await t.run('accept', 'ASF-1')).toBe(1);
+    expect(t.server.callsOf('accept')).toHaveLength(0);
+    expect(t.deviceFlows).toHaveLength(0);
+    expect(t.stderr()).toContain('Not accepted.');
+  });
+
+  it('refuses when the brief shown does not hash to the stored sha', async () => {
+    t.server.on('status', () => triaged({ sha256: 'f'.repeat(64) }));
+    t.answers.push('ASF-1');
+    expect(await t.run('accept', 'ASF-1')).toBe(1);
+    expect(t.prompts).toHaveLength(0);
+    expect(t.server.callsOf('accept')).toHaveLength(0);
+  });
+
+  it('refuses a route that needs v0.3, after showing it', async () => {
+    t.server.on('status', () => triaged({ acceptable: false, route: 'spec' }, { ...DRAFT, route: 'spec' }));
+    expect(await t.run('accept', 'ASF-1')).toBe(1);
+    expect(t.stdout()).toContain('route: spec');
+    expect(t.stderr()).toContain('needs v0.3');
+    expect(t.server.callsOf('accept')).toHaveLength(0);
+  });
+
+  it('refuses an expired or already accepted brief', async () => {
+    t.server.on('status', (_i, n) =>
+      n === 1 ? triaged({ expiresAt: '2026-11-30T09:00:00.000Z' }) : triaged({ status: 'accepted' }),
+    );
+    expect(await t.run('accept', 'ASF-1')).toBe(1);
+    expect(t.stderr()).toContain('expired');
+    expect(await t.run('accept', 'ASF-1')).toBe(1);
+    expect(t.stderr()).toContain('nothing to accept');
+    expect(t.server.callsOf('accept')).toHaveLength(0);
+  });
+
+  it('runs the device flow at most once per 8 hours and caches the token 0600', async () => {
+    t.server.on('status', () => triaged());
+    t.server.on('accept', (i) => ({ key: i.key, runId: RUN_ID, state: 'queued' }));
+    t.answers.push('ASF-1', 'ASF-1', 'ASF-1');
+    expect(await t.run('accept', 'ASF-1')).toBe(0);
+    t.clock.advance(7 * 3600_000);
+    expect(await t.run('accept', 'ASF-1')).toBe(0);
+    expect(t.deviceFlows).toEqual([{ clientId: 'Iv1.0123456789abcdef' }]);
+    expect(t.stderr()).toContain('enter ABCD-1234');
+    expect((await stat(join(t.home, '.config/asf/user-token'))).mode & 0o777).toBe(0o600);
+
+    t.clock.advance(1 * 3600_000);
+    expect(await t.run('accept', 'ASF-1')).toBe(0);
+    expect(t.deviceFlows).toHaveLength(2);
+    const tokens = t.server.callsOf('accept').map((c) => (c.body as { userToken: string }).userToken);
+    expect(tokens).toEqual(['ghu_testtoken1', 'ghu_testtoken1', 'ghu_testtoken2']);
+  });
+
+  it('drops the cached token when the service refuses it', async () => {
+    t.server.on('status', () => triaged());
+    t.server.on('accept', () => {
+      throw new ApiError('refused', 'the GitHub token does not belong to the owner', 'not-owner');
+    });
+    t.answers.push('ASF-1');
+    expect(await t.run('accept', 'ASF-1')).toBe(1);
+    expect(t.stderr()).toContain('refused (refused/not-owner)');
+    await expect(stat(join(t.home, '.config/asf/user-token'))).rejects.toThrow();
+  });
+
+  it('keeps the cached token on a stale-version conflict', async () => {
+    t.server.on('status', () => triaged());
+    t.server.on('accept', () => {
+      throw new ApiError('conflict', 'the brief changed', 'stale-version');
+    });
+    t.answers.push('ASF-1');
+    expect(await t.run('accept', 'ASF-1')).toBe(1);
+    expect((await stat(join(t.home, '.config/asf/user-token'))).isFile()).toBe(true);
+  });
+
+  it('cleans terminal control characters out of brief text', async () => {
+    const hostile = { ...DRAFT, title: 'Evil \u001b]0;pwned\u0007 title', intent: 'a‮b​c' };
+    t.server.on('status', () => triaged({}, hostile));
+    t.answers.push(null);
+    await t.run('accept', 'ASF-1');
+    const out = t.stdout();
+    expect(out).not.toMatch(/[\u001b\u0007‮​]/);
+    expect(out).toContain('Evil \\u{1b}]0;pwned\\u{7} title');
+  });
+
+  it('rejects a malformed key before calling anything', async () => {
+    expect(await t.run('accept', 'asf-1')).toBe(2);
+    expect(t.server.calls).toHaveLength(0);
+  });
+});

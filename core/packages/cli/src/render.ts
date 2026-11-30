@@ -5,8 +5,7 @@ import type { ActionOutput, BriefView, ConfigView, NeedsYouRow, RunLogEntryWire 
 
 // C0 controls except tab and newline, DEL, C1 controls, bidi controls, zero-width and other
 // invisible format characters, tag characters. Shown as \u{…} so nothing is hidden or executed.
-const UNSAFE =
-  /[\u0000-\u0008\u000b-\u001f\u007f-\u009f­؜᠎​-‏‪-‮⁠-⁤⁦-⁯﻿￹-￻]|[\u{e0000}-\u{e007f}]/gu;
+const UNSAFE = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f­؜᠎​-‏‪-‮⁠-⁤⁦-⁯﻿￹-￻]|[\u{e0000}-\u{e007f}]/gu;
 
 export function clean(text: string): string {
   return text.replace(UNSAFE, (c) => `\\u{${(c.codePointAt(0) ?? 0).toString(16)}}`);
@@ -61,7 +60,9 @@ export function renderFactoryStatus(s: FactoryStatus): string {
   const out: string[] = [];
   out.push(check('postgres', h.postgres));
   out.push(check('vm', h.vm));
-  out.push(check('harness pin', h.harnessPin, `  pinned ${h.harnessPin.pinned ?? '-'}, found ${h.harnessPin.found ?? '-'}`));
+  out.push(
+    check('harness pin', h.harnessPin, `  pinned ${h.harnessPin.pinned ?? '-'}, found ${h.harnessPin.found ?? '-'}`),
+  );
   out.push(
     check(
       'config',
@@ -74,10 +75,14 @@ export function renderFactoryStatus(s: FactoryStatus): string {
     out.push(check('ci check', c, `  ${line(c.app)}`));
     for (const f of c.failures) out.push(`  ${line(f.file)}:${f.line ?? 0} ${line(f.rule)} ${line(f.fix)}`);
   }
-  out.push(`extra usage  ${h.extraUsageOffConfirmedAt ? `off, confirmed ${h.extraUsageOffConfirmedAt}` : 'NOT confirmed off'}`);
+  out.push(
+    `extra usage  ${h.extraUsageOffConfirmedAt ? `off, confirmed ${h.extraUsageOffConfirmedAt}` : 'NOT confirmed off'}`,
+  );
   out.push(`factory      ${s.paused ? `paused${s.pauseReason ? ` (${line(s.pauseReason)})` : ''}` : 'running'}`);
   out.push(`daily runs   ${s.dailyRuns.used}/${s.dailyRuns.cap}`);
-  out.push(`live step    ${s.liveStep ? `${s.liveStep.key} ${s.liveStep.kind} since ${s.liveStep.startedAt}` : 'none'}`);
+  out.push(
+    `live step    ${s.liveStep ? `${s.liveStep.key} ${s.liveStep.kind} since ${s.liveStep.startedAt}` : 'none'}`,
+  );
   out.push('');
   if (s.items.length === 0) {
     out.push('No open items.');
@@ -104,7 +109,9 @@ export function renderItemHeader(s: ItemStatus, now: Date): string {
     out.push(
       `run: ${r.state}${r.waitKind ? ` (${r.waitKind})` : ''}${r.reason ? ` (${r.reason})` : ''}   elapsed: ${formatElapsed(r.elapsedMs)}   fix steps: ${r.fixSteps}   turns: ${r.turns}`,
     );
-    out.push(`branch: ${line(r.branch)}${r.prUrl ? `   pr: ${line(r.prUrl)}` : ''}${r.tier ? `   tier: ${r.tier}` : ''}`);
+    out.push(
+      `branch: ${line(r.branch)}${r.prUrl ? `   pr: ${line(r.prUrl)}` : ''}${r.tier ? `   tier: ${r.tier}` : ''}`,
+    );
   }
   if (s.step) {
     const st = s.step;
@@ -154,7 +161,8 @@ export function renderNeedsYou(n: ActionOutput<'needsYou'>): string {
   const out: string[] = [];
   for (const s of SECTIONS) {
     const rows = n.rows.filter(s.tierOrKind);
-    const more = s.title === 'Briefs to accept' && n.briefsTotal > rows.length ? ` (${rows.length} of ${n.briefsTotal})` : '';
+    const more =
+      s.title === 'Briefs to accept' && n.briefsTotal > rows.length ? ` (${rows.length} of ${n.briefsTotal})` : '';
     if (rows.length === 0 && !more) continue;
     out.push(`${s.title}${more}`);
     for (const r of rows) out.push(needsYouRow(r));

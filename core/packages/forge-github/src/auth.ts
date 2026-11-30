@@ -12,7 +12,8 @@ import { call, statusOf } from './errors.js';
 import type { ResolvedOptions } from './options.js';
 
 const GitHubOctokit = Octokit.plugin(retry, throttling);
-export type Kit = InstanceType<typeof GitHubOctokit>;
+/** The plugins add no method the adapter calls, so the plain `Octokit` type names the instance. */
+export type Kit = Octokit;
 
 const noop = (): void => {};
 /** Octokit's default logger writes warnings with request details to stderr; this one is silent. */
@@ -24,7 +25,7 @@ function onLimit(retryAfter: number, _options: unknown, _octokit: unknown, retry
 }
 
 export function makeKit(o: ResolvedOptions, authorization: (() => Promise<string>) | null): Kit {
-  const kit = new GitHubOctokit({
+  const kit: Kit = new GitHubOctokit({
     baseUrl: o.apiBaseUrl,
     userAgent: o.userAgent,
     log: SILENT_LOG,

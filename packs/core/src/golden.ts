@@ -11,8 +11,8 @@ import {
   STEP_LIMITS,
   STEP_OUTPUT_SCHEMAS,
   type StepKind,
-  VerifyInputSchema,
   type VerifyInput,
+  VerifyInputSchema,
 } from '@asf/api';
 import type { z } from 'zod';
 import { GOLDEN_DIR } from './layout.js';
@@ -34,7 +34,9 @@ function issues(e: z.ZodError): string {
 
 function listDirs(dir: string): string[] {
   try {
-    return readdirSync(dir).filter((n) => statSync(join(dir, n)).isDirectory()).sort();
+    return readdirSync(dir)
+      .filter((n) => statSync(join(dir, n)).isDirectory())
+      .sort();
   } catch {
     return [];
   }
@@ -55,7 +57,8 @@ function verifyConsistency(input: VerifyInput, output: ReviewBrief): string[] {
       out.push('a pass needs no failed or pending check');
     }
   }
-  if (output.acceptance.some((a) => a.met === 'no') && output.verdict !== 'fail') out.push('a criterion met: no means fail');
+  if (output.acceptance.some((a) => a.met === 'no') && output.verdict !== 'fail')
+    out.push('a criterion met: no means fail');
   return out;
 }
 
@@ -66,7 +69,8 @@ export function checkGolden(root: string): PackProblem[] {
   const dir = join(root, GOLDEN_DIR);
 
   for (const name of listDirs(dir)) {
-    if (!(STEP_KINDS as readonly string[]).includes(name)) add(`${GOLDEN_DIR}/${name}`, 'golden-unknown', 'not a step kind');
+    if (!(STEP_KINDS as readonly string[]).includes(name))
+      add(`${GOLDEN_DIR}/${name}`, 'golden-unknown', 'not a step kind');
   }
 
   for (const kind of STEP_KINDS) {
@@ -85,7 +89,9 @@ export function checkGolden(root: string): PackProblem[] {
       const json = (file: string, rule: 'golden-input' | 'golden-output'): unknown => {
         const text = read(file);
         if (text === null) return undefined;
-        problems.push(...checkText(`${base}/${file}`, text, { forgeNeutral: false }).filter((p) => p.rule !== 'vendor-name'));
+        problems.push(
+          ...checkText(`${base}/${file}`, text, { forgeNeutral: false }).filter((p) => p.rule !== 'vendor-name'),
+        );
         try {
           return JSON.parse(text);
         } catch (e) {
@@ -98,14 +104,20 @@ export function checkGolden(root: string): PackProblem[] {
       if (kind === 'triage') {
         const request = read(REQUEST_FILE);
         if (request !== null && (request.trim() === '' || request.length > STEP_LIMITS.requestText)) {
-          add(`${base}/${REQUEST_FILE}`, 'golden-input', `the request must hold 1 to ${STEP_LIMITS.requestText} characters`);
+          add(
+            `${base}/${REQUEST_FILE}`,
+            'golden-input',
+            `the request must hold 1 to ${STEP_LIMITS.requestText} characters`,
+          );
         }
       } else {
         input = json(INPUT_FILE, 'golden-input');
         if (input !== undefined) {
           const parsed = INPUT_SCHEMAS[kind].safeParse(input);
-          if (!parsed.success) add(`${base}/${INPUT_FILE}`, 'golden-input', `fails the ${kind} input shape: ${issues(parsed.error)}`);
-          else if ((parsed.data as { kind: string }).kind !== kind) add(`${base}/${INPUT_FILE}`, 'golden-input', `kind must be ${kind}`);
+          if (!parsed.success)
+            add(`${base}/${INPUT_FILE}`, 'golden-input', `fails the ${kind} input shape: ${issues(parsed.error)}`);
+          else if ((parsed.data as { kind: string }).kind !== kind)
+            add(`${base}/${INPUT_FILE}`, 'golden-input', `kind must be ${kind}`);
           else input = parsed.data;
         }
       }

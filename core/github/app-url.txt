@@ -1,0 +1,1 @@
+https://github.com/settings/apps/new?description=Agentic+software+factory+(personal+PoC)&url=https%3A%2F%2Fgithub.com&public=false&webhook_active=false&request_oauth_on_install=false&contents=write&pull_requests=write&statuses=write&checks=read&metadata=read

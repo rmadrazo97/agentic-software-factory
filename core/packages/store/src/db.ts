@@ -1,7 +1,10 @@
 // The executor every query runs on: the pool outside a transaction, one client inside it.
 // `atomic` opens a transaction on the pool, or a savepoint inside an open transaction, so a
 // method that throws leaves nothing behind even when it joined a caller's `tx` (the port's
-// "nothing was written" promise on StoreConflictError).
+// "nothing was written" promise on StoreConflictError). The open transaction is also kept in
+// AsyncLocalStorage, so a nested `store.tx` (or a store call made inside one) joins it instead
+// of taking a second connection that would wait on the first one's row locks.
+import { AsyncLocalStorage } from 'node:async_hooks';
 import type pg from 'pg';
 import { mapPgError } from './errors.js';
 
@@ -36,19 +39,72 @@ class Serial {
   }
 }
 
+interface TxState {
+  savepoints: number;
+  closed: boolean;
+}
+
+const current = new AsyncLocalStorage<TxDb>();
+
+export class TxDb implements Db {
+  private readonly serial = new Serial();
+
+  constructor(
+    private readonly client: pg.PoolClient,
+    private readonly state: TxState,
+  ) {}
+
+  private checkOpen(): void {
+    if (this.state.closed) throw new Error('store transaction already finished');
+  }
+
+  query<R extends Row = Row>(text: string, params?: readonly unknown[]): Promise<R[]> {
+    this.checkOpen();
+    return run<R>(this.client, text, params);
+  }
+
+  atomic<T>(fn: (db: Db) => Promise<T>): Promise<T> {
+    this.checkOpen();
+    // Called on an outer level while an inner savepoint is open: nest inside the inner one.
+    const inner = current.getStore();
+    if (inner && inner !== this && inner.client === this.client) return inner.atomic(fn);
+    return this.serial.run(async () => {
+      this.state.savepoints += 1;
+      const name = `asf_sp_${this.state.savepoints}`;
+      await this.client.query(`SAVEPOINT ${name}`);
+      const child = new TxDb(this.client, this.state);
+      try {
+        const value = await current.run(child, () => fn(child));
+        await this.client.query(`RELEASE SAVEPOINT ${name}`);
+        return value;
+      } catch (e) {
+        await this.client.query(`ROLLBACK TO SAVEPOINT ${name}`);
+        await this.client.query(`RELEASE SAVEPOINT ${name}`);
+        throw mapPgError(e);
+      }
+    });
+  }
+}
+
+/** The pool; joins the caller's open transaction when there is one. */
 export class PoolDb implements Db {
   constructor(private readonly pool: pg.Pool) {}
 
   query<R extends Row = Row>(text: string, params?: readonly unknown[]): Promise<R[]> {
-    return run<R>(this.pool, text, params);
+    const tx = current.getStore();
+    return tx ? tx.query<R>(text, params) : run<R>(this.pool, text, params);
   }
 
   async atomic<T>(fn: (db: Db) => Promise<T>): Promise<T> {
+    const tx = current.getStore();
+    if (tx) return tx.atomic(fn);
     const client = await this.pool.connect();
+    const state: TxState = { savepoints: 0, closed: false };
     let broken = false;
     try {
       await client.query('BEGIN');
-      const value = await fn(new TxDb(client, { n: 0 }));
+      const root = new TxDb(client, state);
+      const value = await current.run(root, () => fn(root));
       await client.query('COMMIT');
       return value;
     } catch (e) {
@@ -59,37 +115,8 @@ export class PoolDb implements Db {
       }
       throw mapPgError(e);
     } finally {
+      state.closed = true;
       client.release(broken);
     }
-  }
-}
-
-export class TxDb implements Db {
-  private readonly serial = new Serial();
-
-  constructor(
-    private readonly client: pg.PoolClient,
-    private readonly savepoints: { n: number },
-  ) {}
-
-  query<R extends Row = Row>(text: string, params?: readonly unknown[]): Promise<R[]> {
-    return run<R>(this.client, text, params);
-  }
-
-  atomic<T>(fn: (db: Db) => Promise<T>): Promise<T> {
-    return this.serial.run(async () => {
-      this.savepoints.n += 1;
-      const name = `asf_sp_${this.savepoints.n}`;
-      await this.client.query(`SAVEPOINT ${name}`);
-      try {
-        const value = await fn(new TxDb(this.client, this.savepoints));
-        await this.client.query(`RELEASE SAVEPOINT ${name}`);
-        return value;
-      } catch (e) {
-        await this.client.query(`ROLLBACK TO SAVEPOINT ${name}`);
-        await this.client.query(`RELEASE SAVEPOINT ${name}`);
-        throw mapPgError(e);
-      }
-    });
   }
 }

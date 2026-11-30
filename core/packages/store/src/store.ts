@@ -1,0 +1,50 @@
+// `openStore`: the Postgres implementation of the store port (@asf/api `Store`).
+import type { Store, StoreQueries } from '@asf/api';
+import pg from 'pg';
+import { SERVICE_ROLE, serviceClientConfig } from './connection.js';
+import { PoolDb } from './db.js';
+import { bindQueries } from './queries.js';
+import { withSandboxSlot } from './slot.js';
+
+export interface StoreOptions {
+  /** A login that is a member of `asf_service` (or a superuser, in tests). Never logged. */
+  databaseUrl: string;
+  /** Pool size (default 10). The slot lock uses one more connection while held. */
+  poolMax?: number;
+  /** Connection errors on idle clients; the pool drops the client either way. */
+  onError?: (e: Error) => void;
+}
+
+export class StoreRoleError extends Error {
+  override readonly name = 'StoreRoleError';
+}
+
+/**
+ * Opens a pool whose connections all run as `asf_service`, and checks that they do (fails
+ * closed: a store that would run as the table owner is refused).
+ */
+export async function openStore(o: StoreOptions): Promise<Store> {
+  const config = serviceClientConfig(o.databaseUrl);
+  const onError = o.onError ?? (() => undefined);
+  const pool = new pg.Pool({ ...config, max: o.poolMax ?? 10 });
+  pool.on('error', onError);
+  try {
+    const rows = await pool.query<{ role: string }>('SELECT current_user AS role');
+    if (rows.rows[0]?.role !== SERVICE_ROLE) throw new StoreRoleError(`store connections must run as ${SERVICE_ROLE}`);
+  } catch (e) {
+    await pool.end().catch(() => undefined);
+    throw e;
+  }
+
+  const db = new PoolDb(pool);
+  const queries = bindQueries(db);
+  return {
+    ...queries,
+    tx: <T>(fn: (q: StoreQueries) => Promise<T>) => db.atomic((t) => fn(bindQueries(t))),
+    withSandboxSlot: (fn, opts) => withSandboxSlot(config, fn, opts, onError),
+    ping: async () => {
+      await pool.query('SELECT 1');
+    },
+    close: () => pool.end(),
+  };
+}

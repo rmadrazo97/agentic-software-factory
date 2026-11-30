@@ -19,7 +19,8 @@
     "dist",
     "agents",
     "skills",
-    "kit"
+    "kit",
+    "pack.yaml"
   ],
   "scripts": {
     "build": "tsc -b",

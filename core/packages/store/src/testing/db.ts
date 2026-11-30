@@ -1,0 +1,128 @@
+// Test support: one database per test file in the shared dev-pg cluster (DATABASE_URL).
+import { randomBytes } from 'node:crypto';
+import {
+  type Actor,
+  briefSha256,
+  type DraftBrief,
+  type NewRun,
+  type Run,
+  type Store,
+  type WorkItem,
+} from '@asf/api';
+import pg from 'pg';
+import { migrate } from '../migrate.js';
+import { openStore } from '../store.js';
+
+export const baseUrl = process.env.DATABASE_URL;
+if (!baseUrl && process.env.CI) throw new Error('DATABASE_URL must be set in CI');
+
+export function urlFor(database: string): string {
+  const url = new URL(baseUrl ?? '');
+  url.pathname = `/${database}`;
+  return url.toString();
+}
+
+export async function withAdmin<T>(url: string, fn: (c: pg.Client) => Promise<T>): Promise<T> {
+  const client = new pg.Client({ connectionString: url });
+  await client.connect();
+  try {
+    return await fn(client);
+  } finally {
+    await client.end();
+  }
+}
+
+export interface TestDb {
+  /** Admin (owner) URL of this file's database. */
+  url: string;
+  /** Opens a store on it; closed by `drop`. */
+  store(): Promise<Store>;
+  drop(): Promise<void>;
+}
+
+/** Creates and migrates a fresh database for one test file. */
+export async function freshDatabase(tag: string): Promise<TestDb> {
+  const name = `asf_wp1_${tag}_${randomBytes(5).toString('hex')}`;
+  await withAdmin(urlFor('postgres'), (c) => c.query(`CREATE DATABASE ${name}`));
+  const url = urlFor(name);
+  await migrate({ databaseUrl: url });
+  const stores: Store[] = [];
+  return {
+    url,
+    async store() {
+      const s = await openStore({ databaseUrl: url, poolMax: 8 });
+      stores.push(s);
+      return s;
+    },
+    async drop() {
+      for (const s of stores) await s.close().catch(() => undefined);
+      await withAdmin(urlFor('postgres'), (c) => c.query(`DROP DATABASE IF EXISTS ${name} WITH (FORCE)`));
+    },
+  };
+}
+
+export const OWNER = 4242;
+export const ACTOR: Actor = `owner:${OWNER}@cli`;
+export const SHA = 'a'.repeat(40);
+export const DAY = 24 * 60 * 60 * 1000;
+
+export const BRIEF: DraftBrief = {
+  route: 'direct',
+  title: 'Add a health endpoint',
+  intent: 'Expose GET /health returning ok.',
+  acceptance: ['GET /health returns 200'],
+  questions: [],
+};
+
+export function newRun(item: WorkItem, n = 1): Omit<NewRun, 'briefId' | 'trigger'> {
+  return {
+    workItemId: item.id,
+    app: item.app,
+    lane: 'development',
+    agent: 'core:implementer',
+    route: 'seat',
+    spendNote: 'seat, uncounted',
+    isolationDelivered: 'poc-vm',
+    egressDelivered: 'open',
+    harnessType: 'claude-code',
+    harnessVersion: '2.1.3',
+    modelTier: 'tier/coding-mid',
+    modelId: 'claude-sonnet-4-5',
+    factoryCommit: SHA,
+    appCommit: SHA,
+    branch: `factory/${item.key}-r${n}`,
+  };
+}
+
+export async function createItem(store: Pick<Store, 'createWorkItem'>, app = 'my-app'): Promise<WorkItem> {
+  return store.createWorkItem({
+    app,
+    requesterId: OWNER,
+    requesterLogin: 'octo-owner',
+    maskedRequestText: 'please add a health endpoint',
+    textExpiresAt: new Date(Date.now() + 30 * DAY),
+    actor: ACTOR,
+  });
+}
+
+/** An item through triage and accept: a queued run. */
+export async function queuedRun(store: Store, app = 'my-app'): Promise<{ item: WorkItem; run: Run }> {
+  const item = await createItem(store, app);
+  const brief = await store.insertDraftBrief({
+    workItemId: item.id,
+    body: BRIEF,
+    sha256: briefSha256(BRIEF),
+    expiresAt: new Date(Date.now() + 14 * DAY),
+    actor: 'service',
+  });
+  const { run } = await store.acceptBrief({
+    briefId: brief.id,
+    version: brief.version,
+    sha256: brief.sha256,
+    acceptedBy: OWNER,
+    at: new Date(),
+    run: newRun(item),
+    actor: ACTOR,
+  });
+  return { item, run };
+}

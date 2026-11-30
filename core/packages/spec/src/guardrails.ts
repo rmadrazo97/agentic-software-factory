@@ -1,0 +1,195 @@
+// Layer 4, guardrails: the spec invariants of docs/factory-as-code ("Settings and guardrails")
+// that v0.1 can check from the files alone. Settings are checked against the combined local
+// policies, never clamped:
+// - a runner's model tier outside `ceilings.models`, or a limit above its ceiling;
+// - a lane's `maxOpenPRs` above `ceilings.maxOpenPRs`;
+// - an app in `Factory.apps` with no `Policy.apps` entry, or a policy naming an unlisted app;
+// - a runner's model tier missing from `.factory/models.yaml` (a run uses only the mapped model);
+// - two apps on the same repo and path (v0.1 could not tell their runs apart).
+// Egress, isolation, tools and pack trust are refused by the subset layer instead (v0.1 cannot
+// deliver them), so they have no guardrail here yet.
+import type { SpecProblem } from '@asf/api';
+import type { CombinedPolicy } from './combine.js';
+import { combinePolicies } from './combine.js';
+import type { Factory } from './generated/factory.js';
+import type { ModelMap } from './generated/models.js';
+import type { Policy } from './generated/policy.js';
+import { problem, quote } from './problems.js';
+import type { ManifestFile, Tree } from './tree.js';
+
+/** The local policy files listed in `spec.policies` (the ones in force). */
+export function policiesInForce(tree: Tree): ManifestFile[] {
+  const listed = ((tree.factory?.parsed.value as Factory | undefined)?.spec.policies ?? []).filter(
+    (r) => !r.includes(':'),
+  );
+  return listed.map((n) => tree.policies.get(n)).filter((p): p is ManifestFile => p !== undefined);
+}
+
+function policyNames(files: readonly ManifestFile[]): string {
+  return files.map((f) => f.path).join(', ') || 'no policy';
+}
+
+function ceilingProblems(f: ManifestFile, factory: Factory, combined: CombinedPolicy, from: string): SpecProblem[] {
+  const out: SpecProblem[] = [];
+  const c = combined.ceilings;
+  const over = (path: (string | number)[], what: string, value: number, ceiling: number | null, rule: string) => {
+    if (ceiling !== null && value > ceiling) {
+      out.push(
+        problem(
+          'guardrails',
+          rule,
+          f.path,
+          f.parsed.locate(path),
+          `${what} is ${value}, above the ceiling ${ceiling} set by ${from}`,
+          `Lower it to ${ceiling} or less, or raise the ceiling in a local policy.`,
+        ),
+      );
+    }
+  };
+  for (const [name, runner] of Object.entries(factory.spec.runners)) {
+    const base = ['spec', 'runners', name];
+    if (c.models !== null && !c.models.includes(runner.model)) {
+      out.push(
+        problem(
+          'guardrails',
+          'guardrail.ceiling-models',
+          f.path,
+          f.parsed.locate([...base, 'model']),
+          `runner ${quote(name)} uses ${quote(runner.model)}, which ceilings.models in ${from} does not allow`,
+          'Use a tier listed in ceilings.models, or add the tier there.',
+        ),
+      );
+    }
+    const l = runner.limits ?? {};
+    if (l.maxTurns !== undefined) {
+      over([...base, 'limits', 'maxTurns'], `runner ${quote(name)} maxTurns`, l.maxTurns, c.maxTurns, 'guardrail.ceiling-max-turns');
+    }
+    if (l.timeoutMinutes !== undefined) {
+      over(
+        [...base, 'limits', 'timeoutMinutes'],
+        `runner ${quote(name)} timeoutMinutes`,
+        l.timeoutMinutes,
+        c.timeoutMinutes,
+        'guardrail.ceiling-timeout',
+      );
+    }
+    if (l.maxBudgetUsd !== undefined) {
+      over(
+        [...base, 'limits', 'maxBudgetUsd'],
+        `runner ${quote(name)} maxBudgetUsd`,
+        l.maxBudgetUsd,
+        c.maxBudgetUsd,
+        'guardrail.ceiling-budget',
+      );
+    }
+  }
+  for (const [name, lane] of Object.entries(factory.spec.lanes)) {
+    if (lane.maxOpenPRs !== undefined) {
+      over(
+        ['spec', 'lanes', name, 'maxOpenPRs'],
+        `lane ${quote(name)} maxOpenPRs`,
+        lane.maxOpenPRs,
+        c.maxOpenPRs,
+        'guardrail.ceiling-max-open-prs',
+      );
+    }
+  }
+  return out;
+}
+
+function appProblems(f: ManifestFile, factory: Factory, inForce: readonly ManifestFile[]): SpecProblem[] {
+  const out: SpecProblem[] = [];
+  const apps = factory.spec.apps ?? {};
+  const gated = new Set(inForce.flatMap((p) => Object.keys((p.parsed.value as Policy).spec.apps ?? {})));
+  for (const name of Object.keys(apps)) {
+    if (!gated.has(name)) {
+      out.push(
+        problem(
+          'guardrails',
+          'guardrail.app-ungated',
+          f.path,
+          f.parsed.locate(['spec', 'apps', name]),
+          `app ${quote(name)} has no apps entry in a local policy (${policyNames(inForce)})`,
+          `Add apps.${name}.triggers to the local policy.`,
+        ),
+      );
+    }
+  }
+  const unknown = (p: ManifestFile, path: (string | number)[], app: string) => {
+    if (!Object.hasOwn(apps, app)) {
+      out.push(
+        problem(
+          'guardrails',
+          'guardrail.app-unknown',
+          p.path,
+          p.parsed.locate(path),
+          `the policy names app ${quote(app)}, which factory.yaml spec.apps does not list`,
+          'List the app in factory.yaml or remove it from the policy.',
+        ),
+      );
+    }
+  };
+  for (const p of inForce) {
+    const spec = (p.parsed.value as Policy).spec;
+    for (const app of Object.keys(spec.apps ?? {})) unknown(p, ['spec', 'apps', app], app);
+    (spec.areas ?? []).forEach((area, i) => {
+      (area.apps ?? []).forEach((app, j) => {
+        unknown(p, ['spec', 'areas', i, 'apps', j], app);
+      });
+    });
+    (spec.mergeTiers?.autoMerge?.apps ?? []).forEach((app, j) => {
+      unknown(p, ['spec', 'mergeTiers', 'autoMerge', 'apps', j], app);
+    });
+  }
+  const seen = new Map<string, string>();
+  for (const [name, app] of Object.entries(apps)) {
+    const key = `${app.repo.toLowerCase().replace(/\.git$/, '').replace(/\/$/, '')}\u0000${app.path ?? ''}`;
+    const first = seen.get(key);
+    if (first !== undefined) {
+      out.push(
+        problem(
+          'guardrails',
+          'guardrail.app-repo-duplicate',
+          f.path,
+          f.parsed.locate(['spec', 'apps', name, 'repo']),
+          `apps ${quote(first)} and ${quote(name)} name the same repo and path`,
+          'Keep one app per repo and path.',
+        ),
+      );
+    } else {
+      seen.set(key, name);
+    }
+  }
+  return out;
+}
+
+function modelProblems(f: ManifestFile, factory: Factory, models: ManifestFile | null): SpecProblem[] {
+  if (!models) return []; // a missing model map is refused by the subset layer
+  const tiers = (models.parsed.value as ModelMap).tiers;
+  return Object.entries(factory.spec.runners)
+    .filter(([, r]) => !Object.hasOwn(tiers, r.model))
+    .map(([name, r]) =>
+      problem(
+        'guardrails',
+        'guardrail.model-unmapped',
+        f.path,
+        f.parsed.locate(['spec', 'runners', name, 'model']),
+        `runner ${quote(name)} uses ${quote(r.model)}, which ${models.path} does not map to a model ID`,
+        `Add ${quote(r.model)} to tiers in ${models.path}.`,
+      ),
+    );
+}
+
+/** Layer 4 over a factory tree that passed layers 1 and 2. */
+export function checkGuardrails(tree: Tree): SpecProblem[] {
+  const f = tree.factory;
+  if (tree.mode !== 'factory' || !f) return [];
+  const factory = f.parsed.value as Factory;
+  const inForce = policiesInForce(tree);
+  const combined = combinePolicies(inForce.map((p) => p.parsed.value as Policy));
+  return [
+    ...ceilingProblems(f, factory, combined, policyNames(inForce)),
+    ...appProblems(f, factory, inForce),
+    ...modelProblems(f, factory, tree.models),
+  ];
+}

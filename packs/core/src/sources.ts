@@ -49,7 +49,7 @@ const dnsLabel = z.string().regex(/^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$/);
 const oneLine = z
   .string()
   .max(300)
-  .regex(/^[^\u0000-\u001f]*$/);
+  .refine((s) => ![...s].some((c) => (c.codePointAt(0) as number) < 0x20), 'one line, no control characters');
 const skillRef = z.string().regex(/^([a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?:)?[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$/);
 
 // Mirrors of the spec schemas (`@asf/spec/schemas`), which this package does not depend on.
@@ -74,7 +74,10 @@ const AgentFrontmatterSchema = z
         description: oneLine.optional(),
         runner: dnsLabel.optional(),
         skills: z.array(skillRef).optional(),
-        tools: z.array(z.string()).max(0, 'a pack agent names no tools: tools are registered per deployment').optional(),
+        tools: z
+          .array(z.string())
+          .max(0, 'a pack agent names no tools: tools are registered per deployment')
+          .optional(),
       })
       .strict(),
   })
@@ -191,7 +194,12 @@ function readCard(r: Reader): string | null {
     return null;
   }
   if (parsed.data.metadata.name !== 'implementer') {
-    r.add(file, 1, 'name-mismatch', `metadata.name "${parsed.data.metadata.name}" must equal the file name "implementer"`);
+    r.add(
+      file,
+      1,
+      'name-mismatch',
+      `metadata.name "${parsed.data.metadata.name}" must equal the file name "implementer"`,
+    );
   }
   for (const ref of parsed.data.spec.skills ?? []) {
     const [alias, name] = ref.includes(':') ? ref.split(':') : [undefined, ref];
@@ -204,7 +212,12 @@ function readCard(r: Reader): string | null {
   r.problems.push(...checkText(file, card, { forgeNeutral: true }, firstLine));
   const lines = card.split('\n').length;
   if (lines > ROLE_CARD_MAX_LINES) {
-    r.add(file, firstLine + ROLE_CARD_MAX_LINES, 'card-lines', `the role card has ${lines} lines; at most ${ROLE_CARD_MAX_LINES}`);
+    r.add(
+      file,
+      firstLine + ROLE_CARD_MAX_LINES,
+      'card-lines',
+      `the role card has ${lines} lines; at most ${ROLE_CARD_MAX_LINES}`,
+    );
   }
   const headings = new Set(
     card
@@ -257,7 +270,8 @@ function checkSkillAgainstOutput(r: Reader, file: string, body: string, firstLin
       continue;
     }
     const parsed = schema.safeParse(json);
-    if (!parsed.success) r.add(file, line, 'skill-example', `the example fails the ${kind} output shape: ${zodMessage(parsed.error)}`);
+    if (!parsed.success)
+      r.add(file, line, 'skill-example', `the example fails the ${kind} output shape: ${zodMessage(parsed.error)}`);
     i = end;
   }
   if (examples === 0) r.add(file, 0, 'skill-example', 'the skill has no ```json example of its output');
@@ -307,11 +321,17 @@ function readKit(r: Reader): Record<KitPart, string> | null {
 
   const tool = `\`${GET_STEP_INPUT_TOOL}\``;
   for (const part of KIT_PARTS_NAMING_TOOL) {
-    if (!kit[part].includes(tool)) r.add(KIT_FILES[part], 0, 'kit-tool', `must tell the agent to read its input with ${tool}`);
+    if (!kit[part].includes(tool))
+      r.add(KIT_FILES[part], 0, 'kit-tool', `must tell the agent to read its input with ${tool}`);
   }
   for (const part of KIT_COMPOSITION.triage) {
     if (part in KIT_FILES && kit[part as KitPart].includes(GET_STEP_INPUT_TOOL)) {
-      r.add(KIT_FILES[part as KitPart], lineOf(kit[part as KitPart], GET_STEP_INPUT_TOOL), 'kit-tool', 'triage has no tools; its kit must not name one');
+      r.add(
+        KIT_FILES[part as KitPart],
+        lineOf(kit[part as KitPart], GET_STEP_INPUT_TOOL),
+        'kit-tool',
+        'triage has no tools; its kit must not name one',
+      );
     }
   }
   if (!kit.triage.includes(TRIAGE_REQUEST_MARKER)) {
@@ -323,7 +343,12 @@ function readKit(r: Reader): Record<KitPart, string> | null {
   for (const part of KIT_PARTS_LISTING_FORBIDDEN) {
     for (const path of forbidden) {
       if (!kit[part].includes(`\`${path}`)) {
-        r.add(KIT_FILES[part], 0, 'kit-forbidden-paths', `does not list the forbidden path \`${path}\` (api FORBIDDEN_PATHS)`);
+        r.add(
+          KIT_FILES[part],
+          0,
+          'kit-forbidden-paths',
+          `does not list the forbidden path \`${path}\` (api FORBIDDEN_PATHS)`,
+        );
       }
     }
   }
@@ -348,16 +373,23 @@ function readStdin(r: Reader): StdinSentences | null {
     r.problems.push(...checkText(file, sentence, { forgeNeutral: false }, line));
     if (sentence.includes('\n')) r.add(file, line, 'stdin', `the ${kind} sentence must be one line`);
     if (sentence.length > STDIN_SENTENCE_MAX) {
-      r.add(file, line, 'stdin', `the ${kind} sentence has ${sentence.length} characters; at most ${STDIN_SENTENCE_MAX}`);
+      r.add(
+        file,
+        line,
+        'stdin',
+        `the ${kind} sentence has ${sentence.length} characters; at most ${STDIN_SENTENCE_MAX}`,
+      );
     }
-    if (!sentence.includes(GET_STEP_INPUT_TOOL)) r.add(file, line, 'stdin', `the ${kind} sentence must name ${GET_STEP_INPUT_TOOL}`);
+    if (!sentence.includes(GET_STEP_INPUT_TOOL))
+      r.add(file, line, 'stdin', `the ${kind} sentence must name ${GET_STEP_INPUT_TOOL}`);
   }
   const triageLine = lineOf(text, 'triage:');
   r.problems.push(...checkText(file, stdin.triage, { forgeNeutral: false }, triageLine + 1));
   if (stdin.triage.split('\n').at(-1) !== TRIAGE_REQUEST_MARKER) {
     r.add(file, triageLine, 'stdin', `the triage text must end with the line "${TRIAGE_REQUEST_MARKER}"`);
   }
-  if (stdin.triage.includes(GET_STEP_INPUT_TOOL)) r.add(file, triageLine, 'stdin', 'triage has no tools; its text must not name one');
+  if (stdin.triage.includes(GET_STEP_INPUT_TOOL))
+    r.add(file, triageLine, 'stdin', 'triage has no tools; its text must not name one');
   return stdin;
 }
 

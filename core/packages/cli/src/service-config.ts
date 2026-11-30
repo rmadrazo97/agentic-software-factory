@@ -45,7 +45,10 @@ export async function apiUrl(homeDir: string, env: Readonly<Record<string, strin
   return `http://${LOOPBACK_HOST}:${picked.ports?.api ?? DEFAULT_PORTS.api}`;
 }
 
-export async function githubClientId(homeDir: string, env: Readonly<Record<string, string | undefined>>): Promise<string> {
+export async function githubClientId(
+  homeDir: string,
+  env: Readonly<Record<string, string | undefined>>,
+): Promise<string> {
   const fromEnv = env[CLIENT_ID_ENV];
   if (fromEnv) return fromEnv;
   const picked = await readPicked(homeDir);

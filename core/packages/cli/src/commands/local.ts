@@ -4,12 +4,12 @@ import { readFile, stat } from 'node:fs/promises';
 import { basename, join, resolve } from 'node:path';
 import { FACTORY_FILES, formatSpecProblem, type Repo } from '@asf/api';
 import { repoFromRemote } from '../app.js';
+import { connect } from '../connect.js';
 import type { CliDeps } from '../deps.js';
 import { CliError, EXIT, type ExitCode } from '../errors.js';
 import { line, renderFactoryStatus } from '../render.js';
 import { apiUrl } from '../service-config.js';
 import { dropUserToken } from '../user-token.js';
-import { connect } from '../connect.js';
 
 /** The largest `.factory/` file `validate` reads. */
 export const MAX_FACTORY_FILE_BYTES = 1024 * 1024;
@@ -65,11 +65,7 @@ export async function validateCommand(deps: CliDeps, path: string | undefined): 
 
 export const SUPPORTED_AGENTS = ['claude'] as const;
 
-export async function startCommand(
-  deps: CliDeps,
-  key: string,
-  o: { agent?: string; app?: string },
-): Promise<ExitCode> {
+export async function startCommand(deps: CliDeps, key: string, o: { agent?: string; app?: string }): Promise<ExitCode> {
   const agent = o.agent ?? 'claude';
   if (!(SUPPORTED_AGENTS as readonly string[]).includes(agent)) {
     throw new CliError(`--agent ${agent} is not supported in v0.1 (supported: ${SUPPORTED_AGENTS.join(', ')})`);

@@ -27,9 +27,7 @@ export async function putText(db: Db, kind: RunTextKind, maskedBody: string, exp
 
 export async function getText(db: Db, id: string): Promise<string | null> {
   if (!isUuid(id)) return null;
-  const rows = await db.query<{ body: string }>('SELECT body FROM run_text WHERE id = $1 AND expires_at > now()', [
-    id,
-  ]);
+  const rows = await db.query<{ body: string }>('SELECT body FROM run_text WHERE id = $1 AND expires_at > now()', [id]);
   return rows[0]?.body ?? null;
 }
 
@@ -64,7 +62,8 @@ export function setPaused(
   i: { paused: boolean; reason: string | null; killLive: boolean; actor: Actor },
 ): Promise<FactoryState> {
   const reason = i.paused ? i.reason : null;
-  if (reason !== null && !PAUSE_REASON.test(reason)) throw new StoreInputError('pause-reason', 'pause reason must be a code');
+  if (reason !== null && !PAUSE_REASON.test(reason))
+    throw new StoreInputError('pause-reason', 'pause reason must be a code');
   return db.atomic(async (t) => {
     await lockFactory(t);
     const rows = await t.query(

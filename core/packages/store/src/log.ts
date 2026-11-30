@@ -1,8 +1,8 @@
 // The append-only run log. Every entry is validated against its event shape before insert; the
 // service role holds INSERT and SELECT only, and a trigger refuses UPDATE, DELETE and TRUNCATE.
 import {
-  type Decision,
   DECISIONS,
+  type Decision,
   type ItemState,
   type LogEntryInput,
   parseLogEntry,
