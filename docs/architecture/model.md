@@ -28,14 +28,14 @@
 | C2 | C4 | create, files, destroy | yes |
 | C4 | C5 | all egress | yes |
 | C5 | C10 | model calls, keyed | yes |
-| C5 | C9 | mirrors, allowed hosts | yes |
+| C5 | External hosts (no component) | package registries, read-only; `allowHosts`. Never the forge | yes |
 | C2 | C5 | load credentials, stop | no |
 | C2 | C9 | checkout, publish, merge | yes |
 | C9 | C2 | webhooks, CI, alerts | yes |
 | C9 | C6 | protected-branch read | no |
 | C6 | C2 | apply merged state | yes |
 | C7 | C6 | pinned by lock | yes |
-| C8 | C4 | mounted read-only | yes |
+| C8 | C2 | read at the protected-branch commit; reaches C4 only in the service's checkout (`putFiles`) | no |
 | C2 | C11 | fixed-field spans | yes |
 | C1 | C10 | person's own seat | yes |
 | C12 | C9 | templates, human-committed | yes |
@@ -72,7 +72,7 @@
 |---|---|---|---|---|
 | 1 | Created | Member request, signal on a tracker item, agent `raise` (under caps), or event trigger | Triage starts | — |
 | 2 | Triaged | `core:triage` (no tools) drafts a brief and picks a route: Direct, Brief, Spec, Program (F-008) | Brief ready | — |
-| 3 | Awaiting accept | Brief shown in the "Needs you" digest (max 3, checked evidence) | Accept, close, or expire at 14 days | **Accept**: member approves brief text, becomes accountable; level (Ship, Build, Propose) sets the lane |
+| 3 | Awaiting accept | Brief shown in the "Needs you" digest (max 3, checked evidence) | Accept or close; an undecided agent raise expires at 14 days (private raises never expire) | **Accept**: member approves brief text, becomes accountable; level (Ship, Build, Propose) sets the lane |
 | 4 | Queued | Accepted brief stored; app trigger allowed; budget and `maxOpenPRs` have room | Worker claims the run | — |
 | 5 | Running ⇄ waiting | Sandbox and proxy created; waiting destroys them | Green checks, or a limit | Answers to parked questions |
 | 6 | In review | PR with evidence and a brief written in a fresh session | Merge tier decided by fixed checks (F-006) | **Auto-merge**: none. **Approve-merge**: one click. **Full review**: human review |

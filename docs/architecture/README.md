@@ -8,17 +8,17 @@ Each diagram is a self-contained HTML page in [diagrams/](diagrams/) (light and 
 
 ![Component overview](diagrams/01-overview.png)
 
-Twelve components in four trust zones; the service drives every run and the proxy is the only way out of a sandbox.
+Twelve components in five trust zones; the service drives every run and the proxy is the only way out of a sandbox.
 Teal marks the two focal components; dots show design status (C12 has yellow business items). [HTML](diagrams/01-overview.html)
 
 1. C1 Doors: CLI, MCP and chat send the same actions to the service ([adr/0003](../adr/0003-doors-not-a-harness.md), [model-access](../model-access/README.md)).
 2. C2 Factory service: queue, gates, merge tiers, digest, apply, publish ([runtime](../runtime/README.md), [delivery](../delivery/README.md)).
 3. C3 Run store: run table, run log, credential registry, spend ([runtime](../runtime/README.md), [telemetry](../telemetry/README.md)).
 4. C4 Sandbox and runner: one microVM per run, no credentials ([runtime](../runtime/README.md), [security](../security/README.md)).
-5. C5 Run proxy: the only exit; injects keys, counts spend ([identity](../identity/README.md), [cost](../cost/README.md)).
+5. C5 Run proxy: the only exit, to models, read-only package registries and allowed hosts; injects keys, counts spend ([identity](../identity/README.md), [cost](../cost/README.md)).
 6. C6 Factory as code: `.factory/` in the client's control repo ([factory-as-code](../factory-as-code/README.md)).
 7. C7 Core pack: `implementer`, `sre` and the core skills ([agents](../agents/README.md)).
-8. C8 Context: `AGENTS.md` and `context/**`, mounted read-only ([context](../context/README.md)).
+8. C8 Context: `AGENTS.md` and `context/**`, certified by merge; reaches a run only through the service's checkout ([context](../context/README.md)).
 9. C9 Forge, CI, tracker: the client's GitHub, CI and support tool ([signals](../signals/README.md), [code-health](../code-health/README.md)).
 10. C10 Model providers: client-owned keys; a person's own seat only for their own agent ([model-access](../model-access/README.md)).
 11. C11 Telemetry backend: fixed-field spans, never read back ([telemetry](../telemetry/README.md)).
@@ -49,7 +49,7 @@ Numbers match the lifecycle table in the model. [HTML](diagrams/03-work-item-lif
 
 1. Created by a request, signal, `raise` or event trigger ([signals](../signals/README.md), [agent-requests](../agent-requests/README.md)).
 2. Triaged: `core:triage` drafts a brief and picks a route ([F-008](../../research/findings/F-008-intent-to-spec.md)).
-3. Awaiting accept: a member accepts, closes, or it expires at 14 days ([signals](../signals/README.md)).
+3. Awaiting accept: a member accepts or closes; an undecided agent raise expires at 14 days ([agent-requests](../agent-requests/README.md), [signals](../signals/README.md)).
 4. Queued: budget and `maxOpenPRs` have room ([cost](../cost/README.md), [runtime](../runtime/README.md)).
 5. Running, or waiting on a parked question; failed on a limit ([runtime](../runtime/README.md)).
 6. In review: fixed checks pick the merge tier ([F-006](../../research/findings/F-006-autonomous-shipping.md)).
@@ -95,7 +95,7 @@ Flow (d): each correction becomes context in the client's git.
 Only an owner's merge certifies it; context paths never auto-merge. [HTML](diagrams/06-learning-loop.html)
 
 1. Reviewer corrects a run on its PR ([context](../context/README.md)).
-2. The run adds a one-line lesson to the narrowest `AGENTS.md` ([context](../context/README.md)).
+2. The run adds a one-line lesson to the narrowest `AGENTS.md` in the same PR; a human merges it ([context](../context/README.md)).
 3. A gap is raised; the service checks the quote at `path@commit` ([context](../context/README.md)).
 4. A person accepts the gap; a fix run works it ([agent-requests](../agent-requests/README.md)).
 5. Service counts per path with fixed scripts ([context](../context/README.md)).
@@ -116,14 +116,14 @@ A person's own seat is used only by their own agent; personal mode is not built.
 4. Proxy strips auth, injects the key, counts spend ([identity](../identity/README.md), [cost](../cost/README.md)).
 5. `factory start` launches the person's own agent; work lands as a `session` PR ([model-access](../model-access/README.md)).
 6. Launcher clears API-key variables; the seat pays ([model-access](../model-access/README.md)).
-7. Personal mode (route `seat`): refused until confirmed in writing ([model-access](../model-access/README.md)).
+7. Personal mode (route `seat`): off and not built; refused until Anthropic confirms in writing and an isolation spike passes ([model-access](../model-access/README.md)).
 
 ## 08 Client engagement
 
 ![Client engagement](diagrams/08-client-engagement.png)
 
 Flow (h) in seven stages, from a paid assessment to a clean exit.
-Stage 05 covers flow steps 5 and 6. [HTML](diagrams/08-client-engagement.html)
+Stage 05 covers flow steps 5 and 6; stages 06 and 07 are steps 7 and 8. [HTML](diagrams/08-client-engagement.html)
 
 1. Paid Readiness Assessment, credited to month one ([business](../business/README.md), [operator-model](../operator-model/README.md)).
 2. Host in the client's cloud, GitHub App, compliance sheet signed ([operator-model](../operator-model/README.md), [compliance](../compliance/README.md)).
@@ -163,12 +163,12 @@ A codebase goes live when a human merges the PRs; a product goes live when its f
 ![Security alert and shadowing](diagrams/10-security-and-shadowing.png)
 
 Flows (f) and (g) as two swimlanes.
-The alert run never reads the script; a shadowed skill reaches a lane only after five shadow runs. [HTML](diagrams/10-security-and-shadowing.html)
+The alert run never reads the script and publishes nothing; a shadowed skill reaches a lane only after five shadow runs. [HTML](diagrams/10-security-and-shadowing.html)
 
 - f1. Sensor in client CI hashes inventoried scripts on a schedule, no model ([security](../security/README.md)).
 - f2. On change it opens its own PR for the script's owner ([security](../security/README.md)).
 - f3. It posts fixed fields to the `alert` trigger ([security](../security/README.md)).
-- f4. `sre` alert run reads fixed fields and inventory only ([security](../security/README.md)).
+- f4. `sre` alert run reads fixed fields and inventory only; it publishes nothing ([security](../security/README.md)).
 - f5. Benign is counted; unclear is a `raise`; suspected malicious is a private `raise` ([security](../security/README.md)).
 - f6. Service pages operator chat once per key ([security](../security/README.md)).
 - f7. Person accepts; the fix never auto-merges ([security](../security/README.md)).
