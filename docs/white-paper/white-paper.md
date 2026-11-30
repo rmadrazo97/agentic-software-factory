@@ -57,9 +57,7 @@ A vendor can ship every feature below. We sell the service and operating model a
 
 ![Component overview](../architecture/diagrams/01-overview.png)
 
-*The proxy is the only way out of a sandbox [12].*
-
-One service, one Postgres store, one host per client. v1 integrates GitHub, the Anthropic API (OpenRouter selectable), an open-source sandbox and OpenTelemetry. Other code hosts and model providers are planned, not in v1.
+One service, one Postgres store, one host per client; a proxy is the only way out of a sandbox [12]. v1 integrates GitHub, the Anthropic API (OpenRouter selectable), an open-source sandbox and OpenTelemetry. Other code hosts and model providers are planned, not in v1.
 
 A person asks and a skill drafts a brief. A client team member accepts it; nothing runs before this. The item waits for room in the budget and the review limit. The service starts a disposable sandbox and a version-pinned harness, then itself opens a pull request with the run's evidence [13][14]. The client's CI runs, fixed checks pick the merge tier, and a client code owner or the service merges, as the tier allows.
 
