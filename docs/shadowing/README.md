@@ -1,11 +1,11 @@
 # Shadowing — Design Draft v0
 
-> Status: **draft for review** · 2026-11-30 · Research: Q33 (S-544 to S-557, `research/sources/**/shadow-*.md`); I-020, I-028, F-006 · Builds on: [context](../context/README.md), [onboarding](../onboarding/README.md), [security](../security/README.md), [model access](../model-access/README.md), [agent requests](../agent-requests/README.md), [telemetry](../telemetry/README.md), [compliance](../compliance/README.md), [agents](../agents/README.md), [factory-as-code](../factory-as-code/README.md), [new product](../new-product/README.md). It points to their rules and does not repeat them.
+> Status: **draft for review** · 2026-11-30 · Research: Q33 (S-544 to S-557, `research/sources/**/shadow-*.md`); I-020, I-028, F-006 · Builds on: [context](../context/README.md), [onboarding](../onboarding/README.md), [security](../security/README.md), [model access](../model-access/README.md), [agent requests](../agent-requests/README.md), [telemetry](../telemetry/README.md), [compliance](../compliance/README.md), [agents](../agents/README.md), [factory-as-code](../factory-as-code/README.md), [new product](../new-product/README.md).
 
 > **Not legal advice.** Statements about monitoring law report what a source record says (S-556, S-557); counsel confirms per client.
 
 ## Summary
-Shadowing turns one person's real way of doing **one named task** into a production line: a skill, an outcome check and, if needed, a lane entry. The person starts it, does the task, and explains why. Their **own agent, on their own machine**, drafts the skill from that session or from exports of a recorder the client already uses. The draft is a pull request that the person reads first and the owner merges. The line then proves itself on live work before it gets more autonomy. The factory **never receives or stores** a recording, transcript, screenshot or timing, so it holds nothing that could rate a person.
+Shadowing turns one person's real way of doing **one named task** into a production line: a skill, an outcome check and, if needed, a lane entry. The person starts it, does the task and explains why. Their **own agent, on their own machine**, drafts the skill from that session or from exports of a recorder the client already uses. The draft is a pull request that the person reads first and the owner merges. The line then proves itself on live work before it gets more autonomy. The factory **never receives or stores** a recording, transcript, screenshot or timing, so it holds nothing that could rate a person.
 
 **New surface:** one skill, `core:shadow` (with one fixed check script), and one block on the compliance sheet. No service code, component, store, kind, manifest field or door action. Spec delta: **none**.
 
@@ -14,13 +14,12 @@ Shadowing turns one person's real way of doing **one named task** into a product
 - No door accepts media and no store outside git exists (security 1), so a trace has nowhere to land.
 - `.factory/**` is always-human; skill folders never auto-merge; hidden text is refused (security 3).
 - Lanes read only the protected branch, so an unmerged skill steers no run.
-- Request text is data; a run starts from the accepted brief (signals 1, 2).
-- Traces are never read back (decision 26); scheduled runs get counts, not text (context invariant 4).
+- Request text is data (signals 1, 2); traces are never read back (decision 26); the curator gets counts, not text (context invariant 4).
 
 **The skill decides** how to segment, label, generalise and what to ask. **People** choose the task, start and stop, strike steps, pick the variant, and certify by merging.
 
 ## Inputs
-The unit is a **known task recorded on purpose**, several takes, started by the worker. That is where shipped task mining ended up, after dropping admin-started continuous capture [S-548, S-554].
+The unit is a **known task recorded on purpose**, several takes, started by the worker. Shipped task mining ended up there, after dropping admin-started continuous capture [S-548, S-554].
 
 | Input | Use | Rule |
 |---|---|---|
@@ -40,12 +39,12 @@ Each take carries **one intent line** (task and goal). Procedures drafted from i
 | **Request** | Anyone, no local setup | Nowhere: the person pastes the recorder's **step text** into a `request` at any door; a run in the client's sandbox drafts from the accepted brief | A factory-change proposal with the patch attached; a person opens the pull request ([agent requests](../agent-requests/README.md)) |
 
 - **Redaction comes first.** The recorder blurs at capture [S-550]; the skill's fixed script then runs the onboarding secret scan and replaces every person, customer and account name with a role placeholder before the draft is written. Other people in a trace are never named (onboarding §2).
-- **Raw media stays with the client**: on the person's machine or the client's drive, under the client's retention. It is never committed, attached to an item, cached or shared between runs.
+- **Raw media stays with the client**, on the person's machine or the client's drive. It is never committed, attached to an item, cached or shared between runs.
 - **Honest limit:** on the session path, redacted frames and text reach the person's own model provider under their seat's terms, as any session does. The sheet lists that plan.
-- A paste too long for the brief becomes a session with a colleague at Build level: pairing, as in apprenticeship [S-555].
+- A paste too long for the brief becomes a pairing session with a colleague at Build level [S-555].
 
 ## Pipeline
-All steps are prose in `core:shadow`, borrowing the open-source skill-creator's capture flow [S-551].
+Prose in `core:shadow`, borrowing skill-creator's capture flow [S-551].
 
 | Step | What happens | Why |
 |---|---|---|
@@ -56,26 +55,26 @@ All steps are prose in `core:shadow`, borrowing the open-source skill-creator's 
 | 5. Draft | `SKILL.md`, plus an **outcome check**: a script or test in the app repo, run by the client's CI, that tests the end state (file, record, tag, message) | Goal checks score F1 0.90; step-conformance checks 0.27 [S-545] |
 | 6. Confirm | The agent states its reading of the work; the person corrects it before anything is pushed | Joint interpretation [S-555, S-551] |
 
-**Fit:** recurring, well-defined work first (release steps, migration recipes, triage routines), not open judgement [S-553]. One task per client to start (context, "Start small").
+**Fit:** recurring, well-defined work (release steps, migration recipes, triage routines), not open judgement [S-553]. Start with one task per client.
 
 ## Output and review
 - A **draft** is an open pull request; **certified** is merged (context). It holds the skill, the check and, at most, one line adding the skill to an agent or one `lanes.<name>` entry, using existing fields. Default: no new lane.
-- **The person shadowed reviews first** and may withdraw it; the `.factory/` code owner merges. Always full review.
+- **The person shadowed reviews first** and may withdraw it; the `.factory/` code owner merges.
 - The pull request shows each step with its source, the struck steps, the hand-offs, and the check's result. It carries no author metric, duration or count.
 
 ## Validation before autonomy
 1. **Check self-test.** CI runs the outcome check against the recorded end state (must pass) and an untouched state (must fail).
 2. **No-skill baseline.** The same item is run in two fresh sessions, without and with the skill; the outcome check decides, never a model [S-551, S-547]. *(Spike: loading a branch skill in a fresh session.)*
 3. **Shadow, then promote** (I-020). After merge the line runs at full review on live items that arrive later. The person compares its result with what they would have done; the proposer never grades itself (I-028, F-006 implication 5). Our default: five items. Promotion is a human-merged Policy change.
-4. **No self-learning.** The line never induces routines from its own runs: self-feedback drifts [S-553, S-546]. Later lessons use the context paths.
+4. **No self-learning.** The line never induces routines from its own runs: self-feedback drifts [S-553, S-546].
 
 ## Purpose limits
 The only purpose is to describe **work**, never a worker.
 - No scoring, ranking, timing or comparison of people; no emotion or frustration inference; no use in appraisal or discipline [S-556, S-557].
-- No team roll-up of session reports; insight reports stay with the person [S-552].
-- These hold by structure: the data does not exist in the factory.
+- No team roll-up; session insight reports stay with the person [S-552].
+- This holds by structure: the data does not exist in the factory.
 
-**The factory never stores:** recordings, frames, screenshots, transcripts, action logs, typed values, timings, per-person statistics, intermediate segments or recorder credentials. It keeps what any work item keeps: the merged files in the client's git, the pull request, and on the request path the masked brief for 30 days (telemetry).
+**The factory never stores:** recordings, frames, screenshots, transcripts, action logs, typed values, timings, per-person statistics, intermediate segments or recorder credentials. It keeps only what any work item keeps: merged files in the client's git, the pull request and, on the request path, the masked brief for 30 days (telemetry).
 
 ## Compliance sheet
 One new block, filled by a person: shadowing on or off; inputs allowed; recorder tools and their redaction setting; where raw media lives and for how long; the purpose-limit sentence above. Notes for counsel:
@@ -94,7 +93,7 @@ One new block, filled by a person: shadowing on or off; inputs allowed; recorder
 | Sheet block | Filled if anyone but the founder is shadowed | Filled | Filled; DPO and works council asked first |
 
 ## If we leave
-The skill is a plain Agent Skills folder and the check is the client's own CI job. Both stay and work with any agent.
+The skill is a plain Agent Skills folder and the check is the client's own CI job. Both keep working with any agent.
 
 ## Values check
 | # | Test | Result |
@@ -114,6 +113,5 @@ Our own recorder; a video pipeline; continuous or passive observation; task disc
 
 ## Open questions
 1. **Owner:** raw video is refused; only recorder exports and narrated transcripts enter. Accept?
-2. **Spike:** how a pack skill reaches a `factory start` session, and how a branch skill loads for the baseline.
-3. **Spike:** the brief's length cap against a pasted guide.
-4. **Counsel:** whether worker-started, local shadowing still needs works-council agreement, and the sheet wording.
+2. **Spikes:** how a pack skill reaches a `factory start` session and a branch skill loads for the baseline; the brief's length cap against a pasted guide.
+3. **Counsel:** whether worker-started, local shadowing still needs works-council agreement, and the sheet wording.
