@@ -1,0 +1,137 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Trust boundaries: the paved road</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans+Condensed:ital,wght@0,500;0,600;1,400&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+*,*::before,*::after{box-sizing:border-box;margin:0;padding:0}
+:root{--paper:#EDF0EE;--ink:#15201C;--muted:#56645E;--rule:#CFD7D3;--accent:#0D6C77}
+@media (prefers-color-scheme: dark){:root:not([data-theme="light"]){--paper:#0F1513;--ink:#E1E9E5;--muted:#97A59F;--rule:#2B3732;--accent:#55B7C0}}
+:root[data-theme="dark"]{--paper:#0F1513;--ink:#E1E9E5;--muted:#97A59F;--rule:#2B3732;--accent:#55B7C0}
+body{font-family:'IBM Plex Sans',system-ui,sans-serif;background:var(--paper);color:var(--ink);padding:40px 16px}
+.frame{max-width:1368px;margin:0 auto}
+.eyebrow{font-family:'IBM Plex Mono',ui-monospace,monospace;font-size:.68rem;font-weight:500;letter-spacing:.18em;text-transform:uppercase;color:var(--muted);margin-bottom:.5rem}
+h1{font-family:'IBM Plex Sans Condensed','Arial Narrow',sans-serif;font-weight:600;font-size:clamp(1.5rem,2.4vw + .75rem,2rem);line-height:1.15;letter-spacing:-.01em;margin-bottom:.4rem}
+.sub{color:var(--muted);font-size:.95rem;margin-bottom:1.5rem;max-width:72ch}
+.diagram-container{width:100%;overflow-x:auto}
+.diagram-container svg{width:100%;min-width:1360px;display:block}
+.foot{font-family:'IBM Plex Mono',ui-monospace,monospace;font-size:.7rem;color:var(--muted);border-top:1px solid var(--rule);margin-top:1.25rem;padding-top:.75rem}
+@media print{.diagram-container{overflow-x:visible}.diagram-container svg{min-width:0}}
+</style>
+</head>
+<body>
+<main class="frame">
+<p class="eyebrow">Architecture · 02 secure paved road</p>
+<h1>Trust boundaries: the paved road</h1>
+<p class="sub">Gates run server-side, the proxy is the only exit, and a run never holds a forge or production credential.</p>
+<div class="diagram-container">
+<svg class="asf" viewBox="0 0 1360 616" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="trust-boundaries-title trust-boundaries-desc">
+<title id="trust-boundaries-title">Trust boundaries: the paved road</title>
+<desc id="trust-boundaries-desc">Secure paved road showing the permitted routes from a member through the service gates, sandbox and run proxy to the model provider and the client forge, and two blocked routes: direct network egress from the sandbox and a run reaching production.</desc>
+<style>
+.asf{--paper:#EDF0EE;--paper2:#F8FAF9;--ink:#15201C;--muted:#56645E;--rule:#CFD7D3;--accent:#0D6C77;--accent-tint:#D3E8EA;--green:#2E8B57;--yellow:#D4A21E;--red:#C8442F;--ink-02:rgba(21,32,28,0.02);--ink-03:rgba(21,32,28,0.03);--ink-05:rgba(21,32,28,0.05);--ink-09:rgba(21,32,28,0.09);--ink-12:rgba(21,32,28,0.12);--ink-30:rgba(21,32,28,0.30);--ink-45:rgba(21,32,28,0.45);--muted-10:rgba(86,100,94,0.10);--muted-45:rgba(86,100,94,0.45);--accent-05:rgba(13,108,119,0.06);--accent-50:rgba(13,108,119,0.50);--f-title:'IBM Plex Sans Condensed','Arial Narrow',sans-serif;--f-sans:'IBM Plex Sans',system-ui,sans-serif;--f-mono:'IBM Plex Mono',ui-monospace,monospace}
+@media (prefers-color-scheme: dark){.asf{--paper:#0F1513;--paper2:#161F1C;--ink:#E1E9E5;--muted:#97A59F;--rule:#2B3732;--accent:#55B7C0;--accent-tint:rgba(85,183,192,0.14);--green:#4CAF7A;--yellow:#E0B43C;--red:#E0664F;--ink-02:rgba(225,233,229,0.02);--ink-03:rgba(225,233,229,0.03);--ink-05:rgba(225,233,229,0.05);--ink-09:rgba(225,233,229,0.09);--ink-12:rgba(225,233,229,0.12);--ink-30:rgba(225,233,229,0.30);--ink-45:rgba(225,233,229,0.45);--muted-10:rgba(151,165,159,0.10);--muted-45:rgba(151,165,159,0.45);--accent-05:rgba(85,183,192,0.06);--accent-50:rgba(85,183,192,0.50)}}
+:root[data-theme="light"] .asf,.asf[data-theme="light"]{--paper:#EDF0EE;--paper2:#F8FAF9;--ink:#15201C;--muted:#56645E;--rule:#CFD7D3;--accent:#0D6C77;--accent-tint:#D3E8EA;--green:#2E8B57;--yellow:#D4A21E;--red:#C8442F;--ink-02:rgba(21,32,28,0.02);--ink-03:rgba(21,32,28,0.03);--ink-05:rgba(21,32,28,0.05);--ink-09:rgba(21,32,28,0.09);--ink-12:rgba(21,32,28,0.12);--ink-30:rgba(21,32,28,0.30);--ink-45:rgba(21,32,28,0.45);--muted-10:rgba(86,100,94,0.10);--muted-45:rgba(86,100,94,0.45);--accent-05:rgba(13,108,119,0.06);--accent-50:rgba(13,108,119,0.50)}
+:root[data-theme="dark"] .asf,.asf[data-theme="dark"]{--paper:#0F1513;--paper2:#161F1C;--ink:#E1E9E5;--muted:#97A59F;--rule:#2B3732;--accent:#55B7C0;--accent-tint:rgba(85,183,192,0.14);--green:#4CAF7A;--yellow:#E0B43C;--red:#E0664F;--ink-02:rgba(225,233,229,0.02);--ink-03:rgba(225,233,229,0.03);--ink-05:rgba(225,233,229,0.05);--ink-09:rgba(225,233,229,0.09);--ink-12:rgba(225,233,229,0.12);--ink-30:rgba(225,233,229,0.30);--ink-45:rgba(225,233,229,0.45);--muted-10:rgba(151,165,159,0.10);--muted-45:rgba(151,165,159,0.45);--accent-05:rgba(85,183,192,0.06);--accent-50:rgba(85,183,192,0.50)}
+.asf .bg,.asf .mask{fill:var(--paper)}
+.asf .zone{fill:var(--ink-02);stroke:var(--ink-30);stroke-width:.8;stroke-dasharray:6 4}
+.asf .zone-in{fill:var(--ink-03);stroke:var(--ink-45);stroke-width:.8;stroke-dasharray:3 3}
+.asf .band{fill:var(--ink-02);stroke:var(--ink-12);stroke-width:.8}
+.asf .lane-tint{fill:var(--ink-02)}
+.asf .hair{stroke:var(--ink-12);stroke-width:.8;fill:none}
+.asf .n{fill:var(--paper2);stroke:var(--ink);stroke-width:1}
+.asf .n-focal{fill:var(--accent-tint);stroke:var(--accent);stroke-width:1.2}
+.asf .n-store{fill:var(--ink-05);stroke:var(--muted);stroke-width:1}
+.asf .n-ext{fill:var(--ink-03);stroke:var(--ink-30);stroke-width:1}
+.asf .n-input{fill:var(--muted-10);stroke:var(--muted);stroke-width:1}
+.asf .n-opt{fill:var(--ink-02);stroke:var(--ink-45);stroke-width:1;stroke-dasharray:4 3}
+.asf .n-term{fill:var(--ink-05);stroke:var(--muted);stroke-width:1}
+.asf .n-term-fail{fill:var(--ink-05);stroke:var(--muted);stroke-width:1.5;stroke-dasharray:3 3}
+.asf .n-wait{fill:var(--paper);stroke:var(--muted);stroke-width:1;stroke-dasharray:5 4}
+.asf .n-hub{fill:var(--ink);stroke:var(--ink);stroke-width:1}
+.asf .tag{fill:none;stroke:var(--muted-45);stroke-width:.8}
+.asf .tag-focal{fill:none;stroke:var(--accent-50);stroke-width:.8}
+.asf text{font-family:var(--f-sans)}
+.asf .t-name{font-family:var(--f-sans);font-weight:600;font-size:12px;fill:var(--ink)}
+.asf .t-name-hub{font-family:var(--f-sans);font-weight:600;font-size:14px;fill:var(--paper)}
+.asf .t-sub{font-family:var(--f-mono);font-size:9px;fill:var(--muted)}
+.asf .t-sub-hub{font-family:var(--f-mono);font-size:9px;fill:var(--paper);opacity:.8}
+.asf .t-tag{font-family:var(--f-mono);font-size:7px;letter-spacing:.08em;fill:var(--muted)}
+.asf .t-tag-focal{font-family:var(--f-mono);font-size:7px;letter-spacing:.08em;fill:var(--accent)}
+.asf .t-lbl{font-family:var(--f-mono);font-size:8px;letter-spacing:.06em;fill:var(--muted)}
+.asf .t-lbl-accent{font-family:var(--f-mono);font-size:8px;letter-spacing:.06em;fill:var(--accent)}
+.asf .t-lbl-red{font-family:var(--f-mono);font-size:8px;letter-spacing:.06em;fill:var(--ink)}
+.asf .t-zone{font-family:var(--f-mono);font-size:8px;letter-spacing:.14em;fill:var(--muted)}
+.asf .t-zone-accent{font-family:var(--f-mono);font-size:8px;letter-spacing:.14em;fill:var(--accent)}
+.asf .t-leg{font-family:var(--f-sans);font-size:9px;fill:var(--muted)}
+.asf .t-leghead{font-family:var(--f-mono);font-size:8px;letter-spacing:.18em;fill:var(--muted)}
+.asf .t-head{font-family:var(--f-sans);font-weight:600;font-size:14px;fill:var(--ink)}
+.asf .t-callout{font-family:var(--f-title);font-style:italic;font-size:14px;fill:var(--muted)}
+.asf .t-num{font-family:var(--f-mono);font-size:8px;font-weight:600;letter-spacing:.14em;fill:var(--muted)}
+.asf .t-num-accent{font-family:var(--f-mono);font-size:8px;font-weight:600;letter-spacing:.14em;fill:var(--accent)}
+.asf .t-name-accent{font-family:var(--f-sans);font-weight:600;font-size:12px;fill:var(--accent)}
+.asf .t-note{font-family:var(--f-sans);font-size:11px;fill:var(--muted)}
+.asf .t-mono-ink{font-family:var(--f-mono);font-size:9px;fill:var(--ink)}
+.asf .c{fill:none;stroke:var(--muted);stroke-width:1.2}
+.asf .c-accent{fill:none;stroke:var(--accent);stroke-width:1.4}
+.asf .c-dash{fill:none;stroke:var(--muted);stroke-width:1;stroke-dasharray:5 4}
+.asf .c-red{fill:none;stroke:var(--red);stroke-width:1.4;stroke-dasharray:6 3}
+.asf .c-ring{fill:none;stroke:var(--muted);stroke-width:1.2}
+.asf .stop{stroke:var(--red);stroke-width:2.4;stroke-linecap:round;fill:none}
+.asf .m{fill:var(--muted)} .asf .m-accent{fill:var(--accent)} .asf .m-red{fill:var(--red)}
+.asf .dot-green{fill:var(--green)} .asf .dot-yellow{fill:var(--yellow)}
+.asf .dot-ink{fill:var(--ink)}
+.asf .rail-a{fill:var(--ink-05)} .asf .rail-b{fill:var(--ink-09)} .asf .rail-f{fill:var(--accent-tint)}
+.asf .med{fill:var(--paper);stroke:var(--ink);stroke-width:1}
+.asf .med-f{fill:var(--accent-tint);stroke:var(--accent);stroke-width:1.2}
+.asf .ico{color:var(--ink)} .asf .ico-f{color:var(--accent)}
+.asf .guide{stroke:var(--rule);stroke-width:1} .asf .guide-f{stroke:var(--accent);stroke-width:1}
+.asf .accent-line{stroke:var(--accent);stroke-width:1}
+.asf .chip{fill:var(--ink-09)} .asf .chip-f{fill:var(--accent-tint);stroke:var(--accent);stroke-width:.8}
+</style>
+<defs><marker id="trust-boundaries-m" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon class="m" points="0 0, 8 3, 0 6"/></marker><marker id="trust-boundaries-m-accent" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon class="m-accent" points="0 0, 8 3, 0 6"/></marker><marker id="trust-boundaries-m-red" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon class="m-red" points="0 0, 8 3, 0 6"/></marker></defs>
+<rect class="bg" width="100%" height="100%"/>
+<rect class="zone" x="584" y="48" width="736" height="152" rx="8"/><rect class="mask" x="596" y="42" width="180" height="12" rx="2"/><text class="t-zone" x="602" y="51">CLIENT ACCOUNTS · FORGE · CI</text>
+<rect class="zone" x="232" y="232" width="760" height="312" rx="8"/><rect class="mask" x="244" y="226" width="132" height="12" rx="2"/><text class="t-zone" x="250" y="235">FACTORY SERVICE HOST</text>
+<rect class="zone-in" x="528" y="272" width="224" height="144" rx="8"/><rect class="mask" x="540" y="266" width="56" height="12" rx="2"/><text class="t-zone" x="546" y="275">SANDBOX</text>
+<path class="c" d="M 192,344 L 272,344" marker-end="url(#trust-boundaries-m)"/>
+<path class="c" d="M 432,344 L 552,344" marker-end="url(#trust-boundaries-m)"/>
+<path class="c" d="M 728,344 L 832,344" marker-end="url(#trust-boundaries-m)"/>
+<path class="c" d="M 960,344 L 1072,344" marker-end="url(#trust-boundaries-m)"/>
+<path class="c" d="M 704,100 L 384,100 Q 376,100 376,108 L 376,312" marker-end="url(#trust-boundaries-m)"/>
+<path class="c" d="M 416,312 L 416,132 Q 416,124 424,124 L 704,124" marker-end="url(#trust-boundaries-m)"/>
+<path class="c" d="M 880,112 L 1072,112" marker-end="url(#trust-boundaries-m)"/>
+<path class="c" d="M 352,376 L 352,456" marker-end="url(#trust-boundaries-m)"/>
+<path class="c-red" d="M 616,376 L 616,416"/>
+<path class="c-red" d="M 680,312 L 680,200"/>
+<rect class="mask" x="210" y="324" width="44" height="12" rx="2"/><text class="t-lbl" x="232" y="333" text-anchor="middle">ACCEPT</text>
+<rect class="mask" x="450" y="324" width="84" height="12" rx="2"/><text class="t-lbl" x="492" y="333" text-anchor="middle">APPROVED BRIEF</text>
+<rect class="mask" x="748" y="324" width="64" height="12" rx="2"/><text class="t-lbl" x="780" y="333" text-anchor="middle">ALL EGRESS</text>
+<rect class="mask" x="978" y="324" width="76" height="12" rx="2"/><text class="t-lbl" x="1016" y="333" text-anchor="middle">INJECTED KEY</text>
+<rect class="mask" x="446" y="80" width="84" height="12" rx="2"/><text class="t-lbl" x="488" y="89" text-anchor="middle">PROTECTED READ</text>
+<rect class="mask" x="424" y="202" width="84" height="12" rx="2"/><text class="t-lbl" x="466" y="211" text-anchor="middle">RUN BRANCH, PR</text>
+<rect class="mask" x="946" y="92" width="60" height="12" rx="2"/><text class="t-lbl" x="976" y="101" text-anchor="middle">CLIENT CI</text>
+<rect class="mask" x="360" y="410" width="40" height="12" rx="2"/><text class="t-lbl" x="380" y="419" text-anchor="middle">AUDIT</text>
+<rect class="mask" x="624" y="390" width="80" height="12" rx="2"/><text class="t-lbl-red" x="664" y="399" text-anchor="middle">NO DIRECT NET</text>
+<rect class="mask" x="688" y="246" width="76" height="12" rx="2"/><text class="t-lbl-red" x="726" y="255" text-anchor="middle">NO PROD CRED</text>
+<line class="stop" x1="609" y1="416" x2="623" y2="416"/>
+<line class="stop" x1="673" y1="200" x2="687" y2="200"/>
+<g><rect class="mask" x="48" y="312" width="144" height="64" rx="6"/><rect class="n-input" x="48" y="312" width="144" height="64" rx="6"/><rect class="tag" x="56" y="318" width="40" height="12" rx="2"/><text class="t-tag" x="76" y="326.5" text-anchor="middle">PERSON</text><text class="t-name" x="120" y="350" text-anchor="middle">Member</text><text class="t-sub" x="120" y="365" text-anchor="middle">forge-authenticated</text></g>
+<g><rect class="mask" x="272" y="312" width="160" height="64" rx="6"/><rect class="n-focal" x="272" y="312" width="160" height="64" rx="6"/><rect class="tag-focal" x="280" y="318" width="84" height="12" rx="2"/><text class="t-tag-focal" x="322" y="326.5" text-anchor="middle">PRIVILEGED GATE</text><text class="t-name" x="352" y="350" text-anchor="middle">Service gates</text><text class="t-sub" x="352" y="365" text-anchor="middle">accept · merge tiers</text></g>
+<g><rect class="mask" x="272" y="456" width="160" height="64" rx="6"/><rect class="n-store" x="272" y="456" width="160" height="64" rx="6"/><rect class="tag" x="280" y="462" width="36" height="12" rx="2"/><text class="t-tag" x="298" y="470.5" text-anchor="middle">AUDIT</text><text class="t-name" x="352" y="494" text-anchor="middle">Run log</text><text class="t-sub" x="352" y="509" text-anchor="middle">C3 · audit record</text></g>
+<g><rect class="mask" x="552" y="312" width="176" height="64" rx="6"/><rect class="n" x="552" y="312" width="176" height="64" rx="6"/><rect class="tag" x="560" y="318" width="28" height="12" rx="2"/><text class="t-tag" x="574" y="326.5" text-anchor="middle">RUN</text><text class="t-name" x="640" y="350" text-anchor="middle">Sandbox run</text><text class="t-sub" x="640" y="365" text-anchor="middle">approved brief only</text></g>
+<g><rect class="mask" x="832" y="312" width="128" height="64" rx="6"/><rect class="n-focal" x="832" y="312" width="128" height="64" rx="6"/><rect class="tag-focal" x="840" y="318" width="56" height="12" rx="2"/><text class="t-tag-focal" x="868" y="326.5" text-anchor="middle">ONLY EXIT</text><text class="t-name" x="896" y="350" text-anchor="middle">Run proxy</text><text class="t-sub" x="896" y="365" text-anchor="middle">default-deny</text></g>
+<g><rect class="mask" x="1072" y="312" width="160" height="64" rx="6"/><rect class="n-ext" x="1072" y="312" width="160" height="64" rx="6"/><rect class="tag" x="1080" y="318" width="52" height="12" rx="2"/><text class="t-tag" x="1106" y="326.5" text-anchor="middle">EXTERNAL</text><text class="t-name" x="1152" y="350" text-anchor="middle">Model provider</text><text class="t-sub" x="1152" y="365" text-anchor="middle">pinned, no fallback</text></g>
+<g><rect class="mask" x="704" y="80" width="176" height="64" rx="6"/><rect class="n" x="704" y="80" width="176" height="64" rx="6"/><rect class="tag" x="712" y="86" width="36" height="12" rx="2"/><text class="t-tag" x="730" y="94.5" text-anchor="middle">FORGE</text><text class="t-name" x="792" y="118" text-anchor="middle">Forge and CI</text><text class="t-sub" x="792" y="133" text-anchor="middle">protected branch</text></g>
+<g><rect class="mask" x="1072" y="80" width="176" height="64" rx="6"/><rect class="n" x="1072" y="80" width="176" height="64" rx="6"/><rect class="tag" x="1080" y="86" width="60" height="12" rx="2"/><text class="t-tag" x="1110" y="94.5" text-anchor="middle">PRODUCTION</text><text class="t-name" x="1160" y="118" text-anchor="middle">Production</text><text class="t-sub" x="1160" y="133" text-anchor="middle">client CI deploys</text></g>
+<text class="t-callout" x="528" y="452">Out of the sandbox comes data only:</text><text class="t-callout" x="528" y="470">never executed, never widens rights.</text>
+<line class="hair" x1="40" y1="568" x2="1320" y2="568"/><text class="t-leghead" x="40" y="588">LEGEND</text><rect class="n-focal" x="120" y="580" width="16" height="10" rx="2"/><text class="t-leg" x="142" y="588">Gate and proxy (focal)</text><rect class="n" x="268.96000000000004" y="580" width="16" height="10" rx="2"/><text class="t-leg" x="290.96000000000004" y="588">Component</text><rect class="n-store" x="357.08000000000004" y="580" width="16" height="10" rx="2"/><text class="t-leg" x="379.08000000000004" y="588">Audit store</text><rect class="n-input" x="454.56000000000006" y="580" width="16" height="10" rx="2"/><text class="t-leg" x="476.56000000000006" y="588">Person</text><rect class="n-ext" x="528.6400000000001" y="580" width="16" height="10" rx="2"/><text class="t-leg" x="550.6400000000001" y="588">External</text><rect class="zone" x="612.0800000000002" y="579" width="22" height="12" rx="3"/><text class="t-leg" x="640.0800000000002" y="588">Trust boundary</text><line class="c" x1="729.6000000000001" y1="585" x2="757.6000000000001" y2="585" marker-end="url(#trust-boundaries-m)"/><text class="t-leg" x="763.6000000000001" y="588">Permitted route</text><line class="c-red" x1="857.8000000000002" y1="585" x2="885.8000000000002" y2="585"/><line class="stop" x1="887.8000000000002" y1="579" x2="887.8000000000002" y2="591"/><text class="t-leg" x="895.8000000000002" y="588">Blocked, stops at the boundary</text>
+</svg>
+</div>
+<p class="foot">Source: docs/architecture/model.md §3 trust boundaries. Design phase: nothing is built.</p>
+</main>
+</body>
+</html>

@@ -1,0 +1,116 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Model access routes</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans+Condensed:ital,wght@0,500;0,600;1,400&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+*,*::before,*::after{box-sizing:border-box;margin:0;padding:0}
+:root{--paper:#EDF0EE;--ink:#15201C;--muted:#56645E;--rule:#CFD7D3;--accent:#0D6C77}
+@media (prefers-color-scheme: dark){:root:not([data-theme="light"]){--paper:#0F1513;--ink:#E1E9E5;--muted:#97A59F;--rule:#2B3732;--accent:#55B7C0}}
+:root[data-theme="dark"]{--paper:#0F1513;--ink:#E1E9E5;--muted:#97A59F;--rule:#2B3732;--accent:#55B7C0}
+body{font-family:'IBM Plex Sans',system-ui,sans-serif;background:var(--paper);color:var(--ink);padding:40px 16px}
+.frame{max-width:1224px;margin:0 auto}
+.eyebrow{font-family:'IBM Plex Mono',ui-monospace,monospace;font-size:.68rem;font-weight:500;letter-spacing:.18em;text-transform:uppercase;color:var(--muted);margin-bottom:.5rem}
+h1{font-family:'IBM Plex Sans Condensed','Arial Narrow',sans-serif;font-weight:600;font-size:clamp(1.5rem,2.4vw + .75rem,2rem);line-height:1.15;letter-spacing:-.01em;margin-bottom:.4rem}
+.sub{color:var(--muted);font-size:.95rem;margin-bottom:1.5rem;max-width:72ch}
+.diagram-container{width:100%;overflow-x:auto}
+.diagram-container svg{width:100%;min-width:1216px;display:block}
+.foot{font-family:'IBM Plex Mono',ui-monospace,monospace;font-size:.7rem;color:var(--muted);border-top:1px solid var(--rule);margin-top:1.25rem;padding-top:.75rem}
+@media print{.diagram-container{overflow-x:visible}.diagram-container svg{min-width:0}}
+</style>
+</head>
+<body>
+<main class="frame">
+<p class="eyebrow">Architecture · 07 data flow · flow e</p>
+<h1>Model access routes</h1>
+<p class="sub">Runs reach models only through the proxy with a client-owned key; a person's own seat is used only by their own agent on their machine.</p>
+<div class="diagram-container">
+<svg class="asf" viewBox="0 0 1216 536" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="model-access-title model-access-desc">
+<title id="model-access-title">Model access routes</title>
+<desc id="model-access-desc">Data flow of flow (e): the person picks a route by pull request, the run proxy injects a client-owned key for the Anthropic API or OpenRouter, factory start launches the person's own agent on their own seat, and personal mode on a seat stays refused.</desc>
+<style>
+.asf{--paper:#EDF0EE;--paper2:#F8FAF9;--ink:#15201C;--muted:#56645E;--rule:#CFD7D3;--accent:#0D6C77;--accent-tint:#D3E8EA;--green:#2E8B57;--yellow:#D4A21E;--red:#C8442F;--ink-02:rgba(21,32,28,0.02);--ink-03:rgba(21,32,28,0.03);--ink-05:rgba(21,32,28,0.05);--ink-09:rgba(21,32,28,0.09);--ink-12:rgba(21,32,28,0.12);--ink-30:rgba(21,32,28,0.30);--ink-45:rgba(21,32,28,0.45);--muted-10:rgba(86,100,94,0.10);--muted-45:rgba(86,100,94,0.45);--accent-05:rgba(13,108,119,0.06);--accent-50:rgba(13,108,119,0.50);--f-title:'IBM Plex Sans Condensed','Arial Narrow',sans-serif;--f-sans:'IBM Plex Sans',system-ui,sans-serif;--f-mono:'IBM Plex Mono',ui-monospace,monospace}
+@media (prefers-color-scheme: dark){.asf{--paper:#0F1513;--paper2:#161F1C;--ink:#E1E9E5;--muted:#97A59F;--rule:#2B3732;--accent:#55B7C0;--accent-tint:rgba(85,183,192,0.14);--green:#4CAF7A;--yellow:#E0B43C;--red:#E0664F;--ink-02:rgba(225,233,229,0.02);--ink-03:rgba(225,233,229,0.03);--ink-05:rgba(225,233,229,0.05);--ink-09:rgba(225,233,229,0.09);--ink-12:rgba(225,233,229,0.12);--ink-30:rgba(225,233,229,0.30);--ink-45:rgba(225,233,229,0.45);--muted-10:rgba(151,165,159,0.10);--muted-45:rgba(151,165,159,0.45);--accent-05:rgba(85,183,192,0.06);--accent-50:rgba(85,183,192,0.50)}}
+:root[data-theme="light"] .asf,.asf[data-theme="light"]{--paper:#EDF0EE;--paper2:#F8FAF9;--ink:#15201C;--muted:#56645E;--rule:#CFD7D3;--accent:#0D6C77;--accent-tint:#D3E8EA;--green:#2E8B57;--yellow:#D4A21E;--red:#C8442F;--ink-02:rgba(21,32,28,0.02);--ink-03:rgba(21,32,28,0.03);--ink-05:rgba(21,32,28,0.05);--ink-09:rgba(21,32,28,0.09);--ink-12:rgba(21,32,28,0.12);--ink-30:rgba(21,32,28,0.30);--ink-45:rgba(21,32,28,0.45);--muted-10:rgba(86,100,94,0.10);--muted-45:rgba(86,100,94,0.45);--accent-05:rgba(13,108,119,0.06);--accent-50:rgba(13,108,119,0.50)}
+:root[data-theme="dark"] .asf,.asf[data-theme="dark"]{--paper:#0F1513;--paper2:#161F1C;--ink:#E1E9E5;--muted:#97A59F;--rule:#2B3732;--accent:#55B7C0;--accent-tint:rgba(85,183,192,0.14);--green:#4CAF7A;--yellow:#E0B43C;--red:#E0664F;--ink-02:rgba(225,233,229,0.02);--ink-03:rgba(225,233,229,0.03);--ink-05:rgba(225,233,229,0.05);--ink-09:rgba(225,233,229,0.09);--ink-12:rgba(225,233,229,0.12);--ink-30:rgba(225,233,229,0.30);--ink-45:rgba(225,233,229,0.45);--muted-10:rgba(151,165,159,0.10);--muted-45:rgba(151,165,159,0.45);--accent-05:rgba(85,183,192,0.06);--accent-50:rgba(85,183,192,0.50)}
+.asf .bg,.asf .mask{fill:var(--paper)}
+.asf .zone{fill:var(--ink-02);stroke:var(--ink-30);stroke-width:.8;stroke-dasharray:6 4}
+.asf .zone-in{fill:var(--ink-03);stroke:var(--ink-45);stroke-width:.8;stroke-dasharray:3 3}
+.asf .band{fill:var(--ink-02);stroke:var(--ink-12);stroke-width:.8}
+.asf .lane-tint{fill:var(--ink-02)}
+.asf .hair{stroke:var(--ink-12);stroke-width:.8;fill:none}
+.asf .n{fill:var(--paper2);stroke:var(--ink);stroke-width:1}
+.asf .n-focal{fill:var(--accent-tint);stroke:var(--accent);stroke-width:1.2}
+.asf .n-store{fill:var(--ink-05);stroke:var(--muted);stroke-width:1}
+.asf .n-ext{fill:var(--ink-03);stroke:var(--ink-30);stroke-width:1}
+.asf .n-input{fill:var(--muted-10);stroke:var(--muted);stroke-width:1}
+.asf .n-opt{fill:var(--ink-02);stroke:var(--ink-45);stroke-width:1;stroke-dasharray:4 3}
+.asf .n-term{fill:var(--ink-05);stroke:var(--muted);stroke-width:1}
+.asf .n-term-fail{fill:var(--ink-05);stroke:var(--muted);stroke-width:1.5;stroke-dasharray:3 3}
+.asf .n-wait{fill:var(--paper);stroke:var(--muted);stroke-width:1;stroke-dasharray:5 4}
+.asf .n-hub{fill:var(--ink);stroke:var(--ink);stroke-width:1}
+.asf .tag{fill:none;stroke:var(--muted-45);stroke-width:.8}
+.asf .tag-focal{fill:none;stroke:var(--accent-50);stroke-width:.8}
+.asf text{font-family:var(--f-sans)}
+.asf .t-name{font-family:var(--f-sans);font-weight:600;font-size:12px;fill:var(--ink)}
+.asf .t-name-hub{font-family:var(--f-sans);font-weight:600;font-size:14px;fill:var(--paper)}
+.asf .t-sub{font-family:var(--f-mono);font-size:9px;fill:var(--muted)}
+.asf .t-sub-hub{font-family:var(--f-mono);font-size:9px;fill:var(--paper);opacity:.8}
+.asf .t-tag{font-family:var(--f-mono);font-size:7px;letter-spacing:.08em;fill:var(--muted)}
+.asf .t-tag-focal{font-family:var(--f-mono);font-size:7px;letter-spacing:.08em;fill:var(--accent)}
+.asf .t-lbl{font-family:var(--f-mono);font-size:8px;letter-spacing:.06em;fill:var(--muted)}
+.asf .t-lbl-accent{font-family:var(--f-mono);font-size:8px;letter-spacing:.06em;fill:var(--accent)}
+.asf .t-lbl-red{font-family:var(--f-mono);font-size:8px;letter-spacing:.06em;fill:var(--ink)}
+.asf .t-zone{font-family:var(--f-mono);font-size:8px;letter-spacing:.14em;fill:var(--muted)}
+.asf .t-zone-accent{font-family:var(--f-mono);font-size:8px;letter-spacing:.14em;fill:var(--accent)}
+.asf .t-leg{font-family:var(--f-sans);font-size:9px;fill:var(--muted)}
+.asf .t-leghead{font-family:var(--f-mono);font-size:8px;letter-spacing:.18em;fill:var(--muted)}
+.asf .t-head{font-family:var(--f-sans);font-weight:600;font-size:14px;fill:var(--ink)}
+.asf .t-callout{font-family:var(--f-title);font-style:italic;font-size:14px;fill:var(--muted)}
+.asf .t-num{font-family:var(--f-mono);font-size:8px;font-weight:600;letter-spacing:.14em;fill:var(--muted)}
+.asf .t-num-accent{font-family:var(--f-mono);font-size:8px;font-weight:600;letter-spacing:.14em;fill:var(--accent)}
+.asf .t-name-accent{font-family:var(--f-sans);font-weight:600;font-size:12px;fill:var(--accent)}
+.asf .t-note{font-family:var(--f-sans);font-size:11px;fill:var(--muted)}
+.asf .t-mono-ink{font-family:var(--f-mono);font-size:9px;fill:var(--ink)}
+.asf .c{fill:none;stroke:var(--muted);stroke-width:1.2}
+.asf .c-accent{fill:none;stroke:var(--accent);stroke-width:1.4}
+.asf .c-dash{fill:none;stroke:var(--muted);stroke-width:1;stroke-dasharray:5 4}
+.asf .c-red{fill:none;stroke:var(--red);stroke-width:1.4;stroke-dasharray:6 3}
+.asf .c-ring{fill:none;stroke:var(--muted);stroke-width:1.2}
+.asf .stop{stroke:var(--red);stroke-width:2.4;stroke-linecap:round;fill:none}
+.asf .m{fill:var(--muted)} .asf .m-accent{fill:var(--accent)} .asf .m-red{fill:var(--red)}
+.asf .dot-green{fill:var(--green)} .asf .dot-yellow{fill:var(--yellow)}
+.asf .dot-ink{fill:var(--ink)}
+.asf .rail-a{fill:var(--ink-05)} .asf .rail-b{fill:var(--ink-09)} .asf .rail-f{fill:var(--accent-tint)}
+.asf .med{fill:var(--paper);stroke:var(--ink);stroke-width:1}
+.asf .med-f{fill:var(--accent-tint);stroke:var(--accent);stroke-width:1.2}
+.asf .ico{color:var(--ink)} .asf .ico-f{color:var(--accent)}
+.asf .guide{stroke:var(--rule);stroke-width:1} .asf .guide-f{stroke:var(--accent);stroke-width:1}
+.asf .accent-line{stroke:var(--accent);stroke-width:1}
+.asf .chip{fill:var(--ink-09)} .asf .chip-f{fill:var(--accent-tint);stroke:var(--accent);stroke-width:.8}
+</style>
+<defs><marker id="model-access-m" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon class="m" points="0 0, 8 3, 0 6"/></marker><marker id="model-access-m-accent" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon class="m-accent" points="0 0, 8 3, 0 6"/></marker><marker id="model-access-m-red" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon class="m-red" points="0 0, 8 3, 0 6"/></marker></defs>
+<rect class="bg" width="100%" height="100%"/>
+<line class="hair" x1="24" y1="72" x2="1192" y2="72"/><text class="t-zone" x="92" y="118" text-anchor="middle">PERSON</text><text class="t-zone" x="92" y="132" text-anchor="middle">OWN MACHINE</text><rect class="lane-tint" x="24" y="168" width="1168" height="96"/><line class="hair" x1="24" y1="168" x2="1192" y2="168"/><text class="t-zone" x="92" y="214" text-anchor="middle">FACTORY</text><text class="t-zone" x="92" y="228" text-anchor="middle">RUN PROXY</text><line class="hair" x1="24" y1="264" x2="1192" y2="264"/><text class="t-zone" x="92" y="310" text-anchor="middle">ANTHROPIC</text><text class="t-zone" x="92" y="324" text-anchor="middle">ORG OR SEAT</text><line class="hair" x1="24" y1="360" x2="1192" y2="360"/><text class="t-zone" x="92" y="406" text-anchor="middle">OPENROUTER</text><text class="t-zone" x="92" y="420" text-anchor="middle">CLIENT BYOK</text><line class="hair" x1="24" y1="456" x2="1192" y2="456"/><line class="hair" x1="168" y1="72" x2="168" y2="456"/><rect class="chip" x="236" y="20" width="32" height="16" rx="8"/><text class="t-num" x="252" y="31" text-anchor="middle">01</text><text class="t-zone" x="252" y="54" text-anchor="middle">ROUTE</text><rect class="chip" x="404" y="20" width="32" height="16" rx="8"/><text class="t-num" x="420" y="31" text-anchor="middle">02</text><text class="t-zone" x="420" y="54" text-anchor="middle">KEY</text><rect class="chip-f" x="572" y="20" width="32" height="16" rx="8"/><text class="t-num-accent" x="588" y="31" text-anchor="middle">03</text><text class="t-zone-accent" x="588" y="54" text-anchor="middle">SERVE</text><rect class="chip" x="740" y="20" width="32" height="16" rx="8"/><text class="t-num" x="756" y="31" text-anchor="middle">04</text><text class="t-zone" x="756" y="54" text-anchor="middle">LAUNCH</text><rect class="chip" x="908" y="20" width="32" height="16" rx="8"/><text class="t-num" x="924" y="31" text-anchor="middle">05</text><text class="t-zone" x="924" y="54" text-anchor="middle">SEAT</text><rect class="chip" x="1076" y="20" width="32" height="16" rx="8"/><text class="t-num" x="1092" y="31" text-anchor="middle">06</text><text class="t-zone" x="1092" y="54" text-anchor="middle">REFUSED</text>
+<path class="c-dash" d="M 324,120 L 412,120 Q 420,120 420,128 L 420,184" marker-end="url(#model-access-m)"/>
+<path class="c-accent" d="M 492,216 L 580,216 Q 588,216 588,224 L 588,280" marker-end="url(#model-access-m-accent)"/>
+<path class="c" d="M 444,248 L 444,400 Q 444,408 452,408 L 516,408" marker-end="url(#model-access-m)"/>
+<path class="c" d="M 828,120 L 916,120 Q 924,120 924,128 L 924,280" marker-end="url(#model-access-m)"/>
+<rect class="mask" x="502" y="196" width="76" height="12" rx="2"/><text class="t-lbl-accent" x="540" y="205" text-anchor="middle">INJECTED KEY</text>
+<g><rect class="mask" x="180" y="88" width="144" height="64" rx="6"/><rect class="n-input" x="180" y="88" width="144" height="64" rx="6"/><rect class="tag" x="188" y="94" width="20" height="12" rx="2"/><text class="t-tag" x="198" y="102.5" text-anchor="middle">e1</text><text class="t-name" x="252" y="126" text-anchor="middle">Pick route</text><text class="t-sub" x="252" y="141" text-anchor="middle">model map PR</text></g>
+<g><rect class="mask" x="348" y="184" width="144" height="64" rx="6"/><rect class="n" x="348" y="184" width="144" height="64" rx="6"/><rect class="tag" x="356" y="190" width="20" height="12" rx="2"/><text class="t-tag" x="366" y="198.5" text-anchor="middle">e4</text><text class="t-name" x="420" y="222" text-anchor="middle">Inject key</text><text class="t-sub" x="420" y="237" text-anchor="middle">strip auth · count</text></g>
+<g><rect class="mask" x="516" y="280" width="144" height="64" rx="6"/><rect class="n-focal" x="516" y="280" width="144" height="64" rx="6"/><rect class="tag-focal" x="524" y="286" width="68" height="12" rx="2"/><text class="t-tag-focal" x="558" y="294.5" text-anchor="middle">e2 · DEFAULT</text><text class="t-name" x="588" y="318" text-anchor="middle">Anthropic API</text><text class="t-sub" x="588" y="333" text-anchor="middle">workspace key, limit</text></g>
+<g><rect class="mask" x="516" y="376" width="144" height="64" rx="6"/><rect class="n" x="516" y="376" width="144" height="64" rx="6"/><rect class="tag" x="524" y="382" width="20" height="12" rx="2"/><text class="t-tag" x="534" y="390.5" text-anchor="middle">e3</text><text class="t-name" x="588" y="414" text-anchor="middle">OpenRouter</text><text class="t-sub" x="588" y="429" text-anchor="middle">BYOK · pinned slug</text></g>
+<g><rect class="mask" x="684" y="88" width="144" height="64" rx="6"/><rect class="n-input" x="684" y="88" width="144" height="64" rx="6"/><rect class="tag" x="692" y="94" width="20" height="12" rx="2"/><text class="t-tag" x="702" y="102.5" text-anchor="middle">e5</text><text class="t-name" x="756" y="126" text-anchor="middle">Launch own agent</text><text class="t-sub" x="756" y="141" text-anchor="middle">factory start</text></g>
+<g><rect class="mask" x="852" y="280" width="144" height="64" rx="6"/><rect class="n" x="852" y="280" width="144" height="64" rx="6"/><rect class="tag" x="860" y="286" width="20" height="12" rx="2"/><text class="t-tag" x="870" y="294.5" text-anchor="middle">e6</text><text class="t-name" x="924" y="318" text-anchor="middle">Person's seat</text><text class="t-sub" x="924" y="333" text-anchor="middle">seat pays, no key</text></g>
+<g><rect class="mask" x="1020" y="184" width="144" height="64" rx="6"/><rect class="n-opt" x="1020" y="184" width="144" height="64" rx="6"/><rect class="tag" x="1028" y="190" width="80" height="12" rx="2"/><text class="t-tag" x="1068" y="198.5" text-anchor="middle">e7 · NOT BUILT</text><text class="t-name" x="1092" y="222" text-anchor="middle">Personal mode</text><text class="t-sub" x="1092" y="237" text-anchor="middle">route seat: refused</text></g>
+<line class="hair" x1="40" y1="488" x2="1176" y2="488"/><text class="t-leghead" x="40" y="508">LEGEND</text><rect class="n-input" x="120" y="500" width="16" height="10" rx="2"/><text class="t-leg" x="142" y="508">Person step</text><rect class="n-focal" x="217.48000000000002" y="500" width="16" height="10" rx="2"/><text class="t-leg" x="239.48000000000002" y="508">Default route</text><rect class="n-opt" x="324.32000000000005" y="500" width="16" height="10" rx="2"/><text class="t-leg" x="346.32000000000005" y="508">Not built</text><line class="c-dash" x1="412.44000000000005" y1="505" x2="440.44000000000005" y2="505" marker-end="url(#model-access-m)"/><text class="t-leg" x="446.44000000000005" y="508">Set by PR to the model map</text><line class="c-accent" x1="592.1200000000001" y1="505" x2="620.1200000000001" y2="505" marker-end="url(#model-access-m-accent)"/><text class="t-leg" x="626.1200000000001" y="508">Call carrying the injected key</text><line class="c" x1="790.5200000000001" y1="505" x2="818.5200000000001" y2="505" marker-end="url(#model-access-m)"/><text class="t-leg" x="824.5200000000001" y="508">Call</text>
+</svg>
+</div>
+<p class="foot">Source: docs/architecture/model.md §5 flow (e). Design phase: nothing is built.</p>
+</main>
+</body>
+</html>

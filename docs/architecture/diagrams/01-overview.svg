@@ -1,0 +1,119 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg class="asf" width="1400" height="808" viewBox="0 0 1400 808" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="overview-title overview-desc">
+<title id="overview-title">Agentic software factory: components</title>
+<desc id="overview-desc">Architecture overview of the twelve factory components, C1 to C12, grouped by trust zone: the person's machine, the factory service host with its sandbox, the client's accounts, and external providers and pack sources, with the sixteen connections between them.</desc>
+<style><![CDATA[@import url('https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans+Condensed:ital,wght@0,500;0,600;1,400&family=IBM+Plex+Sans:wght@400;500;600&display=swap');
+
+.asf{--paper:#EDF0EE;--paper2:#F8FAF9;--ink:#15201C;--muted:#56645E;--rule:#CFD7D3;--accent:#0D6C77;--accent-tint:#D3E8EA;--green:#2E8B57;--yellow:#D4A21E;--red:#C8442F;--ink-02:rgba(21,32,28,0.02);--ink-03:rgba(21,32,28,0.03);--ink-05:rgba(21,32,28,0.05);--ink-09:rgba(21,32,28,0.09);--ink-12:rgba(21,32,28,0.12);--ink-30:rgba(21,32,28,0.30);--ink-45:rgba(21,32,28,0.45);--muted-10:rgba(86,100,94,0.10);--muted-45:rgba(86,100,94,0.45);--accent-05:rgba(13,108,119,0.06);--accent-50:rgba(13,108,119,0.50);--f-title:'IBM Plex Sans Condensed','Arial Narrow',sans-serif;--f-sans:'IBM Plex Sans',system-ui,sans-serif;--f-mono:'IBM Plex Mono',ui-monospace,monospace}
+@media (prefers-color-scheme: dark){.asf{--paper:#0F1513;--paper2:#161F1C;--ink:#E1E9E5;--muted:#97A59F;--rule:#2B3732;--accent:#55B7C0;--accent-tint:rgba(85,183,192,0.14);--green:#4CAF7A;--yellow:#E0B43C;--red:#E0664F;--ink-02:rgba(225,233,229,0.02);--ink-03:rgba(225,233,229,0.03);--ink-05:rgba(225,233,229,0.05);--ink-09:rgba(225,233,229,0.09);--ink-12:rgba(225,233,229,0.12);--ink-30:rgba(225,233,229,0.30);--ink-45:rgba(225,233,229,0.45);--muted-10:rgba(151,165,159,0.10);--muted-45:rgba(151,165,159,0.45);--accent-05:rgba(85,183,192,0.06);--accent-50:rgba(85,183,192,0.50)}}
+:root[data-theme="light"] .asf,.asf[data-theme="light"]{--paper:#EDF0EE;--paper2:#F8FAF9;--ink:#15201C;--muted:#56645E;--rule:#CFD7D3;--accent:#0D6C77;--accent-tint:#D3E8EA;--green:#2E8B57;--yellow:#D4A21E;--red:#C8442F;--ink-02:rgba(21,32,28,0.02);--ink-03:rgba(21,32,28,0.03);--ink-05:rgba(21,32,28,0.05);--ink-09:rgba(21,32,28,0.09);--ink-12:rgba(21,32,28,0.12);--ink-30:rgba(21,32,28,0.30);--ink-45:rgba(21,32,28,0.45);--muted-10:rgba(86,100,94,0.10);--muted-45:rgba(86,100,94,0.45);--accent-05:rgba(13,108,119,0.06);--accent-50:rgba(13,108,119,0.50)}
+:root[data-theme="dark"] .asf,.asf[data-theme="dark"]{--paper:#0F1513;--paper2:#161F1C;--ink:#E1E9E5;--muted:#97A59F;--rule:#2B3732;--accent:#55B7C0;--accent-tint:rgba(85,183,192,0.14);--green:#4CAF7A;--yellow:#E0B43C;--red:#E0664F;--ink-02:rgba(225,233,229,0.02);--ink-03:rgba(225,233,229,0.03);--ink-05:rgba(225,233,229,0.05);--ink-09:rgba(225,233,229,0.09);--ink-12:rgba(225,233,229,0.12);--ink-30:rgba(225,233,229,0.30);--ink-45:rgba(225,233,229,0.45);--muted-10:rgba(151,165,159,0.10);--muted-45:rgba(151,165,159,0.45);--accent-05:rgba(85,183,192,0.06);--accent-50:rgba(85,183,192,0.50)}
+.asf .bg,.asf .mask{fill:var(--paper)}
+.asf .zone{fill:var(--ink-02);stroke:var(--ink-30);stroke-width:.8;stroke-dasharray:6 4}
+.asf .zone-in{fill:var(--ink-03);stroke:var(--ink-45);stroke-width:.8;stroke-dasharray:3 3}
+.asf .band{fill:var(--ink-02);stroke:var(--ink-12);stroke-width:.8}
+.asf .lane-tint{fill:var(--ink-02)}
+.asf .hair{stroke:var(--ink-12);stroke-width:.8;fill:none}
+.asf .n{fill:var(--paper2);stroke:var(--ink);stroke-width:1}
+.asf .n-focal{fill:var(--accent-tint);stroke:var(--accent);stroke-width:1.2}
+.asf .n-store{fill:var(--ink-05);stroke:var(--muted);stroke-width:1}
+.asf .n-ext{fill:var(--ink-03);stroke:var(--ink-30);stroke-width:1}
+.asf .n-input{fill:var(--muted-10);stroke:var(--muted);stroke-width:1}
+.asf .n-opt{fill:var(--ink-02);stroke:var(--ink-45);stroke-width:1;stroke-dasharray:4 3}
+.asf .n-term{fill:var(--ink-05);stroke:var(--muted);stroke-width:1}
+.asf .n-term-fail{fill:var(--ink-05);stroke:var(--muted);stroke-width:1.5;stroke-dasharray:3 3}
+.asf .n-wait{fill:var(--paper);stroke:var(--muted);stroke-width:1;stroke-dasharray:5 4}
+.asf .n-hub{fill:var(--ink);stroke:var(--ink);stroke-width:1}
+.asf .tag{fill:none;stroke:var(--muted-45);stroke-width:.8}
+.asf .tag-focal{fill:none;stroke:var(--accent-50);stroke-width:.8}
+.asf text{font-family:var(--f-sans)}
+.asf .t-name{font-family:var(--f-sans);font-weight:600;font-size:12px;fill:var(--ink)}
+.asf .t-name-hub{font-family:var(--f-sans);font-weight:600;font-size:14px;fill:var(--paper)}
+.asf .t-sub{font-family:var(--f-mono);font-size:9px;fill:var(--muted)}
+.asf .t-sub-hub{font-family:var(--f-mono);font-size:9px;fill:var(--paper);opacity:.8}
+.asf .t-tag{font-family:var(--f-mono);font-size:7px;letter-spacing:.08em;fill:var(--muted)}
+.asf .t-tag-focal{font-family:var(--f-mono);font-size:7px;letter-spacing:.08em;fill:var(--accent)}
+.asf .t-lbl{font-family:var(--f-mono);font-size:8px;letter-spacing:.06em;fill:var(--muted)}
+.asf .t-lbl-accent{font-family:var(--f-mono);font-size:8px;letter-spacing:.06em;fill:var(--accent)}
+.asf .t-lbl-red{font-family:var(--f-mono);font-size:8px;letter-spacing:.06em;fill:var(--ink)}
+.asf .t-zone{font-family:var(--f-mono);font-size:8px;letter-spacing:.14em;fill:var(--muted)}
+.asf .t-zone-accent{font-family:var(--f-mono);font-size:8px;letter-spacing:.14em;fill:var(--accent)}
+.asf .t-leg{font-family:var(--f-sans);font-size:9px;fill:var(--muted)}
+.asf .t-leghead{font-family:var(--f-mono);font-size:8px;letter-spacing:.18em;fill:var(--muted)}
+.asf .t-head{font-family:var(--f-sans);font-weight:600;font-size:14px;fill:var(--ink)}
+.asf .t-callout{font-family:var(--f-title);font-style:italic;font-size:14px;fill:var(--muted)}
+.asf .t-num{font-family:var(--f-mono);font-size:8px;font-weight:600;letter-spacing:.14em;fill:var(--muted)}
+.asf .t-num-accent{font-family:var(--f-mono);font-size:8px;font-weight:600;letter-spacing:.14em;fill:var(--accent)}
+.asf .t-name-accent{font-family:var(--f-sans);font-weight:600;font-size:12px;fill:var(--accent)}
+.asf .t-note{font-family:var(--f-sans);font-size:11px;fill:var(--muted)}
+.asf .t-mono-ink{font-family:var(--f-mono);font-size:9px;fill:var(--ink)}
+.asf .c{fill:none;stroke:var(--muted);stroke-width:1.2}
+.asf .c-accent{fill:none;stroke:var(--accent);stroke-width:1.4}
+.asf .c-dash{fill:none;stroke:var(--muted);stroke-width:1;stroke-dasharray:5 4}
+.asf .c-red{fill:none;stroke:var(--red);stroke-width:1.4;stroke-dasharray:6 3}
+.asf .c-ring{fill:none;stroke:var(--muted);stroke-width:1.2}
+.asf .stop{stroke:var(--red);stroke-width:2.4;stroke-linecap:round;fill:none}
+.asf .m{fill:var(--muted)} .asf .m-accent{fill:var(--accent)} .asf .m-red{fill:var(--red)}
+.asf .dot-green{fill:var(--green)} .asf .dot-yellow{fill:var(--yellow)}
+.asf .dot-ink{fill:var(--ink)}
+.asf .rail-a{fill:var(--ink-05)} .asf .rail-b{fill:var(--ink-09)} .asf .rail-f{fill:var(--accent-tint)}
+.asf .med{fill:var(--paper);stroke:var(--ink);stroke-width:1}
+.asf .med-f{fill:var(--accent-tint);stroke:var(--accent);stroke-width:1.2}
+.asf .ico{color:var(--ink)} .asf .ico-f{color:var(--accent)}
+.asf .guide{stroke:var(--rule);stroke-width:1} .asf .guide-f{stroke:var(--accent);stroke-width:1}
+.asf .accent-line{stroke:var(--accent);stroke-width:1}
+.asf .chip{fill:var(--ink-09)} .asf .chip-f{fill:var(--accent-tint);stroke:var(--accent);stroke-width:.8}
+]]></style>
+<defs><marker id="overview-m" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon class="m" points="0 0, 8 3, 0 6"/></marker><marker id="overview-m-accent" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon class="m-accent" points="0 0, 8 3, 0 6"/></marker><marker id="overview-m-red" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon class="m-red" points="0 0, 8 3, 0 6"/></marker></defs>
+<rect class="bg" width="100%" height="100%"/>
+<rect class="zone" x="40" y="72" width="176" height="416" rx="8"/><rect class="mask" x="52" y="66" width="108" height="12" rx="2"/><text class="t-zone" x="58" y="75">PERSON'S MACHINE</text>
+<rect class="zone" x="248" y="72" width="808" height="416" rx="8"/><rect class="mask" x="260" y="66" width="232" height="12" rx="2"/><text class="t-zone" x="266" y="75">FACTORY SERVICE HOST · ONE PER CLIENT</text>
+<rect class="zone-in" x="624" y="248" width="192" height="128" rx="8"/><rect class="mask" x="636" y="242" width="116" height="12" rx="2"/><text class="t-zone" x="642" y="251">SANDBOX · MICROVM</text>
+<rect class="zone" x="1088" y="72" width="272" height="416" rx="8"/><rect class="mask" x="1100" y="66" width="152" height="12" rx="2"/><text class="t-zone" x="1106" y="75">CLIENT ACCOUNTS · FORGE</text>
+<rect class="zone" x="40" y="528" width="1320" height="208" rx="8"/><rect class="mask" x="160" y="522" width="208" height="12" rx="2"/><text class="t-zone" x="166" y="531">EXTERNAL PROVIDERS · PACK SOURCES</text>
+<path class="c" d="M 200,312 L 304,312" marker-end="url(#overview-m)"/>
+<path class="c" d="M 332,280 L 332,176" marker-end="url(#overview-m)"/>
+<path class="c" d="M 1136,160 L 424,160 Q 416,160 416,168 L 416,280" marker-end="url(#overview-m)"/>
+<path class="c" d="M 1184,280 L 1184,208 Q 1184,200 1176,200 L 456,200 Q 448,200 448,208 L 448,280" marker-end="url(#overview-m)"/>
+<path class="c" d="M 480,280 L 480,224 Q 480,216 488,216 L 1152,216 Q 1160,216 1160,224 L 1160,280" marker-end="url(#overview-m)"/>
+<path class="c" d="M 512,280 L 512,240 Q 512,232 520,232 L 936,232 Q 944,232 944,240 L 944,280" marker-end="url(#overview-m)"/>
+<path class="c" d="M 528,312 L 640,312" marker-end="url(#overview-m)"/>
+<path class="c" d="M 800,312 L 912,312" marker-end="url(#overview-m)"/>
+<path class="c" d="M 1040,312 L 1136,312" marker-end="url(#overview-m)"/>
+<path class="c" d="M 976,344 L 976,568" marker-end="url(#overview-m)"/>
+<path class="c-dash" d="M 1104,432 L 984,432 a 8,8 0 0,0 -16,0 L 728,432 Q 720,432 720,424 L 720,344" marker-end="url(#overview-m)"/>
+<path class="c" d="M 1248,280 L 1248,176" marker-end="url(#overview-m)"/>
+<path class="c" d="M 416,344 L 416,568" marker-end="url(#overview-m)"/>
+<path class="c-dash" d="M 128,344 L 128,680 Q 128,688 136,688 L 928,688 Q 936,688 936,680 L 936,632" marker-end="url(#overview-m)"/>
+<path class="c-dash" d="M 1232,680 L 1328,680 Q 1336,680 1336,672 L 1336,152 Q 1336,144 1328,144 L 1280,144" marker-end="url(#overview-m)"/>
+<path class="c-dash" d="M 1264,600 L 1296,600 Q 1304,600 1304,592 L 1304,336 Q 1304,328 1296,328 L 1280,328" marker-end="url(#overview-m)"/>
+<rect class="mask" x="214" y="292" width="76" height="12" rx="2"/><text class="t-lbl" x="252" y="301" text-anchor="middle">DOOR ACTIONS</text>
+<rect class="mask" x="244" y="222" width="80" height="12" rx="2"/><text class="t-lbl" x="284" y="231" text-anchor="middle">RUN ROWS, LOG</text>
+<rect class="mask" x="742" y="140" width="76" height="12" rx="2"/><text class="t-lbl" x="780" y="149" text-anchor="middle">APPLY MERGED</text>
+<rect class="mask" x="742" y="180" width="76" height="12" rx="2"/><text class="t-lbl" x="780" y="189" text-anchor="middle">WEBHOOKS, CI</text>
+<rect class="mask" x="1068" y="242" width="84" height="12" rx="2"/><text class="t-lbl" x="1110" y="251" text-anchor="middle">PUBLISH, MERGE</text>
+<rect class="mask" x="952" y="250" width="72" height="12" rx="2"/><text class="t-lbl" x="988" y="259" text-anchor="middle">CREDS, STOP</text>
+<rect class="mask" x="542" y="292" width="84" height="12" rx="2"/><text class="t-lbl" x="584" y="301" text-anchor="middle">CREATE/DESTROY</text>
+<rect class="mask" x="824" y="292" width="64" height="12" rx="2"/><text class="t-lbl" x="856" y="301" text-anchor="middle">ALL EGRESS</text>
+<rect class="mask" x="1046" y="292" width="84" height="12" rx="2"/><text class="t-lbl" x="1088" y="301" text-anchor="middle">MIRRORS, HOSTS</text>
+<rect class="mask" x="984" y="502" width="76" height="12" rx="2"/><text class="t-lbl" x="1022" y="511" text-anchor="middle">MODEL, KEYED</text>
+<rect class="mask" x="1010" y="412" width="60" height="12" rx="2"/><text class="t-lbl" x="1040" y="421" text-anchor="middle">READ-ONLY</text>
+<rect class="mask" x="1256" y="222" width="72" height="12" rx="2"/><text class="t-lbl" x="1292" y="231" text-anchor="middle">BRANCH READ</text>
+<rect class="mask" x="424" y="450" width="72" height="12" rx="2"/><text class="t-lbl" x="460" y="459" text-anchor="middle">FIXED SPANS</text>
+<rect class="mask" x="136" y="502" width="56" height="12" rx="2"/><text class="t-lbl" x="164" y="511" text-anchor="middle">OWN SEAT</text>
+<rect class="mask" x="1242" y="660" width="84" height="12" rx="2"/><text class="t-lbl" x="1284" y="669" text-anchor="middle">PINNED BY LOCK</text>
+<rect class="mask" x="1236" y="502" width="60" height="12" rx="2"/><text class="t-lbl" x="1266" y="511" text-anchor="middle">TEMPLATES</text>
+<g id="C1" data-component="C1"><rect class="mask" x="56" y="280" width="144" height="64" rx="6"/><rect class="n-input" x="56" y="280" width="144" height="64" rx="6"/><rect class="tag" x="64" y="286" width="56" height="12" rx="2"/><text class="t-tag" x="92" y="294.5" text-anchor="middle">C1 · DOOR</text><circle class="dot-green" cx="188" cy="292" r="3.5"/><text class="t-name" x="128" y="318" text-anchor="middle">Doors</text><text class="t-sub" x="128" y="333" text-anchor="middle">CLI · MCP · chat</text></g>
+<g id="C3" data-component="C3"><rect class="mask" x="264" y="112" width="136" height="64" rx="6"/><rect class="n-store" x="264" y="112" width="136" height="64" rx="6"/><rect class="tag" x="272" y="118" width="60" height="12" rx="2"/><text class="t-tag" x="302" y="126.5" text-anchor="middle">C3 · STORE</text><circle class="dot-green" cx="388" cy="124" r="3.5"/><text class="t-name" x="332" y="150" text-anchor="middle">Run store</text><text class="t-sub" x="332" y="165" text-anchor="middle">Postgres · run log</text></g>
+<g id="C2" data-component="C2"><rect class="mask" x="304" y="280" width="224" height="64" rx="6"/><rect class="n-focal" x="304" y="280" width="224" height="64" rx="6"/><rect class="tag-focal" x="312" y="286" width="68" height="12" rx="2"/><text class="t-tag-focal" x="346" y="294.5" text-anchor="middle">C2 · SERVICE</text><circle class="dot-green" cx="516" cy="292" r="3.5"/><text class="t-name" x="416" y="318" text-anchor="middle">Factory service</text><text class="t-sub" x="416" y="333" text-anchor="middle">queue · gates · merge tiers</text></g>
+<g id="C4" data-component="C4"><rect class="mask" x="640" y="280" width="160" height="64" rx="6"/><rect class="n" x="640" y="280" width="160" height="64" rx="6"/><rect class="tag" x="648" y="286" width="68" height="12" rx="2"/><text class="t-tag" x="682" y="294.5" text-anchor="middle">C4 · SANDBOX</text><circle class="dot-green" cx="788" cy="292" r="3.5"/><text class="t-name" x="720" y="318" text-anchor="middle">Sandbox and runner</text><text class="t-sub" x="720" y="333" text-anchor="middle">pinned harness · app</text></g>
+<g id="C5" data-component="C5"><rect class="mask" x="912" y="280" width="128" height="64" rx="6"/><rect class="n-focal" x="912" y="280" width="128" height="64" rx="6"/><rect class="tag-focal" x="920" y="286" width="60" height="12" rx="2"/><text class="t-tag-focal" x="950" y="294.5" text-anchor="middle">C5 · PROXY</text><circle class="dot-green" cx="1028" cy="292" r="3.5"/><text class="t-name" x="976" y="318" text-anchor="middle">Run proxy</text><text class="t-sub" x="976" y="333" text-anchor="middle">Envoy · only exit</text></g>
+<g id="C6" data-component="C6"><rect class="mask" x="1136" y="112" width="144" height="64" rx="6"/><rect class="n" x="1136" y="112" width="144" height="64" rx="6"/><rect class="tag" x="1144" y="118" width="56" height="12" rx="2"/><text class="t-tag" x="1172" y="126.5" text-anchor="middle">C6 · REPO</text><circle class="dot-green" cx="1268" cy="124" r="3.5"/><text class="t-name" x="1208" y="150" text-anchor="middle">Factory as code</text><text class="t-sub" x="1208" y="165" text-anchor="middle">.factory/ · lock</text></g>
+<g id="C9" data-component="C9"><rect class="mask" x="1136" y="280" width="144" height="64" rx="6"/><rect class="n" x="1136" y="280" width="144" height="64" rx="6"/><rect class="tag" x="1144" y="286" width="64" height="12" rx="2"/><text class="t-tag" x="1176" y="294.5" text-anchor="middle">C9 · CLIENT</text><circle class="dot-green" cx="1268" cy="292" r="3.5"/><text class="t-name" x="1208" y="318" text-anchor="middle">Forge, CI, tracker</text><text class="t-sub" x="1208" y="333" text-anchor="middle">GitHub · CI · support</text></g>
+<g id="C8" data-component="C8"><rect class="mask" x="1104" y="400" width="144" height="64" rx="6"/><rect class="n" x="1104" y="400" width="144" height="64" rx="6"/><rect class="tag" x="1112" y="406" width="56" height="12" rx="2"/><text class="t-tag" x="1140" y="414.5" text-anchor="middle">C8 · REPO</text><circle class="dot-green" cx="1236" cy="412" r="3.5"/><text class="t-name" x="1176" y="438" text-anchor="middle">Context</text><text class="t-sub" x="1176" y="453" text-anchor="middle">AGENTS.md · context/</text></g>
+<g id="C11" data-component="C11"><rect class="mask" x="344" y="568" width="144" height="64" rx="6"/><rect class="n-ext" x="344" y="568" width="144" height="64" rx="6"/><rect class="tag" x="352" y="574" width="56" height="12" rx="2"/><text class="t-tag" x="380" y="582.5" text-anchor="middle">C11 · EXT</text><circle class="dot-green" cx="476" cy="580" r="3.5"/><text class="t-name" x="416" y="606" text-anchor="middle">Telemetry backend</text><text class="t-sub" x="416" y="621" text-anchor="middle">Langfuse · OTLP</text></g>
+<g id="C10" data-component="C10"><rect class="mask" x="904" y="568" width="144" height="64" rx="6"/><rect class="n-ext" x="904" y="568" width="144" height="64" rx="6"/><rect class="tag" x="912" y="574" width="56" height="12" rx="2"/><text class="t-tag" x="940" y="582.5" text-anchor="middle">C10 · EXT</text><circle class="dot-green" cx="1036" cy="580" r="3.5"/><text class="t-name" x="976" y="606" text-anchor="middle">Model providers</text><text class="t-sub" x="976" y="621" text-anchor="middle">Anthropic · OpenRouter</text></g>
+<g id="C12" data-component="C12"><rect class="mask" x="1104" y="568" width="160" height="64" rx="6"/><rect class="n-ext" x="1104" y="568" width="160" height="64" rx="6"/><rect class="tag" x="1112" y="574" width="60" height="12" rx="2"/><text class="t-tag" x="1142" y="582.5" text-anchor="middle">C12 · PACK</text><circle class="dot-green" cx="1242" cy="580" r="3.5"/><circle class="dot-yellow" cx="1252" cy="580" r="3.5"/><text class="t-name" x="1184" y="606" text-anchor="middle">Kit and add-on packs</text><text class="t-sub" x="1184" y="621" text-anchor="middle">compliance · security</text></g>
+<g id="C7" data-component="C7"><rect class="mask" x="1104" y="648" width="128" height="64" rx="6"/><rect class="n-ext" x="1104" y="648" width="128" height="64" rx="6"/><rect class="tag" x="1112" y="654" width="56" height="12" rx="2"/><text class="t-tag" x="1140" y="662.5" text-anchor="middle">C7 · PACK</text><circle class="dot-green" cx="1220" cy="660" r="3.5"/><text class="t-name" x="1168" y="686" text-anchor="middle">Core pack</text><text class="t-sub" x="1168" y="701" text-anchor="middle">agents · skills</text></g>
+<line class="hair" x1="40" y1="760" x2="1360" y2="760"/><text class="t-leghead" x="40" y="780">LEGEND</text><rect class="n-focal" x="120" y="772" width="16" height="10" rx="2"/><text class="t-leg" x="142" y="780">Focal: service and proxy</text><rect class="n" x="278.32" y="772" width="16" height="10" rx="2"/><text class="t-leg" x="300.32" y="780">Component</text><rect class="n-store" x="366.44" y="772" width="16" height="10" rx="2"/><text class="t-leg" x="388.44" y="780">Store</text><rect class="n-input" x="435.84000000000003" y="772" width="16" height="10" rx="2"/><text class="t-leg" x="457.84000000000003" y="780">Door</text><rect class="n-ext" x="500.56000000000006" y="772" width="16" height="10" rx="2"/><text class="t-leg" x="522.5600000000001" y="780">External or pack source</text><rect class="zone" x="654.2" y="771" width="22" height="12" rx="3"/><text class="t-leg" x="682.2" y="780">Trust boundary</text><line class="c" x1="771.72" y1="777" x2="799.72" y2="777" marker-end="url(#overview-m)"/><text class="t-leg" x="805.72" y="780">Call or data</text><line class="c-dash" x1="885.88" y1="777" x2="913.88" y2="777" marker-end="url(#overview-m)"/><text class="t-leg" x="919.88" y="780">Read-only or out of band</text><circle class="dot-green" cx="1060.2" cy="777" r="3.5"/><text class="t-leg" x="1068.2" y="780">Design green</text><circle class="dot-yellow" cx="1152.3600000000001" cy="777" r="3.5"/><text class="t-leg" x="1160.3600000000001" y="780">Yellow business items</text>
+</svg>
