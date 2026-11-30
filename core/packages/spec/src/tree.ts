@@ -3,6 +3,7 @@
 // - a pack repo (no `.factory/`, a root `pack.yaml`): `pack.yaml`, `agents/`, `policies/`, `skills/`.
 // Keys are repo-relative paths with `/`; a null value means the file is absent.
 import type { SpecProblem } from '@asf/api';
+import { findHiddenText } from '@asf/api';
 import type { ParsedYaml } from './parse.js';
 import { decode, parseYaml, splitFrontmatter } from './parse.js';
 import type { SpecNotice } from './problems.js';
@@ -126,6 +127,23 @@ export function readTree(input: ReadonlyMap<string, Buffer | null>): TreeRead {
     const decoded = decode(path, bytes);
     if (!decoded.ok) {
       problems.push(...decoded.problems);
+      continue;
+    }
+    // A reviewer must see what the manifest says: no bidi controls or invisible characters.
+    const hidden = findHiddenText(decoded.text).filter((h) => h.kind !== 'html-comment');
+    if (hidden.length > 0) {
+      problems.push(
+        ...hidden.map((h) =>
+          problem(
+            'parse',
+            'parse.hidden-text',
+            path,
+            h.line,
+            `hidden character ${h.codePoint ?? ''} (${h.kind}) at column ${h.column}`,
+            'Delete the character.',
+          ),
+        ),
+      );
       continue;
     }
     let yamlText = decoded.text;

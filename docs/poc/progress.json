@@ -87,7 +87,8 @@
       "id": "2",
       "name": "Spec",
       "wave": "1",
-      "status": "in-progress"
+      "status": "done",
+      "tests": 199
     },
     {
       "id": "3",

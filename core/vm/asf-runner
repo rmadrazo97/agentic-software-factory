@@ -497,9 +497,12 @@ sweep_tmp() {
   local d
   for d in "${SWEEP[@]}"; do
     [ -d "$d" ] && [ ! -L "$d" ] || continue
-    # Other users' files may vanish meanwhile: ignore find's errors, then check nothing is left.
-    find "$d" -xdev -mindepth 1 -user "$RUN_UID" -prune -exec rm -rf -- {} + 2>/dev/null
-    [ -z "$(find "$d" -xdev -mindepth 1 -user "$RUN_UID" -print -quit 2>/dev/null)" ] || return 1
+    # The step folders and the home are skipped when configured below a swept folder. Other
+    # users' files may vanish meanwhile: ignore find's errors, then check nothing is left.
+    find "$d" -xdev -mindepth 1 \( -path "$BASE" -o -path "$RUN_HOME" \) -prune -o \
+      -user "$RUN_UID" -prune -exec rm -rf -- {} + 2>/dev/null
+    [ -z "$(find "$d" -xdev -mindepth 1 \( -path "$BASE" -o -path "$RUN_HOME" \) -prune -o \
+      -user "$RUN_UID" -print -quit 2>/dev/null)" ] || return 1
   done
 }
 

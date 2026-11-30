@@ -311,6 +311,7 @@ root_cases() {
   t0=$SECONDS
   run_exec r1 s1 1 "$H/sh" -c "(sleep $marker &) ; sleep $marker" -- PATH=/usr/bin:/bin
   check 'root: timeout sets the timed-out flag' test "$(status_of "$TMP/err")" = '124 1'
+  ps -o pid,ppid,stat,user,cmd -u "$U"; ps -o pid,ppid,stat,user,cmd -U "$U"
   check 'root: timeout leaves no run-user process (double fork)' test -z "$(u_processes)"
   check 'root: timeout returns promptly' test $((SECONDS - t0)) -lt 10
 

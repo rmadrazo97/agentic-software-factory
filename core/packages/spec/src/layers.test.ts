@@ -95,6 +95,13 @@ describe('schema layer', () => {
     expect(out).not.toContain(token);
   });
 
+  it('refuses hidden characters in a manifest', () => {
+    const files = v01Files(undefined, {
+      '.factory/models.yaml': 'provider: anthropic\nplan: seat\ntiers: { tier/coding-mid: "model\u202e-a" }\n',
+    });
+    expect(briefs(files)).toEqual(['.factory/models.yaml:3 parse.hidden-text']);
+  });
+
   it('refuses an agent file without frontmatter', () => {
     const files = v01Files(undefined, { '.factory/agents/helper.md': 'just text' });
     expect(briefs(files)).toEqual(['.factory/agents/helper.md:1 parse.frontmatter']);

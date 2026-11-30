@@ -165,11 +165,15 @@ export class GitHubEmulator {
     });
     nock.disableNetConnect();
     const scope = nock(API).persist();
-    const self = this;
-    for (const m of ['get', 'post', 'patch', 'put', 'delete'] as const) {
-      scope[m](/.*/).reply(async function (uri, body) {
-        const req = (this as unknown as { req: { headers: Record<string, string | string[] | undefined> } }).req;
-        return self.handle(m.toUpperCase(), uri, body, req.headers);
+    for (const m of ['GET', 'POST', 'PATCH', 'PUT', 'DELETE']) {
+      // nock 15 calls a one-argument reply function with the fetch `Request` (two arguments would
+      // make it a callback-style function).
+      scope.intercept(/.*/, m).reply(async (req: Request) => {
+        const headers: Ctx['headers'] = {};
+        req.headers.forEach((v, k) => {
+          headers[k] = v;
+        });
+        return this.handle(req.method, req.url, await req.text(), headers);
       });
     }
   }
