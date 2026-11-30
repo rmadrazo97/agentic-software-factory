@@ -57,6 +57,7 @@ SUMMARY = {
     "F-025": "Lanes use a client-owned metered credential at the proxy; people bring their own seats through the doors. Lanes never run on Claude subscriptions.",
     "F-026": "Client-pinned criteria and a weekly baseline series; before/after against the team's own history; a fixed verdict rule (better, no better, cannot tell); saved time is capacity, never cash.",
     "F-027": "First proposal: sell the cross-vendor, client-owned operation vendors don't. Price by review slot; model spend on the client's account, no markup. Five pilot hypotheses to validate.",
+    "F-028": "Shadowing: the person runs one skill on one named task; video, screenshots and documents are reduced and redacted on their machine; the output is a reviewed draft skill with an outcome check. No scoring of people.",
     "F-004": "Doors, not a harness. The factory is a headless service; people use their own agents (Claude Code, Codex, Cursor, Claude, ChatGPT) and reach it through a CLI, a remote MCP server and a chat gateway. Harnesses only run the autonomous lanes.",
 }
 findings = []
