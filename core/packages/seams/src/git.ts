@@ -7,6 +7,8 @@ import { join } from 'node:path';
 
 export interface GitResult {
   stdout: string;
+  /** The raw bytes of stdout (blobs). */
+  stdoutBuffer: Buffer;
   stderr: string;
   code: number;
 }
@@ -43,7 +45,7 @@ export function git(
       },
       (err, stdout, stderr) => {
         const code = err ? (typeof (err as { code?: unknown }).code === 'number' ? ((err as { code: number }).code) : 1) : 0;
-        const res = { stdout: stdout.toString('utf8'), stderr: stderr.toString('utf8'), code };
+        const res = { stdout: stdout.toString('utf8'), stdoutBuffer: stdout, stderr: stderr.toString('utf8'), code };
         if (code !== 0 && o.check !== false) reject(new Error(`git ${args[0]} failed (${code}): ${res.stderr.trim()}`));
         else resolve(res);
       },

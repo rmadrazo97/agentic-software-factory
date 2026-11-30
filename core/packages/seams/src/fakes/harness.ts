@@ -1,0 +1,186 @@
+// FakeHarness (plan §4): the executable specification of the harness seam. Its `launch` builds
+// the same closed argv as the real `claude-code` adapter, but argv[0] is a generated
+// `fake-claude.mjs`; it passes `harnessContract`. Scripted behaviour (see fake-claude.ts) is
+// passed in FAKE_CLAUDE_SCRIPT, the one variable outside the closed environment, and only when
+// a script is set, so the contract runs on an unscripted instance.
+import { chmodSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import {
+  CLAUDE_AUTOUPDATE_ENV,
+  CLAUDE_CLEAR_LIST,
+  CLAUDE_HARNESS_TYPE,
+  CLAUDE_PERMISSION_MODE,
+  CLAUDE_PERMISSION_PROMPTS,
+  mcpConfigFor,
+  parseClaudeVersion,
+  STEP_TOOLS,
+  type StepKind,
+} from '@asf/api';
+import { HARNESS_DIR_FROM_CWD, STEP_DIRS } from '../layout.js';
+import { PREFLIGHT_RULES } from '../rules.js';
+import type { Harness, HarnessResult, LaunchInput, LaunchPlan, PreflightInput, Refusal, Sandbox, SandboxHandle } from '../types.js';
+import { FAKE_CLAUDE_ENV, type FakeClaudeBehaviour, fakeClaudeSource } from './fake-claude.js';
+
+export interface FakeClaudeScript {
+  behaviour: FakeClaudeBehaviour;
+  /** Structured output per step kind (default: a valid minimal output). */
+  outputs?: Partial<Record<StepKind, unknown>>;
+}
+
+export interface FakeHarnessOptions {
+  /** What `--version` prints (default `2.1.332`). */
+  version?: string;
+  script?: FakeClaudeScript;
+  /** HOME inside the sandbox (default: a temp folder). */
+  home?: string;
+  path?: string;
+}
+
+export const HARNESS_FILES = { mcpConfig: 'mcp.json', kit: 'kit.md', schema: 'schema.json' } as const;
+
+export class FakeHarness implements Harness {
+  readonly type = CLAUDE_HARNESS_TYPE;
+  readonly clearList: readonly string[] = CLAUDE_CLEAR_LIST;
+  /** Absolute path of the generated `fake-claude.mjs`. */
+  readonly binPath: string;
+  private readonly dir: string;
+  private script: FakeClaudeScript | undefined;
+
+  constructor(private readonly opts: FakeHarnessOptions = {}) {
+    this.dir = mkdtempSync(join(tmpdir(), 'asf-fake-claude-'));
+    this.binPath = join(this.dir, 'fake-claude.mjs');
+    writeFileSync(this.binPath, fakeClaudeSource({ nodePath: process.execPath, version: opts.version ?? '2.1.332' }));
+    chmodSync(this.binPath, 0o755);
+    this.script = opts.script;
+  }
+
+  /** Changes the scripted behaviour for later launches (e2e scenarios). */
+  setScript(script: FakeClaudeScript | undefined): void {
+    this.script = script;
+  }
+
+  private env(): Record<string, string> {
+    const env: Record<string, string> = {
+      HOME: this.opts.home ?? tmpdir(),
+      PATH: this.opts.path ?? '/usr/local/bin:/usr/bin:/bin',
+      LANG: 'C.UTF-8',
+      ...CLAUDE_AUTOUPDATE_ENV,
+    };
+    if (this.script) env[FAKE_CLAUDE_ENV] = JSON.stringify(this.script);
+    return env;
+  }
+
+  async version(sb: Sandbox, h: SandboxHandle): Promise<string> {
+    const res = await sb.exec(h, { argv: [this.binPath, '--version'], env: this.env(), cwdRel: STEP_DIRS.worktree, timeoutMs: 30_000 });
+    const v = res.exitCode === 0 ? parseClaudeVersion(res.stdout) : null;
+    if (!v) throw new Error('harness version not found');
+    return v;
+  }
+
+  preflight(i: PreflightInput): Refusal[] {
+    const out: Refusal[] = [];
+    for (const v of this.clearList) {
+      if (i.hostEnv[v] !== undefined) out.push({ rule: PREFLIGHT_RULES.clearList, message: `${v} is set; unset it before starting runs` });
+    }
+    const paths = new Set([...i.protectedFiles.keys(), ...i.worktreeFiles.keys()]);
+    for (const p of [...paths].sort()) {
+      if (i.protectedFiles.get(p) !== i.worktreeFiles.get(p)) {
+        out.push({ rule: PREFLIGHT_RULES.harnessConfig, message: 'harness config differs from the protected branch', path: p });
+      }
+    }
+    return out;
+  }
+
+  launch(i: LaunchInput): LaunchPlan {
+    const t = STEP_TOOLS[i.kind];
+    const turns = t.maxTurns === 'limits' ? i.maxTurns : t.maxTurns;
+    const ref = (f: string) => `${HARNESS_DIR_FROM_CWD}/${f}`;
+    const argv = [
+      this.binPath,
+      '-p',
+      '--output-format',
+      'json',
+      '--permission-mode',
+      CLAUDE_PERMISSION_MODE,
+      '--permission-prompts',
+      CLAUDE_PERMISSION_PROMPTS,
+      '--setting-sources',
+      'user',
+      '--no-session-persistence',
+      '--strict-mcp-config',
+      '--mcp-config',
+      ref(HARNESS_FILES.mcpConfig),
+      '--append-system-prompt-file',
+      ref(HARNESS_FILES.kit),
+      '--max-turns',
+      String(turns),
+      '--model',
+      i.modelId,
+      '--json-schema',
+      JSON.stringify(i.outputSchema),
+      '--tools',
+      t.tools.join(','),
+      ...(t.allowedTools ? ['--allowedTools', t.allowedTools.join(',')] : []),
+    ];
+    const mcp = t.mcp ? (i.mcp ?? null) : null;
+    if (t.mcp && !mcp) throw new Error(`${i.kind} needs an MCP token`);
+    return {
+      argv,
+      env: this.env(),
+      stdin: i.stdinText,
+      files: [
+        { pathRel: HARNESS_FILES.mcpConfig, content: JSON.stringify(mcpConfigFor(mcp)), mode: 0o600 },
+        { pathRel: HARNESS_FILES.kit, content: i.kitText, mode: 0o644 },
+      ],
+    };
+  }
+
+  parseResult(stdout: string): HarnessResult {
+    return parseClaudeResult(stdout);
+  }
+
+  cleanup(): void {
+    rmSync(this.dir, { recursive: true, force: true });
+  }
+}
+
+const BAD: HarnessResult = { ok: false, turns: 0, permissionDenials: 0, errorCode: 'bad-output' };
+const PLAN_LIMIT_RE = /usage limit|limit reached|hit your limit|out of extra usage/i;
+
+/** The reference parse of `claude -p --output-format json` (fixtures in `fixtures/claude`). */
+export function parseClaudeResult(stdout: string): HarnessResult {
+  let j: unknown;
+  try {
+    j = JSON.parse(stdout.trim());
+  } catch {
+    return { ...BAD };
+  }
+  if (j === null || typeof j !== 'object' || Array.isArray(j)) return { ...BAD };
+  const o = j as Record<string, unknown>;
+  if (o.type !== 'result' || typeof o.subtype !== 'string') return { ...BAD };
+  const turns = typeof o.num_turns === 'number' && Number.isInteger(o.num_turns) && o.num_turns >= 0 ? o.num_turns : 0;
+  const permissionDenials = Array.isArray(o.permission_denials) ? o.permission_denials.length : 0;
+  const base: HarnessResult = {
+    ok: false,
+    turns,
+    permissionDenials,
+    ...(typeof o.total_cost_usd === 'number' && o.total_cost_usd >= 0 ? { reportedCostUsd: o.total_cost_usd } : {}),
+  };
+  if (o.subtype === 'error_max_turns') return { ...base, errorCode: 'max-turns' };
+  if (o.subtype === 'error_max_structured_output_retries') return { ...base, errorCode: 'bad-output' };
+  if (o.subtype !== 'success') return { ...base, errorCode: 'crash' };
+  if (o.is_error === true) {
+    return { ...base, errorCode: typeof o.result === 'string' && PLAN_LIMIT_RE.test(o.result) ? 'plan-limit' : 'crash' };
+  }
+  let structured: unknown = o.structured_output;
+  if (structured === undefined && typeof o.result === 'string') {
+    try {
+      structured = JSON.parse(o.result);
+    } catch {
+      structured = undefined;
+    }
+  }
+  if (structured === null || typeof structured !== 'object') return { ...base, errorCode: 'bad-output' };
+  return { ...base, ok: true, structured };
+}

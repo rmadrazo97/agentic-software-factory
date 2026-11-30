@@ -1,0 +1,410 @@
+// FakeForge (plan §4): temp bare git repos plus scriptable in-memory pull requests, checks,
+// reviews and rules. The executable specification of the forge seam; it passes `forgeContract`.
+// It also enforces what GitHub would: ruleset 1 on the default branch at merge (approvals on the
+// head by someone other than the author, a code-owner approval), and ruleset 2 at the probe.
+import { randomUUID } from 'node:crypto';
+import { existsSync } from 'node:fs';
+import { mkdir, mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { isFactoryBranch } from '@asf/api';
+import { ForgeError } from '../errors.js';
+import { commitFiles, git, revParse } from '../git.js';
+import type { BranchRules, Forge, ForgeCheckStatus, Pr, Repo, Review, ReviewState } from '../types.js';
+
+interface PrState {
+  number: number;
+  headRef: string;
+  title: string;
+  body: string;
+  authorId: number;
+  draft: boolean;
+  state: 'open' | 'closed' | 'merged';
+  /** Frozen at merge or close. */
+  frozen?: Pr;
+  mergeable?: boolean | null;
+}
+
+interface RepoState {
+  repo: Repo;
+  origin: string;
+  mirror: string;
+  defaultBranch: string;
+  prs: Map<number, PrState>;
+  reviews: Map<number, Review[]>;
+  comments: Map<number, string[]>;
+  checks: Map<string, Map<string, ForgeCheckStatus>>;
+  statusDescriptions: Map<string, Map<string, string>>;
+  branchAuthors: Map<string, number | null>;
+  rules: Map<string, BranchRules>;
+  installation: { permissions: Record<string, string>; ownerId: number; private: boolean };
+  refCreate: 'refused' | 'created';
+}
+
+export interface FakeForgeOptions {
+  owner?: { login: string; id: number };
+  /** The App's bot user ID: the author of every PR and branch the service pushes. */
+  appId?: number;
+}
+
+export const FAKE_DEFAULT_RULES: BranchRules = { requiresPR: true, approvals: 1, codeOwnerReview: true, appCanBypass: false };
+const OPEN_RULES: BranchRules = { requiresPR: false, approvals: 0, codeOwnerReview: false, appCanBypass: false };
+
+export class FakeForge implements Forge {
+  readonly owner: { login: string; id: number };
+  readonly appId: number;
+  private root: string | null = null;
+  private readonly repos = new Map<string, RepoState>();
+  private readonly users = new Map<string, { login: string; id: number }>();
+  private nextNumber = 1;
+  private nextReviewId = 1;
+  /** Every user token checked (counts only matter; never store real tokens here). */
+  verifyCalls = 0;
+
+  constructor(opts: FakeForgeOptions = {}) {
+    this.owner = opts.owner ?? { login: 'owner', id: 1001 };
+    this.appId = opts.appId ?? 900001;
+  }
+
+  // ---- scripting (tests and e2e) ----
+
+  /** Creates a repo whose default branch `main` holds `files`, authored by the owner. */
+  async addRepo(repo: Repo, files: Record<string, string | Buffer>, opts: { private?: boolean } = {}): Promise<{ sha: string }> {
+    if (!this.root) this.root = await mkdtemp(join(tmpdir(), 'asf-fake-forge-'));
+    const base = join(this.root, repo.owner, repo.name);
+    await mkdir(base, { recursive: true });
+    const origin = join(base, 'origin.git');
+    await git(['init', '-q', '--bare', '-b', 'main', origin]);
+    const sha = await commitFiles(origin, { parent: null, files, message: 'initial' });
+    await git(['update-ref', 'refs/heads/main', sha], { gitDir: origin });
+    this.repos.set(key(repo), {
+      repo,
+      origin,
+      mirror: join(base, 'mirror.git'),
+      defaultBranch: 'main',
+      prs: new Map(),
+      reviews: new Map(),
+      comments: new Map(),
+      checks: new Map(),
+      statusDescriptions: new Map(),
+      branchAuthors: new Map([['main', this.owner.id]]),
+      rules: new Map([['main', { ...FAKE_DEFAULT_RULES }]]),
+      installation: {
+        permissions: { contents: 'write', pull_requests: 'write', statuses: 'write', checks: 'read', metadata: 'read' },
+        ownerId: this.owner.id,
+        private: opts.private ?? true,
+      },
+      refCreate: 'refused',
+    });
+    return { sha };
+  }
+
+  /** A user token `verifyUserSession` accepts. */
+  addUser(token: string, user: { login: string; id: number }): void {
+    this.users.set(token, user);
+  }
+
+  /** Commits `files`/`deletes` on `branch` (created from `from`, default the default branch) as `authorId`, like a person's push. */
+  async pushAs(
+    repo: Repo,
+    branch: string,
+    i: { authorId: number; files?: Record<string, string>; deletes?: string[]; from?: string; message?: string },
+  ): Promise<string> {
+    const s = this.state(repo);
+    const current = await revParse(s.origin, `refs/heads/${branch}`);
+    const parent = current ?? (await revParse(s.origin, i.from ?? `refs/heads/${s.defaultBranch}`));
+    const sha = await commitFiles(s.origin, { parent, files: i.files, deletes: i.deletes, message: i.message ?? `push to ${branch}` });
+    await git(['update-ref', `refs/heads/${branch}`, sha], { gitDir: s.origin });
+    s.branchAuthors.set(branch, i.authorId);
+    return sha;
+  }
+
+  /** Opens a PR as a person (session PRs). */
+  async openPrAs(repo: Repo, i: { branch: string; title: string; authorId: number; draft?: boolean; body?: string }): Promise<Pr> {
+    const s = this.state(repo);
+    if (!(await revParse(s.origin, `refs/heads/${i.branch}`))) throw new ForgeError('not-found', 'no such branch');
+    const n = this.nextNumber++;
+    s.prs.set(n, { number: n, headRef: i.branch, title: i.title, body: i.body ?? '', authorId: i.authorId, draft: i.draft ?? false, state: 'open' });
+    return this.getPR(repo, n);
+  }
+
+  async closePr(repo: Repo, n: number): Promise<void> {
+    const p = this.pr(repo, n);
+    p.frozen = await this.getPR(repo, n);
+    p.state = 'closed';
+    p.frozen = { ...p.frozen, state: 'closed' };
+  }
+
+  addReview(repo: Repo, n: number, r: { authorId: number; state: ReviewState; commitSha?: string; body?: string }): Review {
+    const s = this.state(repo);
+    const p = this.pr(repo, n);
+    const review: Review = {
+      id: this.nextReviewId++,
+      authorId: r.authorId,
+      state: r.state,
+      commitSha: r.commitSha ?? p.frozen?.headSha ?? '',
+      body: r.body ?? '',
+    };
+    if (!review.commitSha) throw new Error('commitSha required');
+    s.reviews.set(n, [...(s.reviews.get(n) ?? []), review]);
+    return review;
+  }
+
+  /** Sets a check run (CI) on a commit. */
+  setCheck(repo: Repo, sha: string, name: string, status: ForgeCheckStatus): void {
+    const s = this.state(repo);
+    const m = s.checks.get(sha) ?? new Map<string, ForgeCheckStatus>();
+    m.set(name, status);
+    s.checks.set(sha, m);
+  }
+
+  setBranchRules(repo: Repo, branch: string, rules: BranchRules): void {
+    this.state(repo).rules.set(branch, rules);
+  }
+
+  setInstallation(repo: Repo, inst: Partial<RepoState['installation']>): void {
+    const s = this.state(repo);
+    s.installation = { ...s.installation, ...inst };
+  }
+
+  /** What `probeRefCreate` finds (default `refused`, as ruleset 2 does). */
+  setRefCreate(repo: Repo, result: 'refused' | 'created'): void {
+    this.state(repo).refCreate = result;
+  }
+
+  /** Overrides computed mergeability (null: GitHub still computing). */
+  setMergeable(repo: Repo, n: number, m: boolean | null | undefined): void {
+    this.pr(repo, n).mergeable = m;
+  }
+
+  comments(repo: Repo, n: number): string[] {
+    return [...(this.state(repo).comments.get(n) ?? [])];
+  }
+
+  statusDescription(repo: Repo, sha: string, context: string): string | undefined {
+    return this.state(repo).statusDescriptions.get(sha)?.get(context);
+  }
+
+  /** The bare origin repo (to inspect what was pushed). */
+  originDir(repo: Repo): string {
+    return this.state(repo).origin;
+  }
+
+  async cleanup(): Promise<void> {
+    if (this.root) await rm(this.root, { recursive: true, force: true });
+    this.root = null;
+    this.repos.clear();
+  }
+
+  // ---- Forge ----
+
+  async mirror(r: Repo): Promise<{ gitDir: string }> {
+    const s = this.state(r);
+    if (!existsSync(s.mirror)) {
+      await git(['init', '-q', '--bare', s.mirror]);
+      await git(['config', 'core.hooksPath', '/dev/null'], { gitDir: s.mirror });
+    }
+    await git(['fetch', '-q', '--prune', s.origin, '+refs/heads/*:refs/heads/*'], { gitDir: s.mirror });
+    return { gitDir: s.mirror };
+  }
+
+  async defaultBranch(r: Repo): Promise<{ name: string; sha: string }> {
+    const s = this.state(r);
+    const sha = await revParse(s.origin, `refs/heads/${s.defaultBranch}`);
+    if (!sha) throw new ForgeError('not-found', 'empty repository');
+    return { name: s.defaultBranch, sha };
+  }
+
+  async readProtected(r: Repo, paths: string[]): Promise<{ commit: string; files: Map<string, Buffer | null> }> {
+    const s = this.state(r);
+    const { sha } = await this.defaultBranch(r);
+    const files = new Map<string, Buffer | null>();
+    for (const p of paths) {
+      const res = await git(['cat-file', 'blob', `${sha}:${p}`], { gitDir: s.origin, check: false });
+      files.set(p, res.code === 0 ? res.stdoutBuffer : null);
+    }
+    return { commit: sha, files };
+  }
+
+  async push(r: Repo, gitDir: string, commit: string, branch: string, expectHead: string | null): Promise<void> {
+    const s = this.state(r);
+    if (!isFactoryBranch(branch)) throw new ForgeError('refused-branch', 'the App pushes only to factory/**');
+    const current = await revParse(s.origin, `refs/heads/${branch}`);
+    if (current !== expectHead) throw new ForgeError('head-moved', 'the branch head moved');
+    if (current) {
+      const ff = await git(['merge-base', '--is-ancestor', current, commit], { gitDir, check: false });
+      if (ff.code !== 0) throw new ForgeError('not-fast-forward', 'not a fast-forward');
+    }
+    const res = await git(['push', '-q', s.origin, `${commit}:refs/heads/${branch}`], { gitDir, check: false });
+    if (res.code !== 0) throw new ForgeError('not-fast-forward', 'push refused');
+    s.branchAuthors.set(branch, this.appId);
+  }
+
+  async openOrUpdatePR(r: Repo, i: { branch: string; title: string; body: string }): Promise<Pr> {
+    const s = this.state(r);
+    if (!(await revParse(s.origin, `refs/heads/${i.branch}`))) throw new ForgeError('not-found', 'no such branch');
+    const open = [...s.prs.values()].find((p) => p.headRef === i.branch && p.state === 'open');
+    if (open) {
+      open.title = i.title;
+      open.body = i.body;
+      return this.getPR(r, open.number);
+    }
+    const n = this.nextNumber++;
+    s.prs.set(n, { number: n, headRef: i.branch, title: i.title, body: i.body, authorId: this.appId, draft: false, state: 'open' });
+    return this.getPR(r, n);
+  }
+
+  /** The PR's title and body as last set (not part of `Pr`). */
+  prText(r: Repo, n: number): { title: string; body: string } {
+    const p = this.pr(r, n);
+    return { title: p.title, body: p.body };
+  }
+
+  async getPR(r: Repo, n: number): Promise<Pr> {
+    const s = this.state(r);
+    const p = this.pr(r, n);
+    if (p.frozen) return { ...p.frozen };
+    const headSha = await revParse(s.origin, `refs/heads/${p.headRef}`);
+    const main = await revParse(s.origin, `refs/heads/${s.defaultBranch}`);
+    if (!headSha || !main) throw new ForgeError('not-found', 'branch gone');
+    const baseSha = (await git(['merge-base', main, headSha], { gitDir: s.origin })).stdout.trim();
+    const numstat = (await git(['diff', '--numstat', '-z', baseSha, headSha], { gitDir: s.origin })).stdout;
+    const { files, additions, deletions } = parseNumstat(numstat);
+    let mergeable: boolean | null;
+    if (p.mergeable !== undefined) mergeable = p.mergeable;
+    else mergeable = (await git(['merge-tree', '--write-tree', main, headSha], { gitDir: s.origin, check: false })).code === 0;
+    return { number: n, headRef: p.headRef, headSha, baseSha, state: p.state, draft: p.draft, authorId: p.authorId, files, additions, deletions, mergeable };
+  }
+
+  async listOpenPRs(r: Repo): Promise<Pr[]> {
+    const s = this.state(r);
+    const out: Pr[] = [];
+    for (const p of s.prs.values()) if (p.state === 'open') out.push(await this.getPR(r, p.number));
+    return out;
+  }
+
+  async listBranches(r: Repo): Promise<{ name: string; sha: string; authorId: number | null }[]> {
+    const s = this.state(r);
+    const raw = (await git(['for-each-ref', '--format=%(refname:strip=2) %(objectname)', 'refs/heads'], { gitDir: s.origin })).stdout;
+    return raw
+      .split('\n')
+      .filter(Boolean)
+      .map((l) => {
+        const [name, sha] = l.split(' ') as [string, string];
+        return { name, sha, authorId: s.branchAuthors.get(name) ?? null };
+      });
+  }
+
+  async checks(r: Repo, sha: string): Promise<{ name: string; status: ForgeCheckStatus }[]> {
+    const m = this.state(r).checks.get(sha);
+    return m ? [...m.entries()].map(([name, status]) => ({ name, status })) : [];
+  }
+
+  async setStatus(r: Repo, sha: string, context: string, state: 'pending' | 'success' | 'failure', description: string): Promise<void> {
+    this.setCheck(r, sha, context, state);
+    const s = this.state(r);
+    const d = s.statusDescriptions.get(sha) ?? new Map<string, string>();
+    d.set(context, description);
+    s.statusDescriptions.set(sha, d);
+  }
+
+  async reviews(r: Repo, n: number): Promise<Review[]> {
+    this.pr(r, n);
+    return [...(this.state(r).reviews.get(n) ?? [])].map((x) => ({ ...x }));
+  }
+
+  async merge(r: Repo, n: number, expectHeadSha: string, title: string): Promise<{ sha: string }> {
+    const s = this.state(r);
+    const p = this.pr(r, n);
+    if (p.state !== 'open') throw new ForgeError('not-mergeable', 'pull request is not open');
+    const pr = await this.getPR(r, n);
+    if (pr.headSha !== expectHeadSha) throw new ForgeError('head-mismatch', 'head moved');
+    if (pr.mergeable !== true) throw new ForgeError('not-mergeable', 'not mergeable');
+    const rules = s.rules.get(s.defaultBranch) ?? OPEN_RULES;
+    if (rules.requiresPR) {
+      const latest = new Map<number, Review>();
+      for (const rv of s.reviews.get(n) ?? []) if (rv.state !== 'commented') latest.set(rv.authorId, rv);
+      const approvers = [...latest.values()].filter((rv) => rv.state === 'approved' && rv.commitSha === pr.headSha && rv.authorId !== pr.authorId);
+      const blocked = [...latest.values()].some((rv) => rv.state === 'changes_requested');
+      if (blocked || approvers.length < rules.approvals) throw new ForgeError('not-mergeable', 'review required');
+      if (rules.codeOwnerReview && !approvers.some((rv) => rv.authorId === s.installation.ownerId)) {
+        throw new ForgeError('not-mergeable', 'code owner review required');
+      }
+    }
+    const main = await revParse(s.origin, `refs/heads/${s.defaultBranch}`);
+    const tree = (await git(['rev-parse', `${pr.headSha}^{tree}`], { gitDir: s.origin })).stdout.trim();
+    const sha = (await git(['commit-tree', tree, '-p', main as string, '-m', title], { gitDir: s.origin })).stdout.trim();
+    await git(['update-ref', `refs/heads/${s.defaultBranch}`, sha, main as string], { gitDir: s.origin });
+    p.frozen = { ...pr, state: 'merged' };
+    p.state = 'merged';
+    return { sha };
+  }
+
+  async comment(r: Repo, n: number, body: string): Promise<void> {
+    this.pr(r, n);
+    const s = this.state(r);
+    s.comments.set(n, [...(s.comments.get(n) ?? []), body]);
+  }
+
+  async verifyUserSession(userToken: string): Promise<{ login: string; id: number }> {
+    this.verifyCalls += 1;
+    const u = this.users.get(userToken);
+    if (!userToken || !u) throw new ForgeError('bad-token', 'the user session was not accepted');
+    return { ...u };
+  }
+
+  async installation(r: Repo): Promise<{ permissions: Record<string, string>; ownerId: number; private: boolean }> {
+    const i = this.state(r).installation;
+    return { permissions: { ...i.permissions }, ownerId: i.ownerId, private: i.private };
+  }
+
+  async branchRules(r: Repo, branch: string): Promise<BranchRules> {
+    return { ...(this.state(r).rules.get(branch) ?? OPEN_RULES) };
+  }
+
+  async probeRefCreate(r: Repo, ref: string): Promise<'refused' | 'created'> {
+    const s = this.state(r);
+    if (isFactoryBranch(ref) || s.refCreate === 'refused') return 'refused';
+    const { sha } = await this.defaultBranch(r);
+    const name = `refs/heads/${ref}`;
+    await git(['update-ref', name, sha], { gitDir: s.origin });
+    await git(['update-ref', '-d', name], { gitDir: s.origin });
+    return 'created';
+  }
+
+  // ---- internals ----
+
+  private state(r: Repo): RepoState {
+    const s = this.repos.get(key(r));
+    if (!s) throw new ForgeError('not-found', 'repository not found');
+    return s;
+  }
+
+  private pr(r: Repo, n: number): PrState {
+    const p = this.state(r).prs.get(n);
+    if (!p) throw new ForgeError('not-found', 'pull request not found');
+    return p;
+  }
+}
+
+function key(r: Repo): string {
+  return `${r.owner}/${r.name}`.toLowerCase();
+}
+
+function parseNumstat(z: string): { files: string[]; additions: number; deletions: number } {
+  const files: string[] = [];
+  let additions = 0;
+  let deletions = 0;
+  for (const rec of z.split('\0').filter(Boolean)) {
+    const [a, d, ...rest] = rec.split('\t');
+    files.push(rest.join('\t'));
+    additions += a === '-' ? 0 : Number(a);
+    deletions += d === '-' ? 0 : Number(d);
+  }
+  return { files, additions, deletions };
+}
+
+/** A fresh repo name for tests. */
+export function fakeRepo(owner = 'owner'): Repo {
+  return { owner, name: `app-${randomUUID().slice(0, 8)}` };
+}
