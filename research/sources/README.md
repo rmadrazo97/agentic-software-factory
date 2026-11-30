@@ -42,7 +42,7 @@ The **inputs** of our research. One record per source, each with a permanent ID 
 | S-454 | [Where McKinsey—and Consulting—Go From Here (HBR IdeaCast, episode 1060)](talks/operator-a-hbr-ideacast-sternfels-mckinsey-agents-and-outcomes.md) | ✅ | Q32 |
 | S-500 | [Running data-driven evaluations of AI engineering tools (Engineering Enablement podcast, episode 92)](talks/value-a-dx-podcast-data-driven-evaluations-of-ai-engineering-tools.md) | ✅ | Q15 |
 
-## Articles, blog posts and guides (`articles/`), 134
+## Articles, blog posts and guides (`articles/`), 135
 
 | ID | Source | Status | Agenda |
 |---|---|---|---|
@@ -180,8 +180,9 @@ The **inputs** of our research. One record per source, each with a permanent ID 
 | S-508 | [Analyst and press signals on AI cost variance and ROI: Gartner's "Inference Paradox" (agentic cost per workflow up >5× through 2028), "CFOs Need to Rethink the ROI of AI Investments", "GenAI cost per resolution will exceed offshore human agent costs by 2030", and Fortune on Uber's AI coding spend](articles/value-b-gartner-inference-paradox-cfo-roi-and-uber-ai-spend.md) | 🟡 | Q15 |
 | S-512 | [World's Largest Brands Infected With Malware Via Optimizely (Report URI)](articles/xsec-reporturi-optimizely-script-compromise-2026.md) | ✅ | Q28, Q17 |
 | S-518 | [Introducing LangSmith Context Hub + "How to give your agent memory" + Managed Deep Agents docs: "Add memory" and "Add schedules" (LangChain)](articles/xchase-langchain-context-hub-memory-loop-and-managed-memory.md) | 🟡 | Q2, Q22 |
+| S-519 | [How we built LangChain's GTM Agent (+ "The components of building a company harness")](articles/xchase-langchain-gtm-agent-and-company-harness.md) | ✅ | Q22, Q9 |
 
-## Papers (`papers/`), 60
+## Papers (`papers/`), 63
 
 | ID | Source | Status | Agenda |
 |---|---|---|---|
@@ -245,6 +246,9 @@ The **inputs** of our research. One record per source, each with a permanent ID 
 | S-502 | [A/B Testing Intuition Busters: Common Misunderstandings in Online Controlled Experiments](papers/value-a-kohavi-ab-testing-intuition-busters-2022.md) | ✅ | Q15 |
 | S-505 | [DORA ROI of AI-assisted Software Development (v. 2026.1)](papers/value-b-dora-roi-of-ai-assisted-software-development-2026.md) | ✅ | Q15 |
 | S-506 | [The Total Economic Impact™ of GitLab Duo Agent Platform (Forrester Consulting, commissioned by GitLab) + Forrester "Methodologies: Total Economic Impact"](papers/value-b-forrester-tei-gitlab-duo-agent-platform.md) | ✅ | Q15 |
+| S-514 | [Payment Page Security and Preventing E-Skimming: Guidance for PCI DSS Requirements 6.4.3 and 11.6.1 (PCI SSC information supplement, v1.0)](papers/xsec-pci-ssc-payment-page-security-6-4-3-11-6-1.md) | ✅ | Q28, Q17 |
+| S-515 | [Randomized Controlled Trials for Phishing Triage Agent](papers/xsec-bono-phishing-triage-agent-rct.md) | 🟡 | Q28, Q17 |
+| S-521 | [Agentic Context Engineering: Evolving Contexts for Self-Improving Language Models (ACE)](papers/xchase-ace-agentic-context-engineering-generator-reflector-curator.md) | 🟡 | Q22 |
 
 ## Social posts (X, Hacker News) (`social/`), 10
 
@@ -261,7 +265,7 @@ The **inputs** of our research. One record per source, each with a permanent ID 
 | S-510 | [Proactive Defense: How our Software Factory Secures Itself (X post + X article by Kyle Mistele, Factory)](social/xsec-mistele-factory-proactive-defense-x-article.md) | ✅ | Q28, Q17 |
 | S-517 | [How to build a knowledge factory (X post + X article by Harrison Chase, LangChain)](social/xchase-chase-knowledge-factory-x-article.md) | ✅ | Q2, Q22, Q25 |
 
-## Platforms and repositories (`platforms/`), 270
+## Platforms and repositories (`platforms/`), 273
 
 | ID | Source | Status | Agenda |
 |---|---|---|---|
@@ -535,6 +539,9 @@ The **inputs** of our research. One record per source, each with a permanent ID 
 | S-509 | [Buying predictability with commitments: Microsoft Foundry "Provisioned throughput billing and cost management" (PTU hourly vs Azure Reservations), Amazon Bedrock "Increase model invocation capacity with Provisioned Throughput", and Anthropic "Service tiers" (Priority Tier commitments, now legacy)](platforms/value-b-committed-capacity-azure-ptu-bedrock-anthropic-priority.md) | ✅ | Q15 |
 | S-511 | [Factory docs: "Custom Automations" (schedule, Slack, GitHub and webhook triggers) + "Droid Computers" overview](platforms/xsec-factory-custom-automations-and-droid-computers.md) | ✅ | Q28, Q17 |
 | S-513 | [Subresource Integrity and the Integrity-Policy header (MDN "Subresource Integrity" + MDN "Integrity-Policy" + MDN browser-compat data + Scott Helme, "Integrity Policy - Monitoring and Enforcing the use of SRI")](platforms/xsec-mdn-sri-and-integrity-policy.md) | 🟡 | Q28, Q17 |
+| S-516 | [Agentic alert triage in production SOC products: Microsoft Defender "Security Copilot Phishing Triage Agent" + Google Security Operations "Triage Agent"](platforms/xsec-microsoft-google-soc-triage-agents.md) | 🟡 | Q28, Q17 |
+| S-520 | [Open Knowledge Format (OKF) v0.3: specification, reference agent and `okf-generate` / `okf-consume` skills](platforms/xchase-open-knowledge-format-okf-v0-3.md) | 🟡 | Q2, Q22 |
+| S-522 | [Letta docs: "MemFS" (git-backed memory), "Memory & dreaming" and "Shared memory" + the paper "Sleep-time Compute: Beyond Inference Scaling at Test-time"](platforms/xchase-letta-memfs-dreaming-and-sleep-time-compute.md) | 🟡 | Q22, Q28 |
 
 ## Secondary: AI syntheses (`ai-syntheses/`), 12
 
@@ -558,7 +565,7 @@ The research documents you provided (generated with Gemini). Kept as-is for trac
 ## ID notes
 
 - Retired: S-092 merged into S-107 (same source; the record was lost to a filename collision).
-- Never assigned (ID ranges given to research agents that needed fewer records; not reused): S-062, S-063, S-064, S-074, S-093, S-094, S-103, S-104, S-105, S-106, S-237, S-514, S-515, S-516.
+- Never assigned (ID ranges given to research agents that needed fewer records; not reused): S-062, S-063, S-064, S-074, S-093, S-094, S-103, S-104, S-105, S-106, S-237.
 
 ## Known limitations
 
