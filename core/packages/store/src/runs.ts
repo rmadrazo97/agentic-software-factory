@@ -1,0 +1,296 @@
+import {
+  type Actor,
+  canMoveItem,
+  canMoveRun,
+  type NewRun,
+  type Run,
+  type RunMove,
+  type RunPatch,
+  type RunState,
+  StoreConflictError,
+  type WaitKind,
+} from '@asf/api';
+import type { Db } from './db.js';
+import { StoreInputError } from './errors.js';
+import { asList, isUuid, lockItem, moveItemIn } from './items.js';
+import { appendLog, decisionForMove } from './log.js';
+import { RUN_COLUMNS, toRun } from './rows.js';
+
+export const WORKER_ID = /^[A-Za-z0-9-]{1,64}$/;
+
+/**
+ * The migration allows only `uncounted` in `spend_note`; the port documents the note as
+ * `seat, uncounted`. Either spelling is accepted and the code `uncounted` is stored.
+ */
+function spendNoteCode(n: NewRun['route'], note: string): string {
+  const prefix = `${n}, `;
+  return note.startsWith(prefix) ? note.slice(prefix.length) : note;
+}
+
+async function selectRun(db: Db, where: string, params: readonly unknown[]): Promise<Run | null> {
+  const rows = await db.query(`SELECT ${RUN_COLUMNS} FROM runs r WHERE ${where}`, params);
+  return rows[0] ? toRun(rows[0]) : null;
+}
+
+/** Inserts a `queued` run. `trigger` is the stored column (see RUN_COLUMNS for `retry`). */
+export async function insertRun(db: Db, n: Omit<NewRun, 'trigger'>, trigger: 'request'): Promise<Run> {
+  const rows = await db.query<{ id: string }>(
+    `INSERT INTO runs (work_item_id, brief_id, app, lane, agent, trigger, route, spend_note, isolation_delivered,
+       egress_delivered, harness_type, harness_version, model_tier, model_id, factory_commit, app_commit, branch)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17) RETURNING id`,
+    [
+      n.workItemId,
+      n.briefId,
+      n.app,
+      n.lane,
+      n.agent,
+      trigger,
+      n.route,
+      spendNoteCode(n.route, n.spendNote),
+      n.isolationDelivered,
+      n.egressDelivered,
+      n.harnessType,
+      n.harnessVersion,
+      n.modelTier,
+      n.modelId,
+      n.factoryCommit,
+      n.appCommit,
+      n.branch,
+    ],
+  );
+  const run = await selectRun(db, 'r.id = $1', [rows[0]?.id]);
+  if (!run) throw new StoreConflictError('not-found', 'run not found after insert');
+  return run;
+}
+
+export async function createRetryRun(
+  db: Db,
+  i: { workItemId: string; run: Omit<NewRun, 'briefId' | 'trigger'>; actor: Actor },
+): Promise<Run> {
+  if (i.run.workItemId !== i.workItemId) throw new StoreInputError('run', 'run.workItemId differs from workItemId');
+  return db.atomic(async (t) => {
+    const item = await lockItem(t, i.workItemId);
+    if (item.state !== 'failed') throw new StoreConflictError('state', `item is ${item.state}, cannot retry`);
+    const briefs = await t.query<{ id: string }>(
+      `SELECT id FROM briefs WHERE work_item_id = $1 AND status = 'accepted'`,
+      [i.workItemId],
+    );
+    const briefId = briefs[0]?.id;
+    if (!briefId) throw new StoreConflictError('not-found', 'item has no accepted brief');
+    const run = await insertRun(t, { ...i.run, briefId }, 'request');
+    await appendLog(t, {
+      event: 'run.created',
+      data: { trigger: 'retry', briefId },
+      workItemId: i.workItemId,
+      runId: run.id,
+      stepId: null,
+      decision: 'ok',
+      reason: null,
+      actor: i.actor,
+    });
+    await moveItemIn(t, i.workItemId, { from: 'failed', to: 'queued', actor: i.actor }, { runId: run.id, stepId: null });
+    return { ...run, trigger: 'retry' };
+  });
+}
+
+export async function getRun(db: Db, id: string): Promise<Run | null> {
+  if (!isUuid(id)) return null;
+  return selectRun(db, 'r.id = $1', [id]);
+}
+
+export async function getActiveRun(db: Db, workItemId: string): Promise<Run | null> {
+  if (!isUuid(workItemId)) return null;
+  return selectRun(db, `r.work_item_id = $1 AND r.state IN ('queued', 'running', 'waiting')`, [workItemId]);
+}
+
+export async function listRuns(
+  db: Db,
+  f: { states?: readonly RunState[]; workItemId?: string; app?: string; waitKind?: WaitKind; limit?: number },
+): Promise<Run[]> {
+  if (f.workItemId !== undefined && !isUuid(f.workItemId)) return [];
+  const where: string[] = [];
+  const params: unknown[] = [];
+  const add = (sql: string, v: unknown) => {
+    params.push(v);
+    where.push(sql.replace('?', `$${params.length}`));
+  };
+  if (f.states !== undefined) add('r.state = ANY(?::text[])', f.states);
+  if (f.workItemId !== undefined) add('r.work_item_id = ?', f.workItemId);
+  if (f.app !== undefined) add('r.app = ?', f.app);
+  if (f.waitKind !== undefined) add('r.wait_kind = ?', f.waitKind);
+  params.push(Math.max(1, Math.min(f.limit ?? 1000, 1000)));
+  const rows = await db.query(
+    `SELECT ${RUN_COLUMNS} FROM runs r ${where.length ? `WHERE ${where.join(' AND ')}` : ''}
+     ORDER BY r.created_at DESC, r.id DESC LIMIT $${params.length}`,
+    params,
+  );
+  return rows.map(toRun);
+}
+
+/**
+ * The queue claim. One statement picks the oldest claimable `queued` row with
+ * `FOR UPDATE SKIP LOCKED` and stamps the claim; a row another worker is claiming is skipped,
+ * and a row it already claimed fails the re-check of the WHERE clause on the new version.
+ */
+export async function claimNextRun(
+  db: Db,
+  i: { workerId: string; now: Date; leaseMs: number },
+): Promise<Run | null> {
+  if (!WORKER_ID.test(i.workerId)) throw new StoreInputError('worker-id', 'worker id must match [A-Za-z0-9-]{1,64}');
+  if (!Number.isFinite(i.leaseMs) || i.leaseMs <= 0) throw new StoreInputError('run', 'leaseMs must be positive');
+  return db.atomic(async (t) => {
+    const claimed = await t.query<{ id: string; work_item_id: string }>(
+      `UPDATE runs SET claimed_by = $1, claimed_at = $2,
+         expires_at = $2::timestamptz + make_interval(secs => $3::double precision / 1000)
+       WHERE id = (
+         SELECT id FROM runs
+         WHERE state = 'queued' AND (claimed_by IS NULL OR expires_at IS NULL OR expires_at <= $2)
+         ORDER BY created_at, id
+         LIMIT 1
+         FOR UPDATE SKIP LOCKED
+       ) AND state = 'queued' AND (claimed_by IS NULL OR expires_at IS NULL OR expires_at <= $2)
+       RETURNING id, work_item_id`,
+      [i.workerId, i.now, i.leaseMs],
+    );
+    const row = claimed[0];
+    if (!row) return null;
+    await appendLog(t, {
+      event: 'run.claimed',
+      data: { workerId: i.workerId },
+      workItemId: row.work_item_id,
+      runId: row.id,
+      stepId: null,
+      decision: 'ok',
+      reason: null,
+      actor: 'service',
+    });
+    return selectRun(t, 'r.id = $1', [row.id]);
+  });
+}
+
+export async function releaseClaim(db: Db, runId: string, workerId: string): Promise<void> {
+  if (!isUuid(runId)) return;
+  await db.query(
+    `UPDATE runs SET claimed_by = NULL, claimed_at = NULL, expires_at = NULL
+     WHERE id = $1 AND claimed_by = $2 AND state = 'queued'`,
+    [runId, workerId],
+  );
+}
+
+async function lockRun(db: Db, id: string): Promise<{ state: RunState; workItemId: string }> {
+  if (!isUuid(id)) throw new StoreConflictError('not-found', 'run not found');
+  const rows = await db.query<{ state: RunState; work_item_id: string }>(
+    'SELECT state, work_item_id FROM runs WHERE id = $1 FOR UPDATE',
+    [id],
+  );
+  const row = rows[0];
+  if (!row) throw new StoreConflictError('not-found', 'run not found');
+  return { state: row.state, workItemId: row.work_item_id };
+}
+
+/** Moves a run (and optionally its item) with their log rows. Call inside `atomic`. */
+export async function moveRunIn(db: Db, id: string, m: RunMove): Promise<Run> {
+  const reason = m.reason ?? null;
+  const waitKind = m.to === 'waiting' ? (m.waitKind ?? null) : null;
+  if (m.to === 'waiting' && waitKind === null) throw new StoreConflictError('state', 'a waiting run needs a wait kind');
+  const ends = m.to === 'failed' || m.to === 'cancelled';
+  if (ends && reason === null) throw new StoreConflictError('state', `a ${m.to} run needs a reason`);
+  if (!ends && reason !== null) throw new StoreConflictError('state', `no reason allowed moving to ${m.to}`);
+  const run = await lockRun(db, id);
+  if (!asList(m.from).includes(run.state) || !canMoveRun(run.state, m.to)) {
+    throw new StoreConflictError('state', `run is ${run.state}, cannot move to ${m.to}`);
+  }
+  await db.query('UPDATE runs SET state = $2, wait_kind = $3, reason = $4 WHERE id = $1', [id, m.to, waitKind, reason]);
+  await appendLog(db, {
+    event: 'run.transition',
+    data: { from: run.state, to: m.to, waitKind },
+    workItemId: run.workItemId,
+    runId: id,
+    stepId: null,
+    decision: decisionForMove(m.to),
+    reason,
+    actor: m.actor,
+  });
+  if (m.item) {
+    const itemEnds = m.item.to === 'failed' || m.item.to === 'cancelled';
+    await moveItemIn(
+      db,
+      run.workItemId,
+      { from: m.item.from, to: m.item.to, reason: itemEnds ? reason : null, actor: m.actor },
+      { runId: id, stepId: null },
+    );
+  }
+  const moved = await selectRun(db, 'r.id = $1', [id]);
+  if (!moved) throw new StoreConflictError('not-found', 'run not found');
+  return moved;
+}
+
+const PATCH_COLUMNS: Record<keyof RunPatch, string> = {
+  harnessVersion: 'harness_version',
+  appCommit: 'app_commit',
+  branch: 'branch',
+  headSha: 'head_sha',
+  prNumber: 'pr_number',
+  turns: 'turns',
+  wallMs: 'wall_ms',
+  tier: 'tier',
+  fixSteps: 'fix_steps',
+};
+
+export async function updateRun(db: Db, id: string, patch: RunPatch): Promise<Run> {
+  if (!isUuid(id)) throw new StoreConflictError('not-found', 'run not found');
+  const sets: string[] = [];
+  const params: unknown[] = [id];
+  for (const [key, column] of Object.entries(PATCH_COLUMNS) as [keyof RunPatch, string][]) {
+    if (!(key in patch) || patch[key] === undefined) continue;
+    params.push(patch[key]);
+    sets.push(`${column} = $${params.length}`);
+  }
+  if (sets.length > 0) {
+    const rows = await db.query(`UPDATE runs SET ${sets.join(', ')} WHERE id = $1 RETURNING id`, params);
+    if (!rows[0]) throw new StoreConflictError('not-found', 'run not found');
+  }
+  const run = await selectRun(db, 'r.id = $1', [id]);
+  if (!run) throw new StoreConflictError('not-found', 'run not found');
+  return run;
+}
+
+export async function countRunsStartedSince(db: Db, since: Date): Promise<number> {
+  const rows = await db.query<{ n: number }>(
+    `SELECT count(*)::int AS n FROM runs r
+     WHERE (SELECT min(s.started_at) FROM run_steps s WHERE s.run_id = r.id) >= $1`,
+    [since],
+  );
+  return rows[0]?.n ?? 0;
+}
+
+export async function countOpenRunPrs(db: Db, app: string): Promise<number> {
+  const rows = await db.query<{ n: number }>(
+    `SELECT count(*)::int AS n FROM runs
+     WHERE app = $1 AND pr_number IS NOT NULL AND state IN ('running', 'waiting')`,
+    [app],
+  );
+  return rows[0]?.n ?? 0;
+}
+
+/** Start-up recovery for runs: `running` → `failed (interrupted)`, item → `failed` where allowed. */
+export async function failRunningRuns(db: Db, actor: Actor): Promise<Run[]> {
+  const rows = await db.query<{ id: string; item_state: Parameters<typeof canMoveItem>[0] }>(
+    `SELECT r.id, w.state AS item_state FROM runs r JOIN work_items w ON w.id = r.work_item_id
+     WHERE r.state = 'running' ORDER BY r.created_at, r.id FOR UPDATE OF r`,
+  );
+  const moved: Run[] = [];
+  for (const row of rows) {
+    const moveItem = canMoveItem(row.item_state, 'failed');
+    moved.push(
+      await moveRunIn(db, row.id, {
+        from: 'running',
+        to: 'failed',
+        reason: 'interrupted',
+        actor,
+        ...(moveItem ? { item: { from: row.item_state, to: 'failed' as const } } : {}),
+      }),
+    );
+  }
+  return moved;
+}

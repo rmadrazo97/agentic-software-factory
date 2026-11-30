@@ -1,7 +1,7 @@
 // `version` and the pin check (invariant 4, decision D1): a run starts only if the binary's
 // `--version` equals the Runner's pin at the protected head, and the configured binary sits in
 // that pin's root-owned folder.
-import { type Refusal, STEP_DIRS, type Sandbox, type SandboxHandle } from '@asf/seams';
+import { type Refusal, type Sandbox, type SandboxHandle, STEP_DIRS } from '@asf/seams';
 import { HARNESS_VERSION_RULE, parseClaudeVersion } from './constants.js';
 import { HarnessVersionError } from './errors.js';
 import type { ResolvedOptions } from './options.js';

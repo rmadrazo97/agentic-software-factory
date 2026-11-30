@@ -1,0 +1,190 @@
+// The `factory` command line (plan §1, §10). A thin client of the loopback API plus four local
+// commands. `main` never throws and never prints a stack: it returns an exit code.
+import { ApiError, WorkItemKeySchema } from '@asf/api';
+import { Command, CommanderError, InvalidArgumentError } from 'commander';
+import { ZodError } from 'zod';
+import { acceptCommand, requestCommand } from './commands/accept.js';
+import { configCommand, killCommand, needsYouCommand, pauseCommand, resumeCommand, retryCommand } from './commands/control.js';
+import { logoutCommand, startCommand, upCommand, validateCommand } from './commands/local.js';
+import { statusCommand } from './commands/status.js';
+import { type Connection, connect } from './connect.js';
+import type { CliDeps } from './deps.js';
+import { CliError, EXIT, type ExitCode } from './errors.js';
+import { line } from './render.js';
+
+function parseKey(v: string): string {
+  if (!WorkItemKeySchema.safeParse(v).success) throw new InvalidArgumentError('a key looks like ASF-12');
+  return v;
+}
+
+function parseMinutes(v: string): number {
+  const n = Number(v);
+  if (!Number.isInteger(n) || n < 1 || n > 24 * 60) throw new InvalidArgumentError('whole minutes, 1 to 1440');
+  return n;
+}
+
+const API_FAILURE: ReadonlySet<string> = new Set(['unauthorized', 'unavailable', 'internal']);
+
+function report(deps: CliDeps, e: unknown, url: string | null): ExitCode {
+  if (e instanceof CliError) {
+    deps.io.err(`factory: ${line(e.message)}`);
+    return e.exitCode;
+  }
+  if (e instanceof ApiError) {
+    const what = `${e.code}${e.rule ? `/${e.rule}` : ''}`;
+    deps.io.err(`factory: ${API_FAILURE.has(e.code) ? 'failed' : 'refused'} (${what}): ${line(e.message)}`);
+    return API_FAILURE.has(e.code) ? EXIT.error : EXIT.refused;
+  }
+  if (e instanceof ZodError) {
+    deps.io.err('factory: the service answered with a shape this CLI does not know (versions differ?)');
+    return EXIT.error;
+  }
+  if (e instanceof TypeError || (e instanceof Error && e.name === 'TimeoutError')) {
+    deps.io.err(`factory: cannot reach the factory service${url ? ` at ${url}` : ''}: run \`factory up\``);
+    return EXIT.error;
+  }
+  deps.io.err(`factory: unexpected error: ${e instanceof Error ? line(e.message) : 'unknown'}`);
+  return EXIT.error;
+}
+
+export function buildProgram(deps: CliDeps, setResult: (code: ExitCode) => void): Command {
+  let conn: Connection | null = null;
+  const api = async (): Promise<Connection> => {
+    conn ??= await connect(deps);
+    return conn;
+  };
+  const run =
+    <A extends unknown[]>(fn: (...args: A) => Promise<ExitCode>) =>
+    async (...args: A): Promise<void> => {
+      try {
+        setResult(await fn(...args));
+      } catch (e) {
+        setResult(report(deps, e, conn?.url ?? null));
+      }
+    };
+
+  const program = new Command('factory')
+    .description('The agentic software factory: request, accept, watch, control')
+    .showHelpAfterError()
+    .exitOverride()
+    .configureOutput({
+      writeOut: (s) => deps.io.out(s.replace(/\n$/, '')),
+      writeErr: (s) => deps.io.err(s.replace(/\n$/, '')),
+    });
+
+  program
+    .command('request')
+    .description('Create a work item from your text; triage starts')
+    .argument('<text...>', 'what you want, in your words')
+    .option('--app <name>', 'the app (default: the app whose repo is this folder’s origin)')
+    .option('--wait', 'wait for triage and go on to accept')
+    .option('--timeout <minutes>', 'how long --wait waits for triage', parseMinutes)
+    .action(
+      run(async (words: string[], o: { app?: string; wait?: boolean; timeout?: number }) =>
+        requestCommand(deps, (await api()).client, words, o),
+      ),
+    );
+
+  program
+    .command('accept')
+    .description('Print the whole brief, type the key, accept (GitHub sign-in at most once per 8 hours)')
+    .argument('<key>', 'the item key', parseKey)
+    .action(run(async (key: string) => acceptCommand(deps, (await api()).client, key)));
+
+  program
+    .command('status')
+    .description('Factory health and open items, or one item: state, step, elapsed time, events')
+    .argument('[key]', 'the item key', parseKey)
+    .option('--watch', 'follow the item until it ends')
+    .option('--json', 'print the answer as JSON')
+    .action(
+      run(async (key: string | undefined, o: { watch?: boolean; json?: boolean }) =>
+        statusCommand(deps, (await api()).client, key, o),
+      ),
+    );
+
+  program
+    .command('needs-you')
+    .description('Briefs to accept, run pull requests by tier, failed runs, your own session rows')
+    .option('--app <name>', 'only this app')
+    .option('--json', 'print the answer as JSON')
+    .action(run(async (o: { app?: string; json?: boolean }) => needsYouCommand(deps, (await api()).client, o)));
+
+  program
+    .command('kill')
+    .description('Cancel an item’s run; --all pauses the factory and ends the live step')
+    .argument('[key]', 'the item key', parseKey)
+    .option('--all', 'pause and end the live step')
+    .action(
+      run(async (key: string | undefined, o: { all?: boolean }) => killCommand(deps, (await api()).client, key, o)),
+    );
+
+  program
+    .command('pause')
+    .description('Stop starting runs (a live step runs on)')
+    .action(run(async () => pauseCommand(deps, (await api()).client)));
+
+  program
+    .command('resume')
+    .description('Start runs again')
+    .action(run(async () => resumeCommand(deps, (await api()).client)));
+
+  program
+    .command('retry')
+    .description('A new run from the same accepted brief, with the same limits')
+    .argument('<key>', 'the item key', parseKey)
+    .action(run(async (key: string) => retryCommand(deps, (await api()).client, key)));
+
+  program
+    .command('config')
+    .description('The applied .factory configuration')
+    .option('--refresh', 'read the control repo’s protected head now')
+    .option('--json', 'print the answer as JSON')
+    .action(
+      run(async (o: { refresh?: boolean; json?: boolean }) => configCommand(deps, (await api()).client, o)),
+    );
+
+  program
+    .command('validate')
+    .description('Validate .factory/ with the service’s own code (exit 0 valid, 1 refused)')
+    .argument('[path]', 'a repo root holding .factory/, or the .factory folder', '.')
+    .action(run(async (path: string) => validateCommand(deps, path)));
+
+  program
+    .command('start')
+    .description('Open your own agent on the item’s session branch (local; not a service action)')
+    .argument('<key>', 'the item key', parseKey)
+    .option('--agent <name>', 'the agent to start', 'claude')
+    .option('--app <name>', 'the app (default: from this folder)')
+    .action(run(async (key: string, o: { agent?: string; app?: string }) => startCommand(deps, key, o)));
+
+  program
+    .command('up')
+    .description('Start the VM, Postgres, the service and the Slack door if set up')
+    .argument('[args...]', 'passed to the start-up script')
+    .action(run(async (args: string[]) => upCommand(deps, args)));
+
+  program
+    .command('logout')
+    .description('Drop the cached GitHub user token')
+    .action(run(async () => logoutCommand(deps)));
+
+  return program;
+}
+
+export async function main(argv: readonly string[], deps: CliDeps): Promise<ExitCode> {
+  let result: ExitCode = EXIT.ok;
+  const program = buildProgram(deps, (c) => {
+    result = c;
+  });
+  try {
+    await program.parseAsync([...argv], { from: 'user' });
+  } catch (e) {
+    if (e instanceof CommanderError) {
+      // Help and version end here with exit 0; usage errors were already printed by commander.
+      return e.exitCode === 0 ? EXIT.ok : EXIT.error;
+    }
+    return report(deps, e, null);
+  }
+  return result;
+}

@@ -1,0 +1,147 @@
+import {
+  type Actor,
+  type Brief,
+  briefSha256,
+  type DraftBrief,
+  DraftBriefSchema,
+  type NewRun,
+  type Run,
+  StoreConflictError,
+} from '@asf/api';
+import type { Db } from './db.js';
+import { StoreInputError } from './errors.js';
+import { isUuid, lockItem, moveItemIn } from './items.js';
+import { appendLog } from './log.js';
+import { BRIEF_COLUMNS, toBrief } from './rows.js';
+import { insertRun } from './runs.js';
+
+export async function insertDraftBrief(
+  db: Db,
+  i: { workItemId: string; body: DraftBrief; sha256: string; expiresAt: Date; actor: Actor },
+): Promise<Brief> {
+  const parsed = DraftBriefSchema.safeParse(i.body);
+  if (!parsed.success) throw new StoreInputError('brief', 'draft brief does not match its shape', { cause: parsed.error });
+  const body = parsed.data;
+  // The hash `accept` must name is the hash of what is stored (invariant 13).
+  if (briefSha256(body) !== i.sha256) throw new StoreInputError('brief', 'sha256 is not the hash of the body');
+  return db.atomic(async (t) => {
+    const item = await lockItem(t, i.workItemId);
+    if (item.state !== 'created' && item.state !== 'triaged') {
+      throw new StoreConflictError('state', `item is ${item.state}, cannot take a draft`);
+    }
+    await t.query(`UPDATE briefs SET status = 'superseded' WHERE work_item_id = $1 AND status = 'draft'`, [item.id]);
+    const rows = await t.query(
+      `INSERT INTO briefs (work_item_id, version, status, body, sha256, expires_at)
+       VALUES ($1, (SELECT coalesce(max(version), 0) + 1 FROM briefs WHERE work_item_id = $1), 'draft', $2, $3, $4)
+       RETURNING ${BRIEF_COLUMNS}`,
+      [item.id, JSON.stringify(body), i.sha256, i.expiresAt],
+    );
+    const brief = toBrief(rows[0] ?? {});
+    await t.query('UPDATE work_items SET route = $2, updated_at = now() WHERE id = $1', [item.id, body.route]);
+    await appendLog(t, {
+      event: 'brief.drafted',
+      data: {
+        briefId: brief.id,
+        version: brief.version,
+        route: body.route,
+        acceptance: body.acceptance.length,
+        questions: body.questions.length,
+      },
+      workItemId: item.id,
+      runId: null,
+      stepId: null,
+      decision: 'ok',
+      reason: null,
+      actor: i.actor,
+    });
+    if (item.state === 'created') await moveItemIn(t, item.id, { from: 'created', to: 'triaged', actor: i.actor });
+    return brief;
+  });
+}
+
+export async function getBrief(db: Db, id: string): Promise<Brief | null> {
+  if (!isUuid(id)) return null;
+  const rows = await db.query(`SELECT ${BRIEF_COLUMNS} FROM briefs WHERE id = $1`, [id]);
+  return rows[0] ? toBrief(rows[0]) : null;
+}
+
+export async function getLatestBrief(db: Db, workItemId: string): Promise<Brief | null> {
+  if (!isUuid(workItemId)) return null;
+  const rows = await db.query(
+    `SELECT ${BRIEF_COLUMNS} FROM briefs WHERE work_item_id = $1 ORDER BY version DESC LIMIT 1`,
+    [workItemId],
+  );
+  return rows[0] ? toBrief(rows[0]) : null;
+}
+
+export async function getAcceptedBrief(db: Db, workItemId: string): Promise<Brief | null> {
+  if (!isUuid(workItemId)) return null;
+  const rows = await db.query(`SELECT ${BRIEF_COLUMNS} FROM briefs WHERE work_item_id = $1 AND status = 'accepted'`, [
+    workItemId,
+  ]);
+  return rows[0] ? toBrief(rows[0]) : null;
+}
+
+export async function acceptBrief(
+  db: Db,
+  i: {
+    briefId: string;
+    version: number;
+    sha256: string;
+    acceptedBy: number;
+    at: Date;
+    run: Omit<NewRun, 'briefId' | 'trigger'>;
+    actor: Actor;
+  },
+): Promise<{ brief: Brief; run: Run }> {
+  if (!isUuid(i.briefId)) throw new StoreConflictError('not-found', 'brief not found');
+  return db.atomic(async (t) => {
+    const found = await t.query(`SELECT ${BRIEF_COLUMNS} FROM briefs WHERE id = $1`, [i.briefId]);
+    if (!found[0]) throw new StoreConflictError('not-found', 'brief not found');
+    const item = await lockItem(t, toBrief(found[0]).workItemId);
+    // Re-read under the item lock: a concurrent draft or accept holds the same lock.
+    const locked = await t.query(`SELECT ${BRIEF_COLUMNS} FROM briefs WHERE id = $1 FOR UPDATE`, [i.briefId]);
+    const brief = toBrief(locked[0] ?? {});
+    const latest = await t.query<{ v: number }>(
+      'SELECT max(version)::int AS v FROM briefs WHERE work_item_id = $1',
+      [item.id],
+    );
+    if (brief.status !== 'draft') throw new StoreConflictError('state', `brief is ${brief.status}`);
+    if (brief.version !== latest[0]?.v || brief.version !== i.version) {
+      throw new StoreConflictError('version', 'brief is not the latest draft at that version');
+    }
+    if (brief.sha256 !== i.sha256) throw new StoreConflictError('sha', 'brief hash does not match');
+    if (brief.expiresAt.getTime() <= i.at.getTime()) throw new StoreConflictError('state', 'brief has expired');
+    if (i.run.workItemId !== item.id) throw new StoreInputError('run', 'run.workItemId differs from the brief item');
+    if (item.state !== 'triaged') throw new StoreConflictError('state', `item is ${item.state}, cannot accept`);
+
+    const accepted = await t.query(
+      `UPDATE briefs SET status = 'accepted', accepted_by = $2, accepted_at = $3 WHERE id = $1
+       RETURNING ${BRIEF_COLUMNS}`,
+      [brief.id, i.acceptedBy, i.at],
+    );
+    const run = await insertRun(t, { ...i.run, briefId: brief.id }, 'request');
+    const common = { workItemId: item.id, runId: run.id, stepId: null, decision: 'ok', reason: null, actor: i.actor };
+    await appendLog(t, {
+      ...common,
+      event: 'brief.accepted',
+      data: { briefId: brief.id, version: brief.version, sha256: brief.sha256, acceptorId: i.acceptedBy },
+    } as const);
+    await appendLog(t, { ...common, event: 'run.created', data: { trigger: 'request', briefId: brief.id } } as const);
+    await moveItemIn(t, item.id, { from: 'triaged', to: 'queued', actor: i.actor }, { runId: run.id, stepId: null });
+    return { brief: toBrief(accepted[0] ?? {}), run };
+  });
+}
+
+export async function listExpiredDrafts(db: Db, now: Date): Promise<Brief[]> {
+  const rows = await db.query(
+    `SELECT ${BRIEF_COLUMNS.split(', ')
+      .map((c) => `b.${c}`)
+      .join(', ')}
+     FROM briefs b JOIN work_items w ON w.id = b.work_item_id
+     WHERE b.status = 'draft' AND b.expires_at <= $1 AND w.state = 'triaged'
+     ORDER BY b.expires_at, b.id`,
+    [now],
+  );
+  return rows.map(toBrief);
+}

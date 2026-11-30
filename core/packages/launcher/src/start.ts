@@ -60,7 +60,10 @@ async function readItem(deps: StartDeps, key: string): Promise<ItemStatus> {
   } catch (e) {
     if (e instanceof ApiError && e.code === 'not-found') throw new StartRefused('no-item', `no item ${key}`);
     const why = e instanceof ApiError ? `${e.code}: ${e.message}` : 'the service did not answer';
-    throw new StartRefused('service-unavailable', `cannot read ${key} from the service (${why}); no item check, no start`);
+    throw new StartRefused(
+      'service-unavailable',
+      `cannot read ${key} from the service (${why}); no item check, no start`,
+    );
   }
   if (s.kind !== 'item') throw new StartRefused('service-unavailable', `the service answered no item for ${key}`);
   return s;

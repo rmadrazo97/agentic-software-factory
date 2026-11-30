@@ -59,7 +59,12 @@ export interface SessionFiles {
 }
 
 /** Writes the MCP config (holding the session token, never the brief) and the fixed kit text. */
-export function writeSessionFiles(i: { tmpDir?: string; mcpUrl: string; token: string; kitText: string }): SessionFiles {
+export function writeSessionFiles(i: {
+  tmpDir?: string;
+  mcpUrl: string;
+  token: string;
+  kitText: string;
+}): SessionFiles {
   const dir = mkdtempSync(join(i.tmpDir ?? tmpdir(), 'asf-start-'));
   const mcpConfig = join(dir, MCP_CONFIG_FILE);
   const kit = join(dir, KIT_FILE);

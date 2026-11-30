@@ -183,7 +183,12 @@ describe('launch plan', () => {
       DISABLE_AUTOUPDATER: '1',
     });
     const other = new ClaudeHarness({ binaryPath: BIN, autoUpdateEnv: { CLAUDE_CODE_DISABLE_AUTOUPDATE: '1' } });
-    expect(Object.keys(other.launch(input('build')).env)).toEqual(['HOME', 'PATH', 'LANG', 'CLAUDE_CODE_DISABLE_AUTOUPDATE']);
+    expect(Object.keys(other.launch(input('build')).env)).toEqual([
+      'HOME',
+      'PATH',
+      'LANG',
+      'CLAUDE_CODE_DISABLE_AUTOUPDATE',
+    ]);
   });
 
   it('triage ignores an MCP token and gets an empty MCP config', () => {
@@ -223,7 +228,9 @@ describe('launch plan', () => {
     ['array schema', { outputSchema: [] as unknown as object }, 'build', 'bad-schema'],
     ['unknown kind', { kind: 'session' as StepKind }, 'build', 'bad-kind'],
   ])('refuses %s', (_name, over, kind, code) => {
-    expect(() => hs.launch(input(kind, over))).toThrow(expect.objectContaining({ name: HarnessLaunchError.name, code }));
+    expect(() => hs.launch(input(kind, over))).toThrow(
+      expect.objectContaining({ name: HarnessLaunchError.name, code }),
+    );
   });
 
   it('accepts model aliases and long-context IDs', () => {

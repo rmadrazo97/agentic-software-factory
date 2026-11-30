@@ -12,15 +12,23 @@ export function clearListRefusals(clearList: readonly string[], hostEnv: Preflig
     .map((name) => ({ rule: PREFLIGHT_RULES.clearList, message: `${name} is set; unset it before starting runs` }));
 }
 
-export function harnessConfigRefusals(protectedFiles: Map<string, string>, worktreeFiles: Map<string, string>): Refusal[] {
+export function harnessConfigRefusals(
+  protectedFiles: Map<string, string>,
+  worktreeFiles: Map<string, string>,
+): Refusal[] {
   const paths = [...new Set([...protectedFiles.keys(), ...worktreeFiles.keys()])].sort();
   const out: Refusal[] = [];
   for (const path of paths) {
     const want = protectedFiles.get(path);
     const have = worktreeFiles.get(path);
-    const same = want !== undefined && have !== undefined && SHA256_HEX_RE.test(want) && want.toLowerCase() === have.toLowerCase();
+    const same =
+      want !== undefined && have !== undefined && SHA256_HEX_RE.test(want) && want.toLowerCase() === have.toLowerCase();
     if (!same) {
-      out.push({ rule: PREFLIGHT_RULES.harnessConfig, message: 'harness config differs from the protected branch', path });
+      out.push({
+        rule: PREFLIGHT_RULES.harnessConfig,
+        message: 'harness config differs from the protected branch',
+        path,
+      });
     }
   }
   return out;
