@@ -2,7 +2,7 @@
 
 > **Source record**
 > - **ID:** S-448
-> - **Author / org:** Weiwei Xu, Kai Gao, Hao He, Minghui Zhou (Peking University and co-authors; see paper)
+> - **Author / org:** Weiwei Xu, Kai Gao, Hao He, Minghui Zhou
 > - **Type:** paper (peer-reviewed, ICSE 2025)
 > - **Date:** arXiv v1 2024-08-05; v3 2025-02-25
 > - **URL:** https://arxiv.org/abs/2408.02487 (PDF v3 read: https://arxiv.org/pdf/2408.02487v3)
