@@ -30,9 +30,9 @@ describe('checkWorkflow: in-scope rules', () => {
     expect(rules('on: [push\njobs: {}')[0]).toMatch(/workflow-unparsable/);
     expect(rules('jobs:\n  a:\n    runs-on: ubuntu-latest\n')).toEqual(['1:workflow-unparsable']);
     expect(rules('on: push\npermissions: read-all\n')).toEqual(['1:workflow-unparsable']);
-    expect(rules('on: push\npermissions: &p\n  contents: read\njobs:\n  a:\n    permissions: *p\n    runs-on: x\n')).toEqual([
-      '3:workflow-unparsable',
-    ]);
+    expect(
+      rules('on: push\npermissions: &p\n  contents: read\njobs:\n  a:\n    permissions: *p\n    runs-on: x\n'),
+    ).toEqual(['3:workflow-unparsable']);
     expect(rules('- just a list\n')).toEqual(['1:workflow-unparsable']);
   });
 
@@ -47,9 +47,10 @@ describe('checkWorkflow: in-scope rules', () => {
   it('workflow-secret: a secret other than GITHUB_TOKEN, in an expression or an if', () => {
     expect(rules(GOOD.replace('secrets.GITHUB_TOKEN', 'secrets.NPM_TOKEN'))).toEqual(['14:workflow-secret']);
     expect(rules(GOOD.replace('secrets.GITHUB_TOKEN', 'toJSON(secrets)'))).toEqual(['14:workflow-secret']);
-    expect(rules(GOOD.replace('      - run: pnpm test\n', "      - run: pnpm test\n        if: secrets.X != ''\n"))).toEqual([
-      '13:workflow-secret',
-    ]);
+    expect(
+      rules(GOOD.replace('      - run: pnpm test\n', "      - run: pnpm test\n        if: secrets.X != ''\n")),
+    ).toEqual(['13:workflow-secret']);
+    // biome-ignore lint/suspicious/noTemplateCurlyInString: a GitHub Actions expression, not a template
     expect(hasForeignSecret("${{ secrets['GITHUB_TOKEN'] }}", false)).toBe(false);
     expect(hasForeignSecret('echo no secrets here', false)).toBe(false);
     expect(hasForeignSecret('${{ secrets.DEPLOY', false)).toBe(true);
@@ -72,7 +73,10 @@ jobs:
     expect(rules(GOOD.replace('permissions:\n  contents: read', 'permissions: write-all'))).toEqual([
       '5:workflow-permissions-write',
     ]);
-    const job = GOOD.replace('    runs-on: ubuntu-latest\n', '    runs-on: ubuntu-latest\n    permissions:\n      id-token: write\n');
+    const job = GOOD.replace(
+      '    runs-on: ubuntu-latest\n',
+      '    runs-on: ubuntu-latest\n    permissions:\n      id-token: write\n',
+    );
     expect(rules(job)).toEqual(['10:workflow-permissions-write']);
     expect(rules(GOOD.replace('contents: read', 'contents: read\n  pull-requests: none'))).toEqual([]);
   });
@@ -80,14 +84,15 @@ jobs:
   it('workflow-self-hosted: self-hosted labels, runner groups and expressions fail closed', () => {
     expect(rules(GOOD.replace('ubuntu-latest', '[self-hosted, linux]'))).toEqual(['9:workflow-self-hosted']);
     expect(rules(GOOD.replace('ubuntu-latest', '\n      group: big'))).toEqual(['9:workflow-self-hosted']);
+    // biome-ignore lint/suspicious/noTemplateCurlyInString: a GitHub Actions expression, not a template
     expect(rules(GOOD.replace('ubuntu-latest', '${{ matrix.os }}'))).toEqual(['9:workflow-self-hosted']);
     expect(rules(GOOD.replace('    runs-on: ubuntu-latest\n', ''))).toEqual([]);
   });
 
   it('workflow-environment', () => {
-    expect(rules(GOOD.replace('    runs-on: ubuntu-latest\n', '    runs-on: ubuntu-latest\n    environment: prod\n'))).toEqual([
-      '10:workflow-environment',
-    ]);
+    expect(
+      rules(GOOD.replace('    runs-on: ubuntu-latest\n', '    runs-on: ubuntu-latest\n    environment: prod\n')),
+    ).toEqual(['10:workflow-environment']);
   });
 
   it('workflow-external-reusable: only ./ reusable workflows', () => {

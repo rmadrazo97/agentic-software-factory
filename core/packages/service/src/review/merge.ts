@@ -74,7 +74,12 @@ export async function tryMerge(
 }
 
 /** Run `done`, item `merged`, with the merge row, in one transaction. */
-export async function finishMerged(ctx: ServiceContext, run: Run, item: WorkItem, mergeSha: string | null): Promise<void> {
+export async function finishMerged(
+  ctx: ServiceContext,
+  run: Run,
+  item: WorkItem,
+  mergeSha: string | null,
+): Promise<void> {
   try {
     await ctx.store.tx(async (q) => {
       await q.appendLog({

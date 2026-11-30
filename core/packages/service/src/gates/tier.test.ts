@@ -37,7 +37,9 @@ describe('chooseTier', () => {
   });
 
   it('no approve-merge tier in the Policy: full review', () => {
-    expect(chooseTier(input({ config: withPolicy({ approveMerge: null }) })).reasons).toEqual(['no-approve-merge-tier']);
+    expect(chooseTier(input({ config: withPolicy({ approveMerge: null }) })).reasons).toEqual([
+      'no-approve-merge-tier',
+    ]);
   });
 
   it('more lines than maxLines: full review; exactly maxLines is within', () => {
@@ -55,7 +57,10 @@ describe('chooseTier', () => {
 
   it('a required status that is not green: full review (pending, failure and neutral alike)', () => {
     for (const status of ['pending', 'failure', 'neutral']) {
-      const checks = [{ name: 'ci/test', status: 'success' }, { name: 'factory/verify', status }];
+      const checks = [
+        { name: 'ci/test', status: 'success' },
+        { name: 'factory/verify', status },
+      ];
       expect(chooseTier(input({ checks })).reasons).toEqual(['required-status-not-green']);
     }
   });

@@ -132,7 +132,9 @@ describe.skipIf(!baseUrl)('startService', () => {
     };
   }
 
-  const start = async (o: { version?: string; omit?: HttpActionName[]; cfg?: ServiceConfig; clock?: FakeClock } = {}) =>
+  const start = async (
+    o: { version?: string; omit?: HttpActionName[]; cfg?: ServiceConfig; clock?: FakeClock; real?: boolean } = {},
+  ) =>
     startService(
       o.cfg ?? config(),
       {
@@ -144,7 +146,7 @@ describe.skipIf(!baseUrl)('startService', () => {
         hostEnv: {},
         ...(o.clock ? { clock: o.clock } : {}),
       },
-      { parts: () => parts(o.omit), loop: { auto: false }, store, log: quiet },
+      { ...(o.real ? {} : { parts: () => parts(o.omit) }), loop: { auto: false }, store, log: quiet },
     );
   const cli = (s: RunningService) => createApiClient({ baseUrl: s.apiUrl, apiToken: TOKEN, door: { kind: 'cli' } });
 
@@ -260,6 +262,18 @@ describe.skipIf(!baseUrl)('startService', () => {
     const rows = (await store.listLog({})).filter((e) => e.event === 'brief.refused');
     expect(rows).toHaveLength(1);
     expect(rows[0]).toMatchObject({ data: { check: 'door' }, actor: 'owner:1001@slack', decision: 'refused' });
+  });
+
+  it('wires the real WP-11..14 modules: status carries this health, config this view', async () => {
+    svc = await start({ real: true });
+    const status = await cli(svc).status({});
+    expect(status.kind).toBe('factory');
+    if (status.kind !== 'factory') return;
+    expect(status.health.postgres).toEqual({ status: 'ok' });
+    expect(status.health.vm).toEqual({ status: 'ok' });
+    expect(status.health.harnessPin).toEqual({ status: 'ok', pinned: '2.1.7', found: '2.1.7' });
+    expect((await cli(svc).config({})).session.mcpUrl).toBe(svc.mcpUrl);
+    await svc.tick();
   });
 
   it('refuses to start when an action has no handler', async () => {

@@ -2,13 +2,7 @@
 // first, and moves it on: CI wait → fix (red) or verify (finished) → review wait → merge on the
 // owner's approval, fix on "request changes", cancel on close or expiry. A run whose facts
 // cannot be read is left where it is (fail closed) and tried again next tick.
-import {
-  type EffectiveConfig,
-  type LogEntryInput,
-  type Run,
-  ShaSchema,
-  StoreConflictError,
-} from '@asf/api';
+import { type EffectiveConfig, type LogEntryInput, type Run, ShaSchema, StoreConflictError } from '@asf/api';
 import type { Pr, Repo, Review } from '@asf/seams';
 import type { ServiceContext } from '../context.js';
 import { startFix } from './fix.js';
@@ -45,7 +39,7 @@ export async function pollReviews(ctx: ServiceContext, mem: PollerMemory, opts: 
     try {
       // Re-read: an earlier run's step may have taken minutes, and a kill may have landed.
       const run = await ctx.store.getRun(listed.id);
-      if (!run || run.state !== 'waiting') continue;
+      if (run?.state !== 'waiting') continue;
       await pollRun(ctx, mem, config, run, opts);
     } catch (err) {
       ctx.log.warn('review.poll_failed', { runId: listed.id, error: errorName(err) });

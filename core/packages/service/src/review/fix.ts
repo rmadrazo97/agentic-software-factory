@@ -138,7 +138,9 @@ export async function startFix(ctx: ServiceContext, f: FixRequest): Promise<void
 
   const summary = mask(report.data.summary);
   await ctx.store.putText('report', summary, new Date(now.getTime() + TEXT_EXPIRY_DAYS * DAY_MS));
-  const tests = report.data.testsRun.map((t) => `- ${t.passed ? 'passed' : 'failed'}: \`${inline(t.command, 300).replace(/`/g, "'")}\``);
+  const tests = report.data.testsRun.map(
+    (t) => `- ${t.passed ? 'passed' : 'failed'}: \`${inline(t.command, 300).replace(/`/g, "'")}\``,
+  );
   const body = [
     `### Fix step ${fixSteps} · ${f.item.key} · run ${run.id}`,
     `Cause: ${f.cause === 'checks' ? 'red checks' : 'changes requested'}.`,
@@ -148,7 +150,9 @@ export async function startFix(ctx: ServiceContext, f: FixRequest): Promise<void
     `> ${inline(summary, STEP_LIMITS.reportSummary)}`,
     ...(tests.length > 0 ? ['', ...tests] : []),
   ].join('\n');
-  await ctx.forge.comment(f.repo, f.pr.number, body).catch(() => ctx.log.warn('review.comment_failed', { runId: run.id }));
+  await ctx.forge
+    .comment(f.repo, f.pr.number, body)
+    .catch(() => ctx.log.warn('review.comment_failed', { runId: run.id }));
 
   try {
     await ctx.store.moveRun(run.id, { from: 'running', to: 'waiting', waitKind: 'ci', actor: SERVICE });

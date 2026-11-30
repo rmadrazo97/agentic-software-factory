@@ -1,10 +1,10 @@
 // The CI credential check (plan §11, invariant 14): one failing fixture per check rule, on
 // FakeForge; then `Gates.ciCheck` with its per-tree cache and log row on the real store.
-import { ForgeError, type Forge, type Repo } from '@asf/seams';
+import { type Forge, ForgeError, type Repo } from '@asf/seams';
 import { FakeForge, fakeRepo } from '@asf/seams/fakes';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import { baseUrl, freshDatabase, type TestDb } from '../review/testing/db.js';
 import { makeHarness } from '../review/testing/context.js';
+import { baseUrl, freshDatabase, type TestDb } from '../review/testing/db.js';
 import { EMPTY_TREE_SHA, formatCiFailure, runCiCheck } from './ci-check.js';
 import { checkCodeowners } from './codeowners.js';
 import { CI_CHECK_TTL_MS } from './gates.js';

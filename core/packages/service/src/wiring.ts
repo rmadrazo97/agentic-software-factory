@@ -9,15 +9,7 @@ import { ClaudeHarness } from '@asf/harness-claude';
 import { PocVmSandbox, sshChannel } from '@asf/sandbox-poc';
 import { type ModelRoute, noopTelemetry, systemClock } from '@asf/seams';
 import { readPrivateFile } from './config.js';
-import type {
-  Gates,
-  Module,
-  Publisher,
-  RunControl,
-  ServiceAdapters,
-  ServiceConfig,
-  StepExecutor,
-} from './context.js';
+import type { Gates, Module, Publisher, RunControl, ServiceAdapters, ServiceConfig, StepExecutor } from './context.js';
 import type { ServiceParts, ServicePartsFactory } from './loop.js';
 
 /**

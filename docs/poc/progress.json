@@ -143,7 +143,8 @@
       "id": "10",
       "name": "Service core",
       "wave": "2",
-      "status": "in-progress"
+      "status": "done",
+      "tests": 65
     },
     {
       "id": "11",
@@ -189,7 +190,7 @@
       "id": "16",
       "name": "Setup",
       "wave": "3",
-      "status": "todo"
+      "status": "in-progress"
     },
     {
       "id": "R",

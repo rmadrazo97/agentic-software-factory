@@ -43,7 +43,12 @@ export function isWorkflowPath(path: string): boolean {
 export function checkWorkflow(file: string, text: string): CheckFailure[] {
   const lc = new LineCounter();
   const doc = parseDocument(text, { lineCounter: lc, uniqueKeys: true, merge: false });
-  const fail = (rule: WorkflowRule, line: number | null): CheckFailure => ({ file, line, rule, fix: WORKFLOW_FIX[rule] });
+  const fail = (rule: WorkflowRule, line: number | null): CheckFailure => ({
+    file,
+    line,
+    rule,
+    fix: WORKFLOW_FIX[rule],
+  });
   const lineOf = (n: Node | null | undefined): number | null => (n?.range ? lc.linePos(n.range[0]).line : null);
 
   if (doc.errors.length > 0) return [fail('workflow-unparsable', doc.errors[0]?.linePos?.[0].line ?? null)];
@@ -74,7 +79,8 @@ export function checkWorkflow(file: string, text: string): CheckFailure[] {
 
   const perms = pairOf(root, 'permissions');
   if (!perms) out.push(fail('workflow-permissions-missing', 1));
-  else if (!isReadOnly(perms.value as Node | null)) out.push(fail('workflow-permissions-write', lineOf(perms.key as Node)));
+  else if (!isReadOnly(perms.value as Node | null))
+    out.push(fail('workflow-permissions-write', lineOf(perms.key as Node)));
 
   const jobs = pairOf(root, 'jobs')?.value;
   if (!isMap(jobs)) return [...out, fail('workflow-unparsable', lineOf(pairKey(root, 'jobs')) ?? 1)];

@@ -5,8 +5,8 @@ import {
   type EffectiveConfig,
   FACTORY_FILES,
   maskDeep,
-  type Repo,
   REVIEW_WAIT_EXPIRY_DAYS,
+  type Repo,
   type ReviewBrief,
   ReviewBriefSchema,
   type Run,
@@ -85,7 +85,12 @@ export async function startVerify(ctx: ServiceContext, v: VerifyRequest): Promis
   if (!parsed?.success) return failRun(ctx, run.id, 'harness');
   const review: ReviewBrief = maskDeep(parsed.data);
 
-  const state = verifyStatus({ brief: review, criteria: brief.body.acceptance.length, diffTruncated: truncated, ciGreen: green });
+  const state = verifyStatus({
+    brief: review,
+    criteria: brief.body.acceptance.length,
+    diffTruncated: truncated,
+    ciGreen: green,
+  });
   let statusSet: 'success' | 'failure' | null = state;
   try {
     await ctx.forge.setStatus(
@@ -120,7 +125,9 @@ export async function startVerify(ctx: ServiceContext, v: VerifyRequest): Promis
     verifyStatus: statusSet,
   });
   // The brief is stored either way; a failed comment is retried by nobody, so say so in the log.
-  await ctx.forge.comment(v.repo, pr.number, body).catch(() => ctx.log.warn('review.comment_failed', { runId: run.id }));
+  await ctx.forge
+    .comment(v.repo, pr.number, body)
+    .catch(() => ctx.log.warn('review.comment_failed', { runId: run.id }));
 
   try {
     await ctx.store.tx(async (q) => {
@@ -135,7 +142,12 @@ export async function startVerify(ctx: ServiceContext, v: VerifyRequest): Promis
         },
         decision: 'ok',
       });
-      await q.appendLog({ ...runRow(run), event: 'tier.chosen', data: { tier: tier.tier, reasons: tier.reasons }, decision: 'ok' });
+      await q.appendLog({
+        ...runRow(run),
+        event: 'tier.chosen',
+        data: { tier: tier.tier, reasons: tier.reasons },
+        decision: 'ok',
+      });
       await q.updateRun(run.id, { tier: tier.tier });
       await q.moveRun(run.id, {
         from: 'waiting',
@@ -165,11 +177,10 @@ export async function decideTier(
   const configs: (EffectiveConfig | null)[] = [v.config];
   const control = ctx.config.controlRepo;
   const sameRepo =
-    control.owner.toLowerCase() === v.repo.owner.toLowerCase() && control.name.toLowerCase() === v.repo.name.toLowerCase();
+    control.owner.toLowerCase() === v.repo.owner.toLowerCase() &&
+    control.name.toLowerCase() === v.repo.name.toLowerCase();
   if (sameRepo && v.pr.baseSha !== v.config.commit) configs.push(await policyAt(ctx, v.repo, v.pr.baseSha));
-  const decisions = configs.map((config) =>
-    chooseTier({ app: v.run.app, pr: v.pr, checks, config, diffTruncated }),
-  );
+  const decisions = configs.map((config) => chooseTier({ app: v.run.app, pr: v.pr, checks, config, diffTruncated }));
   return stricterTier(decisions);
 }
 

@@ -143,7 +143,9 @@ async function probeRule(i: CiCheckInput): Promise<CheckFailure[]> {
 async function workflowRule(gitDir: string, head: string): Promise<CheckFailure[]> {
   const dir = await git(['cat-file', '-t', `${head}:.github/workflows`], { gitDir, check: false });
   if (dir.code === 0 && dir.stdout.trim() !== 'tree') {
-    return [{ file: '.github/workflows', line: null, rule: 'workflow-unparsable', fix: 'make .github/workflows a folder' }];
+    return [
+      { file: '.github/workflows', line: null, rule: 'workflow-unparsable', fix: 'make .github/workflows a folder' },
+    ];
   }
   const ls = await git(['ls-tree', '-z', head, '--', '.github/workflows/'], { gitDir, check: false });
   if (ls.code !== 0) return [failure('.github/workflows', 'data-unavailable')];

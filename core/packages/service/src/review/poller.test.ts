@@ -1,13 +1,19 @@
 // The review poller on the real store (dev-pg) and FakeForge, with WP-12/13 stubbed.
 // Scenarios (i) red checks → two fix steps → failed (checks), (j) changes requested → one fix →
 // merge, and the merge, expiry, close and fail-closed rules of §12.
-import { REVIEW_WAIT_EXPIRY_DAYS, type RunLogEntry, VERIFY_STATUS_CONTEXT } from '@asf/api';
+import {
+  FACTORY_FILES,
+  REVIEW_WAIT_EXPIRY_DAYS,
+  type RunLogEntry,
+  type SpecApi,
+  VERIFY_STATUS_CONTEXT,
+} from '@asf/api';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { StartRefused } from '../context.js';
 import { createReviewModule } from './module.js';
 import { newPollerMemory, type PollerMemory, pollReviews } from './poller.js';
+import { effectiveConfig, type Harness, makeHarness, reviewBrief, STEP_REPORT, waitingRun } from './testing/context.js';
 import { baseUrl, freshDatabase, type TestDb } from './testing/db.js';
-import { type Harness, makeHarness, reviewBrief, STEP_REPORT, waitingRun } from './testing/context.js';
 
 const DAY = 24 * 60 * 60 * 1000;
 const d = baseUrl ? describe : describe.skip;
@@ -91,7 +97,7 @@ d('review poller', () => {
     const call = h.steps.calls[0];
     expect(call?.kind).toBe('verify');
     expect(call?.input).toMatchObject({ kind: 'verify', headSha: run.headSha, diffTruncated: false });
-    expect((call?.input as { diff: string }).diff).toContain('+export const json = true;');
+    expect((call?.input as { diff: string } | undefined)?.diff).toContain('+export const json = true;');
     const after = await db.store.getRun(run.id);
     expect(after).toMatchObject({ state: 'waiting', waitKind: 'review', tier: 'approve-merge' });
     expect(after?.expiresAt?.getTime()).toBe(h.clock.now().getTime() + REVIEW_WAIT_EXPIRY_DAYS * DAY);
@@ -141,7 +147,10 @@ d('review poller', () => {
       status: 'failure',
     });
     expect((await named(run.id, 'tier.chosen'))[0]?.data).toMatchObject({ tier: 'full-review' });
-    expect((await named(run.id, 'tier.chosen'))[0]?.data.reasons).toContain('no-checks');
+    expect((await named(run.id, 'tier.chosen'))[0]?.data).toHaveProperty(
+      'reasons',
+      expect.arrayContaining(['no-checks']),
+    );
   });
 
   it('a bad verify output fails the run (harness); a verify timeout fails it (limit) and leaves factory/verify unset', async () => {
@@ -219,9 +228,10 @@ d('review poller', () => {
       expect(pr.state).toBe('merged');
       const decision = (await named(run.id, 'merge.decision'))[0];
       expect(decision?.data).toMatchObject({ merged: true, check: 'merged', tier: 'approve-merge' });
-      expect(decision?.data.mergeSha).toMatch(/^[0-9a-f]{40}$/);
+      const mergeSha = (decision?.data as { mergeSha?: string } | undefined)?.mergeSha;
+      expect(mergeSha).toMatch(/^[0-9a-f]{40}$/);
       const main = await h.forge.defaultBranch(h.repo);
-      expect(main.sha).toBe(decision?.data.mergeSha);
+      expect(main.sha).toBe(mergeSha);
     });
 
     it("never merges on someone else's approval, nor on an approval of an older commit", async () => {
@@ -234,7 +244,10 @@ d('review poller', () => {
       await tick();
       expect(await db.store.getRun(run.id)).toMatchObject({ state: 'waiting', waitKind: 'review' });
       expect((await h.forge.getPR(h.repo, n)).state).toBe('open');
-      expect((await named(run.id, 'review.received')).map((e) => e.actor)).toEqual(['forge:777', `forge:${h.forge.owner.id}`]);
+      expect((await named(run.id, 'review.received')).map((e) => e.actor)).toEqual([
+        'forge:777',
+        `forge:${h.forge.owner.id}`,
+      ]);
     });
 
     it('does not merge while a CI check is red, even with the approval', async () => {
@@ -249,7 +262,7 @@ d('review poller', () => {
       await tick();
       expect((await db.store.getRun(run.id))?.state).toBe('waiting');
       const refusals = await named(run.id, 'merge.decision');
-      expect(refusals.map((e) => e.data.check)).toEqual(['checks-not-green']);
+      expect(refusals.map((e) => (e.data as { check: string }).check)).toEqual(['checks-not-green']);
     });
 
     it('(j) changes requested starts exactly one fix step, then CI, verify and merge', async () => {
@@ -283,7 +296,11 @@ d('review poller', () => {
       await tick();
       expect(h.steps.calls.map((c) => c.kind)).toEqual(['verify', 'fix', 'verify']);
 
-      h.forge.addReview(h.repo, n, { authorId: h.forge.owner.id, state: 'approved', commitSha: cur?.headSha as string });
+      h.forge.addReview(h.repo, n, {
+        authorId: h.forge.owner.id,
+        state: 'approved',
+        commitSha: cur?.headSha as string,
+      });
       await tick();
       expect((await db.store.getRun(run.id))?.state).toBe('done');
       expect((await db.store.getWorkItem(item.id))?.state).toBe('merged');
@@ -337,10 +354,54 @@ d('review poller', () => {
     it('a head pushed by someone else goes back to CI and verify before any merge', async () => {
       const { run } = await inReview();
       const moved = await h.forge.pushAs(h.repo, run.branch, { authorId: h.forge.owner.id, files: { 'x.txt': 'x\n' } });
-      h.forge.addReview(h.repo, run.prNumber as number, { authorId: h.forge.owner.id, state: 'approved', commitSha: moved });
+      h.forge.addReview(h.repo, run.prNumber as number, {
+        authorId: h.forge.owner.id,
+        state: 'approved',
+        commitSha: moved,
+      });
       await tick();
-      expect(await db.store.getRun(run.id)).toMatchObject({ state: 'waiting', waitKind: 'ci', headSha: moved, tier: null });
+      expect(await db.store.getRun(run.id)).toMatchObject({
+        state: 'waiting',
+        waitKind: 'ci',
+        headSha: moved,
+        tier: null,
+      });
       expect((await h.forge.getPR(h.repo, run.prNumber as number)).state).toBe('open');
+    });
+  });
+
+  it("judges the tier by the Policy at the PR's merge base too: the stricter wins", async () => {
+    const loads: string[] = [];
+    let atBase: ReturnType<SpecApi['load']> = { ok: false, problems: [] };
+    h = await makeHarness(db.store, {
+      spec: {
+        load: (i) => {
+          loads.push(i.commit);
+          expect([...i.files.keys()]).toEqual([...FACTORY_FILES]);
+          return atBase;
+        },
+        checkModelMap: () => [],
+      },
+    });
+    const { run, pr } = await waitingRun(h);
+    const newer = await h.forge.pushAs(h.repo, 'main', { authorId: h.forge.owner.id, files: { 'NEWS.md': 'x\n' } });
+    h.config.current = effectiveConfig(h.repo, newer);
+    await green(run.headSha as string);
+    h.steps.push({ result: { structured: reviewBrief('pass') } });
+    await tick();
+    expect(loads).toEqual([pr.baseSha]);
+    expect((await named(run.id, 'tier.chosen'))[0]?.data).toEqual({ tier: 'full-review', reasons: ['no-policy'] });
+
+    const b = await waitingRun(h);
+    const newest = await h.forge.pushAs(h.repo, 'main', { authorId: h.forge.owner.id, files: { 'NEWS.md': 'y\n' } });
+    h.config.current = effectiveConfig(h.repo, newest);
+    atBase = { ok: true, config: effectiveConfig(h.repo, b.pr.baseSha, { approveMerge: null }) };
+    await green(b.run.headSha as string);
+    h.steps.push({ result: { structured: reviewBrief('pass') } });
+    await tick();
+    expect((await named(b.run.id, 'tier.chosen'))[0]?.data).toEqual({
+      tier: 'full-review',
+      reasons: ['no-approve-merge-tier'],
     });
   });
 

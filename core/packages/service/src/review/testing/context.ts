@@ -13,8 +13,8 @@ import {
   type Run,
   type RunReason,
   type SpecApi,
-  type Store,
   type StepInputSource,
+  type Store,
   TERMINAL_RUN_STATES,
   type WorkItem,
 } from '@asf/api';
@@ -22,8 +22,8 @@ import type { HarnessResult, Pr, Repo } from '@asf/seams';
 import { FakeClock, FakeForge, fakeRepo } from '@asf/seams/fakes';
 import type {
   AppliedConfig,
-  PublishResult,
   Publisher,
+  PublishResult,
   RunControl,
   RunStepRequest,
   RunStepResult,
@@ -44,11 +44,26 @@ export const BRIEF: DraftBrief = {
   questions: [],
 };
 
-export function effectiveConfig(repo: Repo, commit: string, over: Partial<EffectiveConfig['policy']> = {}): EffectiveConfig {
+export function effectiveConfig(
+  repo: Repo,
+  commit: string,
+  over: Partial<EffectiveConfig['policy']> = {},
+): EffectiveConfig {
   return {
     commit,
-    runner: { harness: { type: 'claude-code', version: '2.1.3' }, model: 'tier/coding-mid', maxTurns: 60, timeoutMinutes: 45 },
-    lane: { name: 'development', triggers: ['request'], agent: 'core:implementer', intake: 'core:triage', maxOpenPRs: 2 },
+    runner: {
+      harness: { type: 'claude-code', version: '2.1.3' },
+      model: 'tier/coding-mid',
+      maxTurns: 60,
+      timeoutMinutes: 45,
+    },
+    lane: {
+      name: 'development',
+      triggers: ['request'],
+      agent: 'core:implementer',
+      intake: 'core:triage',
+      maxOpenPRs: 2,
+    },
     attended: null,
     apps: { [APP]: { repo } },
     policy: {
@@ -155,7 +170,13 @@ export class StubPublisher implements Publisher {
       files: { [`fix-${this.calls}.txt`]: `fix ${this.calls}\n` },
     });
     await this.store.updateRun(runId, { headSha: head });
-    return { kind: 'published', commit: head, changedPaths: [`fix-${this.calls}.txt`], prNumber: run.prNumber ?? 0, branch: run.branch };
+    return {
+      kind: 'published',
+      commit: head,
+      changedPaths: [`fix-${this.calls}.txt`],
+      prNumber: run.prNumber ?? 0,
+      branch: run.branch,
+    };
   }
 }
 
@@ -308,7 +329,12 @@ export async function waitingRun(h: Harness): Promise<{ run: Run; item: WorkItem
     },
   });
   await store.claimNextRun({ workerId: 'w1', now: new Date(), leaseMs: 60_000 });
-  await store.moveRun(queued.id, { from: 'queued', to: 'running', actor: 'service', item: { from: 'queued', to: 'running' } });
+  await store.moveRun(queued.id, {
+    from: 'queued',
+    to: 'running',
+    actor: 'service',
+    item: { from: 'queued', to: 'running' },
+  });
   const head = await h.forge.pushAs(h.repo, branch, {
     authorId: h.forge.appId,
     files: { 'src/export.ts': 'export const x = 2;\nexport const json = true;\n' },
