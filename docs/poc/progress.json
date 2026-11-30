@@ -156,7 +156,8 @@
       "id": "12",
       "name": "Runs",
       "wave": "2",
-      "status": "in-progress"
+      "status": "done",
+      "tests": 23
     },
     {
       "id": "13",

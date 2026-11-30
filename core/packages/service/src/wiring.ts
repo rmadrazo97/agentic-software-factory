@@ -16,7 +16,6 @@ import type {
   RunControl,
   ServiceAdapters,
   ServiceConfig,
-  ServiceContext,
   StepExecutor,
 } from './context.js';
 import type { ServiceParts, ServicePartsFactory } from './loop.js';

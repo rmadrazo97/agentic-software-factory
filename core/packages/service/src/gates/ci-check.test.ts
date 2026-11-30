@@ -76,8 +76,10 @@ describe('runCiCheck', () => {
   });
 
   it('rule 2: CODEOWNERS missing, or not `* @owner`', async () => {
-    await forge.pushAs(repo, 'main', { authorId: forge.owner.id, deletes: ['CODEOWNERS'] });
-    expect(await rules()).toEqual(['CODEOWNERS:codeowners-missing']);
+    const none = fakeRepo(forge.owner.login);
+    await forge.addRepo(none, { 'README.md': 'x\n' });
+    const r = await runCiCheck({ forge, repo: none, owner: owner() });
+    expect(r.failures.map((x) => `${x.file}:${x.rule}`)).toEqual(['CODEOWNERS:codeowners-missing']);
     await forge.pushAs(repo, 'main', { authorId: forge.owner.id, files: { '.github/CODEOWNERS': '* @someone\n' } });
     expect(await rules()).toEqual(['.github/CODEOWNERS:codeowners-owner', '.github/CODEOWNERS:codeowners-other-owner']);
   });
