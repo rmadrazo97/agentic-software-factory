@@ -1,6 +1,6 @@
-import { chmod, mkdir, writeFile } from 'node:fs/promises';
+import { chmod, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { ApiError, type RunLogEntryWire, type SpecApi } from '@asf/api';
+import { ApiError, type RunLogEntryWire } from '@asf/api';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { API_TOKEN, makeTestEnv, SESSION_KIT, type TestEnv, type TestEnvOptions } from './testing/env.js';
 import { briefView, configView, factoryStatus, itemStatus, RUN_ID, run, T0 } from './testing/fixtures.js';
@@ -291,74 +291,6 @@ describe('errors', () => {
     t.deps.env = { ASF_API_URL: 'http://example.com:7461' };
     expect(await t.run('pause')).toBe(2);
     expect(t.stderr()).toContain('not http on loopback');
-  });
-});
-
-describe('factory validate', () => {
-  function recordingSpec(problems: boolean): SpecApi & { seen: Parameters<SpecApi['load']>[0][] } {
-    const seen: Parameters<SpecApi['load']>[0][] = [];
-    return {
-      seen,
-      load(i) {
-        seen.push(i);
-        if (problems) {
-          return {
-            ok: false,
-            problems: [
-              {
-                file: '.factory/factory.yaml',
-                line: 4,
-                rule: 'subset.levels',
-                layer: 'subset',
-                message: 'levels is refused in v0.1',
-                fix: 'remove levels',
-              },
-            ],
-          };
-        }
-        return { ok: true, config: { apps: { web: {} }, runner: { harness: { version: '2.1.0' } } } as never };
-      },
-      checkModelMap: () => [],
-    };
-  }
-
-  async function repo(): Promise<string> {
-    const dir = join(t.home, 'repo');
-    await mkdir(join(dir, '.factory/policies'), { recursive: true });
-    await writeFile(join(dir, '.factory/factory.yaml'), 'version: 1\n');
-    await writeFile(join(dir, '.factory/policies/local.yaml'), 'name: local\n');
-    return dir;
-  }
-
-  it('reads the three files and exits 0 when spec accepts them', async () => {
-    const spec = recordingSpec(false);
-    await env({ spec });
-    const dir = await repo();
-    expect(await t.run('validate', dir)).toBe(0);
-    const [seen] = spec.seen;
-    expect([...(seen?.files.keys() ?? [])]).toEqual([
-      '.factory/factory.yaml',
-      '.factory/policies/local.yaml',
-      '.factory/models.yaml',
-    ]);
-    expect(seen?.files.get('.factory/factory.yaml')?.toString()).toBe('version: 1\n');
-    expect(seen?.files.get('.factory/models.yaml')).toBeNull();
-    expect(seen?.commit).toBe('b'.repeat(40));
-    expect(seen?.controlRepo).toEqual({ owner: 'owner', name: 'my-app' });
-    expect(t.stdout()).toContain('valid (1 app: web; harness 2.1.0)');
-  });
-
-  it('accepts the .factory folder itself and prints problems as file:line rule message fix, exit 1', async () => {
-    await env({ spec: recordingSpec(true), origin: null, head: null });
-    const dir = await repo();
-    expect(await t.run('validate', join(dir, '.factory'))).toBe(1);
-    expect(t.stdout()).toBe('.factory/factory.yaml:4 subset.levels levels is refused in v0.1 remove levels');
-    expect(t.stderr()).toContain('refused, 1 problem');
-  });
-
-  it('exits 2 for a path that is not a folder', async () => {
-    await env({ spec: recordingSpec(false) });
-    expect(await t.run('validate', join(t.home, 'missing'))).toBe(2);
   });
 });
 

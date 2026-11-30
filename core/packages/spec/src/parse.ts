@@ -83,7 +83,7 @@ export function parseYaml(file: string, text: string, lineOffset = 0): ParseResu
   }
   const doc = docs[0] as Document;
   for (const err of [...doc.errors, ...doc.warnings]) {
-    const line = (err.linePos?.[0]?.line ?? 1) + lineOffset;
+    const line = lineOf(lc, err.pos[0], lineOffset);
     if (err.code === 'DUPLICATE_KEY') {
       problems.push(
         problem('parse', 'parse.duplicate-key', file, line, 'a key appears twice in one mapping', 'Keep one of them.'),

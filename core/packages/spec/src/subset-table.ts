@@ -355,7 +355,7 @@ export const SUBSET_TABLE: readonly SubsetRow[] = [
 
   // ---- .factory/models.yaml (deployment config) ----
   { path: 'models:provider', class: 'enforced', reason: 'the one provider of route seat', narrow: fixedValue('provider', V01_PROVIDER) },
-  { path: 'models:plan', class: 'enforced', reason: 'route seat', narrow: fixedValue('plan', V01_PLAN) },
+  { path: 'models:plan', class: 'enforced', reason: 'the plan of route seat', narrow: fixedValue('plan', V01_PLAN) },
   { path: 'models:tiers.*', class: 'enforced', reason: 'the model ID per tier; write-once at apply' },
 ];
 

@@ -78,7 +78,7 @@ export async function listWorkItems(
   params.push(Math.max(1, Math.min(f.limit ?? 1000, 1000)));
   const rows = await db.query(
     `SELECT ${ITEM_COLUMNS} FROM work_items ${where.length ? `WHERE ${where.join(' AND ')}` : ''}
-     ORDER BY created_at DESC, key DESC LIMIT $${params.length}`,
+     ORDER BY created_at DESC, length(key) DESC, key DESC LIMIT $${params.length}`,
     params,
   );
   return rows.map(toWorkItem);

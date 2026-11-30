@@ -1,0 +1,802 @@
+// Test only: a GitHub emulator for the nock fixtures. REST calls to the API base are intercepted
+// by nock and answered from state: a bare origin repo per repository (served over smart HTTP by
+// `git-http.ts`), pull requests, reviews, statuses, check runs, activity and the shipped
+// rulesets. It checks auth the way GitHub does: an RS256 App JWT on App routes, an installation
+// token scoped to the repository on repository routes, a user token on `/user`. Response bodies
+// follow GitHub's REST shapes for the fields the adapter reads.
+import { createPublicKey, generateKeyPairSync, randomBytes, verify } from 'node:crypto';
+import { chmod, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import type { Repo } from '@asf/seams';
+import { commitFiles, git, revParse } from '@asf/seams';
+import nock from 'nock';
+import { type GitHttpServer, type RefChange, startGitHttpServer } from './git-http.js';
+import { type Actor, bypassFor, loadShippedRulesets, type Ruleset, rulesetApplies } from './rulesets.js';
+
+export const API = 'https://api.github.com';
+
+type Json = unknown;
+type Reply = [number, Json?, Record<string, string>?];
+
+interface Ctx {
+  method: string;
+  path: string;
+  query: URLSearchParams;
+  body: Record<string, unknown>;
+  headers: Record<string, string | string[] | undefined>;
+}
+
+interface EPr {
+  number: number;
+  id: number;
+  head: string;
+  base: string;
+  title: string;
+  body: string;
+  authorId: number;
+  state: 'open' | 'closed';
+  merged: boolean;
+  mergedAt: string | null;
+  frozenHead: string | null;
+  draft: boolean;
+}
+
+interface EReview {
+  id: number;
+  authorId: number;
+  state: 'APPROVED' | 'CHANGES_REQUESTED' | 'COMMENTED' | 'DISMISSED' | 'PENDING';
+  commitId: string;
+  body: string;
+}
+
+interface EActivity {
+  id: number;
+  ref: string;
+  before: string;
+  after: string;
+  type: string;
+  actorId: number;
+  at: string;
+}
+
+interface ERepo {
+  repo: Repo;
+  id: number;
+  dir: string;
+  origin: string;
+  private: boolean;
+  ownerId: number;
+  defaultBranch: string;
+  installationId: number;
+  prs: Map<number, EPr>;
+  reviews: Map<number, EReview[]>;
+  comments: Map<number, string[]>;
+  statuses: { id: number; sha: string; context: string; state: string; description: string }[];
+  checkRuns: { id: number; sha: string; name: string; status: string; conclusion: string | null }[];
+  activity: EActivity[];
+  rulesets: Ruleset[];
+}
+
+interface EUser {
+  login: string;
+  id: number;
+  /** Repository role ID on every repo (5 = admin), for ruleset bypass. */
+  roleId: number | null;
+}
+
+export interface EmulatorOptions {
+  appId?: number;
+  /** The App's bot user (author of the App's PRs and pushes). */
+  botId?: number;
+  clientId?: string;
+  /** Largest page GitHub returns; small values force the adapter to paginate. */
+  pageSize?: number;
+}
+
+export interface Fault {
+  method: string;
+  path: RegExp;
+  status: number;
+  body?: Json;
+  headers?: Record<string, string>;
+  times: number;
+}
+
+const ZERO = '0000000000000000000000000000000000000000';
+
+const PRE_RECEIVE = `#!/bin/sh
+# Emulates the shipped rulesets for the App: it may write only refs/heads/factory/**.
+while read -r old new ref; do
+  case "$ref" in
+    refs/heads/factory/?*) ;;
+    *) echo "Repository rule violations found for $ref" >&2; exit 1 ;;
+  esac
+done
+`;
+
+export class GitHubEmulator {
+  readonly appId: number;
+  readonly botId: number;
+  readonly clientId: string;
+  readonly privateKey: string;
+  private readonly publicKey: ReturnType<typeof createPublicKey>;
+  private readonly pageSize: number;
+  private root = '';
+  private gitServer: GitHttpServer | null = null;
+  private readonly repos = new Map<string, ERepo>();
+  private readonly users = new Map<string, EUser>();
+  private readonly usersById = new Map<number, EUser>();
+  private readonly tokens = new Map<string, { installationId: number; repositories: string[] | null; expires: number }>();
+  private readonly installations = new Map<number, { accountId: number; permissions: Record<string, string> }>();
+  private readonly faults: Fault[] = [];
+  private nextId = 1000;
+  private nextPr = 1;
+  /** Every REST call: method, path, auth kind. */
+  readonly calls: { method: string; path: string; auth: 'jwt' | 'installation' | 'user' | 'none' | 'bad' }[] = [];
+  /** Tokens minted for installations (tests check they never appear in errors). */
+  readonly minted: string[] = [];
+
+  constructor(o: EmulatorOptions = {}) {
+    this.appId = o.appId ?? 4242;
+    this.botId = o.botId ?? 900_001;
+    this.clientId = o.clientId ?? 'Iv23liEMULATOR';
+    this.pageSize = o.pageSize ?? 100;
+    const { privateKey, publicKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
+    this.privateKey = privateKey.export({ type: 'pkcs1', format: 'pem' }).toString();
+    this.publicKey = createPublicKey(publicKey.export({ type: 'spki', format: 'pem' }));
+  }
+
+  get gitUrl(): string {
+    if (!this.gitServer) throw new Error('emulator not started');
+    return this.gitServer.url;
+  }
+
+  get gitLog(): GitHttpServer['log'] {
+    return this.gitServer?.log ?? [];
+  }
+
+  async start(): Promise<void> {
+    this.root = await mkdtemp(join(tmpdir(), 'asf-gh-emu-'));
+    this.gitServer = await startGitHttpServer({
+      root: this.root,
+      authorize: (repo, token) => this.gitActor(repo, token),
+      onPush: (repo, actorId, changes) => this.recordPush(repo, actorId, changes),
+    });
+    nock.disableNetConnect();
+    const scope = nock(API).persist();
+    const self = this;
+    for (const m of ['get', 'post', 'patch', 'put', 'delete'] as const) {
+      scope[m](/.*/).reply(async function (uri, body) {
+        const req = (this as unknown as { req: { headers: Record<string, string | string[] | undefined> } }).req;
+        return self.handle(m.toUpperCase(), uri, body, req.headers);
+      });
+    }
+  }
+
+  async stop(): Promise<void> {
+    nock.cleanAll();
+    nock.enableNetConnect();
+    await this.gitServer?.close();
+    this.gitServer = null;
+    if (this.root) await rm(this.root, { recursive: true, force: true });
+  }
+
+  // ---- scripting ----
+
+  addUser(token: string, user: { login: string; id: number; roleId?: number | null }): void {
+    const u = { login: user.login, id: user.id, roleId: user.roleId ?? null };
+    this.users.set(token, u);
+    this.usersById.set(u.id, u);
+  }
+
+  /** A repo with `main` holding `files`, owned by `owner`, with the App installed on it. */
+  async addRepo(
+    repo: Repo,
+    files: Record<string, string>,
+    o: { ownerId: number; private?: boolean; rulesets?: Ruleset[]; permissions?: Record<string, string> },
+  ): Promise<string> {
+    const dir = join(this.root, repo.owner, repo.name);
+    await mkdir(dir, { recursive: true });
+    const origin = join(dir, 'origin.git');
+    await git(['init', '-q', '--bare', '-b', 'main', origin]);
+    const hooks = join(dir, 'hooks');
+    await mkdir(hooks);
+    await writeFile(join(hooks, 'pre-receive'), PRE_RECEIVE);
+    await chmod(join(hooks, 'pre-receive'), 0o755);
+    await git(['config', 'core.hooksPath', hooks], { gitDir: origin });
+    const sha = await commitFiles(origin, { parent: null, files, message: 'initial' });
+    await git(['update-ref', 'refs/heads/main', sha], { gitDir: origin });
+    const installationId = this.nextId++;
+    this.installations.set(installationId, {
+      accountId: o.ownerId,
+      permissions: o.permissions ?? {
+        contents: 'write',
+        pull_requests: 'write',
+        statuses: 'write',
+        checks: 'read',
+        metadata: 'read',
+      },
+    });
+    const e: ERepo = {
+      repo,
+      id: this.nextId++,
+      dir,
+      origin,
+      private: o.private ?? true,
+      ownerId: o.ownerId,
+      defaultBranch: 'main',
+      installationId,
+      prs: new Map(),
+      reviews: new Map(),
+      comments: new Map(),
+      statuses: [],
+      checkRuns: [],
+      activity: [],
+      rulesets: o.rulesets ?? loadShippedRulesets(),
+    };
+    this.repos.set(this.key(repo), e);
+    this.activity(e, 'refs/heads/main', ZERO, sha, 'branch_creation', o.ownerId);
+    return sha;
+  }
+
+  /** A push by a person (not through the App), e.g. a session branch. */
+  async pushAs(repo: Repo, branch: string, authorId: number, files: Record<string, string>): Promise<string> {
+    const e = this.repoOf(repo);
+    const ref = `refs/heads/${branch}`;
+    const before = await revParse(e.origin, ref);
+    const parent = before ?? (await revParse(e.origin, `refs/heads/${e.defaultBranch}`));
+    const sha = await commitFiles(e.origin, { parent, files, message: `push to ${branch}` });
+    await git(['update-ref', ref, sha], { gitDir: e.origin });
+    this.activity(e, ref, before ?? ZERO, sha, before ? 'push' : 'branch_creation', authorId);
+    return sha;
+  }
+
+  addReview(repo: Repo, n: number, r: { authorId: number; state: EReview['state']; commitSha: string; body: string }): void {
+    const e = this.repoOf(repo);
+    if (!e.prs.has(n)) throw new Error('no such PR');
+    e.reviews.set(n, [
+      ...(e.reviews.get(n) ?? []),
+      { id: this.nextId++, authorId: r.authorId, state: r.state, commitId: r.commitSha, body: r.body },
+    ]);
+  }
+
+  addCheckRun(repo: Repo, sha: string, name: string, status: string, conclusion: string | null): void {
+    this.repoOf(repo).checkRuns.push({ id: this.nextId++, sha, name, status, conclusion });
+  }
+
+  addStatus(repo: Repo, sha: string, context: string, state: string): void {
+    this.repoOf(repo).statuses.push({ id: this.nextId++, sha, context, state, description: '' });
+  }
+
+  setPermissions(repo: Repo, permissions: Record<string, string>): void {
+    const inst = this.installations.get(this.repoOf(repo).installationId);
+    if (inst) inst.permissions = permissions;
+  }
+
+  setRulesets(repo: Repo, rulesets: Ruleset[]): void {
+    this.repoOf(repo).rulesets = rulesets;
+  }
+
+  /** The next `times` calls matching `method` and `path` answer `status` instead. */
+  fail(f: Omit<Fault, 'times'> & { times?: number }): void {
+    this.faults.push({ ...f, times: f.times ?? 1 });
+  }
+
+  comments(repo: Repo, n: number): string[] {
+    return [...(this.repoOf(repo).comments.get(n) ?? [])];
+  }
+
+  prText(repo: Repo, n: number): { title: string; body: string } {
+    const p = this.repoOf(repo).prs.get(n);
+    if (!p) throw new Error('no such PR');
+    return { title: p.title, body: p.body };
+  }
+
+  statusDescriptions(repo: Repo, sha: string): string[] {
+    return this.repoOf(repo).statuses.filter((s) => s.sha === sha).map((s) => s.description);
+  }
+
+  originDir(repo: Repo): string {
+    return this.repoOf(repo).origin;
+  }
+
+  async branchSha(repo: Repo, branch: string): Promise<string | null> {
+    return revParse(this.repoOf(repo).origin, `refs/heads/${branch}`);
+  }
+
+  // ---- auth ----
+
+  private verifyJwt(jwt: string): boolean {
+    const parts = jwt.split('.');
+    if (parts.length !== 3) return false;
+    const [h, p, s] = parts as [string, string, string];
+    try {
+      const header = JSON.parse(Buffer.from(h, 'base64url').toString('utf8')) as { alg?: string };
+      if (header.alg !== 'RS256') return false;
+      if (!verify('RSA-SHA256', Buffer.from(`${h}.${p}`), this.publicKey, Buffer.from(s, 'base64url'))) return false;
+      const claims = JSON.parse(Buffer.from(p, 'base64url').toString('utf8')) as { iss?: unknown; exp?: number; iat?: number };
+      const now = Math.floor(Date.now() / 1000);
+      return String(claims.iss) === String(this.appId) && (claims.exp ?? 0) > now && (claims.exp ?? 0) - now <= 600;
+    } catch {
+      return false;
+    }
+  }
+
+  private auth(ctx: Ctx): { kind: 'jwt' } | { kind: 'installation'; token: string } | { kind: 'user'; user: EUser } | null {
+    const h = ctx.headers.authorization;
+    const v = Array.isArray(h) ? h[0] : h;
+    if (!v) return null;
+    const [scheme, cred] = v.split(' ', 2) as [string, string | undefined];
+    if (!cred) return null;
+    if (scheme.toLowerCase() === 'bearer' && this.verifyJwt(cred)) return { kind: 'jwt' };
+    if (scheme.toLowerCase() === 'token' || scheme.toLowerCase() === 'bearer') {
+      const t = this.tokens.get(cred);
+      if (t && t.expires > Date.now()) return { kind: 'installation', token: cred };
+      const u = this.users.get(cred);
+      if (u) return { kind: 'user', user: u };
+    }
+    return null;
+  }
+
+  /** The installation token covers this repo (installed there and, if scoped, named). */
+  private tokenCovers(token: string, e: ERepo): boolean {
+    const t = this.tokens.get(token);
+    if (!t || t.expires <= Date.now() || t.installationId !== e.installationId) return false;
+    return t.repositories === null || t.repositories.includes(e.repo.name);
+  }
+
+  private gitActor(repo: { owner: string; name: string }, token: string | null): number | null {
+    const e = this.repos.get(this.key(repo));
+    if (!e || !token || !this.tokenCovers(token, e)) return null;
+    return this.botId;
+  }
+
+  private recordPush(repo: { owner: string; name: string }, actorId: number, changes: RefChange[]): void {
+    const e = this.repos.get(this.key(repo));
+    if (!e) return;
+    for (const c of changes) {
+      const type = c.after === null ? 'branch_deletion' : c.before === null ? 'branch_creation' : 'push';
+      this.activity(e, c.ref, c.before ?? ZERO, c.after ?? ZERO, type, actorId);
+    }
+  }
+
+  private activity(e: ERepo, ref: string, before: string, after: string, type: string, actorId: number): void {
+    e.activity.push({ id: this.nextId++, ref, before, after, type, actorId, at: new Date().toISOString() });
+  }
+
+  // ---- dispatch ----
+
+  private key(r: { owner: string; name: string }): string {
+    return `${r.owner}/${r.name}`.toLowerCase();
+  }
+
+  private repoOf(r: Repo): ERepo {
+    const e = this.repos.get(this.key(r));
+    if (!e) throw new Error('no such repo');
+    return e;
+  }
+
+  private async handle(method: string, uri: string, rawBody: unknown, headers: Ctx['headers']): Promise<Reply> {
+    const url = new URL(uri, API);
+    let body: Record<string, unknown> = {};
+    if (typeof rawBody === 'string' && rawBody.length > 0) body = JSON.parse(rawBody) as Record<string, unknown>;
+    else if (rawBody && typeof rawBody === 'object') body = rawBody as Record<string, unknown>;
+    const ctx: Ctx = { method, path: url.pathname, query: url.searchParams, body, headers };
+    const auth = this.auth(ctx);
+    this.calls.push({ method, path: ctx.path, auth: auth ? auth.kind : headers.authorization ? 'bad' : 'none' });
+    const fault = this.faults.find((f) => f.method === method && f.path.test(ctx.path) && f.times > 0);
+    if (fault) {
+      fault.times -= 1;
+      return [fault.status, fault.body ?? { message: 'fault' }, fault.headers ?? {}];
+    }
+    try {
+      return await this.route(ctx, auth);
+    } catch (err) {
+      return [500, { message: `emulator: ${(err as Error).message}` }];
+    }
+  }
+
+  private async route(ctx: Ctx, auth: ReturnType<GitHubEmulator['auth']>): Promise<Reply> {
+    const { method, path } = ctx;
+    if (method === 'GET' && path === '/user') {
+      if (auth?.kind !== 'user') return [401, { message: 'Bad credentials' }];
+      return [200, { login: auth.user.login, id: auth.user.id, type: 'User' }, { 'x-oauth-client-id': this.clientId }];
+    }
+    let m = /^\/app\/installations\/(\d+)\/access_tokens$/.exec(path);
+    if (m && method === 'POST') {
+      if (auth?.kind !== 'jwt') return [401, { message: 'A JSON web token could not be decoded' }];
+      return this.mintToken(Number(m[1]), ctx.body);
+    }
+    m = /^\/repos\/([^/]+)\/([^/]+)(\/.*)?$/.exec(path);
+    if (!m) return [404, { message: 'Not Found' }];
+    const e = this.repos.get(this.key({ owner: m[1] as string, name: m[2] as string }));
+    const rest = m[3] ?? '';
+    if (rest === '/installation' && method === 'GET') {
+      if (auth?.kind !== 'jwt') return [401, { message: 'A JSON web token could not be decoded' }];
+      if (!e) return [404, { message: 'Not Found' }];
+      const inst = this.installations.get(e.installationId);
+      return [200, { id: e.installationId, account: { id: inst?.accountId }, permissions: inst?.permissions ?? {} }];
+    }
+    if (!auth || auth.kind === 'jwt') return [401, { message: 'Bad credentials' }];
+    if (!e) return [404, { message: 'Not Found' }];
+    if (auth.kind === 'installation' && !this.tokenCovers(auth.token, e)) {
+      return [403, { message: 'Resource not accessible by integration' }];
+    }
+    const actor: Actor =
+      auth.kind === 'installation' ? { kind: 'app', appId: this.appId } : { kind: 'user', repositoryRoleId: auth.user.roleId };
+    const actorId = auth.kind === 'installation' ? this.botId : auth.user.id;
+    return this.repoRoute(e, ctx, rest, actor, actorId);
+  }
+
+  private mintToken(installationId: number, body: Record<string, unknown>): Reply {
+    const inst = this.installations.get(installationId);
+    if (!inst) return [404, { message: 'Not Found' }];
+    const names = Array.isArray(body.repositories) ? (body.repositories as string[]) : null;
+    if (names) {
+      for (const n of names) {
+        const ok = [...this.repos.values()].some((e) => e.installationId === installationId && e.repo.name === n);
+        if (!ok) return [422, { message: 'There is at least one repository that does not exist or is not accessible' }];
+      }
+    }
+    const token = `ghs_${randomBytes(18).toString('base64url')}`;
+    const expires = Date.now() + 3600_000;
+    this.tokens.set(token, { installationId, repositories: names, expires });
+    this.minted.push(token);
+    return [
+      201,
+      {
+        token,
+        expires_at: new Date(expires).toISOString(),
+        permissions: inst.permissions,
+        repository_selection: 'selected',
+        repositories: names?.map((n) => ({ name: n, id: 1 })),
+      },
+    ];
+  }
+
+  private page<T>(ctx: Ctx, items: T[]): Reply {
+    const per = Math.min(Number(ctx.query.get('per_page') ?? '30'), this.pageSize);
+    const page = Number(ctx.query.get('page') ?? '1');
+    const slice = items.slice((page - 1) * per, page * per);
+    const headers: Record<string, string> = {};
+    if (page * per < items.length) {
+      const next = new URLSearchParams(ctx.query);
+      next.set('page', String(page + 1));
+      headers.link = `<${API}${ctx.path}?${next.toString()}>; rel="next"`;
+    }
+    return [200, slice, headers];
+  }
+
+  private async sha(e: ERepo, ref: string): Promise<string | null> {
+    return revParse(e.origin, ref);
+  }
+
+  private async repoRoute(e: ERepo, ctx: Ctx, rest: string, actor: Actor, actorId: number): Promise<Reply> {
+    const { method } = ctx;
+    const owner = { id: e.ownerId, login: e.repo.owner };
+    if (rest === '' && method === 'GET') {
+      return [200, { id: e.id, name: e.repo.name, full_name: `${e.repo.owner}/${e.repo.name}`, private: e.private, owner, default_branch: e.defaultBranch }];
+    }
+    let m = /^\/git\/ref\/(.+)$/.exec(rest);
+    if (m && method === 'GET') {
+      const ref = `refs/${decodeURIComponent(m[1] as string)}`;
+      const sha = await this.sha(e, ref);
+      if (!sha) return [404, { message: 'Not Found' }];
+      return [200, { ref, object: { sha, type: 'commit' } }];
+    }
+    if (rest === '/git/refs' && method === 'POST') return this.createRef(e, ctx, actor, actorId);
+    m = /^\/git\/refs\/(.+)$/.exec(rest);
+    if (m && method === 'DELETE') {
+      const ref = `refs/${decodeURIComponent(m[1] as string)}`;
+      const sha = await this.sha(e, ref);
+      if (!sha) return [422, { message: 'Reference does not exist' }];
+      await git(['update-ref', '-d', ref], { gitDir: e.origin });
+      this.activity(e, ref, sha, ZERO, 'branch_deletion', actorId);
+      return [204];
+    }
+    if (rest === '/branches' && method === 'GET') {
+      const raw = (await git(['for-each-ref', '--format=%(refname:strip=2) %(objectname)', 'refs/heads'], { gitDir: e.origin })).stdout;
+      const rows = raw
+        .split('\n')
+        .filter(Boolean)
+        .map((l) => {
+          const [name, sha] = l.split(' ') as [string, string];
+          return { name, commit: { sha, url: '' }, protected: false };
+        });
+      return this.page(ctx, rows);
+    }
+    if (rest === '/activity' && method === 'GET') {
+      const rows = [...e.activity].reverse().map((a) => ({
+        id: a.id,
+        node_id: '',
+        before: a.before,
+        after: a.after,
+        ref: a.ref,
+        timestamp: a.at,
+        activity_type: a.type,
+        actor: { id: a.actorId, login: this.usersById.get(a.actorId)?.login ?? 'bot' },
+      }));
+      return this.page(ctx, rows);
+    }
+    m = /^\/commits\/([0-9a-f]{40})$/.exec(rest);
+    if (m && method === 'GET') {
+      const sha = await this.sha(e, m[1] as string);
+      if (!sha) return [404, { message: 'Not Found' }];
+      return [200, { sha, author: null, commit: { message: '' } }];
+    }
+    m = /^\/commits\/([0-9a-f]{40})\/check-runs$/.exec(rest);
+    if (m && method === 'GET') {
+      const runs = e.checkRuns.filter((c) => c.sha === m?.[1]);
+      const per = Math.min(Number(ctx.query.get('per_page') ?? '30'), this.pageSize);
+      const page = Number(ctx.query.get('page') ?? '1');
+      const reply = this.page(ctx, runs);
+      return [200, { total_count: runs.length, check_runs: runs.slice((page - 1) * per, page * per) }, reply[2]];
+    }
+    m = /^\/commits\/([0-9a-f]{40})\/statuses$/.exec(rest);
+    if (m && method === 'GET') {
+      const rows = e.statuses
+        .filter((s) => s.sha === m?.[1])
+        .reverse()
+        .map((s) => ({ id: s.id, context: s.context, state: s.state, description: s.description }));
+      return this.page(ctx, rows);
+    }
+    m = /^\/statuses\/([0-9a-f]{40})$/.exec(rest);
+    if (m && method === 'POST') {
+      const st = String(ctx.body.state);
+      if (!['pending', 'success', 'failure', 'error'].includes(st)) return [422, { message: 'Validation Failed' }];
+      const description = String(ctx.body.description ?? '');
+      if (description.length > 140) return [422, { message: 'description is too long' }];
+      const s = { id: this.nextId++, sha: m[1] as string, context: String(ctx.body.context), state: st, description };
+      e.statuses.push(s);
+      return [201, s];
+    }
+    m = /^\/rules\/branches\/(.+)$/.exec(rest);
+    if (m && method === 'GET') {
+      const ref = `refs/heads/${decodeURIComponent(m[1] as string)}`;
+      const rows = e.rulesets
+        .filter((rs) => rulesetApplies(rs, ref, e.defaultBranch))
+        .flatMap((rs) =>
+          rs.rules.map((rule) => ({
+            ...rule,
+            ruleset_source_type: 'Repository',
+            ruleset_source: `${e.repo.owner}/${e.repo.name}`,
+            ruleset_id: rs.id,
+          })),
+        );
+      return this.page(ctx, rows);
+    }
+    m = /^\/rulesets\/(\d+)$/.exec(rest);
+    if (m && method === 'GET') {
+      const rs = e.rulesets.find((x) => x.id === Number(m?.[1]));
+      if (!rs) return [404, { message: 'Not Found' }];
+      // Bypass actors are shown only to those who can edit the ruleset; the App cannot.
+      const { bypass_actors: _hidden, ...visible } = rs;
+      return [200, { ...visible, source_type: 'Repository', current_user_can_bypass: bypassFor(rs, actor) }];
+    }
+    if (rest === '/pulls' && method === 'GET') return this.listPulls(e, ctx);
+    if (rest === '/pulls' && method === 'POST') return this.createPull(e, ctx, actorId);
+    m = /^\/pulls\/(\d+)(\/.*)?$/.exec(rest);
+    if (m) {
+      const p = e.prs.get(Number(m[1]));
+      if (!p) return [404, { message: 'Not Found' }];
+      const sub = m[2] ?? '';
+      if (sub === '' && method === 'GET') return [200, await this.pullJson(e, p)];
+      if (sub === '' && method === 'PATCH') {
+        if (typeof ctx.body.title === 'string') p.title = ctx.body.title;
+        if (typeof ctx.body.body === 'string') p.body = ctx.body.body;
+        return [200, await this.pullJson(e, p)];
+      }
+      if (sub === '/files' && method === 'GET') {
+        const { base, head } = await this.pullShas(e, p);
+        return this.page(ctx, await this.diffFiles(e, base, head));
+      }
+      if (sub === '/reviews' && method === 'GET') {
+        const rows = (e.reviews.get(p.number) ?? []).map((r) => ({
+          id: r.id,
+          user: { id: r.authorId, login: this.usersById.get(r.authorId)?.login ?? 'someone' },
+          state: r.state,
+          commit_id: r.commitId,
+          body: r.body,
+        }));
+        return this.page(ctx, rows);
+      }
+      if (sub === '/merge' && method === 'PUT') return this.mergePull(e, p, ctx, actor, actorId);
+    }
+    m = /^\/issues\/(\d+)\/comments$/.exec(rest);
+    if (m && method === 'POST') {
+      const n = Number(m[1]);
+      if (!e.prs.has(n)) return [404, { message: 'Not Found' }];
+      e.comments.set(n, [...(e.comments.get(n) ?? []), String(ctx.body.body)]);
+      return [201, { id: this.nextId++, body: ctx.body.body }];
+    }
+    m = /^\/compare\/([0-9a-f]{40})\.\.\.([0-9a-f]{40})$/.exec(rest);
+    if (m && method === 'GET') {
+      const mb = await git(['merge-base', m[1] as string, m[2] as string], { gitDir: e.origin, check: false });
+      if (mb.code !== 0) return [404, { message: 'Not Found' }];
+      return [200, { merge_base_commit: { sha: mb.stdout.trim() }, status: 'ahead', files: [], commits: [] }];
+    }
+    return [404, { message: 'Not Found' }];
+  }
+
+  private async createRef(e: ERepo, ctx: Ctx, actor: Actor, actorId: number): Promise<Reply> {
+    const ref = String(ctx.body.ref);
+    const sha = String(ctx.body.sha);
+    if (!ref.startsWith('refs/')) return [422, { message: 'Reference name must start with refs/' }];
+    if (await this.sha(e, ref)) return [422, { message: 'Reference already exists' }];
+    const blocked = e.rulesets.some(
+      (rs) =>
+        rulesetApplies(rs, ref, e.defaultBranch) &&
+        rs.rules.some((r) => r.type === 'creation') &&
+        bypassFor(rs, actor) !== 'always',
+    );
+    if (blocked) {
+      return [422, { message: 'Repository rule violations found\n\nCannot create ref due to creations being restricted.\n\n' }];
+    }
+    await git(['update-ref', ref, sha], { gitDir: e.origin });
+    this.activity(e, ref, ZERO, sha, 'branch_creation', actorId);
+    return [201, { ref, object: { sha, type: 'commit' } }];
+  }
+
+  private async pullShas(e: ERepo, p: EPr): Promise<{ head: string; base: string; baseTip: string }> {
+    const head = p.frozenHead ?? (await this.sha(e, `refs/heads/${p.head}`));
+    const baseTip = await this.sha(e, `refs/heads/${p.base}`);
+    if (!head || !baseTip) throw new Error('branch gone');
+    const base = (await git(['merge-base', baseTip, head], { gitDir: e.origin })).stdout.trim();
+    return { head, base, baseTip };
+  }
+
+  private async diffFiles(
+    e: ERepo,
+    base: string,
+    head: string,
+  ): Promise<{ filename: string; additions: number; deletions: number; status: string }[]> {
+    const z = (await git(['diff', '--numstat', '-z', base, head], { gitDir: e.origin })).stdout;
+    return z
+      .split('\0')
+      .filter(Boolean)
+      .map((rec) => {
+        const [a, d, ...rest] = rec.split('\t');
+        return { filename: rest.join('\t'), additions: a === '-' ? 0 : Number(a), deletions: d === '-' ? 0 : Number(d), status: 'modified' };
+      });
+  }
+
+  private async pullJson(e: ERepo, p: EPr): Promise<Record<string, unknown>> {
+    const { head, baseTip, base } = await this.pullShas(e, p);
+    const files = await this.diffFiles(e, base, head);
+    const mergeable =
+      p.state === 'open'
+        ? (await git(['merge-tree', '--write-tree', baseTip, head], { gitDir: e.origin, check: false })).code === 0
+        : null;
+    return {
+      id: p.id,
+      number: p.number,
+      state: p.state,
+      title: p.title,
+      body: p.body,
+      draft: p.draft,
+      merged: p.merged,
+      merged_at: p.mergedAt,
+      user: { id: p.authorId, login: this.usersById.get(p.authorId)?.login ?? 'asf[bot]' },
+      head: { ref: p.head, sha: head },
+      base: { ref: p.base, sha: baseTip },
+      additions: files.reduce((s, f) => s + f.additions, 0),
+      deletions: files.reduce((s, f) => s + f.deletions, 0),
+      changed_files: files.length,
+      mergeable,
+    };
+  }
+
+  private async listPulls(e: ERepo, ctx: Ctx): Promise<Reply> {
+    const state = ctx.query.get('state') ?? 'open';
+    const head = ctx.query.get('head');
+    const rows: Record<string, unknown>[] = [];
+    for (const p of [...e.prs.values()].sort((a, b) => b.number - a.number)) {
+      if (state !== 'all' && p.state !== state) continue;
+      if (head && head !== `${e.repo.owner}:${p.head}`) continue;
+      rows.push(await this.pullJson(e, p));
+    }
+    return this.page(ctx, rows);
+  }
+
+  private async createPull(e: ERepo, ctx: Ctx, actorId: number): Promise<Reply> {
+    const head = String(ctx.body.head);
+    const base = String(ctx.body.base);
+    if (!(await this.sha(e, `refs/heads/${head}`)) || !(await this.sha(e, `refs/heads/${base}`))) {
+      return [422, { message: 'Validation Failed', errors: [{ field: 'head', code: 'invalid' }] }];
+    }
+    if ([...e.prs.values()].some((p) => p.state === 'open' && p.head === head && p.base === base)) {
+      return [422, { message: 'Validation Failed', errors: [{ message: 'A pull request already exists' }] }];
+    }
+    if (typeof ctx.body.title === 'string' && ctx.body.title.length > 256) return [422, { message: 'title too long' }];
+    const p: EPr = {
+      number: this.nextPr++,
+      id: this.nextId++,
+      head,
+      base,
+      title: String(ctx.body.title ?? ''),
+      body: String(ctx.body.body ?? ''),
+      authorId: actorId,
+      state: 'open',
+      merged: false,
+      mergedAt: null,
+      frozenHead: null,
+      draft: ctx.body.draft === true,
+    };
+    e.prs.set(p.number, p);
+    return [201, await this.pullJson(e, p)];
+  }
+
+  /** GitHub's merge check under the rulesets on the base branch (pull_request rule). */
+  private async mergePull(e: ERepo, p: EPr, ctx: Ctx, actor: Actor, actorId: number): Promise<Reply> {
+    if (p.state !== 'open') return [405, { message: 'Pull Request is not mergeable' }];
+    const { head, baseTip } = await this.pullShas(e, p);
+    if (typeof ctx.body.sha === 'string' && ctx.body.sha !== head) {
+      return [409, { message: 'Head branch was modified. Review and try the merge again.' }];
+    }
+    const method = String(ctx.body.merge_method ?? 'merge');
+    const baseRef = `refs/heads/${p.base}`;
+    for (const rs of e.rulesets.filter((x) => rulesetApplies(x, baseRef, e.defaultBranch))) {
+      if (bypassFor(rs, actor) !== 'never') continue;
+      for (const rule of rs.rules.filter((r) => r.type === 'pull_request')) {
+        const prm = rule.parameters ?? {};
+        const allowed = prm.allowed_merge_methods;
+        if (Array.isArray(allowed) && !allowed.includes(method)) return [405, { message: 'Merge method not allowed' }];
+        const latest = new Map<number, EReview>();
+        for (const r of e.reviews.get(p.number) ?? []) if (r.state !== 'COMMENTED' && r.state !== 'PENDING') latest.set(r.authorId, r);
+        const lastPusher = [...e.activity].reverse().find((a) => a.ref === `refs/heads/${p.head}`)?.actorId;
+        const approvals = [...latest.values()].filter(
+          (r) =>
+            r.state === 'APPROVED' &&
+            r.authorId !== p.authorId &&
+            (prm.dismiss_stale_reviews_on_push !== true || r.commitId === head) &&
+            (prm.require_last_push_approval !== true || r.authorId !== lastPusher),
+        );
+        if ([...latest.values()].some((r) => r.state === 'CHANGES_REQUESTED')) {
+          return [405, { message: 'Repository rule violations found\n\nChanges must be made through a pull request.' }];
+        }
+        if (approvals.length < Number(prm.required_approving_review_count ?? 0)) {
+          return [405, { message: 'Repository rule violations found\n\nAt least 1 approving review is required.' }];
+        }
+        if (prm.require_code_owner_review === true) {
+          const owners = await this.codeOwners(e, baseTip);
+          if (!approvals.some((r) => owners.has(r.authorId))) {
+            return [405, { message: 'Repository rule violations found\n\nReview required from code owners.' }];
+          }
+        }
+      }
+    }
+    if ((await git(['merge-tree', '--write-tree', baseTip, head], { gitDir: e.origin, check: false })).code !== 0) {
+      return [405, { message: 'Pull Request is not mergeable' }];
+    }
+    const tree = (await git(['rev-parse', `${head}^{tree}`], { gitDir: e.origin })).stdout.trim();
+    const title = String(ctx.body.commit_title ?? p.title);
+    const sha = (await git(['commit-tree', tree, '-p', baseTip, '-m', title], { gitDir: e.origin })).stdout.trim();
+    await git(['update-ref', baseRef, sha, baseTip], { gitDir: e.origin });
+    this.activity(e, baseRef, baseTip, sha, 'pr_merge', actorId);
+    p.state = 'closed';
+    p.merged = true;
+    p.mergedAt = new Date().toISOString();
+    p.frozenHead = head;
+    return [200, { sha, merged: true, message: 'Pull Request successfully merged' }];
+  }
+
+  /** User IDs named in `CODEOWNERS` (`* @login` lines) at `sha`. */
+  private async codeOwners(e: ERepo, sha: string): Promise<Set<number>> {
+    const out = new Set<number>();
+    for (const path of ['CODEOWNERS', '.github/CODEOWNERS', 'docs/CODEOWNERS']) {
+      const r = await git(['cat-file', 'blob', `${sha}:${path}`], { gitDir: e.origin, check: false });
+      if (r.code !== 0) continue;
+      for (const line of r.stdout.split('\n')) {
+        const [pattern, ...owners] = line.trim().split(/\s+/);
+        if (pattern !== '*') continue;
+        for (const o of owners) {
+          const u = [...this.usersById.values()].find((x) => `@${x.login}` === o);
+          if (u) out.add(u.id);
+        }
+      }
+      break;
+    }
+    return out;
+  }
+}

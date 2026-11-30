@@ -1,0 +1,115 @@
+// WP-2 acceptance: the unclassified-leaf test (plan §9). Every leaf of every schema has exactly
+// one row in the subset table; every row names a node that exists; §9's classes hold.
+import { describe, expect, it } from 'vitest';
+import type { SchemaPath } from './schema-walk.js';
+import { allSchemaContainers, allSchemaLeaves } from './schema-walk.js';
+import type { SubsetRow } from './subset-table.js';
+import { SUBSET_TABLE } from './subset-table.js';
+
+/** Leaves with no row. Exported shape kept local: the test is the check. */
+function unclassified(leaves: readonly SchemaPath[], table: readonly SubsetRow[]): SchemaPath[] {
+  const rows = new Set(table.map((r) => r.path));
+  return leaves.filter((l) => !rows.has(l));
+}
+
+const classOf = (path: string) => SUBSET_TABLE.find((r) => r.path === path)?.class;
+
+describe('unclassified-leaf', () => {
+  const leaves = allSchemaLeaves();
+
+  it('walks all six schemas', () => {
+    for (const prefix of ['factory:', 'policy:', 'agent:', 'pack:', 'lock:', 'models:']) {
+      expect(leaves.some((l) => l.startsWith(prefix))).toBe(true);
+    }
+    expect(leaves.length).toBeGreaterThan(80);
+  });
+
+  it('every schema leaf has a row', () => {
+    expect(unclassified(leaves, SUBSET_TABLE)).toEqual([]);
+  });
+
+  it('a new leaf without a row is caught', () => {
+    expect(unclassified([...leaves, 'factory:spec.runners.default.limits.maxCpu'], SUBSET_TABLE)).toEqual([
+      'factory:spec.runners.default.limits.maxCpu',
+    ]);
+  });
+
+  it('every row names a schema leaf or container, once', () => {
+    const nodes = new Set([...leaves, ...allSchemaContainers()]);
+    const paths = SUBSET_TABLE.map((r) => r.path);
+    expect(paths.filter((p) => !nodes.has(p))).toEqual([]);
+    expect(paths.filter((p, i) => paths.indexOf(p) !== i)).toEqual([]);
+  });
+
+  it('every row has a reason; only enforced rows and inert containers narrow', () => {
+    for (const row of SUBSET_TABLE) {
+      expect(row.reason.length, row.path).toBeGreaterThan(10);
+      if (row.narrow) expect(['enforced', 'inert'], row.path).toContain(row.class);
+    }
+  });
+});
+
+describe('the classes of plan §9', () => {
+  const enforced = [
+    'factory:spec.runners.default.harness.type',
+    'factory:spec.runners.default.harness.version',
+    'factory:spec.runners.default.model',
+    'factory:spec.runners.default.limits.maxTurns',
+    'factory:spec.runners.default.limits.timeoutMinutes',
+    'factory:spec.lanes.*.triggers',
+    'factory:spec.lanes.*.agent',
+    'factory:spec.lanes.*.intake',
+    'factory:spec.lanes.*.maxOpenPRs',
+    'factory:spec.apps.*.repo',
+    'policy:spec.apps.*.triggers',
+    'policy:spec.areas[].apps',
+    'policy:spec.areas[].paths',
+    'policy:spec.areas[].maxTier',
+    'policy:spec.mergeTiers.approveMerge.maxLines',
+    'policy:spec.mergeTiers.approveMerge.require',
+    'policy:spec.ceilings.maxTurns',
+    'policy:spec.ceilings.timeoutMinutes',
+    'policy:spec.ceilings.maxOpenPRs',
+    'policy:spec.ceilings.models',
+    'policy:spec.dataBoundaries.deny',
+    'models:tiers.*',
+  ];
+  const refused = [
+    'factory:spec.runners.*',
+    'factory:spec.runners.*.harness.type',
+    'factory:spec.runners.default.limits.maxBudgetUsd',
+    'policy:spec.ceilings.maxBudgetUsd',
+    'factory:spec.runners.default.sandbox',
+    'factory:spec.runners.default.sandbox.isolation',
+    'factory:spec.runners.default.sandbox.egress',
+    'factory:spec.runners.default.sandbox.allowHosts',
+    'policy:spec.ceilings.egress',
+    'policy:spec.ceilings.allowHosts',
+    'policy:spec.ceilings.isolation',
+    'agent:',
+    'agent:spec.extends',
+    'policy:spec.ceilings.tools',
+    'factory:spec.apps.*.path',
+    'factory:spec.apps.*.environment',
+    'policy:spec.apps.*.credentials',
+    'policy:spec.apps.*.readers',
+    'policy:spec.levels',
+    'policy:spec.levels.ship',
+    'policy:spec.areas[].ship',
+    'policy:spec.areas[].build',
+    'policy:spec.mergeTiers.autoMerge',
+    'policy:spec.packs.allow',
+    'pack:',
+  ];
+  const inert = [
+    'factory:spec.packs.*.git',
+    'factory:spec.packs.*.ref',
+    'policy:spec.ceilings.maxRaisedPerDay',
+    'policy:spec.ceilings.maxOpenRaised',
+    'lock:',
+  ];
+
+  it.each(enforced)('%s is enforced', (p) => expect(classOf(p)).toBe('enforced'));
+  it.each(refused)('%s is refused', (p) => expect(classOf(p)).toBe('refused'));
+  it.each(inert)('%s is inert', (p) => expect(classOf(p)).toBe('inert'));
+});

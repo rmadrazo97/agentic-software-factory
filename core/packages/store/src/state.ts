@@ -57,7 +57,7 @@ export async function getFactoryState(db: Db): Promise<FactoryState> {
   return toFactoryState(rows[0]);
 }
 
-export function setPaused(
+export async function setPaused(
   db: Db,
   i: { paused: boolean; reason: string | null; killLive: boolean; actor: Actor },
 ): Promise<FactoryState> {
@@ -77,7 +77,7 @@ export function setPaused(
   });
 }
 
-export function setApplied(
+export async function setApplied(
   db: Db,
   i: { controlRepo: Repo; commit: string; modelMap: Record<string, string>; actor: Actor },
 ): Promise<FactoryState> {
@@ -108,7 +108,7 @@ export function setApplied(
   });
 }
 
-export function setLastFailed(
+export async function setLastFailed(
   db: Db,
   i: { commit: string; problems: number; rules: string[]; actor: Actor },
 ): Promise<FactoryState> {

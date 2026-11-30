@@ -1,7 +1,7 @@
 // Everything the commands touch outside their own logic, injected so each command runs against a
 // stub server, a temp home and fake prompts in tests. `bin.ts` builds the real set.
-import type { SpecApi } from '@asf/api';
 import type { StartDeps, StartOptions, StartOutcome } from '@asf/launcher';
+import type { validateFactory } from '@asf/spec';
 
 export interface Io {
   out(text: string): void;
@@ -29,6 +29,9 @@ export type DeviceFlow = (i: {
   onVerification: (v: DeviceVerification) => void;
 }) => Promise<DeviceFlowToken>;
 
+/** `@asf/spec`'s `validateFactory`: the service's own validation layers, with notices. */
+export type SpecValidate = typeof validateFactory;
+
 /** The `factory start` launcher (WP-8's `factoryStart`); injected so tests use a fake. */
 export type StartSession = (opts: StartOptions, deps: StartDeps) => Promise<StartOutcome>;
 
@@ -46,7 +49,7 @@ export interface CliDeps {
   /** The `HEAD` commit of the git repo at `cwd`, or null. */
   readHead(cwd: string): Promise<string | null>;
   deviceFlow: DeviceFlow;
-  loadSpec(): Promise<SpecApi>;
+  loadValidator(): Promise<SpecValidate>;
   loadLauncher(): Promise<StartSession>;
   /**
    * The fixed kit start text for `factory start` (`CorePack.sessionKitText`). Interim source: the

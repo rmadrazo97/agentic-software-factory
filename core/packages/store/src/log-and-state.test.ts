@@ -57,9 +57,9 @@ describe.skipIf(!baseUrl)('run log and state', () => {
     });
 
     it('never puts the refused value in the error message', async () => {
-      const err = await s.appendLog({ ...PAUSED, data: { killLive: 'sk-ant-xyz' } } as unknown as LogEntryInput).catch(
-        (e: Error) => e,
-      );
+      const err = await s
+        .appendLog({ ...PAUSED, data: { killLive: 'sk-ant-xyz' } } as unknown as LogEntryInput)
+        .catch((e: Error) => e);
       expect(String((err as Error).message)).not.toContain('sk-ant');
     });
 
@@ -159,9 +159,17 @@ describe.skipIf(!baseUrl)('run log and state', () => {
         modelMap: { 'tier/coding-high': 'claude-opus-4-1' },
         actor: 'service',
       });
-      expect(second.modelMap).toEqual({ 'tier/coding-mid': 'claude-sonnet-4-5', 'tier/coding-high': 'claude-opus-4-1' });
+      expect(second.modelMap).toEqual({
+        'tier/coding-mid': 'claude-sonnet-4-5',
+        'tier/coding-high': 'claude-opus-4-1',
+      });
       await expect(
-        s.setApplied({ controlRepo: repo, commit: 'c'.repeat(40), modelMap: { 'tier/coding-mid': 'other' }, actor: 'service' }),
+        s.setApplied({
+          controlRepo: repo,
+          commit: 'c'.repeat(40),
+          modelMap: { 'tier/coding-mid': 'other' },
+          actor: 'service',
+        }),
       ).rejects.toMatchObject({ name: 'StoreConflictError', code: 'version' });
       expect((await s.getFactoryState()).appliedCommit).toBe('b'.repeat(40));
     });

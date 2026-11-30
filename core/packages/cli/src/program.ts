@@ -12,8 +12,9 @@ import {
   resumeCommand,
   retryCommand,
 } from './commands/control.js';
-import { logoutCommand, startCommand, upCommand, validateCommand } from './commands/local.js';
+import { logoutCommand, startCommand, upCommand } from './commands/local.js';
 import { statusCommand } from './commands/status.js';
+import { validateCommand } from './commands/validate.js';
 import { type Connection, connect } from './connect.js';
 import type { CliDeps } from './deps.js';
 import { CliError, EXIT, type ExitCode } from './errors.js';
@@ -46,7 +47,8 @@ function report(deps: CliDeps, e: unknown, url: string | null): ExitCode {
     deps.io.err('factory: the service answered with a shape this CLI does not know (versions differ?)');
     return EXIT.error;
   }
-  if (e instanceof TypeError || (e instanceof Error && e.name === 'TimeoutError')) {
+  // fetch rejects with TypeError('fetch failed') when nothing listens, TimeoutError on the client timeout.
+  if ((e instanceof TypeError && e.message === 'fetch failed') || (e instanceof Error && e.name === 'TimeoutError')) {
     deps.io.err(`factory: cannot reach the factory service${url ? ` at ${url}` : ''}: run \`factory up\``);
     return EXIT.error;
   }
@@ -151,8 +153,8 @@ export function buildProgram(deps: CliDeps, setResult: (code: ExitCode) => void)
 
   program
     .command('validate')
-    .description('Validate .factory/ with the service’s own code (exit 0 valid, 1 refused)')
-    .argument('[path]', 'a repo root holding .factory/, or the .factory folder', '.')
+    .description('Validate .factory/ (or a pack) with the service’s own code (exit 0 valid, 1 refused)')
+    .argument('[path]', 'a repo root holding .factory/, the .factory folder, or a pack folder', '.')
     .action(run(async (path: string) => validateCommand(deps, path)));
 
   program

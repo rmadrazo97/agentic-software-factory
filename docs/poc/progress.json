@@ -80,7 +80,8 @@
       "id": "1",
       "name": "Store",
       "wave": "1",
-      "status": "in-progress"
+      "status": "done",
+      "tests": 78
     },
     {
       "id": "2",

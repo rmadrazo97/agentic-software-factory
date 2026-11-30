@@ -3,9 +3,8 @@
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import type { SpecApi } from '@asf/api';
 import type { StartDeps, StartOptions } from '@asf/launcher';
-import type { CliDeps, DeviceFlow, StartSession } from '../deps.js';
+import type { CliDeps, DeviceFlow, SpecValidate, StartSession } from '../deps.js';
 import { main } from '../program.js';
 import { type StubServer, startStubServer } from './stub-server.js';
 
@@ -36,7 +35,7 @@ export interface TestEnvOptions {
   origin?: string | null;
   head?: string | null;
   deviceFlow?: DeviceFlow;
-  spec?: SpecApi;
+  validate?: SpecValidate;
   launcher?: StartSession;
   upScript?: string | null;
   scriptExit?: number;
@@ -98,9 +97,9 @@ export async function makeTestEnv(o: TestEnvOptions = {}): Promise<TestEnv> {
     readOrigin: async () => (o.origin === undefined ? 'git@github.com:owner/my-app.git' : o.origin),
     readHead: async () => (o.head === undefined ? 'b'.repeat(40) : o.head),
     deviceFlow: o.deviceFlow ?? fakeFlow,
-    loadSpec: async () => {
-      if (!o.spec) throw new Error('no spec in this test');
-      return o.spec;
+    loadValidator: async () => {
+      if (!o.validate) throw new Error('no validator in this test');
+      return o.validate;
     },
     loadLauncher: async () =>
       o.launcher ??

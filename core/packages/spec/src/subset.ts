@@ -96,7 +96,8 @@ function requirements(tree: Tree): SpecProblem[] {
   const f = tree.factory;
   if (!f) return out;
   const spec = (f.parsed.value as Factory).spec;
-  if (!(spec.policies ?? []).includes(V01_POLICY)) {
+  // A non-empty list other than [local] is refused by the `spec.policies` row.
+  if ((spec.policies ?? []).length === 0) {
     out.push(
       required(
         f,

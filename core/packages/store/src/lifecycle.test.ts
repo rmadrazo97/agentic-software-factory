@@ -112,7 +112,12 @@ describe.skipIf(!baseUrl)('lifecycle', () => {
 
     const claimed = await s.claimNextRun({ workerId: 'w1', now: new Date(), leaseMs: 60_000 });
     expect(claimed?.id).toBe(run.id);
-    await s.moveRun(run.id, { from: 'queued', to: 'running', actor: 'service', item: { from: 'queued', to: 'running' } });
+    await s.moveRun(run.id, {
+      from: 'queued',
+      to: 'running',
+      actor: 'service',
+      item: { from: 'queued', to: 'running' },
+    });
     const hash = 'f'.repeat(64);
     const build = await s.startStep({
       runId: run.id,
@@ -183,9 +188,13 @@ describe.skipIf(!baseUrl)('lifecycle', () => {
   it('refuses a move from an unexpected state or one the transition table forbids, writing nothing', async () => {
     const { item, run } = await queuedRun(s);
     const before = await s.listLog({ workItemId: item.id });
-    expect((await conflict(s.moveRun(run.id, { from: 'running', to: 'waiting', waitKind: 'ci', actor: 'service' }))).code).toBe('state');
+    expect(
+      (await conflict(s.moveRun(run.id, { from: 'running', to: 'waiting', waitKind: 'ci', actor: 'service' }))).code,
+    ).toBe('state');
     expect((await conflict(s.moveRun(run.id, { from: 'queued', to: 'done', actor: 'service' }))).code).toBe('state');
-    expect((await conflict(s.moveItem(item.id, { from: 'queued', to: 'merged', actor: 'service' }))).code).toBe('state');
+    expect((await conflict(s.moveItem(item.id, { from: 'queued', to: 'merged', actor: 'service' }))).code).toBe(
+      'state',
+    );
     expect((await conflict(s.moveRun(run.id, { from: 'queued', to: 'failed', actor: 'service' }))).code).toBe('state');
     // The run moves but the item move is refused: the whole call rolls back.
     expect(
@@ -202,7 +211,13 @@ describe.skipIf(!baseUrl)('lifecycle', () => {
     ).toBe('state');
     expect((await s.getRun(run.id))?.state).toBe('queued');
     expect(await s.listLog({ workItemId: item.id })).toEqual(before);
-    expect((await conflict(s.moveRun('00000000-0000-4000-8000-000000000000', { from: 'queued', to: 'running', actor: 'service' }))).code).toBe('not-found');
+    expect(
+      (
+        await conflict(
+          s.moveRun('00000000-0000-4000-8000-000000000000', { from: 'queued', to: 'running', actor: 'service' }),
+        )
+      ).code,
+    ).toBe('not-found');
   });
 
   it('carries the reason onto a failed run, its item and both log rows', async () => {
@@ -327,8 +342,20 @@ describe.skipIf(!baseUrl)('lifecycle', () => {
     it('allows one running step in the whole database (the slot index), triage included', async () => {
       const a = await createItem(s);
       const b = await createItem(s);
-      const first = await s.startStep({ runId: null, workItemId: a.id, kind: 'triage', mcpTokenHash: null, actor: 'service' });
-      const second = s.startStep({ runId: null, workItemId: b.id, kind: 'triage', mcpTokenHash: null, actor: 'service' });
+      const first = await s.startStep({
+        runId: null,
+        workItemId: a.id,
+        kind: 'triage',
+        mcpTokenHash: null,
+        actor: 'service',
+      });
+      const second = s.startStep({
+        runId: null,
+        workItemId: b.id,
+        kind: 'triage',
+        mcpTokenHash: null,
+        actor: 'service',
+      });
       expect((await conflict(second)).code).toBe('unique');
       expect(await s.listSteps({ workItemId: b.id })).toEqual([]);
       await s.finishStep(first.id, STEP_OK, 'service');
@@ -345,8 +372,11 @@ describe.skipIf(!baseUrl)('lifecycle', () => {
       ).rejects.toMatchObject({ code: 'step' });
       const other = await createItem(s);
       expect(
-        (await conflict(s.startStep({ runId: run.id, workItemId: other.id, kind: 'build', mcpTokenHash: null, actor: 'service' })))
-          .code,
+        (
+          await conflict(
+            s.startStep({ runId: run.id, workItemId: other.id, kind: 'build', mcpTokenHash: null, actor: 'service' }),
+          )
+        ).code,
       ).toBe('not-found');
     });
 
@@ -356,7 +386,13 @@ describe.skipIf(!baseUrl)('lifecycle', () => {
       const before = await s.countRunsStartedSince(since);
       const { item, run } = await queuedRun(s);
       expect(await s.countRunsStartedSince(since)).toBe(before);
-      const step = await s.startStep({ runId: run.id, workItemId: item.id, kind: 'build', mcpTokenHash: null, actor: 'service' });
+      const step = await s.startStep({
+        runId: run.id,
+        workItemId: item.id,
+        kind: 'build',
+        mcpTokenHash: null,
+        actor: 'service',
+      });
       expect(await s.countRunsStartedSince(since)).toBe(before + 1);
       expect(await s.countRunsStartedSince(new Date(Date.now() + DAY))).toBe(0);
       await s.finishStep(step.id, STEP_OK, 'service');
@@ -369,7 +405,12 @@ describe.skipIf(!baseUrl)('lifecycle', () => {
       const live = await queuedRun(s);
       const waiting = await queuedRun(s);
       for (const r of [live, waiting]) {
-        await s.moveRun(r.run.id, { from: 'queued', to: 'running', actor: 'service', item: { from: 'queued', to: 'running' } });
+        await s.moveRun(r.run.id, {
+          from: 'queued',
+          to: 'running',
+          actor: 'service',
+          item: { from: 'queued', to: 'running' },
+        });
       }
       await s.moveRun(waiting.run.id, { from: 'running', to: 'waiting', waitKind: 'ci', actor: 'service' });
       const step = await s.startStep({

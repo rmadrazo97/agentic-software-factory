@@ -5,8 +5,8 @@ import { access, lstat, readFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { createInterface } from 'node:readline/promises';
 import { fileURLToPath } from 'node:url';
-import type { SpecApi } from '@asf/api';
 import { factoryStart } from '@asf/launcher';
+import { validateFactory } from '@asf/spec';
 import type { CliDeps } from './deps.js';
 import { githubDeviceFlow } from './device-flow.js';
 import { CliError } from './errors.js';
@@ -37,30 +37,6 @@ async function prompt(question: string): Promise<string | null> {
   } finally {
     rl.close();
   }
-}
-
-function isSpecApi(v: unknown): v is SpecApi {
-  return (
-    typeof v === 'object' &&
-    v !== null &&
-    typeof (v as SpecApi).load === 'function' &&
-    typeof (v as SpecApi).checkModelMap === 'function'
-  );
-}
-
-/** `@asf/spec`'s `SpecApi`: an exported object, or a factory function returning one. */
-export async function loadSpecApi(): Promise<SpecApi> {
-  const mod = (await import('@asf/spec')) as Record<string, unknown>;
-  for (const name of ['spec', 'specApi', 'SPEC']) if (isSpecApi(mod[name])) return mod[name];
-  for (const name of ['createSpecApi', 'createSpec']) {
-    const f = mod[name];
-    if (typeof f === 'function') {
-      const v: unknown = f();
-      if (isSpecApi(v)) return v;
-    }
-  }
-  if (isSpecApi(mod)) return mod;
-  throw new CliError('@asf/spec does not export a SpecApi (load, checkModelMap)');
 }
 
 /** Overrides where `factory start` reads the session kit text. */
@@ -118,7 +94,7 @@ export function realDeps(): CliDeps {
     readOrigin: (cwd) => gitOut(cwd, ['remote', 'get-url', 'origin']),
     readHead: (cwd) => gitOut(cwd, ['rev-parse', '--verify', '--quiet', 'HEAD']),
     deviceFlow: githubDeviceFlow,
-    loadSpec: loadSpecApi,
+    loadValidator: async () => validateFactory,
     loadLauncher: async () => factoryStart,
     loadSessionKit: () => loadSessionKit(env),
     runScript: (path, args) =>

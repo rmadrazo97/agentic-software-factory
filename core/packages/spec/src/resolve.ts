@@ -70,7 +70,8 @@ function checkRef(ctx: Ctx, f: ManifestFile, path: DocPath, kind: RefKind, ref: 
     );
     return;
   }
-  if (alias === CORE_PACK_ALIAS && ctx.ownPack === null && !builtInHas(kind, name)) {
+  // Pack policies are refused by the subset layer; the built-in pack is checked for agents and skills.
+  if (alias === CORE_PACK_ALIAS && ctx.ownPack === null && kind !== 'policy' && !builtInHas(kind, name)) {
     ctx.out.push(
       problem(
         'resolve',
@@ -78,7 +79,7 @@ function checkRef(ctx: Ctx, f: ManifestFile, path: DocPath, kind: RefKind, ref: 
         f.path,
         line,
         `the built-in core pack has no ${kind} ${quote(name)}`,
-        'Reference core:implementer (agent), core:triage or core:verify (skills).',
+        kind === 'agent' ? 'Use core:implementer.' : 'Use core:triage or core:verify.',
       ),
     );
   }

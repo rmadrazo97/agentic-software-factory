@@ -58,12 +58,12 @@ export class TxDb implements Db {
     if (this.state.closed) throw new Error('store transaction already finished');
   }
 
-  query<R extends Row = Row>(text: string, params?: readonly unknown[]): Promise<R[]> {
+  async query<R extends Row = Row>(text: string, params?: readonly unknown[]): Promise<R[]> {
     this.checkOpen();
     return run<R>(this.client, text, params);
   }
 
-  atomic<T>(fn: (db: Db) => Promise<T>): Promise<T> {
+  async atomic<T>(fn: (db: Db) => Promise<T>): Promise<T> {
     this.checkOpen();
     // Called on an outer level while an inner savepoint is open: nest inside the inner one.
     const inner = current.getStore();

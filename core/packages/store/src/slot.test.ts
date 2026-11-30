@@ -4,11 +4,11 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { baseUrl, freshDatabase, type TestDb, withAdmin } from './testing/db.js';
 
 function deferred(): { promise: Promise<void>; resolve: () => void } {
-  let resolve = () => undefined as void;
-  const promise = new Promise<void>((r) => {
-    resolve = r;
+  const out = { resolve: (): void => undefined, promise: Promise.resolve() };
+  out.promise = new Promise<void>((r) => {
+    out.resolve = r;
   });
-  return { promise, resolve };
+  return out;
 }
 
 describe.skipIf(!baseUrl)('withSandboxSlot', () => {
@@ -71,9 +71,12 @@ describe.skipIf(!baseUrl)('withSandboxSlot', () => {
 
   it('releases the slot when the body throws', async () => {
     await expect(
-      a.withSandboxSlot(async () => {
-        throw new Error('step crashed');
-      }, { wait: true }),
+      a.withSandboxSlot(
+        async () => {
+          throw new Error('step crashed');
+        },
+        { wait: true },
+      ),
     ).rejects.toThrow('step crashed');
     expect(await b.withSandboxSlot(async () => 1, { wait: false })).toEqual({ acquired: true, value: 1 });
   });
