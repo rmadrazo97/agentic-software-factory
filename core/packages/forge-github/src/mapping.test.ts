@@ -1,0 +1,194 @@
+// Pure mappings, on response shapes copied from GitHub's REST documentation.
+import { describe, expect, it } from 'vitest';
+import { checkRunStatus, commitStatusState, mapBranchRules, mapPull, mapReview, mergeChecks } from './mapping.js';
+import { isFactoryBranch, isSha, isTreePath, isValidBranchName } from './names.js';
+
+describe('checks', () => {
+  it('only a completed success passes; unknown conclusions fail', () => {
+    expect(checkRunStatus({ status: 'queued', conclusion: null })).toBe('pending');
+    expect(checkRunStatus({ status: 'in_progress', conclusion: null })).toBe('pending');
+    expect(checkRunStatus({ status: 'completed', conclusion: 'success' })).toBe('success');
+    expect(checkRunStatus({ status: 'completed', conclusion: 'skipped' })).toBe('neutral');
+    expect(checkRunStatus({ status: 'completed', conclusion: 'neutral' })).toBe('neutral');
+    expect(checkRunStatus({ status: 'completed', conclusion: 'stale' })).toBe('pending');
+    for (const c of ['failure', 'cancelled', 'timed_out', 'action_required', 'startup_failure', 'brand_new', null]) {
+      expect(checkRunStatus({ status: 'completed', conclusion: c })).toBe('failure');
+    }
+    expect(commitStatusState('error')).toBe('failure');
+    expect(commitStatusState('weird')).toBe('failure');
+  });
+
+  it('latest run per name by ID; a status and a run with one name keep the worse', () => {
+    const rows = mergeChecks(
+      [
+        { id: 2, name: 'ci', status: 'completed', conclusion: 'success' },
+        { id: 1, name: 'ci', status: 'completed', conclusion: 'failure' },
+        { id: 3, name: 'both', status: 'completed', conclusion: 'success' },
+      ],
+      [
+        { context: 'both', state: 'pending' },
+        { context: 'factory/verify', state: 'success' },
+      ],
+    );
+    expect(rows).toEqual([
+      { name: 'both', status: 'pending' },
+      { name: 'ci', status: 'success' },
+      { name: 'factory/verify', status: 'success' },
+    ]);
+  });
+});
+
+describe('reviews', () => {
+  const base = { id: 80, user: { id: 1001 }, commit_id: 'a'.repeat(40), body: 'Here is the body for the review.' };
+  it('maps states; dismissed reads as commented; drafts and ghosts are dropped', () => {
+    expect(mapReview({ ...base, state: 'APPROVED' })).toEqual({
+      id: 80,
+      authorId: 1001,
+      state: 'approved',
+      commitSha: 'a'.repeat(40),
+      body: 'Here is the body for the review.',
+    });
+    expect(mapReview({ ...base, state: 'CHANGES_REQUESTED' })?.state).toBe('changes_requested');
+    expect(mapReview({ ...base, state: 'COMMENTED' })?.state).toBe('commented');
+    expect(mapReview({ ...base, state: 'DISMISSED' })?.state).toBe('commented');
+    expect(mapReview({ ...base, state: 'PENDING' })).toBeNull();
+    expect(mapReview({ ...base, state: 'APPROVED', user: null })).toBeNull();
+    expect(mapReview({ ...base, state: 'APPROVED', commit_id: null, body: null })).toMatchObject({ commitSha: '', body: '' });
+  });
+});
+
+describe('pull requests', () => {
+  const pull = {
+    number: 1347,
+    state: 'closed',
+    merged: true,
+    merged_at: '2011-01-26T19:01:12Z',
+    draft: false,
+    user: { id: 1 },
+    head: { ref: 'factory/ASF-1-r', sha: 'b'.repeat(40) },
+    base: { sha: 'c'.repeat(40) },
+    additions: 100,
+    deletions: 3,
+    mergeable: null,
+  };
+  it('lists both paths of a rename; base is the merge base; null mergeable stays null', () => {
+    const pr = mapPull(
+      pull,
+      [{ filename: 'src/new.ts', previous_filename: '.github/workflows/ci.yml' }, { filename: 'README.md' }],
+      'd'.repeat(40),
+    );
+    expect(pr).toEqual({
+      number: 1347,
+      headRef: 'factory/ASF-1-r',
+      headSha: 'b'.repeat(40),
+      baseSha: 'd'.repeat(40),
+      state: 'merged',
+      draft: false,
+      authorId: 1,
+      files: ['src/new.ts', '.github/workflows/ci.yml', 'README.md'],
+      additions: 100,
+      deletions: 3,
+      mergeable: null,
+    });
+    expect(mapPull({ ...pull, merged: false, merged_at: null }, [], 'd'.repeat(40)).state).toBe('closed');
+    expect(mapPull({ ...pull, state: 'open', merged: false, merged_at: null, mergeable: true }, [], 'x').state).toBe('open');
+  });
+});
+
+describe('branch rules', () => {
+  // GET /repos/{owner}/{repo}/rules/branches/{branch}, as GitHub documents it.
+  const rules = [
+    { type: 'deletion', ruleset_source_type: 'Repository', ruleset_source: 'o/r', ruleset_id: 42 },
+    {
+      type: 'pull_request',
+      ruleset_source_type: 'Repository',
+      ruleset_source: 'o/r',
+      ruleset_id: 42,
+      parameters: {
+        required_approving_review_count: 1,
+        dismiss_stale_reviews_on_push: true,
+        require_code_owner_review: true,
+        require_last_push_approval: true,
+        required_review_thread_resolution: false,
+      },
+    },
+  ];
+  it('reads the pull-request rule and the App’s bypass view', () => {
+    expect(mapBranchRules(rules, new Map([[42, 'never']]))).toEqual({
+      requiresPR: true,
+      approvals: 1,
+      codeOwnerReview: true,
+      appCanBypass: false,
+    });
+    expect(mapBranchRules(rules, new Map([[42, 'pull_requests_only']])).appCanBypass).toBe(true);
+    expect(mapBranchRules(rules, new Map([[42, 'always']])).appCanBypass).toBe(true);
+    expect(mapBranchRules(rules, new Map([[42, 'exempt']])).appCanBypass).toBe(true);
+    expect(mapBranchRules(rules, new Map()).appCanBypass).toBeNull();
+  });
+
+  it('two pull-request rulesets: the strongest requirement, and any bypass, count', () => {
+    const org = {
+      type: 'pull_request',
+      ruleset_id: 7,
+      parameters: { required_approving_review_count: 2, require_code_owner_review: false },
+    };
+    expect(mapBranchRules([...rules, org], new Map([[42, 'never'], [7, 'always']]))).toEqual({
+      requiresPR: true,
+      approvals: 2,
+      codeOwnerReview: true,
+      appCanBypass: true,
+    });
+    expect(mapBranchRules([...rules, org], new Map([[42, 'always']])).appCanBypass).toBe(true);
+  });
+
+  it('no pull-request rule: nothing required', () => {
+    expect(mapBranchRules([{ type: 'deletion', ruleset_id: 1 }], new Map())).toEqual({
+      requiresPR: false,
+      approvals: 0,
+      codeOwnerReview: false,
+      appCanBypass: false,
+    });
+  });
+});
+
+describe('names', () => {
+  it('factory branches: the prefix plus a valid name', () => {
+    for (const b of ['factory/ASF-1-0b6c', 'factory/x', 'factory/a/b']) expect(isFactoryBranch(b)).toBe(true);
+    for (const b of [
+      'factory/',
+      'factory',
+      'main',
+      'session/ASF-1',
+      'factory/../main',
+      'factory//x',
+      'factory/x/',
+      'factory/a..b',
+      'factory/x.lock',
+      'factory/.x',
+      'factory/a b',
+      'factory/a~1',
+      'factory/a^',
+      'factory/a:b',
+      'factory/a?',
+      'factory/a*',
+      'factory/a[',
+      'factory/a\\b',
+      'factory/a@{1}',
+      'factory/a.',
+      'Factory/x',
+      `factory/${'x'.repeat(300)}`,
+    ]) {
+      expect(isFactoryBranch(b), b).toBe(false);
+    }
+    expect(isValidBranchName('-x')).toBe(false);
+  });
+
+  it('SHAs and tree paths', () => {
+    expect(isSha('a'.repeat(40))).toBe(true);
+    expect(isSha('a'.repeat(64))).toBe(true);
+    expect(isSha('main')).toBe(false);
+    expect(isSha('A'.repeat(40))).toBe(false);
+    expect(isTreePath('.factory/factory.yaml')).toBe(true);
+    for (const p of ['', '/etc/passwd', '../x', 'a/../b', 'a//b', 'a/./b', 'a\\b', 'a\0b']) expect(isTreePath(p)).toBe(false);
+  });
+});

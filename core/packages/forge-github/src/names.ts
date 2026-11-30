@@ -17,13 +17,14 @@ export function checkRepo(r: Repo): Repo {
 }
 
 /**
- * A branch name git and GitHub both accept: no empty, `.` or `..` segment, no leading or
- * trailing slash, no control or special characters, no `.lock` segment end, no `@{`.
+ * A branch name git and GitHub both accept (stricter than `git check-ref-format`): no empty
+ * segment, none starting with `.`, no `..`, no leading `/` or `-`, no trailing `/` or `.`, no
+ * control or special characters, no `.lock` segment end, no `@{`.
  */
 export function isValidBranchName(branch: string): boolean {
   if (branch.length === 0 || branch.length > 255) return false;
   if (branch.startsWith('/') || branch.endsWith('/') || branch.startsWith('-')) return false;
-  if (branch.includes('@{') || branch === '@' || branch.endsWith('.')) return false;
+  if (branch.includes('@{') || branch.includes('..') || branch === '@' || branch.endsWith('.')) return false;
   // biome-ignore lint/suspicious/noControlCharactersInRegex: control characters are what this refuses
   if (/[\x00-\x20\x7f~^:?*[\\]/.test(branch)) return false;
   for (const seg of branch.split('/')) {

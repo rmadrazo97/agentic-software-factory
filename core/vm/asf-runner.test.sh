@@ -156,7 +156,8 @@ root_runner() { ASF_RUNNER_CONF=$TMP/root.conf bash "$RUNNER" "$@"; }
 
 as_u() { setpriv --reuid="$U" --regid="$U" --clear-groups -- "$@"; }
 
-u_processes() { pgrep -u "$U"; pgrep -U "$U"; }
+# Live processes of the run user (a zombie has already ended; reaping is PID 1's job).
+u_processes() { ps -u "$U" -U "$U" -o stat=,pid= | awk '$1 !~ /^Z/'; }
 
 start_listener() { # prints the port of a TCP listener on 127.0.0.1
   python3 -c '
@@ -226,7 +227,7 @@ root_cleanup() {
 
 new_step() { # new_step <run> <step>: create and put one file
   root_runner create "$1" "$2" >/dev/null && printf 'one\n' >"$TMP/src/a.txt" &&
-    tar_of "$TMP/src" a.txt | root_runner put "$1" "$2" worktree
+    tar_of "$TMP/src" a.txt .gitignore | root_runner put "$1" "$2" worktree
 }
 
 run_exec() { # run_exec <run> <step> <seconds> <argv...> [-- env...]: stdout to $TMP/out, stderr $TMP/err
@@ -311,7 +312,6 @@ root_cases() {
   t0=$SECONDS
   run_exec r1 s1 1 "$H/sh" -c "(sleep $marker &) ; sleep $marker" -- PATH=/usr/bin:/bin
   check 'root: timeout sets the timed-out flag' test "$(status_of "$TMP/err")" = '124 1'
-  ps -o pid,ppid,stat,user,cmd -u "$U"; ps -o pid,ppid,stat,user,cmd -U "$U"
   check 'root: timeout leaves no run-user process (double fork)' test -z "$(u_processes)"
   check 'root: timeout returns promptly' test $((SECONDS - t0)) -lt 10
 
@@ -349,15 +349,14 @@ root_cases() {
   new_step r2 s1
   run_exec r2 s1 30 "$H/sh" -c 'echo u > u.txt; echo i > ignored.txt; ln -s a.txt l; mkdir d; echo n > d/n' \
     -- PATH=/usr/bin:/bin
-  printf 'ignored.txt\n' >"$TMP/src/.gitignore"
   root_runner get r2 s1 >"$TMP/get.tar"
   check 'root: get exits 0' test $? = 0
   check 'root: get lists tracked and untracked files only' \
-    test "$(tar -tf "$TMP/get.tar" | sort | tr '\n' ' ')" = 'a.txt d/n l u.txt '
+    test "$(tar -tf "$TMP/get.tar" | sort | tr '\n' ' ')" = '.gitignore a.txt d/n l u.txt '
   check 'root: list' test "$(root_runner list r2)" = 'r2 s1'
 
   # create's fail-closed checks.
-  as_u sleep 9785 &
+  (as_u sleep 9785 || true) 2>/dev/null &
   local leftover=$!
   sleep 0.3
   out=$(root_runner create r3 s1)

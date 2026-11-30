@@ -1,0 +1,450 @@
+// The adapter beyond the contract: who authenticates where, token handling, error mapping, rules
+// and probe against the shipped rulesets, and the fail-closed edges. All on nock fixtures.
+import { randomUUID } from 'node:crypto';
+import { readFile, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { commitFiles, ForgeError, git } from '@asf/seams';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { GitHubForge } from './forge.js';
+import { GitTransport } from './git-transport.js';
+import { resolveOptions } from './options.js';
+import { loadShippedRulesets, type Ruleset } from './testing/rulesets.js';
+import { makeEnv, OWNER, OWNER_TOKEN, type TestEnv } from './testing/setup.js';
+
+vi.setConfig({ testTimeout: 30_000, hookTimeout: 30_000 });
+
+let env: TestEnv | null = null;
+afterEach(async () => {
+  await env?.cleanup();
+  env = null;
+});
+
+async function setup(o: Parameters<typeof makeEnv>[0] = {}): Promise<TestEnv> {
+  env = await makeEnv(o);
+  return env;
+}
+
+async function codeOf(p: Promise<unknown>): Promise<string> {
+  const e = await p.then(
+    () => null,
+    (x: unknown) => x,
+  );
+  expect(e).toBeInstanceOf(ForgeError);
+  return (e as ForgeError).code;
+}
+
+/** A pushed factory branch with an open PR; returns the branch, its commit and the PR number. */
+async function openPr(e: TestEnv, files: Record<string, string> = { 'b.txt': 'b\n' }) {
+  const { gitDir } = await e.forge.mirror(e.repo);
+  const c = await commitFiles(gitDir, { parent: e.initial, files, message: 'step' });
+  const branch = `factory/ASF-9-${randomUUID().slice(0, 8)}`;
+  await e.forge.push(e.repo, gitDir, c, branch, null);
+  const pr = await e.forge.openOrUpdatePR(e.repo, { branch, title: 'ASF-9: t', body: 'b' });
+  return { gitDir, c, branch, n: pr.number };
+}
+
+function withBypass(rs: Ruleset[], mode: 'always' | 'pull_request', appId: number): Ruleset[] {
+  return rs.map((r) =>
+    r.id === 1
+      ? { ...r, bypass_actors: [...(r.bypass_actors ?? []), { actor_id: appId, actor_type: 'Integration', bypass_mode: mode }] }
+      : r,
+  );
+}
+
+describe('authentication', () => {
+  it('uses the App JWT only to find the installation and mint tokens; repo calls use a repo-scoped token', async () => {
+    const e = await setup();
+    await openPr(e);
+    await e.forge.installation(e.repo);
+    const jwtCalls = e.emu.calls.filter((c) => c.auth === 'jwt');
+    expect(jwtCalls.length).toBeGreaterThan(0);
+    for (const c of jwtCalls) expect(c.path).toMatch(/^\/repos\/owner\/app\/installation$|^\/app\/installations\/\d+\/access_tokens$/);
+    for (const c of e.emu.calls) {
+      if (c.path.startsWith('/repos/owner/app/') && c.path !== '/repos/owner/app/installation') expect(c.auth).toBe('installation');
+      expect(c.auth).not.toBe('bad');
+      expect(c.auth).not.toBe('none');
+    }
+    // One token, reused (auth-app cache), scoped to the one repository.
+    expect(e.emu.minted).toHaveLength(1);
+  });
+
+  it('git carries the installation token as Basic auth from the environment, never in the URL or argv', async () => {
+    const e = await setup();
+    await openPr(e);
+    expect(e.emu.gitLog.length).toBeGreaterThan(0);
+    for (const l of e.emu.gitLog) {
+      expect(l.ok).toBe(true);
+      expect(e.emu.minted).toContain(l.token);
+      expect(l.path).not.toContain('ghs_');
+    }
+    const t = new GitTransport(resolveOptions({ appId: 1, privateKey: 'x PRIVATE KEY x', mirrorRoot: '/tmp/x' }));
+    expect(t.remoteUrl(e.repo)).toBe('https://github.com/owner/app.git');
+    const envVars = t.authEnv('ghs_secret');
+    expect(envVars).toEqual({
+      GIT_CONFIG_COUNT: '1',
+      GIT_CONFIG_KEY_0: 'http.https://github.com/.extraheader',
+      GIT_CONFIG_VALUE_0: `AUTHORIZATION: basic ${Buffer.from('x-access-token:ghs_secret').toString('base64')}`,
+    });
+    // The mirror's config holds no credential.
+    const { gitDir } = await e.forge.mirror(e.repo);
+    const config = await readFile(join(gitDir, 'config'), 'utf8');
+    for (const tok of e.emu.minted) expect(config).not.toContain(tok);
+    expect(config).not.toMatch(/extraheader|AUTHORIZATION/i);
+  });
+
+  it('refuses a repo name that could leave the mirror root, before any call', async () => {
+    const e = await setup();
+    const before = e.emu.calls.length;
+    for (const bad of [
+      { owner: '..', name: 'x' },
+      { owner: 'owner', name: '..' },
+      { owner: 'owner/x', name: 'app' },
+      { owner: 'owner', name: 'a/b' },
+    ]) {
+      expect(await codeOf(e.forge.mirror(bad))).toBe('not-found');
+      expect(await codeOf(e.forge.defaultBranch(bad))).toBe('not-found');
+    }
+    expect(e.emu.calls.length).toBe(before);
+  });
+
+  it('a failure surfaces a fixed message: no token, no GitHub text', async () => {
+    const e = await setup();
+    await e.forge.defaultBranch(e.repo);
+    e.emu.fail({ method: 'GET', path: /\/repos\/owner\/app$/, status: 500, body: { message: `boom ${OWNER_TOKEN}` } });
+    const err = (await e.forge.defaultBranch(e.repo).then(
+      () => null,
+      (x: unknown) => x,
+    )) as ForgeError;
+    expect(err).toBeInstanceOf(ForgeError);
+    expect(err.code).toBe('unavailable');
+    expect(err.message).toBe('GitHub: GET repository failed (HTTP 500)');
+    for (const t of [...e.emu.minted, OWNER_TOKEN]) expect(JSON.stringify(err)).not.toContain(t);
+  });
+
+  it('maps rate limits, 404 and 5xx to their codes', async () => {
+    const e = await setup();
+    const path = /\/repos\/owner\/app$/;
+    e.emu.fail({ method: 'GET', path, status: 403, headers: { 'x-ratelimit-remaining': '0', 'x-ratelimit-reset': '1' }, body: { message: 'API rate limit exceeded' } });
+    expect(await codeOf(e.forge.defaultBranch(e.repo))).toBe('rate-limited');
+    e.emu.fail({ method: 'GET', path, status: 429, body: { message: 'slow down' } });
+    expect(await codeOf(e.forge.defaultBranch(e.repo))).toBe('rate-limited');
+    e.emu.fail({ method: 'GET', path, status: 404 });
+    expect(await codeOf(e.forge.defaultBranch(e.repo))).toBe('not-found');
+    e.emu.fail({ method: 'GET', path, status: 502 });
+    expect(await codeOf(e.forge.defaultBranch(e.repo))).toBe('unavailable');
+    await expect(e.forge.defaultBranch(e.repo)).resolves.toMatchObject({ name: 'main' });
+  });
+
+  it('retries a 5xx when retries are on (Octokit retry plugin, throttling on)', async () => {
+    const e = await setup({ forge: { retries: 1, throttle: true } });
+    e.emu.fail({ method: 'GET', path: /\/repos\/owner\/app$/, status: 502 });
+    await expect(e.forge.defaultBranch(e.repo)).resolves.toMatchObject({ name: 'main', sha: e.initial });
+  });
+
+  it('an uninstalled App fails closed and is looked up again next time', async () => {
+    const e = await setup();
+    e.emu.fail({ method: 'GET', path: /\/installation$/, status: 404 });
+    expect(await codeOf(e.forge.defaultBranch(e.repo))).toBe('not-found');
+    await expect(e.forge.defaultBranch(e.repo)).resolves.toMatchObject({ sha: e.initial });
+  });
+});
+
+describe('verifyUserSession (device-flow check)', () => {
+  it('accepts the App user token and returns login and ID', async () => {
+    const e = await setup();
+    await expect(e.forge.verifyUserSession(OWNER_TOKEN)).resolves.toEqual({ login: OWNER.login, id: OWNER.id });
+    expect(e.emu.calls.filter((c) => c.auth === 'user').map((c) => c.path)).toEqual(['/user']);
+  });
+
+  it('refuses a token that is not a GitHub App user token without calling GitHub', async () => {
+    const e = await setup();
+    for (const t of ['ghp_classicPersonalToken01', 'gho_oauthAppToken000001', 'github_pat_11ABC', 'ghs_installation0001', '', 'ghu_x y', 'ghu_a\nb']) {
+      e.emu.addUser(t || 'empty', { login: 'mallory', id: 6666 });
+      expect(await codeOf(e.forge.verifyUserSession(t))).toBe('bad-token');
+    }
+    expect(e.emu.calls).toHaveLength(0);
+  });
+
+  it('refuses an unknown or expired token, and any failure', async () => {
+    const e = await setup();
+    expect(await codeOf(e.forge.verifyUserSession('ghu_unknownToken00001'))).toBe('bad-token');
+    e.emu.fail({ method: 'GET', path: /^\/user$/, status: 502 });
+    expect(await codeOf(e.forge.verifyUserSession(OWNER_TOKEN))).toBe('bad-token');
+  });
+
+  it('refuses a token GitHub says belongs to another OAuth client', async () => {
+    const e = await setup({ forge: { clientId: 'Iv23liSOMEONEELSE' } });
+    expect(await codeOf(e.forge.verifyUserSession(OWNER_TOKEN))).toBe('bad-token');
+  });
+
+  it('never sends the user token anywhere but GET /user', async () => {
+    const e = await setup();
+    await e.forge.verifyUserSession(OWNER_TOKEN);
+    await openPr(e);
+    expect(e.emu.calls.filter((c) => c.auth === 'user')).toEqual([{ method: 'GET', path: '/user', auth: 'user' }]);
+    for (const l of e.emu.gitLog) expect(l.token).not.toBe(OWNER_TOKEN);
+  });
+});
+
+describe('branchRules and probeRefCreate against the shipped rulesets', () => {
+  it('ruleset 1 on the default branch: PR, one approval, code owner, no App bypass', async () => {
+    const e = await setup();
+    await expect(e.forge.branchRules(e.repo, 'main')).resolves.toEqual({
+      requiresPR: true,
+      approvals: 1,
+      codeOwnerReview: true,
+      appCanBypass: false,
+    });
+  });
+
+  it('factory/** has no pull-request rule (ruleset 2 excludes it)', async () => {
+    const e = await setup();
+    await expect(e.forge.branchRules(e.repo, 'factory/ASF-1-x')).resolves.toMatchObject({ requiresPR: false });
+  });
+
+  it('reports an App bypass in either mode', async () => {
+    for (const mode of ['always', 'pull_request'] as const) {
+      const e = await setup();
+      e.emu.setRulesets(e.repo, withBypass(loadShippedRulesets(), mode, e.emu.appId));
+      await expect(e.forge.branchRules(e.repo, 'main')).resolves.toMatchObject({ appCanBypass: true });
+      await e.cleanup();
+      env = null;
+    }
+  });
+
+  it('an unreadable ruleset reports the bypass as unknown (null), not as "no bypass"', async () => {
+    const e = await setup();
+    e.emu.fail({ method: 'GET', path: /\/rulesets\/\d+$/, status: 404 });
+    await expect(e.forge.branchRules(e.repo, 'main')).resolves.toMatchObject({ requiresPR: true, appCanBypass: null });
+  });
+
+  it('no rulesets: nothing required', async () => {
+    const e = await setup({ rulesets: [] });
+    await expect(e.forge.branchRules(e.repo, 'main')).resolves.toEqual({
+      requiresPR: false,
+      approvals: 0,
+      codeOwnerReview: false,
+      appCanBypass: false,
+    });
+  });
+
+  it('the probe is refused by ruleset 2 and leaves no ref', async () => {
+    const e = await setup();
+    expect(await e.forge.probeRefCreate(e.repo, `asf-probe-${randomUUID()}`)).toBe('refused');
+    expect(await e.forge.probeRefCreate(e.repo, 'session/ASF-1')).toBe('refused');
+  });
+
+  it('without ruleset 2 the probe reports created and deletes the ref', async () => {
+    const e = await setup({ rulesets: loadShippedRulesets().filter((r) => r.id !== 2) });
+    const ref = `asf-probe-${randomUUID()}`;
+    expect(await e.forge.probeRefCreate(e.repo, ref)).toBe('created');
+    expect(await e.emu.branchSha(e.repo, ref)).toBeNull();
+  });
+
+  it('a probe that cannot run throws instead of reading as refused', async () => {
+    const e = await setup({ rulesets: [] });
+    e.emu.fail({ method: 'POST', path: /\/git\/refs$/, status: 500 });
+    expect(await codeOf(e.forge.probeRefCreate(e.repo, 'asf-probe-a'))).toBe('unavailable');
+    e.emu.fail({ method: 'POST', path: /\/git\/refs$/, status: 422, body: { message: 'Reference already exists' } });
+    expect(await codeOf(e.forge.probeRefCreate(e.repo, 'asf-probe-b'))).toBe('unavailable');
+    expect(await codeOf(e.forge.probeRefCreate(e.repo, 'bad..name'))).toBe('not-found');
+  });
+
+  it('never probes inside factory/**', async () => {
+    const e = await setup({ rulesets: [] });
+    expect(await e.forge.probeRefCreate(e.repo, 'factory/x')).toBe('refused');
+    expect(e.emu.calls.filter((c) => c.method === 'POST')).toHaveLength(0);
+  });
+});
+
+describe('push', () => {
+  it('refuses outside factory/** before any call, and the server would refuse too', async () => {
+    const e = await setup();
+    const { gitDir } = await e.forge.mirror(e.repo);
+    const c = await commitFiles(gitDir, { parent: e.initial, files: { 'x.txt': 'x\n' }, message: 'x' });
+    const calls = e.emu.calls.length;
+    const gitCalls = e.emu.gitLog.length;
+    for (const b of ['main', 'session/ASF-1', 'factory/', 'factory/../main', 'factory/a..b', 'factory/x.lock', 'factory/.hidden', 'factory/a b', 'factory/a:b']) {
+      expect(await codeOf(e.forge.push(e.repo, gitDir, c, b, null))).toBe('refused-branch');
+    }
+    expect(e.emu.calls.length).toBe(calls);
+    expect(e.emu.gitLog.length).toBe(gitCalls);
+    // Defence in depth: the transport's plain push to a protected branch is refused by the server.
+    const o = resolveOptions({ appId: e.emu.appId, privateKey: e.emu.privateKey, mirrorRoot: e.mirrorRoot, gitBaseUrl: e.emu.gitUrl });
+    const token = e.emu.minted[0] as string;
+    expect(await new GitTransport(o).push(e.repo, gitDir, c, 'session/ASF-1', token)).toBe('rejected-other');
+    expect(await e.emu.branchSha(e.repo, 'session/ASF-1')).toBeNull();
+  });
+
+  it('a non-fast-forward the transport meets is reported, and the branch is unchanged', async () => {
+    const e = await setup();
+    const { gitDir, c, branch } = await openPr(e);
+    const sideways = await commitFiles(gitDir, { parent: e.initial, files: { 'y.txt': 'y\n' }, message: 'y' });
+    const o = resolveOptions({ appId: e.emu.appId, privateKey: e.emu.privateKey, mirrorRoot: e.mirrorRoot, gitBaseUrl: e.emu.gitUrl });
+    const token = e.emu.minted[0] as string;
+    expect(await new GitTransport(o).push(e.repo, gitDir, sideways, branch, token)).toBe('rejected-non-fast-forward');
+    expect(await e.emu.branchSha(e.repo, branch)).toBe(c);
+  });
+
+  it('records the App as the pusher of its branches and the person as the pusher of theirs', async () => {
+    const e = await setup();
+    const { branch } = await openPr(e);
+    await e.emu.pushAs(e.repo, 'session/ASF-2', OWNER.id, { 'z.txt': 'z\n' });
+    const rows = await e.forge.listBranches(e.repo);
+    expect(rows.find((b) => b.name === branch)?.authorId).toBe(e.emu.botId);
+    expect(rows.find((b) => b.name === 'session/ASF-2')?.authorId).toBe(OWNER.id);
+    expect(rows.find((b) => b.name === 'main')?.authorId).toBe(OWNER.id);
+  });
+
+  it('falls back to the commit author when activity is unreadable', async () => {
+    const e = await setup();
+    e.emu.fail({ method: 'GET', path: /\/activity$/, status: 403, body: { message: 'Resource not accessible by integration' } });
+    const rows = await e.forge.listBranches(e.repo);
+    expect(rows).toEqual([{ name: 'main', sha: e.initial, authorId: null }]);
+  });
+});
+
+describe('mirror and readProtected', () => {
+  it('re-applies hooks off when the mirror config was changed', async () => {
+    const e = await setup();
+    const { gitDir } = await e.forge.mirror(e.repo);
+    await writeFile(join(gitDir, 'config'), '[core]\n\tbare = true\n\thooksPath = hooks\n');
+    await e.forge.mirror(e.repo);
+    const raw = await git(['config', '--file', join(gitDir, 'config'), '--get', 'core.hooksPath']);
+    expect(raw.stdout.trim()).toBe('/dev/null');
+  });
+
+  it('reads bytes exactly; a path that is not a tree path is null', async () => {
+    const bin = '\u0000ÿ binary';
+    const e = await setup({ files: { 'a.bin': bin, '.factory/factory.yaml': 'x: 1\n' } });
+    const { commit, files } = await e.forge.readProtected(e.repo, ['a.bin', '.factory/factory.yaml', '../etc/passwd', '/abs', 'a/./b', '.factory']);
+    expect(commit).toBe(e.initial);
+    expect(files.get('a.bin')?.equals(Buffer.from(bin))).toBe(true);
+    expect(files.get('.factory/factory.yaml')?.toString()).toBe('x: 1\n');
+    expect(files.get('../etc/passwd')).toBeNull();
+    expect(files.get('/abs')).toBeNull();
+    expect(files.get('a/./b')).toBeNull();
+    expect(files.get('.factory')).toBeNull();
+  });
+});
+
+describe('pull requests, checks, reviews, merge', () => {
+  it('only opens pull requests from factory/**', async () => {
+    const e = await setup();
+    await e.emu.pushAs(e.repo, 'session/ASF-2', OWNER.id, { 'z.txt': 'z\n' });
+    expect(await codeOf(e.forge.openOrUpdatePR(e.repo, { branch: 'session/ASF-2', title: 't', body: '' }))).toBe('refused-branch');
+  });
+
+  it('cuts text to GitHub limits instead of failing', async () => {
+    const e = await setup();
+    const { gitDir } = await e.forge.mirror(e.repo);
+    const c = await commitFiles(gitDir, { parent: e.initial, files: { 'q.txt': 'q\n' }, message: 'q' });
+    const branch = 'factory/ASF-4-long';
+    await e.forge.push(e.repo, gitDir, c, branch, null);
+    const pr = await e.forge.openOrUpdatePR(e.repo, { branch, title: 'T'.repeat(400), body: 'b' });
+    expect(e.emu.prText(e.repo, pr.number).title).toHaveLength(256);
+    await e.forge.setStatus(e.repo, c, 'factory/verify', 'pending', 'd'.repeat(500));
+    expect(e.emu.statusDescriptions(e.repo, c)).toEqual(['d'.repeat(140)]);
+  });
+
+  it('merges check runs and statuses per name, latest run wins, the worse of a clash wins', async () => {
+    const e = await setup();
+    const { c } = await openPr(e);
+    e.emu.addCheckRun(e.repo, c, 'ci', 'completed', 'failure');
+    e.emu.addCheckRun(e.repo, c, 'ci', 'completed', 'success');
+    e.emu.addCheckRun(e.repo, c, 'lint', 'in_progress', null);
+    e.emu.addCheckRun(e.repo, c, 'docs', 'completed', 'skipped');
+    e.emu.addCheckRun(e.repo, c, 'e2e', 'completed', 'timed_out');
+    e.emu.addStatus(e.repo, c, 'legacy', 'success');
+    e.emu.addStatus(e.repo, c, 'legacy', 'error');
+    e.emu.addStatus(e.repo, c, 'e2e', 'success');
+    expect(await e.forge.checks(e.repo, c)).toEqual([
+      { name: 'ci', status: 'success' },
+      { name: 'docs', status: 'neutral' },
+      { name: 'e2e', status: 'failure' },
+      { name: 'legacy', status: 'failure' },
+      { name: 'lint', status: 'pending' },
+    ]);
+    expect(await codeOf(e.forge.checks(e.repo, 'main'))).toBe('not-found');
+  });
+
+  it('reviews: dismissed counts as commented, drafts are dropped', async () => {
+    const e = await setup();
+    const { c, n } = await openPr(e);
+    e.emu.addReview(e.repo, n, { authorId: OWNER.id, state: 'DISMISSED', commitSha: c, body: '' });
+    e.emu.addReview(e.repo, n, { authorId: OWNER.id, state: 'PENDING', commitSha: c, body: 'draft' });
+    e.emu.addReview(e.repo, n, { authorId: OWNER.id, state: 'APPROVED', commitSha: c, body: 'ok' });
+    const rows = await e.forge.reviews(e.repo, n);
+    expect(rows.map((r) => r.state)).toEqual(['commented', 'approved']);
+    expect(rows[1]).toMatchObject({ authorId: OWNER.id, commitSha: c, body: 'ok' });
+  });
+
+  it('GitHub refuses the merge without the code owner on the head; the adapter reports not-mergeable', async () => {
+    const e = await setup();
+    const { gitDir, c, branch, n } = await openPr(e);
+    expect(await codeOf(e.forge.merge(e.repo, n, c, 'ASF-9: t'))).toBe('not-mergeable');
+    e.emu.addUser('ghu_someoneElse000001', { login: 'someone', id: 2002 });
+    e.emu.addReview(e.repo, n, { authorId: 2002, state: 'APPROVED', commitSha: c, body: '' });
+    expect(await codeOf(e.forge.merge(e.repo, n, c, 'ASF-9: t'))).toBe('not-mergeable');
+    e.emu.addReview(e.repo, n, { authorId: OWNER.id, state: 'APPROVED', commitSha: c, body: '' });
+    const c2 = await commitFiles(gitDir, { parent: c, files: { 'c.txt': 'c\n' }, message: 'fix' });
+    await e.forge.push(e.repo, gitDir, c2, branch, c);
+    // The owner's approval is on the old head.
+    expect(await codeOf(e.forge.merge(e.repo, n, c2, 'ASF-9: t'))).toBe('not-mergeable');
+    e.emu.addReview(e.repo, n, { authorId: OWNER.id, state: 'APPROVED', commitSha: c2, body: '' });
+    const { sha } = await e.forge.merge(e.repo, n, c2, 'ASF-9: t');
+    expect((await e.forge.defaultBranch(e.repo)).sha).toBe(sha);
+    const pr = await e.forge.getPR(e.repo, n);
+    expect(pr).toMatchObject({ state: 'merged', headSha: c2, baseSha: e.initial });
+  });
+
+  it('a head that moves between the check and the merge is head-mismatch (GitHub 409)', async () => {
+    const e = await setup();
+    const { c, n } = await openPr(e);
+    e.emu.fail({ method: 'PUT', path: /\/merge$/, status: 409, body: { message: 'Head branch was modified.' } });
+    expect(await codeOf(e.forge.merge(e.repo, n, c, 't'))).toBe('head-mismatch');
+  });
+
+  it('listOpenPRs pages through every open pull request', async () => {
+    const e = await setup();
+    const a = await openPr(e, { 'a1.txt': '1\n' });
+    const b = await openPr(e, { 'a2.txt': '2\n' });
+    const c = await openPr(e, { 'a3.txt': '3\n' });
+    const prs = await e.forge.listOpenPRs(e.repo);
+    expect(prs.map((p) => p.number).sort()).toEqual([a.n, b.n, c.n].sort());
+    expect(prs.every((p) => p.authorId === e.emu.botId && p.baseSha === e.initial)).toBe(true);
+  });
+
+  it('installation reports what the App holds, including permissions the check must refuse', async () => {
+    const e = await setup();
+    e.emu.setPermissions(e.repo, { contents: 'write', administration: 'write', workflows: 'write', metadata: 'read' });
+    await expect(e.forge.installation(e.repo)).resolves.toEqual({
+      permissions: { contents: 'write', administration: 'write', workflows: 'write', metadata: 'read' },
+      ownerId: OWNER.id,
+      private: true,
+    });
+  });
+});
+
+describe('options', () => {
+  const base = { appId: 1, privateKey: '-----BEGIN RSA PRIVATE KEY-----', mirrorRoot: '/tmp/m' };
+  it('refuses plain http off loopback, credentials in URLs and config-changing git variables', () => {
+    expect(() => resolveOptions({ ...base, apiBaseUrl: 'http://example.com' })).toThrow(TypeError);
+    expect(() => resolveOptions({ ...base, gitBaseUrl: 'https://u:p@github.com' })).toThrow(TypeError);
+    expect(() => resolveOptions({ ...base, gitBaseUrl: 'file:///tmp/x' })).toThrow(TypeError);
+    expect(() => resolveOptions({ ...base, gitEnv: { GIT_CONFIG_GLOBAL: '/tmp/evil' } })).toThrow(TypeError);
+    expect(() => resolveOptions({ ...base, gitEnv: { GIT_SSH_COMMAND: 'x' } })).toThrow(TypeError);
+    expect(() => resolveOptions({ ...base, userTokenPrefixes: [''] })).toThrow(TypeError);
+    expect(() => resolveOptions({ ...base, appId: 0 })).toThrow(TypeError);
+    expect(() => resolveOptions({ ...base, privateKey: 'nope' })).toThrow(TypeError);
+    expect(resolveOptions({ ...base, gitBaseUrl: 'http://127.0.0.1:9/', gitEnv: { HTTPS_PROXY: 'http://p' } })).toMatchObject({
+      gitBaseUrl: 'http://127.0.0.1:9',
+      apiBaseUrl: 'https://api.github.com',
+      gitEnv: { HTTPS_PROXY: 'http://p' },
+    });
+  });
+
+  it('constructs without touching the network', () => {
+    expect(new GitHubForge({ ...base })).toBeInstanceOf(GitHubForge);
+  });
+});
