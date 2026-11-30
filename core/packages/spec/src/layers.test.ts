@@ -1,0 +1,521 @@
+// The layers on variants of the v0.1 files: schema, resolve, guardrails and the subset rows.
+import { formatSpecProblem } from '@asf/api';
+import { stringify } from 'yaml';
+import { describe, expect, it } from 'vitest';
+import type { Lane } from './generated/factory.js';
+import { validateFactory } from './loader.js';
+import { filesOf } from './testing/tree-files.js';
+import type { V01Docs } from './testing/v01.js';
+import { v01Docs, v01Files } from './testing/v01.js';
+
+const target = { commit: 'b'.repeat(40), controlRepo: { owner: 'octocat', name: 'control' } };
+
+function run(files: Map<string, Buffer | null>) {
+  return validateFactory(files, target);
+}
+const rulesOf = (files: Map<string, Buffer | null>) => run(files).problems.map((p) => p.rule);
+const briefs = (files: Map<string, Buffer | null>) => run(files).problems.map((p) => `${p.file}:${p.line} ${p.rule}`);
+
+function agentFile(spec: Record<string, unknown>, body = 'Do the work.\n', name = 'helper'): string {
+  return `---\n${stringify({ apiVersion: 'asf.dev/v1alpha1', kind: 'Agent', metadata: { name }, spec })}---\n${body}`;
+}
+
+describe('schema layer', () => {
+  const factoryText = (extra: string) =>
+    `apiVersion: asf.dev/v1alpha1\nkind: Factory\nmetadata: { name: owner }\nspec:\n${extra}`;
+
+  it('refuses an unknown key at its line, and stops before later layers', () => {
+    const files = v01Files(undefined, {
+      '.factory/factory.yaml': factoryText(
+        '  runners:\n    default:\n      harness: { type: claude-code, version: "1" }\n      model: tier/coding-mid\n      cpu: 2\n  lanes:\n    x: { triggers: [session] }\n',
+      ),
+    });
+    expect(briefs(files)).toEqual(['.factory/factory.yaml:9 schema.unknown-key']);
+  });
+
+  it('maps the main ajv keywords to rules', () => {
+    const cases: [string, string][] = [
+      ['apiVersion: asf.dev/v2\nkind: Factory\nmetadata: { name: o }\nspec: { runners: { default: { harness: { type: claude-code, version: "1" }, model: tier/a } }, lanes: { a: { triggers: [session] } } }\n', 'schema.const'],
+      ['apiVersion: asf.dev/v1alpha1\nkind: Factory\nmetadata: { name: o }\nspec: { lanes: { a: { triggers: [session] } } }\n', 'schema.required'],
+      [factoryText('  runners: { default: { harness: { type: claude-code, version: "1" }, model: tier/a }, Deep: { harness: { type: x, version: "1" }, model: tier/a } }\n  lanes: { a: { triggers: [session] } }\n'), 'schema.name'],
+      [factoryText('  runners: { default: { harness: { type: claude-code, version: "^1" }, model: tier/a } }\n  lanes: { a: { triggers: [session] } }\n'), 'schema.pattern'],
+      [factoryText('  runners: { default: { harness: { type: claude-code, version: "1" }, model: tier/a } }\n  lanes: { a: { triggers: [request] } }\n'), 'schema.required'],
+      [factoryText('  runners: { default: { harness: { type: claude-code, version: "1" }, model: tier/a } }\n  lanes: { a: { triggers: [session] } }\n  apps: { a: { repo: "git@github.com:o/r" } }\n'), 'schema.any-of'],
+      [factoryText('  runners: { default: { harness: { type: claude-code, version: "1" }, model: tier/a, limits: { maxTurns: 0 } } }\n  lanes: { a: { triggers: [session] } }\n'), 'schema.range'],
+      [factoryText('  runners: { default: { harness: { type: claude-code, version: "1" }, model: tier/a } }\n  lanes: { a: { triggers: [nightly], agent: core:implementer } }\n'), 'schema.enum'],
+    ];
+    for (const [text, rule] of cases) {
+      expect(rulesOf(v01Files(undefined, { '.factory/factory.yaml': text })), text).toEqual([rule]);
+    }
+  });
+
+  it('masks a secret quoted from a manifest value', () => {
+    const token = `ghp_${'A'.repeat(36)}`;
+    const files = v01Files((d) => {
+      d.factory.spec.apps = { 'my-app': { repo: `https://github.com/o/r?t=${token}` } };
+    });
+    const out = run(files).problems.map(formatSpecProblem).join('\n');
+    expect(out).toContain('schema.any-of');
+    expect(out).not.toContain(token);
+  });
+
+  it('refuses an agent file without frontmatter', () => {
+    const files = v01Files(undefined, { '.factory/agents/helper.md': 'just text' });
+    expect(briefs(files)).toEqual(['.factory/agents/helper.md:1 parse.frontmatter']);
+  });
+});
+
+describe('resolve layer', () => {
+  it('refuses a missing factory.yaml and a listed policy with no file', () => {
+    expect(rulesOf(v01Files(undefined, { '.factory/factory.yaml': null }))).toContain('resolve.missing-file');
+    expect(rulesOf(v01Files(undefined, { '.factory/policies/local.yaml': null }))).toContain('resolve.ref-dangling');
+  });
+
+  it('checks references against the built-in core pack and declared packs', () => {
+    expect(
+      rulesOf(
+        v01Files((d) => {
+          (d.factory.spec.lanes.development as Lane).intake = 'core:triager';
+        }),
+      ),
+    ).toContain('resolve.ref-dangling');
+    expect(
+      rulesOf(
+        v01Files((d) => {
+          (d.factory.spec.lanes.development as Lane).intake = 'tools:triage';
+        }),
+      ),
+    ).toContain('resolve.pack-unknown');
+    expect(
+      rulesOf(
+        v01Files((d) => {
+          d.factory.spec.packs = {};
+        }),
+      ),
+    ).toEqual(['resolve.pack-unknown', 'resolve.pack-unknown']);
+  });
+
+  it('checks names, listed policies and agent files', () => {
+    expect(
+      rulesOf(
+        v01Files((d) => {
+          d.policy.metadata.name = 'other';
+        }),
+      ),
+    ).toEqual(['resolve.name-mismatch']);
+    const extra = stringify({ ...v01Docs().policy, metadata: { name: 'extra' } });
+    expect(rulesOf(v01Files(undefined, { '.factory/policies/extra.yaml': extra }))).toContain('resolve.policy-unlisted');
+    const agentRules = rulesOf(
+      v01Files(undefined, { '.factory/agents/helper.md': agentFile({ runner: 'fast', skills: ['missing'] }, '\n') }),
+    );
+    expect(agentRules).toEqual(
+      expect.arrayContaining(['resolve.agent-body', 'resolve.runner-unknown', 'resolve.ref-dangling']),
+    );
+    const extending = rulesOf(
+      v01Files(undefined, { '.factory/agents/helper.md': agentFile({ extends: 'core:implementer' }, '') }),
+    );
+    expect(extending).not.toContain('resolve.agent-body');
+  });
+
+  it('refuses files that break the layout and notes files outside it', () => {
+    const report = run(v01Files(undefined, { '.factory/policies/local.yml': 'x: 1', '.factory/README.md': '# hi' }));
+    expect(report.problems.map((p) => p.rule)).toEqual(['resolve.unexpected-file']);
+    expect(report.notices.map((n) => `${n.file} ${n.rule}`)).toContain('.factory/README.md ignored-file');
+  });
+});
+
+describe('guardrails layer', () => {
+  it('accepts settings equal to their ceilings', () => {
+    const files = v01Files((d) => {
+      d.factory.spec.runners.default.limits = { maxTurns: 80, timeoutMinutes: 60 };
+      (d.factory.spec.lanes.development as Lane).maxOpenPRs = 3;
+    });
+    expect(run(files).problems).toEqual([]);
+  });
+
+  it('refuses settings above a ceiling (checked, never clamped)', () => {
+    const files = v01Files((d) => {
+      d.factory.spec.runners.default.limits = { maxTurns: 81, timeoutMinutes: 61 };
+      (d.factory.spec.lanes.development as Lane).maxOpenPRs = 4;
+      (d.factory.spec.lanes.attended as Lane).maxOpenPRs = 5;
+    });
+    expect(rulesOf(files)).toEqual([
+      'guardrail.ceiling-max-turns',
+      'guardrail.ceiling-timeout',
+      'guardrail.ceiling-max-open-prs',
+      'guardrail.ceiling-max-open-prs',
+    ]);
+    expect(run(files).problems.every((p) => p.file === '.factory/factory.yaml' && p.line !== null)).toBe(true);
+    expect(run(files).config).toBeNull();
+  });
+
+  it('refuses a model tier outside ceilings.models or missing from the model map', () => {
+    expect(
+      rulesOf(
+        v01Files((d) => {
+          d.factory.spec.runners.default.model = 'tier/coding-high';
+          d.models.tiers['tier/coding-high'] = 'model-b';
+        }),
+      ),
+    ).toEqual(['guardrail.ceiling-models']);
+    expect(
+      rulesOf(
+        v01Files((d) => {
+          d.models.tiers = { 'tier/other': 'model-b' };
+        }),
+      ),
+    ).toEqual(['guardrail.model-unmapped']);
+  });
+
+  it('gates every app in a local policy and only listed apps', () => {
+    expect(
+      rulesOf(
+        v01Files((d) => {
+          d.factory.spec.apps = { 'my-app': { repo: '.' }, web: { repo: 'https://github.com/octocat/web' } };
+        }),
+      ),
+    ).toEqual(['guardrail.app-ungated']);
+    expect(
+      rulesOf(
+        v01Files((d) => {
+          d.policy.spec.apps = { 'my-app': { triggers: ['request'] }, ghost: { triggers: ['request'] } };
+          d.policy.spec.areas = [{ apps: ['phantom'], paths: ['db/**'], maxTier: 'full-review' }];
+        }),
+      ),
+    ).toEqual(['guardrail.app-unknown', 'guardrail.app-unknown']);
+  });
+
+  it('refuses two apps on the same repo', () => {
+    const files = v01Files((d) => {
+      d.factory.spec.apps = {
+        a: { repo: 'https://github.com/octocat/web' },
+        b: { repo: 'https://github.com/Octocat/web.git' },
+      };
+      d.policy.spec.apps = { a: { triggers: ['request'] }, b: { triggers: ['request'] } };
+    });
+    expect(rulesOf(files)).toEqual(['guardrail.app-repo-duplicate']);
+  });
+});
+
+type Edit = (d: V01Docs) => void;
+const lanes = (d: V01Docs) => d.factory.spec.lanes as Record<string, Lane>;
+
+// One case per §9 "Refused" entry: the edit, then a fragment of the refusal message.
+const REFUSED: [string, Edit, string][] = [
+  [
+    'other runners',
+    (d) => {
+      d.factory.spec.runners.fast = { harness: { type: 'claude-code', version: '1' }, model: 'tier/coding-mid' };
+    },
+    'one runner',
+  ],
+  [
+    'limits.maxBudgetUsd',
+    (d) => {
+      d.factory.spec.runners.default.limits = { maxTurns: 60, timeoutMinutes: 45, maxBudgetUsd: 5 };
+    },
+    'no dollar count',
+  ],
+  [
+    'ceilings.maxBudgetUsd',
+    (d) => {
+      d.policy.spec.ceilings = { ...d.policy.spec.ceilings, maxBudgetUsd: 5 };
+    },
+    'no dollar count',
+  ],
+  [
+    'an empty sandbox block',
+    (d) => {
+      d.factory.spec.runners.default.sandbox = {};
+    },
+    'decision 55',
+  ],
+  [
+    'sandbox egress open',
+    (d) => {
+      d.factory.spec.runners.default.sandbox = { egress: 'open' };
+    },
+    'decision 55',
+  ],
+  ['ceilings.egress', (d) => void Object.assign(d.policy.spec.ceilings ?? {}, { egress: 'open' }), 'decision 55'],
+  ['ceilings.allowHosts', (d) => void Object.assign(d.policy.spec.ceilings ?? {}, { allowHosts: ['a.com'] }), 'decision 55'],
+  ['ceilings.isolation', (d) => void Object.assign(d.policy.spec.ceilings ?? {}, { isolation: 'vm' }), 'decision 55'],
+  ['ceilings.tools', (d) => void Object.assign(d.policy.spec.ceilings ?? {}, { tools: ['github'] }), 'no tools'],
+  [
+    'another lane trigger',
+    (d) => {
+      lanes(d).development = { ...(lanes(d).development as Lane), triggers: ['request', 'backlog'] };
+    },
+    'trigger backlog',
+  ],
+  [
+    'request and session in one lane',
+    (d) => {
+      lanes(d).development = { ...(lanes(d).development as Lane), triggers: ['request', 'session'] };
+      delete lanes(d).attended;
+    },
+    'separate lanes',
+  ],
+  [
+    'another policy trigger',
+    (d) => {
+      d.policy.spec.apps = { 'my-app': { triggers: ['request', 'alert'] } };
+    },
+    'trigger alert',
+  ],
+  [
+    'a second request lane',
+    (d) => {
+      lanes(d).more = structuredClone(lanes(d).development as Lane);
+    },
+    'a second request lane',
+  ],
+  [
+    'a request lane not named development',
+    (d) => {
+      lanes(d).work = structuredClone(lanes(d).development as Lane);
+      delete lanes(d).development;
+    },
+    'named work',
+  ],
+  [
+    'another agent',
+    (d) => {
+      (lanes(d).development as Lane).agent = 'core:reviewer';
+    },
+    'uses core:implementer',
+  ],
+  [
+    'a session lane with an agent',
+    (d) => {
+      (lanes(d).attended as Lane).agent = 'core:implementer';
+    },
+    "owner's own agent",
+  ],
+  [
+    'a second policies entry',
+    (d) => {
+      d.factory.spec.policies = ['local', 'team'];
+    },
+    'reads only',
+  ],
+  [
+    'a pack policy',
+    (d) => {
+      d.factory.spec.policies = ['core:baseline', 'local'];
+    },
+    'no pack policy',
+  ],
+  [
+    'another pack',
+    (d) => {
+      d.factory.spec.packs = { ...d.factory.spec.packs, extra: { git: 'https://github.com/x/extra', ref: 'v1.0.0' } };
+    },
+    'fetches no pack',
+  ],
+  [
+    'apps.*.path',
+    (d) => {
+      d.factory.spec.apps = { 'my-app': { repo: '.', path: 'web' } };
+    },
+    'whole repos',
+  ],
+  [
+    'apps.*.environment',
+    (d) => {
+      d.factory.spec.apps = { 'my-app': { repo: '.', environment: 'dev.json' } };
+    },
+    'no app environment',
+  ],
+  [
+    'a repo off GitHub',
+    (d) => {
+      d.factory.spec.apps = { 'my-app': { repo: 'https://gitlab.com/o/r' } };
+    },
+    'GitHub repos only',
+  ],
+  ['policy readers', (d) => void (d.policy.spec.apps = { 'my-app': { triggers: ['request'], readers: ['*'] } }), 'cross-app'],
+  [
+    'policy credentials',
+    (d) => void (d.policy.spec.apps = { 'my-app': { triggers: ['request'], credentials: ['npm'] } }),
+    'no credentials',
+  ],
+  ['levels', (d) => void (d.policy.spec.levels = { ship: ['@o/t'] }), 'decision 47'],
+  ['areas[].ship', (d) => void (d.policy.spec.areas = [{ paths: ['a/**'], ship: ['@o/t'] }]), 'decision 47'],
+  ['areas[].build', (d) => void (d.policy.spec.areas = [{ paths: ['a/**'], build: ['@o/t'] }]), 'decision 47'],
+  ['mergeTiers.autoMerge', (d) => void Object.assign(d.policy.spec.mergeTiers ?? {}, { autoMerge: {} }), 'auto-merge'],
+  ['history: full', (d) => void (d.policy.spec.dataBoundaries = { history: 'full' }), 'no git history'],
+  ['packs.allow', (d) => void (d.policy.spec.packs = { allow: ['https://github.com/x/*'] }), 'pack source'],
+  [
+    'another harness',
+    (d) => {
+      d.factory.spec.runners.default.harness.type = 'opencode';
+    },
+    'only claude-code',
+  ],
+  ['another provider', (d) => void (d.models.provider = 'other'), 'only anthropic'],
+  ['another plan', (d) => void (d.models.plan = 'api-key'), 'only seat'],
+];
+
+describe('subset layer: refused (unsupported-in-v0.1)', () => {
+  it.each(REFUSED)('%s', (_name, edit, fragment) => {
+    const problems = run(v01Files(edit)).problems;
+    const subset = problems.filter((p) => p.rule === 'unsupported-in-v0.1');
+    expect(subset.length, JSON.stringify(problems)).toBeGreaterThan(0);
+    expect(subset.map((p) => p.message).join('\n')).toContain(fragment);
+    expect(subset.every((p) => p.layer === 'subset' && p.line !== null)).toBe(true);
+  });
+
+  it('refuses local agents (and extends), local skills and reports the agent once', () => {
+    const files = v01Files(undefined, {
+      '.factory/agents/helper.md': agentFile({ extends: 'core:implementer', tools: ['github'] }, ''),
+      '.factory/skills/deploy/SKILL.md': '---\nname: deploy\ndescription: x\n---\nbody\n',
+      '.factory/skills/deploy/notes.txt': 'kept with the skill',
+    });
+    expect(briefs(files)).toEqual([
+      '.factory/agents/helper.md:2 unsupported-in-v0.1',
+      '.factory/skills/deploy/SKILL.md:1 unsupported-in-v0.1',
+    ]);
+  });
+});
+
+describe('subset layer: inert', () => {
+  it('notes raise ceilings and the lock, and accepts', () => {
+    const lock = stringify({
+      lockVersion: 1,
+      packs: {
+        core: {
+          git: 'https://github.com/asf-packs/core',
+          ref: 'v0.1.0',
+          commit: 'a'.repeat(40),
+          contentHash: `sha256:${'b'.repeat(64)}`,
+        },
+      },
+    });
+    const report = run(
+      v01Files(
+        (d) => {
+          Object.assign(d.policy.spec.ceilings ?? {}, { maxRaisedPerDay: 0, maxOpenRaised: 3 });
+        },
+        { '.factory/factory.lock': lock },
+      ),
+    );
+    expect(report.problems).toEqual([]);
+    const inert = report.notices.filter((n) => n.rule === 'inert-in-v0.1').map((n) => n.message);
+    expect(inert.join('\n')).toContain('maxRaisedPerDay');
+    expect(inert.join('\n')).toContain('maxOpenRaised');
+    expect(inert.join('\n')).toContain('factory.lock is not read');
+    expect(report.config).not.toBeNull();
+  });
+});
+
+describe('subset layer: required in v0.1', () => {
+  const REQUIRED: [string, Edit | null, Record<string, string | null>][] = [
+    ['the model map', null, { '.factory/models.yaml': null }],
+    [
+      'the local policy',
+      (d) => {
+        delete d.factory.spec.policies;
+      },
+      { '.factory/policies/local.yaml': null },
+    ],
+    [
+      'limits',
+      (d) => {
+        delete d.factory.spec.runners.default.limits;
+      },
+      {},
+    ],
+    [
+      'a request lane',
+      (d) => {
+        delete lanes(d).development;
+      },
+      {},
+    ],
+    [
+      'intake and maxOpenPRs on it',
+      (d) => {
+        lanes(d).development = { triggers: ['request'], agent: 'core:implementer' };
+      },
+      {},
+    ],
+    [
+      'apps',
+      (d) => {
+        delete d.factory.spec.apps;
+        delete d.policy.spec.apps;
+      },
+      {},
+    ],
+    [
+      'approveMerge.maxLines',
+      (d) => {
+        d.policy.spec.mergeTiers = { approveMerge: { require: ['factory/verify'] } };
+      },
+      {},
+    ],
+  ];
+  it.each(REQUIRED)('%s', (_name, edit, extra) => {
+    const rules = rulesOf(v01Files(edit ?? undefined, extra));
+    expect(rules).toContain('required-in-v0.1');
+    // Only requirements (and, with no policy, the ungated app); nothing refused as unsupported.
+    expect(rules.filter((r) => r !== 'required-in-v0.1' && r !== 'guardrail.app-ungated')).toEqual([]);
+  });
+});
+
+describe('effective configuration', () => {
+  it('resolves repos, fills unset ceilings from the settings, keeps areas with a tier', () => {
+    const report = run(
+      v01Files((d) => {
+        d.factory.spec.apps = { 'my-app': { repo: '.' }, web: { repo: 'https://github.com/octocat/web.git' } };
+        delete lanes(d).attended;
+        d.policy.spec = {
+          apps: { 'my-app': { triggers: ['request'] }, web: {} },
+          areas: [
+            { paths: ['db/**'], maxTier: 'full-review' },
+            { apps: ['web'], paths: ['docs/**'] },
+          ],
+        };
+      }),
+    );
+    expect(report.problems).toEqual([]);
+    const config = report.config;
+    expect(config?.apps).toEqual({
+      'my-app': { repo: { owner: 'octocat', name: 'control' } },
+      web: { repo: { owner: 'octocat', name: 'web' } },
+    });
+    expect(config?.attended).toBeNull();
+    expect(config?.policy).toEqual({
+      name: 'local',
+      apps: { 'my-app': { triggers: ['request'] }, web: { triggers: ['request'] } },
+      areas: [{ apps: null, paths: ['db/**'], maxTier: 'full-review' }],
+      approveMerge: null,
+      ceilings: { maxTurns: 60, timeoutMinutes: 45, maxOpenPRs: 2, models: ['tier/coding-mid'] },
+      deny: [],
+    });
+  });
+
+  it('has no config without a target, and none when refused', () => {
+    expect(validateFactory(v01Files()).config).toBeNull();
+    expect(run(v01Files((d) => void (d.models.plan = 'x'))).config).toBeNull();
+  });
+
+  it('formats problems as file:line rule-id message fix', () => {
+    const [p] = run(v01Files((d) => void (d.models.plan = 'x'))).problems;
+    expect(p && formatSpecProblem(p)).toMatch(/^\.factory\/models\.yaml:\d+ unsupported-in-v0\.1 'plan': .+ Set plan: seat\.$/);
+  });
+
+  it('reads a pack repo as a pack and refuses it', () => {
+    const files = filesOf({
+      'pack.yaml': stringify({
+        apiVersion: 'asf.dev/v1alpha1',
+        kind: 'Pack',
+        metadata: { name: 'kit' },
+        spec: { requires: { api: 'asf.dev/v1alpha1' } },
+      }),
+      'agents/a.md': agentFile({ extends: 'core:implementer' }, '', 'a'),
+    });
+    expect(rulesOf(files)).toEqual(['resolve.pack-extends', 'unsupported-in-v0.1']);
+  });
+});
