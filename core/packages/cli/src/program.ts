@@ -160,8 +160,8 @@ export function buildProgram(deps: CliDeps, setResult: (code: ExitCode) => void)
     .description('Open your own agent on the item’s session branch (local; not a service action)')
     .argument('<key>', 'the item key', parseKey)
     .option('--agent <name>', 'the agent to start', 'claude')
-    .option('--app <name>', 'the app (default: from this folder)')
-    .action(run(async (key: string, o: { agent?: string; app?: string }) => startCommand(deps, key, o)));
+    .option('--reviewed <commit>', 'take over a run branch after its check (arrives in v0.2; refused)')
+    .action(run(async (key: string, o: { agent: string; reviewed?: string }) => startCommand(deps, key, o)));
 
   program
     .command('up')

@@ -1,7 +1,7 @@
-// The two non-secret fields the CLI needs from the service config (plan §3): the GitHub App's
-// client ID (device flow) and the loopback API port. Nothing else is read or kept; the App's key
+// The non-secret fields the CLI needs from the service config (plan §3): the GitHub App's
+// client ID (device flow) and the loopback API and MCP ports. Nothing else is read or kept; the App's key
 // path and every other field stay with the service.
-import { API_URL_ENV, DEFAULT_PORTS, LOOPBACK_HOST } from '@asf/api';
+import { API_URL_ENV, DEFAULT_PORTS, LOOPBACK_HOST, MCP_PATH } from '@asf/api';
 import { parse } from 'yaml';
 import { z } from 'zod';
 import { CliError } from './errors.js';
@@ -12,7 +12,9 @@ export const CLIENT_ID_ENV = 'ASF_GITHUB_CLIENT_ID';
 
 const Picked = z.object({
   githubApp: z.object({ clientId: z.string().regex(/^[A-Za-z0-9._-]{1,100}$/) }).optional(),
-  ports: z.object({ api: z.number().int().min(1).max(65535) }).optional(),
+  ports: z
+    .object({ api: z.number().int().min(1).max(65535).optional(), mcp: z.number().int().min(1).max(65535).optional() })
+    .optional(),
 });
 type Picked = z.infer<typeof Picked>;
 
@@ -56,4 +58,10 @@ export async function githubClientId(
     throw new CliError(`no GitHub App client ID: run scripts/poc-setup.sh, or set ${CLIENT_ID_ENV}`);
   }
   return picked.githubApp.clientId;
+}
+
+/** The MCP door for `factory start`: the port in `service.yaml`, else the default. */
+export async function mcpUrl(homeDir: string): Promise<string> {
+  const picked = await readPicked(homeDir);
+  return `http://${LOOPBACK_HOST}:${picked.ports?.mcp ?? DEFAULT_PORTS.mcp}${MCP_PATH}`;
 }

@@ -1,6 +1,7 @@
 // Everything the commands touch outside their own logic, injected so each command runs against a
 // stub server, a temp home and fake prompts in tests. `bin.ts` builds the real set.
 import type { SpecApi } from '@asf/api';
+import type { StartDeps, StartOptions, StartOutcome } from '@asf/launcher';
 
 export interface Io {
   out(text: string): void;
@@ -28,23 +29,8 @@ export type DeviceFlow = (i: {
   onVerification: (v: DeviceVerification) => void;
 }) => Promise<DeviceFlowToken>;
 
-export interface LaunchRequest {
-  key: string;
-  agent: string;
-  /** Explicit `--app`; the launcher resolves it from the folder otherwise. */
-  app: string | null;
-  cwd: string;
-  homeDir: string;
-  apiUrl: string;
-  env: Readonly<Record<string, string | undefined>>;
-  out(text: string): void;
-  err(text: string): void;
-}
-
-/** The `factory start` launcher (WP-8). Returns the process exit code. */
-export interface Launcher {
-  start(r: LaunchRequest): Promise<number>;
-}
+/** The `factory start` launcher (WP-8's `factoryStart`); injected so tests use a fake. */
+export type StartSession = (opts: StartOptions, deps: StartDeps) => Promise<StartOutcome>;
 
 export interface CliDeps {
   io: Io;
@@ -61,7 +47,12 @@ export interface CliDeps {
   readHead(cwd: string): Promise<string | null>;
   deviceFlow: DeviceFlow;
   loadSpec(): Promise<SpecApi>;
-  loadLauncher(): Promise<Launcher>;
+  loadLauncher(): Promise<StartSession>;
+  /**
+   * The fixed kit start text for `factory start` (`CorePack.sessionKitText`). Interim source: the
+   * core pack's `kit/session.md` beside this checkout, until the `config` action serves it (request WP-8).
+   */
+  loadSessionKit(): Promise<string>;
   /** Runs a local script with inherited stdio; resolves to its exit code. */
   runScript(path: string, args: readonly string[]): Promise<number>;
   /** The `factory up` script (WP-16's `scripts/poc.sh`), or null when it cannot be found. */

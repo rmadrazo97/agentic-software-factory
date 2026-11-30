@@ -8,7 +8,7 @@ import { connect } from '../connect.js';
 import type { CliDeps } from '../deps.js';
 import { CliError, EXIT, type ExitCode } from '../errors.js';
 import { line, renderFactoryStatus } from '../render.js';
-import { apiUrl } from '../service-config.js';
+import { mcpUrl } from '../service-config.js';
 import { dropUserToken } from '../user-token.js';
 
 /** The largest `.factory/` file `validate` reads. */
@@ -63,26 +63,35 @@ export async function validateCommand(deps: CliDeps, path: string | undefined): 
   return EXIT.refused;
 }
 
-export const SUPPORTED_AGENTS = ['claude'] as const;
-
-export async function startCommand(deps: CliDeps, key: string, o: { agent?: string; app?: string }): Promise<ExitCode> {
-  const agent = o.agent ?? 'claude';
-  if (!(SUPPORTED_AGENTS as readonly string[]).includes(agent)) {
-    throw new CliError(`--agent ${agent} is not supported in v0.1 (supported: ${SUPPORTED_AGENTS.join(', ')})`);
-  }
-  const launcher = await deps.loadLauncher();
-  const code = await launcher.start({
-    key,
-    agent,
-    app: o.app ?? null,
-    cwd: deps.cwd,
-    homeDir: deps.homeDir,
-    apiUrl: await apiUrl(deps.homeDir, deps.env),
-    env: deps.env,
-    out: deps.io.out,
-    err: deps.io.err,
-  });
-  return code === 0 ? EXIT.ok : code === 1 ? EXIT.refused : EXIT.error;
+/**
+ * `start <key> --agent claude`: the local launcher (WP-8), not a service action. The launcher
+ * checks the item (accepted brief, no live run), the folder and the branch; the CLI gives it the
+ * read-only API client, the API token (the session-token HMAC key), the kit text and the MCP URL.
+ */
+export async function startCommand(
+  deps: CliDeps,
+  key: string,
+  o: { agent: string; reviewed?: string },
+): Promise<ExitCode> {
+  const { client, apiToken } = await connect(deps);
+  const kitText = await deps.loadSessionKit();
+  const start = await deps.loadLauncher();
+  const outcome = await start(
+    { key, agent: o.agent, ...(o.reviewed ? { reviewed: o.reviewed } : {}) },
+    {
+      api: client,
+      apiToken,
+      kitText,
+      mcpUrl: await mcpUrl(deps.homeDir),
+      cwd: deps.cwd,
+      env: deps.env,
+      now: deps.now,
+      out: deps.io.out,
+    },
+  );
+  if (!outcome.ok) throw new CliError(`start refused (${outcome.code}): ${outcome.message}`, EXIT.refused);
+  deps.io.out(`Session ended. Worktree ${outcome.worktree} on ${outcome.branch}.`);
+  return outcome.exitCode === 0 ? EXIT.ok : EXIT.refused;
 }
 
 /** How long `up` waits for the service to answer after the start-up script. */

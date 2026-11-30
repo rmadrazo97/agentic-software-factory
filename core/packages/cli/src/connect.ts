@@ -8,6 +8,8 @@ import { apiUrl } from './service-config.js';
 export interface Connection {
   url: string;
   client: ApiClient;
+  /** Passed on only to the launcher, as the session-token HMAC key; never printed. */
+  apiToken: string;
 }
 
 export async function readApiToken(homeDir: string): Promise<string> {
@@ -34,7 +36,7 @@ export async function connect(deps: CliDeps): Promise<Connection> {
       door: { kind: 'cli' },
       ...(deps.fetch ? { fetch: deps.fetch } : {}),
     });
-    return { url, client };
+    return { url, client, apiToken };
   } catch {
     throw new CliError(`the API URL ${url} is not http on loopback; refusing to send the API token there`);
   }

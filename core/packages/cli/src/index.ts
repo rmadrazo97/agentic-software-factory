@@ -1,5 +1,5 @@
 export { repoFromRemote, resolveApp } from './app.js';
-export type { CliDeps, DeviceFlow, DeviceFlowToken, DeviceVerification, Io, Launcher, LaunchRequest } from './deps.js';
+export type { CliDeps, DeviceFlow, DeviceFlowToken, DeviceVerification, Io, StartSession } from './deps.js';
 export { githubDeviceFlow } from './device-flow.js';
 export { CliError, EXIT, type ExitCode } from './errors.js';
 export { LocalFileError, readPrivateFile, writePrivateFile } from './local-files.js';

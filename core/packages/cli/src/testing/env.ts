@@ -4,7 +4,8 @@ import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { SpecApi } from '@asf/api';
-import type { CliDeps, DeviceFlow, Launcher, LaunchRequest } from '../deps.js';
+import type { StartDeps, StartOptions } from '@asf/launcher';
+import type { CliDeps, DeviceFlow, StartSession } from '../deps.js';
 import { main } from '../program.js';
 import { type StubServer, startStubServer } from './stub-server.js';
 
@@ -22,7 +23,7 @@ export interface TestEnv {
   prompts: string[];
   clock: { now: Date; advance(ms: number): void };
   deviceFlows: { clientId: string }[];
-  launches: LaunchRequest[];
+  launches: { opts: StartOptions; deps: StartDeps }[];
   scripts: { path: string; args: readonly string[] }[];
   run(...argv: string[]): Promise<number>;
   stdout(): string;
@@ -35,7 +36,7 @@ export interface TestEnvOptions {
   head?: string | null;
   deviceFlow?: DeviceFlow;
   spec?: SpecApi;
-  launcher?: Launcher;
+  launcher?: StartSession;
   upScript?: string | null;
   scriptExit?: number;
   writeServiceConfig?: boolean;
@@ -65,7 +66,7 @@ export async function makeTestEnv(o: TestEnvOptions = {}): Promise<TestEnv> {
     },
   };
   const deviceFlows: { clientId: string }[] = [];
-  const launches: LaunchRequest[] = [];
+  const launches: { opts: StartOptions; deps: StartDeps }[] = [];
   const scripts: { path: string; args: readonly string[] }[] = [];
   let tokenN = 0;
   const fakeFlow: DeviceFlow = async ({ clientId, onVerification }) => {
