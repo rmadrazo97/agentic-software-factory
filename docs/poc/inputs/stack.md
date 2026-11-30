@@ -1,11 +1,11 @@
 # PoC input: engineering stack and repo layout
 
-> Proposal, 2026-11-30, for the owner to accept. Builds on the values, ADRs 0001–0005, [architecture](../../architecture/model.md), [execution](../../architecture/execution.md), [factory as code](../../factory-as-code/README.md), [model access](../../model-access/README.md), [runtime](../../runtime/README.md), [telemetry](../../telemetry/README.md), [identity](../../identity/README.md), decisions 47 and L1–L4. Versions and licences read from the npm registry on 2026-11-30; other claims marked *(unverified)*.
+> Proposal, 2026-11-30, for the owner to accept. Inputs: values, ADRs, [architecture](../../architecture/model.md), [runtime](../../runtime/README.md), [identity](../../identity/README.md), [model access](../../model-access/README.md), [telemetry](../../telemetry/README.md), decisions 47 and L1–L4. Versions and licences read from npm on 2026-11-30; other claims marked *(unverified)*.
 
 ## Summary
 - **TypeScript on Node 22, pnpm workspaces**, in a top-level `core/` folder, one package per component or seam.
 - **Each seam has one PoC adapter:** `local-user` sandbox, `claude-code` harness, GitHub App forge (not a PAT), `seat` model route, Postgres (not SQLite), OTel with an optional exporter.
-- **Tests:** unit, a shared contract suite per seam that adapters and fakes both pass, end to end with a fake harness and fake forge, GitHub Actions. No CI job holds the owner's seat.
+- **Tests:** unit, one contract suite per seam for adapters and fakes, end to end with fakes, GitHub Actions; no CI job holds the owner's seat.
 - **Owner:** a one-time setup script, then `pnpm poc` daily.
 
 ## 1. Language and libraries
@@ -18,15 +18,15 @@
 | Job | Library | Licence | Version |
 |---|---|---|---|
 | MCP door | `@modelcontextprotocol/sdk` (reference SDK; Zod 3.25 or 4) | MIT | 1.32 |
-| GitHub | `@octokit/app`, `@octokit/rest`, retry and throttling plugins (GitHub-maintained) | MIT | 16.1, 22.0 |
-| Tracing | `@opentelemetry/api`, `sdk-trace-node`, `exporter-trace-otlp-proto` (exporter still 0.x) | Apache-2.0 | 1.10, 2.12, 0.301 |
+| GitHub | `@octokit/app`, `@octokit/rest`, retry, throttling plugins | MIT | 16.1, 22.0 |
+| Tracing | `@opentelemetry/api`, `sdk-trace-node`, `exporter-trace-otlp-proto` (0.x) | Apache-2.0 | 1.10, 2.12, 0.301 |
 | Postgres | `pg`; migrations `node-pg-migrate` with plain SQL | MIT | 8.23; 9.0 |
 | API server | `fastify` (OpenJS Foundation) | MIT | 5.12 |
 | Schemas | `zod` v4 (actions, emits JSON Schema); `ajv` strict (manifests) | MIT | 4.6; 8.20 |
 | YAML, CLI, processes | `yaml`; `commander`; `execa` | ISC; MIT; MIT | 2.9; 15.1; 10.2 |
 | Tests | `vitest`, `testcontainers`, `nock` | MIT | 5.1, 12.2, 15.0 |
 | Checks | `@biomejs/biome`; `dependency-cruiser`; `license-checker-rseidelsohn` | MIT/Apache-2.0; MIT; BSD-3 | 2.6; 18.9; 5.0 |
-| Compiler | `typescript` 7 (new native compiler; fall back to 5.x if a tool lags *(unverified)*) | Apache-2.0 | 7.0 |
+| Compiler | `typescript` (native 7.x; 5.x if a tool lags *(unverified)*) | Apache-2.0 | 7.0 |
 
 **Not used:** the Claude Agent SDK (decision 47: the unmodified `claude` CLI only); OTel auto-instrumentation (it would export SQL text and URLs off the allow-list); an ORM; a queue library (pg-boss, graphile-worker: MIT, mature, but the run table is the queue, claimed with `FOR UPDATE SKIP LOCKED`, closing runtime spike 3 unless contention shows otherwise). The licence gate allows only MIT, ISC, BSD, Apache-2.0 and Unlicense in the shipped core.
 
@@ -56,7 +56,7 @@ packs/core/  packs/kit/    C7 and C12 (skills, templates); split into own repos 
 - **First tables:** `work_items`, `runs`, `run_steps`, `run_log`, `credentials` (empty in the PoC). The service role has only INSERT and SELECT on `run_log`: append-only by grant.
 
 ## 3. Seams
-The service imports `seams` only. One wiring file maps deployment config to adapters.
+The service imports only `seams`; one wiring file maps config to adapters.
 
 | Seam | Interface | PoC adapter | Next |
 |---|---|---|---|
@@ -64,8 +64,8 @@ The service imports `seams` only. One wiring file maps deployment config to adap
 | Harness | `launch(runner, brief) → {argv, env, files}`, `parseResult` | `claude-code` | OpenCode |
 | Forge (C9) | `checkout(app, commit, denyPaths)`, `readProtected`, `pushBranch`, `openOrUpdatePR`, `checks`, `pollEvents`, `merge`, `comment` | GitHub App, polling | Webhooks once a host has an inbound door |
 | Model route (C10) | `prepare(run) → {env, proxy?}`, `countsSpend`, tier → model ID | `seat`: no proxy, no key | `anthropic-api` behind Envoy |
-| Telemetry (C11) | `startRun`, `step`, `generation`, `event`, `endRun` | OTel; exports only if `OTEL_EXPORTER_OTLP_ENDPOINT` is set | Unchanged; the backend is configuration |
-| Store (C3) | Not a vendor seam: Postgres is the borrowed part | Postgres 16 in Compose | Client's Postgres |
+| Telemetry (C11) | `startRun`, `step`, `generation`, `event`, `endRun` | OTel; exports only if `OTEL_EXPORTER_OTLP_ENDPOINT` is set | Unchanged |
+| Store (C3) | Not a vendor seam: Postgres is borrowed | Postgres 16 in Compose | Client's Postgres |
 
 **The PoC run** (runner = harness inside sandbox):
 1. The service checks out the app at the protected commit, minus `dataBoundaries.deny` paths; `putFiles` copies it into `asf-run`'s run folder. A copy, not a `git worktree` of the service's mirror, which would share `.git` and its config across the user boundary.
@@ -84,9 +84,9 @@ The service imports `seams` only. One wiring file maps deployment config to adap
 ## 4. Testing
 - **Unit (Vitest):** policy combining, ceilings, merge-tier checks, digest selection, the command builder, the environment allow-list, preflight.
 - **Contracts:** `seams` exports one suite per seam (`sandboxContract(make)`, …); real adapters and fakes both run it, keeping fakes honest. The sandbox suite holds runtime invariant 9's egress-escape tests; those `local-user` fails are listed as expected failures tied to decision 47, so the exception stays visible. The forge suite uses recorded fixtures (`nock`) in CI and runs live against a throwaway repo on the owner's machine.
-- **Store:** real Postgres (`DATABASE_URL` or Testcontainers), one schema per file.
+- **Store:** real Postgres (`DATABASE_URL` or Testcontainers).
 - **End to end:** service, real Postgres, a fake forge (in-memory API plus a local bare git remote) and a fake harness (edits, commits, prints `claude`-shaped JSON) through the real `local-user` adapter. Scenarios: request → accept → run → PR → green → tier → merge; a limit failure reaching the digest; kill switch; restart requeues from the branch; refusals (preflight mismatch, clear-list variable, non-owner requester).
-- **Live smoke:** `pnpm test:live`, one tiny item on real `claude -p`, owner's machine only.
+- **Live smoke:** `pnpm test:live` on real `claude -p`, owner's machine only.
 - **CI:** Biome, `tsc`, dependency-cruiser, licence gate; unit and contract tests on a `postgres:16` service container; end to end with a real `asf-run` user; `factory validate` over the spec examples. Actions pinned by SHA.
 
 **Parallel agents.**
@@ -110,15 +110,15 @@ pnpm poc                                  # daily: Postgres + service on 127.0.0
 pnpm factory request "…" --app my-app
 ```
 
-**`poc-setup.sh`** prints each step, then: checks the tools; creates `asf-run` and its sudoers line (never in the docker group: invariant 10); starts Postgres and migrates; runs GitHub's App manifest flow and installs the App on chosen repos; has the owner sign in once by hand (`sudo -iu asf-run claude`); registers the MCP door.
+**`poc-setup.sh`** prints each step: checks tools; creates `asf-run` and its sudoers line (never in the docker group: invariant 10); starts Postgres and migrates; runs GitHub's App manifest flow and installs the App on chosen repos; has the owner sign in once by hand (`sudo -iu asf-run claude`); registers the MCP door.
 
-**"One command?"** Daily, yes. The first time also needs sudo and two steps the design keeps human: the login and the App install. The service runs natively, not as runtime's single image, because it starts processes as a host user; the image arrives with the E2B adapter.
+**"One command?"** Daily, yes; the first time also needs sudo and two steps the design keeps human (login, App install). The service runs natively, not as runtime's single image, because it starts processes as a host user; the image arrives with the E2B adapter.
 
 ## Values check
-1 Thin: yes, 14 packages each tied to a component or seam, 5 deferred. 2 Doors: yes, one catalogue. 3 Seams: yes, one wiring file. 4 Borrow: yes, no queue, ORM or crypto written. **5 Safe: no**, decision 47's exception, plus one line for `local-user`. 6 Autonomy: yes, turns, timeout, one run, daily cap. 7 Everyone builds: not in the PoC (owner only). 8 Attention: yes, same gates and evidence. 9 Client owns: yes, permissive dependencies, readable code, L1.
+1 Thin: yes, 13 packages each tied to a component or seam, 5 deferred. 2 Doors: yes, one catalogue. 3 Seams: yes, one wiring file. 4 Borrow: yes, no queue, ORM or crypto written. **5 Safe: no**, decision 47's exception, plus one line for `local-user`. 6 Autonomy: yes, turns, timeout, one run, daily cap. 7 Everyone builds: not in the PoC (owner only). 8 Attention: yes, same gates and evidence. 9 Client owns: yes, permissive dependencies, readable code, L1.
 
 ## Open points
-1. **macOS login storage.** Can `claude` keep its login for an OS user with no GUI session (the keychain)? If not, run `asf-run` in a Linux VM, for example Lima, Apache-2.0 *(unverified)*. The VM would also deliver `vm` isolation.
-2. **The headless permission mode** for a narrow tool list, a spike in model access.
-3. **Blocking loopback for `asf-run`**, using `iptables -m owner` on Linux and `pf` on macOS *(spike)*.
-4. **The repo README** says "No implementation until the full system design is complete". It needs updating when the build starts.
+1. **macOS:** can `claude` keep its login for a non-GUI user (keychain)? If not, run `asf-run` in a Linux VM (e.g. Lima, Apache-2.0 *(unverified)*), which also delivers `vm`.
+2. **Headless permission mode** for a narrow tool list (model-access spike).
+3. **Blocking loopback for `asf-run`**: `iptables -m owner` on Linux, `pf` on macOS *(spike)*.
+4. **The repo README's** "No implementation until the full system design is complete" needs updating when the build starts.
