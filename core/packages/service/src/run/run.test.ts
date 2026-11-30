@@ -37,7 +37,7 @@ async function refusals(store: Store, workItemId: string) {
 }
 
 describe.skipIf(!hasDatabase)('run worker', () => {
-  it('runs the build step, publishes and waits on CI; the brief stays out of argv, env and files', async () => {
+  it('inv-06: runs the build step, publishes and waits on CI; the brief stays out of argv, env and files', async () => {
     w = await makeWorld('build');
     const { item, run } = await queuedRun(w);
     await w.run.worker.tick();
@@ -66,7 +66,7 @@ describe.skipIf(!hasDatabase)('run worker', () => {
     expect(await w.store.getRunningStep()).toBeNull();
   });
 
-  it('timeout: publishes what exists, then fails the run with `limit`', async () => {
+  it('inv-08: timeout publishes what exists, then fails the run with `limit`', async () => {
     w = await makeWorld('timeout');
     w.applied.config = { ...(w.applied.config as NonNullable<typeof w.applied.config>) };
     w.applied.config.runner = { ...w.applied.config.runner, timeoutMinutes: 1 };
@@ -91,6 +91,38 @@ describe.skipIf(!hasDatabase)('run worker', () => {
     expect(await w.sandbox.list()).toEqual([]);
   }, 30_000);
 
+  it('inv-08: backstop: when the sandbox timeout does not end exec, the service destroys the sandbox and fails with `limit`', async () => {
+    w = await makeWorld('backstop');
+    const sb = w.sandbox;
+    const exec = sb.exec.bind(sb);
+    // A sandbox whose own timeout never fires.
+    sb.exec = (h, req) => exec(h, { ...req, timeoutMs: 10 * 60_000 });
+    w.harness.setScript({ behaviour: 'double-fork' });
+    const { run } = await queuedRun(w);
+    await w.store.updateRun(run.id, { wallMs: 45 * 60_000 - 1000 });
+    await w.run.worker.tick();
+    expect(await w.store.getRun(run.id)).toMatchObject({ state: 'failed', reason: 'limit' });
+    expect(await pidsUnder(w.sandboxRoot)).toEqual([]);
+    expect(w.log.lines.map((l) => l.event)).toContain('run.step_backstop');
+    // The worktree went with the sandbox: nothing to publish.
+    expect(w.publisher.published).toEqual([]);
+  }, 30_000);
+
+  it("inv-01: a run whose item or repo is not the owner's fails at the start checks", async () => {
+    w = await makeWorld('owner');
+    const a = await queuedRun(w);
+    w.config.owner = { login: 'owner', id: 2002 };
+    await w.run.worker.tick();
+    expect(await w.store.getRun(a.run.id)).toMatchObject({ state: 'failed', reason: 'preflight' });
+    expect(await refusals(w.store, a.item.id)).toEqual([{ check: 'owner-mismatch', rules: ['not-owner'] }]);
+    expect(w.sandbox.execLog).toEqual([]);
+
+    w.config.owner = { login: 'someone-else', id: 1001 };
+    const b = await queuedRun(w);
+    await w.run.worker.tick();
+    expect(await refusals(w.store, b.item.id)).toEqual([{ check: 'owner-mismatch', rules: ['repo-not-owned'] }]);
+  });
+
   it('a run already at its limit fails with `limit` and starts no step', async () => {
     w = await makeWorld('nolimit');
     const { run } = await queuedRun(w);
@@ -100,7 +132,7 @@ describe.skipIf(!hasDatabase)('run worker', () => {
     expect(await w.store.listSteps({ runId: run.id })).toEqual([]);
   });
 
-  it('kill: ends every process (double fork), cancels the run, publishes nothing; the step token dies with the step', async () => {
+  it('inv-07: kill ends every process (double fork), cancels the run, publishes nothing; the step token dies with the step', async () => {
     w = await makeWorld('kill');
     w.harness.setScript({ behaviour: 'double-fork' });
     const { item, run } = await queuedRun(w);
@@ -146,7 +178,7 @@ describe.skipIf(!hasDatabase)('run worker', () => {
     await w.run.control.kill(run.id, 'killed', OWNER_ACTOR);
   }, 30_000);
 
-  it('kill --all: pauses, ends the live step and cancels its run; resume lets the next run start', async () => {
+  it('inv-16: kill --all pauses, ends the live step and cancels its run; resume lets the next run start', async () => {
     w = await makeWorld('killall');
     w.harness.setScript({ behaviour: 'sleep' });
     const first = await queuedRun(w);
@@ -174,7 +206,7 @@ describe.skipIf(!hasDatabase)('run worker', () => {
     expect(await w.store.getRun(second.run.id)).toMatchObject({ state: 'waiting', waitKind: 'ci' });
   }, 30_000);
 
-  it('pause blocks claims and leaves a live step running; resume starts the queue again', async () => {
+  it('inv-16: pause blocks claims and leaves a live step running; resume starts the queue again', async () => {
     w = await makeWorld('pause');
     const { run } = await queuedRun(w);
     expect(await w.http.call('pause', {})).toEqual({ paused: true });
@@ -220,7 +252,7 @@ describe.skipIf(!hasDatabase)('run worker', () => {
     expect(await w.store.getRun(r.runId)).toMatchObject({ state: 'waiting' });
   });
 
-  it('daily cap: the run over the cap stays queued, refused once in the log', async () => {
+  it('inv-08: daily cap: the run over the cap stays queued, refused once in the log', async () => {
     w = await makeWorld('cap', { config: { dailyRunCap: 1 } });
     const a = await queuedRun(w);
     const b = await queuedRun(w);
@@ -235,7 +267,7 @@ describe.skipIf(!hasDatabase)('run worker', () => {
     expect(status.kind === 'factory' && status.dailyRuns).toEqual({ used: 1, cap: 1 });
   });
 
-  it('harness pin: a binary reporting another version fails the run with `preflight`', async () => {
+  it('inv-04: harness pin: a binary reporting another version fails the run with `preflight`', async () => {
     w = await makeWorld('pin');
     w.harness.setScript({ behaviour: 'wrong-version' });
     const { item, run } = await queuedRun(w);
@@ -258,7 +290,7 @@ describe.skipIf(!hasDatabase)('run worker', () => {
     expect(await w.store.getRun(run.id)).toMatchObject({ state: 'failed', reason: 'preflight' });
   });
 
-  it('preflight: a clear-list variable on the host fails the run before any sandbox exists', async () => {
+  it('inv-03: preflight: a clear-list variable on the host fails the run before any sandbox exists', async () => {
     w = await makeWorld('clear');
     w.hostEnv.ANTHROPIC_API_KEY = 'sk-ant-not-a-real-key';
     const { item, run } = await queuedRun(w);
@@ -270,7 +302,7 @@ describe.skipIf(!hasDatabase)('run worker', () => {
     expect(JSON.stringify(await events(w.store, item.id))).not.toContain('sk-ant');
   });
 
-  it('a sandbox `create` refusal (leftover process) fails the run with `sandbox`', async () => {
+  it('inv-07: a sandbox `create` refusal (leftover process) fails the run with `sandbox`', async () => {
     w = await makeWorld('sbref');
     w.sandbox.refuseNextCreate([{ rule: 'leftover-process', message: 'a run-user process exists' }]);
     const { item, run } = await queuedRun(w);
@@ -279,7 +311,7 @@ describe.skipIf(!hasDatabase)('run worker', () => {
     expect(await refusals(w.store, item.id)).toEqual([{ check: 'sandbox-refused', rules: ['leftover-process'] }]);
   });
 
-  it('CI credential check: a failure or an unreadable check keeps the run queued; a pass lets it start', async () => {
+  it('inv-14: CI credential check: a failure or an unreadable check keeps the run queued; a pass lets it start', async () => {
     w = await makeWorld('ci');
     w.gates.ci = {
       passed: false,
@@ -301,7 +333,7 @@ describe.skipIf(!hasDatabase)('run worker', () => {
     expect(await w.store.getRun(run.id)).toMatchObject({ state: 'waiting' });
   });
 
-  it('lane limit: a full lane keeps the run queued', async () => {
+  it('inv-08: lane limit: a full lane keeps the run queued', async () => {
     w = await makeWorld('lane');
     const cfg = w.applied.config as NonNullable<typeof w.applied.config>;
     w.applied.config = { ...cfg, lane: { ...cfg.lane, maxOpenPRs: 1 } };
@@ -350,7 +382,7 @@ describe.skipIf(!hasDatabase)('run worker', () => {
 });
 
 describe.skipIf(!hasDatabase)('step executor', () => {
-  it('a fix step on a head whose harness config differs from app_commit is refused by preflight', async () => {
+  it('inv-05: a fix step on a head whose harness config differs from app_commit is refused by preflight', async () => {
     w = await makeWorld('fixpre');
     const { item, run } = await queuedRun(w);
     await w.store.moveRun(run.id, {

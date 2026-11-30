@@ -1,6 +1,6 @@
 // `startService` (plan §4: the only entry) and the process entry point (`pnpm --filter
 // @asf/service start`). Start-up order: config → Postgres check → context and modules → routes
-// complete → module start (restart recovery) → apply `.factory/` → VM and pin probe → MCP door →
+// complete → apply `.factory/` → module start (restart recovery) → MCP door → VM and pin probe →
 // loopback API → loop. Postgres down, a module missing or a route without a handler refuses to
 // start; a bad `.factory/`, a VM that does not answer or a wrong pin start the service anyway and
 // show in `status` (runs then fail their own start checks: fail visible, never run unchecked).
@@ -33,7 +33,7 @@ import type {
 } from './context.js';
 import { createHealth, type HealthReporter } from './health.js';
 import { createHttpApi, type HttpApi } from './http.js';
-import { createLoop, type Loop, type ServiceParts, type ServicePartsFactory } from './loop.js';
+import { createLoop, type Loop, orderModules, type ServiceParts, type ServicePartsFactory } from './loop.js';
 import { createAdapters, defaultServiceParts } from './wiring.js';
 
 /** The context plus what WP-10 adds for `status` (until `health` joins `ServiceContext`). */
@@ -94,8 +94,9 @@ function coreModule(
   now: () => Date,
   every: { applyMs: number; probeMs: number },
 ): Module {
-  let lastApply = Number.NEGATIVE_INFINITY;
-  let lastProbe = Number.NEGATIVE_INFINITY;
+  // Start-up applies and probes right after this; the loop repeats each once its interval passes.
+  let lastApply = now().getTime();
+  let lastProbe = lastApply;
   return {
     name: 'core',
     register(ctx, http) {
@@ -231,7 +232,7 @@ export async function startService(
         probeMs: options.probeEveryMs ?? DEFAULT_PROBE_EVERY_MS,
       },
     );
-    const modules = [core, ...parts.modules];
+    const modules = orderModules([core, ...parts.modules]);
 
     const http: HttpApi = createHttpApi({
       apiToken,
@@ -261,9 +262,6 @@ export async function startService(
     const missing = http.missing();
     if (missing.length > 0) throw new ServiceStartError('routes', `no handler for ${missing.join(', ')}`);
 
-    // Restart recovery and other start hooks, in module order.
-    for (const m of modules) await m.start?.(ctx);
-
     if (config.extraUsageOffConfirmedAt === null) log.warn('startup.extra_usage_unconfirmed');
     try {
       const r = await factory.refresh();
@@ -271,6 +269,27 @@ export async function startService(
     } catch (e) {
       log.warn('startup.config_unreadable', { error: e instanceof Error ? e.name : 'unknown' });
     }
+
+    // Restart recovery and other start hooks, in module order.
+    for (const m of modules) await m.start?.(ctx);
+
+    // The MCP door before the probe: the VM's `exec` forwards its port.
+    let mcp: McpDoor;
+    try {
+      mcp = await startMcpDoor({
+        host: LOOPBACK_HOST,
+        port: config.ports.mcp,
+        apiToken,
+        source: ctx.stepInputs,
+        now: () => clock.now(),
+      });
+    } catch (e) {
+      throw new ServiceStartError('listen', e instanceof Error ? e.message : 'the MCP door could not listen');
+    }
+    const door = mcp;
+    cleanups.push(() => door.close());
+    mcpUrl = mcp.url;
+
     await health.probe();
     const h = await health.report();
     log.info('startup.health', {
@@ -280,18 +299,8 @@ export async function startService(
       config: h.config.status,
     });
 
-    let mcp: McpDoor;
     let apiUrl: string;
     try {
-      mcp = await startMcpDoor({
-        host: LOOPBACK_HOST,
-        port: config.ports.mcp,
-        apiToken,
-        source: ctx.stepInputs,
-        now: () => clock.now(),
-      });
-      cleanups.push(() => mcp.close());
-      mcpUrl = mcp.url;
       apiUrl = await http.listen(config.ports.api);
     } catch (e) {
       throw new ServiceStartError('listen', e instanceof Error ? e.message : 'could not listen');
@@ -299,7 +308,7 @@ export async function startService(
 
     const activeLoop: Loop = createLoop(ctx, modules, log, { intervalMs: options.loop?.intervalMs });
     cleanups.push(() => activeLoop.stop());
-    // The loop's first iteration applies and probes again; start-up just did both.
+    // Start-up just applied and probed; the loop does both again once their intervals pass.
     if (options.loop?.auto !== false) activeLoop.start();
     log.info('startup.listening', { api: apiUrl, mcp: mcpUrl });
 

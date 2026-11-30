@@ -2,8 +2,9 @@
 // a change to guardrails), inv-10 (export never deletes denied paths and never loses edits),
 // inv-11 (hostile tar refused, nothing pushed), inv-12 (hidden text refused).
 import { mask, TRAILER_REFS, TRAILER_RUN } from '@asf/api';
-import { git, readTar, type TarEntry } from '@asf/seams';
+import { git, readTar, type TarEntry, tarFromEntries } from '@asf/seams';
 import { afterEach, describe, expect, it } from 'vitest';
+import { createPublisher } from './publisher.js';
 import { type Env, file, REPO, rawTar, setup } from './testing/helpers.js';
 
 const BASE = {
@@ -155,11 +156,7 @@ describe('inv-10: export keeps denied paths and every edit', () => {
     if (!cfg) throw new Error('no config');
     e.config.current = { ...cfg, policy: { ...cfg.policy, deny: [] } };
     files.set('a.txt', file('a.txt', 'b\n'));
-    const r = await e.publisher.publishStep(
-      e.runId,
-      e.newStep(),
-      (await import('@asf/seams')).tarFromEntries([...files.values()]),
-    );
+    const r = await e.publisher.publishStep(e.runId, e.newStep(), tarFromEntries([...files.values()]));
     expect(r.kind).toBe('published');
     expect(await e.headFile('private/x')).toBe('x\n');
   });
@@ -315,7 +312,6 @@ describe('inv-11: a hostile tar is refused and nothing is pushed', () => {
 
   it('an oversize tar → too-large', async () => {
     env = await setup({ files: BASE });
-    const { createPublisher } = await import('./publisher.js');
     const small = createPublisher({
       store: env.store,
       forge: env.forge,
@@ -354,7 +350,7 @@ describe('publish: push, pull request and text', () => {
       await (async () => {
         const files = await e.checkout();
         files.set('a.ts', file('a.ts', '1\n'));
-        return (await import('@asf/seams')).tarFromEntries([...files.values()]);
+        return tarFromEntries([...files.values()]);
       })(),
       {
         report: {
@@ -386,11 +382,7 @@ describe('publish: push, pull request and text', () => {
     const stepId = e.newStep();
     const files = await e.checkout();
     files.set('a.ts', file('a.ts', '1\n'));
-    const r = await e.publisher.publishStep(
-      e.runId,
-      stepId,
-      (await import('@asf/seams')).tarFromEntries([...files.values()]),
-    );
+    const r = await e.publisher.publishStep(e.runId, stepId, tarFromEntries([...files.values()]));
     if (r.kind !== 'published') throw new Error(r.kind);
     const pr = await e.forge.getPR(REPO, r.prNumber);
     expect(pr.headRef).toBe(e.run().branch);

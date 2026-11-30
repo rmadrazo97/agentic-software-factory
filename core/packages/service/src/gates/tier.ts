@@ -15,6 +15,7 @@ import {
   pathSegments,
   TIER_REASONS,
   type TierReason,
+  VERIFY_STATUS_CONTEXT,
 } from '@asf/api';
 import type { TierDecision } from '../context.js';
 
@@ -88,7 +89,8 @@ export function chooseTier(i: TierInput): TierDecision {
     if (areaCapHits(i.config, i.app, i.pr.files).length > 0) reasons.add('area-cap');
   }
   if (i.checks) {
-    if (i.checks.length === 0) reasons.add('no-checks');
+    // `factory/verify` is the service's own status, not CI: it does not count as a check run.
+    if (!i.checks.some((c) => c.name !== VERIFY_STATUS_CONTEXT)) reasons.add('no-checks');
     if (i.checks.some((c) => !isCheckStatus(c.status))) reasons.add('data-unavailable');
     for (const name of approve?.require ?? []) {
       const found = i.checks.filter((c) => c.name === name);

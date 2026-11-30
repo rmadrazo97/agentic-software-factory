@@ -10,7 +10,7 @@ import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { ApiError, createApiClient, DOOR_HEADER, type HttpActionName, type Repo, type Store } from '@asf/api';
 import { corePack } from '@asf/pack-core';
-import { FakeForge, FakeHarness, FakeSandbox, fakeSeatRoute } from '@asf/seams/fakes';
+import { FakeClock, FakeForge, FakeHarness, FakeSandbox, fakeSeatRoute } from '@asf/seams/fakes';
 import { migrate, openStore } from '@asf/store';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { parseServiceConfig } from './config.js';
@@ -132,7 +132,7 @@ describe.skipIf(!baseUrl)('startService', () => {
     };
   }
 
-  const start = async (o: { version?: string; omit?: HttpActionName[]; cfg?: ServiceConfig } = {}) =>
+  const start = async (o: { version?: string; omit?: HttpActionName[]; cfg?: ServiceConfig; clock?: FakeClock } = {}) =>
     startService(
       o.cfg ?? config(),
       {
@@ -142,6 +142,7 @@ describe.skipIf(!baseUrl)('startService', () => {
         route: fakeSeatRoute,
         apiToken: TOKEN,
         hostEnv: {},
+        ...(o.clock ? { clock: o.clock } : {}),
       },
       { parts: () => parts(o.omit), loop: { auto: false }, store, log: quiet },
     );
@@ -222,6 +223,18 @@ describe.skipIf(!baseUrl)('startService', () => {
 
     const h = await (svc.ctx as CoreContext).health.report();
     expect(h.config).toMatchObject({ status: 'fail', rule: 'config-invalid', appliedCommit: good });
+  });
+
+  it('re-applies the protected head from the loop once the apply interval passes', async () => {
+    const clock = new FakeClock();
+    svc = await start({ clock });
+    const bad = await forge.pushAs(REPO, 'main', { authorId: OWNER.id, files: { '.factory/models.yaml': 'x: [' } });
+    await svc.tick();
+    expect((await store.getFactoryState()).lastFailedCommit).not.toBe(bad);
+    clock.advance(60_000);
+    await svc.tick();
+    expect((await store.getFactoryState()).lastFailedCommit).toBe(bad);
+    expect(svc.ctx.factory.current()?.commit).not.toBe(bad);
   });
 
   it('ticks core and then the modules in order', async () => {

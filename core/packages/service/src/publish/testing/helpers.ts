@@ -2,6 +2,9 @@
 // publisher makes (log rows validated as the real store would), and tar builders, including a
 // raw ustar writer for entries `tar-stream` will not produce.
 import { randomUUID } from 'node:crypto';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { Readable } from 'node:stream';
 import {
   type Brief,
@@ -30,9 +33,6 @@ export interface SpecialEntry {
 
 /** Commits `entries` on top of `parent` in `gitDir` (any mode, gitlinks included); returns the commit. */
 export async function commitSpecial(gitDir: string, parent: string, entries: readonly SpecialEntry[]): Promise<string> {
-  const { mkdtemp, rm } = await import('node:fs/promises');
-  const { tmpdir } = await import('node:os');
-  const { join } = await import('node:path');
   const tmp = await mkdtemp(join(tmpdir(), 'asf-test-index-'));
   const env = { GIT_INDEX_FILE: join(tmp, 'index') };
   try {

@@ -59,7 +59,8 @@ describe('createAdapters', () => {
   });
 });
 
-const ctx = () => ({}) as ServiceContext;
+const theCtx = {} as ServiceContext;
+const ctx = () => theCtx;
 const aModule = (name: Module['name']): Module => ({ name, register() {} });
 const run = {
   module: aModule('run'),

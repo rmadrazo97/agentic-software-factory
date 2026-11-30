@@ -55,15 +55,22 @@ export async function createAdapters(config: ServiceConfig, opts: WiringOptions 
 // ---- modules ----
 
 /**
- * What each module folder's `index.ts` exports for the default assembly (WP-11..14). The context
- * getter is valid once `startService` has built the context; call it lazily, not in the factory.
+ * What each module folder's `index.ts` exports for the default assembly (WP-11..14):
+ *   intake/index.ts   intakeModule: Module
+ *   run/index.ts      createRunParts(ctx: () => ServiceContext): { module, steps, control, stepInputs }
+ *   publish/index.ts  createPublisher(ctx: ServiceContext): Publisher
+ *   review/index.ts   createReviewModule(): Module
+ *   gates/index.ts    createGates(ctx: ServiceContext): Gates
+ * `createRunParts` gets a getter (its parts read the context when they work); the publisher and
+ * gates get the context object, whose adapters, store and applied config are already set (only
+ * `steps`, `publisher`, `control`, `gates` and `stepInputs` throw until assembly ends).
  */
 export const MODULE_EXPORTS = {
   intake: { path: './intake/index.js', module: 'intakeModule' },
-  run: { path: './run/index.js', parts: 'createRunParts' },
-  publish: { path: './publish/index.js', parts: 'createPublisher', module: 'publishModule' },
-  review: { path: './review/index.js', module: 'reviewModule' },
-  gates: { path: './gates/index.js', parts: 'createGates' },
+  run: { path: './run/index.js', factory: 'createRunParts' },
+  publish: { path: './publish/index.js', factory: 'createPublisher' },
+  review: { path: './review/index.js', module: 'createReviewModule' },
+  gates: { path: './gates/index.js', factory: 'createGates' },
 } as const;
 
 export type ModuleImporter = (path: string) => Promise<Record<string, unknown>>;
@@ -96,21 +103,20 @@ function exported(mod: Record<string, unknown>, name: string, path: string): unk
   return v;
 }
 
-/** A module export may be the module itself or a factory taking the context getter. */
-function moduleFrom(v: unknown, ctx: () => ServiceContext, what: string): Module {
-  const m = typeof v === 'function' ? (v as (c: () => ServiceContext) => unknown)(ctx) : v;
+/** A module export is the module itself or a factory with no argument. */
+function moduleFrom(v: unknown, what: string): Module {
+  const m = typeof v === 'function' ? (v as () => unknown)() : v;
   if (!isModule(m)) throw new ModuleWiringError(`${what} is not a Module`);
   return m;
 }
 
-/**
- * The default assembly of WP-11..14 (fails closed: a missing export refuses start-up).
- *   intake/index.ts   intakeModule: Module
- *   run/index.ts      createRunParts(ctx): { module: Module; steps: StepExecutor; control: RunControl; stepInputs: StepInputSource }
- *   publish/index.ts  createPublisher(ctx): Publisher; optional publishModule: Module
- *   review/index.ts   reviewModule: Module (or a factory taking ctx)
- *   gates/index.ts    createGates(ctx): Gates
- */
+function factoryOf(mod: Record<string, unknown>, name: string, path: string): (arg: unknown) => unknown {
+  const f = exported(mod, name, path);
+  if (typeof f !== 'function') throw new ModuleWiringError(`${path} ${name} is not a function`);
+  return f as (arg: unknown) => unknown;
+}
+
+/** The default assembly of WP-11..14 (`MODULE_EXPORTS`). Fails closed: a missing export refuses start-up. */
 export function defaultServiceParts(importer: ModuleImporter = importServiceModule): ServicePartsFactory {
   return async (ctx) => {
     const load = async (path: string) => {
@@ -129,31 +135,23 @@ export function defaultServiceParts(importer: ModuleImporter = importServiceModu
       load(E.gates.path),
     ]);
 
-    const runFactory = exported(run, E.run.parts, E.run.path);
-    if (typeof runFactory !== 'function') throw new ModuleWiringError(`${E.run.parts} is not a function`);
-    const runParts = runFactory(ctx) as Record<string, unknown>;
-    const publisherFactory = exported(publish, E.publish.parts, E.publish.path);
-    const gatesFactory = exported(gates, E.gates.parts, E.gates.path);
-    if (typeof publisherFactory !== 'function' || typeof gatesFactory !== 'function') {
-      throw new ModuleWiringError('createPublisher and createGates must be functions');
-    }
-
+    const runParts = factoryOf(run, E.run.factory, E.run.path)(ctx) as Record<string, unknown>;
     const modules: Module[] = [
-      moduleFrom(exported(intake, E.intake.module, E.intake.path), ctx, 'intakeModule'),
-      moduleFrom(runParts.module, ctx, 'createRunParts().module'),
-      moduleFrom(exported(review, E.review.module, E.review.path), ctx, 'reviewModule'),
+      moduleFrom(exported(intake, E.intake.module, E.intake.path), E.intake.module),
+      moduleFrom(runParts.module, `${E.run.factory}().module`),
+      moduleFrom(exported(review, E.review.module, E.review.path), E.review.module),
     ];
-    if (publish[E.publish.module] !== undefined) {
-      modules.push(moduleFrom(publish[E.publish.module], ctx, 'publishModule'));
-    }
-    const parts: ServiceParts = {
+    return {
       modules,
       steps: hasMethods<StepExecutor>(runParts.steps, ['runStep'], 'steps'),
       control: hasMethods<RunControl>(runParts.control, ['kill', 'pause', 'resume', 'paused'], 'control'),
       stepInputs: hasMethods<StepInputSource>(runParts.stepInputs, ['forRunToken', 'forSession'], 'stepInputs'),
-      publisher: hasMethods<Publisher>(publisherFactory(ctx), ['checkout', 'publishStep'], 'publisher'),
-      gates: hasMethods<Gates>(gatesFactory(ctx), ['ciCheck', 'tier'], 'gates'),
-    };
-    return parts;
+      publisher: hasMethods<Publisher>(
+        factoryOf(publish, E.publish.factory, E.publish.path)(ctx()),
+        ['checkout', 'publishStep'],
+        'publisher',
+      ),
+      gates: hasMethods<Gates>(factoryOf(gates, E.gates.factory, E.gates.path)(ctx()), ['ciCheck', 'tier'], 'gates'),
+    } satisfies ServiceParts;
   };
 }
