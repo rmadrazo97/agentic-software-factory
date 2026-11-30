@@ -268,7 +268,7 @@ I-012, I-018 and I-025 to I-028 were already adopted and are unchanged.
 
 ## Open for the owner
 
-Business only. No design waits on these. The owner answered this list on 2026-11-30: see [Round 7](#round-7-owner-answers-2026-11-30), the [answers file](owner-answers-2026-11-30.md) and the draft they answer, [suggested-answers.md](suggested-answers.md). IDs follow those files.
+Mostly business. A3 blocks the rescue pilot; nothing else waits on these. The owner answered this list on 2026-11-30: see [Round 7](#round-7-owner-answers-2026-11-30), the [answers file](owner-answers-2026-11-30.md) and the draft they answer, [suggested-answers.md](suggested-answers.md). IDs follow those files.
 
 **Still open**
 
@@ -279,6 +279,10 @@ Business only. No design waits on these. The owner answered this list on 2026-11
 | T1 | First hire: when, and factory engineer or engagement lead (vision §11; operator model) | Undecided. Solo at launch is decided |
 | K4a | Whether passing model usage through to a client counts as "resale" under provider terms; a written answer from Anthropic on a person's "own work" on a seat, including personal mode ([model access](../model-access/README.md)) | Resale: skipped at this early stage. The written question to Anthropic: **recommended, the owner's choice**. Personal mode is on for the owner's PoC only (decision 47) and stays off for every client until Anthropic answers |
 | K5 | Wording of the Additional Terms, the process warranty and the remedy; governing law and non-US jurisdictions (compliance) | Skipped at this early stage |
+| A1 | Digest cadence for Startup clients ([actors & journeys](../02-actors-and-journeys.md)) | Open |
+| A2 | Whether an external agent may read an item's status through a door ([actors & journeys](../02-actors-and-journeys.md)) | Open |
+| A3 | Who reviews app code for a client with no engineer, and at which people level; the rescue pilot waits on it ([actors & journeys](../02-actors-and-journeys.md)) | Open; blocks the rescue pilot |
+| O1 | How lane B runs that are not alerts (dependency update, CI failure, curator) get a work item ([operating model](../03-operating-model.md)) | Open |
 
 **Answered** (Round 7)
 - **Contracts and accounts:** C1 to C5 and C7.

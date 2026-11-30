@@ -317,13 +317,13 @@ const D = /*DATA*/;
 const STAGES = [
   {k:"research", n:0, name:"Research", why:"Collect sources, turn them into findings and ideas", st:"done"},
   {k:"vision", n:1, name:"Vision & positioning", why:"What we sell, to whom, and why it wins", st:"draft", doc:"docs/01-vision.md"},
-  {k:"actors", n:2, name:"Actors & journeys", why:"Who works with the factory and how, from solo founders to SMBs", st:"next"},
-  {k:"operating", n:3, name:"Operating model", why:"Stages, gates and artifacts of the production line", st:"next"},
+  {k:"actors", n:2, name:"Actors & journeys", why:"Who works with the factory and how, from solo founders to SMBs", st:"draft", doc:"docs/02-actors-and-journeys.md", note:"v1 after two reviews. Three questions open for the owner."},
+  {k:"operating", n:3, name:"Operating model", why:"Stages, gates and artifacts of the production line", st:"draft", doc:"docs/03-operating-model.md", note:"v1 after two reviews: eight stages. One question open for the owner."},
   {k:"agents", n:4, name:"Agent architecture", why:"Roles, skills, loops and how work is routed", st:"draft", doc:"docs/factory-as-code/README.md", note:"Factory as code spec: 4 kinds, guardrails, lockfile. ADR-0004 accepted."},
   {k:"platform", n:5, name:"Platform architecture", why:"CLI, chat surfaces, sandboxes, tracing, adapters", st:"draft", doc:"docs/architecture/README.md", note:"Ten architecture diagrams drawn from one model. See the Diagrams page."},
   {k:"governance", n:6, name:"Governance & risk", why:"Quality, security, IP and client data", st:"next"},
   {k:"commercial", n:7, name:"Commercial model", why:"Offers, pricing and client reporting", st:"next"},
-  {k:"roadmap", n:8, name:"Decisions & roadmap", why:"ADRs and the MVP slice: 4 accepted; decision log closes 15 items", st:"draft", adrs:[["ADR-0001","Two delivery models on one core","docs/adr/0001-two-delivery-models.md"],["ADR-0002","Vendor-neutral by design","docs/adr/0002-vendor-neutral-by-design.md"],["ADR-0003","Doors, not a harness: CLI, MCP and chat over one API","docs/adr/0003-doors-not-a-harness.md"],["ADR-0004","Factory as code: 4 kinds, guardrails, lockfile","docs/adr/0004-factory-as-code.md"]]},
+  {k:"roadmap", n:8, name:"Decisions & roadmap", why:"ADRs and the MVP slice: 5 accepted; decision log holds 47 decisions", st:"draft", adrs:[["ADR-0001","Two delivery models on one core","docs/adr/0001-two-delivery-models.md"],["ADR-0002","Vendor-neutral by design","docs/adr/0002-vendor-neutral-by-design.md"],["ADR-0003","Doors, not a harness: CLI, MCP and chat over one API","docs/adr/0003-doors-not-a-harness.md"],["ADR-0004","Factory as code: 4 kinds, guardrails, lockfile","docs/adr/0004-factory-as-code.md"],["ADR-0005","Framework values","docs/adr/0005-framework-values.md"]]},
 ];
 const STLBL = {done:"complete", active:"in progress", draft:"draft", next:"not started"};
 const TL = {g:"Concluded", y:"Researched, open", r:"Not researched"};
