@@ -111,9 +111,151 @@ for f in glob.glob(os.path.join(REPO, "docs", "adr", "*.md")):
     links["ADR-" + os.path.basename(f)[:4]] = GH + os.path.relpath(f, REPO)
 links["Q"] = GH + "research/STATUS.md"
 
+# ---- architecture (docs/architecture/model.md, README.md, diagrams/)
+A = os.path.join(REPO, "docs", "architecture")
+DOCS = os.path.join(REPO, "docs")
+def cells(line):
+    return [x.strip() for x in line.strip().strip("|").split("|")]
+def section(md, title_re):
+    m = re.search(r"^## " + title_re + r".*?$(.*?)(?=^## |\Z)", md, re.S | re.M)
+    return m.group(1) if m else ""
+def inline(t):
+    """Markdown inline -> short HTML: links to GitHub, code spans, bold."""
+    import html
+    t = html.escape(t, quote=False)
+    t = re.sub(r"`([^`]+)`", r"<code>\1</code>", t)
+    t = re.sub(r"\*\*([^*]+)\*\*", r"<b>\1</b>", t)
+    t = re.sub(r"\*([^*]+)\*", r"<i>\1</i>", t)
+    return t
+def doc_ref(name):
+    """`runtime` -> docs/runtime/README.md ; `adr/0003` -> docs/adr/0003-*.md"""
+    if name.startswith("adr/"):
+        hits = glob.glob(os.path.join(DOCS, "adr", name[4:] + "-*.md"))
+        path, label = (hits[0] if hits else None), "ADR-" + name[4:]
+    else:
+        path, label = os.path.join(DOCS, name, "README.md"), name
+    if not path or not os.path.exists(path):
+        return dict(n=label, p="")
+    first = open(path, encoding="utf-8").readline().lstrip("# ").strip()
+    return dict(n=label, p=os.path.relpath(path, REPO), t=first)
+
+def owner_questions(name):
+    """Open owner questions from a design README's 'Owner questions' / 'Open questions' section."""
+    if name.startswith("adr/"):
+        return []
+    path = os.path.join(DOCS, name, "README.md")
+    if not os.path.exists(path):
+        return []
+    md = open(path, encoding="utf-8").read()
+    body = section(md, r"(?:\d+\.\s*)?(?:Owner questions?|Open questions)")
+    qs = []
+    for line in body.split("\n"):
+        line = line.strip()
+        m = re.match(r"\d+\.\s+(.*)", line) or re.match(r"Business only:\s*(\S.*)", line)
+        if m:
+            q = re.sub(r"\s*\[S-[^\]]*\]", "", m.group(1))
+            q = re.sub(r"\[([^\]]+)\]\([^)]+\)", r"\1", q)
+            qs.append(dict(src=name, q=inline(q)))
+    return qs
+
+model = open(os.path.join(A, "model.md"), encoding="utf-8").read()
+ALIAS = {"setup by size": "Setup by company size", "attribution": "Agent identity and credentials",
+         "agent credentials": "Agent identity and credentials", "zero trust": "Zero-trust access",
+         "stacks as code": "Stack-agnostic", "approvals by risk": "Approvals tiered by risk",
+         "benchmarks and routing": "Benchmarks and model routing", "intake": "Feature requests into the factory"}
+def match_scope(kw):
+    """Map a short scope keyword from model.md to SCOPE.md rows (indexes)."""
+    k = ALIAS.get(kw.lower(), kw).lower()
+    starts = [i for i, s in enumerate(scope) if s["item"].lower().startswith(k)]
+    if starts: return starts[:1]
+    words = [i for i, s in enumerate(scope) if re.search(r"\b" + re.escape(k) + r"\b", s["item"].lower())]
+    if words: return words[:1]
+    return [i for i, s in enumerate(scope) if s["area"].lower().startswith(k)]
+
+status_rows = {}
+for line in section(model, r"7\. Status").split("\n"):
+    c = cells(line)
+    if len(c) == 3 and c[0].startswith("C"):
+        ids = re.findall(r"\d+", c[0])
+        rng = range(int(ids[0]), int(ids[-1]) + 1)
+        for n in rng:
+            status_rows["C%d" % n] = dict(st=c[1], note=inline(c[2]))
+RANK = {"g": 0, "y": 1, "r": 2}
+components = []
+for line in section(model, r"1\. Components").split("\n"):
+    c = cells(line)
+    if len(c) != 7 or not re.match(r"C\d+$", c[0]):
+        continue
+    design = re.findall(r"`([^`]+)`", c[4])
+    idx = []
+    for kw in [k.strip() for k in c[6].split(",") if k.strip()]:
+        for i in match_scope(kw):
+            if i not in idx: idx.append(i)
+    if not any(True for _ in idx):
+        print("warning: no scope items for", c[0], file=sys.stderr)
+    stat = status_rows.get(c[0], dict(st="green", note=""))
+    light = max([scope[i]["st"] for i in idx] + [{"green": "g", "yellow": "y", "red": "r"}.get(stat["st"].split(",")[0], "g")], key=RANK.get)
+    qs, seen = [], set()
+    for d in design:
+        for q in owner_questions(d):
+            if q["q"] not in seen:
+                seen.add(q["q"]); qs.append(q)
+    components.append(dict(id=c[0], name=c[1], role=inline(c[2]), kind=c[3], design=[doc_ref(d) for d in design],
+                           f=re.findall(r"F-\d{3}", c[5]), scope=idx, light=light, status=stat["st"], note=stat["note"], q=qs))
+mapped = {i for comp in components for i in comp["scope"]}
+
+# diagrams: caption + steps from README, <svg> from each diagrams/NN-*.html
+readme = open(os.path.join(A, "README.md"), encoding="utf-8").read()
+def mdlinks(t, base):
+    def rep(m):
+        target = os.path.normpath(os.path.join(base, m.group(2)))
+        return '<a href="' + GH + os.path.relpath(target, REPO) + '" target="_blank" rel="noopener">' + m.group(1) + "</a>"
+    return re.sub(r"\[([^\]]+)\]\(([^)]+)\)", rep, t)
+def svg_of(path):
+    s = open(path, encoding="utf-8").read()
+    s = re.search(r"<svg.*?</svg>", s, re.S).group(0)
+    style = re.search(r"<style>(.*?)</style>", s, re.S)
+    s = re.sub(r"<style>.*?</style>\s*", "", s, flags=re.S)
+    s = re.sub(r'\s(width|height)="\d+"', "", s, count=2)
+    css = style.group(1) if style else ""
+    css = re.sub(r"@import url\('[^']*'\);", "", css).replace("<![CDATA[", "").replace("]]>", "")
+    return s, css.strip()
+diagrams, svg_css = [], ""
+for m in re.finditer(r"^## (\d\d) (.+?)\n(.*?)(?=^## |\Z)", readme, re.S | re.M):
+    num, title, body = m.group(1), m.group(2).strip(), m.group(3)
+    files = glob.glob(os.path.join(A, "diagrams", num + "-*.html"))
+    if not files:
+        continue
+    lines = [l.strip() for l in body.split("\n") if l.strip() and not l.strip().startswith("![")]
+    cap = [l for l in lines if not re.match(r"(\d+\.|- )", l)][:2]
+    cap = [re.sub(r"\s*\[HTML\]\([^)]+\)", "", l) for l in cap]
+    steps = []
+    for l in lines:
+        sm = re.match(r"(?:- )?([a-z]?\d+)\.\s+(.*)", l)
+        if sm:
+            steps.append(dict(k=sm.group(1), h=mdlinks(inline(sm.group(2)), A)))
+    svg, css = svg_of(files[0])
+    svg_css = svg_css or css
+    diagrams.append(dict(n=num, t=title, cap=[inline(c) for c in cap], steps=steps,
+                         html=os.path.relpath(files[0], REPO), svg=svg))
+hero, hero_css = svg_of(os.path.join(A, "diagrams", "01-overview.svg"))
+svg_css = svg_css or hero_css
+
+# shorten repeated GitHub prefixes: the page adds GH back
+def rel(u): return u[len(GH):] if u.startswith(GH) else u
+for coll in (sources, findings, ideas):
+    for x in coll: x["url"] = rel(x["url"])
+links = {k: rel(v) for k, v in links.items()}
+
 data = dict(scope=scope, next=next_up, links=links, sources=sources, findings=findings, ideas=ideas, questions=questions, gaps=gaps,
-            types=TYPES, asof="2026-11-29")
+            types=TYPES, asof="2026-11-30", gh=GH, components=components,
+            diagrams=[{k: v for k, v in d.items() if k != "svg"} for d in diagrams])
+templates = '<template id="svg-hero">' + hero + "</template>\n" + "\n".join(
+    '<template id="svg-%s">%s</template>' % (d["n"], d["svg"]) for d in diagrams)
 tpl = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "desk-template.html"), encoding="utf-8").read()
-out = tpl.replace("/*DATA*/", json.dumps(data, ensure_ascii=False).replace("<", "\\u003c"))
+out = (tpl.replace("/*DATA*/", json.dumps(data, ensure_ascii=False).replace("<", "\\u003c"))
+          .replace("/*SVGCSS*/", svg_css).replace("<!--SVGS-->", templates))
 open(os.path.join(R, "desk.html"), "w", encoding="utf-8").write(out)
-print(f"desk.html: {len(scope)} scope items, {len(sources)} sources, {len(findings)} findings, {len(ideas)} ideas, {len(questions)} questions, {len(gaps)} gaps")
+print(f"desk.html: {len(components)} components, {len(diagrams)} diagrams, {len(scope)} scope items "
+      f"({len(scope) - len(mapped)} not tied to a component), {len(sources)} sources, {len(findings)} findings, "
+      f"{len(ideas)} ideas, {len(questions)} questions, {len(gaps)} gaps, {len(out)//1024} KB")
