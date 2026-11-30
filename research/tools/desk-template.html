@@ -404,7 +404,7 @@ const fbtn = (p, title, inline=true, sub=null) => h("button",{type:"button",clas
 const tokBtn = (p, text, title) => h("button",{type:"button",class:"tok","data-file":p,title:title||(FILES[p]||{}).t||p,text});
 const byId = Object.fromEntries(D.components.map(c=>[c.id,c]));
 
-const NAV = [["home","Overview"],["diagrams","Diagrams"],["scope","Scope map"],["research","Research"],["files","Files"],["stages","Stages"]];
+const NAV = [["home","Overview"],["roadmap","Roadmap"],["diagrams","Diagrams"],["scope","Scope map"],["research","Research"],["files","Files"],["stages","Stages"]];
 function header(cur){
   return h("header",{class:"top"},
     h("a",{class:"brand",href:"#home"},h(cur==="home"?"h1":"b",{class:"bname",text:"Factory Research Desk"}),h("span",{text:"as of "+D.asof})),
@@ -430,6 +430,7 @@ function home(){
         h("span",{},h("b",{text:String(C.length)}),"components"),
         ...["g","y","r"].map(k=>h("span",{},h("i",{class:"d "+k}),h("b",{text:String(cnt(k))}),LIGHT[k].toLowerCase()))),
       D.next ? h("div",{class:"nextline"},h("span",{class:"nextpill",text:"Next up"}),h("span",{},h("b",{text:D.next.area+". "}),h("span",{class:"why",text:D.next.why}))) : null),
+    buildStrip(),
     h("div",{class:"comps",role:"group","aria-label":"Components"}, C.map(c=>{
       const b=h("button",{type:"button",class:"cb","data-c":c.id,"aria-label":`${c.id} ${c.name}: ${LIGHT[c.light]}. Open details.`},
         h("i",{class:"d "+c.light}),h("span",{},h("b",{text:c.name})),h("small",{text:c.id+" · "+c.kind}));
@@ -477,6 +478,88 @@ function openComp(id, from){
     items.length ? group(`Scope items · ${items.length}`,h("ul",{},items.map(i=>h("li",{class:"si"},h("i",{class:"d "+i.st,title:TL[i.st]}),h("span",{text:i.item}))))) : null,
     qs.length ? group(`Open owner questions · ${qs.length}`, qs.length<=3 ? qlist : h("details",{},h("summary",{},"Show all",h("span",{text:String(qs.length)})),qlist)) : null,
   ], from);
+}
+
+/* ---------- roadmap: rung ladder (docs/08-roadmap.md) + build progress (docs/poc/progress.json, embedded at build time) ---------- */
+const RM = D.roadmap || {rungs:[],wps:[]};
+const RLBL = {done:"done", building:"building", planned:"planned"};
+const RCLS = {done:"done", building:"active", planned:""};
+const WLBL = {done:"done", "in-progress":"in progress", todo:"to do", owner:"needs the owner"};
+const WCLS = {done:"done", "in-progress":"active", todo:"", owner:"owner"};
+const curRung = () => RM.rungs.find(r=>r.id===RM.current) || RM.rungs.find(r=>r.st==="building") || RM.rungs.find(r=>r.st!=="done") || RM.rungs[0];
+const curWps = () => { const c=curRung(); return RM.wps.filter(w=>!w.rung || (c && w.rung===c.id)); };
+function wpStats(ws){
+  const n = st => ws.filter(w=>w.st===st).length;
+  const owner = ws.filter(w=>w.st==="owner");
+  return {done:n("done"), prog:n("in-progress"), todo:ws.length-n("done")-n("in-progress")-owner.length, owner, total:ws.length-owner.length};
+}
+function wpBar(s){
+  const bar = h("div",{class:"pbar",role:"img","aria-label":`${s.done} of ${s.total} work packages done, ${s.prog} in progress`});
+  if(s.total){ if(s.done) bar.append(h("i",{class:"done",style:`width:${s.done/s.total*100}%`})); if(s.prog) bar.append(h("i",{class:"prog",style:`width:${s.prog/s.total*100}%`})); }
+  return bar;
+}
+const rungPips = c => h("span",{class:"pips","aria-hidden":"true"}, RM.rungs.map(r=>h("i",{class:r.st+(c&&r.id===c.id?" cur":""),title:`${r.id} ${r.name}: ${RLBL[r.st]||r.st}`})));
+const rungAnchor = r => r.head ? slug(r.head) : null;
+function buildStrip(){
+  const c = curRung(); if(!c) return null;
+  const s = wpStats(curWps());
+  const ndone = RM.rungs.filter(r=>r.st==="done").length;
+  return h("a",{class:"bstrip",href:"#roadmap","aria-label":`Roadmap: ${ndone} of ${RM.rungs.length} rungs done; ${RLBL[c.st]||c.st} ${c.id} ${c.name}, ${s.done} of ${s.total} work packages done. Open the roadmap.`},
+    h("span",{class:"bnow"},h("span",{class:"nextpill",text:c.st==="building"?"Building":"Roadmap"}),h("b",{text:c.id+" "+c.name})),
+    rungPips(c), wpBar(s),
+    h("span",{class:"fn",text:`${s.done}/${s.total} packages`+(s.owner.length?` · ${s.owner.length} need the owner`:"")}));
+}
+const waveLabel = w => /^\d+$/.test(w) ? "Wave "+w : w==="S0" ? "Spike S0" : w;
+function roadmapPage(){
+  const c = curRung(), ws = curWps(), s = wpStats(ws);
+  const ndone = RM.rungs.filter(r=>r.st==="done").length;
+  const out = [header("roadmap"),
+    pagehead("Build progress","Roadmap",`${RM.rungs.length} rungs from the first loop to the full design; each rung is usable alone. Rungs done: ${ndone} of ${RM.rungs.length}.`+(RM.updated?` Progress as of ${RM.updated}.`:""))];
+  if(!c){ out.push(h("div",{class:"empty",text:"No rungs found in docs/08-roadmap.md."})); return out; }
+  const tests = ws.reduce((a,w)=>a+(typeof w.tests==="number"?w.tests:0),0);
+  out.push(h("div",{class:"rmsum"},
+    h("div",{},h("div",{class:"eyebrow",text:c.st==="building"?"Now building":"Current rung"}),
+      h("h2",{},h("span",{class:"rid",text:c.id}),c.name),
+      c.can?h("p",{html:c.can}):null,
+      h("div",{class:"toks",style:"margin-top:8px"},tokBtn(RM.plan,"PoC plan"),tokBtn(RM.p,"Roadmap",null),c.head?h("button",{type:"button",class:"tok","data-file":RM.p,"data-anchor":rungAnchor(c),text:c.id+" section"}):null)),
+    h("div",{class:"rmprog"},
+      h("div",{class:"rmnums"},
+        h("span",{},h("b",{text:`${s.done}/${s.total}`}),"work packages done"),
+        h("span",{},h("i",{class:"done"}),`${s.done} done`),
+        h("span",{},h("i",{class:"prog"}),`${s.prog} in progress`),
+        h("span",{},h("i"),`${s.todo} to do`),
+        tests?h("span",{text:`${tests} tests`}):null),
+      wpBar(s),
+      s.owner.length?h("div",{class:"rmowner"},h("b",{text:`Needs the owner · ${s.owner.length}: `}),s.owner.map(w=>w.id+" "+w.name).join("; ")):null)));
+  /* ladder */
+  const ladder = h("ol",{class:"ladder"}, RM.rungs.map((r,i)=>{
+    const isCur = r.id===c.id;
+    const b = h("button",{type:"button",class:"rung","data-file":RM.p,"data-anchor":rungAnchor(r),"aria-label":`${r.id} ${r.name}, ${RLBL[r.st]||r.st}${isCur?", current rung":""}. Open its section of the roadmap.`},
+      h("span",{class:"rh"},h("span",{class:"rid",text:r.id}),h("b",{text:r.name}),isCur?h("span",{class:"nextpill sm",text:"Current"}):null,h("span",{class:"chip "+(RCLS[r.st]||""),text:RLBL[r.st]||r.st})),
+      r.can?h("span",{class:"rcan",html:r.can}):null,
+      r.route?h("span",{class:"rroute"+(r.same?" same":"")},h("span",{text:"Route, sandbox:"}),h("span",{html:r.route+(r.same?" (same)":"")})):null);
+    return h("li",{class:r.st+(isCur?" cur":"")},h("span",{class:"rnode","aria-hidden":"true",text:r.st==="done"?"✓":r.st==="building"?"":String(i+1)}),b);
+  }));
+  /* work packages by wave */
+  const waves = [...new Set(ws.map(w=>w.wave))];
+  const wavesBox = h("div",{class:"waves"}, waves.map(wv=>{
+    const items = ws.filter(w=>w.wave===wv), ws2 = wpStats(items);
+    return h("div",{class:"wave"},
+      h("div",{class:"wlab"},h("b",{text:waveLabel(wv)}),h("span",{text:ws2.total?`${ws2.done}/${ws2.total} done`:"owner"})),
+      h("ul",{class:"wps"}, items.map(w=>h("li",{class:"wp "+w.st},
+        h("span",{class:"wh"},h("code",{text:w.id}),h("span",{text:w.name})),
+        h("span",{class:"wm"},h("span",{class:"chip "+(WCLS[w.st]||""),text:WLBL[w.st]||w.st}),typeof w.tests==="number"?h("span",{class:"tn",text:w.tests+" tests"}):null)))));
+  }));
+  out.push(h("div",{class:"rmgrid"},
+    h("section",{},h("h2",{},"The ladder",h("small",{text:`${ndone}/${RM.rungs.length} done`})),
+      h("p",{class:"lede",style:"font-size:13.5px;margin:0",text:"Select a rung to read its section: what it adds, what it closes, its exit check."}),ladder),
+    h("section",{},h("h2",{},`${c.id} ${c.name}: work packages`,h("small",{text:`${s.done}/${s.total}`})),
+      h("div",{class:"legend"},h("span",{},h("span",{class:"chip done",text:"done"})),h("span",{},h("span",{class:"chip active",text:"in progress"})),h("span",{},h("span",{class:"chip",text:"to do"})),h("span",{},h("span",{class:"chip owner",text:"needs the owner"}))),
+      ws.length?wavesBox:h("div",{class:"empty",text:"No work packages recorded for this rung yet."}))));
+  out.push(h("section",{class:"rmsec"},h("h2",{text:"Documents"}),
+    h("div",{class:"rows"},[[RM.plan,"DOC"],[RM.p,"DOC"]].map(([p,id])=>h("div",{class:"row xrow"},h("span",{class:"id",text:id}),fbtn(p,(FILES[p]||{}).t||p,true,p),h("span")))),
+    h("p",{class:"lede",style:"font-size:13px",text:"Ladder text comes from docs/08-roadmap.md; statuses from docs/poc/progress.json. Both are read when the desk is built."})));
+  return out;
 }
 
 /* ---------- diagrams page ---------- */
@@ -794,10 +877,12 @@ function fileGroup(p){
   if(p.startsWith("docs/architecture/")) return ["Architecture",""];
   if(p.startsWith("docs/values/")) return ["Values & business","Values"];
   if(p.startsWith("docs/business/")) return ["Values & business","Business"];
+  if(p.startsWith("docs/poc/")) return ["Build", "PoC plan and inputs"];
+  if(seg[0]==="core") return ["Build", "Core notes"];
   if(seg[0]==="docs" && seg.length>2) return ["Designs", seg[1]];
   return ["Overview & desk",""];
 }
-const GORDER = ["Overview & desk","Designs","Decisions & ADRs","Architecture","Values & business","Findings","Ideas","Sources"];
+const GORDER = ["Overview & desk","Build","Designs","Decisions & ADRs","Architecture","Values & business","Findings","Ideas","Sources"];
 const SUBORDER = ["About the sources", ...D.types.map(t=>t[1])];
 let LC = null;
 function filesPage(){
@@ -856,11 +941,11 @@ function closeDrawer(){
 document.addEventListener("keydown",e=>{ if(e.key!=="Escape") return; if(!document.getElementById("reader").hidden) closeReader(); else closeDrawer(); });
 
 /* ---------- routing ---------- */
-const KEYS = ["home","diagrams","scope","stages","files", ...STAGES.map(s=>s.k)];
+const KEYS = ["home","roadmap","diagrams","scope","stages","files", ...STAGES.map(s=>s.k)];
 function route(keep){
   const k = KEYS.includes(location.hash.slice(1)) ? location.hash.slice(1) : "home";
   const app = document.getElementById("app");
-  const pages = {home, diagrams:diagramsPage, scope:scopePage, stages:stagesPage, research, files:filesPage};
+  const pages = {home, roadmap:roadmapPage, diagrams:diagramsPage, scope:scopePage, stages:stagesPage, research, files:filesPage};
   app.replaceChildren(...(pages[k] ? pages[k]() : stagePage(STAGES.find(s=>s.k===k))));
   if(k==="files") renderFileList();
   if(!keep) window.scrollTo(0,0);
