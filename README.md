@@ -2,7 +2,7 @@
 
 Design record for an agentic software factory framework, used to deliver software engineering consulting services.
 
-> **Status: design phase.** No implementation until the full system design is complete.
+> **Status: design complete (decisions 1–54); building the proof of concept.** The build follows the [PoC plan](docs/poc/plan.md) and the [roadmap](docs/08-roadmap.md). Code lives in `core/` and `packs/`.
 
 **Values:** every design follows the nine [framework values](docs/values/README.md) ([ADR-0005](docs/adr/0005-framework-values.md)).
 
@@ -18,11 +18,13 @@ Design record for an agentic software factory framework, used to deliver softwar
 | 5 | Platform & technical architecture | `docs/05-platform-architecture.md` | Not started |
 | 6 | Quality, governance, security & risk | `docs/06-governance.md` | Not started |
 | 7 | Commercial model | `docs/07-commercial-model.md` | Not started |
-| 8 | Decisions (ADRs) & roadmap | [docs/adr/](docs/adr/), [decision log](docs/decisions/README.md), `docs/08-roadmap.md` | ADR-0001 to ADR-0005 accepted; decisions 1–54 |
+| 8 | Decisions (ADRs) & roadmap | [docs/adr/](docs/adr/), [decision log](docs/decisions/README.md), [roadmap](docs/08-roadmap.md), [PoC plan](docs/poc/plan.md) | ADR-0001 to ADR-0005 accepted; decisions 1–54 |
 
 ## Repository layout
 
 ```
 research/   evidence: inbox → sources (S-NNN) → ideas (I-NNN) → findings (F-NNN); see research/README.md
 docs/       design: vision, operating model, architecture, ADRs; cites research findings
+core/       the Factory Core (PoC v0.1 onward): service, CLI, MCP door, launcher, adapters
+packs/      the core pack (role card, triage and verify skills, kit text)
 ```

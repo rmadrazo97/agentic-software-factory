@@ -287,6 +287,16 @@ I-012, I-018 and I-025 to I-028 were already adopted and are unchanged.
 | 53 | B1 Price of the attended lane's cap | **Not priced in v1.** The `session` lane's `maxOpenPRs` is set at onboarding to the client's reviewers | It is the client's own engineers' work | [attended lane](../attended-lane/README.md) |
 | 54 | B2 Which offers include the attended lane | **Every offer** in this first version and the PoC | It adds no machinery | [attended lane](../attended-lane/README.md) |
 
+## Proposed (PoC plan, pending the owner)
+
+> 2026-11-30 · From the [PoC plan](../poc/plan.md) §17. Proposed, not decided: the owner accepts or changes them. The build proceeds on them; nothing runs on a real machine until the owner accepts 55.
+
+| # | Item | Proposal |
+|---|---|---|
+| 55 | PoC runner isolation and egress | Inside decision 47's scope only: runs use a dedicated Lima VM on the owner's machine that holds only the `claude` login and run folders; egress is open; the service, Postgres and the GitHub App key stay outside. Sets aside runtime invariants 1, 2, 4 and 9 and security invariant 4 for the owner's own repos; recorded on each run row. No OS-user mode. Ends with decision 47, or when the E2B adapter passes conformance (v0.6). A values exception |
+| 56 | Items in the service table | Until the tracker door, work items live in the service's Postgres. Fails value 9; ends at the launch-ready rung (v0.8) |
+| 57 | Doors differ in the PoC | The CLI holds every action; the MCP door holds `get_step_input` only, with a token in place of OAuth. Fails value 2; ends at v0.3 |
+
 ## Open for the owner
 
 Business only. No design waits on these. The owner answered this list on 2026-11-30: see [Round 7](#round-7-owner-answers-2026-11-30), the [answers file](owner-answers-2026-11-30.md) and the draft they answer, [suggested-answers.md](suggested-answers.md). IDs follow those files.
