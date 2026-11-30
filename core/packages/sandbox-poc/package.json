@@ -1,0 +1,36 @@
+{
+  "name": "@asf/sandbox-poc",
+  "version": "0.1.0",
+  "private": true,
+  "description": "C4: poc-vm sandbox adapter over ssh",
+  "license": "UNLICENSED",
+  "type": "module",
+  "engines": {
+    "node": ">=22.22"
+  },
+  "exports": {
+    ".": {
+      "source": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "tsc -b",
+    "typecheck": "tsc -b",
+    "test": "vitest run --config ../../vitest.workspace.ts --project @asf/sandbox-poc"
+  },
+  "dependencies": {
+    "@asf/seams": "workspace:*",
+    "tar-stream": "catalog:"
+  },
+  "devDependencies": {
+    "@types/node": "catalog:",
+    "@types/tar-stream": "catalog:",
+    "typescript": "catalog:",
+    "vitest": "catalog:"
+  }
+}

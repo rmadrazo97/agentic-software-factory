@@ -1,0 +1,39 @@
+{
+  "name": "@asf/store",
+  "version": "0.1.0",
+  "private": true,
+  "description": "C3: migrations, queries, queue claim, append-only run log",
+  "license": "UNLICENSED",
+  "type": "module",
+  "engines": {
+    "node": ">=22.22"
+  },
+  "exports": {
+    ".": {
+      "source": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist",
+    "migrations"
+  ],
+  "scripts": {
+    "build": "tsc -b",
+    "typecheck": "tsc -b",
+    "test": "vitest run --config ../../vitest.workspace.ts --project @asf/store",
+    "migrate": "node-pg-migrate up --migrations-dir migrations --database-url-var DATABASE_URL"
+  },
+  "dependencies": {
+    "@asf/api": "workspace:*",
+    "node-pg-migrate": "catalog:",
+    "pg": "catalog:"
+  },
+  "devDependencies": {
+    "@types/node": "catalog:",
+    "@types/pg": "catalog:",
+    "typescript": "catalog:",
+    "vitest": "catalog:"
+  }
+}

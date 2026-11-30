@@ -1,0 +1,71 @@
+# core/OWNERS: one owner per path (plan §14) and the review each path needs.
+# Paths are relative to core/ unless they start with packs/ or .github/ (repo root).
+# review: "full" = ring 0 (plan §16): a person reviews every change, nothing auto-merges.
+#         "standard" = the factory's own Policy decides the tier.
+# After wave 0, a change to a package.json, the lockfile, api, seams, a schema or
+# packages/service/src/context.ts is its own pull request by the wave-0 owner, merged first.
+#
+# path                                          owner   review
+package.json                                    WP-0a   full
+pnpm-workspace.yaml                             WP-0a   full
+pnpm-lock.yaml                                  WP-0a   full
+tsconfig.json                                   WP-0a   full
+tsconfig.base.json                              WP-0a   full
+biome.json                                      WP-0a   full
+.dependency-cruiser.cjs                         WP-0a   full
+vitest.workspace.ts                             WP-0a   full
+OWNERS                                          WP-0a   full
+scripts/dev-pg.sh                               WP-0a   standard
+scripts/lint-sh.sh                              WP-0a   full
+scripts/licence-gate.sh                         WP-0a   full
+scripts/validate-examples.sh                    WP-0a   full
+packages/*/package.json                         WP-0a   full
+packages/*/tsconfig.json                        WP-0a   full
+e2e/package.json                                WP-0a   full
+e2e/tsconfig.json                               WP-0a   full
+packs/core/package.json                         WP-0a   full
+packs/core/tsconfig.json                        WP-0a   full
+.github/workflows/core.yml                      WP-0a   full
+
+packages/api/**                                 WP-0b   full
+packages/seams/**                               WP-0b   full
+packages/service/src/context.ts                 WP-0b   full
+packages/service/src/index.ts                   WP-10   standard
+
+packages/spec/schemas/**                        WP-0c   full
+packages/spec/src/generated/**                  WP-0c   full
+packages/store/migrations/**                    WP-0c   full
+
+packages/store/src/**                           WP-1    standard
+packages/spec/src/**                            WP-2    standard
+packages/sandbox-poc/**                         WP-3    full
+vm/asf-runner                                   WP-3    full
+vm/asf-runner.test.sh                           WP-3    full
+packages/harness-claude/**                      WP-4    full
+packages/forge-github/**                        WP-5    standard
+github/rulesets/*.json                          WP-5    full
+github/app-url.txt                              WP-5    full
+packs/core/**                                   WP-6    standard
+packages/cli/**                                 WP-7    standard
+packages/launcher/**                            WP-8    standard
+packages/mcp/**                                 WP-9    standard
+packages/service/src/main.ts                    WP-10   standard
+packages/service/src/wiring.ts                  WP-10   standard
+packages/service/src/http.ts                    WP-10   standard
+packages/service/src/config.ts                  WP-10   standard
+packages/service/src/apply.ts                   WP-10   standard
+packages/service/src/health.ts                  WP-10   standard
+packages/service/src/loop.ts                    WP-10   standard
+packages/service/src/intake/**                  WP-11   standard
+packages/service/src/run/**                     WP-12   full
+packages/service/src/publish/**                 WP-13   full
+packages/service/src/review/**                  WP-14   standard
+packages/service/src/gates/**                   WP-14   full
+e2e/**                                          WP-15   standard
+scripts/poc-setup.sh                            WP-16   standard
+scripts/poc.sh                                  WP-16   standard
+vm/lima.yaml                                    WP-16   full
+vm/provision.sh                                 WP-16   full
+vm/nftables.conf                                WP-16   full
+vm/skel/**                                      WP-16   full
+README.md                                       WP-16   standard

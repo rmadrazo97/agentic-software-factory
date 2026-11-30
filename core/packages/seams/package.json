@@ -1,0 +1,49 @@
+{
+  "name": "@asf/seams",
+  "version": "0.1.0",
+  "private": true,
+  "description": "C4, C9-C11: seam types, contract suites, reference fakes, mask",
+  "license": "UNLICENSED",
+  "type": "module",
+  "engines": {
+    "node": ">=22.22"
+  },
+  "exports": {
+    ".": {
+      "source": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./contract": {
+      "source": "./src/contract/index.ts",
+      "types": "./dist/contract/index.d.ts",
+      "default": "./dist/contract/index.js"
+    },
+    "./fakes": {
+      "source": "./src/fakes/index.ts",
+      "types": "./dist/fakes/index.d.ts",
+      "default": "./dist/fakes/index.js"
+    }
+  },
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "tsc -b",
+    "typecheck": "tsc -b",
+    "test": "vitest run --config ../../vitest.workspace.ts --project @asf/seams"
+  },
+  "dependencies": {
+    "@asf/api": "workspace:*",
+    "tar-stream": "catalog:"
+  },
+  "peerDependencies": {
+    "vitest": "catalog:"
+  },
+  "devDependencies": {
+    "@types/node": "catalog:",
+    "@types/tar-stream": "catalog:",
+    "typescript": "catalog:",
+    "vitest": "catalog:"
+  }
+}

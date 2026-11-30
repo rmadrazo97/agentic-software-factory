@@ -1,0 +1,35 @@
+{
+  "name": "@asf/core-workspace",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Factory Core PoC v0.1 workspace",
+  "license": "UNLICENSED",
+  "type": "module",
+  "packageManager": "pnpm@10.28.0",
+  "engines": {
+    "node": ">=22.22",
+    "pnpm": ">=10.28"
+  },
+  "scripts": {
+    "build": "tsc -b",
+    "typecheck": "tsc -b",
+    "clean": "tsc -b --clean",
+    "lint": "biome check . ../packs/core && pnpm run lint:sh",
+    "lint:fix": "biome check --write . ../packs/core",
+    "lint:sh": "bash scripts/lint-sh.sh",
+    "depcruise": "depcruise --config .dependency-cruiser.cjs packages e2e ../packs/core",
+    "licence-gate": "bash scripts/licence-gate.sh",
+    "test": "vitest run --config vitest.workspace.ts",
+    "validate:examples": "bash scripts/validate-examples.sh",
+    "check": "pnpm run build && pnpm run lint && pnpm run depcruise && pnpm run licence-gate"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "catalog:",
+    "@types/node": "catalog:",
+    "dependency-cruiser": "catalog:",
+    "license-checker-rseidelsohn": "catalog:",
+    "typescript": "catalog:",
+    "vite": "catalog:",
+    "vitest": "catalog:"
+  }
+}

@@ -1,0 +1,44 @@
+{
+  "name": "@asf/cli",
+  "version": "0.1.0",
+  "private": true,
+  "description": "C1: the factory CLI door",
+  "license": "UNLICENSED",
+  "type": "module",
+  "engines": {
+    "node": ">=22.22"
+  },
+  "exports": {
+    ".": {
+      "source": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "bin": {
+    "factory": "./dist/bin.js"
+  },
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "tsc -b",
+    "typecheck": "tsc -b",
+    "test": "vitest run --config ../../vitest.workspace.ts --project @asf/cli"
+  },
+  "dependencies": {
+    "@asf/api": "workspace:*",
+    "@asf/launcher": "workspace:*",
+    "@asf/spec": "workspace:*",
+    "@octokit/auth-oauth-device": "catalog:",
+    "commander": "catalog:",
+    "yaml": "catalog:",
+    "zod": "catalog:"
+  },
+  "devDependencies": {
+    "@types/node": "catalog:",
+    "nock": "catalog:",
+    "typescript": "catalog:",
+    "vitest": "catalog:"
+  }
+}

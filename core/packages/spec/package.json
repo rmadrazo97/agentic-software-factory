@@ -1,0 +1,41 @@
+{
+  "name": "@asf/spec",
+  "version": "0.1.0",
+  "private": true,
+  "description": "C6: JSON Schemas (source), loader, validation layers",
+  "license": "UNLICENSED",
+  "type": "module",
+  "engines": {
+    "node": ">=22.22"
+  },
+  "exports": {
+    ".": {
+      "source": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./schemas/*": "./schemas/*"
+  },
+  "files": [
+    "dist",
+    "schemas"
+  ],
+  "scripts": {
+    "build": "tsc -b",
+    "typecheck": "tsc -b",
+    "test": "vitest run --config ../../vitest.workspace.ts --project @asf/spec",
+    "generate": "mkdir -p src/generated && find schemas -name \"*.schema.json\" | sort | while read -r f; do json2ts --cwd schemas --input \"$f\" --output \"src/generated/$(basename \"$f\" .schema.json).ts\" --bannerComment \"/* Generated from $f by json-schema-to-typescript (pnpm --filter @asf/spec generate). Do not edit. */\"; done"
+  },
+  "dependencies": {
+    "@asf/api": "workspace:*",
+    "ajv": "catalog:",
+    "ajv-formats": "catalog:",
+    "yaml": "catalog:"
+  },
+  "devDependencies": {
+    "@types/node": "catalog:",
+    "json-schema-to-typescript": "catalog:",
+    "typescript": "catalog:",
+    "vitest": "catalog:"
+  }
+}

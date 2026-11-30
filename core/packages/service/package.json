@@ -1,0 +1,48 @@
+{
+  "name": "@asf/service",
+  "version": "0.1.0",
+  "private": true,
+  "description": "C2: intake, runs, publish, review, gates, wiring",
+  "license": "UNLICENSED",
+  "type": "module",
+  "engines": {
+    "node": ">=22.22"
+  },
+  "exports": {
+    ".": {
+      "source": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "tsc -b",
+    "typecheck": "tsc -b",
+    "test": "vitest run --config ../../vitest.workspace.ts --project @asf/service",
+    "start": "node dist/main.js"
+  },
+  "dependencies": {
+    "@asf/api": "workspace:*",
+    "@asf/forge-github": "workspace:*",
+    "@asf/harness-claude": "workspace:*",
+    "@asf/mcp": "workspace:*",
+    "@asf/pack-core": "workspace:*",
+    "@asf/sandbox-poc": "workspace:*",
+    "@asf/seams": "workspace:*",
+    "@asf/spec": "workspace:*",
+    "@asf/store": "workspace:*",
+    "fastify": "catalog:",
+    "tar-stream": "catalog:",
+    "yaml": "catalog:",
+    "zod": "catalog:"
+  },
+  "devDependencies": {
+    "@types/node": "catalog:",
+    "@types/tar-stream": "catalog:",
+    "typescript": "catalog:",
+    "vitest": "catalog:"
+  }
+}

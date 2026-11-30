@@ -1,0 +1,161 @@
+# Factory Core CI (plan §15). Node 22, frozen lockfile, actions pinned by full commit SHA.
+# No job holds the owner's login or any key. Nothing needs Testcontainers or Node 24; the only
+# container is GitHub's Postgres service container. Steps for files that later work packages
+# add are skipped (hashFiles) until those files exist.
+name: core
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: core-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash
+    working-directory: core
+
+env:
+  NODE_VERSION: '22'
+
+jobs:
+  checks:
+    name: Biome, tsc, dependency-cruiser, licences, validate, pack lint, shellcheck
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          package_json_file: core/package.json
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: pnpm
+          cache-dependency-path: core/pnpm-lock.yaml
+      - name: Install
+        run: pnpm install --frozen-lockfile
+      - name: Install shellcheck
+        run: command -v shellcheck || { sudo apt-get update && sudo apt-get install -y shellcheck; }
+      - name: tsc
+        run: pnpm run build
+      - name: Biome and shellcheck
+        run: pnpm run lint
+      - name: dependency-cruiser
+        run: pnpm run depcruise
+      - name: Licence gate
+        run: pnpm run licence-gate
+      - name: factory validate over the spec examples
+        run: pnpm run validate:examples
+      - name: Pack lint
+        if: hashFiles('packs/core/src/lint.ts') != ''
+        run: pnpm --filter @asf/pack-core run lint:pack
+
+  test:
+    name: Unit, contract, store and e2e
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      # Throwaway CI database; not a secret.
+      DATABASE_URL: postgresql://postgres:postgres@localhost:5432/postgres
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          package_json_file: core/package.json
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: pnpm
+          cache-dependency-path: core/pnpm-lock.yaml
+      - name: Install
+        run: pnpm install --frozen-lockfile
+      - name: Build
+        run: pnpm run build
+      - name: Tests
+        run: pnpm test
+
+  sshd:
+    name: Runner and VM contract through sshd (root)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      ASF_ROOT_TESTS: '1'
+      ASF_SSH_TARGET: asf-ctl@localhost
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          package_json_file: core/package.json
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: pnpm
+          cache-dependency-path: core/pnpm-lock.yaml
+      - name: Install
+        run: pnpm install --frozen-lockfile
+      - name: Build
+        run: pnpm run build
+      # Mirrors plan §3 on the runner: asf-run holds nothing; asf-ctl is the ssh login, its key
+      # forced to `sudo /usr/local/lib/asf/asf-runner`, the one sudoers line.
+      - name: sshd, users and the runner
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y openssh-server
+          sudo useradd --create-home --shell /bin/bash asf-run
+          sudo useradd --create-home --shell /bin/bash asf-ctl
+          key="$RUNNER_TEMP/asf-ctl"
+          ssh-keygen -q -t ed25519 -N '' -f "$key"
+          echo "ASF_SSH_KEY=$key" >> "$GITHUB_ENV"
+          sudo install -d -m 0700 -o asf-ctl -g asf-ctl /home/asf-ctl/.ssh
+          echo "command=\"sudo /usr/local/lib/asf/asf-runner\",no-pty,no-agent-forwarding,no-X11-forwarding $(cat "$key.pub")" \
+            | sudo tee /home/asf-ctl/.ssh/authorized_keys >/dev/null
+          sudo chown asf-ctl:asf-ctl /home/asf-ctl/.ssh/authorized_keys
+          sudo chmod 0600 /home/asf-ctl/.ssh/authorized_keys
+          printf '%s\n' \
+            'Defaults!/usr/local/lib/asf/asf-runner env_keep += "SSH_ORIGINAL_COMMAND"' \
+            'asf-ctl ALL=(root) NOPASSWD: /usr/local/lib/asf/asf-runner' \
+            | sudo tee /etc/sudoers.d/asf >/dev/null
+          sudo chmod 0440 /etc/sudoers.d/asf
+          sudo visudo -cf /etc/sudoers.d/asf
+          if [ -f vm/asf-runner ]; then
+            sudo install -D -m 0755 -o root -g root vm/asf-runner /usr/local/lib/asf/asf-runner
+          fi
+          sudo systemctl start ssh
+          mkdir -p ~/.ssh
+          ssh-keyscan -t ed25519 localhost >> ~/.ssh/known_hosts
+      - name: Runner script tests
+        if: hashFiles('core/vm/asf-runner.test.sh') != ''
+        run: sudo -E bash vm/asf-runner.test.sh
+      - name: sandboxVmContract over ssh
+        if: hashFiles('core/packages/sandbox-poc/src/**/*.test.ts') != ''
+        run: sudo -E env "PATH=$PATH" pnpm --filter @asf/sandbox-poc test
+      - name: Setup --no-github, twice
+        if: hashFiles('core/scripts/poc-setup.sh') != ''
+        run: |
+          sudo -E bash scripts/poc-setup.sh --no-github
+          sudo -E bash scripts/poc-setup.sh --no-github

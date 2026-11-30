@@ -1,0 +1,29 @@
+#!/usr/bin/env bash
+# Runs shellcheck over every shell script the core ships. Skips with a message when shellcheck is
+# not installed locally; CI installs it, so the check always runs there.
+set -euo pipefail
+
+core_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+cd "$core_dir"
+
+if ! command -v shellcheck >/dev/null 2>&1; then
+  if [ "${CI:-}" = "true" ]; then
+    echo "lint-sh: shellcheck is required in CI" >&2
+    exit 1
+  fi
+  echo "lint-sh: shellcheck not installed; skipped (CI runs it)"
+  exit 0
+fi
+
+files=()
+while IFS= read -r -d '' f; do files+=("$f"); done < <(
+  find scripts vm -type f \( -name '*.sh' -o -name 'asf-runner' \) -print0 2>/dev/null
+)
+
+if [ "${#files[@]}" -eq 0 ]; then
+  echo "lint-sh: no shell scripts found"
+  exit 0
+fi
+
+shellcheck --severity=style --external-sources "${files[@]}"
+echo "lint-sh: ok (${#files[@]} files)"

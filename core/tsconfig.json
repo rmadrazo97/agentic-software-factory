@@ -1,0 +1,44 @@
+{
+  "files": [],
+  "references": [
+    {
+      "path": "./packages/api"
+    },
+    {
+      "path": "./packages/seams"
+    },
+    {
+      "path": "./packages/spec"
+    },
+    {
+      "path": "./packages/store"
+    },
+    {
+      "path": "./packages/service"
+    },
+    {
+      "path": "./packages/cli"
+    },
+    {
+      "path": "./packages/launcher"
+    },
+    {
+      "path": "./packages/mcp"
+    },
+    {
+      "path": "./packages/sandbox-poc"
+    },
+    {
+      "path": "./packages/harness-claude"
+    },
+    {
+      "path": "./packages/forge-github"
+    },
+    {
+      "path": "./e2e"
+    },
+    {
+      "path": "../packs/core"
+    }
+  ]
+}

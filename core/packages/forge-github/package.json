@@ -1,0 +1,41 @@
+{
+  "name": "@asf/forge-github",
+  "version": "0.1.0",
+  "private": true,
+  "description": "C9: GitHub App forge adapter, polling",
+  "license": "UNLICENSED",
+  "type": "module",
+  "engines": {
+    "node": ">=22.22"
+  },
+  "exports": {
+    ".": {
+      "source": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "tsc -b",
+    "typecheck": "tsc -b",
+    "test": "vitest run --config ../../vitest.workspace.ts --project @asf/forge-github",
+    "test:live": "ASF_LIVE_TESTS=1 vitest run --config ../../vitest.workspace.ts --project @asf/forge-github"
+  },
+  "dependencies": {
+    "@asf/seams": "workspace:*",
+    "@octokit/auth-app": "catalog:",
+    "@octokit/plugin-retry": "catalog:",
+    "@octokit/plugin-throttling": "catalog:",
+    "@octokit/request-error": "catalog:",
+    "@octokit/rest": "catalog:"
+  },
+  "devDependencies": {
+    "@types/node": "catalog:",
+    "nock": "catalog:",
+    "typescript": "catalog:",
+    "vitest": "catalog:"
+  }
+}
