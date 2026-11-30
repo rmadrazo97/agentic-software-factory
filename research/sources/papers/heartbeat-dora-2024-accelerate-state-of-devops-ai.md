@@ -4,7 +4,7 @@
 > - **ID:** S-431
 > - **Author / org:** DORA (Google Cloud); lead investigator Derek DeBellis, with the DORA research team
 > - **Type:** paper (annual survey research report, v. 2024.3)
-> - **Date:** report published October 2024 (version 2024.3 read); dora.dev page "Last updated: April 13, 2026"
+> - **Date:** 2024 (version 2024.3 read; the publication month is not printed in the text we read); dora.dev page "Last updated: April 13, 2026"
 > - **URL:** https://dora.dev/research/2024/dora-report/ (PDF read from the site's open repository: https://github.com/dora-team/dora.dev, `hugo/content/research/2024/dora-report/2024-dora-accelerate-state-of-devops-report.pdf`)
 > - **Retrieved:** 2026-11-29
 > - **Retrieval status:** ✅ the executive summary, the software delivery performance chapter (five metrics, rework rate) and the AI chapters ("Exploring the downstream impact of AI") read in full; other chapters (platform engineering, leadership, cloud) skimmed via the key findings only
