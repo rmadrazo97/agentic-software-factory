@@ -1,0 +1,62 @@
+// The `claude-code` harness adapter (C4, plan §4 and §6): the unmodified `claude` CLI in
+// print mode, with the closed argv, a closed environment, preflight and the pin check.
+import type {
+  Harness,
+  HarnessResult,
+  LaunchInput,
+  LaunchPlan,
+  PreflightInput,
+  Refusal,
+  Sandbox,
+  SandboxHandle,
+} from '@asf/seams';
+import { CLAUDE_CLEAR_LIST, CLAUDE_HARNESS_TYPE } from './constants.js';
+import { buildLaunchPlan } from './launch.js';
+import { type ClaudeHarnessOptions, type ResolvedOptions, resolveOptions } from './options.js';
+import { parseClaudeResult } from './parse.js';
+import { preflight } from './preflight.js';
+import { checkPin, pinRefusals, readVersion } from './version.js';
+
+export class ClaudeHarness implements Harness {
+  readonly type = CLAUDE_HARNESS_TYPE;
+  readonly clearList: readonly string[] = CLAUDE_CLEAR_LIST;
+  private readonly opts: ResolvedOptions;
+
+  /** Throws `HarnessConfigError` on a bad option (never `bypassPermissions`). */
+  constructor(options: ClaudeHarnessOptions) {
+    this.opts = resolveOptions(options);
+  }
+
+  /** The resolved settings (for `health` and the run log: no secrets in here). */
+  get settings(): Readonly<ResolvedOptions> {
+    return this.opts;
+  }
+
+  /** Throws `HarnessVersionError` when `--version` fails or prints no version. */
+  version(sb: Sandbox, h: SandboxHandle): Promise<string> {
+    return readVersion(this.opts, sb, h);
+  }
+
+  /** Refusals (rule `harness-version`) unless the sandbox's binary is exactly `pin`. */
+  checkPin(sb: Sandbox, h: SandboxHandle, pin: string): Promise<Refusal[]> {
+    return checkPin(this.opts, sb, h, pin);
+  }
+
+  /** The pin check on an already-read version (null: unreadable). */
+  pinRefusals(reported: string | null, pin: string): Refusal[] {
+    return pinRefusals(this.opts, reported, pin);
+  }
+
+  preflight(i: PreflightInput): Refusal[] {
+    return preflight(this.clearList, i);
+  }
+
+  /** Throws `HarnessLaunchError` on input it will not run. */
+  launch(i: LaunchInput): LaunchPlan {
+    return buildLaunchPlan(this.opts, i);
+  }
+
+  parseResult(stdout: string): HarnessResult {
+    return parseClaudeResult(stdout);
+  }
+}

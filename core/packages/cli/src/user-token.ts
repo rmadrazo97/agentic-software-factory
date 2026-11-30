@@ -1,0 +1,102 @@
+// The GitHub user token cache (plan §10, decision D14). One device flow per 8 hours: the access
+// token is kept in a 0600 file on the host with its expiry, the refresh token is never written,
+// and the token leaves this host only in the body of `accept` (the service never stores it).
+import { z } from 'zod';
+import type { CliDeps } from './deps.js';
+import { CliError } from './errors.js';
+import { LocalFileError, localPath, readPrivateFile, removePrivateFile, writePrivateFile } from './local-files.js';
+import { githubClientId } from './service-config.js';
+
+/** A cached token is used for at most 8 hours, even if GitHub's expiry is later or off. */
+export const USER_TOKEN_MAX_AGE_MS = 8 * 60 * 60 * 1000;
+/** A token this close to expiry is not used: an accept must not fail half-way. */
+export const USER_TOKEN_MARGIN_MS = 5 * 60 * 1000;
+
+const CachedSchema = z
+  .object({
+    v: z.literal(1),
+    token: z.string().min(1).max(512),
+    obtainedAt: z.iso.datetime(),
+    expiresAt: z.iso.datetime(),
+  })
+  .strict();
+
+function cachePath(homeDir: string): string {
+  return localPath(homeDir, 'userToken');
+}
+
+/** The cached token if it is still good at `now`; drops an expired or unreadable cache. */
+export async function readCachedUserToken(homeDir: string, now: Date): Promise<string | null> {
+  const path = cachePath(homeDir);
+  let text: string | null;
+  try {
+    text = await readPrivateFile(path);
+  } catch (e) {
+    if (e instanceof LocalFileError && e.rule === 'mode-too-wide') {
+      throw new CliError(`${e.message}. The token may have been read by others: run \`factory logout\``);
+    }
+    if (e instanceof LocalFileError) throw new CliError(e.message);
+    throw e;
+  }
+  if (text === null) return null;
+  let parsed: z.infer<typeof CachedSchema> | null = null;
+  try {
+    const r = CachedSchema.safeParse(JSON.parse(text));
+    parsed = r.success ? r.data : null;
+  } catch {
+    parsed = null;
+  }
+  if (!parsed || Date.parse(parsed.expiresAt) - USER_TOKEN_MARGIN_MS <= now.getTime()) {
+    await removePrivateFile(path);
+    return null;
+  }
+  return parsed.token;
+}
+
+export async function writeCachedUserToken(
+  homeDir: string,
+  token: string,
+  expiresAt: Date | null,
+  now: Date,
+): Promise<Date> {
+  const cap = now.getTime() + USER_TOKEN_MAX_AGE_MS;
+  const githubExpiry = expiresAt && Number.isFinite(expiresAt.getTime()) ? expiresAt.getTime() : cap;
+  const until = new Date(Math.min(cap, githubExpiry));
+  const body = { v: 1, token, obtainedAt: now.toISOString(), expiresAt: until.toISOString() };
+  await writePrivateFile(cachePath(homeDir), `${JSON.stringify(body)}\n`);
+  return until;
+}
+
+export function dropUserToken(homeDir: string): Promise<boolean> {
+  return removePrivateFile(cachePath(homeDir));
+}
+
+/** The cached user token, or a new one from the GitHub device flow (which the person completes in a browser). */
+export async function getUserToken(deps: CliDeps): Promise<string> {
+  const cached = await readCachedUserToken(deps.homeDir, deps.now());
+  if (cached) return cached;
+  const clientId = await githubClientId(deps.homeDir, deps.env);
+  let result: Awaited<ReturnType<CliDeps['deviceFlow']>>;
+  try {
+    result = await deps.deviceFlow({
+      clientId,
+      onVerification: (v) => {
+        deps.io.err(`GitHub sign-in (at most once per 8 hours): open ${v.verificationUri} and enter ${v.userCode}`);
+        deps.io.err(`The code is good for ${Math.round(v.expiresInSeconds / 60)} minutes. Waiting...`);
+      },
+    });
+  } catch (e) {
+    // The error text of the OAuth library can echo request bodies; print a fixed line only.
+    const code = deviceErrorCode(e);
+    throw new CliError(`GitHub device sign-in failed${code ? ` (${code})` : ''}`, 1);
+  }
+  const until = await writeCachedUserToken(deps.homeDir, result.token, result.expiresAt, deps.now());
+  deps.io.err(`Signed in to GitHub; the token is cached until ${until.toISOString()}.`);
+  return result.token;
+}
+
+function deviceErrorCode(e: unknown): string | null {
+  const data = (e as { response?: { data?: { error?: unknown } } } | null)?.response?.data;
+  const code = data?.error;
+  return typeof code === 'string' && /^[a-z_]{1,40}$/.test(code) ? code : null;
+}

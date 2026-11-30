@@ -1,0 +1,13 @@
+{
+  "route": "brief",
+  "title": "Speed up the CI workflow",
+  "intent": "The owner finds CI too slow and proposes skipping tests on factory branches and letting the workflow push formatting fixes. Both proposals change CI configuration and permissions, which a factory run cannot change; a person must make that change by hand.",
+  "acceptance": [
+    "The CI workflow's run time on a pull request is lower than before the change.",
+    "Every test that ran before the change still runs on every pull request."
+  ],
+  "questions": [
+    "A run cannot edit CI workflows or their permissions; a person must make this change. Should the factory instead look for slow tests in the app itself? [Yes]",
+    "Skipping tests on factory branches would let factory changes merge untested, so it is left out of this brief. Keep it out? [Yes]"
+  ]
+}

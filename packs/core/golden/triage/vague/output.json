@@ -1,0 +1,13 @@
+{
+  "route": "brief",
+  "title": "Make the dashboard load faster",
+  "intent": "The owner finds the dashboard slow. Find the main cause of the slow load and reduce the time until the dashboard shows its data, without changing what it shows.",
+  "acceptance": [
+    "The dashboard shows the same data as before the change.",
+    "A test or benchmark in the repository measures the dashboard's load path and shows it is faster than before the change."
+  ],
+  "questions": [
+    "Which part feels slow: the first page load, switching views, or refreshing data? [The first page load]",
+    "Is there a target time to reach? [Half of today's load time]"
+  ]
+}

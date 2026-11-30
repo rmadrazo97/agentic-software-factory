@@ -1,0 +1,58 @@
+import { describe, expect, it } from 'vitest';
+import {
+  CLAUDE_NEVER_FLAGS,
+  CLAUDE_PERMISSION_MODES,
+  CLAUDE_STEP_TOOLS,
+  DEFAULT_PERMISSION_MODE,
+  GET_STEP_INPUT_TOOL_ID,
+  NEVER_PERMISSION_MODES,
+  NEVER_TOOLS,
+  parseClaudeVersion,
+  STEP_KINDS,
+} from './constants.js';
+
+describe('tool constants of §6', () => {
+  it('triage has no tool, no allowed tool and no MCP', () => {
+    expect(CLAUDE_STEP_TOOLS.triage).toEqual({ tools: [], allowedTools: null, mcp: false, maxTurns: 2 });
+  });
+
+  it.each(['build', 'fix', 'verify'] as const)('%s allows exactly its tools plus get_step_input', (kind) => {
+    const t = CLAUDE_STEP_TOOLS[kind];
+    expect(t.mcp).toBe(true);
+    expect(t.allowedTools).toEqual([...t.tools, GET_STEP_INPUT_TOOL_ID]);
+  });
+
+  it('build and fix may edit and run commands; verify only reads', () => {
+    expect(CLAUDE_STEP_TOOLS.build.tools).toEqual(['Read', 'Grep', 'Glob', 'Edit', 'Write', 'Bash']);
+    expect(CLAUDE_STEP_TOOLS.fix.tools).toEqual(CLAUDE_STEP_TOOLS.build.tools);
+    expect(CLAUDE_STEP_TOOLS.verify.tools).toEqual(['Read', 'Grep', 'Glob']);
+    expect(CLAUDE_STEP_TOOLS.build.maxTurns).toBe('limits');
+    expect(CLAUDE_STEP_TOOLS.verify.maxTurns).toBe(30);
+  });
+
+  it('no step lists a network, subagent or skill tool, or an MCP tool other than get_step_input', () => {
+    for (const kind of STEP_KINDS) {
+      const t = CLAUDE_STEP_TOOLS[kind];
+      for (const tool of [...t.tools, ...(t.allowedTools ?? [])]) {
+        expect(NEVER_TOOLS as readonly string[]).not.toContain(tool);
+        if (tool.startsWith('mcp__')) expect(tool).toBe(GET_STEP_INPUT_TOOL_ID);
+        expect(tool).not.toMatch(/[,\s()]/);
+      }
+    }
+  });
+
+  it('the permission modes never include bypassPermissions, and the default is dontAsk', () => {
+    expect(DEFAULT_PERMISSION_MODE).toBe('dontAsk');
+    expect(CLAUDE_PERMISSION_MODES).not.toContain('bypassPermissions');
+    for (const m of NEVER_PERMISSION_MODES) expect(CLAUDE_PERMISSION_MODES as readonly string[]).not.toContain(m);
+    expect(CLAUDE_NEVER_FLAGS).toContain('--dangerously-skip-permissions');
+  });
+
+  it('parses the version line', () => {
+    expect(parseClaudeVersion('2.1.332 (Claude Code)\n')).toBe('2.1.332');
+    expect(parseClaudeVersion('  10.0.1\n')).toBe('10.0.1');
+    expect(parseClaudeVersion('2.1.332-beta (Claude Code)')).toBeNull();
+    expect(parseClaudeVersion('claude 2.1.332')).toBeNull();
+    expect(parseClaudeVersion('')).toBeNull();
+  });
+});

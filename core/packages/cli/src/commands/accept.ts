@@ -1,0 +1,122 @@
+// `factory accept <key>` and `factory request [--wait]` (plan §1, §10; security 5, decision 24).
+// Accept prints the whole brief, asks the person to type the key, then sends a GitHub user token
+// (cached for at most 8 hours) with the brief's version and the hash of exactly what was shown.
+import { type ActionOutput, type ApiClient, ApiError, briefSha256, type DraftBrief } from '@asf/api';
+import { resolveApp } from '../app.js';
+import type { CliDeps } from '../deps.js';
+import { CliError, EXIT, type ExitCode } from '../errors.js';
+import { renderBrief, renderItemHeader } from '../render.js';
+import { dropUserToken, getUserToken } from '../user-token.js';
+
+type ItemStatus = Extract<ActionOutput<'status'>, { kind: 'item' }>;
+
+export async function itemStatus(client: ApiClient, key: string, sinceLogId?: number): Promise<ItemStatus> {
+  const s = await client.status(sinceLogId === undefined ? { key } : { key, sinceLogId });
+  if (s.kind !== 'item') throw new CliError('the service answered status without the item');
+  return s;
+}
+
+/** A refusal that may be about the user token itself: drop the cache so the next accept signs in again. */
+function isUserTokenRefusal(e: ApiError): boolean {
+  if (e.code !== 'refused') return false;
+  return e.rule === undefined || /token|user|login|owner|session|forge/.test(e.rule);
+}
+
+export async function acceptFlow(
+  deps: CliDeps,
+  client: ApiClient,
+  key: string,
+  prefetched?: ItemStatus,
+): Promise<ExitCode> {
+  const s = prefetched ?? (await itemStatus(client, key));
+  const b = s.brief;
+  if (!b) throw new CliError(`${key} has no brief yet (state ${s.item.state})`, EXIT.refused);
+  if (b.status !== 'draft') throw new CliError(`${key}'s brief is ${b.status}: nothing to accept`, EXIT.refused);
+
+  deps.io.out(renderBrief(key, b));
+  deps.io.out('');
+  if (!b.acceptable) {
+    throw new CliError(`route ${b.route} needs v0.3: this brief cannot be accepted`, EXIT.refused);
+  }
+  if (Date.parse(b.expiresAt) <= deps.now().getTime()) {
+    throw new CliError(`${key}'s brief expired at ${b.expiresAt}`, EXIT.refused);
+  }
+  // The hash names exactly the text printed above; a mismatch means what was shown is not what
+  // the service would accept, so nothing is sent.
+  const body: DraftBrief = {
+    route: b.route,
+    title: b.title,
+    intent: b.intent,
+    acceptance: b.acceptance,
+    questions: b.questions,
+  };
+  const sha256 = briefSha256(body);
+  if (sha256 !== b.sha256) {
+    throw new CliError('the brief shown does not match its stored hash: nothing accepted', EXIT.refused);
+  }
+
+  const typed = (await deps.io.prompt(`Type ${key} to accept this brief (anything else cancels): `))?.trim();
+  if (typed !== key) {
+    deps.io.err('Not accepted.');
+    return EXIT.refused;
+  }
+
+  const userToken = await getUserToken(deps);
+  try {
+    const r = await client.accept({ key, confirmKey: typed, version: b.version, sha256, userToken });
+    deps.io.out(`Accepted ${r.key}: run ${r.runId} is ${r.state}. Follow it: factory status ${r.key} --watch`);
+    return EXIT.ok;
+  } catch (e) {
+    if (e instanceof ApiError && isUserTokenRefusal(e)) {
+      await dropUserToken(deps.homeDir);
+      deps.io.err('The cached GitHub token was dropped; the next accept signs in again.');
+    }
+    throw e;
+  }
+}
+
+export async function acceptCommand(deps: CliDeps, client: ApiClient, key: string): Promise<ExitCode> {
+  return acceptFlow(deps, client, key);
+}
+
+export interface RequestOptions {
+  app?: string;
+  wait?: boolean;
+  /** Minutes `--wait` waits for triage. */
+  timeout?: number;
+}
+
+export const DEFAULT_WAIT_MINUTES = 20;
+
+export async function requestCommand(
+  deps: CliDeps,
+  client: ApiClient,
+  words: readonly string[],
+  o: RequestOptions,
+): Promise<ExitCode> {
+  const text = words.join(' ').trim();
+  if (!text) throw new CliError('nothing to request: factory request "<text>"');
+  const app = await resolveApp(deps, client, o.app);
+  const r = await client.request({ app, text });
+  deps.io.out(`${r.key} created for ${app}; triage is running.`);
+  if (!o.wait) {
+    deps.io.out(`Follow it: factory status ${r.key} --watch`);
+    return EXIT.ok;
+  }
+
+  const deadline = deps.now().getTime() + (o.timeout ?? DEFAULT_WAIT_MINUTES) * 60_000;
+  let s = await itemStatus(client, r.key);
+  while (s.item.state === 'created') {
+    if (deps.now().getTime() >= deadline) {
+      throw new CliError(`triage of ${r.key} has not ended; check later: factory status ${r.key}`, EXIT.refused);
+    }
+    await deps.sleep(deps.pollMs);
+    s = await itemStatus(client, r.key);
+  }
+  if (s.item.state === 'triaged' && s.brief?.status === 'draft') {
+    deps.io.out('');
+    return acceptFlow(deps, client, r.key, s);
+  }
+  deps.io.out(renderItemHeader(s, deps.now()));
+  return s.item.state === 'failed' || s.item.state === 'cancelled' ? EXIT.refused : EXIT.ok;
+}

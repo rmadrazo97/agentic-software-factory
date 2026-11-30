@@ -1,0 +1,1 @@
+Add user accounts: sign-up with email, login, password reset, and an admin page to list and disable users.

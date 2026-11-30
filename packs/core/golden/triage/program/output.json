@@ -1,0 +1,16 @@
+{
+  "route": "program",
+  "title": "Add user accounts with sign-up, login, reset and admin",
+  "intent": "The app needs user accounts. People sign up with an email address, log in, and reset a forgotten password. An admin page lists users and can disable one. These are separate changes that can ship one at a time.",
+  "acceptance": [
+    "A person can sign up with an email address and a password.",
+    "A signed-up person can log in and log out.",
+    "A person who forgot their password can set a new one through a reset link sent by email.",
+    "An admin can list users and disable one; a disabled user cannot log in.",
+    "Each part has tests for its success and failure paths."
+  ],
+  "questions": [
+    "Which part should ship first? [Sign-up and login]",
+    "Is an email sending service already set up for the reset link? [No; the reset change adds one]"
+  ]
+}

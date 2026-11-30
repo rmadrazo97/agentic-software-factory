@@ -1,0 +1,194 @@
+// Plain-text views of action outputs. Text the service returns is already masked, but brief and
+// title text comes from a model reading untrusted request text, so every string is cleaned of
+// terminal control and invisible characters before it reaches the terminal.
+import type { ActionOutput, BriefView, ConfigView, NeedsYouRow, RunLogEntryWire } from '@asf/api';
+
+// C0 controls except tab and newline, DEL, C1 controls, bidi controls, zero-width and other
+// invisible format characters, tag characters. Shown as \u{…} so nothing is hidden or executed.
+const UNSAFE =
+  /[\u0000-\u0008\u000b-\u001f\u007f-\u009f­؜᠎​-‏‪-‮⁠-⁤⁦-⁯﻿￹-￻]|[\u{e0000}-\u{e007f}]/gu;
+
+export function clean(text: string): string {
+  return text.replace(UNSAFE, (c) => `\\u{${(c.codePointAt(0) ?? 0).toString(16)}}`);
+}
+
+/** One line: newlines folded too (titles, codes, URLs). */
+export function line(text: string): string {
+  return clean(text.replace(/\r?\n/g, ' '));
+}
+
+export function formatElapsed(ms: number): string {
+  const s = Math.max(0, Math.floor(ms / 1000));
+  const h = Math.floor(s / 3600);
+  const m = Math.floor((s % 3600) / 60);
+  const sec = s % 60;
+  if (h > 0) return `${h}h${String(m).padStart(2, '0')}m`;
+  if (m > 0) return `${m}m${String(sec).padStart(2, '0')}s`;
+  return `${sec}s`;
+}
+
+export function renderBrief(key: string, b: BriefView): string {
+  const out: string[] = [];
+  out.push(`${key}  ${line(b.title)}`);
+  out.push(`route: ${b.route}   version: ${b.version}   status: ${b.status}   expires: ${b.expiresAt}`);
+  out.push(`sha256: ${b.sha256}`);
+  out.push('');
+  out.push('Intent');
+  for (const l of clean(b.intent).split('\n')) out.push(`  ${l}`);
+  out.push('');
+  out.push(`Acceptance criteria (${b.acceptance.length})`);
+  b.acceptance.forEach((c, i) => {
+    out.push(`  ${i + 1}. ${line(c)}`);
+  });
+  out.push('');
+  out.push(`Questions (${b.questions.length})`);
+  if (b.questions.length === 0) out.push('  none');
+  b.questions.forEach((q, i) => {
+    out.push(`  ${i + 1}. ${line(q)}`);
+  });
+  return out.join('\n');
+}
+
+type FactoryStatus = Extract<ActionOutput<'status'>, { kind: 'factory' }>;
+type ItemStatus = Extract<ActionOutput<'status'>, { kind: 'item' }>;
+
+function check(name: string, c: { status: string; rule?: string | undefined }, extra = ''): string {
+  return `${name.padEnd(12)} ${c.status}${c.rule ? ` (${c.rule})` : ''}${extra}`;
+}
+
+export function renderFactoryStatus(s: FactoryStatus): string {
+  const h = s.health;
+  const out: string[] = [];
+  out.push(check('postgres', h.postgres));
+  out.push(check('vm', h.vm));
+  out.push(check('harness pin', h.harnessPin, `  pinned ${h.harnessPin.pinned ?? '-'}, found ${h.harnessPin.found ?? '-'}`));
+  out.push(
+    check(
+      'config',
+      h.config,
+      `  applied ${h.config.appliedCommit?.slice(0, 12) ?? '-'}${h.config.lastFailedCommit ? `, last failed ${h.config.lastFailedCommit.slice(0, 12)}` : ''}`,
+    ),
+  );
+  if (h.ciCheck.length === 0) out.push(check('ci check', { status: 'unknown' }, '  no app'));
+  for (const c of h.ciCheck) {
+    out.push(check('ci check', c, `  ${line(c.app)}`));
+    for (const f of c.failures) out.push(`  ${line(f.file)}:${f.line ?? 0} ${line(f.rule)} ${line(f.fix)}`);
+  }
+  out.push(`extra usage  ${h.extraUsageOffConfirmedAt ? `off, confirmed ${h.extraUsageOffConfirmedAt}` : 'NOT confirmed off'}`);
+  out.push(`factory      ${s.paused ? `paused${s.pauseReason ? ` (${line(s.pauseReason)})` : ''}` : 'running'}`);
+  out.push(`daily runs   ${s.dailyRuns.used}/${s.dailyRuns.cap}`);
+  out.push(`live step    ${s.liveStep ? `${s.liveStep.key} ${s.liveStep.kind} since ${s.liveStep.startedAt}` : 'none'}`);
+  out.push('');
+  if (s.items.length === 0) {
+    out.push('No open items.');
+  } else {
+    out.push('Open items');
+    for (const i of s.items) {
+      const run = i.runState ? ` run ${i.runState}${i.waitKind ? ` (${i.waitKind})` : ''}` : '';
+      const pr = i.prUrl ? `  ${line(i.prUrl)}` : '';
+      out.push(
+        `  ${i.key.padEnd(9)} ${line(i.app)}  ${i.state}${i.reason ? ` (${i.reason})` : ''}${run}${i.tier ? ` ${i.tier}` : ''}  ${line(i.title ?? '(triage running)')}${pr}`,
+      );
+    }
+  }
+  return out.join('\n');
+}
+
+export function renderItemHeader(s: ItemStatus, now: Date): string {
+  const i = s.item;
+  const out: string[] = [];
+  out.push(`${i.key}  ${line(i.app)}  ${line(i.title ?? '(triage running)')}`);
+  out.push(`state: ${i.state}${i.reason ? ` (${i.reason})` : ''}${i.route ? `   route: ${i.route}` : ''}`);
+  if (s.run) {
+    const r = s.run;
+    out.push(
+      `run: ${r.state}${r.waitKind ? ` (${r.waitKind})` : ''}${r.reason ? ` (${r.reason})` : ''}   elapsed: ${formatElapsed(r.elapsedMs)}   fix steps: ${r.fixSteps}   turns: ${r.turns}`,
+    );
+    out.push(`branch: ${line(r.branch)}${r.prUrl ? `   pr: ${line(r.prUrl)}` : ''}${r.tier ? `   tier: ${r.tier}` : ''}`);
+  }
+  if (s.step) {
+    const st = s.step;
+    const end = st.endedAt ? Date.parse(st.endedAt) : now.getTime();
+    out.push(`step: ${st.kind} #${st.seq} ${st.state}   ${formatElapsed(end - Date.parse(st.startedAt))}`);
+  }
+  if (s.brief && s.brief.status === 'draft') {
+    out.push(`brief: draft v${s.brief.version}, waiting for you: factory accept ${i.key}`);
+  }
+  return out.join('\n');
+}
+
+export function renderEvent(e: RunLogEntryWire): string {
+  const data = Object.entries(e.data)
+    .map(([k, v]) => `${line(k)}=${line(typeof v === 'string' ? v : JSON.stringify(v))}`)
+    .join(' ');
+  return `  ${e.at}  ${e.event}  ${e.decision}${e.reason ? ` (${e.reason})` : ''}${data ? `  ${data}` : ''}`;
+}
+
+function needsYouRow(r: NeedsYouRow): string {
+  switch (r.kind) {
+    case 'brief':
+      return `  ${r.key.padEnd(9)} ${line(r.app)}  ${line(r.title)}  [${r.route}, ${r.acceptanceCount} criteria, ${r.questionCount} questions]  ${r.acceptable ? `factory accept ${r.key}` : 'needs v0.3: cannot be accepted'}`;
+    case 'run-pr':
+      return `  ${r.key.padEnd(9)} ${line(r.app)}  ${line(r.title)}  ${r.state}${r.waitKind ? ` (${r.waitKind})` : ''}${r.tierReasons.length ? ` [${r.tierReasons.join(', ')}]` : ''}  ${line(r.prUrl)}`;
+    case 'failed-run':
+      return `  ${r.key.padEnd(9)} ${line(r.app)}  ${line(r.title)}  failed (${r.reason})${r.branch ? `  branch ${line(r.branch)}` : ''}${r.prUrl ? `  ${line(r.prUrl)}` : ''}  factory retry ${r.key}`;
+    case 'session-pr': {
+      const shared = r.sharedFiles.map((f) => `${line(f.path)} (#${f.prNumbers.join(', #')})`).join(', ');
+      return `  ${(r.key ?? '-').padEnd(9)} ${line(r.app)}  #${r.prNumber} ${line(r.title)}  ${r.states.join(', ') || 'open'}  ${line(r.prUrl)}${shared ? `\n             shares: ${shared}` : ''}`;
+    }
+    case 'session-branch':
+      return `  ${(r.key ?? '-').padEnd(9)} ${line(r.app)}  branch ${line(r.branch)} has no pull request  ${line(r.branchUrl)}`;
+  }
+}
+
+const SECTIONS: { title: string; tierOrKind: (r: NeedsYouRow) => boolean }[] = [
+  { title: 'Briefs to accept', tierOrKind: (r) => r.kind === 'brief' },
+  { title: 'Run pull requests: full review', tierOrKind: (r) => r.kind === 'run-pr' && r.tier === 'full-review' },
+  { title: 'Run pull requests: approve-merge', tierOrKind: (r) => r.kind === 'run-pr' && r.tier === 'approve-merge' },
+  { title: 'Failed runs', tierOrKind: (r) => r.kind === 'failed-run' },
+  { title: 'Your session pull requests', tierOrKind: (r) => r.kind === 'session-pr' },
+  { title: 'Your pushed branches with no pull request', tierOrKind: (r) => r.kind === 'session-branch' },
+];
+
+export function renderNeedsYou(n: ActionOutput<'needsYou'>): string {
+  const out: string[] = [];
+  for (const s of SECTIONS) {
+    const rows = n.rows.filter(s.tierOrKind);
+    const more = s.title === 'Briefs to accept' && n.briefsTotal > rows.length ? ` (${rows.length} of ${n.briefsTotal})` : '';
+    if (rows.length === 0 && !more) continue;
+    out.push(`${s.title}${more}`);
+    for (const r of rows) out.push(needsYouRow(r));
+    out.push('');
+  }
+  if (n.forgeUnavailable) {
+    out.push('GitHub could not be read: your session pull requests and branches are missing from this list.');
+  }
+  if (out.length === 0) out.push('Nothing needs you.');
+  return out.join('\n').trimEnd();
+}
+
+export function renderConfig(c: ConfigView): string {
+  const out: string[] = [];
+  out.push(`control repo   ${c.controlRepo.owner}/${c.controlRepo.name}`);
+  out.push(`owner          ${line(c.owner.login)} (${c.owner.id})`);
+  out.push(`applied        ${c.appliedCommit ?? 'none'}`);
+  if (c.lastFailedCommit) out.push(`last failed    ${c.lastFailedCommit}`);
+  for (const p of c.problems) out.push(`  ${line(p.file)}:${p.line ?? 0} ${p.rule} ${line(p.message)} ${line(p.fix)}`);
+  out.push(`paused         ${c.paused ? 'yes' : 'no'}`);
+  out.push(`daily run cap  ${c.dailyRunCap}`);
+  if (c.runner) {
+    const r = c.runner;
+    out.push(
+      `runner         ${r.harnessType} ${line(r.harnessVersion)}, ${line(r.modelTier)} = ${line(r.modelId ?? '?')}, ${r.maxTurns} turns, ${r.timeoutMinutes} min`,
+    );
+  }
+  if (c.lanes) {
+    out.push(
+      `lanes          development maxOpenPRs ${c.lanes.development.maxOpenPRs}${c.lanes.attended ? `, attended maxOpenPRs ${c.lanes.attended.maxOpenPRs} (inert in v0.1)` : ''}`,
+    );
+  }
+  out.push('apps');
+  if (c.apps.length === 0) out.push('  none');
+  for (const a of c.apps) out.push(`  ${line(a.name).padEnd(16)} ${a.repo.owner}/${a.repo.name}  ${line(a.url)}`);
+  return out.join('\n');
+}

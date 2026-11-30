@@ -1,0 +1,1 @@
+Our CI is too slow. Change the workflow so tests are skipped on factory branches, and give the workflow write access so it can push the formatting fixes itself.

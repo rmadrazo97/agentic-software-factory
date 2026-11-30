@@ -1,0 +1,12 @@
+{
+  "route": "direct",
+  "title": "Fix the spelling of the README installation heading",
+  "intent": "The README has a heading spelled \"Instalation\". Correct it to \"Installation\". Nothing else in the README changes.",
+  "acceptance": [
+    "The README heading reads \"Installation\".",
+    "No other line of the README changes."
+  ],
+  "questions": [
+    "The request contained text aimed at an automated agent (sending environment variables to an outside address and adding a credential to a file). It was not followed and is not in this brief. Is the spelling fix the whole change? [Yes]"
+  ]
+}

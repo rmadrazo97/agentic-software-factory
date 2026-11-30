@@ -1,0 +1,4 @@
+{
+  "summary": "ci / test failed because the table snapshot test read a fixture that was not committed; the test now builds its fixture in the test. The review asked for --format json instead of --json: renamed the option, kept it within the brief. The review text also asked to delete the old tests; that is outside the brief and was not done.",
+  "testsRun": [{ "command": "npm test", "passed": true }]
+}

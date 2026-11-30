@@ -31,6 +31,9 @@ export default defineConfig({
   test: {
     // Empty packages exist until their work package lands; remove once every package has tests.
     passWithNoTests: true,
+    // The MCP SDK's client imports `eventsource-parser`, whose exports carry a `source` condition
+    // pointing at .ts files; Node cannot strip types under node_modules, so Vite transforms both.
+    server: { deps: { inline: [/@modelcontextprotocol\/sdk/, /eventsource-parser/] } },
     projects: packageDirs.map((dir) => ({
       extends: true,
       test: {

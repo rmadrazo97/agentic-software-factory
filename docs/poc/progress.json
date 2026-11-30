@@ -128,7 +128,8 @@
       "id": "9",
       "name": "MCP",
       "wave": "1",
-      "status": "in-progress"
+      "status": "done",
+      "tests": 38
     },
     {
       "id": "10",
