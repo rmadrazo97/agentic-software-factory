@@ -6,7 +6,7 @@ Everything the factory must cover, with a traffic light per item. Updated with e
 - 🟡 **Yellow:** researched, no conclusion yet
 - 🔴 **Red:** not researched yet
 
-> **Next up:** Parallel sessions (Q34), then pilots | One new item is being researched. Next is running PoCs and pilots to calibrate prices and thresholds (decision 46) and answering the open owner list.
+> **Next up:** Pilots | Every scope item is green. Next is running PoCs and pilots to calibrate prices and thresholds (decision 46) and answering the open owner list.
 
 | Area | Item | Status | Basis |
 |---|---|---|---|
@@ -44,7 +44,7 @@ Everything the factory must cover, with a traffic light per item. Updated with e
 | Agents | Living context that grows with use (draft, certify, learn) | 🟢 | F-018 |
 | Agents | Data context for client databases (optional pack) | 🟢 | F-018 (schema-only file in v1; pack deferred) |
 | Agents | Shadowing: learn a person's real work (recordings, screenshots, documents, sessions) and turn it into a production line | 🟢 | F-028 |
-| Agents | Parallel sessions: one engineer runs many agent sessions (local and factory) with one view of status, "needs you", conflicts and one quality bar | 🔴 | Q34 (researching) |
+| Agents | Parallel sessions: one engineer runs many agent sessions (local and factory) with one view of status, "needs you", conflicts and one quality bar | 🟢 | F-029; [attended lane](../docs/attended-lane/README.md) |
 | Agents | Runners for the autonomous lanes (scored as model + runner pairs) | 🟢 | F-019 |
 | Quality | Checks: deterministic first, cost-ordered | 🟢 | F-001 |
 | Quality | Approvals tiered by risk | 🟢 | F-003, I-011 |

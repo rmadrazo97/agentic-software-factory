@@ -76,7 +76,7 @@ Questions we still want sources for, ordered by how much they block the design. 
 | Q31 | Model routing: how are tasks routed to models and runners by class, cost and risk, with token budgets per change? | Phase 5, 7 | **Answered in draft by [F-024](findings/F-024-cost-and-routing.md)** and the [cost design](../docs/cost/README.md) (pricing stays yours) |
 | Q32 | Team and operator model: who runs factories for clients, how many clients per operator, which roles and first hires? | Phase 2, 7 | **Answered in draft by [F-020](findings/F-020-operator-model.md)** and the [operator model](../docs/operator-model/README.md) |
 | Q33 | Shadowing: how does the factory learn from a person's real work (videos, screen recordings, screenshots, documents, session transcripts) and turn it into a production line (skills, checks, a lane), safely and with consent? | Phase 3, 4 | **Answered in draft by [F-028](findings/F-028-shadowing.md)** and the [shadowing design](../docs/shadowing/README.md) |
-| Q34 | Parallel sessions: how does one engineer run many agent sessions at once (local and factory) and still track them, see what needs them, avoid conflicting changes and hold every change to one quality bar? | Phase 2, 3, 5 | **Researching** (2026-11-30) |
+| Q34 | Parallel sessions: how does one engineer run many agent sessions at once (local and factory) and still track them, see what needs them, avoid conflicting changes and hold every change to one quality bar? | Phase 2, 3, 5 | **Answered by [F-029](findings/F-029-attended-lane.md)** and the [attended lane design](../docs/attended-lane/README.md) |
 
 ---
 

@@ -130,7 +130,7 @@ A lane is a trigger plus an approval mode over the same skills and gates ([F-003
 - **Other events:** dependency manifests and lockfiles may auto-merge, on the two update triggers only. How these runs get a work item is [open for the owner](#open-for-the-owner).
 - Past 80% of the monthly budget only alert runs start; the rest queue.
 
-**C. Human hours**
+**C. Attended lane** (was "human hours"; [attended lane](attended-lane/README.md))
 
 - Trigger: session, always allowed.
 - Agent: the person's own, on their own seat, started with `factory start`.

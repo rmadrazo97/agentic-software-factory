@@ -18,7 +18,7 @@ Design record for an agentic software factory framework, used to deliver softwar
 | 5 | Platform & technical architecture | `docs/05-platform-architecture.md` | Not started |
 | 6 | Quality, governance, security & risk | `docs/06-governance.md` | Not started |
 | 7 | Commercial model | `docs/07-commercial-model.md` | Not started |
-| 8 | Decisions (ADRs) & roadmap | [docs/adr/](docs/adr/), [decision log](docs/decisions/README.md), `docs/08-roadmap.md` | ADR-0001 to ADR-0005 accepted; decisions 1–47 |
+| 8 | Decisions (ADRs) & roadmap | [docs/adr/](docs/adr/), [decision log](docs/decisions/README.md), `docs/08-roadmap.md` | ADR-0001 to ADR-0005 accepted; decisions 1–48 |
 
 ## Repository layout
 

@@ -74,3 +74,4 @@ So F-003's lane C becomes the **attended lane**: the person drives; lanes A and 
 
 ## Changelog
 - 2026-11-30: created from the Q34 research.
+- 2026-11-30: final design in [docs/attended-lane/README.md](../../docs/attended-lane/README.md). Kept: the name, one "needs you" view, the `session` lane's `maxOpenPRs` as a binding review budget, branch handoff. Added: a takeover check. Cut: fix-up, state hook, brief fields, service `merge-tree`, `TRACEPARENT` (implications 5, 6, 8 not adopted).

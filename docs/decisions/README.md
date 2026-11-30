@@ -266,6 +266,14 @@ I-012, I-018 and I-025 to I-028 were already adopted and are unchanged.
 
 **Net effect:** one PoC-only launch on the runner adapter; route `seat` used inside one scope. No new kind, field or store. One values exception added.
 
+## Round 9 (attended lane, 2026-11-30)
+
+> 2026-11-30 · From the owner's request: the framework must also serve engineers who actively develop and run many agent sessions in parallel, keeping that work on the factory's production lines. Research Q34, [F-029](../../research/findings/F-029-attended-lane.md).
+
+| # | Item | Decision | Why | Changed files |
+|---|---|---|---|---|
+| 48 | The attended lane | Lane C ("human hours") is renamed the **attended lane**; lanes A and B are the unattended lanes. A person's own `session` pull requests appear in their "Needs you"; the `session` lane's `maxOpenPRs` limits how many reach reviewers; handoff runs through the item branch in both directions with no lock; a launcher takeover check guards sandbox-written files. Spec delta none; no new service action, store, field or telemetry attribute. Cut: automatic CI fix-up (needs O1), state hook, new brief fields, service-side conflict check, `TRACEPARENT` | Practitioners settle near three parallel threads and review is the limit [S-565, S-571, S-566]; tools hand off through the branch [S-591, S-593]; reviews A, B and C | [attended lane](../attended-lane/README.md); one line in the [operating model](../03-operating-model.md); F-029 |
+
 ## Open for the owner
 
 Mostly business. A3 blocks the rescue pilot; nothing else waits on these. The owner answered this list on 2026-11-30: see [Round 7](#round-7-owner-answers-2026-11-30), the [answers file](owner-answers-2026-11-30.md) and the draft they answer, [suggested-answers.md](suggested-answers.md). IDs follow those files.
@@ -283,6 +291,8 @@ Mostly business. A3 blocks the rescue pilot; nothing else waits on these. The ow
 | A2 | Whether an external agent may read an item's status through a door ([actors & journeys](../02-actors-and-journeys.md)) | Open |
 | A3 | Who reviews app code for a client with no engineer, and at which people level; the rescue pilot waits on it ([actors & journeys](../02-actors-and-journeys.md)) | Open; blocks the rescue pilot |
 | O1 | How lane B runs that are not alerts (dependency update, CI failure, curator) get a work item ([operating model](../03-operating-model.md)) | Open |
+| B1 | Whether Evolve prices the `session` lane's review limit (its `maxOpenPRs`) ([attended lane](../attended-lane/README.md)) | Open |
+| B2 | Whether the attended lane comes with every offer or with Evolve only ([attended lane](../attended-lane/README.md)) | Open |
 
 **Answered** (Round 7)
 - **Contracts and accounts:** C1 to C5 and C7.
