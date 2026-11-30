@@ -1,0 +1,188 @@
+// Pure mappings from GitHub REST shapes to the seam's shapes. Each mapping fails closed: an
+// unknown state is never "success", "approved" or "no bypass".
+import type { BranchRules, ForgeCheckStatus, Pr, Review, ReviewState } from '@asf/seams';
+
+// ---- checks ----
+
+export interface CheckRunLike {
+  id: number;
+  name: string;
+  status: string;
+  conclusion: string | null;
+}
+
+export interface StatusLike {
+  id?: number;
+  context: string;
+  state: string;
+}
+
+/** A check run: anything not completed is pending; only `success` passes; skipped and neutral are neutral. */
+export function checkRunStatus(c: { status: string; conclusion: string | null }): ForgeCheckStatus {
+  if (c.status !== 'completed') return 'pending';
+  switch (c.conclusion) {
+    case 'success':
+      return 'success';
+    case 'neutral':
+    case 'skipped':
+      return 'neutral';
+    case 'stale':
+      return 'pending';
+    default:
+      // failure, cancelled, timed_out, action_required, startup_failure, null, unknown
+      return 'failure';
+  }
+}
+
+/** A commit status: `error` and anything unknown fail. */
+export function commitStatusState(state: string): ForgeCheckStatus {
+  switch (state) {
+    case 'success':
+      return 'success';
+    case 'pending':
+      return 'pending';
+    default:
+      return 'failure';
+  }
+}
+
+const SEVERITY: Record<ForgeCheckStatus, number> = { success: 0, neutral: 1, pending: 2, failure: 3 };
+
+/**
+ * One row per name. Check runs: the latest run per name (highest ID). Statuses arrive already the
+ * latest per context (combined status). A name present as both keeps the worse of the two.
+ */
+export function mergeChecks(runs: CheckRunLike[], statuses: StatusLike[]): { name: string; status: ForgeCheckStatus }[] {
+  const latestRun = new Map<string, CheckRunLike>();
+  for (const r of runs) {
+    const cur = latestRun.get(r.name);
+    if (!cur || r.id > cur.id) latestRun.set(r.name, r);
+  }
+  const out = new Map<string, ForgeCheckStatus>();
+  for (const [name, r] of latestRun) out.set(name, checkRunStatus(r));
+  for (const s of statuses) {
+    const st = commitStatusState(s.state);
+    const cur = out.get(s.context);
+    out.set(s.context, cur === undefined || SEVERITY[st] > SEVERITY[cur] ? st : cur);
+  }
+  return [...out.entries()].map(([name, status]) => ({ name, status })).sort((a, b) => a.name.localeCompare(b.name));
+}
+
+// ---- reviews ----
+
+export interface ReviewLike {
+  id: number;
+  user: { id: number } | null;
+  state: string;
+  commit_id: string | null;
+  body: string | null;
+}
+
+/**
+ * `DISMISSED` counts as `commented` (it neither approves nor blocks any more); `PENDING` (a draft
+ * only its author sees) and reviews by a deleted user are dropped.
+ */
+export function mapReview(r: ReviewLike): Review | null {
+  if (!r.user || !Number.isInteger(r.user.id)) return null;
+  let state: ReviewState;
+  switch (r.state) {
+    case 'APPROVED':
+      state = 'approved';
+      break;
+    case 'CHANGES_REQUESTED':
+      state = 'changes_requested';
+      break;
+    case 'COMMENTED':
+    case 'DISMISSED':
+      state = 'commented';
+      break;
+    default:
+      return null;
+  }
+  return { id: r.id, authorId: r.user.id, state, commitSha: r.commit_id ?? '', body: r.body ?? '' };
+}
+
+// ---- pull requests ----
+
+export interface PullLike {
+  number: number;
+  state: string;
+  merged?: boolean;
+  merged_at: string | null;
+  draft?: boolean;
+  user: { id: number } | null;
+  head: { ref: string; sha: string };
+  base: { sha: string };
+  additions?: number;
+  deletions?: number;
+  mergeable?: boolean | null;
+}
+
+export interface PullFileLike {
+  filename: string;
+  previous_filename?: string;
+}
+
+/**
+ * `files` lists every path the change touches, a rename's old path too (path rules see both).
+ * `baseSha` is the merge base of base and head (what the diff is against), not GitHub's `base.sha`.
+ */
+export function mapPull(p: PullLike, files: PullFileLike[], mergeBase: string): Pr {
+  const paths = new Set<string>();
+  for (const f of files) {
+    paths.add(f.filename);
+    if (f.previous_filename) paths.add(f.previous_filename);
+  }
+  const merged = p.merged === true || p.merged_at !== null;
+  return {
+    number: p.number,
+    headRef: p.head.ref,
+    headSha: p.head.sha,
+    baseSha: mergeBase,
+    state: merged ? 'merged' : p.state === 'open' ? 'open' : 'closed',
+    draft: p.draft === true,
+    authorId: p.user?.id ?? 0,
+    files: [...paths],
+    additions: p.additions ?? 0,
+    deletions: p.deletions ?? 0,
+    mergeable: typeof p.mergeable === 'boolean' ? p.mergeable : null,
+  };
+}
+
+// ---- rules ----
+
+export interface BranchRuleLike {
+  type: string;
+  ruleset_id?: number;
+  parameters?: Record<string, unknown>;
+}
+
+/** `current_user_can_bypass` of a ruleset, as the caller (here: the App) sees it. */
+export type BypassView = 'always' | 'pull_requests_only' | 'never' | 'exempt' | undefined;
+
+/**
+ * Rules from `GET /repos/{o}/{r}/rules/branches/{branch}` (every active ruleset, org ones too),
+ * plus each pull-request ruleset's `current_user_can_bypass` as the App sees it. Several
+ * pull-request rules: the strongest count wins. Any bypass, or an unknown answer, is reported
+ * (`true` / `null`): the CI credential check refuses both.
+ */
+export function mapBranchRules(rules: BranchRuleLike[], bypass: Map<number, BypassView>): BranchRules {
+  const pr = rules.filter((r) => r.type === 'pull_request');
+  let approvals = 0;
+  let codeOwnerReview = false;
+  let appCanBypass: boolean | null = false;
+  for (const r of pr) {
+    const p = r.parameters ?? {};
+    const n = p.required_approving_review_count;
+    if (typeof n === 'number' && Number.isInteger(n)) approvals = Math.max(approvals, n);
+    if (p.require_code_owner_review === true) codeOwnerReview = true;
+    const view = r.ruleset_id === undefined ? undefined : bypass.get(r.ruleset_id);
+    if (view === 'never') continue;
+    if (view === undefined) {
+      if (appCanBypass === false) appCanBypass = null;
+    } else {
+      appCanBypass = true;
+    }
+  }
+  return { requiresPR: pr.length > 0, approvals, codeOwnerReview, appCanBypass };
+}

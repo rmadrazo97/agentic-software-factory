@@ -43,3 +43,8 @@ export function checkText(file: string, text: string, check: TextCheck, firstLin
   });
   return problems;
 }
+
+/** True when `text` names no model, harness or model vendor. */
+export function isVendorNeutral(text: string): boolean {
+  return !MODEL_VENDORS.test(text);
+}
