@@ -32,7 +32,7 @@ Pointing each harness at the proxy with no real key in the sandbox is a *(spike)
 **What works today, within the terms we read:**
 - `factory start` with your own Claude Code: ordinary use of your own CLI [S-478].
 - The factory on a laptop with Compose and an API key: lanes on commercial terms. A microVM needs Linux with KVM; on a Mac, E2B Embed only inside a Linux VM *(spike)*; `sbx` is optional, pending Docker's written terms. Without KVM a run fails closed. Always-on lanes want a Linux host with KVM ([runtime](../runtime/README.md)).
-- Your own `claude -p` scripts or `setup-token` CI on your own repos: documented for the person [S-479]; the factory uses neither.
+- Your own `claude -p` scripts or `setup-token` CI on your own repos: documented for the person [S-479]; the factory never uses a `setup-token`.
 
 **What needs Anthropic's written answer:** unattended factory lanes on a subscription. Our sources read them as not allowed on Pro/Max and unclear at best on Team or Enterprise [S-478]; a factory we deliver is not clearly "own scripts" [S-479]. The stake is the whole Claude account. The owner accepts that risk for the PoC only.
 
