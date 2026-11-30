@@ -9,7 +9,7 @@
 > - **Retrieved:** 2026-11-30
 > - **Retrieval status:** 🟡 partial: read in full were Quick start, Traces (beta) incl. span hierarchy, Telemetry from cloud sessions, Standard attributes, Repository attributes, Metrics table and the session-counter details. Not read: admin configuration, mTLS, dynamic headers, the per-event attribute tables, interpretation sections.
 > - **Cited in:** —
-> - **Agenda:** Q34 (complements S-366, which covers Langfuse ingestion of coding-agent traces)
+> - **Agenda:** Q34
 > - **Content policy:** notes only (copyrighted documentation)
 
 ## Summary

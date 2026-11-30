@@ -9,7 +9,7 @@
 > - **Retrieved:** 2026-11-30
 > - **Retrieval status:** 🟡 partial: both pages read through a summarising fetcher; numbers below are as returned. The model names in the limits table may lag current model availability.
 > - **Cited in:** —
-> - **Agenda:** Q34 (complements S-283 on Jules suggested and scheduled tasks)
+> - **Agenda:** Q34
 > - **Content policy:** notes only (copyrighted documentation)
 
 ## Summary

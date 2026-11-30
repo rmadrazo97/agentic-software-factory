@@ -9,7 +9,7 @@
 > - **Retrieved:** 2026-11-30
 > - **Retrieval status:** 🟡 partial: read in full were "Move tasks between terminal and cloud" (start, follow-ups, teleport and its requirements), "Auto-fix pull requests" and "Limitations"; other sections (environments, GitHub auth, permission modes, review, sharing, security) read by heading only. The Remote Control page itself was not read.
 > - **Cited in:** —
-> - **Agenda:** Q34 (builds on S-088 and S-346, which cover cloud scheduled tasks/Projects and sandboxing)
+> - **Agenda:** Q34
 > - **Content policy:** notes only (copyrighted documentation)
 
 ## Summary

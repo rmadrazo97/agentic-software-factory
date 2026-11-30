@@ -42,7 +42,7 @@ The **inputs** of our research. One record per source, each with a permanent ID 
 | S-454 | [Where McKinsey—and Consulting—Go From Here (HBR IdeaCast, episode 1060)](talks/operator-a-hbr-ideacast-sternfels-mckinsey-agents-and-outcomes.md) | ✅ | Q32 |
 | S-500 | [Running data-driven evaluations of AI engineering tools (Engineering Enablement podcast, episode 92)](talks/value-a-dx-podcast-data-driven-evaluations-of-ai-engineering-tools.md) | ✅ | Q15 |
 
-## Articles, blog posts and guides (`articles/`), 148
+## Articles, blog posts and guides (`articles/`), 157
 
 | ID | Source | Status | Agenda |
 |---|---|---|---|
@@ -194,8 +194,17 @@ The **inputs** of our research. One record per source, each with a permanent ID 
 | S-555 | [Learning an expert's work by watching it: Contextual Inquiry (Holtzblatt & Beyer), "Cognitive Apprenticeship: Making Thinking Visible" (Collins, Brown & Holum) and "On Pair Programming" (Böckeler & Siessegger)](articles/shadow-b-apprenticeship-contextual-inquiry-cognitive-apprenticeship-pairing.md) | 🟡 | Q33 |
 | S-556 | [Observing employees in the EU: GDPR Art. 88, WP29 Opinion 2/2017 on data processing at work (WP249) and DPIA guidelines (WP248), German works-council co-determination (BetrVG §87(1) no. 6, with BAG case law and the ArbG Hamburg ChatGPT order), and the EU AI Act (Art. 5(1)(f), Annex III point 4, Art. 26(7))](articles/shadow-b-eu-workplace-monitoring-gdpr-art88-wp249-betrvg87-ai-act.md) | 🟡 | Q33 |
 | S-557 | [Observing employees in the US: New York Civil Rights Law §52-c, Connecticut §31-48d as replaced by Public Act 26-73, California's 2026 workplace-AI laws (SB 947, AB 1331, AB 1883, SB 951), and the NLRB's rescinded electronic-monitoring memo (GC 23-02 / GC 25-05)](articles/shadow-b-us-electronic-monitoring-ny-ct-ca-nlrb.md) | 🟡 | Q33 |
+| S-562 | [Embracing the parallel coding agent lifestyle](articles/par-evidence-willison-parallel-coding-agent-lifestyle-2025.md) | ✅ | Q34 |
+| S-563 | [My AI Adoption Journey](articles/par-evidence-hashimoto-my-ai-adoption-journey-2026.md) | ✅ | Q34 |
+| S-565 | [Your parallel Agent limit](articles/par-evidence-osmani-your-parallel-agent-limit-2026.md) | ✅ | Q34 |
+| S-566 | [The Final Bottleneck (+ Gergely Orosz, "New trend: programming by kicking off parallel AI agents")](articles/par-evidence-ronacher-final-bottleneck-and-orosz-parallel-agents-trend.md) | ✅ | Q34 |
+| S-567 | [Getting AI to Work in Complex Codebases ("Advanced Context Engineering for Coding Agents", ACE-FCA)](articles/par-evidence-horthy-advanced-context-engineering-rpi-2025.md) | ✅ | Q34 |
+| S-568 | [Compound Engineering: The AI-native engineering philosophy (Every guide)](articles/par-evidence-every-compound-engineering-guide.md) | ✅ | Q34 |
+| S-569 | [Gas Town's Agent Patterns, Design Bottlenecks, and Vibecoding at Scale (Maggie Appleton) + Gas Town repository README and "Why These Features?" (Steve Yegge)](articles/par-evidence-yegge-gastown-and-appleton-design-bottleneck-2026.md) | 🟡 | Q34 |
+| S-576 | [Ralph Wiggum as a "software engineer"](articles/par-evidence-huntley-ralph-one-item-per-loop-2025.md) | ✅ | Q34 |
+| S-599 | [Embracing the parallel coding agent lifestyle](articles/par-tools-willison-parallel-coding-agent-lifestyle.md) | 🟡 | Q34 |
 
-## Papers (`papers/`), 74
+## Papers (`papers/`), 80
 
 | ID | Source | Status | Agenda |
 |---|---|---|---|
@@ -273,8 +282,14 @@ The **inputs** of our research. One record per source, each with a permanent ID 
 | S-546 | [Agent Workflow Memory](papers/shadow-a-agent-workflow-memory.md) | 🟡 | Q33 |
 | S-547 | [Learning computer-use workflows from tutorials and screen-recorded videos: AgentTrek, Synatra, OS-Genesis, VideoAgentTrek, and inference-time learning from online videos](papers/shadow-a-learning-workflows-from-tutorials-and-videos.md) | 🟡 | Q33 |
 | S-553 | [Learning skills from agent experience: Voyager (skill library), Agent Workflow Memory, Letta "Skill Learning" and SkillLearnBench](papers/shadow-b-skill-libraries-voyager-awm-letta-skilllearnbench.md) | 🟡 | Q33 |
+| S-570 | [How AI is transforming work at Anthropic](papers/par-evidence-anthropic-how-ai-is-transforming-work-2025.md) | ✅ | Q34 |
+| S-571 | [ParallelPilot: Supporting Coordination and Monitoring in Parallel AI Coding](papers/par-evidence-parallelpilot-supervising-parallel-ai-coding-2026.md) | ✅ | Q34 |
+| S-572 | [Developers as Managers of AI Agents: A Workplace Shadowing Study](papers/par-evidence-developers-as-managers-of-ai-agents-shadowing-2026.md) | 🟡 | Q34 |
+| S-573 | [The Work Behind Delegation: A Framework for Supervising AI Coding Agents](papers/par-evidence-work-behind-delegation-supervising-coding-agents-2026.md) | 🟡 | Q34 |
+| S-574 | [Claim Plane: Reliability Gains and the Limits of Selective Concurrency for Parallel Coding Agents (a confirmatory study of deterministic pre-write admission)](papers/par-evidence-claim-plane-pre-write-admission-parallel-agents-2026.md) | 🟡 | Q34 |
+| S-575 | [The Cost of Interrupted Work: More Speed and Stress](papers/par-evidence-mark-cost-of-interrupted-work-2008.md) | ✅ | Q34 |
 
-## Social posts (X, Hacker News) (`social/`), 10
+## Social posts (X, Hacker News) (`social/`), 11
 
 | ID | Source | Status | Agenda |
 |---|---|---|---|
@@ -288,8 +303,9 @@ The **inputs** of our research. One record per source, each with a permanent ID 
 | S-183 | [Thariq on X: "my favorite way to use Claude Code to build large features is spec based" (interview-me prompt)](social/elicit-thariq-interview-me-spec-x-post.md) | ✅ | Q1 |
 | S-510 | [Proactive Defense: How our Software Factory Secures Itself (X post + X article by Kyle Mistele, Factory)](social/xsec-mistele-factory-proactive-defense-x-article.md) | ✅ | Q28, Q17 |
 | S-517 | [How to build a knowledge factory (X post + X article by Harrison Chase, LangChain)](social/xchase-chase-knowledge-factory-x-article.md) | ✅ | Q2, Q22, Q25 |
+| S-564 | [Boris Cherny on X: "how I use Claude Code" thread (Jan 2026) + "Steps of AI Adoption" thread and page (Jul 2026)](social/par-evidence-bcherny-setup-thread-and-steps-of-ai-adoption-2026.md) | ✅ | Q34 |
 
-## Platforms and repositories (`platforms/`), 284
+## Platforms and repositories (`platforms/`), 307
 
 | ID | Source | Status | Agenda |
 |---|---|---|---|
@@ -577,6 +593,29 @@ The **inputs** of our research. One record per source, each with a permanent ID 
 | S-551 | [Anthropic `skill-creator` (anthropics/skills) + "Skill authoring best practices" (Claude Platform docs)](platforms/shadow-b-anthropic-skill-creator-and-skill-authoring-practices.md) | ✅ | Q33 |
 | S-552 | [Mining a developer's own agent sessions: Claude Code `/insights` and auto memory, Lance Martin's "Claude Diary", and the rise and removal of Cursor Memories](platforms/shadow-b-session-mining-claude-insights-auto-memory-diary-cursor-memories.md) | 🟡 | Q33 |
 | S-554 | [Recording how people work: UiPath Task Mining (privacy controls, assisted vs unassisted recording) and asciinema (terminal recording)](platforms/shadow-b-uipath-task-mining-and-asciinema-recording-controls.md) | 🟡 | Q33 |
+| S-558 | [Envoy proxy: licence (Apache-2.0), CNCF graduation and named production adopters, plus the maturity status of the `credential_injector` filter](platforms/licence-envoy-apache2-cncf-graduated-credential-injector.md) | ✅ | Q7 |
+| S-559 | [Docker Sandboxes (`sbx`): licence and terms of use (sbx-releases LICENSE, Sandboxes FAQ and install docs, Docker Subscription Service Agreement, Product Schedule, Terms of Use, Docker Desktop licence page)](platforms/licence-docker-sandboxes-sbx-proprietary-terms.md) | 🟡 | Q7 |
+| S-560 | [Moderne Source Available License (MSAL) and the licence of every OpenRewrite module: what it allows, what it forbids for paid consulting, and which recipe modules are Apache-2.0](platforms/licence-moderne-source-available-openrewrite-recipe-modules.md) | ✅ | Q7 |
+| S-561 | [E2B licences: E2B Runtime and Embed (Apache-2.0) and the E2B SDK monorepo (Apache-2.0 root, MIT SDK packages)](platforms/licence-e2b-runtime-embed-and-sdk-licences.md) | ✅ | Q7 |
+| S-582 | [Sculptor (imbue-ai/sculptor): desktop app for parallel coding agents — workspaces as git worktrees, agent tabs, PR status, the CI Babysitter, and why Imbue dropped per-agent Docker containers](platforms/par-tools-imbue-sculptor-workspaces-ci-babysitter.md) | ✅ | Q34 |
+| S-583 | [container-use (dagger/container-use): containerized environments for coding agents — one container plus one git branch per agent, exposed as an MCP server](platforms/par-tools-dagger-container-use-environments.md) | ✅ | Q34 |
+| S-584 | [Terminal multiplexers for parallel agents: Claude Squad (smtg-ai/claude-squad) and uzi (devflowinc/uzi) — tmux session + git worktree per agent, status by screen-scraping, auto-accept](platforms/par-tools-claude-squad-uzi-tmux-worktree-multiplexers.md) | ✅ | Q34 |
+| S-585 | [Terragon (terragon-labs/terragon-oss): cloud background agents with task status board, PR and CI status, git checkpointing, `terry pull` local handoff, concurrency caps — and its shutdown (February 2026)](platforms/par-tools-terragon-oss-snapshot-and-shutdown.md) | ✅ | Q34 |
+| S-586 | [Omnara (omnara-ai/omnara): open-source managed agent platform — durable agent event log, tool permission modes, and a cross-agent "open interactions" inbox (relaunched September 2026)](platforms/par-tools-omnara-managed-agents-interactions-inbox.md) | ✅ | Q34 |
+| S-587 | [Gas Town (steveyegge/gastown): multi-agent workspace manager — the Refinery merge queue, the Scheduler's `max_polecats` WIP cap, severity-routed escalation, watchdogs, and an OTel data model keyed by `run.id`](platforms/par-tools-gastown-refinery-scheduler-escalation-otel.md) | 🟡 | Q34 |
+| S-588 | [Agent Inbox (langchain-ai/agent-inbox): an inbox UI for agent interrupts, and the `HumanInterrupt` / `HumanResponse` schema (accept, edit, respond, ignore)](platforms/par-tools-langchain-agent-inbox-interrupt-schema.md) | ✅ | Q34 |
+| S-589 | [Claude Code docs: "Manage multiple agents with agent view" (`claude agents`, background sessions, needs-input states, PR labels, `claude agents --json`, worktree isolation per background session)](platforms/par-tools-claude-code-agent-view-background-sessions.md) | 🟡 | Q34 |
+| S-590 | [Claude Code docs: hooks reference (Notification matchers, Stop, TaskCompleted, WorktreeCreate, workspace trust) and "Run parallel sessions with worktrees" (`--worktree`, enforced isolation checks, what worktrees share)](platforms/par-tools-claude-code-hooks-notification-worktree-isolation.md) | 🟡 | Q34 |
+| S-591 | [Claude Code docs: "Claude Code on the web" — moving sessions between terminal and cloud (`--cloud`, `--teleport`, Continue in cloud), Remote Control, and auto-fix pull requests](platforms/par-tools-claude-code-cloud-teleport-autofix.md) | 🟡 | Q34 |
+| S-592 | [Claude Code docs: "Monitoring" — OpenTelemetry metrics, events and beta traces (`claude_code.*`), `TRACEPARENT` propagation into `-p`/SDK runs, a span for time blocked on the user, session/repo/PR attributes, and cloud-session telemetry](platforms/par-tools-claude-code-otel-monitoring-traceparent.md) | 🟡 | Q34 |
+| S-593 | [OpenAI Codex: "Worktrees" (Local ↔ Worktree Handoff in the ChatGPT desktop app), "Codex Cloud", the `codex cloud` / `codex apply` CLI, and best-of-N `--attempts` (1–4) in the Codex source](platforms/par-tools-codex-worktrees-handoff-cloud-attempts.md) | ✅ | Q34 |
+| S-594 | [Cursor, now documented as "Grok Build" on docs.grok.com: the Agents Window (multi-workspace agents, local ↔ cloud handoff, `/in-cloud`, `/autopilot`), worktrees (`.cursor/worktrees.json`, 25-worktree cap), and multi-agent coding](platforms/par-tools-cursor-grok-build-agents-window-worktrees.md) | ✅ | Q34 |
+| S-595 | [GitHub Copilot: "Manage and track agent sessions" (agents panel, steering, continue in another client, stop/archive/share, query past sessions) + changelogs "A mission control to assign, steer, and track Copilot coding agent tasks" (2025-10-28) and "Introducing the Agents tab in your repository" (2026-01-26)](platforms/par-tools-github-copilot-agents-tab-session-management.md) | 🟡 | Q34 |
+| S-596 | [Google Jules: "Usage limits" (daily and concurrent tasks per plan) and the Jules API v1alpha (sources, sessions, activities, `requirePlanApproval`, `AUTO_CREATE_PR`)](platforms/par-tools-google-jules-limits-and-sessions-api.md) | 🟡 | Q34 |
+| S-597 | [Amp (ampcode.com) manual: Puck (personal coordinator), Spaces (team chat that starts parallel threads, progress by `Amp-Thread-ID` trailer), Orbs (one cloud machine per thread) and "Shipping Changes" (trunk-based Ship by default, Push to Branch, Custom Ship, Restack)](platforms/par-tools-amp-puck-spaces-orbs-ship.md) | 🟡 | Q34 |
+| S-598 | [Nimbalyst docs: "Agent Window & Session Management" (attention list, session kanban by phase, background launcher, self-pacing wakeups), "Workstreams", "Worktrees" and the tracker's "Kanban and List" views (items linked to sessions)](platforms/par-tools-nimbalyst-attention-list-session-kanban-workstreams.md) | ✅ | Q34 |
+| S-600 | [Conflict detection across parallel branches: `git merge-tree --write-tree` (Git documentation) and Clash (clash-sh/clash), a worktree-to-worktree conflict checker wired into Claude Code's `PreToolUse` hook](platforms/par-tools-git-merge-tree-and-clash-worktree-conflicts.md) | 🟡 | Q34 |
+| S-601 | [OpenTelemetry GenAI semantic conventions: "Semantic Conventions for GenAI agent and framework spans" (create_agent, invoke_agent client/internal, invoke_workflow, plan, execute_tool) and `gen_ai.conversation.id` — now in the separate `semantic-conventions-genai` repository](platforms/par-tools-otel-genai-agent-spans-semconv.md) | 🟡 | Q34 |
 
 ## Secondary: AI syntheses (`ai-syntheses/`), 12
 
@@ -600,7 +639,7 @@ The research documents you provided (generated with Gemini). Kept as-is for trac
 ## ID notes
 
 - Retired: S-092 merged into S-107 (same source; the record was lost to a filename collision).
-- Never assigned (ID ranges given to research agents that needed fewer records; not reused): S-062, S-063, S-064, S-074, S-093, S-094, S-103, S-104, S-105, S-106, S-237.
+- Never assigned (ID ranges given to research agents that needed fewer records; not reused): S-062, S-063, S-064, S-074, S-093, S-094, S-103, S-104, S-105, S-106, S-237, S-577, S-578, S-579, S-580, S-581.
 
 ## Known limitations
 

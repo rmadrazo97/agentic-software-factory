@@ -9,7 +9,7 @@
 > - **Retrieved:** 2026-11-30
 > - **Retrieval status:** ✅ full content read for both READMEs and licences; source read only for the status enum and prompt detection in Claude Squad. uzi whitepaper PDF not read.
 > - **Cited in:** —
-> - **Agenda:** Q34 (builds on S-494, which covers only Claude Squad's auth)
+> - **Agenda:** Q34
 > - **Content policy:** notes only (Claude Squad is AGPL-3.0, uzi MIT; paraphrased)
 
 ## Summary

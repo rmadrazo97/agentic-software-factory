@@ -9,7 +9,7 @@
 > - **Retrieved:** 2026-11-30
 > - **Retrieval status:** 🟡 partial: all three pages read through a summarising fetcher (not raw text); quotes below are as returned by that fetcher.
 > - **Cited in:** —
-> - **Agenda:** Q34 (builds on S-041 Copilot agents/Agent HQ and S-324 session links in commits)
+> - **Agenda:** Q34
 > - **Content policy:** notes only (copyrighted documentation)
 
 ## Summary

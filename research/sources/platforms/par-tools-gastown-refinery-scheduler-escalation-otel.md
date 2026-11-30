@@ -9,7 +9,7 @@
 > - **Retrieved:** 2026-11-30
 > - **Retrieval status:** 🟡 partial: README (first ~120 of 842 lines), the scheduler quick start, the merge-queue section of architecture.md, the escalation overview, and the first part of the OTel data model were read; the rest of the large docs tree (molecules, convoys, Wasteland, witness, polecat lifecycle) was not.
 > - **Cited in:** —
-> - **Agenda:** Q34 (builds on S-477, which covers only Gas Town's model-access routing)
+> - **Agenda:** Q34
 > - **Content policy:** notes only (MIT; paraphrased)
 
 ## Summary

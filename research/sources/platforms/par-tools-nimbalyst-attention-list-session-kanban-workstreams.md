@@ -9,7 +9,7 @@
 > - **Retrieved:** 2026-11-30
 > - **Retrieval status:** ✅ full content read for the four doc pages; licence and pricing taken from llms.txt (the open-source page itself not read).
 > - **Cited in:** —
-> - **Agenda:** Q34 (builds on S-494, which covers Nimbalyst's provider login only)
+> - **Agenda:** Q34
 > - **Content policy:** notes only (copyrighted documentation; app licensed MIT per llms.txt)
 
 ## Summary

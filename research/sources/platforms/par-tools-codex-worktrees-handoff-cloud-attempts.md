@@ -9,7 +9,7 @@
 > - **Retrieved:** 2026-11-30
 > - **Retrieval status:** ✅ full content read for the Worktrees and Codex Cloud pages and the cloud-tasks CLI source; 🟡 developer-commands read only for `codex apply` and `codex cloud` (its option tables are rendered components absent from the Markdown, so flag details come from the source file).
 > - **Cited in:** —
-> - **Agenda:** Q34 (complements S-096 Codex CLI and S-532 Codex governance)
+> - **Agenda:** Q34
 > - **Content policy:** notes only (copyrighted docs; Codex source is Apache-2.0, identifiers quoted)
 
 ## Summary

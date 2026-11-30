@@ -9,7 +9,7 @@
 > - **Retrieved:** 2026-11-30
 > - **Retrieval status:** ✅ full content read for the four pages. We did not find or read an announcement explaining the rebrand or the corporate relationship; we record only what the redirect and the docs show.
 > - **Cited in:** —
-> - **Agenda:** Q34 (complements S-038 Cursor Cloud Agents)
+> - **Agenda:** Q34
 > - **Content policy:** notes only (copyrighted documentation)
 
 ## Summary

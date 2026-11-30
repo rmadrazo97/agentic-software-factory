@@ -9,7 +9,7 @@
 > - **Retrieved:** 2026-11-30
 > - **Retrieval status:** 🟡 partial: read in full were Quick start, Monitor sessions (state table, row summaries, PR status, peek and reply), How file edits are isolated, What deleting a session removes, Manage sessions from the shell (incl. JSON), How background sessions are hosted (supervisor), Limitations. Skimmed or skipped: dispatch details, keyboard shortcuts, settings/provider, troubleshooting.
 > - **Cited in:** —
-> - **Agenda:** Q34 (builds on S-087, which only lists agent view among the five ways to run agents in parallel)
+> - **Agenda:** Q34
 > - **Content policy:** notes only (copyrighted documentation)
 
 ## Summary
