@@ -1,6 +1,6 @@
 # The Governed Software Factory (working title)
 
-> Status: **v3 — final draft for the owner (10 points of view, compact edit)** · 2026-11-30 · Name undecided.
+> Status: **v3.1 — final draft for the owner (10 points of view, compact edit; attended lane and decisions 48–54 added)** · 2026-11-30 · Name undecided.
 > Design phase: nothing is built or tested. "We" is one person. No client already under GDPR yet. No vendor named here has reviewed this paper.
 > *Harness*: a vendor's agent program (Claude Code, Codex). *(spike)*: a claim awaiting a test. Bracketed numbers: section 10.
 
@@ -35,7 +35,7 @@ In the documents we read, no vendor writes the client's policy, sizes the queue 
 A vendor can ship every feature below. We sell the service around them: a person who answers for the result.
 
 - **One queue, one set of rules.** Agent runs and human sessions share one queue and one set of gates [7]. Every item has an accountable human. No agent approves, merges or widens its own rights.
-- **Everyone builds, with their own tools.** Anyone at the client can request a change by CLI, MCP or chat. Their level sets how far it goes: Ship (may merge), Build (stops at a pull request) or Propose (requests only) [8]. We configure existing harnesses and build none [9].
+- **Everyone builds, with their own tools.** Anyone at the client can request a change by CLI, MCP or chat. Their level sets how far it goes: Ship (may merge), Build (stops at a pull request) or Propose (requests only) [8]. We configure existing harnesses and build none [9]. Engineers who drive several agent sessions at once (the *attended lane*) stay on the same line: their session pull requests join one "needs you" list, and a cap limits how many reach reviewers at once [28].
 - **The client owns it.** Code, factory definition (`.factory/` in the client's git), host, run log and model account sit in the client's accounts from week one. A perpetual licence to keep and run it awaits counsel's draft. If we leave, the client loses only updates and upkeep.
 - **Handover is not a phase.** Client people lead changes from month one. Four exit checks, a contract term, confirm it; each side pays its own time [10]: a named owner takes a real request from brief to release, and explains one agent-written change and one decision record; client owners run the review queue through one policy change, one update and one drill; two client people own `.factory/` (solo founder: one and a backup).
 
@@ -74,7 +74,7 @@ Masked brief text stays in the run log 30 days, and up to 30 more in nightly dum
 
 | Control | Rule |
 |---|---|
-| **Who reviews** | The client's code owners approve and merge, as the tier requires. Our operator proposes `.factory/` changes and cannot merge alone. We take a new client only when our last four weeks of reviews show room [19] |
+| **Who reviews** | The client's code owners approve and merge, as the tier requires. A founder with no engineer is the code owner and approves; then the fixed checks carry most of the weight. Our operator proposes `.factory/` changes and cannot merge alone. We take a new client only when our last four weeks of reviews show room [19] |
 | **Gates** | Pull requests carry evidence from executed runs [21]. Fixed checks grade each app 1–4; only level 4 may auto-merge [22]. CI fails a change that leaves the code worse than its base commit [4] |
 | **Merge tiers** | Auto-merge, one-click approve, full review. Fixed checks pick the tier; a model can raise it, never lower it; unmatched changes get full review [23]. By default nothing merges alone; widening is the client's own merged policy change. Changes whose changed lines no test runs never auto-merge. Work starts with chores, docs, style and CI; features and fixes stay in full review until the client's own data says otherwise [5] |
 | **Heartbeat** | Weekly, at most eight numbers per app (six for a solo client), speed beside stability, no per-person data [24] |
@@ -130,6 +130,7 @@ Demand is unproven. Agencies (Redwerk, Slopfix) already sell cleanup of AI-built
 - **Solo operator.** At most two pilots at once: two Evolve slots at 25% off are $5,250 a month. When to hire is undecided. Factory updates stop when we stop; the client's runs and deploys continue; a broken factory queues work and stops [19].
 - **Legal items deferred.** Contract terms are not drafted; the liability cap is not set. We do not resell or re-bill model access: the client contracts with and pays the provider. Counsel has yet to confirm this is not resale [20].
 - **Vendors move fast.** v1 is as limited as theirs (GitHub, one model provider), and they can ship every feature here. We bet small companies will pay for the service; that bet could be wrong.
+- **A non-technical reviewer.** A founder with no engineer approves code they cannot fully read; tests, merge tiers and the never-auto-merge list must carry it [26].
 - **Not set:** what one slot yields per week; which client changes we review before the client does; whether a credit is a refund or a credit note; whether the fee stops during a planned pause.
 - **Design gap, operating work.** The designs price "fixed operating work" apart from the fee without defining it; a proposal must list it before a client signs.
 - **Design gap, cap bands.** The cost design's size bands overlap at 5 people and set no cap for 31–49.
@@ -163,5 +164,6 @@ Paths are relative to the repository root. S-IDs are entries in `research/source
 23. Merge tiers: `research/findings/F-006-autonomous-shipping.md`; `docs/factory-as-code/README.md`.
 24. Heartbeat: `docs/delivery/README.md`; F-022.
 25. Value: `docs/value/README.md` (§5; decision P8); `research/findings/F-026-proving-value.md`.
-26. Market, prices, demand and calibration: `docs/business/README.md` (decisions 42–46; §2 demand signals [S-529]; §4 hypotheses H1 and H3); `docs/decisions/README.md` (Round 7, P1–P17); `research/findings/F-027-business-first-proposal.md`.
+26. Market, prices, demand and calibration: `docs/business/README.md` (decisions 42–46; §2 demand signals [S-529]; §4 hypotheses H1 and H3); `docs/decisions/README.md` (Round 7, P1–P17; Round 10, decision 49); `research/findings/F-027-business-first-proposal.md`.
 27. Service competitors: `research/sources/articles/market-vibe-code-cleanup-register-and-upwork-q3-2026.md` [S-536].
+28. Attended lane: `docs/attended-lane/README.md`; `research/findings/F-029-attended-lane.md` [S-565, S-571, S-591]; decision 48.
