@@ -2,7 +2,7 @@
 
 2026-11-30. Five reviews applied: investor, peer consultant, plain-language editor, finance lead, provider partner. Every disputed fact was checked against the designs and source records before the text changed. Round 1's fixes stand unless a row below says otherwise.
 
-Body is 2,614 words without references (tokens containing a letter or digit; table pipes not counted). **The 2,400 target was missed by about 215 words.** v1 was 2,596 by the same count; round 2 asked for about fifteen additions, and the cuts below paid for them but no more. What would go next is listed at the end.
+Body is 2,614 words without references (tokens containing a letter or digit; table pipes not counted). **The 2,400 target was missed by about 215 words.** v1 was reported as 2,596 (r1-resolution); round 2 asked for about fifteen additions, and the cuts below paid for them but no more. What would go next is listed at the end.
 
 Sections are renumbered because v1's §7 was cut: v1 §8 → §7 (offers), §9 → §8 (who for), §10 → §9 (limits), §11 → §10 (references).
 
