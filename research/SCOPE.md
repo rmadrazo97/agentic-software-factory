@@ -6,7 +6,7 @@ Everything the factory must cover, with a traffic light per item. Updated with e
 - 🟡 **Yellow:** researched, no conclusion yet
 - 🔴 **Red:** not researched yet
 
-> **Next up:** Client delivery | Every red design item is closed. What's left in red is business: proving value, installed factories after we leave, pricing, demand, small-company evidence, on-call, provider terms.
+> **Next up:** Business | Every design item is green. The only open items are pricing, demand and competitors, and small-company evidence: first proposal in F-027, to be validated in PoCs and pilots.
 
 | Area | Item | Status | Basis |
 |---|---|---|---|
