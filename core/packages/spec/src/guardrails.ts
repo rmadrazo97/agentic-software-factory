@@ -62,7 +62,13 @@ function ceilingProblems(f: ManifestFile, factory: Factory, combined: CombinedPo
     }
     const l = runner.limits ?? {};
     if (l.maxTurns !== undefined) {
-      over([...base, 'limits', 'maxTurns'], `runner ${quote(name)} maxTurns`, l.maxTurns, c.maxTurns, 'guardrail.ceiling-max-turns');
+      over(
+        [...base, 'limits', 'maxTurns'],
+        `runner ${quote(name)} maxTurns`,
+        l.maxTurns,
+        c.maxTurns,
+        'guardrail.ceiling-max-turns',
+      );
     }
     if (l.timeoutMinutes !== undefined) {
       over(
@@ -143,7 +149,10 @@ function appProblems(f: ManifestFile, factory: Factory, inForce: readonly Manife
   }
   const seen = new Map<string, string>();
   for (const [name, app] of Object.entries(apps)) {
-    const key = `${app.repo.toLowerCase().replace(/\.git$/, '').replace(/\/$/, '')}\u0000${app.path ?? ''}`;
+    const key = `${app.repo
+      .toLowerCase()
+      .replace(/\.git$/, '')
+      .replace(/\/$/, '')}\u0000${app.path ?? ''}`;
     const first = seen.get(key);
     if (first !== undefined) {
       out.push(

@@ -2,12 +2,12 @@
 // bodies. `packs.core` resolves to the built-in pack (core-pack.ts); other packs are never
 // fetched in v0.1, so references into them are left to the subset layer, which refuses the pack.
 import type { SpecProblem } from '@asf/api';
+import type { RefKind } from './core-pack.js';
+import { builtInHas, CORE_PACK_ALIAS, splitRef } from './core-pack.js';
 import type { Agent } from './generated/agent.js';
 import type { Factory } from './generated/factory.js';
 import type { Pack } from './generated/pack.js';
 import type { Policy } from './generated/policy.js';
-import type { RefKind } from './core-pack.js';
-import { builtInHas, CORE_PACK_ALIAS, splitRef } from './core-pack.js';
 import type { DocPath } from './parse.js';
 import { problem, quote } from './problems.js';
 import type { ManifestFile, Tree } from './tree.js';
@@ -65,7 +65,9 @@ function checkRef(ctx: Ctx, f: ManifestFile, path: DocPath, kind: RefKind, ref: 
         ctx.ownPack === null
           ? `reference ${quote(ref)} names pack ${quote(alias)}, which spec.packs does not declare`
           : `reference ${quote(ref)} names another pack; packs cannot depend on packs`,
-        ctx.ownPack === null ? 'Declare the pack under spec.packs or fix the alias.' : 'Use a bare name from this pack.',
+        ctx.ownPack === null
+          ? 'Declare the pack under spec.packs or fix the alias.'
+          : 'Use a bare name from this pack.',
       ),
     );
     return;

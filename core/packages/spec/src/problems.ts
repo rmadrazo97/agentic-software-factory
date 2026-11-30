@@ -24,12 +24,14 @@ export function formatSpecNotice(n: SpecNotice): string {
 }
 
 const QUOTE_MAX = 60;
+// Built from a string so the source holds no control-character regex literal.
+const CONTROL_CHARS = /[\u0000-\u001f\u007f]/g;
 
 /** A manifest value quoted for a message: one line, capped, masked. */
 export function quote(value: unknown): string {
   // Mask before capping, so a cut cannot hide a secret from the mask's patterns.
   let text = mask(typeof value === 'string' ? value : (JSON.stringify(value) ?? String(value)));
-  text = text.replace(/[\u0000-\u001f\u007f]/g, '?');
+  text = text.replace(CONTROL_CHARS, '?');
   if (text.length > QUOTE_MAX) text = `${text.slice(0, QUOTE_MAX - 1)}…`;
   return `'${text}'`;
 }

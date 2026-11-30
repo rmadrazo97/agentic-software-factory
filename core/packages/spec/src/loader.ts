@@ -31,7 +31,10 @@ export interface ValidationTarget {
  * Runs every layer. Parse and schema problems stop the run (later layers need typed data);
  * resolve, guardrails and subset all run so one pass reports everything they find.
  */
-export function validateFactory(files: ReadonlyMap<string, Buffer | null>, target?: ValidationTarget): ValidationReport {
+export function validateFactory(
+  files: ReadonlyMap<string, Buffer | null>,
+  target?: ValidationTarget,
+): ValidationReport {
   const read = readTree(files);
   if (read.problems.length > 0) {
     return { problems: tidy(read.problems), notices: tidy(read.notices), config: null };

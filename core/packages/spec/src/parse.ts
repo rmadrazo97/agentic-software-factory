@@ -22,7 +22,10 @@ export type ParseResult = { ok: true; parsed: ParsedYaml } | { ok: false; proble
 const FIX_SYNTAX = 'Fix the YAML syntax at that line.';
 
 /** Decodes bytes as strict UTF-8 (a leading BOM is dropped). */
-export function decode(file: string, bytes: Buffer): { ok: true; text: string } | { ok: false; problems: SpecProblem[] } {
+export function decode(
+  file: string,
+  bytes: Buffer,
+): { ok: true; text: string } | { ok: false; problems: SpecProblem[] } {
   if (bytes.length > MAX_FILE_BYTES) {
     return {
       ok: false,
@@ -66,7 +69,10 @@ export function parseYaml(file: string, text: string, lineOffset = 0): ParseResu
   });
   const problems: SpecProblem[] = [];
   if (!Array.isArray(docs) || docs.length === 0) {
-    return { ok: false, problems: [problem('parse', 'parse.empty', file, null, 'file is empty', 'Write the manifest.')] };
+    return {
+      ok: false,
+      problems: [problem('parse', 'parse.empty', file, null, 'file is empty', 'Write the manifest.')],
+    };
   }
   if (docs.length > 1) {
     const second = docs[1] as Document;

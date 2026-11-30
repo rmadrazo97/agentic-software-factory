@@ -74,11 +74,19 @@ export function schemaNodes(name: SchemaName): SchemaNodeInfo[] {
 
 /** Every leaf path of every schema (the unclassified-leaf test's universe). */
 export function allSchemaLeaves(): SchemaPath[] {
-  return SCHEMA_NAMES.flatMap((n) => schemaNodes(n).filter((i) => i.leaf).map((i) => i.path));
+  return SCHEMA_NAMES.flatMap((n) =>
+    schemaNodes(n)
+      .filter((i) => i.leaf)
+      .map((i) => i.path),
+  );
 }
 
 export function allSchemaContainers(): SchemaPath[] {
-  return SCHEMA_NAMES.flatMap((n) => schemaNodes(n).filter((i) => !i.leaf).map((i) => i.path));
+  return SCHEMA_NAMES.flatMap((n) =>
+    schemaNodes(n)
+      .filter((i) => !i.leaf)
+      .map((i) => i.path),
+  );
 }
 
 export interface DocNode {

@@ -1,7 +1,7 @@
 // The layers on variants of the v0.1 files: schema, resolve, guardrails and the subset rows.
 import { formatSpecProblem } from '@asf/api';
-import { stringify } from 'yaml';
 import { describe, expect, it } from 'vitest';
+import { stringify } from 'yaml';
 import type { Lane } from './generated/factory.js';
 import { validateFactory } from './loader.js';
 import { filesOf } from './testing/tree-files.js';
@@ -35,14 +35,50 @@ describe('schema layer', () => {
 
   it('maps the main ajv keywords to rules', () => {
     const cases: [string, string][] = [
-      ['apiVersion: asf.dev/v2\nkind: Factory\nmetadata: { name: o }\nspec: { runners: { default: { harness: { type: claude-code, version: "1" }, model: tier/a } }, lanes: { a: { triggers: [session] } } }\n', 'schema.const'],
-      ['apiVersion: asf.dev/v1alpha1\nkind: Factory\nmetadata: { name: o }\nspec: { lanes: { a: { triggers: [session] } } }\n', 'schema.required'],
-      [factoryText('  runners: { default: { harness: { type: claude-code, version: "1" }, model: tier/a }, Deep: { harness: { type: x, version: "1" }, model: tier/a } }\n  lanes: { a: { triggers: [session] } }\n'), 'schema.name'],
-      [factoryText('  runners: { default: { harness: { type: claude-code, version: "^1" }, model: tier/a } }\n  lanes: { a: { triggers: [session] } }\n'), 'schema.pattern'],
-      [factoryText('  runners: { default: { harness: { type: claude-code, version: "1" }, model: tier/a } }\n  lanes: { a: { triggers: [request] } }\n'), 'schema.required'],
-      [factoryText('  runners: { default: { harness: { type: claude-code, version: "1" }, model: tier/a } }\n  lanes: { a: { triggers: [session] } }\n  apps: { a: { repo: "git@github.com:o/r" } }\n'), 'schema.any-of'],
-      [factoryText('  runners: { default: { harness: { type: claude-code, version: "1" }, model: tier/a, limits: { maxTurns: 0 } } }\n  lanes: { a: { triggers: [session] } }\n'), 'schema.range'],
-      [factoryText('  runners: { default: { harness: { type: claude-code, version: "1" }, model: tier/a } }\n  lanes: { a: { triggers: [nightly], agent: core:implementer } }\n'), 'schema.enum'],
+      [
+        'apiVersion: asf.dev/v2\nkind: Factory\nmetadata: { name: o }\nspec: { runners: { default: { harness: { type: claude-code, version: "1" }, model: tier/a } }, lanes: { a: { triggers: [session] } } }\n',
+        'schema.const',
+      ],
+      [
+        'apiVersion: asf.dev/v1alpha1\nkind: Factory\nmetadata: { name: o }\nspec: { lanes: { a: { triggers: [session] } } }\n',
+        'schema.required',
+      ],
+      [
+        factoryText(
+          '  runners: { default: { harness: { type: claude-code, version: "1" }, model: tier/a }, Deep: { harness: { type: x, version: "1" }, model: tier/a } }\n  lanes: { a: { triggers: [session] } }\n',
+        ),
+        'schema.name',
+      ],
+      [
+        factoryText(
+          '  runners: { default: { harness: { type: claude-code, version: "^1" }, model: tier/a } }\n  lanes: { a: { triggers: [session] } }\n',
+        ),
+        'schema.pattern',
+      ],
+      [
+        factoryText(
+          '  runners: { default: { harness: { type: claude-code, version: "1" }, model: tier/a } }\n  lanes: { a: { triggers: [request] } }\n',
+        ),
+        'schema.required',
+      ],
+      [
+        factoryText(
+          '  runners: { default: { harness: { type: claude-code, version: "1" }, model: tier/a } }\n  lanes: { a: { triggers: [session] } }\n  apps: { a: { repo: "git@github.com:o/r" } }\n',
+        ),
+        'schema.any-of',
+      ],
+      [
+        factoryText(
+          '  runners: { default: { harness: { type: claude-code, version: "1" }, model: tier/a, limits: { maxTurns: 0 } } }\n  lanes: { a: { triggers: [session] } }\n',
+        ),
+        'schema.range',
+      ],
+      [
+        factoryText(
+          '  runners: { default: { harness: { type: claude-code, version: "1" }, model: tier/a } }\n  lanes: { a: { triggers: [nightly], agent: core:implementer } }\n',
+        ),
+        'schema.enum',
+      ],
     ];
     for (const [text, rule] of cases) {
       expect(rulesOf(v01Files(undefined, { '.factory/factory.yaml': text })), text).toEqual([rule]);
@@ -104,7 +140,9 @@ describe('resolve layer', () => {
       ),
     ).toEqual(['resolve.name-mismatch']);
     const extra = stringify({ ...v01Docs().policy, metadata: { name: 'extra' } });
-    expect(rulesOf(v01Files(undefined, { '.factory/policies/extra.yaml': extra }))).toContain('resolve.policy-unlisted');
+    expect(rulesOf(v01Files(undefined, { '.factory/policies/extra.yaml': extra }))).toContain(
+      'resolve.policy-unlisted',
+    );
     const agentRules = rulesOf(
       v01Files(undefined, { '.factory/agents/helper.md': agentFile({ runner: 'fast', skills: ['missing'] }, '\n') }),
     );
@@ -238,7 +276,11 @@ const REFUSED: [string, Edit, string][] = [
     'decision 55',
   ],
   ['ceilings.egress', (d) => void Object.assign(d.policy.spec.ceilings ?? {}, { egress: 'open' }), 'decision 55'],
-  ['ceilings.allowHosts', (d) => void Object.assign(d.policy.spec.ceilings ?? {}, { allowHosts: ['a.com'] }), 'decision 55'],
+  [
+    'ceilings.allowHosts',
+    (d) => void Object.assign(d.policy.spec.ceilings ?? {}, { allowHosts: ['a.com'] }),
+    'decision 55',
+  ],
   ['ceilings.isolation', (d) => void Object.assign(d.policy.spec.ceilings ?? {}, { isolation: 'vm' }), 'decision 55'],
   ['ceilings.tools', (d) => void Object.assign(d.policy.spec.ceilings ?? {}, { tools: ['github'] }), 'no tools'],
   [
@@ -334,18 +376,56 @@ const REFUSED: [string, Edit, string][] = [
     },
     'GitHub repos only',
   ],
-  ['policy readers', (d) => void (d.policy.spec.apps = { 'my-app': { triggers: ['request'], readers: ['*'] } }), 'cross-app'],
+  [
+    'policy readers',
+    (d) => {
+      d.policy.spec.apps = { 'my-app': { triggers: ['request'], readers: ['*'] } };
+    },
+    'cross-app',
+  ],
   [
     'policy credentials',
-    (d) => void (d.policy.spec.apps = { 'my-app': { triggers: ['request'], credentials: ['npm'] } }),
+    (d) => {
+      d.policy.spec.apps = { 'my-app': { triggers: ['request'], credentials: ['npm'] } };
+    },
     'no credentials',
   ],
-  ['levels', (d) => void (d.policy.spec.levels = { ship: ['@o/t'] }), 'decision 47'],
-  ['areas[].ship', (d) => void (d.policy.spec.areas = [{ paths: ['a/**'], ship: ['@o/t'] }]), 'decision 47'],
-  ['areas[].build', (d) => void (d.policy.spec.areas = [{ paths: ['a/**'], build: ['@o/t'] }]), 'decision 47'],
+  [
+    'levels',
+    (d) => {
+      d.policy.spec.levels = { ship: ['@o/t'] };
+    },
+    'decision 47',
+  ],
+  [
+    'areas[].ship',
+    (d) => {
+      d.policy.spec.areas = [{ paths: ['a/**'], ship: ['@o/t'] }];
+    },
+    'decision 47',
+  ],
+  [
+    'areas[].build',
+    (d) => {
+      d.policy.spec.areas = [{ paths: ['a/**'], build: ['@o/t'] }];
+    },
+    'decision 47',
+  ],
   ['mergeTiers.autoMerge', (d) => void Object.assign(d.policy.spec.mergeTiers ?? {}, { autoMerge: {} }), 'auto-merge'],
-  ['history: full', (d) => void (d.policy.spec.dataBoundaries = { history: 'full' }), 'no git history'],
-  ['packs.allow', (d) => void (d.policy.spec.packs = { allow: ['https://github.com/x/*'] }), 'pack source'],
+  [
+    'history: full',
+    (d) => {
+      d.policy.spec.dataBoundaries = { history: 'full' };
+    },
+    'no git history',
+  ],
+  [
+    'packs.allow',
+    (d) => {
+      d.policy.spec.packs = { allow: ['https://github.com/x/*'] };
+    },
+    'pack source',
+  ],
   [
     'another harness',
     (d) => {
@@ -353,8 +433,20 @@ const REFUSED: [string, Edit, string][] = [
     },
     'only claude-code',
   ],
-  ['another provider', (d) => void (d.models.provider = 'other'), 'only anthropic'],
-  ['another plan', (d) => void (d.models.plan = 'api-key'), 'only seat'],
+  [
+    'another provider',
+    (d) => {
+      d.models.provider = 'other';
+    },
+    'only anthropic',
+  ],
+  [
+    'another plan',
+    (d) => {
+      d.models.plan = 'api-key';
+    },
+    'only seat',
+  ],
 ];
 
 describe('subset layer: refused (unsupported-in-v0.1)', () => {
@@ -498,12 +590,24 @@ describe('effective configuration', () => {
 
   it('has no config without a target, and none when refused', () => {
     expect(validateFactory(v01Files()).config).toBeNull();
-    expect(run(v01Files((d) => void (d.models.plan = 'x'))).config).toBeNull();
+    expect(
+      run(
+        v01Files((d) => {
+          d.models.plan = 'x';
+        }),
+      ).config,
+    ).toBeNull();
   });
 
   it('formats problems as file:line rule-id message fix', () => {
-    const [p] = run(v01Files((d) => void (d.models.plan = 'x'))).problems;
-    expect(p && formatSpecProblem(p)).toMatch(/^\.factory\/models\.yaml:\d+ unsupported-in-v0\.1 'plan': .+ Set plan: seat\.$/);
+    const [p] = run(
+      v01Files((d) => {
+        d.models.plan = 'x';
+      }),
+    ).problems;
+    expect(p && formatSpecProblem(p)).toMatch(
+      /^\.factory\/models\.yaml:\d+ unsupported-in-v0\.1 'plan': .+ Set plan: seat\.$/,
+    );
   });
 
   it('reads a pack repo as a pack and refuses it', () => {

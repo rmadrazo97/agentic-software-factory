@@ -138,7 +138,12 @@ function mapError(e: ErrorObject, path: (string | number)[]): Mapped {
         fix: 'Use one of the listed values.',
       };
     case 'type':
-      return { rule: 'schema.type', path, message: `${at} must be ${String(p.type)}`, fix: `Write a ${String(p.type)}.` };
+      return {
+        rule: 'schema.type',
+        path,
+        message: `${at} must be ${String(p.type)}`,
+        fix: `Write a ${String(p.type)}.`,
+      };
     case 'pattern':
       return {
         rule: 'schema.pattern',
@@ -171,7 +176,12 @@ function mapError(e: ErrorObject, path: (string | number)[]): Mapped {
     case 'maxLength':
     case 'maxItems':
     case 'maxProperties':
-      return { rule: 'schema.size', path, message: `${at} ${e.message ?? 'has the wrong size'}`, fix: 'Adjust its size.' };
+      return {
+        rule: 'schema.size',
+        path,
+        message: `${at} ${e.message ?? 'has the wrong size'}`,
+        fix: 'Adjust its size.',
+      };
     default:
       return {
         rule: `schema.${kebab(e.keyword)}`,

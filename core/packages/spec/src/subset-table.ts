@@ -45,7 +45,8 @@ const NO_DOLLARS = 'no dollar count on route seat';
 const LOCAL_AGENT = 'v0.1 loads no local Agent file: lanes use the built-in core:implementer';
 const NO_PACK = 'v0.1 loads no pack: packs.core resolves to the built-in pack';
 const NO_LOCK = 'factory.lock is not read in v0.1: packs.core resolves to the built-in pack';
-const PACK_CORE = 'packs.core resolves to the built-in pack; its git and ref are not fetched and factory.lock is not read';
+const PACK_CORE =
+  'packs.core resolves to the built-in pack; its git and ref are not fetched and factory.lock is not read';
 const LEVELS = 'a second level-holder; v0.1 has one owner (decision 47)';
 const AUTO_MERGE = 'v0.1 has no auto-merge tier; everything else gets approve-merge or full review';
 const NO_RAISE = 'no raise action exists in v0.1';
@@ -77,7 +78,8 @@ function laneOf(v: SubsetValue): Lane | undefined {
   return name === undefined ? undefined : v.factory?.spec.lanes[name];
 }
 
-const GITHUB_REPO = /^https:\/\/github\.com\/([A-Za-z0-9](?:[A-Za-z0-9-]{0,38}))\/([A-Za-z0-9._-]{1,100}?)(?:\.git)?\/?$/;
+const GITHUB_REPO =
+  /^https:\/\/github\.com\/([A-Za-z0-9](?:[A-Za-z0-9-]{0,38}))\/([A-Za-z0-9._-]{1,100}?)(?:\.git)?\/?$/;
 
 /** `https://github.com/<owner>/<name>[.git]` → its parts; null for any other URL. */
 export function parseGitHubUrl(url: string): { owner: string; name: string } | null {
@@ -160,7 +162,10 @@ const laneRef = (field: 'agent' | 'intake', expected: string) => {
       };
     }
     if (kind === 'request' && v.value !== expected) {
-      return { refuse: `${field} ${String(v.value)}: v0.1's request lane uses ${expected}`, fix: `Set ${field}: ${expected}.` };
+      return {
+        refuse: `${field} ${String(v.value)}: v0.1's request lane uses ${expected}`,
+        fix: `Set ${field}: ${expected}.`,
+      };
     }
     return null;
   };
@@ -174,7 +179,10 @@ const laneMaxOpenPRs = (v: SubsetValue): Narrowing =>
 const appRepo = (v: SubsetValue): Narrowing =>
   v.value === '.' || parseGitHubUrl(v.value as string)
     ? null
-    : { refuse: 'v0.1 works on GitHub repos only: https://github.com/<owner>/<name>', fix: 'Use . or a GitHub repo URL.' };
+    : {
+        refuse: 'v0.1 works on GitHub repos only: https://github.com/<owner>/<name>',
+        fix: 'Use . or a GitHub repo URL.',
+      };
 
 const policyTriggers = (v: SubsetValue): Narrowing => {
   const i = (v.value as string[]).findIndex((t) => t !== 'request');
@@ -199,14 +207,18 @@ const packAlias = (v: SubsetValue): Narrowing =>
 
 const fixedValue = (what: string, expected: string) => {
   return (v: SubsetValue): Narrowing =>
-    v.value === expected ? null : { refuse: `${what} ${String(v.value)}: v0.1 supports only ${expected}`, fix: `Set ${what}: ${expected}.` };
+    v.value === expected
+      ? null
+      : { refuse: `${what} ${String(v.value)}: v0.1 supports only ${expected}`, fix: `Set ${what}: ${expected}.` };
 };
 
 // ---- rows ----
 
 function runnerRows(base: string, cls: 'enforced' | 'refused'): SubsetRow[] {
   const r = (leaf: string, c: SubsetClass, reason: string, narrow?: SubsetRow['narrow']): SubsetRow =>
-    cls === 'refused' ? { path: `${base}.${leaf}`, class: 'refused', reason: ONE_RUNNER } : { path: `${base}.${leaf}`, class: c, reason, ...(narrow ? { narrow } : {}) };
+    cls === 'refused'
+      ? { path: `${base}.${leaf}`, class: 'refused', reason: ONE_RUNNER }
+      : { path: `${base}.${leaf}`, class: c, reason, ...(narrow ? { narrow } : {}) };
   return [
     r('harness.type', 'enforced', 'the harness adapter of v0.1', harnessType),
     r('harness.version', 'enforced', 'a step starts only if the harness reports this exact version (start check)'),
@@ -282,7 +294,12 @@ export const SUBSET_TABLE: readonly SubsetRow[] = [
     reason: 'the queue holds a run while the lane has this many open pull requests',
     narrow: laneMaxOpenPRs,
   },
-  { path: 'factory:spec.apps.*.repo', class: 'enforced', reason: 'the repo a run checks out and publishes to', narrow: appRepo },
+  {
+    path: 'factory:spec.apps.*.repo',
+    class: 'enforced',
+    reason: 'the repo a run checks out and publishes to',
+    narrow: appRepo,
+  },
   { path: 'factory:spec.apps.*.path', class: 'refused', reason: 'v0.1 checks out whole repos (no monorepo subfolder)' },
   { path: 'factory:spec.apps.*.environment', class: 'refused', reason: 'v0.1 boots no app environment' },
 
@@ -306,7 +323,11 @@ export const SUBSET_TABLE: readonly SubsetRow[] = [
   { path: 'policy:spec.areas[].paths', class: 'enforced', reason: 'paths the area covers (tier function)' },
   { path: 'policy:spec.areas[].ship', class: 'refused', reason: LEVELS },
   { path: 'policy:spec.areas[].build', class: 'refused', reason: LEVELS },
-  { path: 'policy:spec.areas[].maxTier', class: 'enforced', reason: 'caps the merge tier of a change touching the area' },
+  {
+    path: 'policy:spec.areas[].maxTier',
+    class: 'enforced',
+    reason: 'caps the merge tier of a change touching the area',
+  },
   { path: 'policy:spec.mergeTiers.autoMerge', class: 'refused', reason: AUTO_MERGE },
   { path: 'policy:spec.mergeTiers.autoMerge.apps', class: 'refused', reason: AUTO_MERGE },
   { path: 'policy:spec.mergeTiers.autoMerge.paths', class: 'refused', reason: AUTO_MERGE },
@@ -325,7 +346,11 @@ export const SUBSET_TABLE: readonly SubsetRow[] = [
   { path: 'policy:spec.ceilings.maxRaisedPerDay', class: 'inert', reason: NO_RAISE },
   { path: 'policy:spec.ceilings.maxOpenRaised', class: 'inert', reason: NO_RAISE },
   { path: 'policy:spec.ceilings.isolation', class: 'refused', reason: SANDBOX },
-  { path: 'policy:spec.dataBoundaries.deny', class: 'enforced', reason: 'kept out of every checkout and refused in every change' },
+  {
+    path: 'policy:spec.dataBoundaries.deny',
+    class: 'enforced',
+    reason: 'kept out of every checkout and refused in every change',
+  },
   {
     path: 'policy:spec.dataBoundaries.history',
     class: 'enforced',
@@ -354,7 +379,12 @@ export const SUBSET_TABLE: readonly SubsetRow[] = [
   ...inertAll('lock', ['lockVersion', 'packs.*.git', 'packs.*.ref', 'packs.*.commit', 'packs.*.contentHash'], NO_LOCK),
 
   // ---- .factory/models.yaml (deployment config) ----
-  { path: 'models:provider', class: 'enforced', reason: 'the one provider of route seat', narrow: fixedValue('provider', V01_PROVIDER) },
+  {
+    path: 'models:provider',
+    class: 'enforced',
+    reason: 'the one provider of route seat',
+    narrow: fixedValue('provider', V01_PROVIDER),
+  },
   { path: 'models:plan', class: 'enforced', reason: 'the plan of route seat', narrow: fixedValue('plan', V01_PLAN) },
   { path: 'models:tiers.*', class: 'enforced', reason: 'the model ID per tier; write-once at apply' },
 ];

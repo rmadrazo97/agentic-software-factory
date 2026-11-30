@@ -52,7 +52,9 @@ function walkFile(f: ManifestFile, factory: Factory | null, out: SubsetFindings)
       return false;
     }
     if (narrowed && 'inert' in narrowed) {
-      out.notices.push(notice(f.path, f.parsed.locate(n.docPath), 'inert-in-v0.1', `${label(f, n.docPath)}: ${narrowed.inert}`));
+      out.notices.push(
+        notice(f.path, f.parsed.locate(n.docPath), 'inert-in-v0.1', `${label(f, n.docPath)}: ${narrowed.inert}`),
+      );
       return false;
     }
     if (row.class === 'refused') {
@@ -69,7 +71,9 @@ function walkFile(f: ManifestFile, factory: Factory | null, out: SubsetFindings)
       return false;
     }
     if (row.class === 'inert') {
-      out.notices.push(notice(f.path, f.parsed.locate(n.docPath), 'inert-in-v0.1', `${label(f, n.docPath)}: ${row.reason}`));
+      out.notices.push(
+        notice(f.path, f.parsed.locate(n.docPath), 'inert-in-v0.1', `${label(f, n.docPath)}: ${row.reason}`),
+      );
       return false;
     }
     return true;

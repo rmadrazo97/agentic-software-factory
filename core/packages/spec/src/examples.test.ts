@@ -30,7 +30,12 @@ describe('the v0.1 files of plan §9', () => {
     if (!result.ok) return;
     expect(result.config).toEqual({
       commit: target.commit,
-      runner: { harness: { type: 'claude-code', version: '2.1.7' }, model: 'tier/coding-mid', maxTurns: 60, timeoutMinutes: 45 },
+      runner: {
+        harness: { type: 'claude-code', version: '2.1.7' },
+        model: 'tier/coding-mid',
+        maxTurns: 60,
+        timeoutMinutes: 45,
+      },
       lane: {
         name: 'development',
         triggers: ['request'],

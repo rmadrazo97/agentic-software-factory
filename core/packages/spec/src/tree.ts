@@ -101,7 +101,8 @@ export function readTree(input: ReadonlyMap<string, Buffer | null>): TreeRead {
     const rel = path.slice(base.length);
     const slot = slotOf(rel, mode);
     if (slot.kind === 'ignored') {
-      if (mode === 'factory') notices.push(notice(path, null, 'ignored-file', 'not part of the .factory/ layout; not read'));
+      if (mode === 'factory')
+        notices.push(notice(path, null, 'ignored-file', 'not part of the .factory/ layout; not read'));
       continue;
     }
     if (slot.kind === 'skill-content') continue;

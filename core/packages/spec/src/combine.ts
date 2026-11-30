@@ -50,7 +50,11 @@ export function combinePolicies(policies: readonly Policy[]): CombinedPolicy {
       out.apps.set(app, intersect(prev, gate.triggers));
     }
     for (const area of spec.areas ?? []) {
-      out.areas.push({ apps: area.apps ? [...area.apps] : null, paths: [...area.paths], maxTier: area.maxTier ?? null });
+      out.areas.push({
+        apps: area.apps ? [...area.apps] : null,
+        paths: [...area.paths],
+        maxTier: area.maxTier ?? null,
+      });
     }
     const am = spec.mergeTiers?.approveMerge;
     if (am) {
