@@ -1,6 +1,6 @@
 # Code Health — Design Draft v0
 
-> Status: **draft for review** · 2026-11-30 · Closes scope item "Code health: cleanup agents and duplication tripwires" (Q30). Research: S-394 to S-407, S-031, S-141, F-006, F-007. S-395, S-396, S-399 and S-401's siblings are partial reads; S-141 is an abstract only. Builds on [agents](../agents/README.md), [agent requests](../agent-requests/README.md), [factory-as-code](../factory-as-code/README.md), [onboarding](../onboarding/README.md), [context](../context/README.md) and [telemetry](../telemetry/README.md). It points to their invariants and does not repeat them. *(spike)* marks behaviour not yet proven.
+> Status: **draft for review** · 2026-11-30 · Closes scope item "Code health: cleanup agents and duplication tripwires" (Q30). Research: S-394 to S-407, S-031, S-141, F-006, F-007. S-394, S-395, S-396 and S-399 are partial reads; S-141 is an abstract only. Builds on [agents](../agents/README.md), [agent requests](../agent-requests/README.md), [factory-as-code](../factory-as-code/README.md), [onboarding](../onboarding/README.md), [context](../context/README.md) and [telemetry](../telemetry/README.md). *(spike)* marks behaviour not yet proven.
 
 ## Summary
 Code written with agents decays in a known way: warnings and complexity rise and stay, and the speed gain is gone after two months [S-394]. Prompts do not stop it: agents skip the check or raise the limit [S-031, S-400]. So health is guarded by **ratchets**: the client's own tools, in the client's own CI, fail any change that makes the code worse than it is today, and ignore old debt. Old debt is paid down by a **cleanup lane**: a fixed tool finds targets, the `sre` agent edits, checks decide, and one small pull request at a time waits for one click. A person accepts each cleanup campaign once. Two numbers go in the weekly heartbeat. Spec delta: none. New surface: one skill.
@@ -11,10 +11,10 @@ Code written with agents decays in a known way: warnings and complexity rise and
 | The ratchets, as one required status, `code-health`, for people and agents alike | `mergeTiers.*.require`; `areas[].maxTier`; lane `maxOpenPRs`; raise caps; always-human `.github/**` | Which tools and limits (`core:onboard` proposes, a person merges) |
 | | Agent-raised work never auto-merges (agent requests 2) | What to clean next (`core:cleanup`); whether a campaign is worth it (a person) |
 
-`core:verify` runs the same commands inside the run so the agent can fix early. That is a convenience: agents ignore instructed checks [S-400], so only CI counts.
+`core:verify` runs the same commands inside the run, as a convenience. Agents ignore instructed checks [S-400], so only CI counts.
 
 ## 1. Signals: ratchets on new code
-One rule for every signal: **record today as the baseline, fail only on what is new, let the baseline only shrink** [S-397, S-398, S-399, S-407]. A gate on all existing debt gets switched off [S-398]. The design names capabilities; the tools are examples for the stack, and the client swaps one by editing its CI job.
+One rule for every signal: **record today as the baseline, fail only on what is new, let the baseline only shrink** [S-397, S-398, S-399, S-407]. A gate on all existing debt gets switched off [S-398]. The tools below are examples; the client swaps one by editing its CI job.
 
 | Signal | Ratchet | Example tools | Why |
 |---|---|---|---|
@@ -27,11 +27,9 @@ One rule for every signal: **record today as the baseline, fail only on what is 
 - **Change size** is already `maxLines` [S-396].
 - **Not gates:** composite health scores (a weak predictor, and one vendor's [S-395, S-031]); coupling numbers (noise [S-400]); survey opinion (it rises while stability falls [S-396]).
 - **Installed by onboarding** as a gap-fix pull request: one CI job, baselines as found, so a dirty codebase never starts red. Our default: `core:onboard` does not propose an app for `autoMerge.apps` without `code-health` in `require`.
-- jscpd's semantic mode sends code to an embedding model. It stays off; `dataBoundaries` and egress apply [S-398].
+- jscpd's semantic mode sends code to a model, so it stays off [S-398].
 
 ## 2. What a regression does to the merge tier
-A model never moves a tier here; paths and statuses do.
-
 | Event | Effect | Mechanism (existing) |
 |---|---|---|
 | `code-health` red | No merge at any tier, for anyone. The run fixes it inside its limits, or stops and hands over the failing output | Required status on the forge |
@@ -44,14 +42,14 @@ A model never moves a tier here; paths and statuses do.
 A legitimate exception is an entry in the tool's ignore file with a reason, so it is always a full-review change [S-400, S-407].
 
 ## 3. Cleanup lane
-A `cleanup` lane in `factory.yaml`: `triggers: [schedule]`, `agent: core:sre`, `maxOpenPRs: 1`. It adds `core:cleanup` to the `sre` skills. `Policy.apps.<name>.triggers` gates it, so it runs only on apps at readiness level 3, where tests can be trusted [S-401].
+A `cleanup` lane in `factory.yaml`: `triggers: [schedule]`, `agent: core:sre`, `maxOpenPRs: 1`. `Policy.apps.<name>.triggers` gates it, so it runs only at readiness level 3, where tests can be trusted [S-401].
 
 A cleanup is a **campaign**: one app, one type (unused exports, clones in one area, one frozen rule), one work item.
 
-1. **Scan.** A scheduled run executes the fixed finders and raises **one** item for the top type, with the finder command as evidence. The service re-runs it (agent requests). The key is app plus type; closing it as "not worth it" blocks it for 90 days [S-401].
+1. **Scan.** A scheduled run executes the fixed finders and raises **one** item for the top type, with the finder command as evidence, which the service re-runs (agent requests). The key is app plus type; "not worth it" blocks it for 90 days [S-401].
 2. **Accept.** A person accepts the brief once. The item is agent-raised, so no cleanup pull request ever auto-merges (agent requests 1 and 2).
 3. **Sweep.** Each later schedule run takes one slice of the accepted campaign *(spike 1)*:
-   - **Find:** the fixed tool lists targets. The slice stays inside one `CODEOWNERS` area and under `approveMerge.maxLines` [S-401, S-402].
+   - **Find:** the fixed tool lists targets. The slice stays in one `CODEOWNERS` area and under `approveMerge.maxLines` [S-401, S-402].
    - **Edit:** the tool's own fix where it has one, else the agent. For deletions, any text match of the symbol elsewhere in the repo vetoes it [S-404]. The formatter runs last [S-401].
    - **Check:** client CI, `code-health`, and the finder re-run showing a lower count. Tests decide that behaviour is unchanged.
    - **Publish:** one pull request with the command, the counts before and after, and the veto result.
@@ -60,17 +58,16 @@ A cleanup is a **campaign**: one app, one type (unused exports, clones in one ar
 - **One at a time.** The lane's budget of 1 means an unreviewed cleanup blocks only cleanup [S-405]. A conflicted pull request is regenerated, not repaired [S-401].
 - **No memory.** A refused target goes into the tool's ignore file, by the reviewer. Runs read nothing from earlier runs (security 1).
 - **Standing, not a sprint.** Debt returns within months of a one-off sweep [S-403].
-- Model-found targets (near-identical routes, a change that touches 40 files [S-400]) have no re-runnable command. v1 does not scan for them.
 
 ## 4. Debt budget
 The budget is counted in **review slots**, because review is the limit, not agent time [S-402].
 - **Tidy what you touch.** `implementer` tidies only files its change already edits. Anything else is a raise [S-406].
 - **One slot for cleanup:** the lane's `maxOpenPRs: 1`, each pull request one click. As a reference, never a target: 10 to 20% of merged changes [S-401, S-406].
-- **Large debt** (a rewrite) is a person's request with a normal brief. The factory proposes none.
+- **Large debt** (a rewrite) is a person's request, never a campaign.
 - **Pause:** remove the lane. That is a human-merged change.
 
 ## 5. Trend numbers
-No score, no new store. Numbers are compared with the onboarding baseline, per lane [S-394].
+No score and no new store. Numbers are read against the onboarding baseline, per lane [S-394].
 
 | Number | Source | Shown in |
 |---|---|---|
@@ -84,7 +81,7 @@ No score, no new store. Numbers are compared with the onboarding baseline, per l
 - jscpd and Vulture are MIT, Knip ISC, ArchUnit and Piranha Apache-2.0 [S-398, S-407, S-399, S-403].
 - **OpenRewrite:** the core and the build plugins are Apache-2.0. Many recipes and the newer language modules (JavaScript, Python, C#, Go) are under the Moderne Source Available License, which forbids paid services that run them. New releases need a signed-in repository [S-407].
 - **Decision:** `core:cleanup` names no recipe. A client may run Apache-2.0 recipes. A source-available recipe runs only in the client's own CI, under the client's name, after a legal read. Onboarding flags them.
-- Sonar and CodeScene are used only where the client already has them.
+- Sonar and CodeScene: only where the client already has them.
 
 ## 7. Defaults per size
 | | Solo (1–5) | Startup (5–30) | SMB (50–150) |
@@ -114,7 +111,7 @@ Existing: signals 1 and 3; agent requests 1 and 2; identity 6; security 1; conte
 | 9 | Client holds and understands it | Pass: tools, baselines and limits are in the client's repo and CI |
 
 ## Deferred
-Auto-merge for a cleanup type with a long unchanged record [S-404]; a scheduled model review of modularity [S-400]; stale feature flags, which need a credential for the flag tool [S-403]; mutation testing [S-400]; automatic tier changes from trends.
+Auto-merge for a cleanup type with a long unchanged record [S-404]; a scheduled model review of modularity, whose findings have no re-runnable command [S-400]; stale feature flags, which need a flag-tool credential [S-403]; mutation testing [S-400]; automatic tier changes from trends.
 
 ## For review
 - **Spikes:** (1) a schedule run takes the next slice of an open accepted item, as `migrate` sweeps do; (2) the service reads counts from a check summary as numbers only.
