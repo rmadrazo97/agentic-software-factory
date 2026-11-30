@@ -55,6 +55,8 @@ describe.skipIf(!hasDatabase)('run worker', () => {
     const paths = w.publisher.published[0]?.entries.map((e) => e.path) ?? [];
     expect(paths).toContain(FAKE_CLAUDE_EDIT_FILE);
     expect(paths).toContain('src/a.ts');
+    // §6: the validated step report goes to the publisher for "Agent's claim (not verified)".
+    expect(w.publisher.published[0]?.extras?.report).toMatchObject({ summary: expect.any(String) });
 
     // Invariant 6: the brief never enters argv or environment (stdin is the pack's fixed sentence).
     const blob = JSON.stringify(w.sandbox.execLog.map((x) => ({ argv: x.req.argv, env: x.req.env })));
@@ -81,6 +83,7 @@ describe.skipIf(!hasDatabase)('run worker', () => {
 
     expect(w.publisher.published).toHaveLength(1);
     expect(w.publisher.published[0]?.entries.map((e) => e.path)).toContain('README.md');
+    expect(w.publisher.published[0]?.extras?.report ?? null).toBeNull();
     const after = await w.store.getRun(run.id);
     expect(after).toMatchObject({ state: 'failed', reason: 'limit' });
     expect(after?.wallMs).toBeGreaterThanOrEqual(60_000);

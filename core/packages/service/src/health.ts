@@ -6,19 +6,18 @@
 // of the pinned binary in that same sandbox. Both need the sandbox slot, so a probe never runs
 // beside a step: when the slot is busy the last result stands. Probes are cached because
 // `status` is polled (the Slack door every 15 s); Postgres and the config are read live.
-import type { ActionOutput, Store } from '@asf/api';
+import type { Store } from '@asf/api';
 import { type Harness, type Sandbox, type SandboxHandle, SandboxRefused } from '@asf/seams';
-import type { Gates, ServiceConfig, ServiceLogger } from './context.js';
+import type { FactoryHealth, Gates, HealthReporter, ServiceConfig, ServiceLogger } from './context.js';
 
-export type FactoryHealth = Extract<ActionOutput<'status'>, { kind: 'factory' }>['health'];
+export type { FactoryHealth, HealthReporter };
+
 type Check = FactoryHealth['postgres'];
 type PinCheck = FactoryHealth['harnessPin'];
 type CiCheckView = FactoryHealth['ciCheck'][number];
 
-/** What `status` (WP-12) reads; WP-10 owns the checks. */
-export interface HealthReporter {
-  /** Health now: Postgres and config read live, VM, pin and CI check from the last probe. */
-  report(): Promise<FactoryHealth>;
+/** The context's `HealthReporter` (what `status` reads) plus the probe the core loop runs. */
+export interface HealthProbe extends HealthReporter {
   /**
    * Runs the VM probe, the pin check and the CI check now. Skips the VM part when the sandbox
    * slot is busy (a step is running), keeping the last result.
@@ -54,7 +53,7 @@ function rule(code: string): string {
 const PROBE_RUN = 'health';
 let probeSeq = 0;
 
-export function createHealth(deps: HealthDeps): HealthReporter {
+export function createHealth(deps: HealthDeps): HealthProbe {
   let vm: Check = { status: 'unknown', rule: 'not-probed' };
   let found: string | null = null;
   let pinRule: string | undefined = 'not-probed';

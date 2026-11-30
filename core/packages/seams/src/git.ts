@@ -88,7 +88,13 @@ export async function commitFiles(
       const blob = (await git(['hash-object', '-w', '--stdin'], { gitDir, env, input: content })).stdout.trim();
       await git(['update-index', '--add', '--cacheinfo', `100644,${blob},${path}`], { gitDir, env });
     }
-    for (const path of i.deletes ?? []) await git(['update-index', '--force-remove', '--', path], { gitDir, env });
+    if (i.deletes?.length) {
+      // `update-index --force-remove` needs a work tree; `--index-info` with mode 0 removes the entry in a bare repo.
+      const format = (await git(['rev-parse', '--show-object-format'], { gitDir, env })).stdout.trim();
+      const zero = '0'.repeat(format === 'sha256' ? 64 : 40);
+      const input = i.deletes.map((path) => `0 ${zero}\t${path}\0`).join('');
+      await git(['update-index', '-z', '--index-info'], { gitDir, env, input });
+    }
     const tree = (await git(['write-tree'], { gitDir, env })).stdout.trim();
     const args = ['commit-tree', tree, ...(i.parent ? ['-p', i.parent] : []), '-m', i.message];
     return (await git(args, { gitDir, env })).stdout.trim();

@@ -153,6 +153,8 @@ export interface Harness {
 
 export interface Pr {
   number: number;
+  /** The PR title as the forge holds it (untrusted: mask before showing). */
+  title: string;
   headRef: string;
   headSha: string;
   baseSha: string;

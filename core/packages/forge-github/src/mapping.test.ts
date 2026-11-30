@@ -63,6 +63,7 @@ describe('reviews', () => {
 describe('pull requests', () => {
   const pull = {
     number: 1347,
+    title: 'Add the thing',
     state: 'closed',
     merged: true,
     merged_at: '2011-01-26T19:01:12Z',
@@ -82,6 +83,7 @@ describe('pull requests', () => {
     );
     expect(pr).toEqual({
       number: 1347,
+      title: 'Add the thing',
       headRef: 'factory/ASF-1-r',
       headSha: 'b'.repeat(40),
       baseSha: 'd'.repeat(40),

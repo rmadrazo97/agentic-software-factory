@@ -1,8 +1,6 @@
 // Test support for intake (WP-11): a fresh Postgres database per describe block (the real store
 // on dev-pg, as wave 2 does), a ServiceContext whose other modules are stubs, and recorders.
 import { randomBytes } from 'node:crypto';
-import { createRequire } from 'node:module';
-import { fileURLToPath } from 'node:url';
 import {
   type ActionInput,
   type ActionOutput,
@@ -18,6 +16,7 @@ import {
 import type { Forge } from '@asf/seams';
 import { FakeClock, fakeSeatRoute } from '@asf/seams/fakes';
 import { migrate, openStore } from '@asf/store';
+import pg from 'pg';
 import type {
   ActionHandler,
   Caller,
@@ -28,16 +27,6 @@ import type {
   ServiceContext,
   ServiceLogger,
 } from '../../context.js';
-
-// `pg` is a dependency of @asf/store, not of the service: load it from there (test code only;
-// request WP-11 #2 asks for it as a service devDependency).
-interface PgClient {
-  connect(): Promise<void>;
-  query(sql: string): Promise<unknown>;
-  end(): Promise<void>;
-}
-const storeManifest = fileURLToPath(new URL('../../../node_modules/@asf/store/package.json', import.meta.url));
-const pg = createRequire(storeManifest)('pg') as { Client: new (o: { connectionString: string }) => PgClient };
 
 const baseUrl = process.env.DATABASE_URL;
 if (!baseUrl && process.env.CI) throw new Error('DATABASE_URL must be set in CI');
@@ -245,6 +234,7 @@ export function makeCtx(i: { store: Store; forge: Forge; config: EffectiveConfig
     stepInputs: unused('stepInputs'),
     hostEnv: {},
     log,
+    health: unused('health'),
   };
   return { ctx, steps, clock, log, state };
 }

@@ -7,7 +7,7 @@ import { kill, retry } from './actions.js';
 import { Control, type ControlOptions } from './control.js';
 import { Executor, type ExecutorOptions } from './executor.js';
 import { LiveSteps } from './live.js';
-import { basicHealth, type FactoryHealth, type HealthProvider, status } from './status.js';
+import { type HealthProvider, status } from './status.js';
 import { StepInputs } from './step-inputs.js';
 import { Worker, type WorkerOptions } from './worker.js';
 
@@ -28,7 +28,7 @@ export { StepInputs } from './step-inputs.js';
 export { Worker, type WorkerOptions } from './worker.js';
 
 export interface RunModuleOptions {
-  /** Health for `status`; default: the context's `health.report()` (WP-10), else `basicHealth`. */
+  /** Health for `status`; default: the context's `health.report()` (WP-10). */
   health?: HealthProvider;
   executor?: ExecutorOptions;
   control?: ControlOptions;
@@ -48,12 +48,8 @@ export function createRunParts(ctx: () => ServiceContext, opts: RunModuleOptions
   return createRunModule({ ...opts, ctx });
 }
 
-/** WP-10's context carries `health: { report() }` (main.ts `CoreContext`); fall back to `basicHealth`. */
-const contextHealth: HealthProvider = async (c) => {
-  const h = (c as ServiceContext & { health?: { report?: unknown } }).health;
-  if (h && typeof h.report === 'function') return (h as { report(): Promise<FactoryHealth> }).report();
-  return basicHealth(c);
-};
+/** WP-10's health reporter on the context. */
+const contextHealth: HealthProvider = (c) => c.health.report();
 
 export function createRunModule(opts: RunModuleOptions & { ctx?: () => ServiceContext } = {}): RunModule {
   let bound: ServiceContext | null = null;

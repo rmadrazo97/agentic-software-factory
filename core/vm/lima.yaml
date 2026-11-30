@@ -1,0 +1,51 @@
+# The factory's PoC VM (plan §3; decision 55): one Lima VM, the same template on macOS and Linux.
+# Created by scripts/poc-setup.sh as `limactl create --name=asf vm/lima.yaml`, then provisioned
+# by vm/provision.sh. Needs Lima 1.0 or later.
+#
+# What matters here:
+# - No host folder enters the VM (`mounts: []`, and `plain` mode turns the defaults off).
+# - No guest port is forwarded to the host, and no container runtime runs.
+# - The host's ssh public keys are not copied in; only Lima's own key and the runner key
+#   that provision.sh installs for `asf-ctl` can log in.
+# The VM can still reach the host's gateway at the network level; the nftables rule installed
+# by provision.sh drops that for the run user, and the runner's `create` probe fails closed if
+# it ever stops holding (spike S0 question 4 confirms it on the owner's machine).
+
+# Plain mode: no mounts, no port forwarding, no containerd (Lima >= 1.0).
+plain: true
+
+# Ubuntu 24.04 LTS cloud images. The "release" path moves with point releases; pin by digest
+# after S0 if you want the exact image every time.
+images:
+  - location: "https://cloud-images.ubuntu.com/releases/24.04/release/ubuntu-24.04-server-cloudimg-arm64.img"
+    arch: "aarch64"
+  - location: "https://cloud-images.ubuntu.com/releases/24.04/release/ubuntu-24.04-server-cloudimg-amd64.img"
+    arch: "x86_64"
+
+cpus: 4
+memory: "6GiB"
+disk: "40GiB"
+
+# Belt and braces for Lima versions or edits that turn plain mode off.
+mounts: []
+containerd:
+  system: false
+  user: false
+portForwards:
+  - guestIP: "0.0.0.0"
+    guestIPMustBeZero: false
+    guestPortRange: [1, 65535]
+    hostPortRange: [1, 65535]
+    ignore: true
+  - guestIP: "127.0.0.1"
+    guestPortRange: [1, 65535]
+    hostPortRange: [1, 65535]
+    ignore: true
+
+ssh:
+  # 0 lets Lima pick a free local port; poc.sh reads it at every start.
+  localPort: 0
+  loadDotSSHPubKeys: false
+  forwardAgent: false
+  forwardX11: false
+  forwardX11Trusted: false

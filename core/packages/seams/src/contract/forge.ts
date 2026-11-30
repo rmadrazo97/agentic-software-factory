@@ -103,7 +103,7 @@ export function forgeContract(name: string, make: () => Promise<ForgeContractEnv
       const pr1 = await f.openOrUpdatePR(r, { branch, title: 'ASF-2: first', body: 'one' });
       const pr2 = await f.openOrUpdatePR(r, { branch, title: 'ASF-2: second', body: 'two' });
       expect(pr2.number).toBe(pr1.number);
-      expect(pr2).toMatchObject({ headRef: branch, headSha: c1, state: 'open', draft: false });
+      expect(pr2).toMatchObject({ title: 'ASF-2: second', headRef: branch, headSha: c1, state: 'open', draft: false });
       expect(pr2.files.length).toBeGreaterThan(0);
       expect(pr2.additions).toBeGreaterThan(0);
       expect((await f.listOpenPRs(r)).map((p) => p.number)).toContain(pr1.number);

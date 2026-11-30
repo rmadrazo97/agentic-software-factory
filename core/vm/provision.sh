@@ -1,0 +1,245 @@
+#!/bin/bash
+# provision.sh: makes a fresh Ubuntu VM into the factory's PoC VM (plan §3; invariants 2, 4, 5,
+# 7 of §13). Runs as root inside the VM; scripts/poc-setup.sh streams this folder in (no host
+# mount exists) and runs:
+#
+#   bash provision.sh --src <folder>
+#
+# <folder> holds: provision.sh, asf-runner, nftables.conf, skel/, asf-ctl.pub (the service's
+# runner key) and provision.env (key=value lines: claude_version, api_port, mcp_port).
+# Safe to run again: every step converges to the same state. Prints
+# `ASF-PROVISION-OK <claude version> <harness binary path>` as its last line on success.
+#
+# Result:
+# - `asf-run` holds the claude login and nothing else: no sudo, no groups, no ssh login, no
+#   cron, at or linger, and an nftables rule that lets it reach only the MCP port on loopback
+#   and the public internet.
+# - `asf-ctl` is the ssh login; its key may only run `sudo /usr/local/lib/asf/asf-runner` (the
+#   VM's one sudoers line) and forward the MCP port back from the host.
+# - The pinned, unmodified `claude` is root-owned under /opt/asf/harness/<version>/.
+set -euo pipefail
+PATH=/usr/sbin:/usr/bin:/sbin:/bin
+export PATH LC_ALL=C DEBIAN_FRONTEND=noninteractive
+umask 022
+
+readonly RUN_USER=asf-run CTL_USER=asf-ctl
+readonly LIB=/usr/local/lib/asf HARNESS_ROOT=/opt/asf/harness
+readonly KEYS_DIR=/etc/ssh/asf_authorized_keys
+readonly CLAUDE_PKG=@anthropic-ai/claude-code
+
+say() { printf 'provision: %s\n' "$*"; }
+die() {
+  printf 'provision: error: %s\n' "$*" >&2
+  exit 1
+}
+
+[ "$(id -u)" -eq 0 ] || die "run as root"
+SRC=''
+while [ "$#" -gt 0 ]; do
+  case $1 in
+    --src)
+      SRC=${2:-}
+      shift 2
+      ;;
+    *) die "unknown argument: $1" ;;
+  esac
+done
+if [ -z "$SRC" ] || [ ! -d "$SRC" ]; then die "--src <folder> is required"; fi
+
+# provision.env is parsed, never sourced: each value must match its own pattern.
+claude_version='' api_port=7461 mcp_port=7462
+while IFS= read -r line || [ -n "$line" ]; do
+  [[ $line =~ ^[[:space:]]*(#.*)?$ ]] && continue
+  [[ $line =~ ^([a-z_]+)=([A-Za-z0-9.+-]*)$ ]] || die "bad provision.env line"
+  case ${BASH_REMATCH[1]} in
+    claude_version) claude_version=${BASH_REMATCH[2]} ;;
+    api_port) api_port=${BASH_REMATCH[2]} ;;
+    mcp_port) mcp_port=${BASH_REMATCH[2]} ;;
+    *) die "unknown provision.env key" ;;
+  esac
+done <"$SRC/provision.env"
+[[ $api_port =~ ^[1-9][0-9]{0,4}$ && $mcp_port =~ ^[1-9][0-9]{0,4}$ && $api_port != "$mcp_port" ]] || die "bad ports"
+[[ -z $claude_version || $claude_version =~ ^[0-9]+\.[0-9]+\.[0-9]+([-+][A-Za-z0-9.]+)?$ ]] || die "bad claude_version"
+for f in asf-runner nftables.conf asf-ctl.pub; do [ -f "$SRC/$f" ] || die "missing $f"; done
+[ -d "$SRC/skel" ] || die "missing skel/"
+pubkey=$(head -n 1 "$SRC/asf-ctl.pub")
+[[ $pubkey =~ ^ssh-ed25519\ [A-Za-z0-9+/=]+(\ [^\"]*)?$ ]] || die "asf-ctl.pub is not one ed25519 public key"
+
+# ---- packages ----
+need=()
+for p in nftables git sudo openssh-server tar util-linux nodejs npm; do
+  dpkg-query -W -f='${Status}' "$p" 2>/dev/null | grep -q 'install ok installed' || need+=("$p")
+done
+if [ "${#need[@]}" -gt 0 ]; then
+  say "installing ${need[*]}"
+  apt-get update -qq
+  apt-get install -y -qq --no-install-recommends "${need[@]}" >/dev/null
+fi
+# Nothing may schedule work for the run user; the runner also refuses on a cron table, an at
+# job or linger. Removing `at` closes one door outright.
+if dpkg-query -W -f='${Status}' at 2>/dev/null | grep -q 'install ok installed'; then
+  apt-get remove -y -qq at >/dev/null
+fi
+
+# ---- users ----
+for u in "$RUN_USER" "$CTL_USER"; do
+  if ! id "$u" >/dev/null 2>&1; then
+    useradd --create-home --shell /bin/bash --user-group "$u"
+    say "created user $u"
+  fi
+  passwd -l "$u" >/dev/null 2>&1 || true
+done
+# asf-run belongs to no supplementary group and its home's parent is root-owned (the runner
+# empties the home before every step and refuses otherwise).
+usermod -G '' "$RUN_USER"
+usermod -G '' "$CTL_USER"
+[ "$(stat -c '%u' /home)" = 0 ] || die "/home must be root-owned"
+chmod 0700 "/home/$RUN_USER" "/home/$CTL_USER"
+touch /etc/cron.deny
+grep -qx "$RUN_USER" /etc/cron.deny || echo "$RUN_USER" >>/etc/cron.deny
+loginctl disable-linger "$RUN_USER" >/dev/null 2>&1 || true
+rm -f "/var/lib/systemd/linger/$RUN_USER"
+if command -v crontab >/dev/null 2>&1; then crontab -r -u "$RUN_USER" >/dev/null 2>&1 || true; fi
+
+# ---- runner, its config and the home skeleton ----
+install -d -m 0755 -o root -g root "$LIB" /etc/asf
+install -m 0755 -o root -g root "$SRC/asf-runner" "$LIB/asf-runner"
+cat >/etc/asf/runner.conf.new <<EOF
+# Written by vm/provision.sh. Read by $LIB/asf-runner (root-owned, key=value).
+run_user=$RUN_USER
+api_port=$api_port
+mcp_port=$mcp_port
+EOF
+chown root:root /etc/asf/runner.conf.new
+chmod 0644 /etc/asf/runner.conf.new
+mv -f /etc/asf/runner.conf.new /etc/asf/runner.conf
+
+rm -rf "$LIB/skel.new"
+cp -R "$SRC/skel" "$LIB/skel.new"
+chown -R root:root "$LIB/skel.new"
+chmod -R go-w "$LIB/skel.new"
+chmod 0755 "$LIB/skel.new"
+for k in .claude/.credentials.json .claude.json; do
+  [ ! -e "$LIB/skel.new/$k" ] || die "the skeleton must not hold the login file $k"
+done
+rm -rf "$LIB/skel"
+mv "$LIB/skel.new" "$LIB/skel"
+# The first login happens before any step: give the home its skeleton now, never touching a
+# login file that already exists.
+(cd "$LIB/skel" && find . -type f -print0) | while IFS= read -r -d '' f; do
+  dest="/home/$RUN_USER/${f#./}"
+  install -d -o "$RUN_USER" -g "$RUN_USER" -m 0700 "$(dirname "$dest")"
+  install -o "$RUN_USER" -g "$RUN_USER" -m 0600 "$LIB/skel/$f" "$dest"
+done
+
+# ---- sudo: the VM's one sudoers line ----
+cat >/etc/sudoers.d/asf.new <<EOF
+# Written by vm/provision.sh: asf-ctl may run the runner as root, nothing else.
+Defaults!$LIB/asf-runner env_keep += "SSH_ORIGINAL_COMMAND"
+$CTL_USER ALL=(root) NOPASSWD: $LIB/asf-runner
+EOF
+chmod 0440 /etc/sudoers.d/asf.new
+visudo -cqf /etc/sudoers.d/asf.new || die "sudoers check failed"
+mv -f /etc/sudoers.d/asf.new /etc/sudoers.d/asf
+if grep -rqsE -- "(^|[^A-Za-z0-9_-])$RUN_USER([^A-Za-z0-9_-]|\$)" /etc/sudoers /etc/sudoers.d; then
+  die "$RUN_USER appears in sudoers"
+fi
+
+# ---- ssh: asf-ctl runs the runner only and forwards the MCP port only ----
+install -d -m 0755 -o root -g root "$KEYS_DIR"
+printf 'restrict,port-forwarding,permitlisten="127.0.0.1:%s",command="/usr/bin/sudo %s/asf-runner" %s\n' \
+  "$mcp_port" "$LIB" "$pubkey" >"$KEYS_DIR/$CTL_USER.new"
+chown root:root "$KEYS_DIR/$CTL_USER.new"
+chmod 0644 "$KEYS_DIR/$CTL_USER.new"
+mv -f "$KEYS_DIR/$CTL_USER.new" "$KEYS_DIR/$CTL_USER"
+cat >/etc/ssh/sshd_config.d/60-asf.conf <<EOF
+# Written by vm/provision.sh (plan §3). The run user never logs in by ssh.
+DenyUsers $RUN_USER
+Match User $CTL_USER
+  AuthorizedKeysFile $KEYS_DIR/%u
+  AuthenticationMethods publickey
+  PasswordAuthentication no
+  KbdInteractiveAuthentication no
+  ForceCommand /usr/bin/sudo $LIB/asf-runner
+  AllowTcpForwarding remote
+  PermitListen 127.0.0.1:$mcp_port
+  PermitOpen none
+  GatewayPorts no
+  AllowAgentForwarding no
+  AllowStreamLocalForwarding no
+  X11Forwarding no
+  PermitTTY no
+  PermitTunnel no
+  PermitUserRC no
+# Close the Match block so no setting after this file is scoped to it.
+Match all
+EOF
+chmod 0644 /etc/ssh/sshd_config.d/60-asf.conf
+sshd -t || die "sshd configuration check failed"
+systemctl try-reload-or-restart ssh.service >/dev/null 2>&1 || systemctl restart ssh >/dev/null 2>&1 || true
+
+# ---- network: the run user's nftables rule ----
+sed -E "s/^define mcp_port = [0-9]+$/define mcp_port = $mcp_port/" "$SRC/nftables.conf" >/etc/asf/nftables.conf.new
+grep -qx "define mcp_port = $mcp_port" /etc/asf/nftables.conf.new || die "nftables.conf has no mcp_port define"
+chown root:root /etc/asf/nftables.conf.new
+chmod 0644 /etc/asf/nftables.conf.new
+nft -c -f /etc/asf/nftables.conf.new || die "nftables check failed"
+mv -f /etc/asf/nftables.conf.new /etc/asf/nftables.conf
+cat >/etc/systemd/system/asf-nftables.service <<'EOF'
+[Unit]
+Description=Factory PoC: network rule for the run user
+DefaultDependencies=no
+Before=network-pre.target
+Wants=network-pre.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/sbin/nft -f /etc/asf/nftables.conf
+
+[Install]
+WantedBy=sysinit.target
+EOF
+systemctl daemon-reload
+systemctl enable asf-nftables.service >/dev/null 2>&1
+systemctl restart asf-nftables.service
+nft list table inet asf >/dev/null || die "the nftables rule is not loaded"
+
+# ---- harness: the pinned, unmodified claude, root-owned outside any home ----
+if [ -z "$claude_version" ]; then
+  claude_version=$(npm view "$CLAUDE_PKG" version 2>/dev/null) || die "cannot read the latest $CLAUDE_PKG version"
+  [[ $claude_version =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || die "unexpected version from npm"
+fi
+hdir=$HARNESS_ROOT/$claude_version
+bin=$hdir/bin/claude
+if [ ! -x "$bin" ]; then
+  say "installing $CLAUDE_PKG@$claude_version into $hdir"
+  rm -rf "$hdir.partial"
+  install -d -m 0755 -o root -g root "$HARNESS_ROOT" "$hdir.partial"
+  npm install --global --prefix "$hdir.partial" --no-fund --no-audit --loglevel=error \
+    "$CLAUDE_PKG@$claude_version" >/dev/null || die "npm install failed"
+  rm -rf "$hdir"
+  # npm's bin links are relative, so the folder can move.
+  mv "$hdir.partial" "$hdir"
+fi
+chown -R root:root "$HARNESS_ROOT"
+chmod -R go-w "$HARNESS_ROOT"
+[ -x "$bin" ] || die "no claude binary at $bin"
+got=$(env -i PATH=/usr/bin:/bin HOME=/nonexistent DISABLE_AUTOUPDATER=1 "$bin" --version 2>/dev/null | head -n 1) || true
+case $got in
+  "$claude_version"*) ;;
+  *) die "claude --version printed '$got', expected $claude_version" ;;
+esac
+# The owner's one-time login (`sudo -iu asf-run claude`) finds the pinned binary on PATH.
+ln -sfn "$bin" /usr/local/bin/claude
+
+# ---- self-check ----
+for p in "$LIB" "$LIB/asf-runner" /etc/asf/runner.conf "$HARNESS_ROOT"; do
+  [ "$(stat -c '%u' "$p")" = 0 ] || die "$p is not root-owned"
+done
+[ -z "$(find "$LIB/skel" "$HARNESS_ROOT" \( ! -user 0 -o -perm /022 \) ! -type l -print -quit)" ] || die "a harness or skeleton file is writable by others"
+if [ -n "$(findmnt -rn -o FSTYPE | grep -E '^(9p|virtiofs|fuse\.sshfs|sshfs|nfs4?|cifs|vboxsf|fakeowner|osxfs)$' || true)" ]; then
+  die "a host folder is mounted in the VM: remove it from vm/lima.yaml"
+fi
+say "users, runner, sudoers, sshd, nftables and harness are in place"
+echo "ASF-PROVISION-OK $claude_version $bin"

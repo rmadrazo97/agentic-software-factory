@@ -109,6 +109,7 @@ export function mapReview(r: ReviewLike): Review | null {
 
 export interface PullLike {
   number: number;
+  title: string;
   state: string;
   merged?: boolean;
   merged_at: string | null;
@@ -139,6 +140,7 @@ export function mapPull(p: PullLike, files: PullFileLike[], mergeBase: string): 
   const merged = p.merged === true || p.merged_at !== null;
   return {
     number: p.number,
+    title: p.title,
     headRef: p.head.ref,
     headSha: p.head.sha,
     baseSha: mergeBase,

@@ -148,6 +148,8 @@ jobs:
           sudo systemctl start ssh
           mkdir -p ~/.ssh
           ssh-keyscan -t ed25519 localhost >> ~/.ssh/known_hosts
+          # sudo -E keeps HOME today; pin the path anyway (root ssh reads its passwd home otherwise).
+          echo "ASF_SSH_KNOWN_HOSTS=$HOME/.ssh/known_hosts" >> "$GITHUB_ENV"
       - name: Runner script tests
         if: hashFiles('core/vm/asf-runner.test.sh') != ''
         run: sudo -E bash vm/asf-runner.test.sh

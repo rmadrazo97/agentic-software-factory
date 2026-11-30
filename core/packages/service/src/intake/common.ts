@@ -19,8 +19,12 @@ export const DAY_MS = 24 * 60 * 60 * 1000;
 export type RequestRefusalCheck = LogEventData<'request.refused'>['check'];
 export type BriefRefusalCheck = LogEventData<'brief.refused'>['check'];
 
-/** Why an app cannot take a request. `null` when it can. */
+/** Why a request is refused. */
 export type AppRefusal = { check: RequestRefusalCheck; rule: string; message: string };
+
+/** Why an app cannot take a request or an accept: the same codes in both log events. */
+export type AppTargetCheck = RequestRefusalCheck & BriefRefusalCheck;
+export type AppTargetRefusal = AppRefusal & { check: AppTargetCheck };
 
 /**
  * The app as a request target: it must be in the applied config, its Policy must allow the
@@ -29,23 +33,25 @@ export type AppRefusal = { check: RequestRefusalCheck; rule: string; message: st
 export function requestApp(
   config: EffectiveConfig | null,
   app: string,
-): { ok: true; repo: Repo } | { ok: false; refusal: AppRefusal } {
+): { ok: true; repo: Repo } | { ok: false; refusal: AppTargetRefusal } {
   if (!config) {
     return {
       ok: false,
-      refusal: { check: 'unknown-app', rule: 'config-invalid', message: 'no valid .factory configuration is applied' },
+      refusal: {
+        check: 'config-invalid',
+        rule: 'config-invalid',
+        message: 'no valid .factory configuration is applied',
+      },
     };
   }
   const entry = Object.hasOwn(config.apps, app) ? config.apps[app] : undefined;
   if (!entry) return { ok: false, refusal: { check: 'unknown-app', rule: 'unknown-app', message: 'unknown app' } };
   const policy = Object.hasOwn(config.policy.apps, app) ? config.policy.apps[app] : undefined;
   if (!policy?.triggers.includes('request') || !config.lane.triggers.includes('request')) {
-    // The log enum has no separate code for this; an app that does not take requests is, for
-    // `request`, an unknown target. The API answer names the real rule.
     return {
       ok: false,
       refusal: {
-        check: 'unknown-app',
+        check: 'trigger-not-allowed',
         rule: 'trigger-not-allowed',
         message: 'the app does not allow the request trigger',
       },

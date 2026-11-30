@@ -9,7 +9,7 @@ export {
   ServiceConfigError,
 } from './config.js';
 export * from './context.js';
-export { createHealth, type FactoryHealth, type HealthReporter } from './health.js';
+export { createHealth, type HealthDeps, type HealthProbe } from './health.js';
 export { MAX_BODY_BYTES } from './http.js';
 export { MODULE_ORDER, type ServiceParts, type ServicePartsFactory } from './loop.js';
-export { type CoreContext, jsonLogger, main, ServiceStartError, type StartOptions, startService } from './main.js';
+export { jsonLogger, main, ServiceStartError, type StartOptions, startService } from './main.js';

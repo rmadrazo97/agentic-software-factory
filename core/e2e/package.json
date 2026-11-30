@@ -29,6 +29,7 @@
     "@asf/pack-core": "workspace:*",
     "@asf/seams": "workspace:*",
     "@asf/service": "workspace:*",
+    "@asf/slack": "workspace:*",
     "@asf/spec": "workspace:*",
     "@asf/store": "workspace:*",
     "pg": "catalog:",

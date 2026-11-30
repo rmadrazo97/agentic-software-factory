@@ -5,6 +5,7 @@
 //
 // Who implements what:
 //   ServiceConfig, AppliedConfig, Http, startService ......... WP-10 (config.ts, apply.ts, http.ts, wiring.ts)
+//   HealthReporter ........................................... WP-10 (health.ts)
 //   StepExecutor, RunControl, StepInputSource ............... WP-12 (run/)
 //   Publisher ................................................ WP-13 (publish/)
 //   Gates .................................................... WP-14 (gates/)
@@ -28,6 +29,7 @@ import type {
   StepInput,
   StepInputSource,
   StepKind,
+  StepReport,
   Store,
   TierReason,
 } from '@asf/api';
@@ -207,6 +209,15 @@ export type PublishResult =
   /** §7 refused it (forbidden path, hidden text, hostile tar, size, moved head). Nothing pushed. */
   | { kind: 'refused'; check: PublishCheck; paths: string[] };
 
+/** Optional input to `publishStep`. */
+export interface PublishExtras {
+  /**
+   * The step's validated `StepReport` (build and fix; absent after a timeout or a bad output).
+   * The publisher masks it into the PR body under "Agent's claim (not verified)" (§6).
+   */
+  report?: StepReport | null;
+}
+
 /**
  * Export and publish (§7). Plumbing only in a bare scratch clone of the mirror; never a host
  * working tree; never trusts sandbox git objects. Writes `head_sha`, `pr_number`, the step's
@@ -215,7 +226,7 @@ export type PublishResult =
 export interface Publisher {
   /** The checkout tar for a step: the app at `commit` minus `deny` (`dataBoundaries.deny`). */
   checkout(i: { repo: Repo; commit: string; deny: readonly string[] }): Promise<Readable>;
-  publishStep(runId: string, stepId: string, worktree: Readable): Promise<PublishResult>;
+  publishStep(runId: string, stepId: string, worktree: Readable, extras?: PublishExtras): Promise<PublishResult>;
 }
 
 // ---- gates (WP-14) ----
@@ -243,6 +254,16 @@ export interface Gates {
     config: EffectiveConfig;
     diffTruncated: boolean;
   }): TierDecision;
+}
+
+// ---- health (WP-10) ----
+
+export type FactoryHealth = Extract<ActionOutput<'status'>, { kind: 'factory' }>['health'];
+
+/** Factory health for `status` (WP-12 reads it; WP-10's `health.ts` owns the checks). */
+export interface HealthReporter {
+  /** Health now: Postgres and config read live; VM, pin and CI check from the last probe. */
+  report(): Promise<FactoryHealth>;
 }
 
 // ---- the context ----
@@ -276,6 +297,7 @@ export interface ServiceContext {
   /** The host environment preflight checks (`process.env` in main; a fixture in tests). */
   readonly hostEnv: Readonly<Record<string, string | undefined>>;
   readonly log: ServiceLogger;
+  readonly health: HealthReporter;
 }
 
 /** The adapters `startService` takes; `main.ts` passes real ones, tests pass the seams fakes. */

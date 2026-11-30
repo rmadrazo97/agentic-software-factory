@@ -291,7 +291,7 @@ export class FakeForge implements Forge {
     return this.getPR(r, n);
   }
 
-  /** The PR's title and body as last set (not part of `Pr`). */
+  /** The PR's title and body as last set (`Pr` carries the title only). */
   prText(r: Repo, n: number): { title: string; body: string } {
     const p = this.pr(r, n);
     return { title: p.title, body: p.body };
@@ -314,6 +314,7 @@ export class FakeForge implements Forge {
         (await git(['merge-tree', '--write-tree', main, headSha], { gitDir: s.origin, check: false })).code === 0;
     return {
       number: n,
+      title: p.title,
       headRef: p.headRef,
       headSha,
       baseSha,

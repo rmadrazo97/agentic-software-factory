@@ -131,9 +131,10 @@ describe('defaultServiceParts', () => {
     ).rejects.toThrow(/could not be loaded/);
   });
 
-  it('imports a module folder relative to wiring.ts', async () => {
+  it('serves each module folder by its MODULE_EXPORTS path, and nothing else', async () => {
     const intake = await importServiceModule(MODULE_EXPORTS.intake.path);
     expect((intake.intakeModule as Module | undefined)?.name).toBe('intake');
+    await expect(importServiceModule('./wiring.js')).rejects.toThrow(/not a module folder/);
   });
 
   it('assembles the real WP-11..14 modules', async () => {

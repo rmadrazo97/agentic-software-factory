@@ -72,7 +72,7 @@ export const LOG_EVENTS = {
   'request.refused': z
     .object({
       requesterId: ForgeUserIdSchema.nullable(),
-      check: z.enum(['not-owner', 'repo-not-owned', 'unknown-app', 'paused']),
+      check: z.enum(['not-owner', 'repo-not-owned', 'unknown-app', 'trigger-not-allowed', 'config-invalid', 'paused']),
     })
     .strict(),
   'brief.drafted': z
@@ -103,6 +103,10 @@ export const LOG_EVENTS = {
         'expired',
         'key-mismatch',
         'door',
+        'repo-not-owned',
+        'unknown-app',
+        'trigger-not-allowed',
+        'config-invalid',
       ]),
     })
     .strict(),
@@ -113,7 +117,10 @@ export const LOG_EVENTS = {
     .object({ from: z.enum(RUN_STATES), to: z.enum(RUN_STATES), waitKind: z.enum(WAIT_KINDS).nullable() })
     .strict(),
   'run.claimed': z.object({ workerId: z.string().regex(/^[A-Za-z0-9-]{1,64}$/) }).strict(),
-  /** A start check failed; the run stays queued (or fails, for `harness-version` and `preflight`). */
+  /**
+   * A start check failed; the run stays queued, or fails: `harness-version` and `preflight` with
+   * reason `preflight`, `sandbox-refused` with `sandbox`, `owner-mismatch` with `preflight`.
+   */
   'run.start_refused': z
     .object({ check: z.enum(START_CHECKS), rules: z.array(z.string().regex(/^[a-z0-9-]{1,64}$/)).max(20) })
     .strict(),

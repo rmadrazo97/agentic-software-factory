@@ -3,11 +3,9 @@
 // (WP-13, WP-14), and a recording Http. Test code only.
 import { randomBytes } from 'node:crypto';
 import { mkdtemp, readdir, readlink, realpath, rm } from 'node:fs/promises';
-import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join, resolve, sep } from 'node:path';
 import type { Readable } from 'node:stream';
-import { fileURLToPath } from 'node:url';
 import {
   ACTIONS,
   type ActionInput,
@@ -28,6 +26,7 @@ import { corePack } from '@asf/pack-core';
 import { readTar, type TarEntry, tarFromEntries } from '@asf/seams';
 import { FakeClock, FakeForge, FakeHarness, FakeSandbox, fakeRepo, fakeSeatRoute } from '@asf/seams/fakes';
 import { migrate, openStore } from '@asf/store';
+import pg from 'pg';
 import type {
   ActionHandler,
   AppliedConfig,
@@ -35,22 +34,14 @@ import type {
   CiCheckResult,
   Gates,
   Http,
+  PublishExtras,
   Publisher,
   PublishResult,
   ServiceConfig,
   ServiceContext,
   ServiceLogger,
 } from '../../context.js';
-import { createRunModule, type RunModule, type RunModuleOptions } from '../index.js';
-
-// `pg` is a dependency of @asf/store, not of the service: load it from there (test code only).
-interface PgClient {
-  connect(): Promise<void>;
-  query(sql: string): Promise<unknown>;
-  end(): Promise<void>;
-}
-const storeManifest = fileURLToPath(new URL('../../../node_modules/@asf/store/package.json', import.meta.url));
-const pg = createRequire(storeManifest)('pg') as { Client: new (o: { connectionString: string }) => PgClient };
+import { basicHealth, createRunModule, type RunModule, type RunModuleOptions } from '../index.js';
 
 const baseUrl = process.env.DATABASE_URL;
 if (!baseUrl && process.env.CI) throw new Error('DATABASE_URL must be set in CI');
@@ -185,7 +176,7 @@ export class RecordingLog implements ServiceLogger {
 
 /** WP-13 stand-in: checkout from fixed files; publish records the worktree entries and "opens" a PR. */
 export class StubPublisher implements Publisher {
-  readonly published: { runId: string; stepId: string; entries: TarEntry[] }[] = [];
+  readonly published: { runId: string; stepId: string; entries: TarEntry[]; extras: PublishExtras | undefined }[] = [];
   /** Files per commit; `default` for any other commit. */
   readonly trees = new Map<string, Record<string, string>>();
   next: PublishResult['kind'] | { refused: Extract<PublishResult, { kind: 'refused' }>['check'] } = 'published';
@@ -201,9 +192,9 @@ export class StubPublisher implements Publisher {
     return tarFromEntries(entries);
   }
 
-  async publishStep(runId: string, stepId: string, worktree: Readable): Promise<PublishResult> {
+  async publishStep(runId: string, stepId: string, worktree: Readable, extras?: PublishExtras): Promise<PublishResult> {
     const entries = await readTar(worktree);
-    this.published.push({ runId, stepId, entries });
+    this.published.push({ runId, stepId, entries, extras });
     if (this.next === 'unchanged') return { kind: 'unchanged' };
     if (typeof this.next === 'object') return { kind: 'refused', check: this.next.refused, paths: [] };
     this.pr += 1;
@@ -327,6 +318,8 @@ export async function makeWorld(
     stepInputs: run.stepInputs,
     hostEnv,
     log,
+    // WP-10's prober is not here: Postgres and config live, VM/pin/CI `unknown`.
+    health: { report: () => basicHealth(ctx as ServiceContext) },
   };
   const http = new RecordingHttp();
   run.module.register(ctx, http);

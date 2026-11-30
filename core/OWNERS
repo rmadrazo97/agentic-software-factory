@@ -30,7 +30,6 @@ packs/core/tsconfig.json                        WP-0a   full
 packages/api/**                                 WP-0b   full
 packages/seams/**                               WP-0b   full
 packages/service/src/context.ts                 WP-0b   full
-packages/service/src/index.ts                   WP-10   standard
 
 packages/spec/schemas/**                        WP-0c   full
 packages/spec/src/generated/**                  WP-0c   full
@@ -49,7 +48,8 @@ packs/core/**                                   WP-6    standard
 packages/cli/**                                 WP-7    standard
 packages/launcher/**                            WP-8    standard
 packages/mcp/**                                 WP-9    standard
-packages/slack/**                               WP-17 Slack door                                    standard
+packages/slack/**                               WP-17   full
+slack/manifest.yaml                             WP-17   full
 packages/service/src/main.ts                    WP-10   standard
 packages/service/src/wiring.ts                  WP-10   standard
 packages/service/src/http.ts                    WP-10   standard
@@ -57,6 +57,7 @@ packages/service/src/config.ts                  WP-10   standard
 packages/service/src/apply.ts                   WP-10   standard
 packages/service/src/health.ts                  WP-10   standard
 packages/service/src/loop.ts                    WP-10   standard
+packages/service/src/index.ts                   WP-10   standard
 packages/service/src/intake/**                  WP-11   standard
 packages/service/src/run/**                     WP-12   full
 packages/service/src/publish/**                 WP-13   full

@@ -22,3 +22,6 @@ Why: the job runs Vitest with `sudo -E`; ssh as root looks for known_hosts in ro
 +          echo "ASF_SSH_KNOWN_HOSTS=$HOME/.ssh/known_hosts" >> "$GITHUB_ENV"
 ```
 Also: `vm/asf-runner.test.sh` uses `python3` (present on ubuntu-24.04 runners) for a TCP listener.
+
+- #1 Applied by wave-0 owner 2026-11-30: `SANDBOX_CREATE_RULES.scheduledJob = 'scheduled-job'`; `sandbox-poc/src/protocol.ts` now keys its message on the constant.
+- #2 Applied: the CI `sshd` job writes `ASF_SSH_KNOWN_HOSTS=$HOME/.ssh/known_hosts` to `$GITHUB_ENV` after the keyscan.

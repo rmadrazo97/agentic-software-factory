@@ -114,8 +114,7 @@ const REFUSAL_MESSAGES: Record<string, string> = {
   [SANDBOX_CREATE_RULES.leftoverProcess]: 'a run-user process was left over; it has been ended',
   [SANDBOX_CREATE_RULES.hostReachable]: 'the run user can open a connection to the host',
   [SANDBOX_CREATE_RULES.hostMount]: 'a host folder is mounted in the VM',
-  // Not yet in SANDBOX_CREATE_RULES (requested in .build/requests/WP-3.md).
-  'scheduled-job': 'the run user has a cron table, an at job or a linger flag',
+  [SANDBOX_CREATE_RULES.scheduledJob]: 'the run user has a cron table, an at job or a linger flag',
 };
 
 /** `refused <rule>` lines of a refused `create`. Unknown rules stay refusals (fail closed). */

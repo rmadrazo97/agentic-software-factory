@@ -123,9 +123,8 @@ describe('runCiCheck', () => {
   });
 
   it('a repo with no .github folder reads as the empty tree', async () => {
-    const bare = fakeRepo(forge.owner.login);
-    await forge.addRepo(bare, { CODEOWNERS: `* @${forge.owner.login}\n` });
-    const r = await runCiCheck({ forge, repo: bare, owner: owner() });
+    await forge.pushAs(repo, 'main', { authorId: forge.owner.id, deletes: ['.github/workflows/ci.yml'] });
+    const r = await runCiCheck({ forge, repo, owner: owner() });
     expect(r).toMatchObject({ treeSha: EMPTY_TREE_SHA, failures: [] });
   });
 });

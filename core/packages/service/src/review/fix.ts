@@ -10,6 +10,7 @@ import {
   type Repo,
   type Run,
   STEP_LIMITS,
+  type StepReport,
   StepReportSchema,
   StoreConflictError,
   type WorkItem,
@@ -118,10 +119,11 @@ export async function startFix(ctx: ServiceContext, f: FixRequest): Promise<void
   const { result } = outcome;
   // A kill cancelled the run and ended the step: nothing is published (as the worker does).
   if (result.killed) return;
-  const publish = async () => {
+  // `report`: the fix's validated claim for the PR body (null after a timeout); WP-13 masks it.
+  const publish = async (report: StepReport | null) => {
     if (!result.worktree) return null;
     try {
-      return await ctx.publisher.publishStep(run.id, result.stepId, result.worktree);
+      return await ctx.publisher.publishStep(run.id, result.stepId, result.worktree, { report });
     } catch (err) {
       ctx.log.warn('review.publish_error', { runId: run.id, error: errorName(err) });
       return null;
@@ -129,12 +131,12 @@ export async function startFix(ctx: ServiceContext, f: FixRequest): Promise<void
   };
   if (result.timedOut) {
     // §7, §12: at the limit, publish what exists, then fail with `limit` (or the publish refusal).
-    const p = await publish();
+    const p = await publish(null);
     return failRun(ctx, run.id, p?.kind === 'refused' ? publishReason(p.check) : 'limit');
   }
   const report = result.result.ok ? StepReportSchema.safeParse(result.result.structured) : null;
   if (!report?.success) return failRun(ctx, run.id, 'harness');
-  const p = await publish();
+  const p = await publish(report.data);
   if (!p) return failRun(ctx, run.id, 'sandbox');
   if (p.kind === 'refused') return failRun(ctx, run.id, publishReason(p.check));
   // `unchanged`: the fix changed nothing. It still counts; CI and verify read the same head again.

@@ -166,6 +166,7 @@ describe('Gates.tier', () => {
     const gates = createGates({} as never);
     const pr = {
       number: 1,
+      title: 'ASF-1: x',
       headRef: 'factory/ASF-1-r',
       headSha: 'b'.repeat(40),
       baseSha: 'a'.repeat(40),

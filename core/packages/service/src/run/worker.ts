@@ -7,6 +7,7 @@ import {
   type BuildInput,
   type Run,
   type StartCheck,
+  type StepReport,
   StepReportSchema,
   StoreConflictError,
   type WorkItem,
@@ -204,7 +205,8 @@ export class Worker {
       return;
     }
 
-    if (!res.result.ok || !StepReportSchema.safeParse(res.result.structured).success) {
+    const report = res.result.ok ? StepReportSchema.safeParse(res.result.structured) : null;
+    if (!report?.success) {
       await failRun(ctx, run.id, 'harness');
       return;
     }
@@ -212,7 +214,8 @@ export class Worker {
       await failRun(ctx, run.id, 'sandbox');
       return;
     }
-    const pub = await this.publish(run.id, res.stepId, res.worktree);
+    // The validated claim goes into the PR body (§6 "Agent's claim (not verified)"); WP-13 masks it.
+    const pub = await this.publish(run.id, res.stepId, res.worktree, report.data);
     if (!pub) {
       await failRun(ctx, run.id, 'sandbox');
       return;
@@ -238,9 +241,10 @@ export class Worker {
     runId: string,
     stepId: string,
     worktree: NonNullable<Awaited<ReturnType<ServiceContext['steps']['runStep']>>['worktree']>,
+    report: StepReport | null = null,
   ): Promise<Awaited<ReturnType<ServiceContext['publisher']['publishStep']>> | null> {
     try {
-      return await this.ctx().publisher.publishStep(runId, stepId, worktree);
+      return await this.ctx().publisher.publishStep(runId, stepId, worktree, { report });
     } catch (err) {
       this.ctx().log.error('run.publish_error', { runId, error: err instanceof Error ? err.name : 'unknown' });
       return null;

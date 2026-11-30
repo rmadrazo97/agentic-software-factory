@@ -23,7 +23,7 @@ import {
   type ServiceLogger,
 } from './context.js';
 import type { ServiceParts } from './loop.js';
-import { type CoreContext, ServiceStartError, startService } from './main.js';
+import { ServiceStartError, startService } from './main.js';
 
 const run = promisify(execFile);
 const baseUrl = process.env.DATABASE_URL;
@@ -180,7 +180,7 @@ describe.skipIf(!baseUrl)('startService', () => {
 
   it('health reports Postgres, the harness pin and the VM probe', async () => {
     svc = await start();
-    const h = await (svc.ctx as CoreContext).health.report();
+    const h = await svc.ctx.health.report();
     expect(h.postgres).toEqual({ status: 'ok' });
     expect(h.vm).toEqual({ status: 'ok' });
     expect(h.harnessPin).toEqual({ status: 'ok', pinned: '2.1.7', found: '2.1.7' });
@@ -191,7 +191,7 @@ describe.skipIf(!baseUrl)('startService', () => {
 
   it('starts with a wrong pin but shows it failed', async () => {
     svc = await start({ version: '2.1.9' });
-    const h = await (svc.ctx as CoreContext).health.report();
+    const h = await svc.ctx.health.report();
     expect(h.harnessPin).toEqual({ status: 'fail', rule: 'harness-version', pinned: '2.1.7', found: '2.1.9' });
   });
 
@@ -223,7 +223,7 @@ describe.skipIf(!baseUrl)('startService', () => {
     const events = (await store.listLog({})).map((e) => e.event);
     expect(events.filter((e) => e === 'config.refused')).toHaveLength(2);
 
-    const h = await (svc.ctx as CoreContext).health.report();
+    const h = await svc.ctx.health.report();
     expect(h.config).toMatchObject({ status: 'fail', rule: 'config-invalid', appliedCommit: good });
   });
 

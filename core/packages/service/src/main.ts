@@ -31,13 +31,10 @@ import type {
   ServiceContext,
   ServiceLogger,
 } from './context.js';
-import { createHealth, type HealthReporter } from './health.js';
+import { createHealth, type HealthProbe } from './health.js';
 import { createHttpApi, type HttpApi } from './http.js';
 import { createLoop, type Loop, orderModules, type ServiceParts, type ServicePartsFactory } from './loop.js';
 import { createAdapters, defaultServiceParts } from './wiring.js';
-
-/** The context plus what WP-10 adds for `status` (until `health` joins `ServiceContext`). */
-export type CoreContext = ServiceContext & { readonly health: HealthReporter };
 
 export class ServiceStartError extends Error {
   override readonly name = 'ServiceStartError';
@@ -89,7 +86,7 @@ function mcpUrlFor(port: number): string {
 /** Core: the `config` action, and in the loop the protected-head apply and the health probe. */
 function coreModule(
   factory: FactoryConfig,
-  health: HealthReporter,
+  health: HealthProbe,
   mcpUrl: () => string,
   now: () => Date,
   every: { applyMs: number; probeMs: number },
@@ -182,7 +179,7 @@ export async function startService(
       now: () => clock.now(),
     });
 
-    const ctx: CoreContext = Object.freeze({
+    const ctx: ServiceContext = Object.freeze({
       config,
       store,
       forge: adapters.forge,

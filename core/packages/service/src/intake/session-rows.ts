@@ -97,8 +97,7 @@ export async function readSessionRows(forge: Forge, app: string, repo: Repo, own
       prNumber: p.number,
       prUrl: prUrl(repo, p.number),
       branch: p.headRef,
-      // `Pr` carries no title (request WP-11 #1); the branch name is the one safe label we have.
-      title: displayLine(p.headRef),
+      title: displayLine(p.title),
       states: sessionStates(p, reviews, checks),
       sharedFiles: sharedFiles(p, open),
     });

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { forgeContract } from '../contract/forge.js';
 import { ForgeError } from '../errors.js';
-import { commitFiles } from '../git.js';
+import { commitFiles, git } from '../git.js';
 import { FAKE_DEFAULT_RULES, FakeForge, fakeRepo } from './forge.js';
 
 forgeContract('FakeForge', async () => {
@@ -55,6 +55,13 @@ describe('FakeForge scripting', () => {
     });
     expect(pr).toMatchObject({ authorId: forge.owner.id, draft: true, files: ['a.txt'] });
     expect((await forge.listBranches(repo)).find((b) => b.name === 'session/ASF-2')?.authorId).toBe(forge.owner.id);
+    const removed = await forge.pushAs(repo, 'session/ASF-2', {
+      authorId: forge.owner.id,
+      files: { 'b.txt': 'b\n' },
+      deletes: ['a.txt'],
+    });
+    const tree = await git(['ls-tree', '--name-only', removed], { gitDir: forge.originDir(repo) });
+    expect(tree.stdout.split('\n').filter(Boolean)).toEqual(['b.txt']);
     forge.setRefCreate(repo, 'created');
     expect(await forge.probeRefCreate(repo, 'probe')).toBe('created');
     await forge.cleanup();

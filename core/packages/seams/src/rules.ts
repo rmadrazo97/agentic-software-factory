@@ -11,4 +11,6 @@ export const SANDBOX_CREATE_RULES = {
   leftoverProcess: 'leftover-process',
   hostReachable: 'host-reachable',
   hostMount: 'host-mount',
+  /** A cron table, at job or linger flag exists for the run user (plan §3 "No cron, at or linger"). */
+  scheduledJob: 'scheduled-job',
 } as const;

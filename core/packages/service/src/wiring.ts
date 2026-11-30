@@ -10,7 +10,12 @@ import { PocVmSandbox, sshChannel } from '@asf/sandbox-poc';
 import { type ModelRoute, noopTelemetry, systemClock } from '@asf/seams';
 import { readPrivateFile } from './config.js';
 import type { Gates, Module, Publisher, RunControl, ServiceAdapters, ServiceConfig, StepExecutor } from './context.js';
+import * as gatesFolder from './gates/index.js';
+import * as intakeFolder from './intake/index.js';
 import type { ServiceParts, ServicePartsFactory } from './loop.js';
+import * as publishFolder from './publish/index.js';
+import * as reviewFolder from './review/index.js';
+import * as runFolder from './run/index.js';
 
 /**
  * Route `seat` (plan §3: "one constant in wiring"): the owner's own plan inside decision 47's
@@ -70,8 +75,21 @@ export class ModuleWiringError extends Error {
   override readonly name = 'ModuleWiringError';
 }
 
-/** Imports a module folder relative to this file (`dist/` in production, `src/` under Vitest). */
-export const importServiceModule: ModuleImporter = async (path) => (await import(path)) as Record<string, unknown>;
+/** The module folders, imported statically (so `tsc` and the build see them); keyed by `MODULE_EXPORTS` path. */
+const MODULE_FOLDERS: Readonly<Record<string, Record<string, unknown>>> = {
+  [MODULE_EXPORTS.intake.path]: intakeFolder,
+  [MODULE_EXPORTS.run.path]: runFolder,
+  [MODULE_EXPORTS.publish.path]: publishFolder,
+  [MODULE_EXPORTS.review.path]: reviewFolder,
+  [MODULE_EXPORTS.gates.path]: gatesFolder,
+};
+
+/** A module folder by its `MODULE_EXPORTS` path. Tests inject another importer to check the start-up checks. */
+export const importServiceModule: ModuleImporter = async (path) => {
+  const folder = Object.hasOwn(MODULE_FOLDERS, path) ? MODULE_FOLDERS[path] : undefined;
+  if (!folder) throw new ModuleWiringError(`${path} is not a module folder`);
+  return folder;
+};
 
 function isModule(v: unknown): v is Module {
   return typeof v === 'object' && v !== null && typeof (v as Module).register === 'function';

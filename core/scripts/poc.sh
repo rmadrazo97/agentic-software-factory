@@ -1,0 +1,626 @@
+#!/usr/bin/env bash
+# poc.sh: start and stop the factory on the owner's machine (plan §1 "Every day", §3; WP-16).
+#
+#   poc.sh up                  Postgres, the VM, the service on 127.0.0.1 and, when slack.yaml
+#                              exists, the Slack door. Uses the installed user service if any.
+#                              `factory up` runs this, then waits for `status`.
+#   poc.sh down [--all]        Stops the Slack door and the service; --all also Postgres and the VM.
+#   poc.sh status              Which local processes run (the factory's own health: `factory status`).
+#   poc.sh install-service     Installs a user service (launchd on macOS, systemd --user on Linux)
+#   poc.sh uninstall-service   so the factory starts at login; removes it again.
+#   poc.sh run-service         Foreground entries the user-service units call (run-service
+#   poc.sh run-slack           starts Postgres and the VM first).
+#
+# Every path derives from $HOME: config in ~/.config/asf (0700, files 0600), data, logs and
+# Postgres in ~/.local/share/asf. Nothing here prints a secret. poc-setup.sh sources this file
+# for the shared functions; sourcing runs nothing.
+#
+# Runs on macOS's bash 3.2: no associative arrays, no ${x,,}, no mapfile, no GNU-only flags.
+
+# Paths and names shared with poc-setup.sh (which uses some that this file does not).
+# shellcheck disable=SC2034
+{
+if [ -z "${ASF_CORE_DIR:-}" ]; then
+  ASF_CORE_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
+fi
+ASF_CONFIG_DIR="$HOME/.config/asf"
+ASF_STATE_DIR="$ASF_CONFIG_DIR/setup"
+ASF_DATA_DIR="$HOME/.local/share/asf"
+ASF_LOG_DIR="$ASF_DATA_DIR/logs"
+ASF_RUN_DIR="$ASF_DATA_DIR/run"
+ASF_SERVICE_YAML="$ASF_CONFIG_DIR/service.yaml"
+ASF_SLACK_YAML="$ASF_CONFIG_DIR/slack.yaml"
+ASF_API_TOKEN="$ASF_CONFIG_DIR/api-token"
+ASF_APP_KEY="$ASF_CONFIG_DIR/github-app.pem"
+ASF_VM_KEY="$ASF_CONFIG_DIR/vm_ed25519"
+ASF_VM_KNOWN_HOSTS="$ASF_CONFIG_DIR/vm_known_hosts"
+ASF_SSH_CONFIG="$ASF_CONFIG_DIR/ssh_config"
+ASF_VM_NAME="asf"
+ASF_VM_ALIAS="asf-vm"
+ASF_VM_TARGET="asf-ctl@$ASF_VM_ALIAS"
+# Postgres listens on a unix socket only; the port number only names the socket file.
+ASF_PG_PORT="${ASF_PG_PORT:-7463}"
+ASF_PG_ADMIN="asf_owner"
+ASF_PG_SERVICE_ROLE="asf_svc"
+ASF_PG_DB="asf"
+if [ "$(id -u)" -eq 0 ]; then
+  # initdb refuses root (CI, test containers): the cluster belongs to the `postgres` OS user, in
+  # a folder that user can reach (root's home usually is not).
+  ASF_PG_DIR="${ASF_PG_DIR:-/var/lib/asf/pg}"
+  ASF_PG_OS_USER="${ASF_PG_OS_USER:-postgres}"
+else
+  ASF_PG_DIR="${ASF_PG_DIR:-$ASF_DATA_DIR/pg}"
+  ASF_PG_OS_USER=""
+fi
+ASF_PG_SOCKET_DIR="$ASF_PG_DIR/run"
+ASF_DEFAULT_API_PORT=7461 # DEFAULT_PORTS in @asf/api
+ASF_DEFAULT_MCP_PORT=7462
+ASF_UNIT_SERVICE="asf-service"
+ASF_UNIT_SLACK="asf-slack"
+ASF_LAUNCHD_SERVICE="dev.asf.service"
+ASF_LAUNCHD_SLACK="dev.asf.slack"
+}
+
+# ---- output ----
+
+asf_say() { printf '%s\n' "$*"; }
+asf_ok() { printf '   ok: %s\n' "$*"; }
+asf_skip() { printf '   skipped: %s\n' "$*"; }
+asf_warn() { printf '   warning: %s\n' "$*" >&2; }
+asf_die() {
+  printf 'error: %s\n' "$*" >&2
+  exit 1
+}
+
+# ---- private files ----
+
+asf_private_dir() {
+  mkdir -p "$1"
+  chmod 0700 "$1"
+}
+
+# Writes stdin to $1 as a 0600 file, atomically (a temp file in the same folder, then rename).
+asf_write_private() {
+  local dest=$1 dir tmp
+  dir="$(dirname "$dest")"
+  asf_private_dir "$dir"
+  tmp="$(mktemp "$dir/.asf-tmp.XXXXXX")"
+  chmod 0600 "$tmp"
+  if ! cat >"$tmp"; then
+    rm -f "$tmp"
+    return 1
+  fi
+  mv -f "$tmp" "$dest"
+}
+
+asf_state_get() {
+  local f="$ASF_STATE_DIR/$1"
+  [ -f "$f" ] || return 0
+  head -n 1 "$f" | tr -d '\r\n'
+}
+
+asf_state_set() {
+  printf '%s\n' "$2" | asf_write_private "$ASF_STATE_DIR/$1"
+}
+
+asf_api_port() {
+  local p
+  p="$(asf_state_get api-port)"
+  printf '%s\n' "${p:-$ASF_DEFAULT_API_PORT}"
+}
+
+asf_mcp_port() {
+  local p
+  p="$(asf_state_get mcp-port)"
+  printf '%s\n' "${p:-$ASF_DEFAULT_MCP_PORT}"
+}
+
+asf_node() { printf '%s\n' "${ASF_NODE:-$(command -v node || true)}"; }
+
+# ---- Postgres (plan §8, decision D15): native PostgreSQL 16, unix socket only ----
+
+asf_pg_bin() {
+  local d
+  if [ -n "${PG_BIN:-}" ]; then
+    [ -x "$PG_BIN/initdb" ] || return 1
+    printf '%s\n' "$PG_BIN"
+    return 0
+  fi
+  for d in /usr/lib/postgresql/16/bin /opt/homebrew/opt/postgresql@16/bin /usr/local/opt/postgresql@16/bin \
+    /Applications/Postgres.app/Contents/Versions/16/bin; do
+    if [ -x "$d/initdb" ]; then
+      printf '%s\n' "$d"
+      return 0
+    fi
+  done
+  if command -v pg_config >/dev/null 2>&1; then
+    d="$(pg_config --bindir)"
+    if [ -x "$d/initdb" ]; then
+      printf '%s\n' "$d"
+      return 0
+    fi
+  fi
+  if command -v initdb >/dev/null 2>&1; then
+    dirname "$(command -v initdb)"
+    return 0
+  fi
+  return 1
+}
+
+asf_pg_version_ok() {
+  local bin=$1 v
+  v="$("$bin/postgres" --version 2>/dev/null || true)"
+  case "$v" in
+    *" 16."*) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+
+# Runs a command as the cluster's OS user (only differs from us when we are root).
+asf_pg_as_owner() {
+  if [ -z "$ASF_PG_OS_USER" ]; then
+    "$@"
+  elif command -v runuser >/dev/null 2>&1; then
+    runuser -u "$ASF_PG_OS_USER" -- "$@"
+  else
+    sudo -u "$ASF_PG_OS_USER" -- "$@"
+  fi
+}
+
+asf_pg_running() {
+  local bin
+  bin="$(asf_pg_bin)" || return 1
+  [ -f "$ASF_PG_DIR/data/PG_VERSION" ] || return 1
+  (cd / && asf_pg_as_owner "$bin/pg_ctl" -D "$ASF_PG_DIR/data" status >/dev/null 2>&1)
+}
+
+asf_pg_init() {
+  local bin=$1
+  case "$ASF_PG_DIR" in
+    *\'* | *\\*) asf_die "the Postgres folder path must not contain quotes or backslashes: $ASF_PG_DIR" ;;
+  esac
+  if [ -f "$ASF_PG_DIR/data/PG_VERSION" ]; then return 0; fi
+  if [ -n "$ASF_PG_OS_USER" ]; then
+    id "$ASF_PG_OS_USER" >/dev/null 2>&1 || asf_die "running as root needs the OS user '$ASF_PG_OS_USER' (or set ASF_PG_OS_USER)"
+    mkdir -p "$ASF_PG_DIR"
+    chown "$ASF_PG_OS_USER" "$ASF_PG_DIR"
+    chmod 0700 "$ASF_PG_DIR"
+  else
+    asf_private_dir "$ASF_PG_DIR"
+  fi
+  asf_pg_as_owner mkdir -p "$ASF_PG_SOCKET_DIR"
+  asf_pg_as_owner chmod 0700 "$ASF_PG_SOCKET_DIR"
+  (cd / && asf_pg_as_owner "$bin/initdb" -D "$ASF_PG_DIR/data" -U "$ASF_PG_ADMIN" --auth=trust \
+    --encoding=UTF8 --locale=C >"$ASF_RUN_DIR/initdb.log" 2>&1) || {
+    cat "$ASF_RUN_DIR/initdb.log" >&2
+    asf_die "initdb failed"
+  }
+  # Unix socket only, in a 0700 folder: only this OS user (and root) can connect, so `trust`
+  # authentication admits nobody else. No TCP listener at all.
+  asf_pg_as_owner tee -a "$ASF_PG_DIR/data/postgresql.conf" >/dev/null <<EOF
+
+# poc-setup.sh (plan §8): private, unix socket only
+listen_addresses = ''
+port = $ASF_PG_PORT
+unix_socket_directories = '$ASF_PG_SOCKET_DIR'
+unix_socket_permissions = 0700
+EOF
+}
+
+asf_pg_start() {
+  local bin
+  bin="$(asf_pg_bin)" || asf_die "PostgreSQL 16 binaries not found (set PG_BIN)"
+  asf_private_dir "$ASF_RUN_DIR"
+  asf_pg_init "$bin"
+  if asf_pg_running; then return 0; fi
+  asf_pg_as_owner mkdir -p "$ASF_PG_SOCKET_DIR"
+  (cd / && asf_pg_as_owner "$bin/pg_ctl" -D "$ASF_PG_DIR/data" -l "$ASF_PG_DIR/postgres.log" -w -t 60 start >/dev/null) || {
+    asf_pg_as_owner tail -n 20 "$ASF_PG_DIR/postgres.log" >&2 || true
+    asf_die "Postgres did not start (log: $ASF_PG_DIR/postgres.log)"
+  }
+}
+
+asf_pg_stop() {
+  local bin
+  bin="$(asf_pg_bin)" || return 0
+  asf_pg_running || return 0
+  (cd / && asf_pg_as_owner "$bin/pg_ctl" -D "$ASF_PG_DIR/data" -m fast -w -t 60 stop >/dev/null)
+}
+
+# psql as the cluster's superuser; prints tuples only.
+asf_pg_psql() {
+  local db=$1 sql=$2 bin
+  bin="$(asf_pg_bin)" || return 1
+  "$bin/psql" -X -q -v ON_ERROR_STOP=1 -h "$ASF_PG_SOCKET_DIR" -p "$ASF_PG_PORT" -U "$ASF_PG_ADMIN" -d "$db" -tAc "$sql"
+}
+
+asf_pg_url() { # role
+  printf 'postgresql://%s@localhost:%s/%s?host=%s\n' "$1" "$ASF_PG_PORT" "$ASF_PG_DB" "$ASF_PG_SOCKET_DIR"
+}
+
+# Creates the database, migrates it as the owner role, and makes the service's login role: a
+# member of asf_service that never owns a table (an owner would bypass the run_log grants).
+asf_pg_migrate() {
+  local migrate log
+  if [ "$(asf_pg_psql postgres "SELECT 1 FROM pg_database WHERE datname = '$ASF_PG_DB'")" != 1 ]; then
+    asf_pg_psql postgres "CREATE DATABASE $ASF_PG_DB" >/dev/null
+  fi
+  migrate="$ASF_CORE_DIR/packages/store/node_modules/.bin/node-pg-migrate"
+  [ -x "$migrate" ] || asf_die "node-pg-migrate not found: run pnpm install --frozen-lockfile in core/"
+  log="$ASF_RUN_DIR/migrate.log"
+  (cd "$ASF_CORE_DIR/packages/store" && DATABASE_URL="$(asf_pg_url "$ASF_PG_ADMIN")" \
+    "$migrate" up --migrations-dir migrations --database-url-var DATABASE_URL >"$log" 2>&1) || {
+    tail -n 30 "$log" >&2
+    asf_die "migration failed (log: $log)"
+  }
+  asf_pg_psql "$ASF_PG_DB" "DO \$\$ BEGIN CREATE ROLE $ASF_PG_SERVICE_ROLE LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION; EXCEPTION WHEN duplicate_object THEN NULL; END \$\$" >/dev/null
+  asf_pg_psql "$ASF_PG_DB" "GRANT asf_service TO $ASF_PG_SERVICE_ROLE" >/dev/null
+}
+
+# ---- the VM (plan §3): Lima, `mounts: []` ----
+
+asf_have_lima() { command -v limactl >/dev/null 2>&1; }
+
+asf_vm_status() { # prints Running, Stopped, … or nothing when the VM does not exist
+  asf_have_lima || return 0
+  limactl list --format '{{.Name}} {{.Status}}' 2>/dev/null | awk -v n="$ASF_VM_NAME" '$1 == n { print $2 }'
+}
+
+asf_vm_ssh_port() {
+  limactl list --format '{{.Name}} {{.SSHLocalPort}}' 2>/dev/null | awk -v n="$ASF_VM_NAME" '$1 == n { print $2 }'
+}
+
+# The service reaches the VM as `asf-ctl@asf-vm` through ~/.ssh/config, which includes this
+# file. Lima may pick a new local ssh port at each start, so `up` rewrites it every time.
+asf_vm_write_ssh_config() {
+  local port
+  port="$(asf_vm_ssh_port)"
+  case "$port" in
+    '' | *[!0-9]*) asf_die "cannot read the VM's ssh port from limactl" ;;
+  esac
+  asf_write_private "$ASF_SSH_CONFIG" <<EOF
+# Written by core/scripts/poc.sh: the factory VM's runner login (plan §3). Rewritten at each start.
+Host $ASF_VM_ALIAS
+  HostName 127.0.0.1
+  Port $port
+  User asf-ctl
+  HostKeyAlias $ASF_VM_ALIAS
+  UserKnownHostsFile "$ASF_VM_KNOWN_HOSTS"
+  StrictHostKeyChecking yes
+  IdentityFile "$ASF_VM_KEY"
+  IdentitiesOnly yes
+  ForwardAgent no
+  ForwardX11 no
+  PermitLocalCommand no
+  ControlMaster no
+EOF
+}
+
+asf_vm_start() {
+  local st
+  st="$(asf_vm_status)"
+  [ -n "$st" ] || return 1
+  if [ "$st" != Running ]; then
+    limactl start --tty=false "$ASF_VM_NAME" >"$ASF_RUN_DIR/limactl-start.log" 2>&1 || {
+      tail -n 20 "$ASF_RUN_DIR/limactl-start.log" >&2
+      asf_die "the VM did not start (log: $ASF_RUN_DIR/limactl-start.log)"
+    }
+  fi
+  asf_vm_write_ssh_config
+}
+
+asf_vm_stop() {
+  [ "$(asf_vm_status)" = Running ] || return 0
+  limactl stop "$ASF_VM_NAME" >/dev/null 2>&1 || asf_warn "limactl stop failed"
+}
+
+# ---- processes (when no user service is installed) ----
+
+asf_pid_file() { printf '%s/%s.pid\n' "$ASF_RUN_DIR" "$1"; }
+
+asf_proc_alive() { # name, command fragment it must show
+  local pid
+  pid="$(cat "$(asf_pid_file "$1")" 2>/dev/null || true)"
+  case "$pid" in '' | *[!0-9]*) return 1 ;; esac
+  kill -0 "$pid" 2>/dev/null || return 1
+  # A reused PID belongs to someone else: check the command line too.
+  ps -p "$pid" -o command= 2>/dev/null | grep -F -q -- "$2"
+}
+
+asf_proc_stop() { # name, command fragment
+  local pid i=0
+  asf_proc_alive "$1" "$2" || {
+    rm -f "$(asf_pid_file "$1")"
+    return 0
+  }
+  pid="$(cat "$(asf_pid_file "$1")")"
+  kill -TERM "$pid" 2>/dev/null || true
+  while kill -0 "$pid" 2>/dev/null && [ "$i" -lt 20 ]; do
+    sleep 0.5
+    i=$((i + 1))
+  done
+  kill -KILL "$pid" 2>/dev/null || true
+  rm -f "$(asf_pid_file "$1")"
+}
+
+# The service and the door start with a clean environment, so nothing from the owner's shell
+# (a GITHUB_TOKEN, an ANTHROPIC_API_KEY, a proxy setting) reaches them by accident.
+asf_clean_env() {
+  printf '%s\n' "HOME=$HOME" "PATH=$PATH" "LANG=${LANG:-C.UTF-8}" "USER=${USER:-$(id -un)}" \
+    "LOGNAME=${LOGNAME:-$(id -un)}" "TMPDIR=${TMPDIR:-/tmp}"
+}
+
+asf_service_cmd() { printf '%s\n' "$ASF_CORE_DIR/packages/service/dist/main.js"; }
+asf_slack_cmd() { printf '%s\n' "$ASF_CORE_DIR/packages/slack/dist/main.js"; }
+
+asf_exec_service() {
+  local node env_lines=()
+  node="$(asf_node)"
+  [ -x "$node" ] || asf_die "node not found"
+  while IFS= read -r l; do env_lines+=("$l"); done < <(asf_clean_env)
+  umask 077
+  exec env -i "${env_lines[@]}" "$node" "$(asf_service_cmd)" --config "$ASF_SERVICE_YAML"
+}
+
+asf_exec_slack() {
+  local node env_lines=()
+  node="$(asf_node)"
+  [ -x "$node" ] || asf_die "node not found"
+  while IFS= read -r l; do env_lines+=("$l"); done < <(asf_clean_env)
+  umask 077
+  exec env -i "${env_lines[@]}" "ASF_API_URL=http://127.0.0.1:$(asf_api_port)" "$node" "$(asf_slack_cmd)"
+}
+
+asf_bg_start() { # name, fragment, log, poc.sh verb
+  local name=$1 frag=$2 log=$3 verb=$4 pid
+  if asf_proc_alive "$name" "$frag"; then
+    asf_ok "$name already running (pid $(cat "$(asf_pid_file "$name")"))"
+    return 0
+  fi
+  asf_private_dir "$ASF_LOG_DIR"
+  (umask 077 && : >>"$log")
+  nohup bash "$ASF_CORE_DIR/scripts/poc.sh" "$verb" >>"$log" 2>&1 </dev/null &
+  pid=$!
+  printf '%s\n' "$pid" | asf_write_private "$(asf_pid_file "$name")"
+  sleep 2
+  if ! asf_proc_alive "$name" "$frag"; then
+    tail -n 5 "$log" >&2 || true
+    asf_die "$name stopped right after start (log: $log)"
+  fi
+  asf_ok "$name started (pid $pid, log $log)"
+}
+
+# ---- user service (plan §1: "or the installed user service") ----
+
+asf_os() { uname -s; }
+
+asf_unit_kind() {
+  case "$(asf_os)" in
+    Darwin) printf 'launchd\n' ;;
+    *) printf 'systemd\n' ;;
+  esac
+}
+
+asf_xml_escape() { printf '%s' "$1" | sed -e 's/&/\&amp;/g' -e 's/</\&lt;/g' -e 's/>/\&gt;/g' -e 's/"/\&quot;/g'; }
+
+asf_launchd_plist() { # label, verb, log
+  local label=$1 verb=$2 log=$3
+  cat <<EOF
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>$label</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/bin/bash</string>
+    <string>$(asf_xml_escape "$ASF_CORE_DIR/scripts/poc.sh")</string>
+    <string>$verb</string>
+  </array>
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>PATH</key><string>$(asf_xml_escape "$PATH")</string>
+    <key>ASF_NODE</key><string>$(asf_xml_escape "$(asf_node)")</string>
+  </dict>
+  <key>RunAtLoad</key><true/>
+  <key>KeepAlive</key><dict><key>SuccessfulExit</key><false/></dict>
+  <key>ThrottleInterval</key><integer>30</integer>
+  <key>Umask</key><integer>63</integer>
+  <key>StandardOutPath</key><string>$(asf_xml_escape "$log")</string>
+  <key>StandardErrorPath</key><string>$(asf_xml_escape "$log")</string>
+</dict>
+</plist>
+EOF
+}
+
+asf_systemd_unit() { # description, verb, after
+  local desc=$1 verb=$2 after=$3
+  cat <<EOF
+[Unit]
+Description=$desc
+$after
+
+[Service]
+Type=simple
+Environment="PATH=$PATH"
+Environment="ASF_NODE=$(asf_node)"
+ExecStart=/bin/bash "$ASF_CORE_DIR/scripts/poc.sh" $verb
+Restart=on-failure
+RestartSec=30
+UMask=0077
+
+[Install]
+WantedBy=default.target
+EOF
+}
+
+asf_unit_installed() { [ "$(asf_state_get user-service)" = installed ]; }
+
+asf_install_service() {
+  local kind dir uid
+  kind="$(asf_unit_kind)"
+  asf_private_dir "$ASF_LOG_DIR"
+  if [ "$kind" = launchd ]; then
+    dir="$HOME/Library/LaunchAgents"
+    mkdir -p "$dir"
+    asf_launchd_plist "$ASF_LAUNCHD_SERVICE" run-service "$ASF_LOG_DIR/service.log" >"$dir/$ASF_LAUNCHD_SERVICE.plist"
+    asf_launchd_plist "$ASF_LAUNCHD_SLACK" run-slack "$ASF_LOG_DIR/slack.log" >"$dir/$ASF_LAUNCHD_SLACK.plist"
+    asf_ok "wrote $dir/$ASF_LAUNCHD_SERVICE.plist and $ASF_LAUNCHD_SLACK.plist"
+    uid="$(id -u)"
+    launchctl bootout "gui/$uid/$ASF_LAUNCHD_SERVICE" >/dev/null 2>&1 || true
+    launchctl bootstrap "gui/$uid" "$dir/$ASF_LAUNCHD_SERVICE.plist" || asf_warn "launchctl bootstrap failed"
+    launchctl bootout "gui/$uid/$ASF_LAUNCHD_SLACK" >/dev/null 2>&1 || true
+    if [ -f "$ASF_SLACK_YAML" ]; then
+      launchctl bootstrap "gui/$uid" "$dir/$ASF_LAUNCHD_SLACK.plist" || asf_warn "launchctl bootstrap failed"
+    fi
+  else
+    dir="$HOME/.config/systemd/user"
+    mkdir -p "$dir"
+    asf_systemd_unit "Agentic software factory: service (PoC)" run-service "" >"$dir/$ASF_UNIT_SERVICE.service"
+    asf_systemd_unit "Agentic software factory: Slack door (PoC)" run-slack \
+      "After=$ASF_UNIT_SERVICE.service" >"$dir/$ASF_UNIT_SLACK.service"
+    asf_ok "wrote $dir/$ASF_UNIT_SERVICE.service and $ASF_UNIT_SLACK.service"
+    if systemctl --user daemon-reload >/dev/null 2>&1; then
+      systemctl --user enable "$ASF_UNIT_SERVICE.service" >/dev/null 2>&1 || asf_warn "systemctl --user enable failed"
+      if [ -f "$ASF_SLACK_YAML" ]; then
+        systemctl --user enable "$ASF_UNIT_SLACK.service" >/dev/null 2>&1 || asf_warn "systemctl --user enable failed"
+      fi
+    else
+      asf_warn "no systemd user session here: the units are written but not enabled"
+    fi
+  fi
+  asf_state_set user-service installed
+}
+
+asf_uninstall_service() {
+  local uid
+  if [ "$(asf_unit_kind)" = launchd ]; then
+    uid="$(id -u)"
+    launchctl bootout "gui/$uid/$ASF_LAUNCHD_SERVICE" >/dev/null 2>&1 || true
+    launchctl bootout "gui/$uid/$ASF_LAUNCHD_SLACK" >/dev/null 2>&1 || true
+    rm -f "$HOME/Library/LaunchAgents/$ASF_LAUNCHD_SERVICE.plist" "$HOME/Library/LaunchAgents/$ASF_LAUNCHD_SLACK.plist"
+  else
+    systemctl --user disable --now "$ASF_UNIT_SERVICE.service" "$ASF_UNIT_SLACK.service" >/dev/null 2>&1 || true
+    rm -f "$HOME/.config/systemd/user/$ASF_UNIT_SERVICE.service" "$HOME/.config/systemd/user/$ASF_UNIT_SLACK.service"
+    systemctl --user daemon-reload >/dev/null 2>&1 || true
+  fi
+  rm -f "$ASF_STATE_DIR/user-service"
+  asf_ok "user service removed"
+}
+
+asf_unit_start() {
+  local uid
+  if [ "$(asf_unit_kind)" = launchd ]; then
+    uid="$(id -u)"
+    launchctl kickstart "gui/$uid/$ASF_LAUNCHD_SERVICE" || asf_die "launchctl kickstart failed (run: poc.sh install-service)"
+    if [ -f "$ASF_SLACK_YAML" ]; then
+      launchctl kickstart "gui/$uid/$ASF_LAUNCHD_SLACK" >/dev/null 2>&1 ||
+        launchctl bootstrap "gui/$uid" "$HOME/Library/LaunchAgents/$ASF_LAUNCHD_SLACK.plist" ||
+        asf_warn "the Slack door did not start"
+    fi
+  else
+    systemctl --user start "$ASF_UNIT_SERVICE.service" || asf_die "systemctl --user start failed"
+    if [ -f "$ASF_SLACK_YAML" ]; then
+      systemctl --user start "$ASF_UNIT_SLACK.service" || asf_warn "the Slack door did not start"
+    fi
+  fi
+  asf_ok "user service started ($(asf_unit_kind))"
+}
+
+asf_unit_stop() {
+  local uid
+  if [ "$(asf_unit_kind)" = launchd ]; then
+    uid="$(id -u)"
+    launchctl kill TERM "gui/$uid/$ASF_LAUNCHD_SLACK" >/dev/null 2>&1 || true
+    launchctl kill TERM "gui/$uid/$ASF_LAUNCHD_SERVICE" >/dev/null 2>&1 || true
+  else
+    systemctl --user stop "$ASF_UNIT_SLACK.service" "$ASF_UNIT_SERVICE.service" >/dev/null 2>&1 || true
+  fi
+}
+
+# ---- commands ----
+
+# Postgres and the VM, before the service starts. A missing VM is not fatal: the service starts
+# and every run fails its start checks until the VM answers (fail closed, visible in `status`).
+asf_prepare() {
+  asf_private_dir "$ASF_RUN_DIR"
+  asf_pg_start
+  asf_ok "Postgres on $ASF_PG_SOCKET_DIR"
+  if ! asf_have_lima; then
+    asf_warn "Lima is not installed: no VM, so runs will not start (poc-setup.sh explains)"
+  elif [ -z "$(asf_vm_status)" ]; then
+    asf_warn "the VM '$ASF_VM_NAME' does not exist: run scripts/poc-setup.sh"
+  else
+    asf_vm_start
+    asf_ok "VM '$ASF_VM_NAME' running"
+  fi
+}
+
+asf_cmd_up() {
+  [ -f "$ASF_SERVICE_YAML" ] || asf_die "$ASF_SERVICE_YAML is missing: finish scripts/poc-setup.sh (it lists what is missing)"
+  [ -f "$(asf_service_cmd)" ] || asf_die "the service is not built: run pnpm build in core/"
+  asf_prepare
+  if asf_unit_installed; then
+    asf_unit_start
+    return 0
+  fi
+  asf_bg_start service "$(asf_service_cmd)" "$ASF_LOG_DIR/service.log" exec-service
+  if [ -f "$ASF_SLACK_YAML" ]; then
+    asf_bg_start slack "$(asf_slack_cmd)" "$ASF_LOG_DIR/slack.log" run-slack
+  fi
+}
+
+asf_cmd_down() {
+  if asf_unit_installed; then asf_unit_stop; fi
+  asf_proc_stop slack "$(asf_slack_cmd)"
+  asf_proc_stop service "$(asf_service_cmd)"
+  asf_ok "service and Slack door stopped"
+  if [ "${1:-}" = --all ]; then
+    asf_pg_stop
+    asf_ok "Postgres stopped"
+    if asf_have_lima; then
+      asf_vm_stop
+      asf_ok "VM stopped"
+    fi
+  fi
+}
+
+asf_cmd_status() {
+  local st
+  if asf_pg_running; then asf_say "postgres  running ($ASF_PG_SOCKET_DIR)"; else asf_say "postgres  stopped"; fi
+  st="$(asf_vm_status)"
+  asf_say "vm        ${st:-absent}"
+  if asf_proc_alive service "$(asf_service_cmd)"; then asf_say "service   running"; else asf_say "service   not started by poc.sh"; fi
+  if asf_proc_alive slack "$(asf_slack_cmd)"; then asf_say "slack     running"; else asf_say "slack     not started by poc.sh"; fi
+  if asf_unit_installed; then asf_say "unit      installed ($(asf_unit_kind))"; fi
+}
+
+asf_poc_main() {
+  set -euo pipefail
+  local cmd=${1:-}
+  [ "$#" -gt 0 ] && shift
+  case "$cmd" in
+    up) asf_cmd_up ;;
+    down) asf_cmd_down "${1:-}" ;;
+    status) asf_cmd_status ;;
+    install-service) asf_install_service ;;
+    uninstall-service) asf_uninstall_service ;;
+    run-service)
+      asf_prepare
+      asf_exec_service
+      ;;
+    exec-service) asf_exec_service ;;
+    run-slack)
+      [ -f "$ASF_SLACK_YAML" ] || asf_die "no $ASF_SLACK_YAML: the Slack door is not set up"
+      asf_exec_slack
+      ;;
+    *)
+      sed -n '2,13p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' >&2
+      exit 2
+      ;;
+  esac
+}
+
+if [ "${BASH_SOURCE[0]}" = "$0" ]; then
+  asf_poc_main "$@"
+fi

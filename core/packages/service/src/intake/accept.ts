@@ -71,7 +71,7 @@ const R = {
   },
   expired: { check: 'expired', code: 'refused', rule: 'expired', message: 'the draft brief has expired' },
   repoNotOwned: {
-    check: 'not-owner',
+    check: 'repo-not-owned',
     code: 'refused',
     rule: 'repo-not-owned',
     message: "the app's repository is not in the owner's account",
@@ -115,11 +115,11 @@ export async function handleAccept(
   const config = ctx.factory.current();
   const target = requestApp(config, item.app);
   if (!config || !target.ok) {
-    const rule = target.ok ? 'config-invalid' : target.refusal.rule;
+    const check = target.ok ? 'config-invalid' : target.refusal.check;
     throw await refuse(ctx, caller, item.id, {
-      ...R.notOwner,
+      check,
       code: 'refused',
-      rule,
+      rule: target.ok ? 'config-invalid' : target.refusal.rule,
       message: 'the app cannot take runs',
     });
   }

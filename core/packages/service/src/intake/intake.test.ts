@@ -152,15 +152,18 @@ describe.skipIf(!hasDatabase)('intake: request (invariants 1 and 6)', () => {
   it('an unknown app, an app without the request trigger, no config, or a pause refuses', async () => {
     const before = await w.db.store.listWorkItems({});
     expect((await refusal(w.http.call('request', { app: 'nope', text: 'x' }, caller()))).rule).toBe('unknown-app');
+    expect((await logEvents(w.db.store)).at(-1)).toMatchObject({ data: { check: 'unknown-app' } });
     expect((await refusal(w.http.call('request', { app: 'quiet', text: 'x' }, caller()))).rule).toBe(
       'trigger-not-allowed',
     );
+    expect((await logEvents(w.db.store)).at(-1)).toMatchObject({ data: { check: 'trigger-not-allowed' } });
     w.t.state.paused = true;
     expect((await refusal(request(w))).rule).toBe('paused');
     w.t.state.paused = false;
     const cfg = w.t.state.config;
     w.t.state.config = null;
     expect((await refusal(request(w))).rule).toBe('config-invalid');
+    expect((await logEvents(w.db.store)).at(-1)).toMatchObject({ data: { check: 'config-invalid' } });
     w.t.state.config = cfg;
     expect(await w.db.store.listWorkItems({})).toHaveLength(before.length);
   });
@@ -463,6 +466,10 @@ describe.skipIf(!hasDatabase)('intake: accept (invariant 13, decision 24)', () =
     w.forge.setInstallation(w.repo, { ownerId: 777 });
     try {
       expect((await refusal(w.http.call('accept', acceptInput(key, brief), caller()))).rule).toBe('repo-not-owned');
+      expect((await logEvents(w.db.store)).at(-1)).toMatchObject({
+        event: 'brief.refused',
+        data: { check: 'repo-not-owned' },
+      });
       await unchanged(item.id);
     } finally {
       w.forge.setInstallation(w.repo, { ownerId: OWNER.id });
@@ -613,6 +620,7 @@ describe.skipIf(!hasDatabase)('intake: needsYou (plan §10, scenario n)', () => 
     expect(sessionPrs[0]).toMatchObject({
       id: `session-pr:my-app:${s1.number}`,
       key: 'ASF-1',
+      title: 'mine',
       branch: 'session/ASF-1',
       states: ['changes_requested', 'checks_red'],
       sharedFiles: [

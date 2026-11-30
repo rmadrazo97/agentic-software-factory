@@ -2,18 +2,9 @@
 // the step's worktree. The service, never the sandbox, builds the commit, pushes and opens the
 // pull request through the forge seam. Writes `head_sha`, `pr_number`, the step's `commit_sha`
 // and the `publish.*` log rows itself; run and item state moves stay with the caller (WP-12).
-import type { Readable } from 'node:stream';
-import {
-  type DraftBrief,
-  isFactoryBranch,
-  type Mask,
-  type PublishCheck,
-  type Repo,
-  type StepReport,
-  type StoreQueries,
-} from '@asf/api';
+import { type DraftBrief, isFactoryBranch, type Mask, type PublishCheck, type Repo, type StoreQueries } from '@asf/api';
 import { type Forge, ForgeError } from '@asf/seams';
-import type { AppliedConfig, Publisher, PublishResult, ServiceLogger } from '../context.js';
+import type { AppliedConfig, PublishExtras, Publisher, PublishResult, ServiceLogger } from '../context.js';
 import { checkoutTar } from './checkout.js';
 import { exportTree } from './export.js';
 import { BlobReader, commitExists, commitTree, createScratch } from './git-objects.js';
@@ -57,15 +48,10 @@ export class PublishError extends Error {
   }
 }
 
-/** Extra, optional input `context.ts`'s `publishStep` does not carry yet (request WP-13 #1). */
-export interface PublishExtras {
-  /** The validated, masked step report, shown as "Agent's claim (not verified)". */
-  report?: StepReport | null;
-}
+export type { PublishExtras };
 
-export interface FactoryPublisher extends Publisher {
-  publishStep(runId: string, stepId: string, worktree: Readable, extras?: PublishExtras): Promise<PublishResult>;
-}
+/** The context's `Publisher` (kept as a name for WP-13's callers and tests). */
+export type FactoryPublisher = Publisher;
 
 const MAX_REPORTED_PATHS = 50;
 const DENY_MEMORY = 64;
