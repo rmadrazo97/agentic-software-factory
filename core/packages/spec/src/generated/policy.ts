@@ -1,0 +1,148 @@
+/* Generated from schemas/asf.dev/v1alpha1/policy.schema.json by json-schema-to-typescript (pnpm --filter @asf/spec generate). Do not edit. */
+
+/**
+ * A name: a DNS label (a-z, 0-9, -), at most 63 characters.
+ */
+export type DnsLabel = string;
+/**
+ * A host team ('@org/team') or '*' (linked organisation members).
+ */
+export type HostTeam = string;
+export type HostTeams = HostTeam[];
+/**
+ * A name registered in the service (a tool or a credential).
+ */
+export type RegisteredName = string;
+export type AppNames = DnsLabel[];
+/**
+ * A path or glob relative to the app root: not absolute, no '..' segment.
+ */
+export type PathGlob = string;
+export type PathGlobs = PathGlob[];
+/**
+ * A status check name, such as 'factory/verify'.
+ */
+export type StatusCheck = string;
+export type StatusChecks = StatusCheck[];
+export type Tier = string;
+export type Hostname = string;
+
+/**
+ * kind: Policy (guardrails), .factory/policies/<name>.yaml or a pack's policies/<name>.yaml. Every field is optional. Spec: docs/factory-as-code/README.md#policy.
+ */
+export interface Policy {
+  apiVersion: "asf.dev/v1alpha1";
+  kind: "Policy";
+  metadata: Metadata;
+  spec: PolicySpec;
+}
+export interface Metadata {
+  name: DnsLabel;
+}
+export interface PolicySpec {
+  levels?: Levels;
+  /**
+   * Per-app run-time gate. Default with no entry: every trigger; no readers; no credentials.
+   */
+  apps?: {
+    [k: string]: AppGate;
+  };
+  areas?: Area[];
+  mergeTiers?: MergeTiers;
+  ceilings?: Ceilings;
+  dataBoundaries?: DataBoundaries;
+  packs?: PackTrust;
+}
+/**
+ * Permission levels (F-005).
+ */
+export interface Levels {
+  ship?: HostTeams;
+  build?: HostTeams;
+  propose?: HostTeams;
+}
+export interface AppGate {
+  /**
+   * Lane triggers that may start work on this app. 'session' is always allowed and is not listed.
+   */
+  triggers?: ("backlog" | "schedule" | "request" | "alert" | "ci-failure" | "dependency-update" | "security-update")[];
+  /**
+   * Apps whose runs may read this app's repo; '*' means all.
+   */
+  readers?: ("*" | DnsLabel)[];
+  /**
+   * Names of credentials registered in the service. Names only, never values.
+   */
+  credentials?: RegisteredName[];
+}
+/**
+ * For these paths, ship/build replace the level's teams. apps omitted means every app.
+ */
+export interface Area {
+  apps?: AppNames;
+  /**
+   * @minItems 1
+   */
+  paths: [PathGlob, ...PathGlob[]];
+  ship?: HostTeams;
+  build?: HostTeams;
+  maxTier?: "approve-merge" | "full-review";
+}
+export interface MergeTiers {
+  autoMerge?: AutoMergeTier;
+  approveMerge?: ApproveMergeTier;
+}
+/**
+ * What may merge with no human (F-006).
+ */
+export interface AutoMergeTier {
+  apps?: AppNames;
+  paths?: PathGlobs;
+  maxLines?: number;
+  require?: StatusChecks;
+}
+/**
+ * What may merge with one click.
+ */
+export interface ApproveMergeTier {
+  maxLines?: number;
+  require?: StatusChecks;
+}
+/**
+ * Upper bounds on Runner, Lane and Agent settings. Checked, never clamped.
+ */
+export interface Ceilings {
+  tools?: RegisteredName[];
+  models?: Tier[];
+  egress?: "none" | "package-mirrors" | "open";
+  allowHosts?: Hostname[];
+  maxTurns?: number;
+  maxBudgetUsd?: number;
+  timeoutMinutes?: number;
+  maxOpenPRs?: number;
+  /**
+   * Requests one agent may raise per day. 0 stops raising.
+   */
+  maxRaisedPerDay?: number;
+  /**
+   * Undecided agent-raised requests across the factory.
+   */
+  maxOpenRaised?: number;
+  /**
+   * The weakest sandbox isolation a Runner may request.
+   */
+  isolation?: "vm" | "gvisor" | "container";
+}
+/**
+ * What may reach a model.
+ */
+export interface DataBoundaries {
+  deny?: PathGlobs;
+  history?: "none" | "aggregates" | "full";
+}
+export interface PackTrust {
+  /**
+   * Trusted pack sources: git URL patterns.
+   */
+  allow?: string[];
+}

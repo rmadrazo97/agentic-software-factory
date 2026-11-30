@@ -1,0 +1,257 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://asf.dev/schemas/v1alpha1/policy.schema.json",
+  "title": "Policy",
+  "description": "kind: Policy (guardrails), .factory/policies/<name>.yaml or a pack's policies/<name>.yaml. Every field is optional. Spec: docs/factory-as-code/README.md#policy.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["apiVersion", "kind", "metadata", "spec"],
+  "properties": {
+    "apiVersion": { "const": "asf.dev/v1alpha1" },
+    "kind": { "const": "Policy" },
+    "metadata": { "$ref": "#/$defs/metadata" },
+    "spec": { "$ref": "#/$defs/policySpec" }
+  },
+  "$defs": {
+    "dnsLabel": {
+      "description": "A name: a DNS label (a-z, 0-9, -), at most 63 characters.",
+      "type": "string",
+      "pattern": "^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$"
+    },
+    "registeredName": {
+      "description": "A name registered in the service (a tool or a credential).",
+      "type": "string",
+      "pattern": "^[a-z0-9]([-_a-z0-9]{0,61}[a-z0-9])?$"
+    },
+    "pathGlob": {
+      "description": "A path or glob relative to the app root: not absolute, no '..' segment.",
+      "type": "string",
+      "minLength": 1,
+      "pattern": "^(?!/)(?!(?:.*/)?\\.\\.(?:/|$))[^\\u0000-\\u001f\\\\]+$"
+    },
+    "pathGlobs": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": { "$ref": "#/$defs/pathGlob" }
+    },
+    "hostTeam": {
+      "description": "A host team ('@org/team') or '*' (linked organisation members).",
+      "type": "string",
+      "pattern": "^(\\*|@[A-Za-z0-9][A-Za-z0-9._-]*(/[A-Za-z0-9][A-Za-z0-9._-]*)+)$"
+    },
+    "hostTeams": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": { "$ref": "#/$defs/hostTeam" }
+    },
+    "appNames": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": { "$ref": "#/$defs/dnsLabel" }
+    },
+    "statusCheck": {
+      "description": "A status check name, such as 'factory/verify'.",
+      "type": "string",
+      "maxLength": 255,
+      "pattern": "^[^\\u0000-\\u001f\\s](?:[^\\u0000-\\u001f]*[^\\u0000-\\u001f\\s])?$"
+    },
+    "statusChecks": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": { "$ref": "#/$defs/statusCheck" }
+    },
+    "tier": {
+      "type": "string",
+      "pattern": "^tier/[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$"
+    },
+    "hostname": {
+      "type": "string",
+      "maxLength": 253,
+      "pattern": "^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?(\\.[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?)*$"
+    },
+    "metadata": {
+      "title": "Metadata",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name"],
+      "properties": {
+        "name": { "$ref": "#/$defs/dnsLabel" }
+      }
+    },
+    "policySpec": {
+      "title": "PolicySpec",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "levels": {
+          "title": "Levels",
+          "description": "Permission levels (F-005).",
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "ship": { "$ref": "#/$defs/hostTeams" },
+            "build": { "$ref": "#/$defs/hostTeams" },
+            "propose": { "$ref": "#/$defs/hostTeams" }
+          }
+        },
+        "apps": {
+          "description": "Per-app run-time gate. Default with no entry: every trigger; no readers; no credentials.",
+          "type": "object",
+          "propertyNames": { "$ref": "#/$defs/dnsLabel" },
+          "additionalProperties": { "$ref": "#/$defs/appGate" }
+        },
+        "areas": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/area" }
+        },
+        "mergeTiers": {
+          "title": "MergeTiers",
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "autoMerge": {
+              "title": "AutoMergeTier",
+              "description": "What may merge with no human (F-006).",
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "apps": { "$ref": "#/$defs/appNames" },
+                "paths": { "$ref": "#/$defs/pathGlobs" },
+                "maxLines": { "type": "integer", "minimum": 0 },
+                "require": { "$ref": "#/$defs/statusChecks" }
+              }
+            },
+            "approveMerge": {
+              "title": "ApproveMergeTier",
+              "description": "What may merge with one click.",
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "maxLines": { "type": "integer", "minimum": 0 },
+                "require": { "$ref": "#/$defs/statusChecks" }
+              }
+            }
+          }
+        },
+        "ceilings": {
+          "title": "Ceilings",
+          "description": "Upper bounds on Runner, Lane and Agent settings. Checked, never clamped.",
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "tools": {
+              "type": "array",
+              "uniqueItems": true,
+              "items": { "$ref": "#/$defs/registeredName" }
+            },
+            "models": {
+              "type": "array",
+              "uniqueItems": true,
+              "items": { "$ref": "#/$defs/tier" }
+            },
+            "egress": { "type": "string", "enum": ["none", "package-mirrors", "open"] },
+            "allowHosts": {
+              "type": "array",
+              "uniqueItems": true,
+              "items": { "$ref": "#/$defs/hostname" }
+            },
+            "maxTurns": { "type": "integer", "minimum": 0 },
+            "maxBudgetUsd": { "type": "number", "minimum": 0 },
+            "timeoutMinutes": { "type": "integer", "minimum": 0 },
+            "maxOpenPRs": { "type": "integer", "minimum": 0 },
+            "maxRaisedPerDay": {
+              "description": "Requests one agent may raise per day. 0 stops raising.",
+              "type": "integer",
+              "minimum": 0
+            },
+            "maxOpenRaised": {
+              "description": "Undecided agent-raised requests across the factory.",
+              "type": "integer",
+              "minimum": 0
+            },
+            "isolation": {
+              "description": "The weakest sandbox isolation a Runner may request.",
+              "type": "string",
+              "enum": ["vm", "gvisor", "container"]
+            }
+          }
+        },
+        "dataBoundaries": {
+          "title": "DataBoundaries",
+          "description": "What may reach a model.",
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "deny": { "$ref": "#/$defs/pathGlobs" },
+            "history": { "type": "string", "enum": ["none", "aggregates", "full"] }
+          }
+        },
+        "packs": {
+          "title": "PackTrust",
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "allow": {
+              "description": "Trusted pack sources: git URL patterns.",
+              "type": "array",
+              "uniqueItems": true,
+              "items": {
+                "type": "string",
+                "pattern": "^https://[^\\s/?#@]+(/[^\\s?#]*)?$"
+              }
+            }
+          }
+        }
+      }
+    },
+    "appGate": {
+      "title": "AppGate",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "triggers": {
+          "description": "Lane triggers that may start work on this app. 'session' is always allowed and is not listed.",
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "enum": ["backlog", "schedule", "request", "alert", "ci-failure", "dependency-update", "security-update"]
+          }
+        },
+        "readers": {
+          "description": "Apps whose runs may read this app's repo; '*' means all.",
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "anyOf": [{ "const": "*" }, { "$ref": "#/$defs/dnsLabel" }]
+          }
+        },
+        "credentials": {
+          "description": "Names of credentials registered in the service. Names only, never values.",
+          "type": "array",
+          "uniqueItems": true,
+          "items": { "$ref": "#/$defs/registeredName" }
+        }
+      }
+    },
+    "area": {
+      "title": "Area",
+      "description": "For these paths, ship/build replace the level's teams. apps omitted means every app.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["paths"],
+      "properties": {
+        "apps": { "$ref": "#/$defs/appNames" },
+        "paths": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": { "$ref": "#/$defs/pathGlob" }
+        },
+        "ship": { "$ref": "#/$defs/hostTeams" },
+        "build": { "$ref": "#/$defs/hostTeams" },
+        "maxTier": { "type": "string", "enum": ["approve-merge", "full-review"] }
+      }
+    }
+  }
+}

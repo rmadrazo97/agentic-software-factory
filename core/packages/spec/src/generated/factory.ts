@@ -1,0 +1,133 @@
+/* Generated from schemas/asf.dev/v1alpha1/factory.schema.json by json-schema-to-typescript (pnpm --filter @asf/spec generate). Do not edit. */
+
+/**
+ * A name: a DNS label (a-z, 0-9, -), at most 63 characters.
+ */
+export type DnsLabel = string;
+export type HttpsUrl = string;
+/**
+ * [<pack-alias>:]<name>. A bare name is local.
+ */
+export type Ref = string;
+/**
+ * A capability tier, mapped to a model ID per deployment (.factory/models.yaml).
+ */
+export type Tier = string;
+export type Hostname = string;
+export type Trigger =
+  "backlog" | "schedule" | "request" | "alert" | "ci-failure" | "dependency-update" | "security-update" | "session";
+
+/**
+ * kind: Factory, .factory/factory.yaml (exactly one per factory). Spec: docs/factory-as-code/README.md#factory.
+ */
+export interface Factory {
+  apiVersion: "asf.dev/v1alpha1";
+  kind: "Factory";
+  metadata: Metadata;
+  spec: FactorySpec;
+}
+export interface Metadata {
+  name: DnsLabel;
+}
+export interface FactorySpec {
+  /**
+   * Pack alias -> source. The alias must equal the pack's metadata.name.
+   */
+  packs?: {
+    [k: string]: PackSource;
+  };
+  /**
+   * Policy refs in force. Every local policy file must be listed.
+   */
+  policies?: Ref[];
+  /**
+   * How agents run. 'default' is required.
+   */
+  runners: {
+    default: Runner;
+    [k: string]: Runner;
+  };
+  /**
+   * Who starts work. At least one.
+   */
+  lanes: {
+    [k: string]: Lane;
+  };
+  /**
+   * Applications the factory works on. Omitted: the repo holding .factory/ is the only app.
+   */
+  apps?: {
+    [k: string]: App;
+  };
+}
+export interface PackSource {
+  git: HttpsUrl;
+  /**
+   * A tag vX.Y.Z or a full commit SHA. No branches.
+   */
+  ref: string;
+}
+export interface Runner {
+  harness: Harness;
+  model: Tier;
+  sandbox?: Sandbox;
+  limits?: Limits;
+}
+export interface Harness {
+  /**
+   * A name: a DNS label (a-z, 0-9, -), at most 63 characters.
+   */
+  type: string;
+  /**
+   * An exact version: no range operators.
+   */
+  version: string;
+}
+/**
+ * Defaults: isolation vm, egress package-mirrors.
+ */
+export interface Sandbox {
+  isolation?: "vm" | "gvisor" | "container";
+  egress?: "none" | "package-mirrors" | "open";
+  allowHosts?: Hostname[];
+}
+export interface Limits {
+  maxTurns?: number;
+  maxBudgetUsd?: number;
+  /**
+   * Wall-clock time summed over the run's sandboxes.
+   */
+  timeoutMinutes?: number;
+}
+export interface Lane {
+  /**
+   * @minItems 1
+   */
+  triggers: [Trigger, ...Trigger[]];
+  /**
+   * [<pack-alias>:]<name>. A bare name is local.
+   */
+  agent?: string;
+  /**
+   * [<pack-alias>:]<name>. A bare name is local.
+   */
+  intake?: string;
+  /**
+   * Review budget.
+   */
+  maxOpenPRs?: number;
+}
+export interface App {
+  /**
+   * HTTPS git URL, or '.' for the repo holding .factory/.
+   */
+  repo: "." | HttpsUrl;
+  /**
+   * Subfolder in a monorepo. Default: the repo root.
+   */
+  path?: string;
+  /**
+   * Path to the app's devcontainer.json, relative to the app root.
+   */
+  environment?: string;
+}

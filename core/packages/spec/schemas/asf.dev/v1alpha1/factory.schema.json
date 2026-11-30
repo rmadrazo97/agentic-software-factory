@@ -1,0 +1,222 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://asf.dev/schemas/v1alpha1/factory.schema.json",
+  "title": "Factory",
+  "description": "kind: Factory, .factory/factory.yaml (exactly one per factory). Spec: docs/factory-as-code/README.md#factory.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["apiVersion", "kind", "metadata", "spec"],
+  "properties": {
+    "apiVersion": { "const": "asf.dev/v1alpha1" },
+    "kind": { "const": "Factory" },
+    "metadata": { "$ref": "#/$defs/metadata" },
+    "spec": { "$ref": "#/$defs/factorySpec" }
+  },
+  "$defs": {
+    "dnsLabel": {
+      "description": "A name: a DNS label (a-z, 0-9, -), at most 63 characters.",
+      "type": "string",
+      "pattern": "^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$"
+    },
+    "ref": {
+      "description": "[<pack-alias>:]<name>. A bare name is local.",
+      "type": "string",
+      "pattern": "^([a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?:)?[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$"
+    },
+    "httpsUrl": {
+      "type": "string",
+      "pattern": "^https://[^\\s/?#@]+(/[^\\s?#]*)?$"
+    },
+    "relPath": {
+      "description": "A path relative to the repo or app root: not absolute, no '..' segment.",
+      "type": "string",
+      "minLength": 1,
+      "pattern": "^(?!/)(?!(?:.*/)?\\.\\.(?:/|$))[^\\u0000-\\u001f\\\\]+$"
+    },
+    "tier": {
+      "description": "A capability tier, mapped to a model ID per deployment (.factory/models.yaml).",
+      "type": "string",
+      "pattern": "^tier/[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$"
+    },
+    "hostname": {
+      "type": "string",
+      "maxLength": 253,
+      "pattern": "^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?(\\.[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?)*$"
+    },
+    "trigger": {
+      "type": "string",
+      "enum": ["backlog", "schedule", "request", "alert", "ci-failure", "dependency-update", "security-update", "session"]
+    },
+    "metadata": {
+      "title": "Metadata",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name"],
+      "properties": {
+        "name": { "$ref": "#/$defs/dnsLabel" }
+      }
+    },
+    "factorySpec": {
+      "title": "FactorySpec",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["runners", "lanes"],
+      "properties": {
+        "packs": {
+          "description": "Pack alias -> source. The alias must equal the pack's metadata.name.",
+          "type": "object",
+          "propertyNames": { "$ref": "#/$defs/dnsLabel" },
+          "additionalProperties": { "$ref": "#/$defs/packSource" }
+        },
+        "policies": {
+          "description": "Policy refs in force. Every local policy file must be listed.",
+          "type": "array",
+          "uniqueItems": true,
+          "items": { "$ref": "#/$defs/ref" }
+        },
+        "runners": {
+          "description": "How agents run. 'default' is required.",
+          "type": "object",
+          "required": ["default"],
+          "properties": { "default": { "$ref": "#/$defs/runner" } },
+          "propertyNames": { "$ref": "#/$defs/dnsLabel" },
+          "additionalProperties": { "$ref": "#/$defs/runner" }
+        },
+        "lanes": {
+          "description": "Who starts work. At least one.",
+          "type": "object",
+          "minProperties": 1,
+          "propertyNames": { "$ref": "#/$defs/dnsLabel" },
+          "additionalProperties": { "$ref": "#/$defs/lane" }
+        },
+        "apps": {
+          "description": "Applications the factory works on. Omitted: the repo holding .factory/ is the only app.",
+          "type": "object",
+          "propertyNames": { "$ref": "#/$defs/dnsLabel" },
+          "additionalProperties": { "$ref": "#/$defs/app" }
+        }
+      }
+    },
+    "packSource": {
+      "title": "PackSource",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["git", "ref"],
+      "properties": {
+        "git": { "$ref": "#/$defs/httpsUrl" },
+        "ref": {
+          "description": "A tag vX.Y.Z or a full commit SHA. No branches.",
+          "type": "string",
+          "pattern": "^(v(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)|[0-9a-f]{40})$"
+        }
+      }
+    },
+    "runner": {
+      "title": "Runner",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["harness", "model"],
+      "properties": {
+        "harness": {
+          "title": "Harness",
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["type", "version"],
+          "properties": {
+            "type": {
+              "description": "The name of a harness registered in the deployment.",
+              "$ref": "#/$defs/dnsLabel"
+            },
+            "version": {
+              "description": "An exact version: no range operators.",
+              "type": "string",
+              "pattern": "^[0-9A-Za-z][0-9A-Za-z.+_-]{0,63}$"
+            }
+          }
+        },
+        "model": { "$ref": "#/$defs/tier" },
+        "sandbox": {
+          "title": "Sandbox",
+          "description": "Defaults: isolation vm, egress package-mirrors.",
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "isolation": { "type": "string", "enum": ["vm", "gvisor", "container"] },
+            "egress": { "type": "string", "enum": ["none", "package-mirrors", "open"] },
+            "allowHosts": {
+              "type": "array",
+              "uniqueItems": true,
+              "items": { "$ref": "#/$defs/hostname" }
+            }
+          }
+        },
+        "limits": {
+          "title": "Limits",
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "maxTurns": { "type": "integer", "minimum": 1 },
+            "maxBudgetUsd": { "type": "number", "exclusiveMinimum": 0 },
+            "timeoutMinutes": {
+              "description": "Wall-clock time summed over the run's sandboxes.",
+              "type": "integer",
+              "minimum": 1
+            }
+          }
+        }
+      }
+    },
+    "lane": {
+      "title": "Lane",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["triggers"],
+      "properties": {
+        "triggers": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": { "$ref": "#/$defs/trigger" }
+        },
+        "agent": {
+          "description": "Agent ref. Required unless triggers is only 'session'.",
+          "$ref": "#/$defs/ref"
+        },
+        "intake": {
+          "description": "Skill ref.",
+          "$ref": "#/$defs/ref"
+        },
+        "maxOpenPRs": {
+          "description": "Review budget.",
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "if": {
+        "required": ["triggers"],
+        "properties": { "triggers": { "items": { "const": "session" } } }
+      },
+      "else": { "required": ["agent"] }
+    },
+    "app": {
+      "title": "App",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["repo"],
+      "properties": {
+        "repo": {
+          "description": "HTTPS git URL, or '.' for the repo holding .factory/.",
+          "anyOf": [{ "const": "." }, { "$ref": "#/$defs/httpsUrl" }]
+        },
+        "path": {
+          "description": "Subfolder in a monorepo. Default: the repo root.",
+          "$ref": "#/$defs/relPath"
+        },
+        "environment": {
+          "description": "Path to the app's devcontainer.json, relative to the app root.",
+          "$ref": "#/$defs/relPath"
+        }
+      }
+    }
+  }
+}

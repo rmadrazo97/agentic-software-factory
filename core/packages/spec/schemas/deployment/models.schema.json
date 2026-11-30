@@ -1,0 +1,34 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://asf.dev/schemas/deployment/models.schema.json",
+  "title": "ModelMap",
+  "description": ".factory/models.yaml: the deployment's model map (plan §9, decision D11). Not a spec kind: no envelope. Read from the control repo's protected head; a tier's model ID is write-once (checked at apply, not here).",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["provider", "plan", "tiers"],
+  "properties": {
+    "provider": {
+      "description": "The one model provider, for example anthropic.",
+      "type": "string",
+      "pattern": "^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$"
+    },
+    "plan": {
+      "description": "The provider plan or route, for example seat.",
+      "type": "string",
+      "pattern": "^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$"
+    },
+    "tiers": {
+      "description": "Tier -> exact provider model ID.",
+      "type": "object",
+      "minProperties": 1,
+      "propertyNames": {
+        "type": "string",
+        "pattern": "^tier/[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$"
+      },
+      "additionalProperties": {
+        "type": "string",
+        "pattern": "^[A-Za-z0-9][A-Za-z0-9._:@/-]{0,127}$"
+      }
+    }
+  }
+}

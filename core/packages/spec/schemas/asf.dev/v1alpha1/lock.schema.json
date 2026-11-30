@@ -1,0 +1,50 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://asf.dev/schemas/v1alpha1/lock.schema.json",
+  "title": "FactoryLock",
+  "description": ".factory/factory.lock, written by `factory install`, never edited by hand. One entry per pack. Spec: docs/factory-as-code/README.md#packs.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["lockVersion", "packs"],
+  "properties": {
+    "lockVersion": { "const": 1 },
+    "packs": {
+      "description": "Pack alias (as in factory.yaml) -> pinned source.",
+      "type": "object",
+      "propertyNames": {
+        "type": "string",
+        "pattern": "^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$"
+      },
+      "additionalProperties": { "$ref": "#/$defs/lockedPack" }
+    }
+  },
+  "$defs": {
+    "lockedPack": {
+      "title": "LockedPack",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["git", "ref", "commit", "contentHash"],
+      "properties": {
+        "git": {
+          "type": "string",
+          "pattern": "^https://[^\\s/?#@]+(/[^\\s?#]*)?$"
+        },
+        "ref": {
+          "description": "The ref from factory.yaml: a tag vX.Y.Z or a full commit SHA.",
+          "type": "string",
+          "pattern": "^(v(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)|[0-9a-f]{40})$"
+        },
+        "commit": {
+          "description": "The exact commit the ref resolved to.",
+          "type": "string",
+          "pattern": "^[0-9a-f]{40}$"
+        },
+        "contentHash": {
+          "description": "Hash of the pack's file tree.",
+          "type": "string",
+          "pattern": "^sha256:[0-9a-f]{64}$"
+        }
+      }
+    }
+  }
+}

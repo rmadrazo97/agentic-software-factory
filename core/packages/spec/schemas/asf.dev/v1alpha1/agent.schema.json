@@ -1,0 +1,73 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://asf.dev/schemas/v1alpha1/agent.schema.json",
+  "title": "Agent",
+  "description": "kind: Agent, the YAML frontmatter of .factory/agents/<name>.md or a pack's agents/<name>.md. The Markdown body is the prompt; it is required unless spec.extends is set (checked by the resolve layer, not here). Spec: docs/factory-as-code/README.md#agent.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["apiVersion", "kind", "metadata", "spec"],
+  "properties": {
+    "apiVersion": { "const": "asf.dev/v1alpha1" },
+    "kind": { "const": "Agent" },
+    "metadata": { "$ref": "#/$defs/metadata" },
+    "spec": { "$ref": "#/$defs/agentSpec" }
+  },
+  "$defs": {
+    "dnsLabel": {
+      "description": "A name: a DNS label (a-z, 0-9, -), at most 63 characters.",
+      "type": "string",
+      "pattern": "^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$"
+    },
+    "ref": {
+      "description": "[<pack-alias>:]<name>. A bare name is local.",
+      "type": "string",
+      "pattern": "^([a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?:)?[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$"
+    },
+    "metadata": {
+      "title": "Metadata",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name"],
+      "properties": {
+        "name": { "$ref": "#/$defs/dnsLabel" }
+      }
+    },
+    "agentSpec": {
+      "title": "AgentSpec",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "extends": {
+          "description": "An Agent in a pack (<pack-alias>:<name>). Single parent, one level deep.",
+          "type": "string",
+          "pattern": "^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?:[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$"
+        },
+        "description": {
+          "description": "One line.",
+          "type": "string",
+          "maxLength": 300,
+          "pattern": "^[^\\u0000-\\u001f]*$"
+        },
+        "runner": {
+          "description": "A runner name in factory.yaml. Default: 'default'.",
+          "$ref": "#/$defs/dnsLabel"
+        },
+        "skills": {
+          "description": "Skill refs loaded for this role. Replaces an inherited list.",
+          "type": "array",
+          "uniqueItems": true,
+          "items": { "$ref": "#/$defs/ref" }
+        },
+        "tools": {
+          "description": "Tool and MCP server names registered in the service. Replaces an inherited list.",
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "pattern": "^[a-z0-9]([-_a-z0-9]{0,61}[a-z0-9])?$"
+          }
+        }
+      }
+    }
+  }
+}
