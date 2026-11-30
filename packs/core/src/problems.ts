@@ -6,6 +6,7 @@ export const PACK_RULES = [
   'frontmatter',
   'name-mismatch',
   'empty',
+  'too-large',
   'card-lines',
   'card-sections',
   'vendor-name',

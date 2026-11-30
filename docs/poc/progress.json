@@ -98,7 +98,8 @@
       "id": "4",
       "name": "Harness",
       "wave": "1",
-      "status": "in-progress"
+      "status": "done",
+      "tests": 112
     },
     {
       "id": "5",

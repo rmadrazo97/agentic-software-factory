@@ -23,7 +23,7 @@ export function checkText(file: string, text: string, check: TextCheck, firstLin
   const add = (line: number, rule: PackProblem['rule'], message: string) => problems.push({ file, line, rule, message });
 
   if (Buffer.byteLength(text, 'utf8') > TEXT_FILE_MAX_BYTES) {
-    add(0, 'empty', `larger than ${TEXT_FILE_MAX_BYTES} bytes`);
+    add(0, 'too-large', `larger than ${TEXT_FILE_MAX_BYTES} bytes`);
   }
   if (text.trim().length === 0) add(0, 'empty', 'the text is empty');
 

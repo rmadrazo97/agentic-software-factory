@@ -1,6 +1,6 @@
 # v0.5 Gates build plan
 
-> **Status: v1 — 2026-11-30.** It extends the [v0.1 plan](plan.md) ("v0.1 §n"), and the [v0.2](plan-v0.2.md), [v0.3](plan-v0.3.md) and [v0.4](plan-v0.4.md) plans, and rewrites none. It adds no design: sources are the [roadmap](../08-roadmap.md) (v0.5), [agent requests](../agent-requests/README.md), [code health](../code-health/README.md), the [spec](../factory-as-code/README.md) (merge tiers, built-in lists), [security](../security/README.md) (Solo default, invariant 3), [business](../business/README.md) §1 (T3) and decisions 34, 44, 45 and 46. Its own choices are marked *(ours)*; see §13.
+> **Status: v1 — 2026-11-30.** It extends the [v0.1 plan](plan.md) ("v0.1 §n"), and the [v0.2](plan-v0.2.md), [v0.3](plan-v0.3.md) and [v0.4](plan-v0.4.md) plans, and rewrites none. It adds no design: sources are the [roadmap](../08-roadmap.md), [agent requests](../agent-requests/README.md), [code health](../code-health/README.md), the [spec](../factory-as-code/README.md), [security](../security/README.md) (Solo default, invariant 3), [business](../business/README.md) §1 (T3) and decisions 34, 44, 45 and 46. Its own choices are marked *(ours)*; see §13.
 >
 > **Provisional numbering.** v0.4 is under review. The migration prefix, invariant numbers (38 on), scenario letters ((av) on) and pack paths follow the plans as they read today; V5-0 renumbers them.
 
@@ -25,7 +25,7 @@ factory digest                  # raised per agent; number 8 (health-gate trips)
 | The `diff-coverage` job template, after its short design (§12) | Coverage read from anything but a CI status (v0.1 D3 stands) |
 | The auto-merge **report**: `mergeTiers.autoMerge` is read, "would auto-merge" is recorded with its blockers | A merge with no human, on any path, by any switch. Dependency-update triggers. Levels; clearing `private` (v0.8) |
 
-**New surface, counted (value 1).** One agent tool (`raise`); one action (`close`); one seam method; one migration; one service module (`raise`) and one pure function; six log events; two CI job templates. No new `.factory/` field: four leaves move in the subset table. No `auto-merge` value joins `TIERS`.
+**New surface, counted (value 1).** One agent tool (`raise`); one action (`close`); one seam field; one migration; one service module (`raise`) and one pure function; six log events; two CI job templates. No new `.factory/` field: four leaves move in the subset table. No `auto-merge` value joins `TIERS`.
 
 ## 3. How each part works
 
@@ -42,7 +42,7 @@ factory digest                  # raised per agent; number 8 (health-gate trips)
 |---|---|---|
 | `command {script}` | A fresh sandbox at the app's protected head; `sh -e`, 5-minute limit *(ours)*, no harness, output discarded | Exit code 1 to 125. `0`, `126`, `127`, a signal or a timeout is `unverified` |
 | `run {runId}` | The run log | The run is not the raiser's own and holds a `failed` or `refused` row |
-| `quote {path, commit, quote}` | `Forge.readFile` at a commit on the default branch | The quote is found verbatim |
+| `quote {path, quote}` | `Forge.readProtected`: the protected head only *(ours)* | The quote is found verbatim |
 
 Anything else is `unverified`: admitted and triaged, but never a `needsYou` or digest row, only v0.4's count.
 
@@ -79,7 +79,7 @@ Paths under `core/` unless they start with `packs/`. `sandbox-poc`, `launcher`, 
 | `packages/spec/src/subset-table.ts` | `ceilings.{maxRaisedPerDay, maxOpenRaised}` inert → enforced; `ceilings.tools` refused → enforced for the name `raise`; `mergeTiers.autoMerge` refused → new class `report-only` |
 | `packages/service/src` | New `raise/**` and `gates/automerge*.ts`; changes in `{review,intake,onboard}/**` and `observe/digest*.ts` |
 | `packs/core` | `skills/raise/SKILL.md`; `raise` in the implementer's `tools`; `templates/ci/{code-health,diff-coverage}/**` |
-| The rest | §8, by owner |
+| `mcp`, `harness-claude`, `forge-github`, `cli`, `slack`, `store/src`, `e2e`, `scripts` | §8 |
 
 ## 5. Contract deltas (wave A, one agent, applied first)
 
@@ -100,9 +100,9 @@ All additive to `api` as extended by v0.4 §5.
 
 **`packages/seams/src/`**
 ```ts
-interface Forge { /* unchanged */ requiredChecks(repo: Repo): Promise<string[] | null> }   // null: unreadable, a gap
+interface BranchRules { /* v0.1's four */ requiredChecks: string[] | null }   // null: the forge does not say, a gap
 ```
-`FakeForge` gains it and a `mergeGuard` that throws when `merge` is called on a head with no owner approval. `fake-claude` gains a `raise` case.
+No new `Forge` method. `FakeForge` gains a `mergeGuard` that throws when `merge` is called on a head with no owner approval. `fake-claude` gains a `raise` case.
 
 **`packages/service/src/context.ts`**
 ```ts
@@ -158,7 +158,7 @@ Tests are `inv-NN`; numbers continue v0.4 §7 and are provisional.
 | **V5-1** Store | `packages/store/src/**` | §5's queries | V5-0 | inv-39 concurrency; the one-way trigger; block windows by fake clock |
 | **V5-2** Spec | `packages/spec/src/**` (not `generated/`) | Subset moves, effective fields, gap lines; `validate` notes "report-only" | V5-0 | The unclassified-leaf test. A pack policy can only lower either cap and shrink `tools` (inv-25) |
 | **V5-3** MCP and harness | `packages/mcp/**`, `packages/harness-claude/**` | The `raise` tool; argv | V5-0 | A session token, an ended step, triage and verify cannot raise. Argv snapshots |
-| **V5-4** Forge | `packages/forge-github/**` | `requiredChecks` | V5-0 | `forgeContract`; an unreadable ruleset is `null` |
+| **V5-4** Forge | `packages/forge-github/**` | `BranchRules.requiredChecks` | V5-0 | `forgeContract`; an unreadable ruleset is `null` |
 | **V5-5** CLI and Slack | `packages/cli/**`, `packages/slack/**` | `close`; new fields | V5-0 | No post holds raised text; private is a count |
 | **V5-6** Raise | `packages/service/src/raise/**` | 3.1 to 3.3 | V5-0 | inv-38 to inv-41 on fakes |
 | **V5-7** Gates and review | `packages/service/src/{gates,review}/**` | `autoMergeReport`; the two call points | V5-0 | inv-42, 43, 45, 46: one test per blocker |
@@ -179,7 +179,7 @@ Tests are `inv-NN`; numbers continue v0.4 §7 and are provisional.
 
 After v0.4's (an) to (au), on the fakes with real Postgres:
 - **(av)** A build step raises with a failing script. The item is `checked`, triaged, in `needsYou`; no run exists. `factory accept` starts one; its pull request reports `agent-raised` and merges only on approval.
-- **(aw)** Caps: a second raise in one run, a third in a day, and a fourth open item are each refused with their code and one `raise.cap_hit`. A repeat key adds an occurrence. `close --reason wrong` blocks the key; day 91 admits it.
+- **(aw)** Caps: a second raise in one run, a third in a day and, two days on, a fourth open item are each refused with their code; the two cap refusals write `raise.cap_hit`. A repeat key adds an occurrence. `close --reason wrong` blocks the key; day 91 admits it.
 - **(ax)** A raise with `exit 0` evidence and one with none: both `unverified`, the digest says `unverified: 2` and shows no row. Day 15: both `expired`; a private one stays.
 - **(ay)** `code-health` red, then absent: full review each time. The owner merges over red; number 8 counts one trip, marked.
 - **(az)** A `docs/**` change, all checks green: `would auto-merge: yes` in `status` and the digest; no merge call for 50 ticks; the owner approves and it merges.
@@ -208,7 +208,7 @@ After v0.4's (an) to (au), on the fakes with real Postgres:
 | # | Question | If "no" |
 |---|---|---|
 | CH-1 | Does the comparison step work for Biome and jscpd on this repo, with discovery off and the base config, and how long does it take? | Over 5 minutes: only changed packages. No way to switch discovery off: not a ratchet. jscpd unclear: clones stay report-only |
-| S5-2 | Can the App read the default branch's rulesets? | `requiredChecks` returns `null`; the gap reads "check by hand" |
+| S5-2 | Can the App read the default branch's rulesets? | `requiredChecks` is `null`; the gap reads "check by hand" |
 | DC-1 (design) | The diff-coverage rule: which lines count, the floor, a file absent from the report, a repo with no coverage tool | The plan's assumed rule (3.5) stands; a repo with no coverage keeps `coverage-unknown` |
 
 ## 13. Owner choices

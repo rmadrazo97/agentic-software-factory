@@ -17,6 +17,8 @@ export const KIT_FILES = {
 } as const;
 export type KitPart = keyof typeof KIT_FILES;
 export const STDIN_FILE = 'kit/stdin.yaml';
+/** The last line of triage's fixed stdin text; the masked request follows it to the end of input. */
+export const TRIAGE_REQUEST_MARKER = '----- REQUEST -----';
 
 /** What each step's system-prompt text is made of, in order. `card` and `skill:*` are bodies. */
 export type KitSource = KitPart | 'card' | `skill:${SkillName}`;
