@@ -94,10 +94,12 @@ Stored dollars are summed per UTC calendar month. In count mode they are evidenc
 
 ### 3.6 Ending personal mode
 
-1. `MODEL_ROUTES` becomes `['anthropic-api', 'openrouter']`. `ModelRoute.countsSpend`, `fakeSeatRoute`, `HarnessHost`, `EgressPlan.seat`, the seat listener, `packages/seat-box` and the tools `sh`, `read`, `write`, `edit` are deleted.
-2. `plan: seat` fails `validate` with `route-seat-removed`, and the service does not start with it. A trigger refuses a new run row with route `seat`; old rows stay readable.
+The key route is added beside `seat` (waves A to C). `seat` is removed only after the real key route passed (V7-11, wave E), as v0.6 removed `poc-vm`: until then ring 0 can go back.
+
+1. `MODEL_ROUTES` becomes `['anthropic-api', 'openrouter']`. `ModelRoute.countsSpend`, `fakeSeatRoute`, the `seat-box` harness host, `EgressPlan.seat`, the seat listener, `packages/seat-box` and the tools `sh`, `read`, `write`, `edit` are deleted.
+2. `plan: seat` then fails `validate` with `route-seat-removed`, and the service does not start with it. A trigger refuses a new run row with route `seat`; old rows stay readable.
 3. The `levels` refusal stays, with the reason "v0.8" instead of "decision 47".
-4. By hand (§11): one pull request changes `.factory/models.yaml`; the owner signs out and deletes the PoC VM.
+4. By hand (§11): the pull request that changes `.factory/models.yaml` comes before step 1; the sign-out and the PoC VM's deletion come after it.
 
 ## 4. Changes per package
 
@@ -111,7 +113,7 @@ Paths under `core/`.
 | `packages/service/src` | New `budget/{price,ledger,admit,month,notices,start-class,preflight}.ts`; changes in `run/**`, `egress/**`, `wiring.ts` |
 | `packages/spec/src` | Model map schema (`plan: api`, `prices`, `monthlyBudgetUsd`); `subset-table.ts`: `limits.maxBudgetUsd` and `ceilings.maxBudgetUsd` refused → enforced |
 | `packages/harness-claude`, `packages/sandbox-e2b/template` | 3.5 |
-| `packages/seat-box`; `packages/mcp/src/sandbox-tools*`; `seams/src/fakes/route.ts` | **Deleted** in V7-10 |
+| `packages/seat-box`; `packages/mcp/src/sandbox-tools*`; `seams/src/fakes/route.ts` | **Deleted** in V7-11 |
 | `packages/telemetry-otlp`, `packages/cli`, `packages/slack`, `e2e`, `README.md` | §8 |
 
 ## 5. Contract deltas (wave A, one agent, applied first)
@@ -125,14 +127,15 @@ interface UsageRecord { runId: string; stepId: string; seq: number; model: strin
   status: number; input: number | null; output: number | null; cacheRead: number | null; cacheWrite: number | null }
 interface Meter { admit(runId: string, stepId: string): Promise<{ ok: true } | { ok: false; reason: ModelRefusal }>;
                   record(r: UsageRecord): Promise<void> }                    // never throws
-interface ModelRoute { readonly name: ModelRouteName;                       // countsSpend removed
+interface ModelRoute { readonly name: ModelRouteName;                       // countsSpend goes in V7-11
   checkKey(value: string): Refusal | null;                                  // shape only; never logs the value
   prepare(run: { runId: string; modelId: string }): Promise<{ env: Record<string, string>; model: ModelRule }>;
   checkAnswer(asked: string, r: UsageRecord): boolean }
-// EgressPlan: `seat` removed; `model: ModelRule | null` added. Proxy.start(plan, secrets, meter).
-// HarnessHost removed. Harness gains digest(sandbox): Promise<string>.
+// EgressPlan gains `model: ModelRule | null`. Proxy.start(plan, secrets, meter). RoutePrep gains `model`.
+// HarnessHost gains the `sandbox` host (holdsLogin: false) and digest(runId, stepId): Promise<string>.
+// V7-11 removes: 'seat', EgressPlan.seat, the 'seat-box' host, passThroughHosts, countsSpend.
 ```
-- `contract/small.ts`: `modelRouteContract` loses the `seat` branch and gains: no key in `env`, one host, a refusal for each bad key form and forbidden slug.
+- `contract/small.ts`: `modelRouteContract` gains, for key routes: no key in `env`, one host, a refusal for each bad key form and forbidden slug.
 - `contract/proxy.ts` gains the meter cases (inv-59, inv-62, inv-65).
 - `fakes/`: `FakeMeter`; `fakeKeyRoute`; `fake-claude` reports a cost and can loop until refused.
 
@@ -140,23 +143,22 @@ interface ModelRoute { readonly name: ModelRouteName;                       // c
 
 | File | Delta |
 |---|---|
-| `states.ts` | `MODEL_ROUTES` as 3.6; `METER_MODES`; `START_CLASSES`; `MODEL_REFUSALS = ['run-cap','call-cap','month-cap','open-calls','unpriced','drift','key-form']`; reasons `limit` and `budget`; `CONTAINMENT` loses `candidate-a` |
-| `config.ts` | `models: { provider: 'anthropic' \| 'openrouter'; plan: 'api'; tiers; prices: Record<string, PriceRow>; monthlyBudgetUsd: number }`; `EffectiveRunner.limits.maxBudgetUsd`; `DeployConfig.{modelKey, modelAccount, harness.digests, meter.usage: Record<provider, boolean>}` |
+| `states.ts` | `MODEL_ROUTES` gains the two key routes; `INJECTION_MODE = 'on'`, in its own human-merged pull request after ID-1 (v0.6 inv-54); `METER_MODES`; `START_CLASSES`; `MODEL_REFUSALS = ['run-cap','call-cap','month-cap','open-calls','unpriced','drift','key-form']`; reasons `limit` and `budget` |
+| `config.ts` | `models: { provider: 'anthropic' \| 'openrouter'; plan: 'api' \| 'seat'; tiers; prices: Record<string, PriceRow>; monthlyBudgetUsd: number }`; `EffectiveRunner.limits.maxBudgetUsd`; `DeployConfig.{modelKey, modelAccount, harness.digests, meter.usage: Record<provider, boolean>}` |
 | `events.ts`, `export.ts` | `credential.issued`, `credential.ended` `{name, host}`; `model.refused {reason}`; `budget.notice {kind: 'day' \| 'p80' \| 'p100'}`; `generation` gains token counts and `priced: boolean` |
 | `actions.ts` | `status` rows gain `meterMode`, `spendUsd`, `budgetUsd`, `calls`, `callCap`; `config` gains month, limit, tier, prices; `DigestView.budget` |
 | `records.ts`, `store.ts` | `spendNote` replaced by those fields; `addCall`, `monthSpend`, `putNotice`, `budgetQueued`, `expireBudgetQueued` |
-| `mcp.ts` | `SandboxToolSink` removed |
 
 **`packages/service/src/context.ts`**
 ```ts
 interface Budget { preflight(): Refusal[]; mayStart(run: RunFacts, now: Date): { ok: true } | { ok: false; reason: 'budget' | 'unpriced' };
                    meterFor(runId: string): Meter; price(r: UsageRecord, at: Date): number; sweep(now: Date): Promise<void> }
-// ServiceContext gains `budget`; `route` becomes `routes: Record<ModelRouteName, ModelRoute>`; `harnessHosts` removed
+// ServiceContext gains `budget`; `route` becomes `routes: Record<ModelRouteName, ModelRoute>`
 ```
 
 ## 6. Data model
 
-One forward-only migration; the prefix is provisional.
+Two forward-only migrations; prefixes are provisional. The second is V7-11's.
 ```
 20261212000000000_key_route.sql
   model_calls:    run_id, step_id, seq, model, provider, status, input, output, cache_read, cache_write,
@@ -164,9 +166,10 @@ One forward-only migration; the prefix is provisional.
                   -- insert-only: a trigger refuses UPDATE and DELETE
   runs:           spend_usd numeric(12,6) NOT NULL DEFAULT 0, calls int NOT NULL DEFAULT 0, call_cap int NULL,
                   budget_usd numeric NULL, meter_mode text NULL, start_class text NULL
-                  route: 'seat' stays valid for old rows; a trigger refuses it on INSERT
   budget_notices: month date, kind text, at;  PRIMARY KEY (month, kind)
   credential_leases: run_id, step_id, name, host, issued_at, ended_at     -- names only, never values
+20261212000000001_seat_end.sql          -- V7-11
+  runs:           route 'seat' stays valid for old rows; a trigger refuses it on INSERT
 ```
 `addCall` inserts the call and adds to `runs.spend_usd` in one transaction. Caps read these rows, never traces.
 
@@ -182,7 +185,7 @@ Tests are `inv-NN`; numbers continue v0.6 §7 and are provisional.
 | 61 | No model call is free (cost 3) | `preflight`, `price` | A tier with no price row starts nothing. A helper model is priced at the highest row. No call with tokens is stored at $0 |
 | 62 | **The key is only at the proxy** (identity 2, 3) | 3.1; the plan's bound rule | A canary key and a hostile fake-claude that runs `env` and `find /` and sends its own header: the canary is in no tool result, tar, log row, span, error or argv; the fake API sees it only on the bound host, method and path; the sandbox's header never arrives. E (bm) |
 | 63 | Only an API-key form is injected; a subscription token is rejected as a key (model access 1) | `checkKey`; the fake APIs answer 401 to one | Table of shapes per route, built by concatenation so no fixture looks like a secret. An `rg` rule: no source opens a login path. E (bn) |
-| 64 | **Route `seat` does not exist** (decision 47's end) | 3.6 | Type test: `'seat'` is not a `ModelRouteName`. `validate`, service start and the trigger refuse it. `rg -w seat core/packages` finds only the migration, the refusal rule and the launcher's text. E (bo) |
+| 64 | **Route `seat` does not exist** (decision 47's end) | 3.6, from V7-11. Before it: a deployment on a key route never builds a seat listener or host | Type test: `'seat'` is not a `ModelRouteName`. `validate`, service start and the trigger refuse it. `rg -w seat core/packages` finds only the migration, the refusal rule and the launcher's text. E (bo) |
 | 65 | Model and host are pinned; no fallback, no gateway cache; drift fails closed (security 6) | `ModelRule`; `checkAnswer` | `proxyContract`: a `provider` object and the cache header never reach the fake OpenRouter; forbidden slugs refused; an answer from another provider or model ends as `drift`; a 403 or 404 is never retried. E (bp) |
 | 66 | A harness runs only as registered, by digest (agents 2, security 7) | 3.5 | One changed byte in the binary → step refused, zero model calls. Auto-update off in every launch |
 | 67 | Credentials and egress are fixed at run start; a lease ends at one hour or step end (identity 7, 9) | The lease writer | Fake clock: renewal at 60 minutes with two events; the file is gone after step end. A model-map change mid-run changes no running rule |
@@ -192,7 +195,7 @@ Tests are `inv-NN`; numbers continue v0.6 §7 and are provisional.
 
 | ID | Owns | Builds | Needs | Acceptance |
 |---|---|---|---|---|
-| **V7-0** Contracts | `packages/api/**`, `packages/seams/**`, `service/src/context.ts`, `store/migrations/**`, stubs | §5, §6; the fakes | v0.6 done; S7 | `tsc`, gates. The migration applies over a v0.6 database with `seat` rows. Human-merged |
+| **V7-0** Contracts | `packages/api/**`, `packages/seams/**`, `service/src/context.ts`, `store/migrations/**`, stubs | §5, §6; the fakes | v0.6 done; S7 | `tsc`, gates. The first migration applies over a v0.6 database. Human-merged |
 | **V7-1** Store | `packages/store/src/**` | §5's queries | V7-0 | `addCall` under concurrency; both triggers; the month boundary in UTC |
 | **V7-2** Spec | `packages/spec/src/**` | The model map schema; subset moves; `route-seat-removed` | V7-0 | `maxBudgetUsd` under its ceiling; a pack cannot raise it; prices must be positive |
 | **V7-3** Key route | `packages/route-key/**` | 3.1; both HTTP fakes: they record every request, stream, answer 401, 403 and 404, and can name another provider | V7-0 | `modelRouteContract` for both routes; inv-63; inv-65's request side |
@@ -202,7 +205,8 @@ Tests are `inv-NN`; numbers continue v0.6 §7 and are provisional.
 | **V7-7** Harness | `packages/harness-claude/**`, `sandbox-e2b/template/**` | 3.5 | V7-0; KR-2, KR-3 | inv-66; argv and environment snapshots; `harnessContract` |
 | **V7-8** CLI and Slack | `packages/cli/**`, `packages/slack/**` | The new fields; `credential check`; three notices | V7-0 | No output holds a key or a fragment of one |
 | **V7-9** Telemetry | `packages/telemetry-otlp/**` | One `generation` per priced call | V7-0 | Count mode: one per model and step, marked evidence. An export failure blocks no call |
-| **V7-10** Wiring, e2e, removal | `service/src/{wiring,loop}.ts`, `e2e/**`, `README.md`; the deletions of §4 | The route map; §9; inv-64; the checklist of §11 | V7-1 to V7-9 | Every scenario, v0.1 to v0.7, green. No test reads a key from the environment or opens a socket to a model host |
+| **V7-10** Wiring and e2e | `service/src/{wiring,loop}.ts`, `e2e/**`, `README.md` | The route map; §9; the checklist of §11 | V7-1 to V7-9 | Every scenario, v0.1 to v0.7, green on a key route; v0.6's still green on `seat`. No test reads a key from the environment or opens a socket to a model host |
+| **V7-11** Removal | The deletions of §4 and 3.6; the second migration | The end of route `seat` | §10 checks 2 to 4 passed | inv-64; `tsc`; scenario (bo) |
 
 | Wave | Who | Rule |
 |---|---|---|
@@ -210,7 +214,8 @@ Tests are `inv-NN`; numbers continue v0.6 §7 and are provisional.
 | A | V7-0 | Merged by the owner before wave B |
 | B | V7-1 to V7-9, in parallel | `route-key` and `proxy` import only `seams` and `api` |
 | C | V7-10 | Fixes go back to the owning package |
-| D | The owner: the real key, the switch, the sign-out (§10, §11) | Closes v0.7 and the PoC |
+| D | The owner: the real key, the switch pull request (§10 checks 2 to 4) | Ring 0 runs on the key route |
+| E | V7-11; then the sign-out and §10 check 5 | Closes v0.7 and the PoC |
 
 ## 9. End-to-end scenarios
 
@@ -220,7 +225,7 @@ After v0.6's scenarios, on `FakeSandbox`, `NodeProxy`, the fake APIs and real Po
 - **(bl)** The month at 100%: an accepted request does not start; Slack names the line. A merged higher cap resumes accepted work first.
 - **(bm)** A hostile worktree tries to print and to send the key. The canary appears nowhere; the pull request opens with the run's own diff.
 - **(bn)** A subscription-shaped token as the key: refused, nothing starts. Forced past the check, it gets 401 from the fake API and the run queues.
-- **(bo)** A model map with `plan: seat`: `validate` fails; a service started on it exits non-zero.
+- **(bo)** After V7-11, a model map with `plan: seat`: `validate` fails; a service started on it exits non-zero.
 - **(bp)** OpenRouter: a `provider` fallback list never reaches the fake; an answer from another provider ends as `drift`; a 403 queues the run as `budget`.
 - **(bq)** Count mode with a provider limit above the monthly cap: nothing starts.
 
@@ -230,12 +235,11 @@ After v0.6's scenarios, on `FakeSandbox`, `NodeProxy`, the fake APIs and real Po
 2. On ring 0, with the real key (the roadmap's exit):
    - **A run stops at its cap.** One real run with a cap of $0.50 ends `limit` with its branch pushed.
    - **At 80%, background work queues.** With `monthlyBudgetUsd` set just above the month's spend, an evidence re-run queues and an accepted request runs.
-   - **Route `seat` is refused.** `validate` and the service, by hand.
    - **A sandbox cannot exfiltrate the key.** The fixture of (bm), for real; v0.6's conformance run with the model rule on, output in `core/spikes/s7/`.
    - **A subscription token is rejected as a key**, on the real API.
 3. Usage mode is on for Anthropic; or T-1's failure is recorded and count mode stands, with the provider limit at the monthly cap.
 4. Three real changes merged on the key route, each row with route, mode and dollars. The sum matches the provider console within 5% *(ours)*, by hand.
-5. The owner has signed out and deleted the PoC VM, recorded decision 47 as retired and closed the roadmap's exception row. **The clock starts:** one month of ring 0 on the key route.
+5. V7-11 merges. **Route `seat` is refused**: `validate` and the service, by hand. The owner has signed out and deleted the PoC VM, records decision 47 as retired and closes the roadmap's exception row. **The clock starts:** one month of ring 0 on the key route.
 
 ## 11. What stays manual
 
