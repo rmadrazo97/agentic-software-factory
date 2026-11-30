@@ -200,6 +200,8 @@ Business only. No design waits on these; some block a first paid install.
 17. Published prices: on the site, or by proposal only?
 18. Channel: direct, or listed where small firms already buy outside talent?
 19. Pilot capacity: how many pilots can one operator take, given one onboarding at a time (operator model)?
+20. Is a shadowed production line priced on its own, or part of onboarding and the retainer ([shadowing](../shadowing/README.md))?
+21. Do we decline a client who will not sign the shadowing purpose-limit term ([shadowing](../shadowing/README.md))?
 
 **Team**
 1. Solo at launch? First hire: when, and factory engineer or engagement lead (vision §11; operator model)?
