@@ -1,0 +1,44 @@
+import type { Refusal } from './types.js';
+
+/** `Sandbox.create` refused: a fail-closed check failed (leftover process, host reachable, mount). */
+export class SandboxRefused extends Error {
+  override readonly name = 'SandboxRefused';
+  constructor(readonly refusals: Refusal[]) {
+    super(`sandbox refused: ${refusals.map((r) => r.rule).join(', ')}`);
+  }
+}
+
+/** Any other sandbox failure (transport down, unknown handle, bad tar). `code` is a fixed code. */
+export class SandboxError extends Error {
+  override readonly name = 'SandboxError';
+  constructor(
+    readonly code: 'unknown-handle' | 'transport' | 'bad-tar' | 'refused-binary' | 'internal',
+    message: string,
+  ) {
+    super(message);
+  }
+}
+
+export const FORGE_ERROR_CODES = [
+  'refused-branch',
+  'head-moved',
+  'not-fast-forward',
+  'head-mismatch',
+  'not-mergeable',
+  'bad-token',
+  'not-found',
+  'rate-limited',
+  'unavailable',
+] as const;
+export type ForgeErrorCode = (typeof FORGE_ERROR_CODES)[number];
+
+/** A forge refusal or failure. Callers decide on `code`; `message` is fixed text, never a token. */
+export class ForgeError extends Error {
+  override readonly name = 'ForgeError';
+  constructor(
+    readonly code: ForgeErrorCode,
+    message: string,
+  ) {
+    super(message);
+  }
+}

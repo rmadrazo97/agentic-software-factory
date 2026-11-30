@@ -1,0 +1,129 @@
+// The `claude` contract (plan §6, invariant 3). Shared by harness-claude (via seams), the
+// launcher and the harness contract suite, so the closed argv set has one definition.
+// *(S0)* marks a value spike S0 must confirm; change it here only, as a wave-0 change.
+import type { StepKind } from './steps.js';
+import { STEP_LIMITS } from './steps.js';
+
+export const CLAUDE_HARNESS_TYPE = 'claude-code';
+
+/** The MCP server name in every generated `--mcp-config`, and the one tool it serves. */
+export const MCP_SERVER_NAME = 'factory';
+export const GET_STEP_INPUT_TOOL = 'get_step_input';
+/** The tool's name as `claude` sees it (in `--allowedTools`). */
+export const GET_STEP_INPUT_TOOL_ID = `mcp__${MCP_SERVER_NAME}__${GET_STEP_INPUT_TOOL}`;
+/** HTTP path of the MCP door (streamable HTTP transport) on its loopback port. */
+export const MCP_PATH = '/mcp';
+
+/** *(S0 question 1)* The permission mode for every step. Never `bypassPermissions`. */
+export const CLAUDE_PERMISSION_MODE = 'dontAsk';
+/** *(S0 question 1)* Nobody answers prompts: anything that would prompt is denied. */
+export const CLAUDE_PERMISSION_PROMPTS = 'none';
+
+/** Per step kind: `--tools`, `--allowedTools` (null: flag absent), whether the `factory` MCP server is configured, turns. */
+export const STEP_TOOLS: Readonly<
+  Record<StepKind, { tools: readonly string[]; allowedTools: readonly string[] | null; mcp: boolean; maxTurns: number | 'limits' }>
+> = {
+  triage: { tools: [], allowedTools: null, mcp: false, maxTurns: STEP_LIMITS.triageTurns },
+  build: {
+    tools: ['Read', 'Grep', 'Glob', 'Edit', 'Write', 'Bash'],
+    allowedTools: ['Read', 'Grep', 'Glob', 'Edit', 'Write', 'Bash', GET_STEP_INPUT_TOOL_ID],
+    mcp: true,
+    maxTurns: 'limits',
+  },
+  fix: {
+    tools: ['Read', 'Grep', 'Glob', 'Edit', 'Write', 'Bash'],
+    allowedTools: ['Read', 'Grep', 'Glob', 'Edit', 'Write', 'Bash', GET_STEP_INPUT_TOOL_ID],
+    mcp: true,
+    maxTurns: 'limits',
+  },
+  verify: {
+    tools: ['Read', 'Grep', 'Glob'],
+    allowedTools: ['Read', 'Grep', 'Glob', GET_STEP_INPUT_TOOL_ID],
+    mcp: true,
+    maxTurns: STEP_LIMITS.verifyTurns,
+  },
+};
+
+/** Boolean flags every step argv carries. */
+export const CLAUDE_STEP_SWITCHES = ['-p', '--no-session-persistence', '--strict-mcp-config'] as const;
+
+/** Valued flags every step argv carries, with their fixed value where there is one (null: per step). */
+export const CLAUDE_STEP_OPTIONS = {
+  '--output-format': 'json',
+  '--permission-mode': CLAUDE_PERMISSION_MODE,
+  '--permission-prompts': CLAUDE_PERMISSION_PROMPTS,
+  '--setting-sources': 'user',
+  '--mcp-config': null,
+  '--append-system-prompt-file': null,
+  '--max-turns': null,
+  '--model': null,
+  '--json-schema': null,
+  '--tools': null,
+  '--allowedTools': null,
+} as const;
+
+/** Flags never passed, by any step or by the launcher (§6). Also any flag not in the closed set. */
+export const CLAUDE_NEVER_FLAGS = [
+  '--bare',
+  '--dangerously-skip-permissions',
+  '--allow-dangerously-skip-permissions',
+  '--resume',
+  '-r',
+  '--continue',
+  '-c',
+  '--fork-session',
+  '--add-dir',
+  '--settings',
+  '--agents',
+  '--agent',
+  '--plugin-dir',
+  '--plugin-url',
+  '--system-prompt',
+  '--system-prompt-file',
+  '--permission-prompt-tool',
+] as const;
+/** Values never passed to `--permission-mode`. */
+export const CLAUDE_NEVER_PERMISSION_MODES = ['bypassPermissions'] as const;
+
+/**
+ * Variables that move billing or identity silently (model access). A run refuses to start if any
+ * is set on the host (one refusal each); the launcher clears them from the child and prints them.
+ */
+export const CLAUDE_CLEAR_LIST = [
+  'ANTHROPIC_API_KEY',
+  'ANTHROPIC_AUTH_TOKEN',
+  'ANTHROPIC_BASE_URL',
+  'CLAUDE_CODE_OAUTH_TOKEN',
+  'CLAUDE_CODE_USE_BEDROCK',
+  'CLAUDE_CODE_USE_VERTEX',
+  'CLAUDE_CODE_USE_FOUNDRY',
+  'OPENAI_API_KEY',
+  'CODEX_API_KEY',
+  'GEMINI_API_KEY',
+  'OPENROUTER_API_KEY',
+] as const;
+
+/** *(S0 question 3)* The auto-update switch set in every step's environment. */
+export const CLAUDE_AUTOUPDATE_ENV = { DISABLE_AUTOUPDATER: '1' } as const;
+
+/** The only variables a step's environment may hold (§6): `HOME`, `PATH`, `LANG` and the auto-update switch. */
+export const HARNESS_ENV_KEYS = ['HOME', 'PATH', 'LANG', ...Object.keys(CLAUDE_AUTOUPDATE_ENV)] as readonly string[];
+
+/** `claude --version` prints e.g. `2.1.332 (Claude Code)`; the pin is the leading semver. */
+export const CLAUDE_VERSION_RE = /^\s*(\d+\.\d+\.\d+)(?:[\s(]|$)/;
+export function parseClaudeVersion(stdout: string): string | null {
+  return CLAUDE_VERSION_RE.exec(stdout)?.[1] ?? null;
+}
+
+/** Flags the launcher (`factory start`) passes to the owner's interactive `claude` (§10). No `-p`, no permission flag. */
+export const LAUNCHER_FLAGS = ['--mcp-config', '--strict-mcp-config', '--append-system-prompt-file'] as const;
+
+/** The generated `--mcp-config` file for a step with MCP (`token` is a run or session token). */
+export function mcpConfigFor(i: { url: string; token: string } | null): { mcpServers: Record<string, unknown> } {
+  if (!i) return { mcpServers: {} };
+  return {
+    mcpServers: {
+      [MCP_SERVER_NAME]: { type: 'http', url: i.url, headers: { Authorization: `Bearer ${i.token}` } },
+    },
+  };
+}
