@@ -2,7 +2,7 @@
 
 > **Status: v1 — 2026-11-30.** It extends the [v0.1 plan](plan.md) and the [v0.2](plan-v0.2.md) to [v0.7](plan-v0.7.md) plans, and rewrites none. It adds no design: sources are the [roadmap](../08-roadmap.md), [onboarding](../onboarding/README.md), [delivery](../delivery/README.md), [value](../value/README.md), [operator model](../operator-model/README.md), [compliance](../compliance/README.md), [signals](../signals/README.md), [runtime](../runtime/README.md), [identity](../identity/README.md), [cost](../cost/README.md), [agents](../agents/README.md), [business](../business/README.md) and decisions 16, 36 to 38, 49 to 52, 56, C1 to C5 and K1. Its own choices are marked *(ours)*; see §13.
 >
-> **Provisional numbering.** v0.6 and v0.7 are not final. The migration prefix (`20261219…`, after v0.7's `20261212…`), invariants (69 on, after v0.7's 68) and scenarios ((br) on, after v0.7's (bq)) follow the plans as they read today; V8-0 renumbers them.
+> **Numbering (provisional).** Checked against the v0.7 plan as it reads on 2026-11-30: its migrations are `20261206…`, its invariants end at 69 and its scenarios at (bq). So this plan's migration prefix (`20261207…`), invariants (70 on) and scenarios ((br) on) stand; V8-0 renumbers them if v0.7 moves.
 >
 > **Build limit.** No test touches a cloud account, a real tracker, Langfuse or a model. Code is proven on fakes and contract suites. The real account is spike S8 and wave D.
 >
@@ -143,13 +143,13 @@ interface DumpStore { put(name: string, data: Readable): Promise<void>; latest()
 
 Two forward-only migrations; prefixes are provisional.
 ```
-20261219000000000_launch.sql
+20261207000000000_launch.sql
   item_refs:     key PK, tracker_id, app, requester uuid NULL, gated boolean, event_kind NULL, created_at
   tracker_cursor, replay_sets (id, runner, items jsonb, fixed_at), replay_results (set_id, item, runner, n, passed, usd)
   ops_state:     restore_checked_at, last_dump_at, last_offered_release, offered_at
   runs:          trigger CHECK widened; replay_set_id NULL
   run_log, run_steps: actor columns rewritten to person_ids.opaque_id
-20261219000000001_items_out.sql         -- V8-14, after the export
+20261207000000001_items_out.sql         -- V8-14, after the export
   work_items:    title, request text and login dropped; a trigger refuses text on INSERT
 ```
 
@@ -159,21 +159,21 @@ Tests are `inv-NN`; numbers continue v0.7 §7 and are provisional.
 
 | # | Invariant | Test |
 |---|---|---|
-| 69 | **Items live in the tracker.** The service stores no item title or text beyond the approved brief (decision 56's end) | Schema test: no text column on `item_refs` or `work_items`. E (br) |
-| 70 | An item no level-holder created starts only triage, on any trigger, and its fix never auto-merges (signals 1) | Table: author × trigger × path. Unknown author fails closed. E (bs) |
-| 71 | A run reads the approved brief, never raw item text (signals 2) | Type test: only `triage` imports `rawText`. A canary in an issue body is in no step input, tar or span |
-| 72 | The service stamps the key and never completes an item (signals 3) | `trackerContract`; `Refs:` only, never a closing keyword. E (br), (bt) |
-| 73 | The heartbeat has at most eight numbers, each with its count, the same rule on both sides, and no per-person row (delivery) | Property test on random weeks. Under three reviewers 4 and 7 are absent. Schema: no person key |
-| 74 | With no active owner of `.factory/**`, nothing auto-merges (delivery 1) | Fake clock on both sides of 8 weeks; an empty `CODEOWNERS`. E (by) |
-| 75 | No run computes, writes or merges a value file; the three words follow the table | Synthetic series with a known change: all three words. E (ca) |
-| 76 | An app starts only the triggers a person merged; denied paths never reach a sandbox; a secret in history blocks the onboarding pull request | Level fixtures 1 to 4. A tar of the checkout holds no denied path. E (bu) |
-| 77 | A person acts at their level from host teams; missing data means non-member | Table: team × action. Forge down → refused. E (bv) |
-| 78 | A run gets only the credentials listed for its app, each bound to host, method and path; none is a production credential (identity 5, decision 7) | `proxyContract` with two apps and two canaries. An unregistered name fails apply |
-| 79 | A replay publishes nothing, has no `raise`, waits behind live work and is graded only by the service with held-out tests (agents 3, 4) | `FakeForge` records zero writes. E (bx) |
-| 80 | An event item is built from fixed fields only (decision 50) | Hostile text in a check name, branch and advisory title: none reaches the item body or a brief. E (bw) |
-| 81 | No dump leaves the host in clear, and no lane but `session` starts before a restore check passes (runtime) | `FakeDumpStore` receives only `age` headers. E (bz) |
-| 82 | Kill works at run, app and factory; a page is sent only after the service has stopped the run, and to both destinations | An app kill leaves the other app's step alive. One destination down: the other still gets it |
-| 83 | Every host session the hook sees is recorded; nothing of ours reaches two clients (operator 1, 3) | Structural: `DeployConfig` holds one organisation and no central endpoint. E (cb) |
+| 70 | **Items live in the tracker.** The service stores no item title or text beyond the approved brief (decision 56's end) | Schema test: no text column on `item_refs` or `work_items`. E (br) |
+| 71 | An item no level-holder created starts only triage, on any trigger, and its fix never auto-merges (signals 1) | Table: author × trigger × path. Unknown author fails closed. E (bs) |
+| 72 | A run reads the approved brief, never raw item text (signals 2) | Type test: only `triage` imports `rawText`. A canary in an issue body is in no step input, tar or span |
+| 73 | The service stamps the key and never completes an item (signals 3) | `trackerContract`; `Refs:` only, never a closing keyword. E (br), (bt) |
+| 74 | The heartbeat has at most eight numbers, each with its count, the same rule on both sides, and no per-person row (delivery) | Property test on random weeks. Under three reviewers 4 and 7 are absent. Schema: no person key |
+| 75 | With no active owner of `.factory/**`, nothing auto-merges (delivery 1) | Fake clock on both sides of 8 weeks; an empty `CODEOWNERS`. E (by) |
+| 76 | No run computes, writes or merges a value file; the three words follow the table | Synthetic series with a known change: all three words. E (ca) |
+| 77 | An app starts only the triggers a person merged; denied paths never reach a sandbox; a secret in history blocks the onboarding pull request | Level fixtures 1 to 4. A tar of the checkout holds no denied path. E (bu) |
+| 78 | A person acts at their level from host teams; missing data means non-member | Table: team × action. Forge down → refused. E (bv) |
+| 79 | A run gets only the credentials listed for its app, each bound to host, method and path; none is a production credential (identity 5, decision 7) | `proxyContract` with two apps and two canaries. An unregistered name fails apply |
+| 80 | A replay publishes nothing, has no `raise`, waits behind live work and is graded only by the service with held-out tests (agents 3, 4) | `FakeForge` records zero writes. E (bx) |
+| 81 | An event item is built from fixed fields only (decision 50) | Hostile text in a check name, branch and advisory title: none reaches the item body or a brief. E (bw) |
+| 82 | No dump leaves the host in clear, and no lane but `session` starts before a restore check passes (runtime) | `FakeDumpStore` receives only `age` headers. E (bz) |
+| 83 | Kill works at run, app and factory; a page is sent only after the service has stopped the run, and to both destinations | An app kill leaves the other app's step alive. One destination down: the other still gets it |
+| 84 | Every host session the hook sees is recorded; nothing of ours reaches two clients (operator 1, 3) | Structural: `DeployConfig` holds one organisation and no central endpoint. E (cb) |
 
 ## 8. Work packages
 
@@ -182,15 +182,15 @@ Tests are `inv-NN`; numbers continue v0.7 §7 and are provisional.
 | **V8-0** Contracts | `api/**`, `seams/**`, `service/src/context.ts`, first migration, scaffolds | §5, §6, the fakes | `tsc`, gates. Human-merged |
 | **V8-1** Store | `packages/store/src/**` | §5's queries; the opaque-ID rewrite | The migration applies over a v0.7 database; `forgetPerson` leaves log rows |
 | **V8-2** Spec | `packages/spec/src/**` | The subset moves of §4 | A pack cannot widen `levels`, `triggers` or `credentials` |
-| **V8-3** Tracker adapter | `packages/tracker-github/**` | 3.2 on the fake server | `trackerContract`; inv-72 |
-| **V8-4** Items and events | `service/src/{items,events}/**` | The gate, the poll, `sre`'s three kinds, the export | inv-69 to inv-71, inv-80 |
-| **V8-5** Heartbeat | `packages/heartbeat/**` | 3.4's script, all modes | inv-73; inv-75's table; a hand-counted fixture week |
-| **V8-6** Value and digest | `service/src/{value,digest,gates}/**` | The value pull requests, the block, the miss line, the no-owner rule | inv-74, inv-75 |
-| **V8-7** Onboarding | `service/src/onboard/**`, `packs/core/**` | 3.5's steps, levels, `sre` card | inv-76; a red baseline still onboards |
-| **V8-8** People | `service/src/people/**` | Levels from teams, the listener rule | inv-77 |
-| **V8-9** Credentials and control | `service/src/{credentials,control}/**`, `packages/proxy/**` | The registry, app kill | inv-78, inv-82's kill half; inv-62 still green |
-| **V8-10** Replay | `service/src/replay/**` | Set, runs, grader, table | inv-79; the 80% rule queues it |
-| **V8-11** Operations | `service/src/ops/**`, `deploy/**`, `Dockerfile` | Dump, restore, health, pages, hook, Node 24 | inv-81 to inv-83; the Compose structural test of inv-57 |
+| **V8-3** Tracker adapter | `packages/tracker-github/**` | 3.2 on the fake server | `trackerContract`; inv-73 |
+| **V8-4** Items and events | `service/src/{items,events}/**` | The gate, the poll, `sre`'s three kinds, the export | inv-70 to inv-72, inv-81 |
+| **V8-5** Heartbeat | `packages/heartbeat/**` | 3.4's script, all modes | inv-74; inv-76's table; a hand-counted fixture week |
+| **V8-6** Value and digest | `service/src/{value,digest,gates}/**` | The value pull requests, the block, the miss line, the no-owner rule | inv-75, inv-76 |
+| **V8-7** Onboarding | `service/src/onboard/**`, `packs/core/**` | 3.5's steps, levels, `sre` card | inv-77; a red baseline still onboards |
+| **V8-8** People | `service/src/people/**` | Levels from teams, the listener rule | inv-78 |
+| **V8-9** Credentials and control | `service/src/{credentials,control}/**`, `packages/proxy/**` | The registry, app kill | inv-79, inv-83's kill half; inv-62 still green |
+| **V8-10** Replay | `service/src/replay/**` | Set, runs, grader, table | inv-80; the 80% rule queues it |
+| **V8-11** Operations | `service/src/ops/**`, `deploy/**`, `Dockerfile` | Dump, restore, health, pages, hook, Node 24 | inv-82 to inv-84; the Compose structural test of inv-57 |
 | **V8-12** Kit | `kit/**`, `scripts/promote.sh`, `ops/**` | 3.3, 3.6's rings, 3.7 | `release-mark.mjs` on `FakeTracker`; `actionlint`; every action pinned |
 | **V8-13** Doors | `cli`, `mcp`, `slack` | `replay`, `kill --app`, the new digest fields | One catalogue; no output names a person |
 | **V8-14** Wiring, e2e, removal | `service/src/wiring.ts`, `e2e/**`, second migration, `README.md` | §9; the export; decision 56's end | Every scenario, v0.1 to v0.8, green |
