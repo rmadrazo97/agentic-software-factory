@@ -20,7 +20,7 @@ The **inputs** of our research. One record per source, each with a permanent ID 
 | 3 | *AI Software Factory Deep Dive* (your Gemini chat) | ⏳ not shared; see [../inbox.md](../inbox.md) |
 | 8 | Langfuse loop diagram | Redrawn inside [S-034](social/langfuse-annabell-schaefer-build-a-simple-agent-software-factory.md) |
 
-## Talks and videos (`talks/`), 16
+## Talks and videos (`talks/`), 17
 
 | ID | Source | Status | Agenda |
 |---|---|---|---|
@@ -40,8 +40,9 @@ The **inputs** of our research. One record per source, each with a permanent ID 
 | S-140 | [Software Is Changing (Again) / "Software in the era of AI" (Andrej Karpathy, YC AI Startup School): the autonomy slider and the generation–verification loop](talks/learning-karpathy-software-3-autonomy-slider.md) | 🟡 | Q22 |
 | S-370 | [How to build an MVP (Michael Seibel, YC Startup Library) + "YC's essential startup advice"](talks/newprod-discover-yc-seibel-how-to-build-an-mvp.md) | ✅ | Q29 |
 | S-454 | [Where McKinsey—and Consulting—Go From Here (HBR IdeaCast, episode 1060)](talks/operator-a-hbr-ideacast-sternfels-mckinsey-agents-and-outcomes.md) | ✅ | Q32 |
+| S-500 | [Running data-driven evaluations of AI engineering tools (Engineering Enablement podcast, episode 92)](talks/value-a-dx-podcast-data-driven-evaluations-of-ai-engineering-tools.md) | ✅ | Q15 |
 
-## Articles, blog posts and guides (`articles/`), 129
+## Articles, blog posts and guides (`articles/`), 132
 
 | ID | Source | Status | Agenda |
 |---|---|---|---|
@@ -174,8 +175,11 @@ The **inputs** of our research. One record per source, each with a permanent ID 
 | S-460 | [Kaseya VSA supply-chain ransomware (July 2021): DIVD "Kaseya VSA Limited Disclosure", Kaseya "Incident Overview & Technical Details", CISA-FBI guidance (+ joint advisory AA22-131A "Protecting Against Cyber Threats to Managed Service Providers and their Customers")](articles/operator-b-kaseya-vsa-2021-and-cisa-msp-advisory.md) | 🟡 | Q32 |
 | S-461 | [Microsoft Azure "Advancing safe deployment practices" (+ CrowdStrike "External Technical Root Cause Analysis — Channel File 291")](articles/operator-b-azure-safe-deployment-and-crowdstrike-staged-content.md) | 🟡 | Q32 |
 | S-462 | [Google SRE book, chapter 11 "Being On-Call" (+ Increment, "On-call at any size")](articles/operator-b-google-sre-on-call-and-increment-on-call-at-any-size.md) | 🟡 | Q16, Q32 |
+| S-504 | [Outcome-based pricing for AI agents (+ "Outcomemaxxing")](articles/value-b-sierra-outcome-based-pricing-and-outcomemaxxing.md) | ✅ | Q15 |
+| S-507 | [How Nubank refactors millions of lines of code to improve engineering efficiency with Devin (+ "Devin's 2025 Performance Review")](articles/value-b-devin-nubank-case-study-and-annual-review.md) | ✅ | Q15 |
+| S-508 | [Analyst and press signals on AI cost variance and ROI: Gartner's "Inference Paradox" (agentic cost per workflow up >5× through 2028), "CFOs Need to Rethink the ROI of AI Investments", "GenAI cost per resolution will exceed offshore human agent costs by 2030", and Fortune on Uber's AI coding spend](articles/value-b-gartner-inference-paradox-cfo-roi-and-uber-ai-spend.md) | 🟡 | Q15 |
 
-## Papers (`papers/`), 52
+## Papers (`papers/`), 60
 
 | ID | Source | Status | Agenda |
 |---|---|---|---|
@@ -231,6 +235,14 @@ The **inputs** of our research. One record per source, each with a permanent ID 
 | S-437 | [Generative AI Vendor Risk Assessment Guide (+ CSA, "Revamping Third-Party Vendor Assessments for the Age of Large Language Models")](papers/comply-b-fsisac-genai-vendor-risk-assessment-guide.md) | ✅ | Q18 |
 | S-446 | [Doe v. GitHub, Inc., No. 24-7700 (9th Cir. Sept. 16, 2026) (opinion)](papers/legal-doe-v-github-ninth-circuit-dmca-2026.md) | ✅ | Q7 |
 | S-448 | [LiCoEval: Evaluating LLMs on License Compliance in Code Generation](papers/legal-licoeval-llm-licence-compliance-copyleft.md) | ✅ | Q7 |
+| S-496 | [How much does AI impact development speed? An enterprise-based randomized controlled trial](papers/value-a-google-rct-ai-development-speed-2024.md) | ✅ | Q15 |
+| S-497 | [The Effects of Generative AI on High-Skilled Work: Evidence from Three Field Experiments with Software Developers](papers/value-a-cui-copilot-three-field-experiments.md) | 🟡 | Q15 |
+| S-498 | [Inferring causal impact using Bayesian structural time-series models (+ the CausalImpact R package documentation)](papers/value-a-google-causalimpact-bayesian-structural-time-series.md) | 🟡 | Q15 |
+| S-499 | [Interrupted time series regression for the evaluation of public health interventions: a tutorial](papers/value-a-interrupted-time-series-tutorial-2017.md) | ✅ | Q15 |
+| S-501 | [Bayesian Data Analysis in Empirical Software Engineering Research](papers/value-a-bayesian-data-analysis-in-empirical-se.md) | 🟡 | Q15 |
+| S-502 | [A/B Testing Intuition Busters: Common Misunderstandings in Online Controlled Experiments](papers/value-a-kohavi-ab-testing-intuition-busters-2022.md) | ✅ | Q15 |
+| S-505 | [DORA ROI of AI-assisted Software Development (v. 2026.1)](papers/value-b-dora-roi-of-ai-assisted-software-development-2026.md) | ✅ | Q15 |
+| S-506 | [The Total Economic Impact™ of GitLab Duo Agent Platform (Forrester Consulting, commissioned by GitLab) + Forrester "Methodologies: Total Economic Impact"](papers/value-b-forrester-tei-gitlab-duo-agent-platform.md) | ✅ | Q15 |
 
 ## Social posts (X, Hacker News) (`social/`), 8
 
@@ -245,7 +257,7 @@ The **inputs** of our research. One record per source, each with a permanent ID 
 | S-165 | [Top AI Papers of the Week (DAIR.AI, 2026-11-29)](social/dair-ai-top-papers-week-2026-11-29.md) | ✅ | Q8, Q22, Q23 |
 | S-183 | [Thariq on X: "my favorite way to use Claude Code to build large features is spec based" (interview-me prompt)](social/elicit-thariq-interview-me-spec-x-post.md) | ✅ | Q1 |
 
-## Platforms and repositories (`platforms/`), 255
+## Platforms and repositories (`platforms/`), 268
 
 | ID | Source | Status | Agenda |
 |---|---|---|---|
@@ -504,6 +516,19 @@ The **inputs** of our research. One record per source, each with a permanent ID 
 | S-482 | [OpenAI "Sign in with ChatGPT": quickstart, "ChatGPT plan usage in your open-source app", "Self-hosted VMs", "Preview limitations" (+ cookbook "Integrating Sign in with ChatGPT in your open-source app")](platforms/terms-subs-openai-sign-in-with-chatgpt-plan-usage.md) | 🟡 | Q14 |
 | S-483 | [GitHub: Terms of Service (account requirements, machine accounts), Copilot seats and AI-credit billing, Copilot CLI in GitHub Actions (PAT vs `GITHUB_TOKEN`), and Copilot SDK authentication (per-user OAuth, server-to-server, BYOK)](platforms/terms-subs-github-copilot-seats-credits-machine-accounts-sdk-auth.md) | 🟡 | Q14 |
 | S-484 | [Google: Gemini CLI "License, Terms of Service, and Privacy Notices", "Quotas and pricing" and "Authentication" docs, the Gemini CLI → Antigravity CLI transition post, and the Google Antigravity Additional Terms of Service](platforms/terms-subs-google-gemini-cli-antigravity-terms-quotas.md) | 🟡 | Q14 |
+| S-485 | [OpenRouter Terms of Service (31 Aug 2026), Enterprise Terms of Service (22 Jun 2026) and Privacy Policy: Model Terms flow-down, organisations, resale and liability](platforms/terms-or-openrouter-terms-enterprise-terms-model-terms-flowdown-resale.md) | 🟡 | Q14 |
+| S-486 | [OpenRouter data handling: Data Processing Agreement (26 Aug 2026), "Data Collection", "Provider Logging", "Zero Data Retention", "In-Region Routing", "Input & Output Logging" docs and the Trust Center](platforms/terms-or-openrouter-dpa-data-policies-zdr-in-region-subprocessors.md) | 🟡 | Q14 |
+| S-487 | [OpenRouter routing docs: "Provider Routing", "Model Fallbacks", "Latest Model Resolution", "Auto Exacto", "How OpenRouter Routes Traffic Between Providers", "Prompt Caching", "Response Caching" and "Presets" (+ Claude endpoint list from the models API)](platforms/terms-or-openrouter-provider-routing-fallbacks-pinning-and-caching.md) | ✅ | Q14 |
+| S-488 | [OpenRouter account controls and pricing: "BYOK", "Workspaces", "Workspace Budgets", "Guardrails", "Spend Controls", "Capping Shared Agent Keys", "Workload Identity Federation", "Management API Keys", "Security settings", "Organization Management", the Pricing page and FAQ](platforms/terms-or-openrouter-byok-workspaces-budgets-key-limits-and-pricing.md) | ✅ | Q14 |
+| S-489 | [Coding agents on OpenRouter: OpenRouter's "OpenAI Compatibility", "Claude Code", "Bring your own subscription", "OpenCode" and "Deploy Coding Agents" guides + Claude Code docs "Other LLM gateways" and "Connect Claude Code to an LLM gateway"](platforms/terms-or-coding-agents-on-openrouter-claude-code-gateway-and-subscription-passthrough.md) | ✅ | Q14 |
+| S-490 | [Agent Client Protocol (ACP) docs: Introduction, Architecture, Agents, Clients, ACP Registry, Session Setup (MCP servers, system prompt), Authentication and Security Considerations](platforms/launch-acp-agent-client-protocol-spec-agents-clients-registry.md) | ✅ | Q14, Q10 |
+| S-491 | [Zed "External Agents" docs + the ACP adapters `claude-agent-acp` (Claude Agent SDK) and `codex-acp` (Codex CLI)](platforms/launch-zed-external-agents-and-acp-adapters-claude-codex.md) | ✅ | Q14, Q10 |
+| S-492 | [Starting Claude Code and Codex CLI with an MCP server and a prompt: Claude Code "Connect Claude Code to tools via MCP", "CLI reference", "Run Claude Code programmatically"; Codex "Model Context Protocol", "Non-interactive mode", "Developer commands"](platforms/launch-claude-code-codex-cli-mcp-config-and-prompt-start.md) | 🟡 | Q14, Q10 |
+| S-493 | [Starting Gemini CLI / Antigravity CLI, GitHub Copilot CLI, OpenCode and goose with an MCP server and a prompt, and as ACP agents: Gemini CLI docs (CLI reference, MCP servers, ACP mode, ToS), Antigravity "MCP", Copilot CLI "ACP server", "Adding MCP servers", "Running Copilot CLI programmatically", "Command reference"; OpenCode "CLI", "MCP servers", "ACP"; goose "CLI commands"](platforms/launch-gemini-antigravity-copilot-opencode-goose-mcp-prompt-acp.md) | 🟡 | Q14, Q10 |
+| S-494 | [How local agent launchers use a person's own login: Conductor docs (FAQ "How does Conductor authenticate…", "Harnesses" reference, Cloud FAQ), Nimbalyst "AI Provider Setup" and "Claude Code and Codex subscriptions" (+ Crystal's deprecation notice), and Claude Squad README](platforms/launch-local-launchers-conductor-nimbalyst-claude-squad-auth.md) | ✅ | Q14, Q10 |
+| S-495 | [Launching a person's local agent from a work item by link: Linear changelog "Deeplink to AI coding tools" (2026-02-26), Jira "Open a Jira work item in an AI coding tool" (+ Atlassian blog, 2026-06-16), Claude Code "Launch sessions from links" (`claude-cli://`) and Codex/ChatGPT desktop "Deep links" (`codex://`)](platforms/launch-tracker-deeplinks-linear-jira-claude-cli-codex.md) | ✅ | Q14, Q10 |
+| S-503 | [What a "per-outcome" unit really counts: Intercom "Fin AI Agent outcomes" (resolutions, Procedure handoffs, qualifications), Zendesk "About automated resolution tiers" (verified, contained, assisted escalation) and Salesforce "Flexible Agentforce pricing" (Flex Credits per action, $2 per conversation)](platforms/value-b-outcome-units-intercom-fin-zendesk-salesforce.md) | ✅ | Q15 |
+| S-509 | [Buying predictability with commitments: Microsoft Foundry "Provisioned throughput billing and cost management" (PTU hourly vs Azure Reservations), Amazon Bedrock "Increase model invocation capacity with Provisioned Throughput", and Anthropic "Service tiers" (Priority Tier commitments, now legacy)](platforms/value-b-committed-capacity-azure-ptu-bedrock-anthropic-priority.md) | ✅ | Q15 |
 
 ## Secondary: AI syntheses (`ai-syntheses/`), 12
 

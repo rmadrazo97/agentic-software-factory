@@ -55,6 +55,7 @@ SUMMARY = {
     "F-023": "One code-health ratchet in the client's CI, compared with the merge base; limits on an always-human path; cleanup through existing raise and migrate.",
     "F-024": "Cost per accepted change from the proxy log plus review minutes. Hard per-run cap at the proxy, monthly cap with a reserve for urgent work, fixed model tiers and no router.",
     "F-025": "Lanes use a client-owned metered credential at the proxy; people bring their own seats through the doors. Lanes never run on Claude subscriptions.",
+    "F-026": "Client-pinned criteria and a weekly baseline series; before/after against the team's own history; a fixed verdict rule (better, no better, cannot tell); saved time is capacity, never cash.",
     "F-004": "Doors, not a harness. The factory is a headless service; people use their own agents (Claude Code, Codex, Cursor, Claude, ChatGPT) and reach it through a CLI, a remote MCP server and a chat gateway. Harnesses only run the autonomous lanes.",
 }
 findings = []

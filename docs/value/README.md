@@ -1,115 +1,141 @@
 # Proving Value Against the Baseline
 
-> Draft v0, 2026-11-30. Closes "Proving value against the baseline" (Q15). Research: S-496 to S-509, S-394, S-429 to S-435. Fits [delivery](../delivery/README.md) (owns the heartbeat and the like-for-like baseline), [cost](../cost/README.md), [onboarding](../onboarding/README.md), [model access](../model-access/README.md), [operator model](../operator-model/README.md), the [vision](../01-vision.md) and the [values](../values/README.md). "Ours" marks a default with no source; *(spike)* marks behaviour not yet proven.
+> Final design, 2026-11-30, from [draft v0](drafts/v0.md) and reviews A, B, C in `drafts/`. Closes "Proving value against the baseline" (Q15). Research: S-496 to S-509, S-394, S-429 to S-435. Fits [delivery](../delivery/README.md) (owns the heartbeat and its script), [cost](../cost/README.md), [onboarding](../onboarding/README.md), [model access](../model-access/README.md) and the [factory-as-code spec](../factory-as-code/README.md). "Ours" marks a default with no source; *(spike)* marks behaviour not yet proven.
 
 ## Summary
-We prove value with three things the client holds, all built from numbers the factory already records.
+We prove value with three files the client holds, all computed by the heartbeat script from what the factory already records.
 
-- **Success criteria, merged by the client before the first lane opens.** They name which heartbeat numbers should move, which way, the smallest change the client's own history could show, and the judging week.
-- **One judgement at week 12**, repeated at week 24. It compares the weeks after install with the trend before it, and gives a range, never a bare percentage. "Cannot tell" is an allowed answer, and at Solo size the usual one.
-- **A monthly value note.** It shows the all-in cost with every line labelled measured or estimated, and model spend as a band under the cap. Saved time is capacity, never cash.
+- **Criteria and a baseline series**, merged by the client before the first lane opens. They say which number is judged, how big a change the client's own history could show, and what happens if the answer is "no better" or "cannot tell".
+- **A value note at weeks 12 and 24**, then every 12 weeks. Each judged number gets one of three words: **better**, **no better**, **cannot tell**. Week 12 can only count against us; "better" stands from week 24.
+- **Cost in the same note**: every known line, with model spend as a band against a reference fixed at install. Saved time is capacity, never cash.
 
-Spec delta: none. Service change: none. New surface: one skill (`core:value`) holding one fixed script and two templates; one section in the onboarding report; one file per month. Delivery changes by one line (below).
+"Cannot tell" is a valid result. For a Solo client or one with no history it is the expected one, and the terms then rest on plain facts.
+
+Spec delta: none. No skill. New surface: one series mode on delivery's script; one folder, `.factory/value/`, with three kinds of file; one digest event line. Named use: Q15, delivery's owner question 2.
 
 ## Service vs skill
-**The service** does nothing new; the heartbeat script (delivery) and the run rows (cost) are the only inputs. **The skill** `core:value` runs its fixed script on the existing `schedule` trigger and opens the note as a pull request. The script computes every number; the model writes none. **People** write and merge the criteria, enter invoice lines, and merge the note.
+**The service** runs delivery's fixed heartbeat script in a second mode, over any range of weeks, and opens the result as a pull request. No run and no model takes part: an agent cannot write under `.factory/**`, and the digest line shows the service's own result, so an edited file disagrees with the digest. **Skills:** none. `core:value` is cut: a script that computes every number is a fixed rule, and a sandboxed run can read neither the run log nor review events. **People** write and merge the criteria and merge each note. **The client** can rerun the same script in its own CI on the committed series, with no service and without us.
 
-## 1. Success criteria, before the first lane
-A new section, "Success criteria", in the onboarding report. The client edits and merges it in the control-repo pull request that already has to merge before an app is live (onboarding §1), so there is no new gate [S-500, S-502].
+## 1. What is pinned at install
+The service opens one pull request with `.factory/value/criteria.md` (a template) and `baseline.csv` (the script's weekly series over the pre-install history, with counts). Both sit on an always-human path. The script reads them as merged before the app's first run row.
 
-| Line | Content |
+- **Never merged, or too little history:** every note says "cannot tell: no baseline agreed before install". Nothing blocks the lane.
+- **Later edits** are printed with date and author. An edit to the constants or to "other changes" is expected. An edit to the first three lines below voids the verdict: "cannot tell: criteria changed".
+- **The committed series is the evidence.** Forge history changes; the note prints how many weeks a fresh recompute differs.
+
+| Criteria line | Content |
 |---|---|
-| Outcome and scope | The business reason, in the client's words; lanes include ordinary work the client picks, not only easy wins [S-500] |
-| Judged numbers | Chosen only from numbers with a same-rule "before": heartbeat 3, 4 and 7 (delivery). Number 3 is always a guard: it must not get worse [S-431, S-434] |
-| Expected direction and shape | Up or down; a step or a slope; after what lag [S-499] |
-| Smallest detectable change | Computed by the script from the pre-install weekly series: about 2.8 × the standard error of the weekly mean [S-502] |
-| Placebo result | The same analysis on a fake date inside the pre-install history. If it "finds" a change, that number is not judged [S-498] |
-| Judging weeks | 12 and 24 (ours for 24) |
-| Other changes | Onboarding's own fixes (tests, CI), hires, releases: listed, not removed [S-499] |
-| "No better" | What happens then. A contract term (owner question 1) |
-| Expected dip | The first month may look worse; it is not read as failure [S-505] |
+| Outcome | The business reason, in the client's words [S-500] |
+| Judged numbers | One **primary** (3 or 4) with its direction; number 3 is always the **guard**, with a not-worse margin in points |
+| Smallest detectable change | Computed, never typed (§3) |
+| Excluded weeks | Holidays and release freezes, named in advance, dropped on both sides |
+| Other changes | Hires, re-organisations, big releases: dated, listed, never removed [S-499] |
+| Terms | Two required lines: "if no better" and "if cannot tell or no history" (§5). While either is blank, every note prints "no term agreed" |
+| Constants | Our fee, seats, hosts, telemetry plan, the client's hourly rate, the reference monthly spend. Entered once; changed by pull request |
 
-## 2. The method
-- **Interrupted time series.** The post-install weeks are compared with the committed pre-install **weekly series and its trend**, not with one "before" figure [S-499]. Standard segmented regression from a proven statistics package; a client's analyst may run CausalImpact or a sceptical-prior analysis on the same committed file [S-498, S-501]. We ship neither.
-- **Pre-install series.** At least 12 weeks with 10 events each (ours). Fewer means no judgement, said at install.
-- **Several apps or teams.** Apps are already onboarded one at a time. Their order is drawn at random and committed with the criteria, two weeks apart (ours), six weeks in total at most. Apps on are compared with apps not yet on in the same weeks, by assignment [S-497].
-- **Never adopters against non-adopters.** People who choose a tool differ from those who do not [S-497, S-434].
-- **Throughput.** Heartbeat 1 and 2 have no "before", so no speed claim is judged. Onboarding's merge frequency and open-to-merge time may be added if the same fixed tool reruns after install *(spike 1)*.
+## 2. Which numbers have a true "before"
+| Heartbeat number | Judged? | Why |
+|---|---|---|
+| 3 Change fail rate | Yes, as **reverts and hotfixes ÷ merged changes**, onboarding's rule on both sides | Reopened items exist only after install: a built-in step [S-499]. They are shown beside the judged figure, not in it |
+| 4 Review wait | Yes, as primary only. Labelled "client-controlled"; never triggers a term alone | The client sets review speed |
+| 7 Review minutes | Shown, not judged | It falls mechanically as `mergeTiers.autoMerge` widens, and rests on cost spike 2 |
+| 1, 2, 5, 6, 8 | Shown "since install" | No before. No speed claim is ever judged |
+
+**Gaming, both sides.** Small or auto-merged changes would swell number 3's denominator, so it is computed twice, with and without auto-merged changes, and the worse reading is judged. The hourly rate is fixed in the criteria. A change listed after a note is merged does not alter that note.
 
 ## 3. The judgement
-- **Week 12, not earlier.** Eight to twelve weeks is practice, not a measured threshold [S-500]. Early gains fade: in one field study only the first two months were significant, while complexity stayed up [S-394]. Hence week 24.
-- **Form.** Per judged number: the estimate, a 90% interval (ours), the count, and one of three fixed words: **improved**, **worsened**, **cannot tell**. One chart: pre-trend, projection, actual weeks [S-499].
-- **Reference points we do not promise:** controlled studies found about 21% faster on one task with a wide interval, and 26% more pull requests [S-496, S-497]; one found experienced developers 19% slower while believing the opposite [S-429].
+- **Week 0** is the week of the app's first run row, per app. Weeks 1 to 4 are never judged: ramp-up and novelty [S-500, S-394]. Week 12 judges weeks 5 to 12; week 24 judges 5 to 24 and governs, because early gains fade [S-394] and a surprising result needs a replication [S-502].
+- **Method.** Interrupted time series: the judged weeks against the baseline's weekly series **and its trend**, not one "before" figure [S-499]. One model per number, fixed in the script: a level change, a pre-trend, a proportion model for number 3, log scale for number 4, errors robust to autocorrelation, from a proven statistics package *(spike 1)*. One interval level, 95%, everywhere. Baseline minimum: 12 weeks with 10 events each (ours).
+- **Smallest detectable change (d).** S-502's "2.8 standard errors" is for a difference between two arms; v0 applied it to one weekly mean. Instead the script simulates [S-499]: from the baseline's own counts and noise, d is the smallest true change the rule below calls "better" in 80% of 1,000 series. It also runs the method on every possible fake install date inside the baseline [S-498]; if the largest change "found" there is bigger, that is d.
+- **The rule.**
 
-## 4. The monthly value note
-One Markdown file per month in the control repo, opened as a pull request and linked from the digest. It adds no weekly number (delivery).
+| Word | When |
+|---|---|
+| **Better** | The whole interval is on the good side of zero, **and** the guard's interval lies inside its margin |
+| **No better** | The interval rules out an improvement of d, or lies wholly on the bad side (printed "no better: worse") |
+| **Cannot tell** | Anything else. Forced when: the baseline is short; d exceeds the number's whole baseline level; an "other change" is dated inside the judged weeks |
+
+- **Wording** is always "since install (factory, onboarding fixes, listed changes)". Twelve baseline weeks cannot show a season; the note says so, and shows the same calendar weeks a year earlier where history exists.
+- **Stagger.** Not a default: apps two weeks apart are all on inside the novelty window, and two to four apps give no power. Only where the client itself holds a comparable app back for 12 weeks or more does its series go on the same chart, labelled "one app, not a control group". Never adopters against non-adopters [S-497].
+
+## 4. The value note
+One file per judging week, `.factory/value/week-NN.md`, linked from one digest event line.
+
+1. **Verdicts:** per judged number the word, estimate, interval, counts, d, and one chart: trend, projection, actual weeks.
+2. **Facts since install:** accepted changes, reverts, heartbeat 1 to 8 as series, delivery's exit checks done.
+3. **Cost, "all known lines":**
 
 | Line | Source | Label |
 |---|---|---|
-| Our fee, never indexed to token spend (model access) | Invoice | Measured; fixed |
-| Model spend | Run log (cost invariant 1). On a flat-rate plan, the plan price | Measured; in count mode "harness-reported" |
-| Seats (forge, tracker, harness) | Client's bills | Measured, or "client estimate" |
-| Hosts, telemetry plan, any reserved capacity (only after three steady months, the client's own contract [S-509]) | Client's bills | Same |
-| Review minutes × the client's hourly rate | Heartbeat 7 × a rate the client enters | Estimated; "a floor" (cost). Hidden under three reviewers |
-| One-off costs (onboarding, skill writing) | Invoice | Own line, never folded into a ratio [S-507] |
+| Fee, seats, hosts, telemetry plan | Constants | "As entered on <date>" |
+| Model spend | Run rows (cost invariant 1); on a flat-rate plan the plan price, with use "at list price, not a bill" | Measured; "harness-reported" in count mode |
+| Review time | Cost's Σ review minutes × the fixed rate; hidden under three reviewers | "A floor" |
+| One-off work | Constants | Own line, never in a ratio [S-507] |
 
-- **Variance.** Model spend is shown as actual, the monthly cap, and the lowest and highest of the last three months, with any 80% or 100% notice that fired [S-508]. All-in cost is therefore a floor (the fixed lines) and a ceiling (fixed lines plus the cap). Before three months exist: "no range yet".
-- **Per lane:** spend beside accepted changes, all lanes listed, so a lane that spends without accepted changes is visible and the client can cut it [S-507, S-508]. Never a ranking of people or teams.
-- **Value side:** accepted changes and heartbeat 3 against the series; before week 12, "not yet judged".
-- **Capacity, not cash.** Wording: "work the team reviewed instead of wrote". No hours-saved figure; delivery bars self-reported time [S-429, S-505]. A client's own business case halves any time claim [S-506].
-- **Footer.** "Before and after on your own trend. Other changes in the period are listed, not removed. Measured by the vendor; rerun the script to check."
+- **Spend band:** each month's spend, the lowest and highest month, against the **reference** in the criteria. The monthly cap moves (cost re-sizes it), so it is shown only as dated changes, with days spent at 80% or more.
+- **Per lane:** a pointer to number 6's detail, under delivery's three-people rule.
+- **Capacity, not cash.** "Work the team reviewed instead of wrote." No hours-saved figure [S-429, S-505].
 
-## 5. Never claimed
+## 5. Solo and no-history clients
+A team releasing ten changes a week cannot show a 20% change in twelve weeks (our illustration from S-502); a new product has no baseline at all. The criteria print d before any result exists, so this is known at install. The "cannot tell or no history" term must rest on facts in section 2 of the note: reverts, spend against the reference, exit checks. What the term is: owner question 1.
+
+## 6. Never claimed
 | Never | Why |
 |---|---|
-| A bare percentage, or "X times faster" | No interval, no count [S-496] |
-| A vendor's multiplier or ROI percentage as an expectation | Best-case, composite, vendor-defined [S-506, S-507] |
-| Cash saved or headcount avoided | Saved time is not all output [S-505, S-506] |
-| The first four weeks as proof | Inside the novelty window [S-500, S-394] |
-| That the agents alone caused the change | Onboarding fixes land at the same time [S-499] |
-| Speed without stability; lines of code; pull-request counts | Delivery; vision §9 |
-| Our best client as typical | Sales material pools all judged clients, misses included [S-502] |
+| A percentage without interval and count; "X times faster" | [S-496, S-502] |
+| A vendor's multiplier or ROI figure as an expectation | [S-506, S-507] |
+| Cash saved or headcount avoided | Saved time is not all output [S-505] |
+| That agents alone caused a change | Onboarding fixes land with them [S-499] |
+| Anything from weeks 1 to 4 | Novelty |
 
-## 6. Small teams
-Detecting a 20% change in a noisy weekly number can need hundreds of changes per side (our illustration from [S-502]). A team releasing ten a week will not get there in twelve weeks. So the criteria state the smallest detectable change **before** any result exists. Where it is larger than any plausible effect, the note says "no conclusion is possible at this size" and shows counts, totals and cost only. That is a valid, pre-agreed outcome.
+**Sales** gets one tally across all clients: started, left early, reached week 24, better, no better, cannot tell. No pooled effect size, no best client, no client named without written consent.
 
-## 7. Outcome-unit pricing (business question)
-Not designed here. If the owner prices per unit, the sources set four conditions: the unit is cost's **accepted change**, with a public counting rule; a later revert is deducted, even in a later month; every billed unit is listed by work-item key; and only for lanes that run unattended [S-503, S-504]. Volume stays under `maxOpenPRs` and the caps. "Features shipped" is not a fair unit, because client people co-author them (value 7), which touches A2's "features/fixes per month".
+## Invariants
+Existing: always-human `.factory/**`; cost 1; delivery's same-rule baseline, small counts and no per-person numbers. New: none.
 
 ## Defaults per size
 | | Solo (1–5) | Startup (5–30) | SMB (50–150) |
 |---|---|---|---|
-| Judged numbers | 3 only, if 12 weeks of history exist | 3, 4, 7 | 3, 4, 7 per app |
-| Design | Before and after | Staggered, with two or more apps | Staggered random order |
-| Likely verdict | "Cannot tell"; counts and cost | Direction and interval | Interval; improved or not |
-| Review-time line | Founder's own estimate, or blank | Measured at three reviewers | Measured |
-| Note | Monthly, cost first | Monthly | Monthly, per app |
-
-## Delivery: one line to change (not applied)
-In "Like-for-like baseline", replace "commits the result beside the onboarding report. Only 3, 4 and 7 have inputs from before. For the others the first four weeks become the reference, and the block says so." with:
-
-> commits the result **as a weekly series** beside the onboarding report. Only 3, 4 and 7 have inputs from before. For the others the first four weeks are shown as "early weeks, inside the novelty window", never as a baseline [S-500].
-
-Other follow-ups, not applied: a decision-log row; the scope item's status.
+| Judged | Usually nothing; guard if history allows | 3; 4 at three reviewers | 3 and 4, per app |
+| Expected word | Cannot tell | Cannot tell or a direction | A verdict |
+| Terms rest on | Facts | Guard, then facts | Guard per app |
+| Contrast app | No | No | If the client holds one back |
 
 ## Values check
 | # | Test | Result |
 |---|---|---|
-| 1 | Surface counted | Pass: Summary. Use: Q15, delivery owner question 2 |
-| 2 | Doors | Pass: the note and criteria are pull requests; the digest links them at every door |
-| 3 | Seams | Pass: run log, forge and tracker door only; no vendor named |
-| 4 | Borrow | Pass: segmented regression from a standard package; no new store or format |
-| 5 | Fooled agent | Pass: a fixed script computes every number; with no skill loaded there is no note and no claim |
-| 6 | Autonomy | Pass: no run waits; the criteria ride an existing human merge |
+| 1 | Surface counted | Pass: Summary |
+| 2 | Doors | Pass: files and pull requests; the digest line at every door |
+| 3 | Seams | Pass: run log, forge, tracker door |
+| 4 | Borrow | Pass: a standard statistics package; no store |
+| 5 | Fooled agent | Pass: no run computes, writes or merges any of it |
+| 6 | Autonomy | Pass: nothing waits; unmerged criteria only yield "cannot tell" |
 | 7 | Non-engineer | Pass: read and merge in the forge |
-| 8 | Evidence | Pass: every number carries its count, label and source link |
-| 9 | Client owns | Pass: criteria, series, script and notes are in the client's git. We measure our own product, so the client can rerun it [S-496] |
+| 8 | Evidence | Pass: every word carries interval, counts and the series |
+| 9 | Client owns | Pass: criteria, series, notes and script rerun without us |
+
+## Decisions from review
+| Issue | Reviewer | Decision | Why |
+|---|---|---|---|
+| `core:value` cannot read inputs; an agent holds the pen | A, B, C | No skill; a mode of delivery's script | Values 1 and 5 |
+| Service or client CI | A, B vs C | Service computes; CI can rerun on committed files | CI cannot read the run log |
+| Criteria can drift | C | Pinned under `.factory/value/`; edits printed or voiding | Always-human path, no new rule |
+| 2.8 × SE misapplied | A, C | Simulated from the judging model, floor from fake dates | S-499, S-498 |
+| Words without a rule; many comparisons | A | Fixed rule; one primary; week 24 governs | S-502 |
+| Guard cannot guard | A | Margin; guard "cannot tell" blocks "better" | Honest at small counts |
+| Number 3's reopens; number 7 | A, C | Same-rule variant judged; 7 shown only | Delivery's heartbeat is unchanged |
+| Stagger, random order | A, B, C | Cut to a client-held contrast | No client named it |
+| Week origin, novelty | A | Week 0 per app; weeks 1 to 4 out | S-500 |
+| Season, same-time changes | C | Excluded weeks; forced "cannot tell" | S-499 |
+| Monthly note, invoice typing | B | Per judging week; constants once | S-505 asks quarterly |
+| Ceiling from a moving cap | A, C | Fixed reference; cap changes dated | The cap is re-sized |
+| Empty proof at Solo | C | Two required term lines on facts | The main market |
+| Pooled sales record | C | A tally | No headline percentage |
+| Outcome-unit pricing, reference percentages, CausalImpact | B | Cut; one owner question | Not design |
 
 ## Spikes
-1. Onboarding's delivery-baseline tool rerun over post-install weeks, same rule.
-2. Criteria, placebo and one judgement computed by hand for our own factory.
+1. Criteria, d and one judgement computed by hand for our own factory, including the model choice.
 
 ## Owner questions (business)
-1. What happens at "no better" or "cannot tell": stop without fee, shrink lanes, or nothing? We recommend that the week-12 judgement, not the weekly heartbeat, is the contract's proof (delivery owner question 2).
-2. Any per-unit price at all (§7), and how A2 is worded if not.
-3. May sales material publish the pooled record, misses included?
+1. The two terms: what the client is owed at "no better", and at "cannot tell or no history". This replaces delivery's question 2.
+2. Any per-unit price at all? If so, the unit is cost's accepted change, listed by key [S-503, S-504].

@@ -29,5 +29,6 @@ The **outputs** of our research: reasoned conclusions that cite sources (`S-NNN`
 | [F-023](F-023-code-health.md) | **Code health:** one `code-health` ratchet in client CI against the merge base; limits on an always-human path; cleanup via existing `raise` and `migrate`; no new skill, lane or field | draft | Q30 |
 | [F-024](F-024-cost-and-routing.md) | **Cost and routing:** cost per accepted change from the proxy log plus review minutes; hard per-run cap at the proxy, fail closed; monthly cap with a reserve; fixed model tiers, no router | draft | Q4, Q31 |
 | [F-025](F-025-model-access.md) | **Model access:** lanes use a client-owned metered credential at the proxy, in an account separate from the live product; people bring their own seats through the doors; lanes never run on Claude subscriptions; the adapter injects only API-key or federated credentials | draft | Q14 |
+| [F-026](F-026-proving-value.md) | **Proving value:** client-pinned criteria and a weekly baseline series; before/after against the team's own history with a placebo check; fixed verdict rule (better / no better / cannot tell); saved time as capacity, not cash | draft | Q15 |
 
 **Statuses:** `draft` (still being argued) · `stable` (we rely on it) · `superseded` (replaced; link to the successor).
