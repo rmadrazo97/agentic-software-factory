@@ -13,7 +13,7 @@
 > - **Content policy:** notes only (copyrighted documentation)
 
 ## Summary
-Both CLIs can be started by another program with a factory MCP server and a work-item prompt, without editing the person's own config. **Claude Code:** `claude mcp add` writes a server at local, project (`.mcp.json`) or user scope; for one session, `--mcp-config <file|json>` loads servers and `--strict-mcp-config` ignores all others; `claude "query"` starts an interactive session with an initial prompt and `claude -p` runs once and exits; `--append-system-prompt(-file)` adds standing instructions. Remote MCP servers use OAuth by default (`claude mcp login`). **Codex:** MCP servers live in `~/.codex/config.toml` or a trusted project's `.codex/config.toml` as `[mcp_servers.<name>]` tables (`url`, `bearer_token_env_var`, `http_headers_helper`, `enabled_tools`, per-tool approval modes); `codex mcp add` and `codex mcp login` manage them; any config key can be overridden for one run with `-c key=value`; `codex exec` runs a prompt non-interactively and "reuses saved CLI authentication by default". Both apply a **trust gate** to project-defined MCP servers, with one notable exception: `claude -p` without `--bare` connects a project's `.mcp.json` servers even in an untrusted folder.
+Both CLIs can be started by another program with a factory MCP server and a work-item prompt, without editing the person's own config. **Claude Code:** `claude mcp add` writes a server at local, project (`.mcp.json`) or user scope; for one session, `--mcp-config <file|json>` loads servers and `--strict-mcp-config` ignores all others; `claude "query"` starts an interactive session with an initial prompt and `claude -p` runs once and exits; `--append-system-prompt(-file)` adds standing instructions. Remote MCP servers use OAuth by default (`claude mcp login`). **Codex:** MCP servers live in `~/.codex/config.toml` or a trusted project's `.codex/config.toml` as `[mcp_servers.<name>]` tables (`url`, `bearer_token_env_var`, `http_headers_helper`, `enabled_tools`, per-tool approval modes); `codex mcp add` and `codex mcp login` manage them; any config key can be overridden for one run with `-c key=value`; `codex exec` runs a prompt non-interactively on the saved CLI login by default. Both apply a **trust gate** to project-defined MCP servers, with one notable exception: `claude -p` without `--bare` connects a project's `.mcp.json` servers even in an untrusted folder.
 
 ## Detailed notes
 
@@ -34,8 +34,8 @@ Both CLIs can be started by another program with a factory MCP server and a work
 - `--bare`: skips auto-discovery of hooks, skills, plugins, MCP servers and CLAUDE.md for faster scripted calls.
 
 **Claude Code: programmatic runs (headless page)**
-- Without `--bare`, a `-p` session runs the project's `.claude/settings.json` hooks and connects its `.mcp.json` servers "even in a folder you've never trusted", with no trust dialog or per-server approval.
-- Bare mode "doesn't use your subscription login": it never reads OAuth credentials or the keychain and needs `ANTHROPIC_API_KEY`, an `apiKeyHelper`, or a cloud provider's credentials. (By implication a normal `-p` run uses the stored login; S-471 records that `claude -p` on a plan draws on subscription limits.)
+- Without `--bare`, a `-p` session runs the project's `.claude/settings.json` hooks and connects its `.mcp.json` servers even in a never-trusted folder, with no trust dialog or per-server approval.
+- Bare mode does not use the subscription login: it never reads OAuth credentials or the keychain and needs `ANTHROPIC_API_KEY`, an `apiKeyHelper`, or a cloud provider's credentials. (By implication a normal `-p` run uses the stored login; S-471 records that `claude -p` on a plan draws on subscription limits.)
 
 **Codex: MCP (Model Context Protocol page)**
 - Config in `config.toml`: `~/.codex/config.toml` by default, or project-scoped `.codex/config.toml` for **trusted projects only**.
@@ -48,7 +48,7 @@ Both CLIs can be started by another program with a factory MCP server and a work
 - `codex exec "<task>"` for scripts and CI; `--ephemeral` keeps no rollout files; `--json` streams JSONL events; `-o` writes the final message; `--output-schema` asks for JSON-Schema output; `codex exec resume --last` continues a run.
 - Default sandbox is read-only; `--sandbox workspace-write` allows edits; `--full-auto` is no longer supported (use `--sandbox workspace-write` or `--approve-for-me`).
 - Project config and project-defined MCP servers load only for trusted projects, even in a writable sandbox; `--trust` saves trust.
-- Auth: `codex exec` "reuses saved CLI authentication by default"; in CI an API key (`CODEX_API_KEY`) is the recommended default; ChatGPT-managed auth in CI is an advanced path, and `~/.codex/auth.json` must be treated like a password.
+- Auth: `codex exec` reuses the saved CLI login by default; in CI an API key (`CODEX_API_KEY`) is the recommended default; ChatGPT-managed auth in CI is an advanced path, and `~/.codex/auth.json` must be treated like a password.
 - Developer commands: the CLI inherits defaults from `~/.codex/config.toml`, and `-c key=value` overrides take precedence for that invocation. `codex` with no subcommand starts the TUI; first run offers **Sign in with ChatGPT** (CLI page).
 
 ## Key quotes

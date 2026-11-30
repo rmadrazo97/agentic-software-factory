@@ -13,26 +13,26 @@
 > - **Content policy:** notes only (Zed docs copyrighted; adapters are Apache-2.0 per their contribution policy, but only paraphrase and short quotes are used)
 
 ## Summary
-Zed is the reference ACP client and states the terms position plainly: an External Agent "usually owns its own runtime, auth, model selection, tools, and native configuration", and "billing, legal terms, retention, and data handling are between you and the agent provider". Agents are installed from the ACP Registry or declared as a custom `agent_servers` entry (command + args + env). Claude and Codex reach ACP through adapters: `claude-agent-acp` wraps the official **Claude Agent SDK** and ships or points at the **official `claude` CLI**; `codex-acp` starts the **Codex App Server** and offers ChatGPT login, an API key, or a client-provided gateway. Both accept client-provided MCP servers per session. Zed's own MCP servers "may be forwarded" to external agents, and agents also read their native MCP config. This is the pattern for launching a person's logged-in agent from a third-party app without touching their credentials.
+Zed, a major ACP client, states the terms position plainly: an External Agent usually owns its own runtime, auth, model choice, tools and config, and billing, legal terms, retention and data handling are between the user and the agent provider. Agents are installed from the ACP Registry or declared as a custom `agent_servers` entry (command + args + env). Claude and Codex reach ACP through adapters: `claude-agent-acp` wraps the official **Claude Agent SDK** and ships or points at the **official `claude` CLI**; `codex-acp` starts the **Codex App Server** and offers ChatGPT login, an API key, or a client-provided gateway. Both accept client-provided MCP servers per session. Zed's own MCP servers may be forwarded to external agents, and agents also read their native MCP config. This is the pattern for launching a person's logged-in agent from a third-party app without touching their credentials.
 
 ## Detailed notes
 
 **Zed: External Agents page**
 - External Agents integrate over ACP; Zed hosts the thread (Agent Panel, Threads Sidebar). For running a CLI/TUI as-is there is a separate "Terminal Threads" feature.
-- Terms boundary: billing, legal terms, retention and data handling are between the user and the agent provider; "Zed does not charge for External Agents".
+- Terms boundary: billing, legal terms, retention and data handling are between the user and the agent provider; Zed charges nothing for External Agents.
 - Install from the ACP Registry (`zed: acp registry`, or Agent Settings > External Agents > Add Agent). Common agents: Claude, Codex, OpenCode, Copilot, Cursor, Pi. Extension-provided agents are deprecated and migrated to registry equivalents.
-- *Claude Agent:* owns its own auth and billing; an Anthropic API key set for Zed's own agent does not configure it. The user runs `/login` in a Claude Agent thread and authenticates "with an API key or with Claude Code where supported". `CLAUDE.md` may be read directly.
+- *Claude Agent:* owns its own auth and billing; an Anthropic API key set for Zed's own agent does not configure it. The user runs `/login` in a Claude Agent thread and authenticates with an API key or, where supported, with Claude Code. `CLAUDE.md` may be read directly.
 - *Codex:* owns auth and billing; may support ChatGPT login, Codex API keys, OpenAI API keys or native config; change auth via Codex's own login/logout.
 - *Gemini CLI:* owns its auth (Google, Vertex AI or another Gemini flow). Exception to the boundary: if no `GEMINI_API_KEY`/`GOOGLE_AI_API_KEY` is in the agent's environment and the user set a key for Zed's Google AI provider, Zed passes that key to Gemini CLI as `GEMINI_API_KEY`.
 - *OpenCode, Copilot, Cursor, Pi, Poolside:* each owns its auth; Poolside's thread offers "Log in to Poolside", which runs `pool login` in a terminal (the ACP `terminal` auth type).
-- *Configuration boundaries table:* model/provider config and auth/keys/subscriptions are "usually owned by the External Agent"; Zed agent profiles and Zed Skills do not apply; native skills depend on the agent; **Zed MCP servers "may be forwarded over ACP"**; native MCP config may also be read; tool permissions: Zed's forwarding permissions may apply, native ones depend on the agent.
+- *Configuration boundaries table:* model/provider config and auth/keys/subscriptions usually belong to the External Agent; Zed agent profiles and Zed Skills do not apply; native skills depend on the agent; **Zed MCP servers may be forwarded over ACP**; native MCP config may also be read; tool permissions: Zed's forwarding permissions may apply, native ones depend on the agent.
 - *Remote projects:* external agents may read credentials locally, remotely or via their own sign-in; check each agent for SSH or dev containers.
 - *Custom agents:* `agent_servers.<name>` with `type: custom`, `command`, `args`, `env`.
 - *Import threads:* Zed can import existing sessions from configured agents over ACP into its history.
 - *Debugging:* `dev: open acp logs` shows the messages between Zed and the agent.
 
 **`claude-agent-acp` README**
-- Implements an ACP agent "by using the official Claude Agent SDK"; supports @-mentions, images, tool calls with permission requests, edit review, TODO lists, subagent transcripts, terminals, custom slash commands.
+- Implements an ACP agent on the official Claude Agent SDK; supports @-mentions, images, tool calls with permission requests, edit review, TODO lists, subagent transcripts, terminals, custom slash commands.
 - **Client MCP servers** are supported, including servers the client serves over the ACP connection (MCP-over-ACP). Where an organisation's managed settings (`disableSideloadFlags`) block side-loaded servers, the session starts without them and says so.
 - Runs `/mcp` and `/plugin` operations through the SDK control API because Claude Code refuses them in SDK mode.
 - Standalone executables bundle two files: `claude-agent-acp` and **the Claude CLI (`claude`) it runs**; `CLAUDE_CODE_EXECUTABLE` points at a Claude CLI you already have. Warning: with `CLAUDE_CODE_EXECUTABLE`, a session's MCP servers go on the CLI's command line, where other users of the machine can read their `env` and `headers`; the bundled CLI gets them over stdin.
@@ -40,7 +40,7 @@ Zed is the reference ACP client and states the terms position plainly: an Extern
 - Licence: contributions accepted under Apache-2.0, no CLA.
 
 **`codex-acp` README**
-- A stdio ACP agent that "starts the Codex App Server, translates ACP requests into Codex operations, and maps Codex events back".
+- A stdio ACP agent that starts the Codex App Server and translates between ACP and Codex operations and events.
 - Authentication methods advertised at initialisation: **ChatGPT login** (hidden with `NO_BROWSER=1` for remote or browserless environments), **API key** (`CODEX_API_KEY`, falling back to `OPENAI_API_KEY`), and a client-provided OpenAI-compatible **gateway** when the client opts in. Clients can query auth status before starting a session.
 - Client-provided MCP servers over stdio, HTTP or MCP-over-ACP; session options for model, reasoning effort, approval, sandbox mode and permission profiles; `INITIAL_AGENT_MODE` (`read-only`, `workspace-write`, `agent`, `agent-full-access`, or a permission profile).
 - The npm package bundles a compatible `@openai/codex`; `CODEX_PATH` selects another Codex binary. `CODEX_CONFIG` merges a JSON object into the session config.

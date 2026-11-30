@@ -18,7 +18,7 @@ ACP is a JSON-RPC protocol between a **client** (an editor, desktop app, CLI or 
 ## Detailed notes
 
 **Introduction and architecture**
-- Problem: every agent-editor pair needed custom integration; ACP decouples them so "agents that implement ACP work with any compatible editor".
+- Problem: every agent-editor pair needed custom integration; ACP decouples them so any ACP agent works with any ACP client.
 - Assumes the user is mainly in their editor and reaches out to agents for tasks.
 - Local agents: subprocess of the client, JSON-RPC over stdin/stdout. Remote agents: HTTP or WebSocket; full remote support still in progress.
 - Re-uses MCP's JSON types where it can; adds coding-UX types such as diffs. User-facing text is Markdown.
@@ -35,14 +35,14 @@ ACP is a JSON-RPC protocol between a **client** (an editor, desktop app, CLI or 
 
 **Authentication**
 - Agents list `authMethods` in the `initialize` response; `logout` is an optional capability.
-- Default method type `agent`: "the Agent handles authentication itself"; the client only sends the method id to `authenticate`.
+- Default method type `agent`: the agent runs its own login; the client only sends the method id to `authenticate`.
 - Type `terminal`: the client launches the configured agent program interactively for login, then reconnects and initialises again.
 - The registry includes only agents that support authentication.
 
 **Agents, clients, registry (ecosystem)**
 - *Agents page* (about 50 entries): includes Claude Agent "via Zed's SDK adapter" (now `agentclientprotocol/claude-agent-acp`), Codex CLI "via ACP's adapter" (`codex-acp`), Gemini CLI, GitHub Copilot (public preview since 2026-01-28), Cursor, goose, OpenCode, Cline, Junie (JetBrains), Kiro CLI, Kimi CLI, Mistral Vibe, Qwen Code, OpenHands, Factory Droid, Augment, Pi (via adapter), Poolside, Docker cagent.
 - *Clients page* (about 190 bullet entries in sections Editors and IDEs, CLI and TUI, Desktop and Web, Notebook and data tools, Mobile, Messaging, Frameworks, Connectors): Zed, JetBrains, Neovim (CodeCompanion, avante.nvim and others), Emacs (agent-shell), several VS Code extensions, Qt Creator, Sublime, Obsidian plugins; many local multi-agent workbenches that run Claude Code, Codex, Gemini CLI and OpenCode "on their own login" in git worktrees (e.g. Orca, Acpira, Daruda, Capsule, Gerdr); GitKraken's Kepler; Devin Desktop; workflow runners such as `acp-runner` (prompt steps plus shell checks from one `agent.yaml`) and schedulers (Kronos, CompozyOS); messaging bridges (AgentConnect: Slack, Telegram, Discord, GitHub, GitLab).
-- *Registry:* "the easiest way to find and install ACP-compatible agents"; a curated GitHub repo; 46 cards on the page read, including Claude Agent, Codex, Cursor, Devin CLI, Factory Droid, Cline, Auggie, Cortex Code.
+- *Registry:* presented as the easy way to find and install ACP agents; a curated GitHub repo; 46 cards on the page read, including Claude Agent, Codex, Cursor, Devin CLI, Factory Droid, Cline, Auggie, Cortex Code.
 
 **Security considerations (trust model)**
 - "The Agent runs with whatever permissions its process is given. ACP itself does not sandbox it."
