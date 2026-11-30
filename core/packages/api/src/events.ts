@@ -1,0 +1,172 @@
+// Run-log event shapes (plan §8, runtime 8, invariant 15). One `run_log` row per state change,
+// written in the same transaction. `data` holds numbers, IDs and codes only: harness stdout,
+// stderr, error text, request, brief, review and report text never enter it. Every data shape
+// is strict, so an unknown field is refused rather than stored.
+import { z } from 'zod';
+import { AppNameSchema, ForgeUserIdSchema, Sha256HexSchema, ShaSchema, UuidSchema, WorkItemKeySchema } from './ids.js';
+import { CHECK_STATUSES, STEP_KINDS, VERDICTS } from './steps.js';
+import {
+  ITEM_STATES,
+  ROUTES,
+  RUN_REASONS,
+  RUN_STATES,
+  RUN_TRIGGERS,
+  STEP_STATES,
+  TIER_REASONS,
+  TIERS,
+  WAIT_KINDS,
+} from './states.js';
+
+/** The `decision` column: what the service decided at this event. */
+export const DECISIONS = ['ok', 'refused', 'failed', 'cancelled', 'info'] as const;
+export type Decision = (typeof DECISIONS)[number];
+
+/**
+ * The `actor` column: `service`, the owner acting through a door (`owner:<forge id>@cli`), or a
+ * forge user whose action the service observed (`forge:<id>`, e.g. a review author).
+ */
+export type Actor = 'service' | `owner:${number}@${'cli' | 'slack'}` | `forge:${number}`;
+export const ActorSchema = z
+  .string()
+  .regex(/^(?:service|owner:[1-9][0-9]*@(?:cli|slack)|forge:[1-9][0-9]*)$/) as unknown as z.ZodType<Actor>;
+
+export function ownerActor(forgeId: number, door: 'cli' | 'slack'): Actor {
+  return `owner:${forgeId}@${door}`;
+}
+
+/** Start checks (§13 invariants 1, 4, 8, 14, 16). A run starts only when every one passes. */
+export const START_CHECKS = [
+  'config-invalid',
+  'paused',
+  'owner-mismatch',
+  'extra-usage-unconfirmed',
+  'harness-version',
+  'ci-check',
+  'preflight',
+  'daily-cap',
+  'lane-full',
+  'model-not-allowed',
+  'limits-over-ceiling',
+  'sandbox-refused',
+] as const;
+export type StartCheck = (typeof START_CHECKS)[number];
+
+/** Why publish refused a step (§7). */
+export const PUBLISH_CHECKS = ['forbidden-path', 'hidden-text', 'bad-tar', 'too-large', 'head-moved'] as const;
+export type PublishCheck = (typeof PUBLISH_CHECKS)[number];
+
+/** Harness error codes (no free text). Mirrors `HarnessResult.errorCode` in seams. */
+export const HARNESS_ERROR_CODES = ['max-turns', 'plan-limit', 'bad-output', 'crash'] as const;
+export type HarnessErrorCode = (typeof HARNESS_ERROR_CODES)[number];
+
+const count = z.number().int().nonnegative();
+const id = UuidSchema;
+
+/** Every event name and its `data` shape. Adding an event is a contracts change (wave-0 owner). */
+export const LOG_EVENTS = {
+  /** A door created an item. */
+  'item.created': z.object({ key: WorkItemKeySchema, app: AppNameSchema, requesterId: ForgeUserIdSchema }).strict(),
+  /** Any item state move; `reason` column set on failed/cancelled. */
+  'item.transition': z.object({ from: z.enum(ITEM_STATES), to: z.enum(ITEM_STATES) }).strict(),
+  /** A request from anyone but the configured owner (invariant 1). Nothing starts. */
+  'request.refused': z.object({ requesterId: ForgeUserIdSchema.nullable(), check: z.enum(['not-owner', 'repo-not-owned', 'unknown-app', 'paused']) }).strict(),
+  'brief.drafted': z
+    .object({ briefId: id, version: z.number().int().positive(), route: z.enum(ROUTES), acceptance: count, questions: count })
+    .strict(),
+  'brief.accepted': z
+    .object({ briefId: id, version: z.number().int().positive(), sha256: Sha256HexSchema, acceptorId: ForgeUserIdSchema })
+    .strict(),
+  'brief.refused': z
+    .object({ check: z.enum(['bad-token', 'not-owner', 'stale-version', 'sha-mismatch', 'route-unsupported', 'expired', 'key-mismatch', 'door']) })
+    .strict(),
+  'brief.expired': z.object({ briefId: id }).strict(),
+  'run.created': z.object({ trigger: z.enum(RUN_TRIGGERS), briefId: id }).strict(),
+  /** Any run state move. `reason` column set on failed/cancelled; `waitKind` on waiting. */
+  'run.transition': z
+    .object({ from: z.enum(RUN_STATES), to: z.enum(RUN_STATES), waitKind: z.enum(WAIT_KINDS).nullable() })
+    .strict(),
+  'run.claimed': z.object({ workerId: z.string().regex(/^[A-Za-z0-9-]{1,64}$/) }).strict(),
+  /** A start check failed; the run stays queued (or fails, for `harness-version` and `preflight`). */
+  'run.start_refused': z.object({ check: z.enum(START_CHECKS), rules: z.array(z.string().regex(/^[a-z0-9-]{1,64}$/)).max(20) }).strict(),
+  'step.started': z.object({ kind: z.enum(STEP_KINDS), seq: z.number().int().positive() }).strict(),
+  'step.ended': z
+    .object({
+      kind: z.enum(STEP_KINDS),
+      state: z.enum(STEP_STATES),
+      exitCode: z.number().int().nullable(),
+      timedOut: z.boolean(),
+      turns: count.nullable(),
+      reportedCostUsd: z.number().nonnegative().nullable(),
+      permissionDenials: count,
+      errorCode: z.enum(HARNESS_ERROR_CODES).nullable(),
+      wallMs: count,
+    })
+    .strict(),
+  'publish.done': z.object({ commit: ShaSchema, changedPaths: count, prNumber: z.number().int().positive() }).strict(),
+  'publish.refused': z.object({ check: z.enum(PUBLISH_CHECKS), paths: count }).strict(),
+  'checks.finished': z.object({ headSha: ShaSchema, green: z.boolean(), failed: count, pending: count }).strict(),
+  'review.received': z
+    .object({ reviewId: z.number().int().positive(), state: z.enum(['approved', 'changes_requested', 'commented']), commitSha: ShaSchema, onHead: z.boolean() })
+    .strict(),
+  'verify.done': z
+    .object({ verdict: z.enum(VERDICTS), allMet: z.boolean(), diffTruncated: z.boolean(), statusSet: z.enum(CHECK_STATUSES).nullable() })
+    .strict(),
+  'tier.chosen': z.object({ tier: z.enum(TIERS), reasons: z.array(z.enum(TIER_REASONS)) }).strict(),
+  'merge.decision': z
+    .object({ tier: z.enum(TIERS), merged: z.boolean(), check: z.enum(['merged', 'not-owner', 'not-head', 'checks-not-green', 'not-mergeable', 'head-mismatch']), mergeSha: ShaSchema.nullable() })
+    .strict(),
+  /** A fix step was started for red checks or a changes-requested review. */
+  'fix.started': z.object({ cause: z.enum(['checks', 'review']), fixSteps: count }).strict(),
+  'kill_switch': z.object({ scope: z.enum(['run', 'factory']), killLive: z.boolean() }).strict(),
+  'factory.paused': z.object({ killLive: z.boolean() }).strict(),
+  'factory.resumed': z.object({}).strict(),
+  'config.applied': z.object({ commit: ShaSchema }).strict(),
+  'config.refused': z.object({ commit: ShaSchema, problems: count, rules: z.array(z.string().regex(/^[a-z0-9.-]{1,64}$/)).max(20) }).strict(),
+  'ci_check.result': z.object({ app: AppNameSchema, treeSha: ShaSchema, passed: z.boolean(), failures: count }).strict(),
+} as const satisfies Record<string, z.ZodType>;
+
+export type LogEventName = keyof typeof LOG_EVENTS;
+export const LOG_EVENT_NAMES = Object.keys(LOG_EVENTS) as LogEventName[];
+export type LogEventData<E extends LogEventName> = z.infer<(typeof LOG_EVENTS)[E]>;
+
+/** Common columns of a log row. `reason` is set only where a run or item fails or is cancelled. */
+interface LogColumns {
+  workItemId: string | null;
+  runId: string | null;
+  stepId: string | null;
+  decision: Decision;
+  reason: (typeof RUN_REASONS)[number] | null;
+  actor: Actor;
+}
+
+/** What a writer passes to the store. A union over every event, so `data` is checked per event. */
+export type LogEntryInput = {
+  [E in LogEventName]: LogColumns & { event: E; data: LogEventData<E> };
+}[LogEventName];
+
+/** A stored row. `id` is the bigserial, strictly increasing; `at` is the database clock. */
+export type RunLogEntry = LogEntryInput & { id: number; at: Date };
+
+/** Validates one entry's `data` against its event shape. The store calls this before every insert. */
+export function parseLogEntry(entry: LogEntryInput): LogEntryInput {
+  const schema = LOG_EVENTS[entry.event] as z.ZodType;
+  const data = schema.parse(entry.data);
+  ActorSchema.parse(entry.actor);
+  return { ...entry, data } as LogEntryInput;
+}
+
+/** Wire shape of a log row in `status` (dates as ISO strings). */
+export const RunLogEntryWireSchema = z
+  .object({
+    id: z.number().int().positive(),
+    at: z.iso.datetime({ offset: true }),
+    event: z.enum(Object.keys(LOG_EVENTS) as [LogEventName, ...LogEventName[]]),
+    decision: z.enum(DECISIONS),
+    reason: z.enum(RUN_REASONS).nullable(),
+    actor: z.string(),
+    runId: UuidSchema.nullable(),
+    stepId: UuidSchema.nullable(),
+    data: z.record(z.string(), z.unknown()),
+  })
+  .strict();
+export type RunLogEntryWire = z.infer<typeof RunLogEntryWireSchema>;

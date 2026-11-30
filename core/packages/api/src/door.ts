@@ -1,0 +1,49 @@
+// Doors (plan §10, decision 57). Every door is a thin client of the same catalogue; the
+// service tells doors apart only to refuse an action a door does not hold.
+import { z } from 'zod';
+
+/**
+ * Door kinds. `cli` and `slack` call the loopback HTTP API with the owner's API token;
+ * `mcp` serves `get_step_input` with a step or session token.
+ */
+export const DOOR_KINDS = ['cli', 'slack', 'mcp'] as const;
+export type DoorKind = (typeof DOOR_KINDS)[number];
+export const DoorKindSchema = z.enum(DOOR_KINDS);
+
+/** HTTP header a door sets on every API call. The service refuses an action the door does not hold. */
+export const DOOR_HEADER = 'x-asf-door';
+
+/** Slack IDs: workspace (team) `T…`, user `U…`/`W…`, DM channel `D…`. */
+export const SlackWorkspaceIdSchema = z.string().regex(/^T[A-Z0-9]{2,20}$/);
+export const SlackUserIdSchema = z.string().regex(/^[UW][A-Z0-9]{2,20}$/);
+export const SlackChannelIdSchema = z.string().regex(/^D[A-Z0-9]{2,20}$/);
+
+/**
+ * The pinned Slack identity, read by the Slack door from its own 0600 `slack.yaml`. The pinned
+ * user stands for the owner (decision 47). It is checked by the door before any parse
+ * (invariant 17) and is never sent to the service, stored or logged.
+ */
+export const SlackPinSchema = z
+  .object({ workspaceId: SlackWorkspaceIdSchema, userId: SlackUserIdSchema })
+  .strict();
+export type SlackPin = z.infer<typeof SlackPinSchema>;
+
+/**
+ * Who is calling, as the door knows it. Only `kind` crosses the wire (the `x-asf-door` header);
+ * the Slack pin stays in the door. Slack identity is never a forge identity, so it cannot accept.
+ */
+export type DoorIdentity = { kind: 'cli' } | { kind: 'slack'; pin: SlackPin } | { kind: 'mcp' };
+
+/**
+ * The Slack door's local config (`~/.config/asf/slack.yaml`, mode 0600, read only by the door;
+ * the door refuses a wider mode). Tokens never enter a log, argv, step input or database row.
+ */
+export const SlackDoorConfigSchema = z
+  .object({
+    workspaceId: SlackWorkspaceIdSchema,
+    userId: SlackUserIdSchema,
+    botToken: z.string().regex(/^xoxb-[A-Za-z0-9-]+$/),
+    appToken: z.string().regex(/^xapp-[A-Za-z0-9-]+$/),
+  })
+  .strict();
+export type SlackDoorConfig = z.infer<typeof SlackDoorConfigSchema>;

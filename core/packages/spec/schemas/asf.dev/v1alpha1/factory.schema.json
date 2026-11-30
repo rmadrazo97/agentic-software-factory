@@ -45,7 +45,16 @@
     },
     "trigger": {
       "type": "string",
-      "enum": ["backlog", "schedule", "request", "alert", "ci-failure", "dependency-update", "security-update", "session"]
+      "enum": [
+        "backlog",
+        "schedule",
+        "request",
+        "alert",
+        "ci-failure",
+        "dependency-update",
+        "security-update",
+        "session"
+      ]
     },
     "metadata": {
       "title": "Metadata",
@@ -194,9 +203,9 @@
       },
       "if": {
         "required": ["triggers"],
-        "properties": { "triggers": { "items": { "const": "session" } } }
+        "properties": { "triggers": { "type": "array", "items": { "const": "session" } } }
       },
-      "else": { "required": ["agent"] }
+      "else": { "required": ["agent"], "properties": { "agent": true } }
     },
     "app": {
       "title": "App",

@@ -1,0 +1,26 @@
+// Local file locations and loopback defaults shared by the service, CLI, launcher and Slack door.
+// Paths are relative to the user's home. Every file here is 0600 in a 0700 folder.
+
+export const LOCAL_FILES = {
+  /** Folder for every file below. */
+  dir: '.config/asf',
+  /** Service config (plan §3). Read only by the service and `factory up`. */
+  serviceConfig: '.config/asf/service.yaml',
+  /** The loopback API bearer token. Read by the service, the CLI, the launcher (session-token HMAC key) and the Slack door. */
+  apiToken: '.config/asf/api-token',
+  /** The 8-hour GitHub user access token from device flow. Read only by the CLI; never sent anywhere but `accept`. */
+  userToken: '.config/asf/user-token',
+  /** Slack door config. Read only by the Slack door. */
+  slack: '.config/asf/slack.yaml',
+} as const;
+
+/** Required file mode for every file in `LOCAL_FILES`; readers refuse a wider mode. */
+export const LOCAL_FILE_MODE = 0o600;
+export const LOCAL_DIR_MODE = 0o700;
+
+/** Listeners bind loopback only (invariant 1). */
+export const LOOPBACK_HOST = '127.0.0.1';
+/** Default ports; `service.yaml` may override, and doors then read `ASF_API_URL`. */
+export const DEFAULT_PORTS = { api: 7461, mcp: 7462 } as const;
+/** Environment variable a door may set to reach a non-default API URL (loopback only). */
+export const API_URL_ENV = 'ASF_API_URL';

@@ -72,7 +72,8 @@
       "id": "0c",
       "name": "Schemas and migration",
       "wave": "0",
-      "status": "in-progress"
+      "status": "done",
+      "tests": 93
     },
     {
       "id": "1",
