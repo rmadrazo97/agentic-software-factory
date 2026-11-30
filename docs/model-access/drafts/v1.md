@@ -43,11 +43,11 @@ The route is a model-map value (cost), changed by a human-merged edit.
 - **One adapter.** OpenRouter serves Anthropic's message format [S-489]: the second route is a host, a header form and model IDs.
 - **Why BYOK.** Calls run in the client's own Anthropic organisation: its contract, retention and tier (value 9).
 - **Why the guardrail.** OpenRouter switches upstream host by default, which changes terms and retention [S-487]. A request cannot loosen a workspace guardrail. It also turns training, logging and response caching off [S-486]. At an upstream outage runs queue.
-- **No "bring your own subscription".** OpenRouter can forward a person's Claude or ChatGPT login [S-489]. The proxy strips every inbound auth header and injects its own key (identity 5), so no login passes through a lane.
+- **No "bring your own subscription".** OpenRouter can forward a person's Claude or ChatGPT login [S-489]. The proxy strips every inbound auth header and injects its own key (identity, step 5), so no login passes through a lane.
 - **What OpenRouter costs:** a second contract and suspension authority, a US processor, and the client's Anthropic key stored there [S-485, S-488]. What it buys: one endpoint across model vendors.
 
 ## Structural refusal
-An attestation fails value 5, so the rule sits in the adapter. For a model host the proxy builds the credential itself, in two forms only: the route's **API-key header**, or a **token it obtained by federation**. No adapter sends a subscription bearer or reads a vendor login file. A subscription token registered as a key is sent as a key, and the provider rejects it *(spike, per route; where header forms match, the binding to host and path, identity 5, is the wall)*.
+An attestation fails value 5, so the rule sits in the adapter. For a model host the proxy builds the credential itself, in two forms only: the route's **API-key header**, or a **token it obtained by federation**. No adapter sends a subscription bearer or reads a vendor login file. A subscription token registered as a key is sent as a key, and the provider rejects it *(spike, per route; where header forms match, the binding to host and path (identity, step 5) is the wall)*.
 
 We hold no person's plan token for any provider, even where one allows it [S-483, S-482] (ours).
 
@@ -110,7 +110,7 @@ Each row has a date and a terms note. That a local launch is "ordinary use" is o
 Each sheet and launch row pins terms version and date. Rows that are beta, preview or enforceable without notice are flagged, and **no lane depends on a flagged row**. When a route loses its basis, a person removes it from the model map and runs queue: no automatic switch to other terms (security 6).
 
 ## Invariants
-Pointers: identity 2, 3, 5; security 6; cost (dedicated key, `session` uncounted).
+Pointers: identity 2, 3; security 6; cost (dedicated key, `session` uncounted).
 
 **New (1):** for model calls the service injects only an API-key or federated credential. A subscription login never starts or serves a lane run.
 
