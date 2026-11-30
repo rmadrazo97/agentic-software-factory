@@ -83,7 +83,7 @@ The GitHub App is installed on the client's organisation, so its owner can alway
 - **Lock:** nobody holds one. Nothing is promoted, so no client is offered a release.
 - **Pages:** the three pages and `patch.stale` also go to the client's named contact, a second chat destination in deployment config *(unverified)*. Each page means the service has already stopped the run. The fourth page (a private raise from an `alert`-triggered run, [security](../security/README.md)) stops nothing; the app's code owners answer it.
 - **Access:** the client, as account owner. It needs nobody's permission to stop, restart or keep running.
-- **Backstop:** none outside the firm (owner, 2026-11-30: solo, no outside backstop). The absence path relies on the two lines above: pages that also go to the client, and the break-glass login the client holds as account owner. The client holds the runbook; security notices forward to the client ([compliance](../compliance/README.md)).
+- **Backstop:** none outside the firm (owner, 2026-11-30: solo, no outside backstop). The absence path relies on the two lines above: pages that also go to the client, and the break-glass login the client holds as account owner. Security notices forward to the client ([compliance](../compliance/README.md)).
 
 ## Field work becomes packs
 A new skill lands first in the client's repo, which owns it. If it is generic, the factory engineer opens a sanitized pack pull request with no client name, code or data [S-450, S-451]. It rides the two rings.

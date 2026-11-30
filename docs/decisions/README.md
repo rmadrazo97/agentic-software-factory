@@ -87,7 +87,7 @@ I-012, I-018 and I-025 to I-028 were already adopted and are unchanged.
 | 16 | Line A tenancy | One VM (or namespace set) per client, operated by us. No pooled tenancy in v1; reopen when per-client patching hurts, near 20 clients | The cloud's VM is the tenant boundary, so the Core needs no tenancy code and both lines run the same Compose file (F-011) [S-348] | ADR-0001, runtime, STATUS |
 | 17 | Live previews | None in v1. Reviewers get run evidence on the pull request, plus the client's CI preview where one exists. Reopen `expose` on a named client need | No port is opened, so runtime invariant 2 has no exception [S-275] | ADR-0003, runtime |
 | 18 | Solo host without KVM | Autonomous lanes need one always-on Linux host with KVM. Without it the run fails closed; `gvisor` only by a reviewed Policy, no nested Compose, the app's CI tests. A laptop stays the way to try it | One default and one floor instead of per-host exceptions (runtime invariants 4, 5) [S-259, S-273] | runtime |
-| 19 | Default local microVM | `sbx`, if it passes spike 1. No E2B Embed spike first: it is the named fallback if `sbx` cannot be locked to the proxy or its terms change. Record the `sbx` licence terms before the first paid install | Free, nothing to operate [S-259]; five adapter verbs confine the lock-in (ADR-0002); E2B Embed's host needs are unread [S-253] | runtime |
+| 19 | Default local microVM | `sbx`, if it passes spike 1. No E2B Embed spike first: it is the named fallback if `sbx` cannot be locked to the proxy or its terms change. Record the `sbx` licence terms before the first paid install. **Revised by the owner in Round 7 (L3): E2B Embed is the default; `sbx` is optional** | Free, nothing to operate [S-259]; five adapter verbs confine the lock-in (ADR-0002); E2B Embed's host needs are unread [S-253] | runtime |
 | 20 | Signals redaction default | Keep the built-in pattern mask. Presidio stays opt-in | No component, field or setting; opt-in only would send raw emails to the model provider [S-332] (F-014) | signals (pointer only) |
 | 21 | Cross-app items | Comments only; a person completes them. No per-item release state | The release step stays a stateless, client-owned CI job [S-322, S-323]; a wrong automatic "released" tells a customer something false [S-328] | signals (pointer only) |
 | 22 | Customer reply drafts | None. The factory drafts and sends nothing to customers in v1. Reopen only on a named client need | Drafting needs a support-tool credential and customer text inside a run; signals invariant 2 excludes both [S-314]. The reply queue is the support tool's feature [S-328] | signals (pointer only) |
@@ -118,7 +118,7 @@ I-012, I-018 and I-025 to I-028 were already adopted and are unchanged.
 
 | Design | Test failed | Kept because | Ends when |
 |---|---|---|---|
-| Runtime: default microVM `sbx` (decision 19) | 4 Borrow (not open source), 9 Client owns (licence unrecorded) | Free, nothing to operate; five adapter verbs confine it (ADR-0002); E2B Embed is the named fallback | Spike 1 records the licence. If the client could not keep running it without us, the default changes |
+| Runtime: default microVM `sbx` (decision 19) | 4 Borrow (not open source), 9 Client owns (licence unrecorded) | Free, nothing to operate; five adapter verbs confine it (ADR-0002); E2B Embed is the named fallback | Spike 1 records the licence. If the client could not keep running it without us, the default changes. **Ended 2026-11-30:** the default is E2B Embed, Apache-2.0 (Round 7, L3) |
 | New product: stack reference names vendors (item 29) | 3 Seams (a vendor named inside a skill) | Seams vs thin; the file is replaceable and the instructions name none | A second reference exists, or it becomes a pack |
 | Operator model: a Line A host in our cloud account | 5 Safe (our account admin reaches the host without a grant), 9 Client owns | Some clients cannot or will not hold a cloud account. One project per client, client co-owner, dump in client-held storage, root sealed | The project is transferred to the client; at contract end at the latest |
 | Delivery: Solo exit with one owner and a named backup | 9 Client owns (the "understands" half: one person holds the theory) | A solo founder cannot name two owners; the backup holds the break-glass login (operator model) and does one drill; with no active owner nothing auto-merges ([delivery](../delivery/README.md)) | A second person leads a change |
@@ -135,7 +135,7 @@ I-012, I-018 and I-025 to I-028 were already adopted and are unchanged.
 | 34 | Code health | One `code-health` job in the client's CI fails a change that is worse than its merge base; no stored baseline. Red means full review (`mergeTiers.*.require`) and, where a person sets it, a forge required status. Old debt is paid by cleanup campaigns that reuse `raise` and `migrate` | Prompts do not stop decay; limits live under `.github/**`, which no agent can merge. No spec delta, no service code | [code-health](../code-health/README.md) |
 | 35 | Cost and routing | The service counts spend at the run's proxy, prices each call once and stores it on the run row. A hard cap per run; one monthly cap with the last fifth reserved for human-accepted work. Fixed tiers: no router, no fallback, no free model. Cost defines "per accepted change" | Count, store and stop sit outside the sandbox (value 5); count mode fails closed until telemetry spike 1 passes | [cost](../cost/README.md) |
 | 36 | Heartbeat and handover | The heartbeat is at most eight numbers per app and lives only in delivery. Handover is four exit checks from month one, not a phase. Dump and image are client-held from week one. With no active owner of `.factory/**` nothing auto-merges | One home for weekly numbers; speed never shown without stability; an abrupt exit loses nothing (value 9) | [delivery](../delivery/README.md) |
-| 37 | Compliance and legal | A kit, not service code: one sheet, two Common Paper cover pages, one licence-check CI template, one broker letter. A process warranty, never "cannot infringe". Dependency licence check on; snippet scan off. Security notices forward to the client and our backstop. SOC 2 only on a named buyer's written request | Buyers get recorded facts and standard documents; retention is a pointer to decisions 27 and 28; nothing is used before counsel reads it | [compliance](../compliance/README.md) |
+| 37 | Compliance and legal | A kit, not service code: one sheet, two Common Paper cover pages, one licence-check CI template, one broker letter. A process warranty, never "cannot infringe". Dependency licence check on; snippet scan off. Security notices forward to the client and our backstop (no outside backstop since Round 7, T2). SOC 2 only on a named buyer's written request | Buyers get recorded facts and standard documents; retention is a pointer to decisions 27 and 28; nothing is used before counsel reads it | [compliance](../compliance/README.md) |
 | 38 | Team and operator model | A Line A host lives in the client's cloud account by default. None of us merges `.factory/**` alone. Host access is a per-client, 30-minute grant. Two release rings; a person promotes. We acknowledge within two working days; no night promise | Nothing of ours reaches two clients; absence stops releases and the client can run without us | [operator-model](../operator-model/README.md) |
 
 ### Contradictions fixed in the wrap-up
@@ -185,53 +185,93 @@ I-012, I-018 and I-025 to I-028 were already adopted and are unchanged.
 
 **Net effect:** no new component, kind, field, adapter or store.
 
-## Open for the owner
+## Round 7 (owner answers, 2026-11-30)
 
-Business only. No design waits on these; some block a first paid install.
+> 2026-11-30 · Records the owner's answers to the open questions, given interactively: [owner-answers-2026-11-30.md](owner-answers-2026-11-30.md). The draft they answer is [suggested-answers.md](suggested-answers.md); where the two differ, the owner's answer governs. IDs follow the answers file. Each row is the owner's decision; the design holds the rule. Prices and terms are starting points that the pilots tune ([business](../business/README.md) §4). Licence facts: S-558 to S-561.
 
 **Contracts and accounts**
-1. Who contracts for the GitHub App and Langfuse and pays those bills: the client, or us and re-billed? The model account is the client's (decisions 41, 42); H4 may reopen it. It sets the sub-processor lists (security 1; cost; compliance; telemetry).
-2. Do we offer a Line A host in our own cloud account at all, and at what price (operator model)?
-3. Response terms: the working-day numbers, closure weeks and credits; does a partner sell 24/7 (operator model)?
-4. Are the exit checks a contract term, and who pays for the client's hours (delivery)?
-5. Is the heartbeat the contract's proof of value, or information only (delivery)?
-6. The liability cap, and whether to offer a higher IP cap at all (compliance).
-7. Veto, if wanted, on the 12 months of text-free audit rows (decision 27).
+
+| # | Question | Owner's answer | Design it changes |
+|---|---|---|---|
+| C1 | Who contracts for the GitHub App and Langfuse | The client pays; it uses its own Langfuse and GitHub | [compliance](../compliance/README.md) (owner question closed); matches business P4 |
+| C2 | A Line A host in our cloud account | No host in our cloud at launch | [operator-model](../operator-model/README.md): the exception is not offered at launch |
+| C3 | Response terms | Acknowledge within 2 working days; 4 announced closure weeks a year; a 5% credit per late day, capped at 25%; no 24/7 | [operator-model](../operator-model/README.md), Response and absence |
+| C4 | Exit checks | A contract term; each side pays its own people's time | [delivery](../delivery/README.md), Handover |
+| C5 | Heartbeat as proof of value | Information only; the value verdict is the contract's test | [delivery](../delivery/README.md), The heartbeat; [value](../value/README.md) |
+| C6 | Liability cap, higher IP cap | **Deferred:** "no need to solve this now in early stages" | None. Stays open ([compliance](../compliance/README.md)) |
+| C7 | 12 months of text-free audit rows | Keep 12 months | None: decision 27 stands |
 
 **Pricing and offers**
-1. Launch order: accept the vision's sequencing, or start from a first client or offer (vision §11)?
-2. Retainer or priced apart: cleanup campaigns (code health), the monthly upgrade pilot (agents), the fixed per-client operating work (operator model).
-3. Price of the guided scaffold session for a non-engineer founder; veto on decision 30.
-4. Is the `data-context` pack a paid add-on, and which client need starts it (context)?
-5. Reword A1 Build from "fixed-scope milestones" to fixed time, variable scope (new-product)?
-6. Do we publish our own cost per accepted change as a sales reference? Only after cost spike 2, never dollars without minutes (cost).
-7. Names for the framework and the offers (vision §11).
-8. The two value terms: what the client is owed at "no better", and at "cannot tell or no history" (value; replaces delivery's question, Contracts 5).
-9. Any per-unit price at all? If so, the unit is cost's accepted change, listed by key (value).
-10. Which buyer first in sales: tech-native small teams, or non-technical founders through "rescue, then operate"? Both entries are decided (decision 43); this refines 1 ([business](../business/README.md) §5; also 11 to 15).
-11. The price points inside the hypothesised bands for pilots, and the currency.
-12. Pilot terms: a lower pilot price in return for data and a reference, or full price from the first client?
-13. Published prices: on the site, or by proposal only?
-14. Channel: direct, or listed where small firms already buy outside talent?
-15. Pilot capacity: how many pilots can one operator take, given one onboarding at a time (operator model)?
-16. Is a shadowed production line priced on its own, or part of onboarding and the retainer ([shadowing](../shadowing/README.md))?
-17. Do we decline a client who will not sign the shadowing purpose-limit term ([shadowing](../shadowing/README.md))?
+
+| # | Question | Owner's answer | Design it changes |
+|---|---|---|---|
+| P1 | Launch order | Accept vision §8 | [vision](../01-vision.md) §8, §11 |
+| P2 | Retainer or priced apart | Cleanup campaigns, the monthly upgrade pilot and fixed operating work are priced apart, not inside the fee | [business](../business/README.md) §3, exclusion list |
+| P3 | Guided scaffold session | $2,000, credited against the first month | [business](../business/README.md) §3; decision 30 stands |
+| P4 | `data-context` pack | No price until a client asks | [business](../business/README.md) §3 |
+| P5 | A1 Build wording | Fixed time, variable scope | [vision](../01-vision.md) §5 |
+| P6 | Publish our cost per accepted change | Not yet | [business](../business/README.md) §3 |
+| P7 | Names | **Later:** keep the placeholder until a trademark check | None. Stays open |
+| P8 | The two value terms | "No better": the last month is credited and exit is free. "Cannot tell": a credit only if an agreed plain fact fails | [value](../value/README.md) §5 |
+| P9 | Any per-unit price | No per-unit price | [business](../business/README.md) §1; [value](../value/README.md) |
+| P10 | Which buyer first | Lead with tech-native small teams; one non-technical "rescue, then operate" client as a pilot | [business](../business/README.md) §5 |
+| P11 | Price points and currency | USD. Assessment $2,000; rescue $5,000; Operate $1,500 per app a month; Evolve $3,500 a month plus $1,500 per extra review slot | [business](../business/README.md) §3 |
+| P12 | Pilot terms | List price; the first three clients get 25% off for 12 weeks in return for data and a reference | [business](../business/README.md) §3 |
+| P13 | Published prices | Publish the fixed prices (assessment, rescue) and "from" prices for monthly offers | [business](../business/README.md) §3 |
+| P14 | Channel | Direct sales only; no marketplace listings | [business](../business/README.md) §3 |
+| P15 | Pilot capacity | At most two pilots at once; one onboarding at a time | [business](../business/README.md) §3, §4 |
+| P16 | Shadowed production line | Inside the retainer | [shadowing](../shadowing/README.md) |
+| P17 | Client refuses the purpose-limit term | The client is served; shadowing is off for them | [shadowing](../shadowing/README.md), Purpose limit |
 
 **Team**
-1. Solo at launch? First hire: when, and factory engineer or engagement lead (vision §11; operator model)?
-2. Who is the solo backstop: the named outside person with the runbook, who also receives security notices (operator model; compliance)?
 
-**Counsel**
-1. Engage counsel and the broker before the first paid install; what if the broker will not confirm AI cover in writing (security 2; compliance)?
-2. Are we a processor; does the forwarded provider notice meet the 72 hours; does the DPA meet a GDPR client's Art. 28 needs?
-3. Our EU AI Act role on each line, and whether a factory under our name makes us a "provider".
-4. The sub-processor notice gap (a provider's 15 days against our 10 business days plus 30).
-4a. Whether passing model usage through to a client counts as "resale" under provider terms ([model access](../model-access/README.md)); and a written answer from Anthropic on what counts as a person's "own work" on a seat, including personal mode (a solo person's own factory lanes on their own machine, run by their logged-in `claude` CLI): confirm in writing with Anthropic.
-5. Wording of the Additional Terms, the process warranty and the remedy; governing law and non-US jurisdictions.
-6. Shadowing: does worker-started, local shadowing (or the agent session itself) need works-council agreement or a DPIA; wording of the purpose-limit term; who owns a contractor's shadowed skill ([shadowing](../shadowing/README.md)).
+| # | Question | Owner's answer | Design it changes |
+|---|---|---|---|
+| T1 | Solo at launch; first hire | Solo at launch. **First hire not decided** | [operator-model](../operator-model/README.md). The first hire stays open |
+| T2 | The solo backstop | Solo, with no outside backstop | [operator-model](../operator-model/README.md): the absence path relies on pages that also go to the client and on client-held break-glass. [compliance](../compliance/README.md): notices forward to the client only |
 
-**Licence checks**
-1. Licence terms for Core and packs: proprietary, open Core, or licensed; and the terms on which a departing client keeps the image (vision §11; compliance; delivery).
-2. A legal read of the Moderne Source Available License before we run those OpenRewrite recipes for a fee (code health).
-3. The `sbx` licence terms, recorded before the first paid install (decision 19; runtime spike 1).
-4. Envoy's licence has no source record yet (identity).
+**Licences**
+
+| # | Question | Owner's answer | Design it changes |
+|---|---|---|---|
+| L1 | Core and pack licence | Core and packs proprietary; every client gets a perpetual licence to keep and run what it has | [compliance](../compliance/README.md), Contracts; [delivery](../delivery/README.md); [vision](../01-vision.md) §11 |
+| L2 | Moderne-licensed OpenRewrite recipes | Apache-2.0 OpenRewrite recipes only; a CI check allows only Apache-2.0 modules; no Moderne-licensed recipes [S-560] | [code-health](../code-health/README.md) §5 |
+| L3 | Default sandbox | E2B (Apache-2.0) becomes the default sandbox [S-561]; `sbx` is optional, only under the client's own Docker account after Docker confirms in writing [S-559]. **Revises decision 19** and ends its values exception (decision 31) | [runtime](../runtime/README.md), The base and spike 1 |
+| L4 | Envoy | Keep Envoy; the identity spike must test the alpha `credential_injector` filter against a hostile sandbox before use [S-558] | [identity](../identity/README.md), The base and Follow-ups |
+
+**Counsel** (the owner's interim positions; none is a legal conclusion)
+
+| # | Topic | Owner's answer | Design it changes |
+|---|---|---|---|
+| K1 | Counsel and broker | Engage counsel and an insurance broker before the first paid install. With no written AI cover: general cap only, no IP cap, ask a second broker | [compliance](../compliance/README.md), Contracts |
+| K2 | Processor, breach notices, GDPR | Act as a processor; sign the Common Paper DPA; forward provider breach notices to the client; no client already under GDPR until counsel answers | [compliance](../compliance/README.md), Personal data and Incidents |
+| K3 | EU AI Act role | Configurer of others' models and agents, not a provider of an AI system; no high-risk uses; counsel confirms before Line B or the first EU client | [compliance](../compliance/README.md), the sheet |
+| K4 | Sub-processor notice gap | State the gap on the sheet; on objection, pause that provider, then switch | [compliance](../compliance/README.md), Provider terms change |
+| K4a | Resale; "own work" on a seat | **Skipped at this early stage.** Personal mode stays off and unbuilt; no resale, since the client owns every model account | None: decision 41 stands. Stays open |
+| K5 | Additional Terms, warranty, remedy, law | **Skipped at this early stage** | None. Stays open |
+| K6 | Shadowing | Employees may be shadowed with written consent and the purpose-limit term, outside works-council countries; works-council countries still need the works council's written agreement | [shadowing](../shadowing/README.md) |
+
+**Pointers for other owners, no edit made:** security's open question 1 (who contracts for the keys) is answered by C1 and decision 41; agents (the monthly upgrade pilot is priced apart, P2); new-product (the guided session's price, P3; A1 Build's wording, P5); model access (K4a skipped, gates unchanged).
+
+**Net effect:** no new component, kind, field, adapter or store. One default changed (the local microVM, decision 19). One role removed (the outside backstop). One CI check added to the code-health kit (Apache-2.0 OpenRewrite modules only).
+
+## Open for the owner
+
+Business only. No design waits on these. The owner answered this list on 2026-11-30: see [Round 7](#round-7-owner-answers-2026-11-30), the [answers file](owner-answers-2026-11-30.md) and the draft they answer, [suggested-answers.md](suggested-answers.md). IDs follow those files.
+
+**Still open**
+
+| # | Question | Status |
+|---|---|---|
+| C6 | The liability cap, and whether to offer a higher IP cap at all (compliance) | Deferred at this early stage |
+| P7 | Names for the framework and the offers (vision §11) | Later, after a trademark check; placeholders stay |
+| T1 | First hire: when, and factory engineer or engagement lead (vision §11; operator model) | Undecided. Solo at launch is decided |
+| K4a | Whether passing model usage through to a client counts as "resale" under provider terms; a written answer from Anthropic on a person's "own work" on a seat, including personal mode ([model access](../model-access/README.md)) | Skipped at this early stage; personal mode stays off and unbuilt |
+| K5 | Wording of the Additional Terms, the process warranty and the remedy; governing law and non-US jurisdictions (compliance) | Skipped at this early stage |
+
+**Answered** (Round 7)
+- **Contracts and accounts:** C1 to C5 and C7.
+- **Pricing and offers:** P1 to P6 and P8 to P17.
+- **Team:** T1 (solo at launch) and T2.
+- **Licences:** L1 to L4.
+- **Counsel:** K1 to K4 and K6, as interim positions that counsel still confirms (K1).
