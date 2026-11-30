@@ -26,12 +26,12 @@ We propose a small managed service that runs coding agents under fixed rules. Ag
 | Partial | Devin (an auto-approver); Factory (review automations) | One vendor's agent; the client runs it |
 | None published | OpenAI Codex; Google Antigravity | Reporting, spend caps and audit only |
 
-In the documents we read, no vendor writes the client's policy, sizes the queue to its reviewers, or answers for the result.
+In the documents we read, no vendor writes the client's policy, sizes the queue to the client's reviewers, or answers for the result.
 
 Public results overstate what a small company will see on its own code [7]:
 
 - Merged agent pull requests: chores 84%, docs 82%, features and fixes 66% (repos with 100+ stars).
-- Tasks resolved: under 20% on private startup code, 42–44% on a public benchmark, 30% of whose tasks were later found broken.
+- Tasks resolved: under 20% on private startup code, 42–44% on a public benchmark, about 30% of whose tasks were later found broken.
 - 64.8% of merged Python agent pull requests have no changed line run by a test.
 
 All is open data, read from summaries; none is from clients. We quote only a client's own numbers.
@@ -44,7 +44,7 @@ A vendor can ship every feature below. We sell the service and operating model a
 
 **Everyone builds, with their own tools.** Anyone at the client can ask for a change, from a CLI, MCP or chat. Their level sets how far it goes: Ship (may merge), Build (stops at a pull request) or Propose (requests only) [9]. We configure existing harnesses and build none [10].
 
-**The client owns it.** The code, the factory definition (`.factory/` in the client's git), the host, the run log and the model account sit in the client's accounts from week one. The contract will add a perpetual licence to keep and run it; counsel has yet to draft it. If we leave, the client loses only updates and upkeep.
+**The client owns it.** The code, the factory definition (`.factory/` in the client's git), the host, the run log and the model account sit in the client's accounts from week one. The contract will add a perpetual licence to keep and run it; counsel has yet to draft it. If we leave, the client keeps and may run all of it; it loses updates and upkeep.
 
 **Handover is not a phase.** The client's people lead changes from month one. Four exit checks, a contract term, confirm it; each side pays its own time [11]:
 
@@ -65,11 +65,11 @@ A person asks and a skill drafts a brief. A client team member accepts it; nothi
 
 **Who pays for the model.** All client work runs on an API key the client owns, per token, under a cap. A person's own agent runs on their own plan, under its limits, outside the factory's count and cap.
 
-**One exception.** The owner's proof of concept runs unattended on the owner's own Claude Code subscription, machine and repos. Our reading of Anthropic's terms: a person running `claude -p` on their own repos is allowed; a factory running unattended is not on Pro or Max, and is unclear on Team or Enterprise. We have not asked Anthropic; a no ends it, and the stake is the owner's account. Agent commands can read the stored login, which breaks our own safety rule, and there is no dollar cap. No client work runs this way [15].
+**One exception.** The owner's proof of concept runs unattended on the owner's own Claude Code subscription, machine and repos. Our reading of Anthropic's terms: a person running `claude -p` on their own repos is documented as allowed; a factory running unattended is not allowed on Pro or Max, and unclear on Team or Enterprise. We have not asked Anthropic; a no ends it, and the stake is the owner's account. Agent commands can read the stored login, which breaks our own safety rule; a dedicated VM limits the loss. There is no dollar cap. The owner accepts this for their own account only. No client work runs this way [15].
 
 ## 5. Safety by structure
 
-We assume every agent will be fooled and every runtime has a bug. Safety comes from what an agent cannot reach, never from what a prompt asks [16]. None of this is tested. It limits damage; it does not stop an agent being fooled.
+We assume every agent will be fooled and every runtime has an unpatched bug. Safety comes from what an agent cannot reach, never from what a prompt asks [16]. None of this is tested. It limits damage; it does not stop an agent being fooled.
 
 | Risk | Structural answer |
 |---|---|
