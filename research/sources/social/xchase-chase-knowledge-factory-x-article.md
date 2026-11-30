@@ -2,7 +2,7 @@
 
 > **Source record**
 > - **ID:** S-517
-> - **Author / org:** Harrison Chase (@hwchase17), co-founder and CEO of LangChain
+> - **Author / org:** Harrison Chase (@hwchase17), LangChain (per his X bio)
 > - **Type:** social post (X post linking an X article)
 > - **Date:** 2026-11-21
 > - **URL:** https://x.com/hwchase17/status/2124181216719151585 (article: https://x.com/i/article/2124180107669766144), read via https://api.fxtwitter.com/hwchase17/status/2124181216719151585
