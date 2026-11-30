@@ -1,0 +1,270 @@
+// harnessContract (plan §4, §6, invariants 3 and 6): every harness adapter and the fake run it.
+import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import {
+  CLAUDE_CLEAR_LIST,
+  CLAUDE_HARNESS_TYPE,
+  CLAUDE_NEVER_FLAGS,
+  CLAUDE_NEVER_PERMISSION_MODES,
+  CLAUDE_STEP_OPTIONS,
+  CLAUDE_STEP_SWITCHES,
+  HARNESS_ENV_KEYS,
+  MCP_SERVER_NAME,
+  STEP_KINDS,
+  STEP_TOOLS,
+  type StepKind,
+  stepOutputJsonSchema,
+} from '@asf/api';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { HARNESS_DIR_FROM_CWD } from '../layout.js';
+import { PREFLIGHT_RULES } from '../rules.js';
+import type { ExecReq, Harness, HarnessResult, LaunchInput, LaunchPlan, Sandbox, SandboxHandle } from '../types.js';
+
+/** Where the recorded (in v0.1: provisional) `claude` result fixtures live. */
+export const CLAUDE_FIXTURES_DIR = fileURLToPath(new URL('../../fixtures/claude/', import.meta.url));
+
+export interface ClaudeFixtureCase {
+  name: string;
+  file: string;
+  expected: HarnessResult;
+}
+export interface ClaudeFixtures {
+  provisional: boolean;
+  version: string;
+  versionFile: string;
+  cases: ClaudeFixtureCase[];
+}
+
+export function loadClaudeFixtures(): ClaudeFixtures & { read(file: string): string } {
+  const index = JSON.parse(readFileSync(`${CLAUDE_FIXTURES_DIR}cases.json`, 'utf8')) as ClaudeFixtures;
+  return { ...index, read: (file) => readFileSync(`${CLAUDE_FIXTURES_DIR}${file}`, 'utf8') };
+}
+
+export interface HarnessContractEnv {
+  harness: Harness;
+  cleanup?: () => Promise<void>;
+}
+
+interface ParsedArgv {
+  binary: string;
+  switches: Set<string>;
+  options: Map<string, string>;
+  unknown: string[];
+  duplicates: string[];
+}
+
+function parseArgv(argv: readonly string[]): ParsedArgv {
+  const switches = new Set<string>();
+  const options = new Map<string, string>();
+  const unknown: string[] = [];
+  const duplicates: string[] = [];
+  for (let i = 1; i < argv.length; i += 1) {
+    const a = argv[i] as string;
+    if ((CLAUDE_STEP_SWITCHES as readonly string[]).includes(a)) {
+      if (switches.has(a)) duplicates.push(a);
+      switches.add(a);
+    } else if (a in CLAUDE_STEP_OPTIONS) {
+      if (options.has(a)) duplicates.push(a);
+      const v = argv[i + 1];
+      if (v === undefined) unknown.push(a);
+      else options.set(a, v);
+      i += 1;
+    } else {
+      unknown.push(a);
+    }
+  }
+  return { binary: argv[0] ?? '', switches, options, unknown, duplicates };
+}
+
+/** The file of `plan` that an argv value names (`../harness/<pathRel>`), if any. */
+function fileFor(plan: LaunchPlan, value: string): LaunchPlan['files'][number] | undefined {
+  const prefix = `${HARNESS_DIR_FROM_CWD}/`;
+  if (!value.startsWith(prefix)) return undefined;
+  return plan.files.find((f) => f.pathRel === value.slice(prefix.length));
+}
+
+const MARK_STDIN = 'STDIN-MARKER-7f3a9c the request or fixed sentence';
+const MARK_TOKEN = 'asfr_TOKENMARKERtokenmarkerTOKENMARKER123456';
+const MARK_KIT = 'KIT-MARKER-55d1 fixed kit text';
+const MCP_URL = 'http://127.0.0.1:7462/mcp';
+
+function launchInput(kind: StepKind): LaunchInput {
+  return {
+    kind,
+    modelId: 'model-id-placeholder',
+    maxTurns: 60,
+    ...(kind === 'triage' ? {} : { mcp: { url: MCP_URL, token: MARK_TOKEN } }),
+    outputSchema: stepOutputJsonSchema(kind),
+    kitText: MARK_KIT,
+    stdinText: MARK_STDIN,
+  };
+}
+
+/** A stub sandbox whose exec answers with `stdout` and records the request. */
+function stubSandbox(stdout: string, seen: ExecReq[]): { sb: Sandbox; h: SandboxHandle } {
+  const h = { id: 'stub', runId: 'run', stepId: 'step' };
+  const sb: Sandbox = {
+    adapter: 'contract-stub',
+    delivers: () => ({ isolation: 'poc-vm', egress: 'open' }),
+    create: async () => h,
+    putFiles: async () => {},
+    exec: async (_h, req) => {
+      seen.push(req);
+      return { exitCode: 0, stdout, stderr: '', timedOut: false };
+    },
+    getFiles: async () => {
+      throw new Error('not used');
+    },
+    destroy: async () => {},
+    list: async () => [h],
+  };
+  return { sb, h };
+}
+
+export function harnessContract(name: string, make: () => Promise<HarnessContractEnv>): void {
+  describe(`harnessContract: ${name}`, () => {
+    let env: HarnessContractEnv;
+    let hs: Harness;
+    beforeAll(async () => {
+      env = await make();
+      hs = env.harness;
+    });
+    afterAll(async () => {
+      await env?.cleanup?.();
+    });
+
+    describe.each(STEP_KINDS)('launch(%s)', (kind) => {
+      const tools = STEP_TOOLS[kind];
+      let plan: LaunchPlan;
+      let argv: ParsedArgv;
+      beforeAll(() => {
+        plan = hs.launch(launchInput(kind));
+        argv = parseArgv(plan.argv);
+      });
+
+      it('argv is inside the closed set of §6', () => {
+        expect(argv.binary.startsWith('/'), 'argv[0] is an absolute harness path').toBe(true);
+        expect(argv.unknown).toEqual([]);
+        expect(argv.duplicates).toEqual([]);
+        for (const f of CLAUDE_NEVER_FLAGS) expect(plan.argv).not.toContain(f);
+        expect([...argv.switches].sort()).toEqual([...CLAUDE_STEP_SWITCHES].sort());
+        for (const [flag, fixed] of Object.entries(CLAUDE_STEP_OPTIONS)) {
+          if (flag === '--allowedTools' && tools.allowedTools === null) {
+            expect(argv.options.has(flag), `${flag} absent for ${kind}`).toBe(false);
+            continue;
+          }
+          expect(argv.options.has(flag), `${flag} present`).toBe(true);
+          if (fixed !== null) expect(argv.options.get(flag)).toBe(fixed);
+        }
+        for (const mode of CLAUDE_NEVER_PERMISSION_MODES) expect(argv.options.get('--permission-mode')).not.toBe(mode);
+      });
+
+      it('tools, allowed tools, turns and model follow the step table', () => {
+        const split = (v: string | undefined) => (v === undefined || v === '' ? [] : v.split(','));
+        expect(split(argv.options.get('--tools')).sort()).toEqual([...tools.tools].sort());
+        if (tools.allowedTools) expect(split(argv.options.get('--allowedTools')).sort()).toEqual([...tools.allowedTools].sort());
+        const turns = tools.maxTurns === 'limits' ? 60 : tools.maxTurns;
+        expect(argv.options.get('--max-turns')).toBe(String(turns));
+        expect(argv.options.get('--model')).toBe('model-id-placeholder');
+      });
+
+      it('MCP config, kit text and schema are harness files', () => {
+        const mcpFile = fileFor(plan, argv.options.get('--mcp-config') ?? '');
+        expect(mcpFile, '--mcp-config names a harness file').toBeDefined();
+        const mcp = JSON.parse(mcpFile?.content ?? '{}') as { mcpServers: Record<string, { url?: string }> };
+        if (tools.mcp) {
+          expect(Object.keys(mcp.mcpServers)).toEqual([MCP_SERVER_NAME]);
+          expect(mcp.mcpServers[MCP_SERVER_NAME]?.url).toBe(MCP_URL);
+          expect(mcpFile?.content).toContain(MARK_TOKEN);
+          expect((mcpFile?.mode ?? 0o777) & 0o077, 'token file is owner-only').toBe(0);
+        } else {
+          expect(mcp.mcpServers).toEqual({});
+        }
+        const kit = fileFor(plan, argv.options.get('--append-system-prompt-file') ?? '');
+        expect(kit?.content).toBe(MARK_KIT);
+        const schemaArg = argv.options.get('--json-schema') ?? '';
+        const schemaText = fileFor(plan, schemaArg)?.content ?? schemaArg;
+        expect(JSON.parse(schemaText)).toEqual(stepOutputJsonSchema(kind));
+        for (const f of plan.files) expect(f.pathRel).not.toMatch(/(^\/|\.\.)/);
+      });
+
+      it('the environment holds only HOME, PATH, LANG and the auto-update switch', () => {
+        for (const k of Object.keys(plan.env)) expect(HARNESS_ENV_KEYS).toContain(k);
+        expect(plan.env.HOME).toBeTruthy();
+        expect(plan.env.PATH).toBeTruthy();
+        for (const v of hs.clearList) expect(plan.env).not.toHaveProperty(v);
+      });
+
+      it('stdin text appears only on stdin; the token only in the MCP config (invariant 6)', () => {
+        expect(plan.stdin).toBe(MARK_STDIN);
+        const elsewhere = [...plan.argv, ...Object.keys(plan.env), ...Object.values(plan.env), ...plan.files.map((f) => f.content + f.pathRel)];
+        for (const s of elsewhere) expect(s).not.toContain('STDIN-MARKER-7f3a9c');
+        const notMcp = [...plan.argv, ...Object.values(plan.env), plan.stdin, ...plan.files.filter((f) => !f.content.includes('mcpServers')).map((f) => f.content)];
+        for (const s of notMcp) expect(s).not.toContain(MARK_TOKEN);
+        for (const s of plan.argv) expect(s).not.toContain(MARK_KIT);
+      });
+    });
+
+    describe('preflight', () => {
+      it('the clear list covers the claude-code list', () => {
+        if (hs.type === CLAUDE_HARNESS_TYPE) for (const v of CLAUDE_CLEAR_LIST) expect(hs.clearList).toContain(v);
+        expect(hs.clearList.length).toBeGreaterThan(0);
+      });
+      it('refuses once per clear-list variable, naming it and never its value', () => {
+        const same = new Map([['.claude/settings.json', 'a'.repeat(64)]]);
+        for (const v of hs.clearList) {
+          const r = hs.preflight({ hostEnv: { PATH: '/usr/bin', [v]: 'secret-value-123' }, protectedFiles: same, worktreeFiles: same });
+          expect(r, v).toHaveLength(1);
+          expect(r[0]?.rule).toBe(PREFLIGHT_RULES.clearList);
+          expect(r[0]?.message).toContain(v);
+          expect(JSON.stringify(r)).not.toContain('secret-value-123');
+        }
+        const all = Object.fromEntries(hs.clearList.map((v) => [v, '']));
+        expect(hs.preflight({ hostEnv: all, protectedFiles: same, worktreeFiles: same })).toHaveLength(hs.clearList.length);
+      });
+      it('passes a clean host with matching harness config', () => {
+        const same = new Map([['.claude/settings.json', 'a'.repeat(64)]]);
+        expect(hs.preflight({ hostEnv: { PATH: '/usr/bin', HOME: '/h' }, protectedFiles: same, worktreeFiles: new Map(same) })).toEqual([]);
+        expect(hs.preflight({ hostEnv: {}, protectedFiles: new Map(), worktreeFiles: new Map() })).toEqual([]);
+      });
+      it('refuses harness config that differs from the protected head', () => {
+        const prot = new Map([['.claude/settings.json', 'a'.repeat(64)]]);
+        const changed = hs.preflight({ hostEnv: {}, protectedFiles: prot, worktreeFiles: new Map([['.claude/settings.json', 'b'.repeat(64)]]) });
+        expect(changed).toEqual([expect.objectContaining({ rule: PREFLIGHT_RULES.harnessConfig, path: '.claude/settings.json' })]);
+        const added = hs.preflight({ hostEnv: {}, protectedFiles: prot, worktreeFiles: new Map([...prot, ['.mcp.json', 'c'.repeat(64)]]) });
+        expect(added).toEqual([expect.objectContaining({ rule: PREFLIGHT_RULES.harnessConfig, path: '.mcp.json' })]);
+        const removed = hs.preflight({ hostEnv: {}, protectedFiles: prot, worktreeFiles: new Map() });
+        expect(removed).toEqual([expect.objectContaining({ rule: PREFLIGHT_RULES.harnessConfig, path: '.claude/settings.json' })]);
+      });
+    });
+
+    describe('parseResult on each recorded fixture', () => {
+      const fx = loadClaudeFixtures();
+      it.each(fx.cases.map((c) => [c.name, c] as const))('%s', (_n, c) => {
+        expect(hs.parseResult(fx.read(c.file))).toEqual(c.expected);
+      });
+      it('never throws', () => {
+        for (const s of ['', 'null', '[]', '{"type":"result"}', '{"type":"other"}', '\u0000', '{'.repeat(1000)]) {
+          expect(() => hs.parseResult(s)).not.toThrow();
+          expect(hs.parseResult(s).ok).toBe(false);
+        }
+      });
+    });
+
+    describe('version', () => {
+      it('parses the version from --version in the sandbox', async () => {
+        const fx = loadClaudeFixtures();
+        const seen: ExecReq[] = [];
+        const { sb, h } = stubSandbox(fx.read(fx.versionFile), seen);
+        await expect(hs.version(sb, h)).resolves.toBe(fx.version);
+        expect(seen).toHaveLength(1);
+        expect(seen[0]?.argv.slice(1)).toEqual(['--version']);
+        for (const k of Object.keys(seen[0]?.env ?? {})) expect(HARNESS_ENV_KEYS).toContain(k);
+      });
+      it('refuses output with no version', async () => {
+        const { sb, h } = stubSandbox('command not found\n', []);
+        await expect(hs.version(sb, h)).rejects.toThrow();
+      });
+    });
+  });
+}

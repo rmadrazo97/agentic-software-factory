@@ -1,0 +1,2 @@
+Error: something went wrong
+    at main (cli.js:1:1)

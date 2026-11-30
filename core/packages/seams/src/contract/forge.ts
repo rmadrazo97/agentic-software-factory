@@ -1,0 +1,165 @@
+// forgeContract (plan §4, §11): every forge adapter and the fake run it. The adapter must give
+// back a real local bare `gitDir` from `mirror`; the suite makes commits there with plumbing.
+import { randomUUID } from 'node:crypto';
+import { join } from 'node:path';
+import { VERIFY_STATUS_CONTEXT } from '@asf/api';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { ForgeError } from '../errors.js';
+import { commitFiles, git, revParse } from '../git.js';
+import type { BranchRules, Forge, Repo, ReviewState } from '../types.js';
+
+export interface ForgeContractEnv {
+  forge: Forge;
+  /** A repo the App is installed on; its default branch has at least one commit. */
+  repo: Repo;
+  /** A valid user token and the user it belongs to (the owner, a code owner of `repo`). */
+  user: { token: string; login: string; id: number };
+  /** What `branchRules` reports for the default branch. */
+  defaultBranchRules: BranchRules;
+  /** Submits a review on PR `n` as another user (the App cannot review as the owner). */
+  arrangeReview(n: number, r: { authorId: number; state: ReviewState; commitSha: string; body: string }): Promise<void>;
+  cleanup?: () => Promise<void>;
+}
+
+async function isForgeError(p: Promise<unknown>, code: ForgeError['code']): Promise<void> {
+  const e = await p.then(
+    () => null,
+    (x: unknown) => x,
+  );
+  expect(e, `expected ForgeError(${code})`).toBeInstanceOf(ForgeError);
+  expect((e as ForgeError).code).toBe(code);
+}
+
+export function forgeContract(name: string, make: () => Promise<ForgeContractEnv>): void {
+  describe(`forgeContract: ${name}`, () => {
+    let env: ForgeContractEnv;
+    let f: Forge;
+    let r: Repo;
+    beforeAll(async () => {
+      env = await make();
+      f = env.forge;
+      r = env.repo;
+    });
+    afterAll(async () => {
+      await env?.cleanup?.();
+    });
+
+    /** A new commit on top of the default branch, in the mirror. */
+    async function newCommit(gitDir: string, parent?: string, file = `f-${randomUUID()}.txt`): Promise<string> {
+      const base = parent ?? (await f.defaultBranch(r)).sha;
+      return commitFiles(gitDir, { parent: base, files: { [file]: `${randomUUID()}\n` }, message: 'contract commit' });
+    }
+
+    it('the mirror is bare, current and runs no hook', async () => {
+      const { gitDir } = await f.mirror(r);
+      expect((await git(['rev-parse', '--is-bare-repository'], { gitDir })).stdout.trim()).toBe('true');
+      // Read the repository's own config file: `-c` options on our calls must not mask it.
+      const raw = await git(['config', '--file', join(gitDir, 'config'), '--get', 'core.hooksPath'], { check: false });
+      expect(raw.stdout.trim()).toBe('/dev/null');
+      const head = await f.defaultBranch(r);
+      expect(await revParse(gitDir, head.sha)).toBe(head.sha);
+      await expect(f.mirror(r)).resolves.toEqual({ gitDir });
+    });
+
+    it('readProtected reads files at the default head; a missing path is null', async () => {
+      const head = await f.defaultBranch(r);
+      const { commit, files } = await f.readProtected(r, ['README.md', 'no/such/file']);
+      expect(commit).toBe(head.sha);
+      expect(files.get('no/such/file')).toBeNull();
+      expect(Buffer.isBuffer(files.get('README.md'))).toBe(true);
+    });
+
+    it('push refuses outside factory/** and changes nothing', async () => {
+      const { gitDir } = await f.mirror(r);
+      const before = await f.defaultBranch(r);
+      const c = await newCommit(gitDir);
+      await isForgeError(f.push(r, gitDir, c, before.name, before.sha), 'refused-branch');
+      await isForgeError(f.push(r, gitDir, c, 'session/ASF-1', null), 'refused-branch');
+      await isForgeError(f.push(r, gitDir, c, 'factory/', null), 'refused-branch');
+      await isForgeError(f.push(r, gitDir, c, 'factory/../main', null), 'refused-branch');
+      expect((await f.defaultBranch(r)).sha).toBe(before.sha);
+    });
+
+    it('push creates, fast-forwards, and fails closed on a moved head; never forces', async () => {
+      const { gitDir } = await f.mirror(r);
+      const branch = `factory/ASF-1-${randomUUID()}`;
+      const c1 = await newCommit(gitDir);
+      await f.push(r, gitDir, c1, branch, null);
+      expect((await f.listBranches(r)).find((b) => b.name === branch)?.sha).toBe(c1);
+      await isForgeError(f.push(r, gitDir, await newCommit(gitDir), branch, null), 'head-moved');
+      const c2 = await newCommit(gitDir, c1);
+      await isForgeError(f.push(r, gitDir, c2, branch, (await f.defaultBranch(r)).sha), 'head-moved');
+      await f.push(r, gitDir, c2, branch, c1);
+      const sideways = await newCommit(gitDir, c1);
+      await isForgeError(f.push(r, gitDir, sideways, branch, c2), 'not-fast-forward');
+      expect((await f.listBranches(r)).find((b) => b.name === branch)?.sha).toBe(c2);
+    });
+
+    it('openOrUpdatePR is idempotent; statuses, checks, comments and reviews round-trip', async () => {
+      const { gitDir } = await f.mirror(r);
+      const branch = `factory/ASF-2-${randomUUID()}`;
+      const c1 = await newCommit(gitDir);
+      await f.push(r, gitDir, c1, branch, null);
+      const pr1 = await f.openOrUpdatePR(r, { branch, title: 'ASF-2: first', body: 'one' });
+      const pr2 = await f.openOrUpdatePR(r, { branch, title: 'ASF-2: second', body: 'two' });
+      expect(pr2.number).toBe(pr1.number);
+      expect(pr2).toMatchObject({ headRef: branch, headSha: c1, state: 'open', draft: false });
+      expect(pr2.files.length).toBeGreaterThan(0);
+      expect(pr2.additions).toBeGreaterThan(0);
+      expect((await f.listOpenPRs(r)).map((p) => p.number)).toContain(pr1.number);
+      expect(await f.getPR(r, pr1.number)).toMatchObject({ number: pr1.number, headSha: c1 });
+
+      await f.setStatus(r, c1, VERIFY_STATUS_CONTEXT, 'success', 'review brief: pass');
+      expect(await f.checks(r, c1)).toContainEqual({ name: VERIFY_STATUS_CONTEXT, status: 'success' });
+      await f.setStatus(r, c1, VERIFY_STATUS_CONTEXT, 'failure', 'superseded');
+      const latest = (await f.checks(r, c1)).filter((c) => c.name === VERIFY_STATUS_CONTEXT);
+      expect(latest).toEqual([{ name: VERIFY_STATUS_CONTEXT, status: 'failure' }]);
+
+      await f.comment(r, pr1.number, 'review brief');
+      await env.arrangeReview(pr1.number, { authorId: env.user.id, state: 'changes_requested', commitSha: c1, body: 'fix it' });
+      const reviews = await f.reviews(r, pr1.number);
+      expect(reviews).toContainEqual(expect.objectContaining({ authorId: env.user.id, state: 'changes_requested', commitSha: c1, body: 'fix it' }));
+      for (const rv of reviews) expect(Number.isInteger(rv.id)).toBe(true);
+    });
+
+    it('merge refuses a head mismatch, then squash-merges the expected head', async () => {
+      const { gitDir } = await f.mirror(r);
+      const branch = `factory/ASF-3-${randomUUID()}`;
+      const c1 = await newCommit(gitDir);
+      await f.push(r, gitDir, c1, branch, null);
+      const pr = await f.openOrUpdatePR(r, { branch, title: 'ASF-3: merge me', body: '' });
+      await env.arrangeReview(pr.number, { authorId: env.user.id, state: 'approved', commitSha: c1, body: '' });
+      const base = await f.defaultBranch(r);
+      await isForgeError(f.merge(r, pr.number, base.sha, 'ASF-3: merge me'), 'head-mismatch');
+      expect((await f.getPR(r, pr.number)).state).toBe('open');
+      const { sha } = await f.merge(r, pr.number, c1, 'ASF-3: merge me');
+      expect((await f.defaultBranch(r)).sha).toBe(sha);
+      expect((await f.getPR(r, pr.number)).state).toBe('merged');
+      await isForgeError(f.merge(r, pr.number, c1, 'again'), 'not-mergeable');
+    });
+
+    it('verifyUserSession accepts the user and rejects a bad token', async () => {
+      await expect(f.verifyUserSession(env.user.token)).resolves.toEqual({ login: env.user.login, id: env.user.id });
+      await isForgeError(f.verifyUserSession('gho_not-a-real-token'), 'bad-token');
+      await isForgeError(f.verifyUserSession(''), 'bad-token');
+    });
+
+    it('branchRules reports the default branch rules', async () => {
+      const head = await f.defaultBranch(r);
+      expect(await f.branchRules(r, head.name)).toEqual(env.defaultBranchRules);
+    });
+
+    it('probeRefCreate is refused outside factory/** and leaves no ref', async () => {
+      const ref = `asf-probe-${randomUUID()}`;
+      expect(await f.probeRefCreate(r, ref)).toBe('refused');
+      expect((await f.listBranches(r)).map((b) => b.name)).not.toContain(ref);
+    });
+
+    it('installation reports permissions and owner', async () => {
+      const inst = await f.installation(r);
+      expect(typeof inst.ownerId).toBe('number');
+      expect(typeof inst.private).toBe('boolean');
+      expect(inst.permissions).not.toHaveProperty('administration');
+    });
+  });
+}

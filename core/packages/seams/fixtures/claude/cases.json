@@ -1,0 +1,189 @@
+{
+  "provisional": true,
+  "versionFile": "version.txt",
+  "version": "2.1.332",
+  "cases": [
+    {
+      "name": "success-build",
+      "file": "success-build.json",
+      "expected": {
+        "ok": true,
+        "turns": 9,
+        "structured": {
+          "summary": "Added a --json flag to the export command and a test for it.",
+          "testsRun": [
+            {
+              "command": "npm test -- export",
+              "passed": true
+            }
+          ]
+        },
+        "reportedCostUsd": 0.4183,
+        "permissionDenials": 0
+      }
+    },
+    {
+      "name": "success-triage",
+      "file": "success-triage.json",
+      "expected": {
+        "ok": true,
+        "turns": 1,
+        "structured": {
+          "route": "direct",
+          "title": "Add a --json flag to the export command",
+          "intent": "The export command prints a table. Add a --json flag that prints the same rows as a JSON array.",
+          "acceptance": [
+            "`export --json` prints a JSON array of the rows",
+            "Without --json the output is unchanged"
+          ],
+          "questions": []
+        },
+        "reportedCostUsd": 0.0213,
+        "permissionDenials": 0
+      }
+    },
+    {
+      "name": "success-verify",
+      "file": "success-verify.json",
+      "expected": {
+        "ok": true,
+        "turns": 6,
+        "structured": {
+          "verdict": "pass",
+          "summary": "The flag is added and tested; output without the flag is unchanged.",
+          "acceptance": [
+            {
+              "criterion": "`export --json` prints a JSON array of the rows",
+              "met": "yes",
+              "evidence": "src/export.ts adds the flag; test/export.test.ts checks the output."
+            },
+            {
+              "criterion": "Without --json the output is unchanged",
+              "met": "yes",
+              "evidence": "The table branch is untouched."
+            }
+          ],
+          "risks": [],
+          "focus": [
+            "src/export.ts"
+          ]
+        },
+        "reportedCostUsd": 0.1532,
+        "permissionDenials": 0
+      }
+    },
+    {
+      "name": "success-result-text (S0 question 2 fallback)",
+      "file": "success-result-text.json",
+      "expected": {
+        "ok": true,
+        "turns": 2,
+        "structured": {
+          "summary": "Added a --json flag to the export command and a test for it.",
+          "testsRun": [
+            {
+              "command": "npm test -- export",
+              "passed": true
+            }
+          ]
+        },
+        "reportedCostUsd": 0.0301,
+        "permissionDenials": 0
+      }
+    },
+    {
+      "name": "permission-denials",
+      "file": "permission-denials.json",
+      "expected": {
+        "ok": true,
+        "turns": 5,
+        "structured": {
+          "summary": "Added a --json flag to the export command and a test for it.",
+          "testsRun": [
+            {
+              "command": "npm test -- export",
+              "passed": true
+            }
+          ]
+        },
+        "reportedCostUsd": 0.0811,
+        "permissionDenials": 2
+      }
+    },
+    {
+      "name": "max-turns",
+      "file": "max-turns.json",
+      "expected": {
+        "ok": false,
+        "turns": 61,
+        "reportedCostUsd": 2.0113,
+        "permissionDenials": 0,
+        "errorCode": "max-turns"
+      }
+    },
+    {
+      "name": "schema-failure",
+      "file": "schema-failure.json",
+      "expected": {
+        "ok": false,
+        "turns": 12,
+        "reportedCostUsd": 0.5521,
+        "permissionDenials": 0,
+        "errorCode": "bad-output"
+      }
+    },
+    {
+      "name": "plan-limit",
+      "file": "plan-limit.json",
+      "expected": {
+        "ok": false,
+        "turns": 1,
+        "reportedCostUsd": 0,
+        "permissionDenials": 0,
+        "errorCode": "plan-limit"
+      }
+    },
+    {
+      "name": "crash",
+      "file": "crash.json",
+      "expected": {
+        "ok": false,
+        "turns": 3,
+        "reportedCostUsd": 0.0412,
+        "permissionDenials": 0,
+        "errorCode": "crash"
+      }
+    },
+    {
+      "name": "missing-structured",
+      "file": "missing-structured.json",
+      "expected": {
+        "ok": false,
+        "turns": 4,
+        "reportedCostUsd": 0.0612,
+        "permissionDenials": 0,
+        "errorCode": "bad-output"
+      }
+    },
+    {
+      "name": "garbage",
+      "file": "garbage.txt",
+      "expected": {
+        "ok": false,
+        "turns": 0,
+        "permissionDenials": 0,
+        "errorCode": "bad-output"
+      }
+    },
+    {
+      "name": "empty",
+      "file": "empty.txt",
+      "expected": {
+        "ok": false,
+        "turns": 0,
+        "permissionDenials": 0,
+        "errorCode": "bad-output"
+      }
+    }
+  ]
+}
