@@ -39,7 +39,9 @@ export interface ActionDef<I extends z.ZodType = z.ZodType, O extends z.ZodType 
   readonly mutates: boolean;
 }
 
-function action<I extends z.ZodType, O extends z.ZodType>(d: ActionDef<I, O>): ActionDef<I, O> {
+function action<I extends z.ZodType, O extends z.ZodType, P extends `/v1/${string}` | null>(
+  d: ActionDef<I, O> & { path: P },
+): ActionDef<I, O> & { readonly path: P } {
   return d;
 }
 
