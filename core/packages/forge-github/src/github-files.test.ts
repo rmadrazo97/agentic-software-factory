@@ -34,7 +34,9 @@ describe('rulesets', () => {
       require_code_owner_review: true,
       dismiss_stale_reviews_on_push: true,
     });
-    expect(defaultBranch.bypass_actors).toEqual([{ actor_id: 5, actor_type: 'RepositoryRole', bypass_mode: 'pull_request' }]);
+    expect(defaultBranch.bypass_actors).toEqual([
+      { actor_id: 5, actor_type: 'RepositoryRole', bypass_mode: 'pull_request' },
+    ]);
     expect(bypassFor(defaultBranch, { kind: 'user', repositoryRoleId: 5 })).toBe('pull_requests_only');
     expect(bypassFor(defaultBranch, { kind: 'user', repositoryRoleId: 4 })).toBe('never');
   });
@@ -100,7 +102,14 @@ describe('new App URL', () => {
     expect(url.searchParams.get('public')).toBe('false');
     expect(url.searchParams.getAll('events[]')).toEqual([]);
     for (const k of url.searchParams.keys()) {
-      expect(['description', 'url', 'public', 'webhook_active', 'request_oauth_on_install', ...permissionKeys]).toContain(k);
+      expect([
+        'description',
+        'url',
+        'public',
+        'webhook_active',
+        'request_oauth_on_install',
+        ...permissionKeys,
+      ]).toContain(k);
     }
   });
 });

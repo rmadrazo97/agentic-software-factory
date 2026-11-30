@@ -107,7 +107,8 @@
       "id": "5",
       "name": "Forge",
       "wave": "1",
-      "status": "in-progress"
+      "status": "done",
+      "tests": 62
     },
     {
       "id": "6",

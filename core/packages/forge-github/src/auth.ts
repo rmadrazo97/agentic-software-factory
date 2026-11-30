@@ -2,12 +2,13 @@
 // scoped to the one repository a call is about. Tokens live in this process's memory only
 // (auth-app's cache) and leave it only as an HTTP header: to GitHub's REST API, or to git
 // through the environment (never argv, never a file). Nothing here logs.
+
+import type { Repo } from '@asf/seams';
+import { ForgeError } from '@asf/seams';
 import { createAppAuth } from '@octokit/auth-app';
 import { retry } from '@octokit/plugin-retry';
 import { throttling } from '@octokit/plugin-throttling';
 import { Octokit } from '@octokit/rest';
-import type { Repo } from '@asf/seams';
-import { ForgeError } from '@asf/seams';
 import { call, statusOf } from './errors.js';
 import type { ResolvedOptions } from './options.js';
 

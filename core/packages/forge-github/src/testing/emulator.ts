@@ -127,7 +127,10 @@ export class GitHubEmulator {
   private readonly repos = new Map<string, ERepo>();
   private readonly users = new Map<string, EUser>();
   private readonly usersById = new Map<number, EUser>();
-  private readonly tokens = new Map<string, { installationId: number; repositories: string[] | null; expires: number }>();
+  private readonly tokens = new Map<
+    string,
+    { installationId: number; repositories: string[] | null; expires: number }
+  >();
   private readonly installations = new Map<number, { accountId: number; permissions: Record<string, string> }>();
   private readonly faults: Fault[] = [];
   private nextId = 1000;
@@ -136,6 +139,8 @@ export class GitHubEmulator {
   readonly calls: { method: string; path: string; auth: 'jwt' | 'installation' | 'user' | 'none' | 'bad' }[] = [];
   /** Tokens minted for installations (tests check they never appear in errors). */
   readonly minted: string[] = [];
+  /** The `repositories` each minted token was scoped to (null: the whole installation). */
+  readonly mintedScopes: (string[] | null)[] = [];
 
   constructor(o: EmulatorOptions = {}) {
     this.appId = o.appId ?? 4242;
@@ -256,7 +261,11 @@ export class GitHubEmulator {
     return sha;
   }
 
-  addReview(repo: Repo, n: number, r: { authorId: number; state: EReview['state']; commitSha: string; body: string }): void {
+  addReview(
+    repo: Repo,
+    n: number,
+    r: { authorId: number; state: EReview['state']; commitSha: string; body: string },
+  ): void {
     const e = this.repoOf(repo);
     if (!e.prs.has(n)) throw new Error('no such PR');
     e.reviews.set(n, [
@@ -298,7 +307,9 @@ export class GitHubEmulator {
   }
 
   statusDescriptions(repo: Repo, sha: string): string[] {
-    return this.repoOf(repo).statuses.filter((s) => s.sha === sha).map((s) => s.description);
+    return this.repoOf(repo)
+      .statuses.filter((s) => s.sha === sha)
+      .map((s) => s.description);
   }
 
   originDir(repo: Repo): string {
@@ -319,7 +330,11 @@ export class GitHubEmulator {
       const header = JSON.parse(Buffer.from(h, 'base64url').toString('utf8')) as { alg?: string };
       if (header.alg !== 'RS256') return false;
       if (!verify('RSA-SHA256', Buffer.from(`${h}.${p}`), this.publicKey, Buffer.from(s, 'base64url'))) return false;
-      const claims = JSON.parse(Buffer.from(p, 'base64url').toString('utf8')) as { iss?: unknown; exp?: number; iat?: number };
+      const claims = JSON.parse(Buffer.from(p, 'base64url').toString('utf8')) as {
+        iss?: unknown;
+        exp?: number;
+        iat?: number;
+      };
       const now = Math.floor(Date.now() / 1000);
       return String(claims.iss) === String(this.appId) && (claims.exp ?? 0) > now && (claims.exp ?? 0) - now <= 600;
     } catch {
@@ -327,7 +342,9 @@ export class GitHubEmulator {
     }
   }
 
-  private auth(ctx: Ctx): { kind: 'jwt' } | { kind: 'installation'; token: string } | { kind: 'user'; user: EUser } | null {
+  private auth(
+    ctx: Ctx,
+  ): { kind: 'jwt' } | { kind: 'installation'; token: string } | { kind: 'user'; user: EUser } | null {
     const h = ctx.headers.authorization;
     const v = Array.isArray(h) ? h[0] : h;
     if (!v) return null;
@@ -428,7 +445,9 @@ export class GitHubEmulator {
       return [403, { message: 'Resource not accessible by integration' }];
     }
     const actor: Actor =
-      auth.kind === 'installation' ? { kind: 'app', appId: this.appId } : { kind: 'user', repositoryRoleId: auth.user.roleId };
+      auth.kind === 'installation'
+        ? { kind: 'app', appId: this.appId }
+        : { kind: 'user', repositoryRoleId: auth.user.roleId };
     const actorId = auth.kind === 'installation' ? this.botId : auth.user.id;
     return this.repoRoute(e, ctx, rest, actor, actorId);
   }
@@ -447,6 +466,7 @@ export class GitHubEmulator {
     const expires = Date.now() + 3600_000;
     this.tokens.set(token, { installationId, repositories: names, expires });
     this.minted.push(token);
+    this.mintedScopes.push(names);
     return [
       201,
       {
@@ -480,7 +500,17 @@ export class GitHubEmulator {
     const { method } = ctx;
     const owner = { id: e.ownerId, login: e.repo.owner };
     if (rest === '' && method === 'GET') {
-      return [200, { id: e.id, name: e.repo.name, full_name: `${e.repo.owner}/${e.repo.name}`, private: e.private, owner, default_branch: e.defaultBranch }];
+      return [
+        200,
+        {
+          id: e.id,
+          name: e.repo.name,
+          full_name: `${e.repo.owner}/${e.repo.name}`,
+          private: e.private,
+          owner,
+          default_branch: e.defaultBranch,
+        },
+      ];
     }
     let m = /^\/git\/ref\/(.+)$/.exec(rest);
     if (m && method === 'GET') {
@@ -500,7 +530,9 @@ export class GitHubEmulator {
       return [204];
     }
     if (rest === '/branches' && method === 'GET') {
-      const raw = (await git(['for-each-ref', '--format=%(refname:strip=2) %(objectname)', 'refs/heads'], { gitDir: e.origin })).stdout;
+      const raw = (
+        await git(['for-each-ref', '--format=%(refname:strip=2) %(objectname)', 'refs/heads'], { gitDir: e.origin })
+      ).stdout;
       const rows = raw
         .split('\n')
         .filter(Boolean)
@@ -635,7 +667,10 @@ export class GitHubEmulator {
         bypassFor(rs, actor) !== 'always',
     );
     if (blocked) {
-      return [422, { message: 'Repository rule violations found\n\nCannot create ref due to creations being restricted.\n\n' }];
+      return [
+        422,
+        { message: 'Repository rule violations found\n\nCannot create ref due to creations being restricted.\n\n' },
+      ];
     }
     await git(['update-ref', ref, sha], { gitDir: e.origin });
     this.activity(e, ref, ZERO, sha, 'branch_creation', actorId);
@@ -661,7 +696,12 @@ export class GitHubEmulator {
       .filter(Boolean)
       .map((rec) => {
         const [a, d, ...rest] = rec.split('\t');
-        return { filename: rest.join('\t'), additions: a === '-' ? 0 : Number(a), deletions: d === '-' ? 0 : Number(d), status: 'modified' };
+        return {
+          filename: rest.join('\t'),
+          additions: a === '-' ? 0 : Number(a),
+          deletions: d === '-' ? 0 : Number(d),
+          status: 'modified',
+        };
       });
   }
 
@@ -747,7 +787,8 @@ export class GitHubEmulator {
         const allowed = prm.allowed_merge_methods;
         if (Array.isArray(allowed) && !allowed.includes(method)) return [405, { message: 'Merge method not allowed' }];
         const latest = new Map<number, EReview>();
-        for (const r of e.reviews.get(p.number) ?? []) if (r.state !== 'COMMENTED' && r.state !== 'PENDING') latest.set(r.authorId, r);
+        for (const r of e.reviews.get(p.number) ?? [])
+          if (r.state !== 'COMMENTED' && r.state !== 'PENDING') latest.set(r.authorId, r);
         const lastPusher = [...e.activity].reverse().find((a) => a.ref === `refs/heads/${p.head}`)?.actorId;
         const approvals = [...latest.values()].filter(
           (r) =>

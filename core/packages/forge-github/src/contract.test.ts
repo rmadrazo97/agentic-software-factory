@@ -15,7 +15,8 @@ forgeContract('GitHubForge on nock fixtures', async () => {
     user: { token: OWNER_TOKEN, ...OWNER },
     defaultBranchRules: { requiresPR: true, approvals: 1, codeOwnerReview: true, appCanBypass: false },
     arrangeReview: async (n, r) => {
-      const state = r.state === 'approved' ? 'APPROVED' : r.state === 'changes_requested' ? 'CHANGES_REQUESTED' : 'COMMENTED';
+      const state =
+        r.state === 'approved' ? 'APPROVED' : r.state === 'changes_requested' ? 'CHANGES_REQUESTED' : 'COMMENTED';
       env.emu.addReview(env.repo, n, { authorId: r.authorId, state, commitSha: r.commitSha, body: r.body });
     },
     cleanup: env.cleanup,

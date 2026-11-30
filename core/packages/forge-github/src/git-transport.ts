@@ -107,10 +107,13 @@ export class GitTransport {
       ],
       { gitDir, env: this.authEnv(token), check: false },
     );
-    const line = res.stdout.split('\n').find((l) => l.endsWith(`refs/heads/${branch}`) || l.includes(`:refs/heads/${branch}\t`));
+    // Porcelain: `<flag>\t<src>:<dst>\t<summary>`; flag ` `, `*`, `=` or `+` is success, `!` rejection.
+    const line = res.stdout.split('\n').find((l) => l.includes(`:refs/heads/${branch}\t`));
     if (res.code === 0 && line && /^[ *=+]\t/.test(line)) return 'ok';
     if (line?.startsWith('!\t')) {
-      return /\((non-fast-forward|fetch first|stale info)\)/.test(line) ? 'rejected-non-fast-forward' : 'rejected-other';
+      return /\((non-fast-forward|fetch first|stale info)\)/.test(line)
+        ? 'rejected-non-fast-forward'
+        : 'rejected-other';
     }
     return 'failed';
   }

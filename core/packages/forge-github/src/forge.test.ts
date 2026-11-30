@@ -46,7 +46,13 @@ async function openPr(e: TestEnv, files: Record<string, string> = { 'b.txt': 'b\
 function withBypass(rs: Ruleset[], mode: 'always' | 'pull_request', appId: number): Ruleset[] {
   return rs.map((r) =>
     r.id === 1
-      ? { ...r, bypass_actors: [...(r.bypass_actors ?? []), { actor_id: appId, actor_type: 'Integration', bypass_mode: mode }] }
+      ? {
+          ...r,
+          bypass_actors: [
+            ...(r.bypass_actors ?? []),
+            { actor_id: appId, actor_type: 'Integration', bypass_mode: mode },
+          ],
+        }
       : r,
   );
 }
@@ -58,14 +64,17 @@ describe('authentication', () => {
     await e.forge.installation(e.repo);
     const jwtCalls = e.emu.calls.filter((c) => c.auth === 'jwt');
     expect(jwtCalls.length).toBeGreaterThan(0);
-    for (const c of jwtCalls) expect(c.path).toMatch(/^\/repos\/owner\/app\/installation$|^\/app\/installations\/\d+\/access_tokens$/);
+    for (const c of jwtCalls)
+      expect(c.path).toMatch(/^\/repos\/owner\/app\/installation$|^\/app\/installations\/\d+\/access_tokens$/);
     for (const c of e.emu.calls) {
-      if (c.path.startsWith('/repos/owner/app/') && c.path !== '/repos/owner/app/installation') expect(c.auth).toBe('installation');
+      if (c.path.startsWith('/repos/owner/app/') && c.path !== '/repos/owner/app/installation')
+        expect(c.auth).toBe('installation');
       expect(c.auth).not.toBe('bad');
       expect(c.auth).not.toBe('none');
     }
     // One token, reused (auth-app cache), scoped to the one repository.
     expect(e.emu.minted).toHaveLength(1);
+    expect(e.emu.mintedScopes).toEqual([['app']]);
   });
 
   it('git carries the installation token as Basic auth from the environment, never in the URL or argv', async () => {
@@ -124,7 +133,13 @@ describe('authentication', () => {
   it('maps rate limits, 404 and 5xx to their codes', async () => {
     const e = await setup();
     const path = /\/repos\/owner\/app$/;
-    e.emu.fail({ method: 'GET', path, status: 403, headers: { 'x-ratelimit-remaining': '0', 'x-ratelimit-reset': '1' }, body: { message: 'API rate limit exceeded' } });
+    e.emu.fail({
+      method: 'GET',
+      path,
+      status: 403,
+      headers: { 'x-ratelimit-remaining': '0', 'x-ratelimit-reset': '1' },
+      body: { message: 'API rate limit exceeded' },
+    });
     expect(await codeOf(e.forge.defaultBranch(e.repo))).toBe('rate-limited');
     e.emu.fail({ method: 'GET', path, status: 429, body: { message: 'slow down' } });
     expect(await codeOf(e.forge.defaultBranch(e.repo))).toBe('rate-limited');
@@ -158,7 +173,15 @@ describe('verifyUserSession (device-flow check)', () => {
 
   it('refuses a token that is not a GitHub App user token without calling GitHub', async () => {
     const e = await setup();
-    for (const t of ['ghp_classicPersonalToken01', 'gho_oauthAppToken000001', 'github_pat_11ABC', 'ghs_installation0001', '', 'ghu_x y', 'ghu_a\nb']) {
+    for (const t of [
+      'ghp_classicPersonalToken01',
+      'gho_oauthAppToken000001',
+      'github_pat_11ABC',
+      'ghs_installation0001',
+      '',
+      'ghu_x y',
+      'ghu_a\nb',
+    ]) {
       e.emu.addUser(t || 'empty', { login: 'mallory', id: 6666 });
       expect(await codeOf(e.forge.verifyUserSession(t))).toBe('bad-token');
     }
@@ -264,13 +287,28 @@ describe('push', () => {
     const c = await commitFiles(gitDir, { parent: e.initial, files: { 'x.txt': 'x\n' }, message: 'x' });
     const calls = e.emu.calls.length;
     const gitCalls = e.emu.gitLog.length;
-    for (const b of ['main', 'session/ASF-1', 'factory/', 'factory/../main', 'factory/a..b', 'factory/x.lock', 'factory/.hidden', 'factory/a b', 'factory/a:b']) {
+    for (const b of [
+      'main',
+      'session/ASF-1',
+      'factory/',
+      'factory/../main',
+      'factory/a..b',
+      'factory/x.lock',
+      'factory/.hidden',
+      'factory/a b',
+      'factory/a:b',
+    ]) {
       expect(await codeOf(e.forge.push(e.repo, gitDir, c, b, null))).toBe('refused-branch');
     }
     expect(e.emu.calls.length).toBe(calls);
     expect(e.emu.gitLog.length).toBe(gitCalls);
     // Defence in depth: the transport's plain push to a protected branch is refused by the server.
-    const o = resolveOptions({ appId: e.emu.appId, privateKey: e.emu.privateKey, mirrorRoot: e.mirrorRoot, gitBaseUrl: e.emu.gitUrl });
+    const o = resolveOptions({
+      appId: e.emu.appId,
+      privateKey: e.emu.privateKey,
+      mirrorRoot: e.mirrorRoot,
+      gitBaseUrl: e.emu.gitUrl,
+    });
     const token = e.emu.minted[0] as string;
     expect(await new GitTransport(o).push(e.repo, gitDir, c, 'session/ASF-1', token)).toBe('rejected-other');
     expect(await e.emu.branchSha(e.repo, 'session/ASF-1')).toBeNull();
@@ -280,7 +318,12 @@ describe('push', () => {
     const e = await setup();
     const { gitDir, c, branch } = await openPr(e);
     const sideways = await commitFiles(gitDir, { parent: e.initial, files: { 'y.txt': 'y\n' }, message: 'y' });
-    const o = resolveOptions({ appId: e.emu.appId, privateKey: e.emu.privateKey, mirrorRoot: e.mirrorRoot, gitBaseUrl: e.emu.gitUrl });
+    const o = resolveOptions({
+      appId: e.emu.appId,
+      privateKey: e.emu.privateKey,
+      mirrorRoot: e.mirrorRoot,
+      gitBaseUrl: e.emu.gitUrl,
+    });
     const token = e.emu.minted[0] as string;
     expect(await new GitTransport(o).push(e.repo, gitDir, sideways, branch, token)).toBe('rejected-non-fast-forward');
     expect(await e.emu.branchSha(e.repo, branch)).toBe(c);
@@ -298,7 +341,12 @@ describe('push', () => {
 
   it('falls back to the commit author when activity is unreadable', async () => {
     const e = await setup();
-    e.emu.fail({ method: 'GET', path: /\/activity$/, status: 403, body: { message: 'Resource not accessible by integration' } });
+    e.emu.fail({
+      method: 'GET',
+      path: /\/activity$/,
+      status: 403,
+      body: { message: 'Resource not accessible by integration' },
+    });
     const rows = await e.forge.listBranches(e.repo);
     expect(rows).toEqual([{ name: 'main', sha: e.initial, authorId: null }]);
   });
@@ -317,7 +365,14 @@ describe('mirror and readProtected', () => {
   it('reads bytes exactly; a path that is not a tree path is null', async () => {
     const bin = '\u0000ÿ binary';
     const e = await setup({ files: { 'a.bin': bin, '.factory/factory.yaml': 'x: 1\n' } });
-    const { commit, files } = await e.forge.readProtected(e.repo, ['a.bin', '.factory/factory.yaml', '../etc/passwd', '/abs', 'a/./b', '.factory']);
+    const { commit, files } = await e.forge.readProtected(e.repo, [
+      'a.bin',
+      '.factory/factory.yaml',
+      '../etc/passwd',
+      '/abs',
+      'a/./b',
+      '.factory',
+    ]);
     expect(commit).toBe(e.initial);
     expect(files.get('a.bin')?.equals(Buffer.from(bin))).toBe(true);
     expect(files.get('.factory/factory.yaml')?.toString()).toBe('x: 1\n');
@@ -332,7 +387,9 @@ describe('pull requests, checks, reviews, merge', () => {
   it('only opens pull requests from factory/**', async () => {
     const e = await setup();
     await e.emu.pushAs(e.repo, 'session/ASF-2', OWNER.id, { 'z.txt': 'z\n' });
-    expect(await codeOf(e.forge.openOrUpdatePR(e.repo, { branch: 'session/ASF-2', title: 't', body: '' }))).toBe('refused-branch');
+    expect(await codeOf(e.forge.openOrUpdatePR(e.repo, { branch: 'session/ASF-2', title: 't', body: '' }))).toBe(
+      'refused-branch',
+    );
   });
 
   it('cuts text to GitHub limits instead of failing', async () => {
@@ -437,7 +494,9 @@ describe('options', () => {
     expect(() => resolveOptions({ ...base, userTokenPrefixes: [''] })).toThrow(TypeError);
     expect(() => resolveOptions({ ...base, appId: 0 })).toThrow(TypeError);
     expect(() => resolveOptions({ ...base, privateKey: 'nope' })).toThrow(TypeError);
-    expect(resolveOptions({ ...base, gitBaseUrl: 'http://127.0.0.1:9/', gitEnv: { HTTPS_PROXY: 'http://p' } })).toMatchObject({
+    expect(
+      resolveOptions({ ...base, gitBaseUrl: 'http://127.0.0.1:9/', gitEnv: { HTTPS_PROXY: 'http://p' } }),
+    ).toMatchObject({
       gitBaseUrl: 'http://127.0.0.1:9',
       apiBaseUrl: 'https://api.github.com',
       gitEnv: { HTTPS_PROXY: 'http://p' },

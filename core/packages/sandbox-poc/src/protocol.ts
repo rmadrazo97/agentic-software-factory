@@ -1,0 +1,148 @@
+// The wire protocol with `vm/asf-runner` (plan §3): verbs and IDs, the exec header, the status
+// line, exit codes and refusals. The runner enforces every rule again; these checks only keep a
+// malformed request from leaving the host.
+import { createHash } from 'node:crypto';
+import { type ExecReq, type Refusal, SANDBOX_CREATE_RULES, type SandboxHandle } from '@asf/seams';
+
+/** Runner exit codes (see the header of `vm/asf-runner`). */
+export const RUNNER_EXIT = {
+  ok: 0,
+  failure: 1,
+  usage: 2,
+  refused: 3,
+  notFound: 4,
+  binary: 5,
+  kill: 6,
+  config: 7,
+  /** `ssh` itself failed (connection, authentication, forward). */
+  ssh: 255,
+} as const;
+
+export const EXEC_MAGIC = 'ASF-EXEC-1';
+export const STATUS_TAG = 'ASF-RUNNER-STATUS';
+/** The runner's own grace after TERM (`timeout -k 5`). */
+export const KILL_AFTER_SECONDS = 5;
+export const MAX_EXEC_SECONDS = 999_999;
+const MAX_ARGV = 256;
+const MAX_ENV = 256;
+
+/** Stricter than the seam's `[A-Za-z0-9-]+`: no leading dash, so no ID can read as an option. */
+const ID_RE = /^[A-Za-z0-9][A-Za-z0-9-]{0,127}$/;
+const SEG_RE = /^[A-Za-z0-9._-]+$/;
+const ENV_NAME_RE = /^[A-Za-z_][A-Za-z0-9_]*$/;
+
+export function isRunnerId(id: string): boolean {
+  return ID_RE.test(id);
+}
+
+/** A relative path of plain segments (`[A-Za-z0-9._-]`, no `.` or `..`), as the runner accepts. */
+export function isRunnerRelPath(rel: string): boolean {
+  if (rel.length === 0 || rel.length > 512) return false;
+  return rel.split('/').every((s) => SEG_RE.test(s) && s !== '.' && s !== '..');
+}
+
+/** The handle of a step: its ID is derived from run and step, so `list` can rebuild it. */
+export function handleOf(runId: string, stepId: string): SandboxHandle {
+  const id = createHash('sha256').update(`${runId}\n${stepId}`).digest('hex').slice(0, 32);
+  return { id, runId, stepId };
+}
+
+/** Throws unless `s` is a valid header field (no NUL). */
+function field(s: string, what: string): string {
+  if (s.includes('\0')) throw new TypeError(`${what} holds a NUL byte`);
+  return s;
+}
+
+/**
+ * The exec header: NUL-terminated `ASF-EXEC-1, cwd, argc, argv..., envc, NAME=VALUE...`. The
+ * child's stdin follows it on the same stream. Throws `TypeError` on a request the runner would
+ * refuse.
+ */
+export function encodeExecHeader(req: Pick<ExecReq, 'argv' | 'env' | 'cwdRel'>): Buffer {
+  if (!isRunnerRelPath(req.cwdRel)) throw new TypeError('cwdRel must be a plain relative path');
+  const [bin] = req.argv;
+  if (bin === undefined || req.argv.length > MAX_ARGV) throw new TypeError('argv must hold 1 to 256 words');
+  if (!bin.startsWith('/') || bin.includes('=')) throw new TypeError('argv[0] must be an absolute path');
+  const env = Object.entries(req.env);
+  if (env.length > MAX_ENV) throw new TypeError('too many environment variables');
+  const words = [EXEC_MAGIC, req.cwdRel, String(req.argv.length)];
+  for (const a of req.argv) words.push(field(a, 'argv'));
+  words.push(String(env.length));
+  for (const [k, v] of env) {
+    if (!ENV_NAME_RE.test(k)) throw new TypeError(`bad environment variable name ${JSON.stringify(k)}`);
+    words.push(`${k}=${field(v, 'environment value')}`);
+  }
+  return Buffer.from(`${words.join('\0')}\0`, 'utf8');
+}
+
+/** Whole seconds for the in-VM `timeout`: at least 1, rounded up. */
+export function execSeconds(timeoutMs: number): number {
+  if (!Number.isFinite(timeoutMs) || timeoutMs <= 0) throw new TypeError('timeoutMs must be positive');
+  const s = Math.ceil(timeoutMs / 1000);
+  if (s > MAX_EXEC_SECONDS) throw new TypeError('timeoutMs is too long');
+  return s;
+}
+
+export interface RunnerStatus {
+  /** The child's exit status as `timeout` reports it (128+n when a signal ended it). */
+  code: number;
+  timedOut: boolean;
+  /** Bytes of the status line at the end of stderr, the newline the runner adds before it included. */
+  bytes: number;
+}
+
+const STATUS_RE = new RegExp(`\\n${STATUS_TAG} (\\d{1,3}) ([01])\\n$`);
+
+/**
+ * The status line the runner writes as the last line of stderr, once every run-user process is
+ * gone (so a child cannot write after it). `tail` is the end of stderr.
+ */
+export function parseStatus(tail: Buffer): RunnerStatus | null {
+  const m = STATUS_RE.exec(tail.toString('latin1'));
+  if (!m || m[1] === undefined || m[2] === undefined) return null;
+  const code = Number(m[1]);
+  if (code > 255) return null;
+  return { code, timedOut: m[2] === '1', bytes: m[0].length };
+}
+
+/** The seam's exit code: null when a signal or the timeout ended the child. */
+export function seamExitCode(s: RunnerStatus): number | null {
+  return s.timedOut || s.code > 128 ? null : s.code;
+}
+
+const REFUSAL_MESSAGES: Record<string, string> = {
+  [SANDBOX_CREATE_RULES.leftoverProcess]: 'a run-user process was left over; it has been ended',
+  [SANDBOX_CREATE_RULES.hostReachable]: 'the run user can open a connection to the host',
+  [SANDBOX_CREATE_RULES.hostMount]: 'a host folder is mounted in the VM',
+};
+
+/** `refused <rule>` lines of a refused `create`. Unknown rules stay refusals (fail closed). */
+export function parseRefusals(stdout: string): Refusal[] {
+  const out: Refusal[] = [];
+  for (const line of stdout.split('\n')) {
+    const m = /^refused ([a-z][a-z-]{0,63})$/.exec(line.trim());
+    if (!m || m[1] === undefined) continue;
+    out.push({ rule: m[1], message: REFUSAL_MESSAGES[m[1]] ?? 'refused by the runner' });
+  }
+  if (out.length === 0) out.push({ rule: 'runner-refused', message: 'refused by the runner' });
+  return out;
+}
+
+/** `<run> <step>` lines of `list`. */
+export function parseList(stdout: string): SandboxHandle[] {
+  const out: SandboxHandle[] = [];
+  for (const line of stdout.split('\n')) {
+    const [run, step, extra] = line.trim().split(' ');
+    if (run && step && extra === undefined && isRunnerId(run) && isRunnerId(step)) out.push(handleOf(run, step));
+  }
+  return out;
+}
+
+/** The runner's fixed reason (`asf-runner: <reason>`) from stderr, for error messages. */
+export function runnerReason(stderr: string): string | null {
+  for (const line of stderr.split('\n')) {
+    const m = /^asf-runner: ([A-Za-z0-9 ,.<>[\]*_-]{1,200})$/.exec(line);
+    if (m?.[1]) return m[1];
+  }
+  return null;
+}

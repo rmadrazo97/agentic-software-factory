@@ -52,7 +52,10 @@ const SEVERITY: Record<ForgeCheckStatus, number> = { success: 0, neutral: 1, pen
  * One row per name. Check runs: the latest run per name (highest ID). Statuses arrive already the
  * latest per context (combined status). A name present as both keeps the worse of the two.
  */
-export function mergeChecks(runs: CheckRunLike[], statuses: StatusLike[]): { name: string; status: ForgeCheckStatus }[] {
+export function mergeChecks(
+  runs: CheckRunLike[],
+  statuses: StatusLike[],
+): { name: string; status: ForgeCheckStatus }[] {
   const latestRun = new Map<string, CheckRunLike>();
   for (const r of runs) {
     const cur = latestRun.get(r.name);

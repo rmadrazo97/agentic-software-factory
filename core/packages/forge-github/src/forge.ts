@@ -175,7 +175,8 @@ export class GitHubForge implements Forge {
 
   async openOrUpdatePR(r: Repo, i: { branch: string; title: string; body: string }): Promise<Pr> {
     checkRepo(r);
-    if (!isFactoryBranch(i.branch)) throw new ForgeError('refused-branch', 'the App opens pull requests only from factory/**');
+    if (!isFactoryBranch(i.branch))
+      throw new ForgeError('refused-branch', 'the App opens pull requests only from factory/**');
     const kit = this.kit(r);
     const title = cut(i.title, TEXT_LIMITS.title);
     const body = cut(i.body, TEXT_LIMITS.body);
@@ -288,7 +289,9 @@ export class GitHubForge implements Forge {
 
   private async commitAuthor(r: Repo, sha: string): Promise<number | null> {
     const kit = this.kit(r);
-    const { data } = await call('GET commit', () => kit.rest.repos.getCommit({ owner: r.owner, repo: r.name, ref: sha }));
+    const { data } = await call('GET commit', () =>
+      kit.rest.repos.getCommit({ owner: r.owner, repo: r.name, ref: sha }),
+    );
     return data.author && typeof data.author.id === 'number' ? data.author.id : null;
   }
 
@@ -298,7 +301,13 @@ export class GitHubForge implements Forge {
     if (!isSha(sha)) throw new ForgeError('not-found', 'not a commit SHA');
     const kit = this.kit(r);
     const runs = await call('GET check runs', () =>
-      kit.paginate(kit.rest.checks.listForRef, { owner: r.owner, repo: r.name, ref: sha, filter: 'latest', per_page: 100 }),
+      kit.paginate(kit.rest.checks.listForRef, {
+        owner: r.owner,
+        repo: r.name,
+        ref: sha,
+        filter: 'latest',
+        per_page: 100,
+      }),
     );
     const statuses = await call('GET statuses', () =>
       kit.paginate(kit.rest.repos.listCommitStatusesForRef, { owner: r.owner, repo: r.name, ref: sha, per_page: 100 }),
@@ -308,7 +317,12 @@ export class GitHubForge implements Forge {
       const cur = latest.get(s.context);
       if (!cur || (cur.id ?? 0) < s.id) latest.set(s.context, { id: s.id, context: s.context, state: s.state });
     }
-    const runRows: CheckRunLike[] = runs.map((c) => ({ id: c.id, name: c.name, status: c.status, conclusion: c.conclusion }));
+    const runRows: CheckRunLike[] = runs.map((c) => ({
+      id: c.id,
+      name: c.name,
+      status: c.status,
+      conclusion: c.conclusion,
+    }));
     return mergeChecks(runRows, [...latest.values()]);
   }
 
@@ -385,7 +399,12 @@ export class GitHubForge implements Forge {
   async comment(r: Repo, n: number, body: string): Promise<void> {
     const kit = this.kit(r);
     await call('POST comment', () =>
-      kit.rest.issues.createComment({ owner: r.owner, repo: r.name, issue_number: n, body: cut(body, TEXT_LIMITS.body) }),
+      kit.rest.issues.createComment({
+        owner: r.owner,
+        repo: r.name,
+        issue_number: n,
+        body: cut(body, TEXT_LIMITS.body),
+      }),
     );
   }
 
@@ -432,7 +451,8 @@ export class GitHubForge implements Forge {
       kit.paginate(kit.rest.repos.getBranchRules, { owner: r.owner, repo: r.name, branch, per_page: 100 }),
     );
     const ids = new Set<number>();
-    for (const rule of rules) if (rule.type === 'pull_request' && typeof rule.ruleset_id === 'number') ids.add(rule.ruleset_id);
+    for (const rule of rules)
+      if (rule.type === 'pull_request' && typeof rule.ruleset_id === 'number') ids.add(rule.ruleset_id);
     const bypass = new Map<number, BypassView>();
     for (const id of ids) bypass.set(id, await this.bypassView(r, id));
     return mapBranchRules(
@@ -480,7 +500,8 @@ export class GitHubForge implements Forge {
       const s = statusOf(e);
       const msg = githubMessage(e);
       if (s === 403 && !/rate limit/i.test(msg)) return 'refused';
-      if (s === 422 && /rule|restrict|protect|cannot create/i.test(msg) && !/already exists/i.test(msg)) return 'refused';
+      if (s === 422 && /rule|restrict|protect|cannot create/i.test(msg) && !/already exists/i.test(msg))
+        return 'refused';
       throw toForgeError(e, 'POST ref (probe)');
     }
     try {

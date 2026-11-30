@@ -53,7 +53,10 @@ describe('reviews', () => {
     expect(mapReview({ ...base, state: 'DISMISSED' })?.state).toBe('commented');
     expect(mapReview({ ...base, state: 'PENDING' })).toBeNull();
     expect(mapReview({ ...base, state: 'APPROVED', user: null })).toBeNull();
-    expect(mapReview({ ...base, state: 'APPROVED', commit_id: null, body: null })).toMatchObject({ commitSha: '', body: '' });
+    expect(mapReview({ ...base, state: 'APPROVED', commit_id: null, body: null })).toMatchObject({
+      commitSha: '',
+      body: '',
+    });
   });
 });
 
@@ -91,7 +94,9 @@ describe('pull requests', () => {
       mergeable: null,
     });
     expect(mapPull({ ...pull, merged: false, merged_at: null }, [], 'd'.repeat(40)).state).toBe('closed');
-    expect(mapPull({ ...pull, state: 'open', merged: false, merged_at: null, mergeable: true }, [], 'x').state).toBe('open');
+    expect(mapPull({ ...pull, state: 'open', merged: false, merged_at: null, mergeable: true }, [], 'x').state).toBe(
+      'open',
+    );
   });
 });
 
@@ -132,7 +137,15 @@ describe('branch rules', () => {
       ruleset_id: 7,
       parameters: { required_approving_review_count: 2, require_code_owner_review: false },
     };
-    expect(mapBranchRules([...rules, org], new Map([[42, 'never'], [7, 'always']]))).toEqual({
+    expect(
+      mapBranchRules(
+        [...rules, org],
+        new Map([
+          [42, 'never'],
+          [7, 'always'],
+        ]),
+      ),
+    ).toEqual({
       requiresPR: true,
       approvals: 2,
       codeOwnerReview: true,
@@ -189,6 +202,7 @@ describe('names', () => {
     expect(isSha('main')).toBe(false);
     expect(isSha('A'.repeat(40))).toBe(false);
     expect(isTreePath('.factory/factory.yaml')).toBe(true);
-    for (const p of ['', '/etc/passwd', '../x', 'a/../b', 'a//b', 'a/./b', 'a\\b', 'a\0b']) expect(isTreePath(p)).toBe(false);
+    for (const p of ['', '/etc/passwd', '../x', 'a/../b', 'a//b', 'a/./b', 'a\\b', 'a\0b'])
+      expect(isTreePath(p)).toBe(false);
   });
 });

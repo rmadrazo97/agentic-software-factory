@@ -22,7 +22,12 @@ export interface TestEnv {
 }
 
 export async function makeEnv(
-  o: { pageSize?: number; rulesets?: Ruleset[]; forge?: Partial<GitHubForgeOptions>; files?: Record<string, string> } = {},
+  o: {
+    pageSize?: number;
+    rulesets?: Ruleset[];
+    forge?: Partial<GitHubForgeOptions>;
+    files?: Record<string, string>;
+  } = {},
 ): Promise<TestEnv> {
   const emu = new GitHubEmulator({ pageSize: o.pageSize ?? 2 });
   await emu.start();

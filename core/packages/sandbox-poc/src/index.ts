@@ -1,1 +1,20 @@
-export {};
+// C4: the `poc-vm` sandbox adapter over `ssh` to the root-owned `vm/asf-runner` (plan §3, §4).
+export { type CallInput, type CallResult, callRunner, utf8Capped } from './call.js';
+export { directChannel, type RunnerChannel, type SshChannelOptions, sshChannel } from './channel.js';
+export { type PocVmOptions, PocVmSandbox } from './poc-vm.js';
+export {
+  EXEC_MAGIC,
+  encodeExecHeader,
+  execSeconds,
+  handleOf,
+  isRunnerId,
+  isRunnerRelPath,
+  parseList,
+  parseRefusals,
+  parseStatus,
+  RUNNER_EXIT,
+  type RunnerStatus,
+  STATUS_TAG,
+  seamExitCode,
+} from './protocol.js';
+export { cleanName, guardTar, refuseEntry } from './tar-guard.js';
