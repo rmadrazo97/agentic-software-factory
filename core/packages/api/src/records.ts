@@ -14,6 +14,7 @@ import type {
   RunState,
   RunTextKind,
   RunTrigger,
+  SpendNote,
   StepState,
   Tier,
   WaitKind,
@@ -28,8 +29,8 @@ export interface WorkItem {
   requesterLogin: string;
   state: ItemState;
   route: Route | null;
-  /** `run_text` row holding the masked request text. */
-  requestTextId: string;
+  /** `run_text` row holding the masked request text; null once that text has expired. */
+  requestTextId: string | null;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -63,7 +64,7 @@ export interface Run {
   reason: RunReason | null;
   route: ModelRouteName;
   /** `seat, uncounted` on route seat. */
-  spendNote: string;
+  spendNote: SpendNote;
   /** `poc-vm` in v0.1 (decision 55). */
   isolationDelivered: string;
   /** `open` in v0.1 (decision 55). */
@@ -83,6 +84,7 @@ export interface Run {
   wallMs: number;
   claimedBy: string | null;
   claimedAt: Date | null;
+  /** The claim lease while `queued`; the review deadline while `waiting` on review (`RunMove.expiresAt`). */
   expiresAt: Date | null;
   createdAt: Date;
 }
@@ -144,7 +146,7 @@ export interface NewRun {
   agent: string;
   trigger: RunTrigger;
   route: ModelRouteName;
-  spendNote: string;
+  spendNote: SpendNote;
   isolationDelivered: string;
   egressDelivered: string;
   harnessType: string;

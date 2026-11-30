@@ -16,7 +16,11 @@ export interface EffectiveRunner {
 }
 
 export interface EffectiveLane {
-  name: 'development';
+  /**
+   * The request lane's name in factory.yaml (any DNS label in the full spec; v0.1's spec layer may
+   * still narrow it). Runs record the lane kind (`Run.lane`: `development` = the request lane).
+   */
+  name: string;
   triggers: ['request'];
   agent: 'core:implementer';
   intake: 'core:triage';
@@ -108,6 +112,8 @@ export const ConfigViewSchema = z
       .nullable(),
     dailyRunCap: z.number().int().nonnegative(),
     paused: z.boolean(),
+    /** What `factory start` needs (plan §10): the fixed kit start text and the loopback MCP door. */
+    session: z.object({ kitText: z.string().min(1).max(20_000), mcpUrl: z.url() }).strict(),
   })
   .strict();
 export type ConfigView = z.infer<typeof ConfigViewSchema>;

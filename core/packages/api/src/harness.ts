@@ -85,8 +85,12 @@ export const CLAUDE_NEVER_FLAGS = [
   '--system-prompt-file',
   '--permission-prompt-tool',
 ] as const;
-/** Values never passed to `--permission-mode`. */
-export const CLAUDE_NEVER_PERMISSION_MODES = ['bypassPermissions'] as const;
+/**
+ * Values never passed to `--permission-mode`: `bypassPermissions` (§6), `auto` (classifier
+ * approval), and the modes that prompt or plan (`manual`, `plan`, `default`). Only `dontAsk` and
+ * S0's fallback `acceptEdits` fit §6.
+ */
+export const CLAUDE_NEVER_PERMISSION_MODES = ['bypassPermissions', 'auto', 'manual', 'plan', 'default'] as const;
 
 /**
  * Variables that move billing or identity silently (model access). A run refuses to start if any

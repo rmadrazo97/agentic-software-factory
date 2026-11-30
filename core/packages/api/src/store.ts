@@ -42,6 +42,13 @@ export interface RunMove {
   waitKind?: WaitKind | null;
   /** Required when `to` is `failed` or `cancelled`. */
   reason?: RunReason | null;
+  /**
+   * `runs.expires_at` after the move, written in the same transaction. Required when `to` is
+   * `waiting` with `waitKind: 'review'` (§8: the review wait expires after
+   * `REVIEW_WAIT_EXPIRY_DAYS`); optional otherwise. Omitted or null clears it, so a claim lease
+   * never reads as a review deadline.
+   */
+  expiresAt?: Date | null;
   actor: Actor;
   /**
    * Also move the run's item, in the same transaction (e.g. run `failed` → item `failed`).

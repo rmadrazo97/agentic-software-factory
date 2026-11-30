@@ -78,8 +78,9 @@ CREATE TABLE runs (
   app text NOT NULL CHECK (app ~ '^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$'),
   lane text NOT NULL CHECK (lane ~ '^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$'),
   agent text NOT NULL CHECK (agent ~ '^([a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?:)?[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$'),
+  -- The spec's lane triggers, plus `retry` (a run made by `factory retry`, api RUN_TRIGGERS).
   trigger text NOT NULL CHECK (trigger IN ('backlog', 'schedule', 'request', 'alert', 'ci-failure',
-    'dependency-update', 'security-update', 'session')),
+    'dependency-update', 'security-update', 'session', 'retry')),
   state text NOT NULL DEFAULT 'queued'
     CHECK (state IN ('queued', 'running', 'waiting', 'done', 'failed', 'cancelled')),
   wait_kind text CHECK (wait_kind IN ('ci', 'review')),
@@ -87,7 +88,7 @@ CREATE TABLE runs (
     'interrupted', 'ci-check', 'sandbox', 'expired', 'killed', 'closed')),
   -- Decision 55: route seat only, delivered isolation poc-vm, egress open; all recorded.
   route text NOT NULL CHECK (route IN ('seat')),
-  spend_note text NOT NULL CHECK (spend_note IN ('uncounted')),
+  spend_note text NOT NULL CHECK (spend_note IN ('seat, uncounted')),
   isolation_delivered text NOT NULL CHECK (isolation_delivered IN ('vm', 'gvisor', 'container', 'poc-vm')),
   egress_delivered text NOT NULL CHECK (egress_delivered IN ('none', 'package-mirrors', 'open')),
   harness_type text NOT NULL CHECK (harness_type ~ '^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$'),
@@ -105,10 +106,13 @@ CREATE TABLE runs (
   wall_ms bigint NOT NULL DEFAULT 0 CHECK (wall_ms >= 0),
   claimed_by text,
   claimed_at timestamptz,
+  -- The claim lease while queued; the review deadline while waiting on review (§8: 14 days).
   expires_at timestamptz,
   created_at timestamptz NOT NULL DEFAULT now(),
   -- wait_kind is set exactly while the run waits; a reason only on a failed or cancelled run.
   CHECK ((state = 'waiting') = (wait_kind IS NOT NULL)),
+  -- A run waiting on review always has its expiry.
+  CHECK (wait_kind IS DISTINCT FROM 'review' OR expires_at IS NOT NULL),
   CHECK (reason IS NULL OR state IN ('failed', 'cancelled')),
   CHECK (state <> 'failed' OR reason IS NOT NULL),
   CHECK ((claimed_by IS NULL) = (claimed_at IS NULL))
@@ -156,7 +160,8 @@ CREATE TABLE run_log (
   event text NOT NULL CHECK (event ~ '^[a-z][a-z0-9]*([._-][a-z0-9]+)*$' AND length(event) <= 64),
   decision text CHECK (decision ~ '^[a-z][a-z0-9]*([._-][a-z0-9]+)*$' AND length(decision) <= 64),
   reason text CHECK (reason ~ '^[a-z][a-z0-9]*([._-][a-z0-9]+)*$' AND length(reason) <= 64),
-  actor text NOT NULL CHECK (actor ~ '^[a-z][a-z0-9-]*(:[A-Za-z0-9][A-Za-z0-9._-]*)?$' AND length(actor) <= 128),
+  -- api's Actor: the service, the owner through a door (by forge id), or the forge.
+  actor text NOT NULL CHECK (actor ~ '^(service|owner:[1-9][0-9]{0,18}@(cli|slack)|forge:[1-9][0-9]{0,18})$'),
   data jsonb NOT NULL DEFAULT '{}'::jsonb CHECK (jsonb_typeof(data) = 'object')
 );
 CREATE INDEX run_log_work_item ON run_log (work_item_id, id) WHERE work_item_id IS NOT NULL;

@@ -266,7 +266,12 @@ ensure_root_dir() { # creates $1 (root, 0711) if missing; refuses anything else
   local d=$1
   if [ "$MODE" = root ]; then
     if [ ! -e "$d" ] && [ ! -L "$d" ]; then
-      secure_chain "$(dirname -- "$d")" || die "$E_CONFIG" "parent of a runner folder is not root-owned"
+      # Missing parents are made by root (0755) below the deepest existing, root-owned ancestor.
+      local up
+      up=$(dirname -- "$d")
+      while [ ! -e "$up" ] && [ ! -L "$up" ]; do up=$(dirname -- "$up"); done
+      secure_chain "$up" || die "$E_CONFIG" "parent of a runner folder is not root-owned"
+      mkdir -p -- "$(dirname -- "$d")" || die "$E_FAIL" "cannot create a runner folder"
       mkdir -m 0711 -- "$d" 2>/dev/null || [ -d "$d" ] || die "$E_FAIL" "cannot create a runner folder"
     fi
     root_dir_ok "$d" || die "$E_CONFIG" "runner folder is not a root-owned directory"

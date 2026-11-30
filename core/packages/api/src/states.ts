@@ -80,6 +80,14 @@ export type RunTrigger = (typeof RUN_TRIGGERS)[number];
 export const MODEL_ROUTES = ['seat'] as const;
 export type ModelRouteName = (typeof MODEL_ROUTES)[number];
 
+/** `runs.spend_note`: what a run's model use costs, by route (§8). Seat use is not metered. */
+export const SPEND_NOTES = ['seat, uncounted'] as const;
+export type SpendNote = (typeof SPEND_NOTES)[number];
+
+/** §8 expiry (runtime 8): an unaccepted draft brief and a run waiting on review, in days. */
+export const DRAFT_BRIEF_EXPIRY_DAYS = 14;
+export const REVIEW_WAIT_EXPIRY_DAYS = 14;
+
 /** Item states that are not terminal ("open" in `status` with no key). */
 export const OPEN_ITEM_STATES: readonly ItemState[] = ['created', 'triaged', 'queued', 'running', 'in_review'];
 export const TERMINAL_ITEM_STATES: readonly ItemState[] = ['merged', 'failed', 'cancelled'];

@@ -35,6 +35,13 @@ export const MCP_REFUSALS = [
 ] as const;
 export type McpRefusal = (typeof MCP_REFUSALS)[number];
 
+/**
+ * Fault codes the door answers with (same form, `refused: <code>`) when the source fails or
+ * answers badly: not the caller's fault, and no detail is given either.
+ */
+export const MCP_FAULTS = ['unavailable'] as const;
+export type McpFault = (typeof MCP_FAULTS)[number];
+
 export interface McpDoor {
   readonly url: string;
   close(): Promise<void>;
