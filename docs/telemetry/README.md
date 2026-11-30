@@ -6,7 +6,7 @@
 The service emits **plain OpenTelemetry traces** over OTLP/HTTP, straight to the backend; **Langfuse is the default** (decision 13). One run is one trace: the run, its steps, every model call and every security event. **The sandbox emits nothing and holds no key.** Model calls are recorded by the run's proxy, so Langfuse's cost and token views work for every harness. Spans carry fixed fields only: no brief, prompt or code leaves. Telemetry is not the audit record (the run log is), not enforcement [S-366, S-367] and not the pager: the service pages people itself. New surface: no component, no manifest field, standard `OTEL_*` variables, five invariants.
 
 ## Service vs skill
-**The service** builds and exports every span and pages people. **Skills** decide nothing; a later learning-loop skill may read traces as untrusted data [S-034]. **People** own the Langfuse organisation and answer deletion requests.
+**The service** builds and exports every span and pages people. **Skills** decide nothing, and no run reads traces: they are never read back (decision 26); people read them in the backend. **People** own the Langfuse organisation and answer deletion requests.
 
 ## What is traced
 | Level | Content | Source | Trust |

@@ -59,7 +59,7 @@ Invariant 1 puts a human in every fix → raise → fix cycle; invariant 2 adds 
 5. Urgent production problems use the `alert` trigger, not a raise.
 
 ## Factory-change proposals
-An item with text and an optional patch, attached, not applied. Agents never write under `.factory/`. A person opens the pull request; it is always full review (F-001 principle 1). The skill attaches traces and a shadow result (I-028).
+An item with text and an optional patch, attached, not applied. Agents never write under `.factory/`. A person opens the pull request; it is always full review (F-001 principle 1). The skill attaches run links and a shadow result (I-028); traces are never read back (decision 26).
 
 ## Owner controls
 - Both caps sit in a local policy, read from the control repo's protected branch. Packs can only tighten.

@@ -11,5 +11,17 @@ Context is Markdown in the client's git and nothing else. Agents draft it by pul
 
 There is no memory store, so security's rule holds: nothing outlives a sandbox except its pull request or a raised request (F-015). Database knowledge is a schema-only context file in the repo that owns the data. The Auto Ontology pack (S-246, I-033) is deferred.
 
+## Revision (2026-11-30): the knowledge factory
+At the owner's request, Harrison Chase's "knowledge factory" model is included in our own safe terms [S-517 to S-522]:
+- **Three kinds of knowledge:** skills, domain knowledge, and data-access guidance. Data files are read, never queried.
+- **One curator** (`core:context-review`) per repo. It makes small edits rather than rewrites [S-521].
+- **Users of knowledge only flag;** the run's own pull request keeps its lesson.
+- **A suggestion counts as checked only with a service-checked quote.**
+- **An optional `stale_after` label** triggers a refresh proposal.
+- **Contradictions:** the narrower file wins and the loser is flagged.
+- **Exports from Slack or Notion** enter as requests, so they get the masking and hidden-text checks.
+- **Start with one recurring workflow.**
+
 ## Changelog
+- 2026-11-30: revised with the knowledge-factory concepts after three Fable reviews.
 - 2026-11-29: created from the context design and three Fable reviews, checked against the framework values (ADR-0005).
