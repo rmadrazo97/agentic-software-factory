@@ -88,7 +88,7 @@ async function seed(c: pg.Client): Promise<{ item: string; brief: string; run: s
   const runRow = await c.query<{ id: string }>(
     `INSERT INTO runs (work_item_id, brief_id, app, lane, agent, trigger, route, spend_note, isolation_delivered,
        egress_delivered, harness_type, harness_version, model_tier, model_id, factory_commit, app_commit, branch)
-     VALUES ($1, $2, 'my-app', 'development', 'core:implementer', 'request', 'seat', 'uncounted', 'poc-vm', 'open',
+     VALUES ($1, $2, 'my-app', 'development', 'core:implementer', 'request', 'seat', 'seat, uncounted', 'poc-vm', 'open',
        'claude-code', '2.1.3', 'tier/coding-mid', 'claude-sonnet-4-5', $3, $3, 'factory/ASF-1-r1') RETURNING id`,
     [itemId, briefId, SHA],
   );
@@ -302,6 +302,8 @@ describe.skipIf(!baseUrl)('initial migration', () => {
         `INSERT INTO run_steps (work_item_id, seq, kind) SELECT id, 1, 'build' FROM work_items`,
       ],
       ['a waiting run without wait_kind', `UPDATE runs SET state = 'waiting'`],
+      ['a review wait without expiry', `UPDATE runs SET state = 'waiting', wait_kind = 'review', expires_at = NULL`],
+      ['an actor outside the api form', `INSERT INTO run_log (event, actor) VALUES ('x', 'owner:octocat')`],
       ['a failed run without reason', `UPDATE runs SET state = 'failed'`],
       ['a third fix step', 'UPDATE runs SET fix_steps = 3'],
       ['a route other than seat', `UPDATE runs SET route = 'anthropic-api'`],

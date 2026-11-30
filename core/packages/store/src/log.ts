@@ -13,7 +13,7 @@ import {
 } from '@asf/api';
 import type { Db } from './db.js';
 import { StoreInputError } from './errors.js';
-import { encodeActor, LOG_COLUMNS, toLogEntry } from './rows.js';
+import { LOG_COLUMNS, toLogEntry } from './rows.js';
 
 function validate(entry: LogEntryInput): LogEntryInput {
   if (!(DECISIONS as readonly string[]).includes(entry.decision)) {
@@ -35,7 +35,7 @@ export async function appendLog(db: Db, entry: LogEntryInput): Promise<number> {
   const rows = await db.query<{ id: string }>(
     `INSERT INTO run_log (work_item_id, run_id, step_id, event, decision, reason, actor, data)
      VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING id`,
-    [e.workItemId, e.runId, e.stepId, e.event, e.decision, e.reason, encodeActor(e.actor), JSON.stringify(e.data)],
+    [e.workItemId, e.runId, e.stepId, e.event, e.decision, e.reason, e.actor, JSON.stringify(e.data)],
   );
   return Number(rows[0]?.id);
 }

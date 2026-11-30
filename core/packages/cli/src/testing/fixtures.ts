@@ -106,6 +106,10 @@ export function factoryStatus(over: Partial<FactoryStatus> = {}): FactoryStatus 
   };
 }
 
+/** What the `config` action serves for `factory start`. */
+export const SESSION_KIT_TEXT = 'Fixed session kit text.\n';
+export const SESSION_MCP_URL = 'http://127.0.0.1:7462/mcp';
+
 export function configView(over: Partial<ConfigView> = {}): ConfigView {
   return {
     controlRepo: { owner: 'owner', name: 'my-app' },
@@ -128,6 +132,7 @@ export function configView(over: Partial<ConfigView> = {}): ConfigView {
     lanes: { development: { maxOpenPRs: 3 }, attended: { maxOpenPRs: 2 } },
     dailyRunCap: 10,
     paused: false,
+    session: { kitText: SESSION_KIT_TEXT, mcpUrl: SESSION_MCP_URL },
     ...over,
   };
 }

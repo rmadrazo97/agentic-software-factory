@@ -51,11 +51,6 @@ export interface CliDeps {
   deviceFlow: DeviceFlow;
   loadValidator(): Promise<SpecValidate>;
   loadLauncher(): Promise<StartSession>;
-  /**
-   * The fixed kit start text for `factory start` (`CorePack.sessionKitText`). Interim source: the
-   * core pack's `kit/session.md` beside this checkout, until the `config` action serves it (request WP-8).
-   */
-  loadSessionKit(): Promise<string>;
   /** Runs a local script with inherited stdio; resolves to its exit code. */
   runScript(path: string, args: readonly string[]): Promise<number>;
   /** The `factory up` script (WP-16's `scripts/poc.sh`), or null when it cannot be found. */

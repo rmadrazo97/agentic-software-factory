@@ -5,7 +5,6 @@ import pg from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { serviceClientConfig } from './connection.js';
 import { migrate } from './migrate.js';
-import { decodeActor, encodeActor } from './rows.js';
 import { openStore } from './store.js';
 import { baseUrl, createItem, DAY, freshDatabase, SHA, type TestDb, withAdmin } from './testing/db.js';
 
@@ -71,12 +70,15 @@ describe.skipIf(!baseUrl)('run log and state', () => {
       expect((await s.listLog({ afterId: ids[4] })).map((e) => e.id)).toEqual([]);
     });
 
-    it('maps owner actors to the stored form and back', () => {
-      expect(encodeActor('owner:42@cli')).toBe('owner:42.cli');
-      expect(decodeActor('owner:42.cli')).toBe('owner:42@cli');
-      expect(decodeActor('owner:42@slack')).toBe('owner:42@slack');
-      expect(encodeActor('forge:9')).toBe('forge:9');
-      expect(decodeActor('service')).toBe('service');
+    it('stores owner actors in the api form, which the column CHECK accepts', async () => {
+      const id = await s.appendLog({ ...PAUSED, actor: 'owner:42@cli' });
+      const raw = await withAdmin(db.url, (c) => c.query('SELECT actor FROM run_log WHERE id = $1', [id]));
+      expect(raw.rows[0]?.actor).toBe('owner:42@cli');
+      expect((await s.listLog({ afterId: id - 1, limit: 1 }))[0]?.actor).toBe('owner:42@cli');
+      const bad = await withAdmin(db.url, (c) =>
+        c.query(`INSERT INTO run_log (event, actor) VALUES ('x', 'owner:octocat')`).catch((e: { code?: string }) => e),
+      );
+      expect(bad).toMatchObject({ code: '23514' });
     });
   });
 
@@ -201,8 +203,7 @@ describe.skipIf(!baseUrl)('run log and state', () => {
       );
       await s.deleteExpiredTexts(new Date());
       const after = await s.getWorkItem(item.id);
-      expect(after?.requestTextId).toBe('');
-      expect(await s.getText(after?.requestTextId ?? '')).toBeNull();
+      expect(after?.requestTextId).toBeNull();
     });
   });
 

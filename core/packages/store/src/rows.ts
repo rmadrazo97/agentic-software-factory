@@ -16,19 +16,6 @@ import type { Row } from './db.js';
 
 // ---- column codecs ----
 
-/**
- * The migration's `actor` CHECK allows `kind[:login]` with `[A-Za-z0-9._-]` after the colon, so
- * the port's `owner:<id>@<door>` is stored as `owner:<id>.<door>`. Forge IDs are digits only, so
- * the mapping is reversible. The reader accepts both forms (a later migration may widen the CHECK).
- */
-export function encodeActor(a: Actor): string {
-  return a.replace(/^owner:([0-9]+)@(cli|slack)$/, 'owner:$1.$2');
-}
-
-export function decodeActor(s: string): Actor {
-  return s.replace(/^owner:([0-9]+)\.(cli|slack)$/, 'owner:$1@$2') as Actor;
-}
-
 export function encodeRepo(r: Repo): string {
   return `${r.owner}/${r.name}`;
 }
@@ -78,8 +65,8 @@ export function toWorkItem(r: Row): WorkItem {
     requesterLogin: str(r.requester_login),
     state: r.state as WorkItem['state'],
     route: (r.route ?? null) as WorkItem['route'],
-    // The text row may have expired (ON DELETE SET NULL); '' reads as absent in getText.
-    requestTextId: strOrNull(r.request_text_id) ?? '',
+    // Null once the text row has expired (ON DELETE SET NULL).
+    requestTextId: strOrNull(r.request_text_id),
     createdAt: date(r.created_at),
     updatedAt: date(r.updated_at),
   };
@@ -102,16 +89,8 @@ export function toBrief(r: Row): Brief {
   };
 }
 
-/**
- * Run columns, for a query over `runs r`. The migration's `trigger` CHECK has no `retry` (0c: a
- * retry run keeps `request`), so `retry` is derived: every run of an item after its first is a
- * retry, because the first run comes from `accept` (once per item) and every later one from
- * `createRetryRun`.
- */
-export const RUN_COLUMNS = `r.id, r.work_item_id, r.brief_id, r.app, r.lane, r.agent,
-  CASE WHEN EXISTS (SELECT 1 FROM runs p WHERE p.work_item_id = r.work_item_id
-    AND (p.created_at, p.id) < (r.created_at, r.id)) THEN 'retry' ELSE r.trigger END AS trigger,
-  r.state, r.wait_kind, r.reason, r.route, r.spend_note, r.isolation_delivered, r.egress_delivered,
+/** Run columns, for a query over `runs r`. */
+export const RUN_COLUMNS = `r.id, r.work_item_id, r.brief_id, r.app, r.lane, r.agent, r.trigger, r.state, r.wait_kind, r.reason, r.route, r.spend_note, r.isolation_delivered, r.egress_delivered,
   r.harness_type, r.harness_version, r.model_tier, r.model_id, r.factory_commit, r.app_commit, r.branch,
   r.head_sha, r.pr_number, r.tier, r.fix_steps, r.turns, r.wall_ms, r.claimed_by, r.claimed_at,
   r.expires_at, r.created_at`;
@@ -129,7 +108,7 @@ export function toRun(r: Row): Run {
     waitKind: (r.wait_kind ?? null) as Run['waitKind'],
     reason: (r.reason ?? null) as Run['reason'],
     route: r.route as Run['route'],
-    spendNote: str(r.spend_note),
+    spendNote: r.spend_note as Run['spendNote'],
     isolationDelivered: str(r.isolation_delivered),
     egressDelivered: str(r.egress_delivered),
     harnessType: str(r.harness_type),
@@ -213,7 +192,7 @@ export function toLogEntry(r: Row): RunLogEntry {
     event: r.event,
     decision: r.decision,
     reason: r.reason ?? null,
-    actor: decodeActor(str(r.actor)),
+    actor: str(r.actor) as Actor,
     data: r.data,
   } as RunLogEntry;
 }

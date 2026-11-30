@@ -2,8 +2,18 @@ import { chmod, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { ApiError, type RunLogEntryWire } from '@asf/api';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { API_TOKEN, makeTestEnv, SESSION_KIT, type TestEnv, type TestEnvOptions } from './testing/env.js';
-import { briefView, configView, factoryStatus, itemStatus, RUN_ID, run, T0 } from './testing/fixtures.js';
+import { API_TOKEN, makeTestEnv, type TestEnv, type TestEnvOptions } from './testing/env.js';
+import {
+  briefView,
+  configView,
+  factoryStatus,
+  itemStatus,
+  RUN_ID,
+  run,
+  SESSION_KIT_TEXT,
+  SESSION_MCP_URL,
+  T0,
+} from './testing/fixtures.js';
 
 let t: TestEnv;
 async function env(o: TestEnvOptions = {}) {
@@ -295,15 +305,20 @@ describe('errors', () => {
 });
 
 describe('factory start, up, logout', () => {
+  beforeEach(() => {
+    t.server.on('config', () => configView());
+  });
+
   it('start hands the key, agent, read-only client, API token, kit text and MCP URL to the launcher', async () => {
     expect(await t.run('start', 'ASF-2', '--agent', 'claude')).toBe(0);
+    expect(t.server.callsOf('config').map((c) => c.body)).toEqual([{}]);
     expect(t.launches).toHaveLength(1);
     const [l] = t.launches;
     expect(l?.opts).toEqual({ key: 'ASF-2', agent: 'claude' });
     expect(l?.deps).toMatchObject({
       apiToken: API_TOKEN,
-      kitText: SESSION_KIT,
-      mcpUrl: 'http://127.0.0.1:1/mcp',
+      kitText: SESSION_KIT_TEXT,
+      mcpUrl: SESSION_MCP_URL,
       cwd: t.home,
     });
     expect(typeof l?.deps.api.status).toBe('function');
@@ -313,6 +328,7 @@ describe('factory start, up, logout', () => {
 
   it('start prints a launcher refusal and exits 1; --agent defaults to claude', async () => {
     await env({ launcher: async () => ({ ok: false, code: 'live-run', message: 'ASF-2 has a live run' }) });
+    t.server.on('config', () => configView());
     expect(await t.run('start', 'ASF-2')).toBe(1);
     expect(t.stderr()).toBe('factory: start refused (live-run): ASF-2 has a live run');
   });

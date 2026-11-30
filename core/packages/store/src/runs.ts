@@ -7,6 +7,7 @@ import {
   type RunMove,
   type RunPatch,
   type RunState,
+  type RunTrigger,
   StoreConflictError,
   type WaitKind,
 } from '@asf/api';
@@ -18,22 +19,13 @@ import { RUN_COLUMNS, toRun } from './rows.js';
 
 export const WORKER_ID = /^[A-Za-z0-9-]{1,64}$/;
 
-/**
- * The migration allows only `uncounted` in `spend_note`; the port documents the note as
- * `seat, uncounted`. Either spelling is accepted and the code `uncounted` is stored.
- */
-function spendNoteCode(n: NewRun['route'], note: string): string {
-  const prefix = `${n}, `;
-  return note.startsWith(prefix) ? note.slice(prefix.length) : note;
-}
-
 async function selectRun(db: Db, where: string, params: readonly unknown[]): Promise<Run | null> {
   const rows = await db.query(`SELECT ${RUN_COLUMNS} FROM runs r WHERE ${where}`, params);
   return rows[0] ? toRun(rows[0]) : null;
 }
 
-/** Inserts a `queued` run. `trigger` is the stored column (see RUN_COLUMNS for `retry`). */
-export async function insertRun(db: Db, n: Omit<NewRun, 'trigger'>, trigger: 'request'): Promise<Run> {
+/** Inserts a `queued` run. */
+export async function insertRun(db: Db, n: Omit<NewRun, 'trigger'>, trigger: RunTrigger): Promise<Run> {
   const rows = await db.query<{ id: string }>(
     `INSERT INTO runs (work_item_id, brief_id, app, lane, agent, trigger, route, spend_note, isolation_delivered,
        egress_delivered, harness_type, harness_version, model_tier, model_id, factory_commit, app_commit, branch)
@@ -46,7 +38,7 @@ export async function insertRun(db: Db, n: Omit<NewRun, 'trigger'>, trigger: 're
       n.agent,
       trigger,
       n.route,
-      spendNoteCode(n.route, n.spendNote),
+      n.spendNote,
       n.isolationDelivered,
       n.egressDelivered,
       n.harnessType,
@@ -77,7 +69,7 @@ export async function createRetryRun(
     );
     const briefId = briefs[0]?.id;
     if (!briefId) throw new StoreConflictError('not-found', 'item has no accepted brief');
-    const run = await insertRun(t, { ...i.run, briefId }, 'request');
+    const run = await insertRun(t, { ...i.run, briefId }, 'retry');
     await appendLog(t, {
       event: 'run.created',
       data: { trigger: 'retry', briefId },
@@ -94,7 +86,7 @@ export async function createRetryRun(
       { from: 'failed', to: 'queued', actor: i.actor },
       { runId: run.id, stepId: null },
     );
-    return { ...run, trigger: 'retry' };
+    return run;
   });
 }
 
@@ -198,11 +190,22 @@ export async function moveRunIn(db: Db, id: string, m: RunMove): Promise<Run> {
   const ends = m.to === 'failed' || m.to === 'cancelled';
   if (ends && reason === null) throw new StoreConflictError('state', `a ${m.to} run needs a reason`);
   if (!ends && reason !== null) throw new StoreConflictError('state', `no reason allowed moving to ${m.to}`);
+  const expiresAt = m.expiresAt ?? null;
+  if (waitKind === 'review' && expiresAt === null) {
+    throw new StoreConflictError('state', 'a run waiting on review needs an expiry');
+  }
   const run = await lockRun(db, id);
   if (!asList(m.from).includes(run.state) || !canMoveRun(run.state, m.to)) {
     throw new StoreConflictError('state', `run is ${run.state}, cannot move to ${m.to}`);
   }
-  await db.query('UPDATE runs SET state = $2, wait_kind = $3, reason = $4 WHERE id = $1', [id, m.to, waitKind, reason]);
+  // expires_at is rewritten on every move: a claim lease never survives as a review deadline.
+  await db.query('UPDATE runs SET state = $2, wait_kind = $3, reason = $4, expires_at = $5 WHERE id = $1', [
+    id,
+    m.to,
+    waitKind,
+    reason,
+    expiresAt,
+  ]);
   await appendLog(db, {
     event: 'run.transition',
     data: { from: run.state, to: m.to, waitKind },

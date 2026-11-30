@@ -1,8 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import {
+  CLAUDE_CLEAR_LIST,
   CLAUDE_NEVER_FLAGS,
   CLAUDE_PERMISSION_MODES,
   CLAUDE_STEP_TOOLS,
+  DEFAULT_AUTOUPDATE_ENV,
   DEFAULT_PERMISSION_MODE,
   GET_STEP_INPUT_TOOL_ID,
   NEVER_PERMISSION_MODES,
@@ -46,6 +48,19 @@ describe('tool constants of §6', () => {
     expect(CLAUDE_PERMISSION_MODES).not.toContain('bypassPermissions');
     for (const m of NEVER_PERMISSION_MODES) expect(CLAUDE_PERMISSION_MODES as readonly string[]).not.toContain(m);
     expect(CLAUDE_NEVER_FLAGS).toContain('--dangerously-skip-permissions');
+  });
+
+  // The values come from api through seams; these pin them to §6 so a change there fails here too.
+  it('pins the shared contract values the adapter relies on', () => {
+    expect([...NEVER_PERMISSION_MODES].sort()).toEqual(['auto', 'bypassPermissions', 'default', 'manual', 'plan']);
+    expect(DEFAULT_AUTOUPDATE_ENV).toEqual({ DISABLE_AUTOUPDATER: '1' });
+    expect(GET_STEP_INPUT_TOOL_ID).toBe('mcp__factory__get_step_input');
+    expect(CLAUDE_CLEAR_LIST).toEqual(
+      expect.arrayContaining(['ANTHROPIC_API_KEY', 'ANTHROPIC_BASE_URL', 'CLAUDE_CODE_OAUTH_TOKEN']),
+    );
+    expect(CLAUDE_NEVER_FLAGS).toEqual(
+      expect.arrayContaining(['--dangerously-skip-permissions', '--allow-dangerously-skip-permissions', '--bare']),
+    );
   });
 
   it('parses the version line', () => {

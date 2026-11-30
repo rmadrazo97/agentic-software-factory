@@ -1,7 +1,7 @@
 // The real dependencies of the CLI: process I/O, git, the GitHub device flow, `@asf/spec`,
 // `@asf/launcher` and the start-up script.
 import { execFile, spawn } from 'node:child_process';
-import { access, lstat, readFile } from 'node:fs/promises';
+import { access } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { createInterface } from 'node:readline/promises';
 import { fileURLToPath } from 'node:url';
@@ -9,7 +9,6 @@ import { factoryStart } from '@asf/launcher';
 import { validateFactory } from '@asf/spec';
 import type { CliDeps } from './deps.js';
 import { githubDeviceFlow } from './device-flow.js';
-import { CliError } from './errors.js';
 
 /** Overrides where `factory up` finds the start-up script. */
 export const UP_SCRIPT_ENV = 'ASF_UP_SCRIPT';
@@ -37,30 +36,6 @@ async function prompt(question: string): Promise<string | null> {
   } finally {
     rl.close();
   }
-}
-
-/** Overrides where `factory start` reads the session kit text. */
-export const SESSION_KIT_ENV = 'ASF_SESSION_KIT';
-const MAX_KIT_BYTES = 64 * 1024;
-
-/**
- * The core pack's session kit (`packs/core/kit/session.md`), composed as the pack composes
- * `sessionKitText`. Read from the checkout this CLI runs from: the CLI may not import the pack
- * (dependency-cruiser), and the `config` action does not serve it yet (request WP-8).
- */
-async function loadSessionKit(env: Readonly<Record<string, string | undefined>>): Promise<string> {
-  // dist/real-deps.js → packages/cli/dist → repo root
-  const path = env[SESSION_KIT_ENV] ?? fileURLToPath(new URL('../../../../packs/core/kit/session.md', import.meta.url));
-  let st: Awaited<ReturnType<typeof lstat>>;
-  try {
-    st = await lstat(path);
-  } catch {
-    throw new CliError(`the session kit text was not found at ${path}`);
-  }
-  if (!st.isFile() || st.size > MAX_KIT_BYTES) throw new CliError(`${path} is not a kit text file`);
-  const text = (await readFile(path, 'utf8')).trim();
-  if (!text) throw new CliError(`${path} is empty`);
-  return `${text}\n`;
 }
 
 async function upScriptPath(env: Readonly<Record<string, string | undefined>>): Promise<string | null> {
@@ -96,7 +71,6 @@ export function realDeps(): CliDeps {
     deviceFlow: githubDeviceFlow,
     loadValidator: async () => validateFactory,
     loadLauncher: async () => factoryStart,
-    loadSessionKit: () => loadSessionKit(env),
     runScript: (path, args) =>
       new Promise((res) => {
         const child = spawn(path, [...args], { stdio: 'inherit' });

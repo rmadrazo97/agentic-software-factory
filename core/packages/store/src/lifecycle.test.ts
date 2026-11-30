@@ -106,7 +106,7 @@ describe.skipIf(!baseUrl)('lifecycle', () => {
     });
     expect(brief.status).toBe('accepted');
     expect(brief.acceptedBy).toBe(OWNER);
-    expect(run).toMatchObject({ state: 'queued', trigger: 'request', briefId: draft.id, spendNote: 'uncounted' });
+    expect(run).toMatchObject({ state: 'queued', trigger: 'request', briefId: draft.id, spendNote: 'seat, uncounted' });
     expect(await s.getAcceptedBrief(item.id)).toEqual(brief);
     expect((await s.getActiveRun(item.id))?.id).toBe(run.id);
 
@@ -139,14 +139,20 @@ describe.skipIf(!baseUrl)('lifecycle', () => {
     await s.updateRun(run.id, { headSha: 'b'.repeat(40), prNumber: 7, turns: 7, wallMs: 1200 });
     expect(await s.countOpenRunPrs('my-app')).toBe(1);
     await s.moveRun(run.id, { from: 'running', to: 'waiting', waitKind: 'ci', actor: 'service' });
+    const reviewBy = new Date(Date.now() + 14 * DAY);
+    expect(
+      (await conflict(s.moveRun(run.id, { from: 'waiting', to: 'waiting', waitKind: 'review', actor: 'service' })))
+        .code,
+    ).toBe('state');
     const toReview = await s.moveRun(run.id, {
       from: 'waiting',
       to: 'waiting',
       waitKind: 'review',
+      expiresAt: reviewBy,
       actor: 'service',
       item: { from: 'running', to: 'in_review' },
     });
-    expect(toReview).toMatchObject({ state: 'waiting', waitKind: 'review' });
+    expect(toReview).toMatchObject({ state: 'waiting', waitKind: 'review', expiresAt: reviewBy });
     const patched = await s.updateRun(run.id, { tier: 'full-review' });
     expect(patched).toMatchObject({ prNumber: 7, tier: 'full-review', turns: 7, wallMs: 1200 });
     const done = await s.moveRun(run.id, {
@@ -155,7 +161,7 @@ describe.skipIf(!baseUrl)('lifecycle', () => {
       actor: 'forge:99',
       item: { from: 'in_review', to: 'merged' },
     });
-    expect(done).toMatchObject({ state: 'done', waitKind: null, reason: null });
+    expect(done).toMatchObject({ state: 'done', waitKind: null, reason: null, expiresAt: null });
     expect((await s.getWorkItem(item.id))?.state).toBe('merged');
     expect(await s.countOpenRunPrs('my-app')).toBe(0);
 

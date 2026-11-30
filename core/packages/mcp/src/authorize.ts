@@ -4,6 +4,7 @@
 // `MCP_REFUSALS` and no other detail.
 import {
   hashRunToken,
+  type McpFault,
   type McpRefusal,
   SessionInputSchema,
   type StepInput,
@@ -17,7 +18,7 @@ import {
 export type AuthorizeResult =
   | { ok: true; input: StepInput }
   | { ok: false; refusal: McpRefusal }
-  | { ok: false; fault: 'unavailable' };
+  | { ok: false; fault: McpFault };
 
 export interface AuthorizeDeps {
   apiToken: string;

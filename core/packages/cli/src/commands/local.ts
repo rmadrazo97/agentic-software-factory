@@ -4,13 +4,13 @@ import { connect } from '../connect.js';
 import type { CliDeps } from '../deps.js';
 import { CliError, EXIT, type ExitCode } from '../errors.js';
 import { renderFactoryStatus } from '../render.js';
-import { mcpUrl } from '../service-config.js';
 import { dropUserToken } from '../user-token.js';
 
 /**
  * `start <key> --agent claude`: the local launcher (WP-8), not a service action. The launcher
  * checks the item (accepted brief, no live run), the folder and the branch; the CLI gives it the
- * read-only API client, the API token (the session-token HMAC key), the kit text and the MCP URL.
+ * read-only API client, the API token (the session-token HMAC key), and the kit text and MCP URL
+ * the service serves in the `config` action (`session`).
  */
 export async function startCommand(
   deps: CliDeps,
@@ -18,15 +18,15 @@ export async function startCommand(
   o: { agent: string; reviewed?: string },
 ): Promise<ExitCode> {
   const { client, apiToken } = await connect(deps);
-  const kitText = await deps.loadSessionKit();
+  const { session } = await client.config({});
   const start = await deps.loadLauncher();
   const outcome = await start(
     { key, agent: o.agent, ...(o.reviewed ? { reviewed: o.reviewed } : {}) },
     {
       api: client,
       apiToken,
-      kitText,
-      mcpUrl: await mcpUrl(deps.homeDir),
+      kitText: session.kitText,
+      mcpUrl: session.mcpUrl,
       cwd: deps.cwd,
       env: deps.env,
       now: deps.now,
