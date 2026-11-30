@@ -75,6 +75,7 @@ Questions we still want sources for, ordered by how much they block the design. 
 | Q30 | Code health: how does the factory keep agent-written code healthy over time (cleanup agents, duplication tripwires, health metrics, refactoring at scale)? | Phase 4, 6 | **Answered in draft by [F-023](findings/F-023-code-health.md)** and the [code-health design](../docs/code-health/README.md) |
 | Q31 | Model routing: how are tasks routed to models and runners by class, cost and risk, with token budgets per change? | Phase 5, 7 | **Answered in draft by [F-024](findings/F-024-cost-and-routing.md)** and the [cost design](../docs/cost/README.md) (pricing stays yours) |
 | Q32 | Team and operator model: who runs factories for clients, how many clients per operator, which roles and first hires? | Phase 2, 7 | **Answered in draft by [F-020](findings/F-020-operator-model.md)** and the [operator model](../docs/operator-model/README.md) |
+| Q33 | Shadowing: how does the factory learn from a person's real work (videos, screen recordings, screenshots, documents, session transcripts) and turn it into a production line (skills, checks, a lane), safely and with consent? | Phase 3, 4 | Research in progress (2026-11-30) |
 
 ---
 

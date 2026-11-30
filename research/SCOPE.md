@@ -43,6 +43,7 @@ Everything the factory must cover, with a traffic light per item. Updated with e
 | Agents | Company knowledge anyone can ask | 🟢 | F-018 |
 | Agents | Living context that grows with use (draft, certify, learn) | 🟢 | F-018 |
 | Agents | Data context for client databases (optional pack) | 🟢 | F-018 (schema-only file in v1; pack deferred) |
+| Agents | Shadowing: learn a person's real work (recordings, screenshots, documents, sessions) and turn it into a production line | 🔴 | Q33 (research in progress) |
 | Agents | Runners for the autonomous lanes (scored as model + runner pairs) | 🟢 | F-019 |
 | Quality | Checks: deterministic first, cost-ordered | 🟢 | F-001 |
 | Quality | Approvals tiered by risk | 🟢 | F-003, I-011 |
