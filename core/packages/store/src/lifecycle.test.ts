@@ -63,7 +63,7 @@ describe.skipIf(!baseUrl)('lifecycle', () => {
     const item = await createItem(s);
     expect(item.key).toMatch(/^ASF-[1-9][0-9]*$/);
     expect(item.state).toBe('created');
-    expect(await s.getText(item.requestTextId)).toBe('please add a health endpoint');
+    expect(await s.getText(item.requestTextId ?? '')).toBe('please add a health endpoint');
     expect(await s.getWorkItemByKey(item.key)).toEqual(item);
     const log = await s.listLog({ workItemId: item.id });
     expect(log).toHaveLength(1);

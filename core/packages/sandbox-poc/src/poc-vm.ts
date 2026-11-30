@@ -49,6 +49,8 @@ export interface PocVmOptions {
   execGraceMs?: number;
   /** Backstop for the other verbs (default 10 min: `put` and `get` move a whole worktree). */
   callTimeoutMs?: number;
+  /** Largest worktree tar `getFiles` accepts (default: the publish caps plus tar overhead). */
+  maxWorktreeTarBytes?: number;
 }
 
 const STDERR_HEAD_FOR_ERRORS = 4096;
@@ -60,6 +62,7 @@ export class PocVmSandbox implements Sandbox {
   private readonly env: Record<string, string>;
   private readonly execGraceMs: number;
   private readonly callTimeoutMs: number;
+  private readonly maxTarBytes: number;
 
   constructor(private readonly opts: PocVmOptions) {
     const home = process.env.HOME;
@@ -71,6 +74,7 @@ export class PocVmSandbox implements Sandbox {
     };
     this.execGraceMs = opts.execGraceMs ?? 120_000;
     this.callTimeoutMs = opts.callTimeoutMs ?? 600_000;
+    this.maxTarBytes = opts.maxWorktreeTarBytes ?? GET_TAR_CAP;
   }
 
   delivers(): { isolation: Delivered; egress: Egress } {
@@ -95,8 +99,10 @@ export class PocVmSandbox implements Sandbox {
     checkHandle(h);
     if (!isRunnerRelPath(destRel)) throw new SandboxError('bad-tar', 'destination must be a plain relative path');
     const r = await this.call('put', [h.runId, h.stepId, destRel], { stdin: guardTar(tarStream) });
-    if (r.inputError) throw r.inputError instanceof SandboxError ? r.inputError : new SandboxError('bad-tar', 'bad tar');
+    // A refused entry is the cause even when the runner then failed on the cut stream.
+    if (r.inputError instanceof SandboxError) throw r.inputError;
     if (r.code !== RUNNER_EXIT.ok) this.fail('put', r);
+    if (r.inputError) throw new SandboxError('transport', 'the tar stream to the runner failed');
   }
 
   async exec(h: SandboxHandle, req: ExecReq): Promise<ExecRes> {
@@ -135,7 +141,10 @@ export class PocVmSandbox implements Sandbox {
     if (what.kind !== 'worktree' || what.srcRel !== 'worktree') {
       throw new SandboxError('internal', 'poc-vm exports the worktree folder only');
     }
-    const r = await this.call('get', [h.runId, h.stepId], { stdoutKeep: GET_TAR_CAP, stdoutKill: GET_TAR_CAP });
+    const r = await this.call('get', [h.runId, h.stepId], {
+      stdoutKeep: this.maxTarBytes,
+      stdoutKill: this.maxTarBytes,
+    });
     if (r.overCap) throw new SandboxError('bad-tar', 'worktree tar over the size cap');
     if (r.code !== RUNNER_EXIT.ok) this.fail('get', r);
     return Readable.from([r.stdout]);
@@ -154,7 +163,11 @@ export class PocVmSandbox implements Sandbox {
     return parseList(r.stdout.toString('utf8')).filter((h) => runId === undefined || h.runId === runId);
   }
 
-  private async call(verb: string, args: string[], o: Partial<Omit<CallInput, 'argv' | 'env'>> = {}): Promise<CallResult> {
+  private async call(
+    verb: string,
+    args: string[],
+    o: Partial<Omit<CallInput, 'argv' | 'env'>> = {},
+  ): Promise<CallResult> {
     const ch = this.opts.channel;
     const prefix = verb === 'exec' ? (ch.execPrefix ?? ch.prefix) : ch.prefix;
     const r = await callRunner({

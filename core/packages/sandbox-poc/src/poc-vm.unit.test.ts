@@ -96,9 +96,8 @@ describe('PocVmSandbox error mapping', () => {
   });
 
   it('getFiles kills a tar over the cap', async () => {
-    // The cap is about 300 MiB; this stays a unit test by checking the decision on a smaller stream.
-    const r = await sb('head -c 1000 /dev/zero').getFiles(h, { kind: 'worktree', srcRel: 'worktree' });
-    expect(r.readable).toBe(true);
+    const s = new PocVmSandbox({ channel: script('head -c 5000 /dev/zero'), maxWorktreeTarBytes: 1000 });
+    expect(await codeOf(s.getFiles(h, { kind: 'worktree', srcRel: 'worktree' }))).toBe('bad-tar');
   });
 });
 

@@ -119,6 +119,15 @@ export function callRunner(i: CallInput): Promise<CallResult> {
       finish(null);
     });
     child.on('close', (code) => finish(code));
+    // A process the channel left behind can hold the pipes open after the channel exits (a killed
+    // `ssh` never does; a killed local script's children may): stop waiting for them.
+    child.on('exit', (code) => {
+      setTimeout(() => {
+        child.stdout.destroy();
+        child.stderr.destroy();
+        finish(code);
+      }, 2000).unref();
+    });
     child.stdout.on('data', (c: Buffer) => {
       out.push(c);
       if (i.stdoutKill !== undefined && out.total > i.stdoutKill && !overCap) {

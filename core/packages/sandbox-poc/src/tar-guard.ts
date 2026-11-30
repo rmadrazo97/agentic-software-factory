@@ -5,6 +5,10 @@ import type { Readable } from 'node:stream';
 import { SandboxError } from '@asf/seams';
 import tar from 'tar-stream';
 
+type HeaderArgument = Partial<tar.Header> & { name: string };
+/** One entry's body as `extract` yields it (tar-stream does not export the type). */
+type EntryStream = tar.Extract extends AsyncIterable<infer S> ? S : never;
+
 /** Why an entry is refused, or null. `name` is the raw tar name. */
 export function refuseEntry(name: string, type: string | null | undefined): string | null {
   if (!['file', 'contiguous-file', 'directory', 'symlink'].includes(type ?? 'file')) {
@@ -30,12 +34,12 @@ export function guardTar(src: Readable): Readable {
   const extract = tar.extract();
   const pack = tar.pack();
   src.on('error', (e: Error) => extract.destroy(e));
-  src.pipe(extract);
-  const add = (header: tar.Headers, body?: Readable) =>
+  src.pipe(extract as unknown as NodeJS.WritableStream);
+  const add = (header: HeaderArgument, body?: EntryStream) =>
     new Promise<void>((resolve, reject) => {
-      const w = pack.entry(header, (err) => (err ? reject(err) : resolve()));
-      if (body) body.pipe(w);
-      else w.end();
+      const done = (err?: Error | null) => (err ? reject(err) : resolve());
+      if (body) body.pipe(pack.entry(header, done));
+      else pack.entry(header, done);
     });
   (async () => {
     for await (const entry of extract) {
@@ -59,8 +63,8 @@ export function guardTar(src: Readable): Readable {
     }
     pack.finalize();
   })().catch((err: unknown) => {
-    extract.destroy();
+    extract.destroy(null);
     pack.destroy(err instanceof SandboxError ? err : new SandboxError('bad-tar', 'unreadable tar'));
   });
-  return pack;
+  return pack as unknown as Readable;
 }

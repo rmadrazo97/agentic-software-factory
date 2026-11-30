@@ -12,3 +12,5 @@
       .strict(),
 ```
 - Alternative if the coordinator prefers no API change: allow `cli` → `@asf/pack-core` in dependency-cruiser and the cli manifest (a manifest + lockfile change), and add `ASF_MCP_URL` beside `API_URL_ENV` in `api/src/local.ts`.
+
+- Applied by wave-0 owner 2026-11-30: `ConfigView.session { kitText, mcpUrl }` (required). WP-7 follow-up done: `factory start` reads `config.session`; `loadSessionKit`, `ASF_SESSION_KIT` and `service-config.mcpUrl` removed. WP-10 must fill `session` from `ctx.pack.sessionKitText` and the configured MCP port.

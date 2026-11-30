@@ -17,7 +17,8 @@ import {
 describe('ids and paths', () => {
   it('accepts UUIDs and refuses anything the runner would', () => {
     expect(isRunnerId('0b9e4f0c-2c1a-4a63-9d55-0d9a5c3c3c11')).toBe(true);
-    for (const bad of ['', '-x', 'a b', 'a/b', 'a.b', '..', 'a;b', 'x'.repeat(129)]) expect(isRunnerId(bad), bad).toBe(false);
+    for (const bad of ['', '-x', 'a b', 'a/b', 'a.b', '..', 'a;b', 'x'.repeat(129)])
+      expect(isRunnerId(bad), bad).toBe(false);
   });
   it('relative paths are plain segments', () => {
     expect(isRunnerRelPath('worktree')).toBe(true);
@@ -36,7 +37,11 @@ describe('ids and paths', () => {
 
 describe('exec header', () => {
   it('is NUL-terminated fields in a fixed order', () => {
-    const h = encodeExecHeader({ argv: ['/bin/sh', '-c', 'echo a b'], env: { PATH: '/bin', X: 'a=b c' }, cwdRel: 'worktree' });
+    const h = encodeExecHeader({
+      argv: ['/bin/sh', '-c', 'echo a b'],
+      env: { PATH: '/bin', X: 'a=b c' },
+      cwdRel: 'worktree',
+    });
     expect(h.toString('utf8').split('\0')).toEqual([
       'ASF-EXEC-1',
       'worktree',
@@ -73,7 +78,11 @@ describe('exec header', () => {
 
 describe('status line', () => {
   it('parses the last line only', () => {
-    expect(parseStatus(Buffer.from('child err\n\nASF-RUNNER-STATUS 0 0\n'))).toEqual({ code: 0, timedOut: false, bytes: 23 });
+    expect(parseStatus(Buffer.from('child err\n\nASF-RUNNER-STATUS 0 0\n'))).toEqual({
+      code: 0,
+      timedOut: false,
+      bytes: 23,
+    });
     expect(parseStatus(Buffer.from('\nASF-RUNNER-STATUS 124 1\n'))).toMatchObject({ code: 124, timedOut: true });
   });
   it('ignores a forged line that is not last, and malformed lines', () => {

@@ -4,9 +4,14 @@ import tar from 'tar-stream';
 import { describe, expect, it } from 'vitest';
 import { cleanName, guardTar, refuseEntry } from './tar-guard.js';
 
-function rawTar(headers: tar.Headers[]): Readable {
+type RawHeader = Partial<tar.Header> & { name: string };
+
+function rawTar(headers: RawHeader[]): Readable {
   const pack = tar.pack();
-  for (const h of headers) pack.entry(h, h.type === 'file' || h.type === undefined ? 'x' : undefined);
+  for (const h of headers) {
+    if (h.type === 'file') pack.entry(h, 'x');
+    else pack.entry(h);
+  }
   pack.finalize();
   return pack as unknown as Readable;
 }
@@ -29,7 +34,7 @@ describe('tar guard', () => {
     ]);
   });
 
-  const hostile: [string, tar.Headers][] = [
+  const hostile: [string, RawHeader][] = [
     ['an escaping path', { name: '../x', type: 'file', size: 1 }],
     ['an absolute path', { name: '/etc/x', type: 'file', size: 1 }],
     ['a .git path', { name: 'sub/.git/config', type: 'file', size: 1 }],

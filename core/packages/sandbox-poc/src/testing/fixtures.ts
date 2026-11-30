@@ -131,7 +131,16 @@ export async function makeThrowawayFixture(): Promise<RootFixture> {
   await chmod(root, 0o755);
   const home = join(root, 'home', user);
   await mkdir(join(root, 'home'), { mode: 0o755 });
-  await run('useradd', ['--system', '--no-create-home', '--home-dir', home, '--shell', '/usr/sbin/nologin', '--user-group', user]);
+  await run('useradd', [
+    '--system',
+    '--no-create-home',
+    '--home-dir',
+    home,
+    '--shell',
+    '/usr/sbin/nologin',
+    '--user-group',
+    user,
+  ]);
   const { uid, gid } = await idsOf(user);
   await mkdir(home, { mode: 0o700 });
   await chown(home, uid, gid);
@@ -174,9 +183,21 @@ export async function makeThrowawayFixture(): Promise<RootFixture> {
       await run('pkill', ['-KILL', '-u', String(uid)]).catch(() => {});
       await run('pkill', ['-KILL', '-U', String(uid)]).catch(() => {});
       await new Promise((r) => setTimeout(r, 200));
-      await run('find', ['/tmp', '/var/tmp', '/dev/shm', '-xdev', '-user', String(uid), '-prune', '-exec', 'rm', '-rf', '--', '{}', '+']).catch(
-        () => {},
-      );
+      await run('find', [
+        '/tmp',
+        '/var/tmp',
+        '/dev/shm',
+        '-xdev',
+        '-user',
+        String(uid),
+        '-prune',
+        '-exec',
+        'rm',
+        '-rf',
+        '--',
+        '{}',
+        '+',
+      ]).catch(() => {});
       await run('userdel', [user]).catch(() => {});
       await run('groupdel', [user]).catch(() => {});
       await rm(root, { recursive: true, force: true });
@@ -224,7 +245,13 @@ export async function makeSystemFixture(): Promise<RootFixture> {
 }
 
 export async function isRoot(): Promise<boolean> {
-  return process.getuid?.() === 0 && (await access('/usr/bin/setpriv', constants.X_OK).then(() => true, () => false));
+  return (
+    process.getuid?.() === 0 &&
+    (await access('/usr/bin/setpriv', constants.X_OK).then(
+      () => true,
+      () => false,
+    ))
+  );
 }
 
 /**

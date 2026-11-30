@@ -19,7 +19,8 @@ const enabled = process.env.ASF_ROOT_TESTS === '1' && local && (await isRoot());
 function sandbox(): PocVmSandbox {
   const home = process.env.HOME;
   const knownHosts =
-    process.env.ASF_SSH_KNOWN_HOSTS ?? (home && existsSync(join(home, '.ssh/known_hosts')) ? join(home, '.ssh/known_hosts') : undefined);
+    process.env.ASF_SSH_KNOWN_HOSTS ??
+    (home && existsSync(join(home, '.ssh/known_hosts')) ? join(home, '.ssh/known_hosts') : undefined);
   const port = process.env.ASF_SSH_PORT ? Number(process.env.ASF_SSH_PORT) : undefined;
   return new PocVmSandbox({
     channel: sshChannel({

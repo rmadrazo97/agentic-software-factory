@@ -142,37 +142,37 @@
       "id": "10",
       "name": "Service core",
       "wave": "2",
-      "status": "todo"
+      "status": "in-progress"
     },
     {
       "id": "11",
       "name": "Intake",
       "wave": "2",
-      "status": "todo"
+      "status": "in-progress"
     },
     {
       "id": "12",
       "name": "Runs",
       "wave": "2",
-      "status": "todo"
+      "status": "in-progress"
     },
     {
       "id": "13",
       "name": "Publish",
       "wave": "2",
-      "status": "todo"
+      "status": "in-progress"
     },
     {
       "id": "14",
       "name": "Review",
       "wave": "2",
-      "status": "todo"
+      "status": "in-progress"
     },
     {
       "id": "17",
       "name": "Slack door",
       "wave": "2",
-      "status": "todo"
+      "status": "in-progress"
     },
     {
       "id": "15",

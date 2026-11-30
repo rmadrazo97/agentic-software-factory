@@ -11,3 +11,5 @@
   ```
   WP-2 then drops the name check in `subset-table.ts` (`laneEntry`) and sets `name` from the lane key in `effective.ts`.
 - Workaround in place: the request lane must be named `development` (as in plan §9).
+
+- Applied by wave-0 owner 2026-11-30: `EffectiveLane.name: string`. Spec still narrows to `development` until WP-2 drops the check in `subset-table.ts` and sets the name in `effective.ts` (spec/src untouched). `Run.lane` / `LANES` stay lane kinds (`development` = the request lane).

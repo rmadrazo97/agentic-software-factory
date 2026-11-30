@@ -30,3 +30,5 @@ State: `tsc` passes for cli; Biome and dependency-cruiser pass on cli. Tests: 60
 ## For the coordinator
 - `factory` bin is `dist/bin.js` (`#!/usr/bin/env node`, top-level await); `pnpm build` must run before `poc-setup.sh` links it.
 - When WP-8's request 1 (`ConfigView.session`) is applied, WP-7 follow-up: use `config.session.kitText`/`mcpUrl` in `start` (see above).
+
+- Superseded in part by `wave1-delta.md` (requests applied 2026-11-30): the workarounds and interim choices above for those requests are gone.

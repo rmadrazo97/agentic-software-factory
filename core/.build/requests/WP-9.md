@@ -17,3 +17,4 @@
 ## 2. Optional (wave-0 api): name the door's fault code
 - The door answers a source failure or a malformed source answer with the tool error `refused: unavailable`, which is not in `MCP_REFUSALS` (it is a fault, not the caller's fault). If you want it typed in `api`, add `export const MCP_FAULTS = ['unavailable'] as const;` to `packages/api/src/mcp.ts`; `@asf/mcp` would then import it. No behaviour change.
 - Request 1 applied by coordinator 2026-11-30 (vitest inline). Request 2 deferred to wave-2 api touch.
+- Request 2 Applied by wave-0 owner 2026-11-30: `MCP_FAULTS`/`McpFault` in `api/src/mcp.ts`; `@asf/mcp` (`authorize.ts`, `client.ts`) imports the type.
