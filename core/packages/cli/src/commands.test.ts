@@ -2,7 +2,7 @@ import { chmod, mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { ApiError, type RunLogEntryWire, type SpecApi } from '@asf/api';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { makeTestEnv, type TestEnv, type TestEnvOptions } from './testing/env.js';
+import { API_TOKEN, makeTestEnv, SESSION_KIT, type TestEnv, type TestEnvOptions } from './testing/env.js';
 import { briefView, configView, factoryStatus, itemStatus, RUN_ID, run, T0 } from './testing/fixtures.js';
 
 let t: TestEnv;
@@ -363,22 +363,26 @@ describe('factory validate', () => {
 });
 
 describe('factory start, up, logout', () => {
-  it('start hands the key and agent to the launcher', async () => {
+  it('start hands the key, agent, read-only client, API token, kit text and MCP URL to the launcher', async () => {
     expect(await t.run('start', 'ASF-2', '--agent', 'claude')).toBe(0);
     expect(t.launches).toHaveLength(1);
-    expect(t.launches[0]).toMatchObject({
-      key: 'ASF-2',
-      agent: 'claude',
-      app: null,
-      cwd: t.home,
-      apiUrl: t.server.url,
-    });
+    const [l] = t.launches;
+    expect(l?.opts).toEqual({ key: 'ASF-2', agent: 'claude' });
+    expect(l?.deps).toMatchObject({ apiToken: API_TOKEN, kitText: SESSION_KIT, mcpUrl: 'http://127.0.0.1:1/mcp', cwd: t.home });
+    expect(typeof l?.deps.api.status).toBe('function');
+    expect(t.stdout()).toContain('Worktree /tmp/my-app-ASF-2 on session/ASF-2');
+    expect(t.stdout()).not.toContain(API_TOKEN);
   });
 
-  it('start refuses an agent other than claude and maps launcher refusals to exit 1', async () => {
-    expect(await t.run('start', 'ASF-2', '--agent', 'codex')).toBe(2);
-    await env({ launcher: { start: async () => 1 } });
-    expect(await t.run('start', 'ASF-2', '--app', 'my-app')).toBe(1);
+  it('start prints a launcher refusal and exits 1; --agent defaults to claude', async () => {
+    await env({ launcher: async () => ({ ok: false, code: 'live-run', message: 'ASF-2 has a live run' }) });
+    expect(await t.run('start', 'ASF-2')).toBe(1);
+    expect(t.stderr()).toBe('factory: start refused (live-run): ASF-2 has a live run');
+  });
+
+  it('start passes --reviewed through (the launcher refuses takeover until v0.2)', async () => {
+    expect(await t.run('start', 'ASF-2', '--reviewed', 'abc123')).toBe(0);
+    expect(t.launches[0]?.opts).toEqual({ key: 'ASF-2', agent: 'claude', reviewed: 'abc123' });
   });
 
   it('up runs the start-up script, then waits for the service and shows status', async () => {

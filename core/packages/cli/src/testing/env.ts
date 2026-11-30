@@ -11,6 +11,7 @@ import { type StubServer, startStubServer } from './stub-server.js';
 
 export const API_TOKEN = 'asf-api-token-for-tests';
 export const CLIENT_ID = 'Iv1.0123456789abcdef';
+export const SESSION_KIT = 'Fixed session kit text.\n';
 
 export interface TestEnv {
   home: string;
@@ -102,12 +103,12 @@ export async function makeTestEnv(o: TestEnvOptions = {}): Promise<TestEnv> {
       return o.spec;
     },
     loadLauncher: async () =>
-      o.launcher ?? {
-        start: async (r) => {
-          launches.push(r);
-          return 0;
-        },
-      },
+      o.launcher ??
+      (async (opts, startDeps) => {
+        launches.push({ opts, deps: startDeps });
+        return { ok: true, worktree: '/tmp/my-app-ASF-2', branch: 'session/ASF-2', created: true, exitCode: 0, signal: null };
+      }),
+    loadSessionKit: async () => SESSION_KIT,
     runScript: async (path, args) => {
       scripts.push({ path, args });
       return o.scriptExit ?? 0;

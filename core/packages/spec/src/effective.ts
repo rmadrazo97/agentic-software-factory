@@ -1,0 +1,90 @@
+// Builds the `EffectiveConfig` (api) from a tree that passed all five layers. Only enforced
+// leaves appear in it. A ceiling no policy sets adds no constraint, so the effective ceiling is
+// the setting it would bound.
+import type { EffectiveConfig, EffectivePolicy, Repo, Tier } from '@asf/api';
+import { combinePolicies } from './combine.js';
+import type { Factory, Lane } from './generated/factory.js';
+import type { ModelMap } from './generated/models.js';
+import type { Policy } from './generated/policy.js';
+import { policiesInForce } from './guardrails.js';
+import { toEffectiveModelMap } from './model-map.js';
+import { laneKind, parseGitHubUrl, V01_POLICY, V01_REQUEST_LANE } from './subset-table.js';
+import type { Tree } from './tree.js';
+
+/** Thrown when the tree lacks what the subset layer guarantees: a bug, never user input. */
+export class EffectiveConfigError extends Error {}
+
+function need<T>(value: T | undefined | null, what: string): T {
+  if (value === undefined || value === null) throw new EffectiveConfigError(`validated tree lacks ${what}`);
+  return value;
+}
+
+function repoOf(value: string, controlRepo: Repo): Repo {
+  if (value === '.') return { ...controlRepo };
+  return need(parseGitHubUrl(value), `a GitHub repo for ${value}`);
+}
+
+export function buildEffectiveConfig(tree: Tree, commit: string, controlRepo: Repo): EffectiveConfig {
+  const factory = need(tree.factory, 'factory.yaml').parsed.value as Factory;
+  const spec = factory.spec;
+  const runner = spec.runners.default;
+  const maxTurns = need(runner.limits?.maxTurns, 'limits.maxTurns');
+  const timeoutMinutes = need(runner.limits?.timeoutMinutes, 'limits.timeoutMinutes');
+
+  const lanes = Object.values(spec.lanes);
+  const request = need(
+    lanes.find((l) => laneKind(l) === 'request'),
+    'a request lane',
+  );
+  const session: Lane | undefined = lanes.find((l) => laneKind(l) === 'session');
+  const laneMax = need(request.maxOpenPRs, 'the request lane maxOpenPRs');
+
+  const inForce = policiesInForce(tree);
+  if (inForce.length !== 1 || inForce[0]?.fileName !== V01_POLICY) {
+    throw new EffectiveConfigError('validated tree lacks exactly the local policy');
+  }
+  const combined = combinePolicies(inForce.map((p) => p.parsed.value as Policy));
+  const policy: EffectivePolicy = {
+    name: V01_POLICY,
+    apps: Object.fromEntries([...combined.apps].map(([app, triggers]) => [app, { triggers: triggers ?? ['request'] }])),
+    areas: combined.areas
+      .filter((a): a is { apps: string[] | null; paths: string[]; maxTier: Tier } => a.maxTier !== null)
+      .map((a) => ({ apps: a.apps, paths: a.paths, maxTier: a.maxTier })),
+    approveMerge: combined.approveMerge
+      ? {
+          maxLines: need(combined.approveMerge.maxLines, 'approveMerge.maxLines'),
+          require: combined.approveMerge.require,
+        }
+      : null,
+    ceilings: {
+      maxTurns: combined.ceilings.maxTurns ?? maxTurns,
+      timeoutMinutes: combined.ceilings.timeoutMinutes ?? timeoutMinutes,
+      maxOpenPRs: combined.ceilings.maxOpenPRs ?? laneMax,
+      models: combined.ceilings.models ?? [runner.model],
+    },
+    deny: combined.deny,
+  };
+
+  return {
+    commit,
+    runner: {
+      harness: { type: 'claude-code', version: runner.harness.version },
+      model: runner.model,
+      maxTurns,
+      timeoutMinutes,
+    },
+    lane: {
+      name: V01_REQUEST_LANE,
+      triggers: ['request'],
+      agent: 'core:implementer',
+      intake: 'core:triage',
+      maxOpenPRs: laneMax,
+    },
+    attended: session?.maxOpenPRs !== undefined ? { maxOpenPRs: session.maxOpenPRs } : null,
+    apps: Object.fromEntries(
+      Object.entries(spec.apps ?? {}).map(([name, app]) => [name, { repo: repoOf(app.repo, controlRepo) }]),
+    ),
+    policy,
+    models: toEffectiveModelMap(need(tree.models, 'models.yaml').parsed.value as ModelMap),
+  };
+}
