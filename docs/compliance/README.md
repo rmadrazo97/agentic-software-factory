@@ -33,6 +33,7 @@ One page, in the client's control repo under `.factory/` (always-human) *(spike:
 | Sub-processors | Two lists, each row name, country, task [S-439]. **Ours:** what we contract (the Line A host only under operator-model's our-account exception; the provider if we hold that contract). **The client's own vendors:** the cloud account that holds a Line A host (the default), forge, Langfuse organisation (region, US parent [S-364]), provider if theirs |
 | Review | Which merge tiers are on. See "Reviewed" below |
 | Run boundaries | Filled from the deployment's Policy: egress setting, credentials outside the sandbox (identity). Runner feedback and non-essential uploads are disabled in runner config [S-356] |
+| Browser scripts | Only for apps that load third-party scripts: CSP state (enforcing, report-only or **none**), whether the script monitor is installed, its interval, and who answers its page and checks that it still runs. For pages that take cards: "supports the script inventory of PCI DSS 6.4.3; does not by itself meet 6.4.3 or 11.6.1" [S-514] ([security](../security/README.md), Proactive defence) |
 | Retention and personal data | The table below |
 | Incident contacts | The client's security contact, our mailbox, our backstop |
 | EU AI Act | Role: **counsel to confirm per client.** Working position on Line A: deployer; security notes "possibly provider" under our name. S-360 reads coding agents as outside the high-risk list by default. AI-literacy: date of the onboarding walkthrough |

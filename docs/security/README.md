@@ -2,8 +2,10 @@
 
 > Final design, 2026-11-29, from [draft v0](drafts/v0.md) and reviews A, B, C in `drafts/`. Research: Q17, Q28, Q5, Q18, Q7 (S-333 to S-362, with S-305). Builds on [identity](../identity/README.md), [runtime](../runtime/README.md), [agent requests](../agent-requests/README.md), [signals](../signals/README.md), [onboarding](../onboarding/README.md) and the [factory-as-code spec](../factory-as-code/README.md). It points to their invariants and does not repeat them. Claims from S-356 to S-362 are *(unverified)* summarised reads.
 
+> Amended 2026-11-30 with [Proactive defence: browser scripts](#proactive-defence-browser-scripts), from [draft](drafts/proactive-v0.md) and reviews proactive-A, B, C. Research: S-510 to S-516 (S-513, S-515 and S-516 are partial reads, *(unverified)*).
+
 ## Summary
-Assume every agent will be fooled and every kernel, browser and runtime has an unpatched bug: flaws are found faster than they are patched [S-343, S-344], and plain containers do not contain untrusted code [S-333, S-342]. Defence is therefore **architectural, not detection** [S-338, S-337]: a compromised run holds nothing worth stealing, reaches only what it was given, and leaves nothing a later run trusts. Identity and runtime deliver most of this. This document is the **blast-radius index** and closes the gaps: memory and caches, files that agents load, the service itself, client CI, and us. New surface: no component, no manifest field, eight invariants, one built-in never-auto-merge list, four CI checks, one event list.
+Assume every agent will be fooled and every kernel, browser and runtime has an unpatched bug: flaws are found faster than they are patched [S-343, S-344], and plain containers do not contain untrusted code [S-333, S-342]. Defence is therefore **architectural, not detection** [S-338, S-337]: a compromised run holds nothing worth stealing, reaches only what it was given, and leaves nothing a later run trusts. Identity and runtime deliver most of this. This document is the **blast-radius index** and closes the gaps: memory and caches, files that agents load, the service itself, client CI, and us. New surface: no component, no manifest field, eight invariants, one built-in never-auto-merge list, four CI checks, one event list. The proactive-defence amendment adds one service page and one digest line; no component, field, event, invariant or path rule.
 
 ## Service vs skill
 **The service enforces** (ADR-0003) the invariants below and emits the security events. **Skills decide** nothing here. **People** review what agents will read later, register tools and credentials, pull the kill switch and patch hosts.
@@ -35,6 +37,7 @@ Assume every agent will be fooled and every kernel, browser and runtime has an u
 | Us: packs, service image, operators | One mistake reaches every client | Per-client keys; updates are pinned pull requests the client merges; operator access is time-limited and logged | A patient attacker in our build |
 | A tired reviewer | Review is the only wall for memory [S-334, S-339] | Invariant 3; review budget (`maxOpenPRs`) | At Solo, requester, reviewer and operator are one person |
 | Telemetry backend | Receives security events | Events carry names and decisions only | — |
+| A vendor's browser script | Runs in every visitor's browser and can turn hostile with no change to the client's code [S-512] | The client's CSP and SRI; the script monitor as backstop (Proactive defence) | Visitors stay exposed until a person acts and the deploy finishes; a cloaked script is not seen |
 
 ## Rule of Two
 A **review test** for new lanes, tools and policies, not a service invariant: the service cannot tell what "untrusted input" is [S-336]. What is true of our runs:
@@ -42,6 +45,7 @@ A **review test** for new lanes, tools and policies, not a service invariant: th
 - An implementing run has untrusted text (A), private code (B), and state change or egress (C). C is **narrowed and fixed in advance**, not cut: the service writes only to the run's branch and pull request; egress is the model, read-only mirrors and `allowHosts` (identity, Lethal trifecta).
 - Triage is the only reader of raw text before accept; it has no tools and outputs only a draft brief (signals 1, 2).
 - Only `egress: open` opens C fully; invariant 4 refuses it with private code. No A/B/C tags.
+- A script-monitor `alert` run has no A: it gets fixed event fields and never the script's bytes (Proactive defence). Its only state change is one `raise`.
 
 ## Memory, caches and resume
 - **No shared memory store outside git.** Learnings, context and skills change only by pull request (onboarding §7); a vector store or "lessons" table would break invariant 1.
@@ -68,13 +72,67 @@ The digest labels such pull requests "changes what agents read"; there is no for
 - **Packages.** No mirror component. `package-mirrors` is an allowlist of registry hosts, read-only (GET, HEAD). The service writes package-manager config into the sandbox: 7-day minimum release age, install scripts off [S-351, S-349]. An injected agent can override it there, where nothing is worth stealing; the update bot's cooldown and the lockfile rule above are outside its control. Security updates bypass the cooldown with human review. Script allowlists for native modules live in the app's own config, a never-auto-merge path.
 - **MCP servers and tools** are service config, registered by a person; the lock stays packs-only. Local servers run from digest-pinned images. Remote servers are off by default; once registered, the service stores a hash of the tool names, descriptions and schemas and refuses a mismatch [S-352].
 - **Packs and the service image** update by pull request with a pinned digest, opened after the same 7 days, merged by the client.
+- **Browser scripts.** Scripts the client's pages load by URL sit outside every lockfile and cooldown; see Proactive defence, below [S-510, S-512].
 - **Model provider.** Provider and plan are pinned in the deployment's model map. In an outage runs queue; there is no fallback to other terms [S-358].
 
 ## Detection and response
 - **v1 detection is the proxy log and the run log**, both outside the sandbox. Falco on the host cannot see inside a microVM, and its demo logged about 160 false alerts per benign session [S-354]: an option for `gvisor` clusters with someone to read it.
 - **Denied egress** is counted per run and shown in the digest. Nothing kills automatically: the denial already stopped the attempt, and tools probe addresses innocently. A person pulls the kill switch (identity).
 - **Patching.** The health endpoint reports the age of host updates and images; past 14 days the digest warns.
-- **Security lane:** an add-on pack, not a default: a `schedule` lane whose skill raises private requests [S-355].
+- **Security pack:** an add-on, not a default. It holds a `schedule` lane whose skill raises private requests [S-355], and the script monitor below: a CI sensor template plus a triage skill.
+
+## Proactive defence: browser scripts
+**The threat.** A page's third-party script is fetched by URL on every visit, so the vendor, or whoever controls the vendor, can change it at any time. Optimizely's own CDN served skimmers and exploit kits to at least 178 organisations for about 17 hours, with no change to any victim's code [S-512]. The post's answer: a cheap fixed sensor notices a change, and only then wakes an agent [S-510]. We take that shape and move every write to people and to the client's CI.
+
+| The post [S-510, S-511] | Here |
+|---|---|
+| A fixed scheduled job hashes and diffs; no polling agent | Kept. The sensor lives in the client's CI and works without us |
+| The alarm wakes an agent in the cloud, never on a laptop | Kept, and already true: `alert` lanes need the always-on host (runtime), and no lane runs on route `seat` (model-access 1) |
+| The agent reads the diff and may fetch the scripts | Changed. The run reads fixed fields only; the diff is for the person |
+| Benign is closed silently | Changed. Counted and shown; it closes and merges nothing |
+| Malicious: the agent opens a quarantine pull request | Changed. A private request and a page; a person opens or merges any change |
+| The agent keeps notes on a persistent machine | Refused (invariant 1). A lesson is a person's line in the inventory |
+
+**The pack is two things:** a CI sensor template, which a person commits (the App has no `workflows` permission, identity), and a triage skill for an `alert` lane. Nothing is added to the service except one page.
+
+**Structural first.** Monitoring is the backstop, not the control. Only a restrictive `script-src` blocked the payload, on 15% of the sites checked [S-512]. At onboarding the skill audits once and raises one baseline request (agent requests, Day one): `integrity` on static scripts, `Integrity-Policy-Report-Only` to list unpinned loads [S-513], and a narrow CSP. Scripts a vendor reconfigures cannot be pinned, and SRI fails silently for the site owner [S-514]; those are monitored.
+
+**Sensor (client CI, no model).**
+- On a schedule it fetches each inventoried script and security header and hashes it against the baseline. It executes nothing.
+- Inventory and baseline live under `.github/script-monitor/`. `.github/**` is a built-in always-human path, so no lane can auto-merge a hash and the App cannot approve one: no `areas` entry, no pack policy, no spec field (the precedent is `.github/code-health/`). The job reads both from the protected branch.
+- An inventory line holds: script ID, URL, owner, reason, what breaks if it is removed, `critical` (payment, login, 3DS) and `hash: off` for scripts that differ on every fetch.
+- **The sensor is the only writer of the baseline.** On a change it opens its own pull request with the new copy: one per script, titled "Unverified script change", the script's owner as reviewer. It carries no verdict and no model text. There is no rolling "benign" pull request: analysts shown an agent's benign verdict missed 46% of the wrong ones, against 17% without it [S-515, synthetic cases].
+- It then posts fixed fields to the `alert` trigger: script ID, old and new hash, sensor run ID, pull-request number, and flags it computes (size change, a host not in the inventory, `critical`). Every field has a fixed shape (ID, hex, number, yes or no), so the payload holds no prose.
+- With no model involved, the workflow also opens an issue for the owner when: a script or security header appears or disappears, a fetch fails, the factory does not answer, a baseline pull request is older than 7 days (ours), or a `critical` script changes at all.
+
+**The `alert` run.** It starts from the fixed fields (signals, acceptance gate) and reads the inventory in its checkout. It has no work item, so it publishes nothing (signals 3), and it gets no CI artifact: no service change. Its only output is at most one `raise`, with the alert event ID as evidence (agent requests) and the key built from script ID and new hash. Because it never reads the script, the attacker cannot address it; for the same reason its verdict is a guess from metadata, shown as a claim.
+
+| Outcome | What happens | What never happens |
+|---|---|---|
+| **Benign** | No raise. The digest counts it as "judged benign by a model, not reviewed" | It never closes or merges the sensor's pull request; the owner still reviews the diff |
+| **Unclear** | One raise naming the script's owner, who decides in the "Needs you" digest | — |
+| **Suspected malicious** | One `private` raise. **The service pages operator chat for a private raise from an `alert`-triggered run**, once per key, naming the app's code owners, with fixed fields and links only | No pull request before a person accepts. An accepted fix follows signals 1: it never auto-merges. For a `critical` script the brief proposes no removal; a person opens that change. Every quarantine change states what visitors lose and how to revert |
+
+A client who wants pages that load scripts kept at full review writes `areas: [{paths: [...], maxTier: full-review}]` in a local policy. `mergeTiers.*.paths` only lists what may auto-merge.
+
+**Flood control. Nothing is dropped silently.**
+- The sensor alerts once per script and hash, and again only on a new hash. A repeat raise on an open item adds an occurrence and uses no cap (agent requests, Dedupe).
+- The first 48 hours (ours) are log-only. A person then marks ever-changing scripts `hash: off`; presence and headers stay monitored, and the digest lists them.
+- The workflow has an hourly cap per script. Over it, alerts are counted and the workflow opens one issue assigned to the code owners: one notice, not one per alert.
+- On the factory side the raise caps apply; a refused raise is `raise.cap_hit`, counted in the digest. Private raises never expire. The sensor's own pull request and issues do not depend on any cap.
+- Alert runs start past the 80% budget line ([cost](../cost/README.md)); the hourly cap is what bounds that spend.
+- **Digest**, in a week with alerts, one line: alerts, judged benign, raised, capped.
+
+**Sensor hardening.** The template uses no third-party action, or pins each by commit; hosted runners only; size and time limits; file names come from the inventory, never from a response. Its token is the job's own, limited to contents and pull requests of that repo. Its one secret is the `alert` webhook secret: if it leaks, forged alerts cost runs and pages up to the caps, and widen nothing. **Cost:** every 10 minutes [S-510] is about 144 runs a day, roughly 4,300 billed CI minutes a month. The default is hourly (ours); PCI asks for weekly at least [S-514]. The interval is template input.
+
+**Lessons.** A reviewer's correction is a line the reviewer adds to the inventory, in a human-merged pull request, as shipped triage products do with reviewed lessons [S-516]. No agent notes.
+
+**Honest limits.**
+- **Cloaking.** The sensor sees what a fetch from CI address ranges sees. An attacker can serve CI a clean file, serve a personalised page, or load a second script from the first; none is seen.
+- **Speed.** Detection is as fast as the interval. Visitors stay exposed until a person acts and the deploy finishes. The page has no acknowledgement; at Solo the one responder may be asleep.
+- **A dead schedule is silent.** The sheet names who checks the workflow.
+- **PCI DSS.** The inventory and alerts *support* requirement 6.4.3. They do not satisfy 6.4.3 or 11.6.1: 11.6.1 means changes "as received by the consumer browser" [S-514]. An app that takes cards uses a browser-based monitor, which can post to the same `alert` trigger.
+- **No CSP.** 68 of 256 affected organisations had none [S-512]. An enforcing CSP can break inline scripts, so the audit proposes `Content-Security-Policy-Report-Only` first. Where the header lives in a CDN console, outside git, the request carries the header text for a person to paste. Until then the baseline records "no CSP" and the client's sheet says so ([compliance](../compliance/README.md)).
 
 ## Security events
 The service and the proxy, never the sandbox, emit these as OpenTelemetry events on the run's trace: to Langfuse by default (decision 13; transport and retention in [telemetry](../telemetry/README.md)). The run log in Postgres stays the audit record: its event rows hold no text and are kept 12 months ([telemetry](../telemetry/README.md), Retention).
@@ -130,7 +188,7 @@ The service's only part: each run records its pinned provider and plan.
 | Client CI | Hosted runners; the four checks | The same | The same, plus restricted runner egress |
 | Packages | Built-in config; update bot cooldown | The same | Client's artifact proxy as the mirror, if it has one |
 | MCP | Local, digest-pinned only | The same | Remote servers by registration |
-| Security lane | Off | Add-on | Add-on |
+| Security pack | Off, but one SRI and CSP audit at onboarding. An app that takes cards uses a hosted browser monitor | Add-on: sensor hourly, after 48 hours log-only | Add-on, or the client's browser monitor posting to `alert` |
 | Keys | One GitHub App and one model key per client | The same | Client's own |
 
 ## Decisions from review
@@ -159,9 +217,22 @@ The service's only part: each run records its pinned provider and plan.
 | Browser origin limits, SMT, classifiers, trusted publishing | A, B | Cut | New mechanisms, or moot with one VM per client |
 | Security lane | B, C | Add-on pack | A lane, a skill and `raise` |
 | Compliance | A, B | A consulting sheet; corrected claims; pointer only | Not isolation; several claims overreached |
+| Proactive defence [S-510]: where it lives | Owner; proactive B | The security add-on pack: a CI sensor template and a triage skill | Sensor first, agent only on change; no component |
+| Who writes the baseline | Proactive A, B, C | The sensor only, by its own pull request under `.github/script-monitor/` | Built-in always-human path: no lane, including `backlog`, can auto-merge a hash; no policy field needed |
+| How the changed file reaches the run [S-510, S-511] | Proactive A, B | It does not: fixed event fields only; the diff is in the sensor's pull request | No service fetch of a CI artifact; the attacker cannot address the run |
+| An `alert` run has no work item | Proactive A, B | Its only output is `raise`; no standing item | Signals 3 and invariant 1 hold unchanged |
+| Benign verdicts [S-515] | Proactive A, C | Counted and shown; never closes or merges; one unlabelled pull request per script, no rolling one | Reviewers over-trust an agent's "benign" |
+| Automatic quarantine pull request [S-510, S-512] | Proactive B, C | A private raise and a page; a person opens or merges; no proposed removal of a `critical` script | A wrong verdict must not stop checkout at night |
+| Urgency | Proactive B, C | One generic service page: a private raise from an `alert`-triggered run | About 17 hours of exposure [S-512]; thin vs safe: safe wins, and no pack path enters the service |
+| Floods | Proactive C | Once per script and hash; log-only start; `hash: off`; caps that count and notify once | Tag managers differ on every fetch; the real alert must not be the one dropped |
+| Sensor as a dependency; cost | Proactive C | Pinned, own minimal token, hosted runners; hourly by default | It parses hostile bytes; about 4,300 CI minutes a month at 10 minutes |
+| Cloaking; SRI limits; PCI wording [S-513, S-514] | Proactive A, C | CSP is the control, the monitor the backstop; "supports, does not satisfy" 6.4.3 and 11.6.1 | The sensor is not a consumer's browser |
+| Clients with no CSP | Proactive C | Report-only first; "no CSP" recorded and on the sheet | An enforcing header can break the site; headers may live outside git |
+| Agent notes, persistent machine [S-511, S-516] | Draft; proactive B | Refused; lessons are a person's inventory line | Invariant 1; shipped triage agents also use reviewed lessons |
+| Policy field; invariant 3 clause; lesson file; extra pointers | Proactive A, B | Cut. `areas[].maxTier` is the right field if a client wants one | Restatements, or a field that does not exist |
 
 ## Follow-ups
-Identity and onboarding: the four CI checks at level 3. Telemetry: carry the event list (done in [telemetry](../telemetry/README.md)). Consulting kit: the compliance sheet (done in [compliance](../compliance/README.md)). Runtime spike 1: read-only mirror hosts in Envoy.
+Identity and onboarding: the four CI checks at level 3. Telemetry: carry the event list (done in [telemetry](../telemetry/README.md)). Consulting kit: the compliance sheet (done in [compliance](../compliance/README.md)). Runtime spike 1: read-only mirror hosts in Envoy. Telemetry, Alerts: a fourth service page, for a private raise from an `alert`-triggered run, and the digest line. Compliance: the browser-scripts sheet line (done).
 
 ## Open questions for the owner
 Business only:
