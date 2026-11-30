@@ -16,12 +16,12 @@ Every run has two halves. The **control half** is a row in Postgres: it waits fo
 | Job | Component | Licence · status | Used from |
 |---|---|---|---|
 | Run state, queue, timers | Postgres tables; workers claim rows with `SKIP LOCKED` *(unverified)* | PostgreSQL | Solo |
-| Sandbox on one host | Docker Engine. MicroVM by Docker Sandboxes (`sbx`), the default if it passes spike 1, each with its own kernel and Docker daemon [S-259]; gVisor where there is no KVM *(unverified on Docker)* | `sbx` free, not stated open source [S-259]: **licence check open** (spike 1), a recorded exception to values 4 and 9 until it passes; gVisor Apache-2.0 *(unverified)* | Solo |
+| Sandbox on one host | Docker Engine. MicroVM by **E2B Embed**, the default (owner, 2026-11-30: revises decision 19), if it passes spike 1 [S-561]. Docker Sandboxes (`sbx`) is optional, only under the client's own Docker account and after Docker confirms the terms in writing [S-559]; gVisor where there is no KVM *(unverified on Docker)* | E2B Embed Apache-2.0, no account or licence key [S-561]; `sbx` proprietary, needs a Docker sign-in, governing terms not public [S-559]; gVisor Apache-2.0 *(unverified)* | Solo |
 | Sandbox on a cluster | `agent-sandbox` with a gVisor or Kata RuntimeClass [S-260, S-262] | Apache-2.0 · Kubernetes SIG Apps, v1.x | SMB |
 | Egress | Envoy, one per sandbox ([identity](../identity/README.md)) | See identity | Solo |
 | Browsers | Pinned Playwright images inside the sandbox [S-276] | Apache-2.0 *(unverified)* | Solo |
 
-**Watch, not in v1:** DBOS (MIT, but free waiting is listed as an Enterprise feature [S-269]); Temporal [S-267]; E2B Embed (Apache-2.0, one machine, newer, host needs not read [S-253]; the named fallback if `sbx` fails spike 1 or its terms change); microsandbox (beta [S-259]); E2B cloud and Sprites (rented; Sprites networking not read [S-257]); Agent Substrate (very young [S-264]); memory snapshots (GKE only [S-262]); CRIU [S-265].
+**Watch, not in v1:** DBOS (MIT, but free waiting is listed as an Enterprise feature [S-269]); Temporal [S-267]; microsandbox (beta [S-259]); E2B cloud and Sprites (rented; Sprites networking not read [S-257]); Agent Substrate (very young [S-264]); memory snapshots (GKE only [S-262]); CRIU [S-265].
 
 ## The run
 States: `queued → running ⇄ waiting → done | failed | cancelled`.
@@ -169,9 +169,9 @@ Migration: `type: microvm` → `isolation: vm`; `type: container` → `isolation
 Closed after this delta: a *pack* policy that sets `ceilings.isolation: container` (or `ceilings.egress: open`) where no local policy does no longer loosens the built-in default. Built-in defaults are a floor for packs; only a local policy moves one (spec, Reuse and merging).
 
 ## Spikes before build
-1. Can `sbx`, and Docker with gVisor, be locked to an outside Envoy? How does the service, a Compose container, drive `sbx` on the host? **Licence check:** record the `sbx` licence terms (may a client run it commercially, and keep running it if we leave?) before the first paid install; a fail means E2B Embed. If `sbx` cannot be locked to the proxy, spike E2B Embed.
+1. Can E2B Embed, and Docker with gVisor, be locked to an outside Envoy? How does the service, a Compose container, drive E2B Embed on the host, and what does the host need [S-253]? **Licence check:** done; E2B Embed is Apache-2.0 [S-561]. `sbx` is proprietary and its governing terms are not public [S-559], so it is used only under the client's own Docker account, after Docker confirms the terms in writing.
 2. Cold resume time; host size for the factory plus one client stack.
 3. Source records: a Postgres queue library, gVisor on Docker.
 
 ## Open questions for the owner
-None open: all four were closed on 2026-11-29 in the [decision log](../decisions/README.md), round 2, items 16 to 19.
+None open: all four were closed on 2026-11-29 in the [decision log](../decisions/README.md), round 2, items 16 to 19. The owner revised item 19 on 2026-11-30 (Round 7, L3): E2B Embed is the default, `sbx` optional.

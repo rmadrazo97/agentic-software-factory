@@ -1,6 +1,6 @@
 # Research Status
 
-> Last updated: 2026-11-29 · The living view of **what we know, what is missing, and what to research next**. Update it whenever a source or finding is added.
+> Last updated: 2026-11-30 · The living view of **what we know, what is missing, and what to research next**. Update it whenever a source or finding is added.
 > Legend: ✅ well covered · 🟡 partial · 🔴 missing · ❓ needs your input
 
 ## 1. Coverage by design area
@@ -28,7 +28,7 @@ How well the research supports each area we must design. **Feeds** = the phase t
 | 17 | **Handover & comprehension** | 🔴 | Problem is named (comprehension debt) | Which artifacts the client receives and how we verify they *understand* them | Ph 3, 6 |
 | 18 | **Commercial model** | 🔴 | — | Pricing per offer, inference cost pass-through, sharing efficiency gains | Ph 7 |
 | 19 | **Legal / IP / liability** | 🔴 | — | Code ownership, license hygiene of generated code, provider data terms, liability for defects | Ph 6, 7 |
-| 20 | **Operator / team model** | 🟡 | Warp's product vs. factory engineers; Cognition's 2–3 person pods | ❓ Solo vs. team; clients per operator; first hire | Ph 2 |
+| 20 | **Operator / team model** | 🟡 | Warp's product vs. factory engineers; Cognition's 2–3 person pods | Solo at launch (owner, 2026-11-30); ❓ first hire | Ph 2 |
 | 21 | **Client value reporting** | 🔴 | Internal ROI scorecard only | Client-facing metrics and report format | Ph 7 |
 
 **Summary:** the *engine room* (rows 2–5) is well researched. The *front of the line* and the *business wrapper* (rows 13–21) are mostly missing. Most of those gaps are **design work, not research**: we will fill them in Phases 2–7 from your experience and judgment, not from more reading.
@@ -99,12 +99,15 @@ Questions we still want sources for, ordered by how much they block the design. 
 
 ## 4. What needs **you** (can't be researched)
 
-1. **Launch sequencing / first client**: confirm or override 01-vision §8.
-2. **Team**: solo at launch? First hire's role?
-3. **Framework IP**: proprietary, open core, or licensed?
-4. **Naming** for the framework and offers.
-5. **Your delivery experience**: how you run discovery and specs with clients today. This is the main input for the missing front-of-line design (rows 13–17).
-6. **Commercial realities**: typical rates, contract types your clients accept, and appetite for outcome-based pricing (row 18).
+The owner answered the open questions on 2026-11-30: [answers](../docs/decisions/owner-answers-2026-11-30.md), recorded in the [decision log](../docs/decisions/README.md#round-7-owner-answers-2026-11-30), Round 7. Launch order, solo at launch, proprietary Core and packs, prices and no per-unit price are decided. Still open:
+
+1. **Liability cap** and any higher IP cap (C6): deferred at this early stage.
+2. **Naming** for the framework and offers (P7): later, after a trademark check; placeholders stay.
+3. **First hire** (T1): when, and which role. Undecided.
+4. **Resale and "own work" on a seat** (K4a): skipped at this early stage; personal mode stays off and unbuilt.
+5. **Contract wording and governing law** (K5): skipped at this early stage.
+6. **Your delivery experience**: how you run discovery and specs with clients today. This is the main input for the missing front-of-line design (rows 13–17).
+7. **Contract types your clients accept** (row 18).
 
 ## 5. Pending inputs
 

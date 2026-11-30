@@ -94,14 +94,14 @@ Prose in `core:shadow`, borrowing skill-creator's capture flow [S-551].
 
 ## Purpose limit, beyond the factory's edge
 No performance scoring, ranking, timing or comparison of people; no emotion or frustration inference; no use in appraisal or discipline [S-556, S-557]. Inside the factory this holds by structure: the data is not there. Outside it:
-- The limit is a **contract term the client signs** (wording: counsel) and a line on the sheet.
+- The limit is a **contract term the client signs** (wording: counsel) and a line on the sheet. A client that refuses the term is still served; shadowing is off for them (owner, 2026-11-30).
 - Raw takes live on the person's machine and are **deleted at merge or withdrawal**.
 - **Recorder consoles and drives.** A take in a client recorder stays in the person's private workspace, never a team-shared one; the sheet names who can view the console, its retention and deletion there at merge, and flags any admin who can view all takes.
 - With two or more people, the task owner picks between unnamed variants.
 - No team roll-up; session insight reports stay with the person [S-552].
 
 ## If the works council or the DPO says no
-The sheet block is **off until filled**, and where a works council exists, until its written agreement: S-556 reads a tool "objectively suitable" to monitor as needing one, whatever the intent. A refusal, or no answer, falls back one step at a time:
+The sheet block is **off until filled**, and where a works council exists, until its written agreement: S-556 reads a tool "objectively suitable" to monitor as needing one, whatever the intent. Outside works-council countries, employees may be shadowed with their written consent and the signed purpose-limit term (owner, 2026-11-30). A refusal, or no answer, falls back one step at a time:
 
 1. **Session only:** no recorder, video or screenshots.
 2. **Self-shadowing:** a person drafts from their own session; nobody else appears in it.
@@ -158,8 +158,9 @@ Skills belong to the **client's repo**, are named by task and are owned through 
 
 **Spikes:** the four marked above (transcriber, frame OCR, runner permission config, branch skill in a fresh session); how a pack skill and its script reach a `factory start` session; the brief's length cap against a pasted guide.
 
-**Counsel:** one question, in the [decision log](../decisions/README.md) (Counsel 6).
+**Counsel:** the owner's position is in the [decision log](../decisions/README.md#round-7-owner-answers-2026-11-30), Round 7 (K6); counsel still words the purpose-limit term.
 
 ## Owner questions (business)
-1. Is a shadowed production line priced on its own, or part of onboarding and the retainer?
-2. Do we decline a client who will not sign the purpose-limit term?
+None open. Answered 2026-11-30 ([decision log](../decisions/README.md#round-7-owner-answers-2026-11-30), Round 7):
+1. Shadowed production lines are inside the retainer (P16).
+2. A client who refuses the purpose-limit term is served; shadowing is off for them (P17).

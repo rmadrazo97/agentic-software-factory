@@ -36,8 +36,8 @@ One page, in the client's control repo under `.factory/` (always-human) *(spike:
 | Browser scripts | Only for apps that load third-party scripts: CSP state (enforcing, report-only or **none**), whether the script monitor is installed, its interval, and who answers its page and checks that it still runs. For pages that take cards: "supports the script inventory of PCI DSS 6.4.3; does not by itself meet 6.4.3 or 11.6.1" [S-514] ([security](../security/README.md), Proactive defence) |
 | Retention and personal data | The table below |
 | Shadowing | **Off until this block is filled.** Inputs allowed (session, documents, screenshots, video, recorder exports); each recorder, where it masks (before capture, on the device, or **server-side or not at all: flagged**), who can view its console and its retention; raw takes stay on the person's machine and are deleted at merge or withdrawal; pasted step text is brief text (decision 27); the purpose limit (work, never a worker: no scoring, timing or emotion inference), also a contract term; DPO and works-council dates where they apply; who owns a contractor's skill ([shadowing](../shadowing/README.md)) |
-| Incident contacts | The client's security contact, our mailbox, our backstop |
-| EU AI Act | Role: **counsel to confirm per client.** Working position on Line A: deployer; security notes "possibly provider" under our name. S-360 reads coding agents as outside the high-risk list by default. AI-literacy: date of the onboarding walkthrough |
+| Incident contacts | The client's security contact, our mailbox |
+| EU AI Act | Role: **counsel to confirm per client**, and before Line B or the first EU client. Working position (owner, 2026-11-30): we configure others' models and agents and are not a provider of an AI system; no high-risk uses. S-360 reads coding agents as outside the high-risk list by default. AI-literacy: date of the onboarding walkthrough |
 | Residual | Agents write most of the code. A small share of generated functions can closely match public code [S-448]; no scanner finds all of it |
 
 ### "Reviewed"
@@ -56,25 +56,26 @@ No number is fixed text. Each is a pointer, filled at signature.
 | Provider | Prompts and outputs | The pinned plan's terms, read at signature. Zero retention is never promised by default [S-356] | Provider |
 | Sandbox | Working copy | Destroyed at run end (runtime) | Service |
 
-**Personal data.** We do process some: client staff (names, emails, forge handles, requester stamps) and customers who appear in issue text. Sources suggest this makes us a processor [S-438]; counsel confirms. A **data-subject request** goes to the client; within our DPA duty to assist [S-439 §6] we work down the table and report what cannot be erased (git history).
+**Personal data.** We do process some: client staff (names, emails, forge handles, requester stamps) and customers who appear in issue text. Sources suggest this makes us a processor [S-438]; counsel confirms. Until then we act as a processor and sign the Common Paper DPA, and take no client already under GDPR (owner, 2026-11-30). A **data-subject request** goes to the client; within our DPA duty to assist [S-439 §6] we work down the table and report what cannot be erased (git history).
 
 ## Incidents and the 72-hour notice
 Common Paper binds us to notify within 72 hours of awareness; one provider gives us 48 [S-439, S-356]. [Operator-model](../operator-model/README.md) covers factory faults and business hours, not data incidents, so the path is here:
 
-1. Provider, host and forge security notices go to **one mailbox that forwards, unread, to each client's security contact and to our backstop** (operator-model's named second person). The client hears even when the owner is ill or under a change lock.
-2. The backstop holds the notice template (one paragraph in the sheet) and may send it.
+1. Provider, host and forge security notices, breach notices included, go to **one mailbox that forwards, unread, to each client's security contact**. The client hears even when the owner is ill or under a change lock.
+2. There is no outside backstop (owner, 2026-11-30: solo). The notice template is one paragraph in the sheet, which the client holds.
 3. Where the client holds the provider contract, the notice reaches the client directly.
 4. Our assessment follows the forward. Whether the forward counts as notice: counsel.
 
 ## Provider terms change
-The sheet is a snapshot with a terms version and date. The owner re-reads provider terms quarterly and on every notice in the mailbox. On a change we tell the client. The client's remedies are **pause** (runs queue; no fallback to other terms, security invariant 6) or **swap** (a configuration edit, value 3, plus the DPA's sub-processor notice). Our notice window (10 business days plus 30 to object) is longer than one provider's 15 days [S-439, S-356]; the sheet states the gap and pause covers it.
+The sheet is a snapshot with a terms version and date. The owner re-reads provider terms quarterly and on every notice in the mailbox. On a change we tell the client. The client's remedies are **pause** (runs queue; no fallback to other terms, security invariant 6) or **swap** (a configuration edit, value 3, plus the DPA's sub-processor notice). Our notice window (10 business days plus 30 to object) is longer than one provider's 15 days [S-439, S-356]; the sheet states the gap; if the client objects, we pause that provider, then switch (owner, 2026-11-30).
 
 ## Contracts
 - **DPA.** Common Paper, cover page only. Client paper is signed only inside a floor (72-hour notice, capped liability) and after counsel.
-- **Services.** Additional Terms for counsel to draft: deliverables assigned "to the extent rights exist"; core and packs as pre-existing materials the client can keep running (value 9); no promise that AI-written parts are copyrightable (S-359, US only, reads human review alone as not authorship); a **process warranty** in place of a flat non-infringement promise; provider indemnities described, never passed on [S-356, S-358].
+- **Services.** Additional Terms for counsel to draft: deliverables assigned "to the extent rights exist"; core and packs as proprietary pre-existing materials, with a perpetual licence for every client to keep and run what it has (owner, 2026-11-30; value 9); no promise that AI-written parts are copyrightable (S-359, US only, reads human review alone as not authorship); a **process warranty** in place of a flat non-infringement promise; provider indemnities described, never passed on [S-356, S-358].
 - **Process warranty:** no knowing copying; dependencies checked against the allow-list; where the snippet scan is on, matches the scanner reported at the configured threshold were decided by a person.
 - **Remedy after delivery:** on notice of a match, from a scanner or a third party, we replace or remove the code, inside the cap.
-- **Cap:** one general cap covers the remedy. A higher IP cap only with the broker letter in hand, never above the insured limit.
+- **Cap:** one general cap covers the remedy. A higher IP cap only with the broker letter in hand, never above the insured limit. The cap amount is deferred at this early stage.
+- **Before the first paid install** (owner, 2026-11-30): counsel and an insurance broker are engaged. With no written AI cover: the general cap only, no IP cap, and we ask a second broker.
 - **If a buyer's security team rejects the kit:** Line B. The client holds the host and the provider contracts.
 
 ## Licence and snippet checks
@@ -103,7 +104,7 @@ Pointers only; none new.
 | Licence check | Kit template | Kit template | Client's own tool |
 | Snippet scan | Off | Off; on with a written yes | Client's own scanner |
 | DPA | Common Paper | Common Paper | Client paper, inside the floor |
-| Incident contact | Founder, plus our backstop | Client security contact | Client security team |
+| Incident contact | Founder | Client security contact | Client security team |
 | SOC 2 | No | No | On a named buyer's written request |
 
 ## Values check
@@ -117,7 +118,7 @@ Pointers only; none new.
 | 6 | Finishes alone; widening is human-merged | Pass: checks are fixed; a snippet hit queues for a person without stopping other runs |
 | 7 | Non-engineer, no local setup | Pass: one page, read in the forge |
 | 8 | Evidence from an executed run | Pass: check results, review record, stamps |
-| 9 | Client holds it if we leave | Pass: sheet, policy file and CI job are in the client's repos. Depends on the core and pack licence (owner question 2) |
+| 9 | Client holds it if we leave | Pass: sheet, policy file and CI job are in the client's repos. Rests on the perpetual client licence for core and packs (owner, 2026-11-30) |
 
 ## Decisions from review
 | Issue | Reviewer | Decision | Why |
@@ -126,7 +127,7 @@ Pointers only; none new.
 | Retention misstated | A, B, C | Pointers to decisions 27 and 28; dumps and "until deleted" stated | Numbers drift; three were wrong |
 | Sources read as legal conclusions | A | "Sources say", counsel confirms | Not legal advice |
 | "Reviewed" untrue on auto-merge | A | Per-tier wording; approver is the forge review record | Honest promise |
-| No incident path | C | Forwarding mailbox, backstop, template | Blocker; reuses operator-model's backstop |
+| No incident path | C | Forwarding mailbox, backstop, template (the backstop was dropped by the owner, 2026-11-30) | Blocker; reuses operator-model's backstop |
 | "No personal data" | C | Categories named; data-subject path | It was wrong |
 | Snippet promise and evasion | B, C | Off by default; post-merge; a person decides; remedy clause | Thinner and safer than three modes |
 | Public knowledge base by default | B, C | Written yes after a spike | Unverified what is sent |
@@ -136,7 +137,7 @@ Pointers only; none new.
 | Client DPA; buyer rejects kit; caps | C | Floor; Line B; one cap, tied to the insured limit | Bounded promises |
 
 ## Questions for counsel
-Listed for counsel; they block first use of a document, not the design.
+Listed for counsel; they block first use of a document, not the design. The owner's interim positions on 1 to 4 and 7 are in the [decision log](../decisions/README.md#round-7-owner-answers-2026-11-30), Round 7 (K1 to K4). Items 5 and 6 were skipped at this early stage and stay open.
 1. Are we a processor, and is the forwarded provider notice enough for the 72 hours?
 2. Our EU AI Act role on Line A and Line B; does a factory under our name make us a "provider" [S-360]?
 3. Does the DPA, with the standard clauses it brings in, meet the client's Art. 28 needs where the client is already under GDPR [S-438]?
@@ -146,8 +147,9 @@ Listed for counsel; they block first use of a document, not the design.
 7. What to do if the broker will not confirm AI cover in writing.
 
 ## Owner questions (business)
-1. Who holds the model and forge contracts: the client, or us and re-billed (security question 1)? It sets the sub-processor lists.
-2. Licence terms for core and packs (vision question 3).
-3. The cap amount, and whether to offer a higher IP cap at all.
+Answered 2026-11-30 ([decision log](../decisions/README.md#round-7-owner-answers-2026-11-30), Round 7):
+1. The client holds and pays its own accounts, GitHub and Langfuse included (C1).
+2. Core and packs are proprietary; every client gets a perpetual licence to keep and run what it has (L1).
+3. **Still open:** the cap amount, and whether to offer a higher IP cap at all (C6, deferred at this early stage).
 
 Follow-ups, applied in [round 4](../decisions/README.md): security's Compliance section points to this design; new-product's baseline checklist lists the licence check; runtime states a dump retention.

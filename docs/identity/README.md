@@ -16,14 +16,14 @@ Agents implement and test without stopping for a human, because **the sandbox ho
 | Job | Component | License · governance | Used from |
 |---|---|---|---|
 | Repo access | GitHub App installation tokens: 1 hour, narrowed per request to named repos and permissions [S-293] | Forge feature | Solo |
-| Egress and injection | Envoy with `credential_injector`, the pattern Anthropic's agent guidance names [S-298] | Apache-2.0 · CNCF graduated † | Solo |
+| Egress and injection | Envoy with `credential_injector`, the pattern Anthropic's agent guidance names [S-298] | Apache-2.0 · CNCF graduated [S-558] † | Solo |
 | Broker | Glue inside the service: run → app → names → proxy. It mints and stores nothing itself | Ours, small | Solo |
 | Secret values | Compose or Kubernetes secrets, or the client's secret store | Existing | Solo |
 | Per-run database or cloud credentials | OpenBao dynamic secrets with leases [S-294, S-311] | MPL-2.0 · OpenSSF sandbox | Only when a password must enter the sandbox |
 | People | Forge login, or the client's IdP over OIDC | Client's | Solo |
 | Verifiable run identity | SPIFFE/SPIRE [S-292, S-310] | Apache-2.0 · CNCF graduated | Only when a third party must verify a run |
 
-† No source record for Envoy's licence and adopters yet.
+† Envoy is kept (owner, 2026-11-30; decision log, Round 7, L4). Envoy's own metadata marks the `credential_injector` filter `alpha` with `security_posture: unknown` [S-558], so it is not used before the spike below passes.
 
 **Watch, not in the default path:** OpenShell (does this whole job, but 0.x and CNCF sandbox [S-309]); Keycloak token-exchange delegation (preview [S-301]); gitsign (not shown as verified on GitHub [S-312]); the IETF AIMS draft (early [S-291]). Infisical Agent Vault shows the same pattern but needs a paid licence [S-308]. OPA and OpenFGA stay cut: Policy is the rule.
 
@@ -120,7 +120,7 @@ Nearly every run reads private code and untrusted text, so the third leg, sendin
 | Audit store, gitsign, A2A mTLS, OPA | B | Run log; rest cut or watched | No second store |
 
 ## Follow-ups
-Runtime: the sandbox adapter must force all traffic through the proxy. Spike: Envoy TLS handling and per-path injection on the laptop and microVM providers.
+Runtime: the sandbox adapter must force all traffic through the proxy. Spike: Envoy TLS handling and per-path injection on the laptop and microVM providers. The spike must test the alpha `credential_injector` filter against a hostile sandbox (an untrusted downstream) before use [S-558].
 
 ## Open questions
 Closed in the [decision log](../decisions/README.md).

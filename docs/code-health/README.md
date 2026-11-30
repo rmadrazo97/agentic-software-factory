@@ -67,7 +67,7 @@ No new skill and no lane. A campaign is one app, one finding type, one work item
 Debt left and other trends are detail behind that number's link (delivery), read from the job summary or the client's own tool. A worsening trend is delivery's "miss" line, not a line of this design.
 
 ## 5. Licences
-jscpd and Vulture are MIT, Knip ISC, ArchUnit Apache-2.0 [S-398, S-407, S-399]. **OpenRewrite:** the core and build plugins are Apache-2.0, but many recipes and the newer language modules are under the Moderne Source Available License, which forbids paid services that run them [S-407]. The reference file names no recipe. We run none of those recipes, and no factory we operate does, until the legal read below. A client may run them in its own CI under its own name; onboarding flags them.
+jscpd and Vulture are MIT, Knip ISC, ArchUnit Apache-2.0 [S-398, S-407, S-399]. **OpenRewrite:** the core and build plugins are Apache-2.0, but many recipes and the newer language modules are under the Moderne Source Available License, which forbids paid services that run them [S-407]. The reference file names no recipe. **Owner decision (2026-11-30):** Apache-2.0 OpenRewrite modules only, enforced by a CI check that allows only Apache-2.0 modules; no Moderne-licensed recipes [S-560]. This leaves out `rewrite-static-analysis` and `rewrite-migrate-java`, among 29 modules under that licence [S-560]. Onboarding flags any such recipe already in a client's CI.
 
 ## Invariants
 Pointers only: the spec's always-human paths and "a model may raise a change to more review, never lower it"; agent requests 1 and 2; signals 1 and 3; identity's CI credential check. New: **none**.
@@ -117,5 +117,5 @@ Pointers only: the spec's always-human paths and "a model may raise a change to 
 **Deferred:** auto-merge for a cleanup type with a long record [S-404]; model review of modularity [S-400]; stale feature flags [S-403]; mutation testing [S-400].
 
 ## Owner questions (business)
-1. A legal read of the Moderne licence for Line A, where we operate the factory for a fee.
+None open. Answered 2026-11-30 ([decision log](../decisions/README.md#round-7-owner-answers-2026-11-30), Round 7, L2): Apache-2.0 modules only; no Moderne-licensed recipes, so no legal read is needed.
 2. Is cleanup work part of a retainer, or priced per campaign?

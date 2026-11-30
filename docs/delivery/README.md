@@ -16,7 +16,7 @@ Spec delta: none. New surface: one digest block, two digest lines, one fixed mer
 **The service** computes the heartbeat with one fixed script, shows it in the digest, and applies the no-owner rule. **Skills:** none new; the `HANDOVER.md` template in `core:new-product` gains one section. **People** lead changes, do the teach-back, and merge the exit pull request.
 
 ## The heartbeat
-Coram replaced status reports with seven or eight weekly numbers [S-057]. Ours pull against each other, so none can look good while the system gets worse [S-433].
+Coram replaced status reports with seven or eight weekly numbers [S-057]. Ours pull against each other, so none can look good while the system gets worse [S-433]. The heartbeat is information only; the contract's test is the [value](../value/README.md) verdict (owner, 2026-11-30).
 
 | # | Number | Rule | Before |
 |---|---|---|---|
@@ -46,7 +46,7 @@ Coram replaced status reports with seven or eight weekly numbers [S-057]. Ours p
 **No store, no dashboard.** The script recomputes from the run log (rows kept 12 months), the forge and the tracker door. Understanding is not measurable this way [S-014]; the exit checks cover it.
 
 ## Handover
-A program lives while people hold its theory [S-422]; merging a document proves nothing [S-427, S-014]. There is no handover phase [S-424]: the work below starts in month one, and exit only confirms it.
+A program lives while people hold its theory [S-422]; merging a document proves nothing [S-427, S-014]. There is no handover phase [S-424]: the work below starts in month one, and exit only confirms it. The four checks are a contract term, and each side pays its own people's time (owner, 2026-11-30).
 
 | Exit check | What the client does | Evidence |
 |---|---|---|
@@ -121,6 +121,7 @@ Existing: decision 26; telemetry 1 to 3; signals 1; cost 1; always-human `.facto
 2. One heartbeat computed by hand for our own factory.
 
 ## Owner questions (business)
-1. Are the exit checks a contract term, and who pays for the client's hours?
-2. Is the heartbeat the contract's proof of value (Q15), or information only?
-3. On what terms does a departing client keep the image (vision §11.3)?
+None open. Answered 2026-11-30 ([decision log](../decisions/README.md#round-7-owner-answers-2026-11-30), Round 7):
+1. The exit checks are a contract term; each side pays its own people's time (C4).
+2. The heartbeat is information only; the [value](../value/README.md) verdict is the contract's test (C5).
+3. A departing client keeps the image under a perpetual licence to keep and run what it has (L1).

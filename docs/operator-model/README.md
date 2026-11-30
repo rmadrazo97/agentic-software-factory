@@ -35,12 +35,12 @@ Spec delta: none.
 
 - **Intake unit: changes we review per operator per week**, from the forge's review records. Review is the limit (F-003), and client counts hide very different work [S-455]. The vision's "clients per operator" stays as a reported result.
 - **New client rule:** only when the operator's last four weeks show room and reviews met the agreed window. One onboarding at a time.
-- Skilled review is the scarce input [S-455, S-456]. Who to hire, and when, is an owner question.
+- Skilled review is the scarce input [S-455, S-456]. Solo at launch (owner, 2026-11-30); who to hire first, and when, is still an owner question.
 
 ## Where Line A hosts live
 **Default: the client's own cloud account.** The client is the account owner; we create the host in the onboarding session and hold one role there. Decision 16's "operated by us" is unchanged. The break-glass path is then the client's own account owner login, not a key we seal [S-463].
 
-**Exception: our account**, for a client that cannot or will not hold one. It fails values 5 and 9, so it is a recorded [values exception](../decisions/README.md) with four conditions: one cloud project per client [S-457, S-460]; the client is co-owner and the project can be transferred; the dump goes to client-held storage with the client's key; our account root is sealed behind a hardware key.
+**Exception: our account**, for a client that cannot or will not hold one. **Not offered at launch** (owner, 2026-11-30). It fails values 5 and 9, so it is a recorded [values exception](../decisions/README.md) with four conditions: one cloud project per client [S-457, S-460]; the client is co-owner and the project can be transferred; the dump goes to client-held storage with the client's key; our account root is sealed behind a hardware key.
 
 The GitHub App is installed on the client's organisation, so its owner can always suspend it, whoever contracts for it (security, owner question 1).
 
@@ -74,16 +74,16 @@ The GitHub App is installed on the client's organisation, so its owner can alway
 | Question | Answer |
 |---|---|
 | Who answers at 3 a.m.? | For the factory: nobody, by design; waiting is safe (runtime). For the client's product: the client's own on-call or hosting provider |
-| What do we promise? | "We acknowledge a factory fault within two working days, outside closures announced 14 days ahead. We promise no resolution time." The numbers are contract terms |
+| What do we promise? | "We acknowledge a factory fault within two working days, outside closures announced 14 days ahead. We promise no resolution time." Contract terms (owner, 2026-11-30): at most four closure weeks a year; a 5% credit per late day, capped at 25% |
 | What does A4 "retainer with SLOs" mean? | Working-day targets for triage, root cause and fixes, delivered through the factory's queue. Not production on-call |
 | Does the factory touch the product at night? | By default nothing merges alone. Where a Policy lets a tier merge alone, the client's CI should freeze deploys outside staffed hours |
-| What would 24/7 need? | About eight people on one rotation [S-462], or a partner. We do not promise night minutes below that |
+| What would 24/7 need? | About eight people on one rotation [S-462], or a partner. We offer no 24/7 (owner, 2026-11-30) |
 
 **A solo operator's unplanned absence:**
 - **Lock:** nobody holds one. Nothing is promoted, so no client is offered a release.
 - **Pages:** the three pages and `patch.stale` also go to the client's named contact, a second chat destination in deployment config *(unverified)*. Each page means the service has already stopped the run. The fourth page (a private raise from an `alert`-triggered run, [security](../security/README.md)) stops nothing; the app's code owners answer it.
 - **Access:** the client, as account owner. It needs nobody's permission to stop, restart or keep running.
-- **Backstop:** a named person outside the firm holds the runbook and no access, and receives forwarded security notices ([compliance](../compliance/README.md)). After two working days without an acknowledgement, the client may give the backstop a grant in its own account.
+- **Backstop:** none outside the firm (owner, 2026-11-30: solo, no outside backstop). The absence path relies on the two lines above: pages that also go to the client, and the break-glass login the client holds as account owner. The client holds the runbook; security notices forward to the client ([compliance](../compliance/README.md)).
 
 ## Field work becomes packs
 A new skill lands first in the client's repo, which owns it. If it is generic, the factory engineer opens a sanitized pack pull request with no client name, code or data [S-450, S-451]. It rides the two rings.
@@ -104,7 +104,7 @@ Pointers first: security 1 to 7, telemetry 4, runtime's fail-closed rules, decis
 | Write-grant approver | Client's contact | Colleague |
 | Promotion | Ring 0 is the check | Colleague confirms |
 | Response | Two working days; announced closures | Next working day; cover for leave |
-| Backstop | A named outside person with the runbook | The colleague |
+| Backstop | None outside the firm: pages to the client, client-held break-glass | The colleague |
 
 **Honest limit at Solo:** one person writes a pack, promotes it and explains it to the client. The 7 days, ring 0 and the client's approval are the checks; a patient attacker in our build remains (security).
 
@@ -134,7 +134,7 @@ In the service: nothing. In deployment setup: one session hook and a second page
 | Central bot opening release pull requests | A | Each client's own bot follows a channel | No shared key |
 | Three rings, consent ring, big bang | B, C | Two rings; clients approve at their own time | Ring 1 served clients we have not met |
 | Change lock, `pause` | B, C | Cut; promotion is manual, waiting is the client's choice | Fail-safe in absence |
-| Unplanned absence | C | Pages to the client too; backstop by client grant | Table above |
+| Unplanned absence | C | Pages to the client too; backstop by client grant (the outside backstop was dropped by the owner, 2026-11-30) | Table above |
 | Promise breaks on a holiday | C | Acknowledgement only, announced closures | Solo is one person |
 | Security bypass narrower than security | A | Skip the 7 days, one day on ring 0 | Matches security |
 | "First hires" section, 5+ column, 70% figure, reuse metric | B | Cut | Owner's question; a firm we are not |
@@ -146,6 +146,7 @@ In the service: nothing. In deployment setup: one session hook and a second page
 3. One timed drill on our own factory.
 
 ## Owner questions (business only)
-1. **First hires:** when, which role first, and who the solo backstop is.
-2. **Response terms:** the working-day numbers, closure weeks, credits, the price of the fixed per-client work, and whether a partner sells 24/7.
-3. **Our cloud account:** offer the exception at all, and at what price? (With security's question on who contracts for the keys.)
+Answered 2026-11-30 ([decision log](../decisions/README.md#round-7-owner-answers-2026-11-30), Round 7):
+1. **First hires:** solo at launch, with no outside backstop (T1, T2). **Still open:** when to hire, and which role first.
+2. **Response terms:** two working days, four announced closure weeks a year, a 5% credit per late day capped at 25%, no 24/7 (C3). The fixed per-client operating work is priced apart from the fee (P2).
+3. **Our cloud account:** no host in our cloud at launch (C2). The client contracts for and pays its own GitHub and Langfuse (C1).

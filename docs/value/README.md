@@ -77,7 +77,7 @@ One file per judging week, `.factory/value/week-NN.md`, linked from one digest e
 - **Capacity, not cash.** "Work the team reviewed instead of wrote." No hours-saved figure [S-429, S-505].
 
 ## 5. Solo and no-history clients
-A team releasing ten changes a week cannot show a 20% change in twelve weeks (our illustration from S-502); a new product has no baseline at all. The criteria print d before any result exists, so this is known at install. The "cannot tell or no history" term must rest on facts in section 2 of the note: reverts, spend against the reference, exit checks. What the term is: owner question 1.
+A team releasing ten changes a week cannot show a 20% change in twelve weeks (our illustration from S-502); a new product has no baseline at all. The criteria print d before any result exists, so this is known at install. The "cannot tell or no history" term must rest on facts in section 2 of the note: reverts, spend against the reference, exit checks. The owner's terms (2026-11-30): at "no better", the last month is credited and the client may exit free; at "cannot tell", a credit only if an agreed plain fact fails.
 
 ## 6. Never claimed
 | Never | Why |
@@ -137,5 +137,6 @@ Existing: always-human `.factory/**`; cost 1; delivery's same-rule baseline, sma
 1. Criteria, d and one judgement computed by hand for our own factory, including the model choice.
 
 ## Owner questions (business)
-1. The two terms: what the client is owed at "no better", and at "cannot tell or no history". This replaces delivery's question 2.
-2. Any per-unit price at all? If so, the unit is cost's accepted change, listed by key [S-503, S-504].
+None open. Answered 2026-11-30 ([decision log](../decisions/README.md#round-7-owner-answers-2026-11-30), Round 7):
+1. The two terms (P8): "no better" means the last month is credited and exit is free; "cannot tell" means a credit only if an agreed plain fact fails. The value verdict, not the heartbeat, is the contract's test (C5).
+2. No per-unit price (P9).

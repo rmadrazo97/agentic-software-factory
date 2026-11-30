@@ -89,7 +89,7 @@ It also de-risks every subsequent engagement and covers the "brownfield onboardi
 
 | Offer | Work type | Shape | Fits best |
 |---|---|---|---|
-| **A1 Build** | Greenfield | Fixed-scope milestones from spec to production | Startups, SMB new products |
+| **A1 Build** | Greenfield | Fixed time, variable scope, from spec to production | Startups, SMB new products |
 | **A2 Evolve** | Existing codebases | Throughput subscription (features/fixes per month) | SMBs, startups post-MVP |
 | **A3 Modernize** | Migrations | Fixed-scope program with per-repo or per-module pricing | Enterprises, SMBs on legacy |
 | **A4 Operate** | Maintenance / AMS | Monthly retainer with SLOs (triage, RCA, fixes, deps, FinOps) | All; the recurring-revenue anchor |
@@ -147,7 +147,7 @@ Designing for everything is right; **launching** everything is not. The architec
 | 3 | **A3 Modernize** | High value, but needs stack-specific packs and benchmarks proven on real repos. |
 | 4 | **Line B Enablement** | Productize once Core and packs are battle-tested on our own infrastructure. Enterprises will ask for references from Line A. |
 
-> This is a recommendation, not yet a decision. If you already have a client waiting for a specific offer, that client should define step 1.
+> Accepted by the owner on 2026-11-30 ([decision log](decisions/README.md#round-7-owner-answers-2026-11-30), Round 7).
 
 ---
 
@@ -172,9 +172,9 @@ Designing for everything is right; **launching** everything is not. The architec
 
 ## 11. Open questions
 
-Business questions, for the owner. No design waits on them.
+Business questions, for the owner. No design waits on them. Answered on 2026-11-30 ([decision log](decisions/README.md#round-7-owner-answers-2026-11-30), Round 7) except where marked open.
 
-1. **Beachhead:** do you accept the sequencing in §8, or do you have a first client or offer in mind?
-2. **Team:** solo at launch? When the first hire comes, factory engineer (platform) or delivery lead (client-facing)?
-3. **Framework IP:** keep Core and packs proprietary, open-source the Core while keeping packs proprietary, or license it? This affects Line B pricing and trust with enterprises. Design constraint whatever the answer (value 9): the client keeps a running copy, meaning its pack mirror and a self-hostable image.
-4. **Brand/naming:** a name for the framework and the offers (placeholder names are used above, and `asf.dev` / `asf-packs` in the spec).
+1. **Beachhead:** answered: the sequencing in §8 is accepted.
+2. **Team:** answered: solo at launch. **Open:** when the first hire comes, factory engineer (platform) or delivery lead (client-facing)?
+3. **Framework IP:** answered: Core and packs are proprietary; every client gets a perpetual licence to keep and run what it has. Design constraint whatever the answer (value 9): the client keeps a running copy, meaning its pack mirror and a self-hostable image.
+4. **Brand/naming:** **open:** decided later, after a trademark check; the placeholder names stay (above, and `asf.dev` / `asf-packs` in the spec).

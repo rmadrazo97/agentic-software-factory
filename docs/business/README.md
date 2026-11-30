@@ -24,7 +24,7 @@
 | P6 | **We never price on tokens, hours, headcount, pull requests or outcomes nobody can verify** | Table in section 3 |
 | P7 | **Every proposal carries an exclusion list and one comparison line:** the fee as contractor days at a named, dated benchmark, never against AI tool spend | [S-525], [S-523], [S-529] |
 
-Slots are sold only while the operator model's intake rule shows room (changes we review per operator per week) and the client's own reviewers can keep up. A price per accepted change is the only per-unit price the designs could support; it stays an owner question.
+Slots are sold only while the operator model's intake rule shows room (changes we review per operator per week) and the client's own reviewers can keep up. A price per accepted change is the only per-unit price the designs could support; the owner decided against any per-unit price (2026-11-30).
 
 ### Positioning (decision 43)
 | # | Decision | Why |
@@ -106,7 +106,7 @@ All of this is open-source or benchmark data. None comes from our clients, which
 
 ## 3. Prices: starting hypotheses
 
-All bands are ours, in USD, for launch offers only. The owner sets the price points inside them (decision log, Pricing 11).
+All bands are ours, in USD, for launch offers only. The owner set the starting price points on 2026-11-30 (below the table); the pilots still tune them.
 
 | Offer | Unit | Hypothesis (ours) | Nearest sourced anchor |
 |---|---|---|---|
@@ -116,9 +116,13 @@ All bands are ours, in USD, for launch offers only. The owner sets the price poi
 | A2 Evolve | Per review slot, per month | $2,500–5,000 first slot; about $1,500 each extra | Subscriptions from $800 to "from $4,900" a month; extra slot $1,500 [S-524] |
 | Model spend | Client's account, capped | Cap from cost's defaults; reference from the assessment | [S-528], [cost](../cost/README.md) |
 
+**Starting prices (owner, 2026-11-30, USD):** assessment $2,000; rescue $5,000; Operate $1,500 per app a month; Evolve $3,500 a month plus $1,500 per extra review slot. The guided scaffold session is $2,000, credited against the first month. The `data-context` pack has no price until a client asks.
+
+**Sales terms (owner, 2026-11-30):** proposals carry the list price; the first three clients get 25% off for 12 weeks in return for data and a reference. We publish the fixed prices (assessment, rescue) and "from" prices for the monthly offers. Direct sales only; no marketplace listings. At most two pilots at once, one onboarding at a time. We do not publish our cost per accepted change yet.
+
 A1 Build, A3 Modernize and Line B are not priced; they launch later (vision §8). The first cap is cost's size default, re-sized after 30 days to 120% of the measured month ([cost](../cost/README.md)). The assessment states the reference spend with headroom: by one vendor's estimate a busy day costs about eight times a typical one [S-528].
 
-**Outside the flat fee** (the exclusion list of P7): new features under Operate; migrations; cleanup campaigns and the guided scaffold session (both open owner questions); out-of-hours and production on-call, which we do not give ([operator model](../operator-model/README.md)); the client's hosting, seats, telemetry plan and model spend; legal and compliance work.
+**Outside the flat fee** (the exclusion list of P7): new features under Operate; migrations; cleanup campaigns, the monthly upgrade pilot and the fixed operating work, each priced apart (owner, 2026-11-30); the guided scaffold session; out-of-hours and production on-call, which we do not give ([operator model](../operator-model/README.md)); the client's hosting, seats, telemetry plan and model spend; legal and compliance work.
 
 **Never price on** (P6)
 
@@ -133,7 +137,7 @@ A1 Build, A3 Modernize and Line B are not priced; they launch later (vision §8)
 
 ## 4. Calibration plan
 
-Sample: our own factory first, then two or three pilot clients for 12 weeks each, which is the first value note. Small counts follow delivery's rule (10 events minimum). All thresholds are ours.
+Sample: our own factory first, then two or three pilot clients for 12 weeks each, at most two at once, which is the first value note. Small counts follow delivery's rule (10 events minimum). All thresholds are ours.
 
 | # | Hypothesis | Measure (design that produces it, or "by hand") | Starting threshold (ours) | Number it tunes | Revisited | If it fails |
 |---|---|---|---|---|---|---|
@@ -151,12 +155,14 @@ Sample: our own factory first, then two or three pilot clients for 12 weeks each
 
 **Pointers, no edit made:** the vision's A2 Evolve wording ("features/fixes per month" becomes slots) and its §6 "governed pipeline" row.
 
-**Still open** (decision log, Pricing 10 to 15)
-1. **Which buyer first** in sales: tech-native small teams, or non-technical founders? It refines launch order.
-2. **Price points and currency:** the figures inside the bands of section 3.
-3. **Pilot terms:** a lower pilot price in return for data and a reference, or full price from the first client?
-4. **Published prices:** on the site, or by proposal only?
-5. **Channel:** direct, or listed where small firms already buy outside talent [S-536]?
-6. **Pilot capacity:** how many pilots can one operator take, given one onboarding at a time?
+**Answered 2026-11-30** ([decision log](../decisions/README.md#round-7-owner-answers-2026-11-30), Round 7, P10 to P15)
+1. **Which buyer first:** lead with tech-native small teams; one non-technical "rescue, then operate" client as a pilot.
+2. **Price points and currency:** USD; the figures are in section 3.
+3. **Pilot terms:** list price; the first three clients get 25% off for 12 weeks in return for data and a reference.
+4. **Published prices:** the fixed prices (assessment, rescue) and "from" prices for the monthly offers.
+5. **Channel:** direct sales only; no marketplace listings.
+6. **Pilot capacity:** at most two pilots at once; one onboarding at a time.
 
-Open elsewhere and unchanged: the terms at "no better" and "cannot tell", and any per-unit price (Pricing 8 and 9); whether the heartbeat is contract proof (Contracts 5); launch order (Pricing 1); cleanup, upgrade pilot and operating work in or out of the retainer (Pricing 2); publishing our cost per accepted change (Pricing 6); whether pass-through counts as resale (Counsel 4a).
+Answered elsewhere in Round 7: the two value terms (P8) and no per-unit price (P9); the heartbeat is information only (C5); launch order accepted (P1); cleanup, upgrade pilot and operating work priced apart (P2); our cost per accepted change not published yet (P6).
+
+**Still open:** the names (P7: later, after a trademark check). Whether pass-through counts as resale (K4a) was skipped at this early stage.
