@@ -1,0 +1,288 @@
+// One scenario's world (plan §15): the real `startService` with the real WP-11..14 modules and
+// the real MCP door, on a fresh Postgres database, with FakeForge, FakeHarness and FakeSandbox
+// (through `ScriptedSandbox`). The owner talks to it through the real API client (`createApiClient`,
+// the CLI's own) or the real CLI bin (`cli.ts`), and through the Slack door (`slack.ts`).
+import { randomBytes } from 'node:crypto';
+import { chmod, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { createServer } from 'node:net';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import {
+  type ApiClient,
+  createApiClient,
+  type DraftBrief,
+  LOCAL_FILES,
+  type ReviewBrief,
+  type Store,
+  type StepReport,
+} from '@asf/api';
+import { FakeHarness, FakeSandbox, fakeSeatRoute } from '@asf/seams/fakes';
+import type { FakeClaudeBehaviour } from '@asf/seams/fakes';
+import { FakeForge } from '@asf/seams/fakes';
+import { parseServiceConfig, type RunningService, type ServiceLogger, startService } from '@asf/service';
+import { openStore } from '@asf/store';
+import { type Database, freshDatabase } from './db.js';
+import { APP, appFiles, type FactoryOptions, OWNER, PIN, REPO } from './repo.js';
+import { ScriptedSandbox } from './sandbox.js';
+
+export const API_TOKEN = `asf-e2e-${randomBytes(24).toString('base64url')}`;
+/** A GitHub user token FakeForge's `verifyUserSession` accepts for the owner. */
+export const USER_TOKEN = `ghu_${randomBytes(18).toString('hex')}`;
+
+export const BRIEF: DraftBrief = {
+  route: 'direct',
+  title: 'Add a --json flag to the export command',
+  intent: 'The export command prints CSV only; add a --json flag that prints the same rows as JSON.',
+  acceptance: ['`export --json` prints a JSON array', 'CSV output is unchanged'],
+  questions: [],
+};
+
+export const PASSING_REVIEW: ReviewBrief = {
+  verdict: 'pass',
+  summary: 'The flag is added and tested.',
+  acceptance: BRIEF.acceptance.map((criterion) => ({ criterion, met: 'yes', evidence: 'FAKE_CLAUDE.md' })),
+  risks: [],
+  focus: [],
+};
+
+export const REPORT: StepReport = {
+  summary: 'Added the --json flag.',
+  testsRun: [{ command: 'npm test', passed: true }],
+};
+
+export interface Outputs {
+  triage?: unknown;
+  build?: unknown;
+  fix?: unknown;
+  verify?: unknown;
+}
+
+/** Operator log lines (JSON), kept to prove no secret reaches them. */
+export function recordingLogger(): ServiceLogger & { lines: string[] } {
+  const lines: string[] = [];
+  const at = (level: string) => (event: string, fields?: Record<string, unknown>) => {
+    lines.push(JSON.stringify({ level, event, ...fields }));
+  };
+  return { lines, info: at('info'), warn: at('warn'), error: at('error') };
+}
+
+export async function freePort(): Promise<number> {
+  return new Promise((resolve, reject) => {
+    const s = createServer();
+    s.once('error', reject);
+    s.listen(0, '127.0.0.1', () => {
+      const a = s.address();
+      const port = typeof a === 'object' && a ? a.port : 0;
+      s.close(() => resolve(port));
+    });
+  });
+}
+
+export async function waitFor<T>(
+  what: string,
+  probe: () => Promise<T | null | undefined | false>,
+  timeoutMs = 15_000,
+): Promise<T> {
+  const until = Date.now() + timeoutMs;
+  for (;;) {
+    const v = await probe();
+    if (v) return v;
+    if (Date.now() > until) throw new Error(`timed out waiting for ${what}`);
+    await new Promise((r) => setTimeout(r, 50));
+  }
+}
+
+export interface WorldOptions extends FactoryOptions {
+  /** Extra repo files at the initial commit. */
+  files?: Record<string, string>;
+  hostEnv?: Record<string, string>;
+}
+
+export interface StartOverrides {
+  sandbox?: ScriptedSandbox;
+  hostEnv?: Record<string, string>;
+  owner?: { login: string; id: number };
+  store?: Store;
+}
+
+export class World {
+  readonly forge = new FakeForge({ owner: { ...OWNER } });
+  readonly fakeSandbox = new FakeSandbox();
+  sandbox = new ScriptedSandbox(this.fakeSandbox);
+  readonly harness = new FakeHarness({ version: PIN });
+  readonly log = recordingLogger();
+  readonly repo = REPO;
+  readonly app = APP;
+  svc!: RunningService;
+  client!: ApiClient;
+  home!: string;
+  private services: RunningService[] = [];
+  private cleanups: (() => Promise<unknown>)[] = [];
+  private outputs: Outputs = {};
+  private ports!: { api: number; mcp: number };
+
+  private constructor(
+    readonly db: Database,
+    private readonly opts: WorldOptions,
+  ) {}
+
+  static async create(tag: string, opts: WorldOptions = {}): Promise<World> {
+    const w = new World(await freshDatabase(tag), opts);
+    try {
+      await w.init();
+    } catch (e) {
+      await w.close();
+      throw e;
+    }
+    return w;
+  }
+
+  private async init(): Promise<void> {
+    await this.forge.addRepo(this.repo, { ...appFiles(this.opts), ...this.opts.files });
+    this.forge.addUser(USER_TOKEN, { ...OWNER });
+    this.home = await mkdtemp(join(tmpdir(), 'asf-e2e-home-'));
+    await mkdir(join(this.home, LOCAL_FILES.dir), { recursive: true, mode: 0o700 });
+    await this.writePrivate(LOCAL_FILES.apiToken, `${API_TOKEN}\n`);
+    this.ports = { api: await freePort(), mcp: await freePort() };
+    this.script('edit');
+    await this.start();
+  }
+
+  async writePrivate(rel: string, text: string): Promise<string> {
+    const p = join(this.home, rel);
+    await writeFile(p, text, { mode: 0o600 });
+    await chmod(p, 0o600);
+    return p;
+  }
+
+  get store(): Store {
+    return this.svc.ctx.store;
+  }
+
+  /** Sets the fake agent's behaviour; outputs default to a valid brief, report and passing review. */
+  script(behaviour: FakeClaudeBehaviour, outputs: Outputs = {}): void {
+    this.outputs = { triage: BRIEF, build: REPORT, verify: PASSING_REVIEW, ...outputs };
+    this.harness.setScript({ behaviour, outputs: this.outputs as Record<string, unknown> });
+  }
+
+  /** Starts a service on this world's database (a restart when one ran before). */
+  async start(o: StartOverrides = {}): Promise<RunningService> {
+    if (o.sandbox) this.sandbox = o.sandbox;
+    const config = parseServiceConfig({
+      controlRepo: this.repo,
+      owner: o.owner ?? { ...OWNER },
+      githubApp: { appId: 1, clientId: 'Iv1.e2e', privateKeyPath: '/nonexistent/app.pem' },
+      postgres: { url: this.db.url },
+      vm: { sshTarget: 'asf-ctl@vm', sshKeyPath: '/nonexistent/key' },
+      ports: this.ports,
+      harnessBinaryPath: `/opt/asf/harness/${PIN}/claude`,
+      extraUsageOffConfirmedAt: '2026-11-30',
+      apiTokenPath: join(this.home, LOCAL_FILES.apiToken),
+      workerId: 'asf-e2e',
+    });
+    const svc = await startService(
+      config,
+      {
+        forge: this.forge,
+        sandbox: this.sandbox,
+        harness: this.harness,
+        route: fakeSeatRoute,
+        hostEnv: o.hostEnv ?? this.opts.hostEnv ?? { PATH: '/usr/bin:/bin', HOME: this.home },
+      },
+      { loop: { auto: false }, log: this.log, ...(o.store ? { store: o.store } : {}) },
+    );
+    this.services.push(svc);
+    this.svc = svc;
+    this.client = createApiClient({ baseUrl: svc.apiUrl, apiToken: API_TOKEN, door: { kind: 'cli' } });
+    return svc;
+  }
+
+  /** A store this world opens itself (closed at the end), e.g. for a service that will "crash". */
+  async openStore(): Promise<Store> {
+    const s = await openStore({ databaseUrl: this.db.url });
+    this.cleanups.push(() => s.close().catch(() => undefined));
+    return s;
+  }
+
+  /** One loop iteration: core, intake, run, publish, review. */
+  tick(): Promise<void> {
+    return this.svc.tick();
+  }
+
+  /** The owner's `factory request`, then one tick: triage runs. */
+  async request(text = 'Add a --json flag to the export command'): Promise<string> {
+    const { key } = await this.client.request({ app: this.app, text });
+    await this.tick();
+    return key;
+  }
+
+  async item(key: string) {
+    const s = await this.client.status({ key });
+    if (s.kind !== 'item') throw new Error('status answered without the item');
+    return s;
+  }
+
+  /** The owner's `factory accept`: the brief as shown, its hash, the typed key and a user token. */
+  async accept(key: string, userToken = USER_TOKEN) {
+    const s = await this.item(key);
+    if (!s.brief) throw new Error(`${key} has no brief`);
+    return this.client.accept({ key, confirmKey: key, version: s.brief.version, sha256: s.brief.sha256, userToken });
+  }
+
+  /** request → triage → accept: a queued run. */
+  async accepted(text?: string): Promise<{ key: string; runId: string }> {
+    const key = await this.request(text);
+    const r = await this.accept(key);
+    return { key, runId: r.runId };
+  }
+
+  /** The run's pull request as the forge has it. */
+  async pr(key: string) {
+    const s = await this.item(key);
+    const n = s.run?.prNumber;
+    if (!n) throw new Error(`${key} has no pull request`);
+    return this.forge.getPR(this.repo, n);
+  }
+
+  /** CI reports on the run's current head. */
+  async ci(key: string, status: 'success' | 'failure' | 'pending', name = 'ci'): Promise<string> {
+    const pr = await this.pr(key);
+    this.forge.setCheck(this.repo, pr.headSha, name, status);
+    return pr.headSha;
+  }
+
+  /** The owner reviews the run's PR on its current head. */
+  async review(key: string, state: 'approved' | 'changes_requested', body = '', authorId: number = OWNER.id) {
+    const pr = await this.pr(key);
+    return this.forge.addReview(this.repo, pr.number, { authorId, state, commitSha: pr.headSha, body });
+  }
+
+  /** Every log row of the database, oldest first. */
+  async events(): Promise<{ event: string; data: unknown; reason: string | null; actor: string }[]> {
+    return (await this.store.listLog({ limit: 1000 })).map((e) => ({
+      event: e.event,
+      data: e.data,
+      reason: e.reason,
+      actor: e.actor,
+    }));
+  }
+
+  /** Branch names in the forge's origin repo. */
+  async branches(): Promise<string[]> {
+    return (await this.forge.listBranches(this.repo)).map((b) => b.name).sort();
+  }
+
+  onClose(fn: () => Promise<unknown>): void {
+    this.cleanups.push(fn);
+  }
+
+  async close(): Promise<void> {
+    for (const s of this.services.reverse()) await s.stop().catch(() => undefined);
+    for (const c of this.cleanups.reverse()) await c().catch(() => undefined);
+    await this.fakeSandbox.cleanup().catch(() => undefined);
+    this.harness.cleanup();
+    await this.forge.cleanup().catch(() => undefined);
+    if (this.home) await rm(this.home, { recursive: true, force: true });
+    await this.db.drop().catch(() => undefined);
+  }
+}
