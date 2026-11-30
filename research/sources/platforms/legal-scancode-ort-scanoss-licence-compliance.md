@@ -2,7 +2,7 @@
 
 > **Source record**
 > - **ID:** S-447
-> - **Author / org:** AboutCode (ScanCode Toolkit); OSS Review Toolkit project (Linux Foundation-hosted community, ORT); SCANOSS (snippet engine and Python client)
+> - **Author / org:** AboutCode (ScanCode Toolkit); OSS Review Toolkit project (ORT); SCANOSS (snippet engine and Python client)
 > - **Type:** platform/repository (open-source tools and their documentation)
 > - **Date:** repositories as of retrieval: ScanCode last commit 2026-11-23 (latest tagged release in CHANGELOG v33.0.0rc1, 2026-05-14); ORT last commit 2026-11-29; SCANOSS CLI reports version 1.6.1 in its package docs
 > - **URL:** https://github.com/aboutcode-org/scancode-toolkit (+ https://github.com/oss-review-toolkit/ort, https://github.com/oss-review-toolkit/ort/blob/main/AI_POLICY.md, https://github.com/oss-review-toolkit/ort/blob/main/website/docs/configuration/snippet-choice.md, https://github.com/scanoss/engine, https://github.com/scanoss/scanoss.py)
