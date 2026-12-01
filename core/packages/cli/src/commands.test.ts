@@ -189,6 +189,7 @@ describe('factory needs-you', () => {
           prNumber: null,
           prUrl: null,
         },
+        { kind: 'failed-triage', id: 'failed-triage:ASF-6', key: 'ASF-6', app: 'my-app', reason: 'harness' },
         {
           kind: 'session-pr',
           id: 'session-pr:my-app:9',
@@ -214,6 +215,8 @@ describe('factory needs-you', () => {
     expect(out).toContain('Run pull requests: full review');
     expect(out).toContain('[never-auto-merge-path]');
     expect(out).toContain('failed (limit)  branch factory/ASF-3-0b0d7a52');
+    // WP-15 close-out: a failed triage has its own section, with its reason.
+    expect(out).toContain('Failed triage\n  ASF-6     my-app  triage failed (harness)');
     expect(out).toContain('Your session pull requests');
     expect(out).toContain('shares: src/export.ts (#7)');
     expect(out).toContain('GitHub could not be read');

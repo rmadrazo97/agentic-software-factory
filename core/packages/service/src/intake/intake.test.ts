@@ -234,6 +234,8 @@ describe.skipIf(!hasDatabase)('intake: triage (decision 23)', () => {
     expect(await triageNext(w.t.ctx)).toBe(key);
     const item = await w.db.store.getWorkItemByKey(key);
     expect(item?.state).toBe('failed');
+    // WP-15 close-out: the item itself carries the reason (a failed triage has no run).
+    expect(item?.reason).toBe(reason);
     expect(item ? await w.db.store.getLatestBrief(item.id) : 'x').toBeNull();
     const last = (await logEvents(w.db.store, item?.id)).at(-1);
     expect(last).toMatchObject({ event: 'item.transition', reason, data: { from: 'created', to: 'failed' } });
@@ -253,8 +255,24 @@ describe.skipIf(!hasDatabase)('intake: triage (decision 23)', () => {
       expect(await triageNext(w.t.ctx)).toBe(key);
       const item = await w.db.store.getWorkItemByKey(key);
       expect(item?.state).toBe(state);
+      expect(item?.reason).toBe(reason);
       expect((await logEvents(w.db.store, item?.id)).at(-1)?.reason).toBe(reason);
     }
+  });
+
+  it('WP-15 close-out: a failed triage is a needs-you row with its reason; a drafted item is not', async () => {
+    const { key } = await request(w);
+    w.t.steps.push({ result: { ok: false, turns: 1, permissionDenials: 0, errorCode: 'crash' } });
+    expect(await triageNext(w.t.ctx)).toBe(key);
+    const out = await w.http.call('needsYou', {}, caller());
+    const row = out.rows.find((r) => r.kind === 'failed-triage' && r.key === key);
+    expect(row).toEqual({ kind: 'failed-triage', id: `failed-triage:${key}`, key, app: 'my-app', reason: 'harness' });
+    // Every failed item of this world without a run is listed, each with its reason.
+    const failedItems = (await w.db.store.listWorkItems({ states: ['failed'], limit: 1000 })).filter(
+      (i) => i.reason !== null,
+    );
+    const triageRows = out.rows.filter((r) => r.kind === 'failed-triage');
+    expect(triageRows.map((r) => r.key).sort()).toEqual(failedItems.map((i) => i.key).sort());
   });
 
   it('nothing starts while paused or without an applied config; the item waits', async () => {
@@ -287,6 +305,7 @@ describe.skipIf(!hasDatabase)('intake: triage (decision 23)', () => {
     expect(w.t.steps.requests).toHaveLength(0);
     const after = await w.db.store.getWorkItemByKey(key);
     expect(after?.state).toBe('failed');
+    expect(after?.reason).toBe('interrupted');
     expect((await logEvents(w.db.store, item.id)).at(-1)?.reason).toBe('interrupted');
   });
 });

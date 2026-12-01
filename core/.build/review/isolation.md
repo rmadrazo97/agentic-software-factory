@@ -202,3 +202,16 @@ IPv6 listener case is skipped here because this kernel has no IPv6).
 Choices: `mask` now drops emoji ZWJ/variation selectors from published text (safe side). The
 hidden-text scope extension may refuse a change under a folder an instruction link points at (false
 refusal, safe). `create` now walks every local file system once or twice (a few seconds per step).
+
+## Close-out (v0.1, 2026-12-01)
+
+The rows left open above, each with a regression test that fails on the old code.
+
+| # | Fix | Test |
+|---|-----|------|
+| 5 (worker side) | `StepExecutor.holdLive` (context.ts, run/executor.ts) registers the publish of an ended step as a live entry; `kill`/`pause --kill` aborts its `AbortSignal` (`LiveEntry.kill()`) and waits for it to return before cancelling the run. `PublishExtras.signal` is checked by the publisher with the run state before the push and before the PR. The worker (`run/worker.ts`) and fix steps (`review/fix.ts`) publish through it and decide "ended vs error" while still held, so a kill's `run-ended` is never logged as an error or turned into `failed (sandbox)`. | `run/lifecycle.test.ts` "isolation review 5 (worker side): …"; `review/poller.test.ts` "isolation review 5: a kill that lands while a fix step is being published …"; `publish/publish.test.ts` "an aborted signal pushes nothing …", "a signal aborted after the push opens no pull request". |
+| 8 (wiring) | `wiring.ts` `vmChannel(config)`: `-F <vm.sshConfigPath>` (setup writes it), or `-F none` when absent, so the owner's `~/.ssh/config` is never read. | `wiring.test.ts` "isolation review 8: the VM channel reads the factory's ssh config, never the owner's ~/.ssh/config". |
+| 12 | `run/executor.ts` `trustedResult`: `ok` needs exit code 0; otherwise `{ ok: false, errorCode: 'crash' }`, structured output and reported cost dropped. | `run/run.test.ts` "isolation review 12: a result object with a non-zero exit code is a crash, not a success". |
+
+Residual: a push already on the wire when the kill lands completes (the branch moves, no PR is opened or
+updated); the kill then returns. Finding 14 still depends on S0 question 2.

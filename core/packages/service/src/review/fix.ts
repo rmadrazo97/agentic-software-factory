@@ -123,16 +123,24 @@ export async function startFix(ctx: ServiceContext, f: FixRequest): Promise<void
   // A kill cancelled the run and ended the step: nothing is published (as the worker does).
   if (result.killed) return;
   // `report`: the fix's validated claim for the PR body (null after a timeout); WP-13 masks it.
+  // Held live (isolation review 5): a kill during the publish aborts it and waits for it, so
+  // nothing is pushed or opened once the kill returns.
   const publish = async (report: StepReport | null) => {
-    if (!result.worktree) return null;
-    // A kill after the step ended: nothing is pushed for a cancelled run (m1).
-    if (!(await runIs(ctx, run.id, 'running'))) return 'ended' as const;
-    try {
-      return await ctx.publisher.publishStep(run.id, result.stepId, result.worktree, { report });
-    } catch (err) {
-      ctx.log.warn('review.publish_error', { runId: run.id, error: errorName(err) });
-      return null;
-    }
+    const worktree = result.worktree;
+    if (!worktree) return null;
+    // Decided while still held: a kill waiting on this publish has not cancelled the run yet.
+    return ctx.steps.holdLive({ runId: run.id, workItemId: run.workItemId, stepId: result.stepId }, async (signal) => {
+      // A kill after the step ended (m1) or during the publish: nothing more is pushed.
+      const ended = async () => signal.aborted || !(await runIs(ctx, run.id, 'running'));
+      if (await ended()) return 'ended' as const;
+      try {
+        return await ctx.publisher.publishStep(run.id, result.stepId, worktree, { report, signal });
+      } catch (err) {
+        if (await ended()) return 'ended' as const;
+        ctx.log.warn('review.publish_error', { runId: run.id, error: errorName(err) });
+        return null;
+      }
+    });
   };
   if (result.timedOut) {
     // §7, §12: at the limit, publish what exists, then fail with `limit` (or the publish refusal).

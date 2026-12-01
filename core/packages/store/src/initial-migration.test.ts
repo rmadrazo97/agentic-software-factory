@@ -51,6 +51,15 @@ async function migrate(url: string): Promise<string> {
   return stdout;
 }
 
+// The first `n` migrations only (`node-pg-migrate up <n>`).
+async function migrateFirst(url: string, n: number): Promise<void> {
+  await run(
+    process.execPath,
+    [migrateBin, 'up', String(n), '--migrations-dir', 'migrations', '--database-url-var', 'DATABASE_URL'],
+    { cwd: storeDir, env: { ...process.env, DATABASE_URL: url } },
+  );
+}
+
 // Runs `sql` as asf_service (the service's role) inside a transaction that is rolled back.
 async function asService(c: pg.Client, sql: string, params: unknown[] = []): Promise<pg.QueryResult> {
   await c.query('BEGIN');
@@ -308,6 +317,8 @@ describe.skipIf(!baseUrl)('initial migration', () => {
       ['a third fix step', 'UPDATE runs SET fix_steps = 3'],
       ['a route other than seat', `UPDATE runs SET route = 'anthropic-api'`],
       ['an unknown item state', `UPDATE work_items SET state = 'done'`],
+      ['a reason on an item that has not ended', `UPDATE work_items SET reason = 'limit'`],
+      ['an unknown item reason', `UPDATE work_items SET state = 'failed', reason = 'oops'`],
     ])('refuses %s', async (_label, sql) => {
       await withClient(url, async (c) => {
         await c.query('BEGIN');
@@ -318,4 +329,42 @@ describe.skipIf(!baseUrl)('initial migration', () => {
       });
     });
   });
+});
+
+describe.skipIf(!baseUrl)('item reason migration (v0.1 close-out)', () => {
+  afterAll(async () => {
+    await withClient(urlFor('postgres'), async (c) => {
+      for (const name of created.splice(0)) await c.query(`DROP DATABASE IF EXISTS ${name} WITH (FORCE)`);
+    });
+  });
+
+  it('backfills the reason of items that ended before it, from their last item.transition row', async () => {
+    const url = await freshDatabase();
+    await migrateFirst(url, 1);
+    await withClient(url, async (c) => {
+      const failed = await c.query(
+        `INSERT INTO work_items (app, requester_id, requester_login, state) VALUES ('my-app', 1, 'owner', 'failed') RETURNING id`,
+      );
+      const live = await c.query(
+        `INSERT INTO work_items (app, requester_id, requester_login, state) VALUES ('my-app', 1, 'owner', 'queued') RETURNING id`,
+      );
+      for (const id of [failed.rows[0]?.id, live.rows[0]?.id]) {
+        await c.query(
+          `INSERT INTO run_log (work_item_id, event, decision, reason, actor, data)
+           VALUES ($1, 'item.transition', 'failed', 'harness', 'service', '{"from":"created","to":"failed"}')`,
+          [id],
+        );
+      }
+    });
+    await migrate(url);
+    await withClient(url, async (c) => {
+      const rows = await c.query<{ state: string; reason: string | null }>(
+        'SELECT state, reason FROM work_items ORDER BY state',
+      );
+      expect(rows.rows).toEqual([
+        { state: 'failed', reason: 'harness' },
+        { state: 'queued', reason: null },
+      ]);
+    });
+  }, 60_000);
 });

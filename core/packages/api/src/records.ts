@@ -31,6 +31,11 @@ export interface WorkItem {
   route: Route | null;
   /** `run_text` row holding the masked request text; null once that text has expired. */
   requestTextId: string | null;
+  /**
+   * Why the item ended: set by every move into `failed` or `cancelled`, null otherwise. A failed
+   * triage has no run, so this is where its reason lives (`status`, `needs-you`).
+   */
+  reason: RunReason | null;
   createdAt: Date;
   updatedAt: Date;
 }

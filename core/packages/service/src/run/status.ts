@@ -119,7 +119,8 @@ async function itemRow(
       key: item.key,
       app: item.app,
       state: item.state,
-      reason: run?.reason ?? null,
+      // The item's own reason first: a failed triage has no run (v0.1 close-out).
+      reason: item.reason ?? run?.reason ?? null,
       title: brief?.body.title ?? null,
       runState: run?.state ?? null,
       waitKind: run?.waitKind ?? null,

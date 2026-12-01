@@ -183,6 +183,16 @@ export interface RunStepResult {
  */
 export interface StepExecutor {
   runStep(i: RunStepRequest): Promise<RunStepResult>;
+  /**
+   * Runs `publish` (the publish of a step that has ended) as live work of the run (isolation
+   * review 5): a `kill` or `pause(…, killLive)` that lands meanwhile aborts `signal` and waits
+   * for `publish` to return before it cancels the run, so once the kill returns nothing more is
+   * pushed or opened. The publisher checks `signal` before each outside effect.
+   */
+  holdLive<T>(
+    i: { runId: string; workItemId: string; stepId: string },
+    publish: (signal: AbortSignal) => Promise<T>,
+  ): Promise<T>;
 }
 
 /** A start check failed (version, preflight, sandbox). The run does not start; no step output exists. */
@@ -234,6 +244,11 @@ export interface PublishExtras {
    * The publisher masks it into the PR body under "Agent's claim (not verified)" (§6).
    */
   report?: StepReport | null;
+  /**
+   * Aborted when a kill lands during the publish (`StepExecutor.holdLive`). Checked with the run
+   * state before the push and before the pull request: an aborted publish throws `run-ended`.
+   */
+  signal?: AbortSignal;
 }
 
 /**
@@ -316,6 +331,11 @@ export interface ServiceContext {
   readonly hostEnv: Readonly<Record<string, string | undefined>>;
   readonly log: ServiceLogger;
   readonly health: HealthReporter;
+  /**
+   * The URL the agent's MCP client is given for `get_step_input`: the MCP door's bound address
+   * once it listens (so a test can bind port 0), the configured port before that.
+   */
+  mcpUrl(): string;
 }
 
 /** The adapters `startService` takes; `main.ts` passes real ones, tests pass the seams fakes. */

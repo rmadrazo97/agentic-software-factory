@@ -1,16 +1,17 @@
 {
-  "updated": "2026-11-30",
-  "current_rung": "v0.1",
+  "updated": "2026-12-01",
+  "current_rung": "v0.2",
   "rungs": [
     {
       "id": "v0.1",
       "name": "Loop",
-      "status": "building"
+      "status": "done",
+      "note": "Built and tested (1491 tests); owner manual run pending"
     },
     {
       "id": "v0.2",
       "name": "Attended",
-      "status": "planned"
+      "status": "building"
     },
     {
       "id": "v0.3",
@@ -50,161 +51,243 @@
   ],
   "work_packages": [
     {
-      "id": "S0",
-      "name": "Spike S0 (owner, by hand)",
-      "wave": "S0",
-      "status": "owner"
-    },
-    {
-      "id": "0a",
-      "name": "Scaffold",
-      "wave": "0",
-      "status": "done",
-      "tests": 0
-    },
-    {
-      "id": "0b",
+      "id": "V2-0",
       "name": "Contracts",
-      "wave": "0",
-      "status": "done",
-      "tests": 187
-    },
-    {
-      "id": "0c",
-      "name": "Schemas and migration",
-      "wave": "0",
-      "status": "done",
-      "tests": 93
-    },
-    {
-      "id": "1",
-      "name": "Store",
-      "wave": "1",
-      "status": "done",
-      "tests": 78
-    },
-    {
-      "id": "2",
-      "name": "Spec",
-      "wave": "1",
-      "status": "done",
-      "tests": 199
-    },
-    {
-      "id": "3",
-      "name": "Sandbox",
-      "wave": "1",
-      "status": "done",
-      "tests": 82
-    },
-    {
-      "id": "4",
-      "name": "Harness",
-      "wave": "1",
-      "status": "done",
-      "tests": 112
-    },
-    {
-      "id": "5",
-      "name": "Forge",
-      "wave": "1",
-      "status": "done",
-      "tests": 62
-    },
-    {
-      "id": "6",
-      "name": "Core pack",
-      "wave": "1",
-      "status": "done",
-      "tests": 41
-    },
-    {
-      "id": "7",
-      "name": "CLI",
-      "wave": "1",
-      "status": "done",
-      "tests": 60
-    },
-    {
-      "id": "8",
-      "name": "Launcher",
-      "wave": "1",
-      "status": "done",
-      "tests": 45
-    },
-    {
-      "id": "9",
-      "name": "MCP",
-      "wave": "1",
-      "status": "done",
-      "tests": 38
-    },
-    {
-      "id": "10",
-      "name": "Service core",
-      "wave": "2",
-      "status": "done",
-      "tests": 65
-    },
-    {
-      "id": "11",
-      "name": "Intake",
-      "wave": "2",
-      "status": "done",
-      "tests": 51
-    },
-    {
-      "id": "12",
-      "name": "Runs",
-      "wave": "2",
-      "status": "done",
-      "tests": 23
-    },
-    {
-      "id": "13",
-      "name": "Publish",
-      "wave": "2",
-      "status": "done",
-      "tests": 143
-    },
-    {
-      "id": "14",
-      "name": "Review",
-      "wave": "2",
-      "status": "done",
-      "tests": 93
-    },
-    {
-      "id": "17",
-      "name": "Slack door",
-      "wave": "2",
-      "status": "done",
-      "tests": 112
-    },
-    {
-      "id": "15",
-      "name": "End to end",
-      "wave": "3",
-      "status": "done",
-      "tests": 21
-    },
-    {
-      "id": "16",
-      "name": "Setup",
-      "wave": "3",
-      "status": "done"
-    },
-    {
-      "id": "R",
-      "name": "Code review and fixes",
-      "wave": "4",
+      "wave": "A",
       "status": "in-progress"
     },
     {
-      "id": "M",
+      "id": "V2-1",
+      "name": "Store",
+      "wave": "B",
+      "status": "todo"
+    },
+    {
+      "id": "V2-2",
+      "name": "Spec",
+      "wave": "B",
+      "status": "todo"
+    },
+    {
+      "id": "V2-3",
+      "name": "Launcher takeover",
+      "wave": "B",
+      "status": "todo"
+    },
+    {
+      "id": "V2-4",
+      "name": "Session lane",
+      "wave": "B",
+      "status": "todo"
+    },
+    {
+      "id": "V2-5",
+      "name": "Review",
+      "wave": "B",
+      "status": "todo"
+    },
+    {
+      "id": "V2-6",
+      "name": "Intake",
+      "wave": "B",
+      "status": "todo"
+    },
+    {
+      "id": "V2-7",
+      "name": "Runs",
+      "wave": "B",
+      "status": "todo"
+    },
+    {
+      "id": "V2-8",
+      "name": "Doors and pack",
+      "wave": "B",
+      "status": "todo"
+    },
+    {
+      "id": "V2-9",
+      "name": "Wiring and e2e",
+      "wave": "C",
+      "status": "todo"
+    },
+    {
+      "id": "V2-10",
+      "name": "Setup",
+      "wave": "C",
+      "status": "todo"
+    },
+    {
+      "id": "R2",
+      "name": "Code review and fixes",
+      "wave": "D",
+      "status": "todo"
+    },
+    {
+      "id": "M2",
       "name": "Owner's manual run",
-      "wave": "5",
+      "wave": "E",
       "status": "owner"
     }
-  ]
+  ],
+  "archive": {
+    "v0.1": [
+      {
+        "id": "S0",
+        "name": "Spike S0 (owner, by hand)",
+        "wave": "S0",
+        "status": "owner"
+      },
+      {
+        "id": "0a",
+        "name": "Scaffold",
+        "wave": "0",
+        "status": "done",
+        "tests": 0
+      },
+      {
+        "id": "0b",
+        "name": "Contracts",
+        "wave": "0",
+        "status": "done",
+        "tests": 187
+      },
+      {
+        "id": "0c",
+        "name": "Schemas and migration",
+        "wave": "0",
+        "status": "done",
+        "tests": 93
+      },
+      {
+        "id": "1",
+        "name": "Store",
+        "wave": "1",
+        "status": "done",
+        "tests": 78
+      },
+      {
+        "id": "2",
+        "name": "Spec",
+        "wave": "1",
+        "status": "done",
+        "tests": 199
+      },
+      {
+        "id": "3",
+        "name": "Sandbox",
+        "wave": "1",
+        "status": "done",
+        "tests": 82
+      },
+      {
+        "id": "4",
+        "name": "Harness",
+        "wave": "1",
+        "status": "done",
+        "tests": 112
+      },
+      {
+        "id": "5",
+        "name": "Forge",
+        "wave": "1",
+        "status": "done",
+        "tests": 62
+      },
+      {
+        "id": "6",
+        "name": "Core pack",
+        "wave": "1",
+        "status": "done",
+        "tests": 41
+      },
+      {
+        "id": "7",
+        "name": "CLI",
+        "wave": "1",
+        "status": "done",
+        "tests": 60
+      },
+      {
+        "id": "8",
+        "name": "Launcher",
+        "wave": "1",
+        "status": "done",
+        "tests": 45
+      },
+      {
+        "id": "9",
+        "name": "MCP",
+        "wave": "1",
+        "status": "done",
+        "tests": 38
+      },
+      {
+        "id": "10",
+        "name": "Service core",
+        "wave": "2",
+        "status": "done",
+        "tests": 65
+      },
+      {
+        "id": "11",
+        "name": "Intake",
+        "wave": "2",
+        "status": "done",
+        "tests": 51
+      },
+      {
+        "id": "12",
+        "name": "Runs",
+        "wave": "2",
+        "status": "done",
+        "tests": 23
+      },
+      {
+        "id": "13",
+        "name": "Publish",
+        "wave": "2",
+        "status": "done",
+        "tests": 143
+      },
+      {
+        "id": "14",
+        "name": "Review",
+        "wave": "2",
+        "status": "done",
+        "tests": 93
+      },
+      {
+        "id": "17",
+        "name": "Slack door",
+        "wave": "2",
+        "status": "done",
+        "tests": 112
+      },
+      {
+        "id": "15",
+        "name": "End to end",
+        "wave": "3",
+        "status": "done",
+        "tests": 21
+      },
+      {
+        "id": "16",
+        "name": "Setup",
+        "wave": "3",
+        "status": "done"
+      },
+      {
+        "id": "R",
+        "name": "Code review and fixes",
+        "wave": "4",
+        "status": "done"
+      },
+      {
+        "id": "M",
+        "name": "Owner's manual run",
+        "wave": "5",
+        "status": "owner"
+      }
+    ]
+  }
 }

@@ -29,9 +29,16 @@ describe.skipIf(!hasDatabase)('(e) wrong harness version', () => {
     // Triage runs in the same sandbox under the same pin: a wrong binary fails the item.
     const other = await w.client.request({ app: w.app, text: 'Another change' });
     await w.tick();
-    // A triage failure has no run: its reason is on the item's log row.
-    expect((await w.item(other.key)).item.state).toBe('failed');
+    // A triage failure has no run: the item carries the reason, in status and in needs-you.
+    expect((await w.item(other.key)).item).toMatchObject({ state: 'failed', reason: 'harness' });
     expect(await itemFailReason(w, other.key)).toBe('harness');
+    expect((await w.client.needsYou({})).rows).toContainEqual({
+      kind: 'failed-triage',
+      id: `failed-triage:${other.key}`,
+      key: other.key,
+      app: w.app,
+      reason: 'harness',
+    });
     expect(w.sandbox.of('triage')).toHaveLength(1);
 
     // The pinned binary is back: a retry of the first item runs to its PR.

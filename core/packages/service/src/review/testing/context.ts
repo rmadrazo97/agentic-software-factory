@@ -144,6 +144,19 @@ export class ScriptedSteps implements StepExecutor {
       ...(s.edit ? { worktree: Readable.from([Buffer.from('tar')]) } : {}),
     };
   }
+  /** Publishes held live, as WP-12's executor does; `abortNext` plays a kill during the publish. */
+  abortNext = false;
+  async holdLive<T>(
+    _i: { runId: string; workItemId: string; stepId: string },
+    publish: (signal: AbortSignal) => Promise<T>,
+  ): Promise<T> {
+    const ac = new AbortController();
+    if (this.abortNext) {
+      this.abortNext = false;
+      ac.abort();
+    }
+    return publish(ac.signal);
+  }
 }
 
 /** Publishes by pushing one file to the run's branch, as WP-13 would; or refuses as scripted. */
@@ -278,6 +291,7 @@ export async function makeHarness(store: Store, opts: { spec?: SpecApi } = {}): 
     log,
     hostEnv: {},
     stepInputs: {} as StepInputSource,
+    mcpUrl: () => 'http://127.0.0.1:7462/mcp',
   };
   const ctx = { ...partial, gates: createGates(partial as unknown as ServiceContext) } as unknown as ServiceContext;
   return { ctx, forge, clock, steps, publisher, control, repo, config, warnings };

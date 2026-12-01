@@ -172,6 +172,7 @@ export async function setup(i: {
     state: 'running',
     route: 'brief',
     requestTextId: null,
+    reason: null,
     createdAt: now,
     updatedAt: now,
   };

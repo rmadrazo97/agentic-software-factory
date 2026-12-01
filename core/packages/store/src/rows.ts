@@ -54,7 +54,7 @@ function strOrNull(v: unknown): string | null {
 // ---- records ----
 
 export const ITEM_COLUMNS =
-  'id, key, app, requester_id, requester_login, state, route, request_text_id, created_at, updated_at';
+  'id, key, app, requester_id, requester_login, state, route, request_text_id, reason, created_at, updated_at';
 
 export function toWorkItem(r: Row): WorkItem {
   return {
@@ -67,6 +67,7 @@ export function toWorkItem(r: Row): WorkItem {
     route: (r.route ?? null) as WorkItem['route'],
     // Null once the text row has expired (ON DELETE SET NULL).
     requestTextId: strOrNull(r.request_text_id),
+    reason: (r.reason ?? null) as WorkItem['reason'],
     createdAt: date(r.created_at),
     updatedAt: date(r.updated_at),
   };

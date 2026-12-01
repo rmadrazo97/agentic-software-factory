@@ -132,17 +132,33 @@ async function runPrRows(
   return { rows, missing };
 }
 
-/** Failed items whose latest run failed: the reason, and the branch when it was pushed. */
+/**
+ * Failed items: whose latest run failed (the reason, and the branch when it was pushed), and
+ * whose triage failed (no run: the item's own reason).
+ */
 async function failedRunRows(
   ctx: ServiceContext,
   app: string | undefined,
-): Promise<{ rows: Row<'failed-run'>[]; missing: boolean }> {
+): Promise<{ rows: (Row<'failed-run'> | Row<'failed-triage'>)[]; missing: boolean }> {
   const items = await ctx.store.listWorkItems({ states: ['failed'], ...(app ? { app } : {}), limit: 1000 });
-  const rows: Row<'failed-run'>[] = [];
+  const rows: (Row<'failed-run'> | Row<'failed-triage'>)[] = [];
   let missing = false;
   for (const item of items) {
     const [run] = await ctx.store.listRuns({ workItemId: item.id, limit: 1 });
-    if (run?.state !== 'failed' || run.reason === null) continue; // triage failures have no run
+    if (!run) {
+      // A failed triage: nothing ran past it, so the request itself needs the owner again.
+      if (item.reason !== null) {
+        rows.push({
+          kind: 'failed-triage',
+          id: `failed-triage:${item.key}`,
+          key: item.key,
+          app: item.app,
+          reason: item.reason,
+        });
+      } else ctx.log.warn('intake.needs-you.no-reason', { key: item.key }); // the store refuses this
+      continue;
+    }
+    if (run.state !== 'failed' || run.reason === null) continue;
     const repo = repoOf(ctx.factory.current(), run.app);
     const facts = await runFacts(ctx, run);
     if (!repo || !facts) {

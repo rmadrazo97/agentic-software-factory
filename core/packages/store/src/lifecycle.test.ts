@@ -258,6 +258,8 @@ describe.skipIf(!baseUrl)('lifecycle', () => {
       item: { from: 'queued', to: 'failed' },
     });
     expect(failed).toMatchObject({ state: 'failed', reason: 'ci-check' });
+    // The item keeps the reason too (v0.1 close-out: a failed triage has no run to carry it).
+    expect((await s.getWorkItem(item.id))?.reason).toBe('ci-check');
     const tail = (await s.listLog({ workItemId: item.id })).slice(-2);
     expect(tail.map((e) => [e.event, e.decision, e.reason])).toEqual([
       ['run.transition', 'failed', 'ci-check'],
@@ -355,8 +357,11 @@ describe.skipIf(!baseUrl)('lifecycle', () => {
         actor: 'service',
         item: { from: 'queued', to: 'failed' },
       });
+      expect((await s.getWorkItem(item.id))?.reason).toBe('sandbox');
       const retry = await s.createRetryRun({ workItemId: item.id, run: newRun(item, 2), actor: ACTOR });
       expect(retry).toMatchObject({ state: 'queued', trigger: 'retry', briefId: run.briefId });
+      // A retry clears the item's reason with the move out of `failed`.
+      expect((await s.getWorkItem(item.id))?.reason).toBeNull();
       expect((await s.getRun(retry.id))?.trigger).toBe('retry');
       expect((await s.getRun(run.id))?.trigger).toBe('request');
       expect((await s.getWorkItem(item.id))?.state).toBe('queued');

@@ -36,8 +36,10 @@ describe.skipIf(!hasDatabase)('(f) clear-list variable set', () => {
     // Triage is a step too: it is refused the same way.
     const other = await w.client.request({ app: w.app, text: 'Another change' });
     await w.tick();
-    expect((await w.item(other.key)).item.state).toBe('failed');
+    expect((await w.item(other.key)).item).toMatchObject({ state: 'failed', reason: 'preflight' });
     expect(await itemFailReason(w, other.key)).toBe('preflight');
+    const row = (await w.client.needsYou({})).rows.find((r) => r.kind === 'failed-triage');
+    expect(row).toMatchObject({ key: other.key, reason: 'preflight' });
     expect(w.sandbox.execs.length).toBe(createsBefore);
 
     const everything = JSON.stringify(await w.events()) + w.log.lines.join('\n');

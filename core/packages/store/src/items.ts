@@ -112,9 +112,10 @@ export async function moveItemIn(
   if (!asList(m.from).includes(item.state) || !canMoveItem(item.state, m.to)) {
     throw new StoreConflictError('state', `item is ${item.state}, cannot move to ${m.to}`);
   }
+  // The item keeps the reason of the move that ended it; any other move (a retry) clears it.
   const rows = await db.query(
-    `UPDATE work_items SET state = $2, updated_at = now() WHERE id = $1 RETURNING ${ITEM_COLUMNS}`,
-    [id, m.to],
+    `UPDATE work_items SET state = $2, reason = $3, updated_at = now() WHERE id = $1 RETURNING ${ITEM_COLUMNS}`,
+    [id, m.to, reason],
   );
   await appendLog(db, {
     event: 'item.transition',

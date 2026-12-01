@@ -220,8 +220,9 @@ export class Worker {
     if (res.timedOut) {
       // §7, §12: at the limit, publish what exists, then fail with `limit`.
       let reason: 'limit' | ReturnType<typeof publishRefusalReason> = 'limit';
-      if (res.worktree && (await this.stillRunning(run.id))) {
-        const pub = await this.publish(run.id, res.stepId, res.worktree);
+      if (res.worktree) {
+        const pub = await this.publish(run, res.stepId, res.worktree);
+        if (pub === 'ended') return;
         if (pub?.kind === 'refused') reason = publishRefusalReason(pub.check);
       }
       await failRun(ctx, run.id, reason);
@@ -237,10 +238,9 @@ export class Worker {
       await failRun(ctx, run.id, 'sandbox');
       return;
     }
-    // A kill that landed after the step ended: nothing is pushed for a cancelled run (m1).
-    if (!(await this.stillRunning(run.id))) return;
     // The validated claim goes into the PR body (§6 "Agent's claim (not verified)"); WP-13 masks it.
-    const pub = await this.publish(run.id, res.stepId, res.worktree, report.data);
+    const pub = await this.publish(run, res.stepId, res.worktree, report.data);
+    if (pub === 'ended') return;
     if (!pub) {
       await failRun(ctx, run.id, 'sandbox');
       return;
@@ -272,18 +272,31 @@ export class Worker {
     return (await this.ctx().store.getRun(runId))?.state === 'running';
   }
 
-  /** Publishes through WP-13. Null when publishing threw (the run fails; nothing half-done is assumed). */
+  /**
+   * Publishes through WP-13, held live (isolation review 5): a kill that lands now aborts the
+   * publish and waits for it, so nothing is pushed or opened once the kill returns. `ended`
+   * when the run left `running` (a kill after the step ended, m1, or during the publish); null
+   * when publishing threw otherwise (the run fails; nothing half-done is assumed).
+   */
   private async publish(
-    runId: string,
+    run: Run,
     stepId: string,
     worktree: NonNullable<Awaited<ReturnType<ServiceContext['steps']['runStep']>>['worktree']>,
     report: StepReport | null = null,
-  ): Promise<Awaited<ReturnType<ServiceContext['publisher']['publishStep']>> | null> {
-    try {
-      return await this.ctx().publisher.publishStep(runId, stepId, worktree, { report });
-    } catch (err) {
-      this.ctx().log.error('run.publish_error', { runId, error: err instanceof Error ? err.name : 'unknown' });
-      return null;
-    }
+  ): Promise<Awaited<ReturnType<ServiceContext['publisher']['publishStep']>> | 'ended' | null> {
+    const ctx = this.ctx();
+    // Decided while still held: a kill waiting on this publish has not cancelled the run yet.
+    return ctx.steps.holdLive({ runId: run.id, workItemId: run.workItemId, stepId }, async (signal) => {
+      const ended = async () => signal.aborted || !(await this.stillRunning(run.id));
+      if (await ended()) return 'ended' as const;
+      try {
+        return await ctx.publisher.publishStep(run.id, stepId, worktree, { report, signal });
+      } catch (err) {
+        // The publisher refuses (`run-ended`) once a kill landed: the kill's doing, not an error.
+        if (await ended()) return 'ended' as const;
+        ctx.log.error('run.publish_error', { runId: run.id, error: err instanceof Error ? err.name : 'unknown' });
+        return null;
+      }
+    });
   }
 }

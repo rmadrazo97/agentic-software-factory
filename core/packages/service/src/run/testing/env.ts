@@ -266,7 +266,7 @@ export interface World {
 
 export async function makeWorld(
   tag: string,
-  o: { config?: Partial<ServiceConfig>; module?: RunModuleOptions } = {},
+  o: { config?: Partial<ServiceConfig>; module?: RunModuleOptions; mcpUrl?: string } = {},
 ): Promise<World> {
   const db = await freshDatabase(tag);
   const forge = new FakeForge();
@@ -296,6 +296,7 @@ export async function makeWorld(
     environment: 'local',
     ...o.config,
   };
+  const mcpUrl = o.mcpUrl ?? `http://127.0.0.1:${config.ports.mcp}/mcp`;
   let ctx: ServiceContext | null = null;
   const run = createRunModule({
     ctx: () => {
@@ -331,6 +332,7 @@ export async function makeWorld(
     log,
     // WP-10's prober is not here: Postgres and config live, VM/pin/CI `unknown`.
     health: { report: () => basicHealth(ctx as ServiceContext) },
+    mcpUrl: () => mcpUrl,
   };
   const http = new RecordingHttp();
   run.module.register(ctx, http);

@@ -13,6 +13,7 @@ import {
   type ModuleImporter,
   ModuleWiringError,
   SEAT_ROUTE,
+  vmChannel,
 } from './wiring.js';
 
 let dir: string;
@@ -58,6 +59,22 @@ describe('createAdapters', () => {
     });
   });
 
+  it("isolation review 8: the VM channel reads the factory's ssh config, never the owner's ~/.ssh/config", () => {
+    const flag = (argv: readonly string[]) => argv[argv.indexOf('-F') + 1];
+    const withFile = config(keyPath);
+    const factoryFile = vmChannel({
+      ...withFile,
+      vm: { ...withFile.vm, sshConfigPath: '/home/octo/.config/asf/ssh_config' },
+    }).prefix;
+    expect(factoryFile).toContain('-F');
+    expect(flag(factoryFile)).toBe('/home/octo/.config/asf/ssh_config');
+    // No config path: no config file at all (`-F none`), so a `Host *` block cannot apply.
+    const none = vmChannel(config(keyPath)).prefix;
+    expect(flag(none)).toBe('none');
+    expect(none.filter((a) => a === '-F')).toHaveLength(1);
+    expect(none.at(-1)).toBe('asf-ctl@lima-asf');
+  });
+
   it('refuses an App key file wider than 0600', async () => {
     const wide = join(dir, 'wide.pem');
     await writeFile(wide, 'not a key');
@@ -71,7 +88,7 @@ const ctx = () => theCtx;
 const aModule = (name: Module['name']): Module => ({ name, register() {} });
 const run = {
   module: aModule('run'),
-  steps: { runStep: async () => ({}) },
+  steps: { runStep: async () => ({}), holdLive: async () => ({}) },
   control: { kill: async () => {}, pause: async () => {}, resume: async () => {}, paused: async () => false },
   stepInputs: { forRunToken: async () => null, forSession: async () => null },
 };

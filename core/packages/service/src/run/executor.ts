@@ -13,7 +13,6 @@ import {
   FORBIDDEN_PATHS,
   generateRunToken,
   hashRunToken,
-  MCP_PATH,
   matchAny,
   type StepEnd,
   StoreConflictError,
@@ -118,6 +117,20 @@ export class Executor implements StepExecutor {
     }
   }
 
+  async holdLive<T>(
+    i: { runId: string; workItemId: string; stepId: string },
+    publish: (signal: AbortSignal) => Promise<T>,
+  ): Promise<T> {
+    // The step row exists (stepId set), so a kill waits for `done`, which settles only once the
+    // publish has returned: after the kill, nothing more is pushed or opened (isolation review 5).
+    const entry = this.live.register(i);
+    try {
+      return await publish(entry.signal);
+    } finally {
+      entry.settle();
+    }
+  }
+
   private async inSlot(i: RunStepRequest, entry: LiveEntry): Promise<RunStepResult> {
     const ctx = this.ctx();
     const t0 = this.mono();
@@ -207,7 +220,8 @@ export class Executor implements StepExecutor {
         kind: i.kind,
         modelId,
         maxTurns: stepMaxTurns(config),
-        ...(token ? { mcp: { url: `http://127.0.0.1:${ctx.config.ports.mcp}${MCP_PATH}`, token } } : {}),
+        // The door's bound address, not the configured port (a test binds port 0).
+        ...(token ? { mcp: { url: ctx.mcpUrl(), token } } : {}),
         outputSchema: stepOutputJsonSchema(i.kind),
         kitText: ctx.pack.kitText[i.kind],
         stdinText: i.stdinText,
@@ -232,9 +246,7 @@ export class Executor implements StepExecutor {
       res = await this.execWithBackstop(handle, req, entry);
       stop();
 
-      const parsed = ctx.harness.parseResult(res.stdout);
-      // A timed-out step has no result, whatever its stdout says.
-      result = res.timedOut ? { ok: false, turns: parsed.turns, permissionDenials: parsed.permissionDenials } : parsed;
+      result = trustedResult(ctx.harness.parseResult(res.stdout), res);
       if ((i.kind === 'build' || i.kind === 'fix') && entry.handle) {
         // §7: on timeout too, take what exists so it can be published.
         worktree = await this.takeWorktree(entry.handle);
@@ -388,6 +400,20 @@ export function harnessConfigHashes(entries: readonly TarEntry[]): Map<string, s
     else if (e.type === 'other') out.set(e.path, createHash('sha256').update(`other:${e.tarType}`).digest('hex'));
   }
   return out;
+}
+
+/**
+ * What the service believes of the parsed harness output. A timed-out step has no result,
+ * whatever its stdout says. A success needs exit code 0 as well: a command inside the step can
+ * write a forged result object to the harness's stdout and then kill it (isolation review 12),
+ * so a non-zero or missing exit code is a crash, and the forged cost and output are dropped.
+ */
+export function trustedResult(parsed: HarnessResult, res: Pick<ExecRes, 'exitCode' | 'timedOut'>): HarnessResult {
+  if (res.timedOut) return { ok: false, turns: parsed.turns, permissionDenials: parsed.permissionDenials };
+  if (parsed.ok && res.exitCode !== 0) {
+    return { ok: false, turns: parsed.turns, permissionDenials: parsed.permissionDenials, errorCode: 'crash' };
+  }
+  return parsed;
 }
 
 function ruleCodes(rules: string[]): string[] {

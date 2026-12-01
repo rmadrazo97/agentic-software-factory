@@ -240,6 +240,8 @@ export function needsYouRow(r: NeedsYouRow): string {
         title(r.title),
         r.prNumber !== null ? prLink(r.prUrl, r.prNumber) : link(r.branchUrl, 'branch'),
       ]);
+    case 'failed-triage':
+      return join([`${r.key} triage failed`, `reason ${r.reason}`, field(r.app)]);
     case 'session-pr':
       return join([
         `Session PR${r.key ? ` ${r.key}` : ''} ${field(r.app)}`,
@@ -311,6 +313,8 @@ export function rowCleared(r: NeedsYouRow): string {
       return `Cleared: ${r.key} PR #${r.prNumber} (tier ${r.tier}).`;
     case 'failed-run':
       return `Cleared: ${r.key} failed run.`;
+    case 'failed-triage':
+      return `Cleared: ${r.key} failed triage.`;
     case 'session-pr':
       return `Cleared: session PR #${r.prNumber} on ${field(r.app)}.`;
     case 'session-branch':

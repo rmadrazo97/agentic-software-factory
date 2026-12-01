@@ -252,6 +252,54 @@ describe.skipIf(!hasDatabase)('m1: no publish after a kill', () => {
   }, 60_000);
 });
 
+describe.skipIf(!hasDatabase)('isolation review 5 (worker side): a kill during the publish', () => {
+  it('aborts the publish and waits for it; after the kill returns nothing more is pushed or opened', async () => {
+    w = await makeWorld('kill_publish');
+    const world = w;
+    const a = await queuedRun(w);
+    let release: () => void = () => {};
+    const gate = new Promise<void>((r) => {
+      release = r;
+    });
+    let entered: () => void = () => {};
+    const inPublish = new Promise<void>((r) => {
+      entered = r;
+    });
+    let seen: AbortSignal | undefined;
+    let pushedAfterKill = false;
+    let killReturned = false;
+    const orig = w.publisher.publishStep.bind(w.publisher);
+    w.publisher.publishStep = async (runId, stepId, worktree, extras) => {
+      seen = extras?.signal;
+      entered();
+      await gate; // the push is "on the wire" while the kill lands
+      // As the real publisher does before each outside effect.
+      if (extras?.signal?.aborted) throw Object.assign(new Error('publish failed: run-ended'), { code: 'run-ended' });
+      pushedAfterKill = killReturned;
+      return orig(runId, stepId, worktree, extras);
+    };
+    const tick = w.run.worker.tick();
+    await inPublish;
+    expect(seen?.aborted).toBe(false);
+    const kill = world.run.control.kill(a.run.id, 'killed', 'service').then(() => {
+      killReturned = true;
+    });
+    // The kill marks the held publish at once, then waits for it to end before it cancels the run.
+    await new Promise((r) => setTimeout(r, 200));
+    expect(seen?.aborted).toBe(true);
+    expect(killReturned).toBe(false);
+    expect(await world.store.getRun(a.run.id)).toMatchObject({ state: 'running' });
+    release();
+    await kill;
+    await tick;
+    expect(pushedAfterKill).toBe(false);
+    expect(world.publisher.published).toEqual([]);
+    expect(await world.store.getRun(a.run.id)).toMatchObject({ state: 'cancelled', reason: 'killed', prNumber: null });
+    // An aborted publish is the kill's doing, not an error, and the run is not failed over it.
+    expect(world.log.lines.filter((l) => l.level === 'error').map((l) => l.event)).not.toContain('run.publish_error');
+  }, 60_000);
+});
+
 describe.skipIf(!hasDatabase)('m7: run text retention', () => {
   it('the run module tick deletes expired run text, at most once an hour', async () => {
     w = await makeWorld('m7');

@@ -15,31 +15,41 @@ export interface LiveStep {
   killed: boolean;
   /** Settles when the executor has finished the step (row ended, sandbox destroyed). */
   readonly done: Promise<void>;
+  /** Aborted together with `killed` (a publish held live reads it). */
+  readonly signal: AbortSignal;
 }
 
 export interface LiveEntry extends LiveStep {
   /** Called by the executor when it is finished with the step. */
   settle(): void;
+  /** Sets `killed` and aborts `signal` (RunControl). */
+  kill(): void;
 }
 
 export class LiveSteps {
   private readonly entries = new Set<LiveEntry>();
 
-  register(i: { runId: string | null; workItemId: string }): LiveEntry {
+  register(i: { runId: string | null; workItemId: string; stepId?: string }): LiveEntry {
     let settle: () => void = () => {};
     const done = new Promise<void>((resolve) => {
       settle = resolve;
     });
+    const abort = new AbortController();
     const entry: LiveEntry = {
       runId: i.runId,
       workItemId: i.workItemId,
-      stepId: null,
+      stepId: i.stepId ?? null,
       handle: null,
       killed: false,
       done,
+      signal: abort.signal,
       settle: () => {
         this.entries.delete(entry);
         settle();
+      },
+      kill: () => {
+        entry.killed = true;
+        abort.abort();
       },
     };
     this.entries.add(entry);

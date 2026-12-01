@@ -385,6 +385,37 @@ describe.skipIf(!hasDatabase)('run worker', () => {
 });
 
 describe.skipIf(!hasDatabase)('step executor', () => {
+  it('isolation review 12: a result object with a non-zero exit code is a crash, not a success', async () => {
+    w = await makeWorld('exitcode');
+    const world = w;
+    const exec = w.sandbox.exec.bind(w.sandbox);
+    // A step command writes a forged success to the harness's stdout and then kills it.
+    w.sandbox.exec = async (h, req) => {
+      const res = await exec(h, req);
+      return req.argv.includes('--version') ? res : { ...res, exitCode: 137 };
+    };
+    const a = await queuedRun(w);
+    await w.run.worker.tick();
+    expect(await world.store.getRun(a.run.id)).toMatchObject({ state: 'failed', reason: 'harness' });
+    expect(world.publisher.published).toEqual([]);
+    const [step] = await world.store.listSteps({ runId: a.run.id });
+    expect(step).toMatchObject({ kind: 'build', state: 'failed', exitCode: 137, reportedCostUsd: null });
+  });
+
+  it('the agent is told the MCP door it can reach (the bound address), not the configured port', async () => {
+    w = await makeWorld('mcpurl', { mcpUrl: 'http://127.0.0.1:40123/mcp' });
+    const urls: (string | undefined)[] = [];
+    const launch = w.harness.launch.bind(w.harness);
+    w.harness.launch = (i) => {
+      urls.push(i.mcp?.url);
+      return launch(i);
+    };
+    await queuedRun(w);
+    await w.run.worker.tick();
+    expect(w.config.ports.mcp).toBe(7462);
+    expect(urls).toEqual(['http://127.0.0.1:40123/mcp']);
+  });
+
   it('inv-05: a fix step on a head whose harness config differs from app_commit is refused by preflight', async () => {
     w = await makeWorld('fixpre');
     const { item, run } = await queuedRun(w);

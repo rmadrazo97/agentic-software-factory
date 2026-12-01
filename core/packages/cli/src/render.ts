@@ -140,6 +140,9 @@ function needsYouRow(r: NeedsYouRow): string {
       return `  ${r.key.padEnd(9)} ${line(r.app)}  ${line(r.title)}  ${r.state}${r.waitKind ? ` (${r.waitKind})` : ''}${r.tierReasons.length ? ` [${r.tierReasons.join(', ')}]` : ''}  ${line(r.prUrl)}`;
     case 'failed-run':
       return `  ${r.key.padEnd(9)} ${line(r.app)}  ${line(r.title)}  failed (${r.reason})${r.branch ? `  branch ${line(r.branch)}` : ''}${r.prUrl ? `  ${line(r.prUrl)}` : ''}  factory retry ${r.key}`;
+    case 'failed-triage':
+      // No brief exists, so there is nothing to retry: the owner sends the request again.
+      return `  ${r.key.padEnd(9)} ${line(r.app)}  triage failed (${r.reason})  factory status ${r.key}; request again to retry`;
     case 'session-pr': {
       const shared = r.sharedFiles.map((f) => `${line(f.path)} (#${f.prNumbers.join(', #')})`).join(', ');
       return `  ${(r.key ?? '-').padEnd(9)} ${line(r.app)}  #${r.prNumber} ${line(r.title)}  ${r.states.join(', ') || 'open'}  ${line(r.prUrl)}${shared ? `\n             shares: ${shared}` : ''}`;
@@ -154,6 +157,7 @@ const SECTIONS: { title: string; tierOrKind: (r: NeedsYouRow) => boolean }[] = [
   { title: 'Run pull requests: full review', tierOrKind: (r) => r.kind === 'run-pr' && r.tier === 'full-review' },
   { title: 'Run pull requests: approve-merge', tierOrKind: (r) => r.kind === 'run-pr' && r.tier === 'approve-merge' },
   { title: 'Failed runs', tierOrKind: (r) => r.kind === 'failed-run' },
+  { title: 'Failed triage', tierOrKind: (r) => r.kind === 'failed-triage' },
   { title: 'Your session pull requests', tierOrKind: (r) => r.kind === 'session-pr' },
   { title: 'Your pushed branches with no pull request', tierOrKind: (r) => r.kind === 'session-branch' },
 ];

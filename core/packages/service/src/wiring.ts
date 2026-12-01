@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import type { StepInputSource } from '@asf/api';
 import { createGitHubForge } from '@asf/forge-github';
 import { ClaudeHarness } from '@asf/harness-claude';
-import { PocVmSandbox, sshChannel } from '@asf/sandbox-poc';
+import { PocVmSandbox, type RunnerChannel, sshChannel } from '@asf/sandbox-poc';
 import { type ModelRoute, noopTelemetry, systemClock } from '@asf/seams';
 import { readPrivateFile } from './config.js';
 import type { Gates, Module, Publisher, RunControl, ServiceAdapters, ServiceConfig, StepExecutor } from './context.js';
@@ -43,16 +43,23 @@ export async function createAdapters(config: ServiceConfig, opts: WiringOptions 
     privateKey,
     mirrorRoot: opts.mirrorRoot ?? join(homedir(), '.local', 'share', 'asf', 'mirrors'),
   });
-  const sandbox = new PocVmSandbox({
-    channel: sshChannel({
-      target: config.vm.sshTarget,
-      identityFile: config.vm.sshKeyPath,
-      ...(config.vm.sshConfigPath ? { configFile: config.vm.sshConfigPath } : {}),
-      mcpPort: config.ports.mcp,
-    }),
-  });
+  const sandbox = new PocVmSandbox({ channel: vmChannel(config) });
   const harness = new ClaudeHarness({ binaryPath: config.harnessBinaryPath });
   return { forge, sandbox, harness, route: SEAT_ROUTE, telemetry: noopTelemetry, clock: systemClock };
+}
+
+/**
+ * The ssh channel to the VM's runner (isolation review 8). It reads only the factory's own ssh
+ * config (`vm.sshConfigPath`, written by setup), or no config file at all (`-F none`): the
+ * owner's `~/.ssh/config` and its `Host *` options (mux masters, forwards, proxies) never apply.
+ */
+export function vmChannel(config: Pick<ServiceConfig, 'vm' | 'ports'>): RunnerChannel {
+  return sshChannel({
+    target: config.vm.sshTarget,
+    identityFile: config.vm.sshKeyPath,
+    configFile: config.vm.sshConfigPath ?? 'none',
+    mcpPort: config.ports.mcp,
+  });
 }
 
 // ---- modules ----
@@ -159,7 +166,7 @@ export function defaultServiceParts(importer: ModuleImporter = importServiceModu
     ];
     return {
       modules,
-      steps: hasMethods<StepExecutor>(runParts.steps, ['runStep'], 'steps'),
+      steps: hasMethods<StepExecutor>(runParts.steps, ['runStep', 'holdLive'], 'steps'),
       control: hasMethods<RunControl>(runParts.control, ['kill', 'pause', 'resume', 'paused'], 'control'),
       stepInputs: hasMethods<StepInputSource>(runParts.stepInputs, ['forRunToken', 'forSession'], 'stepInputs'),
       publisher: hasMethods<Publisher>(

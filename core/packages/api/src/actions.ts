@@ -109,7 +109,8 @@ export const SESSION_ROW_STATES = [
 /**
  * A "Needs you" row. `id` is stable across calls while the row means the same thing, so a door
  * can diff two answers (Slack notifications): `brief:<key>:<version>`, `run-pr:<runId>:<tier>`,
- * `failed-run:<runId>`, `session-pr:<app>:<number>`, `session-branch:<app>:<branch>`.
+ * `failed-run:<runId>`, `failed-triage:<key>`, `session-pr:<app>:<number>`,
+ * `session-branch:<app>:<branch>`.
  */
 export const NeedsYouRowSchema = z.discriminatedUnion('kind', [
   z
@@ -156,6 +157,16 @@ export const NeedsYouRowSchema = z.discriminatedUnion('kind', [
       branchUrl: url.nullable(),
       prNumber: z.number().int().positive().nullable(),
       prUrl: url.nullable(),
+    })
+    .strict(),
+  /** An item whose triage failed: no run and no brief exist, so only the key and the reason. */
+  z
+    .object({
+      kind: z.literal('failed-triage'),
+      id: z.string(),
+      key: WorkItemKeySchema,
+      app: AppNameSchema,
+      reason: z.enum(RUN_REASONS),
     })
     .strict(),
   z

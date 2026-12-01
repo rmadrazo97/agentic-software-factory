@@ -124,7 +124,7 @@ export class World {
   private services: RunningService[] = [];
   private cleanups: (() => Promise<unknown>)[] = [];
   private outputs: Outputs = {};
-  private ports!: { api: number; mcp: number };
+  private ports!: { api: number };
 
   private constructor(
     readonly db: Database,
@@ -150,7 +150,7 @@ export class World {
     await mkdir(join(this.home, LOCAL_FILES.dir), { recursive: true, mode: 0o700 });
     await this.writePrivate(LOCAL_FILES.apiToken, `${API_TOKEN}\n`);
     await this.writePrivate(LOCAL_FILES.slackApiToken, `${SLACK_API_TOKEN}\n`);
-    this.ports = { api: await freePort(), mcp: await freePort() };
+    this.ports = { api: await freePort() };
     this.script('edit');
     await this.start();
   }
@@ -175,14 +175,16 @@ export class World {
   /** Starts a service on this world's database (a restart when one ran before). */
   async start(o: StartOverrides = {}): Promise<RunningService> {
     if (o.sandbox) this.sandbox = o.sandbox;
-    if (o.freshPorts) this.ports = { api: await freePort(), mcp: await freePort() };
+    if (o.freshPorts) this.ports = { api: await freePort() };
     const config = parseServiceConfig({
       controlRepo: this.repo,
       owner: o.owner ?? { ...OWNER },
       githubApp: { appId: 1, clientId: 'Iv1.e2e', privateKeyPath: '/nonexistent/app.pem' },
       postgres: { url: this.db.url },
       vm: { sshTarget: 'asf-ctl@vm', sshKeyPath: '/nonexistent/key' },
-      ports: this.ports,
+      // The API port is fixed up front (the CLI bin finds the service by it); the MCP door binds
+      // an ephemeral port and the agent is told the bound address (v0.1 close-out).
+      ports: { api: this.ports.api, mcp: 0 },
       harnessBinaryPath: `/opt/asf/harness/${PIN}/claude`,
       extraUsageOffConfirmedAt: '2026-11-30',
       apiTokenPath: join(this.home, LOCAL_FILES.apiToken),

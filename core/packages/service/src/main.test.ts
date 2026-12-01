@@ -119,7 +119,10 @@ describe.skipIf(!baseUrl)('startService', () => {
     });
     return {
       modules: [owned('intake'), owned('run'), owned('review')],
-      steps: { runStep: async () => Promise.reject(new Error('unused')) },
+      steps: {
+        runStep: async () => Promise.reject(new Error('unused')),
+        holdLive: async () => Promise.reject(new Error('unused')),
+      },
       control: { kill: async () => {}, pause: async () => {}, resume: async () => {}, paused: async () => false },
       stepInputs: { forRunToken: async () => null, forSession: async () => null },
       publisher: {

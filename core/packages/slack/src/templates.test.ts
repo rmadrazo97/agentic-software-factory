@@ -137,6 +137,7 @@ describe('template snapshots', () => {
         prNumber: null,
         prUrl: null,
       },
+      { kind: 'failed-triage', id: 'failed-triage:ASF-7', key: 'ASF-7', app: 'my-app', reason: 'harness' },
       sessionPrRow({ sharedFiles: [{ path: 'SECRET/path.ts', prNumbers: [12] }] }),
       {
         kind: 'session-branch',
@@ -150,10 +151,11 @@ describe('template snapshots', () => {
     const s = t.needsYou(needsYou(rows, { briefsTotal: 4, forgeUnavailable: true }));
     expect(s).toBe(
       [
-        'Needs you (5):',
+        'Needs you (6):',
         '• ASF-1 brief v1 · route direct · 2 criteria · 0 questions · “Add a --json flag to the export command” · `factory accept ASF-1`',
         `• ASF-1 pull request · tier full-review · run waiting (review) · “Add a --json flag to the export command” · <${PR_URL}|PR #12>`,
         '• ASF-5 failed · reason limit · “Broke” · <https://github.com/owner/my-app/tree/factory/ASF-5-0b0d7a52|branch>',
+        '• ASF-7 triage failed · reason harness · my-app',
         '• Session PR ASF-2 my-app · in_review · shares 1 file with other PRs · “My own change” · <https://github.com/owner/my-app/pull/7|PR #7>',
         '• Session branch ASF-6 my-app · no pull request · <https://github.com/owner/my-app/tree/session/ASF-6|session/ASF-6>',
         '3 more brief(s) waiting; `factory needs-you` lists them.',
@@ -165,6 +167,15 @@ describe('template snapshots', () => {
 
   it('notifications', () => {
     expect(t.rowCleared(briefRow())).toBe('Cleared: ASF-1 brief v1.');
+    expect(
+      t.rowCleared({
+        kind: 'failed-triage',
+        id: 'failed-triage:ASF-7',
+        key: 'ASF-7',
+        app: 'my-app',
+        reason: 'harness',
+      }),
+    ).toBe('Cleared: ASF-7 failed triage.');
     expect(
       t.stateChanged({
         key: 'ASF-1',

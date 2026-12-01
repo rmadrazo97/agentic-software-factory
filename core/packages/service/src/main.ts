@@ -188,6 +188,8 @@ export async function startService(
       now: () => clock.now(),
     });
 
+    // The configured port until the MCP door listens; then the door's bound address.
+    let mcpUrl = mcpUrlFor(config.ports.mcp);
     const ctx: ServiceContext = Object.freeze({
       config,
       store,
@@ -219,6 +221,7 @@ export async function startService(
       get stepInputs() {
         return wired((p) => p.stepInputs);
       },
+      mcpUrl: () => mcpUrl,
     });
 
     try {
@@ -227,7 +230,6 @@ export async function startService(
       throw new ServiceStartError('modules', e instanceof Error ? e.message : 'modules could not be wired');
     }
 
-    let mcpUrl = mcpUrlFor(config.ports.mcp);
     const core = coreModule(
       factory,
       health,

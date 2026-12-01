@@ -150,6 +150,9 @@ export class StubSteps {
       ...a,
     };
   }
+  async holdLive<T>(_i: unknown, publish: (signal: AbortSignal) => Promise<T>): Promise<T> {
+    return publish(new AbortController().signal);
+  }
 }
 
 export class RecordingLogger implements ServiceLogger {
@@ -235,6 +238,9 @@ export function makeCtx(i: { store: Store; forge: Forge; config: EffectiveConfig
     hostEnv: {},
     log,
     health: unused('health'),
+    mcpUrl: () => {
+      throw new Error('intake used ctx.mcpUrl');
+    },
   };
   return { ctx, steps, clock, log, state };
 }

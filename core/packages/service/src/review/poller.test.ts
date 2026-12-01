@@ -212,6 +212,20 @@ d('review poller', () => {
     expect(h.publisher.calls).toBe(1);
   });
 
+  it('isolation review 5: a kill that lands while a fix step is being published stops the publish', async () => {
+    const a = await waitingRun(h);
+    h.forge.setCheck(h.repo, a.run.headSha as string, 'ci/test', 'failure');
+    h.steps.push({ edit: true, result: { structured: STEP_REPORT } });
+    h.steps.abortNext = true; // the held publish's signal is aborted by a kill
+    const calls = h.publisher.calls;
+    await tick();
+    expect(h.publisher.calls).toBe(calls);
+    const after = await db.store.getRun(a.run.id);
+    // Not failed over it: the kill (which waits for the publish) cancels the run itself.
+    expect(after?.state).toBe('running');
+    expect(after?.headSha).toBe(a.run.headSha);
+  });
+
   it('pause blocks new fix and verify steps', async () => {
     const { run } = await waitingRun(h);
     await green(run.headSha as string);

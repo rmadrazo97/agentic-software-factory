@@ -104,7 +104,7 @@ export class Control implements RunControl {
     if (entries.length === 0) return false;
     const ctx = this.ctx();
     for (const e of entries) {
-      e.killed = true;
+      e.kill();
       const h = e.handle;
       if (h) {
         try {

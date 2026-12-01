@@ -406,6 +406,38 @@ describe('a kill during publish stops it (isolation review, finding 5)', () => {
     expect((err as { pushedCommit: string | null }).pushedCommit).toMatch(/^[0-9a-f]{40}$/);
     expect(e.run().prNumber).toBeNull();
   });
+
+  // The worker side (v0.1 close-out): the publish is held live and the kill aborts its signal
+  // before it cancels the run, so the signal alone must stop it while the run still reads `running`.
+  it('an aborted signal pushes nothing, though the run still reads running', async () => {
+    const e = await start();
+    const files = await e.checkout();
+    files.set('a.ts', file('a.ts', '1\n'));
+    const ac = new AbortController();
+    ac.abort();
+    const p = e.publisher.publishStep(e.runId, e.newStep(), tarFromEntries([...files.values()]), { signal: ac.signal });
+    await expect(p).rejects.toMatchObject({ code: 'run-ended', pushedCommit: null });
+    expect(e.run().state).toBe('running');
+    await noPush(e);
+  });
+
+  it('a signal aborted after the push opens no pull request', async () => {
+    const e = await start();
+    const files = await e.checkout();
+    files.set('a.ts', file('a.ts', '1\n'));
+    const ac = new AbortController();
+    const push = e.forge.push.bind(e.forge);
+    e.forge.push = async (...args: Parameters<typeof push>) => {
+      const r = await push(...args);
+      ac.abort(); // the kill lands while the push is on the wire
+      return r;
+    };
+    const err = await e.publisher
+      .publishStep(e.runId, e.newStep(), tarFromEntries([...files.values()]), { signal: ac.signal })
+      .catch((x: unknown) => x);
+    expect(err).toMatchObject({ code: 'run-ended', pushedCommit: expect.stringMatching(/^[0-9a-f]{40}$/) });
+    expect(e.run().prNumber).toBeNull();
+  });
 });
 
 describe('inv-11: a hostile tar is refused and nothing is pushed', () => {
