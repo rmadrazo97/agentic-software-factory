@@ -1,6 +1,8 @@
 // The MCP door's contract with the service (plan §10). `@asf/mcp` (WP-9) is a transport: it
 // checks the bearer token's kind and form, then asks the service for the input. The service
 // (WP-12) implements `StepInputSource`; wiring (WP-10) starts the door with it.
+import type { ActionInput, ActionName, ActionOutput } from './actions.js';
+import type { DoorKind } from './door.js';
 import type { SessionInput, StepInput } from './steps.js';
 
 export interface StepInputSource {
@@ -22,17 +24,83 @@ export interface StepInputSource {
   forSession(key: string, o?: { takeoverRunId?: string | null }): Promise<SessionInput | null>;
 }
 
+/**
+ * Calls one catalogue action in the service process as a door (v0.3 §5, `ActionInvoker` in the
+ * service's `context.ts`). The service implements it with the same handlers as the HTTP API and
+ * refuses `accept` from every door but `cli` (`ApiError` `forbidden`, rule `door`), so the MCP
+ * `accept` tool can never be wired through to it by mistake (§3.8). Throws `ApiError` to refuse.
+ */
+export interface ActionInvoker {
+  call<N extends ActionName>(n: N, input: ActionInput<N>, caller: { door: DoorKind }): Promise<ActionOutput<N>>;
+}
+
+/** A forge user as `Forge.verifyUserSession` reports it. */
+export interface VerifiedUser {
+  login: string;
+  id: number;
+}
+
+/**
+ * Spike S3 question 2 (plan-v0.3 §12) has not been run. `direct`: the door's protected-resource
+ * metadata names the authorization server (GitHub, with the App's client ID) and the door forwards
+ * nothing; if `claude` cannot sign in that way, sign-in fails and nothing is reachable (closed).
+ * `proxy`: §3.6's fallback, the SDK's proxy provider forwards authorize and token calls to GitHub;
+ * the door still issues nothing. The owner switches to `proxy` only after S3-2 fails.
+ */
+export const MCP_AUTH_MODES = ['direct', 'proxy'] as const;
+export type McpAuthMode = (typeof MCP_AUTH_MODES)[number];
+export const S3_DEFAULT_MCP_AUTH_MODE: McpAuthMode = 'direct';
+
+/** The door's OAuth resource-server settings (v0.3 §3.6). The door is never an identity provider. */
+export interface McpOAuthOptions {
+  /** The authorization server's issuer URL, named in the protected-resource metadata (ring 0: GitHub). */
+  issuer: string;
+  /** This door's resource identifier (its `/mcp` URL), named in the metadata. */
+  resource: string;
+  /** The App's OAuth client ID the person's agent signs in with (pre-registered: GitHub has no DCR). */
+  clientId?: string;
+  /** S3-2's outcome; default `S3_DEFAULT_MCP_AUTH_MODE`. */
+  mode?: McpAuthMode;
+}
+
 export interface McpDoorOptions {
   /** Always `127.0.0.1`. */
   host: string;
   port: number;
-  /** The API token: the HMAC key of session tokens. Never logged. */
+  /**
+   * The API token. v0.1/v0.2: the HMAC key of session tokens; v0.3 retires session tokens (the
+   * door refuses `asfs.` with `session-token-retired`), so it keys nothing new. Never logged.
+   */
   apiToken: string;
   source: StepInputSource;
   now: () => Date;
+  /**
+   * v0.3 §3.6: checks an OAuth bearer with `Forge.verifyUserSession` (one `GET /user`); throws on
+   * any failure. The door caches a result 60 s in memory under the token's SHA-256, compares the
+   * ID with `ownerId` on every call, and never stores, logs or passes the token on (it is never an
+   * accept `userToken`). Absent: OAuth is off and every non-run bearer is refused (`no-token`).
+   */
+  verifyUser?: (token: string) => Promise<VerifiedUser>;
+  /** v0.3: the owner's forge ID; an OAuth caller with any other ID is refused (`not-owner`). */
+  ownerId?: number;
+  /** v0.3: the catalogue actions behind the tools (every action but `accept`). Absent: no action tools. */
+  invoke?: ActionInvoker;
+  /** v0.3: the protected-resource metadata (RFC 9728). Absent with `verifyUser`: refuse every OAuth bearer. */
+  oauth?: McpOAuthOptions;
 }
 
-/** Refusal codes the MCP door answers with (as an MCP tool error); no other detail is given. */
+/** v0.3 §3.6: the endpoint the launcher's `--mcp-config` names. It lists only tools with `readOnlyHint`. */
+export const MCP_SESSION_PATH = '/session';
+/** RFC 9728 protected-resource metadata, served by the door (never an authorization server of ours). */
+export const MCP_PROTECTED_RESOURCE_PATH = '/.well-known/oauth-protected-resource';
+/** How long a verified OAuth bearer is trusted before `verifyUser` is asked again (v0.3 §3.6). */
+export const MCP_USER_CACHE_MS = 60_000;
+
+/**
+ * Refusal codes the MCP door answers with (as an MCP tool error); no other detail is given.
+ * v0.3: `not-owner` (a valid forge session of someone else), `session-token-retired` (an `asfs.`
+ * token), `bad-origin` (a request with an `Origin` header or a non-loopback `Host`).
+ */
 export const MCP_REFUSALS = [
   'no-token',
   'malformed',
@@ -41,6 +109,9 @@ export const MCP_REFUSALS = [
   'too-long',
   'not-running',
   'no-brief',
+  'not-owner',
+  'session-token-retired',
+  'bad-origin',
 ] as const;
 export type McpRefusal = (typeof MCP_REFUSALS)[number];
 

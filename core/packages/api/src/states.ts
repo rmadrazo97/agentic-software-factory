@@ -33,7 +33,13 @@ export const RUN_REASONS = [
 ] as const;
 export type RunReason = (typeof RUN_REASONS)[number];
 
-export const WAIT_KINDS = ['ci', 'review'] as const;
+/**
+ * What a `waiting` run waits for. v0.3 (plan-v0.3 §3.1): `answer`, a `spec` step parked its
+ * questions (no sandbox is held; the requester answers with `answer`); `accept`, a `spec` step
+ * changed the acceptance criteria and the new draft version needs a CLI accept (§3.8). Both
+ * leave the run with `waiting → queued`; the item stays `running` while the run is parked.
+ */
+export const WAIT_KINDS = ['ci', 'review', 'answer', 'accept'] as const;
 export type WaitKind = (typeof WAIT_KINDS)[number];
 
 export const STEP_STATES = ['running', 'ok', 'failed', 'killed'] as const;
@@ -42,12 +48,48 @@ export type StepState = (typeof STEP_STATES)[number];
 export const BRIEF_STATUSES = ['draft', 'accepted', 'superseded'] as const;
 export type BriefStatus = (typeof BRIEF_STATUSES)[number];
 
-/** Triage's routes. Only `direct` and `brief` can be accepted in v0.1; the others show "needs v0.3". */
+/** Triage's routes (what `DraftBriefSchema.route` may be). */
 export const ROUTES = ['direct', 'brief', 'spec', 'program'] as const;
 export type Route = (typeof ROUTES)[number];
-export const ACCEPTABLE_ROUTES: readonly Route[] = ['direct', 'brief'];
+/**
+ * Triage routes `accept` takes. v0.3 (plan-v0.3 §3.1, §3.2): every triage route; `spec` and
+ * `program` start with a `spec` step. Before v0.3 only `direct` and `brief` ("needs v0.3").
+ */
+export const ACCEPTABLE_ROUTES: readonly Route[] = ['direct', 'brief', 'spec', 'program'];
+/**
+ * Routes the service sets itself, never triage (v0.3 §3.4): `onboard`, an item made by the
+ * `onboard` action, whose brief is the service's fixed-template estimate.
+ */
+export const SERVICE_ROUTES = ['onboard'] as const;
+export type ServiceRoute = (typeof SERVICE_ROUTES)[number];
+/** Every route an item (`work_items.route`) or a stored brief body may hold. */
+export const ITEM_ROUTES = [...ROUTES, ...SERVICE_ROUTES] as const;
+export type ItemRoute = (typeof ITEM_ROUTES)[number];
+/**
+ * Routes `accept` completes (v0.3 §5 `actions.ts`): the triage routes of `ACCEPTABLE_ROUTES` and
+ * `onboard`. `BriefView.acceptable` and the needs-you `brief` row's `acceptable` read this list.
+ */
+export const ACCEPTABLE_ITEM_ROUTES: readonly ItemRoute[] = [...ACCEPTABLE_ROUTES, ...SERVICE_ROUTES];
+/** True when `accept` takes a brief on this route; false for null (no route yet: fail closed). */
+export function isAcceptableRoute(route: ItemRoute | null | undefined): boolean {
+  return route !== null && route !== undefined && ACCEPTABLE_ITEM_ROUTES.includes(route);
+}
 
-export const RUN_TEXT_KINDS = ['request', 'brief', 'report', 'review_brief', 'review_text'] as const;
+/**
+ * `run_text` kinds. v0.3: `question` (a parked run's questions, one row, masked JSON),
+ * `answer` (the requester's answers, one row, masked JSON; reaches the next `spec` step only
+ * through `get_step_input`), `onboard_report` (the masked `OnboardReport`).
+ */
+export const RUN_TEXT_KINDS = [
+  'request',
+  'brief',
+  'report',
+  'review_brief',
+  'review_text',
+  'question',
+  'answer',
+  'onboard_report',
+] as const;
 export type RunTextKind = (typeof RUN_TEXT_KINDS)[number];
 
 /** Merge tiers available in v0.1 (auto-merge is v0.5). */
@@ -66,6 +108,10 @@ export const TIER_REASONS = [
   'area-cap',
   'diff-truncated',
   'data-unavailable',
+  /** v0.3 §3.2: a Program run's pull request (specs only) always gets full review. */
+  'program',
+  /** v0.3 §3.4: both onboarding pull requests always get full review; the service merges neither. */
+  'onboarding',
 ] as const;
 export type TierReason = (typeof TIER_REASONS)[number];
 
@@ -89,6 +135,16 @@ export const DRAFT_BRIEF_EXPIRY_DAYS = 14;
 export const REVIEW_WAIT_EXPIRY_DAYS = 14;
 /** A run waiting on CI (a check stuck `pending`, an unreadable PR) is cancelled `expired` after this. */
 export const CI_WAIT_EXPIRY_DAYS = 14;
+/** v0.3 §3.1 step 7 (runtime 8): a run parked on `answer` is cancelled `expired` after this. */
+export const ANSWER_WAIT_EXPIRY_DAYS = 14;
+/** v0.3 §3.1 step 6: a run waiting on the accept of a changed-criteria draft expires with that draft. */
+export const ACCEPT_WAIT_EXPIRY_DAYS = DRAFT_BRIEF_EXPIRY_DAYS;
+
+/**
+ * v0.3 §3.3 *(ours)*: a crashed run is requeued at most this many times (`runs.attempts`, 0 to 3).
+ * The sweep that would make a fourth attempt fails the run `interrupted` instead.
+ */
+export const MAX_ATTEMPTS = 3;
 
 /** Item states that are not terminal ("open" in `status` with no key). */
 export const OPEN_ITEM_STATES: readonly ItemState[] = ['created', 'triaged', 'queued', 'running', 'in_review'];
@@ -108,12 +164,14 @@ export const TERMINAL_RUN_STATES: readonly RunState[] = ['done', 'failed', 'canc
  * the store and the service also require an accepted brief and an earlier run, so a declined or
  * expired draft (`triaged → cancelled`) stays where it is (`ApiError` rule `no-accepted-brief`).
  * `in_review → running` is a fix step after "changes requested". Only `merged` is final.
+ * v0.3: `running → queued` when its run goes back to the queue (answered, re-accepted, or
+ * requeued after a crash: §3.1 steps 3 and 6, §3.3). A parked item stays `running`.
  */
 export const ITEM_TRANSITIONS: Readonly<Record<ItemState, readonly ItemState[]>> = {
   created: ['triaged', 'failed', 'cancelled'],
   triaged: ['queued', 'cancelled'],
   queued: ['running', 'failed', 'cancelled'],
-  running: ['in_review', 'failed', 'cancelled'],
+  running: ['in_review', 'queued', 'failed', 'cancelled'],
   in_review: ['running', 'merged', 'failed', 'cancelled'],
   merged: [],
   failed: ['queued'],
@@ -123,11 +181,14 @@ export const ITEM_TRANSITIONS: Readonly<Record<ItemState, readonly ItemState[]>>
 /**
  * Allowed run moves (§12). `waiting → waiting` changes `wait_kind` (ci → review).
  * `waiting → running` is a fix step. A retry is a new run, never a move out of a terminal state.
+ * v0.3: `running → queued` is a crash requeue (§3.3: same run, same branch, `attempts + 1`);
+ * `waiting → queued` ends an `answer` or `accept` wait (§3.1 steps 3 and 6). Either way the run
+ * takes the one sandbox slot through the ordinary claim, and the daily cap does not count it.
  */
 export const RUN_TRANSITIONS: Readonly<Record<RunState, readonly RunState[]>> = {
   queued: ['running', 'failed', 'cancelled'],
-  running: ['waiting', 'failed', 'cancelled'],
-  waiting: ['waiting', 'running', 'done', 'failed', 'cancelled'],
+  running: ['waiting', 'queued', 'failed', 'cancelled'],
+  waiting: ['waiting', 'running', 'queued', 'done', 'failed', 'cancelled'],
   done: [],
   failed: [],
   cancelled: [],

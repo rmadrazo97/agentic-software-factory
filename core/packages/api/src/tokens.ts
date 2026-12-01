@@ -1,5 +1,7 @@
 // MCP token kinds (plan §10, decision 57). Both are presented to the MCP door as
-// `Authorization: Bearer <token>`. Neither is ever logged.
+// `Authorization: Bearer <token>`. Neither is ever logged. v0.3 (plan-v0.3 §3.6): `session`
+// tokens are retired (the door refuses them); a person reaches the door with an OAuth forge
+// session instead, and a `run` token still reaches only its own step's input.
 //
 // - `run`: random, written into the step's generated `--mcp-config` file; only its SHA-256 is
 //   stored (`run_steps.mcp_token_hash`). Works only while that step is `running`.
@@ -55,6 +57,10 @@ function sessionMac(apiToken: string, key: string, expirySec: number, takeoverRu
 }
 
 /**
+ * @deprecated v0.3 (plan-v0.3 §3.6): the `session` HMAC token is retired. The launcher's config
+ * holds no secret, the MCP door refuses `asfs.` tokens (`session-token-retired`), and nothing in
+ * v0.3 calls this. Kept only so v0.2 tests and tools compile; remove at v0.4.
+ *
  * Derives a session token for one item. `expiresAt` is rounded down to the second and must be
  * after `now` and at most `SESSION_TOKEN_MAX_MS` from it. `takeoverRunId` (the launcher, only
  * after its takeover check passed) binds the token to the failed or cancelled run it took over.
@@ -87,7 +93,11 @@ export type SessionTokenCheck =
     }
   | { ok: false; reason: 'malformed' | 'bad-signature' | 'expired' | 'too-long' };
 
-/** Verifies a session token in constant time. A token valid for longer than `SESSION_TOKEN_MAX_MS` is refused. */
+/**
+ * @deprecated v0.3 (plan-v0.3 §3.6): session tokens are retired; the door refuses them before
+ * any check. Unused in v0.3.
+ *
+ * Verifies a session token in constant time. A token valid for longer than `SESSION_TOKEN_MAX_MS` is refused. */
 export function verifySessionToken(token: string, i: { apiToken: string; now: Date }): SessionTokenCheck {
   const m = SESSION_TOKEN_RE.exec(token);
   if (!m) return { ok: false, reason: 'malformed' };

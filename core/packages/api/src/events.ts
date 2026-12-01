@@ -3,11 +3,14 @@
 // stderr, error text, request, brief, review and report text never enter it. Every data shape
 // is strict, so an unknown field is refused rather than stored.
 import { z } from 'zod';
+import { DOOR_KINDS, type DoorKind } from './door.js';
 import { AppNameSchema, ForgeUserIdSchema, Sha256HexSchema, ShaSchema, UuidSchema, WorkItemKeySchema } from './ids.js';
+import { PACK_REFUSALS } from './pack.js';
 import {
   HANDOVER_CHECKS,
+  ITEM_ROUTES,
   ITEM_STATES,
-  ROUTES,
+  MAX_ATTEMPTS,
   RUN_REASONS,
   RUN_START_FROM,
   RUN_STATES,
@@ -25,14 +28,15 @@ export type Decision = (typeof DECISIONS)[number];
 
 /**
  * The `actor` column: `service`, the owner acting through a door (`owner:<forge id>@cli`), or a
- * forge user whose action the service observed (`forge:<id>`, e.g. a review author).
+ * forge user whose action the service observed (`forge:<id>`, e.g. a review author). v0.3: the
+ * MCP door is a door too (`owner:<id>@mcp`, an OAuth session the door verified as the owner's).
  */
-export type Actor = 'service' | `owner:${number}@${'cli' | 'slack'}` | `forge:${number}`;
+export type Actor = 'service' | `owner:${number}@${DoorKind}` | `forge:${number}`;
 export const ActorSchema = z
   .string()
-  .regex(/^(?:service|owner:[1-9][0-9]*@(?:cli|slack)|forge:[1-9][0-9]*)$/) as unknown as z.ZodType<Actor>;
+  .regex(/^(?:service|owner:[1-9][0-9]*@(?:cli|slack|mcp)|forge:[1-9][0-9]*)$/) as unknown as z.ZodType<Actor>;
 
-export function ownerActor(forgeId: number, door: 'cli' | 'slack'): Actor {
+export function ownerActor(forgeId: number, door: DoorKind): Actor {
   return `owner:${forgeId}@${door}`;
 }
 
@@ -50,6 +54,10 @@ export const START_CHECKS = [
   'model-not-allowed',
   'limits-over-ceiling',
   'sandbox-refused',
+  /** v0.3 §3.5: no valid `factory.lock` applied, or the run's pack could not be loaded (invariant 24). */
+  'lock',
+  /** v0.3 §3.4 step 6: the app is not live: no `AGENTS.md` at its protected head. */
+  'agents-md',
 ] as const;
 export type StartCheck = (typeof START_CHECKS)[number];
 
@@ -62,6 +70,22 @@ export const HARNESS_ERROR_CODES = ['max-turns', 'plan-limit', 'bad-output', 'cr
 export type HarnessErrorCode = (typeof HARNESS_ERROR_CODES)[number];
 
 const count = z.number().int().nonnegative();
+
+/**
+ * `door.auth` outcomes (v0.3 §3.6, invariant 27). `ok`: an owner session; the others are the
+ * refusals: no bearer, a token the forge refused or that expired, a valid session of another
+ * user, a retired `asfs.` token, an `Origin` header or a non-loopback `Host`, the forge unreadable.
+ */
+export const DOOR_AUTH_OUTCOMES = [
+  'ok',
+  'no-token',
+  'bad-token',
+  'not-owner',
+  'session-token-retired',
+  'bad-origin',
+  'unavailable',
+] as const;
+export type DoorAuthOutcome = (typeof DOOR_AUTH_OUTCOMES)[number];
 const id = UuidSchema;
 
 /** Every event name and its `data` shape. Adding an event is a contracts change (wave-0 owner). */
@@ -81,7 +105,7 @@ export const LOG_EVENTS = {
     .object({
       briefId: id,
       version: z.number().int().positive(),
-      route: z.enum(ROUTES),
+      route: z.enum(ITEM_ROUTES),
       acceptance: count,
       questions: count,
     })
@@ -233,6 +257,39 @@ export const LOG_EVENTS = {
   'ci_check.result': z
     .object({ app: AppNameSchema, treeSha: ShaSchema, passed: z.boolean(), failures: count })
     .strict(),
+
+  // ---- v0.3 (plan-v0.3 §5) ----
+
+  /** A `spec` step parked the run on `answer` with `count` questions (1 to 5); their text is in `run_text` only. */
+  'run.parked': z.object({ count: z.number().int().min(1).max(5) }).strict(),
+  /** The requester answered every open question (`count`); the run is queued again. No answer text. */
+  'run.answered': z.object({ count: z.number().int().min(1).max(5) }).strict(),
+  /** A `spec` step changed the acceptance criteria: a new draft brief `version` waits for a CLI accept. */
+  'brief.changed': z.object({ version: z.number().int().positive() }).strict(),
+  /**
+   * The crash sweep queued a `running` run again (§3.3): `attempt` is its new `attempts` (1 to 3);
+   * `fromSha` the pushed head it resumes from (null: nothing was pushed, so `app_commit`).
+   */
+  'run.requeued': z.object({ attempt: z.number().int().min(1).max(MAX_ATTEMPTS), fromSha: ShaSchema.nullable() }).strict(),
+  /** A pack version was applied (§3.5): the locked commit whose tree matched. */
+  'pack.applied': z.object({ commit: ShaSchema }).strict(),
+  /** A pack version was refused; the last valid version stays (invariant 24). */
+  'pack.refused': z.object({ check: z.enum(PACK_REFUSALS) }).strict(),
+  /** Both onboarding pull requests exist (§3.4 step 4): the control repo's first. */
+  'onboard.published': z
+    .object({
+      controlPr: z.number().int().positive(),
+      appPr: z.number().int().positive(),
+      level: z.union([z.literal(1), z.literal(2)]),
+    })
+    .strict(),
+  /** A merged Program run made `count` child items (§3.2), once per run. Logged on the parent. */
+  'program.spawned': z.object({ count: z.number().int().min(1).max(5) }).strict(),
+  /**
+   * A door's authentication outcome (invariant 27). Logged for refusals; never the token, its
+   * hash, the login or the user ID of a non-owner.
+   */
+  'door.auth': z.object({ door: z.enum(DOOR_KINDS), outcome: z.enum(DOOR_AUTH_OUTCOMES) }).strict(),
 } as const satisfies Record<string, z.ZodType>;
 
 export type LogEventName = keyof typeof LOG_EVENTS;

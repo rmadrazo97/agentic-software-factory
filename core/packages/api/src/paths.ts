@@ -10,6 +10,7 @@
 //   (Exception: `takeoverClass` below matches folded paths, because the owner's disk may not be.)
 
 import { BIDI_CODE_POINTS, INVISIBLE_CODE_POINTS } from './hidden-text.js';
+import type { StepKind } from './steps.js';
 
 /** Refuses empty, absolute, `.`/`..` and backslash paths; returns segments or null. */
 export function pathSegments(path: string): string[] | null {
@@ -214,9 +215,89 @@ export function neverAutoMergeClass(path: string): NeverAutoMergeClass | null {
   return null;
 }
 
-/** Files whose added lines are scanned for hidden text at publish (§7 step 5): instruction and skill files. */
+/**
+ * v0.3 §3.1 step 5: specs a `spec` step publishes. They are read by later steps of the run (and by
+ * the person), so their added lines are scanned for hidden text like instruction files.
+ */
+export const SPEC_PATHS = ['specs/**'] as const;
+
+/**
+ * Files whose added lines are scanned for hidden text at publish (§7 step 5): instruction and
+ * skill files, and (v0.3) `specs/**`.
+ */
 export function isHiddenTextScope(path: string): boolean {
-  return matchAny(NEVER_AUTO_MERGE_PATHS.instruction, path) || matchAny(NEVER_AUTO_MERGE_PATHS.skill, path);
+  return (
+    matchAny(NEVER_AUTO_MERGE_PATHS.instruction, path) ||
+    matchAny(NEVER_AUTO_MERGE_PATHS.skill, path) ||
+    matchAny(SPEC_PATHS, path)
+  );
+}
+
+// ---- write scopes (v0.3 §3.1 step 5, §3.4 step 3; invariant 9 extended) ----
+
+/**
+ * The only paths a step of these kinds may change (`matchGlob` semantics). Publish refuses any
+ * other changed path with `forbidden-path` and opens no pull request; the forbidden classes and
+ * `dataBoundaries.deny` still apply inside a scope. Kinds absent here (build, fix) are bounded by
+ * the forbidden paths only; triage and verify publish nothing.
+ */
+export const STEP_WRITE_SCOPE = {
+  spec: ['specs/**'],
+  onboard: ['AGENTS.md', '**/AGENTS.md'],
+} as const satisfies Partial<Record<StepKind, readonly string[]>>;
+
+function matchWhole(pat: readonly string[], pi: number, path: readonly string[], si: number): boolean {
+  if (pi === pat.length) return si === path.length;
+  const p = pat[pi] as string;
+  if (p === '**') {
+    // A trailing `**` stands for the contents of a folder: at least one segment.
+    if (pi === pat.length - 1) return si < path.length;
+    return matchWhole(pat, pi + 1, path, si) || (si < path.length && matchWhole(pat, pi, path, si + 1));
+  }
+  if (si === path.length) return false;
+  return segmentRegex(p).test(path[si] as string) && matchWhole(pat, pi + 1, path, si + 1);
+}
+
+/**
+ * Like `matchGlob`, but the pattern must name the file itself, never a folder it sits in: a
+ * pattern with no `/` matches the last segment only, and a pattern with a `/` must match the
+ * whole path. So `AGENTS.md` and `**/AGENTS.md` cover `a/AGENTS.md` but not
+ * `AGENTS.md/run.sh` (a folder named like an allowed file). Used for write scopes, where a
+ * leading-folder match would let a step write anything under that folder.
+ */
+export function matchGlobWhole(pattern: string, path: string): boolean {
+  const segs = pathSegments(path);
+  if (!segs) return false;
+  let pat = pattern.startsWith('./') ? pattern.slice(2) : pattern;
+  if (pat.startsWith('/')) pat = pat.slice(1);
+  if (pat.length === 0 || pat.endsWith('/')) return false;
+  if (!pat.includes('/')) return segmentRegex(pat).test(segs[segs.length - 1] as string);
+  return matchWhole(pat.split('/'), 0, segs, 0);
+}
+
+/**
+ * True when `kind` has a write scope and `path` is outside it (publish refuses `forbidden-path`).
+ * Matched with `matchGlobWhole`. Publish may narrow `spec` further to the run's own
+ * `specDir(key)`; it never widens a scope.
+ */
+export function outsideWriteScope(kind: StepKind, path: string): boolean {
+  const scope = (STEP_WRITE_SCOPE as Partial<Record<StepKind, readonly string[]>>)[kind];
+  return scope !== undefined && !scope.some((p) => matchGlobWhole(p, path));
+}
+
+/** `specs/<key>`: where a `spec` step writes (`SpecInput.specDir`). */
+export function specDir(key: string): string {
+  return `specs/${key}`;
+}
+/** Route Spec: `specs/<key>/SPEC.md` *(ours)*, the pull request's first commit. */
+export function specPath(key: string): string {
+  return `${specDir(key)}/SPEC.md`;
+}
+/** Route Program: `specs/<key>/<n>-<slug>.md`, `n` from 1; `slug` lower-case `[a-z0-9-]`, 1 to 40. */
+export function programSpecPath(key: string, n: number, slug: string): string {
+  if (!Number.isInteger(n) || n < 1) throw new Error('program spec number must be a positive integer');
+  if (!/^[a-z0-9](?:[a-z0-9-]{0,38}[a-z0-9])?$/.test(slug)) throw new Error('program spec slug must be [a-z0-9-]');
+  return `${specDir(key)}/${n}-${slug}.md`;
 }
 
 // ---- takeover check (v0.2 §3.6, invariant 18) ----
@@ -375,6 +456,13 @@ export function sessionBranch(key: string): string {
   return `${SESSION_BRANCH_PREFIX}${key}`;
 }
 /**
+ * v0.3 §3.4 step 4: `factory/<key>-<run id>-control`, the branch of the control-repo pull request
+ * the service writes for an onboarding run (the `apps.<name>` entry, its triggers, the report).
+ */
+export function controlBranch(key: string, runId: string): string {
+  return `${factoryBranch(key, runId)}-control`;
+}
+/**
  * The item key of an attended session branch: `session/<key>` exactly, with `<key>` a work-item
  * key (`ASF-<n>`); null for anything else (`session/ASF-1/x`, `session/asf-1`, `session/`).
  * Rule 3.1 of v0.2: only this branch maps a pull request to an item.
@@ -411,5 +499,32 @@ export function isFactoryStatusContext(context: string): boolean {
 export const TRAILER_REFS = 'Refs';
 export const TRAILER_RUN = 'Run';
 
-/** The three `.factory/` files v0.1 reads at the control repo's protected head (§9). */
-export const FACTORY_FILES = ['.factory/factory.yaml', '.factory/policies/local.yaml', '.factory/models.yaml'] as const;
+/**
+ * The `.factory/` files the service reads at the control repo's protected head (§9). v0.3 §3.5:
+ * also `.factory/factory.lock`, which the resolve layer checks against `factory.yaml`.
+ */
+export const FACTORY_FILES = [
+  '.factory/factory.yaml',
+  '.factory/policies/local.yaml',
+  '.factory/models.yaml',
+  '.factory/factory.lock',
+] as const;
+/** v0.3 §3.5: the lock file (also in `FACTORY_FILES`). Generated, committed, never hand-edited. */
+export const FACTORY_LOCK_FILE = '.factory/factory.lock';
+
+/**
+ * v0.3 §3.4 step 4: the report the service writes into the control-repo pull request, one per
+ * onboarded app (so a second onboarding never overwrites the first).
+ */
+export function onboardingReportPath(app: string): string {
+  return `.factory/onboarding/${app}/onboarding-report.md`;
+}
+
+// ---- packs (v0.3 §3.5) ----
+
+/**
+ * The built-in `packs.allow` default: official packs only. A local policy line allows a mirror
+ * (e.g. the owner's private repo until `asf-packs` exists, §13 call 5). Pack policies cannot
+ * widen it (intersect).
+ */
+export const OFFICIAL_PACK_PREFIX = 'https://github.com/asf-packs/';

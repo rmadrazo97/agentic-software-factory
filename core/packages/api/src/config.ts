@@ -4,8 +4,10 @@
 import { z } from 'zod';
 import type { Repo } from './ids.js';
 import { AppNameSchema, RepoSchema, ShaSchema } from './ids.js';
+import type { FactoryLock, LockedPack, PackTreeEntry } from './pack.js';
 import type { Tier } from './states.js';
 import { TIERS } from './states.js';
+import type { OnboardLevel, OnboardReport } from './steps.js';
 
 export interface EffectiveRunner {
   harness: { type: 'claude-code'; version: string };
@@ -37,6 +39,12 @@ export interface EffectivePolicy {
   ceilings: { maxTurns: number; timeoutMinutes: number; maxOpenPRs: number; models: string[] };
   /** `dataBoundaries.deny`: kept out of every checkout, refused in every change, kept on export. */
   deny: string[];
+  /**
+   * v0.3 §3.5: `packs.allow`, the git URL prefixes a pack may come from, after the combine (local
+   * lines replace the built-in default `[OFFICIAL_PACK_PREFIX]`; pack policies intersect).
+   * Absent: the built-in default.
+   */
+  packsAllow?: string[];
 }
 
 export interface EffectiveConfig {
@@ -50,10 +58,74 @@ export interface EffectiveConfig {
    * `attended` lane declared) means 0: no slot, no review brief (fail closed).
    */
   attended: { maxOpenPRs: number } | null;
-  /** App name → repo. `repo: .` resolves to the control repo. */
-  apps: Record<string, { repo: Repo }>;
+  /**
+   * App name → repo. `repo: .` resolves to the control repo. v0.3 §3.4: an app may live in another
+   * HTTPS repo of the owner's. `triggers` (v0.3) is `policy.apps.<name>.triggers` copied per app
+   * (level 1 of onboarding: `[]`; level 2: `['request']`); absent means read `policy.apps`, and an
+   * app absent there allows nothing.
+   */
+  apps: Record<string, { repo: Repo; triggers?: string[] }>;
   policy: EffectivePolicy;
   models: { provider: 'anthropic'; plan: 'seat'; tiers: Record<string, string> };
+  /**
+   * v0.3 §3.5: `packs.core` as the resolve layer checked it: `factory.yaml`'s git URL and ref
+   * agree with `factory.lock`, and the URL passes `packs.allow`. Absent or null: no valid lock
+   * at this commit, so every run fails start check `lock` (no built-in fallback).
+   */
+  pack?: LockedPack | null;
+}
+
+// ---- v0.3 §3.5: policy combine (spec "Reuse and merging") ----
+
+export type EgressLevel = 'none' | 'package-mirrors' | 'open';
+export type IsolationLevel = 'vm' | 'gvisor' | 'container';
+export type HistoryLevel = 'none' | 'aggregates' | 'full';
+
+/**
+ * One Policy document's guardrail fields as parsed (spec "Policy"), every field optional: a field
+ * left unset adds no constraint. The input and output of `SpecApi.combine`. Lists are
+ * intersected or unioned, numbers take the min, ordered levels the least permissive, per the
+ * spec's table; no field uses max.
+ */
+export interface PolicySpec {
+  levels?: { ship?: string[]; build?: string[]; propose?: string[] };
+  apps?: Record<string, { triggers?: string[]; readers?: string[]; credentials?: string[] }>;
+  areas?: { apps?: string[]; paths: string[]; ship?: string[]; build?: string[]; maxTier?: Tier }[];
+  mergeTiers?: {
+    autoMerge?: { apps?: string[]; paths?: string[]; maxLines?: number; require?: string[] };
+    approveMerge?: { paths?: string[]; maxLines?: number; require?: string[] };
+  };
+  ceilings?: {
+    tools?: string[];
+    models?: string[];
+    egress?: EgressLevel;
+    allowHosts?: string[];
+    maxTurns?: number;
+    maxBudgetUsd?: number;
+    timeoutMinutes?: number;
+    maxOpenPRs?: number;
+    maxRaisedPerDay?: number;
+    maxOpenRaised?: number;
+    isolation?: IsolationLevel;
+  };
+  dataBoundaries?: { deny?: string[]; history?: HistoryLevel };
+  packs?: { allow?: string[] };
+}
+
+/** `SpecApi.renderOnboarding` input (v0.3 §3.4 step 4): validated fields only, never agent prose. */
+export interface OnboardingRender {
+  /** The control repo's `.factory/factory.yaml` and `.factory/policies/local.yaml` at the protected head. */
+  factoryYaml: Buffer;
+  localPolicy: Buffer;
+  /** The new app's name (unused in `factoryYaml`) and its HTTPS repo. */
+  app: string;
+  repo: Repo;
+  /** Sets `Policy.apps.<app>.triggers`: level 1 `[]`, level 2 `['request']`; never more. */
+  level: OnboardLevel;
+  /** The step's validated, masked report; `command` and `gaps` are rendered as code spans only. */
+  report: OnboardReport;
+  /** The item key, for the report's heading. */
+  key: string;
 }
 
 /** One validation problem, printed as `file:line rule-id message fix`. */
@@ -84,6 +156,33 @@ export interface SpecApi {
   load(i: { files: Map<string, Buffer | null>; commit: string; controlRepo: Repo }): SpecResult;
   /** Refuses a new model map that changes the model ID of a tier already in `previous` (write-once). */
   checkModelMap(previous: Record<string, string>, next: Record<string, string>): SpecProblem[];
+  /**
+   * v0.3 §3.5: parses `.factory/factory.lock` (parse and schema layers; `lockVersion: 1`, the
+   * `core` entry, a full commit SHA, `sha256:<hex>`). Null bytes (no lock) is a problem, never a
+   * default. Whether it agrees with `factory.yaml` and `packs.allow` is checked by `load`.
+   */
+  readLock(bytes: Buffer | null): { ok: true; lock: FactoryLock } | { ok: false; problems: SpecProblem[] };
+  /**
+   * v0.3 §3.5: a pack's content hash, `sha256:<hex>` of the entries sorted by path as
+   * `<mode> <path> <blob-sha>` lines (one `\n` after each). The same function for `factory
+   * install` and the service's apply, so the two cannot disagree.
+   */
+  treeHash(entries: readonly PackTreeEntry[]): string;
+  /**
+   * v0.3 §3.5: the spec's combine table and its floor rule, pure. Local policies replace a
+   * built-in default for the fields they set; pack policies then combine with the result by the
+   * table, so a pack policy can only tighten (invariant 25).
+   */
+  combine(i: { builtIn: PolicySpec; local: readonly PolicySpec[]; packs: readonly PolicySpec[] }): PolicySpec;
+  /**
+   * v0.3 §3.4 step 4: the control-repo pull request's files, from validated fields only: the new
+   * `apps.<app>` entry in `factory.yaml`, `Policy.apps.<app>.triggers` in the local policy, and
+   * `onboardingReportPath(app)`. Refuses (problems) when the result would not validate or would
+   * change anything but adding exactly that one app.
+   */
+  renderOnboarding(
+    i: OnboardingRender,
+  ): { ok: true; files: Record<string, string> } | { ok: false; problems: SpecProblem[] };
 }
 
 /** Wire view of the applied configuration (the `config` action). */
@@ -95,7 +194,10 @@ export const ConfigViewSchema = z
     lastFailedCommit: ShaSchema.nullable(),
     /** Problems of the last failed commit (the service keeps the last valid version). */
     problems: z.array(SpecProblemSchema),
-    apps: z.array(z.object({ name: AppNameSchema, repo: RepoSchema, url: z.url() }).strict()),
+    /** v0.3: each app's allowed triggers (absent from an older service). */
+    apps: z.array(
+      z.object({ name: AppNameSchema, repo: RepoSchema, url: z.url(), triggers: z.array(z.string()).optional() }).strict(),
+    ),
     runner: z
       .object({
         harnessType: z.literal('claude-code'),
@@ -118,6 +220,17 @@ export const ConfigViewSchema = z
     paused: z.boolean(),
     /** What `factory start` needs (plan §10): the fixed kit start text and the loopback MCP door. */
     session: z.object({ kitText: z.string().min(1).max(20_000), mcpUrl: z.url() }).strict(),
+    /**
+     * v0.3 §3.5: the applied `packs.core` lock entry; null when no valid lock is applied (every run
+     * then fails start check `lock`). Absent: a service before v0.3.
+     */
+    pack: z
+      .object({ ref: z.string().min(1).max(200), commit: ShaSchema, contentHash: z.string().regex(/^sha256:[0-9a-f]{64}$/) })
+      .strict()
+      .nullable()
+      .optional(),
+    /** v0.3 §3.6: the MCP door's authorization server; null with OAuth off. Absent: before v0.3. */
+    oauth: z.object({ issuer: z.url() }).strict().nullable().optional(),
   })
   .strict();
 export type ConfigView = z.infer<typeof ConfigViewSchema>;

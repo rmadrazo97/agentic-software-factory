@@ -45,7 +45,31 @@ export const STEP_TOOLS: Readonly<
     mcp: true,
     maxTurns: STEP_LIMITS.verifyTurns,
   },
+  /** v0.3 §3.1: writes `specs/<key>/**` only (`STEP_WRITE_SCOPE`); no shell; 40 turns *(ours)*. */
+  spec: {
+    tools: ['Read', 'Grep', 'Glob', 'Edit', 'Write'],
+    allowedTools: ['Read', 'Grep', 'Glob', 'Edit', 'Write', GET_STEP_INPUT_TOOL_ID],
+    mcp: true,
+    maxTurns: STEP_LIMITS.specTurns,
+  },
+  /** v0.3 §3.4 step 3: build's tools (it runs the pack's fixed scripts); writes `AGENTS.md` only. */
+  onboard: {
+    tools: ['Read', 'Grep', 'Glob', 'Edit', 'Write', 'Bash'],
+    allowedTools: ['Read', 'Grep', 'Glob', 'Edit', 'Write', 'Bash', GET_STEP_INPUT_TOOL_ID],
+    mcp: true,
+    maxTurns: 'limits',
+  },
 };
+
+/**
+ * Spike S3 question 1 (plan-v0.3 §12; PoC-2), not run yet: do hooks or settings a step writes
+ * mid-run load in that same `claude` process, despite `--setting-sources user` and a deny rule on
+ * `.claude/**`? Until the owner records "no" in `core/spikes/s3/RESULTS.md`, assume they may:
+ * the safer answer. Then publish also refuses a step whose `.claude/**` bytes (tracked, untracked
+ * and ignored files of the worktree) differ from its checkout, and the run user's home is reset
+ * after every step (the runner already does). Set to `false` only on a recorded "no".
+ */
+export const S3_SETTINGS_MAY_LOAD_MID_RUN = true;
 
 /** Boolean flags every step argv carries. */
 export const CLAUDE_STEP_SWITCHES = ['-p', '--no-session-persistence', '--strict-mcp-config'] as const;
