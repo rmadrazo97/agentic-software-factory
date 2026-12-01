@@ -6,7 +6,7 @@ Scope: [Agentic defence](../../security/README.md#agentic-defence) and [plan-v0.
 
 ## Issues
 
-**1. Blocker: a token holder can fill the private raise cap.** Nothing checks that `rule` names a real rule (Log watch, Flow 2; the plan's "rule missing from the file" golden). With the key `log:<app>:<rule>`, every new rule ID makes a new private raise. These never expire, count against `maxOpenRaised` (agent requests, Flood control), and, with run-log evidence, count as checked and take "Needs you" slots. A leaked token can block all security raises, the script monitor's included. *Fix:* at the hook, reject a `rule` missing from `rules.yaml` at the protected commit, and cap `perHour` per source and rule.
+**1. Blocker: a token holder can fill the private raise cap.** Nothing checks that `rule` names a real rule (Log watch, Flow 2; the plan's "rule missing from the file" golden). With the key `log:<app>#<rule>`, every new rule ID makes a new private raise. These never expire, count against `maxOpenRaised` (agent requests, Flood control), and, with run-log evidence, count as checked and take "Needs you" slots. A leaked token can block all security raises, the script monitor's included. *Fix:* at the hook, reject a `rule` missing from `rules.yaml` at the protected commit, and cap `perHour` per source and rule.
 
 **2. Major: spend is bounded only by the provider's limit.** Six an hour is 144 alert runs a day per source. Decision 59 never stops work, so a leaked token can exhaust the provider's limit, and that halts all work. *Fix:* a daily cap per source (24 *(ours)*). Beyond it, alerts are counted and not run.
 

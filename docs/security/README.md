@@ -185,7 +185,7 @@ The amendment's §3 lists each file: ported from the `v1x-wave23` branch, or wri
 | Unclear | One raise naming the rule's owner, with the alert as evidence |
 | Suspected attack | One `private` raise, and one `alert.raise` page to the app's code owners linking the rule's dashboard from `rules.yaml`. No pull request before a person accepts. An accepted item takes the fast lane |
 
-The raise key is `log:<app>:<rule>`. Since only person-merged rules are accepted, log watch holds at most 10 open raises per app, and a leaked token cannot fill the raise cap.
+The raise key is `log:<app>#<rule>`. Since only person-merged rules are accepted, log watch holds at most 10 open raises per app, and a leaked token cannot fill the raise cap.
 
 **Ingress and auth.** The listener takes `POST /v1/hooks/<source>` only, with an 8 KiB body cap *(ours)*, and checks the secret before parsing. Monitoring tools cannot compute the factory's HMAC scheme, so TRG-2 is amended: an alert source may use `auth: token`, a static secret of at least 32 bytes sent as `Authorization: Bearer` and compared in constant time. Bad secrets give one `tamper.signal` per source and hour. The replay ledger keys a token source by `alert_id` and keeps it 7 days *(ours)*; the tool must send an ID unique per firing (spike LW-1), else the template joins its alert ID with the firing time. Token auth is weaker than HMAC: a leaked token buys runs and pages up to the caps but widens nothing. Rotation is in the setup guide.
 
