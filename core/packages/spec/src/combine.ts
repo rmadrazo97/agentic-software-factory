@@ -1,8 +1,9 @@
-// The local policies in force, combined by the spec's table (combine/table.ts), in the shape the
-// guardrails layer and the effective configuration read. One implementation of the table serves
-// both this and `SpecApi.combine`, so validation and the service cannot disagree.
+// The policies in force (local, then the listed core pack policies), combined by the spec's table
+// (combine/table.ts), in the shape the guardrails layer and the effective configuration read. One
+// implementation of the table serves both this and `SpecApi.combine`, so validation and the
+// service cannot disagree.
 import type { PolicySpec, Tier } from '@asf/api';
-import { BUILT_IN_POLICY, combine, meet } from './combine/table.js';
+import { BUILT_IN_POLICY, combine } from './combine/table.js';
 import { CORE_PACK_ALIAS } from './core-pack.js';
 import type { Factory } from './generated/factory.js';
 import type { Policy } from './generated/policy.js';
@@ -48,15 +49,6 @@ export function toCombined(spec: PolicySpec): CombinedPolicy {
     },
     deny: spec.dataBoundaries?.deny ?? [],
   };
-}
-
-/** The listed local policies combined by the table (no built-in default, no pack policy). */
-export function combineLocalSpecs(policies: readonly PolicySpec[]): PolicySpec {
-  return policies.reduce<PolicySpec>((acc, p) => meet(acc, p, 'table'), {});
-}
-
-export function combinePolicies(policies: readonly Policy[]): CombinedPolicy {
-  return toCombined(combineLocalSpecs(policies.map(policySpecOf)));
 }
 
 /** The local policy files listed in `spec.policies` (the ones in force). */
