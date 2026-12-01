@@ -2,10 +2,8 @@
 // included, passes through here: a key outside the list, a value of the wrong type, a value that
 // fails its class, or a string that `mask` would change is dropped and counted. Nothing is
 // rewritten: a masked value is still a value we did not mean to send.
+// The list and the value check (`checkValue`) are `@asf/api`'s (`export.ts`), through `@asf/seams`.
 import { ATTRIBUTE_ALLOW_LIST, checkValue, RESOURCE_ALLOW_LIST, type ValueClass } from '@asf/seams';
-
-/** The one value check, in `@asf/api` since wave A (request ahead-v04-otlp item 5). */
-export { checkValue };
 
 export type AttrValue = string | number | boolean;
 export type Attributes = Record<string, AttrValue>;

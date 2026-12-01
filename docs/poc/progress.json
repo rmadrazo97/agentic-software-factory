@@ -68,7 +68,8 @@
       "id": "V4-2",
       "name": "OTLP adapter",
       "wave": "B",
-      "status": "in-progress"
+      "status": "done",
+      "tests": 91
     },
     {
       "id": "V4-3",

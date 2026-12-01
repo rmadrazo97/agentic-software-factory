@@ -14,6 +14,8 @@ export interface Db {
   query<R extends Row = Row>(text: string, params?: readonly unknown[]): Promise<R[]>;
   /** Runs `fn` all or nothing: a transaction, or a savepoint when already inside one. */
   atomic<T>(fn: (db: Db) => Promise<T>): Promise<T>;
+  /** True when `query` runs inside an open transaction (so a transaction lock lasts until it ends). */
+  inTransaction(): boolean;
 }
 
 async function run<R extends Row>(
@@ -58,6 +60,10 @@ export class TxDb implements Db {
     if (this.state.closed) throw new Error('store transaction already finished');
   }
 
+  inTransaction(): boolean {
+    return !this.state.closed;
+  }
+
   async query<R extends Row = Row>(text: string, params?: readonly unknown[]): Promise<R[]> {
     this.checkOpen();
     return run<R>(this.client, text, params);
@@ -89,6 +95,10 @@ export class TxDb implements Db {
 /** The pool; joins the caller's open transaction when there is one. */
 export class PoolDb implements Db {
   constructor(private readonly pool: pg.Pool) {}
+
+  inTransaction(): boolean {
+    return current.getStore() !== undefined;
+  }
 
   query<R extends Row = Row>(text: string, params?: readonly unknown[]): Promise<R[]> {
     const tx = current.getStore();

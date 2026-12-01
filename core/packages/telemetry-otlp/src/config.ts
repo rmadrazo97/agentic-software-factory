@@ -2,10 +2,12 @@
 // for `wiring.ts`: no endpoint means export is off, which is valid. Only `deployment.environment.name`
 // and `service.name` are read from `OTEL_RESOURCE_ATTRIBUTES`; every other key is dropped and only
 // counted. Errors never quote a header value.
-import { ENVIRONMENTS, type Environment } from './allow-list.js';
+import { checkValue, ENVIRONMENTS, type Environment, RESOURCE_ALLOW_LIST } from '@asf/seams';
 import { checkHeaders, checkTracesUrl, OtlpConfigError } from './post.js';
 
 export const DEFAULT_SERVICE_NAME = 'asf-factory';
+
+const serviceNameClass = RESOURCE_ALLOW_LIST['service.name'];
 
 export interface OtlpEnvConfig {
   /** The full traces URL: `OTEL_EXPORTER_OTLP_ENDPOINT` plus `/v1/traces`. */
@@ -73,7 +75,7 @@ export function otlpConfigFromEnv(
         throw new OtlpConfigError(`deployment.environment.name must be one of ${ENVIRONMENTS.join(', ')}`);
       }
       environment = v as Environment;
-    } else if (k === 'service.name' && /^[A-Za-z0-9][A-Za-z0-9._-]{0,62}$/.test(v)) {
+    } else if (k === 'service.name' && serviceNameClass !== undefined && checkValue(serviceNameClass, v) === null) {
       serviceName = v;
     } else {
       dropped += 1;

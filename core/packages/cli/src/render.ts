@@ -6,6 +6,7 @@ import {
   acceptCommand,
   type BriefView,
   type ConfigView,
+  type ExportHealth,
   MAX_ATTEMPTS,
   type NeedsYouRow,
   type RunLogEntryWire,
@@ -30,6 +31,23 @@ export function formatElapsed(ms: number): string {
   if (h > 0) return `${h}h${String(m).padStart(2, '0')}m`;
   if (m > 0) return `${m}m${String(sec).padStart(2, '0')}s`;
   return `${sec}s`;
+}
+
+/** An age in whole seconds: `3d04h` from a day on, else as `formatElapsed` (`2h05m`, `40s`). */
+export function formatAge(seconds: number): string {
+  const s = Math.max(0, Math.floor(seconds));
+  const days = Math.floor(s / 86_400);
+  if (days > 0) return `${days}d${String(Math.floor((s % 86_400) / 3600)).padStart(2, '0')}h`;
+  return formatElapsed(s * 1000);
+}
+
+/** `export: on|off`, the backlog and the oldest unsent row's age; absent from an older service: unknown. */
+export function renderExportHealth(e: ExportHealth | undefined): string {
+  if (!e) return 'unknown';
+  if (!e.on) return 'off';
+  const rows = `backlog ${e.backlog} row${e.backlog === 1 ? '' : 's'}`;
+  const oldest = e.oldestAgeSeconds === null ? '' : `, oldest unsent ${formatAge(e.oldestAgeSeconds)}`;
+  return `on, ${rows}${oldest}`;
 }
 
 export function renderBrief(key: string, b: BriefView): string {
@@ -110,6 +128,8 @@ export function renderFactoryStatus(s: FactoryStatus): string {
   out.push(
     `extra usage  ${h.extraUsageOffConfirmedAt ? `off, confirmed ${h.extraUsageOffConfirmedAt}` : 'NOT confirmed off'}`,
   );
+  // v0.4 §3.1 step 8: export on|off, backlog rows, the oldest unsent row's age.
+  out.push(`export       ${renderExportHealth(h.export)}`);
   out.push(`factory      ${s.paused ? `paused${s.pauseReason ? ` (${line(s.pauseReason)})` : ''}` : 'running'}`);
   out.push(`daily runs   ${s.dailyRuns.used}/${s.dailyRuns.cap}`);
   out.push(

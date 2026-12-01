@@ -1,5 +1,5 @@
+import { factoryRootSpanId, factoryTraceId, spanIdFor, traceIdFor, utcDate } from '@asf/seams';
 import { describe, expect, it } from 'vitest';
-import { factoryRootSpanId, factoryTraceId, spanIdFor, traceIdFor, utcDate } from './ids.js';
 
 describe('derived IDs', () => {
   it('the trace ID is the run UUID as 32 hex digits', () => {

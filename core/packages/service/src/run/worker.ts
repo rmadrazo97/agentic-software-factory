@@ -26,6 +26,7 @@ import {
   type StepReport,
   StepReportSchema,
   StoreConflictError,
+  TEXT_TTL_DAYS,
   specDir,
   specPath,
   type WorkItem,
@@ -76,7 +77,7 @@ const GLOBAL_CHECKS: readonly StartCheck[] = [
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 /** How long an onboarding run's stored report lives (M3): a crash redo comes long before. */
-const ONBOARD_REPORT_TEXT_DAYS = 30;
+const ONBOARD_REPORT_TEXT_DAYS = TEXT_TTL_DAYS;
 
 export class Worker {
   private inFlight: Promise<void> | null = null;

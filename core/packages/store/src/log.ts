@@ -1,7 +1,9 @@
 // The append-only run log. Every entry is validated against its event shape before insert; the
-// service role holds INSERT and SELECT only, and a trigger refuses UPDATE, DELETE and TRUNCATE.
+// service role holds INSERT and SELECT (and, from v0.4, DELETE), and a trigger refuses UPDATE,
+// TRUNCATE, and DELETE of any row younger than 12 months (observation.ts `pruneLog`).
 import {
   DECISIONS,
+  EXPORT_LOCK,
   type Decision,
   type ItemState,
   type LogEntryInput,
@@ -30,8 +32,22 @@ function validate(entry: LogEntryInput): LogEntryInput {
   }
 }
 
+/**
+ * v0.4 (plan-v0.4 3.1 step 2, commit order): the insert's transaction first takes `EXPORT_LOCK`
+ * shared, before the identity hands out the row's ID, and holds it until commit. `exportBatch`
+ * reads its bound only while it can hold the lock exclusively, so no ID at or below that bound can
+ * still be uncommitted. This is the one insert path into `run_log`: every other query calls it,
+ * inside its own transaction or the caller's (the lock then lasts until that transaction ends; if
+ * a savepoint around the insert rolls back, the lock goes with the row). Outside a transaction,
+ * the lock and the insert get one of their own.
+ */
 export async function appendLog(db: Db, entry: LogEntryInput): Promise<number> {
   const e = validate(entry);
+  return db.inTransaction() ? insertLocked(db, e) : db.atomic((t) => insertLocked(t, e));
+}
+
+async function insertLocked(db: Db, e: LogEntryInput): Promise<number> {
+  await db.query('SELECT pg_advisory_xact_lock_shared($1, $2)', [EXPORT_LOCK.namespace, EXPORT_LOCK.key]);
   const rows = await db.query<{ id: string }>(
     `INSERT INTO run_log (work_item_id, run_id, step_id, event, decision, reason, actor, data)
      VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING id`,

@@ -1,12 +1,11 @@
 // The adapter on the collector fake: v0.1's telemetryContract, the v0.4 extension, and the V4-2
 // acceptance (inv-29, inv-37, replay IDs, http refused off loopback), plus inv-30/31 at unit level.
 import { hostname } from 'node:os';
+import { ExportFailed, factoryRootSpanId, factoryTraceId, type RunFields, spanIdFor, traceIdFor } from '@asf/seams';
 import { CONTRACT_RUN, emitOneRun, telemetryContract, telemetryExportContract } from '@asf/seams/contract';
 import { type CollectedSpan, OtlpCollector } from '@asf/seams/fakes';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { factoryRootSpanId, factoryTraceId, spanIdFor, traceIdFor } from './ids.js';
 import { OtlpConfigError } from './post.js';
-import { ExportFailed, type RunFields } from './proposed-contract.js';
 import { OtlpTelemetry, type OtlpTelemetryOptions } from './telemetry.js';
 
 telemetryContract('otlp', async () => new OtlpTelemetry({ url: 'http://127.0.0.1:9/v1/traces', environment: 'local' }));
@@ -239,6 +238,48 @@ describe('run-less steps and events (plan 3.1 steps 3 and 4)', () => {
     expect(byName('generation').parentSpanId).toBe(factoryRootSpanId('local', T1));
     expect(byName('generation').attributes['factory.step']).toBe(STEP_ID);
     expect(byName('patch.stale').traceId).toBe(factoryTraceId('local', new Date('2026-12-02T00:00:00Z')));
+  });
+
+  it('a run-less generation carries its item key; no model is no attribute and no drop', async () => {
+    const t = make();
+    t.generation({
+      stepId: STEP_ID,
+      workItemKey: 'ASF-7',
+      turns: 2,
+      source: 'harness-result',
+      reportedCostUsd: 0.01,
+      at: T1,
+      logId: 20,
+    });
+    t.generation({ stepId: STEP_ID, model: '', turns: 2, source: 'harness-result', at: T1, logId: 30 });
+    await t.flush();
+    const gens = collector.spans.filter((s) => s.name === 'generation');
+    expect(gens).toHaveLength(2);
+    for (const g of gens) {
+      expect(g.traceId).toBe(factoryTraceId('local', T1));
+      expect(g.parentSpanId).toBe(factoryRootSpanId('local', T1));
+      expect(g.attributes).not.toHaveProperty('gen_ai.request.model');
+      expect(g.attributes['langfuse.observation.type']).toBe('generation');
+      expect(g.attributes['factory.trust']).toBe('evidence');
+    }
+    expect(gens.find((g) => g.spanId === spanIdFor({ kind: 'log', id: 20 }))?.attributes['session.id']).toBe('ASF-7');
+    expect(t.drops).toEqual({ 'unknown-key': 0, 'bad-type': 0, 'bad-value': 0, masked: 0, span: 0 });
+  });
+});
+
+describe('masking (inv-29: a value mask would change is dropped, never rewritten)', () => {
+  it('a credential that passes its class leaves nowhere and is counted as masked', async () => {
+    const t = make();
+    const token = `ghp_${'a'.repeat(36)}`;
+    t.generation({ runId: RUN_ID, stepId: STEP_ID, model: token, turns: 1, source: 'harness-result', at: T1 });
+    t.event({ event: 'patch.stale', extras: { component: token, age_days: 3 }, at: T1, logId: 40 });
+    await t.flush();
+    const raw = collector.requests[0]?.raw.toString('latin1') ?? '';
+    expect(raw).not.toContain(token);
+    expect(raw).not.toContain('[github-token]');
+    expect(byName('generation').attributes).not.toHaveProperty('gen_ai.request.model');
+    expect(byName('patch.stale').attributes).not.toHaveProperty('factory.component');
+    expect(t.drops.masked).toBe(3);
   });
 });
 

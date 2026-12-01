@@ -1,8 +1,8 @@
-// The `observe` module (v0.4, plan-v0.4 §3.1 to §3.5). Wave-A scaffold (V4-0): it registers the
-// `digest` action over `ServiceContext.digests` (V4-7) and `store.claimDigestPost` (V4-1), and
-// nothing else. V4-8 owns this file from wave B (the module export, `retention.ts`); V4-6 adds
-// `export*.ts` (`createExporter`) and V4-7 `digest*.ts` (`createDigests`). The export, expiry and
-// prune timers are V4-9's, apart from the loop that drives runs (3.1 step 2, "own timer").
+// The `observe` module (v0.4, plan-v0.4 §3.1 to §3.5). It registers the `digest` action over
+// `ServiceContext.digests` (V4-7) and `store.claimDigestPost`, and exports the three observation
+// parts for the wiring: `createRetention` (V4-8, `retention.ts`), `createExporter` (V4-6,
+// `export*.ts`) and `createDigests` (V4-7, `digest*.ts`). The module has no `tick`: the export,
+// sweep and prune timers are V4-9's, apart from the loop that drives runs (3.1 step 2, "own timer").
 import {
   type ActionInput,
   type ActionOutput,
@@ -13,6 +13,8 @@ import {
   V04_ACTION_ERRORS,
 } from '@asf/api';
 import { type Caller, type Module, NotWired, type ServiceContext } from '../context.js';
+
+export { briefRedactionBound, createRetention, PRUNE_EVERY_MS, type RetentionContext, type RetentionOptions } from './retention.js';
 
 /**
  * `digest { week?, claimPost? }` (3.2). `claimPost` is refused on every door but Slack (rule

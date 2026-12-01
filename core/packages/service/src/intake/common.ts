@@ -9,11 +9,12 @@ import {
   maskLine,
   type Repo,
   STEP_LIMITS,
+  TEXT_TTL_DAYS,
 } from '@asf/api';
 import type { ServiceContext } from '../context.js';
 
-/** Days the masked request text is kept (the text expiry job is v0.4; this only sets `expires_at`). */
-export const REQUEST_TEXT_DAYS = 30;
+/** Days the masked request text is kept: `TEXT_TTL_DAYS` (v0.4 §3.4; the observe module's sweep deletes it). */
+export const REQUEST_TEXT_DAYS = TEXT_TTL_DAYS;
 export const DAY_MS = 24 * 60 * 60 * 1000;
 
 export type RequestRefusalCheck = LogEventData<'request.refused'>['check'];

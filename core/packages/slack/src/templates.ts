@@ -11,6 +11,11 @@ import {
   acceptCommand as apiAcceptCommand,
   type BriefView,
   type ConfigView,
+  DIGEST_FOOTER,
+  type DigestView,
+  type ExportHealth,
+  HEARTBEAT_NUMBERS,
+  type HeartbeatRow,
   MAX_ATTEMPTS,
   mask,
   maskLine,
@@ -109,7 +114,7 @@ function controlPrLink(pr: { number: number; url: string } | undefined): string 
 // ---- replies to commands ----
 
 export const HELP =
-  'Commands: `request [--app <name>] <text>` · `status [key]` · `needs-you` · `brief <key>` · `answer <key> <n> "<text>" <n> --recommended` · `retry <key>` · `onboard <repo URL> --name <app>` · `config [--refresh]` · `pause` · `resume` · `kill <key>` · `kill --all`. Accept stays on the CLI: `factory accept <key>`.';
+  'Commands: `request [--app <name>] <text>` · `status [key]` · `needs-you` · `digest [YYYY-Www]` · `brief <key>` · `answer <key> <n> "<text>" <n> --recommended` · `retry <key>` · `onboard <repo URL> --name <app>` · `config [--refresh]` · `pause` · `resume` · `kill <key>` · `kill --all`. Accept stays on the CLI: `factory accept <key>`.';
 
 const HELP_PROBLEM: Record<HelpProblem, string> = {
   unknown: 'Not a command.',
@@ -125,11 +130,6 @@ const HELP_PROBLEM: Record<HelpProblem, string> = {
 
 export function help(problem: HelpProblem | null): string {
   return problem ? `${HELP_PROBLEM[problem]} ${HELP}` : HELP;
-}
-
-/** V4-0 placeholder for the digest reply (V4-5 replaces it): fixed text, nothing from the view. */
-export function digestNotBuilt(): string {
-  return 'The digest is not shown on Slack yet; use `factory digest`.';
 }
 
 export function cliOnly(name: string): string {
@@ -326,6 +326,8 @@ export function factoryStatus(s: FactoryStatus, now: Date): string {
       checkLine('harness', h.harnessPin),
       checkLine('config', h.config),
       ...ci,
+      // v0.4 §1: export on|off and its backlog; absent from an older service.
+      h.export ? exportStatus(h.export) : '',
     ]),
   ];
   if (s.liveStep) {
@@ -588,4 +590,107 @@ export function stateChanged(i: ItemSnapshot): string {
 
 export function noLongerOpen(key: string): string {
   return `${key} is no longer open.`;
+}
+
+// ---- the weekly digest (plan-v0.4 §3.2, invariants 31 and 36) ----
+//
+// Fixed fields only: the window, the heartbeat numbers with their counts and fixed notes, "Needs
+// you" as key, app, kind and age (never a title), limit failures with their branch, refusals by
+// check, `unverified` as a count, the export backlog and the footer. Nothing per person: the view
+// has no such field and these templates read none. Only the fields named here are read, so a
+// field added to a view by mistake is never posted.
+
+/** A number in its unit (`HEARTBEAT_NUMBERS[n].unit`). */
+function heartbeatValue(r: HeartbeatRow, value: number): string {
+  switch (HEARTBEAT_NUMBERS[r.n].unit) {
+    case 'count':
+      return String(Math.round(value));
+    case 'hours':
+      return `${Number(value.toFixed(1))} h`;
+    case 'ratio':
+      return `${Math.round(value * 100)}%`;
+    case 'usd':
+      return `$${value.toFixed(2)}`;
+  }
+}
+
+/** One heartbeat number: its fixed label, value and count, and its fixed note. */
+export function heartbeatLine(r: HeartbeatRow): string {
+  const label = HEARTBEAT_NUMBERS[r.n].label;
+  if (r.value === null && r.note === 'not measured') return `• ${r.n}. ${label}: not measured`;
+  return `• ${r.n}. ${label}: ${join([
+    r.value === null ? 'counts only' : heartbeatValue(r, r.value),
+    plural(r.count, 'event'),
+    r.note ?? '',
+  ])}`;
+}
+
+function ageText(days: number): string {
+  return days === 0 ? 'today' : plural(days, 'day');
+}
+
+function windowLine(w: DigestView['window'], head: string): string {
+  const last = new Date(Date.parse(w.end) - 1).toISOString();
+  return join([
+    `${head} ${w.week}`,
+    `${day(w.start)} to ${day(last)}`,
+    w.early ? 'early weeks' : '',
+    w.weeks === 4 ? 'heartbeat over 4 weeks (few events)' : '',
+    w.countsOnly ? 'counts only' : '',
+  ]);
+}
+
+/** The export backlog line, or '' when nothing waits. */
+export function exportBacklog(e: ExportHealth): string {
+  if (e.backlog === 0) return '';
+  return join([
+    `Export backlog: ${plural(e.backlog, 'row')}`,
+    e.oldestAgeSeconds === null ? '' : `oldest ${formatElapsed(e.oldestAgeSeconds * 1000)}`,
+    e.on ? 'export on' : 'export off',
+  ]);
+}
+
+/** `status`'s export check: on or off, the rows not yet sent and the oldest one's age. */
+export function exportStatus(e: ExportHealth): string {
+  return join([
+    `export ${e.on ? 'on' : 'off'}`,
+    e.backlog ? `backlog ${e.backlog}` : '',
+    e.backlog && e.oldestAgeSeconds !== null ? `oldest ${formatElapsed(e.oldestAgeSeconds * 1000)}` : '',
+  ]);
+}
+
+/** The digest of one week, as `digest [week]` answers it and the Monday post sends it. */
+export function digest(v: DigestView, head = 'Digest'): string {
+  const lines = [windowLine(v.window, head)];
+  lines.push(v.heartbeat.length ? 'Heartbeat:' : 'Heartbeat: no number this week.');
+  for (const r of [...v.heartbeat].sort((a, b) => a.n - b.n)) lines.push(heartbeatLine(r));
+
+  const waiting = v.needsYou.length + v.needsYouMore;
+  lines.push(waiting ? `Needs you (${waiting}):` : 'Nothing needs you.');
+  for (const r of v.needsYou) {
+    lines.push(`• ${join([r.key ?? '(no item)', field(r.app), r.kind, ageText(r.ageDays)])}`);
+  }
+  if (v.needsYouMore > 0) lines.push(`• ${v.needsYouMore} more: ${code('needs-you')} lists them`);
+
+  if (v.limitFailures.length) {
+    lines.push(`Failed at a limit (${v.limitFailures.length}):`);
+    for (const f of v.limitFailures) {
+      lines.push(`• ${join([f.key, field(f.app), f.branch === null ? 'no branch' : `branch ${field(f.branch, 120)}`])}`);
+    }
+  }
+  lines.push(
+    v.refusals.length
+      ? `Refusals: ${v.refusals.map((r) => `${field(r.check, 32)} ${r.count}`).join(' · ')}`
+      : 'Refusals: none',
+  );
+  lines.push(`unverified: ${v.unverified}`);
+  const backlog = exportBacklog(v.export);
+  if (backlog) lines.push(backlog);
+  lines.push(DIGEST_FOOTER);
+  return lines.join('\n');
+}
+
+/** The Monday post of the week that just ended (posted once, after `digest {claimPost}`). */
+export function weeklyDigest(v: DigestView): string {
+  return digest(v, 'Weekly digest');
 }

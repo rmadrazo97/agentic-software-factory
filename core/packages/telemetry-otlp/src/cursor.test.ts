@@ -1,4 +1,6 @@
 // Plan 3.1 step 2: the cursor's failure rules, as the export tick will drive them.
+
+import { ExportFailed } from '@asf/seams';
 import { describe, expect, it } from 'vitest';
 import {
   applyTick,
@@ -12,7 +14,6 @@ import {
   isDue,
   type TickOutcome,
 } from './cursor.js';
-import { ExportFailed } from './proposed-contract.js';
 
 const now = new Date('2026-12-01T10:00:00Z');
 const later = (ms: number) => new Date(now.getTime() + ms);

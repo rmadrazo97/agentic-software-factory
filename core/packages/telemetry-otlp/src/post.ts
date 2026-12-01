@@ -1,8 +1,9 @@
 // One POST of an OTLP/HTTP protobuf body (plan 3.1 step 7, inv-37). Node's `fetch`, a 10-second
 // timeout covering the body too, no redirects, `https` unless the host is loopback. The response
 // is read for one number, the partial-success count, and nothing in it is acted on.
+
+import { ExportFailed } from '@asf/seams';
 import { ProtobufTraceSerializer } from '@opentelemetry/otlp-transformer';
-import { ExportFailed } from './proposed-contract.js';
 
 export const OTLP_TIMEOUT_MS = 10_000;
 /** Bytes of a success body read at most; the partial-success message is tiny. */

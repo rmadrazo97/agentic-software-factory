@@ -7,6 +7,7 @@ import {
   RUN_TEXT_KINDS,
   type RunTextKind,
   StoreConflictError,
+  TEXT_TTL_DAYS,
 } from '@asf/api';
 import type { Db } from './db.js';
 import { StoreInputError } from './errors.js';
@@ -31,10 +32,17 @@ export async function getText(db: Db, id: string): Promise<string | null> {
   return rows[0]?.body ?? null;
 }
 
+/**
+ * Past `expires_at` at the caller's `now`, or (v0.4 §3.4 step 1, the backstop) created more than
+ * `TEXT_TTL_DAYS` before the database's own `now()`, whatever `expires_at` says: no caller clock
+ * or call-site expiry can keep text past 30 days (inv-34).
+ */
 export async function deleteExpiredTexts(db: Db, now: Date): Promise<number> {
   const rows = await db.query<{ n: number }>(
-    'WITH gone AS (DELETE FROM run_text WHERE expires_at <= $1 RETURNING 1) SELECT count(*)::int AS n FROM gone',
-    [now],
+    `WITH gone AS (
+       DELETE FROM run_text WHERE expires_at <= $1 OR created_at < now() - make_interval(days => $2) RETURNING 1)
+     SELECT count(*)::int AS n FROM gone`,
+    [now, TEXT_TTL_DAYS],
   );
   return rows[0]?.n ?? 0;
 }

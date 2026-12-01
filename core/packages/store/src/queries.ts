@@ -1,10 +1,10 @@
 import type { StoreQueries } from '@asf/api';
 import * as briefs from './briefs.js';
 import type { Db } from './db.js';
-import { StoreNotBuilt } from './errors.js';
 import * as fullLine from './full-line.js';
 import * as items from './items.js';
 import * as log from './log.js';
+import * as observation from './observation.js';
 import * as runs from './runs.js';
 import * as state from './state.js';
 import * as steps from './steps.js';
@@ -79,21 +79,17 @@ export function bindQueries(db: Db): StoreQueries {
     getAppCheck: (app, name, tree) => state.getAppCheck(db, app, name, tree),
     putAppCheck: (c) => state.putAppCheck(db, c),
 
-    // v0.4 (plan-v0.4 §4): placeholders until V4-1 builds them; each rejects with `StoreNotBuilt`.
-    exportBatch: () => notBuilt('exportBatch'),
-    advanceExportCursor: () => notBuilt('advanceExportCursor'),
-    exportBacklog: () => notBuilt('exportBacklog'),
-    opaqueId: () => notBuilt('opaqueId'),
-    redactBriefs: () => notBuilt('redactBriefs'),
-    pruneLog: () => notBuilt('pruneLog'),
-    digestRows: () => notBuilt('digestRows'),
-    claimDigestPost: () => notBuilt('claimDigestPost'),
+    // v0.4 (plan-v0.4 §4): export, retention, digest.
+    exportBatch: (i) => observation.exportBatch(db, i),
+    advanceExportCursor: (to) => observation.advanceExportCursor(db, to),
+    exportBacklog: () => observation.exportBacklog(db),
+    opaqueId: (i) => observation.opaqueId(db, i),
+    redactBriefs: (i) => observation.redactBriefs(db, i),
+    pruneLog: () => observation.pruneLog(db),
+    digestRows: (i) => observation.digestRows(db, i),
+    claimDigestPost: (i) => observation.claimDigestPost(db, i),
 
     appendLog: (entry) => log.appendLog(db, entry),
     listLog: (f) => log.listLog(db, f),
   };
-}
-
-function notBuilt(query: string): Promise<never> {
-  return Promise.reject(new StoreNotBuilt(query));
 }

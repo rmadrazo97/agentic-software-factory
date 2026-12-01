@@ -3,18 +3,27 @@
 // `<lane>/<agent>`, a backdated span per step with one `generation` under it, zero-length event
 // spans, and a closing `run.end`. Anything without a run goes on the day's `factory` trace.
 import {
+  checkValue,
   type Environment,
   EVENT_LEVELS,
+  type EventAttrs,
   EXTRA_CLASSES,
   eventLevel,
+  factoryRootSpanId,
+  factoryTraceId,
+  type GenAttrs,
   type Level,
   type ObservationType,
+  type RunAttrs,
+  type RunFields,
   SPAN_NAME_CLASS,
+  type StepAttrs,
+  spanIdFor,
   type TelemetryEventName,
-} from './allow-list.js';
-import { type Attributes, checkValue, type DropCounts, guardAttributes } from './guard.js';
-import { factoryRootSpanId, factoryTraceId, spanIdFor, traceIdFor, utcDate } from './ids.js';
-import type { EventAttrsV4, GenAttrsV4, RunAttrsV4, RunFields, StepAttrsV4 } from './proposed-contract.js';
+  traceIdFor,
+  utcDate,
+} from '@asf/seams';
+import { type Attributes, type DropCounts, guardAttributes } from './guard.js';
 
 export interface SpanRecord {
   traceId: string;
@@ -118,7 +127,7 @@ function placement(
 }
 
 /** `startRun`: the zero-length root, named `<lane>/<agent>`. */
-export function runRootSpan(a: RunAttrsV4, ctx: BuildContext): SpanRecord | null {
+export function runRootSpan(a: RunAttrs, ctx: BuildContext): SpanRecord | null {
   const runId = validRunId(a.runId);
   if (runId === undefined) {
     ctx.counts.span += 1;
@@ -139,7 +148,7 @@ export function runRootSpan(a: RunAttrsV4, ctx: BuildContext): SpanRecord | null
 }
 
 /** `endRun`: the closing zero-length `run.end` under the root, carrying the outcome. */
-export function runEndSpan(a: RunAttrsV4, ctx: BuildContext): SpanRecord | null {
+export function runEndSpan(a: RunAttrs, ctx: BuildContext): SpanRecord | null {
   const runId = validRunId(a.runId);
   if (runId === undefined) {
     ctx.counts.span += 1;
@@ -164,7 +173,7 @@ export function runEndSpan(a: RunAttrsV4, ctx: BuildContext): SpanRecord | null 
 }
 
 /** `step`: one sandbox lifetime, backdated from `startedAt` to `endedAt`. */
-export function stepSpan(a: StepAttrsV4, ctx: BuildContext): SpanRecord | null {
+export function stepSpan(a: StepAttrs, ctx: BuildContext): SpanRecord | null {
   const runId = validRunId(a.runId ?? a.run?.runId);
   if ((a.runId !== undefined && runId === undefined) || !(a.startedAt instanceof Date)) {
     ctx.counts.span += 1;
@@ -193,8 +202,18 @@ export function stepSpan(a: StepAttrsV4, ctx: BuildContext): SpanRecord | null {
   };
 }
 
-/** `generation`: one per step, numbers only. From the harness result it is marked evidence. */
-export function generationSpan(a: GenAttrsV4, ctx: BuildContext): SpanRecord | null {
+/**
+ * What `generation` reads. Wider than the seam's `GenAttrs` in two fields a run-less step's
+ * generation needs (request V4-2): its item key (`session.id`, like the step's), and no model,
+ * since only runs store one (`runs.model_id`). The seam's type is assignable to it.
+ */
+export type GenerationInput = Omit<GenAttrs, 'model'> & { model?: string; workItemKey?: string };
+
+/**
+ * `generation`: one per step, numbers only. From the harness result it is marked evidence. An
+ * absent or empty model is no model: the attribute is left out, not counted as a drop.
+ */
+export function generationSpan(a: GenerationInput, ctx: BuildContext): SpanRecord | null {
   const runId = validRunId(a.runId ?? a.run?.runId);
   if (a.runId !== undefined && runId === undefined) {
     ctx.counts.span += 1;
@@ -210,14 +229,14 @@ export function generationSpan(a: GenAttrsV4, ctx: BuildContext): SpanRecord | n
     end: at,
     attributes: guardAttributes(
       {
-        ...traceAttributes(ctx.environment, a.run, runId, undefined),
+        ...traceAttributes(ctx.environment, a.run, runId, a.workItemKey),
         ...observationAttributes('generation', 'DEFAULT', {
           step: a.stepId,
           turns: a.turns,
           source: a.source,
           trust: a.source === 'proxy' ? 'truth' : 'evidence',
         }),
-        'gen_ai.request.model': a.model,
+        'gen_ai.request.model': a.model === '' ? undefined : a.model,
         'gen_ai.usage.input_tokens': a.inputTokens,
         'gen_ai.usage.output_tokens': a.outputTokens,
         'gen_ai.usage.cache_read_input_tokens': a.cacheReadTokens,
@@ -251,7 +270,7 @@ function isTelemetryEvent(name: string): name is TelemetryEventName {
  * `factory` trace. A run-less event goes under the `factory` root even when it names a step, so
  * it never points at a span on another day's trace. An unknown event name drops the whole span.
  */
-export function eventSpan(a: EventAttrsV4, ctx: BuildContext): SpanRecord | null {
+export function eventSpan(a: EventAttrs, ctx: BuildContext): SpanRecord | null {
   const runId = validRunId(a.runId ?? a.run?.runId);
   if (!isTelemetryEvent(a.event) || (a.runId !== undefined && runId === undefined)) {
     ctx.counts.span += 1;

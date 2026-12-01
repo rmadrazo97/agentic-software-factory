@@ -8,7 +8,7 @@ import { StoreConflictError } from '@asf/api';
 export class StoreInputError extends Error {
   override readonly name = 'StoreInputError';
   constructor(
-    readonly code: 'log-entry' | 'brief' | 'pause-reason' | 'worker-id' | 'run' | 'step',
+    readonly code: 'log-entry' | 'brief' | 'pause-reason' | 'worker-id' | 'run' | 'step' | 'export' | 'week',
     message: string,
     options?: { cause?: unknown },
   ) {
@@ -34,15 +34,4 @@ export function mapPgError(e: unknown): unknown {
     return new StoreConflictError('unique', `unique constraint ${typeof constraint === 'string' ? constraint : ''}`);
   }
   return e;
-}
-
-/**
- * A wave-A placeholder (V4-0) for a v0.4 query V4-1 has not built yet. Every call rejects with it,
- * so a caller fails closed: no export, no prune, no redaction, no opaque ID.
- */
-export class StoreNotBuilt extends Error {
-  override readonly name = 'StoreNotBuilt';
-  constructor(readonly query: string) {
-    super(`store: ${query} is not built yet`);
-  }
 }

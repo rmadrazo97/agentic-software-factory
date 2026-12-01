@@ -1,7 +1,8 @@
 // inv-29: one refusal per key class; random `data` objects yield no unknown key.
+
+import { ATTRIBUTE_ALLOW_LIST, checkValue } from '@asf/seams';
 import { describe, expect, it } from 'vitest';
-import { ATTRIBUTE_ALLOW_LIST } from './allow-list.js';
-import { checkValue, emptyDropCounts, guardAttributes, guardResource } from './guard.js';
+import { emptyDropCounts, guardAttributes, guardResource } from './guard.js';
 
 const UUID = '6a1f0c3e-2b4d-4e5f-8a9b-0c1d2e3f4a5b';
 

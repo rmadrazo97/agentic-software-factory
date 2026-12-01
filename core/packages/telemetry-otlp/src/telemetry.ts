@@ -2,17 +2,26 @@
 // buffer them; they never throw and never touch the network (telemetry invariant 3). `flush` sends
 // the buffer as one OTLP/HTTP protobuf body built by OpenTelemetry's own serializer, with a resource
 // the adapter builds itself: `service.name` and `deployment.environment.name`, nothing else.
-import { type Clock, systemClock } from '@asf/seams';
+import {
+  type Clock,
+  ENVIRONMENTS,
+  type Environment,
+  type EventAttrs,
+  type FlushResult,
+  type RunAttrs,
+  type StepAttrs,
+  systemClock,
+  type Telemetry,
+} from '@asf/seams';
 import { ProtobufTraceSerializer } from '@opentelemetry/otlp-transformer';
-import { ENVIRONMENTS, type Environment } from './allow-list.js';
 import { DEFAULT_SERVICE_NAME } from './config.js';
 import { type Attributes, type DropCounts, emptyDropCounts, guardResource } from './guard.js';
 import { checkHeaders, checkTracesUrl, OTLP_TIMEOUT_MS, OtlpConfigError, postTraces } from './post.js';
-import type { EventAttrsV4, ExportingTelemetry, GenAttrsV4, RunAttrsV4, StepAttrsV4 } from './proposed-contract.js';
 import {
   type BuildContext,
   eventSpan,
   factoryRootSpan,
+  type GenerationInput,
   generationSpan,
   runEndSpan,
   runRootSpan,
@@ -96,7 +105,7 @@ export function serialize(spans: readonly SpanRecord[], resource: WireSpan['reso
   return body;
 }
 
-export class OtlpTelemetry implements ExportingTelemetry {
+export class OtlpTelemetry implements Telemetry {
   readonly #url: URL;
   readonly #headers: Record<string, string>;
   readonly #environment: Environment;
@@ -153,19 +162,20 @@ export class OtlpTelemetry implements ExportingTelemetry {
     }
   }
 
-  startRun(a: RunAttrsV4): void {
+  startRun(a: RunAttrs): void {
     this.#add((ctx) => runRootSpan(a, ctx));
   }
-  step(a: StepAttrsV4): void {
+  step(a: StepAttrs): void {
     this.#add((ctx) => stepSpan(a, ctx));
   }
-  generation(a: GenAttrsV4): void {
+  /** Takes the seam's `GenAttrs`, or a run-less step's generation (`GenerationInput`). */
+  generation(a: GenerationInput): void {
     this.#add((ctx) => generationSpan(a, ctx));
   }
-  event(a: EventAttrsV4): void {
+  event(a: EventAttrs): void {
     this.#add((ctx) => eventSpan(a, ctx));
   }
-  endRun(a: RunAttrsV4): void {
+  endRun(a: RunAttrs): void {
     this.#add((ctx) => runEndSpan(a, ctx));
   }
 
@@ -175,7 +185,7 @@ export class OtlpTelemetry implements ExportingTelemetry {
    * spans sent and rejected (by the backend, or dropped here when the buffer was full); rejects
    * with `ExportFailed` only. An empty buffer sends nothing and opens no connection.
    */
-  async flush(): Promise<{ sent: number; rejected: number }> {
+  async flush(): Promise<FlushResult> {
     const batch = this.#buffer;
     const overflow = this.#overflow;
     this.#buffer = [];

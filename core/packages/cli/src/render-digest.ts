@@ -1,0 +1,88 @@
+// Plain-text views of v0.4's observation outputs: the weekly digest (plan-v0.4 §3.2) and the
+// export line of `status` (3.1 step 8). The digest holds fixed fields only (no title, no person),
+// but every string is still cleaned before it reaches the terminal.
+import { type ActionOutput, DIGEST_FOOTER, HEARTBEAT_NUMBERS, type HeartbeatRow } from '@asf/api';
+import { formatAge, line } from './render.js';
+
+type DigestOutput = ActionOutput<'digest'>;
+
+/** A heartbeat value in its number's unit; null (not measured, or counts only) is `-`. */
+export function formatHeartbeatValue(r: HeartbeatRow): string {
+  if (r.value === null) return '-';
+  switch (HEARTBEAT_NUMBERS[r.n].unit) {
+    case 'count':
+      return String(Math.round(r.value));
+    case 'hours':
+      return `${r.value.toFixed(1)} h`;
+    case 'ratio':
+      return `${Math.round(r.value * 100)}%`;
+    case 'usd':
+      return `$${r.value.toFixed(2)}`;
+  }
+}
+
+function day(iso: string, offsetMs = 0): string {
+  return new Date(Date.parse(iso) + offsetMs).toISOString().slice(0, 10);
+}
+
+function plural(n: number, one: string, many = `${one}s`): string {
+  return `${n} ${n === 1 ? one : many}`;
+}
+
+/**
+ * The digest as the CLI prints it: the window, the heartbeat block (every number with its count),
+ * "Needs you" (three rows at most, then a count), limit failures, refusals by check, `unverified`
+ * as a count, the export backlog when it is not zero, and delivery's footer, always.
+ */
+export function renderDigest(d: DigestOutput): string {
+  const w = d.window;
+  const out: string[] = [];
+  const flags = [
+    w.weeks === 4 ? 'heartbeat over 4 weeks (few events this week)' : '',
+    w.countsOnly ? 'counts only' : '',
+    w.early ? 'early weeks' : '',
+  ].filter(Boolean);
+  // `end` is exclusive (the next Monday): the last day shown is the Sunday before it.
+  out.push(`Digest ${w.week} (${day(w.start)} to ${day(w.end, -1)})${flags.length ? `: ${flags.join('; ')}` : ''}`);
+  out.push('');
+
+  out.push('Heartbeat');
+  if (d.heartbeat.length === 0) out.push('  none');
+  const labelWidth = Math.max(0, ...d.heartbeat.map((r) => r.label.length));
+  for (const r of d.heartbeat) {
+    const value = formatHeartbeatValue(r).padStart(8);
+    const note = r.note ? `  ${r.note}` : '';
+    out.push(`  ${r.n}  ${r.label.padEnd(labelWidth)}  ${value}  (${plural(r.count, 'event')})${note}`);
+  }
+  out.push('');
+
+  out.push('Needs you');
+  if (d.needsYou.length === 0) out.push('  nothing');
+  for (const r of d.needsYou) {
+    out.push(`  ${(r.key ?? '-').padEnd(9)} ${line(r.app)}  ${r.kind}  ${plural(r.ageDays, 'day')}`);
+  }
+  if (d.needsYouMore > 0) out.push(`  ${d.needsYouMore} more: factory needs-you`);
+
+  if (d.limitFailures.length > 0) {
+    out.push('', 'Runs failed at a limit');
+    for (const f of d.limitFailures) {
+      out.push(`  ${f.key.padEnd(9)} ${line(f.app)}  ${f.branch ? `branch ${line(f.branch)}` : 'no branch'}`);
+    }
+  }
+
+  if (d.refusals.length > 0) {
+    out.push('', 'Refusals by check');
+    const width = Math.max(...d.refusals.map((r) => r.check.length));
+    for (const r of d.refusals) out.push(`  ${r.check.padEnd(width)}  ${r.count}`);
+  }
+
+  out.push('');
+  out.push(`unverified: ${d.unverified}`);
+  if (d.export.backlog > 0) {
+    const oldest = d.export.oldestAgeSeconds === null ? '' : `, oldest unsent ${formatAge(d.export.oldestAgeSeconds)}`;
+    out.push(`export backlog: ${plural(d.export.backlog, 'row')}${oldest}${d.export.on ? '' : ' (export off)'}`);
+  }
+  out.push('');
+  out.push(DIGEST_FOOTER);
+  return out.join('\n');
+}

@@ -16,8 +16,7 @@
 //   rows lost since its first row, so the rows of every loss row sum to everything lost.
 // - The cursor never moves backwards, and an empty batch (nothing after the cursor, or export
 //   off) moves it to the bound so it follows the log.
-import type { ExportFailureStatus } from './proposed-contract.js';
-import { ExportFailed } from './proposed-contract.js';
+import { ExportFailed, type ExportFailureStatus } from '@asf/seams';
 
 export const EXPORT_BATCH_ROWS = 500;
 export const EXPORT_TICK_MS = 30_000;
