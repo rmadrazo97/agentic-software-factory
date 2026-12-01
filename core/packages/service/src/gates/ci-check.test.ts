@@ -113,6 +113,72 @@ describe('runCiCheck', () => {
     expect(await rules()).toEqual(['github:rulesets:branch-app-bypass']);
   });
 
+  describe('decision 75: rule 2 per the reviews mark', () => {
+    /** Relaxed by the client: no review; a pull request, checks, force-push and deletion blocks kept. */
+    const RELAXED = {
+      requiresPR: true,
+      approvals: 0,
+      codeOwnerReview: false,
+      appCanBypass: false,
+      requiredChecks: ['ci'],
+      blocksForcePush: true,
+      blocksDeletion: true,
+    };
+    const marked = async (reviews?: 'required' | 'optional') =>
+      (await runCiCheck({ forge, repo, owner: owner(), ...(reviews ? { reviews } : {}) })).failures.map(
+        (x) => `${x.file}:${x.rule}`,
+      );
+
+    it('unmarked (or required): a repo without required reviews fails as before', async () => {
+      forge.setBranchRules(repo, 'main', RELAXED);
+      const want = ['github:rulesets:branch-approvals', 'github:rulesets:branch-code-owner-review'];
+      expect(await marked()).toEqual(want);
+      expect(await marked('required')).toEqual(want);
+    });
+
+    it('optional: no required review passes; the standard rules pass too', async () => {
+      forge.setBranchRules(repo, 'main', RELAXED);
+      expect(await marked('optional')).toEqual([]);
+      forge.setBranchRules(repo, 'main', { ...RELAXED, approvals: 1, codeOwnerReview: true });
+      expect(await marked('optional')).toEqual([]);
+    });
+
+    it('optional: status checks, the force-push and deletion blocks, a pull request and no bypass stay required', async () => {
+      forge.setBranchRules(repo, 'main', {
+        ...RELAXED,
+        requiresPR: false,
+        requiredChecks: [],
+        blocksForcePush: false,
+        blocksDeletion: null,
+        appCanBypass: true,
+      });
+      expect(await marked('optional')).toEqual([
+        'github:rulesets:branch-requires-pr',
+        'github:rulesets:branch-required-checks',
+        'github:rulesets:branch-force-push',
+        'github:rulesets:branch-deletion',
+        'github:rulesets:branch-app-bypass',
+      ]);
+      // A forge that does not say (no fields, unreadable checks) fails closed.
+      const { blocksForcePush: _f, blocksDeletion: _d, ...silent } = RELAXED;
+      forge.setBranchRules(repo, 'main', { ...silent, requiredChecks: null });
+      expect(await marked('optional')).toEqual([
+        'github:rulesets:branch-required-checks',
+        'github:rulesets:branch-force-push',
+        'github:rulesets:branch-deletion',
+      ]);
+    });
+
+    it('optional: CODEOWNERS must still name the owner', async () => {
+      forge.setBranchRules(repo, 'main', RELAXED);
+      await forge.pushAs(repo, 'main', { authorId: forge.owner.id, files: { '.github/CODEOWNERS': '* @someone\n' } });
+      expect(await marked('optional')).toEqual([
+        '.github/CODEOWNERS:codeowners-owner',
+        '.github/CODEOWNERS:codeowners-other-owner',
+      ]);
+    });
+  });
+
   it('rule 2: CODEOWNERS missing, or not `* @owner`', async () => {
     const none = fakeRepo(forge.owner.login);
     await forge.addRepo(none, { 'README.md': 'x\n' });
@@ -248,6 +314,45 @@ d('Gates.ciCheck', () => {
     expect(after).toMatchObject({ passed: false, treeSha: EMPTY_TREE_SHA });
     expect(after.failures.map((f) => f.rule)).toContain('codeowners-owner');
     expect(probes).toBe(2);
+    await h.forge.cleanup();
+  });
+
+  it('decision 75: the mark is in the key; a repo relaxed but no longer marked fails at once', async () => {
+    const h = await makeHarness(db.store);
+    // Past any pass an earlier test stored under the same key.
+    h.clock.advance(3 * CI_CHECK_TTL_MS.pass);
+    const current = h.config.current;
+    if (!current) throw new Error('no config');
+    const mark = (reviews?: 'optional') => {
+      h.config.current = {
+        ...current,
+        policy: { ...current.policy, apps: { 'my-app': { triggers: ['request'], ...(reviews ? { reviews } : {}) } } },
+      };
+    };
+    h.forge.setBranchRules(h.repo, 'main', {
+      requiresPR: true,
+      approvals: 0,
+      codeOwnerReview: false,
+      appCanBypass: false,
+      requiredChecks: ['ci'],
+      blocksForcePush: true,
+      blocksDeletion: true,
+    });
+    expect((await h.ctx.gates.ciCheck('my-app')).failures.map((f) => f.rule)).toEqual([
+      'branch-approvals',
+      'branch-code-owner-review',
+    ]);
+    mark('optional');
+    expect(await h.ctx.gates.ciCheck('my-app')).toMatchObject({ passed: true, failures: [] });
+    const head = (await h.forge.defaultBranch(h.repo)).sha;
+    const { gitDir } = await h.forge.mirror(h.repo);
+    const plain = await ciCheckKey(gitDir, head, EMPTY_TREE_SHA);
+    const optional = await ciCheckKey(gitDir, head, EMPTY_TREE_SHA, 'optional');
+    expect(optional).not.toBe(plain);
+    expect(await ciCheckKey(gitDir, head, EMPTY_TREE_SHA, 'required')).toBe(plain);
+    // The mark removed within the pass TTL: the cached pass is not reused.
+    mark();
+    expect(await h.ctx.gates.ciCheck('my-app')).toMatchObject({ passed: false });
     await h.forge.cleanup();
   });
 

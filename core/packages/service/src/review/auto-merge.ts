@@ -10,10 +10,19 @@
 // as `merge.auto {merged: false, refusals, blockers}`; a merge as `merge.auto {merged: true}` beside
 // its `merge.decision` row (actor `service`). With the switch off, nothing here runs and nothing is
 // logged: report-only exactly as v0.5 (inv-43). Every other tier stays report-only.
+// Decision 75: the switch acts only on a repo every judging Policy marks `apps.<name>.reviews:
+// optional`. On any other repo a candidate stays report-only: one `merge.auto` refusal,
+// `reviews-required` alone (expected, not an error), and no fact is read.
 import type { AutoMergeRefusal, EffectiveConfig, Run, WorkItem } from '@asf/api';
 import type { BranchRules, Pr, Repo, Review } from '@asf/seams';
 import { type AutoMergeReport, notBuiltAutoMergeReport, type ServiceContext } from '../context.js';
-import { type AutoMergeFacts, autoMergeRefusals, autoMergeSwitch, isLowestTier } from '../gates/auto-merge.js';
+import {
+  type AutoMergeFacts,
+  autoMergeRefusals,
+  autoMergeSwitch,
+  isLowestTier,
+  reviewsOptional,
+} from '../gates/auto-merge.js';
 import { joinReports } from '../gates/automerge.js';
 import { readDiff } from './diff.js';
 import { hasMergeHook, neverMerged, storedTier, tryMerge } from './merge.js';
@@ -65,6 +74,10 @@ export async function tryAutoMerge(
   }
   if (!autoMergeSwitch(configs)) return 'off';
   if (!isLowestTier(run)) return 'not-candidate';
+  if (!reviewsOptional(configs, run.app)) {
+    await logRefused(ctx, run, pr.headSha, ['reviews-required'], notBuiltAutoMergeReport(), logOnce);
+    return 'refused';
+  }
 
   const facts = await readFacts(ctx, m);
   const refusals = autoMergeRefusals(facts);
@@ -150,6 +163,8 @@ async function readFacts(ctx: ServiceContext, m: AutoMergeRequest): Promise<Read
     all,
     files: pr.files,
     prAuthorId: pr.authorId,
+    // Only a marked repo reaches here (`tryAutoMerge`).
+    reviewsOptional: true,
     rules,
     reviews,
     // §11 has CODEOWNERS name the configured owner alone: only their approval is a code owner's.

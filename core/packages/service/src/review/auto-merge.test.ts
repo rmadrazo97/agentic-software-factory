@@ -5,6 +5,10 @@
 //   every blocker refuses, read again right before the merge (no-owner, non-member, below-ship,
 //   code health, the branch's reviews, green CI on the head, the head unchanged since the checks,
 //   a pause or an app kill); higher tiers stay report-only; the factory's own files never merge.
+// - Decision 75: "on" acts only on a repo the Policy marks `apps.<name>.reviews: optional` (the
+//   tests under "on" mark it). An unmarked repo stays report-only: `merge.auto` refused
+//   `reviews-required` alone, once, under any rules; a marked repo whose branch lost §11's other
+//   guards (status checks, force-push and deletion blocks) is refused `branch-rules`.
 import { CODE_HEALTH_STATUS, DIFF_COVERAGE_STATUS, type EffectiveAutoMerge, type Store } from '@asf/api';
 import type { BranchRules } from '@asf/seams';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
@@ -19,13 +23,18 @@ const DOCS: EffectiveAutoMerge = { apps: null, paths: ['docs/**'], maxLines: 50,
 const ON: EffectiveAutoMerge = { ...DOCS, mode: 'low-risk' };
 const DOCS_CHANGE = { 'docs/guide.md': '# Guide\n\nRun `export --json`.\n' };
 const ALL_GREEN = { 'ci/test': 'success', [DIFF_COVERAGE_STATUS]: 'success', [CODE_HEALTH_STATUS]: 'success' } as const;
-/** A branch whose rules need no approval (the App still cannot bypass them). */
+/**
+ * A branch whose rules need no approval (the App still cannot bypass them), as a review-optional
+ * repo keeps them (decision 75): required checks, force-push and deletion blocked.
+ */
 const NO_REVIEW: BranchRules = {
   requiresPR: true,
   approvals: 0,
   codeOwnerReview: false,
   appCanBypass: false,
-  requiredChecks: [],
+  requiredChecks: ['ci/test'],
+  blocksForcePush: true,
+  blocksDeletion: true,
 };
 
 d('decision 68: the auto-merge switch', () => {
@@ -75,10 +84,14 @@ d('decision 68: the auto-merge switch', () => {
     await h.forge.cleanup();
   });
 
-  function setPolicy(autoMerge: EffectiveAutoMerge | null) {
+  /** The Policy's auto-merge block, and (decision 75) whether it marks the app review-optional. */
+  function setPolicy(autoMerge: EffectiveAutoMerge | null, reviews: 'optional' | null = 'optional') {
     const current = h.config.current;
     if (!current) throw new Error('no config');
-    h.config.current = effectiveConfig(h.repo, current.commit, { autoMerge });
+    h.config.current = effectiveConfig(h.repo, current.commit, {
+      autoMerge,
+      apps: { [APP]: { triggers: ['request'], ...(reviews ? { reviews } : {}) } },
+    });
   }
 
   function setChecks(head: string, checks: Record<string, 'success' | 'failure' | 'neutral' | 'pending'>) {
@@ -349,6 +362,21 @@ d('decision 68: the auto-merge switch', () => {
       expect(await autoRows(run.id)).toEqual([]);
     });
 
+    it('decision 75: a marked repo whose branch lost a guard §11 keeps there: branch-rules', async () => {
+      h.forge.setBranchRules(h.repo, 'main', { ...NO_REVIEW, requiredChecks: [] });
+      const { run } = await reviewed();
+      await tick();
+      expect((await refusedWith(run.id)).refusals).toEqual(['branch-rules']);
+      h.forge.setBranchRules(h.repo, 'main', { ...NO_REVIEW, blocksForcePush: false });
+      await tick();
+      h.forge.setBranchRules(h.repo, 'main', { ...NO_REVIEW, blocksDeletion: undefined });
+      await tick();
+      expect(h.forge.merges).toEqual([]);
+      relax();
+      await tick();
+      expect(h.forge.merges).toHaveLength(1);
+    });
+
     it("the owner's approval still merges as the owner's act", async () => {
       const { run } = await reviewed();
       h.forge.addReview(h.repo, run.prNumber as number, {
@@ -361,6 +389,54 @@ d('decision 68: the auto-merge switch', () => {
       const [merge] = await events(run.id, 'merge.decision');
       expect(merge?.actor).toMatch(/^person:/);
       expect(await autoRows(run.id)).toEqual([]);
+    });
+  });
+
+  describe('decision 75: on, the repo not marked review-optional', () => {
+    beforeEach(() => {
+      h.forge.mergeGuard = false;
+      setPolicy(ON, null);
+    });
+
+    it('stays report-only under any rules: refused reviews-required alone, once; nothing merges', async () => {
+      relax();
+      const { run } = await reviewed();
+      for (let i = 0; i < 5; i += 1) await tick();
+      expect(h.forge.merges).toEqual([]);
+      expect(await prState(run.prNumber)).toBe('open');
+      expect(await autoRows(run.id)).toEqual([
+        {
+          mode: 'low-risk',
+          merged: false,
+          headSha: run.headSha,
+          refusals: ['reviews-required'],
+          blockers: [],
+          mergeSha: null,
+        },
+      ]);
+      // Report-only: the switch reads no merge-time facts (no `automerge.report` at merge).
+      expect((await events(run.id, 'automerge.report')).map((e) => (e.data as { at: string }).at)).toEqual(['tier']);
+      expect(await db.store.getRun(run.id)).toMatchObject({ state: 'waiting', waitKind: 'review' });
+    });
+
+    it('a mark removed after the tier: refused reviews-required; the owner still merges by approval', async () => {
+      setPolicy(ON, 'optional');
+      h.forge.setBranchRules(h.repo, 'main', { ...NO_REVIEW, approvals: 1, codeOwnerReview: true });
+      const { run } = await reviewed();
+      setPolicy(ON, null);
+      relax();
+      await tick();
+      expect(h.forge.merges).toEqual([]);
+      expect((await refusedWith(run.id)).refusals).toEqual(['reviews-required']);
+      h.forge.addReview(h.repo, run.prNumber as number, {
+        authorId: h.forge.owner.id,
+        state: 'approved',
+        commitSha: run.headSha as string,
+      });
+      await tick();
+      expect(await db.store.getRun(run.id)).toMatchObject({ state: 'done' });
+      const [merge] = await events(run.id, 'merge.decision');
+      expect(merge?.actor).toMatch(/^person:/);
     });
   });
 });

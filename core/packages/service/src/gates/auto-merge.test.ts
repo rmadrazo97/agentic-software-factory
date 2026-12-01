@@ -1,5 +1,6 @@
 // Decision 68's pure rules: the switch, the lowest tier, the branch's reviews and every refusal.
-// One case per reason; every case starts from facts that merge and changes one.
+// One case per reason; every case starts from facts that merge and changes one. Decision 75: the
+// facts that merge are on a repo marked review-optional with the relaxed rules §11 accepts there.
 import { AUTO_MERGE_REFUSALS, CODE_HEALTH_STATUS, type EffectiveConfig } from '@asf/api';
 import type { BranchRules, Review } from '@asf/seams';
 import { describe, expect, it } from 'vitest';
@@ -10,19 +11,24 @@ import {
   autoMergeSwitch,
   isLowestTier,
   protectedPathHits,
+  relaxedRulesHold,
   reviewsMet,
+  reviewsOptional,
 } from './auto-merge.js';
 
 const HEAD = 'a'.repeat(40);
 const OTHER = 'b'.repeat(40);
 const OWNER = 1001;
 const APP_BOT = 9;
+/** Decision 75: a review-optional repo's rules (no review; checks, force-push and deletion kept). */
 const OPEN: BranchRules = {
   requiresPR: true,
   approvals: 0,
   codeOwnerReview: false,
   appCanBypass: false,
-  requiredChecks: [],
+  requiredChecks: ['ci/test'],
+  blocksForcePush: true,
+  blocksDeletion: true,
 };
 
 function config(mode?: string): EffectiveConfig {
@@ -48,6 +54,7 @@ function facts(over: Partial<AutoMergeFacts> = {}): AutoMergeFacts {
     ],
     files: ['docs/guide.md'],
     prAuthorId: APP_BOT,
+    reviewsOptional: true,
     rules: OPEN,
     reviews: [],
     codeOwnerIds: new Set([OWNER]),
@@ -102,6 +109,32 @@ describe('decision 68: the switch', () => {
       'docs/AGENTS.md',
       'package.json',
     ]);
+  });
+});
+
+describe('decision 75: review-optional repos', () => {
+  const marked = (reviews?: string, app = 'shop') =>
+    ({ policy: { apps: { [app]: { triggers: ['request'], ...(reviews ? { reviews } : {}) } } } }) as unknown as EffectiveConfig;
+
+  it('a repo is review-optional only when every judging Policy marks it', () => {
+    expect(reviewsOptional([marked('optional')], 'shop')).toBe(true);
+    expect(reviewsOptional([marked('optional'), marked('optional')], 'shop')).toBe(true);
+    expect(reviewsOptional([marked()], 'shop')).toBe(false);
+    expect(reviewsOptional([marked('required')], 'shop')).toBe(false);
+    expect(reviewsOptional([marked('optional'), marked()], 'shop')).toBe(false);
+    expect(reviewsOptional([marked('optional'), null], 'shop')).toBe(false);
+    expect(reviewsOptional([marked('optional', 'other')], 'shop')).toBe(false);
+    expect(reviewsOptional([marked('yes')], 'shop')).toBe(false);
+    expect(reviewsOptional([], 'shop')).toBe(false);
+  });
+
+  it('the relaxed rules keep a pull request, status checks, and force-push and deletion blocks', () => {
+    expect(relaxedRulesHold(OPEN)).toBe(true);
+    expect(relaxedRulesHold({ ...OPEN, requiresPR: false })).toBe(false);
+    expect(relaxedRulesHold({ ...OPEN, requiredChecks: [] })).toBe(false);
+    expect(relaxedRulesHold({ ...OPEN, requiredChecks: null })).toBe(false);
+    expect(relaxedRulesHold({ ...OPEN, blocksForcePush: false })).toBe(false);
+    expect(relaxedRulesHold({ ...OPEN, blocksDeletion: undefined })).toBe(false);
   });
 });
 
@@ -193,6 +226,29 @@ describe('decision 68: every refusal', () => {
     ['rules unreadable', { rules: null }, ['reviews-required', 'branch-rules']],
     ['the App can bypass', { rules: { ...OPEN, appCanBypass: true } }, ['reviews-required', 'branch-rules']],
     ['bypass unknown', { rules: { ...OPEN, appCanBypass: null } }, ['reviews-required', 'branch-rules']],
+    // Decision 75: an unmarked repo stays report-only, whatever its rules.
+    ['the repo not marked review-optional', { reviewsOptional: false }, ['reviews-required']],
+    [
+      'not marked, standard rules',
+      { reviewsOptional: false, rules: { ...OPEN, approvals: 1, codeOwnerReview: true } },
+      ['reviews-required'],
+    ],
+    // A marked repo keeps §11's other guards.
+    ['marked, no pull request required', { rules: { ...OPEN, requiresPR: false } }, ['branch-rules']],
+    ['marked, no required status check', { rules: { ...OPEN, requiredChecks: [] } }, ['branch-rules']],
+    ['marked, required checks unknown', { rules: { ...OPEN, requiredChecks: null } }, ['branch-rules']],
+    ['marked, force-push allowed', { rules: { ...OPEN, blocksForcePush: false } }, ['branch-rules']],
+    ['marked, deletion not said', { rules: { ...OPEN, blocksDeletion: null } }, ['branch-rules']],
+    [
+      'marked, the forge says nothing of force-push or deletion',
+      { rules: { ...OPEN, blocksForcePush: undefined, blocksDeletion: undefined } },
+      ['branch-rules'],
+    ],
+    [
+      'marked, but the ruleset still wants the owner',
+      { rules: { ...OPEN, approvals: 1, codeOwnerReview: true } },
+      ['reviews-required'],
+    ],
     ['the head moved after the checks', { now: { headSha: OTHER, mergeable: true, state: 'open' } }, ['head-moved']],
     [
       'the stored head is not the checked one',
