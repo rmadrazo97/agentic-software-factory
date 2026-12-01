@@ -185,7 +185,8 @@
       "id": "15",
       "name": "End to end",
       "wave": "3",
-      "status": "in-progress"
+      "status": "done",
+      "tests": 21
     },
     {
       "id": "16",
@@ -197,7 +198,7 @@
       "id": "R",
       "name": "Code review and fixes",
       "wave": "4",
-      "status": "todo"
+      "status": "in-progress"
     },
     {
       "id": "M",
