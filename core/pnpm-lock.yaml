@@ -423,6 +423,9 @@ importers:
       '@asf/store':
         specifier: workspace:*
         version: link:../store
+      '@asf/telemetry-otlp':
+        specifier: workspace:*
+        version: link:../telemetry-otlp
       fastify:
         specifier: 'catalog:'
         version: 5.12.8

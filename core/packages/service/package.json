@@ -34,6 +34,7 @@
     "@asf/seams": "workspace:*",
     "@asf/spec": "workspace:*",
     "@asf/store": "workspace:*",
+    "@asf/telemetry-otlp": "workspace:*",
     "fastify": "catalog:",
     "tar-stream": "catalog:",
     "yaml": "catalog:",

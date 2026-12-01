@@ -16,10 +16,16 @@ import {
   type StepReport,
   type Store,
 } from '@asf/api';
-import type { Clock } from '@asf/seams';
+import type { Clock, Telemetry } from '@asf/seams';
 import type { FakeClaudeBehaviour } from '@asf/seams/fakes';
 import { FakeForge, FakeHarness, FakeIdp, FakeSandbox, fakeSeatRoute } from '@asf/seams/fakes';
-import { parseServiceConfig, type RunningService, type ServiceLogger, startService } from '@asf/service';
+import {
+  parseServiceConfig,
+  type RunningService,
+  type ServiceLogger,
+  startService,
+  telemetryFromEnv,
+} from '@asf/service';
 import { openStore } from '@asf/store';
 import { type Database, freshDatabase } from './db.js';
 import { corePackFiles, lockText, publishPack } from './pack.js';
@@ -151,6 +157,11 @@ export interface WorldOptions extends FactoryOptions {
   packFiles?: Record<string, string>;
   /** v0.3 §3.6: an `oauth` block naming a loopback fake IdP (the MCP door's owner sessions). */
   oauth?: boolean;
+  /**
+   * v0.4: the `OTEL_*` variables the service is started with (as `main` reads them), e.g. the
+   * collector fake's endpoint. Absent: no endpoint, export off.
+   */
+  otelEnv?: Record<string, string>;
 }
 
 /** The identity App's client ID the fake IdP registers (never the factory App's `Iv1.e2e`). */
@@ -163,6 +174,8 @@ export interface StartOverrides {
   store?: Store;
   /** New loopback ports (a crashed process may still hold the old ones in this test process). */
   freshPorts?: boolean;
+  /** v0.4: the `OTEL_*` variables for this start (default the world's `otelEnv`). */
+  otelEnv?: Record<string, string>;
 }
 
 export class World {
@@ -178,6 +191,8 @@ export class World {
   readonly app = APP;
   svc!: RunningService;
   client!: ApiClient;
+  /** v0.4: the trace exporter of the last start (`noopTelemetry` without `otelEnv`). */
+  telemetry!: Telemetry;
   home!: string;
   private services: RunningService[] = [];
   private cleanups: (() => Promise<unknown>)[] = [];
@@ -244,6 +259,9 @@ export class World {
   async start(o: StartOverrides = {}): Promise<RunningService> {
     if (o.sandbox) this.sandbox = o.sandbox;
     if (o.freshPorts) this.ports = { api: await freePort() };
+    // v0.4 §3.1 step 9: the adapter by environment, exactly as `main` chooses it.
+    const otlp = telemetryFromEnv(o.otelEnv ?? this.opts.otelEnv ?? {}, { environment: 'local' });
+    this.telemetry = otlp.telemetry;
     const config = parseServiceConfig({
       controlRepo: this.repo,
       owner: o.owner ?? { ...OWNER },
@@ -259,6 +277,7 @@ export class World {
       slackApiTokenPath: join(this.home, LOCAL_FILES.slackApiToken),
       workerId: 'asf-e2e',
       ...(this.idp ? { oauth: { issuer: this.idp.issuer, clientId: OAUTH_CLIENT_ID, mode: 'direct' } } : {}),
+      telemetry: otlp.settings,
     });
     const svc = await startService(
       config,
@@ -267,6 +286,7 @@ export class World {
         sandbox: this.sandbox,
         harness: this.harness,
         route: fakeSeatRoute,
+        telemetry: otlp.telemetry,
         clock: this.clock,
         hostEnv: o.hostEnv ?? this.opts.hostEnv ?? { PATH: '/usr/bin:/bin', HOME: this.home },
       },

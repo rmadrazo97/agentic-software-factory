@@ -157,7 +157,7 @@ export interface SpecApi {
    * `load` applies (so the rows equal the service's `EffectiveConfig`). Local and pure, like
    * `load`: the CLI runs it on the person's checkout; `service.yaml` and the `OTEL_*` variables
    * are never read. `target` keeps the rows whose `path` equals it or starts with `<target>.` or
-   * `<target>/` (e.g. `agent/build`, `policy.ceilings`); absent, every row. Invalid files answer
+   * `<target>/` or `<target>[` (e.g. `agent/build`, `policy.ceilings`, `policy.areas`); absent, every row. Invalid files answer
    * their problems, as `load` would.
    */
   explain(files: ReadonlyMap<string, Buffer | null>, target?: string, opts?: ExplainOptions): ExplainResult;
@@ -166,8 +166,12 @@ export interface SpecApi {
 /** `SpecApi.explain` options. The control repo resolves `repo: .`; pack policies take origin `pack`. */
 export interface ExplainOptions {
   controlRepo?: Repo;
-  /** The locked pack's policies, when the caller fetched them (otherwise pack rows are absent). */
-  packPolicies?: readonly PolicySpec[];
+  /**
+   * The locked pack's policies, when the caller fetched them (otherwise pack rows are absent). A
+   * list is combined as the listed `core:<name>` policies; a map by name (`loadPack(...).policies`,
+   * request V4-3) is looked up like `load` does, and a listed name missing from it is refused.
+   */
+  packPolicies?: readonly PolicySpec[] | ReadonlyMap<string, PolicySpec>;
 }
 
 /** A JSON value an explain row may show: a scalar or a list of scalars (no nested text blocks). */

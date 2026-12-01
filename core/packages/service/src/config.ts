@@ -179,6 +179,13 @@ export const ServiceConfigSchema = z
       .optional(),
     // v0.3 §3.5: the pack cache (files keyed by content hash; rebuilt from the forge).
     packCacheDir: absPath.optional(),
+    // v0.4 §3.1 step 9: whether trace export is on and the environment it names. Set by `main`
+    // from the standard `OTEL_*` variables (`wiring.ts`), never from `service.yaml`
+    // (`loadServiceConfig` refuses the key): no endpoint, header or key is ever held here.
+    telemetry: z
+      .object({ enabled: z.boolean(), environment: z.enum(['production', 'pilot', 'local']).optional() })
+      .strict()
+      .optional(),
     // Spike S3 (plan-v0.3 §12): each answer overridable; absent keeps the safer default.
     spikeS3: z
       .object({ settingsMayLoadMidRun: z.boolean().optional(), mcpAuthMode: z.enum(MCP_AUTH_MODES).optional() })
@@ -280,6 +287,14 @@ export async function loadServiceConfig(path: string, home: string = homedir()):
     throw new ServiceConfigError('yaml', 'service config is not valid YAML');
   }
   if (raw === null || typeof raw !== 'object') throw new ServiceConfigError('invalid', 'service config is empty');
+  // v0.4 §3.1 step 9: export is configured by the standard `OTEL_*` variables only (no config block).
+  if (Object.hasOwn(raw, 'telemetry')) {
+    throw new ServiceConfigError(
+      'invalid',
+      'service config invalid: telemetry (export is set by the OTEL_* variables, not service.yaml)',
+      ['telemetry'],
+    );
+  }
   const withDefaults = {
     apiTokenPath: join(home, LOCAL_FILES.apiToken),
     slackApiTokenPath: join(home, LOCAL_FILES.slackApiToken),

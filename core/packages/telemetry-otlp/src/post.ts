@@ -122,7 +122,7 @@ export interface PostOptions {
 /**
  * Posts one body. Resolves with the backend's rejected-span count on 2xx; rejects with
  * `ExportFailed` otherwise. A 3xx is never followed: it fails with its status and the retry rule
- * decides (cursor.ts), so a redirect sends nothing anywhere else.
+ * decides (the service's `observe/export-cursor.ts`), so a redirect sends nothing anywhere else.
  */
 export async function postTraces(body: Uint8Array, opts: PostOptions): Promise<{ rejected: number }> {
   const ctl = new AbortController();

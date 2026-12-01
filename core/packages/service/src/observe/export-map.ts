@@ -52,7 +52,7 @@ function isOutcome(v: unknown): v is Outcome {
   return (TERMINAL_OUTCOMES as readonly unknown[]).includes(v);
 }
 
-/** The run's fixed columns as the seam names them. `requesterId` is the opaque ID, or empty. */
+/** The run's fixed columns as the seam names them. `requesterId` is the opaque ID, or absent. */
 export async function runFields(run: ExportRunColumns, ctx: MapContext): Promise<RunFields> {
   const requesterId = await ctx.personId(run.requesterForgeId);
   return {
@@ -66,9 +66,9 @@ export async function runFields(run: ExportRunColumns, ctx: MapContext): Promise
     providerPlan: `${PROVIDER}/${run.route}`,
     appCommit: run.appCommit,
     factoryCommit: run.factoryCommit,
-    // Not the owner: no opaque ID exists, so no ID is passed (the adapter's guard drops the empty
-    // value; `user.id` is never a forge ID or login, invariant 31).
-    requesterId: requesterId ?? '',
+    // Not the owner: no opaque ID exists, so none is passed (request V4-6; `user.id` is never a
+    // forge ID or login, invariant 31).
+    ...(requesterId !== null ? { requesterId } : {}),
     environment: ctx.environment,
   };
 }
@@ -178,7 +178,12 @@ export async function mapRow(row: ExportRow, ctx: MapContext): Promise<MapResult
         calls.push({
           kind: 'generation',
           a: {
-            ...(run !== undefined ? { runId: run.runId, run } : {}),
+            // A run-less step's generation carries its item key (`session.id`), like its step (request V4-2).
+            ...(run !== undefined
+              ? { runId: run.runId, run }
+              : row.workItemKey !== null
+                ? { workItemKey: row.workItemKey }
+                : {}),
             stepId,
             model,
             turns: d.turns,

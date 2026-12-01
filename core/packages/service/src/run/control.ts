@@ -43,7 +43,6 @@ export class Control implements RunControl {
         reason: 'killed',
         actor,
       });
-      this.ctx().telemetry.event({ event: 'kill_switch', runId, decision: 'cancelled', reason: 'killed' });
     }
     return { killedLive, run };
   }
@@ -84,7 +83,6 @@ export class Control implements RunControl {
       reason: 'killed',
       actor,
     });
-    this.ctx().telemetry.event({ event: 'kill_switch', decision: 'cancelled', reason: 'killed' });
     return { cancelled, killedLiveStep };
   }
 

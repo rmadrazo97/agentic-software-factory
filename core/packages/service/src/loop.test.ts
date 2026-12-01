@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Module, ModuleName, ServiceContext, ServiceLogger } from './context.js';
-import { createLoop, MODULE_ORDER, orderModules } from './loop.js';
+import { createLoop, createObserveTimers, MODULE_ORDER, orderModules } from './loop.js';
 
 const ctx = {} as ServiceContext;
 
@@ -128,5 +128,95 @@ describe('the tick loop', () => {
     expect(() => orderModules([mod('run', []), mod('run', [])])).toThrow(/twice/);
     const loop = createLoop(ctx, [{ name: 'publish', register() {} }], log);
     await expect(loop.tick()).resolves.toBeUndefined();
+  });
+});
+
+describe('the observe timers (v0.4 3.1 step 2, invariant 32)', () => {
+  const wait = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
+
+  it('tick the exporter and sweep retention on their own timers, never stacking calls', async () => {
+    const { log } = recorder();
+    let ticks = 0;
+    let sweeps = 0;
+    let concurrent = 0;
+    let maxConcurrent = 0;
+    const timers = createObserveTimers(
+      {
+        exporter: {
+          async tick() {
+            ticks += 1;
+            concurrent += 1;
+            maxConcurrent = Math.max(maxConcurrent, concurrent);
+            await wait(15);
+            concurrent -= 1;
+            return { sent: 0, backlog: 0 };
+          },
+        },
+        retention: {
+          async sweep() {
+            sweeps += 1;
+            return { texts: 0, briefs: 0, logRows: 0 };
+          },
+        },
+      },
+      log,
+      { exportEveryMs: 5, sweepEveryMs: 20 },
+    );
+    expect(ticks).toBe(0);
+    timers.start();
+    timers.start();
+    await wait(120);
+    await timers.stop();
+    expect(ticks).toBeGreaterThan(1);
+    expect(sweeps).toBeGreaterThan(1);
+    expect(maxConcurrent).toBe(1);
+    const after = ticks;
+    await wait(30);
+    expect(ticks).toBe(after);
+  });
+
+  it('a hanging export delays no loop iteration, and a throwing part is logged by name and goes on', async () => {
+    const { events, errors, log } = recorder();
+    let release: () => void = () => {};
+    const hanging = new Promise<void>((r) => {
+      release = r;
+    });
+    let sweeps = 0;
+    const timers = createObserveTimers(
+      {
+        exporter: {
+          async tick() {
+            await hanging;
+            return { sent: 0, backlog: 0 };
+          },
+        },
+        retention: {
+          async sweep() {
+            sweeps += 1;
+            throw new TypeError('boom');
+          },
+        },
+      },
+      log,
+      { exportEveryMs: 1, sweepEveryMs: 5 },
+    );
+    timers.start();
+    await wait(20);
+    const loop = createLoop(ctx, [mod('run', events)], log);
+    await loop.tick();
+    expect(events).toEqual(['run:start', 'run:end']);
+    await wait(30);
+    expect(sweeps).toBeGreaterThan(1);
+    expect(errors).toContainEqual({ part: 'retention', error: 'TypeError' });
+    // `stop` waits for the call in progress (each is bounded: the adapter times out at 10 s).
+    let stopped = false;
+    const stopping = timers.stop().then(() => {
+      stopped = true;
+    });
+    await wait(5);
+    expect(stopped).toBe(false);
+    release();
+    await stopping;
+    expect(stopped).toBe(true);
   });
 });

@@ -203,6 +203,20 @@ describe('loadServiceConfig', () => {
     });
   });
 
+  it('v0.4 §3.1 step 9: export is never configured in service.yaml (OTEL_* only); no block means off', async () => {
+    expect((await loadServiceConfig(await file('no-telemetry.yaml', yaml), '/home/octo')).telemetry).toBeUndefined();
+    const p = await file('telemetry.yaml', `${yaml}telemetry: { enabled: true }\n`);
+    await expect(loadServiceConfig(p, '/home/octo')).rejects.toMatchObject({ code: 'invalid', fields: ['telemetry'] });
+    // The parsed shape (set by `main` from the environment) holds two fields and nothing else.
+    expect(parseServiceConfig({ ...VALID, telemetry: { enabled: true, environment: 'pilot' } }).telemetry).toEqual({
+      enabled: true,
+      environment: 'pilot',
+    });
+    expect(
+      codeOf(() => parseServiceConfig({ ...VALID, telemetry: { enabled: true, endpoint: 'https://x.example' } })),
+    ).toBe('invalid');
+  });
+
   it('refuses a file wider than 0600', async () => {
     const p = await file('wide.yaml', yaml, 0o644);
     await expect(loadServiceConfig(p, '/home/octo')).rejects.toMatchObject({ code: 'mode' });

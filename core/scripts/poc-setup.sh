@@ -1,8 +1,10 @@
 #!/usr/bin/env bash
 # poc-setup.sh: the owner's one-time setup of the factory PoC (plan §1 "Once", §3, §11; WP-16;
-# plan-v0.3 §4: --init-repo <url>, the OAuth step, --no-oauth).
+# plan-v0.3 §4: --init-repo <url>, the OAuth step, --no-oauth; plan-v0.4 §4: the telemetry step,
+# --no-telemetry).
 #
-#   scripts/poc-setup.sh [--no-github] [--no-slack] [--no-oauth] [--redo <step>] [--claude-version <v>]
+#   scripts/poc-setup.sh [--no-github] [--no-slack] [--no-oauth] [--no-telemetry] [--redo <step>]
+#                        [--claude-version <v>]
 #   scripts/poc-setup.sh --init-repo <path | https://github.com/<you>/<repo>> [--no-github] [--yes] [--push]
 #                        [--repo <owner/name>] [--model-id <id>] [--lane-number <n>] [--claude-version <v>]
 #                        [--pack-url <https URL>] [--pack-ref <vX.Y.Z>]
@@ -10,12 +12,13 @@
 # Setup prints each step and can be run again: a step that is done says so and is skipped.
 #   1 tools, and `factory` linked into ~/.local/bin     7 "extra usage is off", with the date
 #   2 the Lima VM `asf`, provisioned (vm/provision.sh)  8 Slack (--no-slack skips it)
-#   3 private Postgres (unix socket only), migrated     9 service.yaml, checked by the service's loader
-#   4 the GitHub Apps: the factory App (ID, key) and   10 the user service, if you want one
-#     the identity-only sign-in App (client ID)        11 `factory status`
-#   5 the MCP door's sign-in (OAuth through the identity App; --no-oauth skips it)
+#   3 private Postgres (unix socket only), migrated     9 telemetry: your Langfuse project (optional;
+#   4 the GitHub Apps: the factory App (ID, key) and      --no-telemetry skips it)
+#     the identity-only sign-in App (client ID)        10 service.yaml, checked by the service's loader
+#   5 the MCP door's sign-in (OAuth through the        11 the user service, if you want one
+#     identity App; --no-oauth skips it)               12 `factory status`
 #   6 the claude login command (VM)
-# --redo <step> asks again for a step already done: github, oauth, slack, extra-usage, vm.
+# --redo <step> asks again for a step already done: github, oauth, slack, extra-usage, vm, telemetry.
 #
 # --init-repo shows the three rulesets and applies them through your own `gh` session, writes
 # branch `asf-init` (CODEOWNERS, read-only `permissions` on workflows that lack one and, on the
@@ -46,6 +49,18 @@
 # for a test authorization server such as the seams FakeIdp), ASF_OAUTH_CLIENT_ID and
 # ASF_MCP_AUTH_MODE (direct or proxy) override them. --no-oauth leaves `oauth` out: the MCP door
 # then refuses every bearer but a run token, so no agent of yours can sign in.
+#
+# The telemetry step (plan-v0.4 3.1 step 9) asks for your Langfuse host (default
+# https://cloud.langfuse.com, the EU region), public key and secret key, all read without echo. It
+# writes ~/.config/asf/otlp-endpoint (<host>/api/public/otel) and ~/.config/asf/otlp-headers
+# (Authorization=Basic … and x-langfuse-ingestion-version=4, in OTEL_EXPORTER_OTLP_HEADERS form),
+# both 0600 on this machine, never in the VM, service.yaml or a log. It first checks them with the
+# exporter's own code and posts one empty OTLP request (no span); a refused key saves nothing.
+# scripts/poc.sh gives them to the service alone. Without a terminal it needs ASF_LANGFUSE_KEY_FILE
+# (a file: the public key on line 1, the secret key on line 2) and optionally ASF_LANGFUSE_HOST (an
+# https URL, or a loopback http URL for a test endpoint); otherwise it is skipped and export stays
+# as it is. --no-telemetry skips it (by default it runs); --redo telemetry asks again, and
+# answering no then offers to delete the two files (export off).
 #
 # Nothing here prints a token or a key. Secrets are read without echo and written to 0600 files
 # in ~/.config/asf (0700).
@@ -79,10 +94,17 @@ readonly OAUTH_ISSUER_RE='^(https://[A-Za-z0-9.-]+(:[0-9]{1,5})?|http://(127\.0\
 readonly CLIENT_ID_RE='^[A-Za-z0-9._-]{1,64}$'
 # Where your agent's MCP sign-in returns: GitHub lets a loopback callback URL take any port.
 readonly OAUTH_CALLBACKS='http://127.0.0.1/callback http://localhost/callback'
+# The owner's Langfuse project (plan-v0.4 §11: Cloud Hobby, EU). A test endpoint may be a loopback
+# http URL; the exporter refuses http anywhere else. The keys' shapes are Langfuse's.
+readonly DEFAULT_LANGFUSE_HOST='https://cloud.langfuse.com'
+readonly LANGFUSE_HOST_RE='^(https://[A-Za-z0-9.-]+(:[0-9]{1,5})?|http://(127\.0\.0\.1|localhost|\[::1\]):[0-9]{1,5})(/[A-Za-z0-9._~/-]*)?$'
+readonly LANGFUSE_PUBLIC_KEY_RE='^pk-lf-[A-Za-z0-9-]{8,128}$'
+readonly LANGFUSE_SECRET_KEY_RE='^sk-lf-[A-Za-z0-9-]{8,128}$'
 
 no_github=0
 no_slack=0
 no_oauth=0
+no_telemetry=0
 assume_yes=0
 push=0
 init_path=''
@@ -108,6 +130,8 @@ while [ "$#" -gt 0 ]; do
     --no-github) no_github=1 ;;
     --no-slack) no_slack=1 ;;
     --no-oauth) no_oauth=1 ;;
+    # --no-otlp is plan-v0.4 §8's name for the same flag.
+    --no-telemetry | --no-otlp) no_telemetry=1 ;;
     --yes) assume_yes=1 ;;
     --push) push=1 ;;
     --init-repo)
@@ -122,7 +146,7 @@ while [ "$#" -gt 0 ]; do
       ;;
     --redo)
       [ "$#" -ge 2 ] || usage
-      case "$2" in github | oauth | slack | extra-usage | vm) redo="$redo$2 " ;; *) usage ;; esac
+      case "$2" in github | oauth | slack | extra-usage | vm | telemetry) redo="$redo$2 " ;; *) usage ;; esac
       shift
       ;;
     --claude-version)
@@ -332,6 +356,59 @@ switch (cmd) {
     const next = m ? text.slice(0, m.index) + block + text.slice(m.index) : `${text.replace(/\n*$/, '\n')}\n${block}`;
     writeFileSync(args[1], next);
     console.log('added');
+    break;
+  }
+  case 'otlp-check': {
+    // otlp-check <endpoint file> <headers file> [probe]: the exporter's own checks on the saved
+    // values (plan-v0.4 3.1 step 9), then, with probe, one empty OTLP request (no span). Prints
+    // `ok`, `config <reason>` or `status <status>`: never a value, the URL or the reply.
+    let cfg;
+    let post;
+    try {
+      cfg = await load('packages/telemetry-otlp/dist/config.js');
+      post = await load('packages/telemetry-otlp/dist/post.js');
+    } catch {
+      console.log('config the exporter is not built: run pnpm build in core/');
+      process.exit(3);
+    }
+    const first = (f) => readFileSync(f, 'utf8').split('\n')[0];
+    let c;
+    try {
+      c = cfg.otlpConfigFromEnv({
+        OTEL_EXPORTER_OTLP_ENDPOINT: first(args[0]),
+        OTEL_EXPORTER_OTLP_HEADERS: first(args[1]),
+        OTEL_EXPORTER_OTLP_PROTOCOL: 'http/protobuf',
+      });
+    } catch (e) {
+      console.log(`config ${e?.name === 'OtlpConfigError' ? e.message : 'unreadable'}`);
+      process.exit(1);
+    }
+    if (c === null) {
+      console.log('config no endpoint');
+      process.exit(1);
+    }
+    for (const h of ['authorization', 'x-langfuse-ingestion-version']) {
+      if (!(h in c.headers)) {
+        console.log(`config the headers lack ${h}`);
+        process.exit(1);
+      }
+    }
+    if (args[2] !== 'probe') {
+      console.log('ok');
+      break;
+    }
+    try {
+      await post.postTraces(new Uint8Array(0), {
+        url: new URL(c.url),
+        headers: c.headers,
+        timeoutMs: post.OTLP_TIMEOUT_MS,
+        fetch,
+      });
+      console.log('ok');
+    } catch (e) {
+      console.log(`status ${e?.name === 'ExportFailed' ? e.status : 'network'}`);
+      process.exit(4);
+    }
     break;
   }
   case 'workflow-check': {
@@ -909,7 +986,110 @@ EOF
   unset bot app
 }
 
-# ---- 9. service config, user service, status ----
+# ---- 9. telemetry (plan-v0.4 3.1 step 9) ----
+
+# Builds the two files in the work folder, checks them with the exporter's own code and one empty
+# request, and only then saves them. The keys stay in shell variables: printf is a builtin and
+# base64 reads stdin, so neither key is ever a process argument.
+save_telemetry() { # host, public key, secret key
+  local ep="$work_dir/otlp-endpoint" hd="$work_dir/otlp-headers" out code=0
+  printf '%s/api/public/otel\n' "${1%/}" | asf_write_private "$ep"
+  printf 'Authorization=Basic%%20%s,x-langfuse-ingestion-version=4\n' \
+    "$(printf '%s:%s' "$2" "$3" | base64 | tr -d '\n')" | asf_write_private "$hd"
+  out="$(asf_js otlp-check "$ep" "$hd" probe)" || code=$?
+  case "$code:$out" in
+    0:ok) asf_ok "the endpoint accepted an empty request with this key (no span was sent)" ;;
+    4:"status 401" | 4:"status 403")
+      rm -f "$ep" "$hd"
+      asf_warn "Langfuse refused the key (${out#status }): nothing saved, export stays $(asf_otlp_state)"
+      todo "check the project's API keys in Langfuse, then run setup --redo telemetry"
+      return 0
+      ;;
+    4:"status 404")
+      rm -f "$ep" "$hd"
+      asf_warn "no OTLP endpoint at that host (404): nothing saved, export stays $(asf_otlp_state)"
+      todo "check the Langfuse host, then run setup --redo telemetry"
+      return 0
+      ;;
+    4:"status network" | 4:"status timeout")
+      asf_warn "the endpoint did not answer (${out#status }): saved anyway; the exporter retries and factory status shows the backlog"
+      todo "check the Langfuse host and that factory status shows export on with no growing backlog (or run setup --redo telemetry)"
+      ;;
+    4:*)
+      asf_warn "the endpoint answered an empty request with ${out#status }: saved anyway; the exporter retries and factory status shows the backlog"
+      todo "check that factory status shows export on with no growing backlog (or run setup --redo telemetry)"
+      ;;
+    *)
+      rm -f "$ep" "$hd"
+      asf_die "the endpoint or key is refused: ${out#config }"
+      ;;
+  esac
+  asf_write_private "$ASF_OTLP_ENDPOINT" <"$ep"
+  asf_write_private "$ASF_OTLP_HEADERS" <"$hd"
+  rm -f "$ep" "$hd"
+  asf_ok "saved $ASF_OTLP_ENDPOINT and $ASF_OTLP_HEADERS (0600, on this machine only; never shown)"
+  asf_say "   The service reads them when it starts: scripts/poc.sh restart (then factory status: export on)."
+}
+
+step_telemetry() {
+  local state out='' host a pk='' sk='' key_file
+  step "Telemetry: traces to your Langfuse project (optional; --no-telemetry skips it)"
+  state="$(asf_otlp_state)"
+  if [ "$no_telemetry" = 1 ]; then
+    if [ "$state" = off ]; then
+      asf_skip "--no-telemetry: export stays off"
+    else
+      asf_skip "--no-telemetry: the files saved earlier stay, so export stays $state (setup --redo telemetry can turn it off)"
+    fi
+    return 0
+  fi
+  if [ "$state" != off ] && ! redoing telemetry; then
+    if [ "$state" = on ] && out="$(asf_js otlp-check "$ASF_OTLP_ENDPOINT" "$ASF_OTLP_HEADERS")"; then
+      asf_ok "export on: endpoint and key saved in $ASF_CONFIG_DIR (0600, never shown)"
+    else
+      asf_warn "the saved endpoint or key is refused: ${out:-not two 0600 files of yours}"
+      todo "fix telemetry: run setup --redo telemetry (the service does not start until then)"
+    fi
+    return 0
+  fi
+  key_file="${ASF_LANGFUSE_KEY_FILE:-}"
+  host="${ASF_LANGFUSE_HOST:-$DEFAULT_LANGFUSE_HOST}"
+  if [ -n "$key_file" ]; then
+    [ -f "$key_file" ] || asf_die "ASF_LANGFUSE_KEY_FILE is not a file"
+    { IFS= read -r pk || true; IFS= read -r sk || true; } <"$key_file"
+  elif [ "$interactive" = 1 ]; then
+    if ! confirm "Send traces (fixed fields only, never text) to your Langfuse project?"; then
+      if [ "$state" != off ] && confirm "Turn export off (deletes the saved endpoint and key)?"; then
+        rm -f "$ASF_OTLP_ENDPOINT" "$ASF_OTLP_HEADERS"
+        asf_ok "export off: endpoint and key deleted (restart the service: scripts/poc.sh restart)"
+      else
+        asf_skip "not now: export stays $state (run setup --redo telemetry later)"
+      fi
+      return 0
+    fi
+    asf_say "   In Langfuse (Cloud Hobby, EU region): your organisation → a project for the factory →"
+    asf_say "   Settings → API Keys → \"Create new API keys\". Keep the page open for the two keys."
+    asf_say "   Langfuse keeps traces until you delete them: Hobby has no retention setting (README §6.1)."
+    read -r -s -p "   Langfuse host [$host] (not shown): " a </dev/tty || a=''
+    echo
+    host="${a:-$host}"
+    read -r -s -p "   Public key (pk-lf-…, not shown): " pk </dev/tty || pk=''
+    echo
+    read -r -s -p "   Secret key (sk-lf-…, not shown): " sk </dev/tty || sk=''
+    echo
+  else
+    asf_skip "needs a terminal or ASF_LANGFUSE_KEY_FILE (optional): export stays $state"
+    return 0
+  fi
+  [[ $host =~ $LANGFUSE_HOST_RE ]] ||
+    asf_die "the Langfuse host must be an https URL such as $DEFAULT_LANGFUSE_HOST (or a loopback http URL for a test endpoint)"
+  [[ $pk =~ $LANGFUSE_PUBLIC_KEY_RE ]] || asf_die "that is not a Langfuse public key (pk-lf-…)"
+  [[ $sk =~ $LANGFUSE_SECRET_KEY_RE ]] || asf_die "that is not a Langfuse secret key (sk-lf-…)"
+  save_telemetry "$host" "$pk" "$sk"
+  unset pk sk
+}
+
+# ---- 10. service config, user service, status ----
 
 service_yaml_missing() { # sets `missing` to the values service.yaml still lacks
   missing=()
@@ -1558,6 +1738,7 @@ main() {
   step_login
   step_extra_usage
   step_slack
+  step_telemetry
   step_service_config
   step_user_service
   step_status

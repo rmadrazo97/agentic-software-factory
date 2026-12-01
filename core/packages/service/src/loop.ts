@@ -6,6 +6,8 @@
 import type { StepInputSource } from '@asf/api';
 import type {
   ControlPublisher,
+  Digests,
+  Exporter,
   Gates,
   Handover,
   Module,
@@ -14,6 +16,7 @@ import type {
   Programs,
   Publisher,
   Recovery,
+  Retention,
   Reviewer,
   RunControl,
   ServiceContext,
@@ -21,6 +24,7 @@ import type {
   SessionLane,
   StepExecutor,
 } from './context.js';
+import { EXPORT_TICK_MS } from './observe/export.js';
 
 /** The modules besides core, and the cross-module implementations the context holds (WP-11..14, v0.2). */
 export interface ServiceParts {
@@ -44,6 +48,12 @@ export interface ServiceParts {
   controlPublisher: ControlPublisher;
   /** v0.3: a merged Program run's children (`program/`, V3-14). */
   programs: Programs;
+  /** v0.4: the export tick (`observe/`, V4-6); driven by `createObserveTimers`, not the loop. */
+  exporter: Exporter;
+  /** v0.4: the weekly digest (`observe/`, V4-7). */
+  digests: Digests;
+  /** v0.4: text expiry and run-log pruning (`observe/`, V4-8); hourly, by `createObserveTimers`. */
+  retention: Retention;
 }
 
 /**
@@ -160,6 +170,80 @@ export function createLoop(
       if (timer) clearTimeout(timer);
       timer = null;
       if (current) await current;
+    },
+  };
+}
+
+// ---- v0.4: the observe timers (plan-v0.4 3.1 step 2, 3.4, 3.5) ----
+
+/** The retention sweep's period (3.4: hourly; the sweep itself prunes the run log once a day). */
+export const SWEEP_EVERY_MS = 60 * 60_000;
+
+export interface ObserveTimerOptions {
+  /** Default `EXPORT_TICK_MS` (30 s). The exporter backs off on its own after a failure. */
+  exportEveryMs?: number;
+  /** Default `SWEEP_EVERY_MS`. */
+  sweepEveryMs?: number;
+}
+
+export interface ObserveTimers {
+  /** Starts both timers; the first export tick and the next sweep come one period later. Idempotent. */
+  start(): void;
+  /** Stops both timers and waits for a tick or sweep in progress (each is bounded). */
+  stop(): Promise<void>;
+}
+
+/**
+ * The export tick and the retention sweep, each on its own timer and never awaited by the loop
+ * that drives runs (telemetry invariant 3, invariant 32): a hanging endpoint or a slow delete
+ * delays no step, and a step delays no export. Each timer re-arms after its call ends, so calls
+ * never stack. Neither part throws by contract; a throw anyway is logged by name and the timer
+ * goes on.
+ */
+export function createObserveTimers(
+  parts: { exporter: Pick<Exporter, 'tick'>; retention: Pick<Retention, 'sweep'> },
+  log: ServiceLogger,
+  opts: ObserveTimerOptions = {},
+): ObserveTimers {
+  const timers: { name: string; everyMs: number; run: () => Promise<unknown> }[] = [
+    { name: 'export', everyMs: opts.exportEveryMs ?? EXPORT_TICK_MS, run: () => parts.exporter.tick() },
+    { name: 'retention', everyMs: opts.sweepEveryMs ?? SWEEP_EVERY_MS, run: () => parts.retention.sweep() },
+  ];
+  const handles = new Map<string, NodeJS.Timeout>();
+  const inFlight = new Set<Promise<void>>();
+  let started = false;
+
+  function arm(t: (typeof timers)[number]): void {
+    if (!started) return;
+    const h = setTimeout(() => {
+      handles.delete(t.name);
+      const p: Promise<void> = t
+        .run()
+        .then(
+          () => undefined,
+          (e: unknown) => log.error('observe.timer_failed', { part: t.name, error: e instanceof Error ? e.name : 'unknown' }),
+        )
+        .finally(() => {
+          inFlight.delete(p);
+          arm(t);
+        });
+      inFlight.add(p);
+    }, t.everyMs);
+    h.unref?.();
+    handles.set(t.name, h);
+  }
+
+  return {
+    start() {
+      if (started) return;
+      started = true;
+      for (const t of timers) arm(t);
+    },
+    async stop() {
+      started = false;
+      for (const h of handles.values()) clearTimeout(h);
+      handles.clear();
+      await Promise.all([...inFlight]);
     },
   };
 }

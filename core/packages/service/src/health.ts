@@ -6,7 +6,8 @@
 // of the pinned binary in that same sandbox. Both need the sandbox slot, so a probe never runs
 // beside a step: when the slot is busy the last result stands. Probes are cached because
 // `status` is polled (the Slack door every 15 s); Postgres and the config are read live.
-import type { Store } from '@asf/api';
+// v0.4 §1: the export line (on or off, backlog rows, oldest unsent age), read live from the cursor.
+import type { ExportHealth, Store } from '@asf/api';
 import { type Harness, type Sandbox, type SandboxHandle, SandboxRefused } from '@asf/seams';
 import type { FactoryHealth, Gates, HealthReporter, ServiceConfig, ServiceLogger } from './context.js';
 
@@ -26,8 +27,8 @@ export interface HealthProbe extends HealthReporter {
 }
 
 export interface HealthDeps {
-  config: Pick<ServiceConfig, 'extraUsageOffConfirmedAt'>;
-  store: Pick<Store, 'ping' | 'getFactoryState' | 'withSandboxSlot'>;
+  config: Pick<ServiceConfig, 'extraUsageOffConfirmedAt' | 'telemetry'>;
+  store: Pick<Store, 'ping' | 'getFactoryState' | 'withSandboxSlot' | 'exportBacklog'>;
   sandbox: Sandbox;
   harness: Pick<Harness, 'version'>;
   gates: () => Pick<Gates, 'ciCheck'>;
@@ -115,6 +116,23 @@ export function createHealth(deps: HealthDeps): HealthProbe {
     await probeCi();
   }
 
+  /**
+   * On or off, and the rows after the cursor with the oldest one's age. Counts only: never the
+   * endpoint, a header or a key (invariant 33). With export off the cursor follows the log, so
+   * the backlog is what the next tick will skip.
+   */
+  async function exportLine(): Promise<ExportHealth | null> {
+    try {
+      const b = await deps.store.exportBacklog();
+      const age =
+        b.oldestAt === null ? null : Math.max(0, Math.floor((deps.now().getTime() - b.oldestAt.getTime()) / 1000));
+      return { on: deps.config.telemetry?.enabled === true, backlog: b.rows, oldestAgeSeconds: age };
+    } catch {
+      deps.log.warn('health.export_unreadable');
+      return null;
+    }
+  }
+
   async function postgres(): Promise<Check> {
     try {
       await deps.store.ping();
@@ -161,6 +179,7 @@ export function createHealth(deps: HealthDeps): HealthProbe {
               { status: 'fail', rule: 'config-invalid', appliedCommit, lastFailedCommit }
             : { status: 'ok', appliedCommit, lastFailedCommit };
 
+      const exp = pg.status === 'ok' ? await exportLine() : null;
       return {
         postgres: pg,
         vm,
@@ -168,6 +187,8 @@ export function createHealth(deps: HealthDeps): HealthProbe {
         config,
         ciCheck: ci,
         extraUsageOffConfirmedAt: deps.config.extraUsageOffConfirmedAt,
+        // Absent when the backlog cannot be read: the doors show "unknown", never a guess.
+        ...(exp ? { export: exp } : {}),
       };
     },
   };

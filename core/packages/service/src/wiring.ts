@@ -7,10 +7,13 @@ import type { StepInputSource } from '@asf/api';
 import { createGitHubForge } from '@asf/forge-github';
 import { ClaudeHarness } from '@asf/harness-claude';
 import { PocVmSandbox, type RunnerChannel, sshChannel } from '@asf/sandbox-poc';
-import { type ModelRoute, noopTelemetry, systemClock } from '@asf/seams';
+import { type Clock, type Environment, type ModelRoute, noopTelemetry, systemClock, type Telemetry } from '@asf/seams';
+import { OtlpTelemetry, otlpConfigFromEnv } from '@asf/telemetry-otlp';
 import { readPrivateFile } from './config.js';
 import type {
   ControlPublisher,
+  Digests,
+  Exporter,
   Gates,
   Handover,
   Module,
@@ -18,6 +21,7 @@ import type {
   Programs,
   Publisher,
   Recovery,
+  Retention,
   Reviewer,
   RunControl,
   ServiceAdapters,
@@ -50,6 +54,62 @@ export const SEAT_ROUTE: ModelRoute = Object.freeze({
 export interface WiringOptions {
   /** Host folder for the forge's bare mirrors (default `~/.local/share/asf/mirrors`). */
   mirrorRoot?: string;
+  /** The trace exporter (`telemetryFromEnv`); default `noopTelemetry` (export off). */
+  telemetry?: Telemetry;
+}
+
+/** The `OTEL_*` variables could not be used (fixed text; a header value is never quoted). */
+export class TelemetryConfigError extends Error {
+  override readonly name = 'TelemetryConfigError';
+}
+
+/** What `telemetryFromEnv` hands to `main`: the adapter, and the two fields `ServiceConfig.telemetry` holds. */
+export interface TelemetryWiring {
+  telemetry: Telemetry;
+  settings: { enabled: boolean; environment: Environment };
+  /** `OTEL_RESOURCE_ATTRIBUTES` keys the adapter dropped (a count: a key may be text). */
+  droppedResourceKeys: number;
+}
+
+/**
+ * v0.4 §3.1 steps 7 to 9: the adapter by environment. Telemetry's four standard variables
+ * (`OTEL_EXPORTER_OTLP_ENDPOINT`, `_PROTOCOL`, `_HEADERS`, `OTEL_RESOURCE_ATTRIBUTES`) are read
+ * here and nowhere else; the endpoint and headers go to the adapter's constructor only and are
+ * never logged, shown or stored (invariant 33). No endpoint: `noopTelemetry`, export off (valid).
+ * Set but unusable (not `http/protobuf`, `http://` off loopback, a malformed header list): refused,
+ * so an owner who meant export on is never silently off.
+ */
+export function telemetryFromEnv(
+  env: Readonly<Record<string, string | undefined>>,
+  config: Pick<ServiceConfig, 'environment'>,
+  opts: { fetch?: typeof fetch; clock?: Clock } = {},
+): TelemetryWiring {
+  try {
+    const otlp = otlpConfigFromEnv(env, config.environment);
+    if (otlp === null) {
+      return {
+        telemetry: noopTelemetry,
+        settings: { enabled: false, environment: config.environment },
+        droppedResourceKeys: 0,
+      };
+    }
+    const telemetry = new OtlpTelemetry({
+      url: otlp.url,
+      headers: otlp.headers,
+      environment: otlp.environment,
+      serviceName: otlp.serviceName,
+      ...(opts.fetch ? { fetch: opts.fetch } : {}),
+      ...(opts.clock ? { clock: opts.clock } : {}),
+    });
+    return {
+      telemetry,
+      settings: { enabled: true, environment: otlp.environment },
+      droppedResourceKeys: otlp.droppedResourceKeys,
+    };
+  } catch (e) {
+    // The adapter's messages name the variable, never its value.
+    throw new TelemetryConfigError(e instanceof Error ? e.message : 'the OTEL_* variables are invalid');
+  }
 }
 
 /** The real adapters for `startService`. Reads the App key from its 0600 file; makes no network call. */
@@ -71,7 +131,7 @@ export async function createAdapters(config: ServiceConfig, opts: WiringOptions 
       ? { settingsMayLoadMidRun: config.spikeS3.settingsMayLoadMidRun }
       : {}),
   });
-  return { forge, sandbox, harness, route: SEAT_ROUTE, telemetry: noopTelemetry, clock: systemClock };
+  return { forge, sandbox, harness, route: SEAT_ROUTE, telemetry: opts.telemetry ?? noopTelemetry, clock: systemClock };
 }
 
 /**
@@ -102,7 +162,8 @@ export function vmChannel(config: Pick<ServiceConfig, 'vm' | 'ports'>): RunnerCh
  *   recovery/index.ts recoveryModule: Module; createRecovery(ctx, live): Recovery      (v0.3, V3-13)
  *   onboard/index.ts  onboardModule: Module; createControlPublisher(deps)               (v0.3, V3-14)
  *   program/index.ts  createPrograms(deps); textSpecSource(store, textIdOf)             (v0.3, V3-14)
- *   observe/index.ts  observeModule: Module                                            (v0.4, V4-0 scaffold)
+ *   observe/index.ts  observeModule: Module; createExporter(ctx): Exporter (V4-6);
+ *                     createDigests(ctx): Digests (V4-7); createRetention(ctx): Retention (V4-8)   (v0.4)
  * The run parts also give `parked` and `isLive` (v0.3, V3-10): the crash sweep never touches a
  * run or step this process holds live.
  * `createRunParts` and `createSessionParts` get a getter (their parts read the context when they
@@ -120,9 +181,14 @@ export const MODULE_EXPORTS = {
   recovery: { path: './recovery/index.js', module: 'recoveryModule', factory: 'createRecovery' },
   onboard: { path: './onboard/index.js', module: 'onboardModule', factory: 'createControlPublisher' },
   program: { path: './program/index.js', factory: 'createPrograms', specs: 'textSpecSource' },
-  // v0.4 (V4-0 scaffold): the `observe` module; V4-9 adds `createExporter`, `createDigests` and
-  // the retention factory once V4-6 to V4-8 export them.
-  observe: { path: './observe/index.js', module: 'observeModule' },
+  // v0.4: the `observe` module (the `digest` action) and its three parts; their timers are main's.
+  observe: {
+    path: './observe/index.js',
+    module: 'observeModule',
+    exporter: 'createExporter',
+    digests: 'createDigests',
+    retention: 'createRetention',
+  },
 } as const;
 
 export type ModuleImporter = (path: string) => Promise<Record<string, unknown>>;
@@ -287,6 +353,11 @@ export function defaultServiceParts(importer: ModuleImporter = importServiceModu
         ['spawn'],
         'programs',
       ),
+      // v0.4: built over the finished context (the exporter reads `config.telemetry` once, here).
+      exporter: hasMethods<Exporter>(factoryOf(observe, E.observe.exporter, E.observe.path)(c), ['tick'], 'exporter'),
+      digests: hasMethods<Digests>(factoryOf(observe, E.observe.digests, E.observe.path)(c), ['build'], 'digests'),
+      // A getter, like the recovery part: the sweep reads the context when it runs.
+      retention: hasMethods<Retention>(factoryOf(observe, E.observe.retention, E.observe.path)(ctx), ['sweep'], 'retention'),
     } satisfies ServiceParts;
   };
 }

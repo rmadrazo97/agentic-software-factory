@@ -18,6 +18,12 @@
 # Postgres in ~/.local/share/asf. Nothing here prints a secret. poc-setup.sh sources this file
 # for the shared functions; sourcing runs nothing.
 #
+# Trace export (plan-v0.4 3.1 step 9): when setup's telemetry step saved ~/.config/asf/otlp-endpoint
+# and ~/.config/asf/otlp-headers (both 0600), the service starts with OTEL_EXPORTER_OTLP_ENDPOINT,
+# OTEL_EXPORTER_OTLP_HEADERS and OTEL_EXPORTER_OTLP_PROTOCOL set from them, and with none of them
+# otherwise (export off). The values are read by the shell that becomes the service, never put on
+# a command line, and never reach the Slack door or the VM.
+#
 # Runs on macOS's bash 3.2: no associative arrays, no ${x,,}, no mapfile, no GNU-only flags.
 
 # Paths and names shared with poc-setup.sh (which uses some that this file does not).
@@ -36,6 +42,10 @@ ASF_SLACK_YAML="$ASF_CONFIG_DIR/slack.yaml"
 ASF_API_TOKEN="$ASF_CONFIG_DIR/api-token"
 # The Slack door's own API token: the service knows a door by its token (review m2).
 ASF_SLACK_API_TOKEN="$ASF_CONFIG_DIR/api-token-slack"
+# The owner's Langfuse project (plan-v0.4 3.1 step 9): the OTLP base endpoint, and the headers in
+# OTEL_EXPORTER_OTLP_HEADERS form (the ingest key and x-langfuse-ingestion-version). Host only.
+ASF_OTLP_ENDPOINT="$ASF_CONFIG_DIR/otlp-endpoint"
+ASF_OTLP_HEADERS="$ASF_CONFIG_DIR/otlp-headers"
 ASF_APP_KEY="$ASF_CONFIG_DIR/github-app.pem"
 ASF_VM_KEY="$ASF_CONFIG_DIR/vm_ed25519"
 ASF_VM_KNOWN_HOSTS="$ASF_CONFIG_DIR/vm_known_hosts"
@@ -359,12 +369,58 @@ asf_clean_env() {
 asf_service_cmd() { printf '%s\n' "$ASF_CORE_DIR/packages/service/dist/main.js"; }
 asf_slack_cmd() { printf '%s\n' "$ASF_CORE_DIR/packages/slack/dist/main.js"; }
 
+# ---- trace export (plan-v0.4 3.1 step 9) ----
+
+# A file a secret may live in: a regular file (not a link) of ours, mode 0600 or 0400. `ls -ln`
+# reads the same on macOS and Linux; macOS marks extended attributes with `@` (harmless) and an
+# ACL with `+` (refused: it can grant others access).
+asf_private_file_ok() {
+  local mode uid
+  [ -f "$1" ] && [ ! -L "$1" ] || return 1
+  # shellcheck disable=SC2012 # one named file; ls -ln is the portable way to read mode and owner
+  read -r mode _ uid _ < <(ls -ln "$1")
+  [ "$uid" = "$(id -u)" ] || return 1
+  case "$mode" in -rw------- | -rw-------@ | -r-------- | -r--------@) return 0 ;; *) return 1 ;; esac
+}
+
+# Export is on when setup saved both files; either one alone is a broken setup.
+asf_otlp_state() { # prints on, off or broken
+  if [ ! -e "$ASF_OTLP_ENDPOINT" ] && [ ! -e "$ASF_OTLP_HEADERS" ]; then
+    printf 'off\n'
+  elif asf_private_file_ok "$ASF_OTLP_ENDPOINT" && asf_private_file_ok "$ASF_OTLP_HEADERS" &&
+    [ -s "$ASF_OTLP_ENDPOINT" ] && [ -s "$ASF_OTLP_HEADERS" ]; then
+    printf 'on\n'
+  else
+    printf 'broken\n'
+  fi
+}
+
+# Run by a fresh bash with the clean environment: reads the two files into the standard variables
+# and becomes the service. The values never appear in any process's arguments.
+# shellcheck disable=SC2016 # expanded by that bash, not here
+ASF_OTLP_EXEC='IFS= read -r OTEL_EXPORTER_OTLP_ENDPOINT <"$1" || [ -n "$OTEL_EXPORTER_OTLP_ENDPOINT" ] || exit 1
+IFS= read -r OTEL_EXPORTER_OTLP_HEADERS <"$2" || [ -n "$OTEL_EXPORTER_OTLP_HEADERS" ] || exit 1
+export OTEL_EXPORTER_OTLP_ENDPOINT OTEL_EXPORTER_OTLP_HEADERS
+shift 2
+exec "$@"'
+
 asf_exec_service() {
   local node env_lines=()
   node="$(asf_node)"
   [ -x "$node" ] || asf_die "node not found"
   while IFS= read -r l; do env_lines+=("$l"); done < <(asf_clean_env)
   umask 077
+  case "$(asf_otlp_state)" in
+    off) ;;
+    on)
+      exec env -i "${env_lines[@]}" OTEL_EXPORTER_OTLP_PROTOCOL=http/protobuf \
+        /bin/bash -c "$ASF_OTLP_EXEC" asf-service "$ASF_OTLP_ENDPOINT" "$ASF_OTLP_HEADERS" \
+        "$node" "$(asf_service_cmd)" --config "$ASF_SERVICE_YAML"
+      ;;
+    *)
+      asf_die "$ASF_OTLP_ENDPOINT and $ASF_OTLP_HEADERS must both be 0600 files of yours: run scripts/poc-setup.sh --redo telemetry"
+      ;;
+  esac
   exec env -i "${env_lines[@]}" "$node" "$(asf_service_cmd)" --config "$ASF_SERVICE_YAML"
 }
 
@@ -657,6 +713,11 @@ asf_cmd_status() {
   if asf_proc_alive service "$(asf_service_cmd)"; then asf_say "service   running"; else asf_say "service   not started by poc.sh"; fi
   if asf_proc_alive slack "$(asf_slack_cmd)"; then asf_say "slack     running"; else asf_say "slack     not started by poc.sh"; fi
   if asf_unit_installed; then asf_say "unit      installed ($(asf_unit_kind))"; fi
+  case "$(asf_otlp_state)" in
+    on) asf_say "export    on (read when the service starts; factory status shows the backlog)" ;;
+    off) asf_say "export    off (no telemetry step: scripts/poc-setup.sh --redo telemetry)" ;;
+    *) asf_say "export    broken: $ASF_OTLP_ENDPOINT or $ASF_OTLP_HEADERS is missing or not 0600 (scripts/poc-setup.sh --redo telemetry)" ;;
+  esac
 }
 
 asf_poc_main() {

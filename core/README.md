@@ -1,11 +1,13 @@
-# Factory Core PoC: runbook (v0.1 to v0.3)
+# Factory Core PoC: runbook (v0.1 to v0.4)
 
 How to set up and run the factory on your own machine (macOS or Linux), following
-[the PoC plan](../docs/poc/plan.md) §1, [the v0.2 attended plan](../docs/poc/plan-v0.2.md) and
-[the v0.3 full-line plan](../docs/poc/plan-v0.3.md). The code is in `packages/`; the core pack's
-source is `../packs/core`. This page covers setup, daily use, working in your own sessions
-(takeover, hand-over, review slots), the full line of v0.3 (accept, parked questions, your own
-agent on the MCP door, Slack, a second repo, the pinned core pack, crash recovery), the files setup
+[the PoC plan](../docs/poc/plan.md) §1, [the v0.2 attended plan](../docs/poc/plan-v0.2.md),
+[the v0.3 full-line plan](../docs/poc/plan-v0.3.md) and [the v0.4 observation
+plan](../docs/poc/plan-v0.4.md). The code is in `packages/`; the core pack's source is
+`../packs/core`. This page covers setup, daily use, working in your own sessions (takeover,
+hand-over, review slots), the full line of v0.3 (accept, parked questions, your own agent on the
+MCP door, Slack, a second repo, the pinned core pack, crash recovery), observation in v0.4 (traces
+in your Langfuse project, the weekly digest, `factory explain`, text that expires), the files setup
 writes, troubleshooting, and the checks that only you can run.
 
 The factory runs on your machine and works only on your own GitHub repositories. Every agent run
@@ -32,7 +34,8 @@ GitHub plan** (Pro); setup tells you if GitHub refuses them.
 ```sh
 git clone <private repo> asf && cd asf/core
 corepack enable && pnpm install --frozen-lockfile && pnpm build
-./scripts/poc-setup.sh            # --no-slack skips Slack; --no-oauth skips the MCP door's sign-in
+./scripts/poc-setup.sh            # --no-slack skips Slack; --no-oauth the MCP door's sign-in;
+                                  # --no-telemetry the Langfuse step
 ```
 
 Setup prints each step. You can run it again at any time: a finished step says `ok` and is
@@ -73,7 +76,7 @@ skipped, and the end of the output lists what is still to do.
 5. **MCP door sign-in** (v0.3; `--no-oauth` skips it). Your own agent signs in to the factory's
    MCP door with GitHub, through the identity App (§5.3). Setup writes `oauth` into `service.yaml`:
    the issuer `https://github.com/login/oauth`, the identity App's client ID, and `mode: direct`
-   (spike S3-2, §9). The door is only a resource server: it names GitHub in its metadata and checks
+   (spike S3-2, §10). The door is only a resource server: it names GitHub in its metadata and checks
    each bearer with `GET /user`; it issues no token and stores none. The factory App is never the
    door's client (setup refuses it): an agent holds the bearer, and that App's user token could
    approve and merge as you. An identity App made by an earlier setup has no callback URLs: setup
@@ -89,12 +92,18 @@ skipped, and the end of the output lists what is still to do.
    token with the scope `connections:write`. Then give setup the bot token, the app-level token
    and your member ID (the tokens are read without echo). Setup reads the workspace from Slack,
    writes `~/.config/asf/slack.yaml` (0600) and sends a test message to your DM.
-9. **Service config.** Writes `~/.config/asf/service.yaml` (0600) once nothing is missing, and
+9. **Telemetry** (optional, v0.4; `--no-telemetry` skips it). Create your Langfuse project and an
+   API key first (§6.1). Setup asks for the Langfuse host (default `https://cloud.langfuse.com`,
+   the EU region), the public key and the secret key; none of the three is shown as you type. It
+   checks them with the exporter's own code, sends one empty OTLP request (no span), and only then
+   writes `~/.config/asf/otlp-endpoint` and `~/.config/asf/otlp-headers` (0600, on your machine,
+   never in the VM). A refused key saves nothing. Answer no and export stays off; that is valid.
+10. **Service config.** Writes `~/.config/asf/service.yaml` (0600) once nothing is missing, and
    checks it with the service's own loader. The control repo is set by `--init-repo`, so the
    first full run asks you to do that.
-10. **User service** (optional). Installs a launchd agent (macOS) or a `systemd --user` unit
+11. **User service** (optional). Installs a launchd agent (macOS) or a `systemd --user` unit
    (Linux), so the factory starts when you log in.
-11. **`factory status`.** Shows the factory's health.
+12. **`factory status`.** Shows the factory's health.
 
 Then prepare the control repository, the one that holds `.factory/` (a local checkout, or its
 URL: setup then works in a temporary clone made with your own git, so `--push` keeps the branch):
@@ -141,7 +150,7 @@ It must be a whole number from 0 to the policy's ceiling (`ceilings.maxOpenPRs`,
 as 3); setup asks again on any other answer. 0 means no session pull request ever gets a review
 brief. `--lane-number <n>` (or `ASF_LANE_NUMBER`) sets it without asking; without a terminal the
 default is used. Running `--init-repo` again before `asf-init` is merged keeps the number you gave
-last time. An existing `.factory/` is left as it is: change the number there by a pull request (§7).
+last time. An existing `.factory/` is left as it is: change the number there by a pull request (§8).
 
 ## 3. Every day
 
@@ -159,7 +168,12 @@ factory answer ASF-9                                   # the parked questions of
 factory brief ASF-9 · factory config                   # the accepted brief; the applied config
 factory onboard https://github.com/<you>/shop --name shop   # a second repo (§5.5)
 factory install --frozen                               # in the control repo: the lock still holds (§5.6)
+factory digest                                         # this week: heartbeat, needs you, backlog (§6.2)
+factory explain · factory explain --diff origin/main   # in the control repo: values and origins (§6.3)
 ```
+
+`factory status` also shows the trace export: `export: on, backlog 0 rows`, `off`, or, from a
+service older than v0.4, `unknown` (§6.1).
 
 Every action but `accept` also answers on the MCP door (§5.3) and in Slack (§5.4). `accept`
 completes only in `factory accept <key>`, in your terminal (§5.1).
@@ -174,7 +188,11 @@ The CLI command `factory up` runs `scripts/poc.sh up`. The script itself has mor
 
 The logs are `~/.local/share/asf/logs/service.log` and `slack.log`. The service and the door
 start with a clean environment: `HOME`, `PATH`, `LANG`, `USER`, `LOGNAME` and `TMPDIR` only.
-Nothing else from your shell (such as `GITHUB_TOKEN` or `ANTHROPIC_API_KEY`) reaches them.
+Nothing else from your shell (such as `GITHUB_TOKEN` or `ANTHROPIC_API_KEY`) reaches them. When
+setup saved the telemetry files, the service alone also gets `OTEL_EXPORTER_OTLP_ENDPOINT`,
+`OTEL_EXPORTER_OTLP_HEADERS` and `OTEL_EXPORTER_OTLP_PROTOCOL=http/protobuf`, read from those files
+when it starts (never put on a command line); `OTEL_*` variables in your shell are dropped like the
+rest.
 
 ## 4. Working in your own session (attended lane, v0.2)
 
@@ -306,7 +324,7 @@ but gets no brief. The service never merges a session pull request: you merge yo
 |---|---|---|
 | `success` | `in review` | It holds a slot: a review brief follows when the head is ready |
 | `pending` | `waiting for a review slot, n ahead (lane number m)` | n pull requests come before it; nothing is reviewed until one clears |
-| `pending` | `waiting: no session lane number in .factory/factory.yaml` | The lane number is 0 or missing: nothing is reviewed (§7) |
+| `pending` | `waiting: no session lane number in .factory/factory.yaml` | The lane number is 0 or missing: nothing is reviewed (§8) |
 
 No ruleset requires `factory/review-slot`, so a pending status never blocks a merge, and the
 factory's own checks ignore it. `factory needs-you` shows the same: `waiting for a review slot (1
@@ -377,7 +395,7 @@ claude            # then /mcp → factory → Authenticate: GitHub asks you to a
 GitHub has no dynamic client registration, so the agent must sign in as the identity App: its
 client ID is in `service.yaml` (`oauth.clientId`), and `factory config` shows the issuer. How your
 `claude` takes a pre-registered client ID, and whether GitHub accepts the loopback sign-in at all,
-is spike S3-2 (§9): record the exact command that worked in `core/spikes/s3/RESULTS.md`. Until
+is spike S3-2 (§10): record the exact command that worked in `core/spikes/s3/RESULTS.md`. Until
 then sign-in may fail; it fails closed (no tool answers), and the CLI and Slack are unaffected.
 
 - The agent can call every action but accept (`request`, `retry`, `answer`, `onboard`, `kill`,
@@ -510,7 +528,118 @@ user service installed, `systemctl --user kill -s KILL asf-service` (Linux) or
 `launchctl kill KILL gui/$(id -u)/dev.asf.service` (macOS); the unit restarts the service after 30
 seconds.
 
-## 6. Files
+## 6. Observation (v0.4)
+
+See what the factory did without reading Postgres: traces in your own Langfuse project, a weekly
+digest, the effective config with where each value comes from, and text that expires.
+
+### 6.1 Traces in your Langfuse project
+
+**Once, by hand** (plan-v0.4 §11):
+1. Sign up at Langfuse Cloud, region EU (`https://cloud.langfuse.com`), plan Hobby. Create an
+   organisation and one project for the factory.
+2. In the project: Settings → API Keys → "Create new API keys". Keep the page open.
+3. Run `./scripts/poc-setup.sh --redo telemetry` (or the first setup) and paste the host, the public
+   key (`pk-lf-…`) and the secret key (`sk-lf-…`); nothing is shown. Setup writes the two files and
+   prints `the endpoint accepted an empty request`.
+4. `scripts/poc.sh restart` (the service reads the files when it starts). `factory status` then
+   shows `export: on, backlog 0 rows` once the first batch is sent.
+
+**What leaves your machine.** Only fixed fields from the run log, never text (telemetry
+invariants 2 and 3): one trace per run (a root span `<lane>/<agent>`, a span per step, one
+`generation` per step with the token counts and cost the harness reported, and `run.end`), plus
+zero-length spans for brief acceptances, merge decisions, the kill switch and refusals (refusals are
+`guardrail` spans at `WARNING`; an unavailable VM is `ERROR`). Events without a run, and triage
+steps, go on one `factory` trace per day. Every attribute is on an allow-list with a value pattern;
+anything else is dropped and counted. `user.id` is an opaque UUID, never your login, e-mail or
+GitHub ID. The resource holds `service.name` and `deployment.environment.name` only: no host name.
+No request, brief, report, review or question text, no file path and no URL path is sent.
+
+**How export runs.** Every 30 seconds the service reads up to 500 new run-log rows, builds the
+spans, posts them (10-second timeout, no redirects, `https` unless the endpoint is loopback) and
+then moves its cursor. On a network error, a timeout, `401`, `403`, `404`, `408`, `429` or `5xx`
+nothing moves and it retries, backing off to 15 minutes; runs never wait for it. Any other `4xx`
+can never succeed: that batch is counted in an `export.failed` log row and skipped. The backlog
+(rows not yet sent, and the oldest one's age) is in `factory status` and in the digest. Span IDs
+are derived from the rows, so a re-send is the same span.
+
+**The key** is the service's only: it is read from `~/.config/asf/otlp-headers` (0600) by
+`scripts/poc.sh` when the service starts, and is never in the VM, a run's environment,
+`service.yaml`, a log row, `factory config`, health or an error. The Slack door does not get it.
+The service only ever posts to the ingest endpoint: it has no read and no delete call, and nothing
+Langfuse answers changes what it does.
+
+**Off is valid.** Without the two files (`--no-telemetry`, or no answer) nothing opens a socket,
+the cursor follows the log, and `factory status` says `export: off`. To turn export off later:
+`--redo telemetry`, answer no, then yes to deleting the files, and `scripts/poc.sh restart`.
+
+**Langfuse keeps traces until you delete them.** Hobby has no retention setting, and the 30 days
+of §6.4 do not reach Langfuse. Traces hold no text, but delete old ones in the Langfuse UI if you
+want them gone.
+
+### 6.2 The weekly digest
+
+```sh
+factory digest                   # this ISO week (Monday to Sunday, UTC)
+factory digest --week 2026-W50   # any week, recomputed from the run log; nothing is stored
+factory digest --json
+```
+
+The MCP door has the same `digest` tool, and Slack the `digest [YYYY-Www]` command. The Slack door
+also posts the week that just ended to your DM, once, from Monday 08:00 local time; a restart of
+the door or the service does not post it twice (a crash between claim and post loses that post,
+and `factory digest --week` still shows it).
+
+- **Heartbeat** (delivery's numbers that ring 0 can measure): 1 changes released and 2 lead time,
+  both labelled "merged, not released" (the PoC has no release step); 3 change fail rate,
+  labelled "reverts only" (reverts of a merge the factory recorded, read from the mirror); 5 merge
+  rate; 6 model cost per accepted change, labelled "harness-reported, at list price, not a bill"
+  (every run counts, failed ones too); 8 health-gate trips, "not measured". 4 and 7 are hidden:
+  ring 0 has one reviewer. Every number shows its count. Under 10 events the window widens to four
+  weeks; under 10 there too, it shows counts only. The first four weeks read "early weeks".
+- **Below it:** "Needs you" (three rows at most, then "N more"; a row is key, app, kind and age,
+  never a title), runs that failed at a limit with their branch, refusals by check, `unverified:
+  <n>` (always a count, never a row; 0 until v0.5), and the export backlog when it is not zero.
+- The footer is always "measured from events; not a with-and-without-AI comparison". There is no
+  per-person number.
+
+### 6.3 `factory explain`
+
+A local command, like `validate`: run it in your checkout of the control repo. It reads only
+`.factory/` (never `service.yaml` or the `OTEL_*` variables) with the same resolve and combine code
+the service applies, and prints every effective value with its origin (`file:line`, `built-in` or
+`pack`) and, for a bounded value, the ceiling that bounds it.
+
+```sh
+factory explain                          # every value
+factory explain agent/build              # one target
+factory explain --diff origin/main       # only what HEAD changes, from its merge base with origin/main
+factory explain --json
+```
+
+`--diff <ref>` reads both sides from git, not from your working tree, and prints the changed rows
+with both origins; a row counts as changed when its value, its bound or its origin file changes.
+
+**For each `.factory/` pull request** (the exit check wants one): on its branch, after `git fetch`,
+run `factory explain --diff origin/main` and paste the output into the pull request, for example
+`factory explain --diff origin/main | gh pr comment <number> --body-file -`. A CI job that posts it
+for you is not shipped: it is a `.github/` workflow you add and review yourself (plan-v0.4 §11).
+
+### 6.4 What expires, and when
+
+| What | When | What stays |
+|---|---|---|
+| Request, report, review and question text (`run_text`) | Deleted by an hourly sweep 30 days after it was written; the database deletes anything older than 30 days by its own clock too | Every run-log row, every `sha256` |
+| Brief bodies | Replaced by `{}` 30 days after the brief was written, once its item has no live run (a waiting run expires after 14 days, so this is bounded) | The brief's `sha256`, version and acceptor |
+| The run log | Rows older than 12 months by the database clock are deleted once a day, sent to Langfuse or not; a `log.pruned` row counts them and how many were unsent | Every newer row. No row is ever updated, and the log is never truncated |
+
+After expiry, `factory brief <key>` and a run's step input answer `text-expired`, `factory retry` on
+a redacted brief is refused with the same code, and `factory status <key>` still answers, with no
+title, and lists every log event. Not covered by expiry: text the factory already published to
+GitHub (pull request bodies, review brief comments: the repo's record), traces in Langfuse (§6.1),
+and database dumps or backups you make, which hold text for their own lifetime: delete old ones.
+
+## 7. Files
 
 | Path | What | Mode |
 |---|---|---|
@@ -520,6 +649,8 @@ seconds.
 | `~/.config/asf/github-app.pem` | GitHub App private key | 0600 |
 | `~/.config/asf/user-token` | 8-hour token of the identity App (no permissions) from device flow (CLI only) | 0600 |
 | `~/.config/asf/slack.yaml` | Slack workspace ID, member ID, bot and app-level tokens | 0600 |
+| `~/.config/asf/otlp-endpoint` | v0.4: your Langfuse project's OTLP endpoint (`<host>/api/public/otel`); given to the service only | 0600 |
+| `~/.config/asf/otlp-headers` | v0.4: the ingest key as `OTEL_EXPORTER_OTLP_HEADERS` (`Authorization=Basic …,x-langfuse-ingestion-version=4`); given to the service only, never shown | 0600 |
 | `~/.config/asf/vm_ed25519`, `vm_known_hosts`, `ssh_config` | The service's runner login to the VM (`ssh -F ssh_config`, `vm.sshConfigPath`) | 0600 |
 | `~/.config/asf/setup/` | Setup's answers, one value per file (App ID, client IDs, key path, owner, control repo, harness version, model ID, extra-usage date; v0.3: pack URL and tag, OAuth issuer, client ID and mode overrides, the date you confirmed the callback URLs) | 0600 |
 | `~/.local/share/asf/pg/` | Postgres data and socket (`run/`) | 0700 |
@@ -535,9 +666,12 @@ Environment overrides: `ASF_PG_DIR`, `ASF_PG_PORT` (it names the socket only), `
 `ASF_API_PORT`, `ASF_MCP_PORT`, `ASF_DAILY_RUN_CAP`; v0.3: `ASF_PACK_URL`, `ASF_PACK_REF` (with
 `--init-repo`), `ASF_OAUTH_ISSUER` (an https URL, or a loopback http URL for a test authorization
 server such as the seams `FakeIdp`), `ASF_OAUTH_CLIENT_ID` (default: the identity App's) and
-`ASF_MCP_AUTH_MODE` (`direct` or `proxy`). Set them when you run setup; setup records them.
+`ASF_MCP_AUTH_MODE` (`direct` or `proxy`); v0.4: `ASF_LANGFUSE_HOST` (an https URL, or a loopback
+http URL for a test endpoint) and `ASF_LANGFUSE_KEY_FILE` (a file with the public key on line 1 and
+the secret key on line 2, for setup without a terminal). Set them when you run setup; setup records
+them.
 
-## 7. Changing things
+## 8. Changing things
 
 - **Upgrade `claude`.** Run `./scripts/poc-setup.sh --claude-version <x.y.z>`. Then change
   `runners.default.harness.version` in the control repo's `.factory/factory.yaml` and merge that
@@ -555,13 +689,20 @@ server such as the seams `FakeIdp`), `ASF_OAUTH_CLIENT_ID` (default: the identit
   again and drops the overrides; set `ASF_OAUTH_ISSUER`, `ASF_OAUTH_CLIENT_ID` or
   `ASF_MCP_AUTH_MODE` on that run to change them. `--no-oauth` writes `service.yaml` without
   `oauth` (give it on every setup run, or the next run adds `oauth` back). Restart the service after either (`scripts/poc.sh restart`).
+- **Rotate the Langfuse key** yearly, and after a factory-level kill (`factory kill --all`).
+  Create new API keys in the project, run `./scripts/poc-setup.sh --redo telemetry`, then
+  `scripts/poc.sh restart`, then delete the old key in Langfuse. Rows not sent in between are sent
+  with the new key.
+- **Turn trace export off (or on).** `--redo telemetry`: answer no, then yes to deleting the files
+  (or give the keys to turn it on); then `scripts/poc.sh restart`. `--no-telemetry` only skips the
+  step and leaves saved files as they are.
 - **Change the session lane number.** Edit `lanes.attended.maxOpenPRs` in the control repo's
   `.factory/factory.yaml`, check it with `factory validate .` in that repo, and merge the pull
   request yourself. It may not exceed `ceilings.maxOpenPRs` in `.factory/policies/local.yaml`
   (raise both in one pull request if you need more). The service uses the number at the default
   branch's head, from its next tick; slots and statuses follow.
 
-## 8. Troubleshooting
+## 9. Troubleshooting
 
 | Symptom | Fix |
 |---|---|
@@ -580,7 +721,7 @@ server such as the seams `FakeIdp`), `ASF_OAUTH_CLIENT_ID` (default: the identit
 | `branch asf-init exists with commits setup did not write` | Rename or delete your own `asf-init` branch, then run again |
 | Slack door does not start | `~/.local/share/asf/logs/slack.log` has a one-line reason (file mode, a token for another workspace) |
 | `cannot reach the factory service` | `factory up`; then read `service.log` |
-| `--init-repo`: `the session lane number must be a whole number from 0 to 3` | Answer with a number within the policy's ceiling, or pass `--lane-number <n>`. For more, raise `ceilings.maxOpenPRs` by a pull request after `asf-init` is merged (§7) |
+| `--init-repo`: `the session lane number must be a whole number from 0 to 3` | Answer with a number within the policy's ceiling, or pass `--lane-number <n>`. For more, raise `ceilings.maxOpenPRs` by a pull request after `asf-init` is merged (§8) |
 | `factory validate`: `guardrail.ceiling-max-open-prs` | A lane's `maxOpenPRs` is above the policy's `ceilings.maxOpenPRs`: lower the number or raise the ceiling in the same pull request |
 | `start` exits 3 and lists `path  class` lines | Takeover hits (§4.2). Read each file on GitHub at the printed commit, then `factory start <key> --agent claude --reviewed <sha>`. Nothing was created |
 | `start`: `the service published <sha>` / `but the forge now has <sha>` | Someone pushed to the run branch after the service. Read the extra commits, then use `--reviewed` with the commit you read |
@@ -593,7 +734,7 @@ server such as the seams `FakeIdp`), `ASF_OAUTH_CLIENT_ID` (default: the identit
 | `retry`/`accept` refused: `session-head-unreadable` | GitHub could not be read, or `session/<key>` is at another commit than its pull request's head (a push in flight). Try again |
 | `retry` refused: `no-accepted-brief` | The item's draft was never accepted (declined or expired): request it again |
 | A handed-over run fails with `preflight` | Your session branch is behind a `.claude/**` or `.mcp.json` change on the default branch: rebase, push, `retry` |
-| `factory/review-slot` pending: `waiting: no session lane number` | The lane number is 0 or missing in `.factory/factory.yaml`: set it (§7) |
+| `factory/review-slot` pending: `waiting: no session lane number` | The lane number is 0 or missing in `.factory/factory.yaml`: set it (§8) |
 | A ready pull request shows `in review` but gets no review brief | Its checks are still running; its head is under 2 minutes old (restarting the service restarts the wait); both attempts on this head are used (push again); the daily run cap is reached (`factory status`); the factory is paused; extra usage is not confirmed or the CI credential check fails; or it is not on `session/<key>` or its item has no accepted brief |
 | Every run fails start check `lock` | No valid core pack is applied: the control repo has no `.factory/factory.lock`, or it was refused. Publish, pin and lock the pack and merge the pull request (§5.6); `factory config` shows the applied pack and `service.log` a `pack.refused` line with its check |
 | `factory install`: `install.lock-missing` / `install.lock-stale` | Run `factory install --update` in the control repo and merge the lock with the `factory.yaml` change it belongs to |
@@ -609,9 +750,18 @@ server such as the seams `FakeIdp`), `ASF_OAUTH_CLIENT_ID` (default: the identit
 | MCP: `refused: bad-origin` | A request with an `Origin` header or a non-loopback `Host`: browsers and forwarded hosts cannot use the door |
 | MCP or Slack `accept` returns a hand-over and nothing starts | By design: run the printed `factory accept <key>` in your terminal (§5.1) |
 | The MCP door does not start, `oauth.mode: proxy` | The S3-2 fallback is not built: set `ASF_MCP_AUTH_MODE=direct` and run setup `--redo oauth` |
+| Setup: `Langfuse refused the key (401)` | The public and secret key must come from the same project and region: EU is `https://cloud.langfuse.com`, US `https://us.cloud.langfuse.com`. Nothing was saved; `--redo telemetry` |
+| Setup: `no OTLP endpoint at that host (404)` | Give the Langfuse host only (setup adds `/api/public/otel`); a self-hosted Langfuse needs a version with the OpenTelemetry endpoint |
+| Setup: `the endpoint did not answer`, saved anyway | No network, or a typo in the host. Check `factory status` after `scripts/poc.sh restart`; if the backlog grows, `--redo telemetry` |
+| `factory up`: `otlp-endpoint and otlp-headers must both be 0600 files of yours` | One file is missing, a link, or readable by others: `--redo telemetry` (or `chmod 600` both). The service does not start with a key it cannot trust |
+| `factory status`: `export: off` after the telemetry step | The service reads the files when it starts: `scripts/poc.sh restart` |
+| `factory status`: the export backlog grows | `service.log` has `export.failed` lines with the status. `401`/`403`: rotate the key (§8); network or `5xx`: wait, it retries every 15 minutes at most and the backlog drains in order. Runs are not affected |
+| `factory brief <key>` or `retry`: `text-expired` | By design: the text is past 30 days (§6.4). `factory status <key>` still lists the events; request the change again for a new brief |
+| `factory digest`: `bad-week` | Use an ISO week such as `2026-W50`; `W53` exists only in some years |
+| `factory explain --diff`: unknown ref | `git fetch` first; the ref must name a commit in your checkout |
 | A run is `failed (interrupted)` after a restart | Its branch on GitHub moved after the service's last push, or it had three attempts (§5.7). `factory retry <key>` starts a new run |
 
-## 9. What spikes S0 and S3 check, and what setup assumes until then
+## 10. What spikes S0, S3 and S4 check, and what setup assumes until then
 
 Spike S0 (plan §5) runs by hand on your machine before the build. Until its results are in
 `spikes/s0/RESULTS.md`, setup takes the safer choice:
@@ -630,6 +780,16 @@ Spike S3 (plan-v0.3 §12) also runs by hand. Until its results are in `spikes/s3
 | 1. Do hooks or settings written mid-run load? | They may: publish byte-compares `.claude/**` after every step, the run user's home is reset, and steps run with `--setting-sources user` | Only on a recorded "no": `spikeS3.settingsMayLoadMidRun: false` in `service.yaml` |
 | 2. Can your `claude` sign in to a loopback door whose metadata names GitHub, with a pre-registered client ID, also under `--strict-mcp-config`? | `oauth.mode: direct`: the door names GitHub (`https://github.com/login/oauth`) and the identity App's client ID, and forwards nothing. If sign-in fails, nothing is reachable (closed) | The proxy fallback (plan-v0.3 §3.6) is built, then `ASF_MCP_AUTH_MODE=proxy` and `--redo oauth`. Until it is built, the door refuses to start in `proxy` |
 
+Spike S4 (plan-v0.4 §12) runs by hand against your real Langfuse project, with a hand-built OTLP
+body. Until its results are in `spikes/s4/RESULTS.md`:
+
+| S4 question | The service assumes | If S4 says no |
+|---|---|---|
+| 2. Does a zero-length root span plus a later `run.end` render as one readable trace? | The root is sent when the run starts and `run.end` when it ends | Send the root only at the end; a waiting run is then seen in `factory status` only |
+| 3. Can `level` be filtered and counted per day? | `level` is set on every span | No Langfuse alert later; the digest's counts stand alone |
+| 4. Does Langfuse price a `generation` from model and tokens? | Number 6 is the harness-reported cost, labelled so | It stays harness-reported; revisit at v0.7 |
+| 5. Are spans backdated by hours or days accepted, and does a re-sent span ID replace the first? | Span IDs are derived, so a re-send is identical; the cursor moves only after a successful post | Refill is capped at the accepted age; if re-sends duplicate, the cursor moves before the post |
+
 **Known residual risk (review m4).** Contents write lets whoever holds the App key create a
 GitHub Release for an existing tag. That creates no ref, so ruleset 3 never runs, and workflows
 triggered `on: release` run with their secrets. The service never calls the releases API and its
@@ -637,10 +797,10 @@ tokens are narrowed per call, but the key itself can mint a full token. Keep `re
 behind a protected `environment` with required reviewers. The CI check refuses an App holding
 Actions or Secrets, so the App cannot dispatch or re-run a workflow.
 
-## 10. Manual acceptance (only on your machine)
+## 11. Manual acceptance (only on your machine)
 
-CI runs `poc-setup.sh --no-github --no-slack` twice in a job that has no Lima and no GitHub. Only
-you can check the rest:
+CI runs `poc-setup.sh --no-github --no-slack` twice in a job that has no Lima, no GitHub and no
+terminal, so its telemetry step is skipped and export stays off. Only you can check the rest:
 
 - [ ] A clean run of §2 on **macOS** and on **Linux**, each ending with `factory status` all
       `ok`, in under 60 minutes.
@@ -701,3 +861,29 @@ and `claude`:
 - [ ] `factory validate` and the subset table show `packs.core`, `packs.allow`, pack policies and a
       second app as enforced, with no inert `packs` leaf.
 - [ ] Your sheet closes decision 57's exception row (plan-v0.3 §11).
+
+v0.4 (observation; [plan-v0.4](../docs/poc/plan-v0.4.md) §10), on ring 0 with your real Langfuse
+project (§6.1):
+
+- [ ] Setup's telemetry step against the real project prints `the endpoint accepted an empty
+      request`; after `scripts/poc.sh restart`, `factory status` shows `export: on` and the backlog
+      drains to 0.
+- [ ] **Langfuse holds no text.** Search the project for phrases from three real briefs: nothing is
+      found. Read one trace attribute by attribute against telemetry's table
+      ([telemetry](../docs/telemetry/README.md)): every key is on it, `user.id` is a UUID (not your
+      login or GitHub ID), and the resource has no host name.
+- [ ] One run shows as one trace: the root `<lane>/<agent>`, a span per step, one `generation` per
+      step and `run.end`. A refusal (for example a `publish.refused`) is a `guardrail` span at
+      `WARNING`.
+- [ ] With the key revoked in Langfuse, a run still merges on time and the backlog grows in
+      `factory status` and the digest; after `--redo telemetry` and a restart it drains.
+- [ ] No ingest key in the VM: `limactl shell asf sudo grep -rIl -e pk-lf- -e sk-lf- / --exclude-dir=proc --exclude-dir=sys`
+      prints nothing.
+- [ ] **The digest shows `unverified` only as a count**, on the CLI, the MCP door and Slack, and the
+      three agree. The Slack door posted one week's digest on a Monday, once, with no title in it.
+- [ ] **A text row older than 30 days is gone and its log row remains**, on the first real row to
+      reach day 31: `factory brief <key>` answers `text-expired` and `factory status <key>` still
+      lists its events.
+- [ ] One `.factory/` pull request carried an `explain --diff` (§6.3).
+- [ ] Telemetry spikes 2 to 5 are recorded in `spikes/s4/RESULTS.md` (§10).
+- [ ] The H5 clock's start date is written down.

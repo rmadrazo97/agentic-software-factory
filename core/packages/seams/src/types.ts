@@ -267,9 +267,9 @@ export interface RunAttrs {
   factoryCommit: string;
   /**
    * Opaque requester ID: the owner's `person_ids` UUID (`StoreQueries.opaqueId`); never a name,
-   * login, email or forge ID. v0.4: the mapper omits the run (or passes no ID) for anyone else.
+   * login, email or forge ID. v0.4: absent for anyone else (request V4-6): no ID is passed.
    */
-  requesterId: string;
+  requesterId?: string;
   environment: 'production' | 'pilot' | 'local';
   /** Set on `endRun` only. */
   outcome?: 'done' | 'failed' | 'cancelled';
@@ -309,8 +309,11 @@ export interface StepAttrs {
 export interface GenAttrs {
   /** v0.4: absent for a run-less step's generation, like `StepAttrs.runId`. */
   runId?: string;
+  /** v0.4: a run-less step's item key (`session.id`), like `StepAttrs.workItemKey` (request V4-2). */
+  workItemKey?: string;
   stepId: string;
-  model: string;
+  /** Absent when no model is known (request V4-2): never invented. */
+  model?: string;
   turns: number;
   reportedCostUsd?: number;
   source: 'harness-result' | 'proxy';

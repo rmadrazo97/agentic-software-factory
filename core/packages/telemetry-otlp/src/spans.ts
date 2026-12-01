@@ -203,11 +203,10 @@ export function stepSpan(a: StepAttrs, ctx: BuildContext): SpanRecord | null {
 }
 
 /**
- * What `generation` reads. Wider than the seam's `GenAttrs` in two fields a run-less step's
- * generation needs (request V4-2): its item key (`session.id`, like the step's), and no model,
- * since only runs store one (`runs.model_id`). The seam's type is assignable to it.
+ * What `generation` reads: the seam's `GenAttrs`, which since request V4-2 carries a run-less
+ * step's item key (`session.id`, like the step's) and an optional model (only runs store one).
  */
-export type GenerationInput = Omit<GenAttrs, 'model'> & { model?: string; workItemKey?: string };
+export type GenerationInput = GenAttrs;
 
 /**
  * `generation`: one per step, numbers only. From the harness result it is marked evidence. An

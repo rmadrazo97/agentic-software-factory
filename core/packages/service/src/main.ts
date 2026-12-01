@@ -44,7 +44,6 @@ import {
 } from './config.js';
 import {
   type Module,
-  notWiredObservationParts,
   type PackSource,
   type RunningService,
   type ServiceAdapters,
@@ -54,9 +53,17 @@ import {
 } from './context.js';
 import { createHealth, type HealthProbe } from './health.js';
 import { createHttpApi, type HttpApi } from './http.js';
-import { createLoop, type Loop, orderModules, type ServiceParts, type ServicePartsFactory } from './loop.js';
+import {
+  createLoop,
+  createObserveTimers,
+  type Loop,
+  type ObserveTimerOptions,
+  orderModules,
+  type ServiceParts,
+  type ServicePartsFactory,
+} from './loop.js';
 import { createPackSource } from './packs/index.js';
-import { createAdapters, defaultServiceParts } from './wiring.js';
+import { createAdapters, defaultServiceParts, TelemetryConfigError, telemetryFromEnv } from './wiring.js';
 
 export class ServiceStartError extends Error {
   override readonly name = 'ServiceStartError';
@@ -91,6 +98,12 @@ export interface StartOptions {
   pack?: CorePack;
   /** For tests: the pack source (default: `createPackSource` over the forge, with `loadPack`). */
   packSource?: ApplyPackSource & PackSource;
+  /**
+   * v0.4: the export tick and the hourly retention sweep, on their own timers apart from the loop
+   * (3.1 step 2). `auto` defaults to the loop's; with `auto: false` tests call
+   * `ctx.exporter.tick()` and `ctx.retention.sweep()` by hand. The start-up sweep always runs.
+   */
+  observe?: ObserveTimerOptions & { auto?: boolean };
 }
 
 export const DEFAULT_APPLY_EVERY_MS = 60_000;
@@ -207,6 +220,11 @@ export async function startService(
   }
   // Tests drive the loop tick by tick; the config file cannot go below 30 s (review M3).
   if (options.sessionPollSeconds !== undefined) config = { ...config, sessionPollSeconds: options.sessionPollSeconds };
+  // v0.4 §3.1 step 8: export is on only with a real adapter. Without one the exporter maps nothing
+  // and the cursor follows the log, whatever the config says (never "on" into `noopTelemetry`).
+  const telemetry = adapters.telemetry ?? noopTelemetry;
+  const exportOn = config.telemetry?.enabled === true && telemetry !== noopTelemetry;
+  config = { ...config, telemetry: { enabled: exportOn, environment: config.telemetry?.environment ?? config.environment } };
   const log = options.log ?? jsonLogger();
   const clock = adapters.clock ?? systemClock;
   const apiToken = adapters.apiToken ?? (await readApiToken(config.apiTokenPath));
@@ -287,7 +305,7 @@ export async function startService(
       sandbox: adapters.sandbox,
       harness: adapters.harness,
       route: adapters.route,
-      telemetry: adapters.telemetry ?? noopTelemetry,
+      telemetry,
       spec,
       // v0.3 §3.5: the applied version's locked pack; before any applies, the built-in pack serves
       // triage and the session kit only (runs fail start check `lock` without a locked pack).
@@ -340,8 +358,16 @@ export async function startService(
       get programs() {
         return wired((p) => p.programs);
       },
-      // v0.4: placeholders (V4-0) until V4-9 wires the exporter, digests and retention.
-      ...notWiredObservationParts(),
+      // v0.4: the export tick, the weekly digest and text expiry with the run-log prune (V4-6 to V4-8).
+      get exporter() {
+        return wired((p) => p.exporter);
+      },
+      get digests() {
+        return wired((p) => p.digests);
+      },
+      get retention() {
+        return wired((p) => p.retention);
+      },
       // The catalogue's handlers in-process (§5 `ActionInvoker`); `accept` only from `cli`.
       invoker: {
         call<N extends ActionName>(n: N, input: ActionInput<N>, caller: InvokeCaller): Promise<ActionOutput<N>> {
@@ -421,6 +447,16 @@ export async function startService(
       }
     }
 
+    // v0.4 §3.4: one retention sweep at start-up (a service that was down past an expiry deletes
+    // the text now, not an hour later; the first sweep also prunes the run log). Never throws.
+    try {
+      const swept = await ctx.retention.sweep();
+      log.info('startup.retention', { texts: swept.texts, briefs: swept.briefs, logRows: swept.logRows });
+    } catch (e) {
+      log.warn('startup.retention_failed', { error: e instanceof Error ? e.name : 'unknown' });
+    }
+    log.info('startup.export', { on: exportOn });
+
     // `door.auth` (invariant 27): every refusal is a run-log row (never the token or a
     // non-owner's identity); an owner session goes to the operator log only.
     const doorAuth = (outcome: DoorAuthOutcome): void => {
@@ -480,6 +516,10 @@ export async function startService(
     cleanups.push(() => activeLoop.stop());
     // Start-up just applied and probed; the loop does both again once their intervals pass.
     if (options.loop?.auto !== false) activeLoop.start();
+    // v0.4: the export tick and the hourly sweep, apart from the loop (a hanging endpoint delays no step).
+    const observeTimers = createObserveTimers({ exporter: ctx.exporter, retention: ctx.retention }, log, options.observe);
+    cleanups.push(() => observeTimers.stop());
+    if ((options.observe?.auto ?? options.loop?.auto) !== false) observeTimers.start();
     log.info('startup.listening', { api: apiUrl, mcp: mcpUrl });
 
     let stopped: Promise<void> | null = null;
@@ -503,8 +543,20 @@ export async function startService(
 export async function main(argv: readonly string[] = process.argv.slice(2)): Promise<RunningService> {
   const i = argv.indexOf('--config');
   const path = i >= 0 && argv[i + 1] ? (argv[i + 1] as string) : defaultServiceConfigPath();
-  const config = await loadServiceConfig(path);
-  const adapters = await createAdapters(config);
+  const loaded = await loadServiceConfig(path);
+  // v0.4 §3.1 step 9: the four standard `OTEL_*` variables, read here once. The headers hold the
+  // ingest key: once the adapter has them they leave this process's environment, so no child
+  // process (git, ssh, the harness) inherits them (invariant 33).
+  let otlp: ReturnType<typeof telemetryFromEnv>;
+  try {
+    otlp = telemetryFromEnv(process.env, loaded);
+  } catch (e) {
+    throw new ServiceStartError('config', e instanceof TelemetryConfigError ? e.message : 'OTEL_* variables invalid');
+  } finally {
+    delete process.env.OTEL_EXPORTER_OTLP_HEADERS;
+  }
+  const config: ServiceConfig = { ...loaded, telemetry: otlp.settings };
+  const adapters = await createAdapters(config, { telemetry: otlp.telemetry });
   const service = await startService(config, adapters);
   const shutdown = () => {
     void service.stop().finally(() => process.exit(0));

@@ -367,6 +367,7 @@ describe('the mapper: steps and places', () => {
       {
         kind: 'generation',
         a: {
+          workItemKey: 'ASF-8',
           stepId: STEP,
           model: 'claude-runner-model',
           turns: 2,
@@ -426,7 +427,7 @@ describe('the mapper: steps and places', () => {
       row('kill_switch', { scope: 'run', killLive: false }, { actor: `owner:${OWNER}@slack` }),
       row('brief.accepted', { briefId: ITEM, version: 1, sha256: 'c'.repeat(64), acceptorId: STRANGER }),
     ]);
-    expect(calls[0]?.a).toHaveProperty('requesterId', '');
+    expect(calls[0]?.a).not.toHaveProperty('requesterId');
     const text = JSON.stringify(calls);
     for (const canary of [String(OWNER), String(STRANGER), 'owner-login-canary', 'owner:', 'forge:']) {
       expect(text).not.toContain(canary);

@@ -209,7 +209,7 @@ describe.skipIf(!hasDatabase)('(aj), (ak), (al) the MCP door', () => {
       getStepInput: { key },
       answer: { key, answers: [{ n: 1, recommended: true }] },
       onboard: { repo: 'https://github.com/owner/not-installed', name: 'nope' },
-      // v0.4 (V4-0): `digest` answers on every door; until V4-7 wires `Digests` it fails closed.
+      // v0.4: `digest` answers on every door (V4-9 wires `Digests`).
       digest: {},
     };
     for (const n of MCP_ACTION_NAMES) {

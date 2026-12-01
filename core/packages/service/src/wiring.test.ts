@@ -2,6 +2,8 @@ import { generateKeyPairSync } from 'node:crypto';
 import { chmod, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { noopTelemetry } from '@asf/seams';
+import { OtlpCollector } from '@asf/seams/fakes';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { parseServiceConfig } from './config.js';
 import type { Module, ServiceContext } from './context.js';
@@ -13,6 +15,8 @@ import {
   type ModuleImporter,
   ModuleWiringError,
   SEAT_ROUTE,
+  TelemetryConfigError,
+  telemetryFromEnv,
   vmChannel,
 } from './wiring.js';
 
@@ -83,7 +87,76 @@ describe('createAdapters', () => {
   });
 });
 
-const theCtx = {} as ServiceContext;
+// The exporter reads `config.telemetry` when it is built (the other parts read the context later).
+describe('telemetryFromEnv (v0.4 §3.1 steps 7 to 9, invariant 33)', () => {
+  const KEY = 'sk-lf-canary-secret-0123456789';
+  const headers = `Authorization=Basic%20${KEY},x-langfuse-ingestion-version=4`;
+
+  it('no endpoint: noopTelemetry and export off (valid), in the service environment', () => {
+    const w = telemetryFromEnv({ OTEL_EXPORTER_OTLP_HEADERS: headers }, { environment: 'pilot' });
+    expect(w.telemetry).toBe(noopTelemetry);
+    expect(w.settings).toEqual({ enabled: false, environment: 'pilot' });
+  });
+
+  it('an endpoint: the OTLP adapter with the headers, a fixed resource, and the key nowhere else', async () => {
+    const collector = await OtlpCollector.start();
+    try {
+      const w = telemetryFromEnv(
+        {
+          OTEL_EXPORTER_OTLP_ENDPOINT: collector.endpoint,
+          OTEL_EXPORTER_OTLP_PROTOCOL: 'http/protobuf',
+          OTEL_EXPORTER_OTLP_HEADERS: headers,
+          OTEL_RESOURCE_ATTRIBUTES: 'deployment.environment.name=pilot,host.name=owner-laptop',
+        },
+        { environment: 'local' },
+      );
+      expect(w.telemetry).not.toBe(noopTelemetry);
+      expect(w.settings).toEqual({ enabled: true, environment: 'pilot' });
+      expect(w.droppedResourceKeys).toBe(1);
+      // The settings `ServiceConfig.telemetry` keeps hold no endpoint, header or key.
+      expect(JSON.stringify(w.settings)).not.toMatch(/sk-lf|127\.0\.0\.1|Basic/);
+      w.telemetry.event({ event: 'kill_switch', decision: 'cancelled', reason: 'killed', extras: { scope: 'factory' } });
+      await w.telemetry.flush();
+      const req = collector.requests[0];
+      expect(req?.headers.authorization).toBe(`Basic ${KEY}`);
+      expect(req?.headers['x-langfuse-ingestion-version']).toBe('4');
+      expect(Object.keys(req?.resources[0] ?? {}).sort()).toEqual(['deployment.environment.name', 'service.name']);
+      expect(req?.raw.toString('latin1')).not.toContain('owner-laptop');
+    } finally {
+      await collector.close();
+    }
+  });
+
+  it('set but unusable is refused (never silently off), and the error never quotes a header value', () => {
+    const bad = [
+      { OTEL_EXPORTER_OTLP_ENDPOINT: 'http://collector.example.com', OTEL_EXPORTER_OTLP_HEADERS: headers },
+      { OTEL_EXPORTER_OTLP_ENDPOINT: 'https://x.example.com', OTEL_EXPORTER_OTLP_PROTOCOL: 'grpc' },
+      { OTEL_EXPORTER_OTLP_ENDPOINT: 'https://x.example.com', OTEL_EXPORTER_OTLP_HEADERS: `=${KEY}` },
+    ];
+    for (const env of bad) {
+      let err: unknown = null;
+      try {
+        telemetryFromEnv(env, { environment: 'local' });
+      } catch (e) {
+        err = e;
+      }
+      expect(err).toBeInstanceOf(TelemetryConfigError);
+      expect(String((err as Error).message)).not.toContain(KEY);
+    }
+  });
+
+  it('createAdapters takes the exporter given, else noopTelemetry; route seat adds no OTEL_* to a step', async () => {
+    const w = telemetryFromEnv({ OTEL_EXPORTER_OTLP_ENDPOINT: 'https://otlp.example.com' }, { environment: 'local' });
+    const on = await createAdapters(config(keyPath), { mirrorRoot: join(dir, 'mirrors'), telemetry: w.telemetry });
+    expect(on.telemetry).toBe(w.telemetry);
+    const off = await createAdapters(config(keyPath), { mirrorRoot: join(dir, 'mirrors') });
+    expect(off.telemetry).toBe(noopTelemetry);
+    const env = (await on.route.prepare({ runId: 'r' })).env;
+    expect(Object.keys(env).filter((k) => k.startsWith('OTEL_'))).toEqual([]);
+  });
+});
+
+const theCtx = { config: config('/nonexistent/app.pem') } as unknown as ServiceContext;
 const ctx = () => theCtx;
 const aModule = (name: Module['name']): Module => ({ name, register() {} });
 const run = {
@@ -103,6 +176,9 @@ const session = {
   handover: { resolveStart: async () => ({}) },
 };
 const reviewer = { reviewHead: async () => ({}) };
+const exporter = { tick: async () => ({ sent: 0, backlog: 0 }) };
+const digests = { build: async () => ({}) };
+const retention = { sweep: async () => ({ texts: 0, briefs: 0, logRows: 0 }) };
 
 function importer(over: Record<string, Record<string, unknown>> = {}): ModuleImporter {
   const table: Record<string, Record<string, unknown>> = {
@@ -159,7 +235,22 @@ function importer(over: Record<string, Record<string, unknown>> = {}): ModuleImp
       },
       textSpecSource: () => 'spec-source',
     },
-    [MODULE_EXPORTS.observe.path]: { observeModule: aModule('observe') },
+    [MODULE_EXPORTS.observe.path]: {
+      observeModule: aModule('observe'),
+      createExporter: (c: unknown) => {
+        expect(c).toBe(theCtx);
+        return exporter;
+      },
+      createDigests: (c: unknown) => {
+        expect(c).toBe(theCtx);
+        return digests;
+      },
+      createRetention: (c: unknown) => {
+        // A getter: the sweep reads the context when it runs.
+        expect(c).toBe(ctx);
+        return retention;
+      },
+    },
     ...over,
   };
   return async (path) => {
@@ -192,6 +283,32 @@ describe('defaultServiceParts', () => {
     expect(parts.parked).toBe(run.parked);
     expect(parts.controlPublisher).toBe(controlPublisher);
     expect(parts.programs).toBe(programs);
+    // v0.4: the three observation parts, never NotWired placeholders.
+    expect(parts.exporter).toBe(exporter);
+    expect(parts.digests).toBe(digests);
+    expect(parts.retention).toBe(retention);
+  });
+
+  it('v0.4: fails closed without the exporter, the digests or retention', async () => {
+    const observe = {
+      observeModule: aModule('observe'),
+      createExporter: () => exporter,
+      createDigests: () => digests,
+      createRetention: () => retention,
+    };
+    for (const [name, method] of [
+      ['createExporter', 'tick'],
+      ['createDigests', 'build'],
+      ['createRetention', 'sweep'],
+    ] as const) {
+      const { [name]: _gone, ...without } = observe;
+      await expect(defaultServiceParts(importer({ [MODULE_EXPORTS.observe.path]: without }))(ctx)).rejects.toThrow(
+        new RegExp(`does not export ${name}`),
+      );
+      await expect(
+        defaultServiceParts(importer({ [MODULE_EXPORTS.observe.path]: { ...observe, [name]: () => ({}) } }))(ctx),
+      ).rejects.toThrow(new RegExp(`does not implement ${method}`));
+    }
   });
 
   it('v0.3: fails closed without the recovery, onboard or program parts, or the live check', async () => {
@@ -289,5 +406,8 @@ describe('defaultServiceParts', () => {
     expect(typeof parts.sessionLane.snapshot).toBe('function');
     expect(typeof parts.handover.resolveStart).toBe('function');
     expect(typeof parts.reviewer.reviewHead).toBe('function');
+    expect(typeof parts.exporter.tick).toBe('function');
+    expect(typeof parts.digests.build).toBe('function');
+    expect(typeof parts.retention.sweep).toBe('function');
   });
 });

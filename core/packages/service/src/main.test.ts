@@ -10,7 +10,8 @@ import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { ApiError, createApiClient, DOOR_HEADER, type HttpActionName, type Repo, type Store } from '@asf/api';
 import { corePack } from '@asf/pack-core';
-import { FakeClock, FakeForge, FakeHarness, FakeSandbox, fakeSeatRoute } from '@asf/seams/fakes';
+import type { Telemetry } from '@asf/seams';
+import { FakeClock, FakeForge, FakeHarness, FakeSandbox, fakeSeatRoute, RecordingTelemetry } from '@asf/seams/fakes';
 import { migrate, openStore } from '@asf/store';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { parseServiceConfig } from './config.js';
@@ -138,13 +139,23 @@ describe.skipIf(!baseUrl)('startService', () => {
       reviewer: { reviewHead: async () => Promise.reject(new Error('unused')) },
       recovery: { sweep: async () => ({ requeued: 0, failed: 0 }) },
       parked: { park: async () => Promise.reject(new Error('unused')) },
+      exporter: { tick: async () => ({ sent: 0, backlog: 0 }) },
+      digests: { build: async () => Promise.reject(new Error('unused')) },
+      retention: { sweep: async () => ({ texts: 0, briefs: 0, logRows: 0 }) },
       controlPublisher: { publishOnboarding: async () => Promise.reject(new Error('unused')) },
       programs: { spawn: async () => Promise.reject(new Error('unused')) },
     };
   }
 
   const start = async (
-    o: { version?: string; omit?: HttpActionName[]; cfg?: ServiceConfig; clock?: FakeClock; real?: boolean } = {},
+    o: {
+      version?: string;
+      omit?: HttpActionName[];
+      cfg?: ServiceConfig;
+      clock?: FakeClock;
+      real?: boolean;
+      telemetry?: Telemetry;
+    } = {},
   ) =>
     startService(
       o.cfg ?? config(),
@@ -157,6 +168,7 @@ describe.skipIf(!baseUrl)('startService', () => {
         slackApiToken: SLACK_TOKEN,
         hostEnv: {},
         ...(o.clock ? { clock: o.clock } : {}),
+        ...(o.telemetry ? { telemetry: o.telemetry } : {}),
       },
       { ...(o.real ? {} : { parts: () => parts(o.omit) }), loop: { auto: false }, store, log: quiet },
     );
@@ -253,6 +265,32 @@ describe.skipIf(!baseUrl)('startService', () => {
     await svc.tick();
     expect((await store.getFactoryState()).lastFailedCommit).toBe(bad);
     expect(svc.ctx.factory.current()?.commit).not.toBe(bad);
+  });
+
+  it('v0.4: the observe parts are wired; export is on only with a real adapter; the digest answers', async () => {
+    // Config says on, but no adapter: off (never "on" into noopTelemetry); the cursor follows the log.
+    svc = await start({ real: true, cfg: config({ telemetry: { enabled: true } }) });
+    expect(svc.ctx.config.telemetry).toEqual({ enabled: false, environment: 'local' });
+    expect(await svc.ctx.exporter.tick()).toEqual({ sent: 0, backlog: 0 });
+    expect((await svc.ctx.health.report()).export).toEqual({ on: false, backlog: 0, oldestAgeSeconds: null });
+    expect(await svc.ctx.retention.sweep()).toEqual({ texts: 0, briefs: 0, logRows: 0 });
+    const view = await cli(svc).digest({});
+    expect(view.export).toEqual({ on: false, backlog: 0, oldestAgeSeconds: null });
+    await svc.stop();
+    svc = null;
+
+    // A real adapter and the config on: on. Rows written since are exported from the log.
+    const telemetry = new RecordingTelemetry();
+    svc = await start({ real: true, cfg: config({ telemetry: { enabled: true, environment: 'pilot' } }), telemetry });
+    expect(svc.ctx.config.telemetry).toEqual({ enabled: true, environment: 'pilot' });
+    expect(svc.ctx.telemetry).toBe(telemetry);
+    expect((await svc.ctx.health.report()).export?.on).toBe(true);
+    await svc.ctx.control.pause('test', true, 'owner:1001@cli');
+    await svc.ctx.exporter.tick();
+    expect(telemetry.calls.flatMap((c) => (c.kind === 'event' ? [c.a.event] : []))).toContain('kill_switch');
+    // The tick created the owner's opaque ID (`person.created`, after the batch); the next one sends it.
+    await svc.ctx.exporter.tick();
+    expect((await svc.ctx.health.report()).export).toEqual({ on: true, backlog: 0, oldestAgeSeconds: null });
   });
 
   it('ticks core and then the modules in order', async () => {

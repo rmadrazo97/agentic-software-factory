@@ -32,6 +32,9 @@
       "path": "../forge-github"
     },
     {
+      "path": "../telemetry-otlp"
+    },
+    {
       "path": "../../../packs/core"
     }
   ]

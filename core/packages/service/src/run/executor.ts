@@ -323,7 +323,7 @@ export class Executor implements StepExecutor {
         errorCode: outcome === 'done' ? (result.errorCode ?? null) : null,
         wallMs,
       };
-      await this.endStep(step.id, end, i, entry, modelId, handle);
+      await this.endStep(step.id, end);
     }
     return {
       stepId: step.id,
@@ -424,16 +424,12 @@ export class Executor implements StepExecutor {
     }
   }
 
-  private async endStep(
-    stepId: string,
-    end: StepEnd,
-    i: RunStepRequest,
-    entry: LiveEntry,
-    modelId: string,
-    handle: SandboxHandle | null,
-  ): Promise<void> {
+  /**
+   * Ends the step row. Its span and generation are exported from the `step.ended` row this writes
+   * (v0.4 3.1: nothing is emitted inline; the export tick reads the log).
+   */
+  private async endStep(stepId: string, end: StepEnd): Promise<void> {
     const ctx = this.ctx();
-    const endedAt = ctx.clock.now();
     // One transaction ends the step and adds its wall time and turns to the run (m6). A
     // transient failure is retried; if every try fails, the next slot holder or worker tick
     // ends the orphaned row (M5) and recovers the wall time from its start.
@@ -449,26 +445,6 @@ export class Executor implements StepExecutor {
         }
         await new Promise((r) => setTimeout(r, wait));
       }
-    }
-    ctx.telemetry.step({
-      runId: i.runId ?? '',
-      stepId,
-      kind: i.kind,
-      startedAt: new Date(endedAt.getTime() - end.wallMs),
-      endedAt,
-      exitCode: end.exitCode,
-      timedOut: end.timedOut,
-      commitsExported: 0,
-    });
-    if (end.turns !== null && handle && !entry.killed) {
-      ctx.telemetry.generation({
-        runId: i.runId ?? '',
-        stepId,
-        model: modelId,
-        turns: end.turns,
-        source: 'harness-result',
-        ...(end.reportedCostUsd !== null ? { reportedCostUsd: end.reportedCostUsd } : {}),
-      });
     }
   }
 }

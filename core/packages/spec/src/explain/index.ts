@@ -3,7 +3,16 @@
 // read (`service.yaml` and the `OTEL_*` variables never are). The values come from the same
 // layers `load` runs; for an accepted tree the rows are exactly `EffectiveConfig`'s leaves, each
 // checked against the configuration `buildEffectiveConfig` returns.
-import type { EffectiveConfig, ExplainOptions, ExplainResult, ExplainRow, Repo, SpecProblem } from '@asf/api';
+import type {
+  EffectiveConfig,
+  ExplainOptions,
+  ExplainResult,
+  ExplainRow,
+  PolicySpec,
+  Repo,
+  SpecProblem,
+} from '@asf/api';
+import { packPolicyRefs } from '../combine.js';
 import { EffectiveConfigError } from '../effective.js';
 import type { Factory } from '../generated/factory.js';
 import type { SpecNotice } from '../problems.js';
@@ -84,11 +93,19 @@ export function explainTree(files: ReadonlyMap<string, Buffer | null>, opts: Exp
     const report = validateFactory(files);
     return { rows: [], problems: report.problems, notices: report.notices, config: null };
   }
-  const packPolicies = opts.packPolicies ?? [];
+  const given = opts.packPolicies ?? [];
+  // A map (request V4-3) is looked up by the listed names, as `load` does: a missing one is a problem.
+  const isMap = given instanceof Map;
+  const packPolicies: PolicySpec[] = isMap
+    ? packPolicyRefs(read.tree).flatMap((r) => {
+        const s = (given as ReadonlyMap<string, PolicySpec>).get(r.name);
+        return s ? [s] : [];
+      })
+    : [...(given as readonly PolicySpec[])];
   const report = validateFactory(
     files,
     { commit: NO_COMMIT, controlRepo: opts.controlRepo ?? UNKNOWN_CONTROL_REPO },
-    { packPolicySpecs: packPolicies },
+    isMap ? { packPolicies: given as ReadonlyMap<string, PolicySpec> } : { packPolicySpecs: packPolicies },
   );
   const rows = buildRows(read.tree, { packPolicies, ...(opts.controlRepo ? { controlRepo: opts.controlRepo } : {}) });
   return { rows: rows.list(), problems: report.problems, notices: report.notices, config: report.config };

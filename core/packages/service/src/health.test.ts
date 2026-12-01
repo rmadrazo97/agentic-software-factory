@@ -10,12 +10,21 @@ import { createHealth, type HealthDeps } from './health.js';
 const quiet: ServiceLogger = { info() {}, warn() {}, error() {} };
 const COMMIT = 'c'.repeat(40);
 
-type StubStore = Pick<Store, 'ping' | 'getFactoryState' | 'withSandboxSlot'> & { down: boolean; slotBusy: boolean };
+type StubStore = Pick<Store, 'ping' | 'getFactoryState' | 'withSandboxSlot' | 'exportBacklog'> & {
+  down: boolean;
+  slotBusy: boolean;
+  backlog: { cursor: number; rows: number; oldestAt: Date | null } | 'throws';
+};
 
 function stubStore(state: Partial<FactoryState> = {}): StubStore {
   const s: StubStore = {
     down: false,
     slotBusy: false,
+    backlog: { cursor: 0, rows: 0, oldestAt: null },
+    async exportBacklog() {
+      if (s.backlog === 'throws') throw new Error('relation does not exist');
+      return s.backlog;
+    },
     async ping() {
       if (s.down) throw new Error('connection refused');
     },
@@ -77,8 +86,23 @@ describe('createHealth', () => {
       config: { status: 'ok', appliedCommit: COMMIT, lastFailedCommit: null },
       ciCheck: [{ app: 'my-app', status: 'ok', failures: [] }],
       extraUsageOffConfirmedAt: '2026-11-30',
+      export: { on: false, backlog: 0, oldestAgeSeconds: null },
     });
     expect(await sandbox.list()).toEqual([]);
+  });
+
+  it('v0.4: the export line is on or off, the backlog rows and the oldest unsent age; nothing else', async () => {
+    const on = deps({ config: { extraUsageOffConfirmedAt: null, telemetry: { enabled: true, environment: 'local' } } });
+    on.store.backlog = { cursor: 7, rows: 12, oldestAt: new Date('2026-11-30T08:58:30Z') };
+    expect((await createHealth(on).report()).export).toEqual({ on: true, backlog: 12, oldestAgeSeconds: 90 });
+    // Off (no endpoint): the line still says so; the cursor follows the log.
+    const off = deps();
+    expect((await createHealth(off).report()).export).toEqual({ on: false, backlog: 0, oldestAgeSeconds: null });
+    // Unreadable backlog: the line is absent ("unknown" at the doors), never a guess.
+    off.store.backlog = 'throws';
+    expect(await createHealth(off).report()).not.toHaveProperty('export');
+    off.store.down = true;
+    expect(await createHealth(off).report()).not.toHaveProperty('export');
   });
 
   it('is unknown, not ok, before the first probe', async () => {
