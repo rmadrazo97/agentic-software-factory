@@ -26,9 +26,9 @@ import {
   type StepReport,
   StepReportSchema,
   StoreConflictError,
-  TEXT_TTL_DAYS,
   specDir,
   specPath,
+  TEXT_TTL_DAYS,
   type WorkItem,
 } from '@asf/api';
 import { HARNESS_DIR_FROM_CWD, readTar, type TarEntry } from '@asf/seams';

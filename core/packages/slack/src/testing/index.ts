@@ -5,6 +5,7 @@ export {
   briefRow,
   briefView,
   configView,
+  digestView,
   factoryStatus,
   itemStatus,
   LATER,

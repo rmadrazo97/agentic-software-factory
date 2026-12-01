@@ -62,6 +62,8 @@ export async function runStartChecks(ctx: CheckCtx, run: Run, item: WorkItem): P
   const brief = await ctx.store.getBrief(run.briefId);
   if (brief?.status !== 'accepted' || brief.workItemId !== item.id)
     return refuse('config-invalid', ['no-accepted-brief'], true);
+  // v0.4 §3.4: a brief the expiry sweep redacted is no snapshot to run from.
+  if (brief.redactedAt) return refuse('config-invalid', ['text-expired'], true);
   const route = brief.body.route;
   const onboarding = route === 'onboard';
 

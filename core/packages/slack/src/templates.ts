@@ -675,7 +675,9 @@ export function digest(v: DigestView, head = 'Digest'): string {
   if (v.limitFailures.length) {
     lines.push(`Failed at a limit (${v.limitFailures.length}):`);
     for (const f of v.limitFailures) {
-      lines.push(`• ${join([f.key, field(f.app), f.branch === null ? 'no branch' : `branch ${field(f.branch, 120)}`])}`);
+      lines.push(
+        `• ${join([f.key, field(f.app), f.branch === null ? 'no branch' : `branch ${field(f.branch, 120)}`])}`,
+      );
     }
   }
   lines.push(

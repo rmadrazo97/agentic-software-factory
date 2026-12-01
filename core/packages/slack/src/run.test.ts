@@ -10,6 +10,7 @@ import { FakeSlack, ownerMessage, PIN } from './testing/fake-slack.js';
 import {
   briefRow,
   configView,
+  digestView,
   factoryStatus,
   itemStatus,
   needsYou,
@@ -188,5 +189,37 @@ describe('scenario (o) and (r) against the stub: request, brief hand-over, state
     expect(all).not.toContain('SECRET');
     expect(all).not.toContain('const k');
     expect(all).not.toContain('src/config.ts');
+  });
+});
+
+describe('the Monday post (plan-v0.4 §3.2)', () => {
+  it('runs on its own timer beside the notifier, claims once and stops with the door', async () => {
+    await writePrivate('slack.yaml', CONFIG);
+    stub.on('needsYou', () => needsYou([]));
+    stub.on('status', () => factoryStatus());
+    const posted = new Set<string>();
+    stub.on('digest', (i) => {
+      const claimed = i.claimPost === true && !posted.has(i.week ?? '');
+      if (i.week) posted.add(i.week);
+      return { ...digestView(), ...(i.claimPost ? { claimed } : {}) };
+    });
+    running = await runSlackDoor({
+      homeDir: home,
+      env: {},
+      logger: log,
+      pollMs: 60_000,
+      weeklyMs: 5,
+      now: () => new Date('2026-12-08T10:00:00.000Z'),
+      makePort: () => slack,
+      makeApi: (baseUrl, apiToken, pin) =>
+        createApiClient({ baseUrl, apiToken, door: { kind: 'slack', pin }, fetch: stub.fetch }),
+    });
+    for (let i = 0; i < 200 && !slack.history.some((p) => p.startsWith('Weekly digest')); i += 1) {
+      await new Promise((r) => setTimeout(r, 5));
+    }
+    await new Promise((r) => setTimeout(r, 30));
+    expect(slack.history.filter((p) => p.startsWith('Weekly digest 2026-W49'))).toHaveLength(1);
+    expect(stub.callsOf('digest').map((c) => c.body)).toEqual([{ week: '2026-W49', claimPost: true }]);
+    expect(await running.weekly.tick()).toEqual({ kind: 'done', week: '2026-W49' });
   });
 });

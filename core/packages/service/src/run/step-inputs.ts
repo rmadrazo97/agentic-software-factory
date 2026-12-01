@@ -7,12 +7,14 @@
 // v0.2 close-out (review M1, owner call): a takeover session token is served the brief of a
 // `failed` or `cancelled` item, only while the run it took over is still the item's latest run.
 import {
+  ApiError,
   isAcceptableRoute,
   type SessionInput,
   type StepInput,
   type StepInputSource,
   type Store,
   TERMINAL_ITEM_STATES,
+  V04_ACTION_ERRORS,
 } from '@asf/api';
 
 export type RunStepInput = Exclude<StepInput, SessionInput>;
@@ -54,10 +56,16 @@ export class StepInputs implements StepInputSource {
     const store = this.store();
     const item = await store.getWorkItem(step.workItemId);
     if (!item || item.key !== input.key) return null;
-    if (!(await store.getAcceptedBrief(item.id))) return null;
+    // v0.4 §3.4: a redacted brief serves nothing, whatever the reviewer built from it earlier.
+    const brief = await store.getAcceptedBrief(item.id);
+    if (!brief || brief.redactedAt) return null;
     return input;
   }
 
+  /**
+   * The item's accepted brief as a session input, or null. v0.4 §3.4 step 3: a brief the expiry
+   * sweep redacted throws `ApiError` rule `text-expired` (fails closed, never an empty brief).
+   */
   async forSession(key: string, o: { takeoverRunId?: string | null } = {}): Promise<SessionInput | null> {
     const store = this.store();
     const item = await store.getWorkItemByKey(key);
@@ -70,6 +78,7 @@ export class StepInputs implements StepInputSource {
       return null;
     }
     const brief = await store.getAcceptedBrief(item.id);
+    if (brief?.redactedAt) throw textExpired();
     if (!brief || !isAcceptableRoute(brief.body.route)) return null;
     return {
       kind: 'session',
@@ -94,3 +103,8 @@ export class StepInputs implements StepInputSource {
 /** Item and run states a takeover session token is served in (v0.2 §3.6: a failed or cancelled run). */
 const TAKEOVER_ITEM_STATES: readonly string[] = ['failed', 'cancelled'];
 const TAKEOVER_RUN_STATES: readonly string[] = ['failed', 'cancelled'];
+
+/** v0.4 §3.4 step 3: the refusal of every reader of expired text (`brief`, `get_step_input`, `retry`). */
+export function textExpired(): ApiError {
+  return new ApiError(V04_ACTION_ERRORS['text-expired'], 'the brief text has expired', 'text-expired');
+}

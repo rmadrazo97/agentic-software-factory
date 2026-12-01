@@ -38,7 +38,10 @@ export function briefRedactionBound(now: Date): Date {
  * not overlap: a sweep started while one runs answers that one's result. Idempotent: a second
  * sweep at the same time deletes nothing and writes no row.
  */
-export function createRetention(ctx: RetentionContext | (() => RetentionContext), opts: RetentionOptions = {}): Retention {
+export function createRetention(
+  ctx: RetentionContext | (() => RetentionContext),
+  opts: RetentionOptions = {},
+): Retention {
   const get = typeof ctx === 'function' ? ctx : () => ctx;
   const pruneEveryMs = opts.pruneEveryMs ?? PRUNE_EVERY_MS;
   let lastPruneMs: number | null = null;

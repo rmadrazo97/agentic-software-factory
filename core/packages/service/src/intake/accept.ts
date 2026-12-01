@@ -50,7 +50,7 @@ export function acceptHandOver(key: string): AcceptHandOver {
 export async function buildAcceptHandover(ctx: ServiceContext, key: string): Promise<AcceptHandover> {
   const item = await ctx.store.getWorkItemByKey(key);
   const brief = item ? await ctx.store.getLatestBrief(item.id) : null;
-  if (!item || brief?.status !== 'draft' || !(await acceptMode(ctx, item))) {
+  if (!item || brief?.status !== 'draft' || brief.redactedAt || !(await acceptMode(ctx, item))) {
     throw new ApiError('not-found', 'no brief is waiting for accept');
   }
   return AcceptHandoverSchema.parse({

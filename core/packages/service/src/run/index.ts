@@ -3,6 +3,8 @@
 // route, the `answer` and `accept` waits (`Parked`, their expiry), start checks `lock` and
 // `agents-md`, and `getStepInput` over HTTP (`factory brief`). Restart handling is V3-13's crash
 // sweep (`Recovery.sweep`) alone: this module no longer marks runs `interrupted` at start-up.
+// v0.4 (§3.4): text expiry moved to the `observe` module's `Retention.sweep`; this tick no
+// longer deletes text (a second sweeper would delete without the `text.expired` row).
 // WP-10's wiring calls `createRunParts(() => ctx)` once and puts `steps`, `control`,
 // `stepInputs` and (v0.3) `parked` in the context; the parts read the context lazily.
 import { type ActionInput, type ActionOutput, ApiError } from '@asf/api';
@@ -89,7 +91,6 @@ export function createRunModule(opts: RunModuleOptions & { ctx?: () => ServiceCo
   const control = new Control(ctx, live, opts.control);
   const worker = new Worker(ctx, steps, opts.worker, live);
   const health = opts.health ?? contextHealth;
-  const sweepTexts = textSweeper();
   const parked = new ParkedRuns(ctx);
   const liveRunIds = (): Set<string> => {
     const ids = new Set(live.all().flatMap((e) => (e.runId ? [e.runId] : [])));
@@ -122,7 +123,6 @@ export function createRunModule(opts: RunModuleOptions & { ctx?: () => ServiceCo
       http.handle('takeover', (input, caller) => recordTakeover(c, input, caller));
     },
     async tick(c: ServiceContext): Promise<void> {
-      await sweepTexts(c);
       await expireWaits(c);
       await worker.tick();
     },
@@ -189,23 +189,4 @@ async function expireWaits(ctx: ServiceContext): Promise<void> {
   } catch (err) {
     ctx.log.warn('run.wait_expiry_failed', { error: err instanceof Error ? err.name : 'unknown' });
   }
-}
-
-/** How often the run module deletes expired run text (m7). */
-export const TEXT_SWEEP_EVERY_MS = 60 * 60 * 1000;
-
-/** Deletes expired run text at most once per `TEXT_SWEEP_EVERY_MS` (§8 retention). */
-export function textSweeper(): (ctx: ServiceContext) => Promise<void> {
-  let last: number | null = null;
-  return async (ctx) => {
-    const now = ctx.clock.now();
-    if (last !== null && now.getTime() - last < TEXT_SWEEP_EVERY_MS) return;
-    last = now.getTime();
-    try {
-      const n = await ctx.store.deleteExpiredTexts(now);
-      if (n > 0) ctx.log.info('run.texts_expired', { texts: n });
-    } catch (err) {
-      ctx.log.warn('run.text_sweep_failed', { error: err instanceof Error ? err.name : 'unknown' });
-    }
-  };
 }

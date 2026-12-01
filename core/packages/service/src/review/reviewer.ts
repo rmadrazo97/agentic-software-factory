@@ -147,7 +147,9 @@ async function sessionFacts(
   if (!item || item.app !== app || sessionKeyOfBranch(pr.headRef) !== item.key) return { reason: 'no-item' };
   // §3.3: the item's accepted brief, or no step.
   const brief = await ctx.store.getBrief(i.briefId);
-  if (!brief || brief.workItemId !== item.id || brief.status !== 'accepted') return { reason: 'no-accepted-brief' };
+  // v0.4 §3.4: a redacted brief has no criteria to review against.
+  if (!brief || brief.workItemId !== item.id || brief.status !== 'accepted' || brief.redactedAt)
+    return { reason: 'no-accepted-brief' };
   // The tick starts a review only once checks finished; a head whose checks are running again is
   // left for the next tick rather than reviewed as red.
   const checks = ciChecks(await ctx.forge.checks(repo, pr.headSha));

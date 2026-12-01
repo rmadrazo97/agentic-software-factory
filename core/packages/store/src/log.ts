@@ -3,8 +3,8 @@
 // TRUNCATE, and DELETE of any row younger than 12 months (observation.ts `pruneLog`).
 import {
   DECISIONS,
-  EXPORT_LOCK,
   type Decision,
+  EXPORT_LOCK,
   type ItemState,
   type LogEntryInput,
   parseLogEntry,

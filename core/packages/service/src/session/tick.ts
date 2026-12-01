@@ -383,7 +383,8 @@ export async function skipReason(
   // The item must be the owner's, of this app (invariant 1); anything else is a pull request with no item.
   if (!item || item.app !== c.app || item.requesterId !== ctx.config.owner.id) return { reason: 'no-item' };
   const brief = await ctx.store.getAcceptedBrief(item.id);
-  if (!brief) return { reason: 'no-accepted-brief' };
+  // v0.4 §3.4: a redacted brief has no criteria to review against.
+  if (!brief || brief.redactedAt) return { reason: 'no-accepted-brief' };
 
   const rows = await sessionReviewRows(ctx, item.id, pr.headSha);
   if (rows.some((r) => r.data.outcome === 'posted')) return { reason: 'has-brief' };

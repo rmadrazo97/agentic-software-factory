@@ -19,6 +19,7 @@ import {
   StoreConflictError,
   type StoreQueries,
   TERMINAL_ITEM_STATES,
+  TEXT_TTL_DAYS,
   V03_ACTION_ERRORS,
   type V03ActionErrorRule,
 } from '@asf/api';
@@ -28,7 +29,7 @@ import { canonicalRepoUrl, countRepo, onboardBrief, onboardLimits } from './esti
 
 export const DAY_MS = 24 * 60 * 60 * 1000;
 /** Days the item's request text (the canonical repo URL) is kept: as a request's text. */
-export const ONBOARD_TEXT_DAYS = 30;
+export const ONBOARD_TEXT_DAYS = TEXT_TTL_DAYS;
 /** Items that still hold their app name (anything not ended). */
 const OPEN_ITEM_STATES: readonly ItemState[] = ITEM_STATES.filter((s) => !TERMINAL_ITEM_STATES.includes(s));
 

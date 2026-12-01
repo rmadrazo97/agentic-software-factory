@@ -1,4 +1,4 @@
-// The `factory` command line (plan §1, §10). A thin client of the loopback API plus four local
+// The `factory` command line (plan §1, §10). A thin client of the loopback API plus local
 // commands. `main` never throws and never prints a stack: it returns an exit code.
 import {
   type ActionName,
@@ -8,6 +8,7 @@ import {
   SESSION_HEAD_REFUSAL_RULES,
   ShaSchema,
   type V03ActionErrorRule,
+  type V04ActionErrorRule,
   WorkItemKeySchema,
 } from '@asf/api';
 import { Command, CommanderError, InvalidArgumentError } from 'commander';
@@ -22,6 +23,8 @@ import {
   resumeCommand,
   retryCommand,
 } from './commands/control.js';
+import { digestCommand, parseWeek } from './commands/digest.js';
+import { explainCommand, parseRef, parseTarget } from './commands/explain.js';
 import { installCommand } from './commands/install.js';
 import { briefCommand, onboardCommand } from './commands/items.js';
 import { logoutCommand, startCommand, upCommand } from './commands/local.js';
@@ -51,7 +54,7 @@ export const CLI_COMMAND_OF: Readonly<Record<ActionName, string>> = {
   onboard: 'onboard',
   // The takeover marker: `factory start` records it after its takeover check (the launcher).
   takeover: 'start',
-  // v0.4 §3.2: the weekly digest (V4-4 builds the command; a V4-0 placeholder until then).
+  // v0.4 §3.2: the weekly digest (`claimPost` is the Slack door's; the CLI never sends it).
   digest: 'digest',
 };
 
@@ -92,6 +95,13 @@ const V03_HINTS: Readonly<Record<V03ActionErrorRule, string>> = {
   'app-exists': 'that app name is taken: pick another --name',
 };
 
+/** What to do next after a v0.4 refusal (`V04_ACTION_ERRORS`). */
+const V04_HINTS: Readonly<Record<V04ActionErrorRule, string>> = {
+  'text-expired':
+    'that text expired after 30 days and is gone; the log rows remain (factory status <key>): request it again',
+  'bad-week': 'that year has no such ISO week (W53 exists only in some years)',
+};
+
 /** What to do next after a v0.2 refusal rule (§3.5); the service's message says what was found. */
 const REFUSAL_HINTS: Readonly<Record<string, string>> = {
   [SESSION_HEAD_REFUSAL_RULES['forbidden-path']]: `the session diff touches a guardrail path: ${SESSION_HEAD_FIX}`,
@@ -100,6 +110,7 @@ const REFUSAL_HINTS: Readonly<Record<string, string>> = {
     'your session pull request could not be read; nothing was started: try again',
   [NO_ACCEPTED_BRIEF_RULE]: 'this item has no accepted brief and earlier run to hand over: request it again',
   ...V03_HINTS,
+  ...V04_HINTS,
 };
 
 function report(deps: CliDeps, e: unknown, url: string | null): ExitCode {
@@ -254,16 +265,14 @@ export function buildProgram(deps: CliDeps, setResult: (code: ExitCode) => void)
     .argument('<key>', 'the item key', parseKey)
     .action(run(async (key: string) => retryCommand(deps, (await api()).client, key)));
 
-  // v0.4 (V4-0 placeholder): V4-4 replaces this with the digest command (`--week`).
   program
     .command('digest')
-    .description('The weekly digest: heartbeat, needs-you, counts, export backlog')
-    .option('--week <week>', 'an ISO week, e.g. 2026-W50 (default: this week)')
-    .action(
-      run(async () => {
-        throw new CliError('digest: not built yet', EXIT.error);
-      }),
-    );
+    .description(
+      'The weekly digest: heartbeat, needs-you, failed-at-a-limit runs, refusals, unverified count, export backlog (recomputed from the run log)',
+    )
+    .option('--week <week>', 'an ISO week, e.g. 2026-W50 (default: this week)', parseWeek)
+    .option('--json', 'print the answer as JSON')
+    .action(run(async (o: { week?: string; json?: boolean }) => digestCommand(deps, (await api()).client, o)));
 
   program
     .command('config')
@@ -277,6 +286,21 @@ export function buildProgram(deps: CliDeps, setResult: (code: ExitCode) => void)
     .description('Validate .factory/ (or a pack) with the service’s own code (exit 0 valid, 1 refused)')
     .argument('[path]', 'a repo root holding .factory/, the .factory folder, or a pack folder', '.')
     .action(run(async (path: string) => validateCommand(deps, path)));
+
+  program
+    .command('explain')
+    .description(
+      'Every effective .factory value, its origin file:line and the ceiling that bounds it (local, the service’s own spec code); --diff <ref> prints only what HEAD changes',
+    )
+    .argument('[target]', 'only this path and below, e.g. agent/build or lanes.development', parseTarget)
+    .option('--diff <ref>', 'compare HEAD with <ref> from their merge base, as a pull request shows it', parseRef)
+    .option('--path <dir>', 'a repo root holding .factory/, or the .factory folder', '.')
+    .option('--json', 'print the rows as JSON')
+    .action(
+      run(async (target: string | undefined, o: { diff?: string; path: string; json?: boolean }) =>
+        explainCommand(deps, target, o),
+      ),
+    );
 
   program
     .command('install')

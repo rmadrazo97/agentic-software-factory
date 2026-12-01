@@ -300,20 +300,3 @@ describe.skipIf(!hasDatabase)('isolation review 5 (worker side): a kill during t
     expect(world.log.lines.filter((l) => l.level === 'error').map((l) => l.event)).not.toContain('run.publish_error');
   }, 60_000);
 });
-
-describe.skipIf(!hasDatabase)('m7: run text retention', () => {
-  it('the run module tick deletes expired run text, at most once an hour', async () => {
-    w = await makeWorld('m7');
-    await w.store.putText('report', 'old', new Date(Date.now() - 1000));
-    await w.run.module.tick?.(w.ctx);
-    expect(w.log.lines.filter((l) => l.event === 'run.texts_expired')).toEqual([
-      { level: 'info', event: 'run.texts_expired', fields: { texts: 1 } },
-    ]);
-    await w.store.putText('report', 'old again', new Date(Date.now() - 1000));
-    await w.run.module.tick?.(w.ctx);
-    expect(w.log.lines.filter((l) => l.event === 'run.texts_expired')).toHaveLength(1);
-    w.clock.advance(60 * 60 * 1000);
-    await w.run.module.tick?.(w.ctx);
-    expect(w.log.lines.filter((l) => l.event === 'run.texts_expired')).toHaveLength(2);
-  }, 60_000);
-});

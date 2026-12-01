@@ -2,8 +2,8 @@
 // owner's opaque ID, brief redaction, run-log pruning, the digest's rows and the digest-post claim.
 // The export bound relies on `appendLog` taking `EXPORT_LOCK` shared before every insert (log.ts).
 import {
-  type Actor,
   ACTIVE_RUN_STATES,
+  type Actor,
   EXPORT_BATCH_MAX,
   EXPORT_LOCK,
   type ExportBatch,
@@ -281,10 +281,9 @@ export async function claimDigestPost(db: Db, i: { week: IsoWeek; actor: Actor }
   if (isoWeekRange(i.week) === null) throw new StoreInputError('week', 'not an ISO week');
   return db.atomic(async (t) => {
     await t.query('SELECT pg_advisory_xact_lock($1, $2)', [DIGEST_NAMESPACE, DIGEST_POST_KEY]);
-    const seen = await t.query(
-      `SELECT 1 FROM run_log WHERE event = 'digest.posted' AND data->>'week' = $1 LIMIT 1`,
-      [i.week],
-    );
+    const seen = await t.query(`SELECT 1 FROM run_log WHERE event = 'digest.posted' AND data->>'week' = $1 LIMIT 1`, [
+      i.week,
+    ]);
     if (seen.length > 0) return false;
     await appendLog(t, {
       event: 'digest.posted',

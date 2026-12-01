@@ -15,6 +15,7 @@ import {
 import { type Caller, HandoverRefused, type HandoverStart, type ServiceContext } from '../context.js';
 import type { Control } from './control.js';
 import { runnerModelId } from './limits.js';
+import { textExpired } from './step-inputs.js';
 
 export async function kill(
   ctx: ServiceContext,
@@ -69,6 +70,8 @@ export async function retry(
       throw new ApiError('refused', 'the item has no accepted brief and no earlier run', NO_ACCEPTED_BRIEF_RULE);
   }
   if (!brief) throw new ApiError('conflict', 'the item has no accepted brief', NO_ACCEPTED_BRIEF_RULE);
+  // v0.4 §3.4 step 3: a redacted brief cannot be run again; a new request starts over.
+  if (brief.redactedAt) throw textExpired();
   const config = ctx.factory.current();
   if (!config) throw new ApiError('unavailable', 'no applied configuration', 'config-invalid');
   const repo = config.apps[item.app]?.repo;

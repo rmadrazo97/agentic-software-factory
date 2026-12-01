@@ -4,9 +4,10 @@ import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { StartDeps, StartOptions } from '@asf/launcher';
-import type { CliDeps, DeviceFlow, SpecLock, SpecValidate, StartSession } from '../deps.js';
+import type { CliDeps, DeviceFlow, SpecExplain, SpecLock, SpecValidate, StartSession } from '../deps.js';
 import { makeGit } from '../git.js';
 import { main } from '../program.js';
+import { fakeSpecExplain } from './spec-explain.js';
 import { testSpecLock } from './spec-lock.js';
 import { type StubServer, startStubServer } from './stub-server.js';
 
@@ -48,6 +49,10 @@ export interface TestEnvOptions {
   interactive?: boolean;
   /** `readLock` and `treeHash` for `install` (default: the contract double). */
   specLock?: SpecLock;
+  /** `explain` (default: the contract double of `spec-explain.ts`). */
+  explain?: SpecExplain;
+  /** The host environment the CLI sees (default empty). */
+  env?: Record<string, string>;
   /** Extra environment for the real git `install` runs (e.g. an `insteadOf` rewrite). */
   gitEnv?: Record<string, string>;
 }
@@ -101,7 +106,7 @@ export async function makeTestEnv(o: TestEnvOptions = {}): Promise<TestEnv> {
       },
       isInteractive: () => o.interactive !== false,
     },
-    env: {},
+    env: o.env ?? {},
     homeDir: home,
     cwd: home,
     now: () => clock.now,
@@ -110,6 +115,7 @@ export async function makeTestEnv(o: TestEnvOptions = {}): Promise<TestEnv> {
     readHead: async () => (o.head === undefined ? 'b'.repeat(40) : o.head),
     deviceFlow: o.deviceFlow ?? fakeFlow,
     loadSpecLock: async () => o.specLock ?? testSpecLock,
+    loadSpecExplain: async () => o.explain ?? fakeSpecExplain(),
     // The real git, isolated from the host's git configuration.
     git: makeGit({
       PATH: process.env.PATH,

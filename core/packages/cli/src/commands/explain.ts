@@ -5,14 +5,7 @@
 // `--diff <ref>` reads `.factory/` at two commits with the person's own git (no checkout, so no
 // hook or filter runs) and prints only the rows whose effective value, bound or origin file changed.
 import { resolve } from 'node:path';
-import {
-  type ExplainRow,
-  FACTORY_FILES,
-  formatSpecProblem,
-  type Repo,
-  type SpecProblem,
-  SpecNotBuilt,
-} from '@asf/api';
+import { type ExplainRow, FACTORY_FILES, formatSpecProblem, type Repo, SpecNotBuilt, type SpecProblem } from '@asf/api';
 import { InvalidArgumentError } from 'commander';
 import { repoFromRemote } from '../app.js';
 import type { CliDeps, SpecExplain } from '../deps.js';
@@ -282,7 +275,9 @@ async function explainDiff(
   const before = await readFactoryAt(deps, root, base);
   const after = await readFactoryAt(deps, root, head);
   // A branch that adds `.factory/` compares with nothing; a base the spec refuses is reported.
-  const beforeRows = before.found ? explainOrRefuse(run, before.files, target, controlRepo, `${line(ref)} (${base})`) : [];
+  const beforeRows = before.found
+    ? explainOrRefuse(run, before.files, target, controlRepo, `${line(ref)} (${base})`)
+    : [];
   const afterRows = explainOrRefuse(run, after.files, target, controlRepo, `HEAD (${head})`);
   const changes = diffExplainRows(beforeRows, afterRows);
 

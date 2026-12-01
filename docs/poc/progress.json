@@ -87,7 +87,8 @@
       "id": "V4-5",
       "name": "MCP and Slack",
       "wave": "B",
-      "status": "in-progress"
+      "status": "done",
+      "tests": 259
     },
     {
       "id": "V4-6",

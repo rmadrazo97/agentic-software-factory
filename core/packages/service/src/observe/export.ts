@@ -35,15 +35,20 @@ export interface ExporterOptions {
 function call(t: Telemetry, c: SeamCall): void {
   switch (c.kind) {
     case 'startRun':
-      return t.startRun(c.a);
+      t.startRun(c.a);
+      return;
     case 'endRun':
-      return t.endRun(c.a);
+      t.endRun(c.a);
+      return;
     case 'step':
-      return t.step(c.a);
+      t.step(c.a);
+      return;
     case 'generation':
-      return t.generation(c.a);
+      t.generation(c.a);
+      return;
     case 'event':
-      return t.event(c.a);
+      t.event(c.a);
+      return;
   }
 }
 
@@ -91,7 +96,8 @@ export function createExporter(ctx: ExporterContext, opts: ExporterOptions = {})
     const calls: SeamCall[] = [];
     for (const row of batch.rows) {
       const r = await mapRow(row, mctx);
-      if ('unmapped' in r) ctx.log.warn('export.unmapped', { id: row.entry.id, event: row.entry.event, why: r.unmapped });
+      if ('unmapped' in r)
+        ctx.log.warn('export.unmapped', { id: row.entry.id, event: row.entry.event, why: r.unmapped });
       calls.push(...r.calls);
     }
     try {
@@ -129,8 +135,7 @@ export function createExporter(ctx: ExporterContext, opts: ExporterOptions = {})
     if (batch.kind === 'busy') outcome = { kind: 'skipped' };
     else {
       state = { ...state, cursor: batch.cursor };
-      outcome =
-        batch.rows.length === 0 || !exportOn() ? { kind: 'empty', upTo: batch.upTo } : await send(batch);
+      outcome = batch.rows.length === 0 || !exportOn() ? { kind: 'empty', upTo: batch.upTo } : await send(batch);
     }
     const r = applyTick(state, outcome, now, tickMs);
     // The rows first: if the cursor then fails to move, the batch is re-sent with the same IDs.

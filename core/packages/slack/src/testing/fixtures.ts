@@ -1,5 +1,5 @@
 // Canned answers shaped by the catalogue (the stub validates them again). Test code only.
-import type { ActionOutput, BriefView, ConfigView, NeedsYouRow, OpenItemRow } from '@asf/api';
+import type { ActionOutput, BriefView, ConfigView, DigestView, NeedsYouRow, OpenItemRow } from '@asf/api';
 import { createLogger, type DoorLogger } from '../log.js';
 
 export const RUN_ID = '0b0d7a52-4f7c-4e43-9a51-6f1d2c3b4a59';
@@ -166,6 +166,51 @@ export function needsYou(rows: NeedsYouRow[] = [], over: Partial<ActionOutput<'n
     forgeUnavailable: false,
     ...over,
   } satisfies ActionOutput<'needsYou'>;
+}
+
+/**
+ * A digest of week 2026-W49 shaped like scenario (aq): five merged changes, one limit failure and
+ * four items waiting (three rows and "1 more"), `unverified: 0`, a small export backlog.
+ */
+export function digestView(over: Partial<DigestView> = {}): DigestView {
+  return {
+    window: {
+      week: '2026-W49',
+      start: '2026-11-30T00:00:00.000Z',
+      end: '2026-12-07T00:00:00.000Z',
+      weeks: 4,
+      countsOnly: false,
+      early: true,
+    },
+    heartbeat: [
+      { n: 1, label: 'changes released', value: 5, count: 5, note: 'merged, not released' },
+      { n: 2, label: 'lead time, median', value: 18.25, count: 5, note: 'merged, not released' },
+      { n: 3, label: 'change fail rate', value: 0, count: 5, note: 'reverts only' },
+      { n: 5, label: 'merge rate', value: 5 / 6, count: 6 },
+      {
+        n: 6,
+        label: 'model cost per accepted change',
+        value: 1.2,
+        count: 7,
+        note: 'harness-reported, at list price, not a bill',
+      },
+      { n: 8, label: 'health-gate trips', value: null, count: 0, note: 'not measured' },
+    ],
+    needsYou: [
+      { key: 'ASF-12', app: 'my-app', kind: 'brief', ageDays: 0 },
+      { key: 'ASF-9', app: 'my-app', kind: 'failed-run', ageDays: 1 },
+      { key: null, app: 'my-app', kind: 'session-branch', ageDays: 3 },
+    ],
+    needsYouMore: 1,
+    limitFailures: [{ key: 'ASF-9', app: 'my-app', branch: 'asf/ASF-9' }],
+    refusals: [
+      { check: 'forbidden-path', count: 2 },
+      { check: 'door-auth', count: 1 },
+    ],
+    unverified: 0,
+    export: { on: true, backlog: 3, oldestAgeSeconds: 125 },
+    ...over,
+  };
 }
 
 export function configView(apps: string[] = ['my-app']): ConfigView {

@@ -391,7 +391,8 @@ describe('one catalogue (inv-28)', () => {
       expect(commands, n).toContain(CLI_COMMAND_OF[n]);
     }
     // `start` is also `takeover`'s command (the launcher records the takeover marker).
-    const local = ['validate', 'install', 'up', 'logout'];
+    // v0.4 §3.3: `explain` is a local spec verb, like `validate` and `install`.
+    const local = ['validate', 'install', 'explain', 'up', 'logout'];
     expect(commands.filter((c) => !Object.values(CLI_COMMAND_OF).includes(c)).sort()).toEqual(local.sort());
   });
 });

@@ -14,6 +14,7 @@ import {
   ApiError,
   type ApiErrorBody,
   acceptCommand,
+  DIGEST_CLAIM_DOOR,
   type InvokeCaller,
   type McpActionName,
   type McpFault,
@@ -130,7 +131,30 @@ async function callAction(
   // The owner reads an item's accepted brief by key; with no key there is no step to read.
   if (action === 'getStepInput' && (parsed.data as { key?: string }).key === undefined) return invalidInput();
   const caller = invokeCaller(principal, endpoint);
+  if (action === 'digest') return digest(parsed.data as ActionInput<'digest'>, invoke, caller);
   return guarded(() => invoke.call(action, parsed.data as ActionInput<typeof action>, caller));
+}
+
+/**
+ * `digest` (plan-v0.4 §3.2, invariant 36). `claimPost` belongs to the Slack door's Monday post: it
+ * is refused here before anything is called, as the service refuses it (`forbidden`, rule `door`).
+ * The view is checked again against the catalogue's strict schema, so only its fixed fields (no
+ * title, no person) can reach the caller, and masked once more by `ok`.
+ */
+async function digest(
+  input: ActionInput<'digest'>,
+  invoke: ActionInvoker,
+  caller: InvokeCaller,
+): Promise<CallToolResult> {
+  if (input.claimPost === true && caller.door !== DIGEST_CLAIM_DOOR) {
+    return apiErrorResult(new ApiError('forbidden', `the ${caller.door} door does not claim digest posts`, 'door'));
+  }
+  try {
+    const out = ACTIONS.digest.output.safeParse(await invoke.call('digest', input, caller));
+    return out.success ? ok(out.data) : refused('unavailable');
+  } catch (e) {
+    return e instanceof ApiError ? apiErrorResult(e) : refused('unavailable');
+  }
 }
 
 export async function callTool(

@@ -148,7 +148,9 @@ async function itemRow(
   item: WorkItem,
 ): Promise<{ row: OpenItemRow; run: Run | null; brief: Brief | null }> {
   const run = (await ctx.store.listRuns({ workItemId: item.id, limit: 1 }))[0] ?? null;
-  const brief = await ctx.store.getLatestBrief(item.id);
+  const latest = await ctx.store.getLatestBrief(item.id);
+  // v0.4 §3.4 step 3: a redacted brief has no title or view; the item and its log events stay.
+  const brief = latest?.redactedAt ? null : latest;
   const repo = ctx.factory.current()?.apps[item.app]?.repo ?? null;
   return {
     run,

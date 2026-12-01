@@ -14,7 +14,15 @@ import {
 } from '@asf/api';
 import { type Caller, type Module, NotWired, type ServiceContext } from '../context.js';
 
-export { briefRedactionBound, createRetention, PRUNE_EVERY_MS, type RetentionContext, type RetentionOptions } from './retention.js';
+export { createDigests, type DigestContext } from './digest.js';
+export { createExporter, type ExporterContext, type ExporterOptions } from './export.js';
+export {
+  briefRedactionBound,
+  createRetention,
+  PRUNE_EVERY_MS,
+  type RetentionContext,
+  type RetentionOptions,
+} from './retention.js';
 
 /**
  * `digest { week?, claimPost? }` (3.2). `claimPost` is refused on every door but Slack (rule
