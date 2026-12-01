@@ -219,6 +219,12 @@ describe('inv-26: the onboard step writes only AGENTS.md files, 400 lines in all
       'hidden-text',
       ['AGENTS.md'],
     ],
+    [
+      'a likely secret the agent wrote into AGENTS.md (M1: the service scans, secret-finding)',
+      both(put('AGENTS.md', `Deploy key: ${['AKIA', 'Z7Q2EXAMPLE0FAKE'].join('')}\n`), put('src/AGENTS.md', 'ok\n')),
+      'secret-finding',
+      ['AGENTS.md'],
+    ],
   ];
   for (const [name, edit, check, paths] of refused) {
     it(`refuses ${name}, no push, no PR`, async () => {

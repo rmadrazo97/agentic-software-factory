@@ -61,8 +61,18 @@ export const START_CHECKS = [
 ] as const;
 export type StartCheck = (typeof START_CHECKS)[number];
 
-/** Why publish refused a step (§7). */
-export const PUBLISH_CHECKS = ['forbidden-path', 'hidden-text', 'bad-tar', 'too-large', 'head-moved'] as const;
+/**
+ * Why publish refused a step (§7). v0.3 `secret-finding`: an `onboard` step's own changes hold a
+ * likely secret (the service's scan, review v0.3-security M1).
+ */
+export const PUBLISH_CHECKS = [
+  'forbidden-path',
+  'hidden-text',
+  'bad-tar',
+  'too-large',
+  'head-moved',
+  'secret-finding',
+] as const;
 export type PublishCheck = (typeof PUBLISH_CHECKS)[number];
 
 /** Harness error codes (no free text). Mirrors `HarnessResult.errorCode` in seams. */

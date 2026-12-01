@@ -21,11 +21,12 @@ import { type Forge, ForgeError } from '@asf/seams';
 import type { AppliedConfig, PublishExtras, Publisher, PublishResult, ServiceLogger } from '../context.js';
 import { checkoutTar } from './checkout.js';
 import { exportTree } from './export.js';
-import { BlobReader, commitExists, commitTree, createScratch } from './git-objects.js';
+import { scanContent } from '../onboard/secrets.js';
+import { BlobReader, commitExists, commitTree, createScratch, MODE_GITLINK, type TreeChange } from './git-objects.js';
 import { commitMessage, prBody, prTitle } from './message.js';
 import { classifyParent } from './parent.js';
 import { writeScopeFor } from './scope.js';
-import { DEFAULT_TAR_LIMITS, readWorktreeTar, type TarLimits } from './tar-reader.js';
+import { DEFAULT_TAR_LIMITS, readWorktreeTar, type TarLimits, type WorktreeEntry } from './tar-reader.js';
 
 /** The store calls the publisher makes (a narrow view of `Store`, so tests can stub it). */
 export type PublisherStore = Pick<
@@ -94,6 +95,23 @@ async function repoOf(store: PublisherStore, config: EffectiveConfig, run: Run, 
   return repo;
 }
 const DENY_MEMORY = 64;
+
+/** Changed or added paths whose new content the secret rules match (paths only, never values). */
+async function secretsIn(
+  changes: readonly TreeChange[],
+  entries: readonly WorktreeEntry[],
+  reader: BlobReader,
+): Promise<string[]> {
+  const content = new Map<string, Buffer>();
+  for (const e of entries) if (e.kind === 'file') content.set(e.path, e.content);
+  const hits: string[] = [];
+  for (const c of changes) {
+    if (c.status === 'D' || c.path === null || c.newMode === MODE_GITLINK) continue;
+    const after = content.get(c.path) ?? (await reader.read(c.newId));
+    if (scanContent(c.path, after).length > 0) hits.push(c.path);
+  }
+  return hits;
+}
 
 export function createPublisher(deps: PublisherDeps): FactoryPublisher {
   const limits: TarLimits = { ...DEFAULT_TAR_LIMITS, ...deps.limits };
@@ -209,6 +227,12 @@ export function createPublisher(deps: PublisherDeps): FactoryPublisher {
         const scope = writeScopeFor(step.kind, item.key, item.route);
         const exp = await exportTree({ scratch, reader, parentCommit, parent, entries: tar.entries, deny, scope });
         if (!exp.ok) return refuse(ids, exp.check, exp.paths);
+        if (step.kind === 'onboard') {
+          // M1: the agent's own writes (`AGENTS.md`) hold no likely secret; the repo's committed
+          // tree was scanned by the service before the control pull request (`onboard/secrets.ts`).
+          const hits = await secretsIn(exp.changes, tar.entries, reader);
+          if (hits.length > 0) return refuse(ids, 'secret-finding', hits);
+        }
         const brief: BriefBody | null = (await deps.store.getBrief(run.briefId))?.body ?? null;
         const pr = (commit: string, changed: number) => ({
           branch: run.branch,

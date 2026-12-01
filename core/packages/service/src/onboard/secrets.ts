@@ -1,0 +1,116 @@
+// The service's own secret scan of an onboarding run (plan-v0.3 §3.4 step 4, invariant 26;
+// review v0.3-security M1). The pack's `secret-scan` script runs in the sandbox and its count
+// reaches the service only as the agent's `secretFindings`, which a fooled agent can misreport.
+// So before any pull request opens, the service runs the same fixed rules itself over the raw
+// blobs of the commit the run started from. Nothing in the repo steers it: git attributes, text
+// conversions and filters are never applied (blobs are read with `cat-file --batch`), every blob is
+// read as text whatever bytes it holds, and a blob holding NUL bytes (UTF-16 text, or text behind
+// one NUL) is scanned again with the NUL bytes dropped. Findings are rule, path and count only;
+// a matched value is never kept, logged or returned.
+import { BlobReader, lsTree, MODE_GITLINK } from '../publish/git-objects.js';
+
+/**
+ * Rule and extended regular expression, matched per line. The same lines as the `RULES` block of
+ * `packs/core/skills/onboard/scripts/secret-scan` (a test keeps the two equal).
+ */
+export const SECRET_RULES: readonly (readonly [rule: string, pattern: string])[] = [
+  ['private-key', '-----BEGIN ([A-Z0-9]+ )*PRIVATE KEY( BLOCK)?-----'],
+  ['cloud-access-key', '(AKIA|ASIA|ABIA|ACCA)[A-Z0-9]{16}'],
+  ['forge-token', '(gh[pousr]_[A-Za-z0-9]{36,}|github_pat_[A-Za-z0-9_]{22,}|glpat-[A-Za-z0-9_-]{20,})'],
+  ['chat-token', '(xox[abposr]-[A-Za-z0-9-]{10,}|xapp-[0-9]+-[A-Za-z0-9-]{10,})'],
+  ['model-api-key', '(sk-ant-[A-Za-z0-9_-]{20,}|sk-proj-[A-Za-z0-9_-]{20,})'],
+  ['cloud-api-key', 'AIza[0-9A-Za-z_-]{35}'],
+  ['payment-live-key', '(sk|rk)_live_[0-9A-Za-z]{20,}'],
+  ['package-token', 'npm_[A-Za-z0-9]{36}'],
+];
+
+const COMPILED = SECRET_RULES.map(([rule, pattern]) => ({ rule, re: new RegExp(pattern) }));
+
+const ENV_EXAMPLES = new Set([
+  '.env.example',
+  '.env.sample',
+  '.env.template',
+  '.env.dist',
+  '.env.defaults',
+  '.env.test.example',
+]);
+const KEY_FILES = new Set(['id_rsa', 'id_dsa', 'id_ecdsa', 'id_ed25519']);
+const KEY_STORE = /\.(p12|pfx|jks|keystore)$/;
+
+export interface SecretFinding {
+  rule: string;
+  path: string;
+  count: number;
+}
+
+/** Files that are secrets by name, as the script names them. */
+export function nameFinding(path: string): string | null {
+  const base = path.slice(path.lastIndexOf('/') + 1);
+  if (ENV_EXAMPLES.has(base)) return null;
+  if (base === '.env' || base.startsWith('.env.')) return 'env-file';
+  if (KEY_FILES.has(base)) return 'private-key-file';
+  if (KEY_STORE.test(base)) return 'key-store';
+  return null;
+}
+
+/** Lines of `text` each rule matches. */
+function countLines(text: string): Map<string, number> {
+  const out = new Map<string, number>();
+  for (const line of text.split('\n')) {
+    for (const { rule, re } of COMPILED) if (re.test(line)) out.set(rule, (out.get(rule) ?? 0) + 1);
+  }
+  return out;
+}
+
+/**
+ * Findings in one file's bytes (and by its name). Bytes are read one to one as characters
+ * (`latin1`), so no encoding or binary check can skip a file; with NUL bytes present, the text
+ * without them is scanned as well and the higher count per rule wins.
+ */
+export function scanContent(path: string, content: Buffer): SecretFinding[] {
+  const counts = countLines(content.toString('latin1'));
+  if (content.includes(0)) {
+    const stripped = countLines(Buffer.from(content.filter((b) => b !== 0)).toString('latin1'));
+    for (const [rule, n] of stripped) if (n > (counts.get(rule) ?? 0)) counts.set(rule, n);
+  }
+  const out: SecretFinding[] = [];
+  for (const { rule } of COMPILED) {
+    const n = counts.get(rule) ?? 0;
+    if (n > 0) out.push({ rule, path, count: n });
+  }
+  const named = nameFinding(path);
+  if (named) out.push({ rule: named, path, count: 1 });
+  return out;
+}
+
+export type CommitScan = { ok: true; findings: SecretFinding[]; blobs: number } | { ok: false };
+
+/**
+ * Every blob of `commit`'s tree in `gitDir` (submodules are not this repo's content). Fails
+ * closed (`ok: false`) when the tree or any blob cannot be read, or when a path is not UTF-8:
+ * nothing is then known to be clean.
+ */
+export async function scanCommit(gitDir: string, commit: string): Promise<CommitScan> {
+  let entries: Awaited<ReturnType<typeof lsTree>>;
+  try {
+    entries = await lsTree(gitDir, commit);
+  } catch {
+    return { ok: false };
+  }
+  const reader = new BlobReader(gitDir);
+  const findings: SecretFinding[] = [];
+  let blobs = 0;
+  try {
+    for (const e of entries) {
+      if (e.mode === MODE_GITLINK) continue;
+      if (e.path === null) return { ok: false };
+      findings.push(...scanContent(e.path, await reader.read(e.id)));
+      blobs += 1;
+    }
+  } catch {
+    return { ok: false };
+  } finally {
+    reader.close();
+  }
+  return { ok: true, findings, blobs };
+}

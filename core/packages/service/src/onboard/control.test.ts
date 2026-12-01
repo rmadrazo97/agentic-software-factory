@@ -69,8 +69,8 @@ describe('ControlPublisher', () => {
       '.factory/policies/local.yaml': LOCAL_POLICY,
       'README.md': '# control\n',
     }));
-    await forge.addRepo(shop, { 'package.json': '{}' });
-    current = run();
+    const { sha: shopHead } = await forge.addRepo(shop, { 'package.json': '{}' });
+    current = run({ appCommit: shopHead });
     item = workItem();
     requestText = 'https://github.com/owner/shop';
     patches = [];
@@ -186,6 +186,30 @@ describe('ControlPublisher', () => {
     expect(runReads).toBe(0);
   });
 
+  it('M1: the service scans the committed tree itself; .gitattributes cannot hide a secret the agent did not report', async () => {
+    const key = ['AKIA', 'Z7Q2EXAMPLE0FAKE'].join('');
+    const leaky: Repo = { owner: 'owner', name: 'leaky' };
+    const { sha } = await forge.addRepo(leaky, {
+      '.gitattributes': '* binary -diff\n',
+      'config.py': `key = "${key}"\n`,
+      'blob.dat': `\u0000\u0001${key}\n`,
+    });
+    requestText = 'https://github.com/owner/leaky';
+    current = run({ appCommit: sha });
+    // The agent says 0 (a fooled agent, or a scan the repo blinded).
+    await refused(report({ secretFindings: 0 }), 'secret-finding');
+    expect(renders).toEqual([]);
+    expect(await forge.listOpenPRs(leaky)).toEqual([]);
+    const warned = log.lines.find((l) => l.event === 'onboard.secret_findings');
+    expect(warned?.fields).toEqual({ runId: RUN_ID, findings: 2, files: 2 });
+    expect(JSON.stringify(log.lines)).not.toContain(key);
+  });
+
+  it('M1: a start commit the service cannot read is not known to be clean', async () => {
+    current = run({ appCommit: 'c'.repeat(40) });
+    await refused(report(), 'unreadable');
+  });
+
   it('refuses a report outside its schema (level 3, an extra field, a non-AGENTS.md path)', async () => {
     await refused({ ...report(), level: 3 }, 'invalid-report');
     await refused({ ...report(), note: 'hi' }, 'invalid-report');
@@ -221,9 +245,10 @@ describe('ControlPublisher', () => {
     item = workItem({ route: 'brief' });
     await refused(report(), 'not-onboarding');
     item = workItem();
-    current = run({ state: 'cancelled' });
+    const live = current;
+    current = { ...live, state: 'cancelled' };
     await refused(report(), 'run-ended');
-    current = run();
+    current = live;
     requestText = 'https://github.com/owner/shop.git';
     await refused(report(), 'unreadable');
     requestText = null;

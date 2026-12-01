@@ -25,7 +25,7 @@ function temp(prefix: string): string {
 }
 
 /** A git repo with these files, committed; returns its folder. */
-function fixtureRepo(files: Record<string, string>): string {
+function fixtureRepo(files: Record<string, string | Buffer>): string {
   const dir = temp('asf-onboard-repo-');
   for (const [path, content] of Object.entries(files)) {
     mkdirSync(dirname(join(dir, path)), { recursive: true });
@@ -280,6 +280,30 @@ describe.skipIf(!has('make'))('onboard scripts on a make app', () => {
 });
 
 describe('onboard scripts read the repo as data', () => {
+  it('M1: no .gitattributes, NUL byte or text encoding hides a secret from the scan', () => {
+    const line = `key=${FAKE_KEY}\n`;
+    const repo = fixtureRepo({
+      // The repo controls its attributes: `binary` and `-diff` made `git grep -I` skip every file.
+      '.gitattributes': '* binary -diff\nencoded.txt working-tree-encoding=UTF-16LE\n',
+      'config.py': line,
+      'blob.dat': Buffer.concat([Buffer.from([0, 1, 2, 0]), Buffer.from(line)]),
+      'utf16.txt': Buffer.from(line, 'utf16le'),
+      // Checked out as UTF-16, committed as UTF-8: found in the committed blob.
+      'encoded.txt': Buffer.from(line, 'utf16le'),
+      'clean.bin': Buffer.from([0, 0, 0, 7]),
+    });
+    const state = temp('asf-onboard-state-');
+    const scan = ok(script('secret-scan', repo, state));
+    expect(lines(scan, 'finding')).toEqual([
+      ['finding', 'cloud-access-key', 'blob.dat', '1'],
+      ['finding', 'cloud-access-key', 'config.py', '1'],
+      ['finding', 'cloud-access-key', 'encoded.txt', '1'],
+      ['finding', 'cloud-access-key', 'utf16.txt', '1'],
+    ]);
+    expect(value(scan, 'findings')).toBe('4');
+    expect(scan).not.toContain(FAKE_KEY);
+  });
+
   it('detect runs nothing, copies no manifest text into a command, and skips control-character paths', () => {
     const repo = fixtureRepo({
       'package.json': JSON.stringify({

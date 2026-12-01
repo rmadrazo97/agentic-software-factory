@@ -3,8 +3,9 @@
 // protected head's `.factory/` and the validated, masked report, and must be exactly the new
 // `apps.<name>` entry, its Policy triggers and the report. Plumbing only, in a scratch repo whose
 // objects borrow the mirror's; pushed to `controlBranch(key, run)` (inside `factory/**`); opened
-// first, before the app-repo pull request; never merged by the service. A secret finding, a bad
-// report or hidden text throws `OnboardRefused` before anything is read or written.
+// first, before the app-repo pull request; never merged by the service. A secret finding (the
+// agent's report, or the service's own scan of the repo's committed tree, `secrets.ts`), a bad
+// report or hidden text throws `OnboardRefused` before anything is written.
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -27,6 +28,7 @@ import { commitFiles, type Forge, ForgeError, git, type Pr } from '@asf/seams';
 import type { AppliedConfig, ControlPublisher, ServiceConfig, ServiceLogger } from '../context.js';
 import { canonicalRepoUrl } from './estimate.js';
 import { checkReport, hasHiddenText } from './report.js';
+import { type CommitScan, scanCommit } from './secrets.js';
 
 const FACTORY_YAML: (typeof FACTORY_FILES)[number] = '.factory/factory.yaml';
 const LOCAL_POLICY: (typeof FACTORY_FILES)[number] = '.factory/policies/local.yaml';
@@ -34,7 +36,10 @@ const LOCAL_POLICY: (typeof FACTORY_FILES)[number] = '.factory/policies/local.ya
 export const ONBOARD_REFUSALS = [
   /** The report failed its schema (before or after masking). */
   'invalid-report',
-  /** The secret scan found something: no pull request at all (onboarding §3). */
+  /**
+   * A secret finding: the agent's report, or the service's own scan of the repo's committed tree
+   * (M1). No pull request at all (onboarding §3).
+   */
   'secret-finding',
   /** A free-text field or the rendered report carries hidden text. */
   'hidden-text',
@@ -114,6 +119,9 @@ export function createControlPublisher(deps: ControlPublisherDeps): ControlPubli
       if (item.route !== 'onboard' || item.app !== run.app) throw refuse('not-onboarding', runId);
       const repo = await onboardRepo(deps, item.requestTextId);
       if (!repo) throw refuse('unreadable', runId);
+      // M1: the service's own scan of the commit the run started from, whatever the agent
+      // reported. Any finding opens nothing; an unreadable tree is not known to be clean.
+      await scanRepo(deps, repo, run, refuse);
       const config = deps.factory.current();
       if (!config) throw refuse('unreadable', runId);
       if (Object.hasOwn(config.apps, run.app)) throw refuse('app-exists', runId);
@@ -218,6 +226,34 @@ export function controlFiles(files: Record<string, string>, app: string): Record
   return { ...files };
 }
 
+/**
+ * The service's secret scan (`secrets.ts`) of the app repo at the run's start commit (its pushed
+ * head on a requeued run, so `AGENTS.md` files already pushed are scanned too). Logs counts only.
+ */
+async function scanRepo(
+  deps: ControlPublisherDeps,
+  repo: Repo,
+  run: Run,
+  refuse: (c: OnboardRefusal, runId: string) => OnboardRefused,
+): Promise<void> {
+  let scan: CommitScan;
+  try {
+    const { gitDir } = await deps.forge.mirror(repo);
+    scan = await scanCommit(gitDir, run.headSha ?? run.appCommit);
+  } catch {
+    throw refuse('unreadable', run.id);
+  }
+  if (!scan.ok) throw refuse('unreadable', run.id);
+  if (scan.findings.length > 0) {
+    deps.log?.warn('onboard.secret_findings', {
+      runId: run.id,
+      findings: scan.findings.reduce((n, f) => n + f.count, 0),
+      files: new Set(scan.findings.map((f) => f.path)).size,
+    });
+    throw refuse('secret-finding', run.id);
+  }
+}
+
 async function ensureStillRunning(
   deps: ControlPublisherDeps,
   runId: string,
@@ -289,6 +325,7 @@ export function prBody(i: {
       .map((p) => `\`${p}\``)
       .join(', ')}`,
     '',
+    'Secret scan: the service ran the fixed rules itself over every blob of the repo’s tree at the run’s start commit and found nothing.',
     'Written by the service from the onboard step’s report. The level is the agent’s report of the fixed scripts’ output: a claim, checked by you when you merge.',
     'The service merges neither onboarding pull request. The app goes live when this one and the app repo’s `AGENTS.md` pull request are both merged.',
   ].join('\n');

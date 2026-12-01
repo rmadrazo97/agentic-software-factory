@@ -25,6 +25,7 @@ export function publishRefusalReason(
       // The step's output is unusable: the same as a bad harness output (§6).
       return 'harness';
     case 'head-moved':
+    case 'secret-finding':
       return 'checks';
   }
 }
