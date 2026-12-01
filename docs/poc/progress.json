@@ -80,7 +80,8 @@
       "id": "V8-3",
       "name": "Tracker adapter (built ahead)",
       "wave": "B",
-      "status": "in-progress"
+      "status": "done",
+      "tests": 70
     },
     {
       "id": "V8-4",
@@ -106,13 +107,13 @@
       "id": "V8-7",
       "name": "Onboarding (built ahead)",
       "wave": "B",
-      "status": "in-progress"
+      "status": "done"
     },
     {
       "id": "V8-8",
       "name": "People (built ahead)",
       "wave": "B",
-      "status": "in-progress"
+      "status": "done"
     },
     {
       "id": "V8-9",
@@ -124,7 +125,7 @@
       "id": "V8-10",
       "name": "Replay (built ahead)",
       "wave": "B",
-      "status": "in-progress"
+      "status": "done"
     },
     {
       "id": "V8-11",
@@ -137,7 +138,8 @@
       "id": "V8-12",
       "name": "Kit (built ahead)",
       "wave": "B",
-      "status": "in-progress"
+      "status": "done",
+      "tests": 84
     },
     {
       "id": "V8-13",
@@ -1000,6 +1002,7 @@
     "v0.8 People: choose the default level for repository writers (no default yet)",
     "Docker build and compose run on a real host (not testable here: no Docker daemon)",
     "Kit, real-service checks: GitHub deployment_status trigger, Renovate digest updates, real ScanCode output (running ScanCode here was denied)",
-    "v0.8 ops calls: OP-1 OS users asf-read/asf-ops (not created); OP-2 who records an offered release"
+    "v0.8 ops calls: OP-1 OS users asf-read/asf-ops (not created); OP-2 who records an offered release",
+    "v0.8 replay: where each app's baseline test command comes from (replay refuses to plan a set until decided)"
   ]
 }
