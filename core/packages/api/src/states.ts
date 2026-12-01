@@ -484,6 +484,22 @@ export type AutoMergeMode = (typeof AUTO_MERGE_MODES)[number];
 export const AUTO_MERGE_MODE = 'report-only' as const satisfies AutoMergeMode;
 
 /**
+ * Decision 75: per-repo opt-out of required reviews, `Policy.apps.<name>.reviews` in the factory's
+ * own Policy (a person's merged pull request; a pack policy cannot set `optional`: the subset
+ * refuses it and the combine floor drops it). Least permissive first.
+ * - `required` (the default, and every value that cannot be read): the §11 check wants one
+ *   approval and a code owner's review on the default branch; the auto-merge switch never merges
+ *   on the repo (`merge.auto` refused `reviews-required`, expected, not an error). Decision 49.
+ * - `optional`: the §11 check accepts a default branch with no required review, and still wants a
+ *   pull request, required status checks, no force-push, no deletion, no App bypass and
+ *   `CODEOWNERS`; with the switch on, low-risk auto-merge may merge here with no person's click.
+ */
+export const APP_REVIEWS = ['required', 'optional'] as const;
+export type AppReviews = (typeof APP_REVIEWS)[number];
+/** The default: reviews required (decision 75). */
+export const APP_REVIEWS_DEFAULT = 'required' as const satisfies AppReviews;
+
+/**
  * Why the service did not merge a `low-risk` candidate (decision 68), in this order, each once,
  * on `merge.auto`. Read again right before the merge; any fact that cannot be read refuses.
  * - `report-blocked`: the auto-merge report, judged again on fresh facts, has a blocker (listed
@@ -494,8 +510,11 @@ export const AUTO_MERGE_MODE = 'report-only' as const satisfies AutoMergeMode;
  * - `protected-path`: the change touches the factory's own files (`.factory/**`, `.github/**`,
  *   `CODEOWNERS`): only a person merges those, so the switch cannot turn itself on.
  * - `reviews-required`: the branch's rules want more approvals on the head (or a code owner's)
- *   than it holds, or a change was requested.
- * - `branch-rules`: the rules cannot be read, or the App could bypass them.
+ *   than it holds, or a change was requested. Decision 75: also, alone, on every repo not marked
+ *   `apps.<name>.reviews: optional` (expected there: such a repo stays report-only).
+ * - `branch-rules`: the rules cannot be read, or the App could bypass them; on a repo marked
+ *   `optional`, also a default branch without a pull request, required status checks, or the
+ *   force-push and deletion blocks (§11 for such a repo).
  * - `head-moved`: the head changed after the checks were read.
  * - `killed`: the factory is paused or killed, or the app is killed (or that cannot be read).
  * - `not-mergeable`: the forge says it cannot merge (or refused the merge).

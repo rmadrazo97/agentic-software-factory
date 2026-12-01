@@ -91,6 +91,8 @@ export function addPolicyRows(rows: RowList, policy: AttributedPolicy, o: Policy
     else if (eff) rows.add(path(`apps.${app}.triggers`), ['request'], at('apps', app));
     rows.add(path(`apps.${app}.readers`), gate.readers, at('apps', app, 'readers'));
     rows.add(path(`apps.${app}.credentials`), gate.credentials, at('apps', app, 'credentials'));
+    // Decision 75: shown only where a policy sets it (unset is `required`).
+    rows.add(path(`apps.${app}.reviews`), gate.reviews, at('apps', app, 'reviews'));
   }
 
   const areas = orderedAreas(p.areas ?? []);

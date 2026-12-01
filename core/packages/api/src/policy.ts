@@ -1,6 +1,6 @@
 // One Policy document's guardrail fields (spec "Policy"; v0.3 §3.5), shared by `config.ts`
 // (`SpecApi.combine`, `EffectiveConfig`) and `pack.ts` (`CorePack.policies`). Types only.
-import type { AutoMergeMode, Tier } from './states.js';
+import type { AppReviews, AutoMergeMode, Tier } from './states.js';
 
 export type EgressLevel = 'none' | 'package-mirrors' | 'open';
 export type IsolationLevel = 'vm' | 'gvisor' | 'container';
@@ -14,7 +14,8 @@ export type HistoryLevel = 'none' | 'aggregates' | 'full';
  */
 export interface PolicySpec {
   levels?: { ship?: string[]; build?: string[]; propose?: string[] };
-  apps?: Record<string, { triggers?: string[]; readers?: string[]; credentials?: string[] }>;
+  /** Decision 75: `reviews`, the per-repo opt-out of required reviews (`APP_REVIEWS`). */
+  apps?: Record<string, { triggers?: string[]; readers?: string[]; credentials?: string[]; reviews?: AppReviews }>;
   areas?: { apps?: string[]; paths: string[]; ship?: string[]; build?: string[]; maxTier?: Tier }[];
   mergeTiers?: {
     autoMerge?: { apps?: string[]; paths?: string[]; maxLines?: number; require?: string[]; mode?: AutoMergeMode };

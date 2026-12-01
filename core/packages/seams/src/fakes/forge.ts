@@ -111,6 +111,9 @@ export const FAKE_DEFAULT_RULES: BranchRules = {
   codeOwnerReview: true,
   appCanBypass: false,
   requiredChecks: [],
+  // Ruleset 1 (`github/rulesets/1-default-branch.json`) blocks both (decision 75 reads them).
+  blocksForcePush: true,
+  blocksDeletion: true,
 };
 const OPEN_RULES: BranchRules = {
   requiresPR: false,

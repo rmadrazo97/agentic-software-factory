@@ -299,20 +299,38 @@ export function checkSubset(tree: Tree): SubsetFindings {
 }
 
 /**
- * Decision 68: a pack's policy cannot turn the auto-merge switch on. The combine table's floor
- * drops it anyway; refusing it here says so to the pack's author instead of ignoring it.
+ * Decision 68: a pack's policy cannot turn the auto-merge switch on; decision 75: nor mark a repo
+ * review-optional. The combine table's floor drops both anyway; refusing them here says so to the
+ * pack's author instead of ignoring them.
  */
 function packSwitchProblems(f: ManifestFile): SpecProblem[] {
-  const mode = (f.parsed.value as Policy | undefined)?.spec?.mergeTiers?.autoMerge?.mode;
-  if (mode !== 'low-risk') return [];
-  return [
-    problem(
-      'subset',
-      UNSUPPORTED_RULE,
-      f.path,
-      f.parsed.locate(['spec', 'mergeTiers', 'autoMerge', 'mode']),
-      'mergeTiers.autoMerge.mode low-risk is not supported in a pack policy: only the factory policy, merged by a person, turns auto-merge on',
-      'Remove mode, or set it to report-only.',
-    ),
-  ];
+  const spec = (f.parsed.value as Policy | undefined)?.spec;
+  const out: SpecProblem[] = [];
+  if (spec?.mergeTiers?.autoMerge?.mode === 'low-risk') {
+    out.push(
+      problem(
+        'subset',
+        UNSUPPORTED_RULE,
+        f.path,
+        f.parsed.locate(['spec', 'mergeTiers', 'autoMerge', 'mode']),
+        'mergeTiers.autoMerge.mode low-risk is not supported in a pack policy: only the factory policy, merged by a person, turns auto-merge on',
+        'Remove mode, or set it to report-only.',
+      ),
+    );
+  }
+  // Decision 75: only the factory's own policy marks a repo review-optional.
+  for (const [app, gate] of Object.entries(spec?.apps ?? {})) {
+    if (gate?.reviews !== 'optional') continue;
+    out.push(
+      problem(
+        'subset',
+        UNSUPPORTED_RULE,
+        f.path,
+        f.parsed.locate(['spec', 'apps', app, 'reviews']),
+        `apps.${app}.reviews optional is not supported in a pack policy: only the factory policy, merged by a person, relaxes required reviews`,
+        'Remove reviews, or set it to required.',
+      ),
+    );
+  }
+  return out;
 }

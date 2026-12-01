@@ -2,7 +2,7 @@
 // (combine/table.ts), in the shape the guardrails layer and the effective configuration read. One
 // implementation of the table serves both this and `SpecApi.combine`, so validation and the
 // service cannot disagree.
-import type { AutoMergeMode, EgressLevel, HistoryLevel, IsolationLevel, PolicySpec, Tier } from '@asf/api';
+import type { AppReviews, AutoMergeMode, EgressLevel, HistoryLevel, IsolationLevel, PolicySpec, Tier } from '@asf/api';
 import { BUILT_IN_POLICY, combine } from './combine/table.js';
 import { CORE_PACK_ALIAS } from './core-pack.js';
 import type { Factory } from './generated/factory.js';
@@ -45,6 +45,8 @@ export interface CombinedAppGate {
   triggers: string[] | null;
   /** v0.8: the registry names a run of the app gets; null: none set (no credential). */
   credentials: string[] | null;
+  /** Decision 75: the repo's required reviews; null: none set (`required`). */
+  reviews: AppReviews | null;
 }
 
 /** v0.8: `levels.*` as combined; a level no policy sets is null (nobody holds it from teams). */
@@ -83,7 +85,7 @@ export function toCombined(spec: PolicySpec): CombinedPolicy {
     apps: new Map(
       Object.entries(spec.apps ?? {}).map(([app, gate]) => [
         app,
-        { triggers: gate.triggers ?? null, credentials: gate.credentials ?? null },
+        { triggers: gate.triggers ?? null, credentials: gate.credentials ?? null, reviews: gate.reviews ?? null },
       ]),
     ),
     levels: l ? { ship: l.ship ?? null, build: l.build ?? null, propose: l.propose ?? null } : null,

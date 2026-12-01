@@ -74,6 +74,10 @@ export interface AppGate {
    * Names of credentials registered in the service. Names only, never values.
    */
   credentials?: RegisteredName[];
+  /**
+   * Required reviews on this app's repo (decision 75). required (the default): the default branch needs one approval and a code owner's review. optional: the client relaxed them on this repo; the CI credential check still wants a pull request, required status checks, no force-push, no deletion and CODEOWNERS, and low-risk auto-merge may merge here. A pack policy cannot set optional.
+   */
+  reviews?: "required" | "optional";
 }
 /**
  * For these paths, ship/build replace the level's teams. apps omitted means every app.

@@ -7,7 +7,7 @@
 //   mergeTiers.*.require, dataBoundaries.deny               union
 //   maxLines, ceilings.max*, ceilings.timeoutMinutes        min
 //   ceilings.egress, ceilings.isolation, dataBoundaries.history,
-//   mergeTiers.autoMerge.mode                               min in their order
+//   mergeTiers.autoMerge.mode, apps.<name>.reviews          min in their order
 // A field a policy leaves unset adds no constraint. No field uses max.
 //
 // Floor rule: local policies combine with each other by the table, then replace the built-in
@@ -25,10 +25,14 @@
 // (or any trigger) the base does not allow. Levels and credentials were grants already.
 // Decision 68: `mergeTiers.autoMerge.mode: low-risk` (the auto-merge switch) is a grant too: a
 // pack's `mode` is dropped unless the base sets one, and then only narrows it.
+// Decision 75: `apps.<name>.reviews: optional` (the per-repo opt-out of required reviews) is a
+// grant too: min in `APP_REVIEWS` order (required < optional); a pack's `reviews` is dropped unless
+// the base sets one, and then only narrows it (a pack can put reviews back, never take them off).
 import type { EgressLevel, HistoryLevel, IsolationLevel, PolicySpec, Tier } from '@asf/api';
 import {
   EGRESS_ORDER as API_EGRESS_ORDER,
   ISOLATION_ORDER as API_ISOLATION_ORDER,
+  APP_REVIEWS,
   AUTO_MERGE_MODES,
   OFFICIAL_PACK_PREFIX,
 } from '@asf/api';
@@ -127,6 +131,9 @@ function appGate(a: AppGate | undefined, b: AppGate | undefined, mode: Mode): Ap
     triggers: intersect(base, b?.triggers),
     readers: grant('readers'),
     credentials: grant('credentials'),
+    // Decision 75: `optional` is a grant (unset is `required`): under the floor a pack can put the
+    // base's reviews back, never take them off.
+    reviews: mode === 'floor' && a?.reviews === undefined ? undefined : ordered(APP_REVIEWS, a?.reviews, b?.reviews),
   });
 }
 

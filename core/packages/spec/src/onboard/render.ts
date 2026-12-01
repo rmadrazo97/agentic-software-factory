@@ -15,10 +15,14 @@
 // v0.8 (plan-v0.8 3.5): `level` is the service's assessed level, 1 to 4; the report's `level` is the
 // sandbox's part (1 or 2) and must equal `min(level, 2)`. Level 4 grants no trigger beyond level 3:
 // it only makes the app eligible for `mergeTiers.autoMerge.apps`, which a person adds by hand.
+// Decision 75: `reviews: optional` (the service found no required review on the new repo) adds
+// `reviews: optional` to the app's policy entry and one fixed report line: the person merging the
+// pull request records the client's choice. Anything else writes nothing (reviews required).
 
 import { isDeepStrictEqual } from 'node:util';
 import type { OnboardGapCode, OnboardingRender, OnboardLevelV08, OnboardReport, SpecProblem } from '@asf/api';
 import {
+  APP_REVIEWS,
   findHiddenText,
   LEVEL_TRIGGERS,
   mask,
@@ -103,6 +107,7 @@ function reportMarkdown(i: {
   level: OnboardLevelV08;
   report: OnboardReport;
   serviceGaps: readonly OnboardGapCode[] | null;
+  reviewsOptional: boolean;
 }): string {
   const r = i.report;
   const granted = LEVEL_TRIGGERS[i.level];
@@ -118,6 +123,12 @@ function reportMarkdown(i: {
     ...(i.level === 4
       ? [
           '- Level 4 adds no trigger: it makes the app eligible for mergeTiers.autoMerge.apps, which only a person adds.',
+        ]
+      : []),
+    // Decision 75: fixed text only.
+    ...(i.reviewsOptional
+      ? [
+          '- Required reviews: off on this repo, so this pull request marks it `reviews: optional` (decision 75). Low-risk auto-merge may then merge here with no approval once it is switched on. To keep reviews required, delete that line and turn them back on in the repo.',
         ]
       : []),
     `- Secret findings: ${r.secretFindings}`,
@@ -266,7 +277,11 @@ export function renderOnboarding(input: OnboardingRender): OnboardingResult {
       'Remove the secrets from the repo and rotate them, then onboard again.',
     );
   }
-  if (!RepoSchema.safeParse(i.repo).success || !WorkItemKeySchema.safeParse(i.key).success) {
+  if (
+    !RepoSchema.safeParse(i.repo).success ||
+    !WorkItemKeySchema.safeParse(i.key).success ||
+    (i.reviews !== undefined && !(APP_REVIEWS as readonly string[]).includes(i.reviews))
+  ) {
     return refuse('onboard.input-invalid', reportFile, 'the repo or item key is malformed', 'Run onboarding again.');
   }
   const repoUrl = `https://github.com/${i.repo.owner}/${i.repo.name}`;
@@ -292,7 +307,12 @@ export function renderOnboarding(input: OnboardingRender): OnboardingResult {
   // Flow text from validated parts only: a DNS-label name, GitHub owner and repo characters, and
   // the fixed trigger list of the level.
   const factory = addApp(factoryBefore, i.app, `{ repo: ${repoUrl} }`);
-  const policy = addApp(policyBefore, i.app, `{ triggers: [${LEVEL_TRIGGERS[i.level].join(', ')}] }`);
+  const reviewsOptional = i.reviews === 'optional';
+  const policy = addApp(
+    policyBefore,
+    i.app,
+    `{ triggers: [${LEVEL_TRIGGERS[i.level].join(', ')}]${reviewsOptional ? ', reviews: optional' : ''} }`,
+  );
   if (!factory || !policy) {
     return refuse('onboard.base-invalid', FACTORY_YAML, 'the control repo files do not parse', 'Fix them first.');
   }
@@ -309,7 +329,7 @@ export function renderOnboarding(input: OnboardingRender): OnboardingResult {
 
   let markdown: string;
   try {
-    markdown = reportMarkdown({ app: i.app, repoUrl, key: i.key, level: i.level, report, serviceGaps });
+    markdown = reportMarkdown({ app: i.app, repoUrl, key: i.key, level: i.level, report, serviceGaps, reviewsOptional });
   } catch (e) {
     if (!(e instanceof HiddenText)) throw e;
     return refuse(
@@ -346,6 +366,7 @@ export function renderOnboarding(input: OnboardingRender): OnboardingResult {
   if (
     !app ||
     !isDeepStrictEqual(granted, [...LEVEL_TRIGGERS[i.level]]) ||
+    (app.reviews === 'optional') !== reviewsOptional ||
     !addsExactlyOneApp(factoryBefore, factoryAfter, i.app) ||
     !addsExactlyOneApp(policyBefore, policyAfter, i.app)
   ) {

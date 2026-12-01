@@ -7,7 +7,7 @@ import type { Repo } from './ids.js';
 import { AppNameSchema, RepoSchema, ShaSchema } from './ids.js';
 import type { FactoryLock, LockedPack, PackTreeEntry } from './pack.js';
 import type { EgressLevel, HistoryLevel, IsolationLevel, PolicySpec } from './policy.js';
-import type { AutoMergeMode, ModelPlan, ModelProvider, Tier } from './states.js';
+import type { AppReviews, AutoMergeMode, ModelPlan, ModelProvider, Tier } from './states.js';
 import {
   BUDGET_NOTICE_KINDS,
   CONTAINMENT,
@@ -377,8 +377,10 @@ export interface EffectivePolicy {
   /**
    * App → allowed triggers. An app absent here allows nothing. v0.8: `credentials`, the registry
    * names (`DeployConfig.credentials[].name`) a run of the app gets (inv-79); absent: none.
+   * Decision 75: `reviews`, set only when the Policy marks the app's repo `optional`; absent (or
+   * anything else) reads as `required`.
    */
-  apps: Record<string, { triggers: string[]; credentials?: string[] }>;
+  apps: Record<string, { triggers: string[]; credentials?: string[]; reviews?: AppReviews }>;
   /**
    * v0.8 (3.5): who holds which level. Absent or null: no level from teams, so only the configured
    * owner acts (v0.7's single-owner rule) and every other person is a non-member.
@@ -503,6 +505,13 @@ export interface OnboardingRender {
    * beside `report.gaps` as fixed lines. Absent: none computed (a caller before v0.5).
    */
   serviceGaps?: readonly OnboardGapCode[];
+  /**
+   * Decision 75: what the service read on the new repo's default branch. `optional` (the client
+   * relaxed required reviews there) renders `apps.<app>.reviews: optional` and a report line, so
+   * the person who merges the control pull request records the choice; absent or `required`:
+   * nothing is written (reviews required).
+   */
+  reviews?: AppReviews;
 }
 
 /** One validation problem, printed as `file:line rule-id message fix`. */

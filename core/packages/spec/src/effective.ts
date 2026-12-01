@@ -146,6 +146,8 @@ export function buildEffectiveConfig(
           triggers: [...(gate.triggers ?? DEFAULT_APP_TRIGGERS)],
           // v0.8: set only when a policy lists credentials, so an app without any is as before.
           ...(gate.credentials !== null ? { credentials: [...gate.credentials] } : {}),
+          // Decision 75: set only when the repo is marked review-optional (absent: required).
+          ...(gate.reviews === 'optional' ? { reviews: gate.reviews } : {}),
         },
       ]),
     ),

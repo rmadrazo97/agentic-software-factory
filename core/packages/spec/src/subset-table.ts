@@ -48,6 +48,10 @@
 // (`report-only`) by default. A pack repo's policy cannot set `low-risk` (refused by `checkSubset`; the
 // combine table's floor drops it anyway); the block's other leaves stay `report-only` (they bound the tier).
 //
+// Decision 75: `apps.*.reviews` (new leaf), enforced: the per-repo opt-out of required reviews,
+// `required` by default. A pack repo's policy cannot set `optional` (refused by `checkSubset`; the
+// combine table's floor drops it anyway).
+//
 // The unclassified-leaf test (subset-table.test.ts) walks every schema and fails on a leaf with
 // no row, a row with no schema node, or a duplicate. Widening a later rung = changing rows here.
 import { AUTO_MERGE_MODE, HISTORY_MODES, ONBOARD_TRIGGERS, RAISE_TOOL, REFUSED_APP_TRIGGERS } from '@asf/api';
@@ -131,6 +135,8 @@ const AREA_LEVELS = 'v0.8 reads levels per factory: an area cannot replace the t
 const AUTO_MERGE = `read for the would-auto-merge report; with mode ${AUTO_MERGE_MODE} (the default) nothing merges without the owner's approval`;
 const AUTO_MERGE_SWITCH =
   'the auto-merge switch (decision 68): report-only (the default), or low-risk, where the service merges a run whose change is in this tier once every check and blocker passes again right before the merge; every other tier stays report-only; a pack policy cannot turn it on';
+const APP_REVIEWS_REASON =
+  "required reviews on the app's repo (decision 75): required (the default), or optional, where the CI credential check accepts a default branch with no required review (still a pull request, required status checks, no force-push or deletion, CODEOWNERS) and low-risk auto-merge may merge; a pack policy cannot set optional";
 const RAISE_CAP = 'the raise admission caps, counted under the raise lock (built-in default 2 a day, 3 open)';
 const NO_READERS = 'v0.8 runs read no other app: cross-app changes wait for a pilot with two coupled apps';
 const CREDENTIALS =
@@ -530,6 +536,7 @@ export const SUBSET_TABLE: readonly SubsetRow[] = [
   { path: 'policy:spec.apps.*.triggers', class: 'enforced', reason: APP_TRIGGERS, narrow: appTriggersNarrow },
   { path: 'policy:spec.apps.*.readers', class: 'refused', reason: NO_READERS },
   { path: 'policy:spec.apps.*.credentials', class: 'enforced', reason: CREDENTIALS },
+  { path: 'policy:spec.apps.*.reviews', class: 'enforced', reason: APP_REVIEWS_REASON },
   { path: 'policy:spec.areas[].apps', class: 'enforced', reason: 'scopes the area to these apps (tier function)' },
   { path: 'policy:spec.areas[].paths', class: 'enforced', reason: 'paths the area covers (tier function)' },
   { path: 'policy:spec.areas[].ship', class: 'refused', reason: AREA_LEVELS },

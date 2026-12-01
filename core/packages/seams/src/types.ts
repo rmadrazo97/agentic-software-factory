@@ -428,6 +428,13 @@ export interface BranchRules {
    * onboarding gap then reads "check by hand", never "required".
    */
   requiredChecks: string[] | null;
+  /**
+   * Decision 75: whether the default branch's rules block a force-push (`non_fast_forward`) and the
+   * branch's deletion (`deletion`). Absent or null: the forge does not say, read as not blocked
+   * (fail closed). The §11 check reads them for a repo marked `apps.<name>.reviews: optional`.
+   */
+  blocksForcePush?: boolean | null;
+  blocksDeletion?: boolean | null;
 }
 
 /**

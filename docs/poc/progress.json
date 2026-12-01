@@ -1,5 +1,5 @@
 {
-  "updated": "2026-12-01 17:45 UTC",
+  "updated": "2026-12-01 18:40 UTC",
   "current_rung": "v0.8",
   "rungs": [
     {
@@ -938,26 +938,19 @@
   "ring0_release": "ffcd558 (v0.5)",
   "now": [
     {
-      "what": "v0.8 owner decisions, part 1",
-      "detail": "Client-org installs accepted end to end; repository writers get Build by default (read from GitHub); replay uses the pack's detect and baseline; offered release read from the update PR."
+      "what": "Per-repo review opt-out (decision 75)",
+      "detail": "Low-risk auto-merge only on repos the client marks review-optional."
     },
     {
-      "what": "v0.8 owner decisions, part 2",
-      "detail": "Budgets become record-only: calls, tokens and dollars recorded for traceability; caps warn, never stop work. Key-safety rules unchanged."
-    },
-    {
-      "what": "Fix GitHub CI",
-      "detail": "CI on main has failed since v0.5 (green in this container): real Envoy rejects the inject config, VM sandbox over ssh refuses the harness binary, ~25 e2e scenarios fail on the runner. Fixing product code only."
-    },
-    {
-      "what": "Low-risk auto-merge (decision 68)",
-      "detail": "Real switch, off by default, enabled by a human-merged config PR; lowest tier only; every blocker re-checked right before merge."
+      "what": "Agentic defence plan reviews",
+      "detail": "Safety and buildability reviews of the v0.8 security amendment (fast lane, dependency watch, alerts, security pack, optional log watch)."
     }
   ],
   "next": [
-    "v0.8: wave C wiring and e2e, review, fix, push to main",
-    "v1.x: merge the 11 early-built modules (settle 4 contract conflicts), contracts, wiring, review, push to main",
-    "Morning report for the owner"
+    "Fix the security plan from its reviews, then build it (merge TRG/SEC code from v1.x, fast lane, dependency watch, log watch)",
+    "v0.8 final check, push to main, confirm GitHub CI green",
+    "v1.x: merge remaining modules, review, push to main",
+    "Morning report"
   ],
   "done_log": [
     {

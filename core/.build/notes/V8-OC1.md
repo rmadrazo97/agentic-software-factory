@@ -100,3 +100,12 @@ time; its paths were not edited here (the replay tests' 80% case was split to fo
 
 - `service/src/review/merge-site.test.ts` / `review/auto-merge.test.ts` had type errors from another
   agent's concurrent auto-merge work during this pass; gone at the final `tsc -b`.
+
+## Verification (Node 24, Postgres 16 via `scripts/dev-pg.sh`)
+
+| Step | Result |
+|---|---|
+| `tsc -b` whole tree, Biome (`. ../packs/core ../packs/kit`), dependency-cruiser (1101 modules), licence gate, `lint-sh` | clean |
+| `pnpm test` (every project, e2e default route) | 7670 passed, 4 failed: two migration-order tests and an api schema test updated for this pass's changes (green after), and `main.test.ts` door.auth counting under load (green alone with the whole file: 426/426 with store + api) |
+| e2e `ASF_E2E_ROUTE=seat` | 138 passed, 1 skipped (56 files) |
+| kit `node --test` | 87 passed, 1 skipped |

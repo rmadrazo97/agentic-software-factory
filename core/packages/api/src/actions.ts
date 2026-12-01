@@ -38,7 +38,10 @@ import { OperatorSessionRowSchema, ReplayViewSchema, RunnerNameSchema } from './
 import { PACK_REFUSALS } from './pack.js';
 import { EVIDENCE_STATES, PERSON_CLOSE_REASONS } from './raise.js';
 import {
+  APP_REVIEWS,
   AUTO_MERGE_BLOCKERS,
+  AUTO_MERGE_MODES,
+  AUTO_MERGE_REFUSALS,
   BUDGET_NOTICE_KINDS,
   CONTAINMENT,
   DELIVERED_ISOLATION,
@@ -584,6 +587,37 @@ export const DIGEST_REFUSAL_CHECKS = [
  * actor field (invariant 31, no per-person number). `.strict()` everywhere, so a person or text
  * field added by mistake is refused, not passed on.
  */
+/** Decision 75: the most `merge.auto` rows one digest lists; the rest are counted (`more`). */
+export const DIGEST_MERGE_AUTO_MAX = 200;
+
+/**
+ * Decisions 68 and 75: the auto-merge switch as the applied Policy holds it, and per listed app
+ * whether its repo is marked review-optional (`apps.<name>.reviews`). Codes and names only. The
+ * factory `status` and the digest show it.
+ */
+export const AutoMergeSwitchViewSchema = z
+  .object({
+    mode: z.enum(AUTO_MERGE_MODES),
+    apps: z.array(z.object({ app: AppNameSchema, reviews: z.enum(APP_REVIEWS) }).strict()).max(200),
+  })
+  .strict();
+export type AutoMergeSwitchView = z.infer<typeof AutoMergeSwitchViewSchema>;
+
+/**
+ * Decision 75: one `merge.auto` row of the window, as the digest lists it: the item, merged or
+ * not, and the refusal codes (`reviews-required` alone on a repo not marked review-optional).
+ */
+export const MergeAutoRowSchema = z
+  .object({
+    key: WorkItemKeySchema,
+    app: AppNameSchema,
+    at: TimestampSchema,
+    merged: z.boolean(),
+    refusals: z.array(z.enum(AUTO_MERGE_REFUSALS)).max(AUTO_MERGE_REFUSALS.length),
+  })
+  .strict();
+export type MergeAutoRow = z.infer<typeof MergeAutoRowSchema>;
+
 export const DigestViewSchema = z
   .object({
     window: z
@@ -742,6 +776,19 @@ export const DigestViewSchema = z
     valueNote: DigestValueNoteSchema.optional(),
     /** v0.8 (3.1, inv-84): host sessions the hook saw in the window, one line each. Optional as above. */
     operatorSessions: z.array(OperatorSessionRowSchema).max(200).optional(),
+    /**
+     * Decisions 68 and 75: the switch and the review-optional repos now, and every `merge.auto`
+     * row in the window, oldest first (at most `DIGEST_MERGE_AUTO_MAX`; `more` counts the rest).
+     * Optional only so an older service's answer parses.
+     */
+    mergeAuto: z
+      .object({
+        switch: AutoMergeSwitchViewSchema,
+        rows: z.array(MergeAutoRowSchema).max(DIGEST_MERGE_AUTO_MAX),
+        more: z.number().int().nonnegative(),
+      })
+      .strict()
+      .optional(),
   })
   .strict();
 export type DigestView = z.infer<typeof DigestViewSchema>;
@@ -919,6 +966,11 @@ export const ACTIONS = {
             .strict()
             .nullable(),
           items: z.array(OpenItemRowSchema),
+          /**
+           * Decisions 68 and 75: the switch and which repos are review-optional. Absent: no
+           * applied config, or an older service's answer.
+           */
+          autoMerge: AutoMergeSwitchViewSchema.optional(),
         })
         .strict(),
       z
