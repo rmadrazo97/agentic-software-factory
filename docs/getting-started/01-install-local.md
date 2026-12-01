@@ -1,8 +1,8 @@
 # 01. Install the factory on your machine
 
-You end with `factory status` showing `ok` on every line, and a control repo whose `.factory/` the service has applied. Reference: [core/README.md](../../core/README.md) §1, §2, §5.6 and §10. Agent help: `/factory-setup`.
+You end with `factory status` showing `mode  LOCAL MODE …` first and `ok` on every other line, and a control repo whose `.factory/` the service has applied. You run `main` in local mode (`deploy.mode: local`, decision 80). Reference: [core/README.md](../../core/README.md) §1, §2, §5.6 and §10. Agent help: `/factory-setup`.
 
-**What runs where.** Your machine runs the service, Postgres, the GitHub App key and the API tokens. One Lima VM named `asf` runs every agent step. The VM holds only your `claude` login and the run folders, and it cannot connect to your machine.
+**What runs where.** Your machine runs the service, Postgres, the GitHub App key and the API tokens. One Lima VM named `asf` runs every agent step. The VM holds only your `claude` login and the run folders, and it cannot connect to your machine. Local mode sets aside three protections a cloud install has: no microVM per run, open egress (no run proxy), and your login in the same VM as the agent's commands (decision 66). Every door says so.
 
 ## 0. Before you start
 
@@ -12,7 +12,8 @@ You end with `factory status` showing `ok` on every line, and a control repo who
 |---|---|
 | A Claude plan (Pro or Max) | Runs use your own seat (route `seat`, decisions 47 and 69). Own machine, own repositories, own work only |
 | Extra usage **off** on that plan (claude.ai → Settings → Usage) | A run that hits the plan limit then stops instead of spending money. Setup asks you to confirm |
-| A GitHub account, admin on the repositories the factory will work on | The factory works only on your own repositories |
+| A GitHub account, admin on the repositories the factory will work on | The factory works only on your own repositories (local mode refuses any other) |
+| A private repository of yours for the tracker (for example `factory-tracker`) | Local mode keeps work items as GitHub Issues there (`deploy.tracker`) |
 | GitHub Pro, if those repositories are private and personal | Rulesets on a private repository of a personal account need a paid plan |
 | Optional: a Slack workspace | A DM door to the factory |
 | Optional: a Langfuse Cloud project (EU, Hobby) | Traces with fixed fields, never text |
@@ -23,7 +24,7 @@ You end with `factory status` showing `ok` on every line, and a control repo who
 
 | Tool | Check | Install (macOS) |
 |---|---|---|
-| Node.js 24 (the v0.5 release needs ≥ 22.22, `main` needs ≥ 24.11) | `node -v` | `brew install node@24`, then follow brew's note to put it on your `PATH` |
+| Node.js ≥ 24.11 | `node -v` | `brew install node@24`, then follow brew's note to put it on your `PATH` |
 | pnpm, through corepack | `corepack --version` | Comes with Node 24. `corepack enable` (step 2) |
 | Lima ≥ 1.0 | `limactl --version` | `brew install lima` |
 | PostgreSQL 16 binaries (no server needs to run) | `"$(brew --prefix postgresql@16)/bin/postgres" --version` | `brew install postgresql@16` |
@@ -32,24 +33,22 @@ You end with `factory status` showing `ok` on every line, and a control repo who
 
 Linux: Lima from its release tarball, plus `qemu-system-x86_64` (or `-aarch64`) and access to `/dev/kvm`; `postgresql-16` from your distro, or set `PG_BIN`.
 
-## 1. Get the code: `main` for docs, v0.5 for running
+## 1. Get the code
 
-**Why.** `main` (v0.8) refuses to start without a microVM sandbox on a KVM host ([README](README.md#which-code-you-run-locally)). The v0.5 release runs every step in the Lima VM.
+**Why.** `main` holds the code, the docs, these guides and the agent commands. It runs locally in local mode (step 6).
 
 ```sh
-git clone <your private URL of this repository> ~/asf          # docs, these guides, the agent commands
-cd ~/asf
-git worktree add --detach ~/asf-ring0 ffcd558ea5d8a628bca6e4e2bb24f037e4a67838
+git clone <your private URL of this repository> ~/asf
 ```
 
-**Success:** `git -C ~/asf-ring0 log -1 --format=%h` prints `ffcd558`. From here on, every `core/` command runs in `~/asf-ring0/core`.
+**Success:** `ls ~/asf/core/scripts/poc-setup.sh` exists. From here on, every `core/` command runs in `~/asf/core`.
 
 ## 2. Build
 
 **Why.** Setup and the `factory` command run the built packages.
 
 ```sh
-cd ~/asf-ring0/core
+cd ~/asf/core
 corepack enable
 pnpm install --frozen-lockfile
 pnpm build
@@ -68,6 +67,8 @@ Run it **in your own terminal**, not through an agent: it asks questions and rea
 ```
 
 You can run it again at any time. A finished step says `ok` and is skipped. The end lists what is still to do. The first run always lists the control repo (step 5 below).
+
+Setup does not write the `deploy` block yet: it warns `no deploy block` and says to stay on the v0.5 release. Ignore that line; step 6 adds the local block by hand. **Setup rewrites `service.yaml` on every run**, without that block: after any later setup run (`--redo …`, `--init-repo`), add the block again (keep a copy, for example `~/.config/asf/deploy-local.yaml`, 0600).
 
 | Setup step | What you do | Success |
 |---|---|---|
@@ -97,6 +98,7 @@ Setup opens GitHub's "new App" page with the permissions filled in. Check them:
 | Commit statuses | Read and write |
 | Checks | Read |
 | Metadata | Read |
+| Issues | Read and write (the tracker repo only: install the App there too, step 6) |
 | Administration, Workflows, Secrets, Actions | **No access** |
 | Webhook | Inactive |
 
@@ -150,21 +152,21 @@ For a client team later (decision 71), the client's own Slack admin creates thei
 
 **Why.** The factory's agents, skills, kit text and onboarding scripts come from the core pack, pinned by tag and locked by hash. With no valid lock, every run fails start check `lock`.
 
-From the v0.5 worktree, so the pack matches the service:
+From your `main` checkout, so the pack matches the service:
 
 ```sh
-cd ~/asf-ring0
+cd ~/asf
 gh repo create <you>/asf-pack-core --private
 pack="$(mktemp -d)"
 git archive HEAD:packs/core pack.yaml agents skills kit | tar -x -C "$pack"
 factory validate "$pack"                      # prints "<folder>: valid (pack)"
-cd "$pack" && git init -q -b main && git add -A && git commit -qm "core pack v0.5.0"
-git tag v0.5.0 && git push https://github.com/<you>/asf-pack-core main v0.5.0
+cd "$pack" && git init -q -b main && git add -A && git commit -qm "core pack v0.8.0"
+git tag v0.8.0 && git push https://github.com/<you>/asf-pack-core main v0.8.0
 ```
 
 Then install the factory App on `asf-pack-core` too (GitHub → Settings → Applications → Installed GitHub Apps → your App → Configure). Never move a tag you have locked; publish a new one instead.
 
-**Success:** `factory validate` printed `valid (pack)`, and the tag `v0.5.0` is on GitHub.
+**Success:** `factory validate` printed `valid (pack)`, and the tag `v0.8.0` is on GitHub. (Any new tag name works; publish a new one whenever `main`'s pack changes.)
 
 ## 5. Prepare the control repo
 
@@ -175,7 +177,7 @@ Then install the factory App on `asf-pack-core` too (GitHub → Settings → App
 The factory App must be installed on it (step 3).
 
 ```sh
-cd ~/asf-ring0/core
+cd ~/asf/core
 ./scripts/poc-setup.sh --init-repo ~/src/my-app                       # a local checkout
 # or: ./scripts/poc-setup.sh --init-repo https://github.com/<you>/my-app --push
 ```
@@ -183,7 +185,7 @@ cd ~/asf-ring0/core
 It asks for:
 - **The session lane number** (default 2): how many of your ready session pull requests get a review brief at a time. 0 to 3.
 - **The model ID** for `tier/coding-mid` (default `claude-opus-5-5`). Write-once.
-- **The core pack** URL and tag (defaults: `https://github.com/<you>/asf-pack-core`, `v0.5.0`).
+- **The core pack** URL and tag (default URL `https://github.com/<you>/asf-pack-core`; type the tag you published, `v0.8.0`).
 - **Confirmation** before it applies the three rulesets (`core/github/rulesets/`) through your own `gh`.
 - **Confirmation** before it pushes the branch `asf-init`.
 
@@ -195,7 +197,34 @@ Open the pull request (setup prints the link), read it, and **merge it yourself 
 
 Fill the `AGENTS.md` stub in an ordinary pull request: install, build and test commands, conventions, risks. Runs and your own sessions read it. `/factory-onboard-repo` can help you draft it.
 
-## 6. Start the service and check health
+## 6. Turn on local mode
+
+**Why.** Without a `deploy` block, `main` is a cloud install and refuses to start (it needs the E2B microVM, Envoy and the seat box). `mode: local` wires the Lima VM instead, on your seat, for your own repos.
+
+1. Create the tracker repo (private, in your own account) and install the factory App on it, with **Issues: Read and write** in the App's permissions (GitHub → Settings → Developer settings → your App → Permissions; then accept the new permission on the installation):
+
+   ```sh
+   gh repo create <you>/factory-tracker --private
+   ```
+
+2. Add this block at the end of `~/.config/asf/service.yaml` (the file stays 0600; it names no secret):
+
+   ```yaml
+   deploy:
+     mode: local
+     clientWork: false              # required, literally false: local mode is never for client work
+     tracker:
+       adapter: github-issues
+       repo: { owner: <you>, name: factory-tracker }
+       label: factory
+       keyPrefix: GH
+   ```
+
+   Do not add `sandbox`, `proxy`, `seatBox`, `modelKey` or `organisation`: local mode refuses each and says which. [README](README.md#which-code-you-run-locally) lists every refusal.
+
+**Success:** step 7's `factory up` starts, and `service.log` has a `startup.local_mode` line (`microVm: false`, `egressProxy: false`, `loginSeparated: false`).
+
+## 7. Start the service and check health
 
 ```sh
 factory up          # Postgres, the VM, the service on 127.0.0.1, the Slack door if set up
@@ -205,6 +234,7 @@ factory status
 **Success** looks like this (values differ):
 
 ```
+mode         LOCAL MODE (seat route; owner's own repos only; off: no microVM: every run shares one Lima VM (poc-vm); open egress: no run proxy; the claude login is in the same VM as agent commands)
 postgres     ok
 vm           ok
 harness pin  ok  pinned 2.x.y, found 2.x.y
@@ -217,9 +247,11 @@ daily runs   0/10
 live step    none
 ```
 
+If it refuses with `start refused (config): local mode: …`, the text names each field to fix ([troubleshooting](troubleshooting.md)).
+
 `scripts/poc.sh status` shows which local processes run. Logs: `~/.local/share/asf/logs/service.log` and `slack.log`.
 
-## 7. Optional: your own agent on the MCP door
+## 8. Optional: your own agent on the MCP door
 
 **Why.** Your own `claude` can then call every factory action except `accept`.
 

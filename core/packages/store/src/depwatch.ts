@@ -5,8 +5,8 @@
 // rules too: `dep_key` and the times are set once, `private` never goes back, occurrences only grow,
 // and one open item per app and key (`work_items_open_dep_key`).
 import {
-  ADVISORY_ECOSYSTEMS,
   type Actor,
+  ADVISORY_ECOSYSTEMS,
   type AdvisoryEcosystem,
   type DepItem,
   type DepWatchRun,
@@ -169,10 +169,7 @@ export async function markDepItem(
   return toItem(rows[0]);
 }
 
-export async function addDepOccurrence(
-  db: Db,
-  i: { workItemId: string; at: Date; actor: Actor },
-): Promise<DepItem> {
+export async function addDepOccurrence(db: Db, i: { workItemId: string; at: Date; actor: Actor }): Promise<DepItem> {
   if (!validDate(i.at)) throw new StoreInputError('item', 'dep occurrence refused');
   const rows = await db.query(
     `UPDATE work_items SET occurrences = occurrences + 1, updated_at = now()

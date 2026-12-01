@@ -144,12 +144,14 @@ export function osvSource(o: OsvSourceOptions = {}): AdvisorySource {
           for (const v of vulns) {
             const id = obj(v)?.id;
             // An ID the seam cannot carry: refuse the answer rather than read the row as clean.
-            if (typeof id !== 'string' || !ADVISORY_ID_RE.test(id)) throw new AdvisoryUnavailable('osv: an ID is off shape');
+            if (typeof id !== 'string' || !ADVISORY_ID_RE.test(id))
+              throw new AdvisoryUnavailable('osv: an ID is off shape');
             if (!(out[p.at] as string[]).includes(id)) (out[p.at] as string[]).push(id);
           }
           const token = result.next_page_token;
           if (token !== undefined && token !== '') {
-            if (typeof token !== 'string' || token.length > 4096) throw new AdvisoryUnavailable('osv: a page token is off shape');
+            if (typeof token !== 'string' || token.length > 4096)
+              throw new AdvisoryUnavailable('osv: a page token is off shape');
             next.push({ ...p, token });
           }
         });
@@ -174,11 +176,12 @@ export function osvSource(o: OsvSourceOptions = {}): AdvisorySource {
     const reviewed = id.startsWith('GHSA-') && dbs?.github_reviewed === true;
     const fixedBy = new Map<string, string[]>();
     for (const a of Array.isArray(doc.affected) ? doc.affected : []) {
-      const pkg = obj(obj(a)?.package);
+      const affected = obj(a);
+      const pkg = obj(affected?.package);
       if (typeof pkg?.ecosystem !== 'string' || typeof pkg.name !== 'string') continue;
       const key = pkgKey(pkg.ecosystem, pkg.name);
       const list = fixedBy.get(key) ?? [];
-      for (const range of Array.isArray(obj(a)?.ranges) ? (obj(a)?.ranges as unknown[]) : []) {
+      for (const range of Array.isArray(affected?.ranges) ? (affected.ranges as unknown[]) : []) {
         const r = obj(range);
         if (r?.type !== 'ECOSYSTEM' && r?.type !== 'SEMVER') continue;
         for (const e of Array.isArray(r.events) ? r.events : []) {

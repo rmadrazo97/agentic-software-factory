@@ -106,7 +106,10 @@ export function findingsOf(
     const aliases = [...ids].filter((id) => id !== advisory).sort(idOrder);
     const severity: AdvisorySeverity = malicious
       ? 'critical'
-      : list.reduce<AdvisorySeverity>((m, h) => (SEVERITY_RANK[h.severity] > SEVERITY_RANK[m] ? h.severity : m), 'unknown');
+      : list.reduce<AdvisorySeverity>(
+          (m, h) => (SEVERITY_RANK[h.severity] > SEVERITY_RANK[m] ? h.severity : m),
+          'unknown',
+        );
     const times = list.map((h) => h.published.getTime()).filter((t) => Number.isFinite(t));
     const wake = {
       kind: 'security-update' as const,

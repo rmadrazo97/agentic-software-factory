@@ -8,8 +8,16 @@ Common failures and their fixes. The full table is [core/README.md](../../core/R
 
 | Symptom | Cause | Fix |
 |---|---|---|
-| `asf service: start refused (deploy): v0.6 needs deploy.sandbox, deploy.proxy and deploy.seatBox` | You ran setup or `factory up` from `main` (v0.8), not the v0.5 release | Use the worktree at `ffcd558` ([01](01-install-local.md) step 1). Run setup from `~/asf-ring0/core`; it relinks `factory` to that checkout |
-| Setup warns `no deploy block: this v0.6 service refuses to start without one` | Same | Same |
+| `asf service: start refused (deploy): v0.6 needs deploy.sandbox, deploy.proxy and deploy.seatBox` | `service.yaml` has no `deploy` block (or it has no `mode: local`), so the service starts as a cloud install | Add the local block ([01](01-install-local.md) step 6). Setup rewrites `service.yaml` without it on every run: add it again after setup |
+| Setup warns `no deploy block: this v0.6 service refuses to start without one` and says to stay on v0.5 | Setup does not know local mode yet | Ignore it; add the local block ([01](01-install-local.md) step 6) |
+| `start refused (config): local mode: deploy.clientWork must be false …` | `clientWork` missing (unknown counts as client work) or `true` | Write `clientWork: false` under `deploy`. Never use local mode for client work (decision 47) |
+| `start refused (config): local mode: … seat route only (decision 69): remove deploy.modelKey …` | A key-route field in a local block | Remove the fields it names. Local mode runs your seat only |
+| `start refused (config): local mode: … runs on the Lima VM (decision 66): remove deploy.sandbox …` | Cloud sandbox parts in a local block | Remove them, or remove `mode` for a cloud install |
+| `start refused (config): local mode: local mode needs deploy.tracker …` / `deploy.tracker.repo must be in the owner’s own account` | No tracker, or a tracker repo in another account | A private repo in your own account ([01](01-install-local.md) step 6) |
+| `start refused (config): local mode: deploy.organisation …` or `controlRepo must be in the owner’s own account` | An organisation install | Local mode serves your own account only |
+| `start refused (config): local mode: app <name>: its repo is not in the owner’s own account` | `.factory/factory.yaml` names an app outside your account | Remove that app by a pull request on the control repo |
+| `start refused (config): local mode: the model map selects route anthropic-api …` | `.factory/models.yaml` says `plan: api` | `plan: seat` by a pull request |
+| `start refused (deploy): local mode needs ports.mcp` | `ports.mcp` is 0 | Setup writes a fixed port; run it again (then add the local block again) |
 | `Node.js >= … is required` | Node too old | Install Node 24 and put it on your `PATH` (`node -v`) |
 | `pnpm: command not found` | corepack not enabled | `corepack enable`, then `pnpm install --frozen-lockfile` |
 | `core is not built` | Build missing or stale | `pnpm install --frozen-lockfile && pnpm build` in `core/` |
@@ -34,6 +42,8 @@ Common failures and their fixes. The full table is [core/README.md](../../core/R
 | `ci check` failures (`file:line rule fix`) | Before `asf-init` is merged, CODEOWNERS and workflow failures are expected. After: follow each fix; `branch-app-bypass` or `probe-ref-created` → run `--init-repo` again |
 | `config` failed, or every run fails start check `lock` | No valid core pack lock. Publish the pack, `factory install --update` in the control repo, merge the lock ([01](01-install-local.md) step 4). `factory config` shows the applied pack; `service.log` has a `pack.refused` line |
 | `ssh -F ~/.config/asf/ssh_config asf-ctl@asf-vm list` fails | Check that `~/.config/asf/ssh_config` exists (`factory up` rewrites it); add `-v` to see the failing step |
+| No `mode  LOCAL MODE` line first | The service runs as a cloud install or is an older checkout: check the `deploy` block and `factory`'s checkout (`cat "$(command -v factory)"`) |
+| Every run fails its start check `isolation-floor` (`local-sandbox-mismatch` or `delivered-below-runner`) | `local-sandbox-mismatch`: the sandbox is not the Lima VM. `delivered-below-runner` with `mode: local`: this checkout's sandbox gate predates local mode (request `core/.build/requests/local-mode.md`) |
 
 ## Runs and requests
 

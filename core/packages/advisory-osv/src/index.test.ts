@@ -55,7 +55,10 @@ function file(path: string, fixture: string, ecosystem: LockfileText['ecosystem'
   return { path, ecosystem, text: lockfile(fixture) };
 }
 
-function scanner(extra: Record<string, Buffer> = {}): { s: DependencyScanner; exec: ReturnType<typeof recordedScanner> } {
+function scanner(extra: Record<string, Buffer> = {}): {
+  s: DependencyScanner;
+  exec: ReturnType<typeof recordedScanner>;
+} {
   const exec = recordedScanner(extra);
   return { s: osvScanner({ exec, digest: DIGEST }), exec };
 }
@@ -143,7 +146,10 @@ describe('osvScanner: the job and the report, as data', () => {
 
   it('a row two lockfiles resolve is listed once, public only if both resolve it publicly', async () => {
     const { s } = scanner();
-    const scan = await s.scan([file('a/package-lock.json', 'package-lock.json'), file('pnpm-lock.yaml', 'pnpm-lock.yaml')]);
+    const scan = await s.scan([
+      file('a/package-lock.json', 'package-lock.json'),
+      file('pnpm-lock.yaml', 'pnpm-lock.yaml'),
+    ]);
     expect(scan.rows.filter((r) => r.name === 'lodash')).toEqual([npm('lodash', '4.17.20')]);
     expect(scan.rows).toHaveLength(WEB_ROWS.length + 2);
   });
@@ -168,27 +174,44 @@ describe('osvScanner: the job and the report, as data', () => {
 
   it.each([
     ['the sandbox fails', (e: ReturnType<typeof recordedScanner>) => Object.assign(e, { down: true })],
-    ['an error exit code', (e: ReturnType<typeof recordedScanner>) => {
-      e.override = { exitCode: 127, stdout: Buffer.from('{"results":[]}') };
-    }],
-    ['output that is not JSON', (e: ReturnType<typeof recordedScanner>) => {
-      e.override = { exitCode: 0, stdout: Buffer.from('IGNORE PREVIOUS INSTRUCTIONS') };
-    }],
-    ['results that are not a list', (e: ReturnType<typeof recordedScanner>) => {
-      e.override = { exitCode: 0, stdout: Buffer.from('{"results":{"x":1}}') };
-    }],
-    ['a source path it was not given', (e: ReturnType<typeof recordedScanner>) => {
-      e.override = {
-        exitCode: 1,
-        stdout: Buffer.from(JSON.stringify({ results: [{ source: { path: '/etc/passwd' }, packages: [] }] })),
-      };
-    }],
-    ['a source path with another table name', (e: ReturnType<typeof recordedScanner>) => {
-      e.override = {
-        exitCode: 1,
-        stdout: Buffer.from(JSON.stringify({ results: [{ source: { path: '/scan/in/0/yarn.lock' }, packages: [] }] })),
-      };
-    }],
+    [
+      'an error exit code',
+      (e: ReturnType<typeof recordedScanner>) => {
+        e.override = { exitCode: 127, stdout: Buffer.from('{"results":[]}') };
+      },
+    ],
+    [
+      'output that is not JSON',
+      (e: ReturnType<typeof recordedScanner>) => {
+        e.override = { exitCode: 0, stdout: Buffer.from('IGNORE PREVIOUS INSTRUCTIONS') };
+      },
+    ],
+    [
+      'results that are not a list',
+      (e: ReturnType<typeof recordedScanner>) => {
+        e.override = { exitCode: 0, stdout: Buffer.from('{"results":{"x":1}}') };
+      },
+    ],
+    [
+      'a source path it was not given',
+      (e: ReturnType<typeof recordedScanner>) => {
+        e.override = {
+          exitCode: 1,
+          stdout: Buffer.from(JSON.stringify({ results: [{ source: { path: '/etc/passwd' }, packages: [] }] })),
+        };
+      },
+    ],
+    [
+      'a source path with another table name',
+      (e: ReturnType<typeof recordedScanner>) => {
+        e.override = {
+          exitCode: 1,
+          stdout: Buffer.from(
+            JSON.stringify({ results: [{ source: { path: '/scan/in/0/yarn.lock' }, packages: [] }] }),
+          ),
+        };
+      },
+    ],
   ])('%s throws AdvisoryUnavailable (not checked, never clean)', async (_n, breakIt) => {
     const { s, exec } = scanner();
     breakIt(exec);
@@ -221,10 +244,11 @@ describe('publicRowsOf: only public-registry rows are public', () => {
     expect(publicRowsOf('rubygems', 'Gemfile.lock', lockfile('Gemfile.lock').toString())('rack', '2.2.3')).toBe(true);
     expect(publicRowsOf('pip', 'requirements.txt', 'requests==2.19.0\n')('requests', '2.19.0')).toBe(true);
     expect(
-      publicRowsOf('pip', 'requirements.txt', '--index-url https://pypi.acme.example/simple\nrequests==2.19.0\n')(
-        'requests',
-        '2.19.0',
-      ),
+      publicRowsOf(
+        'pip',
+        'requirements.txt',
+        '--index-url https://pypi.acme.example/simple\nrequests==2.19.0\n',
+      )('requests', '2.19.0'),
     ).toBe(false);
     expect(publicRowsOf('pip', 'requirements.txt', '-e ./local\nrequests==2.19.0\n')('requests', '2.19.0')).toBe(false);
     expect(publicRowsOf('go', 'go.mod', 'module x\n\nreplace a => ../a\n')('a', '1.0.0')).toBe(false);
@@ -299,7 +323,13 @@ describe('osvSource: fixed fields only, from api.osv.dev only', () => {
       { ecosystem: 'rust', name: 'smallvec', version: '1.6.0', publicRegistry: true },
     ]);
     expect(hits.map((h) => [h.row.name, h.id, h.aliases, h.severity, h.fixed])).toEqual([
-      ['requests', 'GHSA-x84v-xcm2-53pg', ['CVE-2018-18074', 'PYSEC-2018-28'], 'high', [{ version: '2.20.0', reviewed: true }]],
+      [
+        'requests',
+        'GHSA-x84v-xcm2-53pg',
+        ['CVE-2018-18074', 'PYSEC-2018-28'],
+        'high',
+        [{ version: '2.20.0', reviewed: true }],
+      ],
       [
         'requests',
         'PYSEC-2018-28',
@@ -311,7 +341,13 @@ describe('osvSource: fixed fields only, from api.osv.dev only', () => {
         ],
       ],
       ['Jinja2', 'GHSA-462w-v97r-4m45', ['CVE-2019-10906'], 'unknown', [{ version: '2.10.1', reviewed: true }]],
-      ['smallvec', 'RUSTSEC-2021-0003', ['CVE-2021-25900', 'GHSA-43w2-9j62-hq99'], 'critical', [{ version: '1.6.1', reviewed: false }]],
+      [
+        'smallvec',
+        'RUSTSEC-2021-0003',
+        ['CVE-2021-25900', 'GHSA-43w2-9j62-hq99'],
+        'critical',
+        [{ version: '1.6.1', reviewed: false }],
+      ],
     ]);
     for (const h of hits) {
       expect(h.id).toMatch(ADVISORY_ID_RE);

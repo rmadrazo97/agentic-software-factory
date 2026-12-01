@@ -256,3 +256,43 @@ describe('decision 80: the sandbox gate in local mode', () => {
   });
 });
 ```
+
+## §2 (smaller, for the owner of `core/scripts/poc-setup.sh`): keep the local block, say "local"
+
+Not applied (outside my paths). Today setup rewrites `service.yaml` on every run without a `deploy`
+block and warns "stay on the v0.5 release". The guides (docs/getting-started 01 step 6,
+troubleshooting) tell the owner to add the block again after any setup run; this removes that step.
+The awk filter was checked by hand on a sample file; the rest is untested.
+
+```diff
+--- a/core/scripts/poc-setup.sh
++++ b/core/scripts/poc-setup.sh
+@@ step_service_config() {
+-  local text out
++  local text out deploy
+@@
+   text="$(render_service_yaml)"
++  # Decision 80: keep the owner's hand-written deploy block (setup writes none).
++  if [ -f "$ASF_SERVICE_YAML" ]; then
++    deploy="$(awk '/^deploy:/{on=1; print; next} on && /^[^[:space:]#]/{on=0} on' "$ASF_SERVICE_YAML")"
++    [ -n "$deploy" ] && text="$text"$'\n'"$deploy"
++  fi
+@@
+-    if [ "$out" = "ok no-deploy" ]; then
++    if [ "$out" = "ok local" ]; then
++      asf_ok "local mode (decision 80): the Lima VM, open egress, the seat route, your own repos only"
++    elif [ "$out" = "ok no-deploy" ]; then
+       asf_warn "no deploy block: this v0.6 service refuses to start without one (README §8.1)"
+-      todo "stay on the v0.5 release until the real conformance run passes (README §8.8); then add the deploy block (README §8.2)"
++      todo "add the local block (docs/getting-started/01-install-local.md step 6), or the cloud deploy block (README §8.2)"
+     fi
+@@ case 'service-config': {
+-      console.log(c.deploy?.sandbox && c.deploy?.proxy && c.deploy?.seatBox ? 'ok' : 'ok no-deploy');
++      // Decision 80: `mode: local` is its own valid deployment (its start checks run at service start).
++      console.log(
++        c.deploy?.mode === 'local' ? 'ok local' : c.deploy?.sandbox && c.deploy?.proxy && c.deploy?.seatBox ? 'ok' : 'ok no-deploy',
++      );
+```
+
+Also stale, not mine: `core/README.md` §1/§8 still say ring 0 stays on v0.5 and show the pack tag
+`v0.5.0`; one line there pointing to `deploy.mode: local` would match the guides.

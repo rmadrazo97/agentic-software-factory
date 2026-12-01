@@ -3,8 +3,8 @@
 export { findingsOf, type WatchFinding, wakeupOf } from './findings.js';
 export {
   DEP_WATCH_RUN_CAP,
-  type DepWatchAppReport,
   type DeniedVersion,
+  type DepWatchAppReport,
   depWatchOn,
   maliciousRunGuard,
   NOT_WATCHED_MAX,

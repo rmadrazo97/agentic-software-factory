@@ -27,7 +27,7 @@ import {
   type Store,
 } from '@asf/api';
 import { forgeDepKey } from '@asf/release';
-import type { DepRow, DepScan, DependencyScanner, LockfileRef, LockfileText } from '@asf/seams';
+import type { DependencyScanner, DepRow, DepScan, LockfileRef, LockfileText } from '@asf/seams';
 import type { DefencePorts, ServiceConfig } from '../context.js';
 import {
   appBlocked,
@@ -111,7 +111,9 @@ export async function tickDepWatch(ctx: WatchCtx): Promise<DepWatchAppReport[]> 
   const now = ctx.clock.now();
   if (now.getUTCHours() < depWatchConfig(ctx).hourUtc) return [];
   const day = utcDay(now);
-  const ran = new Set((await ports.depWatch.depWatchRuns({ from: day, to: new Date(day.getTime() + DAY_MS) })).map((r) => r.app));
+  const ran = new Set(
+    (await ports.depWatch.depWatchRuns({ from: day, to: new Date(day.getTime() + DAY_MS) })).map((r) => r.app),
+  );
   const due = watchedApps(ctx)
     .map((a) => a.app)
     .filter((a) => !ran.has(a));
@@ -145,10 +147,14 @@ function emptyReport(app: string): DepWatchAppReport {
   };
 }
 
-/** The label a lockfile shows by in the run row: its path, or its table name if the path is odd. */
+/**
+ * The label a lockfile shows by in the run row: its path, or, if the path is odd, its table name
+ * (review A11: a shown path is a fixed-table name or a plain path, never a repo's text).
+ */
 function shownPath(path: string): string {
   if (SAFE_PATH_RE.test(path) && path.length <= 512 && !path.split('/').some((s) => s === '..')) return path;
-  return path.slice(path.lastIndexOf('/') + 1);
+  const base = path.slice(path.lastIndexOf('/') + 1);
+  return Object.hasOwn(LOCKFILE_TABLE, base) ? base : 'lockfile';
 }
 
 async function watchApp(ctx: WatchCtx, app: string, repo: { owner: string; name: string }): Promise<DepWatchAppReport> {
@@ -182,13 +188,20 @@ async function watchApp(ctx: WatchCtx, app: string, repo: { owner: string; name:
     const readable: LockfileRef[] = [];
     for (const ref of refs) {
       const base = ref.path.slice(ref.path.lastIndexOf('/') + 1);
-      const tableEco = Object.hasOwn(LOCKFILE_TABLE, base) ? LOCKFILE_TABLE[base as LockfileName] : undefined;
-      if (tableEco === undefined || tableEco !== ref.ecosystem) continue;
-      // An odd path is never read or shown: the table name stands for it (review A11).
-      if (shownPath(ref.path) !== ref.path) notWatched.add(shownPath(ref.path));
-      else readable.push(ref);
+      // Not a table name: not a lockfile the watch reads (the forge lists table names only).
+      if (!Object.hasOwn(LOCKFILE_TABLE, base)) continue;
+      // An ecosystem other than the table's, or an odd path: never read, shown as not watched (an
+      // odd path by its table name, review A11).
+      if (LOCKFILE_TABLE[base as LockfileName] !== ref.ecosystem || shownPath(ref.path) !== ref.path) {
+        notWatched.add(shownPath(ref.path));
+      } else readable.push(ref);
     }
-    const read = readable.length ? await ctx.forge.readProtected(repo, readable.map((r) => r.path)) : null;
+    const read = readable.length
+      ? await ctx.forge.readProtected(
+          repo,
+          readable.map((r) => r.path),
+        )
+      : null;
     files = [];
     for (const ref of readable) {
       const text = read?.commit === head.sha ? read.files.get(ref.path) : undefined;
@@ -330,7 +343,7 @@ async function startWaiting(
   if (!latest) return;
   if (ctx.store.getActiveRun && (await ctx.store.getActiveRun.call(ctx.store, item.workItemId))) return;
   const brief = await latest.call(ctx.store, item.workItemId);
-  if (!brief || brief.status !== 'draft' || brief.redactedAt || brief.expiresAt.getTime() <= now.getTime()) return;
+  if (brief?.status !== 'draft' || brief.redactedAt || brief.expiresAt.getTime() <= now.getTime()) return;
   await startUnderCap(
     ctx,
     depWatch,

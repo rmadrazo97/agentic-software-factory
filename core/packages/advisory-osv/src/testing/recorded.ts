@@ -5,8 +5,8 @@
 // `GET /v1/vulns/<id>` from recorded records, and records every URL it was asked for.
 import { readdirSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import type { OsvFetch } from '../source.js';
 import type { ScannerExec, ScannerJob } from '../scanner.js';
+import type { OsvFetch } from '../source.js';
 
 const DIR = fileURLToPath(new URL('./fixtures/', import.meta.url));
 
@@ -15,7 +15,10 @@ export function lockfile(name: string): Buffer {
   return readFileSync(`${DIR}lockfiles/${name}`);
 }
 
-const SCANNED = JSON.parse(readFileSync(`${DIR}scanner/recorded.json`, 'utf8')) as Record<string, { packages: unknown[] }>;
+const SCANNED = JSON.parse(readFileSync(`${DIR}scanner/recorded.json`, 'utf8')) as Record<
+  string,
+  { packages: unknown[] }
+>;
 
 export interface RecordedScanner extends ScannerExec {
   readonly jobs: ScannerJob[];

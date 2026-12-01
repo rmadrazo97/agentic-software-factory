@@ -18,11 +18,12 @@ Read `docs/getting-started/troubleshooting.md` first; `core/README.md` §10 (fil
 
 Run and keep the output short (tail logs, do not dump them):
 
-1. Which code runs: `command -v factory`, then `cat "$(command -v factory)"` (a three-line wrapper setup wrote: `exec node "<checkout>/core/packages/cli/dist/bin.js"`), then `git -C <checkout> log -1 --format='%h %s'`. Expected: `ffcd558` (the v0.5 release). `main` (v0.8) refuses to start without a microVM `deploy` block.
+1. Which code runs: `command -v factory`, then `cat "$(command -v factory)"` (a three-line wrapper setup wrote: `exec node "<checkout>/core/packages/cli/dist/bin.js"`), then `git -C <checkout> log -1 --format='%h %s'`. Expected: a `main` checkout (decision 80, local mode). The v0.5 release (`ffcd558`) still runs but is no longer the local path.
+1a. Mode: `grep -n '^deploy:' -A8 ~/.config/asf/service.yaml` (`service.yaml` holds no secret). Expected: `mode: local`, `clientWork: false`, a `tracker` repo in the owner's own account, and none of `sandbox`, `proxy`, `seatBox`, `modelKey`, `organisation`. Setup rewrites `service.yaml` without this block on every run; a missing block is the usual cause of `start refused (deploy)`. `grep startup.local_mode ~/.local/share/asf/logs/service.log | tail -n 1` shows the protections local mode sets aside.
 2. Tools: `node -v`, `pnpm -v`, `limactl --version`, `gh auth status`, PostgreSQL 16 (`$PG_BIN`, or `"$(brew --prefix postgresql@16)/bin/postgres" --version` on macOS).
 3. Build: in that checkout's `core/`, `ls packages/cli/dist/bin.js packages/service/dist/main.js`.
 4. Processes: `<checkout>/core/scripts/poc.sh status`.
-5. Health: `factory status` (and `factory config` if the service answers).
+5. Health: `factory status` (the first line should be `mode  LOCAL MODE …`), and `factory config` if the service answers.
 6. VM: `limactl list`; if `asf` runs, `limactl shell asf sudo systemctl is-active asf-nftables` and `limactl shell asf sudo test -f /home/asf-run/.claude/.credentials.json && echo login-present` (checks presence only, never content).
 7. Files: `ls -l ~/.config/asf` (every file 0600, the folder 0700).
 8. Logs: `tail -n 40 ~/.local/share/asf/logs/service.log`; if relevant `slack.log`, `~/.local/share/asf/pg/postgres.log`, `~/.local/share/asf/run/limactl-create.log`, `~/.local/share/asf/run/provision.log`.

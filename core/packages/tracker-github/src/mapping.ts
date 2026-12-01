@@ -8,6 +8,7 @@ import {
   type EventFields,
   type ItemFacts,
   type ItemStatus,
+  PACKAGE_TOKEN_RE,
   TrackerError,
   WORK_ITEM_KEY_RE,
 } from '@asf/seams';
@@ -206,7 +207,8 @@ export function judgeAuthor(i: GhIssue): AuthorOf {
 const APP_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,62}$/;
 const SHA_RE = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
 const GHSA_RE = /^GHSA(?:-[23456789cfghjmpqrvwx]{4}){3}$/;
-const SEVERITIES = ['low', 'medium', 'high', 'critical'] as const;
+// v0.8 agentic defence (plan-v0.8-security §4): `unknown` joins the advisory severities.
+const SEVERITIES = ['low', 'medium', 'high', 'critical', 'unknown'] as const;
 const EVENT_FIELD_KEYS = new Set([
   'kind',
   'commit',
@@ -215,6 +217,9 @@ const EVENT_FIELD_KEYS = new Set([
   'advisory',
   'alertNumber',
   'severity',
+  // v0.8 agentic defence (VS-4, request VS-4 §2): a watch finding's package and version, shape-checked.
+  'package',
+  'version',
 ]);
 
 function badInput(what: string): TrackerError {
@@ -278,6 +283,18 @@ export function renderEvent(
       throw badInput('event severity');
     }
     lines.push(`Severity: ${e.severity}`);
+  }
+  // A package name and version are data: shape-checked (no space, quote, backtick or newline can
+  // pass) and quoted in code spans, so neither renders as a link, a mention or markup.
+  const f2 = f as Record<string, unknown>;
+  for (const [k, label] of [
+    ['package', 'Package'],
+    ['version', 'Version'],
+  ] as const) {
+    const v = f2[k];
+    if (v === undefined) continue;
+    if (kind !== 'security-update' || typeof v !== 'string' || !PACKAGE_TOKEN_RE.test(v)) throw badInput(`event ${k}`);
+    lines.push(`${label}: \`${v}\``);
   }
   lines.push('', 'Opened by the factory from fixed event fields.');
   const label = eventLabel(kind);

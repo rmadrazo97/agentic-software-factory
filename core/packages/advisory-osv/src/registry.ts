@@ -280,7 +280,7 @@ function tomlPackages(eco: AdvisoryEcosystem, base: LockfileName, text: string):
     let ok = false;
     if (base === 'Cargo.lock') {
       const s = source === null ? null : tomlString(source, 'source');
-      ok = s === CRATES_GIT_INDEX || (s !== null && s.startsWith('sparse+') && publicUrl('rust', s.slice(7)));
+      ok = s === CRATES_GIT_INDEX || (s?.startsWith('sparse+') === true && publicUrl('rust', s.slice(7)));
     } else if (base === 'uv.lock') {
       const m = source === null ? null : /^source *= *\{ *registry *= *"([^"]+)" *\}$/.exec(source);
       ok = m !== null && publicUrl('pip', m[1] as string);

@@ -10,24 +10,25 @@ If the owner gave a step to resume from ($ARGUMENTS), start there after the read
 ## Rules (always)
 
 - **Read-only first.** Check before you change. Show what you found in a short table: item, found, needed, status.
-- **Ask before every change.** Installing a package, creating the worktree, building, starting processes, creating a GitHub repository, pushing, applying rulesets: say what the command does and why, show it, and wait for a clear yes. One change per question.
+- **Ask before every change.** Installing a package, cloning, building, editing `service.yaml`, starting processes, creating a GitHub repository, pushing, applying rulesets: say what the command does and why, show it, and wait for a clear yes. One change per question.
 - **No secrets in chat.** Never ask for, print, read or repeat a key, token, password, `.pem` content or Slack/Langfuse token. They go only into setup's own prompts (not shown on screen) or into GitHub's, Slack's and Langfuse's pages. If the owner pastes one into the chat, tell them not to, do not repeat it, and tell them to rotate it (`core/README.md` §11).
 - **Do not read secret files.** In `~/.config/asf/` you may list names and modes (`ls -l ~/.config/asf`). Never open `github-app.pem`, `api-token*`, `user-token`, `slack.yaml`, `otlp-headers`, `vm_ed25519`, or anything under `~/.config/asf/setup/`. Never open anything under `/home/asf-run/.claude/` in the VM.
 - **The owner runs the interactive parts in their own terminal.** `scripts/poc-setup.sh` (and `--init-repo`) asks questions and reads secrets from the terminal; from your shell it skips them. The `claude` login in the VM and `factory accept` are the owner's alone (`accept` refuses inside an agent's shell by design). Give the exact command, explain what it will ask, and wait for the owner to tell you the result.
 - **The seat is the owner's.** Route `seat` is for the owner's own machine and repositories only (decisions 47 and 69). Never suggest `claude setup-token`, a shared login, an API key in the environment, `--dangerously-skip-permissions` or `bypassPermissions`. Never use the factory for client work.
-- **Code to run is the v0.5 release.** `main` (v0.8) refuses to start without a microVM `deploy` block. Setup and `factory` must run from the worktree at `ffcd558ea5d8a628bca6e4e2bb24f037e4a67838` (guide 01, step 1).
+- **Code to run is `main` in local mode** (decision 80). `~/.config/asf/service.yaml` needs the `deploy` block of guide 01 step 6: `mode: local`, `clientWork: false` (literally; never client work) and `tracker` on a private repo in the owner's own account. Never add `sandbox`, `proxy`, `seatBox`, `modelKey`, `openrouter*`, `modelAccount`, `meter`, `harness` or `organisation` to it: local mode refuses each. Without `mode: local`, `main` refuses to start (it is then a cloud install). Setup rewrites `service.yaml` without the block on every run, so check it after each setup run. Explain to the owner what local mode sets aside (no microVM, open egress, the login beside agent commands) before turning it on.
 
 ## Phase 1: read-only checks
 
 Run these (they change nothing) and report the table:
 
 - `uname -sm`; on macOS `sw_vers -productVersion`
-- `node -v` (need ≥ 22.22 for v0.5; recommend 24), `corepack --version`, `pnpm -v` (may be missing until `corepack enable`)
+- `node -v` (need ≥ 24.11), `corepack --version`, `pnpm -v` (may be missing until `corepack enable`)
 - `limactl --version` (≥ 1.0), `limactl list`
 - PostgreSQL 16: on macOS `ls "$(brew --prefix postgresql@16 2>/dev/null)/bin/postgres"`; on Linux `ls /usr/lib/postgresql/16/bin/postgres`; or `$PG_BIN`
 - `gh auth status`
 - `git --version`, `command -v ssh curl`
-- `git -C <this repo> worktree list` (is there a worktree at `ffcd558`?)
+- `git -C <this repo> log -1 --format='%h %s'` (the `main` checkout the owner runs)
+- `grep -n '^deploy:' -A8 ~/.config/asf/service.yaml` (no secret in it; is the local block there?)
 - `command -v factory` and, if present, `cat "$(command -v factory)"` (a three-line wrapper naming the checkout it runs)
 - `ls -l ~/.config/asf 2>/dev/null` (what setup already wrote; names and modes only)
 - If `factory` exists: `factory status` (it fails harmlessly when the service is down)
@@ -39,13 +40,14 @@ Then tell the owner which steps of guide 01 are done and which are next. Ask abo
 For each step of guide 01, in order: say **why** (one or two sentences), show the **command**, say what **success** looks like, ask before running anything that changes the machine, then check the result read-only.
 
 1. **Tools.** Offer the `brew install` lines only for what is missing. Ask first.
-2. **Worktree.** `git worktree add --detach ~/asf-ring0 ffcd558ea5d8a628bca6e4e2bb24f037e4a67838` from this repo. Ask first; check with `git -C ~/asf-ring0 log -1 --format=%h`.
-3. **Build.** In `~/asf-ring0/core`: `corepack enable`, `pnpm install --frozen-lockfile`, `pnpm build`. Ask first. Success: `packages/cli/dist/bin.js` exists.
+2. **Code.** The owner's checkout of `main` (guide 01 step 1). Check `ls <checkout>/core/scripts/poc-setup.sh`.
+3. **Build.** In `<checkout>/core`: `corepack enable`, `pnpm install --frozen-lockfile`, `pnpm build`. Ask first. Success: `packages/cli/dist/bin.js` exists.
 4. **Setup.** The owner runs `./scripts/poc-setup.sh` in their own terminal (flags: `--no-slack`, `--no-telemetry`, `--no-oauth`). Walk them through each prompt with guide 01's tables: the factory App and its exact permissions (Contents, Pull requests, Commit statuses read and write; Checks, Metadata read; Administration, Workflows, Secrets, Actions none; device flow off), the identity App (no permissions, device flow on, the two callback URLs, not installed), the VM login (`limactl shell asf sudo -iu asf-run claude`, then `/status`, then exit), extra usage `off`, optional Slack (manifest `core/slack/manifest.yaml`; tokens typed into setup only), optional Langfuse. Ask the owner to paste setup's final "Still to do" list (it holds no secrets) and explain each line.
-5. **Core pack.** The commands of guide 01 step 4, run from `~/asf-ring0`. `gh repo create` and `git push` are outward actions: ask, or let the owner run them. Remind them to install the factory App on `asf-pack-core`.
+5. **Core pack.** The commands of guide 01 step 4, run from the `main` checkout (tag `v0.8.0` or a newer name). `gh repo create` and `git push` are outward actions: ask, or let the owner run them. Remind them to install the factory App on `asf-pack-core`.
 6. **Control repo.** The owner runs `./scripts/poc-setup.sh --init-repo <path or URL> [--push]` in their terminal (it confirms rulesets and the push). Explain the lane number, model ID and pack questions. Then the owner opens and merges `asf-init` as admin. You may show the pull request read-only with `gh pr view`.
-7. **Start and check.** `factory up` starts processes: ask first. Then `factory status`, and explain every line that is not `ok` using `docs/getting-started/troubleshooting.md`.
-8. **Optional MCP door.** Show the `claude mcp add --transport http factory http://127.0.0.1:7462/mcp` line; the owner signs in through `/mcp`. Note that spike S3-2 has not run, so this may fail closed.
+7. **Local mode.** Guide 01 step 6: the owner creates the private tracker repo (`gh repo create` is outward: ask), installs the factory App on it with Issues read and write, and adds the `deploy` block to `service.yaml` (ask before editing it; show the exact block). Check with `grep -n '^deploy:' -A8 ~/.config/asf/service.yaml`.
+8. **Start and check.** `factory up` starts processes: ask first. Then `factory status`: the first line must be `mode  LOCAL MODE …`; explain every other line that is not `ok`, and any `start refused (config): local mode: …`, using `docs/getting-started/troubleshooting.md`.
+9. **Optional MCP door.** Show the `claude mcp add --transport http factory http://127.0.0.1:7462/mcp` line; the owner signs in through `/mcp`. Note that spike S3-2 has not run, so this may fail closed.
 
 ## End
 

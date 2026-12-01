@@ -20,8 +20,8 @@ import {
   factoryBranch,
   GHSA_ID_RE,
   type RunLogEntry,
-  type StartClass,
   type SreWakeup,
+  type StartClass,
   type Store,
 } from '@asf/api';
 import { evaluateSreEvents, forgeDepKey, type SreApp } from '@asf/release';

@@ -171,12 +171,20 @@ describe.skipIf(!baseUrl)('DepWatchStore on Postgres (inv-88)', () => {
       notWatched: ['web/yarn.lock', 'uv.lock'],
       notChecked: 3,
     });
-    await w.recordDepWatchRun({ app: 'shop', ranAt: new Date(T0.getTime() + DAY), packages: 0, failed: true, notWatched: [], notChecked: 12 });
+    await w.recordDepWatchRun({
+      app: 'shop',
+      ranAt: new Date(T0.getTime() + DAY),
+      packages: 0,
+      failed: true,
+      notWatched: [],
+      notChecked: 12,
+    });
     expect(await w.depWatchRuns({ from: T0, to: new Date(T0.getTime() + DAY) })).toEqual([
       { app: 'shop', ranAt: T0, packages: 12, failed: false, notWatched: ['web/yarn.lock', 'uv.lock'], notChecked: 3 },
     ]);
-    const logged = (await s.digestRows({ from: new Date(0), to: new Date(Date.now() + DAY), events: ['depwatch.ran'] }))
-      .map((r) => [r.decision, r.data]);
+    const logged = (
+      await s.digestRows({ from: new Date(0), to: new Date(Date.now() + DAY), events: ['depwatch.ran'] })
+    ).map((r) => [r.decision, r.data]);
     expect(logged).toEqual([
       ['ok', { packages: 12, notWatched: 2, notChecked: 3, failed: false }],
       ['failed', { packages: 0, notWatched: 0, notChecked: 12, failed: true }],
@@ -189,7 +197,15 @@ describe.skipIf(!baseUrl)('DepWatchStore on Postgres (inv-88)', () => {
       { packages: -1 },
     ]) {
       await expect(
-        w.recordDepWatchRun({ app: 'shop', ranAt: T0, packages: 1, failed: false, notWatched: [], notChecked: 0, ...bad }),
+        w.recordDepWatchRun({
+          app: 'shop',
+          ranAt: T0,
+          packages: 1,
+          failed: false,
+          notWatched: [],
+          notChecked: 0,
+          ...bad,
+        }),
       ).rejects.toBeInstanceOf(StoreInputError);
     }
   });
