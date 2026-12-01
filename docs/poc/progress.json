@@ -152,7 +152,8 @@
       "id": "V8-14",
       "name": "Wiring, e2e, removal",
       "wave": "C",
-      "status": "in-progress"
+      "status": "in-progress",
+      "note": "wiring + e2e (a)-(cb) green both routes; decision 56 removal remaining"
     },
     {
       "id": "R8",
