@@ -1,15 +1,12 @@
 // The reference proxy over real sockets: default deny, host allow-listing, read-only mirrors,
 // injection bound to its rule (inv-48 policy group, inv-52, inv-54). No real network: names
 // resolve through a table and public test addresses are dialled to local servers.
-import { execFileSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import http from 'node:http';
 import net, { type AddressInfo } from 'node:net';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
 import tls from 'node:tls';
 import { type EgressPlan, type ProxyHandle, ProxyRefused } from '@asf/seams';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
+import { makeSandboxCa } from './ca.js';
 import { NodeProxy, type NodeProxyOptions, normalisePath } from './node-proxy.js';
 import { buildEgressPlan, type EgressPlanInput, isEgressPlan } from './plan.js';
 import { ACCESS_LOG_FIELDS, DENY_BODY } from './schema.js';
@@ -355,10 +352,11 @@ describe('NodeProxy: ended TLS for read hosts, with the per-sandbox leaf', () =>
     method: string,
     path: string,
     headers = {},
+    ca = caPem,
   ) {
     const c = await connect(proxyUrl, connectTo);
     if (c.status !== 200) return { status: c.status, body: c.body };
-    const s = tls.connect({ socket: c.socket, servername: connectTo.split(':')[0], ca: caPem ?? tlsCa });
+    const s = tls.connect({ socket: c.socket, servername: connectTo.split(':')[0], ca });
     return new Promise<{ status: number; body: string }>((resolve, reject) => {
       const req = http.request({ createConnection: () => s, method, path, headers: { host, ...headers } });
       req.on('response', (res) => {
@@ -381,10 +379,9 @@ describe('NodeProxy: ended TLS for read hosts, with the per-sandbox leaf', () =>
     expect(await connectStatus(h.sandbox.url, 'registry.npmjs.org:443')).toBe(403);
   });
 
-  it('with the leaf: GET passes read-only, POST is 403, and the inner Host decides', async (ctx) => {
-    if (!haveOpenssl) ctx.skip();
-    const { h } = await start(planOf(), {}, { endedTls: { key, cert, caPem: cert } });
-    expect(h.sandbox.caPem).toBe(cert);
+  it('with the leaf: GET passes read-only, POST is 403, and the inner Host decides', async () => {
+    const { h } = await start(planOf(), {}, { endedTls: { key, cert, caPem } });
+    expect(h.sandbox.caPem).toBe(caPem);
     const ok = await tlsRequest(h.sandbox.url, 'registry.npmjs.org:443', 'registry.npmjs.org', 'GET', '/react', {
       authorization: 'Bearer sandbox',
     });
@@ -399,6 +396,22 @@ describe('NodeProxy: ended TLS for read hosts, with the per-sandbox leaf', () =>
       403,
     );
     expect(seen).toHaveLength(1);
+  });
+
+  it('per-run: each plan gets its own CA, which does not vouch for another run leaf', async () => {
+    const a = (await start(planOf(), {}, { endedTls: 'per-run' })).h;
+    const b = (await start(planOf(), {}, { endedTls: 'per-run' })).h;
+    expect(a.sandbox.caPem).toMatch(/^-----BEGIN CERTIFICATE-----/);
+    expect(a.sandbox.caPem).not.toBe(b.sandbox.caPem);
+    const get = (h: ProxyHandle, ca: string) =>
+      tlsRequest(h.sandbox.url, 'registry.npmjs.org:443', 'registry.npmjs.org', 'GET', '/react', {}, ca);
+    expect((await get(a, a.sandbox.caPem)).status).toBe(200);
+    await expect(get(a, b.sandbox.caPem)).rejects.toThrow();
+    // No read host: no CA.
+    const none = (
+      await start({ ...planOf(), sandbox: { ...planOf().sandbox, mirrors: [] } }, {}, { endedTls: 'per-run' })
+    ).h;
+    expect(none.sandbox.caPem).toBe('');
   });
 });
 
