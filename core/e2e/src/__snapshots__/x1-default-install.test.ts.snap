@@ -335,6 +335,7 @@ exports[`inv-X-1: the default install serves what v0.8 serves > the core pack’
     "build": "dd43c981817819735132dd8a4dc4696b2b45363d055559c786d4a0ee0ece3467",
     "fix": "e251ca77e05ac67c79f2edd8156ed2635ab67026854aecc1c22249657adae0ec",
     "onboard": "2bda0438a833252c80fff7881d9b793ebf3311dd07e2b96819799700a7753779",
+    "scan": "f4fcf9545468c44381baa0254bad28dadcec47658a67d29c4a56939548721bf2",
     "spec": "28a12b532c716cdfcc92e808fca3843e2309b4a203707aa5788022bb518a1eb8",
     "verify": "5909ca57bae807d61b9bd707077a2f8fcd81c7c254cbccede00e3d6771b8621e",
   },

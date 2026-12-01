@@ -649,6 +649,9 @@ importers:
 
   packages/service:
     dependencies:
+      '@asf/advisory-osv':
+        specifier: workspace:*
+        version: link:../advisory-osv
       '@asf/api':
         specifier: workspace:*
         version: link:../api
@@ -694,6 +697,9 @@ importers:
       '@asf/sandbox-poc':
         specifier: workspace:*
         version: link:../sandbox-poc
+      '@asf/script-monitor':
+        specifier: workspace:*
+        version: link:../script-monitor
       '@asf/seams':
         specifier: workspace:*
         version: link:../seams
@@ -715,6 +721,9 @@ importers:
       '@asf/value':
         specifier: workspace:*
         version: link:../value
+      '@asf/webhooks':
+        specifier: workspace:*
+        version: link:../webhooks
       fastify:
         specifier: 'catalog:'
         version: 5.12.8

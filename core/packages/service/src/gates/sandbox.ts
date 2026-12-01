@@ -13,11 +13,13 @@
 import {
   DEFAULT_EFFECTIVE_SANDBOX,
   type DeployConfig,
+  deployModeOf,
   type EffectiveConfig,
   type EffectiveSandbox,
   EGRESS_ORDER,
   ISOLATION_ORDER,
   isolationSatisfies,
+  LOCAL_OPEN_PROXY_ADAPTER,
   type StartCheck,
 } from '@asf/api';
 import type { RepoFacts } from '../context.js';
@@ -59,6 +61,10 @@ export const SANDBOX_GATE_RULES = {
   // proxy-refused
   noProxyConfig: 'no-proxy-config',
   proxyNotWired: 'proxy-not-wired',
+  // Decision 80 (`deploy.mode: local`): the adapter is not exactly the Lima VM, or the proxy is not
+  // the open-local one (isolation-floor, proxy-refused).
+  localSandboxMismatch: 'local-sandbox-mismatch',
+  localProxyMismatch: 'local-proxy-mismatch',
 } as const;
 const G = SANDBOX_GATE_RULES;
 
@@ -134,6 +140,7 @@ export type SandboxGateResult =
 
 /** Every refusal of `sandboxStartGate`, in check order. */
 export function sandboxGateRefusals(i: SandboxStartGateInput): GateRefusal[] {
+  if (deployModeOf(i.deploy) === 'local') return localGateRefusals(i);
   const out: GateRefusal[] = [];
   const sb = laneSandbox(i.config.lane);
   const ceilings = i.config.policy.ceilings;
@@ -155,7 +162,21 @@ export function sandboxGateRefusals(i: SandboxStartGateInput): GateRefusal[] {
   else if (deliveredEgress === EGRESS_ORDER.indexOf('none') && sb.egress !== 'none')
     out.push(refusal(floor, G.egressUnavailable, 'the sandbox adapter cannot reach the run proxy'));
 
-  // ---- limits-over-ceiling (the spec narrows; this re-checks what was applied) ----
+  out.push(...limitsOverCeiling(sb, ceilings));
+
+  // ---- proxy-refused (runtime 1: no sandbox without its run's proxy) ----
+  const px = 'proxy-refused';
+  if (!i.deploy?.proxy) out.push(refusal(px, G.noProxyConfig, 'no run proxy is configured'));
+  if (!i.proxy || i.proxy.adapter === 'not-wired') out.push(refusal(px, G.proxyNotWired, 'no run proxy is wired'));
+  return out;
+}
+
+/** limits-over-ceiling (the spec narrows; this re-checks what was applied). In both modes. */
+function limitsOverCeiling(
+  sb: EffectiveSandbox,
+  ceilings: SandboxStartGateInput['config']['policy']['ceilings'],
+): GateRefusal[] {
+  const out: GateRefusal[] = [];
   const over = 'limits-over-ceiling';
   const laneEgress = rankOf(EGRESS_ORDER, sb.egress);
   if (laneEgress >= EGRESS_ORDER.length || !Array.isArray(sb.allowHosts))
@@ -169,11 +190,31 @@ export function sandboxGateRefusals(i: SandboxStartGateInput): GateRefusal[] {
     if (sb.allowHosts.some((h) => !allowed.has(hostKey(h))))
       out.push(refusal(over, G.allowHostsOverCeiling, 'a lane allowHosts entry is outside the ceiling'));
   }
+  return out;
+}
 
-  // ---- proxy-refused (runtime 1: no sandbox without its run's proxy) ----
-  const px = 'proxy-refused';
-  if (!i.deploy?.proxy) out.push(refusal(px, G.noProxyConfig, 'no run proxy is configured'));
-  if (!i.proxy || i.proxy.adapter === 'not-wired') out.push(refusal(px, G.proxyNotWired, 'no run proxy is wired'));
+/**
+ * Decision 80 (`deploy.mode: local`; decisions 66, 69): the owner's Mac, inside decision 47's scope
+ * (start-up refuses client work, an organisation, a key route and a repo outside the owner's account:
+ * `service/src/local-mode.ts`). The owner set aside the isolation floor and the run proxy there
+ * (decision 66), so neither `deploy.sandbox` nor `deploy.proxy` is read. What still holds: the adapter
+ * delivers exactly the Lima VM's `poc-vm` and `open` (recorded on the run row; anything else is fatal),
+ * the proxy is the open-local one, the Runner is within its isolation ceiling, and the lane within its
+ * egress ceilings. Cloud mode never reaches this branch.
+ */
+function localGateRefusals(i: SandboxStartGateInput): GateRefusal[] {
+  const out: GateRefusal[] = [];
+  const sb = laneSandbox(i.config.lane);
+  const ceilings = i.config.policy.ceilings;
+  const ceiling = ceilings.isolation ?? 'vm';
+  const floor = 'isolation-floor';
+  if (i.delivered.isolation !== 'poc-vm' || i.delivered.egress !== 'open')
+    out.push(refusal(floor, G.localSandboxMismatch, 'local mode runs on the Lima VM sandbox only'));
+  if (!(ISOLATION_ORDER as readonly string[]).includes(sb.isolation) || !isolationSatisfies(sb.isolation, ceiling))
+    out.push(refusal(floor, G.runnerBelowCeiling, 'the Runner isolation is weaker than the isolation ceiling'));
+  out.push(...limitsOverCeiling(sb, ceilings));
+  if (i.proxy?.adapter !== LOCAL_OPEN_PROXY_ADAPTER)
+    out.push(refusal('proxy-refused', G.localProxyMismatch, 'local mode runs behind the open-local proxy only'));
   return out;
 }
 
@@ -185,6 +226,7 @@ const CHECK_ORDER: readonly SandboxGateCheck[] = [
 ];
 /** Rules about what the running adapter delivers (see `fatal`). */
 const FATAL_RULES: ReadonlySet<string> = new Set([
+  G.localSandboxMismatch,
   G.deliveredBelowRunner,
   G.deliveredBelowCeiling,
   G.egressNotEnforced,

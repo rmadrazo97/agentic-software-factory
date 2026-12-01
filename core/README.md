@@ -34,6 +34,10 @@ You also need a Claude plan for the `claude` login, and admin rights on the repo
 factory will work on. Rulesets on a **private repository of a personal account need a paid
 GitHub plan** (Pro); setup tells you if GitHub refuses them.
 
+**Local mode (decision 80).** On your own machine the latest version runs with `deploy.mode: local`
+(the Lima VM, open egress, the seat route, your own repos only): see
+[getting started 01, step 6](../docs/getting-started/01-install-local.md). Setup keeps that block.
+
 ## 2. Once (target: under 60 minutes)
 
 ```sh
@@ -824,13 +828,15 @@ v0.6 ([plan](../docs/poc/plan-v0.6.md)) moves agent commands into a microVM (E2B
 host) that holds nothing and dies with the step. One Envoy per run is its only way out; the
 harness (with your `claude` login) stays in the seat box, the PoC VM of v0.1, and reaches the
 microVM only through four `factory` tools (`sh`, `read`, `write`, `edit`). Until the real
-conformance run below has passed, **ring 0 stays on the v0.5 release**: no real run uses an
-adapter before its conformance (runtime 9).
+conformance run below has passed, **ring 0 stays on the v0.5 release** for cloud installs: no real
+run uses an adapter before its conformance (runtime 9). On the owner's own machine, `deploy.mode:
+local` (decision 80) runs the latest version instead (§1).
 
 ### 8.1 What the service does with and without `deploy`
 
 | `service.yaml` | Sandbox | What runs |
 |---|---|---|
+| `deploy` with `mode: local` (decision 80; setup keeps it) | The Lima VM (`poc-vm`), open egress | Every step in the VM behind the open-local proxy, the seat route, the owner's own repos only |
 | No `deploy` block (what setup writes), or one without `sandbox`, `proxy` and `seatBox` | None | The service refuses to start: `asf service: start refused (deploy): v0.6 needs deploy.sandbox, deploy.proxy and deploy.seatBox ...`. Setup says so too. Nothing is queued and failed: keep ring 0 on the v0.5 release until §8.8 has passed. No setting lets the PoC VM pass the isolation floor in v0.6 (decision 55 ends with V6-12) |
 | `deploy` with `sandbox`, `proxy` and `seatBox` | E2B microVM (`vm`), guarded by the seat box | Every step: proxy first, then the microVM, the harness in the seat box, then destroy and stop |
 

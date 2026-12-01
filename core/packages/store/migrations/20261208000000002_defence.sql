@@ -5,6 +5,13 @@
 -- shape-checked version and fixed-table lockfile paths. Every new column and table is empty while
 -- the watch and the fast lane are off (inv-X-1).
 
+-- ---- run_steps (TRG-4; VS-6) ----
+
+-- An `alert` run's one `scan` step (no item; `startStep` pairs it with trigger `alert` only).
+ALTER TABLE run_steps DROP CONSTRAINT run_steps_kind_check;
+ALTER TABLE run_steps ADD CONSTRAINT run_steps_kind_check
+  CHECK (kind IN ('triage', 'build', 'fix', 'verify', 'spec', 'onboard', 'scan'));
+
 -- ---- runs (3.3; review B4, A6) ----
 
 -- `security` is written at insert (VS-3's four sites), so `runs_meter_one_way` is unchanged: a class

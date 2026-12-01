@@ -68,7 +68,7 @@ Run it **in your own terminal**, not through an agent: it asks questions and rea
 
 You can run it again at any time. A finished step says `ok` and is skipped. The end lists what is still to do. The first run always lists the control repo (step 5 below).
 
-Setup does not write the `deploy` block yet: it warns `no deploy block` and says to stay on the v0.5 release. Ignore that line; step 6 adds the local block by hand. **Setup rewrites `service.yaml` on every run**, without that block: after any later setup run (`--redo …`, `--init-repo`), add the block again (keep a copy, for example `~/.config/asf/deploy-local.yaml`, 0600).
+Setup does not write the `deploy` block: until you add it, setup warns `no deploy block` and lists adding it as still to do; step 6 adds the local block by hand. Setup rewrites `service.yaml` on every run but **keeps your `deploy` block** as you wrote it, and then says `local mode` instead of the warning.
 
 | Setup step | What you do | Success |
 |---|---|---|

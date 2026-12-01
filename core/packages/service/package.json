@@ -25,6 +25,7 @@
     "start": "node dist/main.js"
   },
   "dependencies": {
+    "@asf/advisory-osv": "workspace:*",
     "@asf/api": "workspace:*",
     "@asf/code-health": "workspace:*",
     "@asf/dump-s3": "workspace:*",
@@ -40,6 +41,7 @@
     "@asf/route-key": "workspace:*",
     "@asf/sandbox-e2b": "workspace:*",
     "@asf/sandbox-poc": "workspace:*",
+    "@asf/script-monitor": "workspace:*",
     "@asf/seams": "workspace:*",
     "@asf/seat-box": "workspace:*",
     "@asf/spec": "workspace:*",
@@ -47,6 +49,7 @@
     "@asf/telemetry-otlp": "workspace:*",
     "@asf/tracker-github": "workspace:*",
     "@asf/value": "workspace:*",
+    "@asf/webhooks": "workspace:*",
     "fastify": "catalog:",
     "tar-stream": "catalog:",
     "yaml": "catalog:",

@@ -296,8 +296,15 @@ switch (cmd) {
       await cfg.readApiToken(c.apiTokenPath);
       await cfg.readSlackApiToken(c.slackApiTokenPath);
       await cfg.readPrivateFile(c.githubApp.privateKeyPath);
-      // v0.6 (review M3): the service refuses to start without the deploy block.
-      console.log(c.deploy?.sandbox && c.deploy?.proxy && c.deploy?.seatBox ? 'ok' : 'ok no-deploy');
+      // v0.6 (review M3): the service refuses to start without the deploy block. Decision 80:
+      // `mode: local` is its own valid deployment (its start checks run at service start).
+      console.log(
+        c.deploy?.mode === 'local'
+          ? 'ok local'
+          : c.deploy?.sandbox && c.deploy?.proxy && c.deploy?.seatBox
+            ? 'ok'
+            : 'ok no-deploy',
+      );
     } catch (e) {
       console.log(`${e.code ?? e.name}: ${e.message}`);
       process.exit(1);
@@ -1162,7 +1169,7 @@ EOF
 }
 
 step_service_config() {
-  local text out
+  local text out deploy
   step "Service config ($ASF_SERVICE_YAML)"
   service_yaml_missing
   if [ "${#missing[@]}" -gt 0 ]; then
@@ -1171,6 +1178,12 @@ step_service_config() {
     return 0
   fi
   text="$(render_service_yaml)"
+  # Decision 80: keep the owner's hand-written deploy block (setup writes none): every line from a
+  # top-level `deploy:` to the next top-level key (comments and blank lines inside it stay).
+  if [ -f "$ASF_SERVICE_YAML" ]; then
+    deploy="$(awk '/^deploy:/{on=1; print; next} on && /^[^[:space:]#]/{on=0} on' "$ASF_SERVICE_YAML")"
+    if [ -n "$deploy" ]; then text="$text"$'\n'"$deploy"; fi
+  fi
   if [ -f "$ASF_SERVICE_YAML" ] && [ "$(cat "$ASF_SERVICE_YAML")" = "$text" ]; then
     asf_ok "unchanged"
   else
@@ -1179,9 +1192,11 @@ step_service_config() {
   fi
   if out="$(asf_js service-config "$ASF_SERVICE_YAML")"; then
     asf_ok "the service accepts it"
-    if [ "$out" = "ok no-deploy" ]; then
+    if [ "$out" = "ok local" ]; then
+      asf_ok "local mode (decision 80): the Lima VM, open egress, the seat route, your own repos only"
+    elif [ "$out" = "ok no-deploy" ]; then
       asf_warn "no deploy block: this v0.6 service refuses to start without one (README §8.1)"
-      todo "stay on the v0.5 release until the real conformance run passes (README §8.8); then add the deploy block (README §8.2)"
+      todo "add the local block (docs/getting-started/01-install-local.md step 6), or the cloud deploy block (README §8.2)"
     fi
   else
     asf_warn "the service refuses it: $out"

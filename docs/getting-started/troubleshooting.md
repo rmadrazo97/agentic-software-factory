@@ -8,8 +8,8 @@ Common failures and their fixes. The full table is [core/README.md](../../core/R
 
 | Symptom | Cause | Fix |
 |---|---|---|
-| `asf service: start refused (deploy): v0.6 needs deploy.sandbox, deploy.proxy and deploy.seatBox` | `service.yaml` has no `deploy` block (or it has no `mode: local`), so the service starts as a cloud install | Add the local block ([01](01-install-local.md) step 6). Setup rewrites `service.yaml` without it on every run: add it again after setup |
-| Setup warns `no deploy block: this v0.6 service refuses to start without one` and says to stay on v0.5 | Setup does not know local mode yet | Ignore it; add the local block ([01](01-install-local.md) step 6) |
+| `asf service: start refused (deploy): v0.6 needs deploy.sandbox, deploy.proxy and deploy.seatBox` | `service.yaml` has no `deploy` block (or it has no `mode: local`), so the service starts as a cloud install | Add the local block ([01](01-install-local.md) step 6). Setup keeps it on later runs |
+| Setup warns `no deploy block: this v0.6 service refuses to start without one` | `service.yaml` has no `deploy` block yet | Add the local block ([01](01-install-local.md) step 6); setup then says `local mode` |
 | `start refused (config): local mode: deploy.clientWork must be false …` | `clientWork` missing (unknown counts as client work) or `true` | Write `clientWork: false` under `deploy`. Never use local mode for client work (decision 47) |
 | `start refused (config): local mode: … seat route only (decision 69): remove deploy.modelKey …` | A key-route field in a local block | Remove the fields it names. Local mode runs your seat only |
 | `start refused (config): local mode: … runs on the Lima VM (decision 66): remove deploy.sandbox …` | Cloud sandbox parts in a local block | Remove them, or remove `mode` for a cloud install |
@@ -17,7 +17,7 @@ Common failures and their fixes. The full table is [core/README.md](../../core/R
 | `start refused (config): local mode: deploy.organisation …` or `controlRepo must be in the owner’s own account` | An organisation install | Local mode serves your own account only |
 | `start refused (config): local mode: app <name>: its repo is not in the owner’s own account` | `.factory/factory.yaml` names an app outside your account | Remove that app by a pull request on the control repo |
 | `start refused (config): local mode: the model map selects route anthropic-api …` | `.factory/models.yaml` says `plan: api` | `plan: seat` by a pull request |
-| `start refused (deploy): local mode needs ports.mcp` | `ports.mcp` is 0 | Setup writes a fixed port; run it again (then add the local block again) |
+| `start refused (deploy): local mode needs ports.mcp` | `ports.mcp` is 0 | Setup writes a fixed port; run it again (it keeps the local block) |
 | `Node.js >= … is required` | Node too old | Install Node 24 and put it on your `PATH` (`node -v`) |
 | `pnpm: command not found` | corepack not enabled | `corepack enable`, then `pnpm install --frozen-lockfile` |
 | `core is not built` | Build missing or stale | `pnpm install --frozen-lockfile && pnpm build` in `core/` |

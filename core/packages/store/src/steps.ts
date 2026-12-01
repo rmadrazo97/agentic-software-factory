@@ -57,16 +57,23 @@ function checkStepShape(i: StartStepInput): void {
  * only a `running` replay run takes one, and only a build step (no triage, fix or verify: there is
  * no pull request and no item).
  */
+/**
+ * A step of a run with no item: a replay run's `build` step (v0.8, inv-80), or (v0.8 agentic
+ * defence, TRG-4) an `alert` run's one `scan` step. Any other pairing is refused.
+ */
 async function startReplayStep(db: Db, i: StartStepInput & { runId: string }): Promise<RunStep> {
-  if (i.kind !== 'build') throw new StoreInputError('step', 'a replay run has build steps only');
+  if (i.kind !== 'build' && i.kind !== 'scan') {
+    throw new StoreInputError('step', 'a run with no item has build (replay) or scan (alert) steps only');
+  }
   if (!isUuid(i.runId)) throw new StoreConflictError('not-found', 'run not found');
+  const trigger = i.kind === 'build' ? 'replay' : 'alert';
   return db.atomic(async (t) => {
     const runs = await t.query<{ trigger: string; state: string }>(
       'SELECT trigger, state FROM runs WHERE id = $1 FOR UPDATE',
       [i.runId],
     );
     const run = runs[0];
-    if (run?.trigger !== 'replay') throw new StoreConflictError('not-found', 'run not found');
+    if (run?.trigger !== trigger) throw new StoreConflictError('not-found', 'run not found');
     if (run.state !== 'running') throw new StoreConflictError('state', `run is ${run.state}, cannot start a step`);
     const rows = await t.query(
       `INSERT INTO run_steps (run_id, work_item_id, seq, kind, mcp_token_hash)
@@ -92,7 +99,7 @@ async function startReplayStep(db: Db, i: StartStepInput & { runId: string }): P
 export async function startStep(db: Db, i: StartStepInput): Promise<RunStep> {
   checkStepShape(i);
   if (i.workItemId === null) {
-    if (i.runId === null) throw new StoreInputError('step', 'a step with no item belongs to a replay run');
+    if (i.runId === null) throw new StoreInputError('step', 'a step with no item belongs to a replay or alert run');
     return startReplayStep(db, { ...i, runId: i.runId });
   }
   const workItemId = i.workItemId;

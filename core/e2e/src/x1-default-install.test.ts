@@ -77,7 +77,10 @@ describe('inv-X-1: the default install serves what v0.8 serves', () => {
   });
 
   it('`validate` of the e2e fixture install', () => {
-    const files = new Map(Object.entries(appFiles()).map(([k, v]) => [k, Buffer.from(v)] as const));
+    // Recorded on the default key route; pinned so `ASF_E2E_ROUTE=seat` checks the same install.
+    const files = new Map(
+      Object.entries(appFiles({ route: 'anthropic-api' })).map(([k, v]) => [k, Buffer.from(v)] as const),
+    );
     const report = validateFactory(files, { commit: 'a'.repeat(40), controlRepo: REPO });
     expect(report.problems).toEqual([]);
     expect(report.config).toMatchSnapshot();
