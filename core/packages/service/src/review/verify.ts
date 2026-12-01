@@ -362,7 +362,9 @@ function tierBy(
   diffTruncated: boolean,
 ): TierDecision {
   return stricterTier(
-    configs.map((config) => chooseTier({ app: v.app, pr: v.pr, checks, config, diffTruncated, route: v.route ?? null })),
+    configs.map((config) =>
+      chooseTier({ app: v.app, pr: v.pr, checks, config, diffTruncated, route: v.route ?? null }),
+    ),
   );
 }
 

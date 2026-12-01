@@ -137,7 +137,10 @@ describe('Gates.autoMergeReport (3.6)', () => {
     ['verify-not-pass', { checks: withCheck(GREEN, VERIFY_STATUS_CONTEXT, 'failure') }],
     ['coverage-unknown', { checks: withCheck(GREEN, DIFF_COVERAGE_STATUS, null) }],
     ['coverage-red', { checks: withCheck(GREEN, DIFF_COVERAGE_STATUS, 'failure') }],
-    ['dependency-manifest', { config: config({ autoMerge: { ...DOCS_AUTO, paths: ['**'] } }), pr: pr(['package.json']) }],
+    [
+      'dependency-manifest',
+      { config: config({ autoMerge: { ...DOCS_AUTO, paths: ['**'] } }), pr: pr(['package.json']) },
+    ],
     ['agent-raised', { origin: 'agent' }],
     ['not-a-run', { isRun: false }],
     ['diff-truncated', { diffTruncated: true }],
@@ -184,7 +187,12 @@ describe('Gates.autoMergeReport (3.6)', () => {
       { would: false, blockers: ['app-not-listed', 'coverage-red'] },
     ]);
     expect(joined).toEqual({ would: false, blockers: ['app-not-listed', 'coverage-red'] });
-    expect(joinReports([{ would: true, blockers: [] }, { would: true, blockers: [] }]).would).toBe(true);
+    expect(
+      joinReports([
+        { would: true, blockers: [] },
+        { would: true, blockers: [] },
+      ]).would,
+    ).toBe(true);
   });
 
   it('(bb) AGENTS.md under autoMerge.paths ["**"] is full review and not-approve-merge', () => {

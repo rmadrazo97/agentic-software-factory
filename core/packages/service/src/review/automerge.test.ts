@@ -68,7 +68,11 @@ d('auto-merge report call points (V5-7)', () => {
 
   /** A docs change through verify to the review wait, checks as given. */
   async function reviewed(
-    opts: { files?: Record<string, string>; checks?: Record<string, 'success' | 'neutral'>; verdict?: 'pass' | 'concerns' } = {},
+    opts: {
+      files?: Record<string, string>;
+      checks?: Record<string, 'success' | 'neutral'>;
+      verdict?: 'pass' | 'concerns';
+    } = {},
   ) {
     const w = await waitingRun(h, { files: opts.files ?? DOCS_CHANGE });
     setChecks(w.run.headSha as string, opts.checks ?? ALL_GREEN);
@@ -187,10 +191,13 @@ d('auto-merge report call points (V5-7)', () => {
   it('a pull request the owner merges by hand is reported at merge once', async () => {
     const { run } = await reviewed();
     const pr = await h.forge.getPR(h.repo, run.prNumber as number);
+    // The owner approves and merges on the forge before the poller sees the approval.
+    approve(run);
     await h.forge.mergeByOwner(h.repo, pr.number, pr.headSha, 'by hand');
     await tick();
     await tick();
     expect(await db.store.getRun(run.id)).toMatchObject({ state: 'done' });
+    expect(h.forge.ownerMerges).toHaveLength(1);
     expect(reportsOf(run.id, 'merge')).toEqual([{ would: true, blockers: [], at: 'merge' }]);
   });
 
@@ -201,6 +208,7 @@ d('auto-merge report call points (V5-7)', () => {
     });
     const { run } = await reviewed({ checks: { ...ALL_GREEN, [CODE_HEALTH_STATUS]: 'neutral' } });
     const pr = await h.forge.getPR(h.repo, run.prNumber as number);
+    approve(run);
     await h.forge.mergeByOwner(h.repo, pr.number, pr.headSha, 'over red');
     await tick();
     expect(reportsOf(run.id, 'merge')[0]?.blockers).toEqual(['not-approve-merge', 'required-status-not-green']);
@@ -258,9 +266,9 @@ d('auto-merge report call points (V5-7)', () => {
     expect(posted.autoMerge.blockers).toContain('not-a-run');
     expect(posted.autoMerge.would).toBe(false);
     expect(stored).toEqual([]);
-    expect(h.forge.checks).toBeDefined();
+    // The status is set on the head as for any session review; only the report is not stored.
     const statuses = await h.forge.checks(h.repo, w.pr.headSha);
-    expect(statuses.find((c) => c.name === VERIFY_STATUS_CONTEXT)?.status).toBeDefined();
+    expect(statuses.find((c) => c.name === VERIFY_STATUS_CONTEXT)?.status).toBe('success');
   });
 
   it('the real store keeps the report, when V5-1 has built it', async (t) => {

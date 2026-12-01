@@ -11,7 +11,8 @@ import { type AutoMergeReport, type AutoMergeReportInput, notBuiltAutoMergeRepor
 function wellFormed(r: AutoMergeReport): boolean {
   const known = r.blockers.every((b) => (AUTO_MERGE_BLOCKERS as readonly string[]).includes(b));
   const ordered = r.blockers.every(
-    (b, i) => i === 0 || AUTO_MERGE_BLOCKERS.indexOf(r.blockers[i - 1] as AutoMergeBlocker) < AUTO_MERGE_BLOCKERS.indexOf(b),
+    (b, i) =>
+      i === 0 || AUTO_MERGE_BLOCKERS.indexOf(r.blockers[i - 1] as AutoMergeBlocker) < AUTO_MERGE_BLOCKERS.indexOf(b),
   );
   return known && ordered && r.would === (r.blockers.length === 0);
 }

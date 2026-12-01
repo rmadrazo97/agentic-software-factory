@@ -272,6 +272,55 @@ describe('the floor rule: pack policies only tighten (invariant 25)', () => {
     expect(out.dataBoundaries?.history).toBe('aggregates');
   });
 
+  // v0.5 acceptance (V5-2): a pack policy can only lower either raise cap and shrink ceilings.tools.
+  it('v0.5: a pack lowers either raise cap, never raises it, over the built-in default or a local line', () => {
+    const caps = (local: PolicySpec[], pack: PolicySpec) =>
+      combine({ builtIn: BUILT_IN_POLICY, local, packs: [pack] }).ceilings;
+    expect(caps([], { ceilings: { maxRaisedPerDay: 9, maxOpenRaised: 9 } })).toMatchObject({
+      maxRaisedPerDay: 2,
+      maxOpenRaised: 3,
+    });
+    expect(caps([], { ceilings: { maxRaisedPerDay: 1, maxOpenRaised: 0 } })).toMatchObject({
+      maxRaisedPerDay: 1,
+      maxOpenRaised: 0,
+    });
+    const local = [{ ceilings: { maxRaisedPerDay: 5, maxOpenRaised: 6 } }];
+    expect(caps(local, { ceilings: { maxRaisedPerDay: 50, maxOpenRaised: 60 } })).toMatchObject({
+      maxRaisedPerDay: 5,
+      maxOpenRaised: 6,
+    });
+    expect(caps(local, { ceilings: { maxRaisedPerDay: 0 } })).toMatchObject({ maxRaisedPerDay: 0, maxOpenRaised: 6 });
+  });
+
+  it('v0.5: a pack shrinks ceilings.tools, never grants it (unset allows no tool, §13 call 8)', () => {
+    const tools = (local: PolicySpec[], ...packs: PolicySpec[]) =>
+      combine({ builtIn: BUILT_IN_POLICY, local, packs }).ceilings?.tools;
+    expect(tools([], { ceilings: { tools: ['raise'] } })).toBeUndefined();
+    expect(tools([{ ceilings: { maxTurns: 10 } }], { ceilings: { tools: ['raise'] } })).toBeUndefined();
+    expect(tools([{ ceilings: { tools: ['raise'] } }], { ceilings: { tools: [] } })).toEqual([]);
+    expect(tools([{ ceilings: { tools: ['raise'] } }], { ceilings: { tools: ['raise', 'github'] } })).toEqual([
+      'raise',
+    ]);
+    expect(tools([{ ceilings: { tools: ['raise'] } }], { ceilings: { maxTurns: 10 } })).toEqual(['raise']);
+    expect(tools([{ ceilings: { tools: [] } }], { ceilings: { tools: ['raise'] } }, { ceilings: {} })).toEqual([]);
+  });
+
+  it('v0.5: a pack narrows an auto-merge tier, never creates one', () => {
+    expect(
+      combine({
+        builtIn: BUILT_IN_POLICY,
+        local: [],
+        packs: [{ mergeTiers: { autoMerge: { paths: ['**'], maxLines: 10_000 } } }],
+      }).mergeTiers,
+    ).toBeUndefined();
+    const out = combine({
+      builtIn: BUILT_IN_POLICY,
+      local: [{ mergeTiers: { autoMerge: { paths: ['docs/**'], maxLines: 80, require: ['ci'] } } }],
+      packs: [{ mergeTiers: { autoMerge: { apps: ['web'], paths: ['**', 'docs/**'], maxLines: 500, require: [] } } }],
+    }).mergeTiers?.autoMerge;
+    expect(out).toEqual({ apps: ['web'], paths: ['docs/**'], maxLines: 80, require: ['ci'] });
+  });
+
   it('order of pack policies does not matter', () => {
     const p1: PolicySpec = { ceilings: { maxTurns: 30 }, dataBoundaries: { deny: ['a'] } };
     const p2: PolicySpec = { ceilings: { maxTurns: 20 }, dataBoundaries: { deny: ['b'] } };

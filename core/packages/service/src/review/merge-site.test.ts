@@ -33,7 +33,8 @@ describe('inv-43: report-only never merges', () => {
   it('the forge merge is called once in the service source, in review/merge.ts', () => {
     // Any spelling that reaches the method: `forge.merge(`, `forge?.merge(`, `forge['merge']`, a
     // destructured `{ merge }` of a forge.
-    const call = /forge\s*\??\.\s*merge\s*\(|forge\s*\[\s*['"`]merge['"`]\s*\]|\{[^}]*\bmerge\b[^}]*\}\s*=\s*[\w.]*forge\b/g;
+    const call =
+      /forge\s*\??\.\s*merge\s*\(|forge\s*\[\s*['"`]merge['"`]\s*\]|\{[^}]*\bmerge\b[^}]*\}\s*=\s*[\w.]*forge\b/g;
     const hits: string[] = [];
     for (const file of sources(SRC)) {
       const text = readFileSync(file, 'utf8');

@@ -3,6 +3,7 @@
 // service's `load`. Scenario (am) at the unit level.
 import type { PolicySpec } from '@asf/api';
 import { describe, expect, it } from 'vitest';
+import { withPackAgentTools } from './effective.js';
 import { loadWithPack, spec, validateFactory } from './loader.js';
 import { v01Files } from './testing/v01.js';
 
@@ -83,5 +84,69 @@ describe('scenario (am): a pack policy tightens, never loosens', () => {
     const r = withPack({ packs: { allow: ['https://github.com/elsewhere/'] } }, files);
     expect(r.ok).toBe(false);
     if (!r.ok) expect(r.problems.map((p) => p.rule)).toEqual(['resolve.pack-not-allowed']);
+  });
+});
+
+// V5-2 acceptance (inv-25, plan-v0.5 §8): a pack policy can only lower either cap and shrink
+// `tools`; the loaded pack's Agent tools become `lane.agentTools`.
+describe('v0.5: raise caps, ceilings.tools and the auto-merge tier through the loader', () => {
+  const localWith = (ceilings: Record<string, unknown>, autoMerge?: Record<string, unknown>) =>
+    v01Files((d) => {
+      d.factory.spec.policies = ['local', 'core:baseline'];
+      d.policy.spec.ceilings = { ...d.policy.spec.ceilings, ...ceilings };
+      if (autoMerge) d.policy.spec.mergeTiers = { ...d.policy.spec.mergeTiers, autoMerge };
+    });
+
+  it('lowers either cap, never raises one', () => {
+    const lower = withPack({ ceilings: { maxRaisedPerDay: 1, maxOpenRaised: 0 } }, localWith({}));
+    expect(lower.ok && lower.config.policy.ceilings).toMatchObject({ maxRaisedPerDay: 1, maxOpenRaised: 0 });
+    const higher = withPack({ ceilings: { maxRaisedPerDay: 20, maxOpenRaised: 30 } }, localWith({ maxOpenRaised: 4 }));
+    expect(higher.ok && higher.config.policy.ceilings).toMatchObject({ maxRaisedPerDay: 2, maxOpenRaised: 4 });
+  });
+
+  it('shrinks ceilings.tools, never grants it', () => {
+    const grant = withPack({ ceilings: { tools: ['raise'] } }, localWith({}));
+    expect(grant.ok && grant.config.policy.ceilings.tools).toBeNull();
+    const shrink = withPack({ ceilings: { tools: [] } }, localWith({ tools: ['raise'] }));
+    expect(shrink.ok && shrink.config.policy.ceilings.tools).toEqual([]);
+    const keep = withPack({ ceilings: { maxTurns: 70 } }, localWith({ tools: ['raise'] }));
+    expect(keep.ok && keep.config.policy.ceilings.tools).toEqual(['raise']);
+  });
+
+  it('narrows the auto-merge tier, never creates one', () => {
+    const create = withPack({ mergeTiers: { autoMerge: { paths: ['**'], maxLines: 999 } } }, localWith({}));
+    expect(create.ok && create.config.policy.autoMerge).toBeNull();
+    const narrow = withPack(
+      { mergeTiers: { autoMerge: { paths: ['docs/**'], maxLines: 20, require: ['code-health'] } } },
+      localWith({}, { paths: ['docs/**', 'site/**'], maxLines: 80 }),
+    );
+    expect(narrow.ok && narrow.config.policy.autoMerge).toEqual({
+      apps: null,
+      paths: ['docs/**'],
+      maxLines: 20,
+      require: ['code-health'],
+    });
+  });
+
+  it('the loaded pack Agent tools set lane.agentTools; without them it is left out (none)', () => {
+    const files = v01Files();
+    const r = loadWithPack({ files, ...target, packPolicies: new Map(), agentTools: ['raise'] });
+    expect(r.ok && r.config.lane.agentTools).toEqual(['raise']);
+    const none = loadWithPack({ files, ...target, packPolicies: new Map() });
+    expect(none.ok && none.config.lane.agentTools).toBeUndefined();
+  });
+
+  it('withPackAgentTools: after SpecApi.load, from CorePack.agents.implementer.tools; no pack is none', () => {
+    const loaded = spec.load({ files: v01Files(), ...target });
+    if (!loaded.ok) throw new Error('refused');
+    const agents = (tools?: readonly string[]) => ({
+      agents: { implementer: { name: 'core:implementer', card: 'x', ...(tools ? { tools } : {}) } },
+    });
+    expect(withPackAgentTools(loaded.config, agents(['raise'])).lane.agentTools).toEqual(['raise']);
+    expect(withPackAgentTools(loaded.config, agents()).lane.agentTools).toEqual([]);
+    expect(withPackAgentTools(loaded.config, null).lane.agentTools).toEqual([]);
+    // Only the name the subset table admits survives, whatever a caller passes.
+    expect(withPackAgentTools(loaded.config, agents(['github', 'raise'])).lane.agentTools).toEqual(['raise']);
+    expect(loaded.config.lane.agentTools).toBeUndefined(); // not mutated
   });
 });
