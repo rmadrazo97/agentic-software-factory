@@ -111,7 +111,8 @@
       "id": "V5-8",
       "name": "Intake and onboard",
       "wave": "B",
-      "status": "in-progress"
+      "status": "done",
+      "tests": 153
     },
     {
       "id": "V5-9",
