@@ -1,0 +1,85 @@
+# release-mark: the release step (plan-v0.8 3.3). Client-owned: a person commits it, the factory
+# never writes under .github/ and never runs it.
+#
+# Copy into the app repo:
+#   release-mark.yml  -> .github/workflows/release-mark.yml
+#   release-mark.mjs  -> .github/release-mark/release-mark.mjs
+#
+# On a successful production deployment it reads the `Refs: <key>` trailers of the deployed
+# commits under the app's root. An item that reads "Merged" gets the comment
+# "released in `<app>@<version>`" and is completed. A revert, or a deployment of an older version,
+# comments "rolled back" and reopens an item that reads completed. Any other key gets no write,
+# and no commit text is ever copied into the tracker.
+#
+# Set up once (the checklist lists these):
+# - Versions are git tags `<FACTORY_TAG_PREFIX>X.Y.Z` on the deployed commit, and the deploy job
+#   declares `environment: <FACTORY_PRODUCTION_ENVIRONMENT>`, so GitHub records the deployment.
+#   A deploy workflow that cannot emit `deployment_status` calls this one as a job instead:
+#     uses: ./.github/workflows/release-mark.yml
+#     with: { sha: <the deployed commit> }
+# - Repository variables: FACTORY_APP, FACTORY_APP_ROOT (`.` for the whole repo),
+#   FACTORY_TAG_PREFIX, FACTORY_TRACKER_REPO (owner/name), FACTORY_KEY_PREFIX (`GH` by default),
+#   FACTORY_PRODUCTION_ENVIRONMENT (`production` when unset), RELEASE_MARK_APP_ID.
+# - A GitHub App of your own, `release-mark`, installed on the tracker repo only, with one
+#   permission: Issues, read and write. Never the factory's App: the factory never completes an
+#   item. The script mints a token from it for this job only, narrowed to that repo and
+#   permission, and revokes it at the end.
+# - An environment `release-mark` whose deployment branches are the default branch only, with the
+#   App's private key as its secret RELEASE_MARK_APP_KEY. That environment is the protection: no
+#   other branch, fork or workflow gets the key.
+name: release-mark
+
+on:
+  deployment_status:
+  workflow_call:
+    inputs:
+      sha:
+        description: The deployed commit (full SHA)
+        required: true
+        type: string
+
+permissions: {}
+
+# One deployment at a time, in order; a queued one is never cancelled.
+concurrency:
+  group: release-mark-${{ vars.FACTORY_APP }}
+  cancel-in-progress: false
+
+jobs:
+  release-mark:
+    name: release-mark
+    if: >-
+      (inputs.sha || '') != '' ||
+      (github.event_name == 'deployment_status' &&
+      github.event.deployment_status.state == 'success' &&
+      github.event.deployment.environment == (vars.FACTORY_PRODUCTION_ENVIRONMENT || 'production'))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    # This job itself records a deployment to `release-mark`; the `if` above ignores it.
+    environment: release-mark
+    permissions:
+      contents: read
+      deployments: read
+    env:
+      APP: ${{ vars.FACTORY_APP }}
+      APP_ROOT: ${{ vars.FACTORY_APP_ROOT }}
+      TAG_PREFIX: ${{ vars.FACTORY_TAG_PREFIX }}
+      TRACKER_REPO: ${{ vars.FACTORY_TRACKER_REPO }}
+      KEY_PREFIX: ${{ vars.FACTORY_KEY_PREFIX || 'GH' }}
+      ENVIRONMENT: ${{ vars.FACTORY_PRODUCTION_ENVIRONMENT || 'production' }}
+      DEPLOY_SHA: ${{ inputs.sha || github.event.deployment.sha }}
+      RELEASE_MARK_APP_ID: ${{ vars.RELEASE_MARK_APP_ID }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.sha || github.event.deployment.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "22"
+      - name: Mark the deployed items
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          RELEASE_MARK_APP_KEY: ${{ secrets.RELEASE_MARK_APP_KEY }}
+        run: node .github/release-mark/release-mark.mjs
