@@ -1,3 +1,5 @@
+// Decision 59: these tests prove v0.7's enforcing path, kept behind `BUDGET_ENFORCE` (`enforce: true`,
+// `enforced()`); the default, record-only behaviour is `record-only.test.ts`.
 // inv-60 (from 80% only alert and person-accepted work starts; at 100% nothing starts), inv-61's
 // start side (a tier with no price row starts nothing) and inv-68 (the caps and the provider limit
 // agree, or nothing starts), on `createBudget` over the in-memory store and a fake clock.
@@ -7,7 +9,7 @@ import type { RunFacts } from '../context.js';
 import { meterModeFor } from '../run/key-route.js';
 import { createBudget, type SentNotice } from './budget.js';
 import { meterModeOf } from './facts.js';
-import { ACCOUNT, deployConfig, keyConfig, MODEL, T0, type World, world } from './testing/world.js';
+import { ACCOUNT, deployConfig, enforced, keyConfig, MODEL, T0, type World } from './testing/world.js';
 
 const DAY = 24 * 60 * 60 * 1000;
 
@@ -45,7 +47,7 @@ async function spend(w: World, usd: number, stepId = `fill-${w.store.calls.lengt
 }
 
 async function atPercent(pct: number): Promise<World> {
-  const w = world();
+  const w = enforced();
   await spend(w, (300 * pct) / 100);
   await w.budget.refresh(T0);
   return w;
@@ -79,7 +81,7 @@ describe('mayStart over spend × class (inv-60)', () => {
   });
 
   it('count mode: the month is the harness-reported sum, grown at once (S3/C4), each step capped at calls × maxCallUsd', async () => {
-    const w = world({ usage: false, config: keyConfig({ monthlyBudgetUsd: 5 }) });
+    const w = enforced({ usage: false, config: keyConfig({ monthlyBudgetUsd: 5 }) });
     w.store.addRun('r1', { meterMode: 'count', startClass: 'background', budgetUsd: 6, callCap: 80 });
     await w.budget.refresh(T0);
     const m = w.budget.meterFor({ runId: 'r1', stepId: 's1' });
@@ -134,7 +136,7 @@ describe('mayStart over spend × class (inv-60)', () => {
   });
 
   it('fails closed until the month is known: never loaded, stale, or another UTC month', async () => {
-    const w = world();
+    const w = enforced();
     // Review fix C3: an unknown month is its own, retryable answer, never read as 100%.
     expect(w.budget.mayStart(facts('alert'), T0)).toEqual({ ok: false, reason: 'month-unknown' });
     await new Promise((r) => setTimeout(r, 0)); // the refused start began a reload
@@ -143,7 +145,7 @@ describe('mayStart over spend × class (inv-60)', () => {
     const nextMonth = new Date('2027-01-01T00:00:01Z');
     expect(w.budget.mayStart(facts('alert'), nextMonth)).toEqual({ ok: false, reason: 'month-unknown' });
 
-    const stale = world({ options: { snapshotMaxAgeMs: -1 } });
+    const stale = enforced({ options: { snapshotMaxAgeMs: -1 } });
     await stale.budget.refresh(T0);
     expect(stale.budget.mayStart(facts('alert'), T0)).toEqual({ ok: false, reason: 'month-unknown' });
   });
@@ -172,7 +174,7 @@ describe('mayStart over spend × class (inv-60)', () => {
 describe('notices (inv-60)', () => {
   it('80% and 100% once per month, the day notice once per day, to every door', async () => {
     const sentTo: SentNotice[] = [];
-    const w = world({ options: { onNotice: (n) => void sentTo.push(n) } });
+    const w = enforced({ options: { onNotice: (n) => void sentTo.push(n) } });
     await spend(w, 241);
     await w.budget.sweep(T0);
     await w.budget.sweep(T0);
@@ -185,7 +187,7 @@ describe('notices (inv-60)', () => {
   });
 
   it('one notice per month and kind when two services sweep at once', async () => {
-    const w = world();
+    const w = enforced();
     await spend(w, 301);
     const sentTo: string[] = [];
     const other = createBudget(
@@ -196,7 +198,7 @@ describe('notices (inv-60)', () => {
         log: w.log,
         clock: { now: () => T0 },
       },
-      { onNotice: (n) => void sentTo.push(`b:${n.kind}`) },
+      { enforce: true, onNotice: (n) => void sentTo.push(`b:${n.kind}`) },
     );
     const mine = createBudget(
       {
@@ -206,14 +208,14 @@ describe('notices (inv-60)', () => {
         log: w.log,
         clock: { now: () => T0 },
       },
-      { onNotice: (n) => void sentTo.push(`a:${n.kind}`) },
+      { enforce: true, onNotice: (n) => void sentTo.push(`a:${n.kind}`) },
     );
     await Promise.all([mine.sweep(T0), other.sweep(T0), mine.sweep(T0), other.sweep(T0)]);
     expect(sentTo.map((s) => s.slice(2)).sort()).toEqual(['day', 'p100', 'p80']);
   });
 
   it('no notice on seat', async () => {
-    const w = world({ config: keyConfig({ plan: 'seat' }) });
+    const w = enforced({ config: keyConfig({ plan: 'seat' }) });
     await w.budget.sweep(T0);
     expect(w.store.notices.size).toBe(0);
   });
@@ -276,8 +278,10 @@ describe('preflight: the caps and the provider limit agree, or nothing starts (i
   const rules = (w: World) => w.budget.preflight().map((r) => r.rule);
 
   it('passes in count mode with the provider limit at the month, and in usage mode above it', () => {
-    expect(rules(world({ usage: false }))).toEqual([]);
-    expect(rules(world({ usage: true, deploy: deployConfig(true, { ...ACCOUNT, spendLimitUsd: 350 }) }))).toEqual([]);
+    expect(rules(enforced({ usage: false }))).toEqual([]);
+    expect(rules(enforced({ usage: true, deploy: deployConfig(true, { ...ACCOUNT, spendLimitUsd: 350 }) }))).toEqual(
+      [],
+    );
   });
 
   it.each([
@@ -288,25 +292,25 @@ describe('preflight: the caps and the provider limit agree, or nothing starts (i
     ['count', { dedicated: false }, ['provider-key-shared']],
     ['usage', { dedicated: false }, ['provider-key-shared']],
   ] as const)('%s mode with %o refuses %o', (mode, over, want) => {
-    const w = world({ deploy: deployConfig(mode === 'usage', { ...ACCOUNT, ...over }) });
+    const w = enforced({ deploy: deployConfig(mode === 'usage', { ...ACCOUNT, ...over }) });
     expect(rules(w)).toEqual(want);
   });
 
   it('a key route with no account, month, prices or run cap refuses each', () => {
-    const w = world({ config: keyConfig({ monthlyBudgetUsd: undefined, prices: undefined }, null) });
+    const w = enforced({ config: keyConfig({ monthlyBudgetUsd: undefined, prices: undefined }, null) });
     w.deploy.deploy = deployConfig(false, null);
     expect(rules(w)).toEqual(['budget-missing', 'prices-missing', 'run-budget-missing', 'provider-account-missing']);
   });
 
   it('checks nothing on seat; refuses a map that names no route', () => {
     expect(
-      rules(world({ config: keyConfig({ plan: 'seat', prices: undefined }), deploy: deployConfig(false, null) })),
+      rules(enforced({ config: keyConfig({ plan: 'seat', prices: undefined }), deploy: deployConfig(false, null) })),
     ).toEqual([]);
-    expect(rules(world({ config: keyConfig({ provider: 'openrouter', plan: 'seat' }) }))).toEqual(['route-unknown']);
+    expect(rules(enforced({ config: keyConfig({ provider: 'openrouter', plan: 'seat' }) }))).toEqual(['route-unknown']);
   });
 
   it('a provider check older than 35 days is a "Needs you" line, not a refusal', () => {
-    const w = world({ deploy: deployConfig(true, { ...ACCOUNT, checkedOn: '2026-11-10' }) });
+    const w = enforced({ deploy: deployConfig(true, { ...ACCOUNT, checkedOn: '2026-11-10' }) });
     expect(rules(w)).toEqual([]);
     expect(w.budget.needsYou(T0)).toHaveLength(0);
     expect(w.budget.needsYou(new Date('2026-12-16T00:00:00Z'))).toHaveLength(1);
@@ -344,7 +348,7 @@ describe('v0.7 review fixes: notices and the month under concurrency', () => {
   it('C11: a notice whose delivery throws is recorded once and delivered on a later sweep', async () => {
     const sentTo: string[] = [];
     let fail = true;
-    const w = world({
+    const w = enforced({
       options: {
         onNotice: (n) => {
           if (fail) throw new Error('slack down');
@@ -364,7 +368,7 @@ describe('v0.7 review fixes: notices and the month under concurrency', () => {
   });
 
   it('C12: a call stored while a load is in flight is not lost when the older snapshot lands', async () => {
-    const w = world();
+    const w = enforced();
     await w.budget.refresh(T0);
     let release: () => void = () => undefined;
     const gate = new Promise<void>((r) => {
@@ -386,7 +390,7 @@ describe('v0.7 review fixes: notices and the month under concurrency', () => {
 
   it('C6: in count mode the day holds the reported dollars, so the day notice fires', async () => {
     const sentTo: string[] = [];
-    const w = world({ usage: false, options: { onNotice: (n) => void sentTo.push(n.kind) } });
+    const w = enforced({ usage: false, options: { onNotice: (n) => void sentTo.push(n.kind) } });
     w.store.addRun('r1', { meterMode: 'count', startClass: 'background', budgetUsd: 6, callCap: 80 });
     await w.budget.refresh(T0);
     const m = w.budget.meterFor({ runId: 'r1', stepId: 's1' });
@@ -415,7 +419,7 @@ describe('v0.7 review fixes: notices and the month under concurrency', () => {
 
 describe('v0.7 review fix W3: a hung month load gives up', () => {
   it('a load that never answers is given up after refreshTimeoutMs; the next load works and the late one is dropped', async () => {
-    const w = world({ options: { refreshTimeoutMs: 20 } });
+    const w = enforced({ options: { refreshTimeoutMs: 20 } });
     const real = w.store.monthSpend.bind(w.store);
     let hang = true;
     w.store.monthSpend = async (at: Date) => {

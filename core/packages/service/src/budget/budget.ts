@@ -10,6 +10,14 @@
 // The month is the stored calls' dollars plus the harness-reported dollars of count-mode runs
 // (3.3: "reported, not counted"). Both only grow, and the sum never lowers the counted part
 // (inv-58); in count mode the stop is the provider limit at the cap (3.4), checked by `preflight`.
+//
+// Decision 59 (record-only, `BUDGET_ENFORCE` false, the default): the factory records calls,
+// tokens and dollars (dollars only where a price row is given) per run and month, and nothing here
+// stops, holds or refuses work. `mayStart` always answers yes; `preflight` refuses only what is not a
+// budget rule (`route-unknown`), its budget rules are `warnings` and "Needs you" lines; the meter
+// admits past the caps with a `budget.warning`; the notices still go out at 80% and 100% (logged as
+// `budget.warning` too); the sweep releases every held run (only a provider's own refusal holds one
+// now: the provider's spend limit is the hard stop). `enforce: true` (tests only) is v0.7's path.
 import {
   type Actor,
   BUDGET_QUEUE_DAYS,
@@ -23,18 +31,18 @@ import {
   type MeterMode,
   type ModelProvider,
   type NewModelCall,
-  priceCall,
   tierPriced,
   toMicros,
-  unrecordedCallPrice,
 } from '@asf/api';
 import type { Clock, Refusal, UsageRecord } from '@asf/seams';
 import type { Budget, RunFacts, ServiceLogger } from '../context.js';
+import { BUDGET_ENFORCE, PREFLIGHT_ALWAYS_REFUSES } from './enforce.js';
 import { configRoute, MONTH_LINE, meterModeOf } from './facts.js';
 import { type BudgetStore, errorName, type LedgerCore, LedgerMeter, type MeterEnd } from './ledger.js';
 import { dayPeriod, type MonthLevel, mayStart, monthLevel, monthPeriod, resumeOrder } from './month.js';
 import { type Notice, noticesDue } from './notices.js';
 import { preflight } from './preflight.js';
+import { recordCallPrice, recordUnrecordedPrice } from './price.js';
 
 /** What the budget reads of the service (a `ServiceContext` fits). */
 export interface BudgetContext {
@@ -53,6 +61,8 @@ export interface SentNotice extends Notice {
   counted: boolean;
   /** The line to change (named by the 100% notice). */
   line: string;
+  /** False: the notice reports; no start is held or refused for it (decision 59). */
+  enforced: boolean;
 }
 
 export interface BudgetOptions {
@@ -71,6 +81,11 @@ export interface BudgetOptions {
    * running, waits before the sweep charges it. Default 2 minutes.
    */
   admissionGraceMs?: number;
+  /**
+   * Decision 59: `BUDGET_ENFORCE` (false: record and warn only). Tests of the kept v0.7 path set
+   * true; wiring never sets it.
+   */
+  enforce?: boolean;
 }
 
 /** The budget with what wiring, the run and the doors use beyond the contract. */
@@ -78,8 +93,22 @@ export interface LedgerBudget extends Budget {
   meterFor(step: { runId: string | null; stepId: string }): LedgerMeter;
   /** Loads the month from the store now (service start; `sweep` does it too). */
   refresh(now?: Date): Promise<void>;
-  /** "Needs you" lines (a provider check older than 35 days); none stop a start. */
+  /**
+   * "Needs you" lines (a provider check older than 35 days; record-only: every budget rule
+   * `preflight` would have refused, as a warning); none stop a start.
+   */
   needsYou(now?: Date): string[];
+  /**
+   * Decision 59: the budget rules `preflight` reports and does not refuse (the provider limit and
+   * tier against the month, a shared key, a missing account, prices, month or run cap). Empty with
+   * enforcement on (they are refusals then).
+   */
+  warnings(now?: Date): Refusal[];
+  /**
+   * Logs `budget.warning {kind: 'preflight', rule}` for each warning not logged since it last
+   * changed (service start, and every sweep). Returns the rules logged now.
+   */
+  warnPreflight(now?: Date): string[];
   /**
    * Count mode (review fix S3/C4): one step's harness-reported dollars, triage included, capped at
    * the step's stored calls × the highest `maxCallUsd`, stored once per step (evidence; never
@@ -134,6 +163,9 @@ export function createBudget(ctx: BudgetContext | (() => BudgetContext), o: Budg
   let generation = 0;
   const refreshTimeoutMs = o.refreshTimeoutMs ?? 60_000;
   const graceMs = o.admissionGraceMs ?? 2 * 60 * 1000;
+  const enforce = o.enforce ?? BUDGET_ENFORCE;
+  /** The preflight warnings last logged (`warnPreflight`), as `rule` keys. */
+  let warnedRules = '';
 
   const now = () => c().clock.now();
   const cfg = () => c().factory.current();
@@ -158,6 +190,7 @@ export function createBudget(ctx: BudgetContext | (() => BudgetContext), o: Budg
     get log() {
       return c().log;
     },
+    enforce,
     config: cfg,
     triageMode: () => {
       const conf = cfg();
@@ -260,17 +293,45 @@ export function createBudget(ctx: BudgetContext | (() => BudgetContext), o: Budg
     return m ? monthLevel(spentOf(m), k.monthly) : null;
   }
 
+  /** `checkPreflight` split by decision 59: budget rules refuse only with enforcement on. */
+  function split(at: Date): { refusals: Refusal[]; warnings: Refusal[]; needsYou: string[] } {
+    const r = checkPreflight(at);
+    if (enforce) return { refusals: r.refusals, warnings: [], needsYou: r.needsYou };
+    const refusals = r.refusals.filter((x) => PREFLIGHT_ALWAYS_REFUSES.includes(x.rule));
+    const warnings = r.refusals.filter((x) => !PREFLIGHT_ALWAYS_REFUSES.includes(x.rule));
+    return {
+      refusals,
+      warnings,
+      needsYou: [...warnings.map((w) => `${w.message} (recorded, not enforced)`), ...r.needsYou],
+    };
+  }
+
   const budget: LedgerBudget = {
     preflight(): Refusal[] {
-      return checkPreflight(now()).refusals;
+      return split(now()).refusals;
     },
 
     needsYou(at = now()): string[] {
-      return checkPreflight(at).needsYou;
+      return split(at).needsYou;
+    },
+
+    warnings(at = now()): Refusal[] {
+      return split(at).warnings;
+    },
+
+    warnPreflight(at = now()): string[] {
+      const rules = split(at).warnings.map((w) => w.rule);
+      const key = rules.join(',');
+      if (key === warnedRules) return [];
+      warnedRules = key;
+      for (const rule of rules) c().log.warn('budget.warning', { kind: 'preflight', rule, enforced: false });
+      return rules;
     },
 
     mayStart(run: RunFacts, at: Date) {
       if (run.route === 'seat') return { ok: true };
+      // Decision 59: nothing of ours stops a start; the month and the prices are recorded only.
+      if (!enforce) return { ok: true };
       const conf = cfg();
       const prices = conf?.models.prices;
       if (!conf || !prices || !tierPriced(prices, run.modelId)) return { ok: false, reason: 'unpriced' };
@@ -305,8 +366,8 @@ export function createBudget(ctx: BudgetContext | (() => BudgetContext), o: Budg
       if (!conf) throw new Error('no applied config');
       const mode = modeOf(conf.models.provider);
       const prices = conf.models.prices ?? {};
-      if (mode === 'usage' && Object.keys(prices).length === 0) throw new Error('no price table');
-      return fromMicros(priceCall(r, prices, mode, conf.commit).micros);
+      if (enforce && mode === 'usage' && Object.keys(prices).length === 0) throw new Error('no price table');
+      return fromMicros(recordCallPrice(r, prices, mode, conf.commit, enforce).micros);
     },
 
     async addReported(step, usd: number): Promise<void> {
@@ -347,6 +408,7 @@ export function createBudget(ctx: BudgetContext | (() => BudgetContext), o: Budg
       } catch (e) {
         log.error('budget.refresh_failed', { error: errorName(e) });
       }
+      await step(log, 'warnings', async () => void budget.warnPreflight(at));
       await step(log, 'notices', () => sendNotices(at));
       await step(log, 'expire', async () => {
         const gone = await c().store.expireBudgetQueued({
@@ -438,11 +500,12 @@ export function createBudget(ctx: BudgetContext | (() => BudgetContext), o: Budg
     const commit = conf?.commit ?? '';
     let charged = 0;
     for (const a of open) {
-      if (a.mode === 'usage' && Object.keys(prices).length === 0) {
+      if (enforce && a.mode === 'usage' && Object.keys(prices).length === 0) {
         c().log.error('budget.admission_unpriced', { stepId: a.stepId, seq: a.seq });
         continue;
       }
-      const price = unrecordedCallPrice(prices, a.mode, commit);
+      // Record-only with no price table: still stored (a call), at $0.
+      const price = recordUnrecordedPrice(prices, a.mode, commit, enforce);
       const call: NewModelCall = {
         runId: a.runId,
         stepId: a.stepId,
@@ -485,12 +548,24 @@ export function createBudget(ctx: BudgetContext | (() => BudgetContext), o: Budg
       const inserted = await c().store.putNotice({ period: n.period, kind: n.kind, actor: ACTOR });
       sent.add(noticeKey(n));
       if (!inserted) continue; // another caller sent it (inv-60: one per period and kind)
+      const monthSpentUsd = fromMicros(spentOf(month));
+      // Decision 59: the notice is the warning; nothing is held for it.
+      if (!enforce) {
+        c().log.warn('budget.warning', {
+          kind: n.kind,
+          period: n.period,
+          monthSpentUsd,
+          monthlyBudgetUsd: k.monthly,
+          enforced: false,
+        });
+      }
       await deliver({
         ...n,
-        monthSpentUsd: fromMicros(spentOf(month)),
+        monthSpentUsd,
         monthlyBudgetUsd: k.monthly,
         counted: modeOf(k.conf.models.provider) === 'usage' && month.reportedMicros === 0n,
         line: MONTH_LINE,
+        enforced: enforce,
       });
     }
   }
@@ -510,7 +585,10 @@ export function createBudget(ctx: BudgetContext | (() => BudgetContext), o: Budg
     if (queued.length === 0) return;
     const conf = cfg();
     const route = conf ? configRoute(conf) : null;
-    const keyed = route !== null && isKeyRoute(route);
+    // Decision 59: the month holds nothing. A run held now was held by the provider's own refusal
+    // (a spend-limit answer, `answer-budget`): it goes back to the queue at the next sweep, and the
+    // provider answers again (its retries are bounded by the run's attempts).
+    const keyed = enforce && route !== null && isKeyRoute(route);
     const level = keyed ? levelNow(at) : null;
     if (keyed && level === null) return; // the month is not known: hold everything
     const order = resumeOrder(

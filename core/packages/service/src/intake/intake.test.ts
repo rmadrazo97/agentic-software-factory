@@ -3,7 +3,7 @@
 // identity cannot complete accept; drafts expire.
 import { ApiError, briefSha256, type DraftBrief, type Repo, type Store, type Verdict } from '@asf/api';
 import { FakeForge, fakeKeyRoute, fakeRepo, fakeSeatRoute } from '@asf/seams/fakes';
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { HandoverRefused, NotWired, StartRefused } from '../context.js';
 import { intakeModule } from './index.js';
 import {
@@ -299,15 +299,12 @@ describe.skipIf(!hasDatabase)('intake: triage (decision 23)', () => {
     const { key } = await request(w);
     w.t.state.killedApps.add('my-app');
     expect(await triageNext(w.t.ctx)).toBeNull();
-    const control = w.t.ctx.control;
-    w.t.ctx.control = {
-      ...control,
-      appKilled: async () => {
-        throw new Error('run log unreadable');
-      },
-    };
+    w.t.state.killedApps.delete('my-app');
+    const unreadable = vi.spyOn(w.t.ctx.control, 'appKilled').mockRejectedValue(new Error('run log unreadable'));
     expect(await triageNext(w.t.ctx)).toBeNull();
-    w.t.ctx.control = control;
+    unreadable.mockRestore();
+    w.t.state.killedApps.add('my-app');
+    expect(await triageNext(w.t.ctx)).toBeNull();
     const item = await w.db.store.getWorkItemByKey(key);
     expect(item?.state).toBe('created');
     expect(item ? await w.db.store.listSteps({ workItemId: item.id }) : ['x']).toHaveLength(0);

@@ -111,6 +111,15 @@ export function world(
   return { budget, store, log, clock, cfg, deploy };
 }
 
+/**
+ * Decision 59: the budget with v0.7's enforcing path on (`enforce: true`), kept behind
+ * `BUDGET_ENFORCE` so it can be turned back on. Tests of that path use this; `world` is the default
+ * (record-only).
+ */
+export function enforced(o: Parameters<typeof world>[0] = {}): World {
+  return world({ ...o, options: { ...o.options, enforce: true } });
+}
+
 export const usageRun = (budgetUsd = 6): RunMeter => ({
   meterMode: 'usage',
   startClass: 'person-accepted',

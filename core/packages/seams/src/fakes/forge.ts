@@ -10,6 +10,7 @@
 // v0.8 (plan-v0.8 §5): the five reads, scripted per repo (`setTeams`, `setReviewEvents`, `setEvents`,
 // `setAdvisories`; `codeowners` reads the file from the repo at `ref`), and `failReads` to make any of
 // them throw `ForgeError('unavailable')` (the fail-closed cases: forge down → non-member, no owner).
+// Decision 60: `permission` (`setPermission`; unscripted, the repo's account owner is admin).
 import { randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { mkdir, mkdtemp, rm } from 'node:fs/promises';
@@ -28,6 +29,7 @@ import type {
   ForgeTeam,
   OrgRoster,
   Pr,
+  RepoPermission,
   Repo,
   Review,
   ReviewState,
@@ -678,6 +680,17 @@ export class FakeForge implements Forge {
   private readonly advisoriesByRepo = new Map<string, ForgeAdvisory[]>();
   /** Reads that throw `ForgeError('unavailable')` until cleared (`failReads(new Set())`). */
   private failing = new Set<FakeForgeRead>();
+  /** Decision 60: scripted repository permissions by `<repo>#<user id>`. */
+  private readonly permissions = new Map<string, RepoPermission>();
+
+  /**
+   * Scripts `permission(repo, userId)`. Unscripted: the repo's account owner (its installation's
+   * owner ID) is `admin`, anyone else `none`.
+   */
+  setPermission(repo: Repo, userId: number, p: RepoPermission): void {
+    this.state(repo);
+    this.permissions.set(`${key(repo)}#${userId}`, p);
+  }
 
   /** Scripts `teams(org, only)`. An org never set throws `not-found` (no roster, nobody a member). */
   setRoster(roster: OrgRoster): void {
@@ -759,10 +772,18 @@ export class FakeForge implements Forge {
     this.state(r);
     return [...(this.advisoriesByRepo.get(key(r)) ?? [])];
   }
+
+  async permission(r: Repo, userId: number): Promise<RepoPermission> {
+    this.down('permission');
+    const s = this.state(r);
+    const set = this.permissions.get(`${key(r)}#${userId}`);
+    if (set) return set;
+    return userId === s.installation.ownerId ? 'admin' : 'none';
+  }
 }
 
 /** The v0.8 reads `FakeForge.failReads` can take down. */
-export type FakeForgeRead = 'teams' | 'codeowners' | 'reviewEvents' | 'events' | 'advisories';
+export type FakeForgeRead = 'teams' | 'codeowners' | 'reviewEvents' | 'events' | 'advisories' | 'permission';
 
 /** Where GitHub looks for `CODEOWNERS`, in its order. */
 const CODEOWNERS_PATHS = ['.github/CODEOWNERS', 'CODEOWNERS', 'docs/CODEOWNERS'] as const;

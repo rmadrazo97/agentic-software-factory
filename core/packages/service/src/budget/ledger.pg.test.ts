@@ -1,6 +1,6 @@
 // inv-58 on Postgres: the ledger over the real store (V7-1). A run's calls, replays and closes
-// leave the rows summing to the run row; a triage call lands in the month; the cap refuses on the
-// stored sum; a replay under concurrency counts once. Needs Postgres (DATABASE_URL, or
+// leave the rows summing to the run row; a triage call lands in the month; past the cap the meter
+// reports and admits (decision 59); a replay under concurrency counts once. Needs Postgres (DATABASE_URL, or
 // `scripts/dev-pg.sh run -- pnpm --filter @asf/service test`).
 import { briefSha256, type DraftBrief, type StepEnd, type Store, toMicros, type WorkItem } from '@asf/api';
 import type { UsageRecord } from '@asf/seams';
@@ -50,6 +50,7 @@ describe.skipIf(!baseUrl)('the ledger on Postgres (inv-58)', () => {
   let db: TestDb;
   let store: Store;
   let budget: LedgerBudget;
+  const log = new RecordingLog();
 
   beforeAll(async () => {
     db = await freshDatabase('budget');
@@ -58,7 +59,7 @@ describe.skipIf(!baseUrl)('the ledger on Postgres (inv-58)', () => {
       store,
       factory: { current: () => keyConfig() },
       config: { deploy: deployConfig(true) },
-      log: new RecordingLog(),
+      log,
       clock: { now: () => new Date() },
     });
   }, 60_000);
@@ -117,28 +118,23 @@ describe.skipIf(!baseUrl)('the ledger on Postgres (inv-58)', () => {
     return { runId: run.id, stepId: step.id };
   }
 
-  it('rows sum to the run row over records, replays and a close; the cap reads the stored sum', async () => {
+  it('rows sum to the run row over records, replays and a close; past the cap the calls go on, reported (decision 59)', async () => {
     const { runId, stepId } = await keyRunStep(3);
     const m = budget.meterFor({ runId, stepId });
     const lost = await m.admit(stepId); // admitted, never recorded: close charges it at maxCallUsd
     expect(lost.ok).toBe(true);
-    let recorded = 0;
-    for (;;) {
+    for (let n = 0; n < 12; n++) {
       const a = await m.admit(stepId);
-      if (!a.ok) {
-        expect(a.reason).toBe('run-cap');
-        break;
-      }
+      if (!a.ok) throw new Error(`refused: ${a.reason}`); // record-only: never refused for the cap
       const r = rec('another-run', stepId, a.seq, { input: 100_000, output: 4_000 }); // $0.36
       await Promise.all([m.record(r), m.record(r)]); // a concurrent replay counts once
-      recorded++;
     }
-    expect(recorded).toBe(9); // $3.24 stored ≥ $3
     await m.close(stepId);
     const spent = await store.spendOf({ runId });
-    expect(spent).toEqual({ calls: 10, micros: toMicros(0.36) * 9n + toMicros(2) });
-    expect((await store.getRun(runId))?.spendUsd).toBe(5.24);
-    expect(budget.ended).toContainEqual({ runId, stepId, reason: 'run-cap' });
+    expect(spent).toEqual({ calls: 13, micros: toMicros(0.36) * 12n + toMicros(2) });
+    expect((await store.getRun(runId))?.spendUsd).toBe(6.32);
+    expect(budget.ended).toEqual([]);
+    expect(log.lines.filter((l) => l.event === 'budget.warning').map((l) => l.fields?.kind)).toEqual(['run-cap']);
     await store.finishStep(stepId, END, 'service');
   });
 

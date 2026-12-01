@@ -15,6 +15,7 @@ import type {
   OrgRoster,
   Pr,
   Repo,
+  RepoPermission,
   Review,
 } from '@asf/seams';
 import { ForgeError, git, revParse } from '@asf/seams';
@@ -31,7 +32,7 @@ import {
   mergeChecks,
   type StatusLike,
 } from './mapping.js';
-import { checkOrg, checkRepo, isFactoryBranch, isSha, isTreePath, isValidBranchName } from './names.js';
+import { checkOrg, checkRepo, isFactoryBranch, isLogin, isSha, isTreePath, isValidBranchName } from './names.js';
 import { type GitHubForgeOptions, type ResolvedOptions, resolveOptions } from './options.js';
 import {
   advisoryOf,
@@ -44,6 +45,7 @@ import {
   isTeamSlug,
   malformed,
   memberIds,
+  permissionOf,
   PULL_FILES_MAX,
   pullEventOf,
   reviewEventsOf,
@@ -881,6 +883,43 @@ export class GitHubForge implements Forge {
       },
     );
     return rows.map((row) => advisoryOf(r, row));
+  }
+
+  /**
+   * v0.8 (decision 60): the user's permission on `r`. GitHub names the collaborator by login, so
+   * the ID is resolved first (`GET /user/{id}`) and the answer's `user.id` must be that ID again (a
+   * renamed login never answers for someone else). An unknown user is `none`; an answer off its
+   * shape throws (fail closed).
+   */
+  async permission(r: Repo, userId: number): Promise<RepoPermission> {
+    checkRepo(r);
+    if (!Number.isSafeInteger(userId) || userId <= 0) throw new ForgeError('not-found', 'not a user ID');
+    const kit = this.kit(r);
+    let login: unknown;
+    try {
+      const res = await kit.request('GET /user/{account_id}', { account_id: userId });
+      const data = res.data as { id?: unknown; login?: unknown };
+      if (data.id !== userId) throw malformed('user');
+      login = data.login;
+    } catch (e) {
+      if (statusOf(e) === 404) return 'none';
+      throw toForgeError(e, 'GET user');
+    }
+    if (!isLogin(login)) throw malformed('user');
+    let data: { permission?: unknown; user?: { id?: unknown } | null };
+    try {
+      const res = await kit.request('GET /repos/{owner}/{repo}/collaborators/{username}/permission', {
+        owner: r.owner,
+        repo: r.name,
+        username: login,
+      });
+      data = res.data as typeof data;
+    } catch (e) {
+      if (statusOf(e) === 404) return 'none';
+      throw toForgeError(e, 'GET permission');
+    }
+    if (data.user?.id !== userId) throw malformed('permission');
+    return permissionOf(data.permission);
   }
 }
 

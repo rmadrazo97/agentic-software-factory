@@ -37,7 +37,7 @@ const OPEN_ITEM_STATES: readonly ItemState[] = ITEM_STATES.filter((s) => !TERMIN
 
 /** What the handler reads and writes: a narrow view of the context, so tests can stub it. */
 export interface OnboardActionDeps {
-  config: Pick<ServiceContext['config'], 'owner' | 'controlRepo'>;
+  config: Pick<ServiceContext['config'], 'owner' | 'controlRepo' | 'deploy'>;
   store: Pick<StoreQueries, 'listWorkItems' | 'createOnboardItem' | 'appendLog'>;
   forge: Pick<ServiceContext['forge'], 'installation' | 'defaultBranch' | 'mirror'>;
   factory: Pick<ServiceContext['factory'], 'current'>;

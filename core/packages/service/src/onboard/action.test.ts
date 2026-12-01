@@ -181,6 +181,19 @@ describe('onboard action', () => {
     expect(logRows.map((r) => r.event)).toEqual(['request.refused', 'request.refused']);
   });
 
+  it('R8 §1: on a client organisation (deploy.organisation) its repos are the account; others are not', async () => {
+    const acme: Repo = { owner: 'acme', name: 'shop' };
+    await forge.addRepo(acme, { 'package.json': '{}', 'README.md': '# shop\n' });
+    forge.setInstallation(acme, { ownerId: 7700 });
+    // Without the organisation, the org's installation is not the owner's: refused.
+    await refusedWith(onboard('shop', 'https://github.com/acme/shop'), 'refused', 'repo-not-installed');
+    deps.config = { ...deps.config, deploy: { organisation: 'acme' } as OnboardActionDeps['config']['deploy'] };
+    await expect(onboard('shop', 'https://github.com/acme/shop')).resolves.toMatchObject({ state: 'triaged' });
+    // The owner's own repo is not the organisation's account.
+    created = [];
+    await refusedWith(onboard('shop2'), 'refused', 'repo-not-installed');
+  });
+
   it('answers unavailable when the forge cannot be read, creating nothing', async () => {
     deps.forge = {
       installation: async () => {

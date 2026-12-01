@@ -301,6 +301,8 @@ export async function keyRouteStartProblems(
 /**
  * Service start (plan 3.4, V7-5): loads the month before any step can ask, then logs what would
  * stop a key-route start (the route map, `preflight`, review fix W2's key-route problems) by rule,
+ * and (decision 59, record-only) each budget rule preflight reports without refusing as
+ * `budget.warning {kind: 'preflight', rule}`,
  * and keeps those problems as "Needs you" lines (`needs-you`, the doors). Never throws: every
  * key-route start stays refused (fail closed) and says why, it does not stop the service.
  * Returns whether the month loaded (a failed load is retried soon, review fix W3).
@@ -338,6 +340,8 @@ export async function startBudget(
   if (typeof keep === 'function') keep(lines);
   try {
     for (const r of ctx.budget.preflight()) ctx.log.warn('startup.budget_preflight', { rule: r.rule });
+    // Decision 59: the budget rules preflight no longer refuses are logged as `budget.warning`.
+    if (typeof b.warnPreflight === 'function') b.warnPreflight(ctx.clock.now());
     const needs = typeof b.needsYou === 'function' ? b.needsYou(ctx.clock.now()) : [];
     if (needs.length > 0) ctx.log.warn('startup.budget_needs_you', { lines: needs.length });
   } catch (e) {

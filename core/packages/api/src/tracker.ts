@@ -183,6 +183,18 @@ export interface OrgRoster {
 }
 
 /**
+ * v0.8 (decision 60): a person's permission on one repository (`Forge.permission`), GitHub's
+ * `permission` field: `maintain` reads as `write`, `triage` as `read`. `none`: no access.
+ */
+export const REPO_PERMISSIONS = ['admin', 'write', 'read', 'none'] as const;
+export type RepoPermission = (typeof REPO_PERMISSIONS)[number];
+
+/** Decision 60's "repository writers": write or admin on the repository. */
+export function isRepoWriter(p: RepoPermission): boolean {
+  return p === 'admin' || p === 'write';
+}
+
+/**
  * One review event by a person on one pull request (`Forge.reviewEvents`, heartbeat 7): forge user
  * ID, kind and time; no body text. The service maps the ID to an opaque ID before the heartbeat.
  */

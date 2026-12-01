@@ -4,6 +4,9 @@
 // any worktree byte (inv-66), the MCP door from the microVM (inv-69's egress side), `mayStart` at
 // every start and the budget hold (inv-60, inv-61), the kill on a cap refusal and the `limit` path
 // (3.2), the meter closed at step end, and `route-changed` (3.6 step 3).
+// Decision 59: the budget is record-only (`BUDGET_ENFORCE` false), so the real budget never refuses a
+// start or a call for a cap or the month; the refusals a `TestBudget` gives here prove the run
+// module's kept reaction path. The provider's own answers (C2) are live behaviour: they still requeue.
 import {
   briefSha256,
   ConfigViewSchema,

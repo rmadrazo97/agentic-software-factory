@@ -239,7 +239,7 @@ describe('the budget, bound to the service (V7-5)', () => {
     expect(w.budget.mayStart(facts, ctx.clock.now())).toEqual({ ok: true });
   });
 
-  it('startBudget logs the route map and preflight refusals by rule, and never throws', async () => {
+  it('startBudget logs the route map, and preflight rules as budget.warning (decision 59), and never throws', async () => {
     // Count mode with the provider limit above the month: `provider-limit-mismatch` (3.4, inv-68).
     const deploy = { ...KEY_DEPLOY, modelAccount: { ...KEY_DEPLOY.modelAccount, spendLimitUsd: 400 } } as DeployConfig;
     const { ctx, lines } = budgetContext({ deploy });
@@ -248,7 +248,9 @@ describe('the budget, bound to the service (V7-5)', () => {
     await startBudget({ ...ctx, budget: w.budget, routes: { seat: SEAT_ROUTE } });
     const warned = lines.filter((l) => l.level === 'warn').map((l) => [l.event, l.fields?.rule]);
     expect(warned).toContainEqual(['startup.model_route', 'route-not-wired']);
-    expect(warned).toContainEqual(['startup.budget_preflight', 'provider-limit-mismatch']);
+    // Decision 59: record-only; the budget rule is a warning, not a refusal.
+    expect(warned).toContainEqual(['budget.warning', 'provider-limit-mismatch']);
+    expect(warned).not.toContainEqual(['startup.budget_preflight', 'provider-limit-mismatch']);
     // Unbound: logged, not thrown.
     const unbound = budgetContext();
     await startBudget({ ...unbound.ctx, budget: budgetFor().budget });

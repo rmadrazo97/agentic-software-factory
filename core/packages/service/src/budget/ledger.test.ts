@@ -1,3 +1,5 @@
+// Decision 59: these tests prove v0.7's enforcing path, kept behind `BUDGET_ENFORCE` (`enforce: true`,
+// `enforced()`); the default, record-only behaviour is `record-only.test.ts`.
 // inv-58 (spend summed by the service from proxy records, priced once, stored; nothing a sandbox
 // reports lowers it), inv-59's meter side (refused at the cap; overshoot at most four calls; fail
 // closed) and inv-61 (no model call is free; no markup), on the ledger over the in-memory store.
@@ -5,7 +7,7 @@ import { parsePrices, toMicros } from '@asf/api';
 import type { UsageRecord } from '@asf/seams';
 import { describe, expect, it } from 'vitest';
 import { MeterNotReady } from './ledger.js';
-import { COMMIT_B, countRun, HELPER, keyConfig, MODEL, PRICES, T0, usageRun, world } from './testing/world.js';
+import { COMMIT_B, countRun, enforced, HELPER, keyConfig, MODEL, PRICES, T0, usageRun } from './testing/world.js';
 
 const $ = (d: number) => toMicros(d);
 
@@ -36,7 +38,7 @@ async function admitOk(m: { admit(s: string): Promise<{ ok: boolean; seq?: numbe
 
 describe('the ledger prices each record once and stores it (inv-58)', () => {
   it('stores a priced row and adds it to the run; a replayed record counts once', async () => {
-    const w = world();
+    const w = enforced();
     w.store.addRun('r1', usageRun());
     const m = w.budget.meterFor({ runId: 'r1', stepId: 's1' });
     const seq = await admitOk(m, 's1');
@@ -49,7 +51,7 @@ describe('the ledger prices each record once and stores it (inv-58)', () => {
   });
 
   it('ignores run and step IDs carried by a record: the meter stores its own', async () => {
-    const w = world();
+    const w = enforced();
     w.store.addRun('r1', usageRun());
     w.store.addRun('victim', usageRun());
     const m = w.budget.meterFor({ runId: 'r1', stepId: 's1' });
@@ -61,7 +63,7 @@ describe('the ledger prices each record once and stores it (inv-58)', () => {
   });
 
   it('a later price change moves no stored dollar; the next call is priced with the row in force', async () => {
-    const w = world();
+    const w = enforced();
     w.store.addRun('r1', usageRun());
     const m = w.budget.meterFor({ runId: 'r1', stepId: 's1' });
     await m.record(rec('r1', 's1', await admitOk(m, 's1')));
@@ -74,7 +76,7 @@ describe('the ledger prices each record once and stores it (inv-58)', () => {
   });
 
   it('a cut stream, a 2xx with no count, a call with no answer and an admitted call never recorded are each stored at maxCallUsd', async () => {
-    const w = world();
+    const w = enforced();
     w.store.addRun('r1', usageRun(100));
     const m = w.budget.meterFor({ runId: 'r1', stepId: 's1' });
     await m.record(rec('r1', 's1', await admitOk(m, 's1'), { output: null })); // stream cut before its last usage event
@@ -91,7 +93,7 @@ describe('the ledger prices each record once and stores it (inv-58)', () => {
   });
 
   it('a real non-2xx answer with no usage is stored at $0 and still counts as a call', async () => {
-    const w = world();
+    const w = enforced();
     w.store.addRun('r1', usageRun());
     const m = w.budget.meterFor({ runId: 'r1', stepId: 's1' });
     await m.record(rec('r1', 's1', await admitOk(m, 's1'), { status: 429, input: null, output: null }));
@@ -100,7 +102,7 @@ describe('the ledger prices each record once and stores it (inv-58)', () => {
   });
 
   it('a record after close counts once: the close charge stands', async () => {
-    const w = world();
+    const w = enforced();
     w.store.addRun('r1', usageRun());
     const m = w.budget.meterFor({ runId: 'r1', stepId: 's1' });
     const seq = await admitOk(m, 's1');
@@ -112,7 +114,7 @@ describe('the ledger prices each record once and stores it (inv-58)', () => {
   });
 
   it('a record whose write fails leaves the call open, and close charges it', async () => {
-    const w = world();
+    const w = enforced();
     w.store.addRun('r1', usageRun());
     const m = w.budget.meterFor({ runId: 'r1', stepId: 's1' });
     const seq = await admitOk(m, 's1');
@@ -124,7 +126,7 @@ describe('the ledger prices each record once and stores it (inv-58)', () => {
   });
 
   it('a close write that fails is retried by sweep', async () => {
-    const w = world();
+    const w = enforced();
     w.store.addRun('r1', usageRun());
     const m = w.budget.meterFor({ runId: 'r1', stepId: 's1' });
     await admitOk(m, 's1');
@@ -136,7 +138,7 @@ describe('the ledger prices each record once and stores it (inv-58)', () => {
   });
 
   it('count mode: call rows hold no dollars; reported dollars never enter spend_usd', async () => {
-    const w = world({ usage: false });
+    const w = enforced({ usage: false });
     w.store.addRun('r1', countRun(80));
     const m = w.budget.meterFor({ runId: 'r1', stepId: 's1' });
     await m.record(rec('r1', 's1', await admitOk(m, 's1'), { model: null, input: null, output: null }));
@@ -147,7 +149,7 @@ describe('the ledger prices each record once and stores it (inv-58)', () => {
   });
 
   it('a harness result claiming $0 changes no sum', async () => {
-    const w = world({ usage: false });
+    const w = enforced({ usage: false });
     w.store.addRun('r1', countRun(80));
     await w.budget.addReported({ runId: 'r1', stepId: 's1' }, 0);
     await w.budget.addReported({ runId: 'r1', stepId: 's1' }, -5);
@@ -155,7 +157,7 @@ describe('the ledger prices each record once and stores it (inv-58)', () => {
   });
 
   it('a triage call (no run row) is keyed by its step and lands in the month', async () => {
-    const w = world();
+    const w = enforced();
     await w.budget.refresh(T0);
     const m = w.budget.meterFor({ runId: null, stepId: 'triage-1' });
     await m.record(rec(null, 'triage-1', await admitOk(m, 'triage-1')));
@@ -171,7 +173,7 @@ describe('the ledger prices each record once and stores it (inv-58)', () => {
       return seed % n;
     };
     for (let round = 0; round < 25; round++) {
-      const w = world();
+      const w = enforced();
       w.store.addRun('r', usageRun(1_000_000));
       for (let s = 0; s < 3; s++) {
         const stepId = `s${s}`;
@@ -208,7 +210,7 @@ describe('no model call is free; no markup (inv-61)', () => {
       [MODEL]: PRICES[MODEL] as NonNullable<(typeof PRICES)[string]>,
       'claude-opus-5': { input: 15, output: 75, cacheRead: 1.5, cacheWrite: 18.75, maxCallUsd: 10 },
     };
-    const w = world({ config: keyConfig({ prices }) });
+    const w = enforced({ config: keyConfig({ prices }) });
     w.store.addRun('r1', usageRun());
     const m = w.budget.meterFor({ runId: 'r1', stepId: 's1' });
     await m.record(rec('r1', 's1', await admitOk(m, 's1'), { model: HELPER }));
@@ -216,7 +218,7 @@ describe('no model call is free; no markup (inv-61)', () => {
   });
 
   it('no call with tokens is stored at $0', async () => {
-    const w = world();
+    const w = enforced();
     w.store.addRun('r1', usageRun());
     const m = w.budget.meterFor({ runId: 'r1', stepId: 's1' });
     await m.record(rec('r1', 's1', await admitOk(m, 's1'), { input: 0, output: 0, cacheRead: 1 })); // $0.0000003, rounded up
@@ -224,7 +226,7 @@ describe('no model call is free; no markup (inv-61)', () => {
   });
 
   it('usage mode admits nothing it cannot price', async () => {
-    const w = world({ config: keyConfig({ prices: {} }) });
+    const w = enforced({ config: keyConfig({ prices: {} }) });
     w.store.addRun('r1', usageRun());
     const m = w.budget.meterFor({ runId: 'r1', stepId: 's1' });
     await expect(m.admit('s1')).rejects.toBeInstanceOf(MeterNotReady);
@@ -240,7 +242,7 @@ describe('no model call is free; no markup (inv-61)', () => {
   });
 
   it('price() gives one record in dollars with the row in force', () => {
-    const w = world();
+    const w = enforced();
     expect(w.budget.price(rec('r1', 's1', 1), T0)).toBe(0.0105);
     expect(w.budget.price(rec('r1', 's1', 1, { output: null }), T0)).toBe(2);
   });
@@ -249,7 +251,7 @@ describe('no model call is free; no markup (inv-61)', () => {
 describe('admit at the cap (inv-59, the meter side)', () => {
   it('usage mode: a looping harness is refused at maxBudgetUsd and the step is ended from outside', async () => {
     const ended: string[] = [];
-    const w = world({ options: { onEnded: (e) => ended.push(`${e.stepId}:${e.reason}`) } });
+    const w = enforced({ options: { onEnded: (e) => ended.push(`${e.stepId}:${e.reason}`) } });
     w.store.addRun('r1', usageRun(1));
     const m = w.budget.meterFor({ runId: 'r1', stepId: 's1' });
     let calls = 0;
@@ -271,7 +273,7 @@ describe('admit at the cap (inv-59, the meter side)', () => {
   });
 
   it('count mode: refused at 2 × maxTurns calls across the run, whatever the dollars', async () => {
-    const w = world({ usage: false });
+    const w = enforced({ usage: false });
     w.store.addRun('r1', countRun(4));
     const m1 = w.budget.meterFor({ runId: 'r1', stepId: 's1' });
     for (let i = 0; i < 3; i++) await m1.record(rec('r1', 's1', await admitOk(m1, 's1'), { model: null }));
@@ -283,7 +285,7 @@ describe('admit at the cap (inv-59, the meter side)', () => {
   });
 
   it('of six parallel calls four are admitted; overshoot is at most four calls', async () => {
-    const w = world();
+    const w = enforced();
     w.store.addRun('r1', usageRun(1));
     const m = w.budget.meterFor({ runId: 'r1', stepId: 's1' });
     const answers = await Promise.all(Array.from({ length: 6 }, () => m.admit('s1')));
@@ -297,14 +299,14 @@ describe('admit at the cap (inv-59, the meter side)', () => {
   });
 
   it('a count-mode triage step is capped at 2 × triageTurns calls', async () => {
-    const w = world({ usage: false });
+    const w = enforced({ usage: false });
     const m = w.budget.meterFor({ runId: null, stepId: 't1' });
     for (let i = 0; i < 4; i++) await m.record(rec(null, 't1', await admitOk(m, 't1'), { model: null }));
     expect(await m.admit('t1')).toEqual({ ok: false, reason: 'call-cap' });
   });
 
   it('a drift record ends the step and refuses further calls', async () => {
-    const w = world();
+    const w = enforced();
     w.store.addRun('r1', usageRun());
     const m = w.budget.meterFor({ runId: 'r1', stepId: 's1' });
     await m.record(rec('r1', 's1', await admitOk(m, 's1'), { model: 'claude-other', drift: true }));
@@ -314,7 +316,7 @@ describe('admit at the cap (inv-59, the meter side)', () => {
   });
 
   it('fails closed: a run with no meter facts, an unknown run, another step', async () => {
-    const w = world();
+    const w = enforced();
     w.store.addRun('seatish', null);
     await expect(w.budget.meterFor({ runId: 'seatish', stepId: 's1' }).admit('s1')).rejects.toBeInstanceOf(
       MeterNotReady,
@@ -325,7 +327,7 @@ describe('admit at the cap (inv-59, the meter side)', () => {
   });
 
   it('meterFor gives the step its one meter until it closes', async () => {
-    const w = world();
+    const w = enforced();
     w.store.addRun('r1', usageRun());
     const a = w.budget.meterFor({ runId: 'r1', stepId: 's1' });
     expect(w.budget.meterFor({ runId: 'r1', stepId: 's1' })).toBe(a);
@@ -334,7 +336,7 @@ describe('admit at the cap (inv-59, the meter side)', () => {
   });
 
   it('a full month never stops a running step: admit does not look at the month', async () => {
-    const w = world();
+    const w = enforced();
     w.store.addRun('r0', usageRun(1_000));
     const filler = w.budget.meterFor({ runId: 'r0', stepId: 'f' });
     for (let i = 0; i < 4; i++) {
@@ -350,7 +352,7 @@ describe('admit at the cap (inv-59, the meter side)', () => {
 
 describe('v0.7 review fixes: no call closes for free across a restart (S4), names the store takes (S9)', () => {
   it('S4: every admit is written first; a failed write admits nothing (fail closed)', async () => {
-    const w = world();
+    const w = enforced();
     w.store.addRun('r1', usageRun());
     const m = w.budget.meterFor({ runId: 'r1', stepId: 's1' });
     await admitOk(m, 's1');
@@ -361,7 +363,7 @@ describe('v0.7 review fixes: no call closes for free across a restart (S4), name
   });
 
   it('S4: a call admitted by a process that died (no record, no close) is charged at maxCallUsd by the sweep, once', async () => {
-    const w = world({ options: { admissionGraceMs: 0 } });
+    const w = enforced({ options: { admissionGraceMs: 0 } });
     w.store.addRun('r1', usageRun());
     const dead = w.budget.meterFor({ runId: 'r1', stepId: 's1' });
     w.store.runningSteps.add('s1');
@@ -384,7 +386,7 @@ describe('v0.7 review fixes: no call closes for free across a restart (S4), name
   });
 
   it('S9: a model or provider name the store would refuse is stored as null, never a failed write', async () => {
-    const w = world();
+    const w = enforced();
     w.store.addRun('r1', usageRun());
     const m = w.budget.meterFor({ runId: 'r1', stepId: 's1' });
     await m.record(rec('r1', 's1', await admitOk(m, 's1'), { model: 'claude~x+1', provider: 'a@b' }));

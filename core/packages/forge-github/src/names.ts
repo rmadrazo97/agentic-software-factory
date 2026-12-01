@@ -6,6 +6,11 @@ import { ForgeError } from '@asf/seams';
 export const FACTORY_PREFIX = 'factory/';
 
 const OWNER_RE = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$/;
+
+/** v0.8: a GitHub user login (the same shape as an account name). */
+export function isLogin(s: unknown): s is string {
+  return typeof s === 'string' && OWNER_RE.test(s);
+}
 const NAME_RE = /^[A-Za-z0-9._-]{1,100}$/;
 
 /** GitHub owner and repository names only: they become URL and mirror path segments. */

@@ -102,6 +102,8 @@ interface ERepo {
   /** v0.8: Dependabot alerts, as GitHub's REST answer holds them (raw). */
   alerts: Record<string, unknown>[];
   rulesets: Ruleset[];
+  /** v0.8 (decision 60): scripted permissions by user ID; unscripted, the owner is admin. */
+  permissions: Map<number, string>;
 }
 
 /** v0.8: an organisation the App is installed on, with members and teams (child teams by `parent`). */
@@ -316,6 +318,7 @@ export class GitHubEmulator {
       reviewComments: new Map(),
       alerts: [],
       rulesets: o.rulesets ?? loadShippedRulesets(),
+      permissions: new Map(),
     };
     this.repos.set(this.key(repo), e);
     this.activity(e, 'refs/heads/main', ZERO, sha, 'branch_creation', o.ownerId);
@@ -451,6 +454,11 @@ export class GitHubEmulator {
     const e = this.repoOf(repo);
     const reply = this.mintToken(e.installationId, { repositories: [e.repo.name] });
     return (reply[1] as { token: string }).token;
+  }
+
+  /** v0.8 (decision 60): user `userId`'s permission on `repo` (GitHub's `permission` field, raw). */
+  setPermission(repo: Repo, userId: number, permission: string): void {
+    this.repoOf(repo).permissions.set(userId, permission);
   }
 
   setRulesets(repo: Repo, rulesets: Ruleset[]): void {
@@ -640,6 +648,13 @@ export class GitHubEmulator {
       if (auth.user.scopes !== null) h['x-oauth-scopes'] = auth.user.scopes;
       return [200, { login: auth.user.login, id: auth.user.id, type: 'User' }, h];
     }
+    // v0.8 (decision 60): a user by ID (public profile; any credential).
+    const byId = /^\/user\/(\d+)$/.exec(path);
+    if (byId && method === 'GET') {
+      if (!auth || auth.kind === 'jwt') return [401, { message: 'Bad credentials' }];
+      const u = this.usersById.get(Number(byId[1]));
+      return u ? [200, { id: u.id, login: u.login, type: 'User' }] : [404, { message: 'Not Found' }];
+    }
     let m = /^\/app\/installations\/(\d+)\/access_tokens$/.exec(path);
     if (m && method === 'POST') {
       if (auth?.kind !== 'jwt') return [401, { message: 'A JSON web token could not be decoded' }];
@@ -802,6 +817,15 @@ export class GitHubEmulator {
   private async repoRoute(e: ERepo, ctx: Ctx, rest: string, actor: Actor, actorId: number): Promise<Reply> {
     const { method } = ctx;
     const owner = { id: e.ownerId, login: e.repo.owner };
+    // v0.8 (decision 60): a collaborator's permission, by login (GitHub's shape: `permission` and `user`).
+    const perm = /^\/collaborators\/([^/]+)\/permission$/.exec(rest);
+    if (perm && method === 'GET') {
+      const login = decodeURIComponent(perm[1] as string).toLowerCase();
+      const u = [...this.usersById.values()].find((x) => x.login.toLowerCase() === login);
+      if (!u) return [404, { message: 'Not Found' }];
+      const p = e.permissions.get(u.id) ?? (u.id === e.ownerId ? 'admin' : 'none');
+      return [200, { permission: p, role_name: p, user: { id: u.id, login: u.login, type: 'User' } }];
+    }
     if (rest === '' && method === 'GET') {
       return [
         200,

@@ -2,7 +2,7 @@
 // organisation. The app repo (also the control repo) and the tracker repo are the organisation's,
 // whose App installation is the organisation's (not the owner's account), and `deploy.organisation`
 // names it. `request` creates the item, the owner's `accept` queues the run and the run reaches its
-// pull request. Without `deploy.organisation` the same repos are refused (`repo-not-owned`).
+// pull request. Without `deploy.organisation` the same install does not start (`not-owner-repo`).
 import type { Repo } from '@asf/api';
 import { afterAll, afterEach, describe, expect, it } from 'vitest';
 import { dropTemplates, hasDatabase } from './support/db.js';
@@ -24,7 +24,6 @@ describe.skipIf(!hasDatabase)('(cc) an install on a client organisation', () => 
   let w: World;
   afterEach(async () => w?.close());
   afterAll(dropTemplates);
-
 
   it('request creates the item, the owner accepts, and the run reaches its pull request', async () => {
     w = await World.create('cc', {
@@ -48,11 +47,9 @@ describe.skipIf(!hasDatabase)('(cc) an install on a client organisation', () => 
     expect((await w.events()).some((e) => e.event === 'request.refused')).toBe(false);
   }, 240_000);
 
-  it('without deploy.organisation the same repos are not the account: request refuses repo-not-owned', async () => {
-    w = await World.create('cc-no-org', { repoOwner: ORG.login, prepare });
-    await expect(w.client.request({ app: w.app, text: 'Add a --json flag' })).rejects.toMatchObject({
-      code: 'refused',
-      rule: 'repo-not-owned',
+  it('without deploy.organisation the organisation is not the account: the service refuses to start', async () => {
+    await expect(World.create('ccnoorg', { repoOwner: ORG.login, prepare })).rejects.toMatchObject({
+      code: 'not-owner-repo',
     });
   }, 240_000);
 });

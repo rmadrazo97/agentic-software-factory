@@ -12,6 +12,7 @@ import type {
   ModelRefusal,
   OrgRoster,
   Repo,
+  RepoPermission,
   StepKind,
 } from '@asf/api';
 
@@ -31,6 +32,7 @@ export type {
   PriceRow,
   Prices,
   Repo,
+  RepoPermission,
   SpikeResult,
   StartClass,
   StepKind,
@@ -500,6 +502,12 @@ export interface Forge {
   events(r: Repo, since: Date): Promise<ForgeEvent[]>;
   /** Open security alerts (3.6: `security-update`). */
   advisories(r: Repo): Promise<ForgeAdvisory[]>;
+  /**
+   * v0.8 (decision 60): user `userId`'s permission on `r` (organisation base permission, teams and
+   * outside collaborators included, as the forge resolves it). An unknown user is `none`; any other
+   * failure throws (a caller reads a throw as no level). GitHub: repository metadata (read).
+   */
+  permission(r: Repo, userId: number): Promise<RepoPermission>;
 }
 
 // ---- model route (C10) ----

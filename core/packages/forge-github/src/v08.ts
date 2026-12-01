@@ -10,8 +10,9 @@ import type {
   ForgeTeam,
   OrgRoster,
   Repo,
+  RepoPermission,
 } from '@asf/seams';
-import { ForgeError } from '@asf/seams';
+import { ForgeError, REPO_PERMISSIONS } from '@asf/seams';
 import { isSha } from './names.js';
 
 /** GitHub lists at most this many files of a pull request; a list this long may be cut. */
@@ -31,6 +32,15 @@ const ADVISORY_STATES = ['open', 'dismissed', 'fixed', 'auto_dismissed'] as cons
 
 export function malformed(what: string): ForgeError {
   return new ForgeError('unavailable', `GitHub: ${what} answer is malformed`);
+}
+
+/**
+ * Decision 60: GitHub's `permission` field (`admin`, `write`, `read`, `none`; `maintain` and
+ * `triage` are folded into `write` and `read` there). Anything else is malformed (fail closed).
+ */
+export function permissionOf(v: unknown): RepoPermission {
+  if (typeof v === 'string' && (REPO_PERMISSIONS as readonly string[]).includes(v)) return v as RepoPermission;
+  throw malformed('permission');
 }
 
 function obj(v: unknown): Record<string, unknown> | null {
