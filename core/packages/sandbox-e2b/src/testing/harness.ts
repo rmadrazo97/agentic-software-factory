@@ -51,6 +51,13 @@ export async function startEcho(): Promise<{ port: number; server: Server; spec:
   return { port, server, spec: { url: `http://127.0.0.1:${port}`, caPem: TEST_CA_PEM } };
 }
 
+/** A loopback port nothing listens on (bound, then released). */
+async function closedPort(): Promise<number> {
+  const { port, server } = await startEcho();
+  await new Promise<void>((r) => server.close(() => r()));
+  return port;
+}
+
 export interface Rig {
   fake: FakeE2bServer;
   adapter: E2bSandbox;
@@ -77,6 +84,10 @@ export async function startRig(
     checkKvm: async () => true,
     // The fake VM's network is closed; probe a local port too, which only an open network reaches.
     probes: [{ host: '127.0.0.1', port: outside.port }],
+    // A network left open is the test machine's own: its services on the default host ports (a CI
+    // job's Postgres on 5432, an sshd on 22) and its gateway answer too. Probe one port known to be
+    // closed there instead, so `outside` is the one destination an open network reaches.
+    ...(o.fake?.leaveNetworkOpen ? { hostProbePorts: [await closedPort()] } : {}),
     ...o.adapter,
   });
   return {

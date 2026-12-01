@@ -333,6 +333,10 @@ export class EnvoyRunner implements ProxySeam {
       '2',
       '--log-level',
       'warn',
+      // The access log is the denial count's source (`denials`); Envoy flushes it every 10 s by
+      // default, so a read during the step would lag that far behind.
+      '--file-flush-interval-msec',
+      '1000',
     ];
     const cmd = this.opts.launch?.(this.opts.envoyBin, args, runAs) ?? { command: this.opts.envoyBin, args };
     const child = spawn(cmd.command, cmd.args, {

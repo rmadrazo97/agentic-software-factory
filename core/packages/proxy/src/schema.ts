@@ -106,7 +106,7 @@ const allowRoute = z.strictObject({
     .min(1)
     .optional(),
   typed_per_filter_config: z
-    .record(name, z.strictObject({ '@type': T('envoy.config.route.v3.FilterConfig') }))
+    .record(name, z.strictObject({ '@type': T('envoy.config.route.v3.FilterConfig'), config: empty }))
     .optional(),
 });
 const denyRoute = z.strictObject({

@@ -1,7 +1,9 @@
 // Linux namespaces for the fake E2B server's "microVMs". Each fake VM is an unprivileged user
 // namespace with its own PID, mount and (unless asked otherwise) network namespace:
 //   - PID: the VM's processes, and nothing else, are what `kill -9 -1` inside can reach;
-//   - mount: the VM's folder is bind-mounted over /home, so in-VM paths (/home/asf/...) are real;
+//   - mount: the VM's folder is bind-mounted over /home, so in-VM paths (/home/asf/...) are real,
+//     and /run (and /var/run when it is a folder of its own) is a fresh tmpfs: a microVM has its
+//     own, so the test machine's sockets (a CI runner's /var/run/docker.sock) are not in it;
 //   - network: only loopback, brought up on request; nothing outside is reachable, so an escape
 //     test that fails here fails for a real reason (a closed network), not by pretence.
 // The rest of the file system is the test machine's: this models a VM, it is not a hardened one.
@@ -47,7 +49,13 @@ export interface NsVm {
   holder: ChildProcess;
 }
 
-const HOLDER = 'mount --bind "$0" /home || exit 9; touch /home/.fake-vm-ready; while :; do sleep 3600 & wait $!; done';
+const HOLDER = [
+  'mount --bind "$0" /home || exit 9',
+  'mount -t tmpfs -o mode=0755 fake-vm-run /run || exit 9',
+  '{ [ -L /var/run ] || [ ! -d /var/run ]; } || mount -t tmpfs -o mode=0755 fake-vm-run /var/run || exit 9',
+  'touch /home/.fake-vm-ready',
+  'while :; do sleep 3600 & wait $!; done',
+].join('; ');
 
 /** Starts a fake VM whose /home is `homeDir`. */
 export async function startNsVm(homeDir: string, ownNet: boolean): Promise<NsVm> {

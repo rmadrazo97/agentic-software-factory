@@ -36,8 +36,12 @@ const PG_BIN = [process.env.PG_BIN, '/usr/lib/postgresql/16/bin', '/opt/homebrew
   (d): d is string => typeof d === 'string' && existsSync(join(d, 'psql')),
 );
 const psql = (url: string, sql: string) => run(PG_BIN ? join(PG_BIN, 'psql') : 'psql', ['-qAt', '-d', url, '-c', sql]);
+// The service refuses a password in its Postgres URL; CI's Postgres takes one over TCP, so it
+// goes to PGPASSWORD (read by `pg` and `psql`) and no URL here holds it.
 const urlFor = (db: string) => {
   const u = new URL(baseUrl ?? '');
+  if (u.password) process.env.PGPASSWORD = decodeURIComponent(u.password);
+  u.password = '';
   u.pathname = `/${db}`;
   return u.toString();
 };

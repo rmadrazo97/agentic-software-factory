@@ -8,7 +8,7 @@
 import { execFile, spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { constants } from 'node:fs';
-import { access, chmod, chown, copyFile, lstat, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { access, chmod, chown, copyFile, lstat, mkdir, mkdtemp, rm, stat, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -136,6 +136,28 @@ async function ensureLinkProtection(): Promise<void> {
   }
 }
 
+/**
+ * The runner pins a binary, and reads its skeleton, only when every folder above it is root-owned
+ * and writable by root alone (`secure_chain`; a sticky folder may be world-writable). Ubuntu's
+ * /opt is 0755, but a GitHub-hosted runner's is 0777, so there the pin refuses every binary under
+ * /opt/asf/harness. Takes group and other write off each root-owned, non-sticky folder above
+ * `path` that has it; the returned function puts the old modes back.
+ */
+async function secureAncestors(path: string): Promise<() => Promise<void>> {
+  const changed: [string, number][] = [];
+  for (let d = dirname(path); ; d = dirname(d)) {
+    const s = await stat(d);
+    if (s.uid === 0 && (s.mode & 0o022) !== 0 && (s.mode & 0o1000) === 0) {
+      changed.push([d, s.mode & 0o7777]);
+      await chmod(d, s.mode & 0o7755);
+    }
+    if (d === dirname(d)) break;
+  }
+  return async () => {
+    for (const [d, mode] of changed.reverse()) await chmod(d, mode).catch(() => {});
+  };
+}
+
 export async function makeThrowawayFixture(): Promise<RootFixture> {
   await ensureLinkProtection();
   const user = `asf-t${randomBytes(4).toString('hex')}`;
@@ -234,6 +256,7 @@ export async function makeSystemFixture(): Promise<RootFixture> {
     await mkdir(join(skel, '.claude'), { recursive: true, mode: 0o755 });
     await writeFile(join(skel, '.claude', 'settings.json'), '{"permissions":{}}\n');
   }
+  const restoreModes = [await secureAncestors(harnessDir), await secureAncestors(skel)];
   const placed = await placeKeepList(home, uid, gid);
   const apiPort = 7461;
   return {
@@ -252,6 +275,7 @@ export async function makeSystemFixture(): Promise<RootFixture> {
       await rm(harnessDir, { recursive: true, force: true });
       if (madeSkel) await rm(skel, { recursive: true, force: true });
       for (const p of placed) await rm(p, { force: true });
+      for (const restore of restoreModes.reverse()) await restore();
     },
   };
 }
