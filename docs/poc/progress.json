@@ -80,7 +80,8 @@
       "id": "V2-4",
       "name": "Session lane",
       "wave": "B",
-      "status": "in-progress"
+      "status": "done",
+      "tests": 68
     },
     {
       "id": "V2-5",
