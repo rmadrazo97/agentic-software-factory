@@ -461,6 +461,8 @@ export function factoryStatus(s: FactoryStatus, now: Date): string {
     const ms = now.getTime() - Date.parse(s.liveStep.startedAt);
     lines.push(`Live step: ${s.liveStep.key} ${s.liveStep.kind} · ${formatElapsed(ms)}`);
   }
+  // Decisions 68 and 75: the switch and the review-optional repos; absent from an older service.
+  if (s.autoMerge) lines.push(switchLine(s.autoMerge));
   lines.push(s.items.length ? `Open items (${s.items.length}):` : 'No open items.');
   for (const i of s.items) lines.push(`• ${itemLine(i)}`);
   return lines.join('\n');
@@ -865,17 +867,20 @@ function autoMergeDigest(a: NonNullable<DigestView['autoMerge']>): string[] {
   return lines;
 }
 
+/** Decisions 68 and 75: the switch and the review-optional repos, one line. */
+function switchLine(v: NonNullable<FactoryStatus['autoMerge']>, extra = ''): string {
+  const optional = v.apps.filter((a) => a.reviews === 'optional').map((a) => field(a.app));
+  return join([
+    `Auto-merge: ${v.mode === 'low-risk' ? 'low-risk (review-optional repos only)' : 'report-only'}`,
+    `review-optional repos: ${optional.length ? optional.join(', ') : 'none'}`,
+    extra,
+  ]);
+}
+
 /** Decisions 68 and 75: the switch, the review-optional repos, then each `merge.auto` row. Codes only. */
 function mergeAutoDigest(m: NonNullable<DigestView['mergeAuto']>): string[] {
-  const optional = m.switch.apps.filter((a) => a.reviews === 'optional').map((a) => field(a.app));
   const merged = m.rows.filter((r) => r.merged).length;
-  const lines = [
-    join([
-      `Auto-merge: ${m.switch.mode === 'low-risk' ? 'low-risk (review-optional repos only)' : 'report-only'}`,
-      `review-optional repos: ${optional.length ? optional.join(', ') : 'none'}`,
-      `merge.auto ${m.rows.length + m.more} (${merged} merged)`,
-    ]),
-  ];
+  const lines = [switchLine(m.switch, `merge.auto ${m.rows.length + m.more} (${merged} merged)`)];
   for (const r of m.rows) {
     lines.push(`• ${field(r.key, 32)} ${field(r.app)} ${r.merged ? 'merged' : `refused ${r.refusals.join(', ')}`}`);
   }

@@ -1,8 +1,8 @@
 // Decisions 68 and 75: the digest's switch block in Slack: the mode, the review-optional repos and
 // each merge.auto row as key, app and codes. No person, no text.
 import { describe, expect, it } from 'vitest';
-import { digest } from './templates.js';
-import { digestView } from './testing/fixtures.js';
+import { digest, factoryStatus as statusText } from './templates.js';
+import { digestView, factoryStatus } from './testing/fixtures.js';
 
 describe('decisions 68 and 75: the switch block', () => {
   it('lists the switch, the review-optional repos and every merge.auto row', () => {
@@ -34,5 +34,15 @@ describe('decisions 68 and 75: the switch block', () => {
 
   it('an older service without the block prints none of it', () => {
     expect(digest(digestView())).not.toContain('merge.auto');
+  });
+
+  it('factory status names the switch and the review-optional repos', () => {
+    const now = new Date('2026-12-01T00:00:00Z');
+    const on = statusText(
+      factoryStatus({ autoMerge: { mode: 'low-risk', apps: [{ app: 'shop', reviews: 'optional' }] } }),
+      now,
+    );
+    expect(on).toContain('Auto-merge: low-risk (review-optional repos only) · review-optional repos: shop');
+    expect(statusText(factoryStatus(), now)).not.toContain('Auto-merge');
   });
 });

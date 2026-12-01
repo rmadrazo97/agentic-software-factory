@@ -782,6 +782,37 @@ it does not bias your review. The digest counts `would: n of m`, the blockers, a
 `would` changes later got "changes requested", a fix step or a revert: the input for deciding,
 later, whether anything should ever merge alone.
 
+### 7.5 The auto-merge switch and review-optional repos (decisions 68, 75)
+
+Auto-merge is off by default. Two lines in `.factory/policies/local.yaml`, each merged by you
+(a pack policy can set neither), turn it on for one repo:
+
+```yaml
+spec:
+  apps:
+    my-app: { triggers: [request], reviews: optional }    # decision 75: this repo only
+  mergeTiers:
+    autoMerge: { paths: ["docs/**"], maxLines: 50, require: [ci], mode: low-risk }  # decision 68
+```
+
+- **`reviews: optional`** says you relaxed required reviews on that repo's default branch (in
+  ruleset 1: `required_approving_review_count: 0`, `require_code_owner_review: false`). The CI
+  credential check (§11) then accepts the branch without a review, and still requires a pull
+  request, at least one required status check, the force-push and deletion blocks (ruleset 1's
+  `non_fast_forward` and `deletion`), no App bypass, and `CODEOWNERS` naming you. On a repo without
+  the mark, the check keeps requiring one approval and your code-owner review (decision 49).
+  Onboarding records the mark for you: when the new repo's rules need no review, the control pull
+  request adds `reviews: optional` and says so; delete the line before merging to keep reviews.
+- **`mode: low-risk`**: the service merges a run in the lowest tier (approve-merge, "would
+  auto-merge") with no click, after reading every check and blocker again right before the merge,
+  and **only on repos marked `reviews: optional`**. Anywhere else the run stays report-only: one
+  `merge.auto` row refused `reviews-required` per head (expected, not an error), and you merge it
+  by approving, as before. Every higher tier stays report-only.
+- **Where you see it.** `factory status` prints `auto-merge   low-risk (...); review-optional
+  repos: my-app`; the weekly digest lists the switch, the review-optional repos and every
+  `merge.auto` row of the week (key, app, merged or the refusal codes); `factory status <key>`
+  shows the item's `merge.auto` events.
+
 ## 8. Sandbox and egress (v0.6)
 
 v0.6 ([plan](../docs/poc/plan-v0.6.md)) moves agent commands into a microVM (E2B Embed on a KVM
@@ -1204,8 +1235,10 @@ Plan: `docs/poc/plan-v0.8.md`. What a client install adds; every part below is o
   and `/etc/pam.d/login`) reports each session's open and close to the service, which writes
   `operator.access` (the login's class only, never the name) and lists it in the weekly digest; the
   cloud's audit log is the record that counts (`packs/kit/checklist.md` §6).
-- **Auto-merge** stays report-only; `no-owner` (nobody named for `.factory/**` in CODEOWNERS merged or
-  accepted in 8 weeks), `non-member` and `below-ship` are blockers.
+- **Auto-merge** is report-only by default; `no-owner` (nobody named for `.factory/**` in CODEOWNERS merged or
+  accepted in 8 weeks), `non-member` and `below-ship` are blockers. The switch (`mode: low-risk`,
+  decision 68) merges the lowest tier with no click only on repos you mark `reviews: optional`
+  (decision 75, §7.5); every other repo keeps one approval and your code-owner review.
 - **Owner calls made** (Round 11, 2026-12-01): default levels (60), the replay grader's commands
   (61), operator access (62) and who records an offered release (63), as described above.
 
@@ -1299,6 +1332,9 @@ them.
 | `factory status`: pin mismatch | The VM's `claude` and `.factory/factory.yaml` disagree; see "Upgrade `claude`" |
 | Rulesets refused (403/422) | A private repository of a personal account needs GitHub Pro; or you are not an admin |
 | CI check `branch-app-bypass` or `probe-ref-created` | Run `--init-repo` again to re-apply the rulesets |
+| CI check `branch-approvals` / `branch-code-owner-review` on a repo whose reviews you relaxed on purpose | Mark it `apps.<name>.reviews: optional` in the policy by a pull request (§7.5), or restore the reviews in ruleset 1 |
+| CI check `branch-required-checks`, `branch-force-push` or `branch-deletion` | The repo is marked `reviews: optional`: keep a required status check and ruleset 1's `non_fast_forward` and `deletion` rules |
+| `merge.auto` refused `reviews-required` on every run | The repo is not marked `reviews: optional`: expected, the switch stays report-only there (§7.5); approve to merge |
 | `branch asf-init exists with commits setup did not write` | Rename or delete your own `asf-init` branch, then run again |
 | Slack door does not start | `~/.local/share/asf/logs/slack.log` has a one-line reason (file mode, a token for another workspace) |
 | `cannot reach the factory service` | `factory up`; then read `service.log` |

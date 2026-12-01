@@ -125,9 +125,9 @@ Stubs throwing `unavailable` in `forge-github/src/forge.ts` and `testing/emulato
 | 5 | Log-watch page frequency | Once per open item |
 | 6 | `security:scanner` | Inert until `schedule` lanes have a named need |
 | 7 | Malicious-package reports | `critical`, private, paged, no fixed version |
-| 8 | Every watch-opened pull request carries `cooldown-exception` in v0.8? | Yes: a person merges each one |
-| 9 | The pilot's monitoring tool | Name it; the example and LW-1 use it alone |
-| 10 | Defaults *(ours)* | 2 alerts per rule-hour, 6 per hour, 24 per day; 3 watch runs per app-day; 7-day ledger; 10 rules |
+| 8 | Every watch-opened pull request carries `cooldown-exception` in v0.8? | **Decided (76):** low-risk watch fixes may auto-merge on review-optional repos; the exception allows only the advisory's named fixed version |
+| 9 | The pilot's monitoring tool | **Decided (77):** none yet; generic alert input; connectors on demand per client. LW-1 waits for a client's tool |
+| 10 | Defaults *(ours)* | **Decided (78): kept.** 2 alerts per rule-hour, 6 per hour, 24 per day; 3 watch runs per app-day; 7-day ledger; 10 rules |
 
 ## 10. Review changes
 

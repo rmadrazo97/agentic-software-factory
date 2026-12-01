@@ -34,7 +34,7 @@ factory kill --app shop                     # the app level of the kill switch
 | Onboarding steps 3 and 5, levels 3 and 4, `dataBoundaries`, `ceilings.models`, `HANDOVER.md` | `readers`, `path`, `environment`, cross-app changes: a pilot with two coupled apps *(call 5)* |
 | `levels.*` from host teams; several people; opaque IDs everywhere; forget-on-request | The full chat door, Teams, the daily "needs you" message (decision 51), external agents (decision 52) *(call 10)*; clearing `private` |
 | The `sre` agent on three polled triggers *(call 3)* | `alert`, `schedule`, `backlog`, the security pack, script monitor |
-| Auto-merge stays report-only, with the no-owner and non-member blockers *(call 9)* | A merge with no person: a pilot's own would-auto-merge counts (decisions 44, 46) |
+| Auto-merge: report-only by default, with the no-owner and non-member blockers; the switch (decision 68) merges the lowest tier with no click, only on repos the client marks review-optional (decision 75) *(call 9)* | A merge with no person above the lowest tier, or on a repo that keeps required reviews |
 | `replay` with the held-out grader and cost's two columns | Scheduled replay; a second harness |
 | Rings: stable channel, promotion script, `patch.stale`, a fleet-list template | A canary ring; a central bot |
 | Operator access record; the compliance kit; Node 24 | SOC 2; snippet scan; Presidio; `ask`, curator, shadowing, `core:new-product`, campaigns |
@@ -78,7 +78,8 @@ Not service code: `packs/kit/ci/release-mark.{yml,mjs}`, which a person commits 
 - **Series mode** runs over any range of weeks. At onboarding the service opens one pull request with `.factory/value/criteria.md` and `baseline.csv`; at weeks 12 and 24, then every 12, one with `week-NN.md`. No run takes part.
 - **The judgement** is value §3's fixed rule and table, unchanged. An edit to the first three criteria lines voids the verdict. The model's package is spike VA-1 *(call 6)*: `judge` and `simulate` are thin calls to it, and V8-5 starts them after VA-1 is written down.
 - **The client can rerun it** in its own CI: `packs/kit/ci/value-rerun.yml`.
-- **No owner, no auto-merge.** If no person named for `.factory/**` in `CODEOWNERS` has merged a pull request or accepted a brief for 8 weeks, or the file names nobody, every merge decision is approve-merge: `autoMergeReport` gains the blocker `no-owner`, with one digest line and one notice. v0.5's `AUTO_MERGE_MODE` stays `report-only` and inv-43 stands *(call 9)*.
+- **No owner, no auto-merge.** If no person named for `.factory/**` in `CODEOWNERS` has merged a pull request or accepted a brief for 8 weeks, or the file names nobody, every merge decision is approve-merge: `autoMergeReport` gains the blocker `no-owner`, with one digest line and one notice. The auto-merge switch, `mergeTiers.autoMerge.mode` (decision 68), is `report-only` by default and inv-43 stands; `low-risk` merges the lowest tier with no click, and only on a repo marked review-optional (below) *(call 9)*.
+- **Review-optional repos (decision 75).** `Policy.apps.<name>.reviews: optional`, in the factory's own policy (a person's merged pull request; a pack policy cannot set it: the subset refuses it and the combine floor drops it). The §11 CI credential check reads the mark: unmarked (the default), the default branch needs one approval and a code-owner review, as before (decision 49); marked, it may need none, but must still require a pull request and at least one status check, block force-push and deletion, keep the App off the bypass list, and have `CODEOWNERS` name the owner. The mark is part of the check's cache key. With the switch on, a lowest-tier run merges only on a marked repo and only when every fact passes again right before the merge (a marked repo that lost a guard refuses `branch-rules`); on any other repo it stays report-only with one `merge.auto` refusal, `reviews-required` alone (expected, not an error). Onboarding records the mark: when the new repo's rules need no review, the control pull request adds `reviews: optional` and a line saying so, and the person who merges it confirms the choice. `status` and the digest show the switch, which repos are review-optional and every `merge.auto` row.
 
 ### 3.5 Onboarding, levels and people
 
@@ -109,7 +110,7 @@ Paths under `core/`, except `packs/core` and `packs/kit` (repo root; `packs/kit`
 | `packages/dump-s3` (new) | `src/index.ts`; a local fake server in `test/` |
 | `packages/heartbeat` (new) | `src/{week,series,judge,simulate,render,review-minutes}.ts`; `test/fixtures/*.csv` |
 | `packages/service/src` | New `items/**`, `events/**`, `people/**`, `credentials/**`, `replay/**`, `value/**`, `ops/{dump,restore,pages,access}.ts`, `admin.ts`; changes in `{intake,publish,gates,review,onboard,run,egress}/**`, `observe/digest*.ts`, `health.ts`, `wiring.ts` |
-| `packages/spec/src` | `subset-table.ts`: `levels`, `apps.*.credentials`, the three event kinds in `apps.*.triggers`, `dataBoundaries`, `ceilings.models`, `runners.next`, the `sre` agent, refused → enforced. `mergeTiers.autoMerge` stays `report-only` |
+| `packages/spec/src` | `subset-table.ts`: `levels`, `apps.*.credentials`, the three event kinds in `apps.*.triggers`, `dataBoundaries`, `ceilings.models`, `runners.next`, the `sre` agent, refused → enforced. `mergeTiers.autoMerge` stays `report-only` but for `mode` (decision 68, enforced); `apps.*.reviews` (decision 75) enforced; a pack policy setting `low-risk` or `optional` is refused |
 | `deploy/**`, `Dockerfile`, `compose.yaml`, `scripts/promote.sh` | 3.1, 3.6 |
 | `package.json` (`engines`), `Dockerfile` base, `.github/workflows/core.yml` | Node 24, in V8-0, so no toolchain moves mid-wave. The licence gate is re-run on it first |
 | `packs/core`; `packs/kit/**` | `agents/sre.md`, onboard scripts and templates; 3.3, 3.6, 3.7 |
@@ -226,6 +227,8 @@ After v0.7's, on `FakeTracker`, `FakeForge`, `FakeSandbox`, `NodeProxy` and real
 - **(bz)** A fresh install: runs are refused until the restore check passes; `kill --app` stops one app; one page reaches both destinations.
 - **(ca)** Baseline and criteria pull requests at onboarding; a week-12 note reads "cannot tell" on a short baseline and "better" on a fixture with a known change; a criteria edit voids it.
 - **(cb)** A host session opens and closes: two events, one digest line.
+- **(cd)** The auto-merge switch (decision 68): off, a green `docs/**` change only reports; on, on a review-optional repo, it is refused `reviews-required` while the rules want the owner and merges with no click once the client relaxes them; a higher tier stays report-only.
+- **(ce)** Review-optional repos (decision 75): with the switch on, an unmarked repo stays report-only under any rules (`reviews-required`, once per head; the owner's approval merges); a marked repo that lets force-pushes through is refused `branch-rules`, and merges once the block is back. `status` and the digest show both.
 
 ## 10. Exit check
 
@@ -268,7 +271,7 @@ After v0.7's, on `FakeTracker`, `FakeForge`, `FakeSandbox`, `NodeProxy` and real
 | 6 | The statistics package | `statsmodels`, pinned, in a network-less job the client's CI can also run; decide after VA-1. No hand-written statistics (value 4) |
 | 7 | A real verdict needs 12 weeks | Exit on ring 0's history and fixtures; the first client note is the pilot's week 12 |
 | 8 | Closed ring 0 items | Export open items only; closed ones stay as text-free rows |
-| 9 | Real auto-merge. v0.7 left it "after this rung"; this plan first assumed it without building the switch | Keep `report-only` through the first pilot. Decision 44 widens on the client's own data, and that data is the pilot's would-auto-merge counts. The switch is a v1.x change on that named need |
+| 9 | Real auto-merge. v0.7 left it "after this rung"; this plan first assumed it without building the switch | **Decided (decisions 68, 75).** The switch ships, off by default, turned on by a human-merged policy line; it merges only the lowest tier, re-reading every blocker right before the merge, and only on repos the client marks `reviews: optional` (GitHub refuses an unapproved merge on a repo that keeps required reviews). Every other repo and tier stays report-only, and the pilot's would-auto-merge counts still feed decision 44 |
 | 10 | The roadmap's "closes 49 to 52". 51's daily message and 52's external agents need per-person chat and OAuth clients | v1.x, with the chat door. 49 is branch protection, 50 is `sre`. Amend the roadmap line |
 | 11 | The work-item key on GitHub Issues | `<prefix>-<n>` (3.2). `#n` would let commit text close an item and reads wrongly from another repo |
 
