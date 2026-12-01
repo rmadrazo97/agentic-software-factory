@@ -1,6 +1,7 @@
-// The door (plan §10): identity check → once per event → parse → at most one catalogue action →
-// a fixed-template reply in the owner's DM. It holds no logic of its own and no door-only action.
-import { type ApiClient, ApiError, mask, type SlackPin } from '@asf/api';
+// The door (plan §10, plan-v0.3 §3.7): identity check → once per event → parse → at most one
+// catalogue action → a fixed-template reply in the owner's DM. It holds no logic of its own and
+// no door-only action. `accept` calls nothing: it answers with the hand-over (§3.8).
+import { type AcceptHandover, type ApiClient, ApiError, mask, type SlackPin } from '@asf/api';
 import { type Command, parseCommand } from './commands.js';
 import { checkIdentity, type DropReason, type IgnoreReason, SeenEvents } from './identity.js';
 import { type DoorLogger, errorName } from './log.js';
@@ -8,11 +9,25 @@ import type { InboundMessage, SlackPort } from './port.js';
 import * as t from './templates.js';
 
 /**
- * The catalogue actions this door may call. `accept` and `retry` are absent by type, and the
- * shared client also refuses them for the `slack` door before sending (decision 57).
- * `config` is used only to find the one configured app when `request` has no `--app`.
+ * The catalogue actions this door may call: every HTTP action but `accept`, which is absent by
+ * type; the shared client also refuses it for the `slack` door before sending (decision 57,
+ * plan-v0.3 §3.8). `brief` is `getStepInput` with a key. `config` also finds the one configured
+ * app when `request` has no `--app`.
  */
-export type SlackApi = Pick<ApiClient, 'request' | 'status' | 'needsYou' | 'pause' | 'resume' | 'kill' | 'config'>;
+export type SlackApi = Pick<
+  ApiClient,
+  | 'request'
+  | 'status'
+  | 'needsYou'
+  | 'pause'
+  | 'resume'
+  | 'kill'
+  | 'retry'
+  | 'config'
+  | 'getStepInput'
+  | 'answer'
+  | 'onboard'
+>;
 
 export type Outcome =
   | { kind: 'handled'; command: Command['kind'] }
@@ -28,6 +43,11 @@ export interface DoorOptions {
   pin: SlackPin;
   logger: DoorLogger;
   now?: () => Date;
+  /**
+   * The hand-over for `accept <key>` from what the door already read (the notifier's last brief
+   * rows), so `accept` calls no action at all. Null or absent: the reply is the command only.
+   */
+  handOver?: (key: string) => AcceptHandover | null;
 }
 
 export interface Door {
@@ -136,8 +156,38 @@ export async function startDoor(o: DoorOptions): Promise<Door> {
         const r = await call('kill', () => o.api.kill(target));
         return r.ok ? t.killed(r.value, target) : r.reply;
       }
+      case 'retry': {
+        const key = c.key;
+        const r = await call('retry', () => o.api.retry({ key }));
+        return r.ok ? t.retried(r.value) : r.reply;
+      }
+      case 'answer': {
+        // The texts go to the service unchanged, as untrusted input; it masks them. None is echoed.
+        const { key, answers } = c;
+        const r = await call('answer', () => o.api.answer({ key, answers }));
+        return r.ok ? t.answered(r.value, answers.length) : r.reply;
+      }
+      case 'onboard': {
+        const { repo, name } = c;
+        const r = await call('onboard', () => o.api.onboard({ repo, name }));
+        return r.ok ? t.onboardCreated(r.value, name) : r.reply;
+      }
+      case 'brief': {
+        const key = c.key;
+        try {
+          return t.briefAccepted(key, await o.api.getStepInput({ key }));
+        } catch (e) {
+          if (e instanceof ApiError && e.code === 'not-found') return t.noAcceptedBrief(key);
+          const r = await call('getStepInput', () => Promise.reject(e));
+          return r.ok ? t.serviceDown() : r.reply;
+        }
+      }
+      case 'config': {
+        const r = await call('config', () => o.api.config(c.refresh ? { refresh: true } : {}));
+        return r.ok ? t.config(r.value) : r.reply;
+      }
       case 'accept':
-        return t.acceptHandOver(c.key);
+        return t.acceptHandOver(c.key, c.key === null ? null : (o.handOver?.(c.key) ?? null));
       case 'cli-only':
         return t.cliOnly(c.name);
       case 'help':

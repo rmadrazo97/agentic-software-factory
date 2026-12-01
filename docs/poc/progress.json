@@ -104,7 +104,8 @@
       "id": "V3-7",
       "name": "Launcher",
       "wave": "B",
-      "status": "in-progress"
+      "status": "done",
+      "tests": 95
     },
     {
       "id": "V3-8",

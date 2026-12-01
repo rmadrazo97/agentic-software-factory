@@ -5,11 +5,16 @@
 // `areas` cap, a complete diff and readable data. Anything else is full review, with every
 // reason that applies. In v0.1 both tiers still wait for the owner's approval: nothing
 // auto-merges (`mergeTiers.autoMerge` is refused by the spec subset).
+//
+// v0.3 (§3.2, §3.4): the item's route can only raise the tier. A Program run (specs only) and an
+// onboarding pull request are always full review, with reason `program` or `onboarding`, whatever
+// the Policy, the checks or the diff say.
 import {
   ALWAYS_HUMAN_PATHS,
   CHECK_STATUSES,
   type CheckStatus,
   type EffectiveConfig,
+  type ItemRoute,
   isFactoryStatusContext,
   matchAny,
   neverAutoMergeClass,
@@ -35,6 +40,8 @@ export interface TierInput {
   /** The Policy to judge by; null when none could be read. */
   config: EffectiveConfig | null;
   diffTruncated: boolean;
+  /** The work item's route (v0.3); absent or null for a session pull request or an older caller. */
+  route?: ItemRoute | null;
 }
 
 const FULL = 'full-review' as const;
@@ -68,9 +75,18 @@ export function areaCapHits(config: EffectiveConfig, app: string, files: readonl
   return files.filter((f) => capped.some((a) => matchAny(a.paths, f)));
 }
 
+/** The reason a route forces full review (v0.3 §3.2, §3.4), or null for a route the Policy decides. */
+export function routeTierReason(route: ItemRoute | null | undefined): TierReason | null {
+  if (route === 'program') return 'program';
+  if (route === 'onboard') return 'onboarding';
+  return null;
+}
+
 export function chooseTier(i: TierInput): TierDecision {
   const reasons = new Set<TierReason>();
-  if (!i.config) return { tier: FULL, reasons: ['no-policy'] };
+  const forced = routeTierReason(i.route);
+  if (forced) reasons.add(forced);
+  if (!i.config) return { tier: FULL, reasons: ordered(reasons.add('no-policy')) };
   const approve = i.config.policy.approveMerge;
   if (!approve) reasons.add('no-approve-merge-tier');
 

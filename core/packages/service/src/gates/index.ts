@@ -17,6 +17,7 @@ export {
   chooseTier,
   coverageFact,
   neverAutoMergeHits,
+  routeTierReason,
   stricterTier,
   type TierInput,
   type TierPr,

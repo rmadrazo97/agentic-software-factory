@@ -1,17 +1,27 @@
 // Fixed templates over fixed fields (plan §10 "What may be posted"): key, state, step kind,
 // reason code, tier, counts, elapsed time, the capped title, links to the pull request or branch.
 // Never code, diffs, brief intent or criteria, review or report text, log lines, harness output
-// or a token. Every variable string is masked, capped and escaped for Slack here, and the whole
-// post is masked again in `post` (door.ts).
+// or a token. v0.3 (§3.7): never question or answer text either: a question notice is the key,
+// a count and the command. Every variable string is masked, capped and escaped for Slack here,
+// and the whole post is masked again in `post` (door.ts).
 import {
+  type AcceptHandover,
+  AcceptHandoverSchema,
   type ActionOutput,
+  acceptCommand as apiAcceptCommand,
   type BriefView,
+  type ConfigView,
   mask,
   maskLine,
+  NO_ACCEPTED_BRIEF_RULE,
   type NeedsYouRow,
   type OpenItemRow,
+  SESSION_HEAD_REFUSAL_RULES,
   type SessionLaneCount,
   type SessionRowState,
+  MAX_ATTEMPTS,
+  STEP_LIMITS,
+  type StepInput,
 } from '@asf/api';
 import type { HelpProblem } from './commands.js';
 
@@ -19,6 +29,8 @@ export type FactoryStatus = Extract<ActionOutput<'status'>, { kind: 'factory' }>
 export type ItemStatus = Extract<ActionOutput<'status'>, { kind: 'item' }>;
 export type NeedsYou = ActionOutput<'needsYou'>;
 export type KillResult = ActionOutput<'kill'>;
+export type BriefRow = Extract<NeedsYouRow, { kind: 'brief' }>;
+export type QuestionRow = Extract<NeedsYouRow, { kind: 'question' }>;
 
 export const TITLE_MAX = 80;
 const NAME_MAX = 80;
@@ -75,22 +87,40 @@ function plural(n: number, one: string, many = `${one}s`): string {
   return `${n} ${n === 1 ? one : many}`;
 }
 
+/** A command for the owner's terminal or this DM, in Slack code style. */
+function code(command: string): string {
+  return `\`${command}\``;
+}
+
 export function acceptCommand(key: string): string {
-  return `\`factory accept ${key}\``;
+  return code(apiAcceptCommand(key));
+}
+
+/** The day of a timestamp (`YYYY-MM-DD`), or '' when it does not parse. */
+function day(ts: string): string {
+  const t = Date.parse(ts);
+  return Number.isNaN(t) ? '' : new Date(t).toISOString().slice(0, 10);
+}
+
+function controlPrLink(pr: { number: number; url: string } | undefined): string {
+  return pr ? link(pr.url, `control PR #${pr.number}`) : '';
 }
 
 // ---- replies to commands ----
 
 export const HELP =
-  'Commands: `request [--app <name>] <text>` · `status [key]` · `needs-you` · `pause` · `resume` · `kill <key>` · `kill --all`. Accept stays on the CLI: `factory accept <key>`.';
+  'Commands: `request [--app <name>] <text>` · `status [key]` · `needs-you` · `brief <key>` · `answer <key> <n> "<text>" <n> --recommended` · `retry <key>` · `onboard <repo URL> --name <app>` · `config [--refresh]` · `pause` · `resume` · `kill <key>` · `kill --all`. Accept stays on the CLI: `factory accept <key>`.';
 
 const HELP_PROBLEM: Record<HelpProblem, string> = {
   unknown: 'Not a command.',
   'bad-key': 'That needs one item key, like ASF-12.',
   'empty-request': 'A request needs text: `request <text>`.',
   'request-too-long': 'That request is too long.',
-  'bad-app': 'That is not an app name.',
-  'bad-arguments': 'That command takes no arguments.',
+  'bad-app': 'That needs an app name: `--app <name>`, or `--name <app>` for onboard.',
+  'bad-arguments': 'That command does not take those arguments.',
+  'bad-answers': `Answers are \`<n> "<text>"\` or \`<n> --recommended\`, each question once (1 to ${STEP_LIMITS.questionsMax}).`,
+  'answer-too-long': `An answer is at most ${STEP_LIMITS.answer} characters.`,
+  'bad-repo': 'That needs one repo URL: `https://github.com/<owner>/<repo>`.',
 };
 
 export function help(problem: HelpProblem | null): string {
@@ -98,13 +128,48 @@ export function help(problem: HelpProblem | null): string {
 }
 
 export function cliOnly(name: string): string {
-  return `\`${name}\` is not on Slack in v0.1; use the CLI: \`factory ${name}\`.`;
+  return `\`${name}\` runs on your own machine, not in Slack; use the CLI: \`factory ${name}\`.`;
 }
 
-/** Accept typed in Slack: nothing is called. The whole brief and the accept are on the CLI only. */
-export function acceptHandOver(key: string | null): string {
-  const cmd = key ? acceptCommand(key) : '`factory accept <key>`';
-  return `Slack cannot accept a brief. Read the whole brief and accept it on the CLI: ${cmd}`;
+// ---- the accept hand-over (plan-v0.3 §3.8; security 5, decision 24) ----
+
+/**
+ * The hand-over from a brief row: the fields the MCP `accept` tool returns (key, masked title
+ * ≤ 80, route, the two counts, the CLI command). Null when the row makes no valid hand-over.
+ */
+export function handOverOf(r: BriefRow): AcceptHandover | null {
+  const h = AcceptHandoverSchema.safeParse({
+    key: r.key,
+    title: maskLine(r.title, TITLE_MAX),
+    route: r.route,
+    criteria: r.acceptanceCount,
+    questions: r.questionCount,
+    command: apiAcceptCommand(r.key),
+  });
+  return h.success ? h.data : null;
+}
+
+/** A hand-over post: the summary line, then where and how to accept. */
+export function handOver(h: AcceptHandover, head = `${h.key} brief`): string {
+  const summary = join([
+    head,
+    title(h.title),
+    `route ${h.route}`,
+    plural(h.criteria, 'acceptance criterion', 'acceptance criteria'),
+    plural(h.questions, 'question'),
+  ]);
+  return `${summary}\nRead the whole brief and accept it on the CLI: ${code(h.command)}`;
+}
+
+/**
+ * `accept` typed in Slack: nothing is called. With the brief row the notifier last read, the full
+ * hand-over; without it, the command (the summary is one `status <key>` away).
+ */
+export function acceptHandOver(key: string | null, h: AcceptHandover | null = null): string {
+  const head = 'Slack cannot accept a brief.';
+  if (key === null) return `${head} Read the whole brief and accept it on the CLI: \`factory accept <key>\``;
+  if (h !== null && h.key === key) return `${head}\n${handOver(h)}`;
+  return `${head} Read the whole brief and accept it on the CLI: ${acceptCommand(key)}`;
 }
 
 export function requestCreated(key: string): string {
@@ -136,8 +201,92 @@ export function killed(r: KillResult, target: { key: string } | { all: true }): 
   return cancelled.length ? `Killed the run of ${target.key}.` : `${target.key} has no active run; nothing killed.`;
 }
 
+/** What to do next after a refusal with a known rule (fixed text; the CLI prints the same advice). */
+const REFUSAL_HINTS: Readonly<Record<string, string>> = {
+  [SESSION_HEAD_REFUSAL_RULES['forbidden-path']]:
+    'Your session pull request touches a forbidden path; nothing was started.',
+  [SESSION_HEAD_REFUSAL_RULES['hidden-text']]: 'Your session pull request holds hidden text; nothing was started.',
+  [SESSION_HEAD_REFUSAL_RULES.unreadable]:
+    'Your session pull request could not be read; nothing was started: try again.',
+  [NO_ACCEPTED_BRIEF_RULE]: 'This item has no accepted brief and earlier run to hand over: request it again.',
+  'not-waiting': 'No run of this item is waiting for answers.',
+  'answers-incomplete': 'Answer every open question exactly once (`factory status <key>` lists them).',
+  'not-requester': 'Only the person who asked can answer.',
+  'repo-not-installed': 'Install the GitHub App on that repo (in your account) first.',
+  'app-exists': 'That app name is taken; choose another `--name`.',
+};
+
 export function refused(code: string, rule: string | undefined): string {
-  return `Refused (${field(code, 32)}${rule ? `: ${field(rule, 64)}` : ''}).`;
+  const line = `Refused (${field(code, 32)}${rule ? `: ${field(rule, 64)}` : ''}).`;
+  const hint = rule !== undefined && Object.hasOwn(REFUSAL_HINTS, rule) ? REFUSAL_HINTS[rule] : undefined;
+  return hint ? `${line} ${hint}` : line;
+}
+
+export function retried(r: ActionOutput<'retry'>): string {
+  return `${r.key}: a new run is queued from the same accepted brief.`;
+}
+
+/** Never the answers themselves: how many were sent. */
+export function answered(r: ActionOutput<'answer'>, count: number): string {
+  return `${r.key}: ${plural(count, 'answer')} sent; the run is queued again on its branch.`;
+}
+
+export function onboardCreated(r: ActionOutput<'onboard'>, name: string): string {
+  return `${r.key}: onboarding estimate for ${field(name)} is ready. Read it and accept it on the CLI: ${acceptCommand(r.key)}`;
+}
+
+/** `brief <key>`: the accepted brief's summary fields and the CLI command, never intent or criteria. */
+export function briefAccepted(key: string, input: StepInput): string {
+  if (input.kind !== 'session') return serviceDown();
+  const b = input.brief;
+  return join([
+    `${key} accepted brief`,
+    title(b.title),
+    field(input.app),
+    plural(b.acceptance.length, 'acceptance criterion', 'acceptance criteria'),
+    `read it on the CLI: ${code(`factory brief ${key}`)}`,
+  ]);
+}
+
+export function noAcceptedBrief(key: string): string {
+  return `${key} has no accepted brief. \`status ${key}\` shows its draft.`;
+}
+
+/** `config`: the applied version, apps, pack and limits. Problems as a count (their text is the repo's). */
+export function config(c: ConfigView): string {
+  const short = (sha: string | null) => (sha === null ? 'none' : sha.slice(0, 12));
+  const lines = [
+    join([
+      `Config ${field(`${c.controlRepo.owner}/${c.controlRepo.name}`)}`,
+      `applied ${short(c.appliedCommit)}`,
+      c.lastFailedCommit ? `last failed ${short(c.lastFailedCommit)} (${plural(c.problems.length, 'problem')})` : '',
+    ]),
+    join([
+      c.paused ? 'paused' : 'running',
+      `daily runs ${c.dailyRunCap}`,
+      c.lanes ? `development lane ${c.lanes.development.maxOpenPRs}` : '',
+      c.lanes?.attended ? `session review slots ${c.lanes.attended.maxOpenPRs}` : '',
+      c.runner ? `harness ${field(c.runner.harnessVersion, 32)} · model ${field(c.runner.modelTier, 32)}` : '',
+    ]),
+  ];
+  if (c.pack !== undefined) {
+    lines.push(
+      c.pack === null
+        ? 'Pack: no valid lock applied; every run fails start check lock.'
+        : `Pack ${field(c.pack.ref, 120)} · ${c.pack.commit.slice(0, 12)}`,
+    );
+  }
+  lines.push(c.apps.length ? `Apps (${c.apps.length}):` : 'No app is configured yet.');
+  for (const a of c.apps) {
+    lines.push(
+      `• ${join([
+        link(a.url, maskLine(a.name, NAME_MAX)) || field(a.name),
+        a.triggers ? `triggers ${a.triggers.length ? a.triggers.map((x) => field(x, 32)).join(', ') : 'none'}` : '',
+      ])}`,
+    );
+  }
+  lines.push(`Details on the CLI: ${code('factory config')}`);
+  return lines.join('\n');
 }
 
 export function serviceDown(): string {
@@ -189,7 +338,11 @@ function briefSummary(key: string, b: BriefView): string {
     `route ${b.route}`,
     plural(b.acceptance.length, 'acceptance criterion', 'acceptance criteria'),
     plural(b.questions.length, 'question'),
-    b.status === 'draft' ? (b.acceptable ? `accept on the CLI: ${acceptCommand(key)}` : 'this route needs v0.3') : '',
+    b.status === 'draft'
+      ? b.acceptable
+        ? `accept on the CLI: ${acceptCommand(key)}`
+        : 'this route cannot be accepted'
+      : '',
   ]);
 }
 
@@ -202,6 +355,7 @@ export function itemStatus(s: ItemStatus): string {
       i.route ? `route ${i.route}` : '',
       i.reason ? `reason ${i.reason}` : '',
       i.tier ? `tier ${i.tier}` : '',
+      i.parentKey ? `from ${i.parentKey}` : '',
       prLink(i.prUrl, i.prNumber),
     ]),
   );
@@ -214,8 +368,12 @@ export function itemStatus(s: ItemStatus): string {
         r.reason ? `reason ${r.reason}` : '',
         `elapsed ${formatElapsed(r.elapsedMs)}`,
         plural(r.fixSteps, 'fix step'),
+        r.attempts ? `restarted ${r.attempts} of ${MAX_ATTEMPTS}` : '',
+        controlPrLink(r.controlPr),
       ]),
     );
+    // The questions' count and the commands; their text is shown by the CLI and MCP only.
+    if (r.questions?.length) lines.push(questionsLine(i.key, r.questions.length));
   }
   if (s.step) lines.push(`step ${s.step.kind} #${s.step.seq} ${s.step.state}`);
   if (s.brief) lines.push(briefSummary(i.key, s.brief));
@@ -247,6 +405,28 @@ export function sessionLane(l: SessionLaneCount): string {
     : `Session lane ${field(l.app)}: ${l.held} of ${l.max} review slots held · ${l.waiting} waiting`;
 }
 
+/**
+ * Parked questions (plan-v0.3 §3.7): the key, the count and the commands. Never the question
+ * text: the person reads it with `factory status <key>` and may answer here or on the CLI.
+ */
+function questionsLine(key: string, count: number): string {
+  return join([
+    `${plural(count, 'question')} parked`,
+    `read on the CLI: ${code(`factory status ${key}`)}`,
+    `answer: ${code(`answer ${key} 1 "<text>" 2 --recommended`)}`,
+  ]);
+}
+
+function questionRow(r: QuestionRow): string {
+  const expires = day(r.expiresAt);
+  return join([
+    `${r.key} ${plural(r.count, 'question')} parked`,
+    expires ? `expires ${expires}` : '',
+    `read on the CLI: ${code(`factory status ${r.key}`)}`,
+    `answer: ${code(`answer ${r.key} 1 "<text>" 2 --recommended`)}`,
+  ]);
+}
+
 export function needsYouRow(r: NeedsYouRow): string {
   switch (r.kind) {
     case 'brief':
@@ -256,7 +436,7 @@ export function needsYouRow(r: NeedsYouRow): string {
         plural(r.acceptanceCount, 'criterion', 'criteria'),
         plural(r.questionCount, 'question'),
         title(r.title),
-        r.acceptable ? acceptCommand(r.key) : 'needs v0.3',
+        r.acceptable ? acceptCommand(r.key) : 'cannot be accepted',
       ]);
     case 'run-pr':
       return join([
@@ -265,6 +445,7 @@ export function needsYouRow(r: NeedsYouRow): string {
         `run ${r.state}${r.waitKind ? ` (${r.waitKind})` : ''}`,
         title(r.title),
         prLink(r.prUrl, r.prNumber),
+        controlPrLink(r.controlPr),
       ]);
     case 'failed-run':
       return join([
@@ -272,6 +453,7 @@ export function needsYouRow(r: NeedsYouRow): string {
         `reason ${r.reason}`,
         title(r.title),
         r.prNumber !== null ? prLink(r.prUrl, r.prNumber) : link(r.branchUrl, 'branch'),
+        controlPrLink(r.controlPr),
       ]);
     case 'failed-triage':
       return join([`${r.key} triage failed`, `reason ${r.reason}`, field(r.app)]);
@@ -291,10 +473,8 @@ export function needsYouRow(r: NeedsYouRow): string {
         'no pull request',
         link(r.branchUrl, maskLine(r.branch, NAME_MAX)),
       ]);
-    // V3-0 placeholder (wave A; V3-8 owns it): the key, the count and the command, never the
-    // question text (plan-v0.3 §3.7).
     case 'question':
-      return join([`${r.key} questions`, `${plural(r.count, 'question')} parked`, `factory answer ${r.key}`]);
+      return questionRow(r);
     // The reviewer's row (v0.2 §3.4): shown on `needs-you`, never posted by the notifier.
     case 'session-review':
       return join([
@@ -335,8 +515,13 @@ export function serviceBack(): string {
   return 'The factory service is answering again.';
 }
 
-/** The accept hand-over (security 5, decision 24) for a new brief row. */
-export function briefReady(r: Extract<NeedsYouRow, { kind: 'brief' }>): string {
+/**
+ * A new brief row: the hand-over (§3.8). Also a changed-criteria version of a waiting run, an
+ * onboarding estimate and each Program child (the service makes each a brief row).
+ */
+export function briefReady(r: BriefRow): string {
+  const h = r.acceptable ? handOverOf(r) : null;
+  if (h) return handOver(h, `${r.key} brief ready`);
   const head = join([
     `${r.key} brief ready`,
     title(r.title),
@@ -344,10 +529,7 @@ export function briefReady(r: Extract<NeedsYouRow, { kind: 'brief' }>): string {
     plural(r.acceptanceCount, 'acceptance criterion', 'acceptance criteria'),
     plural(r.questionCount, 'question'),
   ]);
-  const tail = r.acceptable
-    ? `Read the whole brief and accept it on the CLI: ${acceptCommand(r.key)}`
-    : 'This route needs v0.3 and cannot be accepted yet.';
-  return `${head}\n${tail}`;
+  return `${head}\n${r.acceptable ? `Read the whole brief and accept it on the CLI: ${acceptCommand(r.key)}` : 'This route cannot be accepted by this service.'}`;
 }
 
 /**
@@ -374,9 +556,8 @@ export function rowCleared(r: NotifiedRow): string {
       return `Cleared: session PR #${r.prNumber} on ${field(r.app)}.`;
     case 'session-branch':
       return `Cleared: session branch on ${field(r.app)}.`;
-    // V3-0 placeholder (wave A; V3-8 owns it).
     case 'question':
-      return `Cleared: ${r.key} questions.`;
+      return `Cleared: ${r.key} questions (answered or expired).`;
   }
 }
 

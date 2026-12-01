@@ -7,6 +7,7 @@ import {
   type DraftBrief,
   type EffectiveConfig,
   FACTORY_FILES,
+  type ItemRoute,
   maskDeep,
   REVIEW_WAIT_EXPIRY_DAYS,
   type Repo,
@@ -71,6 +72,8 @@ export interface HeadReview {
   budgetMs: number;
   /** Globs the checkout takes from the protected head (`SESSION_VERIFY_OVERLAY`); session heads only. */
   overlayProtected?: readonly string[];
+  /** The run's item route (v0.3): `program` forces full review. Absent for a session head. */
+  route?: ItemRoute | null;
 }
 
 /** Reads the diff, builds the `VerifyInput` and runs the verify step. */
@@ -156,7 +159,7 @@ export async function postReview(
   const tierChecks: Check[] = [...h.checks, ...(statusSet ? [{ name: VERIFY_STATUS_CONTEXT, status: statusSet }] : [])];
   const tier = await decideTier(
     ctx,
-    { app: h.app, pr: { ...pr, baseSha: h.baseSha }, repo: h.repo, config: h.config },
+    { app: h.app, pr: { ...pr, baseSha: h.baseSha }, repo: h.repo, config: h.config, route: h.route ?? null },
     tierChecks,
     truncated,
   );
@@ -194,6 +197,9 @@ export async function postReview(
 /** The v0.1 verify of a run pull request (plan §6); `Reviewer.reviewHead` with a `runId` ends here too. */
 export async function startVerify(ctx: ServiceContext, v: VerifyRequest): Promise<ReviewHeadResult> {
   const { run, pr } = v;
+  // An onboarding run gets no verify step (v0.3 §3.4): the poller hands both pull requests to the
+  // owner as they are (`onboarding.ts`). Nothing reaches here for one; refuse it all the same.
+  if (v.item.route === 'onboard') return NOT_REVIEWED;
   const budgetMs = budgetLeftMs(run, v.config.runner.timeoutMinutes);
   if (budgetMs <= 0) {
     await failRun(ctx, run.id, 'limit');
@@ -216,6 +222,7 @@ export async function startVerify(ctx: ServiceContext, v: VerifyRequest): Promis
     baseSha: pr.baseSha,
     brief: brief.body,
     budgetMs,
+    route: v.item.route,
   };
   const { outcome, truncated } = await runVerifyStep(ctx, head);
   // Paused before the step began: the run still waits on CI and is verified after `resume`.
@@ -283,7 +290,7 @@ export async function startVerify(ctx: ServiceContext, v: VerifyRequest): Promis
  */
 export async function decideTier(
   ctx: ServiceContext,
-  v: { app: string; pr: Pr; repo: Repo; config: EffectiveConfig },
+  v: { app: string; pr: Pr; repo: Repo; config: EffectiveConfig; route?: ItemRoute | null },
   checks: readonly Check[],
   diffTruncated: boolean,
 ): Promise<TierDecision> {
@@ -293,7 +300,9 @@ export async function decideTier(
     control.owner.toLowerCase() === v.repo.owner.toLowerCase() &&
     control.name.toLowerCase() === v.repo.name.toLowerCase();
   if (sameRepo && v.pr.baseSha !== v.config.commit) configs.push(await policyAt(ctx, v.repo, v.pr.baseSha));
-  const decisions = configs.map((config) => chooseTier({ app: v.app, pr: v.pr, checks, config, diffTruncated }));
+  const decisions = configs.map((config) =>
+    chooseTier({ app: v.app, pr: v.pr, checks, config, diffTruncated, route: v.route ?? null }),
+  );
   return stricterTier(decisions);
 }
 

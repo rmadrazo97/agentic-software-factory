@@ -3,7 +3,14 @@
 // and never stored or logged. The run reads the stored snapshot (`brief_id`), never a later draft.
 // v0.2 §3.5: the run's start commit comes from `Handover` (the requester's open session pull
 // request head, else the default branch head); a refused hand-over creates nothing.
+// v0.3 (§3.8): the MCP and Slack doors get `AcceptHandover` and call nothing; this handler refuses
+// them (`forbidden`). It takes routes Spec and Program, an onboarding estimate (§3.4 step 2: the
+// new repo's protected head, no hand-over) and a waiting run's changed-criteria version (§3.1
+// step 6: `resumeWithBrief`, the same run queued).
 import {
+  type AcceptHandover,
+  AcceptHandoverSchema,
+  acceptCommand,
   type ActionInput,
   type ActionOutput,
   ApiError,
@@ -21,9 +28,9 @@ import {
 } from '@asf/api';
 import { ForgeError } from '@asf/seams';
 import { type Caller, HandoverRefused, type HandoverStart, NotWired, type ServiceContext } from '../context.js';
-import { type BriefRefusalCheck, refuseAccept, requestApp } from './common.js';
+import { type BriefRefusalCheck, displayLine, refuseAccept, requestApp } from './common.js';
 
-/** What a door other than the CLI gives the owner instead of accepting (decision 24). */
+/** The key and the command a refusal names (decision 24); the doors' full shape is `AcceptHandover`. */
 export interface AcceptHandOver {
   key: string;
   /** The command that completes accept in the forge-authenticated CLI session. */
@@ -31,7 +38,29 @@ export interface AcceptHandOver {
 }
 
 export function acceptHandOver(key: string): AcceptHandOver {
-  return { key, command: `factory accept ${key}` };
+  return { key, command: acceptCommand(key) };
+}
+
+/**
+ * The hand-over of §3.8 for `key` (MCP and Slack): the latest draft's summary as counts, a masked
+ * title and the CLI command. Reads only; accepts nothing. It covers a first accept, a waiting
+ * run's changed-criteria version, an onboarding estimate and each Program child. No draft waiting
+ * for accept is `not-found` (nothing to hand over).
+ */
+export async function buildAcceptHandover(ctx: ServiceContext, key: string): Promise<AcceptHandover> {
+  const item = await ctx.store.getWorkItemByKey(key);
+  const brief = item ? await ctx.store.getLatestBrief(item.id) : null;
+  if (!item || brief?.status !== 'draft' || !(await acceptMode(ctx, item))) {
+    throw new ApiError('not-found', 'no brief is waiting for accept');
+  }
+  return AcceptHandoverSchema.parse({
+    key: item.key,
+    title: displayLine(brief.body.title),
+    route: brief.body.route,
+    criteria: brief.body.acceptance.length,
+    questions: brief.body.questions.length,
+    command: acceptCommand(item.key),
+  });
 }
 
 /**
@@ -87,7 +116,7 @@ const R = {
     check: 'route-unsupported',
     code: 'refused',
     rule: 'route-unsupported',
-    message: 'this route needs v0.3 and cannot be accepted',
+    message: 'this brief cannot be accepted on its route',
   },
 } as const satisfies Record<string, Refusal | ((key: string) => Refusal)>;
 
