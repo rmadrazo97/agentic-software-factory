@@ -6,33 +6,56 @@
 // harness version equals the Runner's pin (4); preflight refuses clear-list variables and
 // changed harness config (3, 5); every step ends with `destroy`, which ends every process the
 // run user owns (7); the service owns the wall clock (8).
+//
+// v0.6 (plan-v0.6 §3.4, §3.5, §3.6): the step order is now
+//   isolation floor → egress plan → start the run's proxy → `create` with its sandbox listener →
+//   record the pair on the step row → harness pin on the harness host → put the checkout →
+//   bind the four tools (candidate A) → launch on the harness host → get the worktree →
+//   kill the harness → destroy the sandbox → collect denials → stop the proxy.
+// The harness runs where the route says (`RoutePrep.harnessHost`, `ctx.harnessHosts`): on `seat`
+// that is the seat box, which holds the login and the harness folder (the run token); the microVM
+// gets the worktree and nothing of the harness (inv-51). No `create` without a live proxy, and no
+// sandbox outlives it (inv-47): a proxy that exits mid-step ends the harness and the sandbox at
+// once, and the run is requeued (`proxy-lost` when attempts ran out). Every `Proxy.start` gets no
+// secret and every plan no inject rule (`INJECTION_MODE`, inv-54).
 import { createHash } from 'node:crypto';
 import { Readable } from 'node:stream';
 import {
   type CorePack,
+  DEFAULT_EFFECTIVE_SANDBOX,
+  type DeployConfig,
   type EffectiveConfig,
   FORBIDDEN_PATHS,
   generateRunToken,
   hashRunToken,
+  INJECTION_MODE,
+  isolationSatisfies,
   matchAny,
+  type Run,
   type StepEnd,
   StoreConflictError,
   stepOutputJsonSchema,
 } from '@asf/api';
 import {
-  type ExecReq,
+  type EgressPlan,
   type ExecRes,
+  type HarnessHost,
   type HarnessResult,
+  type LaunchPlan,
+  ProxyRefused,
+  proxyEnvFor,
   readTar,
+  type Refusal,
   SandboxError,
   type SandboxHandle,
   SandboxRefused,
   STEP_DIRS,
-  sandboxHarnessHost,
   type TarEntry,
   tarFromEntries,
 } from '@asf/seams';
 import {
+  NotWired,
+  type RepoFacts,
   type RunStepRequest,
   type RunStepResult,
   SESSION_VERIFY_OVERLAY,
@@ -44,6 +67,17 @@ import {
 import { lockedPack } from './checks.js';
 import { runnerModelId, runTimeoutMs, stepMaxTurns } from './limits.js';
 import type { LiveEntry, LiveSteps } from './live.js';
+import {
+  CONTAINMENT_OF,
+  destroySandbox,
+  killHarness,
+  ProxyLost,
+  SandboxStartRefused,
+  type SeatStepTools,
+  type StepPlaces,
+  stopProxy,
+} from './places.js';
+import { afterProxyLoss } from './proxy-lost.js';
 import { launchRaise, withRaiseSkill } from './raise-launch.js';
 import { runStartFrom } from './status.js';
 import type { StepInputs } from './step-inputs.js';
@@ -63,6 +97,12 @@ export interface ExecutorOptions {
    * crash is charged up to its last stamp (v0.3 §3.3, lifecycle review M1).
    */
   heartbeatMs?: number;
+  /**
+   * v0.6 (3.4): candidate A's tool binding, `createSeatBox(...)` in wiring. A step with a run token
+   * on the `seat-box` host is refused without it (`step-tools-missing`): its harness would have no
+   * hands at all, and nothing else may give it any.
+   */
+  seatTools?: SeatStepTools;
 }
 
 /** Step kinds whose worktree is taken for publish (v0.3: `spec` and `onboard` publish too). */
@@ -70,6 +110,11 @@ const WORKTREE_KINDS: readonly RunStepRequest['kind'][] = ['build', 'fix', 'spec
 
 /** Internal: the step was killed; unwinds to the killed outcome. */
 class Killed extends Error {}
+/** Internal: the step's proxy exited; unwinds to the lost outcome. */
+class Lost extends Error {}
+
+/** A deployment with no sandbox and no proxy (a v0.5 `service.yaml`): every plan fails closed. */
+const NO_DEPLOY: DeployConfig = { sandbox: null, proxy: null };
 
 const NO_RESULT: HarnessResult = { ok: false, turns: 0, permissionDenials: 0 };
 const RULE_RE = /^[a-z0-9-]{1,64}$/;
@@ -79,6 +124,7 @@ export class Executor implements StepExecutor {
   private readonly mono: () => number;
   private readonly finishRetryMs: readonly number[];
   private readonly heartbeatMs: number;
+  private readonly seatTools: SeatStepTools | null;
 
   constructor(
     private readonly ctx: () => ServiceContext,
@@ -90,6 +136,7 @@ export class Executor implements StepExecutor {
     this.mono = opts.monotonicMs ?? (() => performance.now());
     this.finishRetryMs = opts.finishRetryMs ?? [100, 500, 2000];
     this.heartbeatMs = opts.heartbeatMs ?? 30_000;
+    this.seatTools = opts.seatTools ?? null;
   }
 
   /**
@@ -221,13 +268,18 @@ export class Executor implements StepExecutor {
     beat.unref();
     if (tokenHash && i.input) this.inputs.hold(tokenHash, i.input);
 
-    let handle: SandboxHandle | null = null;
+    const sbRunId = i.runId ?? `${runless ? 'session' : 'triage'}-${i.workItemId}`;
+    // The step's places (proxy, harness host, sandbox): on the live entry, so a kill reaches them.
+    const places: StepPlaces = entry;
+    const loss: { lost: boolean; teardown: Promise<void> | null } = { lost: false, teardown: null };
+    let tools: { end: () => void } | null = null;
     let res: ExecRes | null = null;
     let result: HarnessResult = NO_RESULT;
     let worktree: Readable | undefined;
-    let outcome: 'done' | 'killed' | 'refused' | 'error' = 'error';
+    let outcome: 'done' | 'killed' | 'refused' | 'lost' | 'error' = 'error';
     const stop = () => {
       if (entry.killed) throw new Killed();
+      if (loss.lost) throw new Lost();
     };
     try {
       // Preflight is pure and needs no sandbox: do it first.
@@ -242,25 +294,61 @@ export class Executor implements StepExecutor {
       stop();
 
       const route = await ctx.route.prepare({ runId: i.runId ?? step.id });
-      try {
-        // v0.6 (V6-0): the route no longer carries a proxy (`RoutePrep`); V6-9 starts the run's
-        // proxy here and passes its `ProxySpec`. `route` is still prepared for its environment.
-        handle = await ctx.sandbox.create(i.runId ?? `${runless ? 'session' : 'triage'}-${i.workItemId}`, step.id, {});
-      } catch (err) {
-        if (err instanceof SandboxRefused)
-          throw new StartRefused('sandbox-refused', ruleCodes(err.refusals.map((r) => r.rule)));
-        throw err;
-      }
-      entry.handle = handle;
+      // 3.4: the harness runs where the route says; a host that is not wired fails closed.
+      const host = ctx.harnessHosts[route.harnessHost];
+      if (!host || host.name !== route.harnessHost)
+        throw new SandboxStartRefused('sandbox-refused', ['harness-host-missing'], 'sandbox');
+      if (host.name === 'seat-box' && token && !this.seatTools)
+        throw new SandboxStartRefused('sandbox-refused', ['step-tools-missing'], 'sandbox');
+      // 3.6, inv-50: what the adapter delivers is at least the Runner's isolation.
+      const required = config.lane.sandbox?.isolation ?? DEFAULT_EFFECTIVE_SANDBOX.isolation;
+      if (!isolationSatisfies(ctx.sandbox.delivers().isolation, required))
+        throw new SandboxStartRefused('isolation-floor', ['isolation-floor'], 'isolation-unavailable');
+      const plan = this.egressPlan(sbRunId, config, route, await this.repoFacts(i, config));
       stop();
 
-      // Invariant 4: the binary in the sandbox reports exactly the Runner's pin.
+      // Runtime 1, inv-47: the proxy first; no sandbox without it.
+      try {
+        // inv-54: no secret while injection is off (the plan has no inject rule to need one).
+        places.proxy = await ctx.proxy.start(plan, {});
+      } catch (err) {
+        if (err instanceof ProxyRefused)
+          throw new SandboxStartRefused('proxy-refused', ruleCodes(err.refusals.map((r) => r.rule)), 'sandbox');
+        if (err instanceof NotWired) throw new SandboxStartRefused('proxy-refused', ['proxy-not-wired'], 'sandbox');
+        throw err;
+      }
+      const proxy = places.proxy;
+      ctx.proxy.onExit(proxy, () => {
+        if (loss.lost || entry.killed) return;
+        loss.lost = true;
+        loss.teardown = this.lostTeardown(places, proxy.runId);
+      });
+      stop();
+
+      try {
+        places.handle = await ctx.sandbox.create(sbRunId, step.id, { proxy: proxy.sandbox });
+      } catch (err) {
+        if (err instanceof SandboxRefused) {
+          const rules = ruleCodes(err.refusals.map((r) => r.rule));
+          const reason = rules.includes('isolation-unavailable') ? 'isolation-unavailable' : 'sandbox';
+          throw new SandboxStartRefused('sandbox-refused', rules, reason);
+        }
+        throw err;
+      }
+      const handle = places.handle;
+      if (loss.lost) await this.destroyNow(places);
+      stop();
+      // For the reaper (runtime 7): the step owns this sandbox and this proxy.
+      await ctx.store.setStepSandbox(step.id, { sandboxId: handle.id, proxyId: proxy.id, adapter: ctx.sandbox.adapter });
+      if (run && (run.containment ?? null) === null) await this.recordContainment(run, host);
+      places.harness = { host, runId: sbRunId, stepId: step.id };
+      stop();
+
+      // Invariant 4: the binary on the harness host reports exactly the Runner's pin.
       const pin = config.runner.harness.version;
       let found: string;
       try {
-        // v0.5 path (until V6-9): the harness, and the login, are in the sandbox (the PoC VM).
-        const host = sandboxHarnessHost(ctx.sandbox, handle, { holdsLogin: true });
-        found = await ctx.harness.version(host, handle.runId, handle.stepId);
+        found = await ctx.harness.version(host, sbRunId, step.id);
       } catch (err) {
         stop();
         if (err instanceof SandboxError) throw err;
@@ -271,7 +359,7 @@ export class Executor implements StepExecutor {
       stop();
 
       if (entries) await ctx.sandbox.putFiles(handle, tarFromEntries(entries), STEP_DIRS.worktree);
-      const plan = ctx.harness.launch({
+      const launch = ctx.harness.launch({
         kind: i.kind,
         modelId,
         maxTurns: stepMaxTurns(config),
@@ -281,41 +369,45 @@ export class Executor implements StepExecutor {
         kitText,
         stdinText,
         ...(raise ? { raise: true } : {}),
+        harnessHost: host.name,
       });
       // v0.3 §3.4 step 3: fixed pack files (the onboard scripts) beside the worktree, never in it.
-      const own = new Set(plan.files.map((f) => f.pathRel));
+      // v0.6: in the microVM, where the agent's commands run; the harness files (the MCP config
+      // with the run token) go to the harness host only (inv-51).
+      const own = new Set(launch.files.map((f) => f.pathRel));
       const nested = (a: string, b: string) => a === b || a.startsWith(`${b}/`) || b.startsWith(`${a}/`);
       if ((i.kitFiles ?? []).some((f) => [...own].some((o) => nested(o, f.pathRel))))
         throw new Error('a kit file collides with the harness files');
-      const files: TarEntry[] = [...plan.files, ...(i.kitFiles ?? [])].map((f) => ({
+      const kit: TarEntry[] = (i.kitFiles ?? []).map((f) => ({
         path: f.pathRel,
         type: 'file',
         content: Buffer.from(f.content, 'utf8'),
         mode: f.mode,
       }));
-      await ctx.sandbox.putFiles(handle, tarFromEntries(files), STEP_DIRS.harness);
+      if (kit.length > 0) await ctx.sandbox.putFiles(handle, tarFromEntries(kit), STEP_DIRS.harness);
       stop();
 
-      const req: ExecReq = {
-        argv: plan.argv,
-        // The plan's closed set wins over anything the route adds (seat adds nothing).
-        env: { ...route.env, ...plan.env },
-        cwdRel: STEP_DIRS.worktree,
-        stdin: plan.stdin,
-        timeoutMs: Math.max(1, Math.floor(i.budgetMs - (this.mono() - t0))),
-      };
-      res = await this.execWithBackstop(handle, req, entry);
+      // Candidate A: the four tools reach this step's microVM, with the proxy variables of its
+      // sandbox listener (3.4); the run token is refused in anything sent there.
+      if (token && host.name === 'seat-box' && this.seatTools) {
+        tools = this.seatTools.startStep({ runToken: token, handle, kind: i.kind, env: proxyEnvFor(proxy.sandbox) });
+      }
+      const timeoutMs = Math.max(1, Math.floor(i.budgetMs - (this.mono() - t0)));
+      // The plan's closed set wins over anything the route adds (seat adds nothing).
+      const toRun: LaunchPlan = { ...launch, env: { ...route.env, ...launch.env } };
+      res = await this.execWithBackstop(places, toRun, timeoutMs, entry);
       stop();
 
       result = trustedResult(ctx.harness.parseResult(res.stdout), res);
-      if (WORKTREE_KINDS.includes(i.kind) && entry.handle) {
+      if (WORKTREE_KINDS.includes(i.kind) && places.handle) {
         // §7: on timeout too, take what exists so it can be published.
-        worktree = await this.takeWorktree(entry.handle);
+        worktree = await this.takeWorktree(places.handle);
       }
       stop();
       outcome = 'done';
     } catch (err) {
       if (entry.killed) outcome = 'killed';
+      else if (loss.lost) outcome = 'lost';
       else if (err instanceof StartRefused) {
         outcome = 'refused';
         throw err;
@@ -323,11 +415,11 @@ export class Executor implements StepExecutor {
     } finally {
       clearInterval(beat);
       if (tokenHash) this.inputs.drop(tokenHash);
-      if (handle) await this.destroy(handle);
-      entry.handle = null;
+      tools?.end();
+      await this.endPlaces(places, loss, i.runId ?? null);
       const wallMs = Math.max(0, Math.round(this.mono() - t0));
       const end: StepEnd = {
-        state: outcome === 'killed' ? 'killed' : outcome === 'done' && result.ok ? 'ok' : 'failed',
+        state: outcome === 'killed' || outcome === 'lost' ? 'killed' : outcome === 'done' && result.ok ? 'ok' : 'failed',
         exitCode: res?.exitCode ?? null,
         timedOut: res?.timedOut ?? false,
         turns: outcome === 'done' || outcome === 'killed' ? result.turns : null,
@@ -338,14 +430,111 @@ export class Executor implements StepExecutor {
       };
       await this.endStep(step.id, end);
     }
+    if (outcome === 'lost') {
+      // A run-less step has nothing to requeue: its caller fails it.
+      if (!i.runId) throw new ProxyLost();
+      await afterProxyLoss(ctx, i.runId, step.id);
+    }
+    // A lost proxy reads as a kill to the caller: the run was requeued or failed here, and nothing
+    // of the step is published.
+    const killed = outcome === 'killed' || outcome === 'lost';
     return {
       stepId: step.id,
-      result: outcome === 'killed' ? NO_RESULT : result,
+      result: killed ? NO_RESULT : result,
       timedOut: outcome === 'done' && (res?.timedOut ?? false),
-      killed: outcome === 'killed',
+      killed,
       wallMs: Math.max(0, Math.round(this.mono() - t0)),
       ...(outcome === 'done' && worktree ? { worktree } : {}),
     };
+  }
+
+  /**
+   * The run's egress plan (3.3, 3.6): the egress module's gates and builder over the lane's
+   * sandbox block and the deployment. A refusal throws: `egress-open-private` fails the run
+   * `preflight`, anything else `proxy-refused`. A plan with an inject rule is refused here too:
+   * injection is off (`INJECTION_MODE`, inv-54), whatever the module returned.
+   */
+  private egressPlan(
+    runId: string,
+    config: EffectiveConfig,
+    route: Awaited<ReturnType<ServiceContext['route']['prepare']>>,
+    repos: RepoFacts[],
+  ): EgressPlan {
+    const ctx = this.ctx();
+    const planned = ctx.egress.plan({
+      runId,
+      lane: config.lane,
+      route,
+      repos,
+      // `apps.<app>.credentials` is v0.8: no app lists one in v0.6.
+      appCredentials: [],
+      deploy: ctx.config.deploy ?? NO_DEPLOY,
+    });
+    if (Array.isArray(planned)) throw egressRefused(planned);
+    if (INJECTION_MODE === 'off' && planned.sandbox.inject.length > 0)
+      throw new SandboxStartRefused('proxy-refused', ['inject-off'], 'sandbox');
+    if (planned.runId !== runId) throw new SandboxStartRefused('proxy-refused', ['bad-run-id'], 'sandbox');
+    return planned;
+  }
+
+  /**
+   * The mounted repo and whether it is private (3.6). Read only when the lane asks for `open`, the
+   * one level the fact decides; otherwise left unknown (`null`), which the gate reads as private.
+   */
+  private async repoFacts(i: RunStepRequest, config: EffectiveConfig): Promise<RepoFacts[]> {
+    if (!i.checkout) return [];
+    let priv: boolean | null = null;
+    if ((config.lane.sandbox?.egress ?? DEFAULT_EFFECTIVE_SANDBOX.egress) === 'open') {
+      try {
+        priv = (await this.ctx().forge.installation(i.checkout.repo)).private;
+      } catch {
+        priv = null;
+      }
+    }
+    return [{ repo: i.checkout.repo, private: priv }];
+  }
+
+  /** `runs.containment`, set once (the store's trigger refuses a change). */
+  private async recordContainment(run: Run, host: HarnessHost): Promise<void> {
+    await this.ctx().store.updateRun(run.id, { containment: CONTAINMENT_OF[host.name] });
+  }
+
+  /** The proxy exited by itself: the harness and the sandbox go at once (3.5). */
+  private async lostTeardown(places: StepPlaces, runId: string): Promise<void> {
+    const ctx = this.ctx();
+    ctx.log.error('run.proxy_lost', { runId });
+    places.proxy = null;
+    await killHarness(ctx, places);
+    await destroySandbox(ctx, places);
+  }
+
+  /** A proxy lost while `create` was in flight: the new sandbox goes at once. */
+  private async destroyNow(places: StepPlaces): Promise<void> {
+    await destroySandbox(this.ctx(), places);
+  }
+
+  /**
+   * The normal end, and the end after a kill or a loss (each part is idempotent): kill the
+   * harness, destroy the sandbox, collect the run's denials, stop the proxy. Never throws.
+   */
+  private async endPlaces(places: StepPlaces, loss: { teardown: Promise<void> | null }, runId: string | null) {
+    const ctx = this.ctx();
+    if (loss.teardown) await loss.teardown;
+    await killHarness(ctx, places);
+    places.harness = null;
+    await destroySandbox(ctx, places);
+    const proxy = places.proxy;
+    places.proxy = null;
+    if (!proxy) return;
+    // Counts per host and port, for `status` and the digest; nothing is killed for a denial.
+    if (runId) {
+      try {
+        await ctx.egress.collect(proxy, runId);
+      } catch {
+        ctx.log.error('run.denials_uncollected', { runId });
+      }
+    }
+    await stopProxy(ctx, proxy);
   }
 
   private async checkoutEntries(
@@ -392,15 +581,23 @@ export class Executor implements StepExecutor {
   }
 
   /**
-   * Execs with the in-sandbox timeout; if `exec` has not returned `graceMs` after it, the service
-   * destroys the sandbox (ends every process) and treats the step as timed out with no output.
+   * Execs on the harness host with its own timeout; if `exec` has not returned `graceMs` after it,
+   * the service kills the harness and destroys the sandbox (every process ends) and treats the
+   * step as timed out with no output.
    */
-  private async execWithBackstop(handle: SandboxHandle, req: ExecReq, entry: LiveEntry): Promise<ExecRes> {
-    const exec = this.ctx().sandbox.exec(handle, req);
+  private async execWithBackstop(
+    places: StepPlaces,
+    plan: LaunchPlan,
+    timeoutMs: number,
+    entry: LiveEntry,
+  ): Promise<ExecRes> {
+    const h = places.harness;
+    if (!h) throw new SandboxError('internal', 'no harness host');
+    const exec = h.host.exec(h.runId, h.stepId, plan, timeoutMs);
     exec.catch(() => undefined);
     let timer: NodeJS.Timeout | undefined;
     const backstop = new Promise<'backstop'>((resolve) => {
-      timer = setTimeout(() => resolve('backstop'), req.timeoutMs + this.graceMs);
+      timer = setTimeout(() => resolve('backstop'), timeoutMs + this.graceMs);
     });
     try {
       const first = await Promise.race([exec, backstop]);
@@ -408,9 +605,11 @@ export class Executor implements StepExecutor {
     } finally {
       clearTimeout(timer);
     }
-    this.ctx().log.warn('run.step_backstop', { runId: entry.runId, stepId: entry.stepId });
-    await this.destroy(handle);
-    entry.handle = null;
+    const ctx = this.ctx();
+    ctx.log.warn('run.step_backstop', { runId: entry.runId, stepId: entry.stepId });
+    // A timeout ends the seat-box harness the same way as a kill: `destroy` no longer reaches it.
+    await killHarness(ctx, places);
+    await destroySandbox(ctx, places);
     await Promise.race([exec.catch(() => null), new Promise((r) => setTimeout(r, this.graceMs).unref())]);
     return { exitCode: null, stdout: '', stderr: '', timedOut: true };
   }
@@ -425,15 +624,6 @@ export class Executor implements StepExecutor {
     } catch {
       this.ctx().log.warn('run.get_failed', {});
       return undefined;
-    }
-  }
-
-  private async destroy(handle: SandboxHandle): Promise<void> {
-    try {
-      await this.ctx().sandbox.destroy(handle);
-    } catch {
-      // `create` refuses the next step if a process survived (invariant 7); never hide it.
-      this.ctx().log.error('run.destroy_failed', { runId: handle.runId, stepId: handle.stepId });
     }
   }
 
@@ -521,6 +711,15 @@ export function trustedResult(parsed: HarnessResult, res: Pick<ExecRes, 'exitCod
     return { ok: false, turns: parsed.turns, permissionDenials: parsed.permissionDenials, errorCode: 'crash' };
   }
   return parsed;
+}
+
+/** An egress module refusal as a start refusal: the `open` gate, else the proxy plan. */
+function egressRefused(refusals: readonly Refusal[]): SandboxStartRefused {
+  const rules = ruleCodes(refusals.map((r) => r.rule));
+  if (rules.includes('egress-open-private')) return new SandboxStartRefused('egress-open-private', rules, 'preflight');
+  if (rules.includes('isolation-floor'))
+    return new SandboxStartRefused('isolation-floor', rules, 'isolation-unavailable');
+  return new SandboxStartRefused('proxy-refused', rules.length > 0 ? rules : ['proxy-refused'], 'sandbox');
 }
 
 function ruleCodes(rules: string[]): string[] {

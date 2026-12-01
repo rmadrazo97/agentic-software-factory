@@ -9,7 +9,7 @@ import {
 } from '@asf/api';
 import { describe, expect, it } from 'vitest';
 import type { RepoFacts } from '../context.js';
-import { gateFailure, openEgressGate, SANDBOX_GATE_RULES as G, sandboxStartGate } from './sandbox.js';
+import { SANDBOX_GATE_RULES as G, gateFailure, openEgressGate, sandboxStartGate } from './sandbox.js';
 
 const DEPLOY: DeployConfig = {
   sandbox: {
@@ -55,7 +55,8 @@ describe('inv-50: the isolation floor', () => {
   const LEVELS: IsolationLevel[] = ['vm', 'gvisor', 'container'];
   const rows: [IsolationLevel | undefined, IsolationLevel, string][] = [];
   for (const ceiling of [undefined, ...LEVELS]) {
-    for (const runner of LEVELS) for (const delivered of [...LEVELS, 'poc-vm', 'kvm-ish']) rows.push([ceiling, runner, delivered]);
+    for (const runner of LEVELS)
+      for (const delivered of [...LEVELS, 'poc-vm', 'kvm-ish']) rows.push([ceiling, runner, delivered]);
   }
 
   it.each(rows)('ceiling %s × runner %s × delivered %s', (ceiling, runner, delivered) => {
@@ -83,7 +84,12 @@ describe('inv-50: the isolation floor', () => {
   });
 
   it('(bi) a container Runner with no local ceiling is refused; with a local container ceiling it runs on vm', () => {
-    const refused = sandboxStartGate({ config: config({ isolation: 'container' }), delivered: E2B, deploy: DEPLOY, proxy: PROXY });
+    const refused = sandboxStartGate({
+      config: config({ isolation: 'container' }),
+      delivered: E2B,
+      deploy: DEPLOY,
+      proxy: PROXY,
+    });
     expect(refused).toMatchObject({ ok: false, check: 'isolation-floor', rules: [G.runnerBelowCeiling], fatal: false });
     const runs = sandboxStartGate({
       config: config({ isolation: 'container' }, { isolation: 'container' }),
@@ -209,6 +215,16 @@ describe('egress and allowHosts within their ceilings (re-checked at start)', ()
     }
   });
 
+  it('an unknown egress ceiling reads as none', () => {
+    const r = sandboxStartGate({
+      config: config({ egress: 'package-mirrors' }, { egress: 'everything' as never }),
+      delivered: E2B,
+      deploy: DEPLOY,
+      proxy: PROXY,
+    });
+    expect(r).toMatchObject({ ok: false, check: 'limits-over-ceiling', rules: [G.egressOverCeiling] });
+  });
+
   it('an unreadable sandbox block refuses', () => {
     const r = sandboxStartGate({
       config: config({ egress: 'everything' as never, isolation: 'vm' }),
@@ -249,7 +265,12 @@ describe('inv-52: egress open only with public repos and no credential, both kno
     ['repos unknown', null, [], [G.noRepo]],
     ['a credential', [repo(false)], ['npm-token'], [G.appCredential]],
     ['credentials unknown', [repo(false)], null, [G.appCredentialsUnknown]],
-    ['everything wrong', [repo(true), repo(null)], null, [G.repoPrivate, G.repoVisibilityUnknown, G.appCredentialsUnknown]],
+    [
+      'everything wrong',
+      [repo(true), repo(null)],
+      null,
+      [G.repoPrivate, G.repoVisibilityUnknown, G.appCredentialsUnknown],
+    ],
   ];
   it.each(rows)('%s', (_name, repos, appCredentials, want) => {
     const out = openEgressGate({ egress: 'open', repos, appCredentials });

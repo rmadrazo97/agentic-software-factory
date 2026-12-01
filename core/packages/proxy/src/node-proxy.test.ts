@@ -337,43 +337,16 @@ describe('NodeProxy: mirrors are read-only (inv-52)', () => {
 });
 
 describe('NodeProxy: ended TLS for read hosts, with the per-sandbox leaf', () => {
-  let dir = '';
+  // The per-sandbox CA as EnvoyRunner makes it (ca.ts): a name-constrained CA and one leaf.
   let key = '';
   let cert = '';
-  let haveOpenssl = true;
-  beforeAll(() => {
-    dir = mkdtempSync(join(tmpdir(), 'asf-egress-tls-'));
-    try {
-      execFileSync(
-        'openssl',
-        [
-          'req',
-          '-x509',
-          '-newkey',
-          'ec',
-          '-pkeyopt',
-          'ec_paramgen_curve:P-256',
-          '-nodes',
-          '-keyout',
-          join(dir, 'k.pem'),
-          '-out',
-          join(dir, 'c.pem'),
-          '-days',
-          '1',
-          '-subj',
-          '/CN=asf-test-sandbox',
-          '-addext',
-          'subjectAltName=DNS:registry.npmjs.org,DNS:api.github.com',
-        ],
-        { stdio: 'ignore' },
-      );
-      key = readFileSync(join(dir, 'k.pem'), 'utf8');
-      cert = readFileSync(join(dir, 'c.pem'), 'utf8');
-    } catch {
-      haveOpenssl = false;
-    }
+  let caPem = '';
+  beforeAll(async () => {
+    const ca = await makeSandboxCa(['registry.npmjs.org', 'api.github.com']);
+    key = ca.leafKeyPem;
+    cert = ca.leafCertPem;
+    caPem = ca.caPem;
   });
-  afterAll(() => rmSync(dir, { recursive: true, force: true }));
 
   async function tlsRequest(
     proxyUrl: string,
@@ -385,7 +358,7 @@ describe('NodeProxy: ended TLS for read hosts, with the per-sandbox leaf', () =>
   ) {
     const c = await connect(proxyUrl, connectTo);
     if (c.status !== 200) return { status: c.status, body: c.body };
-    const s = tls.connect({ socket: c.socket, servername: connectTo.split(':')[0], ca: cert });
+    const s = tls.connect({ socket: c.socket, servername: connectTo.split(':')[0], ca: caPem ?? tlsCa });
     return new Promise<{ status: number; body: string }>((resolve, reject) => {
       const req = http.request({ createConnection: () => s, method, path, headers: { host, ...headers } });
       req.on('response', (res) => {

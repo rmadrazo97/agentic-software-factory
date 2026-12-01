@@ -1,38 +1,504 @@
-// EnvoyRunner (plan-v0.6 §3.3 "Processes", V6-5): the `Proxy` that wiring uses. Per run it writes
-// the rendered config (`renderEnvoyJson`), the CA and the SDS secrets to a run folder (0700),
-// starts the pinned `envoy` (`DeployConfig.proxy.envoyBin`, checked against `envoyDigest`), waits
-// for both listeners, reports an unplanned exit through `onExit`, and reads denials with
-// `DenialReader`. Its host firewall note (no private, link-local, loopback or CGNAT destination
-// for the Envoy user) is request ahead-v06-egress §6: the config alone cannot refuse a listed name
-// that resolves to a private address. Wave-A placeholder: `start` throws `ProxyNotBuilt`, so no
-// run starts on it; `stop`, `list` and `denials` are empty and idempotent.
-import type { EgressPlan, ProxyDenial, ProxyHandle, Proxy as ProxySeam } from '@asf/seams';
-import { ProxyNotBuilt } from './not-built.js';
+// EnvoyRunner (plan-v0.6 §3.3 "Processes", V6-5): the `Proxy` wiring uses. Per run it
+// - refuses a plan that fails `planProblems` or an inject rule without a usable secret (every
+//   refusal at once, `ProxyRefused`), and refuses to start at all unless the host firewall for the
+//   Envoy user is in place (`host-firewall.ts`: the config alone cannot refuse a listed name that
+//   resolves to a private address) and the binary's sha256 is the pinned one;
+// - writes a run folder (0700) under `runRoot`: the rendered config (re-checked with
+//   `checkEnvoyConfig`), the per-sandbox CA's leaf and the inject secrets as SDS files (0600), an
+//   empty access log, `handle.json` (no secret) and `pid`;
+// - starts `envoy` as `runAs` with an empty environment, waits for both listeners, and reports an
+//   exit it did not ask for through `onExit` (once), then removes the folder;
+// - reads denials from the access log with `DenialReader`.
+// `list` and `stop` also see a run folder an earlier service process left (restart recovery and
+// the reaper, inv-55): a live Envoy whose command line names that folder's config is listed and
+// can be stopped; a folder whose Envoy is gone is removed, since it holds a key and secrets.
+import { type ChildProcess, spawn } from 'node:child_process';
+import { createHash, randomBytes } from 'node:crypto';
+import { createReadStream } from 'node:fs';
+import { chmod, chown, mkdir, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import net, { type AddressInfo, isIP } from 'node:net';
+import { join } from 'node:path';
+import {
+  EGRESS_PLAN_RULES,
+  type EgressPlan,
+  type ProxyDenial,
+  type ProxyHandle,
+  ProxyRefused,
+  type Proxy as ProxySeam,
+  type ProxySpec,
+  type Refusal,
+} from '@asf/seams';
+import { makeSandboxCa } from './ca.js';
+import { DenialReader } from './denials.js';
+import { type GuardResult, probeHostFirewall } from './host-firewall.js';
+import { planProblems } from './plan.js';
+import { envoyRunFiles, renderEnvoy } from './render.js';
+import { checkEnvoyConfig } from './validate.js';
 
 export interface EnvoyRunnerOptions {
-  /** The pinned binary and its `sha256:<hex>`. */
+  /** The pinned binary and its `sha256:<hex>` (`DeployConfig.proxy.envoyBin`, `envoyDigest`). */
   envoyBin: string;
   envoyDigest: string;
-  /** The address both listeners bind (`DeployConfig.proxy.listenHost`). */
+  /** The IPv4 address both listeners bind (`DeployConfig.proxy.listenHost`). */
   listenHost: string;
-  /** The seat listener's fixed port (`DeployConfig.proxy.seatPort`). */
+  /** The seat listener's fixed port (`DeployConfig.proxy.seatPort`). 0: any free port (tests). */
   seatPort: number;
-  /** Where run folders are made (0700 each). */
+  /** Where run folders are made (0700 each). Absolute. */
   runRoot: string;
+  /**
+   * The OS user Envoy runs as: the host firewall is keyed on its uid. Null: Envoy runs as this
+   * process's user, which the firewall cannot tell apart, so the default guard refuses.
+   */
+  runAs: { uid: number; gid: number } | null;
+  /**
+   * Checked once before the first start; a failure refuses every start. Default:
+   * `probeHostFirewall(runAs)`. Tests that have no firewall pass their own and say why.
+   */
+  guard?: () => Promise<GuardResult>;
+  /** How long both listeners may take to accept. Default 15 s. */
+  readyTimeoutMs?: number;
+  /** How long `stop` waits after SIGTERM before SIGKILL. Default 5 s. */
+  stopTimeoutMs?: number;
+  /** Test hook: the command that runs the binary (a fake Envoy under `node`). Default: the binary itself. */
+  launch?: (bin: string, args: string[]) => { command: string; args: string[] };
 }
+
+export type EnvoyRunnerErrorCode = 'unguarded' | 'digest-mismatch' | 'start-failed';
+
+/** A start that failed for a reason outside the plan. Its message never holds a secret. */
+export class EnvoyRunnerError extends Error {
+  override readonly name = 'EnvoyRunnerError';
+  constructor(
+    readonly code: EnvoyRunnerErrorCode,
+    message: string,
+  ) {
+    super(`envoy runner: ${code}: ${message}`);
+  }
+}
+
+interface Live {
+  handle: ProxyHandle;
+  runDir: string;
+  child: ChildProcess;
+  exited: Promise<void>;
+  stopping: boolean;
+  exitCbs: (() => void)[];
+  reader: DenialReader;
+}
+
+const ID_RE = /^envoy-[A-Za-z0-9._-]{1,80}-[0-9a-f]{8}$/;
+const DIGEST_RE = /^sha256:[0-9a-f]{64}$/;
+/** Denial counts kept after `stop`, for a `collect` that runs late. */
+const FINAL_DENIALS_KEPT = 64;
 
 export class EnvoyRunner implements ProxySeam {
   readonly adapter = 'envoy';
-  constructor(readonly opts: EnvoyRunnerOptions) {}
-  async start(_plan: EgressPlan, _secrets: Record<string, string>): Promise<ProxyHandle> {
-    throw new ProxyNotBuilt('envoy-runner');
+  private readonly live = new Map<string, Live>();
+  /** Run folders being set up by this process: `list` must not take them for leftovers. */
+  private readonly starting = new Set<string>();
+  private readonly finalDenials = new Map<string, ProxyDenial[]>();
+  private guardResult: Promise<GuardResult> | null = null;
+  private digestKey: string | null = null;
+
+  constructor(readonly opts: EnvoyRunnerOptions) {
+    if (!opts.runRoot.startsWith('/')) throw new EnvoyRunnerError('start-failed', 'runRoot must be absolute');
+    if (isIP(opts.listenHost) !== 4) throw new EnvoyRunnerError('start-failed', 'listenHost must be IPv4');
   }
-  async stop(_h: ProxyHandle): Promise<void> {}
-  async list(_runId?: string): Promise<ProxyHandle[]> {
-    return [];
+
+  async start(plan: EgressPlan, secrets: Record<string, string>): Promise<ProxyHandle> {
+    const problems: Refusal[] = planProblems(plan).map((p) => ({ rule: EGRESS_PLAN_RULES.badPlan, message: p }));
+    plan.sandbox.inject.forEach((r, i) => {
+      const s = secrets[r.secretRef];
+      if (typeof s !== 'string' || s.length === 0 || /[\r\n\0]/.test(s))
+        problems.push({ rule: EGRESS_PLAN_RULES.missingSecret, message: `inject[${i}]: no usable secret for its secretRef` });
+    });
+    if (problems.length > 0) throw new ProxyRefused(problems);
+
+    this.guardResult ??= (this.opts.guard ?? (() => this.defaultGuard()))();
+    const guard = await this.guardResult;
+    if (!guard.ok) {
+      this.guardResult = null; // checked again next time: the operator may have installed it since
+      throw new EnvoyRunnerError('unguarded', guard.reason);
+    }
+    await this.checkDigest();
+
+    const id = `envoy-${plan.runId}-${randomBytes(4).toString('hex')}`;
+    if (!ID_RE.test(id)) throw new ProxyRefused([{ rule: EGRESS_PLAN_RULES.badPlan, message: 'runId' }]);
+    // With its own user, Envoy must traverse the root to reach its folder, but not list it (0711).
+    const rootMode = this.opts.runAs ? 0o711 : 0o700;
+    await mkdir(this.opts.runRoot, { recursive: true, mode: rootMode });
+    await chmod(this.opts.runRoot, rootMode);
+    const runDir = join(this.opts.runRoot, id);
+    this.starting.add(id);
+    try {
+      await mkdir(runDir, { mode: 0o700 });
+      await chmod(runDir, 0o700);
+      return await this.launch(id, runDir, plan, secrets);
+    } catch (e) {
+      await rm(runDir, { recursive: true, force: true });
+      throw e;
+    } finally {
+      this.starting.delete(id);
+    }
   }
-  onExit(_h: ProxyHandle, _cb: () => void): void {}
-  async denials(_h: ProxyHandle): Promise<ProxyDenial[]> {
-    return [];
+
+  async stop(h: ProxyHandle): Promise<void> {
+    const l = this.live.get(h.id);
+    if (l) {
+      l.stopping = true;
+      this.keepFinal(h.id, await l.reader.read().catch(() => []));
+      await terminate(l.child, l.exited, this.opts.stopTimeoutMs ?? 5000);
+      this.live.delete(h.id);
+      await rm(l.runDir, { recursive: true, force: true });
+      return;
+    }
+    // A run folder an earlier process left.
+    if (!ID_RE.test(h.id)) return;
+    const runDir = join(this.opts.runRoot, h.id);
+    const pid = await this.livePid(runDir);
+    if (pid !== null) await killPid(pid, this.opts.stopTimeoutMs ?? 5000);
+    await rm(runDir, { recursive: true, force: true });
   }
+
+  async list(runId?: string): Promise<ProxyHandle[]> {
+    const out = new Map<string, ProxyHandle>();
+    for (const l of this.live.values()) out.set(l.handle.id, l.handle);
+    let names: string[] = [];
+    try {
+      names = await readdir(this.opts.runRoot);
+    } catch {}
+    for (const name of names) {
+      if (out.has(name) || this.starting.has(name) || !ID_RE.test(name)) continue;
+      const runDir = join(this.opts.runRoot, name);
+      const handle = await readHandle(runDir, name);
+      if (!handle) continue;
+      if ((await this.livePid(runDir)) === null) {
+        // Envoy is gone: the folder holds only a leaf key and secrets nobody serves.
+        await rm(runDir, { recursive: true, force: true });
+        continue;
+      }
+      out.set(name, handle);
+    }
+    return [...out.values()].filter((h) => runId === undefined || h.runId === runId);
+  }
+
+  onExit(h: ProxyHandle, cb: () => void): void {
+    this.live.get(h.id)?.exitCbs.push(cb);
+  }
+
+  async denials(h: ProxyHandle): Promise<ProxyDenial[]> {
+    const l = this.live.get(h.id);
+    if (l) return l.reader.read();
+    const kept = this.finalDenials.get(h.id);
+    if (kept) return kept.map((d) => ({ ...d }));
+    if (!ID_RE.test(h.id)) return [];
+    return new DenialReader({ path: envoyRunFiles(join(this.opts.runRoot, h.id)).accessLog }).read();
+  }
+
+  // ---- internals ----
+
+  private async defaultGuard(): Promise<GuardResult> {
+    if (!this.opts.runAs)
+      return { ok: false, reason: 'Envoy must run as its own user so the host firewall can tell it apart' };
+    if (this.opts.runAs.uid === 0) return { ok: false, reason: 'Envoy may not run as root' };
+    return probeHostFirewall(this.opts.runAs);
+  }
+
+  private async checkDigest(): Promise<void> {
+    const { envoyBin, envoyDigest } = this.opts;
+    if (!DIGEST_RE.test(envoyDigest)) throw new EnvoyRunnerError('digest-mismatch', 'envoyDigest is not sha256:<hex>');
+    let s: Awaited<ReturnType<typeof stat>>;
+    try {
+      s = await stat(envoyBin);
+    } catch {
+      throw new EnvoyRunnerError('start-failed', 'the Envoy binary is missing');
+    }
+    const key = `${s.dev}:${s.ino}:${s.size}:${s.mtimeMs}`;
+    if (this.digestKey === key) return;
+    const digest = `sha256:${await sha256File(envoyBin)}`;
+    if (digest !== envoyDigest) throw new EnvoyRunnerError('digest-mismatch', 'the Envoy binary is not the pinned one');
+    this.digestKey = key;
+  }
+
+  private async launch(
+    id: string,
+    runDir: string,
+    plan: EgressPlan,
+    secrets: Record<string, string>,
+  ): Promise<ProxyHandle> {
+    const files = envoyRunFiles(runDir);
+    const host = this.opts.listenHost;
+    const sandboxPort = await freePort(host);
+    const seatPort = plan.seat ? this.opts.seatPort || (await freePort(host)) : null;
+
+    // The per-sandbox CA, only when a read host needs TLS ended.
+    const readHosts = [...new Set([...plan.sandbox.mirrors, ...plan.sandbox.inject.map((r) => r.host)])];
+    let caPem = '';
+    const owned: string[] = [runDir];
+    if (readHosts.length > 0) {
+      const ca = await makeSandboxCa(readHosts);
+      caPem = ca.caPem;
+      await mkdir(join(runDir, 'sds'), { mode: 0o700 });
+      await chmod(join(runDir, 'sds'), 0o700);
+      owned.push(join(runDir, 'sds'));
+      await writeSecretFile(files.leafSds, leafSds(ca.leafCertPem, ca.leafKeyPem));
+      owned.push(files.leafSds);
+    }
+    for (const ref of [...new Set(plan.sandbox.inject.map((r) => r.secretRef))]) {
+      await writeSecretFile(files.secretSds(ref), genericSecretSds(ref, secrets[ref] ?? ''));
+      owned.push(files.secretSds(ref));
+    }
+
+    const config = renderEnvoy(plan, {
+      runDir,
+      sandboxListener: { address: host, port: sandboxPort },
+      seatListener: seatPort === null ? null : { address: host, port: seatPort },
+    });
+    const configProblems = checkEnvoyConfig(config, plan);
+    if (configProblems.length > 0)
+      throw new ProxyRefused(configProblems.map((message) => ({ rule: EGRESS_PLAN_RULES.badPlan, message })));
+    await writeSecretFile(files.config, `${JSON.stringify(config, null, 2)}\n`);
+    await writeSecretFile(files.accessLog, '');
+    owned.push(files.config, files.accessLog);
+
+    const handle: ProxyHandle = {
+      id,
+      runId: plan.runId,
+      sandbox: { url: `http://${host}:${sandboxPort}`, caPem } satisfies ProxySpec,
+      seat: seatPort === null ? null : { url: `http://${host}:${seatPort}`, caPem: '' },
+    };
+    await writeFile(join(runDir, 'handle.json'), `${JSON.stringify(handle)}\n`, { mode: 0o600 });
+
+    const runAs = this.opts.runAs;
+    if (runAs) for (const p of owned) await chown(p, runAs.uid, runAs.gid);
+
+    const args = [
+      '--config-path',
+      files.config,
+      '--mode',
+      'serve',
+      '--disable-hot-restart',
+      '--concurrency',
+      '2',
+      '--log-level',
+      'warn',
+    ];
+    const cmd = this.opts.launch?.(this.opts.envoyBin, args) ?? { command: this.opts.envoyBin, args };
+    const child = spawn(cmd.command, cmd.args, {
+      cwd: runDir,
+      env: {},
+      stdio: ['ignore', 'ignore', 'pipe'],
+      ...(runAs ? { uid: runAs.uid, gid: runAs.gid } : {}),
+    });
+    let stderr = '';
+    child.stderr?.on('data', (d: Buffer) => {
+      stderr = (stderr + d.toString('utf8')).slice(-2048);
+    });
+    const exited = new Promise<void>((resolve) => {
+      child.once('exit', () => resolve());
+      child.once('error', () => resolve());
+    });
+    const l: Live = {
+      handle,
+      runDir,
+      child,
+      exited,
+      stopping: false,
+      exitCbs: [],
+      reader: new DenialReader({ path: files.accessLog }),
+    };
+
+    const ready = await waitReady(
+      host,
+      [sandboxPort, ...(seatPort === null ? [] : [seatPort])],
+      exited,
+      this.opts.readyTimeoutMs ?? 15_000,
+    );
+    if (ready !== 'ready') {
+      await terminate(child, exited, 2000);
+      const detail = redact(stderr, Object.values(secrets)).trim().split('\n').slice(-3).join(' | ');
+      throw new EnvoyRunnerError(
+        'start-failed',
+        `${ready === 'exited' ? `envoy exited (${child.exitCode ?? child.signalCode})` : 'listeners not ready in time'}${detail ? `: ${detail}` : ''}`,
+      );
+    }
+    await writeFile(join(runDir, 'pid'), `${child.pid}\n`, { mode: 0o600 });
+
+    this.live.set(id, l);
+    void exited.then(async () => {
+      if (l.stopping) return;
+      // An exit nobody asked for: proxy loss (inv-47). Callbacks run once; the folder goes.
+      this.live.delete(id);
+      this.keepFinal(id, await l.reader.read().catch(() => []));
+      await rm(runDir, { recursive: true, force: true }).catch(() => {});
+      for (const cb of l.exitCbs.splice(0)) {
+        try {
+          cb();
+        } catch {}
+      }
+    });
+    return handle;
+  }
+
+  private keepFinal(id: string, d: ProxyDenial[]): void {
+    this.finalDenials.set(id, d);
+    while (this.finalDenials.size > FINAL_DENIALS_KEPT) {
+      const first = this.finalDenials.keys().next().value;
+      if (first === undefined) break;
+      this.finalDenials.delete(first);
+    }
+  }
+
+  /** The pid of a live Envoy serving this run folder's config, or null. */
+  private async livePid(runDir: string): Promise<number | null> {
+    let pid: number;
+    try {
+      pid = Number((await readFile(join(runDir, 'pid'), 'utf8')).trim());
+    } catch {
+      return null;
+    }
+    if (!Number.isInteger(pid) || pid <= 1) return null;
+    try {
+      // A pid can be reused: only a process whose argv names this folder's config is ours.
+      const argv = (await readFile(`/proc/${pid}/cmdline`, 'utf8')).split('\0');
+      return argv.includes(envoyRunFiles(runDir).config) ? pid : null;
+    } catch {
+      return null;
+    }
+  }
+}
+
+// ---- SDS files (JSON is YAML; Envoy reads a path_config_source by its extension) ----
+
+const SECRET_TYPE = 'type.googleapis.com/envoy.extensions.transport_sockets.tls.v3.Secret';
+
+/** The SDS file of the ended-TLS listener's certificate (`render.ts` names it `sandbox_leaf`). */
+export function leafSds(certPem: string, keyPem: string): string {
+  return `${JSON.stringify({
+    resources: [
+      {
+        '@type': SECRET_TYPE,
+        name: 'sandbox_leaf',
+        tls_certificate: { certificate_chain: { inline_string: certPem }, private_key: { inline_string: keyPem } },
+      },
+    ],
+  })}\n`;
+}
+
+/** The SDS file of one inject rule's secret (`render.ts` names it by its `secretRef`). */
+export function genericSecretSds(name: string, value: string): string {
+  return `${JSON.stringify({
+    resources: [{ '@type': SECRET_TYPE, name, generic_secret: { secret: { inline_string: value } } }],
+  })}\n`;
+}
+
+// ---- helpers ----
+
+async function writeSecretFile(path: string, text: string): Promise<void> {
+  await writeFile(path, text, { mode: 0o600, flag: 'wx' });
+  await chmod(path, 0o600);
+}
+
+async function readHandle(runDir: string, id: string): Promise<ProxyHandle | null> {
+  try {
+    const h = JSON.parse(await readFile(join(runDir, 'handle.json'), 'utf8')) as ProxyHandle;
+    if (h.id !== id || typeof h.runId !== 'string' || typeof h.sandbox?.url !== 'string') return null;
+    return { id: h.id, runId: h.runId, sandbox: h.sandbox, seat: h.seat ?? null };
+  } catch {
+    return null;
+  }
+}
+
+function sha256File(path: string): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const hash = createHash('sha256');
+    createReadStream(path)
+      .on('data', (d) => hash.update(d))
+      .on('error', reject)
+      .on('end', () => resolve(hash.digest('hex')));
+  });
+}
+
+async function freePort(host: string): Promise<number> {
+  const s = net.createServer();
+  await new Promise<void>((resolve, reject) => {
+    s.once('error', reject);
+    s.listen(0, host, resolve);
+  });
+  const { port } = s.address() as AddressInfo;
+  await new Promise<void>((resolve) => s.close(() => resolve()));
+  return port;
+}
+
+function canConnect(host: string, port: number): Promise<boolean> {
+  return new Promise((resolve) => {
+    const s = net.connect({ host, port });
+    const done = (ok: boolean) => {
+      s.destroy();
+      resolve(ok);
+    };
+    s.setTimeout(1000, () => done(false));
+    s.once('connect', () => done(true));
+    s.once('error', () => done(false));
+  });
+}
+
+async function waitReady(
+  host: string,
+  ports: number[],
+  exited: Promise<void>,
+  timeoutMs: number,
+): Promise<'ready' | 'exited' | 'timeout'> {
+  let gone = false;
+  void exited.then(() => {
+    gone = true;
+  });
+  const until = Date.now() + timeoutMs;
+  const pending = new Set(ports);
+  while (Date.now() < until) {
+    if (gone) return 'exited';
+    for (const p of [...pending]) if (await canConnect(host, p)) pending.delete(p);
+    if (pending.size === 0) return gone ? 'exited' : 'ready';
+    await new Promise((r) => setTimeout(r, 50));
+  }
+  return 'timeout';
+}
+
+async function terminate(child: ChildProcess, exited: Promise<void>, graceMs: number): Promise<void> {
+  if (child.exitCode !== null || child.signalCode !== null) return;
+  child.kill('SIGTERM');
+  const timer = new Promise<'late'>((r) => setTimeout(() => r('late'), graceMs).unref());
+  if ((await Promise.race([exited.then(() => 'done' as const), timer])) === 'late') {
+    child.kill('SIGKILL');
+    await exited;
+  }
+}
+
+async function killPid(pid: number, graceMs: number): Promise<void> {
+  const alive = () => {
+    try {
+      process.kill(pid, 0);
+      return true;
+    } catch {
+      return false;
+    }
+  };
+  try {
+    process.kill(pid, 'SIGTERM');
+  } catch {
+    return;
+  }
+  const until = Date.now() + graceMs;
+  while (alive() && Date.now() < until) await new Promise((r) => setTimeout(r, 50));
+  if (alive()) {
+    try {
+      process.kill(pid, 'SIGKILL');
+    } catch {}
+  }
+}
+
+function redact(text: string, secrets: string[]): string {
+  let out = text;
+  for (const s of secrets) if (s.length > 0) out = out.split(s).join('[redacted]');
+  return out;
 }

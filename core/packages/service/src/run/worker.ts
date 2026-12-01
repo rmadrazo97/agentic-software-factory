@@ -41,6 +41,7 @@ import { remainingBudgetMs } from './limits.js';
 import type { LiveSteps } from './live.js';
 import { failRun, publishRefusalReason } from './outcome.js';
 import { answersFor, wasParked } from './parked.js';
+import { SandboxStartRefused } from './places.js';
 import { AGENTS_MD_LINES_MAX, checkWriteScope } from './scope.js';
 
 type StartReady = Extract<StartCheckResult, { ok: true }>;
@@ -647,6 +648,13 @@ export class Worker {
         await failRun(ctx, run.id, 'interrupted');
         return 'ended';
       }
+      // v0.6: the isolation floor, the egress gate, the proxy and the sandbox's own refusals
+      // (`isolation-unavailable` with no KVM, decision 18) carry their exact check and reason.
+      if (err instanceof SandboxStartRefused) {
+        await this.logRefusal(run, err.startCheck, err.rules);
+        await failRun(ctx, run.id, err.reason);
+        return 'ended';
+      }
       if (err instanceof StartRefused) {
         await this.logRefusal(run, err.check, err.rules);
         await failRun(ctx, run.id, err.check === 'sandbox-refused' ? 'sandbox' : 'preflight');
@@ -656,7 +664,8 @@ export class Worker {
       await failRun(ctx, run.id, 'sandbox');
       return 'ended';
     }
-    // A kill cancelled the run and ended the step: nothing is published.
+    // A kill cancelled the run and ended the step, or (v0.6) its proxy was lost and the executor
+    // requeued or failed the run: nothing is published.
     if (res.killed) return 'ended';
     return res;
   }

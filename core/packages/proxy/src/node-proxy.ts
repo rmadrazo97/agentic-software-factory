@@ -1,11 +1,13 @@
 // NodeProxy: the test-only reference proxy (plan-v0.6 §3.3 "Processes", owner call 5). It reads the
 // same EgressPlan as `renderEnvoy` and applies the same rules, so suites can prove a deny where no
-// Envoy exists. It lives under `testing/`, which dependency-cruiser's `not-to-test` rule keeps out
-// of every shipped import, wiring included. It is not hardened for production traffic.
+// Envoy exists. Dependency-cruiser's `reference-proxy-test-only` rule keeps it out of every shipped
+// import, wiring included (it is exported only as `@asf/proxy/testing`). It is not hardened for
+// production traffic.
 //
 // What it mirrors from the rendered Envoy:
 // - sandbox listener: CONNECT `<tunnel|open>:443` is a byte tunnel; CONNECT `<mirror|inject>:443`
-//   ends TLS (with `endedTls`, the per-sandbox leaf) and routes the inner request by its Host;
+//   ends TLS (with `endedTls`: the per-sandbox leaf, `per-run` as EnvoyRunner makes it) and routes
+//   the inner request by its Host;
 //   everything else is 403. IP literals, other ports and unlisted names are 403.
 // - read hosts: mirrors GET/HEAD only, the sandbox's Authorization, Cookie and Proxy-Authorization
 //   removed; inject hosts only on a bound method and path prefix (first rule in plan order), the
@@ -32,6 +34,7 @@ import {
   type ProxySpec,
   type Refusal,
 } from '@asf/seams';
+import { makeSandboxCa } from './ca.js';
 import { hostProblem, isPublicIPv4, splitAuthority } from './hosts.js';
 import { planProblems } from './plan.js';
 import { MIRROR_METHODS, SANDBOX_CREDENTIAL_HEADERS } from './render.js';
@@ -52,8 +55,12 @@ export interface NodeProxyOptions {
   resolve?: (host: string) => Promise<string[]>;
   /** A TCP connection to a resolved address. Default: `net.connect`. Tests map test addresses to local servers. */
   dial?: (address: string, port: number) => Socket;
-  /** The per-sandbox leaf (SANs: every read host) and its CA. Without it, CONNECT to a read host is 403. */
-  endedTls?: { key: string; cert: string; caPem: string };
+  /**
+   * How TLS to a read host (mirror, inject) is ended. `per-run`: a fresh CA and leaf per started
+   * plan (`makeSandboxCa`, as EnvoyRunner does); its CA is the handle's `sandbox.caPem`. A fixed
+   * leaf and CA: tests. Absent: CONNECT to a read host is 403.
+   */
+  endedTls?: EndedTls | 'per-run';
   /** Whether a read host's upstream speaks TLS. Default true. */
   upstreamTls?: boolean;
   /** Extra trust for upstream TLS (tests). */
@@ -74,8 +81,15 @@ const HOP_BY_HOP = new Set([
   'host',
 ]);
 
+export interface EndedTls {
+  key: string;
+  cert: string;
+  caPem: string;
+}
+
 interface Running {
   handle: ProxyHandle;
+  endedTls: EndedTls | null;
   plan: EgressPlan;
   secrets: Record<string, string>;
   servers: http.Server[];
@@ -114,6 +128,7 @@ export class NodeProxy implements EgressProxy {
     const id = `np-${plan.runId}-${randomBytes(4).toString('hex')}`;
     const run: Running = {
       handle: { id, runId: plan.runId, sandbox: { url: '', caPem: '' }, seat: null },
+      endedTls: await this.endedTlsFor(plan),
       plan,
       secrets: { ...secrets },
       servers: [],
@@ -125,7 +140,7 @@ export class NodeProxy implements EgressProxy {
     };
     const host = this.opts.listenHost ?? '127.0.0.1';
     const sandbox = await this.listen(run, 'sandbox', host);
-    run.handle.sandbox = { url: `http://${host}:${sandbox}`, caPem: this.opts.endedTls?.caPem ?? '' };
+    run.handle.sandbox = { url: `http://${host}:${sandbox}`, caPem: run.endedTls?.caPem ?? '' };
     if (plan.seat) {
       const seat = await this.listen(run, 'seat', host);
       run.handle.seat = { url: `http://${host}:${seat}`, caPem: '' } satisfies ProxySpec;
@@ -169,6 +184,15 @@ export class NodeProxy implements EgressProxy {
   }
 
   // ---- internals ----
+
+  private async endedTlsFor(plan: EgressPlan): Promise<EndedTls | null> {
+    const o = this.opts.endedTls;
+    if (o !== 'per-run') return o ?? null;
+    const hosts = [...new Set([...plan.sandbox.mirrors, ...plan.sandbox.inject.map((r) => r.host)])];
+    if (hosts.length === 0) return null;
+    const ca = await makeSandboxCa(hosts);
+    return { key: ca.leafKeyPem, cert: ca.leafCertPem, caPem: ca.caPem };
+  }
 
   private async close(run: Running): Promise<void> {
     run.stopped = true;
@@ -260,7 +284,7 @@ export class NodeProxy implements EgressProxy {
     if (!target) return denyConnect(listener === 'seat' ? 'default' : this.deniedClass(run, host));
 
     if (target.readHost) {
-      const ended = this.opts.endedTls;
+      const ended = run.endedTls;
       if (!ended) return denyConnect(target.cls);
       this.record(
         run,

@@ -52,7 +52,7 @@ export class SandboxStartRefused extends StartRefused {
   constructor(
     readonly startCheck: Extract<StartCheck, 'sandbox-refused' | 'isolation-floor' | 'egress-open-private' | 'proxy-refused'>,
     rules: string[],
-    readonly reason: RunReason,
+    readonly reason: Exclude<RunReason, 'killed' | 'expired' | 'closed'>,
   ) {
     super('sandbox-refused', rules);
   }

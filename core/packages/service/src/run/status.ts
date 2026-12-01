@@ -6,6 +6,9 @@ import {
   ApiError,
   type Brief,
   type BriefView,
+  DELIVERED_ISOLATION,
+  type DeliveredIsolation,
+  EGRESS_ORDER,
   isAcceptableRoute,
   OPEN_ITEM_STATES,
   type OpenItemRow,
@@ -138,6 +141,7 @@ async function itemStatus(
           elapsedMs: Math.round(elapsedMs),
           attempts: run.attempts,
           ...autoMergeFields(run),
+          ...v06RunFields(run),
           ...(questions ? { questions } : {}),
           ...(run.controlPrNumber !== null
             ? {
@@ -191,8 +195,28 @@ async function itemRow(
       prUrl: run?.prNumber && repo ? prUrl(repo, run.prNumber) : null,
       updatedAt: item.updatedAt.toISOString(),
       ...v05ItemFields(item, run),
+      ...v06RunFields(run),
     },
   };
+}
+
+/**
+ * v0.6 §5: what the item's run was delivered (`isolation`, `egress`), how its harness was
+ * contained, and how many of its requests the proxy denied. Counts only: never a denied host
+ * (it is a destination a hostile run chose). All null with no run; a stored value outside the
+ * known set reads null (fail visible, never a false level).
+ */
+export function v06RunFields(
+  run: Pick<Run, 'isolationDelivered' | 'egressDelivered' | 'containment' | 'egressDenied'> | null,
+): Pick<OpenItemRow, 'isolation' | 'egress' | 'containment' | 'deniedEgress'> {
+  if (!run) return { isolation: null, egress: null, containment: null, deniedEgress: null };
+  const isolation = (DELIVERED_ISOLATION as readonly string[]).includes(run.isolationDelivered)
+    ? (run.isolationDelivered as DeliveredIsolation)
+    : null;
+  const egress = (EGRESS_ORDER as readonly string[]).includes(run.egressDelivered)
+    ? (run.egressDelivered as (typeof EGRESS_ORDER)[number])
+    : null;
+  return { isolation, egress, containment: run.containment ?? null, deniedEgress: run.egressDenied ?? 0 };
 }
 
 /**

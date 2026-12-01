@@ -161,7 +161,9 @@ export function sandboxGateRefusals(i: SandboxStartGateInput): GateRefusal[] {
   if (laneEgress >= EGRESS_ORDER.length || !Array.isArray(sb.allowHosts))
     out.push(refusal(over, G.badSandboxBlock, 'the lane sandbox block is not readable'));
   else {
-    if (laneEgress > rankOf(EGRESS_ORDER, ceilings.egress ?? 'none'))
+    // An unknown ceiling reads as `none` (the narrowest), so a typo never widens it.
+    const ceilingEgress = (EGRESS_ORDER as readonly string[]).indexOf(ceilings.egress ?? 'none');
+    if (laneEgress > Math.max(ceilingEgress, 0))
       out.push(refusal(over, G.egressOverCeiling, 'the lane egress is wider than the egress ceiling'));
     const allowed = new Set((Array.isArray(ceilings.allowHosts) ? ceilings.allowHosts : []).map(hostKey));
     if (sb.allowHosts.some((h) => !allowed.has(hostKey(h))))

@@ -111,7 +111,8 @@
       "id": "V6-8",
       "name": "Egress and gates",
       "wave": "B",
-      "status": "in-progress"
+      "status": "done",
+      "tests": 226
     },
     {
       "id": "V6-9",
