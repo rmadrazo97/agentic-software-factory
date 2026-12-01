@@ -18,21 +18,22 @@
 
 import type { Readable } from 'node:stream';
 import { Transform, type TransformCallback } from 'node:stream';
-import { pathSegments } from '@asf/api';
 import {
   type Delivered,
   type Egress,
   type ExecReq,
   type ExecRes,
   type ProxySpec,
+  pathSegments,
   type Refusal,
+  SANDBOX_CREATE_RULES,
   type Sandbox,
   SandboxError,
   type SandboxHandle,
   SandboxRefused,
+  type SeatListener,
   STEP_DIRS,
 } from '@asf/seams';
-import { SEAT_CREATE_RULES, type SeatListener } from './proposed-contract.js';
 
 const SECRET_MIN_LENGTH = 16;
 
@@ -65,14 +66,16 @@ function validSeat(seat: SeatListener): void {
 export function checkSandboxProxy(spec: ProxySpec | undefined, seat: SeatListener): Refusal[] {
   validSeat(seat);
   if (!spec) {
-    return [{ rule: SEAT_CREATE_RULES.proxyRequired, message: 'the microVM needs its sandbox listener as its proxy' }];
+    return [
+      { rule: SANDBOX_CREATE_RULES.proxyRequired, message: 'the microVM needs its sandbox listener as its proxy' },
+    ];
   }
   const ep = proxyEndpoint(spec.url);
   if (!ep) {
-    return [{ rule: SEAT_CREATE_RULES.badProxy, message: 'the sandbox proxy is not http(s)://host:port' }];
+    return [{ rule: SANDBOX_CREATE_RULES.badProxy, message: 'the sandbox proxy is not http(s)://host:port' }];
   }
   if (ep.port === seat.port) {
-    return [{ rule: SEAT_CREATE_RULES.seatListener, message: 'the sandbox proxy is the seat listener' }];
+    return [{ rule: SANDBOX_CREATE_RULES.seatListener, message: 'the sandbox proxy is the seat listener' }];
   }
   return [];
 }

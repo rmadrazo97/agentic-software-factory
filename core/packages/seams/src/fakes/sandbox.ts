@@ -1,6 +1,13 @@
 // FakeSandbox: a temp folder per step and a direct child process (plan §4). The executable
 // specification of the sandbox seam for tests; it passes `sandboxContract`.
 //
+// v0.6 (plan-v0.6 §5): it delivers `{vm, package-mirrors}` by default and records each create's
+// `opts.proxy` (`createLog`). Like the E2B adapter it adds nothing to an exec's environment (the
+// seam's "exactly the given environment"): the service puts the proxy variables in the step's
+// environment (`proxyEnvFor`). It is a local process and cannot close the network, so it declares
+// `boundary: 'simulated'`: the boundary group of `egressContract` is skipped on it, never passed
+// (inv-48).
+//
 // Like the runner, every exec ends by killing every process it left behind. The fake finds
 // them by working directory (any process whose cwd is inside the step folder), through
 // `/proc`, so it needs Linux; elsewhere it kills only the child's process group.
@@ -28,7 +35,17 @@ import { SandboxError, SandboxRefused } from '../errors.js';
 import { git } from '../git.js';
 import { EXEC_STDERR_CAP_BYTES, EXEC_STDOUT_CAP_BYTES, STEP_DIRS } from '../layout.js';
 import { readTar, type TarEntry, tarFromEntries } from '../tar.js';
-import type { Delivered, Egress, ExecReq, ExecRes, Refusal, Sandbox, SandboxHandle } from '../types.js';
+import type {
+  Boundary,
+  Delivered,
+  Egress,
+  ExecReq,
+  ExecRes,
+  ProxySpec,
+  Refusal,
+  Sandbox,
+  SandboxHandle,
+} from '../types.js';
 
 const ID_RE = /^[A-Za-z0-9-]+$/;
 
@@ -46,6 +63,8 @@ export interface FakeSandboxOptions {
 
 export class FakeSandbox implements Sandbox {
   readonly adapter = 'fake';
+  /** v0.6: a local process; the network is not closed (inv-48's boundary group skips). */
+  readonly boundary: Boundary = 'simulated';
   private root: string | null;
   private readonly live = new Map<string, Live>();
   private refuseNext: Refusal[] | null = null;
@@ -55,7 +74,7 @@ export class FakeSandbox implements Sandbox {
 
   constructor(private readonly opts: FakeSandboxOptions = {}) {
     this.root = opts.root ?? null;
-    this.delivered = opts.delivers ?? { isolation: 'poc-vm', egress: 'open' };
+    this.delivered = opts.delivers ?? { isolation: 'vm', egress: 'package-mirrors' };
   }
 
   delivers(): { isolation: Delivered; egress: Egress } {
@@ -79,7 +98,15 @@ export class FakeSandbox implements Sandbox {
     return this.root;
   }
 
-  async create(runId: string, stepId: string, _opts: { image?: string; size?: string }): Promise<SandboxHandle> {
+  /** Every `create` call's options, for assertions (inv-47: no create without a live proxy). */
+  readonly createLog: { runId: string; stepId: string; proxy: ProxySpec | null }[] = [];
+
+  async create(
+    runId: string,
+    stepId: string,
+    opts: { image?: string; size?: string; proxy?: ProxySpec },
+  ): Promise<SandboxHandle> {
+    this.createLog.push({ runId, stepId, proxy: opts.proxy ?? null });
     if (this.refuseNext) {
       const r = this.refuseNext;
       this.refuseNext = null;

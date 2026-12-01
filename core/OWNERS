@@ -46,6 +46,34 @@ packages/telemetry-otlp/**                      V4-2    full
 # v0.5 (plan-v0.5 §8): the two packages built ahead, and the service's raise module.
 packages/code-health/**                         V5-7    full
 packages/raise/**                               V5-6    full
+# v0.6 (plan-v0.6 §8): the three packages built ahead (`proxy` was `egress-envoy`), the new
+# service modules, the image. The seat box is deleted in v0.7 with the route.
+packages/sandbox-e2b/**                         V6-3    full
+packages/proxy/package.json                     WP-0a   full
+packages/proxy/tsconfig.json                    WP-0a   full
+packages/proxy/src/plan.ts                      V6-4    full
+packages/proxy/src/plan.test.ts                 V6-4    full
+packages/proxy/src/hosts.ts                     V6-4    full
+packages/proxy/src/render.ts                    V6-4    full
+packages/proxy/src/render.test.ts               V6-4    full
+packages/proxy/src/schema.ts                    V6-4    full
+packages/proxy/src/validate.ts                  V6-4    full
+packages/proxy/src/envoy-validate.test.ts       V6-4    full
+packages/proxy/src/testing/**                   V6-4    full
+packages/proxy/test/golden/**                   V6-4    full
+packages/proxy/src/ca.ts                        V6-5    full
+packages/proxy/src/envoy-runner.ts              V6-5    full
+packages/proxy/src/node-proxy.ts                V6-5    full
+packages/proxy/src/node-proxy.test.ts           V6-5    full
+packages/proxy/src/denials.ts                   V6-5    full
+packages/proxy/src/not-built.ts                 V6-5    full
+packages/proxy/src/contract.test.ts             V6-5    full
+packages/proxy/src/index.ts                     V6-5    full
+packages/seat-box/**                            V6-6    full
+packages/service/src/egress/**                  V6-8    full
+packages/service/src/reaper/**                  V6-9    full
+Dockerfile                                      V6-11   full
+compose.yaml                                    V6-11   full
 github/rulesets/*.json                          WP-5    full
 github/app-url.txt                              WP-5    full
 packs/core/**                                   WP-6    standard

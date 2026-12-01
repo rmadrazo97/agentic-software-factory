@@ -24,9 +24,7 @@
     "test": "vitest run --config ../../vitest.workspace.ts --project @asf/seat-box"
   },
   "dependencies": {
-    "@asf/api": "workspace:*",
-    "@asf/seams": "workspace:*",
-    "zod": "catalog:"
+    "@asf/seams": "workspace:*"
   },
   "devDependencies": {
     "@types/node": "catalog:",

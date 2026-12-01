@@ -8,11 +8,11 @@ import net, { type AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import tls from 'node:tls';
+import { type EgressPlan, type ProxyHandle, ProxyRefused } from '@asf/seams';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
-import { buildEgressPlan, isEgressPlan } from '../plan.js';
-import { type EgressPlan, type EgressPlanInput, type ProxyHandle, ProxyRefused } from '../proposed-contract.js';
-import { ACCESS_LOG_FIELDS, DENY_BODY } from '../schema.js';
 import { NodeProxy, type NodeProxyOptions, normalisePath } from './node-proxy.js';
+import { buildEgressPlan, type EgressPlanInput, isEgressPlan } from './plan.js';
+import { ACCESS_LOG_FIELDS, DENY_BODY } from './schema.js';
 
 const ECHO_IP = '93.184.216.34';
 const HTTP_IP = '151.101.0.1';

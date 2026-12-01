@@ -507,6 +507,28 @@ export const EXPORT_MAP = {
   'evidence.checked': null,
   'raise.closed': null,
   'automerge.report': null,
+  // v0.6 §5: all three leave as guardrails. A denial carries its (masked) host, port and class.
+  'egress.denied': {
+    span: 'event',
+    event: 'egress.denied',
+    ...EVENT_LEVELS['egress.denied'],
+    decision: 'column',
+    extras: { host: { data: 'host' }, port: { data: 'port' }, internal: { data: 'internal' } },
+  },
+  'sandbox.reaped': {
+    span: 'event',
+    event: 'tamper.signal',
+    ...EVENT_LEVELS['tamper.signal'],
+    decision: 'column',
+    extras: { signal: { value: 'orphan' }, component: { data: 'kind' } },
+  },
+  'proxy.lost': {
+    span: 'event',
+    event: 'tamper.signal',
+    ...EVENT_LEVELS['tamper.signal'],
+    decision: 'column',
+    extras: { signal: { value: 'proxy_stopped' } },
+  },
 } as const satisfies Record<LogEventName, ExportEntry>;
 
 function matches(

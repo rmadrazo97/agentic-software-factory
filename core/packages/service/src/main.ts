@@ -45,14 +45,15 @@ import {
   readApiToken,
   readSlackApiToken,
 } from './config.js';
-import type {
-  Module,
-  PackSource,
-  RunningService,
-  ServiceAdapters,
-  ServiceConfig,
-  ServiceContext,
-  ServiceLogger,
+import {
+  type Module,
+  notWiredSandboxParts,
+  type PackSource,
+  type RunningService,
+  type ServiceAdapters,
+  type ServiceConfig,
+  type ServiceContext,
+  type ServiceLogger,
 } from './context.js';
 import { createDoorAuthLog } from './door-auth-log.js';
 import { createHealth, type HealthProbe } from './health.js';
@@ -396,6 +397,10 @@ export async function startService(
       get raises() {
         return wired((p) => p.raises);
       },
+      // v0.6 (V6-0): placeholders until V6-11 wires the proxy, the seat box, egress and the reaper.
+      ...notWiredSandboxParts(),
+      ...(adapters.proxy ? { proxy: adapters.proxy } : {}),
+      ...(adapters.harnessHosts ? { harnessHosts: adapters.harnessHosts } : {}),
       // The catalogue's handlers in-process (§5 `ActionInvoker`); `accept` only from `cli`.
       invoker: {
         call<N extends ActionName>(n: N, input: ActionInput<N>, caller: InvokeCaller): Promise<ActionOutput<N>> {

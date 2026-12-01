@@ -36,7 +36,10 @@ import { PACK_REFUSALS } from './pack.js';
 import { EVIDENCE_STATES, PERSON_CLOSE_REASONS } from './raise.js';
 import {
   AUTO_MERGE_BLOCKERS,
+  CONTAINMENT,
+  DELIVERED_ISOLATION,
   DIGEST_NEEDS_YOU_MAX,
+  EGRESS_ORDER,
   HANDOVER_CHECKS,
   type HandoverCheck,
   ITEM_ORIGINS,
@@ -130,6 +133,20 @@ const V05StatusFields = {
   autoMergeBlockers: AutoMergeBlockersSchema.nullable().optional(),
 } as const;
 
+/**
+ * v0.6 §5: the sandbox fields `status` rows gain, from the item's run (null with no run).
+ * `isolation` and `egress` are what the run was delivered (`runs.isolation_delivered`,
+ * `egress_delivered`); `containment` null for a run before v0.6; `deniedEgress` the run's count of
+ * denied requests (`runs.egress_denied`). Never a denied host name. Optional only so an older
+ * service's answer parses; every v0.6 producer sets them.
+ */
+const V06StatusFields = {
+  isolation: z.enum(DELIVERED_ISOLATION).nullable().optional(),
+  egress: z.enum(EGRESS_ORDER).nullable().optional(),
+  containment: z.enum(CONTAINMENT).nullable().optional(),
+  deniedEgress: z.number().int().nonnegative().nullable().optional(),
+} as const;
+
 /** One open item, for `status` with no key (and the Slack door's state-change notices). */
 export const OpenItemRowSchema = z
   .object({
@@ -146,6 +163,7 @@ export const OpenItemRowSchema = z
     prUrl: url.nullable(),
     updatedAt: TimestampSchema,
     ...V05StatusFields,
+    ...V06StatusFields,
   })
   .strict();
 export type OpenItemRow = z.infer<typeof OpenItemRowSchema>;
@@ -654,6 +672,20 @@ export const DigestViewSchema = z
         message: 'would ≤ total, laterChanged ≤ would',
       })
       .optional(),
+    /**
+     * v0.6 §5: denied egress in the window (`store.deniedDigestRows`): requests refused, of those
+     * to an internal address, and the runs that had any. Counts only: never a host (Slack posts
+     * it). Optional only so an older service's answer parses.
+     */
+    deniedEgress: z
+      .object({
+        total: z.number().int().nonnegative(),
+        internal: z.number().int().nonnegative(),
+        runs: z.number().int().nonnegative(),
+      })
+      .strict()
+      .refine((d) => d.internal <= d.total && d.runs <= d.total, { message: 'internal ≤ total, runs ≤ total' })
+      .optional(),
   })
   .strict();
 export type DigestView = z.infer<typeof DigestViewSchema>;
@@ -880,6 +912,7 @@ export const ACTIONS = {
                */
               wouldAutoMerge: z.boolean().nullable().optional(),
               autoMergeBlockers: AutoMergeBlockersSchema.nullable().optional(),
+              ...V06StatusFields,
             })
             .strict()
             .nullable(),

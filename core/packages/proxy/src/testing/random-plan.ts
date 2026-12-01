@@ -1,7 +1,8 @@
 // Seeded random plans for the inv-53 property tests (no property-testing dependency: a small PRNG
 // is enough, and a failing seed is printed so a case can be replayed).
+
+import type { EgressPlan, InjectRule } from '@asf/seams';
 import { INJECT_METHODS } from '../plan.js';
-import type { EgressPlan, InjectRule } from '../proposed-contract.js';
 
 /** mulberry32: deterministic for a seed. */
 export function seededRandom(seed: number): () => number {

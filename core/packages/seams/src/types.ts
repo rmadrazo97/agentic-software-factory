@@ -9,10 +9,17 @@ export type { Repo, StepKind } from '@asf/api';
 // ---- sandbox (C4) ----
 
 export type Isolation = 'vm' | 'gvisor' | 'container';
-/** What an adapter delivers. `poc-vm` counts as none of the three (decision 55). */
+/**
+ * What an adapter delivers. `poc-vm` counts as none of the three (decision 55). v0.6: `poc-vm`
+ * stays until V6-12 deletes `sandbox-poc` (it must compile through waves A to D).
+ */
 export type Delivered = Isolation | 'poc-vm';
 export type Egress = 'none' | 'package-mirrors' | 'open';
 
+/**
+ * Where a sandbox (or the seat box) reaches its run's proxy: `http://<address>:<port>` with an
+ * explicit port and no credentials, and the per-sandbox CA (PEM; empty when no TLS is ended).
+ */
 export interface ProxySpec {
   url: string;
   caPem: string;
@@ -83,6 +90,88 @@ export interface Sandbox {
   list(runId?: string): Promise<SandboxHandle[]>;
 }
 
+/**
+ * v0.6 (plan-v0.6 §5): whether an adapter's network boundary is real. `simulated`: a local process
+ * (`FakeSandbox`, the fake E2B server) that cannot close the network; the boundary group of
+ * `egressContract` is then reported as skipped, never as passed (inv-48). Only `real` runs it.
+ */
+export type Boundary = 'real' | 'simulated';
+
+// ---- egress (C5, v0.6 plan §3.3, §5) ----
+
+/**
+ * One credential the proxy adds for one registered host (identity 3). Bound to `host`, the listed
+ * `methods` and requests whose normalised path starts with `pathPrefix`. `header` is the header the
+ * secret is written to (over any the sandbox sent); `secretRef` names the secret in `Proxy.start`'s
+ * map. The secret value is never in this record. Built and tested, never wired in v0.6
+ * (`INJECTION_MODE = 'off'`, inv-54): every service plan has `inject: []`.
+ */
+export interface InjectRule {
+  host: string;
+  methods: string[];
+  pathPrefix: string;
+  header: string;
+  secretRef: string;
+}
+
+/**
+ * What one run may reach, per listener (plan-v0.6 §3.3). Pure data from `buildEgressPlan`; the
+ * Envoy renderer and the reference proxy read only this. `sandbox` never holds a seat host and has
+ * no `passThrough` (inv-51); `seat` is null when the route has no seat box.
+ * - `mirrors`: TLS ended with the per-sandbox CA, `GET` and `HEAD` only, the sandbox's
+ *   `Authorization`, `Cookie` and `Proxy-Authorization` removed (security 4: read-only).
+ * - `tunnels`: `allowHosts`, a `CONNECT` tunnel to port 443, host match only.
+ * - `open`: a tunnel to 443 for any public host (only after the `open` gate); private, link-local
+ *   and metadata ranges are still denied after resolution.
+ * - `seat.passThrough`: the model and login hosts, on the seat listener only (decision 47).
+ * Everything else is a `403`, logged as a denial.
+ */
+export interface EgressPlan {
+  runId: string;
+  sandbox: { mirrors: string[]; tunnels: string[]; open: boolean; inject: InjectRule[] };
+  seat: { passThrough: string[] } | null;
+}
+
+/** A running proxy: the sandbox listener and (with a seat plan) the seat listener, two ports. */
+export interface ProxyHandle {
+  id: string;
+  runId: string;
+  sandbox: ProxySpec;
+  seat: ProxySpec | null;
+}
+
+/** One denied destination of a run and how often it was asked for. `host` is hostile data. */
+export interface ProxyDenial {
+  host: string;
+  port: number;
+  count: number;
+}
+
+/**
+ * The proxy seam (C5): one process per run with two listeners (plan-v0.6 §3.1, call 3). Invariants
+ * (`proxyContract`): default deny; mirrors read-only; an injected secret reaches only its rule and
+ * appears in no handle, log, denial or error (inv-52, inv-54); `stop` idempotent.
+ */
+export interface Proxy {
+  readonly adapter: string;
+  /** Throws `ProxyRefused` (every refusal at once) when the plan or a secret fails its checks. */
+  start(plan: EgressPlan, secrets: Record<string, string>): Promise<ProxyHandle>;
+  /** Idempotent. */
+  stop(h: ProxyHandle): Promise<void>;
+  /** Live proxies, of one run or all (the reaper and restart recovery). */
+  list(runId?: string): Promise<ProxyHandle[]>;
+  /** `cb` runs once when the proxy exits by itself (a crash); not after `stop`. */
+  onExit(h: ProxyHandle, cb: () => void): void;
+  denials(h: ProxyHandle): Promise<ProxyDenial[]>;
+}
+
+/** The seat listener as the seat box reaches it (`DeployConfig.proxy.seatPort`; inv-48). */
+export interface SeatListener {
+  /** The address the seat box reaches the listener on (an IP literal or a host name). */
+  host: string;
+  port: number;
+}
+
 // ---- harness (C4) ----
 
 export interface LaunchPlan {
@@ -138,6 +227,14 @@ export interface LaunchInput {
    * again on every call, so a fooled harness changes nothing.
    */
   raise?: boolean;
+  /**
+   * v0.6 §3.4 (inv-51): where the harness runs. `seat-box`: candidate A's step table
+   * (`SEAT_BOX_STEP_TOOLS`): an empty `--tools` list for every kind and `--allowedTools` of
+   * `factory` MCP tool IDs only (the kind's sandbox tools, `get_step_input`, and `raise` per the
+   * flag above). Absent or `sandbox`: `STEP_TOOLS`, the v0.5 in-sandbox path, until V6-12.
+   * `harnessSeatContract` checks it (V6-7 runs it on `harness-claude`).
+   */
+  harnessHost?: 'sandbox' | 'seat-box';
 }
 
 /**
@@ -149,12 +246,34 @@ export interface Harness {
   readonly type: string;
   /** Variables that refuse a start (`CLAUDE_CLEAR_LIST` for `claude-code`). */
   readonly clearList: readonly string[];
-  /** The harness version in the sandbox (`--version`). */
-  version(sb: Sandbox, h: SandboxHandle): Promise<string>;
+  /**
+   * The harness version where the harness runs (`--version`). v0.6 (plan-v0.6 §5): the harness is
+   * no longer in the `Sandbox`, so this runs on a `HarnessHost` (was `version(sb, h)`); the v0.5
+   * in-sandbox path passes `sandboxHarnessHost(sb, h)`.
+   */
+  version(host: HarnessHost, runId: string, stepId: string): Promise<string>;
   preflight(i: PreflightInput): Refusal[];
   launch(i: LaunchInput): LaunchPlan;
   /** Never throws: anything unparseable is `{ ok: false, errorCode: 'bad-output' }`. */
   parseResult(stdout: string): HarnessResult;
+}
+
+/**
+ * Where the harness binary runs (plan-v0.6 §3.4). Only `seat-box` is built in v0.6; `sandbox` is
+ * v0.7's (and the v0.5 in-VM path's bridge, `sandboxHarnessHost`).
+ *
+ * `exec` writes `plan.files` into the step's harness folder (`STEP_DIRS.harness`) first, then runs
+ * `plan.argv` with the step's worktree folder as cwd (in the seat box: an empty one), so the
+ * step-folder layout and `LaunchPlan` are unchanged. `kill` ends every process of the step and
+ * removes its folders, harness folder (and so the run token) included; it is idempotent and is also
+ * the normal end of a step. A running `exec` returns once `kill` has ended it.
+ */
+export interface HarnessHost {
+  readonly name: 'sandbox' | 'seat-box';
+  /** True where the owner's login is (the seat box; decision 47's exception row stays open). */
+  readonly holdsLogin: boolean;
+  exec(runId: string, stepId: string, plan: LaunchPlan, timeoutMs: number): Promise<ExecRes>;
+  kill(runId: string, stepId: string): Promise<void>;
 }
 
 // ---- forge (C9) ----
@@ -252,11 +371,22 @@ export interface Forge {
 
 // ---- model route (C10) ----
 
+/**
+ * What a route prepares for one run (plan-v0.6 §5; was `{ env; proxy? }`). `passThroughHosts`: the
+ * model and login hosts the harness needs, put on the seat listener only (`EgressPlan.seat`);
+ * `harnessHost`: where the harness runs (v0.6's `seat` route: `seat-box`).
+ */
+export interface RoutePrep {
+  env: Record<string, string>;
+  passThroughHosts: string[];
+  harnessHost: 'sandbox' | 'seat-box';
+}
+
 export interface ModelRoute {
   readonly name: string;
   /** False for `seat` (spend recorded as "seat, uncounted"). */
   readonly countsSpend: boolean;
-  prepare(run: { runId: string }): Promise<{ env: Record<string, string>; proxy?: ProxySpec }>;
+  prepare(run: { runId: string }): Promise<RoutePrep>;
 }
 
 // ---- telemetry (C11) ----

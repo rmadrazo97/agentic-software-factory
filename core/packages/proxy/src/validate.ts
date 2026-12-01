@@ -5,7 +5,7 @@ import { spawn } from 'node:child_process';
 import { constants } from 'node:fs';
 import { access } from 'node:fs/promises';
 import { delimiter, join } from 'node:path';
-import type { EgressPlan } from './proposed-contract.js';
+import type { EgressPlan } from '@asf/seams';
 import { injectorName, OPEN_DENY_AUTHORITY, SANDBOX_CREDENTIAL_HEADERS } from './render.js';
 import {
   DENY_STATUS,

@@ -9,7 +9,9 @@ ALLOWED='MIT;ISC;Apache-2.0;BSD-2-Clause;BSD-3-Clause;Unlicense'
 
 # Named exceptions, exact name@version, so any version change fails the gate until reviewed.
 # BlueOak-1.0.0 (permissive, OSI-approved) via node-pg-migrate -> glob. See core/.build/notes/0a.md.
-EXCEPTIONS='glob@13.0.7;lru-cache@11.5.4;minimatch@10.2.6;minipass@7.1.3;path-scurry@2.0.2'
+# 0BSD (public-domain equivalent, OSI-approved) via @peculiar/x509 -> tsyringe -> tslib (v0.6, the
+# per-sandbox CA in @asf/proxy). See core/.build/notes/V6-0.md.
+EXCEPTIONS='glob@13.0.7;lru-cache@11.5.4;minimatch@10.2.6;minipass@7.1.3;path-scurry@2.0.2;tslib@1.14.1'
 
 core_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 repo_dir="$(cd "$core_dir/.." && pwd)"

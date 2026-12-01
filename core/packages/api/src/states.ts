@@ -30,6 +30,16 @@ export const RUN_REASONS = [
   'expired',
   'killed',
   'closed',
+  /**
+   * v0.6 (plan-v0.6 §3.6, decision 18): the adapter could not deliver isolation (no usable KVM):
+   * the run fails closed before any harness start.
+   */
+  'isolation-unavailable',
+  /**
+   * v0.6 (plan-v0.6 §3.5, runtime 1): the run's proxy exited mid-step and v0.3's requeue attempts
+   * ran out (until then a proxy loss requeues the run).
+   */
+  'proxy-lost',
 ] as const;
 export type RunReason = (typeof RUN_REASONS)[number];
 
@@ -325,3 +335,65 @@ export type AutoMergeBlocker = (typeof AUTO_MERGE_BLOCKERS)[number];
 /** Where `autoMergeReport` ran (3.6): when the tier was chosen, and again at merge. */
 export const AUTO_MERGE_REPORT_POINTS = ['tier', 'merge'] as const;
 export type AutoMergeReportPoint = (typeof AUTO_MERGE_REPORT_POINTS)[number];
+
+// ---- v0.6 (plan-v0.6 §3.4, §3.6, §5): sandbox and egress ----
+
+/**
+ * How a run's harness is contained (`runs.containment`). `candidate-a` (v0.6, the `seat` route):
+ * the harness runs in the seat box with no built-in tools, agent commands in the microVM through
+ * the four run-token tools. `in-sandbox` (v0.7): the harness runs inside the microVM.
+ */
+export const CONTAINMENT = ['candidate-a', 'in-sandbox'] as const;
+export type Containment = (typeof CONTAINMENT)[number];
+
+/**
+ * Isolation levels, strongest first (3.6). Policies combine by min (the strongest ceiling wins);
+ * a Runner may not be weaker than its ceiling; a run starts only when what the adapter delivers is
+ * at least as strong as the Runner. `poc-vm` is none of them (decision 55): it ranks below all.
+ */
+export const ISOLATION_ORDER = ['vm', 'gvisor', 'container'] as const;
+export type IsolationLevelName = (typeof ISOLATION_ORDER)[number];
+/** What an adapter may report it delivers (`runs.isolation_delivered`): `poc-vm` until V6-12. */
+export const DELIVERED_ISOLATION = [...ISOLATION_ORDER, 'poc-vm'] as const;
+export type DeliveredIsolation = (typeof DELIVERED_ISOLATION)[number];
+
+/**
+ * The rank of an isolation value: 0 for `vm` (strongest) up to 2 for `container`. Anything else
+ * (`poc-vm`, an unknown value) ranks `ISOLATION_ORDER.length`: weaker than every level, so a
+ * comparison with it fails closed.
+ */
+export function isolationRank(i: string): number {
+  const r = (ISOLATION_ORDER as readonly string[]).indexOf(i);
+  return r < 0 ? ISOLATION_ORDER.length : r;
+}
+
+/**
+ * True when `delivered` is at least as strong as `required` (`rank(delivered) ≤ rank(required)`).
+ * An unknown `required` is read as `vm` (the strongest), so a typo never weakens a floor.
+ */
+export function isolationSatisfies(delivered: string, required: string): boolean {
+  const need = (ISOLATION_ORDER as readonly string[]).includes(required) ? isolationRank(required) : 0;
+  return isolationRank(delivered) <= need;
+}
+
+/**
+ * Egress levels, narrowest first. Policies combine to the narrowest; `open` needs the gate of 3.6
+ * (no private repo, no credential, both facts known).
+ */
+export const EGRESS_ORDER = ['none', 'package-mirrors', 'open'] as const;
+
+/**
+ * Credential injection at the proxy stays off until spike ID-1 passes (decision L4, inv-54). A
+ * constant with no config field, environment variable or flag behind it, as v0.5's
+ * `AUTO_MERGE_MODE`: v0.7 changes it by a human-merged pull request. While it is `off`,
+ * `buildEgressPlan` refuses every inject rule and the service passes `inject: []` and `{}` secrets.
+ */
+export const INJECTION_MODE = 'off' as const;
+export type InjectionMode = typeof INJECTION_MODE;
+
+/** What the reaper removed (`sandbox.reaped { kind }`, runtime 7). */
+export const REAPED_KINDS = ['sandbox', 'proxy'] as const;
+export type ReapedKind = (typeof REAPED_KINDS)[number];
+
+/** v0.6 §3.5: the reaper's sweep period (it also sweeps once at start). */
+export const REAPER_INTERVAL_MS = 2 * 60 * 1000;

@@ -1,6 +1,7 @@
 // The MCP door's contract with the service (plan §10). `@asf/mcp` (WP-9) is a transport: it
 // checks the bearer token's kind and form, then asks the service for the input. The service
 // (WP-12) implements `StepInputSource`; wiring (WP-10) starts the door with it.
+import { z } from 'zod';
 import type { ActionInput, ActionName, ActionOutput } from './actions.js';
 import type { DoorKind } from './door.js';
 import type { DoorAuthOutcome } from './events.js';
@@ -131,6 +132,127 @@ export interface McpDoorOptions {
    * service answers only for a running `build` or `fix` step.
    */
   raises?: RaiseSink;
+  /**
+   * v0.6 §5 (3.4): the four sandbox tools' sink (`sh`, `read`, `write`, `edit`). Absent: the tools
+   * are not listed. Served on `/mcp` to run tokens only (never `/session`, never an OAuth owner
+   * session): the door checks the token's kind and form, hashes it (`hashRunToken`) and passes the
+   * raw arguments; the sink validates them again and decides everything else from the token's step.
+   */
+  tools?: SandboxToolSink;
+}
+
+// ---- v0.6 (plan-v0.6 §3.4, §5; request ahead-v06-seatbox 2): the four sandbox tools ----
+
+/** Longest `sh` call, and the default when none is given. */
+export const SH_TIMEOUT_MAX_S = 600;
+export const SH_TIMEOUT_DEFAULT_S = 120;
+/** Largest file `read` returns, `write` accepts and `edit` works on. */
+export const FILE_MAX_BYTES = 256 * 1024;
+/** `sh` output returned to the model; longer output is cut (flagged), never an error. */
+export const SH_STDOUT_MAX_BYTES = 256 * 1024;
+export const SH_STDERR_MAX_BYTES = 64 * 1024;
+/** `sh` argv limits: words, and bytes over all words. */
+export const SH_ARGV_MAX_WORDS = 256;
+export const SH_ARGV_MAX_BYTES = 64 * 1024;
+/** Longest path a tool accepts, in bytes. */
+export const TOOL_PATH_MAX_BYTES = 1024;
+
+const toolPath = z.string().min(1).max(TOOL_PATH_MAX_BYTES);
+
+/**
+ * `sh`: one argv, run in the run's microVM. No shell string: the argv is the program and its words
+ * (a word may name a shell; inside the microVM that is the agent's own business). No environment
+ * field: the environment is the step's, fixed by the service.
+ */
+export const ShInputSchema = z
+  .object({
+    argv: z.array(z.string()).min(1).max(SH_ARGV_MAX_WORDS),
+    /** Relative to the worktree; default the worktree itself. */
+    cwd: toolPath.optional(),
+    stdin: z.string().max(FILE_MAX_BYTES).optional(),
+    timeoutS: z.number().int().min(1).max(SH_TIMEOUT_MAX_S).optional(),
+  })
+  .strict();
+export const ReadInputSchema = z
+  .object({ path: toolPath, offset: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER).optional() })
+  .strict();
+export const WriteInputSchema = z.object({ path: toolPath, content: z.string() }).strict();
+export const EditInputSchema = z
+  .object({ path: toolPath, oldText: z.string().min(1), newText: z.string(), replaceAll: z.boolean().optional() })
+  .strict();
+
+export type ShInput = z.infer<typeof ShInputSchema>;
+export type ReadInput = z.infer<typeof ReadInputSchema>;
+export type WriteInput = z.infer<typeof WriteInputSchema>;
+export type EditInput = z.infer<typeof EditInputSchema>;
+
+/** The input schema of each sandbox tool, by name (the door lists them; the sink parses again). */
+export const SANDBOX_TOOL_INPUT_SCHEMAS = {
+  sh: ShInputSchema,
+  read: ReadInputSchema,
+  write: WriteInputSchema,
+  edit: EditInputSchema,
+} as const;
+
+export interface ShOutput {
+  /** Null when a signal or the timeout ended the command. */
+  exitCode: number | null;
+  timedOut: boolean;
+  stdout: string;
+  stderr: string;
+  stdoutCut: boolean;
+  stderrCut: boolean;
+}
+export interface ReadOutput {
+  content: string;
+  /** UTF-8 bytes of `content`. */
+  bytes: number;
+  /** The file holds more than was returned. */
+  cut: boolean;
+}
+export interface WriteOutput {
+  bytes: number;
+}
+export interface EditOutput {
+  replacements: number;
+}
+
+/** Refusal codes of the sandbox tools; the MCP door answers `refused: <code>` and nothing more. */
+export const SANDBOX_TOOL_REFUSALS = [
+  /** No running step holds this token (wrong token, a session token, an ended step). */
+  'not-running',
+  /** The step kind may not call this tool (`verify` calling `sh`). */
+  'not-allowed',
+  'bad-input',
+  /** Not a plain relative path inside the worktree (`..`, absolute, control characters, `.git`). */
+  'bad-path',
+  /** A symlink on the path leaves the worktree. */
+  'outside-worktree',
+  'not-found',
+  'too-large',
+  /** `edit` on a file that is not valid UTF-8 text. */
+  'not-text',
+  'no-match',
+  'not-unique',
+  /** The sandbox failed (not the caller's fault); no detail is given. */
+  'unavailable',
+] as const;
+export type SandboxToolRefusal = (typeof SANDBOX_TOOL_REFUSALS)[number];
+
+export type ToolResult<T> = { ok: true; value: T } | { ok: false; refusal: SandboxToolRefusal };
+
+/**
+ * What the MCP door calls for the four tools (plan-v0.6 §5: `SandboxToolSink.{sh, read, write,
+ * edit}(tokenHash, input)`). `tokenHash` is the SHA-256 hex of the bearer run token the door
+ * already checked for kind and form; `input` is the raw tool arguments (validated again here).
+ * The sink resolves token → running step → its microVM handle, checks `SANDBOX_TOOLS_BY_KIND`,
+ * and **never throws**: a failure is a refusal code (inv-56).
+ */
+export interface SandboxToolSink {
+  sh(tokenHash: string, input: unknown): Promise<ToolResult<ShOutput>>;
+  read(tokenHash: string, input: unknown): Promise<ToolResult<ReadOutput>>;
+  write(tokenHash: string, input: unknown): Promise<ToolResult<WriteOutput>>;
+  edit(tokenHash: string, input: unknown): Promise<ToolResult<EditOutput>>;
 }
 
 /** v0.3 §3.6: the endpoint the launcher's `--mcp-config` names. It lists only tools with `readOnlyHint`. */

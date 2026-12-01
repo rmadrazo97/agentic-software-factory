@@ -5,15 +5,14 @@
 //   the microVM   the worktree; agent commands, through the four tools only; no login, no token
 //   the seat box  the owner's login and the harness folder (run token); no worktree
 // `createSeatBox` wires both and is the only way the service should use this package.
-import { hashRunToken } from '@asf/api';
-import type { Sandbox, SandboxHandle, StepKind } from '@asf/seams';
+
+import type { Sandbox, SandboxHandle, SeatListener, StepKind } from '@asf/seams';
+import { hashRunToken } from '@asf/seams';
 import { SeatBoxHarnessHost } from './harness-host.js';
-import type { SeatListener } from './proposed-contract.js';
 import { mentionsSeatListener, SeatGuardedSandbox } from './seat-isolation.js';
 import { SandboxTools } from './tools.js';
 
 export { SeatBoxHarnessHost, type SeatBoxHostOptions } from './harness-host.js';
-export * from './proposed-contract.js';
 export {
   checkSandboxProxy,
   isProxyVar,

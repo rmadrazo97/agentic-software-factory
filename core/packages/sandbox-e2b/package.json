@@ -28,6 +28,7 @@
     "@asf/seams": "workspace:*"
   },
   "devDependencies": {
+    "@asf/proxy": "workspace:*",
     "@types/node": "catalog:",
     "typescript": "catalog:",
     "vitest": "catalog:"

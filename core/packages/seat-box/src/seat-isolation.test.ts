@@ -1,9 +1,15 @@
-import { generateRunToken } from '@asf/api';
-import { SandboxError, SandboxRefused, STEP_DIRS, tarFromFiles } from '@asf/seams';
+import {
+  generateRunToken,
+  SANDBOX_CREATE_RULES,
+  SandboxError,
+  SandboxRefused,
+  type SeatListener,
+  STEP_DIRS,
+  tarFromFiles,
+} from '@asf/seams';
 import { sandboxContract } from '@asf/seams/contract';
 import { FakeSandbox } from '@asf/seams/fakes';
 import { afterEach, describe, expect, it } from 'vitest';
-import { SEAT_CREATE_RULES, type SeatListener } from './proposed-contract.js';
 import {
   checkSandboxProxy,
   isProxyVar,
@@ -24,15 +30,19 @@ describe('checkSandboxProxy (inv-48: the microVM never gets the seat listener)',
   });
 
   it.each([
-    ['missing', undefined, SEAT_CREATE_RULES.proxyRequired],
-    ['the seat listener', { url: 'http://10.0.2.2:7470', caPem: '' }, SEAT_CREATE_RULES.seatListener],
-    ['the seat port on another address', { url: 'http://192.168.5.2:7470', caPem: '' }, SEAT_CREATE_RULES.seatListener],
-    ['the seat port, https', { url: 'https://proxy.internal:7470/', caPem: '' }, SEAT_CREATE_RULES.seatListener],
-    ['no explicit port', { url: 'http://10.0.2.2', caPem: '' }, SEAT_CREATE_RULES.badProxy],
-    ['credentials', { url: 'http://u:p@10.0.2.2:7471', caPem: '' }, SEAT_CREATE_RULES.badProxy],
-    ['socks', { url: 'socks5://10.0.2.2:7471', caPem: '' }, SEAT_CREATE_RULES.badProxy],
-    ['a path', { url: 'http://10.0.2.2:7471/x', caPem: '' }, SEAT_CREATE_RULES.badProxy],
-    ['garbage', { url: 'not a url', caPem: '' }, SEAT_CREATE_RULES.badProxy],
+    ['missing', undefined, SANDBOX_CREATE_RULES.proxyRequired],
+    ['the seat listener', { url: 'http://10.0.2.2:7470', caPem: '' }, SANDBOX_CREATE_RULES.seatListener],
+    [
+      'the seat port on another address',
+      { url: 'http://192.168.5.2:7470', caPem: '' },
+      SANDBOX_CREATE_RULES.seatListener,
+    ],
+    ['the seat port, https', { url: 'https://proxy.internal:7470/', caPem: '' }, SANDBOX_CREATE_RULES.seatListener],
+    ['no explicit port', { url: 'http://10.0.2.2', caPem: '' }, SANDBOX_CREATE_RULES.badProxy],
+    ['credentials', { url: 'http://u:p@10.0.2.2:7471', caPem: '' }, SANDBOX_CREATE_RULES.badProxy],
+    ['socks', { url: 'socks5://10.0.2.2:7471', caPem: '' }, SANDBOX_CREATE_RULES.badProxy],
+    ['a path', { url: 'http://10.0.2.2:7471/x', caPem: '' }, SANDBOX_CREATE_RULES.badProxy],
+    ['garbage', { url: 'not a url', caPem: '' }, SANDBOX_CREATE_RULES.badProxy],
   ])('refuses %s', (_n, spec, rule) => {
     expect(checkSandboxProxy(spec, SEAT).map((r) => r.rule)).toEqual([rule]);
   });
@@ -171,5 +181,6 @@ describe('SeatGuardedSandbox', () => {
 sandboxContract('SeatGuardedSandbox over FakeSandbox', async () => {
   const fake = new FakeSandbox();
   const sandbox = new WithProxy(new SeatGuardedSandbox(fake, { seat: SEAT }), SANDBOX_PROXY);
-  return { sandbox, pathOf: (h) => fake.pathOf(h), cleanup: () => fake.cleanup() };
+  // v0.6 (V6-0): FakeSandbox cannot close the network: the escape case is skipped, never passed.
+  return { sandbox, pathOf: (h) => fake.pathOf(h), boundary: fake.boundary, cleanup: () => fake.cleanup() };
 });

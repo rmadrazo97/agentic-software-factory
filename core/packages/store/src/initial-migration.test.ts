@@ -144,6 +144,7 @@ describe.skipIf(!baseUrl)('initial migration', () => {
       expect(tables.rows.map((r) => r.table_name)).toEqual([
         'app_checks',
         'briefs',
+        'egress_denials',
         'factory_state',
         // v0.4 (plan-v0.4 §6) and v0.5 (plan-v0.5 §6): the two tables added since v0.1.
         'person_ids',

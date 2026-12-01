@@ -35,6 +35,11 @@
 //   ........................................................ V5-6 (raise/, run/)
 //   Gates.autoMergeReport and its two call points ........... V5-7 (gates/, review/)
 //   wiring `raises`, the evidence and expiry ticks, the door's `raises`  V5-11 (wiring.ts, main.ts, loop.ts)
+//
+// v0.6 (plan-v0.6 §5), wave B:
+//   EgressModule (`plan`, `collect`), the `open` and isolation-floor gates ... V6-8 (egress/, gates/)
+//   Reaper, the step order with proxy and harness host, proxy loss .......... V6-9 (reaper/, run/)
+//   wiring `proxy`, `harnessHosts`, `egress`, `reaper`, the reaper timer ..... V6-11 (wiring.ts, main.ts, loop.ts)
 import type { Readable } from 'node:stream';
 import {
   type ActionInput,
@@ -43,9 +48,11 @@ import {
   type Actor,
   type AutoMergeBlocker,
   type CorePack,
+  type DeployConfig,
   type DigestView,
   type DoorKind,
   type EffectiveConfig,
+  type EffectiveLane,
   FORBIDDEN_PATHS,
   type HandoverCheck,
   type HttpActionName,
@@ -72,7 +79,22 @@ import {
   type Store,
   type TierReason,
 } from '@asf/api';
-import type { Clock, Forge, Harness, HarnessResult, ModelRoute, Pr, Sandbox, Telemetry } from '@asf/seams';
+import type {
+  Clock,
+  EgressPlan,
+  Forge,
+  Harness,
+  HarnessHost,
+  HarnessResult,
+  ModelRoute,
+  Pr,
+  ProxyHandle,
+  Proxy as ProxySeam,
+  Refusal,
+  RoutePrep,
+  Sandbox,
+  Telemetry,
+} from '@asf/seams';
 
 export type { ActionInvoker, InvokeCaller } from '@asf/api';
 
@@ -142,6 +164,13 @@ export interface ServiceConfig {
    * shown, stored or put in a run's environment (invariant 33). Absent: export off.
    */
   telemetry?: { enabled: boolean; environment?: 'production' | 'pilot' | 'local' };
+  /**
+   * v0.6 §5: the sandbox adapter and the proxy (E2B Embed, the pinned Envoy, the seat port, the
+   * mirrors). Paths and pins only, never a secret. Absent (a v0.5 config): no sandbox and no proxy
+   * are configured, so a v0.6 run fails closed (`isolation-unavailable`, `proxy-required`); V6-11
+   * parses it from `service.yaml`.
+   */
+  deploy?: DeployConfig;
 }
 
 /** The applied `.factory/` (WP-10 `apply.ts`). Every reader fails closed on `null`. */
@@ -240,7 +269,11 @@ export type ModuleName =
   | 'recovery'
   | 'onboard'
   | 'observe'
-  | 'raise';
+  | 'raise'
+  // v0.6: `egress` (V6-8: the plan and the denial collector; no action, no tick) and `reaper`
+  // (V6-9: its sweep runs at start and every `REAPER_INTERVAL_MS`, apart from the loop, V6-11).
+  | 'egress'
+  | 'reaper';
 
 /** A service module (WP-10..14 each export one). `tick` runs from the loop, one at a time, never concurrently with itself. */
 export interface Module {
@@ -652,7 +685,11 @@ export type WirablePart =
   | 'exporter'
   | 'digests'
   | 'retention'
-  | 'raises';
+  | 'raises'
+  // v0.6.
+  | 'proxy'
+  | 'egress'
+  | 'reaper';
 
 /** A service part that is not wired yet. Every call fails, so a caller fails closed. */
 export class NotWired extends Error {
@@ -853,6 +890,91 @@ export function notWiredRaiseParts(): Pick<ServiceContext, 'raises'> {
   };
 }
 
+// ---- v0.6: sandbox and egress (plan-v0.6 §3.3 to §3.6, §5) ----
+
+/**
+ * One repository a run mounts, and whether it is private. `null`: unknown (unreadable), which the
+ * `open` gate reads as private (fail closed, inv-52).
+ */
+export interface RepoFacts {
+  repo: Repo;
+  private: boolean | null;
+}
+
+/** `EgressModule.plan`'s input. */
+export interface EgressPlanRequest {
+  runId: string;
+  lane: EffectiveLane;
+  route: RoutePrep;
+  repos: readonly RepoFacts[];
+  /**
+   * The credential names the app lists (`apps.<app>.credentials`, v0.8); `null`: unknown. Any
+   * credential, or null, refuses `open` (3.6). Always `[]` in v0.6 configurations.
+   */
+  appCredentials: readonly string[] | null;
+  deploy: DeployConfig;
+}
+
+/**
+ * V6-8 (`egress/`, `createEgress(ctx)`): the run's egress.
+ * - `plan`: pure. Runs the gates of 3.6 first, as refusals with `START_CHECKS` codes
+ *   (`egress-open-private` when `lane.sandbox.egress` is `open` and a repo is private or unknown, or
+ *   the app lists a credential or that is unknown), then `buildEgressPlan` (`@asf/proxy`) over the
+ *   lane's `sandbox` (absent: `DEFAULT_EFFECTIVE_SANDBOX`), `deploy.sandbox.mirrors` and, when
+ *   `route.harnessHost` is `seat-box`, `route.passThroughHosts` (else no seat plan). `inject` is
+ *   always `[]` (`INJECTION_MODE`, inv-54); the model and login hosts appear only under `seat`.
+ * - `collect`: reads `proxy.denials(h)`, labels each host (`deniedHostLabel`), marks `internal`
+ *   destinations (the service, Postgres, the host, the metadata address, other sandboxes) and
+ *   stores the new counts with `store.addDenials`. **Never throws** (a failure is logged and
+ *   retried on the next call); nothing is killed (security).
+ */
+export interface EgressModule {
+  plan(i: EgressPlanRequest): EgressPlan | Refusal[];
+  collect(h: ProxyHandle, runId: string): Promise<void>;
+}
+
+/**
+ * V6-9 (`reaper/`): one sweep (runtime 7, inv-55). Lists `sandbox.list()` and `proxy.list()`,
+ * compares them with `store.liveSteps()` and destroys every sandbox and stops every proxy that no
+ * `running` step owns, writing `sandbox.reaped {kind}` for each. A live step's pair is untouched.
+ * An unreadable store reaps nothing (fail closed: it never guesses ownership).
+ */
+export interface Reaper {
+  sweep(): Promise<{ sandboxes: number; proxies: number }>;
+}
+
+/**
+ * Where a step's harness can run (3.4): `seat-box` on the `seat` route (candidate A), `sandbox`
+ * in v0.7. A missing host fails the step closed. Wiring (V6-11) builds the seat box's from
+ * `@asf/seat-box`'s `createSeatBox(...).host`.
+ */
+export type HarnessHosts = Readonly<Partial<Record<HarnessHost['name'], HarnessHost>>>;
+
+/**
+ * Placeholders for the four v0.6 parts until V6-11 wires the real ones (and for test contexts that
+ * do not use them). `proxy.start` rejects `NotWired`, so no v0.6 step can start; `stop`, `list` and
+ * `denials` are empty and idempotent. No harness host. `egress.plan` refuses every run
+ * (`proxy-refused`); `collect` does nothing (it never throws). The reaper reaps nothing.
+ */
+export function notWiredSandboxParts(): Pick<ServiceContext, 'proxy' | 'harnessHosts' | 'egress' | 'reaper'> {
+  return {
+    proxy: {
+      adapter: 'not-wired',
+      start: () => Promise.reject(new NotWired('proxy')),
+      stop: async () => {},
+      list: async () => [],
+      onExit: () => {},
+      denials: async () => [],
+    },
+    harnessHosts: {},
+    egress: {
+      plan: () => [{ rule: 'proxy-refused', message: 'egress is not wired' }],
+      collect: async () => {},
+    },
+    reaper: { sweep: async () => ({ sandboxes: 0, proxies: 0 }) },
+  };
+}
+
 // ---- health (WP-10) ----
 
 export type FactoryHealth = Extract<ActionOutput<'status'>, { kind: 'factory' }>['health'];
@@ -929,6 +1051,14 @@ export interface ServiceContext {
   readonly retention: Retention;
   /** v0.5: agent requests: the `raise` tool's sink, the evidence check and the daily expiry (V5-6). */
   readonly raises: Raises;
+  /** v0.6: one proxy per run, two listeners (C5; `EnvoyRunner` in wiring, V6-11). */
+  readonly proxy: ProxySeam;
+  /** v0.6: where a step's harness runs (3.4; only `seat-box` in v0.6). */
+  readonly harnessHosts: HarnessHosts;
+  /** v0.6: the run's egress plan and its denial collector (V6-8). */
+  readonly egress: EgressModule;
+  /** v0.6: orphaned sandboxes and proxies (V6-9). */
+  readonly reaper: Reaper;
   /**
    * The URL the agent's MCP client is given for `get_step_input`: the MCP door's bound address
    * once it listens (so a test can bind port 0), the configured port before that.
@@ -949,6 +1079,10 @@ export interface ServiceAdapters {
   apiToken?: string;
   /** For tests: the Slack door's token instead of reading `slackApiTokenPath` (null: none). */
   slackApiToken?: string | null;
+  /** v0.6: the run proxy (`EnvoyRunner` in `main.ts`; `FakeProxy` or `NodeProxy` in tests). Absent: not wired. */
+  proxy?: ProxySeam;
+  /** v0.6: harness hosts (the seat box in `main.ts`). Absent: none. */
+  harnessHosts?: HarnessHosts;
 }
 
 export interface RunningService {

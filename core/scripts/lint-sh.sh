@@ -18,6 +18,8 @@ fi
 files=()
 while IFS= read -r -d '' f; do files+=("$f"); done < <(
   find scripts vm -type f \( -name '*.sh' -o -name 'asf-runner' \) -print0 2>/dev/null
+  # v0.6 (request ahead-v06-e2b 3): the E2B template's build script and in-VM lockdown.
+  find packages/sandbox-e2b/template -type f \( -name '*.sh' -o -name 'asf-lockdown' \) -print0 2>/dev/null
   # The onboard skill's scripts (request V3-4 #2): bash, with no .sh extension.
   find ../packs/core/skills/onboard/scripts -type f -print0 2>/dev/null
 )

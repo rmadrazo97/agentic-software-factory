@@ -2,10 +2,9 @@
 // carries (inv-48 policy side, inv-49, inv-50, "the microVM holds no credential") and the fault
 // table of V6-3 (500, timeout, a VM gone mid-exec, a half-uploaded tar).
 import { randomUUID } from 'node:crypto';
-import { readTar, type SandboxHandle, SandboxRefused, STEP_DIRS, tarFromFiles } from '@asf/seams';
+import { readTar, SANDBOX_CREATE_RULES, type SandboxHandle, SandboxRefused, STEP_DIRS, tarFromFiles } from '@asf/seams';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { unexpectedCreateKeys } from './checks.js';
-import { E2B_CREATE_RULES } from './proposed-contract.js';
 import { namespacesAvailable, type RecordedRequest, vmFilesContain } from './testing/fake-e2b-server.js';
 import { type Rig, startRig, TEST_API_KEY } from './testing/harness.js';
 import { LOCKDOWN_BIN } from './vm.js';
@@ -178,7 +177,7 @@ describe.skipIf(!ns.ok)('E2bSandbox on the fake E2B server', () => {
     });
     const err = await sb.create(randomUUID(), randomUUID(), { proxy: rig.proxy }).catch((e: unknown) => e);
     expect(err).toBeInstanceOf(SandboxRefused);
-    expect((err as SandboxRefused).refusals.map((r) => r.rule)).toEqual([E2B_CREATE_RULES.isolationUnavailable]);
+    expect((err as SandboxRefused).refusals.map((r) => r.rule)).toEqual([SANDBOX_CREATE_RULES.isolationUnavailable]);
     expect(rig.fake.requests.filter((r) => r.op === 'create').length).toBe(before);
   });
 

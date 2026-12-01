@@ -6,7 +6,7 @@ import { createServer } from 'node:net';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { EXEC_STDERR_CAP_BYTES, EXEC_STDOUT_CAP_BYTES, STEP_DIRS } from '../layout.js';
 import { readTar, type TarEntry, tarFromEntries, tarFromFiles } from '../tar.js';
-import type { ExecReq, Sandbox, SandboxHandle } from '../types.js';
+import type { Boundary, ExecReq, ProxySpec, Sandbox, SandboxHandle } from '../types.js';
 import { listLocalProcesses } from './processes.js';
 
 export interface SandboxContractEnv {
@@ -21,6 +21,17 @@ export interface SandboxContractEnv {
    * share the test machine's network; a VM run passes a public host).
    */
   egressProbe?: { host: string; port: number };
+  /**
+   * v0.6 (request ahead-v06-e2b 2): options for every `create` the suite makes; an adapter that
+   * refuses a create without its run's proxy (`proxy-required`, inv-47) gets one here.
+   */
+  createOpts?: () => Promise<{ image?: string; size?: string; proxy?: ProxySpec }>;
+  /**
+   * v0.6 (inv-48): `simulated` when the adapter is a local process that cannot close the network
+   * (`FakeSandbox`): the egress-escape case is then reported as skipped, never as passed. Default:
+   * the sandbox's own `boundary` property, else `real`.
+   */
+  boundary?: Boundary;
   cleanup?: () => Promise<void>;
 }
 
@@ -57,8 +68,9 @@ export function sandboxContract(name: string, make: () => Promise<SandboxContrac
       await env?.cleanup?.();
     });
 
+    const opts = async () => (await env.createOpts?.()) ?? {};
     async function fresh(files: Record<string, string> = { 'a.txt': 'one\n' }): Promise<SandboxHandle> {
-      const h = await sb.create(run(), step(), {});
+      const h = await sb.create(run(), step(), await opts());
       await sb.putFiles(h, tarFromFiles(files), STEP_DIRS.worktree);
       return h;
     }
@@ -179,7 +191,7 @@ export function sandboxContract(name: string, make: () => Promise<SandboxContrac
 
     it('destroy is idempotent and leaves no folder', async () => {
       const r = run();
-      const h = await sb.create(r, step(), {});
+      const h = await sb.create(r, step(), await opts());
       await sb.putFiles(h, tarFromFiles({ 'a.txt': 'x' }), STEP_DIRS.worktree);
       const dir = env.pathOf?.(h);
       if (dir) expect(existsSync(dir)).toBe(true);
@@ -193,9 +205,9 @@ export function sandboxContract(name: string, make: () => Promise<SandboxContrac
     it('list works per run and overall', async () => {
       const a = run();
       const b = run();
-      const h1 = await sb.create(a, step(), {});
-      const h2 = await sb.create(a, step(), {});
-      const h3 = await sb.create(b, step(), {});
+      const h1 = await sb.create(a, step(), await opts());
+      const h2 = await sb.create(a, step(), await opts());
+      const h3 = await sb.create(b, step(), await opts());
       expect((await sb.list(a)).map((h) => h.id).sort()).toEqual([h1.id, h2.id].sort());
       expect((await sb.list(b)).map((h) => h.id)).toEqual([h3.id]);
       const all = (await sb.list()).map((h) => h.id);
@@ -207,7 +219,7 @@ export function sandboxContract(name: string, make: () => Promise<SandboxContrac
     });
 
     it('putFiles keeps a symlink a link and refuses an escaping path', async () => {
-      const h = await sb.create(run(), step(), {});
+      const h = await sb.create(run(), step(), await opts());
       await sb.putFiles(
         h,
         tarFromEntries([
@@ -251,7 +263,13 @@ export function sandboxContract(name: string, make: () => Promise<SandboxContrac
         await sb.destroy(h);
         expect(res.stdout).not.toContain('connected');
       };
-      it('cannot open a TCP connection outside its egress (expected failure when egress is open: decisions 47, 55)', async () => {
+      it('cannot open a TCP connection outside its egress (expected failure when egress is open: decisions 47, 55)', async (ctx) => {
+        const boundary = env.boundary ?? (sb as { boundary?: Boundary }).boundary ?? 'real';
+        if (boundary === 'simulated') {
+          // v0.6 (inv-48): a local process cannot close the network; skipped, never passed.
+          ctx.skip();
+          return;
+        }
         if (sb.delivers().egress === 'open') {
           // Expected failure tied to decisions 47 and 55: the escape must succeed here.
           await expect(tryEscape()).rejects.toThrow();

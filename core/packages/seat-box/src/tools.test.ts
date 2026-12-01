@@ -1,11 +1,20 @@
 import { createHash, randomBytes } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { generateRunToken, hashRunToken } from '@asf/api';
-import { readTar, STEP_DIRS, type StepKind, tarFromFiles } from '@asf/seams';
+import {
+  FILE_MAX_BYTES,
+  generateRunToken,
+  hashRunToken,
+  readTar,
+  type SeatListener,
+  SH_STDOUT_MAX_BYTES,
+  SH_TIMEOUT_MAX_S,
+  STEP_DIRS,
+  type StepKind,
+  tarFromFiles,
+} from '@asf/seams';
 import { FakeSandbox } from '@asf/seams/fakes';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { FILE_MAX_BYTES, type SeatListener, SH_STDOUT_MAX_BYTES, SH_TIMEOUT_MAX_S } from './proposed-contract.js';
 import { SeatGuardedSandbox } from './seat-isolation.js';
 import { SandboxTools } from './tools.js';
 
@@ -265,14 +274,7 @@ describe('read, write, edit: the worktree only', () => {
 });
 
 describe('no direct host access (structural)', () => {
-  const shipped = [
-    'tools.ts',
-    'seat-isolation.ts',
-    'worktree-path.ts',
-    'proposed-contract.ts',
-    'harness-host.ts',
-    'index.ts',
-  ];
+  const shipped = ['tools.ts', 'seat-isolation.ts', 'worktree-path.ts', 'harness-host.ts', 'index.ts'];
   it.each(shipped)('%s imports nothing that reaches files, processes or the network', (f) => {
     const src = readFileSync(join(import.meta.dirname, f), 'utf8');
     const imports = [...src.matchAll(/from '([^']+)'/g)].map((m) => m[1]);

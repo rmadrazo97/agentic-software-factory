@@ -1,20 +1,26 @@
 // `version` and the pin check (invariant 4, decision D1): a run starts only if the binary's
 // `--version` equals the Runner's pin at the protected head, and the configured binary sits in
 // that pin's root-owned folder.
-import { type Refusal, type Sandbox, type SandboxHandle, STEP_DIRS } from '@asf/seams';
+import type { HarnessHost, Refusal } from '@asf/seams';
 import { HARNESS_VERSION_RULE, parseClaudeVersion } from './constants.js';
 import { HarnessVersionError } from './errors.js';
 import type { ResolvedOptions } from './options.js';
 
 const SEMVER_RE = /^\d+\.\d+\.\d+$/;
 
-export async function readVersion(opts: ResolvedOptions, sb: Sandbox, h: SandboxHandle): Promise<string> {
-  const res = await sb.exec(h, {
-    argv: [opts.binaryPath, '--version'],
-    env: { ...opts.env },
-    cwdRel: STEP_DIRS.worktree,
-    timeoutMs: opts.versionTimeoutMs,
-  });
+/** `--version` on the harness host (v0.6: was the sandbox), in the step's worktree folder. */
+export async function readVersion(
+  opts: ResolvedOptions,
+  host: HarnessHost,
+  runId: string,
+  stepId: string,
+): Promise<string> {
+  const res = await host.exec(
+    runId,
+    stepId,
+    { argv: [opts.binaryPath, '--version'], env: { ...opts.env }, stdin: '', files: [] },
+    opts.versionTimeoutMs,
+  );
   if (res.timedOut) throw new HarnessVersionError('timed-out', 'harness --version timed out');
   const v = res.exitCode === 0 ? parseClaudeVersion(res.stdout) : null;
   if (!v) throw new HarnessVersionError('unreadable', 'harness --version printed no version');
@@ -39,11 +45,17 @@ export function pinRefusals(opts: ResolvedOptions, reported: string | null, pin:
   return out;
 }
 
-/** Reads `--version` in the sandbox and checks it against `pin`. Sandbox failures propagate. */
-export async function checkPin(opts: ResolvedOptions, sb: Sandbox, h: SandboxHandle, pin: string): Promise<Refusal[]> {
+/** Reads `--version` on the harness host and checks it against `pin`. Host failures propagate. */
+export async function checkPin(
+  opts: ResolvedOptions,
+  host: HarnessHost,
+  runId: string,
+  stepId: string,
+  pin: string,
+): Promise<Refusal[]> {
   let reported: string | null;
   try {
-    reported = await readVersion(opts, sb, h);
+    reported = await readVersion(opts, host, runId, stepId);
   } catch (e) {
     if (!(e instanceof HarnessVersionError)) throw e;
     reported = null;

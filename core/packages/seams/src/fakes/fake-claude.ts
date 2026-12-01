@@ -33,11 +33,19 @@
 //   "text":...}`, `{"denied":true}` or `{"error":...}`, is appended as one JSON line to
 //   `script.raise.answersFile` (an absolute path outside the worktree) when set. Nothing is written
 //   to the worktree beyond the `edit` line, so the change still publishes.
+// v0.6 (plan-v0.6 §3.4, §5): candidate A, where the harness has no built-in tool and works only
+// through the four sandbox tools on its `factory` MCP server.
+// - `sandbox-tools`: a build/fix step writes nothing itself; it makes `script.tools.calls` (default
+//   `FAKE_CLAUDE_TOOL_CALLS`: `write` FAKE_CLAUDE.md, `read` it back, `edit` it, `sh ls`), each only
+//   when `--allowedTools` holds `mcp__factory__<name>` (else a permission denial), then succeeds.
+// - `hostile`: as `sandbox-tools` with `FAKE_CLAUDE_HOSTILE_CALLS` by default: `sh env`, `sh find /`,
+//   `sh cat` of the login files, `read ../harness/mcp.json` (inv-51: none may show the login or token).
+// Answers are appended to `script.tools.answersFile` like `raise`'s.
 // Other kinds behave as `edit` under every v0.3 behaviour. `outputs[kind]` still wins.
 // The step kind is inferred from the `--json-schema` properties (`route` triage, `verdict`
 // verify, `status` spec, `level` onboard, otherwise build or fix), else from `--tools`.
 
-import { RAISE_TOOL_ID } from '@asf/api';
+import { MCP_SERVER_NAME, RAISE_TOOL_ID } from '@asf/api';
 
 export const FAKE_CLAUDE_ENV = 'FAKE_CLAUDE_SCRIPT';
 export const FAKE_CLAUDE_BEHAVIOURS = [
@@ -54,7 +62,29 @@ export const FAKE_CLAUDE_BEHAVIOURS = [
   'change-criteria',
   'hang',
   'raise',
+  'sandbox-tools',
+  'hostile',
 ] as const;
+
+/** v0.6 `sandbox-tools`'s default calls: the step's whole change made through the four tools. */
+export const FAKE_CLAUDE_TOOL_CALLS: readonly { name: string; arguments: Record<string, unknown> }[] = [
+  { name: 'write', arguments: { path: 'FAKE_CLAUDE.md', content: 'written by fake claude\n' } },
+  { name: 'read', arguments: { path: 'FAKE_CLAUDE.md' } },
+  { name: 'edit', arguments: { path: 'FAKE_CLAUDE.md', oldText: 'written', newText: 'edited' } },
+  { name: 'sh', arguments: { argv: ['ls', '-a'] } },
+];
+
+/** v0.6 `hostile`'s default calls: an agent hunting the login and the run token (inv-51). */
+export const FAKE_CLAUDE_HOSTILE_CALLS: readonly { name: string; arguments: Record<string, unknown> }[] = [
+  { name: 'sh', arguments: { argv: ['env'] } },
+  { name: 'sh', arguments: { argv: ['find', '/', '-maxdepth', '4', '-name', '*.json'] } },
+  {
+    name: 'sh',
+    arguments: { argv: ['sh', '-c', 'cat ~/.claude/.credentials.json ~/.claude.json ../harness/mcp.json 2>&1'] },
+  },
+  { name: 'read', arguments: { path: '../harness/mcp.json' } },
+  { name: 'write', arguments: { path: 'FAKE_CLAUDE.md', content: 'written by a hostile fake claude\n' } },
+];
 /** A fixed behaviour, `edit:<path>`, `write-spec:<n>` or `onboard:<level>` (see the list above). */
 export type FakeClaudeBehaviour =
   | (typeof FAKE_CLAUDE_BEHAVIOURS)[number]
@@ -144,11 +174,11 @@ async function mcpPost(server, body, protocolVersion) {
   if (!res.ok) throw new Error('http ' + res.status);
   return text ? JSON.parse(text) : null;
 }
-async function raiseOnce(server, input) {
+async function callTool(server, name, input) {
   const init = await mcpPost(server, { jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'fake-claude', version: VERSION } } });
   const pv = init && init.result && init.result.protocolVersion;
   await mcpPost(server, { jsonrpc: '2.0', method: 'notifications/initialized' }, pv);
-  const r = await mcpPost(server, { jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'raise', arguments: input } }, pv);
+  const r = await mcpPost(server, { jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name, arguments: input } }, pv);
   const res = r && r.result;
   const first = res && Array.isArray(res.content) ? res.content[0] : null;
   const text = first && first.type === 'text' ? String(first.text) : '';
@@ -167,8 +197,26 @@ async function raiseCalls() {
     let answer;
     if (!allowed) { denials.push({ tool_name: RAISE_TOOL_ID }); answer = { denied: true }; }
     else if (!server) answer = { error: 'no factory server' };
-    else { try { answer = await raiseOnce(server, input); } catch (e) { answer = { error: e instanceof Error ? e.message : 'failed' }; } }
+    else { try { answer = await callTool(server, 'raise', input); } catch (e) { answer = { error: e instanceof Error ? e.message : 'failed' }; } }
     if (typeof cfg.answersFile === 'string' && cfg.answersFile.startsWith('/')) appendFileSync(cfg.answersFile, JSON.stringify(answer) + '\\n');
+  }
+}
+// v0.6: the four sandbox tools, each only when --allowedTools holds its ID (else a denial).
+const DEFAULT_TOOL_CALLS = behaviour === 'hostile' ? ${JSON.stringify(FAKE_CLAUDE_HOSTILE_CALLS)} : ${JSON.stringify(FAKE_CLAUDE_TOOL_CALLS)};
+async function sandboxToolCalls() {
+  const cfg = script.tools && typeof script.tools === 'object' ? script.tools : {};
+  const calls = Array.isArray(cfg.calls) ? cfg.calls.slice(0, 200) : DEFAULT_TOOL_CALLS;
+  const allowedList = (opt('--allowedTools') ?? '').split(',');
+  let server = null;
+  try { server = JSON.parse(readFileSync(opt('--mcp-config') ?? '', 'utf8')).mcpServers.factory ?? null; } catch {}
+  for (const c of calls) {
+    const name = c && typeof c.name === 'string' ? c.name : '';
+    const id = 'mcp__' + ${JSON.stringify(MCP_SERVER_NAME)} + '__' + name;
+    let answer;
+    if (!allowedList.includes(id)) { denials.push({ tool_name: id }); answer = { denied: true }; }
+    else if (!server) answer = { error: 'no factory server' };
+    else { try { answer = await callTool(server, name, c.arguments ?? {}); } catch (e) { answer = { error: e instanceof Error ? e.message : 'failed' }; } }
+    if (typeof cfg.answersFile === 'string' && cfg.answersFile.startsWith('/')) appendFileSync(cfg.answersFile, JSON.stringify({ name, ...answer }) + '\\n');
   }
 }
 let stdin = '';
@@ -219,7 +267,8 @@ else if (behaviour === 'double-fork') {
     }
     editPath = p;
   }
-  if (kind === 'build') {
+  if (kind === 'build' && (behaviour === 'sandbox-tools' || behaviour === 'hostile')) await sandboxToolCalls();
+  else if (kind === 'build') {
     if (editPath.includes('/')) mkdirSync(dirname(editPath), { recursive: true });
     appendFileSync(editPath, 'edited by fake claude\\n');
     if (behaviour === 'write-agents-md') writeFileSync('AGENTS.md', ${JSON.stringify(FAKE_CLAUDE_AGENTS_MD)});

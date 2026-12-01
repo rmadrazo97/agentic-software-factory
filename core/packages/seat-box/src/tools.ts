@@ -13,21 +13,17 @@
 // agent runs between them, because every exec ends by killing every process of the run (the
 // sandbox seam's invariant) and calls of one step are serialised here.
 import {
-  type ExecReq,
-  type ExecRes,
-  type Sandbox,
-  SandboxError,
-  type SandboxHandle,
-  STEP_DIRS,
-  type StepKind,
-} from '@asf/seams';
-import {
   EditInputSchema,
   type EditOutput,
+  type ExecReq,
+  type ExecRes,
   FILE_MAX_BYTES,
   ReadInputSchema,
   type ReadOutput,
   SANDBOX_TOOLS_BY_KIND,
+  type Sandbox,
+  SandboxError,
+  type SandboxHandle,
   type SandboxToolName,
   type SandboxToolRefusal,
   type SandboxToolSink,
@@ -37,10 +33,12 @@ import {
   SH_TIMEOUT_DEFAULT_S,
   ShInputSchema,
   type ShOutput,
+  STEP_DIRS,
+  type StepKind,
   type ToolResult,
   WriteInputSchema,
   type WriteOutput,
-} from './proposed-contract.js';
+} from '@asf/seams';
 import { parentRel, worktreeRelPath } from './worktree-path.js';
 
 /** What a running step's token is bound to. */

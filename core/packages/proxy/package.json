@@ -1,8 +1,8 @@
 {
-  "name": "@asf/egress-envoy",
+  "name": "@asf/proxy",
   "version": "0.1.0",
   "private": true,
-  "description": "v0.6 egress: the per-run egress plan, the Envoy config generator and its structural checks; a test-only Node reference proxy",
+  "description": "C5 proxy (v0.6): the per-run egress plan, the Envoy config generator and checks, the Envoy runner, the per-sandbox CA, the denial reader; a test-only Node reference proxy",
   "license": "UNLICENSED",
   "type": "module",
   "engines": {
@@ -13,6 +13,11 @@
       "source": "./src/index.ts",
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"
+    },
+    "./plan": {
+      "source": "./src/plan.ts",
+      "types": "./dist/plan.d.ts",
+      "default": "./dist/plan.js"
     },
     "./testing": {
       "source": "./src/testing/index.ts",
@@ -26,10 +31,12 @@
   "scripts": {
     "build": "tsc -b",
     "typecheck": "tsc -b",
-    "test": "vitest run --config ../../vitest.workspace.ts --project @asf/egress-envoy"
+    "test": "vitest run --config ../../vitest.workspace.ts --project @asf/proxy"
   },
   "dependencies": {
     "@asf/seams": "workspace:*",
+    "@peculiar/x509": "catalog:",
+    "reflect-metadata": "catalog:",
     "zod": "catalog:"
   },
   "devDependencies": {

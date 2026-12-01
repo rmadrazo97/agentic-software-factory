@@ -1,6 +1,6 @@
 // E2bSandbox over a scripted in-memory client: the fail-closed checks and the control-plane
 // faults, on any machine (no namespaces needed).
-import { SandboxError, SandboxRefused } from '@asf/seams';
+import { SANDBOX_CREATE_RULES, SandboxError, SandboxRefused } from '@asf/seams';
 import { describe, expect, it } from 'vitest';
 import { E2bSandbox } from './adapter.js';
 import {
@@ -11,7 +11,6 @@ import {
   type ProcessEvent,
   type ProcessSpec,
 } from './client.js';
-import { E2B_CREATE_RULES } from './proposed-contract.js';
 import { TEST_CA_PEM, TEST_TEMPLATE } from './testing/harness.js';
 
 class ScriptedClient implements E2bClient {
@@ -83,7 +82,9 @@ async function refusal(p: Promise<unknown>): Promise<string[]> {
 describe('create fails closed before any microVM exists (inv-47, inv-50)', () => {
   it('no KVM: isolation-unavailable, no create call', async () => {
     const c = new ScriptedClient();
-    expect(await refusal(make(c, false).create('r', 's', { proxy }))).toEqual([E2B_CREATE_RULES.isolationUnavailable]);
+    expect(await refusal(make(c, false).create('r', 's', { proxy }))).toEqual([
+      SANDBOX_CREATE_RULES.isolationUnavailable,
+    ]);
     expect(c.calls).not.toContain('create');
   });
   it('a KVM check that throws counts as no KVM', async () => {
@@ -96,11 +97,11 @@ describe('create fails closed before any microVM exists (inv-47, inv-50)', () =>
         throw new Error('EACCES');
       },
     });
-    expect(await refusal(sb.create('r', 's', { proxy }))).toEqual([E2B_CREATE_RULES.isolationUnavailable]);
+    expect(await refusal(sb.create('r', 's', { proxy }))).toEqual([SANDBOX_CREATE_RULES.isolationUnavailable]);
   });
   it('no proxy: proxy-required, no create call', async () => {
     const c = new ScriptedClient();
-    expect(await refusal(make(c).create('r', 's', {}))).toEqual([E2B_CREATE_RULES.proxyRequired]);
+    expect(await refusal(make(c).create('r', 's', {}))).toEqual([SANDBOX_CREATE_RULES.proxyRequired]);
     expect(c.calls).not.toContain('create');
   });
   it('another template build: template-mismatch', async () => {
@@ -111,9 +112,9 @@ describe('create fails closed before any microVM exists (inv-47, inv-50)', () =>
       templateDigest: 'b-other',
       checkKvm: async () => true,
     });
-    expect(await refusal(sb.create('r', 's', { proxy }))).toEqual([E2B_CREATE_RULES.templateMismatch]);
+    expect(await refusal(sb.create('r', 's', { proxy }))).toEqual([SANDBOX_CREATE_RULES.templateMismatch]);
     expect(await refusal(make(c).create('r', 's', { proxy, image: 'ubuntu:24.04' }))).toEqual([
-      E2B_CREATE_RULES.templateMismatch,
+      SANDBOX_CREATE_RULES.templateMismatch,
     ]);
     expect(c.calls).not.toContain('create');
   });
@@ -126,7 +127,11 @@ describe('create fails closed before any microVM exists (inv-47, inv-50)', () =>
       checkKvm: async () => false,
     });
     expect((await refusal(sb.create('r', 's', {}))).sort()).toEqual(
-      [E2B_CREATE_RULES.isolationUnavailable, E2B_CREATE_RULES.proxyRequired, E2B_CREATE_RULES.templateMismatch].sort(),
+      [
+        SANDBOX_CREATE_RULES.isolationUnavailable,
+        SANDBOX_CREATE_RULES.proxyRequired,
+        SANDBOX_CREATE_RULES.templateMismatch,
+      ].sort(),
     );
   });
   it('template lookup failure: SandboxError transport, no create call (fail closed)', async () => {

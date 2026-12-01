@@ -1,13 +1,8 @@
+import { EGRESS_PLAN_RULES, type EgressPlan, INJECTION_MODE, type InjectRule } from '@asf/seams';
 import { describe, expect, it } from 'vitest';
 import { hostProblem, isPublicIPv4, splitAuthority } from './hosts.js';
+import type { EgressPlanInput } from './plan.js';
 import { buildEgressPlan, isEgressPlan } from './plan.js';
-import {
-  EGRESS_PLAN_RULES,
-  type EgressPlan,
-  type EgressPlanInput,
-  INJECTION_MODE,
-  type InjectRule,
-} from './proposed-contract.js';
 
 const base: EgressPlanInput = {
   runId: 'run-1',

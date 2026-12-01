@@ -18,8 +18,7 @@ import { randomBytes } from 'node:crypto';
 import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { networkInterfaces, tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { generateRunToken } from '@asf/api';
-import { type Sandbox, type SandboxHandle, STEP_DIRS, tarFromFiles } from '@asf/seams';
+import { generateRunToken, type Sandbox, type SandboxHandle, STEP_DIRS, tarFromFiles } from '@asf/seams';
 import { FakeSandbox } from '@asf/seams/fakes';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createSeatBox, type SeatBox } from './index.js';
@@ -126,7 +125,7 @@ function suite(mode: Mode): void {
         kind: 'build',
         env: { PATH, HOME: '/nonexistent', LANG: 'C.UTF-8', HTTPS_PROXY: sandboxUrl, https_proxy: sandboxUrl },
       }));
-      hash = (await import('@asf/api')).hashRunToken(runToken);
+      hash = (await import('@asf/seams')).hashRunToken(runToken);
     }, 60_000);
 
     afterAll(async () => {

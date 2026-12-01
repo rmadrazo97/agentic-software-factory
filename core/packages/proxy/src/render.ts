@@ -13,8 +13,9 @@
 // - `seat` listener (socket): CONNECT `<pass-through>:443` → `dfp_tunnel`, nothing read or added.
 // - Every virtual host ends in a CONNECT 403 and a catch-all 403; `*` is the deny-all default.
 // - No admin listener, no `allow_any`, no original-destination cluster. One DNS cache, IPv4 only.
+
+import type { EgressPlan, InjectRule } from '@asf/seams';
 import { planProblems } from './plan.js';
-import type { EgressPlan, InjectRule } from './proposed-contract.js';
 import {
   DENY_BODY,
   DENY_STATUS,

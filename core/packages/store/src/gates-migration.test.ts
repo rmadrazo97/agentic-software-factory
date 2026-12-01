@@ -25,6 +25,8 @@ if (!baseUrl && process.env.CI) throw new Error('DATABASE_URL must be set in CI'
 const MIGRATION = '20261204000000000_gates';
 /** v0.1's two, v0.2's one, v0.3's one and v0.4's one. */
 const V04_MIGRATIONS = 5;
+/** Migrations after this one (v0.6's sandbox migration, V6-0). */
+const LATER_MIGRATIONS = 1;
 const SHA = 'a'.repeat(40);
 const created: string[] = [];
 
@@ -133,12 +135,12 @@ describe('gates migration file', () => {
     expect(text.match(/^\s*--[\s-]*up\s+migration/gim)).toHaveLength(1);
     expect(text).not.toMatch(/^\s*--[\s-]*down\s+migration/im);
   });
-  it('sorts after every v0.1 to v0.4 migration, last', () => {
+  it('sorts after every v0.1 to v0.4 migration, before v0.6’s', () => {
     const files = readdirSync(migrationsDir)
       .filter((f) => f.endsWith('.sql'))
       .sort((a, b) => a.localeCompare(b));
-    expect(files).toHaveLength(V04_MIGRATIONS + 1);
-    expect(files[files.length - 1]).toBe(`${MIGRATION}.sql`);
+    expect(files).toHaveLength(V04_MIGRATIONS + 1 + LATER_MIGRATIONS);
+    expect(files[V04_MIGRATIONS]).toBe(`${MIGRATION}.sql`);
   });
   it('names exactly the api’s blockers, close reasons and text kinds', () => {
     for (const b of AUTO_MERGE_BLOCKERS) expect(text).toContain(`'${b}'`);
@@ -177,8 +179,8 @@ describe.skipIf(!baseUrl)('gates migration', () => {
     await migrate(url);
     await withClient(url, async (c) => {
       const names = await appliedNames(c);
-      expect(names).toHaveLength(V04_MIGRATIONS + 1);
-      expect(names[names.length - 1]).toBe(MIGRATION);
+      expect(names).toHaveLength(V04_MIGRATIONS + 1 + LATER_MIGRATIONS);
+      expect(names[V04_MIGRATIONS]).toBe(MIGRATION);
       const item = await one(
         c,
         `SELECT origin, requester_id, requester_login, raised_by, raised_run_id, dedupe_key, private, evidence,
@@ -209,7 +211,9 @@ describe.skipIf(!baseUrl)('gates migration', () => {
       expect((await one(c, 'SELECT count(*)::int AS n FROM raise_occurrences')).n).toBe(0);
     });
     await migrate(url);
-    await withClient(url, async (c) => expect(await appliedNames(c)).toHaveLength(V04_MIGRATIONS + 1));
+    await withClient(url, async (c) =>
+      expect(await appliedNames(c)).toHaveLength(V04_MIGRATIONS + 1 + LATER_MIGRATIONS),
+    );
   }, 60_000);
 
   describe('after it, as the service', () => {

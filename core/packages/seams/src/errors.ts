@@ -19,6 +19,17 @@ export class SandboxError extends Error {
   }
 }
 
+/**
+ * v0.6: `Proxy.start` refused the plan or its secrets (every refusal at once). Messages are fixed
+ * text naming a field and index: never a host, header or secret.
+ */
+export class ProxyRefused extends Error {
+  override readonly name = 'ProxyRefused';
+  constructor(readonly refusals: Refusal[]) {
+    super(`proxy refused: ${refusals.map((r) => r.rule).join(', ')}`);
+  }
+}
+
 export const FORGE_ERROR_CODES = [
   'refused-branch',
   'head-moved',

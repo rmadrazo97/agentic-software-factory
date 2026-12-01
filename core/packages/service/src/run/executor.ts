@@ -28,6 +28,7 @@ import {
   type SandboxHandle,
   SandboxRefused,
   STEP_DIRS,
+  sandboxHarnessHost,
   type TarEntry,
   tarFromEntries,
 } from '@asf/seams';
@@ -242,9 +243,9 @@ export class Executor implements StepExecutor {
 
       const route = await ctx.route.prepare({ runId: i.runId ?? step.id });
       try {
-        handle = await ctx.sandbox.create(i.runId ?? `${runless ? 'session' : 'triage'}-${i.workItemId}`, step.id, {
-          ...(route.proxy ? { proxy: route.proxy } : {}),
-        });
+        // v0.6 (V6-0): the route no longer carries a proxy (`RoutePrep`); V6-9 starts the run's
+        // proxy here and passes its `ProxySpec`. `route` is still prepared for its environment.
+        handle = await ctx.sandbox.create(i.runId ?? `${runless ? 'session' : 'triage'}-${i.workItemId}`, step.id, {});
       } catch (err) {
         if (err instanceof SandboxRefused)
           throw new StartRefused('sandbox-refused', ruleCodes(err.refusals.map((r) => r.rule)));
@@ -257,7 +258,9 @@ export class Executor implements StepExecutor {
       const pin = config.runner.harness.version;
       let found: string;
       try {
-        found = await ctx.harness.version(ctx.sandbox, handle);
+        // v0.5 path (until V6-9): the harness, and the login, are in the sandbox (the PoC VM).
+        const host = sandboxHarnessHost(ctx.sandbox, handle, { holdsLogin: true });
+        found = await ctx.harness.version(host, handle.runId, handle.stepId);
       } catch (err) {
         stop();
         if (err instanceof SandboxError) throw err;

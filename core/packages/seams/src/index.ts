@@ -5,6 +5,10 @@ export type { Mask } from '@asf/api';
 // v0.4 (plan-v0.4 §5; request ahead-v04-otlp item 4): the trace export contract for the OTLP
 // adapter: the allow-list, its value classes and check, the event table and the derived IDs.
 // v0.5 (request V5-3): the `raise` tool's names, for the harness adapter's `LaunchInput.raise`.
+// v0.6 (plan-v0.6 §5; requests ahead-v06-*): what the v0.6 adapters (`proxy`, `sandbox-e2b`,
+// `seat-box`) need from api, so they keep importing seams only: injection's constant, isolation
+// order, the candidate-A step table, the four sandbox tools (names, caps, schemas, sink), the run
+// token and its hash, and the path rule.
 export {
   ATTRIBUTE_ALLOW_LIST,
   CLAUDE_AUTOUPDATE_ENV,
@@ -16,20 +20,37 @@ export {
   CLAUDE_PERMISSION_PROMPTS,
   CLAUDE_STEP_OPTIONS,
   CLAUDE_STEP_SWITCHES,
+  CONTAINMENT,
+  type Containment,
   checkValue,
+  DELIVERED_ISOLATION,
+  type EditInput,
+  EditInputSchema,
+  type EditOutput,
+  EGRESS_ORDER,
   ENVIRONMENTS,
   type Environment,
   EVENT_LEVELS,
   EXTRA_CLASSES,
   type ExtraKey,
   eventLevel,
+  FILE_MAX_BYTES,
   factoryBranch,
   factoryRootSpanId,
   factoryTraceId,
   GET_STEP_INPUT_TOOL,
   GET_STEP_INPUT_TOOL_ID,
+  generateRunToken,
   HARNESS_ENV_KEYS,
+  HARNESS_HOSTS,
+  type HarnessHostName,
+  hashRunToken,
+  INJECTION_MODE,
+  type InjectionMode,
+  ISOLATION_ORDER,
   isFactoryBranch,
+  isolationRank,
+  isolationSatisfies,
   isRaiseStepKind,
   LEVELS,
   type Level,
@@ -44,11 +65,33 @@ export {
   type ObservationType,
   PERSON_ATTRIBUTE_KEYS,
   parseClaudeVersion,
+  pathSegments,
   RAISE_STEP_KINDS,
   RAISE_TOOL,
   RAISE_TOOL_ID,
   RESOURCE_ALLOW_LIST,
+  type ReadInput,
+  ReadInputSchema,
+  type ReadOutput,
   S3_SETTINGS_MAY_LOAD_MID_RUN,
+  SANDBOX_TOOL_IDS,
+  SANDBOX_TOOL_INPUT_SCHEMAS,
+  SANDBOX_TOOL_REFUSALS,
+  SANDBOX_TOOLS,
+  SANDBOX_TOOLS_BY_KIND,
+  type SandboxToolName,
+  type SandboxToolRefusal,
+  type SandboxToolSink,
+  SEAT_BOX_STEP_TOOLS,
+  SH_ARGV_MAX_BYTES,
+  SH_ARGV_MAX_WORDS,
+  SH_STDERR_MAX_BYTES,
+  SH_STDOUT_MAX_BYTES,
+  SH_TIMEOUT_DEFAULT_S,
+  SH_TIMEOUT_MAX_S,
+  type ShInput,
+  ShInputSchema,
+  type ShOutput,
   SPAN_NAME_CLASS,
   type SpanIdSource,
   START_CHECKS,
@@ -56,18 +99,26 @@ export {
   STEP_LIMITS,
   STEP_TOOLS,
   spanIdFor,
+  stepToolsFor,
   TELEMETRY_EVENTS,
   type TelemetryEventName,
+  TOOL_PATH_MAX_BYTES,
+  type ToolResult,
   traceIdFor,
   utcDate,
   type ValueClass,
   type ValueRefusal,
+  type WriteInput,
+  WriteInputSchema,
+  type WriteOutput,
 } from '@asf/api';
 export { systemClock } from './clock.js';
 export * from './errors.js';
 export { commitFiles, GIT_ENV, GIT_SAFE_ARGS, type GitResult, git, revParse } from './git.js';
+export { sandboxHarnessHost } from './harness-host.js';
 export * from './layout.js';
 export type * from './otlp-collected.js';
+export { proxyEnvFor } from './proxy-env.js';
 export * from './rules.js';
 export * from './tar.js';
 export { noopTelemetry } from './telemetry.js';

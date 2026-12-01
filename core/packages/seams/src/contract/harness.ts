@@ -12,6 +12,7 @@ import {
   MCP_SERVER_NAME,
   RAISE_STEP_KINDS,
   RAISE_TOOL_ID,
+  SEAT_BOX_STEP_TOOLS,
   STEP_KINDS,
   STEP_TOOLS,
   type StepKind,
@@ -20,7 +21,7 @@ import {
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { HARNESS_DIR_FROM_CWD } from '../layout.js';
 import { PREFLIGHT_RULES } from '../rules.js';
-import type { ExecReq, Harness, HarnessResult, LaunchInput, LaunchPlan, Sandbox, SandboxHandle } from '../types.js';
+import type { Harness, HarnessHost, HarnessResult, LaunchInput, LaunchPlan } from '../types.js';
 
 /** Where the recorded (in v0.1: provisional) `claude` result fixtures live. */
 export const CLAUDE_FIXTURES_DIR = fileURLToPath(new URL('../../fixtures/claude/', import.meta.url));
@@ -103,25 +104,17 @@ function launchInput(kind: StepKind, raise?: boolean): LaunchInput {
   };
 }
 
-/** A stub sandbox whose exec answers with `stdout` and records the request. */
-function stubSandbox(stdout: string, seen: ExecReq[]): { sb: Sandbox; h: SandboxHandle } {
-  const h = { id: 'stub', runId: 'run', stepId: 'step' };
-  const sb: Sandbox = {
-    adapter: 'contract-stub',
-    delivers: () => ({ isolation: 'poc-vm', egress: 'open' }),
-    create: async () => h,
-    putFiles: async () => {},
-    exec: async (_h, req) => {
-      seen.push(req);
+/** A `HarnessHost` stub that answers every exec with `stdout` and records the plans it got. */
+function stubHost(stdout: string, seen: LaunchPlan[]): HarnessHost {
+  return {
+    name: 'seat-box',
+    holdsLogin: true,
+    exec: async (_runId, _stepId, plan) => {
+      seen.push(plan);
       return { exitCode: 0, stdout, stderr: '', timedOut: false };
     },
-    getFiles: async () => {
-      throw new Error('not used');
-    },
-    destroy: async () => {},
-    list: async () => [h],
+    kill: async () => {},
   };
-  return { sb, h };
 }
 
 export function harnessContract(name: string, make: () => Promise<HarnessContractEnv>): void {
@@ -290,18 +283,17 @@ export function harnessContract(name: string, make: () => Promise<HarnessContrac
     });
 
     describe('version', () => {
-      it('parses the version from --version in the sandbox', async () => {
+      it('parses the version from --version on the harness host (v0.6: was the sandbox)', async () => {
         const fx = loadClaudeFixtures();
-        const seen: ExecReq[] = [];
-        const { sb, h } = stubSandbox(fx.read(fx.versionFile), seen);
-        await expect(hs.version(sb, h)).resolves.toBe(fx.version);
+        const seen: LaunchPlan[] = [];
+        const host = stubHost(fx.read(fx.versionFile), seen);
+        await expect(hs.version(host, 'run', 'step')).resolves.toBe(fx.version);
         expect(seen).toHaveLength(1);
         expect(seen[0]?.argv.slice(1)).toEqual(['--version']);
         for (const k of Object.keys(seen[0]?.env ?? {})) expect(HARNESS_ENV_KEYS).toContain(k);
       });
       it('refuses output with no version', async () => {
-        const { sb, h } = stubSandbox('command not found\n', []);
-        await expect(hs.version(sb, h)).rejects.toThrow();
+        await expect(hs.version(stubHost('command not found\n', []), 'run', 'step')).rejects.toThrow();
       });
     });
   });
@@ -359,6 +351,75 @@ export function harnessRaiseContract(name: string, make: () => Promise<HarnessCo
       it('without raise: carries no raise tool', () => {
         expect(allowed(env.harness.launch(launchInput(kind)))).not.toContain(RAISE_TOOL_ID);
         expect(STEP_TOOLS[kind].allowedTools ?? []).not.toContain(RAISE_TOOL_ID);
+      });
+    });
+  });
+}
+
+/**
+ * v0.6 §3.4 (inv-51): a launch for the seat box (`harnessHost: 'seat-box'`) passes an **empty
+ * `--tools` list** for every kind, and `--allowedTools` holds `factory` MCP tool IDs only, exactly
+ * `SEAT_BOX_STEP_TOOLS[kind].allowedTools` (plus `raise` per the flag, build and fix only). The
+ * run token is only in the MCP config file. Nothing else differs from the in-sandbox launch but
+ * those two flags. V6-7 runs it on `harness-claude`; `FakeHarness` runs it now.
+ */
+export function harnessSeatContract(name: string, make: () => Promise<HarnessContractEnv>): void {
+  describe(`harnessSeatContract: ${name}`, () => {
+    let env: HarnessContractEnv;
+    beforeAll(async () => {
+      env = await make();
+    });
+    afterAll(async () => {
+      await env?.cleanup?.();
+    });
+    const seat = (kind: StepKind, raise?: boolean): LaunchInput => ({
+      ...launchInput(kind, raise),
+      harnessHost: 'seat-box',
+    });
+
+    describe.each(STEP_KINDS)('launch(%s) in the seat box', (kind) => {
+      it("--tools is empty and --allowedTools holds only the kind's factory MCP tools", () => {
+        const plan = env.harness.launch(seat(kind));
+        const p = parseArgv(plan.argv);
+        expect(p.unknown).toEqual([]);
+        expect(p.duplicates).toEqual([]);
+        expect(p.options.get('--tools')).toBe('');
+        const allowed = p.options.get('--allowedTools');
+        const want = SEAT_BOX_STEP_TOOLS[kind].allowedTools;
+        if (want === null) expect(allowed).toBeUndefined();
+        else {
+          const got = (allowed ?? '').split(',').filter(Boolean);
+          expect([...got].sort()).toEqual([...want].sort());
+          for (const t of got) expect(t.startsWith(`mcp__${MCP_SERVER_NAME}__`), t).toBe(true);
+        }
+        for (const a of plan.argv) expect(a).not.toContain(MARK_TOKEN);
+        expect(JSON.stringify(plan.env)).not.toContain(MARK_TOKEN);
+      });
+      it('only --tools and --allowedTools differ from the in-sandbox launch', () => {
+        const a = env.harness.launch(seat(kind));
+        const b = env.harness.launch(launchInput(kind));
+        const pa = parseArgv(a.argv);
+        const pb = parseArgv(b.argv);
+        for (const k of new Set([...pa.options.keys(), ...pb.options.keys()])) {
+          if (k === '--tools' || k === '--allowedTools') continue;
+          expect(pa.options.get(k), k).toBe(pb.options.get(k));
+        }
+        expect([...pa.switches].sort()).toEqual([...pb.switches].sort());
+        expect(a.files).toEqual(b.files);
+        expect(a.env).toEqual(b.env);
+        expect(a.stdin).toBe(b.stdin);
+      });
+    });
+
+    describe.each(RAISE_STEP_KINDS)('launch(%s) in the seat box with raise', (kind) => {
+      it('adds raise once to the MCP tools', () => {
+        const got = (parseArgv(env.harness.launch(seat(kind, true)).argv).options.get('--allowedTools') ?? '').split(
+          ',',
+        );
+        expect(got.filter((t) => t === RAISE_TOOL_ID)).toHaveLength(1);
+        expect(got.filter((t) => t !== RAISE_TOOL_ID).sort()).toEqual(
+          [...(SEAT_BOX_STEP_TOOLS[kind].allowedTools ?? [])].sort(),
+        );
       });
     });
   });

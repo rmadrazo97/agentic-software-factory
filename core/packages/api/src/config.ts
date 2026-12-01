@@ -5,9 +5,9 @@ import { z } from 'zod';
 import type { Repo } from './ids.js';
 import { AppNameSchema, RepoSchema, ShaSchema } from './ids.js';
 import type { FactoryLock, LockedPack, PackTreeEntry } from './pack.js';
-import type { PolicySpec } from './policy.js';
+import type { EgressLevel, IsolationLevel, PolicySpec } from './policy.js';
 import type { Tier } from './states.js';
-import { TIERS } from './states.js';
+import { CONTAINMENT, DELIVERED_ISOLATION, EGRESS_ORDER, INJECTION_MODE, ISOLATION_ORDER, TIERS } from './states.js';
 import type { OnboardGapCode, OnboardLevel, OnboardReport } from './steps.js';
 
 export interface EffectiveRunner {
@@ -35,6 +35,71 @@ export interface EffectiveLane {
    * none (fail closed).
    */
   agentTools?: string[];
+  /**
+   * v0.6 §5 (3.6): the effective Runner's sandbox block (`Runner.sandbox`), after the spec layer
+   * checked `rank(isolation) ≤ rank(ceilings.isolation)` and narrowed `egress` and `allowHosts` to
+   * the ceilings (V6-2). Absent (a config built before v0.6): read as `{vm, none, []}`: the
+   * strongest isolation and no egress (fail closed).
+   */
+  sandbox?: EffectiveSandbox;
+}
+
+/**
+ * v0.6 §5: what a lane's runs ask of the sandbox. `allowHosts` are lowercase DNS names (no `*`,
+ * port, path or IP literal: `buildEgressPlan` refuses them, inv-53).
+ */
+export interface EffectiveSandbox {
+  isolation: IsolationLevel;
+  egress: EgressLevel;
+  allowHosts: string[];
+}
+
+/** v0.6: a lane's sandbox block when the configuration has none (fail closed). */
+export const DEFAULT_EFFECTIVE_SANDBOX: Readonly<EffectiveSandbox> = Object.freeze({
+  isolation: 'vm',
+  egress: 'none',
+  allowHosts: [],
+});
+
+/**
+ * v0.6 §5 (3.2, 3.3, 3.7): the deployment's sandbox and proxy facts, from `service.yaml` (V6-11).
+ * Paths and pins only, never a secret: an E2B key, if Embed needs one (spike RT-1a), is read from
+ * `apiKeyPath` (0600) by wiring and given to the adapter's constructor only. No injection field:
+ * injection is the constant `INJECTION_MODE` (inv-54).
+ */
+export interface DeploySandboxConfig {
+  adapter: 'e2b';
+  /** The E2B Embed control-plane URL on the KVM host. */
+  e2bUrl: string;
+  /** The template the microVM boots from, and its pinned build (`template-mismatch` otherwise). */
+  templateId: string;
+  templateDigest: string;
+  /** Live microVMs at once (spike RT-2; `service/run` enforces it, not the adapter). */
+  maxConcurrent: number;
+  /** Package-mirror hosts (`package-mirrors` and `open` lanes): read-only through the proxy. */
+  mirrors: string[];
+  /** A 0600 file holding the E2B API key; absent when Embed needs none. */
+  apiKeyPath?: string;
+}
+
+export interface DeployProxyConfig {
+  /** The pinned Envoy binary and its sha256 (`sha256:<hex>`). */
+  envoyBin: string;
+  envoyDigest: string;
+  /** The address both listeners bind, and the one sandboxes and the seat box reach. */
+  listenHost: string;
+  /**
+   * The seat listener's fixed port, so the seat box's firewall rule is static (3.1). The sandbox
+   * listener takes any other port; a sandbox proxy on this port is refused (`seat-listener`).
+   */
+  seatPort: number;
+}
+
+export interface DeployConfig {
+  /** Null: no sandbox adapter configured, so no run starts (`isolation-unavailable`). */
+  sandbox: DeploySandboxConfig | null;
+  /** Null: no proxy configured, so no run starts (`proxy-required`). */
+  proxy: DeployProxyConfig | null;
 }
 
 /**
@@ -76,6 +141,15 @@ export interface EffectivePolicy {
     maxRaisedPerDay?: number;
     maxOpenRaised?: number;
     tools?: string[] | null;
+    /**
+     * v0.6 §5 (3.6): combined by min (the strongest wins); a pack policy cannot weaken it, only a
+     * local policy can. Absent: `vm`.
+     */
+    isolation?: IsolationLevel;
+    /** v0.6: the narrowest egress a lane may have. Absent: `none`. */
+    egress?: EgressLevel;
+    /** v0.6: hosts a lane's `allowHosts` must be within (intersected). Absent: none allowed. */
+    allowHosts?: string[];
   };
   /** `dataBoundaries.deny`: kept out of every checkout, refused in every change, kept on export. */
   deny: string[];
@@ -309,6 +383,27 @@ export const ConfigViewSchema = z
       .optional(),
     /** v0.3 §3.6: the MCP door's authorization server; null with OAuth off. Absent: before v0.3. */
     oauth: z.object({ issuer: z.url() }).strict().nullable().optional(),
+    /**
+     * v0.6 §5: the sandbox block. Null: no sandbox adapter configured (no run starts). Absent: a
+     * service before v0.6. `mirrors` lists each mirror and whether it is read-only (spike ID-2: a
+     * tool whose mirror had to become a tunnel shows `readOnly: false`). `injection` is always
+     * `off` in v0.6 (inv-54).
+     */
+    sandbox: z
+      .object({
+        adapter: z.string().regex(/^[a-z0-9-]{1,40}$/),
+        delivers: z.object({ isolation: z.enum(DELIVERED_ISOLATION), egress: z.enum(EGRESS_ORDER) }).strict(),
+        containment: z.enum(CONTAINMENT),
+        lane: z
+          .object({ isolation: z.enum(ISOLATION_ORDER), egress: z.enum(EGRESS_ORDER), allowHosts: z.array(z.string()) })
+          .strict()
+          .nullable(),
+        mirrors: z.array(z.object({ host: z.string().max(253), readOnly: z.boolean() }).strict()).max(100),
+        injection: z.literal(INJECTION_MODE),
+      })
+      .strict()
+      .nullable()
+      .optional(),
   })
   .strict();
 export type ConfigView = z.infer<typeof ConfigViewSchema>;

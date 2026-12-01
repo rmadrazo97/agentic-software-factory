@@ -1,15 +1,6 @@
 // The `claude-code` harness adapter (C4, plan §4 and §6): the unmodified `claude` CLI in
 // print mode, with the closed argv, a closed environment, preflight and the pin check.
-import type {
-  Harness,
-  HarnessResult,
-  LaunchInput,
-  LaunchPlan,
-  PreflightInput,
-  Refusal,
-  Sandbox,
-  SandboxHandle,
-} from '@asf/seams';
+import type { Harness, HarnessHost, HarnessResult, LaunchInput, LaunchPlan, PreflightInput, Refusal } from '@asf/seams';
 import { CLAUDE_CLEAR_LIST, CLAUDE_HARNESS_TYPE, type StepKind } from './constants.js';
 import { buildLaunchPlan } from './launch.js';
 import { type ClaudeHarnessOptions, type ResolvedOptions, resolveOptions } from './options.js';
@@ -32,14 +23,17 @@ export class ClaudeHarness implements Harness {
     return this.opts;
   }
 
-  /** Throws `HarnessVersionError` when `--version` fails or prints no version. */
-  version(sb: Sandbox, h: SandboxHandle): Promise<string> {
-    return readVersion(this.opts, sb, h);
+  /**
+   * Throws `HarnessVersionError` when `--version` fails or prints no version. v0.6 (V6-0): runs on
+   * the `HarnessHost` (was the `Sandbox`).
+   */
+  version(host: HarnessHost, runId: string, stepId: string): Promise<string> {
+    return readVersion(this.opts, host, runId, stepId);
   }
 
-  /** Refusals (rule `harness-version`) unless the sandbox's binary is exactly `pin`. */
-  checkPin(sb: Sandbox, h: SandboxHandle, pin: string): Promise<Refusal[]> {
-    return checkPin(this.opts, sb, h, pin);
+  /** Refusals (rule `harness-version`) unless the host's binary is exactly `pin`. */
+  checkPin(host: HarnessHost, runId: string, stepId: string, pin: string): Promise<Refusal[]> {
+    return checkPin(this.opts, host, runId, stepId, pin);
   }
 
   /** The pin check on an already-read version (null: unreadable). */

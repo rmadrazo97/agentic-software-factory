@@ -1,0 +1,142 @@
+// FakeProxy (plan-v0.6 §5): a `Proxy` for service tests. Each started plan gets real listeners on
+// 127.0.0.1 (a sandbox one, and a seat one when the plan has a seat) that refuse every request with
+// `403` and count it as a denial by host and port: it never forwards anything, so it is a proxy
+// that denies all, not a reference (that is `@asf/proxy`'s `NodeProxy`; it does not pass
+// `proxyContract`'s allow cases). It records every `start` (plan and the secret names, never their
+// values), can refuse the next start, and can crash a proxy (its `onExit` callbacks run once).
+import { randomUUID } from 'node:crypto';
+import net, { type AddressInfo } from 'node:net';
+import { ProxyRefused } from '../errors.js';
+import type { EgressPlan, ProxyDenial, ProxyHandle, Proxy as ProxySeam, Refusal } from '../types.js';
+
+interface Live {
+  handle: ProxyHandle;
+  servers: net.Server[];
+  sockets: Set<net.Socket>;
+  denials: Map<string, ProxyDenial>;
+  exitCbs: (() => void)[];
+}
+
+export class FakeProxy implements ProxySeam {
+  readonly adapter = 'fake-proxy';
+  private readonly live = new Map<string, Live>();
+  private refuseNext: Refusal[] | null = null;
+  /** Every `start`: the plan and the names of the secrets it got (values are never kept). */
+  readonly starts: { plan: EgressPlan; secretNames: string[]; handle: ProxyHandle | null }[] = [];
+  /** Every `stop` call's handle ID, in order. */
+  readonly stops: string[] = [];
+
+  /** The next `start` throws `ProxyRefused(refusals)`. */
+  refuseNextStart(refusals: Refusal[]): void {
+    this.refuseNext = refusals;
+  }
+
+  async start(plan: EgressPlan, secrets: Record<string, string>): Promise<ProxyHandle> {
+    const record: FakeProxy['starts'][number] = { plan, secretNames: Object.keys(secrets).sort(), handle: null };
+    this.starts.push(record);
+    if (this.refuseNext) {
+      const r = this.refuseNext;
+      this.refuseNext = null;
+      throw new ProxyRefused(r);
+    }
+    const l: Live = {
+      handle: { id: `fake-proxy-${randomUUID()}`, runId: plan.runId, sandbox: { url: '', caPem: '' }, seat: null },
+      servers: [],
+      sockets: new Set(),
+      denials: new Map(),
+      exitCbs: [],
+    };
+    l.handle.sandbox = { url: `http://127.0.0.1:${await this.listen(l)}`, caPem: '' };
+    if (plan.seat) l.handle.seat = { url: `http://127.0.0.1:${await this.listen(l)}`, caPem: '' };
+    this.live.set(l.handle.id, l);
+    record.handle = l.handle;
+    return l.handle;
+  }
+
+  private async listen(l: Live): Promise<number> {
+    const server = net.createServer((s) => {
+      l.sockets.add(s);
+      s.on('close', () => l.sockets.delete(s));
+      s.on('error', () => {});
+      let head = '';
+      s.on('data', (d: Buffer) => {
+        if (head.includes('\r\n\r\n')) return;
+        head += d.toString('latin1');
+        if (!head.includes('\r\n\r\n') && head.length < 8192) return;
+        const target = /^[A-Z]+ (\S+) HTTP\/1\.[01]\r\n/.exec(head)?.[1] ?? '';
+        const dest = destination(target);
+        if (dest) this.count(l, dest.host, dest.port, 1);
+        s.end('HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n');
+      });
+    });
+    l.servers.push(server);
+    await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
+    return (server.address() as AddressInfo).port;
+  }
+
+  private count(l: Live, host: string, port: number, n: number): void {
+    const k = `${host}:${port}`;
+    const d = l.denials.get(k) ?? { host, port, count: 0 };
+    d.count += n;
+    l.denials.set(k, d);
+  }
+
+  /** Adds `count` denials of `host:port` to a live proxy (scripted denials). */
+  addDenial(h: ProxyHandle, host: string, port: number, count = 1): void {
+    const l = this.live.get(h.id);
+    if (l) this.count(l, host, port, count);
+  }
+
+  /** The proxy exits by itself: its listeners close and its `onExit` callbacks run once. */
+  async crash(h: ProxyHandle): Promise<void> {
+    const l = this.live.get(h.id);
+    if (!l) return;
+    this.live.delete(h.id);
+    await close(l);
+    for (const cb of l.exitCbs.splice(0)) cb();
+  }
+
+  async stop(h: ProxyHandle): Promise<void> {
+    this.stops.push(h.id);
+    const l = this.live.get(h.id);
+    if (!l) return;
+    this.live.delete(h.id);
+    l.exitCbs.length = 0;
+    await close(l);
+  }
+
+  async list(runId?: string): Promise<ProxyHandle[]> {
+    return [...this.live.values()].map((l) => l.handle).filter((h) => runId === undefined || h.runId === runId);
+  }
+
+  onExit(h: ProxyHandle, cb: () => void): void {
+    this.live.get(h.id)?.exitCbs.push(cb);
+  }
+
+  async denials(h: ProxyHandle): Promise<ProxyDenial[]> {
+    const l = this.live.get(h.id);
+    return l ? [...l.denials.values()].map((d) => ({ ...d })) : [];
+  }
+
+  /** Stops every live proxy. */
+  async cleanup(): Promise<void> {
+    for (const l of [...this.live.values()]) await this.stop(l.handle);
+  }
+}
+
+/** `host:port` of a CONNECT authority or an absolute-form URL; null for anything else. */
+function destination(target: string): { host: string; port: number } | null {
+  const m = /^\[?([^\]\s/]+?)\]?:(\d{1,5})$/.exec(target);
+  if (m) return { host: (m[1] ?? '').toLowerCase(), port: Number(m[2]) };
+  try {
+    const u = new URL(target);
+    return { host: u.hostname.toLowerCase(), port: Number(u.port || (u.protocol === 'https:' ? 443 : 80)) };
+  } catch {
+    return null;
+  }
+}
+
+async function close(l: Live): Promise<void> {
+  for (const s of l.sockets) s.destroy();
+  await Promise.all(l.servers.map((s) => new Promise<void>((r) => s.close(() => r()))));
+}

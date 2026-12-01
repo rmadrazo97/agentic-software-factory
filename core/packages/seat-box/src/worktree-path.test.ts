@@ -1,5 +1,5 @@
+import { TOOL_PATH_MAX_BYTES } from '@asf/seams';
 import { describe, expect, it } from 'vitest';
-import { TOOL_PATH_MAX_BYTES } from './proposed-contract.js';
 import { parentRel, worktreeRelPath } from './worktree-path.js';
 
 describe('worktreeRelPath (inv-56, lexical half)', () => {

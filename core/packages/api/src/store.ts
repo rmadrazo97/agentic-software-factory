@@ -39,6 +39,7 @@ import type {
 import type {
   AutoMergeBlocker,
   AutoMergeReportPoint,
+  Containment,
   ItemState,
   Lane,
   ModelRouteName,
@@ -212,7 +213,53 @@ export type RunPatch = Partial<
     | 'turns'
     | 'wallMs'
   >
-> & { tier?: Tier | null; fixSteps?: number };
+> & {
+  tier?: Tier | null;
+  fixSteps?: number;
+  /** v0.6 §6: set once, at the run's first sandboxed step (`runs.containment`). */
+  containment?: Containment;
+};
+
+// ---- v0.6 (plan-v0.6 §5, §6): sandbox and egress ----
+
+/** `StoreQueries.setStepSandbox`'s input: what the step runs in, for the reaper and recovery. */
+export interface StepSandbox {
+  /** `SandboxHandle.id`. */
+  sandboxId: string;
+  /** `ProxyHandle.id`; null when the step has no proxy (none in v0.6: every step has one). */
+  proxyId: string | null;
+  /** `Sandbox.adapter` (e.g. `e2b`). */
+  adapter: string;
+}
+
+/**
+ * One denied destination as the denial reader hands it to `addDenials`: `host` already through
+ * `deniedHostLabel` (masked, capped), `count` the new denials since the last read (> 0).
+ */
+export interface DenialInput {
+  host: string;
+  port: number;
+  internal: boolean;
+  count: number;
+}
+
+/** A `running` step and the sandbox and proxy it holds (the reaper's "owned" set). */
+export interface LiveStep {
+  stepId: string;
+  runId: string | null;
+  workItemId: string;
+  sandboxId: string | null;
+  proxyId: string | null;
+  adapter: string | null;
+  startedAt: Date;
+}
+
+/** The digest's denied-egress counts over a window (`DigestView.deniedEgress`). */
+export interface DeniedDigest {
+  total: number;
+  internal: number;
+  runs: number;
+}
 
 // ---- v0.5 (plan-v0.5 §3.1 to §3.3, §5, §6): raise ----
 
@@ -695,6 +742,29 @@ export interface StoreQueries extends RaiseStore {
    * `would` disagrees with its blockers, or a blocker twice or out of order.
    */
   setAutoMergeReport(runId: string, report: AutoMergeReportRecord, actor: Actor): Promise<void>;
+
+  // ---- v0.6 (plan-v0.6 §5, §6): sandbox and egress (V6-1) ----
+  /**
+   * Records a `running` step's sandbox handle, proxy handle and adapter (`run_steps.sandbox_id`,
+   * `proxy_id`, `adapter`). Set once per step: refuses a step that is not `running` or already has
+   * them (`StoreConflictError('state')`).
+   */
+  setStepSandbox(stepId: string, s: StepSandbox): Promise<void>;
+  /**
+   * The denial reader's batch for one run, in one transaction: upserts `egress_denials (run_id,
+   * host, port)` adding `count` (first_at kept), adds the batch's total to `runs.egress_denied`,
+   * and writes one `egress.denied {host, port, internal}` row per pair seen for the first time in
+   * the run. Safe under concurrent callers (no lost count, no second row for a pair). Refuses a
+   * host that fails `DeniedHostSchema` or a count ≤ 0 (`StoreInputError`). `added`: new pairs.
+   */
+  addDenials(runId: string, rows: readonly DenialInput[], actor: Actor): Promise<{ added: number }>;
+  /** Every `running` step with its sandbox and proxy IDs (the reaper's owned set; runtime 7). */
+  liveSteps(): Promise<LiveStep[]>;
+  /**
+   * Denied egress for the digest, over the denials first seen in `[from, to)` (`egress_denials.first_at`): the sum of
+   * counts, of those `internal`, and the runs with any. Counts only, never a host.
+   */
+  deniedDigestRows(i: { from: Date; to: Date }): Promise<DeniedDigest>;
 
   // ---- run log ----
   /** v0.4: takes `EXPORT_LOCK` shared for its transaction before the insert (3.1 step 2). */

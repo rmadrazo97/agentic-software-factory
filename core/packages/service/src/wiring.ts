@@ -3,7 +3,7 @@
 // `only-wiring-imports-adapters`); everything else sees the seams.
 import { homedir } from 'node:os';
 import { join } from 'node:path';
-import type { StepInputSource } from '@asf/api';
+import { SEAT_PASS_THROUGH_HOSTS, type StepInputSource } from '@asf/api';
 import { createGitHubForge } from '@asf/forge-github';
 import { ClaudeHarness } from '@asf/harness-claude';
 import { PocVmSandbox, type RunnerChannel, sshChannel } from '@asf/sandbox-poc';
@@ -45,12 +45,14 @@ import * as sessionFolder from './session/index.js';
 
 /**
  * Route `seat` (plan §3: "one constant in wiring"): the owner's own plan inside decision 47's
- * scope. It adds nothing to the step environment, sets no proxy and counts no spend.
+ * scope. It adds nothing to the step environment and counts no spend. v0.6 §5 (V6-0): it names
+ * its pass-through hosts (the seat listener's, `SEAT_PASS_THROUGH_HOSTS`) and runs the harness in
+ * the seat box; until V6-9 the run path ignores both (the v0.5 path).
  */
 export const SEAT_ROUTE: ModelRoute = Object.freeze({
   name: 'seat',
   countsSpend: false,
-  prepare: async () => ({ env: {} }),
+  prepare: async () => ({ env: {}, passThroughHosts: [...SEAT_PASS_THROUGH_HOSTS], harnessHost: 'seat-box' as const }),
 });
 
 export interface WiringOptions {

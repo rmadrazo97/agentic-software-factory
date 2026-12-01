@@ -4,9 +4,8 @@ import { constants } from 'node:fs';
 import { open, stat } from 'node:fs/promises';
 import { isIP } from 'node:net';
 import { Readable } from 'node:stream';
-import { type ProxySpec, type Refusal, readTar } from '@asf/seams';
+import { type ProxySpec, type Refusal, readTar, SANDBOX_CREATE_RULES } from '@asf/seams';
 import type { E2bCreateRequest, E2bTemplate } from './client.js';
-import { E2B_CREATE_RULES } from './proposed-contract.js';
 
 export const ID_RE = /^[A-Za-z0-9-]+$/;
 
@@ -51,7 +50,7 @@ export interface ProxyTarget {
  * or that carries a private key.
  */
 export function checkProxy(proxy: ProxySpec | undefined): { target: ProxyTarget } | { refusal: Refusal } {
-  const refuse = (message: string) => ({ refusal: { rule: E2B_CREATE_RULES.proxyRequired, message } });
+  const refuse = (message: string) => ({ refusal: { rule: SANDBOX_CREATE_RULES.proxyRequired, message } });
   if (!proxy) return refuse('no proxy: a sandbox is never created without its run proxy');
   let u: URL;
   try {
@@ -90,12 +89,12 @@ export function checkTemplate(
   image: string | undefined,
 ): Refusal | null {
   const t = templates.find((x) => x.templateID === pin.templateId);
-  if (!t) return { rule: E2B_CREATE_RULES.templateMismatch, message: 'pinned template not found' };
+  if (!t) return { rule: SANDBOX_CREATE_RULES.templateMismatch, message: 'pinned template not found' };
   if (t.buildID !== pin.templateDigest) {
-    return { rule: E2B_CREATE_RULES.templateMismatch, message: 'template build differs from the pinned digest' };
+    return { rule: SANDBOX_CREATE_RULES.templateMismatch, message: 'template build differs from the pinned digest' };
   }
   if (image !== undefined && image !== t.templateID && !t.aliases.includes(image)) {
-    return { rule: E2B_CREATE_RULES.templateMismatch, message: 'requested image is not the pinned template' };
+    return { rule: SANDBOX_CREATE_RULES.templateMismatch, message: 'requested image is not the pinned template' };
   }
   return null;
 }

@@ -21,6 +21,7 @@ import {
   ITEM_ROUTES,
   ITEM_STATES,
   MAX_ATTEMPTS,
+  REAPED_KINDS,
   RUN_REASONS,
   RUN_START_FROM,
   RUN_STATES,
@@ -69,6 +70,15 @@ export const START_CHECKS = [
   'lock',
   /** v0.3 §3.4 step 6: the app is not live: no `AGENTS.md` at its protected head. */
   'agents-md',
+  /**
+   * v0.6 (3.6, inv-52): `egress: open` while a mounted repo is private, the app lists a
+   * credential, or either fact is unknown. Exported as `gate.refused`.
+   */
+  'egress-open-private',
+  /** v0.6 (3.6, inv-50): what the adapter delivers is weaker than the Runner's `isolation`. */
+  'isolation-floor',
+  /** v0.6 (3.3) *(ours)*: `buildEgressPlan` or `Proxy.start` refused the run's plan (`EGRESS_PLAN_RULES`). */
+  'proxy-refused',
 ] as const;
 export type StartCheck = (typeof START_CHECKS)[number];
 
@@ -139,6 +149,29 @@ export const EXPORT_FAILURE_WORDS = ['network', 'timeout'] as const;
 export const ExportFailureStatusSchema = z.union([z.number().int().min(100).max(599), z.enum(EXPORT_FAILURE_WORDS)]);
 
 const count = z.number().int().nonnegative();
+
+// ---- v0.6 (plan-v0.6 §5, §6): denied egress ----
+
+/** The longest denied host stored or logged (a DNS name's limit). */
+export const DENIED_HOST_MAX = 253;
+/** What a denied host is stored as when it is not a plain DNS name or an IPv4 literal (an IPv6 literal, junk). */
+export const DENIED_HOST_UNREADABLE = 'unreadable.invalid';
+/** What a denied host is stored as when the mask would change it (it may carry a secret). */
+export const DENIED_HOST_MASKED = 'masked.invalid';
+const DENIED_HOST_RE = /^(?=.{1,253}$)[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*$/;
+/** A denied destination host as stored: a lowercase DNS name (or dotted IPv4), at most `DENIED_HOST_MAX`. */
+export const DeniedHostSchema = z.string().regex(DENIED_HOST_RE);
+
+/**
+ * A destination a hostile run chose (plan-v0.6 §6): lowercased, then kept only when it is a plain
+ * DNS name or dotted IPv4 that `mask` leaves unchanged; else one of two fixed `.invalid` names.
+ * Never rendered as a link; posts show counts only.
+ */
+export function deniedHostLabel(raw: string, maskText: (t: string) => string): string {
+  const h = raw.trim().toLowerCase().replace(/\.$/, '');
+  if (!DENIED_HOST_RE.test(h)) return DENIED_HOST_UNREADABLE;
+  return maskText(h) === h ? h : DENIED_HOST_MASKED;
+}
 
 /**
  * `door.auth` outcomes (v0.3 §3.6, invariant 27). `ok`: an owner session; the others are the
@@ -482,6 +515,29 @@ export const LOG_EVENTS = {
         ),
       { message: 'each blocker once, in AUTO_MERGE_BLOCKERS order' },
     ),
+
+  // ---- v0.6 (plan-v0.6 §5): sandbox and egress. Codes, counts and masked hosts only. ----
+
+  /**
+   * The denial reader saw the run's proxy refuse `host:port` (3.5) for the first time in the run
+   * (one row per host and port; the count lives in `egress_denials`). `internal`: the service,
+   * Postgres, the host, the metadata address or another sandbox. `host` is `deniedHostLabel`'s.
+   * Nothing is killed (security). Exported as an `egress.denied` guardrail. Decision `refused`.
+   */
+  'egress.denied': z
+    .object({ host: DeniedHostSchema, port: z.number().int().min(0).max(65535), internal: z.boolean() })
+    .strict(),
+  /**
+   * The reaper destroyed a sandbox or stopped a proxy that no `running` step owns (runtime 7):
+   * at start-up or on its two-minute sweep. Exported as `tamper.signal { signal: orphan }`. Decision `info`.
+   */
+  'sandbox.reaped': z.object({ kind: z.enum(REAPED_KINDS) }).strict(),
+  /**
+   * A run's proxy exited mid-step (3.5, runtime 1): the harness was killed and the sandbox
+   * destroyed; v0.3's requeue takes the run (or it fails `proxy-lost` when attempts ran out).
+   * Exported as `tamper.signal { signal: proxy_stopped }`. Decision `failed`.
+   */
+  'proxy.lost': z.object({}).strict(),
 } as const satisfies Record<string, z.ZodType>;
 
 export type LogEventName = keyof typeof LOG_EVENTS;

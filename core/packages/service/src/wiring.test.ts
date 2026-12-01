@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
+import { SEAT_PASS_THROUGH_HOSTS } from '@asf/api';
 import { noopTelemetry } from '@asf/seams';
 import { OtlpCollector } from '@asf/seams/fakes';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -58,7 +59,11 @@ describe('createAdapters', () => {
     expect(a.harness.type).toBe('claude-code');
     expect(a.route).toBe(SEAT_ROUTE);
     expect(a.route.countsSpend).toBe(false);
-    expect(await a.route.prepare({ runId: 'r' })).toEqual({ env: {} });
+    expect(await a.route.prepare({ runId: 'r' })).toEqual({
+      env: {},
+      passThroughHosts: [...SEAT_PASS_THROUGH_HOSTS],
+      harnessHost: 'seat-box',
+    });
     expect(a.apiToken).toBeUndefined();
   });
 

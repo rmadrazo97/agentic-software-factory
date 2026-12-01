@@ -1,7 +1,7 @@
 // The lexical half of the path rule of the sandbox tools (inv-56): a tool path is a plain
 // relative path inside the worktree. The other half, symlinks, is checked inside the microVM
 // (`tools.ts`), since only the microVM knows what is a link there.
-import { TOOL_PATH_MAX_BYTES } from './proposed-contract.js';
+import { TOOL_PATH_MAX_BYTES } from '@asf/seams';
 
 // C0 controls, DEL and C1 controls: a newline would split the `realpath` answer, and none of
 // them belongs in a file name the factory publishes.

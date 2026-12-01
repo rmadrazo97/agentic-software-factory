@@ -1,6 +1,7 @@
 import type { StoreQueries } from '@asf/api';
 import * as briefs from './briefs.js';
 import type { Db } from './db.js';
+import { StoreNotBuilt } from './errors.js';
 import * as fullLine from './full-line.js';
 import * as items from './items.js';
 import * as log from './log.js';
@@ -100,6 +101,12 @@ export function bindQueries(db: Db): StoreQueries {
     expireRaised: (i) => raise.expireRaised(db, i),
     raisedItems: () => raise.raisedItems(db),
     setAutoMergeReport: (runId, report, actor) => raise.setAutoMergeReport(db, runId, report, actor),
+
+    // v0.6 (plan-v0.6 §5, §6): sandbox and egress. Wave-A placeholders: V6-1 builds them.
+    setStepSandbox: () => Promise.reject(new StoreNotBuilt('setStepSandbox')),
+    addDenials: () => Promise.reject(new StoreNotBuilt('addDenials')),
+    liveSteps: () => Promise.reject(new StoreNotBuilt('liveSteps')),
+    deniedDigestRows: () => Promise.reject(new StoreNotBuilt('deniedDigestRows')),
 
     appendLog: (entry) => log.appendLog(db, entry),
     listLog: (f) => log.listLog(db, f),

@@ -73,7 +73,7 @@ describe('EXPORT_MAP (plan 3.1 steps 1, 4, 5)', () => {
     expect(Object.keys(EXPORT_MAP).sort()).toEqual([...LOG_EVENT_NAMES].sort());
   });
 
-  it('maps exactly the events of 3.1 step 5, plus the run, step and run.end spans (and v0.5 raise.cap_hit)', () => {
+  it('maps exactly the events of 3.1 step 5, plus the run, step and run.end spans (and v0.5 raise.cap_hit, the v0.6 three)', () => {
     const exported = LOG_EVENT_NAMES.filter((e) => EXPORT_MAP[e] !== null).sort();
     expect(exported).toEqual(
       [
@@ -85,6 +85,10 @@ describe('EXPORT_MAP (plan 3.1 steps 1, 4, 5)', () => {
         'publish.refused',
         // v0.5 §5: a cap hit is a guardrail span.
         'raise.cap_hit',
+        // v0.6 §5: a denial, a reaped orphan and a lost proxy are guardrail spans.
+        'egress.denied',
+        'sandbox.reaped',
+        'proxy.lost',
         'request.refused',
         'run.created',
         'run.start_refused',
@@ -101,6 +105,8 @@ describe('EXPORT_MAP (plan 3.1 steps 1, 4, 5)', () => {
         'gate.refused',
         'isolation.unavailable',
         'raise.cap_hit',
+        'egress.denied',
+        'tamper.signal',
       ]),
     );
   });

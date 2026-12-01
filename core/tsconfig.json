@@ -29,6 +29,15 @@
       "path": "./packages/sandbox-poc"
     },
     {
+      "path": "./packages/seat-box"
+    },
+    {
+      "path": "./packages/proxy"
+    },
+    {
+      "path": "./packages/sandbox-e2b"
+    },
+    {
       "path": "./packages/harness-claude"
     },
     {

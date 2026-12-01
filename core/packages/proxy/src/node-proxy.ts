@@ -22,18 +22,20 @@ import http from 'node:http';
 import { type AddressInfo, isIP, connect as netConnect, type Socket } from 'node:net';
 import type { Duplex } from 'node:stream';
 import tls from 'node:tls';
-import type { ProxySpec } from '@asf/seams';
-import { hostProblem, isPublicIPv4, splitAuthority } from '../hosts.js';
-import { planProblems } from '../plan.js';
 import {
+  EGRESS_PLAN_RULES,
   type EgressPlan,
   type Proxy as EgressProxy,
   type InjectRule,
   type ProxyHandle,
   ProxyRefused,
-} from '../proposed-contract.js';
-import { MIRROR_METHODS, SANDBOX_CREDENTIAL_HEADERS } from '../render.js';
-import { DENY_BODY, type HostClass, type ListenerName } from '../schema.js';
+  type ProxySpec,
+  type Refusal,
+} from '@asf/seams';
+import { hostProblem, isPublicIPv4, splitAuthority } from './hosts.js';
+import { planProblems } from './plan.js';
+import { MIRROR_METHODS, SANDBOX_CREDENTIAL_HEADERS } from './render.js';
+import { DENY_BODY, type HostClass, type ListenerName } from './schema.js';
 
 /** One access-log line: the same fixed fields as the rendered Envoy's JSON format. */
 export interface AccessLogLine {
@@ -98,11 +100,14 @@ export class NodeProxy implements EgressProxy {
   }
 
   async start(plan: EgressPlan, secrets: Record<string, string>): Promise<ProxyHandle> {
-    const problems = planProblems(plan).map((p) => ({ rule: 'bad-plan', message: p }));
+    const problems: Refusal[] = planProblems(plan).map((p) => ({ rule: EGRESS_PLAN_RULES.badPlan, message: p }));
     plan.sandbox.inject.forEach((r, i) => {
       const s = secrets[r.secretRef];
       if (typeof s !== 'string' || s.length === 0 || /[\r\n\0]/.test(s))
-        problems.push({ rule: 'missing-secret', message: `inject[${i}]: no usable secret for its secretRef` });
+        problems.push({
+          rule: EGRESS_PLAN_RULES.missingSecret,
+          message: `inject[${i}]: no usable secret for its secretRef`,
+        });
     });
     if (problems.length > 0) throw new ProxyRefused(problems);
 

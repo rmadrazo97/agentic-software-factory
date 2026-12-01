@@ -2,10 +2,9 @@
 // stand-in for the run's proxy (a TCP echo server on 127.0.0.1: the adapter only configures the
 // proxy, it never talks to it).
 import { createServer, type Server } from 'node:net';
-import type { ProxySpec, Sandbox } from '@asf/seams';
+import type { ProxySpec } from '@asf/seams';
 import { E2bSandbox, type E2bSandboxOptions } from '../adapter.js';
 import { HttpE2bClient } from '../http-client.js';
-import type { ContractCreateOpts } from '../proposed-contract.js';
 import { type FakeE2bOptions, FakeE2bServer } from './fake-e2b-server.js';
 
 /** A throwaway CA certificate (EC P-256, `CA:TRUE`); its key was discarded at generation. */
@@ -87,22 +86,5 @@ export async function startRig(
       await new Promise<void>((r) => echo.server.close(() => r()));
       await new Promise<void>((r) => outside.server.close(() => r()));
     },
-  };
-}
-
-/**
- * What the proposed `SandboxContractEnv.createOpts` does: every `create` gets the run's proxy.
- * A plain wrapper; the adapter under test is unchanged.
- */
-export function withCreateOpts(sb: Sandbox, opts: ContractCreateOpts): Sandbox {
-  return {
-    adapter: sb.adapter,
-    delivers: () => sb.delivers(),
-    create: async (runId, stepId, o) => sb.create(runId, stepId, { ...(await opts()), ...o }),
-    putFiles: (h, tar, destRel) => sb.putFiles(h, tar, destRel),
-    exec: (h, req) => sb.exec(h, req),
-    getFiles: (h, what) => sb.getFiles(h, what),
-    destroy: (h) => sb.destroy(h),
-    list: (runId) => sb.list(runId),
   };
 }

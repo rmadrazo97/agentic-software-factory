@@ -2,11 +2,10 @@ import { spawnSync } from 'node:child_process';
 import { chmodSync, existsSync, mkdtempSync, readdirSync, readlinkSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve, sep } from 'node:path';
-import type { LaunchPlan } from '@asf/seams';
+import type { LaunchPlan, SeatListener } from '@asf/seams';
 import { FakeSandbox } from '@asf/seams/fakes';
 import { afterAll, afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { SeatBoxHarnessHost } from './harness-host.js';
-import type { SeatListener } from './proposed-contract.js';
 
 const SEAT: SeatListener = { host: '127.0.0.1', port: 7470 };
 const dir = mkdtempSync(join(tmpdir(), 'asf-seat-host-test-'));

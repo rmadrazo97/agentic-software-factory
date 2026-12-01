@@ -58,67 +58,67 @@
       "id": "V6-0",
       "name": "Contracts (+ merge ahead packages)",
       "wave": "A",
-      "status": "in-progress"
+      "status": "done"
     },
     {
       "id": "V6-1",
       "name": "Store",
       "wave": "B",
-      "status": "todo"
+      "status": "in-progress"
     },
     {
       "id": "V6-2",
       "name": "Spec",
       "wave": "B",
-      "status": "todo"
+      "status": "in-progress"
     },
     {
       "id": "V6-3",
       "name": "E2B adapter",
       "wave": "B",
-      "status": "todo"
+      "status": "in-progress"
     },
     {
       "id": "V6-4",
       "name": "Proxy plan and render",
       "wave": "B",
-      "status": "todo"
+      "status": "in-progress"
     },
     {
       "id": "V6-5",
       "name": "Proxy processes",
       "wave": "B",
-      "status": "todo"
+      "status": "in-progress"
     },
     {
       "id": "V6-6",
       "name": "Seat box",
       "wave": "B",
-      "status": "todo"
+      "status": "in-progress"
     },
     {
       "id": "V6-7",
       "name": "MCP and harness",
       "wave": "B",
-      "status": "todo"
+      "status": "in-progress"
     },
     {
       "id": "V6-8",
       "name": "Egress and gates",
       "wave": "B",
-      "status": "todo"
+      "status": "in-progress"
     },
     {
       "id": "V6-9",
       "name": "Run and reaper",
       "wave": "B",
-      "status": "todo"
+      "status": "in-progress"
     },
     {
       "id": "V6-10",
       "name": "CLI and Slack",
       "wave": "B",
-      "status": "todo"
+      "status": "in-progress"
     },
     {
       "id": "V6-11",

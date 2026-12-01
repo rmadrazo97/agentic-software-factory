@@ -336,6 +336,11 @@ export function makeCtx(i: { store: Store; forge: Forge; config: EffectiveConfig
     retention: unused('retention'),
     // v0.5: intake uses no raise part (V5-8 reads agent items through the store).
     raises: unused('raises'),
+    // v0.6: intake uses no sandbox part.
+    proxy: unused('proxy'),
+    harnessHosts: unused('harnessHosts'),
+    egress: unused('egress'),
+    reaper: unused('reaper'),
     sessionLane,
     handover,
     mcpUrl: () => {

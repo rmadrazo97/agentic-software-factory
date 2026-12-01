@@ -55,6 +55,7 @@ import {
   notWiredFullLineParts,
   notWiredObservationParts,
   notWiredRaiseParts,
+  notWiredSandboxParts,
   PackRefused,
 } from '../../context.js';
 import { basicHealth, createRunModule, type RunModule, type RunModuleOptions } from '../index.js';
@@ -499,6 +500,8 @@ export async function makeWorld(
     ...notWiredObservationParts(),
     // v0.5: the raise part is V5-6's; a placeholder that admits nothing until it is wired.
     ...notWiredRaiseParts(),
+    // v0.6: the sandbox parts are V6-8's, V6-9's and V6-11's; placeholders until they are wired.
+    ...notWiredSandboxParts(),
     packSource,
     parked: run.parked,
     controlPublisher,

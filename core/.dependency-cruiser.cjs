@@ -2,7 +2,12 @@
 // Workspace packages resolve through the `source` export condition to their src/ folders,
 // so these rules work before a build.
 
-const ADAPTERS = '(sandbox-poc|sandbox-e2b|harness-claude|forge-github|telemetry-otlp)';
+// v0.6 (V6-0): `proxy` (C5) and `seat-box` join `sandbox-e2b`; like every adapter they import seams only.
+const ADAPTERS = '(sandbox-poc|sandbox-e2b|proxy|seat-box|harness-claude|forge-github|telemetry-otlp)';
+// The reference proxy (plan-v0.6 owner call 5): test code only, never wiring.
+const REFERENCE_PROXY = '^packages/proxy/src/(node-proxy\\.ts|testing/)';
+// An adapter's own test code (test files and testing/ folders).
+const ADAPTER_TEST_CODE = `^packages/${ADAPTERS}/(.*\\.(test|spec)\\.[cm]?[jt]s$|(test|tests|__tests__|testing)/|.*/(test|tests|__tests__|testing)/)`;
 // Any first-party module: a workspace package, the e2e suite or the core pack.
 const FIRST_PARTY = '^(packages/[^/]+|e2e|\\.\\./packs/core)/';
 // Test code: test files, test folders, the e2e suite.
@@ -22,15 +27,41 @@ module.exports = {
       name: 'adapters-import-only-seams',
       comment: 'Adapters import only seams (plan §15).',
       severity: 'error',
-      from: { path: `^packages/${ADAPTERS}/` },
+      from: { path: `^packages/${ADAPTERS}/`, pathNot: ADAPTER_TEST_CODE },
       to: { path: FIRST_PARTY, pathNot: ['^packages/seams/', '^packages/$1/'] },
     },
     {
+      name: 'adapter-tests-import-seams-and-the-reference-proxy',
+      comment:
+        "An adapter's tests import seams, the adapter itself and (v0.6, egressContract's policy group) the reference proxy.",
+      severity: 'error',
+      from: { path: ADAPTER_TEST_CODE },
+      to: { path: FIRST_PARTY, pathNot: ['^packages/seams/', '^packages/$1/', REFERENCE_PROXY] },
+    },
+    {
       name: 'only-wiring-imports-adapters',
-      comment: 'Only service/src/wiring.ts imports adapters; the service otherwise sees seams only.',
+      comment:
+        'Only service/src/wiring.ts imports adapters; the service otherwise sees seams only. v0.6: the egress module may use the pure plan builder (`@asf/proxy/plan`), and test code the reference proxy.',
       severity: 'error',
       from: { pathNot: [`^packages/${ADAPTERS}/`, '^packages/service/src/wiring\\.ts$'] },
-      to: { path: `^packages/${ADAPTERS}/` },
+      to: { path: `^packages/${ADAPTERS}/`, pathNot: ['^packages/proxy/src/(plan|hosts)\\.ts$', REFERENCE_PROXY] },
+    },
+    {
+      name: 'only-egress-imports-the-plan-builder',
+      comment: 'v0.6: outside wiring and the adapters, only service/src/egress/ (V6-8) builds egress plans.',
+      severity: 'error',
+      from: {
+        pathNot: [`^packages/${ADAPTERS}/`, '^packages/service/src/(wiring\\.ts$|egress/)', ...TEST_CODE],
+      },
+      to: { path: '^packages/proxy/src/(plan|hosts)\\.ts$' },
+    },
+    {
+      name: 'reference-proxy-test-only',
+      comment:
+        'v0.6 owner call 5: NodeProxy is the reference for tests; no shipped module (wiring included) imports it.',
+      severity: 'error',
+      from: { pathNot: [...TEST_CODE, REFERENCE_PROXY] },
+      to: { path: REFERENCE_PROXY },
     },
     {
       name: 'cli-imports-api-spec-launcher',

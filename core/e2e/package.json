@@ -27,6 +27,7 @@
     "@asf/api": "workspace:*",
     "@asf/mcp": "workspace:*",
     "@asf/pack-core": "workspace:*",
+    "@asf/proxy": "workspace:*",
     "@asf/seams": "workspace:*",
     "@asf/service": "workspace:*",
     "@asf/slack": "workspace:*",

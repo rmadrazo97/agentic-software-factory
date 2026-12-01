@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { tmpdir } from 'node:os';
-import type { ExecReq, ExecRes, Sandbox, SandboxHandle } from '@asf/seams';
-import { STEP_DIRS, tarFromFiles } from '@asf/seams';
+import type { ExecRes, HarnessHost, LaunchPlan } from '@asf/seams';
+import { STEP_DIRS, sandboxHarnessHost, tarFromFiles } from '@asf/seams';
 import { FakeHarness, FakeSandbox } from '@asf/seams/fakes';
 import { afterAll, describe, expect, it } from 'vitest';
 import { HARNESS_VERSION_RULE } from './constants.js';
@@ -11,27 +11,30 @@ import { ClaudeHarness } from './harness.js';
 const PIN = '2.1.332';
 const BIN = `/opt/asf/harness/${PIN}/claude`;
 
-function stub(res: Partial<ExecRes>, seen: ExecReq[] = []): { sb: Sandbox; h: SandboxHandle } {
-  const h = { id: 's', runId: 'r', stepId: 'st' };
-  const sb = {
-    exec: async (_h: SandboxHandle, req: ExecReq) => {
-      seen.push(req);
+/** v0.6: a harness host stub (was a sandbox stub) answering every exec with `res`. */
+function stub(res: Partial<ExecRes>, seen: LaunchPlan[] = []): { host: HarnessHost } {
+  const host: HarnessHost = {
+    name: 'seat-box',
+    holdsLogin: true,
+    exec: async (_runId, _stepId, plan) => {
+      seen.push(plan);
       return { exitCode: 0, stdout: '', stderr: '', timedOut: false, ...res };
     },
-  } as unknown as Sandbox;
-  return { sb, h };
+    kill: async () => {},
+  };
+  return { host };
 }
 
 describe('version', () => {
   const hs = new ClaudeHarness({ binaryPath: BIN });
 
   it('runs the pinned binary with --version in the closed environment', async () => {
-    const seen: ExecReq[] = [];
-    const { sb, h } = stub({ stdout: `${PIN} (Claude Code)\n` }, seen);
-    await expect(hs.version(sb, h)).resolves.toBe(PIN);
+    const seen: LaunchPlan[] = [];
+    const { host } = stub({ stdout: `${PIN} (Claude Code)\n` }, seen);
+    await expect(hs.version(host, 'r', 'st')).resolves.toBe(PIN);
     expect(seen[0]?.argv).toEqual([BIN, '--version']);
     expect(Object.keys(seen[0]?.env ?? {}).sort()).toEqual(['DISABLE_AUTOUPDATER', 'HOME', 'LANG', 'PATH']);
-    expect(seen[0]?.cwdRel).toBe(STEP_DIRS.worktree);
+    expect(seen[0]?.files).toEqual([]);
   });
 
   it.each<[string, Partial<ExecRes>, string]>([
@@ -39,8 +42,10 @@ describe('version', () => {
     ['no version', { stdout: 'command not found' }, 'unreadable'],
     ['a timeout', { exitCode: null, timedOut: true }, 'timed-out'],
   ])('throws HarnessVersionError on %s', async (_n, res, code) => {
-    const { sb, h } = stub(res);
-    await expect(hs.version(sb, h)).rejects.toThrow(expect.objectContaining({ name: HarnessVersionError.name, code }));
+    const { host } = stub(res);
+    await expect(hs.version(host, 'r', 'st')).rejects.toThrow(
+      expect.objectContaining({ name: HarnessVersionError.name, code }),
+    );
   });
 });
 
@@ -49,19 +54,19 @@ describe('pin check (invariant 4)', () => {
   const rules = (r: { rule: string }[]) => r.map((x) => x.rule);
 
   it('passes when --version equals the pin and the binary is in the pin folder', async () => {
-    const { sb, h } = stub({ stdout: `${PIN} (Claude Code)\n` });
-    await expect(hs.checkPin(sb, h, PIN)).resolves.toEqual([]);
+    const { host } = stub({ stdout: `${PIN} (Claude Code)\n` });
+    await expect(hs.checkPin(host, 'r', 'st', PIN)).resolves.toEqual([]);
   });
 
   it('refuses a version that differs from the pin', async () => {
-    const { sb, h } = stub({ stdout: '2.1.333 (Claude Code)\n' });
-    const r = await hs.checkPin(sb, h, PIN);
+    const { host } = stub({ stdout: '2.1.333 (Claude Code)\n' });
+    const r = await hs.checkPin(host, 'r', 'st', PIN);
     expect(r).toEqual([{ rule: HARNESS_VERSION_RULE, message: `harness version 2.1.333 does not equal pin ${PIN}` }]);
   });
 
   it('refuses an unreadable version (fail closed)', async () => {
-    const { sb, h } = stub({ exitCode: 1, stdout: '' });
-    expect(rules(await hs.checkPin(sb, h, PIN))).toEqual([HARNESS_VERSION_RULE]);
+    const { host } = stub({ exitCode: 1, stdout: '' });
+    expect(rules(await hs.checkPin(host, 'r', 'st', PIN))).toEqual([HARNESS_VERSION_RULE]);
   });
 
   it('refuses when the pin moved but the configured binary is the old folder', () => {
@@ -76,9 +81,14 @@ describe('pin check (invariant 4)', () => {
     }
   });
 
-  it('propagates sandbox failures instead of reading them as a version', async () => {
-    const sb = { exec: async () => Promise.reject(new Error('transport down')) } as unknown as Sandbox;
-    await expect(hs.checkPin(sb, { id: 's', runId: 'r', stepId: 'st' }, PIN)).rejects.toThrow('transport down');
+  it('propagates host failures instead of reading them as a version', async () => {
+    const host: HarnessHost = {
+      name: 'seat-box',
+      holdsLogin: true,
+      exec: async () => Promise.reject(new Error('transport down')),
+      kill: async () => {},
+    };
+    await expect(hs.checkPin(host, 'r', 'st', PIN)).rejects.toThrow('transport down');
   });
 });
 
@@ -102,8 +112,9 @@ describe('through FakeSandbox with fake-claude', () => {
 
   it('the pinned version passes; a wrong-version binary is refused', async () => {
     const h = await step();
-    await expect(harnessFor(good.binPath).checkPin(sb, h, PIN)).resolves.toEqual([]);
-    const refused = await harnessFor(wrong.binPath).checkPin(sb, h, PIN);
+    const host = sandboxHarnessHost(sb, h, { holdsLogin: false });
+    await expect(harnessFor(good.binPath).checkPin(host, h.runId, h.stepId, PIN)).resolves.toEqual([]);
+    const refused = await harnessFor(wrong.binPath).checkPin(host, h.runId, h.stepId, PIN);
     expect(refused).toEqual([
       { rule: HARNESS_VERSION_RULE, message: `harness version 0.0.1 does not equal pin ${PIN}` },
     ]);

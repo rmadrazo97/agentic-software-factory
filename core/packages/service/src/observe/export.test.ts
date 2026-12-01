@@ -342,6 +342,36 @@ const PER_ENTRY = {
     ]);
     expect(calls[0]?.a).toHaveProperty('extras', { cap: 'per-day' });
   },
+  // v0.6 §5 (V6-0): a denial is a guardrail with its masked host, port and class; the reaper and a
+  // lost proxy are tamper signals.
+  'egress.denied': async () => {
+    const { calls } = await exportRows([
+      row('egress.denied', { host: 'evil.example.com', port: 443, internal: false }, { decision: 'refused' }),
+    ]);
+    expect(calls).toMatchObject([
+      {
+        kind: 'event',
+        a: {
+          event: 'egress.denied',
+          decision: 'refused',
+          extras: { host: 'evil.example.com', port: 443, internal: false },
+          runId: RUN,
+        },
+      },
+    ]);
+  },
+  'sandbox.reaped': async () => {
+    const { calls } = await exportRows([row('sandbox.reaped', { kind: 'proxy' }, { decision: 'info' })]);
+    expect(calls).toMatchObject([
+      { kind: 'event', a: { event: 'tamper.signal', extras: { signal: 'orphan', component: 'proxy' } } },
+    ]);
+  },
+  'proxy.lost': async () => {
+    const { calls } = await exportRows([row('proxy.lost', {}, { decision: 'failed' })]);
+    expect(calls).toMatchObject([
+      { kind: 'event', a: { event: 'tamper.signal', extras: { signal: 'proxy_stopped' } } },
+    ]);
+  },
 } satisfies Record<Exported, () => Promise<void>>;
 
 describe('the mapper: one case per EXPORT_MAP entry', () => {

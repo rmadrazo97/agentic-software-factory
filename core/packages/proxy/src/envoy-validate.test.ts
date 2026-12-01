@@ -4,8 +4,8 @@
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import type { EgressPlan } from '@asf/seams';
 import { afterAll, describe, expect, it } from 'vitest';
-import type { EgressPlan } from './proposed-contract.js';
 import { envoyRunFiles, renderEnvoyJson } from './render.js';
 import { envoyValidate, findEnvoyBinary } from './validate.js';
 

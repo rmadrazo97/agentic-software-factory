@@ -9,7 +9,9 @@ export {
   FAKE_CLAUDE_CRITERION,
   FAKE_CLAUDE_EDIT_FILE,
   FAKE_CLAUDE_ENV,
+  FAKE_CLAUDE_HOSTILE_CALLS,
   FAKE_CLAUDE_RAISE_INPUT,
+  FAKE_CLAUDE_TOOL_CALLS,
   type FakeClaudeBehaviour,
   onboardBehaviour,
   writeSpecBehaviour,
@@ -39,6 +41,7 @@ export {
   encodeTraceRequest,
   OtlpCollector,
 } from './otlp-collector.js';
-export { fakeSeatRoute } from './route.js';
+export { FakeProxy } from './proxy.js';
+export { FAKE_SEAT_PASS_THROUGH, fakeSeatRoute } from './route.js';
 export { FakeSandbox, type FakeSandboxOptions } from './sandbox.js';
 export { RecordingTelemetry } from './telemetry.js';

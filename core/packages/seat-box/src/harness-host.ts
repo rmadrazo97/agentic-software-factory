@@ -20,10 +20,12 @@
 // What this does not prove (plan §3.4): the CLI process here holds the login. Agent commands run
 // where no login is, by construction; that the model has no tool to read it rests on the pinned
 // CLI honouring an empty `--tools` list. Decision 47's exception row stays open.
-import { pathSegments } from '@asf/api';
+
+import type { HarnessHost, SeatListener } from '@asf/seams';
 import {
   type ExecRes,
   type LaunchPlan,
+  pathSegments,
   type Sandbox,
   SandboxError,
   type SandboxHandle,
@@ -31,7 +33,6 @@ import {
   type TarEntry,
   tarFromEntries,
 } from '@asf/seams';
-import type { HarnessHost, SeatListener } from './proposed-contract.js';
 import { isProxyVar, seatHarnessEnv } from './seat-isolation.js';
 
 export interface SeatBoxHostOptions {

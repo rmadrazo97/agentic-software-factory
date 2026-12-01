@@ -77,6 +77,80 @@ export const STEP_TOOLS: Readonly<
   },
 };
 
+// ---- v0.6 (plan-v0.6 §3.4, §5): containment candidate A on `seat` ----
+
+/**
+ * The four run-token tools of candidate A (3.4; spike PoC-3). Each call is one or more `Sandbox`
+ * verbs in the run's microVM; paths outside the worktree are refused (inv-56).
+ */
+export const SANDBOX_TOOLS = ['sh', 'read', 'write', 'edit'] as const;
+export type SandboxToolName = (typeof SANDBOX_TOOLS)[number];
+
+/** The tool IDs as `claude` sees them (in `--allowedTools`). */
+export const SANDBOX_TOOL_IDS: Readonly<Record<SandboxToolName, string>> = {
+  sh: `mcp__${MCP_SERVER_NAME}__sh`,
+  read: `mcp__${MCP_SERVER_NAME}__read`,
+  write: `mcp__${MCP_SERVER_NAME}__write`,
+  edit: `mcp__${MCP_SERVER_NAME}__edit`,
+};
+
+/**
+ * Which sandbox tools a step kind may call (the sink checks it again on every call). `verify`
+ * reads only (owner call 4: no search tool); triage has no MCP at all; `spec` writes but has no
+ * shell (as its v0.3 tools); `onboard` runs the pack's scripts, so it has `sh`.
+ */
+export const SANDBOX_TOOLS_BY_KIND: Readonly<Record<StepKind, readonly SandboxToolName[]>> = {
+  triage: [],
+  build: SANDBOX_TOOLS,
+  fix: SANDBOX_TOOLS,
+  verify: ['read'],
+  spec: ['read', 'write', 'edit'],
+  onboard: SANDBOX_TOOLS,
+};
+
+/**
+ * The step table for a harness in the seat box (3.4, inv-51): an **empty `--tools` allow-list**
+ * for every kind (so a built-in tool a later CLI adds stays off; never a deny-list), and
+ * `--allowedTools` holding only `factory` MCP tool IDs: `get_step_input`, the kind's sandbox
+ * tools, and v0.5's `raise` per launch (`LaunchInput.raise`, build and fix only). Triage is
+ * unchanged (no tools, no MCP). `STEP_TOOLS` stays the in-sandbox table (the v0.5 path) until
+ * V6-12; `stepToolsFor` picks by harness host.
+ */
+export const SEAT_BOX_STEP_TOOLS: Readonly<
+  Record<
+    StepKind,
+    { tools: readonly string[]; allowedTools: readonly string[] | null; mcp: boolean; maxTurns: number | 'limits' }
+  >
+> = Object.fromEntries(
+  Object.entries(STEP_TOOLS).map(([kind, row]) => [
+    kind,
+    {
+      tools: [],
+      allowedTools: row.mcp
+        ? [GET_STEP_INPUT_TOOL_ID, ...SANDBOX_TOOLS_BY_KIND[kind as StepKind].map((t) => SANDBOX_TOOL_IDS[t])]
+        : null,
+      mcp: row.mcp,
+      maxTurns: row.maxTurns,
+    },
+  ]),
+) as unknown as typeof STEP_TOOLS;
+
+/**
+ * *(spike PoC-4)* The hosts the `seat` route passes through on the seat listener only: the model
+ * API and the login refresh (decision 47: nothing read or added). PoC-4 records the real list; a
+ * host missing here fails the harness closed (its request is denied), it never widens the sandbox.
+ */
+export const SEAT_PASS_THROUGH_HOSTS = ['api.anthropic.com', 'console.anthropic.com'] as const;
+
+/** Where the harness runs (`HarnessHost.name`). */
+export const HARNESS_HOSTS = ['sandbox', 'seat-box'] as const;
+export type HarnessHostName = (typeof HARNESS_HOSTS)[number];
+
+/** The step table for a harness host: `seat-box` is candidate A's; `sandbox` is v0.5's `STEP_TOOLS`. */
+export function stepToolsFor(host: HarnessHostName): typeof STEP_TOOLS {
+  return host === 'seat-box' ? SEAT_BOX_STEP_TOOLS : STEP_TOOLS;
+}
+
 /**
  * Spike S3 question 1 (plan-v0.3 §12; PoC-2), not run yet: do hooks or settings a step writes
  * mid-run load in that same `claude` process, despite `--setting-sources user` and a deny rule on

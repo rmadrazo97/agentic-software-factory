@@ -1,14 +1,31 @@
 // buildEgressPlan (plan-v0.6 §3.3): pure. It decides which host belongs to which class; the
 // renderer and the reference proxy only read the result. Every host it emits passed `hostProblem`.
-import type { Refusal } from '@asf/seams';
-import { hostProblem, normaliseHost } from './hosts.js';
 import {
+  type Egress,
   type EgressPlan,
-  type EgressPlanInput,
   INJECTION_MODE,
   type InjectRule,
   EGRESS_PLAN_RULES as R,
-} from './proposed-contract.js';
+  type Refusal,
+} from '@asf/seams';
+import { hostProblem, normaliseHost } from './hosts.js';
+
+/**
+ * Input to `buildEgressPlan`: the lane's effective sandbox block, the deployment's mirror list and
+ * the route's pass-through hosts (plan-v0.6 §3.3). The service's `EgressModule.plan` (context.ts)
+ * maps its own input to this (V6-8).
+ */
+export interface EgressPlanInput {
+  runId: string;
+  egress: Egress;
+  allowHosts: string[];
+  /** `DeployConfig.sandbox.mirrors`. */
+  mirrors: string[];
+  /** `RoutePrep.passThroughHosts` when `harnessHost` is `seat-box`; null when there is no seat box. */
+  seat: { passThroughHosts: string[] } | null;
+  /** Always `[]` in v0.6 (inv-54). */
+  inject: InjectRule[];
+}
 
 /** Run IDs become Envoy names and file names: the runner's ID rule. */
 export const RUN_ID = /^[A-Za-z0-9-]{1,64}$/;

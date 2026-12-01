@@ -1,7 +1,8 @@
 import { readFileSync, writeFileSync } from 'node:fs';
+import type { EgressPlan } from '@asf/seams';
 import { describe, expect, it } from 'vitest';
+import type { EgressPlanInput } from './plan.js';
 import { buildEgressPlan, isEgressPlan } from './plan.js';
-import type { EgressPlan, EgressPlanInput } from './proposed-contract.js';
 import {
   envoyRunFiles,
   OPEN_DENY_AUTHORITY,

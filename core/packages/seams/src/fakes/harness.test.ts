@@ -3,6 +3,7 @@ import { OnboardReportSchema, SpecOutputSchema, type StepKind, stepOutputJsonSch
 import { afterAll, describe, expect, it } from 'vitest';
 import { harnessContract } from '../contract/harness.js';
 import { listLocalProcesses } from '../contract/processes.js';
+import { sandboxHarnessHost } from '../harness-host.js';
 import { STEP_DIRS } from '../layout.js';
 import { readTar, tarFromFiles } from '../tar.js';
 import {
@@ -200,9 +201,10 @@ describe('fake-claude behaviours through FakeSandbox', () => {
   it('wrong-version changes --version', async () => {
     hs.setScript({ behaviour: 'wrong-version' });
     const h = await sb.create(randomUUID(), randomUUID(), {});
-    await expect(hs.version(sb, h)).resolves.toBe('0.0.1');
+    const host = sandboxHarnessHost(sb, h, { holdsLogin: false });
+    await expect(hs.version(host, h.runId, h.stepId)).resolves.toBe('0.0.1');
     hs.setScript(undefined);
-    await expect(hs.version(sb, h)).resolves.toBe('2.1.332');
+    await expect(hs.version(host, h.runId, h.stepId)).resolves.toBe('2.1.332');
     await sb.destroy(h);
   });
 });

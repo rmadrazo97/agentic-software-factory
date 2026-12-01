@@ -8,7 +8,7 @@
 // `status` is polled (the Slack door every 15 s); Postgres and the config are read live.
 // v0.4 §1: the export line (on or off, backlog rows, oldest unsent age), read live from the cursor.
 import type { ExportHealth, Store } from '@asf/api';
-import { type Harness, type Sandbox, type SandboxHandle, SandboxRefused } from '@asf/seams';
+import { type Harness, type Sandbox, type SandboxHandle, SandboxRefused, sandboxHarnessHost } from '@asf/seams';
 import type { FactoryHealth, Gates, HealthReporter, ServiceConfig, ServiceLogger } from './context.js';
 
 export type { FactoryHealth, HealthReporter };
@@ -68,7 +68,12 @@ export function createHealth(deps: HealthDeps): HealthProbe {
       h = await deps.sandbox.create(PROBE_RUN, stepId, {});
       vm = { status: 'ok' };
       try {
-        found = await deps.harness.version(deps.sandbox, h);
+        // v0.5 path (until V6-11): the harness runs in the sandbox (the PoC VM).
+        found = await deps.harness.version(
+          sandboxHarnessHost(deps.sandbox, h, { holdsLogin: true }),
+          h.runId,
+          h.stepId,
+        );
         pinRule = undefined;
       } catch {
         found = null;

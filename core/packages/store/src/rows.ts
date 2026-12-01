@@ -116,7 +116,7 @@ export const RUN_COLUMNS = `r.id, r.work_item_id, r.brief_id, r.app, r.lane, r.a
   r.harness_type, r.harness_version, r.model_tier, r.model_id, r.factory_commit, r.app_commit, r.branch,
   r.head_sha, r.pr_number, r.tier, r.fix_steps, r.turns, r.wall_ms, r.claimed_by, r.claimed_at,
   r.expires_at, r.attempts, r.question_text_id, r.answer_text_id, r.control_pr_number, r.specs_text_id,
-  r.onboard_report_text_id, r.created_at, r.would_auto_merge, r.auto_merge_blockers`;
+  r.onboard_report_text_id, r.created_at, r.would_auto_merge, r.auto_merge_blockers, r.containment, r.egress_denied`;
 
 export function toRun(r: Row): Run {
   return {
@@ -164,11 +164,14 @@ export function toRun(r: Row): Run {
     autoMergeBlockers: Array.isArray(r.auto_merge_blockers)
       ? (r.auto_merge_blockers as Run['autoMergeBlockers'])
       : null,
+    // v0.6 (V6-0, migration 20261205000000000_sandbox).
+    containment: (r.containment ?? null) as Run['containment'],
+    egressDenied: num(r.egress_denied ?? 0),
   };
 }
 
 export const STEP_COLUMNS = `id, run_id, work_item_id, seq, kind, state, exit_code, turns, reported_cost_usd,
-  commit_sha, mcp_token_hash, started_at, ended_at, seen_at`;
+  commit_sha, mcp_token_hash, started_at, ended_at, seen_at, sandbox_id, proxy_id, adapter`;
 
 export function toStep(r: Row): RunStep {
   return {
@@ -186,6 +189,10 @@ export function toStep(r: Row): RunStep {
     startedAt: date(r.started_at),
     endedAt: dateOrNull(r.ended_at),
     seenAt: dateOrNull(r.seen_at),
+    // v0.6 (V6-0, migration 20261205000000000_sandbox).
+    sandboxId: strOrNull(r.sandbox_id),
+    proxyId: strOrNull(r.proxy_id),
+    adapter: strOrNull(r.adapter),
   };
 }
 

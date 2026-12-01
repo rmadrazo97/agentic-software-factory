@@ -8,6 +8,7 @@ import type { CloseReason, EvidenceState } from './raise.js';
 import type {
   AutoMergeBlocker,
   BriefStatus,
+  Containment,
   ItemOrigin,
   ItemRoute,
   ItemState,
@@ -170,6 +171,13 @@ export interface Run {
    */
   wouldAutoMerge?: boolean | null;
   autoMergeBlockers?: AutoMergeBlocker[] | null;
+  /**
+   * v0.6 §6: how the run's harness was contained (`runs.containment`); null for a run before
+   * v0.6 or before its first step. Absent: a record built before v0.6 (read as null).
+   */
+  containment?: Containment | null;
+  /** v0.6 §6: requests the run's proxy denied (`runs.egress_denied`). Absent: read as 0. */
+  egressDenied?: number;
 }
 
 /**
@@ -208,6 +216,14 @@ export interface RunStep {
    * from `startedAt` to here, never the downtime after it.
    */
   seenAt?: Date | null;
+  /**
+   * v0.6 §6 (`store.setStepSandbox`): the step's sandbox handle ID, its proxy handle ID and the
+   * sandbox adapter's name, for the reaper and restart recovery; null until set or for a step
+   * with no sandbox. Absent: a record built before v0.6 (read as null).
+   */
+  sandboxId?: string | null;
+  proxyId?: string | null;
+  adapter?: string | null;
 }
 
 export interface RunText {

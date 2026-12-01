@@ -298,6 +298,8 @@ const PATCH_COLUMNS: Record<keyof RunPatch, string> = {
   controlPrNumber: 'control_pr_number',
   specsTextId: 'specs_text_id',
   onboardReportTextId: 'onboard_report_text_id',
+  // v0.6 (V6-0): set at the run's first sandboxed step (migration 20261205000000000_sandbox).
+  containment: 'containment',
   turns: 'turns',
   wallMs: 'wall_ms',
   tier: 'tier',

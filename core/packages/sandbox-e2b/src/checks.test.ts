@@ -2,7 +2,7 @@ import { writeFileSync } from 'node:fs';
 import { mkdtemp } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { streamToBuffer, tarFromEntries } from '@asf/seams';
+import { SANDBOX_CREATE_RULES, streamToBuffer, tarFromEntries } from '@asf/seams';
 import { describe, expect, it } from 'vitest';
 import {
   buildCreateRequest,
@@ -15,7 +15,6 @@ import {
   unexpectedCreateKeys,
 } from './checks.js';
 import { connectEnvelope, parseProcessEvent, readEnvelopes } from './http-client.js';
-import { E2B_CREATE_RULES } from './proposed-contract.js';
 import { TEST_CA_PEM, TEST_LEAF_PEM } from './testing/harness.js';
 
 describe('kvmUsable (inv-50: no KVM fails closed)', () => {
@@ -51,7 +50,7 @@ describe('checkProxy', () => {
     ['a private key', { ...ok, caPem: `${TEST_CA_PEM}-----BEGIN PRIVATE KEY-----\nAAAA\n-----END PRIVATE KEY-----\n` }],
     ['garbage', { ...ok, caPem: '-----BEGIN CERTIFICATE-----\nAAAA\n-----END CERTIFICATE-----\n' }],
   ])('refuses %s', (_name, p) => {
-    expect(rule(p)).toBe(E2B_CREATE_RULES.proxyRequired);
+    expect(rule(p)).toBe(SANDBOX_CREATE_RULES.proxyRequired);
   });
 });
 
@@ -64,11 +63,11 @@ describe('checkTemplate', () => {
     expect(checkTemplate(t, pin, 't-alias')).toBeNull();
   });
   it('refuses a missing template, another build, another image', () => {
-    expect(checkTemplate([], pin, undefined)?.rule).toBe(E2B_CREATE_RULES.templateMismatch);
+    expect(checkTemplate([], pin, undefined)?.rule).toBe(SANDBOX_CREATE_RULES.templateMismatch);
     expect(checkTemplate([{ ...t[0], buildID: 'b2' } as never], pin, undefined)?.rule).toBe(
-      E2B_CREATE_RULES.templateMismatch,
+      SANDBOX_CREATE_RULES.templateMismatch,
     );
-    expect(checkTemplate(t, pin, 'ubuntu')?.rule).toBe(E2B_CREATE_RULES.templateMismatch);
+    expect(checkTemplate(t, pin, 'ubuntu')?.rule).toBe(SANDBOX_CREATE_RULES.templateMismatch);
   });
 });
 

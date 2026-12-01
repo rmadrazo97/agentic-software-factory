@@ -16,20 +16,19 @@ import {
   mcpConfigFor,
   parseClaudeVersion,
   RAISE_TOOL_ID,
-  STEP_TOOLS,
   type StepKind,
+  stepToolsFor,
 } from '@asf/api';
-import { HARNESS_DIR_FROM_CWD, STEP_DIRS } from '../layout.js';
+import { HARNESS_DIR_FROM_CWD } from '../layout.js';
 import { PREFLIGHT_RULES } from '../rules.js';
 import type {
   Harness,
+  HarnessHost,
   HarnessResult,
   LaunchInput,
   LaunchPlan,
   PreflightInput,
   Refusal,
-  Sandbox,
-  SandboxHandle,
 } from '../types.js';
 import { FAKE_CLAUDE_ENV, type FakeClaudeBehaviour, fakeClaudeSource } from './fake-claude.js';
 
@@ -45,6 +44,12 @@ export interface FakeClaudeScript {
    * worktree) the answers are appended to, one JSON line each. See `fake-claude.ts`.
    */
   raise?: { input?: Record<string, unknown>; times?: number; answersFile?: string };
+  /**
+   * v0.6, behaviour `sandbox-tools` (and `hostile`): the calls a build or fix step makes on its
+   * `factory` MCP server, in order (`name` one of `sh`, `read`, `write`, `edit`), and an absolute
+   * file the answers are appended to, one JSON line each. See `fake-claude.ts`.
+   */
+  tools?: { calls?: { name: string; arguments: Record<string, unknown> }[]; answersFile?: string };
 }
 
 export interface FakeHarnessOptions {
@@ -90,13 +95,13 @@ export class FakeHarness implements Harness {
     return env;
   }
 
-  async version(sb: Sandbox, h: SandboxHandle): Promise<string> {
-    const res = await sb.exec(h, {
-      argv: [this.binPath, '--version'],
-      env: this.env(),
-      cwdRel: STEP_DIRS.worktree,
-      timeoutMs: 30_000,
-    });
+  async version(host: HarnessHost, runId: string, stepId: string): Promise<string> {
+    const res = await host.exec(
+      runId,
+      stepId,
+      { argv: [this.binPath, '--version'], env: this.env(), stdin: '', files: [] },
+      30_000,
+    );
     const v = res.exitCode === 0 ? parseClaudeVersion(res.stdout) : null;
     if (!v) throw new Error('harness version not found');
     return v;
@@ -122,7 +127,8 @@ export class FakeHarness implements Harness {
   }
 
   launch(i: LaunchInput): LaunchPlan {
-    const t = STEP_TOOLS[i.kind];
+    // v0.6 §3.4: the seat box gets candidate A's table (empty `--tools`, MCP tool IDs only).
+    const t = stepToolsFor(i.harnessHost ?? 'sandbox')[i.kind];
     // v0.5 §5: the raise tool only for build and fix; anything else is a caller's bug, refused.
     if (i.raise === true && !isRaiseStepKind(i.kind)) throw new Error(`${i.kind} cannot carry the raise tool`);
     const allowed = t.allowedTools && i.raise === true ? [...t.allowedTools, RAISE_TOOL_ID] : t.allowedTools;

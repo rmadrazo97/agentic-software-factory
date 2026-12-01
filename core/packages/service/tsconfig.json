@@ -42,6 +42,15 @@
     },
     {
       "path": "../../../packs/core"
+    },
+    {
+      "path": "../proxy"
+    },
+    {
+      "path": "../sandbox-e2b"
+    },
+    {
+      "path": "../seat-box"
     }
   ]
 }

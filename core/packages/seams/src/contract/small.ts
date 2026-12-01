@@ -25,7 +25,10 @@ export function modelRouteContract(name: string, make: () => Promise<ModelRoute>
       for (const k of Object.keys(p.env)) expect(k).toMatch(/^[A-Z][A-Z0-9_]*$/);
       if (route.name === 'seat') {
         expect(route.countsSpend).toBe(false);
-        expect(p.proxy).toBeUndefined();
+        // v0.6 §5: the seat route's harness runs in the seat box; only model and login hosts
+        // pass through, and only on the seat listener (`EgressPlan.seat`).
+        expect(p.harnessHost).toBe('seat-box');
+        for (const h of p.passThroughHosts) expect(h).toMatch(/^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$/);
         for (const v of CLAUDE_CLEAR_LIST) expect(p.env).not.toHaveProperty(v);
       }
     });

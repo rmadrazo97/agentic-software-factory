@@ -35,7 +35,6 @@ import {
   relSegments,
 } from './checks.js';
 import { E2bApiError, type E2bClient, type EnvdConn, type VmUser } from './client.js';
-import { E2B_CREATE_RULES, E2B_DELIVERS } from './proposed-contract.js';
 import {
   COLLECT,
   DEFAULT_HOST_PROBE_PORTS,
@@ -52,6 +51,13 @@ import {
   STEP_ROOT,
   WRAP,
 } from './vm.js';
+
+/**
+ * What this adapter delivers (plan-v0.6 §3.2, §3.6): a microVM (`vm`) or nothing. Direct egress
+ * from the microVM is none; the only way out is the run's proxy, whose plan sets the run's egress
+ * (`package-mirrors` at most without the `open` gate), so it is declared as `package-mirrors`.
+ */
+export const E2B_DELIVERS = { isolation: 'vm', egress: 'package-mirrors' } as const;
 
 export const E2B_ADAPTER = 'e2b';
 
@@ -126,7 +132,7 @@ export class E2bSandbox implements Sandbox {
     const refusals: Refusal[] = [];
     if (!(await this.checkKvm().catch(() => false))) {
       refusals.push({
-        rule: E2B_CREATE_RULES.isolationUnavailable,
+        rule: SANDBOX_CREATE_RULES.isolationUnavailable,
         message: 'no usable /dev/kvm: a microVM cannot start',
       });
     }
