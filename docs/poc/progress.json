@@ -135,7 +135,8 @@
       "id": "R7",
       "name": "Code review and fixes",
       "wave": "D",
-      "status": "todo"
+      "status": "building",
+      "note": "security + correctness reviews running in parallel with V7-10b"
     },
     {
       "id": "V7-11",
