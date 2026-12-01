@@ -1,9 +1,11 @@
 // The live step tracker shared by the executor and RunControl. The sandbox slot allows one live
 // step at a time, but entries are registered before the slot is taken, so a kill that arrives
 // while a step waits for the slot (or before its sandbox exists) still reaches it.
-import type { SandboxHandle } from '@asf/seams';
+// v0.6: an entry also holds the step's proxy and harness host, so a kill reaches all three.
+import type { ProxyHandle, SandboxHandle } from '@asf/seams';
+import type { LiveHarness, StepPlaces } from './places.js';
 
-export interface LiveStep {
+export interface LiveStep extends StepPlaces {
   /** Null for triage (no run row). */
   readonly runId: string | null;
   readonly workItemId: string;
@@ -11,6 +13,10 @@ export interface LiveStep {
   stepId: string | null;
   /** Set once the sandbox exists; cleared when it is destroyed. */
   handle: SandboxHandle | null;
+  /** v0.6: set once the run's proxy is started; cleared when it is stopped. */
+  proxy: ProxyHandle | null;
+  /** v0.6: set once the harness host is chosen (before its first exec). */
+  harness: LiveHarness | null;
   /** Set by `kill`/`pause(killLive)`: the executor stops at its next stage and publishes nothing. */
   killed: boolean;
   /** Settles when the executor has finished the step (row ended, sandbox destroyed). */
@@ -40,6 +46,8 @@ export class LiveSteps {
       workItemId: i.workItemId,
       stepId: i.stepId ?? null,
       handle: null,
+      proxy: null,
+      harness: null,
       killed: false,
       done,
       signal: abort.signal,

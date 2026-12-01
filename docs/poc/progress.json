@@ -78,7 +78,8 @@
       "id": "V6-3",
       "name": "E2B adapter",
       "wave": "B",
-      "status": "in-progress"
+      "status": "done",
+      "tests": 104
     },
     {
       "id": "V6-4",
