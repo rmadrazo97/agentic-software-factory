@@ -530,6 +530,7 @@ while True:
   # Finding 1: the nftables rule drops every IPv6 packet of the run user, before any accept.
   if command -v nft >/dev/null && unshare -n true 2>/dev/null; then
     sed "s/\"asf-run\"/\"$U\"/" "$here/nftables.conf" >"$TMP/nft.conf"
+    # shellcheck disable=SC2016 # $1 is the inner shell's argument
     out=$(unshare -n /bin/sh -c 'nft -f "$1" && nft list chain inet asf output' sh "$TMP/nft.conf" 2>&1)
     out=$(printf '%s\n' "$out" | sed -n '/skuid/,$p' | sed -n '2p')
     check 'root: nftables drops all IPv6 of the run user right after the owner match' \
