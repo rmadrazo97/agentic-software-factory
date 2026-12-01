@@ -125,7 +125,19 @@ async function placeKeepList(home: string, uid: number, gid: number): Promise<st
   return created;
 }
 
+/**
+ * The runner refuses to run without both link protections (isolation review, finding 4). They are
+ * set to 1, the safe value, and left there: fixtures run in parallel, so restoring an older value
+ * could pull them from under another fixture.
+ */
+async function ensureLinkProtection(): Promise<void> {
+  for (const s of ['protected_hardlinks', 'protected_symlinks']) {
+    await writeFile(`/proc/sys/fs/${s}`, '1\n');
+  }
+}
+
 export async function makeThrowawayFixture(): Promise<RootFixture> {
+  await ensureLinkProtection();
   const user = `asf-t${randomBytes(4).toString('hex')}`;
   const root = await mkdtemp(join(tmpdir(), 'asf-runner-root-'));
   await chmod(root, 0o755);

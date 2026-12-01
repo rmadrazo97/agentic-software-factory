@@ -3,7 +3,11 @@ import { MAX_LINK_HOPS, resolveLink, sameResolution } from './links.js';
 
 describe('resolveLink (segment by segment, as the kernel does)', () => {
   it('resolves plain relative targets', () => {
-    expect(resolveLink('docs/l', '../README.md', new Map())).toEqual({ ok: true, path: 'README.md', via: ['', 'README.md'] });
+    expect(resolveLink('docs/l', '../README.md', new Map())).toEqual({
+      ok: true,
+      path: 'README.md',
+      via: ['', 'README.md'],
+    });
     expect(resolveLink('l', '.', new Map())).toMatchObject({ ok: true, path: '' });
   });
   it('expands a link met on the way before applying `..`', () => {

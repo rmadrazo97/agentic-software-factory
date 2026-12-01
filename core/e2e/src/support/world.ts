@@ -25,6 +25,8 @@ import { APP, appFiles, type FactoryOptions, OWNER, PIN, REPO } from './repo.js'
 import { ScriptedSandbox } from './sandbox.js';
 
 export const API_TOKEN = `asf-e2e-${randomBytes(24).toString('base64url')}`;
+/** The Slack door's own API token: the service tells doors apart by token, never by header. */
+export const SLACK_API_TOKEN = `asf-e2e-slack-${randomBytes(24).toString('base64url')}`;
 /** A GitHub user token FakeForge's `verifyUserSession` accepts for the owner. */
 export const USER_TOKEN = `ghu_${randomBytes(18).toString('hex')}`;
 
@@ -147,6 +149,7 @@ export class World {
     this.home = await mkdtemp(join(tmpdir(), 'asf-e2e-home-'));
     await mkdir(join(this.home, LOCAL_FILES.dir), { recursive: true, mode: 0o700 });
     await this.writePrivate(LOCAL_FILES.apiToken, `${API_TOKEN}\n`);
+    await this.writePrivate(LOCAL_FILES.slackApiToken, `${SLACK_API_TOKEN}\n`);
     this.ports = { api: await freePort(), mcp: await freePort() };
     this.script('edit');
     await this.start();
@@ -183,6 +186,7 @@ export class World {
       harnessBinaryPath: `/opt/asf/harness/${PIN}/claude`,
       extraUsageOffConfirmedAt: '2026-11-30',
       apiTokenPath: join(this.home, LOCAL_FILES.apiToken),
+      slackApiTokenPath: join(this.home, LOCAL_FILES.slackApiToken),
       workerId: 'asf-e2e',
     });
     const svc = await startService(

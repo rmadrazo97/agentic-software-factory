@@ -30,7 +30,14 @@ import {
   writeBlob,
 } from './git-objects.js';
 import { type LinkResolution, resolveLink, sameResolution } from './links.js';
-import { type ExportableEntry, type KeptIndex, type KeptReason, keptCollision, keptIndex, type ParentView } from './parent.js';
+import {
+  type ExportableEntry,
+  type KeptIndex,
+  type KeptReason,
+  keptCollision,
+  keptIndex,
+  type ParentView,
+} from './parent.js';
 import type { WorktreeEntry } from './tar-reader.js';
 
 export type ExportRefusal = {
@@ -224,7 +231,10 @@ interface HiddenTextScope {
   retargeted(parentLinks: ReadonlyMap<string, string>): [string, string][];
 }
 
-function hiddenTextScope(entries: readonly WorktreeEntry[], resolved: ReadonlyMap<string, LinkResolution>): HiddenTextScope {
+function hiddenTextScope(
+  entries: readonly WorktreeEntry[],
+  resolved: ReadonlyMap<string, LinkResolution>,
+): HiddenTextScope {
   const reached: [string, string][] = [];
   for (const e of entries) {
     if (e.kind !== 'symlink' || !isHiddenTextScopeFolded(e.path)) continue;
@@ -237,7 +247,9 @@ function hiddenTextScope(entries: readonly WorktreeEntry[], resolved: ReadonlyMa
       reached.filter(([linkPath]) => {
         const was = parentLinks.get(linkPath);
         const now = resolved.get(linkPath);
-        return now === undefined || !sameResolution(was === undefined ? null : resolveLink(linkPath, was, parentLinks), now);
+        return (
+          now === undefined || !sameResolution(was === undefined ? null : resolveLink(linkPath, was, parentLinks), now)
+        );
       }),
   };
 }
@@ -266,11 +278,12 @@ function foldGroups(paths: Iterable<string>): Map<string, Set<string>> {
  * Changed paths (or their folders) that share a folded name with another path of the new tree,
  * where that pair is new in this step. Upstream's own collisions are left as they are.
  */
-function foldCollisions(changes: readonly TreeChange[], entries: readonly WorktreeEntry[], parent: ParentView): string[] {
-  const now = foldGroups([
-    ...entries.filter((e) => e.kind !== 'directory').map((e) => e.path),
-    ...parent.kept.keys(),
-  ]);
+function foldCollisions(
+  changes: readonly TreeChange[],
+  entries: readonly WorktreeEntry[],
+  parent: ParentView,
+): string[] {
+  const now = foldGroups([...entries.filter((e) => e.kind !== 'directory').map((e) => e.path), ...parent.kept.keys()]);
   const before = foldGroups([...parent.exportable.keys(), ...parent.kept.keys()]);
   const out: string[] = [];
   for (const c of changes) {

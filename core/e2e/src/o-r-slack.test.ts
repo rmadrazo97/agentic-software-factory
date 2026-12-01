@@ -10,10 +10,10 @@
 import { DOOR_HEADER } from '@asf/api';
 import { ownerMessage } from '@asf/slack/testing';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
-import { cacheUserToken, ensureCliBuilt, factory } from './support/cli.js';
+import { cacheUserToken, ensureCliBuilt, factoryAtTerminal } from './support/cli.js';
 import { dropTemplates, hasDatabase } from './support/db.js';
 import { APP_TOKEN, BOT_TOKEN, startSlackDoor } from './support/slack.js';
-import { API_TOKEN, BRIEF, USER_TOKEN, World } from './support/world.js';
+import { API_TOKEN, BRIEF, SLACK_API_TOKEN, USER_TOKEN, World } from './support/world.js';
 
 /** Everything that left by Slack or the door's log. */
 function slackText(d: Awaited<ReturnType<typeof startSlackDoor>>): string {
@@ -38,7 +38,6 @@ describe.skipIf(!hasDatabase)('(o–r) the Slack door', () => {
     expect(d.calls).toContain('/v1/request');
     // The same request through the door is the same as through the CLI: the owner's, masked.
     const created = (await w.events()).find((e) => e.event === 'item.created');
-    console.error('EV0', w.db.name, w.svc.apiUrl, JSON.stringify(await w.events()), w.log.lines.join('\n'), d.calls);
     expect(created?.actor).toBe('owner:1001@slack');
 
     // Triage; the door posts the summary and the command, not the brief.
@@ -54,19 +53,13 @@ describe.skipIf(!hasDatabase)('(o–r) the Slack door', () => {
 
     // Accept on the CLI, with its forge session.
     await cacheUserToken(w);
-    expect((await factory(w, ['accept', 'ASF-1'], 'ASF-1\n')).code).toBe(0);
+    expect((await factoryAtTerminal(w, ['accept', 'ASF-1'], 'ASF-1\n')).code).toBe(0);
     const queued = await d.poll();
     expect(queued).toContain('ASF-1 → queued · run queued');
     expect(queued).toContain('Cleared: ASF-1 brief v1.');
 
-    console.error('TICK', Date.now());
     await w.tick();
-    console.error('TICKED', Date.now());
-    console.error('ITEM', JSON.stringify((await w.item('ASF-1')).run), JSON.stringify(await w.client.status({})));
     const building = (await d.poll()).join('\n');
-    console.error('POSTS', building);
-    console.error('LOG', w.log.lines.join('\n'));
-    console.error('EV', (await w.events()).map((e) => `${e.event} ${JSON.stringify(e.data)} ${e.actor}`).join('\n'));
     expect(building).toContain('ASF-1 → running · run waiting (ci)');
     await w.ci('ASF-1', 'success');
     await w.tick();
@@ -86,7 +79,8 @@ describe.skipIf(!hasDatabase)('(o–r) the Slack door', () => {
     const states = d.slack.history.filter((p) => p.startsWith('ASF-1 →'));
     expect(new Set(states).size).toBe(states.length);
     const all = slackText(d);
-    for (const secret of [BOT_TOKEN, APP_TOKEN, API_TOKEN, USER_TOKEN, BRIEF.intent]) expect(all).not.toContain(secret);
+    for (const secret of [BOT_TOKEN, APP_TOKEN, API_TOKEN, SLACK_API_TOKEN, USER_TOKEN, BRIEF.intent])
+      expect(all).not.toContain(secret);
   }, 90_000);
 
   it('(p) another user, channel or workspace: no reply, no call, no item, no ID stored', async () => {
@@ -138,10 +132,15 @@ describe.skipIf(!hasDatabase)('(o–r) the Slack door', () => {
     expect(s.item.state).toBe('triaged');
     expect(s.brief?.status).toBe('draft');
 
-    // Even with the API token and a valid forge session, accept is refused from the Slack door.
+    // With the Slack door's token, accept is refused even with a valid forge session and even when
+    // the caller claims to be the CLI: the door is the one whose token the call carries.
     const res = await fetch(`${w.svc.apiUrl}/v1/accept`, {
       method: 'POST',
-      headers: { authorization: `Bearer ${API_TOKEN}`, [DOOR_HEADER]: 'slack', 'content-type': 'application/json' },
+      headers: {
+        authorization: `Bearer ${SLACK_API_TOKEN}`,
+        [DOOR_HEADER]: 'cli',
+        'content-type': 'application/json',
+      },
       body: JSON.stringify({
         key: 'ASF-1',
         confirmKey: 'ASF-1',
