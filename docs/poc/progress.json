@@ -833,10 +833,6 @@
       "detail": "Fixing the findings of three reviews (security, correctness, wiring): unmetered provider tools, triage skipping the spend-limit check, count-mode month totals, budget-hold order, 401/403 must queue the run, pricing gaps, OpenRouter key, silent start-up, e2e that could reach real hosts."
     },
     {
-      "what": "v0.8 Kit (V8-12, ahead)",
-      "detail": "Release kit: release marks, rings, pinned actions, promote script."
-    },
-    {
       "what": "v0.8 Onboarding (V8-7, ahead)",
       "detail": "Onboarding steps, levels and the sre card; a red baseline still onboards."
     }
@@ -887,7 +883,7 @@
   "ahead": [
     {
       "rung": "v0.8",
-      "items": "tracker-github, value, heartbeat, operator-access, release (merged together, 825 tests); wave A running; People (V8-8, 124 tests); Replay (V8-10, 47 tests); Operations infra (V8-11: encrypted S3 dump, deploy kit, Dockerfile, compose); wave A contracts done on a v0.6 base (3769 tests), to rebase onto v0.7"
+      "items": "tracker-github, value, heartbeat, operator-access, release (merged together, 825 tests); wave A running; People (V8-8, 124 tests); Replay (V8-10, 47 tests); Operations infra (V8-11: encrypted S3 dump, deploy kit, Dockerfile, compose); wave A contracts done on a v0.6 base (3769 tests), to rebase onto v0.7; Kit (V8-12, 78 tests, actionlint clean, actions pinned by SHA)"
     },
     {
       "rung": "v1.x",
@@ -902,6 +898,7 @@
     "Langfuse instance for telemetry",
     "Team-chat calls: 'failed' shown as 'declined' to outsiders; DM-only /factory; Socket Mode token by hand",
     "v0.8 People: choose the default level for repository writers (no default yet)",
-    "Docker build and compose run on a real host (not testable here: no Docker daemon)"
+    "Docker build and compose run on a real host (not testable here: no Docker daemon)",
+    "Kit, real-service checks: GitHub deployment_status trigger, Renovate digest updates, real ScanCode output (running ScanCode here was denied)"
   ]
 }

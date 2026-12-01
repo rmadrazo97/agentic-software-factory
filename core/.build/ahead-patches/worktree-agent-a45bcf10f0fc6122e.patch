@@ -1,0 +1,2884 @@
+From 09164a46a66536e103b62afe5a6e7e6d9caea806 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Tue, 1 Dec 2026 13:50:06 +0000
+Subject: [PATCH] v0.8 ahead: kit (packs/kit, scripts/promote.sh)
+
+Release step (release-mark.yml/.mjs, tested on a fake GitHub issues server
+and parity-tested against @asf/release), mirror job, update-bot config,
+fleet template, licence check, compliance templates, and promote.sh on
+@asf/release promoteToStable. Requests in core/.build/requests/ahead-v08-kit.md.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01XFDgWAx11SfQwBccSAMnQs
+---
+ core/.build/notes/ahead-v08-kit.md            |  81 ++++
+ core/.build/requests/ahead-v08-kit.md         |  67 +++
+ core/scripts/promote.sh                       | 144 ++++++
+ packs/kit/ci/licence-check.mjs                | 163 +++++++
+ packs/kit/ci/licence-check.yml                |  67 +++
+ packs/kit/ci/licence-policy.yml               |  20 +
+ packs/kit/ci/mirror.yml                       |  81 ++++
+ packs/kit/ci/release-mark.mjs                 | 424 ++++++++++++++++++
+ packs/kit/ci/release-mark.yml                 |  85 ++++
+ packs/kit/compliance/dpa-cover-page.md        |  25 ++
+ packs/kit/compliance/services-cover-page.md   |  33 ++
+ packs/kit/compliance/sheet.md                 |  82 ++++
+ packs/kit/fleet.example.yaml                  |  16 +
+ packs/kit/test/fake-github.mjs                | 171 +++++++
+ packs/kit/test/helpers.mjs                    |  76 ++++
+ packs/kit/test/kit.test.mjs                   | 333 ++++++++++++++
+ packs/kit/test/licence-check.test.mjs         | 157 +++++++
+ packs/kit/test/promote.test.mjs               | 226 ++++++++++
+ packs/kit/test/release-mark.test.mjs          | 388 ++++++++++++++++
+ .../update-bot/factory-release.example.yaml   |   9 +
+ packs/kit/update-bot/renovate.json            |  50 +++
+ 21 files changed, 2698 insertions(+)
+ create mode 100644 core/.build/notes/ahead-v08-kit.md
+ create mode 100644 core/.build/requests/ahead-v08-kit.md
+ create mode 100755 core/scripts/promote.sh
+ create mode 100644 packs/kit/ci/licence-check.mjs
+ create mode 100644 packs/kit/ci/licence-check.yml
+ create mode 100644 packs/kit/ci/licence-policy.yml
+ create mode 100644 packs/kit/ci/mirror.yml
+ create mode 100755 packs/kit/ci/release-mark.mjs
+ create mode 100644 packs/kit/ci/release-mark.yml
+ create mode 100644 packs/kit/compliance/dpa-cover-page.md
+ create mode 100644 packs/kit/compliance/services-cover-page.md
+ create mode 100644 packs/kit/compliance/sheet.md
+ create mode 100644 packs/kit/fleet.example.yaml
+ create mode 100644 packs/kit/test/fake-github.mjs
+ create mode 100644 packs/kit/test/helpers.mjs
+ create mode 100644 packs/kit/test/kit.test.mjs
+ create mode 100644 packs/kit/test/licence-check.test.mjs
+ create mode 100644 packs/kit/test/promote.test.mjs
+ create mode 100644 packs/kit/test/release-mark.test.mjs
+ create mode 100644 packs/kit/update-bot/factory-release.example.yaml
+ create mode 100644 packs/kit/update-bot/renovate.json
+
+diff --git a/core/.build/notes/ahead-v08-kit.md b/core/.build/notes/ahead-v08-kit.md
+new file mode 100644
+index 0000000..c9b68f1
+--- /dev/null
++++ b/core/.build/notes/ahead-v08-kit.md
+@@ -0,0 +1,81 @@
++# ahead-v08-kit: `packs/kit/**` and `scripts/promote.sh` (V8-12)
++
++Built ahead for v0.8 in an isolated worktree. Plan: `docs/poc/plan-v0.8.md` 3.1 (the mirror job),
++3.3 (the release step), 3.6 (rings), 3.7 (the compliance kit), §8 row V8-12. Sources: operator model
++"Releases: two rings"; compliance (the sheet, cover pages, licence check); security "Supply chain";
++signals "close the loop"; `packages/tracker-github` (status mapping, `factory:merged`) and
++`packages/release` (rules), both built ahead in other worktrees.
++
++## What it is
++
++| File | Installed at (client) | Plan |
++|---|---|---|
++| `packs/kit/ci/release-mark.yml`, `release-mark.mjs` | `.github/workflows/release-mark.yml`, `.github/release-mark/` | 3.3 |
++| `packs/kit/ci/mirror.yml` | `.github/workflows/factory-mirror.yml` | 3.1 |
++| `packs/kit/ci/licence-check.yml`, `licence-check.mjs`, `licence-policy.yml` | `.github/workflows/`, `.github/licence-check/`, `.github/licence-policy.yml` | 3.7 |
++| `packs/kit/update-bot/renovate.json`, `factory-release.example.yaml` | `renovate.json`, `factory-release.yaml` | 3.6 |
++| `packs/kit/fleet.example.yaml` | (template; the real list is in our private ops repo) | 3.6 |
++| `packs/kit/compliance/{sheet,dpa-cover-page,services-cover-page}.md` | sheet under `.factory/` (or `.github/`, CS-1) | 3.7 |
++| `core/scripts/promote.sh` | ours, run by a person | 3.6 |
++| `packs/kit/test/*.test.mjs`, `fake-github.mjs`, `helpers.mjs` | not shipped | tests |
++
++No service code, no npm dependency, nothing a client must install but Node 22 and git. Tests are
++`node:test` (no workspace needed): `node --test 'packs/kit/test/*.test.mjs'`.
++
++## Acceptance → tests (78 tests, 4 files)
++
++| Acceptance / rule | Test |
++|---|---|
++| `release-mark.mjs` on the fake issues server | `release-mark.test.mjs` (13 cases: the real entry point, a real git history, `FakeGitHub` from GitHub's REST docs) |
++| Complete only "Merged", reopen only completed, nothing for open/cancelled/unknown/other prefix | `… forward deploy`, `older version`, `pull request, transferred or missing issue` |
++| No commit text reaches the tracker or the log (canary) | `no commit text reaches the tracker or the log` |
++| The job's own token: App JWT verified (RS256, iss, exp), minted for the tracker repo only with Issues write only, revoked at the end (also on failure); the job's `GITHUB_TOKEN` never reaches the tracker | `mints the job its own token…`, `one unreadable item…` |
++| Every read before the first write; a failed read writes nothing | `one unreadable item writes nothing at all` |
++| Refused with no write: not a successful deployment of the environment, no/two version tags, bad setting | three `refuses …` cases |
++| Port parity with `@asf/release` `planReleaseMark` | `parity …`: 3000 random deployments + edge cases; a mutated port fails it (checked by hand) |
++| `actionlint` | `kit.test.mjs :: pass actionlint` (actionlint 1.7.12 by checksum, as core CI; shellcheck on) |
++| Every action pinned by full commit SHA | `kit.test.mjs :: pins every action…`: only `actions/checkout` and `actions/setup-node`, at core.yml's SHAs, with the version comment |
++| Workflow rules | empty/read-only top permissions; no `pull_request_target`/`workflow_run`; `persist-credentials: false`; no `${{ }}` in a script; a `curl` only with `sha256sum -c` in the same step; only release-mark reads a secret, behind `environment: release-mark` |
++| The mirror's pin check | its run block executed by bash on good and hostile `factory-release.yaml` lines and destinations |
++| `promote.sh` refuses a 3-day-old release | `promote.test.mjs :: refuses a 3-day-old release`: exit 3, `soak-too-short`, crane not called, no tag, no file written |
++| `promote.sh`: security one day only with `--security` on a security record; ERROR page / failed-run rise halts (record written, nothing moved); not in CI; second person; stale counts; dry run; moves crane tag + pack tag, writes `ring0Notes` | the other 8 `promote.sh` cases |
++| `promote.sh` shellcheck clean | `kit.test.mjs` and `core/scripts/lint-sh.sh` (covers `scripts/*.sh`) |
++| Licence gate | `licence-check.test.mjs`: strict policy format (a typo is red), expressions (AND/OR/WITH, malformed = refused), no licence / no purl / no packages = red, exceptions by purl |
++| Compliance templates | K1 banner on each; every sheet block of compliance; never "every change is reviewed by a person" |
++| Update bot | no automerge anywhere; digest moves only; regexes match the pin and a `ref: <sha>  # stable` pack, and nothing unpinned |
++
++In CI (`CI=true`) a missing `@asf/release` build or missing actionlint fails, never skips.
++
++## Choices (ours), one line each
++
++- `release-mark.mjs` carries a dependency-free port of `planReleaseMark` (clients run it with no workspace); the parity test against the built `@asf/release` is what keeps one source of rules. No bundle of zod in a client's `.github/`.
++- Trigger: `deployment_status` (success, environment `FACTORY_PRODUCTION_ENVIRONMENT`, default `production`), plus `workflow_call` with the deployed SHA for deploy workflows that emit no deployment status.
++- Version = the one tag `<FACTORY_TAG_PREFIX>X.Y.Z` on the deployed commit; previous version = the newest earlier successful deployment of the same environment (GitHub Deployments API). First deploy: all history, at most 1000 commits, more is refused.
++- Tracker writes use a client-owned `release-mark` App (Issues write, tracker repo only), its key an environment secret; the token is minted by the script (no third-party action) and revoked at the end. Never the factory's App.
++- Writes per item: comment, then state (`closed`/`completed` or `open`). The `factory:merged` label is never touched (the service owns it); a reopened item after an older-version deploy reads "Merged" again and completes on the next forward deploy.
++- `APP_ROOT` must be set; `.` is the whole repo. An unset root is a refusal, never "every commit".
++- Mirror: `crane` 0.20.7 by the sha256 in its release `checksums.txt`; copy `source@digest` to `<FACTORY_MIRROR_IMAGE>:sha256-<hex>` and check the copy's digest. GHCR login with the job's token; other registries swap in their OIDC login.
++- Pin file `factory-release.yaml` (one line `image: <repo>:stable@sha256:<hex>`); packs pinned in `.factory/factory.yaml` as `ref: <commit>  # stable`. Update bot = Renovate config (custom regex managers, docker and git-refs datasources); promote.sh moves `stable` as a lightweight git tag so `git-refs` reads the commit.
++- `promote.sh`: every rule is `@asf/release` `promoteToStable`; the script refuses in CI (`CI`/`GITHUB_ACTIONS` set), moves the image tag then the pack tag, writes record, channel and notes last (rerun-safe). No clock override exists, so a test cannot be used to skip the soak.
++- Licence check: ScanCode 32.5.0 release tarball by sha256 (`--package` over the installed dependencies, `npm ci --ignore-scripts` as the editable app step); the judge and policy come from the PR's base commit. Policy is a strict YAML subset (two lists), so a mistake is red, never a wider policy. Zero packages found is red.
++- Licence policy starting list: mit, apache-2.0, bsd-new, bsd-simplified, isc, 0bsd, zlib, python, unlicense, cc0-1.0, for counsel and the client to edit.
++
++## Not verified here (wave D or a spike)
++
++- That GitHub fires `deployment_status` for Actions-environment deployments made with the job token (hence the `workflow_call` path).
++- Renovate's `git-refs` digest update for a tag name, and the `managerFilePatterns` field name on the client's Renovate version.
++- ScanCode's JSON on a real run (`packages[].purl`, `declared_license_expression`): the fixtures follow its docs; running the downloaded tool here was not permitted.
++- The release dates of the two pinned actions (same SHAs as core CI) and of crane 0.20.7 / ScanCode 32.5.0 (PyPI shows 32.5.0 on 2026-01-15).
++
++## Not here (owned elsewhere)
++
++`value-rerun.yml` (3.4; needs `heartbeat` and the statistics package, call 6); the ring-0 counts
++source for `--signals` (V8-11, request 4); install reading the pin (V8-11, request 3); onboarding's
++checklist and `mergeTiers.*.require` proposal (V8-7, request 5).
++
++## Verification (this worktree)
++
++`node --test 'packs/kit/test/*.test.mjs'` with `ACTIONLINT` and `ASF_RELEASE_DIST` (the
++`@asf/release` build in worktree agent-a0f596c8dfda5b7a1): 78 passed. Biome (core config) over
++`packs/kit`: clean. `shellcheck --severity=style` on `promote.sh`: clean; `scripts/lint-sh.sh`: ok.
++actionlint 1.7.12 on the three workflows: clean. No TypeScript, so no `tsc`/dependency-cruiser change.
+diff --git a/core/.build/requests/ahead-v08-kit.md b/core/.build/requests/ahead-v08-kit.md
+new file mode 100644
+index 0000000..2d8ade9
+--- /dev/null
++++ b/core/.build/requests/ahead-v08-kit.md
+@@ -0,0 +1,67 @@
++# Requests from ahead-v08-kit (`packs/kit/**`, `scripts/promote.sh`, built ahead for V8-12)
++
++Status: open. No api or seams change is needed: the kit is files and CI templates, and every
++promotion rule is `@asf/release`'s. These are wiring and coordination items.
++
++## 1. CI runs the kit's tests (coordinator; `.github/workflows/core.yml`, `test` job)
++
++After `Build` (which builds `@asf/release` once `core/tsconfig.json` references it, done in the
++v0.8 merge prep) and after the step that sets `ACTIONLINT`:
++
++```yaml
++      - name: Kit (packs/kit) tests, promote.sh included
++        run: node --test '../packs/kit/test/*.test.mjs'
++```
++With `CI=true` the tests fail (never skip) if `@asf/release` is unbuilt or actionlint is missing.
++
++## 2. Lint covers the kit (`core/package.json`)
++
++```diff
++-    "lint": "biome check . ../packs/core && pnpm run lint:sh",
+++    "lint": "biome check . ../packs/core ../packs/kit && pnpm run lint:sh",
++-    "lint:fix": "biome check --write . ../packs/core",
+++    "lint:fix": "biome check --write . ../packs/core ../packs/kit",
++```
++`scripts/lint-sh.sh` already covers `scripts/promote.sh`. No dependency-cruiser change (no TS).
++
++## 3. `core/OWNERS`
++
++```
++packs/kit/**                                    V8-12   full
++scripts/promote.sh                              V8-12   full
++```
++(`.github/**`-bound templates and the promotion script are always full review.)
++
++## 4. V8-11 (operations): the image pin and the ring-0 counts
++
++- Install runs `<FACTORY_MIRROR_IMAGE>@<digest>`, the digest from the client's `factory-release.yaml`
++  (`image: <repo>:stable@sha256:<hex>`, packs/kit/update-bot). Proposal: `DeployConfig.image =
++  { repository, digest }`, with `install.sh` refusing a digest that differs from the pin file when
++  one is given; or `install.sh --release factory-release.yaml`. Either way, never a tag.
++- `promote.sh --signals` needs ring 0's counts over the soak window. Proposal: a `factory-admin`
++  command `ring0-counts --from <ISO>` that prints `{from, to, errorPages, failedRuns, totalRuns}`
++  (ERROR pages from `page.sent`, runs from the run table), so the counts come from the service
++  rather than by hand.
++
++## 5. V8-7 (onboarding) and the checklist
++
++- Propose the status name `licence-check` in `mergeTiers.*.require` only where the client has no
++  licence check of its own (compliance).
++- Checklist lines for the release step: a client-owned `release-mark` App (Issues read/write on the
++  tracker repo only), an environment `release-mark` limited to the default branch holding
++  `RELEASE_MARK_APP_KEY`, the repository variables listed in `release-mark.yml`, version tags
++  `<prefix>X.Y.Z`, and a production deploy job with `environment:`.
++- Mirror and update bot: `FACTORY_MIRROR_IMAGE`, `factory-release.yaml`, Renovate with the kit
++  config; pack refs written as `ref: <commit>  # stable`.
++
++## 6. Kept in step with other packages (no change asked, recorded here)
++
++- `@asf/release` `planReleaseMark` is the source of the release-step rules; the kit's port is
++  parity-tested against the built package. A rule change there fails the kit's test until the port
++  follows.
++- `tracker-github`'s `MERGED_LABEL = 'factory:merged'` and its status mapping (closed + completed or
++  no reason = completed; other reason = cancelled; open + label = merged) are mirrored in
++  `release-mark.mjs` (`MERGED_LABEL`, `statusOf`). Suggest `tracker-github` export the label from
++  one place the kit's notes point to; a change there needs the kit changed too.
++- The kit's workflows pin `actions/checkout` and `actions/setup-node` at core.yml's SHAs; the kit
++  test fails when core bumps them until the kit follows, so both move together.
+diff --git a/core/scripts/promote.sh b/core/scripts/promote.sh
+new file mode 100755
+index 0000000..9744153
+--- /dev/null
++++ b/core/scripts/promote.sh
+@@ -0,0 +1,144 @@
++#!/usr/bin/env bash
++# promote.sh: a person of ours promotes a ring-0 release to the stable channel (plan-v0.8 3.6;
++# operator model "Releases: two rings"; security "Supply chain"). Every rule is @asf/release's
++# `promoteToStable` (build it first: pnpm --filter @asf/release build); this script reads the
++# files, moves `stable` only when that function says ok, and writes ring 0's numbers into the
++# release notes (`ring0Notes`, verbatim).
++#
++#   scripts/promote.sh --record releases/1.4.0.json --channel releases/stable.json \
++#     --signals ring0-signals.json [--baseline ring0-baseline.json] \
++#     --operators operators.json --promoter <your opaque id> \
++#     --notes releases/1.4.0.notes.txt --image ghcr.io/<us>/factory --pack-repo <pack checkout> \
++#     [--security] [--dry-run]
++#
++# Refused, with nothing moved: a release younger than 7 days on ring 0 (one day for a security
++# release, and only with --security), an ERROR page or a rise in failed runs on ring 0, missing or
++# stale ring-0 counts, a promoter who is not one of `operators`, the same person who cut the
++# release where a second person exists, and any run in CI: a person promotes, never a bot.
++# An ERROR page or a rise at soak end halts the release: the halted record replaces --record.
++#
++# Files (JSON): --record is the release record (ReleaseRecordSchema); --channel the stable
++# channel (absent before the first promotion); --signals ring 0's counts over the soak
++# `{from, to, errorPages, failedRuns, totalRuns}`, `from` at the ring-0 deploy and `to` within the
++# hour; --baseline the current stable release's ring-0 counts `{version, failedRuns, totalRuns}`;
++# --operators the opaque IDs of our people who may promote.
++#
++# `stable` moves as the image tag (crane, on our registry) and as a lightweight git tag on the
++# pack repo, pushed to its `origin`; each client's own update bot follows it. Exit codes: 0
++# promoted (or a dry run that would), 1 usage or tool error, 3 refused, 4 refused and halted.
++# ASF_RELEASE_DIST names another build of @asf/release (tests and development only).
++set -euo pipefail
++
++core_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
++die() { echo "promote: $*" >&2; exit 1; }
++refuse() { echo "promote: refused: $*" >&2; exit 3; }
++
++record="" channel="" signals="" baseline="" operators="" promoter="" notes="" image="" pack_repo=""
++security=0 dry_run=0
++while [ "$#" -gt 0 ]; do
++  case "$1" in
++    --record) record="${2:-}"; shift 2 ;;
++    --channel) channel="${2:-}"; shift 2 ;;
++    --signals) signals="${2:-}"; shift 2 ;;
++    --baseline) baseline="${2:-}"; shift 2 ;;
++    --operators) operators="${2:-}"; shift 2 ;;
++    --promoter) promoter="${2:-}"; shift 2 ;;
++    --notes) notes="${2:-}"; shift 2 ;;
++    --image) image="${2:-}"; shift 2 ;;
++    --pack-repo) pack_repo="${2:-}"; shift 2 ;;
++    --security) security=1; shift ;;
++    --dry-run) dry_run=1; shift ;;
++    *) die "unknown argument: $1" ;;
++  esac
++done
++
++# A person promotes (operator model): no CI job, no bot, no schedule.
++if [ -n "${CI:-}" ] || [ -n "${GITHUB_ACTIONS:-}" ]; then
++  refuse "promoter-not-person (promotion runs only from a person's shell, never in CI)"
++fi
++
++for v in record channel signals operators promoter notes image pack_repo; do
++  [ -n "${!v}" ] || die "--${v//_/-} is required"
++done
++for f in "$record" "$signals" "$operators" ${baseline:+"$baseline"}; do
++  [ -f "$f" ] || die "no such file: $f"
++done
++[[ $image =~ ^[a-z0-9][a-z0-9.-]*(:[0-9]+)?(/[a-z0-9][a-z0-9._-]*)+$ ]] || die "--image is not <registry>/<name>"
++[ -d "$pack_repo" ] || die "--pack-repo is not a folder"
++command -v node >/dev/null 2>&1 || die "node is required"
++command -v git >/dev/null 2>&1 || die "git is required"
++[ "$dry_run" = 1 ] || command -v crane >/dev/null 2>&1 || die "crane is required to move the image tag"
++
++dist="${ASF_RELEASE_DIST:-$core_dir/packages/release/dist}"
++[ -f "$dist/index.js" ] || die "@asf/release is not built (pnpm --filter @asf/release build)"
++
++out="$(mktemp -d)"
++trap 'rm -rf "$out"' EXIT
++
++# The decision: @asf/release only. Writes its results to $out; prints refusal codes; exit 3 or 4.
++set +e
++# shellcheck disable=SC2016 # JavaScript template literals, not shell expansions
++node --input-type=module -e '
++import { existsSync, readFileSync, writeFileSync } from "node:fs";
++import { pathToFileURL } from "node:url";
++const [dist, recordP, channelP, signalsP, baselineP, operatorsP, promoter, security, out] = process.argv.slice(1);
++const r = await import(pathToFileURL(`${dist}/index.js`).href);
++const read = (p) => JSON.parse(readFileSync(p, "utf8"));
++const s = read(signalsP);
++const result = r.promoteToStable({
++  record: read(recordP),
++  channel: existsSync(channelP) ? read(channelP) : null,
++  signals: { from: new Date(s.from), to: new Date(s.to), errorPages: s.errorPages, failedRuns: s.failedRuns, totalRuns: s.totalRuns },
++  baseline: baselineP === "" ? null : read(baselineP),
++  promoter: { kind: "person", id: promoter },
++  operators: read(operatorsP),
++  security: security === "1",
++  now: new Date(),
++});
++const json = (v) => `${JSON.stringify(v, null, 2)}\n`;
++if (!result.ok) {
++  if (result.halted) writeFileSync(`${out}/halted.json`, json(result.halted));
++  process.stderr.write(`promote: refused: ${result.refused.join(" ")}\n`);
++  process.exit(result.halted ? 4 : 3);
++}
++writeFileSync(`${out}/record.json`, json(result.record));
++writeFileSync(`${out}/channel.json`, json(result.channel));
++writeFileSync(`${out}/notes.txt`, `${r.ring0Notes(result.record).join("\n")}\n`);
++writeFileSync(`${out}/move`, `${result.record.version} ${result.record.image.digest} ${result.record.packCommit}\n`);
++' "$dist" "$record" "$channel" "$signals" "$baseline" "$operators" "$promoter" "$security" "$out"
++code=$?
++set -e
++
++if [ "$code" = 4 ]; then
++  if [ "$dry_run" = 0 ]; then
++    cp "$out/halted.json" "$record"
++    echo "promote: the release is halted; $record now records it" >&2
++  fi
++  exit 4
++fi
++[ "$code" = 3 ] && exit 3
++[ "$code" = 0 ] || die "the decision failed (exit $code)"
++
++read -r version digest commit < "$out/move"
++[[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || die "bad version from the record"
++[[ $digest =~ ^sha256:[0-9a-f]{64}$ ]] || die "bad digest from the record"
++[[ $commit =~ ^[0-9a-f]{40}$ ]] || die "bad pack commit from the record"
++
++if [ "$dry_run" = 1 ]; then
++  echo "promote: dry run: $version would move stable to $image@$digest and pack $commit"
++  cat "$out/notes.txt"
++  exit 0
++fi
++
++git -C "$pack_repo" cat-file -e "$commit^{commit}" 2>/dev/null || die "the pack repo has no commit $commit"
++
++# Move `stable`: the image tag, then the pack tag. Both are idempotent, so a failed run is rerun
++# as it is; the record and channel are written last, only after both moved.
++crane tag "$image@$digest" stable
++git -C "$pack_repo" tag -f stable "$commit" >/dev/null
++git -C "$pack_repo" push --quiet --force origin refs/tags/stable
++
++cp "$out/record.json" "$record"
++cp "$out/channel.json" "$channel"
++cp "$out/notes.txt" "$notes"
++echo "promote: $version is stable ($image@$digest, pack $commit); notes in $notes"
+diff --git a/packs/kit/ci/licence-check.mjs b/packs/kit/ci/licence-check.mjs
+new file mode 100644
+index 0000000..01218d7
+--- /dev/null
++++ b/packs/kit/ci/licence-check.mjs
+@@ -0,0 +1,163 @@
++#!/usr/bin/env node
++// licence-check: applies `.github/licence-policy.yml` to a ScanCode package scan (compliance
++// "Licence and snippet checks"; plan-v0.8 3.7). Client-owned; the workflow reads this file and the
++// policy from the pull request's base, so a pull request cannot change its own judge.
++//
++//   node licence-check.mjs <policy.yml> <scancode.json>
++//
++// Red when any scanned package declares a licence outside `allow`, declares none, or the policy or
++// the scan cannot be read, or the scan found no package at all (a wrong scan path is not green).
++// A package listed under `exceptions` by its purl passes: a person decided it. Results go to the
++// job summary only; the job's token is read-only. No dependency but Node.
++//
++// Licence expressions are ScanCode keys (`mit`, `apache-2.0`, `bsd-new`, ...). `a OR b` passes
++// when one side passes, `a AND b` when both do; `a WITH b` passes only when the policy lists that
++// exact pair.
++
++import { appendFileSync, readFileSync } from 'node:fs';
++import { pathToFileURL } from 'node:url';
++
++export class PolicyError extends Error {}
++
++const KEY_RE = /^[a-z0-9][a-z0-9.+_-]*(?: with [a-z0-9][a-z0-9.+_-]*)?$/;
++const PURL_RE = /^pkg:[a-z0-9.+-]+\/[^\s]+$/;
++
++/** The policy, from a strict subset of YAML: two lists of plain or quoted strings. */
++export function parsePolicy(text) {
++  const policy = { allow: new Set(), exceptions: new Set() };
++  let list = null;
++  for (const [i, raw] of text.replace(/\r\n/g, '\n').split('\n').entries()) {
++    const line = raw.replace(/\s+$/, '');
++    if (line === '' || /^\s*#/.test(line)) continue;
++    const top = /^(allow|exceptions):(?: \[\])?$/.exec(line);
++    if (top) {
++      list = top[1];
++      continue;
++    }
++    const item = /^ {2}- (?:"([^"]*)"|'([^']*)'|([^\s"'#][^#]*?))$/.exec(line);
++    if (!item || list === null) throw new PolicyError(`line ${i + 1} is not part of the policy format`);
++    const value = (item[1] ?? item[2] ?? item[3]).trim();
++    if (list === 'allow') {
++      const key = value.toLowerCase().replace(/\s+/g, ' ');
++      if (!KEY_RE.test(key)) throw new PolicyError(`line ${i + 1}: not a licence key`);
++      policy.allow.add(key);
++    } else {
++      if (!PURL_RE.test(value)) throw new PolicyError(`line ${i + 1}: an exception is a package URL`);
++      policy.exceptions.add(value);
++    }
++  }
++  if (policy.allow.size === 0) throw new PolicyError('the policy allows no licence');
++  return policy;
++}
++
++function tokenize(expr) {
++  return expr
++    .replace(/\(/g, ' ( ')
++    .replace(/\)/g, ' ) ')
++    .trim()
++    .split(/\s+/)
++    .filter((t) => t !== '');
++}
++
++/** True when the expression passes the allow list; false for anything unparsable. */
++export function allowed(expression, allow) {
++  if (typeof expression !== 'string' || expression.trim() === '') return false;
++  const toks = tokenize(expression.toLowerCase());
++  let pos = 0;
++  const peek = () => toks[pos];
++  const fail = () => {
++    throw new PolicyError('expression');
++  };
++  const primary = () => {
++    const t = toks[pos++];
++    if (t === undefined || t === ')' || t === 'and' || t === 'or' || t === 'with') fail();
++    if (t === '(') {
++      const v = or();
++      if (toks[pos++] !== ')') fail();
++      return v;
++    }
++    if (peek() === 'with') {
++      pos++;
++      const ex = toks[pos++];
++      if (ex === undefined || ['(', ')', 'and', 'or', 'with'].includes(ex)) fail();
++      return allow.has(`${t} with ${ex}`);
++    }
++    return allow.has(t);
++  };
++  const and = () => {
++    let v = primary();
++    while (peek() === 'and') {
++      pos++;
++      v = primary() && v;
++    }
++    return v;
++  };
++  const or = () => {
++    let v = and();
++    while (peek() === 'or') {
++      pos++;
++      v = and() || v;
++    }
++    return v;
++  };
++  try {
++    const v = or();
++    return pos === toks.length && v;
++  } catch (e) {
++    if (e instanceof PolicyError) return false;
++    throw e;
++  }
++}
++
++/** The verdict over a ScanCode JSON scan (`--package`): `{ok, checked, failures: [{id, expression}]}`. */
++export function judge(scan, policy) {
++  if (!scan || typeof scan !== 'object' || !Array.isArray(scan.packages))
++    throw new PolicyError('the scan has no packages list');
++  if (scan.packages.length === 0) throw new PolicyError('the scan found no package: check the scan path');
++  const failures = [];
++  for (const p of scan.packages) {
++    const purl = typeof p?.purl === 'string' ? p.purl : null;
++    const id = purl ?? (Array.isArray(p?.datafile_paths) ? String(p.datafile_paths[0]) : 'a package with no purl');
++    if (purl !== null && policy.exceptions.has(purl)) continue;
++    const expression = typeof p?.declared_license_expression === 'string' ? p.declared_license_expression : null;
++    if (expression === null || !allowed(expression, policy.allow)) failures.push({ id, expression });
++  }
++  failures.sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
++  return { ok: failures.length === 0, checked: scan.packages.length, failures };
++}
++
++const cell = (s) =>
++  `\`${String(s)
++    .replace(/[`|\n\r]/g, '?')
++    .slice(0, 200)}\``;
++
++function main() {
++  const [policyPath, scanPath] = process.argv.slice(2);
++  let lines;
++  let ok = false;
++  try {
++    const verdict = judge(JSON.parse(readFileSync(scanPath, 'utf8')), parsePolicy(readFileSync(policyPath, 'utf8')));
++    ok = verdict.ok;
++    lines = [
++      `${verdict.checked} packages checked; ${verdict.failures.length} outside the policy.`,
++      ...(verdict.failures.length === 0
++        ? []
++        : [
++            '',
++            '| Package | Declared licence |',
++            '|---|---|',
++            ...verdict.failures.map(
++              (f) => `| ${cell(f.id)} | ${f.expression === null ? 'none' : cell(f.expression)} |`,
++            ),
++          ]),
++    ];
++  } catch (e) {
++    lines = [`licence-check could not decide: ${e instanceof PolicyError ? e.message : 'unreadable input'}`];
++  }
++  for (const l of lines) console.log(l);
++  if (process.env.GITHUB_STEP_SUMMARY)
++    appendFileSync(process.env.GITHUB_STEP_SUMMARY, `## licence-check\n\n${lines.join('\n')}\n`);
++  if (!ok) process.exitCode = 1;
++}
++
++if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) main();
+diff --git a/packs/kit/ci/licence-check.yml b/packs/kit/ci/licence-check.yml
+new file mode 100644
+index 0000000..8d770d2
+--- /dev/null
++++ b/packs/kit/ci/licence-check.yml
+@@ -0,0 +1,67 @@
++# licence-check: are the dependencies' declared licences inside the policy? (compliance
++# "Licence and snippet checks"; plan-v0.8 3.7). For a client with no licence check of its own;
++# onboarding proposes the status name `licence-check` in `mergeTiers.*.require`. A client that
++# already runs one (dependency review, FOSSA) names that check instead and skips this file.
++#
++# Copy into the app repo (the factory never writes under .github/):
++#   licence-check.yml   -> .github/workflows/licence-check.yml
++#   licence-check.mjs   -> .github/licence-check/licence-check.mjs
++#   licence-policy.yml  -> .github/licence-policy.yml
++# Then edit the one app step below so that it installs the dependencies without running any of
++# their scripts, and set SCAN_PATH to where they land.
++#
++# The policy and the judge are read from the pull request's base commit, so a pull request cannot
++# change what judges it; until the base holds them the status is red (fail closed). ScanCode reads
++# the installed packages' manifests as data; no dependency code runs. Results go to the job
++# summary only, with a read-only token. Not before counsel has read the policy (K1).
++name: licence-check
++
++on:
++  pull_request:
++
++permissions:
++  contents: read
++
++concurrency:
++  group: licence-check-${{ github.event.pull_request.number }}
++  cancel-in-progress: true
++
++jobs:
++  licence-check:
++    name: licence-check
++    runs-on: ubuntu-24.04
++    timeout-minutes: 30
++    env:
++      BASE_SHA: ${{ github.event.pull_request.base.sha }}
++      SCAN_PATH: node_modules
++    steps:
++      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
++        with:
++          ref: ${{ github.event.pull_request.head.sha }}
++          fetch-depth: 0
++          persist-credentials: false
++      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
++        with:
++          node-version: "22"
++      - name: The policy and the judge, from the base commit
++        run: |
++          set -euo pipefail
++          git show "$BASE_SHA:.github/licence-policy.yml" > "$RUNNER_TEMP/licence-policy.yml"
++          git show "$BASE_SHA:.github/licence-check/licence-check.mjs" > "$RUNNER_TEMP/licence-check.mjs"
++      # The app's own step: install without running any dependency script.
++      - name: Install the app's dependencies (no scripts)
++        run: npm ci --ignore-scripts
++      - name: ScanCode 32.5.0 (Apache-2.0), by sha256
++        run: |
++          set -euo pipefail
++          curl -fsSL -o "$RUNNER_TEMP/scancode.tgz" \
++            https://github.com/aboutcode-org/scancode-toolkit/releases/download/v32.5.0/scancode-toolkit-v32.5.0_py3.12-linux.tar.gz
++          echo "638adcd0af576d1f4d5b64dde228724b3ca4fdee2c4de20d88e4356be353f027  $RUNNER_TEMP/scancode.tgz" | sha256sum -c -
++          tar -xzf "$RUNNER_TEMP/scancode.tgz" -C "$RUNNER_TEMP"
++      - name: Scan the installed packages' declared licences
++        run: |
++          set -euo pipefail
++          "$RUNNER_TEMP/scancode-toolkit-v32.5.0/scancode" --package --processes 4 --timeout 300 --quiet \
++            --json "$RUNNER_TEMP/scan.json" "$SCAN_PATH"
++      - name: Apply the policy
++        run: node "$RUNNER_TEMP/licence-check.mjs" "$RUNNER_TEMP/licence-policy.yml" "$RUNNER_TEMP/scan.json"
+diff --git a/packs/kit/ci/licence-policy.yml b/packs/kit/ci/licence-policy.yml
+new file mode 100644
+index 0000000..0ce414e
+--- /dev/null
++++ b/packs/kit/ci/licence-policy.yml
+@@ -0,0 +1,20 @@
++# .github/licence-policy.yml: which dependency licences may merge (compliance, "Licence and
++# snippet checks"). Always-human: `.github/**` is a built-in always-human path and the factory's
++# App cannot push it. licence-check reads this file from the pull request's base branch.
++#
++# Format (nothing else is accepted): two lists. `allow` holds ScanCode licence keys
++# (scancode-licensedb.aboutcode.org); `a WITH b` is allowed only when listed as that exact pair.
++# `exceptions` holds package URLs a person has decided to accept whatever they declare: say why in
++# the pull request that adds one. A starting list for counsel and the client to edit, not advice.
++allow:
++  - mit
++  - apache-2.0
++  - bsd-new
++  - bsd-simplified
++  - isc
++  - 0bsd
++  - zlib
++  - python
++  - unlicense
++  - cc0-1.0
++exceptions: []
+diff --git a/packs/kit/ci/mirror.yml b/packs/kit/ci/mirror.yml
+new file mode 100644
+index 0000000..1216438
+--- /dev/null
++++ b/packs/kit/ci/mirror.yml
+@@ -0,0 +1,81 @@
++# factory-mirror: copies the factory image you pinned into your own registry, by digest
++# (plan-v0.8 3.1; delivery: "the pinned image sits in the client's registry from week one").
++# Client-owned: it runs with this job's own token. Nothing of ours pushes to your registry, and
++# nothing of ours holds a credential to it.
++#
++# Copy into the repo that holds `factory-release.yaml` (packs/kit/update-bot):
++#   mirror.yml -> .github/workflows/factory-mirror.yml
++#
++# Flow: our `stable` tag moves only after a release has aged on ring 0 and a person of ours has
++# promoted it. Your update bot then opens a pull request that changes the digest in
++# `factory-release.yaml`; a person of yours merges it; this job copies exactly that digest and
++# checks that the copy has the same digest. The host installs `<FACTORY_MIRROR_IMAGE>@<digest>`.
++#
++# Set up once:
++# - Repository variable FACTORY_MIRROR_IMAGE: where the copy goes, e.g. ghcr.io/<your-org>/factory.
++# - On GHCR the job's own token logs in (`packages: write` below). For another registry, replace
++#   the login step with that cloud's OIDC login action, pinned by commit SHA, and grant
++#   `id-token: write`: still no stored key.
++# - The default branch is `main` below; change it if yours differs.
++name: factory-mirror
++
++on:
++  push:
++    branches: [main]
++    paths: [factory-release.yaml]
++  workflow_dispatch:
++
++permissions: {}
++
++concurrency:
++  group: factory-mirror
++  cancel-in-progress: false
++
++jobs:
++  mirror:
++    name: factory-mirror
++    runs-on: ubuntu-24.04
++    timeout-minutes: 20
++    permissions:
++      contents: read
++      packages: write
++    env:
++      DESTINATION: ${{ vars.FACTORY_MIRROR_IMAGE }}
++    steps:
++      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
++        with:
++          persist-credentials: false
++      - name: crane 0.20.7 (Apache-2.0), by its published sha256
++        run: |
++          set -euo pipefail
++          curl -fsSL -o "$RUNNER_TEMP/crane.tgz" \
++            https://github.com/google/go-containerregistry/releases/download/v0.20.7/go-containerregistry_Linux_x86_64.tar.gz
++          echo "8ef3564d264e6b5ca93f7b7f5652704c4dd29d33935aff6947dd5adefd05953e  $RUNNER_TEMP/crane.tgz" | sha256sum -c -
++          tar -xzf "$RUNNER_TEMP/crane.tgz" -C "$RUNNER_TEMP" crane
++      - name: Read the pin (one image line, pinned by digest to our stable tag)
++        run: |
++          set -euo pipefail
++          repo='[a-z0-9][a-z0-9.-]*(:[0-9]+)?(/[a-z0-9][a-z0-9._-]*)+'
++          [[ ${DESTINATION:-} =~ ^${repo}$ ]] || { echo "FACTORY_MIRROR_IMAGE is not <registry>/<name>" >&2; exit 1; }
++          [ "$(grep -c '^image:' factory-release.yaml || true)" = 1 ] || {
++            echo "factory-release.yaml needs exactly one image line" >&2; exit 1; }
++          line="$(grep '^image:' factory-release.yaml)"
++          [[ $line =~ ^image:\ (${repo}):stable@(sha256:[0-9a-f]{64})$ ]] || {
++            echo "the image line is not <registry>/<name>:stable@sha256:<64 hex>" >&2; exit 1; }
++          {
++            echo "SOURCE=${BASH_REMATCH[1]}"
++            echo "DIGEST=${BASH_REMATCH[4]}"
++          } >> "$GITHUB_ENV"
++      - name: Log in to GHCR with the job's own token
++        if: startsWith(vars.FACTORY_MIRROR_IMAGE, 'ghcr.io/')
++        env:
++          TOKEN: ${{ github.token }}
++        run: printf '%s' "$TOKEN" | "$RUNNER_TEMP/crane" auth login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
++      - name: Copy by digest, then check the copy's digest
++        run: |
++          set -euo pipefail
++          tag="sha256-${DIGEST#sha256:}"
++          "$RUNNER_TEMP/crane" copy "$SOURCE@$DIGEST" "$DESTINATION:$tag"
++          got="$("$RUNNER_TEMP/crane" digest "$DESTINATION:$tag")"
++          [ "$got" = "$DIGEST" ] || { echo "the copy's digest differs from the pin" >&2; exit 1; }
++          echo "Mirrored \`$DESTINATION@$DIGEST\`" >> "$GITHUB_STEP_SUMMARY"
+diff --git a/packs/kit/ci/release-mark.mjs b/packs/kit/ci/release-mark.mjs
+new file mode 100755
+index 0000000..5d1efb9
+--- /dev/null
++++ b/packs/kit/ci/release-mark.mjs
+@@ -0,0 +1,424 @@
++#!/usr/bin/env node
++// release-mark: the release step (plan-v0.8 3.3; signals "close the loop" 3; operating model
++// stage 8). Client-owned: it runs in the client's CI from `.github/workflows/release-mark.yml`,
++// never in the factory. No dependency but Node 22 and git.
++//
++// On a successful production deployment it reads the `Refs: <key>` trailers of the deployed
++// commits that touch the app's root, then:
++// - forward (a newer version): an item that reads "Merged" gets the comment
++//   "released in `<app>@<version>`" and is completed;
++// - a revert commit (it keeps the key) or a deployment of an older version: an item that reads
++//   completed gets "rolled back in `<app>@<version>`" and is reopened;
++// - any other key, status or doubt: no write.
++// Comments are fixed templates over a checked app name and version: no commit text is copied.
++// Every read happens before the first write; a failed read writes nothing.
++//
++// The tracker token is the job's own: minted here from the client's own `release-mark` App, whose
++// key only the protected environment releases, and narrowed to Issues on the tracker repo. It is
++// revoked when the job ends. The factory's App is never used: the factory never completes an item.
++//
++// `planReleaseMark` and its helpers are a dependency-free port of `@asf/release`
++// (core/packages/release/src/release-mark.ts); packs/kit/test/release-mark.test.mjs runs both on
++// the same cases and on random ones, so they cannot drift.
++
++import { execFileSync } from 'node:child_process';
++import { createSign } from 'node:crypto';
++import { appendFileSync } from 'node:fs';
++import { pathToFileURL } from 'node:url';
++
++// ---- the plan (port of @asf/release planReleaseMark) ----
++
++const APP_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,62}$/;
++const SHA_RE = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
++const PART = '(0|[1-9][0-9]{0,5})';
++const VERSION_RE = new RegExp(`^${PART}\\.${PART}\\.${PART}$`);
++const KEY_RE = /^[A-Z][A-Z0-9]{1,9}-[1-9][0-9]{0,9}$/;
++const TRAILER = /^Refs: ([A-Z][A-Z0-9]{1,9}-[1-9][0-9]{0,9})$/;
++const REVERT_LINE = /^This reverts commit [0-9a-f]{40}(?:[0-9a-f]{24})?\.?$/m;
++
++/** The segments of a relative path, or null for an absolute, empty, `.`/`..` or backslash path. */
++export function pathSegments(path) {
++  if (path.length === 0 || path.startsWith('/') || path.includes('\\') || path.includes('\0')) return null;
++  const segs = path.split('/');
++  if (segs[segs.length - 1] === '') segs.pop();
++  if (segs.length === 0) return null;
++  for (const s of segs) if (s === '' || s === '.' || s === '..') return null;
++  return segs;
++}
++
++/** Negative, zero or positive as `a` is older than, equal to or newer than `b`. */
++export function compareVersions(a, b) {
++  const pa = VERSION_RE.exec(a);
++  const pb = VERSION_RE.exec(b);
++  if (!pa || !pb) throw new Error('compareVersions: not a release version');
++  for (let i = 1; i <= 3; i++) {
++    const d = Number(pa[i]) - Number(pb[i]);
++    if (d !== 0) return d;
++  }
++  return 0;
++}
++
++/** Keys named by `Refs:` lines in the trailer block (the last paragraph, never the subject). */
++export function refsKeys(message) {
++  const paragraphs = message
++    .replace(/\r\n/g, '\n')
++    .trimEnd()
++    .split(/\n[ \t]*\n/)
++    .filter((p) => p.trim() !== '');
++  if (paragraphs.length < 2) return [];
++  const last = paragraphs[paragraphs.length - 1] ?? '';
++  const keys = [];
++  for (const line of last.split('\n')) {
++    const m = TRAILER.exec(line);
++    if (m && KEY_RE.test(m[1])) keys.push(m[1]);
++  }
++  return keys;
++}
++
++/** git's own revert message: a `Revert "…"` subject and a `This reverts commit <sha>` line. */
++export function isRevertCommit(message) {
++  return message.startsWith('Revert "') && REVERT_LINE.test(message);
++}
++
++function underRoot(path, root) {
++  if (!pathSegments(path)) return false;
++  return root === '' || path === root || path.startsWith(`${root}/`);
++}
++
++/**
++ * The writes for one deployment. Input: `{app, version, previousVersion, appRoot, commits:
++ * [{sha, message, paths}], statuses: {key: 'open'|'merged'|'completed'|'cancelled'}}`.
++ */
++export function planReleaseMark(input) {
++  if (!APP_RE.test(input.app)) return { ok: false, refused: 'bad-app' };
++  if (!VERSION_RE.test(input.version)) return { ok: false, refused: 'bad-version' };
++  if (input.previousVersion !== null && !VERSION_RE.test(input.previousVersion))
++    return { ok: false, refused: 'bad-version' };
++  const root = input.appRoot.replace(/\/+$/, '');
++  if (root !== '' && !pathSegments(root)) return { ok: false, refused: 'bad-app-root' };
++  if (input.commits.some((c) => !SHA_RE.test(c.sha))) return { ok: false, refused: 'bad-commit' };
++
++  const cmp = input.previousVersion === null ? 1 : compareVersions(input.version, input.previousVersion);
++  const direction = cmp > 0 ? 'forward' : cmp < 0 ? 'rollback' : 'redeploy';
++  if (direction === 'redeploy') return { ok: true, direction, actions: [], skipped: [] };
++
++  const released = new Set();
++  const rolledBack = new Set();
++  for (const c of input.commits) {
++    if (!c.paths.some((p) => underRoot(p, root))) continue;
++    const keys = refsKeys(c.message);
++    const target = direction === 'rollback' || isRevertCommit(c.message) ? rolledBack : released;
++    for (const k of keys) target.add(k);
++  }
++
++  const where = `${input.app}@${input.version}`;
++  const actions = [];
++  const skipped = [];
++  const status = (k) => (Object.hasOwn(input.statuses, k) ? input.statuses[k] : undefined);
++
++  for (const key of [...rolledBack].sort()) {
++    const s = status(key);
++    if (s === undefined) skipped.push({ key, reason: 'unknown-key' });
++    else if (s !== 'completed') skipped.push({ key, reason: 'not-completed' });
++    else actions.push({ kind: 'reopen', key, comment: `rolled back in \`${where}\`` });
++  }
++  for (const key of [...released].sort()) {
++    if (rolledBack.has(key)) {
++      skipped.push({ key, reason: 'reverted-in-same-deploy' });
++      continue;
++    }
++    const s = status(key);
++    if (s === undefined) skipped.push({ key, reason: 'unknown-key' });
++    else if (s !== 'merged') skipped.push({ key, reason: 'not-merged' });
++    else actions.push({ kind: 'complete', key, comment: `released in \`${where}\`` });
++  }
++  return { ok: true, direction, actions, skipped };
++}
++
++// ---- configuration (repository variables, checked; any doubt stops before a request) ----
++
++/** A refusal: a fixed code, never echoing input. */
++export class Refusal extends Error {
++  constructor(code) {
++    super(code);
++    this.code = code;
++  }
++}
++
++const REPO_RE = /^([A-Za-z0-9](?:[A-Za-z0-9-]{0,38}))\/([A-Za-z0-9._-]{1,100})$/;
++const PREFIX_RE = /^[A-Z][A-Z0-9]{1,9}$/;
++const TAG_PREFIX_RE = /^[A-Za-z0-9._/-]{0,40}$/;
++const ENV_RE = /^[A-Za-z0-9._ -]{1,255}$/;
++const APP_ID_RE = /^[1-9][0-9]{0,11}$/;
++
++function repoOf(value, code) {
++  const m = typeof value === 'string' ? REPO_RE.exec(value) : null;
++  if (!m || m[2] === '.' || m[2] === '..') throw new Refusal(code);
++  return { owner: m[1], name: m[2] };
++}
++
++/** The checked configuration from the job's environment. */
++export function readConfig(env) {
++  const need = (name) => {
++    const v = env[name];
++    if (typeof v !== 'string' || v === '') throw new Refusal(`missing-${name.toLowerCase().replace(/_/g, '-')}`);
++    return v;
++  };
++  const app = need('APP');
++  if (!APP_RE.test(app)) throw new Refusal('bad-app');
++  // '.' is the whole repo; an unset root is a refusal, never "every commit".
++  const rawRoot = need('APP_ROOT');
++  const appRoot = rawRoot === '.' ? '' : rawRoot.replace(/\/+$/, '');
++  if (appRoot !== '' && !pathSegments(appRoot)) throw new Refusal('bad-app-root');
++  const tagPrefix = env.TAG_PREFIX ?? '';
++  if (!TAG_PREFIX_RE.test(tagPrefix)) throw new Refusal('bad-tag-prefix');
++  const environment = need('ENVIRONMENT');
++  if (!ENV_RE.test(environment)) throw new Refusal('bad-environment');
++  const keyPrefix = need('KEY_PREFIX');
++  if (!PREFIX_RE.test(keyPrefix)) throw new Refusal('bad-key-prefix');
++  const deploySha = need('DEPLOY_SHA');
++  if (!/^[0-9a-f]{40}$/.test(deploySha)) throw new Refusal('bad-deploy-sha');
++  const appId = need('RELEASE_MARK_APP_ID');
++  if (!APP_ID_RE.test(appId)) throw new Refusal('bad-app-id');
++  const appKey = need('RELEASE_MARK_APP_KEY');
++  const apiUrl = need('GITHUB_API_URL').replace(/\/+$/, '');
++  if (!/^https?:\/\/[A-Za-z0-9.:[\]-]+(?:\/[A-Za-z0-9._/-]*)?$/.test(apiUrl)) throw new Refusal('bad-api-url');
++  return {
++    app,
++    appRoot,
++    tagPrefix,
++    environment,
++    keyPrefix,
++    deploySha,
++    appId,
++    appKey,
++    apiUrl,
++    token: need('GITHUB_TOKEN'),
++    repo: repoOf(env.GITHUB_REPOSITORY, 'bad-repository'),
++    tracker: repoOf(env.TRACKER_REPO, 'bad-tracker-repo'),
++  };
++}
++
++// ---- GitHub REST ----
++
++function client(apiUrl, token) {
++  return async (method, path, body) => {
++    const res = await fetch(`${apiUrl}${path}`, {
++      method,
++      headers: {
++        accept: 'application/vnd.github+json',
++        authorization: `Bearer ${token}`,
++        'x-github-api-version': '2022-11-28',
++        'user-agent': 'factory-release-mark',
++        ...(body === undefined ? {} : { 'content-type': 'application/json' }),
++      },
++      body: body === undefined ? undefined : JSON.stringify(body),
++      signal: AbortSignal.timeout(30_000),
++    });
++    const text = await res.text();
++    let data = null;
++    try {
++      data = text === '' ? null : JSON.parse(text);
++    } catch {
++      data = null;
++    }
++    return { status: res.status, data };
++  };
++}
++
++const b64url = (s) => Buffer.from(s).toString('base64url');
++
++/** An App JWT (RS256), valid for nine minutes from a minute ago (GitHub's clock-drift advice). */
++export function appJwt(appId, pem, nowMs = Date.now()) {
++  const now = Math.floor(nowMs / 1000);
++  const head = b64url(JSON.stringify({ alg: 'RS256', typ: 'JWT' }));
++  const body = b64url(JSON.stringify({ iat: now - 60, exp: now + 540, iss: appId }));
++  const sig = createSign('RSA-SHA256').update(`${head}.${body}`).sign(pem, 'base64url');
++  return `${head}.${body}.${sig}`;
++}
++
++/** An installation token for the tracker repo only, with Issues write only. */
++async function trackerToken(cfg) {
++  const app = client(cfg.apiUrl, appJwt(cfg.appId, cfg.appKey));
++  const inst = await app('GET', `/repos/${cfg.tracker.owner}/${cfg.tracker.name}/installation`);
++  const id = inst.data?.id;
++  if (inst.status !== 200 || !Number.isSafeInteger(id) || id <= 0) throw new Refusal('app-not-installed-on-tracker');
++  const tok = await app('POST', `/app/installations/${id}/access_tokens`, {
++    repositories: [cfg.tracker.name],
++    permissions: { issues: 'write' },
++  });
++  if (tok.status !== 201 || typeof tok.data?.token !== 'string') throw new Refusal('token-refused');
++  return tok.data.token;
++}
++
++// ---- the deployments (the app repo, read with the job's GITHUB_TOKEN) ----
++
++async function succeeded(gh, repo, id) {
++  const r = await gh('GET', `/repos/${repo.owner}/${repo.name}/deployments/${id}/statuses?per_page=100`);
++  if (r.status !== 200 || !Array.isArray(r.data)) throw new Refusal('deployments-unreadable');
++  return r.data.some((s) => s && s.state === 'success');
++}
++
++/** The successful deployment of `sha` and the successful one before it (null for the first). */
++export async function findDeployments(gh, repo, environment, sha) {
++  const q = `environment=${encodeURIComponent(environment)}&per_page=100`;
++  const r = await gh('GET', `/repos/${repo.owner}/${repo.name}/deployments?${q}`);
++  if (r.status !== 200 || !Array.isArray(r.data)) throw new Refusal('deployments-unreadable');
++  const list = r.data.map((d) => {
++    if (!d || !Number.isSafeInteger(d.id) || typeof d.sha !== 'string' || !/^[0-9a-f]{40}$/.test(d.sha))
++      throw new Refusal('deployments-unreadable');
++    return { id: d.id, sha: d.sha };
++  });
++  list.sort((a, b) => b.id - a.id);
++  let current = null;
++  for (const d of list) {
++    if (current === null) {
++      if (d.sha === sha && (await succeeded(gh, repo, d.id))) current = d;
++    } else if (await succeeded(gh, repo, d.id)) {
++      return { current, previous: d };
++    }
++  }
++  if (current === null) throw new Refusal('no-successful-deployment');
++  return { current, previous: null };
++}
++
++// ---- git (the checkout of the deployed commit, full history and tags) ----
++
++/** At most this many commits in one deployment; more is refused, never cut. */
++export const MAX_COMMITS = 1000;
++
++const git = (args) => execFileSync('git', args, { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
++
++/** The one version tag `<prefix>X.Y.Z` on `sha`. None or two refuse. */
++export function versionAt(sha, tagPrefix) {
++  const versions = new Set();
++  for (const tag of git(['tag', '--points-at', sha]).split('\n')) {
++    if (!tag.startsWith(tagPrefix)) continue;
++    const v = tag.slice(tagPrefix.length);
++    if (VERSION_RE.test(v)) versions.add(v);
++  }
++  if (versions.size === 0) throw new Refusal('no-version-tag');
++  if (versions.size > 1) throw new Refusal('ambiguous-version-tag');
++  return [...versions][0];
++}
++
++/** Commits reachable from `to` and not from `from` (all of `to`'s history when `from` is null). */
++export function commitsBetween(from, to) {
++  const range = from === null ? [to] : [`${from}..${to}`];
++  const shas = git(['rev-list', `--max-count=${MAX_COMMITS + 1}`, ...range, '--'])
++    .split('\n')
++    .filter((s) => s !== '');
++  if (shas.length > MAX_COMMITS) throw new Refusal('too-many-commits');
++  return shas.map((sha) => ({
++    sha,
++    message: git(['log', '-1', '--format=%B', sha]),
++    paths: git(['diff-tree', '--no-commit-id', '--name-only', '-r', '-z', '--root', sha])
++      .split('\0')
++      .filter((p) => p !== ''),
++  }));
++}
++
++// ---- the tracker (GitHub Issues, as packages/tracker-github maps it) ----
++
++/** The label the factory adds at merge: the "Merged" status. */
++export const MERGED_LABEL = 'factory:merged';
++
++/** Status of an issue as tracker-github reads it; null when it is not the tracker's issue. */
++export function statusOf(issue, cfg, n) {
++  if (!issue || typeof issue !== 'object' || issue.number !== n) return null;
++  if (issue.pull_request !== undefined && issue.pull_request !== null) return null;
++  const want = `${cfg.apiUrl}/repos/${cfg.tracker.owner}/${cfg.tracker.name}`.toLowerCase();
++  if (typeof issue.repository_url !== 'string' || issue.repository_url.toLowerCase() !== want) return null;
++  if (!Array.isArray(issue.labels)) return null;
++  const labels = issue.labels.map((l) => (typeof l === 'string' ? l : l?.name));
++  if (issue.state === 'closed') {
++    const reason = issue.state_reason ?? null;
++    return reason === 'completed' || reason === null ? 'completed' : 'cancelled';
++  }
++  if (issue.state !== 'open') return null;
++  return labels.includes(MERGED_LABEL) ? 'merged' : 'open';
++}
++
++async function readStatuses(issues, cfg, keys) {
++  const statuses = {};
++  for (const key of keys) {
++    if (!KEY_RE.test(key) || key.slice(0, key.lastIndexOf('-')) !== cfg.keyPrefix) continue;
++    const n = Number(key.slice(key.lastIndexOf('-') + 1));
++    const r = await issues('GET', `/repos/${cfg.tracker.owner}/${cfg.tracker.name}/issues/${n}`);
++    if (r.status === 404 || r.status === 410) continue;
++    if (r.status !== 200) throw new Refusal('tracker-unreadable');
++    const s = statusOf(r.data, cfg, n);
++    if (s !== null) statuses[key] = s;
++  }
++  return statuses;
++}
++
++async function write(issues, cfg, action) {
++  const n = Number(action.key.slice(action.key.lastIndexOf('-') + 1));
++  const base = `/repos/${cfg.tracker.owner}/${cfg.tracker.name}/issues/${n}`;
++  const c = await issues('POST', `${base}/comments`, { body: action.comment });
++  if (c.status !== 201) throw new Refusal('comment-refused');
++  const state = action.kind === 'complete' ? { state: 'closed', state_reason: 'completed' } : { state: 'open' };
++  const p = await issues('PATCH', base, state);
++  if (p.status !== 200) throw new Refusal('state-refused');
++}
++
++// ---- the run ----
++
++/** One release-mark run. Returns the lines it logs (keys and codes only). */
++export async function run(env) {
++  const cfg = readConfig(env);
++  const repoApi = client(cfg.apiUrl, cfg.token);
++  const { current, previous } = await findDeployments(repoApi, cfg.repo, cfg.environment, cfg.deploySha);
++  const version = versionAt(current.sha, cfg.tagPrefix);
++  const previousVersion = previous === null ? null : versionAt(previous.sha, cfg.tagPrefix);
++  const base = { app: cfg.app, version, previousVersion, appRoot: cfg.appRoot };
++  const log = [`deployment ${cfg.app}@${version}, previous ${previousVersion ?? 'none'}`];
++
++  // Direction first, so a redeploy reads no history; the commits taken out for an older version.
++  const probe = planReleaseMark({ ...base, commits: [], statuses: {} });
++  if (!probe.ok) throw new Refusal(probe.refused);
++  if (probe.direction === 'redeploy') return [...log, 'redeploy: nothing to mark'];
++  const commits =
++    probe.direction === 'forward'
++      ? commitsBetween(previous?.sha ?? null, current.sha)
++      : commitsBetween(current.sha, previous.sha);
++
++  // Every key named, then every status read, then the plan: no write before the last read.
++  const keys = planReleaseMark({ ...base, commits, statuses: {} });
++  if (!keys.ok) throw new Refusal(keys.refused);
++  const named = [...new Set(keys.skipped.map((s) => s.key))].sort();
++  if (named.length === 0) return [...log, `${probe.direction}: no item named`];
++
++  const issues = client(cfg.apiUrl, await trackerToken(cfg));
++  try {
++    const statuses = await readStatuses(issues, cfg, named);
++    const plan = planReleaseMark({ ...base, commits, statuses });
++    if (!plan.ok) throw new Refusal(plan.refused);
++    for (const a of plan.actions) {
++      await write(issues, cfg, a);
++      log.push(`${a.kind} ${a.key}`);
++    }
++    for (const s of plan.skipped) log.push(`skip ${s.key} ${s.reason}`);
++    return log;
++  } finally {
++    await issues('DELETE', '/installation/token').catch(() => undefined);
++  }
++}
++
++async function main() {
++  try {
++    const lines = await run(process.env);
++    for (const l of lines) console.log(l);
++    if (process.env.GITHUB_STEP_SUMMARY) {
++      appendFileSync(process.env.GITHUB_STEP_SUMMARY, `## release-mark\n\n${lines.map((l) => `- ${l}`).join('\n')}\n`);
++    }
++  } catch (e) {
++    // Codes only: never a response body, a commit message or a key file.
++    console.error(`release-mark: refused: ${e instanceof Refusal ? e.code : 'error'}`);
++    if (!(e instanceof Refusal)) console.error(e instanceof Error ? e.name : 'unknown');
++    process.exitCode = 1;
++  }
++}
++
++if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) await main();
+diff --git a/packs/kit/ci/release-mark.yml b/packs/kit/ci/release-mark.yml
+new file mode 100644
+index 0000000..de1b96d
+--- /dev/null
++++ b/packs/kit/ci/release-mark.yml
+@@ -0,0 +1,85 @@
++# release-mark: the release step (plan-v0.8 3.3). Client-owned: a person commits it, the factory
++# never writes under .github/ and never runs it.
++#
++# Copy into the app repo:
++#   release-mark.yml  -> .github/workflows/release-mark.yml
++#   release-mark.mjs  -> .github/release-mark/release-mark.mjs
++#
++# On a successful production deployment it reads the `Refs: <key>` trailers of the deployed
++# commits under the app's root. An item that reads "Merged" gets the comment
++# "released in `<app>@<version>`" and is completed. A revert, or a deployment of an older version,
++# comments "rolled back" and reopens an item that reads completed. Any other key gets no write,
++# and no commit text is ever copied into the tracker.
++#
++# Set up once (the checklist lists these):
++# - Versions are git tags `<FACTORY_TAG_PREFIX>X.Y.Z` on the deployed commit, and the deploy job
++#   declares `environment: <FACTORY_PRODUCTION_ENVIRONMENT>`, so GitHub records the deployment.
++#   A deploy workflow that cannot emit `deployment_status` calls this one as a job instead:
++#     uses: ./.github/workflows/release-mark.yml
++#     with: { sha: <the deployed commit> }
++# - Repository variables: FACTORY_APP, FACTORY_APP_ROOT (`.` for the whole repo),
++#   FACTORY_TAG_PREFIX, FACTORY_TRACKER_REPO (owner/name), FACTORY_KEY_PREFIX (`GH` by default),
++#   FACTORY_PRODUCTION_ENVIRONMENT (`production` when unset), RELEASE_MARK_APP_ID.
++# - A GitHub App of your own, `release-mark`, installed on the tracker repo only, with one
++#   permission: Issues, read and write. Never the factory's App: the factory never completes an
++#   item. The script mints a token from it for this job only, narrowed to that repo and
++#   permission, and revokes it at the end.
++# - An environment `release-mark` whose deployment branches are the default branch only, with the
++#   App's private key as its secret RELEASE_MARK_APP_KEY. That environment is the protection: no
++#   other branch, fork or workflow gets the key.
++name: release-mark
++
++on:
++  deployment_status:
++  workflow_call:
++    inputs:
++      sha:
++        description: The deployed commit (full SHA)
++        required: true
++        type: string
++
++permissions: {}
++
++# One deployment at a time, in order; a queued one is never cancelled.
++concurrency:
++  group: release-mark-${{ vars.FACTORY_APP }}
++  cancel-in-progress: false
++
++jobs:
++  release-mark:
++    name: release-mark
++    if: >-
++      (inputs.sha || '') != '' ||
++      (github.event_name == 'deployment_status' &&
++      github.event.deployment_status.state == 'success' &&
++      github.event.deployment.environment == (vars.FACTORY_PRODUCTION_ENVIRONMENT || 'production'))
++    runs-on: ubuntu-24.04
++    timeout-minutes: 15
++    # This job itself records a deployment to `release-mark`; the `if` above ignores it.
++    environment: release-mark
++    permissions:
++      contents: read
++      deployments: read
++    env:
++      APP: ${{ vars.FACTORY_APP }}
++      APP_ROOT: ${{ vars.FACTORY_APP_ROOT }}
++      TAG_PREFIX: ${{ vars.FACTORY_TAG_PREFIX }}
++      TRACKER_REPO: ${{ vars.FACTORY_TRACKER_REPO }}
++      KEY_PREFIX: ${{ vars.FACTORY_KEY_PREFIX || 'GH' }}
++      ENVIRONMENT: ${{ vars.FACTORY_PRODUCTION_ENVIRONMENT || 'production' }}
++      DEPLOY_SHA: ${{ inputs.sha || github.event.deployment.sha }}
++      RELEASE_MARK_APP_ID: ${{ vars.RELEASE_MARK_APP_ID }}
++    steps:
++      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
++        with:
++          ref: ${{ inputs.sha || github.event.deployment.sha }}
++          fetch-depth: 0
++          persist-credentials: false
++      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
++        with:
++          node-version: "22"
++      - name: Mark the deployed items
++        env:
++          GITHUB_TOKEN: ${{ github.token }}
++          RELEASE_MARK_APP_KEY: ${{ secrets.RELEASE_MARK_APP_KEY }}
++        run: node .github/release-mark/release-mark.mjs
+diff --git a/packs/kit/compliance/dpa-cover-page.md b/packs/kit/compliance/dpa-cover-page.md
+new file mode 100644
+index 0000000..cf8d475
+--- /dev/null
++++ b/packs/kit/compliance/dpa-cover-page.md
+@@ -0,0 +1,25 @@
++# Data processing agreement: cover page
++
++> **Template. Not legal advice.** Not used before counsel has read it (K1). For a client whose data we process. The agreement is the Common Paper Data Processing Agreement, Version 1.1 (CC BY 4.0), incorporated by reference with its standard terms **unedited**; this page only fills in its variables. Client paper is signed only inside the floor (72-hour notice, capped liability) and after counsel.
++
++| Field | Value |
++|---|---|
++| Customer (controller) | `<client legal name, address>` |
++| Provider (processor) | `<our legal name, address>` |
++| Agreement this DPA supports | `<the services agreement, date>` |
++| Effective date | `<date>` |
++| Nature and purpose of processing | Running the factory on the customer's code, tracker items and briefs, as the services agreement describes |
++| Duration of processing | The term of the services agreement, then deletion as the sheet's retention table says |
++| Categories of data subjects | Customer staff; the customer's own customers where they appear in issue text |
++| Categories of personal data | Names, email addresses, forge handles, requester stamps; personal data within issue text |
++| Special categories | None intended. `<or as counsel states>` |
++| Security policy | The published blank "AI use and compliance" sheet: `<URL>` |
++| Sub-processors | The two lists in the customer's filled sheet, section "Sub-processors" |
++| Sub-processor notice | `<10 business days>` notice, `<30 days>` to object. The sheet states the gap with the provider's own notice period |
++| Security incident notice | Within 72 hours of awareness, through the forwarding mailbox in the sheet |
++| Governing law and courts | `<counsel>` |
++| Liability cap | `<deferred at this stage (C6); counsel>` |
++
++Signed for the customer: `<name, title, date>`
++
++Signed for the provider: `<name, title, date>`
+diff --git a/packs/kit/compliance/services-cover-page.md b/packs/kit/compliance/services-cover-page.md
+new file mode 100644
+index 0000000..451e3d2
+--- /dev/null
++++ b/packs/kit/compliance/services-cover-page.md
+@@ -0,0 +1,33 @@
++# Services agreement: cover page
++
++> **Template. Not legal advice.** Not used before counsel has read it (K1). For every engagement. The agreement is the Common Paper Professional Services Agreement (CC BY), incorporated by reference with its standard terms unedited; this page fills in its variables. The **Additional Terms** are custom drafting by counsel, not fill-in: the headings below only list what counsel drafts.
++
++| Field | Value |
++|---|---|
++| Customer | `<client legal name, address>` |
++| Provider | `<our legal name, address>` |
++| Effective date | `<date>` |
++| Services | Installing and operating the factory on the customer's account, onboarding its repos and the work the factory's queue delivers, as the statement of work says |
++| Statement of work | `<reference>` |
++| Fees and payment | `<fee; the constants in the value criteria file>`; `<payment terms>` |
++| Term and renewal | `<term>` |
++| Response | We acknowledge a factory fault within two working days, outside closures announced 14 days ahead; no resolution time is promised |
++| Sheet | The customer's filled "AI use and compliance" sheet is part of this agreement |
++| DPA | `<the DPA cover page, date, or "not applicable">` |
++| General liability cap | `<deferred at this stage (C6); counsel>` |
++| IP cap | `<none; only with the broker letter in hand, never above the insured limit>` |
++| Governing law and courts | `<counsel>` |
++| Insurance | `<broker letter, date; with no written AI cover: the general cap only>` |
++
++## Additional Terms (counsel drafts)
++
++1. **Deliverables** are assigned to the customer to the extent rights exist.
++2. **Pre-existing materials.** Core and packs are our proprietary pre-existing materials; the customer has a perpetual, no-fee licence to keep, run and change what it has for its own use, with no duty on us to update after exit.
++3. **No copyrightability promise** for AI-written parts.
++4. **Process warranty**, in place of a flat non-infringement promise: no knowing copying; dependencies checked against the allow-list; where the snippet scan is on, matches the scanner reported at the configured threshold were decided by a person. `<strike the snippet clause if the scan is off>`
++5. **Remedy after delivery:** on notice of a match, from a scanner or a third party, we replace or remove the code, inside the cap.
++6. **Provider indemnities** are described, never passed on.
++
++Signed for the customer: `<name, title, date>`
++
++Signed for the provider: `<name, title, date>`
+diff --git a/packs/kit/compliance/sheet.md b/packs/kit/compliance/sheet.md
+new file mode 100644
+index 0000000..8b06f6f
+--- /dev/null
++++ b/packs/kit/compliance/sheet.md
+@@ -0,0 +1,82 @@
++# AI use and compliance sheet: `<client>`
++
++> **Template. Not legal advice.** Not used before counsel has read it (K1). A person fills it by hand at signature and hands it over then, not on request. It lives in the client's control repo under `.factory/` (always-human); if `factory validate` does not ignore it there (spike CS-1), under `.github/`. A Policy change that alters a line here (a merge tier, egress, the provider) edits this sheet in the same human-merged pull request.
++
++Filled on `<date>` by `<person>`. Every `<…>` is filled or the line is struck; nothing is left blank.
++
++## Providers and terms
++
++| Provider | Plan | Who holds the contract | Terms version | Date read |
++|---|---|---|---|---|
++| `<provider>` | `<commercial plan>` | `<client or us>` | `<version>` | `<date>` |
++
++Lanes run on commercial terms only, never a consumer seat. A person's own seat, if used, is listed here with its plan. The terms read on the date above say they bar training on client content; that is enforced by contract only. Runner feedback and non-essential uploads are disabled in runner config.
++
++## Sub-processors
++
++**Ours** (what we contract):
++
++| Name | Country | Task |
++|---|---|---|
++| `<name, or "none">` | `<country>` | `<task>` |
++
++**The client's own vendors:**
++
++| Name | Country | Task |
++|---|---|---|
++| `<cloud account holding the host>` | `<country>` | Runs the factory host |
++| `<forge>` | `<country>` | Code, pull requests, tracker |
++| `<Langfuse organisation, region>` | `<country>` | Traces (no text) |
++| `<provider, if the client holds the contract>` | `<country>` | Model calls |
++
++## Review
++
++Merge tiers on: `<tiers>`.
++
++Every change passes the fixed checks. A person approves changes on these tiers: `<tiers with approve-merge>`. On auto-merge tiers (`<tiers, or "none">`) no person reviews before merge. No agent approves or merges. The approver of record is the forge's pull-request review, not the merger field, which may show the App. The requester stamp is in the retained run rows.
++
++## Run boundaries
++
++- Egress: `<none | package-mirrors | open, from the deployment's Policy>`.
++- Credentials stay outside the sandbox; a run gets only the credential names listed for its app: `<names, or "none">`.
++
++## Browser scripts
++
++`<"Not applicable: no app loads third-party scripts", or per app:>` CSP state `<enforcing | report-only | none>`; script monitor `<installed | not installed>`, interval `<interval>`; who answers its page and checks it still runs: `<person>`. For pages that take cards: supports the script inventory of PCI DSS 6.4.3; does not by itself meet 6.4.3 or 11.6.1.
++
++## Retention and personal data
++
++| Where | What | Kept | Who deletes |
++|---|---|---|---|
++| Client's git and tracker | Code, author names and emails, issue text | `<client's choice>`; git history cannot forget | Client |
++| Run log | Brief text (masked) | `<decision 27, text>` | Service, by expiry |
++| Run log | Text-free rows | `<decision 27, rows>`; dropping the ID-to-person row ends the link | Service; us on request |
++| Nightly dumps | A copy of the run log, text included | `<lifecycle rule on the client's storage; kit default 30 days>` | Client's storage |
++| Traces | No text | `<decision 28: on Hobby, Core and self-hosted they stay until the client deletes them>` | Client |
++| Provider | Prompts and outputs | `<the pinned plan's terms, read on the date above>`; zero retention is not promised | Provider |
++| Sandbox | Working copy | Destroyed at run end | Service |
++
++Personal data we process: client staff (names, emails, forge handles, requester stamps) and customers who appear in issue text. A data-subject request goes to the client; we work down this table and report what cannot be erased (git history).
++
++## Shadowing
++
++**Off until this block is filled.** `<"Off", or: inputs allowed; each recorder, where it masks (before capture | on the device | server-side or not at all: flagged), who views its console, its retention; raw takes stay on the person's machine and are deleted at merge or withdrawal; pasted step text is brief text; the purpose limit (work, never a worker: no scoring, timing or emotion inference); DPO and works-council dates where they apply; who owns a contractor's skill>`
++
++## Incident contacts
++
++- Client security contact: `<name, address>`
++- Our mailbox: `<address>`. Provider, host and forge security notices, breach notices included, are forwarded from it unread to the contact above.
++- Notice template: `<one paragraph>`
++
++## Licence and snippet checks
++
++- Dependency licences: `<"the kit's licence-check" or the client's own check name>`, required in `mergeTiers.*.require`.
++- Snippet scan: `<"Off; the warranty's snippet line is struck", or "On, with the client's written yes of <date>">`.
++
++## EU AI Act
++
++Role: **counsel to confirm** for this client. Working position: we configure others' models and agents and are not a provider of an AI system; no high-risk uses. AI-literacy: onboarding walkthrough on `<date>`.
++
++## Residual
++
++Agents write most of the code. A small share of generated functions can closely match public code; no scanner finds all of it.
+diff --git a/packs/kit/fleet.example.yaml b/packs/kit/fleet.example.yaml
+new file mode 100644
+index 0000000..59147f2
+--- /dev/null
++++ b/packs/kit/fleet.example.yaml
+@@ -0,0 +1,16 @@
++# The fleet list: a template only (plan-v0.8 3.6; operator model "Releases: two rings").
++# The real list names clients, so it lives in our private operations repo, never in this tree,
++# which every client receives. One entry per client. No credential, no endpoint, no client data:
++# a name, the line, who owns the cloud account, what runs and when the last drill passed.
++#
++# - ring: 1 for every client (ring 0 is our own factory). There is no third ring.
++# - version: the release the client runs, as its merged update pull request pins it.
++# - lastDrill: the date of the last 90-day drill (health read, kill switch, dump decrypt).
++schema: 1
++clients:
++  - client: example-client
++    line: A
++    accountOwner: the client
++    ring: 1
++    version: 0.0.0
++    lastDrill: 1970-01-01
+diff --git a/packs/kit/test/fake-github.mjs b/packs/kit/test/fake-github.mjs
+new file mode 100644
+index 0000000..feea09c
+--- /dev/null
++++ b/packs/kit/test/fake-github.mjs
+@@ -0,0 +1,171 @@
++// A local fake of the parts of the GitHub REST API release-mark uses (no network). Shapes from
++// GitHub's public REST docs (version 2022-11-28):
++// - Deployments: GET /repos/{o}/{r}/deployments?environment=, GET …/deployments/{id}/statuses
++//   (docs.github.com/rest/deployments/deployments, …/deployments/statuses).
++// - Apps: GET /repos/{o}/{r}/installation (App JWT), POST /app/installations/{id}/access_tokens
++//   with `repositories` and `permissions`, DELETE /installation/token
++//   (docs.github.com/rest/apps/apps, docs.github.com/rest/apps/installations).
++// - Issues: GET/PATCH /repos/{o}/{r}/issues/{n} (`state`, `state_reason`, `labels`,
++//   `repository_url`, `pull_request` on pull requests), POST …/issues/{n}/comments
++//   (docs.github.com/rest/issues/issues, docs.github.com/rest/issues/comments).
++// The App JWT is verified for real (RS256 against the App's public key, `iss`, `exp`), and an
++// installation token only works on the repository and permission it was minted for.
++
++import { createVerify, randomUUID } from 'node:crypto';
++import { createServer } from 'node:http';
++
++export class FakeGitHub {
++  constructor({ appId, publicKey, repoToken }) {
++    this.appId = String(appId);
++    this.publicKey = publicKey;
++    this.repoToken = repoToken;
++    /** `${owner}/${name}` -> [{id, sha, statuses: [state]}] */
++    this.deployments = new Map();
++    /** `${owner}/${name}#${n}` -> issue fields */
++    this.issues = new Map();
++    /** `${owner}/${name}` -> installation id */
++    this.installations = new Map();
++    /** token -> {repo, permissions, revoked} */
++    this.tokens = new Map();
++    /** Every request: {method, path, body, auth}. */
++    this.requests = [];
++    /** `${method} ${path}` -> status to answer instead (failure injection). */
++    this.fail = new Map();
++    this.server = createServer((req, res) => this.#handle(req, res));
++  }
++
++  async start() {
++    await new Promise((r) => this.server.listen(0, '127.0.0.1', r));
++    this.url = `http://127.0.0.1:${this.server.address().port}`;
++    return this;
++  }
++
++  stop() {
++    return new Promise((r) => this.server.close(r));
++  }
++
++  addIssue(repo, n, fields) {
++    this.issues.set(`${repo}#${n}`, {
++      id: 1000 + n,
++      number: n,
++      state: 'open',
++      state_reason: null,
++      labels: [],
++      repository_url: `${this.url}/repos/${repo}`,
++      ...fields,
++    });
++  }
++
++  issue(repo, n) {
++    return this.issues.get(`${repo}#${n}`);
++  }
++
++  /** Writes to the tracker: comments and issue edits. */
++  writes() {
++    return this.requests
++      .filter((r) => r.method === 'POST' || r.method === 'PATCH')
++      .filter((r) => !r.path.startsWith('/app/'));
++  }
++
++  #verifyJwt(auth) {
++    const m = /^Bearer ([A-Za-z0-9_-]+)\.([A-Za-z0-9_-]+)\.([A-Za-z0-9_-]+)$/.exec(auth ?? '');
++    if (!m) return false;
++    const ok = createVerify('RSA-SHA256').update(`${m[1]}.${m[2]}`).verify(this.publicKey, m[3], 'base64url');
++    if (!ok) return false;
++    const head = JSON.parse(Buffer.from(m[1], 'base64url').toString());
++    const body = JSON.parse(Buffer.from(m[2], 'base64url').toString());
++    const now = Math.floor(Date.now() / 1000);
++    return (
++      head.alg === 'RS256' && body.iss === this.appId && body.exp > now && body.iat <= now && body.exp - body.iat <= 600
++    );
++  }
++
++  #token(auth) {
++    const m = /^Bearer (.+)$/.exec(auth ?? '');
++    const t = m ? this.tokens.get(m[1]) : undefined;
++    return t && !t.revoked ? { value: m[1], ...t } : null;
++  }
++
++  async #handle(req, res) {
++    const chunks = [];
++    for await (const c of req) chunks.push(c);
++    const raw = Buffer.concat(chunks).toString();
++    const body = raw === '' ? undefined : JSON.parse(raw);
++    const url = new URL(req.url, 'http://x');
++    const path = url.pathname;
++    const auth = req.headers.authorization;
++    this.requests.push({ method: req.method, path: `${path}${url.search}`, body, auth });
++    const send = (status, data) => {
++      res.writeHead(status, { 'content-type': 'application/json' });
++      res.end(data === undefined ? '' : JSON.stringify(data));
++    };
++    const injected = this.fail.get(`${req.method} ${path}`);
++    if (injected) return send(injected, { message: 'injected' });
++
++    let m = /^\/repos\/([^/]+\/[^/]+)\/deployments$/.exec(path);
++    if (m && req.method === 'GET') {
++      if (auth !== `Bearer ${this.repoToken}`) return send(401, { message: 'Bad credentials' });
++      const env = url.searchParams.get('environment');
++      const list = (this.deployments.get(m[1]) ?? []).filter((d) => d.environment === env);
++      return send(
++        200,
++        [...list].sort((a, b) => b.id - a.id).map((d) => ({ id: d.id, sha: d.sha, environment: d.environment })),
++      );
++    }
++    m = /^\/repos\/([^/]+\/[^/]+)\/deployments\/(\d+)\/statuses$/.exec(path);
++    if (m && req.method === 'GET') {
++      if (auth !== `Bearer ${this.repoToken}`) return send(401, { message: 'Bad credentials' });
++      const d = (this.deployments.get(m[1]) ?? []).find((x) => x.id === Number(m[2]));
++      if (!d) return send(404, { message: 'Not Found' });
++      return send(
++        200,
++        [...d.statuses].reverse().map((state, i) => ({ id: i + 1, state })),
++      );
++    }
++    m = /^\/repos\/([^/]+\/[^/]+)\/installation$/.exec(path);
++    if (m && req.method === 'GET') {
++      if (!this.#verifyJwt(auth)) return send(401, { message: 'A JSON web token could not be decoded' });
++      const id = this.installations.get(m[1]);
++      return id ? send(200, { id }) : send(404, { message: 'Not Found' });
++    }
++    m = /^\/app\/installations\/(\d+)\/access_tokens$/.exec(path);
++    if (m && req.method === 'POST') {
++      if (!this.#verifyJwt(auth)) return send(401, { message: 'A JSON web token could not be decoded' });
++      const repo = [...this.installations].find(([, id]) => id === Number(m[1]))?.[0];
++      if (!repo) return send(404, { message: 'Not Found' });
++      const owner = repo.split('/')[0];
++      const names = body?.repositories ?? [];
++      if (names.length !== 1 || `${owner}/${names[0]}` !== repo) return send(422, { message: 'repositories' });
++      const value = `ghs_${randomUUID().replace(/-/g, '')}`;
++      this.tokens.set(value, { repo, permissions: body.permissions ?? {}, revoked: false });
++      return send(201, { token: value, permissions: body.permissions, repository_selection: 'selected' });
++    }
++    if (path === '/installation/token' && req.method === 'DELETE') {
++      const t = this.#token(auth);
++      if (!t) return send(401, { message: 'Bad credentials' });
++      this.tokens.get(t.value).revoked = true;
++      return send(204);
++    }
++    m = /^\/repos\/([^/]+\/[^/]+)\/issues\/(\d+)(\/comments)?$/.exec(path);
++    if (m) {
++      const t = this.#token(auth);
++      const want = req.method === 'GET' ? ['read', 'write'] : ['write'];
++      if (!t || t.repo !== m[1] || !want.includes(t.permissions.issues))
++        return send(403, { message: 'Resource not accessible' });
++      const issue = this.issues.get(`${m[1]}#${m[2]}`);
++      if (!issue) return send(404, { message: 'Not Found' });
++      if (m[3] && req.method === 'POST') {
++        issue.comments = [...(issue.comments ?? []), body.body];
++        return send(201, { id: issue.comments.length, body: body.body });
++      }
++      if (!m[3] && req.method === 'GET') return send(200, issue);
++      if (!m[3] && req.method === 'PATCH') {
++        if (body.state === 'closed')
++          Object.assign(issue, { state: 'closed', state_reason: body.state_reason ?? 'completed' });
++        if (body.state === 'open') Object.assign(issue, { state: 'open', state_reason: 'reopened' });
++        return send(200, issue);
++      }
++    }
++    return send(404, { message: 'Not Found' });
++  }
++}
+diff --git a/packs/kit/test/helpers.mjs b/packs/kit/test/helpers.mjs
+new file mode 100644
+index 0000000..7e25678
+--- /dev/null
++++ b/packs/kit/test/helpers.mjs
+@@ -0,0 +1,76 @@
++// Shared test helpers for the kit (node:test, no dependencies).
++import { execFileSync } from 'node:child_process';
++import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
++import { tmpdir } from 'node:os';
++import { dirname, join } from 'node:path';
++import { fileURLToPath, pathToFileURL } from 'node:url';
++
++export const KIT_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
++export const REPO_ROOT = join(KIT_ROOT, '..', '..');
++
++/** A temp folder removed by the returned cleanup list. */
++export function tempDir(cleanups, prefix = 'asf-kit-') {
++  const d = mkdtempSync(join(tmpdir(), prefix));
++  cleanups.push(() => rmSync(d, { recursive: true, force: true }));
++  return d;
++}
++
++const GIT_ENV = {
++  GIT_AUTHOR_NAME: 'Test',
++  GIT_AUTHOR_EMAIL: 'test@example.invalid',
++  GIT_COMMITTER_NAME: 'Test',
++  GIT_COMMITTER_EMAIL: 'test@example.invalid',
++  GIT_CONFIG_NOSYSTEM: '1',
++  GIT_CONFIG_GLOBAL: '/dev/null',
++};
++
++export function git(cwd, args, input) {
++  return execFileSync('git', ['-c', 'commit.gpgsign=false', '-c', 'tag.gpgsign=false', ...args], {
++    cwd,
++    encoding: 'utf8',
++    input,
++    env: { ...process.env, ...GIT_ENV },
++  }).trim();
++}
++
++/** A fresh repo with one empty root commit. */
++export function initRepo(dir) {
++  git(dir, ['init', '-q', '-b', 'main']);
++  git(dir, ['commit', '-q', '--allow-empty', '-m', 'root']);
++  return dir;
++}
++
++/** Writes the files and commits them with the message; returns the commit SHA. */
++export function commit(dir, files, message) {
++  for (const [path, text] of Object.entries(files)) {
++    mkdirSync(dirname(join(dir, path)), { recursive: true });
++    writeFileSync(join(dir, path), text);
++  }
++  git(dir, ['add', '-A']);
++  git(dir, ['commit', '-q', '--allow-empty', '-F', '-'], message);
++  return git(dir, ['rev-parse', 'HEAD']);
++}
++
++/**
++ * The built `@asf/release` (core/packages/release/dist). ASF_RELEASE_DIST names another build
++ * (for example the ahead worktree's, before the package is merged). In CI a missing build is a
++ * failure, never a skip.
++ */
++export function releaseDist() {
++  const dir = process.env.ASF_RELEASE_DIST ?? join(REPO_ROOT, 'core', 'packages', 'release', 'dist');
++  if (existsSync(join(dir, 'index.js'))) return dir;
++  if (process.env.CI === 'true') throw new Error(`@asf/release is not built at ${dir}`);
++  return null;
++}
++
++export async function importRelease() {
++  const dir = releaseDist();
++  return dir === null ? null : import(pathToFileURL(join(dir, 'index.js')).href);
++}
++
++/** Every file under `dir`, relative, with `/` separators. */
++export function listFiles(dir, rel = '') {
++  return readdirSync(join(dir, rel), { withFileTypes: true }).flatMap((e) =>
++    e.isDirectory() ? listFiles(dir, `${rel}${e.name}/`) : [`${rel}${e.name}`],
++  );
++}
+diff --git a/packs/kit/test/kit.test.mjs b/packs/kit/test/kit.test.mjs
+new file mode 100644
+index 0000000..d941978
+--- /dev/null
++++ b/packs/kit/test/kit.test.mjs
+@@ -0,0 +1,333 @@
++// The kit's files (plan-v0.8 3.3, 3.6, 3.7, the mirror job): actionlint, every action pinned by
++// full commit SHA, the workflow rules, the mirror's pin check run for real, the update-bot regexes,
++// the fleet template and the compliance templates.
++import assert from 'node:assert/strict';
++import { spawnSync } from 'node:child_process';
++import { readFileSync, writeFileSync } from 'node:fs';
++import { join } from 'node:path';
++import { afterEach, describe, it } from 'node:test';
++import { KIT_ROOT, listFiles, REPO_ROOT, tempDir } from './helpers.mjs';
++
++const read = (rel) => readFileSync(join(KIT_ROOT, rel), 'utf8');
++
++/** Every file the kit ships, and where a client installs it (null: ours, not installed). */
++const KIT_FILES = {
++  'ci/release-mark.yml': '.github/workflows/release-mark.yml',
++  'ci/release-mark.mjs': '.github/release-mark/release-mark.mjs',
++  'ci/mirror.yml': '.github/workflows/factory-mirror.yml',
++  'ci/licence-check.yml': '.github/workflows/licence-check.yml',
++  'ci/licence-check.mjs': '.github/licence-check/licence-check.mjs',
++  'ci/licence-policy.yml': '.github/licence-policy.yml',
++  'update-bot/renovate.json': 'renovate.json',
++  'update-bot/factory-release.example.yaml': 'factory-release.yaml',
++  'fleet.example.yaml': null,
++  'compliance/sheet.md': '.factory/sheet.md',
++  'compliance/dpa-cover-page.md': null,
++  'compliance/services-cover-page.md': null,
++};
++const WORKFLOWS = ['ci/release-mark.yml', 'ci/mirror.yml', 'ci/licence-check.yml'];
++
++/** The only actions the kit uses, at the commits core's own CI pins (.github/workflows/core.yml). */
++const PINNED = {
++  'actions/checkout': ['3d3c42e5aac5ba805825da76410c181273ba90b1', 'v7.0.1'],
++  'actions/setup-node': ['949feb2413d6458794dcd2491c4babbbce0c15c1', 'v7.1.0'],
++};
++
++const cleanups = [];
++afterEach(() => {
++  for (const c of cleanups.splice(0)) c();
++});
++
++/** The steps of a workflow: name (or uses) and run script, from the YAML text by indentation. */
++function steps(text) {
++  const out = [];
++  const lines = text.split('\n');
++  let cur = null;
++  for (let i = 0; i < lines.length; i++) {
++    const line = lines[i];
++    const step = /^(\s*)- (name|uses): (.*)$/.exec(line);
++    if (step) {
++      cur = { name: step[3], run: null, indent: step[1].length };
++      out.push(cur);
++      continue;
++    }
++    if (cur && /^\s*name: /.test(line) && line.search(/\S/) === cur.indent + 2) cur.name = line.trim().slice(6);
++    const run = /^(\s*)run: (.*)$/.exec(line);
++    if (cur && run) {
++      if (run[2].trim() !== '|') {
++        cur.run = run[2];
++        continue;
++      }
++      const body = [];
++      while (i + 1 < lines.length && (lines[i + 1].trim() === '' || lines[i + 1].search(/\S/) > run[1].length)) {
++        body.push(lines[++i]);
++      }
++      const indent = Math.min(...body.filter((l) => l.trim() !== '').map((l) => l.search(/\S/)));
++      cur.run = body.map((l) => l.slice(indent)).join('\n');
++    }
++  }
++  return out;
++}
++
++describe('the kit', () => {
++  it('ships exactly the listed files', () => {
++    assert.deepEqual(
++      listFiles(KIT_ROOT)
++        .filter((f) => !f.startsWith('test/'))
++        .sort(),
++      Object.keys(KIT_FILES).sort(),
++    );
++  });
++
++  it('says in each workflow where every file of its group is installed', () => {
++    const groups = {
++      'ci/release-mark.yml': ['ci/release-mark.yml', 'ci/release-mark.mjs'],
++      'ci/mirror.yml': ['ci/mirror.yml'],
++      'ci/licence-check.yml': ['ci/licence-check.yml', 'ci/licence-check.mjs', 'ci/licence-policy.yml'],
++    };
++    for (const [wf, files] of Object.entries(groups)) {
++      for (const f of files) {
++        const line = new RegExp(
++          `^#\\s+${f.slice(3).replace(/\./g, '\\.')}\\s+-> ${KIT_FILES[f].replace(/\./g, '\\.')}$`,
++          'm',
++        );
++        assert.match(read(wf), line, `${wf} says where ${f} goes`);
++      }
++    }
++    assert.deepEqual(
++      Object.values(groups).flat().sort(),
++      Object.keys(KIT_FILES)
++        .filter((f) => f.startsWith('ci/'))
++        .sort(),
++    );
++  });
++});
++
++describe('the workflows', () => {
++  for (const wf of WORKFLOWS) {
++    const text = read(wf);
++    describe(wf, () => {
++      it('pins every action by full commit SHA, at the commits core pins', () => {
++        const uses = [...text.matchAll(/^\s*(?:- )?uses: (\S+)(.*)$/gm)];
++        assert.ok(uses.length > 0);
++        for (const [, ref, rest] of uses) {
++          const m = /^([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+)@([0-9a-f]{40})$/.exec(ref);
++          assert.ok(m, `${ref} is not pinned by a full commit SHA`);
++          assert.ok(PINNED[m[1]], `${m[1]} is not an action the kit allows`);
++          assert.equal(m[2], PINNED[m[1]][0], `${m[1]} is not at the commit core pins`);
++          assert.equal(rest.trim(), `# ${PINNED[m[1]][1]}`);
++        }
++      });
++
++      it('has a read-only or empty top-level permissions block, and no privileged trigger', () => {
++        assert.match(text, /^permissions:(?: \{\}|\n {2}contents: read\n(?! ))/m);
++        assert.doesNotMatch(text, /pull_request_target|workflow_run|issue_comment|: write-all|: read-all/);
++        assert.doesNotMatch(text, /^\s+(contents|actions|checks|statuses|pull-requests|id-token): write/m);
++      });
++
++      it('keeps no checkout credentials, and no expression inside a script', () => {
++        const checkouts = text.split('uses: actions/checkout@').length - 1;
++        assert.equal(text.split('persist-credentials: false').length - 1, checkouts);
++        for (const s of steps(text))
++          if (s.run) assert.doesNotMatch(s.run, /\$\{\{/, `${s.name} expands an expression in its script`);
++      });
++
++      it('downloads a tool only with its sha256 checked in the same step', () => {
++        for (const s of steps(text)) {
++          if (!s.run?.includes('curl')) continue;
++          assert.match(s.run, /set -euo pipefail/);
++          assert.match(s.run, /\n\s*echo "[0-9a-f]{64} {2}\$RUNNER_TEMP\/[a-z.]+" \| sha256sum -c -/, s.name);
++        }
++      });
++    });
++  }
++
++  it('only release-mark reads a secret: the App key, behind its protected environment', () => {
++    for (const wf of WORKFLOWS) {
++      const secrets = [...read(wf).matchAll(/secrets\.([A-Z_]+)/g)].map((m) => m[1]);
++      assert.deepEqual(secrets, wf === 'ci/release-mark.yml' ? ['RELEASE_MARK_APP_KEY'] : []);
++    }
++    const rm = read('ci/release-mark.yml');
++    assert.match(rm, /^ {4}environment: release-mark$/m);
++    assert.match(rm, /^ {6}contents: read\n {6}deployments: read\n {4}env:/m);
++  });
++
++  it("the mirror writes packages only, with the job's own token", () => {
++    const m = read('ci/mirror.yml');
++    assert.match(m, /^ {6}contents: read\n {6}packages: write$/m);
++    assert.match(m, /TOKEN: \$\{\{ github\.token \}\}/);
++  });
++
++  it('pass actionlint (with shellcheck when installed)', {
++    skip: actionlint() === null && process.env.CI !== 'true' && 'actionlint is not installed',
++  }, () => {
++    const bin = actionlint();
++    assert.ok(bin, 'CI runs actionlint: set ACTIONLINT');
++    const shellcheck = spawnSync('shellcheck', ['--version']).status === 0;
++    const r = spawnSync(bin, [...(shellcheck ? [] : ['-shellcheck=']), ...WORKFLOWS.map((w) => join(KIT_ROOT, w))], {
++      encoding: 'utf8',
++    });
++    assert.equal(r.status, 0, r.stdout + r.stderr);
++  });
++});
++
++function actionlint() {
++  const bin = process.env.ACTIONLINT ?? 'actionlint';
++  return spawnSync(bin, ['--version'], { encoding: 'utf8' }).status === 0 ? bin : null;
++}
++
++describe("the mirror's pin check (its script, run by bash)", () => {
++  const script = steps(read('ci/mirror.yml')).find((s) => s.name.startsWith('Read the pin')).run;
++  const digest = `sha256:${'c'.repeat(64)}`;
++
++  function check(pin, destination = 'ghcr.io/acme/factory') {
++    const dir = tempDir(cleanups);
++    writeFileSync(join(dir, 'factory-release.yaml'), pin);
++    const envFile = join(dir, 'github.env');
++    writeFileSync(envFile, '');
++    const r = spawnSync('bash', ['-c', script], {
++      cwd: dir,
++      encoding: 'utf8',
++      env: { PATH: process.env.PATH, GITHUB_ENV: envFile, DESTINATION: destination },
++    });
++    return { code: r.status, env: readFileSync(envFile, 'utf8'), err: r.stderr };
++  }
++
++  it('reads the example and a pinned line', () => {
++    const ex = check(read('update-bot/factory-release.example.yaml'));
++    assert.equal(ex.code, 0, ex.err);
++    assert.equal(ex.env, `SOURCE=ghcr.io/our-org/factory\nDIGEST=sha256:${'0'.repeat(64)}\n`);
++    const port = check(`# x\nimage: registry.example:5000/a/b/factory:stable@${digest}\n`);
++    assert.equal(port.env, `SOURCE=registry.example:5000/a/b/factory\nDIGEST=${digest}\n`);
++  });
++
++  it('refuses a tag without a digest, another tag, two lines, a short digest or a bad destination', () => {
++    for (const pin of [
++      'image: ghcr.io/our-org/factory:stable\n',
++      `image: ghcr.io/our-org/factory:latest@${digest}\n`,
++      `image: ghcr.io/our-org/factory@${digest}\n`,
++      `image: ghcr.io/our-org/factory:stable@${digest}\nimage: ghcr.io/x/y:stable@${digest}\n`,
++      'image: ghcr.io/our-org/factory:stable@sha256:abc\n',
++      `image: ghcr.io/our-org/factory:stable@${digest} # x\n`,
++      `image: ghcr.io/our-org/factory:stable@${digest}; curl x\n`,
++      '',
++    ]) {
++      const r = check(pin);
++      assert.notEqual(r.code, 0, pin);
++      assert.equal(r.env, '', pin);
++    }
++    for (const dest of ['', 'ghcr.io', 'GHCR.io/a/b', 'ghcr.io/a/b:tag', 'ghcr.io/a/b; x']) {
++      assert.notEqual(check(`image: ghcr.io/our-org/factory:stable@${digest}\n`, dest).code, 0, dest);
++    }
++  });
++});
++
++describe('the update bot', () => {
++  const cfg = JSON.parse(read('update-bot/renovate.json'));
++  const re = (s) => new RegExp(s);
++
++  it('merges nothing alone, follows only digest moves, and runs only its own managers', () => {
++    assert.equal(cfg.automerge, false);
++    assert.equal(cfg.platformAutomerge, false);
++    assert.deepEqual(cfg.enabledManagers, ['custom.regex']);
++    assert.ok(!JSON.stringify(cfg).includes('"automerge":true'));
++    const off = cfg.packageRules.find((r) => r.enabled === false);
++    assert.ok(off.matchUpdateTypes.includes('major') && !off.matchUpdateTypes.includes('digest'));
++  });
++
++  it('finds the image pin in factory-release.yaml, and nothing that is not pinned to stable', () => {
++    const [image] = cfg.customManagers;
++    const fileRe = re(image.managerFilePatterns[0].slice(1, -1));
++    assert.ok(fileRe.test('factory-release.yaml') && fileRe.test('ops/factory-release.yaml'));
++    const m = re(image.matchStrings[0]).exec(read('update-bot/factory-release.example.yaml'));
++    assert.equal(m.groups.depName, 'ghcr.io/our-org/factory');
++    assert.equal(m.groups.currentValue, 'stable');
++    assert.equal(m.groups.currentDigest, `sha256:${'0'.repeat(64)}`);
++    assert.equal(re(image.matchStrings[0]).exec('image: ghcr.io/our-org/factory:stable\n'), null);
++    assert.equal(re(image.matchStrings[0]).exec(`image: ghcr.io/our-org/factory:1.4.0@sha256:${'0'.repeat(64)}`), null);
++  });
++
++  it('finds a pack pinned to the stable commit in .factory/factory.yaml', () => {
++    const [, pack] = cfg.customManagers;
++    assert.ok(re(pack.managerFilePatterns[0].slice(1, -1)).test('.factory/factory.yaml'));
++    const sha = 'd'.repeat(40);
++    const manifest = `packs:\n  core:\n    git: https://example.invalid/our-org/pack-core.git\n    ref: ${sha}  # stable\n`;
++    const m = re(pack.matchStrings[0]).exec(manifest);
++    assert.equal(m.groups.depName, 'https://example.invalid/our-org/pack-core.git');
++    assert.equal(m.groups.currentDigest, sha);
++    assert.equal(
++      re(pack.matchStrings[0]).exec(manifest.replace('  # stable', '')),
++      null,
++      'an unmarked pin is not followed',
++    );
++    assert.equal(re(pack.matchStrings[0]).exec(manifest.replace(sha, 'v1.4.0')), null, 'a tag pin is not followed');
++  });
++});
++
++describe('the fleet template', () => {
++  const text = read('fleet.example.yaml');
++  it('holds the five fields and ring 1 only, and no credential, endpoint or client', () => {
++    for (const f of ['client', 'line', 'accountOwner', 'ring', 'version', 'lastDrill'])
++      assert.match(text, new RegExp(`^ {2}(?:- | {2})${f}: `, 'm'));
++    assert.doesNotMatch(text, /^\s+ring: (?!1$)/m);
++    assert.doesNotMatch(text, /token|password|secret|key:|https?:\/\/|@/i);
++    assert.match(text, /client: example-client/);
++  });
++});
++
++describe('the compliance templates', () => {
++  const docs = ['compliance/sheet.md', 'compliance/dpa-cover-page.md', 'compliance/services-cover-page.md'];
++
++  it('each says it is not used before counsel has read it, and is unfilled', () => {
++    for (const d of docs) {
++      const t = read(d);
++      assert.match(t, /\*\*Template\. Not legal advice\.\*\* Not used before counsel has read it \(K1\)/, d);
++      assert.match(t, /`<[^>]+>`/, `${d} has fields to fill`);
++    }
++  });
++
++  it('the sheet has every block compliance names, and never promises a person reviewed every change', () => {
++    const t = read('compliance/sheet.md');
++    for (const h of [
++      'Providers and terms',
++      'Sub-processors',
++      'Review',
++      'Run boundaries',
++      'Browser scripts',
++      'Retention and personal data',
++      'Shadowing',
++      'Incident contacts',
++      'EU AI Act',
++      'Residual',
++    ]) {
++      assert.match(t, new RegExp(`^## ${h}$`, 'm'), h);
++    }
++    assert.doesNotMatch(t, /every change is reviewed by a person/i);
++    assert.match(t, /no person reviews before merge/);
++    assert.match(t, /\*\*Off until this block is filled\.\*\*/);
++    assert.match(t, /zero retention is not promised/);
++  });
++
++  it('the cover pages use the standard terms unedited and leave the Additional Terms to counsel', () => {
++    assert.match(
++      read('compliance/dpa-cover-page.md'),
++      /Common Paper Data Processing Agreement, Version 1\.1 .*\*\*unedited\*\*/,
++    );
++    const s = read('compliance/services-cover-page.md');
++    assert.match(s, /custom drafting by counsel, not fill-in/);
++    assert.match(s, /\*\*Process warranty\*\*, in place of a flat non-infringement promise/);
++  });
++});
++
++it('the shell script the kit owns in core is shellcheck-clean (core lint-sh covers it in CI)', {
++  skip: spawnSync('shellcheck', ['--version']).status !== 0 && 'shellcheck is not installed',
++}, () => {
++  const r = spawnSync(
++    'shellcheck',
++    ['--severity=style', '--external-sources', join(REPO_ROOT, 'core', 'scripts', 'promote.sh')],
++    {
++      encoding: 'utf8',
++    },
++  );
++  assert.equal(r.status, 0, r.stdout);
++});
+diff --git a/packs/kit/test/licence-check.test.mjs b/packs/kit/test/licence-check.test.mjs
+new file mode 100644
+index 0000000..8b369c6
+--- /dev/null
++++ b/packs/kit/test/licence-check.test.mjs
+@@ -0,0 +1,157 @@
++// licence-check.mjs (compliance "Licence and snippet checks"; plan-v0.8 3.7): the policy format,
++// licence expressions, and the verdict over a ScanCode `--package` scan. The scan fixtures follow
++// ScanCode's documented JSON output (scancode-toolkit.readthedocs.io, "Package detection"): a
++// top-level `packages` list whose entries carry `purl`, `declared_license_expression` (ScanCode
++// keys) and `datafile_paths`. Not yet checked on a real ScanCode run (wave D).
++import assert from 'node:assert/strict';
++import { spawnSync } from 'node:child_process';
++import { readFileSync, writeFileSync } from 'node:fs';
++import { join } from 'node:path';
++import { afterEach, describe, it } from 'node:test';
++import { allowed, judge, PolicyError, parsePolicy } from '../ci/licence-check.mjs';
++import { KIT_ROOT, tempDir } from './helpers.mjs';
++
++const POLICY = parsePolicy(readFileSync(join(KIT_ROOT, 'ci', 'licence-policy.yml'), 'utf8'));
++const pkg = (name, expr, extra = {}) => ({
++  purl: `pkg:npm/${name}@1.0.0`,
++  declared_license_expression: expr,
++  datafile_paths: [`node_modules/${name}/package.json`],
++  ...extra,
++});
++
++const cleanups = [];
++afterEach(() => {
++  for (const c of cleanups.splice(0)) c();
++});
++
++describe('the policy file', () => {
++  it('reads the kit policy', () => {
++    assert.ok(POLICY.allow.has('mit') && POLICY.allow.has('apache-2.0'));
++    assert.equal(POLICY.exceptions.size, 0);
++  });
++
++  it('reads quoted values, comments, exceptions and WITH pairs', () => {
++    const p = parsePolicy(
++      '# c\nallow:\n  - "MIT"\n  - \'gpl-2.0 WITH classpath-exception-2.0\'\n\nexceptions:\n  - pkg:npm/%40s/x@1.0.0\n',
++    );
++    assert.deepEqual([...p.allow], ['mit', 'gpl-2.0 with classpath-exception-2.0']);
++    assert.deepEqual([...p.exceptions], ['pkg:npm/%40s/x@1.0.0']);
++  });
++
++  it('refuses anything outside the format, so a typo is red, never a wider policy', () => {
++    for (const text of [
++      'allow: [mit]\n',
++      'allow:\n- mit\n',
++      'allow:\n  - mit # ok\n',
++      'allow:\n  - mit\nextra:\n  - x\n',
++      '  - mit\n',
++      'allow:\n  - "mit\n',
++      'allow:\n  - mit or gpl\n',
++      'allow:\nexceptions:\n  - left-pad\n',
++      'exceptions: []\n',
++    ]) {
++      assert.throws(() => parsePolicy(text), PolicyError, JSON.stringify(text));
++    }
++  });
++});
++
++describe('licence expressions', () => {
++  const allow = new Set(['mit', 'apache-2.0', 'gpl-2.0 with classpath-exception-2.0']);
++  for (const [expr, want] of [
++    ['mit', true],
++    ['MIT', true],
++    ['mit AND apache-2.0', true],
++    ['mit AND gpl-3.0', false],
++    ['gpl-3.0 OR mit', true],
++    ['(gpl-3.0 OR mit) AND apache-2.0', true],
++    ['(gpl-3.0 OR bsd-new) AND apache-2.0', false],
++    ['gpl-3.0 OR mit AND gpl-2.0', false],
++    ['gpl-2.0 WITH classpath-exception-2.0', true],
++    ['gpl-2.0', false],
++    ['mit WITH anything', false],
++    ['unknown-license-reference', false],
++    ['', false],
++    ['mit AND', false],
++    ['(mit', false],
++    ['mit)', false],
++    ['OR mit', false],
++    ['mit mit', false],
++  ]) {
++    it(`${JSON.stringify(expr)} is ${want ? 'allowed' : 'refused'}`, () => {
++      assert.equal(allowed(expr, allow), want);
++    });
++  }
++});
++
++describe('the verdict', () => {
++  it('passes a scan inside the policy', () => {
++    const v = judge({ packages: [pkg('a', 'mit'), pkg('b', 'apache-2.0 OR mit')] }, POLICY);
++    assert.deepEqual(v, { ok: true, checked: 2, failures: [] });
++  });
++
++  it('fails a licence outside the policy, a missing licence, and a package with no purl', () => {
++    const v = judge(
++      {
++        packages: [
++          pkg('gpl', 'gpl-3.0'),
++          pkg('none', null),
++          { declared_license_expression: 'agpl-3.0', datafile_paths: ['vendor/x/setup.py'] },
++          pkg('fine', 'mit'),
++        ],
++      },
++      POLICY,
++    );
++    assert.equal(v.ok, false);
++    assert.deepEqual(
++      v.failures.map((f) => [f.id, f.expression]),
++      [
++        ['pkg:npm/gpl@1.0.0', 'gpl-3.0'],
++        ['pkg:npm/none@1.0.0', null],
++        ['vendor/x/setup.py', 'agpl-3.0'],
++      ],
++    );
++  });
++
++  it('an exception by purl passes that package only, whatever it declares', () => {
++    const p = parsePolicy('allow:\n  - mit\nexceptions:\n  - pkg:npm/gpl@1.0.0\n');
++    assert.equal(judge({ packages: [pkg('gpl', 'gpl-3.0'), pkg('x', 'mit')] }, p).ok, true);
++    assert.equal(judge({ packages: [pkg('gpl', 'gpl-3.0', { purl: 'pkg:npm/gpl@1.0.1' })] }, p).ok, false);
++  });
++
++  it('cannot decide, so fails, on no packages or a malformed scan', () => {
++    assert.throws(() => judge({ packages: [] }, POLICY), /no package/);
++    assert.throws(() => judge({}, POLICY), PolicyError);
++    assert.throws(() => judge(null, POLICY), PolicyError);
++  });
++});
++
++describe('licence-check.mjs as the workflow runs it', () => {
++  const script = join(KIT_ROOT, 'ci', 'licence-check.mjs');
++  function run(policy, scan) {
++    const dir = tempDir(cleanups);
++    writeFileSync(join(dir, 'p.yml'), policy);
++    writeFileSync(join(dir, 's.json'), typeof scan === 'string' ? scan : JSON.stringify(scan));
++    const summary = join(dir, 'summary.md');
++    const r = spawnSync(process.execPath, [script, join(dir, 'p.yml'), join(dir, 's.json')], {
++      encoding: 'utf8',
++      env: { PATH: process.env.PATH, GITHUB_STEP_SUMMARY: summary },
++    });
++    return { code: r.status, out: r.stdout, summary: readFileSync(summary, 'utf8') };
++  }
++
++  it('green inside the policy, red outside it, with the packages in the job summary', () => {
++    const policy = 'allow:\n  - mit\n';
++    assert.equal(run(policy, { packages: [pkg('a', 'mit')] }).code, 0);
++    const red = run(policy, { packages: [pkg('a', 'mit'), pkg('b|`x', 'gpl-3.0')] });
++    assert.equal(red.code, 1);
++    assert.match(red.summary, /^## licence-check$/m);
++    assert.match(red.summary, /\| `pkg:npm\/b\?\?x@1\.0\.0` \| `gpl-3\.0` \|/);
++  });
++
++  it('red on an unreadable policy or scan, naming no input text', () => {
++    const bad = run('allow:\n  - mit\nrm -rf /\n', { packages: [pkg('a', 'mit')] });
++    assert.equal(bad.code, 1);
++    assert.doesNotMatch(bad.out, /rm -rf/);
++    assert.equal(run('allow:\n  - mit\n', '{not json').code, 1);
++  });
++});
+diff --git a/packs/kit/test/promote.test.mjs b/packs/kit/test/promote.test.mjs
+new file mode 100644
+index 0000000..a35500e
+--- /dev/null
++++ b/packs/kit/test/promote.test.mjs
+@@ -0,0 +1,226 @@
++// core/scripts/promote.sh (plan-v0.8 3.6, V8-12 acceptance: it refuses a 3-day-old release).
++// The real script, the built @asf/release, a scratch pack repo with a bare `origin`, and a fake
++// `crane` on the PATH that only records its arguments.
++import assert from 'node:assert/strict';
++import { spawnSync } from 'node:child_process';
++import { existsSync, readFileSync, writeFileSync } from 'node:fs';
++import { join } from 'node:path';
++import { afterEach, describe, it } from 'node:test';
++import { commit, git, initRepo, REPO_ROOT, releaseDist, tempDir } from './helpers.mjs';
++
++const SCRIPT = join(REPO_ROOT, 'core', 'scripts', 'promote.sh');
++const DIST = releaseDist();
++const DAY = 86_400_000;
++const CUTTER = '11111111-1111-4111-8111-111111111111';
++const SECOND = '22222222-2222-4222-8222-222222222222';
++const DIGEST = `sha256:${'ab'.repeat(32)}`;
++const IMAGE = 'ghcr.io/our-org/factory';
++
++const cleanups = [];
++afterEach(() => {
++  for (const c of cleanups.splice(0)) c();
++});
++
++function setup({ ageDays, kind = 'regular', errorPages = 0, failedRuns = 0, totalRuns = 20 }) {
++  const dir = tempDir(cleanups);
++  const pack = initRepo(tempDir(cleanups));
++  const packCommit = commit(pack, { 'pack.yaml': 'name: core\n' }, 'pack 1.4.0');
++  const origin = tempDir(cleanups);
++  git(origin, ['init', '-q', '--bare']);
++  git(pack, ['remote', 'add', 'origin', origin]);
++  const deployed = new Date(Date.now() - ageDays * DAY);
++  const rec = {
++    schema: 1,
++    version: '1.4.0',
++    kind,
++    image: { digest: DIGEST },
++    packCommit,
++    publishedAt: new Date(deployed.getTime() - 3_600_000).toISOString(),
++    cutBy: CUTTER,
++    state: 'ring0',
++    ring0: { deployedAt: deployed.toISOString() },
++    soak: null,
++    promotion: null,
++    halt: null,
++  };
++  const files = {
++    record: join(dir, '1.4.0.json'),
++    channel: join(dir, 'stable.json'),
++    signals: join(dir, 'signals.json'),
++    operators: join(dir, 'operators.json'),
++    notes: join(dir, '1.4.0.notes.txt'),
++  };
++  writeFileSync(files.record, `${JSON.stringify(rec, null, 2)}\n`);
++  writeFileSync(
++    files.signals,
++    JSON.stringify({
++      from: rec.ring0.deployedAt,
++      to: new Date(Date.now() - 60_000).toISOString(),
++      errorPages,
++      failedRuns,
++      totalRuns,
++    }),
++  );
++  writeFileSync(files.operators, JSON.stringify([CUTTER, SECOND]));
++  const bin = tempDir(cleanups);
++  const craneLog = join(dir, 'crane.log');
++  writeFileSync(join(bin, 'crane'), `#!/usr/bin/env bash\necho "$*" >> "${craneLog}"\n`, { mode: 0o755 });
++  return { dir, pack, origin, packCommit, files, bin, craneLog, before: readFileSync(files.record, 'utf8') };
++}
++
++function promote(s, extra = [], env = {}) {
++  const { CI: _ci, GITHUB_ACTIONS: _ga, ...rest } = process.env;
++  const args = [
++    SCRIPT,
++    '--record',
++    s.files.record,
++    '--channel',
++    s.files.channel,
++    '--signals',
++    s.files.signals,
++    '--operators',
++    s.files.operators,
++    '--promoter',
++    SECOND,
++    '--notes',
++    s.files.notes,
++    '--image',
++    IMAGE,
++    '--pack-repo',
++    s.pack,
++    ...extra,
++  ];
++  const r = spawnSync('bash', args, {
++    encoding: 'utf8',
++    env: {
++      ...rest,
++      PATH: `${s.bin}:${process.env.PATH}`,
++      ASF_RELEASE_DIST: DIST,
++      GIT_CONFIG_NOSYSTEM: '1',
++      GIT_CONFIG_GLOBAL: '/dev/null',
++      ...env,
++    },
++  });
++  return { code: r.status, out: r.stdout, err: r.stderr };
++}
++
++const stableTag = (s) =>
++  spawnSync('git', ['-C', s.origin, 'rev-parse', '-q', '--verify', 'refs/tags/stable'], {
++    encoding: 'utf8',
++  }).stdout.trim();
++
++/** Nothing moved and nothing written but (when halted) the record. */
++function assertNothingMoved(s) {
++  assert.equal(existsSync(s.craneLog), false, 'crane was called');
++  assert.equal(stableTag(s), '', 'the pack tag moved');
++  assert.equal(existsSync(s.files.channel), false, 'the channel was written');
++  assert.equal(existsSync(s.files.notes), false, 'notes were written');
++}
++
++describe('promote.sh', { skip: DIST === null && '@asf/release is not built here' }, () => {
++  it('refuses a 3-day-old release (V8-12 acceptance): nothing moves, nothing is written', () => {
++    const s = setup({ ageDays: 3 });
++    const r = promote(s);
++    assert.equal(r.code, 3, r.err);
++    assert.match(r.err, /refused: .*soak-too-short/);
++    assertNothingMoved(s);
++    assert.equal(readFileSync(s.files.record, 'utf8'), s.before);
++  });
++
++  it('--security on a regular release is refused, and never shortens its soak', () => {
++    const s = setup({ ageDays: 3 });
++    const r = promote(s, ['--security']);
++    assert.equal(r.code, 3);
++    assert.match(r.err, /security-flag-mismatch/);
++    assert.match(r.err, /soak-too-short/);
++    assertNothingMoved(s);
++  });
++
++  it('a security release keeps one day on ring 0: 12 hours is refused, 3 days with --security promotes', () => {
++    const young = setup({ ageDays: 0.5, kind: 'security' });
++    const r = promote(young, ['--security']);
++    assert.equal(r.code, 3);
++    assert.match(r.err, /soak-too-short/);
++    assertNothingMoved(young);
++    const noFlag = setup({ ageDays: 3, kind: 'security' });
++    assert.equal(promote(noFlag).code, 3, 'without --security a security release soaks 7 days');
++    const s = setup({ ageDays: 3, kind: 'security' });
++    const ok = promote(s, ['--security']);
++    assert.equal(ok.code, 0, ok.err);
++  });
++
++  it('an 8-day-old release with clean ring-0 counts moves stable and writes the counts into the notes', () => {
++    const s = setup({ ageDays: 8 });
++    const r = promote(s);
++    assert.equal(r.code, 0, r.err);
++    assert.equal(readFileSync(s.craneLog, 'utf8'), `tag ${IMAGE}@${DIGEST} stable\n`);
++    assert.equal(stableTag(s), s.packCommit);
++    const rec = JSON.parse(readFileSync(s.files.record, 'utf8'));
++    assert.equal(rec.state, 'stable');
++    assert.equal(rec.promotion.by, SECOND);
++    assert.equal(rec.promotion.secondPerson, true);
++    const channel = JSON.parse(readFileSync(s.files.channel, 'utf8'));
++    assert.deepEqual(
++      channel.history.map((e) => [e.version, e.digest]),
++      [['1.4.0', DIGEST]],
++    );
++    const notes = readFileSync(s.files.notes, 'utf8');
++    assert.match(notes, /^ERROR pages on ring 0: 0$/m);
++    assert.match(notes, /^Failed runs on ring 0: 0 of 20; previous release: none \(first promotion\)$/m);
++    // The next release is not newer than what is stable: refused.
++    const again = promote(s);
++    assert.equal(again.code, 3);
++  });
++
++  it('an ERROR page on ring 0 halts the release: the record says so and nothing moves', () => {
++    const s = setup({ ageDays: 8, errorPages: 1 });
++    const r = promote(s);
++    assert.equal(r.code, 4, r.err);
++    assert.match(r.err, /error-page/);
++    const rec = JSON.parse(readFileSync(s.files.record, 'utf8'));
++    assert.equal(rec.state, 'halted');
++    assert.equal(rec.halt.reason, 'error-page');
++    assertNothingMoved(s);
++  });
++
++  it('a rise in failed runs at soak end halts it too', () => {
++    const s = setup({ ageDays: 8, failedRuns: 2 });
++    const r = promote(s);
++    assert.equal(r.code, 4, r.err);
++    assert.equal(JSON.parse(readFileSync(s.files.record, 'utf8')).halt.reason, 'failed-runs-rose');
++    assertNothingMoved(s);
++  });
++
++  it('a person promotes: refused in CI, and refused for the one who cut it when a second person exists', () => {
++    const ci = setup({ ageDays: 8 });
++    const r = promote(ci, [], { CI: 'true' });
++    assert.equal(r.code, 3);
++    assert.match(r.err, /promoter-not-person/);
++    assertNothingMoved(ci);
++    const self = setup({ ageDays: 8 });
++    const args = ['--promoter', CUTTER];
++    const t = promote(self, args);
++    assert.equal(t.code, 3);
++    assert.match(t.err, /second-person-required/);
++    assertNothingMoved(self);
++  });
++
++  it('stale ring-0 counts promote nothing', () => {
++    const s = setup({ ageDays: 8 });
++    const sig = JSON.parse(readFileSync(s.files.signals, 'utf8'));
++    writeFileSync(s.files.signals, JSON.stringify({ ...sig, to: new Date(Date.now() - 2 * 3_600_000).toISOString() }));
++    const r = promote(s);
++    assert.equal(r.code, 3);
++    assert.match(r.err, /signals-stale/);
++    assertNothingMoved(s);
++  });
++
++  it('--dry-run decides and prints, and moves and writes nothing', () => {
++    const s = setup({ ageDays: 8 });
++    const r = promote(s, ['--dry-run']);
++    assert.equal(r.code, 0, r.err);
++    assert.match(r.out, /dry run: 1\.4\.0 would move stable/);
++    assertNothingMoved(s);
++    assert.equal(readFileSync(s.files.record, 'utf8'), s.before);
++  });
++});
+diff --git a/packs/kit/test/release-mark.test.mjs b/packs/kit/test/release-mark.test.mjs
+new file mode 100644
+index 0000000..5142c78
+--- /dev/null
++++ b/packs/kit/test/release-mark.test.mjs
+@@ -0,0 +1,388 @@
++// release-mark.mjs (plan-v0.8 3.3, V8-12 acceptance) on the fake GitHub server: the real entry
++// point, a real git history, an App JWT checked for real. Then parity with @asf/release.
++import assert from 'node:assert/strict';
++import { execFile } from 'node:child_process';
++import { generateKeyPairSync } from 'node:crypto';
++import { join } from 'node:path';
++import { after, afterEach, before, describe, it } from 'node:test';
++import { isRevertCommit, planReleaseMark, refsKeys } from '../ci/release-mark.mjs';
++import { FakeGitHub } from './fake-github.mjs';
++import { commit, git, importRelease, initRepo, KIT_ROOT, tempDir } from './helpers.mjs';
++
++const SCRIPT = join(KIT_ROOT, 'ci', 'release-mark.mjs');
++const APP_ID = 424242;
++const REPO_TOKEN = 'ghs_repo_job_token';
++const CANARY = 'CANARY-7f3e-release-mark';
++const { privateKey, publicKey } = generateKeyPairSync('rsa', {
++  modulusLength: 2048,
++  privateKeyEncoding: { type: 'pkcs8', format: 'pem' },
++  publicKeyEncoding: { type: 'spki', format: 'pem' },
++});
++
++const msg = (subject, ...trailers) => `${subject}\n\nBody text.\n\n${trailers.join('\n')}\n`;
++
++const cleanups = [];
++afterEach(() => {
++  for (const c of cleanups.splice(0)) c();
++});
++
++let fake;
++before(async () => {
++  fake = await new FakeGitHub({ appId: APP_ID, publicKey, repoToken: REPO_TOKEN }).start();
++});
++after(() => fake.stop());
++
++function reset() {
++  fake.deployments.clear();
++  fake.issues.clear();
++  fake.installations.clear();
++  fake.tokens.clear();
++  fake.requests.length = 0;
++  fake.fail.clear();
++  fake.installations.set('acme/tracker', 77);
++}
++
++/** v1.3.0 then v1.4.0 of `apps/shop`, with GH-12 (in the root), GH-13 (outside) and GH-14. */
++function history() {
++  const dir = initRepo(tempDir(cleanups));
++  const v13 = commit(dir, { 'apps/shop/a.ts': 'a\n' }, msg('Shop 1.3', 'Refs: GH-11'));
++  git(dir, ['tag', 'v1.3.0', v13]);
++  commit(dir, { 'apps/shop/cart.ts': 'cart\n' }, msg('Add cart', 'Refs: GH-12'));
++  commit(dir, { 'apps/shopping/x.ts': 'x\n' }, msg('Other app', 'Refs: GH-13'));
++  commit(dir, { 'apps/shop/b.ts': 'b\n' }, msg('Still open', 'Refs: GH-14', 'Refs: ASF-3', 'Refs: OTHER-5'));
++  const v14 = commit(dir, { 'apps/shop/c.ts': 'c\n' }, msg(`Hostile ${CANARY}`, 'Refs: GH-15'));
++  git(dir, ['tag', 'v1.4.0', v14]);
++  return { dir, v13, v14 };
++}
++
++function env(over = {}) {
++  return {
++    PATH: process.env.PATH,
++    HOME: process.env.HOME,
++    APP: 'shop',
++    APP_ROOT: 'apps/shop',
++    TAG_PREFIX: 'v',
++    ENVIRONMENT: 'production',
++    KEY_PREFIX: 'GH',
++    TRACKER_REPO: 'acme/tracker',
++    GITHUB_REPOSITORY: 'acme/shop',
++    GITHUB_API_URL: fake.url,
++    GITHUB_TOKEN: REPO_TOKEN,
++    RELEASE_MARK_APP_ID: String(APP_ID),
++    RELEASE_MARK_APP_KEY: privateKey,
++    GIT_CONFIG_NOSYSTEM: '1',
++    GIT_CONFIG_GLOBAL: '/dev/null',
++    ...over,
++  };
++}
++
++function runMark(cwd, e) {
++  return new Promise((resolve) => {
++    execFile(process.execPath, [SCRIPT], { cwd, env: e }, (err, stdout, stderr) =>
++      resolve({ code: err ? err.code : 0, stdout, stderr }),
++    );
++  });
++}
++
++const deploy = (id, sha, ...statuses) => ({ id, sha, environment: 'production', statuses });
++
++function issues() {
++  fake.addIssue('acme/tracker', 12, { labels: [{ name: 'factory' }, { name: 'factory:merged' }] });
++  fake.addIssue('acme/tracker', 13, { labels: [{ name: 'factory:merged' }] });
++  fake.addIssue('acme/tracker', 14, { labels: [{ name: 'factory' }] });
++  fake.addIssue('acme/tracker', 15, { labels: [{ name: 'factory:merged' }] });
++}
++
++describe('release-mark.mjs on the fake issues server', () => {
++  it('a forward deploy completes each "Merged" item under the app root, with the fixed comment only', async () => {
++    reset();
++    const { dir, v13, v14 } = history();
++    fake.deployments.set('acme/shop', [
++      deploy(1, v13, 'success', 'inactive'),
++      deploy(2, v14, 'in_progress', 'success'),
++    ]);
++    issues();
++    const r = await runMark(dir, env({ DEPLOY_SHA: v14 }));
++    assert.equal(r.code, 0, r.stderr);
++    for (const n of [12, 15]) {
++      assert.equal(fake.issue('acme/tracker', n).state, 'closed');
++      assert.equal(fake.issue('acme/tracker', n).state_reason, 'completed');
++      assert.deepEqual(fake.issue('acme/tracker', n).comments, ['released in `shop@1.4.0`']);
++    }
++    assert.equal(fake.issue('acme/tracker', 13).state, 'open', 'outside the app root');
++    assert.equal(fake.issue('acme/tracker', 13).comments, undefined);
++    assert.equal(fake.issue('acme/tracker', 14).state, 'open', 'reads open, not Merged');
++    assert.equal(fake.issue('acme/tracker', 14).comments, undefined);
++    // GH-11 shipped in 1.3.0; ASF-3 and OTHER-5 are not this tracker's keys: never read.
++    const reads = fake.requests.filter((q) => q.method === 'GET' && q.path.includes('/issues/')).map((q) => q.path);
++    assert.deepEqual(reads.sort(), [
++      '/repos/acme/tracker/issues/12',
++      '/repos/acme/tracker/issues/14',
++      '/repos/acme/tracker/issues/15',
++    ]);
++    assert.match(r.stdout, /complete GH-12/);
++    assert.match(r.stdout, /skip GH-14 not-merged/);
++  });
++
++  it('no commit text reaches the tracker or the log', async () => {
++    reset();
++    const { dir, v13, v14 } = history();
++    fake.deployments.set('acme/shop', [deploy(1, v13, 'success'), deploy(2, v14, 'success')]);
++    issues();
++    const r = await runMark(dir, env({ DEPLOY_SHA: v14 }));
++    assert.equal(r.code, 0, r.stderr);
++    assert.ok(!JSON.stringify(fake.requests.map((q) => q.body)).includes(CANARY));
++    assert.ok(!r.stdout.includes(CANARY) && !r.stderr.includes(CANARY));
++  });
++
++  it('mints the job its own token: App JWT, the tracker repo only, Issues write only, revoked at the end', async () => {
++    reset();
++    const { dir, v13, v14 } = history();
++    fake.deployments.set('acme/shop', [deploy(1, v13, 'success'), deploy(2, v14, 'success')]);
++    issues();
++    const r = await runMark(dir, env({ DEPLOY_SHA: v14 }));
++    assert.equal(r.code, 0, r.stderr);
++    const mint = fake.requests.find((q) => q.path === '/app/installations/77/access_tokens');
++    assert.deepEqual(mint.body, { repositories: ['tracker'], permissions: { issues: 'write' } });
++    assert.equal(fake.tokens.size, 1);
++    assert.equal([...fake.tokens.values()][0].revoked, true);
++    // The job's GITHUB_TOKEN never reaches the tracker; the minted token never reads deployments.
++    for (const q of fake.requests) {
++      if (q.path.startsWith('/repos/acme/tracker/issues')) assert.notEqual(q.auth, `Bearer ${REPO_TOKEN}`);
++      if (q.path.includes('/deployments')) assert.equal(q.auth, `Bearer ${REPO_TOKEN}`);
++    }
++  });
++
++  it('a wrong App key mints nothing and writes nothing', async () => {
++    reset();
++    const { dir, v13, v14 } = history();
++    fake.deployments.set('acme/shop', [deploy(1, v13, 'success'), deploy(2, v14, 'success')]);
++    issues();
++    const other = generateKeyPairSync('rsa', {
++      modulusLength: 2048,
++      privateKeyEncoding: { type: 'pkcs8', format: 'pem' },
++    });
++    const r = await runMark(dir, env({ DEPLOY_SHA: v14, RELEASE_MARK_APP_KEY: other.privateKey }));
++    assert.equal(r.code, 1);
++    assert.match(r.stderr, /refused: app-not-installed-on-tracker/);
++    assert.deepEqual(fake.writes(), []);
++  });
++
++  it('a deployed revert comments "rolled back" and reopens a completed item', async () => {
++    reset();
++    const dir = initRepo(tempDir(cleanups));
++    const add = commit(dir, { 'apps/shop/cart.ts': 'cart\n' }, msg('Add cart', 'Refs: GH-12'));
++    git(dir, ['tag', 'v1.4.0', add]);
++    git(dir, ['revert', '--no-edit', add]);
++    // git revert keeps no trailer of its own: the factory's revert carries the key.
++    git(
++      dir,
++      ['commit', '-q', '--amend', '-F', '-'],
++      `Revert "Add cart"\n\nThis reverts commit ${add}.\n\nRefs: GH-12\n`,
++    );
++    const rev = git(dir, ['rev-parse', 'HEAD']);
++    git(dir, ['tag', 'v1.4.1', rev]);
++    fake.deployments.set('acme/shop', [deploy(1, add, 'success'), deploy(2, rev, 'success')]);
++    fake.addIssue('acme/tracker', 12, {
++      state: 'closed',
++      state_reason: 'completed',
++      labels: [{ name: 'factory:merged' }],
++    });
++    const r = await runMark(dir, env({ DEPLOY_SHA: rev }));
++    assert.equal(r.code, 0, r.stderr);
++    assert.equal(fake.issue('acme/tracker', 12).state, 'open');
++    assert.deepEqual(fake.issue('acme/tracker', 12).comments, ['rolled back in `shop@1.4.1`']);
++  });
++
++  it('deploying an older version reopens the completed items taken out, and only those', async () => {
++    reset();
++    const { dir, v13, v14 } = history();
++    fake.deployments.set('acme/shop', [
++      deploy(1, v13, 'success'),
++      deploy(2, v14, 'success'),
++      deploy(3, v13, 'success'),
++    ]);
++    fake.addIssue('acme/tracker', 12, { state: 'closed', state_reason: 'completed' });
++    fake.addIssue('acme/tracker', 14, { labels: [{ name: 'factory:merged' }] });
++    fake.addIssue('acme/tracker', 15, { state: 'closed', state_reason: 'not_planned' });
++    const r = await runMark(dir, env({ DEPLOY_SHA: v13 }));
++    assert.equal(r.code, 0, r.stderr);
++    assert.equal(fake.issue('acme/tracker', 12).state, 'open');
++    assert.deepEqual(fake.issue('acme/tracker', 12).comments, ['rolled back in `shop@1.3.0`']);
++    assert.equal(fake.issue('acme/tracker', 14).comments, undefined, 'reads Merged, not completed');
++    assert.equal(fake.issue('acme/tracker', 15).state, 'closed', 'cancelled stays cancelled');
++  });
++
++  it('a redeploy of the same version reads no item and writes nothing', async () => {
++    reset();
++    const { dir, v14 } = history();
++    fake.deployments.set('acme/shop', [deploy(1, v14, 'success'), deploy(2, v14, 'success')]);
++    issues();
++    const r = await runMark(dir, env({ DEPLOY_SHA: v14 }));
++    assert.equal(r.code, 0, r.stderr);
++    assert.deepEqual(fake.writes(), []);
++    assert.equal(fake.requests.filter((q) => q.path.includes('/issues/')).length, 0);
++  });
++
++  it('one unreadable item writes nothing at all (every read before the first write)', async () => {
++    reset();
++    const { dir, v13, v14 } = history();
++    fake.deployments.set('acme/shop', [deploy(1, v13, 'success'), deploy(2, v14, 'success')]);
++    issues();
++    fake.fail.set('GET /repos/acme/tracker/issues/15', 502);
++    const r = await runMark(dir, env({ DEPLOY_SHA: v14 }));
++    assert.equal(r.code, 1);
++    assert.match(r.stderr, /refused: tracker-unreadable/);
++    assert.deepEqual(fake.writes(), []);
++    assert.equal([...fake.tokens.values()][0].revoked, true, 'the token is revoked on failure too');
++  });
++
++  it('a pull request, a transferred issue or a missing issue is not the item: no write', async () => {
++    reset();
++    const { dir, v13, v14 } = history();
++    fake.deployments.set('acme/shop', [deploy(1, v13, 'success'), deploy(2, v14, 'success')]);
++    fake.addIssue('acme/tracker', 12, { labels: [{ name: 'factory:merged' }], pull_request: { url: 'x' } });
++    fake.addIssue('acme/tracker', 15, {
++      labels: [{ name: 'factory:merged' }],
++      repository_url: `${fake.url}/repos/acme/elsewhere`,
++    });
++    const r = await runMark(dir, env({ DEPLOY_SHA: v14 }));
++    assert.equal(r.code, 0, r.stderr);
++    assert.deepEqual(fake.writes(), []);
++    assert.match(r.stdout, /skip GH-14 unknown-key/);
++  });
++
++  it('refuses, with no write, a commit that is not a successful deployment of the environment', async () => {
++    reset();
++    const { dir, v13, v14 } = history();
++    fake.deployments.set('acme/shop', [deploy(1, v13, 'success'), deploy(2, v14, 'failure')]);
++    issues();
++    const r = await runMark(dir, env({ DEPLOY_SHA: v14 }));
++    assert.equal(r.code, 1);
++    assert.match(r.stderr, /refused: no-successful-deployment/);
++    fake.deployments.set('acme/shop', [
++      deploy(1, v13, 'success'),
++      { ...deploy(2, v14, 'success'), environment: 'staging' },
++    ]);
++    const s = await runMark(dir, env({ DEPLOY_SHA: v14 }));
++    assert.match(s.stderr, /refused: no-successful-deployment/);
++    assert.deepEqual(fake.writes(), []);
++  });
++
++  it('refuses a deployed commit with no version tag, or with two', async () => {
++    reset();
++    const { dir, v13, v14 } = history();
++    fake.deployments.set('acme/shop', [deploy(1, v13, 'success'), deploy(2, v14, 'success')]);
++    issues();
++    git(dir, ['tag', 'v1.4.1', v14]);
++    const two = await runMark(dir, env({ DEPLOY_SHA: v14 }));
++    assert.match(two.stderr, /refused: ambiguous-version-tag/);
++    git(dir, ['tag', '-d', 'v1.4.0', 'v1.4.1']);
++    git(dir, ['tag', 'v1.4.0-rc.1', v14]);
++    const none = await runMark(dir, env({ DEPLOY_SHA: v14 }));
++    assert.match(none.stderr, /refused: no-version-tag/);
++    assert.deepEqual(fake.writes(), []);
++  });
++
++  it('refuses a bad or missing setting before any request', async () => {
++    for (const [over, code] of [
++      [{ APP: 'shop`; rm' }, 'bad-app'],
++      [{ APP_ROOT: '' }, 'missing-app-root'],
++      [{ APP_ROOT: '../x' }, 'bad-app-root'],
++      [{ KEY_PREFIX: '#' }, 'bad-key-prefix'],
++      [{ TRACKER_REPO: 'acme/../x' }, 'bad-tracker-repo'],
++      [{ DEPLOY_SHA: 'HEAD' }, 'bad-deploy-sha'],
++      [{ RELEASE_MARK_APP_KEY: '' }, 'missing-release-mark-app-key'],
++    ]) {
++      reset();
++      const r = await runMark(KIT_ROOT, env({ DEPLOY_SHA: 'a'.repeat(40), ...over }));
++      assert.equal(r.code, 1);
++      assert.match(r.stderr, new RegExp(`refused: ${code}\\b`));
++      assert.equal(fake.requests.length, 0);
++    }
++  });
++
++  it('APP_ROOT "." is the whole repo', async () => {
++    reset();
++    const { dir, v13, v14 } = history();
++    fake.deployments.set('acme/shop', [deploy(1, v13, 'success'), deploy(2, v14, 'success')]);
++    issues();
++    const r = await runMark(dir, env({ DEPLOY_SHA: v14, APP_ROOT: '.' }));
++    assert.equal(r.code, 0, r.stderr);
++    assert.equal(fake.issue('acme/tracker', 13).state, 'closed');
++  });
++});
++
++// ---- parity with @asf/release (the source of the rules) ----
++
++const release = await importRelease();
++const sha = (n) => n.toString(16).padStart(40, '0');
++
++function randomInput(rnd) {
++  const pick = (xs) => xs[Math.floor(rnd() * xs.length)];
++  const keys = ['GH-1', 'GH-2', 'GH-30', 'ASF-4', 'gh-5', 'GH-012', 'X-1'];
++  const lines = () =>
++    Array.from({ length: 1 + Math.floor(rnd() * 3) }, () =>
++      pick([`Refs: ${pick(keys)}`, `Closes ${pick(keys)}`, '#12', `Refs: ${pick(keys)} x`, 'Signed-off-by: a']),
++    );
++  const commits = Array.from({ length: Math.floor(rnd() * 5) }, (_, i) => {
++    const revert = rnd() < 0.3;
++    const subject = revert ? 'Revert "x"' : pick(['Add', 'Fix', `Refs: ${pick(keys)}`]);
++    const body = revert ? `This reverts commit ${sha(i + 99)}.` : pick(['Body.', '', 'Refs: GH-1']);
++    const message = [subject, body, lines().join('\n')].filter((p) => p !== '').join(pick(['\n\n', '\r\n\r\n', '\n']));
++    return {
++      sha: rnd() < 0.05 ? 'HEAD' : sha(i + 1),
++      message,
++      paths: [pick(['apps/shop/a.ts', 'apps/shopping/b', 'apps/shop', '/abs', 'apps/../x', 'README.md'])],
++    };
++  });
++  const statuses = {};
++  for (const k of keys) if (rnd() < 0.7) statuses[k] = pick(['open', 'merged', 'completed', 'cancelled']);
++  return {
++    app: pick(['shop', 'shop`x', 'a.b-c']),
++    version: pick(['1.4.0', '1.3.0', '2.0.0', '1.4.0-rc.1']),
++    previousVersion: pick(['1.3.0', '1.4.0', null, 'latest']),
++    appRoot: pick(['apps/shop', 'apps/shop/', '', '../x', '/etc']),
++    commits,
++    statuses,
++  };
++}
++
++describe('parity with @asf/release planReleaseMark', {
++  skip: release === null && '@asf/release is not built here',
++}, () => {
++  it('agrees on the package fixtures and on 3000 random deployments', () => {
++    // mulberry32: deterministic, so a failure is reproducible.
++    let seed = 12345;
++    const rnd = () => {
++      seed = (seed + 0x6d2b79f5) | 0;
++      let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
++      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
++      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
++    };
++    for (let i = 0; i < 3000; i++) {
++      const input = randomInput(rnd);
++      assert.deepEqual(planReleaseMark(input), release.planReleaseMark(input), JSON.stringify(input));
++      for (const c of input.commits) {
++        assert.deepEqual(refsKeys(c.message), release.refsKeys(c.message));
++        assert.equal(isRevertCommit(c.message), release.isRevertCommit(c.message));
++      }
++    }
++  });
++
++  it('agrees on the inherited-property and zero-width cases', () => {
++    const statuses = Object.create({ 'GH-12': 'merged' });
++    const input = {
++      app: 'shop',
++      version: '1.4.0',
++      previousVersion: '1.3.0',
++      appRoot: 'apps/shop',
++      commits: [
++        { sha: sha(1), message: 'x\n\nRefs: GH-12', paths: ['apps/shop/a'] },
++        { sha: sha(2), message: 'x\n\nRefs: GH-1​2', paths: ['apps/shop/a'] },
++      ],
++      statuses,
++    };
++    assert.deepEqual(planReleaseMark(input), release.planReleaseMark(input));
++  });
++});
+diff --git a/packs/kit/update-bot/factory-release.example.yaml b/packs/kit/update-bot/factory-release.example.yaml
+new file mode 100644
+index 0000000..b202d16
+--- /dev/null
++++ b/packs/kit/update-bot/factory-release.example.yaml
+@@ -0,0 +1,9 @@
++# factory-release.yaml: the factory image this deployment runs (plan-v0.8 3.1, 3.6).
++# Copy to the root of the repo that runs factory-mirror.yml, and replace the line below with the
++# image and digest we give you at onboarding. After that only pull requests change it: your update
++# bot (renovate.json) opens one when our `stable` tag moves, and a person of yours merges it.
++# factory-mirror.yml copies the pinned digest into your registry; the host runs
++# `<FACTORY_MIRROR_IMAGE>@<digest>`.
++#
++# One line, in this exact form: `image: <registry>/<name>:stable@sha256:<64 hex>`.
++image: ghcr.io/our-org/factory:stable@sha256:0000000000000000000000000000000000000000000000000000000000000000
+diff --git a/packs/kit/update-bot/renovate.json b/packs/kit/update-bot/renovate.json
+new file mode 100644
+index 0000000..28336ff
+--- /dev/null
++++ b/packs/kit/update-bot/renovate.json
+@@ -0,0 +1,50 @@
++{
++  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
++  "description": [
++    "The factory's update-bot config (plan-v0.8 3.6, rings). Your own Renovate runs it; no bot of ours writes to your repos.",
++    "It follows our `stable` tag of the image and of each pack, which moves only after a release has aged on ring 0 and a person of ours promoted it.",
++    "It opens one pull request with the new pinned digest or commit. A person of yours merges it; nothing here merges alone.",
++    "Copy into the repo that holds factory-release.yaml and .factory/, as renovate.json, or merge these rules into your own config.",
++    "A pack pull request changes the commit in .factory/factory.yaml; run `factory install --update` on its branch before merging, so the lock matches (CI's `factory install --frozen` stays red until then)."
++  ],
++  "enabledManagers": ["custom.regex"],
++  "automerge": false,
++  "platformAutomerge": false,
++  "dependencyDashboard": false,
++  "labels": ["factory-release"],
++  "commitMessagePrefix": "factory:",
++  "customManagers": [
++    {
++      "description": "The factory image: `image: <registry>/<name>:stable@sha256:<digest>` in factory-release.yaml",
++      "customType": "regex",
++      "managerFilePatterns": ["/(^|/)factory-release\\.yaml$/"],
++      "matchStrings": [
++        "image: (?<depName>[a-z0-9][a-z0-9.-]*(?::[0-9]+)?(?:/[a-z0-9][a-z0-9._-]*)+):(?<currentValue>stable)@(?<currentDigest>sha256:[0-9a-f]{64})"
++      ],
++      "datasourceTemplate": "docker"
++    },
++    {
++      "description": "Each factory pack: `git: <https url>` then `ref: <commit>  # stable` under packs.<alias> in .factory/factory.yaml. promote.sh moves `stable` as a lightweight tag, so the ref is the commit",
++      "customType": "regex",
++      "managerFilePatterns": ["/(^|/)\\.factory/factory\\.yaml$/"],
++      "matchStrings": [
++        "git: (?<depName>https://[A-Za-z0-9./_-]+)\\n[ ]+ref: (?<currentDigest>[0-9a-f]{40}) +# (?<currentValue>stable)"
++      ],
++      "datasourceTemplate": "git-refs"
++    }
++  ],
++  "packageRules": [
++    {
++      "description": "Only digest moves of the `stable` tag: never a version jump, a pin change or another tag",
++      "matchManagers": ["custom.regex"],
++      "matchUpdateTypes": ["major", "minor", "patch", "pin", "pinDigest", "rollback", "bump", "replacement"],
++      "enabled": false
++    },
++    {
++      "description": "One pull request per move, human-merged",
++      "matchManagers": ["custom.regex"],
++      "matchUpdateTypes": ["digest"],
++      "automerge": false
++    }
++  ]
++}
+-- 
+2.43.0
+
