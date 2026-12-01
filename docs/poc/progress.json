@@ -87,7 +87,8 @@
       "id": "V3-4",
       "name": "Core pack",
       "wave": "B",
-      "status": "in-progress"
+      "status": "done",
+      "tests": 88
     },
     {
       "id": "V3-5",

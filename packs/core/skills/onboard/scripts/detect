@@ -19,10 +19,15 @@ die() {
 }
 
 root=$(git rev-parse --show-toplevel 2>/dev/null) || die "run it from inside the checkout (a git work tree)"
+root=$(cd "$root" && pwd -P)
 state=${ASF_ONBOARD_STATE:-${TMPDIR:-/tmp}/asf-onboard}
+[[ $state == /* ]] || state=$PWD/$state
+# Checked before anything is created: the nearest existing folder, resolved, must be outside.
+existing=$state
+while [[ ! -d $existing ]]; do existing=$(dirname "$existing"); done
+case "$(cd "$existing" && pwd -P)/" in "$root"/*) die "the state folder must be outside the checkout" ;; esac
 mkdir -p "$state"
 state=$(cd "$state" && pwd -P)
-root=$(cd "$root" && pwd -P)
 case "$state/" in "$root"/*) die "the state folder must be outside the checkout" ;; esac
 cd "$root"
 

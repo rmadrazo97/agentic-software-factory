@@ -77,12 +77,18 @@ function gitStatus(dir: string): string {
 
 const NODE_APP: Record<string, string> = {
   'package.json': `${JSON.stringify(
-    { name: 'fixture-node', private: true, scripts: { build: 'node build.js', test: 'node --test', lint: 'node -e 0' } },
+    {
+      name: 'fixture-node',
+      private: true,
+      scripts: { build: 'node build.js', test: 'node --test', lint: 'node -e 0' },
+    },
     null,
     2,
   )}\n`,
-  'build.js': "require('node:fs').mkdirSync('dist', { recursive: true });\nrequire('node:fs').writeFileSync('dist/out.txt', 'ok');\n",
-  'test/add.test.js': "const test = require('node:test');\ntest('adds', () => { if (1 + 1 !== 2) throw new Error('no'); });\n",
+  'build.js':
+    "require('node:fs').mkdirSync('dist', { recursive: true });\nrequire('node:fs').writeFileSync('dist/out.txt', 'ok');\n",
+  'test/add.test.js':
+    "const test = require('node:test');\ntest('adds', () => { if (1 + 1 !== 2) throw new Error('no'); });\n",
   '.github/workflows/ci.yml': 'on: push\n',
   '.gitignore': 'dist/\n',
 };
@@ -188,7 +194,8 @@ describe('onboard scripts on a node app', () => {
     const state = temp('asf-onboard-state-');
     ok(script('detect', repo, state));
     let last = '';
-    for (const phase of ['install', 'build', 'test-1', 'test-2', 'test-3']) last = ok(script('baseline', repo, state, [phase]));
+    for (const phase of ['install', 'build', 'test-1', 'test-2', 'test-3'])
+      last = ok(script('baseline', repo, state, [phase]));
     expect(value(last, 'build-passed')).toBe('true');
     expect(value(last, 'tests-complete')).toBe('true');
     const partial = ok(script('baseline', repo, state, ['test-1']));
@@ -199,7 +206,11 @@ describe('onboard scripts on a node app', () => {
 
 describe.skipIf(!has('make'))('onboard scripts on a make app', () => {
   it('records failing and flaky tests, finds the secret, and stays at level 1', { timeout: 120_000 }, () => {
-    const repo = fixtureRepo({ ...MAKE_APP, 'config/settings.txt': `region=eu\naccess_key=${FAKE_KEY}\n`, '.env': 'A=1\n' });
+    const repo = fixtureRepo({
+      ...MAKE_APP,
+      'config/settings.txt': `region=eu\naccess_key=${FAKE_KEY}\n`,
+      '.env': 'A=1\n',
+    });
     const state = temp('asf-onboard-state-');
     const env = { FIXTURE_COUNTER: join(temp('asf-onboard-counter-'), 'n') };
 
@@ -250,11 +261,17 @@ describe.skipIf(!has('make'))('onboard scripts on a make app', () => {
     for (const text of outputs) expect(text).not.toContain(FAKE_KEY);
   });
 
-  it('is level 1 when no test command reaches its runner', { timeout: 120_000 }, () => {
-    const repo = fixtureRepo({ Makefile: 'build:\n\t@echo built\n\ntest:\n\t@exit 127\n', 'AGENTS.md': '# app\n' });
+  it('is level 1 when the test command does not finish', { timeout: 120_000 }, () => {
+    const repo = fixtureRepo({ Makefile: 'build:\n\t@echo built\n\ntest:\n\t@sleep 30\n', 'AGENTS.md': '# app\n' });
     const state = temp('asf-onboard-state-');
     ok(script('detect', repo, state));
-    expect(value(ok(script('baseline', repo, state)), 'tests-complete')).toBe('false');
+    const baseline = ok(script('baseline', repo, state, [], { ASF_BASELINE_TIMEOUT: '1' }));
+    expect(lines(baseline, 'phase').slice(2)).toEqual([
+      ['phase', 'test-1', '124'],
+      ['phase', 'test-2', '124'],
+      ['phase', 'test-3', '124'],
+    ]);
+    expect(value(baseline, 'tests-complete')).toBe('false');
     ok(script('secret-scan', repo, state));
     const report = OnboardReportSchema.parse(JSON.parse(ok(script('level', repo, state))));
     expect(report.level).toBe(1);
@@ -270,7 +287,7 @@ describe('onboard scripts read the repo as data', () => {
         dependencies: { left: '1.0.0' },
       }),
       'package-lock.json': '{}\n',
-      'Makefile': 'test:\n\ttouch PWNED\n',
+      Makefile: 'test:\n\ttouch PWNED\n',
       'odd\tname/package.json': '{}\n',
       'apps/web/package.json': '{}\n',
     });

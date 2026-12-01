@@ -379,7 +379,12 @@ describe('pack lint refuses', () => {
   }
 
   it('a file under a folder loadPack reads that is not a pack file, and the loader then fails closed', () => {
-    for (const extra of ['skills/onboard/scripts/helper.js', 'skills/spec/package.json', 'kit/extra.md', 'agents/x.md']) {
+    for (const extra of [
+      'skills/onboard/scripts/helper.js',
+      'skills/spec/package.json',
+      'kit/extra.md',
+      'agents/x.md',
+    ]) {
       const root = copyPack();
       writeFileSync(join(root, extra), 'console.log(1);\n');
       expect(rules(root), extra).toEqual(['unknown-file']);
@@ -425,7 +430,11 @@ describe('pack lint refuses', () => {
 
   it('nothing for vendor names and shell expansions in an onboard script, which is never prompt text', () => {
     const root = copyPack();
-    edit(root, 'skills/onboard/scripts/detect', (t) => `${t}# GitHub, GitLab and Claude files are data here: \${HOME}\n`);
+    edit(
+      root,
+      'skills/onboard/scripts/detect',
+      (t) => `${t}# GitHub, GitLab and Claude files are data here: \${HOME}\n`,
+    );
     expect(rules(root)).toEqual([]);
   });
 

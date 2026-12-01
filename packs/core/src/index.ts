@@ -1,4 +1,6 @@
-// `@asf/pack-core`: the built-in core pack (C7). `packs.core` resolves to `corePack` in v0.1.
+// `@asf/pack-core`: the core pack's source and the tests' fixture (C7). v0.1 and v0.2 built it into
+// the service; from v0.3 (plan-v0.3 §3.5) the service loads the pinned pack from its files with
+// `loadPack` and no longer imports this package. `loadCorePack` reads the same files the same way.
 import type { CorePack } from '@asf/api';
 import { composeCorePack } from './compose.js';
 import { PackError } from './problems.js';

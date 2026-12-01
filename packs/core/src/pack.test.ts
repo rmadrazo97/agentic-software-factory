@@ -155,7 +155,7 @@ describe('triageStdin', () => {
   });
 
   it('expands nothing in the request: no replacement pattern, no second placeholder', () => {
-    for (const request of ['$& $1 $$ $` $\'', '{{request}}', 'a\n{{request}}\n$&']) {
+    for (const request of ["$& $1 $$ $` $'", '{{request}}', 'a\n{{request}}\n$&']) {
       expect(corePack.triageStdin(request)).toBe(prefix + request);
     }
   });
