@@ -48,7 +48,7 @@ describe.skipIf(!hasDatabase).each(BOTH_ROUTES)('(cd) the auto-merge switch, rou
   const autoRows = async () => (await w.events()).filter((e) => e.event === 'merge.auto').map((e) => e.data);
 
   it('off: report-only exactly as before, even where the App could merge', async () => {
-    w = await World.create(`cd_off_${route.replace(/\W/g, "_")}`, { route, autoMerge: DOCS });
+    w = await World.create(`cd_off_${route.replace(/\W/g, '_')}`, { route, autoMerge: DOCS });
     const key = await reviewed('docs/usage.md', 'Document the --json flag');
     expect((await w.item(key)).run).toMatchObject({
       tier: 'approve-merge',
@@ -64,7 +64,11 @@ describe.skipIf(!hasDatabase).each(BOTH_ROUTES)('(cd) the auto-merge switch, rou
   }, 240_000);
 
   it('on: the low tier merges with no click once the rules allow it; a higher tier stays report-only', async () => {
-    w = await World.create(`cd_on_${route.replace(/\W/g, "_")}`, { route, autoMerge: { ...DOCS, mode: 'low-risk' }, maxOpenPRs: 3 });
+    w = await World.create(`cd_on_${route.replace(/\W/g, '_')}`, {
+      route,
+      autoMerge: { ...DOCS, mode: 'low-risk' },
+      maxOpenPRs: 3,
+    });
     const docs = await reviewed('docs/usage.md', 'Document the --json flag');
     const code = await reviewed('src/extra.ts', 'Add an extra export');
     expect((await w.item(docs)).run).toMatchObject({ tier: 'approve-merge', wouldAutoMerge: true });
