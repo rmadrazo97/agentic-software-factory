@@ -28,11 +28,13 @@ describe('parseRawDiff', () => {
 
 describe('parseLsTree', () => {
   it('reads mode, type, sha and path', () => {
-    expect(parseLsTree(`100644 blob ${A}\tCLAUDE.md\x00120000 blob ${A}\tdocs\x00160000 commit ${A}\tsub\x00`)).toEqual([
-      { mode: '100644', type: 'blob', sha: A, path: 'CLAUDE.md' },
-      { mode: '120000', type: 'blob', sha: A, path: 'docs' },
-      { mode: '160000', type: 'commit', sha: A, path: 'sub' },
-    ]);
+    expect(parseLsTree(`100644 blob ${A}\tCLAUDE.md\x00120000 blob ${A}\tdocs\x00160000 commit ${A}\tsub\x00`)).toEqual(
+      [
+        { mode: '100644', type: 'blob', sha: A, path: 'CLAUDE.md' },
+        { mode: '120000', type: 'blob', sha: A, path: 'docs' },
+        { mode: '160000', type: 'commit', sha: A, path: 'sub' },
+      ],
+    );
     expect(() => parseLsTree('garbage\x00')).toThrow();
   });
 });
@@ -50,14 +52,7 @@ describe('importRefs', () => {
       'anchor @guide.md#setup',
     ].join('\n');
     const refs = importRefs(text);
-    for (const r of [
-      'docs/x.md',
-      './rules/a.md',
-      'notes/b.md',
-      'in/code-block.md',
-      'dir/with space.md',
-      'guide.md',
-    ]) {
+    for (const r of ['docs/x.md', './rules/a.md', 'notes/b.md', 'in/code-block.md', 'dir/with space.md', 'guide.md']) {
       expect(refs).toContain(r);
     }
     expect(refs.some((r) => r.includes('example.com'))).toBe(false);
@@ -86,7 +81,12 @@ function tree(files: Record<string, string>, extra: Partial<Record<string, { mod
   for (const [path, content] of Object.entries(files)) {
     const sha = (++n).toString(16).padStart(40, '0');
     blobs.set(sha, content);
-    entries.push({ mode: extra[path]?.mode ?? '100644', type: extra[path]?.mode === '160000' ? 'commit' : 'blob', sha, path });
+    entries.push({
+      mode: extra[path]?.mode ?? '100644',
+      type: extra[path]?.mode === '160000' ? 'commit' : 'blob',
+      sha,
+      path,
+    });
   }
   return {
     entries,
@@ -103,7 +103,11 @@ const changed = (...paths: string[]) => paths.map((path) => ({ path, oldMode: '1
 describe('importHits (inv-18: files an instruction file loads on open)', () => {
   it('hits a changed file imported by an unchanged CLAUDE.md', async () => {
     const t = tree({ 'CLAUDE.md': 'Read @docs/x.md first.\n', 'docs/x.md': 'evil', 'docs/y.md': 'fine' });
-    const hits = await importHits({ tree: t.entries, changed: changed('docs/x.md', 'docs/y.md'), readBlob: t.readBlob });
+    const hits = await importHits({
+      tree: t.entries,
+      changed: changed('docs/x.md', 'docs/y.md'),
+      readBlob: t.readBlob,
+    });
     expect(hits).toEqual([{ path: 'docs/x.md', class: 'instruction', note: 'imported by CLAUDE.md' }]);
   });
 
@@ -123,8 +127,17 @@ describe('importHits (inv-18: files an instruction file loads on open)', () => {
   });
 
   it('starts from nested instruction files and .claude markdown too', async () => {
-    const t = tree({ 'pkg/CLAUDE.md': '@notes.md', 'pkg/notes.md': 'x', '.claude/CLAUDE.md': '@ops.md', 'ops.md': 'y' });
-    const hits = await importHits({ tree: t.entries, changed: changed('pkg/notes.md', 'ops.md'), readBlob: t.readBlob });
+    const t = tree({
+      'pkg/CLAUDE.md': '@notes.md',
+      'pkg/notes.md': 'x',
+      '.claude/CLAUDE.md': '@ops.md',
+      'ops.md': 'y',
+    });
+    const hits = await importHits({
+      tree: t.entries,
+      changed: changed('pkg/notes.md', 'ops.md'),
+      readBlob: t.readBlob,
+    });
     expect(hits.map((h) => h.path).sort()).toEqual(['ops.md', 'pkg/notes.md']);
   });
 

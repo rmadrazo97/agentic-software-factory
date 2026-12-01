@@ -348,7 +348,12 @@ async function check(i: TakeoverCheckInput, ref: string): Promise<TakeoverResult
     ],
     'git diff of the run branch',
   );
-  const treeOut = await gitOk(git, top, ['ls-tree', '-r', '-z', '--full-tree', commit], 'git ls-tree of the run branch');
+  const treeOut = await gitOk(
+    git,
+    top,
+    ['ls-tree', '-r', '-z', '--full-tree', commit],
+    'git ls-tree of the run branch',
+  );
   let changed: TakeoverDiffEntry[];
   let tree: TreeEntry[];
   try {

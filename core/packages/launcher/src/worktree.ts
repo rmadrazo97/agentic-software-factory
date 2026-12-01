@@ -96,7 +96,10 @@ async function remoteBranches(git: Git, top: string, names: readonly string[]): 
   const r = await git(top, ['ls-remote', '--refs', 'origin', ...refs]);
   if (r.code !== 0) {
     const line = r.stderr.split('\n').find((l) => l.trim() !== '') ?? `exit ${r.code}`;
-    throw new StartRefused('git-failed', `cannot read origin's branches, so no takeover check is possible: ${line.trim()}`);
+    throw new StartRefused(
+      'git-failed',
+      `cannot read origin's branches, so no takeover check is possible: ${line.trim()}`,
+    );
   }
   const found = new Set<string>();
   for (const line of r.stdout.split('\n')) {
@@ -117,7 +120,10 @@ function secondTakeoverHint(key: string, branch: string, run: TakeoverRequest): 
 function checkRunBranch(key: string, run: TakeoverRequest): void {
   // The service names its run branches `factory/<key>-<run id>`; anything else is not taken over.
   if (!isFactoryBranch(run.branch) || !run.branch.startsWith(`${FACTORY_BRANCH_PREFIX}${key}-`)) {
-    throw new StartRefused('factory-branch', `the run branch ${terminalLine(run.branch)} is not a run branch of ${key}`);
+    throw new StartRefused(
+      'factory-branch',
+      `the run branch ${terminalLine(run.branch)} is not a run branch of ${key}`,
+    );
   }
 }
 
@@ -161,7 +167,8 @@ export async function prepareWorktree(i: PrepareInput): Promise<PreparedWorktree
     throw new StartRefused('worktree-conflict', `${target} exists and is not a worktree of this repository`);
   }
 
-  const hasLocal = worktreeExists || (await gitMaybe(git, top, ['rev-parse', '--verify', '--quiet', branchRef])) !== null;
+  const hasLocal =
+    worktreeExists || (await gitMaybe(git, top, ['rev-parse', '--verify', '--quiet', branchRef])) !== null;
   // A takeover is possible: ask the forge (not a stale remote-tracking ref) what exists now.
   const onForge = !hasLocal && takeoverRun ? await remoteBranches(git, top, [branch, takeoverRun.branch]) : null;
   const sessionExists = hasLocal || (onForge?.has(branch) ?? false);
@@ -204,7 +211,9 @@ export async function prepareWorktree(i: PrepareInput): Promise<PreparedWorktree
     );
   }
   if (takeoverRun) {
-    out(`Run branch ${terminalLine(takeoverRun.branch)} is no longer on the forge; ${branch} starts from ${defaultBranch}.`);
+    out(
+      `Run branch ${terminalLine(takeoverRun.branch)} is no longer on the forge; ${branch} starts from ${defaultBranch}.`,
+    );
   }
 
   const remoteRef = `refs/remotes/origin/${branch}`;

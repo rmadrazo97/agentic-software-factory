@@ -105,8 +105,7 @@ function itemStatus(
     item: {
       key: KEY,
       app: 'my-app',
-      state:
-        runState === 'failed' || runState === 'cancelled' ? runState : runState ? 'running' : 'triaged',
+      state: runState === 'failed' || runState === 'cancelled' ? runState : runState ? 'running' : 'triaged',
       reason: null,
       title: `Add json flag ${MARK}`,
       runState,
@@ -185,7 +184,13 @@ function stubApi(
     },
     needsYou: async () => {
       calls.push('needsYou');
-      return { rows: [], briefsTotal: 0, openSessionPrs, forgeUnavailable: false, ...(sessionLane ? { sessionLane } : {}) };
+      return {
+        rows: [],
+        briefsTotal: 0,
+        openSessionPrs,
+        forgeUnavailable: false,
+        ...(sessionLane ? { sessionLane } : {}),
+      };
     },
     config: async () => {
       calls.push('config');
@@ -524,11 +529,7 @@ function bareDir(): string {
 }
 
 /** Writes files (null deletes) and commits in the seed repo on `work`, cut from `from`. */
-function commitIn(
-  from: string,
-  files: Record<string, string | null>,
-  gitlinks: Record<string, string> = {},
-): string {
+function commitIn(from: string, files: Record<string, string | null>, gitlinks: Record<string, string> = {}): string {
   const seed = seedDir();
   sh(seed, 'git', ['checkout', '--quiet', '-B', 'work', from]);
   for (const [path, content] of Object.entries(files)) {
@@ -572,9 +573,9 @@ function localRefs(): string[] {
 /** inv-18: after a refusal, no run ref, private ref, session branch, worktree or agent exists. */
 function expectNothingCreated(): void {
   const refs = localRefs();
-  expect(refs.filter((r) => r.includes(RUN_ID) || r.startsWith('refs/asf/') || r.startsWith('refs/heads/factory/'))).toEqual(
-    [],
-  );
+  expect(
+    refs.filter((r) => r.includes(RUN_ID) || r.startsWith('refs/asf/') || r.startsWith('refs/heads/factory/')),
+  ).toEqual([]);
   expect(refs).not.toContain(`refs/heads/session/${KEY}`);
   expect(existsSync(worktreePath())).toBe(false);
   expect(sh(repoDir, 'git', ['worktree', 'list', '--porcelain']).match(/^worktree /gm)).toHaveLength(1);
@@ -701,10 +702,7 @@ describe('factory start: takeover check (inv-18)', () => {
     expectRefused(await factoryStart({ key: KEY, agent: 'claude' }, deps(api)), 'takeover-head-moved');
     expectNothingCreated();
     out.length = 0;
-    const r = await factoryStart(
-      { key: KEY, agent: 'claude', reviewed: reviewed.toUpperCase() },
-      deps(api),
-    );
+    const r = await factoryStart({ key: KEY, agent: 'claude', reviewed: reviewed.toUpperCase() }, deps(api));
     expect(r).toMatchObject({ ok: true, from: 'takeover', commit: reviewed });
     expect(sh(worktreePath(), 'git', ['rev-parse', 'HEAD'])).toBe(reviewed);
     expect(sh(repoDir, 'git', ['rev-parse', `refs/heads/session/${KEY}`])).toBe(reviewed);

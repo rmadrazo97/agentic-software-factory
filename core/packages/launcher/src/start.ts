@@ -121,7 +121,10 @@ function parseReviewed(raw: string | undefined): string | undefined {
   if (raw === undefined) return undefined;
   const sha = raw.trim().toLowerCase();
   if (!ShaSchema.safeParse(sha).success) {
-    throw new StartRefused('bad-reviewed', '--reviewed takes the full commit SHA (40 hex characters) the check printed');
+    throw new StartRefused(
+      'bad-reviewed',
+      '--reviewed takes the full commit SHA (40 hex characters) the check printed',
+    );
   }
   return sha;
 }
@@ -164,9 +167,7 @@ async function run(opts: StartOptions, deps: StartDeps): Promise<StartOutcome> {
     repo: app.repo,
     key,
     out,
-    ...(run
-      ? { run: { branch: run.branch, state: run.state, headSha: run.headSha, prNumber: run.prNumber } }
-      : {}),
+    ...(run ? { run: { branch: run.branch, state: run.state, headSha: run.headSha, prNumber: run.prNumber } } : {}),
     ...(reviewed !== undefined ? { reviewed } : {}),
   });
 
