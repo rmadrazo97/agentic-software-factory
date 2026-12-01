@@ -142,6 +142,8 @@ export interface OnboardV08Deps {
   /** The full forge and the owner, for identity's CI credential check (`gates/ci-check.ts`). */
   forge: RepoFactsDeps['forge'];
   owner: RepoFactsDeps['owner'];
+  /** v0.8 (correctness review 1): the linked account; a client organisation's installation passes. */
+  account?: RepoFactsDeps['account'];
   /** The history window's end. */
   now: () => Date;
 }
@@ -356,7 +358,10 @@ async function v08Facts(
   } catch {
     throw refuse('unreadable', runId);
   }
-  const facts = await readRepoFacts({ forge: v.forge, owner: v.owner }, i.repo, i.run.appCommit);
+  const facts = await readRepoFacts(
+    { forge: v.forge, owner: v.owner, ...(v.account ? { account: v.account } : {}) },
+    i.repo,
+   , i.run.appCommit);
   // The checked report keeps `smoke`; absent (a v0.3 report) is null, so level 3 fails closed.
   const assessment = assessLevel({
     sandbox: {

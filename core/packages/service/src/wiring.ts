@@ -951,7 +951,13 @@ export function defaultServiceParts(
           spec: c.spec,
           log: c.log,
           // v0.8 (request V8-9 §1): the publisher's own rescan, levels 3 and 4 and the step-5 drafts.
-          v08: { store: c.store, forge: c.forge, owner: c.config.owner, now: () => c.clock.now() },
+          v08: {
+            store: c.store,
+            forge: c.forge,
+            owner: c.config.owner,
+            account: linkedAccount(c.config),
+            now: () => c.clock.now(),
+          },
         }),
         ['publishOnboarding'],
         'controlPublisher',

@@ -119,6 +119,8 @@ export interface RepoFactsDeps {
   forge: Forge;
   /** The owner the CI credential check holds the installation and `CODEOWNERS` to (v0.1 §11). */
   owner: { login: string; id: number };
+  /** v0.8 (correctness review 1): the linked account (`account.ts`); absent, the owner's own. */
+  account?: { login: string; id: number | null };
 }
 
 /**
@@ -136,7 +138,12 @@ export async function readRepoFacts(deps: RepoFactsDeps, repo: Repo, commit: str
   }
   let ciCredentialCheck: boolean | null = null;
   try {
-    const run = await runCiCheck({ forge: deps.forge, repo, owner: deps.owner });
+    const run = await runCiCheck({
+      forge: deps.forge,
+      repo,
+      owner: deps.owner,
+      ...(deps.account ? { account: deps.account } : {}),
+    });
     ciCredentialCheck = run.head !== null && run.failures.length === 0;
   } catch {
     ciCredentialCheck = null;
