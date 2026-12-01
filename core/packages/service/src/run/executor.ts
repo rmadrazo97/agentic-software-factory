@@ -34,6 +34,7 @@ import {
   type RunStepRequest,
   type RunStepResult,
   type ServiceContext,
+  SESSION_VERIFY_OVERLAY,
   StartRefused,
   type StepExecutor,
   StepPaused,
@@ -135,8 +136,9 @@ export class Executor implements StepExecutor {
     const ctx = this.ctx();
     const t0 = this.mono();
     if (entry.killed) throw new StoreConflictError('state', 'step killed before it started');
-    if ((i.kind === 'triage') !== (i.runId === undefined))
-      throw new Error('triage has no run; every other step has one');
+    if (i.kind === 'triage' && i.runId !== undefined) throw new Error('triage has no run');
+    const runless = i.kind !== 'triage' && i.runId === undefined;
+    if (runless) checkRunlessVerify(i);
     if (i.kind !== 'triage' && i.input?.kind !== i.kind) throw new Error('step input kind differs from the step kind');
 
     const config = ctx.factory.current();
@@ -149,7 +151,8 @@ export class Executor implements StepExecutor {
     // Invariant 16 (M1): a pause that landed after the caller's own check stops a run's step
     // here. The entry was registered before this read and `pauseAll` sets the flag before it
     // scans the live entries, so a `kill --all` either sees this entry or this read sees the flag.
-    if (i.runId !== undefined && (await ctx.store.getFactoryState()).paused) throw new StepPaused();
+    // v0.2: a session review (run-less verify) stops on a pause as well (plan-v0.2 §9 (v)).
+    if (i.kind !== 'triage' && (await ctx.store.getFactoryState()).paused) throw new StepPaused();
     // We hold the slot: a `running` step row no live executor owns is left from a failed end.
     await this.reapInSlot(entry);
 
@@ -160,6 +163,8 @@ export class Executor implements StepExecutor {
       workItemId: i.workItemId,
       kind: i.kind,
       mcpTokenHash: tokenHash,
+      // v0.2 §3.3: a run-less verify step names the head it reviews (its `commit_sha`).
+      ...(runless && i.checkout ? { commitSha: i.checkout.commit } : {}),
       actor: 'service',
     });
     entry.stepId = step.id;
@@ -176,10 +181,7 @@ export class Executor implements StepExecutor {
     try {
       // Preflight is pure and needs no sandbox: do it first.
       const entries = i.checkout ? await this.checkoutEntries(i.checkout, config) : null;
-      const protectedEntries =
-        i.checkout && run && i.checkout.commit !== run.appCommit
-          ? await this.checkoutEntries({ repo: i.checkout.repo, commit: run.appCommit }, config)
-          : entries;
+      const protectedEntries = await this.protectedEntries(i, run, entries, config);
       const refusals = ctx.harness.preflight({
         hostEnv: ctx.hostEnv,
         protectedFiles: harnessConfigHashes(protectedEntries ?? []),
@@ -190,7 +192,7 @@ export class Executor implements StepExecutor {
 
       const route = await ctx.route.prepare({ runId: i.runId ?? step.id });
       try {
-        handle = await ctx.sandbox.create(i.runId ?? `triage-${i.workItemId}`, step.id, {
+        handle = await ctx.sandbox.create(i.runId ?? `${runless ? 'session' : 'triage'}-${i.workItemId}`, step.id, {
           ...(route.proxy ? { proxy: route.proxy } : {}),
         });
       } catch (err) {
@@ -287,11 +289,43 @@ export class Executor implements StepExecutor {
   }
 
   private async checkoutEntries(
-    c: { repo: { owner: string; name: string }; commit: string },
+    c: { repo: { owner: string; name: string }; commit: string; overlayProtected?: readonly string[] },
     config: EffectiveConfig,
   ): Promise<TarEntry[]> {
-    const tar = await this.ctx().publisher.checkout({ repo: c.repo, commit: c.commit, deny: config.policy.deny });
+    const tar = await this.ctx().publisher.checkout({
+      repo: c.repo,
+      commit: c.commit,
+      deny: config.policy.deny,
+      ...(c.overlayProtected && c.overlayProtected.length > 0 ? { overlayProtected: c.overlayProtected } : {}),
+    });
     return readTar(tar);
+  }
+
+  /**
+   * What preflight compares the worktree's harness config with (invariant 5). A run's step: the
+   * run's `app_commit`. A run-less verify step (v0.2 §3.3) has no run: the protected head (the
+   * default branch head), read on its own, never the step's own checkout, which would always
+   * match. If the head moved between the overlay and this read, preflight refuses: fail closed.
+   */
+  private async protectedEntries(
+    i: RunStepRequest,
+    run: { appCommit: string } | null,
+    entries: TarEntry[] | null,
+    config: EffectiveConfig,
+  ): Promise<TarEntry[] | null> {
+    if (!i.checkout) return entries;
+    if (run) {
+      return i.checkout.commit === run.appCommit
+        ? entries
+        : this.checkoutEntries({ repo: i.checkout.repo, commit: run.appCommit }, config);
+    }
+    let head: { sha: string };
+    try {
+      head = await this.ctx().forge.defaultBranch(i.checkout.repo);
+    } catch {
+      throw new StartRefused('preflight', ['protected-head-unreadable']);
+    }
+    return this.checkoutEntries({ repo: i.checkout.repo, commit: head.sha }, config);
   }
 
   /**
@@ -387,6 +421,21 @@ export class Executor implements StepExecutor {
       });
     }
   }
+}
+
+/**
+ * A run-less step is a session review only (v0.2 §3.3): `verify`, with a checkout of the reviewed
+ * head under the protected overlay, and an input about that same head. Anything else is a bug in
+ * the caller: refused before any row or sandbox exists.
+ */
+function checkRunlessVerify(i: RunStepRequest): void {
+  if (i.kind !== 'verify') throw new Error('only triage and a session verify step run without a run');
+  if (!i.checkout || !i.checkout.overlayProtected || i.checkout.overlayProtected.length === 0)
+    throw new Error('a session verify step needs the protected overlay');
+  if (!SESSION_VERIFY_OVERLAY.every((g) => i.checkout?.overlayProtected?.includes(g)))
+    throw new Error('a session verify step overlays every harness-config path');
+  if (i.input?.kind !== 'verify' || i.input.headSha !== i.checkout.commit)
+    throw new Error('a session verify step reviews the head it checks out');
 }
 
 /** SHA-256 per harness-config path (`.claude/**`, `.mcp.json` at any depth) for preflight. */

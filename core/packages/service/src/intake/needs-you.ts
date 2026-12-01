@@ -1,5 +1,7 @@
 // `needsYou` (plan §10): briefs waiting (at most three rows), run pull requests by tier, failed
 // runs with reason and branch, and the owner's own session rows with overlap. Read only.
+// v0.2 §3.4: session rows carry the lane's slot and posted brief; `session-review` rows; the
+// lane counts per app (`sessionLane`) for the launcher's print.
 // Every string is masked and capped here; rows the service cannot build are reported as missing
 // (`forgeUnavailable`), never as an empty list.
 import {
@@ -8,13 +10,16 @@ import {
   type ActionOutput,
   ApiError,
   type NeedsYouRow,
+  type Repo,
   type Run,
+  type SessionLaneCount,
   TIER_REASONS,
   type TierReason,
 } from '@asf/api';
 import type { ServiceContext } from '../context.js';
 import { branchUrl, displayLine, prUrl, repoOf } from './common.js';
-import { type AppSessionRows, readSessionRows } from './session-rows.js';
+import { briefCandidates, type LaneRows, laneRows, postedBriefs } from './lane-rows.js';
+import { readSessionRows } from './session-rows.js';
 
 /** At most this many `brief` rows; `briefsTotal` counts them all. */
 export const MAX_BRIEF_ROWS = 3;
@@ -39,33 +44,63 @@ export async function handleNeedsYou(
   const failed = await failedRunRows(ctx, app);
   unavailable ||= runPrs.missing || failed.missing;
 
-  // Session rows: every configured app is read (the open count is across apps); rows are filtered.
-  const session: AppSessionRows = { prs: [], branches: [] };
+  // Session rows: every configured app is read (the open count and the lane counts are across
+  // apps); rows are filtered. An app whose forge reads or lane snapshot fail has no session rows
+  // and no lane entry (missing, not empty: invariant 16).
+  const session: Pick<LaneRows, 'prs' | 'reviews'> & { branches: Row<'session-branch'>[] } = {
+    prs: [],
+    reviews: [],
+    branches: [],
+  };
+  const sessionLane: SessionLaneCount[] = [];
   let openSessionPrs = 0;
   const seen = new Set<string>();
   for (const [name, { repo }] of Object.entries(config?.apps ?? {}).sort(([a], [b]) => a.localeCompare(b))) {
     const repoKey = `${repo.owner}/${repo.name}`.toLowerCase();
     if (seen.has(repoKey)) continue; // two apps on one repo: one set of rows, under the first name
     seen.add(repoKey);
+    let read: Awaited<ReturnType<typeof readApp>>;
     try {
-      const rows = await readSessionRows(ctx.forge, name, repo, ctx.config.owner.id);
-      openSessionPrs += rows.prs.length;
-      if (app === undefined || app === name) {
-        session.prs.push(...rows.prs);
-        session.branches.push(...rows.branches);
-      }
+      read = await readApp(ctx, name, repo);
     } catch {
       ctx.log.warn('intake.needs-you.forge-unavailable', { app: name });
       unavailable = true;
+      continue;
+    }
+    const briefOf = await postedBriefs(ctx, repo, briefCandidates(read.rows, read.snapshot));
+    const merged = laneRows({ app: name, repo, rows: read.rows, snapshot: read.snapshot, briefOf });
+    openSessionPrs += read.rows.prs.length;
+    sessionLane.push(merged.lane);
+    if (app === undefined || app === name) {
+      session.prs.push(...merged.prs);
+      session.reviews.push(...merged.reviews);
+      session.branches.push(...read.rows.branches);
     }
   }
 
   return {
-    rows: [...briefs.rows, ...runPrs.rows, ...failed.rows, ...session.prs, ...session.branches],
+    rows: [
+      ...briefs.rows,
+      ...runPrs.rows,
+      ...failed.rows,
+      ...session.reviews,
+      ...session.prs,
+      ...session.branches,
+    ],
     briefsTotal: briefs.total,
     openSessionPrs,
+    sessionLane,
     forgeUnavailable: unavailable,
   };
+}
+
+/** One app's forge rows and lane snapshot. Throws when either cannot be read. */
+async function readApp(ctx: ServiceContext, name: string, repo: Repo) {
+  const [rows, snapshot] = await Promise.all([
+    readSessionRows(ctx.forge, name, repo, ctx.config.owner.id),
+    ctx.sessionLane.snapshot(name),
+  ]);
+  return { rows, snapshot };
 }
 
 /** Drafts waiting for accept, soonest to expire first. */

@@ -1,6 +1,12 @@
 // The `factory` command line (plan §1, §10). A thin client of the loopback API plus four local
 // commands. `main` never throws and never prints a stack: it returns an exit code.
-import { ApiError, WorkItemKeySchema } from '@asf/api';
+import {
+  ApiError,
+  NO_ACCEPTED_BRIEF_RULE,
+  SESSION_HEAD_REFUSAL_RULES,
+  ShaSchema,
+  WorkItemKeySchema,
+} from '@asf/api';
 import { Command, CommanderError, InvalidArgumentError } from 'commander';
 import { ZodError } from 'zod';
 import { acceptCommand, requestCommand } from './commands/accept.js';
@@ -25,6 +31,13 @@ function parseKey(v: string): string {
   return v;
 }
 
+/** `--reviewed`: a full commit SHA (v0.2 §3.6 step 5). An abbreviation could name another commit. */
+function parseCommit(v: string): string {
+  const sha = v.trim().toLowerCase();
+  if (!ShaSchema.safeParse(sha).success) throw new InvalidArgumentError('a full commit SHA (40 hex characters)');
+  return sha;
+}
+
 function parseMinutes(v: string): number {
   const n = Number(v);
   if (!Number.isInteger(n) || n < 1 || n > 24 * 60) throw new InvalidArgumentError('whole minutes, 1 to 1440');
@@ -32,6 +45,17 @@ function parseMinutes(v: string): number {
 }
 
 const API_FAILURE: ReadonlySet<string> = new Set(['unauthorized', 'unavailable', 'internal']);
+
+const SESSION_HEAD_FIX =
+  'merge that part of your session pull request yourself (or drop it from the branch), then repeat';
+
+/** What to do next after a v0.2 refusal rule (§3.5); the service's message says what was found. */
+const REFUSAL_HINTS: Readonly<Record<string, string>> = {
+  [SESSION_HEAD_REFUSAL_RULES['forbidden-path']]: `the session diff touches a guardrail path: ${SESSION_HEAD_FIX}`,
+  [SESSION_HEAD_REFUSAL_RULES['hidden-text']]: `the session diff holds hidden text: ${SESSION_HEAD_FIX}`,
+  [SESSION_HEAD_REFUSAL_RULES.unreadable]: 'your session pull request could not be read; nothing was started: try again',
+  [NO_ACCEPTED_BRIEF_RULE]: 'this item has no accepted brief and earlier run to hand over: request it again',
+};
 
 function report(deps: CliDeps, e: unknown, url: string | null): ExitCode {
   if (e instanceof CliError) {
@@ -41,6 +65,8 @@ function report(deps: CliDeps, e: unknown, url: string | null): ExitCode {
   if (e instanceof ApiError) {
     const what = `${e.code}${e.rule ? `/${e.rule}` : ''}`;
     deps.io.err(`factory: ${API_FAILURE.has(e.code) ? 'failed' : 'refused'} (${what}): ${line(e.message)}`);
+    const hint = e.rule ? REFUSAL_HINTS[e.rule] : undefined;
+    if (hint) deps.io.err(`factory: ${hint}`);
     return API_FAILURE.has(e.code) ? EXIT.error : EXIT.refused;
   }
   if (e instanceof ZodError) {
@@ -140,7 +166,9 @@ export function buildProgram(deps: CliDeps, setResult: (code: ExitCode) => void)
 
   program
     .command('retry')
-    .description('A new run from the same accepted brief, with the same limits')
+    .description(
+      'A new run from the same accepted brief and limits (a failed or cancelled item); hands over from your open session/<key> pull request head when there is one',
+    )
     .argument('<key>', 'the item key', parseKey)
     .action(run(async (key: string) => retryCommand(deps, (await api()).client, key)));
 
@@ -159,10 +187,16 @@ export function buildProgram(deps: CliDeps, setResult: (code: ExitCode) => void)
 
   program
     .command('start')
-    .description('Open your own agent on the item’s session branch (local; not a service action)')
+    .description(
+      'Open your own agent on the item’s session branch (local; not a service action). After a failed or cancelled run, its branch opens only after the takeover check (exit 3 on hits)',
+    )
     .argument('<key>', 'the item key', parseKey)
     .option('--agent <name>', 'the agent to start', 'claude')
-    .option('--reviewed <commit>', 'take over a run branch after its check (arrives in v0.2; refused)')
+    .option(
+      '--reviewed <commit>',
+      'open exactly this run commit (full SHA) after you read the takeover hits on the forge',
+      parseCommit,
+    )
     .action(run(async (key: string, o: { agent: string; reviewed?: string }) => startCommand(deps, key, o)));
 
   program

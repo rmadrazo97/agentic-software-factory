@@ -7,10 +7,18 @@ import { renderFactoryStatus } from '../render.js';
 import { dropUserToken } from '../user-token.js';
 
 /**
+ * Launcher refusal codes that mean "the takeover check found hits" (v0.2 §3.6 step 4): the CLI
+ * exits 3 so a script can tell "read these files, then `--reviewed`" from any other refusal.
+ * A string set, not the launcher's union, so the CLI builds against a launcher of either rung.
+ */
+export const TAKEOVER_HIT_CODES: ReadonlySet<string> = new Set(['takeover-hits']);
+
+/**
  * `start <key> --agent claude`: the local launcher (WP-8), not a service action. The launcher
  * checks the item (accepted brief, no live run), the folder and the branch; the CLI gives it the
  * read-only API client, the API token (the session-token HMAC key), and the kit text and MCP URL
- * the service serves in the `config` action (`session`).
+ * the service serves in the `config` action (`session`). v0.2: `--reviewed <commit>` (a full SHA,
+ * checked by the parser) is passed through; the launcher checks it against the run branch.
  */
 export async function startCommand(
   deps: CliDeps,
@@ -33,7 +41,10 @@ export async function startCommand(
       out: deps.io.out,
     },
   );
-  if (!outcome.ok) throw new CliError(`start refused (${outcome.code}): ${outcome.message}`, EXIT.refused);
+  if (!outcome.ok) {
+    const exit = TAKEOVER_HIT_CODES.has(outcome.code) ? EXIT.takeoverHits : EXIT.refused;
+    throw new CliError(`start refused (${outcome.code}): ${outcome.message}`, exit);
+  }
   deps.io.out(`Session ended. Worktree ${outcome.worktree} on ${outcome.branch}.`);
   return outcome.exitCode === 0 ? EXIT.ok : EXIT.refused;
 }

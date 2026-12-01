@@ -2,9 +2,11 @@
 // open pull requests not on `factory/**`, and the owner's pushed branches with no pull request,
 // built on read from the forge. Nothing about a session is stored. Overlap is a hint: the file
 // names a pull request shares with the app's other open pull requests.
+// v0.2: the `session` lane's slots and review briefs are merged into these rows by `lane-rows.ts`.
 import {
   BranchNameSchema,
   isFactoryBranch,
+  isFactoryStatusContext,
   type NeedsYouRow,
   type Repo,
   SESSION_BRANCH_PREFIX,
@@ -27,13 +29,16 @@ export function keyFromBranch(branch: string): string | null {
 /**
  * A pull request's states. The first is where it stands (draft, in review, changes requested,
  * approved on the head); then flags (checks red, base conflict). Only a review's latest word per
- * reviewer counts; an approval counts only on the current head.
+ * reviewer counts; an approval counts only on the current head. The service's own `factory/*`
+ * statuses (review slot, verify) are not checks here (v0.2 §3.2 step 4): a pending slot or a
+ * failing review brief never reads as red CI.
  */
 export function sessionStates(
   pr: Pick<Pr, 'draft' | 'headSha' | 'mergeable' | 'authorId'>,
   reviews: readonly Review[],
-  checks: readonly { status: ForgeCheckStatus }[],
+  allChecks: readonly { name: string; status: ForgeCheckStatus }[],
 ): SessionState[] {
+  const checks = allChecks.filter((c) => !isFactoryStatusContext(c.name));
   const latest = new Map<number, Review>();
   for (const r of [...reviews].sort((a, b) => a.id - b.id)) {
     if (r.authorId === pr.authorId || r.state === 'commented') continue;
@@ -74,6 +79,8 @@ function named(branch: string): boolean {
 export interface AppSessionRows {
   prs: SessionPrRow[];
   branches: SessionBranchRow[];
+  /** Each row's head SHA as read with it, by pull request number (not on the wire row). */
+  heads: ReadonlyMap<number, string>;
 }
 
 /** Reads one app's session rows. Throws on any forge failure (the caller marks the rows missing). */
@@ -87,7 +94,9 @@ export async function readSessionRows(forge: Forge, app: string, repo: Repo, own
     .filter((p) => p.state === 'open' && p.authorId === ownerId && !isFactoryBranch(p.headRef) && named(p.headRef))
     .sort((a, b) => a.number - b.number);
   const prs: SessionPrRow[] = [];
+  const heads = new Map<number, string>();
   for (const p of own) {
+    heads.set(p.number, p.headSha);
     const [reviews, checks] = await Promise.all([forge.reviews(repo, p.number), forge.checks(repo, p.headSha)]);
     prs.push({
       kind: 'session-pr',
@@ -121,5 +130,5 @@ export async function readSessionRows(forge: Forge, app: string, repo: Repo, own
       branch: b.name,
       branchUrl: branchUrl(repo, b.name),
     }));
-  return { prs, branches: rows };
+  return { prs, branches: rows, heads };
 }

@@ -336,9 +336,12 @@ describe('factory start, up, logout', () => {
     expect(t.stderr()).toBe('factory: start refused (live-run): ASF-2 has a live run');
   });
 
-  it('start passes --reviewed through (the launcher refuses takeover until v0.2)', async () => {
-    expect(await t.run('start', 'ASF-2', '--reviewed', 'abc123')).toBe(0);
-    expect(t.launches[0]?.opts).toEqual({ key: 'ASF-2', agent: 'claude', reviewed: 'abc123' });
+  it('start passes a full --reviewed SHA through; an abbreviated one never reaches the launcher', async () => {
+    expect(await t.run('start', 'ASF-2', '--reviewed', 'abc123')).toBe(2);
+    expect(t.launches).toHaveLength(0);
+    expect(t.stderr()).toContain('a full commit SHA');
+    expect(await t.run('start', 'ASF-2', '--reviewed', 'ABC'.repeat(13) + 'D')).toBe(0);
+    expect(t.launches[0]?.opts).toEqual({ key: 'ASF-2', agent: 'claude', reviewed: `${'abc'.repeat(13)}d` });
   });
 
   it('up runs the start-up script, then waits for the service and shows status', async () => {

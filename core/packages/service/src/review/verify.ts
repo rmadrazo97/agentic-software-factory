@@ -1,7 +1,10 @@
 // The verify step (plan §6): once CI has finished on the head, a read-only step reviews the diff
 // against the brief and returns a `ReviewBrief`. The service masks it, adds the facts it computed
 // itself, posts it, sets `factory/verify`, chooses the tier and hands the PR to the owner.
+// v0.2 (§3.3): the step and the post are shared with session pull requests (`reviewer.ts`); only
+// the run's bookkeeping (budget, failure reasons, the review wait) stays in `startVerify`.
 import {
+  type DraftBrief,
   type EffectiveConfig,
   FACTORY_FILES,
   maskDeep,
@@ -18,12 +21,22 @@ import {
   type WorkItem,
 } from '@asf/api';
 import { git, type Pr } from '@asf/seams';
-import type { ServiceContext, TierDecision } from '../context.js';
+import type { ReviewHeadResult, RunStepResult, ServiceContext, TierDecision } from '../context.js';
 import { areaCapHits, chooseTier, coverageFact, neverAutoMergeHits, stricterTier } from '../gates/tier.js';
 import { readDiff } from './diff.js';
 import { inline, renderReviewComment } from './render.js';
 import { allCriteriaMet, type Check, ciGreen, verifyStatus } from './rules.js';
-import { briefInput, budgetLeftMs, DAY_MS, failRun, runIs, runRow, runStep, SERVICE } from './steps.js';
+import {
+  briefInput,
+  budgetLeftMs,
+  DAY_MS,
+  failRun,
+  runIs,
+  runRow,
+  runStep,
+  SERVICE,
+  type StepOutcome,
+} from './steps.js';
 
 export interface VerifyRequest {
   run: Run;
@@ -31,63 +44,101 @@ export interface VerifyRequest {
   pr: Pr;
   repo: Repo;
   config: EffectiveConfig;
-  /** The repo's own CI checks on the head (without `factory/verify`), all finished. */
+  /** The repo's own CI checks on the head (without `factory/*` statuses), all finished. */
   checks: readonly Check[];
 }
 
-export async function startVerify(ctx: ServiceContext, v: VerifyRequest): Promise<void> {
-  const { run, pr } = v;
-  const budgetMs = budgetLeftMs(run, v.config.runner.timeoutMinutes);
-  if (budgetMs <= 0) return failRun(ctx, run.id, 'limit');
-  const brief = await ctx.store.getBrief(run.briefId);
-  if (!brief) return failRun(ctx, run.id, 'harness');
+/** Nothing was posted and no status was set. */
+export const NOT_REVIEWED: ReviewHeadResult = { posted: false, statusSet: null, verdict: null };
 
-  const { gitDir } = await ctx.forge.mirror(v.repo);
-  const { diff, truncated } = await readDiff(gitDir, pr.baseSha, pr.headSha);
-  const green = ciGreen(v.checks);
+/**
+ * One review of one head, the same for a run pull request and a session one (plan-v0.2 §3.3:
+ * the v0.1 verify step, same argv, tools, input and output shapes).
+ */
+export interface HeadReview {
+  key: string;
+  workItemId: string;
+  app: string;
+  /** Null for a session pull request: a run-less verify step. */
+  runId: string | null;
+  repo: Repo;
+  pr: Pr;
+  config: EffectiveConfig;
+  checks: readonly Check[];
+  /** The diff base: `pr.baseSha` for a run; the merge base with the default branch for a session head. */
+  baseSha: string;
+  brief: Pick<DraftBrief, 'title' | 'intent' | 'acceptance'>;
+  budgetMs: number;
+  /** Globs the checkout takes from the protected head (`SESSION_VERIFY_OVERLAY`); session heads only. */
+  overlayProtected?: readonly string[];
+}
+
+/** Reads the diff, builds the `VerifyInput` and runs the verify step. */
+export async function runVerifyStep(
+  ctx: ServiceContext,
+  h: HeadReview,
+): Promise<{ outcome: StepOutcome; truncated: boolean }> {
+  const { gitDir } = await ctx.forge.mirror(h.repo);
+  const { diff, truncated } = await readDiff(gitDir, h.baseSha, h.pr.headSha);
   const input: VerifyInput = VerifyInputSchema.parse({
     kind: 'verify',
-    key: v.item.key,
-    brief: briefInput(brief.body),
-    baseSha: pr.baseSha,
-    headSha: pr.headSha,
+    key: h.key,
+    brief: briefInput(h.brief),
+    baseSha: h.baseSha,
+    headSha: h.pr.headSha,
     diff,
     diffTruncated: truncated,
-    checks: v.checks.map((c) => ({ name: inline(c.name, STEP_LIMITS.checkName) || 'check', status: c.status })),
+    checks: h.checks.map((c) => ({ name: inline(c.name, STEP_LIMITS.checkName) || 'check', status: c.status })),
   });
-
   const outcome = await runStep(ctx, {
     kind: 'verify',
-    workItemId: run.workItemId,
-    runId: run.id,
+    workItemId: h.workItemId,
+    ...(h.runId !== null ? { runId: h.runId } : {}),
     stdinText: ctx.pack.stdin.verify,
     input,
-    checkout: { repo: v.repo, commit: pr.headSha },
-    budgetMs,
+    checkout: {
+      repo: h.repo,
+      commit: h.pr.headSha,
+      ...(h.overlayProtected ? { overlayProtected: h.overlayProtected } : {}),
+    },
+    budgetMs: h.budgetMs,
   });
-  // Paused before the step began: the run still waits on CI and is verified after `resume`.
-  if (outcome.kind === 'paused') return;
-  if (outcome.kind === 'refused') return failRun(ctx, run.id, outcome.reason);
-  const { result } = outcome;
-  if (result.killed) return;
-  // A kill or expiry after the step ended: no status, comment or tier for an ended run (m1).
-  if (!(await runIs(ctx, run.id, 'waiting'))) return;
-  // A limit after green checks keeps the PR and leaves `factory/verify` unset (§12).
-  if (result.timedOut) return failRun(ctx, run.id, 'limit');
-  const parsed = result.result.ok ? ReviewBriefSchema.safeParse(result.result.structured) : null;
-  if (!parsed?.success) return failRun(ctx, run.id, 'harness');
-  const review: ReviewBrief = maskDeep(parsed.data);
+  return { outcome, truncated };
+}
 
+/** The step's review brief, validated and masked; null for a bad or missing output. */
+export function parseReview(result: RunStepResult): ReviewBrief | null {
+  const parsed = result.result.ok ? ReviewBriefSchema.safeParse(result.result.structured) : null;
+  return parsed?.success ? maskDeep(parsed.data) : null;
+}
+
+export interface PostedReview {
+  statusSet: 'success' | 'failure' | null;
+  tier: TierDecision;
+  posted: boolean;
+}
+
+/**
+ * Sets `factory/verify` by the v0.1 rule, chooses the tier and posts the review brief comment,
+ * all on `h.pr.headSha`. Never merges: the forge's merge is not called from here.
+ */
+export async function postReview(
+  ctx: ServiceContext,
+  h: HeadReview,
+  review: ReviewBrief,
+  truncated: boolean,
+): Promise<PostedReview> {
+  const { pr } = h;
   const state = verifyStatus({
     brief: review,
-    criteria: brief.body.acceptance.length,
+    criteria: h.brief.acceptance.length,
     diffTruncated: truncated,
-    ciGreen: green,
+    ciGreen: ciGreen(h.checks),
   });
   let statusSet: 'success' | 'failure' | null = state;
   try {
     await ctx.forge.setStatus(
-      v.repo,
+      h.repo,
       pr.headSha,
       VERIFY_STATUS_CONTEXT,
       state,
@@ -97,30 +148,90 @@ export async function startVerify(ctx: ServiceContext, v: VerifyRequest): Promis
     statusSet = null;
   }
 
-  const tierChecks: Check[] = [...v.checks, ...(statusSet ? [{ name: VERIFY_STATUS_CONTEXT, status: statusSet }] : [])];
-  const tier = await decideTier(ctx, v, tierChecks, truncated);
+  const tierChecks: Check[] = [...h.checks, ...(statusSet ? [{ name: VERIFY_STATUS_CONTEXT, status: statusSet }] : [])];
+  const tier = await decideTier(
+    ctx,
+    { app: h.app, pr: { ...pr, baseSha: h.baseSha }, repo: h.repo, config: h.config },
+    tierChecks,
+    truncated,
+  );
 
-  const now = ctx.clock.now();
   const body = renderReviewComment(review, {
-    key: v.item.key,
-    runId: run.id,
+    key: h.key,
+    runId: h.runId,
     headSha: pr.headSha,
     tier,
-    checks: v.checks,
+    checks: h.checks,
     additions: pr.additions,
     deletions: pr.deletions,
     files: pr.files.length,
     neverAutoMerge: neverAutoMergeHits(pr.files),
-    areaCapped: areaCapHits(v.config, run.app, pr.files),
-    coverage: coverageFact(v.checks),
+    areaCapped: areaCapHits(h.config, h.app, pr.files),
+    coverage: coverageFact(h.checks),
     diffTruncated: truncated,
     verifyStatus: statusSet,
   });
-  // The brief is stored either way; a failed comment is retried by nobody, so say so in the log.
-  await ctx.forge
-    .comment(v.repo, pr.number, body)
-    .catch(() => ctx.log.warn('review.comment_failed', { runId: run.id }));
+  // A failed comment is retried by nobody on a run (the brief is stored either way), so say so in the log.
+  const posted = await ctx.forge.comment(h.repo, pr.number, body).then(
+    () => true,
+    () => {
+      ctx.log.warn('review.comment_failed', { runId: h.runId, prNumber: pr.number });
+      return false;
+    },
+  );
+  return { statusSet, tier, posted };
+}
 
+/** The v0.1 verify of a run pull request (plan §6); `Reviewer.reviewHead` with a `runId` ends here too. */
+export async function startVerify(ctx: ServiceContext, v: VerifyRequest): Promise<ReviewHeadResult> {
+  const { run, pr } = v;
+  const budgetMs = budgetLeftMs(run, v.config.runner.timeoutMinutes);
+  if (budgetMs <= 0) {
+    await failRun(ctx, run.id, 'limit');
+    return NOT_REVIEWED;
+  }
+  const brief = await ctx.store.getBrief(run.briefId);
+  if (!brief) {
+    await failRun(ctx, run.id, 'harness');
+    return NOT_REVIEWED;
+  }
+  const head: HeadReview = {
+    key: v.item.key,
+    workItemId: run.workItemId,
+    app: run.app,
+    runId: run.id,
+    repo: v.repo,
+    pr,
+    config: v.config,
+    checks: v.checks,
+    baseSha: pr.baseSha,
+    brief: brief.body,
+    budgetMs,
+  };
+  const { outcome, truncated } = await runVerifyStep(ctx, head);
+  // Paused before the step began: the run still waits on CI and is verified after `resume`.
+  if (outcome.kind === 'paused') return NOT_REVIEWED;
+  if (outcome.kind === 'refused') {
+    await failRun(ctx, run.id, outcome.reason);
+    return NOT_REVIEWED;
+  }
+  const { result } = outcome;
+  if (result.killed) return NOT_REVIEWED;
+  // A kill or expiry after the step ended: no status, comment or tier for an ended run (m1).
+  if (!(await runIs(ctx, run.id, 'waiting'))) return NOT_REVIEWED;
+  // A limit after green checks keeps the PR and leaves `factory/verify` unset (§12).
+  if (result.timedOut) {
+    await failRun(ctx, run.id, 'limit');
+    return NOT_REVIEWED;
+  }
+  const review = parseReview(result);
+  if (!review) {
+    await failRun(ctx, run.id, 'harness');
+    return NOT_REVIEWED;
+  }
+
+  const { statusSet, tier, posted } = await postReview(ctx, head, review, truncated);
+  const now = ctx.clock.now();
   try {
     await ctx.store.tx(async (q) => {
       await q.appendLog({
@@ -153,6 +264,7 @@ export async function startVerify(ctx: ServiceContext, v: VerifyRequest): Promis
   } catch (err) {
     if (!(err instanceof StoreConflictError)) throw err;
   }
+  return { posted, statusSet, verdict: posted ? review.verdict : null };
 }
 
 /**
@@ -162,7 +274,7 @@ export async function startVerify(ctx: ServiceContext, v: VerifyRequest): Promis
  */
 export async function decideTier(
   ctx: ServiceContext,
-  v: Pick<VerifyRequest, 'run' | 'pr' | 'repo' | 'config'>,
+  v: { app: string; pr: Pr; repo: Repo; config: EffectiveConfig },
   checks: readonly Check[],
   diffTruncated: boolean,
 ): Promise<TierDecision> {
@@ -172,7 +284,7 @@ export async function decideTier(
     control.owner.toLowerCase() === v.repo.owner.toLowerCase() &&
     control.name.toLowerCase() === v.repo.name.toLowerCase();
   if (sameRepo && v.pr.baseSha !== v.config.commit) configs.push(await policyAt(ctx, v.repo, v.pr.baseSha));
-  const decisions = configs.map((config) => chooseTier({ app: v.run.app, pr: v.pr, checks, config, diffTruncated }));
+  const decisions = configs.map((config) => chooseTier({ app: v.app, pr: v.pr, checks, config, diffTruncated }));
   return stricterTier(decisions);
 }
 

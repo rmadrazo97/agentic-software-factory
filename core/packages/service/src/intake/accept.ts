@@ -1,6 +1,8 @@
 // `accept` (plan §10, §12; security 5, decisions 24 and 47; invariant 13). Completes only on the
 // CLI door, in a forge-authenticated session: the user token is checked with one `GET /user`
 // and never stored or logged. The run reads the stored snapshot (`brief_id`), never a later draft.
+// v0.2 §3.5: the run's start commit comes from `Handover` (the requester's open session pull
+// request head, else the default branch head); a refused hand-over creates nothing.
 import {
   ACCEPTABLE_ROUTES,
   type ActionInput,
@@ -10,10 +12,11 @@ import {
   type EffectiveConfig,
   factoryBranch,
   type NewRun,
+  SESSION_HEAD_REFUSAL_RULES,
   StoreConflictError,
 } from '@asf/api';
 import { ForgeError } from '@asf/seams';
-import type { Caller, ServiceContext } from '../context.js';
+import { type Caller, type HandoverStart, HandoverRefused, NotWired, type ServiceContext } from '../context.js';
 import { type BriefRefusalCheck, refuseAccept, requestApp } from './common.js';
 
 /** What a door other than the CLI gives the owner instead of accepting (decision 24). */
@@ -136,18 +139,17 @@ export async function handleAccept(
     throw await refuse(ctx, caller, item.id, R.notOwner);
   }
 
-  // The repo must still be in the owner's account (decision 47's scope); the run starts from
-  // the default branch head as it is now.
-  let appCommit: string;
+  // The repo must still be in the owner's account (decision 47's scope).
   let repoOwnerId: number;
   try {
     repoOwnerId = (await ctx.forge.installation(target.repo)).ownerId;
-    appCommit = (await ctx.forge.defaultBranch(target.repo)).sha;
   } catch {
     throw new ApiError('unavailable', 'the forge could not be read; nothing was accepted');
   }
   if (repoOwnerId !== owner.id) throw await refuse(ctx, caller, item.id, R.repoNotOwned);
-  const run = newRunFields(ctx, { workItemId: item.id, app: item.app, appCommit, config });
+  // Where the run starts (v0.2 §3.5): read once, scanned, and stored as `app_commit`.
+  const start = await resolveStart(ctx, caller, { id: item.id, key: item.key, app: item.app }, item.requesterId);
+  const run = newRunFields(ctx, { workItemId: item.id, app: item.app, appCommit: start.commit, config });
   try {
     const accepted = await ctx.store.tx(async (q) => {
       const r = await q.acceptBrief({
@@ -158,17 +160,63 @@ export async function handleAccept(
         at: now,
         run: { ...run, branch: `factory/${item.key}-pending` },
         actor: caller.actor,
+        startFrom: start.startFrom,
+        sessionPr: start.sessionPr,
       });
       // The branch is named from the run (signals: never from the item title); its ID exists only now.
       return q.updateRun(r.run.id, { branch: factoryBranch(item.key, r.run.id) });
     });
-    ctx.log.info('intake.accept.accepted', { key: item.key, version: brief.version });
+    ctx.log.info('intake.accept.accepted', { key: item.key, version: brief.version, startFrom: start.startFrom });
     return { key: item.key, runId: accepted.id, state: 'queued' };
   } catch (e) {
     if (!(e instanceof StoreConflictError)) throw e;
     if (e.code === 'sha') throw await refuse(ctx, caller, item.id, R.sha);
     if (e.code === 'version' || e.code === 'state') throw await refuse(ctx, caller, item.id, R.stale);
     throw new ApiError('conflict', 'the item changed; show it again');
+  }
+}
+
+/** Fixed text per hand-over check; never a path or a title (paths are only counted in the log). */
+const HANDOVER_MESSAGES = {
+  'forbidden-path':
+    'your session pull request changes a guardrail path; merge that part yourself, then accept again',
+  'hidden-text': 'your session pull request holds hidden text in an instruction file; nothing was accepted',
+  unreadable: 'your session pull request could not be read; nothing was accepted',
+} as const satisfies Record<keyof typeof SESSION_HEAD_REFUSAL_RULES, string>;
+
+/**
+ * `Handover.resolveStart`, failing closed: a refused scan, an unwired part or any other failure
+ * logs `handover.refused` and refuses the accept with rule `session-head-*`; nothing is created.
+ */
+async function resolveStart(
+  ctx: ServiceContext,
+  caller: Caller,
+  item: { id: string; key: string; app: string },
+  requesterId: number,
+): Promise<HandoverStart> {
+  try {
+    return await ctx.handover.resolveStart({ key: item.key, app: item.app, requesterId });
+  } catch (e) {
+    const refused =
+      e instanceof HandoverRefused
+        ? e
+        : new HandoverRefused('unreadable', null, []); // NotWired or an unexpected failure: no guessed base
+    if (!(e instanceof HandoverRefused)) {
+      ctx.log.warn('intake.accept.handover-error', { kind: e instanceof NotWired ? 'not-wired' : 'error' });
+    }
+    await ctx.store.appendLog({
+      event: 'handover.refused',
+      data: { check: refused.check, sessionPr: refused.sessionPr, paths: refused.paths.length },
+      workItemId: item.id,
+      runId: null,
+      stepId: null,
+      decision: 'refused',
+      reason: null,
+      actor: caller.actor,
+    });
+    const rule = SESSION_HEAD_REFUSAL_RULES[refused.check];
+    ctx.log.warn('intake.accept.refused', { check: refused.check, rule });
+    throw new ApiError('refused', HANDOVER_MESSAGES[refused.check], rule);
   }
 }
 

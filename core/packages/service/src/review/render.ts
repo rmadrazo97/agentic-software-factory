@@ -1,6 +1,6 @@
 // The review brief comment (plan §6 "Review brief"): the model's masked brief plus the facts
 // the service computed itself (checks, lines, paths hit, tier and why, coverage), stamped with
-// the key and run. Model text is data: it is masked, kept on one line per cell, and cannot
+// the key and run (or, v0.2, the session head it reviewed). Model text is data: it is masked, kept on one line per cell, and cannot
 // mention anyone, open an HTML comment or hide text.
 import { mask, type ReviewBrief, type TierReason, VERIFY_STATUS_CONTEXT } from '@asf/api';
 import type { TierDecision } from '../context.js';
@@ -9,7 +9,8 @@ import type { Check } from './rules.js';
 
 export interface ReviewFacts {
   key: string;
-  runId: string;
+  /** The run whose pull request this is; null for a session pull request (plan-v0.2 §3.3). */
+  runId: string | null;
   headSha: string;
   tier: TierDecision;
   checks: readonly Check[];
@@ -57,10 +58,14 @@ function code(path: string): string {
 export function renderReviewComment(brief: ReviewBrief, f: ReviewFacts): string {
   const tierName = f.tier.tier === 'approve-merge' ? 'approve-merge' : 'full review';
   const why = f.tier.reasons.map((r) => TIER_REASON_TEXT[r]).join('; ');
+  // A session pull request is never merged by the service (plan-v0.2 §3.3): its owner merges it.
+  const stamp = f.runId === null ? 'session pull request' : `run ${f.runId}`;
+  const merges =
+    f.runId === null ? 'the factory never merges a session pull request' : 'nothing merges without your approval on this head';
   const lines: string[] = [
-    `### Review brief · ${f.key} · run ${f.runId}`,
+    `### Review brief · ${f.key} · ${stamp}`,
     '',
-    `Head \`${f.headSha.slice(0, 12)}\` · tier **${tierName}**${why ? ` (${why})` : ''} · nothing merges without your approval on this head.`,
+    `Head \`${f.headSha.slice(0, 12)}\` · tier **${tierName}**${why ? ` (${why})` : ''} · ${merges}.`,
     '',
     `**Verdict (model; it can only raise the review):** ${brief.verdict}`,
     '',

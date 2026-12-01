@@ -60,7 +60,8 @@
       "id": "V2-1",
       "name": "Store",
       "wave": "B",
-      "status": "in-progress"
+      "status": "done",
+      "tests": 132
     },
     {
       "id": "V2-2",

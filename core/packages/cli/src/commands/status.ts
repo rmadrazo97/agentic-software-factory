@@ -27,6 +27,8 @@ function headerKey(s: ItemStatus): string {
     r?.waitKind,
     r?.prUrl,
     r?.tier,
+    r?.headSha,
+    r?.startFrom,
     st?.kind,
     st?.seq,
     st?.state,

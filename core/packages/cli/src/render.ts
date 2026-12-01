@@ -7,6 +7,8 @@ import {
   type ConfigView,
   type NeedsYouRow,
   type RunLogEntryWire,
+  type SessionLaneCount,
+  type SessionRowState,
   terminalClean,
   terminalLine,
 } from '@asf/api';
@@ -113,6 +115,12 @@ export function renderItemHeader(s: ItemStatus, now: Date): string {
     out.push(
       `branch: ${line(r.branch)}${r.prUrl ? `   pr: ${line(r.prUrl)}` : ''}${r.tier ? `   tier: ${r.tier}` : ''}`,
     );
+    // v0.2: where the run started and the commit it last published (the takeover opens only that one).
+    const from = r.startFrom === 'session-head' ? 'your session pull request head' : r.startFrom;
+    const head = r.headSha === undefined ? undefined : (r.headSha ?? 'none published yet');
+    if (from || head) {
+      out.push([from ? `started from: ${from}` : '', head ? `head: ${head}` : ''].filter(Boolean).join('   '));
+    }
   }
   if (s.step) {
     const st = s.step;
@@ -132,6 +140,24 @@ export function renderEvent(e: RunLogEntryWire): string {
   return `  ${e.at}  ${e.event}  ${e.decision}${e.reason ? ` (${e.reason})` : ''}${data ? `  ${data}` : ''}`;
 }
 
+type Slot = Extract<NeedsYouRow, { kind: 'session-pr' }>['slot'];
+
+/** `waiting_slot` with its place in the queue (v0.2 §3.2); other states as their name. */
+function sessionState(st: SessionRowState, slot: Slot): string {
+  if (st !== 'waiting_slot') return st;
+  if (!slot) return 'waiting for a review slot';
+  if (slot.max === 0) return 'waiting: no session lane number, nothing is reviewed';
+  return `waiting for a review slot (${slot.ahead} ahead, lane of ${slot.max})`;
+}
+
+/** One app's session lane, as the launcher prints it (v0.2 §3.4). */
+export function renderSessionLane(l: SessionLaneCount): string {
+  if (l.max === 0) {
+    return `  ${line(l.app).padEnd(16)} no session lane number: nothing is reviewed (${l.waiting} waiting)`;
+  }
+  return `  ${line(l.app).padEnd(16)} review slots ${l.held} of ${l.max} held · waiting for a slot: ${l.waiting}`;
+}
+
 function needsYouRow(r: NeedsYouRow): string {
   switch (r.kind) {
     case 'brief':
@@ -145,13 +171,15 @@ function needsYouRow(r: NeedsYouRow): string {
       return `  ${r.key.padEnd(9)} ${line(r.app)}  triage failed (${r.reason})  factory status ${r.key}; request again to retry`;
     case 'session-pr': {
       const shared = r.sharedFiles.map((f) => `${line(f.path)} (#${f.prNumbers.join(', #')})`).join(', ');
-      return `  ${(r.key ?? '-').padEnd(9)} ${line(r.app)}  #${r.prNumber} ${line(r.title)}  ${r.states.join(', ') || 'open'}  ${line(r.prUrl)}${shared ? `\n             shares: ${shared}` : ''}`;
+      const states = r.states.map((st) => sessionState(st, r.slot)).join(', ') || 'open';
+      const held = r.slot?.ahead === 0 ? ', review slot held' : '';
+      const brief = r.reviewBrief ? `\n             review brief: ${r.reviewBrief.verdict}  ${line(r.reviewBrief.url)}` : '';
+      return `  ${(r.key ?? '-').padEnd(9)} ${line(r.app)}  #${r.prNumber} ${line(r.title)}  ${states}${held}  ${line(r.prUrl)}${brief}${shared ? `\n             shares: ${shared}` : ''}`;
     }
     case 'session-branch':
       return `  ${(r.key ?? '-').padEnd(9)} ${line(r.app)}  branch ${line(r.branch)} has no pull request  ${line(r.branchUrl)}`;
-    // v0.2 (V2-0 placeholder so the workspace compiles; V2-8 owns the rendering and its section).
     case 'session-review':
-      return `  ${r.key.padEnd(9)} ${line(r.app)}  #${r.prNumber} ${line(r.title)}  review brief: ${r.reviewBrief.verdict}  ${line(r.prUrl)}`;
+      return `  ${r.key.padEnd(9)} ${line(r.app)}  #${r.prNumber} ${line(r.title)}  review brief: ${r.reviewBrief.verdict} on ${r.headSha.slice(0, 12)}  ${line(r.reviewBrief.url)}`;
   }
 }
 
@@ -161,12 +189,14 @@ const SECTIONS: { title: string; tierOrKind: (r: NeedsYouRow) => boolean }[] = [
   { title: 'Run pull requests: approve-merge', tierOrKind: (r) => r.kind === 'run-pr' && r.tier === 'approve-merge' },
   { title: 'Failed runs', tierOrKind: (r) => r.kind === 'failed-run' },
   { title: 'Failed triage', tierOrKind: (r) => r.kind === 'failed-triage' },
+  { title: 'Session pull requests to review', tierOrKind: (r) => r.kind === 'session-review' },
   { title: 'Your session pull requests', tierOrKind: (r) => r.kind === 'session-pr' },
   { title: 'Your pushed branches with no pull request', tierOrKind: (r) => r.kind === 'session-branch' },
 ];
 
 export function renderNeedsYou(n: ActionOutput<'needsYou'>): string {
   const out: string[] = [];
+  if (n.rows.length === 0 && n.briefsTotal === 0) out.push('Nothing needs you.', '');
   for (const s of SECTIONS) {
     const rows = n.rows.filter(s.tierOrKind);
     const more =
@@ -176,10 +206,15 @@ export function renderNeedsYou(n: ActionOutput<'needsYou'>): string {
     for (const r of rows) out.push(needsYouRow(r));
     out.push('');
   }
+  const lanes = n.sessionLane ?? [];
+  if (lanes.length > 0) {
+    out.push('Session lane');
+    for (const l of lanes) out.push(renderSessionLane(l));
+    out.push('');
+  }
   if (n.forgeUnavailable) {
     out.push('GitHub could not be read: your session pull requests and branches are missing from this list.');
   }
-  if (out.length === 0) out.push('Nothing needs you.');
   return out.join('\n').trimEnd();
 }
 
@@ -200,7 +235,7 @@ export function renderConfig(c: ConfigView): string {
   }
   if (c.lanes) {
     out.push(
-      `lanes          development maxOpenPRs ${c.lanes.development.maxOpenPRs}${c.lanes.attended ? `, attended maxOpenPRs ${c.lanes.attended.maxOpenPRs} (inert in v0.1)` : ''}`,
+      `lanes          development maxOpenPRs ${c.lanes.development.maxOpenPRs}${c.lanes.attended ? `, attended maxOpenPRs ${c.lanes.attended.maxOpenPRs} (session review slots)` : ', no attended lane (no session review slots)'}`,
     );
   }
   out.push('apps');

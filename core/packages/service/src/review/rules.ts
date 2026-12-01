@@ -1,6 +1,6 @@
 // The review module's decisions (plan §6 verify, §12 lifecycle, D16). Pure: facts in, a
 // decision out. The poller reads the facts, applies the decision and logs it.
-import { type CheckStatus, type ReviewBrief, VERIFY_STATUS_CONTEXT } from '@asf/api';
+import { type CheckStatus, isFactoryStatusContext, type ReviewBrief } from '@asf/api';
 import type { Review } from '@asf/seams';
 
 /** At most two fix steps per run, for red checks and changes-requested reviews together (§12). */
@@ -14,9 +14,13 @@ export interface Check {
   status: CheckStatus;
 }
 
-/** The repo's own CI: every check but the status the service sets itself. */
+/**
+ * The repo's own CI: every check but the statuses the service sets itself (`factory/verify`,
+ * v0.2's `factory/review-slot`: every `factory/*` context, plan-v0.2 §3.2 step 4), so a pending
+ * slot status never reads as an unfinished check.
+ */
 export function ciChecks(all: readonly Check[]): Check[] {
-  return all.filter((c) => c.name !== VERIFY_STATUS_CONTEXT);
+  return all.filter((c) => !isFactoryStatusContext(c.name));
 }
 
 export type CiState =

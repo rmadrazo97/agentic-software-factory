@@ -96,6 +96,13 @@ export function createPublisher(deps: PublisherDeps): FactoryPublisher {
 
   return {
     async checkout(i) {
+      if (i.overlayProtected && i.overlayProtected.length > 0) {
+        // v0.2 §3.3: a session review's checkout (no publish follows it). The protected head is
+        // read before the mirror fetch, so the fetch brings that commit in.
+        const protectedHead = await deps.forge.defaultBranch(i.repo);
+        const { gitDir } = await deps.forge.mirror(i.repo);
+        return checkoutTar(gitDir, i.commit, i.deny, { commit: protectedHead.sha, globs: i.overlayProtected });
+      }
       const { gitDir } = await deps.forge.mirror(i.repo);
       const tar = await checkoutTar(gitDir, i.commit, i.deny);
       denyUsed.delete(denyKey(i.repo, i.commit));
