@@ -1,0 +1,40 @@
+{
+  "name": "@asf/code-health",
+  "version": "0.1.0",
+  "private": true,
+  "description": "v0.5 gates: the code-health ratchet (merge base against head) and the report-only auto-merge evaluation",
+  "license": "UNLICENSED",
+  "type": "module",
+  "engines": {
+    "node": ">=22.22"
+  },
+  "exports": {
+    ".": {
+      "source": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./ratchet": {
+      "source": "./src/ratchet/index.ts",
+      "types": "./dist/ratchet/index.d.ts",
+      "default": "./dist/ratchet/index.js"
+    }
+  },
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "tsc -b",
+    "typecheck": "tsc -b",
+    "test": "vitest run --config ../../vitest.workspace.ts --project @asf/code-health",
+    "compare": "node dist/ratchet/main.js"
+  },
+  "dependencies": {
+    "@asf/api": "workspace:*"
+  },
+  "devDependencies": {
+    "@types/node": "catalog:",
+    "typescript": "catalog:",
+    "vitest": "catalog:"
+  }
+}

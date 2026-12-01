@@ -1,0 +1,224 @@
+{
+  "summary": {
+    "changed": 0,
+    "unchanged": 4,
+    "matches": 0,
+    "duration": 0,
+    "errors": 3,
+    "warnings": 7,
+    "infos": 0,
+    "skipped": 0,
+    "suggestedFixesSkipped": 0,
+    "diagnosticsNotPrinted": 0,
+    "scannerDuration": 0
+  },
+  "diagnostics": [
+    {
+      "severity": "warning",
+      "message": "This is an unexpected use of the debugger statement.",
+      "category": "lint/suspicious/noDebugger",
+      "location": {
+        "path": "src/a.ts",
+        "start": {
+          "line": 1,
+          "column": 1
+        },
+        "end": {
+          "line": 1,
+          "column": 10
+        }
+      },
+      "advices": []
+    },
+    {
+      "severity": "warning",
+      "message": "Unexpected any. Specify a different type.",
+      "category": "lint/suspicious/noExplicitAny",
+      "location": {
+        "path": "src/a.ts",
+        "start": {
+          "line": 2,
+          "column": 8
+        },
+        "end": {
+          "line": 2,
+          "column": 11
+        }
+      },
+      "advices": []
+    },
+    {
+      "severity": "warning",
+      "message": "Excessive complexity of 6 detected (max: 1).",
+      "category": "lint/complexity/noExcessiveCognitiveComplexity",
+      "location": {
+        "path": "src/a.ts",
+        "start": {
+          "line": 5,
+          "column": 10
+        },
+        "end": {
+          "line": 5,
+          "column": 11
+        }
+      },
+      "advices": []
+    },
+    {
+      "severity": "warning",
+      "message": "This let declares a variable that is only assigned once.",
+      "category": "lint/style/useConst",
+      "location": {
+        "path": "src/a.ts",
+        "start": {
+          "line": 2,
+          "column": 1
+        },
+        "end": {
+          "line": 2,
+          "column": 4
+        }
+      },
+      "advices": [
+        {
+          "start": {
+            "line": 2,
+            "column": 5
+          },
+          "end": {
+            "line": 2,
+            "column": 6
+          },
+          "text": "Safe fix: Use const instead."
+        }
+      ]
+    },
+    {
+      "severity": "warning",
+      "message": "This variable a is unused.",
+      "category": "lint/correctness/noUnusedVariables",
+      "location": {
+        "path": "src/a.ts",
+        "start": {
+          "line": 2,
+          "column": 5
+        },
+        "end": {
+          "line": 2,
+          "column": 6
+        }
+      },
+      "advices": []
+    },
+    {
+      "severity": "warning",
+      "message": "This function f is unused.",
+      "category": "lint/correctness/noUnusedVariables",
+      "location": {
+        "path": "src/a.ts",
+        "start": {
+          "line": 5,
+          "column": 10
+        },
+        "end": {
+          "line": 5,
+          "column": 11
+        }
+      },
+      "advices": []
+    },
+    {
+      "severity": "warning",
+      "message": "This is an unexpected use of the debugger statement.",
+      "category": "lint/suspicious/noDebugger",
+      "location": {
+        "path": "sub/b.ts",
+        "start": {
+          "line": 1,
+          "column": 1
+        },
+        "end": {
+          "line": 1,
+          "column": 10
+        }
+      },
+      "advices": []
+    },
+    {
+      "severity": "error",
+      "message": "Expected an identifier, an array pattern, or an object pattern but instead found '='.",
+      "category": "parse",
+      "location": {
+        "path": "src/broken.ts",
+        "start": {
+          "line": 1,
+          "column": 7
+        },
+        "end": {
+          "line": 1,
+          "column": 8
+        }
+      },
+      "advices": [
+        {
+          "start": {
+            "line": 1,
+            "column": 7
+          },
+          "end": {
+            "line": 1,
+            "column": 8
+          },
+          "text": "Expected an identifier, an array pattern, or an object pattern here."
+        }
+      ]
+    },
+    {
+      "severity": "error",
+      "message": "expected `,` but instead found `;`",
+      "category": "parse",
+      "location": {
+        "path": "src/broken.ts",
+        "start": {
+          "line": 1,
+          "column": 9
+        },
+        "end": {
+          "line": 1,
+          "column": 10
+        }
+      },
+      "advices": []
+    },
+    {
+      "severity": "error",
+      "message": "Expected an identifier, an array pattern, or an object pattern but instead found '='.",
+      "category": "parse",
+      "location": {
+        "path": "src/broken.ts",
+        "start": {
+          "line": 1,
+          "column": 7
+        },
+        "end": {
+          "line": 1,
+          "column": 8
+        }
+      },
+      "advices": [
+        {
+          "start": {
+            "line": 1,
+            "column": 7
+          },
+          "end": {
+            "line": 1,
+            "column": 8
+          },
+          "text": "Expected an identifier, an array pattern, or an object pattern here."
+        }
+      ]
+    }
+  ],
+  "command": "lint"
+}
