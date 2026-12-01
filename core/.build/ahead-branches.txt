@@ -31,3 +31,4 @@ v08-wave-a  v0.8 merge prep + wave A contracts (base v0.6; 7 commits)  60bdb16
 worktree-agent-a45bcf10f0fc6122e  v0.8 kit (V8-12)  09164a4  (1 commits)
 worktree-agent-aa36a76c0eb00fc97  v0.8 onboarding (V8-7)  0f77584  (1 commits)
 v1x-wave1  v1.x 11 modules + wave 1 contracts  d3b0c45  (13 commits on v0.8 wave B)
+v1x-wave23  v1.x 11 modules + wave 1-3 contracts  c770127  (14 commits)
