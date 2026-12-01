@@ -76,6 +76,8 @@ describe('factory validate', () => {
     const [seen] = validate.seen;
     expect([...(seen?.files.keys() ?? [])].sort()).toEqual([
       '.factory/agents/mine.md',
+      // v0.3: the lock is one of FACTORY_FILES (absent here, so passed as null).
+      '.factory/factory.lock',
       '.factory/factory.yaml',
       '.factory/models.yaml',
       '.factory/policies/local.yaml',

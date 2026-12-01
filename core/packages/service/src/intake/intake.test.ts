@@ -100,8 +100,8 @@ describe.skipIf(!hasDatabase)('intake: request (invariants 1 and 6)', () => {
   });
   afterAll(() => closeWorld(w));
 
-  it('registers exactly request, accept and needsYou', () => {
-    expect([...w.http.handlers.keys()].sort()).toEqual(['accept', 'needsYou', 'request']);
+  it('registers exactly request, accept, needsYou and (v0.3) answer', () => {
+    expect([...w.http.handlers.keys()].sort()).toEqual(['accept', 'answer', 'needsYou', 'request']);
   });
 
   it('the owner creates an item; the text is masked and stored only as request text', async () => {
@@ -461,11 +461,12 @@ describe.skipIf(!hasDatabase)('intake: accept (invariant 13, decision 24)', () =
     expect((await refusal(w.http.call('accept', acceptInput(key, v2), caller()))).code).toBe('conflict');
   });
 
-  it('spec and program routes cannot be accepted ("needs v0.3")', async () => {
-    const { key, item, brief } = await drafted(w, { ...BRIEF, route: 'spec' });
-    const e = await refusal(w.http.call('accept', acceptInput(key, brief), caller()));
-    expect(e.rule).toBe('route-unsupported');
-    await unchanged(item.id);
+  // V3-0 (wave A): v0.3 makes spec and program acceptable (plan-v0.3 §5 `ACCEPTABLE_ROUTES`).
+  // V3-9 replaces this with the v0.3 accept tests (the spec step comes first: V3-10).
+  it('v0.3: a spec-route brief passes the route check', async () => {
+    const { key, brief } = await drafted(w, { ...BRIEF, route: 'spec' });
+    const out = await w.http.call('accept', acceptInput(key, brief), caller());
+    expect(out.state).toBe('queued');
   });
 
   it('an expired draft cannot be accepted', async () => {

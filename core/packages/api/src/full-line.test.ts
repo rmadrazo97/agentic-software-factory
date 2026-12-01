@@ -4,9 +4,11 @@
 import { describe, expect, it } from 'vitest';
 import {
   ACCEPT_HANDOVER_DOORS,
+  ACTION_NAMES,
   ACTIONS,
   AcceptHandoverSchema,
   acceptCommand,
+  assertDoorHolds,
   NeedsYouRowSchema,
   repoOfOnboardUrl,
   V03_ACTION_ERRORS,
@@ -231,6 +233,15 @@ describe('paths (v0.3 §5 paths.ts)', () => {
 });
 
 describe('actions (v0.3 §5 actions.ts, §3.8)', () => {
+  it('invariant 13 extended: the door check refuses accept for mcp and slack, and nothing else', () => {
+    for (const door of ['mcp', 'slack'] as const) {
+      expect(() => assertDoorHolds(door, 'accept')).toThrow(
+        expect.objectContaining({ code: 'forbidden', rule: 'door' }),
+      );
+      for (const n of ACTION_NAMES.filter((x) => x !== 'accept')) expect(() => assertDoorHolds(door, n)).not.toThrow();
+    }
+    expect(() => assertDoorHolds('cli', 'accept')).not.toThrow();
+  });
   it('accept hands over on MCP and Slack: summary fields and the CLI command only', () => {
     expect(ACCEPT_HANDOVER_DOORS).toEqual(['mcp', 'slack']);
     expect(acceptCommand(KEY)).toBe('factory accept ASF-9');

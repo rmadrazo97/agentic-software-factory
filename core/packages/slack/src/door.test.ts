@@ -180,7 +180,7 @@ describe('accept is never completed on Slack (inv 13, scenario q)', () => {
     await expect(
       client.call('accept', { key: 'ASF-3', confirmKey: 'ASF-3', version: 1, sha256: 'b'.repeat(64), userToken: 'x' }),
     ).rejects.toMatchObject({ code: 'forbidden' });
-    await expect(client.call('retry', { key: 'ASF-3' })).rejects.toMatchObject({ code: 'forbidden' });
+    // v0.3 (plan-v0.3 §3.7): retry is a Slack action now (V3-8 adds the command); accept never is.
     expect(stub.calls).toEqual([]);
   });
 

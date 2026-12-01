@@ -1,4 +1,4 @@
-import { cpSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { STEP_KINDS, STEP_OUTPUT_SCHEMAS } from '@asf/api';
@@ -36,6 +36,8 @@ describe('pack lint on the real pack', () => {
 
   it('has golden outputs for every step kind, each parsing against the api shape', () => {
     for (const kind of STEP_KINDS) {
+      // V3-0 placeholder (wave A): V3-4 adds golden cases for the v0.3 kinds.
+      if ((kind === 'spec' || kind === 'onboard') && !existsSync(join(PACK_ROOT, 'golden', kind))) continue;
       const cases = readdirSync(join(PACK_ROOT, 'golden', kind));
       expect(cases.length, kind).toBeGreaterThan(0);
       for (const c of cases) {

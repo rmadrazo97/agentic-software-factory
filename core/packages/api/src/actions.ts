@@ -13,7 +13,7 @@
 import { z } from 'zod';
 import { ConfigViewSchema } from './config.js';
 import type { DoorKind } from './door.js';
-import type { ApiErrorCode } from './errors.js';
+import { ApiError, type ApiErrorCode } from './errors.js';
 import { RunLogEntryWireSchema } from './events.js';
 import { GET_STEP_INPUT_TOOL } from './harness.js';
 import {
@@ -746,6 +746,16 @@ export const HTTP_ACTION_NAMES = ACTION_NAMES.filter((n) => ACTIONS[n].path !== 
 
 export function doorHolds(door: DoorKind, name: ActionName): boolean {
   return (ACTIONS[name].doors as readonly DoorKind[]).includes(door);
+}
+
+/**
+ * The door check every caller of a handler runs first (the HTTP API, and v0.3's `ActionInvoker`):
+ * throws `ApiError` `forbidden` (rule `door`) when `door` does not hold `name`. So `accept` from
+ * `mcp` or `slack` never reaches its handler, whatever token or session the caller holds (§3.8,
+ * invariant 13 extended).
+ */
+export function assertDoorHolds(door: DoorKind, name: ActionName): void {
+  if (!doorHolds(door, name)) throw new ApiError('forbidden', `the ${door} door does not hold ${name}`, 'door');
 }
 
 /** Actions with an MCP tool (every action but `accept` in v0.3). */

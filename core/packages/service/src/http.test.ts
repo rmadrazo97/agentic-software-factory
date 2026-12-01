@@ -128,7 +128,7 @@ describe('refusals', () => {
     expect(calls).toEqual([]);
   });
 
-  it('refuses an action the door does not hold: Slack never reaches accept or retry', async () => {
+  it('refuses an action the door does not hold: Slack never reaches accept (v0.3: retry is on every door)', async () => {
     const input: ActionInput<'accept'> = {
       key: 'ASF-1',
       confirmKey: 'ASF-1',
@@ -140,10 +140,12 @@ describe('refusals', () => {
     expect(accept.status).toBe(403);
     expect(accept.json.error).toMatchObject({ code: 'forbidden', rule: 'door' });
     expect(accept.text).not.toContain('ghu_');
-    const retry = await raw('/v1/retry', { token: SLACK_TOKEN, door: 'slack', body: JSON.stringify({ key: 'ASF-1' }) });
-    expect(retry.status).toBe(403);
     expect(calls).toEqual([]);
-    expect(doorRefusals).toEqual(['slack:accept', 'slack:retry']);
+    expect(doorRefusals).toEqual(['slack:accept']);
+    // v0.3 (plan-v0.3 §3.7, invariant 28): retry is held by every door, so it reaches its handler.
+    const retry = await raw('/v1/retry', { token: SLACK_TOKEN, door: 'slack', body: JSON.stringify({ key: 'ASF-1' }) });
+    expect(retry.status).not.toBe(403);
+    expect(doorRefusals).toEqual(['slack:accept']);
   });
 
   it('binds the door to the token, not the header: the Slack token cannot pass for the CLI (review m2)', async () => {

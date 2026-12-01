@@ -23,7 +23,8 @@ describe('corePack', () => {
     expect(corePack.skills.triage.name).toBe('core:triage');
     expect(corePack.skills.verify.name).toBe('core:verify');
     expect(Object.keys(corePack.kitText).sort()).toEqual([...STEP_KINDS].sort());
-    expect(Object.keys(corePack.stdin).sort()).toEqual(['build', 'fix', 'verify']);
+    // v0.3: spec and onboard too (V3-0 placeholders until V3-4 writes their sentences).
+    expect(Object.keys(corePack.stdin).sort()).toEqual(['build', 'fix', 'onboard', 'spec', 'verify']);
   });
 
   it('is frozen and loads the same text twice', () => {
