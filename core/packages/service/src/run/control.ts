@@ -1,9 +1,11 @@
 // RunControl (plan §10 `kill`, `pause`, `resume`; §12; invariants 7 and 16). A kill ends the
 // live step through the sandbox seam's `destroy`, which ends every process the run user owns,
-// before the run is cancelled; the executor then publishes nothing for that step.
+// before the run is cancelled; the executor then publishes nothing for that step. v0.6: the run's
+// proxy is stopped first and the harness host's step killed before the sandbox goes.
 import { type Actor, canMoveItem, type Run, type RunReason, StoreConflictError, TERMINAL_RUN_STATES } from '@asf/api';
 import type { RunControl, ServiceContext } from '../context.js';
 import type { LiveEntry, LiveSteps } from './live.js';
+import { killPlaces } from './places.js';
 
 export interface ControlOptions {
   /** How long a kill waits for the executor to wind the step down after `destroy`. Default 60 s. */
@@ -95,7 +97,8 @@ export class Control implements RunControl {
   }
 
   /**
-   * Marks each entry killed and destroys its sandbox (every process ends), then waits for the
+   * Marks each entry killed, stops its proxy, kills its harness and destroys its sandbox (every
+   * process ends), then waits for the
    * executor to end the step row. Returns whether any entry was live.
    */
   private async endLive(entries: LiveEntry[]): Promise<boolean> {
@@ -103,14 +106,9 @@ export class Control implements RunControl {
     const ctx = this.ctx();
     for (const e of entries) {
       e.kill();
-      const h = e.handle;
-      if (h) {
-        try {
-          await ctx.sandbox.destroy(h);
-        } catch {
-          ctx.log.error('run.kill_destroy_failed', { runId: h.runId, stepId: h.stepId });
-        }
-      }
+      // v0.6 (runtime, plan-v0.6 §3.5): the proxy first, then the harness host (the seat box,
+      // which `destroy` no longer reaches), then the sandbox.
+      await killPlaces(ctx, e);
     }
     // An entry still waiting for the slot (no step row yet) stops at its first check: no wait.
     const started = entries.filter((e) => e.stepId !== null);
