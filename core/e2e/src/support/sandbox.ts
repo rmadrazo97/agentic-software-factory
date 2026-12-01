@@ -60,6 +60,8 @@ export class ScriptedSandbox implements Sandbox {
   readonly execs: ExecRecord[] = [];
   /** Read `get_step_input` before each step that has a token (default on). */
   readInputs = true;
+  /** Agent processes started (build, fix, verify, triage), for "the step is live" waits. */
+  started = 0;
   private plants: Record<string, string>[] = [];
   private frozen = false;
   private released = false;
@@ -135,7 +137,9 @@ export class ScriptedSandbox implements Sandbox {
       };
       this.execs.push(rec);
       if (this.readInputs) await this.readInput(rec);
-      const res = await this.inner.exec(h, req);
+      const running = this.inner.exec(h, req);
+      this.started += 1;
+      const res = await running;
       const plant = kind === 'build-or-fix' ? this.plants.shift() : undefined;
       if (plant) {
         for (const [p, content] of Object.entries(plant)) {

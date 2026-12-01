@@ -236,6 +236,18 @@ export class World {
     return { key, runId: r.runId };
   }
 
+  /**
+   * Several queued runs at once: every request is triaged before the first accept, so no run
+   * starts (a tick after an accept would build it).
+   */
+  async acceptedMany(texts: string[]): Promise<{ key: string; runId: string }[]> {
+    const keys: string[] = [];
+    for (const t of texts) keys.push(await this.request(t));
+    const out: { key: string; runId: string }[] = [];
+    for (const key of keys) out.push({ key, runId: (await this.accept(key)).runId });
+    return out;
+  }
+
   /** The run's pull request as the forge has it. */
   async pr(key: string) {
     const s = await this.item(key);
@@ -277,6 +289,8 @@ export class World {
   }
 
   async close(): Promise<void> {
+    // A scenario that failed mid-step leaves a tick waiting on it: end every live step first.
+    if (this.svc) await this.svc.ctx.control.pause('teardown', true, 'service').catch(() => undefined);
     for (const s of this.services.reverse()) await s.stop().catch(() => undefined);
     for (const c of this.cleanups.reverse()) await c().catch(() => undefined);
     await this.fakeSandbox.cleanup().catch(() => undefined);
