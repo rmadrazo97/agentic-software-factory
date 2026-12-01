@@ -36,10 +36,19 @@ const TIER_REASON_TEXT: Record<TierReason, string> = {
   'area-cap': 'an area caps these paths at full review',
   'diff-truncated': 'the diff was too long to review whole',
   'data-unavailable': 'some data could not be read',
-  // v0.3 (V3-0 wave-A text; V3-12 owns the tiers): both always get full review.
-  program: 'a Program run publishes specs only: always full review',
-  onboarding: 'an onboarding pull request: always full review, merged by a person',
+  // v0.3 (§3.2, §3.4): the route forces full review, whatever the Policy says.
+  program: 'a Program run publishes specs only, and each becomes a work item on merge',
+  onboarding: 'an onboarding pull request, which only a person merges',
 };
+
+/** What the comment says about merging: who merges this pull request, if anyone. */
+function mergeLine(f: ReviewFacts): string {
+  // A session pull request is never merged by the service (plan-v0.2 §3.3): its owner merges it.
+  if (f.runId === null) return 'the factory never merges a session pull request';
+  // Nor an onboarding one (v0.3 §3.4 step 5).
+  if (f.tier.reasons.includes('onboarding')) return 'the factory never merges an onboarding pull request';
+  return 'nothing merges without your approval on this head';
+}
 
 /** One line of untrusted text: masked, no line breaks, no HTML, no mentions, no table breaks. */
 export function inline(text: string, max = 1000): string {
@@ -61,12 +70,8 @@ function code(path: string): string {
 export function renderReviewComment(brief: ReviewBrief, f: ReviewFacts): string {
   const tierName = f.tier.tier === 'approve-merge' ? 'approve-merge' : 'full review';
   const why = f.tier.reasons.map((r) => TIER_REASON_TEXT[r]).join('; ');
-  // A session pull request is never merged by the service (plan-v0.2 §3.3): its owner merges it.
   const stamp = f.runId === null ? 'session pull request' : `run ${f.runId}`;
-  const merges =
-    f.runId === null
-      ? 'the factory never merges a session pull request'
-      : 'nothing merges without your approval on this head';
+  const merges = mergeLine(f);
   const lines: string[] = [
     `### Review brief · ${f.key} · ${stamp}`,
     '',

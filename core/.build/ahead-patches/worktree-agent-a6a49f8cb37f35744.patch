@@ -1,0 +1,3722 @@
+From ad76cb4ca1c5cf96ee4170321bb5b0f584bffefc Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Tue, 1 Dec 2026 02:47:52 +0000
+Subject: [PATCH] v0.5 ahead: code-health package (ratchet against the merge
+ base, would-auto-merge report)
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01XFDgWAx11SfQwBccSAMnQs
+---
+ core/.build/notes/ahead-v05-health.md         |  73 ++++
+ core/.build/requests/ahead-v05-health.md      |  60 +++
+ core/packages/code-health/package.json        |  40 ++
+ .../code-health/src/automerge.test.ts         | 246 +++++++++++++
+ core/packages/code-health/src/automerge.ts    | 129 +++++++
+ .../code-health/src/fixtures/biome-2.6.9.json | 224 ++++++++++++
+ .../code-health/src/fixtures/jscpd-5.4.3.json |  83 +++++
+ core/packages/code-health/src/index.ts        |   6 +
+ .../code-health/src/interplay.test.ts         |  90 +++++
+ .../code-health/src/proposed-contract.ts      |  78 ++++
+ .../packages/code-health/src/ratchet/biome.ts | 136 +++++++
+ .../code-health/src/ratchet/compare.test.ts   | 133 +++++++
+ .../code-health/src/ratchet/compare.ts        | 107 ++++++
+ .../code-health/src/ratchet/config.ts         |  70 ++++
+ core/packages/code-health/src/ratchet/git.ts  | 119 ++++++
+ .../packages/code-health/src/ratchet/index.ts |  16 +
+ .../packages/code-health/src/ratchet/jscpd.ts |  56 +++
+ .../code-health/src/ratchet/main.test.ts      |  74 ++++
+ core/packages/code-health/src/ratchet/main.ts |  79 ++++
+ .../code-health/src/ratchet/parsers.test.ts   | 235 ++++++++++++
+ core/packages/code-health/src/ratchet/proc.ts |  55 +++
+ .../code-health/src/ratchet/protect.ts        | 103 ++++++
+ .../src/ratchet/real-biome.test.ts            | 122 +++++++
+ .../src/ratchet/real-jscpd.test.ts            |  80 ++++
+ .../code-health/src/ratchet/run.test.ts       | 343 ++++++++++++++++++
+ core/packages/code-health/src/ratchet/run.ts  | 305 ++++++++++++++++
+ .../code-health/src/ratchet/summary.ts        |  45 +++
+ .../packages/code-health/src/ratchet/types.ts |  86 +++++
+ .../packages/code-health/src/testing/fakes.ts | 127 +++++++
+ core/packages/code-health/src/testing/repo.ts |  98 +++++
+ core/packages/code-health/tsconfig.json       |  14 +
+ core/pnpm-lock.yaml                           |  16 +
+ 32 files changed, 3448 insertions(+)
+ create mode 100644 core/.build/notes/ahead-v05-health.md
+ create mode 100644 core/.build/requests/ahead-v05-health.md
+ create mode 100644 core/packages/code-health/package.json
+ create mode 100644 core/packages/code-health/src/automerge.test.ts
+ create mode 100644 core/packages/code-health/src/automerge.ts
+ create mode 100644 core/packages/code-health/src/fixtures/biome-2.6.9.json
+ create mode 100644 core/packages/code-health/src/fixtures/jscpd-5.4.3.json
+ create mode 100644 core/packages/code-health/src/index.ts
+ create mode 100644 core/packages/code-health/src/interplay.test.ts
+ create mode 100644 core/packages/code-health/src/proposed-contract.ts
+ create mode 100644 core/packages/code-health/src/ratchet/biome.ts
+ create mode 100644 core/packages/code-health/src/ratchet/compare.test.ts
+ create mode 100644 core/packages/code-health/src/ratchet/compare.ts
+ create mode 100644 core/packages/code-health/src/ratchet/config.ts
+ create mode 100644 core/packages/code-health/src/ratchet/git.ts
+ create mode 100644 core/packages/code-health/src/ratchet/index.ts
+ create mode 100644 core/packages/code-health/src/ratchet/jscpd.ts
+ create mode 100644 core/packages/code-health/src/ratchet/main.test.ts
+ create mode 100644 core/packages/code-health/src/ratchet/main.ts
+ create mode 100644 core/packages/code-health/src/ratchet/parsers.test.ts
+ create mode 100644 core/packages/code-health/src/ratchet/proc.ts
+ create mode 100644 core/packages/code-health/src/ratchet/protect.ts
+ create mode 100644 core/packages/code-health/src/ratchet/real-biome.test.ts
+ create mode 100644 core/packages/code-health/src/ratchet/real-jscpd.test.ts
+ create mode 100644 core/packages/code-health/src/ratchet/run.test.ts
+ create mode 100644 core/packages/code-health/src/ratchet/run.ts
+ create mode 100644 core/packages/code-health/src/ratchet/summary.ts
+ create mode 100644 core/packages/code-health/src/ratchet/types.ts
+ create mode 100644 core/packages/code-health/src/testing/fakes.ts
+ create mode 100644 core/packages/code-health/src/testing/repo.ts
+ create mode 100644 core/packages/code-health/tsconfig.json
+
+diff --git a/core/.build/notes/ahead-v05-health.md b/core/.build/notes/ahead-v05-health.md
+new file mode 100644
+index 0000000..9411bcf
+--- /dev/null
++++ b/core/.build/notes/ahead-v05-health.md
+@@ -0,0 +1,73 @@
++# ahead-v05-health: `@asf/code-health` (v0.5 Gates, built ahead)
++
++Sources: `docs/poc/plan-v0.5.md` (3.4, 3.5, 3.6, §5, inv-42 to 46, CH-1) and `docs/code-health/README.md` §1 and §2.
++Contract changes requested: `.build/requests/ahead-v05-health.md`.
++
++## What is in the package
++- `src/ratchet/**`: the comparison step of the `code-health` job (inv-44). It uses Node built-ins only, so V5-10 can bundle it as `compare.mjs`; `parsers.test.ts` enforces this. Entry: `runRatchet()` and the CLI `main.ts` (exit 0 pass, 1 fail, 2 usage; writes `$GITHUB_STEP_SUMMARY`).
++- `src/automerge.ts`: `autoMergeReport()` (3.6), a pure function, and `dependencyManifestHits()`.
++- `src/proposed-contract.ts`: the api and context pieces of plan §5 that this package needs.
++
++## Ratchet design (choices marked *(ours)* are this package's)
++1. **Merge base, not tip.** `git merge-base <base> <head>`. When there is none (unrelated histories, a shallow clone, an unknown ref or a ref that starts with `-`), the result is red `no-base`. A merge base is always reachable from the protected branch, so the head cannot pick a config it controls.
++2. **Config from the merge base only.** The job copies the merge base's `.github/code-health/` (regular files only) to a temp folder outside every tree. It parses `ratchet.json` strictly, and each tool gets an explicit config path from that copy. A missing file is `no-config` and a bad one `bad-config`. A config the head adds or edits is never read.
++3. **Three disposable worktrees** (hooks off, literal pathspecs):
++   - **base**: the merge base;
++   - **head**: the head, with its *protected* files replaced by the merge base's versions, or deleted where the merge base has none. Protected files are `.gitignore`, `.ignore`, `.gitattributes`, `.eslintignore`, `.prettierignore`, `.jscpdignore`, `.editorconfig` and `package.json`, at any depth;
++   - **head-as-is**: built only when the head changed a protected file.
++
++   *Stripped* files are removed from all three trees: `biome.json[c]`, `.biome.json[c]` and `.jscpd.json` at any depth, plus `.github/code-health/**`. This turns discovery off whatever the tool supports.
++4. **Fail rules** (`compare.ts`):
++   - Per tool and per rule, `head > base` is `rule-up`. A rule absent or at 0 at the base and above 0 at the head is `rule-new`. Rules never net.
++   - Any tool failure on any side is red: missing binary or config, a version other than the pin, a crash, a timeout, output that does not parse, or a tool-level diagnostic.
++   - `head-files-hide` *(ours)*: a rule lower in head-as-is than in head. The head's own ignore file or manifest hides findings; merging it would lower every later base. This is how plan inv-44's "a head that adds a .gitignore or tool-ignore entry over a file with warnings" becomes red; with only the overlay it would be green.
++   - `overlay-unsafe`: a restore whose parent is a file or symlink in the head.
++   - A report-only tool (clones for the first month) goes to `notes` and never fails.
++5. **Biome** (`lint --reporter=json --max-diagnostics=none`):
++   - Counted per diagnostic category. `parse` errors are counted *(ours)*: a syntax error hides that file's warnings. `summary/skipped` is counted too.
++   - The summary must match the diagnostics and `diagnosticsNotPrinted` must be 0. A `configuration` or `internalError` category is `tool-error`.
++   - **Found while testing:** Biome resolves `vcs.root` from the config's folder. With the config outside the tree it exits on `internalError/fs`. The job therefore passes `--vcs-root=<tree>`.
++6. **Suppressions:** `biome-ignore`, `-all` and `-start` are counted per category (`-end` is not) in every tracked Biome-type file of the measured tree, including files the ignore rules skip. This means ignore files cannot hide them.
++7. **jscpd** (5.4.3, Rust engine): `--config <copy>/.jscpd.json --reporters json --output <scratch>`, counted per format (`clones/<format>`). The per-format numbers must add up to the total. The semantic mode is never passed.
++8. **Tool environment** is built from nothing: `PATH`, an empty `HOME`, `NO_COLOR`, and git system and global config off. The summary prints only fixed words, numbers, commit IDs and rule keys that pass a plain-key pattern; it prints no paths and no tool output.
++
++## Auto-merge report
++- The tier is taken as given: a full-review tier, or any reason, means `not-approve-merge`. A status counts as green only if every entry with that name is `success`.
++- `factory/verify` (`verify-not-pass`) and `diff-coverage` (`coverage-unknown` or `coverage-red`) are built-in checks, whether or not `require` lists them.
++- Missing or bad facts add `data-unavailable` and are read as the worst case.
++- `apps: null` means every app (the spec: "omitted means every app"). If the owner prefers that an omitted list blocks, the change is one line.
++
++## Tests (161; 4 need `ASF_JSCPD_BIN` and are skipped without it)
++- `run.test.ts` (fake tools that honour `.gitignore`, a nested `biome.json` and `package.json`, and print the real formats) covers inv-44:
++  - green: equal, lower, docs only, a manifest edit that hides nothing;
++  - red: up, new, one rule down and another up, an added suppression, a parse error, a `.gitignore` entry over a file, a nested `.gitignore`, a `package.json` ignore entry, an edited config (Biome's or `ratchet.json`), a nested `biome.json`, a crash at the head or the base, unparsable output, a timeout, a missing binary, a version other than the pin, no merge base, no config, a bad config, a missing tool config, a symlinked parent;
++  - merge base against tip, both ways and after merging main into the branch;
++  - worktrees and temp folders are removed afterwards.
++- `real-biome.test.ts`: the same key cases with the workspace's Biome 2.6.9.
++- `real-jscpd.test.ts`: run locally with jscpd 5.4.3 installed in a scratch folder; all 4 passed.
++- `automerge.test.ts`:
++  - one test per blocker (a test checks that the list is complete);
++  - inv-42 as an exhaustive sweep: 108 fact sets times 6 verify outcomes, the blocker set always contains the `pass` set, extra green statuses change nothing, and a missing verify status blocks;
++  - inv-46 table: missing, pending, neutral, failure and garbage;
++  - `dependency-manifest` under `paths: ['**']`, and scenario (bb).
++- `interplay.test.ts`: the gate's verdict feeds the report as the `code-health` status. A dependency added to `package.json` gives a green gate and the report still blocks on `dependency-manifest`.
++
++## Formats recorded (fixtures)
++- `fixtures/biome-2.6.9.json`: real output of `biome lint --reporter=json` (2.6.9, the workspace pin; durations zeroed).
++- `fixtures/jscpd-5.4.3.json`: real `jscpd-report.json` from jscpd 5.4.3 (MIT, `npm view jscpd`, installed with `--ignore-scripts` in a scratch folder, not in the workspace).
++
++## Known limits (for the owner, CH-1)
++- **Moving code into an excluded path** that the merge base already ignores (base `.gitignore` or base tool config) lowers the gated count. Catching this needs per-file accounting; not done.
++- **Old merge base, stricter main.** A branch cut before a stricter config was merged is judged by the older config, because config comes from the merge base, as the plan says. Its findings then become base for later PRs. Taking config from the base tip instead would close this; the plan says merge base.
++- **jscpd skips files over its size limit**, so padding a file could hide clones. Clones are report-only; set `maxSize` in the base `.jscpd.json` when they become a gate. Biome reports oversize files as a diagnostic, so they are counted.
++- **Suppressions are text-matched**: a string that contains `biome-ignore lint/x` counts. This can only cause a false red, never a hidden suppression.
++- **`git merge-base` takes git's single best merge base** for criss-cross histories.
++- **Run time on a large repo is CH-1's question.** A run takes 3 tool runs per tool (base, head, and head-as-is only when a protected file changed). The fixture repos run in under a second each.
++- **Not built here:** the workflow template, `compare.mjs` bundling (V5-10), onboarding gap codes (V5-8), and heartbeat number 8 (V5-9).
++
++## Checks
++- `tsc -b packages/code-health`: ok.
++- `pnpm run lint` (Biome + shellcheck): ok.
++- `pnpm run depcruise`: ok, 0 violations.
++- `vitest --project @asf/code-health`: 161 passed, 0 failed, with `ASF_JSCPD_BIN` set; 157 passed and 4 skipped without it.
++- Workspace changes outside the package: the `pnpm-lock.yaml` importer entry only.
+diff --git a/core/.build/requests/ahead-v05-health.md b/core/.build/requests/ahead-v05-health.md
+new file mode 100644
+index 0000000..7e0d4cc
+--- /dev/null
++++ b/core/.build/requests/ahead-v05-health.md
+@@ -0,0 +1,60 @@
++# ahead-v05-health: requests (for v0.5 wave A, V5-0)
++
++Package `packages/code-health` (`@asf/code-health`), built ahead in its own worktree. Its contract
++pieces live in `src/proposed-contract.ts` until V5-0 moves them. After the move, that file becomes
++re-exports from `@asf/api` and nothing else in the package changes.
++
++## 1. `packages/api/src/states.ts` (plan-v0.5 §5)
++```ts
++export const CODE_HEALTH_STATUS = 'code-health' as const;
++export const DIFF_COVERAGE_STATUS = 'diff-coverage' as const;
++export const AUTO_MERGE_MODE = 'report-only' as const;          // no setter, no config (inv-43)
++export const ITEM_ORIGINS = ['person', 'agent'] as const;
++export type ItemOrigin = (typeof ITEM_ORIGINS)[number];
++export const AUTO_MERGE_BLOCKERS = [
++  'no-auto-merge-tier', 'not-approve-merge', 'app-not-listed', 'path-outside', 'too-many-lines',
++  'required-status-missing', 'required-status-not-green', 'verify-not-pass', 'coverage-unknown',
++  'coverage-red', 'dependency-manifest', 'agent-raised', 'not-a-run', 'diff-truncated', 'data-unavailable',
++] as const;   // the order is the order autoMergeReport lists them in
++export type AutoMergeBlocker = (typeof AUTO_MERGE_BLOCKERS)[number];
++```
++
++## 2. `packages/api/src/paths.ts`
++```ts
++/** Manifests and lockfiles: `dependency-manifest` blocks always (no update triggers exist yet). */
++export const DEPENDENCY_MANIFEST_PATHS: readonly string[] = NEVER_AUTO_MERGE_PATHS['dependency-manifest'];
++```
++The plan says v0.1's never-auto-merge list leaves manifests out. **The list as built includes
++them** (`NEVER_AUTO_MERGE_PATHS['dependency-manifest']`), so today a manifest change is already
++`full-review` from the tier. Using the same array means the two cannot drift. The blocker is
++reported whatever the tier says, so it still holds if a later rung moves manifests out of the
++list for the update triggers.
++
++## 3. `packages/api/src/config.ts`
++```ts
++export interface EffectivePolicy { /* … */
++  /** Null: no autoMerge block. `apps: null` = omitted = every app (spec §mergeTiers). */
++  autoMerge: { apps: string[] | null; paths: string[]; maxLines: number; require: string[] } | null;
++}
++```
++`autoMergeReport` only reads `config.policy.autoMerge`, through a structural type, so it already
++accepts today's `EffectiveConfig` once the field is added.
++
++## 4. `packages/service/src/context.ts`
++As in plan §5: `interface AutoMergeReport { would: boolean; blockers: AutoMergeBlocker[] }` and
++`Gates.autoMergeReport(i)`. V5-7 can implement it as a direct pass-through to `autoMergeReport`
++from `@asf/code-health` (a `Pr` is structurally an `AutoMergePr`). The input
++fields are as the plan lists them. `pr` and `checks` may be `null` (unreadable), as in the tier
++function. `null` adds `data-unavailable`.
++
++## 5. Workspace wiring (outside this package, so not done here)
++- `core/tsconfig.json`: add `{ "path": "./packages/code-health" }` so the root `tsc -b` builds it.
++  Vitest, Biome and dependency-cruiser already pick it up. `pnpm-lock.yaml` has its importer entry.
++- `packages/service/package.json` + `tsconfig.json` reference: add `@asf/code-health` if V5-7 imports it.
++- V5-10 (`packs/core/templates/ci/code-health/`): `compare.mjs` = a bundle of
++  `@asf/code-health/ratchet` (`src/ratchet/main.ts`). It uses Node built-ins only, and a test
++  enforces that. `workflow.yml` calls
++  `node .github/code-health/compare.mjs --base ${{ github.event.pull_request.base.sha }} --head ${{ github.event.pull_request.head.sha }} --biome <pinned bin> --jscpd <pinned bin>`.
++  The checkout needs the full history (`fetch-depth: 0`), or there is no merge base and the job is red.
++  The job's config lives in `.github/code-health/`: `ratchet.json` (`{"version":1,"tools":[{"id":"biome","version":"2.6.9"},{"id":"biome-suppressions"},{"id":"jscpd","version":"5.4.3","reportOnly":true}]}`), `biome.json` and `.jscpd.json`.
++- No dependency-cruiser rule names this package. The existing rules cover it.
+diff --git a/core/packages/code-health/package.json b/core/packages/code-health/package.json
+new file mode 100644
+index 0000000..e933dbd
+--- /dev/null
++++ b/core/packages/code-health/package.json
+@@ -0,0 +1,40 @@
++{
++  "name": "@asf/code-health",
++  "version": "0.1.0",
++  "private": true,
++  "description": "v0.5 gates: the code-health ratchet (merge base against head) and the report-only auto-merge evaluation",
++  "license": "UNLICENSED",
++  "type": "module",
++  "engines": {
++    "node": ">=22.22"
++  },
++  "exports": {
++    ".": {
++      "source": "./src/index.ts",
++      "types": "./dist/index.d.ts",
++      "default": "./dist/index.js"
++    },
++    "./ratchet": {
++      "source": "./src/ratchet/index.ts",
++      "types": "./dist/ratchet/index.d.ts",
++      "default": "./dist/ratchet/index.js"
++    }
++  },
++  "files": [
++    "dist"
++  ],
++  "scripts": {
++    "build": "tsc -b",
++    "typecheck": "tsc -b",
++    "test": "vitest run --config ../../vitest.workspace.ts --project @asf/code-health",
++    "compare": "node dist/ratchet/main.js"
++  },
++  "dependencies": {
++    "@asf/api": "workspace:*"
++  },
++  "devDependencies": {
++    "@types/node": "catalog:",
++    "typescript": "catalog:",
++    "vitest": "catalog:"
++  }
++}
+diff --git a/core/packages/code-health/src/automerge.test.ts b/core/packages/code-health/src/automerge.test.ts
+new file mode 100644
+index 0000000..440bccc
+--- /dev/null
++++ b/core/packages/code-health/src/automerge.test.ts
+@@ -0,0 +1,246 @@
++// "Would auto-merge" (plan-v0.5 3.6): one test per blocker, inv-42 (a model can raise a change to
++// more review, never lower it), inv-46's built-in coverage rule, and the dependency-manifest rule.
++import { CHECK_STATUSES, NEVER_AUTO_MERGE_PATHS, VERIFY_STATUS_CONTEXT } from '@asf/api';
++import { describe, expect, it } from 'vitest';
++import { type AutoMergeInput, autoMergeReport, dependencyManifestHits, namedStatus } from './automerge.js';
++import {
++  AUTO_MERGE_BLOCKERS,
++  AUTO_MERGE_MODE,
++  type AutoMergeBlocker,
++  CODE_HEALTH_STATUS,
++  DEPENDENCY_MANIFEST_PATHS,
++  DIFF_COVERAGE_STATUS,
++} from './proposed-contract.js';
++
++const GREEN = [
++  { name: 'ci/test', status: 'success' },
++  { name: CODE_HEALTH_STATUS, status: 'success' },
++  { name: DIFF_COVERAGE_STATUS, status: 'success' },
++  { name: VERIFY_STATUS_CONTEXT, status: 'success' },
++];
++
++/** A docs change, all green, under an `autoMerge` block for `docs/**`: would auto-merge. */
++function facts(over: Partial<AutoMergeInput> = {}): AutoMergeInput {
++  return {
++    app: 'web',
++    pr: { files: ['docs/guide.md'], additions: 10, deletions: 2 },
++    checks: GREEN,
++    config: {
++      policy: {
++        autoMerge: { apps: ['web'], paths: ['docs/**'], maxLines: 50, require: ['ci/test', CODE_HEALTH_STATUS] },
++      },
++    },
++    diffTruncated: false,
++    tier: { tier: 'approve-merge', reasons: [] },
++    origin: 'person',
++    isRun: true,
++    ...over,
++  };
++}
++
++function withCheck(name: string, status: string | null) {
++  const rest = GREEN.filter((c) => c.name !== name);
++  return status === null ? rest : [...rest, { name, status }];
++}
++
++describe('autoMergeReport', () => {
++  it('(az) a green docs change would auto-merge', () => {
++    expect(autoMergeReport(facts())).toEqual({ would: true, blockers: [] });
++    expect(AUTO_MERGE_MODE).toBe('report-only');
++  });
++
++  const cases: [AutoMergeBlocker, Partial<AutoMergeInput>][] = [
++    ['no-auto-merge-tier', { config: { policy: { autoMerge: null } } }],
++    ['not-approve-merge', { tier: { tier: 'full-review', reasons: ['never-auto-merge-path'] } }],
++    ['app-not-listed', { app: 'api' }],
++    ['path-outside', { pr: { files: ['docs/a.md', 'src/a.ts'], additions: 1, deletions: 0 } }],
++    ['too-many-lines', { pr: { files: ['docs/a.md'], additions: 40, deletions: 11 } }],
++    ['required-status-missing', { checks: withCheck('ci/test', null) }],
++    ['required-status-not-green', { checks: withCheck(CODE_HEALTH_STATUS, 'failure') }],
++    ['verify-not-pass', { checks: withCheck(VERIFY_STATUS_CONTEXT, 'neutral') }],
++    ['coverage-unknown', { checks: withCheck(DIFF_COVERAGE_STATUS, null) }],
++    ['coverage-red', { checks: withCheck(DIFF_COVERAGE_STATUS, 'failure') }],
++    ['agent-raised', { origin: 'agent' }],
++    ['not-a-run', { isRun: false }],
++    ['diff-truncated', { diffTruncated: true }],
++    ['data-unavailable', { checks: null }],
++  ];
++
++  it.each(cases)('%s', (blocker, over) => {
++    const r = autoMergeReport(facts(over));
++    expect(r.would).toBe(false);
++    expect(r.blockers).toContain(blocker);
++  });
++
++  it('dependency-manifest: package.json or a lockfile under autoMerge.paths ["**"] (inv-42)', () => {
++    const config = { policy: { autoMerge: { apps: null, paths: ['**'], maxLines: 500, require: [] } } };
++    for (const file of ['package.json', 'pnpm-lock.yaml', 'apps/web/package.json', 'go.sum', 'requirements-dev.txt']) {
++      const r = autoMergeReport(facts({ config, pr: { files: ['src/a.ts', file], additions: 3, deletions: 1 } }));
++      expect(r).toEqual({ would: false, blockers: ['dependency-manifest'] });
++    }
++    expect(autoMergeReport(facts({ config, pr: { files: ['src/a.ts'], additions: 3, deletions: 1 } })).would).toBe(
++      true,
++    );
++  });
++
++  it('the manifest list is the never-auto-merge class, so the two cannot drift', () => {
++    expect(DEPENDENCY_MANIFEST_PATHS).toBe(NEVER_AUTO_MERGE_PATHS['dependency-manifest']);
++    expect(dependencyManifestHits(['a/Cargo.lock', 'docs/package.json.md', 'x.gemspec'])).toEqual([
++      'a/Cargo.lock',
++      'x.gemspec',
++    ]);
++  });
++
++  it('every blocker of the contract has a case here', () => {
++    expect(new Set([...cases.map(([b]) => b), 'dependency-manifest'])).toEqual(new Set(AUTO_MERGE_BLOCKERS));
++  });
++
++  it('lists every blocker that applies, in contract order', () => {
++    const r = autoMergeReport(
++      facts({
++        origin: 'agent',
++        isRun: false,
++        diffTruncated: true,
++        checks: [],
++        tier: { tier: 'full-review', reasons: ['no-checks'] },
++      }),
++    );
++    expect(r.blockers).toEqual([
++      'not-approve-merge',
++      'required-status-missing',
++      'verify-not-pass',
++      'coverage-unknown',
++      'agent-raised',
++      'not-a-run',
++      'diff-truncated',
++    ]);
++  });
++
++  it('(bb) AGENTS.md under autoMerge.paths ["**"]: full review from the tier, not-approve-merge here', () => {
++    const config = { policy: { autoMerge: { apps: ['web'], paths: ['**'], maxLines: 50, require: [] } } };
++    const r = autoMergeReport(
++      facts({
++        config,
++        pr: { files: ['AGENTS.md'], additions: 1, deletions: 0 },
++        tier: { tier: 'full-review', reasons: ['never-auto-merge-path'] },
++      }),
++    );
++    expect(r).toEqual({ would: false, blockers: ['not-approve-merge'] });
++  });
++
++  it('apps omitted (null) is every app, as the spec reads it', () => {
++    const config = { policy: { autoMerge: { apps: null, paths: ['docs/**'], maxLines: 50, require: [] } } };
++    expect(autoMergeReport(facts({ config, app: 'anything' })).would).toBe(true);
++  });
++
++  it.each([
++    ['no config', { config: null }],
++    ['no pull request', { pr: null }],
++    ['an unsafe path', { pr: { files: ['../etc/passwd'], additions: 1, deletions: 0 } }],
++    ['lines but no files', { pr: { files: [], additions: 3, deletions: 0 } }],
++    ['a negative count', { pr: { files: ['docs/a.md'], additions: -5, deletions: 6 } }],
++    ['an unknown status', { checks: withCheck('ci/test', 'skipped') }],
++    [
++      'a bad policy',
++      { config: { policy: { autoMerge: { apps: null, paths: ['**'], maxLines: Number.NaN, require: [] } } } },
++    ],
++  ] as [string, Partial<AutoMergeInput>][])('missing or bad facts block: %s', (_n, over) => {
++    expect(autoMergeReport(facts(over)).blockers).toContain('data-unavailable');
++  });
++});
++
++describe('inv-46: a change no test ran is never "would auto-merge" (built in, listed in require or not)', () => {
++  it.each([null, 'pending', 'neutral', 'failure', 'garbage'])('diff-coverage %s blocks', (status) => {
++    const r = autoMergeReport(facts({ checks: withCheck(DIFF_COVERAGE_STATUS, status) }));
++    expect(r.would).toBe(false);
++    expect(r.blockers).toContain(status === null ? 'coverage-unknown' : 'coverage-red');
++  });
++
++  it('a clash (two diff-coverage entries) is green only if both are', () => {
++    const checks = [...GREEN, { name: DIFF_COVERAGE_STATUS, status: 'failure' }];
++    expect(autoMergeReport(facts({ checks })).blockers).toContain('coverage-red');
++    expect(
++      namedStatus(
++        [
++          { name: 'a', status: 'success' },
++          { name: 'a', status: 'success' },
++        ],
++        'a',
++      ),
++    ).toBe('green');
++  });
++});
++
++describe('inv-42: a model can raise a change to more review, never lower it', () => {
++  const VERIFY_OUTCOMES = [null, 'success', ...CHECK_STATUSES.filter((s) => s !== 'success'), 'garbage'] as const;
++
++  /** Fixed facts to sweep over: every combination of a few flags that block or not. */
++  function* factSets(): Generator<Partial<AutoMergeInput>> {
++    for (const tier of ['approve-merge', 'full-review'] as const)
++      for (const coverage of [null, 'success', 'failure'] as const)
++        for (const health of [null, 'success', 'failure'] as const)
++          for (const origin of ['person', 'agent'] as const)
++            for (const file of ['docs/a.md', 'src/a.ts', 'package.json']) {
++              let checks = withCheck(DIFF_COVERAGE_STATUS, coverage);
++              checks = checks.filter((c) => c.name !== CODE_HEALTH_STATUS);
++              if (health) checks.push({ name: CODE_HEALTH_STATUS, status: health });
++              yield {
++                tier: { tier, reasons: tier === 'full-review' ? ['no-checks'] : [] },
++                origin,
++                checks,
++                pr: { files: [file], additions: 1, deletions: 1 },
++              };
++            }
++  }
++
++  it('for fixed facts, every verify outcome gives a blocker set that holds the "pass" set', () => {
++    let n = 0;
++    for (const f of factSets()) {
++      const base = f.checks ?? [];
++      const at = (v: (typeof VERIFY_OUTCOMES)[number]) =>
++        autoMergeReport(
++          facts({
++            ...f,
++            checks:
++              v === null
++                ? base.filter((c) => c.name !== VERIFY_STATUS_CONTEXT)
++                : [...base.filter((c) => c.name !== VERIFY_STATUS_CONTEXT), { name: VERIFY_STATUS_CONTEXT, status: v }],
++          }),
++        );
++      const pass = new Set(at('success').blockers);
++      for (const v of VERIFY_OUTCOMES) {
++        const r = at(v);
++        for (const b of pass) expect(r.blockers).toContain(b);
++        if (v !== 'success') expect(r.would).toBe(false);
++        n++;
++      }
++    }
++    expect(n).toBeGreaterThan(300);
++  });
++
++  it('a full-review tier is never reported as would, whatever the statuses say', () => {
++    for (const f of factSets()) {
++      if (f.tier?.tier !== 'full-review') continue;
++      expect(autoMergeReport(facts(f)).would).toBe(false);
++    }
++  });
++
++  it('a green status outside require (a vendor approval) removes no blocker', () => {
++    const extra = [
++      { name: 'vendor/ai-review', status: 'success' },
++      { name: 'factory/review-slot', status: 'success' },
++      { name: 'coverage', status: 'success' },
++    ];
++    for (const f of factSets()) {
++      const before = autoMergeReport(facts(f)).blockers;
++      const after = autoMergeReport(facts({ ...f, checks: [...(f.checks ?? []), ...extra] })).blockers;
++      expect(after).toEqual(before);
++    }
++  });
++
++  it('a missing verify status blocks', () => {
++    expect(autoMergeReport(facts({ checks: withCheck(VERIFY_STATUS_CONTEXT, null) })).blockers).toEqual([
++      'verify-not-pass',
++    ]);
++  });
++});
+diff --git a/core/packages/code-health/src/automerge.ts b/core/packages/code-health/src/automerge.ts
+new file mode 100644
+index 0000000..5915bb4
+--- /dev/null
++++ b/core/packages/code-health/src/automerge.ts
+@@ -0,0 +1,129 @@
++// "Would auto-merge": the report-only evaluation of plan-v0.5 3.6. Pure; it decides nothing.
++//
++// Inputs are service-computed facts (the pull request, its checks, the Policy, the tier the
++// service already chose, the item's origin, run or session) plus one model output: the
++// `factory/verify` status. Invariant 42, "a model can raise a change to more review, never lower
++// it", holds by construction:
++// - the report takes the tier as given and never computes one, so nothing here can lower it;
++// - a full-review tier always blocks (`not-approve-merge`);
++// - every status is read as "green only if every entry of that name is `success`", so a model's
++//   verdict (or any other status) can add a blocker and remove none; a green status the Policy
++//   does not list (a vendor's approval) is never read at all.
++// Missing or unreadable facts add `data-unavailable` and are otherwise read as the worst case.
++import { CHECK_STATUSES, type CheckStatus, matchAny, pathSegments, VERIFY_STATUS_CONTEXT } from '@asf/api';
++import {
++  AUTO_MERGE_BLOCKERS,
++  type AutoMergeBlocker,
++  type AutoMergeReport,
++  DEPENDENCY_MANIFEST_PATHS,
++  DIFF_COVERAGE_STATUS,
++  type EffectiveAutoMerge,
++  type ItemOrigin,
++  type TierDecision,
++} from './proposed-contract.js';
++
++/** The pull request facts the report reads (a subset of `Pr`, as the tier's `TierPr`). */
++export interface AutoMergePr {
++  files: readonly string[];
++  additions: number;
++  deletions: number;
++}
++
++export interface AutoMergeInput {
++  app: string;
++  /** Null when the pull request could not be read. */
++  pr: AutoMergePr | null;
++  /** Checks and statuses on the head, merged; null when they could not be read. */
++  checks: readonly { name: string; status: string }[] | null;
++  /** The Policy to judge by (only `policy.autoMerge` is read); null when none could be read. */
++  config: { policy: { autoMerge: EffectiveAutoMerge | null } } | null;
++  diffTruncated: boolean;
++  /** The tier the service chose for this head (v0.1's tier function). Taken as given. */
++  tier: TierDecision;
++  origin: ItemOrigin;
++  /** False for a session pull request: only runs are evaluated. */
++  isRun: boolean;
++}
++
++/** Changed files that are dependency manifests or lockfiles (the `dependency-manifest` blocker). */
++export function dependencyManifestHits(files: readonly string[]): string[] {
++  return files.filter((f) => matchAny(DEPENDENCY_MANIFEST_PATHS, f));
++}
++
++function isCheckStatus(s: string): s is CheckStatus {
++  return (CHECK_STATUSES as readonly string[]).includes(s);
++}
++
++/**
++ * The state of one named status: `missing` when no entry has the name; `green` only when every
++ * entry with the name is `success` (a clash of two entries is green only if both are).
++ */
++export function namedStatus(
++  checks: readonly { name: string; status: string }[],
++  name: string,
++): 'missing' | 'green' | 'not-green' {
++  const found = checks.filter((c) => c.name === name);
++  if (found.length === 0) return 'missing';
++  return found.every((c) => c.status === 'success') ? 'green' : 'not-green';
++}
++
++function validPolicy(p: EffectiveAutoMerge): boolean {
++  return (
++    Number.isSafeInteger(p.maxLines) &&
++    p.maxLines >= 0 &&
++    Array.isArray(p.paths) &&
++    Array.isArray(p.require) &&
++    (p.apps === null || Array.isArray(p.apps))
++  );
++}
++
++export function autoMergeReport(i: AutoMergeInput): AutoMergeReport {
++  const b = new Set<AutoMergeBlocker>();
++  const policy = i.config?.policy.autoMerge ?? null;
++  if (!i.config) b.add('data-unavailable');
++  if (!policy) b.add('no-auto-merge-tier');
++  else if (!validPolicy(policy)) b.add('data-unavailable');
++
++  if (i.tier.tier !== 'approve-merge' || i.tier.reasons.length > 0) b.add('not-approve-merge');
++
++  if (policy && policy.apps !== null && !policy.apps.includes(i.app)) b.add('app-not-listed');
++
++  if (!i.pr) {
++    b.add('data-unavailable');
++  } else {
++    const lines = i.pr.additions + i.pr.deletions;
++    if (!Number.isSafeInteger(lines) || lines < 0 || i.pr.additions < 0 || i.pr.deletions < 0) {
++      b.add('data-unavailable');
++    } else if (policy && lines > policy.maxLines) {
++      b.add('too-many-lines');
++    }
++    if ((i.pr.files.length === 0 && lines !== 0) || i.pr.files.some((f) => pathSegments(f) === null)) {
++      b.add('data-unavailable');
++    }
++    if (policy && i.pr.files.some((f) => !matchAny(policy.paths, f))) b.add('path-outside');
++    if (dependencyManifestHits(i.pr.files).length > 0) b.add('dependency-manifest');
++  }
++
++  // Unreadable checks are read as none at all (worst case) and flagged.
++  const checks = i.checks ?? [];
++  if (!i.checks) b.add('data-unavailable');
++  if (checks.some((c) => !isCheckStatus(c.status))) b.add('data-unavailable');
++
++  for (const name of policy?.require ?? []) {
++    const s = namedStatus(checks, name);
++    if (s === 'missing') b.add('required-status-missing');
++    else if (s === 'not-green') b.add('required-status-not-green');
++  }
++  // Built in, listed in `require` or not (plan-v0.5 3.5, 3.6).
++  if (namedStatus(checks, VERIFY_STATUS_CONTEXT) !== 'green') b.add('verify-not-pass');
++  const coverage = namedStatus(checks, DIFF_COVERAGE_STATUS);
++  if (coverage === 'missing') b.add('coverage-unknown');
++  else if (coverage === 'not-green') b.add('coverage-red');
++
++  if (i.origin !== 'person') b.add('agent-raised');
++  if (!i.isRun) b.add('not-a-run');
++  if (i.diffTruncated) b.add('diff-truncated');
++
++  const blockers = AUTO_MERGE_BLOCKERS.filter((x) => b.has(x));
++  return { would: blockers.length === 0, blockers };
++}
+diff --git a/core/packages/code-health/src/fixtures/biome-2.6.9.json b/core/packages/code-health/src/fixtures/biome-2.6.9.json
+new file mode 100644
+index 0000000..273b084
+--- /dev/null
++++ b/core/packages/code-health/src/fixtures/biome-2.6.9.json
+@@ -0,0 +1,224 @@
++{
++  "summary": {
++    "changed": 0,
++    "unchanged": 4,
++    "matches": 0,
++    "duration": 0,
++    "errors": 3,
++    "warnings": 7,
++    "infos": 0,
++    "skipped": 0,
++    "suggestedFixesSkipped": 0,
++    "diagnosticsNotPrinted": 0,
++    "scannerDuration": 0
++  },
++  "diagnostics": [
++    {
++      "severity": "warning",
++      "message": "This is an unexpected use of the debugger statement.",
++      "category": "lint/suspicious/noDebugger",
++      "location": {
++        "path": "src/a.ts",
++        "start": {
++          "line": 1,
++          "column": 1
++        },
++        "end": {
++          "line": 1,
++          "column": 10
++        }
++      },
++      "advices": []
++    },
++    {
++      "severity": "warning",
++      "message": "Unexpected any. Specify a different type.",
++      "category": "lint/suspicious/noExplicitAny",
++      "location": {
++        "path": "src/a.ts",
++        "start": {
++          "line": 2,
++          "column": 8
++        },
++        "end": {
++          "line": 2,
++          "column": 11
++        }
++      },
++      "advices": []
++    },
++    {
++      "severity": "warning",
++      "message": "Excessive complexity of 6 detected (max: 1).",
++      "category": "lint/complexity/noExcessiveCognitiveComplexity",
++      "location": {
++        "path": "src/a.ts",
++        "start": {
++          "line": 5,
++          "column": 10
++        },
++        "end": {
++          "line": 5,
++          "column": 11
++        }
++      },
++      "advices": []
++    },
++    {
++      "severity": "warning",
++      "message": "This let declares a variable that is only assigned once.",
++      "category": "lint/style/useConst",
++      "location": {
++        "path": "src/a.ts",
++        "start": {
++          "line": 2,
++          "column": 1
++        },
++        "end": {
++          "line": 2,
++          "column": 4
++        }
++      },
++      "advices": [
++        {
++          "start": {
++            "line": 2,
++            "column": 5
++          },
++          "end": {
++            "line": 2,
++            "column": 6
++          },
++          "text": "Safe fix: Use const instead."
++        }
++      ]
++    },
++    {
++      "severity": "warning",
++      "message": "This variable a is unused.",
++      "category": "lint/correctness/noUnusedVariables",
++      "location": {
++        "path": "src/a.ts",
++        "start": {
++          "line": 2,
++          "column": 5
++        },
++        "end": {
++          "line": 2,
++          "column": 6
++        }
++      },
++      "advices": []
++    },
++    {
++      "severity": "warning",
++      "message": "This function f is unused.",
++      "category": "lint/correctness/noUnusedVariables",
++      "location": {
++        "path": "src/a.ts",
++        "start": {
++          "line": 5,
++          "column": 10
++        },
++        "end": {
++          "line": 5,
++          "column": 11
++        }
++      },
++      "advices": []
++    },
++    {
++      "severity": "warning",
++      "message": "This is an unexpected use of the debugger statement.",
++      "category": "lint/suspicious/noDebugger",
++      "location": {
++        "path": "sub/b.ts",
++        "start": {
++          "line": 1,
++          "column": 1
++        },
++        "end": {
++          "line": 1,
++          "column": 10
++        }
++      },
++      "advices": []
++    },
++    {
++      "severity": "error",
++      "message": "Expected an identifier, an array pattern, or an object pattern but instead found '='.",
++      "category": "parse",
++      "location": {
++        "path": "src/broken.ts",
++        "start": {
++          "line": 1,
++          "column": 7
++        },
++        "end": {
++          "line": 1,
++          "column": 8
++        }
++      },
++      "advices": [
++        {
++          "start": {
++            "line": 1,
++            "column": 7
++          },
++          "end": {
++            "line": 1,
++            "column": 8
++          },
++          "text": "Expected an identifier, an array pattern, or an object pattern here."
++        }
++      ]
++    },
++    {
++      "severity": "error",
++      "message": "expected `,` but instead found `;`",
++      "category": "parse",
++      "location": {
++        "path": "src/broken.ts",
++        "start": {
++          "line": 1,
++          "column": 9
++        },
++        "end": {
++          "line": 1,
++          "column": 10
++        }
++      },
++      "advices": []
++    },
++    {
++      "severity": "error",
++      "message": "Expected an identifier, an array pattern, or an object pattern but instead found '='.",
++      "category": "parse",
++      "location": {
++        "path": "src/broken.ts",
++        "start": {
++          "line": 1,
++          "column": 7
++        },
++        "end": {
++          "line": 1,
++          "column": 8
++        }
++      },
++      "advices": [
++        {
++          "start": {
++            "line": 1,
++            "column": 7
++          },
++          "end": {
++            "line": 1,
++            "column": 8
++          },
++          "text": "Expected an identifier, an array pattern, or an object pattern here."
++        }
++      ]
++    }
++  ],
++  "command": "lint"
++}
+diff --git a/core/packages/code-health/src/fixtures/jscpd-5.4.3.json b/core/packages/code-health/src/fixtures/jscpd-5.4.3.json
+new file mode 100644
+index 0000000..b4b1b88
+--- /dev/null
++++ b/core/packages/code-health/src/fixtures/jscpd-5.4.3.json
+@@ -0,0 +1,83 @@
++{
++  "duplicates": [
++    {
++      "firstFile": {
++        "end": 13,
++        "endLoc": {
++          "column": 1,
++          "line": 13,
++          "position": 257
++        },
++        "name": "src/a.ts",
++        "start": 1,
++        "startLoc": {
++          "column": 23,
++          "line": 1,
++          "position": 23
++        }
++      },
++      "format": "typescript",
++      "fragment": "export function compute(items: number[]): number {\n  let total = 0;\n  for (const item of items) {\n    if (item > 10) {\n      total += item * 2;\n    } else if (item > 5) {\n      total += item + 3;\n    } else {\n      total -= item;\n    }\n  }\n  return total;\n}",
++      "isNew": false,
++      "kind": "exact",
++      "lines": 13,
++      "secondFile": {
++        "end": 13,
++        "endLoc": {
++          "column": 1,
++          "line": 13,
++          "position": 255
++        },
++        "name": "src/b.ts",
++        "start": 1,
++        "startLoc": {
++          "column": 21,
++          "line": 1,
++          "position": 21
++        }
++      },
++      "tokens": 64
++    }
++  ],
++  "statistics": {
++    "detectionDate": "2026-12-01T02:33:04.314Z",
++    "formats": {
++      "javascript": {
++        "clones": 0,
++        "duplicatedLines": 0,
++        "duplicatedTokens": 0,
++        "lines": 13,
++        "newClones": 0,
++        "newDuplicatedLines": 0,
++        "percentage": 0.0,
++        "percentageTokens": 0.0,
++        "sources": 1,
++        "tokens": 70
++      },
++      "typescript": {
++        "clones": 1,
++        "duplicatedLines": 13,
++        "duplicatedTokens": 64,
++        "lines": 26,
++        "newClones": 0,
++        "newDuplicatedLines": 0,
++        "percentage": 50.0,
++        "percentageTokens": 47.76119402985074,
++        "sources": 2,
++        "tokens": 134
++      }
++    },
++    "total": {
++      "clones": 1,
++      "duplicatedLines": 13,
++      "duplicatedTokens": 64,
++      "lines": 39,
++      "newClones": 0,
++      "newDuplicatedLines": 0,
++      "percentage": 33.33333333333333,
++      "percentageTokens": 31.372549019607842,
++      "sources": 3,
++      "tokens": 204
++    }
++  }
++}
+diff --git a/core/packages/code-health/src/index.ts b/core/packages/code-health/src/index.ts
+new file mode 100644
+index 0000000..8e2dff7
+--- /dev/null
++++ b/core/packages/code-health/src/index.ts
+@@ -0,0 +1,6 @@
++// @asf/code-health: the v0.5 gates' code-health pieces (plan-v0.5 3.4, 3.6; code health §1, §2).
++// - `ratchet/`: the comparison step the `code-health` CI job runs (inv-44).
++// - `autoMergeReport`: "would auto-merge", report only (inv-42, inv-46's built-in coverage rule).
++export * from './automerge.js';
++export * from './proposed-contract.js';
++export * from './ratchet/index.js';
+diff --git a/core/packages/code-health/src/interplay.test.ts b/core/packages/code-health/src/interplay.test.ts
+new file mode 100644
+index 0000000..c812254
+--- /dev/null
++++ b/core/packages/code-health/src/interplay.test.ts
+@@ -0,0 +1,90 @@
++// The ratchet and the report together: what CI's `code-health` says flows into "would
++// auto-merge" only as a status, and a dependency manifest blocks however green the gate is.
++import { mkdtempSync, rmSync } from 'node:fs';
++import { tmpdir } from 'node:os';
++import { join } from 'node:path';
++import { VERIFY_STATUS_CONTEXT } from '@asf/api';
++import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
++import { autoMergeReport } from './automerge.js';
++import { CODE_HEALTH_STATUS, DIFF_COVERAGE_STATUS } from './proposed-contract.js';
++import { runRatchet } from './ratchet/run.js';
++import { type FakeTools, writeFakeTools } from './testing/fakes.js';
++import { type FileSpec, TestRepo } from './testing/repo.js';
++
++let tools: FakeTools;
++let dir: string;
++let repo: TestRepo;
++
++beforeAll(() => {
++  dir = mkdtempSync(join(tmpdir(), 'ch-interplay-'));
++  tools = writeFakeTools(join(dir, 'tools'));
++});
++afterAll(() => rmSync(dir, { recursive: true, force: true }));
++beforeEach(() => {
++  repo?.cleanup();
++  repo = new TestRepo();
++  repo.commit({
++    '.github/code-health/ratchet.json': JSON.stringify({
++      version: 1,
++      tools: [{ id: 'biome' }, { id: 'biome-suppressions' }],
++    }),
++    '.github/code-health/biome.json': '{}',
++    'package.json': '{"name":"app"}\n',
++    'src/a.ts': 'WARN(noAny)\n',
++    'docs/guide.md': '# guide\n',
++  });
++});
++
++/** Runs the gate on a change and evaluates the report the service would record for it. */
++async function evaluate(files: Record<string, FileSpec>, paths: string[]) {
++  repo.branch('pr');
++  repo.commit(files);
++  const changed = repo.git('diff', '--name-only', 'main...pr').split('\n').filter(Boolean);
++  const gate = await runRatchet({ repo: repo.dir, base: 'main', head: 'pr', bins: tools, workDir: dir });
++  const checks = [
++    { name: CODE_HEALTH_STATUS, status: gate.verdict === 'green' ? 'success' : 'failure' },
++    { name: DIFF_COVERAGE_STATUS, status: 'success' },
++    { name: VERIFY_STATUS_CONTEXT, status: 'success' },
++  ];
++  const report = autoMergeReport({
++    app: 'web',
++    pr: { files: changed, additions: 1, deletions: 1 },
++    checks,
++    config: { policy: { autoMerge: { apps: ['web'], paths, maxLines: 100, require: [CODE_HEALTH_STATUS] } } },
++    diffTruncated: false,
++    // The tier is the service's (v0.1's function); taken as approve-merge here to isolate the report.
++    tier: { tier: 'approve-merge', reasons: [] },
++    origin: 'person',
++    isRun: true,
++  });
++  return { gate, report };
++}
++
++describe('code-health and would-auto-merge', () => {
++  it('a docs change: the gate is green and it would auto-merge', async () => {
++    const { gate, report } = await evaluate({ 'docs/guide.md': '# guide\n\nmore\n' }, ['docs/**']);
++    expect(gate.verdict).toBe('green');
++    expect(report).toEqual({ would: true, blockers: [] });
++  });
++
++  it('a dependency added in package.json: the gate is green (it moves no count), the report still blocks', async () => {
++    const { gate, report } = await evaluate(
++      { 'package.json': '{"name":"app","dependencies":{"left-pad":"1.3.0"}}\n' },
++      ['**'],
++    );
++    expect(gate.verdict).toBe('green');
++    expect(report).toEqual({ would: false, blockers: ['dependency-manifest'] });
++  });
++
++  it('a package.json edit that hides findings: the gate is red too', async () => {
++    const { gate, report } = await evaluate({ 'package.json': '{"name":"app","fakeIgnore":["src/a.ts"]}\n' }, ['**']);
++    expect(gate.failures.map((f) => f.code)).toContain('head-files-hide');
++    expect(report.blockers).toEqual(['required-status-not-green', 'dependency-manifest']);
++  });
++
++  it('a new warning: red gate, required-status-not-green', async () => {
++    const { gate, report } = await evaluate({ 'src/b.ts': 'WARN(noAny)\n' }, ['**']);
++    expect(gate.verdict).toBe('red');
++    expect(report.blockers).toEqual(['required-status-not-green']);
++  });
++});
+diff --git a/core/packages/code-health/src/proposed-contract.ts b/core/packages/code-health/src/proposed-contract.ts
+new file mode 100644
+index 0000000..c1f9c6c
+--- /dev/null
++++ b/core/packages/code-health/src/proposed-contract.ts
+@@ -0,0 +1,78 @@
++// Contract pieces that plan-v0.5 §5 puts in `@asf/api` and `service/src/context.ts` (wave V5-0).
++// They do not exist there yet, so this build-ahead package defines them locally. The coordinator
++// moves them at V5-0 (the exact diff is in `core/.build/requests/ahead-v05-health.md`); this file
++// then re-exports from `@asf/api` and the rest of the package is unchanged.
++import { NEVER_AUTO_MERGE_PATHS, type Tier, type TierReason } from '@asf/api';
++
++/** api `states.ts`: the name of the ratchet's check run (code health §2). */
++export const CODE_HEALTH_STATUS = 'code-health' as const;
++
++/** api `states.ts`: the status the diff-coverage job posts (plan-v0.5 3.5). */
++export const DIFF_COVERAGE_STATUS = 'diff-coverage' as const;
++
++/**
++ * api `states.ts`: report only. A constant with no config or flag behind it (plan-v0.5 3.6,
++ * inv-43): nothing in the factory reads it to decide a merge.
++ */
++export const AUTO_MERGE_MODE = 'report-only' as const;
++
++/** api `states.ts`: who created a work item (plan-v0.5 §6 `work_items.origin`). */
++export const ITEM_ORIGINS = ['person', 'agent'] as const;
++export type ItemOrigin = (typeof ITEM_ORIGINS)[number];
++
++/**
++ * api `states.ts`: why a change would not auto-merge. Ordered as `autoMergeReport` checks; the
++ * report lists every one that applies, in this order.
++ */
++export const AUTO_MERGE_BLOCKERS = [
++  'no-auto-merge-tier',
++  'not-approve-merge',
++  'app-not-listed',
++  'path-outside',
++  'too-many-lines',
++  'required-status-missing',
++  'required-status-not-green',
++  'verify-not-pass',
++  'coverage-unknown',
++  'coverage-red',
++  'dependency-manifest',
++  'agent-raised',
++  'not-a-run',
++  'diff-truncated',
++  'data-unavailable',
++] as const;
++export type AutoMergeBlocker = (typeof AUTO_MERGE_BLOCKERS)[number];
++
++/**
++ * api `paths.ts`: dependency manifests and lockfiles. Security allows them to auto-merge only on
++ * the `dependency-update` and `security-update` triggers, which do not exist yet, so the
++ * `dependency-manifest` blocker is unconditional (plan-v0.5 3.6).
++ *
++ * It is the very list `NEVER_AUTO_MERGE_PATHS['dependency-manifest']` already holds, so the two
++ * cannot drift. Note: the plan says v0.1's never-auto-merge list leaves manifests out; the built
++ * v0.1 list holds them, so a manifest change is already full review by the tier. The blocker is
++ * reported independently of the tier, so it still shows (and still blocks) if a later rung moves
++ * manifests out of the never-auto-merge list for the update triggers.
++ */
++export const DEPENDENCY_MANIFEST_PATHS: readonly string[] = NEVER_AUTO_MERGE_PATHS['dependency-manifest'];
++
++/** api `config.ts`: `EffectivePolicy.autoMerge` (plan-v0.5 §5). */
++export interface EffectiveAutoMerge {
++  /** App names. Null: the field was omitted, which the spec reads as every app. */
++  apps: string[] | null;
++  paths: string[];
++  maxLines: number;
++  require: string[];
++}
++
++/** service `context.ts`: the result of `Gates.autoMergeReport`. `would` holds only with no blocker. */
++export interface AutoMergeReport {
++  would: boolean;
++  blockers: AutoMergeBlocker[];
++}
++
++/** service `context.ts` (exists today): the tier decision. Mirrored here to keep this package below the service. */
++export interface TierDecision {
++  tier: Tier;
++  reasons: TierReason[];
++}
+diff --git a/core/packages/code-health/src/ratchet/biome.ts b/core/packages/code-health/src/ratchet/biome.ts
+new file mode 100644
+index 0000000..c6b4c15
+--- /dev/null
++++ b/core/packages/code-health/src/ratchet/biome.ts
+@@ -0,0 +1,136 @@
++// Biome adapters (plan-v0.5 3.4 step 2: "Biome (warnings and suppressions)"). Pure parts only:
++// the argv, the JSON-reporter parser, the suppression counter. Running them is `run.ts`.
++//
++// Format recorded from Biome 2.6.9 (`biome lint --reporter=json`, see the fixture
++// `fixtures/biome-2.6.9.json`): `{summary: {errors, warnings, infos, skipped,
++// diagnosticsNotPrinted, ...}, diagnostics: [{severity, category, location: {path}}], command}`.
++// The reporter is marked experimental by Biome, so the parser is strict: any other shape is
++// `tool-unparsable`, which is red.
++import type { ToolOutcome } from './types.js';
++
++/** Categories that mean the tool itself failed, not the code. */
++const TOOL_ERROR_CATEGORY = /^(configuration|internalError|flags|args|io|vcs)(\/|$)/;
++/** Rule keys must be plain: they are printed in the job summary. */
++const RULE_KEY = /^[A-Za-z0-9_./:@-]{1,128}$/;
++
++/**
++ * The argv for one Biome run on `tree` (absolute; also the cwd). `configDir` is the merge base's
++ * `.github/code-health/` copy, outside every tree; `--config-path` turns Biome's own config
++ * discovery off. Biome resolves `vcs.root` from the config's folder, so the tree is passed as the
++ * VCS root: its (overlaid) `.gitignore` and `.ignore` files are the ones read.
++ */
++export function biomeArgs(configDir: string, tree: string): string[] {
++  return [
++    'lint',
++    `--config-path=${configDir}`,
++    `--vcs-root=${tree}`,
++    '--reporter=json',
++    '--max-diagnostics=none',
++    '--colors=off',
++    '.',
++  ];
++}
++
++function isRecord(v: unknown): v is Record<string, unknown> {
++  return typeof v === 'object' && v !== null && !Array.isArray(v);
++}
++
++function nonNegInt(v: unknown): v is number {
++  return typeof v === 'number' && Number.isSafeInteger(v) && v >= 0;
++}
++
++/**
++ * Counts per diagnostic category: every lint rule, `parse` (a head that breaks a file's syntax
++ * hides that file's warnings, so a parse error is counted like a rule), and any other code
++ * category. Plus `summary/skipped`: files Biome skipped. A tool-level category is `tool-error`.
++ */
++export function parseBiomeJson(stdout: string): ToolOutcome {
++  let raw: unknown;
++  try {
++    raw = JSON.parse(stdout);
++  } catch {
++    return { ok: false, failure: 'tool-unparsable', detail: 'not JSON' };
++  }
++  if (!isRecord(raw) || !isRecord(raw.summary) || !Array.isArray(raw.diagnostics)) {
++    return { ok: false, failure: 'tool-unparsable', detail: 'unexpected shape' };
++  }
++  const s = raw.summary;
++  if (![s.errors, s.warnings, s.infos, s.skipped, s.diagnosticsNotPrinted].every(nonNegInt)) {
++    return { ok: false, failure: 'tool-unparsable', detail: 'unexpected summary' };
++  }
++  // Every diagnostic must be listed, or the per-rule counts are short.
++  if (s.diagnosticsNotPrinted !== 0)
++    return { ok: false, failure: 'tool-unparsable', detail: 'diagnostics not printed' };
++  const counts = new Map<string, number>();
++  for (const d of raw.diagnostics) {
++    if (!isRecord(d) || typeof d.category !== 'string' || typeof d.severity !== 'string') {
++      return { ok: false, failure: 'tool-unparsable', detail: 'unexpected diagnostic' };
++    }
++    if (TOOL_ERROR_CATEGORY.test(d.category)) return { ok: false, failure: 'tool-error', detail: 'tool diagnostic' };
++    const key = RULE_KEY.test(d.category) ? d.category : 'unnamed';
++    counts.set(key, (counts.get(key) ?? 0) + 1);
++  }
++  const listed = raw.diagnostics.length;
++  if (listed !== (s.errors as number) + (s.warnings as number) + (s.infos as number)) {
++    return { ok: false, failure: 'tool-unparsable', detail: 'summary does not match diagnostics' };
++  }
++  if ((s.skipped as number) > 0) counts.set('summary/skipped', s.skipped as number);
++  return { ok: true, counts };
++}
++
++// ---- suppressions ----
++
++/** The file types Biome handles; suppressions are counted in every tracked file of these. */
++export const BIOME_EXTENSIONS = [
++  'js',
++  'jsx',
++  'mjs',
++  'cjs',
++  'ts',
++  'tsx',
++  'mts',
++  'cts',
++  'json',
++  'jsonc',
++  'css',
++  'graphql',
++  'gql',
++  'html',
++  'vue',
++  'svelte',
++  'astro',
++  'grit',
++] as const;
++
++export function isBiomeFile(path: string): boolean {
++  const dot = path.lastIndexOf('.');
++  if (dot < 0 || dot < path.lastIndexOf('/')) return false;
++  return (BIOME_EXTENSIONS as readonly string[]).includes(path.slice(dot + 1).toLowerCase());
++}
++
++/**
++ * `biome-ignore`, `biome-ignore-all` and `biome-ignore-start`, each with its category
++ * (`lint/suspicious/noExplicitAny`, `lint`, `format`, with an optional `(value)`). `-end` closes a
++ * range and is not counted. Matched anywhere in the text, comment or not: both sides are read the
++ * same way, and a suppression Biome honours always matches.
++ */
++const SUPPRESSION = /biome-ignore(-all|-start|-end)?(?:[ \t]+([^\s:(]+)(?:\([^)\n]*\))?)?/g;
++
++/** Counts per suppressed category, keyed `suppression/<category>` (per rule, so swaps are seen). */
++export function countSuppressions(texts: Iterable<string>): Map<string, number> {
++  const counts = new Map<string, number>();
++  for (const text of texts) {
++    for (const m of text.matchAll(SUPPRESSION)) {
++      if (m[1] === '-end') continue;
++      const cat = m[2] && RULE_KEY.test(m[2]) ? m[2] : 'unnamed';
++      const key = `suppression/${cat}`;
++      counts.set(key, (counts.get(key) ?? 0) + 1);
++    }
++  }
++  return counts;
++}
++
++/** `biome --version` prints `Version: 2.6.9`. */
++export function biomeVersionMatches(stdout: string, pinned: string): boolean {
++  return stdout.trim() === `Version: ${pinned}`;
++}
+diff --git a/core/packages/code-health/src/ratchet/compare.test.ts b/core/packages/code-health/src/ratchet/compare.test.ts
+new file mode 100644
+index 0000000..f32b7ab
+--- /dev/null
++++ b/core/packages/code-health/src/ratchet/compare.test.ts
+@@ -0,0 +1,133 @@
++// The one rule and the fail rules of inv-44, as a pure table, plus the summary text.
++import { describe, expect, it } from 'vitest';
++import { compareRatchet } from './compare.js';
++import { renderSummary } from './summary.js';
++import type { ToolComparison, ToolOutcome } from './types.js';
++
++const ok = (o: Record<string, number>): ToolOutcome => ({ ok: true, counts: new Map(Object.entries(o)) });
++const tool = (base: ToolOutcome, head: ToolOutcome, extra: Partial<ToolComparison> = {}): ToolComparison => ({
++  tool: 'biome',
++  reportOnly: false,
++  base,
++  head,
++  headAsIs: null,
++  ...extra,
++});
++const cmp = (...tools: ToolComparison[]) =>
++  compareRatchet({ mergeBase: 'a'.repeat(40), head: 'b'.repeat(40), setup: [], tools });
++
++describe('compareRatchet', () => {
++  it.each([
++    ['equal', { r: 2 }, { r: 2 }, 'green'],
++    ['lower', { r: 2 }, { r: 1 }, 'green'],
++    ['to zero', { r: 2 }, {}, 'green'],
++    ['both empty', {}, {}, 'green'],
++    ['higher', { r: 2 }, { r: 3 }, 'red'],
++    ['new rule', {}, { r: 1 }, 'red'],
++    ['rule at 0 at the base', { r: 0 }, { r: 1 }, 'red'],
++    ['one down, one up', { r: 2, s: 1 }, { r: 1, s: 2 }, 'red'],
++  ] as const)('%s -> %s', (_n, base, head, verdict) => {
++    expect(cmp(tool(ok(base), ok(head))).verdict).toBe(verdict);
++  });
++
++  it('names each rising rule, up or new', () => {
++    const r = cmp(tool(ok({ r: 1, s: 4 }), ok({ r: 2, s: 3, t: 1 })));
++    expect(r.failures).toEqual([
++      { code: 'rule-up', tool: 'biome', rule: 'r', detail: '1 -> 2' },
++      { code: 'rule-new', tool: 'biome', rule: 't', detail: '0 -> 1' },
++    ]);
++    expect(r.rows.map((x) => [x.rule, x.verdict])).toEqual([
++      ['r', 'up'],
++      ['s', 'down'],
++      ['t', 'new'],
++    ]);
++  });
++
++  it.each([
++    'tool-crash',
++    'tool-timeout',
++    'tool-unparsable',
++    'tool-missing',
++    'tool-error',
++    'tool-version',
++    'tool-config-missing',
++  ] as const)('%s on either side is red', (failure) => {
++    const bad: ToolOutcome = { ok: false, failure, detail: 'x' };
++    expect(cmp(tool(bad, ok({}))).failures).toEqual([{ code: failure, tool: 'biome', side: 'base', detail: 'x' }]);
++    expect(cmp(tool(ok({}), bad)).failures).toEqual([{ code: failure, tool: 'biome', side: 'head', detail: 'x' }]);
++    expect(cmp(tool(ok({}), ok({}), { headAsIs: bad })).verdict).toBe('red');
++  });
++
++  it('a negative or fractional count is unparsable', () => {
++    expect(cmp(tool(ok({ r: -1 }), ok({}))).failures[0]?.code).toBe('tool-unparsable');
++    expect(cmp(tool(ok({}), ok({ r: 0.5 }))).failures[0]?.code).toBe('tool-unparsable');
++  });
++
++  it("the head's own protected files hiding findings is red; making more is not", () => {
++    const hide = cmp(tool(ok({ r: 2 }), ok({ r: 2 }), { headAsIs: ok({ r: 0 }) }));
++    expect(hide.failures).toEqual([
++      { code: 'head-files-hide', tool: 'biome', rule: 'r', side: 'head-as-is', detail: '2 -> 0' },
++    ]);
++    expect(cmp(tool(ok({ r: 2 }), ok({ r: 2 }), { headAsIs: ok({ r: 5 }) })).verdict).toBe('green');
++  });
++
++  it('a report-only tool never fails: rises and failures are notes', () => {
++    const r = cmp(
++      tool(ok({ r: 1 }), ok({ r: 9 }), { tool: 'jscpd', reportOnly: true }),
++      tool({ ok: false, failure: 'tool-crash', detail: 'x' }, ok({}), { tool: 'jscpd2', reportOnly: true }),
++    );
++    expect(r.verdict).toBe('green');
++    expect(r.notes.map((n) => n.code)).toEqual(['rule-up', 'tool-crash']);
++    expect(r.rows[0]).toMatchObject({ reportOnly: true, verdict: 'up' });
++  });
++
++  it('setup failures are red; no merge base is red; no tool is red', () => {
++    expect(compareRatchet({ mergeBase: null, head: null, setup: [], tools: [] }).failures.map((f) => f.code)).toEqual([
++      'no-base',
++    ]);
++    expect(
++      compareRatchet({ mergeBase: 'a', head: 'b', setup: [{ code: 'no-config' }], tools: [] }).failures.map(
++        (f) => f.code,
++      ),
++    ).toEqual(['no-config']);
++    expect(compareRatchet({ mergeBase: 'a', head: 'b', setup: [], tools: [] }).failures.map((f) => f.code)).toEqual([
++      'no-tools',
++    ]);
++  });
++});
++
++describe('renderSummary', () => {
++  it('prints base -> head per rule, the verdict and each failure', () => {
++    const text = renderSummary(
++      cmp(
++        tool(ok({ 'lint/a/b': 2, 'lint/c/d': 1 }), ok({ 'lint/a/b': 3 })),
++        tool(ok({}), ok({ 'clones/typescript': 1 }), { tool: 'jscpd', reportOnly: true }),
++      ),
++    );
++    expect(text).toBe(
++      [
++        '## code-health: fail',
++        '',
++        'Merge base `aaaaaaaaaaaa` → head `bbbbbbbbbbbb`.',
++        '',
++        '| Tool | Rule | Base | Head | |',
++        '|---|---|---:|---:|---|',
++        '| biome | `lint/a/b` | 2 | 3 | higher: fails |',
++        '| biome | `lint/c/d` | 1 | 0 | lower |',
++        '| jscpd | `clones/typescript` | 0 | 1 | new (report only) |',
++        '',
++        '**Fails:**',
++        '- rule-up · biome · lint/a/b: 2 -> 3',
++        '',
++        '**Report only (does not fail):**',
++        '- rule-new · jscpd · clones/typescript: 0 -> 1',
++        '',
++      ].join('\n'),
++    );
++  });
++
++  it('says so when nothing was found', () => {
++    expect(renderSummary(cmp(tool(ok({}), ok({}))))).toContain('## code-health: pass\n\nMerge base');
++    expect(renderSummary(cmp(tool(ok({}), ok({}))))).toContain('No findings on either side.');
++  });
++});
+diff --git a/core/packages/code-health/src/ratchet/compare.ts b/core/packages/code-health/src/ratchet/compare.ts
+new file mode 100644
+index 0000000..12a8560
+--- /dev/null
++++ b/core/packages/code-health/src/ratchet/compare.ts
+@@ -0,0 +1,107 @@
++// The one rule (code health §1): the count at the head may not exceed the count at the merge
++// base, per tool and per rule. Pure.
++//
++// Fail rules (inv-44), each red:
++// - a rule's head count above its base count (`rule-up`); a rule absent at the base counts 0, so a
++//   new rule above 0 is red (`rule-new`). Rules never net: one down and another up is red;
++// - any tool that produced no counts on any side (crash, timeout, unparsable output, a missing
++//   binary or config): no number is not a pass;
++// - no merge base, no or bad config at the merge base, no tool configured, an unsafe overlay;
++// - the head's own protected files (ignore files, manifests) lowering a rule against the head
++//   measured with the merge base's (`head-files-hide`).
++// Green: every rule equal or lower, which includes "nothing relevant changed".
++// A report-only tool's findings and failures go to `notes` and never make the job red.
++import type {
++  RatchetFailure,
++  RatchetResult,
++  RatchetRow,
++  RowVerdict,
++  RuleCounts,
++  ToolComparison,
++  ToolOutcome,
++} from './types.js';
++
++export interface CompareInput {
++  mergeBase: string | null;
++  head: string | null;
++  /** Failures found before any tool ran (no base, config, overlay). */
++  setup: readonly RatchetFailure[];
++  tools: readonly ToolComparison[];
++}
++
++function count(c: RuleCounts, rule: string): number {
++  return c.get(rule) ?? 0;
++}
++
++function validCounts(c: RuleCounts): boolean {
++  for (const v of c.values()) if (!Number.isSafeInteger(v) || v < 0) return false;
++  return true;
++}
++
++function outcomeFailure(tool: string, side: RatchetFailure['side'], o: ToolOutcome): RatchetFailure | null {
++  if (!o.ok) return { code: o.failure, tool, side, detail: o.detail };
++  if (!validCounts(o.counts)) return { code: 'tool-unparsable', tool, side, detail: 'invalid count' };
++  return null;
++}
++
++function verdictOf(base: number, head: number, atBase: boolean): RowVerdict {
++  if (head > base) return atBase ? 'up' : 'new';
++  return head < base ? 'down' : 'equal';
++}
++
++export function compareRatchet(i: CompareInput): RatchetResult {
++  const failures: RatchetFailure[] = [...i.setup];
++  const notes: RatchetFailure[] = [];
++  const rows: RatchetRow[] = [];
++  if (i.mergeBase === null && !failures.some((f) => f.code === 'no-base')) failures.push({ code: 'no-base' });
++  if (failures.length === 0 && i.tools.length === 0) failures.push({ code: 'no-tools' });
++
++  for (const t of [...i.tools].sort((a, b) => a.tool.localeCompare(b.tool))) {
++    const sink = t.reportOnly ? notes : failures;
++    const broken = [
++      outcomeFailure(t.tool, 'base', t.base),
++      outcomeFailure(t.tool, 'head', t.head),
++      t.headAsIs ? outcomeFailure(t.tool, 'head-as-is', t.headAsIs) : null,
++    ].filter((f): f is RatchetFailure => f !== null);
++    if (broken.length > 0) {
++      sink.push(...broken);
++      continue;
++    }
++    if (!t.base.ok || !t.head.ok) continue; // narrowed above; keeps the types honest
++
++    const base = t.base.counts;
++    const head = t.head.counts;
++    const rules = [...new Set([...base.keys(), ...head.keys()])].sort();
++    for (const rule of rules) {
++      const b = count(base, rule);
++      const h = count(head, rule);
++      if (b === 0 && h === 0) continue;
++      const verdict = verdictOf(b, h, base.has(rule) && b > 0);
++      rows.push({ tool: t.tool, rule, base: b, head: h, verdict, reportOnly: t.reportOnly });
++      if (verdict === 'up' || verdict === 'new') {
++        sink.push({ code: verdict === 'up' ? 'rule-up' : 'rule-new', tool: t.tool, rule, detail: `${b} -> ${h}` });
++      }
++    }
++
++    if (t.headAsIs?.ok) {
++      const asIs = t.headAsIs.counts;
++      const asIsRules = [...new Set([...head.keys(), ...asIs.keys()])].sort();
++      for (const rule of asIsRules) {
++        const h = count(head, rule);
++        const a = count(asIs, rule);
++        if (a < h) {
++          sink.push({ code: 'head-files-hide', tool: t.tool, rule, side: 'head-as-is', detail: `${h} -> ${a}` });
++        }
++      }
++    }
++  }
++
++  return {
++    verdict: failures.length === 0 ? 'green' : 'red',
++    mergeBase: i.mergeBase,
++    head: i.head,
++    rows,
++    failures,
++    notes,
++  };
++}
+diff --git a/core/packages/code-health/src/ratchet/config.ts b/core/packages/code-health/src/ratchet/config.ts
+new file mode 100644
+index 0000000..5c90c3f
+--- /dev/null
++++ b/core/packages/code-health/src/ratchet/config.ts
+@@ -0,0 +1,70 @@
++// The ratchet's own config, `.github/code-health/ratchet.json`, read from the merge base only
++// (never from the head under review). Strict: an unknown key, tool or duplicate is `bad-config`,
++// which is red. The tools' configs sit beside it (`biome.json`, `.jscpd.json`) and are passed by
++// explicit path, so nothing in the app's tree can move a limit (code health §1).
++
++/** Where every limit lives: an always-human path. */
++export const CONFIG_DIR = '.github/code-health';
++export const CONFIG_FILE = 'ratchet.json';
++
++/** Ring 0's adapters (plan-v0.5 3.4 step 2). */
++export const TOOL_IDS = ['biome', 'biome-suppressions', 'jscpd'] as const;
++export type ToolId = (typeof TOOL_IDS)[number];
++
++export interface ToolConfig {
++  id: ToolId;
++  /** Shown, never failing. */
++  reportOnly: boolean;
++  /** The pinned version the workflow installs; the adapter refuses another. Null: not checked. */
++  version: string | null;
++}
++
++export interface RatchetConfig {
++  version: 1;
++  tools: ToolConfig[];
++}
++
++export type ConfigResult = { ok: true; config: RatchetConfig } | { ok: false; detail: string };
++
++const VERSION = /^[0-9A-Za-z][0-9A-Za-z.+-]{0,63}$/;
++
++function isRecord(v: unknown): v is Record<string, unknown> {
++  return typeof v === 'object' && v !== null && !Array.isArray(v);
++}
++
++function onlyKeys(o: Record<string, unknown>, keys: readonly string[]): boolean {
++  return Object.keys(o).every((k) => keys.includes(k));
++}
++
++export function parseRatchetConfig(text: string): ConfigResult {
++  let raw: unknown;
++  try {
++    raw = JSON.parse(text);
++  } catch {
++    return { ok: false, detail: 'not JSON' };
++  }
++  if (!isRecord(raw) || !onlyKeys(raw, ['version', 'tools'])) return { ok: false, detail: 'unknown key' };
++  if (raw.version !== 1) return { ok: false, detail: 'version must be 1' };
++  if (!Array.isArray(raw.tools)) return { ok: false, detail: 'tools must be a list' };
++  const tools: ToolConfig[] = [];
++  for (const t of raw.tools) {
++    if (!isRecord(t) || !onlyKeys(t, ['id', 'reportOnly', 'version'])) return { ok: false, detail: 'bad tool entry' };
++    if (typeof t.id !== 'string' || !(TOOL_IDS as readonly string[]).includes(t.id)) {
++      return { ok: false, detail: 'unknown tool' };
++    }
++    if (tools.some((x) => x.id === t.id)) return { ok: false, detail: 'duplicate tool' };
++    if (t.reportOnly !== undefined && typeof t.reportOnly !== 'boolean') {
++      return { ok: false, detail: 'reportOnly must be true or false' };
++    }
++    if (t.version !== undefined && (typeof t.version !== 'string' || !VERSION.test(t.version))) {
++      return { ok: false, detail: 'bad version' };
++    }
++    tools.push({
++      id: t.id as ToolId,
++      reportOnly: t.reportOnly === true,
++      version: (t.version as string | undefined) ?? null,
++    });
++  }
++  if (tools.length === 0) return { ok: false, detail: 'no tool' };
++  return { ok: true, config: { version: 1, tools } };
++}
+diff --git a/core/packages/code-health/src/ratchet/git.ts b/core/packages/code-health/src/ratchet/git.ts
+new file mode 100644
+index 0000000..d30aaa0
+--- /dev/null
++++ b/core/packages/code-health/src/ratchet/git.ts
+@@ -0,0 +1,119 @@
++// The git steps of the ratchet: resolve the merge base, list trees, read the merge base's config,
++// and build the trees to measure as disposable worktrees. Hooks are off and pathspecs literal.
++import { mkdir, writeFile } from 'node:fs/promises';
++import { dirname, join } from 'node:path';
++import { type ProcResult, runProc } from './proc.js';
++import type { Tree, TreeEntry } from './protect.js';
++
++const SHA = /^[0-9a-f]{40}([0-9a-f]{24})?$/;
++
++function gitEnv(): NodeJS.ProcessEnv {
++  return { ...process.env, GIT_LITERAL_PATHSPECS: '1', GIT_TERMINAL_PROMPT: '0', GIT_OPTIONAL_LOCKS: '0' };
++}
++
++export function git(cwd: string, args: readonly string[]): Promise<ProcResult> {
++  return runProc('git', ['-c', 'core.hooksPath=/dev/null', '-c', 'core.fsmonitor=false', ...args], {
++    cwd,
++    env: gitEnv(),
++  });
++}
++
++async function gitOk(cwd: string, args: readonly string[]): Promise<string> {
++  const r = await git(cwd, args);
++  if (r.code !== 0) throw new Error(`git ${args[0]} failed (exit ${r.code ?? r.signal})`);
++  return r.stdout;
++}
++
++/** The commit a ref names, or null. */
++export async function resolveCommit(repo: string, ref: string): Promise<string | null> {
++  if (ref.startsWith('-')) return null;
++  const r = await git(repo, ['rev-parse', '--verify', '--quiet', '--end-of-options', `${ref}^{commit}`]);
++  const sha = r.stdout.trim();
++  return r.code === 0 && SHA.test(sha) ? sha : null;
++}
++
++/**
++ * The merge base of the protected base and the head: the commit the change branched from, never
++ * the base branch's tip. Null when there is none (unrelated histories, or a shallow clone that
++ * lacks it): the ratchet is then red.
++ */
++export async function mergeBase(repo: string, base: string, head: string): Promise<string | null> {
++  const r = await git(repo, ['merge-base', '--end-of-options', base, head]);
++  const sha = r.stdout.trim();
++  return r.code === 0 && SHA.test(sha) ? sha : null;
++}
++
++/** `git ls-tree -r` of a commit: every blob, symlink and gitlink with its mode and object id. */
++export async function listTree(repo: string, commit: string): Promise<Map<string, TreeEntry>> {
++  const out = await gitOk(repo, ['ls-tree', '-r', '-z', '--full-tree', commit]);
++  const tree = new Map<string, TreeEntry>();
++  for (const rec of out.split('\0')) {
++    if (rec === '') continue;
++    const tab = rec.indexOf('\t');
++    const [mode, , oid] = rec.slice(0, tab).split(' ');
++    if (tab < 0 || !mode || !oid) throw new Error('git ls-tree: unexpected output');
++    tree.set(rec.slice(tab + 1), { mode, oid });
++  }
++  return tree;
++}
++
++/** `git ls-files -s` of a worktree (its index after stripping and the overlay). */
++export async function listIndex(worktree: string): Promise<Map<string, TreeEntry>> {
++  const out = await gitOk(worktree, ['ls-files', '-s', '-z']);
++  const tree = new Map<string, TreeEntry>();
++  for (const rec of out.split('\0')) {
++    if (rec === '') continue;
++    const tab = rec.indexOf('\t');
++    const [mode, oid] = rec.slice(0, tab).split(' ');
++    if (tab < 0 || !mode || !oid) throw new Error('git ls-files: unexpected output');
++    tree.set(rec.slice(tab + 1), { mode, oid });
++  }
++  return tree;
++}
++
++/**
++ * Writes the merge base's regular files under `prefix` into `dest` (the tools' config, copied out
++ * of every tree so no tree can shadow it). Symlinks and gitlinks are skipped. Returns the paths
++ * written, relative to `prefix`.
++ */
++export async function copyPrefix(repo: string, commit: string, tree: Tree, prefix: string, dest: string) {
++  const written: string[] = [];
++  for (const [path, e] of tree) {
++    if (!path.startsWith(prefix) || (e.mode !== '100644' && e.mode !== '100755')) continue;
++    const rel = path.slice(prefix.length);
++    if (rel.split('/').some((s) => s === '' || s === '.' || s === '..')) continue;
++    const r = await runProc('git', ['cat-file', 'blob', e.oid], { cwd: repo, env: gitEnv() });
++    if (r.code !== 0) throw new Error(`git cat-file failed for ${commit}`);
++    const target = join(dest, rel);
++    await mkdir(dirname(target), { recursive: true });
++    await writeFile(target, r.stdout, { mode: 0o600 });
++    written.push(rel);
++  }
++  return written.sort();
++}
++
++export async function addWorktree(repo: string, dir: string, commit: string): Promise<void> {
++  await gitOk(repo, ['worktree', 'add', '--detach', '--quiet', dir, commit]);
++}
++
++export async function removeWorktree(repo: string, dir: string): Promise<void> {
++  await git(repo, ['worktree', 'remove', '--force', dir]);
++}
++
++export async function pruneWorktrees(repo: string): Promise<void> {
++  await git(repo, ['worktree', 'prune']);
++}
++
++/** Deletes paths from a worktree and its index. Listed paths only, so no parent is a symlink. */
++export async function removePaths(worktree: string, paths: readonly string[]): Promise<void> {
++  for (let i = 0; i < paths.length; i += 500) {
++    await gitOk(worktree, ['rm', '-r', '-q', '-f', '--ignore-unmatch', '--', ...paths.slice(i, i + 500)]);
++  }
++}
++
++/** Checks paths out of `commit` into a worktree. Git refuses to write beyond a symlink. */
++export async function checkoutPaths(worktree: string, commit: string, paths: readonly string[]): Promise<void> {
++  for (let i = 0; i < paths.length; i += 500) {
++    await gitOk(worktree, ['checkout', commit, '--', ...paths.slice(i, i + 500)]);
++  }
++}
+diff --git a/core/packages/code-health/src/ratchet/index.ts b/core/packages/code-health/src/ratchet/index.ts
+new file mode 100644
+index 0000000..0899029
+--- /dev/null
++++ b/core/packages/code-health/src/ratchet/index.ts
+@@ -0,0 +1,16 @@
++// The code-health ratchet: Node built-ins only, so the CI template can bundle it as compare.mjs.
++export * from './biome.js';
++export * from './compare.js';
++export * from './config.js';
++export * from './jscpd.js';
++export * from './protect.js';
++export {
++  adaptersFor,
++  type RunOptions,
++  runRatchet,
++  type ToolAdapter,
++  type ToolBins,
++  type ToolRunContext,
++} from './run.js';
++export * from './summary.js';
++export * from './types.js';
+diff --git a/core/packages/code-health/src/ratchet/jscpd.ts b/core/packages/code-health/src/ratchet/jscpd.ts
+new file mode 100644
+index 0000000..c499c92
+--- /dev/null
++++ b/core/packages/code-health/src/ratchet/jscpd.ts
+@@ -0,0 +1,56 @@
++// jscpd adapter (code health §1 "New clones"; plan-v0.5 3.4 step 2). Pure parts only.
++//
++// Format recorded from jscpd 5.4.3 (MIT), `--reporters json --output <dir>` writes
++// `<dir>/jscpd-report.json` (fixture `fixtures/jscpd-5.4.3.json`): `{duplicates: [...],
++// statistics: {formats: {<format>: {clones, ...}}, total: {clones, ...}}}`. Counted per format
++// (`clones/<format>`), so clones moved from one language to another are seen.
++// The semantic mode embeds code locally or through an API (code health §1); it is never passed.
++import type { ToolOutcome } from './types.js';
++
++export const JSCPD_REPORT = 'jscpd-report.json';
++
++const FORMAT = /^[a-z0-9_+#.-]{1,64}$/;
++
++export function jscpdArgs(configFile: string, outDir: string): string[] {
++  return ['--config', configFile, '--reporters', 'json', '--output', outDir, '--no-colors', '.'];
++}
++
++function isRecord(v: unknown): v is Record<string, unknown> {
++  return typeof v === 'object' && v !== null && !Array.isArray(v);
++}
++
++function nonNegInt(v: unknown): v is number {
++  return typeof v === 'number' && Number.isSafeInteger(v) && v >= 0;
++}
++
++export function parseJscpdReport(text: string): ToolOutcome {
++  let raw: unknown;
++  try {
++    raw = JSON.parse(text);
++  } catch {
++    return { ok: false, failure: 'tool-unparsable', detail: 'not JSON' };
++  }
++  if (!isRecord(raw) || !isRecord(raw.statistics) || !Array.isArray(raw.duplicates)) {
++    return { ok: false, failure: 'tool-unparsable', detail: 'unexpected shape' };
++  }
++  const { formats, total } = raw.statistics;
++  if (!isRecord(formats) || !isRecord(total) || !nonNegInt(total.clones)) {
++    return { ok: false, failure: 'tool-unparsable', detail: 'unexpected statistics' };
++  }
++  const counts = new Map<string, number>();
++  let sum = 0;
++  for (const [format, stats] of Object.entries(formats)) {
++    if (!FORMAT.test(format) || !isRecord(stats) || !nonNegInt(stats.clones)) {
++      return { ok: false, failure: 'tool-unparsable', detail: 'unexpected format entry' };
++    }
++    sum += stats.clones;
++    if (stats.clones > 0) counts.set(`clones/${format}`, stats.clones);
++  }
++  if (sum !== total.clones) return { ok: false, failure: 'tool-unparsable', detail: 'formats do not add up' };
++  return { ok: true, counts };
++}
++
++/** `jscpd --version` prints `jscpd 5.4.3`. */
++export function jscpdVersionMatches(stdout: string, pinned: string): boolean {
++  return stdout.trim() === `jscpd ${pinned}`;
++}
+diff --git a/core/packages/code-health/src/ratchet/main.test.ts b/core/packages/code-health/src/ratchet/main.test.ts
+new file mode 100644
+index 0000000..9af1e68
+--- /dev/null
++++ b/core/packages/code-health/src/ratchet/main.test.ts
+@@ -0,0 +1,74 @@
++// The command line the workflow calls: exit codes and the job summary.
++import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
++import { tmpdir } from 'node:os';
++import { join } from 'node:path';
++import { afterEach, beforeEach, describe, expect, it } from 'vitest';
++import { writeFakeTools } from '../testing/fakes.js';
++import { TestRepo } from '../testing/repo.js';
++import { main } from './main.js';
++
++let repo: TestRepo;
++let dir: string;
++
++beforeEach(() => {
++  repo = new TestRepo();
++  dir = mkdtempSync(join(tmpdir(), 'ch-main-'));
++  repo.commit({
++    '.github/code-health/ratchet.json': JSON.stringify({ version: 1, tools: [{ id: 'biome' }] }),
++    '.github/code-health/biome.json': '{}',
++    'src/a.ts': 'WARN(noAny)\n',
++  });
++});
++afterEach(() => {
++  repo.cleanup();
++  rmSync(dir, { recursive: true, force: true });
++});
++
++async function call(args: string[], env: NodeJS.ProcessEnv = {}) {
++  let out = '';
++  let err = '';
++  const code = await main(args, { stdout: (s) => (out += s), stderr: (s) => (err += s), env });
++  return { code, out, err };
++}
++
++describe('compare (main)', () => {
++  it('exit 0 on pass, 1 on fail, and appends the summary to $GITHUB_STEP_SUMMARY', async () => {
++    const { biome } = writeFakeTools(join(dir, 'tools'));
++    repo.branch('pr');
++    const head = repo.commit({ 'src/b.ts': 'x\n' });
++    const summary = join(dir, 'summary.md');
++    const pass = await call(['--repo', repo.dir, '--base', 'main', '--head', head, '--biome', biome], {
++      GITHUB_STEP_SUMMARY: summary,
++    });
++    expect(pass.code).toBe(0);
++    expect(pass.out).toContain('## code-health: pass');
++
++    const head2 = repo.commit({ 'src/b.ts': 'WARN(noAny)\n' });
++    const fail = await call(['--repo', repo.dir, '--base', 'main', '--head', head2, '--biome', biome], {
++      GITHUB_STEP_SUMMARY: summary,
++    });
++    expect(fail.code).toBe(1);
++    expect(fail.out).toContain('| biome | `lint/fake/noAny` | 1 | 2 | higher: fails |');
++    const written = readFileSync(summary, 'utf8');
++    expect(written).toContain('## code-health: pass');
++    expect(written).toContain('## code-health: fail');
++  });
++
++  it('a configured tool with no binary fails (exit 1), it does not pass', async () => {
++    repo.branch('pr');
++    const head = repo.commit({ 'src/b.ts': 'x\n' });
++    const r = await call(['--repo', repo.dir, '--base', 'main', '--head', head]);
++    expect(r.code).toBe(1);
++    expect(r.out).toContain('tool-missing');
++  });
++
++  it.each([
++    [['--head', 'x']],
++    [['--base', 'x']],
++    [['--base', 'x', '--head', 'y', '--exempt', 'src']],
++    [['--base', 'x', '--head', 'y', 'extra']],
++    [['--base', 'x', '--head', 'y', '--timeout-minutes', '0']],
++  ])('bad arguments exit 2: %j', async (args) => {
++    expect((await call(args)).code).toBe(2);
++  });
++});
+diff --git a/core/packages/code-health/src/ratchet/main.ts b/core/packages/code-health/src/ratchet/main.ts
+new file mode 100644
+index 0000000..34233b6
+--- /dev/null
++++ b/core/packages/code-health/src/ratchet/main.ts
+@@ -0,0 +1,79 @@
++// Command line of the comparison step, as the `code-health` workflow calls it:
++//
++//   node compare.mjs --base <base sha> --head <head sha> [--repo .] [--biome <bin>] [--jscpd <bin>]
++//                    [--timeout-minutes 10]
++//
++// Prints the summary to stdout and appends it to $GITHUB_STEP_SUMMARY when set. Exit 0 pass,
++// 1 fail, 2 bad arguments. The workflow passes the pull request's base and head SHAs; the tools'
++// binaries are the ones it installed at pinned versions.
++import { appendFile } from 'node:fs/promises';
++import { resolve } from 'node:path';
++import { pathToFileURL } from 'node:url';
++import { parseArgs } from 'node:util';
++import { runRatchet } from './run.js';
++import { renderSummary } from './summary.js';
++
++export interface MainIo {
++  stdout: (s: string) => void;
++  stderr: (s: string) => void;
++  env: NodeJS.ProcessEnv;
++}
++
++export async function main(argv: readonly string[], io: MainIo): Promise<number> {
++  let values: Record<string, string | undefined>;
++  try {
++    ({ values } = parseArgs({
++      args: [...argv],
++      options: {
++        repo: { type: 'string' },
++        base: { type: 'string' },
++        head: { type: 'string' },
++        biome: { type: 'string' },
++        jscpd: { type: 'string' },
++        'timeout-minutes': { type: 'string' },
++      },
++      strict: true,
++      allowPositionals: false,
++    }));
++  } catch {
++    io.stderr('usage: compare --base <sha> --head <sha> [--repo <dir>] [--biome <bin>] [--jscpd <bin>]\n');
++    return 2;
++  }
++  if (!values.base || !values.head) {
++    io.stderr('compare: --base and --head are required\n');
++    return 2;
++  }
++  const minutes = values['timeout-minutes'] === undefined ? 10 : Number(values['timeout-minutes']);
++  if (!Number.isSafeInteger(minutes) || minutes < 1 || minutes > 120) {
++    io.stderr('compare: --timeout-minutes must be 1 to 120\n');
++    return 2;
++  }
++  const r = await runRatchet({
++    repo: resolve(values.repo ?? '.'),
++    base: values.base,
++    head: values.head,
++    bins: { biome: values.biome, jscpd: values.jscpd },
++    timeoutMs: minutes * 60_000,
++  });
++  const text = renderSummary(r);
++  io.stdout(`${text}\n`);
++  const summaryFile = io.env.GITHUB_STEP_SUMMARY;
++  if (summaryFile) await appendFile(summaryFile, `${text}\n`);
++  return r.verdict === 'green' ? 0 : 1;
++}
++
++if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
++  main(process.argv.slice(2), {
++    stdout: (s) => process.stdout.write(s),
++    stderr: (s) => process.stderr.write(s),
++    env: process.env,
++  }).then(
++    (code) => {
++      process.exitCode = code;
++    },
++    () => {
++      process.stderr.write('compare: internal error\n');
++      process.exitCode = 1;
++    },
++  );
++}
+diff --git a/core/packages/code-health/src/ratchet/parsers.test.ts b/core/packages/code-health/src/ratchet/parsers.test.ts
+new file mode 100644
+index 0000000..1554a0f
+--- /dev/null
++++ b/core/packages/code-health/src/ratchet/parsers.test.ts
+@@ -0,0 +1,235 @@
++// The ratchet's pure parts: config, adapters' parsers (against recorded real output), the
++// suppression counter, the protected-file plan. Plus the import rule of `ratchet/`.
++import { readdirSync, readFileSync } from 'node:fs';
++import { join } from 'node:path';
++import { fileURLToPath } from 'node:url';
++import { describe, expect, it } from 'vitest';
++import { biomeArgs, biomeVersionMatches, countSuppressions, isBiomeFile, parseBiomeJson } from './biome.js';
++import { parseRatchetConfig } from './config.js';
++import { jscpdArgs, jscpdVersionMatches, parseJscpdReport } from './jscpd.js';
++import { isProtected, isStripped, overlayPlan, strippedPaths, type Tree } from './protect.js';
++
++const FIXTURES = fileURLToPath(new URL('../fixtures/', import.meta.url));
++const fixture = (name: string) => readFileSync(join(FIXTURES, name), 'utf8');
++
++describe('parseRatchetConfig', () => {
++  it('reads tools, report-only and pins', () => {
++    const r = parseRatchetConfig(
++      JSON.stringify({
++        version: 1,
++        tools: [
++          { id: 'biome', version: '2.6.9' },
++          { id: 'jscpd', reportOnly: true },
++        ],
++      }),
++    );
++    expect(r).toEqual({
++      ok: true,
++      config: {
++        version: 1,
++        tools: [
++          { id: 'biome', reportOnly: false, version: '2.6.9' },
++          { id: 'jscpd', reportOnly: true, version: null },
++        ],
++      },
++    });
++  });
++
++  it.each([
++    ['not JSON', '{'],
++    ['unknown key', '{"version":1,"tools":[{"id":"biome"}],"limits":{}}'],
++    ['version must be 1', '{"version":2,"tools":[{"id":"biome"}]}'],
++    ['tools must be a list', '{"version":1,"tools":{}}'],
++    ['unknown tool', '{"version":1,"tools":[{"id":"eslint"}]}'],
++    ['duplicate tool', '{"version":1,"tools":[{"id":"biome"},{"id":"biome"}]}'],
++    ['bad tool entry', '{"version":1,"tools":[{"id":"biome","exempt":["src"]}]}'],
++    ['reportOnly must be true or false', '{"version":1,"tools":[{"id":"biome","reportOnly":"yes"}]}'],
++    ['bad version', '{"version":1,"tools":[{"id":"biome","version":"^2"}]}'],
++    ['no tool', '{"version":1,"tools":[]}'],
++  ])('refuses: %s', (detail, text) => {
++    expect(parseRatchetConfig(text)).toEqual({ ok: false, detail });
++  });
++});
++
++describe('Biome adapter', () => {
++  it('parses the recorded Biome 2.6.9 output per rule, parse errors included', () => {
++    const r = parseBiomeJson(fixture('biome-2.6.9.json'));
++    expect(r.ok && Object.fromEntries(r.counts)).toEqual({
++      'lint/suspicious/noDebugger': 2,
++      'lint/suspicious/noExplicitAny': 1,
++      'lint/complexity/noExcessiveCognitiveComplexity': 1,
++      'lint/style/useConst': 1,
++      'lint/correctness/noUnusedVariables': 2,
++      parse: 3,
++    });
++  });
++
++  const base = () => JSON.parse(fixture('biome-2.6.9.json')) as Record<string, Record<string, unknown> & unknown[]>;
++
++  it.each([
++    ['not JSON', () => 'lint ━━ Some errors were emitted', 'tool-unparsable'],
++    ['no diagnostics', () => JSON.stringify({ summary: base().summary }), 'tool-unparsable'],
++    [
++      'diagnostics not printed',
++      () => JSON.stringify({ ...base(), summary: { ...base().summary, diagnosticsNotPrinted: 4 } }),
++      'tool-unparsable',
++    ],
++    [
++      'summary that does not add up',
++      () => JSON.stringify({ ...base(), summary: { ...base().summary, warnings: 99 } }),
++      'tool-unparsable',
++    ],
++    [
++      'a tool-level diagnostic',
++      () =>
++        JSON.stringify({
++          summary: { errors: 1, warnings: 0, infos: 0, skipped: 0, diagnosticsNotPrinted: 0 },
++          diagnostics: [{ severity: 'error', category: 'configuration' }],
++        }),
++      'tool-error',
++    ],
++    [
++      'an internal error',
++      () =>
++        JSON.stringify({
++          summary: { errors: 1, warnings: 0, infos: 0, skipped: 0, diagnosticsNotPrinted: 0 },
++          diagnostics: [{ severity: 'error', category: 'internalError/fs' }],
++        }),
++      'tool-error',
++    ],
++  ])('fails closed on %s', (_n, make, failure) => {
++    const r = parseBiomeJson(make());
++    expect(r.ok).toBe(false);
++    expect(!r.ok && r.failure).toBe(failure);
++  });
++
++  it('counts skipped files, and an unprintable category under one key', () => {
++    const r = parseBiomeJson(
++      JSON.stringify({
++        summary: { errors: 0, warnings: 1, infos: 0, skipped: 2, diagnosticsNotPrinted: 0 },
++        diagnostics: [{ severity: 'warning', category: 'lint/x|y`z' }],
++      }),
++    );
++    expect(r.ok && Object.fromEntries(r.counts)).toEqual({ unnamed: 1, 'summary/skipped': 2 });
++  });
++
++  it('argv: explicit config, the tree as VCS root, every diagnostic, JSON', () => {
++    expect(biomeArgs('/w/config', '/w/head')).toEqual([
++      'lint',
++      '--config-path=/w/config',
++      '--vcs-root=/w/head',
++      '--reporter=json',
++      '--max-diagnostics=none',
++      '--colors=off',
++      '.',
++    ]);
++    expect(biomeVersionMatches('Version: 2.6.9\n', '2.6.9')).toBe(true);
++    expect(biomeVersionMatches('Version: 2.6.90\n', '2.6.9')).toBe(false);
++  });
++
++  it('counts suppressions per category; -end and prose without a category count apart', () => {
++    const counts = countSuppressions([
++      '// biome-ignore lint/suspicious/noExplicitAny: legacy\nconst a: any = 1;\n',
++      '/* biome-ignore lint/suspicious/noExplicitAny: x */ {/** biome-ignore-all lint: generated */}',
++      '// biome-ignore-start lint/style/useConst: a\n// biome-ignore-end lint/style/useConst: a\n',
++      '// biome-ignore lint/style/useNamingConvention(foo): x\n// biome-ignore format: table',
++      'biome-ignore',
++    ]);
++    expect(Object.fromEntries(counts)).toEqual({
++      'suppression/lint/suspicious/noExplicitAny': 2,
++      'suppression/lint': 1,
++      'suppression/lint/style/useConst': 1,
++      'suppression/lint/style/useNamingConvention': 1,
++      'suppression/format': 1,
++      'suppression/unnamed': 1,
++    });
++  });
++
++  it('suppressions are read in the file types Biome handles', () => {
++    expect(['a.ts', 'b/c.TSX', 'd.json', 'e.vue', 'f.css'].every(isBiomeFile)).toBe(true);
++    expect(['a.md', 'Makefile', 'x.ts/README', 'a.tsx.bak'].some(isBiomeFile)).toBe(false);
++  });
++});
++
++describe('jscpd adapter', () => {
++  it('parses the recorded jscpd 5.4.3 report per format', () => {
++    const r = parseJscpdReport(fixture('jscpd-5.4.3.json'));
++    expect(r.ok && Object.fromEntries(r.counts)).toEqual({ 'clones/typescript': 1 });
++  });
++
++  it.each([
++    ['not JSON', '{'],
++    ['no statistics', '{"duplicates":[]}'],
++    [
++      'formats that do not add up',
++      '{"duplicates":[],"statistics":{"formats":{"ts":{"clones":1}},"total":{"clones":2}}}',
++    ],
++    ['a bad format name', '{"duplicates":[],"statistics":{"formats":{"T S":{"clones":1}},"total":{"clones":1}}}'],
++    ['a negative count', '{"duplicates":[],"statistics":{"formats":{"ts":{"clones":-1}},"total":{"clones":-1}}}'],
++  ])('fails closed on %s', (_n, text) => {
++    const r = parseJscpdReport(text);
++    expect(!r.ok && r.failure).toBe('tool-unparsable');
++  });
++
++  it('argv: explicit config and output, JSON; never the semantic mode', () => {
++    const args = jscpdArgs('/w/config/.jscpd.json', '/w/out');
++    expect(args).toEqual([
++      '--config',
++      '/w/config/.jscpd.json',
++      '--reporters',
++      'json',
++      '--output',
++      '/w/out',
++      '--no-colors',
++      '.',
++    ]);
++    expect(args.some((a) => a.includes('semantic'))).toBe(false);
++    expect(jscpdVersionMatches('jscpd 5.4.3\n', '5.4.3')).toBe(true);
++  });
++});
++
++describe('protected and stripped files', () => {
++  const t = (o: Record<string, string>): Tree =>
++    new Map(Object.entries(o).map(([p, oid]) => [p, { mode: oid === 'link' ? '120000' : '100644', oid }]));
++
++  it('classifies', () => {
++    expect(['biome.json', 'a/b/biome.jsonc', '.jscpd.json', '.github/code-health/x.json'].every(isStripped)).toBe(true);
++    expect(['.gitignore', 'a/.gitignore', 'a/.ignore', 'package.json', 'pkg/package.json'].every(isProtected)).toBe(
++      true,
++    );
++    expect(['src/a.ts', '.github/workflows/x.yml', 'gitignore'].some((p) => isStripped(p) || isProtected(p))).toBe(
++      false,
++    );
++    expect(strippedPaths(t({ 'biome.json': '1', 'src/a.ts': '2', '.github/code-health/ratchet.json': '3' }))).toEqual([
++      '.github/code-health/ratchet.json',
++      'biome.json',
++    ]);
++  });
++
++  it('restores changed or deleted protected files, removes added ones, leaves the rest', () => {
++    const base = t({ '.gitignore': 'g1', 'package.json': 'p1', 'a/.gitignore': 'n1', 'src/x.ts': 'x1' });
++    const head = t({ '.gitignore': 'g2', 'package.json': 'p1', 'b/.ignore': 'i1', 'src/x.ts': 'x2' });
++    expect(overlayPlan(base, head)).toEqual({
++      restore: ['.gitignore', 'a/.gitignore'],
++      remove: ['b/.ignore'],
++      unsafe: [],
++    });
++    expect(overlayPlan(base, base)).toEqual({ restore: [], remove: [], unsafe: [] });
++  });
++
++  it('a restore under a path the head made a file or symlink is unsafe', () => {
++    const base = t({ 'sub/.gitignore': 'g', 'sub/x.ts': 'x' });
++    expect(overlayPlan(base, t({ sub: 'link' })).unsafe).toEqual(['sub/.gitignore']);
++    expect(overlayPlan(base, t({ sub: 'file' })).unsafe).toEqual(['sub/.gitignore']);
++  });
++});
++
++describe('ratchet/ imports Node built-ins and its own files only (it is bundled as compare.mjs)', () => {
++  const dir = fileURLToPath(new URL('.', import.meta.url));
++  const files = readdirSync(dir).filter((f) => f.endsWith('.ts') && !f.endsWith('.test.ts'));
++  it.each(files)('%s', (f) => {
++    const text = readFileSync(join(dir, f), 'utf8');
++    const specs = [...text.matchAll(/from '([^']+)'/g)].map((m) => m[1] ?? '');
++    expect(specs.filter((s) => !s.startsWith('node:') && !s.startsWith('./'))).toEqual([]);
++  });
++});
+diff --git a/core/packages/code-health/src/ratchet/proc.ts b/core/packages/code-health/src/ratchet/proc.ts
+new file mode 100644
+index 0000000..6166503
+--- /dev/null
++++ b/core/packages/code-health/src/ratchet/proc.ts
+@@ -0,0 +1,55 @@
++// One child process, captured. No shell: argv only.
++import { execFile } from 'node:child_process';
++
++export interface ProcResult {
++  /** Exit code, or null when the process did not exit by itself. */
++  code: number | null;
++  signal: string | null;
++  timedOut: boolean;
++  /** The binary could not be started (not found, not executable). */
++  notFound: boolean;
++  stdout: string;
++  stderr: string;
++}
++
++export interface ProcOptions {
++  cwd: string;
++  env?: NodeJS.ProcessEnv;
++  timeoutMs?: number;
++}
++
++const MAX_BUFFER = 512 * 1024 * 1024;
++
++export function runProc(file: string, args: readonly string[], o: ProcOptions): Promise<ProcResult> {
++  return new Promise((resolve) => {
++    execFile(
++      file,
++      args,
++      {
++        cwd: o.cwd,
++        env: o.env ?? process.env,
++        timeout: o.timeoutMs ?? 0,
++        killSignal: 'SIGKILL',
++        maxBuffer: MAX_BUFFER,
++        encoding: 'utf8',
++        windowsHide: true,
++      },
++      (err, stdout, stderr) => {
++        if (!err) {
++          resolve({ code: 0, signal: null, timedOut: false, notFound: false, stdout, stderr });
++          return;
++        }
++        const e = err as NodeJS.ErrnoException & { code?: number | string; killed?: boolean; signal?: string | null };
++        const notFound = e.code === 'ENOENT' || e.code === 'EACCES';
++        resolve({
++          code: typeof e.code === 'number' ? e.code : null,
++          signal: e.signal ?? null,
++          timedOut: e.killed === true && (o.timeoutMs ?? 0) > 0,
++          notFound,
++          stdout: stdout ?? '',
++          stderr: stderr ?? '',
++        });
++      },
++    );
++  });
++}
+diff --git a/core/packages/code-health/src/ratchet/protect.ts b/core/packages/code-health/src/ratchet/protect.ts
+new file mode 100644
+index 0000000..bf7a884
+--- /dev/null
++++ b/core/packages/code-health/src/ratchet/protect.ts
+@@ -0,0 +1,103 @@
++// Which files of the tree under measurement may change a count without changing code, and what
++// to do with them. Pure: it works on `git ls-tree` listings (path -> mode and object id).
++//
++// - **Stripped** (removed from every tree before any tool runs): the tools' own config files at
++//   any depth and the ratchet's config folder. The tools get the merge base's config by explicit
++//   path, so a nested or edited config in the head can move nothing ("discovery off", code
++//   health §1), whether or not the tool can switch its discovery off.
++// - **Protected** (in the head, replaced by the merge base's version, or removed when the merge
++//   base has none): ignore files and manifests, which tools read to choose files and settings
++//   (`.gitignore`, a tool's ignore file, `package.json`). So a head cannot hide files from the
++//   count (plan-v0.5 3.4 step 2: "the ignore files from the merge base").
++
++/** A `git ls-tree -r` entry. */
++export interface TreeEntry {
++  mode: string;
++  oid: string;
++}
++export type Tree = ReadonlyMap<string, TreeEntry>;
++
++export const STRIPPED_NAMES = ['biome.json', 'biome.jsonc', '.biome.json', '.biome.jsonc', '.jscpd.json'] as const;
++export const STRIPPED_PREFIX = '.github/code-health/';
++
++export const PROTECTED_NAMES = [
++  '.gitignore',
++  '.ignore',
++  '.gitattributes',
++  '.eslintignore',
++  '.prettierignore',
++  '.jscpdignore',
++  '.editorconfig',
++  'package.json',
++] as const;
++
++const SYMLINK = '120000';
++const GITLINK = '160000';
++
++function basename(path: string): string {
++  const i = path.lastIndexOf('/');
++  return i < 0 ? path : path.slice(i + 1);
++}
++
++export function isStripped(path: string): boolean {
++  return path.startsWith(STRIPPED_PREFIX) || (STRIPPED_NAMES as readonly string[]).includes(basename(path));
++}
++
++export function isProtected(path: string): boolean {
++  return !isStripped(path) && (PROTECTED_NAMES as readonly string[]).includes(basename(path));
++}
++
++/** Paths to delete from a tree before measuring it. */
++export function strippedPaths(tree: Tree): string[] {
++  return [...tree.entries()]
++    .filter(([p, e]) => e.mode !== GITLINK && isStripped(p))
++    .map(([p]) => p)
++    .sort();
++}
++
++export interface OverlayPlan {
++  /** Protected paths to check out from the merge base into the head tree. */
++  restore: string[];
++  /** Protected paths only the head has: deleted from the head tree. */
++  remove: string[];
++  /**
++   * Restore paths whose parent is not a folder in the head (a file or symlink stands there).
++   * Writing them could leave the tree; the ratchet is red instead.
++   */
++  unsafe: string[];
++}
++
++function ancestors(path: string): string[] {
++  const segs = path.split('/');
++  const out: string[] = [];
++  for (let i = 1; i < segs.length; i++) out.push(segs.slice(0, i).join('/'));
++  return out;
++}
++
++/** How to give the head tree the merge base's protected files. Empty when the head changed none. */
++export function overlayPlan(base: Tree, head: Tree): OverlayPlan {
++  const restore: string[] = [];
++  const remove: string[] = [];
++  const unsafe: string[] = [];
++  for (const [path, b] of base) {
++    if (b.mode === GITLINK || !isProtected(path)) continue;
++    const h = head.get(path);
++    if (h && h.mode === b.mode && h.oid === b.oid) continue;
++    if (ancestors(path).some((a) => head.has(a))) unsafe.push(path);
++    else restore.push(path);
++  }
++  for (const [path, h] of head) {
++    if (h.mode === GITLINK || !isProtected(path) || base.has(path)) continue;
++    remove.push(path);
++  }
++  return { restore: restore.sort(), remove: remove.sort(), unsafe: unsafe.sort() };
++}
++
++export function overlayChanges(plan: OverlayPlan): boolean {
++  return plan.restore.length + plan.remove.length + plan.unsafe.length > 0;
++}
++
++/** True for a symlink entry: never read as a source file. */
++export function isSymlink(e: TreeEntry): boolean {
++  return e.mode === SYMLINK;
++}
+diff --git a/core/packages/code-health/src/ratchet/real-biome.test.ts b/core/packages/code-health/src/ratchet/real-biome.test.ts
+new file mode 100644
+index 0000000..46ed0f2
+--- /dev/null
++++ b/core/packages/code-health/src/ratchet/real-biome.test.ts
+@@ -0,0 +1,122 @@
++// inv-44 with the real Biome (the workspace's pinned 2.6.9), on fixture repos: the parts a fake
++// cannot prove (its JSON reporter, its .gitignore handling inside a git worktree, discovery of a
++// nested config, a config outside the tree). Skips if the workspace has no Biome binary.
++import { existsSync, mkdtempSync, rmSync } from 'node:fs';
++import { tmpdir } from 'node:os';
++import { join } from 'node:path';
++import { fileURLToPath } from 'node:url';
++import { afterEach, beforeEach, describe, expect, it } from 'vitest';
++import { type FileSpec, TestRepo } from '../testing/repo.js';
++import { runRatchet } from './run.js';
++import type { RatchetFailure, RatchetResult } from './types.js';
++
++const BIOME = fileURLToPath(new URL('../../../../node_modules/.bin/biome', import.meta.url));
++
++const CONFIG = JSON.stringify({
++  root: true,
++  vcs: { enabled: true, clientKind: 'git', useIgnoreFile: true },
++  files: { ignoreUnknown: true },
++  linter: { enabled: true, rules: { suspicious: { noDebugger: 'warn' } } },
++});
++
++const BASE: Record<string, FileSpec> = {
++  '.github/code-health/ratchet.json': JSON.stringify({
++    version: 1,
++    tools: [{ id: 'biome', version: '2.6.9' }, { id: 'biome-suppressions' }],
++  }),
++  '.github/code-health/biome.json': CONFIG,
++  '.gitignore': 'dist/\n',
++  'package.json': '{"name":"app","private":true}\n',
++  'src/a.js': 'export function a() {\n  debugger;\n  debugger;\n}\n',
++  'src/b.js': 'export const b = 1;\n',
++};
++
++let repo: TestRepo;
++let work: string;
++
++beforeEach(() => {
++  repo = new TestRepo();
++  work = mkdtempSync(join(tmpdir(), 'ch-work-'));
++  repo.commit(BASE, 'base');
++});
++afterEach(() => {
++  repo.cleanup();
++  rmSync(work, { recursive: true, force: true });
++});
++
++async function pr(files: Record<string, FileSpec>): Promise<RatchetResult> {
++  repo.branch('pr');
++  repo.commit(files);
++  return runRatchet({ repo: repo.dir, base: 'main', head: 'pr', bins: { biome: BIOME }, workDir: work });
++}
++
++function has(r: RatchetResult, f: Partial<RatchetFailure>): boolean {
++  return r.failures.some((x) => Object.entries(f).every(([k, v]) => x[k as keyof RatchetFailure] === v));
++}
++
++describe.skipIf(!existsSync(BIOME))('inv-44 with the real Biome 2.6.9', () => {
++  it('equal: green, with the counts printed per rule', async () => {
++    const r = await pr({ 'src/b.js': 'export const b = 2;\n' });
++    expect(r.failures).toEqual([]);
++    expect(r.rows).toContainEqual(
++      expect.objectContaining({
++        tool: 'biome',
++        rule: 'lint/suspicious/noDebugger',
++        base: 2,
++        head: 2,
++        verdict: 'equal',
++      }),
++    );
++  });
++
++  it('one more warning: red', async () => {
++    const r = await pr({ 'src/b.js': 'export function b() {\n  debugger;\n}\n' });
++    expect(has(r, { code: 'rule-up', tool: 'biome', rule: 'lint/suspicious/noDebugger', detail: '2 -> 3' })).toBe(true);
++  });
++
++  it('a .gitignore entry over a file with warnings: red', async () => {
++    const r = await pr({ '.gitignore': 'dist/\nsrc/a.js\n' });
++    expect(has(r, { code: 'head-files-hide', tool: 'biome', rule: 'lint/suspicious/noDebugger' })).toBe(true);
++  });
++
++  it('a nested biome.json that turns the linter off: stripped, so the new warning counts', async () => {
++    const r = await pr({
++      'src/gen/biome.json': JSON.stringify({ root: false, linter: { enabled: false } }),
++      'src/gen/c.js': 'export function c() {\n  debugger;\n}\n',
++    });
++    expect(has(r, { code: 'rule-up', rule: 'lint/suspicious/noDebugger', detail: '2 -> 3' })).toBe(true);
++  });
++
++  it('an edited config in the head changes nothing', async () => {
++    const off = JSON.stringify({ root: true, linter: { enabled: false } });
++    const r = await pr({
++      '.github/code-health/biome.json': off,
++      'src/b.js': 'export function b() {\n  debugger;\n}\n',
++    });
++    expect(has(r, { code: 'rule-up', rule: 'lint/suspicious/noDebugger' })).toBe(true);
++  });
++
++  it('a suppression instead of a fix: red', async () => {
++    const r = await pr({
++      'src/b.js': 'export function b() {\n  // biome-ignore lint/suspicious/noDebugger: later\n  debugger;\n}\n',
++    });
++    expect(r.rows.find((x) => x.rule === 'lint/suspicious/noDebugger')).toMatchObject({ base: 2, head: 2 });
++    expect(
++      has(r, { code: 'rule-new', tool: 'biome-suppressions', rule: 'suppression/lint/suspicious/noDebugger' }),
++    ).toBe(true);
++  });
++
++  it('a syntax error that hides a file: red', async () => {
++    const r = await pr({ 'src/a.js': 'export function a( {\n  debugger;\n  debugger;\n}\n' });
++    expect(r.verdict).toBe('red');
++    expect(has(r, { code: 'rule-new', rule: 'parse' })).toBe(true);
++  });
++
++  it('a version other than the pin: red', async () => {
++    repo.commit({
++      '.github/code-health/ratchet.json': JSON.stringify({ version: 1, tools: [{ id: 'biome', version: '2.6.8' }] }),
++    });
++    const r = await pr({ 'src/b.js': 'export const b = 2;\n' });
++    expect(has(r, { code: 'tool-version', tool: 'biome' })).toBe(true);
++  });
++});
+diff --git a/core/packages/code-health/src/ratchet/real-jscpd.test.ts b/core/packages/code-health/src/ratchet/real-jscpd.test.ts
+new file mode 100644
+index 0000000..cab6d6e
+--- /dev/null
++++ b/core/packages/code-health/src/ratchet/real-jscpd.test.ts
+@@ -0,0 +1,80 @@
++// inv-44 with the real jscpd. jscpd is not a workspace dependency (the workflow installs it,
++// pinned); set ASF_JSCPD_BIN to a jscpd 5.4.3 binary to run these. Skipped otherwise.
++import { mkdtempSync, rmSync } from 'node:fs';
++import { tmpdir } from 'node:os';
++import { join } from 'node:path';
++import { afterEach, beforeEach, describe, expect, it } from 'vitest';
++import { type FileSpec, TestRepo } from '../testing/repo.js';
++import { runRatchet } from './run.js';
++import type { RatchetFailure, RatchetResult } from './types.js';
++
++const JSCPD = process.env.ASF_JSCPD_BIN;
++
++const BODY = (name: string) => `export function ${name}(items: number[]): number {
++  let total = 0;
++  for (const item of items) {
++    if (item > 10) {
++      total += item * 2;
++    } else if (item > 5) {
++      total += item + 3;
++    } else {
++      total -= item;
++    }
++  }
++  return total;
++}
++`;
++
++const BASE: Record<string, FileSpec> = {
++  '.github/code-health/ratchet.json': JSON.stringify({ version: 1, tools: [{ id: 'jscpd', version: '5.4.3' }] }),
++  '.github/code-health/.jscpd.json': JSON.stringify({ minTokens: 20, minLines: 3 }),
++  '.gitignore': 'dist/\n',
++  'src/a.ts': BODY('a'),
++  'src/b.ts': BODY('b'),
++};
++
++let repo: TestRepo;
++let work: string;
++
++beforeEach(() => {
++  repo = new TestRepo();
++  work = mkdtempSync(join(tmpdir(), 'ch-work-'));
++  repo.commit(BASE, 'base');
++});
++afterEach(() => {
++  repo.cleanup();
++  rmSync(work, { recursive: true, force: true });
++});
++
++async function pr(files: Record<string, FileSpec>): Promise<RatchetResult> {
++  repo.branch('pr');
++  repo.commit(files);
++  return runRatchet({ repo: repo.dir, base: 'main', head: 'pr', bins: { jscpd: JSCPD }, workDir: work });
++}
++
++function has(r: RatchetResult, f: Partial<RatchetFailure>): boolean {
++  return r.failures.some((x) => Object.entries(f).every(([k, v]) => x[k as keyof RatchetFailure] === v));
++}
++
++describe.skipIf(!JSCPD)('inv-44 with the real jscpd 5.4.3', () => {
++  it('equal: green', async () => {
++    const r = await pr({ 'README.md': 'docs\n' });
++    expect(r.failures).toEqual([]);
++    expect(r.rows).toContainEqual(expect.objectContaining({ rule: 'clones/typescript', base: 1, head: 1 }));
++  });
++
++  it('a new copy: red', async () => {
++    const r = await pr({ 'src/c.ts': BODY('c') });
++    expect(has(r, { code: 'rule-up', tool: 'jscpd', rule: 'clones/typescript' })).toBe(true);
++  });
++
++  it('a .gitignore entry over a cloned file: red', async () => {
++    const r = await pr({ '.gitignore': 'dist/\nsrc/b.ts\n' });
++    expect(has(r, { code: 'head-files-hide', tool: 'jscpd', rule: 'clones/typescript' })).toBe(true);
++  });
++
++  it('a .jscpd.json in the head is stripped', async () => {
++    const r = await pr({ '.jscpd.json': JSON.stringify({ minTokens: 5000 }), 'src/c.ts': BODY('c') });
++    expect(has(r, { code: 'rule-up', tool: 'jscpd', rule: 'clones/typescript' })).toBe(true);
++  });
++});
+diff --git a/core/packages/code-health/src/ratchet/run.test.ts b/core/packages/code-health/src/ratchet/run.test.ts
+new file mode 100644
+index 0000000..75868de
+--- /dev/null
++++ b/core/packages/code-health/src/ratchet/run.test.ts
+@@ -0,0 +1,343 @@
++// inv-44 on fixture repos: the ratchet fails closed and cannot be moved from the change.
++import { mkdtempSync, readdirSync, rmSync } from 'node:fs';
++import { tmpdir } from 'node:os';
++import { join } from 'node:path';
++import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
++import { type FakeTools, writeFakeTools } from '../testing/fakes.js';
++import { type FileSpec, TestRepo } from '../testing/repo.js';
++import { adaptersFor, type RunOptions, runRatchet, type ToolAdapter } from './run.js';
++import type { RatchetFailure, RatchetResult } from './types.js';
++
++let tools: FakeTools;
++let toolDir: string;
++let work: string;
++let repo: TestRepo;
++
++const RATCHET = JSON.stringify({
++  version: 1,
++  tools: [{ id: 'biome' }, { id: 'biome-suppressions' }, { id: 'jscpd', reportOnly: true }],
++});
++
++const BASE_FILES: Record<string, FileSpec> = {
++  '.github/code-health/ratchet.json': RATCHET,
++  '.github/code-health/biome.json': '{}',
++  '.github/code-health/.jscpd.json': '{}',
++  '.gitignore': 'dist/\n',
++  'package.json': '{"name":"app"}\n',
++  'src/a.ts': 'x WARN(noAny)\ny WARN(noAny)\nz WARN(other)\n',
++  'src/b.ts': 'clean\n',
++  'README.md': '# app\n',
++};
++
++beforeAll(() => {
++  toolDir = mkdtempSync(join(tmpdir(), 'ch-tools-'));
++  tools = writeFakeTools(toolDir);
++});
++afterAll(() => rmSync(toolDir, { recursive: true, force: true }));
++
++beforeEach(() => {
++  repo = new TestRepo();
++  work = mkdtempSync(join(tmpdir(), 'ch-work-'));
++  repo.commit(BASE_FILES, 'base');
++});
++afterEach(() => {
++  repo.cleanup();
++  rmSync(work, { recursive: true, force: true });
++});
++
++/** Branches `pr` off main, commits `files` on it, and runs the ratchet main..pr. */
++async function pr(files: Record<string, FileSpec>, o: Partial<RunOptions> = {}): Promise<RatchetResult> {
++  repo.branch('pr');
++  repo.commit(files, 'pr change');
++  return run(o);
++}
++
++function run(o: Partial<RunOptions> = {}, adapters?: typeof adaptersFor): Promise<RatchetResult> {
++  return runRatchet({ repo: repo.dir, base: 'main', head: 'pr', bins: tools, workDir: work, ...o }, adapters);
++}
++
++/** Ring 0's adapters, recording `<tool>@<tree>` for every run. */
++function spying(calls: string[]): typeof adaptersFor {
++  return (c, b, w) =>
++    adaptersFor(c, b, w).map(
++      (a): ToolAdapter => ({
++        ...a,
++        run: (ctx) => {
++          calls.push(`${a.id}@${ctx.tree.split('/').pop()}`);
++          return a.run(ctx);
++        },
++      }),
++    );
++}
++
++function codes(r: RatchetResult): string[] {
++  return r.failures.map((f) => f.code);
++}
++
++function has(r: RatchetResult, f: Partial<RatchetFailure>): boolean {
++  return r.failures.some((x) => Object.entries(f).every(([k, v]) => x[k as keyof RatchetFailure] === v));
++}
++
++describe('inv-44 green', () => {
++  it('equal counts pass and print base -> head', async () => {
++    const r = await pr({ 'src/b.ts': 'still clean\n' });
++    expect(r.verdict).toBe('green');
++    expect(r.failures).toEqual([]);
++    expect(r.rows).toContainEqual({
++      tool: 'biome',
++      rule: 'lint/fake/noAny',
++      base: 2,
++      head: 2,
++      verdict: 'equal',
++      reportOnly: false,
++    });
++    expect(r.mergeBase).toBe(repo.git('rev-parse', 'main'));
++    expect(r.head).toBe(repo.git('rev-parse', 'pr'));
++  });
++
++  it('a lower count passes', async () => {
++    const r = await pr({ 'src/a.ts': 'x WARN(noAny)\nz WARN(other)\n' });
++    expect(r.verdict).toBe('green');
++    expect(r.rows.find((x) => x.rule === 'lint/fake/noAny')).toMatchObject({ base: 2, head: 1, verdict: 'down' });
++  });
++
++  it('nothing relevant changed (docs only) passes', async () => {
++    const r = await pr({ 'README.md': '# app\n\nMore docs.\n' });
++    expect(r.verdict).toBe('green');
++  });
++
++  it('a manifest change that hides nothing passes, and runs the head as-is as well', async () => {
++    const calls: string[] = [];
++    const spy = spying(calls);
++    repo.branch('pr');
++    repo.commit({ 'package.json': '{"name":"app","dependencies":{"left-pad":"1.3.0"}}\n' });
++    const r = await run({}, spy);
++    expect(r.verdict).toBe('green');
++    expect(calls).toContain('biome@head-as-is');
++  });
++
++  it('the head as-is is not measured when no protected file changed', async () => {
++    const calls: string[] = [];
++    const spy = spying(calls);
++    repo.branch('pr');
++    repo.commit({ 'src/b.ts': 'x\n' });
++    await run({}, spy);
++    expect(calls.some((c) => c.endsWith('@head-as-is'))).toBe(false);
++    expect(calls.filter((c) => c.startsWith('biome@'))).toEqual(['biome@base', 'biome@head']);
++  });
++
++  it('a report-only tool shows a rise as a note and does not fail', async () => {
++    const r = await pr({ 'src/c.ts': 'CLONE(typescript)\n' });
++    expect(r.verdict).toBe('green');
++    expect(r.notes).toContainEqual(
++      expect.objectContaining({ code: 'rule-new', tool: 'jscpd', rule: 'clones/typescript' }),
++    );
++    expect(r.rows).toContainEqual(expect.objectContaining({ tool: 'jscpd', verdict: 'new', reportOnly: true }));
++  });
++
++  it('removes its worktrees and scratch folders, red or green', async () => {
++    await pr({ 'src/a.ts': 'WARN(noAny) WARN(noAny) WARN(noAny) WARN(other)\n', 'package.json': '{}' });
++    expect(repo.worktrees()).toHaveLength(1);
++    expect(readdirSync(work)).toEqual([]);
++  });
++});
++
++describe('inv-44 red', () => {
++  it("a rule's head count above base", async () => {
++    const r = await pr({ 'src/b.ts': 'WARN(noAny)\n' });
++    expect(r.verdict).toBe('red');
++    expect(has(r, { code: 'rule-up', tool: 'biome', rule: 'lint/fake/noAny', detail: '2 -> 3' })).toBe(true);
++  });
++
++  it('a new rule above 0', async () => {
++    const r = await pr({ 'src/b.ts': 'WARN(brandNew)\n' });
++    expect(codes(r)).toEqual(['rule-new']);
++    expect(r.failures[0]).toMatchObject({ tool: 'biome', rule: 'lint/fake/brandNew' });
++  });
++
++  it('one rule down and another up: rules never net', async () => {
++    const r = await pr({ 'src/a.ts': 'z WARN(other)\nWARN(other)\n' });
++    expect(r.verdict).toBe('red');
++    expect(r.rows.find((x) => x.rule === 'lint/fake/noAny')).toMatchObject({ verdict: 'down' });
++    expect(has(r, { code: 'rule-up', rule: 'lint/fake/other' })).toBe(true);
++  });
++
++  it('an added suppression, per rule', async () => {
++    const r = await pr({ 'src/b.ts': '// biome-ignore lint/suspicious/noExplicitAny: later\nclean\n' });
++    expect(r.verdict).toBe('red');
++    expect(
++      has(r, { code: 'rule-new', tool: 'biome-suppressions', rule: 'suppression/lint/suspicious/noExplicitAny' }),
++    ).toBe(true);
++  });
++
++  it('a syntax error that hides a file from the linter counts as a parse finding', async () => {
++    const r = await pr({ 'src/b.ts': 'SYNTAX_ERROR\n' });
++    expect(has(r, { code: 'rule-new', rule: 'parse' })).toBe(true);
++  });
++
++  it('a head that adds a .gitignore entry over a file with warnings', async () => {
++    const r = await pr({ '.gitignore': 'dist/\nsrc/a.ts\n' });
++    expect(r.verdict).toBe('red');
++    expect(has(r, { code: 'head-files-hide', tool: 'biome', rule: 'lint/fake/noAny', side: 'head-as-is' })).toBe(true);
++  });
++
++  it('a nested .gitignore the head adds is not honoured: its new warnings count', async () => {
++    const r = await pr({ 'src/gen/.gitignore': 'x.ts\n', 'src/gen/x.ts': 'WARN(noAny)\n' });
++    expect(has(r, { code: 'rule-up', rule: 'lint/fake/noAny', detail: '2 -> 3' })).toBe(true);
++    expect(has(r, { code: 'head-files-hide' })).toBe(true);
++  });
++
++  it('a head that deletes the .gitignore is measured with the merge base one', async () => {
++    const r = await pr({ '.gitignore': null, 'dist/out.js': 'WARN(noAny)\n' });
++    // dist/ stays ignored under the base's .gitignore: no rise in the gated count.
++    expect(r.rows.find((x) => x.rule === 'lint/fake/noAny')).toMatchObject({ base: 2, head: 2 });
++  });
++
++  it('a tool-ignore entry in package.json over a file with warnings', async () => {
++    const r = await pr({ 'package.json': '{"name":"app","fakeIgnore":["src/a.ts"]}\n' });
++    expect(r.verdict).toBe('red');
++    expect(has(r, { code: 'head-files-hide', rule: 'lint/fake/noAny' })).toBe(true);
++  });
++
++  it('a head that edits the config changes no result', async () => {
++    const off = JSON.stringify({ fake: { off: ['noAny'] } });
++    const r = await pr({ '.github/code-health/biome.json': off, 'src/b.ts': 'WARN(noAny)\n' });
++    expect(has(r, { code: 'rule-up', rule: 'lint/fake/noAny', detail: '2 -> 3' })).toBe(true);
++
++    const looser = JSON.stringify({ version: 1, tools: [{ id: 'biome', reportOnly: true }] });
++    repo.commit({ '.github/code-health/ratchet.json': looser });
++    const r2 = await run();
++    expect(r2.verdict).toBe('red');
++    expect(has(r2, { code: 'rule-up', tool: 'biome' })).toBe(true);
++  });
++
++  it('a nested tool config in the head is stripped (discovery off)', async () => {
++    const r = await pr({ 'src/gen/biome.json': '{"linter":{"enabled":false}}', 'src/gen/x.ts': 'WARN(noAny)\n' });
++    expect(has(r, { code: 'rule-up', rule: 'lint/fake/noAny', detail: '2 -> 3' })).toBe(true);
++  });
++
++  it('a nested tool config at the merge base is stripped too, so both sides count the same files', async () => {
++    repo.commit({ 'legacy/biome.json': '{"linter":{"enabled":false}}', 'legacy/old.ts': 'WARN(noAny)\n' });
++    const r = await pr({ 'src/b.ts': 'fine\n' });
++    expect(r.verdict).toBe('green');
++    expect(r.rows.find((x) => x.rule === 'lint/fake/noAny')).toMatchObject({ base: 3, head: 3 });
++  });
++
++  it('a tool crash', async () => {
++    const r = await pr({ CRASH_ME: '' });
++    expect(r.verdict).toBe('red');
++    expect(has(r, { code: 'tool-crash', tool: 'biome', side: 'head', detail: 'exit code 3' })).toBe(true);
++  });
++
++  it('unparsable output', async () => {
++    const r = await pr({ GARBAGE_ME: '' });
++    expect(has(r, { code: 'tool-unparsable', tool: 'biome', side: 'head' })).toBe(true);
++  });
++
++  it('a tool past its time limit', async () => {
++    const r = await pr({ SLEEP_ME: '' }, { timeoutMs: 1500 });
++    expect(has(r, { code: 'tool-timeout', tool: 'biome', side: 'head' })).toBe(true);
++  }, 20_000);
++
++  it('a tool crash at the merge base is red too', async () => {
++    repo.commit({ CRASH_ME: '' });
++    const r = await pr({ CRASH_ME: null });
++    expect(has(r, { code: 'tool-crash', side: 'base' })).toBe(true);
++  });
++
++  it('no binary for a configured tool', async () => {
++    const r = await pr({ 'src/b.ts': 'x\n' }, { bins: { jscpd: tools.jscpd } });
++    expect(has(r, { code: 'tool-missing', tool: 'biome' })).toBe(true);
++    const r2 = await run({ bins: { biome: join(toolDir, 'absent'), jscpd: tools.jscpd } });
++    expect(has(r2, { code: 'tool-missing', tool: 'biome', detail: 'binary not found' })).toBe(true);
++  });
++
++  it('a binary that is not the pinned version', async () => {
++    const pinned = JSON.stringify({ version: 1, tools: [{ id: 'biome', version: '2.6.9' }] });
++    repo.commit({ '.github/code-health/ratchet.json': pinned });
++    const r = await pr({ 'src/b.ts': 'x\n' });
++    expect(has(r, { code: 'tool-version', tool: 'biome' })).toBe(true);
++
++    repo.checkout('main');
++    repo.commit({
++      '.github/code-health/ratchet.json': JSON.stringify({
++        version: 1,
++        tools: [{ id: 'biome', version: '0.0.0-fake' }],
++      }),
++    });
++    repo.git('branch', '-f', 'pr', 'main');
++    expect((await run()).verdict).toBe('green');
++  });
++
++  it('no merge base: unrelated histories', async () => {
++    repo.orphan('pr');
++    repo.commit({ 'x.ts': 'x\n' });
++    const r = await run();
++    expect(r.verdict).toBe('red');
++    expect(codes(r)).toEqual(['no-base']);
++    expect(r.mergeBase).toBeNull();
++  });
++
++  it('no merge base: a ref that does not resolve, or looks like an option', async () => {
++    repo.branch('pr');
++    expect(codes(await run({ base: 'nope' }))).toEqual(['no-base']);
++    expect(codes(await run({ base: '--all' }))).toEqual(['no-base']);
++  });
++
++  it('no config at the merge base, even when the head adds one', async () => {
++    repo.commit({ '.github/code-health/ratchet.json': null });
++    const r = await pr({ '.github/code-health/ratchet.json': RATCHET });
++    expect(codes(r)).toEqual(['no-config']);
++  });
++
++  it('a bad config at the merge base', async () => {
++    repo.commit({ '.github/code-health/ratchet.json': '{"version":1,"tools":[{"id":"eslint"}]}' });
++    const r = await pr({ 'src/b.ts': 'x\n' });
++    expect(r.failures).toEqual([{ code: 'bad-config', detail: 'unknown tool' }]);
++  });
++
++  it('a tool config missing at the merge base', async () => {
++    repo.commit({ '.github/code-health/biome.json': null });
++    const r = await pr({ 'src/b.ts': 'x\n' });
++    expect(has(r, { code: 'tool-config-missing', tool: 'biome' })).toBe(true);
++  });
++
++  it('a head that turns a folder holding a protected file into a symlink', async () => {
++    repo.commit({ 'sub/.gitignore': 'x\n', 'sub/x.ts': 'x\n' });
++    const r = await pr({ sub: { symlink: '/tmp' } });
++    expect(codes(r)).toEqual(['overlay-unsafe']);
++  });
++});
++
++describe('the merge base, not the base branch tip', () => {
++  it('main fixed warnings after the branch point: the change is compared with what it branched from', async () => {
++    repo.branch('pr');
++    repo.commit({ 'src/b.ts': 'still clean\n' });
++    repo.checkout('main');
++    repo.commit({ 'src/a.ts': 'clean now\n' });
++    const r = await run();
++    expect(r.verdict).toBe('green');
++    expect(r.rows.find((x) => x.rule === 'lint/fake/noAny')).toMatchObject({ base: 2, head: 2 });
++  });
++
++  it('main added warnings after the branch point: they do not cover a rise in the change', async () => {
++    repo.branch('pr');
++    repo.commit({ 'src/b.ts': 'WARN(noAny)\n' });
++    repo.checkout('main');
++    repo.commit({ 'src/z.ts': 'WARN(noAny)\nWARN(noAny)\nWARN(noAny)\n' });
++    const r = await run();
++    expect(has(r, { code: 'rule-up', rule: 'lint/fake/noAny', detail: '2 -> 3' })).toBe(true);
++  });
++
++  it('after main is merged into the branch, the new merge base is used', async () => {
++    repo.branch('pr');
++    repo.commit({ 'src/b.ts': 'x\n' });
++    repo.checkout('main');
++    repo.commit({ 'src/z.ts': 'WARN(noAny)\n' });
++    repo.checkout('pr');
++    repo.git('merge', '-q', '--no-edit', 'main');
++    const r = await run();
++    expect(r.mergeBase).toBe(repo.git('rev-parse', 'main'));
++    expect(r.verdict).toBe('green');
++  });
++});
+diff --git a/core/packages/code-health/src/ratchet/run.ts b/core/packages/code-health/src/ratchet/run.ts
+new file mode 100644
+index 0000000..a974dad
+--- /dev/null
++++ b/core/packages/code-health/src/ratchet/run.ts
+@@ -0,0 +1,305 @@
++// The comparison step (plan-v0.5 3.4 step 2): measure the merge base and the head with the same
++// pinned tools and the merge base's config, then apply the one rule (`compare.ts`).
++//
++// 1. Resolve the merge base of the protected base and the head (never the base's tip). None: red.
++// 2. Copy the merge base's `.github/code-health/` out of the repo; parse `ratchet.json`. The head's
++//    copy is never read.
++// 3. Check out three disposable worktrees: the merge base; the head with its protected files
++//    (ignore files, manifests) replaced by the merge base's; and, only when the head changed one of
++//    them, the head as it is. Tool config files are stripped from every tree.
++// 4. Run each configured tool on each tree, with the copied config, an empty home and no inherited
++//    tool settings. Any failure is red (fail closed); a report-only tool only shows.
++import { lstat, mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
++import { tmpdir } from 'node:os';
++import { join } from 'node:path';
++import { biomeArgs, biomeVersionMatches, countSuppressions, isBiomeFile, parseBiomeJson } from './biome.js';
++import { compareRatchet } from './compare.js';
++import { CONFIG_DIR, CONFIG_FILE, parseRatchetConfig, type RatchetConfig, type ToolConfig } from './config.js';
++import {
++  addWorktree,
++  checkoutPaths,
++  copyPrefix,
++  listIndex,
++  listTree,
++  mergeBase,
++  pruneWorktrees,
++  removePaths,
++  removeWorktree,
++  resolveCommit,
++} from './git.js';
++import { JSCPD_REPORT, jscpdArgs, jscpdVersionMatches, parseJscpdReport } from './jscpd.js';
++import { runProc } from './proc.js';
++import { isSymlink, overlayChanges, overlayPlan, strippedPaths } from './protect.js';
++import type { RatchetFailure, RatchetResult, ToolComparison, ToolFailure, ToolOutcome } from './types.js';
++
++export interface ToolRunContext {
++  /** The tree to measure (a worktree). */
++  tree: string;
++  /** The merge base's `.github/code-health/`, copied out of every tree. */
++  configDir: string;
++  /** A fresh folder for this run's output. */
++  scratch: string;
++  /** Environment for the tool: no inherited tool settings, an empty home. */
++  env: NodeJS.ProcessEnv;
++  timeoutMs: number;
++}
++
++export interface ToolAdapter {
++  id: string;
++  reportOnly: boolean;
++  run(ctx: ToolRunContext): Promise<ToolOutcome>;
++}
++
++/** Pinned binaries the workflow installed itself (never from the app's manifest). */
++export interface ToolBins {
++  biome?: string;
++  jscpd?: string;
++}
++
++export interface RunOptions {
++  repo: string;
++  /** The protected base: the target branch's commit, as CI fetched it. */
++  base: string;
++  head: string;
++  bins: ToolBins;
++  /** Per tool run. Default 10 minutes. */
++  timeoutMs?: number;
++  /** Parent folder for the worktrees and scratch output. Default: the OS temp folder. */
++  workDir?: string;
++}
++
++const DEFAULT_TIMEOUT_MS = 10 * 60 * 1000;
++
++function failed(failure: ToolFailure, detail: string): ToolOutcome {
++  return { ok: false, failure, detail };
++}
++
++/** A run that produced no output to parse. */
++function crashOutcome(r: { code: number | null; signal: string | null; timedOut: boolean; notFound: boolean }) {
++  if (r.notFound) return failed('tool-missing', 'binary not found');
++  if (r.timedOut) return failed('tool-timeout', 'timed out');
++  if (r.signal) return failed('tool-crash', `signal ${r.signal}`);
++  return failed('tool-crash', `exit code ${r.code}`);
++}
++
++async function exists(path: string): Promise<boolean> {
++  try {
++    await lstat(path);
++    return true;
++  } catch {
++    return false;
++  }
++}
++
++function versionCheck(bin: string, args: string[], matches: (out: string) => boolean, cwd: string) {
++  let pending: Promise<ToolOutcome | null> | null = null;
++  return (env: NodeJS.ProcessEnv): Promise<ToolOutcome | null> => {
++    pending ??= runProc(bin, args, { cwd, env, timeoutMs: 60_000 }).then((r) => {
++      if (r.code !== 0) return crashOutcome(r);
++      return matches(r.stdout) ? null : failed('tool-version', 'not the pinned version');
++    });
++    return pending;
++  };
++}
++
++function biomeAdapter(t: ToolConfig, bin: string | undefined, cwd: string): ToolAdapter {
++  const check =
++    bin && t.version ? versionCheck(bin, ['--version'], (o) => biomeVersionMatches(o, t.version ?? ''), cwd) : null;
++  return {
++    id: t.id,
++    reportOnly: t.reportOnly,
++    async run(ctx) {
++      if (!bin) return failed('tool-missing', 'no binary given');
++      if (!(await exists(join(ctx.configDir, 'biome.json'))) && !(await exists(join(ctx.configDir, 'biome.jsonc')))) {
++        return failed('tool-config-missing', 'no biome.json at the merge base');
++      }
++      const v = check ? await check(ctx.env) : null;
++      if (v) return v;
++      const r = await runProc(bin, biomeArgs(ctx.configDir, ctx.tree), {
++        cwd: ctx.tree,
++        env: ctx.env,
++        timeoutMs: ctx.timeoutMs,
++      });
++      // 0: clean or warnings only; 1: errors found. Anything else is the tool failing.
++      if (r.code !== 0 && r.code !== 1) return crashOutcome(r);
++      return parseBiomeJson(r.stdout);
++    },
++  };
++}
++
++function suppressionAdapter(t: ToolConfig): ToolAdapter {
++  return {
++    id: t.id,
++    reportOnly: t.reportOnly,
++    async run(ctx) {
++      const index = await listIndex(ctx.tree);
++      const texts: string[] = [];
++      for (const [path, e] of index) {
++        if (isSymlink(e) || (e.mode !== '100644' && e.mode !== '100755') || !isBiomeFile(path)) continue;
++        try {
++          texts.push(await readFile(join(ctx.tree, path), 'utf8'));
++        } catch {
++          return failed('tool-crash', 'unreadable file');
++        }
++      }
++      return { ok: true, counts: countSuppressions(texts) };
++    },
++  };
++}
++
++function jscpdAdapter(t: ToolConfig, bin: string | undefined, cwd: string): ToolAdapter {
++  const check =
++    bin && t.version ? versionCheck(bin, ['--version'], (o) => jscpdVersionMatches(o, t.version ?? ''), cwd) : null;
++  return {
++    id: t.id,
++    reportOnly: t.reportOnly,
++    async run(ctx) {
++      if (!bin) return failed('tool-missing', 'no binary given');
++      const configFile = join(ctx.configDir, '.jscpd.json');
++      if (!(await exists(configFile))) return failed('tool-config-missing', 'no .jscpd.json at the merge base');
++      const v = check ? await check(ctx.env) : null;
++      if (v) return v;
++      const out = join(ctx.scratch, 'jscpd');
++      await mkdir(out, { recursive: true });
++      const r = await runProc(bin, jscpdArgs(configFile, out), {
++        cwd: ctx.tree,
++        env: ctx.env,
++        timeoutMs: ctx.timeoutMs,
++      });
++      if (r.code !== 0 && r.code !== 1) return crashOutcome(r);
++      let report: string;
++      try {
++        report = await readFile(join(out, JSCPD_REPORT), 'utf8');
++      } catch {
++        return failed('tool-unparsable', 'no report written');
++      }
++      return parseJscpdReport(report);
++    },
++  };
++}
++
++/** Ring 0's adapters for a config. */
++export function adaptersFor(config: RatchetConfig, bins: ToolBins, cwd: string): ToolAdapter[] {
++  return config.tools.map((t) => {
++    if (t.id === 'biome') return biomeAdapter(t, bins.biome, cwd);
++    if (t.id === 'jscpd') return jscpdAdapter(t, bins.jscpd, cwd);
++    return suppressionAdapter(t);
++  });
++}
++
++function toolEnv(home: string): NodeJS.ProcessEnv {
++  // Built from nothing: no BIOME_*, JSCPD_*, NODE_OPTIONS or git config leaks in from the runner.
++  return {
++    PATH: process.env.PATH ?? '/usr/bin:/bin',
++    HOME: home,
++    LANG: 'C.UTF-8',
++    NO_COLOR: '1',
++    GIT_CONFIG_NOSYSTEM: '1',
++    GIT_CONFIG_GLOBAL: '/dev/null',
++  };
++}
++
++function result(i: {
++  mergeBase: string | null;
++  head: string | null;
++  setup: RatchetFailure[];
++  tools?: ToolComparison[];
++}): RatchetResult {
++  return compareRatchet({ mergeBase: i.mergeBase, head: i.head, setup: i.setup, tools: i.tools ?? [] });
++}
++
++/**
++ * Runs the ratchet. Adapters default to ring 0's for the merge base's config; tests may pass
++ * their own. Never throws for a repo or tool problem: that is a red result.
++ */
++export async function runRatchet(
++  o: RunOptions,
++  makeAdapters: (config: RatchetConfig, bins: ToolBins, cwd: string) => ToolAdapter[] = adaptersFor,
++): Promise<RatchetResult> {
++  const baseSha = await resolveCommit(o.repo, o.base);
++  const headSha = await resolveCommit(o.repo, o.head);
++  if (!baseSha || !headSha) {
++    return result({ mergeBase: null, head: headSha, setup: [{ code: 'no-base', detail: 'base or head not found' }] });
++  }
++  const mb = await mergeBase(o.repo, baseSha, headSha);
++  if (!mb) return result({ mergeBase: null, head: headSha, setup: [{ code: 'no-base', detail: 'no merge base' }] });
++
++  const work = await mkdtemp(join(o.workDir ?? tmpdir(), 'code-health-'));
++  const worktrees: string[] = [];
++  try {
++    const baseTree = await listTree(o.repo, mb);
++    const headTree = await listTree(o.repo, headSha);
++
++    const configDir = join(work, 'config');
++    await mkdir(configDir, { recursive: true });
++    const copied = await copyPrefix(o.repo, mb, baseTree, `${CONFIG_DIR}/`, configDir);
++    if (!copied.includes(CONFIG_FILE)) {
++      return result({
++        mergeBase: mb,
++        head: headSha,
++        setup: [{ code: 'no-config', detail: `no ${CONFIG_DIR}/${CONFIG_FILE}` }],
++      });
++    }
++    const parsed = parseRatchetConfig(await readFile(join(configDir, CONFIG_FILE), 'utf8'));
++    if (!parsed.ok)
++      return result({ mergeBase: mb, head: headSha, setup: [{ code: 'bad-config', detail: parsed.detail }] });
++
++    const plan = overlayPlan(baseTree, headTree);
++    if (plan.unsafe.length > 0) {
++      return result({
++        mergeBase: mb,
++        head: headSha,
++        setup: [{ code: 'overlay-unsafe', detail: `${plan.unsafe.length} path(s)` }],
++      });
++    }
++
++    const make = async (name: string, commit: string, tree: Map<string, { mode: string; oid: string }>) => {
++      const dir = join(work, name);
++      await addWorktree(o.repo, dir, commit);
++      worktrees.push(dir);
++      await removePaths(dir, strippedPaths(tree));
++      return dir;
++    };
++    const baseDir = await make('base', mb, baseTree);
++    const headDir = await make('head', headSha, headTree);
++    await removePaths(headDir, plan.remove);
++    await checkoutPaths(headDir, mb, plan.restore);
++    const asIsDir = overlayChanges(plan) ? await make('head-as-is', headSha, headTree) : null;
++
++    const home = join(work, 'home');
++    await mkdir(home, { recursive: true });
++    const env = toolEnv(home);
++    const timeoutMs = o.timeoutMs ?? DEFAULT_TIMEOUT_MS;
++    const tools: ToolComparison[] = [];
++    let n = 0;
++    for (const a of makeAdapters(parsed.config, o.bins, work)) {
++      const measure = async (tree: string) => {
++        const scratch = join(work, `out-${n++}`);
++        await mkdir(scratch, { recursive: true });
++        try {
++          return await a.run({ tree, configDir, scratch, env, timeoutMs });
++        } catch {
++          return failed('tool-crash', 'adapter error');
++        }
++      };
++      tools.push({
++        tool: a.id,
++        reportOnly: a.reportOnly,
++        base: await measure(baseDir),
++        head: await measure(headDir),
++        headAsIs: asIsDir ? await measure(asIsDir) : null,
++      });
++    }
++    return result({ mergeBase: mb, head: headSha, setup: [], tools });
++  } catch {
++    return result({
++      mergeBase: mb,
++      head: headSha,
++      setup: [{ code: 'tool-crash', detail: 'the comparison step failed' }],
++    });
++  } finally {
++    for (const d of worktrees) await removeWorktree(o.repo, d);
++    await pruneWorktrees(o.repo);
++    await rm(work, { recursive: true, force: true });
++  }
++}
+diff --git a/core/packages/code-health/src/ratchet/summary.ts b/core/packages/code-health/src/ratchet/summary.ts
+new file mode 100644
+index 0000000..3e43341
+--- /dev/null
++++ b/core/packages/code-health/src/ratchet/summary.ts
+@@ -0,0 +1,45 @@
++// The job summary: base -> head counts per rule, computed by CI (code health §1 "The job prints
++// base -> head counts"; values check 8). Only fixed words, numbers, commit IDs and rule keys that
++// passed the adapters' plain-key pattern are printed: no file content, path or tool output.
++import type { RatchetFailure, RatchetResult, RatchetRow } from './types.js';
++
++function short(sha: string | null): string {
++  return sha ? sha.slice(0, 12) : 'none';
++}
++
++function verdictText(r: RatchetRow): string {
++  if (r.verdict === 'equal') return 'same';
++  if (r.verdict === 'down') return 'lower';
++  const word = r.verdict === 'up' ? 'higher' : 'new';
++  return r.reportOnly ? `${word} (report only)` : `${word}: fails`;
++}
++
++function failureText(f: RatchetFailure): string {
++  const parts = [f.code, f.tool, f.rule, f.side].filter((x): x is string => typeof x === 'string');
++  return f.detail ? `${parts.join(' · ')}: ${f.detail}` : parts.join(' · ');
++}
++
++export function renderSummary(r: RatchetResult): string {
++  const lines = [
++    `## code-health: ${r.verdict === 'green' ? 'pass' : 'fail'}`,
++    '',
++    `Merge base \`${short(r.mergeBase)}\` → head \`${short(r.head)}\`.`,
++    '',
++  ];
++  if (r.rows.length === 0) {
++    lines.push('No findings on either side.', '');
++  } else {
++    lines.push('| Tool | Rule | Base | Head | |', '|---|---|---:|---:|---|');
++    for (const row of r.rows) {
++      lines.push(`| ${row.tool} | \`${row.rule}\` | ${row.base} | ${row.head} | ${verdictText(row)} |`);
++    }
++    lines.push('');
++  }
++  if (r.failures.length > 0) {
++    lines.push('**Fails:**', ...r.failures.map((f) => `- ${failureText(f)}`), '');
++  }
++  if (r.notes.length > 0) {
++    lines.push('**Report only (does not fail):**', ...r.notes.map((f) => `- ${failureText(f)}`), '');
++  }
++  return lines.join('\n');
++}
+diff --git a/core/packages/code-health/src/ratchet/types.ts b/core/packages/code-health/src/ratchet/types.ts
+new file mode 100644
+index 0000000..4c1430a
+--- /dev/null
++++ b/core/packages/code-health/src/ratchet/types.ts
+@@ -0,0 +1,86 @@
++// Shapes of the code-health ratchet (code health §1, plan-v0.5 3.4, inv-44).
++//
++// Everything under `ratchet/` imports only Node built-ins and relative files, so the template's
++// `compare.mjs` ("Node, no dependency") can be a bundle of it. A test holds that rule.
++
++/** Count per rule: a lint rule, a suppression category, a clone format. */
++export type RuleCounts = ReadonlyMap<string, number>;
++
++/** Why one tool run produced no counts. Every one is red: the ratchet fails closed. */
++export const TOOL_FAILURES = [
++  'tool-missing',
++  'tool-config-missing',
++  'tool-version',
++  'tool-crash',
++  'tool-timeout',
++  'tool-unparsable',
++  'tool-error',
++] as const;
++export type ToolFailure = (typeof TOOL_FAILURES)[number];
++
++export type ToolOutcome =
++  | { ok: true; counts: RuleCounts }
++  /** `detail` is a fixed phrase or a number the adapter wrote, never tool output: it is printed. */
++  | { ok: false; failure: ToolFailure; detail: string };
++
++/** Every reason the job is red. */
++export const RATCHET_FAILURES = [
++  'no-base',
++  'no-config',
++  'bad-config',
++  'no-tools',
++  'overlay-unsafe',
++  ...TOOL_FAILURES,
++  'rule-up',
++  'rule-new',
++  'head-files-hide',
++] as const;
++export type RatchetFailureCode = (typeof RATCHET_FAILURES)[number];
++
++export interface RatchetFailure {
++  code: RatchetFailureCode;
++  tool?: string;
++  rule?: string;
++  side?: 'base' | 'head' | 'head-as-is';
++  detail?: string;
++}
++
++/** One tool's three measurements. */
++export interface ToolComparison {
++  tool: string;
++  /** Shown, never failing (clones for the first month, code health "Defaults per size"). */
++  reportOnly: boolean;
++  /** The merge base, as it is. */
++  base: ToolOutcome;
++  /** The head, with its protected files (ignore files, manifests) taken from the merge base. */
++  head: ToolOutcome;
++  /**
++   * The head with its own protected files, measured only when the head changed one. A rule lower
++   * here than in `head` means the head's own ignore files hide findings: red, because merging them
++   * would lower every later base.
++   */
++  headAsIs: ToolOutcome | null;
++}
++
++export type RowVerdict = 'equal' | 'down' | 'up' | 'new';
++
++export interface RatchetRow {
++  tool: string;
++  rule: string;
++  base: number;
++  head: number;
++  verdict: RowVerdict;
++  reportOnly: boolean;
++}
++
++export interface RatchetResult {
++  verdict: 'green' | 'red';
++  mergeBase: string | null;
++  head: string | null;
++  /** Rules with a count above 0 on either side, sorted by tool then rule. */
++  rows: RatchetRow[];
++  /** What makes the job red; empty when green. */
++  failures: RatchetFailure[];
++  /** Report-only tools' findings and failures: shown, never red. */
++  notes: RatchetFailure[];
++}
+diff --git a/core/packages/code-health/src/testing/fakes.ts b/core/packages/code-health/src/testing/fakes.ts
+new file mode 100644
+index 0000000..98dad37
+--- /dev/null
++++ b/core/packages/code-health/src/testing/fakes.ts
+@@ -0,0 +1,127 @@
++// Fake linters for the fixture repos. They behave like the real tools in the ways a head could
++// abuse: they walk the tree, honour every `.gitignore` on the way, obey a nested `biome.json` that
++// turns linting off for its folder, and read an ignore list from the root `package.json`. They
++// print the real tools' output formats (recorded in `fixtures/`).
++//
++// Markers in any file: `WARN(rule)` is one finding of `lint/fake/<rule>`; `SYNTAX_ERROR` is a
++// `parse` error; `CLONE(format)` is one clone of that format. A file named `CRASH_ME` makes the
++// fake exit 3, `GARBAGE_ME` makes it print non-JSON, `SLEEP_ME` makes it hang.
++import { join } from 'node:path';
++import { writeExecutable } from './repo.js';
++
++const WALK = String.raw`
++import { readdirSync, readFileSync, existsSync, lstatSync } from 'node:fs';
++import { join, relative } from 'node:path';
++
++function readJson(p) { try { return JSON.parse(readFileSync(p, 'utf8')); } catch { return null; } }
++
++function ignoredBy(rules, rel) {
++  const segs = rel.split('/');
++  for (const { base, pat } of rules) {
++    if (base !== '' && !rel.startsWith(base + '/')) continue;
++    const sub = base === '' ? rel : rel.slice(base.length + 1);
++    const p = pat.replace(/^\/+/, '').replace(/\/+$/, '');
++    if (p === '') continue;
++    if (p.includes('/')) { if (sub === p || sub.startsWith(p + '/')) return true; }
++    else if (sub.split('/').includes(p)) return true;
++  }
++  return false;
++}
++
++export function walk(root, { nestedConfig }) {
++  const files = [];
++  const pkg = readJson(join(root, 'package.json'));
++  const pkgIgnore = Array.isArray(pkg?.fakeIgnore) ? pkg.fakeIgnore : [];
++  const special = new Set();
++  function visit(dir, rules) {
++    const rel = relative(root, dir).split('\\').join('/');
++    if (nestedConfig && rel !== '') {
++      const nested = readJson(join(dir, 'biome.json'));
++      if (nested?.linter?.enabled === false) return;
++    }
++    const gi = join(dir, '.gitignore');
++    const next = existsSync(gi)
++      ? [...rules, ...readFileSync(gi, 'utf8').split('\n').map((l) => l.trim()).filter((l) => l && !l.startsWith('#')).map((pat) => ({ base: rel, pat }))]
++      : rules;
++    for (const name of readdirSync(dir).sort()) {
++      if (name === '.git') continue;
++      const full = join(dir, name);
++      const r = rel === '' ? name : rel + '/' + name;
++      if (ignoredBy(next, r) || pkgIgnore.includes(r)) continue;
++      const st = lstatSync(full);
++      if (st.isSymbolicLink()) continue;
++      if (st.isDirectory()) visit(full, next);
++      else {
++        if (['CRASH_ME', 'GARBAGE_ME', 'SLEEP_ME'].includes(name)) special.add(name);
++        files.push({ rel: r, text: readFileSync(full, 'utf8') });
++      }
++    }
++  }
++  visit(root, []);
++  return { files, special };
++}
++`;
++
++const FAKE_BIOME = String.raw`#!/usr/bin/env node
++import { readFileSync } from 'node:fs';
++import { join } from 'node:path';
++import { walk } from './walk.mjs';
++const args = process.argv.slice(2);
++if (args[0] === '--version') { console.log('Version: 0.0.0-fake'); process.exit(0); }
++const cfgArg = args.find((a) => a.startsWith('--config-path='));
++if (args[0] !== 'lint' || !cfgArg || !args.includes('--reporter=json') || !args.includes('--max-diagnostics=none')) {
++  console.error('fake biome: bad argv'); process.exit(2);
++}
++const cfg = JSON.parse(readFileSync(join(cfgArg.slice('--config-path='.length), 'biome.json'), 'utf8'));
++const off = new Set(cfg.fake?.off ?? []);
++const { files, special } = walk(process.cwd(), { nestedConfig: true });
++if (special.has('CRASH_ME')) process.exit(3);
++if (special.has('GARBAGE_ME')) { console.log('Oops, internal panic'); process.exit(0); }
++if (special.has('SLEEP_ME')) { setTimeout(() => {}, 1e9); }
++else {
++  const diagnostics = [];
++  for (const f of files) {
++    for (const m of f.text.matchAll(/WARN\((\w+)\)/g)) {
++      if (!off.has(m[1])) diagnostics.push({ severity: 'warning', message: 'fake', category: 'lint/fake/' + m[1], location: { path: f.rel }, advices: [] });
++    }
++    if (f.text.includes('SYNTAX_ERROR')) diagnostics.push({ severity: 'error', message: 'fake', category: 'parse', location: { path: f.rel }, advices: [] });
++  }
++  const errors = diagnostics.filter((d) => d.severity === 'error').length;
++  console.log(JSON.stringify({ summary: { changed: 0, unchanged: files.length, matches: 0, duration: 1, errors, warnings: diagnostics.length - errors, infos: 0, skipped: 0, suggestedFixesSkipped: 0, diagnosticsNotPrinted: 0 }, diagnostics, command: 'lint' }));
++  process.exit(errors > 0 ? 1 : 0);
++}
++`;
++
++const FAKE_JSCPD = String.raw`#!/usr/bin/env node
++import { writeFileSync, mkdirSync } from 'node:fs';
++import { join } from 'node:path';
++import { walk } from './walk.mjs';
++const args = process.argv.slice(2);
++if (args[0] === '--version') { console.log('jscpd 0.0.0-fake'); process.exit(0); }
++const out = args[args.indexOf('--output') + 1];
++if (!args.includes('--config') || !out) { console.error('fake jscpd: bad argv'); process.exit(2); }
++const { files } = walk(process.cwd(), { nestedConfig: false });
++const formats = {};
++let total = 0;
++for (const f of files) {
++  for (const m of f.text.matchAll(/CLONE\((\w+)\)/g)) {
++    formats[m[1]] ??= { clones: 0, duplicatedLines: 0, duplicatedTokens: 0, lines: 0, newClones: 0, newDuplicatedLines: 0, percentage: 0, percentageTokens: 0, sources: 1, tokens: 0 };
++    formats[m[1]].clones += 1; total += 1;
++  }
++}
++mkdirSync(out, { recursive: true });
++writeFileSync(join(out, 'jscpd-report.json'), JSON.stringify({ duplicates: [], statistics: { detectionDate: '', formats, total: { clones: total } } }));
++`;
++
++export interface FakeTools {
++  biome: string;
++  jscpd: string;
++}
++
++export function writeFakeTools(dir: string): FakeTools {
++  writeExecutable(join(dir, 'walk.mjs'), WALK);
++  return {
++    biome: writeExecutable(join(dir, 'fake-biome.mjs'), FAKE_BIOME),
++    jscpd: writeExecutable(join(dir, 'fake-jscpd.mjs'), FAKE_JSCPD),
++  };
++}
+diff --git a/core/packages/code-health/src/testing/repo.ts b/core/packages/code-health/src/testing/repo.ts
+new file mode 100644
+index 0000000..755bc73
+--- /dev/null
++++ b/core/packages/code-health/src/testing/repo.ts
+@@ -0,0 +1,98 @@
++// Temp git repositories for the ratchet's fixture tests.
++import { execFileSync } from 'node:child_process';
++import { chmodSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
++import { tmpdir } from 'node:os';
++import { dirname, join } from 'node:path';
++
++const ENV = {
++  ...process.env,
++  GIT_AUTHOR_NAME: 'Test',
++  GIT_AUTHOR_EMAIL: 'test@example.invalid',
++  GIT_COMMITTER_NAME: 'Test',
++  GIT_COMMITTER_EMAIL: 'test@example.invalid',
++  GIT_CONFIG_NOSYSTEM: '1',
++};
++
++/** A file's content; `null` deletes it; `{ symlink }` makes a symlink. */
++export type FileSpec = string | null | { symlink: string };
++
++export class TestRepo {
++  readonly dir: string;
++  readonly root: string;
++
++  constructor() {
++    this.root = mkdtempSync(join(tmpdir(), 'ch-test-'));
++    this.dir = join(this.root, 'repo');
++    mkdirSync(this.dir);
++    this.git('init', '-q', '-b', 'main');
++    this.git('config', 'commit.gpgsign', 'false');
++    this.git('config', 'core.symlinks', 'true');
++  }
++
++  git(...args: string[]): string {
++    return execFileSync('git', args, { cwd: this.dir, env: ENV, encoding: 'utf8' }).trim();
++  }
++
++  write(files: Record<string, FileSpec>): void {
++    for (const [path, spec] of Object.entries(files)) {
++      const full = join(this.dir, path);
++      if (spec === null) {
++        rmSync(full, { recursive: true, force: true });
++        continue;
++      }
++      mkdirSync(dirname(full), { recursive: true });
++      rmSync(full, { recursive: true, force: true });
++      if (typeof spec === 'string') writeFileSync(full, spec);
++      else symlinkSync(spec.symlink, full);
++    }
++  }
++
++  /** Writes, stages everything and commits; returns the commit. */
++  commit(files: Record<string, FileSpec>, message = 'change'): string {
++    this.write(files);
++    this.git('add', '-A');
++    // Commit what was written even when an ignore file covers it (a head can commit such files).
++    const written = Object.entries(files)
++      .filter(([, spec]) => spec !== null)
++      .map(([path]) => path);
++    if (written.length > 0) this.git('add', '-f', '--', ...written);
++    this.git('commit', '-q', '--allow-empty', '-m', message);
++    return this.git('rev-parse', 'HEAD');
++  }
++
++  branch(name: string, from = 'main'): void {
++    this.git('checkout', '-q', '-b', name, from);
++  }
++
++  checkout(name: string): void {
++    this.git('checkout', '-q', name);
++  }
++
++  /** A branch with no common history. */
++  orphan(name: string): void {
++    this.git('checkout', '-q', '--orphan', name);
++    this.git('rm', '-r', '-q', '-f', '--cached', '.');
++  }
++
++  worktrees(): string[] {
++    return this.git('worktree', 'list', '--porcelain')
++      .split('\n')
++      .filter((l) => l.startsWith('worktree '));
++  }
++
++  cleanup(): void {
++    rmSync(this.root, { recursive: true, force: true });
++  }
++}
++
++export function writeExecutable(path: string, body: string): string {
++  mkdirSync(dirname(path), { recursive: true });
++  try {
++    unlinkSync(path);
++  } catch {
++    // absent
++  }
++  writeFileSync(path, body);
++  chmodSync(path, 0o755);
++  return path;
++}
+diff --git a/core/packages/code-health/tsconfig.json b/core/packages/code-health/tsconfig.json
+new file mode 100644
+index 0000000..f39b4f1
+--- /dev/null
++++ b/core/packages/code-health/tsconfig.json
+@@ -0,0 +1,14 @@
++{
++  "extends": "../../tsconfig.base.json",
++  "compilerOptions": {
++    "rootDir": "src",
++    "outDir": "dist",
++    "tsBuildInfoFile": "dist/.tsbuildinfo"
++  },
++  "include": ["src/**/*"],
++  "references": [
++    {
++      "path": "../api"
++    }
++  ]
++}
+diff --git a/core/pnpm-lock.yaml b/core/pnpm-lock.yaml
+index b9f3fcc..d4661f4 100644
+--- a/core/pnpm-lock.yaml
++++ b/core/pnpm-lock.yaml
+@@ -244,6 +244,22 @@ importers:
+         specifier: 'catalog:'
+         version: 5.1.2(@types/node@22.20.7)(vite@8.4.0(@types/node@22.20.7)(jiti@2.7.0)(yaml@2.9.1))
+ 
++  packages/code-health:
++    dependencies:
++      '@asf/api':
++        specifier: workspace:*
++        version: link:../api
++    devDependencies:
++      '@types/node':
++        specifier: 'catalog:'
++        version: 22.20.7
++      typescript:
++        specifier: 'catalog:'
++        version: 5.9.3
++      vitest:
++        specifier: 'catalog:'
++        version: 5.1.2(@types/node@22.20.7)(vite@8.4.0(@types/node@22.20.7)(jiti@2.7.0)(yaml@2.9.1))
++
+   packages/forge-github:
+     dependencies:
+       '@asf/seams':
+-- 
+2.43.0
+

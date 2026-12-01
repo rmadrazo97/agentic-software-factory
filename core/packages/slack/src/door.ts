@@ -96,16 +96,16 @@ export async function startDoor(o: DoorOptions): Promise<Door> {
   async function call<T>(
     action: string,
     f: () => Promise<T>,
-  ): Promise<{ ok: true; value: T } | { ok: false; reply: string }> {
+  ): Promise<{ ok: true; value: T } | { ok: false; reply: string; code: string | null }> {
     try {
       return { ok: true, value: await f() };
     } catch (e) {
       if (e instanceof ApiError && e.code !== 'internal') {
         o.logger.info(`${action} refused (${e.code}${e.rule ? `: ${e.rule}` : ''})`);
-        return { ok: false, reply: t.refused(e.code, e.rule) };
+        return { ok: false, reply: t.refused(e.code, e.rule), code: e.code };
       }
       o.logger.warn(`${action} failed (${errorName(e)})`);
-      return { ok: false, reply: t.serviceDown() };
+      return { ok: false, reply: t.serviceDown(), code: null };
     }
   }
 
@@ -174,13 +174,9 @@ export async function startDoor(o: DoorOptions): Promise<Door> {
       }
       case 'brief': {
         const key = c.key;
-        try {
-          return t.briefAccepted(key, await o.api.getStepInput({ key }));
-        } catch (e) {
-          if (e instanceof ApiError && e.code === 'not-found') return t.noAcceptedBrief(key);
-          const r = await call('getStepInput', () => Promise.reject(e));
-          return r.ok ? t.serviceDown() : r.reply;
-        }
+        const r = await call('getStepInput', () => o.api.getStepInput({ key }));
+        if (r.ok) return t.briefAccepted(key, r.value);
+        return r.code === 'not-found' ? t.noAcceptedBrief(key) : r.reply;
       }
       case 'config': {
         const r = await call('config', () => o.api.config(c.refresh ? { refresh: true } : {}));

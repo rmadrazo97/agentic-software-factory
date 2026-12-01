@@ -6,3 +6,4 @@ worktree-agent-a3d41a72cc34bf60a  v0.6 egress-envoy  292ba5c
 worktree-agent-a19af285472143d8f  v0.6 sandbox-e2b  aae0fc0
 worktree-agent-a09a34d0250f22771  v1.x webhooks  7fcc158
 worktree-agent-a8fbbb9c3b8893d40  v0.8 heartbeat  eeb25b0
+worktree-agent-a6a49f8cb37f35744  v0.5 code-health  ad76cb4
