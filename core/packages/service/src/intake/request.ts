@@ -7,6 +7,7 @@
 // without `deploy.tracker` has nowhere to put an item, so `request` refuses (`config-invalid`,
 // rule `no-tracker`) before it reads or writes anything (fail closed).
 import { type ActionInput, type ActionOutput, ApiError, maskLine } from '@asf/api';
+import { inLinkedAccount } from '../account.js';
 import type { Caller, ServiceContext } from '../context.js';
 import { serialItems } from '../items/lock.js';
 import { refuseRequest, requestApp } from './common.js';
@@ -43,7 +44,7 @@ export async function handleRequest(
     });
   }
 
-  // The repo must be in the owner's own account (decision 47's scope). Unreadable: refuse.
+  // The repo must be in the linked account (decision 47's scope; v0.8: a client organisation). Unreadable: refuse.
   let ownerId: number;
   try {
     ownerId = (await ctx.forge.installation(target.repo)).ownerId;
@@ -51,11 +52,11 @@ export async function handleRequest(
     ctx.log.warn('intake.request.forge-unavailable', { check: 'installation' });
     throw new ApiError('unavailable', 'the forge could not be read; nothing was created');
   }
-  if (ownerId !== owner.id) {
+  if (!inLinkedAccount(ctx.config, target.repo, ownerId)) {
     throw await refuseRequest(ctx, caller.actor, owner.id, 'refused', {
       check: 'repo-not-owned',
       rule: 'repo-not-owned',
-      message: "the app's repository is not in the owner's account",
+      message: "the app's repository is not in this install's account",
     });
   }
 

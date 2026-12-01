@@ -30,6 +30,7 @@ import {
   type WorkItem,
 } from '@asf/api';
 import { ForgeError } from '@asf/seams';
+import { inLinkedAccount } from '../account.js';
 import { type Caller, HandoverRefused, type HandoverStart, NotWired, type ServiceContext } from '../context.js';
 import { newRunRoute } from '../run/key-route.js';
 import { levelsOn } from '../run/level.js';
@@ -203,14 +204,14 @@ export async function handleAccept(
     throw await refuse(ctx, caller, item.id, R.notOwner);
   }
 
-  // The repo must still be in the owner's account (decision 47's scope).
+  // The repo must still be in the linked account (decision 47's scope; v0.8: a client organisation).
   let repoOwnerId: number;
   try {
     repoOwnerId = (await ctx.forge.installation(target.repo)).ownerId;
   } catch {
     throw new ApiError('unavailable', 'the forge could not be read; nothing was accepted');
   }
-  if (repoOwnerId !== owner.id) throw await refuse(ctx, caller, item.id, R.repoNotOwned);
+  if (!inLinkedAccount(ctx.config, target.repo, repoOwnerId)) throw await refuse(ctx, caller, item.id, R.repoNotOwned);
 
   const accept = { briefId: brief.id, version: input.version, sha256: input.sha256, acceptedBy: user.id, at: now };
   try {

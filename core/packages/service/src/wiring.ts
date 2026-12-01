@@ -40,6 +40,7 @@ import { OtlpTelemetry, otlpConfigFromEnv } from '@asf/telemetry-otlp';
 import { createGitHubTracker } from '@asf/tracker-github';
 import { type BudgetOptions, createBudget, type LedgerBudget, meterModeOf } from './budget/index.js';
 import { readPrivateFile } from './config.js';
+import { linkedAccount } from './account.js';
 import {
   type Budget,
   BudgetNotWired,

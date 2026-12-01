@@ -24,6 +24,7 @@ import {
   type V03ActionErrorRule,
 } from '@asf/api';
 import { ForgeError } from '@asf/seams';
+import { inLinkedAccount } from '../account.js';
 import type { Caller, RunControl, ServiceContext } from '../context.js';
 import { canonicalRepoUrl, countRepo, onboardBrief, onboardLimits } from './estimate.js';
 import { type HistoryScan, scanHistory } from './history-secrets.js';
@@ -184,7 +185,7 @@ async function repoOnboarding(deps: OnboardActionDeps, repo: Repo): Promise<bool
   return false;
 }
 
-/** The App must be installed on the repo (a 404 means it is not) and the repo the owner's. */
+/** The App must be installed on the repo (a 404 means it is not) and the repo in the linked account. */
 async function checkInstalled(deps: OnboardActionDeps, actor: Actor, repo: Repo): Promise<void> {
   let ownerId: number;
   try {
@@ -194,7 +195,7 @@ async function checkInstalled(deps: OnboardActionDeps, actor: Actor, repo: Repo)
     deps.log.warn('onboard.forge_unavailable', { check: 'installation' });
     throw new ApiError('unavailable', 'the forge could not be read; nothing was created');
   }
-  if (ownerId !== deps.config.owner.id) throw await notInstalled(deps, actor);
+  if (!inLinkedAccount(deps.config, repo, ownerId)) throw await notInstalled(deps, actor);
 }
 
 async function notInstalled(deps: OnboardActionDeps, actor: Actor): Promise<ApiError> {
