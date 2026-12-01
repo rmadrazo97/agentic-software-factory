@@ -12,8 +12,9 @@
 // Floor rule: local policies combine with each other by the table, then replace the built-in
 // default for the fields they set; pack policies then combine with that result by the table.
 // Where the table's "unset adds no constraint" would let a pack *grant* something the base does
-// not have (a merge tier, readers, credentials, a level's teams), the pack's entry is dropped:
-// a pack policy can only tighten.
+// not have (a merge tier, readers, credentials, a level's teams, v0.5's `ceilings.tools`), the
+// pack's entry is dropped: a pack policy can only tighten. The raise caps are numbers the built-in
+// default always sets (2 and 3), so `min` keeps a pack from raising either.
 import type { EgressLevel, HistoryLevel, IsolationLevel, PolicySpec, Tier } from '@asf/api';
 import { OFFICIAL_PACK_PREFIX } from '@asf/api';
 
@@ -201,9 +202,11 @@ function approveMerge(a: ApproveMerge | undefined, b: ApproveMerge | undefined, 
   );
 }
 
-function ceilings(a: Ceilings | undefined, b: Ceilings | undefined): Ceilings | undefined {
+function ceilings(a: Ceilings | undefined, b: Ceilings | undefined, mode: Mode): Ceilings | undefined {
   return prune({
-    tools: intersect(a?.tools, b?.tools),
+    // v0.5: an unset `ceilings.tools` allows no tool (plan-v0.5 §13 call 8), so a list is a grant:
+    // under the floor a pack can narrow the base's list, never create one (inv-25).
+    tools: mode === 'floor' && a?.tools === undefined ? undefined : intersect(a?.tools, b?.tools),
     models: intersect(a?.models, b?.models),
     egress: ordered(EGRESS_ORDER, a?.egress, b?.egress),
     allowHosts: intersect(a?.allowHosts, b?.allowHosts),
@@ -229,7 +232,7 @@ export function meet(a: PolicySpec, b: PolicySpec, mode: Mode = 'table'): Policy
       apps: apps(a.apps, b.apps, mode),
       areas: areas(a.areas, b.areas, a.levels, mode),
       mergeTiers: mt,
-      ceilings: ceilings(a.ceilings, b.ceilings),
+      ceilings: ceilings(a.ceilings, b.ceilings, mode),
       dataBoundaries: prune({
         deny: union(a.dataBoundaries?.deny, b.dataBoundaries?.deny),
         history: ordered(HISTORY_ORDER, a.dataBoundaries?.history, b.dataBoundaries?.history),
