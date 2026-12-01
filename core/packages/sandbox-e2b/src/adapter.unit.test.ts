@@ -1,0 +1,190 @@
+// E2bSandbox over a scripted in-memory client: the fail-closed checks and the control-plane
+// faults, on any machine (no namespaces needed).
+import { SandboxError, SandboxRefused } from '@asf/seams';
+import { describe, expect, it } from 'vitest';
+import { E2bSandbox } from './adapter.js';
+import {
+  E2bApiError,
+  type E2bClient,
+  type E2bCreateRequest,
+  type E2bListed,
+  type ProcessEvent,
+  type ProcessSpec,
+} from './client.js';
+import { E2B_CREATE_RULES } from './proposed-contract.js';
+import { TEST_CA_PEM, TEST_TEMPLATE } from './testing/harness.js';
+
+class ScriptedClient implements E2bClient {
+  calls: string[] = [];
+  created: E2bCreateRequest[] = [];
+  listed: E2bListed[] = [];
+  killed: string[] = [];
+  failTemplates = false;
+  failCreate: 'status' | 'orphan' | null = null;
+  failKill = 0;
+  async listTemplates() {
+    this.calls.push('templates');
+    if (this.failTemplates) throw new E2bApiError(500, 'list templates');
+    return [TEST_TEMPLATE];
+  }
+  async createSandbox(req: E2bCreateRequest) {
+    this.calls.push('create');
+    this.created.push(req);
+    if (this.failCreate === 'orphan') {
+      this.listed.push({ sandboxID: 'iorphan', templateID: req.templateID, metadata: { ...req.metadata } });
+    }
+    if (this.failCreate) throw new E2bApiError(this.failCreate === 'status' ? 500 : 0, 'create sandbox');
+    return { sandboxID: 'i1', templateID: req.templateID, envdAccessToken: 'tok', domain: null, envdVersion: null };
+  }
+  async listSandboxes(md: Record<string, string>) {
+    this.calls.push(`list ${JSON.stringify(md)}`);
+    return this.listed;
+  }
+  async killSandbox(id: string) {
+    this.calls.push(`kill ${id}`);
+    if (this.failKill > 0) {
+      this.failKill -= 1;
+      throw new E2bApiError(500, 'kill sandbox');
+    }
+    this.killed.push(id);
+    this.listed = this.listed.filter((s) => s.sandboxID !== id);
+    return 'killed' as const;
+  }
+  // biome-ignore lint/correctness/useYield: never reached in these tests
+  async *startProcess(_c: unknown, _s: ProcessSpec): AsyncIterable<ProcessEvent> {
+    throw new E2bApiError(0, 'start process');
+  }
+  async signalProcess() {}
+  async uploadFile() {}
+  async downloadFile(): Promise<Buffer> {
+    return Buffer.alloc(0);
+  }
+}
+
+const proxy = { url: 'http://10.0.0.5:3128', caPem: TEST_CA_PEM };
+const make = (client: ScriptedClient, kvm = true) =>
+  new E2bSandbox({
+    client,
+    templateId: TEST_TEMPLATE.templateID,
+    templateDigest: TEST_TEMPLATE.buildID,
+    checkKvm: async () => kvm,
+  });
+
+async function refusal(p: Promise<unknown>): Promise<string[]> {
+  try {
+    await p;
+  } catch (err) {
+    if (err instanceof SandboxRefused) return err.refusals.map((r) => r.rule);
+    throw err;
+  }
+  throw new Error('expected a refusal');
+}
+
+describe('create fails closed before any microVM exists (inv-47, inv-50)', () => {
+  it('no KVM: isolation-unavailable, no create call', async () => {
+    const c = new ScriptedClient();
+    expect(await refusal(make(c, false).create('r', 's', { proxy }))).toEqual([E2B_CREATE_RULES.isolationUnavailable]);
+    expect(c.calls).not.toContain('create');
+  });
+  it('a KVM check that throws counts as no KVM', async () => {
+    const c = new ScriptedClient();
+    const sb = new E2bSandbox({
+      client: c,
+      templateId: TEST_TEMPLATE.templateID,
+      templateDigest: TEST_TEMPLATE.buildID,
+      checkKvm: async () => {
+        throw new Error('EACCES');
+      },
+    });
+    expect(await refusal(sb.create('r', 's', { proxy }))).toEqual([E2B_CREATE_RULES.isolationUnavailable]);
+  });
+  it('no proxy: proxy-required, no create call', async () => {
+    const c = new ScriptedClient();
+    expect(await refusal(make(c).create('r', 's', {}))).toEqual([E2B_CREATE_RULES.proxyRequired]);
+    expect(c.calls).not.toContain('create');
+  });
+  it('another template build: template-mismatch', async () => {
+    const c = new ScriptedClient();
+    const sb = new E2bSandbox({
+      client: c,
+      templateId: TEST_TEMPLATE.templateID,
+      templateDigest: 'b-other',
+      checkKvm: async () => true,
+    });
+    expect(await refusal(sb.create('r', 's', { proxy }))).toEqual([E2B_CREATE_RULES.templateMismatch]);
+    expect(await refusal(make(c).create('r', 's', { proxy, image: 'ubuntu:24.04' }))).toEqual([
+      E2B_CREATE_RULES.templateMismatch,
+    ]);
+    expect(c.calls).not.toContain('create');
+  });
+  it('every failed check in one refusal', async () => {
+    const c = new ScriptedClient();
+    const sb = new E2bSandbox({
+      client: c,
+      templateId: TEST_TEMPLATE.templateID,
+      templateDigest: 'b-other',
+      checkKvm: async () => false,
+    });
+    expect((await refusal(sb.create('r', 's', {}))).sort()).toEqual(
+      [E2B_CREATE_RULES.isolationUnavailable, E2B_CREATE_RULES.proxyRequired, E2B_CREATE_RULES.templateMismatch].sort(),
+    );
+  });
+  it('template lookup failure: SandboxError transport, no create call (fail closed)', async () => {
+    const c = new ScriptedClient();
+    c.failTemplates = true;
+    await expect(make(c).create('r', 's', { proxy })).rejects.toMatchObject({ code: 'transport' });
+    expect(c.calls).not.toContain('create');
+  });
+  it('refuses malformed run or step IDs', async () => {
+    await expect(make(new ScriptedClient()).create('r/../x', 's', { proxy })).rejects.toBeInstanceOf(SandboxError);
+  });
+});
+
+describe('control-plane faults', () => {
+  it('create HTTP 500: SandboxError transport; nothing left behind', async () => {
+    const c = new ScriptedClient();
+    c.failCreate = 'status';
+    await expect(make(c).create('r', 's', { proxy })).rejects.toMatchObject({ code: 'transport' });
+    expect(c.listed).toEqual([]);
+  });
+  it('create timed out after the VM was made: found by metadata and killed', async () => {
+    const c = new ScriptedClient();
+    c.failCreate = 'orphan';
+    await expect(make(c).create('r', 's', { proxy })).rejects.toMatchObject({ code: 'transport' });
+    expect(c.killed).toEqual(['iorphan']);
+  });
+  it('an error message never carries the response, URL or a token', async () => {
+    const c = new ScriptedClient();
+    c.failCreate = 'status';
+    const err = await make(c)
+      .create('r', 's', { proxy })
+      .then(
+        () => null,
+        (e: unknown) => e as Error,
+      );
+    expect(err?.message).toBe('sandbox create failed');
+  });
+  it('destroy: a failure throws and keeps the sandbox for a retry; not-found is success', async () => {
+    const c = new ScriptedClient();
+    c.failKill = 1;
+    const sb = make(c);
+    const h = { id: 'i9', runId: 'r', stepId: 's' };
+    await expect(sb.destroy(h)).rejects.toMatchObject({ code: 'transport' });
+    await sb.destroy(h);
+    expect(c.killed).toEqual(['i9']);
+  });
+  it('list keeps only sandboxes this adapter marked, of the asked run, with well-formed IDs', async () => {
+    const c = new ScriptedClient();
+    c.listed = [
+      { sandboxID: 'i1', templateID: 't', metadata: { asf: 'v1', asfRunId: 'r1', asfStepId: 's1' } },
+      { sandboxID: 'i2', templateID: 't', metadata: { asfRunId: 'r1', asfStepId: 's2' } },
+      { sandboxID: 'i3', templateID: 't', metadata: { asf: 'v1', asfRunId: 'r2', asfStepId: 's3' } },
+      { sandboxID: 'i 4', templateID: 't', metadata: { asf: 'v1', asfRunId: 'r1', asfStepId: 's4' } },
+    ];
+    expect(await make(c).list('r1')).toEqual([{ id: 'i1', runId: 'r1', stepId: 's1' }]);
+    expect((await make(c).list()).map((h) => h.id)).toEqual(['i1', 'i3']);
+  });
+  it('delivers vm, egress only through the proxy', () => {
+    expect(make(new ScriptedClient()).delivers()).toEqual({ isolation: 'vm', egress: 'package-mirrors' });
+  });
+});

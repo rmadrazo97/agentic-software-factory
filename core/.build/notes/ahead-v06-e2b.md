@@ -1,0 +1,42 @@
+# ahead-v06-e2b: `packages/sandbox-e2b` (plan-v0.6 V6-3, built ahead of v0.6 wave A)
+
+Owned: `packages/sandbox-e2b/**` (new). Edited outside it: `.dependency-cruiser.cjs` (`ADAPTERS` names the package). Requests: `.build/requests/ahead-v06-e2b.md` (seams create rules, `sandboxContract` create options, root tsconfig reference, lint-sh path, OWNERS).
+State: `tsc -b packages/sandbox-e2b`, Biome, dependency-cruiser (rule checked with a planted `packages/spec` import) and shellcheck on `template/*` pass. Vitest: 80 tests, 3 runs green, about 5 s; no process or temp folder left behind. `sandboxContract` (unchanged, from `@asf/seams/contract`) passes 13/13 through the real HTTP client and the fake E2B server.
+
+## Layout
+- `src/client.ts` the `E2bClient` interface (control plane + envd) and `E2bApiError` (fixed text: no body, URL or token). `src/http-client.ts` the `fetch` client: REST + `X-API-Key`; envd over Connect (JSON codec, 5-byte envelopes) for `process.Process/Start` (server stream) and `SendSignal`, REST `/files` (multipart up, raw down), user as HTTP Basic, `X-Access-Token`, `E2b-Sandbox-Id`/`-Port` headers.
+- `src/checks.ts` fail-closed checks and the one request builder: `kvmUsable` (char device 10:232, opens O_RDWR), `checkProxy`, `checkTemplate`, `buildCreateRequest` + `CREATE_REQUEST_KEYS` allow-list, `checkInboundTar`.
+- `src/vm.ts` what the adapter assumes of the VM (run user `asf`, step folder `/home/asf/step`, `/usr/local/sbin/asf-lockdown`) and its fixed scripts (every variable part is a positional argument).
+- `src/adapter.ts` `E2bSandbox`. `src/proposed-contract.ts` stand-ins until V6-0.
+- `src/testing/fake-e2b-server.ts`, `src/testing/namespaces.ts`, `src/testing/harness.ts` (test code: dependency-cruiser's `testing/` rule). The plan named `test/fake-e2b-server.ts`; `rootDir: src` and Vitest's `src/**/*.test.ts` put it under `src/testing/`.
+- `template/` `Dockerfile` (run user, no sudo, no setuid/setgid binaries, no Docker), `asf-lockdown` (root-only), `build.sh` (refuses a base not pinned by digest; prints the build to pin).
+
+## How it works (one line each)
+- `create`: one `SandboxRefused` for every failed pre-check (`isolation-unavailable`, `proxy-required`, `template-mismatch`) before any VM exists; then `POST /sandboxes` with `allow_internet_access:false`, `network {allowOut:[proxy IP], denyOut:['0.0.0.0/0'], allowPublicTraffic:false}`, `secure:true`, metadata `{asf:'v1', asfRunId, asfStepId}`; then the template lockdown as root (CA, empty resolv.conf, iptables/ip6tables: out only to proxy IP **and port**, in only envd); then a probe as the run user (metadata address, public v4/v6, the gateway and the proxy IP on `hostProbePorts`, the proxy's own `ip:port` skipped): any reach, or a probe that does not finish, is `host-reachable` and the VM is destroyed.
+- A create that fails or times out lists by metadata and kills what it finds (a timed-out create may have made a VM).
+- `exec`: `sh -c WRAP` → `env -i <exact env> timeout -k 5 <secs> argv`, stdin from an uploaded file, stdout/stderr to files (a left-behind background process cannot hold envd's stream open); then COLLECT as the run user: `kill -9 -1` first, then the capped output. Watchdog at `timeoutMs + 5 s + execGraceMs` sends SIGKILL and reports `timedOut`. `timedOut` = watchdog, or elapsed ≥ timeout with exit 124/137/signal; then `exitCode: null`. Destroy during exec resolves with `exitCode: null`; a VM lost otherwise throws `transport`.
+- `putFiles`: tar refused before upload if unsafe; upload; in-VM sha256 check (a half-uploaded tar extracts nothing), GNU tar extract, `git init` + base commit for `worktree`. `getFiles`: `git ls-files -z -co --exclude-standard` | `tar --null --verbatim-files-from` (a file named `--checkpoint-action=…` stays a name), download capped at the publish caps + 64 MiB.
+- `destroy`: `DELETE`, 404 is success; a failed delete throws and the handle stays unusable (retry or reaper). `list`: by metadata, re-filtered client-side (only `asf:'v1'` sandboxes, the asked run, well-formed IDs).
+- No credential in the VM: the API key goes only to the control plane; envd's access token lives in adapter memory; envd `envs` is always `{}`; the proxy URL may not carry userinfo, the CA may not carry a key.
+
+## The fake E2B server
+- One in-process HTTP server for both APIs; envd requests routed by `E2b-Sandbox-Id`. Records every request (`requests`), issues per-sandbox access tokens, faults per op: `{status}`, `hang`, `hang-after-create`, `cut-upload`, `truncate-upload`, `vanish-after-start`; `vanish(id)`; `leaveNetworkOpen` (a provider that ignores the network settings).
+- Each sandbox is a real isolation unit: unprivileged user + PID + mount (+ network) namespaces via `unshare`/`nsenter --preserve-credentials`; the VM's folder is bind-mounted over `/home`, so in-VM absolute paths are real; `kill -9 -1` stays inside the PID namespace (the fake refuses to start unless the init's PID namespace differs from the test's). The network namespace really is closed, so the contract's egress-escape case fails for a real reason; the lockdown emulation forwards exactly the allowed `127.0.0.1:<port>` into it (needs `ip` or `python3` to bring loopback up). Root is emulated for the lockdown command only. File API paths: only under `/home/asf/`, never through a symlink.
+- Needs Linux with unprivileged user namespaces (works here as root and as `nobody`). Where absent, the namespace suites show as skipped with the reason; checks and scripted-client tests (inv-50 refusals, control-plane faults) run everywhere. Ubuntu 24.04 CI runners may restrict unprivileged user namespaces via AppArmor: if the `test` job shows the skip, set `kernel.apparmor_restrict_unprivileged_userns=0` in the job (or run this package under sudo).
+
+## Invariants covered (plan-v0.6 §7)
+- inv-47 (part): no `create` without a valid proxy (`proxy-required`, no create call).
+- inv-48 policy side on the fake: only the proxy address and port answer; the proxy IP on another port and public addresses do not; probe refusal on an open network. The boundary group stays wave D's (real E2B, `boundary: 'real'`).
+- inv-49: every create request the fake received holds only allow-listed keys (the current E2B OpenAPI has `envVars`, `mcp`, `iam.tokens`, `volumeMounts`: none can be built); process starts carry `envs: {}`; no Docker socket inside; template has no Docker.
+- inv-50 (adapter part): no KVM → `isolation-unavailable` with zero create requests; a throwing KVM check counts as absent.
+- Fault table: 500 (create, templates, delete), timeout (orphan killed by metadata), VM gone mid-exec, half-uploaded and cut uploads.
+- "The microVM holds no credential": API key and every envd token absent from every envd request body/query/upload, from every file in the VM, and the command's environment is exactly the given one (`env`, `/proc/$$/environ`).
+
+## Sources (E2B public API)
+- Control plane: `e2b-dev/E2B` `spec/openapi.yml` (read 2026-12-01): `X-API-Key`; `POST /sandboxes` → 201 `Sandbox {sandboxID, templateID, clientID, envdVersion, envdAccessToken?, domain?}`; `GET /sandboxes?metadata=<URL-encoded k=v&…>`; `DELETE /sandboxes/{id}` 204/404; `Template.buildID` = last successful build. v1 create/list are marked deprecated in favour of `/v2/sandboxes` (same bodies): move at RT-1a. `secure` is marked deprecated and ignored (tokens always issued); still sent.
+- envd: Connect service `process.Process` (`Start` server stream of `{event:{start|data|end|keepalive}}`, `SendSignal {process:{pid}, signal:'SIGNAL_SIGKILL'}`) and REST `/files?path=&username=` as used by E2B's JS SDK; from the SDK and envd spec as published, not re-read in this session. Spike RT-1a confirms them against Embed.
+
+## Open, for the owner or later rungs
+- E2B `allowOut` is address-level; the port restriction (seat listener on the same host, inv-48) rests on the in-VM firewall. Whether `allow_internet_access:false` overrides `allowOut` is RT-1a (if it does, runs fail closed: the proxy is unreachable). E2B's network config now also has `egressProxy`, `dnsServers`, `rules`: unused here; RT-1a may prefer `egressProxy` over the in-VM firewall.
+- Nested Docker: allowed by the plan, not in the template; a `docker` group would let the run user rewrite the in-VM firewall. If needed, E2B's network layer alone must then hold the port rule.
+- `templateId` has no `DeployConfig` field yet (request §5).
