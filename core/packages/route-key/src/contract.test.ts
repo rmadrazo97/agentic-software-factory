@@ -3,6 +3,7 @@ import { keyRouteContract, modelRouteContract } from '@asf/seams/contract';
 import { describe, expect, it } from 'vitest';
 import { anthropicRoute, RouteConfigError } from './anthropic.js';
 import { KEY_PLACEHOLDER } from './key-form.js';
+import { METERED_BETA_PREFIXES } from './rules.js';
 import { apiKey, badKeys, OPUS, RUN_ID } from './testing/anthropic-fixtures.js';
 
 const make = (mode: 'count' | 'usage') => anthropicRoute({ secretRef: 'model-key', mode, defaultModel: OPUS });
@@ -41,6 +42,7 @@ describe('anthropicRoute', () => {
       stripValues: [
         { header: 'anthropic-beta', prefixes: ['server-side-fallback-', 'fallback-credit-', 'fast-mode-'] },
       ],
+      keepValues: [{ header: 'anthropic-beta', prefixes: [...METERED_BETA_PREFIXES] }],
       models: [OPUS],
       mode: 'usage',
       maxOpenCalls: 4,

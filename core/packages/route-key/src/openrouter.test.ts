@@ -9,7 +9,7 @@ import {
   type OpenRouterRoute,
   RouteRefused,
 } from './openrouter.js';
-import { decide } from './rules.js';
+import { decide, METERED_BETA_PREFIXES } from './rules.js';
 import {
   BAD_KEYS,
   FORBIDDEN_SLUGS,
@@ -81,6 +81,7 @@ describe('prepare', () => {
       stripValues: [
         { header: 'anthropic-beta', prefixes: ['server-side-fallback-', 'fallback-credit-', 'fast-mode-'] },
       ],
+      keepValues: [{ header: 'anthropic-beta', prefixes: [...METERED_BETA_PREFIXES] }],
       models: [MODEL],
       mode: 'usage',
       maxOpenCalls: 4,
@@ -198,11 +199,14 @@ describe('inv-65, request side: checkRequest (the body) and the rule (headers, p
     expect(plain.ok).toBe(true);
   });
 
-  it('removes the fallback and fast-mode beta values from anthropic-beta, keeps the rest', async () => {
+  it('removes the fallback and fast-mode beta values from anthropic-beta, keeps only the metered ones (S1)', async () => {
     const f = await bound({
-      headers: { 'anthropic-beta': 'fast-mode-2026-02-01, Server-Side-Fallback-2026-07-01,context-1m-2025-08-07' },
+      headers: {
+        'anthropic-beta':
+          'fast-mode-2026-02-01, Server-Side-Fallback-2026-07-01,context-1m-2025-08-07,interleaved-thinking-2025-05-14',
+      },
     });
-    expect(f.ok && f.headers['anthropic-beta']).toBe('context-1m-2025-08-07');
+    expect(f.ok && f.headers['anthropic-beta']).toBe('interleaved-thinking-2025-05-14');
     const none = await bound({ headers: { 'anthropic-beta': 'fallback-credit-2026-07-01' } });
     expect(none.ok && 'anthropic-beta' in none.headers).toBe(false);
   });

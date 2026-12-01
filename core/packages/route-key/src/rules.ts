@@ -25,6 +25,29 @@ export const STRIP_HEADERS = ['x-api-key', 'authorization', 'proxy-authorization
  */
 export const STRIPPED_BETA_PREFIXES: readonly string[] = ['server-side-fallback-', 'fallback-credit-', 'fast-mode-'];
 
+/**
+ * v0.7 review fix S1: the `anthropic-beta` values a key route forwards (default deny; any case).
+ * Each is a feature whose whole cost is in the four token counts at the row's price, run by the
+ * client. Every other beta is dropped in both meter modes, with no body read: server tools
+ * (`web-fetch-`, `code-execution-`, tool search), the MCP connector (`mcp-client-`: the provider
+ * would call a remote server, outside the run's egress), `files-api-`, `skills-`, `context-1m-`
+ * (a dearer tier above 200K input), `extended-cache-ttl-` (one-hour writes at twice the input
+ * price), fast mode and server-side fallback. Spike KR-2 checks the pinned harness against it.
+ */
+export const METERED_BETA_PREFIXES: readonly string[] = [
+  'claude-code-',
+  'interleaved-thinking-',
+  'fine-grained-tool-streaming-',
+  'context-management-',
+  'token-efficient-tools-',
+  'output-128k-',
+  'prompt-caching-',
+  'token-counting-',
+  'effort-',
+  'structured-outputs-',
+  'tool-examples-',
+];
+
 export interface RuleInput {
   host: string;
   secretRef: string;
@@ -44,6 +67,7 @@ export function anthropicRule(i: RuleInput): ModelRule {
     secretRef: i.secretRef,
     strip: [...STRIP_HEADERS],
     stripValues: [{ header: 'anthropic-beta', prefixes: [...STRIPPED_BETA_PREFIXES] }],
+    keepValues: [{ header: 'anthropic-beta', prefixes: [...METERED_BETA_PREFIXES] }],
     models: [...i.models],
     mode: i.mode,
     maxOpenCalls: MAX_OPEN_CALLS,
@@ -67,7 +91,7 @@ export type RuleDecision =
       /** Headers to forward: inbound minus `strip`, plus the injected credential. */
       headers: Record<string, string | string[]>;
     }
-  | { ok: false; status: 403; why: 'method' | 'path' | 'host' };
+  | { ok: false; status: 403; why: 'method' | 'path' | 'host' | 'fragment' };
 
 /** Host comparison: lower case; the default HTTPS port is the same authority. */
 function sameHost(ruleHost: string, authority: string): boolean {
@@ -89,6 +113,8 @@ export function pathOf(target: string): string {
 export function decide(rule: ModelRule, req: OutboundRequest, secret: string): RuleDecision {
   if (!sameHost(rule.host, req.host)) return { ok: false, status: 403, why: 'host' };
   if (!(rule.methods as string[]).includes(req.method)) return { ok: false, status: 403, why: 'method' };
+  // A request target never carries a fragment; one that does is not ours to read (review fix S8).
+  if (req.target.includes('#')) return { ok: false, status: 403, why: 'fragment' };
   const path = pathOf(req.target);
   const metered = rule.paths.includes(path);
   if (!metered && !rule.unmeteredPaths.includes(path)) return { ok: false, status: 403, why: 'path' };
@@ -96,13 +122,8 @@ export function decide(rule: ModelRule, req: OutboundRequest, secret: string): R
   for (const [k, v] of Object.entries(req.headers)) {
     const name = k.toLowerCase();
     if (v === undefined || name === rule.header || stripped(rule.strip, name)) continue;
-    const values = rule.stripValues.find((s) => s.header.toLowerCase() === name);
-    if (values) {
-      const kept = keptValues(v, values.prefixes);
-      if (kept) headers[name] = kept;
-      continue;
-    }
-    headers[name] = v;
+    const kept = listValues(rule, name, v);
+    if (kept) headers[name] = kept;
   }
   headers[rule.header] = `${rule.valuePrefix}${secret}`;
   return { ok: true, metered, headers };
@@ -123,6 +144,33 @@ export function keptValues(v: string | string[], prefixes: readonly string[]): s
     .flatMap((x) => x.split(','))
     .map((x) => x.trim())
     .filter((x) => x.length > 0 && !lower.some((p) => x.toLowerCase().startsWith(p)));
+  return values.length > 0 ? values.join(',') : null;
+}
+
+/**
+ * A header's value after `stripValues` (values dropped) and `keepValues` (only listed values kept);
+ * null when nothing is left. Any other header passes as sent.
+ */
+export function listValues(
+  rule: Pick<ModelRule, 'stripValues' | 'keepValues'>,
+  name: string,
+  v: string | string[],
+): string | string[] | null {
+  const strip = rule.stripValues.find((s) => s.header.toLowerCase() === name);
+  const keep = rule.keepValues.find((s) => s.header.toLowerCase() === name);
+  if (!strip && !keep) return v;
+  let out: string | null = strip ? keptValues(v, strip.prefixes) : (Array.isArray(v) ? v : [v]).join(',');
+  if (out !== null && keep) out = onlyValues(out, keep.prefixes);
+  return out;
+}
+
+/** A list header with only the values that start with one of `prefixes` (any case); null when nothing is left. */
+export function onlyValues(v: string | string[], prefixes: readonly string[]): string | null {
+  const lower = prefixes.map((p) => p.toLowerCase());
+  const values = (Array.isArray(v) ? v : [v])
+    .flatMap((x) => x.split(','))
+    .map((x) => x.trim())
+    .filter((x) => x.length > 0 && lower.some((p) => x.toLowerCase().startsWith(p)));
   return values.length > 0 ? values.join(',') : null;
 }
 

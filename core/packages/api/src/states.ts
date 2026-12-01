@@ -221,10 +221,35 @@ export type StartClass = (typeof START_CLASSES)[number];
  * the answer came from another model or provider, or the request asked for a fallback; `key-form`:
  * the key is not the API-key form. `price-modifier` (request ahead-v07-anthropic §2): a request
  * asks for a billed premium no price row holds (fast mode, a pinned geography); decision 42 keeps
- * every multiplier out of `prices`, so it is refused rather than under-counted.
+ * every multiplier out of `prices`, so it is refused rather than under-counted. `server-tool` (v0.7
+ * review fix S1): a request asks the provider to act or fetch on its side (a server tool, a remote
+ * MCP server, a container, a URL or file source) or names a field outside the metered allowlist:
+ * such work leaves the egress rules and bills outside the four token counts.
  */
-export const MODEL_REFUSALS = ['run-cap', 'call-cap', 'open-calls', 'drift', 'key-form', 'price-modifier'] as const;
+export const MODEL_REFUSALS = [
+  'run-cap',
+  'call-cap',
+  'open-calls',
+  'drift',
+  'key-form',
+  'price-modifier',
+  'server-tool',
+] as const;
 export type ModelRefusal = (typeof MODEL_REFUSALS)[number];
+
+/**
+ * v0.7 review fix S9: the names a `model_calls` row may hold, the same patterns as the migration's
+ * CHECK constraints (`20261206000000000_key_route.sql`; a store test compares them). The proxy and
+ * the ledger map any other answer-supplied name to null, so a hostile or odd name never makes a
+ * record write fail (which would leave the call open and the step stuck on `open-calls`).
+ */
+export const MODEL_CALL_MODEL_RE = /^[A-Za-z0-9][A-Za-z0-9._:@/-]{0,127}$/;
+export const MODEL_CALL_PROVIDER_RE = /^[A-Za-z0-9][A-Za-z0-9 ._/-]{0,127}$/;
+
+/** `name` when it fits `re`, else null. */
+export function storableName(name: unknown, re: RegExp): string | null {
+  return typeof name === 'string' && re.test(name) ? name : null;
+}
 
 /** At most this many model calls of one step are open at once (plan-v0.7 3.2): the overshoot bound. */
 export const MAX_OPEN_CALLS = 4;

@@ -10,13 +10,23 @@
 // JSON object with `seq`, `status` and the counts. A line without a usable `seq` is dropped (the
 // admitted call then stays unrecorded and `Meter.close` prices it at `maxCallUsd`); a bad count is
 // null. Either way a malformed record is charged at the highest row, never at $0 with tokens.
-import type { MeterMode, UsageReader, UsageReading, UsageRecord } from '@asf/seams';
+import {
+  ANSWER_CLASSES,
+  type AnswerClass,
+  MODEL_CALL_MODEL_RE,
+  MODEL_CALL_PROVIDER_RE,
+  type MeterMode,
+  storableName,
+  type UsageReader,
+  type UsageReading,
+  type UsageRecord,
+} from '@asf/seams';
 
 /** Longest model or provider name kept on a record; a longer one is null (answer data, hostile). */
 export const NAME_MAX = 128;
+/** Review fix S9: the model and provider patterns are the store's own (`@asf/api`), so every kept name can be written. */
 /** Longest record line read; a longer one is dropped. */
 export const USAGE_LINE_MAX = 4096;
-const NAME = /^[A-Za-z0-9][A-Za-z0-9._:/@~+-]*$/;
 
 export interface RecordIds {
   runId: string | null;
@@ -28,8 +38,17 @@ function count(v: unknown): number | null {
   return typeof v === 'number' && Number.isSafeInteger(v) && v >= 0 ? v : null;
 }
 
-function name(v: unknown): string | null {
-  return typeof v === 'string' && v.length <= NAME_MAX && NAME.test(v) ? v : null;
+function modelName(v: unknown): string | null {
+  return storableName(v, MODEL_CALL_MODEL_RE);
+}
+
+function providerName(v: unknown): string | null {
+  return storableName(v, MODEL_CALL_PROVIDER_RE);
+}
+
+/** A known answer class, else undefined. */
+function answerClass(v: unknown): AnswerClass | undefined {
+  return typeof v === 'string' && (ANSWER_CLASSES as readonly string[]).includes(v) ? (v as AnswerClass) : undefined;
 }
 
 /** An HTTP status, or 0 (forwarded, no answer). */
@@ -55,8 +74,8 @@ export function usageRecordOf(
     runId: ids.runId,
     stepId: ids.stepId,
     seq: ids.seq,
-    model: name(r?.model),
-    provider: name(r?.provider),
+    model: modelName(r?.model),
+    provider: providerName(r?.provider),
     status: status(httpStatus),
     input: whole ? (counts[0] ?? null) : null,
     output: whole ? (counts[1] ?? null) : null,
@@ -137,8 +156,8 @@ export function parseUsageLine(
   const seq = x.seq;
   if (typeof seq !== 'number' || !Number.isSafeInteger(seq) || seq < 1) return null;
   const reading: UsageReading = {
-    model: name(x.model),
-    provider: name(x.provider),
+    model: modelName(x.model),
+    provider: providerName(x.provider),
     input: count(x.input),
     output: count(x.output),
     cacheRead: count(x.cacheRead),
@@ -146,5 +165,6 @@ export function parseUsageLine(
     complete: x.complete === true,
   };
   const rec = usageRecordOf({ ...ids, seq }, typeof x.status === 'number' ? x.status : 0, reading, mode);
-  return x.drift === true ? { ...rec, drift: true } : rec;
+  const answer = answerClass(x.answer);
+  return { ...rec, ...(x.drift === true ? { drift: true } : {}), ...(answer ? { answer } : {}) };
 }

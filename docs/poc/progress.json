@@ -1,5 +1,5 @@
 {
-  "updated": "2026-12-01",
+  "updated": "2026-12-01 13:10 UTC",
   "current_rung": "v0.7",
   "rungs": [
     {
@@ -136,7 +136,7 @@
       "id": "R7",
       "name": "Code review and fixes",
       "wave": "D",
-      "status": "building",
+      "status": "in-progress",
       "note": "reviews done (security 3 major, correctness 5 major); fix round running"
     },
     {
@@ -826,5 +826,80 @@
       }
     ]
   },
-  "ring0_release": "ffcd558 (v0.5)"
+  "ring0_release": "ffcd558 (v0.5)",
+  "now": [
+    {
+      "what": "v0.7 fix round",
+      "detail": "Fixing the 8 major and 13 minor review findings: unmetered provider tools, triage skipping the spend-limit check, count-mode month totals, budget-hold order, 401/403 must queue the run, 1-hour cache and tiered pricing."
+    },
+    {
+      "what": "v0.7 wiring review",
+      "detail": "Third reviewer checks the service wiring and end-to-end tests, which the first two reviews skipped."
+    },
+    {
+      "what": "v0.8 wave A (ahead)",
+      "detail": "Shared interfaces for the five v0.8 packages, built in a separate copy on top of the v0.8 merge prep."
+    }
+  ],
+  "next": [
+    "Close v0.7: apply wiring review fixes, close-out note, push to main",
+    "v0.8: merge wave A, run wave B and C, review, fix, push to main",
+    "v1.x: merge the 11 early-built modules, contracts, wiring, review, push to main",
+    "Morning report for the owner"
+  ],
+  "done_log": [
+    {
+      "rung": "v0.1",
+      "what": "Loop: a request becomes a reviewed pull request",
+      "tests": 1491
+    },
+    {
+      "rung": "v0.2",
+      "what": "Attended lane: factory start, takeover, parallel sessions",
+      "tests": 1901
+    },
+    {
+      "rung": "v0.3",
+      "what": "Full line: spec, plan, build, review, merge",
+      "tests": 2668
+    },
+    {
+      "rung": "v0.4",
+      "what": "Observation: telemetry, traces, door limits",
+      "tests": 3431
+    },
+    {
+      "rung": "v0.5",
+      "what": "Gates: code health, raise, report-only auto-merge",
+      "tests": 4361
+    },
+    {
+      "rung": "v0.6",
+      "what": "Sandbox and egress: E2B microVM, per-run proxy, default deny",
+      "tests": 5283
+    },
+    {
+      "rung": "v0.7",
+      "what": "Key route: built (waves A-C) and reviewed; fix round running",
+      "tests": null
+    }
+  ],
+  "ahead": [
+    {
+      "rung": "v0.8",
+      "items": "tracker-github, value, heartbeat, operator-access, release (merged together, 825 tests); wave A running"
+    },
+    {
+      "rung": "v1.x",
+      "items": "webhooks, accept screen, campaigns, curator, Presidio redactor, shadowing, new-product pack, Ask (128 tests), team chat (116), multi-app (168), security pack (184); OpenRouter route built in v0.7"
+    }
+  ],
+  "owner_items": [
+    "Run spikes by hand: S0, S3-S7; for v0.7 ID-1, T-1, OR-1, KR-2",
+    "Real E2B and Envoy conformance run (ring 0 stays on v0.5 ffcd558 until then)",
+    "Real Anthropic API key and the switch pull request (v0.7 exit checks 2-4)",
+    "V7-11: remove the seat route (after the key route is proven)",
+    "Langfuse instance for telemetry",
+    "Team-chat calls: 'failed' shown as 'declined' to outsiders; DM-only /factory; Socket Mode token by hand"
+  ]
 }

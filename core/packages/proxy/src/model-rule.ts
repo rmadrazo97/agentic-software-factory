@@ -55,6 +55,36 @@ export function keptValues(v: string | readonly string[], prefixes: readonly str
   return values.length > 0 ? values.join(',') : null;
 }
 
+/** A list header with only the values that start with one of `prefixes` (any case); null when nothing is left. */
+export function onlyValues(v: string | readonly string[], prefixes: readonly string[]): string | null {
+  const lower = prefixes.map((p) => p.toLowerCase());
+  const values = (typeof v === 'string' ? [v] : [...v])
+    .flatMap((x) => x.split(','))
+    .map((x) => x.trim())
+    .filter((x) => x.length > 0 && lower.some((p) => x.toLowerCase().startsWith(p)));
+  return values.length > 0 ? values.join(',') : null;
+}
+
+/** A `stripValues` / `keepValues` list: at most eight plain header names, each with plain prefixes. */
+function valueRulesOk(sv: unknown): boolean {
+  return (
+    Array.isArray(sv) &&
+    sv.length <= 8 &&
+    sv.every(
+      (s) =>
+        typeof s === 'object' &&
+        s !== null &&
+        typeof s.header === 'string' &&
+        HEADER_NAME.test(s.header) &&
+        !RESERVED.has(s.header) &&
+        Array.isArray(s.prefixes) &&
+        s.prefixes.length > 0 &&
+        s.prefixes.length <= 64 &&
+        s.prefixes.every((p: unknown) => typeof p === 'string' && /^[A-Za-z0-9._-]{1,64}$/.test(p)),
+    )
+  );
+}
+
 /**
  * Every problem of one model rule's own fields (`bad-model-rule`, `bad-host`). Messages name the
  * field, never a value. A valid rule: a public host, `POST` only, one or more exact paths and
@@ -90,23 +120,8 @@ export function modelRuleProblems(rule: ModelRule): Refusal[] {
   if (!strip || strip.length > 64 || !strip.every((s) => typeof s === 'string' && STRIP_ENTRY.test(s)))
     bad('strip is not a list of lowercase header names or prefixes');
   else if (!MODEL_CREDENTIAL_HEADERS.every((h) => stripped(strip, h))) bad('strip keeps a credential header');
-  const sv = Array.isArray(rule.stripValues) ? rule.stripValues : null;
-  if (
-    !sv ||
-    sv.length > 8 ||
-    !sv.every(
-      (s) =>
-        typeof s === 'object' &&
-        s !== null &&
-        typeof s.header === 'string' &&
-        HEADER_NAME.test(s.header) &&
-        !RESERVED.has(s.header) &&
-        Array.isArray(s.prefixes) &&
-        s.prefixes.length > 0 &&
-        s.prefixes.every((p) => typeof p === 'string' && /^[A-Za-z0-9._-]{1,64}$/.test(p)),
-    )
-  )
-    bad('stripValues is not a list of header names and plain prefixes');
+  if (!valueRulesOk(rule.stripValues)) bad('stripValues is not a list of header names and plain prefixes');
+  if (!valueRulesOk(rule.keepValues)) bad('keepValues is not a list of header names and plain prefixes');
   const models = Array.isArray(rule.models) ? rule.models : null;
   if (
     !models ||
@@ -150,7 +165,7 @@ export type ModelDecision =
       /** The headers to forward: the request's minus `strip` and stripped values, plus the key. */
       headers: Record<string, string | string[]>;
     }
-  | { ok: false; why: 'host' | 'method' | 'path' };
+  | { ok: false; why: 'host' | 'method' | 'path' | 'fragment' };
 
 /** The path part of a raw request target; the query and any fragment are ignored. */
 export function pathOf(target: string): string {
@@ -170,6 +185,9 @@ function sameHost(ruleHost: string, authority: string): boolean {
 export function decideModel(rule: ModelRule, req: ModelRequest, secret: string): ModelDecision {
   if (!sameHost(rule.host, req.host)) return { ok: false, why: 'host' };
   if (!(rule.methods as readonly string[]).includes(req.method)) return { ok: false, why: 'method' };
+  // Review fix S8: a request target never carries a fragment. One that does is refused, so the
+  // target forwarded is exactly the path checked plus its query.
+  if (req.target.includes('#')) return { ok: false, why: 'fragment' };
   const path = pathOf(req.target);
   const metered = rule.paths.includes(path);
   if (!metered && !rule.unmeteredPaths.includes(path)) return { ok: false, why: 'path' };
@@ -183,9 +201,12 @@ export function decideModel(rule: ModelRule, req: ModelRequest, secret: string):
       stripped(MODEL_CREDENTIAL_HEADERS, name)
     )
       continue;
-    const values = rule.stripValues.find((s) => s.header.toLowerCase() === name);
-    if (values) {
-      const kept = keptValues(v, values.prefixes);
+    const strip = rule.stripValues.find((s) => s.header.toLowerCase() === name);
+    const keep = rule.keepValues.find((s) => s.header.toLowerCase() === name);
+    if (strip || keep) {
+      // Review fix S1: values stripped by name, then (default deny) only the listed ones kept.
+      let kept: string | null = strip ? keptValues(v, strip.prefixes) : typeof v === 'string' ? v : v.join(',');
+      if (kept !== null && keep) kept = onlyValues(kept, keep.prefixes);
       if (kept) headers[name] = kept;
       continue;
     }

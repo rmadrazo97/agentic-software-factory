@@ -13,6 +13,7 @@ import {
   toMicros,
   unrecordedCallPrice,
   worstCaseMicros,
+  TIERED_PROMPT_TOKENS,
 } from './price.js';
 
 const OPUS = 'claude-opus-5-5';
@@ -213,5 +214,18 @@ describe('priceCall', () => {
 
   it('the count-mode worst case is the call cap × the largest maxCallUsd', () => {
     expect(fromMicros(worstCaseMicros(80, PRICES))).toBeCloseTo(524.8, 6);
+  });
+});
+
+describe('C5: a tiered list price is never under-counted', () => {
+  it('a Haiku 5.5 call at or under 100K prompt tokens is priced at its row', () => {
+    const p = priceCall(rec({ model: HAIKU, input: 50_000, cacheRead: 50_000, cacheWrite: 0 }), PRICES, 'usage', COMMIT);
+    expect(p).toMatchObject({ priced: true, row: 'own' });
+  });
+
+  it('above 100K it is charged at least the highest maxCallUsd, unpriced', () => {
+    expect(TIERED_PROMPT_TOKENS[HAIKU]).toBe(100_000);
+    const p = priceCall(rec({ model: HAIKU, input: 90_000, cacheRead: 10_000, cacheWrite: 1 }), PRICES, 'usage', COMMIT);
+    expect(p).toMatchObject({ priced: false, row: 'max-call', micros: toMicros(6.56) });
   });
 });

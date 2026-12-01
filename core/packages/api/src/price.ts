@@ -85,6 +85,16 @@ export interface CallPrice {
 const isOk = (status: number) => status >= 200 && status < 300;
 
 /**
+ * v0.7 review fix C5: models whose list price has a dearer tier above a prompt size (input plus
+ * cache tokens). `PriceRow` holds one rate (decision 42: no multiplier field), so a call above the
+ * threshold is charged the higher of its tokens at the row and the highest row's `maxCallUsd`,
+ * unpriced: an over-count, never an under-count. Source: Anthropic's model table (cached
+ * 2026-11-03: Claude Haiku 5.5 is $0.10/$0.50 up to 100K prompt tokens, $0.50/$2.50 beyond).
+ * Long-context tiers that need the `context-1m-` beta cannot occur: the key routes drop it.
+ */
+export const TIERED_PROMPT_TOKENS: Readonly<Record<string, number>> = { 'claude-haiku-5-5': 100_000 };
+
+/**
  * Prices one usage record, once, with the price row in force when it is logged (`commit` names
  * the applied model map). Rules (plan 3.2):
  * - count mode: $0, unpriced (call rows hold no dollars; the call cap is the stop);
@@ -92,7 +102,9 @@ const isOk = (status: number) => status >= 200 && status < 300;
  *   row, else the highest row; never $0 for a call with tokens;
  * - usage mode, 2xx (or status 0: forwarded, no answer) with a missing count (a cut stream, no
  *   `usage`, a body that did not parse): unpriced at the highest `maxCallUsd`;
- * - usage mode, a real non-2xx answer with no count: $0, unpriced; it still counts as a call.
+ * - usage mode, a real non-2xx answer with no count: $0, unpriced; it still counts as a call;
+ * - usage mode, a tiered model above its threshold (`TIERED_PROMPT_TOKENS`): the higher of its
+ *   tokens at the row and the highest `maxCallUsd`, unpriced.
  */
 export function priceCall(r: PricedCounts, prices: Prices, mode: MeterMode, commit: string): CallPrice {
   const ref = (model: string | null) => `${commit}:${model ?? '-'}`;
@@ -114,6 +126,12 @@ export function priceCall(r: PricedCounts, prices: Prices, mode: MeterMode, comm
     BigInt(r.cacheWrite as number) * toMicros(row.cacheWrite);
   // USD per 1e6 tokens × tokens, in micro-dollar prices, is picodollars; round up to micro-dollars.
   const micros = (pico + BigInt(SCALE) - 1n) / BigInt(SCALE);
+  const tier = r.model !== null && Object.hasOwn(TIERED_PROMPT_TOKENS, r.model) ? TIERED_PROMPT_TOKENS[r.model] : undefined;
+  const prompt = (r.input as number) + (r.cacheRead as number) + (r.cacheWrite as number);
+  if (tier !== undefined && prompt > tier) {
+    const max = toMicros(highestRow(prices).maxCallUsd);
+    return { micros: micros > max ? micros : max, priced: false, row: 'max-call', priceRef: ref(null) };
+  }
   return { micros, priced: true, row: own ? 'own' : 'highest', priceRef: ref(own ? r.model : 'highest') };
 }
 

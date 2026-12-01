@@ -1,6 +1,6 @@
 // The usage reader: complete only with the final usage; every cut or malformed body is incomplete.
 import { describe, expect, it } from 'vitest';
-import { messagesUsageReader, readJsonBody, toUsageRecord } from './usage.js';
+import { billedBeyondCounts, messagesUsageReader, readJsonBody, toUsageRecord } from './usage.js';
 
 const ev = (type: string, data: unknown) =>
   `event: ${type}\ndata: ${JSON.stringify({ type, ...(data as object) })}\n\n`;
@@ -215,5 +215,35 @@ describe('toUsageRecord', () => {
       input: null,
     });
     expect(toUsageRecord(ids, 0, null, 'usage')).toMatchObject({ model: null, status: 0, output: null });
+  });
+});
+
+describe('C5: billed usage a price row does not hold is a lost count', () => {
+  const base = { input_tokens: 100, output_tokens: 40, cache_read_input_tokens: 50, cache_creation_input_tokens: 10 };
+  const json = (usage: unknown) =>
+    JSON.stringify({ id: 'msg_1', type: 'message', model: 'claude-opus-5-5', content: [], usage });
+
+  it('zero extras, a five-minute cache split and a standard tier stay complete', () => {
+    const usage = {
+      ...base,
+      cache_creation: { ephemeral_5m_input_tokens: 10, ephemeral_1h_input_tokens: 0 },
+      server_tool_use: { web_search_requests: 0, web_fetch_requests: 0 },
+      service_tier: 'standard',
+    };
+    expect(billedBeyondCounts(usage)).toBe(false);
+    expect(readJsonBody(json(usage)).complete).toBe(true);
+  });
+
+  it.each([
+    { cache_creation: { ephemeral_5m_input_tokens: 0, ephemeral_1h_input_tokens: 10 } },
+    { server_tool_use: { web_search_requests: 1 } },
+    { server_tool_use: { code_execution_seconds: 3 } },
+    { service_tier: 'priority' },
+    { speed: 'fast' },
+    { a_count_from_next_year: 7 },
+  ])('%j: JSON and SSE answers are incomplete (priced at maxCallUsd)', (extra) => {
+    expect(readJsonBody(json({ ...base, ...extra })).complete).toBe(false);
+    expect(sseRead(stream({ deltaUsage: { output_tokens: 40, ...extra } })).complete).toBe(false);
+    expect(sseRead(stream({ startUsage: { ...base, output_tokens: 1, ...extra } })).complete).toBe(false);
   });
 });

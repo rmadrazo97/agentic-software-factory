@@ -398,6 +398,8 @@ function optionProblems(plan: EgressPlan, o: RenderOptions): string[] {
     out.push('the seat and sandbox listeners share an address and port');
   if (plan.model?.strip.some((s) => s.endsWith('*')))
     out.push('model.strip has a prefix entry, which the rendered subset cannot remove (spike T-1)');
+  if (plan.model && plan.model.keepValues.length > 0)
+    out.push('model.keepValues (a header allowlist) is not rendered yet: the Envoy key filter is spikes ID-1 and T-1');
   if (plan.mcp) out.push('mcp: the MCP door rule is not rendered yet');
   return out;
 }

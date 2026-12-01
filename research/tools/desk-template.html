@@ -364,6 +364,21 @@ li.planned .rung{background:color-mix(in srgb,var(--panel) 60%,transparent)}
 @media (max-width:860px){.card.wide{grid-column:span 2}}
 @media (max-width:760px){#reader{width:100%}.rhead{padding-left:max(12px,env(safe-area-inset-left,0px))}#reader .md{padding-left:max(16px,env(safe-area-inset-left,0px))}.frow{grid-template-columns:64px minmax(0,1fr)}}
 @media (prefers-reduced-motion:reduce){#reader,.fbtn::before{transition:none}}
+.lvgrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,320px),1fr));gap:14px;margin:18px 0}
+.lv{border:1px solid var(--line,#ddd);border-radius:12px;padding:14px 16px;background:var(--panel)}
+.lv h2{font-size:15px;margin:0 0 8px;display:flex;justify-content:space-between;gap:8px;align-items:baseline}
+.lv h2 small{font-weight:400;opacity:.65;font-size:12px}
+.lvl{margin:0;padding:0;list-style:none;display:grid;gap:8px;font-size:13.5px;align-content:start}
+.lvgrid{align-items:start}
+.lvl.lvnext,.lvl.lvown{list-style:decimal;padding-left:20px}
+.lvown li::marker{color:var(--warn)}
+.lvnow{display:flex;gap:10px;align-items:flex-start}
+.lvnow p{margin:2px 0 0;opacity:.8;font-size:13px}
+.lvnow .dot{width:9px;height:9px;border-radius:50%;background:var(--accent);margin-top:6px;flex:none;animation:lvp 1.6s ease-in-out infinite}
+@keyframes lvp{50%{opacity:.35}}
+@media (prefers-reduced-motion: reduce){.lvnow .dot{animation:none}}
+.lvdone{display:grid;grid-template-columns:auto 1fr auto;gap:8px;align-items:baseline}
+.lvdone .tn{opacity:.7;font-size:12px;white-space:nowrap}
 </style>
 <style>
 /* Diagram styles, shared by every inlined architecture SVG (copied from docs/architecture/diagrams by build_desk.py) */
@@ -531,6 +546,15 @@ function roadmapPage(){
         tests?h("span",{text:`${tests} tests`}):null),
       wpBar(s),
       s.owner.length?h("div",{class:"rmowner"},h("b",{text:`Needs the owner · ${s.owner.length}: `}),s.owner.map(w=>w.id+" "+w.name).join("; ")):null)));
+  /* live status: now / done / waiting on the owner (docs/poc/progress.json) */
+  const card = (title, sub, body) => h("section",{class:"lv"},h("h2",{},title,sub?h("small",{text:sub}):null),body);
+  const live = h("div",{class:"lvgrid"},
+    RM.now&&RM.now.length?card("Right now",RM.updated||"",h("ul",{class:"lvl"},RM.now.map(n=>h("li",{class:"lvnow"},h("span",{class:"dot","aria-hidden":"true"}),h("div",{},h("b",{text:n.what}),h("p",{text:n.detail})))))):null,
+    RM.next&&RM.next.length?card("Next","in order",h("ol",{class:"lvl lvnext"},RM.next.map(t=>h("li",{text:t})))):null,
+    RM.done&&RM.done.length?card("Done so far",`${RM.done.filter(d=>d.tests).length} rungs on main`,h("ul",{class:"lvl"},RM.done.map(d=>h("li",{class:"lvdone"},h("code",{text:d.rung}),h("span",{text:d.what}),d.tests?h("span",{class:"tn",text:d.tests.toLocaleString()+" tests"}):h("span",{class:"chip active",text:"in progress"}))))):null,
+    RM.ahead&&RM.ahead.length?card("Built ahead","waiting for their rung",h("ul",{class:"lvl"},RM.ahead.map(a=>h("li",{class:"lvdone"},h("code",{text:a.rung}),h("span",{text:a.items}))))):null,
+    RM.owner&&RM.owner.length?card("Waiting on you",RM.ring0?"use "+RM.ring0+" for real work":"",h("ul",{class:"lvl lvown"},RM.owner.map(t=>h("li",{text:t})))):null);
+  out.push(live);
   /* ladder */
   const ladder = h("ol",{class:"ladder"}, RM.rungs.map((r,i)=>{
     const isCur = r.id===c.id;

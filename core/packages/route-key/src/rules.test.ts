@@ -1,6 +1,6 @@
 // inv-59 (the exact path), inv-62 (the key only at the bound rule), inv-65 (no fallback).
 import { describe, expect, it } from 'vitest';
-import { anthropicRule, decide, keptBetas, pathOf } from './rules.js';
+import { anthropicRule, decide, keptBetas, METERED_BETA_PREFIXES, onlyValues, pathOf } from './rules.js';
 
 const rule = anthropicRule({
   host: 'api.anthropic.com',
@@ -110,5 +110,33 @@ describe('decide: the key goes only on the bound host, method and exact path', (
   it('pathOf drops the query and fragment only', () => {
     expect(pathOf('/v1/messages?x=/batches')).toBe('/v1/messages');
     expect(pathOf('/v1/messages#frag')).toBe('/v1/messages');
+  });
+
+  it('S1: forwards only the metered betas, in both meter modes (default deny)', () => {
+    for (const mode of ['count', 'usage'] as const) {
+      const r = anthropicRule({ host: 'api.anthropic.com', secretRef: 'model-key', models: ['claude-opus-5-5'], mode });
+      const d = decide(
+        r,
+        req({
+          headers: {
+            'anthropic-beta':
+              'claude-code-20250219, mcp-client-2025-04-04,web-fetch-2025-09-10,code-execution-2025-08-25,' +
+              'context-1m-2025-08-07,files-api-2025-04-14,skills-2025-10-02,Interleaved-Thinking-2025-05-14,' +
+              'extended-cache-ttl-2025-04-11,a-beta-from-next-year-2027-01-01',
+          },
+        }),
+        CANARY,
+      );
+      expect(d.ok && d.headers['anthropic-beta']).toBe('claude-code-20250219,Interleaved-Thinking-2025-05-14');
+      const none = decide(r, req({ headers: { 'anthropic-beta': ['mcp-client-2025-04-04', 'skills-2025-10-02'] } }), CANARY);
+      expect(none.ok && 'anthropic-beta' in none.headers).toBe(false);
+    }
+    expect(onlyValues('a-1, b-2', ['B-'])).toBe('b-2');
+    expect(METERED_BETA_PREFIXES.some((p) => /mcp|fetch|code-exec|context-1m|files|skills|cache-ttl/.test(p))).toBe(false);
+  });
+
+  it('S8: a target with a fragment is refused, not cut at the #', () => {
+    expect(decide(rule, req({ target: '/v1/messages#/batches' }), CANARY)).toEqual({ ok: false, status: 403, why: 'fragment' });
+    expect(decide(rule, req({ target: '/v1/messages?x=1#y' }), CANARY)).toMatchObject({ ok: false, why: 'fragment' });
   });
 });

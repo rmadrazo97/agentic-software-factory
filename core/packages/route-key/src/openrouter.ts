@@ -19,10 +19,10 @@ import type {
   RequestCheck,
   UsageRecord,
 } from '@asf/seams';
-import { priceModifier } from './answers.js';
+import { requestGuard } from './answers.js';
 import { checkOpenRouterKey, checkSlug } from './key-form.js';
 import { loadOpenRouterConfig } from './openrouter-config.js';
-import { STRIPPED_BETA_PREFIXES } from './rules.js';
+import { METERED_BETA_PREFIXES, STRIPPED_BETA_PREFIXES } from './rules.js';
 import { messagesUsageReader } from './usage.js';
 
 export const OPENROUTER_HOST = 'openrouter.ai';
@@ -124,6 +124,8 @@ function build(raw: OpenRouterRouteConfig): OpenRouterRoute {
     // OpenRouter forwards `anthropic-beta` to an Anthropic upstream: the same fallback and fast-mode
     // values are removed as on route `anthropic-api` (security 6, decision 42).
     stripValues: [{ header: 'anthropic-beta', prefixes: [...STRIPPED_BETA_PREFIXES] }],
+    // Default deny (review fix S1): only the metered betas, as on `anthropic-api`.
+    keepValues: [{ header: 'anthropic-beta', prefixes: [...METERED_BETA_PREFIXES] }],
     models: [...models],
     // Body reading is always on for this route (strip and drift need it), so usage mode only.
     mode: 'usage',
@@ -171,8 +173,10 @@ function build(raw: OpenRouterRouteConfig): OpenRouterRoute {
       if (typeof body.model !== 'string' || checkSlug(body.model) !== null || !models.includes(body.model)) {
         return { ok: false, reason: 'drift', detail: 'the model is not pinned' };
       }
-      const premium = priceModifier(body);
-      if (premium) return premium;
+      // The routing fields are removed below (the route sets its own pin); everything else is the
+      // shared guard's (v0.7 review fix S1: no server tool, remote MCP or priced field).
+      const guard = requestGuard(body, OPENROUTER_ROUTING_FIELDS);
+      if (guard) return guard;
       const out: Json = {};
       for (const [k, v] of Object.entries(body)) {
         if (!(OPENROUTER_ROUTING_FIELDS as readonly string[]).includes(k)) out[k] = v;

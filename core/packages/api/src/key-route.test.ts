@@ -49,7 +49,15 @@ describe('routes (plan-v0.7 3.1, 3.6)', () => {
   it('the new codes', () => {
     expect(METER_MODES).toEqual(['count', 'usage']);
     expect(START_CLASSES).toEqual(['person-accepted', 'alert', 'background']);
-    expect(MODEL_REFUSALS).toEqual(['run-cap', 'call-cap', 'open-calls', 'drift', 'key-form', 'price-modifier']);
+    expect(MODEL_REFUSALS).toEqual([
+      'run-cap',
+      'call-cap',
+      'open-calls',
+      'drift',
+      'key-form',
+      'price-modifier',
+      'server-tool',
+    ]);
     expect(BUDGET_NOTICE_KINDS).toEqual(['day', 'p80', 'p100']);
     expect(ANSWER_CLASSES).toContain('budget');
     expect(MAX_OPEN_CALLS).toBe(4);

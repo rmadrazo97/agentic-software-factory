@@ -194,6 +194,13 @@ export interface Proxy {
    * nothing then. Absent: the proxy keeps the value it started with until it stops.
    */
   renew?(h: ProxyHandle, secrets: Record<string, string>): Promise<void>;
+  /**
+   * v0.7 (review fix S6; identity 9): the lease ended or lapsed. The proxy drops every secret it
+   * holds for `h` and refuses (403, nothing forwarded) every later request that would carry one,
+   * on metered and unmetered paths alike, while the proxy itself may live on (a quarantined
+   * sandbox keeps its proxy). Idempotent; an unknown handle is a no-op. Absent: `stop` is the only end.
+   */
+  revoke?(h: ProxyHandle): Promise<void>;
   /** Idempotent. */
   stop(h: ProxyHandle): Promise<void>;
   /** Live proxies, of one run or all (the reaper and restart recovery). */
@@ -503,6 +510,14 @@ export interface ModelRule {
    * Anthropic route strips the server-side-fallback and fast-mode betas (security 6, decision 42).
    */
   stripValues: { header: string; prefixes: string[] }[];
+  /**
+   * (v0.7 review fix S1) Default deny for a comma-separated request header: a header named here
+   * keeps only the values that start with one of `prefixes` (any case); with none left it is
+   * removed. Both key routes list `anthropic-beta` with the metered allowlist (betas whose cost is
+   * all in the four token counts at the row's price), so no server tool, remote MCP server, files,
+   * skills, 1M-context or other priced beta reaches the provider, in either meter mode.
+   */
+  keepValues: { header: string; prefixes: string[] }[];
   /** The tier's concrete model ID(s) (OpenRouter: the slug and its helpers). */
   models: string[];
   mode: MeterMode;
@@ -531,6 +546,13 @@ export interface UsageRecord {
    * provider): the meter ends the step by the kill path (3.2). Absent: false.
    */
   drift?: boolean;
+  /**
+   * (v0.7 review fix C2) The route's class of the answer (`KeyRoute.classifyAnswer` on the status
+   * and, for a non-2xx, the error body), set by the proxy on every answered call. `budget`, `auth`
+   * and `queue` end the step and queue the run (plan 3.1 "Errors, never retried elsewhere").
+   * Absent: not classified (no answer, or an older proxy).
+   */
+  answer?: AnswerClass;
 }
 
 /**

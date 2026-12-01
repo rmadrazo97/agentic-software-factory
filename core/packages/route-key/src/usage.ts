@@ -48,6 +48,46 @@ function mergeUsage(prev: Counts, usage: unknown): Counts {
   };
 }
 
+/** The `usage` keys the four counts are read from, and `iterations` (read below). */
+const COUNTED_KEYS = new Set([
+  'input_tokens',
+  'output_tokens',
+  'cache_read_input_tokens',
+  'cache_creation_input_tokens',
+  'iterations',
+]);
+
+function anyPositive(v: unknown, depth = 0): boolean {
+  if (typeof v === 'number') return v > 0;
+  if (depth > 4 || typeof v !== 'object' || v === null) return false;
+  return Object.values(v).some((x) => anyPositive(x, depth + 1));
+}
+
+/**
+ * v0.7 review fix C5: billed usage a price row does not hold. One-hour cache writes
+ * (`cache_creation.ephemeral_1h_input_tokens`, twice the input price), server-tool fees
+ * (`server_tool_use.*`), a premium tier or speed, and any other positive count a later API adds.
+ * Such an answer is read as a lost count (priced at the highest row's `maxCallUsd`, inv-58,
+ * inv-61), never at the four counts alone. The request guard refuses what asks for them; this is
+ * the answer-side backstop.
+ */
+export function billedBeyondCounts(usage: unknown): boolean {
+  if (!isObject(usage)) return false;
+  for (const [k, v] of Object.entries(usage)) {
+    if (COUNTED_KEYS.has(k)) continue;
+    if (k === 'cache_creation') {
+      if (isObject(v) && anyPositive(v.ephemeral_1h_input_tokens)) return true;
+      continue;
+    }
+    if (k === 'service_tier' || k === 'speed') {
+      if (v !== null && v !== 'standard') return true;
+      continue;
+    }
+    if (anyPositive(v)) return true;
+  }
+  return false;
+}
+
 /**
  * Server-side fallback reports each attempt in `usage.iterations`; top-level `usage` covers only the
  * last. The proxy strips the fallback beta, so iterations should never appear. If they do, the answer
@@ -121,7 +161,7 @@ export function readJsonBody(text: string): UsageReading {
   const its = readIterations(body.usage);
   if (its.fallback) model = FALLBACK_SENTINEL;
   const counts = maxCounts(mergeUsage(EMPTY, body.usage), its.sum);
-  return settle(model, providerOf(body.provider), counts, true);
+  return settle(model, providerOf(body.provider), counts, !billedBeyondCounts(body.usage));
 }
 
 /** Incremental SSE reader: lines may be split anywhere across chunks; `\r\n` and `\n` both end a line. */
@@ -137,6 +177,7 @@ class SseUsageReader implements UsageReader {
   private stopped = false;
   private broken = false;
   private fallback = false;
+  private extra = false;
   private done: UsageReading | null = null;
 
   push(chunk: string | Uint8Array): void {
@@ -184,6 +225,7 @@ class SseUsageReader implements UsageReader {
         this.model = typeof m.model === 'string' ? m.model : null;
         this.provider = providerOf(m.provider) ?? this.provider;
         this.counts = mergeUsage(this.counts, m.usage);
+        if (billedBeyondCounts(m.usage)) this.extra = true;
         return;
       }
       case 'message_delta': {
@@ -194,6 +236,7 @@ class SseUsageReader implements UsageReader {
         this.provider = providerOf(ev.provider) ?? this.provider;
         if (isObject(ev.usage)) {
           this.counts = mergeUsage(this.counts, ev.usage);
+          if (billedBeyondCounts(ev.usage)) this.extra = true;
           const its = readIterations(ev.usage);
           if (its.fallback) this.fallback = true;
           this.counts = maxCounts(this.counts, its.sum);
@@ -220,7 +263,7 @@ class SseUsageReader implements UsageReader {
       this.pending = '';
     }
     if (!this.broken) this.dispatch();
-    const complete = !this.broken && this.sawStart && this.sawDeltaUsage && this.stopped;
+    const complete = !this.broken && !this.extra && this.sawStart && this.sawDeltaUsage && this.stopped;
     this.done = settle(this.fallback ? FALLBACK_SENTINEL : this.model, this.provider, this.counts, complete);
     return this.done;
   }

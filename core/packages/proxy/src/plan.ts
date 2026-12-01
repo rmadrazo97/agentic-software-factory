@@ -182,6 +182,7 @@ function copyModelRule(r: ModelRule): ModelRule {
     unmeteredPaths: [...r.unmeteredPaths],
     strip: [...r.strip],
     stripValues: r.stripValues.map((s) => ({ header: s.header, prefixes: [...s.prefixes] })),
+    keepValues: r.keepValues.map((s) => ({ header: s.header, prefixes: [...s.prefixes] })),
     models: [...r.models],
   };
 }
