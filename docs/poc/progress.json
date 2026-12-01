@@ -1,5 +1,5 @@
 {
-  "updated": "2026-12-01 17:10 UTC",
+  "updated": "2026-12-01 17:25 UTC",
   "current_rung": "v0.8",
   "rungs": [
     {
@@ -944,6 +944,18 @@
     {
       "what": "v0.8 owner decisions, part 2",
       "detail": "Budgets become record-only: calls, tokens and dollars recorded for traceability; caps warn, never stop work. Key-safety rules unchanged."
+    },
+    {
+      "what": "Fix GitHub CI",
+      "detail": "CI on main has failed since v0.5 (green in this container): real Envoy rejects the inject config, VM sandbox over ssh refuses the harness binary, ~25 e2e scenarios fail on the runner. Fixing product code only."
+    },
+    {
+      "what": "v1.x chat decisions 64-65",
+      "detail": "Safe failure reasons for outsiders; optional channel history in the factory code definition."
+    },
+    {
+      "what": "Owner runbook",
+      "detail": "One document with every manual step waiting on you, with commands and pass criteria."
     }
   ],
   "next": [

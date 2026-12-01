@@ -22,7 +22,7 @@ export const SETTINGS_FIX = {
   'app-permission-workflows': 'remove the Workflows permission from the GitHub App',
   'app-permission-actions': 'remove the Actions permission from the GitHub App (it could dispatch or re-run workflows)',
   'app-permission-secrets': 'remove the Secrets permission from the GitHub App',
-  'installation-owner': "install the App only on the owner's own account",
+  'installation-owner': "install the App only on this install's account (the owner's, or deploy.organisation)",
   'branch-requires-pr': 'apply ruleset 1 (pull request required on the default branch): poc-setup.sh --init-repo',
   'branch-approvals': 'require at least one approval in ruleset 1',
   'branch-code-owner-review': 'require code-owner review in ruleset 1',

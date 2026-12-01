@@ -15,6 +15,7 @@ import {
   createApiClient,
   type DraftBrief,
   LOCAL_FILES,
+  type Repo,
   type ReviewBrief,
   type StepReport,
   type Store,
@@ -256,6 +257,11 @@ export interface WorldOptions extends FactoryOptions {
   tracker?: boolean;
   /** v0.8: more `deploy` fields (e.g. `dump`, `pages`, `organisation`), beside the route's. */
   deployExtra?: Record<string, unknown>;
+  /**
+   * v0.8 (correctness review 1, R8 §1): the account that holds the app/control repo and the tracker
+   * repo (default the owner's login), e.g. a client organisation named in `deployExtra.organisation`.
+   */
+  repoOwner?: string;
 }
 
 /** v0.8: the scenarios' tracker repo (private, in the owner's account) and its door settings. */
@@ -311,7 +317,9 @@ export class World {
   readonly clock = new OffsetClock();
   /** v0.3: the fake authorization server, with `oauth`. */
   idp: FakeIdp | null = null;
-  readonly repo = REPO;
+  readonly repo: Repo;
+  /** v0.8: the tracker repo (private, in `repoOwner`'s account). */
+  readonly trackerRepo: Repo;
   readonly app = APP;
   svc!: RunningService;
   client!: ApiClient;
@@ -330,6 +338,9 @@ export class World {
   ) {
     this.harness = new FakeHarness({ version: PIN, ...(opts.harnessHome ? { home: opts.harnessHome } : {}) });
     this.route = opts.route ?? E2E_ROUTE;
+    const account = opts.repoOwner ?? OWNER.login;
+    this.repo = account === REPO.owner ? REPO : { owner: account, name: REPO.name };
+    this.trackerRepo = account === TRACKER_REPO.owner ? TRACKER_REPO : { owner: account, name: TRACKER_REPO.name };
   }
 
   /** The model rule's route name on a key route; null on `seat`. */
@@ -386,7 +397,7 @@ export class World {
     });
     // v0.8 security review 2: the tracker repo exists and is private (the service reads its visibility).
     if (this.opts.tracker !== false)
-      await this.forge.addRepo(TRACKER_REPO, { 'README.md': 'tracker\n' }, { private: true });
+      await this.forge.addRepo(this.trackerRepo, { 'README.md': 'tracker\n' }, { private: true });
     this.forge.addUser(USER_TOKEN, { ...OWNER });
     if (this.opts.oauth) {
       this.idp = await FakeIdp.forForge(this.forge, { clientId: OAUTH_CLIENT_ID, now: () => this.clock.now() });
@@ -548,7 +559,8 @@ export class World {
 
   /** The deployment block: v0.6's seat deployment, or a key route's (v0.7). */
   async deploy() {
-    const v08 = { ...(this.opts.tracker !== false ? { tracker: TRACKER_DEPLOY } : {}), ...this.opts.deployExtra };
+    const tracker = { ...TRACKER_DEPLOY, repo: this.trackerRepo };
+    const v08 = { ...(this.opts.tracker !== false ? { tracker } : {}), ...this.opts.deployExtra };
     const key = this.keyRoute;
     if (!key) return { ...E2E_DEPLOY, ...v08 };
     const routeDeploy = keyRouteDeploy({

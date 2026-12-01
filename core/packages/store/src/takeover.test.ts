@@ -57,7 +57,10 @@ describe.skipIf(!baseUrl)('takeover marker', () => {
     expect(m).toMatchObject({ workItemId: item.id, runId: run.id, ownerId: OWNER });
     const log = await s.listLog({ workItemId: item.id });
     expect(log).toHaveLength(before + 1);
-    expect(log.at(-1)).toMatchObject({ event: 'session.takeover', runId: run.id, actor: ACTOR });
+    // v0.8 (correctness review 6, R8 §3): the actor is the owner's opaque ID; no forge ID is written.
+    const owner = (await s.personId(OWNER)).id;
+    expect(log.at(-1)).toMatchObject({ event: 'session.takeover', runId: run.id, actor: `person:${owner}@cli` });
+    expect(log.at(-1)?.data).toEqual({ expiresAt: expect.any(String) });
     // Nothing else moved: the item and run stay failed.
     expect((await s.getWorkItem(item.id))?.state).toBe('failed');
     expect((await s.getRun(run.id))?.state).toBe('failed');

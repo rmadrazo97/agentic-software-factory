@@ -507,7 +507,8 @@ export const LOG_EVENTS = {
    * v0.2's conditions hold: the item `failed` or `cancelled`, the run its latest and itself
    * `failed` or `cancelled`. `store.recordTakeover` writes it; `store.findTakeover` reads it.
    */
-  'session.takeover': z.object({ ownerId: PersonRefSchema, expiresAt: z.iso.datetime({ offset: true }) }).strict(),
+  // v0.8 (correctness review 6): no forge ID in the row; the actor is the owner's opaque ID.
+  'session.takeover': z.object({ expiresAt: z.iso.datetime({ offset: true }) }).strict(),
 
   // ---- v0.4 (plan-v0.4 §5): observation. Counts and codes only; none of them is exported (`EXPORT_MAP`). ----
 

@@ -280,7 +280,7 @@ export interface TestCtx {
   steps: StubSteps;
   clock: FakeClock;
   log: RecordingLogger;
-  state: { config: EffectiveConfig | null; paused: boolean };
+  state: { config: EffectiveConfig | null; paused: boolean; killedApps: Set<string> };
   sessionLane: StubSessionLane;
   handover: StubHandover;
   /** v0.8: the tracker `request` writes to (`TEST_TRACKER_DEPLOY`). */
@@ -291,7 +291,7 @@ export function makeCtx(i: { store: Store; forge: Forge; config: EffectiveConfig
   const steps = new StubSteps();
   const clock = new FakeClock('2026-11-30T09:00:00Z');
   const log = new RecordingLogger();
-  const state = { config: i.config, paused: false };
+  const state = { config: i.config, paused: false, killedApps: new Set<string>() };
   const sessionLane = new StubSessionLane(i.forge, () => state.config, OWNER.id);
   const handover = new StubHandover(i.forge, () => state.config);
   const tracker = new FakeTracker();
@@ -328,6 +328,8 @@ export function makeCtx(i: { store: Store; forge: Forge; config: EffectiveConfig
         throw new Error('intake used ctx.control.resume');
       },
       paused: async () => state.paused,
+      // v0.8 (R8 §2): the app kill triage checks; tests add an app to `killedApps`.
+      appKilled: async (app: string) => state.killedApps.has(app),
     },
     factory: {
       current: () => state.config,

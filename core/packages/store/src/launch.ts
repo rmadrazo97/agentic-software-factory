@@ -83,13 +83,14 @@ const isDate = (d: unknown): d is Date => d instanceof Date && !Number.isNaN(d.g
 
 // ---- item refs (3.2, inv-70, inv-71) ----
 
-const REF_COLUMNS = 'id, key, tracker_id, app, gated, event_kind, requester';
+const REF_COLUMNS = 'id, key, tracker_id, tracker_key, app, gated, event_kind, requester';
 
 function toItemRef(r: Row): ItemRef {
   return {
     workItemId: String(r.id),
     key: String(r.key),
     trackerId: r.tracker_id === null || r.tracker_id === undefined ? null : String(r.tracker_id),
+    trackerKey: r.tracker_key === null || r.tracker_key === undefined ? null : String(r.tracker_key),
     app: String(r.app),
     gated: r.gated === true,
     eventKind: (r.event_kind ?? null) as EventKind | null,

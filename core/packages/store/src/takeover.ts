@@ -4,7 +4,7 @@
 // the `/session` reader checks v0.2's conditions again at read time.
 import {
   ForgeUserIdSchema,
-  ownerActor,
+  personActor,
   StoreConflictError,
   TAKEOVER_MARKER_MAX_MS,
   TAKEOVER_STATES,
@@ -13,6 +13,7 @@ import {
 import type { Db } from './db.js';
 import { StoreInputError } from './errors.js';
 import { isUuid, lockItem } from './items.js';
+import { personId } from './launch.js';
 import { appendLog } from './log.js';
 import { RUN_COLUMNS, toRun } from './rows.js';
 
@@ -55,15 +56,17 @@ export async function recordTakeover(
       throw new StoreConflictError('state', 'only a failed or cancelled run is taken over');
     }
     const expiresAt = new Date(i.expiresAt.getTime());
+    // v0.8 (correctness review 6): the actor is the owner's opaque ID; the row holds no forge ID.
+    const owner = await personId(t, i.ownerId);
     await appendLog(t, {
       event: EVENT,
-      data: { ownerId: i.ownerId, expiresAt: expiresAt.toISOString() },
+      data: { expiresAt: expiresAt.toISOString() },
       workItemId: item.id,
       runId: latest.id,
       stepId: null,
       decision: 'ok',
       reason: null,
-      actor: ownerActor(i.ownerId, 'cli'),
+      actor: personActor(owner.id, 'cli'),
     });
     const at = await t.query<{ now: Date }>('SELECT now() AS now');
     return { workItemId: item.id, runId: latest.id, ownerId: i.ownerId, expiresAt, recordedAt: at[0]?.now ?? i.now };
@@ -75,18 +78,22 @@ export async function findTakeover(
   i: { workItemId: string; ownerId: number; now: Date },
 ): Promise<TakeoverMarker | null> {
   if (!isUuid(i.workItemId) || !ForgeUserIdSchema.safeParse(i.ownerId).success) return null;
+  // The owner's opaque ID; a forgotten (or never seen) owner has recorded no marker.
+  const person = await db.query<{ id: string }>('SELECT opaque_id AS id FROM person_ids WHERE forge_id = $1', [
+    i.ownerId,
+  ]);
+  if (!person[0]) return null;
   // The newest marker the owner recorded for the item; an older one never stands in for it.
   const rows = await db.query<{ run_id: string | null; data: Record<string, unknown>; at: Date }>(
     `SELECT run_id, data, at FROM run_log
       WHERE work_item_id = $1 AND event = $2 AND actor = $3
       ORDER BY id DESC LIMIT 1`,
-    [i.workItemId, EVENT, ownerActor(i.ownerId, 'cli')],
+    [i.workItemId, EVENT, personActor(String(person[0].id), 'cli')],
   );
   const row = rows[0];
   if (!row || row.run_id === null) return null;
-  const ownerId = row.data.ownerId;
   const expires = typeof row.data.expiresAt === 'string' ? new Date(row.data.expiresAt) : null;
-  if (ownerId !== i.ownerId || expires === null || Number.isNaN(expires.getTime())) return null;
+  if (expires === null || Number.isNaN(expires.getTime())) return null;
   if (expires.getTime() <= i.now.getTime()) return null;
-  return { workItemId: i.workItemId, runId: row.run_id, ownerId, expiresAt: expires, recordedAt: row.at };
+  return { workItemId: i.workItemId, runId: row.run_id, ownerId: i.ownerId, expiresAt: expires, recordedAt: row.at };
 }

@@ -668,7 +668,8 @@ export interface StoreQueries extends RaiseStore, LaunchStore {
 
   /**
    * `takeover` (CLI only, after `factory start`'s takeover check passed): appends a
-   * `session.takeover` run-log row for the item and run, actor `owner:<ownerId>@cli`. In one
+   * `session.takeover` run-log row for the item and run, actor `person:<owner's opaque ID>@cli`
+   * (v0.8; the row holds no forge ID). In one
    * transaction, under the item's row lock: the item must be `failed` or `cancelled` and `runId`
    * its latest run, itself `failed` or `cancelled` (else `StoreConflictError` 'state'; an unknown
    * item or a run of another item is 'not-found'); `expiresAt` must be after `now` and at most

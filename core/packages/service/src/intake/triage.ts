@@ -94,6 +94,16 @@ export async function triageNext(ctx: ServiceContext): Promise<string | null> {
     // v0.5 3.1 step 5: an agent item (no requester before accept) waits for its evidence label.
     if (!mayTriage(item, ctx.config.owner.id)) continue;
     if (!requestApp(config, item.app).ok) continue;
+    // v0.8 (inv-83): a killed app's items wait, untriaged, until `resume` (an unreadable block too).
+    if (ctx.control.appKilled) {
+      let blocked: boolean;
+      try {
+        blocked = await ctx.control.appKilled(item.app);
+      } catch {
+        blocked = true;
+      }
+      if (blocked) continue;
+    }
     const steps = await ctx.store.listSteps({ workItemId: item.id });
     if (steps.some((s) => s.state === 'running')) continue;
     if (steps.length > 0) {

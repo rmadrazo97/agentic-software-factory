@@ -19,10 +19,10 @@ export interface ItemRef {
   trackerId: string | null;
   /**
    * v0.8 correctness review 7: the tracker's own key (`work_items.tracker_key`) when it differs from
-   * `key`: a mapped Ring 0 item keeps `ASF-n` as `key` and is `GH-n` in the tracker. Null or absent:
-   * `key` is the tracker's (request R8-after-removal asks the store to fill it).
+   * `key`: a mapped Ring 0 item keeps `ASF-n` as `key` and is `GH-n` in the tracker. Null: `key` is
+   * the tracker's.
    */
-  trackerKey?: string | null;
+  trackerKey: string | null;
   app: string;
   /** One-way (inv-71). */
   gated: boolean;

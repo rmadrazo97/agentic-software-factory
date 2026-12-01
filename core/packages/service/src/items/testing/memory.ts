@@ -50,6 +50,7 @@ export class MemoryItems implements PollStore, EventsStore, ExportStore {
       workItemId: `00000000-0000-4000-8000-${String(this.seq).padStart(12, '0')}`,
       key: i.key,
       trackerId: i.trackerId,
+      trackerKey: null,
       app: i.app,
       gated: i.gated,
       eventKind: i.eventKind,

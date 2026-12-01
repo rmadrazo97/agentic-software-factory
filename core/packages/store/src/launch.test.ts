@@ -121,6 +121,7 @@ describe.skipIf(!baseUrl)('launch queries', () => {
       workItemId: expect.any(String),
       key: 'GH-11',
       trackerId: '9011',
+      trackerKey: null,
       app: 'my-app',
       gated: false,
       eventKind: null,
@@ -217,7 +218,8 @@ describe.skipIf(!baseUrl)('launch queries', () => {
     await q.mapLegacyItem(map);
     await q.mapLegacyItem(map);
     const ref = await s.itemRef('GH-301');
-    expect(ref).toMatchObject({ workItemId: legacy.id, key: legacy.key, trackerId: '9301' });
+    // R8 §4: the tracker's own key rides on the ref, so "Merged" lands on GH-301, not ASF-n.
+    expect(ref).toMatchObject({ workItemId: legacy.id, key: legacy.key, trackerId: '9301', trackerKey: 'GH-301' });
     expect(await s.itemRef(legacy.key)).toEqual(ref);
     expect(await s.itemRefByTrackerId('9301')).toEqual(ref);
     // The poll finding the same issue gets the mapped item; another issue cannot take its key.

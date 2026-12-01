@@ -295,6 +295,28 @@ describe.skipIf(!hasDatabase)('intake: triage (decision 23)', () => {
     expect(await triageNext(w.t.ctx)).toBe(key);
   });
 
+  it('R8 §2 (inv-83): a killed app is not triaged, an unreadable block neither; after resume it is', async () => {
+    const { key } = await request(w);
+    w.t.state.killedApps.add('my-app');
+    expect(await triageNext(w.t.ctx)).toBeNull();
+    const control = w.t.ctx.control;
+    w.t.ctx.control = {
+      ...control,
+      appKilled: async () => {
+        throw new Error('run log unreadable');
+      },
+    };
+    expect(await triageNext(w.t.ctx)).toBeNull();
+    w.t.ctx.control = control;
+    const item = await w.db.store.getWorkItemByKey(key);
+    expect(item?.state).toBe('created');
+    expect(item ? await w.db.store.listSteps({ workItemId: item.id }) : ['x']).toHaveLength(0);
+    expect(w.t.steps.requests).toHaveLength(0);
+    w.t.state.killedApps.delete('my-app'); // resume --app my-app
+    w.t.steps.push({ result: { ok: true, turns: 1, permissionDenials: 0, structured: BRIEF } });
+    expect(await triageNext(w.t.ctx)).toBe(key);
+  });
+
   it('an item whose earlier triage was interrupted fails with interrupted (no requeue in v0.1)', async () => {
     const { key } = await request(w);
     const item = await w.db.store.getWorkItemByKey(key);
