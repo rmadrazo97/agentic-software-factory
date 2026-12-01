@@ -34,6 +34,8 @@ const KIT = 'Fixed kit start text. Plan first. Read the brief with get_step_inpu
 const MARK = 'BRIEFMARK7f3a';
 const NOW = new Date('2026-11-30T12:00:00Z');
 const T = NOW.toISOString();
+const RUN_ID = '0b5c3c9e-4a43-4a8e-9b51-3c2f1d1e2a10';
+const RUN_BRANCH = `factory/${KEY}-${RUN_ID}`;
 
 interface FakeRecord {
   argv: string[];
@@ -86,7 +88,14 @@ process.exit(Number(process.env.FAKE_CLAUDE_EXIT || '0'));
 }
 
 function itemStatus(
-  over: { brief?: 'accepted' | 'draft' | null; runState?: string | null; runBranch?: string; title?: string } = {},
+  over: {
+    brief?: 'accepted' | 'draft' | null;
+    runState?: string | null;
+    runBranch?: string;
+    title?: string;
+    headSha?: string | null;
+    prNumber?: number | null;
+  } = {},
 ) {
   const briefStatus = over.brief === undefined ? 'accepted' : over.brief;
   const runState = over.runState ?? null;
@@ -95,7 +104,8 @@ function itemStatus(
     item: {
       key: KEY,
       app: 'my-app',
-      state: runState === 'failed' ? 'failed' : runState ? 'running' : 'triaged',
+      state:
+        runState === 'failed' || runState === 'cancelled' ? runState : runState ? 'running' : 'triaged',
       reason: null,
       title: `Add json flag ${MARK}`,
       runState,
@@ -127,9 +137,9 @@ function itemStatus(
           state: runState,
           waitKind: runState === 'waiting' ? 'ci' : null,
           reason: runState === 'failed' ? 'checks' : null,
-          branch: over.runBranch ?? `factory/${KEY}-0b5c3c9e-4a43-4a8e-9b51-3c2f1d1e2a10`,
-          prNumber: null,
-          prUrl: null,
+          branch: over.runBranch ?? RUN_BRANCH,
+          prNumber: over.prNumber ?? null,
+          prUrl: over.prNumber ? `https://github.com/owner/my-app/pull/${over.prNumber}` : null,
           tier: null,
           fixSteps: 0,
           turns: 3,
@@ -137,6 +147,7 @@ function itemStatus(
           modelId: 'model-x',
           createdAt: T,
           elapsedMs: 1000,
+          ...(over.headSha !== undefined ? { headSha: over.headSha } : {}),
         }
       : null,
     step: null,
@@ -159,7 +170,11 @@ const configView = ACTIONS.config.output.parse({
   session: { kitText: 'Session kit.\n', mcpUrl: 'http://127.0.0.1:7462/mcp' },
 });
 
-function stubApi(status: () => ActionOutput<'status'>, openSessionPrs = 1): LauncherApi & { calls: string[] } {
+function stubApi(
+  status: () => ActionOutput<'status'>,
+  openSessionPrs = 1,
+  sessionLane?: { app: string; max: number; held: number; waiting: number }[],
+): LauncherApi & { calls: string[] } {
   const calls: string[] = [];
   return {
     calls,
@@ -169,7 +184,7 @@ function stubApi(status: () => ActionOutput<'status'>, openSessionPrs = 1): Laun
     },
     needsYou: async () => {
       calls.push('needsYou');
-      return { rows: [], briefsTotal: 0, openSessionPrs, forgeUnavailable: false };
+      return { rows: [], briefsTotal: 0, openSessionPrs, forgeUnavailable: false, ...(sessionLane ? { sessionLane } : {}) };
     },
     config: async () => {
       calls.push('config');
@@ -389,7 +404,7 @@ describe('factory start', () => {
     ]);
     const r = await factoryStart({ key: KEY, agent: 'claude' }, deps(stubApi(() => itemStatus())));
     expectRefused(r, 'factory-branch');
-    if (!r.ok) expect(r.message).toContain('v0.2');
+    if (!r.ok) expect(r.message).toContain('takeover check');
     expect(existsSync(recordPath)).toBe(false);
   });
 
@@ -403,19 +418,21 @@ describe('factory start', () => {
     expect(existsSync(recordPath)).toBe(false);
   });
 
-  it('refuses takeover (--reviewed) until v0.2', async () => {
-    const api = stubApi(() => itemStatus());
-    expectRefused(await factoryStart({ key: KEY, agent: 'claude', reviewed: 'abc1234' }, deps(api)), 'takeover-v0.2');
+  it('refuses a --reviewed that is not a full commit SHA, before any call', async () => {
+    const api = stubApi(() => itemStatus({ runState: 'failed' }));
+    for (const reviewed of ['abc1234', 'HEAD', `${'a'.repeat(39)}g`, `${'a'.repeat(40)}^`]) {
+      expectRefused(await factoryStart({ key: KEY, agent: 'claude', reviewed }, deps(api)), 'bad-reviewed');
+    }
     expect(api.calls).toEqual([]);
   });
 
-  it('opens session/<key> from the default branch when the item has an ended run, and says the run branch is not opened', async () => {
+  it('opens session/<key> from the default branch when the ended run branch is no longer on the forge', async () => {
     const r = await factoryStart(
       { key: KEY, agent: 'claude' },
       deps(stubApi(() => itemStatus({ runState: 'failed' }))),
     );
-    expect(r).toMatchObject({ ok: true, branch: `session/${KEY}` });
-    expect(out.some((l) => l.includes(`factory/${KEY}-`) && l.includes('v0.2'))).toBe(true);
+    expect(r).toMatchObject({ ok: true, branch: `session/${KEY}`, from: 'base' });
+    expect(out).toContain(`Run branch ${RUN_BRANCH} is no longer on the forge; session/${KEY} starts from main.`);
   });
 
   it('reuses the worktree on a second start', async () => {
@@ -444,12 +461,27 @@ describe('factory start', () => {
     );
   });
 
-  it('warns from two open session pull requests', async () => {
-    await factoryStart({ key: KEY, agent: 'claude' }, deps(stubApi(() => itemStatus(), 2)));
-    expect(out).toContain(
-      'Your open session pull requests: 2 (session lane maxOpenPRs: 2, applied at review from v0.2)',
-    );
-    expect(out.some((l) => l.startsWith('warning: 2 session pull requests'))).toBe(true);
+  it('prints the session count on every start and warns from two', async () => {
+    const lane = [
+      { app: 'other-app', max: 5, held: 0, waiting: 7 },
+      { app: 'my-app', max: 2, held: 2, waiting: 1 },
+    ];
+    await factoryStart({ key: KEY, agent: 'claude' }, deps(stubApi(() => itemStatus(), 1, lane)));
+    expect(out).toContain('Your unreviewed session pull requests: 1 · waiting for a slot: 1 (review slots: 2)');
+    expect(out.some((l) => l.startsWith('warning:'))).toBe(false);
+
+    out.length = 0;
+    rmSync(worktreePath(), { recursive: true, force: true });
+    sh(repoDir, 'git', ['worktree', 'prune']);
+    await factoryStart({ key: KEY, agent: 'claude' }, deps(stubApi(() => itemStatus(), 2, lane)));
+    expect(out).toContain('Your unreviewed session pull requests: 2 · waiting for a slot: 1 (review slots: 2)');
+    expect(out).toContain('warning: 2 session pull requests are already open and wait for review');
+  });
+
+  it('prints unknown counts when the service sends no lane or cannot read the forge', async () => {
+    await factoryStart({ key: KEY, agent: 'claude' }, deps(stubApi(() => itemStatus(), 3)));
+    expect(out).toContain('Your unreviewed session pull requests: 3 · waiting for a slot: unknown');
+    expect(out).toContain('warning: 3 session pull requests are already open and wait for review');
   });
 
   it('refuses other agents, a non-loopback MCP URL and a missing claude', async () => {

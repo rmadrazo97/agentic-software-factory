@@ -105,7 +105,8 @@
       "id": "V2-8",
       "name": "Doors and pack",
       "wave": "B",
-      "status": "in-progress"
+      "status": "done",
+      "tests": 247
     },
     {
       "id": "V2-9",

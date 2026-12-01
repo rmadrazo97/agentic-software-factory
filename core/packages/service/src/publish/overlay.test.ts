@@ -183,4 +183,3 @@ describe('overlayEntries', () => {
     expect(() => overlayEntries(base, prot, SESSION_VERIFY_OVERLAY)).toThrow(CheckoutError);
   });
 });
-

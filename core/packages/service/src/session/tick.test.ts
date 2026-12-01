@@ -70,7 +70,6 @@ describe('inv-19: a session pull request beyond the lane number gets no review b
     await env.forge.merge(env.repo, a.number, a.headSha, 'merge');
     await tick();
     expect(slotState(c.headSha)).toBe('success');
-    await tick();
     expect(env.reviewer.calls.map((x) => x.pr.number)).toEqual([a.number, b.number, c.number]);
     expect(env.forge.comments(env.repo, c.number)).toHaveLength(1);
   });
@@ -177,10 +176,10 @@ describe('inv-8 (extended): session review is bounded', () => {
     const p = await env.sessionPr('ASF-1');
     env.forge.setCheck(env.repo, p.headSha, 'ci/test', 'pending');
     await settleAndTick();
-    // Our own pending slot status is on the head too, and must not read as an unfinished check.
-    env.forge.setCheck(env.repo, p.headSha, 'factory/verify', 'pending');
     await tick();
     expect(env.reviewer.calls).toEqual([]);
+    // A pending `factory/*` status (ours) must not read as an unfinished check; red checks are finished.
+    env.forge.setCheck(env.repo, p.headSha, 'factory/verify', 'pending');
     env.forge.setCheck(env.repo, p.headSha, 'ci/test', 'failure');
     await tick();
     expect(env.reviewer.calls).toHaveLength(1);

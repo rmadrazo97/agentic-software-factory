@@ -159,7 +159,10 @@ describe.skipIf(!hasDatabase)('retry from cancelled through Handover (v0.2 §3.5
   it('a queued or running item is still not retried', async () => {
     w = await makeWorld('retry_open');
     const { item } = await queuedRun(w);
-    await expect(w.http.call('retry', { key: item.key })).rejects.toMatchObject({ code: 'conflict', rule: 'not-failed' });
+    await expect(w.http.call('retry', { key: item.key })).rejects.toMatchObject({
+      code: 'conflict',
+      rule: 'not-failed',
+    });
     expect(w.handover.calls).toEqual([]);
   });
 });
