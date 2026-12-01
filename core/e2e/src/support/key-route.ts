@@ -139,7 +139,18 @@ export class ColocatedSandboxHost implements HarnessHost {
       await mkdir(caDir, { recursive: true });
       const caFile = join(caDir, 'proxy.crt');
       await writeFile(caFile, caPem, { mode: 0o644 });
-      env = { ...plan.env, NODE_EXTRA_CA_CERTS: caFile, NODE_USE_ENV_PROXY: '1', NODE_NO_WARNINGS: '1' };
+      // Node's proxy agent tunnels plain HTTP with CONNECT too, which the door rule does not take (it
+      // serves absolute-form `POST` only); so fake-claude reaches the MCP door on loopback directly
+      // here (FakeSandbox closes no network anyway). Scenario (bm) proves the door through the proxy
+      // with an absolute-form client; how the pinned CLI sends it is spike KR-2's (request V7-10b §5).
+      env = {
+        ...plan.env,
+        NODE_EXTRA_CA_CERTS: caFile,
+        NODE_USE_ENV_PROXY: '1',
+        NODE_NO_WARNINGS: '1',
+        NO_PROXY: '127.0.0.1,localhost',
+        no_proxy: '127.0.0.1,localhost',
+      };
     }
     this.ran.push({ runId, stepId, env: { ...env } });
     return sandboxHarnessHost(this.microVm, h, { holdsLogin: false }).exec(runId, stepId, { ...plan, env }, timeoutMs);

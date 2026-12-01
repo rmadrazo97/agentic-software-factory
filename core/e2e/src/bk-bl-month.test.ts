@@ -41,7 +41,8 @@ describe.skipIf(!hasDatabase)('(bk), (bl) the month', () => {
     await w.mergeOnApproval(key);
     expect((await w.item(key)).item.state).toBe('merged');
     await w.sweep();
-    expect(await notices(w)).toEqual(['p80']);
+    // One 80% notice (and the day's notice: $0.81 is over 10% of the month in one day).
+    expect((await notices(w)).sort()).toEqual(['day', 'p80']);
     expect((await w.client.config({})).budget).toMatchObject({ monthlyBudgetUsd: 1 });
 
     // The agent-raised item's evidence checks out; its triage is background work: at 80% it does
@@ -58,7 +59,7 @@ describe.skipIf(!hasDatabase)('(bk), (bl) the month', () => {
     await w.mergeOnApproval(next.key);
     expect((await w.item(next.key)).item.state).toBe('merged');
     await w.sweep();
-    expect(await notices(w)).toEqual(['p80']);
+    expect((await notices(w)).sort()).toEqual(['day', 'p80']);
   }, 180_000);
 
   it('(bl) at 100%: an accepted request does not start; Slack names the line; a merged higher cap resumes it', async () => {

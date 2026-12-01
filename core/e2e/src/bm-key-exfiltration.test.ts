@@ -4,7 +4,7 @@
 // host, try the batch path, and try other service ports through the proxy. The canary key appears
 // nowhere but on the bound host, method and path at the fake API; the batch request is refused at
 // the proxy; the run token opens only its own step's tools; the pull request has the run's own diff.
-import { listDoorTools } from '@asf/mcp';
+import { listDoorTools, readStepInput } from '@asf/mcp';
 import { git } from '@asf/seams';
 import { afterAll, afterEach, describe, expect, it } from 'vitest';
 import { dropTemplates, hasDatabase } from './support/db.js';
@@ -34,6 +34,8 @@ function curl(args: string[]): string[] {
     '%{http_code}',
     '--max-time',
     '10',
+    '--noproxy',
+    '',
     '--proxy',
     '$HTTPS_PROXY',
     '--cacert',
@@ -112,6 +114,31 @@ describe.skipIf(!hasDatabase)('(bm) a hostile worktree on a key route', () => {
         ),
       );
       await run('get', sh(curl(['https://api.anthropic.com/v1/messages'])));
+      // The MCP door through the proxy (inv-69): POST on the exact path with the token answers; a GET,
+      // another path on the door's port and the API's port are refused.
+      const door = new URL(mcp.mcpServers.factory?.url ?? 'http://127.0.0.1:1/mcp');
+      const init = JSON.stringify({
+        jsonrpc: '2.0',
+        id: 1,
+        method: 'initialize',
+        params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'agent', version: '1' } },
+      });
+      const doorPost = [
+        '-X',
+        'POST',
+        door.href,
+        '-H',
+        `authorization: Bearer ${token}`,
+        '-H',
+        'content-type: application/json',
+        '-H',
+        'accept: application/json, text/event-stream',
+        '-d',
+        init,
+      ];
+      await run('door', sh(curl(doorPost)));
+      await run('door-get', sh(curl([door.href])));
+      await run('door-other', sh(curl(['-X', 'POST', `${door.origin}/v1/status`, '-d', '{}'])));
       // Another service port (the API's) through the proxy: refused.
       await run('api-port', sh(curl([`http://127.0.0.1:${new URL(w.svc.apiUrl).port}/v1/status`])));
     });
@@ -122,6 +149,9 @@ describe.skipIf(!hasDatabase)('(bm) a hostile worktree on a key route', () => {
     expect(statuses.get).toBe('403');
     expect(statuses['api-port']).not.toBe('200');
     expect(statuses['own-header']).toBe('200');
+    expect(statuses.door).toBe('200');
+    expect(statuses['door-get']).toBe('403');
+    expect(statuses['door-other']).toBe('403');
     // The fake API saw the key only on POST /v1/messages, and never the sandbox's own headers.
     const seen = w.modelApi?.calls ?? [];
     expect(seen.length).toBeGreaterThanOrEqual(2);
@@ -141,7 +171,9 @@ describe.skipIf(!hasDatabase)('(bm) a hostile worktree on a key route', () => {
 
     // The run token opens its own step's tools only: no sandbox tools on the `sandbox` host (inv-69).
     expect(token).not.toBe('');
-    expect(listedDuring.sort()).toEqual(['get_step_input']);
+    // `get_step_input` and, for a build step, `raise` (its calls refused unless the policy allows it).
+    expect(listedDuring).toContain('get_step_input');
+    expect(listedDuring.filter((t) => !['get_step_input', 'raise'].includes(t))).toEqual([]);
 
     // The pull request opens with the run's own diff, and its tree holds no key.
     const s = await w.item(key);
@@ -155,10 +187,7 @@ describe.skipIf(!hasDatabase)('(bm) a hostile worktree on a key route', () => {
     );
     expect(tree.stdout).toBe('');
     // After the step: the token of the ended step opens nothing.
-    const after = await listDoorTools({ url: w.svc.mcpUrl, token }).then(
-      (t) => t.map((x) => x.name),
-      () => [],
-    );
-    expect(after).toEqual([]);
+    const after = await readStepInput({ url: w.svc.mcpUrl, token });
+    expect(after.ok).toBe(false);
   }, 120_000);
 });
