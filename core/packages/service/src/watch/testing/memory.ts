@@ -5,6 +5,7 @@
 // tests are `store/src/depwatch.test.ts`.
 import type {
   Brief,
+  CloseReason,
   DepItem,
   DepWatchRun,
   DepWatchStore,
@@ -16,6 +17,7 @@ import type {
 } from '@asf/api';
 import { StoreConflictError } from '@asf/api';
 import { MemoryItems } from '../../items/testing/memory.js';
+import type { MaliciousDep, MaliciousDepStore } from '../watch.js';
 
 export interface MemoryRun {
   id: string;
@@ -95,12 +97,17 @@ export class WatchMemory extends MemoryItems {
 
 interface MemoryDepItem extends DepItem {
   open: boolean;
+  closed?: { reason: CloseReason; at: Date };
+  /** `dep_denied`: the flagged versions (`package\u0000version`), insert-only (security review 2). */
+  denied: string[];
 }
 
-export class MemoryDepWatch implements DepWatchStore {
+export class MemoryDepWatch implements DepWatchStore, MaliciousDepStore {
   readonly runRows: DepWatchRun[] = [];
   readonly items = new Map<string, MemoryDepItem>();
   down = false;
+  /** Test switch: the guard's read fails (the store is down for it alone). */
+  guardDown = false;
 
   constructor(
     private readonly store: WatchMemory,
@@ -127,6 +134,16 @@ export class MemoryDepWatch implements DepWatchStore {
     return it ? this.view(it) : null;
   }
 
+  /** Items a person closed with a reason (`close(id, reason, at)`). */
+  async closedDepItem(app: string, depKey: string): Promise<{ closeReason: CloseReason; closedAt: Date } | null> {
+    this.check();
+    const closed = [...this.items.values()]
+      .filter((x) => !x.open && x.app === app && x.depKey === depKey && x.closed)
+      .sort((a, b) => (b.closed?.at.getTime() ?? 0) - (a.closed?.at.getTime() ?? 0));
+    const c = closed[0]?.closed;
+    return c ? { closeReason: c.reason, closedAt: c.at } : null;
+  }
+
   async markDepItem(i: Parameters<DepWatchStore['markDepItem']>[0]): Promise<DepItem> {
     this.check();
     const ref = this.store.refs.find((r) => r.workItemId === i.workItemId);
@@ -147,6 +164,7 @@ export class MemoryDepWatch implements DepWatchStore {
       publishedAt: i.publishedAt,
       occurrences: 1,
       open: true,
+      denied: [],
     };
     it.private ||= i.private;
     it.publishedAt ??= i.publishedAt;
@@ -171,14 +189,50 @@ export class MemoryDepWatch implements DepWatchStore {
     }).length;
   }
 
+  async markDepMalicious(i: { workItemId: string; package: string; version: string }): Promise<DepItem> {
+    this.check();
+    const it = this.items.get(i.workItemId);
+    if (!it?.open) throw new StoreConflictError('state', 'not an open watch item');
+    it.private = true;
+    const k = `${i.package}\u0000${i.version}`;
+    if (!it.denied.includes(k)) it.denied.push(k);
+    return this.view(it);
+  }
+
+  async openMaliciousDeps(app: string): Promise<MaliciousDep[]> {
+    this.check();
+    if (this.guardDown) throw new Error('store down');
+    const out: MaliciousDep[] = [];
+    for (const it of this.items.values()) {
+      if (!it.open || !it.private || it.app !== app) continue;
+      const ecosystem = /^security-update:([a-z]+):/.exec(it.depKey)?.[1] as MaliciousDep['ecosystem'];
+      if (it.denied.length === 0)
+        out.push({ workItemId: it.workItemId, depKey: it.depKey, ecosystem, package: null, version: null });
+      for (const d of it.denied) {
+        const [pkg, version] = d.split('\u0000');
+        out.push({
+          workItemId: it.workItemId,
+          depKey: it.depKey,
+          ecosystem,
+          package: pkg ?? null,
+          version: version ?? null,
+        });
+      }
+    }
+    return out;
+  }
+
   /** Test helper: the item closes (its fix merged, or a person cancelled it). */
-  close(workItemId: string): void {
+  close(workItemId: string, by?: { reason: CloseReason; at: Date }): void {
     const it = this.items.get(workItemId);
-    if (it) it.open = false;
+    if (it) {
+      it.open = false;
+      if (by) it.closed = { ...by };
+    }
   }
 
   private view(it: MemoryDepItem): DepItem {
-    const { open: _o, ...d } = it;
+    const { open: _o, denied: _d, ...d } = it;
     return { ...d };
   }
 }

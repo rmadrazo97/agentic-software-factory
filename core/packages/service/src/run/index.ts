@@ -24,7 +24,7 @@ import { recordTakeover, takeoverRunFor } from './takeover.js';
 import { Worker, type WorkerOptions } from './worker.js';
 
 export { dailyRunsUsed, lockedPack, runStartChecks, type StartCheckResult } from './checks.js';
-export { Control, type ControlOptions, KilledApps } from './control.js';
+export { APP_BLOCK_EVENTS, blocksFromLog, Control, type ControlOptions, KilledApps } from './control.js';
 export { canonicalCriterion, changedDraft, sameCriteria } from './criteria.js';
 export { Executor, type ExecutorOptions, harnessConfigHashes, KIT_DIR, KIT_DIR_FROM_CWD } from './executor.js';
 export { type LevelGate, levelGate, levelsOn, parkOnLevel, sweepLevelWaits } from './level.js';

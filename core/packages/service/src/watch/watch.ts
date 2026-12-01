@@ -21,9 +21,10 @@ import {
   type DepWatchConfig,
   ECOSYSTEM_NAMES,
   GHSA_ID_RE,
+  KEY_BLOCK_DAYS,
+  LOCKFILE_MAX_DEPTH,
   LOCKFILE_TABLE,
   type LockfileName,
-  type RunLogEntry,
   type Store,
 } from '@asf/api';
 import { forgeDepKey } from '@asf/release';
@@ -31,6 +32,7 @@ import type { DependencyScanner, DepRow, DepScan, LockfileRef, LockfileText } fr
 import type { DefencePorts, ServiceConfig } from '../context.js';
 import {
   appBlocked,
+  DEP_FIX_RUN_CAP,
   type EventsCtx,
   type EventsStore,
   eventStartClass,
@@ -41,14 +43,14 @@ import {
 import { serialItems } from '../items/lock.js';
 import { findingsOf, type WatchFinding, wakeupOf } from './findings.js';
 
-/** Watch runs started per app and UTC day at most (decision 78) *(ours)*. */
-export const DEP_WATCH_RUN_CAP = 3;
+/** Watch runs started per app and UTC day at most (decision 78) *(ours)*: forge alerts' runs count too. */
+export const DEP_WATCH_RUN_CAP = DEP_FIX_RUN_CAP;
 /** `depwatch_runs.not_watched` paths per row at most (the table's CHECK). */
 export const NOT_WATCHED_MAX = 64;
-/** `event.item_opened` rows the watch reads (for the `MAL-` guard) at most. */
-const OPENED_ROWS_MAX = 20_000;
 /** A lockfile path the run row may hold (the table's CHECK): the rest show by their table name. */
 const SAFE_PATH_RE = /^[A-Za-z0-9._-]+(?:\/[A-Za-z0-9._-]+)*$/;
+/** A plain file name a not-watched lockfile may show by when its path is odd. */
+const UNWATCHED_NAME_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 const DAY_MS = 24 * 60 * 60 * 1000;
 
 export type WatchStore = EventsStore & Partial<Pick<Store, 'getLatestBrief' | 'getActiveRun'>>;
@@ -74,6 +76,13 @@ export interface DepWatchAppReport {
   started: number;
   /** Findings whose run waits for the next day (the per-app cap). */
   waiting: number;
+  /** Findings skipped: a person closed their item within `KEY_BLOCK_DAYS` (request VS-4 §4). */
+  blocked: number;
+  /**
+   * Items a `MAL-` record marked this time (tracker keys), opened now or already open: each gets
+   * the "possible compromise: rotate CI secrets" page (VS-6, `ops/pages.ts`; security review 2).
+   */
+  malicious: string[];
 }
 
 /** True when the watch can run at all: its store and scanner are wired (VS-6), so it is on. */
@@ -144,6 +153,8 @@ function emptyReport(app: string): DepWatchAppReport {
     occurrences: 0,
     started: 0,
     waiting: 0,
+    blocked: 0,
+    malicious: [],
   };
 }
 
@@ -154,7 +165,7 @@ function emptyReport(app: string): DepWatchAppReport {
 function shownPath(path: string): string {
   if (SAFE_PATH_RE.test(path) && path.length <= 512 && !path.split('/').some((s) => s === '..')) return path;
   const base = path.slice(path.lastIndexOf('/') + 1);
-  return Object.hasOwn(LOCKFILE_TABLE, base) ? base : 'lockfile';
+  return Object.hasOwn(LOCKFILE_TABLE, base) || UNWATCHED_NAME_RE.test(base) ? base : 'lockfile';
 }
 
 async function watchApp(ctx: WatchCtx, app: string, repo: { owner: string; name: string }): Promise<DepWatchAppReport> {
@@ -188,14 +199,22 @@ async function watchApp(ctx: WatchCtx, app: string, repo: { owner: string; name:
     const readable: LockfileRef[] = [];
     for (const ref of refs) {
       const base = ref.path.slice(ref.path.lastIndexOf('/') + 1);
-      // Not a table name: not a lockfile the watch reads (the forge lists table names only).
-      if (!Object.hasOwn(LOCKFILE_TABLE, base)) continue;
+      // Not a table name, or deeper than the table's depth: a lockfile the watch cannot read, shown
+      // as not watched (security review 9: never silently dropped).
+      if (!Object.hasOwn(LOCKFILE_TABLE, base) || ref.path.split('/').length - 1 > LOCKFILE_MAX_DEPTH) {
+        notWatched.add(shownPath(ref.path));
+        continue;
+      }
       // An ecosystem other than the table's, or an odd path: never read, shown as not watched (an
       // odd path by its table name, review A11).
       if (LOCKFILE_TABLE[base as LockfileName] !== ref.ecosystem || shownPath(ref.path) !== ref.path) {
         notWatched.add(shownPath(ref.path));
       } else readable.push(ref);
     }
+    // The lockfiles the forge lists beside the table (too deep, or a format no scanner reads).
+    const unwatched = (ctx.forge as { unwatchedLockfiles?: (r: unknown, ref: string) => Promise<string[]> })
+      .unwatchedLockfiles;
+    if (unwatched) for (const p of await unwatched.call(ctx.forge, repo, head.sha)) notWatched.add(shownPath(p));
     const read = readable.length
       ? await ctx.forge.readProtected(
           repo,
@@ -296,16 +315,11 @@ async function handleFinding(
 ): Promise<void> {
   const open = await itemOf(depWatch, f);
   if (open) {
-    if (f.malicious === true && !open.private) {
-      await depWatch.markDepItem({
-        workItemId: open.workItemId,
-        depKey: open.depKey,
-        ecosystem: f.ecosystem,
-        firstSeenAt: open.firstSeenAt,
-        publishedAt: f.publishedAt,
-        private: true,
-        actor: 'service',
-      });
+    // Security review 2 (a): a `MAL-` record on an item already open (a forge alert's) makes it
+    // private and records the flagged version, so the guard denies it and drops test credentials.
+    if (f.malicious === true) {
+      await markMalicious(ctx, depWatch, f, open);
+      if (!report.malicious.includes(open.key)) report.malicious.push(open.key);
     }
     await depWatch.addDepOccurrence({ workItemId: open.workItemId, at: now, actor: 'service' });
     report.occurrences += 1;
@@ -314,7 +328,7 @@ async function handleFinding(
   }
   const opened = await serialItems(ctx.tracker, () =>
     openEventItemOnly(ctx, wakeupOf(f), now, async (ref) => {
-      await depWatch.markDepItem({
+      const item = await depWatch.markDepItem({
         workItemId: ref.workItemId,
         depKey: f.dedupKey,
         ecosystem: f.ecosystem,
@@ -323,11 +337,48 @@ async function handleFinding(
         private: f.malicious === true,
         actor: 'service',
       });
+      if (f.malicious === true) await markMalicious(ctx, depWatch, f, item);
     }),
   );
   if (!opened) return;
   report.opened.push(opened.key);
+  if (f.malicious === true) report.malicious.push(opened.key);
   await startUnderCap(ctx, depWatch, f, opened, now, report);
+}
+
+/**
+ * Records a `MAL-` record on an open item: private, and the flagged version kept for the guard.
+ * Without the store's `MAL-` query (an older store) the item is still made private, and the guard
+ * then fails closed for the app.
+ */
+async function markMalicious(
+  ctx: WatchCtx,
+  depWatch: NonNullable<DefencePorts['depWatch']>,
+  f: WatchFinding,
+  item: DepItem,
+): Promise<void> {
+  const mal = maliciousStore(depWatch);
+  if (mal && f.package !== undefined && f.version !== undefined) {
+    await mal.markDepMalicious({
+      workItemId: item.workItemId,
+      package: f.package,
+      version: f.version,
+      actor: 'service',
+    });
+    return;
+  }
+  ctx.log.warn('watch.malicious.unrecorded', { app: f.app });
+  if (!item.private) {
+    await depWatch.markDepItem({
+      workItemId: item.workItemId,
+      depKey: item.depKey,
+      ecosystem: f.ecosystem,
+      firstSeenAt: item.firstSeenAt,
+      publishedAt: item.publishedAt,
+      private: true,
+      actor: 'service',
+    });
+  }
 }
 
 /** A sighting of an item still `triaged` with its service draft: its run may start now. */
@@ -378,62 +429,84 @@ export interface DeniedVersion {
   version: string;
 }
 
+/** One flagged version of an open `MAL-` item, as the store reads it (nulls: none recorded). */
+export interface MaliciousDep {
+  workItemId: string;
+  depKey: string;
+  ecosystem: DepRow['ecosystem'] | null;
+  package: string | null;
+  version: string | null;
+}
+
 /**
- * The app's open `MAL-` items' package versions (`event.item_opened` rows of the watch, `MAL-`,
- * whose item is still open). Throws when it cannot tell: the caller then reads the app as having
- * one (no test credentials; fail closed).
+ * The store's `MAL-` queries (`@asf/store` `depwatch.ts`; security review 2), beside the api's
+ * `DepWatchStore` until it carries them (request defence-fix §1).
+ */
+export interface MaliciousDepStore {
+  markDepMalicious(i: { workItemId: string; package: string; version: string; actor: 'service' }): Promise<DepItem>;
+  openMaliciousDeps(app: string): Promise<MaliciousDep[]>;
+}
+
+function maliciousStore(d: unknown): MaliciousDepStore | null {
+  const m = d as Partial<MaliciousDepStore> | null | undefined;
+  return m && typeof m.markDepMalicious === 'function' && typeof m.openMaliciousDeps === 'function'
+    ? (m as MaliciousDepStore)
+    : null;
+}
+
+/**
+ * The app's open `MAL-` items' flagged versions, read by app from the store (security review 2,
+ * correctness review 1-2: never a window of log rows). Throws when it cannot tell (the store is
+ * down, lacks the query, or an open `MAL-` item has no version recorded): the caller then reads the
+ * app as having one (no test credentials; fail closed). No watch store wired: none.
  */
 export async function openMalicious(
-  ctx: { store: Pick<Store, 'digestRows'>; defence?: Pick<DefencePorts, 'depWatch'> },
+  ctx: { defence?: Pick<DefencePorts, 'depWatch'> },
   app: string,
 ): Promise<DeniedVersion[]> {
-  const rows: RunLogEntry[] = await ctx.store.digestRows({
-    from: new Date(0),
-    to: new Date(Date.UTC(9999, 0, 1)),
-    events: ['event.item_opened'],
-    limit: OPENED_ROWS_MAX,
-  });
+  const depWatch = ctx.defence?.depWatch;
+  if (!depWatch) return [];
+  const mal = maliciousStore(depWatch);
+  if (!mal) throw new Error('the watch store cannot read MAL- items');
   const found = new Map<string, DeniedVersion>();
-  for (const r of rows) {
-    const w = r.data as Partial<WatchFinding> & { kind?: string };
-    if (
-      r.decision !== 'ok' ||
-      w.kind !== 'security-update' ||
-      w.source !== 'osv' ||
-      w.malicious !== true ||
-      w.app !== app ||
-      w.package === undefined ||
-      w.version === undefined ||
-      w.ecosystem === undefined ||
-      typeof w.dedupKey !== 'string'
-    ) {
+  let unknown = false;
+  for (const d of await mal.openMaliciousDeps(app)) {
+    if (d.ecosystem === null || d.package === null || d.version === null) {
+      unknown = true;
       continue;
     }
-    found.set(w.dedupKey, { ecosystem: w.ecosystem, package: w.package, version: w.version });
+    found.set(`${d.ecosystem}\u0000${d.package}\u0000${d.version}`, {
+      ecosystem: d.ecosystem,
+      package: d.package,
+      version: d.version,
+    });
   }
-  if (found.size === 0) return [];
-  const depWatch = ctx.defence?.depWatch;
-  // The watch's store is gone but its `MAL-` rows remain: every one counts as open (fail closed).
-  if (!depWatch) return [...found.values()];
-  const open: DeniedVersion[] = [];
-  for (const [key, v] of found) if (await depWatch.openDepItem(app, key)) open.push(v);
-  return open;
+  if (unknown) throw new MaliciousUnknown([...found.values()]);
+  return [...found.values()];
+}
+
+/** An open `MAL-` item with no version recorded: the known versions are still denied. */
+class MaliciousUnknown extends Error {
+  override readonly name = 'MaliciousUnknown';
+  constructor(readonly known: DeniedVersion[]) {
+    super('an open MAL- item has no version recorded');
+  }
 }
 
 /**
  * The run guard of inv-88 for one app (VS-6 applies it to every run of the app): no test
  * credentials and the reported versions denied while a `MAL-` item is open. Unreadable: no test
- * credentials (the deny list is then unknown, so empty).
+ * credentials, and every version it could read still denied.
  */
 export async function maliciousRunGuard(
-  ctx: { store: Pick<Store, 'digestRows'>; defence?: Pick<DefencePorts, 'depWatch'>; log: WatchCtx['log'] },
+  ctx: { store?: Pick<Store, 'digestRows'>; defence?: Pick<DefencePorts, 'depWatch'>; log: WatchCtx['log'] },
   app: string,
 ): Promise<{ testCredentials: boolean; deny: DeniedVersion[] }> {
   try {
     const deny = await openMalicious(ctx, app);
     return { testCredentials: deny.length === 0, deny };
-  } catch {
+  } catch (e) {
     ctx.log.warn('watch.guard.unreadable', { app });
-    return { testCredentials: false, deny: [] };
+    return { testCredentials: false, deny: e instanceof MaliciousUnknown ? e.known : [] };
   }
 }

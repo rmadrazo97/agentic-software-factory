@@ -280,6 +280,29 @@ describe.skipIf(!baseUrl)('trigger store: postgres only', () => {
       expect(await admin('SELECT 1 FROM alert_events')).toEqual([]);
     });
 
+    it('a source with no rule field gets the hour and day caps, not the per-rule cap', async () => {
+      const f = (i: number) => ({ script: 'checkout-js', pr: i });
+      const outs = [];
+      for (let i = 0; i < 7; i++) {
+        outs.push(await t.insertAlertRun({ ...alert('', `nr-${i}`), source: 'scripts2', fields: f(i), rule: '' }));
+      }
+      // perRuleHour is 2, perHour 6: six run, the seventh is capped by the hour.
+      expect(outs.filter((o) => typeof o === 'object')).toHaveLength(6);
+      expect(outs[6]).toBe('capped');
+    });
+
+    it('releases the keys of a delivery that did not wake; another source’s keys stay', async () => {
+      const later = new Date(Date.now() + 7 * 24 * 3_600_000);
+      await t.claimHookDelivery({ source: 'logs', keys: ['alert:r-1'], expiresAt: later });
+      await t.claimHookDelivery({ source: 'gh', keys: ['alert:r-1'], expiresAt: later });
+      await store.triggers.releaseHookDelivery({ source: 'logs', keys: ['alert:r-1'] });
+      expect(await t.claimHookDelivery({ source: 'logs', keys: ['alert:r-1'], expiresAt: later })).toBe('new');
+      expect(await t.claimHookDelivery({ source: 'gh', keys: ['alert:r-1'], expiresAt: later })).toBe('seen');
+      await expect(store.triggers.releaseHookDelivery({ source: 'logs', keys: ["x' OR 1=1"] })).rejects.toBeInstanceOf(
+        StoreInputError,
+      );
+    });
+
     it('a script-monitor alert (no rule field) counts as rule ""', async () => {
       const f = { script: 'checkout-js', pr: 7 };
       const r = await t.insertAlertRun({ ...alert('', 'sm-1'), source: 'scripts', fields: f, rule: '' });

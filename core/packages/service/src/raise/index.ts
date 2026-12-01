@@ -6,6 +6,7 @@
 import {
   type ActionInput,
   type ActionOutput,
+  type AlertRaiseInput,
   ApiError,
   type RaiseAnswer,
   type RaiseInput,
@@ -14,7 +15,8 @@ import {
 } from '@asf/api';
 import { expiryCutoff } from '@asf/raise';
 import type { Clock } from '@asf/seams';
-import type { Caller, Module, Raises, ServiceContext } from '../context.js';
+import type { Caller, Module, PackSource, Raises, ServiceContext } from '../context.js';
+import { securityAgentTools } from '../triggers/addon.js';
 import { EvidenceChecker, type EvidenceCheckOptions, type EvidenceDeps } from './evidence.js';
 import { type RaiseSinkDeps, raiseFromRunToken } from './sink.js';
 
@@ -58,6 +60,8 @@ export type RaiseContext = RaiseSinkDeps &
   EvidenceDeps & {
     store: RaiseSinkDeps['store'] & EvidenceDeps['store'] & Pick<Store, 'expireRaised'>;
     clock: Pick<Clock, 'now'>;
+    /** v0.8 agentic defence: the pinned security pack (an `alert` run's agent tools). */
+    packSource?: PackSource;
   };
 
 /** The `Raises` part. `ctx` is a getter, read when a raise, check or sweep runs. No method throws. */
@@ -71,8 +75,10 @@ export class RaiseParts implements Raises {
     this.evidence = new EvidenceChecker(ctx, opts.evidence);
   }
 
-  raise(tokenHash: string, input: RaiseInput): Promise<RaiseAnswer> {
-    return raiseFromRunToken(this.ctx(), tokenHash, input);
+  raise(tokenHash: string, input: RaiseInput | AlertRaiseInput): Promise<RaiseAnswer> {
+    const ctx = this.ctx();
+    // v0.8 agentic defence (VS-6): an `alert` run's agent tools come from its security pack.
+    return raiseFromRunToken({ ...ctx, alertAgentTools: (agent) => securityAgentTools(ctx, agent) }, tokenHash, input);
   }
 
   checkEvidence(): Promise<void> {

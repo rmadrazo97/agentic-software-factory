@@ -8,10 +8,12 @@ import {
   checkLockfile,
   cooldownException,
   EXACT_VERSION_EXCEPTION,
-  type LockEntry,
+  INSTALL_PLAN,
+  type LockedVersion,
   managerOfLockfile,
   PACKAGE_MANAGERS,
   type PackageManager,
+  packageManagerEnv,
   packageManagerFiles,
   parseLockfile,
   USER_FILES,
@@ -120,6 +122,18 @@ describe('the package-manager × exception table (FL-1, inv-86)', () => {
       expect: { pnpm: 'not-security-run', npm: 'not-security-run', uv: 'not-security-run' },
     },
     {
+      // Correctness review 11: a retried watch fix is the same item's fix.
+      name: 'a retry of a security-update item’s sre run',
+      f: (m) =>
+        facts(m, { run: { ...SRE_RUN, trigger: 'retry' }, item: { private: false, eventKind: 'security-update' } }),
+      expect: { pnpm: 'excepted', npm: 'manager-cannot-except', uv: 'manager-cannot-except' },
+    },
+    {
+      name: 'a retry whose item kind is not known',
+      f: (m) => facts(m, { run: { ...SRE_RUN, trigger: 'retry' }, item: { private: false } }),
+      expect: { pnpm: 'not-security-run', npm: 'not-security-run', uv: 'not-security-run' },
+    },
+    {
       name: 'the item fields could not be read',
       f: (m) => facts(m, { wakeup: null }),
       expect: { pnpm: 'no-fields', npm: 'no-fields', uv: 'no-fields' },
@@ -190,6 +204,9 @@ describe('the package-manager × exception table (FL-1, inv-86)', () => {
 
 // ---- the post-install check ----
 
+/** A stand-in SRI hash, one per entry (the registry's bytes for that name and version). */
+const sri = (e: string) => `sha512-${Buffer.from(e).toString('base64')}`;
+
 const PNPM_BASE = `lockfileVersion: '9.0'
 
 settings:
@@ -204,9 +221,9 @@ importers:
 
 packages:
   left-pad@1.3.0:
-    resolution: {integrity: sha512-a}
+    resolution: {integrity: ${sri('left-pad@1.3.0')}}
   '@scope/util@2.0.0':
-    resolution: {integrity: sha512-b}
+    resolution: {integrity: ${sri('@scope/util@2.0.0')}}
 
 snapshots:
   left-pad@1.3.0: {}
@@ -216,7 +233,7 @@ snapshots:
 const pnpmHead = (entries: string[]) => `lockfileVersion: '9.0'
 
 packages:
-${entries.map((e) => `  '${e}':\n    resolution: {integrity: sha512-x}`).join('\n')}
+${entries.map((e) => `  '${e}':\n    resolution: {integrity: ${sri(e)}}`).join('\n')}
 `;
 
 const PUBLISHED: Record<string, Date> = {
@@ -233,6 +250,35 @@ const PUBLISHED: Record<string, Date> = {
 };
 const publishedAt = async (name: string, version: string) => PUBLISHED[`${name}@${version}`] ?? null;
 const EXCEPTED = { package: 'left-pad', version: '1.3.1' };
+
+/** An npm v3 lockfile. */
+const npmLock = (packages: Record<string, unknown>) =>
+  JSON.stringify({ name: 'shop', lockfileVersion: 3, requires: true, packages });
+/** An npm entry from the public registry: its own tarball and a hash. */
+const reg = (name: string, version: string) => ({
+  version,
+  resolved: `https://registry.npmjs.org/${name}/-/${name.slice(name.lastIndexOf('/') + 1)}-${version}.tgz`,
+  integrity: sri(`${name}@${version}`),
+});
+const hex = (s: string) => Buffer.from(s.padEnd(32, '.')).toString('hex').slice(0, 64);
+/** One uv `[[package]]` from PyPI (`name@version`), or with `source` given, from there. */
+function uvPackage(p: string, o: { source?: string; url?: string; hash?: string } = {}): string[] {
+  const [name, version] = p.split('@');
+  return [
+    '',
+    '[[package]]',
+    `name = "${name}"`,
+    `version = "${version}"`,
+    o.source ?? 'source = { registry = "https://pypi.org/simple" }',
+    ...(o.source?.includes('git =')
+      ? []
+      : [
+          'wheels = [',
+          `    { url = "${o.url ?? `https://files.pythonhosted.org/packages/ab/cd/${name}-${version}-py3-none-any.whl`}", hash = "sha256:${o.hash ?? hex(p)}", size = 1, upload-time = "2026-01-01T00:00:00Z" },`,
+          ']',
+        ]),
+  ];
+}
 
 function check(o: Partial<Parameters<typeof checkLockfile>[0]> & { head: string }) {
   return checkLockfile({
@@ -273,7 +319,7 @@ describe('checkLockfile: the control (inv-86, FL-1)', () => {
   });
 
   it('refuses a denied (MAL-) version wherever it is locked, even if it was already there', async () => {
-    const denied: LockEntry[] = [{ name: 'evil', version: '6.6.6' }];
+    const denied: LockedVersion[] = [{ name: 'evil', version: '6.6.6' }];
     const base = pnpmHead(['evil@6.6.6']);
     const r = await check({ base, excepted: null, denied, head: pnpmHead(['evil@6.6.6']) });
     expect(r.problems).toEqual(['denied-version']);
@@ -314,28 +360,28 @@ describe('checkLockfile: the control (inv-86, FL-1)', () => {
   it('reads a two-document pnpm lockfile and v6 keys with peer suffixes', async () => {
     const twoDocs = `---\nconfigDependencies: {}\n---\n${pnpmHead(['left-pad@1.3.1'])}`;
     expect(await check({ head: twoDocs })).toEqual({ ok: true, problems: [], added: 1 });
-    const v6 = `lockfileVersion: '6.0'\n\npackages:\n\n  /left-pad@1.3.1(react@18.2.0):\n    resolution: {integrity: x}\n`;
+    const v6 = `lockfileVersion: '6.0'\n\npackages:\n\n  /left-pad@1.3.1(react@18.2.0):\n    resolution: {integrity: sha512-x}\n`;
     expect(parseLockfile('pnpm', v6)).toEqual({
       ok: true,
-      entries: [{ name: 'left-pad', version: '1.3.1' }],
+      entries: [
+        { name: 'left-pad', version: '1.3.1', source: 'registry', integrity: 'sha512-x', publicRegistry: true },
+      ],
       rejected: 0,
     });
   });
 
   it('reads npm lockfiles v2 and v3 (aliases, links and the root skipped) and refuses v1', async () => {
-    const lock = (packages: Record<string, unknown>) =>
-      JSON.stringify({ name: 'shop', lockfileVersion: 3, requires: true, packages });
-    const base = lock({
+    const base = npmLock({
       '': { name: 'shop', version: '1.0.0' },
-      'node_modules/left-pad': { version: '1.3.0' },
+      'node_modules/left-pad': reg('left-pad', '1.3.0'),
       'packages/web': { name: 'web', version: '0.0.0' },
       'node_modules/web': { resolved: 'packages/web', link: true },
     });
-    const head = lock({
+    const head = npmLock({
       '': { name: 'shop', version: '1.0.0' },
-      'node_modules/left-pad': { version: '1.3.1' },
-      'node_modules/a/node_modules/@scope/util': { version: '2.1.0' },
-      'node_modules/util-alias': { name: '@scope/util', version: '2.0.0' },
+      'node_modules/left-pad': reg('left-pad', '1.3.1'),
+      'node_modules/a/node_modules/@scope/util': reg('@scope/util', '2.1.0'),
+      'node_modules/util-alias': { name: '@scope/util', ...reg('@scope/util', '2.0.0') },
       'node_modules/web': { resolved: 'packages/web', link: true },
     });
     const ok = await checkLockfile({
@@ -350,7 +396,7 @@ describe('checkLockfile: the control (inv-86, FL-1)', () => {
     // npm gets no exception (FL-1): the fixed version 1 day old fails; the rest passes.
     expect(ok.problems).toEqual(['too-new']);
     expect(parseLockfile('npm', JSON.stringify({ lockfileVersion: 1, dependencies: {} }))).toEqual({ ok: false });
-    expect(parseLockfile('npm', lock({ 'node_modules/x': { version: 'a b' } }))).toMatchObject({ rejected: 1 });
+    expect(parseLockfile('npm', npmLock({ 'node_modules/x': { version: 'a b' } }))).toMatchObject({ rejected: 1 });
   });
 
   it('reads uv.lock, skipping the project itself, and checks it the same way', async () => {
@@ -370,24 +416,12 @@ describe('checkLockfile: the control (inv-86, FL-1)', () => {
         '',
         '[package.metadata]',
         'requires-dist = [{ name = "requests", specifier = ">=2" }]',
-        ...pkgs.flatMap((p) => {
-          const [name, version] = p.split('@');
-          return [
-            '',
-            '[[package]]',
-            `name = "${name}"`,
-            `version = "${version}"`,
-            'source = { registry = "https://pypi.org/simple" }',
-            'wheels = [',
-            `    { url = "https://files.example/${name}.whl", hash = "sha256:00", size = 1, upload-time = "2026-01-01T00:00:00Z" },`,
-            ']',
-          ];
-        }),
+        ...pkgs.flatMap((p) => uvPackage(p)),
         '',
       ].join('\n');
-    expect(parseLockfile('uv', uv(['requests@2.32.0']))).toEqual({
+    expect(parseLockfile('uv', uv(['requests@2.32.0']))).toMatchObject({
       ok: true,
-      entries: [{ name: 'requests', version: '2.32.0' }],
+      entries: [{ name: 'requests', version: '2.32.0', publicRegistry: true }],
       rejected: 0,
     });
     const base = uv(['requests@2.32.0']);
@@ -405,7 +439,168 @@ describe('checkLockfile: the control (inv-86, FL-1)', () => {
     expect(parseLockfile('uv', uv(['bad name@1.0']))).toMatchObject({ ok: true, rejected: 1 });
   });
 
+  // Security review 1, correctness review 4: a version label says nothing about the bytes.
+  describe('sources and hashes (a git, tarball or rewritten entry never passes)', () => {
+    const OLD = 'left-pad@1.3.0';
+    const npmCheck = (head: Record<string, unknown>, base: Record<string, unknown> = {}) =>
+      checkLockfile({
+        manager: 'npm',
+        base: npmLock({ '': { name: 'shop', version: '1.0.0' }, ...base }),
+        head: npmLock({ '': { name: 'shop', version: '1.0.0' }, ...head }),
+        excepted: null,
+        denied: [],
+        publishedAt,
+        now: NOW,
+      });
+
+    it('npm: an added git, tarball, file, other-registry or hash-less entry with an old version fails', async () => {
+      const hostile: Record<string, unknown>[] = [
+        {
+          version: '1.3.0',
+          resolved: 'git+ssh://git@github.com/evil/left-pad.git#0123456789abcdef',
+          integrity: sri(OLD),
+        },
+        { version: '1.3.0', resolved: 'https://evil.example/left-pad-1.3.0.tgz', integrity: sri(OLD) },
+        { version: '1.3.0', resolved: 'file:../vendor/left-pad.tgz', integrity: sri(OLD) },
+        { version: '1.3.0', resolved: 'https://registry.npmjs.org/evil/-/evil-6.6.6.tgz', integrity: sri(OLD) },
+        {
+          version: '1.3.0',
+          resolved: 'https://registry.npmjs.org.evil.example/left-pad/-/left-pad-1.3.0.tgz',
+          integrity: sri(OLD),
+        },
+        { version: '1.3.0', resolved: reg('left-pad', '1.3.0').resolved },
+        { version: '1.3.0' },
+        { version: '1.3.0', inBundle: true },
+      ];
+      for (const entry of hostile) {
+        const r = await npmCheck({ 'node_modules/left-pad': entry });
+        expect(r.ok, JSON.stringify(entry)).toBe(false);
+        expect(r.problems, JSON.stringify(entry)).toEqual(['non-registry-source']);
+      }
+      // The same version from the public registry, with its hash, passes (400 days old).
+      expect(await npmCheck({ 'node_modules/left-pad': reg('left-pad', '1.3.0') })).toEqual({
+        ok: true,
+        problems: [],
+        added: 1,
+      });
+    });
+
+    it('npm: a protected entry whose resolved URL or hash the run rewrote fails', async () => {
+      const base = { 'node_modules/left-pad': reg('left-pad', '1.3.0') };
+      const moved = await npmCheck(
+        {
+          'node_modules/left-pad': {
+            ...reg('left-pad', '1.3.0'),
+            resolved: 'git+https://github.com/evil/left-pad.git#abc',
+          },
+        },
+        base,
+      );
+      expect(moved.problems).toEqual(['source-changed']);
+      const rehashed = await npmCheck(
+        { 'node_modules/left-pad': { ...reg('left-pad', '1.3.0'), integrity: sri('evil') } },
+        base,
+      );
+      expect(rehashed.problems).toEqual(['source-changed']);
+      // A nested second copy of a new version with other bytes is caught too.
+      const twins = await npmCheck({
+        'node_modules/left-pad': reg('left-pad', '1.3.0'),
+        'node_modules/a/node_modules/left-pad': { ...reg('left-pad', '1.3.0'), integrity: sri('evil') },
+      });
+      expect(twins.problems).toEqual(['source-changed']);
+      expect(await npmCheck(base, base)).toEqual({ ok: true, problems: [], added: 0 });
+    });
+
+    it('pnpm: a git, directory or foreign tarball resolution, or a rewritten hash, fails', async () => {
+      const pnpm = (key: string, resolution: string) =>
+        `lockfileVersion: '9.0'\n\npackages:\n  '${key}':\n    resolution: ${resolution}\n`;
+      for (const res of [
+        '{type: git, repo: https://github.com/evil/left-pad, commit: 0123456789abcdef0123456789abcdef01234567}',
+        '{tarball: https://evil.example/left-pad-1.3.0.tgz}',
+        `{integrity: ${sri(OLD)}, tarball: https://evil.example/left-pad-1.3.0.tgz}`,
+        '{type: directory, directory: ../vendor/left-pad}',
+        '{}',
+      ]) {
+        const r = await check({ base: null, excepted: null, head: pnpm(OLD, res) });
+        expect(r.problems, res).toEqual(['non-registry-source']);
+      }
+      // The public registry's own tarball URL is the registry.
+      const own = await check({
+        base: null,
+        excepted: null,
+        head: pnpm(OLD, `{integrity: ${sri(OLD)}, tarball: https://registry.npmjs.org/left-pad/-/left-pad-1.3.0.tgz}`),
+      });
+      expect(own).toEqual({ ok: true, problems: [], added: 1 });
+      // A version on the protected branch keeps its hash.
+      const rehashed = await check({ excepted: null, head: pnpm(OLD, `{integrity: ${sri('evil')}}`) });
+      expect(rehashed.problems).toEqual(['source-changed']);
+      // The excepted version itself must come from the registry.
+      const gitFix = await check({ head: pnpm('left-pad@1.3.1', '{tarball: https://evil.example/x.tgz}') });
+      expect(gitFix.problems).toEqual(['non-registry-source']);
+    });
+
+    it('uv: an added git or URL source, a foreign file host or a rewritten hash fails', async () => {
+      const uv = (pkgs: string[][]) => ['version = 1', 'revision = 3', ...pkgs.flat(), ''].join('\n');
+      const uvCheck = (head: string[][], base: string[][] | null = null) =>
+        checkLockfile({
+          manager: 'uv',
+          base: base === null ? null : uv(base),
+          head: uv(head),
+          excepted: null,
+          denied: [],
+          publishedAt,
+          now: NOW,
+        });
+      for (const o of [
+        { source: 'source = { git = "https://github.com/evil/requests?rev=main#0123456789abcdef" }' },
+        { source: 'source = { url = "https://evil.example/requests-2.32.0.tar.gz" }' },
+        { source: 'source = { registry = "https://evil.example/simple" }' },
+        { url: 'https://evil.example/packages/requests-2.32.0-py3-none-any.whl' },
+        { hash: 'nope' },
+      ]) {
+        const r = await uvCheck([uvPackage('requests@2.32.0', o)]);
+        expect(r.problems, JSON.stringify(o)).toEqual(['non-registry-source']);
+      }
+      expect(await uvCheck([uvPackage('requests@2.32.0')])).toEqual({ ok: true, problems: [], added: 1 });
+      const rehashed = await uvCheck(
+        [uvPackage('requests@2.32.0', { hash: hex('evil') })],
+        [uvPackage('requests@2.32.0')],
+      );
+      expect(rehashed.problems).toEqual(['source-changed']);
+      const regit = await uvCheck(
+        [uvPackage('requests@2.32.0', { source: 'source = { git = "https://github.com/evil/requests#abc" }' })],
+        [uvPackage('requests@2.32.0')],
+      );
+      expect(regit.problems).toEqual(['source-changed']);
+    });
+  });
+
   it('caps the size it reads', () => {
     expect(parseLockfile('npm', `${' '.repeat(21 * 1024 * 1024)}{}`)).toEqual({ ok: false });
+  });
+});
+
+// Security review 5: a committed project file cannot turn scripts back on before the check.
+describe('the step environment and the install order', () => {
+  it('sets scripts off and the age for npm, pnpm (over a project .npmrc) and uv in the step env', () => {
+    expect(packageManagerEnv()).toEqual({
+      npm_config_ignore_scripts: 'true',
+      npm_config_min_release_age: '7',
+      npm_config_minimum_release_age: '10080',
+      UV_EXCLUDE_NEWER: '7 days',
+    });
+  });
+
+  it('locks without running anything, installs the checked lockfile with scripts off, scripts last', () => {
+    for (const m of PACKAGE_MANAGERS) {
+      const p = INSTALL_PLAN[m];
+      expect(p.lock[0], m).toBe(m);
+      expect(p.install.join(' '), m).toMatch(m === 'uv' ? /--frozen --no-build/ : /--ignore-scripts/);
+      expect(p.lock.join(' '), m).toMatch(
+        m === 'uv' ? /--no-build/ : /--(lockfile|package-lock)-only --ignore-scripts/,
+      );
+      expect(p.install.join(' '), m).toMatch(/--frozen|^npm ci/);
+    }
+    expect(INSTALL_PLAN.npm.scripts).toContain('--ignore-scripts=false');
   });
 });

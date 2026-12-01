@@ -222,6 +222,30 @@ describe.skipIf(!baseUrl)('the security fast lane in the store (inv-85, inv-86)'
       await drain();
     });
 
+    // Correctness review 11: a retried watch fix waited 7 days.
+    it('a retry of a security-update item’s run takes it too; a retry of any other item’s does not', async () => {
+      const asRetry = (runId: string) =>
+        withAdmin(db.url, async (c) => {
+          await c.query('ALTER TABLE runs DISABLE TRIGGER USER');
+          try {
+            await c.query(`UPDATE runs SET trigger = 'retry' WHERE id = $1`, [runId]);
+          } finally {
+            await c.query('ALTER TABLE runs ENABLE TRIGGER USER');
+          }
+        });
+      const fix = await eventRun('security', { app: 'retry-shop' });
+      await asRetry(fix.run.id);
+      expect(await setCooldownVersion(raw, { runId: fix.run.id, version: '4.17.21', actor })).toMatchObject({
+        written: true,
+      });
+      const person = await queuedRun(s);
+      await asRetry(person.run.id);
+      await expect(setCooldownVersion(raw, { runId: person.run.id, version: '1.0.0', actor })).rejects.toBeInstanceOf(
+        StoreConflictError,
+      );
+      await drain();
+    });
+
     it('is refused on any other run, on a private (MAL-) item, on an ended run and for a non-token', async () => {
       const person = await queuedRun(s);
       await expect(setCooldownVersion(raw, { runId: person.run.id, version: '1.0.0', actor })).rejects.toBeInstanceOf(

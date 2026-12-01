@@ -101,8 +101,27 @@ async function lockSource(t: Db, source: string): Promise<void> {
   await t.query('SELECT pg_advisory_xact_lock($1, hashtext($2))', [TRIGGER_NAMESPACE, source]);
 }
 
-export function triggerStore(db: Db): TriggerStore {
+/**
+ * Beside the api's `TriggerStore` (request defence-fix §2): forgets the keys of a delivery that did
+ * not wake (capped, rejected, ignored or failed; security review 3, correctness review 9), so the
+ * ledger holds woken deliveries only and a failed delivery's retry is handled again.
+ */
+export interface HookLedgerRelease {
+  releaseHookDelivery(i: { source: string; keys: readonly string[] }): Promise<void>;
+}
+
+export function triggerStore(db: Db): TriggerStore & HookLedgerRelease {
   return {
+    async releaseHookDelivery({ source, keys }) {
+      checkSource(source);
+      if (!Array.isArray(keys) || keys.length === 0 || keys.length > KEYS_MAX) refuse('ledger keys refused');
+      if (!keys.every((k) => typeof k === 'string' && LEDGER_KEY_RE.test(k))) refuse('ledger key refused');
+      await db.atomic(async (t) => {
+        await lockSource(t, source);
+        await t.query('DELETE FROM hook_deliveries WHERE source = $1 AND key = ANY($2::text[])', [source, [...keys]]);
+      });
+    },
+
     async claimHookDelivery({ source, keys, expiresAt }) {
       checkSource(source);
       if (!Array.isArray(keys) || keys.length === 0 || keys.length > KEYS_MAX) refuse('ledger keys refused');
@@ -169,7 +188,10 @@ export function triggerStore(db: Db): TriggerStore {
         const nowRows = await t.query<{ now: Date }>('SELECT now() AS now');
         const now = nowRows[0]?.now as Date;
         const c = await countsAt(t, e.source, e.rule, now);
-        if (c.ruleHour >= e.caps.perRuleHour || c.hour >= e.caps.perHour || c.day >= e.caps.perDay) {
+        // A source with no `rule` field (the script monitor) has no rule to cap: only its hour and day
+        // caps apply (correctness review 10; its every alert would otherwise share rule '').
+        const ruleCapped = e.rule !== '' && c.ruleHour >= e.caps.perRuleHour;
+        if (ruleCapped || c.hour >= e.caps.perHour || c.day >= e.caps.perDay) {
           return 'capped' as const;
         }
         const inserted = await t.query<{ id: string }>(

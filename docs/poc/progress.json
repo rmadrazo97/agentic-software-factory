@@ -1,5 +1,5 @@
 {
-  "updated": "2026-12-01 23:00 UTC",
+  "updated": "2026-12-01 23:17 UTC",
   "current_rung": "v1.x",
   "rungs": [
     {
@@ -971,11 +971,11 @@
   "now": [
     {
       "what": "Agentic defence wiring and e2e (VS-6)",
-      "detail": "Connects alert intake, security pack, fast lane and dependency watch; local mode fully runnable; decisions 81-82; scenarios on fakes."
+      "detail": "Connects the security parts, finishes local mode, decisions 81-82, no-credential alert runs, private package names kept off OSV."
     },
     {
-      "what": "Agentic defence reviews",
-      "detail": "Safety and correctness reviews of the security code and local mode, in parallel with the wiring."
+      "what": "Agentic defence fix round",
+      "detail": "Both reviews: lockfile source/integrity check, malware guard fails closed, ledger and caps order, poll cap, install scripts after the check, silent lockfile skips, alert retry."
     }
   ],
   "next": [

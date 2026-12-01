@@ -2,12 +2,14 @@
 // service tests. Moved from `tracker-github/src/testing/fake-tracker.ts` (request ahead-v08-tracker
 // 3); it passes `trackerContract`.
 import {
+  ADVISORY_SEVERITIES,
   type AuthorOf,
   type CreateItem,
   EVENT_KINDS,
   type ItemFacts,
   type ItemStatus,
   KEY_PREFIX_RE,
+  PACKAGE_TOKEN_RE,
   type RawText,
   type SetMergedResult,
   WORK_ITEM_KEY_RE,
@@ -35,7 +37,17 @@ interface FItem {
   labelled: boolean;
 }
 
-const EVENT_FIELDS = new Set(['kind', 'commit', 'checkRunId', 'pullRequest', 'advisory', 'alertNumber', 'severity']);
+const EVENT_FIELDS = new Set([
+  'kind',
+  'commit',
+  'checkRunId',
+  'pullRequest',
+  'advisory',
+  'alertNumber',
+  'severity',
+  'package',
+  'version',
+]);
 
 export class FakeTracker implements Tracker {
   readonly keyPrefix: string;
@@ -116,8 +128,14 @@ export class FakeTracker implements Tracker {
       if (f.advisory !== undefined && !/^GHSA(?:-[23456789cfghjmpqrvwx]{4}){3}$/.test(String(f.advisory))) {
         throw this.bad('advisory');
       }
-      if (f.severity !== undefined && !['low', 'medium', 'high', 'critical'].includes(String(f.severity))) {
+      if (f.severity !== undefined && !(ADVISORY_SEVERITIES as readonly string[]).includes(String(f.severity))) {
         throw this.bad('severity');
+      }
+      // v0.8 agentic defence: a watch finding's package and version, as the real adapter checks them.
+      for (const k of ['package', 'version']) {
+        if (f[k] === undefined) continue;
+        if (f.kind !== 'security-update' || typeof f[k] !== 'string' || !PACKAGE_TOKEN_RE.test(f[k] as string))
+          throw this.bad(k);
       }
       title = `Factory event: ${String(f.kind)} in ${i.app}`;
       body = Object.entries(f)

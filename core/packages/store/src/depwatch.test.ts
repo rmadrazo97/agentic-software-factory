@@ -162,6 +162,65 @@ describe.skipIf(!baseUrl)('DepWatchStore on Postgres (inv-88)', () => {
     expect(code).toBe('23514');
   });
 
+  // Security review 2, correctness review 1-2: the guard reads open MAL- items by app, never a
+  // window of log rows, and a MAL- record on an item already open (a forge alert's) counts.
+  it('a MAL- record on an open item makes it private and records the flagged version; read by app', async () => {
+    const forgeItem = await eventItem({ app: 'mal' });
+    await mark(forgeItem);
+    expect(await s.depWatch.openMaliciousDeps('mal')).toEqual([]);
+    expect(
+      await s.depWatch.markDepMalicious({
+        workItemId: forgeItem.id,
+        package: 'lodash',
+        version: '4.17.20',
+        actor: 'service',
+      }),
+    ).toMatchObject({ private: true, workItemId: forgeItem.id });
+    // A second version of the same item, and the same one again (kept once).
+    await s.depWatch.markDepMalicious({
+      workItemId: forgeItem.id,
+      package: 'lodash',
+      version: '4.17.19',
+      actor: 'service',
+    });
+    await s.depWatch.markDepMalicious({
+      workItemId: forgeItem.id,
+      package: 'lodash',
+      version: '4.17.20',
+      actor: 'service',
+    });
+    expect(await s.depWatch.openMaliciousDeps('mal')).toEqual([
+      { workItemId: forgeItem.id, depKey: KEY, ecosystem: 'npm', package: 'lodash', version: '4.17.20' },
+      { workItemId: forgeItem.id, depKey: KEY, ecosystem: 'npm', package: 'lodash', version: '4.17.19' },
+    ]);
+    // Another app's item is not this app's.
+    expect(await s.depWatch.openMaliciousDeps('mal2')).toEqual([]);
+    // A private item with no version recorded comes back with nulls (the guard fails closed).
+    const bare = await eventItem({ app: 'mal2' });
+    await mark(bare, { depKey: OTHER, ecosystem: 'pip', private: true });
+    expect(await s.depWatch.openMaliciousDeps('mal2')).toEqual([
+      { workItemId: bare.id, depKey: OTHER, ecosystem: 'pip', package: null, version: null },
+    ]);
+    // Closed: no longer denied.
+    await withAdmin(db.url, (c) => c.query(`UPDATE work_items SET state = 'merged' WHERE id = $1`, [forgeItem.id]));
+    expect(await s.depWatch.openMaliciousDeps('mal')).toEqual([]);
+  });
+
+  it('refuses a MAL- record on a closed, keyless or non-security item, or with a hostile name', async () => {
+    const ci = await eventItem({ kind: 'ci-failure', app: 'mal3' });
+    const keyless = await eventItem({ app: 'mal3' });
+    for (const item of [ci, keyless]) {
+      await expect(
+        s.depWatch.markDepMalicious({ workItemId: item.id, package: 'x', version: '1.0.0', actor: 'service' }),
+      ).rejects.toMatchObject({ code: 'state' });
+    }
+    await mark(keyless);
+    await expect(
+      s.depWatch.markDepMalicious({ workItemId: keyless.id, package: 'x; rm -rf /', version: '1', actor: 'service' }),
+    ).rejects.toBeInstanceOf(StoreInputError);
+    await expect(s.depWatch.openMaliciousDeps("x' OR 1=1")).rejects.toBeInstanceOf(StoreInputError);
+  });
+
   it('daily rows: counts and fixed-table paths, `depwatch.ran` with counts only', async () => {
     await w.recordDepWatchRun({
       app: 'shop',

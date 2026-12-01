@@ -5,7 +5,7 @@
 // ones requested for `forgeContract` (core/.build/requests/VS-4.md).
 import { ForgeError, LOCKFILE_TABLE } from '@asf/seams';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { lockfileName, lockfilesOf } from './dependencies.js';
+import { lockfileName, lockfilesOf, unwatchedLockfilesOf } from './dependencies.js';
 import { makeEnv, OWNER, type TestEnv } from './testing/setup.js';
 
 vi.setConfig({ testTimeout: 30_000, hookTimeout: 30_000 });
@@ -78,6 +78,26 @@ describe('lockfilesOf (pure)', () => {
 
   it('a repeated path is listed once', () => {
     expect(lockfilesOf(['uv.lock', 'uv.lock'])).toEqual([{ path: 'uv.lock', ecosystem: 'pip' }]);
+  });
+
+  // Security review 9, correctness review 8: what `lockfilesOf` leaves out is listed, not dropped.
+  it('lists too-deep table lockfiles and unsupported formats as not watched', () => {
+    expect(
+      unwatchedLockfilesOf([
+        'a/b/c/d/pnpm-lock.yaml',
+        'a/b/c/d/e/pnpm-lock.yaml',
+        'bun.lock',
+        'web/bun.lockb',
+        'svc/pdm.lock',
+        'ios/Package.resolved',
+        'uv.lock',
+        'node_modules/x/bun.lock',
+        '../bun.lock',
+        'bun.lock',
+        'README.md',
+      ]),
+    ).toEqual(['a/b/c/d/e/pnpm-lock.yaml', 'bun.lock', 'ios/Package.resolved', 'svc/pdm.lock', 'web/bun.lockb']);
+    for (const name of Object.keys(LOCKFILE_TABLE)) expect(unwatchedLockfilesOf([name])).toEqual([]);
   });
 });
 

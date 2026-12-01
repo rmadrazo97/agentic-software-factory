@@ -58,6 +58,12 @@ export interface EventFields {
   /** Dependabot alert number. */
   alertNumber?: number;
   severity?: AdvisorySeverity;
+  /**
+   * v0.8 agentic defence (VS-4 §2): a watch finding's package and version (`PACKAGE_TOKEN_RE`;
+   * `security-update` only, never on a `MAL-` item). Rendered as data in code spans.
+   */
+  package?: string;
+  version?: string;
 }
 
 /**

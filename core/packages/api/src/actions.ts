@@ -632,6 +632,18 @@ export const DigestSecuritySchema = z
   .strict();
 export type DigestSecurity = z.infer<typeof DigestSecuritySchema>;
 
+/** VS-6: the doors' one line for `DigestView.security` (counts and the median only). */
+export function securityDigestLine(s: DigestSecurity): string {
+  const hours =
+    s.medianHoursToPr === null ? 'no fix pull request yet' : `${s.medianHoursToPr} h median from first seen to fix PR`;
+  return `Security watch: ${s.advisories} opened; ${hours}; not watched: ${s.notWatched}; not checked: ${s.notChecked}; waiting: ${s.waiting}`;
+}
+
+/** VS-6: the doors' one line for `DigestView.alerts` (SEC-2: a benign verdict is a count only). */
+export function alertsDigestLine(a: z.infer<typeof AlertWeekCountsSchema>): string {
+  return `Alerts: ${a.alerts}; judged benign by a model, not reviewed: ${a.benign ?? 0}; raised: ${a.raised ?? 0}; capped: ${a.capped}`;
+}
+
 export const DigestViewSchema = z
   .object({
     window: z

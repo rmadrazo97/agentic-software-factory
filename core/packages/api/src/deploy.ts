@@ -276,6 +276,14 @@ export const DepWatchConfigSchema = z
     hourUtc: z.number().int().min(0).max(23),
     osv: z.boolean(),
     privatePrefixes: z.array(z.string().regex(/^[A-Za-z0-9@][A-Za-z0-9@/._~+:-]{0,213}$/)).max(32),
+    /**
+     * VS-6: the pinned OSV-Scanner image's digest (`sha256:<64 hex>`, `OSV_SCANNER_PIN`). Absent: the
+     * scanner is not wired, so the watch is off (it never runs an unpinned scanner).
+     */
+    scannerDigest: z
+      .string()
+      .regex(/^sha256:[0-9a-f]{64}$/)
+      .optional(),
   })
   .strict();
 export type DepWatchConfig = z.infer<typeof DepWatchConfigSchema>;

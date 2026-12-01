@@ -10,6 +10,13 @@
 // kept in the ledger 7 days. A log-watch source's `app` field must be the source's app. A bad
 // secret (signature or token) gives at most one `tamper.signal` per source and hour (every one is
 // still counted). `onWake` may answer a verdict (`WakeVerdict`): the service's caps and checks.
+//
+// Agentic defence fixes (core/.build/review/defence-security.md 3 and 8, defence-correctness.md 9):
+// the in-memory rate cap runs before the ledger claim, and a claim whose delivery did not wake
+// (capped, rejected, ignored or failed) is released again, so the ledger only ever holds deliveries
+// that woke: a leaked token cannot fill it with capped alerts, and a transient failure's retry is
+// not a duplicate. In-flight deliveries are capped per source too, and a token source's token is
+// checked before it takes a slot.
 import { createHash, timingSafeEqual } from 'node:crypto';
 import type { Clock, Telemetry } from '@asf/seams';
 import { noopTelemetry, systemClock } from '@asf/seams';
@@ -94,11 +101,19 @@ export interface SourceCounts {
   telemetrySuppressed: number;
 }
 
+/**
+ * The replay ledger, with `release`: forgets keys this intake claimed for a delivery that did not
+ * wake. Without `release` (an older ledger) a claimed key stays until it expires, as before.
+ */
+export type ReleasableLedger = DeliveryLedger & {
+  release?(source: string, keys: readonly string[]): Promise<void>;
+};
+
 export interface HookIntakeOptions {
   /** `DeployConfig.hooks` as loaded; validated here. Absent or no source: hooks are off. */
   config: unknown;
   secrets: HookSecretResolver;
-  ledger: DeliveryLedger;
+  ledger: ReleasableLedger;
   /**
    * Receives each wake-up. Should only enqueue; a throw answers 500 and polling covers the miss. A
    * verdict (`WakeVerdict`) reports the service's own caps and checks.
@@ -110,8 +125,15 @@ export interface HookIntakeOptions {
   telemetry?: Telemetry;
   /** Deadline for reading one body. Default 10 s. */
   readTimeoutMs?: number;
-  /** Deliveries handled at once; more answer 503. Bounds memory at `maxInFlight × maxBodyBytes`. Default 16. */
+  /**
+   * Deliveries handled at once by the sources whose secret is checked only after the body is read
+   * (GitHub, HMAC); more answer 503. Default 16. A token source's deliveries (token checked before a
+   * slot is taken) use only their per-source slots. Bounds memory at
+   * `(maxInFlight + token sources × maxInFlightPerSource) × maxBodyBytes`.
+   */
   maxInFlight?: number;
+  /** Deliveries of one source handled at once; more answer 503 (security review 8). Default 4. */
+  maxInFlightPerSource?: number;
   /** `tamper.signal` spans per source label per hour; the rest are only counted. Default 30. */
   telemetryPerHour?: number;
 }
@@ -164,6 +186,7 @@ export async function createHookIntake(opts: HookIntakeOptions): Promise<HookInt
   const telemetry = opts.telemetry ?? noopTelemetry;
   const readTimeoutMs = opts.readTimeoutMs ?? 10_000;
   const maxInFlight = opts.maxInFlight ?? 16;
+  const maxInFlightPerSource = opts.maxInFlightPerSource ?? 4;
   const telemetryPerHour = opts.telemetryPerHour ?? 30;
 
   const secrets = new Map<string, Buffer>();
@@ -204,6 +227,7 @@ export async function createHookIntake(opts: HookIntakeOptions): Promise<HookInt
   // A bad secret gives one `tamper.signal` per source and hour (security README); the rest are counted.
   const badSecretSignal = new OncePerWindow(HOUR_MS);
   let inFlight = 0;
+  const inFlightOf = new Map<string, number>();
 
   const reject = (label: string, reason: RejectReason): IntakeResult => {
     const c = countsFor(label);
@@ -223,15 +247,17 @@ export async function createHookIntake(opts: HookIntakeOptions): Promise<HookInt
     return { outcome: 'rejected', status: REJECT_STATUS[reason], reason };
   };
 
+  /** A token source's check: the secret before anything else of the request is used (`receive`). */
+  const tokenOk = (d: InboundDelivery, secret: Buffer): boolean => {
+    const m = BEARER_RE.exec(single(d.headers, 'authorization') ?? '');
+    return m !== null && tokensEqual(Buffer.from(m[1] as string, 'utf8'), secret);
+  };
+
+  /** `handle` runs only after `receive` checked a token source's token. */
   async function handle(d: InboundDelivery, src: ResolvedSource, secret: Buffer): Promise<IntakeResult> {
     const label = src.name;
     const h = d.headers;
     const token = src.auth === 'token';
-    if (token) {
-      // The secret before anything else of the request is used: no body is read on a bad token.
-      const m = BEARER_RE.exec(single(h, 'authorization') ?? '');
-      if (!m || !tokensEqual(Buffer.from(m[1] as string, 'utf8'), secret)) return reject(label, 'bad_signature');
-    }
     if (!JSON_TYPE_RE.test(single(h, 'content-type') ?? '')) return reject(label, 'content_type');
 
     // Header formats, before a byte of body is read.
@@ -313,10 +339,6 @@ export async function createHookIntake(opts: HookIntakeOptions): Promise<HookInt
       wake = { kind: 'alert', source: label, deliveryId, receivedAt: now, fields };
     }
 
-    const claim = await opts.ledger.claim(label, ledgerKeys, new Date(now.getTime() + src.retentionMs));
-    if (claim === 'seen') return reject(label, 'replay');
-    if (claim === 'full') return reject(label, 'ledger_full');
-
     const capped = async (perHour: number): Promise<IntakeResult> => {
       countsFor(label).capped += 1;
       if (notices.take(label, now.getTime()) && opts.onCapNotice) {
@@ -328,17 +350,35 @@ export async function createHookIntake(opts: HookIntakeOptions): Promise<HookInt
       }
       return { outcome: 'capped', status: 429 };
     };
+    // The rate cap before the ledger: a capped delivery claims nothing (security review 3).
     if (!rateCap.admit(label, src.perHour, now.getTime())) return capped(src.perHour);
+
+    const claim = await opts.ledger.claim(label, ledgerKeys, new Date(now.getTime() + src.retentionMs));
+    if (claim === 'seen') return reject(label, 'replay');
+    if (claim === 'full') return reject(label, 'ledger_full');
+    // A delivery that does not wake gives its keys back: the ledger holds woken deliveries only, and
+    // the sender's retry after a failure is handled again, never answered as a duplicate.
+    const unclaim = async (): Promise<void> => {
+      if (!opts.ledger.release) return;
+      try {
+        await opts.ledger.release(label, ledgerKeys);
+      } catch {
+        // The key stays until it expires (as without `release`): a retry then reads as a duplicate.
+      }
+    };
 
     let verdict: WakeVerdict | undefined;
     try {
       verdict = (await opts.onWake(wake)) ?? undefined;
     } catch {
+      await unclaim();
       countsFor(label).error += 1;
       return { outcome: 'error', status: 500 };
     }
-    if (verdict === 'capped') return capped(src.caps?.perHour ?? src.perHour);
+    // The store knows it already: keep the key, so the next copy stops at the ledger.
     if (verdict === 'duplicate') return reject(label, 'replay');
+    if (verdict !== undefined) await unclaim();
+    if (verdict === 'capped') return capped(src.caps?.perHour ?? src.perHour);
     if (verdict === 'ignored') {
       countsFor(label).ignored += 1;
       return { outcome: 'ignored', status: 200 };
@@ -356,12 +396,19 @@ export async function createHookIntake(opts: HookIntakeOptions): Promise<HookInt
       const secret = src ? secrets.get(src.name) : undefined;
       if (!src || !secret) return reject(UNKNOWN_SOURCE_LABEL, 'unknown_source');
       if (d.method !== 'POST') return reject(src.name, 'method');
-      if (inFlight >= maxInFlight) return reject(src.name, 'busy');
-      inFlight += 1;
+      // A token source's token before a slot is taken: no body is read on a bad token, and
+      // unauthenticated senders cannot hold its slots (security review 8).
+      const token = src.auth === 'token';
+      if (token && !tokenOk(d, secret)) return reject(src.name, 'bad_signature');
+      const mine = inFlightOf.get(src.name) ?? 0;
+      if (mine >= maxInFlightPerSource || (!token && inFlight >= maxInFlight)) return reject(src.name, 'busy');
+      inFlightOf.set(src.name, mine + 1);
+      if (!token) inFlight += 1;
       try {
         return await handle(d, src, secret);
       } finally {
-        inFlight -= 1;
+        inFlightOf.set(src.name, (inFlightOf.get(src.name) ?? 1) - 1);
+        if (!token) inFlight -= 1;
       }
     },
     counts(): Record<string, SourceCounts> {

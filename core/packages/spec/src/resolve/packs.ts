@@ -5,6 +5,7 @@
 // configuration applies with no pack, so every run fails start check `lock` until the lock pull
 // request is merged (no built-in fallback). A lock that disagrees is refused.
 import type { LockedPack, PolicySpec, SpecProblem } from '@asf/api';
+import { SECURITY_PACK_ALIAS } from '@asf/api';
 import { treePolicy } from '../combine.js';
 import { CORE_PACK_ALIAS } from '../core-pack.js';
 import type { Factory } from '../generated/factory.js';
@@ -19,6 +20,12 @@ export interface PackResolution {
   notices: SpecNotice[];
   /** The locked `core` entry when the lock is present and agrees; else null. */
   pack: LockedPack | null;
+  /**
+   * v0.8 agentic defence (VS-6): the locked `security` add-on entry, only when the core pack
+   * resolved, `factory.yaml` declares `packs.security` with the same git and ref, and its URL passes
+   * `packs.allow`. Absent otherwise (the add-on is off; nothing is refused for it here).
+   */
+  security?: LockedPack<'security'>;
   /** The effective `packs.allow`. */
   allow: string[];
 }
@@ -106,5 +113,16 @@ export function resolvePacks(tree: Tree, packPolicies: readonly PolicySpec[] = [
   }
   // A URL outside packs.allow (checked above) or a disagreeing lock leaves no pack.
   if (out.problems.length === 0) out.pack = locked;
+  const sec = read.lock.packs[SECURITY_PACK_ALIAS];
+  const secDeclared = (f.parsed.value as Factory).spec.packs?.[SECURITY_PACK_ALIAS];
+  if (
+    out.pack !== null &&
+    sec &&
+    secDeclared &&
+    sec.git === secDeclared.git &&
+    sec.ref === secDeclared.ref &&
+    packUrlAllowed(sec.git, out.allow)
+  )
+    out.security = sec;
   return out;
 }

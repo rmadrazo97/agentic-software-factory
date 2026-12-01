@@ -1,15 +1,15 @@
 // The raise payload (plan-v0.5 §3.1 step 2; inv-41): parse, scan, mask. Raised text is data from
 // an untrusted model: it is bounded by the schema, refused when it hides text, and masked before
 // anything stores it. Nothing here echoes the text back to the raiser.
-import { findHiddenText, mask, maskLine } from '@asf/api';
+import { type AlertRaiseInput, AlertRaiseInputSchema, findHiddenText, mask, maskLine } from '@asf/api';
 import { z } from 'zod';
-import {
-  type Evidence,
-  type PreparedRaise,
-  RAISE_LIMITS,
-  type RaiseInput,
-  RaiseInputSchema,
-} from './proposed-contract.js';
+import { type Evidence, type PreparedRaise, RAISE_LIMITS, RaiseInputSchema } from './proposed-contract.js';
+
+/**
+ * The raise payload as parsed: v0.8's `RaiseInput`, or (v0.8 agentic defence) an `alert` run's
+ * `AlertRaiseInput`, whose evidence may also be `alert`. Every later stage takes the wider shape.
+ */
+type RaiseInput = AlertRaiseInput;
 
 export type ParsedRaise = { ok: true; input: RaiseInput } | { ok: false; refused: 'malformed'; fields: string[] };
 
@@ -17,8 +17,10 @@ export type ParsedRaise = { ok: true; input: RaiseInput } | { ok: false; refused
  * The MCP door's parse. A failure is `malformed` with the failing field paths only: no message,
  * no value, so a refused payload is never reflected anywhere.
  */
-export function parseRaiseInput(raw: unknown): ParsedRaise {
-  const r = RaiseInputSchema.safeParse(raw);
+export function parseRaiseInput(raw: unknown, o: { alertEvidence?: boolean } = {}): ParsedRaise {
+  // v0.8 agentic defence (VS-6): a `scan` step of an `alert` run takes `AlertRaiseInputSchema`
+  // (evidence `alert` beside v0.8's three); every other step keeps v0.8's schema (X1).
+  const r = (o.alertEvidence === true ? AlertRaiseInputSchema : RaiseInputSchema).safeParse(raw);
   if (r.success) return { ok: true, input: r.data };
   const fields = [...new Set(r.error.issues.map((i) => i.path.map(String).join('.') || '(root)'))].sort();
   return { ok: false, refused: 'malformed', fields };

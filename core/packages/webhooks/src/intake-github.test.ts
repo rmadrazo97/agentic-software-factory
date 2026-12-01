@@ -396,10 +396,17 @@ describe('rate cap (TRG-6)', () => {
     expect(r.notices).toHaveLength(2);
   });
 
-  it('a capped delivery is still recorded, so resending it is a duplicate, not a second chance', async () => {
+  // Security review 3: the rate cap runs before the ledger, so a flood of capped deliveries claims
+  // no ledger row (it could otherwise fill the ledger and block genuine deliveries for 7 days). A
+  // capped delivery resent after the window is handled once; a woken one stays a duplicate.
+  it('a capped delivery claims no ledger row: resent after the window it wakes once, then is a duplicate', async () => {
     const r = await rig({ config: baseConfig({ github: { perHour: 1 } }) });
     await send(r, 1);
+    const claims = r.ledger.claims.length;
     expect((await send(r, 2)).outcome).toBe('capped');
+    expect(r.ledger.claims).toHaveLength(claims);
+    r.clock.advance(3600e3 + 1);
+    expect((await send(r, 2)).outcome).toBe('woken');
     r.clock.advance(3600e3 + 1);
     expect((await send(r, 2)).outcome).toBe('duplicate');
   });
@@ -450,7 +457,7 @@ describe('resource bounds', () => {
     expect((await r.intake.receive(prDelivery())).outcome).toBe('woken');
   });
 
-  it('a throwing wake sink answers 500 and is counted; the delivery stays recorded', async () => {
+  it('a throwing wake sink answers 500 and is counted; the delivery is released for the retry', async () => {
     const r = await rig({
       onWake: () => {
         throw new Error('queue down');
@@ -458,6 +465,9 @@ describe('resource bounds', () => {
     });
     expect(await r.intake.receive(prDelivery())).toEqual({ outcome: 'error', status: 500 });
     expect(r.intake.counts().github?.error).toBe(1);
+    // Correctness review 9: the retry is handled again, not answered as a duplicate.
+    expect(r.ledger.releases).toHaveLength(1);
+    expect(await r.intake.receive(prDelivery())).toEqual({ outcome: 'error', status: 500 });
   });
 
   it('telemetry is throttled per source per hour; the digest still counts every rejection', async () => {

@@ -88,6 +88,8 @@ function effectiveRunner(runner: Runner, what: string): EffectiveRunner {
 export interface EffectivePacks {
   /** The locked `core` entry, or null (no lock: every run fails start check `lock`). */
   pack: LockedPack | null;
+  /** v0.8 agentic defence: the locked `security` add-on entry (`resolvePacks`); absent: off. */
+  security?: LockedPack<'security'>;
   /** The effective `packs.allow`. */
   allow: string[];
   /** The listed core pack policies, looked up in the loaded pack (none before it loads). */
@@ -231,6 +233,8 @@ export function buildEffectiveConfig(
     policy,
     models: toEffectiveModelMap(need(tree.models, 'models.yaml').parsed.value as ModelMapV07),
     pack: packs.pack === null ? null : { ...packs.pack },
+    // v0.8 agentic defence (VS-6): present only with a pinned security pack (X-1: absent by default).
+    ...(packs.security ? { addOnPacks: { security: { ...packs.security } } } : {}),
   };
 }
 

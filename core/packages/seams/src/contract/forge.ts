@@ -2,7 +2,15 @@
 // back a real local bare `gitDir` from `mirror`; the suite makes commits there with plumbing.
 import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
-import { isRepoWriter, REPO_PERMISSIONS, REVIEW_SLOT_STATUS_CONTEXT, VERIFY_STATUS_CONTEXT } from '@asf/api';
+import {
+  isRepoWriter,
+  LOCKFILE_MAX_DEPTH,
+  LOCKFILE_TABLE,
+  type LockfileName,
+  REPO_PERMISSIONS,
+  REVIEW_SLOT_STATUS_CONTEXT,
+  VERIFY_STATUS_CONTEXT,
+} from '@asf/api';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { ForgeError } from '../errors.js';
 import { commitFiles, git, revParse } from '../git.js';
@@ -277,6 +285,25 @@ export function forgeContract(name: string, make: () => Promise<ForgeContractEnv
         expect(await f.permission(r, 3301)).toBe('write');
         expect(await f.permission(r, 3302)).toBe('read');
       }
+    });
+
+    it('v0.8 agentic defence: lockfiles lists table names only, sorted, at most LOCKFILE_MAX_DEPTH deep', async () => {
+      const head = await f.defaultBranch(r);
+      for (const ref of [head.name, head.sha]) {
+        const list = await f.lockfiles(r, ref);
+        expect(list.map((l) => l.path)).toEqual([...list.map((l) => l.path)].sort());
+        for (const l of list) {
+          const base = l.path.slice(l.path.lastIndexOf('/') + 1);
+          expect(Object.hasOwn(LOCKFILE_TABLE, base)).toBe(true);
+          expect(l.ecosystem).toBe(LOCKFILE_TABLE[base as LockfileName]);
+          expect(l.path.split('/').length - 1).toBeLessThanOrEqual(LOCKFILE_MAX_DEPTH);
+          expect(l.path.split('/')).not.toContain('..');
+        }
+      }
+    });
+
+    it('v0.8 agentic defence: lockfiles of an unknown ref is not-found, never an empty list', async () => {
+      await expect(f.lockfiles(r, 'f'.repeat(40))).rejects.toMatchObject({ code: 'not-found' });
     });
 
     it('installation reports permissions and owner', async () => {

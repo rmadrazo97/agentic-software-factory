@@ -26,6 +26,7 @@ export function publishRefusalReason(
       return 'harness';
     case 'head-moved':
     case 'secret-finding':
+    case 'lockfile-check':
       return 'checks';
   }
 }

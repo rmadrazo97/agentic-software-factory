@@ -9,10 +9,12 @@
 // Nothing here is constructed unless VS-6 wires the watch (off by default).
 export { httpsHost, PUBLIC_REGISTRY_HOSTS, type PublicRowTest, publicRowsOf } from './registry.js';
 export {
+  EMPTY_ZIP,
   LOCKFILE_MAX_BYTES,
   OSV_SCANNER_PIN,
   type OsvScannerOptions,
   osvScanner,
+  SCAN_DB_ROOT,
   SCAN_FILES_MAX,
   SCAN_ROOT,
   SCAN_TIMEOUT_MS,
@@ -22,6 +24,7 @@ export {
   type ScannerExec,
   type ScannerJob,
   scannerArgv,
+  scannerDatabases,
 } from './scanner.js';
 export {
   OSV_ANSWER_MAX_BYTES,

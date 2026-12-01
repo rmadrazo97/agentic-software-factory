@@ -5,9 +5,12 @@ export { BUILT_IN_POLICY, combine, DEFAULT_APP_TRIGGERS } from './combine/table.
 export { BUILT_IN_CORE_PACK, CORE_PACK_ALIAS } from './core-pack.js';
 export type { SpecEffectiveConfig } from './effective.js';
 export {
+  type EffectiveAlertSource,
   EffectiveConfigError,
   effectiveAgentTools,
+  effectiveAlertSources,
   effectiveHistory,
+  isLogWatchSource,
   nextRunnerOf,
   withPackAgentTools,
 } from './effective.js';

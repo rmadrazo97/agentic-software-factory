@@ -25,14 +25,14 @@ const DEFENCE_MODULES = [
   {
     pkg: 'webhooks',
     imports: ['api', 'seams'],
-    importers: [WIRING, '^packages/service/src/triggers/hooks\\.ts$'],
+    importers: [WIRING, '^packages/service/src/triggers/(hooks|listen)\\.ts$'],
     by: 'wiring-and-triggers-hooks',
   },
   {
     pkg: 'script-monitor',
     imports: ['api'],
     importers: [
-      '^packages/service/src/(triggers/alert|ops/pages|observe/digest[^/]*)\\.ts$',
+      '^packages/service/src/(triggers/alert|run/alert-run|ops/pages|observe/digest[^/]*)\\.ts$',
       '^\\.\\./packs/security/',
     ],
     by: 'service-alerts-and-the-security-pack',

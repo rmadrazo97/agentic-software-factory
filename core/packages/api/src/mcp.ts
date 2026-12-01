@@ -5,7 +5,7 @@ import { z } from 'zod';
 import type { ActionInput, ActionName, ActionOutput } from './actions.js';
 import type { DoorKind } from './door.js';
 import type { DoorAuthOutcome } from './events.js';
-import type { RaiseInput, RaiseRefusal } from './raise.js';
+import type { AlertRaiseInput, RaiseInput, RaiseRefusal } from './raise.js';
 import type { SessionInput, StepInput } from './steps.js';
 
 export interface StepInputSource {
@@ -40,7 +40,8 @@ export type RaiseAnswer = { key: string } | { refused: RaiseRefusal };
  * the door's `not-running`. Must not throw for a refusal; a thrown error is the door's `unavailable`.
  */
 export interface RaiseSink {
-  raise(tokenHash: string, input: RaiseInput): Promise<RaiseAnswer>;
+  /** v0.8 agentic defence: an `alert` run's scan step may send `AlertRaiseInput` (evidence `alert`). */
+  raise(tokenHash: string, input: RaiseInput | AlertRaiseInput): Promise<RaiseAnswer>;
 }
 
 /**

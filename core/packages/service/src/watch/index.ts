@@ -6,6 +6,8 @@ export {
   type DeniedVersion,
   type DepWatchAppReport,
   depWatchOn,
+  type MaliciousDep,
+  type MaliciousDepStore,
   maliciousRunGuard,
   NOT_WATCHED_MAX,
   openMalicious,

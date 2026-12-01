@@ -3,11 +3,13 @@
 // but every string is still cleaned before it reaches the terminal.
 import {
   type ActionOutput,
+  alertsDigestLine,
   DIGEST_FOOTER,
   HEARTBEAT_NUMBERS,
   type HeartbeatRow,
   localModeLine,
   PERSON_CLOSE_REASONS,
+  securityDigestLine,
 } from '@asf/api';
 import { formatAge, line } from './render.js';
 import { renderMergeAutoDigest } from './render-auto-merge.js';
@@ -142,6 +144,9 @@ export function renderDigest(d: DigestOutput): string {
   if (d.budget) out.push('', renderBudgetDigest(d.budget));
   // v0.8: the no-owner line, the value note and host sessions (each absent from an older service).
   out.push(...renderLaunchDigest(d));
+  // v0.8 agentic defence: the watch's and the alerts' lines (absent while each is off).
+  if (d.security) out.push('', securityDigestLine(d.security));
+  if (d.alerts) out.push(...(d.security ? [] : ['']), alertsDigestLine(d.alerts));
 
   out.push('');
   out.push(`unverified: ${d.unverified}`);

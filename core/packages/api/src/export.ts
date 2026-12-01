@@ -588,6 +588,8 @@ export const EXPORT_MAP = {
   // v0.8 agentic defence: no new event is exported.
   'alert.received': null,
   'depwatch.ran': null,
+  'alert.triaged': null,
+  'alert.capped': null,
   'cooldown.excepted': null,
 } as const satisfies Record<LogEventName, ExportEntry>;
 

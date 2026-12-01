@@ -168,6 +168,7 @@ describe.skipIf(!baseUrl)('initial migration', () => {
         // v0.7 (plan-v0.7 §6): the three tables of the key route.
         'budget_notices',
         'credential_leases',
+        'dep_denied',
         'depwatch_runs',
         'egress_denials',
         'factory_state',

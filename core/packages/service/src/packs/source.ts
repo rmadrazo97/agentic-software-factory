@@ -4,7 +4,14 @@
 // `CorePack` from the files (`invalid`). Only then is it cached, in memory and on disk, by hash
 // and commit.
 // A refusal caches nothing; the caller logs `pack.refused` and keeps the last valid version.
-import { type CorePack, type LockedPack, OFFICIAL_PACK_PREFIX, type PackOrigin, type SpecApi } from '@asf/api';
+import {
+  type AddOnPackContents,
+  type CorePack,
+  type LockedPack,
+  OFFICIAL_PACK_PREFIX,
+  type PackOrigin,
+  type SpecApi,
+} from '@asf/api';
 import type { Forge } from '@asf/seams';
 import { PackRefused, type PackSource } from '../context.js';
 import { packAllowed, packRepo } from './allow.js';
@@ -25,6 +32,11 @@ export interface PackSourceOptions {
   /** `SpecApi.treeHash`: the same function `factory install` uses. */
   treeHash: SpecApi['treeHash'];
   loadPack: PackLoader;
+  /**
+   * v0.8 agentic defence (VS-6): `loadAddOnPack` (spec) for the `security` alias. Absent: the
+   * add-on never loads (`loadSecurity` refuses `invalid`).
+   */
+  loadAddOn?: (i: { files: ReadonlyMap<string, Buffer>; lock: LockedPack<'security'> }) => AddOnPackContents;
   /**
    * `packs.allow` of the configuration the lock was read with (`EffectivePolicy.packsAllow`), when
    * `load` is not given one. Absent or undefined: the built-in default `[OFFICIAL_PACK_PREFIX]`.
@@ -70,6 +82,38 @@ export class LockedPackSource implements PackSource {
     const pack = await p;
     this.remember(key, pack);
     return pack;
+  }
+
+  private readonly addOns = new Map<string, AddOnPackContents>();
+
+  /** v0.8 agentic defence (VS-6): the pinned security pack, checked as the core pack is. */
+  async loadSecurity(l: LockedPack<'security'>, allow?: readonly string[]): Promise<AddOnPackContents> {
+    const prefixes = allow ?? this.o.packsAllow?.() ?? [OFFICIAL_PACK_PREFIX];
+    if (!packAllowed(l.git, prefixes)) throw new PackRefused('not-allowed');
+    if (!OBJECT_ID.test(l.commit)) throw new PackRefused('fetch');
+    if (!CONTENT_HASH.test(l.contentHash)) throw new PackRefused('hash');
+    const key = `${l.git}\n${l.commit}\n${l.contentHash}`;
+    const hit = this.addOns.get(key);
+    if (hit) return hit;
+    const tree = await this.fetchTree(l as unknown as LockedPack);
+    if (!this.o.loadAddOn) throw new PackRefused('invalid');
+    let pack: AddOnPackContents;
+    try {
+      pack = this.o.loadAddOn({ files: tree.files, lock: l });
+    } catch {
+      throw new PackRefused('invalid');
+    }
+    this.addOns.set(key, pack);
+    while (this.addOns.size > this.memoryEntries) {
+      const oldest = this.addOns.keys().next().value;
+      if (oldest === undefined) break;
+      this.addOns.delete(oldest);
+    }
+    return pack;
+  }
+
+  loadedSecurity(l: LockedPack<'security'>): AddOnPackContents | null {
+    return this.addOns.get(`${l.git}\n${l.commit}\n${l.contentHash}`) ?? null;
   }
 
   private remember(key: string, pack: CorePack): void {

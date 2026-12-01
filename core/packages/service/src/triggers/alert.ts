@@ -100,8 +100,8 @@ async function appKilled(ctx: Pick<AlertCtx, 'control' | 'log'>, app: string): P
 
 /**
  * One authentic alert wake-up → at most one queued `alert` run. A forge or store failure throws
- * (the intake answers 500; a token source's `alert_id` is already in the ledger, so the tool's
- * retry is a duplicate: the alert is lost loudly, never run twice).
+ * (the intake answers 500 and gives the `alert_id` back to the ledger, so the tool's retry is
+ * handled again; `insertAlertRun`'s `(source, delivery)` check keeps it from running twice).
  */
 export async function handleAlert(ctx: AlertCtx, w: AlertWakeUp): Promise<AlertVerdict> {
   const source = sourceOf(ctx.hooks, w.source);

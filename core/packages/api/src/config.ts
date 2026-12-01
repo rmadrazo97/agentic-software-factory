@@ -482,6 +482,11 @@ export interface EffectiveConfig {
    * at this commit, so every run fails start check `lock` (no built-in fallback).
    */
   pack?: LockedPack | null;
+  /**
+   * v0.8 agentic defence (VS-6): the pinned add-on packs that resolved with the lock (`security`:
+   * the log- and script-triage agents of `alert` runs). Absent: no add-on pack is on.
+   */
+  addOnPacks?: { security?: LockedPack<'security'> };
 }
 
 // ---- v0.3 §3.5: policy combine (spec "Reuse and merging") ----

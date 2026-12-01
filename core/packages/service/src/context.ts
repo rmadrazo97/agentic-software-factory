@@ -46,6 +46,7 @@ import {
   type ActionInvoker,
   type ActionOutput,
   type Actor,
+  type AddOnPackContents,
   type AutoMergeBlocker,
   type BuildInput,
   type ConfigView,
@@ -76,6 +77,7 @@ import {
   type RunReason,
   type RunStartFrom,
   type SandboxToolSink,
+  type ScanInput,
   type SessionInput,
   type SpecApi,
   type SpecProblem,
@@ -113,6 +115,7 @@ import type {
   UsageRecord,
 } from '@asf/seams';
 import type { ActingPerson, HeartbeatScript, LaunchAdapters, People } from './launch-context.js';
+import type { RegistryMeta } from './watch/registry.js';
 
 export type { ActionInvoker, InvokeCaller } from '@asf/api';
 // v0.8 (plan-v0.8 §5): `People`, `HeartbeatScript`, the replay form, `notWiredLaunchParts`.
@@ -376,8 +379,21 @@ export interface ReplayStepRequest extends Omit<RunStepRequest, 'workItemId' | '
   replay: ReplayRun;
 }
 
-/** What `StepExecutor.runStep` takes: an item's step or a replay step (narrow on `workItemId`). */
-export type AnyStepRequest = RunStepRequest | ReplayStepRequest;
+/**
+ * v0.8 agentic defence (TRG-4, VS-6): the one `scan` step of an `alert` run. No work item, no
+ * publish, no branch; the app at the run's `appCommit` minus `dataBoundaries.deny` and the paths an
+ * alert run never mounts (`withheldFromAlertRun`). No credential and model-only egress (inv-90).
+ */
+export interface AlertStepRequest extends Omit<RunStepRequest, 'workItemId' | 'input' | 'kitFiles' | 'writeScope'> {
+  workItemId: null;
+  runId: string;
+  kind: 'scan';
+  input: ScanInput;
+  alert: true;
+}
+
+/** What `StepExecutor.runStep` takes: an item's step, a replay step or an alert run's scan step (narrow on `workItemId`, then `kind`). */
+export type AnyStepRequest = RunStepRequest | ReplayStepRequest | AlertStepRequest;
 
 export interface RunStepResult {
   stepId: string;
@@ -807,6 +823,13 @@ export interface PackSource {
    * .packsAllow`). Apply and the run start check pass the same list (review v0.3-security M2).
    */
   load(l: LockedPack, allow?: readonly string[]): Promise<CorePack>;
+  /**
+   * v0.8 agentic defence (VS-6): the pinned `security` add-on pack, by the same checks (allow,
+   * commit, tree hash), read by `loadAddOnPack` (text only). Absent: no add-on pack can load.
+   */
+  loadSecurity?(l: LockedPack<'security'>, allow?: readonly string[]): Promise<AddOnPackContents>;
+  /** The `security` pack `loadSecurity` last loaded for exactly this lock entry, or null (sync). */
+  loadedSecurity?(l: LockedPack<'security'>): AddOnPackContents | null;
 }
 
 /**
@@ -1273,6 +1296,12 @@ export interface DefencePorts {
   readonly advisories?: AdvisorySource;
   /** OSV-Scanner, pinned and sandboxed (DW-1's fallback). */
   readonly dependencyScanner?: DependencyScanner;
+  /**
+   * Decision 82: read-only publish-time lookups at the public npm registry and PyPI (the
+   * post-install lockfile check). Absent: every lookup is unknown, so a run that adds a version
+   * fails the check (fail closed).
+   */
+  readonly registry?: RegistryMeta;
 }
 
 /** The adapters `startService` takes; `main.ts` passes real ones, tests pass the seams fakes. */
@@ -1301,6 +1330,15 @@ export interface ServiceAdapters extends LaunchAdapters {
   defence?: DefencePorts;
 }
 
+/** v0.8 agentic defence: one app's watch run as a caller sees it (`watch/watch.ts`' report, in part). */
+export interface DepWatchSummary {
+  readonly app: string;
+  readonly failed: boolean;
+  readonly opened: readonly string[];
+  readonly started: number;
+  readonly waiting: number;
+}
+
 export interface RunningService {
   readonly apiUrl: string;
   readonly mcpUrl: string;
@@ -1310,6 +1348,15 @@ export interface RunningService {
    * `tick` runs one pass now (tests drive it instead of the timer).
    */
   readonly ops: { tick(): Promise<void> };
+  /**
+   * v0.8 agentic defence (VS-6): the hooks route's address (null: off), and the watch run now
+   * (`factory-admin depwatch`, every watched app) or its daily tick (tests drive these by hand).
+   */
+  readonly defence: {
+    readonly hooksUrl: string | null;
+    watch(): Promise<readonly DepWatchSummary[]>;
+    tick(): Promise<readonly DepWatchSummary[]>;
+  };
   /** Runs one loop iteration now (tests drive the loop instead of waiting). */
   tick(): Promise<void>;
   stop(): Promise<void>;

@@ -149,6 +149,7 @@ describe('launch migration file', () => {
       '20261208000000000_trg.sql',
       '20261208000000001_sec.sql',
       '20261208000000002_defence.sql',
+      '20261208000000003_dep_denied.sql',
     ]);
   });
   it('names exactly the api’s event kinds, auto-merge blockers and wait kinds', () => {

@@ -350,6 +350,30 @@ describe('inv-88: one item per package version; shown, never read as clean', () 
     expect(JSON.stringify(e.depWatch.runRows)).not.toMatch(/IGNORE|curl/);
   });
 
+  // Security review 9, correctness review 8: a lockfile too deep, or of a format no scanner reads,
+  // was dropped without a trace, so the app read clean.
+  it('a too-deep lockfile and an unsupported format show as not watched, never as clean', async () => {
+    const e = setup();
+    e.setLockfiles([
+      ...LOCKFILES,
+      { path: 'a/b/c/d/e/package-lock.json', ecosystem: 'npm' },
+      { path: 'x/bun.lock', ecosystem: 'npm' },
+    ]);
+    (e.ctx.forge as unknown as { unwatchedLockfiles: unknown }).unwatchedLockfiles = async () => [
+      'web/bun.lock',
+      'deep/a/b/c/d/uv.lock',
+      `${HOSTILE_DIR}/pdm.lock`,
+    ];
+    const [r] = await runDepWatch(e.ctx);
+    const shown = e.depWatch.runRows[0]?.notWatched ?? [];
+    for (const p of ['a/b/c/d/e/package-lock.json', 'x/bun.lock', 'web/bun.lock', 'deep/a/b/c/d/uv.lock', 'pdm.lock']) {
+      expect(shown, p).toContain(p);
+    }
+    expect(r?.notWatched).toBe(shown.length);
+    expect(e.reads.join(' ')).not.toContain('bun.lock');
+    expect(JSON.stringify(e.depWatch.runRows)).not.toMatch(/IGNORE|curl/);
+  });
+
   it('a lockfile the forge could not read shows as not watched', async () => {
     const e = setup();
     e.setLockfiles([...LOCKFILES, { path: 'legacy/go.mod', ecosystem: 'go' }]);
@@ -400,18 +424,95 @@ describe('inv-88: one item per package version; shown, never read as clean', () 
     expect(await maliciousRunGuard(e.ctx, 'shop')).toEqual({ testCredentials: true, deny: [] });
   });
 
-  it('a later MAL- record on an open item makes it private', async () => {
+  // Security review 2 (a), correctness review 1: the guard held only for items opened as MAL-.
+  it('a later MAL- record on an open item makes it private, drops test credentials and denies the version', async () => {
     const e = setup();
     e.advisories.setHits(EVIL, [{ ...lodashHit(), id: 'GHSA-7777-8888-9999', aliases: [] }]);
     await runDepWatch(e.ctx);
     const item = [...e.depWatch.items.values()].find((i) => i.depKey === depKey('npm', 'evil-pkg', '1.0.0'));
     expect(item?.private).toBe(false);
+    expect(await maliciousRunGuard(e.ctx, 'shop')).toEqual({ testCredentials: true, deny: [] });
     e.advisories.setHits(EVIL, [
       { id: 'MAL-2026-1234', aliases: [], severity: 'critical', fixed: [], malicious: true, published: new Date() },
     ]);
     e.clock.advance(DAY);
-    await runDepWatch(e.ctx);
+    const [report] = await runDepWatch(e.ctx);
     expect(item?.private).toBe(true);
+    expect(report?.malicious).toEqual([item?.key]);
+    expect(await maliciousRunGuard(e.ctx, 'shop')).toEqual({
+      testCredentials: false,
+      deny: [{ ecosystem: 'npm', package: 'evil-pkg', version: '1.0.0' }],
+    });
+  });
+
+  it('a MAL- record joining a forge alert’s item (by GHSA) denies the lockfile’s version', async () => {
+    const e = setup();
+    e.advisories.setHits(EVIL, []);
+    e.forgeAlerts.push({
+      repo: REPO,
+      alertNumber: 9,
+      ghsaId: 'GHSA-mmmm-mmmm-mmmm',
+      cveId: null,
+      severity: 'critical',
+      ecosystem: 'npm',
+      packageName: 'evil-pkg',
+      summary: 's',
+      description: 'd',
+      state: 'open',
+    });
+    await pollSreEvents(e.ctx);
+    const forgeKey = forgeDepKey('npm', 'evil-pkg', 'GHSA-mmmm-mmmm-mmmm');
+    const forgeItem = [...e.depWatch.items.values()].find((i) => i.depKey === forgeKey);
+    if (!forgeItem) return expect.fail('the forge alert opened no keyed item');
+    expect(await maliciousRunGuard(e.ctx, 'shop')).toEqual({ testCredentials: true, deny: [] });
+    e.advisories.setHits(EVIL, [
+      {
+        id: 'MAL-2026-1234',
+        aliases: ['GHSA-mmmm-mmmm-mmmm'],
+        severity: 'critical',
+        fixed: [],
+        malicious: true,
+        published: new Date(),
+      },
+    ]);
+    const [report] = await runDepWatch(e.ctx);
+    expect(report?.opened.length).toBeGreaterThan(0);
+    expect(report?.malicious).toContain(forgeItem.key);
+    expect(forgeItem.private).toBe(true);
+    expect(await maliciousRunGuard(e.ctx, 'shop')).toEqual({
+      testCredentials: false,
+      deny: [{ ecosystem: 'npm', package: 'evil-pkg', version: '1.0.0' }],
+    });
+  });
+
+  it('fails closed: an open MAL- item with no version, a store without the query, or a failed read', async () => {
+    const e = setup();
+    await runDepWatch(e.ctx);
+    const evil = [...e.depWatch.items.values()].find((i) => i.private);
+    // Another open private item with no version recorded: the known version stays denied.
+    const lodash = [...e.depWatch.items.values()].find((i) => i.depKey === depKey('npm', 'lodash', '4.17.20'));
+    if (!evil || !lodash) return expect.fail('items missing');
+    lodash.private = true;
+    expect(await maliciousRunGuard(e.ctx, 'shop')).toEqual({
+      testCredentials: false,
+      deny: [{ ecosystem: 'npm', package: 'evil-pkg', version: '1.0.0' }],
+    });
+    lodash.private = false;
+    e.depWatch.guardDown = true;
+    expect(await maliciousRunGuard(e.ctx, 'shop')).toEqual({ testCredentials: false, deny: [] });
+    e.depWatch.guardDown = false;
+    const {
+      openMaliciousDeps: _o,
+      markDepMalicious: _m,
+      ...older
+    } = Object.assign(Object.create(Object.getPrototypeOf(e.depWatch)) as object, e.depWatch) as Record<
+      string,
+      unknown
+    >;
+    const olderStore = { ...e.ctx, defence: { depWatch: { openDepItem: e.depWatch.openDepItem, ...older } } };
+    expect(await maliciousRunGuard(olderStore as never, 'shop')).toEqual({ testCredentials: false, deny: [] });
+    // No watch store wired (the watch never ran): nothing to deny.
+    expect(await maliciousRunGuard({ log: e.log } as never, 'shop')).toEqual({ testCredentials: true, deny: [] });
   });
 });
 
@@ -430,6 +531,73 @@ describe('the per-app run cap (decision 78)', () => {
     const [next] = await runDepWatch(e.ctx);
     expect(next).toMatchObject({ started: 2, waiting: 0, opened: [] });
     expect(e.store.runs).toHaveLength(5);
+  });
+});
+
+// Security review 4, correctness review 3: forge alerts' runs took the fast lane with no cap.
+describe('the per-app run cap holds for forge-poll runs too (decision 78)', () => {
+  const GHSAS = [
+    'GHSA-2222-2222-2222',
+    'GHSA-3333-3333-3333',
+    'GHSA-4444-4444-4444',
+    'GHSA-5555-5555-5555',
+    'GHSA-6666-6666-6666',
+  ];
+  const alert = (i: number): ForgeAdvisory => ({
+    repo: REPO,
+    alertNumber: 100 + i,
+    ghsaId: GHSAS[i] as string,
+    cveId: null,
+    severity: 'critical',
+    ecosystem: 'npm',
+    packageName: `pkg-${i}`,
+    summary: 's',
+    description: 'd',
+    state: 'open',
+  });
+
+  it('a first Dependabot sweep starts at most the cap; the rest start on a later day’s poll', async () => {
+    const e = setup();
+    for (let i = 0; i < 5; i++) e.forgeAlerts.push(alert(i));
+    const first = await pollSreEvents(e.ctx);
+    expect(first).toMatchObject({ waiting: 2 });
+    expect(first.opened).toHaveLength(5);
+    expect(e.store.runs).toHaveLength(DEP_WATCH_RUN_CAP);
+    expect(e.store.runs.map((r) => r.startClass)).toEqual(['security', 'security', 'security']);
+    // The same day: the alerts are duplicates, still capped.
+    expect(await pollSreEvents(e.ctx)).toMatchObject({ opened: [], waiting: 2 });
+    expect(e.store.runs).toHaveLength(3);
+    e.clock.advance(DAY);
+    expect(await pollSreEvents(e.ctx)).toMatchObject({ opened: [], waiting: 0 });
+    expect(e.store.runs).toHaveLength(5);
+    expect(e.store.runs.map((r) => r.startClass)).toEqual(Array(5).fill('security'));
+    // Each item ran once: a later poll starts nothing more.
+    e.clock.advance(DAY);
+    await pollSreEvents(e.ctx);
+    expect(e.store.runs).toHaveLength(5);
+  });
+
+  it('watch and forge runs share one cap; with no watch store there is no fast lane', async () => {
+    const e = setup();
+    const many = Array.from({ length: 2 }, (_, i) => npm(`w-${i}`, '1.0.0'));
+    e.scanner.setRows('package-lock.json', many);
+    for (const row of many) e.advisories.setHits(row, [{ ...lodashHit(), id: `GHSA-${row.name}-x`, aliases: [] }]);
+    await runDepWatch(e.ctx);
+    expect(e.store.runs).toHaveLength(2);
+    for (let i = 0; i < 3; i++) e.forgeAlerts.push(alert(i));
+    expect(await pollSreEvents(e.ctx)).toMatchObject({ waiting: 2 });
+    expect(e.store.runs).toHaveLength(3);
+    // The cap cannot be read: nothing starts.
+    const down = setup();
+    down.forgeAlerts.push(alert(0));
+    down.depWatch.down = true;
+    await pollSreEvents(down.ctx);
+    expect(down.store.runs).toHaveLength(0);
+    // No watch store: the run starts, as v0.8's did, without the fast lane.
+    const off = setup({ off: true });
+    off.forgeAlerts.push(alert(0));
+    await pollSreEvents(off.ctx);
+    expect(off.store.runs.map((r) => r.startClass)).toEqual(['background']);
   });
 });
 

@@ -183,10 +183,17 @@ export function alertDelivery(i: {
 /** Records every claim so tests can assert that only IDs and digests reach the ledger. */
 export class RecordingLedger implements DeliveryLedger {
   readonly claims: { source: string; keys: readonly string[]; expiresAt: Date }[] = [];
-  constructor(private readonly inner: DeliveryLedger) {}
+  readonly releases: { source: string; keys: readonly string[] }[] = [];
+  constructor(
+    private readonly inner: DeliveryLedger & { release?(source: string, keys: readonly string[]): Promise<void> },
+  ) {}
   claim(source: string, keys: readonly string[], expiresAt: Date) {
     this.claims.push({ source, keys, expiresAt });
     return this.inner.claim(source, keys, expiresAt);
+  }
+  async release(source: string, keys: readonly string[]): Promise<void> {
+    this.releases.push({ source, keys });
+    await this.inner.release?.(source, keys);
   }
 }
 

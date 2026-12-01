@@ -16,12 +16,15 @@
 // kind, the time and numbers only.
 import { readFile } from 'node:fs/promises';
 import {
+  COUNT_ONLY_PAGE_KINDS,
   type DeployPages,
   eventLevel,
   exportRuleFor,
+  OursCountPageSchema,
   PAGE_DESTINATIONS,
   PAGE_KINDS,
   type PageDestination,
+  type PagedKeys,
   type PageKind,
   type RunLogEntry,
   type Store,
@@ -35,6 +38,12 @@ export const PAGE_REPEAT_MS = 30 * 60_000;
 export interface PageDetail {
   component?: string;
   ageDays?: number;
+  /**
+   * v0.8 agentic defence: the client's line of an `alert.raise` or `security.fix` page (fixed
+   * words, the app, the item key and, for `alert.raise`, the rule's person-merged dashboard link).
+   * It goes to the client only; ours gets `{kind, count}` (review A4, inv-91).
+   */
+  text?: string;
 }
 
 export interface PagerDeps {
@@ -60,6 +69,8 @@ export function pageText(kind: PageKind, at: Date, detail: PageDetail = {}): str
     const comp = detail.component === 'pack' ? 'pack' : 'image';
     return `Factory page: patch.stale (${comp}, offered ${detail.ageDays ?? '?'} days ago) at ${when}.`;
   }
+  // v0.8 agentic defence: these stop nothing; without a line of their own, the generic one.
+  if (kind === 'alert.raise' || kind === 'security.fix') return detail.text ?? `Factory page: ${kind} at ${when}.`;
   return `Factory page: ${kind} at ${when}. The service has stopped the affected run.`;
 }
 
@@ -108,8 +119,18 @@ export function createPager(d: PagerDeps): Pager {
     async page(kind, detail = {}) {
       const at = d.now();
       const text = pageText(kind, at, detail);
-      const body = JSON.stringify({ text, kind, at: at.toISOString() });
-      const results = await Promise.all(PAGE_DESTINATIONS.map((dest) => send(dest, body)));
+      const countOnly = (COUNT_ONLY_PAGE_KINDS as readonly PageKind[]).includes(kind);
+      // Review A4 (inv-91): ours learns the kind and a count only; the client the line, unfurling off.
+      const bodies: Record<PageDestination, string> = countOnly
+        ? {
+            ours: JSON.stringify(OursCountPageSchema.parse({ kind, count: 1 })),
+            client: JSON.stringify({ text, kind, at: at.toISOString(), unfurl_links: false, unfurl_media: false }),
+          }
+        : {
+            ours: JSON.stringify({ text, kind, at: at.toISOString() }),
+            client: JSON.stringify({ text, kind, at: at.toISOString() }),
+          };
+      const results = await Promise.all(PAGE_DESTINATIONS.map((dest) => send(dest, bodies[dest])));
       const out = { ours: results[0] === true, client: results[1] === true };
       for (const destination of PAGE_DESTINATIONS) {
         const ok = out[destination];
@@ -149,6 +170,71 @@ export interface PageWatcherDeps {
   pager: Pager;
   now: () => Date;
   log: ServiceLogger;
+  /** v0.8 agentic defence: the `alert.raise` and `security.fix` pages; absent: neither is sent. */
+  defence?: DefencePageDeps;
+}
+
+/** What the defence pages read (VS-6). Each page is claimed once per item key (`PagedKeys`). */
+export interface DefencePageDeps {
+  store: Pick<Store, 'getRun' | 'getWorkItem'>;
+  pagedKeys: PagedKeys;
+  /** The fired rule of an alert run, by the alert store: `{app, rule}`; null: none. */
+  alertRule(runId: string): Promise<{ app: string; rule: string } | null>;
+  /** The rule's `dashboard` from `rules.yaml` at the protected head (person-merged); null: none. */
+  dashboard(app: string, rule: string): Promise<string | null>;
+}
+
+/** A plain https URL with no credentials or space, or null (never a link from the alert). */
+export function safeDashboard(raw: string | null): string | null {
+  // biome-ignore lint/suspicious/noControlCharactersInRegex: control characters are what is refused.
+  if (raw === null || raw.length > 500 || /[\s\u0000-\u001f\u007f-\u009f]/.test(raw)) return null;
+  try {
+    const u = new URL(raw);
+    return u.protocol === 'https:' && !u.username && !u.password ? u.href : null;
+  } catch {
+    return null;
+  }
+}
+
+/** The defence page a log row calls for, with its client line, or null (VS-6; call 4, call 7). */
+export async function defencePageOf(
+  d: DefencePageDeps,
+  row: Pick<RunLogEntry, 'event' | 'data' | 'runId' | 'workItemId' | 'decision'>,
+): Promise<{ kind: PageKind; text: string } | null> {
+  const data = (row.data ?? {}) as Record<string, unknown>;
+  const itemOf = async () => (row.workItemId ? await d.store.getWorkItem(row.workItemId) : null);
+  // A private raise admitted as a new item from an `alert` run (SEC-3, inv-91).
+  if (row.event === 'raise.admitted' && data.private === true && data.occurrence === false && row.runId) {
+    const run = await d.store.getRun(row.runId);
+    if (run?.trigger !== 'alert') return null;
+    const item = await itemOf();
+    if (!item || !(await d.pagedKeys.claim(item.key))) return null;
+    const fired = await d.alertRule(run.id).catch(() => null);
+    const dash = fired ? safeDashboard(await d.dashboard(fired.app, fired.rule).catch(() => null)) : null;
+    const base = `Security: an alert run raised a private request on ${item.app} (${item.key}). Decide it in Needs you.`;
+    return { kind: 'alert.raise', text: dash ? `${base} Dashboard: ${dash}` : base };
+  }
+  // A malicious-package report (call 7): one page, at once.
+  if (row.event === 'event.item_opened' && data.kind === 'security-update' && data.malicious === true) {
+    const item = await itemOf();
+    if (!item || !(await d.pagedKeys.claim(item.key))) return null;
+    return {
+      kind: 'security.fix',
+      text: `Security: possible compromise on ${item.app} (${item.key}): a malicious-package report names one of its dependencies. Rotate CI secrets now.`,
+    };
+  }
+  // A fast-lane watch fix's pull request is ready for a person (call 4: critical, high).
+  if (row.event === 'run.transition' && data.to === 'waiting' && data.waitKind === 'ci' && row.runId) {
+    const run = await d.store.getRun(row.runId);
+    if (run?.trigger !== 'security-update' || run.startClass !== 'security') return null;
+    const item = await itemOf();
+    if (!item || !(await d.pagedKeys.claim(item.key))) return null;
+    return {
+      kind: 'security.fix',
+      text: `Security: a fix pull request for ${item.app} (${item.key}) is ready for review.`,
+    };
+  }
+  return null;
 }
 
 export interface PageWatcher {
@@ -173,6 +259,17 @@ export function createPageWatcher(d: PageWatcherDeps): PageWatcher {
       if (rows.length === 0) return sent;
       for (const row of rows) {
         cursor = row.id;
+        if (d.defence) {
+          const p = await defencePageOf(d.defence, row).catch(() => {
+            d.log.error('ops.defence_page_failed', { event: row.event });
+            return null;
+          });
+          if (p) {
+            await d.pager.page(p.kind, { text: p.text });
+            sent += 1;
+            continue;
+          }
+        }
         const kind = pageKindOf(row);
         if (kind === null) continue;
         const now = d.now().getTime();

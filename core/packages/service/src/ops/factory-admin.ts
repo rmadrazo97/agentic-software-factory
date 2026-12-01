@@ -23,7 +23,14 @@ export const IMAGE_CONFIG_PATH = '/etc/asf/service.yaml';
 /** The wiring export the binary looks for (request V8-11 §1). */
 export const ADMIN_ADAPTERS_EXPORT = 'adminAdapters';
 
-export type AdminAdapters = (config: ServiceConfig) => Promise<{ tracker?: Tracker; dumpStore?: DumpStore }>;
+import type { DepWatchAppReport } from '../watch/watch.js';
+
+export type AdminAdapters = (config: ServiceConfig) => Promise<{
+  tracker?: Tracker;
+  dumpStore?: DumpStore;
+  /** v0.8 agentic defence (VS-6): `factory-admin depwatch`'s run over the opened store; absent: off. */
+  depWatchWith?: (store: Store, o: { apps?: readonly string[] }) => Promise<DepWatchAppReport[]>;
+}>;
 
 export interface AdminMainOptions {
   io?: AdminIo;
@@ -92,6 +99,7 @@ export async function adminMain(argv: readonly string[], o: AdminMainOptions = {
       dumpStore: wired.dumpStore ?? placeholders.dumpStore,
       clock: systemClock,
       io,
+      ...(wired.depWatchWith ? { depWatch: (w) => wired.depWatchWith?.(store, w) ?? Promise.resolve([]) } : {}),
     });
   } finally {
     await store.close().catch(() => undefined);

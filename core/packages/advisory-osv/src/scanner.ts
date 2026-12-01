@@ -32,6 +32,14 @@ export const OSV_SCANNER_PIN = { image: 'ghcr.io/google/osv-scanner', version: '
 export const SCANNER_DIGEST_RE = /^sha256:[0-9a-f]{64}$/;
 /** Where the job's files are written in the sandbox. */
 export const SCAN_ROOT = '/scan/in';
+/**
+ * Where the job's local vulnerability databases are written (`--local-db-path`; the scanner adds
+ * `osv-scanner/<ecosystem>/all.zip`). Each is an empty archive: the scan lists packages and matches
+ * nothing (the service asks OSV itself, review A9), and no database is ever downloaded.
+ */
+export const SCAN_DB_ROOT = '/scan/db';
+/** A valid zip archive with no entries (its end-of-central-directory record alone). */
+export const EMPTY_ZIP: Buffer = Buffer.concat([Buffer.from([0x50, 0x4b, 0x05, 0x06]), Buffer.alloc(18)]);
 /** Lockfiles one scan takes at most; the rest are "not watched" *(ours)*. */
 export const SCAN_FILES_MAX = 64;
 /** A lockfile larger than this is not parsed ("not watched") *(ours)*. */
@@ -50,8 +58,14 @@ export interface ScannerJob {
   /** `<image>:<version>@<digest>`. */
   image: string;
   argv: readonly string[];
-  /** Written before the run, at these absolute paths. */
+  /** Written before the run, at these absolute paths (`SCAN_ROOT/<n>/<table name>`). */
   files: readonly { path: string; bytes: Buffer }[];
+  /**
+   * Written before the run too: one empty database per scanned ecosystem, at
+   * `SCAN_DB_ROOT/osv-scanner/<OSV ecosystem>/all.zip` (correctness review 7: without one, an
+   * offline scan logs "could not load db" and exits 127, so every scan read as failed).
+   */
+  databases: readonly { path: string; bytes: Buffer }[];
   /** Hosts the run may reach: none. */
   allowHosts: readonly string[];
   timeoutMs: number;
@@ -68,17 +82,41 @@ export interface OsvScannerOptions {
   digest: string;
 }
 
-/** The argv for a job's files: JSON on stdout, every package, no network feature, no resolution. */
+/**
+ * The argv for a job's files: JSON on stdout, every package, nothing over the network, the empty
+ * local databases. Checked against OSV-Scanner v2.2.2's source and docs (2026-12-01; no binary was
+ * downloaded or run): `scan source` takes `--lockfile` (docs/scan-source.md; `-L`, repeatable) and
+ * the common flags of `cmd/osv-scanner/internal/helper/flags.go`: `--format`, `--all-packages`
+ * ("when json output is selected, prints all packages"), `--offline` ("run in offline mode,
+ * disabling any features requiring network access"; it also sets `--offline-vulnerabilities` and
+ * `--no-resolve`) and `--local-db-path` (hidden: "sets the path that local databases should be
+ * stored"; `localmatcher.go` joins `osv-scanner`, `zip.go` reads `<ecosystem>/all.zip`, and an
+ * archive with no entries loads as a database with no vulnerabilities; a missing one is logged as
+ * an error, exit 127). Exit codes (`internal/cmd/run.go`): 0 none, 1 vulnerabilities found, 128 no
+ * packages, 129 API failure, 130 invalid config, 127 any other error. Still to prove once on the
+ * pinned image (the owner's spike line): the run with these flags.
+ */
 export function scannerArgv(paths: readonly string[]): string[] {
   return [
     'scan',
     'source',
     '--format=json',
     '--all-packages',
-    '--offline-vulnerabilities',
+    '--offline',
     '--no-resolve',
+    `--local-db-path=${SCAN_DB_ROOT}`,
     ...paths.flatMap((p) => ['--lockfile', p]),
   ];
+}
+
+/** The empty databases of a job's ecosystems, one per OSV ecosystem name, sorted. */
+export function scannerDatabases(ecosystems: readonly AdvisoryEcosystem[]): { path: string; bytes: Buffer }[] {
+  const names = new Set<string>();
+  for (const e of ecosystems) {
+    const osv = ECOSYSTEM_NAMES[e]?.osv;
+    if (typeof osv === 'string' && /^[A-Za-z0-9.]{1,32}$/.test(osv)) names.add(osv);
+  }
+  return [...names].sort().map((n) => ({ path: `${SCAN_DB_ROOT}/osv-scanner/${n}/all.zip`, bytes: EMPTY_ZIP }));
 }
 
 interface Input {
@@ -125,6 +163,7 @@ export function osvScanner(o: OsvScannerOptions): DependencyScanner {
           image,
           argv: scannerArgv(inputs.map((i) => i.path)),
           files: inputs.map((i) => ({ path: i.path, bytes: i.file.text })),
+          databases: scannerDatabases(inputs.map((i) => i.file.ecosystem)),
           allowHosts: [],
           timeoutMs: SCAN_TIMEOUT_MS,
         });

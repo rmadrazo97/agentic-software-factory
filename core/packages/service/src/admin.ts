@@ -9,11 +9,17 @@ import { ADMIN_EXIT, type AdminCommand, type AdminDeps, type AdminExit } from '.
 import { trackerExportCommand } from './items/admin.js';
 import { OPS_ADMIN_COMMANDS } from './ops/admin.js';
 import { forgetCommand } from './people/admin.js';
+import { depWatchCommand } from './watch/admin.js';
 
 export { ADMIN_EXIT, type AdminCommand, type AdminDeps, type AdminExit, type AdminIo } from './admin-command.js';
 
 /** The command table: one row per command, in `help` order. */
-export const ADMIN_COMMANDS: readonly AdminCommand[] = [trackerExportCommand, forgetCommand, ...OPS_ADMIN_COMMANDS];
+export const ADMIN_COMMANDS: readonly AdminCommand[] = [
+  trackerExportCommand,
+  forgetCommand,
+  ...OPS_ADMIN_COMMANDS,
+  depWatchCommand,
+];
 
 /** Runs `factory-admin <command> [args]`; never throws (a throw is exit 1 with a fixed line). */
 export async function runAdmin(argv: readonly string[], deps: AdminDeps): Promise<AdminExit> {

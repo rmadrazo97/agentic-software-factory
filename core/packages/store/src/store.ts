@@ -3,11 +3,11 @@ import type { DepWatchStore, PagedKeys, Store, StoreQueries, TriggerStore } from
 import pg from 'pg';
 import { SERVICE_ROLE, serviceClientConfig } from './connection.js';
 import { PoolDb } from './db.js';
-import { depWatchStore } from './depwatch.js';
+import { depWatchStore, type MaliciousDepStore } from './depwatch.js';
 import { pagedKeys } from './pages.js';
 import { bindQueries } from './queries.js';
 import { withSandboxSlot } from './slot.js';
-import { triggerStore } from './triggers.js';
+import { type HookLedgerRelease, triggerStore } from './triggers.js';
 
 export interface StoreOptions {
   /** A login that is a member of `asf_service` (or a superuser, in tests). Never logged. */
@@ -24,8 +24,10 @@ export interface StoreOptions {
  * VS-4, VS-2); until then each throws `StoreNotBuilt`. Nothing calls them while the modules are off.
  */
 export type PgStore = Store & {
-  readonly triggers: TriggerStore;
-  readonly depWatch: DepWatchStore;
+  /** With `releaseHookDelivery` (security review 3) until the api's port carries it. */
+  readonly triggers: TriggerStore & HookLedgerRelease;
+  /** With the `MAL-` queries (security review 2) until the api's port carries them. */
+  readonly depWatch: DepWatchStore & MaliciousDepStore;
   readonly pagedKeys: PagedKeys;
 };
 

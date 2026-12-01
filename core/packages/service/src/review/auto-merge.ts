@@ -133,6 +133,7 @@ async function readFacts(ctx: ServiceContext, m: AutoMergeRequest): Promise<Read
         route: item.route,
         origin: originOf(item),
         isRun: true,
+        runId: run.id,
         launch: launchFacts(item),
       },
       all ?? [],
@@ -153,6 +154,9 @@ async function readFacts(ctx: ServiceContext, m: AutoMergeRequest): Promise<Read
   }
   const reviews: Review[] | null = await ctx.forge.reviews(repo, pr.number).catch(() => null);
   const killed = !(await stillClear(ctx, run.app));
+  // v0.8 agentic defence (inv-86): the excepted version read again right before the merge
+  // (unreadable: read as one, so the merge is refused).
+  const cooldownVersion = await ctx.store.cooldownVersion(run.id).catch(() => 'unreadable');
   // Last: the head and the mergeable flag, so a push during the reads above is seen.
   const prNow = await ctx.forge.getPR(repo, pr.number).catch(() => null);
   return {
@@ -172,6 +176,7 @@ async function readFacts(ctx: ServiceContext, m: AutoMergeRequest): Promise<Read
     now: prNow ? { headSha: prNow.headSha, mergeable: prNow.mergeable, state: prNow.state } : null,
     killed,
     prNow,
+    cooldownVersion,
   };
 }
 

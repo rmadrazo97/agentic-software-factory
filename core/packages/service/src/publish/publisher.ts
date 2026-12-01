@@ -13,15 +13,26 @@ import {
   type PublishCheck,
   type Repo,
   type Run,
+  type Store,
   type StoreQueries,
   type WorkItem,
 } from '@asf/api';
 import { type Forge, ForgeError } from '@asf/seams';
-import type { AppliedConfig, PublishExtras, Publisher, PublishResult, ServiceLogger } from '../context.js';
+import type {
+  AppliedConfig,
+  DefencePorts,
+  PublishExtras,
+  Publisher,
+  PublishResult,
+  ServiceLogger,
+} from '../context.js';
+import { type LockedVersion, managerOfLockfile } from '../egress/pm-config.js';
 import { scanContent } from '../onboard/secrets.js';
+import { maliciousRunGuard } from '../watch/watch.js';
 import { checkoutTar } from './checkout.js';
 import { exportTree } from './export.js';
 import { BlobReader, commitExists, commitTree, createScratch, MODE_GITLINK, type TreeChange } from './git-objects.js';
+import { type ChangedLockfile, lockfileRefusals } from './lockfile-check.js';
 import { commitMessage, prBody, prTitle } from './message.js';
 import { classifyParent } from './parent.js';
 import { writeScopeFor } from './scope.js';
@@ -31,7 +42,8 @@ import { DEFAULT_TAR_LIMITS, readWorktreeTar, type TarLimits, type WorktreeEntry
 export type PublisherStore = Pick<
   StoreQueries,
   'getRun' | 'getWorkItem' | 'getBrief' | 'getStep' | 'updateRun' | 'recordPushedCommit' | 'appendLog'
->;
+> &
+  Partial<Pick<StoreQueries, 'cooldownVersion' | 'listLog'>>;
 
 export interface PublisherDeps {
   store: PublisherStore;
@@ -42,6 +54,15 @@ export interface PublisherDeps {
   limits?: Partial<TarLimits>;
   /** Where scratch repos are made (default: the OS temp folder). */
   scratchRoot?: string;
+  /**
+   * v0.8 agentic defence (inv-86, inv-88): the post-install lockfile check's facts. The service's
+   * context has them (`defence.registry`, the clock); without a registry every new version's age
+   * is unknown, so a run that adds one is refused (fail closed).
+   */
+  defence?: Pick<DefencePorts, 'registry' | 'depWatch'>;
+  clock?: { now(): Date };
+  /** The app's open `MAL-` versions (the run guard); absent: none known. */
+  deniedVersions?: (app: string) => Promise<readonly LockedVersion[]>;
 }
 
 /** What `publishStep` cannot decide on: the caller fails the run (`interrupted`/`sandbox`) or retries. */
@@ -110,6 +131,23 @@ async function secretsIn(
   }
   return hits;
 }
+
+/** inv-88: the app's open `MAL-` versions by the run guard (unreadable: a throw, none denied by name). */
+async function guardDenied(deps: PublisherDeps, app: string): Promise<LockedVersion[]> {
+  const store = deps.store as Partial<Pick<Store, 'digestRows'>>;
+  if (typeof store.digestRows !== 'function') return [];
+  const g = await maliciousRunGuard(
+    {
+      store: store as Pick<Store, 'digestRows'>,
+      ...(deps.defence ? { defence: deps.defence } : {}),
+      log: deps.log ?? SILENT,
+    },
+    app,
+  );
+  return g.deny.map((d) => ({ name: d.package, version: d.version }));
+}
+
+const SILENT: ServiceLogger = { info: () => undefined, warn: () => undefined, error: () => undefined };
 
 export function createPublisher(deps: PublisherDeps): FactoryPublisher {
   const limits: TarLimits = { ...DEFAULT_TAR_LIMITS, ...deps.limits };
@@ -225,6 +263,32 @@ export function createPublisher(deps: PublisherDeps): FactoryPublisher {
         const scope = writeScopeFor(step.kind, item.key, item.route);
         const exp = await exportTree({ scratch, reader, parentCommit, parent, entries: tar.entries, deny, scope });
         if (!exp.ok) return refuse(ids, exp.check, exp.paths);
+        // v0.8 agentic defence: every changed lockfile passes the post-install check, or nothing is pushed.
+        const lockfiles: ChangedLockfile[] = [];
+        for (const c of exp.changes) {
+          if (c.path === null || managerOfLockfile(c.path) === null) continue;
+          const text = async (id: string) => (await reader.read(id)).toString('utf8');
+          const head =
+            c.status === 'D'
+              ? null
+              : ((
+                  tar.entries.find((e) => e.kind === 'file' && e.path === c.path) as { content: Buffer } | undefined
+                )?.content.toString('utf8') ?? (await text(c.newId)));
+          lockfiles.push({ path: c.path, base: c.status === 'A' ? null : await text(c.oldId), head });
+        }
+        if (lockfiles.length > 0) {
+          const bad = await lockfileRefusals(
+            {
+              store: deps.store,
+              ...(deps.defence?.registry ? { registry: deps.defence.registry } : {}),
+              now: () => deps.clock?.now() ?? new Date(),
+              denied: deps.deniedVersions ?? ((app) => guardDenied(deps, app)),
+            },
+            run,
+            lockfiles,
+          );
+          if (bad.length > 0) return refuse(ids, 'lockfile-check', bad);
+        }
         if (step.kind === 'onboard') {
           // M1: the agent's own writes (`AGENTS.md`) hold no likely secret; the repo's committed
           // tree was scanned by the service before the control pull request (`onboard/secrets.ts`).

@@ -105,7 +105,19 @@ describe('osvScanner: the job and the report, as data', () => {
     expect(job?.files.map((f) => f.path)).toEqual(['/scan/in/0/package-lock.json', '/scan/in/1/uv.lock']);
     expect(job?.argv).toEqual(scannerArgv(['/scan/in/0/package-lock.json', '/scan/in/1/uv.lock']));
     expect(JSON.stringify(job?.argv)).not.toContain('IGNORE');
-    expect(job?.argv).toContain('--offline-vulnerabilities');
+    // Correctness review 7: offline, with an empty local database per ecosystem (never downloaded).
+    expect(job?.argv).toContain('--offline');
+    expect(job?.argv).toContain('--local-db-path=/scan/db');
+    expect(job?.argv).not.toContain('--download-offline-databases');
+    expect(job?.databases.map((d) => d.path)).toEqual([
+      '/scan/db/osv-scanner/PyPI/all.zip',
+      '/scan/db/osv-scanner/npm/all.zip',
+    ]);
+    for (const d of job?.databases ?? []) {
+      // A zip with no entries: the end-of-central-directory record alone.
+      expect(d.bytes.length).toBe(22);
+      expect(d.bytes.subarray(0, 4).toString('hex')).toBe('504b0506');
+    }
   });
 
   it('every ecosystem the fixtures show, with its public rows only', async () => {

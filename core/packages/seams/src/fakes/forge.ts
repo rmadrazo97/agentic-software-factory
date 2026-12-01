@@ -793,6 +793,10 @@ export class FakeForge implements Forge {
       const parts = path.split('/');
       const base = parts[parts.length - 1] as string;
       if (parts.length - 1 > LOCKFILE_MAX_DEPTH || !Object.hasOwn(LOCKFILE_TABLE, base)) continue;
+      // As `GitHubForge` (`lockfilesOf`): no unsafe tree path, no vendored dependency's own lockfile.
+      if (path.startsWith('/') || path.includes('\\') || path.includes('\0')) continue;
+      if (parts.some((p) => p === '' || p === '.' || p === '..')) continue;
+      if (parts.slice(0, -1).includes('node_modules')) continue;
       out.push({ path, ecosystem: LOCKFILE_TABLE[base as LockfileName] });
     }
     return out.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));

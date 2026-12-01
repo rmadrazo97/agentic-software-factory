@@ -9,9 +9,28 @@ import type { CapNotice, DeliveryLedger, HooksConfig, SecretResolver, TriggerSto
 import type { Clock, Telemetry } from '@asf/seams';
 import { type AlertCtx, type AlertVerdict, handleAlert } from './alert.js';
 
-/** The replay ledger over `TriggerStore.claimHookDelivery` (durable across restarts). */
-export function hookLedger(triggers: Pick<TriggerStore, 'claimHookDelivery'>): DeliveryLedger {
-  return { claim: (source, keys, expiresAt) => triggers.claimHookDelivery({ source, keys, expiresAt }) };
+/** The ledger with `release` (`@asf/webhooks`' `ReleasableLedger`, the same shape). */
+export type ReleasableLedger = DeliveryLedger & {
+  release?(source: string, keys: readonly string[]): Promise<void>;
+};
+
+/**
+ * The replay ledger over `TriggerStore.claimHookDelivery` (durable across restarts), with the
+ * store's `releaseHookDelivery` when it has it (`@asf/store`; security review 3, correctness review
+ * 9): a delivery that did not wake gives its keys back, so the ledger holds woken deliveries only.
+ */
+export function hookLedger(
+  triggers: Pick<TriggerStore, 'claimHookDelivery'> & {
+    releaseHookDelivery?(i: { source: string; keys: readonly string[] }): Promise<void>;
+  },
+): ReleasableLedger {
+  const release = triggers.releaseHookDelivery;
+  return {
+    claim: (source, keys, expiresAt) => triggers.claimHookDelivery({ source, keys, expiresAt }),
+    ...(release
+      ? { release: (source: string, keys: readonly string[]) => release.call(triggers, { source, keys }) }
+      : {}),
+  };
 }
 
 /** Deletes expired ledger rows (the loop's timer, VS-6); returns how many. */
@@ -28,7 +47,7 @@ export function hooksOn(hooks: HooksConfig | undefined | null): hooks is HooksCo
 export interface HooksIntakeOptions {
   config: HooksConfig;
   secrets: (name: string, kind: 'hook-secret') => Promise<Uint8Array | undefined>;
-  ledger: DeliveryLedger;
+  ledger: ReleasableLedger;
   onWake: (w: WakeUp) => Promise<AlertVerdict>;
   onCapNotice?: (n: CapNotice) => void | Promise<void>;
   clock: Clock;

@@ -25,14 +25,16 @@ export function eventFieldsOf(raw: SreWakeup): EventFields {
       return { kind: w.kind, commit: w.headSha, pullRequest: w.prNumber };
     case 'security-update':
       // v0.8 agentic defence (inv-87): a `MAL-` item is private, so its tracker item names the kind
-      // and severity only (no report ID, no package). The tracker field holds a GHSA ID only, and a
-      // severity the tracker knows (`unknown` is left out: no severity line).
+      // and severity only (no report ID, no package). The tracker field holds a GHSA ID only; a watch
+      // finding's package and version travel shape-checked (`PACKAGE_TOKEN_RE`, request VS-4 §2).
       if (w.malicious === true) return { kind: w.kind, severity: 'critical' };
       return {
         kind: w.kind,
         advisory: w.ghsaId ?? undefined,
         alertNumber: w.alertNumber ?? undefined,
-        severity: w.severity === 'unknown' ? undefined : w.severity,
+        severity: w.severity,
+        ...(w.package !== undefined ? { package: w.package } : {}),
+        ...(w.version !== undefined ? { version: w.version } : {}),
       };
   }
 }

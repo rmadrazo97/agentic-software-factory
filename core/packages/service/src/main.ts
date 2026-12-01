@@ -25,6 +25,7 @@ import {
   MCP_PATH,
   type McpDoor,
   mask,
+  type PagedKeys,
   personActor,
   S3_DEFAULT_MCP_AUTH_MODE,
   type SpecApi,
@@ -34,7 +35,7 @@ import * as heartbeatScript from '@asf/heartbeat';
 import { startMcpDoor } from '@asf/mcp';
 import { corePack } from '@asf/pack-core';
 import { ForgeError, noopTelemetry, systemClock } from '@asf/seams';
-import { loadPackOrThrow, loadWithPack, spec as specApi, validateFactory } from '@asf/spec';
+import { loadAddOnPack, loadPackOrThrow, loadWithPack, spec as specApi, validateFactory } from '@asf/spec';
 import { openStore } from '@asf/store';
 import {
   type ApplyPackSource,
@@ -81,10 +82,12 @@ import {
   BUDGET_RETRY_AFTER_FAILED_START_MS,
   type BudgetTimerOptions,
   createBudgetTimer,
+  createDefenceTimers,
   createLoop,
   createObserveTimers,
   createRaiseTimers,
   createReaperTimer,
+  type DefenceTimerOptions,
   type Loop,
   type ObserveTimerOptions,
   orderModules,
@@ -93,13 +96,18 @@ import {
   type ServiceParts,
   type ServicePartsFactory,
 } from './loop.js';
-import { createOps, type OpsDeps, readOfferedImage } from './ops/index.js';
+import { createOps, type DefencePageDeps, type OpsDeps, readOfferedImage } from './ops/index.js';
 import { createPackSource } from './packs/index.js';
 import { checkListen, createPeople } from './people/index.js';
 import type { ReplayWiring } from './replay/index.js';
+import { purgeHookLedger } from './triggers/hooks.js';
+import { type HooksListener, startHooks } from './triggers/listen.js';
+import { ruleDashboard } from './triggers/verify.js';
+import { depWatchOn, runDepWatch, tickDepWatch } from './watch/index.js';
 import {
   createAdapters,
   defaultServiceParts,
+  defencePortsFor,
   OTLP_HEADERS_FILE_VAR,
   otlpEnvWithHeadersFile,
   startBudget,
@@ -175,6 +183,12 @@ export interface StartOptions {
   ops?: { auto?: boolean } & Partial<Pick<OpsDeps, 'tools' | 'accessSocketPath' | 'fetch' | 'env' | 'access'>>;
   /** v0.8 (3.6): the replay grader's options (decision 61: the grader runs the locked pack's detect and baseline). */
   replay?: ReplayWiring;
+  /**
+   * v0.8 agentic defence (VS-6): the watch's daily timer and the hook ledger's purge (`auto`
+   * defaults to the loop's; tests call `RunningService.defence.watch()` by hand), and the hooks
+   * route's port (tests bind 0; default the hooks block's own).
+   */
+  defence?: DefenceTimerOptions & { auto?: boolean; hooksPort?: number };
 }
 
 export const DEFAULT_APPLY_EVERY_MS = 60_000;
@@ -298,6 +312,23 @@ async function checkPostgres(store: Store): Promise<void> {
   }
 }
 
+/** VS-6: what the defence pages read: the run and item, the alert's rule, the rule's dashboard. */
+function defencePagesOf(ctx: ServiceContext, pagedKeys: PagedKeys): DefencePageDeps {
+  return {
+    store: ctx.store,
+    pagedKeys,
+    alertRule: async (runId) => {
+      const a = ctx.defence?.triggers ? await ctx.defence.triggers.alertOfRun(runId) : null;
+      const { app, rule } = a?.fields ?? {};
+      return typeof app === 'string' && typeof rule === 'string' ? { app, rule } : null;
+    },
+    dashboard: async (app, rule) => {
+      const repo = ctx.factory.current()?.apps[app]?.repo;
+      return repo ? ruleDashboard(ctx.forge, repo, rule) : null;
+    },
+  };
+}
+
 /** The only entry (plan §4). `main.ts` passes real adapters, tests pass the seams fakes. */
 export async function startService(
   configIn: ServiceConfig,
@@ -388,6 +419,8 @@ export async function startService(
         forge: adapters.forge,
         treeHash: (e) => spec.treeHash(e),
         loadPack: loadPackOrThrow,
+        // v0.8 agentic defence (VS-6): the pinned security pack of `alert` runs (text only).
+        loadAddOn: (i) => loadAddOnPack('security', { files: i.files, lock: i.lock }),
         ...(config.packCacheDir ? { cacheDir: config.packCacheDir } : {}),
       });
     const packPolicies: PackPolicyLoads = {
@@ -448,6 +481,11 @@ export async function startService(
     const notWired = notWiredSandboxParts();
     const launchNotWired = notWiredLaunchParts();
     const proxy = adapters.proxy ?? notWired.proxy;
+    // v0.8 agentic defence (VS-6): each defence port only when its module is configured (off: none).
+    const defence = defencePortsFor(config, store, adapters.defence, {
+      sandbox: () => adapters.sandbox,
+      proxy: () => proxy,
+    });
     const harnessHosts = adapters.harnessHosts ?? notWired.harnessHosts;
     const health = createHealth({
       config,
@@ -559,6 +597,7 @@ export async function startService(
       dumpStore: adapters.dumpStore ?? launchNotWired.dumpStore,
       people,
       heartbeat: heartbeatScript,
+      ...(defence ? { defence } : {}),
       // The catalogue's handlers in-process (§5 `ActionInvoker`); `accept` only from `cli`.
       invoker: {
         call<N extends ActionName>(n: N, input: ActionInput<N>, caller: InvokeCaller): Promise<ActionOutput<N>> {
@@ -771,10 +810,32 @@ export async function startService(
       log,
       // Decision 63: the update bot's open pull request on the control repo is the offer.
       offer: () => readOfferedImage(adapters.forge, config.controlRepo),
+      // v0.8 agentic defence (VS-6): the `alert.raise` and `security.fix` pages, once per item key.
+      ...(defence?.pagedKeys ? { defencePages: defencePagesOf(ctx, defence.pagedKeys) } : {}),
       ...opsTest,
     });
     cleanups.push(() => ops.stop());
     if ((opsAuto ?? options.loop?.auto) !== false) await ops.start();
+    // v0.8 agentic defence (VS-6): the hooks route, the watch's daily timer and the ledger purge,
+    // each only when its module is on (no listener, no timer otherwise).
+    const { auto: defenceAuto, hooksPort, ...defenceOpts } = options.defence ?? {};
+    let hooks: HooksListener | null;
+    try {
+      hooks = await startHooks(ctx, hooksPort !== undefined ? { port: hooksPort } : {});
+    } catch (e) {
+      throw new ServiceStartError('listen', e instanceof Error ? `hooks: ${e.message}` : 'hooks could not listen');
+    }
+    if (hooks) {
+      const h = hooks;
+      cleanups.push(() => h.close());
+      log.info('startup.hooks', { sources: config.deploy?.hooks?.sources.length ?? 0 });
+    }
+    const watchTick = depWatchOn(ctx) ? () => tickDepWatch(ctx) : null;
+    const triggerStore = ctx.defence?.triggers;
+    const purge = triggerStore && hooks ? () => purgeHookLedger(triggerStore, clock.now()) : null;
+    const defenceTimers = createDefenceTimers({ watch: watchTick, purge }, log, defenceOpts);
+    cleanups.push(() => defenceTimers.stop());
+    if ((defenceAuto ?? options.loop?.auto) !== false) defenceTimers.start();
     log.info('startup.listening', { api: apiUrl, mcp: mcpUrl });
 
     let stopped: Promise<void> | null = null;
@@ -783,6 +844,11 @@ export async function startService(
       mcpUrl,
       ctx,
       ops,
+      defence: {
+        hooksUrl: hooks?.url ?? null,
+        watch: () => runDepWatch(ctx),
+        tick: () => tickDepWatch(ctx),
+      },
       tick: () => activeLoop.tick(),
       stop() {
         stopped ??= cleanup().then(() => log.info('service.stopped'));

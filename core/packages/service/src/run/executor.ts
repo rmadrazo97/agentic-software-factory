@@ -29,16 +29,18 @@ import {
   generateRunToken,
   hashRunToken,
   INJECTION_MODE,
-  isV08StepKind,
   type ModelRefusal,
   type ModelRouteName,
   matchAny,
   type ReplayRun,
   type Run,
+  type ScanInput,
+  STEP_LIMITS,
   type StepEnd,
   StoreConflictError,
   stepOutputJsonSchema,
 } from '@asf/api';
+import { raiseToolAllowed } from '@asf/raise';
 import {
   type EgressPlan,
   type ExecRes,
@@ -61,7 +63,9 @@ import {
   type TarEntry,
   tarFromEntries,
 } from '@asf/seams';
+import { addOnKitText } from '@asf/spec';
 import {
+  type AlertStepRequest,
   type AnyStepRequest,
   NotWired,
   type ReplayStepRequest,
@@ -77,6 +81,9 @@ import {
 import { appCredentialNames, CredentialRefused, credentialSecrets } from '../credentials/index.js';
 import { egressStartFailure, type KeyEgressPlanRequest } from '../egress/index.js';
 import { sandboxStartGate } from '../gates/sandbox.js';
+import { securityAgentTools, securityPackOf } from '../triggers/addon.js';
+import { maliciousRunGuard } from '../watch/watch.js';
+import { withheldFromAlertRun } from './alert-run.js';
 import { lockedPack } from './checks.js';
 import {
   mcpDoorOf,
@@ -107,6 +114,7 @@ import {
   type StepPlaces,
   stopProxy,
 } from './places.js';
+import { PM_DIR, runException, stepPackageConfig } from './pm-files.js';
 import { afterProxyLoss } from './proxy-lost.js';
 import { launchRaise, withRaiseSkill } from './raise-launch.js';
 import { runStartFrom } from './status.js';
@@ -224,7 +232,12 @@ export class Executor implements StepExecutor {
   async runStep(r: AnyStepRequest): Promise<RunStepResult> {
     // v0.8 (3.6, inv-80): the replay form (`ReplayStepRequest`): one build step of a replay run, no
     // work item, no publish, no `raise`, no branch. Its literals are checked before anything starts.
-    if (r.workItemId === null) checkReplayRequest(r);
+    // v0.8 agentic defence (TRG-4, VS-6): the alert form (`AlertStepRequest`): an `alert` run's one
+    // `scan` step, no work item, no publish, no branch; checked before anything starts too.
+    if (r.workItemId === null) {
+      if (r.kind === 'scan') checkAlertRequest(r);
+      else checkReplayRequest(r);
+    }
     const i: StepRequest = r;
     const entry = this.live.register({ runId: i.runId ?? null, workItemId: i.workItemId ?? '' });
     try {
@@ -274,22 +287,39 @@ export class Executor implements StepExecutor {
     // never a fallback, whatever the caller passed (V3-15 choice 1: the built-in pack serves
     // triage and session reviews only). A requeued run uses the lock applied now (choice 2);
     // `step.started` records which pack each step ran with.
-    // v0.8 agentic defence (v1.x D3): `scan` has no core kit text until VS-2's `packs/core/kit/scan.md`
-    // lands; until then a `scan` step is refused here (fail closed).
-    if (!isV08StepKind(i.kind)) throw new StartRefused('preflight', ['no-kit-text']);
-    let kitText = ctx.pack.kitText[i.kind];
+    // v0.8 agentic defence (v1.x D3, VS-6): a `scan` step runs only as an `alert` run's own step, and
+    // only an `alert` run runs one (TRG-4); its kit is the locked core pack's scan rules, then the
+    // locked security pack's agent card and skill (`addOnKitText`). Either missing refuses it.
+    const alertRun = run?.trigger === 'alert';
+    if ((i.kind === 'scan') !== alertRun || (alertRun && i.alert !== true)) {
+      throw new StartRefused('preflight', ['no-kit-text']);
+    }
+    let kitText: string = i.kind === 'scan' ? '' : ctx.pack.kitText[i.kind];
     let stdinText = i.stdinText;
     let packUsed: string = ctx.pack.source?.commit ?? 'builtin';
     let runPack: CorePack | null = null;
+    /** An `alert` run's agent tools, from its security pack (never the development lane's). */
+    let alertTools: readonly string[] | null = null;
     if (run) {
       const locked = await lockedPack(ctx, config);
       if ('rules' in locked) throw new StartRefused('preflight', ['lock']);
       runPack = locked.pack;
-      kitText = locked.pack.kitText[i.kind];
-      // v0.8 (3.6): an event item's run is `sre`'s: its card in place of the implementer's. A locked
-      // pack that ships no `sre` card starts no such step.
-      if (run.agent === 'core:sre') kitText = sreKitText(kitText, locked.pack);
-      if (i.kind !== 'triage') stdinText = locked.pack.stdin[i.kind];
+      if (i.kind === 'scan') {
+        const addOn = await securityPackOf(ctx, config);
+        if ('rules' in addOn) throw new StartRefused('preflight', ['no-kit-text']);
+        const text = addOnKitText(locked.pack.kitText.scan, addOn.pack, run.agent);
+        const stdin = locked.pack.stdin.scan;
+        if (!text || !stdin) throw new StartRefused('preflight', ['no-kit-text']);
+        kitText = text;
+        stdinText = stdin;
+        alertTools = securityAgentTools(ctx, run.agent);
+      } else {
+        kitText = locked.pack.kitText[i.kind];
+        // v0.8 (3.6): an event item's run is `sre`'s: its card in place of the implementer's. A locked
+        // pack that ships no `sre` card starts no such step.
+        if (run.agent === 'core:sre') kitText = sreKitText(kitText, locked.pack);
+        if (i.kind !== 'triage') stdinText = locked.pack.stdin[i.kind];
+      }
       packUsed = locked.pack.source?.commit ?? 'builtin';
     }
 
@@ -310,8 +340,16 @@ export class Executor implements StepExecutor {
     // v0.5 §3.1 step 1: the `raise` tool only for a run's build or fix step, and only when the
     // effective agent's `tools` and `ceilings.tools` both hold it (the sink checks again). Its skill
     // rides in that launch's kit text only (V5-10 choice 1): a run without the tool is never told of it.
-    const raise = replay === null && runPack !== null && token !== null && launchRaise(i.kind, config);
-    if (raise && runPack) kitText = withRaiseSkill(kitText, runPack);
+    // v0.8 agentic defence: an `alert` run's scan step by its add-on agent's tools; the skill is
+    // already in its kit text (`addOnKitText`).
+    const raise =
+      replay === null &&
+      runPack !== null &&
+      token !== null &&
+      (i.kind === 'scan'
+        ? raiseToolAllowed({ stepKind: 'scan', agentTools: alertTools, ceilingsTools: config.policy.ceilings.tools })
+        : launchRaise(i.kind, config));
+    if (raise && runPack && i.kind !== 'scan') kitText = withRaiseSkill(kitText, runPack);
     const step = await ctx.store.startStep({
       runId: i.runId ?? null,
       workItemId: i.workItemId,
@@ -335,6 +373,8 @@ export class Executor implements StepExecutor {
     const places: StepPlaces = entry;
     const loss: { lost: boolean; teardown: Promise<void> | null } = { lost: false, teardown: null };
     let tools: { end: () => void } | null = null;
+    /** The step's package-manager variables (VS-3, VS-6); none for triage and session reviews. */
+    let pmEnv: Record<string, string> = {};
     let res: ExecRes | null = null;
     let result: HarnessResult = NO_RESULT;
     let parsed: HarnessResult | null = null;
@@ -359,7 +399,9 @@ export class Executor implements StepExecutor {
     };
     try {
       // Preflight is pure and needs no sandbox: do it first.
-      const entries = i.checkout ? await this.checkoutEntries(i.checkout, config, replay?.deny ?? []) : null;
+      // v0.8 agentic defence (SEC-1): an `alert` run never mounts the withheld paths.
+      const checkedOut = i.checkout ? await this.checkoutEntries(i.checkout, config, replay?.deny ?? []) : null;
+      const entries = checkedOut && alertRun ? checkedOut.filter((e) => !withheldFromAlertRun(e.path)) : checkedOut;
       const protectedEntries = await this.protectedEntries(i, run, entries, config);
       const refusals = ctx.harness.preflight({
         hostEnv: ctx.hostEnv,
@@ -431,10 +473,19 @@ export class Executor implements StepExecutor {
       }
       // v0.8 (inv-79): the app's own credential names, from the applied policy (unknown app: null).
       const app = run ? run.app : i.workItemId === null ? null : await this.itemApp(i.workItemId);
-      const names = app === null ? null : appCredentialNames(config, app);
+      // v0.8 agentic defence: an `alert` run gets no credential at all (inv-90), and while the app
+      // has an open `MAL-` item no run of it gets its test credentials (inv-88; unreadable: none).
+      const names =
+        app === null
+          ? null
+          : alertRun || !(await this.testCredentialsAllowed(app))
+            ? []
+            : appCredentialNames(config, app);
       // A replay never asks the forge (inv-80): its repo reads as private (`null`, the gate's reading).
       const repos = replay ? replayRepoFacts(i) : await this.repoFacts(i, config);
-      const plan = this.egressPlan(sbRunId, config, route, repos, mcp, names);
+      const plan = this.egressPlan(sbRunId, alertRun ? modelOnly(config) : config, route, repos, mcp, names);
+      // inv-90: an `alert` run's step reaches the model (and on its key route the MCP door) only.
+      if (alertRun && !planIsModelOnly(plan)) throw refusedAs('proxy-refused', ['alert-egress']);
       stop();
 
       // 3.1 (identity 7, 9; inv-62, inv-63): the key, checked and its issue recorded, goes to the
@@ -560,10 +611,24 @@ export class Executor implements StepExecutor {
       stop();
 
       if (entries) await ctx.sandbox.putFiles(handle, tarFromEntries(entries), STEP_DIRS.worktree);
+      // v0.8 agentic defence (VS-3, VS-6; inv-86): a run step's package-manager settings, with the
+      // run's one exception when it has one (written to the run row first).
+      if (run && entries) {
+        const exception = i.kind === 'build' || i.kind === 'fix' ? await runException(ctx, run) : null;
+        const pm = stepPackageConfig(exception);
+        pmEnv = pm.env;
+        const files: TarEntry[] = Object.entries(pm.files).map(([path, text]) => ({
+          path,
+          type: 'file',
+          content: Buffer.from(text, 'utf8'),
+          mode: 0o644,
+        }));
+        await ctx.sandbox.putFiles(handle, tarFromEntries(files), PM_DIR);
+      }
       const launch = ctx.harness.launch({
         kind: i.kind,
         modelId,
-        maxTurns: stepMaxTurns(config),
+        maxTurns: i.kind === 'scan' ? Math.min(stepMaxTurns(config), STEP_LIMITS.scanTurns) : stepMaxTurns(config),
         // The door's bound address, not the configured port (a test binds port 0).
         ...(token ? { mcp: { url: ctx.mcpUrl(), token } } : {}),
         outputSchema: stepOutputJsonSchema(i.kind),
@@ -595,12 +660,19 @@ export class Executor implements StepExecutor {
       // Candidate A: the four tools reach this step's microVM, with the proxy variables of its
       // sandbox listener (3.4); the run token is refused in anything sent there.
       if (token && host.name === 'seat-box' && this.seatTools) {
-        tools = this.seatTools.startStep({ runToken: token, handle, kind: i.kind, env: proxyEnvFor(proxy.sandbox) });
+        tools = this.seatTools.startStep({
+          runToken: token,
+          handle,
+          kind: i.kind,
+          env: { ...proxyEnvFor(proxy.sandbox), ...pmEnv },
+        });
       }
       const timeoutMs = Math.max(1, Math.floor(i.budgetMs - (this.mono() - t0)));
       // A key route's environment is the harness's plan alone (it took the route's variables in
       // `launch`). On `seat` the plan's closed set wins over anything the route adds (it adds nothing).
-      const toRun: LaunchPlan = keyRoute ? launch : { ...launch, env: { ...route.env, ...launch.env } };
+      const toRun: LaunchPlan = keyRoute
+        ? { ...launch, env: { ...launch.env, ...pmEnv } }
+        : { ...launch, env: { ...route.env, ...launch.env } };
       res = await this.execWithBackstop(places, toRun, timeoutMs, entry);
       stop();
 
@@ -906,6 +978,17 @@ export class Executor implements StepExecutor {
   }
 
   /** A run-less step's app (triage, a session review): its item's; null when unreadable (fail closed). */
+  /**
+   * inv-88 (VS-4's guard, applied here): false while the app has an open `MAL-` item, or when that
+   * cannot be read (fail closed). Every run step of the app asks before its credentials are named.
+   */
+  private async testCredentialsAllowed(app: string): Promise<boolean> {
+    const ctx = this.ctx();
+    const guard = await maliciousRunGuard(ctx, app);
+    if (!guard.testCredentials) ctx.log.warn('run.test_credentials_withheld', { app });
+    return guard.testCredentials;
+  }
+
   private async itemApp(workItemId: string): Promise<string | null> {
     try {
       return (await this.ctx().store.getWorkItem(workItemId))?.app ?? null;
@@ -1197,7 +1280,49 @@ function withinMs<T>(p: Promise<T>, ms: number): Promise<T> {
 }
 
 /** A step as the executor runs it: an item's step, or a replay run's build step (no item). */
-type StepRequest = Omit<RunStepRequest, 'workItemId'> & { workItemId: string | null; replay?: ReplayRun };
+type StepRequest = Omit<RunStepRequest, 'workItemId' | 'input'> & {
+  workItemId: string | null;
+  input?: RunStepRequest['input'] | ScanInput;
+  replay?: ReplayRun;
+  alert?: true;
+};
+
+/**
+ * inv-90: an `alert` run's sandbox block, whatever its lane says: no egress of its own (no mirror,
+ * tunnel or open), no allow-list. The model rule (key route) and the MCP door rule are the plan's
+ * own and stay; nothing else is reachable.
+ */
+export function modelOnly(config: EffectiveConfig): EffectiveConfig {
+  const sandbox = { ...(config.lane.sandbox ?? DEFAULT_EFFECTIVE_SANDBOX), egress: 'none' as const, allowHosts: [] };
+  return { ...config, lane: { ...config.lane, sandbox } };
+}
+
+/** True for a plan whose sandbox listener reaches nothing but the model rule and the door rule. */
+export function planIsModelOnly(plan: EgressPlan): boolean {
+  return (
+    plan.sandbox.mirrors.length === 0 &&
+    plan.sandbox.tunnels.length === 0 &&
+    !plan.sandbox.open &&
+    plan.sandbox.inject.length === 0 &&
+    plan.seat === null
+  );
+}
+
+/**
+ * The alert form's literals (`AlertStepRequest`, TRG-4): a `scan` step of a run, its input a `scan`
+ * input of trigger `alert`, a checkout with no overlay, no kit file. Anything else refuses first.
+ */
+function checkAlertRequest(r: AlertStepRequest): void {
+  const ok =
+    r.alert === true &&
+    r.kind === 'scan' &&
+    r.input?.kind === 'scan' &&
+    r.input.trigger === 'alert' &&
+    typeof r.runId === 'string' &&
+    r.checkout?.commit === r.input.commit &&
+    r.checkout.overlayProtected === undefined;
+  if (!ok) throw new StartRefused('preflight', ['alert-form']);
+}
 
 /**
  * The replay form's literals (`ReplayStepRequest`, inv-80): a build step of a run (`runId`), from

@@ -12,14 +12,22 @@ import { type AccessListener, createAccessListener } from './access.js';
 import { type DbTools, pgCliTools } from './db-tools.js';
 import { createDumpScheduler } from './dump.js';
 import { OFFER_READ_EVERY_MS } from './offer.js';
-import { createPager, createPageWatcher, type Pager } from './pages.js';
+import { createPager, createPageWatcher, type DefencePageDeps, type Pager } from './pages.js';
 import { patchStaleOf } from './rules.js';
 
 export { ACCESS_SOCKET_PATH, createAccessListener } from './access.js';
 export { type DbTools, pgCliTools, RESTORE_SCRATCH_DB } from './db-tools.js';
 export { createDumpScheduler, runDump } from './dump.js';
 export { OFFER_READ_EVERY_MS, offeredDigestOf, RELEASE_FILE_RE, readOfferedImage } from './offer.js';
-export { createPager, createPageWatcher, pageKindOf, pageText } from './pages.js';
+export {
+  createPager,
+  createPageWatcher,
+  type DefencePageDeps,
+  defencePageOf,
+  pageKindOf,
+  pageText,
+  safeDashboard,
+} from './pages.js';
 export { runRestoreCheck } from './restore.js';
 export { ageHours, compareRowCounts, dumpDue, installGate, patchStaleOf } from './rules.js';
 
@@ -45,6 +53,8 @@ export interface OpsDeps {
    * offer is read (an install without a forge, a test).
    */
   offer?: () => Promise<string | null>;
+  /** v0.8 agentic defence (VS-6): the `alert.raise` and `security.fix` pages; absent: none sent. */
+  defencePages?: DefencePageDeps;
 }
 
 export interface Ops {
@@ -72,7 +82,13 @@ export function createOps(d: OpsDeps): Ops {
     log: d.log,
     ...(d.fetch ? { fetch: d.fetch } : {}),
   });
-  const watcher = createPageWatcher({ store: d.store, pager, now: d.now, log: d.log });
+  const watcher = createPageWatcher({
+    store: d.store,
+    pager,
+    now: d.now,
+    log: d.log,
+    ...(d.defencePages ? { defence: d.defencePages } : {}),
+  });
   const access: AccessListener | null =
     d.access === false
       ? null

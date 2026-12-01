@@ -19,5 +19,6 @@ export {
   registryOf,
   registryProblems,
   runRegistryOf,
+  serviceSecretResolver,
   unregisteredCredentialProblems,
 } from './registry.js';

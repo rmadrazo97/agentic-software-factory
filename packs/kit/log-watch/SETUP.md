@@ -24,7 +24,7 @@ Create the token on the factory host, as the service user, straight into a 0600 
 umask 077 && openssl rand -hex 32 | tr -d '\n' > /etc/asf/hook-shop-logs
 ```
 
-Then add the secret and the source to the `deploy` block of `service.yaml`, and add `alert` to the app's `triggers` and an `alert` lane (`lanes.log-watch: { triggers: [alert], agent: security:log-triage }`, the security pack pinned) in `.factory/` by a pull request. **Both switches are needed**; restart the service (it reads secret files at start).
+Then add the secret and the source to the `deploy` block of `service.yaml`, and add `alert` to the app's `triggers` and pin the security pack (`packs.security` in `factory.yaml`, then `factory install --update` for the lock) in `.factory/` by a pull request. No `lanes` entry: the source's `lane` names the run, and the agent (`security:log-triage`) follows from the six fields. **Both switches are needed**; restart the service (it reads secret files at start).
 
 ```yaml
 deploy:

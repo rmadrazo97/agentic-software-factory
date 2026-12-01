@@ -221,6 +221,7 @@ async function judgeAtMerge(
       route: m.item.route,
       origin: originOf(m.item),
       isRun: true,
+      runId: m.run.id,
       launch: launchFacts(m.item),
     },
     checks,

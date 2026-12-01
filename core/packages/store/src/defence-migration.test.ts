@@ -20,7 +20,13 @@ const migrateBin = fileURLToPath(new URL('../node_modules/node-pg-migrate/bin/no
 const baseUrl = process.env.DATABASE_URL;
 if (!baseUrl && process.env.CI) throw new Error('DATABASE_URL must be set in CI');
 
-const NEW = ['20261208000000000_trg', '20261208000000001_sec', '20261208000000002_defence'] as const;
+const NEW = [
+  '20261208000000000_trg',
+  '20261208000000001_sec',
+  '20261208000000002_defence',
+  // The `MAL-` guard's table (core/.build/review/defence-security.md 2).
+  '20261208000000003_dep_denied',
+] as const;
 const SHA = 'a'.repeat(40);
 const DEP_KEY = `security-update:npm:${'c'.repeat(64)}`;
 const created: string[] = [];
@@ -129,7 +135,10 @@ describe('agentic-defence migration files', () => {
   });
 
   it('come last, in order, after v0.8’s `…07000000003`', () => {
-    expect(migrationFiles().slice(-4)).toEqual(['20261207000000003_offered_image.sql', ...NEW.map((n) => `${n}.sql`)]);
+    expect(migrationFiles().slice(-(NEW.length + 1))).toEqual([
+      '20261207000000003_offered_image.sql',
+      ...NEW.map((n) => `${n}.sql`),
+    ]);
   });
 
   it('the trg file has no clock: no `schedules` table and no `schedule` arm (v1.x)', () => {
@@ -164,7 +173,7 @@ describe.skipIf(!baseUrl)('agentic-defence migrations over a v0.8 database', () 
         before.item,
       ]);
       expect(item).toEqual({ dep_key: null, dep_first_seen_at: null, dep_published_at: null });
-      for (const t of ['hook_deliveries', 'alert_events', 'alert_pages', 'depwatch_runs']) {
+      for (const t of ['hook_deliveries', 'alert_events', 'alert_pages', 'depwatch_runs', 'dep_denied']) {
         expect((await one<{ n: number }>(c, `SELECT count(*)::int AS n FROM ${t}`)).n, t).toBe(0);
       }
       expect(await codeOf(c.query('SELECT 1 FROM schedules'))).toBe('42P01');
@@ -329,4 +338,59 @@ describe.skipIf(!baseUrl)('agentic-defence migrations over a v0.8 database', () 
       expect(await codeOf(c.query(alertRunSql().replace(`'alert', 'queued'`, `'request', 'queued'`)))).toBe('23514');
     });
   });
+});
+
+// Security review 2: `MAL-` items the watch opened before `…08000000003_dep_denied` keep their
+// flagged version (read from the `event.item_opened` row that opened them); a hostile or
+// non-matching row is not copied.
+describe.skipIf(!baseUrl)('dep_denied: backfill from the watch rows', () => {
+  let url = '';
+  afterAll(async () => {
+    if (!baseUrl) return;
+    await withClient(urlFor('postgres'), async (c) => {
+      for (const name of created) await c.query(`DROP DATABASE IF EXISTS ${name} WITH (FORCE)`);
+    });
+  });
+
+  it('copies each open MAL- item’s package version once; nothing else', async () => {
+    url = await freshDatabase();
+    await migrate(url, migrationFiles().length - 1);
+    const ids = await withClient(url, async (c) => {
+      const mk = async (key: string, priv: boolean) => {
+        const { item } = await itemRun(c, 'security-update');
+        await c.query(`UPDATE work_items SET dep_key = $2, dep_first_seen_at = now(), private = $3 WHERE id = $1`, [
+          item,
+          key,
+          priv,
+        ]);
+        return item;
+      };
+      const mal = await mk(DEP_KEY, true);
+      const plain = await mk(`security-update:npm:${'d'.repeat(64)}`, false);
+      const row = (key: string, pkg: string, decision = 'ok', malicious = true) =>
+        c.query(`INSERT INTO run_log (event, decision, actor, data) VALUES ('event.item_opened', $1, 'service', $2)`, [
+          decision,
+          JSON.stringify({
+            kind: 'security-update',
+            source: 'osv',
+            app: 'my-app',
+            malicious,
+            dedupKey: key,
+            package: pkg,
+            version: '6.6.6',
+          }),
+        ]);
+      await row(DEP_KEY, 'evil-pkg');
+      await row(DEP_KEY, 'evil-pkg');
+      await row(DEP_KEY, 'x; rm -rf /');
+      await row(DEP_KEY, 'other', 'failed');
+      await row(`security-update:npm:${'d'.repeat(64)}`, 'lodash', 'ok', false);
+      return { mal, plain };
+    });
+    await migrate(url);
+    await withClient(url, async (c) => {
+      const rows = (await c.query('SELECT work_item_id, package, version FROM dep_denied ORDER BY id')).rows;
+      expect(rows).toEqual([{ work_item_id: ids.mal, package: 'evil-pkg', version: '6.6.6' }]);
+    });
+  }, 180_000);
 });

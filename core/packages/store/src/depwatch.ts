@@ -4,10 +4,16 @@
 // here (the wake-up's fixed fields live in the `event.item_opened` row). The database holds the
 // rules too: `dep_key` and the times are set once, `private` never goes back, occurrences only grow,
 // and one open item per app and key (`work_items_open_dep_key`).
+//
+// One exception to "no package name" (security review 2, correctness review 1-2; migration
+// `20261208000000003_dep_denied.sql`): a `MAL-` item's flagged package version is kept in
+// `dep_denied`, shape-checked, so the inv-88 guard reads an app's open malicious items by app,
+// whether the watch opened the item or a forge alert did.
 import {
   type Actor,
   ADVISORY_ECOSYSTEMS,
   type AdvisoryEcosystem,
+  type CloseReason,
   type DepItem,
   type DepWatchRun,
   type DepWatchStore,
@@ -18,6 +24,8 @@ import { StoreInputError } from './errors.js';
 import { appendLog } from './log.js';
 
 const DEP_KEY_RE = /^security-update:([a-z]{2,16}):[0-9a-f]{64}$/;
+/** `PACKAGE_TOKEN_RE` (api `sre.ts`), as the table's CHECK holds it. */
+const TOKEN_RE = /^[A-Za-z0-9@][A-Za-z0-9@/._~+:-]{0,213}$/;
 const APP_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,62}$/;
 const PATH_RE = /^[A-Za-z0-9._/-]{1,512}$/;
 /** `depwatch_runs.not_watched` holds at most this many paths (the table's CHECK). */
@@ -122,6 +130,23 @@ export async function openDepItem(db: Db, app: string, depKey: string): Promise<
   return rows[0] ? toItem(rows[0]) : null;
 }
 
+/** The latest item of `(app, depKey)` closed with a person's reason, or null (request VS-4 §4). */
+export async function closedDepItem(
+  db: Db,
+  app: string,
+  depKey: string,
+): Promise<{ closeReason: CloseReason; closedAt: Date } | null> {
+  if (!APP_RE.test(app) || ecosystemOf(depKey) === null) return null;
+  const rows = await db.query(
+    `SELECT close_reason, closed_at FROM work_items
+      WHERE app = $1 AND dep_key = $2 AND state = 'cancelled' AND close_reason IS NOT NULL AND closed_at IS NOT NULL
+      ORDER BY closed_at DESC LIMIT 1`,
+    [app, depKey],
+  );
+  const r = rows[0];
+  return r ? { closeReason: r.close_reason as CloseReason, closedAt: r.closed_at as Date } : null;
+}
+
 export async function markDepItem(
   db: Db,
   i: {
@@ -192,11 +217,87 @@ export async function depFixRunsOn(db: Db, app: string, day: Date): Promise<numb
   return Number(rows[0]?.n ?? 0);
 }
 
-export function depWatchStore(db: Db): DepWatchStore {
+/** One flagged package version of an open `MAL-` item; null fields: the item has none recorded. */
+export interface MaliciousDep {
+  workItemId: string;
+  depKey: string;
+  ecosystem: AdvisoryEcosystem | null;
+  package: string | null;
+  version: string | null;
+}
+
+/**
+ * The watch's `MAL-` record on an item (inv-88): `private` goes true and the flagged package
+ * version is recorded, in one transaction, on an open security item with a key. A version already
+ * recorded is kept as it is. Refused (`StoreConflictError` 'state') on any other item.
+ */
+export async function markDepMalicious(
+  db: Db,
+  i: { workItemId: string; package: string; version: string; actor: Actor },
+): Promise<DepItem> {
+  if (
+    typeof i.package !== 'string' ||
+    typeof i.version !== 'string' ||
+    !TOKEN_RE.test(i.package) ||
+    !TOKEN_RE.test(i.version)
+  ) {
+    throw new StoreInputError('item', 'dep malicious mark refused');
+  }
+  return db.atomic(async (t) => {
+    const rows = await t.query(
+      `UPDATE work_items SET private = true, updated_at = now()
+        WHERE id = $1 AND event_kind = 'security-update' AND dep_key IS NOT NULL
+          AND state <> ALL($2::text[])
+        RETURNING ${ITEM_COLUMNS}`,
+      [i.workItemId, CLOSED],
+    );
+    if (!rows[0]) throw new StoreConflictError('state', 'not an open watch item');
+    await t.query(
+      `INSERT INTO dep_denied (work_item_id, package, version) VALUES ($1, $2, $3)
+       ON CONFLICT (work_item_id, package, version) DO NOTHING`,
+      [i.workItemId, i.package, i.version],
+    );
+    return toItem(rows[0]);
+  });
+}
+
+/**
+ * The app's open private watch items (a private security item is a `MAL-` one) with each flagged
+ * version, read by app (never a window of rows). An item with no version recorded comes back with
+ * null fields: the guard then fails closed.
+ */
+export async function openMaliciousDeps(db: Db, app: string): Promise<MaliciousDep[]> {
+  if (!APP_RE.test(app)) throw new StoreInputError('item', 'app refused');
+  const rows = await db.query(
+    `SELECT w.id, w.dep_key, d.package, d.version FROM work_items w
+       LEFT JOIN dep_denied d ON d.work_item_id = w.id
+      WHERE w.app = $1 AND w.dep_key IS NOT NULL AND w.private AND w.state <> ALL($2::text[])
+      ORDER BY w.id, d.id`,
+    [app, CLOSED],
+  );
+  return rows.map((r) => ({
+    workItemId: String(r.id),
+    depKey: String(r.dep_key),
+    ecosystem: ecosystemOf(String(r.dep_key)),
+    package: r.package === null || r.package === undefined ? null : String(r.package),
+    version: r.version === null || r.version === undefined ? null : String(r.version),
+  }));
+}
+
+/** The `MAL-` queries beside the api's port (request defence-fix §1 folds them into `DepWatchStore`). */
+export interface MaliciousDepStore {
+  markDepMalicious(i: { workItemId: string; package: string; version: string; actor: Actor }): Promise<DepItem>;
+  openMaliciousDeps(app: string): Promise<MaliciousDep[]>;
+}
+
+export function depWatchStore(db: Db): DepWatchStore & MaliciousDepStore {
   return {
+    markDepMalicious: (i) => markDepMalicious(db, i),
+    openMaliciousDeps: (app) => openMaliciousDeps(db, app),
     recordDepWatchRun: (r) => recordDepWatchRun(db, r),
     depWatchRuns: (i) => depWatchRuns(db, i),
     openDepItem: (app, depKey) => openDepItem(db, app, depKey),
+    closedDepItem: (app, depKey) => closedDepItem(db, app, depKey),
     markDepItem: (i) => markDepItem(db, i),
     addDepOccurrence: (i) => addDepOccurrence(db, i),
     depFixRunsOn: (app, day) => depFixRunsOn(db, app, day),

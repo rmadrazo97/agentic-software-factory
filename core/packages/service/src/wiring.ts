@@ -3,6 +3,7 @@
 // `only-wiring-imports-adapters`); everything else sees the seams.
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
+import { type OsvFetch, osvScanner, osvSource } from '@asf/advisory-osv';
 import {
   type DeployConfig,
   type DeployProxyConfig,
@@ -12,6 +13,7 @@ import {
   routeOf,
   SEAT_PASS_THROUGH_HOSTS,
   type StepInputSource,
+  type Store,
 } from '@asf/api';
 import { dumpStoreFromDeploy } from '@asf/dump-s3';
 import { createGitHubForge } from '@asf/forge-github';
@@ -21,6 +23,7 @@ import { anthropicRoute, openRouterRoute } from '@asf/route-key';
 import { createE2bSandbox, STEP_ROOT } from '@asf/sandbox-e2b';
 import { OpenLocalProxy, PocVmSandbox, type RunnerChannel, sshChannel, vmSeatHost } from '@asf/sandbox-poc';
 import {
+  type AdvisorySource,
   type Clock,
   type DumpStore,
   type Environment,
@@ -29,6 +32,7 @@ import {
   type ModelRoute,
   type ModelRoutes,
   noopTelemetry,
+  type Proxy as ProxySeam,
   type Refusal,
   type Sandbox,
   type SeatListener,
@@ -38,21 +42,26 @@ import {
   type Tracker,
 } from '@asf/seams';
 import { createSeatBox, SandboxTools, type SeatBox, type SeatRunnerChannel, sshSeatChannel } from '@asf/seat-box';
+import { spec as specApi } from '@asf/spec';
+import type { PgStore } from '@asf/store';
 import { OtlpTelemetry, otlpConfigFromEnv } from '@asf/telemetry-otlp';
 import { createGitHubTracker } from '@asf/tracker-github';
 import { linkedAccount } from './account.js';
+import { createAppliedConfig } from './apply.js';
 import { type BudgetOptions, createBudget, type LedgerBudget, meterModeOf } from './budget/index.js';
 import { readPrivateFile } from './config.js';
 import {
   type Budget,
   BudgetNotWired,
   type ControlPublisher,
+  type DefencePorts,
   type Digests,
   type EgressModule,
   type Exporter,
   type Gates,
   type Handover,
   type Module,
+  notWiredSandboxParts,
   type Parked,
   type Programs,
   type Publisher,
@@ -86,6 +95,10 @@ import * as replayFolder from './replay/index.js';
 import * as reviewFolder from './review/index.js';
 import * as runFolder from './run/index.js';
 import * as sessionFolder from './session/index.js';
+import { hooksOn } from './triggers/hooks.js';
+import { registryMeta } from './watch/registry.js';
+import { sandboxScannerExec } from './watch/scanner-exec.js';
+import { type DepWatchAppReport, runDepWatch } from './watch/watch.js';
 
 /**
  * Route `seat` (plan §3: "one constant in wiring"): the owner's own plan inside decision 47's
@@ -678,7 +691,11 @@ export function dumpStoreOf(config: ServiceConfig): DumpStore | null {
  * `ADMIN_ADAPTERS_EXPORT`; request V8-11 §1): the tracker (for `tracker export`) and the dump store,
  * built exactly as `createAdapters` builds them. Each absent from the deployment stays a placeholder.
  */
-export async function adminAdapters(config: ServiceConfig): Promise<{ tracker?: Tracker; dumpStore?: DumpStore }> {
+export async function adminAdapters(config: ServiceConfig): Promise<{
+  tracker?: Tracker;
+  dumpStore?: DumpStore;
+  depWatchWith?: (store: Store, o: { apps?: readonly string[] }) => Promise<DepWatchAppReport[]>;
+}> {
   const dumpStore = dumpStoreOf(config);
   const t = config.deploy?.tracker;
   let tracker: Tracker | null = null;
@@ -697,7 +714,171 @@ export async function adminAdapters(config: ServiceConfig): Promise<{ tracker?: 
       tracker = privateTracker(raw, { forge, trackerRepo: t.repo, appRepos: () => null });
     }
   }
-  return { ...(tracker ? { tracker } : {}), ...(dumpStore ? { dumpStore } : {}) };
+  const depWatchWith = config.deploy?.depWatch?.scannerDigest ? adminDepWatch(config) : undefined;
+  return {
+    ...(tracker ? { tracker } : {}),
+    ...(dumpStore ? { dumpStore } : {}),
+    ...(depWatchWith ? { depWatchWith } : {}),
+  };
+}
+
+/**
+ * VS-6: `factory-admin depwatch`'s watch run, built as the service builds the watch: the forge, the
+ * tracker, the applied configuration read now, the routes and sandbox facts a run insert records,
+ * the app blocks (inv-83) and the store's watch ports with the pinned scanner (`defencePortsFor`).
+ */
+function adminDepWatch(
+  config: ServiceConfig,
+): (store: Store, o: { apps?: readonly string[] }) => Promise<DepWatchAppReport[]> {
+  return async (store, o) => {
+    const privateKey = (await readPrivateFile(config.githubApp.privateKeyPath)).toString('utf8');
+    const forge = createGitHubForge({
+      appId: config.githubApp.appId,
+      clientId: config.githubApp.clientId,
+      privateKey,
+      mirrorRoot: join(homedir(), '.local', 'share', 'asf', 'mirrors'),
+    });
+    const raw = trackerFromDeploy(config, privateKey);
+    const t = config.deploy?.tracker;
+    if (!raw || !t) throw new DeployWiringError('depwatch needs deploy.tracker');
+    const log = silentLogger();
+    const factory = createAppliedConfig({
+      controlRepo: config.controlRepo,
+      forge,
+      spec: specApi,
+      store,
+      log,
+      ...(config.deploy ? { deploy: config.deploy } : {}),
+    });
+    await factory.refresh();
+    const tracker = privateTracker(raw, {
+      forge,
+      trackerRepo: t.repo,
+      appRepos: () => {
+        const applied = factory.current();
+        return applied ? Object.values(applied.apps).map((a) => a.repo) : null;
+      },
+    });
+    const places = await sandboxAdapters(config);
+    const proxy = places.proxy ?? notWiredSandboxParts().proxy;
+    const defence = defencePortsFor(
+      config,
+      store,
+      { registry: registryMeta() },
+      {
+        sandbox: () => places.sandbox,
+        proxy: () => proxy,
+      },
+    );
+    const blocks = async (app: string) => {
+      const rows = await store.digestRows({
+        from: new Date(0),
+        to: new Date(Date.now() + 60_000),
+        events: [...runFolder.APP_BLOCK_EVENTS],
+        limit: 50_000,
+      });
+      return runFolder.blocksFromLog(rows).has(app);
+    };
+    return runDepWatch(
+      {
+        store,
+        forge,
+        tracker,
+        factory,
+        clock: systemClock,
+        log,
+        config,
+        routes: modelRoutesFor(config.deploy).routes,
+        sandbox: places.sandbox,
+        control: {
+          paused: async () => (await store.getFactoryState()).paused,
+          appKilled: blocks,
+        } as unknown as ServiceContext['control'],
+        ...(defence ? { defence } : {}),
+      },
+      o,
+    );
+  };
+}
+
+/** A logger that writes nothing (the admin command prints its own counts). */
+function silentLogger(): ServiceContext['log'] {
+  return { info: () => undefined, warn: () => undefined, error: () => undefined };
+}
+
+// ---- v0.8 agentic defence (plan-v0.8-security §5 VS-6): the alert path's and the watch's ports ----
+
+/** The store's own defence ports (`PgStore`); a store without them (a test's) gives none. */
+type DefenceStore = Partial<Pick<PgStore, 'triggers' | 'depWatch' | 'pagedKeys'>>;
+
+/** PEP 503 for PyPI names; case-folded for every ecosystem's prefix match. */
+function prefixKey(ecosystem: string, name: string): string {
+  const n = name.toLowerCase();
+  return ecosystem === 'pip' ? n.replace(/[-_.]+/g, '-') : n;
+}
+
+/**
+ * Security review 6 at the wiring: what reaches `api.osv.dev` is only public-registry rows whose
+ * names match no `privatePrefixes` entry (compared case-folded, PyPI names PEP 503-normalised).
+ * Applied to every advisory source the watch is given, on top of the watch's own filter.
+ */
+export function publicRowsOnly(source: AdvisorySource, privatePrefixes: readonly string[]): AdvisorySource {
+  return {
+    query(rows) {
+      const kept = rows.filter(
+        (r) =>
+          r.publicRegistry === true &&
+          !privatePrefixes.some((p) => prefixKey(r.ecosystem, r.name).startsWith(prefixKey(r.ecosystem, p))),
+      );
+      return kept.length === 0 ? Promise.resolve([]) : source.query(kept);
+    },
+  };
+}
+
+/**
+ * `ServiceContext.defence` (VS-6): each port only when its module is configured, else absent (off,
+ * inv-X-1). `given` (tests: the seams fakes) wins over what is built here.
+ * - `triggers`: `deploy.hooks` names a source, on the Postgres store.
+ * - `pagedKeys`: with hooks or the watch (the `alert.raise` and `security.fix` pages, once per key).
+ * - `depWatch`, `dependencyScanner`: `deploy.depWatch` with `scannerDigest` (the pinned scanner;
+ *   never unpinned), the scanner in a sandbox with no model, credential or egress.
+ * - `advisories` (`api.osv.dev`): only when `deploy.depWatch.osv` is literally `true` (the owner opted
+ *   in; security review 6), and only public rows outside `privatePrefixes` ever reach it.
+ * - `registry` (decision 82): the read-only publish-time lookups; kept as given.
+ */
+export function defencePortsFor(
+  config: Pick<ServiceConfig, 'deploy'>,
+  store: Store,
+  given: DefencePorts | undefined,
+  o: { sandbox: () => Sandbox; proxy: () => ProxySeam; osvFetch?: OsvFetch },
+): DefencePorts | undefined {
+  const pg = store as Store & DefenceStore;
+  const deploy = config.deploy;
+  const hooks = hooksOn(deploy?.hooks);
+  const watch = deploy?.depWatch;
+  const out: { -readonly [K in keyof DefencePorts]: DefencePorts[K] } = { ...given };
+  if (hooks && !out.triggers && pg.triggers) out.triggers = pg.triggers;
+  if ((hooks || watch) && !out.pagedKeys && pg.pagedKeys) out.pagedKeys = pg.pagedKeys;
+  if (watch) {
+    if (!out.depWatch && pg.depWatch) out.depWatch = pg.depWatch;
+    if (!out.dependencyScanner && watch.scannerDigest) {
+      out.dependencyScanner = osvScanner({
+        exec: sandboxScannerExec({ sandbox: o.sandbox, proxy: o.proxy }),
+        digest: watch.scannerDigest,
+      });
+    }
+    if (watch.osv === true) {
+      const src = out.advisories ?? osvSource(o.osvFetch ? { fetch: o.osvFetch } : {});
+      out.advisories = publicRowsOnly(src, watch.privatePrefixes);
+    } else delete out.advisories;
+  } else {
+    // No watch configured: none of its ports, whatever was given (off by default).
+    delete out.depWatch;
+    delete out.dependencyScanner;
+    delete out.advisories;
+  }
+  if (!hooks) delete out.triggers;
+  return Object.values(out).some((v) => v !== undefined) ? out : undefined;
 }
 
 /** The real adapters for `startService`. Reads the App key from its 0600 file; makes no network call. */
@@ -737,6 +918,8 @@ export async function createAdapters(config: ServiceConfig, opts: WiringOptions 
     ...(dumpStore ? { dumpStore } : {}),
     // v0.7 (V7-5): spend, caps, the month; bound to the context by `defaultServiceParts`.
     budget: budgetFor().budget,
+    // Decision 82: the read-only publish-time lookups (npm registry, PyPI) of the post-install check.
+    defence: { registry: registryMeta() },
     telemetry: opts.telemetry ?? noopTelemetry,
     clock: systemClock,
   };

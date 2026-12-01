@@ -1,7 +1,7 @@
 // Admission (plan-v0.5 §3.1 step 3, §3.3; inv-39): the checks in their fixed order, dedupe and
 // both caps, as one pure decision over facts the service knows and a snapshot the store reads
 // under `RAISE_LOCK`. The service adds no judgement of quality: caps and keys only.
-import type { StepKind } from '@asf/api';
+import type { AlertRaiseInput, StepKind } from '@asf/api';
 import { scanRaiseText } from './input.js';
 import {
   KEY_BLOCK_DAYS,
@@ -137,7 +137,7 @@ export function decideRaise(facts: RaiseFacts, s: RaiseSnapshot, now: Date): Rai
  * fields (`EffectivePolicy.ceilings.tools`, `EffectiveLane.agentTools`).
  */
 export function raiseFacts(i: {
-  input: RaiseInput;
+  input: RaiseInput | AlertRaiseInput;
   stepKind: StepKind | string;
   agentTools: readonly string[] | null | undefined;
   ceilings: { tools?: readonly string[] | null; maxRaisedPerDay?: unknown; maxOpenRaised?: unknown };

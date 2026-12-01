@@ -22,7 +22,7 @@ import type {
 import { ForgeError, git, revParse } from '@asf/seams';
 import { AppAuth, type Kit, makeKit, type TokenClass } from './auth.js';
 import { ConditionalCache, type ConditionalStats } from './conditional.js';
-import { lockfilesOf } from './dependencies.js';
+import { lockfilesOf, unwatchedLockfilesOf } from './dependencies.js';
 import { call, githubMessage, statusOf, toForgeError } from './errors.js';
 import { GitTransport } from './git-transport.js';
 import {
@@ -909,6 +909,20 @@ export class GitHubForge implements Forge {
    * `not-found`; a tree the mirror cannot list is `unavailable` (the watch shows "not watched").
    */
   async lockfiles(r: Repo, ref: string): Promise<LockfileRef[]> {
+    return lockfilesOf(await this.treePaths(r, ref));
+  }
+
+  /**
+   * Security review 9 (beside `Forge.lockfiles`, request defence-fix §3): the lockfiles at `ref` the
+   * watch cannot read (`unwatchedLockfilesOf`: a table name too deep, a lockfile no scanner reads),
+   * so each is shown as "not watched". Same reads and errors as `lockfiles`.
+   */
+  async unwatchedLockfiles(r: Repo, ref: string): Promise<string[]> {
+    return unwatchedLockfilesOf(await this.treePaths(r, ref));
+  }
+
+  /** Every path of the tree at `ref` (a commit SHA or a branch), from the mirror. */
+  private async treePaths(r: Repo, ref: string): Promise<string[]> {
     checkRepo(r);
     let sha: string;
     if (isSha(ref)) sha = ref;
@@ -920,7 +934,7 @@ export class GitHubForge implements Forge {
     const gitDir = await this.mirrorWith(r, sha);
     const res = await git(['ls-tree', '-r', '-z', '--full-tree', '--name-only', sha], { gitDir, check: false });
     if (res.code !== 0) throw new ForgeError('unavailable', 'GitHub: the tree could not be listed');
-    return lockfilesOf(res.stdoutBuffer.toString('utf8').split('\0'));
+    return res.stdoutBuffer.toString('utf8').split('\0');
   }
 
   /** Open Dependabot alerts, read with a token that holds the alerts permission only. */

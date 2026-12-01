@@ -10,7 +10,7 @@
 // started before the sandbox and stopped after it (runtime 1, inv-47); a proxy that exits mid-check
 // destroys the sandbox and the check is cut short. The script gets no proxy variables either.
 import { randomUUID } from 'node:crypto';
-import type { EffectiveConfig, Evidence, EvidenceState, PendingEvidence, Repo, Store } from '@asf/api';
+import type { EffectiveConfig, Evidence, EvidenceState, PendingEvidence, Repo, Store, TriggerStore } from '@asf/api';
 import {
   type CitedRun,
   type CommandCheckPlan,
@@ -51,6 +51,8 @@ export interface EvidenceDeps {
   publisher: Pick<Publisher, 'checkout'>;
   factory: Pick<AppliedConfig, 'current'>;
   log: ServiceLogger;
+  /** v0.8 agentic defence: the alert store (`alert` evidence: the raising run's own alert, C9). */
+  defence?: { readonly triggers?: Pick<TriggerStore, 'alertOfRun'> };
 }
 
 export interface EvidenceCheckOptions {
@@ -222,6 +224,14 @@ export class EvidenceChecker {
       const run = await d.store.getRun(e.runId);
       const cited: CitedRun | null = run ? { app: run.app, failedOrRefused: await this.failedOrRefused(run.id) } : null;
       return { result: evaluateRun(e, { runId: p.raisedRunId, app: p.app }, cited) };
+    }
+    if (e.kind === 'alert') {
+      // v0.8 agentic defence (v1.x SEC, C9): checked only when the raising run is an `alert` run of
+      // the item's app and the cited ID is its own alert's (the alert store, never the agent's word).
+      const raiser = await d.store.getRun(p.raisedRunId);
+      const own = d.defence?.triggers ? await d.defence.triggers.alertOfRun(p.raisedRunId) : null;
+      const ok = raiser?.trigger === 'alert' && raiser.app === p.app && own?.deliveryId === e.alertId;
+      return { result: ok ? 'checked' : 'unverified' };
     }
     return { result: 'unverified' };
   }

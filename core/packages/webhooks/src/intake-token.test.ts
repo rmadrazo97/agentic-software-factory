@@ -7,7 +7,16 @@ import { describe, expect, it } from 'vitest';
 import type { AlertWakeUp, WakeUp } from './contract.js';
 import type { WakeVerdict } from './intake.js';
 import { MemoryDeliveryLedger } from './ledger.js';
-import { ALERT_SECRET, baseConfig, LOGS_TOKEN, logAlert, rig, tamperEvents, tokenDelivery } from './testing/harness.js';
+import {
+  ALERT_SECRET,
+  baseConfig,
+  LOGS_TOKEN,
+  logAlert,
+  rig,
+  TrackedBody,
+  tamperEvents,
+  tokenDelivery,
+} from './testing/harness.js';
 import { signAlert } from './verify.js';
 
 const config = () => baseConfig({ logs: {} });
@@ -221,5 +230,80 @@ describe('the service’s verdicts', () => {
       outcome: 'ignored',
       status: 200,
     });
+  });
+});
+
+// Security review 3 and 8, correctness review 9.
+describe('the ledger holds woken alerts only; a slow sender cannot hold a token source’s slots', () => {
+  it('a leaked token’s flood of unique, capped alert_ids claims no ledger row: genuine alerts still wake', async () => {
+    let flood = true;
+    const r = await rig({
+      config: config(),
+      ledger: new MemoryDeliveryLedger({ maxEntries: 5 }),
+      onWake: () => (flood ? 'capped' : undefined),
+    });
+    for (let i = 0; i < 50; i++) {
+      const out = await r.intake.receive(tokenDelivery({ body: logAlert({ alert_id: `flood-${i}` }) }));
+      expect(out.outcome).toBe('capped');
+      // Past the intake's own hourly cap nothing is claimed at all.
+    }
+    expect(r.ledger.claims.length).toBeLessThanOrEqual(r.ledger.releases.length);
+    r.clock.advance(3_600_000 + 1);
+    flood = false;
+    for (let i = 0; i < 5; i++) {
+      const out = await r.intake.receive(tokenDelivery({ body: logAlert({ alert_id: `real-${i}` }) }));
+      expect(out, `real-${i}`).toEqual({ outcome: 'woken', status: 202 });
+    }
+  });
+
+  it('a transient failure (500) leaves no ledger row: the tool’s retry runs; a woken one stays a duplicate', async () => {
+    let fail = true;
+    const r = await rig({
+      config: config(),
+      onWake: () => {
+        if (fail) throw new Error('forge down');
+        return undefined;
+      },
+    });
+    expect(await r.intake.receive(tokenDelivery({ body: logAlert() }))).toEqual({ outcome: 'error', status: 500 });
+    fail = false;
+    expect(await r.intake.receive(tokenDelivery({ body: logAlert() }))).toEqual({ outcome: 'woken', status: 202 });
+    expect(await r.intake.receive(tokenDelivery({ body: logAlert() }))).toEqual({ outcome: 'duplicate', status: 200 });
+  });
+
+  it('rejected and ignored alerts give their key back; the store’s duplicate keeps it', async () => {
+    let answer: WakeVerdict = { reject: 'bad_shape' };
+    const r = await rig({ config: config(), onWake: () => answer });
+    await r.intake.receive(tokenDelivery({ body: logAlert({ alert_id: 'a-1' }) }));
+    answer = 'ignored';
+    await r.intake.receive(tokenDelivery({ body: logAlert({ alert_id: 'a-2' }) }));
+    expect(r.ledger.releases.map((x) => x.keys)).toEqual([['alert:a-1'], ['alert:a-2']]);
+    answer = 'duplicate';
+    await r.intake.receive(tokenDelivery({ body: logAlert({ alert_id: 'a-3' }) }));
+    expect(r.ledger.releases).toHaveLength(2);
+  });
+
+  it('slow unauthenticated bodies on another source cannot take the token source’s slots', async () => {
+    const r = await rig({ config: baseConfig({ logs: {} }), readTimeoutMs: 300 });
+    const slow = Array.from({ length: 20 }, () =>
+      r.intake.receive({
+        method: 'POST',
+        source: 'sensor',
+        headers: {
+          'content-type': 'application/json',
+          'x-asf-delivery': 'd-1',
+          'x-asf-timestamp': String(Math.floor(r.clock.now().getTime() / 1000)),
+          'x-asf-signature': 'sha256=00',
+        },
+        body: new TrackedBody([], { endless: true }),
+      }),
+    );
+    // A bad token takes no slot either.
+    expect(await r.intake.receive(tokenDelivery({ body: logAlert(), token: 'x'.repeat(64) }))).toMatchObject({
+      reason: 'bad_signature',
+    });
+    expect(await r.intake.receive(tokenDelivery({ body: logAlert() }))).toEqual({ outcome: 'woken', status: 202 });
+    const outcomes = await Promise.all(slow);
+    expect(outcomes.filter((o) => o.outcome === 'rejected' && o.reason === 'busy').length).toBeGreaterThan(0);
   });
 });

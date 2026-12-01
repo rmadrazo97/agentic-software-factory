@@ -15,6 +15,7 @@ import {
   AcceptHandoverSchema,
   type ActionOutput,
   type AutoMergeBlocker,
+  alertsDigestLine,
   acceptCommand as apiAcceptCommand,
   type BriefView,
   BUDGET_QUEUE_DAYS,
@@ -44,6 +45,7 @@ import {
   type SessionRowState,
   STEP_LIMITS,
   type StepInput,
+  securityDigestLine,
   type V05ActionErrorRule,
 } from '@asf/api';
 import { budgetConfig, budgetDigest, spendShort, spendText } from './budget.js';
@@ -947,6 +949,9 @@ export function digest(v: DigestView, head = 'Digest'): string {
   if (v.budget) lines.push(budgetDigest(v.budget));
   // v0.8: the no-owner line, the value note and host sessions (each absent from an older service).
   lines.push(...launchDigest(v));
+  // v0.8 agentic defence: the watch's and the alerts' lines (absent while each is off).
+  if (v.security) lines.push(securityDigestLine(v.security));
+  if (v.alerts) lines.push(alertsDigestLine(v.alerts));
   lines.push(`unverified: ${v.unverified}`);
   const backlog = exportBacklog(v.export);
   if (backlog) lines.push(backlog);

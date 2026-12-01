@@ -153,6 +153,8 @@ export const PUBLISH_CHECKS = [
   'too-large',
   'head-moved',
   'secret-finding',
+  // v0.8 agentic defence (inv-86, inv-88): a changed lockfile failed the post-install check.
+  'lockfile-check',
 ] as const;
 export type PublishCheck = (typeof PUBLISH_CHECKS)[number];
 
@@ -734,6 +736,16 @@ export const LOG_EVENTS = {
    * app's excepted runs that UTC day, this one included.
    */
   'cooldown.excepted': z.object({ runs: count }).strict(),
+  /**
+   * VS-6: an `alert` run's `scan` step ended with this verdict (`none`: no valid verdict). The
+   * digest counts benign ones (SEC-2: one count, nothing else). No field of the alert.
+   */
+  'alert.triaged': z.object({ verdict: z.enum(['benign', 'unclear', 'suspected', 'none']) }).strict(),
+  /**
+   * VS-6 (TRG-6): a source went over its alert caps; one row per source and hour (the intake's
+   * notice). `perHour`: the source's hourly cap. The capped deliveries are counted, never run.
+   */
+  'alert.capped': z.object({ source: HookSourceNameSchema, perHour: count }).strict(),
 } as const satisfies Record<string, z.ZodType>;
 
 export type LogEventName = keyof typeof LOG_EVENTS;

@@ -67,3 +67,14 @@ export function logAlertAdmitted(
   const { app, rule } = fields;
   return app === sourceApp && typeof rule === 'string' && ruleIds.has(rule);
 }
+
+/** VS-6: the fired rule's `dashboard` at the app's protected head (person-merged), or null. */
+export async function ruleDashboard(
+  forge: Pick<Forge, 'readProtected'>,
+  repo: Repo,
+  rule: string,
+): Promise<string | null> {
+  const read = await forge.readProtected(repo, [LOG_RULES_PATH]);
+  const rules = parseLogRules(read.files.get(LOG_RULES_PATH) ?? null);
+  return rules?.rules.find((r) => r.id === rule)?.dashboard ?? null;
+}

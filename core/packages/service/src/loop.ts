@@ -412,3 +412,35 @@ function createPartTimers(timers: readonly PartTimer[], log: ServiceLogger, fail
     },
   };
 }
+
+// ---- v0.8 agentic defence: the watch's daily timer and the hook ledger's purge (VS-6) ----
+
+/** How often the watch looks whether an app's daily run is due (it runs each app once per UTC day). */
+export const DEP_WATCH_TICK_MS = 60_000;
+/** How often expired hook-ledger rows are deleted (they are 7 days old; hourly is plenty). */
+export const HOOK_LEDGER_PURGE_MS = 60 * 60_000;
+
+export interface DefenceTimerOptions {
+  /** Default `DEP_WATCH_TICK_MS`. */
+  watchEveryMs?: number;
+  /** Default `HOOK_LEDGER_PURGE_MS`. */
+  purgeEveryMs?: number;
+}
+
+/**
+ * The dependency watch's daily timer (no clock module: a tick that runs each watched app once per
+ * UTC day from `depWatch.hourUtc`, `tickDepWatch`) and the hook ledger's purge, apart from the loop
+ * as the other timers. Each is armed only when its module is on (`ServiceContext.defence`); off,
+ * there is no timer at all (inv-X-1). Neither throws by contract; a throw is logged by name.
+ */
+export function createDefenceTimers(
+  parts: { watch: (() => Promise<unknown>) | null; purge: (() => Promise<unknown>) | null },
+  log: ServiceLogger,
+  opts: DefenceTimerOptions = {},
+): ObserveTimers {
+  const timers: PartTimer[] = [];
+  if (parts.watch) timers.push({ name: 'depwatch', everyMs: opts.watchEveryMs ?? DEP_WATCH_TICK_MS, run: parts.watch });
+  if (parts.purge)
+    timers.push({ name: 'hook-ledger', everyMs: opts.purgeEveryMs ?? HOOK_LEDGER_PURGE_MS, run: parts.purge });
+  return createPartTimers(timers, log, 'defence.timer_failed');
+}

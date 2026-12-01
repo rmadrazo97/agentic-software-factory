@@ -35,11 +35,14 @@ import {
   type ServiceContext,
   type TierDecision,
 } from '../context.js';
-import { joinReports } from '../gates/automerge.js';
+import { joinReports, withCooldownException } from '../gates/automerge.js';
 import { addBlockers, itemBlockers, type LaunchItemFacts, withNoOwner } from '../gates/launch-blockers.js';
 import { readOwnerStatus } from '../gates/owner.js';
 import { areaCapHits, chooseTier, coverageFact, neverAutoMergeHits, stricterTier } from '../gates/tier.js';
+import { watchFixExempt, withoutDependencyManifest } from '../gates/watch-fix.js';
 import { postStampedComment } from '../publish/stamp.js';
+import { NO_REGISTRY_META } from '../watch/registry.js';
+import { maliciousRunGuard } from '../watch/watch.js';
 import { readDiff } from './diff.js';
 import { inline, renderReviewComment } from './render.js';
 import { allCriteriaMet, type Check, ciGreen, verifyStatus } from './rules.js';
@@ -204,6 +207,7 @@ export async function postReview(
       route: h.route ?? null,
       origin: h.origin,
       isRun: h.runId !== null,
+      runId: h.runId,
       ...(h.launch ? { launch: h.launch } : {}),
     },
     tierChecks,
@@ -410,7 +414,7 @@ export interface HeadJudgement {
  */
 export async function judgeHead(
   ctx: ServiceContext,
-  v: TierFacts & { origin: ItemOrigin; isRun: boolean; launch?: LaunchItemFacts },
+  v: TierFacts & { origin: ItemOrigin; isRun: boolean; launch?: LaunchItemFacts; runId?: string | null },
   checks: readonly Check[],
   diffTruncated: boolean,
   floor?: TierDecision,
@@ -436,7 +440,49 @@ export async function judgeHead(
   });
   const items = v.isRun && v.launch ? await itemBlockers(ctx, v.launch) : [];
   const owner = await readOwnerStatus(ctx);
-  return { tier, autoMerge: withNoOwner(addBlockers(joinReports(reports), items), owner.status) };
+  const joined =
+    v.isRun && v.runId ? await defenceJudged(ctx, v.runId, v.repo, v.pr, joinReports(reports)) : joinReports(reports);
+  return { tier, autoMerge: withNoOwner(addBlockers(joined, items), owner.status) };
+}
+
+/**
+ * v0.8 agentic defence for a run's head: `cooldown-exception` whenever the run's files excepted a
+ * version (inv-86; unreadable: the blocker too), and decision 81's exemption from
+ * `dependency-manifest` for a watch fix that changes only the advisory's package to its named fixed
+ * version and passes the post-install check. Only that one blocker is ever removed.
+ */
+async function defenceJudged(
+  ctx: ServiceContext,
+  runId: string,
+  repo: Repo,
+  pr: Pr,
+  report: AutoMergeReport,
+): Promise<AutoMergeReport> {
+  let cooldown: string | null;
+  try {
+    cooldown = await ctx.store.cooldownVersion(runId);
+  } catch {
+    cooldown = 'unreadable';
+  }
+  let out = withCooldownException(report, cooldown);
+  if (out.blockers.includes('dependency-manifest')) {
+    const exempt = await watchFixExempt(
+      {
+        store: ctx.store,
+        forge: ctx.forge,
+        registry: ctx.defence?.registry ?? NO_REGISTRY_META,
+        now: () => ctx.clock.now(),
+        denied: async (app) => {
+          const g = await maliciousRunGuard(ctx, app);
+          if (!g.testCredentials && g.deny.length === 0) throw new Error('guard unreadable');
+          return g.deny.map((d) => ({ name: d.package, version: d.version }));
+        },
+      },
+      { runId, repo, files: pr.files, baseSha: pr.baseSha, headSha: pr.headSha },
+    );
+    if (exempt) out = withoutDependencyManifest(out);
+  }
+  return out;
 }
 
 /** v0.8: the item facts `judgeHead` reads for a run pull request. */

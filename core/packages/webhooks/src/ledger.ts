@@ -5,6 +5,11 @@ import { systemClock } from '@asf/seams';
 import type { DeliveryLedger } from './contract.js';
 
 export class MemoryDeliveryLedger implements DeliveryLedger {
+  /** Forgets keys of a delivery that did not wake (the intake's `release`). */
+  async release(source: string, keys: readonly string[]): Promise<void> {
+    for (const k of keys) this.rows.delete(`${source}\u0000${k}`);
+  }
+
   private readonly rows = new Map<string, number>();
 
   constructor(private readonly opts: { maxEntries?: number; clock?: Clock } = {}) {}

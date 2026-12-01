@@ -21,6 +21,7 @@ import type {
   AdmitRaiseInput,
   AdmitRaiseResult,
   CloseError,
+  CloseReason,
   EvidenceState,
   PendingEvidence,
   PersonCloseReason,
@@ -156,6 +157,11 @@ export interface DepWatchStore {
   depWatchRuns(i: { from: Date; to: Date }): Promise<DepWatchRun[]>;
   /** The open item (any state but merged and cancelled) of `(app, depKey)`, or null. */
   openDepItem(app: string, depKey: string): Promise<DepItem | null>;
+  /**
+   * The latest item of `(app, depKey)` a person closed with a reason (request VS-4 §4): its reason
+   * and time, or null. The watch skips a finding whose item is blocked for `KEY_BLOCK_DAYS[reason]`.
+   */
+  closedDepItem(app: string, depKey: string): Promise<{ closeReason: CloseReason; closedAt: Date } | null>;
   /**
    * Sets the `dep_*` columns of an event item the watch just recorded (`putItemRef`), once:
    * `dep_key` is one-way and unique per app over open items (`StoreConflictError` 'state' on a

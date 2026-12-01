@@ -10,6 +10,9 @@
 // service accepted (request V8-4 §1), so the item waits `triaged` with its brief: nothing starts on
 // it until that query exists, and its draft expires as any other (fail closed).
 import {
+  ADVISORY_ECOSYSTEMS,
+  ADVISORY_SEVERITIES,
+  type AdvisoryEcosystem,
   briefSha256,
   DRAFT_BRIEF_EXPIRY_DAYS,
   EVENT_KINDS,
@@ -48,8 +51,14 @@ export const SRE_AGENT = 'core:sre';
 /** `event.item_opened` rows read for dedup, at most. */
 const OPENED_ROWS_MAX = 20_000;
 
+/**
+ * Watch and forge `security-update` runs started per app and UTC day at most (decision 78)
+ * *(ours)*; the watch's `DEP_WATCH_RUN_CAP` is this one.
+ */
+export const DEP_FIX_RUN_CAP = 3;
+
 export type EventsStore = Pick<Store, 'digestRows' | 'putItemRef' | 'appendLog' | 'insertDraftBrief'> &
-  Partial<Pick<Store, 'acceptEventBrief' | 'updateRun'>>;
+  Partial<Pick<Store, 'acceptEventBrief' | 'updateRun' | 'getLatestBrief' | 'getActiveRun'>>;
 
 export type EventsCtx = Pick<ServiceContext, 'forge' | 'tracker' | 'factory' | 'clock' | 'log' | 'control'> &
   Partial<Pick<ServiceContext, 'routes' | 'sandbox'>> & {
@@ -72,6 +81,11 @@ export interface EventsReport {
   joined: number;
   /** Apps whose forge reads failed this poll (nothing opened for them). */
   unreadable: number;
+  /**
+   * Security review 4: forge `security-update` items whose run waits for a later poll (the
+   * per-app cap, decision 78), counted once per poll.
+   */
+  waiting: number;
 }
 
 function isEventKind(t: string): t is EventKind {
@@ -80,7 +94,7 @@ function isEventKind(t: string): t is EventKind {
 
 /** One poll of the three event kinds. Throws only what the store throws. */
 export async function pollSreEvents(ctx: EventsCtx): Promise<EventsReport> {
-  const report: EventsReport = { apps: 0, opened: [], skipped: 0, joined: 0, unreadable: 0 };
+  const report: EventsReport = { apps: 0, opened: [], skipped: 0, joined: 0, unreadable: 0, waiting: 0 };
   const config = ctx.factory.current();
   if (!config || (await ctx.control.paused())) return report;
   const now = ctx.clock.now();
@@ -135,15 +149,100 @@ export async function pollSreEvents(ctx: EventsCtx): Promise<EventsReport> {
       report.joined += 1;
       continue;
     }
-    let afterOpen: ((ref: { workItemId: string }) => Promise<void>) | undefined;
     if (w.kind === 'security-update') {
+      // Security review 4: a forge alert's run starts under the per-app cap, as the watch's do.
       const alert = alertOf(advisories, apps, w);
-      if (alert) afterOpen = (ref) => markForgeItem(ctx, w, alert, ref.workItemId, now);
+      const afterOpen = alert
+        ? (ref: { workItemId: string }) => markForgeItem(ctx, w, alert, ref.workItemId, now)
+        : undefined;
+      const opened = await serialItems(ctx.tracker, () => openEventItemOnly(ctx, w, now, afterOpen));
+      if (!opened) continue;
+      report.opened.push(opened.key);
+      if ((await startSecurityRun(ctx, opened, now, eventStartClass(w))) === 'waiting') report.waiting += 1;
+      continue;
     }
-    const key = await serialItems(ctx.tracker, () => openEventItem(ctx, w, now, afterOpen));
+    const key = await serialItems(ctx.tracker, () => openEventItem(ctx, w, now));
     if (key) report.opened.push(key);
   }
+  // An alert seen again (`duplicate`) whose item still waits for its run: started now if the cap allows.
+  for (const skip of result.skipped) {
+    if (skip.source !== 'advisory' || skip.reason !== 'duplicate' || skip.id === null) continue;
+    for (const alert of advisories.filter((a) => a.alertNumber === skip.id)) {
+      if ((await resumeForgeRun(ctx, apps, alert, now)) === 'waiting') report.waiting += 1;
+    }
+  }
   return report;
+}
+
+/**
+ * Decision 78 (security review 4): a `security-update` item's run starts only while the app has
+ * started fewer than `DEP_FIX_RUN_CAP` watch or forge fix runs this UTC day; otherwise it waits
+ * (`triaged` with its brief) for a later poll or watch run. With no watch store to count with, the
+ * run starts `background` (v0.8: no fast lane without the cap). A cap it cannot read: it waits.
+ */
+export async function startSecurityRun(
+  ctx: EventsCtx,
+  item: OpenedEventItem,
+  now: Date,
+  startClass: StartClass,
+): Promise<'started' | 'waiting' | 'not-started'> {
+  const depWatch = ctx.defence?.depWatch;
+  if (!depWatch) return (await startEventRun(ctx, item, now, 'background')) ? 'started' : 'not-started';
+  let started: number;
+  try {
+    started = await depWatch.depFixRunsOn(item.app, now);
+  } catch {
+    ctx.log.warn('events.cap.unreadable', { app: item.app });
+    return 'waiting';
+  }
+  if (started >= DEP_FIX_RUN_CAP) return 'waiting';
+  return (await startEventRun(ctx, item, now, startClass)) ? 'started' : 'not-started';
+}
+
+/** The fast-lane class of a forge alert's run, from its severity as the forge gave it (validated). */
+function forgeStartClass(severity: string): StartClass {
+  const known = (ADVISORY_SEVERITIES as readonly string[]).includes(severity);
+  return startClassOf({
+    kind: 'run',
+    trigger: 'security-update',
+    acceptedByLevelHolder: false,
+    securityItem: known && (severity === 'critical' || severity === 'high'),
+  });
+}
+
+/** A forge alert's open item, still `triaged` with its service draft and no run: started under the cap. */
+async function resumeForgeRun(
+  ctx: EventsCtx,
+  apps: readonly SreApp[],
+  alert: ForgeAdvisory,
+  now: Date,
+): Promise<'started' | 'waiting' | 'not-started'> {
+  const depWatch = ctx.defence?.depWatch;
+  const latest = ctx.store.getLatestBrief;
+  const active = ctx.store.getActiveRun;
+  if (!depWatch || !latest || !active) return 'not-started';
+  const repo = `${alert.repo.owner}/${alert.repo.name}`.toLowerCase();
+  const app = apps.find((a) => `${a.repo.owner}/${a.repo.name}`.toLowerCase() === repo);
+  if (!app || !(ADVISORY_ECOSYSTEMS as readonly string[]).includes(alert.ecosystem) || !GHSA_ID_RE.test(alert.ghsaId)) {
+    return 'not-started';
+  }
+  try {
+    const key = forgeDepKey(alert.ecosystem as AdvisoryEcosystem, alert.packageName, alert.ghsaId);
+    const item = key === null ? null : await depWatch.openDepItem(app.app, key);
+    if (!item || (await active.call(ctx.store, item.workItemId))) return 'not-started';
+    const brief = await latest.call(ctx.store, item.workItemId);
+    if (brief?.status !== 'draft' || brief.redactedAt || brief.expiresAt.getTime() <= now.getTime())
+      return 'not-started';
+    return await startSecurityRun(
+      ctx,
+      { workItemId: item.workItemId, key: item.key, app: item.app, briefId: brief.id, sha256: brief.sha256 },
+      now,
+      item.private ? 'security' : forgeStartClass(alert.severity),
+    );
+  } catch {
+    ctx.log.warn('events.resume.unavailable', { app: app.app });
+    return 'not-started';
+  }
 }
 
 /** The raw alert a forge wake-up came from (for its package name only; nothing else is read). */

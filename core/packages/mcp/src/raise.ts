@@ -8,6 +8,7 @@
 // The agent learns `{key}` or `refused: <code>`, never the evidence result (inv-40). Nothing of the
 // input is logged, echoed or put in an error (inv-41).
 import {
+  AlertRaiseInputSchema,
   hashRunToken,
   type McpFault,
   type McpRefusal,
@@ -68,7 +69,9 @@ export async function callRaise(
   const step = await readRunInput(token, deps.source);
   if (!step.ok) return refusedCall('refusal' in step ? step.refusal : step.fault);
   if (!raiseKind(step.input.kind)) return refusedCall('not-allowed');
-  const parsed = RaiseInputSchema.safeParse(args ?? {});
+  // v0.8 agentic defence (VS-6): an `alert` run's `scan` step cites its own alert (evidence `alert`);
+  // every other step keeps v0.8's schema. The sink parses again and checks the run's trigger.
+  const parsed = (step.input.kind === 'scan' ? AlertRaiseInputSchema : RaiseInputSchema).safeParse(args ?? {});
   if (!parsed.success) return refusedCall('malformed');
   let answer: RaiseAnswer | null;
   try {

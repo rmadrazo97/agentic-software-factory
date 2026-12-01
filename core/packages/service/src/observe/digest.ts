@@ -31,6 +31,7 @@ import {
   mergedItems,
   weekBounds,
 } from './digest-build.js';
+import { defenceDigest } from './digest-defence.js';
 import { readHealth } from './digest-health.js';
 import { launchDigest } from './digest-launch.js';
 import { type RevertCommit, readReverts } from './digest-reverts.js';
@@ -49,7 +50,8 @@ const HISTORY_PAGE = 1000;
 export type DigestContext = Pick<
   ServiceContext,
   'store' | 'forge' | 'factory' | 'clock' | 'config' | 'invoker' | 'log' | 'tracker' | 'budget'
->;
+> &
+  Partial<Pick<ServiceContext, 'defence'>>;
 
 export interface DigestOptions {
   /** v0.8's fields and the month line (`digest-launch.ts`); default on. Off: the v0.4 to v0.7 view only. */
@@ -64,7 +66,12 @@ export function createDigests(ctx: DigestContext, o: DigestOptions = {}): Digest
       const view = { ...(await buildFor(ctx, week, reader)), ...(local ? { localMode: local } : {}) };
       if (o.launch === false) return view;
       const { start, end } = weekBounds(week);
-      return DigestViewSchema.parse({ ...view, ...(await launchDigest(ctx, week, start, end)) });
+      // v0.8 agentic defence (VS-6): the watch's and the alerts' lines, each absent while off.
+      return DigestViewSchema.parse({
+        ...view,
+        ...(await launchDigest(ctx, week, start, end)),
+        ...(await defenceDigest(ctx, start, end)),
+      });
     },
   };
 }

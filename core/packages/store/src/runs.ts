@@ -441,8 +441,9 @@ export async function setCooldownVersion(
       work_item_id: string;
       cooldown_version: string | null;
       private: boolean;
+      event_kind: string | null;
     }>(
-      `SELECT r.state, r.trigger, r.lane, r.app, r.work_item_id, r.cooldown_version, w.private
+      `SELECT r.state, r.trigger, r.lane, r.app, r.work_item_id, r.cooldown_version, w.private, w.event_kind
        FROM runs r JOIN work_items w ON w.id = r.work_item_id WHERE r.id = $1 FOR UPDATE OF r`,
       [i.runId],
     );
@@ -463,7 +464,10 @@ export async function setCooldownVersion(
       }
       return { written: false, runs: await excepted() };
     }
-    if (run.trigger !== 'security-update' || run.lane !== 'maintenance') {
+    // A retry of a security-update item's run is that item's fix too (correctness review 11).
+    const securityRun =
+      run.trigger === 'security-update' || (run.trigger === 'retry' && run.event_kind === 'security-update');
+    if (!securityRun || run.lane !== 'maintenance') {
       throw new StoreConflictError('state', 'only an sre run of a security-update item takes a cooldown exception');
     }
     if (run.private) throw new StoreConflictError('state', 'a private (malicious-package) item takes no exception');

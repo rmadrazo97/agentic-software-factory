@@ -5,6 +5,7 @@
 // nothing here logs, echoes or returns it. The agent learns the item key or a refusal code.
 import {
   type AdmitRaiseResult,
+  type AlertRaiseInput,
   type EffectiveConfig,
   type RaiseAnswer,
   type RaiseFacts,
@@ -29,6 +30,11 @@ export interface RaiseSinkDeps {
   factory: Pick<AppliedConfig, 'current'>;
   clock: Pick<Clock, 'now'>;
   log: ServiceLogger;
+  /**
+   * v0.8 agentic defence (VS-6): the `tools` of an `alert` run's add-on agent (`security:<name>`), as
+   * the security pack the step launched with declares them; null or absent: none (fail closed).
+   */
+  alertAgentTools?: (agent: string) => readonly string[] | null;
 }
 
 /** The answer to a token with no running step of a run: nothing is stored or logged (no run to log on). */
@@ -38,7 +44,11 @@ const NOT_ALLOWED: RaiseAnswer = { refused: 'not-allowed' };
  * The facts of 3.1 step 3 from the step and the config. With no applied config the tool is not
  * allowed (fail closed); the store then logs that refusal once for the run.
  */
-export function factsFor(config: EffectiveConfig | null, stepKind: string, input: RaiseInput): RaiseFacts {
+export function factsFor(
+  config: EffectiveConfig | null,
+  stepKind: string,
+  input: RaiseInput | AlertRaiseInput,
+): RaiseFacts {
   if (!config) {
     return { toolAllowed: false, appAllowed: false, hiddenText: scanRaiseText(input), caps: raiseCaps({}) };
   }
@@ -52,15 +62,12 @@ export function factsFor(config: EffectiveConfig | null, stepKind: string, input
 }
 
 /** `RaiseSink.raise`: never throws; a failure is a `not-allowed` answer and one operator log line (codes only). */
-export async function raiseFromRunToken(deps: RaiseSinkDeps, tokenHash: string, raw: RaiseInput): Promise<RaiseAnswer> {
+export async function raiseFromRunToken(
+  deps: RaiseSinkDeps,
+  tokenHash: string,
+  raw: RaiseInput | AlertRaiseInput,
+): Promise<RaiseAnswer> {
   try {
-    // The door parsed it; the sink is the authority, so it parses again (a bypassed door changes nothing).
-    const parsed = parseRaiseInput(raw);
-    if (!parsed.ok) {
-      deps.log.warn('raise.malformed', { fields: parsed.fields.length });
-      return NOT_ALLOWED;
-    }
-    const input = parsed.input;
     // Check 1: the token and a running step of a run. Triage and session reviews have no run.
     const step = await deps.store.findRunningStepByTokenHash(tokenHash);
     if (step?.state !== 'running' || step.runId === null) return NOT_ALLOWED;
@@ -68,8 +75,29 @@ export async function raiseFromRunToken(deps: RaiseSinkDeps, tokenHash: string, 
     if (run?.state !== 'running') return NOT_ALLOWED;
     // v0.8 (3.6, inv-80): a replay run has no `raise`, whatever its step's token asks.
     if (run.trigger === 'replay') return NOT_ALLOWED;
+    // v0.8 agentic defence (VS-6): a `scan` step raises only on an `alert` run, and an `alert` run
+    // only from its `scan` step; there it may cite its own alert (evidence `alert`, checked later).
+    const alertScan = run.trigger === 'alert' && step.kind === 'scan';
+    if ((run.trigger === 'alert' || step.kind === 'scan') && !alertScan) return NOT_ALLOWED;
+    // The door parsed it; the sink is the authority, so it parses again (a bypassed door changes nothing).
+    const parsed = parseRaiseInput(raw, { alertEvidence: alertScan });
+    if (!parsed.ok) {
+      deps.log.warn('raise.malformed', { fields: parsed.fields.length });
+      return NOT_ALLOWED;
+    }
+    const input = parsed.input;
 
-    const facts = factsFor(deps.factory.current(), step.kind, input);
+    // An alert run's tools are its add-on agent's (`raise` only, VS-2), read from the security pack
+    // the launch loaded (`alertAgentTools`); never the development lane's.
+    const applied = deps.factory.current();
+    const alertTools = alertScan ? (deps.alertAgentTools?.(run.agent) ?? null) : null;
+    const facts = alertScan
+      ? factsFor(
+          applied && alertTools ? { ...applied, lane: { ...applied.lane, agentTools: [...alertTools] } } : null,
+          step.kind,
+          input,
+        )
+      : factsFor(applied, step.kind, input);
     // The mask runs whatever the decision: a refusal stores nothing, so masking early costs nothing.
     const prepared = prepareRaise(input);
     const admit = () => {

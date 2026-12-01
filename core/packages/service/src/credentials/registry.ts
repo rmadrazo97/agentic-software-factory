@@ -24,6 +24,7 @@ import {
   PrivateFileError,
   type RunCredential,
   readPrivateFileChecked,
+  type SecretResolver,
   type SpecProblem,
 } from '@asf/api';
 import type { InjectRule } from '@asf/seams';
@@ -120,6 +121,20 @@ export function registryOf(deploy: DeployConfig | null | undefined): readonly De
  */
 export function runRegistryOf(deploy: DeployConfig | null | undefined): readonly RunCredential[] {
   return registryOf(deploy).filter(isRunCredential);
+}
+
+/**
+ * v0.8 agentic defence (v1.x D2; VS-6): the resolver the hook intake reads its secrets with. Only a
+ * service-side entry (never a run credential) of exactly that name and kind; its file read as every
+ * credential file is (`readCredentialFile`). No entry: `undefined` (the intake refuses its start).
+ * The value is never logged; a read failure throws `CredentialRefused` (codes only).
+ */
+export function serviceSecretResolver(deploy: DeployConfig | null | undefined): SecretResolver {
+  return async (name, kind) => {
+    const entry = registryOf(deploy).find((c) => !isRunCredential(c) && c.name === name && c.kind === kind);
+    if (!entry) return undefined;
+    return new Uint8Array(Buffer.from(await readCredentialFile(entry.file), 'utf8'));
+  };
 }
 
 /**

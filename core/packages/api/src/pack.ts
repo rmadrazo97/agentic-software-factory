@@ -135,6 +135,8 @@ export const PACK_ONBOARD_SCRIPTS_DIR = 'skills/onboard/scripts/';
  * v1.x adds `new-product`.
  */
 export const ADD_ON_PACKS = ['security'] as const;
+/** v0.8 agentic defence: the security add-on's alias (log and script triage, VS-2). */
+export const SECURITY_PACK_ALIAS = 'security' as const satisfies (typeof ADD_ON_PACKS)[number];
 export type AddOnPack = (typeof ADD_ON_PACKS)[number];
 export function isAddOnPack(alias: string): alias is AddOnPack {
   return (ADD_ON_PACKS as readonly string[]).includes(alias);

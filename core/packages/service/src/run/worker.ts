@@ -45,9 +45,17 @@ import {
   worstCaseMicros,
 } from '@asf/api';
 import { readTar, type TarEntry } from '@asf/seams';
-import { type RunStepRequest, type RunStepResult, type ServiceContext, StartRefused, StepPaused } from '../context.js';
+import {
+  type AlertStepRequest,
+  type RunStepRequest,
+  type RunStepResult,
+  type ServiceContext,
+  StartRefused,
+  StepPaused,
+} from '../context.js';
 import { onboardStepFacts } from '../onboard/gate.js';
 import { checkReport } from '../onboard/report.js';
+import { alertScanInput, alertStepPlace, endAlertRun, recordTriage, triageOf } from './alert-run.js';
 import { runStartChecks, type StartCheckResult } from './checks.js';
 import { parkForAccept, sameCriteria } from './criteria.js';
 import { type Executor, KIT_DIR_FROM_CWD } from './executor.js';
@@ -163,6 +171,7 @@ export class Worker {
 
     const refused: Run[] = [];
     let chosen: { run: Run; item: WorkItem; checks: StartReady } | null = null;
+    let alert: Run | null = null;
     try {
       for (let n = 0; n < this.maxClaims && !chosen; n += 1) {
         const run = await ctx.store.claimNextRun({
@@ -184,6 +193,11 @@ export class Worker {
         if (blocked) {
           await this.cancelRun(run.id, 'killed');
           continue;
+        }
+        // v0.8 agentic defence (TRG-4, VS-6): an `alert` run has no item; it takes its own path.
+        if (run.trigger === 'alert') {
+          alert = run;
+          break;
         }
         const item = await ctx.store.getWorkItem(run.workItemId);
         if (!item) {
@@ -217,6 +231,76 @@ export class Worker {
       for (const r of refused) await ctx.store.releaseClaim(r.id, ctx.config.workerId).catch(() => undefined);
     }
     if (chosen) await this.start(chosen.run, chosen.item, chosen.checks);
+    else if (alert) await this.startAlert(alert);
+  }
+
+  /**
+   * v0.8 agentic defence (VS-6; TRG-4, inv-90): an `alert` run's one `scan` step. The budget asks as
+   * for any start (class `security`); the step's own start checks (lock, security pack, route,
+   * sandbox gate, no credential, model-only egress) are the executor's. A refusal fails the run with
+   * its code; an alert run is never retried (its alert is in the ledger: a replay is a duplicate).
+   */
+  private async startAlert(claimed: Run): Promise<void> {
+    const ctx = this.ctx();
+    const config = ctx.factory.current();
+    if (!config) {
+      await ctx.store.releaseClaim(claimed.id, ctx.config.workerId).catch(() => undefined);
+      return;
+    }
+    if ((await this.budgetGate(claimed, { brief: null, config } as unknown as StartReady)) !== 'go') return;
+    this.current = claimed.id;
+    const held = this.live?.register({ runId: claimed.id, workItemId: '' }) ?? null;
+    try {
+      let run: Run;
+      try {
+        run = await ctx.store.moveRun(claimed.id, {
+          from: 'queued',
+          to: 'running',
+          actor: 'service',
+          unlessPaused: true,
+        });
+      } catch (err) {
+        if (err instanceof StoreConflictError) {
+          await ctx.store.releaseClaim(claimed.id, ctx.config.workerId).catch(() => undefined);
+          return;
+        }
+        throw err;
+      }
+      if (!(await this.fixMeter(run, { brief: null, config } as unknown as StartReady))) return;
+      const sources = ctx.config.deploy?.hooks?.sources ?? [];
+      const triggers = ctx.defence?.triggers;
+      const alertRow = triggers ? await triggers.alertOfRun(run.id) : null;
+      const input = alertScanInput(run, sources, alertRow, ctx.clock.now());
+      const place = alertStepPlace(config, run);
+      if (!input || !place) {
+        await this.logRefusal(run, 'preflight', ['alert-form']);
+        await recordTriage(ctx, run, 'none');
+        await failRun(ctx, run.id, 'preflight');
+        return;
+      }
+      const res = await this.execStep(run, {
+        kind: 'scan',
+        workItemId: null,
+        runId: run.id,
+        stdinText: '',
+        input,
+        checkout: { repo: place.repo, commit: run.appCommit },
+        budgetMs: place.budgetMs,
+        alert: true,
+      });
+      if (res === 'ended') {
+        await recordTriage(ctx, run, 'none');
+        return;
+      }
+      const verdict = triageOf(res);
+      await recordTriage(ctx, run, verdict);
+      if (res.timedOut) await failRun(ctx, run.id, 'limit');
+      else if (verdict === 'none') await failRun(ctx, run.id, 'harness');
+      else await endAlertRun(ctx, run.id);
+    } finally {
+      held?.settle();
+      this.current = null;
+    }
   }
 
   /**
@@ -803,7 +887,7 @@ export class Worker {
    * Runs one step of the run; `ended` when the run did not get a usable result and has been
    * failed (or was killed), else the step result.
    */
-  private async execStep(run: Run, req: RunStepRequest): Promise<RunStepResult | 'ended'> {
+  private async execStep(run: Run, req: RunStepRequest | AlertStepRequest): Promise<RunStepResult | 'ended'> {
     const ctx = this.ctx();
     if (req.budgetMs <= 0) {
       await failRun(ctx, run.id, 'limit');
@@ -811,7 +895,8 @@ export class Worker {
     }
     // v0.8 (3.5, identity 8): the accountable person's level is read again at each step start; if
     // it is gone the run waits (`waiting (level)`), it is not failed.
-    if ((await this.levelHolds(run, req.workItemId)) === 'ended') return 'ended';
+    // An `alert` run has no item and no accountable person (nobody accepted it).
+    if (req.workItemId !== null && (await this.levelHolds(run, req.workItemId)) === 'ended') return 'ended';
     let res: RunStepResult;
     try {
       res = await ctx.steps.runStep(req);
