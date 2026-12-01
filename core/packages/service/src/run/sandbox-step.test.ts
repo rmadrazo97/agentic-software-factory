@@ -332,7 +332,12 @@ describe.skipIf(!hasDatabase)('v0.6 step: proxy, microVM, harness host', () => {
     await w.run.worker.tick();
     const out = await w.http.call('status', { key: item.key });
     if (out.kind !== 'item') throw new Error('item status expected');
-    expect(out.item).toMatchObject({ containment: 'candidate-a', deniedEgress: 3, isolation: 'poc-vm', egress: 'open' });
+    expect(out.item).toMatchObject({
+      containment: 'candidate-a',
+      deniedEgress: 3,
+      isolation: 'poc-vm',
+      egress: 'open',
+    });
     expect(out.run).toMatchObject({ containment: 'candidate-a', deniedEgress: 3 });
     const factory = await w.http.call('status', {});
     if (factory.kind !== 'factory') throw new Error('factory status expected');

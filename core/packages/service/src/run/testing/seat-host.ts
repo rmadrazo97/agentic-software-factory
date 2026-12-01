@@ -40,7 +40,13 @@ export class ColocatedSeatHost implements HarnessHost {
   constructor(private readonly microVm: Sandbox) {}
 
   async exec(runId: string, stepId: string, plan: LaunchPlan, timeoutMs: number): Promise<ExecRes> {
-    this.execs.push({ runId, stepId, argv: [...plan.argv], env: { ...plan.env }, files: plan.files.map((f) => f.pathRel) });
+    this.execs.push({
+      runId,
+      stepId,
+      argv: [...plan.argv],
+      env: { ...plan.env },
+      files: plan.files.map((f) => f.pathRel),
+    });
     const h = (await this.microVm.list(runId)).find((x) => x.stepId === stepId);
     if (!h) throw new SandboxError('unknown-handle', 'no sandbox for that step');
     return sandboxHarnessHost(this.microVm, h, { holdsLogin: true }).exec(runId, stepId, plan, timeoutMs);
@@ -66,7 +72,13 @@ export class SeparateSeatHost implements HarnessHost {
   ) {}
 
   async exec(runId: string, stepId: string, plan: LaunchPlan, timeoutMs: number): Promise<ExecRes> {
-    this.execs.push({ runId, stepId, argv: [...plan.argv], env: { ...plan.env }, files: plan.files.map((f) => f.pathRel) });
+    this.execs.push({
+      runId,
+      stepId,
+      argv: [...plan.argv],
+      env: { ...plan.env },
+      files: plan.files.map((f) => f.pathRel),
+    });
     const key = `${runId}/${stepId}`;
     let handle = this.live.get(key);
     if (!handle) {
@@ -86,7 +98,9 @@ export class SeparateSeatHost implements HarnessHost {
     if (plan.files.length > 0) {
       await this.seatBox.putFiles(
         h,
-        tarFromEntries(plan.files.map((f) => ({ path: f.pathRel, type: 'file', content: Buffer.from(f.content), mode: f.mode }))),
+        tarFromEntries(
+          plan.files.map((f) => ({ path: f.pathRel, type: 'file', content: Buffer.from(f.content), mode: f.mode })),
+        ),
         STEP_DIRS.harness,
       );
     }

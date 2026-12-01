@@ -27,6 +27,16 @@ export { Control, type ControlOptions } from './control.js';
 export { canonicalCriterion, changedDraft, sameCriteria } from './criteria.js';
 export { Executor, type ExecutorOptions, harnessConfigHashes } from './executor.js';
 export {
+  laneOpenPrLimit,
+  remainingBudgetMs,
+  runnerModelId,
+  runTimeoutMs,
+  stepMaxTurns,
+  utcDayStart,
+} from './limits.js';
+export { failRun, publishRefusalReason } from './outcome.js';
+export { expireParked, type ParkedQuestion, ParkedRuns, parseQuestions } from './parked.js';
+export {
   CONTAINMENT_OF,
   type LiveHarness,
   ProxyLost,
@@ -37,16 +47,6 @@ export {
   type StepPlaces,
 } from './places.js';
 export { afterProxyLoss, type ProxyLossOutcome } from './proxy-lost.js';
-export {
-  laneOpenPrLimit,
-  remainingBudgetMs,
-  runnerModelId,
-  runTimeoutMs,
-  stepMaxTurns,
-  utcDayStart,
-} from './limits.js';
-export { failRun, publishRefusalReason } from './outcome.js';
-export { expireParked, type ParkedQuestion, ParkedRuns, parseQuestions } from './parked.js';
 export { checkWriteScope } from './scope.js';
 export { basicHealth, type FactoryHealth, type HealthProvider, prUrl, v06RunFields } from './status.js';
 export { StepInputs } from './step-inputs.js';

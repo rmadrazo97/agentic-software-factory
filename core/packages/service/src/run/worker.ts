@@ -160,7 +160,8 @@ export class Worker {
         }
         await this.logRefusal(run, checks.check, checks.rules);
         // v0.6: an adapter that cannot deliver the run's isolation fails it `isolation-unavailable`.
-        if (checks.fatal) await failRun(ctx, run.id, checks.check === 'isolation-floor' ? 'isolation-unavailable' : 'preflight');
+        if (checks.fatal)
+          await failRun(ctx, run.id, checks.check === 'isolation-floor' ? 'isolation-unavailable' : 'preflight');
         else refused.push(run);
         if (GLOBAL_CHECKS.includes(checks.check)) break;
       }

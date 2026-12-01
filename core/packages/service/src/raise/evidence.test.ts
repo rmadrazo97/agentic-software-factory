@@ -457,7 +457,7 @@ describe('v0.6: the evidence re-run behind a closed proxy (V6-9)', () => {
     w = await raiseWorld({ evidence: { commandTimeoutMs: 20_000 } });
     const px = withProxy(w);
     px.refuseNextStart([{ rule: 'bad-plan', message: 'refused' }]);
-    const { key } = await raiseWith(w, { kind: 'command', script: 'exit 1' });
+    const { key } = await raiseWith(w, { kind: 'command', script: 'grep -q x README.md\nexit 1' });
     await w.parts.checkEvidence();
     expect(await label(w, key)).toBeNull();
     expect(tries(w, key)).toBe(1);

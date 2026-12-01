@@ -6,6 +6,7 @@ import { mkdtemp, readdir, readlink, realpath, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve, sep } from 'node:path';
 import type { Readable } from 'node:stream';
+import type { DeployConfig } from '@asf/api';
 import {
   ACTIONS,
   type ActionInput,
@@ -27,9 +28,8 @@ import {
   type WorkItem,
 } from '@asf/api';
 import { corePack } from '@asf/pack-core';
-import { noopTelemetry, readTar, type TarEntry, tarFromEntries } from '@asf/seams';
-import type { DeployConfig } from '@asf/api';
 import type { HarnessHost } from '@asf/seams';
+import { noopTelemetry, readTar, type TarEntry, tarFromEntries } from '@asf/seams';
 import { FakeClock, FakeForge, FakeHarness, FakeProxy, FakeSandbox, fakeRepo, fakeSeatRoute } from '@asf/seams/fakes';
 import { migrate, openStore } from '@asf/store';
 import pg from 'pg';
@@ -134,7 +134,12 @@ export const DEPLOY: DeployConfig = {
     maxConcurrent: 1,
     mirrors: ['registry.npmjs.org'],
   },
-  proxy: { envoyBin: '/nonexistent/envoy', envoyDigest: `sha256:${'2'.repeat(64)}`, listenHost: '127.0.0.1', seatPort: 7470 },
+  proxy: {
+    envoyBin: '/nonexistent/envoy',
+    envoyDigest: `sha256:${'2'.repeat(64)}`,
+    listenHost: '127.0.0.1',
+    seatPort: 7470,
+  },
 };
 
 export const BRIEF: DraftBrief = {

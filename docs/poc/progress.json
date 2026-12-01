@@ -120,7 +120,8 @@
       "id": "V6-9",
       "name": "Run and reaper",
       "wave": "B",
-      "status": "in-progress"
+      "status": "done",
+      "tests": 20
     },
     {
       "id": "V6-10",
@@ -133,7 +134,7 @@
       "id": "V6-11",
       "name": "Wiring, image, e2e",
       "wave": "C",
-      "status": "todo"
+      "status": "in-progress"
     },
     {
       "id": "R6",

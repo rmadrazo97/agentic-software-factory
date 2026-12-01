@@ -43,8 +43,8 @@ import {
   type LaunchPlan,
   ProxyRefused,
   proxyEnvFor,
-  readTar,
   type Refusal,
+  readTar,
   SandboxError,
   type SandboxHandle,
   SandboxRefused,
@@ -349,7 +349,11 @@ export class Executor implements StepExecutor {
       if (loss.lost) await this.destroyNow(places);
       stop();
       // For the reaper (runtime 7): the step owns this sandbox and this proxy.
-      await ctx.store.setStepSandbox(step.id, { sandboxId: handle.id, proxyId: proxy.id, adapter: ctx.sandbox.adapter });
+      await ctx.store.setStepSandbox(step.id, {
+        sandboxId: handle.id,
+        proxyId: proxy.id,
+        adapter: ctx.sandbox.adapter,
+      });
       if (run && (run.containment ?? null) === null) await this.recordContainment(run, host);
       places.harness = { host, runId: sbRunId, stepId: step.id };
       stop();
@@ -429,7 +433,8 @@ export class Executor implements StepExecutor {
       await this.endPlaces(places, loss, i.runId ?? null);
       const wallMs = Math.max(0, Math.round(this.mono() - t0));
       const end: StepEnd = {
-        state: outcome === 'killed' || outcome === 'lost' ? 'killed' : outcome === 'done' && result.ok ? 'ok' : 'failed',
+        state:
+          outcome === 'killed' || outcome === 'lost' ? 'killed' : outcome === 'done' && result.ok ? 'ok' : 'failed',
         exitCode: res?.exitCode ?? null,
         timedOut: res?.timedOut ?? false,
         turns: outcome === 'done' || outcome === 'killed' ? result.turns : null,
@@ -481,8 +486,7 @@ export class Executor implements StepExecutor {
       deploy: ctx.config.deploy ?? NO_DEPLOY,
     });
     if (Array.isArray(planned)) throw egressRefused(planned);
-    if (INJECTION_MODE === 'off' && planned.sandbox.inject.length > 0)
-      throw refusedAs('proxy-refused', ['inject-off']);
+    if (INJECTION_MODE === 'off' && planned.sandbox.inject.length > 0) throw refusedAs('proxy-refused', ['inject-off']);
     if (planned.runId !== runId) throw refusedAs('proxy-refused', ['bad-run-id']);
     return planned;
   }
