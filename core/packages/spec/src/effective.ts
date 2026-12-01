@@ -1,12 +1,14 @@
 // Builds the `EffectiveConfig` (api) from a tree that passed all five layers. Only enforced
 // leaves appear in it. A ceiling no policy sets adds no constraint, so the effective ceiling is
-// the setting it would bound.
-import type { EffectiveConfig, EffectivePolicy, LockedPack, PolicySpec, Repo, Tier } from '@asf/api';
+// the setting it would bound; v0.5's `ceilings.tools` is the exception (unset allows no tool), and
+// the raise caps fall back to the built-in default.
+import type { CorePack, EffectiveConfig, EffectivePolicy, LockedPack, PolicySpec, Repo, Tier } from '@asf/api';
+import { RAISE_DEFAULTS } from '@asf/api';
 import { policiesInForce, toCombined, treePolicy } from './combine.js';
 import type { Factory, Lane } from './generated/factory.js';
 import type { ModelMap } from './generated/models.js';
 import { toEffectiveModelMap } from './model-map.js';
-import { laneKind, parseGitHubUrl, V01_POLICY, V01_REQUEST_LANE } from './subset-table.js';
+import { laneKind, parseGitHubUrl, V01_POLICY, V01_REQUEST_LANE, V05_TOOLS } from './subset-table.js';
 import type { Tree } from './tree.js';
 
 /** Thrown when the tree lacks what the subset layer guarantees: a bug, never user input. */
@@ -30,6 +32,31 @@ export interface EffectivePacks {
   allow: string[];
   /** The listed core pack policies, looked up in the loaded pack (none before it loads). */
   policies?: readonly PolicySpec[];
+  /**
+   * v0.5: the loaded pack's implementer `spec.tools` (`PackAgent.tools`). Absent: the pack is not
+   * loaded, and `lane.agentTools` is left out (read as none, fail closed).
+   */
+  agentTools?: readonly string[];
+}
+
+/**
+ * The effective agent's tools (`EffectiveLane.agentTools`): the pack Agent's list, kept to the
+ * names the subset table admits (`raise`) and deduplicated. A local Agent file is refused, so
+ * nothing narrows or widens the pack's list here.
+ */
+export function effectiveAgentTools(tools: readonly string[] | undefined): string[] {
+  return [...new Set((tools ?? []).filter((t) => V05_TOOLS.includes(t)))];
+}
+
+/**
+ * v0.5: `config` with `lane.agentTools` from the loaded pack (`CorePack.agents.implementer.tools`),
+ * for a caller that loads the pack after `SpecApi.load` (the service's apply). No pack: none.
+ */
+export function withPackAgentTools(
+  config: EffectiveConfig,
+  pack: Pick<CorePack, 'agents'> | null,
+): EffectiveConfig {
+  return { ...config, lane: { ...config.lane, agentTools: effectiveAgentTools(pack?.agents.implementer.tools) } };
 }
 
 export function buildEffectiveConfig(
@@ -69,6 +96,15 @@ export function buildEffectiveConfig(
           require: combined.approveMerge.require,
         }
       : null,
+    // v0.5: read for the would-auto-merge report only; nothing merges by it (inv-43).
+    autoMerge: combined.autoMerge
+      ? {
+          apps: combined.autoMerge.apps,
+          paths: need(combined.autoMerge.paths, 'autoMerge.paths'),
+          maxLines: need(combined.autoMerge.maxLines, 'autoMerge.maxLines'),
+          require: combined.autoMerge.require,
+        }
+      : null,
     ceilings: {
       maxTurns: combined.ceilings.maxTurns ?? maxTurns,
       timeoutMinutes: combined.ceilings.timeoutMinutes ?? timeoutMinutes,
@@ -76,6 +112,11 @@ export function buildEffectiveConfig(
       // min(lane, ceiling) never clamps a number that validation accepted.
       maxOpenPRs: combined.ceilings.maxOpenPRs ?? Math.max(laneMax, session?.maxOpenPRs ?? 0),
       models: combined.ceilings.models ?? [runner.model],
+      // v0.5: the built-in default sets both caps; the fallback is the same default.
+      maxRaisedPerDay: combined.ceilings.maxRaisedPerDay ?? RAISE_DEFAULTS.perDay,
+      maxOpenRaised: combined.ceilings.maxOpenRaised ?? RAISE_DEFAULTS.open,
+      // Unset: no tool at all, so no raise (plan-v0.5 §13 call 8). Never the setting it bounds.
+      tools: combined.ceilings.tools,
     },
     deny: combined.deny,
     packsAllow: [...packs.allow],
@@ -95,6 +136,7 @@ export function buildEffectiveConfig(
       agent: 'core:implementer',
       intake: 'core:triage',
       maxOpenPRs: laneMax,
+      ...(packs.agentTools ? { agentTools: effectiveAgentTools(packs.agentTools) } : {}),
     },
     attended: session?.maxOpenPRs !== undefined ? { maxOpenPRs: session.maxOpenPRs } : null,
     // v0.3: each app's allowed triggers, copied from the policy (onboarding level 1 is []).

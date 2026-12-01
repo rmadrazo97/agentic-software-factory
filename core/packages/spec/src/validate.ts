@@ -48,6 +48,11 @@ export interface ValidationOptions {
    * least one `core:<name>`; the names are then not checked here (the caller fetched them).
    */
   packPolicySpecs?: readonly PolicySpec[];
+  /**
+   * v0.5: the loaded core pack's implementer `spec.tools` (`PackAgent.tools`), which becomes
+   * `lane.agentTools`. Absent: the pack is not loaded and `lane.agentTools` is left out (none).
+   */
+  packAgentTools?: readonly string[];
 }
 
 /** The listed pack policies, looked up; a missing one is a problem (fail closed). */
@@ -117,7 +122,11 @@ export function validateFactory(
   const config =
     // A pack repo validates (factory validate) but has no effective configuration.
     problems.length === 0 && target && read.tree.mode === 'factory'
-      ? buildEffectiveConfig(read.tree, target.commit, target.controlRepo, { ...packs, policies: packPolicies.specs })
+      ? buildEffectiveConfig(read.tree, target.commit, target.controlRepo, {
+          ...packs,
+          policies: packPolicies.specs,
+          ...(options.packAgentTools ? { agentTools: options.packAgentTools } : {}),
+        })
       : null;
   return { problems, notices, config };
 }

@@ -1,0 +1,93 @@
+// The `raise` tool's sink (plan-v0.5 §3.1; inv-39, inv-41). The MCP door parses the payload and
+// hands it here with the run token's hash; everything the decision rests on is read here, from
+// the step row and the effective config, never from the door or the harness (a fooled harness
+// changes nothing). Raised text is data: it is scanned and masked before the store sees it, and
+// nothing here logs, echoes or returns it. The agent learns the item key or a refusal code.
+import {
+  type AdmitRaiseResult,
+  type EffectiveConfig,
+  type RaiseAnswer,
+  type RaiseFacts,
+  type RaiseInput,
+  type Store,
+  StoreConflictError,
+} from '@asf/api';
+import { decideRaise, parseRaiseInput, prepareRaise, raiseAnswer, raiseCaps, raiseFacts, scanRaiseText } from '@asf/raise';
+import type { Clock } from '@asf/seams';
+import type { AppliedConfig, ServiceLogger } from '../context.js';
+
+export interface RaiseSinkDeps {
+  store: Pick<Store, 'findRunningStepByTokenHash' | 'getRun' | 'admitRaise'>;
+  factory: Pick<AppliedConfig, 'current'>;
+  clock: Pick<Clock, 'now'>;
+  log: ServiceLogger;
+}
+
+/** The answer to a token with no running step of a run: nothing is stored or logged (no run to log on). */
+const NOT_ALLOWED: RaiseAnswer = { refused: 'not-allowed' };
+
+/**
+ * The facts of 3.1 step 3 from the step and the config. With no applied config the tool is not
+ * allowed (fail closed); the store then logs that refusal once for the run.
+ */
+export function factsFor(config: EffectiveConfig | null, stepKind: string, input: RaiseInput): RaiseFacts {
+  if (!config) {
+    return { toolAllowed: false, appAllowed: false, hiddenText: scanRaiseText(input), caps: raiseCaps({}) };
+  }
+  return raiseFacts({
+    input,
+    stepKind,
+    agentTools: config.lane.agentTools,
+    ceilings: config.policy.ceilings,
+    config,
+  });
+}
+
+/** `RaiseSink.raise`: never throws; a failure is a `not-allowed` answer and one operator log line (codes only). */
+export async function raiseFromRunToken(deps: RaiseSinkDeps, tokenHash: string, raw: RaiseInput): Promise<RaiseAnswer> {
+  try {
+    // The door parsed it; the sink is the authority, so it parses again (a bypassed door changes nothing).
+    const parsed = parseRaiseInput(raw);
+    if (!parsed.ok) {
+      deps.log.warn('raise.malformed', { fields: parsed.fields.length });
+      return NOT_ALLOWED;
+    }
+    const input = parsed.input;
+    // Check 1: the token and a running step of a run. Triage and session reviews have no run.
+    const step = await deps.store.findRunningStepByTokenHash(tokenHash);
+    if (!step || step.state !== 'running' || step.runId === null) return NOT_ALLOWED;
+    const run = await deps.store.getRun(step.runId);
+    if (!run || run.state !== 'running') return NOT_ALLOWED;
+
+    const facts = factsFor(deps.factory.current(), step.kind, input);
+    // The mask runs whatever the decision: a refusal stores nothing, so masking early costs nothing.
+    const prepared = prepareRaise(input);
+    const admit = () => {
+      const now = deps.clock.now();
+      return deps.store.admitRaise({
+        runId: run.id,
+        raisedBy: run.agent,
+        raise: prepared,
+        facts,
+        now,
+        decide: (s) => decideRaise(facts, s, now),
+      });
+    };
+    let result: AdmitRaiseResult;
+    try {
+      result = await admit();
+    } catch (err) {
+      // Store invariant 2: a backstop violation is a retry, never a second item. The retry reads a
+      // fresh snapshot under the lock (an occurrence, or `one-per-run`).
+      if (!(err instanceof StoreConflictError && err.code === 'unique')) throw err;
+      result = await admit();
+    }
+    if ('admitted' in result) deps.log.info('raise.admitted', { runId: run.id, kind: result.admitted });
+    // As the run log: one operator line per run and code, so a looping agent cannot fill it.
+    else if (result.logged) deps.log.info('raise.refused', { runId: run.id, check: result.refused });
+    return raiseAnswer(result);
+  } catch (err) {
+    deps.log.error('raise.failed', { error: err instanceof Error ? err.name : 'unknown' });
+    return NOT_ALLOWED;
+  }
+}

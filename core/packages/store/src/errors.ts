@@ -28,17 +28,6 @@ export class StoreInputError extends Error {
   }
 }
 
-/**
- * A wave-A placeholder (V5-0) for a query of the port that is not built yet. Every call rejects, so
- * a caller fails closed. V5-1 replaces each one in `queries.ts` and then deletes this class.
- */
-export class StoreNotBuilt extends Error {
-  override readonly name = 'StoreNotBuilt';
-  constructor(readonly method: string) {
-    super(`store: ${method} is not built yet`);
-  }
-}
-
 interface PgErrorLike {
   code?: unknown;
   constraint?: unknown;

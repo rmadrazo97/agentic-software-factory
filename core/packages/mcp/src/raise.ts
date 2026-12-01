@@ -25,7 +25,7 @@ import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
 import { readRunInput } from './authorize.js';
 
 export const RAISE_DESCRIPTION =
-  'Raise a separate problem you found that is outside this step\'s brief, for the owner to decide on. ' +
+  "Raise a separate problem you found that is outside this step's brief, for the owner to decide on. " +
   'At most one per run. Returns the new item key or a refusal code; it never changes this step.';
 
 /** Whether a step kind may carry the tool (api's `RAISE_STEP_KINDS`). */

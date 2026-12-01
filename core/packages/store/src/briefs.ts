@@ -16,6 +16,9 @@ import { appendLog } from './log.js';
 import { BRIEF_COLUMNS, toBrief } from './rows.js';
 import { insertRun, runStartFields } from './runs.js';
 
+/** `work_items.requester_login`'s pattern (a forge login). */
+const LOGIN = /^[A-Za-z0-9][A-Za-z0-9-]{0,38}$/;
+
 export async function insertDraftBrief(
   db: Db,
   i: { workItemId: string; body: DraftBrief; sha256: string; expiresAt: Date; actor: Actor },
@@ -91,12 +94,16 @@ export async function acceptBrief(
     version: number;
     sha256: string;
     acceptedBy: number;
+    acceptorLogin?: string;
     at: Date;
     run: Omit<NewRun, 'briefId' | 'trigger'>;
     actor: Actor;
   } & RunStart,
 ): Promise<{ brief: Brief; run: Run }> {
   const start = runStartFields(i);
+  if (i.acceptorLogin !== undefined && !LOGIN.test(i.acceptorLogin)) {
+    throw new StoreInputError('accept', 'acceptor login refused');
+  }
   if (!isUuid(i.briefId)) throw new StoreConflictError('not-found', 'brief not found');
   return db.atomic(async (t) => {
     const found = await t.query(`SELECT ${BRIEF_COLUMNS} FROM briefs WHERE id = $1`, [i.briefId]);
@@ -116,6 +123,15 @@ export async function acceptBrief(
     if (brief.expiresAt.getTime() <= i.at.getTime()) throw new StoreConflictError('state', 'brief has expired');
     if (i.run.workItemId !== item.id) throw new StoreInputError('run', 'run.workItemId differs from the brief item');
     if (item.state !== 'triaged') throw new StoreConflictError('state', `item is ${item.state}, cannot accept`);
+    // v0.5 3.1 step 5: an agent item's acceptor becomes its requester, once (the trigger refuses a change).
+    if (item.requesterId === null) {
+      if (i.acceptorLogin === undefined) throw new StoreInputError('accept', 'an agent item needs the acceptor login');
+      await t.query('UPDATE work_items SET requester_id = $2, requester_login = $3 WHERE id = $1', [
+        item.id,
+        i.acceptedBy,
+        i.acceptorLogin,
+      ]);
+    }
 
     const accepted = await t.query(
       `UPDATE briefs SET status = 'accepted', accepted_by = $2, accepted_at = $3 WHERE id = $1

@@ -305,9 +305,16 @@ describe('end to end with fake-claude', () => {
     );
     const answersFile = join(dir, `${name}.jsonl`);
     const argv = ['--tools', 'Read,Edit', '--allowedTools', allowed.join(','), '--mcp-config', mcpConfig];
-    const env = { PATH: process.env.PATH ?? '', [mod.FAKE_CLAUDE_ENV]: JSON.stringify({ behaviour: 'raise', raise: { answersFile, times: 2 } }) };
+    const env = {
+      PATH: process.env.PATH ?? '',
+      [mod.FAKE_CLAUDE_ENV]: JSON.stringify({ behaviour: 'raise', raise: { answersFile, times: 2 } }),
+    };
     await new Promise<void>((resolve, reject) => {
-      const p = spawn(process.execPath, [join(dir, 'claude.mjs'), ...argv], { cwd: work, env, stdio: ['pipe', 'ignore', 'ignore'] });
+      const p = spawn(process.execPath, [join(dir, 'claude.mjs'), ...argv], {
+        cwd: work,
+        env,
+        stdio: ['pipe', 'ignore', 'ignore'],
+      });
       p.stdin.end('Call get_step_input.\n');
       p.on('error', reject);
       p.on('exit', () => resolve());

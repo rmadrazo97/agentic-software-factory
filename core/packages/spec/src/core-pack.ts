@@ -8,7 +8,8 @@ export const CORE_PACK_ALIAS = 'core';
 
 export const BUILT_IN_CORE_PACK = {
   agents: ['implementer'],
-  skills: ['triage', 'verify', 'interview', 'spec', 'onboard'],
+  // v0.5: `raise` (optional in a pack: `CorePack.skills.raise`).
+  skills: ['triage', 'verify', 'interview', 'spec', 'onboard', 'raise'],
   policies: [] as string[],
 } as const;
 

@@ -381,24 +381,18 @@ export async function setEvidence(db: Db, itemId: string, state: EvidenceState):
 
 // ---- close and expiry (store invariant 7) ----
 
-async function closeIn(
-  t: Db,
-  item: { id: string; state: ItemState },
-  reason: CloseReason,
-  now: Date,
-  actor: Actor,
-): Promise<void> {
-  await moveItemIn(t, item.id, {
+async function closeIn(t: Db, id: string, reason: CloseReason, now: Date, actor: Actor): Promise<void> {
+  await moveItemIn(t, id, {
     from: UNDECIDED_ITEM_STATES,
     to: 'cancelled',
     reason: reason === 'expired' ? 'expired' : null,
     actor,
   });
-  await t.query('UPDATE work_items SET close_reason = $2, closed_at = $3 WHERE id = $1', [item.id, reason, now]);
+  await t.query('UPDATE work_items SET close_reason = $2, closed_at = $3 WHERE id = $1', [id, reason, now]);
   await appendLog(t, {
     event: 'raise.closed',
     data: { reason },
-    workItemId: item.id,
+    workItemId: id,
     runId: null,
     stepId: null,
     decision: 'ok',
@@ -417,9 +411,10 @@ export async function closeRaised(
     const row = rows[0];
     if (!row) return { ok: false, error: 'not-found' };
     if (row.origin !== 'agent') return { ok: false, error: 'not-agent-raised' };
-    const state = row.state as ItemState;
-    if (!(UNDECIDED_ITEM_STATES as readonly string[]).includes(state)) return { ok: false, error: 'already-decided' };
-    await closeIn(t, { id: String(row.id), state }, i.reason, i.now, i.actor);
+    if (!(UNDECIDED_ITEM_STATES as readonly string[]).includes(String(row.state))) {
+      return { ok: false, error: 'already-decided' };
+    }
+    await closeIn(t, String(row.id), i.reason, i.now, i.actor);
     return { ok: true };
   });
 }
@@ -428,12 +423,12 @@ export function expireRaised(db: Db, i: { cutoff: Date; now: Date }): Promise<{ 
   return db.atomic(async (t) => {
     // SKIP LOCKED: an item a person is deciding right now is left for tomorrow's tick.
     const rows = await t.query(
-      `SELECT id, state FROM work_items
+      `SELECT id FROM work_items
        WHERE origin = 'agent' AND NOT private AND state = ANY($1::text[]) AND created_at <= $2
        ORDER BY created_at, id FOR UPDATE SKIP LOCKED`,
       [UNDECIDED_ITEM_STATES, i.cutoff],
     );
-    for (const r of rows) await closeIn(t, { id: String(r.id), state: r.state as ItemState }, 'expired', i.now, 'service');
+    for (const r of rows) await closeIn(t, String(r.id), 'expired', i.now, 'service');
     return { expired: rows.length };
   });
 }

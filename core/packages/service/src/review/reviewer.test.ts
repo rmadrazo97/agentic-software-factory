@@ -417,6 +417,7 @@ d('Reviewer.reviewHead', () => {
           baseSha: pr.baseSha,
           brief: { title: 'T', intent: 'I', acceptance: ['c'] },
           budgetMs: 60_000,
+          origin: 'person',
         },
         reviewBrief('pass'),
         false,

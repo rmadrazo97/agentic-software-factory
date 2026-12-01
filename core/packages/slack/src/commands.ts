@@ -180,7 +180,10 @@ function parseClose(args: string[]): Command {
   if (rest.length === 1 && rest[0]?.startsWith('--reason=')) reason = rest[0].slice('--reason='.length);
   else if (rest.length === 2 && rest[0] === '--reason') reason = rest[1];
   else if (rest.length === 1 && !rest[0]?.startsWith('--')) reason = rest[0];
-  else return { kind: 'help', problem: rest.length === 0 ? 'bad-reason' : 'bad-arguments' };
+  else {
+    const noReason = rest.length === 0 || (rest.length === 1 && rest[0] === '--reason');
+    return { kind: 'help', problem: noReason ? 'bad-reason' : 'bad-arguments' };
+  }
   const r = reason?.toLowerCase();
   return r !== undefined && (PERSON_CLOSE_REASONS as readonly string[]).includes(r)
     ? { kind: 'close', key: k, reason: r as PersonCloseReason }

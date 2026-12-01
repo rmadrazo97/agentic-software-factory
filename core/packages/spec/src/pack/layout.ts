@@ -8,8 +8,14 @@ import { PACK_ONBOARD_SCRIPTS_DIR, PACK_TRIAGE_STDIN_FILE } from '@asf/api';
 export const PACK_MANIFEST_FILE = 'pack.yaml';
 export const PACK_AGENT_FILE = 'agents/implementer.md';
 export const PACK_SKILLS = ['triage', 'verify', 'interview', 'spec', 'onboard'] as const;
+/**
+ * v0.5: skills a pack may ship (`CorePack.skills.raise`). Read like the others when any file of
+ * the folder is present; absent, the pack has no such skill (the tool is gated by `tools`).
+ */
+export const PACK_OPTIONAL_SKILLS = ['raise'] as const;
 export type PackSkillName = (typeof PACK_SKILLS)[number];
-export const packSkillFile = (name: PackSkillName): string => `skills/${name}/SKILL.md`;
+export type PackOptionalSkillName = (typeof PACK_OPTIONAL_SKILLS)[number];
+export const packSkillFile = (name: PackSkillName | PackOptionalSkillName): string => `skills/${name}/SKILL.md`;
 
 export const PACK_KIT_FILES = {
   triage: 'kit/triage.md',

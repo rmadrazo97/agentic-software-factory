@@ -8,7 +8,7 @@ import { type EffectiveConfig, type LogEntryInput, type Run, ShaSchema, StoreCon
 import type { Pr, Repo, Review } from '@asf/seams';
 import type { ServiceContext } from '../context.js';
 import { startFix } from './fix.js';
-import { finishMerged, neverMerged, tryMerge } from './merge.js';
+import { finishMerged, neverMerged, reportAtMerge, tryMerge } from './merge.js';
 import { pollOnboarding } from './onboarding.js';
 import { ciChecks, ciState, NO_CHECKS_GRACE_MS, reviewAction } from './rules.js';
 import { ciWaitExpiry, errorName, runRow, SERVICE } from './steps.js';
@@ -84,7 +84,8 @@ async function pollRun(
     return;
   }
   if (pr.state === 'merged') {
-    await finishMerged(ctx, run, item, null);
+    // Merged by the owner on the forge (or a hooked merge retried): recorded, then reported once.
+    if (await finishMerged(ctx, run, item, null)) await reportAtMerge(ctx, { run, item, pr, repo, config });
     return;
   }
   if (expired) {

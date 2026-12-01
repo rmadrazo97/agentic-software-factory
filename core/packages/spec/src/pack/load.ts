@@ -17,6 +17,7 @@ import { parseYaml, splitFrontmatter } from '../parse.js';
 import { problem, tidy } from '../problems.js';
 import { resolveTree } from '../resolve.js';
 import { checkSubset } from '../subset.js';
+import { allowedToolsNarrow } from '../subset-table.js';
 import { readTree } from '../tree.js';
 import {
   PACK_AGENT_FILE,
@@ -24,6 +25,7 @@ import {
   PACK_KIT_FILES,
   PACK_MANIFEST_FILE,
   PACK_ONBOARD_SCRIPTS_DIR,
+  PACK_OPTIONAL_SKILLS,
   PACK_SCRIPT_MAX_BYTES,
   PACK_SCRIPTS_MAX,
   PACK_SESSION_COMPOSITION,
@@ -36,6 +38,7 @@ import {
   PACK_TRIAGE_STDIN_FILE,
   type PackKitPart,
   type PackKitSource,
+  type PackOptionalSkillName,
   type PackSkillName,
   packSkillFile,
 } from './layout.js';
@@ -123,7 +126,7 @@ function isRecord(v: unknown): v is Record<string, unknown> {
   return typeof v === 'object' && v !== null && !Array.isArray(v);
 }
 
-function readSkill(r: Reader, name: PackSkillName): string | null {
+function readSkill(r: Reader, name: PackSkillName | PackOptionalSkillName): string | null {
   const file = packSkillFile(name);
   const text = r.text(file, PACK_TEXT_MAX_BYTES);
   if (text === null) return null;
@@ -300,16 +303,20 @@ export function loadPack(i: LoadPackInput): PackLoadResult {
 
   const agent = tree.agents.get('implementer');
   let card: string | null = null;
+  // v0.5: the Agent's `spec.tools`, held to the subset table's narrowing (`raise` only).
+  let tools: string[] = [];
   if (!agent) {
     r.add('pack.missing-file', PACK_AGENT_FILE, null, 'the pack has no implementer agent', 'Add it.');
   } else {
-    if (((agent.parsed.value as Agent).spec.tools ?? []).length > 0) {
+    tools = [...((agent.parsed.value as Agent).spec.tools ?? [])];
+    const narrowed = allowedToolsNarrow({ value: tools, keys: [], docPath: ['spec', 'tools'], factory: null });
+    if (narrowed && 'refuse' in narrowed) {
       r.add(
         'pack.agent-tools',
         agent.path,
-        agent.parsed.locate(['spec', 'tools']),
-        'a pack agent names no tools',
-        'Remove spec.tools.',
+        agent.parsed.locate(['spec', 'tools', ...(narrowed.at ?? [])]),
+        `a pack agent's tools: ${narrowed.refuse}`,
+        narrowed.fix ?? 'Remove it.',
       );
     }
     if (r.text(PACK_AGENT_FILE, PACK_TEXT_MAX_BYTES) !== null) card = trimBlankLines(agent.body ?? '');
@@ -318,6 +325,14 @@ export function loadPack(i: LoadPackInput): PackLoadResult {
     PackSkillName,
     string | null
   >;
+  // An optional skill is read when any file of its folder is shipped, so a half-shipped folder is
+  // refused rather than skipped.
+  const optional = new Map<PackOptionalSkillName, string | null>(
+    PACK_OPTIONAL_SKILLS.filter((n) => [...present.keys()].some((k) => k.startsWith(`skills/${n}/`))).map((n) => [
+      n,
+      readSkill(r, n),
+    ]),
+  );
   const kit = readKit(r);
   const stdin = readStdin(r);
   const triagePrefix = readTriageStdin(r);
@@ -331,7 +346,8 @@ export function loadPack(i: LoadPackInput): PackLoadResult {
     stdin === null ||
     triagePrefix === null ||
     scripts === null ||
-    PACK_SKILLS.some((n) => skills[n] === null)
+    PACK_SKILLS.some((n) => skills[n] === null) ||
+    [...optional.values()].some((b) => b === null)
   ) {
     if (r.problems.length === 0) r.add('pack.empty', PACK_AGENT_FILE, null, 'the role card is empty', 'Write it.');
     return { ok: false, problems: tidy(r.problems) };
@@ -347,6 +363,7 @@ export function loadPack(i: LoadPackInput): PackLoadResult {
     (Object.keys(PACK_KIT_COMPOSITION) as StepKind[]).map((k) => [k, compose(PACK_KIT_COMPOSITION[k])]),
   ) as Record<StepKind, string>;
   const skill = (n: PackSkillName) => Object.freeze({ name: `core:${n}`, body: `${body(n)}\n` });
+  const raise = optional.get('raise');
 
   const policies = new Map(
     [...tree.policies].map(([name, m]) => [name, structuredClone(policySpecOf(m.parsed.value as Policy))]),
@@ -354,13 +371,21 @@ export function loadPack(i: LoadPackInput): PackLoadResult {
   const pack: CorePack = {
     name: 'core',
     version: versionOf(i),
-    agents: { implementer: Object.freeze({ name: 'core:implementer', card: `${card}\n` }) },
+    agents: {
+      implementer: Object.freeze({
+        name: 'core:implementer',
+        card: `${card}\n`,
+        // Set only when the Agent lists a tool, so a pack without one is the same value as before.
+        ...(tools.length > 0 ? { tools: Object.freeze([...new Set(tools)]) } : {}),
+      }),
+    },
     skills: Object.freeze({
       triage: skill('triage'),
       verify: skill('verify'),
       interview: skill('interview'),
       spec: skill('spec'),
       onboard: skill('onboard'),
+      ...(raise ? { raise: Object.freeze({ name: 'core:raise', body: `${raise}\n` }) } : {}),
     }),
     kitText: Object.freeze(kitText),
     stdin: Object.freeze({ ...stdin }),

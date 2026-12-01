@@ -75,7 +75,8 @@
       "id": "V5-3",
       "name": "MCP and harness",
       "wave": "B",
-      "status": "in-progress"
+      "status": "done",
+      "tests": 296
     },
     {
       "id": "V5-4",

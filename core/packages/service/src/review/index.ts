@@ -8,6 +8,7 @@ export {
   mergeTitle,
   neverMerged,
   recordMerged,
+  reportAtMerge,
   tryMerge,
 } from './merge.js';
 export { createReviewModule } from './module.js';
@@ -32,12 +33,16 @@ export {
 export { budgetLeftMs, publishReason } from './steps.js';
 export {
   decideTier,
+  type HeadJudgement,
   type HeadReview,
+  judgeHead,
   NOT_REVIEWED,
+  originOf,
   type PostedReview,
   parseReview,
   postReview,
   runVerifyStep,
   startVerify,
+  storeAutoMergeReport,
   type VerifyRequest,
 } from './verify.js';

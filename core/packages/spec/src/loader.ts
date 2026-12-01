@@ -34,12 +34,16 @@ function load(i: LoadInput): SpecResult {
 /**
  * v0.3 §3.5: the same as `load`, with the loaded core pack's policies (`loadPack(...).policies`)
  * combined under the floor rule, so the effective policy is the tightest of local and pack.
+ * v0.5: `agentTools`, the loaded pack's implementer tools (`PackAgent.tools`), sets
+ * `lane.agentTools`; absent, it is left out (none). `withPackAgentTools` does the same after `load`.
  */
-export function loadWithPack(i: LoadInput & { packPolicies: ReadonlyMap<string, PolicySpec> }): SpecResult {
+export function loadWithPack(
+  i: LoadInput & { packPolicies: ReadonlyMap<string, PolicySpec>; agentTools?: readonly string[] },
+): SpecResult {
   const report = validateFactory(
     i.files,
     { commit: i.commit, controlRepo: i.controlRepo },
-    { packPolicies: i.packPolicies },
+    { packPolicies: i.packPolicies, ...(i.agentTools ? { packAgentTools: i.agentTools } : {}) },
   );
   if (report.problems.length > 0 || !report.config) return { ok: false, problems: report.problems };
   return { ok: true, config: report.config };

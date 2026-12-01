@@ -7,6 +7,7 @@ import {
   GET_STEP_INPUT_TOOL,
   type McpFault,
   type McpRefusal,
+  type RaiseRefusal,
   type StepInput,
   StepInputSchema,
 } from '@asf/api';
@@ -15,7 +16,8 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import type { OAuthClientInformationMixed, OAuthTokens } from '@modelcontextprotocol/sdk/shared/auth.js';
 
-export type DoorRefusalCode = McpRefusal | McpFault | 'unknown-tool' | 'unknown';
+/** v0.5: a `raise` call may also be refused with a `RaiseRefusal` code (the sink's answer). */
+export type DoorRefusalCode = McpRefusal | McpFault | RaiseRefusal | 'unknown-tool' | 'unknown';
 
 /** A tool call's outcome: the value, the door's refusal, or the action's `ApiError` body. */
 export type ToolCallResult =

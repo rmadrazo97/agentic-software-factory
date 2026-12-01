@@ -9,7 +9,12 @@
 // spawns its children (§3.2) through `Programs.spawn`, before the run is recorded `done`: the
 // forge's merged state is the durable record, so a spawn that fails is retried on the next tick
 // (the poller finds the pull request merged and calls `finishMerged`), and `spawn` is idempotent.
+//
+// v0.5 (3.6, inv-43): the auto-merge report is made again at merge (`reportAtMerge`), after the
+// merge, from the facts it was taken on. Report only: the forge's merge is called from `tryMerge`
+// alone (inv-43, `merge-site.test.ts`), and only on the owner's approval of the head (`reviewAction`).
 import {
+  type EffectiveConfig,
   type LogEventData,
   maskLine,
   type Repo,
@@ -19,10 +24,13 @@ import {
   type WorkItem,
 } from '@asf/api';
 import { ForgeError, type Pr } from '@asf/seams';
-import type { ServiceContext } from '../context.js';
+import { type AutoMergeReport, notBuiltAutoMergeReport, type ServiceContext, type TierDecision } from '../context.js';
+import { joinReports } from '../gates/automerge.js';
 import { ProgramRefused } from '../program/index.js';
+import { readDiff } from './diff.js';
 import { type Check, ciState } from './rules.js';
 import { errorName, runRow, SERVICE } from './steps.js';
+import { judgeHead, originOf, storeAutoMergeReport } from './verify.js';
 
 type MergeCheck = LogEventData<'merge.decision'>['check'];
 
@@ -33,6 +41,8 @@ export interface MergeRequest {
   repo: Repo;
   /** The repo's own CI checks on the head (without `factory/verify`). */
   checks: readonly Check[];
+  /** v0.5: the applied config the merge was decided under (the at-merge report); absent: the current one. */
+  config?: EffectiveConfig;
 }
 
 /**
@@ -104,8 +114,75 @@ export async function tryMerge(
     await log(outcome.kind);
     return outcome.kind;
   }
-  if (!hooked) return 'merged';
-  return (await finishMerged(ctx, run, m.item, outcome.sha)) ? 'merged' : 'waiting';
+  // A hooked run whose hook failed is finished (and reported) by a later tick.
+  if (hooked && !(await finishMerged(ctx, run, m.item, outcome.sha))) return 'waiting';
+  await reportAtMerge(ctx, m);
+  return 'merged';
+}
+
+/** The run's stored tier as a floor for the at-merge report; none recorded reads as full review. */
+function storedTier(run: Run): TierDecision {
+  return run.tier === 'approve-merge'
+    ? { tier: 'approve-merge', reasons: [] }
+    : { tier: 'full-review', reasons: run.tier === null ? ['data-unavailable'] : [] };
+}
+
+/**
+ * v0.5 3.6: the auto-merge report at merge (`at: merge`), for a run pull request the owner's
+ * approval merged (by the service or by hand). It reads the head's checks and statuses again
+ * (`factory/verify` among them) and the diff, and judges them as at the tier, with the run's
+ * stored tier as a floor: the report never sees a lower tier than the one recorded. Unreadable
+ * facts add `data-unavailable`. Never throws: the merge is done whatever the report says.
+ */
+export async function reportAtMerge(
+  ctx: ServiceContext,
+  m: Pick<MergeRequest, 'run' | 'item' | 'pr' | 'repo' | 'config'>,
+): Promise<AutoMergeReport> {
+  let report: AutoMergeReport;
+  try {
+    report = await judgeAtMerge(ctx, m);
+  } catch (err) {
+    ctx.log.warn('automerge.merge_facts_failed', { runId: m.run.id, error: errorName(err) });
+    report = notBuiltAutoMergeReport();
+  }
+  await storeAutoMergeReport(ctx, m.run.id, report, 'merge');
+  return report;
+}
+
+async function judgeAtMerge(
+  ctx: ServiceContext,
+  m: Pick<MergeRequest, 'run' | 'item' | 'pr' | 'repo' | 'config'>,
+): Promise<AutoMergeReport> {
+  const config = m.config ?? ctx.factory.current();
+  if (!config) return notBuiltAutoMergeReport();
+  const unreadable: AutoMergeReport[] = [];
+  const checks = await ctx.forge.checks(m.repo, m.pr.headSha).catch(() => {
+    unreadable.push(notBuiltAutoMergeReport());
+    return [];
+  });
+  let truncated = true;
+  try {
+    const { gitDir } = await ctx.forge.mirror(m.repo);
+    ({ truncated } = await readDiff(gitDir, m.pr.baseSha, m.pr.headSha));
+  } catch {
+    unreadable.push(notBuiltAutoMergeReport());
+  }
+  const { autoMerge } = await judgeHead(
+    ctx,
+    {
+      app: m.run.app,
+      pr: m.pr,
+      repo: m.repo,
+      config,
+      route: m.item.route,
+      origin: originOf(m.item),
+      isRun: true,
+    },
+    checks,
+    truncated,
+    storedTier(m.run),
+  );
+  return joinReports([autoMerge, ...unreadable]);
 }
 
 /** Invariant 26 (v0.3 §3.4): a pull request of an onboarding run is merged by a person only. */

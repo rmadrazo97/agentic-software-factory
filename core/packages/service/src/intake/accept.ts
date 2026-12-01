@@ -7,6 +7,8 @@
 // them (`forbidden`). It takes routes Spec and Program, an onboarding estimate (§3.4 step 2: the
 // new repo's protected head, no hand-over) and a waiting run's changed-criteria version (§3.1
 // step 6: `resumeWithBrief`, the same run queued).
+// v0.5 3.1 step 5: an agent-raised item (no requester) is accepted the same way, by the owner on
+// the CLI only; the forge-verified login becomes its requester, once (inv-38).
 import {
   type AcceptHandover,
   AcceptHandoverSchema,
@@ -29,6 +31,7 @@ import {
 import { ForgeError } from '@asf/seams';
 import { type Caller, HandoverRefused, type HandoverStart, NotWired, type ServiceContext } from '../context.js';
 import { type BriefRefusalCheck, displayLine, refuseAccept, requestApp } from './common.js';
+import { isUnacceptedAgentItem, mayAccept } from './raised.js';
 
 /** The key and the command a refusal names (decision 24); the doors' full shape is `AcceptHandover`. */
 export interface AcceptHandOver {
@@ -36,6 +39,9 @@ export interface AcceptHandOver {
   /** The command that completes accept in the forge-authenticated CLI session. */
   command: string;
 }
+
+/** The hand-over title of an agent item nobody accepted yet (fixed service text). */
+export const AGENT_HANDOVER_TITLE = 'Raised by an agent: read the brief on the CLI before you accept';
 
 export function acceptHandOver(key: string): AcceptHandOver {
   return { key, command: acceptCommand(key) };
@@ -55,7 +61,9 @@ export async function buildAcceptHandover(ctx: ServiceContext, key: string): Pro
   }
   return AcceptHandoverSchema.parse({
     key: item.key,
-    title: displayLine(brief.body.title),
+    // inv-41: an unaccepted agent item's brief is read on the CLI's accept screen, by choice; the
+    // hand-over (posted by Slack, answered on MCP) carries a fixed title, never its brief's.
+    title: isUnacceptedAgentItem(item) ? AGENT_HANDOVER_TITLE : displayLine(brief.body.title),
     route: brief.body.route,
     criteria: brief.body.acceptance.length,
     questions: brief.body.questions.length,
@@ -135,7 +143,9 @@ export async function handleAccept(
   const owner = ctx.config.owner;
   const item = await ctx.store.getWorkItemByKey(input.key);
   if (!item) throw new ApiError('not-found', 'no such item');
-  if (caller.owner.id !== owner.id || item.requesterId !== owner.id) {
+  // v0.5 3.1 step 5: an agent item has no requester until this accept; the owner may accept it,
+  // and becomes its requester (once: the store keeps a requester that is set).
+  if (caller.owner.id !== owner.id || !mayAccept(item, owner.id)) {
     throw await refuse(ctx, caller, item.id, R.notOwner);
   }
 
@@ -193,7 +203,7 @@ export async function handleAccept(
     // onboarding run (§3.4 step 2): the new repo's protected head, never a session pull request.
     const start = onboarding
       ? await repoHead(ctx, target.repo)
-      : await resolveStart(ctx, caller, { id: item.id, key: item.key, app: item.app }, item.requesterId);
+      : await resolveStart(ctx, caller, { id: item.id, key: item.key, app: item.app }, owner.id);
     const run = newRunFields(ctx, {
       workItemId: item.id,
       app: item.app,
@@ -203,6 +213,8 @@ export async function handleAccept(
     const accepted = await ctx.store.tx(async (q) => {
       const r = await q.acceptBrief({
         ...accept,
+        // An agent item's requester is the forge-verified accepter (inv-38: only this CLI accept starts it).
+        ...(item.requesterId === null ? { acceptorLogin: user.login } : {}),
         run: { ...run, branch: `factory/${item.key}-pending` },
         actor: caller.actor,
         startFrom: start.startFrom,

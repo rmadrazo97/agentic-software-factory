@@ -22,7 +22,15 @@ import {
 } from '../context.js';
 import { ciChecks, ciState } from './rules.js';
 import { errorName } from './steps.js';
-import { type HeadReview, NOT_REVIEWED, parseReview, postReview, runVerifyStep, startVerify } from './verify.js';
+import {
+  type HeadReview,
+  NOT_REVIEWED,
+  originOf,
+  parseReview,
+  postReview,
+  runVerifyStep,
+  startVerify,
+} from './verify.js';
 
 export interface ReviewHeadInput {
   workItemId: string;
@@ -170,6 +178,8 @@ async function sessionFacts(
       brief: brief.body,
       budgetMs: config.runner.timeoutMinutes * 60_000,
       overlayProtected: SESSION_VERIFY_OVERLAY,
+      // A session head is never a run: its report always holds `not-a-run` (and is not stored).
+      origin: originOf(item),
     },
   };
 }

@@ -5,6 +5,9 @@
 // v0.3 §3.1, §3.4: `question` rows for runs parked on `answer` (the key, the count and the expiry;
 // never question text), `brief` rows also for a waiting run's changed-criteria version, and the
 // control-repo pull request of an onboarding run on its `run-pr` and `failed-run` rows.
+// v0.5 §5: `raised` rows (checked, undecided, public agent items; at most three) and the four
+// raised counts; an agent item nobody accepted is in no `brief` row, and in a `failed-triage` row
+// only when public and checked.
 // Every string is masked and capped here; rows the service cannot build are reported as missing
 // (`forgeUnavailable`), never as an empty list.
 import {
@@ -21,11 +24,13 @@ import {
   type TierReason,
   type WorkItem,
 } from '@asf/api';
+import type { RaisedNeedsYou } from '@asf/raise';
 import type { LaneReads, ServiceContext } from '../context.js';
 import { laneReads } from '../session/lane.js';
 import { branchUrl, displayLine, prUrl, repoOf } from './common.js';
 import { briefCandidates, type LaneRows, laneRows, postedBriefs } from './lane-rows.js';
 import { parseParkedQuestions } from './parked.js';
+import { isUnacceptedAgentItem, mayShowRow, raisedNeedsYou } from './raised.js';
 import { readSessionRows } from './session-rows.js';
 
 /** At most this many `brief` rows; `briefsTotal` counts them all. */
@@ -47,6 +52,8 @@ export async function handleNeedsYou(
   let unavailable = config === null; // no applied config: the app list (and so session rows) is unknown
 
   const briefs = await briefRows(ctx, app, now);
+  const raised = await raisedRows(ctx, app);
+  unavailable ||= raised === null;
   const questions = await questionRows(ctx, app, now);
   const runPrs = await runPrRows(ctx, app);
   const failed = await failedRunRows(ctx, app);
@@ -92,6 +99,7 @@ export async function handleNeedsYou(
   return {
     rows: [
       ...briefs.rows,
+      ...(raised?.rows ?? []),
       ...questions.rows,
       ...runPrs.rows,
       ...failed.rows,
@@ -103,7 +111,26 @@ export async function handleNeedsYou(
     openSessionPrs,
     sessionLane,
     forgeUnavailable: unavailable,
+    // Unreadable: the counts are absent (unknown), never zero; `forgeUnavailable` says rows are missing.
+    ...(raised
+      ? {
+          raisedTotal: raised.checkedTotal,
+          raisedUnverified: raised.unverified,
+          raisedPending: raised.pending,
+          raisedPrivate: raised.private,
+        }
+      : {}),
   };
+}
+
+/** v0.5: the `raised` rows and counts, or null when the items could not be read (missing, not empty). */
+async function raisedRows(ctx: ServiceContext, app: string | undefined): Promise<RaisedNeedsYou | null> {
+  try {
+    return await raisedNeedsYou(ctx, app);
+  } catch (e) {
+    ctx.log.warn('intake.needs-you.raised-unreadable', { error: e instanceof Error ? e.name : 'unknown' });
+    return null;
+  }
 }
 
 /** One app's forge rows and lane snapshot, from one shared read. Throws when either cannot be read. */
@@ -138,6 +165,8 @@ async function briefRows(
   }
   const all: Row<'brief'>[] = [];
   for (const item of items) {
+    // v0.5: an agent item nobody accepted is a `raised` row or a count, never its brief's title.
+    if (isUnacceptedAgentItem(item)) continue;
     const b = await ctx.store.getLatestBrief(item.id);
     if (b?.status !== 'draft' || b.expiresAt.getTime() <= now.getTime()) continue;
     all.push({
@@ -264,7 +293,9 @@ async function failedRunRows(
   for (const item of items) {
     const [run] = await ctx.store.listRuns({ workItemId: item.id, limit: 1 });
     if (!run) {
-      // A failed triage: nothing ran past it, so the request itself needs the owner again.
+      // A failed triage: nothing ran past it, so the request itself needs the owner again. An
+      // agent item is shown so only when public and checked (inv-40); otherwise it is in no row.
+      if (!mayShowRow(item)) continue;
       if (item.reason !== null) {
         rows.push({
           kind: 'failed-triage',

@@ -53,6 +53,41 @@ export async function freshDatabase(tag: string): Promise<TestDb> {
   };
 }
 
+/**
+ * A migrated template database: each `clone()` is a fresh database copied from it (much faster
+ * than migrating again), for suites whose every test needs an empty store.
+ */
+export async function templateDatabase(tag: string): Promise<{ clone(): Promise<TestDb>; drop(): Promise<void> }> {
+  const template = `asf_wp1_${tag}_tpl_${randomBytes(5).toString('hex')}`;
+  await withAdmin(urlFor('postgres'), (c) => c.query(`CREATE DATABASE ${template}`));
+  await migrate({ databaseUrl: urlFor(template) });
+  let n = 0;
+  return {
+    async clone() {
+      n += 1;
+      const name = `${template.replace('_tpl_', '_')}_${n}`;
+      await withAdmin(urlFor('postgres'), (c) => c.query(`CREATE DATABASE ${name} TEMPLATE ${template}`));
+      const url = urlFor(name);
+      const stores: Store[] = [];
+      return {
+        url,
+        async store() {
+          const st = await openStore({ databaseUrl: url, poolMax: 12 });
+          stores.push(st);
+          return st;
+        },
+        async drop() {
+          for (const st of stores) await st.close().catch(() => undefined);
+          await withAdmin(urlFor('postgres'), (c) => c.query(`DROP DATABASE IF EXISTS ${name} WITH (FORCE)`));
+        },
+      };
+    },
+    async drop() {
+      await withAdmin(urlFor('postgres'), (c) => c.query(`DROP DATABASE IF EXISTS ${template} WITH (FORCE)`));
+    },
+  };
+}
+
 export const OWNER = 4242;
 export const ACTOR: Actor = `owner:${OWNER}@cli`;
 export const SHA = 'a'.repeat(40);

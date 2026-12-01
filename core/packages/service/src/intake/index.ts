@@ -1,6 +1,8 @@
 // The intake module (WP-11; plan §14): `request`, the triage step, `accept`, `needsYou`, and the
 // expiry of drafts. v0.3 (V3-9): `answer` for parked questions; accept of Spec and Program briefs,
 // onboarding estimates and changed-criteria versions; the hand-over shape; `question` rows.
+// v0.5 (V5-8): agent-raised items: triage once evidence is set, accept by the owner on the CLI
+// (who becomes requester), `raised` rows and counts in `needsYou` (`raised.ts`).
 // Other modules are reached only through `ServiceContext` (context.ts).
 import type { Module } from '../context.js';
 import { handleAccept } from './accept.js';
@@ -12,6 +14,7 @@ import { triageNext } from './triage.js';
 
 export {
   type AcceptHandOver,
+  AGENT_HANDOVER_TITLE,
   acceptDoorCheck,
   acceptHandOver,
   buildAcceptHandover,
@@ -21,6 +24,15 @@ export { handleAnswer } from './answer.js';
 export { expireDrafts } from './expiry.js';
 export { handleNeedsYou, MAX_BRIEF_ROWS } from './needs-you.js';
 export { maskCapped, type ParkedAnswers, parseParkedQuestions, resolveAnswers } from './parked.js';
+export {
+  isAgentItem,
+  isUnacceptedAgentItem,
+  mayAccept,
+  mayShowRow,
+  mayTriage,
+  raisedNeedsYou,
+  raisedView,
+} from './raised.js';
 export { handleRequest } from './request.js';
 export { keyFromBranch, readSessionRows, sessionStates, sharedFiles } from './session-rows.js';
 export { TRIAGE_BUDGET_MS, type TriageOutcome, triageNext, triageOutcome } from './triage.js';
