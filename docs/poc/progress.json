@@ -138,7 +138,8 @@
       "id": "V8-13",
       "name": "Doors",
       "wave": "B",
-      "status": "in-progress"
+      "status": "done",
+      "tests": 688
     },
     {
       "id": "V8-14",
