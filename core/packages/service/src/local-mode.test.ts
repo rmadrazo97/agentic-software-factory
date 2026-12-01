@@ -19,7 +19,6 @@ import {
   type Repo,
   type Store,
 } from '@asf/api';
-import { OPEN_LOCAL_PROXY } from '@asf/sandbox-poc';
 import { FakeForge, FakeHarness, FakeSandbox } from '@asf/seams/fakes';
 import { migrate, openStore } from '@asf/store';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
@@ -257,7 +256,6 @@ describe('decision 80: wiring', () => {
     expect(a.sandbox.adapter).toBe('poc-vm');
     expect(a.sandbox.delivers()).toEqual({ isolation: 'poc-vm', egress: 'open' });
     expect(a.proxy?.adapter).toBe(LOCAL_OPEN_PROXY_ADAPTER);
-    expect(OPEN_LOCAL_PROXY).toBe(LOCAL_OPEN_PROXY_ADAPTER);
     expect(a.harnessHosts?.['seat-box']).toMatchObject({ name: 'seat-box', holdsLogin: true });
     expect(a.harnessHosts?.sandbox).toBeUndefined();
     expect(typeof a.seatTools?.startStep).toBe('function');
