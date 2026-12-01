@@ -147,6 +147,8 @@ interface Running {
   log: AccessLogLine[];
   exitCbs: (() => void)[];
   stopped: boolean;
+  /** Review fix S6: the lease ended; no secret is held and nothing that would carry one is forwarded. */
+  revoked: boolean;
 }
 
 type Target = { cls: HostClass; readHost: boolean };
@@ -203,6 +205,7 @@ export class NodeProxy implements EgressProxy {
       log: [],
       exitCbs: [],
       stopped: false,
+      revoked: false,
     };
     const host = this.opts.listenHost ?? '127.0.0.1';
     const sandbox = await this.listen(run, 'sandbox', host);
@@ -227,11 +230,24 @@ export class NodeProxy implements EgressProxy {
     if (
       !run ||
       run.stopped ||
+      run.revoked ||
       names.length === 0 ||
       names.some((n) => !Object.hasOwn(run.secrets, n) || !usable(secrets[n]))
     )
       throw new ProxyRefused([{ rule: EGRESS_PLAN_RULES.missingSecret, message: 'renew: unknown or unusable secret' }]);
     for (const n of names) run.secrets[n] = secrets[n] as string;
+  }
+
+  /**
+   * Review fix S6 (identity 9): the lease ended or lapsed. Every secret is dropped and every later
+   * request to the model host (metered or not) or an inject host is refused 403, nothing
+   * forwarded; the listeners stay, so a quarantined sandbox keeps its address. Idempotent.
+   */
+  async revoke(h: ProxyHandle): Promise<void> {
+    const run = this.running.get(h.id);
+    if (!run) return;
+    run.revoked = true;
+    for (const k of Object.keys(run.secrets)) delete run.secrets[k];
   }
 
   async stop(h: ProxyHandle): Promise<void> {
