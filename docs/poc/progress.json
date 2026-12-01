@@ -1,5 +1,5 @@
 {
-  "updated": "2026-12-01 14:20 UTC",
+  "updated": "2026-12-01 14:40 UTC",
   "current_rung": "v0.8",
   "rungs": [
     {
@@ -57,87 +57,88 @@
   "work_packages": [
     {
       "id": "V8-0",
-      "name": "Contracts (built ahead; integrating onto v0.7)",
+      "name": "Contracts + integration onto v0.7",
       "wave": "A",
-      "status": "in-progress"
+      "status": "done",
+      "tests": 5817
     },
     {
       "id": "V8-1",
       "name": "Store",
       "wave": "B",
-      "status": "todo"
+      "status": "in-progress"
     },
     {
       "id": "V8-2",
       "name": "Spec",
       "wave": "B",
-      "status": "todo"
+      "status": "in-progress"
     },
     {
       "id": "V8-3",
       "name": "Tracker adapter (built ahead)",
       "wave": "B",
-      "status": "todo"
+      "status": "in-progress"
     },
     {
       "id": "V8-4",
       "name": "Items and events",
       "wave": "B",
-      "status": "todo"
+      "status": "in-progress"
     },
     {
       "id": "V8-5",
       "name": "Heartbeat (built ahead)",
       "wave": "B",
-      "status": "todo"
+      "status": "in-progress"
     },
     {
       "id": "V8-6",
       "name": "Value and digest (built ahead)",
       "wave": "B",
-      "status": "todo"
+      "status": "in-progress"
     },
     {
       "id": "V8-7",
       "name": "Onboarding (built ahead)",
       "wave": "B",
-      "status": "todo"
+      "status": "in-progress"
     },
     {
       "id": "V8-8",
       "name": "People (built ahead)",
       "wave": "B",
-      "status": "todo"
+      "status": "in-progress"
     },
     {
       "id": "V8-9",
       "name": "Credentials and control",
       "wave": "B",
-      "status": "todo"
+      "status": "in-progress"
     },
     {
       "id": "V8-10",
       "name": "Replay (built ahead)",
       "wave": "B",
-      "status": "todo"
+      "status": "in-progress"
     },
     {
       "id": "V8-11",
       "name": "Operations (infra built ahead)",
       "wave": "B",
-      "status": "todo"
+      "status": "in-progress"
     },
     {
       "id": "V8-12",
       "name": "Kit (built ahead)",
       "wave": "B",
-      "status": "todo"
+      "status": "in-progress"
     },
     {
       "id": "V8-13",
       "name": "Doors",
       "wave": "B",
-      "status": "todo"
+      "status": "in-progress"
     },
     {
       "id": "V8-14",
@@ -927,12 +928,12 @@
   "ring0_release": "ffcd558 (v0.5)",
   "now": [
     {
-      "what": "v0.8 integration",
-      "detail": "Rebasing v0.8 wave A onto v0.7 and adding the five early-built v0.8 packages (people, replay, ops infra, kit, onboarding), so wave B can start when v0.7 closes."
+      "what": "v0.8 wave B (8 agents in parallel)",
+      "detail": "Store; Spec; Items and events; Value, digest and heartbeat; Credentials and control; Operations service; Doors (CLI, MCP, Slack); finishing the early-built packages (tracker, forge reads, people, replay, onboarding, kit)."
     }
   ],
   "next": [
-    "v0.8: finish integration onto v0.7, then wave B in parallel, wiring and e2e, review, fix, push to main",
+    "v0.8: wave C wiring and e2e, review, fix, push to main",
     "v1.x: merge the 11 early-built modules (settle 4 contract conflicts), contracts, wiring, review, push to main",
     "Morning report for the owner"
   ],
