@@ -3,6 +3,12 @@
 // forge's `merge` also takes the expected head, so a push in between refuses it. The run row is
 // locked across the merge, so a kill or expiry either lands first (nothing is merged) or waits
 // and finds the run done.
+//
+// v0.3, the merge hook: an onboarding pull request is never merged here (§3.4 step 5; the
+// poller sends those runs to `onboarding.ts` and this refuses them too). A Program run's merge
+// spawns its children (§3.2) through `Programs.spawn`, before the run is recorded `done`: the
+// forge's merged state is the durable record, so a spawn that fails is retried on the next tick
+// (the poller finds the pull request merged and calls `finishMerged`), and `spawn` is idempotent.
 import {
   type LogEventData,
   maskLine,
@@ -15,7 +21,7 @@ import {
 import { ForgeError, type Pr } from '@asf/seams';
 import type { ServiceContext } from '../context.js';
 import { type Check, ciState } from './rules.js';
-import { runRow, SERVICE } from './steps.js';
+import { errorName, runRow, SERVICE } from './steps.js';
 
 type MergeCheck = LogEventData<'merge.decision'>['check'];
 
@@ -67,31 +73,73 @@ export async function tryMerge(
     await log('not-mergeable');
     return 'not-mergeable';
   }
+  // Invariant 26: the service merges no onboarding pull request, whoever approved it.
+  if (neverMerged(m.item)) return 'waiting';
   const brief = await ctx.store.getBrief(run.briefId);
   if (!brief) return 'waiting';
   const title = mergeTitle(brief.body.title, m.item.key);
-  const outcome = await ctx.store.tx(async (q): Promise<'merged' | 'ended' | 'head-mismatch' | 'not-mergeable'> => {
+  const hooked = hasMergeHook(m.item);
+  type Outcome = { kind: 'merged'; sha: string } | { kind: 'ended' | 'head-mismatch' | 'not-mergeable' };
+  const outcome = await ctx.store.tx(async (q): Promise<Outcome> => {
     // m1: a kill or expiry that landed while the facts were read is seen here; one that lands
     // now waits on this lock, then finds the run done.
     const cur = await q.lockRun(run.id);
-    if (cur?.state !== 'waiting' || cur.waitKind !== 'review' || cur.headSha !== pr.headSha) return 'ended';
+    if (cur?.state !== 'waiting' || cur.waitKind !== 'review' || cur.headSha !== pr.headSha) return { kind: 'ended' };
     let sha: string;
     try {
       ({ sha } = await ctx.forge.merge(m.repo, pr.number, pr.headSha, title));
     } catch (err) {
-      if (err instanceof ForgeError && (err.code === 'head-mismatch' || err.code === 'not-mergeable')) return err.code;
+      if (err instanceof ForgeError && (err.code === 'head-mismatch' || err.code === 'not-mergeable')) {
+        return { kind: err.code };
+      }
       throw err;
     }
-    await recordMerged(q, run, m.item, sha);
-    return 'merged';
+    // A run with a merge hook is recorded after the hook, outside this lock (below).
+    if (!hooked) await recordMerged(q, run, m.item, sha);
+    return { kind: 'merged', sha };
   });
-  if (outcome === 'ended') return 'waiting';
-  if (outcome !== 'merged') await log(outcome);
-  return outcome;
+  if (outcome.kind === 'ended') return 'waiting';
+  if (outcome.kind !== 'merged') {
+    await log(outcome.kind);
+    return outcome.kind;
+  }
+  if (!hooked) return 'merged';
+  return (await finishMerged(ctx, run, m.item, outcome.sha)) ? 'merged' : 'waiting';
+}
+
+/** Invariant 26 (v0.3 §3.4): a pull request of an onboarding run is merged by a person only. */
+export function neverMerged(item: Pick<WorkItem, 'route'>): boolean {
+  return item.route === 'onboard';
+}
+
+/** Whether a merge of this item's run calls the merge hook first (v0.3 §3.2: a Program). */
+export function hasMergeHook(item: Pick<WorkItem, 'route'>): boolean {
+  return item.route === 'program';
+}
+
+/**
+ * The merge hook: a Program run's children (`Programs.spawn`, idempotent per run). False when it
+ * failed: the run is left waiting and the next tick tries again.
+ */
+async function runMergeHook(ctx: ServiceContext, run: Run, item: WorkItem): Promise<boolean> {
+  if (!hasMergeHook(item)) return true;
+  try {
+    const { keys } = await ctx.programs.spawn(run.id);
+    ctx.log.info('review.program_spawned', { runId: run.id, children: keys.length });
+    return true;
+  } catch (err) {
+    ctx.log.warn('review.spawn_failed', { runId: run.id, error: errorName(err) });
+    return false;
+  }
 }
 
 /** The merge row, item through `in_review` if needed, run `done`, item `merged`. Inside a `tx`. */
-async function recordMerged(q: StoreQueries, run: Run, item: WorkItem, mergeSha: string | null): Promise<void> {
+export async function recordMerged(
+  q: StoreQueries,
+  run: Run,
+  item: WorkItem,
+  mergeSha: string | null,
+): Promise<void> {
   await q.appendLog({
     ...runRow(run),
     event: 'merge.decision',
@@ -108,13 +156,17 @@ async function recordMerged(q: StoreQueries, run: Run, item: WorkItem, mergeSha:
   });
 }
 
-/** Run `done`, item `merged`, with the merge row, in one transaction. */
+/**
+ * A merged pull request: the merge hook first (v0.3), then run `done`, item `merged`, with the
+ * merge row, in one transaction. False when the hook failed and nothing was recorded.
+ */
 export async function finishMerged(
   ctx: ServiceContext,
   run: Run,
   item: WorkItem,
   mergeSha: string | null,
-): Promise<void> {
+): Promise<boolean> {
+  if (!(await runMergeHook(ctx, run, item))) return false;
   try {
     await ctx.store.tx((q) => recordMerged(q, run, item, mergeSha));
   } catch (err) {
@@ -122,4 +174,5 @@ export async function finishMerged(
     // The run ended (a kill) before the forge's merge was recorded: say so, never silently.
     ctx.log.error('merge.record_failed', { runId: run.id, code: err.code });
   }
+  return true;
 }
