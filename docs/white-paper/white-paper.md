@@ -1,14 +1,16 @@
 # The Governed Software Factory (working title)
 
-> Status: **v3.1 — final draft for the owner (10 points of view, compact edit; attended lane and decisions 48–54 added)** · 2026-11-30 · Name undecided.
+> Status: **v3.2 — final draft for the owner (10 points of view, compact edit; attended lane and decisions 48–54 added; section 6, agentic defence, added for decision 74)** · 2026-12-01 · Name undecided.
 > Design phase: nothing is built or tested. "We" is one person. No client already under GDPR yet. No vendor named here has reviewed this paper.
-> *Harness*: a vendor's agent program (Claude Code, Codex). *(spike)*: a claim awaiting a test. Bracketed numbers: section 10.
+> *Harness*: a vendor's agent program (Claude Code, Codex). *(spike)*: a claim awaiting a test. Bracketed numbers: section 11.
 
 ## 1. Abstract
 
 AI agents made writing code cheap, but not reviewing, securing or owning it. Small companies adopting them ad hoc get more pull requests than they can read, untested changes and uncapped model bills.
 
 We propose a small managed service that runs coding agents under fixed rules. Sandboxes hold no credentials. Fixed checks, not models, decide what merges. The client's code owners review, under a queue cap they can keep up with. The client holds the code, factory definition, run log and accounts, and can run it without us.
+
+Attackers now use AI to exploit flaws sooner after disclosure. Our thesis is that only agentic development can patch at that pace. So from its first version the factory watches dependencies and alerts and raises security fixes; people still decide what merges (section 6).
 
 ## 2. The problem
 
@@ -70,7 +72,37 @@ Safety comes from what an agent cannot reach, never from what a prompt asks [15]
 
 Masked brief text stays in the run log 30 days, and up to 30 more in nightly dumps. Traces hold no text and sit in the client's Langfuse account (US parent). We process staff names, emails, code-host handles and customer text in issues, and must notify within 72 hours of learning of a breach [20].
 
-## 6. Quality and proof
+## 6. Agentic defence
+
+**The problem for a client.** Attackers now use AI to turn published flaws into working attacks, and the time to patch is shrinking [29]:
+
+| Signal | Number |
+|---|---|
+| Median time from CVE publication to confirmed exploitation | 120 days in 2025; 80 days in the first half of 2026 (VulnCheck, via CSO Online) |
+| New CVEs a month | 5,045 in January 2026; 10,740 in August 2026 (CSO Online) |
+| Zero-days exploited in the wild | 90 in 2025 (Google Threat Intelligence Group) |
+| Patching AI-found bugs | About two weeks per high or critical bug; 75 of 530 disclosed open-source bugs patched at the time of the report (Anthropic, self-reported) |
+
+Defenders have the same tools. In DARPA's AI Cyber Challenge, the finalists' systems found 86% of planted bugs and patched 68%, at about 45 minutes and $152 per task. Google says its Big Sleep agent found an SQLite flaw known only to attackers, and it was fixed before it was exploited [29]. Some of these sources were read only in summary.
+
+**Our thesis.** A team patching by hand cannot keep pace with attackers who use AI. Only agentic development that finds, fixes and patches at the same speed and scale, live and on demand, can. A software factory does that work under tiers that people control. This is the owner's reading of the evidence; nothing is built or measured yet.
+
+**What the first version (v0.8) adds** [29]:
+
+| Part | Rule |
+|---|---|
+| Security fast lane | Security fixes do not wait behind routine work |
+| Dependency watch | Daily, each app's dependencies checked against public advisories (OSV, GitHub) |
+| Alerts | An alert with fixed fields wakes an agent; it triages and raises at most one request. Brought forward from v1.x |
+| Private raises | A security finding is a `private` request, seen only by Ship-level members; a person is paged [17] |
+| Security pack | An add-on, brought forward from v1.x: a scheduled lane that raises private requests, and a monitor for third-party browser scripts [15] |
+| Log watch | Optional, per app, off by default. The client's own monitoring sends fixed-field alerts to the client's webhook path. The agent never reads raw logs |
+
+**People decide merges.** Section 7's tiers apply unchanged. Only a low-risk tier the client has switched on merges without a click. A fix an agent raised itself never merges alone [17]. Everything else waits for a client code owner. No run gets production credentials. Our response terms do not change: no 24/7, no production on-call.
+
+**Later, on a named need:** log watch beyond fixed-field alerts from one app, and a dedicated vulnerability-hunting system like the AIxCC finalists', which are open source but not light to run [29].
+
+## 7. Quality and proof
 
 | Control | Rule |
 |---|---|
@@ -89,7 +121,7 @@ Masked brief text stays in the run log 30 days, and up to 30 more in nightly dum
 
 Week 12 can only count against us. We say before the sale that a solo founder or a team with no history should expect "cannot tell"; some buyers will not accept that. The client can leave in any month, whatever the verdict.
 
-## 7. What we sell and what it costs
+## 8. What we sell and what it costs
 
 For existing codebases. Prices are USD **starting points that the pilots tune** [26].
 
@@ -116,7 +148,7 @@ The fee buys a person who writes your merge policy with you, keeps the factory u
 - **Month to month.** A price change gets one billing cycle's notice; none inside a pilot. The first three clients get 25% off for 12 weeks in return for data and a reference.
 - **Response.** We acknowledge a factory fault within two working days, outside at most four closure weeks a year, announced 14 days ahead. Late: a 5% credit per day, capped at 25%. No resolution time, no 24/7, no production on-call.
 
-## 8. Who it is for, and who it is not for
+## 9. Who it is for, and who it is not for
 
 **For,** in this order: tech-native small teams that use AI tools daily and lack the gates; then non-technical founders with an AI-built app (Rescue, then Operate), one such client as a pilot.
 
@@ -124,7 +156,7 @@ Demand is unproven. Agencies (Redwerk, Slopfix) already sell cleanup of AI-built
 
 **Not for (today):** clients already under GDPR, or any high-risk use under the EU AI Act, until counsel has answered [20]; teams needing 24/7 response, production on-call, a code host other than GitHub, or SSO or cloud model providers on day one; anyone wanting no human in the loop or a promised speed multiplier; enterprises.
 
-## 9. Limits and open questions
+## 10. Limits and open questions
 
 - **Nothing is built;** there is no client evidence. Prices and thresholds are hypotheses [26]. Two decide the business. *Buyers pay:* 3 of 10 qualified conversations buy the assessment and at least 2 continue (after 10 conversations or 6 weeks). *The fee covers our time:* fee per day of our work at or above a contractor benchmark, reviews inside the agreed window (weeks 12 and 24).
 - **Solo operator.** At most two pilots at once: two Evolve slots at 25% off are $5,250 a month. When to hire is undecided. Factory updates stop when we stop; the client's runs and deploys continue; a broken factory queues work and stops [19].
@@ -135,7 +167,7 @@ Demand is unproven. Agencies (Redwerk, Slopfix) already sell cleanup of AI-built
 - **Design gap, operating work.** The designs price "fixed operating work" apart from the fee without defining it; a proposal must list it before a client signs.
 - **Design gap, cap bands.** The cost design's size bands overlap at 5 people and set no cap for 31–49.
 
-## 10. References
+## 11. References
 
 Paths are relative to the repository root. S-IDs are entries in `research/sources/`.
 
@@ -167,3 +199,4 @@ Paths are relative to the repository root. S-IDs are entries in `research/source
 26. Market, prices, demand and calibration: `docs/business/README.md` (decisions 42–46; §2 demand signals [S-529]; §4 hypotheses H1 and H3); `docs/decisions/README.md` (Round 7, P1–P17; Round 10, decision 49); `research/findings/F-027-business-first-proposal.md`.
 27. Service competitors: `research/sources/articles/market-vibe-code-cleanup-register-and-upwork-q3-2026.md` [S-536].
 28. Attended lane: `docs/attended-lane/README.md`; `research/findings/F-029-attended-lane.md` [S-565, S-571, S-591]; decision 48.
+29. Agentic defence: `docs/decisions/README.md` (decision 74; decision 68 for auto-merge); `docs/security/README.md` (Proactive defence); research question Q28; `research/findings/F-015-security-and-isolation.md`; source records `research/sources/articles/isolate-ai-found-vulns-aixcc-big-sleep-and-exploit-timelines.md` [S-344] and `research/sources/articles/isolate-anthropic-project-glasswing-and-patch-bottleneck.md` [S-343].

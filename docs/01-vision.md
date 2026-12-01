@@ -1,9 +1,9 @@
 # Phase 1 — Vision & Positioning
 
-> Status: **v1 — 2026-11-30** · Section numbers are kept from the draft, because other designs cite them (§5, §8, §9, §11) · Decisions: [ADR-0001](adr/0001-two-delivery-models.md) to [ADR-0005](adr/0005-framework-values.md), the [values](values/README.md) and the [decision log](decisions/README.md) (decisions 1–47, Round 7 owner answers) · Evidence: [F-001](../research/findings/F-001-factory-synthesis.md), [F-027](../research/findings/F-027-business-first-proposal.md) · Every price is a starting point that the pilots tune ([business](business/README.md) §4)
+> Status: **v1.1 — 2026-12-01** (§12 Agentic defence added, decision 74) · Section numbers are kept from the draft, because other designs cite them (§5, §8, §9, §11) · Decisions: [ADR-0001](adr/0001-two-delivery-models.md) to [ADR-0005](adr/0005-framework-values.md), the [values](values/README.md) and the [decision log](decisions/README.md) (decisions 1–47 and 74, Round 7 owner answers) · Evidence: [F-001](../research/findings/F-001-factory-synthesis.md), [F-027](../research/findings/F-027-business-first-proposal.md) · Every price is a starting point that the pilots tune ([business](business/README.md) §4)
 
 ## Summary
-We sell software delivery and maintenance as an operation: governed, run for the client, across tools, sized to the client's reviewers. Agents do the work inside fixed bounds. Every change arrives with evidence from an executed run, and nothing merges alone unless the client has merged a Policy that says so. The client holds the code, the factory definition, the run log and every account, and can stop, keep or move its factory without us. We start with a proof of concept on the owner's own repos, then launch on existing codebases: a paid assessment, then Evolve and Operate at fixed monthly fees. We lead with tech-native small teams.
+We sell software delivery and maintenance as an operation: governed, run for the client, across tools, sized to the client's reviewers. Agents do the work inside fixed bounds. Every change arrives with evidence from an executed run, and nothing merges alone unless the client has merged a Policy that says so. The client holds the code, the factory definition, the run log and every account, and can stop, keep or move its factory without us. We start with a proof of concept on the owner's own repos, then launch on existing codebases: a paid assessment, then Evolve and Operate at fixed monthly fees. We lead with tech-native small teams. Attackers now use AI to exploit flaws faster, so from the first version the factory also watches for flaws and patches them at agent speed, while people decide what merges (§12).
 
 ## 1. Framing (decided)
 
@@ -39,6 +39,7 @@ We segment by AI maturity, not by headcount. We are compared with a contractor o
 - **Governed.** People own intent, architecture and the rules for what merges. Agents own execution.
 - **Checkable.** Every claim is one the buyer can verify: evidence on each change, `.factory/` in the client's git, the run log in the client's cloud account.
 - **Owned by the client.** See §7.
+- **Defended at agent speed.** The factory aims to find and patch flaws at the speed attackers now exploit them, inside the same tiers (§12).
 
 **The values in one line:** a thin, safe factory that anyone in the company can use with their own tools, and that the client can keep or leave ([nine values](values/README.md), ADR-0005).
 
@@ -150,3 +151,35 @@ Only what the [decision log](decisions/README.md#open-for-the-owner) still lists
 | C6 | The liability cap, and whether to offer a higher IP cap | Deferred at this early stage |
 | K4a | Whether passing model usage through counts as resale; a written answer from Anthropic on a person's "own work" on a seat | Skipped for now. The written question is recommended and is the owner's choice |
 | K5 | Additional Terms, the process warranty and remedy, governing law | Skipped at this early stage |
+
+## 12. Agentic defence
+
+Decided by the owner on 2026-12-01 ([decision 74](decisions/README.md)). Evidence: Q28, [F-015](../research/findings/F-015-security-and-isolation.md), S-344 and S-343.
+
+**Why it matters to a client.** Attackers now use AI to turn published flaws into working attacks. The time a small team has to patch is shrinking, and the number of flaws is growing.
+
+| Signal | Number | Source |
+|---|---|---|
+| Median time from CVE publication to confirmed exploitation | 120 days (2025), 80 days (first half of 2026) | VulnCheck, via CSO Online [S-344] |
+| New CVEs a month | 5,045 (January 2026), 10,740 (August 2026) | CSO Online [S-344] |
+| Zero-days exploited in the wild | 90 in 2025 | Google Threat Intelligence Group [S-344] |
+| Patching AI-found bugs | About two weeks per high or critical bug; 75 of 530 disclosed open-source bugs patched at the time of the report | Anthropic, self-reported [S-343] |
+
+The same tools work for defenders. In DARPA's AI Cyber Challenge, the finalists' systems found 86% of planted bugs and patched 68%, at about 45 minutes and $152 per task [S-344]. Google says its Big Sleep agent found an SQLite flaw known only to attackers, and it was fixed before it was exploited [S-344].
+
+**The thesis (owner).** Nobody patching by hand keeps pace with attackers who use AI. The answer is agentic development that finds, fixes and patches at the same speed and scale, live and on demand, while people control what merges through tiers. A software factory is built for that. This is a reading of the evidence, not a result: nothing is built or measured yet.
+
+**What the factory does.** All of it is in the first version (v0.8). Designs: [security](security/README.md), [agent requests](agent-requests/README.md), [plan v0.8](poc/plan-v0.8.md) (to be revised for decision 74).
+
+| Part | What it does |
+|---|---|
+| Security fast lane | Security fixes do not wait behind routine work |
+| Dependency watch | Daily, checks each app's dependencies against public advisories (OSV, GitHub) |
+| Alerts | The `alert` trigger, brought forward from v1.x: an alert with fixed fields wakes an agent, which triages it and raises at most one request |
+| Private raises | A security finding is a `private` request: only Ship-level members see it, and a person is paged |
+| Security pack | Brought forward from v1.x: a scheduled lane that raises private requests, and the browser-script monitor. An add-on, not a default |
+| Log watch | Optional, per app, off by default. The client's own monitoring sends fixed-field alerts to `/v1/hooks/*`. The agent never reads raw logs |
+
+**People decide merges.** Tiers still apply. Only a low-risk tier the client has switched on merges without a click ([decision 68](decisions/README.md)). A fix that an agent raised itself never merges alone. Everything else waits for a client code owner. No run gets production credentials, and our response terms (§5) do not change: no 24/7, no production on-call.
+
+**Later, on a named need.** Log watch richer than fixed-field alerts from one app. A dedicated vulnerability-hunting system like the AIxCC finalists': they are open source, but not light to run [S-344].

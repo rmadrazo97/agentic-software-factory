@@ -92,12 +92,13 @@ describe('the takeover marker (v0.2 review M1 under OAuth; request V3-7 coordina
     expect(TAKEOVER_STATES).toEqual(['failed', 'cancelled']);
   });
 
-  it('the session.takeover event carries the owner and expiry only', () => {
+  it('the session.takeover event carries the expiry only (v0.8: the owner is the opaque actor, no forge ID)', () => {
+    const actor = 'person:00000000-0000-4000-8000-000000000007@cli';
     const entry = (data: unknown) =>
-      parseLogEntry({ ...base, ...ids, event: 'session.takeover', actor: 'owner:7@cli', data } as never);
-    expect(() => entry({ ownerId: 7, expiresAt: '2026-12-01T12:30:00.000Z' })).not.toThrow();
-    expect(() => entry({ ownerId: 7, expiresAt: '2026-12-01T12:30:00.000Z', token: 'x' })).toThrow();
-    expect(() => entry({ ownerId: 0, expiresAt: '2026-12-01T12:30:00.000Z' })).toThrow();
+      parseLogEntry({ ...base, ...ids, event: 'session.takeover', actor, data } as never);
+    expect(() => entry({ expiresAt: '2026-12-01T12:30:00.000Z' })).not.toThrow();
+    expect(() => entry({ expiresAt: '2026-12-01T12:30:00.000Z', token: 'x' })).toThrow();
+    expect(() => entry({ ownerId: 7, expiresAt: '2026-12-01T12:30:00.000Z' })).toThrow();
   });
 });
 
