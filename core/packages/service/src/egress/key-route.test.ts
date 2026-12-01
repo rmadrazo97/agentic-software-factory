@@ -154,3 +154,28 @@ describe('the MCP door from the microVM (3.5, inv-69)', () => {
     expect(rules({ route: seat, mcp: DOOR })).toContain(EGRESS_PLAN_RULES.badMcpRule);
   });
 });
+
+// v0.8 (3.1): the registry's `model` entry is v0.7's `modelKey.file`; it must be bound like the rule.
+describe('the registry `model` entry (v0.8 3.1)', () => {
+  const model = (host: string, methods: ('GET' | 'POST')[] = ['POST']) => ({
+    name: 'model',
+    file: '/run/secrets/model',
+    host,
+    methods,
+    pathPrefixes: ['/v1/'],
+    header: 'x-api-key',
+    owner: 'platform-team',
+    rotatesOn: 'on-departure',
+    production: false as const,
+  });
+
+  it('bound to the rule’s host and POST: the plan is as before; elsewhere: refused', () => {
+    expect(plan({ deploy: { ...DEPLOY, credentials: [model(FAKE_MODEL_HOST)] } }).model).toEqual(KEY.model);
+    for (const bad of [model('api.other.example'), model(FAKE_MODEL_HOST, ['GET'])]) {
+      const p = planEgress(req({ deploy: { ...DEPLOY, credentials: [bad] } }));
+      expect(Array.isArray(p) && p.map((r) => r.message.split(':')[0])).toEqual([
+        EGRESS_SERVICE_RULES.modelCredentialBinding,
+      ]);
+    }
+  });
+});

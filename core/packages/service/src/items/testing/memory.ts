@@ -60,15 +60,15 @@ export class MemoryItems implements PollStore, EventsStore, ExportStore {
     this.log.push({ ...e, id: this.seq, at: new Date() } as RunLogEntry);
     return this.seq;
   }
-  async digestRows(i: { from: Date; to: Date; events?: readonly LogEventName[]; limit?: number }): Promise<RunLogEntry[]> {
+  async digestRows(i: {
+    from: Date;
+    to: Date;
+    events?: readonly LogEventName[];
+    limit?: number;
+  }): Promise<RunLogEntry[]> {
     return this.log.filter((r) => !i.events || i.events.includes(r.event)).slice(0, i.limit ?? 50_000);
   }
-  async insertDraftBrief(i: {
-    workItemId: string;
-    body: DraftBrief;
-    sha256: string;
-    expiresAt: Date;
-  }): Promise<Brief> {
+  async insertDraftBrief(i: { workItemId: string; body: DraftBrief; sha256: string; expiresAt: Date }): Promise<Brief> {
     this.drafts.push({ workItemId: i.workItemId, body: i.body, sha256: i.sha256 });
     return { id: `brief-${this.drafts.length}`, workItemId: i.workItemId, version: 1 } as unknown as Brief;
   }
@@ -104,6 +104,9 @@ export class TablePeople implements Pick<People, 'authorize'> {
     if (this.down) return { ok: false as const, rule: 'level-unreadable' as const };
     const level = this.levels[forgeId];
     if (!level) return { ok: false as const, rule: 'not-a-member' as const };
-    return { ok: true as const, person: { opaqueId: `11111111-1111-4111-8111-${String(forgeId).padStart(12, '0')}`, level } };
+    return {
+      ok: true as const,
+      person: { opaqueId: `11111111-1111-4111-8111-${String(forgeId).padStart(12, '0')}`, level },
+    };
   }
 }

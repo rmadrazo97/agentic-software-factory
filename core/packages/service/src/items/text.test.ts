@@ -53,7 +53,10 @@ describe('triageTextOf', () => {
 
   it('title and body, masked', async () => {
     const t = new FakeTracker();
-    const key = t.fileAs({ kind: 'person', forgeId: 7 }, { title: 'Fix login', body: 'token ghp_abcdefghijklmnopqrstuvwxyz0123456789' });
+    const key = t.fileAs(
+      { kind: 'person', forgeId: 7 },
+      { title: 'Fix login', body: 'token ghp_abcdefghijklmnopqrstuvwxyz0123456789' },
+    );
     const r = await triageTextOf(ctx(t), key);
     expect(r.ok).toBe(true);
     if (!r.ok) return;

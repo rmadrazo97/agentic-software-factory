@@ -53,7 +53,15 @@ describe('exportOpenItems', () => {
       item('ASF-6', 'queued', { raise: { private: true } as WorkItem['raise'] }),
       item('ASF-7', 'running'),
     );
-    const brief2 = { body: { route: 'brief', title: 'Fix the footer', intent: 'Footer overlaps.', acceptance: ['No overlap'], questions: [] } };
+    const brief2 = {
+      body: {
+        route: 'brief',
+        title: 'Fix the footer',
+        intent: 'Footer overlaps.',
+        acceptance: ['No overlap'],
+        questions: [],
+      },
+    };
     s.store.briefs.set(s.store.items[1]?.id as string, brief2 as unknown as Brief);
     const r = await exportOpenItems(s, s.mapItem);
     expect(r.moved).toEqual([

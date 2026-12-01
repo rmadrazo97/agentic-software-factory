@@ -3,8 +3,10 @@
 // `<prefix>-<n>`; the tracker ID, the gate, the event kind and the requester are one-way; a tracker
 // item needs no forge ID; replay runs have no item, brief or branch, and other runs keep all three;
 // replay tables are insert-only; the blockers and the actor form gain v0.8's codes; factory_state
-// gains its operations facts. Needs Postgres (DATABASE_URL, or
-// `scripts/dev-pg.sh run -- pnpm --filter @asf/store test`). V8-1 owns this file after wave A.
+// gains its operations facts. V8-1: the opaque-ID rewrite over a v0.7 run log (actors and the four
+// person fields; outsiders keep no forge ID and get no link row; the append-only trigger is back on
+// after it), and a replay run against v0.7's `runs_spend_note_seat` and meter triggers. Needs Postgres
+// (DATABASE_URL, or `scripts/dev-pg.sh run -- pnpm --filter @asf/store test`).
 import { execFile } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { readdirSync, readFileSync } from 'node:fs';
@@ -188,6 +190,118 @@ describe.skipIf(!baseUrl)('launch migration', () => {
       });
     });
   }, 60_000);
+
+  it('rewrites every forge ID in the v0.7 run log to an opaque ID, once, and leaves the log append-only', async () => {
+    const before = migrationFiles().length - 1;
+    const old = await freshDatabase();
+    await migrate(old, before);
+    const OWNER = 4242;
+    const STRANGER = 777;
+    const seeded = await withClient(old, async (c) => {
+      const r = await personRun(c, OWNER);
+      const row = async (event: string, actor: string, data: object, runId: string | null = r.run) =>
+        (
+          await one<{ id: string }>(
+            c,
+            `INSERT INTO run_log (work_item_id, run_id, event, decision, actor, data) VALUES ($1, $2, $3, 'ok', $4, $5) RETURNING id`,
+            [r.item, runId, event, actor, JSON.stringify(data)],
+          )
+        ).id;
+      return {
+        ...r,
+        created: await row('item.created', `owner:${OWNER}@cli`, { key: 'ASF-1', app: 'my-app', requesterId: OWNER }, null),
+        accepted: await row('brief.accepted', `owner:${OWNER}@slack`, {
+          briefId: r.brief,
+          version: 1,
+          sha256: 'b'.repeat(64),
+          acceptorId: OWNER,
+        }),
+        takeover: await row('session.takeover', `owner:${OWNER}@cli`, {
+          ownerId: OWNER,
+          expiresAt: '2026-12-01T00:00:00.000Z',
+        }),
+        ownReview: await row('review.received', `forge:${OWNER}`, { reviewId: 1 }),
+        strangerReview: await row('review.received', `forge:${STRANGER}`, { reviewId: 2 }),
+        refusedStranger: await row('request.refused', 'service', { requesterId: STRANGER, check: 'not-owner' }, null),
+        refusedOwner: await row('request.refused', `owner:${OWNER}@mcp`, { requesterId: OWNER, check: 'unknown-app' }, null),
+        refusedAnon: await row('request.refused', 'service', { requesterId: null, check: 'not-owner' }, null),
+        plain: await row('run.claimed', 'service', { workerId: 'w-1' }),
+        count: Number((await one<{ n: string }>(c, 'SELECT count(*) AS n FROM run_log')).n),
+      };
+    });
+    await migrate(old);
+    await withClient(old, async (c) => {
+      const people = await c.query<{ opaque_id: string; forge_id: string }>('SELECT opaque_id, forge_id FROM person_ids');
+      expect(people.rows.map((p) => Number(p.forge_id))).toEqual([OWNER]);
+      const o = people.rows[0]?.opaque_id as string;
+      const at = async (id: string) =>
+        one<{ actor: string; data: Record<string, unknown> }>(c, 'SELECT actor, data FROM run_log WHERE id = $1', [id]);
+      expect(await at(seeded.created)).toEqual({
+        actor: `person:${o}@cli`,
+        data: { key: 'ASF-1', app: 'my-app', requesterId: o },
+      });
+      expect(await at(seeded.accepted)).toMatchObject({ actor: `person:${o}@slack`, data: { acceptorId: o, version: 1 } });
+      expect(await at(seeded.takeover)).toMatchObject({ actor: `person:${o}@cli`, data: { ownerId: o } });
+      expect(await at(seeded.ownReview)).toEqual({ actor: `person:${o}`, data: { reviewId: 1 } });
+      // An outsider keeps no forge ID and gets no link row.
+      expect(await at(seeded.strangerReview)).toEqual({ actor: 'service', data: { reviewId: 2 } });
+      expect(await at(seeded.refusedStranger)).toEqual({
+        actor: 'service',
+        data: { requesterId: null, check: 'not-owner' },
+      });
+      expect(await at(seeded.refusedOwner)).toEqual({
+        actor: `person:${o}@mcp`,
+        data: { requesterId: o, check: 'unknown-app' },
+      });
+      expect(await at(seeded.refusedAnon)).toEqual({ actor: 'service', data: { requesterId: null, check: 'not-owner' } });
+      expect(await at(seeded.plain)).toEqual({ actor: 'service', data: { workerId: 'w-1' } });
+      // No forge ID is left in any actor or person field; nothing was added or removed.
+      const left = await c.query(
+        `SELECT id FROM run_log WHERE actor ~ '^(owner|forge):'
+           OR jsonb_typeof(data -> 'requesterId') = 'number' OR jsonb_typeof(data -> 'acceptorId') = 'number'
+           OR jsonb_typeof(data -> 'ownerId') = 'number'`,
+      );
+      expect(left.rows).toEqual([]);
+      expect(Number((await one<{ n: string }>(c, 'SELECT count(*) AS n FROM run_log')).n)).toBe(seeded.count);
+      expect(await codeOf(c.query(`UPDATE run_log SET actor = 'service' WHERE id = $1`, [seeded.plain]))).toBe('42501');
+      expect(await codeOf(c.query('DELETE FROM run_log WHERE id = $1', [seeded.plain]))).toBe('42501');
+      // The temporary helpers are gone with the migration's session.
+      const helpers = await c.query(`SELECT proname FROM pg_proc WHERE proname LIKE 'launch_%'`);
+      expect(helpers.rows).toEqual([]);
+      // The item's requester and the log name the same opaque ID.
+      expect(await one(c, 'SELECT requester FROM work_items WHERE id = $1', [seeded.item])).toEqual({ requester: o });
+    });
+  }, 60_000);
+
+  it('a replay run keeps v0.7 key-route rules: seat has its spend note and no meter; route and meter are fixed', async () => {
+    const set = 'd'.repeat(64);
+    const insert = (route: string, note: string | null, n: 1 | 2 | 3, meter = '') =>
+      `INSERT INTO runs (app, lane, agent, trigger, state, route, spend_note, isolation_delivered, egress_delivered,
+         harness_type, harness_version, model_tier, model_id, factory_commit, app_commit, start_class, replay_set_id,
+         replay_plan_run_id${meter ? ', meter_mode, budget_usd' : ''})
+       VALUES ('my-app', 'development', 'core:implementer', 'replay', 'running', '${route}', ${note === null ? 'NULL' : `'${note}'`},
+         'vm', 'none', 'claude-code', '2.1.3', 'tier/coding-mid', 'claude-sonnet-4-5', '${SHA}', '${SHA}', 'background',
+         '${set}', '${planRun(n, set)}'${meter ? `, '${meter}', 2.5` : ''}) RETURNING id`;
+    await withClient(url, async (c) => {
+      await c.query(
+        `INSERT INTO replay_sets (id, runner, incumbent, fixed_at, plan) VALUES ($1, 'next', 'default', now(), $2)`,
+        [set, planJson(set)],
+      );
+      expect(await codeOf(c.query(insert('seat', null, 1)))).toBe('23514');
+      expect(await codeOf(c.query(insert('anthropic-api', 'seat, uncounted', 1)))).toBe('23514');
+      expect(await codeOf(c.query(insert('seat', 'seat, uncounted', 1, 'usage')))).toBe('23514');
+      const seat = await one<{ id: string }>(c, insert('seat', 'seat, uncounted', 1));
+      const key = await one<{ id: string }>(c, insert('anthropic-api', null, 2, 'usage'));
+      expect(await codeOf(c.query(`UPDATE runs SET route = 'openrouter' WHERE id = $1`, [key.id]))).toBe('23514');
+      expect(await codeOf(c.query(`UPDATE runs SET start_class = 'alert' WHERE id = $1`, [key.id]))).toBe('23514');
+      expect(await codeOf(c.query('UPDATE runs SET budget_usd = 9 WHERE id = $1', [key.id]))).toBe('23514');
+      expect(await codeOf(c.query(`UPDATE runs SET meter_mode = 'count', call_cap = 3 WHERE id = $1`, [seat.id]))).toBe(
+        '23514',
+      );
+      // A count-mode replay run needs its call cap, as a live one does.
+      expect(await codeOf(c.query(insert('openrouter', null, 3, 'count')))).toBe('23514');
+    });
+  });
 
   it('keys are <prefix>-<n>: GH-7 and ASF-7 pass, #7 and lower case fail', async () => {
     await withClient(url, async (c) => {

@@ -229,7 +229,14 @@ describe('inv-81: event items from fixed fields only', () => {
 
 describe('eventFieldsOf and eventDraftBrief', () => {
   const wakeups: SreWakeup[] = [
-    { kind: 'ci-failure', app: 'web', dedupKey: `ci-failure:web:${SHA}`, headSha: SHA, checkRunId: 5, conclusion: 'failure' },
+    {
+      kind: 'ci-failure',
+      app: 'web',
+      dedupKey: `ci-failure:web:${SHA}`,
+      headSha: SHA,
+      checkRunId: 5,
+      conclusion: 'failure',
+    },
     {
       kind: 'dependency-update',
       app: 'web',
@@ -274,7 +281,11 @@ describe('eventFieldsOf and eventDraftBrief', () => {
 
   it('a long app name keeps the title within the brief limit', () => {
     const app = `a${'b'.repeat(62)}`;
-    const b = eventDraftBrief({ ...(wakeups[2] as SreWakeup), app, dedupKey: `security-update:${app}:${GHSA}` } as SreWakeup);
+    const b = eventDraftBrief({
+      ...(wakeups[2] as SreWakeup),
+      app,
+      dedupKey: `security-update:${app}:${GHSA}`,
+    } as SreWakeup);
     expect(b.title).toBe('security-update event');
   });
 });

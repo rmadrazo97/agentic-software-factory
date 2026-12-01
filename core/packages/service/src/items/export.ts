@@ -8,13 +8,7 @@
 // exported (its text is raised text: data no person chose to publish; inv-40, inv-41). The text that
 // goes to the tracker is what the service stored and masked (the request text, else the brief); a
 // fixed line otherwise. A failure stops the run at that item and says which keys moved.
-import {
-  type ItemState,
-  maskLine,
-  STEP_LIMITS,
-  type Store,
-  type WorkItem,
-} from '@asf/api';
+import { type ItemState, maskLine, STEP_LIMITS, type Store, type WorkItem } from '@asf/api';
 import type { Tracker } from '@asf/seams';
 import { requestTitle } from '../intake/request.js';
 
@@ -28,7 +22,12 @@ export type ExportStore = Pick<Store, 'listWorkItems' | 'getLatestBrief' | 'getT
  * `trackerId`. Set once (the database keeps `tracker_id` one-way). The store query is request
  * V8-4 §2; until it exists the command refuses before it creates anything.
  */
-export type MapLegacyItem = (i: { workItemId: string; legacyKey: string; key: string; trackerId: string }) => Promise<void>;
+export type MapLegacyItem = (i: {
+  workItemId: string;
+  legacyKey: string;
+  key: string;
+  trackerId: string;
+}) => Promise<void>;
 
 export interface ExportReport {
   /** `old new` per item moved, in order. */
@@ -40,7 +39,8 @@ export interface ExportReport {
 }
 
 /** The fixed body of an item whose text is gone (expired or never stored). */
-export const EXPORT_FIXED_BODY = 'Exported from the factory. The request text had expired; the accepted brief is in the run log.';
+export const EXPORT_FIXED_BODY =
+  'Exported from the factory. The request text had expired; the accepted brief is in the run log.';
 
 async function itemText(store: ExportStore, item: WorkItem): Promise<{ title: string; body: string }> {
   const request = item.requestTextId ? await store.getText(item.requestTextId) : null;

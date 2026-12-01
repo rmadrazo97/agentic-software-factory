@@ -14,9 +14,9 @@ import {
   type WorkItem,
 } from '@asf/api';
 import { type RunStepResult, type ServiceContext, StartRefused } from '../context.js';
+import { triageTextOf } from '../items/text.js';
 import { StepDeferred } from '../run/places.js';
 import { DAY_MS, requestApp } from './common.js';
-import { triageTextOf } from '../items/text.js';
 import { isTrackerItem, mayTriage } from './raised.js';
 
 /** Wall-clock budget for one triage step (two turns, no tools), capped by the Runner's timeout. */

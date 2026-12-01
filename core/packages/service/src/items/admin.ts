@@ -4,7 +4,7 @@
 // until the store offers `mapLegacyItem`, the command refuses before it creates any issue, so a
 // rerun can never duplicate issues it could not map.
 import { ADMIN_EXIT, type AdminCommand, type AdminDeps } from '../admin-command.js';
-import { exportOpenItems, type ExportReport, type MapLegacyItem } from './export.js';
+import { type ExportReport, exportOpenItems, type MapLegacyItem } from './export.js';
 
 /** The store's mapping query, when the store has it (request V8-4 §2); null otherwise. */
 export function storeMapLegacyItem(store: AdminDeps['store']): MapLegacyItem | null {

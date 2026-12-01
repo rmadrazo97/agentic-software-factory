@@ -400,6 +400,28 @@ const PER_ENTRY = {
       { kind: 'event', a: { event: 'credential.issued', extras: { class: 'model-key', host: 'api.anthropic.com' } } },
     ]);
   },
+  // v0.8 (V8-11): both leave on the day's `factory` trace; a host session as the bare event (no
+  // account class, PAM service or PID), `patch.stale` with its component and age.
+  'operator.access': async () => {
+    const at = '2026-12-01T10:00:00Z';
+    const { calls } = await exportRows([
+      row(
+        'operator.access',
+        { kind: 'open', at, account: 'operator-write', service: 'sshd', session: 4242 },
+        { run: null, key: null, decision: 'info' },
+      ),
+    ]);
+    expect(calls).toMatchObject([{ kind: 'event', a: { event: 'operator.access', extras: {} } }]);
+    expect(JSON.stringify(calls)).not.toMatch(/operator-write|sshd|4242/);
+  },
+  'patch.stale': async () => {
+    const { calls } = await exportRows([
+      row('patch.stale', { component: 'image', ageDays: 15 }, { run: null, key: null, decision: 'info' }),
+    ]);
+    expect(calls).toMatchObject([
+      { kind: 'event', a: { event: 'patch.stale', extras: { component: 'image', age_days: 15 } } },
+    ]);
+  },
 } satisfies Record<Exported, () => Promise<void>>;
 
 describe('the mapper: one case per EXPORT_MAP entry', () => {

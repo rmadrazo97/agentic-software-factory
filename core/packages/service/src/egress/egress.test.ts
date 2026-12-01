@@ -453,3 +453,51 @@ describe('collect', () => {
     }
   });
 });
+
+// v0.8 (plan-v0.8 3.1, inv-79): the app's credentials become the plan's inject rules, from the
+// registry only, each bound to host, methods and path prefixes; the builder still refuses every one
+// while `INJECTION_MODE` is `off` (inv-54).
+describe('v0.8 credential registry in the plan (inv-79)', () => {
+  const PAY = {
+    name: 'payments',
+    file: '/run/secrets/payments',
+    host: 'api.payments.example',
+    methods: ['POST' as const],
+    pathPrefixes: ['/v1/charges/'],
+    header: 'authorization',
+    owner: 'platform-team',
+    rotatesOn: 'on-departure',
+    production: false as const,
+  };
+  const withRegistry: DeployConfig = { ...DEPLOY, credentials: [PAY] };
+  const allowing = lane({ egress: 'package-mirrors', allowHosts: ['api.payments.example'] });
+
+  it('an app with no credential plans as before: no inject rule', () => {
+    expect(plan({ deploy: withRegistry, appCredentials: [] }).sandbox.inject).toEqual([]);
+    expect(plan({ deploy: withRegistry, appCredentials: ['model'] }).sandbox.inject).toEqual([]);
+  });
+
+  it('a registered credential becomes its bound rule, refused while injection is off', () => {
+    const r = refused({ lane: allowing, deploy: withRegistry, appCredentials: ['payments'] });
+    expect(r.map((x) => x.rule)).toEqual([EGRESS_PLAN_RULES.injectionOff]);
+    expect(egressStartFailure(r)).toEqual({ check: 'proxy-refused', rules: ['injection-off'] });
+  });
+
+  it('an unregistered or unknown name refuses the plan; open is the gate’s refusal', () => {
+    expect(egressStartFailure(refused({ deploy: withRegistry, appCredentials: ['npm-token'] }))).toEqual({
+      check: 'proxy-refused',
+      rules: ['credential-unregistered'],
+    });
+    expect(egressStartFailure(refused({ deploy: withRegistry, appCredentials: null }))).toEqual({
+      check: 'proxy-refused',
+      rules: ['credentials-unknown'],
+    });
+    const open = refused({ lane: lane({ egress: 'open' }), deploy: withRegistry, appCredentials: ['npm-token'] });
+    expect(egressStartFailure(open)).toEqual({ check: 'egress-open-private', rules: [G.appCredential] });
+  });
+
+  it('a credential host outside allowHosts is refused too (identity 5)', () => {
+    const r = refused({ deploy: withRegistry, appCredentials: ['payments'] });
+    expect(r.map((x) => x.rule).sort()).toEqual([EGRESS_PLAN_RULES.injectHostNotAllowed, EGRESS_PLAN_RULES.injectionOff]);
+  });
+});
