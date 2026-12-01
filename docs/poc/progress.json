@@ -70,7 +70,8 @@
       "id": "V5-2",
       "name": "Spec",
       "wave": "B",
-      "status": "in-progress"
+      "status": "done",
+      "tests": 452
     },
     {
       "id": "V5-3",
