@@ -16,7 +16,7 @@ import type { ModelMapV07 } from '../model-route.js';
 import type { PackResolution } from '../resolve/packs.js';
 import { resolvePacks } from '../resolve/packs.js';
 import { effectiveSandbox } from '../sandbox.js';
-import { laneKind, parseGitHubUrl, V01_AGENT, V01_INTAKE } from '../subset-table.js';
+import { laneKind, parseGitHubUrl, V01_AGENT, V01_INTAKE, V08_NEXT_RUNNER } from '../subset-table.js';
 import type { ManifestFile, Tree } from '../tree.js';
 import type { AttributedPolicy, PolicySource } from './attribute.js';
 import { attributePolicy } from './attribute.js';
@@ -136,14 +136,22 @@ function lanesOf(factory: Factory): { request?: [string, Lane]; session?: [strin
 function ceilingFallbacks(f: ManifestFile, factory: Factory): Partial<Record<CeilingKey, Fallback>> {
   const out: Partial<Record<CeilingKey, Fallback>> = {};
   const runner = factory.spec.runners.default;
+  // v0.8: the fallback covers the candidate runner too (effective.ts); default's line on a tie.
+  const next = factory.spec.runners[V08_NEXT_RUNNER];
   const at = (...rest: (string | number)[]) => fileOrigin(f, ['spec', ...rest]);
   const limit = (k: 'maxTurns' | 'timeoutMinutes') => {
     const v = runner.limits?.[k];
-    if (v !== undefined) out[k] = { value: v, origin: at('runners', 'default', 'limits', k) };
+    if (v === undefined) return;
+    const n = next?.limits?.[k];
+    out[k] =
+      n !== undefined && n > v
+        ? { value: n, origin: at('runners', V08_NEXT_RUNNER, 'limits', k) }
+        : { value: v, origin: at('runners', 'default', 'limits', k) };
   };
   limit('maxTurns');
   limit('timeoutMinutes');
-  out.models = { value: [runner.model], origin: at('runners', 'default', 'model') };
+  const models = [...new Set([runner.model, ...(next ? [next.model] : [])])];
+  out.models = { value: models, origin: at('runners', models.length > 1 ? V08_NEXT_RUNNER : 'default', 'model') };
   // v0.5: no policy sets ceilings.tools: no tool at all (effective.ts), from no line.
   out.tools = { value: null, origin: 'built-in' };
   // v0.6: no policy sets ceilings.allowHosts: no host (sandbox.ts).
@@ -177,6 +185,9 @@ function addFactoryRows(
 
   // The runner the service runs (`EffectiveConfig.runner`), then every runner as written.
   addRunnerRows(rows, 'runner', f, 'default', spec.runners.default, policy);
+  // v0.8: the candidate runner (`nextRunner`), when declared.
+  const next = spec.runners[V08_NEXT_RUNNER];
+  if (next) addRunnerRows(rows, 'nextRunner', f, V08_NEXT_RUNNER, next, policy);
   for (const [name, runner] of Object.entries(spec.runners))
     addRunnerRows(rows, `runners.${name}`, f, name, runner, policy);
 

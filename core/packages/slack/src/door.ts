@@ -140,7 +140,7 @@ export async function startDoor(o: DoorOptions): Promise<Door> {
         if (!app.ok) return app.reply;
         // The text goes to the service unchanged, as untrusted input; the service masks it.
         const r = await call('request', () => o.api.request({ app: app.app, text: c.text }));
-        return r.ok ? t.requestCreated(r.value.key) : r.reply;
+        return r.ok ? t.requestCreated(r.value.key, r.value.url) : r.reply;
       }
       case 'status': {
         if (c.key === null) {
@@ -208,8 +208,8 @@ export async function startDoor(o: DoorOptions): Promise<Door> {
         return r.ok ? t.closed(r.value) : r.reply;
       }
       case 'replay': {
-        const runner = c.runner;
-        const r = await call('replay', () => o.api.replay({ runner }));
+        const { runner, set } = c;
+        const r = await call('replay', () => o.api.replay(set === null ? { runner } : { runner, set }));
         return r.ok ? t.replayed(r.value) : r.reply;
       }
       case 'accept':

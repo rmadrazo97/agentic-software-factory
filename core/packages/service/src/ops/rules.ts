@@ -1,6 +1,9 @@
 // The pure rules of V8-11's service half (plan-v0.8 3.1, inv-82; request ahead-v08-ops 5): the
 // restore check's comparison, the install gate and the health ages. `ops/dump.ts`, `ops/restore.ts`
 // and `health.ts` (wave B) call them.
+import { PATCH_STALE_DAYS } from '@asf/release';
+
+export { PATCH_STALE_DAYS };
 /** Table → row count, taken in the dump's own snapshot (`pg_dump --snapshot`). */
 export type RowCounts = Readonly<Record<string, number>>;
 
@@ -34,4 +37,31 @@ export interface OpsHealth {
 
 export function ageHours(at: Date | null, now: Date): number | null {
   return at === null ? null : Math.max(0, Math.floor((now.getTime() - at.getTime()) / 3_600_000));
+}
+
+/**
+ * The nightly slot (`DeployConfig.dump.at`, `HH:MM` UTC): the latest slot at or before `now`. A
+ * dump is due when none was taken since that slot (so a service down at the slot dumps on start).
+ */
+export function dumpDue(at: string, lastDumpAt: Date | null, now: Date): boolean {
+  const m = /^([01][0-9]|2[0-3]):([0-5][0-9])$/.exec(at);
+  if (!m) return false;
+  const slot = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate(), Number(m[1]), Number(m[2])));
+  if (slot.getTime() > now.getTime()) slot.setUTCDate(slot.getUTCDate() - 1);
+  return lastDumpAt === null || lastDumpAt.getTime() < slot.getTime();
+}
+
+/**
+ * `patch.stale` for the image (OP-2: counted from the day the release was offered, `offered_at`):
+ * due when the offered release is not the one running and the offer is at least 14 days old. An
+ * unknown running release (no `ASF_RELEASE` in the image) counts as not running it: fail closed.
+ */
+export function patchStaleOf(
+  running: string | null,
+  offered: { release: string | null; at: Date | null },
+  now: Date,
+): { component: 'image'; ageDays: number } | null {
+  if (offered.release === null || offered.at === null || running === offered.release) return null;
+  const ageDays = Math.max(0, Math.floor((now.getTime() - offered.at.getTime()) / 86_400_000));
+  return ageDays >= PATCH_STALE_DAYS ? { component: 'image', ageDays } : null;
 }

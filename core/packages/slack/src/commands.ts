@@ -10,6 +10,7 @@ import {
   PERSON_CLOSE_REASONS,
   type PersonCloseReason,
   RunnerNameSchema,
+  Sha256HexSchema,
   STEP_LIMITS,
   WorkItemKeySchema,
 } from '@asf/api';
@@ -36,7 +37,8 @@ export type Command =
   | { kind: 'needs-you' }
   | { kind: 'pause' }
   | { kind: 'resume' }
-  | { kind: 'kill'; target: { key: string } | { all: true } }
+  /** v0.8 3.1 (inv-83): `kill --app <name>` stops one app. */
+  | { kind: 'kill'; target: { key: string } | { app: string } | { all: true } }
   | { kind: 'retry'; key: string }
   /** `answers` are passed on as typed: each text is untrusted, never echoed or logged. */
   | { kind: 'answer'; key: string; answers: AnswerItem[] }
@@ -47,8 +49,8 @@ export type Command =
   | { kind: 'digest'; week: string | null }
   /** v0.5 §3.3: close an undecided agent-raised item (`close <key> <reason>`). */
   | { kind: 'close'; key: string; reason: PersonCloseReason }
-  /** v0.8 3.6 (V8-0's thin command; V8-13 owns it): `replay --runner <name>`. */
-  | { kind: 'replay'; runner: string }
+  /** v0.8 3.6 (inv-80): `replay --runner <name> [--set <id>]`, or `replay <name>`. */
+  | { kind: 'replay'; runner: string; set: string | null }
   /** Accept is never completed here: the door answers with the hand-over and calls nothing. */
   | { kind: 'accept'; key: string | null }
   | { kind: 'cli-only'; name: CliOnlyCommand }
@@ -193,6 +195,38 @@ function parseClose(args: string[]): Command {
     : { kind: 'help', problem: 'bad-reason' };
 }
 
+/**
+ * The value of `flag` when `args` is exactly `flag <value>` or `flag=<value>`; null when `flag` is
+ * there in any other shape; undefined when it is not there at all.
+ */
+function flagValue(args: readonly string[], flag: string): string | null | undefined {
+  if (args.length === 2 && args[0] === flag) return args[1] as string;
+  if (args.length === 1 && args[0]?.startsWith(`${flag}=`)) return args[0].slice(flag.length + 1);
+  return args.some((a) => a === flag || a.startsWith(`${flag}=`)) ? null : undefined;
+}
+
+/** `replay --runner <name> [--set <id>]` (either order, `=` forms too), or `replay <name>`. */
+function parseReplay(args: readonly string[]): Command {
+  let runner: string | null = null;
+  let set: string | null = null;
+  const bad: Command = { kind: 'help', problem: 'bad-arguments' };
+  if (args.length === 1 && !args[0]?.startsWith('--')) runner = args[0] as string;
+  else {
+    for (let i = 0; i < args.length; i += 1) {
+      const a = args[i] as string;
+      const [flag, inline] = a.includes('=') ? [a.slice(0, a.indexOf('=')), a.slice(a.indexOf('=') + 1)] : [a, null];
+      const value = inline ?? args[++i];
+      if (value === undefined) return bad;
+      if (flag === '--runner' && runner === null) runner = value;
+      else if (flag === '--set' && set === null) set = value.toLowerCase();
+      else return bad;
+    }
+  }
+  if (runner === null || !RunnerNameSchema.safeParse(runner).success) return bad;
+  if (set !== null && !Sha256HexSchema.safeParse(set).success) return bad;
+  return { kind: 'replay', runner, set };
+}
+
 export function parseCommand(input: string): Command {
   const trimmed = input.replace(/^\s+/, '');
   const { word, rest } = splitWord(trimmed);
@@ -220,6 +254,12 @@ export function parseCommand(input: string): Command {
       return args.length === 0 ? { kind: cmd } : { kind: 'help', problem: 'bad-arguments' };
     case 'kill': {
       if (args.length === 1 && args[0] === '--all') return { kind: 'kill', target: { all: true } };
+      const app = flagValue(args, '--app');
+      if (app !== undefined) {
+        return app !== null && AppNameSchema.safeParse(app).success
+          ? { kind: 'kill', target: { app } }
+          : { kind: 'help', problem: 'bad-app' };
+      }
       const k = oneKey();
       return k ? { kind: 'kill', target: { key: k } } : { kind: 'help', problem: 'bad-key' };
     }
@@ -246,12 +286,8 @@ export function parseCommand(input: string): Command {
     }
     case 'close':
       return parseClose(args);
-    case 'replay': {
-      const runner = args.length === 2 && args[0] === '--runner' ? args[1] : args.length === 1 ? args[0] : undefined;
-      return runner !== undefined && RunnerNameSchema.safeParse(runner).success
-        ? { kind: 'replay', runner }
-        : { kind: 'help', problem: 'bad-arguments' };
-    }
+    case 'replay':
+      return parseReplay(args);
     case 'accept':
       return { kind: 'accept', key: oneKey() };
     case 'help':

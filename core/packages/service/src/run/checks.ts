@@ -30,6 +30,7 @@ import { sandboxStartGate } from '../gates/sandbox.js';
 import { packsAllowOf } from '../packs/allow.js';
 import { meterModeFor, routeChanged, runBudgetUsd } from './key-route.js';
 import { checkedModelKey, LeaseRefused, type ModelKeyReader, readModelKey } from './lease.js';
+import { levelsOn } from './level.js';
 import { laneOpenPrLimit, utcDayStart } from './limits.js';
 
 export type StartCheckResult =
@@ -112,8 +113,10 @@ export async function runStartChecks(
 
   if ((await ctx.store.getFactoryState()).paused) return refuse('paused', ['paused']);
 
-  // Invariant 1: only the owner's items, on repos in the owner's account, start anything.
-  if (item.requesterId !== ctx.config.owner.id || item.app !== run.app)
+  // Invariant 1: only the owner's items, on repos in the owner's account, start anything. v0.8
+  // (3.5, inv-78): with `policy.levels`, a level-holder's item starts too; the worker reads the
+  // accountable person's level again at each step start and parks the run when it is gone.
+  if (item.app !== run.app || (!levelsOn(config) && item.requesterId !== ctx.config.owner.id))
     return refuse('owner-mismatch', ['not-owner'], true);
   if (repo.owner.toLowerCase() !== ctx.config.owner.login.toLowerCase())
     return refuse('owner-mismatch', ['repo-not-owned'], true);

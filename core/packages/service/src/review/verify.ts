@@ -36,6 +36,8 @@ import {
   type TierDecision,
 } from '../context.js';
 import { joinReports } from '../gates/automerge.js';
+import { addBlockers, itemBlockers, type LaunchItemFacts, withNoOwner } from '../gates/launch-blockers.js';
+import { readOwnerStatus } from '../gates/owner.js';
 import { areaCapHits, chooseTier, coverageFact, neverAutoMergeHits, stricterTier } from '../gates/tier.js';
 import { postStampedComment } from '../publish/stamp.js';
 import { readDiff } from './diff.js';
@@ -91,6 +93,8 @@ export interface HeadReview {
   route?: ItemRoute | null;
   /** v0.5: the item's origin (`originOf`); `agent` is always an auto-merge blocker (inv-38). */
   origin: ItemOrigin;
+  /** v0.8: the run's item, for `non-member` and `below-ship` (absent for a session head). */
+  launch?: LaunchItemFacts;
 }
 
 /**
@@ -200,6 +204,7 @@ export async function postReview(
       route: h.route ?? null,
       origin: h.origin,
       isRun: h.runId !== null,
+      ...(h.launch ? { launch: h.launch } : {}),
     },
     tierChecks,
     truncated,
@@ -278,6 +283,7 @@ export async function startVerify(ctx: ServiceContext, v: VerifyRequest): Promis
     budgetMs,
     route: v.item.route,
     origin: originOf(v.item),
+    launch: launchFacts(v.item),
   };
   const { outcome, truncated } = await runVerifyStep(ctx, head);
   // Paused before the step began: the run still waits on CI and is verified after `resume`.
@@ -396,10 +402,12 @@ export interface HeadJudgement {
  * joined the stricter way (a head would auto-merge only if each Policy says so; an unreadable
  * merge-base Policy is `data-unavailable`). The report takes the tier as given (inv-42): it
  * cannot lower it, and `floor` (the run's stored tier, at merge) can only raise it.
+ * v0.8 (3.2, 3.4; inv-71, inv-75): then the run's item blockers (`non-member`, `below-ship`) and
+ * the no-owner rule, each of which only adds a blocker.
  */
 export async function judgeHead(
   ctx: ServiceContext,
-  v: TierFacts & { origin: ItemOrigin; isRun: boolean },
+  v: TierFacts & { origin: ItemOrigin; isRun: boolean; launch?: LaunchItemFacts },
   checks: readonly Check[],
   diffTruncated: boolean,
   floor?: TierDecision,
@@ -423,7 +431,14 @@ export async function judgeHead(
       return notBuiltAutoMergeReport();
     }
   });
-  return { tier, autoMerge: joinReports(reports) };
+  const items = v.isRun && v.launch ? await itemBlockers(ctx, v.launch) : [];
+  const owner = await readOwnerStatus(ctx);
+  return { tier, autoMerge: withNoOwner(addBlockers(joinReports(reports), items), owner.status) };
+}
+
+/** v0.8: the item facts `judgeHead` reads for a run pull request. */
+export function launchFacts(item: WorkItem): LaunchItemFacts {
+  return { gated: item.gated, trackerId: item.trackerId, requester: item.requester };
 }
 
 /**

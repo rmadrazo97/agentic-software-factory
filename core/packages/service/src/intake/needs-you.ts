@@ -30,7 +30,14 @@ import { laneReads } from '../session/lane.js';
 import { branchUrl, displayLine, prUrl, repoOf } from './common.js';
 import { briefCandidates, type LaneRows, laneRows, postedBriefs } from './lane-rows.js';
 import { parseParkedQuestions } from './parked.js';
-import { isUnacceptedAgentItem, mayShowRow, raisedNeedsYou } from './raised.js';
+import {
+  GATED_HANDOVER_TITLE,
+  isEventItem,
+  isUnacceptedAgentItem,
+  isUnacceptedGatedItem,
+  mayShowRow,
+  raisedNeedsYou,
+} from './raised.js';
 import { readSessionRows } from './session-rows.js';
 
 /** At most this many `brief` rows; `briefsTotal` counts them all. */
@@ -169,6 +176,8 @@ async function briefRows(
   for (const item of items) {
     // v0.5: an agent item nobody accepted is a `raised` row or a count, never its brief's title.
     if (isUnacceptedAgentItem(item)) continue;
+    // v0.8 (3.6): nobody accepts an event item's brief, so it is no row here.
+    if (isEventItem(item)) continue;
     const b = await ctx.store.getLatestBrief(item.id);
     if (b?.status !== 'draft' || b.expiresAt.getTime() <= now.getTime()) continue;
     all.push({
@@ -176,7 +185,7 @@ async function briefRows(
       id: `brief:${item.key}:${b.version}`,
       key: item.key,
       app: item.app,
-      title: displayLine(b.body.title),
+      title: isUnacceptedGatedItem(item) ? GATED_HANDOVER_TITLE : displayLine(b.body.title),
       route: b.body.route,
       acceptable: isAcceptableRoute(b.body.route),
       version: b.version,

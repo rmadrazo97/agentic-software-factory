@@ -32,7 +32,7 @@ import { ForgeError } from '@asf/seams';
 import { type Caller, HandoverRefused, type HandoverStart, NotWired, type ServiceContext } from '../context.js';
 import { newRunRoute } from '../run/key-route.js';
 import { type BriefRefusalCheck, displayLine, refuseAccept, requestApp } from './common.js';
-import { isUnacceptedAgentItem, mayAccept } from './raised.js';
+import { GATED_HANDOVER_TITLE, isUnacceptedAgentItem, isUnacceptedGatedItem, mayAccept } from './raised.js';
 
 /** The key and the command a refusal names (decision 24); the doors' full shape is `AcceptHandover`. */
 export interface AcceptHandOver {
@@ -64,7 +64,11 @@ export async function buildAcceptHandover(ctx: ServiceContext, key: string): Pro
     key: item.key,
     // inv-41: an unaccepted agent item's brief is read on the CLI's accept screen, by choice; the
     // hand-over (posted by Slack, answered on MCP) carries a fixed title, never its brief's.
-    title: isUnacceptedAgentItem(item) ? AGENT_HANDOVER_TITLE : displayLine(brief.body.title),
+    title: isUnacceptedAgentItem(item)
+      ? AGENT_HANDOVER_TITLE
+      : isUnacceptedGatedItem(item)
+        ? GATED_HANDOVER_TITLE
+        : displayLine(brief.body.title),
     route: brief.body.route,
     criteria: brief.body.acceptance.length,
     questions: brief.body.questions.length,

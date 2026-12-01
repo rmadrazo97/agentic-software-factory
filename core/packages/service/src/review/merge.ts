@@ -13,6 +13,9 @@
 // v0.5 (3.6, inv-43): the auto-merge report is made again at merge (`reportAtMerge`), after the
 // merge, from the facts it was taken on. Report only: the forge's merge is called from `tryMerge`
 // alone (inv-43, `merge-site.test.ts`), and only on the owner's approval of the head (`reviewAction`).
+//
+// v0.8 (3.2, 3.4): the at-merge report gains `non-member`, `below-ship` and `no-owner`
+// (`judgeHead`), and a merged tracker item is marked "Merged" (`tracker-merged.ts`).
 import {
   type EffectiveConfig,
   type LogEventData,
@@ -30,7 +33,8 @@ import { ProgramRefused } from '../program/index.js';
 import { readDiff } from './diff.js';
 import { type Check, ciState } from './rules.js';
 import { errorName, runRow, SERVICE } from './steps.js';
-import { judgeHead, originOf, storeAutoMergeReport } from './verify.js';
+import { markMerged } from './tracker-merged.js';
+import { judgeHead, launchFacts, originOf, storeAutoMergeReport } from './verify.js';
 
 type MergeCheck = LogEventData<'merge.decision'>['check'];
 
@@ -117,6 +121,8 @@ export async function tryMerge(
   // A hooked run whose hook failed is finished (and reported) by a later tick.
   if (hooked && !(await finishMerged(ctx, run, m.item, outcome.sha))) return 'waiting';
   await reportAtMerge(ctx, m);
+  // v0.8 (3.2): the tracker item reads "Merged", never completed (inv-73).
+  await markMerged(ctx, m.item, m.repo, pr.number);
   return 'merged';
 }
 
@@ -177,6 +183,7 @@ async function judgeAtMerge(
       route: m.item.route,
       origin: originOf(m.item),
       isRun: true,
+      launch: launchFacts(m.item),
     },
     checks,
     truncated,

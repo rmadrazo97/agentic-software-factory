@@ -206,9 +206,79 @@ ALTER TABLE run_log ADD CONSTRAINT run_log_actor_check CHECK (actor ~ ('^(servic
   || '|forge:[1-9][0-9]{0,18}'
   || '|person:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}(@(cli|slack|mcp))?)$'));
 
--- PLACEHOLDER (V8-1, plan §6 "run_log, run_steps"): the one-time rewrite of the forge IDs in
--- `run_log.actor` and in `run_log.data` (`item.created.requesterId`, `session.takeover.ownerId`,
--- ...) to `person_ids.opaque_id`, with the append-only trigger off for that statement only (v0.4
--- 3.5's deliberate pattern: `ALTER TABLE run_log DISABLE TRIGGER run_log_no_update_delete`, the
--- UPDATE, `ENABLE TRIGGER`), together with the event shapes it rewrites. V8-1 writes it here, in
--- this file, before the rung closes; V8-8 moves the writers to `personActor`.
+-- ---- the opaque-ID rewrite (3.5, §6; V8-1): once, here ----
+--
+-- Every forge ID the run log holds for a person becomes that person's `person_ids.opaque_id`: the
+-- `actor` column (`owner:<id>@<door>` -> `person:<opaque>@<door>`, `forge:<id>` -> `person:<opaque>`)
+-- and the four `data` fields that name one (`item.created.requesterId`, `request.refused.requesterId`,
+-- `brief.accepted.acceptorId`, `session.takeover.ownerId`; no other event carries a person). The
+-- run log is append-only; this is the one deliberate exception (v0.4 3.5's pattern): the row
+-- trigger is off for the UPDATE statement only, inside this migration's transaction (the ALTER
+-- holds the table's exclusive lock until commit, so no other session ever sees it off).
+--
+-- Who gets a link row: every forge ID that acted as a level-holder (until v0.8, the configured
+-- owner): an `owner:` actor, an item's requester, a brief's acceptor, a takeover's owner. A forge ID
+-- seen only as an outsider (a `forge:` review author, a refused requester) gets none (3.5: a refused
+-- stranger never gets an ID): its actor becomes `service` and its `request.refused.requesterId`
+-- null, so no forge ID of anyone stays in the log. `run_steps` holds no actor (§6 names it; nothing
+-- to rewrite). `briefs.accepted_by` and `work_items.requester_id` stay until V8-14's migration.
+-- A forge ID too long for bigint (never written: api's IDs are safe integers) is an outsider too.
+
+CREATE FUNCTION pg_temp.launch_forge_id(v text) RETURNS bigint
+LANGUAGE sql IMMUTABLE AS $$
+  SELECT CASE WHEN v ~ '^[1-9][0-9]{0,17}$' THEN v::bigint END
+$$;
+
+INSERT INTO person_ids (forge_id)
+  SELECT DISTINCT f FROM (
+    SELECT pg_temp.launch_forge_id(substring(actor from '^owner:([0-9]+)@')) AS f FROM run_log WHERE actor LIKE 'owner:%'
+    UNION ALL
+    SELECT pg_temp.launch_forge_id(data ->> 'requesterId') FROM run_log
+      WHERE event = 'item.created' AND jsonb_typeof(data -> 'requesterId') = 'number'
+    UNION ALL
+    SELECT pg_temp.launch_forge_id(data ->> 'acceptorId') FROM run_log
+      WHERE event = 'brief.accepted' AND jsonb_typeof(data -> 'acceptorId') = 'number'
+    UNION ALL
+    SELECT pg_temp.launch_forge_id(data ->> 'ownerId') FROM run_log
+      WHERE event = 'session.takeover' AND jsonb_typeof(data -> 'ownerId') = 'number'
+    UNION ALL
+    SELECT accepted_by FROM briefs WHERE accepted_by IS NOT NULL
+  ) s
+  WHERE f IS NOT NULL
+  ON CONFLICT (forge_id) DO NOTHING;
+
+-- The opaque ID of a forge ID written as text, or NULL (an outsider: no link row).
+CREATE FUNCTION pg_temp.launch_opaque(v text) RETURNS text
+LANGUAGE sql STABLE AS $$
+  SELECT opaque_id::text FROM person_ids WHERE forge_id = pg_temp.launch_forge_id(v)
+$$;
+
+ALTER TABLE run_log DISABLE TRIGGER run_log_no_update_delete;
+
+UPDATE run_log SET
+  actor = CASE
+    WHEN actor LIKE 'owner:%' THEN coalesce(
+      'person:' || pg_temp.launch_opaque(substring(actor from '^owner:([0-9]+)@')) || substring(actor from '(@[a-z]+)$'),
+      'service')
+    WHEN actor LIKE 'forge:%' THEN coalesce('person:' || pg_temp.launch_opaque(substring(actor from '^forge:([0-9]+)$')),
+      'service')
+    ELSE actor
+  END,
+  data = CASE
+    WHEN event IN ('item.created', 'request.refused') AND jsonb_typeof(data -> 'requesterId') = 'number'
+      THEN jsonb_set(data, '{requesterId}', coalesce(to_jsonb(pg_temp.launch_opaque(data ->> 'requesterId')), 'null'::jsonb))
+    WHEN event = 'brief.accepted' AND jsonb_typeof(data -> 'acceptorId') = 'number'
+      THEN jsonb_set(data, '{acceptorId}', coalesce(to_jsonb(pg_temp.launch_opaque(data ->> 'acceptorId')), 'null'::jsonb))
+    WHEN event = 'session.takeover' AND jsonb_typeof(data -> 'ownerId') = 'number'
+      THEN jsonb_set(data, '{ownerId}', coalesce(to_jsonb(pg_temp.launch_opaque(data ->> 'ownerId')), 'null'::jsonb))
+    ELSE data
+  END
+WHERE actor LIKE 'owner:%' OR actor LIKE 'forge:%'
+   OR (event IN ('item.created', 'request.refused') AND jsonb_typeof(data -> 'requesterId') = 'number')
+   OR (event = 'brief.accepted' AND jsonb_typeof(data -> 'acceptorId') = 'number')
+   OR (event = 'session.takeover' AND jsonb_typeof(data -> 'ownerId') = 'number');
+
+ALTER TABLE run_log ENABLE TRIGGER run_log_no_update_delete;
+
+DROP FUNCTION pg_temp.launch_opaque(text);
+DROP FUNCTION pg_temp.launch_forge_id(text);

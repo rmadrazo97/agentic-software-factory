@@ -12,7 +12,7 @@ import type { DocPath } from './parse.js';
 import type { SpecNotice } from './problems.js';
 import { notice, problem, quote, REQUIRED_RULE, UNSUPPORTED_RULE } from './problems.js';
 import { walkDocument } from './schema-walk.js';
-import { laneKind, subsetRow, V01_POLICY } from './subset-table.js';
+import { laneKind, subsetRow, V01_POLICY, V08_NEXT_RUNNER } from './subset-table.js';
 import type { ManifestFile, Tree } from './tree.js';
 
 export interface SubsetFindings {
@@ -146,13 +146,17 @@ function keyRouteRequirements(tree: Tree): SpecProblem[] {
     );
   }
   const f = tree.factory;
-  if (f && (f.parsed.value as Factory).spec.runners.default?.limits?.maxBudgetUsd === undefined) {
+  // v0.8: the candidate runner too: replay prints its worst case from this cap before it starts.
+  const runners: Factory['spec']['runners'] | undefined = f ? (f.parsed.value as Factory).spec.runners : undefined;
+  for (const name of ['default', V08_NEXT_RUNNER]) {
+    const r = runners?.[name];
+    if (!f || (name !== 'default' && r === undefined) || r?.limits?.maxBudgetUsd !== undefined) continue;
     out.push(
       required(
         f,
-        ['spec', 'runners', 'default'],
-        `runners.default.limits.maxBudgetUsd is required on ${onKey}: a run with no dollar cap does not start`,
-        'Set limits.maxBudgetUsd on the default runner.',
+        ['spec', 'runners', name],
+        `runners.${name}.limits.maxBudgetUsd is required on ${onKey}: a run with no dollar cap does not start`,
+        `Set limits.maxBudgetUsd on the ${name} runner.`,
       ),
     );
   }
@@ -203,17 +207,21 @@ function requirements(tree: Tree): SpecProblem[] {
       ),
     );
   }
-  const limits = spec.runners.default.limits;
-  for (const key of ['maxTurns', 'timeoutMinutes'] as const) {
-    if (limits?.[key] === undefined) {
-      out.push(
-        required(
-          f,
-          ['spec', 'runners', 'default'],
-          `runners.default.limits.${key} is required in v0.1`,
-          `Set limits.${key} on the default runner.`,
-        ),
-      );
+  // v0.8: the candidate runner `next` needs the same limits (replay runs it with them).
+  for (const name of ['default', V08_NEXT_RUNNER]) {
+    const runner = spec.runners[name];
+    if (!runner) continue;
+    for (const key of ['maxTurns', 'timeoutMinutes'] as const) {
+      if (runner.limits?.[key] === undefined) {
+        out.push(
+          required(
+            f,
+            ['spec', 'runners', name],
+            `runners.${name}.limits.${key} is required in v0.1`,
+            `Set limits.${key} on the ${name} runner.`,
+          ),
+        );
+      }
     }
   }
   const request = Object.entries(spec.lanes).find(([, l]) => laneKind(l) === 'request');

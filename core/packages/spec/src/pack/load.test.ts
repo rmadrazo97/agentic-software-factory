@@ -357,9 +357,13 @@ describe('loadPack refuses a malformed pack (invariant 24: invalid)', () => {
           apiVersion: 'asf.dev/v1alpha1',
           kind: 'Policy',
           metadata: { name: 'strict' },
-          // v0.6: egress is enforced; v0.7: so is a dollar ceiling (it can only lower the base's).
-          // A second level-holder still is not.
-          spec: { ceilings: { egress: 'none', maxBudgetUsd: 3 }, levels: { ship: ['@o/t'] } },
+          // v0.6: egress is enforced; v0.7: so is a dollar ceiling (it can only lower the base's);
+          // v0.8: so are levels (they can only narrow). An area's own teams still are not.
+          spec: {
+            ceilings: { egress: 'none', maxBudgetUsd: 3 },
+            levels: { ship: ['@o/t'] },
+            areas: [{ paths: ['db/**'], ship: ['@o/t'] }],
+          },
         }),
       },
       'unsupported-in-v0.1',

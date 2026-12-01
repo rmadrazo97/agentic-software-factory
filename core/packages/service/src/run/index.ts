@@ -10,8 +10,9 @@
 import { type ActionInput, type ActionOutput, ApiError } from '@asf/api';
 import type { Http, Module, ServiceContext } from '../context.js';
 import { kill, retry } from './actions.js';
-import { Control, type ControlOptions } from './control.js';
+import { Control, type ControlOptions, KilledApps } from './control.js';
 import { Executor, type ExecutorOptions } from './executor.js';
+import { sweepLevelWaits } from './level.js';
 import { LiveSteps } from './live.js';
 
 export { type LiveEntry, type LiveStep, LiveSteps } from './live.js';
@@ -23,7 +24,7 @@ import { recordTakeover, takeoverRunFor } from './takeover.js';
 import { Worker, type WorkerOptions } from './worker.js';
 
 export { dailyRunsUsed, lockedPack, runStartChecks, type StartCheckResult } from './checks.js';
-export { Control, type ControlOptions } from './control.js';
+export { Control, type ControlOptions, KilledApps } from './control.js';
 export { canonicalCriterion, changedDraft, sameCriteria } from './criteria.js';
 export { Executor, type ExecutorOptions, harnessConfigHashes, KIT_DIR, KIT_DIR_FROM_CWD } from './executor.js';
 export {
@@ -34,6 +35,7 @@ export {
   stepMaxTurns,
   utcDayStart,
 } from './limits.js';
+export { type LevelGate, levelGate, levelsOn, parkOnLevel, sweepLevelWaits } from './level.js';
 export { failRun, publishRefusalReason } from './outcome.js';
 export { expireParked, type ParkedQuestion, ParkedRuns, parseQuestions } from './parked.js';
 export {
@@ -99,8 +101,9 @@ export function createRunModule(opts: RunModuleOptions & { ctx?: () => ServiceCo
   const live = new LiveSteps();
   const stepInputs = new StepInputs(() => ctx().store);
   const steps = new Executor(ctx, live, stepInputs, opts.executor);
-  const control = new Control(ctx, live, opts.control);
-  const worker = new Worker(ctx, steps, opts.worker, live);
+  const killedApps = new KilledApps();
+  const control = new Control(ctx, live, opts.control, killedApps);
+  const worker = new Worker(ctx, steps, opts.worker, live, killedApps);
   const health = opts.health ?? contextHealth;
   const parked = new ParkedRuns(ctx);
   const liveRunIds = (): Set<string> => {
@@ -216,13 +219,22 @@ export async function startUp(ctx: ServiceContext): Promise<void> {
   if (released > 0) ctx.log.info('run.claims_released', { runs: released });
 }
 
-/** The `answer` and `accept` waits past their deadline end `expired` (a failure is logged only). */
+/**
+ * The `answer` and `accept` waits past their deadline end `expired` (a failure is logged only).
+ * v0.8 (3.5): a `level` wait is read again: back to `queued` when the level holds, `expired` at its deadline.
+ */
 async function expireWaits(ctx: ServiceContext): Promise<void> {
   try {
     const n = await expireParked(ctx);
     if (n > 0) ctx.log.info('run.waits_expired', { runs: n });
   } catch (err) {
     ctx.log.warn('run.wait_expiry_failed', { error: err instanceof Error ? err.name : 'unknown' });
+  }
+  try {
+    const l = await sweepLevelWaits(ctx);
+    if (l.requeued > 0 || l.expired > 0) ctx.log.info('run.level_waits', l);
+  } catch (err) {
+    ctx.log.warn('run.level_sweep_failed', { error: err instanceof Error ? err.name : 'unknown' });
   }
 }
 

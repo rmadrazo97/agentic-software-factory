@@ -9,7 +9,7 @@ import { type ActionOutput, type ApiClient, ApiError, type BriefBody, briefSha25
 import { resolveApp } from '../app.js';
 import type { CliDeps } from '../deps.js';
 import { CliError, EXIT, type ExitCode } from '../errors.js';
-import { renderBrief, renderItemHeader } from '../render.js';
+import { line, renderBrief, renderItemHeader } from '../render.js';
 import { dropUserToken, getUserToken } from '../user-token.js';
 
 type ItemStatus = Extract<ActionOutput<'status'>, { kind: 'item' }>;
@@ -131,6 +131,8 @@ export async function requestCommand(
   const app = await resolveApp(deps, client, o.app);
   const r = await client.request({ app, text });
   deps.io.out(`${r.key} created for ${app}; triage is running.`);
+  // v0.8 (3.2): the item lives in the tracker; its link, never a title.
+  if (r.url) deps.io.out(`Tracker: ${line(r.url)}`);
   if (!o.wait) {
     deps.io.out(`Follow it: factory status ${r.key} --watch`);
     return EXIT.ok;

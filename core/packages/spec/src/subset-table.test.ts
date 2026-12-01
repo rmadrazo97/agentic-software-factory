@@ -1,6 +1,6 @@
 // WP-2 acceptance: the unclassified-leaf test (plan §9). Every leaf of every schema has exactly
 // one row in the subset table; every row names a node that exists; §9's classes hold.
-import { PRICE_ROW_KEYS } from '@asf/api';
+import { ONBOARD_TRIGGERS, PRICE_ROW_KEYS, REFUSED_APP_TRIGGERS } from '@asf/api';
 import { describe, expect, it } from 'vitest';
 import type { SchemaPath } from './schema-walk.js';
 import { allSchemaContainers, allSchemaLeaves } from './schema-walk.js';
@@ -91,26 +91,90 @@ describe('the classes of plan §9', () => {
     'pack:metadata.name',
     'pack:spec.requires.api',
   ];
+  // v0.8 moved `runners.*` (for `next`), `apps.*.credentials` and `levels` to enforced.
   const refused = [
-    'factory:spec.runners.*',
-    'factory:spec.runners.*.harness.type',
-    'factory:spec.runners.*.limits.maxBudgetUsd',
-    'factory:spec.runners.*.sandbox',
-    'factory:spec.runners.*.sandbox.isolation',
     'agent:',
     'agent:spec.extends',
     'factory:spec.apps.*.path',
     'factory:spec.apps.*.environment',
-    'policy:spec.apps.*.credentials',
     'policy:spec.apps.*.readers',
-    'policy:spec.levels',
-    'policy:spec.levels.ship',
     'policy:spec.areas[].ship',
     'policy:spec.areas[].build',
   ];
 
   it.each(enforced)('%s is enforced', (p) => expect(classOf(p)).toBe('enforced'));
   it.each(refused)('%s is refused', (p) => expect(classOf(p)).toBe('refused'));
+});
+
+describe('v0.8 moves (plan-v0.8 §4)', () => {
+  const row = (p: string) => SUBSET_TABLE.find((r) => r.path === p);
+  const narrow = (p: string, value: unknown, keys: string[] = []) =>
+    row(p)?.narrow?.({ value, keys, docPath: [], factory: null }) ?? null;
+
+  it.each([
+    'policy:spec.levels',
+    'policy:spec.levels.ship',
+    'policy:spec.levels.build',
+    'policy:spec.levels.propose',
+    'policy:spec.apps.*.credentials',
+    'policy:spec.apps.*.triggers',
+    'policy:spec.dataBoundaries.history',
+    'policy:spec.ceilings.models',
+    'factory:spec.runners.*',
+    'factory:spec.runners.*.harness.type',
+    'factory:spec.runners.*.harness.version',
+    'factory:spec.runners.*.model',
+    'factory:spec.runners.*.sandbox',
+    'factory:spec.runners.*.sandbox.isolation',
+    'factory:spec.runners.*.sandbox.egress',
+    'factory:spec.runners.*.sandbox.allowHosts',
+    'factory:spec.runners.*.limits.maxTurns',
+    'factory:spec.runners.*.limits.maxBudgetUsd',
+    'factory:spec.runners.*.limits.timeoutMinutes',
+  ])('%s: enforced', (p) => expect(classOf(p)).toBe('enforced'));
+
+  it('mergeTiers.autoMerge stays report-only; readers, areas[].ship/build, path and environment stay refused', () => {
+    expect(classOf('policy:spec.mergeTiers.autoMerge')).toBe('report-only');
+    for (const p of [
+      'policy:spec.apps.*.readers',
+      'policy:spec.areas[].ship',
+      'policy:spec.areas[].build',
+      'factory:spec.apps.*.path',
+      'factory:spec.apps.*.environment',
+    ]) {
+      expect(classOf(p), p).toBe('refused');
+    }
+  });
+
+  it('apps.*.triggers admits request and the three event kinds; backlog, schedule and alert stay refused', () => {
+    const p = 'policy:spec.apps.*.triggers';
+    expect(narrow(p, [...ONBOARD_TRIGGERS])).toBeNull();
+    expect(narrow(p, [])).toBeNull();
+    expect(narrow(p, ['request', 'ci-failure'])).toBeNull();
+    for (const t of REFUSED_APP_TRIGGERS) {
+      expect(narrow(p, ['request', t]), t).toMatchObject({ refuse: expect.stringContaining(`trigger ${t}`), at: [1] });
+    }
+  });
+
+  it('dataBoundaries.history: none and aggregates; full stays refused', () => {
+    const p = 'policy:spec.dataBoundaries.history';
+    expect(narrow(p, 'none')).toBeNull();
+    expect(narrow(p, 'aggregates')).toBeNull();
+    expect(narrow(p, 'full')).toMatchObject({ refuse: expect.stringContaining('full') });
+  });
+
+  it('runners: next is the only runner beside default', () => {
+    expect(narrow('factory:spec.runners.*', {}, ['next'])).toBeNull();
+    for (const name of ['fast', 'deep', 'nexts']) {
+      expect(narrow('factory:spec.runners.*', {}, [name]), name).toMatchObject({
+        refuse: expect.stringContaining('default and next only'),
+      });
+    }
+  });
+
+  it('no enforced row still names decision 47 or v0.1 credentials', () => {
+    for (const r of SUBSET_TABLE) expect(r.reason, r.path).not.toMatch(/decision 47|v0\.1 runs get no credentials/);
+  });
 });
 
 describe('v0.7 moves (plan-v0.7 §4)', () => {

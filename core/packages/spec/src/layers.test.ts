@@ -252,7 +252,7 @@ const REFUSED: [string, Edit, string][] = [
     (d) => {
       d.factory.spec.runners.fast = { harness: { type: 'claude-code', version: '1' }, model: 'tier/coding-mid' };
     },
-    'one runner',
+    'runs default and next only',
   ],
   // v0.7: limits.maxBudgetUsd and ceilings.maxBudgetUsd are enforced (budget.test.ts).
   [
@@ -361,39 +361,25 @@ const REFUSED: [string, Edit, string][] = [
     'cross-app',
   ],
   [
-    'policy credentials',
-    (d) => {
-      d.policy.spec.apps = { 'my-app': { triggers: ['request'], credentials: ['npm'] } };
-    },
-    'no credentials',
-  ],
-  [
-    'levels',
-    (d) => {
-      d.policy.spec.levels = { ship: ['@o/t'] };
-    },
-    'decision 47',
-  ],
-  [
     'areas[].ship',
     (d) => {
       d.policy.spec.areas = [{ paths: ['a/**'], ship: ['@o/t'] }];
     },
-    'decision 47',
+    'reads levels per factory',
   ],
   [
     'areas[].build',
     (d) => {
       d.policy.spec.areas = [{ paths: ['a/**'], build: ['@o/t'] }];
     },
-    'decision 47',
+    'reads levels per factory',
   ],
   [
     'history: full',
     (d) => {
       d.policy.spec.dataBoundaries = { history: 'full' };
     },
-    'no git history',
+    'never query git history',
   ],
   [
     'another harness',
@@ -731,6 +717,8 @@ describe('effective configuration', () => {
         allowHosts: [],
       },
       deny: [],
+      // v0.8: the built-in default history.
+      history: 'aggregates',
       packsAllow: ['https://github.com/asf-packs/'],
     });
     expect(config?.pack).toBeNull();

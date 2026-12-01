@@ -54,9 +54,26 @@ function strOrNull(v: unknown): string | null {
 // ---- records ----
 
 // v0.5 (migration 20261204000000000_gates, V5-0): origin and the raise columns.
+// v0.8 (migration 20261207000000000_launch, V8-1): the tracker ID, the gate, the event kind, the opaque requester.
 export const ITEM_COLUMNS =
   'id, key, app, requester_id, requester_login, state, route, request_text_id, reason, parent_id, created_at, updated_at, ' +
-  'origin, raised_by, raised_run_id, private, evidence, occurrences, close_reason, closed_at, regression_of';
+  'origin, raised_by, raised_run_id, private, evidence, occurrences, close_reason, closed_at, regression_of, ' +
+  'tracker_id, gated, event_kind, requester';
+
+/**
+ * v0.8's item columns, each present only when set (api: "Absent: read as null/false"), so a record
+ * of an item made before v0.8, or by a v0.7 path, reads exactly as it did.
+ */
+function launchItemFields(r: Row): Pick<WorkItem, 'trackerId' | 'gated' | 'eventKind' | 'requester'> {
+  return {
+    ...(r.tracker_id === null || r.tracker_id === undefined ? {} : { trackerId: str(r.tracker_id) }),
+    ...(r.gated === true ? { gated: true } : {}),
+    ...(r.event_kind === null || r.event_kind === undefined
+      ? {}
+      : { eventKind: r.event_kind as NonNullable<WorkItem['eventKind']> }),
+    ...(r.requester === null || r.requester === undefined ? {} : { requester: str(r.requester) }),
+  };
+}
 
 export function toWorkItem(r: Row): WorkItem {
   return {
@@ -89,6 +106,7 @@ export function toWorkItem(r: Row): WorkItem {
             regressionOf: strOrNull(r.regression_of),
           }
         : null,
+    ...launchItemFields(r),
   };
 }
 
@@ -117,13 +135,19 @@ export const RUN_COLUMNS = `r.id, r.work_item_id, r.brief_id, r.app, r.lane, r.a
   r.head_sha, r.pr_number, r.tier, r.fix_steps, r.turns, r.wall_ms, r.claimed_by, r.claimed_at,
   r.expires_at, r.attempts, r.question_text_id, r.answer_text_id, r.control_pr_number, r.specs_text_id,
   r.onboard_report_text_id, r.created_at, r.would_auto_merge, r.auto_merge_blockers, r.containment, r.egress_denied,
-  r.meter_mode, r.start_class, r.budget_usd, r.call_cap, r.spend_usd, r.calls, r.reported_usd, r.budget_queued_at`;
+  r.meter_mode, r.start_class, r.budget_usd, r.call_cap, r.spend_usd, r.calls, r.reported_usd, r.budget_queued_at,
+  r.replay_set_id`;
+
+/** v0.8: a replay run has no item, brief or branch (`runs_replay_form`); api keeps them strings, read as ''. */
+function strOrEmpty(v: unknown): string {
+  return v === null || v === undefined ? '' : String(v);
+}
 
 export function toRun(r: Row): Run {
   return {
     id: str(r.id),
-    workItemId: str(r.work_item_id),
-    briefId: str(r.brief_id),
+    workItemId: strOrEmpty(r.work_item_id),
+    briefId: strOrEmpty(r.brief_id),
     app: str(r.app),
     lane: r.lane as Run['lane'],
     agent: str(r.agent),
@@ -142,7 +166,7 @@ export function toRun(r: Row): Run {
     modelId: str(r.model_id),
     factoryCommit: str(r.factory_commit),
     appCommit: str(r.app_commit),
-    branch: str(r.branch),
+    branch: strOrEmpty(r.branch),
     headSha: strOrNull(r.head_sha),
     prNumber: numOrNull(r.pr_number),
     tier: (r.tier ?? null) as Run['tier'],
@@ -178,6 +202,8 @@ export function toRun(r: Row): Run {
     calls: num(r.calls ?? 0),
     reportedUsd: numOrNull(r.reported_usd),
     budgetQueuedAt: dateOrNull(r.budget_queued_at),
+    // v0.8 (V8-1): present only on a replay run (trigger `replay`).
+    ...(r.replay_set_id === null || r.replay_set_id === undefined ? {} : { replaySetId: str(r.replay_set_id) }),
   };
 }
 
@@ -188,7 +214,8 @@ export function toStep(r: Row): RunStep {
   return {
     id: str(r.id),
     runId: strOrNull(r.run_id),
-    workItemId: str(r.work_item_id),
+    // v0.8: a replay run's step has no item (`run_steps_item_or_run`); read as ''.
+    workItemId: strOrEmpty(r.work_item_id),
     seq: num(r.seq),
     kind: r.kind as RunStep['kind'],
     state: r.state as RunStep['state'],
@@ -215,7 +242,24 @@ export function toFactoryState(r: Row): FactoryState {
     paused: r.paused === true,
     pauseReason: strOrNull(r.pause_reason),
     modelMap: (r.model_map ?? {}) as Record<string, string>,
+    ...launchStateFields(r),
   };
+}
+
+/** `factory_state`'s v0.8 operations columns, each present only when set (api: "Absent: read as null"). */
+function launchStateFields(r: Row): Partial<FactoryState> {
+  const out: Partial<FactoryState> = {};
+  if (r.restore_checked_at !== null && r.restore_checked_at !== undefined) out.restoreCheckedAt = date(r.restore_checked_at);
+  if (r.last_dump_at !== null && r.last_dump_at !== undefined) {
+    out.lastDumpAt = date(r.last_dump_at);
+    out.lastDumpName = strOrNull(r.last_dump_name);
+    out.lastDumpCounts = (r.last_dump_counts ?? null) as FactoryState['lastDumpCounts'];
+  }
+  if (r.last_offered_release !== null && r.last_offered_release !== undefined) {
+    out.lastOfferedRelease = str(r.last_offered_release);
+    out.offeredAt = dateOrNull(r.offered_at);
+  }
+  return out;
 }
 
 /** `app_checks.details` must be a JSON object (migration CHECK), so the list is wrapped. */

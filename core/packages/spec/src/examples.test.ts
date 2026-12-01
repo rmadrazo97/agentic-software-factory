@@ -71,6 +71,8 @@ describe('the v0.1 files of plan §9', () => {
           allowHosts: [],
         },
         deny: ['.env*', 'secrets/**'],
+        // v0.8: the built-in default history (no policy sets one).
+        history: 'aggregates',
         packsAllow: ['https://github.com/asf-packs/'],
       },
       models: { provider: 'anthropic', plan: 'seat', tiers: { 'tier/coding-mid': 'model-id-from-setup' } },
@@ -99,12 +101,12 @@ const EXPECTED: Record<string, string[]> = {
     '.factory/factory.yaml:16 unsupported-in-v0.1', // harness opencode
     '.factory/factory.yaml:18 required-in-v0.1', // no request-only lane
     '.factory/factory.yaml:22 unsupported-in-v0.1', // maintenance: other triggers
-    '.factory/factory.yaml:23 resolve.ref-dangling', // core:sre is not in the built-in pack
+    // v0.8: core:sre (line 23) is a core pack agent.
     '.factory/factory.yaml:26 unsupported-in-v0.1', // development: backlog
     '.factory/factory.yaml:35 unsupported-in-v0.1', // apps.*.path
     '.factory/factory.yaml:38 unsupported-in-v0.1', // apps.*.environment
     '.factory/models.yaml:0 required-in-v0.1',
-    '.factory/policies/acme.yaml:8 unsupported-in-v0.1', // levels
+    // v0.8: levels (line 8) are enforced.
     '.factory/policies/acme.yaml:14 unsupported-in-v0.1', // policy apps triggers: backlog
     '.factory/policies/acme.yaml:15 unsupported-in-v0.1', // readers
     '.factory/policies/acme.yaml:17 unsupported-in-v0.1',
@@ -139,9 +141,9 @@ const EXPECTED: Record<string, string[]> = {
     '.factory/factory.yaml:30 required-in-v0.1', // no request-only lane
     '.factory/factory.yaml:34 unsupported-in-v0.1', // other triggers
     '.factory/factory.yaml:39 unsupported-in-v0.1',
-    '.factory/factory.yaml:40 resolve.ref-dangling', // core:sre
+    // v0.8: core:sre (line 40) is a core pack agent.
     '.factory/models.yaml:0 required-in-v0.1',
-    '.factory/policies/acme.yaml:6 unsupported-in-v0.1', // levels
+    // v0.8: levels (line 6) are enforced.
     '.factory/policies/acme.yaml:12 unsupported-in-v0.1', // areas[].ship
     '.factory/policies/acme.yaml:14 unsupported-in-v0.1',
     // v0.5: autoMerge (line 17) is report-only, no longer refused.

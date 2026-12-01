@@ -33,9 +33,22 @@ export async function kill(
     }
     return { cancelled, paused: true, killedLiveStep: r.killedLiveStep };
   }
-  // v0.8 (3.1, inv-83): the app level of the kill switch is V8-9's. Until it is built the request is
-  // refused, never widened: `kill --all` stays the way to stop everything.
-  if ('app' in input) throw new ApiError('refused', 'the app kill is not built yet', 'app-kill-not-built');
+  // v0.8 (3.1, inv-83): the app level. Its claims are blocked, its live steps ended, its active runs
+  // cancelled; another app's step runs on. An app the applied config does not know is refused (a
+  // typo never reads as a kill that did nothing).
+  if ('app' in input) {
+    const config = ctx.factory.current();
+    if (!config) throw new ApiError('unavailable', 'no applied configuration', 'config-invalid');
+    if (!config.apps[input.app] && !(await hasRuns(ctx, input.app)))
+      throw new ApiError('not-found', 'no such app', 'unknown-app');
+    const r = await control.killApp(input.app, caller.actor);
+    const cancelled: ActionOutput<'kill'>['cancelled'] = [];
+    for (const run of r.cancelled) {
+      const item = await ctx.store.getWorkItem(run.workItemId);
+      if (item) cancelled.push({ key: item.key, runId: run.id });
+    }
+    return { cancelled, paused: await control.paused(), killedLiveStep: r.killedLive };
+  }
   const item = await ctx.store.getWorkItemByKey(input.key);
   if (!item) throw new ApiError('not-found', 'no such item', 'unknown-key');
   const active = await ctx.store.getActiveRun(item.id);
@@ -46,6 +59,11 @@ export async function kill(
     paused: await control.paused(),
     killedLiveStep: r.killedLive,
   };
+}
+
+/** An app not (yet) in the config may still have runs: an onboarding run names its new app. */
+async function hasRuns(ctx: ServiceContext, app: string): Promise<boolean> {
+  return (await ctx.store.listRuns({ states: ['queued', 'running', 'waiting'], app, limit: 1 })).length > 0;
 }
 
 /**

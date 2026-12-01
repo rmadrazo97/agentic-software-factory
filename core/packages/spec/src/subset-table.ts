@@ -32,9 +32,21 @@
 // `anthropic` and `openrouter`, and `plan` selects the route (model-route.ts): `plan: seat` holds
 // only while `'seat'` is in `MODEL_ROUTES`, then fails with `route-seat-removed` (V7-11).
 //
+// v0.8 (plan-v0.8 §4, 3.5, 3.6): refused → enforced: `levels.{ship,build,propose}` (host teams,
+// read by the service's people module), `apps.*.credentials` (the deployment's credential registry,
+// each name bound to host, method and path), the three polled event kinds in `apps.*.triggers`
+// (`ONBOARD_TRIGGERS`; `backlog`, `schedule`, `alert` stay refused: `REFUSED_APP_TRIGGERS`),
+// `dataBoundaries.history` `none` or `aggregates` (`full` stays refused; the built-in default
+// `aggregates` reaches `EffectivePolicy.history`) and `runners.next`, the candidate runner
+// `replay --runner next` measures (any other runner name stays refused). `ceilings.models` bounds
+// both runners. A pack policy can only narrow levels, triggers and credentials (combine/table.ts).
+// `areas[].ship`/`build`, `apps.*.readers`, `path` and `environment` stay refused; the sre agent
+// is read by loadPack (`agents/sre.md`), not by these rows. `mergeTiers.autoMerge` stays
+// `report-only`.
+//
 // The unclassified-leaf test (subset-table.test.ts) walks every schema and fails on a leaf with
 // no row, a row with no schema node, or a duplicate. Widening a later rung = changing rows here.
-import { AUTO_MERGE_MODE, RAISE_TOOL } from '@asf/api';
+import { AUTO_MERGE_MODE, HISTORY_MODES, ONBOARD_TRIGGERS, RAISE_TOOL, REFUSED_APP_TRIGGERS } from '@asf/api';
 import type { Factory, Lane } from './generated/factory.js';
 import type { ModelMapV07 } from './model-route.js';
 import {
@@ -82,7 +94,9 @@ export interface SubsetRow {
 
 // ---- reasons ----
 const ENVELOPE = 'envelope: checked by the schema layer';
-const ONE_RUNNER = 'v0.1 runs one runner, `default`';
+const ONE_RUNNER = 'v0.8 runs two runners: `default`, and `next`, the candidate replay measures';
+const NEXT_RUNNER =
+  'the candidate runner `replay --runner next` measures beside default; held to the same rows and ceilings, it never runs live work';
 const ISOLATION =
   'the sandbox adapter delivers vm or the run fails closed (isolation-unavailable); a Runner may not be weaker than ceilings.isolation';
 const EGRESS =
@@ -107,10 +121,17 @@ const SEAT_IGNORES = 'ignored with plan seat: route seat counts no dollars';
 const LOCAL_AGENT = 'v0.1 loads no local Agent file: lanes use the built-in core:implementer';
 const PACK_MANIFEST = 'loadPack reads pack.yaml first: v0.3 loads one pack, core';
 const LOCK = 'factory.lock pins packs.core: resolve checks it against factory.yaml; apply fetches that commit and hash';
-const LEVELS = 'a second level-holder; v0.1 has one owner (decision 47)';
+const LEVELS =
+  "the people module: a person's level from these host teams ('*': the linked organisation's members), read again at each step start; a person in none is a non-member; a pack policy can only narrow a list";
+const AREA_LEVELS = 'v0.8 reads levels per factory: an area cannot replace the teams of a level';
 const AUTO_MERGE = `read for the would-auto-merge report only (${AUTO_MERGE_MODE}): nothing merges without the owner's approval`;
 const RAISE_CAP = 'the raise admission caps, counted under the raise lock (built-in default 2 a day, 3 open)';
-const NO_CREDENTIALS = 'v0.1 runs get no credentials and no cross-app reads';
+const NO_READERS = 'v0.8 runs read no other app: cross-app changes wait for a pilot with two coupled apps';
+const CREDENTIALS =
+  "the deployment's credential registry: a run of the app gets only these names, each bound to host, method and path at its proxy; an unregistered name fails apply; a pack policy can only narrow the list";
+const APP_TRIGGERS = `the run-time gate: an app starts work only on a listed trigger (${ONBOARD_TRIGGERS.join(', ')}; session always); a pack policy can only narrow the list`;
+const HISTORY =
+  'none: no history analysis; aggregates (the built-in default): onboarding computes history statistics by fixed tools, and runs get shallow checkouts';
 const PACK_TRUST =
   'the resolve layer refuses a packs.core URL outside packs.allow; local lines replace the official default, pack policies intersect';
 const RAISE_ONLY = `v0.5 registers one tool, ${RAISE_TOOL}: a build or fix step carries it only when the agent's tools and ceilings.tools both list it`;
@@ -206,9 +227,12 @@ const laneTriggers = (v: SubsetValue): Narrowing => {
   const list = v.value as string[];
   for (const [i, t] of list.entries()) {
     if (!(V01_TRIGGERS as readonly string[]).includes(t)) {
+      const event = (ONBOARD_TRIGGERS as readonly string[]).includes(t);
       return {
-        refuse: `trigger ${t}: v0.1 starts work only on request (and session for factory start)`,
-        fix: 'Remove the trigger.',
+        refuse: event
+          ? `trigger ${t}: a lane starts work only on request or session; the service's maintenance lane runs the event kinds an app's policy lists`
+          : `trigger ${t}: v0.1 starts work only on request (and session for factory start)`,
+        fix: event ? `Remove the trigger; list it in the local policy's apps.<name>.triggers.` : 'Remove the trigger.',
         at: [i],
       };
     }
@@ -249,21 +273,39 @@ const appRepo = (v: SubsetValue): Narrowing =>
         fix: 'Use . or a GitHub repo URL.',
       };
 
-const policyTriggers = (v: SubsetValue): Narrowing => {
-  const i = (v.value as string[]).findIndex((t) => t !== 'request');
-  return i < 0
-    ? null
-    : {
-        refuse: `trigger ${(v.value as string[])[i]}: v0.1 starts work only on request`,
-        fix: 'Remove the trigger.',
-        at: [i],
-      };
+/** v0.8: `apps.*.triggers` admits `ONBOARD_TRIGGERS`; `REFUSED_APP_TRIGGERS` need webhooks and a clock. */
+export const appTriggersNarrow = (v: SubsetValue): Narrowing => {
+  const list = v.value as string[];
+  const i = list.findIndex((t) => !(ONBOARD_TRIGGERS as readonly string[]).includes(t));
+  if (i < 0) return null;
+  const t = list[i] as string;
+  return {
+    refuse: (REFUSED_APP_TRIGGERS as readonly string[]).includes(t)
+      ? `trigger ${t}: v0.8 does not start work on ${REFUSED_APP_TRIGGERS.join(', ')} (they need webhooks and a clock)`
+      : `trigger ${t}: v0.8 starts work only on ${ONBOARD_TRIGGERS.join(', ')}`,
+    fix: 'Remove the trigger.',
+    at: [i],
+  };
 };
 
-const history = (v: SubsetValue): Narrowing =>
-  v.value === 'full'
-    ? { refuse: 'history: full: v0.1 runs get no git history', fix: 'Use aggregates or none, or remove it.' }
-    : null;
+/** v0.8: `dataBoundaries.history` is `none` or `aggregates`; `full` stays refused. */
+export const historyNarrow = (v: SubsetValue): Narrowing =>
+  (HISTORY_MODES as readonly unknown[]).includes(v.value)
+    ? null
+    : {
+        refuse: `history: ${String(v.value)}: runs never query git history (v0.8 has ${HISTORY_MODES.join(' and ')})`,
+        fix: 'Use aggregates or none, or remove it.',
+      };
+
+/** v0.8: the runners beside `default`: `next` only. */
+export const V08_NEXT_RUNNER = 'next';
+const runnerName = (v: SubsetValue): Narrowing =>
+  v.keys[0] === V08_NEXT_RUNNER
+    ? null
+    : {
+        refuse: `runner ${v.keys[0] ?? ''}: v0.8 runs default and ${V08_NEXT_RUNNER} only`,
+        fix: `Remove it, or name the candidate runner ${V08_NEXT_RUNNER}.`,
+      };
 
 /** `ceilings.tools` and a pack Agent's `spec.tools`: `raise` only (v0.5). */
 export const allowedToolsNarrow = (v: SubsetValue): Narrowing => {
@@ -370,11 +412,14 @@ const fixedValue = (what: string, expected: string) => {
 
 // ---- rows ----
 
-function runnerRows(base: string, cls: 'enforced' | 'refused'): SubsetRow[] {
-  const r = (leaf: string, c: SubsetClass, reason: string, narrow?: SubsetRow['narrow']): SubsetRow =>
-    cls === 'refused'
-      ? { path: `${base}.${leaf}`, class: 'refused', reason: ONE_RUNNER }
-      : { path: `${base}.${leaf}`, class: c, reason, ...(narrow ? { narrow } : {}) };
+/** A runner's leaves (`default`, and v0.8's `next` through `runners.*`: the entry row refuses other names). */
+function runnerRows(base: string): SubsetRow[] {
+  const r = (leaf: string, c: SubsetClass, reason: string, narrow?: SubsetRow['narrow']): SubsetRow => ({
+    path: `${base}.${leaf}`,
+    class: c,
+    reason,
+    ...(narrow ? { narrow } : {}),
+  });
   return [
     r('harness.type', 'enforced', 'the harness adapter of v0.1', harnessType),
     r('harness.version', 'enforced', 'a step starts only if the harness reports this exact version (start check)'),
@@ -423,9 +468,9 @@ export const SUBSET_TABLE: readonly SubsetRow[] = [
     reason: 'local (.factory/policies/local.yaml) and the core pack policies, combined by the table',
     narrow: policiesList,
   },
-  ...runnerRows('factory:spec.runners.default', 'enforced'),
-  { path: 'factory:spec.runners.*', class: 'refused', reason: ONE_RUNNER },
-  ...runnerRows('factory:spec.runners.*', 'refused'),
+  ...runnerRows('factory:spec.runners.default'),
+  { path: 'factory:spec.runners.*', class: 'enforced', reason: `${ONE_RUNNER}; ${NEXT_RUNNER}`, narrow: runnerName },
+  ...runnerRows('factory:spec.runners.*'),
   {
     path: 'factory:spec.lanes.*',
     class: 'enforced',
@@ -472,22 +517,17 @@ export const SUBSET_TABLE: readonly SubsetRow[] = [
   { path: 'policy:apiVersion', class: 'enforced', reason: ENVELOPE },
   { path: 'policy:kind', class: 'enforced', reason: ENVELOPE },
   { path: 'policy:metadata.name', class: 'enforced', reason: 'equals the file name (resolve layer)' },
-  { path: 'policy:spec.levels', class: 'refused', reason: LEVELS },
-  { path: 'policy:spec.levels.ship', class: 'refused', reason: LEVELS },
-  { path: 'policy:spec.levels.build', class: 'refused', reason: LEVELS },
-  { path: 'policy:spec.levels.propose', class: 'refused', reason: LEVELS },
-  {
-    path: 'policy:spec.apps.*.triggers',
-    class: 'enforced',
-    reason: 'the run-time gate: an app starts work only on a listed trigger',
-    narrow: policyTriggers,
-  },
-  { path: 'policy:spec.apps.*.readers', class: 'refused', reason: NO_CREDENTIALS },
-  { path: 'policy:spec.apps.*.credentials', class: 'refused', reason: NO_CREDENTIALS },
+  { path: 'policy:spec.levels', class: 'enforced', reason: LEVELS },
+  { path: 'policy:spec.levels.ship', class: 'enforced', reason: LEVELS },
+  { path: 'policy:spec.levels.build', class: 'enforced', reason: LEVELS },
+  { path: 'policy:spec.levels.propose', class: 'enforced', reason: LEVELS },
+  { path: 'policy:spec.apps.*.triggers', class: 'enforced', reason: APP_TRIGGERS, narrow: appTriggersNarrow },
+  { path: 'policy:spec.apps.*.readers', class: 'refused', reason: NO_READERS },
+  { path: 'policy:spec.apps.*.credentials', class: 'enforced', reason: CREDENTIALS },
   { path: 'policy:spec.areas[].apps', class: 'enforced', reason: 'scopes the area to these apps (tier function)' },
   { path: 'policy:spec.areas[].paths', class: 'enforced', reason: 'paths the area covers (tier function)' },
-  { path: 'policy:spec.areas[].ship', class: 'refused', reason: LEVELS },
-  { path: 'policy:spec.areas[].build', class: 'refused', reason: LEVELS },
+  { path: 'policy:spec.areas[].ship', class: 'refused', reason: AREA_LEVELS },
+  { path: 'policy:spec.areas[].build', class: 'refused', reason: AREA_LEVELS },
   {
     path: 'policy:spec.areas[].maxTier',
     class: 'enforced',
@@ -501,7 +541,11 @@ export const SUBSET_TABLE: readonly SubsetRow[] = [
   { path: 'policy:spec.mergeTiers.approveMerge.maxLines', class: 'enforced', reason: 'tier function: size bound' },
   { path: 'policy:spec.mergeTiers.approveMerge.require', class: 'enforced', reason: 'tier function: required checks' },
   { path: 'policy:spec.ceilings.tools', class: 'enforced', reason: RAISE_ONLY, narrow: allowedToolsNarrow },
-  { path: 'policy:spec.ceilings.models', class: 'enforced', reason: 'guardrails layer: runner tiers' },
+  {
+    path: 'policy:spec.ceilings.models',
+    class: 'enforced',
+    reason: 'guardrails layer: the tiers both runners (default and next) may use',
+  },
   { path: 'policy:spec.ceilings.egress', class: 'enforced', reason: CEILING_EGRESS },
   {
     path: 'policy:spec.ceilings.allowHosts',
@@ -521,12 +565,7 @@ export const SUBSET_TABLE: readonly SubsetRow[] = [
     class: 'enforced',
     reason: 'kept out of every checkout and refused in every change',
   },
-  {
-    path: 'policy:spec.dataBoundaries.history',
-    class: 'enforced',
-    reason: 'v0.1 checkouts carry no history, which meets none and aggregates',
-    narrow: history,
-  },
+  { path: 'policy:spec.dataBoundaries.history', class: 'enforced', reason: HISTORY, narrow: historyNarrow },
   { path: 'policy:spec.packs', class: 'enforced', reason: PACK_TRUST },
   { path: 'policy:spec.packs.allow', class: 'enforced', reason: PACK_TRUST },
 

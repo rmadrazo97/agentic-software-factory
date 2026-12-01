@@ -11,6 +11,7 @@ import type {
   ForgeCheckStatus,
   ForgeEvent,
   ForgeReviewEvent,
+  ForgeTeam,
   OrgRoster,
   Pr,
   Repo,
@@ -30,8 +31,24 @@ import {
   mergeChecks,
   type StatusLike,
 } from './mapping.js';
-import { checkRepo, isFactoryBranch, isSha, isTreePath, isValidBranchName } from './names.js';
+import { checkOrg, checkRepo, isFactoryBranch, isSha, isTreePath, isValidBranchName } from './names.js';
 import { type GitHubForgeOptions, type ResolvedOptions, resolveOptions } from './options.js';
+import {
+  advisoryOf,
+  CODEOWNERS_MAX_BYTES,
+  CODEOWNERS_PATHS,
+  checkEventOf,
+  EVENT_COMMITS,
+  EVENT_PULL_PAGES,
+  isoTime,
+  isTeamSlug,
+  malformed,
+  memberIds,
+  PULL_FILES_MAX,
+  pullEventOf,
+  reviewEventsOf,
+  roster,
+} from './v08.js';
 
 /** GitHub's limits on text fields; longer text is cut, not refused (the service masks before). */
 export const TEXT_LIMITS = { title: 256, body: 65536, statusDescription: 140, commitTitle: 250 } as const;
@@ -685,34 +702,158 @@ export class GitHubForge implements Forge {
     return 'created';
   }
 
-  // ---- v0.8 (plan-v0.8 §5): the five reads. PLACEHOLDERS (V8-0): each throws `unavailable`, which
-  // every caller reads as the worst case (no level, nobody named, no event). Built in wave B with the
-  // App's three new permissions (members read, issues, security alerts read); see notes/V8-0.md. ----
+  // ---- v0.8 (plan-v0.8 §5): the five reads. Each throws `ForgeError` on any failure, never a
+  // partial or empty answer for "unknown": callers read a throw as the worst case (no level, nobody
+  // named, no event). The App's three v0.8 permissions (members read, security alerts read; issues
+  // is the tracker's) are asked for only by the read that needs them. ----
 
-  async teams(_org: string, _only: readonly string[]): Promise<OrgRoster> {
-    throw notBuilt();
+  /**
+   * The organisation's members and the teams named in `only`, child teams' members included
+   * (GitHub lists them with the parent). An unknown slug, or one that is not a slug, is absent.
+   * Read with the organisation's members-only token.
+   */
+  async teams(org: string, only: readonly string[]): Promise<OrgRoster> {
+    checkOrg(org);
+    const kit = this.auth.orgKit(org);
+    const members = memberIds(
+      await this.conditional.list<unknown>(kit, 'GET org members', 'GET /orgs/{org}/members', { org, per_page: 100 }),
+      'org members',
+    );
+    const slugs = [...new Set(only.filter(isTeamSlug).map((s) => s.toLowerCase()))].sort();
+    const teams: ForgeTeam[] = [];
+    for (const slug of slugs) {
+      let rows: unknown[];
+      try {
+        rows = await this.conditional.list<unknown>(
+          kit,
+          'GET team members',
+          'GET /orgs/{org}/teams/{team_slug}/members',
+          { org, team_slug: slug, per_page: 100 },
+          { rawErrors: true },
+        );
+      } catch (e) {
+        if (statusOf(e) === 404) continue;
+        throw toForgeError(e, 'GET team members');
+      }
+      teams.push({ slug, memberIds: memberIds(rows, 'team members') });
+    }
+    return roster(org, members, teams);
   }
 
-  async codeowners(_r: Repo, _ref: string): Promise<string | null> {
-    throw notBuilt();
+  /**
+   * The raw `CODEOWNERS` at `ref` (a commit SHA or a branch), in GitHub's order, read from the
+   * mirror. Null when no file exists, or when the first one found is larger than GitHub reads (it
+   * then names nobody). An unknown ref throws `not-found`.
+   */
+  async codeowners(r: Repo, ref: string): Promise<string | null> {
+    checkRepo(r);
+    let sha: string;
+    if (isSha(ref)) sha = ref;
+    else if (isValidBranchName(ref)) {
+      const at = await this.refSha(r, ref);
+      if (!at) throw new ForgeError('not-found', 'no such branch');
+      sha = at;
+    } else throw new ForgeError('not-found', 'not a commit SHA or branch name');
+    const gitDir = await this.mirrorWith(r, sha);
+    for (const p of CODEOWNERS_PATHS) {
+      const res = await git(['cat-file', 'blob', `${sha}:${p}`], { gitDir, check: false });
+      if (res.code !== 0) continue;
+      return res.stdoutBuffer.length > CODEOWNERS_MAX_BYTES ? null : res.stdoutBuffer.toString('utf8');
+    }
+    return null;
   }
 
-  async reviewEvents(_r: Repo, _n: number): Promise<ForgeReviewEvent[]> {
-    throw notBuilt();
+  /** Review events by persons on pull request `n`: reviews, review comments, conversation comments. */
+  async reviewEvents(r: Repo, n: number): Promise<ForgeReviewEvent[]> {
+    if (!Number.isSafeInteger(n) || n <= 0) throw new ForgeError('not-found', 'pull request not found');
+    const kit = this.kit(r);
+    const base = { owner: r.owner, repo: r.name, per_page: 100 };
+    const c = this.conditional;
+    const reviews = await c.list<unknown>(kit, 'GET reviews', 'GET /repos/{owner}/{repo}/pulls/{pull_number}/reviews', {
+      ...base,
+      pull_number: n,
+    });
+    const reviewComments = await c.list<unknown>(
+      kit,
+      'GET review comments',
+      'GET /repos/{owner}/{repo}/pulls/{pull_number}/comments',
+      { ...base, pull_number: n },
+    );
+    const issueComments = await c.list<unknown>(
+      kit,
+      'GET comments',
+      'GET /repos/{owner}/{repo}/issues/{issue_number}/comments',
+      { ...base, issue_number: n },
+    );
+    return reviewEventsOf({ reviews, reviewComments, issueComments });
   }
 
-  async events(_r: Repo, _since: Date): Promise<ForgeEvent[]> {
-    throw notBuilt();
+  /**
+   * `sre`'s poll (plan 3.6): completed check runs since `since` on the newest `EVENT_COMMITS`
+   * commits of the default branch (read from the mirror), and pull requests updated since `since`
+   * (newest `EVENT_PULL_PAGES` pages), oldest first. Every read is conditional.
+   */
+  async events(r: Repo, since: Date): Promise<ForgeEvent[]> {
+    if (!(since instanceof Date) || Number.isNaN(since.getTime())) throw new ForgeError('not-found', 'not a time');
+    const kit = this.kit(r);
+    const { name: branch, sha: head } = await this.defaultBranch(r);
+    const gitDir = await this.mirrorWith(r, head);
+    const log = await git(['rev-list', `--max-count=${EVENT_COMMITS}`, head], { gitDir, check: false });
+    if (log.code !== 0) throw new ForgeError('unavailable', 'GitHub: the default branch could not be read');
+    const timed: { at: number; seq: number; event: ForgeEvent }[] = [];
+    const seen = new Set<number>();
+    for (const sha of log.stdout.split('\n').filter(isSha)) {
+      const runs = await this.conditional.list<unknown>(
+        kit,
+        'GET check runs',
+        'GET /repos/{owner}/{repo}/commits/{ref}/check-runs',
+        { owner: r.owner, repo: r.name, ref: sha, filter: 'latest', per_page: 100 },
+        { items: (d) => ((d as { check_runs?: unknown }).check_runs as never[]) ?? [] },
+      );
+      for (const row of runs) {
+        const e = checkEventOf(r, branch, row, since);
+        if (!e || seen.has(e.checkRunId)) continue;
+        seen.add(e.checkRunId);
+        timed.push({ at: e.completedAt.getTime(), seq: timed.length, event: e });
+      }
+    }
+    const pulls = await this.conditional.list<unknown>(
+      kit,
+      'GET pull requests',
+      'GET /repos/{owner}/{repo}/pulls',
+      { owner: r.owner, repo: r.name, state: 'all', sort: 'updated', direction: 'desc', per_page: 100 },
+      { maxPages: EVENT_PULL_PAGES },
+    );
+    for (const row of pulls) {
+      const at = isoTime((row as { updated_at?: unknown } | null)?.updated_at);
+      if (at === null) throw malformed('pull requests');
+      if (at.getTime() < since.getTime()) continue;
+      const n = (row as { number?: unknown }).number;
+      if (typeof n !== 'number' || !Number.isSafeInteger(n) || n <= 0) throw malformed('pull requests');
+      const files = await this.conditional.list<unknown>(
+        kit,
+        'GET pull request files',
+        'GET /repos/{owner}/{repo}/pulls/{pull_number}/files',
+        { owner: r.owner, repo: r.name, pull_number: n, per_page: 100 },
+        { maxPages: PULL_FILES_MAX / 100 },
+      );
+      const { event, updatedAt } = pullEventOf(r, row, files);
+      timed.push({ at: updatedAt.getTime(), seq: timed.length, event });
+    }
+    return timed.sort((a, b) => a.at - b.at || a.seq - b.seq).map((t) => t.event);
   }
 
-  async advisories(_r: Repo): Promise<ForgeAdvisory[]> {
-    throw notBuilt();
+  /** Open Dependabot alerts, read with a token that holds the alerts permission only. */
+  async advisories(r: Repo): Promise<ForgeAdvisory[]> {
+    const kit = this.kit(r, 'alerts');
+    const rows = await this.conditional.list<unknown>(kit, 'GET alerts', 'GET /repos/{owner}/{repo}/dependabot/alerts', {
+      owner: r.owner,
+      repo: r.name,
+      state: 'open',
+      per_page: 100,
+    });
+    return rows.map((row) => advisoryOf(r, row));
   }
-}
-
-/** The v0.8 reads' placeholder: fixed text, fail closed. */
-function notBuilt(): ForgeError {
-  return new ForgeError('unavailable', 'not built (v0.8 wave B)');
 }
 
 export function createGitHubForge(options: GitHubForgeOptions): Forge {

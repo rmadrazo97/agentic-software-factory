@@ -187,6 +187,41 @@ function copyModelRule(r: ModelRule): ModelRule {
   };
 }
 
+/**
+ * v0.8 (plan-v0.8 3.1, inv-79; identity 3, 5): one registered credential as the proxy binds it. The
+ * fields of `DeployConfig.credentials[]` the proxy reads (seams-only, so no api type here); the
+ * value stays in its file and reaches only `Proxy.start`'s secret map, under `name`.
+ */
+export interface CredentialBinding {
+  name: string;
+  host: string;
+  methods: readonly string[];
+  pathPrefixes: readonly string[];
+  header: string;
+}
+
+/**
+ * The inject rules of a run's credentials (v0.8, inv-79): one rule per path prefix, each bound to
+ * the credential's host and methods, its secret named by the credential's `name`. Pure: the
+ * caller passes only the credentials the run's app lists, so a run never holds another app's
+ * rule. The rules still go through `buildEgressPlan` (host in `allowHosts`, `INJECTION_MODE`).
+ */
+export function credentialInjectRules(credentials: readonly CredentialBinding[]): InjectRule[] {
+  const out: InjectRule[] = [];
+  for (const c of credentials) {
+    for (const pathPrefix of c.pathPrefixes) {
+      out.push({
+        host: normaliseHost(c.host),
+        methods: [...new Set(c.methods)].sort(),
+        pathPrefix,
+        header: c.header,
+        secretRef: c.name,
+      });
+    }
+  }
+  return out;
+}
+
 /** Narrowing helper for callers: a plan or refusals. */
 export function isEgressPlan(x: EgressPlan | Refusal[]): x is EgressPlan {
   return !Array.isArray(x);

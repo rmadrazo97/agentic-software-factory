@@ -10,6 +10,7 @@
 import { CREDENTIAL_LEASE_MS, type DeployConfig, PrivateFileError, readPrivateFileChecked } from '@asf/api';
 import type { KeyRoute, ModelRule } from '@asf/seams';
 import type { ServiceContext } from '../context.js';
+import { modelCredentialFile } from '../credentials/index.js';
 
 /** Refusal codes of the lease writer (the step's `start.refused` rules). */
 export const LEASE_RULES = {
@@ -69,13 +70,18 @@ export async function readModelKey(file: string): Promise<string> {
 
 /**
  * The key file a route reads (review fix W1): `deploy.modelKey` for `anthropic-api`,
- * `deploy.openrouterKey` for `openrouter`; one key per file, never shared.
+ * `deploy.openrouterKey` for `openrouter`; one key per file, never shared. v0.8 (3.1): the
+ * registry's `model` entry is `modelKey.file`'s successor: when present, its file is the one read
+ * (the SDS name stays `modelKey.secretRef`, which the route's rule names).
  */
 export function modelKeyOf(
   deploy: DeployConfig | null | undefined,
   route: KeyRoute['name'],
 ): { file: string; secretRef: string } | undefined {
-  return route === 'openrouter' ? deploy?.openrouterKey : deploy?.modelKey;
+  if (route === 'openrouter') return deploy?.openrouterKey;
+  const mk = deploy?.modelKey;
+  const file = modelCredentialFile(deploy);
+  return mk && file ? { ...mk, file } : mk;
 }
 
 /**

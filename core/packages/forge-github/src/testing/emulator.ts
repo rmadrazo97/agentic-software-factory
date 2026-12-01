@@ -40,6 +40,10 @@ interface EPr {
   mergedAt: string | null;
   frozenHead: string | null;
   draft: boolean;
+  /** `updated_at`: moved forward whenever the pull request's state changes (read lazily). */
+  touched: { hash: string; at: string } | null;
+  /** v0.8 tests: a fixed `updated_at` that no change moves. */
+  updatedAtPinned: string | null;
 }
 
 interface EReview {
@@ -48,6 +52,8 @@ interface EReview {
   state: 'APPROVED' | 'CHANGES_REQUESTED' | 'COMMENTED' | 'DISMISSED' | 'PENDING';
   commitId: string;
   body: string;
+  /** `submitted_at`; null for a pending review. */
+  at: string | null;
 }
 
 interface EActivity {
@@ -66,6 +72,7 @@ interface EComment {
   /** The App that wrote it (an installation token), or null for a user. */
   appId: number | null;
   body: string;
+  at: string;
 }
 
 interface ERepo {
@@ -81,9 +88,29 @@ interface ERepo {
   reviews: Map<number, EReview[]>;
   comments: Map<number, EComment[]>;
   statuses: { id: number; sha: string; context: string; state: string; description: string }[];
-  checkRuns: { id: number; sha: string; name: string; status: string; conclusion: string | null }[];
+  checkRuns: {
+    id: number;
+    sha: string;
+    name: string;
+    status: string;
+    conclusion: string | null;
+    completedAt: string | null;
+  }[];
   activity: EActivity[];
+  /** v0.8: pull request review comments (`/pulls/{n}/comments`). */
+  reviewComments: Map<number, { id: number; authorId: number; at: string; bot: boolean }[]>;
+  /** v0.8: Dependabot alerts, as GitHub's REST answer holds them (raw). */
+  alerts: Record<string, unknown>[];
   rulesets: Ruleset[];
+}
+
+/** v0.8: an organisation the App is installed on, with members and teams (child teams by `parent`). */
+interface EOrg {
+  org: string;
+  id: number;
+  installationId: number;
+  members: number[];
+  teams: { slug: string; memberIds: number[]; parent: string | null }[];
 }
 
 interface EUser {
@@ -151,6 +178,9 @@ export class GitHubEmulator {
   private readonly faults: Fault[] = [];
   private nextId = 1000;
   private nextPr = 1;
+  private readonly orgs = new Map<string, EOrg>();
+  /** The last `updated_at` handed out, in ms: each change gets a later one. */
+  private clockMs = 0;
   /** Every REST call: method, path, auth kind. */
   readonly calls: {
     method: string;
@@ -283,6 +313,8 @@ export class GitHubEmulator {
       statuses: [],
       checkRuns: [],
       activity: [],
+      reviewComments: new Map(),
+      alerts: [],
       rulesets: o.rulesets ?? loadShippedRulesets(),
     };
     this.repos.set(this.key(repo), e);
@@ -305,18 +337,104 @@ export class GitHubEmulator {
   addReview(
     repo: Repo,
     n: number,
-    r: { authorId: number; state: EReview['state']; commitSha: string; body: string },
+    r: { authorId: number; state: EReview['state']; commitSha: string; body: string; at?: string },
   ): void {
     const e = this.repoOf(repo);
     if (!e.prs.has(n)) throw new Error('no such PR');
+    const at = r.state === 'PENDING' ? null : (r.at ?? new Date().toISOString());
     e.reviews.set(n, [
       ...(e.reviews.get(n) ?? []),
-      { id: this.nextId++, authorId: r.authorId, state: r.state, commitId: r.commitSha, body: r.body },
+      { id: this.nextId++, authorId: r.authorId, state: r.state, commitId: r.commitSha, body: r.body, at },
     ]);
   }
 
-  addCheckRun(repo: Repo, sha: string, name: string, status: string, conclusion: string | null): void {
-    this.repoOf(repo).checkRuns.push({ id: this.nextId++, sha, name, status, conclusion });
+  /** `completedAt` defaults to now for a completed run. */
+  addCheckRun(
+    repo: Repo,
+    sha: string,
+    name: string,
+    status: string,
+    conclusion: string | null,
+    completedAt?: string,
+  ): void {
+    const at = status === 'completed' ? (completedAt ?? new Date().toISOString()) : null;
+    this.repoOf(repo).checkRuns.push({ id: this.nextId++, sha, name, status, conclusion, completedAt: at });
+  }
+
+  // ---- v0.8 scripting: organisations, review comments, alerts, pull times ----
+
+  /** An organisation with the App installed (members read by default), its members and teams. */
+  addOrg(
+    org: string,
+    o: {
+      members: number[];
+      teams?: { slug: string; memberIds: number[]; parent?: string }[];
+      permissions?: Record<string, string>;
+    },
+  ): void {
+    const installationId = this.nextId++;
+    const id = this.nextId++;
+    this.installations.set(installationId, {
+      accountId: id,
+      permissions: o.permissions ?? { members: 'read', metadata: 'read' },
+    });
+    this.orgs.set(org.toLowerCase(), {
+      org,
+      id,
+      installationId,
+      members: [...o.members],
+      teams: (o.teams ?? []).map((t) => ({ slug: t.slug, memberIds: [...t.memberIds], parent: t.parent ?? null })),
+    });
+  }
+
+  addReviewComment(repo: Repo, n: number, c: { authorId: number; at: string; bot?: boolean }): void {
+    const e = this.repoOf(repo);
+    if (!e.prs.has(n)) throw new Error('no such PR');
+    e.reviewComments.set(n, [
+      ...(e.reviewComments.get(n) ?? []),
+      { id: this.nextId++, authorId: c.authorId, at: c.at, bot: c.bot ?? false },
+    ]);
+  }
+
+  /** A Dependabot alert in GitHub's REST shape (the test writes every field it needs). */
+  addAlert(repo: Repo, alert: Record<string, unknown>): void {
+    this.repoOf(repo).alerts.push(alert);
+  }
+
+  /** A pull request opened by a person or another bot (not through the App), from a pushed branch. */
+  addPullAs(repo: Repo, i: { head: string; base?: string; authorId: number; title: string; body: string }): number {
+    const e = this.repoOf(repo);
+    const n = this.nextPr++;
+    e.prs.set(n, {
+      number: n,
+      id: this.nextId++,
+      head: i.head,
+      base: i.base ?? e.defaultBranch,
+      title: i.title,
+      body: i.body,
+      authorId: i.authorId,
+      state: 'open',
+      merged: false,
+      mergedAt: null,
+      frozenHead: null,
+      draft: false,
+      touched: null,
+      updatedAtPinned: null,
+    });
+    return n;
+  }
+
+  /** Pins pull request `n`'s `updated_at` (no later change moves it). */
+  setPullUpdatedAt(repo: Repo, n: number, at: string): void {
+    const p = this.repoOf(repo).prs.get(n);
+    if (!p) throw new Error('no such PR');
+    p.updatedAtPinned = at;
+  }
+
+  /** A later time than any handed out before (ms resolution, as GitHub's own clock moves). */
+  private tick(): string {
+    this.clockMs = Math.max(Date.now(), this.clockMs + 1);
+    return new Date(this.clockMs).toISOString();
   }
 
   addStatus(repo: Repo, sha: string, context: string, state: string): void {
@@ -354,7 +472,7 @@ export class GitHubEmulator {
     if (!e.prs.has(n)) throw new Error('no such PR');
     e.comments.set(n, [
       ...(e.comments.get(n) ?? []),
-      { id: this.nextId++, authorId: c.authorId, appId: null, body: c.body },
+      { id: this.nextId++, authorId: c.authorId, appId: null, body: c.body, at: new Date().toISOString() },
     ]);
   }
 
@@ -527,6 +645,8 @@ export class GitHubEmulator {
       if (auth?.kind !== 'jwt') return [401, { message: 'A JSON web token could not be decoded' }];
       return this.mintToken(Number(m[1]), ctx.body);
     }
+    m = /^\/orgs\/([^/]+)(\/.*)$/.exec(path);
+    if (m && method === 'GET') return this.orgRoute(m[1] as string, m[2] as string, ctx, auth);
     m = /^\/repos\/([^/]+)\/([^/]+)(\/.*)?$/.exec(path);
     if (!m) return [404, { message: 'Not Found' }];
     const e = this.repos.get(this.key({ owner: m[1] as string, name: m[2] as string }));
@@ -559,6 +679,41 @@ export class GitHubEmulator {
         : { kind: 'user', repositoryRoleId: auth.user.roleId };
     const actorId = auth.kind === 'installation' ? this.botId : auth.user.id;
     return this.repoRoute(e, ctx, rest, actor, actorId);
+  }
+
+  /** v0.8: the organisation routes `Forge.teams` reads (GitHub: members and team members, child teams included). */
+  private orgRoute(name: string, rest: string, ctx: Ctx, auth: ReturnType<GitHubEmulator['auth']>): Reply {
+    const o = this.orgs.get(name.toLowerCase());
+    if (rest === '/installation') {
+      if (auth?.kind !== 'jwt') return [401, { message: 'A JSON web token could not be decoded' }];
+      if (!o) return [404, { message: 'Not Found' }];
+      const inst = this.installations.get(o.installationId);
+      return [200, { id: o.installationId, account: { id: o.id, login: o.org }, permissions: inst?.permissions ?? {} }];
+    }
+    if (!auth || auth.kind !== 'installation') return [401, { message: 'Bad credentials' }];
+    if (!o) return [404, { message: 'Not Found' }];
+    const t = this.tokens.get(auth.token);
+    if (!t || t.installationId !== o.installationId) return [403, { message: 'Resource not accessible by integration' }];
+    if (!this.tokenAllows(auth.token, 'members', 'read')) {
+      this.permissionRefusals.push(`GET /orgs/${name}${rest} members`);
+      return [403, { message: 'Resource not accessible by integration' }];
+    }
+    const user = (id: number) => ({ id, login: this.usersById.get(id)?.login ?? `user${id}`, type: 'User' });
+    if (rest === '/members') return this.page(ctx, o.members.map(user));
+    const tm = /^\/teams\/([^/]+)\/members$/.exec(rest);
+    if (tm) {
+      const slug = decodeURIComponent(tm[1] as string);
+      if (!o.teams.some((t2) => t2.slug === slug)) return [404, { message: 'Not Found' }];
+      // GitHub lists a team's members with its child teams' members.
+      const ids = new Set<number>();
+      const walk = (s: string): void => {
+        for (const t2 of o.teams.filter((x) => x.slug === s)) for (const id of t2.memberIds) ids.add(id);
+        for (const child of o.teams.filter((x) => x.parent === s)) walk(child.slug);
+      };
+      walk(slug);
+      return this.page(ctx, [...ids].map(user));
+    }
+    return [404, { message: 'Not Found' }];
   }
 
   private mintToken(installationId: number, body: Record<string, unknown>): Reply {
@@ -606,6 +761,7 @@ export class GitHubEmulator {
     return {
       id: c.id,
       body: c.body,
+      created_at: c.at,
       user: {
         id: c.authorId,
         login: bot ? 'asf-factory[bot]' : (this.usersById.get(c.authorId)?.login ?? 'someone'),
@@ -699,7 +855,16 @@ export class GitHubEmulator {
     }
     m = /^\/commits\/([0-9a-f]{40})\/check-runs$/.exec(rest);
     if (m && method === 'GET') {
-      const runs = e.checkRuns.filter((c) => c.sha === m?.[1]);
+      const runs = e.checkRuns
+        .filter((c) => c.sha === m?.[1])
+        .map((c) => ({
+          id: c.id,
+          name: c.name,
+          status: c.status,
+          conclusion: c.conclusion,
+          head_sha: c.sha,
+          completed_at: c.completedAt,
+        }));
       const per = Math.min(Number(ctx.query.get('per_page') ?? '30'), this.pageSize);
       const page = Number(ctx.query.get('page') ?? '1');
       const reply = this.page(ctx, runs);
@@ -766,10 +931,22 @@ export class GitHubEmulator {
       if (sub === '/reviews' && method === 'GET') {
         const rows = (e.reviews.get(p.number) ?? []).map((r) => ({
           id: r.id,
-          user: { id: r.authorId, login: this.usersById.get(r.authorId)?.login ?? 'someone' },
+          user: { id: r.authorId, login: this.usersById.get(r.authorId)?.login ?? 'someone', type: 'User' },
           state: r.state,
           commit_id: r.commitId,
           body: r.body,
+          submitted_at: r.at,
+        }));
+        return this.page(ctx, rows);
+      }
+      if (sub === '/comments' && method === 'GET') {
+        const rows = (e.reviewComments.get(p.number) ?? []).map((c) => ({
+          id: c.id,
+          body: 'review comment text',
+          created_at: c.at,
+          user: c.bot
+            ? { id: c.authorId, login: 'some-bot[bot]', type: 'Bot' }
+            : { id: c.authorId, login: this.usersById.get(c.authorId)?.login ?? 'someone', type: 'User' },
         }));
         return this.page(ctx, rows);
       }
@@ -784,6 +961,7 @@ export class GitHubEmulator {
         authorId: actorId,
         appId: actor.kind === 'app' ? this.appId : null,
         body: String(ctx.body.body),
+        at: new Date().toISOString(),
       };
       e.comments.set(n, [...(e.comments.get(n) ?? []), c]);
       return [201, this.commentJson(c)];
@@ -794,6 +972,20 @@ export class GitHubEmulator {
       return this.page(
         ctx,
         (e.comments.get(n) ?? []).map((c) => this.commentJson(c)),
+      );
+    }
+    if (rest === '/dependabot/alerts' && method === 'GET') {
+      // The route is reached with an installation token or a user token; the token needs the
+      // Dependabot alerts permission (`vulnerability_alerts`).
+      const token = typeof ctx.headers.authorization === 'string' ? ctx.headers.authorization.split(' ')[1] : '';
+      if (actor.kind === 'app' && !this.tokenAllows(token ?? '', 'vulnerability_alerts', 'read')) {
+        this.permissionRefusals.push('GET dependabot alerts vulnerability_alerts');
+        return [403, { message: 'Resource not accessible by integration' }];
+      }
+      const state = ctx.query.get('state');
+      return this.page(
+        ctx,
+        e.alerts.filter((a) => state === null || a.state === state),
       );
     }
     m = /^\/compare\/([0-9a-f]{40})\.\.\.([0-9a-f]{40})$/.exec(rest);
@@ -878,25 +1070,27 @@ export class GitHubEmulator {
       deletions: files.reduce((s, f) => s + f.deletions, 0),
       changed_files: files.length,
       mergeable,
-      // Not a timestamp: a value that changes whenever the pull request does, which is all the
-      // adapter compares (review M3). GitHub's comments and reviews bump it too.
-      updated_at: `2026-01-01T00:00:00Z#${createHash('sha1')
-        .update(
-          JSON.stringify([
-            head,
-            baseTip,
-            p.title,
-            p.body,
-            p.draft,
-            p.state,
-            p.merged,
-            e.comments.get(p.number)?.length ?? 0,
-            e.reviews.get(p.number)?.length ?? 0,
-          ]),
-        )
-        .digest('hex')
-        .slice(0, 12)}`,
+      // A time that moves whenever the pull request does (review M3 compares it; v0.8's events
+      // read it as a time). GitHub's comments and reviews bump it too.
+      updated_at: this.updatedAt(p, [
+        head,
+        baseTip,
+        p.title,
+        p.body,
+        p.draft,
+        p.state,
+        p.merged,
+        e.comments.get(p.number)?.length ?? 0,
+        e.reviews.get(p.number)?.length ?? 0,
+      ]),
     };
+  }
+
+  private updatedAt(p: EPr, state: unknown[]): string {
+    if (p.updatedAtPinned !== null) return p.updatedAtPinned;
+    const hash = createHash('sha1').update(JSON.stringify(state)).digest('hex');
+    if (p.touched === null || p.touched.hash !== hash) p.touched = { hash, at: this.tick() };
+    return p.touched.at;
   }
 
   private async listPulls(e: ERepo, ctx: Ctx): Promise<Reply> {
@@ -907,6 +1101,10 @@ export class GitHubEmulator {
       if (state !== 'all' && p.state !== state) continue;
       if (head && head !== `${e.repo.owner}:${p.head}`) continue;
       rows.push(await this.pullJson(e, p));
+    }
+    if (ctx.query.get('sort') === 'updated') {
+      const sign = ctx.query.get('direction') === 'asc' ? 1 : -1;
+      rows.sort((a, b) => sign * String(a.updated_at).localeCompare(String(b.updated_at)));
     }
     return this.page(ctx, rows);
   }
@@ -934,6 +1132,8 @@ export class GitHubEmulator {
       mergedAt: null,
       frozenHead: null,
       draft: ctx.body.draft === true,
+      touched: null,
+      updatedAtPinned: null,
     };
     e.prs.set(p.number, p);
     return [201, await this.pullJson(e, p)];

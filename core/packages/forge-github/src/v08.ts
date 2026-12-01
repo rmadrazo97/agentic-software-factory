@@ -1,0 +1,222 @@
+// Pure mapping for v0.8's five reads (plan-v0.8 §5): GitHub's REST answers, read as untrusted input.
+// Every field the seam carries is type-checked; an answer off its shape is `unavailable` (fail
+// closed: never a partial roster, never a silently dropped event). Free text (names, titles,
+// bodies, summaries) is carried as the seam's raw fields only: the service never copies it (inv-81).
+import type {
+  ForgeAdvisory,
+  ForgeCheckEvent,
+  ForgePullEvent,
+  ForgeReviewEvent,
+  ForgeTeam,
+  OrgRoster,
+  Repo,
+} from '@asf/seams';
+import { ForgeError } from '@asf/seams';
+import { isSha } from './names.js';
+
+/** GitHub lists at most this many files of a pull request; a list this long may be cut. */
+export const PULL_FILES_MAX = 3000;
+/** Commits of the default branch whose check runs `events` reads (the head first). */
+export const EVENT_COMMITS = 10;
+/** Pages of recently updated pull requests `events` reads (100 each). */
+export const EVENT_PULL_PAGES = 3;
+/** GitHub ignores a `CODEOWNERS` file larger than this (so it names nobody). */
+export const CODEOWNERS_MAX_BYTES = 3 * 1024 * 1024;
+/** Where GitHub looks for `CODEOWNERS`, in its order. */
+export const CODEOWNERS_PATHS = ['.github/CODEOWNERS', 'CODEOWNERS', 'docs/CODEOWNERS'] as const;
+
+const ISO_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?Z$/;
+const SLUG_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/;
+const ADVISORY_STATES = ['open', 'dismissed', 'fixed', 'auto_dismissed'] as const;
+
+export function malformed(what: string): ForgeError {
+  return new ForgeError('unavailable', `GitHub: ${what} answer is malformed`);
+}
+
+function obj(v: unknown): Record<string, unknown> | null {
+  return typeof v === 'object' && v !== null && !Array.isArray(v) ? (v as Record<string, unknown>) : null;
+}
+
+function posInt(v: unknown): number | null {
+  return typeof v === 'number' && Number.isSafeInteger(v) && v > 0 ? v : null;
+}
+
+/** An ISO 8601 UTC time as GitHub writes it; null for anything else. */
+export function isoTime(v: unknown): Date | null {
+  if (typeof v !== 'string' || !ISO_RE.test(v)) return null;
+  const d = new Date(v);
+  return Number.isNaN(d.getTime()) ? null : d;
+}
+
+function text(v: unknown): string {
+  return typeof v === 'string' ? v : '';
+}
+
+/** A team slug the adapter may ask for; anything else is never sent (it reads as absent). */
+export function isTeamSlug(s: unknown): s is string {
+  return typeof s === 'string' && SLUG_RE.test(s);
+}
+
+/** Member IDs of a member listing. Any row without a numeric ID fails the whole read. */
+export function memberIds(rows: readonly unknown[], what: string): number[] {
+  const out = new Set<number>();
+  for (const row of rows) {
+    const id = posInt(obj(row)?.id);
+    if (id === null) throw malformed(what);
+    out.add(id);
+  }
+  return [...out].sort((a, b) => a - b);
+}
+
+export function roster(org: string, members: readonly number[], teams: readonly ForgeTeam[]): OrgRoster {
+  return { org, members: [...members], teams: teams.map((t) => ({ slug: t.slug, memberIds: [...t.memberIds] })) };
+}
+
+/**
+ * A person's row (review, review comment, issue comment): the user's ID and time, or null when the
+ * author is no person (a bot, an App, a deleted account). A person's row without a readable time
+ * fails the read.
+ */
+function personAt(row: unknown, timeKey: string, what: string): { userId: number; at: Date } | null {
+  const r = obj(row);
+  if (!r) throw malformed(what);
+  if (obj(r.performed_via_github_app)) return null;
+  const u = obj(r.user);
+  if (!u || u.type !== 'User') return null;
+  const userId = posInt(u.id);
+  const at = isoTime(r[timeKey]);
+  if (userId === null || at === null) throw malformed(what);
+  return { userId, at };
+}
+
+/**
+ * Review events by persons (heartbeat 7): submitted reviews (pending ones are drafts), review
+ * comments and conversation comments. User ID, kind and time only; oldest first.
+ */
+export function reviewEventsOf(i: {
+  reviews: readonly unknown[];
+  reviewComments: readonly unknown[];
+  issueComments: readonly unknown[];
+}): ForgeReviewEvent[] {
+  const out: ForgeReviewEvent[] = [];
+  for (const row of i.reviews) {
+    if (obj(row)?.state === 'PENDING') continue;
+    const p = personAt(row, 'submitted_at', 'reviews');
+    if (p) out.push({ userId: p.userId, kind: 'review', at: p.at });
+  }
+  for (const row of i.reviewComments) {
+    const p = personAt(row, 'created_at', 'review comments');
+    if (p) out.push({ userId: p.userId, kind: 'comment', at: p.at });
+  }
+  for (const row of i.issueComments) {
+    const p = personAt(row, 'created_at', 'comments');
+    if (p) out.push({ userId: p.userId, kind: 'comment', at: p.at });
+  }
+  return out.sort((a, b) => a.at.getTime() - b.at.getTime());
+}
+
+/** A completed check run on `branch` at or after `since`; null for any other run. */
+export function checkEventOf(repo: Repo, branch: string, row: unknown, since: Date): ForgeCheckEvent | null {
+  const r = obj(row);
+  if (!r) throw malformed('check runs');
+  if (r.status !== 'completed') return null;
+  const checkRunId = posInt(r.id);
+  const completedAt = isoTime(r.completed_at);
+  const headSha = r.head_sha;
+  if (checkRunId === null || completedAt === null || typeof headSha !== 'string' || !isSha(headSha)) {
+    throw malformed('check runs');
+  }
+  // A completed run always has a conclusion; without one it cannot be red.
+  if (typeof r.conclusion !== 'string') return null;
+  if (completedAt.getTime() < since.getTime()) return null;
+  return {
+    type: 'check',
+    repo: { owner: repo.owner, name: repo.name },
+    branch,
+    headSha,
+    checkRunId,
+    name: text(r.name),
+    conclusion: r.conclusion,
+    completedAt,
+  };
+}
+
+/** A pull request from a listing, with its changed paths; its `updated_at` is returned beside it. */
+export function pullEventOf(
+  repo: Repo,
+  row: unknown,
+  files: readonly unknown[],
+): { event: ForgePullEvent; updatedAt: Date } {
+  const r = obj(row);
+  if (!r) throw malformed('pull requests');
+  const number = posInt(r.number);
+  const updatedAt = isoTime(r.updated_at);
+  const head = obj(r.head);
+  const base = obj(r.base);
+  const headSha = head?.sha;
+  if (number === null || updatedAt === null || typeof headSha !== 'string' || !isSha(headSha)) {
+    throw malformed('pull requests');
+  }
+  if (typeof head?.ref !== 'string' || typeof base?.ref !== 'string') throw malformed('pull requests');
+  let state: ForgePullEvent['state'];
+  if (typeof r.merged_at === 'string') state = 'merged';
+  else if (r.state === 'open' || r.state === 'closed') state = r.state;
+  else throw malformed('pull requests');
+  const u = obj(r.user);
+  const changedPaths: string[] = [];
+  for (const f of files) {
+    const name = obj(f)?.filename;
+    if (typeof name !== 'string' || name.length === 0) throw malformed('pull request files');
+    changedPaths.push(name);
+  }
+  return {
+    updatedAt,
+    event: {
+      type: 'pull',
+      repo: { owner: repo.owner, name: repo.name },
+      number,
+      authorId: posInt(u?.id),
+      headSha,
+      baseBranch: base.ref,
+      headBranch: head.ref,
+      title: text(r.title),
+      body: text(r.body),
+      changedPaths,
+      changedPathsTruncated: changedPaths.length >= PULL_FILES_MAX,
+      state,
+    },
+  };
+}
+
+/** One Dependabot alert (GitHub's REST shape). */
+export function advisoryOf(repo: Repo, row: unknown): ForgeAdvisory {
+  const r = obj(row);
+  if (!r) throw malformed('alerts');
+  const alertNumber = posInt(r.number);
+  const adv = obj(r.security_advisory);
+  const vuln = obj(r.security_vulnerability);
+  const pkg = obj(obj(r.dependency)?.package) ?? obj(vuln?.package);
+  const state = r.state;
+  if (
+    alertNumber === null ||
+    !adv ||
+    typeof adv.ghsa_id !== 'string' ||
+    typeof state !== 'string' ||
+    !(ADVISORY_STATES as readonly string[]).includes(state)
+  ) {
+    throw malformed('alerts');
+  }
+  const severity = typeof adv.severity === 'string' ? adv.severity : text(vuln?.severity);
+  return {
+    repo: { owner: repo.owner, name: repo.name },
+    alertNumber,
+    ghsaId: adv.ghsa_id,
+    cveId: typeof adv.cve_id === 'string' ? adv.cve_id : null,
+    severity,
+    ecosystem: text(pkg?.ecosystem),
+    packageName: text(pkg?.name),
+    summary: text(adv.summary),
+    description: text(adv.description),
+    state: state as ForgeAdvisory['state'],
+  };
+}

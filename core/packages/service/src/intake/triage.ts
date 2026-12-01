@@ -16,7 +16,8 @@ import {
 import { type RunStepResult, type ServiceContext, StartRefused } from '../context.js';
 import { StepDeferred } from '../run/places.js';
 import { DAY_MS, requestApp } from './common.js';
-import { mayTriage } from './raised.js';
+import { triageTextOf } from '../items/text.js';
+import { isTrackerItem, mayTriage } from './raised.js';
 
 /** Wall-clock budget for one triage step (two turns, no tools), capped by the Runner's timeout. */
 export const TRIAGE_BUDGET_MS = 10 * 60 * 1000;
@@ -100,7 +101,22 @@ export async function triageNext(ctx: ServiceContext): Promise<string | null> {
       await fail(ctx, item, 'interrupted');
       return item.key;
     }
-    const text = item.requestTextId ? await ctx.store.getText(item.requestTextId) : null;
+    let text: string | null;
+    if (isTrackerItem(item)) {
+      // v0.8 (3.2, inv-72): the text is read from the tracker for this step only, never stored.
+      const read = await triageTextOf(ctx, item.key);
+      if (!read.ok && read.why === 'unavailable') {
+        ctx.log.warn('intake.triage.tracker-unavailable', { key: item.key });
+        continue;
+      }
+      if (!read.ok) {
+        await fail(ctx, item, read.why === 'hidden-text' ? 'hidden-text' : 'expired');
+        return item.key;
+      }
+      text = read.text;
+    } else {
+      text = item.requestTextId ? await ctx.store.getText(item.requestTextId) : null;
+    }
     if (text === null) {
       await fail(ctx, item, 'expired');
       return item.key;

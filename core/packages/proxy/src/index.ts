@@ -63,6 +63,8 @@ export {
 } from './model-rule.js';
 export {
   buildEgressPlan,
+  type CredentialBinding,
+  credentialInjectRules,
   type EgressPlanInput,
   INJECT_METHODS,
   injectRuleProblems,

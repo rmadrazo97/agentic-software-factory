@@ -2,7 +2,7 @@
 // (combine/table.ts), in the shape the guardrails layer and the effective configuration read. One
 // implementation of the table serves both this and `SpecApi.combine`, so validation and the
 // service cannot disagree.
-import type { EgressLevel, IsolationLevel, PolicySpec, Tier } from '@asf/api';
+import type { EgressLevel, HistoryLevel, IsolationLevel, PolicySpec, Tier } from '@asf/api';
 import { BUILT_IN_POLICY, combine } from './combine/table.js';
 import { CORE_PACK_ALIAS } from './core-pack.js';
 import type { Factory } from './generated/factory.js';
@@ -37,15 +37,33 @@ export interface CombinedAutoMerge {
   require: string[];
 }
 
+/** v0.8: one app's combined gate. */
+export interface CombinedAppGate {
+  /** Intersected over the policies that list the app; null: none sets it (`DEFAULT_APP_TRIGGERS`). */
+  triggers: string[] | null;
+  /** v0.8: the registry names a run of the app gets; null: none set (no credential). */
+  credentials: string[] | null;
+}
+
+/** v0.8: `levels.*` as combined; a level no policy sets is null (nobody holds it from teams). */
+export interface CombinedLevels {
+  ship: string[] | null;
+  build: string[] | null;
+  propose: string[] | null;
+}
+
 export interface CombinedPolicy {
-  /** App → allowed triggers, intersected over the policies that list the app; null: every trigger. */
-  apps: Map<string, string[] | null>;
+  apps: Map<string, CombinedAppGate>;
+  /** v0.8: null when no policy sets `levels`. */
+  levels: CombinedLevels | null;
   areas: { apps: string[] | null; paths: string[]; maxTier: Tier | null }[];
   approveMerge: { maxLines: number | null; require: string[] } | null;
   /** v0.5: report only (`AUTO_MERGE_MODE`); null: no auto-merge tier. */
   autoMerge: CombinedAutoMerge | null;
   ceilings: CombinedCeilings;
   deny: string[];
+  /** v0.8: `dataBoundaries.history`; null only when nothing sets it (the built-in default does). */
+  history: HistoryLevel | null;
 }
 
 /** A parsed Policy document's spec as the api's `PolicySpec` (the same fields). */
@@ -58,8 +76,15 @@ export function toCombined(spec: PolicySpec): CombinedPolicy {
   const am = spec.mergeTiers?.approveMerge;
   const auto = spec.mergeTiers?.autoMerge;
   const c = spec.ceilings ?? {};
+  const l = spec.levels;
   return {
-    apps: new Map(Object.entries(spec.apps ?? {}).map(([app, gate]) => [app, gate.triggers ?? null])),
+    apps: new Map(
+      Object.entries(spec.apps ?? {}).map(([app, gate]) => [
+        app,
+        { triggers: gate.triggers ?? null, credentials: gate.credentials ?? null },
+      ]),
+    ),
+    levels: l ? { ship: l.ship ?? null, build: l.build ?? null, propose: l.propose ?? null } : null,
     areas: (spec.areas ?? []).map((a) => ({ apps: a.apps ?? null, paths: [...a.paths], maxTier: a.maxTier ?? null })),
     approveMerge: am ? { maxLines: am.maxLines ?? null, require: am.require ?? [] } : null,
     autoMerge: auto
@@ -84,6 +109,7 @@ export function toCombined(spec: PolicySpec): CombinedPolicy {
       allowHosts: c.allowHosts ?? null,
     },
     deny: spec.dataBoundaries?.deny ?? [],
+    history: spec.dataBoundaries?.history ?? null,
   };
 }
 

@@ -6,14 +6,31 @@
 // (sandbox.ts). v0.7: `runner.limits.maxBudgetUsd` when the default runner states it, and
 // `policy.ceilings.maxBudgetUsd` when a policy sets it; unset stays unset (no key-route run starts:
 // fail closed, never the setting it bounds). The model map's prices and monthly cap on a key route.
-import type { CorePack, EffectiveConfig, EffectivePolicy, LockedPack, PolicySpec, Repo, Tier } from '@asf/api';
-import { RAISE_DEFAULTS } from '@asf/api';
+// v0.8 (plan-v0.8 §4, 3.5): `policy.levels` when a policy sets them (absent: no level from teams),
+// each app's `credentials` when set (absent: none), `policy.history` always (the built-in default
+// `aggregates`; anything but `none` or `aggregates` reads `none`, fail closed), and `nextRunner`,
+// the candidate runner `runners.next`, when the factory declares one.
+import type {
+  CorePack,
+  EffectiveConfig,
+  EffectiveLevels,
+  EffectivePolicy,
+  EffectiveRunner,
+  HistoryMode,
+  LockedPack,
+  PolicySpec,
+  Repo,
+  Tier,
+} from '@asf/api';
+import { HISTORY_MODES, RAISE_DEFAULTS } from '@asf/api';
+import { DEFAULT_APP_TRIGGERS } from './combine/table.js';
+import type { CombinedPolicy } from './combine.js';
 import { policiesInForce, toCombined, treePolicy } from './combine.js';
-import type { Factory, Lane } from './generated/factory.js';
+import type { Factory, Lane, Runner } from './generated/factory.js';
 import { toEffectiveModelMap } from './model-map.js';
 import type { ModelMapV07 } from './model-route.js';
 import { effectiveSandbox, effectiveSandboxCeilings } from './sandbox.js';
-import { laneKind, parseGitHubUrl, V01_POLICY, V01_REQUEST_LANE, V05_TOOLS } from './subset-table.js';
+import { laneKind, parseGitHubUrl, V01_POLICY, V01_REQUEST_LANE, V05_TOOLS, V08_NEXT_RUNNER } from './subset-table.js';
 import type { Tree } from './tree.js';
 
 /** Thrown when the tree lacks what the subset layer guarantees: a bug, never user input. */
@@ -27,6 +44,42 @@ function need<T>(value: T | undefined | null, what: string): T {
 function repoOf(value: string, controlRepo: Repo): Repo {
   if (value === '.') return { ...controlRepo };
   return need(parseGitHubUrl(value), `a GitHub repo for ${value}`);
+}
+
+/**
+ * v0.8: the effective configuration with the candidate runner (`runners.next`), which
+ * `replay --runner next` measures beside `runner`. Absent: the factory declares no candidate.
+ * (`EffectiveConfig.nextRunner` is asked of the api: request V8-2.)
+ */
+export interface SpecEffectiveConfig extends EffectiveConfig {
+  nextRunner?: EffectiveRunner;
+}
+
+/** v0.8: the candidate runner of a configuration `SpecApi.load` built, or null when none is declared. */
+export function nextRunnerOf(config: EffectiveConfig): EffectiveRunner | null {
+  return (config as SpecEffectiveConfig).nextRunner ?? null;
+}
+
+/** v0.8: the combined history as the service applies it; unknown or `full` reads `none` (fail closed). */
+export function effectiveHistory(history: string | null): HistoryMode {
+  const h = history ?? 'aggregates';
+  return (HISTORY_MODES as readonly string[]).includes(h) ? (h as HistoryMode) : 'none';
+}
+
+/** v0.8: `levels.*` as `EffectivePolicy.levels`; a level no policy sets holds nobody. Null: none set. */
+export function effectiveLevels(levels: CombinedPolicy['levels']): EffectiveLevels | null {
+  if (!levels) return null;
+  return { ship: [...(levels.ship ?? [])], build: [...(levels.build ?? [])], propose: [...(levels.propose ?? [])] };
+}
+
+function effectiveRunner(runner: Runner, what: string): EffectiveRunner {
+  return {
+    harness: { type: 'claude-code', version: runner.harness.version },
+    model: runner.model,
+    maxTurns: need(runner.limits?.maxTurns, `${what} limits.maxTurns`),
+    timeoutMinutes: need(runner.limits?.timeoutMinutes, `${what} limits.timeoutMinutes`),
+    ...(runner.limits?.maxBudgetUsd !== undefined ? { limits: { maxBudgetUsd: runner.limits.maxBudgetUsd } } : {}),
+  };
 }
 
 /** What the resolve layer found for packs (resolve/packs.ts). */
@@ -66,12 +119,15 @@ export function buildEffectiveConfig(
   commit: string,
   controlRepo: Repo,
   packs: EffectivePacks,
-): EffectiveConfig {
+): SpecEffectiveConfig {
   const factory = need(tree.factory, 'factory.yaml').parsed.value as Factory;
   const spec = factory.spec;
   const runner = spec.runners.default;
   const maxTurns = need(runner.limits?.maxTurns, 'limits.maxTurns');
   const timeoutMinutes = need(runner.limits?.timeoutMinutes, 'limits.timeoutMinutes');
+  // v0.8: an unset ceiling falls back to the setting it would bound, over both runners.
+  const next = spec.runners[V08_NEXT_RUNNER];
+  const nextLimit = (k: 'maxTurns' | 'timeoutMinutes') => next?.limits?.[k] ?? 0;
 
   const lanes = Object.values(spec.lanes);
   const request = need(
@@ -86,9 +142,21 @@ export function buildEffectiveConfig(
     throw new EffectiveConfigError('validated tree lacks exactly the local policy');
   }
   const combined = toCombined(treePolicy(tree, packs.policies ?? []));
+  const levels = effectiveLevels(combined.levels);
   const policy: EffectivePolicy = {
     name: V01_POLICY,
-    apps: Object.fromEntries([...combined.apps].map(([app, triggers]) => [app, { triggers: triggers ?? ['request'] }])),
+    apps: Object.fromEntries(
+      [...combined.apps].map(([app, gate]) => [
+        app,
+        {
+          triggers: [...(gate.triggers ?? DEFAULT_APP_TRIGGERS)],
+          // v0.8: set only when a policy lists credentials, so an app without any is as before.
+          ...(gate.credentials !== null ? { credentials: [...gate.credentials] } : {}),
+        },
+      ]),
+    ),
+    ...(levels ? { levels } : {}),
+    history: effectiveHistory(combined.history),
     areas: combined.areas
       .filter((a): a is { apps: string[] | null; paths: string[]; maxTier: Tier } => a.maxTier !== null)
       .map((a) => ({ apps: a.apps, paths: a.paths, maxTier: a.maxTier })),
@@ -108,12 +176,12 @@ export function buildEffectiveConfig(
         }
       : null,
     ceilings: {
-      maxTurns: combined.ceilings.maxTurns ?? maxTurns,
-      timeoutMinutes: combined.ceilings.timeoutMinutes ?? timeoutMinutes,
+      maxTurns: combined.ceilings.maxTurns ?? Math.max(maxTurns, nextLimit('maxTurns')),
+      timeoutMinutes: combined.ceilings.timeoutMinutes ?? Math.max(timeoutMinutes, nextLimit('timeoutMinutes')),
       // With no ceiling set, the larger lane number, so the service's
       // min(lane, ceiling) never clamps a number that validation accepted.
       maxOpenPRs: combined.ceilings.maxOpenPRs ?? Math.max(laneMax, session?.maxOpenPRs ?? 0),
-      models: combined.ceilings.models ?? [runner.model],
+      models: combined.ceilings.models ?? [...new Set([runner.model, ...(next ? [next.model] : [])])],
       // v0.5: the built-in default sets both caps; the fallback is the same default.
       maxRaisedPerDay: combined.ceilings.maxRaisedPerDay ?? RAISE_DEFAULTS.perDay,
       maxOpenRaised: combined.ceilings.maxOpenRaised ?? RAISE_DEFAULTS.open,
@@ -130,13 +198,9 @@ export function buildEffectiveConfig(
 
   return {
     commit,
-    runner: {
-      harness: { type: 'claude-code', version: runner.harness.version },
-      model: runner.model,
-      maxTurns,
-      timeoutMinutes,
-      ...(runner.limits?.maxBudgetUsd !== undefined ? { limits: { maxBudgetUsd: runner.limits.maxBudgetUsd } } : {}),
-    },
+    runner: effectiveRunner(runner, 'runners.default'),
+    // v0.8: the candidate runner, for replay only (never live work).
+    ...(next ? { nextRunner: effectiveRunner(next, `runners.${V08_NEXT_RUNNER}`) } : {}),
     lane: {
       name: V01_REQUEST_LANE,
       triggers: ['request'],

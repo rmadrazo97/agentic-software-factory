@@ -13,9 +13,10 @@
 // `buildEgressPlan` keeps its `EGRESS_PLAN_RULES` code. `egressStartFailure` folds either kind
 // into `{check, rules}` for `start.refused`.
 import { EGRESS_ORDER, INJECTION_MODE, MAX_OPEN_CALLS, MCP_PATH, START_CHECKS, type StartCheck } from '@asf/api';
-import { buildEgressPlan, type EgressPlanInput, isEgressPlan } from '@asf/proxy/plan';
+import { buildEgressPlan, credentialInjectRules, type EgressPlanInput, isEgressPlan } from '@asf/proxy/plan';
 import { EGRESS_PLAN_RULES, type EgressPlan, type ModelRule, type Refusal } from '@asf/seams';
 import type { EgressPlanRequest } from '../context.js';
+import { appCredentials, modelCredentialProblem } from '../credentials/index.js';
 import { type GateRefusal, laneSandbox, openEgressGate } from '../gates/sandbox.js';
 
 /** Plan-level rules of the service (beyond the gates' and `EGRESS_PLAN_RULES`). */
@@ -30,6 +31,12 @@ export const EGRESS_SERVICE_RULES = {
   badHarnessHost: 'bad-harness-host',
   /** v0.7: the model rule's host is also a mirror or an `allowHosts` entry (reached around the rule). */
   modelHostInSandbox: 'model-host-in-sandbox',
+  /** v0.8 (inv-79): the app lists a credential the deployment's registry does not hold. */
+  credentialUnregistered: 'credential-unregistered',
+  /** v0.8: the app's credential list is unknown (null): no plan (fail closed). */
+  credentialsUnknown: 'credentials-unknown',
+  /** v0.8 (3.1): the registry's `model` entry is not bound to the route's model host and `POST`. */
+  modelCredentialBinding: 'credential-model-binding',
 } as const;
 const S = EGRESS_SERVICE_RULES;
 
@@ -108,13 +115,19 @@ export function mcpRuleProblem(m: McpDoorRule): string | null {
  * The run's egress plan, or every reason it cannot have one. The model and login hosts
  * (`route.passThroughHosts`) appear only under `seat`, and only when the harness runs in the seat
  * box; a sandbox list naming one is refused whatever the harness host (decision 47, inv-51).
- * `inject` is always `[]` (`INJECTION_MODE`, inv-54).
+ * `inject` holds the app's registered credentials only (v0.8, below), refused while `INJECTION_MODE` is off.
  *
  * v0.7: `route.model` (a key route) needs the harness in the microVM and no pass-through host
  * (`model-with-seat`, inv-64); its host must be in no sandbox list (`model-host-in-sandbox`): the
  * model host is reached only through the rule. `mcp` needs the harness in the microVM too (on the
  * seat box the door is the seat box's own, v0.6). Each is refused if malformed. The model rule is
  * not an inject rule: `INJECTION_MODE` does not gate it (plan 3.1; spike ID-1 only picks the filter).
+ *
+ * v0.8 (3.1, inv-79): the app's credentials (`appCredentials`, its `Policy.apps.<app>.credentials`)
+ * become inject rules from the deployment's registry, each bound to its host, methods and path
+ * prefixes; nothing else is ever injected. An unregistered or unknown name refuses the plan. The
+ * builder then refuses every such rule while `INJECTION_MODE` is `off` (inv-54), so an app that
+ * lists a credential other than `model` starts no step until ID-1. `model` is the route's key.
  */
 export function planEgress(i: KeyEgressPlanRequest): EgressPlan | Refusal[] {
   const refusals: Refusal[] = [];
@@ -160,6 +173,19 @@ export function planEgress(i: KeyEgressPlanRequest): EgressPlan | Refusal[] {
     else if ([...allowHosts, ...mirrors].some((h) => lower(h) === model.host))
       refusals.push({ rule: S.modelHostInSandbox, message: 'the model host is also listed for the sandbox' });
   }
+  // v0.8 (inv-79): the registry's `model` entry is bound like the route's rule; the app's other
+  // credentials, and only those, become inject rules. `open` with any credential is the gate's.
+  const modelBinding = model ? modelCredentialProblem(deploy, model) : null;
+  if (modelBinding)
+    refusals.push(proxyRefused(S.modelCredentialBinding, 'the registry model entry is not bound to the model host'));
+  let inject: ReturnType<typeof credentialInjectRules> = [];
+  if (sb.egress !== 'open') {
+    const creds = appCredentials(i.appCredentials, deploy);
+    if (creds.ok) inject = credentialInjectRules(creds.entries);
+    else if (i.appCredentials === null)
+      refusals.push(proxyRefused(S.credentialsUnknown, 'the app credential list is unknown'));
+    else refusals.push(proxyRefused(S.credentialUnregistered, 'the app lists a credential the registry does not hold'));
+  }
   const mcp = i.mcp ?? null;
   if (mcp) {
     const problem = mcpRuleProblem(mcp);
@@ -174,8 +200,8 @@ export function planEgress(i: KeyEgressPlanRequest): EgressPlan | Refusal[] {
     allowHosts,
     mirrors,
     seat: host === 'seat-box' ? { passThroughHosts: passThrough } : null,
-    // inv-54: the service never asks for an injected credential while injection is off.
-    inject: [],
+    // inv-79: the app's registered credentials only; refused by the builder while injection is off (inv-54).
+    inject,
     ...(model ? { model } : {}),
     ...(mcp ? { mcp } : {}),
   };

@@ -20,12 +20,39 @@ export function isUnacceptedAgentItem(item: Pick<WorkItem, 'origin' | 'requester
   return isAgentItem(item) && item.requesterId === null;
 }
 
+/** v0.8 (3.2): an item the tracker holds (a door's `create`, the poll, an event, an exported item). */
+export function isTrackerItem(item: Pick<WorkItem, 'trackerId'>): boolean {
+  return typeof item.trackerId === 'string';
+}
+
+/** v0.8 (3.6): an `sre` event item, opened by the service from fixed fields. */
+export function isEventItem(item: Pick<WorkItem, 'eventKind'>): boolean {
+  return item.eventKind != null;
+}
+
+/** v0.8 (inv-71): the hand-over and row title of a gated item no member accepted yet (fixed service text). */
+export const GATED_HANDOVER_TITLE = 'Filed by a non-member: read the brief on the CLI before you accept';
+
+/**
+ * v0.8 (inv-71): a gated item no member has accepted yet (no requester). Like an unaccepted agent
+ * item, its brief title is a model's reading of a stranger's text: hand-overs show a fixed title.
+ */
+export function isUnacceptedGatedItem(item: Pick<WorkItem, 'gated' | 'requesterId'>): boolean {
+  return item.gated === true && item.requesterId === null;
+}
+
 /**
  * Whether triage may run for this item (3.1 step 5; invariant 1). A person's item: only the
  * configured owner's. An agent item: only before accept, with its raise columns, and only once
  * the evidence check has set the label (`checked` or `unverified`); while it is NULL the item waits.
  */
-export function mayTriage(item: Pick<WorkItem, 'origin' | 'requesterId' | 'raise'>, ownerId: number): boolean {
+export function mayTriage(
+  item: Pick<WorkItem, 'origin' | 'requesterId' | 'raise' | 'trackerId' | 'eventKind'>,
+  ownerId: number,
+): boolean {
+  // v0.8 (3.2, inv-71): a tracker item is triaged whoever filed it (a gated one gets triage only);
+  // an event item has the service's own brief and is never triaged (3.6).
+  if (isTrackerItem(item)) return !isEventItem(item);
   if (!isAgentItem(item)) return item.requesterId === ownerId;
   return item.requesterId === null && item.raise != null && item.raise.evidence !== null;
 }
@@ -34,7 +61,15 @@ export function mayTriage(item: Pick<WorkItem, 'origin' | 'requesterId' | 'raise
  * Whether the configured owner may accept this item's brief: their own item, or an agent item
  * (its raise columns present) that nobody has accepted yet or that they accepted before.
  */
-export function mayAccept(item: Pick<WorkItem, 'origin' | 'requesterId' | 'raise'>, ownerId: number): boolean {
+export function mayAccept(
+  item: Pick<WorkItem, 'origin' | 'requesterId' | 'raise' | 'trackerId' | 'eventKind'>,
+  ownerId: number,
+): boolean {
+  // v0.8 (3.2, 3.6): nobody accepts an event item's brief; a tracker item's brief is accepted by a
+  // member (the configured owner on this door), who becomes its requester once when it has none
+  // (a gated item: this accept is what lets its run start, inv-71).
+  if (isEventItem(item)) return false;
+  if (isTrackerItem(item) && !isAgentItem(item)) return item.requesterId === null || item.requesterId === ownerId;
   if (!isAgentItem(item)) return item.requesterId === ownerId;
   if (item.raise == null) return false;
   return item.requesterId === null || item.requesterId === ownerId;

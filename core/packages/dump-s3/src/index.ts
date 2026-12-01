@@ -4,6 +4,7 @@
 // `age` before `put` and decrypts after `get`; this adapter refuses anything that is not `age`.
 // The seam (`DumpStore`, `DumpStoreError`) and its rules are `@asf/seams`' (request ahead-v08-ops 1).
 export { type CredentialSource, IMDS_URL, instanceRoleCredentials } from './credentials.js';
+export { type DeployDumpStorage, dumpStoreFromDeploy } from './deploy.js';
 export {
   DEFAULT_MAX_BYTES,
   DEFAULT_PART_SIZE,

@@ -4,6 +4,7 @@
 import { type ActionOutput, DIGEST_FOOTER, HEARTBEAT_NUMBERS, type HeartbeatRow, PERSON_CLOSE_REASONS } from '@asf/api';
 import { formatAge, line } from './render.js';
 import { renderBudgetDigest } from './render-budget.js';
+import { renderHeartbeats, renderLaunchDigest } from './render-launch.js';
 import { renderDeniedDigest } from './render-sandbox.js';
 
 type DigestOutput = ActionOutput<'digest'>;
@@ -57,10 +58,25 @@ function autoMergeLines(a: NonNullable<DigestOutput['autoMerge']>): string[] {
   return out;
 }
 
+/** v0.4's single heartbeat block (an older service's answer, until V8-14 drops the field). */
+function v04Heartbeat(rows: readonly HeartbeatRow[]): string[] {
+  const out = ['Heartbeat'];
+  if (rows.length === 0) out.push('  none');
+  const labelWidth = Math.max(0, ...rows.map((r) => r.label.length));
+  for (const r of rows) {
+    const value = formatHeartbeatValue(r).padStart(8);
+    const note = r.note ? `  ${r.note}` : '';
+    out.push(`  ${r.n}  ${line(r.label).padEnd(labelWidth)}  ${value}  (${plural(r.count, 'event')})${note}`);
+  }
+  return out;
+}
+
 /**
  * The digest as the CLI prints it: the window, the heartbeat block (every number with its count),
  * "Needs you" (three rows at most, then a count), limit failures, refusals by check, agent requests
- * per agent and the auto-merge report (v0.5), denied egress as counts (v0.6), `unverified` as a count, the export backlog when it is not zero, and delivery's footer, always.
+ * per agent and the auto-merge report (v0.5), denied egress as counts (v0.6), the month (v0.7), the
+ * per-app heartbeat blocks, the no-owner line, the value note and host sessions (v0.8), `unverified`
+ * as a count, the export backlog when it is not zero, and delivery's footer, always.
  */
 export function renderDigest(d: DigestOutput): string {
   const w = d.window;
@@ -74,14 +90,9 @@ export function renderDigest(d: DigestOutput): string {
   out.push(`Digest ${w.week} (${day(w.start)} to ${day(w.end, -1)})${flags.length ? `: ${flags.join('; ')}` : ''}`);
   out.push('');
 
-  out.push('Heartbeat');
-  if (d.heartbeat.length === 0) out.push('  none');
-  const labelWidth = Math.max(0, ...d.heartbeat.map((r) => r.label.length));
-  for (const r of d.heartbeat) {
-    const value = formatHeartbeatValue(r).padStart(8);
-    const note = r.note ? `  ${r.note}` : '';
-    out.push(`  ${r.n}  ${r.label.padEnd(labelWidth)}  ${value}  (${plural(r.count, 'event')})${note}`);
-  }
+  // v0.8 (V8-13): the per-app blocks replace v0.4's one block when the service sends them.
+  if (d.heartbeats) out.push(...renderHeartbeats(d.heartbeats));
+  else out.push(...v04Heartbeat(d.heartbeat));
   out.push('');
 
   out.push('Needs you');
@@ -115,6 +126,8 @@ export function renderDigest(d: DigestOutput): string {
   if (d.deniedEgress) out.push('', renderDeniedDigest(d.deniedEgress));
   // v0.7: the month, the budget queue and the notices sent (absent before v0.7; null on `seat`).
   if (d.budget) out.push('', renderBudgetDigest(d.budget));
+  // v0.8: the no-owner line, the value note and host sessions (each absent from an older service).
+  out.push(...renderLaunchDigest(d));
 
   out.push('');
   out.push(`unverified: ${d.unverified}`);

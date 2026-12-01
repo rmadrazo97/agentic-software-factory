@@ -9,7 +9,11 @@ const HASH = /^[0-9a-f]{64}$/;
 
 export interface StartStepInput {
   runId: string | null;
-  workItemId: string;
+  /**
+   * v0.8 (V8-1): null only for the build step of a replay run (`runs_replay_form`: no item). api's
+   * port still types it `string` (request V8-1 §4); the store already takes the replay form.
+   */
+  workItemId: string | null;
   kind: StepKind;
   mcpTokenHash: string | null;
   /** v0.2 §3.3: the head a run-less `verify` step (a session review) reviews; omit otherwise. */
@@ -48,11 +52,53 @@ function checkStepShape(i: StartStepInput): void {
   }
 }
 
+/**
+ * v0.8 (plan-v0.8 3.6, inv-80): a replay run's build step. The run row's lock serialises its seq;
+ * only a `running` replay run takes one, and only a build step (no triage, fix or verify: there is
+ * no pull request and no item).
+ */
+async function startReplayStep(db: Db, i: StartStepInput & { runId: string }): Promise<RunStep> {
+  if (i.kind !== 'build') throw new StoreInputError('step', 'a replay run has build steps only');
+  if (!isUuid(i.runId)) throw new StoreConflictError('not-found', 'run not found');
+  return db.atomic(async (t) => {
+    const runs = await t.query<{ trigger: string; state: string }>(
+      'SELECT trigger, state FROM runs WHERE id = $1 FOR UPDATE',
+      [i.runId],
+    );
+    const run = runs[0];
+    if (!run || run.trigger !== 'replay') throw new StoreConflictError('not-found', 'run not found');
+    if (run.state !== 'running') throw new StoreConflictError('state', `run is ${run.state}, cannot start a step`);
+    const rows = await t.query(
+      `INSERT INTO run_steps (run_id, work_item_id, seq, kind, mcp_token_hash)
+       VALUES ($1, NULL, (SELECT coalesce(max(seq), 0) + 1 FROM run_steps WHERE run_id = $1), $2, $3)
+       RETURNING ${STEP_COLUMNS}`,
+      [i.runId, i.kind, i.mcpTokenHash],
+    );
+    const step = toStep(rows[0] ?? {});
+    await appendLog(t, {
+      event: 'step.started',
+      data: { kind: step.kind, seq: step.seq, ...(i.pack !== undefined ? { pack: i.pack } : {}) },
+      workItemId: null,
+      runId: step.runId,
+      stepId: step.id,
+      decision: 'ok',
+      reason: null,
+      actor: i.actor,
+    });
+    return step;
+  });
+}
+
 export async function startStep(db: Db, i: StartStepInput): Promise<RunStep> {
   checkStepShape(i);
+  if (i.workItemId === null) {
+    if (i.runId === null) throw new StoreInputError('step', 'a step with no item belongs to a replay run');
+    return startReplayStep(db, { ...i, runId: i.runId });
+  }
+  const workItemId = i.workItemId;
   return db.atomic(async (t) => {
     // The item lock serialises seq allocation for the item.
-    await lockItem(t, i.workItemId);
+    await lockItem(t, workItemId);
     if (i.runId !== null) {
       if (!isUuid(i.runId)) throw new StoreConflictError('not-found', 'run not found');
       const runs = await t.query<{ work_item_id: string; state: string }>(
@@ -60,14 +106,14 @@ export async function startStep(db: Db, i: StartStepInput): Promise<RunStep> {
         [i.runId],
       );
       const run = runs[0];
-      if (!run || run.work_item_id !== i.workItemId) throw new StoreConflictError('not-found', 'run not found');
+      if (!run || run.work_item_id !== workItemId) throw new StoreConflictError('not-found', 'run not found');
       if (!['queued', 'running', 'waiting'].includes(run.state)) {
         throw new StoreConflictError('state', `run is ${run.state}, cannot start a step`);
       }
     } else if (i.kind === 'verify') {
       // A session review reads the item's accepted brief (§3.3: no accepted brief, no step).
       const accepted = await t.query(`SELECT 1 FROM briefs WHERE work_item_id = $1 AND status = 'accepted'`, [
-        i.workItemId,
+        workItemId,
       ]);
       if (!accepted[0]) throw new StoreConflictError('state', 'item has no accepted brief');
     }
@@ -75,7 +121,7 @@ export async function startStep(db: Db, i: StartStepInput): Promise<RunStep> {
       `INSERT INTO run_steps (run_id, work_item_id, seq, kind, mcp_token_hash, commit_sha)
        VALUES ($1, $2, (SELECT coalesce(max(seq), 0) + 1 FROM run_steps WHERE work_item_id = $2), $3, $4, $5)
        RETURNING ${STEP_COLUMNS}`,
-      [i.runId, i.workItemId, i.kind, i.mcpTokenHash, i.commitSha ?? null],
+      [i.runId, workItemId, i.kind, i.mcpTokenHash, i.commitSha ?? null],
     );
     const step = toStep(rows[0] ?? {});
     await appendLog(t, {

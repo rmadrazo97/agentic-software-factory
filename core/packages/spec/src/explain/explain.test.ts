@@ -117,6 +117,8 @@ describe('the v0.1 files of plan §9', () => {
       { path: 'policy.ceilings.maxOpenRaised', value: 3, origin: 'built-in' },
       { path: 'policy.ceilings.isolation', value: 'vm', origin: 'built-in' },
       { path: 'policy.deny', value: ['.env*', 'secrets/**'], origin: at(P, 8) },
+      // v0.8: the service carries the history (the built-in default).
+      { path: 'policy.history', value: 'aggregates', origin: 'built-in' },
       { path: 'policy.packsAllow', value: ['https://github.com/asf-packs/'], origin: 'built-in' },
       { path: 'models.provider', value: 'anthropic', origin: at(M, 2) },
       { path: 'models.plan', value: 'seat', origin: at(M, 3) },
@@ -247,20 +249,22 @@ describe('rows equal the service EffectiveConfig', () => {
     ]);
   });
 
-  it('values the service does not carry are not rows (history); v0.5 carries the raise caps, v0.6 the egress', () => {
+  it('values the service does not carry are not rows (levels); v0.5 carries the raise caps, v0.6 the egress, v0.8 the history', () => {
     const edit = (d: V01Docs) => {
       d.policy.spec.ceilings = { ...d.policy.spec.ceilings, maxRaisedPerDay: 1 };
     };
     const files = v01Files(edit);
     const rows = rowsOf(files);
-    expect(rows.map((r) => r.path)).not.toContain('policy.history');
+    // No policy sets levels: the effective policy carries none, so no row.
+    expect(rows.map((r) => r.path).filter((p) => p.startsWith('policy.levels'))).toEqual([]);
+    expect(rows.find((r) => r.path === 'policy.history')?.origin).toBe('built-in');
     expect(rows.find((r) => r.path === 'policy.ceilings.egress')?.origin).toBe('built-in');
     expect(rows.find((r) => r.path === 'policy.ceilings.maxRaisedPerDay')).toEqual({
       path: 'policy.ceilings.maxRaisedPerDay',
       value: 1,
       origin: local('maxRaisedPerDay', edit),
     });
-    // The full-spec report still shows the history.
+    // The full-spec report shows the history too.
     const full = explainTree(files, { controlRepo }).rows;
     expect(full.find((r) => r.path === 'policy.history')?.origin).toBe('built-in');
   });

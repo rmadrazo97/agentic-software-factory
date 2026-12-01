@@ -18,7 +18,10 @@
 // built-in default sets `egress` and `isolation`, so `min` keeps a pack from widening either. The raise caps are numbers the built-in
 // default always sets (2 and 3), so `min` keeps a pack from raising either. v0.7:
 // `ceilings.maxBudgetUsd` unset starts no key-route run, so it is a grant too: a pack can lower the
-// base's cap, never create one (the built-in default sets none).
+// base's cap, never create one (the built-in default sets none). v0.8: an app gate that sets no
+// `triggers` allows only `DEFAULT_APP_TRIGGERS` (`request`, effective.ts), not every trigger, so
+// under the floor a pack's list is intersected with that default: a pack cannot add an event kind
+// (or any trigger) the base does not allow. Levels and credentials were grants already.
 import type { EgressLevel, HistoryLevel, IsolationLevel, PolicySpec, Tier } from '@asf/api';
 import {
   EGRESS_ORDER as API_EGRESS_ORDER,
@@ -37,6 +40,13 @@ type ApproveMerge = NonNullable<NonNullable<PolicySpec['mergeTiers']>['approveMe
 export const EGRESS_ORDER: readonly EgressLevel[] = API_EGRESS_ORDER;
 export const ISOLATION_ORDER: readonly IsolationLevel[] = API_ISOLATION_ORDER;
 export const HISTORY_ORDER: readonly HistoryLevel[] = ['none', 'aggregates', 'full'];
+/**
+ * v0.8: what an app gate with no `triggers` allows (effective.ts), and what a pack's list is
+ * intersected with under the floor when the base sets none. The event kinds need a person to list
+ * them (inv-77).
+ */
+export const DEFAULT_APP_TRIGGERS: readonly string[] = ['request'];
+
 /** Most reviewed first. */
 export const TIER_ORDER: readonly Tier[] = ['full-review', 'approve-merge'];
 
@@ -107,8 +117,10 @@ function appGate(a: AppGate | undefined, b: AppGate | undefined, mode: Mode): Ap
   // Readers and credentials default to none: a pack can narrow a list the base sets, never add one.
   const grant = (k: 'readers' | 'credentials') =>
     mode === 'floor' && a?.[k] === undefined ? undefined : intersect(a?.[k], b?.[k]);
+  // Triggers: the base's unset list is the default under the floor, never "every trigger" (v0.8).
+  const base = mode === 'floor' && b?.triggers !== undefined ? (a?.triggers ?? DEFAULT_APP_TRIGGERS) : a?.triggers;
   return prune({
-    triggers: intersect(a?.triggers, b?.triggers),
+    triggers: intersect(base, b?.triggers),
     readers: grant('readers'),
     credentials: grant('credentials'),
   });

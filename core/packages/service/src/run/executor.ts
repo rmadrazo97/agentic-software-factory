@@ -71,6 +71,7 @@ import {
   type StepExecutor,
   StepPaused,
 } from '../context.js';
+import { appCredentialNames, CredentialRefused, credentialSecrets } from '../credentials/index.js';
 import { egressStartFailure, type KeyEgressPlanRequest } from '../egress/index.js';
 import { sandboxStartGate } from '../gates/sandbox.js';
 import { lockedPack } from './checks.js';
@@ -409,7 +410,10 @@ export class Executor implements StepExecutor {
         mcp = mcpDoorOf(ctx.mcpUrl());
         if (!mcp) throw refusedAs('proxy-refused', ['bad-mcp-rule']);
       }
-      const plan = this.egressPlan(sbRunId, config, route, await this.repoFacts(i, config), mcp);
+      // v0.8 (inv-79): the app's own credential names, from the applied policy (unknown app: null).
+      const app = run ? run.app : await this.itemApp(i.workItemId);
+      const names = app === null ? null : appCredentialNames(config, app);
+      const plan = this.egressPlan(sbRunId, config, route, await this.repoFacts(i, config), mcp, names);
       stop();
 
       // 3.1 (identity 7, 9; inv-62, inv-63): the key, checked and its issue recorded, goes to the
@@ -457,10 +461,23 @@ export class Executor implements StepExecutor {
       }
       stop();
 
+      // v0.8 (inv-79, identity 3): the plan's credential rules get their values, read now from the
+      // registry's files and checked again; none while `INJECTION_MODE` is off (the plan has no rule).
+      if (plan.sandbox.inject.length > 0) {
+        try {
+          secrets = { ...secrets, ...(await credentialSecrets(plan.sandbox.inject, ctx.config.deploy)) };
+        } catch (err) {
+          throw refusedAs('proxy-refused', [err instanceof CredentialRefused ? err.rule : 'credential-unreadable']);
+        }
+      }
+      stop();
+
       // Runtime 1, inv-47: the proxy first; no sandbox without it.
       try {
-        // inv-54: no inject rule (the plan has none); v0.7: only the model rule's secret, if any.
-        places.proxy = binding ? await ctx.proxy.start(plan, { ...secrets }, binding) : await ctx.proxy.start(plan, {});
+        // inv-54: no inject rule while injection is off; v0.7: the model rule's secret; v0.8: the app's credentials.
+        places.proxy = binding
+          ? await ctx.proxy.start(plan, { ...secrets }, binding)
+          : await ctx.proxy.start(plan, { ...secrets });
       } catch (err) {
         if (err instanceof ProxyRefused) throw egressRefused(err.refusals);
         if (err instanceof NotWired) throw refusedAs('proxy-refused', ['proxy-not-wired']);
@@ -665,6 +682,7 @@ export class Executor implements StepExecutor {
     route: RoutePrep,
     repos: RepoFacts[],
     mcp: KeyEgressPlanRequest['mcp'],
+    appCredentials: readonly string[] | null,
   ): EgressPlan {
     const ctx = this.ctx();
     const request: KeyEgressPlanRequest = {
@@ -672,8 +690,8 @@ export class Executor implements StepExecutor {
       lane: config.lane,
       route,
       repos,
-      // `apps.<app>.credentials` is v0.8: no app lists one in v0.6.
-      appCredentials: [],
+      // v0.8 (inv-79): `apps.<app>.credentials`; the plan holds the registry's rules for these only.
+      appCredentials,
       deploy: ctx.config.deploy ?? NO_DEPLOY,
       mcp,
     };
@@ -861,6 +879,15 @@ export class Executor implements StepExecutor {
       }
     }
     return [{ repo: i.checkout.repo, private: priv }];
+  }
+
+  /** A run-less step's app (triage, a session review): its item's; null when unreadable (fail closed). */
+  private async itemApp(workItemId: string): Promise<string | null> {
+    try {
+      return (await this.ctx().store.getWorkItem(workItemId))?.app ?? null;
+    } catch {
+      return null;
+    }
   }
 
   /** `runs.containment`, set once (the store's trigger refuses a change). */

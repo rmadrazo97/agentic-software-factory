@@ -29,7 +29,13 @@ export class StoreInputError extends Error {
       | 'call'
       | 'spend'
       | 'notice'
-      | 'lease',
+      | 'lease'
+      // v0.8 (V8-1): a malformed item ref, tracker cursor, replay row, person ID or operations patch.
+      | 'item'
+      | 'tracker'
+      | 'replay'
+      | 'person'
+      | 'ops',
     message: string,
     options?: { cause?: unknown },
   ) {

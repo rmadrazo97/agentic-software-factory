@@ -57,7 +57,10 @@ export async function deleteExpiredTexts(db: Db, now: Date): Promise<number> {
 
 // ---- factory state ----
 
-const FACTORY_COLUMNS = 'control_repo, applied_commit, last_failed_commit, paused, pause_reason, model_map';
+// v0.8 (V8-1): the operations columns of the launch migration.
+const FACTORY_COLUMNS =
+  'control_repo, applied_commit, last_failed_commit, paused, pause_reason, model_map, ' +
+  'restore_checked_at, last_dump_at, last_dump_name, last_dump_counts, last_offered_release, offered_at';
 /** Pause reasons are codes (`owner`, `kill-all`, a start-up reason), never free text. */
 const PAUSE_REASON = /^[a-z][a-z0-9-]{0,63}$/;
 

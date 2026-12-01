@@ -1,18 +1,31 @@
-// Run-level and factory-level controls (plan §10, invariant 16), `retry`, `close`, `needs-you`, `config`.
+// Run-, app- (v0.8) and factory-level controls (plan §10, invariant 16), `retry`, `close`, `needs-you`, `config`.
 import { type ApiClient, KEY_BLOCK_DAYS, type PersonCloseReason } from '@asf/api';
 import type { CliDeps } from '../deps.js';
 import { CliError, EXIT, type ExitCode } from '../errors.js';
-import { renderConfig, renderNeedsYou } from '../render.js';
+import { line, renderConfig, renderNeedsYou } from '../render.js';
+import { renderReplay } from '../render-launch.js';
 
+/**
+ * `kill <key>`, `kill --app <name>` (v0.8 3.1, inv-83) or `kill --all`: exactly one target. An app
+ * kill blocks that app's claims, cancels its active runs and destroys their sandboxes; another
+ * app's step runs on.
+ */
 export async function killCommand(
   deps: CliDeps,
   client: ApiClient,
   key: string | undefined,
-  o: { all?: boolean },
+  o: { all?: boolean; app?: string },
 ): Promise<ExitCode> {
-  if (key && o.all) throw new CliError('kill takes a key or --all, not both');
-  if (!key && !o.all) throw new CliError('kill needs a key, or --all to pause and end the live step');
-  const r = await client.kill(key ? { key } : { all: true });
+  const targets = [key !== undefined, o.app !== undefined, o.all === true].filter(Boolean).length;
+  if (targets > 1) throw new CliError('kill takes one of a key, --app <name> or --all');
+  if (targets === 0) {
+    throw new CliError('kill needs a key, --app <name> to stop one app, or --all to pause and end the live step');
+  }
+  const r = await client.kill(key ? { key } : o.app ? { app: o.app } : { all: true });
+  if (o.app)
+    deps.io.out(
+      `App ${line(o.app)} killed: no run of it is claimed and its active runs are cancelled; other apps run on.`,
+    );
   if (r.cancelled.length === 0) deps.io.out('No run was cancelled.');
   for (const c of r.cancelled) deps.io.out(`Cancelled ${c.key} (run ${c.runId}).`);
   if (r.killedLiveStep) deps.io.out('The live step was ended.');
@@ -56,20 +69,16 @@ export async function closeCommand(
 }
 
 /**
- * v0.8 3.6 (V8-0's thin command; V8-13 builds the table): `replay --runner <name>`. Prints the
- * worst-case cost first, then the table once scored. Keys and counts only.
+ * v0.8 3.6 (inv-80): `replay --runner <name> [--set <id>]`, Ship level. Prints the worst-case cost
+ * first, then the set and, once scored, the table. Keys and counts only; it publishes nothing.
  */
-export async function replayCommand(deps: CliDeps, client: ApiClient, o: { runner: string }): Promise<ExitCode> {
-  const r = await client.replay({ runner: o.runner });
-  const left = r.excluded.reduce((n, e) => n + e.count, 0);
-  deps.io.out(`worst case $${r.worstCaseUsd.toFixed(2)}`);
-  deps.io.out(
-    `replay ${r.runner} vs ${r.incumbent} (${r.phase}): ${r.items} items, ${r.graded}/${r.runs} runs graded, ${left} left out`,
-  );
-  const t = r.table;
-  if (t) {
-    deps.io.out(`${t.itemsCompared} items compared; ${t.regressions.length} regressions; ${t.recommendation}`);
-  }
+export async function replayCommand(
+  deps: CliDeps,
+  client: ApiClient,
+  o: { runner: string; set?: string; json?: boolean },
+): Promise<ExitCode> {
+  const r = await client.replay(o.set ? { runner: o.runner, set: o.set } : { runner: o.runner });
+  deps.io.out(o.json ? JSON.stringify(r, null, 2) : renderReplay(r));
   return EXIT.ok;
 }
 

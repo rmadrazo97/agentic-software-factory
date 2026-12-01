@@ -11,6 +11,8 @@
 // beside a step: when the slot is busy the last result stands. Probes are cached because
 // `status` is polled (the Slack door every 15 s); Postgres and the config are read live.
 // v0.4 §1: the export line (on or off, backlog rows, oldest unsent age), read live from the cursor.
+// v0.8 (3.1): `createHealthz`, the fixed fields of `GET /healthz` and `factory-admin health`.
+import { stat } from 'node:fs/promises';
 import type { ExportHealth, Store } from '@asf/api';
 import {
   type EgressPlan,
@@ -24,7 +26,9 @@ import {
   SandboxRefused,
   sandboxHarnessHost,
 } from '@asf/seams';
+import { z } from 'zod';
 import type { FactoryHealth, Gates, HarnessHosts, HealthReporter, ServiceConfig, ServiceLogger } from './context.js';
+import { ageHours } from './ops/rules.js';
 
 export type { FactoryHealth, HealthReporter };
 
@@ -267,6 +271,115 @@ export function createHealth(deps: HealthDeps): HealthProbe {
         // Absent when the backlog cannot be read: the doors show "unknown", never a guess.
         ...(exp ? { export: exp } : {}),
       };
+    },
+  };
+}
+
+// ---- v0.8: `GET /healthz` (plan-v0.8 3.1; V8-11) ----
+//
+// Fixed fields, codes, ages and numbers only: the release and image digest the service runs, the
+// isolation probe, the export backlog, the last dump and restore-check ages, the host-update and
+// image ages, and the last offered release. Nothing names a person, a path, a host or a key, so
+// the same view serves `factory-admin health` on the host and the route (V8-14 wires the route).
+
+export const HEALTHZ_PATH = '/healthz';
+/** The host's unattended-upgrades stamps, mounted read-only into the service (compose.yaml). */
+export const HOST_APT_STAMPS = ['/run/asf/host-apt/upgrade-stamp', '/run/asf/host-apt/update-success-stamp'] as const;
+
+const RELEASE_RE = /^[A-Za-z0-9][A-Za-z0-9._+-]{0,63}$/;
+const hours = z.number().int().nonnegative().nullable();
+
+export const HealthzSchema = z
+  .object({
+    version: z.string().regex(RELEASE_RE).nullable(),
+    imageDigest: z
+      .string()
+      .regex(/^sha256:[0-9a-f]{64}$/)
+      .nullable(),
+    isolation: z
+      .object({ status: z.enum(['ok', 'fail', 'unknown']), rule: z.string().regex(RULE_RE).optional() })
+      .strict(),
+    export: z
+      .object({
+        on: z.boolean(),
+        backlog: z.number().int().nonnegative(),
+        oldestAgeSeconds: z.number().int().nonnegative().nullable(),
+      })
+      .strict()
+      .nullable(),
+    lastDumpAgeHours: hours,
+    restoreCheckAgeHours: hours,
+    hostUpdateAgeHours: hours,
+    imageAgeHours: hours,
+    lastOfferedRelease: z
+      .object({ release: z.string().regex(RELEASE_RE), offeredAgeDays: z.number().int().nonnegative().nullable() })
+      .strict()
+      .nullable(),
+  })
+  .strict();
+export type Healthz = z.infer<typeof HealthzSchema>;
+
+export interface HealthzDeps {
+  /** The service's reporter; `factory-admin health` passes its own (no probe: `not-probed`). */
+  health: { report(): Promise<Pick<FactoryHealth, 'vm' | 'export'>> };
+  store: Pick<Store, 'getFactoryState'>;
+  now: () => Date;
+  /** `ASF_RELEASE`, `ASF_BUILT_AT` (the Dockerfile), `ASF_SERVICE_IMAGE` (compose.yaml). Default `process.env`. */
+  env?: Readonly<Record<string, string | undefined>>;
+  /** When the host last ran its updates; default: the newest of `HOST_APT_STAMPS`' times. */
+  hostUpdatedAt?: () => Promise<Date | null>;
+}
+
+/** The release the image runs (`ASF_RELEASE`), or null when the image carries none. */
+export function runningRelease(env: Readonly<Record<string, string | undefined>> = process.env): string | null {
+  const v = env.ASF_RELEASE;
+  return v !== undefined && RELEASE_RE.test(v) ? v : null;
+}
+
+async function aptStampTime(): Promise<Date | null> {
+  let best: Date | null = null;
+  for (const p of HOST_APT_STAMPS) {
+    const st = await stat(p).catch(() => null);
+    if (st && (best === null || st.mtime > best)) best = st.mtime;
+  }
+  return best;
+}
+
+export function createHealthz(d: HealthzDeps): { read(): Promise<Healthz> } {
+  const env = d.env ?? process.env;
+  const hostUpdatedAt = d.hostUpdatedAt ?? aptStampTime;
+  return {
+    async read() {
+      const now = d.now();
+      const [report, state, hostAt] = await Promise.all([
+        d.health.report(),
+        d.store.getFactoryState().catch(() => null),
+        hostUpdatedAt().catch(() => null),
+      ]);
+      const digest = /@(sha256:[0-9a-f]{64})$/.exec(env.ASF_SERVICE_IMAGE ?? '')?.[1] ?? null;
+      const built = env.ASF_BUILT_AT ? new Date(env.ASF_BUILT_AT) : null;
+      const offered = state?.lastOfferedRelease ?? null;
+      const offeredAt = state?.offeredAt ?? null;
+      return HealthzSchema.parse({
+        version: runningRelease(env),
+        imageDigest: digest,
+        isolation: { status: report.vm.status, ...(report.vm.rule ? { rule: rule(report.vm.rule) } : {}) },
+        export: report.export ?? null,
+        lastDumpAgeHours: ageHours(state?.lastDumpAt ?? null, now),
+        restoreCheckAgeHours: ageHours(state?.restoreCheckedAt ?? null, now),
+        hostUpdateAgeHours: ageHours(hostAt, now),
+        imageAgeHours: ageHours(built && !Number.isNaN(built.getTime()) ? built : null, now),
+        lastOfferedRelease:
+          offered !== null && RELEASE_RE.test(offered)
+            ? {
+                release: offered,
+                offeredAgeDays:
+                  offeredAt === null
+                    ? null
+                    : Math.max(0, Math.floor((now.getTime() - offeredAt.getTime()) / 86_400_000)),
+              }
+            : null,
+      });
     },
   };
 }

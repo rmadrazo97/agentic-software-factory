@@ -142,7 +142,37 @@ async function callAction(
   if (action === 'getStepInput' && (parsed.data as { key?: string }).key === undefined) return invalidInput();
   const caller = invokeCaller(principal, endpoint);
   if (action === 'digest') return digest(parsed.data as ActionInput<'digest'>, invoke, caller);
+  if (isChecked(action)) return checked(action, parsed.data, invoke, caller);
   return guarded(() => invoke.call(action, parsed.data as ActionInput<typeof action>, caller));
+}
+
+/**
+ * v0.8 (V8-13): actions whose answer is checked again against the catalogue's strict output before
+ * it reaches the caller, like `digest`'s: `replay` (keys and counts only, inv-80) and `kill` (the
+ * app level is new). A field the catalogue does not name (a title, a person) fails the call as
+ * `unavailable`; nothing of it is passed on.
+ */
+export const CHECKED_OUTPUT_ACTIONS = ['digest', 'replay', 'kill'] as const satisfies readonly McpActionName[];
+type CheckedAction = (typeof CHECKED_OUTPUT_ACTIONS)[number];
+
+function isChecked(action: McpActionName): action is CheckedAction {
+  return (CHECKED_OUTPUT_ACTIONS as readonly string[]).includes(action);
+}
+
+async function checked(
+  action: CheckedAction,
+  input: unknown,
+  invoke: ActionInvoker,
+  caller: InvokeCaller,
+): Promise<CallToolResult> {
+  try {
+    const out = ACTIONS[action].output.safeParse(
+      await invoke.call(action, input as ActionInput<typeof action>, caller),
+    );
+    return out.success ? ok(out.data) : refused('unavailable');
+  } catch (e) {
+    return e instanceof ApiError ? apiErrorResult(e) : refused('unavailable');
+  }
 }
 
 /**
@@ -159,12 +189,7 @@ async function digest(
   if (input.claimPost === true && caller.door !== DIGEST_CLAIM_DOOR) {
     return apiErrorResult(new ApiError('forbidden', `the ${caller.door} door does not claim digest posts`, 'door'));
   }
-  try {
-    const out = ACTIONS.digest.output.safeParse(await invoke.call('digest', input, caller));
-    return out.success ? ok(out.data) : refused('unavailable');
-  } catch (e) {
-    return e instanceof ApiError ? apiErrorResult(e) : refused('unavailable');
-  }
+  return checked('digest', input, invoke, caller);
 }
 
 export async function callTool(

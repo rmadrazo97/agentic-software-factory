@@ -46,7 +46,7 @@ export function makeKit(o: ResolvedOptions, authorization: (() => Promise<string
 }
 
 /** What a call needs from an installation token. */
-export type TokenClass = 'read' | 'push' | 'pr' | 'status' | 'merge';
+export type TokenClass = 'read' | 'push' | 'pr' | 'status' | 'merge' | 'alerts';
 type Level = 'read' | 'write';
 
 /** The permissions asked for per class (always narrowed further to what the installation holds). */
@@ -56,7 +56,15 @@ export const TOKEN_PERMISSIONS: Readonly<Record<TokenClass, Readonly<Record<stri
   pr: { metadata: 'read', contents: 'read', pull_requests: 'write' },
   status: { metadata: 'read', statuses: 'write' },
   merge: { metadata: 'read', contents: 'write', pull_requests: 'write' },
+  // v0.8 (plan 3.1: "security alerts (read)"): Dependabot alerts only, for `Forge.advisories`.
+  alerts: { metadata: 'read', vulnerability_alerts: 'read' },
 };
+
+/**
+ * v0.8 (plan 3.1: "organisation members (read)"): the one organisation-level token, for
+ * `Forge.teams`. It asks for members alone, never a repository permission.
+ */
+export const ORG_TOKEN_PERMISSIONS: Readonly<Record<string, Level>> = { members: 'read' };
 
 /**
  * `want` narrowed to what the installation `held`: a permission it lacks is left out, and write
@@ -76,6 +84,19 @@ export function narrowPermissions(
   return out;
 }
 
+/**
+ * The organisation token's permissions: members read when held. With nothing held it asks for
+ * members anyway and GitHub refuses the token (never a wider fallback such as `metadata`).
+ */
+function orgPermissions(held: Readonly<Record<string, string>>): Record<string, Level> {
+  const out: Record<string, Level> = {};
+  for (const [k, level] of Object.entries(ORG_TOKEN_PERMISSIONS)) {
+    const h = held[k];
+    if (h === 'read' || h === 'write' || h === 'admin') out[k] = level;
+  }
+  return Object.keys(out).length > 0 ? out : { ...ORG_TOKEN_PERMISSIONS };
+}
+
 function repoKey(r: Repo): string {
   return `${r.owner}/${r.name}`.toLowerCase();
 }
@@ -86,6 +107,7 @@ export class AppAuth {
   readonly appKit: Kit;
   private readonly installations = new Map<string, { id: number; permissions: Record<string, string> }>();
   private readonly kits = new Map<string, Kit>();
+  private readonly orgInstallations = new Map<string, { id: number; permissions: Record<string, string> }>();
 
   constructor(private readonly o: ResolvedOptions) {
     const plain = makeKit(o, null);
@@ -135,6 +157,49 @@ export class AppAuth {
         `GitHub: installation token failed${status === null ? '' : ` (HTTP ${status})`}`,
       );
     }
+  }
+
+  /**
+   * v0.8: a token of the organisation's installation (`GET /orgs/{org}/installation`, as the App)
+   * with `ORG_TOKEN_PERMISSIONS` only, narrowed to what the installation holds. A failure drops the
+   * cached installation, as for a repository.
+   */
+  async orgInstallationToken(org: string): Promise<string> {
+    const k = org.toLowerCase();
+    let inst = this.orgInstallations.get(k);
+    if (inst === undefined) {
+      const { data } = await call('GET org installation', () => this.appKit.rest.apps.getOrgInstallation({ org }));
+      const permissions: Record<string, string> = {};
+      for (const [p, v] of Object.entries(data.permissions ?? {})) if (typeof v === 'string') permissions[p] = v;
+      inst = { id: data.id, permissions };
+      this.orgInstallations.set(k, inst);
+    }
+    try {
+      const a = await this.appAuth({
+        type: 'installation',
+        installationId: inst.id,
+        permissions: orgPermissions(inst.permissions),
+      });
+      return a.token;
+    } catch (e) {
+      this.orgInstallations.delete(k);
+      const status = statusOf(e);
+      throw new ForgeError(
+        status === 404 || status === 422 ? 'not-found' : 'unavailable',
+        `GitHub: installation token failed${status === null ? '' : ` (HTTP ${status})`}`,
+      );
+    }
+  }
+
+  /** An Octokit whose every call carries the organisation's members-only token. */
+  orgKit(org: string): Kit {
+    const k = `org:${org.toLowerCase()}`;
+    let kit = this.kits.get(k);
+    if (!kit) {
+      kit = makeKit(this.o, async () => `token ${await this.orgInstallationToken(org)}`);
+      this.kits.set(k, kit);
+    }
+    return kit;
   }
 
   /** An Octokit whose every call carries `r`'s installation token of class `cls`. */

@@ -43,12 +43,15 @@ import {
 } from '@asf/api';
 import { readTar, type TarEntry } from '@asf/seams';
 import { type RunStepRequest, type RunStepResult, type ServiceContext, StartRefused, StepPaused } from '../context.js';
+import { onboardStepFacts } from '../onboard/gate.js';
 import { checkReport } from '../onboard/report.js';
 import { runStartChecks, type StartCheckResult } from './checks.js';
 import { parkForAccept, sameCriteria } from './criteria.js';
 import { type Executor, KIT_DIR_FROM_CWD } from './executor.js';
 import { meterModeFor, runBudgetUsd, runCallCap, runStartClass } from './key-route.js';
+import type { KilledApps } from './control.js';
 import type { ModelKeyReader } from './lease.js';
+import { levelGate, levelsOn, parkOnLevel } from './level.js';
 import { remainingBudgetMs } from './limits.js';
 import type { LiveSteps } from './live.js';
 import { failRun, publishRefusalReason } from './outcome.js';
@@ -114,6 +117,8 @@ export class Worker {
     opts: WorkerOptions = {},
     /** The live tracker (v0.3): the run is held live between its steps too (crash sweep). */
     private readonly live: LiveSteps | null = null,
+    /** v0.8 (inv-83): apps an app kill blocked; a claimed run of one is cancelled, never started. */
+    private readonly killedApps: Pick<KilledApps, 'has'> | null = null,
   ) {
     this.leaseMs = opts.leaseMs ?? 5 * 60_000;
     this.maxClaims = opts.maxClaimsPerTick ?? 20;
@@ -164,6 +169,11 @@ export class Worker {
           leaseMs: this.leaseMs,
         });
         if (!run) break;
+        // v0.8 (3.1, inv-83): an app kill blocks the app's claims.
+        if (this.killedApps?.has(run.app)) {
+          await this.cancelRun(run.id, 'killed');
+          continue;
+        }
         const item = await ctx.store.getWorkItem(run.workItemId);
         if (!item) {
           refused.push(run);
@@ -279,8 +289,11 @@ export class Worker {
     }
   }
 
-  /** 3.6 step 3: cancels a queued run (and its item) with `reason`; a run that moved meanwhile is left. */
-  private async cancelRun(runId: string, reason: 'route-changed'): Promise<void> {
+  /**
+   * 3.6 step 3: cancels a queued run (and its item) with `reason`; a run that moved meanwhile is
+   * left. v0.8: `killed`, a claimed run of an app an app kill blocked.
+   */
+  private async cancelRun(runId: string, reason: 'route-changed' | 'killed'): Promise<void> {
     const ctx = this.ctx();
     const run = await ctx.store.getRun(runId);
     if (!run || TERMINAL_RUN_STATES.includes(run.state)) return;
@@ -628,11 +641,24 @@ export class Worker {
     if (!run) return;
     const scope = [...STEP_WRITE_SCOPE.onboard];
     const commit = startCommit(run);
+    // v0.8 (plan-v0.8 3.5; onboarding §3; request ahead-v08-onboard §5): before any model call the
+    // history secret scan must be clean or acknowledged by the accepted estimate, and step 3's
+    // aggregates (never history itself) become the step's input. Anything else fails `checks`.
+    const facts = await onboardStepFacts(
+      { forge: ctx.forge, store: ctx.store, now: () => ctx.clock.now() },
+      { run, repo: c.repo, config: c.config },
+    );
+    if (!facts.ok) {
+      ctx.log.warn('run.onboard_history_refused', { runId: run.id, why: facts.why });
+      await failRun(ctx, run.id, 'checks');
+      return;
+    }
     const input: OnboardInput = {
       kind: 'onboard',
       app: run.app,
       repo: c.repo,
       scriptsDir: `${KIT_DIR_FROM_CWD}/${ONBOARD_KIT_DIR}`,
+      history: facts.history,
     };
     const res = await this.execStep(run, {
       kind: 'onboard',
@@ -772,6 +798,9 @@ export class Worker {
       await failRun(ctx, run.id, 'limit');
       return 'ended';
     }
+    // v0.8 (3.5, identity 8): the accountable person's level is read again at each step start; if
+    // it is gone the run waits (`waiting (level)`), it is not failed.
+    if ((await this.levelHolds(run, req.workItemId)) === 'ended') return 'ended';
     let res: RunStepResult;
     try {
       res = await ctx.steps.runStep(req);
@@ -815,6 +844,29 @@ export class Worker {
     // requeued or failed the run: nothing is published.
     if (res.killed) return 'ended';
     return res;
+  }
+
+  /**
+   * v0.8 (3.5): `levelGate` before a step of the run. `ended` when the run was parked on `level`
+   * (or the applied config or the item is gone: the run fails `preflight`, fail closed).
+   */
+  private async levelHolds(run: Run, workItemId: string): Promise<'go' | 'ended'> {
+    const ctx = this.ctx();
+    const config = ctx.factory.current();
+    if (!config) {
+      await failRun(ctx, run.id, 'preflight');
+      return 'ended';
+    }
+    if (!levelsOn(config)) return 'go';
+    const item = await ctx.store.getWorkItem(workItemId);
+    if (!item) {
+      await failRun(ctx, run.id, 'preflight');
+      return 'ended';
+    }
+    const gate = await levelGate(ctx, config, item);
+    if (gate.go) return 'go';
+    await parkOnLevel(ctx, run.id, gate.why);
+    return 'ended';
   }
 
   /** The write-scope pre-check (`scope.ts`); fails the run and returns `ended` on a refusal. */

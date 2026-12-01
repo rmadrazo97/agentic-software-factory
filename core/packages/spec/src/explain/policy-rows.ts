@@ -80,8 +80,9 @@ export function addPolicyRows(rows: RowList, policy: AttributedPolicy, o: Policy
 
   if (eff?.name) rows.add(path('name'), eff.name.value, eff.name.origin);
 
+  // v0.8: `EffectivePolicy.levels` reads a level no policy sets as no team (when any level is set).
   for (const k of ['ship', 'build', 'propose'] as const) {
-    rows.add(path(`levels.${k}`), p.levels?.[k], at('levels', k));
+    rows.add(path(`levels.${k}`), p.levels?.[k] ?? (eff && p.levels ? [] : undefined), at('levels', k) ?? at('levels'));
   }
 
   for (const [app, gate] of Object.entries(p.apps ?? {})) {

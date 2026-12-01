@@ -7,6 +7,9 @@
 // text for the sandbox; the service never runs them.
 // v0.5 (plan-v0.5 §4): the implementer's `spec.tools` is read into `PackAgent.tools`, held to the
 // subset table's narrowing (`raise` only); `skills/raise/SKILL.md` is read when the pack ships it.
+// v0.8 (plan-v0.8 3.6): `agents/sre.md`, when shipped, is read the same way into
+// `CorePack.agents.sre` (`core:sre`): its card checked like the implementer's, its tools held to the
+// same narrowing.
 //
 // Any problem refuses the whole pack (the caller keeps the last valid version: `PackRefused
 // ('invalid')`). The tree hash is the caller's check (`treeHash` over `git ls-tree` entries).
@@ -20,6 +23,7 @@ import { problem, tidy } from '../problems.js';
 import { resolveTree } from '../resolve.js';
 import { checkSubset } from '../subset.js';
 import { allowedToolsNarrow } from '../subset-table.js';
+import type { Tree } from '../tree.js';
 import { readTree } from '../tree.js';
 import {
   PACK_AGENT_FILE,
@@ -33,6 +37,7 @@ import {
   PACK_SESSION_COMPOSITION,
   PACK_SKILL_DESCRIPTION_MAX,
   PACK_SKILLS,
+  PACK_SRE_AGENT_FILE,
   PACK_STDIN_FILE,
   PACK_STDIN_KINDS,
   PACK_STDIN_SENTENCE_MAX,
@@ -269,6 +274,33 @@ function readScripts(r: Reader, paths: readonly string[]): PackFile[] | null {
   return out.length === rels.length ? out : null;
 }
 
+/**
+ * A pack Agent file: its card (null when unreadable or empty) and its `spec.tools`, held to the
+ * subset table's narrowing (`raise` only). Undefined: the pack has no such agent.
+ */
+function readAgent(
+  r: Reader,
+  tree: Tree,
+  name: 'implementer' | 'sre',
+  file: string,
+): { card: string | null; tools: string[] } | undefined {
+  const agent = tree.agents.get(name);
+  if (!agent) return undefined;
+  const tools = [...((agent.parsed.value as Agent).spec.tools ?? [])];
+  const narrowed = allowedToolsNarrow({ value: tools, keys: [], docPath: ['spec', 'tools'], factory: null });
+  if (narrowed && 'refuse' in narrowed) {
+    r.add(
+      'pack.agent-tools',
+      agent.path,
+      agent.parsed.locate(['spec', 'tools', ...(narrowed.at ?? [])]),
+      `a pack agent's tools: ${narrowed.refuse}`,
+      narrowed.fix ?? 'Remove it.',
+    );
+  }
+  const card = r.text(file, PACK_TEXT_MAX_BYTES) !== null ? trimBlankLines(agent.body ?? '') : null;
+  return { card, tools };
+}
+
 function originOf(i: LoadPackInput): PackOrigin | null {
   if (i.lock) return { commit: i.lock.commit, contentHash: i.lock.contentHash };
   return i.origin ? { commit: i.origin.commit, contentHash: i.origin.contentHash } : null;
@@ -303,26 +335,14 @@ export function loadPack(i: LoadPackInput): PackLoadResult {
   const r = new Reader(present);
   r.problems.push(...resolveTree(tree), ...checkSubset(tree).problems);
 
-  const agent = tree.agents.get('implementer');
-  let card: string | null = null;
-  // v0.5: the Agent's `spec.tools`, held to the subset table's narrowing (`raise` only).
-  let tools: string[] = [];
-  if (!agent) {
+  const implementer = readAgent(r, tree, 'implementer', PACK_AGENT_FILE);
+  if (implementer === undefined) {
     r.add('pack.missing-file', PACK_AGENT_FILE, null, 'the pack has no implementer agent', 'Add it.');
-  } else {
-    tools = [...((agent.parsed.value as Agent).spec.tools ?? [])];
-    const narrowed = allowedToolsNarrow({ value: tools, keys: [], docPath: ['spec', 'tools'], factory: null });
-    if (narrowed && 'refuse' in narrowed) {
-      r.add(
-        'pack.agent-tools',
-        agent.path,
-        agent.parsed.locate(['spec', 'tools', ...(narrowed.at ?? [])]),
-        `a pack agent's tools: ${narrowed.refuse}`,
-        narrowed.fix ?? 'Remove it.',
-      );
-    }
-    if (r.text(PACK_AGENT_FILE, PACK_TEXT_MAX_BYTES) !== null) card = trimBlankLines(agent.body ?? '');
   }
+  const card = implementer?.card ?? null;
+  const tools = implementer?.tools ?? [];
+  // v0.8: the sre card is optional; shipped, it must load like the implementer's.
+  const sre = readAgent(r, tree, 'sre', PACK_SRE_AGENT_FILE);
   const skills = Object.fromEntries(PACK_SKILLS.map((n) => [n, readSkill(r, n)])) as Record<
     PackSkillName,
     string | null
@@ -344,6 +364,8 @@ export function loadPack(i: LoadPackInput): PackLoadResult {
     r.problems.length > 0 ||
     card === null ||
     card === '' ||
+    sre?.card === null ||
+    sre?.card === '' ||
     kit === null ||
     stdin === null ||
     triagePrefix === null ||
@@ -351,7 +373,10 @@ export function loadPack(i: LoadPackInput): PackLoadResult {
     PACK_SKILLS.some((n) => skills[n] === null) ||
     [...optional.values()].some((b) => b === null)
   ) {
-    if (r.problems.length === 0) r.add('pack.empty', PACK_AGENT_FILE, null, 'the role card is empty', 'Write it.');
+    if (r.problems.length === 0) {
+      const empty = card === '' || card === null ? PACK_AGENT_FILE : PACK_SRE_AGENT_FILE;
+      r.add('pack.empty', empty, null, 'the role card is empty', 'Write it.');
+    }
     return { ok: false, problems: tidy(r.problems) };
   }
   const body = (n: PackSkillName) => skills[n] as string;
@@ -380,6 +405,16 @@ export function loadPack(i: LoadPackInput): PackLoadResult {
         // Set only when the Agent lists a tool, so a pack without one is the same value as before.
         ...(tools.length > 0 ? { tools: Object.freeze([...new Set(tools)]) } : {}),
       }),
+      // v0.8: set only when the pack ships `agents/sre.md`.
+      ...(sre
+        ? {
+            sre: Object.freeze({
+              name: 'core:sre',
+              card: `${sre.card}\n`,
+              ...(sre.tools.length > 0 ? { tools: Object.freeze([...new Set(sre.tools)]) } : {}),
+            }),
+          }
+        : {}),
     },
     skills: Object.freeze({
       triage: skill('triage'),

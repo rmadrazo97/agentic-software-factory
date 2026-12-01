@@ -7,6 +7,11 @@ import { PACK_ONBOARD_SCRIPTS_DIR, PACK_TRIAGE_STDIN_FILE } from '@asf/api';
 
 export const PACK_MANIFEST_FILE = 'pack.yaml';
 export const PACK_AGENT_FILE = 'agents/implementer.md';
+/**
+ * v0.8 (plan-v0.8 3.6): the maintenance lane's role card, `CorePack.agents.sre`. Optional until
+ * every pinned pack ships it: absent, the pack has no `sre` (no event item starts a run).
+ */
+export const PACK_SRE_AGENT_FILE = 'agents/sre.md';
 export const PACK_SKILLS = ['triage', 'verify', 'interview', 'spec', 'onboard'] as const;
 /**
  * v0.5: skills a pack may ship (`CorePack.skills.raise`). Read like the others when any file of

@@ -9,7 +9,9 @@ import {
   NO_ACCEPTED_BRIEF_RULE,
   PERSON_CLOSE_REASONS,
   type PersonCloseReason,
+  RunnerNameSchema,
   SESSION_HEAD_REFUSAL_RULES,
+  Sha256HexSchema,
   ShaSchema,
   type V03ActionErrorRule,
   type V04ActionErrorRule,
@@ -66,7 +68,7 @@ export const CLI_COMMAND_OF: Readonly<Record<ActionName, string>> = {
   digest: 'digest',
   // v0.5 3.3: close an undecided agent-raised item with a reason (blocks its key).
   close: 'close',
-  // v0.8 3.6: replay recent merged items on another runner (V8-13 builds the command).
+  // v0.8 3.6: replay recent merged items on another runner (a table; publishes nothing).
   replay: 'replay',
 };
 
@@ -91,6 +93,19 @@ function parseCommit(v: string): string {
 function parseAppName(v: string): string {
   if (!AppNameSchema.safeParse(v).success) throw new InvalidArgumentError('letters, digits, ".", "_" or "-"');
   return v;
+}
+
+/** `replay --runner`: a runner's name as `runners.<name>` declares it (v0.8 3.6). */
+function parseRunner(v: string): string {
+  if (!RunnerNameSchema.safeParse(v).success) throw new InvalidArgumentError('a runner name, e.g. next');
+  return v;
+}
+
+/** `replay --set`: a fixed set's id (64 hex characters), as `replay` printed it with --json. */
+function parseSetId(v: string): string {
+  const id = v.trim().toLowerCase();
+  if (!Sha256HexSchema.safeParse(id).success) throw new InvalidArgumentError('a set id (64 hex characters)');
+  return id;
 }
 
 /** `credential check --route`: a key route (plan-v0.7 3.1). */
@@ -132,6 +147,16 @@ const V05_HINTS: Readonly<Record<V05ActionErrorRule, string>> = {
   'already-decided': 'that item is already accepted, closed or expired: factory status <key>',
 };
 
+/** What to do next after a v0.8 refusal: levels from host teams (3.5) and replay (3.6). Fixed text. */
+const V08_HINTS: Readonly<Record<string, string>> = {
+  level: 'that needs the Ship level: a host team that the Policy’s levels.ship maps',
+  'level-too-low': 'your host team’s level does not cover this action; a person at a higher level can do it',
+  'not-a-member': 'you are in no host team that levels.* maps; ask an owner to add your team',
+  'level-unreadable': 'your level could not be read from the forge; nothing was done: try again',
+  'replay-open': 'a replay set is still open: factory replay --runner <name> shows it',
+  'set-too-large': 'a replay set is at most 200 runs; nothing was fixed',
+};
+
 /** What to do next after a v0.2 refusal rule (§3.5); the service's message says what was found. */
 const REFUSAL_HINTS: Readonly<Record<string, string>> = {
   [SESSION_HEAD_REFUSAL_RULES['forbidden-path']]: `the session diff touches a guardrail path: ${SESSION_HEAD_FIX}`,
@@ -142,6 +167,7 @@ const REFUSAL_HINTS: Readonly<Record<string, string>> = {
   ...V03_HINTS,
   ...V04_HINTS,
   ...V05_HINTS,
+  ...V08_HINTS,
 };
 
 function report(deps: CliDeps, e: unknown, url: string | null): ExitCode {
@@ -271,11 +297,16 @@ export function buildProgram(deps: CliDeps, setResult: (code: ExitCode) => void)
 
   program
     .command('kill')
-    .description('Cancel an item’s run; --all pauses the factory and ends the live step')
+    .description(
+      'Cancel an item’s run; --app stops one app (its claims, runs and sandboxes); --all pauses the factory and ends the live step',
+    )
     .argument('[key]', 'the item key', parseKey)
+    .option('--app <name>', 'stop one app; other apps run on', parseAppName)
     .option('--all', 'pause and end the live step')
     .action(
-      run(async (key: string | undefined, o: { all?: boolean }) => killCommand(deps, (await api()).client, key, o)),
+      run(async (key: string | undefined, o: { all?: boolean; app?: string }) =>
+        killCommand(deps, (await api()).client, key, o),
+      ),
     );
 
   program
@@ -299,8 +330,12 @@ export function buildProgram(deps: CliDeps, setResult: (code: ExitCode) => void)
   program
     .command('replay')
     .description('Replay recent merged items on another runner: a table, publishes nothing (Ship level)')
-    .requiredOption('--runner <name>', 'the runner to compare with the pinned one')
-    .action(run(async (o: { runner: string }) => replayCommand(deps, (await api()).client, o)));
+    .requiredOption('--runner <name>', 'the runner to compare with the pinned one', parseRunner)
+    .option('--set <id>', 'show that fixed set (its 64-hex id) instead of the runner’s open one', parseSetId)
+    .option('--json', 'print the answer as JSON')
+    .action(
+      run(async (o: { runner: string; set?: string; json?: boolean }) => replayCommand(deps, (await api()).client, o)),
+    );
 
   program
     .command('close')
@@ -316,7 +351,7 @@ export function buildProgram(deps: CliDeps, setResult: (code: ExitCode) => void)
   program
     .command('digest')
     .description(
-      'The weekly digest: heartbeat, needs-you, failed-at-a-limit runs, refusals, unverified count, export backlog (recomputed from the run log)',
+      'The weekly digest: heartbeat per app, needs-you, failed-at-a-limit runs, refusals, no-owner, value note, host sessions, unverified count, export backlog (recomputed from the run log)',
     )
     .option('--week <week>', 'an ISO week, e.g. 2026-W50 (default: this week)', parseWeek)
     .option('--json', 'print the answer as JSON')

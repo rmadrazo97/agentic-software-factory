@@ -2,7 +2,8 @@
 // of an onboarding run, written by the service from validated fields only. The agent writes
 // nothing under `.factory/`. Three files:
 // - `factory.yaml` with one new `apps.<app>: { repo }` entry (comments and layout kept);
-// - the local policy with `apps.<app>.triggers`: level 1 `[]`, level 2 `[request]`, never more;
+// - the local policy with `apps.<app>.triggers`: `LEVEL_TRIGGERS[level]` (api), never more: level 1
+//   `[]`, level 2 `[request]`, (v0.8) levels 3 and 4 `request` and the three event kinds;
 // - `onboardingReportPath(app)`: fixed headings and numbers; the report's free text (`command`,
 //   `gaps`, `agentsMd` paths) is masked, refused on hidden text and rendered only as code spans.
 // Refused (problems) when the result would not validate, or would change anything but adding
@@ -11,11 +12,15 @@
 // as fixed lines beside the step's gaps, never read from the step's report; and the rendered
 // policy never puts the new app in `mergeTiers.autoMerge.apps` (onboarding grants no auto-merge
 // report scope it did not have).
+// v0.8 (plan-v0.8 3.5): `level` is the service's assessed level, 1 to 4; the report's `level` is the
+// sandbox's part (1 or 2) and must equal `min(level, 2)`. Level 4 grants no trigger beyond level 3:
+// it only makes the app eligible for `mergeTiers.autoMerge.apps`, which a person adds by hand.
 
 import { isDeepStrictEqual } from 'node:util';
-import type { OnboardGapCode, OnboardingRender, OnboardReport, SpecProblem } from '@asf/api';
+import type { OnboardGapCode, OnboardingRender, OnboardLevelV08, OnboardReport, SpecProblem } from '@asf/api';
 import {
   findHiddenText,
+  LEVEL_TRIGGERS,
   mask,
   ONBOARD_GAP_CODES,
   OnboardReportSchema,
@@ -32,8 +37,11 @@ export type OnboardingResult = { ok: true; files: Record<string, string> } | { o
 
 export const FACTORY_YAML = '.factory/factory.yaml';
 export const LOCAL_POLICY_YAML = `.factory/policies/${V01_POLICY}.yaml`;
-/** Level → the triggers the control-repo pull request grants (onboarding §1). */
-export const LEVEL_TRIGGERS: Readonly<Record<1 | 2, readonly string[]>> = { 1: [], 2: ['request'] };
+/** Level → the triggers the control-repo pull request grants (onboarding §1, §4): the api's table. */
+export { LEVEL_TRIGGERS };
+
+/** v0.8: the levels the render writes (the service's assessed level). */
+const RENDER_LEVELS: readonly number[] = [1, 2, 3, 4] satisfies readonly OnboardLevelV08[];
 
 const DNS_LABEL = /^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$/;
 // biome-ignore lint/suspicious/noControlCharactersInRegex: control characters are what is replaced.
@@ -92,11 +100,12 @@ function reportMarkdown(i: {
   app: string;
   repoUrl: string;
   key: string;
-  level: 1 | 2;
+  level: OnboardLevelV08;
   report: OnboardReport;
   serviceGaps: readonly OnboardGapCode[] | null;
 }): string {
   const r = i.report;
+  const granted = LEVEL_TRIGGERS[i.level];
   const lines = [
     `# Onboarding report: ${i.app}`,
     '',
@@ -104,7 +113,13 @@ function reportMarkdown(i: {
     'that came from the repo is shown only as code.',
     '',
     `- Repo: ${i.repoUrl}`,
-    `- Level: ${i.level} (triggers: ${LEVEL_TRIGGERS[i.level].length === 0 ? 'none' : LEVEL_TRIGGERS[i.level].join(', ')})`,
+    `- Level: ${i.level} (triggers: ${granted.length === 0 ? 'none' : granted.join(', ')})`,
+    // v0.8: level 4's only effect, as fixed text.
+    ...(i.level === 4
+      ? [
+          '- Level 4 adds no trigger: it makes the app eligible for mergeTiers.autoMerge.apps, which only a person adds.',
+        ]
+      : []),
     `- Secret findings: ${r.secretFindings}`,
     '',
     '## Baseline',
@@ -219,13 +234,12 @@ function stubModels(factoryText: string): string {
 }
 
 export function renderOnboarding(input: OnboardingRender): OnboardingResult {
-  // v0.8 (request ahead-v08-onboard 4): levels 3 and 4 are the service's; refused until V8-2 renders them.
-  const level = input.level;
-  if (level !== 1 && level !== 2) {
+  // v0.8 (request ahead-v08-onboard 4): levels 1 to 4; anything else is refused.
+  if (!RENDER_LEVELS.includes(input.level)) {
     const file = DNS_LABEL.test(input.app) ? onboardingReportPath(input.app) : FACTORY_YAML;
     return refuse('onboard.level-mismatch', file, "the level differs from the report's", 'Run onboarding again.');
   }
-  const i = { ...input, level };
+  const i = input;
   const reportFile = DNS_LABEL.test(i.app) ? onboardingReportPath(i.app) : FACTORY_YAML;
   if (!DNS_LABEL.test(i.app)) {
     return refuse('onboard.app-name', FACTORY_YAML, 'the app name is not a DNS label', 'Use a-z, 0-9 and -.');
@@ -240,7 +254,8 @@ export function renderOnboarding(input: OnboardingRender): OnboardingResult {
     );
   }
   const report = parsed.data;
-  if (report.level !== i.level) {
+  // The report holds the sandbox's part (1 or 2); levels 3 and 4 add the service's own checks.
+  if (report.level !== Math.min(i.level, 2)) {
     return refuse('onboard.level-mismatch', reportFile, "the level differs from the report's", 'Run onboarding again.');
   }
   if (report.secretFindings > 0) {

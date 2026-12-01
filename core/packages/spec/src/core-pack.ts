@@ -7,7 +7,8 @@
 export const CORE_PACK_ALIAS = 'core';
 
 export const BUILT_IN_CORE_PACK = {
-  agents: ['implementer'],
+  // v0.8 (3.6): `sre`, the maintenance lane's card (optional in a pack: `CorePack.agents.sre`).
+  agents: ['implementer', 'sre'],
   // v0.5: `raise` (optional in a pack: `CorePack.skills.raise`).
   skills: ['triage', 'verify', 'interview', 'spec', 'onboard', 'raise'],
   policies: [] as string[],

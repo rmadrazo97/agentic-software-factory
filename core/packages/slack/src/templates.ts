@@ -31,7 +31,6 @@ import {
   type ItemOrigin,
   KEY_BLOCK_DAYS,
   MAX_ATTEMPTS,
-  mask,
   maskLine,
   NEEDS_YOU_RAISED_MAX,
   type NeedsYouRow,
@@ -48,6 +47,8 @@ import {
 } from '@asf/api';
 import { budgetConfig, budgetDigest, MONTHLY_CAP_LINE, spendShort, spendText } from './budget.js';
 import type { HelpProblem } from './commands.js';
+import { killedApp, launchDigest, replayView, slackHeartbeats } from './launch.js';
+import { escapeSlack, field, link, NAME_MAX } from './slack-text.js';
 
 export type FactoryStatus = Extract<ActionOutput<'status'>, { kind: 'factory' }>;
 export type ItemStatus = Extract<ActionOutput<'status'>, { kind: 'item' }>;
@@ -58,17 +59,8 @@ export type QuestionRow = Extract<NeedsYouRow, { kind: 'question' }>;
 export type RaisedRow = Extract<NeedsYouRow, { kind: 'raised' }>;
 
 export const TITLE_MAX = 80;
-const NAME_MAX = 80;
 
-/** Slack's three control characters; with them escaped no text can form a link, mention or `<!channel>`. */
-export function escapeSlack(text: string): string {
-  return text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-}
-
-/** A masked, one-line, capped, escaped field. */
-export function field(text: string, max = NAME_MAX): string {
-  return escapeSlack(maskLine(text, max));
-}
+export { escapeSlack, field, link };
 
 export function title(text: string | null): string {
   return text === null ? '(untitled)' : `“${field(text, TITLE_MAX)}”`;
@@ -80,22 +72,6 @@ export const AGENT_TITLE = '(agent-raised: read it on the CLI)';
 /** The title of an item: never an agent-raised item's (its brief title was written from raised text). */
 function itemTitle(i: { title: string | null; origin?: ItemOrigin | undefined }): string {
   return i.origin === 'agent' ? AGENT_TITLE : title(i.title);
-}
-
-/** A link to the owner's pull request or branch. Only http(s) URLs; anything else is dropped. */
-export function link(url: string | null, label: string): string {
-  if (url === null) return '';
-  let u: URL;
-  try {
-    u = new URL(url);
-  } catch {
-    return '';
-  }
-  if (u.protocol !== 'https:' && u.protocol !== 'http:') return '';
-  const href = mask(u.toString())
-    .replace(/[<>|\s]/g, encodeURIComponent)
-    .replace(/&/g, '&amp;');
-  return `<${href}|${escapeSlack(label)}>`;
 }
 
 export function prLink(url: string | null, n: number | null): string {
@@ -142,7 +118,7 @@ function controlPrLink(pr: { number: number; url: string } | undefined): string 
 // ---- replies to commands ----
 
 export const HELP =
-  'Commands: `request [--app <name>] <text>` · `status [key]` · `needs-you` · `digest [YYYY-Www]` · `brief <key>` · `answer <key> <n> "<text>" <n> --recommended` · `retry <key>` · `close <key> wrong|not-worth-it|duplicate|later` · `onboard <repo URL> --name <app>` · `config [--refresh]` · `pause` · `resume` · `kill <key>` · `kill --all`. Accept stays on the CLI: `factory accept <key>`.';
+  'Commands: `request [--app <name>] <text>` · `status [key]` · `needs-you` · `digest [YYYY-Www]` · `brief <key>` · `answer <key> <n> "<text>" <n> --recommended` · `retry <key>` · `close <key> wrong|not-worth-it|duplicate|later` · `onboard <repo URL> --name <app>` · `config [--refresh]` · `replay --runner <name>` · `pause` · `resume` · `kill <key>` · `kill --app <name>` · `kill --all`. Accept stays on the CLI: `factory accept <key>`.';
 
 const HELP_PROBLEM: Record<HelpProblem, string> = {
   unknown: 'Not a command.',
@@ -206,8 +182,10 @@ export function acceptHandOver(key: string | null, h: AcceptHandover | null = nu
   return `${head} Read the whole brief and accept it on the CLI: ${acceptCommand(key)}`;
 }
 
-export function requestCreated(key: string): string {
-  return `${key} created; triage started. I will post the brief summary here when it is ready.`;
+/** v0.8 (3.2): with a tracker wired, the item's link (never a title). */
+export function requestCreated(key: string, url?: string): string {
+  const tracker = url === undefined ? '' : link(url, `${key} in the tracker`);
+  return `${key} created; triage started. I will post the brief summary here when it is ready.${tracker ? ` ${tracker}` : ''}`;
 }
 
 export function chooseApp(apps: string[]): string {
@@ -223,7 +201,10 @@ export function resumed(): string {
   return 'Resumed: runs start again.';
 }
 
-export function killed(r: KillResult, target: { key: string } | { all: true }): string {
+export type KillTarget = { key: string } | { app: string } | { all: true };
+
+export function killed(r: KillResult, target: KillTarget): string {
+  if ('app' in target) return killedApp(r, target.app);
   const cancelled = r.cancelled.map((c) => c.key);
   if ('all' in target) {
     return join([
@@ -269,13 +250,9 @@ export function closed(r: ActionOutput<'close'>): string {
   return `${r.key}: closed (${r.reason}). The agent cannot raise the same finding again for ${KEY_BLOCK_DAYS[r.reason]} days.`;
 }
 
-/** v0.8 3.6: the replay's worst case first, then the table's counts; keys and counts only. */
+/** v0.8 3.6: the replay's worst case first, then the set and the table; keys and counts only. */
 export function replayed(r: ActionOutput<'replay'>): string {
-  const head = `worst case $${r.worstCaseUsd.toFixed(2)}; replay ${r.runner} vs ${r.incumbent} (${r.phase}): ${r.items} items, ${r.graded}/${r.runs} runs graded.`;
-  const tb = r.table;
-  return tb
-    ? `${head} ${tb.itemsCompared} compared; ${tb.regressions.length} regressions; ${tb.recommendation}.`
-    : head;
+  return replayView(r);
 }
 
 /** Never the answers themselves: how many were sent. */
@@ -900,8 +877,12 @@ export function deniedDigest(d: NonNullable<DigestView['deniedEgress']>): string
 /** The digest of one week, as `digest [week]` answers it and the Monday post sends it. */
 export function digest(v: DigestView, head = 'Digest'): string {
   const lines = [windowLine(v.window, head)];
-  lines.push(v.heartbeat.length ? 'Heartbeat:' : 'Heartbeat: no number this week.');
-  for (const r of [...v.heartbeat].sort((a, b) => a.n - b.n)) lines.push(heartbeatLine(r));
+  // v0.8 (V8-13): the per-app blocks replace v0.4's one block when the service sends them.
+  if (v.heartbeats) lines.push(...slackHeartbeats(v.heartbeats));
+  else {
+    lines.push(v.heartbeat.length ? 'Heartbeat:' : 'Heartbeat: no number this week.');
+    for (const r of [...v.heartbeat].sort((a, b) => a.n - b.n)) lines.push(heartbeatLine(r));
+  }
 
   const waiting = v.needsYou.length + v.needsYouMore;
   lines.push(waiting ? `Needs you (${waiting}):` : 'Nothing needs you.');
@@ -933,6 +914,8 @@ export function digest(v: DigestView, head = 'Digest'): string {
   if (v.deniedEgress) lines.push(deniedDigest(v.deniedEgress));
   // v0.7: the month, the budget queue and the notices sent (absent before v0.7; null on `seat`).
   if (v.budget) lines.push(budgetDigest(v.budget));
+  // v0.8: the no-owner line, the value note and host sessions (each absent from an older service).
+  lines.push(...launchDigest(v));
   lines.push(`unverified: ${v.unverified}`);
   const backlog = exportBacklog(v.export);
   if (backlog) lines.push(backlog);

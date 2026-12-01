@@ -16,6 +16,12 @@ export function checkRepo(r: Repo): Repo {
   return r;
 }
 
+/** v0.8: a GitHub organisation name (it becomes a URL segment). */
+export function checkOrg(org: string): string {
+  if (typeof org !== 'string' || !OWNER_RE.test(org)) throw new ForgeError('not-found', 'not a GitHub organisation name');
+  return org;
+}
+
 /**
  * A branch name git and GitHub both accept (stricter than `git check-ref-format`): no empty
  * segment, none starting with `.`, no `..`, no leading `/` or `-`, no trailing `/` or `.`, no

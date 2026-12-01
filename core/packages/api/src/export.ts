@@ -547,11 +547,25 @@ export const EXPORT_MAP = {
   'budget.notice': null,
   'run.budget_queued': null,
   'run.deferred': null,
-  // v0.8 (plan-v0.8 §5): not exported in wave A; the run log keeps them. `operator.access` and
-  // `patch.stale` are in `EVENT_LEVELS` already: their span rules (and value classes for their
-  // fields) are V8-11's to request, with the observe mapper.
-  'operator.access': null,
-  'patch.stale': null,
+  // v0.8 (plan-v0.8 §5; V8-11): `operator.access` and `patch.stale` leave on the day's `factory`
+  // trace (telemetry's table). A host session leaves as the bare event: the hook knows no operator
+  // ID and no grant expiry (telemetry's `operator`, `expiry`), and its account class, service and
+  // PID stay in the run log. `patch.stale` carries `component` and `age_days`. The other eight stay
+  // in the run log.
+  'operator.access': {
+    span: 'event',
+    event: 'operator.access',
+    ...EVENT_LEVELS['operator.access'],
+    decision: 'column',
+    extras: {},
+  },
+  'patch.stale': {
+    span: 'event',
+    event: 'patch.stale',
+    ...EVENT_LEVELS['patch.stale'],
+    decision: 'column',
+    extras: { component: { data: 'component' }, age_days: { data: 'ageDays' } },
+  },
   'item.gated': null,
   'event.item_opened': null,
   'value.note': null,
