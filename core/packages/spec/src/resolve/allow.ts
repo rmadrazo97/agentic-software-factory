@@ -28,7 +28,7 @@ function lowerHost(url: string): string {
     : `https://${rest.slice(0, slash).toLowerCase()}${rest.slice(slash)}`;
 }
 
-function escape(s: string): string {
+function escapeRegExp(s: string): string {
   return s.replace(/[.*+?^${}()|[\]\\/-]/g, '\\$&');
 }
 
@@ -37,7 +37,7 @@ function wildcard(url: string, pattern: string): boolean {
   // `*` only as a whole path segment, and the rest of the pattern plain.
   const probe = `https://${host}/${path.map((s) => (s === '*' ? 'x' : s)).join('/')}`;
   if (!isPlainPackUrl(probe)) return false;
-  const re = `^https://${escape(host.toLowerCase())}/${path.map((s) => (s === '*' ? SEGMENT : escape(s))).join('/')}$`;
+  const re = `^https://${escapeRegExp(host.toLowerCase())}/${path.map((s) => (s === '*' ? SEGMENT : escapeRegExp(s))).join('/')}$`;
   // A wildcard segment never matches `.` or `..` (the URL is plain, checked by the caller).
   return new RegExp(re).test(lowerHost(url));
 }

@@ -19,10 +19,13 @@ const CORE = {
 };
 const lockText = (packs: Record<string, unknown> = { core: CORE }) => stringify({ lockVersion: 1, packs });
 const withLock = (lock: string | null, edit?: Parameters<typeof v01Files>[0]) =>
-  v01Files((d) => {
-    d.factory.spec.packs = { core: { git: CORE.git, ref: CORE.ref } };
-    edit?.(d);
-  }, { [FACTORY_LOCK_FILE]: lock });
+  v01Files(
+    (d) => {
+      d.factory.spec.packs = { core: { git: CORE.git, ref: CORE.ref } };
+      edit?.(d);
+    },
+    { [FACTORY_LOCK_FILE]: lock },
+  );
 const lines = (files: Map<string, Buffer | null>) =>
   validateFactory(files, target).problems.map((p) => `${p.file}:${p.line ?? 0} ${p.rule}`);
 
@@ -109,7 +112,7 @@ describe('the resolve layer: lock and packs.allow (invariant 24)', () => {
   it('a pack URL outside packs.allow is refused at the factory.yaml git line (scenario ai)', () => {
     const git = 'https://github.com/someone/core';
     const files = withLock(lockText({ core: { ...CORE, git } }), (d) => {
-      (d.factory.spec.packs as { core: { git: string } }).core.git = git;
+      d.factory.spec.packs = { core: { git: git, ref: CORE.ref } };
     });
     const report = validateFactory(files, target);
     expect(report.problems.map(formatSpecProblem)).toEqual([
@@ -122,7 +125,7 @@ describe('the resolve layer: lock and packs.allow (invariant 24)', () => {
   it('a local packs.allow line allows a mirror, and replaces the official default', () => {
     const mirror = 'https://github.com/owner/core-pack';
     const files = withLock(lockText({ core: { ...CORE, git: mirror } }), (d) => {
-      (d.factory.spec.packs as { core: { git: string } }).core.git = mirror;
+      d.factory.spec.packs = { core: { git: mirror, ref: CORE.ref } };
       d.policy.spec.packs = { allow: [mirror] };
     });
     const report = validateFactory(files, target);

@@ -85,6 +85,20 @@ describe('renderOnboarding: the control-repo pull request', () => {
     expect(added.length).toBeLessThanOrEqual(2);
   });
 
+  it.each([
+    ['block style', (t: string) => t.replace('my-app: { repo: . }', 'my-app:\n      repo: .')],
+    ['a flow apps map', (t: string) => t.replace('  apps:\n    my-app: { repo: . }', '  apps: { my-app: { repo: . } }')],
+  ])('inserts the entry into %s and adds one line or less', (_name, edit) => {
+    const factoryYaml = Buffer.from(edit(FACTORY.toString()));
+    const files = rendered({ factoryYaml });
+    const after = files['.factory/factory.yaml'] as string;
+    const added = after.split('\n').filter((l) => !factoryYaml.toString().split('\n').includes(l));
+    expect(added.length).toBeLessThanOrEqual(1);
+    expect((parse(after) as { spec: { apps: Record<string, unknown> } }).spec.apps.shop).toEqual({
+      repo: 'https://github.com/octocat/shop',
+    });
+  });
+
   it('level 1 grants no trigger; level 2 grants request; never more', () => {
     const level1 = rendered({ level: 1, report: { ...REPORT, level: 1 } });
     expect((parse(level1['.factory/policies/local.yaml'] as string) as { spec: { apps: unknown } }).spec.apps).toEqual({

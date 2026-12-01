@@ -9,3 +9,4 @@ worktree-agent-a8fbbb9c3b8893d40  v0.8 heartbeat  eeb25b0
 worktree-agent-a6a49f8cb37f35744  v0.5 code-health  ad76cb4
 worktree-agent-a99bec8128f9518a6  v0.8 value  559976b
 worktree-agent-a447aeb2c2893761a  v1.x redactor-presidio  27220c7
+worktree-agent-a750a7aacc68ecd2e  v1.x accept-screen  c833322

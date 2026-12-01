@@ -1,0 +1,2873 @@
+From c8333227da047046cc12b77b60da39f34f7e1ec8 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Tue, 1 Dec 2026 03:03:40 +0000
+Subject: [PATCH] v1.x ahead: accept-screen
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01XFDgWAx11SfQwBccSAMnQs
+---
+ core/.build/notes/ahead-v1x-accept.md         |  37 ++
+ core/.build/requests/ahead-v1x-accept.md      |  48 +++
+ core/packages/accept-screen/package.json      |  40 ++
+ .../accept-screen/src/adversarial.test.ts     | 332 +++++++++++++++
+ .../packages/accept-screen/src/config.test.ts |  99 +++++
+ core/packages/accept-screen/src/config.ts     | 177 ++++++++
+ core/packages/accept-screen/src/flow.test.ts  | 123 ++++++
+ core/packages/accept-screen/src/idp.test.ts   | 111 +++++
+ core/packages/accept-screen/src/idp.ts        | 160 ++++++++
+ core/packages/accept-screen/src/index.ts      |  26 ++
+ core/packages/accept-screen/src/page.test.ts  |  84 ++++
+ core/packages/accept-screen/src/page.ts       | 145 +++++++
+ .../accept-screen/src/proposed-contract.ts    |  70 ++++
+ core/packages/accept-screen/src/routes.ts     | 387 ++++++++++++++++++
+ core/packages/accept-screen/src/server.ts     |  44 ++
+ core/packages/accept-screen/src/session.ts    | 186 +++++++++
+ .../accept-screen/src/testing/browser.ts      | 105 +++++
+ .../accept-screen/src/testing/fake-idp.ts     | 226 ++++++++++
+ .../accept-screen/src/testing/harness.ts      | 105 +++++
+ .../accept-screen/src/testing/index.ts        |  16 +
+ .../accept-screen/src/testing/stub-service.ts | 118 ++++++
+ core/packages/accept-screen/tsconfig.json     |  14 +
+ core/pnpm-lock.yaml                           |  19 +
+ 23 files changed, 2672 insertions(+)
+ create mode 100644 core/.build/notes/ahead-v1x-accept.md
+ create mode 100644 core/.build/requests/ahead-v1x-accept.md
+ create mode 100644 core/packages/accept-screen/package.json
+ create mode 100644 core/packages/accept-screen/src/adversarial.test.ts
+ create mode 100644 core/packages/accept-screen/src/config.test.ts
+ create mode 100644 core/packages/accept-screen/src/config.ts
+ create mode 100644 core/packages/accept-screen/src/flow.test.ts
+ create mode 100644 core/packages/accept-screen/src/idp.test.ts
+ create mode 100644 core/packages/accept-screen/src/idp.ts
+ create mode 100644 core/packages/accept-screen/src/index.ts
+ create mode 100644 core/packages/accept-screen/src/page.test.ts
+ create mode 100644 core/packages/accept-screen/src/page.ts
+ create mode 100644 core/packages/accept-screen/src/proposed-contract.ts
+ create mode 100644 core/packages/accept-screen/src/routes.ts
+ create mode 100644 core/packages/accept-screen/src/server.ts
+ create mode 100644 core/packages/accept-screen/src/session.ts
+ create mode 100644 core/packages/accept-screen/src/testing/browser.ts
+ create mode 100644 core/packages/accept-screen/src/testing/fake-idp.ts
+ create mode 100644 core/packages/accept-screen/src/testing/harness.ts
+ create mode 100644 core/packages/accept-screen/src/testing/index.ts
+ create mode 100644 core/packages/accept-screen/src/testing/stub-service.ts
+ create mode 100644 core/packages/accept-screen/tsconfig.json
+
+diff --git a/core/.build/notes/ahead-v1x-accept.md b/core/.build/notes/ahead-v1x-accept.md
+new file mode 100644
+index 0000000..7ba2aae
+--- /dev/null
++++ b/core/.build/notes/ahead-v1x-accept.md
+@@ -0,0 +1,37 @@
++# Ahead `v1x-accept`: the accept screen (plan-v1.x ACC)
++
++Package `packages/accept-screen` = `@asf/accept-screen`. Deps: `@asf/api`, `zod` (both already in the catalogue; no new third-party package, licence gate unchanged). Contract proposals: `core/.build/requests/ahead-v1x-accept.md`.
++
++State: `tsc -b packages/accept-screen` passes; 68 tests pass (`pnpm --filter @asf/accept-screen test`); Biome passes; dependency-cruiser passes. Spot mutations (Origin check off, Host check off, nonce not deleted) each fail named adversarial tests.
++
++## What it is
++- `resolveAcceptScreen(DeployConfig.accept, deps)`: null when absent (off; nothing bound), options when valid, `AcceptScreenConfigError` (rule, field paths, never a value) when wrong.
++- `startAcceptScreen(options)`: one `node:http` listener on `127.0.0.1` or `::1` only (schema and listener both check), with request, header and keep-alive timeouts and an 8 KiB header cap. `createAcceptScreen(options).handle` is the bare handler if the service wants to mount it on its own listener.
++- Routes: `GET /accept/<key>`, `POST /sign-in`, `GET /callback`, `POST /accept/<key>`, `POST /sign-out`, `GET /`. The link is `acceptLink(origin, key)`: key only.
++- `AcceptBackend` port: `brief(key)` and the catalogue's `accept` action. The service keeps all of its own checks; the page adds its own in front.
++
++## Safety choices (one line each)
++- ACC-1: a session exists only after the web flow on the identity-only client, a `GET /user` that GitHub attributes to that client (`X-OAuth-Client-Id` required, factory App refused, no scope), and an owner match (ID and login). A non-owner gets no session and sees no brief. The token goes only to the service's `accept` (which verifies it again with `verifyUserSession`); it is never in a cookie, page, header, log or error.
++- ACC-2: each brief view issues a nonce bound to the session, the key, the version and the hash shown; the POST carries version and hash, which must equal the nonce's; the page re-reads the brief and refuses a changed one before calling the service; the service's own hash check covers the race window.
++- ACC-3: every brief string goes through `terminalClean` (bidi, invisible and control characters shown as `\u{…}`) and then HTML escaping; the backend's answer is parsed with `AcceptBriefViewSchema` (strict, catalogue caps) and not rendered if it fails. CSP `default-src 'none'`, the one stylesheet by hash, no `script-src`, `frame-ancestors 'none'`, `base-uri 'none'`, `form-action 'self'` (plus the IdP origin on the sign-in page, since `form-action` covers the redirect). Also `X-Frame-Options: DENY`, `nosniff`, `Referrer-Policy: same-origin`, COOP/CORP same-origin.
++- GET changes nothing: a signed-out GET (an unfurler) renders the sign-in button and creates no state or cookie, and looks the same for an unknown key. Sign-in starts with a POST. A signed-in GET only issues a capped nonce. The OAuth callback is a GET by the protocol; it consumes only a sign-in this browser started.
++- CSRF: per-session token in each form (constant-time compare) and the single-use nonce; every POST needs `Origin` equal to the configured origin (absent or `null` refused), `Sec-Fetch-Site: same-origin` when present, `application/x-www-form-urlencoded`, body ≤ 4 KiB, each field once, no query string. Cookies `HttpOnly; SameSite=Lax; Path=/`, `__Host-` prefix and `Secure` when the origin is https. A cookie name sent twice counts as absent.
++- `Referrer-Policy: same-origin`, not `no-referrer`: with `no-referrer` browsers send `Origin: null` on form POSTs, which the Origin check would then refuse.
++- Lax, not Strict: the link arrives from chat (cross-site); Strict would drop the session on that GET. Lax is never sent on a cross-site POST, and the POST has its own checks.
++- DNS rebinding: every request's `Host` must equal the configured origin's host (else 421), so a rebound name gets nothing; peers must be loopback addresses.
++- Login CSRF: the OAuth `state` is bound to a pre-sign-in cookie (`asf-login`) and consumed once; PKCE S256 on every sign-in; codes are exchanged once.
++- Lifetimes *(ours)*: session 30 min (capped by the token's `expires_in`), nonce 5 min, started sign-in 10 min. Caps: 16 sessions, 64 started sign-ins, 8 nonces per session (oldest dropped). All in memory: a restart signs everyone out.
++- The refresh token from the exchange is dropped; the access token lives in the session only.
++- Refusal pages show fixed text and the service's rule code and fixed message, escaped.
++
++## Not done
++- No device flow on the page (the plan names the web flow, spike ACC-S1); the CLI keeps device flow.
++- No token revocation on sign-out (would need the client secret on `DELETE /applications/{client_id}/token`); the session is dropped and the token expires.
++- Not wired: no `wiring.ts`, no door change, no `e2e` (wave 1 wiring agent). `E-ACC-a` (Slack request → link → accept → merge) needs the wiring.
++- The non-loopback peer branch is not exercised by a test (the listener binds loopback only, so no test client can reach it from elsewhere).
++- ACC-S1 (the real GitHub web flow on a private listener) is still a spike: the fake follows the docs below, not a recording.
++
++## Sources for the fake IdP (public docs, read for the shapes; not recorded)
++- GitHub Docs, "Generating a user access token for a GitHub App" (web application flow: `GET https://github.com/login/oauth/authorize` with `client_id`, `redirect_uri`, `state`, `login`, `allow_signup`, `code_challenge`, `code_challenge_method=S256`; `POST https://github.com/login/oauth/access_token` with `client_id`, `client_secret`, `code`, `redirect_uri`, `code_verifier`; JSON answer `access_token` (`ghu_`), `expires_in` 28800, `refresh_token` (`ghr_`), `refresh_token_expires_in` 15897600, `scope` "", `token_type` "bearer").
++- GitHub Docs, "Authorizing OAuth apps" (same endpoints; errors as 200 with `error`, e.g. `bad_verification_code`, `incorrect_client_credentials`, `redirect_uri_mismatch`; loopback redirect URIs).
++- GitHub REST, "Get the authenticated user" (`GET /user`) and the `X-OAuth-Client-Id` / `X-OAuth-Scopes` response headers, as already relied on by `forge-github`'s `verifyUserSession`.
+diff --git a/core/.build/requests/ahead-v1x-accept.md b/core/.build/requests/ahead-v1x-accept.md
+new file mode 100644
+index 0000000..7935dbc
+--- /dev/null
++++ b/core/.build/requests/ahead-v1x-accept.md
+@@ -0,0 +1,48 @@
++# Requests from ahead `v1x-accept` (plan-v1.x ACC, accept screen)
++
++Built ahead as `packages/accept-screen` (`@asf/accept-screen`, deps: `@asf/api`, `zod`). Everything it needs and the tree lacks is in `src/proposed-contract.ts`; nothing outside the package imports it. Apply at v1.x wave 1 (contracts agent, then wiring agent). The plan's path is `packages/service/src/accept/{page,session,routes}.ts`; the files carry those names (plus `idp.ts`, `config.ts`, `server.ts`) so the coordinator can either move them under `service/src/accept/` or keep the package and treat it as an optional module (request 6).
++
++## 1. api: `AcceptHandover` gains `url?` (plan-v1.x ACC "Paths")
++- In this tree the hand-over type is `AcceptHandOver { key, command }` in `service/src/intake/accept.ts` (v0.3 moves it to `api/actions.ts` as `AcceptHandover`). Diff against the v0.3 shape:
++```diff
++ export const AcceptHandoverSchema = z.object({
++   key: WorkItemKeySchema,
++   command: z.string(),
+++  /** The accept page link (`DeployConfig.accept.url` + `/accept/<key>`): the key only, no token, no brief text (ACC-3). */
+++  url: z.url().optional(),
++ }).strict();
++```
++- The link is built with `acceptLink(origin, key)` from this package (refuses anything that is not a key).
++
++## 2. DeployConfig: `accept` (switch; plan-v1.x ACC "Seam, switch")
++- `AcceptDeployConfigSchema` in `proposed-contract.ts`: `{ url, oauthClient, listen? }`, strict. `url` is the public origin (https, or http on loopback only; no path, query or credentials). `oauthClient` is a v0.8 credential-registry name (regex `^[a-z0-9][a-z0-9._-]{0,62}$`), never a value; the entry holds `kind` (`github-app` | `oauth-app`), client ID and the 0600 secret file. `listen` *(ours)* is `{ host: '127.0.0.1' | '::1', port }`, default `127.0.0.1:7463` (`DEFAULT_ACCEPT_LISTEN`); add `accept: 7463` to `DEFAULT_PORTS` if wanted.
++- Absent: `resolveAcceptScreen(undefined, …)` returns null; wiring binds nothing (inv-X-1, X-2 hold: the default start never imports the package).
++- Present and wrong: `AcceptScreenConfigError` (rule + field paths, `accept screen:` prefix) fails start (inv-X-4). Includes: identity client equal to the factory App's client ID (`factory-client`), missing registry entry, http off loopback.
++
++## 3. service: the page's backend (in-process; no new door kind)
++- Port `AcceptBackend { brief(key), accept(input) }` (`proposed-contract.ts`). The page never holds an API token.
++- `brief(key)` → `AcceptBriefView { key, app, brief: BriefView | null, credentials: string[] }`: the `status` item view's `item.app` and `brief`, plus the credential names of `Policy.apps.<app>.credentials` (v0.8; names only). Proposed api addition: `AcceptBriefViewSchema` (or `credentials` on the `status` item output).
++- `accept(input)` = the catalogue's `accept` action unchanged (`key, confirmKey, version, sha256, userToken`); the service keeps every check (typed key, version, hash, `verifyUserSession`, owner). Wiring calls the registered `accept` handler with a `Caller` for the page. Today `handleAccept` refuses every door but `cli` (`acceptDoorCheck`). Proposed, keeping `DOOR_KINDS` at three (ADR-0003):
++```diff
++ export interface Caller {
++   door: Exclude<DoorKind, 'mcp'>;
+++  /** v1.x ACC: the accept page calls `accept` in-process as the `cli` door's action; logs say so. */
+++  via?: 'page';
++   owner: { login: string; id: number };
++   actor: Actor;
++ }
++```
++  and `brief.accepted` data gains optional `via: 'page'` (an `api/events.ts` wave-0 change). Alternative with no type change: call with `door: 'cli'` and accept that the log does not tell page from terminal.
++- `verifyUserSession` needs no change: the page signs in on the same identity-only client the CLI uses (`GitHubForgeOptions.identityClient`), so `accept` verifies the page's token exactly as the CLI's.
++
++## 4. GitHub App setup (identity-only App)
++- The page uses the web flow: the identity-only App needs a **callback URL** `<accept.url>/callback` and a **client secret** (the device flow needs neither). Its permissions stay none; "Expire user authorization tokens" stays on. The secret goes into the credential registry under the `oauthClient` name. Setup docs (`factory setup`, plan §2 step 4) should add both when `accept` is configured. PKCE (S256) is sent on every sign-in.
++
++## 5. Doors (wiring agent)
++- MCP `accept` tool and Slack `accept` command: when `accept` is configured, the hand-over carries `url` (request 1) next to the command. The page itself is the only place accept completes besides `factory accept`.
++
++## 6. Build plumbing (only if the package is kept as a package)
++- `core/tsconfig.json`: add `{ "path": "./packages/accept-screen" }` to `references` (today `pnpm build` skips it; `tsc -b packages/accept-screen` builds it).
++- `.dependency-cruiser.cjs`: optional rule `accept-screen-imports-only-api` (`from ^packages/accept-screen/` to first-party other than `api`), and add it to whatever rule keeps optional modules out of the service core (inv-X-2: only `wiring.ts` may import it, by dynamic `import()`). Today the package passes the existing rules.
++- `core/OWNERS`: an owner for `packages/accept-screen`.
++- `pnpm-lock.yaml` already carries the importer (from `pnpm install` in the ahead worktree).
+diff --git a/core/packages/accept-screen/package.json b/core/packages/accept-screen/package.json
+new file mode 100644
+index 0000000..03f7c2d
+--- /dev/null
++++ b/core/packages/accept-screen/package.json
+@@ -0,0 +1,40 @@
++{
++  "name": "@asf/accept-screen",
++  "version": "0.1.0",
++  "private": true,
++  "description": "v1.x ACC: the accept screen (loopback page, forge-authenticated accept)",
++  "license": "UNLICENSED",
++  "type": "module",
++  "engines": {
++    "node": ">=22.22"
++  },
++  "exports": {
++    ".": {
++      "source": "./src/index.ts",
++      "types": "./dist/index.d.ts",
++      "default": "./dist/index.js"
++    },
++    "./testing": {
++      "source": "./src/testing/index.ts",
++      "types": "./dist/testing/index.d.ts",
++      "default": "./dist/testing/index.js"
++    }
++  },
++  "files": [
++    "dist"
++  ],
++  "scripts": {
++    "build": "tsc -b",
++    "typecheck": "tsc -b",
++    "test": "vitest run --config ../../vitest.workspace.ts --project @asf/accept-screen"
++  },
++  "dependencies": {
++    "@asf/api": "workspace:*",
++    "zod": "catalog:"
++  },
++  "devDependencies": {
++    "@types/node": "catalog:",
++    "typescript": "catalog:",
++    "vitest": "catalog:"
++  }
++}
+diff --git a/core/packages/accept-screen/src/adversarial.test.ts b/core/packages/accept-screen/src/adversarial.test.ts
+new file mode 100644
+index 0000000..6fcbe50
+--- /dev/null
++++ b/core/packages/accept-screen/src/adversarial.test.ts
+@@ -0,0 +1,332 @@
++// Attacks on the page. Each one must end with nothing accepted (the stub service records every
++// call it gets, and `accepted` stays empty) unless the test says otherwise.
++import { afterEach, beforeEach, describe, expect, it } from 'vitest';
++import {
++  BRIEF,
++  type BrowserResponse,
++  FACTORY_CLIENT,
++  field,
++  type Harness,
++  KEY,
++  OWNER,
++  STRANGER,
++  startHarness,
++  type TestBrowser,
++} from './testing/index.js';
++
++let h: Harness;
++beforeEach(async () => {
++  h = await startHarness();
++});
++afterEach(() => h.close());
++
++/** Signs `b` in as the owner and opens the brief; returns the accept form's fields. */
++async function openForm(b: TestBrowser = h.browser): Promise<Record<string, string>> {
++  const cb = await h.signIn(b, OWNER.login);
++  expect(cb.status).toBe(303);
++  const page = await b.get(`${h.origin}/accept/${KEY}`);
++  return formOf(page);
++}
++
++function formOf(page: BrowserResponse): Record<string, string> {
++  const f: Record<string, string> = {};
++  for (const n of ['csrf', 'nonce', 'version', 'sha256']) {
++    const v = field(page.body, n);
++    if (v === null) throw new Error(`no ${n} on the page`);
++    f[n] = v;
++  }
++  return { ...f, confirmKey: KEY };
++}
++
++const post = (form: Record<string, string>, o: Parameters<TestBrowser['post']>[2] = {}, b: TestBrowser = h.browser) =>
++  b.post(`${h.origin}/accept/${KEY}`, form, o);
++
++function nothingAccepted(): void {
++  expect(h.service.accepted).toHaveLength(0);
++}
++
++describe('cross-site requests', () => {
++  it('refuses a cross-origin POST even with the session cookie and a valid form', async () => {
++    const form = await openForm();
++    const r = await post(form, { headers: { origin: 'https://evil.example', 'sec-fetch-site': 'cross-site' } });
++    expect(r.status).toBe(403);
++    expect(h.service.acceptCalls).toHaveLength(0);
++    nothingAccepted();
++    // The real form still works afterwards: the forged POST consumed nothing.
++    expect((await post(form)).status).toBe(200);
++  });
++
++  it.each([
++    ['no Origin', { origin: null }],
++    ['Origin null (sandboxed frame, opaque origin)', { origin: 'null' }],
++    ['a sibling port on loopback', { origin: 'http://127.0.0.1:1' }],
++    ['the right Origin but Sec-Fetch-Site cross-site', { 'sec-fetch-site': 'cross-site' }],
++    ['the right Origin but Sec-Fetch-Site same-site', { 'sec-fetch-site': 'same-site' }],
++    ['a text/plain body (a no-preflight CORS form)', { 'content-type': 'text/plain' }],
++  ])('refuses a POST with %s', async (_n, headers) => {
++    const form = await openForm();
++    expect((await post(form, { headers })).status).toBe(403);
++    expect(h.service.acceptCalls).toHaveLength(0);
++  });
++
++  it('refuses a sign-in started from another site (login CSRF)', async () => {
++    const r = await h.browser.post(
++      `${h.origin}/sign-in`,
++      { key: KEY },
++      { headers: { origin: 'https://evil.example' } },
++    );
++    expect(r.status).toBe(403);
++    expect(h.page.screen.sizes().logins).toBe(0);
++  });
++});
++
++describe('DNS rebinding', () => {
++  it('answers nothing to another Host, on GET or POST, signed in or not', async () => {
++    const form = await openForm();
++    const port = new URL(h.origin).port;
++    for (const host of [`evil.example:${port}`, `localhost:${port}`, `127.0.0.1:${Number(port) + 1}`]) {
++      const g = await h.browser.get(`${h.origin}/accept/${KEY}`, { headers: { host } });
++      expect(g.status).toBe(421);
++      expect(g.body).not.toContain(BRIEF.title);
++      const p = await post(form, { headers: { host, origin: `http://${host}` } });
++      expect(p.status).toBe(421);
++    }
++    expect(h.service.acceptCalls).toHaveLength(0);
++  });
++});
++
++describe('the accept nonce', () => {
++  it('is single use: a replayed POST is refused', async () => {
++    const form = await openForm();
++    expect((await post(form)).status).toBe(200);
++    const replay = await post(form);
++    expect(replay.status).toBe(409);
++    expect(replay.body).toContain('already used or has expired');
++    expect(h.service.acceptCalls).toHaveLength(1);
++    expect(h.service.accepted).toHaveLength(1);
++  });
++
++  it('is consumed by a refused POST too (wrong typed key), so it cannot be retried', async () => {
++    const form = await openForm();
++    expect((await post({ ...form, confirmKey: 'ASF-13' })).status).toBe(422);
++    expect((await post(form)).status).toBe(409);
++    expect(h.service.acceptCalls).toHaveLength(0);
++  });
++
++  it('expires', async () => {
++    const form = await openForm();
++    h.clock.t += 5 * 60_000 + 1;
++    expect((await post(form)).status).toBe(409);
++    nothingAccepted();
++  });
++
++  it("is bound to its session: another browser's nonce is refused", async () => {
++    const a = await openForm(h.browser);
++    const other = h.newBrowser();
++    const b = await openForm(other);
++    // B's own CSRF token with A's nonce.
++    expect((await post({ ...b, nonce: a.nonce ?? '' }, {}, other)).status).toBe(409);
++    // A's whole form from B's browser: A's CSRF token does not match B's session.
++    expect((await post(a, {}, other)).status).toBe(403);
++    expect(h.service.acceptCalls).toHaveLength(0);
++  });
++
++  it('is bound to its item', async () => {
++    h.service.addItem('ASF-13', 'shop', BRIEF);
++    const form = await openForm();
++    const r = await h.browser.post(`${h.origin}/accept/ASF-13`, { ...form, confirmKey: 'ASF-13' });
++    expect(r.status).toBe(409);
++    expect(h.service.acceptCalls).toHaveLength(0);
++  });
++
++  it('refuses a missing or wrong CSRF token, missing or guessed nonce, and edited snapshot fields', async () => {
++    const form = await openForm();
++    const { csrf: _c, ...noCsrf } = form;
++    expect((await post(noCsrf)).status).toBe(403);
++    expect((await post({ ...form, csrf: 'x'.repeat(43) })).status).toBe(403);
++    expect((await post({ ...form, nonce: 'A'.repeat(43) })).status).toBe(409);
++    const { nonce: _n, ...noNonce } = form;
++    expect((await post(noNonce)).status).toBe(409);
++    // A fresh nonce, with the hash edited to that of another brief.
++    const page = await h.browser.get(`${h.origin}/accept/${KEY}`);
++    expect((await post({ ...formOf(page), sha256: 'f'.repeat(64) })).status).toBe(409);
++    expect(h.service.acceptCalls).toHaveLength(0);
++  });
++
++  it('refuses duplicate fields and an oversized body', async () => {
++    const form = await openForm();
++    const dup = `${new URLSearchParams(form).toString()}&confirmKey=${KEY}`;
++    expect((await h.browser.post(`${h.origin}/accept/${KEY}`, dup)).status).toBe(400);
++    const big = `${new URLSearchParams(form).toString()}&pad=${'x'.repeat(5000)}`;
++    expect((await h.browser.post(`${h.origin}/accept/${KEY}`, big)).status).toBe(413);
++    expect(h.service.acceptCalls).toHaveLength(0);
++  });
++});
++
++describe('wrong identity (ACC-1)', () => {
++  it('a GitHub user who is not the owner gets no session and sees no brief', async () => {
++    const cb = await h.signIn(h.browser, STRANGER.login);
++    expect(cb.status).toBe(403);
++    expect(([] as string[]).concat(cb.headers['set-cookie'] ?? []).some((c) => c.startsWith('asf-accept='))).toBe(
++      false,
++    );
++    const page = await h.browser.get(`${h.origin}/accept/${KEY}`);
++    expect(page.body).toContain('Sign in with GitHub');
++    expect(page.body).not.toContain(BRIEF.title);
++    expect(h.page.screen.sizes().sessions).toBe(0);
++  });
++
++  it("refuses the factory App's token, a scoped token and one GitHub does not attribute", async () => {
++    for (const quirks of [{ tokenClientId: FACTORY_CLIENT.clientId }, { scope: 'repo' }, { omitClientHeader: true }]) {
++      h.idp.quirks = quirks;
++      const b = h.newBrowser();
++      const cb = await h.signIn(b, OWNER.login);
++      expect(cb.status).toBe(403);
++      expect((await b.get(`${h.origin}/accept/${KEY}`)).body).not.toContain(BRIEF.title);
++    }
++    expect(h.page.screen.sizes().sessions).toBe(0);
++  });
++
++  it("the service's own check refuses when the owner's session token stops working", async () => {
++    const form = await openForm();
++    // The token is revoked at the forge between sign-in and accept: the service's GET /user fails.
++    h.idp.quirks = { omitClientHeader: true };
++    const r = await post(form);
++    expect(r.status).toBe(422);
++    expect(r.body).toContain('bad-token');
++    nothingAccepted();
++  });
++
++  it('a person who cancels on GitHub gets no session', async () => {
++    const cb = await h.signIn(h.browser, 'nobody-signed-in');
++    expect(cb.status).toBe(400);
++    expect(h.page.screen.sizes().sessions).toBe(0);
++  });
++});
++
++describe('the OAuth callback', () => {
++  it("is consumed only in the browser that started it: an attacker's callback link signs no one in", async () => {
++    const attacker = h.newBrowser();
++    h.idp.signInAs(OWNER.login);
++    const start = await attacker.post(`${h.origin}/sign-in`, { key: KEY });
++    const approved = await attacker.get(start.location ?? '');
++    const callback = approved.location ?? '';
++    // The victim opens the attacker's callback URL (no pre-sign-in cookie in the victim's browser).
++    const victim = await h.browser.get(callback);
++    expect(victim.status).toBe(400);
++    expect(h.page.screen.sizes().sessions).toBe(0);
++  });
++
++  it('is single use: a replayed callback is refused', async () => {
++    h.idp.signInAs(OWNER.login);
++    const start = await h.browser.post(`${h.origin}/sign-in`, { key: KEY });
++    const approved = await h.browser.get(start.location ?? '');
++    const login = h.browser.cookies(new URL(h.origin).host).get('asf-login') ?? '';
++    expect((await h.browser.get(approved.location ?? '')).status).toBe(303);
++    h.browser.cookies(new URL(h.origin).host).set('asf-login', login);
++    expect((await h.browser.get(approved.location ?? '')).status).toBe(400);
++    expect(h.page.screen.sizes().sessions).toBe(1);
++  });
++
++  it('expires', async () => {
++    h.idp.signInAs(OWNER.login);
++    const start = await h.browser.post(`${h.origin}/sign-in`, { key: KEY });
++    const approved = await h.browser.get(start.location ?? '');
++    h.clock.t += 10 * 60_000 + 1;
++    expect((await h.browser.get(approved.location ?? '')).status).toBe(400);
++  });
++});
++
++describe('the brief changed between view and accept (ACC-2)', () => {
++  it('a new draft version: refused before the service is called', async () => {
++    const form = await openForm();
++    h.service.revise(KEY, { ...BRIEF, intent: 'Also delete the audit log.' });
++    const r = await post(form);
++    expect(r.status).toBe(409);
++    expect(r.body).toContain('changed since it was shown');
++    expect(h.service.acceptCalls).toHaveLength(0);
++  });
++
++  it('the same version with another body (another hash): refused', async () => {
++    const form = await openForm();
++    h.service.tamper(KEY, { ...BRIEF, acceptance: ['Anything goes'] });
++    expect((await post(form)).status).toBe(409);
++    expect(h.service.acceptCalls).toHaveLength(0);
++  });
++
++  it("a change inside the race window is caught by the service's own hash check", async () => {
++    const form = await openForm();
++    h.service.beforeAccept = () => {
++      h.service.revise(KEY, { ...BRIEF, title: 'Something else' });
++    };
++    const r = await post(form);
++    expect(r.status).toBe(409);
++    expect(r.body).toContain('stale-version');
++    expect(h.service.acceptCalls).toHaveLength(1);
++    nothingAccepted();
++  });
++
++  it('accepting after viewing the new version accepts that version', async () => {
++    await openForm();
++    const v2 = h.service.revise(KEY, { ...BRIEF, title: 'Second take' });
++    const page = await h.browser.get(`${h.origin}/accept/${KEY}`);
++    expect(page.body).toContain('Second take');
++    expect((await post(formOf(page))).status).toBe(200);
++    expect(h.service.accepted).toEqual([{ key: KEY, version: 2, sha256: v2.sha256, by: OWNER.id }]);
++  });
++});
++
++describe('the session', () => {
++  it('ends after its lifetime: the brief is hidden and accept is refused', async () => {
++    const form = await openForm();
++    h.clock.t += 30 * 60_000 + 1;
++    expect((await h.browser.get(`${h.origin}/accept/${KEY}`)).body).not.toContain(BRIEF.title);
++    expect((await post(form)).status).toBe(401);
++    nothingAccepted();
++  });
++
++  it('a tossed duplicate session cookie counts as none', async () => {
++    const form = await openForm();
++    const jar = h.browser.cookies(new URL(h.origin).host);
++    const sid = jar.get('asf-accept') ?? '';
++    const r = await post(form, {
++      noCookies: true,
++      headers: { cookie: `asf-accept=${sid}; asf-accept=${'B'.repeat(43)}` },
++    });
++    expect(r.status).toBe(401);
++    nothingAccepted();
++  });
++});
++
++describe('what the service returns is checked before it is shown', () => {
++  it('an over-long or extra field is not rendered', async () => {
++    await h.signIn(h.browser, OWNER.login);
++    const good = await h.service.brief(KEY);
++    h.service.rawView = () => ({ ...good, brief: { ...good?.brief, title: 'x'.repeat(81) } });
++    const r = await h.browser.get(`${h.origin}/accept/${KEY}`);
++    expect(r.status).toBe(502);
++    expect(r.body).not.toContain('x'.repeat(81));
++    h.service.rawView = () => ({ ...good, injected: '<b>hi</b>' });
++    expect((await h.browser.get(`${h.origin}/accept/${KEY}`)).status).toBe(502);
++  });
++
++  it('a hostile brief is shown as text', async () => {
++    h.service.addItem('ASF-66', 'shop', {
++      ...BRIEF,
++      title: '<script>alert(1)</script>',
++      intent: `Click <a href="https://evil.example">here</a>${String.fromCodePoint(0x202e)}`,
++    });
++    await h.signIn(h.browser, OWNER.login, 'ASF-66');
++    const r = await h.browser.get(`${h.origin}/accept/ASF-66`);
++    expect(r.status).toBe(200);
++    expect(r.body).not.toMatch(/<script|<a href="https:\/\/evil/);
++    expect(r.body).toContain('&lt;script&gt;');
++    expect(r.body).toContain('\\u{202e}');
++  });
++
++  it('the factory being down fails closed', async () => {
++    await h.signIn(h.browser, OWNER.login);
++    h.service.down = true;
++    expect((await h.browser.get(`${h.origin}/accept/${KEY}`)).status).toBe(502);
++  });
++});
+diff --git a/core/packages/accept-screen/src/config.test.ts b/core/packages/accept-screen/src/config.test.ts
+new file mode 100644
+index 0000000..cdb9b77
+--- /dev/null
++++ b/core/packages/accept-screen/src/config.test.ts
+@@ -0,0 +1,99 @@
++import { describe, expect, it } from 'vitest';
++import { AcceptScreenConfigError, type ResolveDeps, resolveAcceptScreen } from './config.js';
++import { acceptLink } from './routes.js';
++import { startAcceptScreen } from './server.js';
++import { FACTORY_CLIENT, IDENTITY_CLIENT, OWNER, StubService } from './testing/index.js';
++
++const backend = new StubService({ owner: OWNER, apiBaseUrl: 'http://127.0.0.1:1', identityClientId: 'x' });
++const deps = (over: Partial<ResolveDeps> = {}): ResolveDeps => ({
++  credential: (n) => (n === 'accept-identity' ? { kind: 'github-app', ...IDENTITY_CLIENT } : null),
++  factoryClientId: FACTORY_CLIENT.clientId,
++  owner: OWNER,
++  backend,
++  ...over,
++});
++const ok = { url: 'https://accept.example.org', oauthClient: 'accept-identity' };
++
++function ruleOf(f: () => unknown): string {
++  try {
++    f();
++  } catch (e) {
++    if (e instanceof AcceptScreenConfigError) {
++      // inv-X-4: it names itself, and never repeats a value.
++      expect(e.message.startsWith('accept screen:')).toBe(true);
++      expect(e.message).not.toContain(IDENTITY_CLIENT.clientSecret);
++      return e.rule;
++    }
++    throw e;
++  }
++  return 'no error';
++}
++
++describe('off switch (plan-v1.x §1, inv-X-4)', () => {
++  it('is off when DeployConfig.accept is absent: nothing to bind', () => {
++    expect(resolveAcceptScreen(undefined, deps())).toBeNull();
++    expect(resolveAcceptScreen(null, deps())).toBeNull();
++  });
++
++  it('resolves a good config with the defaults', () => {
++    const o = resolveAcceptScreen(ok, deps());
++    expect(o?.origin).toBe('https://accept.example.org');
++    expect(o?.listen).toEqual({ host: '127.0.0.1', port: 7463 });
++    expect(o?.idp).toEqual({ webBaseUrl: 'https://github.com', apiBaseUrl: 'https://api.github.com' });
++  });
++
++  it.each([
++    ['unknown field', { ...ok, extra: 1 }, 'invalid'],
++    ['a secret value instead of a name', { ...ok, oauthClient: 'Iv1.ABC/secret' }, 'invalid'],
++    ['listening beyond loopback', { ...ok, listen: { host: '0.0.0.0', port: 7463 } }, 'invalid'],
++    ['plain http off loopback', { ...ok, url: 'http://accept.example.org' }, 'url'],
++    ['a path in the URL', { ...ok, url: 'https://accept.example.org/x' }, 'url'],
++    ['credentials in the URL', { ...ok, url: 'https://u:p@accept.example.org' }, 'url'],
++    ['a registry name with no entry', { ...ok, oauthClient: 'missing' }, 'no-credential'],
++  ])('fails closed on %s', (_n, raw, rule) => {
++    expect(ruleOf(() => resolveAcceptScreen(raw, deps()))).toBe(rule);
++  });
++
++  it('refuses the factory App as the identity client (never its tokens)', () => {
++    const d = deps({ credential: () => ({ kind: 'github-app', ...FACTORY_CLIENT }) });
++    expect(ruleOf(() => resolveAcceptScreen(ok, d))).toBe('factory-client');
++  });
++
++  it('refuses an incomplete identity client and a missing owner', () => {
++    expect(
++      ruleOf(() =>
++        resolveAcceptScreen(
++          ok,
++          deps({ credential: () => ({ kind: 'github-app', clientId: 'a b', clientSecret: 's' }) }),
++        ),
++      ),
++    ).toBe('identity-client');
++    expect(ruleOf(() => resolveAcceptScreen(ok, deps({ owner: { id: 0, login: '' } })))).toBe('owner');
++  });
++
++  it('refuses a plain-http identity provider off loopback', () => {
++    expect(ruleOf(() => resolveAcceptScreen(ok, deps({ idp: { webBaseUrl: 'http://github.example' } })))).toBe('idp');
++  });
++
++  it('allows plain http on loopback only', () => {
++    expect(resolveAcceptScreen({ ...ok, url: 'http://127.0.0.1:7463' }, deps())?.origin).toBe('http://127.0.0.1:7463');
++  });
++
++  it('the listener refuses a non-loopback host even when the schema is bypassed', async () => {
++    const o = resolveAcceptScreen(ok, deps());
++    if (!o) throw new Error('off');
++    const bad = { ...o, listen: { host: '0.0.0.0', port: 0 } } as unknown as typeof o;
++    await expect(startAcceptScreen(bad)).rejects.toBeInstanceOf(AcceptScreenConfigError);
++  });
++});
++
++describe('the link (ACC-3)', () => {
++  it('holds the item key only', () => {
++    expect(acceptLink('https://accept.example.org', 'ASF-7')).toBe('https://accept.example.org/accept/ASF-7');
++  });
++
++  it('refuses anything that is not a key', () => {
++    expect(() => acceptLink('https://accept.example.org', '../x')).toThrow();
++    expect(() => acceptLink('https://accept.example.org', 'ASF-1?token=x')).toThrow();
++  });
++});
+diff --git a/core/packages/accept-screen/src/config.ts b/core/packages/accept-screen/src/config.ts
+new file mode 100644
+index 0000000..59eecf4
+--- /dev/null
++++ b/core/packages/accept-screen/src/config.ts
+@@ -0,0 +1,177 @@
++// The off switch and the start-up check (plan-v1.x §1, inv-X-4). Absent `DeployConfig.accept`
++// means no page: `resolveAcceptScreen` returns null and nothing is bound. Present but wrong fails
++// closed and names itself (`AcceptScreenConfigError`, field paths only, never a value).
++import { ForgeLoginSchema, ForgeUserIdSchema } from '@asf/api';
++import { type AcceptBackend, AcceptDeployConfigSchema, DEFAULT_ACCEPT_LISTEN } from './proposed-contract.js';
++
++export type IdentityClientKind = 'github-app' | 'oauth-app';
++
++/** What the credential registry holds for the identity-only client, resolved by the service. */
++export interface IdentityClientCredential {
++  kind: IdentityClientKind;
++  clientId: string;
++  /** The client secret, read from its 0600 file by the service. Lives in memory only. */
++  clientSecret: string;
++}
++
++export interface AcceptScreenLimits {
++  /** A signed-in session's lifetime, capped by the user token's own expiry. Default 30 min. */
++  sessionMs: number;
++  /** An accept nonce's lifetime (one brief view, one POST). Default 5 min. */
++  nonceMs: number;
++  /** A started sign-in (state, PKCE verifier). Default 10 min. */
++  loginMs: number;
++  maxSessions: number;
++  maxPendingLogins: number;
++  /** Outstanding nonces per session; the oldest is dropped. */
++  maxNoncesPerSession: number;
++  /** Form body bytes. */
++  maxBodyBytes: number;
++}
++
++export const DEFAULT_LIMITS: AcceptScreenLimits = {
++  sessionMs: 30 * 60_000,
++  nonceMs: 5 * 60_000,
++  loginMs: 10 * 60_000,
++  maxSessions: 16,
++  maxPendingLogins: 64,
++  maxNoncesPerSession: 8,
++  maxBodyBytes: 4096,
++};
++
++/** Resolved options of a running page. */
++export interface AcceptScreenOptions {
++  /** The page's public origin (`DeployConfig.accept.url`), no path. */
++  origin: string;
++  listen: { host: '127.0.0.1' | '::1'; port: number };
++  identity: IdentityClientCredential;
++  /** The factory App's client ID: its user tokens are refused (they carry write rights). */
++  factoryClientId: string | null;
++  /** Who may accept: the configured owner (the one level in v0.x). */
++  owner: { id: number; login: string };
++  /** GitHub web origin (authorize, token) and REST base. Defaults: github.com, api.github.com. */
++  idp: { webBaseUrl: string; apiBaseUrl: string };
++  backend: AcceptBackend;
++  limits: AcceptScreenLimits;
++  now: () => number;
++  fetch: typeof fetch;
++  /** Fixed event names and codes only; never a token, cookie, nonce or brief text. */
++  log: (event: string, fields?: Record<string, string | number | boolean>) => void;
++}
++
++export interface ResolveDeps {
++  /** Looks up a registry name; null when there is no such entry. */
++  credential: (name: string) => IdentityClientCredential | null;
++  factoryClientId: string | null;
++  owner: { id: number; login: string };
++  backend: AcceptBackend;
++  idp?: Partial<AcceptScreenOptions['idp']>;
++  limits?: Partial<AcceptScreenLimits>;
++  now?: () => number;
++  fetch?: typeof fetch;
++  log?: AcceptScreenOptions['log'];
++}
++
++export class AcceptScreenConfigError extends Error {
++  override readonly name = 'AcceptScreenConfigError';
++  constructor(
++    readonly rule: string,
++    message: string,
++    readonly fields: readonly string[] = [],
++  ) {
++    super(`accept screen: ${message}`);
++  }
++}
++
++const CLIENT_ID_RE = /^[A-Za-z0-9._-]{1,64}$/;
++const LOOPBACK = new Set(['127.0.0.1', 'localhost', '[::1]']);
++
++export function isLoopbackHostname(hostname: string): boolean {
++  return LOOPBACK.has(hostname);
++}
++
++/**
++ * `DeployConfig.accept` → options, or null when absent (the module is off). Throws
++ * `AcceptScreenConfigError` when present and wrong.
++ */
++export function resolveAcceptScreen(raw: unknown, deps: ResolveDeps): AcceptScreenOptions | null {
++  if (raw === undefined || raw === null) return null;
++  const parsed = AcceptDeployConfigSchema.safeParse(raw);
++  if (!parsed.success) {
++    throw new AcceptScreenConfigError(
++      'invalid',
++      'DeployConfig.accept is not valid',
++      parsed.error.issues.map((i) => ['accept', ...i.path.map(String)].join('.')),
++    );
++  }
++  const c = parsed.data;
++  const origin = checkOrigin(c.url);
++  const identity = deps.credential(c.oauthClient);
++  if (!identity)
++    throw new AcceptScreenConfigError('no-credential', 'oauthClient names no registry entry', ['accept.oauthClient']);
++  if (identity.kind !== 'github-app' && identity.kind !== 'oauth-app') {
++    throw new AcceptScreenConfigError('identity-kind', 'the identity client kind is unknown', ['accept.oauthClient']);
++  }
++  if (!CLIENT_ID_RE.test(identity.clientId) || identity.clientSecret.length === 0) {
++    throw new AcceptScreenConfigError('identity-client', 'the identity client is incomplete', ['accept.oauthClient']);
++  }
++  if (deps.factoryClientId !== null && identity.clientId === deps.factoryClientId) {
++    throw new AcceptScreenConfigError(
++      'factory-client',
++      "the identity client must not be the factory App: its user tokens carry the App's rights",
++      ['accept.oauthClient'],
++    );
++  }
++  if (!ForgeUserIdSchema.safeParse(deps.owner.id).success || !ForgeLoginSchema.safeParse(deps.owner.login).success) {
++    throw new AcceptScreenConfigError('owner', 'the owner is not set', ['owner']);
++  }
++  const idp = {
++    webBaseUrl: checkIdpUrl(deps.idp?.webBaseUrl ?? 'https://github.com', 'idp.webBaseUrl'),
++    apiBaseUrl: checkIdpUrl(deps.idp?.apiBaseUrl ?? 'https://api.github.com', 'idp.apiBaseUrl'),
++  };
++  const limits = { ...DEFAULT_LIMITS, ...deps.limits };
++  for (const [k, v] of Object.entries(limits)) {
++    if (!Number.isInteger(v) || v <= 0)
++      throw new AcceptScreenConfigError('limits', 'a limit is not a positive integer', [k]);
++  }
++  return {
++    origin,
++    listen: c.listen ?? { ...DEFAULT_ACCEPT_LISTEN },
++    identity: { ...identity },
++    factoryClientId: deps.factoryClientId,
++    owner: { ...deps.owner },
++    idp,
++    backend: deps.backend,
++    limits,
++    now: deps.now ?? Date.now,
++    fetch: deps.fetch ?? fetch,
++    log: deps.log ?? (() => {}),
++  };
++}
++
++/** https anywhere (a TLS front), or plain http on loopback only. Origin only: no path, query, user. */
++function checkOrigin(raw: string): string {
++  const u = new URL(raw);
++  const field = ['accept.url'];
++  if (u.username || u.password) throw new AcceptScreenConfigError('url', 'the URL must not carry credentials', field);
++  if ((u.pathname !== '/' && u.pathname !== '') || u.search || u.hash) {
++    throw new AcceptScreenConfigError('url', 'the URL must be an origin (no path, query or fragment)', field);
++  }
++  if (u.protocol === 'https:') return u.origin;
++  if (u.protocol === 'http:' && isLoopbackHostname(u.hostname)) return u.origin;
++  throw new AcceptScreenConfigError('url', 'the URL must be https, or http on loopback', field);
++}
++
++function checkIdpUrl(raw: string, field: string): string {
++  let u: URL;
++  try {
++    u = new URL(raw);
++  } catch {
++    throw new AcceptScreenConfigError('idp', 'the identity provider URL is not a URL', [field]);
++  }
++  const ok = u.protocol === 'https:' || (u.protocol === 'http:' && isLoopbackHostname(u.hostname));
++  if (!ok || u.username || u.password || u.search || u.hash) {
++    throw new AcceptScreenConfigError('idp', 'the identity provider URL must be https', [field]);
++  }
++  return u.href.replace(/\/+$/, '');
++}
+diff --git a/core/packages/accept-screen/src/flow.test.ts b/core/packages/accept-screen/src/flow.test.ts
+new file mode 100644
+index 0000000..9c7f56d
+--- /dev/null
++++ b/core/packages/accept-screen/src/flow.test.ts
+@@ -0,0 +1,123 @@
++// The whole path on loopback: link → sign-in on the (fake) forge → whole brief → typed key →
++// the service's accept. Proves ACC-1 (forge session of the owner), ACC-2 (the snapshot shown is
++// the one accepted) and ACC-3 (GET changes nothing; headers) on the happy path.
++import { afterEach, beforeEach, describe, expect, it } from 'vitest';
++import { BRIEF, type BrowserResponse, field, type Harness, KEY, OWNER, startHarness } from './testing/index.js';
++
++let h: Harness;
++beforeEach(async () => {
++  h = await startHarness();
++});
++afterEach(() => h.close());
++
++function expectHardened(r: BrowserResponse): void {
++  expect(r.headers['cache-control']).toBe('no-store, max-age=0');
++  expect(r.headers.pragma).toBe('no-cache');
++  expect(r.headers['x-frame-options']).toBe('DENY');
++  expect(r.headers['x-content-type-options']).toBe('nosniff');
++  expect(r.headers['referrer-policy']).toBe('same-origin');
++  expect(String(r.headers['content-security-policy'])).toContain("frame-ancestors 'none'");
++  expect(r.body).not.toMatch(/<script/i);
++}
++
++describe('accept on the page (E-ACC-a, page half)', () => {
++  it('an unauthenticated GET of the link shows a sign-in button and starts nothing', async () => {
++    for (let i = 0; i < 5; i++) {
++      const r = await h.browser.get(`${h.origin}/accept/${KEY}`);
++      expect(r.status).toBe(200);
++      expectHardened(r);
++      expect(r.headers['set-cookie']).toBeUndefined();
++      expect(r.body).toContain('Sign in with GitHub');
++      expect(r.body).not.toContain(BRIEF.title);
++      expect(r.body).not.toContain(BRIEF.intent);
++    }
++    // An unknown key looks the same: a stranger learns nothing.
++    const unknown = await h.browser.get(`${h.origin}/accept/ASF-999`);
++    expect(unknown.status).toBe(200);
++    expect(unknown.body).toContain('Sign in with GitHub');
++    expect(h.page.screen.sizes()).toEqual({ logins: 0, sessions: 0, nonces: 0 });
++    expect(h.service.acceptCalls).toHaveLength(0);
++  });
++
++  it('signs in, shows the whole brief, and accepts with the typed key', async () => {
++    const cb = await h.signIn(h.browser, OWNER.login);
++    expect(cb.status).toBe(303);
++    expect(cb.location).toBe(`${h.origin}/accept/${KEY}`);
++    expectHardened(cb);
++    const setCookie = ([] as string[]).concat(cb.headers['set-cookie'] ?? []);
++    const session = setCookie.find((c) => c.startsWith('asf-accept='));
++    expect(session).toMatch(/HttpOnly/);
++    expect(session).toMatch(/SameSite=Lax/);
++    expect(session).toMatch(/Path=\//);
++
++    const page = await h.browser.get(cb.location ?? '');
++    expect(page.status).toBe(200);
++    expectHardened(page);
++    for (const s of [BRIEF.title, BRIEF.intent, ...BRIEF.acceptance, 'stripe-test', 'shop', OWNER.login])
++      expect(page.body).toContain(s);
++    const shown = (await h.service.brief(KEY))?.brief;
++    expect(field(page.body, 'sha256')).toBe(shown?.sha256);
++    expect(field(page.body, 'version')).toBe('1');
++
++    const r = await h.browser.post(`${h.origin}/accept/${KEY}`, {
++      csrf: field(page.body, 'csrf') ?? '',
++      nonce: field(page.body, 'nonce') ?? '',
++      version: field(page.body, 'version') ?? '',
++      sha256: field(page.body, 'sha256') ?? '',
++      confirmKey: KEY,
++    });
++    expect(r.status).toBe(200);
++    expectHardened(r);
++    expect(r.body).toContain('is accepted');
++    expect(h.service.accepted).toEqual([{ key: KEY, version: 1, sha256: shown?.sha256, by: OWNER.id }]);
++
++    // The token went to the service's accept and, from there, only to `GET /user`.
++    const token = h.service.acceptCalls[0]?.userToken ?? '';
++    expect(token.startsWith('ghu_')).toBe(true);
++    expect(h.idp.usesOf(token).every((u) => u.method === 'GET' && u.path === '/api/user')).toBe(true);
++    // It never reached the browser.
++    for (const res of [cb, page, r]) {
++      expect(res.body).not.toContain(token);
++      expect(JSON.stringify(res.headers)).not.toContain(token);
++    }
++    expect(JSON.stringify(h.events)).not.toContain(token);
++  });
++
++  it('a GET with a session reads only: no accept until the POST', async () => {
++    await h.signIn(h.browser, OWNER.login);
++    for (let i = 0; i < 3; i++) expect((await h.browser.get(`${h.origin}/accept/${KEY}`)).status).toBe(200);
++    expect(h.service.acceptCalls).toHaveLength(0);
++    expect(h.service.accepted).toHaveLength(0);
++  });
++
++  it('a brief that is no longer a draft shows without a form', async () => {
++    await h.signIn(h.browser, OWNER.login);
++    const page = await h.browser.get(`${h.origin}/accept/${KEY}`);
++    await h.browser.post(`${h.origin}/accept/${KEY}`, {
++      csrf: field(page.body, 'csrf') ?? '',
++      nonce: field(page.body, 'nonce') ?? '',
++      version: field(page.body, 'version') ?? '',
++      sha256: field(page.body, 'sha256') ?? '',
++      confirmKey: KEY,
++    });
++    const again = await h.browser.get(`${h.origin}/accept/${KEY}`);
++    expect(again.body).toContain('accepted; there is nothing to accept');
++    expect(field(again.body, 'nonce')).toBeNull();
++  });
++
++  it('signs out', async () => {
++    await h.signIn(h.browser, OWNER.login);
++    const page = await h.browser.get(`${h.origin}/accept/${KEY}`);
++    const out = await h.browser.post(`${h.origin}/sign-out`, { csrf: field(page.body, 'csrf') ?? '' });
++    expect(out.status).toBe(303);
++    const after = await h.browser.get(`${h.origin}/accept/${KEY}`);
++    expect(after.body).toContain('Sign in with GitHub');
++    expect(h.page.screen.sizes().sessions).toBe(0);
++  });
++
++  it('refuses other methods and unknown paths', async () => {
++    expect((await h.browser.send('PUT', `${h.origin}/accept/${KEY}`, '')).status).toBe(405);
++    expect((await h.browser.get(`${h.origin}/accept/not-a-key`)).status).toBe(404);
++    expect((await h.browser.get(`${h.origin}/admin`)).status).toBe(404);
++  });
++});
+diff --git a/core/packages/accept-screen/src/idp.test.ts b/core/packages/accept-screen/src/idp.test.ts
+new file mode 100644
+index 0000000..6fb7438
+--- /dev/null
++++ b/core/packages/accept-screen/src/idp.test.ts
+@@ -0,0 +1,111 @@
++import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
++import { GitHubWebFlow, IdentityRefused, pkceChallenge } from './idp.js';
++import { FACTORY_CLIENT, FakeIdp, IDENTITY_CLIENT, OWNER } from './testing/index.js';
++
++const CALLBACK = 'http://127.0.0.1:9/callback';
++let idp: FakeIdp;
++let flow: GitHubWebFlow;
++
++beforeAll(async () => {
++  idp = await FakeIdp.start();
++  idp.addClient({ ...IDENTITY_CLIENT, kind: 'github-app', callbackUrl: CALLBACK });
++  idp.addClient({ ...FACTORY_CLIENT, kind: 'github-app' });
++  idp.addUser(OWNER);
++});
++afterAll(() => idp.close());
++beforeEach(() => {
++  idp.quirks = {};
++  flow = new GitHubWebFlow({
++    webBaseUrl: idp.baseUrl,
++    apiBaseUrl: idp.apiBaseUrl,
++    identity: { kind: 'github-app', ...IDENTITY_CLIENT },
++    factoryClientId: FACTORY_CLIENT.clientId,
++    fetch,
++    now: () => 1_000_000,
++  });
++});
++
++/** The browser's part: authorize, approve, take the code from the redirect. */
++async function codeFor(verifier: string): Promise<string> {
++  idp.signInAs(OWNER.login);
++  const url = flow.authorizeUrl({ redirectUri: CALLBACK, state: 's', codeChallenge: pkceChallenge(verifier) });
++  const res = await fetch(url, { redirect: 'manual' });
++  const loc = new URL(res.headers.get('location') ?? '');
++  return loc.searchParams.get('code') ?? '';
++}
++
++async function codeOf(p: Promise<unknown>): Promise<string> {
++  try {
++    await p;
++  } catch (e) {
++    if (e instanceof IdentityRefused) {
++      expect(e.message).not.toMatch(/gh[uor]_/);
++      return e.code;
++    }
++    throw e;
++  }
++  return 'ok';
++}
++
++const V = 'v'.repeat(43);
++
++describe('GitHub web flow on the identity-only client', () => {
++  it('builds the documented authorize URL with state and PKCE S256', () => {
++    const u = new URL(flow.authorizeUrl({ redirectUri: CALLBACK, state: 'st', codeChallenge: 'cc', login: 'Owner' }));
++    expect(u.pathname).toBe('/login/oauth/authorize');
++    expect(Object.fromEntries(u.searchParams)).toEqual({
++      client_id: IDENTITY_CLIENT.clientId,
++      redirect_uri: CALLBACK,
++      state: 'st',
++      code_challenge: 'cc',
++      code_challenge_method: 'S256',
++      allow_signup: 'false',
++      login: 'Owner',
++    });
++  });
++
++  it('exchanges the code, keeps only the access token, and names the person', async () => {
++    const t = await flow.exchange({ code: await codeFor(V), redirectUri: CALLBACK, codeVerifier: V });
++    expect(Object.keys(t).sort()).toEqual(['expiresAt', 'token']);
++    expect(t.token.startsWith('ghu_')).toBe(true);
++    expect(t.expiresAt).toBe(1_000_000 + 28_800_000);
++    await expect(flow.identify(t.token)).resolves.toEqual(OWNER);
++  });
++
++  it('a code is single use, and needs the PKCE verifier', async () => {
++    const code = await codeFor(V);
++    expect(await codeOf(flow.exchange({ code, redirectUri: CALLBACK, codeVerifier: 'w'.repeat(43) }))).toBe(
++      'idp-error',
++    );
++    expect(await codeOf(flow.exchange({ code, redirectUri: CALLBACK, codeVerifier: V }))).toBe('idp-error');
++  });
++
++  it("refuses a token GitHub names as the factory App's", async () => {
++    idp.quirks = { tokenClientId: FACTORY_CLIENT.clientId };
++    const t = await flow.exchange({ code: await codeFor(V), redirectUri: CALLBACK, codeVerifier: V });
++    expect(await codeOf(flow.identify(t.token))).toBe('bad-token');
++    expect(await codeOf(flow.identify(idp.mintToken(OWNER.login, FACTORY_CLIENT.clientId)))).toBe('bad-token');
++  });
++
++  it('refuses a token with any scope', async () => {
++    idp.quirks = { scope: 'repo' };
++    expect(await codeOf(flow.exchange({ code: await codeFor(V), redirectUri: CALLBACK, codeVerifier: V }))).toBe(
++      'bad-token',
++    );
++    expect(await codeOf(flow.identify(idp.mintToken(OWNER.login, IDENTITY_CLIENT.clientId, 'repo')))).toBe('bad-token');
++  });
++
++  it('fails closed when GitHub does not name the client', async () => {
++    const t = idp.mintToken(OWNER.login, IDENTITY_CLIENT.clientId);
++    idp.quirks = { omitClientHeader: true };
++    expect(await codeOf(flow.identify(t))).toBe('bad-token');
++  });
++
++  it('refuses an IdP error, an unknown token and a malformed one', async () => {
++    idp.quirks = { tokenError: 'bad_verification_code' };
++    expect(await codeOf(flow.exchange({ code: 'abc', redirectUri: CALLBACK, codeVerifier: V }))).toBe('idp-error');
++    expect(await codeOf(flow.identify(`ghu_${'0'.repeat(36)}`))).toBe('bad-token');
++    expect(await codeOf(flow.identify('ghp_personalAccessToken000000'))).toBe('bad-token');
++    expect(await codeOf(flow.exchange({ code: 'a b', redirectUri: CALLBACK, codeVerifier: V }))).toBe('idp-error');
++  });
++});
+diff --git a/core/packages/accept-screen/src/idp.ts b/core/packages/accept-screen/src/idp.ts
+new file mode 100644
+index 0000000..f1379c4
+--- /dev/null
++++ b/core/packages/accept-screen/src/idp.ts
+@@ -0,0 +1,160 @@
++// The forge's OAuth web flow on the identity-only client (plan-v1.x ACC-S1; plan §10 review M1).
++// GitHub's documented web application flow: the browser goes to `/login/oauth/authorize` with
++// `client_id`, `redirect_uri`, `state` and a PKCE S256 challenge; the page exchanges the code at
++// `/login/oauth/access_token` (JSON answer; errors come as 200 with `error`); then one
++// `GET /user` names the person. The client can do nothing but prove who signed in: a token of any
++// other client (the factory App's above all) or one with an OAuth scope is refused. The refresh
++// token is dropped. No token is ever logged, rendered or put into an error.
++import { createHash } from 'node:crypto';
++import { ForgeLoginSchema } from '@asf/api';
++import type { IdentityClientCredential } from './config.js';
++
++/** Why the identity step failed. Fixed codes; the message is fixed text. */
++export type IdentityRefusal =
++  | 'idp-error' // the IdP answered with an error or not at all
++  | 'bad-token' // the token is not one of the identity client's (wrong client, scopes, shape)
++  | 'not-owner'; // a real identity, but not the person who may accept
++
++export class IdentityRefused extends Error {
++  override readonly name = 'IdentityRefused';
++  constructor(readonly code: IdentityRefusal) {
++    super(`the sign-in was not accepted (${code})`);
++  }
++}
++
++export interface ForgeIdentity {
++  id: number;
++  login: string;
++}
++
++export interface UserToken {
++  token: string;
++  /** Epoch ms the token stops working; null when the IdP gave no expiry. */
++  expiresAt: number | null;
++}
++
++const TOKEN_RE = /^[A-Za-z0-9_]{20,255}$/;
++const CODE_RE = /^[A-Za-z0-9_-]{1,128}$/;
++const PREFIX: Readonly<Record<IdentityClientCredential['kind'], string>> = {
++  'github-app': 'ghu_',
++  'oauth-app': 'gho_',
++};
++const TIMEOUT_MS = 10_000;
++
++export function pkceChallenge(verifier: string): string {
++  return createHash('sha256').update(verifier, 'ascii').digest('base64url');
++}
++
++export function isAuthorizationCode(code: string): boolean {
++  return CODE_RE.test(code);
++}
++
++export interface WebFlowOptions {
++  webBaseUrl: string;
++  apiBaseUrl: string;
++  identity: IdentityClientCredential;
++  factoryClientId: string | null;
++  fetch: typeof fetch;
++  now: () => number;
++}
++
++export class GitHubWebFlow {
++  constructor(private readonly o: WebFlowOptions) {}
++
++  /** Where the browser goes to sign in. `login` pre-fills the expected account (a hint only). */
++  authorizeUrl(p: { redirectUri: string; state: string; codeChallenge: string; login?: string }): string {
++    const u = new URL(`${this.o.webBaseUrl}/login/oauth/authorize`);
++    u.searchParams.set('client_id', this.o.identity.clientId);
++    u.searchParams.set('redirect_uri', p.redirectUri);
++    u.searchParams.set('state', p.state);
++    u.searchParams.set('code_challenge', p.codeChallenge);
++    u.searchParams.set('code_challenge_method', 'S256');
++    u.searchParams.set('allow_signup', 'false');
++    if (p.login) u.searchParams.set('login', p.login);
++    return u.href;
++  }
++
++  /** The code for a user token. Only the access token survives; the refresh token is dropped. */
++  async exchange(p: { code: string; redirectUri: string; codeVerifier: string }): Promise<UserToken> {
++    if (!isAuthorizationCode(p.code)) throw new IdentityRefused('idp-error');
++    const body = new URLSearchParams({
++      client_id: this.o.identity.clientId,
++      client_secret: this.o.identity.clientSecret,
++      code: p.code,
++      redirect_uri: p.redirectUri,
++      code_verifier: p.codeVerifier,
++    });
++    let json: unknown;
++    try {
++      const res = await this.o.fetch(`${this.o.webBaseUrl}/login/oauth/access_token`, {
++        method: 'POST',
++        headers: { accept: 'application/json', 'content-type': 'application/x-www-form-urlencoded' },
++        body: body.toString(),
++        redirect: 'error',
++        signal: AbortSignal.timeout(TIMEOUT_MS),
++      });
++      if (!res.ok) throw new IdentityRefused('idp-error');
++      json = await res.json();
++    } catch {
++      throw new IdentityRefused('idp-error');
++    }
++    if (json === null || typeof json !== 'object') throw new IdentityRefused('idp-error');
++    const j = json as Record<string, unknown>;
++    if (j.error !== undefined) throw new IdentityRefused('idp-error');
++    const token = j.access_token;
++    if (typeof token !== 'string' || !TOKEN_RE.test(token)) throw new IdentityRefused('bad-token');
++    if (!token.startsWith(PREFIX[this.o.identity.kind])) throw new IdentityRefused('bad-token');
++    if (typeof j.token_type !== 'string' || j.token_type.toLowerCase() !== 'bearer') {
++      throw new IdentityRefused('bad-token');
++    }
++    // The identity client is asked for no scope; a token that carries one is not its token.
++    if (j.scope !== undefined && (typeof j.scope !== 'string' || j.scope.trim() !== '')) {
++      throw new IdentityRefused('bad-token');
++    }
++    const expiresIn = j.expires_in;
++    const expiresAt =
++      typeof expiresIn === 'number' && Number.isFinite(expiresIn) && expiresIn > 0
++        ? this.o.now() + Math.floor(expiresIn) * 1000
++        : null;
++    return { token, expiresAt };
++  }
++
++  /**
++   * One `GET /user`. Refused unless GitHub names the identity client (`x-oauth-client-id`, which
++   * must be present: fail closed), that client is not the factory App, and no scope is reported.
++   */
++  async identify(token: string): Promise<ForgeIdentity> {
++    if (!TOKEN_RE.test(token) || !token.startsWith(PREFIX[this.o.identity.kind]))
++      throw new IdentityRefused('bad-token');
++    let res: Response;
++    let data: unknown;
++    try {
++      res = await this.o.fetch(`${this.o.apiBaseUrl}/user`, {
++        method: 'GET',
++        headers: {
++          accept: 'application/vnd.github+json',
++          authorization: `Bearer ${token}`,
++          'x-github-api-version': '2022-11-28',
++        },
++        redirect: 'error',
++        signal: AbortSignal.timeout(TIMEOUT_MS),
++      });
++      data = await res.json();
++    } catch {
++      throw new IdentityRefused('idp-error');
++    }
++    if (res.status === 401 || res.status === 403) throw new IdentityRefused('bad-token');
++    if (!res.ok) throw new IdentityRefused('idp-error');
++    const clientId = res.headers.get('x-oauth-client-id');
++    if (clientId === null || clientId !== this.o.identity.clientId) throw new IdentityRefused('bad-token');
++    if (this.o.factoryClientId !== null && clientId === this.o.factoryClientId) throw new IdentityRefused('bad-token');
++    const scopes = res.headers.get('x-oauth-scopes');
++    if (scopes !== null && scopes.trim() !== '') throw new IdentityRefused('bad-token');
++    if (this.o.identity.kind === 'oauth-app' && scopes === null) throw new IdentityRefused('bad-token');
++    if (data === null || typeof data !== 'object') throw new IdentityRefused('idp-error');
++    const { id, login } = data as { id?: unknown; login?: unknown };
++    if (typeof id !== 'number' || !Number.isInteger(id) || id <= 0) throw new IdentityRefused('idp-error');
++    if (typeof login !== 'string' || !ForgeLoginSchema.safeParse(login).success) throw new IdentityRefused('idp-error');
++    return { id, login };
++  }
++}
+diff --git a/core/packages/accept-screen/src/index.ts b/core/packages/accept-screen/src/index.ts
+new file mode 100644
+index 0000000..6f7ed4e
+--- /dev/null
++++ b/core/packages/accept-screen/src/index.ts
+@@ -0,0 +1,26 @@
++// @asf/accept-screen: the accept screen of plan-v1.x ACC (security 5, decision 24). Off unless
++// `DeployConfig.accept` is present (`resolveAcceptScreen` returns null and nothing is bound).
++export {
++  AcceptScreenConfigError,
++  type AcceptScreenLimits,
++  type AcceptScreenOptions,
++  DEFAULT_LIMITS,
++  type IdentityClientCredential,
++  type IdentityClientKind,
++  type ResolveDeps,
++  resolveAcceptScreen,
++} from './config.js';
++export { type ForgeIdentity, GitHubWebFlow, type IdentityRefusal, IdentityRefused, pkceChallenge } from './idp.js';
++export { escapeHtml, show } from './page.js';
++export {
++  type AcceptBackend,
++  type AcceptBriefView,
++  AcceptBriefViewSchema,
++  type AcceptDeployConfig,
++  AcceptDeployConfigSchema,
++  type AcceptHandoverWithUrl,
++  CredentialNameSchema,
++  DEFAULT_ACCEPT_LISTEN,
++} from './proposed-contract.js';
++export { type AcceptScreen, acceptLink, createAcceptScreen } from './routes.js';
++export { type RunningAcceptScreen, startAcceptScreen } from './server.js';
+diff --git a/core/packages/accept-screen/src/page.test.ts b/core/packages/accept-screen/src/page.test.ts
+new file mode 100644
+index 0000000..202b418
+--- /dev/null
++++ b/core/packages/accept-screen/src/page.test.ts
+@@ -0,0 +1,84 @@
++import type { BriefView } from '@asf/api';
++import { describe, expect, it } from 'vitest';
++import { briefPage, escapeHtml, messagePage, show, signInPage } from './page.js';
++import type { AcceptBriefView } from './proposed-contract.js';
++
++const brief = (over: Partial<BriefView> = {}): BriefView => ({
++  route: 'direct',
++  title: 'T',
++  intent: 'I',
++  acceptance: ['A'],
++  questions: [],
++  version: 1,
++  status: 'draft',
++  sha256: 'a'.repeat(64),
++  acceptable: true,
++  expiresAt: '2030-01-01T00:00:00.000Z',
++  ...over,
++});
++// Built from code points: hidden characters never sit in the source.
++const RLO = String.fromCodePoint(0x202e);
++const ZWSP = String.fromCodePoint(0x200b);
++const view = (b: BriefView): AcceptBriefView => ({ key: 'ASF-3', app: 'shop', brief: b, credentials: ['stripe-test'] });
++
++describe('untrusted brief text (ACC-3)', () => {
++  it('escapes every HTML metacharacter', () => {
++    expect(escapeHtml(`<a href="x" onclick='y'>&</a>`)).toBe(
++      '&lt;a href=&quot;x&quot; onclick=&#39;y&#39;&gt;&amp;&lt;/a&gt;',
++    );
++  });
++
++  it('shows bidi, invisible and control characters instead of hiding them', () => {
++    expect(show(`safe${RLO}exe.txt`)).toBe('safe\\u{202e}exe.txt');
++    expect(show(`a${ZWSP}b\u0007c\u001b[2J`)).toBe('a\\u{200b}b\\u{7}c\\u{1b}[2J');
++  });
++
++  it('renders a hostile brief as text: no markup, no script, nothing hidden', () => {
++    const hostile = brief({
++      title: '<script>alert(1)</script>',
++      intent: '</p><form action="https://evil.example"><button>Accept</button></form><!--',
++      acceptance: ['<img src=x onerror=alert(1)>', `ok${RLO}gnp.exe`],
++      questions: ['"><iframe src=//evil>'],
++    });
++    const { html, csp } = briefPage({ view: view(hostile), login: 'o', csrf: 'c', nonce: 'n', why: null });
++    expect(html).not.toMatch(/<script|<img|<iframe|<!--|action="https:\/\/evil/i);
++    expect(html).toContain('&lt;script&gt;alert(1)&lt;/script&gt;');
++    expect(html).toContain('\\u{202e}');
++    expect(html.match(/<form /g)).toHaveLength(2); // sign-out and accept, both ours
++    expect(csp).toContain("frame-ancestors 'none'");
++    expect(csp).toContain("default-src 'none'");
++    expect(csp).not.toContain('script-src');
++  });
++
++  it('shows the whole brief: every fixed field and the credential names', () => {
++    const b = brief({ title: 'Title X', intent: 'Intent Y', acceptance: ['C1', 'C2'], questions: ['Q1'] });
++    const { html } = briefPage({ view: view(b), login: 'o', csrf: 'c', nonce: 'n', why: null });
++    for (const s of ['Title X', 'Intent Y', 'C1', 'C2', 'Q1', 'stripe-test', 'shop', 'direct', b.sha256, 'version 1'])
++      expect(html).toContain(s);
++  });
++
++  it('offers no form when the brief cannot be accepted', () => {
++    const { html } = briefPage({
++      view: view(brief({ status: 'accepted' })),
++      login: 'o',
++      csrf: 'c',
++      nonce: null,
++      why: 'nothing to accept',
++    });
++    expect(html).not.toContain('name="nonce"');
++    expect(html).toContain('nothing to accept');
++  });
++});
++
++describe('the sign-in page', () => {
++  it('has no script and allows the form to reach the IdP only', () => {
++    const { html, csp } = signInPage('ASF-3', 'https://github.com');
++    expect(html).not.toMatch(/<script/i);
++    expect(csp).toContain("form-action 'self' https://github.com");
++    expect(html).toContain('action="/sign-in"');
++  });
++
++  it('message pages escape too', () => {
++    expect(messagePage('<b>', '<i>').html).not.toMatch(/<b>|<i>/);
++  });
++});
+diff --git a/core/packages/accept-screen/src/page.ts b/core/packages/accept-screen/src/page.ts
+new file mode 100644
+index 0000000..ea4e46f
+--- /dev/null
++++ b/core/packages/accept-screen/src/page.ts
+@@ -0,0 +1,145 @@
++// Server-rendered HTML, no script, no client framework (plan-v1.x ACC deltas, ours). The brief is
++// untrusted text (ACC-3): every string goes through `show`, which first makes control, bidi and
++// invisible characters visible (`\u{…}`, as terminals get them) and then escapes the five HTML
++// metacharacters, so nothing in it is ever markup. Only fixed fields are shown; their lengths are
++// capped by the catalogue's schemas, which the routes check before rendering.
++import { createHash } from 'node:crypto';
++import { terminalClean } from '@asf/api';
++import type { AcceptBriefView } from './proposed-contract.js';
++
++export function escapeHtml(s: string): string {
++  return s.replace(/[&<>"']/g, (c) =>
++    c === '&' ? '&amp;' : c === '<' ? '&lt;' : c === '>' ? '&gt;' : c === '"' ? '&quot;' : '&#39;',
++  );
++}
++
++/** Untrusted text → safe HTML text (never markup, nothing hidden). */
++export function show(s: string): string {
++  return escapeHtml(terminalClean(s));
++}
++
++const CSS = [
++  'body{font:16px/1.5 system-ui,sans-serif;margin:0 auto;max-width:46rem;padding:1rem;color:#111;background:#fff}',
++  'h1{font-size:1.3rem}h2{font-size:1.05rem;margin-top:1.5rem}',
++  '.pre{white-space:pre-wrap;overflow-wrap:anywhere}',
++  'dl{display:grid;grid-template-columns:max-content 1fr;gap:.25rem 1rem}dt{font-weight:600}dd{margin:0;overflow-wrap:anywhere}',
++  '.note{padding:.5rem .75rem;border:1px solid #999;border-radius:4px}',
++  'label{display:block;margin:1rem 0 .25rem}input[type=text]{font:inherit;padding:.3rem}',
++  'button{font:inherit;padding:.4rem 1rem;margin-top:.75rem}',
++  '@media (prefers-color-scheme:dark){body{color:#eee;background:#111}.note{border-color:#666}}',
++].join('');
++
++const STYLE_HASH = `'sha256-${createHash('sha256').update(CSS, 'utf8').digest('base64')}'`;
++
++export interface Rendered {
++  html: string;
++  /** The Content-Security-Policy for this page. */
++  csp: string;
++}
++
++/**
++ * No script at all, the one stylesheet by hash, no framing (ACC-3), forms only to this origin
++ * (and, on the sign-in page, the redirect to the IdP's authorize page, which `form-action` covers).
++ */
++export function csp(formActionExtra: string | null): string {
++  return [
++    "default-src 'none'",
++    `style-src ${STYLE_HASH}`,
++    `form-action 'self'${formActionExtra ? ` ${formActionExtra}` : ''}`,
++    "frame-ancestors 'none'",
++    "base-uri 'none'",
++  ].join('; ');
++}
++
++function layout(title: string, body: string, formActionExtra: string | null = null): Rendered {
++  const html = `<!doctype html>
++<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
++<meta name="referrer" content="same-origin"><title>${escapeHtml(title)}</title><style>${CSS}</style></head>
++<body>${body}</body></html>`;
++  return { html, csp: csp(formActionExtra) };
++}
++
++/**
++ * Before sign-in: no brief text and no hint whether the key exists (a chat unfurler or a stranger
++ * learns nothing). The button is a POST, so a GET of the link starts nothing.
++ */
++export function signInPage(key: string | null, idpOrigin: string, notice: string | null = null): Rendered {
++  const k = key ? `<input type="hidden" name="key" value="${escapeHtml(key)}">` : '';
++  return layout(
++    'Accept a brief',
++    `<h1>Accept a brief${key ? ` · ${escapeHtml(key)}` : ''}</h1>
++${notice ? `<p class="note">${escapeHtml(notice)}</p>` : ''}
++<p>Sign in with GitHub to see the whole brief. Accepting needs a GitHub session; a chat click alone is not enough.</p>
++<form method="post" action="/sign-in">${k}<button type="submit">Sign in with GitHub</button></form>`,
++    idpOrigin,
++  );
++}
++
++export interface BriefPageInput {
++  view: AcceptBriefView;
++  login: string;
++  csrf: string;
++  /** Null when the brief cannot be accepted now (not a draft, expired, route not acceptable). */
++  nonce: string | null;
++  why: string | null;
++}
++
++export function briefPage(p: BriefPageInput): Rendered {
++  const { view } = p;
++  const b = view.brief;
++  const who = `<p>Signed in as <strong>${show(p.login)}</strong>.</p>${signOutForm(p.csrf)}`;
++  if (!b) {
++    return layout(
++      `${view.key}`,
++      `<h1>${escapeHtml(view.key)}</h1>${who}<p class="note">This item has no brief yet. Come back once triage is done.</p>`,
++    );
++  }
++  const list = (xs: readonly string[]) =>
++    xs.length === 0 ? '<p>None.</p>' : `<ol>${xs.map((x) => `<li class="pre">${show(x)}</li>`).join('')}</ol>`;
++  const creds =
++    view.credentials.length === 0
++      ? '<p>None. The run gets no credential.</p>'
++      : `<ul>${view.credentials.map((c) => `<li><code>${show(c)}</code></li>`).join('')}</ul>`;
++  const form = p.nonce
++    ? `<form method="post" action="/accept/${escapeHtml(view.key)}">
++<input type="hidden" name="csrf" value="${escapeHtml(p.csrf)}">
++<input type="hidden" name="nonce" value="${escapeHtml(p.nonce)}">
++<input type="hidden" name="version" value="${b.version}">
++<input type="hidden" name="sha256" value="${escapeHtml(b.sha256)}">
++<label for="confirmKey">To accept, type the key <strong>${escapeHtml(view.key)}</strong></label>
++<input type="text" id="confirmKey" name="confirmKey" required autocomplete="off" spellcheck="false" maxlength="16">
++<button type="submit">Accept this brief</button>
++</form>
++<p>Accepting makes you accountable for this work. The run starts from exactly this brief (version ${b.version}).</p>`
++    : `<p class="note">${escapeHtml(p.why ?? 'This brief cannot be accepted now.')}</p>`;
++  return layout(
++    `${view.key} · brief`,
++    `<h1>${escapeHtml(view.key)} · <span class="pre">${show(b.title)}</span></h1>
++${who}
++<dl><dt>App</dt><dd>${show(view.app)}</dd><dt>Route</dt><dd>${show(b.route)}</dd>
++<dt>Version</dt><dd>${b.version} (${escapeHtml(b.status)})</dd><dt>Expires</dt><dd>${escapeHtml(b.expiresAt)}</dd>
++<dt>SHA-256</dt><dd><code>${escapeHtml(b.sha256)}</code></dd></dl>
++<h2>Intent</h2><p class="pre">${show(b.intent)}</p>
++<h2>Acceptance criteria</h2>${list(b.acceptance)}
++<h2>Open questions</h2>${list(b.questions)}
++<h2>Credentials the run will get</h2>${creds}
++${form}`,
++  );
++}
++
++function signOutForm(csrf: string): string {
++  return `<form method="post" action="/sign-out"><input type="hidden" name="csrf" value="${escapeHtml(csrf)}"><button type="submit">Sign out</button></form>`;
++}
++
++export function messagePage(
++  title: string,
++  message: string,
++  link: { href: string; text: string } | null = null,
++): Rendered {
++  return layout(
++    title,
++    `<h1>${escapeHtml(title)}</h1><p class="note">${escapeHtml(message)}</p>${
++      link ? `<p><a href="${escapeHtml(link.href)}">${escapeHtml(link.text)}</a></p>` : ''
++    }`,
++  );
++}
+diff --git a/core/packages/accept-screen/src/proposed-contract.ts b/core/packages/accept-screen/src/proposed-contract.ts
+new file mode 100644
+index 0000000..08e687b
+--- /dev/null
++++ b/core/packages/accept-screen/src/proposed-contract.ts
+@@ -0,0 +1,70 @@
++// Contracts this package needs that the tree does not have yet (plan-v1.x ACC, "Seam, switch" and
++// "Paths"). They are defined here, implemented against, and proposed for the wave-1 contracts
++// agent in `core/.build/requests/ahead-v1x-accept.md`. Nothing here is imported by another package.
++import { type ActionInput, type ActionOutput, AppNameSchema, BriefViewSchema, WorkItemKeySchema } from '@asf/api';
++import { z } from 'zod';
++
++/** A credential-registry name (v0.8 `DeployConfig.credentials[].name`): never a value. */
++export const CredentialNameSchema = z.string().regex(/^[a-z0-9][a-z0-9._-]{0,62}$/);
++
++/**
++ * Proposed `DeployConfig.accept` (plan-v1.x ACC). Absent: no page route is bound and the v0.3 CLI
++ * hand-over stays. `url` is the page's public origin, which the link and every Host/Origin check
++ * use. `oauthClient` names the identity-only client's registry entry (client ID and secret file);
++ * it is never the factory App. `listen` is *(ours)*: the page binds loopback only, so anything
++ * else in front of it (a TLS proxy, a tunnel) is the operator's and forwards `url`'s Host.
++ */
++export const AcceptDeployConfigSchema = z
++  .object({
++    url: z.url(),
++    oauthClient: CredentialNameSchema,
++    listen: z
++      .object({
++        host: z.enum(['127.0.0.1', '::1']),
++        port: z.number().int().min(1).max(65535),
++      })
++      .strict()
++      .optional(),
++  })
++  .strict();
++export type AcceptDeployConfig = z.infer<typeof AcceptDeployConfigSchema>;
++
++/** Default listener *(ours)*: next to the API (7461) and MCP (7462) ports of `DEFAULT_PORTS`. */
++export const DEFAULT_ACCEPT_LISTEN = { host: '127.0.0.1', port: 7463 } as const;
++
++/**
++ * Proposed: what the page reads for one item. The service builds it from the `status` action's
++ * item view (`item.app`, `brief`) plus the credential names the run will get (v0.8
++ * `Policy.apps.<app>.credentials`, names only; identity 44: the list is the consent).
++ */
++export const AcceptBriefViewSchema = z
++  .object({
++    key: WorkItemKeySchema,
++    app: AppNameSchema,
++    brief: BriefViewSchema.nullable(),
++    credentials: z.array(CredentialNameSchema).max(32),
++  })
++  .strict();
++export type AcceptBriefView = z.infer<typeof AcceptBriefViewSchema>;
++
++/**
++ * Proposed port: the service side of the page. In the service it is the intake module, called
++ * in-process (`accept/routes.ts` in the plan); the page never holds an API token.
++ *
++ * `accept` is the catalogue's `accept` action, unchanged: the service still checks the typed key,
++ * the version and hash against the stored draft, and the user token with one `GET /user`
++ * (`Forge.verifyUserSession`). It throws `ApiError` to refuse. The page passes the token of its own
++ * forge session; it never stores, logs or renders it.
++ */
++export interface AcceptBackend {
++  /** The item and its latest brief; null when there is no such item. Read-only. */
++  brief(key: string): Promise<AcceptBriefView | null>;
++  accept(input: ActionInput<'accept'>): Promise<ActionOutput<'accept'>>;
++}
++
++/** Proposed: the hand-over a non-CLI door returns gains the page link (`url?`), key only. */
++export interface AcceptHandoverWithUrl {
++  key: string;
++  command: string;
++  url?: string;
++}
+diff --git a/core/packages/accept-screen/src/routes.ts b/core/packages/accept-screen/src/routes.ts
+new file mode 100644
+index 0000000..5028352
+--- /dev/null
++++ b/core/packages/accept-screen/src/routes.ts
+@@ -0,0 +1,387 @@
++// The page's routes (plan-v1.x ACC; security 5, decision 24). The link holds the item key only.
++//
++//   GET  /accept/<key>  signed out: a sign-in button, no brief text. Signed in as the owner: the
++//                       whole brief, its criteria and credential names, and the accept form.
++//   POST /sign-in       starts the forge web flow (state + PKCE, bound to this browser).
++//   GET  /callback      ends it: one code exchange, one `GET /user`, owner check, a session.
++//   POST /accept/<key>  completes accept: the service's own `accept` action with the session's token.
++//   POST /sign-out
++//
++// Every request: loopback peer, Host equal to the configured origin's host (DNS rebinding), no
++// caching, no framing, no script. Every POST: Origin equal to the configured origin (and
++// `Sec-Fetch-Site: same-origin` when the browser sends it), a form body under a small cap, every
++// field exactly once. A GET changes no item: a chat unfurler that fetches the link sees the
++// sign-in button and starts nothing (ACC-3). The OAuth callback is a GET by the protocol; it only
++// consumes a sign-in this browser started.
++import type { IncomingMessage, ServerResponse } from 'node:http';
++import { ApiError, WorkItemKeySchema } from '@asf/api';
++import type { AcceptScreenOptions } from './config.js';
++import { GitHubWebFlow, IdentityRefused, pkceChallenge } from './idp.js';
++import { briefPage, csp, messagePage, type Rendered, signInPage } from './page.js';
++import { type AcceptBriefView, AcceptBriefViewSchema } from './proposed-contract.js';
++import { newSecret, type Session, SessionStore, sameSecret } from './session.js';
++
++export interface AcceptScreen {
++  handle(req: IncomingMessage, res: ServerResponse): void;
++  /** Counts of live sign-ins, sessions and nonces (no secrets). */
++  sizes(): { logins: number; sessions: number; nonces: number };
++}
++
++const LOOPBACK_PEERS = new Set(['127.0.0.1', '::1', '::ffff:127.0.0.1']);
++const MAX_URL = 2048;
++const FORM_TYPE = 'application/x-www-form-urlencoded';
++
++class Reply {
++  constructor(
++    readonly status: number,
++    readonly page: Rendered | null,
++    readonly headers: Record<string, string | string[]> = {},
++  ) {}
++}
++
++/** The link a door hands over (ACC-3): the origin and the item key, nothing else. */
++export function acceptLink(origin: string, key: string): string {
++  if (!WorkItemKeySchema.safeParse(key).success) throw new Error('not a work item key');
++  return `${new URL(origin).origin}/accept/${key}`;
++}
++
++export function createAcceptScreen(o: AcceptScreenOptions): AcceptScreen {
++  const store = new SessionStore(o.limits, o.now);
++  const flow = new GitHubWebFlow({
++    webBaseUrl: o.idp.webBaseUrl,
++    apiBaseUrl: o.idp.apiBaseUrl,
++    identity: o.identity,
++    factoryClientId: o.factoryClientId,
++    fetch: o.fetch,
++    now: o.now,
++  });
++  const originUrl = new URL(o.origin);
++  const expectedHost = originUrl.host.toLowerCase();
++  const secure = originUrl.protocol === 'https:';
++  const idpOrigin = new URL(o.idp.webBaseUrl).origin;
++  const redirectUri = `${o.origin}/callback`;
++  const COOKIE = secure
++    ? { session: '__Host-asf-accept', login: '__Host-asf-login' }
++    : { session: 'asf-accept', login: 'asf-login' };
++  const attrs = `Path=/; HttpOnly; SameSite=Lax${secure ? '; Secure' : ''}`;
++  const setCookie = (name: string, value: string, maxAgeS: number) => `${name}=${value}; ${attrs}; Max-Age=${maxAgeS}`;
++  const clearCookie = (name: string) => `${name}=; ${attrs}; Max-Age=0`;
++
++  const refuse = (status: number, rule: string, title: string, message: string, key: string | null = null): Reply => {
++    o.log('accept.page.refused', { rule, status });
++    return new Reply(
++      status,
++      messagePage(title, message, key ? { href: `/accept/${key}`, text: 'View the brief again' } : null),
++    );
++  };
++
++  // ---- request plumbing ----
++
++  function cookies(req: IncomingMessage): Map<string, string | null> {
++    const out = new Map<string, string | null>();
++    const raw = req.headers.cookie;
++    if (typeof raw !== 'string') return out;
++    for (const part of raw.split(';')) {
++      const i = part.indexOf('=');
++      if (i <= 0) continue;
++      const name = part.slice(0, i).trim();
++      const value = part.slice(i + 1).trim();
++      // A name sent twice (cookie tossing) counts as absent: fail closed.
++      out.set(name, out.has(name) ? null : value);
++    }
++    return out;
++  }
++
++  function postProblem(req: IncomingMessage): string | null {
++    if (req.headers.origin !== o.origin) return 'origin';
++    const site = req.headers['sec-fetch-site'];
++    if (site !== undefined && site !== 'same-origin') return 'fetch-site';
++    const type = (req.headers['content-type'] ?? '').split(';')[0]?.trim().toLowerCase();
++    if (type !== FORM_TYPE) return 'content-type';
++    return null;
++  }
++
++  async function readForm(req: IncomingMessage, allowed: readonly string[]): Promise<Map<string, string> | Reply> {
++    const max = o.limits.maxBodyBytes;
++    const declared = Number(req.headers['content-length'] ?? '0');
++    if (Number.isFinite(declared) && declared > max)
++      return refuse(413, 'body-too-large', 'Refused', 'The form is too large.');
++    const chunks: Buffer[] = [];
++    let size = 0;
++    for await (const c of req) {
++      const b = c as Buffer;
++      size += b.length;
++      // Past the cap the body is drained, not kept; far past it the connection goes.
++      if (size > 16 * max) return refuse(413, 'body-too-large', 'Refused', 'The form is too large.');
++      if (size <= max) chunks.push(b);
++    }
++    if (size > max) return refuse(413, 'body-too-large', 'Refused', 'The form is too large.');
++    const params = new URLSearchParams(Buffer.concat(chunks).toString('utf8'));
++    const out = new Map<string, string>();
++    for (const [k, v] of params) {
++      if (!allowed.includes(k) || out.has(k)) return refuse(400, 'bad-form', 'Refused', 'The form is not valid.');
++      out.set(k, v);
++    }
++    return out;
++  }
++
++  function sessionOf(req: IncomingMessage): Session | null {
++    return store.get(cookies(req).get(COOKIE.session) ?? null);
++  }
++
++  function isOwner(u: { id: number; login: string }): boolean {
++    return u.id === o.owner.id && u.login.toLowerCase() === o.owner.login.toLowerCase();
++  }
++
++  async function readView(key: string): Promise<AcceptBriefView | null | 'unavailable'> {
++    let raw: unknown;
++    try {
++      raw = await o.backend.brief(key);
++    } catch {
++      return 'unavailable';
++    }
++    if (raw === null) return null;
++    // Fixed fields, capped lengths: anything else is not shown (fail closed).
++    const parsed = AcceptBriefViewSchema.safeParse(raw);
++    if (!parsed.success || parsed.data.key !== key) return 'unavailable';
++    return parsed.data;
++  }
++
++  /** Why a brief cannot be accepted now; null when it can. */
++  function notAcceptable(v: AcceptBriefView): string | null {
++    const b = v.brief;
++    if (!b) return 'This item has no brief yet.';
++    if (b.status !== 'draft') return `This brief is ${b.status}; there is nothing to accept.`;
++    if (!b.acceptable) return 'This route cannot be accepted yet.';
++    if (Date.parse(b.expiresAt) <= o.now()) return 'This draft brief has expired.';
++    return null;
++  }
++
++  // ---- routes ----
++
++  async function getBrief(req: IncomingMessage, key: string): Promise<Reply> {
++    const s = sessionOf(req);
++    if (!s) return new Reply(200, signInPage(key, idpOrigin));
++    const view = await readView(key);
++    if (view === 'unavailable')
++      return refuse(502, 'backend', 'Not available', 'The factory could not show this brief.');
++    if (view === null) return refuse(404, 'not-found', 'Not found', 'There is no such item.');
++    const why = notAcceptable(view);
++    const b = view.brief;
++    const nonce = why === null && b ? store.issueNonce(s, { key, version: b.version, sha256: b.sha256 }) : null;
++    return new Reply(200, briefPage({ view, login: s.user.login, csrf: s.csrf, nonce, why }));
++  }
++
++  async function postSignIn(req: IncomingMessage): Promise<Reply> {
++    const form = await readForm(req, ['key']);
++    if (form instanceof Reply) return form;
++    const key = form.get('key') ?? null;
++    if (key !== null && !WorkItemKeySchema.safeParse(key).success) {
++      return refuse(400, 'bad-form', 'Refused', 'The form is not valid.');
++    }
++    const verifier = newSecret();
++    const { state, browser } = store.startLogin(key ?? '', verifier);
++    const location = flow.authorizeUrl({
++      redirectUri,
++      state,
++      codeChallenge: pkceChallenge(verifier),
++      login: o.owner.login,
++    });
++    o.log('accept.page.sign-in.started');
++    return new Reply(303, null, {
++      location,
++      'set-cookie': setCookie(COOKIE.login, browser, Math.floor(o.limits.loginMs / 1000)),
++    });
++  }
++
++  async function getCallback(req: IncomingMessage, url: URL): Promise<Reply> {
++    const clear = { 'set-cookie': clearCookie(COOKIE.login) };
++    const one = (n: string) => (url.searchParams.getAll(n).length === 1 ? url.searchParams.get(n) : null);
++    const state = one('state');
++    const code = one('code');
++    const pending = state === null ? null : store.takeLogin(state, cookies(req).get(COOKIE.login) ?? null);
++    if (!pending) {
++      const r = refuse(
++        400,
++        'bad-state',
++        'Sign-in not valid',
++        'This sign-in was not started in this browser, or it expired. Start again from the link.',
++      );
++      return new Reply(r.status, r.page, clear);
++    }
++    const back = pending.key || null;
++    if (code === null) {
++      const r = refuse(400, 'no-code', 'Sign-in cancelled', 'GitHub did not complete the sign-in.', back);
++      return new Reply(r.status, r.page, clear);
++    }
++    let user: { id: number; login: string };
++    let token: string;
++    let expiresAt: number | null;
++    try {
++      ({ token, expiresAt } = await flow.exchange({ code, redirectUri, codeVerifier: pending.verifier }));
++      user = await flow.identify(token);
++    } catch (e) {
++      const why = e instanceof IdentityRefused ? e.code : 'idp-error';
++      const r = refuse(
++        403,
++        `sign-in-${why}`,
++        'Sign-in refused',
++        'GitHub did not confirm an identity this page accepts.',
++        back,
++      );
++      return new Reply(r.status, r.page, clear);
++    }
++    if (!isOwner(user)) {
++      // A real identity, but not one who may accept (ACC-1): no session, nothing shown.
++      const r = refuse(403, 'not-owner', 'Not allowed', 'Only the factory owner can see and accept briefs here.');
++      return new Reply(r.status, r.page, clear);
++    }
++    const sid = store.open(user, token, expiresAt);
++    o.log('accept.page.sign-in.ok', { userId: user.id });
++    return new Reply(303, null, {
++      location: back ? `/accept/${back}` : '/',
++      'set-cookie': [clearCookie(COOKIE.login), setCookie(COOKIE.session, sid, Math.floor(o.limits.sessionMs / 1000))],
++    });
++  }
++
++  async function postAccept(req: IncomingMessage, key: string): Promise<Reply> {
++    const form = await readForm(req, ['csrf', 'nonce', 'version', 'sha256', 'confirmKey']);
++    if (form instanceof Reply) return form;
++    const s = sessionOf(req);
++    if (!s) {
++      o.log('accept.page.refused', { rule: 'no-session', status: 401 });
++      return new Reply(401, signInPage(key, idpOrigin, 'Your session ended. Sign in again, then accept.'));
++    }
++    const csrf = form.get('csrf');
++    if (csrf === undefined || !sameSecret(csrf, s.csrf)) {
++      return refuse(403, 'csrf', 'Refused', 'This form did not come from this page.', key);
++    }
++    // Single use: the nonce is consumed here, before any other check.
++    const snap = store.takeNonce(s, form.get('nonce') ?? '', key);
++    if (typeof snap === 'string') {
++      return refuse(
++        409,
++        `nonce-${snap}`,
++        'Form used or expired',
++        'This accept form was already used or has expired.',
++        key,
++      );
++    }
++    if (form.get('version') !== String(snap.version) || form.get('sha256') !== snap.sha256) {
++      return refuse(409, 'snapshot-mismatch', 'Refused', 'The form does not match the brief that was shown.', key);
++    }
++    const confirmKey = (form.get('confirmKey') ?? '').trim();
++    if (confirmKey !== key) {
++      return refuse(422, 'key-mismatch', 'Not accepted', 'The typed key is not the key of this item.', key);
++    }
++    // ACC-2: the brief must still be the snapshot shown; the service checks again on its side.
++    const view = await readView(key);
++    if (view === 'unavailable')
++      return refuse(502, 'backend', 'Not available', 'The factory could not be reached.', key);
++    const b = view?.brief ?? null;
++    if (!view || !b || b.version !== snap.version || b.sha256 !== snap.sha256 || notAcceptable(view) !== null) {
++      return refuse(409, 'brief-changed', 'Brief changed', 'The brief changed since it was shown. Read it again.', key);
++    }
++    try {
++      const out = await o.backend.accept({
++        key,
++        confirmKey,
++        version: snap.version,
++        sha256: snap.sha256,
++        userToken: s.token,
++      });
++      o.log('accept.page.accepted', { userId: s.user.id });
++      return new Reply(200, messagePage('Accepted', `${out.key} is accepted. Run ${out.runId} is ${out.state}.`));
++    } catch (e) {
++      if (e instanceof ApiError) {
++        return refuse(
++          e.status >= 400 && e.status < 600 ? e.status : 502,
++          e.rule ?? e.code,
++          'Not accepted',
++          `The factory refused (${e.rule ?? e.code}): ${e.message}`,
++          key,
++        );
++      }
++      return refuse(502, 'backend', 'Not available', 'The factory could not be reached.', key);
++    }
++  }
++
++  async function postSignOut(req: IncomingMessage): Promise<Reply> {
++    const form = await readForm(req, ['csrf']);
++    if (form instanceof Reply) return form;
++    const c = cookies(req).get(COOKIE.session) ?? null;
++    const s = store.get(c);
++    const csrf = form.get('csrf');
++    if (s && (csrf === undefined || !sameSecret(csrf, s.csrf))) {
++      return refuse(403, 'csrf', 'Refused', 'This form did not come from this page.');
++    }
++    store.close(c);
++    return new Reply(303, null, { location: '/', 'set-cookie': clearCookie(COOKIE.session) });
++  }
++
++  async function route(req: IncomingMessage): Promise<Reply> {
++    const peer = req.socket.remoteAddress ?? '';
++    if (!LOOPBACK_PEERS.has(peer)) return refuse(403, 'peer', 'Refused', 'Not a loopback connection.');
++    // DNS rebinding: a page on another name that resolves here has another Host.
++    const host = req.headers.host;
++    if (typeof host !== 'string' || host.toLowerCase() !== expectedHost) {
++      return refuse(421, 'host', 'Wrong host', 'This page answers only on its configured address.');
++    }
++    const rawUrl = req.url ?? '/';
++    if (rawUrl.length > MAX_URL || !rawUrl.startsWith('/'))
++      return refuse(414, 'url', 'Refused', 'The address is not valid.');
++    const url = new URL(rawUrl, o.origin);
++    const path = url.pathname;
++    const method = req.method ?? 'GET';
++    const m = /^\/accept\/([^/]+)$/.exec(path);
++    const key = m?.[1] && WorkItemKeySchema.safeParse(m[1]).success ? m[1] : null;
++    const known = path === '/' || path === '/callback' || path === '/sign-in' || path === '/sign-out' || key !== null;
++    if (!known) return refuse(404, 'not-found', 'Not found', 'There is nothing here.');
++
++    if (method === 'GET') {
++      if (path === '/')
++        return new Reply(200, messagePage('Accept a brief', 'Open the link from your hand-over message.'));
++      if (path === '/callback') return getCallback(req, url);
++      if (key !== null) return getBrief(req, key);
++    } else if (method === 'POST') {
++      if (url.search !== '') return refuse(400, 'query', 'Refused', 'The address is not valid.');
++      const problem = postProblem(req);
++      if (problem) return refuse(403, problem, 'Refused', 'This form did not come from this page.');
++      if (path === '/sign-in') return postSignIn(req);
++      if (path === '/sign-out') return postSignOut(req);
++      if (key !== null) return postAccept(req, key);
++    }
++    return new Reply(405, messagePage('Not allowed', 'That method is not allowed here.'));
++  }
++
++  function send(res: ServerResponse, r: Reply): void {
++    res.statusCode = r.status;
++    res.setHeader('cache-control', 'no-store, max-age=0');
++    res.setHeader('pragma', 'no-cache');
++    res.setHeader('expires', '0');
++    res.setHeader('x-content-type-options', 'nosniff');
++    res.setHeader('x-frame-options', 'DENY');
++    res.setHeader('referrer-policy', 'same-origin');
++    res.setHeader('cross-origin-opener-policy', 'same-origin');
++    res.setHeader('cross-origin-resource-policy', 'same-origin');
++    res.setHeader('content-security-policy', r.page?.csp ?? csp(null));
++    for (const [k, v] of Object.entries(r.headers)) res.setHeader(k, v);
++    if (r.status === 405) res.setHeader('allow', 'GET, POST');
++    if (r.page) {
++      res.setHeader('content-type', 'text/html; charset=utf-8');
++      res.end(r.page.html);
++    } else {
++      res.end();
++    }
++  }
++
++  return {
++    handle(req, res) {
++      route(req)
++        .catch(() => refuse(500, 'internal', 'Error', 'Something went wrong. Nothing was accepted.'))
++        .then((r) => send(res, r))
++        .catch(() => res.destroy());
++    },
++    sizes: () => store.sizes(),
++  };
++}
+diff --git a/core/packages/accept-screen/src/server.ts b/core/packages/accept-screen/src/server.ts
+new file mode 100644
+index 0000000..ddf9064
+--- /dev/null
++++ b/core/packages/accept-screen/src/server.ts
+@@ -0,0 +1,44 @@
++// The listener. Loopback only: the host is one of `127.0.0.1` or `::1` (the config schema allows
++// nothing else, and this checks again). A TLS front or tunnel, if any, is the operator's; it must
++// forward the configured origin's Host, or every request is refused (421).
++import { createServer, type Server } from 'node:http';
++import type { AddressInfo } from 'node:net';
++import { AcceptScreenConfigError, type AcceptScreenOptions } from './config.js';
++import { type AcceptScreen, createAcceptScreen } from './routes.js';
++
++export interface RunningAcceptScreen {
++  /** The bound address (the port is the real one when 0 was asked). */
++  address: { host: string; port: number };
++  screen: AcceptScreen;
++  close(): Promise<void>;
++}
++
++export async function startAcceptScreen(o: AcceptScreenOptions): Promise<RunningAcceptScreen> {
++  if (o.listen.host !== '127.0.0.1' && o.listen.host !== '::1') {
++    throw new AcceptScreenConfigError('listen', 'the page listens on loopback only', ['accept.listen.host']);
++  }
++  const screen = createAcceptScreen(o);
++  const server: Server = createServer(
++    { requestTimeout: 15_000, headersTimeout: 10_000, maxHeaderSize: 8 * 1024 },
++    (req, res) => screen.handle(req, res),
++  );
++  server.keepAliveTimeout = 5_000;
++  await new Promise<void>((resolve, reject) => {
++    server.once('error', reject);
++    server.listen({ host: o.listen.host, port: o.listen.port, exclusive: true }, () => {
++      server.off('error', reject);
++      resolve();
++    });
++  });
++  const a = server.address() as AddressInfo;
++  o.log('accept.page.started', { port: a.port });
++  return {
++    address: { host: a.address, port: a.port },
++    screen,
++    close: () =>
++      new Promise<void>((resolve) => {
++        server.closeAllConnections();
++        server.close(() => resolve());
++      }),
++  };
++}
+diff --git a/core/packages/accept-screen/src/session.ts b/core/packages/accept-screen/src/session.ts
+new file mode 100644
+index 0000000..fd5719c
+--- /dev/null
++++ b/core/packages/accept-screen/src/session.ts
+@@ -0,0 +1,186 @@
++// Server-side state of the page, in memory only (a restart signs everyone out, which is safe).
++// Three kinds, each short-lived and capped:
++// - a started sign-in: the OAuth `state` and PKCE verifier, bound to a pre-sign-in cookie, so a
++//   callback is consumed only in the browser that started it (login CSRF);
++// - a session: the forge identity and its user token, behind a random cookie;
++// - an accept nonce: one per brief view, bound to the session, the key and the snapshot shown
++//   (version and hash), consumed by the first POST that presents it, whatever the outcome.
++// Every secret handed to a browser is 32 random bytes. Cookies, states and nonces are keyed by
++// their SHA-256 and never stored raw; the CSRF token, which each form carries, is compared in
++// constant time.
++import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
++import type { AcceptScreenLimits } from './config.js';
++import type { ForgeIdentity } from './idp.js';
++
++export function newSecret(): string {
++  return randomBytes(32).toString('base64url');
++}
++
++export function digest(secret: string): string {
++  return createHash('sha256').update(secret, 'utf8').digest('hex');
++}
++
++/** Constant-time string equality (lengths are not secret here). */
++export function sameSecret(a: string, b: string): boolean {
++  const x = Buffer.from(a, 'utf8');
++  const y = Buffer.from(b, 'utf8');
++  return x.length === y.length && timingSafeEqual(x, y);
++}
++
++const SECRET_RE = /^[A-Za-z0-9_-]{43}$/;
++export function isSecretShape(s: string): boolean {
++  return SECRET_RE.test(s);
++}
++
++export interface PendingLogin {
++  /** digest of the pre-sign-in cookie that must come back with the callback. */
++  browser: string;
++  verifier: string;
++  key: string;
++  expiresAt: number;
++}
++
++export interface Snapshot {
++  key: string;
++  version: number;
++  sha256: string;
++}
++
++interface NonceRecord extends Snapshot {
++  expiresAt: number;
++}
++
++export interface Session {
++  user: ForgeIdentity;
++  /** The forge user token: handed only to the service's `accept`. */
++  token: string;
++  /** The per-session CSRF token (sent in each form, compared in constant time). */
++  csrf: string;
++  expiresAt: number;
++  nonces: Map<string, NonceRecord>;
++}
++
++export type NonceProblem = 'unknown' | 'expired' | 'other-item';
++
++/** Insertion-ordered map with a cap: the oldest entry goes first. */
++function putCapped<V>(m: Map<string, V>, k: string, v: V, cap: number): void {
++  m.delete(k);
++  while (m.size >= cap) {
++    const oldest = m.keys().next();
++    if (oldest.done) break;
++    m.delete(oldest.value);
++  }
++  m.set(k, v);
++}
++
++export class SessionStore {
++  private readonly logins = new Map<string, PendingLogin>();
++  private readonly sessions = new Map<string, Session>();
++
++  constructor(
++    private readonly limits: AcceptScreenLimits,
++    private readonly now: () => number,
++  ) {}
++
++  /** Counts, for tests and health: no secret leaves. */
++  sizes(): { logins: number; sessions: number; nonces: number } {
++    this.sweep();
++    let nonces = 0;
++    for (const s of this.sessions.values()) nonces += s.nonces.size;
++    return { logins: this.logins.size, sessions: this.sessions.size, nonces };
++  }
++
++  /** Starts a sign-in. Returns the OAuth state and the pre-sign-in cookie value. */
++  startLogin(key: string, verifier: string): { state: string; browser: string } {
++    this.sweep();
++    const state = newSecret();
++    const browser = newSecret();
++    putCapped(
++      this.logins,
++      digest(state),
++      { browser: digest(browser), verifier, key, expiresAt: this.now() + this.limits.loginMs },
++      this.limits.maxPendingLogins,
++    );
++    return { state, browser };
++  }
++
++  /** Consumes a sign-in (single use): only with the state and the cookie of the same browser. */
++  takeLogin(state: string, browser: string | null): PendingLogin | null {
++    if (!isSecretShape(state)) return null;
++    const k = digest(state);
++    const p = this.logins.get(k);
++    if (!p) return null;
++    this.logins.delete(k);
++    if (p.expiresAt <= this.now()) return null;
++    if (browser === null || !isSecretShape(browser) || !sameSecret(p.browser, digest(browser))) return null;
++    return p;
++  }
++
++  /** Opens a session; returns the cookie value. */
++  open(user: ForgeIdentity, token: string, tokenExpiresAt: number | null): string {
++    this.sweep();
++    const id = newSecret();
++    const cap = this.now() + this.limits.sessionMs;
++    putCapped(
++      this.sessions,
++      digest(id),
++      {
++        user,
++        token,
++        csrf: newSecret(),
++        expiresAt: tokenExpiresAt === null ? cap : Math.min(cap, tokenExpiresAt),
++        nonces: new Map(),
++      },
++      this.limits.maxSessions,
++    );
++    return id;
++  }
++
++  get(cookie: string | null): Session | null {
++    if (cookie === null || !isSecretShape(cookie)) return null;
++    const k = digest(cookie);
++    const s = this.sessions.get(k);
++    if (!s) return null;
++    if (s.expiresAt <= this.now()) {
++      this.sessions.delete(k);
++      return null;
++    }
++    return s;
++  }
++
++  close(cookie: string | null): void {
++    if (cookie !== null && isSecretShape(cookie)) this.sessions.delete(digest(cookie));
++  }
++
++  /** One nonce per brief view, bound to this session and the snapshot shown. */
++  issueNonce(s: Session, snap: Snapshot): string {
++    const nonce = newSecret();
++    const ttl = Math.min(this.now() + this.limits.nonceMs, s.expiresAt);
++    putCapped(s.nonces, digest(nonce), { ...snap, expiresAt: ttl }, this.limits.maxNoncesPerSession);
++    return nonce;
++  }
++
++  /** Single use: the nonce is gone after this call, whatever it returns. */
++  takeNonce(s: Session, nonce: string, key: string): Snapshot | NonceProblem {
++    if (!isSecretShape(nonce)) return 'unknown';
++    const k = digest(nonce);
++    const r = s.nonces.get(k);
++    if (!r) return 'unknown';
++    s.nonces.delete(k);
++    if (r.expiresAt <= this.now()) return 'expired';
++    if (r.key !== key) return 'other-item';
++    return { key: r.key, version: r.version, sha256: r.sha256 };
++  }
++
++  private sweep(): void {
++    const t = this.now();
++    for (const [k, v] of this.logins) if (v.expiresAt <= t) this.logins.delete(k);
++    for (const [k, v] of this.sessions) {
++      if (v.expiresAt <= t) {
++        this.sessions.delete(k);
++        continue;
++      }
++      for (const [nk, nv] of v.nonces) if (nv.expiresAt <= t) v.nonces.delete(nk);
++    }
++  }
++}
+diff --git a/core/packages/accept-screen/src/testing/browser.ts b/core/packages/accept-screen/src/testing/browser.ts
+new file mode 100644
+index 0000000..3e0f1e7
+--- /dev/null
++++ b/core/packages/accept-screen/src/testing/browser.ts
+@@ -0,0 +1,105 @@
++// A minimal scripted browser for the tests: raw `node:http` (so Host and Origin can be set the way
++// an attacker's page or a rebound DNS name would set them), a cookie jar per host, no automatic
++// redirects and no script (the page has none).
++import { request } from 'node:http';
++
++export interface BrowserResponse {
++  status: number;
++  headers: Record<string, string | string[] | undefined>;
++  body: string;
++  location: string | null;
++}
++
++export interface RequestOptions {
++  /** Extra or replacing headers; a value of null removes a default header. */
++  headers?: Record<string, string | null>;
++  /** Send no cookies with this request. */
++  noCookies?: boolean;
++}
++
++export class TestBrowser {
++  private readonly jar = new Map<string, Map<string, string>>();
++
++  constructor(
++    /** The page's origin: the default `Origin` of a form POST. */
++    private readonly origin: string,
++  ) {}
++
++  cookies(host: string): Map<string, string> {
++    let m = this.jar.get(host);
++    if (!m) {
++      m = new Map();
++      this.jar.set(host, m);
++    }
++    return m;
++  }
++
++  get(url: string, o: RequestOptions = {}): Promise<BrowserResponse> {
++    return this.send('GET', url, null, o);
++  }
++
++  /** A form POST, as a browser sends one from a page of `origin`. */
++  post(url: string, fields: Record<string, string> | string, o: RequestOptions = {}): Promise<BrowserResponse> {
++    const body = typeof fields === 'string' ? fields : new URLSearchParams(fields).toString();
++    return this.send('POST', url, body, {
++      ...o,
++      headers: {
++        origin: this.origin,
++        'content-type': 'application/x-www-form-urlencoded',
++        'sec-fetch-site': 'same-origin',
++        ...o.headers,
++      },
++    });
++  }
++
++  send(method: string, url: string, body: string | null, o: RequestOptions = {}): Promise<BrowserResponse> {
++    const u = new URL(url, this.origin);
++    const headers: Record<string, string> = { host: u.host };
++    const jar = this.cookies(u.host);
++    if (!o.noCookies && jar.size > 0) {
++      headers.cookie = [...jar].map(([k, v]) => `${k}=${v}`).join('; ');
++    }
++    if (body !== null) headers['content-length'] = String(Buffer.byteLength(body));
++    for (const [k, v] of Object.entries(o.headers ?? {})) {
++      if (v === null) delete headers[k];
++      else headers[k] = v;
++    }
++    return new Promise((resolve, reject) => {
++      const req = request(
++        { host: u.hostname, port: u.port, path: `${u.pathname}${u.search}`, method, headers, setHost: false },
++        (res) => {
++          const chunks: Buffer[] = [];
++          res.on('data', (c: Buffer) => chunks.push(c));
++          res.on('end', () => {
++            const set = res.headers['set-cookie'] ?? [];
++            for (const line of set) {
++              const [pair = '', ...attrs] = line.split(';');
++              const i = pair.indexOf('=');
++              const name = pair.slice(0, i).trim();
++              const value = pair.slice(i + 1).trim();
++              const gone = attrs.some((a) => /^\s*max-age=0\s*$/i.test(a));
++              if (gone) jar.delete(name);
++              else jar.set(name, value);
++            }
++            const loc = res.headers.location;
++            resolve({
++              status: res.statusCode ?? 0,
++              headers: res.headers,
++              body: Buffer.concat(chunks).toString('utf8'),
++              location: typeof loc === 'string' ? new URL(loc, u).href : null,
++            });
++          });
++        },
++      );
++      req.on('error', reject);
++      if (body !== null) req.write(body);
++      req.end();
++    });
++  }
++}
++
++/** The value of a hidden form field in a page. */
++export function field(html: string, name: string): string | null {
++  const m = new RegExp(`name="${name}" value="([^"]*)"`).exec(html);
++  return m?.[1] ?? null;
++}
+diff --git a/core/packages/accept-screen/src/testing/fake-idp.ts b/core/packages/accept-screen/src/testing/fake-idp.ts
+new file mode 100644
+index 0000000..8e5df0d
+--- /dev/null
++++ b/core/packages/accept-screen/src/testing/fake-idp.ts
+@@ -0,0 +1,226 @@
++// An HTTP fake of GitHub's OAuth web application flow and `GET /user`, built from the public docs
++// (sources in core/.build/notes/ahead-v1x-accept.md):
++// - `GET /login/oauth/authorize` (client_id, redirect_uri, state, code_challenge[_method], login,
++//   allow_signup): the person approves on GitHub, which redirects to redirect_uri?code&state.
++//   Here "who signs in" is set by the test (`signInAs`).
++// - `POST /login/oauth/access_token` (client_id, client_secret, code, redirect_uri, code_verifier),
++//   `Accept: application/json`: 200 with access_token, token_type "bearer", scope, and for a
++//   GitHub App with expiring tokens expires_in, refresh_token, refresh_token_expires_in. Errors
++//   are 200 with `error` and `error_description` (e.g. bad_verification_code).
++// - `GET /user` (REST, under `/api`): the user; `X-OAuth-Client-Id` names the client the token
++//   belongs to, `X-OAuth-Scopes` lists an OAuth App token's scopes (absent for GitHub App user
++//   tokens). 401 "Bad credentials" otherwise.
++// Codes are single use and expire in 10 minutes; PKCE S256 is checked when a challenge was sent.
++import { createHash, randomBytes } from 'node:crypto';
++import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
++import type { AddressInfo } from 'node:net';
++
++export interface FakeClient {
++  clientId: string;
++  clientSecret: string;
++  kind: 'github-app' | 'oauth-app';
++  /** The registered callback; a different redirect_uri is refused. */
++  callbackUrl?: string;
++}
++
++export interface FakeUser {
++  id: number;
++  login: string;
++}
++
++interface CodeRecord {
++  clientId: string;
++  login: string;
++  redirectUri: string;
++  challenge: string | null;
++  expiresAt: number;
++}
++
++interface TokenRecord {
++  login: string;
++  clientId: string;
++  kind: FakeClient['kind'];
++  scopes: string;
++}
++
++/** Ways the fake can misbehave, to test that the page refuses. */
++export interface FakeIdpQuirks {
++  /** Tokens from the next exchange are reported by `/user` as this client's. */
++  tokenClientId?: string;
++  /** Scopes granted to the next token (the identity client asks for none). */
++  scope?: string;
++  /** `/user` omits `X-OAuth-Client-Id`. */
++  omitClientHeader?: boolean;
++  /** The token endpoint answers with this error. */
++  tokenError?: string;
++}
++
++export class FakeIdp {
++  private readonly clients = new Map<string, FakeClient>();
++  private readonly users = new Map<string, FakeUser>();
++  private readonly codes = new Map<string, CodeRecord>();
++  private readonly tokens = new Map<string, TokenRecord>();
++  private signedIn: string | null = null;
++  quirks: FakeIdpQuirks = {};
++  /** Every request: method, path and which token (if any) it carried. */
++  readonly log: { method: string; path: string; token: string | null }[] = [];
++
++  private constructor(
++    private readonly server: Server,
++    readonly baseUrl: string,
++  ) {}
++
++  get apiBaseUrl(): string {
++    return `${this.baseUrl}/api`;
++  }
++
++  static async start(): Promise<FakeIdp> {
++    let idp: FakeIdp | null = null;
++    const server = createServer((req, res) => {
++      idp?.handle(req, res).catch(() => {
++        res.statusCode = 500;
++        res.end();
++      });
++    });
++    await new Promise<void>((r) => server.listen({ host: '127.0.0.1', port: 0 }, () => r()));
++    const { port } = server.address() as AddressInfo;
++    idp = new FakeIdp(server, `http://127.0.0.1:${port}`);
++    return idp;
++  }
++
++  addClient(c: FakeClient): void {
++    this.clients.set(c.clientId, c);
++  }
++
++  addUser(u: FakeUser): void {
++    this.users.set(u.login, u);
++  }
++
++  /** Who approves at the next authorize step (null: nobody, the person cancels). */
++  signInAs(login: string | null): void {
++    this.signedIn = login;
++  }
++
++  /** A token issued straight to a client, outside the flow (e.g. the factory App's own). */
++  mintToken(login: string, clientId: string, scopes = ''): string {
++    const c = this.clients.get(clientId);
++    if (!c) throw new Error('unknown client');
++    const t = `${c.kind === 'github-app' ? 'ghu_' : 'gho_'}${randomBytes(18).toString('hex')}`;
++    this.tokens.set(t, { login, clientId, kind: c.kind, scopes });
++    return t;
++  }
++
++  /** Requests that carried `token`. */
++  usesOf(token: string): { method: string; path: string }[] {
++    return this.log.filter((l) => l.token === token).map(({ method, path }) => ({ method, path }));
++  }
++
++  close(): Promise<void> {
++    return new Promise((r) => {
++      this.server.closeAllConnections();
++      this.server.close(() => r());
++    });
++  }
++
++  private async handle(req: IncomingMessage, res: ServerResponse): Promise<void> {
++    const url = new URL(req.url ?? '/', this.baseUrl);
++    const auth = req.headers.authorization;
++    const token = typeof auth === 'string' ? (auth.replace(/^(Bearer|token)\s+/i, '') ?? null) : null;
++    this.log.push({ method: req.method ?? '', path: url.pathname, token });
++    if (req.method === 'GET' && url.pathname === '/login/oauth/authorize') return this.authorize(url, res);
++    if (req.method === 'POST' && url.pathname === '/login/oauth/access_token') return this.exchange(req, res);
++    if (req.method === 'GET' && url.pathname === '/api/user') return this.user(token, res);
++    res.statusCode = 404;
++    res.end();
++  }
++
++  private authorize(url: URL, res: ServerResponse): void {
++    const q = url.searchParams;
++    const client = this.clients.get(q.get('client_id') ?? '');
++    const redirectUri = q.get('redirect_uri') ?? client?.callbackUrl ?? '';
++    if (!client || (client.callbackUrl && redirectUri !== client.callbackUrl)) {
++      res.statusCode = 400;
++      res.end('The redirect_uri is not associated with this application.');
++      return;
++    }
++    const method = q.get('code_challenge_method');
++    const challenge = q.get('code_challenge');
++    if (challenge !== null && method !== 'S256') {
++      res.statusCode = 400;
++      res.end('unsupported code_challenge_method');
++      return;
++    }
++    const back = new URL(redirectUri);
++    const state = q.get('state');
++    if (state !== null) back.searchParams.set('state', state);
++    if (this.signedIn === null || !this.users.has(this.signedIn)) {
++      back.searchParams.set('error', 'access_denied');
++    } else {
++      const code = randomBytes(10).toString('hex');
++      this.codes.set(code, {
++        clientId: client.clientId,
++        login: this.signedIn,
++        redirectUri,
++        challenge,
++        expiresAt: Date.now() + 10 * 60_000,
++      });
++      back.searchParams.set('code', code);
++    }
++    res.statusCode = 302;
++    res.setHeader('location', back.href);
++    res.end();
++  }
++
++  private async exchange(req: IncomingMessage, res: ServerResponse): Promise<void> {
++    const chunks: Buffer[] = [];
++    for await (const c of req) chunks.push(c as Buffer);
++    const raw = Buffer.concat(chunks).toString('utf8');
++    const type = req.headers['content-type'] ?? '';
++    const p: Record<string, string> = type.includes('json')
++      ? (JSON.parse(raw) as Record<string, string>)
++      : Object.fromEntries(new URLSearchParams(raw));
++    const fail = (error: string) => this.json(res, 200, { error, error_description: error });
++    if (this.quirks.tokenError) return fail(this.quirks.tokenError);
++    const client = this.clients.get(p.client_id ?? '');
++    if (!client || client.clientSecret !== p.client_secret) return fail('incorrect_client_credentials');
++    const rec = p.code ? this.codes.get(p.code) : undefined;
++    if (p.code) this.codes.delete(p.code);
++    if (!rec || rec.expiresAt <= Date.now() || rec.clientId !== client.clientId) return fail('bad_verification_code');
++    if (p.redirect_uri !== undefined && p.redirect_uri !== rec.redirectUri) return fail('redirect_uri_mismatch');
++    if (rec.challenge !== null) {
++      const v = p.code_verifier ?? '';
++      if (createHash('sha256').update(v, 'ascii').digest('base64url') !== rec.challenge) {
++        return fail('bad_verification_code');
++      }
++    }
++    const scope = this.quirks.scope ?? '';
++    const reportedClient = this.quirks.tokenClientId ?? client.clientId;
++    const t = `${client.kind === 'github-app' ? 'ghu_' : 'gho_'}${randomBytes(18).toString('hex')}`;
++    this.tokens.set(t, { login: rec.login, clientId: reportedClient, kind: client.kind, scopes: scope });
++    const body: Record<string, unknown> = { access_token: t, token_type: 'bearer', scope };
++    if (client.kind === 'github-app') {
++      body.expires_in = 28_800;
++      body.refresh_token = `ghr_${randomBytes(30).toString('hex')}`;
++      body.refresh_token_expires_in = 15_897_600;
++    }
++    this.json(res, 200, body);
++  }
++
++  private user(token: string | null, res: ServerResponse): void {
++    const rec = token ? this.tokens.get(token) : undefined;
++    const user = rec ? this.users.get(rec.login) : undefined;
++    if (!rec || !user) {
++      this.json(res, 401, { message: 'Bad credentials' });
++      return;
++    }
++    if (!this.quirks.omitClientHeader) res.setHeader('x-oauth-client-id', rec.clientId);
++    if (rec.kind === 'oauth-app' || rec.scopes !== '') res.setHeader('x-oauth-scopes', rec.scopes);
++    this.json(res, 200, { login: user.login, id: user.id, type: 'User' });
++  }
++
++  private json(res: ServerResponse, status: number, body: unknown): void {
++    res.statusCode = status;
++    res.setHeader('content-type', 'application/json; charset=utf-8');
++    res.end(JSON.stringify(body));
++  }
++}
+diff --git a/core/packages/accept-screen/src/testing/harness.ts b/core/packages/accept-screen/src/testing/harness.ts
+new file mode 100644
+index 0000000..7dff703
+--- /dev/null
++++ b/core/packages/accept-screen/src/testing/harness.ts
+@@ -0,0 +1,105 @@
++// One page on loopback, wired to the fake IdP and the stub service, for the tests.
++import { createServer } from 'node:net';
++import type { DraftBrief } from '@asf/api';
++import { type AcceptScreenLimits, resolveAcceptScreen } from '../config.js';
++import { type RunningAcceptScreen, startAcceptScreen } from '../server.js';
++import { type BrowserResponse, TestBrowser } from './browser.js';
++import { FakeIdp } from './fake-idp.js';
++import { StubService } from './stub-service.js';
++
++export const OWNER = { id: 1001, login: 'Owner-Person' } as const;
++export const STRANGER = { id: 2002, login: 'someone-else' } as const;
++export const IDENTITY_CLIENT = { clientId: 'Iv1.identityonly01', clientSecret: 'identity-secret-value' } as const;
++export const FACTORY_CLIENT = { clientId: 'Iv1.factoryapp0001', clientSecret: 'factory-secret-value' } as const;
++export const KEY = 'ASF-12';
++
++export const BRIEF: DraftBrief = {
++  route: 'direct',
++  title: 'Fix the login redirect',
++  intent: 'After sign-in the user lands on /home instead of the page they asked for.',
++  acceptance: ['Signing in from /orders/7 returns to /orders/7', 'Existing login tests still pass'],
++  questions: [],
++};
++
++export async function freePort(): Promise<number> {
++  return new Promise((resolve, reject) => {
++    const s = createServer();
++    s.once('error', reject);
++    s.listen({ host: '127.0.0.1', port: 0 }, () => {
++      const a = s.address();
++      const port = typeof a === 'object' && a ? a.port : 0;
++      s.close(() => resolve(port));
++    });
++  });
++}
++
++export interface Harness {
++  idp: FakeIdp;
++  service: StubService;
++  page: RunningAcceptScreen;
++  origin: string;
++  browser: TestBrowser;
++  clock: { t: number };
++  events: { event: string; fields: Record<string, string | number | boolean> }[];
++  /** A fresh browser (no cookies) on the page's origin. */
++  newBrowser(): TestBrowser;
++  /** Sign-in from the link of `key` as `login`; returns the callback's answer. */
++  signIn(browser: TestBrowser, login: string, key?: string): Promise<BrowserResponse>;
++  close(): Promise<void>;
++}
++
++export async function startHarness(o: { limits?: Partial<AcceptScreenLimits> } = {}): Promise<Harness> {
++  const idp = await FakeIdp.start();
++  const port = await freePort();
++  const origin = `http://127.0.0.1:${port}`;
++  idp.addClient({ ...IDENTITY_CLIENT, kind: 'github-app', callbackUrl: `${origin}/callback` });
++  idp.addClient({ ...FACTORY_CLIENT, kind: 'github-app' });
++  idp.addUser(OWNER);
++  idp.addUser(STRANGER);
++  const service = new StubService({
++    owner: OWNER,
++    apiBaseUrl: idp.apiBaseUrl,
++    identityClientId: IDENTITY_CLIENT.clientId,
++  });
++  service.addItem(KEY, 'shop', BRIEF, ['stripe-test']);
++  const clock = { t: Date.now() };
++  const events: Harness['events'] = [];
++  const options = resolveAcceptScreen(
++    { url: origin, oauthClient: 'accept-identity', listen: { host: '127.0.0.1', port } },
++    {
++      credential: (name) => (name === 'accept-identity' ? { kind: 'github-app', ...IDENTITY_CLIENT } : null),
++      factoryClientId: FACTORY_CLIENT.clientId,
++      owner: OWNER,
++      backend: service,
++      idp: { webBaseUrl: idp.baseUrl, apiBaseUrl: idp.apiBaseUrl },
++      now: () => clock.t,
++      log: (event, fields = {}) => events.push({ event, fields }),
++      ...(o.limits ? { limits: o.limits } : {}),
++    },
++  );
++  if (!options) throw new Error('accept screen is off');
++  const page = await startAcceptScreen(options);
++  const browser = new TestBrowser(origin);
++  return {
++    idp,
++    service,
++    page,
++    origin,
++    browser,
++    clock,
++    events,
++    newBrowser: () => new TestBrowser(origin),
++    async signIn(b, login, key = KEY) {
++      idp.signInAs(login);
++      const start = await b.post(`${origin}/sign-in`, { key });
++      if (start.status !== 303 || !start.location) return start;
++      const approved = await b.get(start.location);
++      if (approved.status !== 302 || !approved.location) return approved;
++      return b.get(approved.location);
++    },
++    async close() {
++      await page.close();
++      await idp.close();
++    },
++  };
++}
+diff --git a/core/packages/accept-screen/src/testing/index.ts b/core/packages/accept-screen/src/testing/index.ts
+new file mode 100644
+index 0000000..80e808d
+--- /dev/null
++++ b/core/packages/accept-screen/src/testing/index.ts
+@@ -0,0 +1,16 @@
++// Test helpers: an HTTP fake of GitHub's web flow and `GET /user`, a stub of the service's accept
++// side, a scripted browser and a harness that wires them to a page on loopback. Tests only.
++export { type BrowserResponse, field, type RequestOptions, TestBrowser } from './browser.js';
++export { type FakeClient, FakeIdp, type FakeIdpQuirks, type FakeUser } from './fake-idp.js';
++export {
++  BRIEF,
++  FACTORY_CLIENT,
++  freePort,
++  type Harness,
++  IDENTITY_CLIENT,
++  KEY,
++  OWNER,
++  STRANGER,
++  startHarness,
++} from './harness.js';
++export { StubService, type StubServiceOptions } from './stub-service.js';
+diff --git a/core/packages/accept-screen/src/testing/stub-service.ts b/core/packages/accept-screen/src/testing/stub-service.ts
+new file mode 100644
+index 0000000..05d29fa
+--- /dev/null
++++ b/core/packages/accept-screen/src/testing/stub-service.ts
+@@ -0,0 +1,118 @@
++// A stub of the service side of the page (`AcceptBackend`). Its `accept` makes the checks the real
++// intake module makes (service/src/intake/accept.ts): typed key, latest draft version, snapshot
++// hash, then the user token with one `GET /user` on the forge (here the fake IdP), owner only.
++import { randomUUID } from 'node:crypto';
++import { type ActionInput, type ActionOutput, ApiError, type BriefView, briefSha256, type DraftBrief } from '@asf/api';
++import type { AcceptBackend, AcceptBriefView } from '../proposed-contract.js';
++
++interface Item {
++  app: string;
++  credentials: string[];
++  briefs: BriefView[];
++}
++
++export interface StubServiceOptions {
++  owner: { id: number; login: string };
++  /** The forge's `GET /user` base (the fake IdP's `apiBaseUrl`). */
++  apiBaseUrl: string;
++  /** The identity client a token must belong to. */
++  identityClientId: string;
++}
++
++export class StubService implements AcceptBackend {
++  private readonly items = new Map<string, Item>();
++  /** Every call to `accept`, as received (the token included: tests check where it went). */
++  readonly acceptCalls: ActionInput<'accept'>[] = [];
++  /** Accepts that completed. */
++  readonly accepted: { key: string; version: number; sha256: string; by: number }[] = [];
++  /** Set to make `brief` throw (the factory is down). */
++  down = false;
++  /** Hook run inside `accept` before its checks (to change the brief in the race window). */
++  beforeAccept: (() => void) | null = null;
++
++  constructor(private readonly o: StubServiceOptions) {}
++
++  addItem(key: string, app: string, body: DraftBrief, credentials: string[] = []): BriefView {
++    const b = view(body, 1);
++    this.items.set(key, { app, credentials, briefs: [b] });
++    return b;
++  }
++
++  /** A new draft version (triage ran again): the shown one is superseded. */
++  revise(key: string, body: DraftBrief): BriefView {
++    const it = this.mustGet(key);
++    const last = it.briefs[it.briefs.length - 1];
++    if (last) last.status = 'superseded';
++    const b = view(body, it.briefs.length + 1);
++    it.briefs.push(b);
++    return b;
++  }
++
++  /** Overwrites the latest brief's body in place (same version, new hash). */
++  tamper(key: string, body: DraftBrief): void {
++    const it = this.mustGet(key);
++    const last = it.briefs[it.briefs.length - 1] as BriefView;
++    it.briefs[it.briefs.length - 1] = { ...view(body, last.version), expiresAt: last.expiresAt };
++  }
++
++  /** Raw view override (to test that the page refuses what it cannot show). */
++  rawView: ((key: string) => unknown) | null = null;
++
++  async brief(key: string): Promise<AcceptBriefView | null> {
++    if (this.down) throw new Error('down');
++    if (this.rawView) return this.rawView(key) as AcceptBriefView;
++    const it = this.items.get(key);
++    if (!it) return null;
++    const latest = it.briefs[it.briefs.length - 1] ?? null;
++    return { key, app: it.app, brief: latest ? { ...latest } : null, credentials: [...it.credentials] };
++  }
++
++  async accept(input: ActionInput<'accept'>): Promise<ActionOutput<'accept'>> {
++    this.acceptCalls.push({ ...input });
++    this.beforeAccept?.();
++    if (input.confirmKey !== input.key) throw new ApiError('refused', 'the typed key is not the key', 'key-mismatch');
++    const it = this.items.get(input.key);
++    if (!it) throw new ApiError('not-found', 'no such item');
++    const b = it.briefs[it.briefs.length - 1];
++    if (b?.status !== 'draft' || b.version !== input.version) {
++      throw new ApiError(
++        'conflict',
++        'that brief version is no longer the draft; show the brief again',
++        'stale-version',
++      );
++    }
++    if (b.sha256 !== input.sha256) {
++      throw new ApiError('conflict', 'the brief changed since it was shown; show it again', 'sha-mismatch');
++    }
++    const user = await this.verifyUserSession(input.userToken);
++    if (!user) throw new ApiError('refused', 'the forge did not accept the user session; sign in again', 'bad-token');
++    if (user.id !== this.o.owner.id) throw new ApiError('refused', 'only the configured owner can accept', 'not-owner');
++    b.status = 'accepted';
++    this.accepted.push({ key: input.key, version: b.version, sha256: b.sha256, by: user.id });
++    return { key: input.key, runId: randomUUID(), state: 'queued' };
++  }
++
++  private async verifyUserSession(token: string): Promise<{ id: number; login: string } | null> {
++    const res = await fetch(`${this.o.apiBaseUrl}/user`, { headers: { authorization: `Bearer ${token}` } });
++    if (!res.ok) return null;
++    if (res.headers.get('x-oauth-client-id') !== this.o.identityClientId) return null;
++    return (await res.json()) as { id: number; login: string };
++  }
++
++  private mustGet(key: string): Item {
++    const it = this.items.get(key);
++    if (!it) throw new Error(`no item ${key}`);
++    return it;
++  }
++}
++
++function view(body: DraftBrief, version: number): BriefView {
++  return {
++    ...body,
++    version,
++    status: 'draft',
++    sha256: briefSha256(body),
++    acceptable: true,
++    expiresAt: new Date(Date.now() + 7 * 86_400_000).toISOString(),
++  };
++}
+diff --git a/core/packages/accept-screen/tsconfig.json b/core/packages/accept-screen/tsconfig.json
+new file mode 100644
+index 0000000..f39b4f1
+--- /dev/null
++++ b/core/packages/accept-screen/tsconfig.json
+@@ -0,0 +1,14 @@
++{
++  "extends": "../../tsconfig.base.json",
++  "compilerOptions": {
++    "rootDir": "src",
++    "outDir": "dist",
++    "tsBuildInfoFile": "dist/.tsbuildinfo"
++  },
++  "include": ["src/**/*"],
++  "references": [
++    {
++      "path": "../api"
++    }
++  ]
++}
+diff --git a/core/pnpm-lock.yaml b/core/pnpm-lock.yaml
+index b9f3fcc..60bafc9 100644
+--- a/core/pnpm-lock.yaml
++++ b/core/pnpm-lock.yaml
+@@ -191,6 +191,25 @@ importers:
+         specifier: 'catalog:'
+         version: 5.1.2(@types/node@22.20.7)(vite@8.4.0(@types/node@22.20.7)(jiti@2.7.0)(yaml@2.9.1))
+ 
++  packages/accept-screen:
++    dependencies:
++      '@asf/api':
++        specifier: workspace:*
++        version: link:../api
++      zod:
++        specifier: 'catalog:'
++        version: 4.6.7
++    devDependencies:
++      '@types/node':
++        specifier: 'catalog:'
++        version: 22.20.7
++      typescript:
++        specifier: 'catalog:'
++        version: 5.9.3
++      vitest:
++        specifier: 'catalog:'
++        version: 5.1.2(@types/node@22.20.7)(vite@8.4.0(@types/node@22.20.7)(jiti@2.7.0)(yaml@2.9.1))
++
+   packages/api:
+     dependencies:
+       zod:
+-- 
+2.43.0
+

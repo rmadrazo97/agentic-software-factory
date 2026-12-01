@@ -59,7 +59,10 @@ describe('scenario (am): a pack policy tightens, never loosens', () => {
   });
 
   it('narrows an app trigger and a model ceiling', () => {
-    const r = withPack({ apps: { 'my-app': { triggers: [] } }, areas: [{ paths: ['infra/**'], maxTier: 'full-review' }] });
+    const r = withPack({
+      apps: { 'my-app': { triggers: [] } },
+      areas: [{ paths: ['infra/**'], maxTier: 'full-review' }],
+    });
     expect(r.ok && r.config.policy.apps).toEqual({ 'my-app': { triggers: [] } });
     expect(r.ok && r.config.apps['my-app']?.triggers).toEqual([]);
     expect(r.ok && r.config.policy.areas).toEqual([{ apps: null, paths: ['infra/**'], maxTier: 'full-review' }]);

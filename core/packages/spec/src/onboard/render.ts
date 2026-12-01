@@ -17,7 +17,7 @@ import {
   RepoSchema,
   WorkItemKeySchema,
 } from '@asf/api';
-import { type Document, parse, parseDocument } from 'yaml';
+import { isMap, isNode, isScalar, parse, parseDocument } from 'yaml';
 import { problem } from '../problems.js';
 import { V01_POLICY } from '../subset-table.js';
 import { validateFactory } from '../validate.js';
@@ -46,7 +46,8 @@ class HiddenText extends Error {}
  */
 export function codeSpan(raw: string): string {
   const masked = mask(raw);
-  if (findHiddenText(masked).some((h) => h.kind !== 'html-comment' && h.kind !== 'markdown-comment')) {
+  // Scan before and after the mask: the mask must not be what hides a character from the scan.
+  if (findHiddenText(raw).length > 0 || findHiddenText(masked).length > 0) {
     throw new HiddenText();
   }
   const text = masked.replace(CONTROL, ' ');
@@ -92,13 +93,66 @@ function reportMarkdown(i: { app: string; repoUrl: string; key: string; level: 1
   return lines.join('\n');
 }
 
-/** Adds `spec.apps.<app>` = `value` to a YAML document, keeping its comments and layout. */
-function addApp(text: string, app: string, value: unknown): { doc: Document; exists: boolean } | null {
+/**
+ * Adds `spec.apps.<app>: <flow>` to a YAML text. The entry is inserted as text, so every other
+ * byte (comments, quoting, flow layout) stays as the person wrote it and the pull request's diff
+ * is the new line only. Null when the layout is one this does not handle (then the document is
+ * re-serialised). Either way `addsExactlyOneApp` checks the result.
+ */
+function insertEntry(text: string, app: string, flow: string): string | null {
+  const doc = parseDocument(text, { uniqueKeys: true, strict: true });
+  const spec = doc.get('spec', true);
+  if (!isMap(spec) || spec.flow) return null;
+  const apps = spec.get('apps', true);
+  const lineEnd = (at: number) => {
+    const nl = text.indexOf('\n', at);
+    return nl < 0 ? { at: text.length, prefix: '\n' } : { at: nl + 1, prefix: '' };
+  };
+  const indentOf = (offset: number): string | null => {
+    const lineStart = text.lastIndexOf('\n', offset - 1) + 1;
+    const indent = text.slice(lineStart, offset);
+    return /^ *$/.test(indent) ? indent : null;
+  };
+  const insert = (at: number, s: string) => `${text.slice(0, at)}${s}${text.slice(at)}`;
+  if (apps === undefined) {
+    // No apps block: add one after spec's last entry, indented as spec's entries are.
+    const first = spec.items[0];
+    const last = spec.items.at(-1);
+    const keyStart = isScalar(first?.key) ? first.key.range?.[0] : undefined;
+    const end = last && isNode(last.value) ? last.value.range?.[1] : undefined;
+    const indent = keyStart === undefined ? null : indentOf(keyStart);
+    if (indent === null || end === undefined) return null;
+    const { at, prefix } = lineEnd(end);
+    return insert(at, `${prefix}${indent}apps:\n${indent}  ${app}: ${flow}\n`);
+  }
+  if (!isMap(apps)) return null;
+  const last = apps.items.at(-1);
+  if (apps.flow) {
+    if (!last) {
+      const open = apps.range?.[0];
+      return open === undefined || text[open] !== '{' ? null : insert(open + 1, ` ${app}: ${flow} `);
+    }
+    const end = isNode(last.value) ? last.value.range?.[1] : undefined;
+    return end === undefined ? null : insert(end, `, ${app}: ${flow}`);
+  }
+  const first = apps.items[0];
+  const keyStart = isScalar(first?.key) ? first.key.range?.[0] : undefined;
+  const end = last && isNode(last.value) ? last.value.range?.[1] : undefined;
+  const indent = keyStart === undefined ? null : indentOf(keyStart);
+  if (indent === null || end === undefined) return null;
+  const { at, prefix } = lineEnd(end);
+  return insert(at, `${prefix}${indent}${app}: ${flow}\n`);
+}
+
+/** Adds `spec.apps.<app>` (a flow mapping given as text) to a YAML document. */
+function addApp(text: string, app: string, flow: string): { text: string; exists: boolean } | null {
   const doc = parseDocument(text, { uniqueKeys: true, strict: true });
   if (doc.errors.length > 0) return null;
-  const exists = doc.hasIn(['spec', 'apps', app]);
-  if (!exists) doc.setIn(['spec', 'apps', app], doc.createNode(value));
-  return { doc, exists };
+  if (doc.hasIn(['spec', 'apps', app])) return { text, exists: true };
+  const inserted = insertEntry(text, app, flow);
+  if (inserted !== null) return { text: inserted, exists: false };
+  doc.setIn(['spec', 'apps', app], parse(flow));
+  return { text: doc.toString(), exists: false };
 }
 
 /** Before and after are the same documents except `spec.apps.<app>`, which only `after` has. */
@@ -169,8 +223,10 @@ export function renderOnboarding(i: OnboardingRender): OnboardingResult {
   if (factoryBefore === null || policyBefore === null) {
     return refuse('onboard.base-invalid', FACTORY_YAML, 'the control repo files are not UTF-8', 'Fix them first.');
   }
-  const factory = addApp(factoryBefore, i.app, { repo: repoUrl });
-  const policy = addApp(policyBefore, i.app, { triggers: [...LEVEL_TRIGGERS[i.level]] });
+  // Flow text from validated parts only: a DNS-label name, GitHub owner and repo characters, and
+  // the fixed trigger list of the level.
+  const factory = addApp(factoryBefore, i.app, `{ repo: ${repoUrl} }`);
+  const policy = addApp(policyBefore, i.app, `{ triggers: [${LEVEL_TRIGGERS[i.level].join(', ')}] }`);
   if (!factory || !policy) {
     return refuse('onboard.base-invalid', FACTORY_YAML, 'the control repo files do not parse', 'Fix them first.');
   }
@@ -182,8 +238,8 @@ export function renderOnboarding(i: OnboardingRender): OnboardingResult {
       'Choose another name.',
     );
   }
-  const factoryAfter = factory.doc.toString();
-  const policyAfter = policy.doc.toString();
+  const factoryAfter = factory.text;
+  const policyAfter = policy.text;
 
   let markdown: string;
   try {

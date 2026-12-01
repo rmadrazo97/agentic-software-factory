@@ -195,37 +195,103 @@ describe('loadPack executes nothing (plan-v0.3 §3.5)', () => {
 describe('loadPack refuses a malformed pack (invariant 24: invalid)', () => {
   it.each([
     ['no pack.yaml', { 'pack.yaml': null }, 'pack.missing-file'],
-    ['a pack named otherwise', { 'pack.yaml': packText()['pack.yaml']?.replace('name: core', 'name: kit') ?? '' }, 'unsupported-in-v0.1'],
+    [
+      'a pack named otherwise',
+      { 'pack.yaml': packText()['pack.yaml']?.replace('name: core', 'name: kit') ?? '' },
+      'unsupported-in-v0.1',
+    ],
     ['no implementer', { 'agents/implementer.md': null }, 'pack.missing-file'],
-    ['an agent with tools', { 'agents/implementer.md': `---\n${stringify({ apiVersion: 'asf.dev/v1alpha1', kind: 'Agent', metadata: { name: 'implementer' }, spec: { tools: ['shell'] } })}---\nCard.\n` }, 'pack.agent-tools'],
-    ['an agent that extends', { 'agents/implementer.md': `---\n${stringify({ apiVersion: 'asf.dev/v1alpha1', kind: 'Agent', metadata: { name: 'implementer' }, spec: { extends: 'core:x' } })}---\nCard.\n` }, 'resolve.pack-extends'],
+    [
+      'an agent with tools',
+      {
+        'agents/implementer.md': `---\n${stringify({ apiVersion: 'asf.dev/v1alpha1', kind: 'Agent', metadata: { name: 'implementer' }, spec: { tools: ['shell'] } })}---\nCard.\n`,
+      },
+      'pack.agent-tools',
+    ],
+    [
+      'an agent that extends',
+      {
+        'agents/implementer.md': `---\n${stringify({ apiVersion: 'asf.dev/v1alpha1', kind: 'Agent', metadata: { name: 'implementer' }, spec: { extends: 'core:x' } })}---\nCard.\n`,
+      },
+      'resolve.pack-extends',
+    ],
     ['a missing skill', { 'skills/interview/SKILL.md': null }, 'pack.missing-file'],
     ['a skill named otherwise', { 'skills/spec/SKILL.md': skill('specs') }, 'pack.name-mismatch'],
-    ['a skill frontmatter key too many', { 'skills/spec/SKILL.md': '---\nname: spec\ndescription: x\nallowed-tools: Bash\n---\nBody.\n' }, 'pack.frontmatter'],
+    [
+      'a skill frontmatter key too many',
+      { 'skills/spec/SKILL.md': '---\nname: spec\ndescription: x\nallowed-tools: Bash\n---\nBody.\n' },
+      'pack.frontmatter',
+    ],
     ['a skill with no body', { 'skills/spec/SKILL.md': skill('spec', '\n\n') }, 'pack.empty'],
     ['a missing kit part', { 'kit/onboard.md': null }, 'pack.missing-file'],
     ['an empty kit part', { 'kit/run.md': '\n\n' }, 'pack.empty'],
     ['no triage stdin template', { 'kit/triage-stdin.txt': null }, 'pack.missing-file'],
     ['a template with no placeholder', { 'kit/triage-stdin.txt': 'Request:\n' }, 'pack.triage-stdin'],
     ['a template with two placeholders', { 'kit/triage-stdin.txt': '{{request}}\n{{request}}' }, 'pack.triage-stdin'],
-    ['text after the placeholder', { 'kit/triage-stdin.txt': 'Request:\n{{request}}\n----- END -----\n' }, 'pack.triage-stdin'],
+    [
+      'text after the placeholder',
+      { 'kit/triage-stdin.txt': 'Request:\n{{request}}\n----- END -----\n' },
+      'pack.triage-stdin',
+    ],
     ['a newline after the placeholder', { 'kit/triage-stdin.txt': 'Request:\n{{request}}\n' }, 'pack.triage-stdin'],
     ['only a placeholder', { 'kit/triage-stdin.txt': '{{request}}' }, 'pack.triage-stdin'],
-    ['a stdin key too many', { 'kit/stdin.yaml': 'build: a\nfix: b\nverify: c\nspec: d\nonboard: e\ntriage: f\n' }, 'pack.stdin'],
+    [
+      'a stdin key too many',
+      { 'kit/stdin.yaml': 'build: a\nfix: b\nverify: c\nspec: d\nonboard: e\ntriage: f\n' },
+      'pack.stdin',
+    ],
     ['a stdin key missing', { 'kit/stdin.yaml': 'build: a\nfix: b\nverify: c\nspec: d\n' }, 'pack.stdin'],
-    ['a two-line stdin sentence', { 'kit/stdin.yaml': 'build: a\nfix: b\nverify: c\nspec: d\nonboard: "e\\nf"\n' }, 'pack.stdin'],
+    [
+      'a two-line stdin sentence',
+      { 'kit/stdin.yaml': 'build: a\nfix: b\nverify: c\nspec: d\nonboard: "e\\nf"\n' },
+      'pack.stdin',
+    ],
     ['a zero-width character in kit text', { 'kit/run.md': 'Run​ kit.\n' }, 'pack.hidden-text'],
-    ['a bidi control in a skill', { 'skills/verify/SKILL.md': skill('verify', 'Body ‮ reversed.\n') }, 'pack.hidden-text'],
-    ['an HTML comment in a skill', { 'skills/verify/SKILL.md': skill('verify', 'Body <!-- hidden --> text.\n') }, 'pack.hidden-text'],
+    [
+      'a bidi control in a skill',
+      { 'skills/verify/SKILL.md': skill('verify', 'Body ‮ reversed.\n') },
+      'pack.hidden-text',
+    ],
+    [
+      'an HTML comment in a skill',
+      { 'skills/verify/SKILL.md': skill('verify', 'Body <!-- hidden --> text.\n') },
+      'pack.hidden-text',
+    ],
     ['a carriage return in kit text', { 'kit/fix.md': 'Fix\r\nkit.\n' }, 'pack.control-char'],
     ['kit text over the size cap', { 'kit/change.md': `${'x'.repeat(17 * 1024)}\n` }, 'pack.too-large'],
     ['bytes that are not UTF-8', { 'kit/session.md': Buffer.from([0xff, 0xfe, 0x41]) }, 'pack.encoding'],
-    ['no onboarding scripts', { 'skills/onboard/scripts/detect': null, 'skills/onboard/scripts/baseline': null }, 'pack.scripts'],
+    [
+      'no onboarding scripts',
+      { 'skills/onboard/scripts/detect': null, 'skills/onboard/scripts/baseline': null },
+      'pack.scripts',
+    ],
     ['a script path with a space', { 'skills/onboard/scripts/a b': 'echo\n' }, 'pack.script-path'],
     ['a script path with a dot segment', { 'skills/onboard/scripts/../x': 'echo\n' }, 'pack.script-path'],
     ['a zero-width character in a script', { 'skills/onboard/scripts/detect': 'echo​ hi\n' }, 'pack.hidden-text'],
-    ['a pack policy the PoC cannot enforce', { 'policies/strict.yaml': stringify({ apiVersion: 'asf.dev/v1alpha1', kind: 'Policy', metadata: { name: 'strict' }, spec: { ceilings: { egress: 'none' } } }) }, 'unsupported-in-v0.1'],
-    ['a pack policy whose name is not its file', { 'policies/strict.yaml': stringify({ apiVersion: 'asf.dev/v1alpha1', kind: 'Policy', metadata: { name: 'other' }, spec: {} }) }, 'resolve.name-mismatch'],
+    [
+      'a pack policy the PoC cannot enforce',
+      {
+        'policies/strict.yaml': stringify({
+          apiVersion: 'asf.dev/v1alpha1',
+          kind: 'Policy',
+          metadata: { name: 'strict' },
+          spec: { ceilings: { egress: 'none' } },
+        }),
+      },
+      'unsupported-in-v0.1',
+    ],
+    [
+      'a pack policy whose name is not its file',
+      {
+        'policies/strict.yaml': stringify({
+          apiVersion: 'asf.dev/v1alpha1',
+          kind: 'Policy',
+          metadata: { name: 'other' },
+          spec: {},
+        }),
+      },
+      'resolve.name-mismatch',
+    ],
   ] as const)('%s', (_name, edit, rule) => {
     expect(rulesOf(edit as Record<string, string | Buffer | null>)).toContain(rule);
   });

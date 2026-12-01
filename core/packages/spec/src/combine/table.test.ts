@@ -40,8 +40,18 @@ describe('the combine table: one test per row', () => {
 
   it('areas: union of entries; the same entry keeps the most reviewed maxTier', () => {
     const out = both(
-      { areas: [{ paths: ['db/**'], maxTier: 'approve-merge' }, { apps: ['web'], paths: ['ui/**'] }] },
-      { areas: [{ paths: ['db/**'], maxTier: 'full-review' }, { paths: ['infra/**'], maxTier: 'full-review' }] },
+      {
+        areas: [
+          { paths: ['db/**'], maxTier: 'approve-merge' },
+          { apps: ['web'], paths: ['ui/**'] },
+        ],
+      },
+      {
+        areas: [
+          { paths: ['db/**'], maxTier: 'full-review' },
+          { paths: ['infra/**'], maxTier: 'full-review' },
+        ],
+      },
     );
     expect(out.areas).toEqual([
       { paths: ['db/**'], maxTier: 'full-review' },
@@ -52,7 +62,12 @@ describe('the combine table: one test per row', () => {
 
   it('mergeTiers.*.paths and autoMerge.apps intersect', () => {
     const out = both(
-      { mergeTiers: { autoMerge: { apps: ['web', 'api'], paths: ['docs/**', 'ui/**'] }, approveMerge: { paths: ['a', 'b'] } } },
+      {
+        mergeTiers: {
+          autoMerge: { apps: ['web', 'api'], paths: ['docs/**', 'ui/**'] },
+          approveMerge: { paths: ['a', 'b'] },
+        },
+      },
       { mergeTiers: { autoMerge: { apps: ['web'], paths: ['docs/**'] }, approveMerge: { paths: ['b'] } } },
     );
     expect(out.mergeTiers).toEqual({
@@ -70,9 +85,9 @@ describe('the combine table: one test per row', () => {
   });
 
   it('packs.allow intersects', () => {
-    expect(both({ packs: { allow: ['https://a/', 'https://b/'] } }, { packs: { allow: ['https://b/'] } }).packs).toEqual(
-      { allow: ['https://b/'] },
-    );
+    expect(
+      both({ packs: { allow: ['https://a/', 'https://b/'] } }, { packs: { allow: ['https://b/'] } }).packs,
+    ).toEqual({ allow: ['https://b/'] });
   });
 
   it('mergeTiers.*.require union', () => {
@@ -90,11 +105,25 @@ describe('the combine table: one test per row', () => {
     const out = both(
       {
         mergeTiers: { autoMerge: { maxLines: 50 }, approveMerge: { maxLines: 300 } },
-        ceilings: { maxTurns: 80, maxBudgetUsd: 5, timeoutMinutes: 30, maxOpenPRs: 3, maxRaisedPerDay: 2, maxOpenRaised: 9 },
+        ceilings: {
+          maxTurns: 80,
+          maxBudgetUsd: 5,
+          timeoutMinutes: 30,
+          maxOpenPRs: 3,
+          maxRaisedPerDay: 2,
+          maxOpenRaised: 9,
+        },
       },
       {
         mergeTiers: { autoMerge: { maxLines: 80 }, approveMerge: { maxLines: 200 } },
-        ceilings: { maxTurns: 60, maxBudgetUsd: 8, timeoutMinutes: 45, maxOpenPRs: 5, maxRaisedPerDay: 0, maxOpenRaised: 3 },
+        ceilings: {
+          maxTurns: 60,
+          maxBudgetUsd: 8,
+          timeoutMinutes: 45,
+          maxOpenPRs: 5,
+          maxRaisedPerDay: 0,
+          maxOpenRaised: 3,
+        },
       },
     );
     expect(out.mergeTiers).toEqual({ autoMerge: { maxLines: 50 }, approveMerge: { maxLines: 200 } });
@@ -124,7 +153,8 @@ describe('the combine table: one test per row', () => {
 
   it('dataBoundaries.deny union', () => {
     expect(
-      both({ dataBoundaries: { deny: ['.env*'] } }, { dataBoundaries: { deny: ['secrets/**', '.env*'] } }).dataBoundaries,
+      both({ dataBoundaries: { deny: ['.env*'] } }, { dataBoundaries: { deny: ['secrets/**', '.env*'] } })
+        .dataBoundaries,
     ).toEqual({ deny: ['.env*', 'secrets/**'] });
   });
 
@@ -144,9 +174,15 @@ describe('the combine table: one test per row', () => {
 
   it('no field uses max: combining is never looser than either side', () => {
     const a: PolicySpec = { ceilings: { maxTurns: 10, egress: 'none' }, mergeTiers: { approveMerge: { maxLines: 5 } } };
-    const b: PolicySpec = { ceilings: { maxTurns: 99, egress: 'open' }, mergeTiers: { approveMerge: { maxLines: 999 } } };
+    const b: PolicySpec = {
+      ceilings: { maxTurns: 99, egress: 'open' },
+      mergeTiers: { approveMerge: { maxLines: 999 } },
+    };
     expect(both(a, b)).toEqual(both(b, a));
-    expect(both(a, b)).toEqual({ ceilings: { maxTurns: 10, egress: 'none' }, mergeTiers: { approveMerge: { maxLines: 5 } } });
+    expect(both(a, b)).toEqual({
+      ceilings: { maxTurns: 10, egress: 'none' },
+      mergeTiers: { approveMerge: { maxLines: 5 } },
+    });
   });
 });
 
@@ -159,9 +195,9 @@ describe('the floor rule: pack policies only tighten (invariant 25)', () => {
       isolation: 'container',
     });
     // Pack: isolation container has no effect unless a local policy also sets it (the spec's example).
-    expect(combine({ builtIn, local: [], packs: [{ ceilings: { isolation: 'container', egress: 'open' } }] }).ceilings).toEqual(
-      { egress: 'package-mirrors', isolation: 'vm' },
-    );
+    expect(
+      combine({ builtIn, local: [], packs: [{ ceilings: { isolation: 'container', egress: 'open' } }] }).ceilings,
+    ).toEqual({ egress: 'package-mirrors', isolation: 'vm' });
     // Pack: a tighter egress applies.
     expect(combine({ builtIn, local: [], packs: [{ ceilings: { egress: 'none' } }] }).ceilings?.egress).toBe('none');
   });
@@ -185,7 +221,10 @@ describe('the floor rule: pack policies only tighten (invariant 25)', () => {
   it('a pack cannot add readers, credentials or a level the base does not set', () => {
     const out = withPack(
       { apps: { web: { triggers: ['request'] } } },
-      { apps: { web: { triggers: ['request', 'backlog'], readers: ['*'], credentials: ['prod-db'] } }, levels: { ship: ['*'] } },
+      {
+        apps: { web: { triggers: ['request', 'backlog'], readers: ['*'], credentials: ['prod-db'] } },
+        levels: { ship: ['*'] },
+      },
     );
     expect(out.apps).toEqual({ web: { triggers: ['request'] } });
     expect(out.levels).toBeUndefined();
