@@ -87,7 +87,10 @@ describe('renderOnboarding: the control-repo pull request', () => {
 
   it.each([
     ['block style', (t: string) => t.replace('my-app: { repo: . }', 'my-app:\n      repo: .')],
-    ['a flow apps map', (t: string) => t.replace('  apps:\n    my-app: { repo: . }', '  apps: { my-app: { repo: . } }')],
+    [
+      'a flow apps map',
+      (t: string) => t.replace('  apps:\n    my-app: { repo: . }', '  apps: { my-app: { repo: . } }'),
+    ],
   ])('inserts the entry into %s and adds one line or less', (_name, edit) => {
     const factoryYaml = Buffer.from(edit(FACTORY.toString()));
     const files = rendered({ factoryYaml });

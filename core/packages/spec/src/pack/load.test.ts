@@ -8,7 +8,7 @@ import { STEP_KINDS } from '@asf/api';
 import { describe, expect, it } from 'vitest';
 import { stringify } from 'yaml';
 import { SPEC_DIR } from '../testing/tree-files.js';
-import { loadPack } from './load.js';
+import { loadPack, loadPackOrThrow, PackLoadError } from './load.js';
 
 const LOCK: LockedPack = {
   alias: 'core',
@@ -121,6 +121,14 @@ describe('loadPack: a valid tree', () => {
   it('a local folder (no lock) has no source', () => {
     const local = loadPack({ files: files(), lock: null });
     expect(local.ok && local.pack.source).toBeNull();
+  });
+
+  it('loadPackOrThrow takes an origin (the PackSource shape) and throws PackLoadError to refuse', () => {
+    const origin = { commit: LOCK.commit, contentHash: LOCK.contentHash };
+    const present = new Map([...files()].filter((e): e is [string, Buffer] => e[1] !== null));
+    expect(loadPackOrThrow({ files: present, origin }).source).toEqual(origin);
+    present.delete('kit/run.md');
+    expect(() => loadPackOrThrow({ files: present, origin })).toThrow(PackLoadError);
   });
 
   it('a commit ref gives a commit version', () => {

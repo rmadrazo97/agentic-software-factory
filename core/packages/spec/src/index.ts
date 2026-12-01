@@ -11,7 +11,7 @@ export { checkModelMap, loadModelMap, MODELS_FILE } from './model-map.js';
 export type { OnboardingResult } from './onboard/render.js';
 export { LEVEL_TRIGGERS, renderOnboarding } from './onboard/render.js';
 export type { LoadPackInput, PackLoadResult } from './pack/load.js';
-export { loadPack } from './pack/load.js';
+export { loadPack, loadPackOrThrow, PackLoadError } from './pack/load.js';
 export { PackTreeError, treeHash } from './pack/tree-hash.js';
 export { MAX_FILE_BYTES } from './parse.js';
 export type { SpecNotice } from './problems.js';

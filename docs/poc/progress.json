@@ -74,7 +74,8 @@
       "id": "V3-2",
       "name": "Spec and packs",
       "wave": "B",
-      "status": "in-progress"
+      "status": "done",
+      "tests": 377
     },
     {
       "id": "V3-3",
@@ -170,7 +171,7 @@
       "id": "V3-16",
       "name": "Setup",
       "wave": "C",
-      "status": "todo"
+      "status": "in-progress"
     },
     {
       "id": "R3",

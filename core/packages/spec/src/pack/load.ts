@@ -8,8 +8,8 @@
 //
 // Any problem refuses the whole pack (the caller keeps the last valid version: `PackRefused
 // ('invalid')`). The tree hash is the caller's check (`treeHash` over `git ls-tree` entries).
-import type { CorePack, LockedPack, PackFile, PolicySpec, SpecProblem, StepKind } from '@asf/api';
-import { findHiddenText, TRIAGE_STDIN_PLACEHOLDER } from '@asf/api';
+import type { CorePack, LockedPack, PackFile, PackOrigin, PolicySpec, SpecProblem, StepKind } from '@asf/api';
+import { findHiddenText, formatSpecProblem, TRIAGE_STDIN_PLACEHOLDER } from '@asf/api';
 import { policySpecOf } from '../combine.js';
 import type { Agent } from '../generated/agent.js';
 import type { Policy } from '../generated/policy.js';
@@ -44,7 +44,9 @@ export interface LoadPackInput {
   /** The pack tree's files by pack-relative path (`pack.yaml` at the root); null marks an absent file. */
   files: ReadonlyMap<string, Buffer | null>;
   /** The lock entry the tree was fetched for: `source` and `version`. Null: a local folder (tests). */
-  lock: LockedPack | null;
+  lock?: LockedPack | null;
+  /** Instead of `lock`: the commit and hash only (the version is then the commit's). */
+  origin?: PackOrigin | null;
 }
 
 export type PackLoadResult =
@@ -262,9 +264,15 @@ function readScripts(r: Reader, paths: readonly string[]): PackFile[] | null {
   return out.length === rels.length ? out : null;
 }
 
-function versionOf(lock: LockedPack | null): string {
-  if (!lock) return '0.0.0-local';
-  return lock.ref.startsWith('v') ? lock.ref.slice(1) : `0.0.0+${lock.commit.slice(0, 12)}`;
+function originOf(i: LoadPackInput): PackOrigin | null {
+  if (i.lock) return { commit: i.lock.commit, contentHash: i.lock.contentHash };
+  return i.origin ? { commit: i.origin.commit, contentHash: i.origin.contentHash } : null;
+}
+
+function versionOf(i: LoadPackInput): string {
+  if (i.lock?.ref.startsWith('v')) return i.lock.ref.slice(1);
+  const origin = originOf(i);
+  return origin ? `0.0.0+${origin.commit.slice(0, 12)}` : '0.0.0-local';
 }
 
 /** Builds the `CorePack` from the pack tree's files. Reads text only; executes nothing. */
@@ -342,7 +350,7 @@ export function loadPack(i: LoadPackInput): PackLoadResult {
 
   const pack: CorePack = {
     name: 'core',
-    version: versionOf(i.lock),
+    version: versionOf(i),
     agents: { implementer: Object.freeze({ name: 'core:implementer', card: `${card}\n` }) },
     skills: Object.freeze({
       triage: skill('triage'),
@@ -357,10 +365,29 @@ export function loadPack(i: LoadPackInput): PackLoadResult {
     triageStdin: (maskedRequest: string): string => triagePrefix + maskedRequest,
     sessionKitText: compose(PACK_SESSION_COMPOSITION),
     onboardScripts: Object.freeze(scripts),
-    source: i.lock ? Object.freeze({ commit: i.lock.commit, contentHash: i.lock.contentHash }) : null,
+    source: ((o) => (o ? Object.freeze(o) : null))(originOf(i)),
   };
   const policies = new Map(
     [...tree.policies].map(([name, m]) => [name, structuredClone(policySpecOf(m.parsed.value as Policy))]),
   );
   return { ok: true, pack: Object.freeze(pack), policies };
+}
+
+/** `loadPack` refused the files (the caller's `PackRefused('invalid')`). */
+export class PackLoadError extends Error {
+  override readonly name = 'PackLoadError';
+  constructor(readonly problems: readonly SpecProblem[]) {
+    super(`pack refused: ${problems.slice(0, 3).map(formatSpecProblem).join('; ')}`);
+  }
+}
+
+/**
+ * `loadPack` in the shape the service's `PackSource` takes (`PackLoader`): the pack, or a thrown
+ * `PackLoadError`. Its `source` is `origin`. The pack's policies are not returned here: listing a
+ * `core:` policy is refused by `SpecApi.load` until the service applies them (`loadWithPack`).
+ */
+export function loadPackOrThrow(i: { files: ReadonlyMap<string, Buffer>; origin: PackOrigin }): CorePack {
+  const r = loadPack({ files: i.files, origin: i.origin });
+  if (!r.ok) throw new PackLoadError(r.problems);
+  return r.pack;
 }
