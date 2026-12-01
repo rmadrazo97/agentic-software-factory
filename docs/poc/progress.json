@@ -103,7 +103,8 @@
       "id": "V4-7",
       "name": "Digest",
       "wave": "B",
-      "status": "in-progress"
+      "status": "done",
+      "tests": 23
     },
     {
       "id": "V4-8",
