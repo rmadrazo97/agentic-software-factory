@@ -119,7 +119,8 @@ describe.skipIf(!hasDatabase)('(bz, cb) the install', () => {
       const r = (await w.events()).filter((e) => e.event === 'operator.access');
       return r.length >= 2 ? r : null;
     });
-    expect(rows.map((r) => (r.data as { kind: string }).kind)).toEqual(['open', 'close']);
+    // Each connection is one row; the two may land in either order (the digest pairs them).
+    expect(rows.map((r) => (r.data as { kind: string }).kind).sort()).toEqual(['close', 'open']);
     expect(rows.every((r) => r.actor === 'service')).toBe(true);
     const digest = await w.client.digest({});
     expect(digest.operatorSessions).toHaveLength(1);

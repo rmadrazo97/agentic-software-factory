@@ -1,5 +1,5 @@
 {
-  "updated": "2026-12-01 15:30 UTC",
+  "updated": "2026-12-01 15:43 UTC",
   "current_rung": "v0.8",
   "rungs": [
     {
@@ -940,8 +940,8 @@
       "detail": "Connecting every v0.8 module in the service, applying the wave B requests, and running all scenarios v0.1-v0.8 on both routes."
     },
     {
-      "what": "v1.x wave 1 contracts (ahead)",
-      "detail": "Merging the 11 early-built v1.x modules on top of v0.8 and applying the resolved contract design, in a separate copy."
+      "what": "v1.x waves 2-3 contracts (ahead)",
+      "detail": "Wave 1 contracts done (11 modules on v0.8, all off by default). Now applying waves 2-3: chat, curator, security, multi-app, new-product, shadowing, Presidio; Docker image fix."
     }
   ],
   "next": [

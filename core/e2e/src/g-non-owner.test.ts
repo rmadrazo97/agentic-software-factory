@@ -28,7 +28,8 @@ describe.skipIf(!hasDatabase)('(g) non-owner request', () => {
     const events = await w.events();
     expect(events.filter((e) => e.event === 'item.created')).toEqual([]);
     expect(events.filter((e) => e.event === 'request.refused').map((e) => e.data)).toEqual([
-      { requesterId: 1001, check: 'repo-not-owned' },
+      // v0.8 (call 4): the owner's opaque ID, never the forge ID.
+      { requesterId: (await w.store.personId(OWNER.id)).id, check: 'repo-not-owned' },
     ]);
   }, 60_000);
 

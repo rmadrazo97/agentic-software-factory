@@ -687,5 +687,4 @@ describe.skipIf(!baseUrl)('event items (3.6, decision 50; request V8-4 §1)', ()
       ).rejects.toThrow(/accepted by no person/);
     });
   });
-
 });

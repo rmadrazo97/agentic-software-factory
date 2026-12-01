@@ -161,8 +161,10 @@ describe.skipIf(!hasDatabase)('v0.4 export', () => {
       c.query('SELECT export_cursor::int AS cursor, (SELECT max(id)::int FROM run_log) AS max FROM factory_state'),
     );
     expect(state.rows[0].cursor).toBe(state.rows[0].max);
-    // Export off creates no opaque ID either.
-    expect((await withAdmin(w.db.name, (c) => c.query('SELECT count(*)::int AS n FROM person_ids'))).rows[0].n).toBe(0);
+    // Export off creates no opaque ID either: the only link is the configured owner's, made at start
+    // for the stored actor (v0.8, call 4), never by the exporter.
+    const ids = await withAdmin(w.db.name, (c) => c.query('SELECT forge_id::int AS id FROM person_ids'));
+    expect(ids.rows.map((r) => r.id)).toEqual([OWNER.id]);
     const s = await w.client.status({});
     if (s.kind !== 'factory') throw new Error('status answered without the factory');
     expect(s.health.export).toEqual({ on: false, backlog: 0, oldestAgeSeconds: null });

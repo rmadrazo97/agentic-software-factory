@@ -52,7 +52,9 @@ describe.skipIf(!hasDatabase)('(ca) value', () => {
     const baseline = (await w.forge.listOpenPRs(w.repo)).find((p) => p.headRef === 'factory/value/baseline');
     expect(baseline).toBeTruthy();
     expect([...(baseline?.files ?? [])].sort()).toEqual(['.factory/value/baseline.csv', '.factory/value/criteria.md']);
-    expect((await w.events()).some((e) => e.event === 'run.created' && JSON.stringify(e).includes('value'))).toBe(false);
+    expect((await w.events()).some((e) => e.event === 'run.created' && JSON.stringify(e).includes('value'))).toBe(
+      false,
+    );
     const merges = w.forge.merges.length;
     for (let i = 0; i < 3; i += 1) await w.tick();
     expect(w.forge.merges.length).toBe(merges);

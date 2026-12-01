@@ -130,7 +130,7 @@ describe('launch migration file', () => {
     expect(text.match(/^\s*--[\s-]*up\s+migration/gim)).toHaveLength(1);
     expect(text).not.toMatch(/^\s*--[\s-]*down\s+migration/im);
   });
-  it('sorts after every earlier migration; only V8-14\'s `items_out` follows it', () => {
+  it("sorts after every earlier migration; only V8-14's `items_out` follows it", () => {
     const files = migrationFiles();
     expect(files.slice(files.indexOf(`${MIGRATION}.sql`) + 1)).toEqual(['20261207000000001_items_out.sql']);
   });

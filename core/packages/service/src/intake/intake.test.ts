@@ -145,7 +145,8 @@ describe.skipIf(!hasDatabase)('intake: request (invariants 1 and 6)', () => {
     expect(await w.db.store.listWorkItems({})).toHaveLength(before.length);
     expect((await logEvents(w.db.store)).at(-1)).toMatchObject({
       event: 'request.refused',
-      data: { check: 'repo-not-owned', requesterId: OWNER.id },
+      // v0.8 (call 4): the owner's opaque ID, never the forge ID.
+      data: { check: 'repo-not-owned', requesterId: (await w.db.store.personId(OWNER.id)).id },
     });
   });
 

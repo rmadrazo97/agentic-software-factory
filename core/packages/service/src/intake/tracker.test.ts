@@ -263,7 +263,10 @@ describe.skipIf(!hasDatabase)('intake with the tracker door (v0.8 3.2)', () => {
     expect(r.opened).toHaveLength(1);
     const key = r.opened[0] as string;
     const item = await w.db.store.getWorkItemByKey(key);
-    expect(item).toMatchObject({ eventKind: 'ci-failure', state: 'triaged', requesterId: null });
+    // V8-14 (request V8-4 §1): its service-built brief queues `sre`'s run at once; nobody accepts it.
+    expect(item).toMatchObject({ eventKind: 'ci-failure', state: 'queued', requesterId: null });
+    const run = item ? await w.db.store.getActiveRun(item.id) : null;
+    expect(run).toMatchObject({ trigger: 'ci-failure', lane: 'maintenance', agent: 'core:sre' });
     expect(JSON.stringify(w.tracker.written)).not.toContain(CANARY);
     expect(await everything(w.pg)).not.toContain(CANARY);
     // Triage never runs on it; the owner cannot accept it; no brief row offers it.
