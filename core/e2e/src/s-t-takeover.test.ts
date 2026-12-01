@@ -62,7 +62,8 @@ describe.skipIf(!hasDatabase)('(s), (t) the takeover check of factory start', ()
     const a = await killedRun(w, 'Tidy the agents file');
     const ra = await p.start(w, [a.key, '--agent', 'claude']);
     expect(ra.code).toBe(3);
-    expect(ra.stdout).toMatch(/^ {2}AGENTS\.md {2}instruction$/m);
+    // Printed once, by the CLI (the launcher returns the hits and prints none itself: V2-8, V2-3).
+    expect(ra.stdout.match(/^ {2}AGENTS\.md {2}instruction$/gm)).toHaveLength(1);
     expect(ra.stdout).toContain(a.run.headSha);
     expect(ra.stderr).toContain('--reviewed');
     // The default edit is not a hit: only the instruction file is listed.

@@ -135,7 +135,9 @@ export function buildProgram(deps: CliDeps, setResult: (code: ExitCode) => void)
 
   program
     .command('needs-you')
-    .description('Briefs to accept, run pull requests by tier, failed runs, session reviews, your own session rows and lane')
+    .description(
+      'Briefs to accept, run pull requests by tier, failed runs, session reviews, your own session rows and lane',
+    )
     .option('--app <name>', 'only this app')
     .option('--json', 'print the answer as JSON')
     .action(run(async (o: { app?: string; json?: boolean }) => needsYouCommand(deps, (await api()).client, o)));

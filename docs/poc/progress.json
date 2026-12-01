@@ -116,7 +116,8 @@
       "id": "V2-9",
       "name": "Wiring and e2e",
       "wave": "C",
-      "status": "in-progress"
+      "status": "done",
+      "tests": 30
     },
     {
       "id": "V2-10",
@@ -128,7 +129,7 @@
       "id": "R2",
       "name": "Code review and fixes",
       "wave": "D",
-      "status": "todo"
+      "status": "in-progress"
     },
     {
       "id": "M2",
