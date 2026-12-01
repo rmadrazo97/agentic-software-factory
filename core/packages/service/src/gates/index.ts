@@ -12,6 +12,18 @@ export {
 export { CODEOWNERS_FIX, CODEOWNERS_PATHS, checkCodeowners, pickCodeowners } from './codeowners.js';
 export { CI_CHECK_NAME, CI_CHECK_TTL_MS, createGates, type GatesDeps } from './gates.js';
 export {
+  type GateRefusal,
+  gateFailure,
+  laneSandbox,
+  openEgressGate,
+  SANDBOX_GATE_RULES,
+  type SandboxGateCheck,
+  type SandboxGateResult,
+  type SandboxStartGateInput,
+  sandboxGateRefusals,
+  sandboxStartGate,
+} from './sandbox.js';
+export {
   areaCapHits,
   type CoverageFact,
   changedLines,

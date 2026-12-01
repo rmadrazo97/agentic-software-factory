@@ -198,8 +198,9 @@ describe('default deny and host allow-listing in the rendered config', () => {
       expect(verdict(open, 'sandbox', 'CONNECT', a).action, a).toBe('deny');
   });
 
-  it('the open guard regex matches what it should (RE2-compatible syntax, checked here with JS)', () => {
-    const re = new RegExp(OPEN_DENY_AUTHORITY);
+  it('the open guard regexes match what they should (RE2-compatible syntax, checked here with JS)', () => {
+    const guards = Object.values(OPEN_DENY_AUTHORITY).map((x) => new RegExp(x));
+    const re = { test: (a: string) => guards.some((g) => g.test(a)) };
     for (const a of [
       '1.2.3.4:443',
       '[::1]:443',
@@ -251,7 +252,8 @@ describe('default deny and host allow-listing in the rendered config', () => {
       'a.b.123:443',
       'printer.lan:443',
       '[::ffff:127.0.0.1]:443',
-      `${'a'.repeat(64)}.example:443`,
+      // Not probed: a label over 63 characters. The guard leaves length to DNS (a counted
+      // repetition would break Envoy's RE2 program-size limit), and such a name cannot resolve.
     ]) {
       const parts = splitAuthority(a, 0);
       const want =
@@ -403,14 +405,24 @@ describe('structural checks catch a widened config (inv-53)', () => {
     const openPlan = GOLDENS[2]?.[1] as EgressPlan;
     const openVhost = (c: EnvoyBootstrap) => vhosts(c, 'sandbox').find((v) => v.name === 'open');
     const a = JSON.parse(renderEnvoyJson(openPlan, OPTS)) as EnvoyBootstrap;
-    const allow = openVhost(a)?.routes[1];
+    const allow = openVhost(a)?.routes.find((x) => 'route' in x);
     if (!allow) throw new Error('fixture');
     allow.match = { connect_matcher: {} };
     expect(checkEnvoyConfig(a, openPlan).join('\n')).toMatch(/without the plain-name authority match/);
 
-    const b = JSON.parse(renderEnvoyJson(openPlan, OPTS)) as EnvoyBootstrap;
-    openVhost(b)?.routes.shift();
-    expect(checkEnvoyConfig(b, openPlan).join('\n')).toMatch(/without the local-name guard/);
+    for (const k of [0, 1, 2, 3]) {
+      const b = JSON.parse(renderEnvoyJson(openPlan, OPTS)) as EnvoyBootstrap;
+      openVhost(b)?.routes.splice(k, 1);
+      expect(checkEnvoyConfig(b, openPlan).join('\n'), `guard ${k}`).toMatch(/without the local-name guard/);
+    }
+
+    const d = JSON.parse(renderEnvoyJson(openPlan, OPTS)) as EnvoyBootstrap;
+    const g = openVhost(d)?.routes[0]?.match.headers?.[0];
+    if (!g) throw new Error('fixture');
+    g.string_match = { safe_regex: { regex: '^$' } };
+    const p = checkEnvoyConfig(d, openPlan).join('\n');
+    expect(p).toMatch(/not a known regex/);
+    expect(p).toMatch(/without the local-name guard/);
 
     const c = JSON.parse(renderEnvoyJson(openPlan, OPTS)) as EnvoyBootstrap;
     const t = vhosts(c, 'sandbox').find((v) => v.name.startsWith('tunnel:'))?.routes[0];

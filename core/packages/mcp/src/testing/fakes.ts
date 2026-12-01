@@ -56,13 +56,17 @@ export interface SeatToolsRig {
 }
 
 interface SeatBoxModule {
-  SandboxTools: new (o: { sandbox: unknown }) => SandboxToolSink & {
+  SandboxTools: new (o: {
+    sandbox: unknown;
+  }) => SandboxToolSink & {
     bind(hash: string, b: { handle: MicroVmHandle; kind: StepKind; env: Record<string, string> }): () => void;
   };
   SeatGuardedSandbox: new (inner: unknown, o: { seat: { host: string; port: number } }) => unknown;
 }
 interface SeamsFakesModule {
-  FakeSandbox: new (o: { delivers: { isolation: string; egress: string } }) => {
+  FakeSandbox: new (o: {
+    delivers: { isolation: string; egress: string };
+  }) => {
     create(runId: string, stepId: string, o: object): Promise<MicroVmHandle>;
     putFiles(h: MicroVmHandle, tar: unknown, dirRel: string): Promise<void>;
     pathOf(h: MicroVmHandle): string;

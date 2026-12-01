@@ -305,6 +305,24 @@ describe('the floor rule: pack policies only tighten (invariant 25)', () => {
     expect(tools([{ ceilings: { tools: [] } }], { ceilings: { tools: ['raise'] } }, { ceilings: {} })).toEqual([]);
   });
 
+  it('v0.6: a pack shrinks ceilings.allowHosts, never grants it (unset allows no host)', () => {
+    const hosts = (local: PolicySpec[], ...packs: PolicySpec[]) =>
+      combine({ builtIn: BUILT_IN_POLICY, local, packs }).ceilings?.allowHosts;
+    expect(hosts([], { ceilings: { allowHosts: ['a.example.com'] } })).toBeUndefined();
+    expect(hosts([{ ceilings: { egress: 'open' } }], { ceilings: { allowHosts: ['a.example.com'] } })).toBeUndefined();
+    const local = [{ ceilings: { allowHosts: ['a.example.com', 'b.example.com'] } }];
+    expect(hosts(local, { ceilings: { allowHosts: ['b.example.com', 'c.example.com'] } })).toEqual(['b.example.com']);
+    expect(hosts(local, { ceilings: { allowHosts: [] } })).toEqual([]);
+    expect(hosts(local, { ceilings: { maxTurns: 10 } })).toEqual(['a.example.com', 'b.example.com']);
+  });
+
+  it('v0.6: the orders are the api orders (one source); the built-in default sets no host', () => {
+    expect(ISOLATION_ORDER).toBe(API_ISOLATION_ORDER);
+    expect(EGRESS_ORDER).toBe(API_EGRESS_ORDER);
+    expect(BUILT_IN_POLICY.ceilings).toMatchObject({ isolation: 'vm', egress: 'package-mirrors' });
+    expect(BUILT_IN_POLICY.ceilings?.allowHosts).toBeUndefined();
+  });
+
   it('v0.5: a pack narrows an auto-merge tier, never creates one', () => {
     expect(
       combine({

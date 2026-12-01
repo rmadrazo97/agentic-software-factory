@@ -282,6 +282,96 @@
                         "domains": ["*:443"],
                         "routes": [
                           {
+                            "name": "open/deny-literal",
+                            "match": {
+                              "connect_matcher": {},
+                              "headers": [
+                                {
+                                  "name": ":authority",
+                                  "string_match": {
+                                    "safe_regex": {
+                                      "regex": "^(\\[.*\\]|[^.:]+)(:[0-9]+)?$"
+                                    }
+                                  }
+                                }
+                              ]
+                            },
+                            "metadata": {
+                              "filter_metadata": {
+                                "asf.egress": {
+                                  "action": "deny",
+                                  "class": "open"
+                                }
+                              }
+                            },
+                            "direct_response": {
+                              "status": 403,
+                              "body": {
+                                "inline_string": "egress denied by the factory proxy\n"
+                              }
+                            }
+                          },
+                          {
+                            "name": "open/deny-aton",
+                            "match": {
+                              "connect_matcher": {},
+                              "headers": [
+                                {
+                                  "name": ":authority",
+                                  "string_match": {
+                                    "safe_regex": {
+                                      "regex": "^(0[xX][0-9a-fA-F]*|[0-9]+)(\\.(0[xX][0-9a-fA-F]*|[0-9]+))*\\.?(:[0-9]+)?$"
+                                    }
+                                  }
+                                }
+                              ]
+                            },
+                            "metadata": {
+                              "filter_metadata": {
+                                "asf.egress": {
+                                  "action": "deny",
+                                  "class": "open"
+                                }
+                              }
+                            },
+                            "direct_response": {
+                              "status": 403,
+                              "body": {
+                                "inline_string": "egress denied by the factory proxy\n"
+                              }
+                            }
+                          },
+                          {
+                            "name": "open/deny-numeric",
+                            "match": {
+                              "connect_matcher": {},
+                              "headers": [
+                                {
+                                  "name": ":authority",
+                                  "string_match": {
+                                    "safe_regex": {
+                                      "regex": "^.*\\.[0-9]+\\.?(:[0-9]+)?$"
+                                    }
+                                  }
+                                }
+                              ]
+                            },
+                            "metadata": {
+                              "filter_metadata": {
+                                "asf.egress": {
+                                  "action": "deny",
+                                  "class": "open"
+                                }
+                              }
+                            },
+                            "direct_response": {
+                              "status": 403,
+                              "body": {
+                                "inline_string": "egress denied by the factory proxy\n"
+                              }
+                            }
+                          },
+                          {
                             "name": "open/deny-local",
                             "match": {
                               "connect_matcher": {},
@@ -290,7 +380,7 @@
                                   "name": ":authority",
                                   "string_match": {
                                     "safe_regex": {
-                                      "regex": "^(\\[.*\\]|[0-9.]+|(0[xX][0-9a-fA-F]*|[0-9]+)(\\.(0[xX][0-9a-fA-F]*|[0-9]+)){0,3}\\.?|.*\\.[0-9]+\\.?|[^.:]+|(.*\\.)?([lL][oO][cC][aA][lL][hH][oO][sS][tT]|[lL][oO][cC][aA][lL]|[iI][nN][tT][eE][rR][nN][aA][lL]|[aA][rR][pP][aA]|[lL][aA][nN])\\.?)(:[0-9]+)?$"
+                                      "regex": "^(.*\\.)?([lL][oO][cC][aA][lL][hH][oO][sS][tT]|[lL][oO][cC][aA][lL]|[iI][nN][tT][eE][rR][nN][aA][lL]|[aA][rR][pP][aA]|[lL][aA][nN])\\.?(:[0-9]+)?$"
                                     }
                                   }
                                 }
@@ -320,7 +410,7 @@
                                   "name": ":authority",
                                   "string_match": {
                                     "safe_regex": {
-                                      "regex": "^[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?(\\.[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?)+:443$"
+                                      "regex": "^[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?(\\.[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?)+:443$"
                                     }
                                   }
                                 }

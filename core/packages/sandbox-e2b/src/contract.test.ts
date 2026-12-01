@@ -1,12 +1,17 @@
-// sandboxContract from @asf/seams against E2bSandbox on its real HTTP client and the fake E2B
-// server (plan-v0.6 V6-3). Every create gets the run's proxy through `createOpts` (V6-0, request
-// ahead-v06-e2b 2). The fake's VMs have a closed network, so the contract's egress-escape case
-// fails to connect for a real reason. `egressContract`'s policy group runs here with `NodeProxy`
-// in wave B (V6-3; see core/.build/notes/V6-0.md).
-import { sandboxContract } from '@asf/seams/contract';
+// The seam suites on E2bSandbox over its real HTTP client and the fake E2B server (plan-v0.6 V6-3):
+// `sandboxContract`, and `egressContract` with the reference `NodeProxy` as the run's proxy. Every
+// create gets the run's proxy (`createOpts`; `egressContract` passes its own proxy's handle).
+//
+// Both declare `boundary: 'simulated'` (inv-48): the fake's VMs sit in a network namespace the
+// fake closes by itself, not E2B's network settings, so a boundary case passing here would prove
+// nothing about the adapter. The boundary group and `sandboxContract`'s escape case are reported
+// as skipped, never as passed; wave D runs them on real E2B with `boundary: 'real'`. The policy
+// group runs for real: from inside the fake VM (bash `/dev/tcp`), through the one forwarded
+// address and port, to the proxy.
+import { egressContract, sandboxContract } from '@asf/seams/contract';
 import { describe, it } from 'vitest';
 import { namespacesAvailable } from './testing/fake-e2b-server.js';
-import { type Rig, startRig } from './testing/harness.js';
+import { contractProxy, type Rig, startRig } from './testing/harness.js';
 
 const ns = await namespacesAvailable();
 
@@ -16,12 +21,27 @@ if (ns.ok) {
     return {
       sandbox: rig.adapter,
       createOpts: async () => ({ proxy: rig.proxy }),
+      boundary: 'simulated',
       pathOf: (h) => `${rig.fake.homeOf(h.id)}/asf/step`,
       cleanup: rig.close,
     };
   });
+
+  egressContract('e2b (fake E2B server) with NodeProxy', async (up) => {
+    const rig: Rig = await startRig();
+    const proxy = contractProxy(up);
+    return {
+      sandbox: rig.adapter,
+      proxy,
+      boundary: 'simulated',
+      cleanup: async () => {
+        for (const h of await proxy.list()) await proxy.stop(h);
+        await rig.close();
+      },
+    };
+  });
 } else {
-  describe('sandboxContract: e2b (fake E2B server)', () => {
+  describe('sandboxContract and egressContract: e2b (fake E2B server)', () => {
     it.skip(`needs Linux user, PID, mount and network namespaces: ${ns.reason}`, () => {});
   });
 }

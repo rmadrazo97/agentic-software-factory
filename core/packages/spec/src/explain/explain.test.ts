@@ -75,6 +75,20 @@ describe('the v0.1 files of plan §9', () => {
       { path: 'lane.agent', value: 'core:implementer', origin: at(F, 14) },
       { path: 'lane.intake', value: 'core:triage', origin: at(F, 14) },
       { path: 'lane.maxOpenPRs', value: 2, origin: at(F, 14), bound: { by: 'policy.ceilings.maxOpenPRs', value: 3 } },
+      // v0.6: no sandbox block: the spec's defaults, bounded by the built-in ceilings.
+      {
+        path: 'lane.sandbox.isolation',
+        value: 'vm',
+        origin: 'built-in',
+        bound: { by: 'policy.ceilings.isolation', value: 'vm' },
+      },
+      {
+        path: 'lane.sandbox.egress',
+        value: 'package-mirrors',
+        origin: 'built-in',
+        bound: { by: 'policy.ceilings.egress', value: 'package-mirrors' },
+      },
+      { path: 'lane.sandbox.allowHosts', value: [], origin: 'built-in' },
       {
         path: 'attended.maxOpenPRs',
         value: 2,
@@ -93,11 +107,15 @@ describe('the v0.1 files of plan §9', () => {
       { path: 'policy.autoMerge', value: null, origin: 'built-in' },
       { path: 'policy.ceilings.tools', value: null, origin: 'built-in' },
       { path: 'policy.ceilings.models', value: ['tier/coding-mid'], origin: at(P, 7) },
+      // v0.6: the built-in egress and floor; no policy lists a host.
+      { path: 'policy.ceilings.egress', value: 'package-mirrors', origin: 'built-in' },
+      { path: 'policy.ceilings.allowHosts', value: [], origin: 'built-in' },
       { path: 'policy.ceilings.maxTurns', value: 80, origin: at(P, 7) },
       { path: 'policy.ceilings.timeoutMinutes', value: 60, origin: at(P, 7) },
       { path: 'policy.ceilings.maxOpenPRs', value: 3, origin: at(P, 7) },
       { path: 'policy.ceilings.maxRaisedPerDay', value: 2, origin: 'built-in' },
       { path: 'policy.ceilings.maxOpenRaised', value: 3, origin: 'built-in' },
+      { path: 'policy.ceilings.isolation', value: 'vm', origin: 'built-in' },
       { path: 'policy.deny', value: ['.env*', 'secrets/**'], origin: at(P, 8) },
       { path: 'policy.packsAllow', value: ['https://github.com/asf-packs/'], origin: 'built-in' },
       { path: 'models.provider', value: 'anthropic', origin: at(M, 2) },
@@ -229,21 +247,22 @@ describe('rows equal the service EffectiveConfig', () => {
     ]);
   });
 
-  it('values the service does not carry are not rows (the built-in egress); v0.5 carries the raise caps', () => {
+  it('values the service does not carry are not rows (history); v0.5 carries the raise caps, v0.6 the egress', () => {
     const edit = (d: V01Docs) => {
       d.policy.spec.ceilings = { ...d.policy.spec.ceilings, maxRaisedPerDay: 1 };
     };
     const files = v01Files(edit);
     const rows = rowsOf(files);
-    expect(rows.map((r) => r.path)).not.toContain('policy.ceilings.egress');
+    expect(rows.map((r) => r.path)).not.toContain('policy.history');
+    expect(rows.find((r) => r.path === 'policy.ceilings.egress')?.origin).toBe('built-in');
     expect(rows.find((r) => r.path === 'policy.ceilings.maxRaisedPerDay')).toEqual({
       path: 'policy.ceilings.maxRaisedPerDay',
       value: 1,
       origin: local('maxRaisedPerDay', edit),
     });
-    // The full-spec report still shows the egress.
+    // The full-spec report still shows the history.
     const full = explainTree(files, { controlRepo }).rows;
-    expect(full.find((r) => r.path === 'policy.ceilings.egress')?.origin).toBe('built-in');
+    expect(full.find((r) => r.path === 'policy.history')?.origin).toBe('built-in');
   });
 
   it('v0.5: an auto-merge tier and ceilings.tools are rows equal to the effective config', () => {
@@ -462,11 +481,14 @@ describe('target', () => {
     expect(rowsOf(files, 'policy.ceilings').map((r) => r.path)).toEqual([
       'policy.ceilings.tools',
       'policy.ceilings.models',
+      'policy.ceilings.egress',
+      'policy.ceilings.allowHosts',
       'policy.ceilings.maxTurns',
       'policy.ceilings.timeoutMinutes',
       'policy.ceilings.maxOpenPRs',
       'policy.ceilings.maxRaisedPerDay',
       'policy.ceilings.maxOpenRaised',
+      'policy.ceilings.isolation',
     ]);
     expect(rowsOf(files, 'lane').every((r) => r.path.startsWith('lane.'))).toBe(true);
     expect(rowsOf(files, 'runner.maxTurns').map((r) => r.path)).toEqual(['runner.maxTurns']);

@@ -45,6 +45,8 @@ describe('the v0.1 files of plan §9', () => {
         agent: 'core:implementer',
         intake: 'core:triage',
         maxOpenPRs: 2,
+        // v0.6: the default runner states no sandbox block: the spec's defaults.
+        sandbox: { isolation: 'vm', egress: 'package-mirrors', allowHosts: [] },
       },
       attended: { maxOpenPRs: 2 },
       apps: { 'my-app': { repo: { owner: 'octocat', name: 'control' }, triggers: ['request'] } },
@@ -63,6 +65,10 @@ describe('the v0.1 files of plan §9', () => {
           maxRaisedPerDay: 2,
           maxOpenRaised: 3,
           tools: null,
+          // v0.6: the built-in floor and egress; no policy lists a host.
+          isolation: 'vm',
+          egress: 'package-mirrors',
+          allowHosts: [],
         },
         deny: ['.env*', 'secrets/**'],
         packsAllow: ['https://github.com/asf-packs/'],
@@ -108,12 +114,12 @@ const EXPECTED: Record<string, string[]> = {
     '.factory/policies/acme.yaml:30 unsupported-in-v0.1',
     // v0.5: mergeTiers.autoMerge (line 32) is report-only, no longer refused.
     '.factory/policies/acme.yaml:41 unsupported-in-v0.1', // ceilings.tools: github is not raise
-    '.factory/policies/acme.yaml:43 unsupported-in-v0.1', // ceilings.egress
+    // v0.6: ceilings.egress (line 43) is enforced, no longer refused.
     '.factory/policies/acme.yaml:45 unsupported-in-v0.1', // ceilings.maxBudgetUsd
   ],
   pack: [
     'pack.yaml:8 unsupported-in-v0.1', // v0.3 loads one pack, core (this one is review-kit)
-    'policies/reviewer-baseline.yaml:8 unsupported-in-v0.1', // a pack policy's egress: not enforceable
+    // v0.6: a pack policy's egress (line 8) is enforced (it can only narrow).
     'policies/reviewer-baseline.yaml:9 unsupported-in-v0.1', // a pack policy's maxBudgetUsd
   ],
   startup: [
@@ -127,7 +133,7 @@ const EXPECTED: Record<string, string[]> = {
     // v0.3: core:baseline is a core pack policy (a notice: checked when the pack loads).
     '.factory/factory.yaml:15 unsupported-in-v0.1', // policy acme: only local
     '.factory/factory.yaml:18 unsupported-in-v0.1', // harness opencode
-    '.factory/factory.yaml:20 unsupported-in-v0.1', // explicit sandbox block
+    // v0.6: the sandbox block (line 20) is enforced; acme's ceilings.allowHosts lists api.stripe.com.
     '.factory/factory.yaml:24 unsupported-in-v0.1', // limits.maxBudgetUsd
     '.factory/factory.yaml:25 unsupported-in-v0.1', // other runners
     '.factory/factory.yaml:30 required-in-v0.1', // no request-only lane
@@ -140,8 +146,7 @@ const EXPECTED: Record<string, string[]> = {
     '.factory/policies/acme.yaml:14 unsupported-in-v0.1',
     // v0.5: autoMerge (line 17) is report-only, no longer refused.
     '.factory/policies/acme.yaml:25 unsupported-in-v0.1', // ceilings.tools: github is not raise
-    '.factory/policies/acme.yaml:26 unsupported-in-v0.1', // ceilings.egress
-    '.factory/policies/acme.yaml:27 unsupported-in-v0.1', // ceilings.allowHosts
+    // v0.6: ceilings.egress and ceilings.allowHosts (lines 26, 27) are enforced.
     '.factory/policies/acme.yaml:29 unsupported-in-v0.1', // ceilings.maxBudgetUsd
     '.factory/skills/checkout-flow/SKILL.md:1 unsupported-in-v0.1', // local skills
   ],

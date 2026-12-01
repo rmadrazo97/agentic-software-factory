@@ -33,15 +33,6 @@ function raiseKind(kind: StepKind): boolean {
   return (RAISE_STEP_KINDS as readonly StepKind[]).includes(kind);
 }
 
-/**
- * Whether the run token's step is running and may carry the tool: the condition for listing it.
- * Any failure of the source lists nothing (closed).
- */
-export async function runMayRaise(token: string, source: StepInputSource): Promise<boolean> {
-  const r = await readRunInput(token, source);
-  return r.ok && raiseKind(r.input.kind);
-}
-
 /** Text of a refused `raise` call: the code alone. */
 export function raiseRefusalText(code: RaiseRefusal | McpRefusal | McpFault): string {
   return `refused: ${code}`;

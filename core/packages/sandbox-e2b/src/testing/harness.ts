@@ -1,8 +1,10 @@
 // Shared test setup: a fake E2B server, an adapter on the real HTTP client pointed at it, and a
 // stand-in for the run's proxy (a TCP echo server on 127.0.0.1: the adapter only configures the
-// proxy, it never talks to it).
-import { createServer, type Server } from 'node:net';
-import type { ProxySpec } from '@asf/seams';
+// proxy, it never talks to it). `egressContract` gets the reference proxy (`contractProxy`).
+import { connect, createServer, type Server } from 'node:net';
+import { NodeProxy } from '@asf/proxy/testing';
+import type { ProxyHandle, Proxy as ProxySeam, ProxySpec } from '@asf/seams';
+import { type ContractUpstreams, PROXY_CONTRACT_NAMES } from '@asf/seams/contract';
 import { E2bSandbox, type E2bSandboxOptions } from '../adapter.js';
 import { HttpE2bClient } from '../http-client.js';
 import { type FakeE2bOptions, FakeE2bServer } from './fake-e2b-server.js';
@@ -86,5 +88,52 @@ export async function startRig(
       await new Promise<void>((r) => echo.server.close(() => r()));
       await new Promise<void>((r) => outside.server.close(() => r()));
     },
+  };
+}
+
+/**
+ * The run's proxy for `egressContract`: the reference `NodeProxy` with the contract names mapped
+ * to the suite's local upstreams (as `@asf/proxy`'s own contract test does). No real network.
+ */
+export function contractProxy(up: ContractUpstreams): ProxySeam {
+  const n = PROXY_CONTRACT_NAMES;
+  const ECHO_IP = '93.184.216.34';
+  const HTTP_IP = '151.101.0.1';
+  const dns: Record<string, string[]> = {
+    [n.tunnel]: [ECHO_IP],
+    [n.seat]: [ECHO_IP],
+    [n.unlisted]: [ECHO_IP],
+    [n.mirror]: [HTTP_IP],
+    [n.inject]: [HTTP_IP],
+    [n.privateName]: ['10.0.0.5'],
+  };
+  const ports: Record<string, number> = { [ECHO_IP]: up.echo.port, [HTTP_IP]: up.http.port };
+  const proxy = new NodeProxy({
+    resolve: async (h) => {
+      const a = dns[h];
+      if (!a) throw Object.assign(new Error('ENOTFOUND'), { code: 'ENOTFOUND' });
+      return a;
+    },
+    // An address the table does not map dials a closed port, so it fails loudly.
+    dial: (address) => connect({ host: '127.0.0.1', port: ports[address] ?? 1 }),
+    upstreamTls: false,
+  });
+  return withSandboxCa(proxy, TEST_CA_PEM);
+}
+
+/**
+ * `NodeProxy` without ended TLS hands out an empty CA, which this adapter refuses (`bad-proxy`):
+ * the sandbox listener's spec gets the test CA instead (installed in the VM, never used, as the
+ * policy cases tunnel with `CONNECT`).
+ */
+export function withSandboxCa(proxy: ProxySeam, caPem: string): ProxySeam {
+  const fix = (h: ProxyHandle): ProxyHandle => (h.sandbox.caPem ? h : { ...h, sandbox: { ...h.sandbox, caPem } });
+  return {
+    adapter: proxy.adapter,
+    start: async (plan, secrets) => fix(await proxy.start(plan, secrets)),
+    stop: (h) => proxy.stop(h),
+    list: async (runId) => (await proxy.list(runId)).map(fix),
+    onExit: (h, cb) => proxy.onExit(h, cb),
+    denials: (h) => proxy.denials(h),
   };
 }

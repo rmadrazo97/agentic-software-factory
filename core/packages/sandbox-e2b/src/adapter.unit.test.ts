@@ -104,6 +104,32 @@ describe('create fails closed before any microVM exists (inv-47, inv-50)', () =>
     expect(await refusal(make(c).create('r', 's', {}))).toEqual([SANDBOX_CREATE_RULES.proxyRequired]);
     expect(c.calls).not.toContain('create');
   });
+  it('a malformed proxy: bad-proxy; the seat listener: seat-listener; no create call', async () => {
+    const c = new ScriptedClient();
+    expect(await refusal(make(c).create('r', 's', { proxy: { url: 'http://proxy.local:3128', caPem: TEST_CA_PEM } }))).toEqual([
+      SANDBOX_CREATE_RULES.badProxy,
+    ]);
+    const seat = new E2bSandbox({
+      client: c,
+      templateId: TEST_TEMPLATE.templateID,
+      templateDigest: TEST_TEMPLATE.buildID,
+      checkKvm: async () => true,
+      seatPort: 3128,
+    });
+    expect(await refusal(seat.create('r', 's', { proxy }))).toEqual([SANDBOX_CREATE_RULES.seatListener]);
+    expect(c.calls).not.toContain('create');
+  });
+  it('a seat port that is not a TCP port is refused at construction', () => {
+    expect(
+      () =>
+        new E2bSandbox({
+          client: new ScriptedClient(),
+          templateId: TEST_TEMPLATE.templateID,
+          templateDigest: TEST_TEMPLATE.buildID,
+          seatPort: 0,
+        }),
+    ).toThrow(TypeError);
+  });
   it('another template build: template-mismatch', async () => {
     const c = new ScriptedClient();
     const sb = new E2bSandbox({

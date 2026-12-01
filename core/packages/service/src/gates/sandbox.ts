@@ -13,9 +13,9 @@
 import {
   DEFAULT_EFFECTIVE_SANDBOX,
   type DeployConfig,
-  EGRESS_ORDER,
   type EffectiveConfig,
   type EffectiveSandbox,
+  EGRESS_ORDER,
   ISOLATION_ORDER,
   isolationSatisfies,
   type StartCheck,
@@ -170,8 +170,7 @@ export function sandboxGateRefusals(i: SandboxStartGateInput): GateRefusal[] {
   // ---- proxy-refused (runtime 1: no sandbox without its run's proxy) ----
   const px = 'proxy-refused';
   if (!i.deploy?.proxy) out.push(refusal(px, G.noProxyConfig, 'no run proxy is configured'));
-  if (!i.proxy || i.proxy.adapter === 'not-wired')
-    out.push(refusal(px, G.proxyNotWired, 'no run proxy is wired'));
+  if (!i.proxy || i.proxy.adapter === 'not-wired') out.push(refusal(px, G.proxyNotWired, 'no run proxy is wired'));
   return out;
 }
 

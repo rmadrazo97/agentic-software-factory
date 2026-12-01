@@ -34,9 +34,31 @@ function walk(x: unknown, at: string, out: string[]): void {
   } else if (typeof x === 'string' && BANNED_VALUE.test(x)) out.push(`${at}: banned value`);
 }
 
+// The only regexes a config may hold: each was measured under Envoy's RE2 program-size limit.
+const KNOWN_REGEXES = new Set<string>([...Object.values(OPEN_DENY_AUTHORITY), OPEN_ALLOW_AUTHORITY]);
+
+function unknownRegexes(x: unknown, at: string, out: string[]): void {
+  if (Array.isArray(x))
+    x.forEach((v, i) => {
+      unknownRegexes(v, `${at}[${i}]`, out);
+    });
+  else if (x !== null && typeof x === 'object')
+    for (const [k, v] of Object.entries(x)) {
+      if (k === 'regex' && (typeof v !== 'string' || !KNOWN_REGEXES.has(v))) out.push(`${at}.regex: not a known regex`);
+      else unknownRegexes(v, `${at}.${k}`, out);
+    }
+}
+
 const isDeny = (r: EnvoyRoute): r is Extract<EnvoyRoute, { direct_response: unknown }> => 'direct_response' in r;
 const isConnect = (r: EnvoyRoute) => 'connect_matcher' in r.match;
 const routeClass = (r: EnvoyRoute): HostClass => r.metadata.filter_metadata['asf.egress'].class;
+
+/** True when the route's only header matcher is `:authority` against exactly `regex`. */
+function onlyAuthorityRegex(r: EnvoyRoute, regex: string | undefined): boolean {
+  const hs = r.match.headers;
+  const m = hs?.[0]?.string_match;
+  return hs?.length === 1 && hs[0]?.name === ':authority' && !!m && 'safe_regex' in m && m.safe_regex.regex === regex;
+}
 
 function endsInDeny(v: EnvoyVirtualHost): boolean {
   const n = v.routes.length;
@@ -67,7 +89,9 @@ function hcmOf(config: EnvoyBootstrap, name: ListenerName): EnvoyHcm | undefined
  * 403 routes and the `*` host only denies; every allow route's domains are hosts the plan gives
  * that listener and class, on the right cluster; mirror routes are GET/HEAD and strip the
  * sandbox's credential headers; inject routes match their rule and only enable its injector;
- * no seat host is allowed on the sandbox side, and under `open` each has an exact deny.
+ * no seat host is allowed on the sandbox side, and under `open` each has an exact deny; the `open`
+ * wildcard has exactly the four deny guards before it and its own plain-name match; every regex
+ * is one of the measured constants (Envoy's RE2 program-size limit).
  */
 export function checkEnvoyConfig(config: unknown, plan: EgressPlan): string[] {
   const parsed = envoyBootstrapSchema.safeParse(config);
@@ -75,6 +99,7 @@ export function checkEnvoyConfig(config: unknown, plan: EgressPlan): string[] {
   const c = parsed.data;
   const out: string[] = [];
   walk(c, '$', out);
+  unknownRegexes(c, '$', out);
 
   const sb = plan.sandbox;
   const injectHosts = [...new Set(sb.inject.map((r) => r.host))];
@@ -161,26 +186,16 @@ export function checkEnvoyConfig(config: unknown, plan: EgressPlan): string[] {
           out.push(`${vat}/${r.name}: not CONNECT`);
         if (r.typed_per_filter_config && cls !== 'inject') out.push(`${vat}/${r.name}: filter config outside inject`);
         if (cls === 'open') {
+          // The deny guards, in order, right before the allow, and nothing else before them.
+          const guards = Object.values(OPEN_DENY_AUTHORITY);
           const i = v.routes.indexOf(r);
-          const guard = v.routes[i - 1];
-          const regex = guard?.match.headers?.[0]?.string_match;
+          const before = v.routes.slice(0, i);
           if (
-            !guard ||
-            !isDeny(guard) ||
-            !regex ||
-            !('safe_regex' in regex) ||
-            regex.safe_regex.regex !== OPEN_DENY_AUTHORITY
+            before.length !== guards.length ||
+            !before.every((g, k) => isDeny(g) && isConnect(g) && onlyAuthorityRegex(g, guards[k]))
           )
             out.push(`${vat}/${r.name}: open without the local-name guard before it`);
-          const own = r.match.headers;
-          const allowRe = own?.[0]?.string_match;
-          if (
-            own?.length !== 1 ||
-            own[0]?.name !== ':authority' ||
-            !allowRe ||
-            !('safe_regex' in allowRe) ||
-            allowRe.safe_regex.regex !== OPEN_ALLOW_AUTHORITY
-          )
+          if (!onlyAuthorityRegex(r, OPEN_ALLOW_AUTHORITY))
             out.push(`${vat}/${r.name}: open without the plain-name authority match`);
         }
         if (listener === 'sandbox_ended' && cls === 'mirror') {

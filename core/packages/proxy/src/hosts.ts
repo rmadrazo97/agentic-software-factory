@@ -3,7 +3,8 @@ import { isIP } from 'node:net';
 
 const LABEL = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
 // Forms `inet_aton` (and so many resolvers) read as an IPv4 address: 1.2.3.4, 127.1, 0x7f.1, 2130706433.
-const INET_ATON = /^(?:0x[0-9a-f]*|[0-9]+)(?:\.(?:0x[0-9a-f]*|[0-9]+)){0,3}\.?$/i;
+// Any number of parts (wider than inet_aton's four, so narrower as a rule), as the `open` guard.
+const INET_ATON = /^(?:0x[0-9a-f]*|[0-9]+)(?:\.(?:0x[0-9a-f]*|[0-9]+))*\.?$/i;
 /**
  * Names that only ever mean "this machine" or "this network", whatever DNS says. All of `.arpa`
  * (reverse zones, `home.arpa`): infrastructure, never a destination a run needs. The renderer's

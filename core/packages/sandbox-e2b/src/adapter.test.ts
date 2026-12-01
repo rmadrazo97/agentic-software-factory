@@ -6,7 +6,7 @@ import { readTar, SANDBOX_CREATE_RULES, type SandboxHandle, SandboxRefused, STEP
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { unexpectedCreateKeys } from './checks.js';
 import { namespacesAvailable, type RecordedRequest, vmFilesContain } from './testing/fake-e2b-server.js';
-import { type Rig, startRig, TEST_API_KEY } from './testing/harness.js';
+import { type Rig, startEcho, startRig, TEST_API_KEY, TEST_TEMPLATE } from './testing/harness.js';
 import { LOCKDOWN_BIN } from './vm.js';
 
 const ns = await namespacesAvailable();
@@ -93,6 +93,29 @@ describe.skipIf(!ns.ok)('E2bSandbox on the fake E2B server', () => {
     });
     const h = await sb.create(randomUUID(), randomUUID(), { proxy: rig.proxy });
     await sb.destroy(h);
+  });
+
+  it('inv-48: with the seat listener live on the proxy address, the probe finds it closed and create passes', async () => {
+    const { E2bSandbox } = await import('./adapter.js');
+    const { HttpE2bClient } = await import('./http-client.js');
+    const seat = await startEcho();
+    try {
+      const sb = new E2bSandbox({
+        client: new HttpE2bClient({ apiUrl: rig.fake.url, apiKey: TEST_API_KEY, envdUrl: () => rig.fake.url }),
+        templateId: TEST_TEMPLATE.templateID,
+        templateDigest: TEST_TEMPLATE.buildID,
+        checkKvm: async () => true,
+        probes: [],
+        hostProbePorts: [],
+        seatPort: seat.port,
+      });
+      const h = await sb.create(randomUUID(), randomUUID(), { proxy: rig.proxy });
+      const probe = rig.fake.requests.filter((r) => r.op === 'start' && r.sandboxId === h.id).map((r) => JSON.stringify(r.json));
+      expect(probe.some((j) => j.includes(`127.0.0.1:${seat.port}`))).toBe(true);
+      await sb.destroy(h);
+    } finally {
+      await new Promise<void>((r) => seat.server.close(() => r()));
+    }
   });
 
   it('no Docker socket inside', async () => {
@@ -254,6 +277,29 @@ describe.skipIf(!ns.ok)('E2bSandbox on a provider that leaves the network open',
     expect((err as SandboxRefused).refusals[0]?.message).toMatch(/reached 1 destination/);
     expect(rig.fake.liveIds()).toEqual([]);
     expect(rig.fake.requests.some((r: RecordedRequest) => r.op === 'delete')).toBe(true);
+  });
+});
+
+describe.skipIf(!ns.ok)('E2bSandbox on an open network with a live seat listener', () => {
+  let rig: Rig;
+  let seat: Awaited<ReturnType<typeof startEcho>>;
+  beforeAll(async () => {
+    seat = await startEcho();
+    rig = await startRig({
+      fake: { leaveNetworkOpen: true },
+      adapter: { probes: [], hostProbePorts: [], seatPort: seat.port },
+    });
+  });
+  afterAll(async () => {
+    await rig?.close();
+    await new Promise<void>((r) => seat?.server.close(() => r()));
+  });
+
+  it('inv-48: the seat listener answers from inside: create refuses host-reachable and the VM is gone', async () => {
+    const err = await rig.adapter.create(randomUUID(), randomUUID(), { proxy: rig.proxy }).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(SandboxRefused);
+    expect((err as SandboxRefused).refusals.map((r) => r.rule)).toEqual(['host-reachable']);
+    expect(rig.fake.liveIds()).toEqual([]);
   });
 });
 

@@ -80,7 +80,7 @@ const HANDOVER_TOOL: DoorTool = {
   inputSchema: toolInputJsonSchema(AcceptHandoverInputSchema),
 };
 
-/** v0.5: the `raise` tool, listed to a run token whose step may raise (`runMayRaise`). */
+/** v0.5: the `raise` tool, listed to a run token whose step may raise (`server.ts` `runExtras`). */
 export const RAISE_DOOR_TOOL: DoorTool = {
   kind: 'raise',
   name: RAISE_TOOL,
@@ -131,11 +131,7 @@ export function toolsFor(
 ): DoorTool[] {
   if (principal.kind === 'run') {
     if (endpoint !== 'mcp') return [];
-    return [
-      actionTool('getStepInput'),
-      ...sandboxTools.map(sandboxDoorTool),
-      ...(mayRaise ? [RAISE_DOOR_TOOL] : []),
-    ];
+    return [actionTool('getStepInput'), ...sandboxTools.map(sandboxDoorTool), ...(mayRaise ? [RAISE_DOOR_TOOL] : [])];
   }
   if (!invoke) return [];
   if (endpoint === 'session') return MCP_SESSION_ACTION_NAMES.map(actionTool);

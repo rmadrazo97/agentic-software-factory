@@ -83,7 +83,8 @@
       "id": "V6-4",
       "name": "Proxy plan and render",
       "wave": "B",
-      "status": "in-progress"
+      "status": "done",
+      "tests": 210
     },
     {
       "id": "V6-5",

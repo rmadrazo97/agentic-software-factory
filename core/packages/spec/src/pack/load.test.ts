@@ -357,7 +357,8 @@ describe('loadPack refuses a malformed pack (invariant 24: invalid)', () => {
           apiVersion: 'asf.dev/v1alpha1',
           kind: 'Policy',
           metadata: { name: 'strict' },
-          spec: { ceilings: { egress: 'none' } },
+          // v0.6: egress is enforced; a dollar ceiling still is not (route seat counts none).
+          spec: { ceilings: { egress: 'none', maxBudgetUsd: 3 } },
         }),
       },
       'unsupported-in-v0.1',
@@ -376,6 +377,19 @@ describe('loadPack refuses a malformed pack (invariant 24: invalid)', () => {
     ],
   ] as const)('%s', (_name, edit, rule) => {
     expect(rulesOf(edit as Record<string, string | Buffer | null>)).toContain(rule);
+  });
+
+  it('v0.6: a pack policy may set the sandbox ceilings (they only narrow); a listed host is a public DNS name', () => {
+    const policy = (ceilings: Record<string, unknown>) => ({
+      'policies/strict.yaml': stringify({
+        apiVersion: 'asf.dev/v1alpha1',
+        kind: 'Policy',
+        metadata: { name: 'strict' },
+        spec: { ceilings },
+      }),
+    });
+    expect(rulesOf(policy({ egress: 'none', isolation: 'vm', allowHosts: ['registry.npmjs.org'] }))).toEqual([]);
+    expect(rulesOf(policy({ allowHosts: ['169.254.169.254'] }))).toEqual(['unsupported-in-v0.1']);
   });
 
   it('a shell comment in a script is allowed (scripts are not prompt text)', () => {

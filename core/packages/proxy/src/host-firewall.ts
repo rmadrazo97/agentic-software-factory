@@ -1,0 +1,198 @@
+// The host firewall for the Envoy user (request ahead-v06-egress §6; plan-v0.6 inv-48's policy case
+// "a listed name resolving to a private address"). Envoy's dynamic forward proxy dials whatever
+// DNS answers, and nothing in the rendered config can refuse a private answer: NodeProxy checks
+// after resolution, Envoy cannot. So Envoy runs as its own OS user (`EnvoyRunnerOptions.runAs`) and
+// the kernel refuses that user's new connections to every non-public IPv4 range `isPublicIPv4`
+// refuses (private, CGNAT, loopback, link-local and so the metadata address, …), to any address
+// of the host itself, and to all of IPv6 (the config is `V4_ONLY`). Replies on connections the
+// sandbox opened to Envoy, and DNS to the named resolvers, stay allowed.
+//
+// The rule set is data (`hostFirewall`), rendered for nftables (`renderNft`); installing it on the
+// KVM host is manual (plan §11) and `probeHostFirewall` checks it is there before `EnvoyRunner`
+// starts anything (fail closed). The ranges are the same as `hosts.ts`; a test proves it.
+import { spawn } from 'node:child_process';
+import { isIP } from 'node:net';
+import net, { type AddressInfo } from 'node:net';
+
+/** Every IPv4 range Envoy's user may never open a connection to (the complement of `isPublicIPv4`). */
+export const NON_PUBLIC_V4 = [
+  '0.0.0.0/8',
+  '10.0.0.0/8',
+  '100.64.0.0/10',
+  '127.0.0.0/8',
+  '169.254.0.0/16',
+  '172.16.0.0/12',
+  '192.0.0.0/24',
+  '192.0.2.0/24',
+  '192.88.99.0/24',
+  '192.168.0.0/16',
+  '198.18.0.0/15',
+  '198.51.100.0/24',
+  '203.0.113.0/24',
+  '224.0.0.0/4',
+  '240.0.0.0/4',
+] as const;
+
+export const HOST_FIREWALL_TABLE = 'asf_envoy_egress';
+
+export interface HostFirewallInput {
+  /** The uid `EnvoyRunner` starts Envoy as (`runAs.uid`); never 0, never the service's own. */
+  uid: number;
+  /** IPv4 resolvers Envoy may reach on port 53, UDP and TCP (from `/etc/resolv.conf`). */
+  resolvers: readonly string[];
+  /**
+   * Exact non-public destinations Envoy may reach anyway. Tests only (the contract's local
+   * upstreams stand in for public hosts); a deployment passes none.
+   */
+  allow?: readonly { address: string; port: number }[];
+  /** nftables table name. Default `HOST_FIREWALL_TABLE`. */
+  table?: string;
+}
+
+/** One rule, in order; every rule matches the Envoy uid first. */
+export type HostFirewallRule =
+  | { why: string; verdict: 'accept'; match: { ctState: 'established,related' } }
+  | { why: string; verdict: 'accept'; match: { daddr: string; proto: 'udp' | 'tcp'; dport: number } }
+  | { why: string; verdict: 'reject'; match: { daddrLocal: true } }
+  | { why: string; verdict: 'reject'; match: { daddrIn: readonly string[] } }
+  | { why: string; verdict: 'reject'; match: { ipv6: true } };
+
+export interface HostFirewall {
+  table: string;
+  uid: number;
+  rules: HostFirewallRule[];
+}
+
+export class HostFirewallRefused extends Error {
+  override readonly name = 'HostFirewallRefused';
+  constructor(readonly problems: string[]) {
+    super(`host firewall refused: ${problems.join('; ')}`);
+  }
+}
+
+const TABLE_RE = /^[a-z][a-z0-9_]{0,30}$/;
+const isPort = (p: number) => Number.isInteger(p) && p >= 1 && p <= 65535;
+
+/** The rule set for one Envoy user. Pure. */
+export function hostFirewall(input: HostFirewallInput): HostFirewall {
+  const problems: string[] = [];
+  const table = input.table ?? HOST_FIREWALL_TABLE;
+  if (!Number.isInteger(input.uid) || input.uid <= 0 || input.uid > 0xfffffffe) problems.push('uid');
+  if (!TABLE_RE.test(table)) problems.push('table');
+  input.resolvers.forEach((r, i) => {
+    if (isIP(r) !== 4) problems.push(`resolvers[${i}]`);
+  });
+  (input.allow ?? []).forEach((a, i) => {
+    if (isIP(a.address) !== 4 || !isPort(a.port)) problems.push(`allow[${i}]`);
+  });
+  if (problems.length > 0) throw new HostFirewallRefused(problems);
+
+  const rules: HostFirewallRule[] = [
+    {
+      why: 'replies on connections already admitted (the sandbox and seat box connect to Envoy)',
+      verdict: 'accept',
+      match: { ctState: 'established,related' },
+    },
+  ];
+  for (const r of [...new Set(input.resolvers)]) {
+    for (const proto of ['udp', 'tcp'] as const)
+      rules.push({ why: 'the resolver Envoy uses', verdict: 'accept', match: { daddr: r, proto, dport: 53 } });
+  }
+  for (const a of input.allow ?? [])
+    rules.push({ why: 'test upstream', verdict: 'accept', match: { daddr: a.address, proto: 'tcp', dport: a.port } });
+  rules.push(
+    { why: 'any address of this host (service, Postgres, E2B)', verdict: 'reject', match: { daddrLocal: true } },
+    { why: 'private, shared, loopback, link-local, reserved', verdict: 'reject', match: { daddrIn: NON_PUBLIC_V4 } },
+    { why: 'Envoy resolves IPv4 only', verdict: 'reject', match: { ipv6: true } },
+  );
+  return { table, uid: input.uid, rules };
+}
+
+/** The rule set as an `nft -f` file: deletes and recreates its own table only. */
+export function renderNft(fw: HostFirewall): string {
+  if (!TABLE_RE.test(fw.table) || !Number.isInteger(fw.uid) || fw.uid <= 0) throw new HostFirewallRefused(['input']);
+  const who = `meta skuid ${fw.uid}`;
+  const lines = fw.rules.map((r) => {
+    const m = r.match;
+    let body: string;
+    if ('ctState' in m) body = `ct state ${m.ctState} accept`;
+    else if ('dport' in m) body = `ip daddr ${m.daddr} ${m.proto} dport ${m.dport} accept`;
+    else if ('daddrLocal' in m) body = 'fib daddr type local reject with icmpx type admin-prohibited';
+    else if ('daddrIn' in m) body = `ip daddr { ${m.daddrIn.join(', ')} } reject with icmpx type admin-prohibited`;
+    else body = 'meta nfproto ipv6 reject with icmpx type admin-prohibited';
+    return `    ${who} ${body}  # ${r.why.replace(/[^A-Za-z0-9 ,()-]/g, '')}`;
+  });
+  return [
+    `table inet ${fw.table}`,
+    `delete table inet ${fw.table}`,
+    `table inet ${fw.table} {`,
+    '  chain envoy_out {',
+    '    type filter hook output priority filter; policy accept;',
+    ...lines,
+    '  }',
+    '}',
+    '',
+  ].join('\n');
+}
+
+/** The IPv4 `nameserver` lines of a resolv.conf (what Envoy's resolver reads). */
+export function resolversFromResolvConf(text: string): string[] {
+  const out: string[] = [];
+  for (const line of text.split('\n')) {
+    const m = /^\s*nameserver\s+(\S+)\s*$/.exec(line);
+    if (m?.[1] && isIP(m[1]) === 4 && !out.includes(m[1])) out.push(m[1]);
+  }
+  return out;
+}
+
+export type GuardResult = { ok: true } | { ok: false; reason: string };
+
+/**
+ * Checks, as the Envoy user, that the firewall is in place: a TCP connection from that uid to a
+ * listener this process opens on 127.0.0.1 must fail. Needs the right to start a process as
+ * another user (root). A connection that gets through, or a probe that cannot run, is not ok.
+ */
+export async function probeHostFirewall(
+  runAs: { uid: number; gid: number },
+  timeoutMs = 5000,
+): Promise<GuardResult> {
+  let reached = false;
+  const server = net.createServer((s) => {
+    reached = true;
+    s.destroy();
+  });
+  await new Promise<void>((res) => server.listen(0, '127.0.0.1', res));
+  const { port } = server.address() as AddressInfo;
+  const script = `const s=require('net').connect(${port},'127.0.0.1');s.on('connect',()=>{process.stdout.write('open');process.exit(0)});s.on('error',e=>{process.stdout.write(String(e.code));process.exit(0)});setTimeout(()=>{process.stdout.write('timeout');process.exit(0)},${Math.max(500, timeoutMs - 500)})`;
+  try {
+    const out = await new Promise<string>((resolve, reject) => {
+      const child = spawn(process.execPath, ['-e', script], {
+        uid: runAs.uid,
+        gid: runAs.gid,
+        env: {},
+        stdio: ['ignore', 'pipe', 'ignore'],
+      });
+      let text = '';
+      child.stdout.on('data', (d: Buffer) => {
+        text += d.toString();
+      });
+      const t = setTimeout(() => child.kill('SIGKILL'), timeoutMs);
+      child.once('error', (e) => {
+        clearTimeout(t);
+        reject(e);
+      });
+      child.once('close', () => {
+        clearTimeout(t);
+        resolve(text.slice(0, 64));
+      });
+    });
+    if (reached || out === 'open') return { ok: false, reason: 'the Envoy user reached a loopback listener' };
+    if (out === 'ECONNREFUSED' || out === 'EHOSTUNREACH' || out === 'EACCES' || out === 'EPERM' || out === 'timeout')
+      return { ok: true };
+    return { ok: false, reason: `unexpected probe result ${JSON.stringify(out)}` };
+  } catch (e) {
+    return { ok: false, reason: `probe could not run as uid ${runAs.uid}: ${(e as NodeJS.ErrnoException).code ?? 'error'}` };
+  } finally {
+    server.close();
+  }
+}

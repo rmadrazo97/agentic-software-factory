@@ -12,7 +12,7 @@ export type CeilingKey = keyof Ceilings;
 
 /**
  * Schema order. `EffectivePolicy.ceilings` carries `tools`, `models`, `maxTurns`, `timeoutMinutes`,
- * `maxOpenPRs` and (v0.5) the two raise caps.
+ * `maxOpenPRs`, (v0.5) the two raise caps and (v0.6) `isolation`, `egress`, `allowHosts`.
  */
 const CEILING_KEYS: readonly CeilingKey[] = [
   'tools',
@@ -30,7 +30,10 @@ const CEILING_KEYS: readonly CeilingKey[] = [
 
 /** A value a ceiling falls back to when no policy sets it (the setting it would bound). */
 export interface Fallback {
-  /** Null: the effective value when no policy sets it allows nothing (v0.5 `ceilings.tools`). */
+  /**
+   * Null: the effective value when no policy sets it allows nothing (v0.5 `ceilings.tools`); an
+   * empty list for v0.6's `ceilings.allowHosts` (no host).
+   */
   readonly value: number | string[] | null;
   readonly origin: ExplainOrigin;
 }

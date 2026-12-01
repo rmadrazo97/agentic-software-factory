@@ -55,6 +55,7 @@ describe('hostProblem (inv-53: a listed host is a plain public name)', () => {
     ['any.arpa', 'a local-only name'],
     ['router.lan', 'a local-only name'],
     ['1.0x7f', 'an IP literal'],
+    ['0x1.0x2.0x3.0x4.0x5', 'an IP literal'],
     ['api.example.com.', 'not a DNS name'],
     ['bad_label.example', 'not a DNS name'],
     ['-x.example', 'not a DNS name'],

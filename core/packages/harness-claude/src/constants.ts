@@ -8,6 +8,7 @@
 // *(S0)* marks a value spike S0 must confirm. Those are defaults of `ClaudeHarnessOptions`.
 
 import {
+  stepToolsFor as apiStepToolsFor,
   CLAUDE_AUTOUPDATE_ENV,
   CLAUDE_NEVER_PERMISSION_MODES,
   CLAUDE_PERMISSION_MODE,
@@ -17,7 +18,6 @@ import {
   SEAT_BOX_STEP_TOOLS,
   STEP_TOOLS,
   type StepKind,
-  stepToolsFor as apiStepToolsFor,
 } from '@asf/seams';
 
 export type { HarnessHostName, StepKind } from '@asf/seams';

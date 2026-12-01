@@ -36,8 +36,10 @@ describe('checkProxy', () => {
   it('accepts http://<ipv4>:<port> with one CA certificate', () => {
     expect(checkProxy(ok)).toEqual({ target: { ip: '10.0.0.5', port: 3128, caPem: TEST_CA_PEM.trim() } });
   });
+  it('refuses an absent proxy as proxy-required (inv-47)', () => {
+    expect(rule(undefined)).toBe(SANDBOX_CREATE_RULES.proxyRequired);
+  });
   it.each([
-    ['absent', undefined],
     ['https', { ...ok, url: 'https://10.0.0.5:3128' }],
     ['a host name (no resolver in the VM)', { ...ok, url: 'http://proxy.local:3128' }],
     ['an IPv6 literal', { ...ok, url: 'http://[::1]:3128' }],
@@ -49,8 +51,18 @@ describe('checkProxy', () => {
     ['two certificates', { ...ok, caPem: TEST_CA_PEM + TEST_CA_PEM }],
     ['a private key', { ...ok, caPem: `${TEST_CA_PEM}-----BEGIN PRIVATE KEY-----\nAAAA\n-----END PRIVATE KEY-----\n` }],
     ['garbage', { ...ok, caPem: '-----BEGIN CERTIFICATE-----\nAAAA\n-----END CERTIFICATE-----\n' }],
-  ])('refuses %s', (_name, p) => {
-    expect(rule(p)).toBe(SANDBOX_CREATE_RULES.proxyRequired);
+  ])('refuses %s as bad-proxy', (_name, p) => {
+    expect(rule(p)).toBe(SANDBOX_CREATE_RULES.badProxy);
+  });
+  it('refuses the seat listener port as seat-listener, whatever the address (inv-48)', () => {
+    const r = (p: Parameters<typeof checkProxy>[0]) => {
+      const x = checkProxy(p, 7470);
+      return 'refusal' in x ? x.refusal.rule : null;
+    };
+    expect(r({ ...ok, url: 'http://10.0.0.5:7470' })).toBe(SANDBOX_CREATE_RULES.seatListener);
+    expect(r({ ...ok, url: 'http://10.9.9.9:7470/' })).toBe(SANDBOX_CREATE_RULES.seatListener);
+    expect(r(ok)).toBeNull();
+    expect(r(undefined)).toBe(SANDBOX_CREATE_RULES.proxyRequired);
   });
 });
 

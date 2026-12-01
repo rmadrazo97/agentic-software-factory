@@ -21,13 +21,7 @@ import type { OAuthClientInformationMixed, OAuthTokens } from '@modelcontextprot
  * v0.5: a `raise` call may also be refused with a `RaiseRefusal` code (the sink's answer); v0.6: a
  * sandbox tool call with a `SandboxToolRefusal` code.
  */
-export type DoorRefusalCode =
-  | McpRefusal
-  | McpFault
-  | RaiseRefusal
-  | SandboxToolRefusal
-  | 'unknown-tool'
-  | 'unknown';
+export type DoorRefusalCode = McpRefusal | McpFault | RaiseRefusal | SandboxToolRefusal | 'unknown-tool' | 'unknown';
 
 /** A tool call's outcome: the value, the door's refusal, or the action's `ApiError` body. */
 export type ToolCallResult =

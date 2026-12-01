@@ -68,33 +68,36 @@ export const MIRROR_METHODS = ['GET', 'HEAD'] as const;
 function anyCase(word: string): string {
   return word.replace(/[a-z]/g, (c) => `[${c}${c.toUpperCase()}]`).replace(/\./g, '\\.');
 }
-const LABEL_RE = '[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?';
+const LABEL_RE = '[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?';
 const ATON_PART = '(0[xX][0-9a-fA-F]*|[0-9]+)';
+const PORT = '(:[0-9]+)?$';
+// Every regex below is RE2 without inline flags (so the tests can run it as JS too) and has an
+// RE2 program size under Envoy's default `re2.max_program_size.error_level` of 100, measured with
+// google-re2 on 2026-12-01: literal 32, aton 35, numeric 21, local 49, allow 30. That limit is why
+// the guard is four routes and not one regex, and why no counted repetition (`{0,61}`) is used.
 /**
- * Under `open`, the CONNECT authorities refused before the wildcard (RE2 syntax, no inline flags:
- * Envoy matches the raw `:authority` while its virtual-host choice lowercases, so letters match in
- * any case). IPv6 literals; `inet_aton` forms (`127.1`, `0x7f.1`, `1.0x7f`, `2130706433`); a
- * numeric last label; single labels; the local-only suffixes of `hostProblem`.
+ * Under `open`, the CONNECT authorities refused before the wildcard, one deny route each, in this
+ * order. Envoy matches the raw `:authority` while its virtual-host choice lowercases, so letters
+ * match in any case. They mirror `hostProblem`: IPv6 literals and single labels; `inet_aton` forms
+ * (`127.1`, `0x7f.1`, `1.0x7f`, `2130706433`); a numeric last label; the local-only suffixes.
  */
-export const OPEN_DENY_AUTHORITY = [
-  '^(',
-  [
-    '\\[.*\\]',
-    '[0-9.]+',
-    `${ATON_PART}(\\.${ATON_PART}){0,3}\\.?`,
-    '.*\\.[0-9]+\\.?',
-    '[^.:]+',
-    `(.*\\.)?(${LOCAL_SUFFIXES.map(anyCase).join('|')})\\.?`,
-  ].join('|'),
-  ')(:[0-9]+)?$',
-].join('');
+export const OPEN_DENY_AUTHORITY = {
+  literal: `^(\\[.*\\]|[^.:]+)${PORT}`,
+  aton: `^${ATON_PART}(\\.${ATON_PART})*\\.?${PORT}`,
+  numeric: `^.*\\.[0-9]+\\.?${PORT}`,
+  local: `^(.*\\.)?(${LOCAL_SUFFIXES.map(anyCase).join('|')})\\.?${PORT}`,
+} as const;
 /**
  * Under `open`, the only authorities the wildcard route allows: two or more DNS labels, then
- * `:443`. A positive match, so whatever the deny guard did not foresee (a trailing dot, which
+ * `:443`. A positive match, so whatever the deny guards did not foresee (a trailing dot, which
  * would dodge a seat host's exact deny; an empty label; a user part; any other character) falls
  * to the 403 tail.
  */
 export const OPEN_ALLOW_AUTHORITY = `^${LABEL_RE}(\\.${LABEL_RE})+:443$`;
+
+function authorityIs(regex: string) {
+  return { name: ':authority' as const, string_match: { safe_regex: { regex } } };
+}
 const TUNNEL_TIMEOUT = '0s';
 const READ_TIMEOUT = '300s';
 const CONNECT_TIMEOUT = '5s';
@@ -328,20 +331,12 @@ export function renderEnvoy(plan: EgressPlan, options: RenderOptions): EnvoyBoot
       name: 'open',
       domains: ['*:443'],
       routes: [
-        deny(
-          'open/deny-local',
-          {
-            connect_matcher: {},
-            headers: [{ name: ':authority', string_match: { safe_regex: { regex: OPEN_DENY_AUTHORITY } } }],
-          },
-          'open',
+        ...Object.entries(OPEN_DENY_AUTHORITY).map(([why, regex]) =>
+          deny(`open/deny-${why}`, { connect_matcher: {}, headers: [authorityIs(regex)] }, 'open'),
         ),
         {
           ...connectTo('open', 'open', 'dfp_tunnel'),
-          match: {
-            connect_matcher: {},
-            headers: [{ name: ':authority', string_match: { safe_regex: { regex: OPEN_ALLOW_AUTHORITY } } }],
-          },
+          match: { connect_matcher: {}, headers: [authorityIs(OPEN_ALLOW_AUTHORITY)] },
         },
         ...denyTail('open', 'open'),
       ],
