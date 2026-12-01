@@ -1,9 +1,11 @@
-import { chmodSync, mkdirSync, mkdtempSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { CLAUDE_CLEAR_LIST, CLAUDE_NEVER_FLAGS, LAUNCHER_FLAGS } from '@asf/api';
+import { CLAUDE_CLEAR_LIST, CLAUDE_NEVER_FLAGS, LAUNCHER_FLAGS, MCP_SERVER_NAME, MCP_SESSION_PATH } from '@asf/api';
 import { afterEach, describe, expect, it } from 'vitest';
 import { childEnv, claudeArgs, resolveAgentBinary, writeSessionFiles } from './claude.js';
+import { sessionMcpUrl } from './start.js';
+import { StartRefused } from './types.js';
 
 const dirs: string[] = [];
 afterEach(() => {
@@ -92,7 +94,13 @@ describe('sessionMcpUrl', () => {
   });
 
   it('refuses a non-loopback host, https, credentials and a query', () => {
-    for (const u of ['http://example.com/mcp', 'https://127.0.0.1/mcp', 'http://a:b@127.0.0.1/mcp', 'http://127.0.0.1/mcp?t=1', 'nope']) {
+    for (const u of [
+      'http://example.com/mcp',
+      'https://127.0.0.1/mcp',
+      'http://a:b@127.0.0.1/mcp',
+      'http://127.0.0.1/mcp?t=1',
+      'nope',
+    ]) {
       expect(() => sessionMcpUrl(u), u).toThrow(StartRefused);
     }
   });

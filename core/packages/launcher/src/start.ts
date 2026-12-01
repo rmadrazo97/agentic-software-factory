@@ -67,7 +67,10 @@ export function signInLines(oauth: OAuthView, key: string): string[] {
       `warning: the factory's MCP door has no sign-in set up (service.yaml oauth), so this session cannot call ${GET_STEP_INPUT_TOOL}.`,
     ];
   }
-  const at = oauth && URL.canParse(oauth.issuer) ? ` with ${terminalLine(new URL(oauth.issuer).host)}` : ' with your forge account';
+  const at =
+    oauth && URL.canParse(oauth.issuer)
+      ? ` with ${terminalLine(new URL(oauth.issuer).host)}`
+      : ' with your forge account';
   return [
     `The factory MCP server holds no token: sign in${at} once, in the session's /mcp menu (server ${MCP_SERVER_NAME}).`,
     `Its tools here are read-only. The agent reads the brief with ${GET_STEP_INPUT_TOOL} and key ${key}.`,

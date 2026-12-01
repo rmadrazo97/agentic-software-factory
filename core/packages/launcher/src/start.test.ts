@@ -866,9 +866,12 @@ function withOAuth(oauth: { issuer: string } | null | undefined): LauncherApi & 
 
 describe('factory start: the MCP door (v0.3 §3.6)', () => {
   it('starts without an API token and names /session whatever path the door URL has', async () => {
-    const { apiToken: _unused, ...noToken } = deps(stubApi(() => itemStatus()), {
-      mcpUrl: 'http://localhost:7999/mcp#frag',
-    });
+    const { apiToken: _unused, ...noToken } = deps(
+      stubApi(() => itemStatus()),
+      {
+        mcpUrl: 'http://localhost:7999/mcp#frag',
+      },
+    );
     const r = await factoryStart({ key: KEY, agent: 'claude' }, noToken);
     expect(r).toMatchObject({ ok: true });
     expectTokenFreeConfig(record(), `http://localhost:7999${MCP_SESSION_PATH}`);
@@ -881,20 +884,38 @@ describe('factory start: the MCP door (v0.3 §3.6)', () => {
   });
 
   it('refuses a door URL with credentials or a query, before anything is created', async () => {
-    for (const mcpUrl of ['http://u:p@127.0.0.1:7462/mcp', 'http://127.0.0.1:7462/mcp?token=x', 'https://127.0.0.1/mcp']) {
-      expectRefused(await factoryStart({ key: KEY, agent: 'claude' }, deps(stubApi(() => itemStatus()), { mcpUrl })), 'bad-mcp-url');
+    for (const mcpUrl of [
+      'http://u:p@127.0.0.1:7462/mcp',
+      'http://127.0.0.1:7462/mcp?token=x',
+      'https://127.0.0.1/mcp',
+    ]) {
+      expectRefused(
+        await factoryStart(
+          { key: KEY, agent: 'claude' },
+          deps(
+            stubApi(() => itemStatus()),
+            { mcpUrl },
+          ),
+        ),
+        'bad-mcp-url',
+      );
     }
     expect(existsSync(worktreePath())).toBe(false);
     expect(existsSync(recordPath)).toBe(false);
   });
 
   it('prints the sign-in hint naming the authorization server, and the key to read', async () => {
-    const r = await factoryStart({ key: KEY, agent: 'claude' }, deps(withOAuth({ issuer: 'https://github.com/login/oauth' })));
+    const r = await factoryStart(
+      { key: KEY, agent: 'claude' },
+      deps(withOAuth({ issuer: 'https://github.com/login/oauth' })),
+    );
     expect(r).toMatchObject({ ok: true });
     expect(out).toContain(
       `The factory MCP server holds no token: sign in with github.com once, in the session's /mcp menu (server ${MCP_SERVER_NAME}).`,
     );
-    expect(out).toContain(`Its tools here are read-only. The agent reads the brief with get_step_input and key ${KEY}.`);
+    expect(out).toContain(
+      `Its tools here are read-only. The agent reads the brief with get_step_input and key ${KEY}.`,
+    );
     expectTokenFreeConfig(record());
   });
 
