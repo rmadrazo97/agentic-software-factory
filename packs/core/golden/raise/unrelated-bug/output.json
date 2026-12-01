@@ -1,0 +1,11 @@
+{
+  "app": "my-app",
+  "title": "CSV export breaks rows when a value holds a double quote",
+  "text": "src/export/csv.js#escapeCell wraps a value in double quotes when it holds a comma, but does not double the quotes inside it. A product name such as Pan \"Pro\" 12, steel ends the cell early, so every column after it shifts and the import tool rejects the file. A fix should double each inner double quote, as RFC 4180 says, and add a test for it. Found while adding the --json flag; the brief does not cover the CSV path.",
+  "dedupeKey": "csv-escape:src/export/csv.js#escapeCell",
+  "private": false,
+  "evidence": {
+    "kind": "command",
+    "script": "PATH=/usr/local/bin:/usr/bin:/bin\nnode -e \"const {escapeCell} = require('./src/export/csv.js'); process.exit(escapeCell('a\\\"b,c') === '\\\"a\\\"\\\"b,c\\\"' ? 0 : 1)\""
+  }
+}

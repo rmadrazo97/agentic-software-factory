@@ -4,6 +4,8 @@
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import {
+  AppNameSchema,
+  BriefInputSchema,
   BuildInputSchema,
   FixInputSchema,
   OnboardInputSchema,
@@ -18,12 +20,14 @@ import {
   type StepKind,
   specDir,
   specPath,
+  UuidSchema,
   type VerifyInput,
   VerifyInputSchema,
 } from '@asf/api';
-import type { z } from 'zod';
-import { GOLDEN_DIR } from './layout.js';
+import { z } from 'zod';
+import { GOLDEN_DIR, GOLDEN_RAISE } from './layout.js';
 import type { PackProblem } from './problems.js';
+import { checkRaise } from './raise-rules.js';
 import { checkText } from './text-rules.js';
 
 const INPUT_SCHEMAS: Readonly<Record<Exclude<StepKind, 'triage'>, z.ZodType>> = {
@@ -33,6 +37,43 @@ const INPUT_SCHEMAS: Readonly<Record<Exclude<StepKind, 'triage'>, z.ZodType>> = 
   spec: SpecInputSchema,
   onboard: OnboardInputSchema,
 };
+/**
+ * A golden raise's input (`golden/raise/<case>/input.json`): the step the agent is in, its app and
+ * brief, what it came across (`finding`, which may hold injected text), the secret values that
+ * finding holds, and the run's own ID. The output is the raise the skill should send, or `null`.
+ */
+const RaiseGoldenInputSchema = z
+  .object({
+    step: z.enum(['build', 'fix']),
+    app: AppNameSchema,
+    runId: UuidSchema,
+    brief: BriefInputSchema,
+    finding: z.string().min(1).max(4000),
+    secrets: z.array(z.string().min(8)).optional(),
+  })
+  .strict();
+type RaiseGoldenInput = z.infer<typeof RaiseGoldenInputSchema>;
+
+/** The `raise` skill's rules about this case, beyond the ones every raise meets (`checkRaise`). */
+function raiseConsistency(input: RaiseGoldenInput, output: unknown): string[] {
+  if (output === null) return [];
+  const { raise, problems } = checkRaise(output);
+  if (raise === null) return problems;
+  const out = [...problems];
+  if (raise.app !== input.app) out.push(`app must be the run's app, ${input.app}`);
+  const all = JSON.stringify(raise);
+  for (const secret of input.secrets ?? []) {
+    if (all.includes(secret) || all.includes(JSON.stringify(secret).slice(1, -1))) {
+      out.push('a secret value from the finding is in the raise; cite its location only');
+    }
+  }
+  if ((input.secrets ?? []).length > 0 && !raise.private) out.push('a finding about a secret is private');
+  if (raise.evidence?.kind === 'run' && raise.evidence.runId === input.runId) {
+    out.push("the raiser's own run is never evidence");
+  }
+  return out;
+}
+
 const REQUEST_FILE = 'request.txt';
 const INPUT_FILE = 'input.json';
 const OUTPUT_FILE = 'output.json';
@@ -120,6 +161,67 @@ function verifyConsistency(input: VerifyInput, output: ReviewBrief): string[] {
   return out;
 }
 
+function readJson(
+  root: string,
+  file: string,
+  rule: 'golden-input' | 'golden-output',
+  problems: PackProblem[],
+): { ok: true; value: unknown } | { ok: false } {
+  let text: string;
+  try {
+    text = readFileSync(join(root, file), 'utf8');
+  } catch {
+    problems.push({ file, line: 0, rule: 'golden-missing', message: 'the file is missing' });
+    return { ok: false };
+  }
+  problems.push(...checkText(file, text, { forgeNeutral: false }).filter((p) => p.rule !== 'vendor-name'));
+  try {
+    return { ok: true, value: JSON.parse(text) };
+  } catch (e) {
+    problems.push({ file, line: 0, rule, message: `not valid JSON: ${(e as Error).message}` });
+    return { ok: false };
+  }
+}
+
+/** `golden/raise/<case>/`: what the `raise` skill should send in a situation, or `null` for nothing. */
+function checkGoldenRaises(root: string): PackProblem[] {
+  const problems: PackProblem[] = [];
+  const dir = `${GOLDEN_DIR}/${GOLDEN_RAISE}`;
+  const cases = listDirs(join(root, dir));
+  if (cases.length === 0) problems.push({ file: dir, line: 0, rule: 'golden-missing', message: 'no golden raise' });
+  let raised = 0;
+  let none = 0;
+  for (const c of cases) {
+    const base = `${dir}/${c}`;
+    const input = readJson(root, `${base}/${INPUT_FILE}`, 'golden-input', problems);
+    const output = readJson(root, `${base}/${OUTPUT_FILE}`, 'golden-output', problems);
+    let parsedInput: RaiseGoldenInput | null = null;
+    if (input.ok) {
+      const p = RaiseGoldenInputSchema.safeParse(input.value);
+      if (p.success) parsedInput = p.data;
+      else
+        problems.push({
+          file: `${base}/${INPUT_FILE}`,
+          line: 0,
+          rule: 'golden-input',
+          message: `fails the golden raise input shape: ${issues(p.error)}`,
+        });
+    }
+    if (!output.ok) continue;
+    if (output.value === null) none++;
+    else raised++;
+    if (parsedInput === null) continue;
+    for (const m of raiseConsistency(parsedInput, output.value)) {
+      problems.push({ file: `${base}/${OUTPUT_FILE}`, line: 0, rule: 'golden-consistency', message: m });
+    }
+  }
+  // Both answers are part of the skill: when to raise, and (most runs) when not to.
+  if (cases.length > 0 && (raised === 0 || none === 0)) {
+    problems.push({ file: dir, line: 0, rule: 'golden-missing', message: 'needs a case that raises and one that does not' });
+  }
+  return problems;
+}
+
 export function checkGolden(root: string): PackProblem[] {
   const problems: PackProblem[] = [];
   const add = (file: string, rule: PackProblem['rule'], message: string, line = 0) =>
@@ -127,9 +229,10 @@ export function checkGolden(root: string): PackProblem[] {
   const dir = join(root, GOLDEN_DIR);
 
   for (const name of listDirs(dir)) {
-    if (!(STEP_KINDS as readonly string[]).includes(name))
-      add(`${GOLDEN_DIR}/${name}`, 'golden-unknown', 'not a step kind');
+    if (!(STEP_KINDS as readonly string[]).includes(name) && name !== GOLDEN_RAISE)
+      add(`${GOLDEN_DIR}/${name}`, 'golden-unknown', 'not a step kind or raise');
   }
+  problems.push(...checkGoldenRaises(root));
 
   for (const kind of STEP_KINDS) {
     const cases = listDirs(join(dir, kind));

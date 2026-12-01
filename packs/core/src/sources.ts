@@ -7,6 +7,9 @@ import {
   GET_STEP_INPUT_TOOL,
   PACK_READ_PATHS,
   type PackFile,
+  RAISE_REFUSALS,
+  RAISE_TOOL,
+  RaiseInputSchema,
   STEP_OUTPUT_SCHEMAS,
   type StepKind,
 } from '@asf/api';
@@ -15,6 +18,7 @@ import { z } from 'zod';
 import { splitFrontmatter } from './frontmatter.js';
 import {
   AGENT_FILES,
+  AGENT_TOOLS,
   KIT_COMPOSITION,
   KIT_FILES,
   KIT_PARTS_LISTING_FORBIDDEN,
@@ -41,22 +45,26 @@ import {
   TRIAGE_STDIN_PLACEHOLDER,
 } from './layout.js';
 import type { PackProblem } from './problems.js';
+import { raiseProblems } from './raise-rules.js';
 import { checkScriptText, checkText, isVendorNeutral } from './text-rules.js';
 
 export const PACK_NAME = 'core';
 export const PACK_API = 'asf.dev/v1alpha1';
 
 /**
- * The output shape each skill writes (its examples are checked against it, and it must name
- * each of the shape's fields). `status` picks one variant of a shape that is a union on
- * `status`: `interview` writes the spec step's questions, `spec` its spec.
+ * The shape each skill writes (its examples are checked against it, and it must name each of the
+ * shape's fields). `status` picks one variant of a shape that is a union on `status`: `interview`
+ * writes the spec step's questions, `spec` its spec. (v0.5) `raise` writes no step output: it
+ * writes the `raise` tool's input.
  */
-export const SKILL_OUTPUT: Readonly<Record<SkillName, { readonly kind: StepKind; readonly status?: string }>> = {
+export type SkillShape = { readonly kind: StepKind; readonly status?: string } | { readonly tool: typeof RAISE_TOOL };
+export const SKILL_OUTPUT: Readonly<Record<SkillName, SkillShape>> = {
   triage: { kind: 'triage' },
   verify: { kind: 'verify' },
   interview: { kind: 'spec', status: 'questions' },
   spec: { kind: 'spec', status: 'spec' },
   onboard: { kind: 'onboard' },
+  raise: { tool: RAISE_TOOL },
 };
 
 export type StdinKind = (typeof STDIN_KINDS)[number];
@@ -72,6 +80,8 @@ export interface PackSources {
   readonly version: string;
   /** The role card body, without frontmatter or surrounding blank lines. */
   readonly card: string;
+  /** (v0.5) The role card's `spec.tools`, each one of `AGENT_TOOLS`; empty when absent. */
+  readonly tools: readonly string[];
   readonly skills: Readonly<Record<SkillName, string>>;
   readonly kit: Readonly<Record<KitPart, string>>;
   readonly stdin: StdinSentences;
@@ -110,8 +120,12 @@ const AgentFrontmatterSchema = z
         runner: dnsLabel.optional(),
         skills: z.array(skillRef).optional(),
         tools: z
-          .array(z.string())
-          .max(0, 'a pack agent names no tools: tools are registered per deployment')
+          .array(
+            z.string().refine((t) => (AGENT_TOOLS as readonly string[]).includes(t), {
+              message: `a pack agent may name only ${AGENT_TOOLS.map((t) => `"${t}"`).join(', ')} in tools`,
+            }),
+          )
+          .refine((ts) => new Set(ts).size === ts.length, { message: 'a tool is named twice' })
           .optional(),
       })
       .strict(),
@@ -216,7 +230,7 @@ function skillRefProblems(r: Reader, file: string, text: string, firstLine: numb
   });
 }
 
-function readCard(r: Reader): string | null {
+function readCard(r: Reader): { card: string; tools: readonly string[] } | null {
   const file = AGENT_FILES.implementer;
   const text = r.read(file);
   if (text === null) return null;
@@ -268,7 +282,7 @@ function readCard(r: Reader): string | null {
     }
   }
   skillRefProblems(r, file, card, firstLine);
-  return card;
+  return { card, tools: Object.freeze([...(parsed.data.spec.tools ?? [])]) };
 }
 
 /** The variant of a union on `status` whose `status` is the given literal; the schema itself otherwise. */
@@ -297,18 +311,13 @@ function fieldNames(schema: z.ZodType): string[] {
   return [];
 }
 
-function checkSkillAgainstOutput(
-  r: Reader,
-  file: string,
-  body: string,
-  firstLine: number,
-  output: (typeof SKILL_OUTPUT)[SkillName],
-): void {
-  const { kind, status } = output;
-  const schema = variant(STEP_OUTPUT_SCHEMAS[kind], status);
+function checkSkillAgainstOutput(r: Reader, file: string, body: string, firstLine: number, output: SkillShape): void {
+  const isTool = 'tool' in output;
+  const schema = isTool ? RaiseInputSchema : variant(STEP_OUTPUT_SCHEMAS[output.kind], output.status);
+  const kind = isTool ? `${output.tool} tool's input` : `${output.kind} output`;
   for (const field of new Set(fieldNames(schema))) {
     if (!body.includes(`\`${field}\``)) {
-      r.add(file, 0, 'schema-fields', `does not name the output field \`${field}\` of the ${kind} output shape`);
+      r.add(file, 0, 'schema-fields', `does not name the field \`${field}\` of the ${kind} shape`);
     }
   }
   const lines = body.split('\n');
@@ -332,7 +341,10 @@ function checkSkillAgainstOutput(
     }
     const parsed = schema.safeParse(json);
     if (!parsed.success)
-      r.add(file, line, 'skill-example', `the example fails the ${kind} output shape: ${zodMessage(parsed.error)}`);
+      r.add(file, line, 'skill-example', `the example fails the ${kind} shape: ${zodMessage(parsed.error)}`);
+    else if (isTool) {
+      for (const m of raiseProblems(RaiseInputSchema.parse(json))) r.add(file, line, 'raise-text', m);
+    }
     i = end;
   }
   if (examples === 0) r.add(file, 0, 'skill-example', 'the skill has no ```json example of its output');
@@ -361,7 +373,19 @@ function readSkill(r: Reader, name: SkillName): string | null {
   r.problems.push(...checkText(file, body, { forgeNeutral: true }, firstLine));
   skillRefProblems(r, file, body, firstLine);
   checkSkillAgainstOutput(r, file, body, firstLine, SKILL_OUTPUT[name]);
+  if (name === 'raise') checkRaiseSkill(r, file, body);
   return body;
+}
+
+/**
+ * The `raise` skill names the tool and every refusal code the tool can answer, so an agent knows
+ * what each means and never retries (a new code in `RAISE_REFUSALS` fails the lint until the
+ * skill explains it).
+ */
+function checkRaiseSkill(r: Reader, file: string, body: string): void {
+  for (const name of [RAISE_TOOL, ...RAISE_REFUSALS]) {
+    if (!body.includes(`\`${name}\``)) r.add(file, 0, 'raise-skill', `does not name \`${name}\``);
+  }
 }
 
 function readKit(r: Reader): Record<KitPart, string> | null {
@@ -563,7 +587,7 @@ export function readPackSources(root: string): { sources: PackSources | null; pr
   const r = new Reader(root);
   readManifest(r);
   const version = readVersion(r);
-  const card = readCard(r);
+  const agent = readCard(r);
   const skills = {} as Record<SkillName, string>;
   let skillsOk = true;
   for (const name of Object.keys(SKILL_FILES) as SkillName[]) {
@@ -578,13 +602,13 @@ export function readPackSources(root: string): { sources: PackSources | null; pr
   checkReadPaths(r, root);
   const sources =
     version !== null &&
-    card !== null &&
+    agent !== null &&
     skillsOk &&
     kit !== null &&
     stdin !== null &&
     triageStdin !== null &&
     onboardScripts !== null
-      ? { version, card, skills, kit, stdin, triageStdin, onboardScripts }
+      ? { version, card: agent.card, tools: agent.tools, skills, kit, stdin, triageStdin, onboardScripts }
       : null;
   return { sources, problems: r.problems };
 }

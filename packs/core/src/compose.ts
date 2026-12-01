@@ -27,13 +27,16 @@ export function composeCorePack(sources: PackSources): CorePack {
   const pack: CorePack = {
     name: 'core',
     version: sources.version,
-    agents: { implementer: Object.freeze({ name: 'core:implementer', card: `${sources.card}\n` }) },
+    agents: {
+      implementer: Object.freeze({ name: 'core:implementer', card: `${sources.card}\n`, tools: sources.tools }),
+    },
     skills: Object.freeze({
       triage: skill(sources, 'triage'),
       verify: skill(sources, 'verify'),
       interview: skill(sources, 'interview'),
       spec: skill(sources, 'spec'),
       onboard: skill(sources, 'onboard'),
+      raise: skill(sources, 'raise'),
     }),
     kitText: Object.freeze(kitText),
     stdin: Object.freeze({ ...sources.stdin }),

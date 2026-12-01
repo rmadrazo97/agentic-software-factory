@@ -1,0 +1,11 @@
+{
+  "app": "my-app",
+  "title": "A cloud access key is committed in config/deploy.yml",
+  "text": "config/deploy.yml, line 12 (aws_access_key_id), holds a cloud access key in plain text on the protected branch. Anyone with read access to the repo can use it. A fix should revoke the key, move it to the deployment's secret store, and remove it from the file. The value is not repeated here.",
+  "dedupeKey": "secret:config/deploy.yml#aws_access_key_id",
+  "private": true,
+  "evidence": {
+    "kind": "command",
+    "script": "PATH=/usr/local/bin:/usr/bin:/bin\nif grep -Eq 'AKIA[0-9A-Z]{16}' config/deploy.yml; then exit 1; fi"
+  }
+}

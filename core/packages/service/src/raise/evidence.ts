@@ -5,14 +5,7 @@
 // learns the result. The pure halves are `@asf/raise`'s; this file supplies the sandbox, the
 // forge read and the run log.
 import { randomUUID } from 'node:crypto';
-import {
-  type EffectiveConfig,
-  type Evidence,
-  type EvidenceState,
-  type PendingEvidence,
-  type Repo,
-  type Store,
-} from '@asf/api';
+import type { EffectiveConfig, Evidence, EvidenceState, PendingEvidence, Repo, Store } from '@asf/api';
 import {
   type CitedRun,
   type CommandCheckPlan,
@@ -111,24 +104,25 @@ export class EvidenceChecker {
   private async checkOneUnguarded(): Promise<void> {
     const d = this.deps();
     const pending = await this.duePending();
-    const next = pending[0];
-    if (!next) return;
+    if (pending.length === 0) return;
     // Pause stops the check before it starts; it is tried again after `resume` (no try is counted).
     if ((await d.store.getFactoryState()).paused) return;
     const config = d.factory.current();
     if (!config) return;
-    if (next.evidence.kind === 'command') {
-      // One sandbox at a time: the check takes the sandbox slot, never waiting for it (a run's
-      // step holds it); it is tried again on a later tick.
+    // At most one check per call, oldest first. A command waiting for the sandbox slot does not
+    // hold up a quote or run check behind it.
+    for (const next of pending) {
+      if (next.evidence.kind !== 'command') return this.attempt(next, () => this.runCheap(next, next.evidence, config));
       const plan = planCommandCheck(next.evidence);
       if ('result' in plan) return this.label(next, plan.result);
       const run = this.commandTimeoutMs === null ? plan.run : { ...plan.run, timeoutMs: this.commandTimeoutMs };
-      await d.store.withSandboxSlot(() => this.attempt(next, () => this.runCommand(next, run, config)), {
+      // One sandbox at a time: the check takes the sandbox slot and never waits for it (a run's
+      // step may hold it); it is tried again on a later call, with no try counted.
+      const slot = await d.store.withSandboxSlot(() => this.attempt(next, () => this.runCommand(next, run, config)), {
         wait: false,
       });
-      return;
+      if (slot.acquired) return;
     }
-    await this.attempt(next, () => this.runCheap(next, next.evidence, config));
   }
 
   /**

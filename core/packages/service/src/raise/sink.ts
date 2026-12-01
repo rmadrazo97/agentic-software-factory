@@ -12,7 +12,15 @@ import {
   type Store,
   StoreConflictError,
 } from '@asf/api';
-import { decideRaise, parseRaiseInput, prepareRaise, raiseAnswer, raiseCaps, raiseFacts, scanRaiseText } from '@asf/raise';
+import {
+  decideRaise,
+  parseRaiseInput,
+  prepareRaise,
+  raiseAnswer,
+  raiseCaps,
+  raiseFacts,
+  scanRaiseText,
+} from '@asf/raise';
 import type { Clock } from '@asf/seams';
 import type { AppliedConfig, ServiceLogger } from '../context.js';
 
@@ -55,9 +63,9 @@ export async function raiseFromRunToken(deps: RaiseSinkDeps, tokenHash: string, 
     const input = parsed.input;
     // Check 1: the token and a running step of a run. Triage and session reviews have no run.
     const step = await deps.store.findRunningStepByTokenHash(tokenHash);
-    if (!step || step.state !== 'running' || step.runId === null) return NOT_ALLOWED;
+    if (step?.state !== 'running' || step.runId === null) return NOT_ALLOWED;
     const run = await deps.store.getRun(step.runId);
-    if (!run || run.state !== 'running') return NOT_ALLOWED;
+    if (run?.state !== 'running') return NOT_ALLOWED;
 
     const facts = factsFor(deps.factory.current(), step.kind, input);
     // The mask runs whatever the decision: a refusal stores nothing, so masking early costs nothing.

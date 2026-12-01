@@ -171,6 +171,17 @@ describe('command evidence (3.2)', () => {
     expect(await label(w, key)).toBe('checked');
   });
 
+  it('a command waiting for the slot does not hold up a quote check behind it', async () => {
+    w = await raiseWorld();
+    const cmd = await raiseWith(w, { kind: 'command', script: 'grep -q x README.md\nexit 1' });
+    const quote = await raiseWith(w, { kind: 'quote', path: 'src/orders/parse.ts', quote: GOOD_QUOTE });
+    w.store.slotHeld = true;
+    await w.parts.checkEvidence();
+    expect(await label(w, quote.key)).toBe('checked');
+    expect(await label(w, cmd.key)).toBeNull();
+    expect(tries(w, cmd.key)).toBe(0);
+  });
+
   it('a check the service died in three times is labelled `unverified`, not left pending forever', async () => {
     w = await raiseWorld();
     const { key } = await raiseWith(w, { kind: 'command', script: 'grep -q x README.md\nexit 1' });
@@ -214,8 +225,16 @@ describe('quote evidence (3.2)', () => {
       reads.push(paths);
       return real(r, paths);
     };
-    await raiseWith(w, { kind: 'quote', path: 'secrets/key.txt', quote: 'the quick brown fox jumps over the lazy dog' });
-    await raiseWith(w, { kind: 'quote', path: 'Secrets/key.txt', quote: 'the quick brown fox jumps over the lazy dog' });
+    await raiseWith(w, {
+      kind: 'quote',
+      path: 'secrets/key.txt',
+      quote: 'the quick brown fox jumps over the lazy dog',
+    });
+    await raiseWith(w, {
+      kind: 'quote',
+      path: 'Secrets/key.txt',
+      quote: 'the quick brown fox jumps over the lazy dog',
+    });
     await w.parts.checkEvidence();
     await w.parts.checkEvidence();
     expect(reads).toEqual([]);

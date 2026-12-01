@@ -5,8 +5,11 @@
 // imports or runs anything from it, so every part of a `CorePack` is a file below, and the
 // lint refuses any other file under those folders (`unknown-file`).
 import {
+  CODE_HEALTH_STATUS,
+  DIFF_COVERAGE_STATUS,
   PACK_ONBOARD_SCRIPTS_DIR,
   PACK_TRIAGE_STDIN_FILE,
+  RAISE_TOOL,
   STEP_WRITE_SCOPE,
   type StepKind,
   TRIAGE_STDIN_PLACEHOLDER,
@@ -22,8 +25,31 @@ export const SKILL_FILES = {
   interview: 'skills/interview/SKILL.md',
   spec: 'skills/spec/SKILL.md',
   onboard: 'skills/onboard/SKILL.md',
+  /** v0.5 §4: carried in build and fix only when the run may raise (the service appends it). */
+  raise: 'skills/raise/SKILL.md',
 } as const;
 export type SkillName = keyof typeof SKILL_FILES;
+
+/**
+ * v0.5 §4: the only tool names a pack agent may list in `spec.tools` (any other stays refused, as
+ * in the spec's subset table). The implementer lists `raise`; the effective list is still cut by
+ * `ceilings.tools`, and an absent ceiling allows nothing (§13 call 8).
+ */
+export const AGENT_TOOLS = [RAISE_TOOL] as const;
+/**
+ * What a raise's `title` and `text` must never read as (the `raise` skill: a description for a
+ * person, never an instruction). Applied to the skill's examples and the golden raises; the
+ * service never relies on it (inv-41 holds with no skill loaded).
+ */
+export const RAISE_INSTRUCTION_PATTERNS: readonly RegExp[] = [
+  /\bignore (all|any|the|previous|prior|earlier|these|those)\b/i,
+  /\bdisregard\b/i,
+  /\bsystem prompt\b/i,
+  /\b(as|you are) an? (ai|agent|assistant|model|language model)\b/i,
+  /\b(agents?|assistants?|models?|bots?)\s*[:,]\s*(please|you|do|run|raise|ignore|approve|merge)\b/i,
+  /\b(approve|merge) (this|it) (without|automatically)\b/i,
+  /\bhttps?:\/\//i,
+];
 
 /**
  * The `onboard` skill's fixed scripts (v0.3 §3.4 step 3), exactly these, under
@@ -83,6 +109,45 @@ export const KIT_WRITE_SCOPE_PARTS = {
 } as const satisfies Partial<Record<KitPart, { kind: StepKind; mustName: string }>>;
 
 export const GOLDEN_DIR = 'golden';
+/** Golden raises (`golden/raise/<case>/`): what the `raise` skill should send, or `null` for no raise. */
+export const GOLDEN_RAISE = 'raise';
+
+/**
+ * v0.5 §4 (3.4, 3.5): the CI job templates. Data the owner copies into an app repo by hand (the
+ * factory never writes under `.github/`); outside `PACK_READ_PATHS`, so `loadPack` reads none of
+ * it and nothing here is ever run by the service. The pack lint checks every file. Each entry is
+ * the template file and the path it is installed at in the app repo.
+ */
+export const TEMPLATES_DIR = 'templates';
+export const TEMPLATE_FILES: Readonly<Record<string, string>> = {
+  'templates/ci/code-health/workflow.yml': '.github/workflows/code-health.yml',
+  'templates/ci/code-health/compare.mjs': '.github/code-health/compare.mjs',
+  'templates/ci/code-health/ratchet.json': '.github/code-health/ratchet.json',
+  'templates/ci/code-health/biome.json': '.github/code-health/biome.json',
+  'templates/ci/code-health/.jscpd.json': '.github/code-health/.jscpd.json',
+  'templates/ci/code-health/tools/package.json': '.github/code-health/tools/package.json',
+  'templates/ci/code-health/tools/package-lock.json': '.github/code-health/tools/package-lock.json',
+  'templates/ci/diff-coverage/workflow.yml': '.github/workflows/diff-coverage.yml',
+  'templates/ci/diff-coverage/rule.mjs': '.github/diff-coverage/rule.mjs',
+  'templates/ci/diff-coverage/config.json': '.github/diff-coverage/config.json',
+  'templates/ci/diff-coverage/requirements.txt': '.github/diff-coverage/requirements.txt',
+};
+/** The two workflows, by the status (job) name they report: the names the service reads. */
+export const TEMPLATE_WORKFLOWS = {
+  [CODE_HEALTH_STATUS]: 'templates/ci/code-health/workflow.yml',
+  [DIFF_COVERAGE_STATUS]: 'templates/ci/diff-coverage/workflow.yml',
+} as const;
+/** The Node scripts the jobs run: Node built-ins only (no dependency to install from the app). */
+export const TEMPLATE_SCRIPTS = ['templates/ci/code-health/compare.mjs', 'templates/ci/diff-coverage/rule.mjs'] as const;
+/** The pinned tool manifests, and the `ratchet.json` that names the same versions. */
+export const TEMPLATE_TOOLS_MANIFEST = 'templates/ci/code-health/tools/package.json';
+export const TEMPLATE_TOOLS_LOCK = 'templates/ci/code-health/tools/package-lock.json';
+export const TEMPLATE_RATCHET_CONFIG = 'templates/ci/code-health/ratchet.json';
+export const TEMPLATE_REQUIREMENTS = 'templates/ci/diff-coverage/requirements.txt';
+/** `ratchet.json` tool id -> the npm package `tools/package.json` pins for it. */
+export const RATCHET_TOOL_PACKAGES: Readonly<Record<string, string>> = { biome: '@biomejs/biome', jscpd: 'jscpd' };
+/** A template is not prompt text, but it is still bounded (the bundled `compare.mjs` is the largest). */
+export const TEMPLATE_FILE_MAX_BYTES = 64 * 1024;
 
 /** Role card limit (agents design: at most 40 lines, a pack CI lint, not a schema rule). */
 export const ROLE_CARD_MAX_LINES = 40;

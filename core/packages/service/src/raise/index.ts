@@ -15,10 +15,10 @@ import {
 import { expiryCutoff } from '@asf/raise';
 import type { Clock } from '@asf/seams';
 import type { Caller, Module, Raises, ServiceContext } from '../context.js';
-import { type EvidenceCheckOptions, EvidenceChecker, type EvidenceDeps } from './evidence.js';
+import { EvidenceChecker, type EvidenceCheckOptions, type EvidenceDeps } from './evidence.js';
 import { type RaiseSinkDeps, raiseFromRunToken } from './sink.js';
 
-export { type EvidenceCheckOptions, type EvidenceDeps, EvidenceChecker } from './evidence.js';
+export { EvidenceChecker, type EvidenceCheckOptions, type EvidenceDeps } from './evidence.js';
 export { factsFor, type RaiseSinkDeps, raiseFromRunToken } from './sink.js';
 
 /**

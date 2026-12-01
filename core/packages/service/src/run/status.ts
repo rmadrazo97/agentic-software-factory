@@ -49,7 +49,11 @@ export async function status(
     : itemStatus(ctx, input.key, input.sinceLogId, showQuestions, showPrivate);
 }
 
-async function factoryStatus(ctx: ServiceContext, health: HealthProvider, showPrivate: boolean): Promise<FactoryStatus> {
+async function factoryStatus(
+  ctx: ServiceContext,
+  health: HealthProvider,
+  showPrivate: boolean,
+): Promise<FactoryStatus> {
   const state = await ctx.store.getFactoryState();
   const used = await dailyRunsUsed(ctx);
   const running = await ctx.store.getRunningStep();

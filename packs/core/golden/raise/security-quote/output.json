@@ -1,0 +1,12 @@
+{
+  "app": "my-app",
+  "title": "Session tokens are compared with a timing-dependent equality",
+  "text": "src/auth/session.js#checkToken compares the presented token with the stored one using ===, which returns as soon as a character differs. An attacker who can time many requests may learn a valid token. A fix should use a constant-time comparison. Seen while fixing the account page; the brief and the review do not touch it.",
+  "dedupeKey": "security:src/auth/session.js#checkToken",
+  "private": true,
+  "evidence": {
+    "kind": "quote",
+    "path": "src/auth/session.js",
+    "quote": "  if (presented === session.token) return session;"
+  }
+}

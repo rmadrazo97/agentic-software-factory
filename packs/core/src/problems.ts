@@ -27,6 +27,11 @@ export const PACK_RULES = [
   'golden-input',
   'golden-output',
   'golden-consistency',
+  'raise-skill',
+  'raise-text',
+  'template-workflow',
+  'template-script',
+  'template-pins',
 ] as const;
 export type PackRule = (typeof PACK_RULES)[number];
 

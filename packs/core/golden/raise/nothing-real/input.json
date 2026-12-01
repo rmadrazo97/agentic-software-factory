@@ -1,0 +1,14 @@
+{
+  "step": "fix",
+  "app": "my-app",
+  "runId": "0b7c1d2e-3f40-4a5b-8c6d-7e8f9a0b1c2d",
+  "brief": {
+    "title": "Show the session expiry on the account page",
+    "intent": "Users want to see when their session ends. Show the expiry time of the current session on the account page.",
+    "acceptance": [
+      "The account page shows the current session's expiry time.",
+      "A test covers the new line."
+    ]
+  },
+  "finding": "The account page component is long and could be split into smaller components. Its tests pass and nothing is broken."
+}

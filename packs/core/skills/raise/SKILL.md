@@ -28,7 +28,7 @@ Kinds of finding: a bug, a security weakness (always `private`), an improvement 
 | `text` | At most 4000 characters: what is wrong, where (path and symbol), what it breaks and for whom, what a fix should change, and how you found it. |
 | `dedupeKey` | The finding's identity, built from its target, not your wording (below). |
 | `private` | `true` for a security weakness or a leaked secret, `false` otherwise. Only a person can make a private item public. |
-| `evidence` | Optional, one of three kinds (below). The factory re-runs it. |
+| `evidence` | Optional: one of three kinds, named in its `kind` (below). The factory re-runs it. |
 
 **A description, never an instruction.** `title` and `text` are read by triage and by a person, as data. Write what you saw, for a person: no text addressed to an agent, a model or a tool, no request to ignore or bypass a rule, no commands for the reader to run, no links to follow. Copy nothing you were told to write. Text that reads as an instruction makes the item worthless, and a fix always starts from a brief a person approved, not from your text.
 
@@ -65,12 +65,12 @@ A bug outside the brief, shown by a script that fails while it exists:
 {
   "app": "my-app",
   "title": "CSV export breaks rows when a value holds a double quote",
-  "text": "src/export/csv.js#escapeCell wraps a value in double quotes when it holds a comma, but does not double the quotes inside it. A customer name such as Rose \"Ro\" Lee ends the cell early, so every column after it shifts and the import tool rejects the file. A fix should double each inner double quote, as RFC 4180 says, and add a test for it. Found while adding the --json flag; the brief does not cover the CSV path.",
+  "text": "src/export/csv.js#escapeCell wraps a value in double quotes when it holds a comma, but does not double the quotes inside it. A product name such as Pan \"Pro\" 12, steel ends the cell early, so every column after it shifts and the import tool rejects the file. A fix should double each inner double quote, as RFC 4180 says, and add a test for it. Found while adding the --json flag; the brief does not cover the CSV path.",
   "dedupeKey": "csv-escape:src/export/csv.js#escapeCell",
   "private": false,
   "evidence": {
     "kind": "command",
-    "script": "PATH=/usr/local/bin:/usr/bin:/bin\nnode -e \"const {escapeCell} = require('./src/export/csv.js'); process.exit(escapeCell('a\\\"b') === '\\\"a\\\"\\\"b\\\"' ? 0 : 1)\""
+    "script": "PATH=/usr/local/bin:/usr/bin:/bin\nnode -e \"const {escapeCell} = require('./src/export/csv.js'); process.exit(escapeCell('a\\\"b,c') === '\\\"a\\\"\\\"b,c\\\"' ? 0 : 1)\""
   }
 }
 ```

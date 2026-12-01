@@ -4,9 +4,9 @@
 import {
   ApiError,
   ownerActor,
+  RAISED_EXPIRY_DAYS,
   type RaiseInput,
   type RaiseRefusal,
-  RAISED_EXPIRY_DAYS,
   StoreConflictError,
   type WorkItem,
 } from '@asf/api';
@@ -46,7 +46,12 @@ describe('raise sink: the checks of 3.1 step 3, in order (inv-39)', () => {
     const runsBefore = w.store.runs.size;
     expect(await raise(w, {}, step)).toEqual({ key: 'ASF-1' });
     const [item] = await w.store.raisedItems();
-    expect(item).toMatchObject({ raisedBy: 'core:implementer', raisedRunId: step.runId, state: 'created', accepted: false });
+    expect(item).toMatchObject({
+      raisedBy: 'core:implementer',
+      raisedRunId: step.runId,
+      state: 'created',
+      accepted: false,
+    });
     // inv-38: a raise makes an item, never a run.
     expect(w.store.runs.size).toBe(runsBefore);
     expect(rows(w, 'raise.admitted')).toEqual([
@@ -227,9 +232,7 @@ describe('raise sink: the checks of 3.1 step 3, in order (inv-39)', () => {
     setCeilings(w, { maxRaisedPerDay: 3, maxOpenRaised: 10 });
     expect(await raise(w, { dedupeKey: 'k:0' })).toEqual({ key: 'ASF-1' });
     const world = w;
-    const answers = await Promise.all(
-      Array.from({ length: 10 }, (_, n) => raise(world, { dedupeKey: `k:${n + 1}` })),
-    );
+    const answers = await Promise.all(Array.from({ length: 10 }, (_, n) => raise(world, { dedupeKey: `k:${n + 1}` })));
     expect(answers.filter((a) => 'key' in a)).toHaveLength(2);
     expect(answers.filter((a) => 'refused' in a && a.refused === 'cap-per-day')).toHaveLength(8);
     expect(w.store.items.size).toBe(3);
@@ -324,7 +327,8 @@ describe('raised text is data (inv-41)', () => {
       argv: w.sandbox.execLog.map((x) => ({ argv: x.req.argv, env: x.req.env, cwd: x.req.cwdRel })),
     });
     // `raisedItems` and `needsYou` name the item key (ASF-1), never the dedupe key.
-    for (const canary of ['CANARYTITLE', 'CANARYTEXT', 'CANARYKEY', 'CANARYSCRIPT']) expect(visible).not.toContain(canary);
+    for (const canary of ['CANARYTITLE', 'CANARYTEXT', 'CANARYKEY', 'CANARYSCRIPT'])
+      expect(visible).not.toContain(canary);
     // The script went to the sandbox on stdin only.
     expect(w.sandbox.execLog.map((x) => x.req.stdin)).toEqual([expect.stringContaining('CANARYSCRIPT')]);
     // Stored text is masked, in the raised text row only.

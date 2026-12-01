@@ -87,7 +87,11 @@ export class FakeRaiseStore extends MemoryRaiseStore {
     runId: string;
     step: RunStep;
   } {
-    const run = fakeRun({ app: o.app ?? 'my-app', agent: o.agent ?? 'core:implementer', state: o.runState ?? 'running' });
+    const run = fakeRun({
+      app: o.app ?? 'my-app',
+      agent: o.agent ?? 'core:implementer',
+      state: o.runState ?? 'running',
+    });
     this.runs.set(run.id, run);
     const tokenHash = hashRunToken(`asf_run_${randomUUID().replaceAll('-', '')}`);
     const step: RunStep = {
@@ -175,10 +179,18 @@ export function fakeRun(o: Partial<Run> & { app: string }): Run {
 }
 
 /** The effective config with raising on for `my-app` (both `tools` lists hold `raise`). */
-export function raiseConfig(repo: Repo, o: { agentTools?: string[]; ceilingsTools?: string[] | null } = {}): EffectiveConfig {
+export function raiseConfig(
+  repo: Repo,
+  o: { agentTools?: string[]; ceilingsTools?: string[] | null } = {},
+): EffectiveConfig {
   return {
     commit: 'c'.repeat(40),
-    runner: { harness: { type: 'claude-code', version: '2.1.332' }, model: 'tier/coding-mid', maxTurns: 60, timeoutMinutes: 45 },
+    runner: {
+      harness: { type: 'claude-code', version: '2.1.332' },
+      model: 'tier/coding-mid',
+      maxTurns: 60,
+      timeoutMinutes: 45,
+    },
     lane: {
       name: 'development',
       triggers: ['request'],
@@ -191,7 +203,11 @@ export function raiseConfig(repo: Repo, o: { agentTools?: string[]; ceilingsTool
     apps: { 'my-app': { repo }, 'other-app': { repo }, 'no-request': { repo } },
     policy: {
       name: 'local',
-      apps: { 'my-app': { triggers: ['request'] }, 'other-app': { triggers: ['request'] }, 'no-request': { triggers: [] } },
+      apps: {
+        'my-app': { triggers: ['request'] },
+        'other-app': { triggers: ['request'] },
+        'no-request': { triggers: [] },
+      },
       areas: [],
       approveMerge: { maxLines: 200, require: ['factory/verify'] },
       ceilings: {
@@ -234,7 +250,9 @@ export interface RaiseWorld {
   close(): Promise<void>;
 }
 
-export async function raiseWorld(o: { evidence?: EvidenceCheckOptions; files?: Record<string, string> } = {}): Promise<RaiseWorld> {
+export async function raiseWorld(
+  o: { evidence?: EvidenceCheckOptions; files?: Record<string, string> } = {},
+): Promise<RaiseWorld> {
   const store = new FakeRaiseStore();
   const forge = new FakeForge();
   const repo = fakeRepo();
@@ -290,7 +308,10 @@ export function raiseInput(over: Record<string, unknown> = {}): {
   text: string;
   dedupeKey: string;
   private: boolean;
-  evidence?: { kind: 'command'; script: string } | { kind: 'run'; runId: string } | { kind: 'quote'; path: string; quote: string };
+  evidence?:
+    | { kind: 'command'; script: string }
+    | { kind: 'run'; runId: string }
+    | { kind: 'quote'; path: string; quote: string };
 } {
   return {
     app: 'my-app',
