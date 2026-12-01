@@ -23,7 +23,7 @@ const MIGRATION = '20261202000000000_full_line';
 /** v0.1's two migrations and v0.2's one. */
 const V02_MIGRATIONS = 3;
 /** Migrations after this one (v0.4's observation, v0.5's gates, v0.6's sandbox), applied by a plain `migrate(url)` too. */
-const LATER_MIGRATIONS = 4;
+const LATER_MIGRATIONS = 5;
 const SHA = 'a'.repeat(40);
 const HEAD = 'c'.repeat(40);
 const created: string[] = [];

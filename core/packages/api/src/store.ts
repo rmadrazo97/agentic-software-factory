@@ -441,7 +441,9 @@ export interface StoreQueries extends RaiseStore {
   }): Promise<Run[]>;
   /**
    * Claims the oldest unclaimed (or lease-expired) `queued` run with `FOR UPDATE SKIP LOCKED`,
-   * sets `claimed_by/claimed_at/expires_at`, logs `run.claimed`. The run stays `queued` until the
+   * sets `claimed_by/claimed_at/expires_at`, logs `run.claimed`. v0.7 review fix C1 (plan 3.3,
+   * resume order): runs whose stored start class is `person-accepted` go first, by accept time;
+   * then the rest by creation. The run stays `queued` until the
    * start checks pass and the caller moves it to `running`. Two workers never claim one row.
    */
   claimNextRun(i: { workerId: string; now: Date; leaseMs: number }): Promise<Run | null>;
@@ -804,6 +806,26 @@ export interface StoreQueries extends RaiseStore {
   spendOf(of: { runId: string } | { stepId: string }): Promise<{ calls: number; micros: bigint }>;
   /** Count mode: adds harness-reported dollars to `runs.reported_usd` (evidence; never `spend_usd`). */
   addReportedUsd(runId: string, micros: bigint): Promise<void>;
+  /**
+   * v0.7 review fix S3/C4: count mode's harness-reported dollars of one step (triage included),
+   * already capped by the budget, dated `at`: `run_steps.reported_usd` set once, and for a
+   * count-mode run added to `runs.reported_usd` in the same transaction. The month and the day sum
+   * these. A second call for the step changes nothing and returns `added: false`.
+   */
+  setStepReported(stepId: string, micros: bigint, at: Date): Promise<{ added: boolean }>;
+  /**
+   * v0.7 review fix S4: an admitted call, written at admit before it is forwarded (insert-only; the
+   * same `(stepId, seq)` twice is a no-op), so a call never recorded or closed is still charged.
+   */
+  admitCall(a: { stepId: string; seq: number; runId: string | null; mode: MeterMode }): Promise<void>;
+  /**
+   * Admitted calls with no `model_calls` row, admitted before `olderThan`, of steps no longer
+   * running (ended, or orphaned by a crash), oldest first, at most `limit`: the sweep charges them.
+   */
+  unclosedAdmissions(i: {
+    olderThan: Date;
+    limit: number;
+  }): Promise<{ stepId: string; seq: number; runId: string | null; mode: MeterMode }[]>;
   /** The month's and day's sums for `at` (UTC), triage included (3.3). */
   monthSpend(at: Date): Promise<MonthSpend>;
   /**

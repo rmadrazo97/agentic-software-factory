@@ -6,8 +6,11 @@
 // budget queue holds, lists, resumes and expires runs; a lease is issued, renewed and ended once,
 // names and hosts only. Needs Postgres (DATABASE_URL, or
 // `scripts/dev-pg.sh run -- pnpm --filter @asf/store test`).
+import { readFileSync } from 'node:fs';
 import {
   briefSha256,
+  MODEL_CALL_MODEL_RE,
+  MODEL_CALL_PROVIDER_RE,
   type NewModelCall,
   type NewRun,
   type Run,
@@ -481,9 +484,6 @@ describe.skipIf(!baseUrl)('key-route queries', () => {
       await Promise.all(Array.from({ length: 20 }, (_, i) => (stores[i % 4] as Store).addReportedUsd(run.id, 50_000n)));
       expect(await s.getRun(run.id)).toMatchObject({ reportedUsd: 1, spendUsd: 0, calls: 1 });
       expect(await s.spendOf({ runId: run.id })).toEqual({ calls: 1, micros: 0n });
-      const month = await s.monthSpend(new Date());
-      expect(month.reportedMicros >= 1_000_000n).toBe(true);
-
       const usage = await meteredRun();
       await expect(s.addReportedUsd(usage.run.id, 1n)).rejects.toMatchObject({ code: 'state' });
       await expect(s.addReportedUsd(run.id, -1n)).rejects.toBeInstanceOf(StoreInputError);
@@ -750,6 +750,81 @@ describe.skipIf(!baseUrl)('key-route queries', () => {
         ['credential.issued', null],
         ['credential.ended', null],
       ]);
+    });
+  });
+
+  describe('v0.7 review fixes', () => {
+    it('S3/C4/C6: a step reports once, a count-mode run grows with it, triage counts, the month and the day sum by date', async () => {
+      const { run } = await queuedKeyRun();
+      await s.setRunMeter(run.id, { meterMode: 'count', startClass: 'person-accepted', budgetUsd: 6, callCap: 40 });
+      await s.moveRun(run.id, { from: 'queued', to: 'running', actor: 'service', item: { from: 'queued', to: 'running' } });
+      const stepId = await startedStep(run);
+      await endStep(stepId);
+      const triage = await triageStep();
+      const far = new Date('2031-03-15T12:00:00Z');
+      const before = await s.monthSpend(far);
+      expect(await s.setStepReported(stepId, 400_000n, far)).toEqual({ added: true });
+      expect(await s.setStepReported(stepId, 999_000n, far)).toEqual({ added: false });
+      expect(await s.setStepReported(triage, 100_000n, new Date('2031-03-02T00:00:00Z'))).toEqual({ added: true });
+      expect(await s.getRun(run.id)).toMatchObject({ reportedUsd: 0.4, spendUsd: 0 });
+      const after = await s.monthSpend(far);
+      expect(after.reportedMicros - before.reportedMicros).toBe(500_000n);
+      expect(after.dayMicros - before.dayMicros).toBe(400_000n);
+      expect(after.micros).toBe(before.micros);
+      expect((await s.monthSpend(new Date('2031-04-01T00:00:00Z'))).reportedMicros).toBe(0n);
+      // Set once, even by the admin.
+      expect(await codeOf(admin('UPDATE run_steps SET reported_usd = 0 WHERE id = $1', [stepId]))).toBe('23514');
+      await expect(s.setStepReported(stepId, -1n, far)).rejects.toBeInstanceOf(StoreInputError);
+    });
+
+    it('S4: admissions are insert-only; one never recorded on an ended step is listed, a recorded one is not', async () => {
+      const { run, stepId } = await meteredRun();
+      await s.admitCall({ stepId, seq: 1, runId: run.id, mode: 'usage' });
+      await s.admitCall({ stepId, seq: 1, runId: run.id, mode: 'usage' });
+      await s.admitCall({ stepId, seq: 2, runId: run.id, mode: 'usage' });
+      await s.addCall(call({ runId: run.id, stepId, seq: 1 }));
+      const later = new Date(Date.now() + 60_000);
+      const open = (await s.unclosedAdmissions({ olderThan: later, limit: 100 })).filter((a) => a.stepId === stepId);
+      expect(open).toEqual([{ stepId, seq: 2, runId: run.id, mode: 'usage' }]);
+      expect((await s.unclosedAdmissions({ olderThan: new Date(0), limit: 100 })).length).toBe(0);
+      expect(await codeOf(admin('DELETE FROM admitted_calls WHERE step_id = $1', [stepId]))).toBe('23514');
+      await expect(s.admitCall({ stepId, seq: 0, runId: run.id, mode: 'usage' })).rejects.toBeInstanceOf(
+        StoreInputError,
+      );
+      // A running step's admissions are its meter's own.
+      const live = await queuedKeyRun();
+      await s.setRunMeter(live.run.id, { meterMode: 'count', startClass: 'person-accepted', budgetUsd: 6, callCap: 4 });
+      await s.moveRun(live.run.id, { from: 'queued', to: 'running', actor: 'service', item: { from: 'queued', to: 'running' } });
+      const liveStep = await startedStep(live.run);
+      await s.admitCall({ stepId: liveStep, seq: 1, runId: live.run.id, mode: 'count' });
+      expect((await s.unclosedAdmissions({ olderThan: later, limit: 100 })).some((a) => a.stepId === liveStep)).toBe(false);
+      await endStep(liveStep);
+    });
+
+    it('S9: the api name patterns are the migration CHECKs', async () => {
+      const text = readFileSync(new URL('../migrations/20261206000000000_key_route.sql', import.meta.url), 'utf8');
+      expect(text).toContain(`model ~ '${MODEL_CALL_MODEL_RE.source}'`);
+      expect(text).toContain(`provider ~ '${MODEL_CALL_PROVIDER_RE.source}'`);
+    });
+
+    it('C1: a resumed person-accepted run is claimed before an older background one; a re-hold keeps its first time', async () => {
+      for (;;) {
+        if (!(await s.claimNextRun({ workerId: 'w-c1', now: new Date(), leaseMs: 3_600_000 }))) break;
+      }
+      const background = await queuedKeyRun();
+      const accepted = await queuedKeyRun();
+      await s.setBudgetHold(background.run.id, { held: true, startClass: 'background', actor: 'service' });
+      await s.setBudgetHold(accepted.run.id, { held: true, startClass: 'person-accepted', actor: 'service' });
+      const first = (await s.getRun(background.run.id))?.budgetQueuedAt;
+      await s.setBudgetHold(background.run.id, { held: false, startClass: 'background', actor: 'service' });
+      await s.setBudgetHold(accepted.run.id, { held: false, startClass: 'person-accepted', actor: 'service' });
+      const claim = () => s.claimNextRun({ workerId: 'w-c1', now: new Date(), leaseMs: 3_600_000 });
+      expect((await claim())?.id).toBe(accepted.run.id);
+      expect((await claim())?.id).toBe(background.run.id);
+      await s.releaseClaim(background.run.id, 'w-c1');
+      await new Promise((r) => setTimeout(r, 20));
+      await s.setBudgetHold(background.run.id, { held: true, startClass: 'background', actor: 'service' });
+      expect((await s.getRun(background.run.id))?.budgetQueuedAt).toEqual(first);
     });
   });
 });

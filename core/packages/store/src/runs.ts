@@ -167,6 +167,9 @@ export async function listRuns(
  * and a row it already claimed fails the re-check of the WHERE clause on the new version.
  * v0.7 (3.3): a run in the budget queue (`budget_queued_at` set) is not claimable until the sweep
  * takes it out (`setBudgetHold(held: false)`), so a held run never blocks the runs behind it.
+ * Review fix C1 (3.3 "person-accepted items first, by accept time"): a run whose stored class is
+ * `person-accepted` (held and resumed, or requeued) is claimed first, by its brief's accept time;
+ * every other run by creation. Runs never held have no class yet and keep v0.1's order.
  */
 export async function claimNextRun(db: Db, i: { workerId: string; now: Date; leaseMs: number }): Promise<Run | null> {
   if (!WORKER_ID.test(i.workerId)) throw new StoreInputError('worker-id', 'worker id must match [A-Za-z0-9-]{1,64}');
@@ -176,12 +179,14 @@ export async function claimNextRun(db: Db, i: { workerId: string; now: Date; lea
       `UPDATE runs SET claimed_by = $1, claimed_at = $2,
          expires_at = $2::timestamptz + make_interval(secs => $3::double precision / 1000)
        WHERE id = (
-         SELECT id FROM runs
-         WHERE state = 'queued' AND budget_queued_at IS NULL
-           AND (claimed_by IS NULL OR expires_at IS NULL OR expires_at <= $2)
-         ORDER BY created_at, id
+         SELECT r.id FROM runs r LEFT JOIN briefs b ON b.id = r.brief_id
+         WHERE r.state = 'queued' AND r.budget_queued_at IS NULL
+           AND (r.claimed_by IS NULL OR r.expires_at IS NULL OR r.expires_at <= $2)
+         ORDER BY (r.start_class IS DISTINCT FROM 'person-accepted'),
+           CASE WHEN r.start_class = 'person-accepted' THEN b.accepted_at END NULLS LAST,
+           r.created_at, r.id
          LIMIT 1
-         FOR UPDATE SKIP LOCKED
+         FOR UPDATE OF r SKIP LOCKED
        ) AND state = 'queued' AND budget_queued_at IS NULL
          AND (claimed_by IS NULL OR expires_at IS NULL OR expires_at <= $2)
        RETURNING id, work_item_id`,

@@ -1040,10 +1040,30 @@ export interface RunFacts {
  */
 export interface Budget {
   preflight(): Refusal[];
-  mayStart(run: RunFacts, now: Date): { ok: true } | { ok: false; reason: 'budget' | 'unpriced' };
+  /**
+   * v0.7 review fix C3: `month-unknown` when the month is not known yet (never loaded, stale, a
+   * new month not yet loaded): retryable, never read as 100% (the start waits; a running run's
+   * next step is never failed for it).
+   */
+  mayStart(
+    run: RunFacts,
+    now: Date,
+  ): { ok: true } | { ok: false; reason: 'budget' | 'unpriced' | 'month-unknown' };
   meterFor(step: { runId: string | null; stepId: string }): Meter;
   price(r: UsageRecord, at: Date): number;
   sweep(now: Date): Promise<void>;
+  /**
+   * v0.7 review fix C3: loads the month now (a start that got `month-unknown` waits on it once).
+   * Absent: nothing to load.
+   */
+  refresh?(now?: Date): Promise<void>;
+  /**
+   * v0.7 review fix S3/C4: count mode's harness-reported dollars of one step (triage included),
+   * capped and stored as evidence, counted in the month at once. Absent: not counted.
+   */
+  addReported?(step: { runId: string | null; stepId: string }, usd: number): Promise<void>;
+  /** v0.7 review fix C10: the provider check's "Needs you" lines (a check older than 35 days). */
+  needsYou?(now?: Date): string[];
   /**
    * v0.7 (request V7-8 §2): `ConfigView.budget` without `notices` (the `config` action reads those
    * from the store): null on `seat` or with no applied config. Absent: the `config` view has none.

@@ -15,7 +15,7 @@ const RULE: ModelRule = {
   secretRef: 'model-key',
   strip: ['x-api-key', 'authorization', 'proxy-authorization', 'cookie'],
   stripValues: [{ header: 'anthropic-beta', prefixes: ['server-side-fallback-', 'fast-mode-'] }],
-  keepValues: [{ header: 'anthropic-beta', prefixes: ['claude-code-', 'interleaved-thinking-'] }],
+  keepValues: [],
   models: ['model-1'],
   mode: 'count',
   maxOpenCalls: 4,
@@ -176,3 +176,28 @@ describe('mcpRuleProblems (inv-69)', () => {
       expect(mcpRuleProblems(bad).map((r) => r.rule)).toEqual([EGRESS_PLAN_RULES.badMcpRule]);
   });
 });
+
+describe('v0.7 review fixes: decideModel', () => {
+  it('S1: keepValues forwards only the listed values of a list header (default deny), after stripValues', () => {
+    const r: ModelRule = { ...RULE, keepValues: [{ header: 'anthropic-beta', prefixes: ['claude-code-', 'Interleaved-'] }] };
+    const d = decideModel(
+      r,
+      req({ headers: { 'anthropic-beta': ['claude-code-1, mcp-client-2', 'interleaved-thinking-3,fast-mode-x'] } }),
+      KEY,
+    );
+    expect(d.ok && d.headers['anthropic-beta']).toBe('claude-code-1,interleaved-thinking-3');
+    const none = decideModel(r, req({ headers: { 'anthropic-beta': 'web-fetch-1' } }), KEY);
+    expect(none.ok && 'anthropic-beta' in none.headers).toBe(false);
+  });
+
+  it('S1: a keepValues entry must name a plain non-reserved header with plain prefixes', () => {
+    expect(modelRuleProblems({ ...RULE, keepValues: [{ header: 'x-api-key', prefixes: ['a'] }] })).not.toEqual([]);
+    expect(modelRuleProblems({ ...RULE, keepValues: [{ header: 'anthropic-beta', prefixes: [] }] })).not.toEqual([]);
+    expect(modelRuleProblems({ ...RULE, keepValues: 'x' as unknown as ModelRule['keepValues'] })).not.toEqual([]);
+  });
+
+  it('S8: a target with a fragment is refused (never cut at the #)', () => {
+    expect(decideModel(RULE, req({ target: '/v1/messages#/batches' }), KEY)).toEqual({ ok: false, why: 'fragment' });
+  });
+});
+

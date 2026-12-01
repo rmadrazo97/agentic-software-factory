@@ -17,12 +17,15 @@
 import {
   type Actor,
   type EffectiveConfig,
+  MODEL_CALL_MODEL_RE,
+  MODEL_CALL_PROVIDER_RE,
   type MeterMode,
   type ModelRefusal,
   type NewModelCall,
   type Prices,
   priceCall,
   type StoreQueries,
+  storableName,
   unrecordedCallPrice,
 } from '@asf/api';
 import type { Meter, UsageRecord } from '@asf/seams';
@@ -37,6 +40,9 @@ export type BudgetStore = Pick<
   | 'addCall'
   | 'spendOf'
   | 'addReportedUsd'
+  | 'setStepReported'
+  | 'admitCall'
+  | 'unclosedAdmissions'
   | 'monthSpend'
   | 'putNotice'
   | 'setBudgetHold'
@@ -130,6 +136,15 @@ export class LedgerMeter implements Meter {
       });
       if (!d.ok) return this.refuse(d.reason);
       const seq = this.nextSeq++;
+      // Review fix S4: the admission is written before the call goes out, so a call this process
+      // never records or closes (a crash) is still charged by the sweep. A failed write admits
+      // nothing (the proxy refuses the call: fail closed).
+      try {
+        await this.core.store.admitCall({ stepId: this.stepId, seq, runId: this.runId, mode: f.mode });
+      } catch (e) {
+        this.core.log.error('budget.admission_unwritten', { stepId: this.stepId, error: errorName(e) });
+        throw new MeterNotReady('the admission could not be written');
+      }
       this.admitted.add(seq);
       this.open.add(seq);
       return { ok: true, seq };
@@ -160,8 +175,9 @@ export class LedgerMeter implements Meter {
         runId: this.runId,
         stepId: this.stepId,
         seq,
-        model: r.model,
-        provider: r.provider,
+        // Review fix S9: a name the store would refuse is kept as null, so the write never fails on it.
+        model: storableName(r.model, MODEL_CALL_MODEL_RE),
+        provider: storableName(r.provider, MODEL_CALL_PROVIDER_RE),
         status: r.status,
         input: r.input,
         output: r.output,

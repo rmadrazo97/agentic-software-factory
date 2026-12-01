@@ -160,3 +160,34 @@ describe('guardedReader: a reader that throws makes the call incomplete, never a
     ).toEqual(NO_READING);
   });
 });
+
+describe('review fix S9: names the store would refuse are kept as null; the answer class is read', () => {
+  const ids = { runId: null, stepId: 's-1', seq: 1 };
+  const reading = (model: string, provider: string): UsageReading => ({
+    model,
+    provider,
+    input: 1,
+    output: 1,
+    cacheRead: 0,
+    cacheWrite: 0,
+    complete: true,
+  });
+
+  it('a model or provider with ~, + or another character outside the store pattern is null', () => {
+    expect(usageRecordOf(ids, 200, reading('claude~x', 'Amazon Bedrock'), 'usage')).toMatchObject({
+      model: null,
+      provider: 'Amazon Bedrock',
+    });
+    expect(usageRecordOf(ids, 200, reading('claude-opus-5-5', 'a@b'), 'usage')).toMatchObject({
+      model: 'claude-opus-5-5',
+      provider: null,
+    });
+    expect(usageRecordOf(ids, 200, reading('vendor/model+1', 'x:y'), 'usage')).toMatchObject({ model: null, provider: null });
+  });
+
+  it('parseUsageLine keeps a known answer class and drops an unknown one', () => {
+    const ids2 = { runId: null, stepId: 's-1' };
+    expect(parseUsageLine('{"seq":1,"status":401,"answer":"auth"}', ids2, 'count')).toMatchObject({ answer: 'auth' });
+    expect(parseUsageLine('{"seq":1,"status":401,"answer":"free"}', ids2, 'count')).not.toHaveProperty('answer');
+  });
+});

@@ -142,6 +142,8 @@ describe.skipIf(!baseUrl)('initial migration', () => {
         `SELECT table_name FROM information_schema.tables WHERE table_schema = 'public' ORDER BY table_name`,
       );
       expect(tables.rows.map((r) => r.table_name)).toEqual([
+        // v0.7 review fix S4: every admitted model call, written at admit.
+        'admitted_calls',
         'app_checks',
         'briefs',
         // v0.7 (plan-v0.7 §6): the three tables of the key route.

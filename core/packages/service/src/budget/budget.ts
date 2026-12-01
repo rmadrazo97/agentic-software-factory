@@ -18,6 +18,7 @@ import {
   type DeployConfig,
   type EffectiveConfig,
   fromMicros,
+  highestRow,
   isKeyRoute,
   type MeterMode,
   type ModelProvider,
@@ -25,6 +26,7 @@ import {
   priceCall,
   tierPriced,
   toMicros,
+  unrecordedCallPrice,
 } from '@asf/api';
 import type { Clock, Refusal, UsageRecord } from '@asf/seams';
 import type { Budget, RunFacts, ServiceLogger } from '../context.js';
@@ -62,6 +64,11 @@ export interface BudgetOptions {
   onEnded?: (e: MeterEnd) => void;
   /** A notice sent once (per month and kind, per day for `day`): to every door (V7-8). */
   onNotice?: (n: SentNotice) => Promise<void> | void;
+  /**
+   * Review fix S4: how long after its admit an admitted call with no record, of a step no longer
+   * running, waits before the sweep charges it. Default 2 minutes.
+   */
+  admissionGraceMs?: number;
 }
 
 /** The budget with what wiring, the run and the doors use beyond the contract. */
@@ -71,8 +78,12 @@ export interface LedgerBudget extends Budget {
   refresh(now?: Date): Promise<void>;
   /** "Needs you" lines (a provider check older than 35 days); none stop a start. */
   needsYou(now?: Date): string[];
-  /** Count mode: harness-reported dollars, as evidence (`runs.reported_usd`), never `spend_usd`. */
-  addReported(runId: string, usd: number): Promise<void>;
+  /**
+   * Count mode (review fix S3/C4): one step's harness-reported dollars, triage included, capped at
+   * the step's stored calls × the highest `maxCallUsd`, stored once per step (evidence; never
+   * `spend_usd`) and added to the in-memory month and day at once.
+   */
+  addReported(step: { runId: string | null; stepId: string }, usd: number): Promise<void>;
   /** `ConfigView.budget`: null on `seat` (uncounted) or with no applied config. */
   view(now?: Date): ConfigView['budget'];
   /** Listeners for steps the meter ended (the kill path); returns the unsubscribe. */
@@ -104,8 +115,13 @@ export function createBudget(ctx: BudgetContext | (() => BudgetContext), o: Budg
   const locks = new Map<string, Promise<unknown>>();
   const pending: NewModelCall[] = [];
   const sent = new Set<string>();
+  /** Review fix C11: notices recorded as sent whose delivery threw; every sweep tries them again. */
+  const undelivered: SentNotice[] = [];
   let month: MonthSnapshot | null = null;
   let loading: Promise<void> | null = null;
+  /** Review fix C12: what this process stored while a load was in flight, added to the loaded month. */
+  let inflight: { micros: bigint; reported: bigint } | null = null;
+  const graceMs = o.admissionGraceMs ?? 2 * 60 * 1000;
 
   const now = () => c().clock.now();
   const cfg = () => c().factory.current();
@@ -156,27 +172,37 @@ export function createBudget(ctx: BudgetContext | (() => BudgetContext), o: Budg
   /** A call or a report this process stored: the in-memory month grows (a stale one is left to reload). */
   function grow(micros: bigint, reported: bigint): void {
     const at = now();
+    // A load in flight may or may not see this write: it is added after the load too (an
+    // over-count until the next load, never an under-count).
+    if (inflight) {
+      inflight.micros += micros;
+      inflight.reported += reported;
+    }
     if (!month || month.period !== monthPeriod(at)) return;
     month.micros += micros;
     month.reportedMicros += reported;
-    if (month.day === dayPeriod(at)) month.dayMicros += micros;
-    else month = { ...month, day: dayPeriod(at), dayMicros: micros };
+    // Review fix C6: the day holds reported dollars too, so count mode's day notice can fire.
+    if (month.day === dayPeriod(at)) month.dayMicros += micros + reported;
+    else month = { ...month, day: dayPeriod(at), dayMicros: micros + reported };
   }
 
   async function refresh(at: Date = now()): Promise<void> {
     if (loading) return loading;
+    inflight = { micros: 0n, reported: 0n };
     loading = (async () => {
       try {
         const s = await c().store.monthSpend(at);
+        const extra = inflight ?? { micros: 0n, reported: 0n };
         month = {
           period: monthPeriod(at),
           day: dayPeriod(at),
-          micros: s.micros,
-          reportedMicros: s.reportedMicros,
-          dayMicros: s.dayMicros,
+          micros: s.micros + extra.micros,
+          reportedMicros: s.reportedMicros + extra.reported,
+          dayMicros: s.dayMicros + extra.micros + extra.reported,
           loadedAt: Date.now(),
         };
       } finally {
+        inflight = null;
         loading = null;
       }
     })();
@@ -225,8 +251,10 @@ export function createBudget(ctx: BudgetContext | (() => BudgetContext), o: Budg
       if (!conf || !prices || !tierPriced(prices, run.modelId)) return { ok: false, reason: 'unpriced' };
       const monthly = conf.models.monthlyBudgetUsd;
       if (monthly === undefined) return { ok: false, reason: 'budget' };
+      // Review fix C3: a month not known (never loaded, stale, a new month not yet loaded) is its
+      // own answer: the start waits and is asked again; it is never read as 100%.
       const m = knownMonth(at);
-      if (!m) return { ok: false, reason: 'budget' };
+      if (!m) return { ok: false, reason: 'month-unknown' };
       const what =
         run.kind === 'run' ? { kind: 'run' as const, startClass: run.startClass } : { kind: 'step' as const };
       return mayStart(what, { spentMicros: spentOf(m), monthlyBudgetUsd: monthly }, true);
@@ -256,11 +284,23 @@ export function createBudget(ctx: BudgetContext | (() => BudgetContext), o: Budg
       return fromMicros(priceCall(r, prices, mode, conf.commit).micros);
     },
 
-    async addReported(runId: string, usd: number): Promise<void> {
-      if (!Number.isFinite(usd) || usd <= 0) return; // a claim of $0 (or less) changes nothing
-      const micros = toMicros(usd);
-      await c().store.addReportedUsd(runId, micros);
-      grow(0n, micros);
+    async addReported(step, usd: number): Promise<void> {
+      if (typeof usd !== 'number' || !Number.isFinite(usd) || usd <= 0) return; // a claim of $0 (or less) changes nothing
+      const prices = cfg()?.models.prices;
+      if (!prices || Object.keys(prices).length === 0) {
+        c().log.warn('budget.reported_unpriced', { stepId: step.stepId });
+        return;
+      }
+      // Review fix S3: a fooled or forged harness result cannot push the month further than the
+      // step's own calls could have cost: its stored calls × the highest `maxCallUsd`.
+      const { calls } = await c().store.spendOf({ stepId: step.stepId });
+      const cap = BigInt(calls) * toMicros(highestRow(prices).maxCallUsd);
+      const claimed = usd >= 1e6 ? cap : toMicros(usd);
+      const micros = claimed < cap ? claimed : cap;
+      if (micros <= 0n) return;
+      if (claimed > cap) c().log.warn('budget.reported_capped', { stepId: step.stepId, calls });
+      const { added } = await c().store.setStepReported(step.stepId, micros, now());
+      if (added) grow(0n, micros);
     },
 
     refresh,
@@ -276,6 +316,7 @@ export function createBudget(ctx: BudgetContext | (() => BudgetContext), o: Budg
           log.error('budget.pending_write_failed', { stepId: call.stepId, seq: call.seq, error: errorName(e) });
         }
       }
+      await step(log, 'admissions', () => chargeUnclosed(at));
       try {
         await refresh(at);
       } catch (e) {
@@ -358,7 +399,53 @@ export function createBudget(ctx: BudgetContext | (() => BudgetContext), o: Budg
     return { refusals: [...refusals, ...r.refusals], needsYou: r.needsYou };
   }
 
+  /**
+   * Review fix S4: calls admitted (and written at admit) that no record and no close ever stored,
+   * of steps no longer running: a crash mid-step, or a close write that failed in a process that
+   * then stopped. Each is stored unpriced at the highest `maxCallUsd` (usage mode; count mode $0,
+   * still a call), as `Meter.close` would have: no call closes for free across a restart.
+   */
+  async function chargeUnclosed(at: Date): Promise<void> {
+    const open = await c().store.unclosedAdmissions({ olderThan: new Date(at.getTime() - graceMs), limit: 500 });
+    if (open.length === 0) return;
+    const conf = cfg();
+    const prices = conf?.models.prices ?? {};
+    const commit = conf?.commit ?? '';
+    let charged = 0;
+    for (const a of open) {
+      if (a.mode === 'usage' && Object.keys(prices).length === 0) {
+        c().log.error('budget.admission_unpriced', { stepId: a.stepId, seq: a.seq });
+        continue;
+      }
+      const price = unrecordedCallPrice(prices, a.mode, commit);
+      const call: NewModelCall = {
+        runId: a.runId,
+        stepId: a.stepId,
+        seq: a.seq,
+        model: null,
+        provider: null,
+        status: 0,
+        input: null,
+        output: null,
+        cacheRead: null,
+        cacheWrite: null,
+        micros: price.micros,
+        priced: false,
+        priceRef: price.priceRef,
+        drift: false,
+      };
+      const { added } = await c().store.addCall(call);
+      if (added) {
+        grow(call.micros, 0n);
+        charged += 1;
+      }
+    }
+    if (charged > 0) c().log.warn('budget.admissions_charged', { calls: charged });
+  }
+
   async function sendNotices(at: Date): Promise<void> {
+    // Review fix C11: a notice recorded as sent but not delivered is tried again, never dropped.
+    for (const n of undelivered.splice(0)) await deliver(n);
     const k = keyConfig();
     if (!k || k.monthly === undefined || !month || month.period !== monthPeriod(at)) return;
     const due = noticesDue({
@@ -373,13 +460,22 @@ export function createBudget(ctx: BudgetContext | (() => BudgetContext), o: Budg
       const inserted = await c().store.putNotice({ period: n.period, kind: n.kind, actor: ACTOR });
       sent.add(noticeKey(n));
       if (!inserted) continue; // another caller sent it (inv-60: one per period and kind)
-      await o.onNotice?.({
+      await deliver({
         ...n,
         monthSpentUsd: fromMicros(spentOf(month)),
         monthlyBudgetUsd: k.monthly,
         counted: modeOf(k.conf.models.provider) === 'usage' && month.reportedMicros === 0n,
         line: MONTH_LINE,
       });
+    }
+  }
+
+  async function deliver(n: SentNotice): Promise<void> {
+    try {
+      await o.onNotice?.(n);
+    } catch (e) {
+      undelivered.push(n);
+      c().log.error('budget.notice_undelivered', { kind: n.kind, period: n.period, error: errorName(e) });
     }
   }
 

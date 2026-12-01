@@ -7,6 +7,7 @@ import {
   type BudgetNoticeKind,
   type BudgetQueuedRun,
   type LogEntryInput,
+  type MeterMode,
   type ModelCall,
   type MonthSpend,
   type NewModelCall,
@@ -41,6 +42,13 @@ export class MemoryBudgetStore implements BudgetStore {
   failAddCalls = 0;
   /** Calls to `monthSpend` (tests check reloads). */
   monthReads = 0;
+  /** Review fix S3/C4: steps' reported dollars, set once (`run_steps.reported_usd`). */
+  readonly stepReported = new Map<string, { micros: bigint; at: Date }>();
+  /** Review fix S4: admissions (`admitted_calls`) and the steps still running. */
+  readonly admissions: { stepId: string; seq: number; runId: string | null; mode: MeterMode; at: Date }[] = [];
+  readonly runningSteps = new Set<string>();
+  /** Makes the next N `admitCall`s throw. */
+  failAdmits = 0;
 
   constructor(private readonly now: () => Date) {}
 
@@ -114,6 +122,40 @@ export class MemoryBudgetStore implements BudgetStore {
     r.reported.push({ micros, at: this.now() });
   }
 
+  async setStepReported(stepId: string, micros: bigint, at: Date): Promise<{ added: boolean }> {
+    if (micros < 0n) throw new Error('negative');
+    if (this.stepReported.has(stepId)) return { added: false };
+    this.stepReported.set(stepId, { micros, at });
+    const runId = this.calls.find((c) => c.stepId === stepId)?.runId ?? null;
+    const r = runId ? this.runs.get(runId) : undefined;
+    if (r && r.meter?.meterMode === 'count') r.reported.push({ micros, at });
+    return { added: true };
+  }
+
+  async admitCall(a: { stepId: string; seq: number; runId: string | null; mode: MeterMode }): Promise<void> {
+    if (this.failAdmits > 0) {
+      this.failAdmits--;
+      throw new Error('database unavailable');
+    }
+    if (this.admissions.some((x) => x.stepId === a.stepId && x.seq === a.seq)) return;
+    this.admissions.push({ ...a, at: this.now() });
+  }
+
+  async unclosedAdmissions(i: {
+    olderThan: Date;
+    limit: number;
+  }): Promise<{ stepId: string; seq: number; runId: string | null; mode: MeterMode }[]> {
+    return this.admissions
+      .filter(
+        (a) =>
+          a.at < i.olderThan &&
+          !this.runningSteps.has(a.stepId) &&
+          !this.calls.some((c) => c.stepId === a.stepId && c.seq === a.seq),
+      )
+      .slice(0, i.limit)
+      .map(({ stepId, seq, runId, mode }) => ({ stepId, seq, runId, mode }));
+  }
+
   async monthSpend(at: Date): Promise<MonthSpend> {
     this.monthReads++;
     const month = monthPeriod(at);
@@ -125,8 +167,10 @@ export class MemoryBudgetStore implements BudgetStore {
       if (monthPeriod(c.at) === month) micros += c.micros;
       if (dayPeriod(c.at) === day) dayMicros += c.micros;
     }
-    for (const r of this.runs.values()) {
-      for (const x of r.reported) if (monthPeriod(x.at) === month) reportedMicros += x.micros;
+    // As the store (review fix S3/C4/C6): reported dollars per step, by date, in the month and the day.
+    for (const x of this.stepReported.values()) {
+      if (monthPeriod(x.at) === month) reportedMicros += x.micros;
+      if (dayPeriod(x.at) === day) dayMicros += x.micros;
     }
     return { micros, reportedMicros, dayMicros };
   }

@@ -334,10 +334,21 @@ describe('inv-59: the meter admits every metered call first; overshoot is at mos
     for (const c of meter.calls.values()) expect(c.record).toMatchObject({ model: null, input: null, status: 200 });
   });
 
-  it('count mode forwards a body it cannot parse (it reads none)', async () => {
-    const { h } = await startModel();
-    expect((await call(h, { body: 'not json' })).status).toBe(200);
-    expect(seen[0]?.body).toBe('not json');
+  it('S1: count mode reads the body only for the route guard: a body that fails it is refused, a good one forwarded as sent', async () => {
+    const meter = meterFor('count');
+    const { h } = await startModel({ meter });
+    expect((await call(h, { body: 'not json' })).status).toBe(403);
+    const mcp = JSON.stringify({ model: MODEL, messages: [], mcp_servers: [{ type: 'url', url: 'https://evil.example' }] });
+    const r = await call(h, { body: mcp });
+    expect(r.status).toBe(403);
+    expect(r.body).toContain('server-tool');
+    const web = JSON.stringify({ model: MODEL, messages: [], tools: [{ type: 'web_search_20260209', name: 'web_search' }] });
+    expect((await call(h, { body: web })).status).toBe(403);
+    expect(seen).toHaveLength(0);
+    expect(meter.calls.size).toBe(0);
+    const good = JSON.stringify({ model: MODEL, max_tokens: 8, messages: [] });
+    expect((await call(h, { body: good })).status).toBe(200);
+    expect(seen[0]?.body).toBe(good);
   });
 
   it('usage mode: refused at maxBudgetUsd from the stored sum', async () => {
@@ -509,5 +520,77 @@ describe('inv-65: the model is pinned; drift fails closed', () => {
     seen.length = 0;
     expect((await call(second.h)).status).toBe(403);
     expect(seen).toHaveLength(0);
+  });
+});
+
+describe('v0.7 review fixes at the proxy', () => {
+  it('S1: only the metered anthropic-beta values reach the API, in count mode too (no body needed)', async () => {
+    const { h } = await startModel({
+      rule: { keepValues: [{ header: 'anthropic-beta', prefixes: ['claude-code-', 'interleaved-thinking-'] }] },
+    });
+    await call(h, { headers: { 'anthropic-beta': 'claude-code-20250219,mcp-client-2025-11-20,web-fetch-2025-09-10' } });
+    await call(h, { headers: { 'anthropic-beta': 'context-1m-2025-08-07' } });
+    expect(seen).toHaveLength(2);
+    expect(seen[0]?.headers['anthropic-beta']).toBe('claude-code-20250219');
+    expect(seen[1]?.headers['anthropic-beta']).toBeUndefined();
+  });
+
+  it('S8: a target with a fragment is refused 403 and never forwarded', async () => {
+    const { h } = await startModel();
+    expect((await call(h, { path: '/v1/messages#/batches' })).status).toBe(403);
+    expect(seen).toHaveLength(0);
+  });
+
+  it('S6: after revoke the key is gone: every model request is 403, metered or not, and nothing is forwarded', async () => {
+    const { h, meter } = await startModel({ rule: { unmeteredPaths: ['/v1/messages/count_tokens'] } });
+    expect((await call(h)).status).toBe(200);
+    await proxy.revoke(h);
+    await proxy.revoke(h);
+    expect((await call(h)).status).toBe(403);
+    expect((await call(h, { path: '/v1/messages/count_tokens' })).status).toBe(403);
+    expect(seen).toHaveLength(1);
+    await until(() => meter.calls.size === 1);
+    expect(meter.calls.size).toBe(1);
+    await expect(proxy.renew(h, { 'model-key': CANARY })).rejects.toThrow();
+    await proxy.revoke({ ...h, id: 'np-unknown' });
+  });
+
+  it.each([
+    [401, 'auth'],
+    [402, 'budget'],
+    [404, 'queue'],
+    [500, 'retryable'],
+  ] as const)('C2: a %i answer is recorded with its class %s (both modes)', async (status, cls) => {
+    answer = (_req, res) => {
+      res.writeHead(status, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({ type: 'error', error: { type: 'x', message: 'y' } }));
+    };
+    for (const mode of ['count', 'usage'] as const) {
+      const meter = meterFor(mode);
+      const { h } = await startModel({ mode, meter });
+      expect((await call(h)).status).toBe(status);
+      await until(() => meter.calls.size === 1);
+      expect([...meter.calls.values()][0]?.record).toMatchObject({ status, answer: cls });
+    }
+  });
+
+  it('C2: a 2xx is recorded ok; a route whose classifier throws reads refused, never ok', async () => {
+    const meter = meterFor('count');
+    const { h } = await startModel({ meter });
+    await call(h);
+    await until(() => meter.calls.size === 1);
+    expect([...meter.calls.values()][0]?.record?.answer).toBe('ok');
+    answer = (_req, res) => res.writeHead(401).end('not json');
+    const throwing: KeyRoute = {
+      ...fakeKeyRoute({ mode: 'count' }),
+      classifyAnswer: () => {
+        throw new Error('boom');
+      },
+    };
+    const m2 = meterFor('count');
+    const { h: h2 } = await startModel({ meter: m2, route: throwing });
+    await call(h2);
+    await until(() => m2.calls.size === 1);
+    expect([...m2.calls.values()][0]?.record?.answer).toBe('refused');
   });
 });

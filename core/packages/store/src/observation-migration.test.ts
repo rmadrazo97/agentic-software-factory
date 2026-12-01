@@ -24,7 +24,7 @@ const MIGRATION = '20261203000000000_observation';
 /** v0.1's two, v0.2's one and v0.3's one. */
 const V03_MIGRATIONS = 4;
 /** Migrations after this one (v0.5's gates, v0.6's sandbox), applied by a plain `migrate(url)` too. */
-const LATER_MIGRATIONS = 3;
+const LATER_MIGRATIONS = 4;
 const created: string[] = [];
 
 function urlFor(database: string): string {

@@ -1,5 +1,5 @@
 {
-  "updated": "2026-12-01 13:10 UTC",
+  "updated": "2026-12-01 13:25 UTC",
   "current_rung": "v0.7",
   "rungs": [
     {
@@ -835,6 +835,30 @@
     {
       "what": "v0.8 wave A (ahead)",
       "detail": "Shared interfaces for the five v0.8 packages, built in a separate copy on top of the v0.8 merge prep."
+    },
+    {
+      "what": "v1.x merge prep",
+      "detail": "Merging the 11 early-built v1.x modules on top of v0.8 and consolidating their contract asks by wave."
+    },
+    {
+      "what": "v0.8 Kit (V8-12, ahead)",
+      "detail": "Release kit: release marks, rings, pinned actions, promote script."
+    },
+    {
+      "what": "v0.8 Operations infra (V8-11, ahead)",
+      "detail": "Database dump and restore to S3-compatible storage, deploy files, Dockerfile, compose."
+    },
+    {
+      "what": "v0.8 Replay (V8-10, ahead)",
+      "detail": "Replay set, runs, grader and table; queued by the 80% budget rule."
+    },
+    {
+      "what": "v0.8 People (V8-8, ahead)",
+      "detail": "Levels from teams and the listener rule."
+    },
+    {
+      "what": "v0.8 Onboarding (V8-7, ahead)",
+      "detail": "Onboarding steps, levels and the sre card; a red baseline still onboards."
     }
   ],
   "next": [

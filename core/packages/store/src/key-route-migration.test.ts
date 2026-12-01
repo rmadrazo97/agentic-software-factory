@@ -25,6 +25,8 @@ if (!baseUrl && process.env.CI) throw new Error('DATABASE_URL must be set in CI'
 const MIGRATION = '20261206000000000_key_route';
 /** v0.1's two, v0.2's one, v0.3's one, v0.4's one, v0.5's one and v0.6's one. */
 const V06_MIGRATIONS = 7;
+/** The v0.7 review fixes' migration (`20261206000000001_key_route_fixes`), right after this one. */
+const LATER_MIGRATIONS = 1;
 const SHA = 'a'.repeat(40);
 const created: string[] = [];
 
@@ -182,12 +184,12 @@ describe('key-route migration file', () => {
     expect(text.match(/^\s*--[\s-]*up\s+migration/gim)).toHaveLength(1);
     expect(text).not.toMatch(/^\s*--[\s-]*down\s+migration/im);
   });
-  it('sorts after every v0.1 to v0.6 migration, last', () => {
+  it('sorts after every v0.1 to v0.6 migration, before the review fixes', () => {
     const files = readdirSync(migrationsDir)
       .filter((f) => f.endsWith('.sql'))
       .sort((a, b) => a.localeCompare(b));
-    expect(files).toHaveLength(V06_MIGRATIONS + 1);
-    expect(files[files.length - 1]).toBe(`${MIGRATION}.sql`);
+    expect(files).toHaveLength(V06_MIGRATIONS + 1 + LATER_MIGRATIONS);
+    expect(files[V06_MIGRATIONS]).toBe(`${MIGRATION}.sql`);
   });
   it('names exactly the api’s routes, reasons (twice), meter modes, start classes and notice kinds', () => {
     const reasons = [...text.matchAll(/reason_check CHECK \(reason IN \(([^)]*)\)\)/g)].map((m) =>
@@ -227,8 +229,8 @@ describe.skipIf(!baseUrl)('key-route migration', () => {
       const names = (await c.query<{ name: string }>('SELECT name FROM pgmigrations ORDER BY id')).rows.map(
         (r) => r.name,
       );
-      expect(names).toHaveLength(V06_MIGRATIONS + 1);
-      expect(names[names.length - 1]).toBe(MIGRATION);
+      expect(names).toHaveLength(V06_MIGRATIONS + 1 + LATER_MIGRATIONS);
+      expect(names[V06_MIGRATIONS]).toBe(MIGRATION);
       expect(
         await one(
           c,

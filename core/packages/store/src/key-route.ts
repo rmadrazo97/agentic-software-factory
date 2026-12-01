@@ -14,6 +14,7 @@ import {
   DeniedHostSchema,
   type ItemState,
   METER_MODES,
+  type MeterMode,
   MODEL_CALLS_OF_MAX,
   type ModelCall,
   type MonthSpend,
@@ -36,6 +37,9 @@ type KeyRouteQueries = Pick<
   | 'addCall'
   | 'spendOf'
   | 'addReportedUsd'
+  | 'setStepReported'
+  | 'admitCall'
+  | 'unclosedAdmissions'
   | 'monthSpend'
   | 'putNotice'
   | 'noticesOf'
@@ -54,6 +58,9 @@ export function keyRouteQueries(db: Db): KeyRouteQueries {
     addCall: (c) => addCall(db, c),
     spendOf: (of) => spendOf(db, of),
     addReportedUsd: (runId, micros) => addReportedUsd(db, runId, micros),
+    setStepReported: (stepId, micros, at) => setStepReported(db, stepId, micros, at),
+    admitCall: (a) => admitCall(db, a),
+    unclosedAdmissions: (i) => unclosedAdmissions(db, i),
     monthSpend: (at) => monthSpend(db, at),
     putNotice: (n) => putNotice(db, n),
     noticesOf: (month) => noticesOf(db, month),
@@ -331,6 +338,78 @@ export async function addReportedUsd(db: Db, runId: string, micros: bigint): Pro
   });
 }
 
+/**
+ * Review fix S3/C4: a step's capped reported dollars, set once and dated; a count-mode run's
+ * `reported_usd` grows with it in the same transaction (saturating, as `addReportedUsd`).
+ */
+export async function setStepReported(db: Db, stepId: string, micros: bigint, at: Date): Promise<{ added: boolean }> {
+  checkMicros('spend', micros, 'micros');
+  const when = checkDate('spend', at, 'at');
+  if (!isUuid(stepId)) throw new StoreConflictError('not-found', 'step not found');
+  return db.atomic(async (t) => {
+    const rows = await t.query<{ run_id: string | null; reported_usd: string | null }>(
+      'SELECT run_id, reported_usd FROM run_steps WHERE id = $1 FOR UPDATE',
+      [stepId],
+    );
+    const step = rows[0];
+    if (!step) throw new StoreConflictError('not-found', 'step not found');
+    if (step.reported_usd !== null) return { added: false };
+    await t.query('UPDATE run_steps SET reported_usd = $2::numeric, reported_at = $3 WHERE id = $1', [
+      stepId,
+      microsToUsd(micros),
+      when,
+    ]);
+    if (step.run_id !== null) {
+      await t.query(
+        `UPDATE runs SET reported_usd = least(coalesce(reported_usd, 0) + $2::numeric, $3::numeric)
+          WHERE id = $1 AND meter_mode = 'count'`,
+        [step.run_id, microsToUsd(micros), microsToUsd(MAX_COLUMN_MICROS)],
+      );
+    }
+    return { added: true };
+  });
+}
+
+/** Review fix S4: an admitted call, written before it is forwarded; a repeat is a no-op. */
+export async function admitCall(
+  db: Db,
+  a: { stepId: string; seq: number; runId: string | null; mode: MeterMode },
+): Promise<void> {
+  if (a === null || typeof a !== 'object') throw new StoreInputError('spend', 'an admission must be an object');
+  if (typeof a.stepId !== 'string' || !isUuid(a.stepId)) throw new StoreInputError('spend', 'stepId must be a step id');
+  if (a.runId !== null && (typeof a.runId !== 'string' || !isUuid(a.runId)))
+    throw new StoreInputError('spend', 'runId must be a run id or null');
+  if (!Number.isSafeInteger(a.seq) || a.seq < 1 || a.seq > 2_147_483_647)
+    throw new StoreInputError('spend', 'seq must be a positive integer');
+  if (!(METER_MODES as readonly string[]).includes(a.mode)) throw new StoreInputError('spend', 'unknown meter mode');
+  await db.query(
+    `INSERT INTO admitted_calls (step_id, seq, run_id, mode) VALUES ($1, $2, $3, $4)
+     ON CONFLICT (step_id, seq) DO NOTHING`,
+    [a.stepId, a.seq, a.runId, a.mode],
+  );
+}
+
+/** Review fix S4: admitted calls with no call row, of steps no longer running, oldest first. */
+export async function unclosedAdmissions(
+  db: Db,
+  i: { olderThan: Date; limit: number },
+): Promise<{ stepId: string; seq: number; runId: string | null; mode: MeterMode }[]> {
+  if (i === null || typeof i !== 'object') throw new StoreInputError('spend', 'unclosedAdmissions takes an object');
+  const olderThan = checkDate('spend', i.olderThan, 'olderThan');
+  if (!Number.isSafeInteger(i.limit) || i.limit < 1 || i.limit > 10_000)
+    throw new StoreInputError('spend', 'limit must be 1 to 10000');
+  const rows = await db.query<{ step_id: string; seq: number; run_id: string | null; mode: MeterMode }>(
+    `SELECT a.step_id, a.seq, a.run_id, a.mode FROM admitted_calls a
+       JOIN run_steps s ON s.id = a.step_id
+      WHERE a.at < $1 AND s.state <> 'running'
+        AND NOT EXISTS (SELECT 1 FROM model_calls c WHERE c.step_id = a.step_id AND c.seq = a.seq)
+      ORDER BY a.at, a.step_id, a.seq
+      LIMIT $2`,
+    [olderThan, i.limit],
+  );
+  return rows.map((r) => ({ stepId: r.step_id, seq: Number(r.seq), runId: r.run_id, mode: r.mode }));
+}
+
 // ---- the month (3.3) ----
 
 /** `[from, to)` of the UTC calendar month and the UTC day of `at`. */
@@ -347,26 +426,27 @@ export function utcPeriods(at: Date): { monthFrom: Date; monthTo: Date; dayFrom:
 }
 
 /**
- * Dollars from `model_calls.at`, triage included. Reported dollars (count mode) have no time of
- * their own: a run's `reported_usd` falls in the month its first step started.
+ * Dollars from `model_calls.at`, triage included. Count mode's reported dollars (review fix
+ * S3/C4/C6) are summed per step by `run_steps.reported_at`, triage included, into the month and
+ * into the day (so the day notice can fire in count mode).
  */
 export async function monthSpend(db: Db, at: Date): Promise<MonthSpend> {
   const p = utcPeriods(checkDate('spend', at, 'at'));
-  const rows = await db.query<{ month: string; day: string; reported: string }>(
+  const rows = await db.query<{ month: string; day: string; reported: string; day_reported: string }>(
     `SELECT
        (SELECT coalesce(sum(usd), 0) FROM model_calls WHERE at >= $1 AND at < $2) AS month,
        (SELECT coalesce(sum(usd), 0) FROM model_calls WHERE at >= $3 AND at < $4) AS day,
-       (SELECT coalesce(sum(r.reported_usd), 0) FROM runs r
-         WHERE r.reported_usd IS NOT NULL
-           AND (SELECT min(s.started_at) FROM run_steps s WHERE s.run_id = r.id) >= $1
-           AND (SELECT min(s.started_at) FROM run_steps s WHERE s.run_id = r.id) < $2) AS reported`,
+       (SELECT coalesce(sum(reported_usd), 0) FROM run_steps
+         WHERE reported_usd IS NOT NULL AND reported_at >= $1 AND reported_at < $2) AS reported,
+       (SELECT coalesce(sum(reported_usd), 0) FROM run_steps
+         WHERE reported_usd IS NOT NULL AND reported_at >= $3 AND reported_at < $4) AS day_reported`,
     [p.monthFrom, p.monthTo, p.dayFrom, p.dayTo],
   );
   const r = rows[0];
   return {
     micros: usdToMicros(r?.month ?? '0'),
     reportedMicros: usdToMicros(r?.reported ?? '0'),
-    dayMicros: usdToMicros(r?.day ?? '0'),
+    dayMicros: usdToMicros(r?.day ?? '0') + usdToMicros(r?.day_reported ?? '0'),
   };
 }
 
@@ -498,9 +578,12 @@ export async function setBudgetHold(
     // Set once while queued: holding a held run again keeps its first time (the 14 days run from it).
     if (run.budget_queued_at !== null) return;
     // The claim is dropped with the hold: a held run is not claimable until the sweep resumes it.
+    // Review fix C1: a run held again after a resume keeps its first hold's time (the run's first
+    // `run.budget_queued` row), so a re-hold never restarts the 14-day clock.
     await t.query(
-      `UPDATE runs SET budget_queued_at = now(), start_class = $2, claimed_by = NULL, claimed_at = NULL,
-         expires_at = NULL WHERE id = $1`,
+      `UPDATE runs SET budget_queued_at = coalesce(
+           (SELECT min(l.at) FROM run_log l WHERE l.run_id = $1 AND l.event = 'run.budget_queued'), now()),
+         start_class = $2, claimed_by = NULL, claimed_at = NULL, expires_at = NULL WHERE id = $1`,
       [runId, h.startClass],
     );
     await appendLog(t, {

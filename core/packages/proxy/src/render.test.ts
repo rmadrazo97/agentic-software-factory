@@ -658,11 +658,18 @@ describe('v0.7: the model rule in the rendered config (plan-v0.7 3.1; inv-53 wit
     expect(text).not.toContain(MODEL_RULE.secretRef);
   });
 
-  it('refuses what the subset cannot render: a prefix strip, the MCP door', () => {
+  it('refuses what the subset cannot render: a prefix strip, the MCP door, a header allowlist', () => {
     expect(() =>
       renderEnvoy({ ...plan, model: { ...MODEL_RULE, strip: [...MODEL_RULE.strip, 'x-openrouter-*'] } }, NO_SEAT),
     ).toThrow(RenderRefused);
     expect(() => renderEnvoy({ ...plan, mcp: { port: 7462, path: '/mcp' } }, NO_SEAT)).toThrow(RenderRefused);
+    // Review fix S1: the metered beta allowlist cannot be rendered yet: refused, never dropped.
+    expect(() =>
+      renderEnvoy(
+        { ...plan, model: { ...MODEL_RULE, keepValues: [{ header: 'anthropic-beta', prefixes: ['claude-code-'] }] } },
+        NO_SEAT,
+      ),
+    ).toThrow(RenderRefused);
     expect(() => renderEnvoy({ ...plan, seat: { passThrough: ['console.anthropic.com'] } }, OPTS)).toThrow(
       RenderRefused,
     );

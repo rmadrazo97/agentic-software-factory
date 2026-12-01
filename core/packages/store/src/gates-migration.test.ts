@@ -26,7 +26,7 @@ const MIGRATION = '20261204000000000_gates';
 /** v0.1's two, v0.2's one, v0.3's one and v0.4's one. */
 const V04_MIGRATIONS = 5;
 /** Migrations after this one (v0.6's sandbox migration, V6-0). */
-const LATER_MIGRATIONS = 2;
+const LATER_MIGRATIONS = 3;
 const SHA = 'a'.repeat(40);
 const created: string[] = [];
 
