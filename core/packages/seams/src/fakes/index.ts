@@ -1,5 +1,6 @@
 // Reference fakes (plan §4): the executable specification of each seam. Test code only
 // (dependency-cruiser refuses an import from shipped code).
+export { FakeAdvisorySource, FakeDependencyScanner } from './advisory.js';
 export { FakeClock } from './clock.js';
 export { FakeDumpStore } from './dump-store.js';
 export {

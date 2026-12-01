@@ -16,7 +16,8 @@ import { existsSync } from 'node:fs';
 import { mkdir, mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { isFactoryBranch } from '@asf/api';
+import { isFactoryBranch, LOCKFILE_MAX_DEPTH, LOCKFILE_TABLE, type LockfileName } from '@asf/api';
+import type { LockfileRef } from '../advisory.js';
 import { ForgeError } from '../errors.js';
 import { commitFiles, git, revParse } from '../git.js';
 import type {
@@ -776,6 +777,27 @@ export class FakeForge implements Forge {
     return [...(this.advisoriesByRepo.get(key(r)) ?? [])];
   }
 
+  /**
+   * v0.8 agentic defence: the tree at `ref` (`git ls-tree`), filtered by `LOCKFILE_TABLE` base names
+   * and `LOCKFILE_MAX_DEPTH`. `failReads(['lockfiles'])` makes it throw `unavailable`; an unknown ref
+   * throws `not-found` (as a 404 would).
+   */
+  async lockfiles(r: Repo, ref: string): Promise<LockfileRef[]> {
+    this.down('lockfiles');
+    const s = this.state(r);
+    const res = await git(['ls-tree', '-r', '-z', '--name-only', ref], { gitDir: s.origin, check: false });
+    if (res.code !== 0) throw new ForgeError('not-found', 'no such ref');
+    const out: LockfileRef[] = [];
+    for (const path of res.stdoutBuffer.toString('utf8').split('\0')) {
+      if (path === '') continue;
+      const parts = path.split('/');
+      const base = parts[parts.length - 1] as string;
+      if (parts.length - 1 > LOCKFILE_MAX_DEPTH || !Object.hasOwn(LOCKFILE_TABLE, base)) continue;
+      out.push({ path, ecosystem: LOCKFILE_TABLE[base as LockfileName] });
+    }
+    return out.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
+  }
+
   async permission(r: Repo, userId: number): Promise<RepoPermission> {
     this.down('permission');
     const s = this.state(r);
@@ -786,7 +808,14 @@ export class FakeForge implements Forge {
 }
 
 /** The v0.8 reads `FakeForge.failReads` can take down. */
-export type FakeForgeRead = 'teams' | 'codeowners' | 'reviewEvents' | 'events' | 'advisories' | 'permission';
+export type FakeForgeRead =
+  | 'teams'
+  | 'codeowners'
+  | 'reviewEvents'
+  | 'events'
+  | 'advisories'
+  | 'permission'
+  | 'lockfiles';
 
 /** Where GitHub looks for `CODEOWNERS`, in its order. */
 const CODEOWNERS_PATHS = ['.github/CODEOWNERS', 'CODEOWNERS', 'docs/CODEOWNERS'] as const;

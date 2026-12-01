@@ -57,6 +57,7 @@ import {
   WAIT_KINDS,
 } from './states.js';
 import { CHECK_STATUSES, STEP_KINDS, VERDICTS } from './steps.js';
+import { ALERT_FIELDS_MAX, HookSourceNameSchema } from './triggers.js';
 import { IsoWeekSchema } from './week.js';
 
 /** v0.7: an SDS secret name (`ModelRule.secretRef`, `DeployModelKey.secretRef`): never a value. */
@@ -711,6 +712,30 @@ export const LOG_EVENTS = {
   'dump.stored': DumpStoredDataSchema,
   /** `factory-admin forget` deleted a person's link row (3.5, C7). Actor `service`; no data. */
   'person.forgotten': z.object({}).strict(),
+
+  // ---- v0.8 agentic defence (plan-v0.8-security §4): written only while the module is on. Text-free; none is exported. ----
+
+  /**
+   * TRG: an alert delivery was accepted and started (or queued) its run. `source` is the configured
+   * source name; `fields` the count of fixed-shape fields (TRG-1), never a value.
+   */
+  'alert.received': z
+    .object({ source: HookSourceNameSchema, fields: z.number().int().nonnegative().max(ALERT_FIELDS_MAX) })
+    .strict(),
+  /**
+   * The watch ran once for an app (the digest's counts): packages checked, rows rejected or lockfiles
+   * not covered (`notWatched`), packages not checked because the advisory source was down
+   * (`notChecked`), and whether the run failed. Counts only: no package name, path or advisory ID.
+   */
+  'depwatch.ran': z
+    .object({ packages: count, notWatched: count, notChecked: count, failed: z.boolean() })
+    .strict(),
+  /**
+   * VS-3: a run's sandbox package-manager files excepted exactly one version from the release-age
+   * rule (`runs.cooldown_version` written; the blocker `cooldown-exception` follows). `runs`: the
+   * app's excepted runs that UTC day, this one included.
+   */
+  'cooldown.excepted': z.object({ runs: count }).strict(),
 } as const satisfies Record<string, z.ZodType>;
 
 export type LogEventName = keyof typeof LOG_EVENTS;

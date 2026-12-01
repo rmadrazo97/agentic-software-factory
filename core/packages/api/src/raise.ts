@@ -12,6 +12,7 @@
 import { z } from 'zod';
 import { AppNameSchema, UuidSchema } from './ids.js';
 import { mask } from './mask.js';
+import { AlertEvidenceSchema } from './script-monitor.js';
 import type { ItemState } from './states.js';
 
 // ---- constants ----
@@ -46,8 +47,12 @@ export type RaiseCap = (typeof RAISE_CAPS)[number];
 export const EVIDENCE_STATES = ['checked', 'unverified'] as const;
 export type EvidenceState = (typeof EVIDENCE_STATES)[number];
 
-/** The three evidence kinds (3.2). */
-export const EVIDENCE_KINDS = ['command', 'run', 'quote'] as const;
+/**
+ * The evidence kinds (3.2). v0.8 agentic defence (v1.x SEC): `alert`, the delivery ID of the raising
+ * run's own alert; the service checks it against `alert_events` (an alert run cites only its own
+ * alert, C9) and the raise key; from any other run it is `unverified`.
+ */
+export const EVIDENCE_KINDS = ['command', 'run', 'quote', 'alert'] as const;
 export type EvidenceKind = (typeof EVIDENCE_KINDS)[number];
 /** `evidence.checked {kind}`: the evidence kind, or `none` for a raise that had nothing to check. */
 export const EVIDENCE_CHECK_KINDS = [...EVIDENCE_KINDS, 'none'] as const;
@@ -170,8 +175,8 @@ export const DedupeKeySchema = z
   .regex(DEDUPE_KEY_PATTERN)
   .refine((k) => mask(k) === k, { message: 'maskable' });
 
-/** The evidence a raise may carry (3.2). The service re-runs it; the raiser never learns the result (inv-40). */
-export const EvidenceSchema = z.discriminatedUnion('kind', [
+/** v0.8's three evidence kinds as the served `raise` tool takes them (3.2). */
+const V08_EVIDENCE_SCHEMAS = [
   /** A failing test or reproduction script, run in a fresh sandbox at the protected head. */
   z.object({ kind: z.literal('command'), script: bounded(RAISE_LIMITS.script, { nonBlank: true }) }).strict(),
   /** A run that failed or was refused, in the run log (not the raiser's own). */
@@ -184,8 +189,17 @@ export const EvidenceSchema = z.discriminatedUnion('kind', [
       quote: bounded(RAISE_LIMITS.quoteMax, { nonBlank: true }),
     })
     .strict(),
-]);
+] as const;
+
+/**
+ * The evidence a raise may carry (3.2), as stored and checked. The service re-runs it; the raiser
+ * never learns the result (inv-40). v0.8 agentic defence: `alert`, the raising `alert` run's own
+ * delivery ID, which only `AlertRaiseInputSchema` admits.
+ */
+export const EvidenceSchema = z.discriminatedUnion('kind', [...V08_EVIDENCE_SCHEMAS, AlertEvidenceSchema]);
 export type Evidence = z.infer<typeof EvidenceSchema>;
+/** The evidence the served `raise` tool takes: v0.8's three kinds, unchanged (inv-X-1). */
+export const ToolEvidenceSchema = z.discriminatedUnion('kind', [...V08_EVIDENCE_SCHEMAS]);
 
 /**
  * The `raise` tool's input (3.1 step 2), `.strict()`. `raisedBy` and the run are never input: the
@@ -199,10 +213,18 @@ export const RaiseInputSchema = z
     text: bounded(RAISE_LIMITS.text, { nonBlank: true }),
     dedupeKey: DedupeKeySchema,
     private: z.boolean(),
-    evidence: EvidenceSchema.optional(),
+    evidence: ToolEvidenceSchema.optional(),
   })
   .strict();
 export type RaiseInput = z.infer<typeof RaiseInputSchema>;
+
+/**
+ * v0.8 agentic defence (v1.x SEC): the `raise` input of a `scan` step on an `alert` run: the same
+ * fields, evidence `alert` admitted beside v0.8's three. The launch picks it for that step only
+ * (VS-6's wiring), so every other run's tool, and the core pack's raise skill, stay v0.8's (X1).
+ */
+export const AlertRaiseInputSchema = RaiseInputSchema.extend({ evidence: EvidenceSchema.optional() }).strict();
+export type AlertRaiseInput = z.infer<typeof AlertRaiseInputSchema>;
 
 // ---- the store port's values (the port is `RaiseStore` in store.ts) ----
 

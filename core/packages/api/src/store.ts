@@ -61,8 +61,120 @@ import type {
   Tier,
   WaitKind,
 } from './states.js';
+import type { AdvisoryEcosystem } from './sre.js';
 import type { BriefBody, DraftBrief, StepKind } from './steps.js';
+import type { AlertFieldValue } from './triggers.js';
 import type { IsoWeek } from './week.js';
+
+// ---- v0.8 agentic defence (plan-v0.8-security §4; ported from v1.x TRG): the trigger store port ----
+
+/**
+ * The fields of an `alert` run fixed at insert: a `NewRun` without item, brief, branch, trigger or
+ * class (the store writes trigger `alert` and class `security`; TRG-4).
+ */
+export type AlertRunFields = Omit<NewRun, 'workItemId' | 'briefId' | 'trigger' | 'branch' | 'startClass'>;
+
+/**
+ * TRG's rows (migration `…_trg.sql`): `hook_deliveries`, `alert_events`. A port of its own, not part
+ * of `StoreQueries`: `@asf/store`'s `triggers.ts` implements it (VS-1; a fail-closed stub until
+ * then), and its tables stay empty while no hook source exists (inv-X-1).
+ */
+export interface TriggerStore {
+  /**
+   * The replay ledger (`DeliveryLedger.claim`): records every key for `source` unless any is
+   * present and unexpired. `seen`: nothing recorded; `new`: all recorded; `full`: refused (fail closed).
+   */
+  claimHookDelivery(i: { source: string; keys: readonly string[]; expiresAt: Date }): Promise<'new' | 'seen' | 'full'>;
+  /** Deletes ledger rows past `expiresAt`; returns how many. */
+  purgeHookDeliveries(now: Date): Promise<number>;
+  /**
+   * The alert caps' counts (`HookAlertCaps`), read in the insert's transaction by `insertAlertRun`
+   * and here for the digest's `capped` line: alert runs of `(source, rule)` in the sliding hour,
+   * of `source` in the sliding hour, and of `source` in the UTC day of `now`.
+   */
+  alertCounts(i: { source: string; rule: string; now: Date }): Promise<{ ruleHour: number; hour: number; day: number }>;
+  /**
+   * In one transaction: the caps re-checked (`capped`: nothing written), the `alert_events` row and
+   * its `alert` run (no item, brief, branch or pull request; TRG-4; class `security`), and
+   * `alert_events.run_id` set (C9: a run can cite only its own alert). `seen`: the
+   * `(source, delivery_id)` pair exists already; nothing written.
+   */
+  insertAlertRun(e: {
+    source: string;
+    deliveryId: string;
+    app: string;
+    rule: string;
+    fields: Readonly<Record<string, AlertFieldValue>>;
+    caps: { perRuleHour: number; perHour: number; perDay: number };
+    run: AlertRunFields;
+    actor: Actor;
+  }): Promise<{ runId: string } | 'seen' | 'capped'>;
+  /** The alert an `alert` run was started by; null for any other run. SEC's evidence check reads it. */
+  alertOfRun(
+    runId: string,
+  ): Promise<{ deliveryId: string; source: string; fields: Readonly<Record<string, AlertFieldValue>> } | null>;
+}
+
+// ---- v0.8 agentic defence (plan-v0.8-security §4): the dependency watch's store port ----
+
+/** One `depwatch_runs` row: the watch's daily run for one app. Counts and fixed-table paths only. */
+export interface DepWatchRun {
+  app: string;
+  ranAt: Date;
+  /** Packages queried. */
+  packages: number;
+  /** The run failed as a whole (the advisory source or the lockfile read). */
+  failed: boolean;
+  /** Lockfile paths (from the fixed name table, never a repo's own path) the watch could not cover. */
+  notWatched: string[];
+  /** Packages not checked because the advisory source was unavailable. */
+  notChecked: number;
+}
+
+/** A `security-update` item the watch opened (`work_items.dep_key` set). */
+export interface DepItem {
+  workItemId: string;
+  key: string;
+  app: string;
+  depKey: string;
+  private: boolean;
+  firstSeenAt: Date;
+  /** The advisory's publish time, as the source gave it; null when it gave none. */
+  publishedAt: Date | null;
+  occurrences: number;
+}
+
+/**
+ * The watch's rows (migration `…_defence.sql`): `depwatch_runs` and the `dep_*` columns of
+ * `work_items`. A port of its own, not part of `StoreQueries`: `@asf/store`'s `depwatch.ts`
+ * implements it (VS-4; a fail-closed stub until then). Empty while the watch is off (inv-X-1).
+ */
+export interface DepWatchStore {
+  /** Writes one `depwatch_runs` row and `depwatch.ran` (counts only) in one transaction. */
+  recordDepWatchRun(r: DepWatchRun): Promise<void>;
+  /** The rows with `from <= ranAt < to`, oldest first (the digest). */
+  depWatchRuns(i: { from: Date; to: Date }): Promise<DepWatchRun[]>;
+  /** The open item (any state but merged and cancelled) of `(app, depKey)`, or null. */
+  openDepItem(app: string, depKey: string): Promise<DepItem | null>;
+  /**
+   * Sets the `dep_*` columns of an event item the watch just recorded (`putItemRef`), once:
+   * `dep_key` is one-way and unique per app over open items (`StoreConflictError` 'state' on a
+   * second open item). `private` only goes false → true (a `MAL-` record).
+   */
+  markDepItem(i: {
+    workItemId: string;
+    depKey: string;
+    ecosystem: AdvisoryEcosystem;
+    firstSeenAt: Date;
+    publishedAt: Date | null;
+    private: boolean;
+    actor: Actor;
+  }): Promise<DepItem>;
+  /** A later sighting (the next day's run, a forge alias): one more occurrence; nothing else changes. */
+  addDepOccurrence(i: { workItemId: string; at: Date; actor: Actor }): Promise<DepItem>;
+  /** The app's runs started from watch items in the UTC day of `day` (the per-app cap, decision 78). */
+  depFixRunsOn(app: string, day: Date): Promise<number>;
+}
 
 // ---- v0.4 (plan-v0.4 §3.1, §3.4, §3.5, §5): export, retention, digest ----
 

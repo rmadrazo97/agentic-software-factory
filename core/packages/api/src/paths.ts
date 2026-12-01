@@ -258,6 +258,8 @@ export function isHiddenTextScope(path: string): boolean {
 export const STEP_WRITE_SCOPE = {
   spec: ['specs/**'],
   onboard: ['AGENTS.md', '**/AGENTS.md'],
+  /** v0.8 agentic defence: a `scan` step writes nothing (every path refused). */
+  scan: [],
 } as const satisfies Partial<Record<StepKind, readonly string[]>>;
 
 function matchWhole(pat: readonly string[], pi: number, path: readonly string[], si: number): boolean {

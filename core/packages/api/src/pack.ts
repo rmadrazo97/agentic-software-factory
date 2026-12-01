@@ -3,8 +3,9 @@
 // locked commit, hashes its tree, and `loadPack` (spec, V3-2) builds this value from its files
 // only: it never imports, builds or executes anything from the fetched tree. All text is fixed:
 // none of it ever holds request, brief or repo text.
+import { z } from 'zod';
 import type { PolicySpec } from './policy.js';
-import type { StepKind } from './steps.js';
+import type { V08StepKind } from './steps.js';
 
 export interface PackAgent {
   /** `core:implementer`. */
@@ -65,10 +66,12 @@ export interface CorePack {
    * written to the `--append-system-prompt-file`. Build and fix carry the role card plus the kit
    * rules (the brief arrives only from `get_step_input`); triage and verify carry their skill;
    * (v0.3) spec carries `interview` and `spec`, onboard carries `onboard`.
+   * v0.8 agentic defence: keyed by the v0.8 kinds; `scan` has no core kit text until VS-2's
+   * `packs/core/kit/scan.md` lands, so a launch of it is refused until then (fail closed).
    */
-  readonly kitText: Readonly<Record<StepKind, string>>;
+  readonly kitText: Readonly<Record<V08StepKind, string>>;
   /** The fixed stdin sentence per step kind (triage's stdin is `triageStdin(maskedRequest)`). */
-  readonly stdin: Readonly<Record<Exclude<StepKind, 'triage'>, string>>;
+  readonly stdin: Readonly<Record<Exclude<V08StepKind, 'triage'>, string>>;
   /**
    * Frames the masked request text as data for triage's stdin. Must return text that contains
    * the request verbatim and nothing derived from it. v0.3: `loadPack` builds it from the text
@@ -112,22 +115,77 @@ export const TRIAGE_STDIN_PLACEHOLDER = '{{request}}';
 export const PACK_ONBOARD_SCRIPTS_DIR = 'skills/onboard/scripts/';
 
 /**
- * One `factory.lock` entry (spec "Lockfile"; v0.3 §3.5), as the resolve layer reads it at the
- * protected head: the pack's alias (`core`), its git URL (must pass `packs.allow`), the tag in
- * `factory.yaml`, the commit that tag pointed to, and the tree hash `sha256:<hex>`.
+ * v0.8 agentic defence (ported from v1.x D5, `security` only): the add-on packs a lock may pin
+ * beside `core`. Each is off until the lock (human-merged) has its own entry; none can add
+ * policies, triggers, routes, hooks, schedules, lanes or models (`loadAddOnPack` refuses them: X3).
+ * v1.x adds `new-product`.
  */
-export interface LockedPack {
-  readonly alias: 'core';
+export const ADD_ON_PACKS = ['security'] as const;
+export type AddOnPack = (typeof ADD_ON_PACKS)[number];
+export function isAddOnPack(alias: string): alias is AddOnPack {
+  return (ADD_ON_PACKS as readonly string[]).includes(alias);
+}
+
+/**
+ * v1.x D5: one lock entry as `lock.schema.json`'s `lockedPack` (spec) has it, for readers that
+ * check a pin without the spec layer (an add-on pack's own switch): an HTTPS git URL, a tag
+ * `vX.Y.Z` or a full commit as `ref`, the resolved commit and the tree hash. Strict.
+ */
+export const LockedPackEntrySchema = z
+  .object({
+    git: z.string().regex(/^https:\/\/[^\s/?#@]+(\/[^\s?#]*)?$/),
+    ref: z.string().regex(/^(v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)|[0-9a-f]{40})$/),
+    commit: z.string().regex(/^[0-9a-f]{40}$/),
+    contentHash: z.string().regex(/^sha256:[0-9a-f]{64}$/),
+  })
+  .strict();
+
+/**
+ * v1.x D5: what an add-on pack's switch reads of `factory.lock`: its own alias's entry, unchecked
+ * until it parses (`LockedPackEntrySchema`). An own key is the only switch (X3).
+ */
+export interface AddOnLockLike {
+  readonly packs?: { readonly [K in 'core' | AddOnPack]?: unknown } | null;
+}
+
+/** v1.x D5: the only files `loadAddOnPack` reads from a pinned add-on pack's tree. */
+export const ADD_ON_PACK_READ_PATHS = ['pack.yaml', 'agents/', 'skills/'] as const;
+/** v1.x D5: keys an add-on pack's files may not hold anywhere (X3: a pack switches nothing on). */
+export const ADD_ON_PACK_REFUSED_KEYS = ['triggers', 'routes', 'hooks', 'schedules', 'lanes', 'model'] as const;
+
+/**
+ * v1.x D5: a pinned add-on pack as `loadAddOnPack` reads it: text only, agents and skills named
+ * `<alias>:<name>`, each agent's tools narrowed to `raise`. Never executed, never a policy.
+ */
+export interface AddOnPackContents {
+  readonly alias: AddOnPack;
+  readonly version: string;
+  readonly agents: Readonly<Record<string, PackAgent>>;
+  readonly skills: Readonly<Record<string, PackSkill>>;
+  readonly source: PackOrigin | null;
+}
+
+/**
+ * One `factory.lock` entry (spec "Lockfile"; v0.3 §3.5), as the resolve layer reads it at the
+ * protected head: the pack's alias (`core`, or an `ADD_ON_PACKS` alias), its git URL (must pass
+ * `packs.allow`), the tag in `factory.yaml`, the commit that tag pointed to, and the tree hash
+ * `sha256:<hex>`. `A` defaults to `core`: every v0.x reader of the lock reads the core entry.
+ */
+export interface LockedPack<A extends 'core' | AddOnPack = 'core'> {
+  readonly alias: A;
   readonly git: string;
   readonly ref: string;
   readonly commit: string;
   readonly contentHash: string;
 }
 
-/** `factory.lock` (`lockVersion: 1`), one entry per pack; v0.3 knows `core` only. */
+/**
+ * `factory.lock` (`lockVersion: 1`), one entry per pack; `core` required. v0.8 agentic defence
+ * (v1.x D5): an add-on pack is on only when its alias has an own entry here.
+ */
 export interface FactoryLock {
   readonly lockVersion: 1;
-  readonly packs: { readonly core: LockedPack };
+  readonly packs: { readonly core: LockedPack } & { readonly [K in AddOnPack]?: LockedPack<K> };
 }
 
 /** One entry of a pack's tree for `SpecApi.treeHash` (v0.3 §3.5): `git ls-tree -r` fields. */

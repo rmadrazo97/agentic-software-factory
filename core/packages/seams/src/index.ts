@@ -16,8 +16,18 @@ export type { Mask } from '@asf/api';
 // read shapes, for `tracker-github` and `forge-github`, which import seams only; the dump rules
 // (`api/src/dump.ts`) for `dump-s3` (request ahead-v08-ops 1).
 export {
+  ADVISORY_ALIASES_MAX,
+  ADVISORY_ECOSYSTEMS,
+  ADVISORY_ID_RE,
   ADVISORY_SEVERITIES,
+  type AdvisoryEcosystem,
   type AdvisorySeverity,
+  ECOSYSTEM_NAMES,
+  isMaliciousId,
+  LOCKFILE_MAX_DEPTH,
+  LOCKFILE_TABLE,
+  type LockfileName,
+  PACKAGE_TOKEN_RE,
   AGE_HEADER_MAX,
   AGE_IDENTITY_MARK,
   AGE_MAGIC,
@@ -185,6 +195,7 @@ export {
   type WriteOutput,
   worstCaseMicros,
 } from '@asf/api';
+export type * from './advisory.js';
 export { systemClock } from './clock.js';
 export * from './dump-store.js';
 export * from './errors.js';

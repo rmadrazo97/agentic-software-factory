@@ -39,9 +39,32 @@ export type KillScope = (typeof KILL_SCOPES)[number];
 
 // ---- pages (3.1, inv-83, inv-84) ----
 
-/** What pages: the three `ERROR` cases of v0.4's export and `patch.stale` (OP-2). */
-export const PAGE_KINDS = ['isolation.unavailable', 'tamper.signal', 'export.failed', 'patch.stale'] as const;
+/**
+ * What pages: the three `ERROR` cases of v0.4's export and `patch.stale` (OP-2). v0.8 agentic
+ * defence (plan-v0.8-security §4): `alert.raise`, a private raise admitted as a new item from an
+ * `alert` run (`AlertRaisePage`), once per item key; `security.fix`, a watch item's fix pull request
+ * ready for a person (`critical`, `high`, `MAL-`: call 4). Neither is sent while its module is off.
+ */
+export const PAGE_KINDS = [
+  'isolation.unavailable',
+  'tamper.signal',
+  'export.failed',
+  'patch.stale',
+  'alert.raise',
+  'security.fix',
+] as const;
 export type PageKind = (typeof PAGE_KINDS)[number];
+/**
+ * The page kinds `ours` gets as `{kind, count}` only (review A4: our webhook never learns which app,
+ * item or package; the client's contact gets the full page). Unfurling is off for both.
+ */
+export const COUNT_ONLY_PAGE_KINDS = ['alert.raise', 'security.fix'] as const satisfies readonly PageKind[];
+export type CountOnlyPageKind = (typeof COUNT_ONLY_PAGE_KINDS)[number];
+/** What `ours` receives for a `COUNT_ONLY_PAGE_KINDS` page: the kind and how many, nothing else. */
+export const OursCountPageSchema = z
+  .object({ kind: z.enum(COUNT_ONLY_PAGE_KINDS), count: z.number().int().positive() })
+  .strict();
+export type OursCountPage = z.infer<typeof OursCountPageSchema>;
 /** Every page goes to both: ours (one write-only webhook per client) and the client's contact. */
 export const PAGE_DESTINATIONS = ['ours', 'client'] as const;
 export type PageDestination = (typeof PAGE_DESTINATIONS)[number];

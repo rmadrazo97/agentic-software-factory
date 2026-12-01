@@ -20,9 +20,14 @@ export const GET_STEP_INPUT_TOOL_ID = `mcp__${MCP_SERVER_NAME}__${GET_STEP_INPUT
 export const RAISE_TOOL = 'raise' as const;
 /** The `raise` tool's name as `claude` sees it (in `--allowedTools`). */
 export const RAISE_TOOL_ID = `mcp__${MCP_SERVER_NAME}__${RAISE_TOOL}` as const;
-/** The only step kinds that may carry the `raise` tool; a harness throws for any other (v0.5 §5 seams). */
-export const RAISE_STEP_KINDS = ['build', 'fix'] as const satisfies readonly StepKind[];
-/** True for `build` and `fix`. */
+/**
+ * The only step kinds that may carry the `raise` tool; a harness throws for any other (v0.5 §5
+ * seams). v0.8 agentic defence (v1.x D3): `scan` (a finding of an `alert` run). `RAISE_TOOL_ID`
+ * stays out of `STEP_TOOLS`: it is added per launch, as v0.5, when the agent's `tools` and
+ * `ceilings.tools` both hold `raise`. One gate.
+ */
+export const RAISE_STEP_KINDS = ['build', 'fix', 'scan'] as const satisfies readonly StepKind[];
+/** True for `build`, `fix` and `scan`. */
 export function isRaiseStepKind(kind: StepKind): boolean {
   return (RAISE_STEP_KINDS as readonly StepKind[]).includes(kind);
 }
@@ -75,6 +80,13 @@ export const STEP_TOOLS: Readonly<
     mcp: true,
     maxTurns: 'limits',
   },
+  /** v0.8 agentic defence (v1.x TRG-4): read, maybe raise, never write (`STEP_WRITE_SCOPE.scan` is empty). */
+  scan: {
+    tools: ['Read', 'Grep', 'Glob'],
+    allowedTools: ['Read', 'Grep', 'Glob', GET_STEP_INPUT_TOOL_ID],
+    mcp: true,
+    maxTurns: STEP_LIMITS.scanTurns,
+  },
 };
 
 // ---- v0.6 (plan-v0.6 §3.4, §5): containment candidate A on `seat` ----
@@ -106,6 +118,8 @@ export const SANDBOX_TOOLS_BY_KIND: Readonly<Record<StepKind, readonly SandboxTo
   verify: ['read'],
   spec: ['read', 'write', 'edit'],
   onboard: SANDBOX_TOOLS,
+  /** v0.8 agentic defence: `scan` reads only, as `verify`. */
+  scan: ['read'],
 };
 
 /**

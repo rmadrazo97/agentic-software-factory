@@ -28,6 +28,7 @@ import { mask } from './mask.js';
 import { RAISE_CAPS } from './raise.js';
 import { LANES, RUN_REASONS, RUN_TRIGGERS, type RunState, TERMINAL_RUN_STATES, TIERS } from './states.js';
 import { STEP_KINDS } from './steps.js';
+import { REJECT_REASONS } from './triggers.js';
 
 // ---- value classes ----
 
@@ -180,6 +181,13 @@ export const EXTRA_CLASSES = {
   signal: oneOf(TAMPER_SIGNALS),
   component: NAME_CLASS,
   age_days: COUNT_CLASS,
+  /**
+   * v0.8 agentic defence (v1.x TRG): a rejected delivery's configured source name and its
+   * `REJECT_REASONS` code, on `tamper.signal { signal: webhook_signature }`. Not `source`/`reason`:
+   * those keys are observation fields with their own classes.
+   */
+  hook_source: NAME_CLASS,
+  hook_reason: oneOf(REJECT_REASONS),
 } as const satisfies Record<string, ValueClass>;
 export type ExtraKey = keyof typeof EXTRA_CLASSES;
 
@@ -577,6 +585,10 @@ export const EXPORT_MAP = {
   'page.sent': null,
   'dump.stored': null,
   'person.forgotten': null,
+  // v0.8 agentic defence: no new event is exported.
+  'alert.received': null,
+  'depwatch.ran': null,
+  'cooldown.excepted': null,
 } as const satisfies Record<LogEventName, ExportEntry>;
 
 function matches(

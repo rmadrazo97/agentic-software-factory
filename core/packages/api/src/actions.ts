@@ -64,6 +64,7 @@ import {
   WAIT_KINDS,
 } from './states.js';
 import { BriefBodySchema, STEP_KINDS, STEP_LIMITS, StepInputSchema, VERDICTS } from './steps.js';
+import { AlertWeekCountsSchema } from './triggers.js';
 import { IsoWeekSchema } from './week.js';
 
 export interface ActionDef<I extends z.ZodType = z.ZodType, O extends z.ZodType = z.ZodType> {
@@ -618,6 +619,18 @@ export const MergeAutoRowSchema = z
   .strict();
 export type MergeAutoRow = z.infer<typeof MergeAutoRowSchema>;
 
+/** v0.8 agentic defence: `DigestView.security`. Counts and one median only. */
+export const DigestSecuritySchema = z
+  .object({
+    advisories: z.number().int().nonnegative(),
+    medianHoursToPr: z.number().nonnegative().nullable(),
+    notWatched: z.number().int().nonnegative(),
+    notChecked: z.number().int().nonnegative(),
+    waiting: z.number().int().nonnegative(),
+  })
+  .strict();
+export type DigestSecurity = z.infer<typeof DigestSecuritySchema>;
+
 export const DigestViewSchema = z
   .object({
     window: z
@@ -789,6 +802,16 @@ export const DigestViewSchema = z
       })
       .strict()
       .optional(),
+    /**
+     * v0.8 agentic defence (plan-v0.8-security §4, review B6): the watch's line. `advisories`: items
+     * it opened in the window; `medianHoursToPr`: hours from first seen to the fix pull request ready
+     * (null: none yet); `notWatched`: lockfiles not covered or rows rejected; `notChecked`: packages
+     * the advisory source could not check; `waiting`: watch items past the per-app run cap. Absent
+     * while the watch is off (an older service's answer parses too).
+     */
+    security: DigestSecuritySchema.optional(),
+    /** v0.8 agentic defence: the alert line (`AlertWeekCounts`). Absent while no hook source exists. */
+    alerts: AlertWeekCountsSchema.optional(),
   })
   .strict();
 export type DigestView = z.infer<typeof DigestViewSchema>;

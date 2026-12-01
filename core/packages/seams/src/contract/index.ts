@@ -2,6 +2,12 @@
 // call it at the top level of a `*.test.ts` file. Suites import vitest (a peer dependency).
 
 export {
+  type AdvisorySourceContractEnv,
+  advisorySourceContract,
+  type DependencyScannerContractEnv,
+  dependencyScannerContract,
+} from './advisory.js';
+export {
   ageFile,
   armoredAge,
   clearDump,

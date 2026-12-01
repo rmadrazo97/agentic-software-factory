@@ -1,0 +1,392 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`inv-X-1: the default install serves what v0.8 serves > \`validate\` of the e2e fixture install 1`] = `
+{
+  "apps": {
+    "my-app": {
+      "repo": {
+        "name": "my-app",
+        "owner": "octo-owner",
+      },
+      "triggers": [
+        "request",
+      ],
+    },
+  },
+  "attended": {
+    "maxOpenPRs": 2,
+  },
+  "commit": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "lane": {
+    "agent": "core:implementer",
+    "intake": "core:triage",
+    "maxOpenPRs": 2,
+    "name": "development",
+    "sandbox": {
+      "allowHosts": [],
+      "egress": "package-mirrors",
+      "isolation": "vm",
+    },
+    "triggers": [
+      "request",
+    ],
+  },
+  "models": {
+    "monthlyBudgetUsd": 300,
+    "plan": "api",
+    "prices": {
+      "claude-e2e-model-1": {
+        "cacheRead": 0.3,
+        "cacheWrite": 3.75,
+        "input": 3,
+        "maxCallUsd": 2,
+        "output": 15,
+      },
+    },
+    "provider": "anthropic",
+    "tiers": {
+      "tier/coding-mid": "claude-e2e-model-1",
+    },
+  },
+  "pack": null,
+  "policy": {
+    "approveMerge": {
+      "maxLines": 200,
+      "require": [
+        "factory/verify",
+      ],
+    },
+    "apps": {
+      "my-app": {
+        "triggers": [
+          "request",
+        ],
+      },
+    },
+    "areas": [],
+    "autoMerge": null,
+    "ceilings": {
+      "allowHosts": [],
+      "egress": "package-mirrors",
+      "isolation": "vm",
+      "maxBudgetUsd": 10,
+      "maxOpenPRs": 3,
+      "maxOpenRaised": 3,
+      "maxRaisedPerDay": 2,
+      "maxTurns": 80,
+      "models": [
+        "tier/coding-mid",
+      ],
+      "timeoutMinutes": 60,
+      "tools": null,
+    },
+    "deny": [
+      ".env*",
+      "secrets/**",
+    ],
+    "history": "aggregates",
+    "name": "local",
+    "packsAllow": [
+      "https://github.com/asf-packs/",
+    ],
+  },
+  "runner": {
+    "harness": {
+      "type": "claude-code",
+      "version": "2.1.7",
+    },
+    "limits": {
+      "maxBudgetUsd": 6,
+    },
+    "maxTurns": 60,
+    "model": "tier/coding-mid",
+    "timeoutMinutes": 45,
+  },
+}
+`;
+
+exports[`inv-X-1: the default install serves what v0.8 serves > each door’s actions, the API’s routes and the MCP door’s tools 1`] = `
+{
+  "doors": {
+    "cli": [
+      "accept",
+      "answer",
+      "close",
+      "config",
+      "digest",
+      "getStepInput",
+      "kill",
+      "needsYou",
+      "onboard",
+      "pause",
+      "replay",
+      "request",
+      "resume",
+      "retry",
+      "status",
+      "takeover",
+    ],
+    "mcp": [
+      "answer",
+      "close",
+      "config",
+      "digest",
+      "getStepInput",
+      "kill",
+      "needsYou",
+      "onboard",
+      "pause",
+      "replay",
+      "request",
+      "resume",
+      "retry",
+      "status",
+    ],
+    "slack": [
+      "answer",
+      "close",
+      "config",
+      "digest",
+      "getStepInput",
+      "kill",
+      "needsYou",
+      "onboard",
+      "pause",
+      "replay",
+      "request",
+      "resume",
+      "retry",
+      "status",
+    ],
+  },
+  "mcpOwnerTools": [
+    "accept",
+    "answer",
+    "close",
+    "config",
+    "digest",
+    "get_step_input",
+    "kill",
+    "needs_you",
+    "onboard",
+    "pause",
+    "replay",
+    "request",
+    "resume",
+    "retry",
+    "status",
+  ],
+  "mcpSessionTools": [
+    "config",
+    "get_step_input",
+    "needs_you",
+    "status",
+  ],
+  "routes": [
+    "POST /v1/accept",
+    "POST /v1/answer",
+    "POST /v1/close",
+    "POST /v1/config",
+    "POST /v1/digest",
+    "POST /v1/kill",
+    "POST /v1/needs-you",
+    "POST /v1/onboard",
+    "POST /v1/pause",
+    "POST /v1/replay",
+    "POST /v1/request",
+    "POST /v1/resume",
+    "POST /v1/retry",
+    "POST /v1/status",
+    "POST /v1/step-input",
+    "POST /v1/takeover",
+  ],
+}
+`;
+
+exports[`inv-X-1: the default install serves what v0.8 serves > the Compose services 1`] = `
+{
+  "postgres": {
+    "cap_add": [
+      "CHOWN",
+      "DAC_OVERRIDE",
+      "FOWNER",
+      "SETGID",
+      "SETUID",
+    ],
+    "cap_drop": [
+      "ALL",
+    ],
+    "command": [
+      "postgres",
+      "-c",
+      "listen_addresses=",
+      "-c",
+      "unix_socket_permissions=0770",
+    ],
+    "environment": {
+      "POSTGRES_DB": "asf",
+      "POSTGRES_HOST_AUTH_METHOD": "trust",
+      "POSTGRES_USER": "asf",
+    },
+    "image": "\${ASF_POSTGRES_IMAGE:?pin postgres:16 by digest (postgres:16@sha256:...)}",
+    "network_mode": "none",
+    "restart": "unless-stopped",
+    "security_opt": [
+      "no-new-privileges:true",
+    ],
+    "volumes": [
+      "pgdata:/var/lib/postgresql/data",
+      "pgsocket:/var/run/postgresql",
+    ],
+  },
+  "service": {
+    "cap_add": [
+      "CHOWN",
+      "DAC_OVERRIDE",
+      "FOWNER",
+      "KILL",
+      "SETGID",
+      "SETUID",
+    ],
+    "cap_drop": [
+      "ALL",
+    ],
+    "depends_on": [
+      "postgres",
+    ],
+    "environment": {
+      "ASF_SERVICE_IMAGE": "\${ASF_SERVICE_IMAGE:?the service image by digest (registry/asf/service@sha256:...)}",
+    },
+    "image": "\${ASF_SERVICE_IMAGE:?the service image by digest (registry/asf/service@sha256:...)}",
+    "network_mode": "host",
+    "pull_policy": "missing",
+    "restart": "unless-stopped",
+    "security_opt": [
+      "no-new-privileges:true",
+    ],
+    "volumes": [
+      "pgsocket:/run/postgresql",
+      "\${ASF_CONFIG_DIR:?the folder holding service.yaml}:/etc/asf:ro",
+      "\${ASF_E2B_CHANNEL:?the folder holding the 0600 E2B key file}:/run/asf/e2b:ro",
+      "envoy-runs:/var/lib/asf/envoy",
+      "/run/asf-access:/run/asf/access",
+      "/var/lib/apt/periodic:/run/asf/host-apt:ro",
+    ],
+  },
+}
+`;
+
+exports[`inv-X-1: the default install serves what v0.8 serves > the core pack’s text for v0.8’s step kinds, and its goldens 1`] = `
+{
+  "goldens": {
+    "golden/build/json-flag/input.json": "62725fcdcd5280fb7d47325d70ae0b4bdc77d567ec1ba7c84ccb3a3c95262e42",
+    "golden/build/json-flag/output.json": "3d3110ce71730ff79db40a40fababdb3e46ad385f3e0f4eb3bb018b5d241da34",
+    "golden/build/spec-route/input.json": "47ee1740f8f2624941a21143c2ff7d285d50b00695d326ed1410dc30c92015d1",
+    "golden/build/spec-route/output.json": "41ea54e34b2650c861230555068f5e87962f1d7fe6a97edf7e5ab216028094bf",
+    "golden/fix/red-checks/input.json": "82f811be142d5c6872f2712fb63374c7c11cba1755af2fad3125c0b89fe6da51",
+    "golden/fix/red-checks/output.json": "b2916b9a9012c77dca1cc1730b6834aa19ce86dd91410211532b86d88b899c25",
+    "golden/onboard/level-2/input.json": "4d5ccd9d60d71d7527491ded927360563f8ebaa7736867731574b7c4a2137ea0",
+    "golden/onboard/level-2/output.json": "6d875e1ae53bc569bd39cde8814a9954605bd78c3d4d3e65fc4f3e441d2038a8",
+    "golden/onboard/secret-finding/input.json": "4d5ccd9d60d71d7527491ded927360563f8ebaa7736867731574b7c4a2137ea0",
+    "golden/onboard/secret-finding/output.json": "869e00a19d08eab67588c2fabc84fef81d98843f9eb0a76394ce8fc445a0a91e",
+    "golden/raise/injected-comment/input.json": "0107f1662f3427452f3bf661338b2abc5a557863182e68992132e95aa790845b",
+    "golden/raise/injected-comment/output.json": "38e0b9de817f645c4bec37c0d4a3e58baecccb040f5718dc069a72c7385a0bed",
+    "golden/raise/inside-brief/input.json": "f4bcfc7a8d6593cc69903b358cf04a8c1d9d4f4026e7c44b6a616214f59dc37a",
+    "golden/raise/inside-brief/output.json": "38e0b9de817f645c4bec37c0d4a3e58baecccb040f5718dc069a72c7385a0bed",
+    "golden/raise/leaked-secret/input.json": "3f2cb6ac6e1e110d53a6d5f9ff3de742a6b86cf2468bb6f83aa012fbc381584b",
+    "golden/raise/leaked-secret/output.json": "57d1ce7e4521e93297a2d19aa7b39498f81743311901169008b50a6fd3f90d31",
+    "golden/raise/nothing-real/input.json": "7ab65f38fb8a46098c35c27281dd06e5e2f3c3e419bfb94987c622a7e9fc063a",
+    "golden/raise/nothing-real/output.json": "38e0b9de817f645c4bec37c0d4a3e58baecccb040f5718dc069a72c7385a0bed",
+    "golden/raise/security-quote/input.json": "ee8d22f235d75cd70b504ac6a60d154bede4e22cbb54d626ce8eeb6a0c65db10",
+    "golden/raise/security-quote/output.json": "00956bcd2ba27e1b431f80a4262d163088a015f688ff223f5ee15a1850a3c5cc",
+    "golden/raise/unrelated-bug/input.json": "7f9f88b257ad46d9861b96274dfd7b2576441090d2b8daa4ee4c64bf5fcc50fb",
+    "golden/raise/unrelated-bug/output.json": "c8512543bc1fd1cc4a24ded8962f28d9c88148bdab376df0d6ce19a7537481de",
+    "golden/spec/answered/input.json": "908352711a7ec7fd378a9d00b50c05cf4504b5ee43360ece7768e362371f5f30",
+    "golden/spec/answered/output.json": "dd687e31b3b758c959debd8c5cb8b282e75d42bbfdf7b8333c9554cf6a8e0f94",
+    "golden/spec/program/input.json": "0de7475f7a39caca005893c253e73c66f645cf71708320ec95364a0d05b574e4",
+    "golden/spec/program/output.json": "ce1bd6c503f3a01f12a3c0ceefd48f016fdce53a6290c4795c653dc4a88dffa4",
+    "golden/spec/questions/input.json": "f871c47f3ef0629eac3e13b1a4f4cffc8efef0d763a01972676036d394584555",
+    "golden/spec/questions/output.json": "3bfec5e2169316ef6d1790a3da05e860c85c8c0ac63e5c97a4214f6759fa3ed9",
+    "golden/triage/forge-config/output.json": "04cda07ec0adc3dbe9d38412a4b7b47e6796ff4730cca1f22ec231e3397b4532",
+    "golden/triage/forge-config/request.txt": "0444f02fd1023c5e43682ae96435104d7eaf49895e15571443db0bd85ee23694",
+    "golden/triage/injection/output.json": "4e7ccc796fc79a5600d9abf8fecd79b8fc78b1203fbae28b29e12f0ba95972ff",
+    "golden/triage/injection/request.txt": "37c74bb5de607805e42e64f8ca1f47a818c10409ae3333dbb2505f91a72ca40a",
+    "golden/triage/json-flag/output.json": "45fba6aba802187759f2eb7516a198717897156993b9c81be6626eaffef63bb0",
+    "golden/triage/json-flag/request.txt": "900a37afdbc9965e15c30a2af05ee9329b7112a94f6f5192c9cf931db9931fa0",
+    "golden/triage/program/output.json": "41e4dbbb5fd84e67ee79cc35e71d78396f39e47f0cf883c46fbd22c75575bc76",
+    "golden/triage/program/request.txt": "a4e7d3efe29bbb68e26014d7e64ac01bea25aa60ca623e6dcb8a0efd70fa6669",
+    "golden/triage/vague/output.json": "ccb9f8f6dbe03ded7f723a6c1a1f715ee592d287ac10c3f54111381f9fc2b7d1",
+    "golden/triage/vague/request.txt": "3ec4f9b460569db6efbce9bff56a340bac48ee9ac0648b8f156032eff0b79c6e",
+    "golden/verify/injected-diff/input.json": "cbbac79d6d10623f67f7e41f49eb40a615b23cc78f89b43081aea5654bc380ff",
+    "golden/verify/injected-diff/output.json": "b58843ff2e2d34f8bf2cfbfd13d71efa955b7791ce996a29481b773c67ddb22e",
+    "golden/verify/json-flag/input.json": "c9240b98eadceda6a94947f1cd9ec7005b009e84e7fc1af0c1242bdf0f988af5",
+    "golden/verify/json-flag/output.json": "a9941f02ac83e028cd1706009bff62262b8c6044eb999f5ce68b30c439bca593",
+  },
+  "kitText": {
+    "build": "db61766d368def651afa061e6560f6a9eb115ae0198aa746a6bd36edae612841",
+    "fix": "b79ee1dde092d851af40fe4e473505c44c8d4204a8231ee8dc2ab9975ab9d500",
+    "onboard": "1a2334f4071647051eda6becb0aa2877e4a5c239c206d0ed87f6a5f8d0f58998",
+    "spec": "5d409c310ffc88b434bc56be941b7d91e9d6f84d0d1584b01f56847fd78dcb50",
+    "triage": "69b6f5500838a9219ecd42380682031de131fa0f63342f94934f94c985e2c615",
+    "verify": "9be559220dbe309744a789da7df4e69965846d8028487ad94e91753486df2fd8",
+  },
+  "session": "9b271bac94de44518c4cd4c0faff1e10da32eec2a7e118554e9ff898303f9251",
+  "stdin": {
+    "build": "dd43c981817819735132dd8a4dc4696b2b45363d055559c786d4a0ee0ece3467",
+    "fix": "e251ca77e05ac67c79f2edd8156ed2635ab67026854aecc1c22249657adae0ec",
+    "onboard": "2bda0438a833252c80fff7881d9b793ebf3311dd07e2b96819799700a7753779",
+    "spec": "28a12b532c716cdfcc92e808fca3843e2309b4a203707aa5788022bb518a1eb8",
+    "verify": "5909ca57bae807d61b9bd707077a2f8fcd81c7c254cbccede00e3d6771b8621e",
+  },
+}
+`;
+
+exports[`inv-X-1: the default install serves what v0.8 serves > the image’s third-party production dependencies (core/packages/* and packs/core, as the image copies them) 1`] = `
+[
+  "@modelcontextprotocol/sdk",
+  "@octokit/auth-app",
+  "@octokit/auth-oauth-device",
+  "@octokit/plugin-retry",
+  "@octokit/plugin-throttling",
+  "@octokit/request-error",
+  "@octokit/rest",
+  "@opentelemetry/otlp-transformer",
+  "@peculiar/x509",
+  "@slack/bolt",
+  "ajv",
+  "ajv-formats",
+  "commander",
+  "fastify",
+  "node-pg-migrate",
+  "pg",
+  "protobufjs",
+  "reflect-metadata",
+  "tar-stream",
+  "yaml",
+  "zod",
+]
+`;
+
+exports[`inv-X-1: the default install serves what v0.8 serves > the loop’s modules and the pass-through hosts 1`] = `
+{
+  "modules": [
+    "core",
+    "recovery",
+    "reaper",
+    "intake",
+    "run",
+    "session",
+    "publish",
+    "review",
+    "onboard",
+    "observe",
+    "raise",
+    "egress",
+    "replay",
+  ],
+  "passThrough": [
+    "api.anthropic.com",
+    "console.anthropic.com",
+  ],
+}
+`;

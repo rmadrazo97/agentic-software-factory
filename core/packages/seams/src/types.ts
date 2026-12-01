@@ -15,6 +15,7 @@ import type {
   RepoPermission,
   StepKind,
 } from '@asf/api';
+import type { LockfileRef } from './advisory.js';
 
 export type {
   AnswerClass,
@@ -509,6 +510,13 @@ export interface Forge {
   events(r: Repo, since: Date): Promise<ForgeEvent[]>;
   /** Open security alerts (3.6: `security-update`). */
   advisories(r: Repo): Promise<ForgeAdvisory[]>;
+  /**
+   * v0.8 agentic defence: the lockfiles at `ref` whose base name is in `LOCKFILE_TABLE`, at most
+   * `LOCKFILE_MAX_DEPTH` folders deep, sorted by path; each with the table's ecosystem (never the
+   * repo's word for it). Throws `ForgeError` (a 403 or 404 included): the caller counts every
+   * lockfile of the repo "not watched".
+   */
+  lockfiles(r: Repo, ref: string): Promise<LockfileRef[]>;
   /**
    * v0.8 (decision 60): user `userId`'s permission on `r` (organisation base permission, teams and
    * outside collaborators included, as the forge resolves it). An unknown user is `none`; any other

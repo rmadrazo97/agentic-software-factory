@@ -314,6 +314,7 @@ I-012, I-018 and I-025 to I-028 were already adopted and are unchanged.
 | 76 | Dependency-watch fixes and auto-merge | **Low-risk watch fixes may auto-merge** on repositories the client marked review-optional (decision 75). The cooldown exception still allows only the advisory's named fixed version, never simply the newest release; a malware advisory's fix never installs the flagged package | Speed where the client chose it, without trusting an attacker-set release | [plan v0.8 security](../poc/plan-v0.8-security.md) |
 | 77 | Log-watch monitoring tools | **No tool chosen.** Log watch stays a generic fixed-field alert input; connectors for specific tools are built on demand per client | It depends on each client's product | [plan v0.8 security](../poc/plan-v0.8-security.md) |
 | 78 | Alert and watch limits | **Keep the plan's limits** (2 alerts per rule-hour, 6 per hour, 24 per day; 3 watch-fix runs per app-day; 7-day ledger; 10 rules per app), each a config value | Flood protection against spoofed or misfiring alerts, not pricing | [plan v0.8 security](../poc/plan-v0.8-security.md) |
+| 79 | Where the PoC runs | **Locally first** (the owner's machine: Lima VM, local Postgres, seat route per decision 69); cloud installs come after the first local tests. Decision 67's cloud dry run waits until then. Onboarding gets a local getting-started guide and agent-assisted setup | Faster, simpler first tests | [owner runbook](../poc/owner-runbook.md), [getting started](../getting-started/README.md) |
 
 ## Proposed (PoC plan, pending the owner)
 

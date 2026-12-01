@@ -33,8 +33,11 @@ export interface ItemFacts {
   reopenedAt: Date[];
 }
 
-/** The advisory severities an event item may carry (GitHub's four). */
-export const ADVISORY_SEVERITIES = ['low', 'medium', 'high', 'critical'] as const;
+/**
+ * The advisory severities an event item may carry (GitHub's four). v0.8 agentic defence: `unknown`,
+ * an OSV record with no severity the watch can read (it takes no fast lane and pages nobody).
+ */
+export const ADVISORY_SEVERITIES = ['low', 'medium', 'high', 'critical', 'unknown'] as const;
 export type AdvisorySeverity = (typeof ADVISORY_SEVERITIES)[number];
 
 /**

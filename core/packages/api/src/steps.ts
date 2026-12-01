@@ -3,19 +3,45 @@
 // the agent only through the MCP tool `get_step_input` (never argv, environment or a file).
 import { z } from 'zod';
 import { AppNameSchema, RepoSchema, ShaSchema, WorkItemKeySchema } from './ids.js';
+import { DedupeKeySchema } from './raise.js';
 import { EVENT_KINDS, ITEM_ROUTES, type OnboardTrigger, ROUTES } from './states.js';
+import {
+  ALERT_FIELD_NAME_RE,
+  ALERT_FIELDS_MAX,
+  AlertFieldValueSchema,
+  DeliveryIdSchema,
+  HookSourceNameSchema,
+  LaneNameSchema,
+} from './triggers.js';
 
 /**
  * Steps the service runs in a sandbox. `session` is not a step: it is `factory start`.
  * v0.3: `spec` (routes Spec and Program, plan-v0.3 §3.1, §3.2: questions or a spec) and
  * `onboard` (§3.4: one step in a checkout of the new repo, returning `OnboardReport`).
+ * v0.8 agentic defence (ported from v1.x D3; appended, never replaced): `scan`, the read-only kind
+ * of an `alert` run: read, maybe raise, never write. It runs only while a hook source names the app,
+ * and only with kit text for it (the executor refuses a kind without: `preflight: no-kit-text`).
  */
-export const STEP_KINDS = ['triage', 'build', 'fix', 'verify', 'spec', 'onboard'] as const;
+export const STEP_KINDS = ['triage', 'build', 'fix', 'verify', 'spec', 'onboard', 'scan'] as const;
 export type StepKind = (typeof STEP_KINDS)[number];
 export const StepKindSchema = z.enum(STEP_KINDS);
+/** The step kinds of v0.8, each with kit text in the core pack (`PACK_KIT_COMPOSITION`). */
+export const V08_STEP_KINDS = [
+  'triage',
+  'build',
+  'fix',
+  'verify',
+  'spec',
+  'onboard',
+] as const satisfies readonly StepKind[];
+export type V08StepKind = (typeof V08_STEP_KINDS)[number];
+/** True for a kind the core pack composes kit text for (the v0.8 kinds). */
+export function isV08StepKind(kind: StepKind): kind is V08StepKind {
+  return (V08_STEP_KINDS as readonly StepKind[]).includes(kind);
+}
 
 /** Kinds `get_step_input` serves: every step but triage, plus the attended `session`. */
-export const INPUT_KINDS = ['build', 'fix', 'verify', 'session', 'spec', 'onboard'] as const;
+export const INPUT_KINDS = ['build', 'fix', 'verify', 'session', 'spec', 'onboard', 'scan'] as const;
 export type InputKind = (typeof INPUT_KINDS)[number];
 
 /** Fixed caps. Lengths are in UTF-16 code units (JavaScript string length) unless named bytes. */
@@ -62,6 +88,8 @@ export const STEP_LIMITS = {
   agentsMdFilesMax: 20,
   /** A repo-relative path a step reports (spec paths, `AGENTS.md` paths). */
   reportedPath: 300,
+  /** v0.8 agentic defence (v1.x TRG) *(ours)*: fixed turns of a `scan` step. */
+  scanTurns: 30,
 } as const;
 
 const text = (max: number) => z.string().min(1).max(max);
@@ -308,6 +336,19 @@ export const OnboardReportSchema = z
   .strict();
 export type OnboardReport = z.infer<typeof OnboardReportSchema>;
 
+/** v0.8 agentic defence (v1.x TRG) *(ours)*: a `scan` step's verdict on what it read. */
+export const SCAN_VERDICTS = ['benign', 'unclear', 'suspected'] as const;
+export type ScanVerdict = (typeof SCAN_VERDICTS)[number];
+
+/**
+ * A `scan` step's output (v1.x D3). A raise goes through the `raise` tool (v0.5's one gate);
+ * `raiseKey` is the dedupe key of the raise the step made, or null when it raised nothing.
+ */
+export const ScanOutputSchema = z
+  .object({ verdict: z.enum(SCAN_VERDICTS), raiseKey: DedupeKeySchema.nullable() })
+  .strict();
+export type ScanOutput = z.infer<typeof ScanOutputSchema>;
+
 export const STEP_OUTPUT_SCHEMAS = {
   triage: DraftBriefSchema,
   build: StepReportSchema,
@@ -315,6 +356,7 @@ export const STEP_OUTPUT_SCHEMAS = {
   verify: ReviewBriefSchema,
   spec: SpecOutputSchema,
   onboard: OnboardReportSchema,
+  scan: ScanOutputSchema,
 } as const satisfies Record<StepKind, z.ZodType>;
 export type StepOutput<K extends StepKind> = z.infer<(typeof STEP_OUTPUT_SCHEMAS)[K]>;
 
@@ -603,6 +645,38 @@ export const OnboardInputSchema = z
   .strict();
 export type OnboardInput = z.infer<typeof OnboardInputSchema>;
 
+// ---- v0.8 agentic defence (ported from v1.x D3): `scan` ----
+
+/** A pack agent reference, `<pack>:<name>` (e.g. `security:log-triage`). */
+export const AgentRefSchema = z.string().regex(/^[a-z0-9][a-z0-9-]{0,62}:[a-z0-9][a-z0-9-]{0,62}$/);
+
+/**
+ * A `scan` step's input. `trigger` is `alert` (v1.x adds `schedule`); `alert` is the delivery's
+ * fixed-shape fields (TRG-1). Nothing of a delivery's body but those fields reaches the step (TRG-5).
+ */
+export const ScanInputSchema = z
+  .object({
+    kind: z.literal('scan'),
+    app: AppNameSchema,
+    lane: LaneNameSchema,
+    agent: AgentRefSchema,
+    commit: ShaSchema,
+    trigger: z.enum(['alert']),
+    alert: z
+      .object({
+        source: HookSourceNameSchema,
+        alertId: DeliveryIdSchema,
+        fields: z
+          .record(z.string().regex(ALERT_FIELD_NAME_RE), AlertFieldValueSchema)
+          .refine((r) => Object.keys(r).length <= ALERT_FIELDS_MAX, { message: 'too many fields' }),
+      })
+      .strict()
+      .nullable(),
+  })
+  .strict()
+  .refine((s) => (s.trigger === 'alert') === (s.alert !== null), { message: 'alert is set iff trigger is alert' });
+export type ScanInput = z.infer<typeof ScanInputSchema>;
+
 export const StepInputSchema = z.discriminatedUnion('kind', [
   BuildInputSchema,
   FixInputSchema,
@@ -610,5 +684,6 @@ export const StepInputSchema = z.discriminatedUnion('kind', [
   SessionInputSchema,
   SpecInputSchema,
   OnboardInputSchema,
+  ScanInputSchema,
 ]);
 export type StepInput = z.infer<typeof StepInputSchema>;

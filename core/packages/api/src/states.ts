@@ -168,15 +168,26 @@ export type OnboardTrigger = (typeof ONBOARD_TRIGGERS)[number];
 /**
  * Level 3's triggers onboarding §4 lists that v0.8 still refuses (plan-v0.8 §2 call 3): they need
  * webhooks and a clock. The subset table refuses them in `apps.*.triggers`; onboarding never
- * proposes them and `triggerAllowed` refuses them even when a Policy lists one.
+ * proposes them and `triggerAllowed` refuses them even when a Policy lists one. v0.8 agentic defence
+ * (plan-v0.8-security §4): `alert` leaves the list (TRG's alert half is in v0.8); `schedule` stays.
  */
-export const REFUSED_APP_TRIGGERS = ['backlog', 'schedule', 'alert'] as const;
+export const REFUSED_APP_TRIGGERS = ['backlog', 'schedule'] as const;
+
+/**
+ * v0.8 agentic defence: the triggers `Policy.apps.<name>.triggers` validates (the subset table).
+ * `alert` starts work only while a `DeployConfig.hooks` source names the app (inv-X-1, X-3);
+ * `backlog` and `schedule` stay refused.
+ */
+export const APP_TRIGGERS = [...ONBOARD_TRIGGERS, 'alert'] as const;
+export type AppTrigger = (typeof APP_TRIGGERS)[number];
 
 /**
  * How a run came to exist. v0.8: the three event kinds (an `sre` run, no accept) and `replay`
- * (`replay --runner`: no work item, no publish, no `raise`; inv-80).
+ * (`replay --runner`: no work item, no publish, no `raise`; inv-80). v0.8 agentic defence (v1.x
+ * TRG): `alert` (a `scan` run on an accepted delivery: no item, brief, branch or pull request;
+ * TRG-4), written only while a hook source exists.
  */
-export const RUN_TRIGGERS = ['request', 'retry', ...EVENT_KINDS, 'replay'] as const;
+export const RUN_TRIGGERS = ['request', 'retry', ...EVENT_KINDS, 'replay', 'alert'] as const;
 export type RunTrigger = (typeof RUN_TRIGGERS)[number];
 
 /**
@@ -237,9 +248,12 @@ export type MeterMode = (typeof METER_MODES)[number];
  * A run start's class (plan-v0.7 3.3, ours), derived by the service, never by a run:
  * `person-accepted` (a level-holder accepted the brief, or the triage of a level-holder's own
  * request), `alert` (that trigger), `background` (everything else). From 80% of the month only the
- * first two start.
+ * first two start. v0.8 agentic defence (plan-v0.8-security §4): `security`, written at every run
+ * insert: an `alert` run, an `sre` run on a `critical`, `high` or `MAL-` item, and a run of an
+ * accepted private item. It is claimed first and starts past 80% as `alert` did. `startClassOf` no
+ * longer returns `alert`, which stays for old rows and is claimed as `security`.
  */
-export const START_CLASSES = ['person-accepted', 'alert', 'background'] as const;
+export const START_CLASSES = ['person-accepted', 'alert', 'background', 'security'] as const;
 export type StartClass = (typeof START_CLASSES)[number];
 
 /**
@@ -580,6 +594,12 @@ export const AUTO_MERGE_BLOCKERS = [
    * change stops at a pull request for someone with Ship (F-005).
    */
   'below-ship',
+  /**
+   * v0.8 agentic defence (plan-v0.8-security §4, review A6, decision 76): the run's sandbox excepted
+   * one version from the package managers' release age (`runs.cooldown_version` is set). Whenever it
+   * is written.
+   */
+  'cooldown-exception',
 ] as const;
 export type AutoMergeBlocker = (typeof AUTO_MERGE_BLOCKERS)[number];
 

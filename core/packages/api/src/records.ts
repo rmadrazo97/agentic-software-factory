@@ -354,6 +354,12 @@ export interface NewRun {
   factoryCommit: string;
   appCommit: string;
   branch: string;
+  /**
+   * v0.8 agentic defence (plan-v0.8-security §4, review B4): the run's start class, written at
+   * insert (`insertRun`, `acceptBrief`, `acceptEventBrief`, the launch), so the claim can order by
+   * it. Derived by the service (`startClassOf`), never by a run.
+   */
+  startClass: StartClass;
 }
 
 /** Step-end facts written by `finishStep`; mirrors the `step.ended` event. */

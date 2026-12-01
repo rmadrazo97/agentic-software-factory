@@ -54,6 +54,18 @@ export class ForgeError extends Error {
   }
 }
 
+/**
+ * v0.8 agentic defence: the dependency scanner or the advisory source could not answer (down, a
+ * refused host, a malformed answer). The watch counts the rows "not checked" and closes nothing.
+ */
+export class AdvisoryUnavailable extends Error {
+  override readonly name = 'AdvisoryUnavailable';
+  readonly code = 'unavailable' as const;
+  constructor(message: string) {
+    super(message);
+  }
+}
+
 /** v0.4: why `Telemetry.flush` failed: an HTTP status (a `3xx` is never followed), or no response at all. */
 export type ExportFailureStatus = number | 'network' | 'timeout';
 
