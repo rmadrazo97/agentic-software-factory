@@ -61,91 +61,91 @@
       "id": "V3-0",
       "name": "Contracts",
       "wave": "A",
-      "status": "in-progress"
+      "status": "done"
     },
     {
       "id": "V3-1",
       "name": "Store",
       "wave": "B",
-      "status": "todo"
+      "status": "in-progress"
     },
     {
       "id": "V3-2",
       "name": "Spec and packs",
       "wave": "B",
-      "status": "todo"
+      "status": "in-progress"
     },
     {
       "id": "V3-3",
       "name": "Harness",
       "wave": "B",
-      "status": "todo"
+      "status": "in-progress"
     },
     {
       "id": "V3-4",
       "name": "Core pack",
       "wave": "B",
-      "status": "todo"
+      "status": "in-progress"
     },
     {
       "id": "V3-5",
       "name": "MCP door with OAuth",
       "wave": "B",
-      "status": "todo"
+      "status": "in-progress"
     },
     {
       "id": "V3-6",
       "name": "CLI",
       "wave": "B",
-      "status": "todo"
+      "status": "in-progress"
     },
     {
       "id": "V3-7",
       "name": "Launcher",
       "wave": "B",
-      "status": "todo"
+      "status": "in-progress"
     },
     {
       "id": "V3-8",
       "name": "Slack",
       "wave": "B",
-      "status": "todo"
+      "status": "in-progress"
     },
     {
       "id": "V3-9",
       "name": "Intake",
       "wave": "B",
-      "status": "todo"
+      "status": "in-progress"
     },
     {
       "id": "V3-10",
       "name": "Runs",
       "wave": "B",
-      "status": "todo"
+      "status": "in-progress"
     },
     {
       "id": "V3-11",
       "name": "Publish",
       "wave": "B",
-      "status": "todo"
+      "status": "in-progress"
     },
     {
       "id": "V3-12",
       "name": "Review",
       "wave": "B",
-      "status": "todo"
+      "status": "in-progress"
     },
     {
       "id": "V3-13",
       "name": "Recovery and packs",
       "wave": "B",
-      "status": "todo"
+      "status": "in-progress"
     },
     {
       "id": "V3-14",
       "name": "Onboard and program",
       "wave": "B",
-      "status": "todo"
+      "status": "in-progress"
     },
     {
       "id": "V3-15",
