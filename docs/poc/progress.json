@@ -126,13 +126,14 @@
       "id": "V5-10",
       "name": "Pack",
       "wave": "B",
-      "status": "in-progress"
+      "status": "done",
+      "tests": 176
     },
     {
       "id": "V5-11",
       "name": "Wiring, e2e, runbook",
       "wave": "C",
-      "status": "todo"
+      "status": "in-progress"
     },
     {
       "id": "R5",

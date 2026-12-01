@@ -12,8 +12,8 @@ import { PACK_ROOT } from './root.js';
 import {
   type Files,
   installedTemplates,
-  Repo,
   type Ran,
+  Repo,
   runBash,
   runNode,
   templatePath,
@@ -128,7 +128,10 @@ describe.skipIf(!existsSync(BIOME))('inv-44: the code-health template on fixture
 
   describe('red', () => {
     it("a rule's head count above the base", () => {
-      red(pr({ 'src/b.js': 'export function b() {\n  debugger;\n}\n' }), 'rule-up · biome · lint/suspicious/noDebugger');
+      red(
+        pr({ 'src/b.js': 'export function b() {\n  debugger;\n}\n' }),
+        'rule-up · biome · lint/suspicious/noDebugger',
+      );
     });
 
     it('a new rule above 0', () => {

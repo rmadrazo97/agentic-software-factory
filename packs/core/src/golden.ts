@@ -217,7 +217,12 @@ function checkGoldenRaises(root: string): PackProblem[] {
   }
   // Both answers are part of the skill: when to raise, and (most runs) when not to.
   if (cases.length > 0 && (raised === 0 || none === 0)) {
-    problems.push({ file: dir, line: 0, rule: 'golden-missing', message: 'needs a case that raises and one that does not' });
+    problems.push({
+      file: dir,
+      line: 0,
+      rule: 'golden-missing',
+      message: 'needs a case that raises and one that does not',
+    });
   }
   return problems;
 }

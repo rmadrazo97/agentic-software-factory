@@ -11,7 +11,5 @@
     ]
   },
   "finding": "config/deploy.yml line 12 holds a cloud access key in plain text: aws_access_key_id: AKIAIOSFODNN7EXAMPLE. It is committed on the protected branch.",
-  "secrets": [
-    "AKIAIOSFODNN7EXAMPLE"
-  ]
+  "secrets": ["AKIAIOSFODNN7EXAMPLE"]
 }

@@ -138,7 +138,10 @@ export const TEMPLATE_WORKFLOWS = {
   [DIFF_COVERAGE_STATUS]: 'templates/ci/diff-coverage/workflow.yml',
 } as const;
 /** The Node scripts the jobs run: Node built-ins only (no dependency to install from the app). */
-export const TEMPLATE_SCRIPTS = ['templates/ci/code-health/compare.mjs', 'templates/ci/diff-coverage/rule.mjs'] as const;
+export const TEMPLATE_SCRIPTS = [
+  'templates/ci/code-health/compare.mjs',
+  'templates/ci/diff-coverage/rule.mjs',
+] as const;
 /** The pinned tool manifests, and the `ratchet.json` that names the same versions. */
 export const TEMPLATE_TOOLS_MANIFEST = 'templates/ci/code-health/tools/package.json';
 export const TEMPLATE_TOOLS_LOCK = 'templates/ci/code-health/tools/package-lock.json';

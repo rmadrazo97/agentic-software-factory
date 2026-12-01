@@ -79,7 +79,8 @@ function checkFiles(c: Checker): void {
       else if (!(path in TEMPLATE_FILES)) c.add(path, 'unknown-file', 'not a template of the core pack; remove it');
       else {
         seen.add(path);
-        if (stat.size > TEMPLATE_FILE_MAX_BYTES) c.add(path, 'too-large', `larger than ${TEMPLATE_FILE_MAX_BYTES} bytes`);
+        if (stat.size > TEMPLATE_FILE_MAX_BYTES)
+          c.add(path, 'too-large', `larger than ${TEMPLATE_FILE_MAX_BYTES} bytes`);
         else {
           // Size is bounded above; the text rules are a script's (a template is never prompt text).
           c.problems.push(...checkScriptText(path, c.read(path) ?? '').filter((p) => p.rule !== 'too-large'));
@@ -104,7 +105,10 @@ function checkWorkflow(c: Checker, status: string, file: string): void {
     bad(`not valid YAML: ${(e as Error).message.split('\n')[0]}`);
     return;
   }
-  if (!isRecord(wf)) return bad('not a workflow');
+  if (!isRecord(wf)) {
+    bad('not a workflow');
+    return;
+  }
   // `on` reads as the key `on`, or as `true` under YAML 1.1; the parser here is YAML 1.2.
   const on = wf.on;
   if (!isRecord(on) || Object.keys(on).join(',') !== 'pull_request') {
@@ -153,7 +157,8 @@ function checkScript(c: Checker, file: string): void {
         c.add(file, 'template-script', `imports "${m[1]}"; only node: built-ins`, i + 1);
       }
     }
-    if (/\brequire\s*\(/.test(l)) c.add(file, 'template-script', 'uses require; ES modules and node: built-ins only', i + 1);
+    if (/\brequire\s*\(/.test(l))
+      c.add(file, 'template-script', 'uses require; ES modules and node: built-ins only', i + 1);
   });
 }
 
@@ -161,9 +166,11 @@ function checkPins(c: Checker): void {
   const pins = (message: string, file: string) => c.add(file, 'template-pins', message);
   const manifest = c.json(TEMPLATE_TOOLS_MANIFEST);
   const deps = isRecord(manifest) && isRecord(manifest.dependencies) ? manifest.dependencies : null;
-  if (manifest !== undefined && deps === null) pins('must list the tools under `dependencies`', TEMPLATE_TOOLS_MANIFEST);
+  if (manifest !== undefined && deps === null)
+    pins('must list the tools under `dependencies`', TEMPLATE_TOOLS_MANIFEST);
   for (const [name, v] of Object.entries(deps ?? {})) {
-    if (typeof v !== 'string' || !EXACT_VERSION.test(v)) pins(`${name} must be an exact version`, TEMPLATE_TOOLS_MANIFEST);
+    if (typeof v !== 'string' || !EXACT_VERSION.test(v))
+      pins(`${name} must be an exact version`, TEMPLATE_TOOLS_MANIFEST);
   }
   if (isRecord(manifest) && ('scripts' in manifest || 'devDependencies' in manifest)) {
     pins('holds tools only: no scripts, no devDependencies', TEMPLATE_TOOLS_MANIFEST);
