@@ -1,5 +1,5 @@
 {
-  "updated": "2026-12-01 18:40 UTC",
+  "updated": "2026-12-01 17:55 UTC",
   "current_rung": "v0.8",
   "rungs": [
     {
@@ -938,18 +938,18 @@
   "ring0_release": "ffcd558 (v0.5)",
   "now": [
     {
-      "what": "Per-repo review opt-out (decision 75)",
-      "detail": "Low-risk auto-merge only on repos the client marks review-optional."
+      "what": "v0.8 final pass",
+      "detail": "Forge reports force-push/deletion protection; operator access without OS users; docs aligned with decisions 58-78; full test gate. Then v0.8 goes to main and GitHub CI is checked."
     },
     {
-      "what": "Agentic defence plan reviews",
-      "detail": "Safety and buildability reviews of the v0.8 security amendment (fast lane, dependency watch, alerts, security pack, optional log watch)."
+      "what": "Security spikes FL-1, DW-1",
+      "detail": "Can package managers exempt one exact version from the 7-day wait? Does GitHub's dependency graph cover lockfiles for the daily watch?"
     }
   ],
   "next": [
-    "Fix the security plan from its reviews, then build it (merge TRG/SEC code from v1.x, fast lane, dependency watch, log watch)",
-    "v0.8 final check, push to main, confirm GitHub CI green",
-    "v1.x: merge remaining modules, review, push to main",
+    "Push v0.8 to main; confirm GitHub CI green (CI fix merged)",
+    "Build agentic defence (decision 74): port TRG/SEC pieces, fast lane, dependency watch, alert intake, log watch; review; fix",
+    "v1.x: rebase remaining modules, review, push to main",
     "Morning report"
   ],
   "done_log": [
