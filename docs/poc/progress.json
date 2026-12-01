@@ -1,6 +1,6 @@
 {
   "updated": "2026-12-01",
-  "current_rung": "v0.6",
+  "current_rung": "v0.7",
   "rungs": [
     {
       "id": "v0.1",
@@ -35,12 +35,13 @@
     {
       "id": "v0.6",
       "name": "Sandbox and egress",
-      "status": "building"
+      "status": "done",
+      "note": "Built and tested (5283 tests); needs an E2B account, Envoy and the real conformance run; ring 0 stays on v0.5 (commit ffcd558) until then"
     },
     {
       "id": "v0.7",
       "name": "Key route",
-      "status": "planned"
+      "status": "building"
     },
     {
       "id": "v0.8",
@@ -55,102 +56,86 @@
   ],
   "work_packages": [
     {
-      "id": "V6-0",
-      "name": "Contracts (+ merge ahead packages)",
+      "id": "V7-0",
+      "name": "Contracts (+ merge ahead routes)",
       "wave": "A",
-      "status": "done"
-    },
-    {
-      "id": "V6-1",
-      "name": "Store",
-      "wave": "B",
-      "status": "done",
-      "tests": 307
-    },
-    {
-      "id": "V6-2",
-      "name": "Spec",
-      "wave": "B",
-      "status": "done",
-      "tests": 491
-    },
-    {
-      "id": "V6-3",
-      "name": "E2B adapter",
-      "wave": "B",
-      "status": "done",
-      "tests": 104
-    },
-    {
-      "id": "V6-4",
-      "name": "Proxy plan and render",
-      "wave": "B",
-      "status": "done",
-      "tests": 210
-    },
-    {
-      "id": "V6-5",
-      "name": "Proxy processes",
-      "wave": "B",
-      "status": "done",
-      "tests": 237
-    },
-    {
-      "id": "V6-6",
-      "name": "Seat box",
-      "wave": "B",
-      "status": "done",
-      "tests": 117
-    },
-    {
-      "id": "V6-7",
-      "name": "MCP and harness",
-      "wave": "B",
-      "status": "done",
-      "tests": 394
-    },
-    {
-      "id": "V6-8",
-      "name": "Egress and gates",
-      "wave": "B",
-      "status": "done",
-      "tests": 226
-    },
-    {
-      "id": "V6-9",
-      "name": "Run and reaper",
-      "wave": "B",
-      "status": "done",
-      "tests": 20
-    },
-    {
-      "id": "V6-10",
-      "name": "CLI and Slack",
-      "wave": "B",
-      "status": "done",
-      "tests": 27
-    },
-    {
-      "id": "V6-11",
-      "name": "Wiring, image, e2e",
-      "wave": "C",
-      "status": "done"
-    },
-    {
-      "id": "R6",
-      "name": "Code review and fixes",
-      "wave": "D",
       "status": "in-progress"
     },
     {
-      "id": "V6-12",
-      "name": "Remove poc-vm (after real conformance)",
+      "id": "V7-1",
+      "name": "Store",
+      "wave": "B",
+      "status": "todo"
+    },
+    {
+      "id": "V7-2",
+      "name": "Spec",
+      "wave": "B",
+      "status": "todo"
+    },
+    {
+      "id": "V7-3",
+      "name": "Key route",
+      "wave": "B",
+      "status": "todo"
+    },
+    {
+      "id": "V7-4",
+      "name": "Proxy metering",
+      "wave": "B",
+      "status": "todo"
+    },
+    {
+      "id": "V7-5",
+      "name": "Budget",
+      "wave": "B",
+      "status": "todo"
+    },
+    {
+      "id": "V7-6",
+      "name": "Run and egress",
+      "wave": "B",
+      "status": "todo"
+    },
+    {
+      "id": "V7-7",
+      "name": "Harness",
+      "wave": "B",
+      "status": "todo"
+    },
+    {
+      "id": "V7-8",
+      "name": "CLI and Slack",
+      "wave": "B",
+      "status": "todo"
+    },
+    {
+      "id": "V7-9",
+      "name": "Telemetry",
+      "wave": "B",
+      "status": "todo"
+    },
+    {
+      "id": "V7-10",
+      "name": "Wiring and e2e",
+      "wave": "C",
+      "status": "todo"
+    },
+    {
+      "id": "R7",
+      "name": "Code review and fixes",
+      "wave": "D",
+      "status": "todo"
+    },
+    {
+      "id": "V7-11",
+      "name": "Remove seat route (after real key route)",
       "wave": "E",
       "status": "owner"
     },
     {
-      "id": "M6",
-      "name": "Owner: E2B + Envoy spikes, real conformance",
+      "id": "M7",
+      "name": "Owner: Anthropic key, spend limit, real run",
       "wave": "E",
       "status": "owner"
     }
@@ -725,6 +710,109 @@
         "wave": "E",
         "status": "owner"
       }
+    ],
+    "v0.6": [
+      {
+        "id": "V6-0",
+        "name": "Contracts (+ merge ahead packages)",
+        "wave": "A",
+        "status": "done"
+      },
+      {
+        "id": "V6-1",
+        "name": "Store",
+        "wave": "B",
+        "status": "done",
+        "tests": 307
+      },
+      {
+        "id": "V6-2",
+        "name": "Spec",
+        "wave": "B",
+        "status": "done",
+        "tests": 491
+      },
+      {
+        "id": "V6-3",
+        "name": "E2B adapter",
+        "wave": "B",
+        "status": "done",
+        "tests": 104
+      },
+      {
+        "id": "V6-4",
+        "name": "Proxy plan and render",
+        "wave": "B",
+        "status": "done",
+        "tests": 210
+      },
+      {
+        "id": "V6-5",
+        "name": "Proxy processes",
+        "wave": "B",
+        "status": "done",
+        "tests": 237
+      },
+      {
+        "id": "V6-6",
+        "name": "Seat box",
+        "wave": "B",
+        "status": "done",
+        "tests": 117
+      },
+      {
+        "id": "V6-7",
+        "name": "MCP and harness",
+        "wave": "B",
+        "status": "done",
+        "tests": 394
+      },
+      {
+        "id": "V6-8",
+        "name": "Egress and gates",
+        "wave": "B",
+        "status": "done",
+        "tests": 226
+      },
+      {
+        "id": "V6-9",
+        "name": "Run and reaper",
+        "wave": "B",
+        "status": "done",
+        "tests": 20
+      },
+      {
+        "id": "V6-10",
+        "name": "CLI and Slack",
+        "wave": "B",
+        "status": "done",
+        "tests": 27
+      },
+      {
+        "id": "V6-11",
+        "name": "Wiring, image, e2e",
+        "wave": "C",
+        "status": "done"
+      },
+      {
+        "id": "R6",
+        "name": "Code review and fixes",
+        "wave": "D",
+        "status": "done"
+      },
+      {
+        "id": "V6-12",
+        "name": "Remove poc-vm (after real conformance)",
+        "wave": "E",
+        "status": "owner"
+      },
+      {
+        "id": "M6",
+        "name": "Owner: E2B + Envoy spikes, real conformance",
+        "wave": "E",
+        "status": "owner"
+      }
     ]
-  }
+  },
+  "ring0_release": "ffcd558 (v0.5)"
 }

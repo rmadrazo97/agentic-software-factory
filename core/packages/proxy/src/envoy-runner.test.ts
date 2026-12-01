@@ -196,7 +196,8 @@ describe('EnvoyRunner (stand-in binary)', () => {
     await expect(slow.start(plan('run-g'), {})).rejects.toMatchObject({ code: 'start-failed' });
     const dies = runner({}, ['--fake-exit-after', '0']);
     await expect(dies.start(plan('run-g'), {})).rejects.toMatchObject({ code: 'start-failed' });
-    expect(await readdir(join(root, 'runs'))).toEqual([]);
+    // Only the port quarantine stays (review M1): no run folder.
+    expect(await readdir(join(root, 'runs'))).toEqual(['ports.json']);
     expect(await slow.list()).toEqual([]);
   });
 
@@ -258,6 +259,86 @@ describe('EnvoyRunner (stand-in binary)', () => {
       }
     }
     expect(alive).toBe(false);
+  });
+
+  it('review m4: the guard runs before every start; an ok is never cached', async () => {
+    let calls = 0;
+    let ok = true;
+    const r = runner({
+      guard: async () => {
+        calls += 1;
+        return ok ? { ok: true } : { ok: false, reason: 'table flushed' };
+      },
+    });
+    await r.start(plan('run-g1'), {});
+    await r.start(plan('run-g2'), {});
+    expect(calls).toBe(2);
+    ok = false;
+    await expect(r.start(plan('run-g3'), {})).rejects.toMatchObject({ code: 'unguarded' });
+    expect(calls).toBe(3);
+  });
+
+  it('review M1: a sandbox listener port is never handed out twice within the quarantine, across restarts', async () => {
+    const free = async () => {
+      const r0 = runner();
+      const h0 = await r0.start(plan('probe-port', {}, false), {});
+      const port = Number(new URL(h0.sandbox.url).port);
+      await r0.stop(h0);
+      return port;
+    };
+    // Two ports the kernel gave out (so free now), handed to the runner in a fixed order.
+    const a = await free();
+    let b = await free();
+    while (b === a) b = await free();
+    await rm(join(root, 'runs', 'ports.json'));
+    const queue = [a, a, a, b];
+    const pick = async () => queue.shift() ?? b;
+
+    const first = runner({ freePort: pick });
+    const h1 = await first.start(plan('run-q1', {}, false), {});
+    expect(new URL(h1.sandbox.url).port).toBe(String(a));
+    await first.stop(h1);
+    // A new process (restart) on the same root: `a` is still in quarantine, so it gets `b`.
+    const second = runner({ freePort: pick });
+    const h2 = await second.start(plan('run-q2', {}, false), {});
+    expect(new URL(h2.sandbox.url).port).toBe(String(b));
+    expect(
+      Object.keys(JSON.parse(await readFile(join(root, 'runs', 'ports.json'), 'utf8')))
+        .map(Number)
+        .sort(),
+    ).toEqual([a, b].sort());
+    await second.stop(h2);
+    // Past the quarantine the port may be used again.
+    await writeFile(join(root, 'runs', 'ports.json'), JSON.stringify({ [a]: Date.now() - 1, [b]: Date.now() - 1 }));
+    const third = runner({ freePort: async () => a });
+    const h3 = await third.start(plan('run-q3', {}, false), {});
+    expect(new URL(h3.sandbox.url).port).toBe(String(a));
+    await third.stop(h3);
+    // A corrupt quarantine file refuses the start (fail closed).
+    await writeFile(join(root, 'runs', 'ports.json'), 'not json');
+    await expect(runner().start(plan('run-q4', {}, false), {})).rejects.toMatchObject({ code: 'start-failed' });
+  });
+
+  it('review m1: listenHost is one unicast address: 0.0.0.0, broadcast and multicast are refused', () => {
+    for (const listenHost of ['0.0.0.0', '0.1.2.3', '224.0.0.1', '255.255.255.255', 'localhost'])
+      expect(() => runner({ listenHost }), listenHost).toThrow(/listenHost/);
+    expect(() => runner({ listenHost: '127.0.0.1' })).not.toThrow();
+  });
+
+  it('review m5: the pid is written right after spawn, so an Envoy still getting ready is listed by a restart', async () => {
+    const r = runner({ readyTimeoutMs: 4000 }, ['--fake-no-listen']);
+    const starting = r.start(plan('run-p'), {}).catch((e: unknown) => e);
+    let dir: string | undefined;
+    for (let i = 0; i < 80 && !dir; i += 1) {
+      for (const n of await readdir(join(root, 'runs')).catch(() => [] as string[]))
+        if (n.startsWith('envoy-run-p-') && (await exists(join(root, 'runs', n, 'pid')))) dir = n;
+      if (!dir) await new Promise((res) => setTimeout(res, 25));
+    }
+    expect(dir).toBeDefined();
+    // What a restarted service sees while that Envoy is still starting: it is listed, not dropped.
+    const restarted = runner();
+    expect((await restarted.list()).map((h) => h.id)).toEqual([dir]);
+    expect(await starting).toMatchObject({ code: 'start-failed' });
   });
 
   it('list during a start does not take the starting folder for a leftover', async () => {

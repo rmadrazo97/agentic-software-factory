@@ -5,7 +5,12 @@
 //   resolves to a private address) and the binary's sha256 is the pinned one;
 // - writes a run folder (0700) under `runRoot`: the rendered config (re-checked with
 //   `checkEnvoyConfig`), the per-sandbox CA's leaf and the inject secrets as SDS files (0600), an
-//   empty access log, `handle.json` (no secret) and `pid`;
+//   empty access log, `handle.json` (no secret) and `pid` (written right after spawn, so a crash
+//   while Envoy gets ready never leaves an unlisted Envoy: review m5);
+// - never hands a sandbox listener's port out twice within `portQuarantineMs` (review M1): a
+//   microVM whose `destroy` failed after its proxy stopped or crashed keeps its one allowed
+//   address, and no later run's proxy (perhaps with a wider plan) may bind it. Kept on disk
+//   (`<runRoot>/ports.json`), so a restart keeps it too;
 // - starts `envoy` as `runAs` with an empty environment, waits for both listeners, and reports an
 //   exit it did not ask for through `onExit` (once), then removes the folder;
 // - reads denials from the access log with `DenialReader`.
@@ -15,7 +20,7 @@
 import { type ChildProcess, spawn } from 'node:child_process';
 import { createHash, randomBytes } from 'node:crypto';
 import { createReadStream } from 'node:fs';
-import { chmod, chown, mkdir, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { chmod, chown, mkdir, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
 import net, { type AddressInfo, isIP } from 'node:net';
 import { join } from 'node:path';
 import {
@@ -51,10 +56,18 @@ export interface EnvoyRunnerOptions {
    */
   runAs: { uid: number; gid: number } | null;
   /**
-   * Checked once before the first start; a failure refuses every start. Default:
-   * `probeHostFirewall(runAs)`. Tests that have no firewall pass their own and say why.
+   * Checked before every start (review m4: a firewall flushed or reloaded while the service runs
+   * refuses the next start); a failure refuses that start. Default: `probeHostFirewall(runAs)`.
+   * Tests that have no firewall pass their own and say why.
    */
   guard?: () => Promise<GuardResult>;
+  /**
+   * How long a sandbox listener's port is never handed out again (review M1). At least the
+   * microVM's lifetime (the E2B adapter's `lifetimeS`, 4 h by default). Default 4 h 15 min.
+   */
+  portQuarantineMs?: number;
+  /** Test hook: where a free port comes from. Default: the kernel's (bind port 0). */
+  freePort?: (host: string) => Promise<number>;
   /** How long both listeners may take to accept. Default 15 s. */
   readyTimeoutMs?: number;
   /** How long `stop` waits after SIGTERM before SIGKILL. Default 5 s. */
@@ -96,6 +109,11 @@ interface Live {
 }
 
 const ID_RE = /^envoy-[A-Za-z0-9._-]{1,80}-[0-9a-f]{8}$/;
+/** The quarantine file under `runRoot` (never an ID: `list` skips it). */
+const PORTS_FILE = 'ports.json';
+const DEFAULT_PORT_QUARANTINE_MS = (4 * 3600 + 15 * 60) * 1000;
+/** How many fresh ports a start tries before it gives up. */
+const PORT_TRIES = 64;
 const DIGEST_RE = /^sha256:[0-9a-f]{64}$/;
 /** Runs remembered after they end (denial counts for a late `collect`; a late `onExit`). */
 const KEPT_AFTER_EXIT = 64;
@@ -107,12 +125,17 @@ export class EnvoyRunner implements ProxySeam {
   private readonly starting = new Set<string>();
   private readonly finalDenials = new Map<string, ProxyDenial[]>();
   private readonly crashed = new Map<string, Live>();
-  private guardResult: Promise<GuardResult> | null = null;
   private digestKey: string | null = null;
+  /** Port claims, one at a time (the quarantine file is read, extended and written). */
+  private portLock: Promise<unknown> = Promise.resolve();
 
   constructor(readonly opts: EnvoyRunnerOptions) {
     if (!opts.runRoot.startsWith('/')) throw new EnvoyRunnerError('start-failed', 'runRoot must be absolute');
     if (isIP(opts.listenHost) !== 4) throw new EnvoyRunnerError('start-failed', 'listenHost must be IPv4');
+    // Review m1: the wildcard (or a broadcast or multicast address) would make each run's
+    // listeners an unauthenticated relay for anyone who reaches this host.
+    if (!isUnicastListenHost(opts.listenHost))
+      throw new EnvoyRunnerError('start-failed', 'listenHost must be one unicast address, never 0.0.0.0');
   }
 
   async start(plan: EgressPlan, secrets: Record<string, string>): Promise<ProxyHandle> {
@@ -127,12 +150,9 @@ export class EnvoyRunner implements ProxySeam {
     });
     if (problems.length > 0) throw new ProxyRefused(problems);
 
-    this.guardResult ??= (this.opts.guard ?? (() => this.defaultGuard()))();
-    const guard = await this.guardResult;
-    if (!guard.ok) {
-      this.guardResult = null; // checked again next time: the operator may have installed it since
-      throw new EnvoyRunnerError('unguarded', guard.reason);
-    }
+    // Every start (review m4): an ok is never cached, so a flushed table refuses the next start.
+    const guard = await (this.opts.guard ?? (() => this.defaultGuard()))();
+    if (!guard.ok) throw new EnvoyRunnerError('unguarded', guard.reason);
     await this.checkDigest();
 
     const id = `envoy-${plan.runId}-${randomBytes(4).toString('hex')}`;
@@ -245,10 +265,10 @@ export class EnvoyRunner implements ProxySeam {
   ): Promise<ProxyHandle> {
     const files = envoyRunFiles(runDir);
     const host = this.opts.listenHost;
-    // Never the seat port, even while no seat listener holds it: the sandbox reaches only its own (inv-48).
-    let sandboxPort = await freePort(host);
-    while (sandboxPort === this.opts.seatPort) sandboxPort = await freePort(host);
-    const seatPort = plan.seat ? this.opts.seatPort || (await freePort(host)) : null;
+    // Never the seat port, even while no seat listener holds it: the sandbox reaches only its own
+    // (inv-48); never a port in quarantine (review M1).
+    const sandboxPort = await this.claimSandboxPort(host);
+    const seatPort = plan.seat ? this.opts.seatPort || (await this.freePortOf(host)) : null;
 
     // The per-sandbox CA, only when a read host needs TLS ended.
     const readHosts = [...new Set([...plan.sandbox.mirrors, ...plan.sandbox.inject.map((r) => r.host)])];
@@ -309,6 +329,9 @@ export class EnvoyRunner implements ProxySeam {
       stdio: ['ignore', 'ignore', 'pipe'],
       ...(runAs && !cmd.switchesUser ? { uid: runAs.uid, gid: runAs.gid } : {}),
     });
+    // Review m5: at once, so a service that dies while Envoy gets ready leaves a folder whose
+    // Envoy `list` finds (`livePid` checks the command line) and the reaper stops.
+    if (child.pid !== undefined) await writeFile(join(runDir, 'pid'), `${child.pid}\n`, { mode: 0o600 });
     let stderr = '';
     child.stderr?.on('data', (d: Buffer) => {
       stderr = (stderr + d.toString('utf8')).slice(-2048);
@@ -344,8 +367,6 @@ export class EnvoyRunner implements ProxySeam {
         `${outcome === 'exited' ? `envoy exited (${child.exitCode ?? child.signalCode})` : 'listeners not ready in time'}${detail ? `: ${detail}` : ''}`,
       );
     }
-    await writeFile(join(runDir, 'pid'), `${child.pid}\n`, { mode: 0o600 });
-
     this.live.set(id, l);
     void exited.then(async () => {
       if (l.stopping) return;
@@ -363,6 +384,35 @@ export class EnvoyRunner implements ProxySeam {
       }
     });
     return handle;
+  }
+
+  private freePortOf(host: string): Promise<number> {
+    return (this.opts.freePort ?? freePort)(host);
+  }
+
+  /**
+   * A free port for a sandbox listener that is neither the seat port nor in quarantine, recorded
+   * in the quarantine file before Envoy starts (review M1). An unreadable file refuses the start.
+   */
+  private claimSandboxPort(host: string): Promise<number> {
+    const claim = this.portLock.then(async () => {
+      const path = join(this.opts.runRoot, PORTS_FILE);
+      const now = Date.now();
+      const held = await readQuarantine(path);
+      for (const [p, until] of held) if (until <= now) held.delete(p);
+      for (let i = 0; i < PORT_TRIES; i += 1) {
+        const port = await this.freePortOf(host);
+        if (port === this.opts.seatPort || held.has(port)) continue;
+        held.set(port, now + (this.opts.portQuarantineMs ?? DEFAULT_PORT_QUARANTINE_MS));
+        const tmp = `${path}.${process.pid}.tmp`;
+        await writeFile(tmp, `${JSON.stringify(Object.fromEntries(held))}\n`, { mode: 0o600 });
+        await rename(tmp, path);
+        return port;
+      }
+      throw new EnvoyRunnerError('start-failed', 'no free port outside the quarantine');
+    });
+    this.portLock = claim.catch(() => undefined);
+    return claim;
   }
 
   private keepFinal(id: string, d: ProxyDenial[]): void {
@@ -418,6 +468,37 @@ export function genericSecretSds(name: string, value: string): string {
 async function writeSecretFile(path: string, text: string): Promise<void> {
   await writeFile(path, text, { mode: 0o600, flag: 'wx' });
   await chmod(path, 0o600);
+}
+
+/** The quarantine (port → until, ms since the epoch). Missing: empty. Unreadable: refused. */
+async function readQuarantine(path: string): Promise<Map<number, number>> {
+  let text: string;
+  try {
+    text = await readFile(path, 'utf8');
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === 'ENOENT') return new Map();
+    throw new EnvoyRunnerError('start-failed', 'the port quarantine file is unreadable');
+  }
+  const out = new Map<number, number>();
+  try {
+    const o = JSON.parse(text) as unknown;
+    if (o === null || typeof o !== 'object' || Array.isArray(o)) throw new Error('shape');
+    for (const [k, v] of Object.entries(o)) {
+      const port = Number(k);
+      if (!Number.isInteger(port) || port < 1 || port > 65535 || typeof v !== 'number') throw new Error('entry');
+      out.set(port, v);
+    }
+  } catch {
+    throw new EnvoyRunnerError('start-failed', 'the port quarantine file is corrupt');
+  }
+  return out;
+}
+
+/** One unicast IPv4 address: not 0.0.0.0/8, the broadcast address or 224.0.0.0/3. */
+export function isUnicastListenHost(host: string): boolean {
+  if (isIP(host) !== 4) return false;
+  const first = Number(host.split('.')[0]);
+  return first !== 0 && first < 224 && host !== '255.255.255.255';
 }
 
 async function readHandle(runDir: string, id: string): Promise<ProxyHandle | null> {

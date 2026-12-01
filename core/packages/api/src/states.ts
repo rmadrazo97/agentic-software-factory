@@ -391,8 +391,11 @@ export const EGRESS_ORDER = ['none', 'package-mirrors', 'open'] as const;
 export const INJECTION_MODE = 'off' as const;
 export type InjectionMode = typeof INJECTION_MODE;
 
-/** What the reaper removed (`sandbox.reaped { kind }`, runtime 7). */
-export const REAPED_KINDS = ['sandbox', 'proxy'] as const;
+/**
+ * What the reaper removed (`sandbox.reaped { kind }`, runtime 7). `harness`: a step a harness host
+ * (the seat box) still held with no running step row (review M2).
+ */
+export const REAPED_KINDS = ['sandbox', 'proxy', 'harness'] as const;
 export type ReapedKind = (typeof REAPED_KINDS)[number];
 
 /** v0.6 §3.5: the reaper's sweep period (it also sweeps once at start). */

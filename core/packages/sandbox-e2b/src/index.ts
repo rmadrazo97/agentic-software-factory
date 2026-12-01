@@ -8,6 +8,7 @@ export {
   type E2bCreateRequest,
   type E2bListed,
   type E2bMetadata,
+  type E2bOwnerTag,
   type E2bTemplate,
   type EnvdConn,
   type ProcessEvent,

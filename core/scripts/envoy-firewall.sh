@@ -10,7 +10,7 @@
 #
 #   scripts/envoy-firewall.sh print   --uid <envoy uid> [--resolv-conf <file>]
 #   scripts/envoy-firewall.sh install --uid <envoy uid> [--resolv-conf <file>]   # root: nft -f -
-#   scripts/envoy-firewall.sh check   --uid <envoy uid> [--gid <gid>]             # root
+#   scripts/envoy-firewall.sh check   --uid <envoy uid> [--gid <gid>] [--resolv-conf <file>]  # root
 #
 # `install` replaces the table (idempotent). Re-install when the resolvers change. Needs the
 # workspace built (`pnpm run build`): the rules come from packages/proxy/dist.
@@ -68,14 +68,22 @@ case $cmd in
     ;;
   check)
     [ "$(id -u)" -eq 0 ] || die "check needs root (it connects as uid $uid)"
+    command -v nft >/dev/null 2>&1 || die "nft is required (apt-get install nftables)"
+    [ -r "$resolv" ] || die "cannot read $resolv"
+    # Review m4: the probe (uid cannot reach this host), and the installed table must be exactly
+    # the generated one for this uid and these resolvers (a stale or partial table fails).
     node --input-type=module -e '
-      const [dist, uid, gid] = process.argv.slice(1);
+      const [dist, uid, gid, resolvPath] = process.argv.slice(1);
+      const { readFileSync } = await import("node:fs");
       const { pathToFileURL } = await import("node:url");
       const p = await import(pathToFileURL(dist).href);
       const r = await p.probeHostFirewall({ uid: Number(uid), gid: Number(gid) });
-      if (r.ok) { console.log("envoy-firewall: ok: uid " + uid + " cannot reach this host"); process.exit(0); }
-      console.error("envoy-firewall: NOT in place: " + r.reason); process.exit(1);
-    ' "$dist" "$uid" "$gid"
+      if (!r.ok) { console.error("envoy-firewall: NOT in place: " + r.reason); process.exit(1); }
+      const resolvers = p.resolversFromResolvConf(readFileSync(resolvPath, "utf8"));
+      const t = await p.checkHostFirewallTable({ uid: Number(uid), resolvers });
+      if (!t.ok) { console.error("envoy-firewall: the table is not the generated one: " + t.reason); process.exit(1); }
+      console.log("envoy-firewall: ok: uid " + uid + " cannot reach this host; the table is the generated one");
+    ' "$dist" "$uid" "$gid" "$resolv"
     ;;
   *) usage ;;
 esac

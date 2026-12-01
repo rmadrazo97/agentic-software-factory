@@ -8,6 +8,7 @@ import {
   HostFirewallRefused,
   hostFirewall,
   NON_PUBLIC_V4,
+  nftTableProblems,
   probeHostFirewall,
   renderNft,
   resolversFromResolvConf,
@@ -185,4 +186,128 @@ describe('probeHostFirewall', () => {
   it.skipIf(process.getuid?.() === 0)('is not ok when the probe cannot run as the user', async () => {
     expect(await probeHostFirewall({ uid: 65534, gid: 65534 })).toMatchObject({ ok: false });
   });
+});
+
+// ---- review m4: the installed table against the generated one ----
+
+/** The table as `nft -j list table inet …` prints it (nft 1.0.9's shape; 224/4 and 240/4 merged). */
+function listing(uid: number, resolvers: string[], o: { dropRange?: string; extraAccept?: boolean } = {}) {
+  const rule = (expr: unknown[]) => ({ rule: { family: 'inet', table: 'asf_envoy_egress', chain: 'envoy_out', expr } });
+  const who = { match: { op: '==', left: { meta: { key: 'skuid' } }, right: uid } };
+  const reject = { reject: { type: 'icmpx', expr: 'admin-prohibited' } };
+  const ranges = NON_PUBLIC_V4.filter((c) => c !== o.dropRange && c !== '224.0.0.0/4' && c !== '240.0.0.0/4').map(
+    (c) => ({ prefix: { addr: c.split('/')[0], len: Number(c.split('/')[1]) } }),
+  );
+  ranges.push({ prefix: { addr: '224.0.0.0', len: 3 } });
+  const rules = [
+    rule([
+      who,
+      { match: { op: 'in', left: { ct: { key: 'state' } }, right: ['established', 'related'] } },
+      { accept: null },
+    ]),
+    ...resolvers.flatMap((r) =>
+      ['udp', 'tcp'].map((proto) =>
+        rule([
+          who,
+          { match: { op: '==', left: { payload: { protocol: 'ip', field: 'daddr' } }, right: r } },
+          { match: { op: '==', left: { payload: { protocol: proto, field: 'dport' } }, right: 53 } },
+          { counter: { packets: 3, bytes: 180 } },
+          { accept: null },
+        ]),
+      ),
+    ),
+    ...(o.extraAccept ? [rule([who, { accept: null }])] : []),
+    rule([who, { match: { op: '==', left: { fib: { result: 'type', flags: ['daddr'] } }, right: 'local' } }, reject]),
+    rule([
+      who,
+      { match: { op: '==', left: { payload: { protocol: 'ip', field: 'daddr' } }, right: { set: ranges } } },
+      reject,
+    ]),
+    rule([who, { match: { op: '==', left: { meta: { key: 'nfproto' } }, right: 'ipv6' } }, reject]),
+  ];
+  return {
+    nftables: [
+      { metainfo: { version: '1.0.9', json_schema_version: 1 } },
+      { table: { family: 'inet', name: 'asf_envoy_egress', handle: 2 } },
+      {
+        chain: {
+          family: 'inet',
+          table: 'asf_envoy_egress',
+          name: 'envoy_out',
+          type: 'filter',
+          hook: 'output',
+          prio: 0,
+          policy: 'accept',
+        },
+      },
+      ...rules,
+    ],
+  };
+}
+
+describe('nftTableProblems (review m4: a stale or partial table fails the check)', () => {
+  const fw = hostFirewall({ uid: 990, resolvers: ['1.1.1.1'] });
+
+  it('the generated table, as nft lists it (merged ranges, counters), matches', () => {
+    expect(nftTableProblems(listing(990, ['1.1.1.1']), fw)).toEqual([]);
+  });
+
+  it('a missing private range, an extra accept, old resolvers, another uid or no table: problems', () => {
+    expect(nftTableProblems(listing(990, ['1.1.1.1'], { dropRange: '10.0.0.0/8' }), fw)).not.toEqual([]);
+    expect(nftTableProblems(listing(990, ['1.1.1.1'], { extraAccept: true }), fw)).not.toEqual([]);
+    expect(nftTableProblems(listing(990, ['9.9.9.9']), fw)).not.toEqual([]);
+    expect(nftTableProblems(listing(991, ['1.1.1.1']), fw)).not.toEqual([]);
+    expect(nftTableProblems({ nftables: [] }, fw)).toEqual(['no chain envoy_out in table asf_envoy_egress']);
+    expect(nftTableProblems('not json', fw)).toEqual(['the listing is not nft JSON']);
+  });
+});
+
+describe.skipIf(!canNetns)('checkHostFirewallTable in the kernel (a throwaway network namespace; root, nft)', () => {
+  it('the installed generated table passes; with one rule deleted it fails', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'asf-fwt-'));
+    try {
+      const rules = join(dir, 'rules.nft');
+      await writeFile(rules, renderNft(hostFirewall({ uid: 65534, resolvers: ['192.0.2.53'] })));
+      const driver = join(dir, 'driver.ts');
+      const fwModule = fileURLToPath(new URL('./host-firewall.ts', import.meta.url));
+      await writeFile(
+        driver,
+        `import { spawnSync } from 'node:child_process';
+import { checkHostFirewallTable } from ${JSON.stringify(fwModule)};
+const input = { uid: 65534, resolvers: ['192.0.2.53'] };
+const whole = await checkHostFirewallTable(input);
+const otherResolvers = await checkHostFirewallTable({ uid: 65534, resolvers: ['192.0.2.54'] });
+const listed = JSON.parse(spawnSync('nft', ['-j', '-a', 'list', 'table', 'inet', 'asf_envoy_egress'], { encoding: 'utf8' }).stdout);
+const last = listed.nftables.filter((i) => i.rule).at(-2).rule.handle;
+spawnSync('nft', ['delete', 'rule', 'inet', 'asf_envoy_egress', 'envoy_out', 'handle', String(last)]);
+const partial = await checkHostFirewallTable(input);
+spawnSync('nft', ['delete', 'table', 'inet', 'asf_envoy_egress']);
+const none = await checkHostFirewallTable(input);
+process.stdout.write(JSON.stringify({ whole, otherResolvers, partial, none }));
+`,
+      );
+      const r = spawnSync(
+        'unshare',
+        [
+          '-n',
+          'sh',
+          '-c',
+          `nft -f "$1" && exec "$2" --experimental-transform-types --no-warnings "$3"`,
+          'sh',
+          rules,
+          process.execPath,
+          driver,
+        ],
+        { encoding: 'utf8', timeout: 60_000 },
+      );
+      expect(r.status, r.stderr).toBe(0);
+      const out = JSON.parse(r.stdout);
+      expect(out.whole).toEqual({ ok: true });
+      expect(out.otherResolvers).toMatchObject({ ok: false });
+      expect(out.partial).toMatchObject({ ok: false });
+      expect(out.none).toMatchObject({ ok: false });
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  }, 60_000);
 });

@@ -146,6 +146,173 @@ export function resolversFromResolvConf(text: string): string[] {
 
 export type GuardResult = { ok: true } | { ok: false; reason: string };
 
+// ---- the installed table against the generated one (review m4) ----
+
+const toInt = (a: string): number => a.split('.').reduce((n, o) => n * 256 + Number(o), 0);
+
+/** CIDRs as merged integer intervals `a-b`, sorted: equal sets of addresses compare equal. */
+function mergedRanges(cidrs: readonly { addr: string; len: number }[]): string {
+  const iv = cidrs
+    .map(({ addr, len }) => {
+      const size = 2 ** (32 - len);
+      const start = Math.floor(toInt(addr) / size) * size;
+      return [start, start + size - 1] as [number, number];
+    })
+    .sort((a, b) => a[0] - b[0]);
+  const out: [number, number][] = [];
+  for (const r of iv) {
+    const last = out[out.length - 1];
+    if (last && r[0] <= last[1] + 1) last[1] = Math.max(last[1], r[1]);
+    else out.push([r[0], r[1]]);
+  }
+  return out.map(([a, b]) => `${a}-${b}`).join(',');
+}
+
+function cidrOf(c: string): { addr: string; len: number } {
+  const [addr = '', len = '32'] = c.split('/');
+  return { addr, len: Number(len) };
+}
+
+/** One generated rule as a signature (`ruleSignature` of the listed rule must equal it). */
+function expectedSignature(uid: number, r: HostFirewallRule): string {
+  const m = r.match;
+  let body: string;
+  if ('ctState' in m) body = `ct=${m.ctState.split(',').sort().join(',')}`;
+  else if ('dport' in m) body = `daddr=${m.daddr} ${m.proto}.dport=${m.dport}`;
+  else if ('daddrLocal' in m) body = 'fib.daddr.type=local';
+  else if ('daddrIn' in m) body = `daddr-in=${mergedRanges(m.daddrIn.map(cidrOf))}`;
+  else body = 'nfproto=ipv6';
+  return `uid=${uid} ${body} ${r.verdict}`;
+}
+
+type Obj = Record<string, unknown>;
+const isObj = (v: unknown): v is Obj => typeof v === 'object' && v !== null && !Array.isArray(v);
+
+/** One listed rule (`nft -j`'s `expr`) as a signature; anything not generated reads `?`. */
+function ruleSignature(expr: unknown): string {
+  if (!Array.isArray(expr)) return '?';
+  const parts: string[] = [];
+  for (const e of expr) {
+    if (!isObj(e)) return '?';
+    if ('counter' in e) continue;
+    if ('accept' in e) parts.push('accept');
+    else if ('reject' in e) parts.push('reject');
+    else if (isObj(e.match)) parts.push(matchSignature(e.match));
+    else parts.push('?');
+  }
+  return parts.join(' ');
+}
+
+function matchSignature(m: Obj): string {
+  const { left, right, op } = m;
+  if (!isObj(left)) return '?';
+  const meta = isObj(left.meta) ? left.meta.key : undefined;
+  if (meta === 'skuid' && op === '==' && typeof right === 'number') return `uid=${right}`;
+  if (meta === 'nfproto' && op === '==' && right === 'ipv6') return 'nfproto=ipv6';
+  if (isObj(left.ct) && left.ct.key === 'state') {
+    const states = Array.isArray(right) ? right : [right];
+    return `ct=${states.map(String).sort().join(',')}`;
+  }
+  if (isObj(left.fib) && left.fib.result === 'type' && op === '==' && right === 'local') {
+    const flags = left.fib.flags;
+    return Array.isArray(flags) && flags.length === 1 && flags[0] === 'daddr' ? 'fib.daddr.type=local' : '?';
+  }
+  if (isObj(left.payload)) {
+    const { protocol, field } = left.payload;
+    if (protocol === 'ip' && field === 'daddr' && op === '==') {
+      if (typeof right === 'string') return `daddr=${right}`;
+      const elems = isObj(right) && Array.isArray(right.set) ? right.set : [right];
+      const cidrs: { addr: string; len: number }[] = [];
+      for (const el of elems) {
+        if (typeof el === 'string' && isIP(el) === 4) cidrs.push({ addr: el, len: 32 });
+        else if (
+          isObj(el) &&
+          isObj(el.prefix) &&
+          typeof el.prefix.addr === 'string' &&
+          typeof el.prefix.len === 'number'
+        )
+          cidrs.push({ addr: el.prefix.addr, len: el.prefix.len });
+        else return '?';
+      }
+      return `daddr-in=${mergedRanges(cidrs)}`;
+    }
+    if ((protocol === 'udp' || protocol === 'tcp') && field === 'dport' && op === '==' && typeof right === 'number')
+      return `${protocol}.dport=${right}`;
+  }
+  return '?';
+}
+
+/**
+ * Review m4: the table as `nft -j list table inet <table>` lists it, against the generated rule
+ * set. Problems (empty: they match). Rules are compared in order, by what they match: nft may
+ * print a set's ranges merged (224.0.0.0/4 and 240.0.0.0/4 as 224.0.0.0/3), and counters are
+ * ignored. A stale table (old resolvers, a range missing) or an extra accept is a problem.
+ */
+export function nftTableProblems(listing: unknown, expected: HostFirewall): string[] {
+  const items = isObj(listing) && Array.isArray(listing.nftables) ? listing.nftables : null;
+  if (!items) return ['the listing is not nft JSON'];
+  const chains = items.filter(
+    (i): i is { chain: Obj } => isObj(i) && isObj(i.chain) && i.chain.table === expected.table,
+  );
+  const chain = chains.find((c) => c.chain.name === 'envoy_out');
+  const problems: string[] = [];
+  if (!chain) return [`no chain envoy_out in table ${expected.table}`];
+  if (chain.chain.hook !== 'output' || chain.chain.type !== 'filter')
+    problems.push('envoy_out is not an output filter');
+  if (chains.length !== 1) problems.push('the table has other chains');
+  const live = items
+    .filter((i): i is { rule: Obj } => isObj(i) && isObj(i.rule) && i.rule.table === expected.table)
+    .map((i) => ruleSignature(i.rule.expr));
+  const want = expected.rules.map((r) => expectedSignature(expected.uid, r));
+  if (live.length !== want.length) problems.push(`${live.length} rules listed, ${want.length} generated`);
+  for (let i = 0; i < Math.max(live.length, want.length); i += 1) {
+    if (live[i] !== want[i]) {
+      problems.push(`rule ${i + 1} differs from the generated set (re-install the table)`);
+      break;
+    }
+  }
+  return problems;
+}
+
+/**
+ * Review m4, for `scripts/envoy-firewall.sh check` (as root, where `nft` can list rules): the
+ * installed table must be exactly the generated one for this uid and these resolvers.
+ */
+export async function checkHostFirewallTable(
+  input: HostFirewallInput,
+  o: { nft?: string; timeoutMs?: number } = {},
+): Promise<GuardResult> {
+  const expected = hostFirewall(input);
+  const out = await new Promise<{ code: number | null; text: string }>((resolve) => {
+    const child = spawn(o.nft ?? 'nft', ['-j', 'list', 'table', 'inet', expected.table], {
+      env: { PATH: process.env.PATH ?? '/usr/sbin:/usr/bin:/sbin:/bin' },
+      stdio: ['ignore', 'pipe', 'ignore'],
+    });
+    let text = '';
+    child.stdout.on('data', (d: Buffer) => {
+      if (text.length < 4 * 1024 * 1024) text += d.toString('utf8');
+    });
+    const t = setTimeout(() => child.kill('SIGKILL'), o.timeoutMs ?? 10_000);
+    child.once('error', () => {
+      clearTimeout(t);
+      resolve({ code: null, text: '' });
+    });
+    child.once('close', (code) => {
+      clearTimeout(t);
+      resolve({ code, text });
+    });
+  });
+  if (out.code !== 0) return { ok: false, reason: `nft cannot list table inet ${expected.table}` };
+  let listing: unknown;
+  try {
+    listing = JSON.parse(out.text);
+  } catch {
+    return { ok: false, reason: 'nft printed no JSON' };
+  }
+  const problems = nftTableProblems(listing, expected);
+  return problems.length === 0 ? { ok: true } : { ok: false, reason: problems.join('; ') };
+}
+
 /**
  * Checks, as the Envoy user, that the firewall is in place: a TCP connection from that uid to a
  * listener this process opens on 127.0.0.1 must fail. Needs the right to start a process as

@@ -8,7 +8,7 @@ import { createGitHubForge } from '@asf/forge-github';
 import { ClaudeHarness } from '@asf/harness-claude';
 import { EnvoyRunner, type GuardResult, probeHostFirewall } from '@asf/proxy';
 import { createE2bSandbox } from '@asf/sandbox-e2b';
-import { PocVmSandbox, type RunnerChannel, sshChannel } from '@asf/sandbox-poc';
+import { type RunnerChannel, sshChannel } from '@asf/sandbox-poc';
 import {
   type Clock,
   type Environment,
@@ -171,7 +171,18 @@ export async function otlpEnvWithHeadersFile(
 /** The deployment could not be wired (fixed text: a path or field, never a key or a file's content). */
 export class DeployWiringError extends Error {
   override readonly name = 'DeployWiringError';
+  /** `main` prints it: `asf service: start refused (deploy): <message>`. */
+  readonly code = 'deploy';
 }
+
+/**
+ * Review M3 (V6-11: the adapter map is `e2b` only, no switch back to `poc-vm`): without the
+ * `deploy` block the service refuses to start, rather than starting and failing every queued run
+ * and new item at the isolation floor. The floor is not relaxed: no config makes `poc-vm` pass it.
+ */
+export const NO_DEPLOY_MESSAGE =
+  'v0.6 needs deploy.sandbox, deploy.proxy and deploy.seatBox in service.yaml (README §8.2); ' +
+  'until the real conformance run (plan-v0.6 §10 check 2, README §8.8) has passed, ring 0 stays on the v0.5 release';
 
 /**
  * v0.6 (request V6-5): the run proxy, one Envoy per run. No `guard` override: the default
@@ -233,23 +244,20 @@ export function seatChannel(
 }
 
 /**
- * v0.6: the sandbox, proxy, harness host and tools a deployment wires (plan §3, §5). With
- * `deploy.sandbox` (E2B Embed): the guarded microVM, the seat box and its tools, and Envoy. Without
- * it, the PoC VM stays the sandbox (`poc-vm`, the configured default until the owner's real
- * conformance run, plan §10 check 2 and V6-12): its runs fail closed at the isolation floor
- * (`isolation-unavailable`), so ring 0 stays on the v0.5 release meanwhile (§8 wave D).
+ * v0.6: the sandbox, proxy, harness host and tools a deployment wires (plan §3, §5): the guarded
+ * E2B microVM, the seat box and its tools, and Envoy. Without `deploy.sandbox`, `deploy.proxy` and
+ * `deploy.seatBox` it refuses (`DeployWiringError`, review M3): the PoC VM is no longer wired, and
+ * ring 0 stays on the v0.5 release until the real conformance run (plan §8 wave D, §10 check 2).
  */
 export async function sandboxAdapters(
   config: ServiceConfig,
   o: { fetch?: typeof fetch } = {},
 ): Promise<Pick<ServiceAdapters, 'sandbox' | 'proxy' | 'harnessHosts' | 'seatTools'>> {
   const deploy = config.deploy;
-  const proxy = deploy?.proxy ? envoyRunnerFor(deploy.proxy) : undefined;
-  if (!deploy?.sandbox) {
-    return { sandbox: new PocVmSandbox({ channel: vmChannel(config) }), ...(proxy ? { proxy } : {}) };
-  }
+  if (!deploy?.sandbox) throw new DeployWiringError(NO_DEPLOY_MESSAGE);
   if (!deploy.proxy || !deploy.seatBox)
     throw new DeployWiringError('deploy.sandbox needs deploy.proxy and deploy.seatBox');
+  const proxy = envoyRunnerFor(deploy.proxy);
   let microVm: Sandbox | null;
   try {
     microVm = await createE2bSandbox(deploy, o.fetch ? { fetch: o.fetch } : {});
@@ -266,7 +274,7 @@ export async function sandboxAdapters(
   });
   return {
     sandbox: seatBox.sandbox,
-    ...(proxy ? { proxy } : {}),
+    proxy,
     harnessHosts: { 'seat-box': seatBox.host },
     seatTools: seatBox,
   };
@@ -284,7 +292,9 @@ export async function conformanceAdapters(
   const deploy = config.deploy;
   if (!deploy?.sandbox || !deploy.proxy)
     throw new DeployWiringError('conformance needs deploy.sandbox and deploy.proxy');
-  const sandbox = await createE2bSandbox(deploy).catch((e: unknown) => {
+  // Review m7: the suite's microVMs carry their own owner tag, so a service running on the same
+  // host never reaps them, and the suite never sees the service's.
+  const sandbox = await createE2bSandbox(deploy, { owner: 'conformance' }).catch((e: unknown) => {
     throw new DeployWiringError(e instanceof Error ? e.message : 'deploy.sandbox could not be wired');
   });
   if (!sandbox) throw new DeployWiringError('deploy.sandbox could not be wired');

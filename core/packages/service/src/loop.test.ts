@@ -300,7 +300,7 @@ describe('the observe timers (v0.4 3.1 step 2, invariant 32)', () => {
         async sweep() {
           sweeps += 1;
           if (sweeps === 2) throw new TypeError('boom');
-          return sweeps === 1 ? { sandboxes: 1, proxies: 2 } : { sandboxes: 0, proxies: 0 };
+          return sweeps === 1 ? { sandboxes: 1, proxies: 2, harnesses: 0 } : { sandboxes: 0, proxies: 0, harnesses: 0 };
         },
       },
       log,
@@ -310,7 +310,7 @@ describe('the observe timers (v0.4 3.1 step 2, invariant 32)', () => {
     await wait(40);
     await timer.stop();
     expect(sweeps).toBeGreaterThan(2);
-    expect(warns).toEqual([{ e: 'reaper.swept', when: 'timer', sandboxes: 1, proxies: 2 }]);
+    expect(warns).toEqual([{ e: 'reaper.swept', when: 'timer', sandboxes: 1, proxies: 2, harnesses: 0 }]);
     expect(errors).toContainEqual({ part: 'reaper', error: 'TypeError' });
     const after = sweeps;
     await wait(10);

@@ -286,6 +286,9 @@ function optionProblems(plan: EgressPlan, o: RenderOptions): string[] {
   if (!/^\/[A-Za-z0-9._/-]+$/.test(o.runDir) || o.runDir.split('/').includes('..')) out.push('runDir');
   const addr = (a: ListenAddress) =>
     /^(25[0-5]|2[0-4][0-9]|1?[0-9]?[0-9])(\.(25[0-5]|2[0-4][0-9]|1?[0-9]?[0-9])){3}$/.test(a.address) &&
+    // Review m1: one unicast address, never the wildcard, broadcast or multicast.
+    !/^0\./.test(a.address) &&
+    Number(a.address.split('.')[0]) < 224 &&
     Number.isInteger(a.port) &&
     a.port >= 1 &&
     a.port <= 65535;

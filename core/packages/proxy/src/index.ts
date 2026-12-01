@@ -31,6 +31,7 @@ export {
   leafSds,
 } from './envoy-runner.js';
 export {
+  checkHostFirewallTable,
   type GuardResult,
   HOST_FIREWALL_TABLE,
   type HostFirewall,
@@ -39,6 +40,7 @@ export {
   type HostFirewallRule,
   hostFirewall,
   NON_PUBLIC_V4,
+  nftTableProblems,
   probeHostFirewall,
   renderNft,
   resolversFromResolvConf,

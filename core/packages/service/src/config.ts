@@ -113,6 +113,18 @@ export function checkE2bUrl(raw: string): string | null {
 const DNS_NAME_RE =
   /^(?=.{1,253}$)[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*\.[a-z][a-z0-9-]{0,61}[a-z0-9]$/;
 const IPV4_RE = /^(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)(?:\.(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)){3}$/;
+/**
+ * Review m1: the address Envoy's listeners bind is one unicast address: never the wildcard
+ * (0.0.0.0/8), which would make each run's listeners a relay for anyone who reaches this host, nor
+ * multicast, reserved or broadcast. Loopback stays allowed: it widens nothing (the end-to-end
+ * suite binds there); on a KVM host no microVM reaches it, so no step would start.
+ */
+function listenHostProblem(a: string): string | null {
+  const first = Number(a.split('.')[0]);
+  if (first === 0) return 'must not be 0.0.0.0 (or 0.0.0.0/8): bind one address the microVMs reach';
+  if (first >= 224) return 'must be a unicast address';
+  return null;
+}
 /** A pin: `sha256:<64 hex>`. */
 const SHA256_PIN_RE = /^sha256:[0-9a-f]{64}$/;
 /** A template ID or build as E2B issues it (the adapter checks the same). */
@@ -120,9 +132,9 @@ const TEMPLATE_RE = /^[A-Za-z0-9._@:-]{1,128}$/;
 
 /**
  * v0.6 §5 (`DeployConfig`): the sandbox adapter, the run proxy and the seat box. Paths, pins and
- * addresses only, never a secret. `sandbox: null` keeps the PoC VM (`poc-vm`) as the sandbox until
- * the owner's real conformance run (plan §10 check 2, V6-12): its runs fail closed at the
- * isolation floor (`isolation-unavailable`). `proxy: null`: no run proxy, so no run starts.
+ * addresses only, never a secret. The block may be absent or null here (a v0.5 config parses), but
+ * wiring refuses to start without `sandbox`, `proxy` and `seatBox` (review M3): ring 0 stays on the
+ * v0.5 release until the owner's real conformance run (plan §10 check 2, V6-12).
  */
 const DeploySchema = z
   .object({
@@ -149,7 +161,13 @@ const DeploySchema = z
       .object({
         envoyBin: absPath,
         envoyDigest: z.string().regex(SHA256_PIN_RE),
-        listenHost: z.string().regex(IPV4_RE),
+        listenHost: z
+          .string()
+          .regex(IPV4_RE)
+          .superRefine((a, c) => {
+            const why = listenHostProblem(a);
+            if (why) c.addIssue({ code: 'custom', message: why });
+          }),
         seatPort: z.number().int().min(1).max(65535),
         // Request V6-5: never root (the host firewall is keyed on this uid).
         envoyUser: z
@@ -171,7 +189,12 @@ const DeploySchema = z
       .strict()
       .nullable(),
     seatBox: z
-      .object({ sshTarget: z.string().regex(/^[A-Za-z0-9._-]+@[A-Za-z0-9._-]+$/), sshKeyPath: absPath })
+      .object({
+        sshTarget: z.string().regex(/^[A-Za-z0-9._-]+@[A-Za-z0-9._-]+$/),
+        sshKeyPath: absPath,
+        // Review m9: the seat box's address as a microVM would reach it; every `create` probes it.
+        address: z.string().regex(IPV4_RE).optional(),
+      })
       .strict()
       .optional(),
   })

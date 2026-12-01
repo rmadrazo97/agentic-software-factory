@@ -10,3 +10,18 @@
 core/.build
 core/spikes
 **/*.tsbuildinfo
+# Review m2: local secrets and state the repository's .gitignore expects never enter the image
+# (an App key, an E2B key, a dev database, a login, an agent's local folder).
+**/.env
+**/.env.*
+**/*.pem
+**/*.key
+**/*.p12
+**/*.pfx
+**/*_ed25519
+**/*_rsa
+**/id_*
+**/*known_hosts
+**/.npmrc
+**/.pg-*
+**/.claude

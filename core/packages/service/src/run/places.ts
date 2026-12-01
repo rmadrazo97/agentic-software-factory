@@ -3,7 +3,8 @@
 // gives, and the refusals a step start can now meet.
 //
 // Normal end: the harness is killed, the sandbox destroyed, the denials collected, the proxy
-// stopped (a sandbox never outlives its proxy, runtime 1, inv-47). Kill switch: the proxy first,
+// stopped, and only once the sandbox is confirmed gone (a sandbox never outlives its proxy,
+// runtime 1, inv-47; review M1: a failed destroy keeps the proxy for the reaper to end in order). Kill switch: the proxy first,
 // then the harness host, then the sandbox (runtime). Proxy loss: the proxy is gone already; the
 // harness and the sandbox go at once.
 import type { Containment, RunReason, StartCheck, StepKind } from '@asf/api';
@@ -22,6 +23,11 @@ export interface StepPlaces {
   proxy: ProxyHandle | null;
   harness: LiveHarness | null;
   handle: SandboxHandle | null;
+  /**
+   * Set when a `destroy` of this step's sandbox was not confirmed (review M1): the sandbox may
+   * still live, so its proxy is never stopped by the step's own end; the reaper ends both.
+   */
+  quarantined?: boolean;
 }
 
 /**
@@ -91,7 +97,10 @@ type PlacesCtx = Pick<ServiceContext, 'sandbox' | 'proxy' | 'log'>;
 /**
  * The kill switch's order (runtime): stop the proxy, kill the harness, destroy the sandbox. Each
  * part is tried even when an earlier one failed; failures are logged with IDs only. The parts are
- * cleared on `p` as they go, so a second caller does nothing twice.
+ * cleared on `p` as they go, so a second caller does nothing twice. The proxy goes first so egress
+ * ends at once; a sandbox whose `destroy` then fails is quarantined (review M1): the reaper retries
+ * it every sweep, and its proxy's listener port is never handed to another run's proxy while the
+ * microVM may live (`EnvoyRunner`'s port quarantine).
  */
 export async function killPlaces(c: PlacesCtx, p: StepPlaces): Promise<void> {
   const proxy = p.proxy;
@@ -111,16 +120,36 @@ export async function killHarness(c: Pick<PlacesCtx, 'log'>, p: StepPlaces): Pro
   }
 }
 
-export async function destroySandbox(c: Pick<PlacesCtx, 'sandbox' | 'log'>, p: StepPlaces): Promise<void> {
+/**
+ * Destroys the step's sandbox. True when it is confirmed gone: `destroy` succeeded, or it failed
+ * and the adapter no longer lists the handle. False when it may still live (review M1): it is
+ * quarantined, logged with IDs only, and left to the reaper, and the caller must keep its proxy.
+ */
+export async function destroySandbox(c: Pick<PlacesCtx, 'sandbox' | 'log'>, p: StepPlaces): Promise<boolean> {
   const h = p.handle;
-  if (!h) return;
+  if (!h) return p.quarantined !== true;
   p.handle = null;
+  const gone = await destroyConfirmed(c, h);
+  if (!gone) p.quarantined = true;
+  return gone;
+}
+
+/** `destroy`, then a `list` when it failed: true only when the handle is confirmed gone. Never throws. */
+export async function destroyConfirmed(c: Pick<PlacesCtx, 'sandbox' | 'log'>, h: SandboxHandle): Promise<boolean> {
   try {
     await c.sandbox.destroy(h);
+    return true;
   } catch {
-    // `create` refuses the next step if a process survived (invariant 7); never hide it.
-    c.log.error('run.destroy_failed', { runId: h.runId, stepId: h.stepId });
+    // Not confirmed yet: a destroy can fail after the microVM went (a timeout on the answer).
   }
+  try {
+    if (!(await c.sandbox.list(h.runId)).some((x) => x.id === h.id)) return true;
+  } catch {
+    // Unlisted: not confirmed (fail closed).
+  }
+  // `create` refuses the next step if a process survived (invariant 7); never hide it.
+  c.log.error('run.sandbox_quarantined', { runId: h.runId, stepId: h.stepId });
+  return false;
 }
 
 export async function stopProxy(c: Pick<PlacesCtx, 'proxy' | 'log'>, h: ProxyHandle): Promise<void> {

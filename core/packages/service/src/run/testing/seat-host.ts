@@ -81,6 +81,9 @@ export class SeparateSeatHost implements HarnessHost {
     });
     const key = `${runId}/${stepId}`;
     let handle = this.live.get(key);
+    if (!handle && this.busyGuard && this.live.size > 0) {
+      throw new SandboxError('internal', 'the seat box holds another step');
+    }
     if (!handle) {
       handle = this.seatBox.create(runId, stepId, {}).then(async (h) => {
         if (this.login) {
@@ -121,6 +124,25 @@ export class SeparateSeatHost implements HarnessHost {
     const h = handle ? await handle.catch(() => null) : null;
     if (h) await this.seatBox.destroy(h);
   }
+
+  /** The steps whose folder exists (as the seat runner's `list`; review M2). */
+  async list(runId?: string): Promise<{ runId: string; stepId: string }[]> {
+    return [...this.live.keys()]
+      .map((k) => {
+        const [r = '', s = ''] = k.split('/');
+        return { runId: r, stepId: s };
+      })
+      .filter((x) => runId === undefined || x.runId === runId);
+  }
+
+  /** What a crashed service leaves: a step folder (with its harness files) and no running row. */
+  async plant(runId: string, stepId: string): Promise<void> {
+    const h = await this.seatBox.create(runId, stepId, {});
+    this.live.set(`${runId}/${stepId}`, Promise.resolve(h));
+  }
+
+  /** A seat box that refuses `start` while it holds another step (`asf-seat-runner`'s `E_BUSY`). */
+  busyGuard = false;
 }
 
 export interface ToolBinding {

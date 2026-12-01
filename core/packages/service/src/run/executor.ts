@@ -537,14 +537,15 @@ export class Executor implements StepExecutor {
 
   /**
    * The normal end, and the end after a kill or a loss (each part is idempotent): kill the
-   * harness, destroy the sandbox, collect the run's denials, stop the proxy. Never throws.
+   * harness, destroy the sandbox, collect the run's denials, stop the proxy only when the sandbox
+   * is confirmed gone (review M1). Never throws.
    */
   private async endPlaces(places: StepPlaces, loss: { teardown: Promise<void> | null }, runId: string | null) {
     const ctx = this.ctx();
     if (loss.teardown) await loss.teardown;
     await killHarness(ctx, places);
     places.harness = null;
-    await destroySandbox(ctx, places);
+    const gone = await destroySandbox(ctx, places);
     const proxy = places.proxy;
     places.proxy = null;
     if (!proxy) return;
@@ -555,6 +556,13 @@ export class Executor implements StepExecutor {
       } catch {
         ctx.log.error('run.denials_uncollected', { runId });
       }
+    }
+    // Review M1: never before the sandbox is confirmed gone. A quarantined sandbox keeps its proxy
+    // (its own plan, its port held), so no later proxy can take that address; the reaper destroys
+    // the sandbox, then stops the proxy, once no running step owns them.
+    if (!gone) {
+      ctx.log.error('run.proxy_kept', { runId: proxy.runId });
+      return;
     }
     await stopProxy(ctx, proxy);
   }

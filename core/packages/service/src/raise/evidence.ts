@@ -252,6 +252,8 @@ export class EvidenceChecker {
     // first (a refusal throws: the try is cut short).
     const proxy: ProxyHandle = await d.proxy.start(closedEgressPlan(p.raisedRunId), {});
     const lost = { yes: false, handle: null as SandboxHandle | null };
+    // Review M1: the proxy stops only once the sandbox is confirmed gone (or never existed).
+    let gone = true;
     try {
       d.proxy.onExit(proxy, () => {
         lost.yes = true;
@@ -279,12 +281,32 @@ export class EvidenceChecker {
         // Output is discarded: neither stdout nor stderr is read, stored or logged.
         return { result: evaluateCommand({ exitCode: res.exitCode, timedOut: res.timedOut }) };
       } finally {
-        await d.sandbox.destroy(handle).catch(() => undefined);
+        gone = await this.destroyConfirmed(handle);
       }
     } finally {
-      // After the sandbox, never before it (runtime 1).
-      await d.proxy.stop(proxy).catch(() => d.log.error('raise.evidence_proxy_stop_failed', {}));
+      // After the sandbox, never before it (runtime 1). A sandbox that may still live keeps its
+      // proxy (this check's closed plan, its port held): the reaper ends both, in that order.
+      if (gone) await d.proxy.stop(proxy).catch(() => d.log.error('raise.evidence_proxy_stop_failed', {}));
+      else d.log.error('raise.evidence_proxy_kept', {});
     }
+  }
+
+  /** `destroy`, then a `list` when it failed: true only when the sandbox is confirmed gone. */
+  private async destroyConfirmed(h: SandboxHandle): Promise<boolean> {
+    const d = this.deps();
+    try {
+      await d.sandbox.destroy(h);
+      return true;
+    } catch {
+      // Not confirmed yet: a destroy can fail after the microVM went.
+    }
+    try {
+      if (!(await d.sandbox.list(h.runId)).some((x) => x.id === h.id)) return true;
+    } catch {
+      // Unlisted: not confirmed (fail closed).
+    }
+    d.log.error('raise.evidence_sandbox_quarantined', {});
+    return false;
   }
 
   /**

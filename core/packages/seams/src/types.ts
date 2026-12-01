@@ -274,6 +274,12 @@ export interface HarnessHost {
   readonly holdsLogin: boolean;
   exec(runId: string, stepId: string, plan: LaunchPlan, timeoutMs: number): Promise<ExecRes>;
   kill(runId: string, stepId: string): Promise<void>;
+  /**
+   * Steps the host still holds, of one run or all (restart recovery and the reaper, review M2: a
+   * step a crashed service left would refuse every later start). Absent: the host keeps nothing
+   * past `kill` (the in-sandbox host, which `destroy` ends).
+   */
+  list?(runId?: string): Promise<{ runId: string; stepId: string }[]>;
 }
 
 // ---- forge (C9) ----

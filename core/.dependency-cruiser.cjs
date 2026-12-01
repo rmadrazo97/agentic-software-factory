@@ -3,7 +3,8 @@
 // so these rules work before a build.
 
 // v0.6 (V6-0): `proxy` (C5) and `seat-box` join `sandbox-e2b`; like every adapter they import seams only.
-const ADAPTERS = '(sandbox-poc|sandbox-e2b|proxy|seat-box|harness-claude|forge-github|telemetry-otlp|route-anthropic|route-openrouter)';
+const ADAPTERS =
+  '(sandbox-poc|sandbox-e2b|proxy|seat-box|harness-claude|forge-github|telemetry-otlp|route-anthropic|route-openrouter)';
 // The reference proxy (plan-v0.6 owner call 5): test code only, never wiring.
 const REFERENCE_PROXY = '^packages/proxy/src/(node-proxy\\.ts|testing/)';
 // An adapter's own test code (test files and testing/ folders).

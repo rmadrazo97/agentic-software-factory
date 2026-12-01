@@ -75,11 +75,15 @@ const deploy = () => ({
   seatBox: { sshTarget: 'asf-seat@lima-asf', sshKeyPath: '/home/octo/.config/asf/seat-key' },
 });
 
+/** The config with a full `deploy` block (v0.6 refuses to start without one, review M3). */
+const deployed = (privateKeyPath: string) =>
+  parseServiceConfig({ ...config(privateKeyPath), deploy: deploy(), ports: { api: 7461, mcp: 7462 } });
+
 describe('createAdapters', () => {
-  it('maps the config to the poc-vm sandbox, the claude harness and route seat, with no network call', async () => {
-    const a = await createAdapters(config(keyPath), { mirrorRoot: join(dir, 'mirrors') });
-    expect(a.sandbox.adapter).toBe('poc-vm');
-    expect(a.sandbox.delivers()).toEqual({ isolation: 'poc-vm', egress: 'open' });
+  it('maps the config to the E2B microVM, the claude harness and route seat, with no network call', async () => {
+    const a = await createAdapters(deployed(keyPath), { mirrorRoot: join(dir, 'mirrors') });
+    expect(a.sandbox.adapter).toBe('e2b');
+    expect(a.sandbox.delivers()).toEqual({ isolation: 'vm', egress: 'package-mirrors' });
     expect(a.harness.type).toBe('claude-code');
     expect(a.route).toBe(SEAT_ROUTE);
     expect(a.route.countsSpend).toBe(false);
@@ -92,7 +96,7 @@ describe('createAdapters', () => {
   });
 
   it('without an identity client every user session is refused before any call (review M1)', async () => {
-    const a = await createAdapters(config(keyPath), { mirrorRoot: join(dir, 'mirrors') });
+    const a = await createAdapters(deployed(keyPath), { mirrorRoot: join(dir, 'mirrors') });
     await expect(a.forge.verifyUserSession('ghu_ownerDeviceFlowToken0001')).rejects.toMatchObject({
       code: 'bad-token',
     });
@@ -114,12 +118,19 @@ describe('createAdapters', () => {
     expect(none.at(-1)).toBe('asf-ctl@lima-asf');
   });
 
-  it('v0.6: without deploy.sandbox the PoC VM stays the sandbox; no proxy, seat box or tools are wired', async () => {
-    const a = await createAdapters(config(keyPath), { mirrorRoot: join(dir, 'mirrors') });
-    expect(a.sandbox.adapter).toBe('poc-vm');
-    expect(a.proxy).toBeUndefined();
-    expect(a.harnessHosts).toBeUndefined();
-    expect(a.seatTools).toBeUndefined();
+  it('review M3: without the deploy block the service refuses to start; the PoC VM is never wired', async () => {
+    // What setup writes (no `deploy`), and a deploy block with no sandbox: both refuse at start, so
+    // no queued run or new item is failed at the isolation floor, and the floor is not relaxed.
+    for (const cfg of [
+      config(keyPath),
+      parseServiceConfig({ ...config(keyPath), deploy: { sandbox: null, proxy: deploy().proxy } }),
+    ]) {
+      const err = await createAdapters(cfg, { mirrorRoot: join(dir, 'mirrors') }).catch((e: unknown) => e);
+      expect(err).toBeInstanceOf(DeployWiringError);
+      expect(err).toMatchObject({ code: 'deploy' });
+      expect(String((err as Error).message)).toContain('deploy.sandbox');
+      expect(String((err as Error).message)).toContain('v0.5 release');
+    }
   });
 
   it('v0.6: deploy.sandbox wires the guarded E2B microVM, Envoy, the seat box and its tools', async () => {
@@ -308,9 +319,9 @@ describe('telemetryFromEnv (v0.4 §3.1 steps 7 to 9, invariant 33)', () => {
 
   it('createAdapters takes the exporter given, else noopTelemetry; route seat adds no OTEL_* to a step', async () => {
     const w = telemetryFromEnv({ OTEL_EXPORTER_OTLP_ENDPOINT: 'https://otlp.example.com' }, { environment: 'local' });
-    const on = await createAdapters(config(keyPath), { mirrorRoot: join(dir, 'mirrors'), telemetry: w.telemetry });
+    const on = await createAdapters(deployed(keyPath), { mirrorRoot: join(dir, 'mirrors'), telemetry: w.telemetry });
     expect(on.telemetry).toBe(w.telemetry);
-    const off = await createAdapters(config(keyPath), { mirrorRoot: join(dir, 'mirrors') });
+    const off = await createAdapters(deployed(keyPath), { mirrorRoot: join(dir, 'mirrors') });
     expect(off.telemetry).toBe(noopTelemetry);
     const env = (await on.route.prepare({ runId: 'r' })).env;
     expect(Object.keys(env).filter((k) => k.startsWith('OTEL_'))).toEqual([]);
@@ -346,7 +357,7 @@ const raises = {
   sweep: async () => ({ expired: 0 }),
 };
 const egress = { plan: () => [], collect: async () => {} };
-const reaper = { sweep: async () => ({ sandboxes: 0, proxies: 0 }) };
+const reaper = { sweep: async () => ({ sandboxes: 0, proxies: 0, harnesses: 0 }) };
 const seatTools = { startStep: () => ({ end: () => {} }), tools: {} };
 
 const runOpts: unknown[] = [];

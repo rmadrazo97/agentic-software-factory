@@ -3,6 +3,7 @@
 import { SANDBOX_CREATE_RULES, SandboxError, SandboxRefused } from '@asf/seams';
 import { describe, expect, it } from 'vitest';
 import { E2bSandbox } from './adapter.js';
+import { buildCreateRequest } from './checks.js';
 import {
   E2bApiError,
   type E2bClient,
@@ -214,6 +215,34 @@ describe('control-plane faults', () => {
     ];
     expect(await make(c).list('r1')).toEqual([{ id: 'i1', runId: 'r1', stepId: 's1' }]);
     expect((await make(c).list()).map((h) => h.id)).toEqual(['i1', 'i3']);
+  });
+  it('review m7: the conformance suite owns its own sandboxes; the service never lists (so never reaps) them', async () => {
+    const c = new ScriptedClient();
+    c.listed = [
+      { sandboxID: 'i1', templateID: 't', metadata: { asf: 'v1', asfRunId: 'r1', asfStepId: 's1' } },
+      { sandboxID: 'i2', templateID: 't', metadata: { asf: 'conformance', asfRunId: 'r2', asfStepId: 's2' } },
+    ];
+    const service = make(c);
+    const suite = new E2bSandbox({
+      client: c,
+      templateId: TEST_TEMPLATE.templateID,
+      templateDigest: TEST_TEMPLATE.buildID,
+      checkKvm: async () => true,
+      owner: 'conformance',
+    });
+    expect((await service.list()).map((h) => h.id)).toEqual(['i1']);
+    expect((await suite.list()).map((h) => h.id)).toEqual(['i2']);
+    expect(c.calls.filter((x) => x.startsWith('list'))).toEqual(['list {"asf":"v1"}', 'list {"asf":"conformance"}']);
+    const req = buildCreateRequest({
+      templateId: 't',
+      lifetimeS: 60,
+      runId: 'r',
+      stepId: 's',
+      proxy: { ip: '10.0.0.5', port: 3128, caPem: TEST_CA_PEM },
+      owner: 'conformance',
+    });
+    expect(req.metadata.asf).toBe('conformance');
+    expect(() => new E2bSandbox({ client: c, templateId: 't', templateDigest: 'd', owner: 'x' as never })).toThrow();
   });
   it('delivers vm, egress only through the proxy', () => {
     expect(make(new ScriptedClient()).delivers()).toEqual({ isolation: 'vm', egress: 'package-mirrors' });

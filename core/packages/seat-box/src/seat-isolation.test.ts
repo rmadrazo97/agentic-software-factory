@@ -17,6 +17,7 @@ import {
   proxyEndpoint,
   SeatGuardedSandbox,
   seatHarnessEnv,
+  secretForms,
 } from './seat-isolation.js';
 import { RecordingSandbox, WithProxy } from './testing/recording-sandbox.js';
 
@@ -139,6 +140,33 @@ describe('SeatGuardedSandbox', () => {
     release();
     expect((await guard.exec(h, { ...base, argv: ['/bin/echo', token] })).stdout.trim()).toBe(token);
     expect(() => guard.protect('short')).toThrow(TypeError);
+  });
+
+  it('review m8: the token hex- or base64-encoded (at any alignment in a blob) is refused too', async () => {
+    const { rec, guard } = guarded();
+    const h = await guard.create('r1', 's1', { proxy: SANDBOX_PROXY });
+    const token = generateRunToken();
+    const release = guard.protect(token);
+    const base = { env: { PATH }, cwdRel: STEP_DIRS.worktree, timeoutMs: 5000 };
+    const raw = Buffer.from(token, 'utf8');
+    const encoded = [
+      raw.toString('hex'),
+      raw.toString('hex').toUpperCase(),
+      raw.toString('base64'),
+      raw.toString('base64url'),
+      // Inside a longer base64 blob, one and two bytes in.
+      Buffer.concat([Buffer.from('x'), raw, Buffer.from('tail')]).toString('base64'),
+      Buffer.concat([Buffer.from('xy'), raw, Buffer.from('z')]).toString('base64'),
+    ];
+    for (const e of encoded) {
+      await expect(guard.exec(h, { ...base, argv: ['/bin/echo', e] }), e).rejects.toThrow(/protected secret/);
+    }
+    await expect(
+      guard.putFiles(h, tarFromFiles({ 'leak.b64': `${'a'.repeat(70_000)}${encoded[4]}` }), STEP_DIRS.worktree),
+    ).rejects.toThrow(/protected secret/);
+    expect(rec.log.execs).toEqual([]);
+    release();
+    for (const f of secretForms(token)) expect(f.length).toBeGreaterThanOrEqual(16);
   });
 
   it('protect counts holders', async () => {

@@ -950,7 +950,8 @@ export interface EgressModule {
  * An unreadable store reaps nothing (fail closed: it never guesses ownership).
  */
 export interface Reaper {
-  sweep(): Promise<{ sandboxes: number; proxies: number }>;
+  /** `harnesses`: steps a harness host still held with no `running` row, killed (review M2). */
+  sweep(): Promise<{ sandboxes: number; proxies: number; harnesses: number }>;
 }
 
 /**
@@ -994,7 +995,7 @@ export function notWiredSandboxParts(): Pick<ServiceContext, 'proxy' | 'harnessH
       plan: () => [{ rule: 'proxy-refused', message: 'egress is not wired' }],
       collect: async () => {},
     },
-    reaper: { sweep: async () => ({ sandboxes: 0, proxies: 0 }) },
+    reaper: { sweep: async () => ({ sandboxes: 0, proxies: 0, harnesses: 0 }) },
   };
 }
 

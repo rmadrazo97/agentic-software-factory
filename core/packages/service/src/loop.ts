@@ -291,7 +291,7 @@ export function createReaperTimer(
         everyMs: opts.everyMs ?? REAPER_INTERVAL_MS,
         run: async () => {
           const r = await reaper.sweep();
-          if (r.sandboxes > 0 || r.proxies > 0) log.warn('reaper.swept', { when: 'timer', ...r });
+          if (r.sandboxes > 0 || r.proxies > 0 || r.harnesses > 0) log.warn('reaper.swept', { when: 'timer', ...r });
         },
       },
     ],

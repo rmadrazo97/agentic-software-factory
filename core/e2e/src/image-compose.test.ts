@@ -94,4 +94,35 @@ describe('inv-57: only the service holds the runtime channel (compose.yaml, Dock
       expect(ignore.split('\n')).toContain(line);
     expect(dockerfile).not.toMatch(/\b(ENV|ARG)\s+\S*(KEY|TOKEN|SECRET|PASSWORD)/i);
   });
+
+  it('review m2: local secrets and state are excluded from the context (keys, .env, a dev database, logins)', () => {
+    const lines = ignore.split('\n');
+    for (const line of [
+      '**/.env',
+      '**/.env.*',
+      '**/*.pem',
+      '**/*.key',
+      '**/*_ed25519',
+      '**/id_*',
+      '**/.npmrc',
+      '**/.pg-*',
+      '**/.claude',
+    ])
+      expect(lines, line).toContain(line);
+    // Every exclusion comes after the two re-inclusions, so none of them is undone.
+    const lastInclude = Math.max(...lines.map((l, i) => (l.startsWith('!') ? i : -1)));
+    expect(lines.indexOf('**/*.pem')).toBeGreaterThan(lastInclude);
+  });
+
+  it('review m3: the service runs as root in the container is a recorded, capped risk (no other capability)', () => {
+    expect(compose.services.service?.cap_add?.sort()).toEqual([
+      'CHOWN',
+      'DAC_OVERRIDE',
+      'FOWNER',
+      'KILL',
+      'SETGID',
+      'SETUID',
+    ]);
+    expect(dockerfile).toContain('Accepted risk (review m3)');
+  });
 });

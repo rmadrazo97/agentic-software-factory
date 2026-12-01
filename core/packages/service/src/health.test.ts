@@ -249,6 +249,40 @@ describe('v0.6: the probe behind its own run proxy, the pin on the seat box (3.5
     }
   });
 
+  it('review M1: the probe ends the harness, the sandbox, then the proxy; a failed destroy keeps the proxy', async () => {
+    const proxy = new FakeProxy();
+    const order: string[] = [];
+    const destroy = sandbox.destroy.bind(sandbox);
+    const stop = proxy.stop.bind(proxy);
+    proxy.stop = async (p) => {
+      order.push('proxy.stop');
+      return stop(p);
+    };
+    try {
+      const h = createHealth(deps({ proxy, harnessHosts: { 'seat-box': seatHost(order) } }));
+      sandbox.destroy = async (x) => {
+        order.push('sandbox.destroy');
+        return destroy(x);
+      };
+      await h.probe();
+      expect(order).toEqual(['exec:health:version', 'kill:health', 'sandbox.destroy', 'proxy.stop']);
+
+      order.length = 0;
+      sandbox.destroy = async () => {
+        order.push('sandbox.destroy(failed)');
+        throw new Error('E2B answered 500');
+      };
+      await h.probe();
+      expect(order).toEqual(['exec:health:version', 'kill:health', 'sandbox.destroy(failed)']);
+      expect(await proxy.list()).toHaveLength(1);
+      expect(await sandbox.list()).toHaveLength(1);
+    } finally {
+      sandbox.destroy = destroy;
+      for (const x of await sandbox.list()) await destroy(x);
+      await proxy.cleanup();
+    }
+  });
+
   it('a refused or unguarded proxy fails the VM check with a code and creates no sandbox', async () => {
     const proxy = new FakeProxy();
     try {

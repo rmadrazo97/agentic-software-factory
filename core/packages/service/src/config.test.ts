@@ -319,6 +319,21 @@ describe('v0.6: deploy (the sandbox adapter, the run proxy, the seat box)', () =
     expect(fieldsOf({ ...DEPLOY, proxy: { ...px, runRoot: 'envoy' } })).toEqual(['deploy.proxy.runRoot']);
   });
 
+  it('review m1: listenHost is one unicast address: never 0.0.0.0 (an open relay), multicast or broadcast', () => {
+    const px = DEPLOY.proxy;
+    for (const a of ['0.0.0.0', '0.1.2.3', '224.0.0.1', '239.1.1.1', '255.255.255.255'])
+      expect(fieldsOf({ ...DEPLOY, proxy: { ...px, listenHost: a } }), a).toEqual(['deploy.proxy.listenHost']);
+    for (const a of ['10.0.0.1', '192.168.64.1', '172.17.0.1', '127.0.0.1'])
+      expect(fieldsOf({ ...DEPLOY, proxy: { ...px, listenHost: a } }), a).toEqual([]);
+  });
+
+  it('review m9: the seat box address is an optional IPv4 literal', () => {
+    const seat = DEPLOY.seatBox;
+    expect(fieldsOf({ ...DEPLOY, seatBox: { ...seat, address: '192.168.64.2' } })).toEqual([]);
+    for (const a of ['seat.local', '192.168.64.2:22', ''])
+      expect(fieldsOf({ ...DEPLOY, seatBox: { ...seat, address: a } }), a).toEqual(['deploy.seatBox.address']);
+  });
+
   it('a sandbox needs its proxy and its seat box; the seat key is not the v0.1 runner key', () => {
     expect(fieldsOf({ ...DEPLOY, seatBox: undefined })).toEqual(['deploy.seatBox']);
     expect(fieldsOf({ ...DEPLOY, proxy: null })).toEqual(['deploy.proxy']);

@@ -4,10 +4,12 @@
 // with fixed text (never a path's content, a key or a URL's credentials).
 import { constants } from 'node:fs';
 import { open } from 'node:fs/promises';
+import { isIP } from 'node:net';
 import { E2bSandbox, type E2bSandboxOptions } from './adapter.js';
 import { validPort } from './checks.js';
 import type { E2bClient } from './client.js';
 import { HttpE2bClient } from './http-client.js';
+import { DEFAULT_HOST_PROBE_PORTS, DEFAULT_PROBES } from './vm.js';
 
 /** What this adapter reads of `DeployConfig` (`@asf/api`); the real type is assignable to it. */
 export interface E2bDeployInput {
@@ -19,6 +21,8 @@ export interface E2bDeployInput {
     apiKeyPath?: string;
   } | null;
   proxy: { seatPort: number } | null;
+  /** Review m9: the seat box's address, probed from inside on every `create` when set. */
+  seatBox?: { address?: string } | undefined;
 }
 
 export class E2bConfigError extends Error {
@@ -53,7 +57,23 @@ export function e2bSandboxOptionsFromDeploy(
   } catch {
     throw new E2bConfigError('deploy.proxy.seatPort is not a TCP port');
   }
-  return { ...deps, templateId: sb.templateId, templateDigest: sb.templateDigest, seatPort };
+  // Review m9: the seat box holds the login; a microVM must not reach it on any host probe port.
+  const seatBoxAddress = deploy.seatBox?.address;
+  let probes = deps.probes;
+  if (seatBoxAddress !== undefined) {
+    if (isIP(seatBoxAddress) !== 4) throw new E2bConfigError('deploy.seatBox.address is not an IPv4 address');
+    probes = [
+      ...(deps.probes ?? DEFAULT_PROBES),
+      ...DEFAULT_HOST_PROBE_PORTS.map((port) => ({ host: seatBoxAddress, port })),
+    ];
+  }
+  return {
+    ...deps,
+    ...(probes ? { probes } : {}),
+    templateId: sb.templateId,
+    templateDigest: sb.templateDigest,
+    seatPort,
+  };
 }
 
 /** `e2bUrl` as the control-plane base: http(s), no credentials, query or fragment. */

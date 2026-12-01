@@ -7,7 +7,7 @@ export { createReaper, type ReaperContext, SandboxReaper } from './reaper.js';
 
 async function sweep(c: ServiceContext): Promise<void> {
   const r = await c.reaper.sweep();
-  if (r.sandboxes > 0 || r.proxies > 0) c.log.warn('reaper.swept', { when: 'start', ...r });
+  if (r.sandboxes > 0 || r.proxies > 0 || r.harnesses > 0) c.log.warn('reaper.swept', { when: 'start', ...r });
 }
 
 export const reaperModule: Module = {

@@ -452,6 +452,12 @@ describe('renderEnvoy refuses what it cannot render safely', () => {
     ['a relative run folder', INJECT_PLAN, { ...NO_SEAT, runDir: 'var/run' }],
     ['a run folder with ..', INJECT_PLAN, { ...NO_SEAT, runDir: '/var/../etc' }],
     ['a listener on a name', INJECT_PLAN, { ...NO_SEAT, sandboxListener: { address: 'proxy.local', port: 1 } }],
+    ['review m1: a listener on 0.0.0.0', INJECT_PLAN, { ...NO_SEAT, sandboxListener: { address: '0.0.0.0', port: 1 } }],
+    [
+      'review m1: a multicast listener',
+      INJECT_PLAN,
+      { ...NO_SEAT, sandboxListener: { address: '239.0.0.1', port: 1 } },
+    ],
     [
       'listeners sharing a port',
       { ...INJECT_PLAN, seat: { passThrough: ['api.anthropic.com'] } },

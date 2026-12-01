@@ -448,6 +448,34 @@ describe('v0.6: the evidence re-run behind a closed proxy (V6-9)', () => {
     expect(await w.sandbox.list()).toEqual([]);
   });
 
+  it('review M1: a destroy that fails keeps the proxy (the reaper ends both); one that left no VM stops it', async () => {
+    w = await raiseWorld({ evidence: { commandTimeoutMs: 20_000 } });
+    const px = withProxy(w);
+    const destroy = w.sandbox.destroy.bind(w.sandbox);
+    w.sandbox.destroy = async () => {
+      throw new Error('E2B answered 500');
+    };
+    const first = await raiseWith(w, { kind: 'command', script: 'grep -q x README.md\nexit 1' });
+    await w.parts.checkEvidence();
+    expect(await label(w, first.key)).toBe('checked');
+    // The microVM may live: its proxy (a closed plan, its port held) is not stopped.
+    expect(await w.sandbox.list()).toHaveLength(1);
+    expect(await px.list()).toHaveLength(1);
+
+    // A destroy that fails after the VM went: confirmed by `list`, so the proxy stops.
+    w.sandbox.destroy = async (h) => {
+      await destroy(h);
+      throw new Error('the answer timed out');
+    };
+    for (const h of await w.sandbox.list()) await destroy(h);
+    const kept = await px.list();
+    const second = await raiseWith(w, { kind: 'command', script: 'grep -q x README.md\nexit 1' });
+    await w.parts.checkEvidence();
+    expect(await label(w, second.key)).toBe('checked');
+    expect(await w.sandbox.list()).toEqual([]);
+    expect(await px.list()).toEqual(kept);
+  });
+
   it('a refused proxy start runs nothing and cuts the try short', async () => {
     w = await raiseWorld({ evidence: { commandTimeoutMs: 20_000 } });
     const px = withProxy(w);

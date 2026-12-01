@@ -110,6 +110,11 @@ export interface DeployProxyConfig {
 export interface DeploySeatBoxConfig {
   sshTarget: string;
   sshKeyPath: string;
+  /**
+   * The seat box's IPv4 address as a microVM would reach it (review m9). When set, every `create`
+   * probes it from inside, on the host probe ports, and refuses the VM if it answers.
+   */
+  address?: string;
 }
 
 export interface DeployConfig {

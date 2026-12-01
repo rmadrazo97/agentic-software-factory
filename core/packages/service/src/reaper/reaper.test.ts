@@ -3,17 +3,37 @@
 // row is gone after one sweep, each with `sandbox.reaped`; a pair a `running` step row names stays;
 // a busy sandbox slot, an unreadable store or a sandbox that will not go reaps nothing it should not;
 // (bh) a restart reaps the pair a dead step left and the run resumes on a new pair.
+import { mkdtemp, realpath, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import type { EgressPlan, ProxyHandle, SandboxHandle } from '@asf/seams';
+import { FakeSandbox } from '@asf/seams/fakes';
 import { afterEach, describe, expect, it } from 'vitest';
 import { startUp } from '../run/index.js';
 import { hasDatabase, makeWorld, queuedRun, until, type World } from '../run/testing/env.js';
+import { SeparateSeatHost } from '../run/testing/seat-host.js';
 import { createReaper } from './index.js';
 
 let w: World | undefined;
+const extra: (() => Promise<void>)[] = [];
 afterEach(async () => {
   await w?.close();
   w = undefined;
+  for (const f of extra.splice(0)) await f();
 });
+
+/** A seat box that refuses a new step while it holds another, as `asf-seat-runner start` does. */
+async function busySeatHost(): Promise<SeparateSeatHost> {
+  const root = await realpath(await mkdtemp(join(tmpdir(), 'asf-reap-seat-')));
+  const seatBox = new FakeSandbox({ root });
+  extra.push(async () => {
+    await seatBox.cleanup().catch(() => undefined);
+    await rm(root, { recursive: true, force: true });
+  });
+  const host = new SeparateSeatHost(seatBox);
+  host.busyGuard = true;
+  return host;
+}
 
 const plan = (runId: string): EgressPlan => ({
   runId,
@@ -60,7 +80,7 @@ describe.skipIf(!hasDatabase)('inv-55: the reaper', () => {
 
     const world = w;
     const reaper = createReaper(() => world.ctx);
-    expect(await reaper.sweep()).toEqual({ sandboxes: 2, proxies: 2 });
+    expect(await reaper.sweep()).toEqual({ sandboxes: 2, proxies: 2, harnesses: 0 });
     expect((await w.sandbox.list()).map((h) => h.id)).toEqual([liveSb.id]);
     expect((await w.proxy.list()).map((h) => h.id)).toEqual([liveProxy.id]);
     // Sandboxes before proxies: none outlives its proxy (runtime 1).
@@ -82,7 +102,7 @@ describe.skipIf(!hasDatabase)('inv-55: the reaper', () => {
     for (const r of rows) expect(r).toMatchObject({ decision: 'info', actor: 'service', stepId: null });
 
     // A second sweep finds nothing more.
-    expect(await reaper.sweep()).toEqual({ sandboxes: 0, proxies: 0 });
+    expect(await reaper.sweep()).toEqual({ sandboxes: 0, proxies: 0, harnesses: 0 });
   }, 30_000);
 
   it('a busy sandbox slot (a step or an evidence check between create and destroy) reaps nothing', async () => {
@@ -94,11 +114,11 @@ describe.skipIf(!hasDatabase)('inv-55: the reaper', () => {
     let release: () => void = () => {};
     const held = w.store.withSandboxSlot(() => new Promise<void>((r) => (release = r)), { wait: true });
     await until(async () => !(await world.store.withSandboxSlot(async () => true, { wait: false })).acquired);
-    expect(await reaper.sweep()).toEqual({ sandboxes: 0, proxies: 0 });
+    expect(await reaper.sweep()).toEqual({ sandboxes: 0, proxies: 0, harnesses: 0 });
     expect(await w.sandbox.list()).toHaveLength(1);
     release();
     await held;
-    expect(await reaper.sweep()).toEqual({ sandboxes: 1, proxies: 1 });
+    expect(await reaper.sweep()).toEqual({ sandboxes: 1, proxies: 1, harnesses: 0 });
   }, 30_000);
 
   it('fail closed: an unreadable store reaps nothing; a sandbox that will not go keeps its proxy', async () => {
@@ -112,14 +132,14 @@ describe.skipIf(!hasDatabase)('inv-55: the reaper', () => {
     (w.store as { liveSteps: typeof liveSteps }).liveSteps = async () => {
       throw new Error('store down');
     };
-    expect(await reaper.sweep()).toEqual({ sandboxes: 0, proxies: 0 });
+    expect(await reaper.sweep()).toEqual({ sandboxes: 0, proxies: 0, harnesses: 0 });
     (w.store as { liveSteps: typeof liveSteps }).liveSteps = liveSteps;
 
     const destroy = w.sandbox.destroy.bind(w.sandbox);
     w.sandbox.destroy = async () => {
       throw new Error('vm not answering');
     };
-    expect(await reaper.sweep()).toEqual({ sandboxes: 0, proxies: 0 });
+    expect(await reaper.sweep()).toEqual({ sandboxes: 0, proxies: 0, harnesses: 0 });
     expect(await w.proxy.list()).toEqual([px]);
     w.sandbox.destroy = destroy;
 
@@ -127,11 +147,11 @@ describe.skipIf(!hasDatabase)('inv-55: the reaper', () => {
     w.sandbox.list = async () => {
       throw new Error('list failed');
     };
-    expect(await reaper.sweep()).toEqual({ sandboxes: 0, proxies: 0 });
+    expect(await reaper.sweep()).toEqual({ sandboxes: 0, proxies: 0, harnesses: 0 });
     expect(await w.proxy.list()).toEqual([px]);
     w.sandbox.list = list;
 
-    expect(await reaper.sweep()).toEqual({ sandboxes: 1, proxies: 1 });
+    expect(await reaper.sweep()).toEqual({ sandboxes: 1, proxies: 1, harnesses: 0 });
     void sb;
   }, 30_000);
 
@@ -153,5 +173,50 @@ describe.skipIf(!hasDatabase)('inv-55: the reaper', () => {
     await w.run.worker.tick();
     expect(await w.store.getRun(run.id)).toMatchObject({ state: 'waiting', waitKind: 'ci' });
     expect(w.proxy.starts).toHaveLength(2);
+  }, 30_000);
+
+  it('(bh) review M2: a seat-box step a crashed service left is killed at start; the next step starts', async () => {
+    const host = await busySeatHost();
+    w = await makeWorld('reapseatstart', { seatHost: () => host });
+    const { run } = await queuedRun(w);
+    // What a service that died mid-step leaves in the seat box: the step folder (stale run token).
+    await host.plant(run.id, 'dead-step');
+    expect(await host.list()).toEqual([{ runId: run.id, stepId: 'dead-step' }]);
+
+    await startUp(w.ctx);
+    expect(await host.list()).toEqual([]);
+    expect(host.kills).toContainEqual({ runId: run.id, stepId: 'dead-step' });
+    await w.run.worker.tick();
+    expect(await w.store.getRun(run.id)).toMatchObject({ state: 'waiting', waitKind: 'ci' });
+  }, 30_000);
+
+  it('review M2: a sweep kills a held step no running row names (`sandbox.reaped harness`); a live one stays', async () => {
+    const host = await busySeatHost();
+    w = await makeWorld('reapseatsweep', { seatHost: () => host });
+    const { item, run } = await queuedRun(w);
+    const live = await w.store.startStep({
+      runId: run.id,
+      workItemId: item.id,
+      kind: 'build',
+      mcpTokenHash: null,
+      actor: 'service',
+    });
+    await host.plant(run.id, live.id);
+    await host.plant(run.id, 'dead-step');
+    const world = w;
+    const reaper = createReaper(() => world.ctx);
+    expect(await reaper.sweep()).toEqual({ sandboxes: 0, proxies: 0, harnesses: 1 });
+    expect(await host.list()).toEqual([{ runId: run.id, stepId: live.id }]);
+    const rows = await reapedRows(w);
+    expect(rows.map((r) => r.data)).toEqual([{ kind: 'harness' }]);
+    expect(rows[0]).toMatchObject({ runId: run.id, decision: 'info', actor: 'service' });
+
+    // A host that will not list is skipped; the sandboxes and proxies are still swept.
+    const px = await w.proxy.start(plan('triage-h'), {});
+    await w.sandbox.create('triage-h', 'stray', { proxy: px.sandbox });
+    host.list = async () => {
+      throw new Error('seat box unreachable');
+    };
+    expect(await reaper.sweep()).toEqual({ sandboxes: 1, proxies: 1, harnesses: 0 });
   }, 30_000);
 });

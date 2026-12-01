@@ -213,6 +213,17 @@ unprivileged_cases() {
   user_runner start r2 s1 && check 'user mode: list' test "$(user_runner list)" = 'r2 s1'
   check 'user mode: list of another run is empty' test -z "$(user_runner list r1)"
   user_runner kill r2 s1
+
+  # Review M2: a step a dead service left (started, never killed) makes every later start busy
+  # until the reaper (or the start-up sweep) lists it and kills it by name.
+  user_runner start r3 s3
+  user_runner start r4 s4 >/dev/null 2>&1
+  check 'user mode (M2): a leftover step makes every other start busy' test $? = 8
+  check 'user mode (M2): list names the leftover' test "$(user_runner list)" = 'r3 s3'
+  user_runner kill r3 s3
+  user_runner start r4 s4
+  check 'user mode (M2): once the leftover is killed by name, the next start passes' test $? = 0
+  user_runner kill r4 s4
 }
 
 # ---- root ----

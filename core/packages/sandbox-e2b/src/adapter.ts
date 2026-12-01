@@ -35,7 +35,7 @@ import {
   relSegments,
   validPort,
 } from './checks.js';
-import { E2bApiError, type E2bClient, type EnvdConn, type VmUser } from './client.js';
+import { E2bApiError, type E2bClient, type E2bOwnerTag, type EnvdConn, type VmUser } from './client.js';
 import {
   COLLECT,
   DEFAULT_HOST_PROBE_PORTS,
@@ -89,6 +89,12 @@ export interface E2bSandboxOptions {
   execGraceMs?: number;
   /** Time limit of the adapter's own in-VM scripts (put, get, probe, kill). Default 120 s. */
   opTimeoutMs?: number;
+  /**
+   * Which sandboxes this instance makes and lists (`metadata.asf`, review m7): the service's are
+   * `v1` (the default); the conformance suite's `conformance`, so the service's reaper never
+   * takes them for orphans while the suite runs on the same host.
+   */
+  owner?: E2bOwnerTag;
 }
 
 interface Live {
@@ -116,9 +122,12 @@ export class E2bSandbox implements Sandbox {
   private readonly execGraceMs: number;
   private readonly opTimeoutMs: number;
   private readonly hostProbePorts: readonly number[];
+  private readonly owner: E2bOwnerTag;
 
   constructor(private readonly o: E2bSandboxOptions) {
     this.client = o.client;
+    if (o.owner !== undefined && o.owner !== 'v1' && o.owner !== 'conformance') throw new TypeError('owner');
+    this.owner = o.owner ?? 'v1';
     const ports = [...(o.hostProbePorts ?? DEFAULT_HOST_PROBE_PORTS)];
     if (o.seatPort !== undefined) ports.push(o.seatPort);
     this.hostProbePorts = [...new Set(ports.map((p) => validPort(p, 'a probe port')))];
@@ -168,6 +177,7 @@ export class E2bSandbox implements Sandbox {
           runId,
           stepId,
           proxy: proxy.target,
+          owner: this.owner,
         }),
       );
     } catch (err) {
@@ -384,22 +394,22 @@ export class E2bSandbox implements Sandbox {
   async list(runId?: string): Promise<SandboxHandle[]> {
     let found: Awaited<ReturnType<E2bClient['listSandboxes']>>;
     try {
-      found = await this.client.listSandboxes({ asf: 'v1', ...(runId !== undefined ? { asfRunId: runId } : {}) });
+      found = await this.client.listSandboxes({ asf: this.owner, ...(runId !== undefined ? { asfRunId: runId } : {}) });
     } catch (err) {
       throw toSandboxError(err, 'sandbox list failed');
     }
     // The server's filter is not trusted: only sandboxes this adapter marked, of the asked run.
     return found
-      .filter((s) => s.metadata.asf === 'v1' && (runId === undefined || s.metadata.asfRunId === runId))
+      .filter((s) => s.metadata.asf === this.owner && (runId === undefined || s.metadata.asfRunId === runId))
       .map((s) => ({ id: s.sandboxID, runId: s.metadata.asfRunId ?? '', stepId: s.metadata.asfStepId ?? '' }))
       .filter((x) => ID_RE.test(x.id) && ID_RE.test(x.runId) && ID_RE.test(x.stepId));
   }
 
   private async killByMetadata(runId: string, stepId: string): Promise<void> {
     try {
-      const found = await this.client.listSandboxes({ asf: 'v1', asfRunId: runId, asfStepId: stepId });
+      const found = await this.client.listSandboxes({ asf: this.owner, asfRunId: runId, asfStepId: stepId });
       for (const s of found) {
-        if (s.metadata.asf === 'v1' && s.metadata.asfRunId === runId && s.metadata.asfStepId === stepId) {
+        if (s.metadata.asf === this.owner && s.metadata.asfRunId === runId && s.metadata.asfStepId === stepId) {
           await this.client.killSandbox(s.sandboxID).catch(() => {});
         }
       }

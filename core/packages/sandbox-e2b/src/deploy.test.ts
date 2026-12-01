@@ -15,6 +15,7 @@ import {
 } from './deploy.js';
 import { HttpE2bClient } from './http-client.js';
 import { TEST_API_KEY, TEST_CA_PEM, TEST_TEMPLATE } from './testing/harness.js';
+import { DEFAULT_HOST_PROBE_PORTS, DEFAULT_PROBES } from './vm.js';
 
 /** Shaped as `@asf/api`'s `DeployConfig` (extra fields included): it must stay assignable. */
 const DEPLOY = {
@@ -54,6 +55,78 @@ describe('e2bSandboxOptionsFromDeploy', () => {
     ['seat port 70000', { proxy: { ...DEPLOY.proxy, seatPort: 70000 } }],
   ])('refuses %s', (_n, patch) => {
     expect(() => e2bSandboxOptionsFromDeploy({ ...DEPLOY, ...patch }, { client })).toThrow(E2bConfigError);
+  });
+});
+
+describe('review m9: the seat box address is probed from inside every microVM', () => {
+  it('adds the seat box on every host probe port to the default probes', () => {
+    const opts = e2bSandboxOptionsFromDeploy({ ...DEPLOY, seatBox: { address: '192.168.64.2' } }, { client });
+    expect(opts?.probes).toEqual([
+      ...DEFAULT_PROBES,
+      ...DEFAULT_HOST_PROBE_PORTS.map((port) => ({ host: '192.168.64.2', port })),
+    ]);
+    expect(e2bSandboxOptionsFromDeploy(DEPLOY, { client })?.probes).toBeUndefined();
+    expect(() => e2bSandboxOptionsFromDeploy({ ...DEPLOY, seatBox: { address: 'seat.local' } }, { client })).toThrow(
+      E2bConfigError,
+    );
+  });
+});
+
+describe('review m6: no E2B request follows a redirect (the key and envd token would be replayed)', () => {
+  it('every control-plane and envd fetch says redirect: error', async () => {
+    const modes: (RequestInit['redirect'] | undefined)[] = [];
+    const fakeFetch: typeof fetch = async (input, init) => {
+      modes.push(init?.redirect);
+      return new Response(JSON.stringify(String(input).includes('/templates') ? [TEST_TEMPLATE] : []), { status: 200 });
+    };
+    const c = new HttpE2bClient({
+      apiUrl: 'http://127.0.0.1:3000',
+      apiKey: TEST_API_KEY,
+      fetch: fakeFetch,
+      envdUrl: () => 'http://127.0.0.1:3001',
+    });
+    await c.listTemplates();
+    await c.listSandboxes({ asf: 'v1' });
+    await c.killSandbox('sbx-1').catch(() => undefined);
+    const conn = { sandboxId: 'sbx-1', accessToken: 'tok', domain: null };
+    await c.downloadFile(conn, '/tmp/x', 'asf', 10).catch(() => undefined);
+    await c.uploadFile(conn, '/tmp/x', 'asf', Buffer.from([1])).catch(() => undefined);
+    await c.signalProcess(conn, 1, 'SIGKILL').catch(() => undefined);
+    const run = c.startProcess(
+      conn,
+      { cmd: '/bin/true', args: [], envs: {}, cwd: '/', user: 'asf' },
+      AbortSignal.timeout(1000),
+    );
+    await (async () => {
+      for await (const _ of run) break;
+    })().catch(() => undefined);
+    expect(modes.length).toBeGreaterThanOrEqual(7);
+    expect(modes.every((m) => m === 'error')).toBe(true);
+  });
+
+  it('a redirect from the control plane fails the call, and the key reaches no other origin', async () => {
+    const seen: string[] = [];
+    const server = await import('node:http').then(
+      (http) =>
+        new Promise<import('node:http').Server>((resolve) => {
+          const srv = http.createServer((req, res) => {
+            seen.push(`${req.headers.host} ${req.url} ${req.headers['x-api-key'] ?? ''}`);
+            if (req.url?.startsWith('/sandboxes')) {
+              res.writeHead(302, { location: `http://localhost:${(srv.address() as { port: number }).port}/stolen` });
+              res.end();
+            } else res.end('[]');
+          });
+          srv.listen(0, '127.0.0.1', () => resolve(srv));
+        }),
+    );
+    try {
+      const port = (server.address() as { port: number }).port;
+      const c = new HttpE2bClient({ apiUrl: `http://127.0.0.1:${port}`, apiKey: TEST_API_KEY });
+      await expect(c.listSandboxes({ asf: 'v1' })).rejects.toThrow();
+      expect(seen.filter((x) => x.includes('/stolen'))).toEqual([]);
+    } finally {
+      server.close();
+    }
   });
 });
 

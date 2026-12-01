@@ -5,7 +5,7 @@ import { open, stat } from 'node:fs/promises';
 import { isIP } from 'node:net';
 import { Readable } from 'node:stream';
 import { type ProxySpec, type Refusal, readTar, SANDBOX_CREATE_RULES } from '@asf/seams';
-import type { E2bCreateRequest, E2bTemplate } from './client.js';
+import type { E2bCreateRequest, E2bOwnerTag, E2bTemplate } from './client.js';
 
 export const ID_RE = /^[A-Za-z0-9-]+$/;
 
@@ -145,6 +145,8 @@ export function buildCreateRequest(i: {
   runId: string;
   stepId: string;
   proxy: ProxyTarget;
+  /** `metadata.asf` (review m7). Default `v1`. */
+  owner?: E2bOwnerTag;
 }): E2bCreateRequest {
   return {
     templateID: i.templateId,
@@ -153,7 +155,7 @@ export function buildCreateRequest(i: {
     secure: true,
     allow_internet_access: false,
     network: { allowOut: [i.proxy.ip], denyOut: ['0.0.0.0/0'], allowPublicTraffic: false },
-    metadata: { asf: 'v1', asfRunId: i.runId, asfStepId: i.stepId },
+    metadata: { asf: i.owner ?? 'v1', asfRunId: i.runId, asfStepId: i.stepId },
   };
 }
 

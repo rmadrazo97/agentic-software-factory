@@ -257,6 +257,90 @@ describe.skipIf(!hasDatabase)('v0.6 step: proxy, microVM, harness host', () => {
     expect((await logOf(w.store, run.id)).some((e) => e.event === 'proxy.lost')).toBe(false);
   }, 30_000);
 
+  it('inv-47 (review M1): a destroy that fails keeps the proxy; the reaper then ends the sandbox, then the proxy', async () => {
+    w = await makeWorld('v6m1end');
+    const order = recordEnds(w);
+    const destroy = w.sandbox.destroy.bind(w.sandbox);
+    let failing = true;
+    w.sandbox.destroy = async (h: SandboxHandle) => {
+      if (failing) {
+        order.push('sandbox.destroy(failed)');
+        throw new Error('E2B answered 500');
+      }
+      return destroy(h);
+    };
+    const { run } = await queuedRun(w);
+    await w.run.worker.tick();
+
+    // The step ended, but the microVM may live: its proxy is still running (same plan, same port).
+    expect(await w.sandbox.list()).toHaveLength(1);
+    expect(await w.proxy.list()).toHaveLength(1);
+    expect(order).not.toContain('proxy.stop');
+    expect(w.log.lines.map((l) => l.event)).toEqual(
+      expect.arrayContaining(['run.sandbox_quarantined', 'run.proxy_kept']),
+    );
+    expect(await w.store.liveSteps()).toEqual([]);
+
+    // The reaper retries while E2B still fails: nothing is stopped.
+    expect(await w.ctx.reaper.sweep()).toEqual({ sandboxes: 0, proxies: 0, harnesses: 0 });
+    expect(await w.proxy.list()).toHaveLength(1);
+    // E2B answers again: the sandbox goes first, then its proxy (runtime 1).
+    failing = false;
+    order.length = 0;
+    expect(await w.ctx.reaper.sweep()).toEqual({ sandboxes: 1, proxies: 1, harnesses: 0 });
+    expect(order).toEqual(['sandbox.destroy', 'proxy.stop']);
+    expect(await w.sandbox.list()).toEqual([]);
+    expect(await w.proxy.list()).toEqual([]);
+    void run;
+  }, 30_000);
+
+  it('inv-47 (review M1): a failed destroy whose sandbox no longer lists stops the proxy at once', async () => {
+    w = await makeWorld('v6m1gone');
+    const destroy = w.sandbox.destroy.bind(w.sandbox);
+    w.sandbox.destroy = async (h: SandboxHandle) => {
+      await destroy(h);
+      throw new Error('the answer timed out after the microVM went');
+    };
+    await queuedRun(w);
+    await w.run.worker.tick();
+    expect(await w.sandbox.list()).toEqual([]);
+    expect(await w.proxy.list()).toEqual([]);
+    expect(w.log.lines.some((l) => l.event === 'run.proxy_kept')).toBe(false);
+  }, 30_000);
+
+  it('inv-47 (review M1): a kill whose destroy fails quarantines the sandbox; the reaper retries it', async () => {
+    const seatRoot = await realpath(await mkdtemp(join(tmpdir(), 'asf-v6m1-seat-')));
+    const seatBox = new FakeSandbox({ root: seatRoot });
+    extra.push(async () => {
+      await seatBox.cleanup().catch(() => undefined);
+      await rm(seatRoot, { recursive: true, force: true });
+    });
+    // The harness in its own seat box: its kill does not depend on the microVM's destroy.
+    w = await makeWorld('v6m1kill', { seatHost: () => new SeparateSeatHost(seatBox) });
+    w.harness.setScript({ behaviour: 'sleep' });
+    const destroy = w.sandbox.destroy.bind(w.sandbox);
+    let failing = false;
+    w.sandbox.destroy = async (h: SandboxHandle) => {
+      if (failing) throw new Error('E2B answered 500');
+      return destroy(h);
+    };
+    const { run } = await queuedRun(w);
+    const world = w;
+    const ticking = w.run.worker.tick();
+    await until(async () => (world.seatHost as { execs?: unknown[] }).execs?.length === 2);
+    failing = true;
+    await w.run.control.kill(run.id, 'killed', OWNER_ACTOR);
+    await ticking;
+    expect(await w.store.getRun(run.id)).toMatchObject({ state: 'cancelled', reason: 'killed' });
+    // The kill switch stopped egress first; the microVM is quarantined, not forgotten.
+    expect(await w.proxy.list()).toEqual([]);
+    expect(await w.sandbox.list()).toHaveLength(1);
+    expect(w.log.lines.some((l) => l.event === 'run.sandbox_quarantined')).toBe(true);
+    failing = false;
+    expect(await w.ctx.reaper.sweep()).toMatchObject({ sandboxes: 1 });
+    expect(await w.sandbox.list()).toEqual([]);
+  }, 30_000);
+
   it('inv-50: no KVM → `isolation-unavailable` before any harness call; the proxy is stopped', async () => {
     w = await makeWorld('v6nokvm');
     w.sandbox.refuseNextCreate([{ rule: 'isolation-unavailable', message: 'no usable /dev/kvm' }]);

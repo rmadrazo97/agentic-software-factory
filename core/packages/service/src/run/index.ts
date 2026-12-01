@@ -179,7 +179,7 @@ export async function startUp(ctx: ServiceContext): Promise<void> {
   // it spares (a step row from before still `running`, the crash sweep's) goes below.
   try {
     const r = await ctx.reaper.sweep();
-    if (r.sandboxes > 0 || r.proxies > 0) ctx.log.warn('run.start_reaped', r);
+    if (r.sandboxes > 0 || r.proxies > 0 || r.harnesses > 0) ctx.log.warn('run.start_reaped', r);
   } catch (err) {
     ctx.log.error('run.start_reap_failed', { error: err instanceof Error ? err.name : 'unknown' });
   }
@@ -194,6 +194,22 @@ export async function startUp(ctx: ServiceContext): Promise<void> {
       await ctx.sandbox.destroy(h);
     } catch {
       ctx.log.error('run.recover_destroy_failed', { runId: h.runId, stepId: h.stepId });
+    }
+  }
+  // Review M2: at start nothing of this process is live, so every step a harness host still holds
+  // (the seat box's folder with a stale run token) is a leftover; one would refuse every start.
+  for (const host of Object.values(ctx.harnessHosts ?? {})) {
+    if (!host?.list) continue;
+    try {
+      for (const s of await host.list()) {
+        try {
+          await host.kill(s.runId, s.stepId);
+        } catch {
+          ctx.log.error('run.recover_harness_kill_failed', { runId: s.runId, stepId: s.stepId });
+        }
+      }
+    } catch (err) {
+      ctx.log.error('run.recover_harness_unlisted', { error: err instanceof Error ? err.name : 'unknown' });
     }
   }
   const released = await ctx.store.releaseClaims(ctx.config.workerId);

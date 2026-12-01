@@ -296,7 +296,8 @@ switch (cmd) {
       await cfg.readApiToken(c.apiTokenPath);
       await cfg.readSlackApiToken(c.slackApiTokenPath);
       await cfg.readPrivateFile(c.githubApp.privateKeyPath);
-      console.log('ok');
+      // v0.6 (review M3): the service refuses to start without the deploy block.
+      console.log(c.deploy?.sandbox && c.deploy?.proxy && c.deploy?.seatBox ? 'ok' : 'ok no-deploy');
     } catch (e) {
       console.log(`${e.code ?? e.name}: ${e.message}`);
       process.exit(1);
@@ -1178,6 +1179,10 @@ step_service_config() {
   fi
   if out="$(asf_js service-config "$ASF_SERVICE_YAML")"; then
     asf_ok "the service accepts it"
+    if [ "$out" = "ok no-deploy" ]; then
+      asf_warn "no deploy block: this v0.6 service refuses to start without one (README §8.1)"
+      todo "stay on the v0.5 release until the real conformance run passes (README §8.8); then add the deploy block (README §8.2)"
+    fi
   else
     asf_warn "the service refuses it: $out"
     todo "fix service.yaml ($out)"

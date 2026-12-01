@@ -41,5 +41,9 @@ COPY --from=build /src /opt/asf/src
 WORKDIR /opt/asf/src/core
 # The service runs as root inside the container so it can start Envoy as asf-envoy (CAP_SETUID);
 # compose.yaml drops every other capability. Its config is the mounted service.yaml.
+# Accepted risk (review m3), until a later rung moves Envoy's start into a small root helper (or a
+# user-namespace remap) and runs Node as a plain user: a compromise of the Node process is root in the
+# host network namespace with the six capabilities compose.yaml adds, so it can switch to any uid,
+# Envoy's included. Recorded in core/.build/notes/v0.6-closeout.md.
 ENTRYPOINT ["node", "packages/service/dist/main.js"]
 CMD ["--config", "/etc/asf/service.yaml"]

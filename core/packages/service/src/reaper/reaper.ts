@@ -11,15 +11,20 @@
 //   `running` step row names, or whose run has a `running` step with no proxy recorded yet.
 // - Sandboxes go first, then proxies, so a sandbox never outlives its proxy (runtime 1, inv-47): a
 //   sandbox list that fails, or a destroy that fails, keeps that run's proxies alive.
+// - Harness hosts with a `list` (the seat box) go first (review M2): a step folder a crashed
+//   service left holds the stale run token and refuses every later start (`E_BUSY`); each one no
+//   `running` step row names is killed (`sandbox.reaped { kind: 'harness' }`). A host that will
+//   not list is logged and skipped; it does not hold back the sandboxes and proxies.
 // - An unreadable store or list reaps nothing (fail closed). Never throws.
-import type { LiveStep, Run } from '@asf/api';
+import type { LiveStep, ReapedKind, Run } from '@asf/api';
 import type { ProxyHandle, SandboxHandle } from '@asf/seams';
 import type { Reaper, ServiceContext } from '../context.js';
 
-export type ReaperContext = Pick<ServiceContext, 'store' | 'sandbox' | 'proxy' | 'log'>;
+export type ReaperContext = Pick<ServiceContext, 'store' | 'sandbox' | 'proxy' | 'log'> &
+  Partial<Pick<ServiceContext, 'harnessHosts'>>;
 
-type Swept = { sandboxes: number; proxies: number };
-const NONE: Swept = { sandboxes: 0, proxies: 0 };
+type Swept = { sandboxes: number; proxies: number; harnesses: number };
+const NONE: Swept = { sandboxes: 0, proxies: 0, harnesses: 0 };
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 function errName(err: unknown): string {
@@ -59,6 +64,7 @@ export class SandboxReaper implements Reaper {
     const stepIds = new Set(live.map((s) => s.stepId));
     const proxyIds = new Set(live.flatMap((s) => (s.proxyId ? [s.proxyId] : [])));
     const runsAwaitingProxy = new Set(live.flatMap((s) => (s.proxyId === null && s.runId ? [s.runId] : [])));
+    const out = { sandboxes: 0, proxies: 0, harnesses: await this.sweepHarnesses(c, stepIds) };
 
     let sandboxes: SandboxHandle[];
     try {
@@ -66,9 +72,8 @@ export class SandboxReaper implements Reaper {
     } catch (err) {
       // No proxy is stopped either: a sandbox we cannot see may still use it.
       c.log.error('reaper.sandbox_unlisted', { error: errName(err) });
-      return NONE;
+      return out;
     }
-    const out = { sandboxes: 0, proxies: 0 };
     // Runs whose orphan sandbox would not go: their proxies stay until it does.
     const keepProxyOf = new Set<string>();
     for (const h of sandboxes) {
@@ -104,15 +109,42 @@ export class SandboxReaper implements Reaper {
       out.proxies += 1;
       await this.record(c, 'proxy', p.runId);
     }
-    if (out.sandboxes > 0 || out.proxies > 0) c.log.warn('reaper.reaped', out);
+    if (out.sandboxes > 0 || out.proxies > 0 || out.harnesses > 0) c.log.warn('reaper.reaped', out);
     return out;
+  }
+
+  /** Kills every step a harness host holds that no `running` step row names (review M2). */
+  private async sweepHarnesses(c: ReaperContext, liveStepIds: ReadonlySet<string>): Promise<number> {
+    let n = 0;
+    for (const host of Object.values(c.harnessHosts ?? {})) {
+      if (!host?.list) continue;
+      let held: { runId: string; stepId: string }[];
+      try {
+        held = await host.list();
+      } catch (err) {
+        c.log.error('reaper.harness_unlisted', { host: host.name, error: errName(err) });
+        continue;
+      }
+      for (const s of held) {
+        if (liveStepIds.has(s.stepId)) continue;
+        try {
+          await host.kill(s.runId, s.stepId);
+        } catch (err) {
+          c.log.error('reaper.harness_kill_failed', { runId: s.runId, error: errName(err) });
+          continue;
+        }
+        n += 1;
+        await this.record(c, 'harness', s.runId);
+      }
+    }
+    return n;
   }
 
   /**
    * `sandbox.reaped { kind }`, on the run's row when the handle names a run that exists (a
    * triage or session sandbox, or one of no known run, is logged without one). Codes only.
    */
-  private async record(c: ReaperContext, kind: 'sandbox' | 'proxy', runId: string): Promise<void> {
+  private async record(c: ReaperContext, kind: ReapedKind, runId: string): Promise<void> {
     let run: Run | null = null;
     if (UUID_RE.test(runId)) {
       try {

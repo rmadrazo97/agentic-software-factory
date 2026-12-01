@@ -137,12 +137,30 @@ export function createHealth(deps: HealthDeps): HealthProbe {
           : { status: 'fail', rule: 'vm-unreachable' };
       deps.log.warn('health.vm_failed', { rule: vm.rule ?? null });
     } finally {
-      // The kill switch's order (3.5): the proxy, the harness, the sandbox.
-      if (proxy && proxySeam) await proxySeam.stop(proxy).catch(() => deps.log.warn('health.proxy_stop_failed'));
+      // A step's normal end (3.5): the harness, the sandbox, then the proxy, and the proxy only
+      // once the sandbox is confirmed gone (review M1); otherwise the reaper ends both in order.
       if (seatHost && hostUsed === seatHost && h) {
         await seatHost.kill(h.runId, h.stepId).catch(() => deps.log.warn('health.harness_kill_failed'));
       }
-      if (h) await deps.sandbox.destroy(h).catch(() => deps.log.warn('health.vm_destroy_failed'));
+      const gone = h ? await destroyedOrGone(h) : true;
+      if (proxy && proxySeam) {
+        if (gone) await proxySeam.stop(proxy).catch(() => deps.log.warn('health.proxy_stop_failed'));
+        else deps.log.warn('health.proxy_kept');
+      }
+    }
+  }
+
+  async function destroyedOrGone(h: SandboxHandle): Promise<boolean> {
+    try {
+      await deps.sandbox.destroy(h);
+      return true;
+    } catch {
+      deps.log.warn('health.vm_destroy_failed');
+    }
+    try {
+      return !(await deps.sandbox.list(h.runId)).some((x) => x.id === h.id);
+    } catch {
+      return false;
     }
   }
 

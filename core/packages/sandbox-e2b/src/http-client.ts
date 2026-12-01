@@ -110,6 +110,8 @@ export class HttpE2bClient implements E2bClient {
         ...init,
         headers,
         signal: AbortSignal.timeout(this.timeoutMs),
+        // Review m6: never follow a redirect (fetch keeps custom headers: the key, envd's token).
+        redirect: 'error',
       });
     } catch {
       throw new E2bApiError(0, op);
@@ -225,6 +227,7 @@ export class HttpE2bClient implements E2bClient {
         headers,
         body: new Uint8Array(body),
         signal,
+        redirect: 'error',
       });
     } catch {
       throw new E2bApiError(0, 'start process');
@@ -277,6 +280,8 @@ export class HttpE2bClient implements E2bClient {
         headers,
         body: JSON.stringify({ process: { pid }, signal: `SIGNAL_${sig}` }),
         signal: AbortSignal.timeout(this.timeoutMs),
+        // Review m6: never follow a redirect (fetch keeps custom headers: the key, envd's token).
+        redirect: 'error',
       });
     } catch {
       throw new E2bApiError(0, 'signal process');
@@ -296,6 +301,8 @@ export class HttpE2bClient implements E2bClient {
         headers: this.envdHeaders(conn, user),
         body: form,
         signal: AbortSignal.timeout(this.timeoutMs),
+        // Review m6: never follow a redirect (fetch keeps custom headers: the key, envd's token).
+        redirect: 'error',
       });
     } catch {
       throw new E2bApiError(0, 'upload file');
@@ -312,6 +319,8 @@ export class HttpE2bClient implements E2bClient {
         method: 'GET',
         headers: this.envdHeaders(conn, user),
         signal: AbortSignal.timeout(this.timeoutMs),
+        // Review m6: never follow a redirect (fetch keeps custom headers: the key, envd's token).
+        redirect: 'error',
       });
     } catch {
       throw new E2bApiError(0, 'download file');

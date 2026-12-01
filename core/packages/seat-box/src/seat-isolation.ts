@@ -164,7 +164,7 @@ export class SeatGuardedSandbox implements Sandbox {
       throw new SandboxError('bad-tar', 'refused: the harness folder is never in the microVM');
     }
     if (this.secrets.size === 0) return this.inner.putFiles(h, tar, destRel);
-    const scan = new SecretScan([...this.secrets.keys()]);
+    const scan = new SecretScan([...this.secrets.keys()].flatMap(secretForms));
     tar.on('error', (e) => scan.destroy(e));
     return this.inner.putFiles(h, tar.pipe(scan), destRel);
   }
@@ -178,7 +178,7 @@ export class SeatGuardedSandbox implements Sandbox {
     }
     if (this.secrets.size > 0) {
       const texts = [...req.argv, ...Object.keys(req.env), ...Object.values(req.env), req.stdin ?? ''];
-      for (const s of this.secrets.keys()) {
+      for (const s of [...this.secrets.keys()].flatMap(secretForms)) {
         if (texts.some((t) => t.includes(s))) throw new SandboxError('internal', 'refused: a protected secret in exec');
       }
     }
@@ -196,6 +196,31 @@ export class SeatGuardedSandbox implements Sandbox {
   list(runId?: string): Promise<SandboxHandle[]> {
     return this.inner.list(runId);
   }
+}
+
+/**
+ * A protected secret and its common encodings (review m8, defence in depth only: the primary
+ * control is that the model has no tool that reads the seat box). Hex (both cases), and base64 and
+ * base64url at each of the three byte alignments a longer encoded blob can put it at, cut to the
+ * characters that depend on the secret's bytes alone.
+ */
+export function secretForms(secret: string): string[] {
+  const raw = Buffer.from(secret, 'utf8');
+  const out = new Set<string>([secret, raw.toString('hex'), raw.toString('hex').toUpperCase()]);
+  for (let k = 0; k < 3; k += 1) {
+    const enc = Buffer.concat([Buffer.alloc(k), raw])
+      .toString('base64')
+      .replace(/=+$/, '');
+    // Leading characters mix in the k bytes before it; a trailing partial group, the bytes after.
+    const head = k === 0 ? 0 : k + 1;
+    const tail = (k + raw.length) % 3 === 0 ? 0 : 1;
+    const core = enc.slice(head, enc.length - tail);
+    if (core.length >= 16) {
+      out.add(core);
+      out.add(core.replace(/\+/g, '-').replace(/\//g, '_'));
+    }
+  }
+  return [...out];
 }
 
 /** Passes bytes through and fails the stream on the first protected secret, across chunk edges. */

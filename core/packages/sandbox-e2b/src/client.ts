@@ -28,9 +28,16 @@ export interface E2bCreateRequest {
   metadata: E2bMetadata;
 }
 
+/**
+ * Which sandboxes an adapter instance owns (`metadata.asf`): `v1` for the service's, `conformance`
+ * for the conformance suite's (review m7), so the service's reaper never lists, and so never
+ * destroys, a suite's microVMs, and the suite's adapter never sees the service's.
+ */
+export type E2bOwnerTag = 'v1' | 'conformance';
+
 /** Metadata the adapter sets and lists by. `asf` marks sandboxes this adapter owns. */
 export interface E2bMetadata {
-  asf: 'v1';
+  asf: E2bOwnerTag;
   asfRunId: string;
   asfStepId: string;
 }

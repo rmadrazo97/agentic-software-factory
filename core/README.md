@@ -794,7 +794,7 @@ adapter before its conformance (runtime 9).
 
 | `service.yaml` | Sandbox | What runs |
 |---|---|---|
-| No `deploy` block (what setup writes) | The PoC VM (`poc-vm`), as in v0.5 | Nothing: every step fails closed at the isolation floor (`isolation-unavailable`), because `poc-vm` is no isolation level (decision 55). This is the configured default until V6-12 |
+| No `deploy` block (what setup writes), or one without `sandbox`, `proxy` and `seatBox` | None | The service refuses to start: `asf service: start refused (deploy): v0.6 needs deploy.sandbox, deploy.proxy and deploy.seatBox ...`. Setup says so too. Nothing is queued and failed: keep ring 0 on the v0.5 release until §8.8 has passed. No setting lets the PoC VM pass the isolation floor in v0.6 (decision 55 ends with V6-12) |
 | `deploy` with `sandbox`, `proxy` and `seatBox` | E2B microVM (`vm`), guarded by the seat box | Every step: proxy first, then the microVM, the harness in the seat box, then destroy and stop |
 
 `factory status <key>` shows the run's sandbox line (`isolation vm · egress package-mirrors ·
@@ -817,13 +817,16 @@ deploy:
   proxy:
     envoyBin: /opt/asf/envoy/1.34.1/envoy
     envoyDigest: sha256:<64 hex of that file>
-    listenHost: 10.0.0.1                     # the KVM host's address the microVMs and the seat box reach
+    listenHost: 10.0.0.1                     # the KVM host's address the microVMs and the seat box reach;
+                                             # one unicast address: never 0.0.0.0 or multicast
     seatPort: 7470                           # fixed: the seat box's firewall allows exactly this port
     envoyUser: { uid: 990, gid: 990 }        # Envoy's own user; never root, never yours
     runRoot: /var/lib/asf/envoy              # 0711; each run's folder 0700, owned by envoyUser
   seatBox:
     sshTarget: asf-seat@asf-vm               # the seat runner's own forced-command login
     sshKeyPath: ~/.config/asf/seat_ed25519   # not the v0.1 runner key; 0600
+    address: 192.168.64.2                    # optional: the seat box as a microVM would reach it;
+                                             # every create then probes it from inside (refused if it answers)
 ```
 
 The service checks all of it at start and refuses what would widen or leak: credentials in the
@@ -868,8 +871,14 @@ holds it is the one channel mounted into the service only (`ASF_E2B_CHANNEL`).
    sudo scripts/envoy-firewall.sh check   --uid 990 # "ok: uid 990 cannot reach this host"
    ```
    Re-install when your resolvers change, and after a reboot (or load it from your nftables
-   service). Until the check passes, every proxy start is refused (`unguarded`): `factory
-   status` shows the VM probe failing with `proxy-unguarded`, and no run starts.
+   service). `check` also compares the installed table with the generated one (same uid, same
+   resolvers): a stale or partial table fails it. The service probes the firewall again before
+   every proxy start, so a flushed or reloaded ruleset refuses the next start (`unguarded`):
+   `factory status` shows the VM probe failing with `proxy-unguarded`, and no run starts. The
+   per-start probe checks this host's addresses only; run `check` after any firewall change.
+4. Inbound: Envoy's listeners accept any source that can reach `listenHost`. Bind it to an address
+   only the microVMs and the seat box reach (a host-only bridge), never a LAN address: on a LAN
+   address anyone there could use a run's listeners as a relay to its allowed hosts.
 
 ### 8.5 The seat box (the PoC VM, until v0.7)
 
@@ -888,8 +897,12 @@ on the PoC VM (plan §11, request V6-6):
 
 ### 8.6 The reaper and what a kill leaves
 
-At start and every two minutes the reaper lists microVMs and proxies and ends those no running
-step owns (`sandbox.reaped` in the run log). A restart after a crash: the crash sweep destroys the
+At start and every two minutes the reaper lists microVMs, proxies and the seat box's step folders
+and ends those no running step owns (`sandbox.reaped` in the run log; `kind: harness` for a step
+folder a crash left, which would otherwise refuse every later seat-box start). A step whose
+microVM would not go (E2B down) keeps its proxy: the reaper destroys the microVM first, then
+stops the proxy. A proxy's sandbox port is never given to another run for 4 h 15 min (the
+microVM's lifetime), even across restarts (`<runRoot>/ports.json`). A restart after a crash: the crash sweep destroys the
 run's microVM, then the reaper stops its proxy; the run is requeued from its last pushed commit.
 A proxy that dies mid-step ends the step the same way (`proxy.lost`).
 
@@ -907,15 +920,21 @@ export ASF_NODE_IMAGE='node:22-bookworm-slim@sha256:<digest>' \
 scripts/image-build.sh && docker compose -f core/compose.yaml up -d
 ```
 
-The mounted `service.yaml` and the files it names must be root-owned 0600 (the service runs as
-root in the container to start Envoy as `asf-envoy`); its `postgres.url` is
+The build context leaves out local secrets and state (`.env*`, `*.pem`, `*.key`, ssh keys,
+`.npmrc`, `.pg-*`, `.claude`): build from a clean checkout anyway. The mounted `service.yaml` and
+the files it names must be root-owned 0600 (the service runs as root in the container to start
+Envoy as `asf-envoy`; an accepted risk until a later rung moves that into a small root helper: a
+compromise of the Node process is root in the host network namespace); its `postgres.url` is
 `postgresql://asf@localhost/asf?host=/run/postgresql`. The host firewall (§8.4) is installed on the
 host: the container shares its network.
 
 ### 8.8 The real conformance run (wave D: unlocks V6-12)
 
 This is plan §10 check 2. It must pass, with its output committed, before any real run and before
-V6-12 removes the PoC VM adapter. On the KVM host, as root, with the deployment's `service.yaml`:
+V6-12 removes the PoC VM adapter. It runs the suites directly (vitest) and needs no running
+service: run it from a v0.6 checkout while ring 0's service stays on the v0.5 release. Its
+microVMs carry their own owner tag (`asf: conformance`), so a v0.6 service on the same host
+would not reap them. On the KVM host, as root, with the deployment's `service.yaml`:
 
 1. Write the probes file (`egressContract`'s boundary probes), e.g. `probes.json`:
    ```json
@@ -1080,7 +1099,7 @@ them.
 | A run is `failed (interrupted)` after a restart | Its branch on GitHub moved after the service's last push, or it had three attempts (§5.7). `factory retry <key>` starts a new run |
 | `factory status`: VM probe `proxy-unguarded` (v0.6) | The host firewall for Envoy's user is not installed: `sudo scripts/envoy-firewall.sh install --uid <uid>`, then `check` (§8.4). No run starts until it holds |
 | `factory status`: VM probe `proxy-digest-mismatch` (v0.6) | The Envoy file is not the pinned one: reinstall it, or set `deploy.proxy.envoyDigest` to its sha256 (§8.4) |
-| A run failed `isolation-unavailable` (v0.6) | No usable `/dev/kvm` on the KVM host, no `deploy.sandbox` (the PoC VM default), or an adapter weaker than the Runner's `isolation` (§8.1). Nothing ran |
+| A run failed `isolation-unavailable` (v0.6) | No usable `/dev/kvm` on the KVM host, or an adapter weaker than the Runner's `isolation` (§8.1). Nothing ran |
 | A run failed `proxy-lost` (v0.6) | Its Envoy died on every attempt (v0.3's requeue ran out): read `service.log` and the run's events |
 | The service refuses `deploy.*` at start (v0.6) | The message names the field, never its value: fix it in `service.yaml` (§8.2) |
 
