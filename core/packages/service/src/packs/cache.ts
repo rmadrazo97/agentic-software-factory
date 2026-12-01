@@ -59,7 +59,13 @@ export class DiskPackCache {
   private verify(parsed: unknown, contentHash: string, commit: string): PackTree | null {
     if (typeof parsed !== 'object' || parsed === null) return null;
     const c = parsed as Partial<CacheFile>;
-    if (c.v !== 1 || c.contentHash !== contentHash || c.commit !== commit || !Array.isArray(c.entries) || !c.entries.every(isEntry)) {
+    if (
+      c.v !== 1 ||
+      c.contentHash !== contentHash ||
+      c.commit !== commit ||
+      !Array.isArray(c.entries) ||
+      !c.entries.every(isEntry)
+    ) {
       return null;
     }
     if (typeof c.files !== 'object' || c.files === null) return null;

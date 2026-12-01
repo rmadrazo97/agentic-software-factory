@@ -126,7 +126,7 @@ export class MemoryStore {
 
   private endStep(id: string, end: StepEnd): RunStep {
     const s = this.steps.get(id);
-    if (!s || s.state !== 'running') throw new StoreConflictError('state', 'step is not running');
+    if (s?.state !== 'running') throw new StoreConflictError('state', 'step is not running');
     const done = { ...s, state: end.state, endedAt: T0 };
     this.steps.set(id, done);
     this.ended.push({ stepId: id, end });
@@ -149,7 +149,7 @@ export class MemoryStore {
       finishStep: async (id, end: StepEnd, _actor: Actor) => this.endStep(id, end),
       failOrphanStep: async (id) => {
         const s = this.steps.get(id);
-        if (!s || s.state !== 'running') return null;
+        if (s?.state !== 'running') return null;
         this.orphansFailed.push(id);
         const done = { ...s, state: 'failed' as const };
         this.steps.set(id, done);
@@ -171,7 +171,7 @@ export class MemoryStore {
           throw e;
         }
         const r = this.runs.get(i.runId);
-        if (!r || r.state !== 'running') throw new StoreConflictError('state', 'not running');
+        if (r?.state !== 'running') throw new StoreConflictError('state', 'not running');
         if (r.attempts >= MAX_ATTEMPTS) throw new StoreConflictError('attempts', 'used up');
         if (r.headSha !== i.fromSha) throw new StoreConflictError('sha', 'not the head');
         for (const s of [...this.steps.values()]) {

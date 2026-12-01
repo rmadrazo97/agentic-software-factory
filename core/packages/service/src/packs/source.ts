@@ -4,13 +4,7 @@
 // `CorePack` from the files (`invalid`). Only then is it cached, in memory and on disk, by hash
 // and commit.
 // A refusal caches nothing; the caller logs `pack.refused` and keeps the last valid version.
-import {
-  type CorePack,
-  type LockedPack,
-  OFFICIAL_PACK_PREFIX,
-  type PackOrigin,
-  type SpecApi,
-} from '@asf/api';
+import { type CorePack, type LockedPack, OFFICIAL_PACK_PREFIX, type PackOrigin, type SpecApi } from '@asf/api';
 import type { Forge } from '@asf/seams';
 import { PackRefused, type PackSource } from '../context.js';
 import { packAllowed, packRepo } from './allow.js';

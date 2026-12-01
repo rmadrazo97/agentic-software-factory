@@ -1,8 +1,15 @@
 // Reads the pack's source files and checks them. `loadCorePack` and the pack lint share this, so
 // the service refuses to start on a pack the lint would refuse.
-import { readFileSync } from 'node:fs';
+import { lstatSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { FORBIDDEN_PATHS, GET_STEP_INPUT_TOOL, STEP_OUTPUT_SCHEMAS, type StepKind } from '@asf/api';
+import {
+  FORBIDDEN_PATHS,
+  GET_STEP_INPUT_TOOL,
+  PACK_READ_PATHS,
+  type PackFile,
+  STEP_OUTPUT_SCHEMAS,
+  type StepKind,
+} from '@asf/api';
 import { parse } from 'yaml';
 import { z } from 'zod';
 import { splitFrontmatter } from './frontmatter.js';
@@ -12,7 +19,11 @@ import {
   KIT_FILES,
   KIT_PARTS_LISTING_FORBIDDEN,
   KIT_PARTS_NAMING_TOOL,
+  KIT_WRITE_SCOPE_PARTS,
   type KitPart,
+  ONBOARD_SCRIPT_SHEBANG,
+  ONBOARD_SCRIPTS,
+  ONBOARD_SCRIPTS_DIR,
   PACK_MANIFEST,
   PACKAGE_MANIFEST,
   ROLE_CARD_MAX_LINES,
@@ -22,19 +33,40 @@ import {
   SKILL_NAME_MAX,
   type SkillName,
   STDIN_FILE,
+  STDIN_KINDS,
   STDIN_SENTENCE_MAX,
+  TEXT_FILE_MAX_BYTES,
   TRIAGE_REQUEST_MARKER,
+  TRIAGE_STDIN_FILE,
+  TRIAGE_STDIN_PLACEHOLDER,
 } from './layout.js';
 import type { PackProblem } from './problems.js';
-import { checkText, isVendorNeutral } from './text-rules.js';
+import { checkScriptText, checkText, isVendorNeutral } from './text-rules.js';
 
 export const PACK_NAME = 'core';
 export const PACK_API = 'asf.dev/v1alpha1';
 
-/** The output shape each skill writes (its examples are checked against it). */
-export const SKILL_OUTPUT = { triage: 'triage', verify: 'verify' } as const satisfies Record<SkillName, StepKind>;
+/**
+ * The output shape each skill writes (its examples are checked against it, and it must name
+ * each of the shape's fields). `status` picks one variant of a shape that is a union on
+ * `status`: `interview` writes the spec step's questions, `spec` its spec.
+ */
+export const SKILL_OUTPUT: Readonly<Record<SkillName, { readonly kind: StepKind; readonly status?: string }>> = {
+  triage: { kind: 'triage' },
+  verify: { kind: 'verify' },
+  interview: { kind: 'spec', status: 'questions' },
+  spec: { kind: 'spec', status: 'spec' },
+  onboard: { kind: 'onboard' },
+};
 
-export type StdinSentences = Readonly<Record<'build' | 'fix' | 'verify' | 'triage', string>>;
+export type StdinKind = (typeof STDIN_KINDS)[number];
+export type StdinSentences = Readonly<Record<StdinKind, string>>;
+
+/** Triage's stdin template, split at its one placeholder. */
+export interface TriageStdinTemplate {
+  /** Everything before the placeholder: the fixed text and the marker line, with its newline. */
+  readonly before: string;
+}
 
 export interface PackSources {
   readonly version: string;
@@ -43,6 +75,9 @@ export interface PackSources {
   readonly skills: Readonly<Record<SkillName, string>>;
   readonly kit: Readonly<Record<KitPart, string>>;
   readonly stdin: StdinSentences;
+  readonly triageStdin: TriageStdinTemplate;
+  /** The onboard scripts, sorted by name; `pathRel` is the name, `content` the exact file. */
+  readonly onboardScripts: readonly PackFile[];
 }
 
 const dnsLabel = z.string().regex(/^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$/);
@@ -94,7 +129,9 @@ const SkillFrontmatterSchema = z
   })
   .strict();
 
-const StdinSchema = z.object({ build: z.string(), fix: z.string(), verify: z.string(), triage: z.string() }).strict();
+const StdinSchema = z
+  .object({ build: z.string(), fix: z.string(), verify: z.string(), spec: z.string(), onboard: z.string() })
+  .strict();
 const PackageSchema = z.object({ version: z.string().regex(/^\d+\.\d+\.\d+$/) });
 
 function zodMessage(e: z.ZodError): string {
@@ -234,17 +271,40 @@ function readCard(r: Reader): string | null {
   return card;
 }
 
+/** The variant of a union on `status` whose `status` is the given literal; the schema itself otherwise. */
+function variant(schema: z.ZodType, status: string | undefined): z.ZodType {
+  if (status === undefined || !(schema instanceof z.ZodDiscriminatedUnion)) return schema;
+  const options = schema.options as readonly z.ZodType[];
+  const match = options.find((o) => {
+    const field = o instanceof z.ZodObject ? (o.shape as Record<string, z.ZodType>).status : undefined;
+    return field instanceof z.ZodLiteral && field.values.has(status);
+  });
+  if (match === undefined) throw new Error(`no output variant with status ${status}`);
+  return match;
+}
+
 /** Every field name of an output shape, nested ones included. */
 function fieldNames(schema: z.ZodType): string[] {
   if (schema instanceof z.ZodObject) {
     return Object.entries(schema.shape as Record<string, z.ZodType>).flatMap(([k, v]) => [k, ...fieldNames(v)]);
   }
   if (schema instanceof z.ZodArray) return fieldNames(schema.element as z.ZodType);
+  if (schema instanceof z.ZodOptional || schema instanceof z.ZodNullable) return fieldNames(schema.unwrap() as z.ZodType);
+  if (schema instanceof z.ZodUnion || schema instanceof z.ZodDiscriminatedUnion) {
+    return (schema.options as readonly z.ZodType[]).flatMap(fieldNames);
+  }
   return [];
 }
 
-function checkSkillAgainstOutput(r: Reader, file: string, body: string, firstLine: number, kind: StepKind): void {
-  const schema = STEP_OUTPUT_SCHEMAS[kind];
+function checkSkillAgainstOutput(
+  r: Reader,
+  file: string,
+  body: string,
+  firstLine: number,
+  output: (typeof SKILL_OUTPUT)[SkillName],
+): void {
+  const { kind, status } = output;
+  const schema = variant(STEP_OUTPUT_SCHEMAS[kind], status);
   for (const field of new Set(fieldNames(schema))) {
     if (!body.includes(`\`${field}\``)) {
       r.add(file, 0, 'schema-fields', `does not name the output field \`${field}\` of the ${kind} output shape`);
@@ -272,6 +332,8 @@ function checkSkillAgainstOutput(r: Reader, file: string, body: string, firstLin
     const parsed = schema.safeParse(json);
     if (!parsed.success)
       r.add(file, line, 'skill-example', `the example fails the ${kind} output shape: ${zodMessage(parsed.error)}`);
+    else if (!STEP_OUTPUT_SCHEMAS[kind].safeParse(json).success)
+      r.add(file, line, 'skill-example', `the example fails the ${kind} output shape`);
     i = end;
   }
   if (examples === 0) r.add(file, 0, 'skill-example', 'the skill has no ```json example of its output');

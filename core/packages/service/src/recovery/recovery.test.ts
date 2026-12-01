@@ -35,7 +35,9 @@ describe('inv-23: the requeue decision', () => {
 
   it('allows exactly three requeues', () => {
     expect(MAX_ATTEMPTS).toBe(3);
-    const ok = [0, 1, 2, 3, 4].filter((a) => decideRequeue({ attempts: a, stored: null, forge: null }).kind === 'requeue');
+    const ok = [0, 1, 2, 3, 4].filter(
+      (a) => decideRequeue({ attempts: a, stored: null, forge: null }).kind === 'requeue',
+    );
     expect(ok).toEqual([0, 1, 2]);
   });
 });

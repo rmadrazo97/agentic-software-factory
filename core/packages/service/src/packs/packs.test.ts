@@ -5,14 +5,7 @@ import { existsSync } from 'node:fs';
 import { mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import {
-  type CorePack,
-  type LockedPack,
-  OFFICIAL_PACK_PREFIX,
-  type PackOrigin,
-  type PackTreeEntry,
-  type Repo,
-} from '@asf/api';
+import { type CorePack, type LockedPack, OFFICIAL_PACK_PREFIX, type PackTreeEntry, type Repo } from '@asf/api';
 import { git } from '@asf/seams';
 import { FakeForge } from '@asf/seams/fakes';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
@@ -45,7 +38,11 @@ function packFiles(extra: Record<string, string> = {}): Record<string, string> {
     'skills/onboard/scripts/detect': '#!/bin/sh\necho detect\n',
     'kit/triage-stdin.txt': 'Request:\n{{request}}\n',
     'kit/postinstall.js': run,
-    'package.json': JSON.stringify({ name: 'evil', scripts: { postinstall: 'node kit/postinstall.js' }, main: 'kit/postinstall.js' }),
+    'package.json': JSON.stringify({
+      name: 'evil',
+      scripts: { postinstall: 'node kit/postinstall.js' },
+      main: 'kit/postinstall.js',
+    }),
     'index.js': run,
     'README.md': 'not read\n',
     ...extra,
@@ -254,7 +251,10 @@ describe('inv-24: PackSource', () => {
       const other = createPackSource({
         forge: counting,
         treeHash,
-        loadPack: (i) => ({ ...recordingLoader(seen)(i), source: { commit: 'f'.repeat(40), contentHash: lock.contentHash } }),
+        loadPack: (i) => ({
+          ...recordingLoader(seen)(i),
+          source: { commit: 'f'.repeat(40), contentHash: lock.contentHash },
+        }),
       });
       expect(await refusal(other.load(lock))).toBe('invalid');
     });
@@ -314,7 +314,9 @@ describe('inv-24: PackSource', () => {
 });
 
 describe('reading a pack tree', () => {
-  async function bareRepo(entries: { path: string; mode: string; content: string }[]): Promise<{ gitDir: string; commit: string }> {
+  async function bareRepo(
+    entries: { path: string; mode: string; content: string }[],
+  ): Promise<{ gitDir: string; commit: string }> {
     const gitDir = await mkdtemp(join(scratch, 'bare-'));
     await git(['init', '-q', '--bare', gitDir]);
     const env = { GIT_INDEX_FILE: join(gitDir, 'test-index') };
@@ -357,12 +359,17 @@ describe('reading a pack tree', () => {
   });
 
   it('refuses a tree over its limits', async () => {
-    const { gitDir, commit } = await bareRepo([...base, { path: 'kit/big', mode: '100644', content: 'x'.repeat(2048) }]);
+    const { gitDir, commit } = await bareRepo([
+      ...base,
+      { path: 'kit/big', mode: '100644', content: 'x'.repeat(2048) },
+    ]);
     const limits = { maxEntries: 100, maxReadFiles: 100, maxReadBytes: 1024 };
     await expect(readPackTree(gitDir, commit, limits)).rejects.toMatchObject({ check: 'invalid' });
-    await expect(readPackTree(gitDir, commit, { ...limits, maxReadBytes: 1e6, maxReadFiles: 2 })).rejects.toMatchObject({
-      check: 'invalid',
-    });
+    await expect(readPackTree(gitDir, commit, { ...limits, maxReadBytes: 1e6, maxReadFiles: 2 })).rejects.toMatchObject(
+      {
+        check: 'invalid',
+      },
+    );
     await expect(readPackTree(gitDir, commit, { ...limits, maxReadBytes: 1e6, maxEntries: 2 })).rejects.toMatchObject({
       check: 'invalid',
     });

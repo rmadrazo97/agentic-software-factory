@@ -5,14 +5,16 @@
 // that is never passed cannot loosen anything: whatever would use it fails to resolve.
 // v0.3: `factory.lock` is one of the files; the resolve layer checks it against `factory.yaml`
 // and `packs.allow` (resolve/packs.ts), and the locked entry is `EffectiveConfig.pack`.
-import type { EffectiveConfig, Repo, SpecProblem } from '@asf/api';
+import type { EffectiveConfig, PolicySpec, Repo, SpecProblem } from '@asf/api';
+import { packPolicyRefs } from './combine.js';
 import { buildEffectiveConfig } from './effective.js';
 import { checkGuardrails } from './guardrails.js';
 import type { SpecNotice } from './problems.js';
-import { tidy } from './problems.js';
+import { notice, problem, tidy } from './problems.js';
 import { resolveTree } from './resolve.js';
 import { resolvePacks } from './resolve/packs.js';
 import { checkSubset } from './subset.js';
+import type { Tree } from './tree.js';
 import { readTree } from './tree.js';
 
 export interface ValidationReport {
@@ -29,6 +31,53 @@ export interface ValidationTarget {
   controlRepo: Repo;
 }
 
+export interface ValidationOptions {
+  /**
+   * The loaded core pack's policies by name (`loadPack`). Given: each listed `core:<name>` must be
+   * one of them, and they combine with the local policies under the floor rule (they only tighten).
+   */
+  packPolicies?: ReadonlyMap<string, PolicySpec>;
+  /**
+   * With no `packPolicies`, refuse a listed pack policy instead of noting it unchecked. The
+   * service sets this: a pack policy it has not loaded must never be silently skipped.
+   */
+  requirePackPolicies?: boolean;
+}
+
+/** The listed pack policies, looked up; a missing one is a problem (fail closed). */
+function lookUpPackPolicies(
+  tree: Tree,
+  options: ValidationOptions,
+): { specs: PolicySpec[]; problems: SpecProblem[]; notices: SpecNotice[] } {
+  const refs = packPolicyRefs(tree);
+  const out = { specs: [] as PolicySpec[], problems: [] as SpecProblem[], notices: [] as SpecNotice[] };
+  const file = tree.factory?.path ?? '.factory/factory.yaml';
+  for (const ref of refs) {
+    const spec = options.packPolicies?.get(ref.name);
+    if (spec) {
+      out.specs.push(spec);
+    } else if (options.packPolicies || options.requirePackPolicies) {
+      out.problems.push(
+        problem(
+          'resolve',
+          options.packPolicies ? 'resolve.ref-dangling' : 'resolve.pack-policy-unloaded',
+          file,
+          ref.line,
+          options.packPolicies
+            ? `the core pack has no policy core:${ref.name}`
+            : `pack policy core:${ref.name} is applied only with the loaded pack`,
+          options.packPolicies ? 'Remove it or name a policy the pack ships.' : 'Apply the configuration with its pack.',
+        ),
+      );
+    } else {
+      out.notices.push(
+        notice(file, ref.line, 'pack-policy-unchecked', `core:${ref.name} is checked when the pack is fetched`),
+      );
+    }
+  }
+  return out;
+}
+
 /**
  * Runs every layer. Parse and schema problems stop the run (later layers need typed data);
  * resolve, guardrails and subset all run so one pass reports everything they find.
@@ -36,23 +85,26 @@ export interface ValidationTarget {
 export function validateFactory(
   files: ReadonlyMap<string, Buffer | null>,
   target?: ValidationTarget,
+  options: ValidationOptions = {},
 ): ValidationReport {
   const read = readTree(files);
   if (read.problems.length > 0) {
     return { problems: tidy(read.problems), notices: tidy(read.notices), config: null };
   }
   const subset = checkSubset(read.tree);
-  const packs = resolvePacks(read.tree);
+  const packPolicies = lookUpPackPolicies(read.tree, options);
+  const packs = resolvePacks(read.tree, packPolicies.specs);
   const problems = tidy([
     ...resolveTree(read.tree),
+    ...packPolicies.problems,
     ...packs.problems,
-    ...checkGuardrails(read.tree),
+    ...checkGuardrails(read.tree, packPolicies.specs),
     ...subset.problems,
   ]);
-  const notices = tidy([...read.notices, ...packs.notices, ...subset.notices]);
+  const notices = tidy([...read.notices, ...packPolicies.notices, ...packs.notices, ...subset.notices]);
   const config =
     problems.length === 0 && target
-      ? buildEffectiveConfig(read.tree, target.commit, target.controlRepo, packs)
+      ? buildEffectiveConfig(read.tree, target.commit, target.controlRepo, { ...packs, policies: packPolicies.specs })
       : null;
   return { problems, notices, config };
 }
