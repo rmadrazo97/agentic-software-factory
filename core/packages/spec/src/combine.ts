@@ -16,6 +16,19 @@ export interface CombinedCeilings {
   maxBudgetUsd: number | null;
   /** Null: no policy sets it (no constraint). */
   models: string[] | null;
+  /** v0.5: null when no policy sets it, which allows no tool (plan-v0.5 §13 call 8). */
+  tools: string[] | null;
+  /** v0.5: the raise caps; null only when nothing sets them (the built-in default does). */
+  maxRaisedPerDay: number | null;
+  maxOpenRaised: number | null;
+}
+
+/** v0.5: `mergeTiers.autoMerge` as the report reads it; `apps: null` is every app. */
+export interface CombinedAutoMerge {
+  apps: string[] | null;
+  paths: string[] | null;
+  maxLines: number | null;
+  require: string[];
 }
 
 export interface CombinedPolicy {
@@ -23,6 +36,8 @@ export interface CombinedPolicy {
   apps: Map<string, string[] | null>;
   areas: { apps: string[] | null; paths: string[]; maxTier: Tier | null }[];
   approveMerge: { maxLines: number | null; require: string[] } | null;
+  /** v0.5: report only (`AUTO_MERGE_MODE`); null: no auto-merge tier. */
+  autoMerge: CombinedAutoMerge | null;
   ceilings: CombinedCeilings;
   deny: string[];
 }
@@ -35,17 +50,29 @@ export function policySpecOf(p: Policy): PolicySpec {
 /** Projects a combined `PolicySpec` onto the fields the guardrails and effective config read. */
 export function toCombined(spec: PolicySpec): CombinedPolicy {
   const am = spec.mergeTiers?.approveMerge;
+  const auto = spec.mergeTiers?.autoMerge;
   const c = spec.ceilings ?? {};
   return {
     apps: new Map(Object.entries(spec.apps ?? {}).map(([app, gate]) => [app, gate.triggers ?? null])),
     areas: (spec.areas ?? []).map((a) => ({ apps: a.apps ?? null, paths: [...a.paths], maxTier: a.maxTier ?? null })),
     approveMerge: am ? { maxLines: am.maxLines ?? null, require: am.require ?? [] } : null,
+    autoMerge: auto
+      ? {
+          apps: auto.apps ?? null,
+          paths: auto.paths ?? null,
+          maxLines: auto.maxLines ?? null,
+          require: auto.require ?? [],
+        }
+      : null,
     ceilings: {
       maxTurns: c.maxTurns ?? null,
       timeoutMinutes: c.timeoutMinutes ?? null,
       maxOpenPRs: c.maxOpenPRs ?? null,
       maxBudgetUsd: c.maxBudgetUsd ?? null,
       models: c.models ?? null,
+      tools: c.tools ?? null,
+      maxRaisedPerDay: c.maxRaisedPerDay ?? null,
+      maxOpenRaised: c.maxOpenRaised ?? null,
     },
     deny: spec.dataBoundaries?.deny ?? [],
   };

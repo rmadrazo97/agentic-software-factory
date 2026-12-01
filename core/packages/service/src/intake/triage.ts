@@ -15,6 +15,7 @@ import {
 } from '@asf/api';
 import { type RunStepResult, type ServiceContext, StartRefused } from '../context.js';
 import { DAY_MS, requestApp } from './common.js';
+import { mayTriage } from './raised.js';
 
 /** Wall-clock budget for one triage step (two turns, no tools), capped by the Runner's timeout. */
 export const TRIAGE_BUDGET_MS = 10 * 60 * 1000;
@@ -83,7 +84,8 @@ export async function triageNext(ctx: ServiceContext): Promise<string | null> {
   for (const item of created.reverse()) {
     // Invariant 1: only the owner's items start anything, triage included. Such an item cannot
     // be created today (request refuses); if the owner in service.yaml changed, it waits, unstarted.
-    if (item.requesterId !== ctx.config.owner.id) continue;
+    // v0.5 3.1 step 5: an agent item (no requester before accept) waits for its evidence label.
+    if (!mayTriage(item, ctx.config.owner.id)) continue;
     if (!requestApp(config, item.app).ok) continue;
     const steps = await ctx.store.listSteps({ workItemId: item.id });
     if (steps.some((s) => s.state === 'running')) continue;

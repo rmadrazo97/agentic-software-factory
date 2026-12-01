@@ -1,0 +1,86 @@
+// Agent-raised items in intake (plan-v0.5 3.1 step 5, 3.3; inv-38, 40, 41). An agent item is a
+// `work_items` row with `origin = 'agent'` and no requester until a person accepts its brief on
+// the CLI (the accepter becomes requester, once). Intake triages it only once its evidence check
+// has set `evidence`; before accept it is shown only as a `raised` row (checked, undecided,
+// public) or as a count, never by title or text: those are raised text, which is data.
+import { type RaisedItemView, UNDECIDED_ITEM_STATES, type WorkItem } from '@asf/api';
+import { needsYouRaised, type RaisedNeedsYou } from '@asf/raise';
+import type { ServiceContext } from '../context.js';
+
+/** An agent's item (an absent `origin` is a record from before v0.5: a person's). */
+export function isAgentItem(item: Pick<WorkItem, 'origin'>): boolean {
+  return item.origin === 'agent';
+}
+
+/**
+ * An agent item no person has accepted yet: no requester. Such an item has no title anyone chose
+ * to read, so no brief row, hand-over title or post carries its brief (inv-41).
+ */
+export function isUnacceptedAgentItem(item: Pick<WorkItem, 'origin' | 'requesterId'>): boolean {
+  return isAgentItem(item) && item.requesterId === null;
+}
+
+/**
+ * Whether triage may run for this item (3.1 step 5; invariant 1). A person's item: only the
+ * configured owner's. An agent item: only before accept, with its raise columns, and only once
+ * the evidence check has set the label (`checked` or `unverified`); while it is NULL the item waits.
+ */
+export function mayTriage(item: Pick<WorkItem, 'origin' | 'requesterId' | 'raise'>, ownerId: number): boolean {
+  if (!isAgentItem(item)) return item.requesterId === ownerId;
+  return item.requesterId === null && item.raise != null && item.raise.evidence !== null;
+}
+
+/**
+ * Whether the configured owner may accept this item's brief: their own item, or an agent item
+ * (its raise columns present) that nobody has accepted yet or that they accepted before.
+ */
+export function mayAccept(item: Pick<WorkItem, 'origin' | 'requesterId' | 'raise'>, ownerId: number): boolean {
+  if (!isAgentItem(item)) return item.requesterId === ownerId;
+  if (item.raise == null) return false;
+  return item.requesterId === null || item.requesterId === ownerId;
+}
+
+/**
+ * Whether an unaccepted agent item may appear in a `needsYou` row at all (inv-40): public, with
+ * checked evidence. Anything else is a count. A person's or an accepted item is not limited here.
+ */
+export function mayShowRow(item: Pick<WorkItem, 'origin' | 'requesterId' | 'raise'>): boolean {
+  if (!isUnacceptedAgentItem(item)) return true;
+  return item.raise != null && !item.raise.private && item.raise.evidence === 'checked';
+}
+
+/** The item as the raise module's renderers read it; null for a person's item or a broken row. */
+export function raisedView(item: WorkItem): RaisedItemView | null {
+  if (!isAgentItem(item) || item.raise == null) return null;
+  const r = item.raise;
+  return {
+    itemId: item.id,
+    key: item.key,
+    app: item.app,
+    raisedBy: r.raisedBy,
+    raisedRunId: r.raisedRunId,
+    private: r.private,
+    state: item.state,
+    evidence: r.evidence,
+    occurrences: r.occurrences,
+    createdAt: item.createdAt,
+    closeReason: r.closeReason,
+    closedAt: r.closedAt,
+    accepted: item.requesterId !== null,
+  };
+}
+
+/**
+ * The `raised` rows and counts of `needsYou` (§5 `actions.ts`): undecided agent items of `app`
+ * (all apps when absent), read with the item list. At most `NEEDS_YOU_RAISED_MAX` rows, most
+ * occurrences first; unverified, pending and private items are counts only.
+ */
+export async function raisedNeedsYou(ctx: Pick<ServiceContext, 'store'>, app: string | undefined): Promise<RaisedNeedsYou> {
+  const items = await ctx.store.listWorkItems({ states: UNDECIDED_ITEM_STATES, ...(app ? { app } : {}), limit: 1000 });
+  const views: RaisedItemView[] = [];
+  for (const item of items) {
+    const v = raisedView(item);
+    if (v) views.push(v);
+  }
+  return needsYouRaised(views);
+}
