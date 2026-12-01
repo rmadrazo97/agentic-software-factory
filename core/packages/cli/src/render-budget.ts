@@ -4,6 +4,7 @@
 // pull request (plan §11), never a door action: the 100% line names the line to change.
 import {
   type ActionOutput,
+  BUDGET_QUEUE_DAYS,
   type ConfigView,
   isKeyRoute,
   type MeterMode,
@@ -11,6 +12,7 @@ import {
   PROVIDER_CHECK_MAX_DAYS,
   type RunReason,
   terminalLine as line,
+  toMicros,
 } from '@asf/api';
 
 /** The one line a person changes to raise the month's cap (plan 3.3: "the notice names the line"). */
@@ -86,11 +88,18 @@ export function spendMarker(f: SpendFields): string {
 
 type Budget = NonNullable<ConfigView['budget']>;
 
-/** The month's level, by the same thresholds as the service (plan 3.3): below 80%, 80%, 100%. */
-export function monthLevel(spent: number, cap: number | null): 'under' | 'p80' | 'p100' {
+export type MonthLevel = 'under' | 'p80' | 'p100';
+
+/**
+ * The month's level for display, by the service's thresholds in exact micro-dollars (plan 3.3):
+ * below 80%, from 80%, from 100%. The service decides every start; this only labels the line.
+ */
+export function monthLevel(spent: number, cap: number | null): MonthLevel {
   if (cap === null) return 'under';
-  if (spent >= cap) return 'p100';
-  return spent * 100 >= cap * 80 ? 'p80' : 'under';
+  const s = toMicros(spent);
+  const c = toMicros(cap);
+  if (s >= c) return 'p100';
+  return s * 5n >= c * 4n ? 'p80' : 'under';
 }
 
 /** `month $212.00 of $300.00`; count mode labels the figure "reported, not counted" (3.3). */
@@ -100,7 +109,7 @@ export function renderMonth(b: Pick<Budget, 'monthSpentUsd' | 'monthlyBudgetUsd'
 }
 
 /** What the month's level means for starts (plan 3.3), fixed text; '' below 80%. */
-export function monthRule(level: 'under' | 'p80' | 'p100'): string {
+export function monthRule(level: MonthLevel): string {
   if (level === 'p80') return '80%: only person-accepted and alert work starts; the rest queues (budget)';
   if (level === 'p100') {
     return `100%: no run or step starts; to raise the cap change ${MONTHLY_CAP_LINE} by pull request`;
@@ -153,7 +162,7 @@ export function renderBudgetDigest(b: DigestBudget): string {
   return [
     `Month: ${renderMonth(b).slice('month '.length)}`,
     `budget queue ${b.queued}`,
-    `cancelled after ${14} days ${b.expired}`,
+    `cancelled after ${BUDGET_QUEUE_DAYS} days ${b.expired}`,
     `notices ${b.notices.length ? b.notices.join(', ') : 'none'}`,
   ].join(' · ');
 }
