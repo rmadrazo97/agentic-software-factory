@@ -3,7 +3,8 @@
 // rows in one transaction under `RAISE_LOCK`, so concurrent raises at a cap admit exactly the
 // remainder (inv-39); the unique indexes and triggers of the gates migration are the backstops.
 // Raised title, text and evidence stay in `run_text`: no method returns them but `pendingEvidence`
-// (the evidence, to the check), and no log row carries them (inv-41).
+// (the evidence, to the check) and `raisedTriageText` (title and text, to the item's triage step),
+// and no log row carries them (inv-41).
 import {
   type Actor,
   type AdmitRaiseInput,
@@ -61,9 +62,9 @@ const ADMIT_ATTEMPTS = 3;
 const SEPARATOR_LIKE = /^[ \t]*-{3,}.*-{3,}[ \t]*$/;
 
 /**
- * The request text an agent item's triage reads (`run_text` kind `request`): `raisedRequestText`
- * of `@asf/raise`, which the store cannot import at run time (a dev dependency). `raise.test.ts`
- * holds the two equal.
+ * The text an agent item's triage reads, built from its `raised` row (`raisedTriageText`; v0.8
+ * inv-70: no `request` row is stored): `raisedRequestText` of `@asf/raise`, which the store cannot
+ * import at run time (a dev dependency). `raise.test.ts` holds the two equal.
  */
 export function raisedRequestText(r: Pick<PreparedRaise, 'title' | 'text'>): string {
   const defuse = (s: string) =>
@@ -250,10 +251,6 @@ async function admitOnce(t: Db, i: AdmitRaiseInput): Promise<AdmitRaiseResult> {
       }
       // Text rows: the database clock bounds their life (v0.4), and a fake clock never extends it.
       const expires = `LEAST($2::timestamptz, now()) + make_interval(days => ${TEXT_TTL_DAYS})`;
-      const request = await s.query<{ id: string }>(
-        `INSERT INTO run_text (kind, body, expires_at) VALUES ('request', $1, ${expires}) RETURNING id`,
-        [raisedRequestText(i.raise), i.now],
-      );
       // Store invariant 6: the payload, one `raised` row whose id is the raiser's run (a run admits
       // one raise, and an occurrence keeps no payload), so the check finds it without a new column.
       await s.query(`INSERT INTO run_text (id, kind, body, expires_at) VALUES ($3, 'raised', $1, ${expires})`, [
@@ -263,8 +260,8 @@ async function admitOnce(t: Db, i: AdmitRaiseInput): Promise<AdmitRaiseResult> {
       ]);
       const rows = await s.query<{ id: string; key: string }>(
         `INSERT INTO work_items (app, origin, raised_by, raised_run_id, dedupe_key, private, evidence,
-                                 regression_of, request_text_id, created_at)
-         VALUES ($1, 'agent', $2, $3, $4, $5, $6, $7, $8, $9) RETURNING id, key`,
+                                 regression_of, created_at)
+         VALUES ($1, 'agent', $2, $3, $4, $5, $6, $7, $8) RETURNING id, key`,
         [
           i.raise.app,
           i.raisedBy,
@@ -273,7 +270,6 @@ async function admitOnce(t: Db, i: AdmitRaiseInput): Promise<AdmitRaiseResult> {
           i.raise.private,
           i.raise.initialEvidence,
           d.regressionOf,
-          request[0]?.id,
           i.now,
         ],
       );
@@ -341,6 +337,27 @@ export async function pendingEvidence(db: Db, limit: number): Promise<PendingEvi
     });
   }
   return out;
+}
+
+/**
+ * v0.8 (inv-70): the agent item's triage input from its unexpired `raised` row (the row's id is the
+ * raiser's run); null for any other item, an expired row or a body that does not parse.
+ */
+export async function raisedTriageText(db: Db, itemId: string): Promise<string | null> {
+  if (!isUuid(itemId)) return null;
+  const rows = await db.query(
+    `SELECT t.body FROM work_items w JOIN run_text t ON t.id = w.raised_run_id AND t.kind = 'raised'
+     WHERE w.id = $1 AND w.origin = 'agent' AND t.expires_at > now()`,
+    [itemId],
+  );
+  if (!rows[0]) return null;
+  try {
+    const p = JSON.parse(String(rows[0].body)) as { title?: unknown; text?: unknown };
+    if (typeof p.title !== 'string' || typeof p.text !== 'string') return null;
+    return raisedRequestText({ title: p.title, text: p.text });
+  } catch {
+    return null;
+  }
 }
 
 function parseEvidence(body: unknown): PendingEvidence['evidence'] | null {

@@ -101,10 +101,10 @@ export function isAcceptableRoute(route: ItemRoute | null | undefined): boolean 
 /**
  * `run_text` kinds. v0.3: `question` (a parked run's questions, one row, masked JSON),
  * `answer` (the requester's answers, one row, masked JSON; reaches the next `spec` step only
- * through `get_step_input`), `onboard_report` (the masked `OnboardReport`).
+ * through `get_step_input`), `onboard_report` (the masked `OnboardReport`). v0.8 (inv-70,
+ * decision 56's end): `request` is gone; an item's words live in the tracker.
  */
 export const RUN_TEXT_KINDS = [
-  'request',
   'brief',
   'report',
   'review_brief',

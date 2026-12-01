@@ -168,6 +168,14 @@ function checkPutItemRef(i: PutItemRef): void {
   if (i.eventKind !== null && (i.requester !== null || i.gated)) {
     throw new StoreInputError('item', 'an event item has no requester and is not gated');
   }
+  const forgeId = i.requesterId ?? null;
+  if (forgeId !== null && !(Number.isSafeInteger(forgeId) && forgeId > 0)) {
+    throw new StoreInputError('item', 'a requester forge ID is a positive integer');
+  }
+  // A door's item names its person; a polled (gated) or event item has none until a member accepts.
+  if (forgeId !== null && (i.gated || i.eventKind !== null || i.requester === null)) {
+    throw new StoreInputError('item', "only a door's item, with its opaque requester, has a forge requester");
+  }
 }
 
 /**
@@ -188,9 +196,9 @@ export async function putItemRef(db: Db, i: PutItemRef): Promise<{ ref: ItemRef;
       throw new StoreConflictError('state', 'the key or the tracker ID is held by another item');
     }
     const inserted = await t.query(
-      `INSERT INTO work_items (key, app, tracker_id, gated, event_kind, requester)
-       VALUES ($1, $2, $3, $4, $5, $6) ON CONFLICT DO NOTHING RETURNING ${REF_COLUMNS}`,
-      [i.key, i.app, i.trackerId, i.gated, i.eventKind, i.requester],
+      `INSERT INTO work_items (key, app, tracker_id, gated, event_kind, requester, requester_id)
+       VALUES ($1, $2, $3, $4, $5, $6, $7) ON CONFLICT DO NOTHING RETURNING ${REF_COLUMNS}`,
+      [i.key, i.app, i.trackerId, i.gated, i.eventKind, i.requester, i.requesterId ?? null],
     );
     if (inserted[0]) {
       const ref = toItemRef(inserted[0]);

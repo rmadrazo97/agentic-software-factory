@@ -55,10 +55,12 @@ function strOrNull(v: unknown): string | null {
 
 // v0.5 (migration 20261204000000000_gates, V5-0): origin and the raise columns.
 // v0.8 (migration 20261207000000000_launch, V8-1): the tracker ID, the gate, the event kind, the opaque requester.
+// v0.8 (migration 20261207000000002_request_text_out, V8-14; inv-70): no login and no request text;
+// an onboarding item's repository.
 export const ITEM_COLUMNS =
-  'id, key, app, requester_id, requester_login, state, route, request_text_id, reason, parent_id, created_at, updated_at, ' +
+  'id, key, app, requester_id, state, route, reason, parent_id, created_at, updated_at, ' +
   'origin, raised_by, raised_run_id, private, evidence, occurrences, close_reason, closed_at, regression_of, ' +
-  'tracker_id, gated, event_kind, requester';
+  'tracker_id, gated, event_kind, requester, onboard_repo';
 
 /**
  * v0.8's item columns, each present only when set (api: "Absent: read as null/false"), so a record
@@ -80,6 +82,13 @@ function launchItemFields(r: Row): Pick<WorkItem, 'trackerId' | 'gated' | 'event
   };
 }
 
+/** `onboard_repo` (`<owner>/<name>`), present only on an onboarding item that names one. */
+function onboardRepoField(r: Row): Pick<WorkItem, 'onboardRepo'> {
+  if (typeof r.onboard_repo !== 'string') return {};
+  const [owner, name] = r.onboard_repo.split('/');
+  return owner && name ? { onboardRepo: { owner, name } } : {};
+}
+
 export function toWorkItem(r: Row): WorkItem {
   return {
     id: str(r.id),
@@ -87,11 +96,9 @@ export function toWorkItem(r: Row): WorkItem {
     app: str(r.app),
     // v0.5: null on an agent item until a person accepts it.
     requesterId: numOrNull(r.requester_id),
-    requesterLogin: strOrNull(r.requester_login),
     state: r.state as WorkItem['state'],
     route: (r.route ?? null) as WorkItem['route'],
-    // Null once the text row has expired (ON DELETE SET NULL).
-    requestTextId: strOrNull(r.request_text_id),
+    ...onboardRepoField(r),
     reason: (r.reason ?? null) as WorkItem['reason'],
     // v0.3 (migration 20261202000000000_full_line): a Program child's parent item.
     parentId: strOrNull(r.parent_id),

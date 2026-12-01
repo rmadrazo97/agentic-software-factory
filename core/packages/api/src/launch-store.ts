@@ -34,6 +34,12 @@ export interface PutItemRef {
   gated: boolean;
   eventKind: EventKind | null;
   requester: string | null;
+  /**
+   * v0.8 (V8-14): the forge ID of the person a door created the item for (the configured owner),
+   * kept as v0.1's items kept it so every requester check reads one field. Absent or null: a polled
+   * item, an event item. Only a new row takes it; a gated item never has one.
+   */
+  requesterId?: number | null;
   actor: Actor;
 }
 

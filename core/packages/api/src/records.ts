@@ -33,17 +33,21 @@ export interface WorkItem {
   key: string;
   app: string;
   /**
-   * The requester's forge ID and login. v0.5 §3.1 step 4: null for an agent-raised item until a
-   * person accepts it (the accepter becomes requester, once; the database refuses any other change).
-   * Every person's item has both.
+   * The requester's forge ID. v0.5 §3.1 step 4: null for an agent-raised item until a person
+   * accepts it (the accepter becomes requester, once; the database refuses any other change).
+   * v0.8 (inv-70): the login and the request text are gone (decision 56's end); the item's words
+   * live in the tracker, and a polled item has none until a member accepts it.
    */
   requesterId: number | null;
-  requesterLogin: string | null;
   state: ItemState;
   /** Triage's route, or (v0.3) the service's `onboard`; null before triage ends. */
   route: ItemRoute | null;
-  /** `run_text` row holding the masked request text; null once that text has expired. */
-  requestTextId: string | null;
+  /**
+   * v0.8 (inv-70): an onboarding item's repository (`work_items.onboard_repo`), set when the item
+   * is created and never after; null on every other item. It replaces the request text that held
+   * the repository URL. Absent: a record built before v0.8 (read as null).
+   */
+  onboardRepo?: Repo | null;
   /**
    * Why the item ended: set by every move into `failed` or `cancelled`, null otherwise. A failed
    * triage has no run, so this is where its reason lives (`status`, `needs-you`).
@@ -65,8 +69,8 @@ export interface WorkItem {
   /** v0.8 §6 (3.6): the event kind of an `sre` item, null otherwise. Absent: null. */
   eventKind?: EventKind | null;
   /**
-   * v0.8 §6 (3.5): the requester as an opaque ID (`person_ids.opaque_id`), replacing
-   * `requesterId`/`requesterLogin` once V8-14's migration drops them. Null for an event item, an
+   * v0.8 §6 (3.5): the requester as an opaque ID (`person_ids.opaque_id`); `requesterLogin` is
+   * gone (V8-14) and `requesterId` stays until the forge IDs leave the store. Null for an event item, an
    * undecided agent item, or after `forgetPerson`. Absent: a record built before v0.8.
    */
   requester?: string | null;

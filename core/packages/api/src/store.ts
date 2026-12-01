@@ -312,9 +312,10 @@ export interface DeniedDigest {
  * 5. **One-way flags.** `origin` never changes; `private` never goes true to false; the requester,
  *    once set (at accept), never changes (database trigger).
  * 6. **Text stays inside.** Title, text and evidence are stored as one `run_text` row of kind
- *    `raised` (`{title, text, evidence}` JSON, masked) against the raiser's run; the item's request
- *    text for triage is `raisedRequestText(prepared)` (kind `request`). No method here returns them
- *    except `pendingEvidence` (the evidence, to the check).
+ *    `raised` (`{title, text, evidence}` JSON, masked) against the raiser's run. No method here
+ *    returns them except `pendingEvidence` (the evidence, to the check) and `raisedTriageText`
+ *    (`raisedRequestText` of the title and text, to the item's triage step). v0.8 (inv-70): no
+ *    `request` text row is written; the `raised` row is the item's only text and expires as before.
  * 7. **State moves log as usual.** `closeRaised` and `expireRaised` move the item to `cancelled` with
  *    its `item.transition` row and a `raise.closed {reason}` row in the same transaction.
  */
@@ -324,6 +325,11 @@ export interface RaiseStore {
   pendingEvidence(limit: number): Promise<PendingEvidence[]>;
   /** A check was cut short (pause, kill, the reaper): `evidence_tries + 1`, returned. Refuses a set label. */
   evidenceInterrupted(itemId: string): Promise<{ tries: number }>;
+  /**
+   * v0.8 (inv-70): an agent item's triage input, `raisedRequestText` of its `raised` row's title and
+   * text; null when the item is not an agent item or the row has expired (triage then fails `expired`).
+   */
+  raisedTriageText(itemId: string): Promise<string | null>;
   /** Sets the label once; writes `evidence.checked {kind, result}` (kind `none` when there was no evidence). */
   setEvidence(itemId: string, state: EvidenceState): Promise<void>;
   /**
@@ -359,18 +365,8 @@ export interface AutoMergeReportRecord {
 
 export interface StoreQueries extends RaiseStore, LaunchStore {
   // ---- work items ----
-  /**
-   * Creates an item in `created` with a new key (`ASF-<n>`, from a sequence), stores the masked
-   * request text in `run_text` (kind `request`), and logs `item.created`.
-   */
-  createWorkItem(i: {
-    app: string;
-    requesterId: number;
-    requesterLogin: string;
-    maskedRequestText: string;
-    textExpiresAt: Date;
-    actor: Actor;
-  }): Promise<WorkItem>;
+  // v0.8 (inv-70, decision 56's end): no method creates a person's item from text. A door's
+  // `request` creates the tracker item and records it with `putItemRef` (`LaunchStore`).
   getWorkItem(id: string): Promise<WorkItem | null>;
   getWorkItemByKey(key: string): Promise<WorkItem | null>;
   /** Newest first. */
@@ -399,9 +395,9 @@ export interface StoreQueries extends RaiseStore, LaunchStore {
    * `accepted`, creates the run (`queued`), moves the item `triaged → queued`, logs
    * `brief.accepted`, `run.created` and both transitions. One transaction. At most one accepted
    * brief per item. v0.2: `run.created` carries `startFrom` and `sessionPr` (see `RunStart`).
-   * v0.5 §3.1 step 5: on an agent item with no requester yet, the acceptor becomes the requester in
-   * the same transaction (`requester_id = acceptedBy`, `requester_login = acceptorLogin`, which is
-   * then required: a `StoreInputError` without it). An item that has a requester keeps it.
+   * v0.5 §3.1 step 5: on an item with no requester yet (an agent item, a polled tracker item), the
+   * acceptor becomes the requester in the same transaction (`requester_id = acceptedBy`, and the
+   * opaque `requester` when the acceptor has a link row). An item that has a requester keeps it.
    */
   acceptBrief(
     i: {
@@ -409,8 +405,6 @@ export interface StoreQueries extends RaiseStore, LaunchStore {
       version: number;
       sha256: string;
       acceptedBy: number;
-      /** v0.5: the acceptor's forge login, written as `requester_login` of an agent item (see above). */
-      acceptorLogin?: string;
       at: Date;
       run: Omit<NewRun, 'briefId' | 'trigger'>;
       actor: Actor;
@@ -643,19 +637,17 @@ export interface StoreQueries extends RaiseStore, LaunchStore {
   }): Promise<Run>;
   /**
    * `onboard` (§3.4 step 1): creates an item for app `name` (not yet in `factory.yaml`) in
-   * `triaged`, route `onboard`, with the canonical repo URL (`https://github.com/<owner>/<name>`)
-   * as its request text (the onboarding run reads its repo back from there) and `brief` as draft
-   * version 1. Logs `item.created`, `brief.drafted` and the transition. One transaction.
+   * `triaged`, route `onboard`, with its repository in `onboard_repo` (the onboarding run reads it
+   * back from there; v0.8 inv-70: no request text) and `brief` as draft version 1. Logs
+   * `item.created`, `brief.drafted` and the transition. One transaction.
    */
   createOnboardItem(i: {
     app: string;
-    repoUrl: string;
+    repo: Repo;
     requesterId: number;
-    requesterLogin: string;
     brief: BriefBody;
     sha256: string;
     expiresAt: Date;
-    textExpiresAt: Date;
     actor: Actor;
   }): Promise<{ item: WorkItem; brief: Brief }>;
   /**

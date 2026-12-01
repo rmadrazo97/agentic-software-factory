@@ -14,43 +14,6 @@ export function asList<T>(v: T | readonly T[]): readonly T[] {
   return Array.isArray(v) ? (v as readonly T[]) : [v as T];
 }
 
-export async function createWorkItem(
-  db: Db,
-  i: {
-    app: string;
-    requesterId: number;
-    requesterLogin: string;
-    maskedRequestText: string;
-    textExpiresAt: Date;
-    actor: Actor;
-  },
-): Promise<WorkItem> {
-  return db.atomic(async (t) => {
-    const text = await t.query<{ id: string }>(
-      `INSERT INTO run_text (kind, body, expires_at) VALUES ('request', $1, $2) RETURNING id`,
-      [i.maskedRequestText, i.textExpiresAt],
-    );
-    const rows = await t.query(
-      // v0.8 (V8-1): the opaque requester too, when the person already has a link row (never made here).
-      `INSERT INTO work_items (app, requester_id, requester_login, request_text_id, requester)
-       VALUES ($1, $2, $3, $4, (SELECT opaque_id FROM person_ids WHERE forge_id = $2)) RETURNING ${ITEM_COLUMNS}`,
-      [i.app, i.requesterId, i.requesterLogin, text[0]?.id],
-    );
-    const item = toWorkItem(rows[0] ?? {});
-    await appendLog(t, {
-      event: 'item.created',
-      data: { key: item.key, app: item.app, requesterId: await personRef(t, i.requesterId) },
-      workItemId: item.id,
-      runId: null,
-      stepId: null,
-      decision: 'ok',
-      reason: null,
-      actor: i.actor,
-    });
-    return item;
-  });
-}
-
 export async function getWorkItem(db: Db, id: string): Promise<WorkItem | null> {
   if (!isUuid(id)) return null;
   const rows = await db.query(`SELECT ${ITEM_COLUMNS} FROM work_items WHERE id = $1`, [id]);

@@ -17,7 +17,6 @@ import * as takeover from './takeover.js';
 /** Binds every query of the port to one executor (the pool, or a transaction). */
 export function bindQueries(db: Db): StoreQueries {
   return {
-    createWorkItem: (i) => items.createWorkItem(db, i),
     getWorkItem: (id) => items.getWorkItem(db, id),
     getWorkItemByKey: (key) => items.getWorkItemByKey(db, key),
     listWorkItems: (f) => items.listWorkItems(db, f),
@@ -98,6 +97,7 @@ export function bindQueries(db: Db): StoreQueries {
     // v0.5 (plan-v0.5 §3.1 to §3.3, 3.6): raise and the auto-merge report.
     admitRaise: (i) => raise.admitRaise(db, i),
     pendingEvidence: (limit) => raise.pendingEvidence(db, limit),
+    raisedTriageText: (itemId) => raise.raisedTriageText(db, itemId),
     evidenceInterrupted: (itemId) => raise.evidenceInterrupted(db, itemId),
     setEvidence: (itemId, state) => raise.setEvidence(db, itemId, state),
     closeRaised: (i) => raise.closeRaised(db, i),

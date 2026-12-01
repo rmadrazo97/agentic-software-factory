@@ -121,15 +121,32 @@ export function newRun(item: WorkItem, n = 1): Omit<NewRun, 'briefId' | 'trigger
   };
 }
 
-export async function createItem(store: Pick<Store, 'createWorkItem'>, app = 'my-app'): Promise<WorkItem> {
-  return store.createWorkItem({
+let doorItems = 0;
+
+/**
+ * v0.8 (inv-70): a door's item, as `request` records it after the tracker made it: key, tracker
+ * ID, app and requester, no text. Keys are `GH-<n>`, unique in this process.
+ */
+export async function createItem(
+  store: Pick<Store, 'putItemRef' | 'personId' | 'getWorkItem'>,
+  app = 'my-app',
+): Promise<WorkItem> {
+  doorItems += 1;
+  const n = doorItems;
+  const requester = (await store.personId(OWNER)).id;
+  const { ref } = await store.putItemRef({
+    key: `GH-${n}`,
+    trackerId: `issue-${n}`,
     app,
+    gated: false,
+    eventKind: null,
+    requester,
     requesterId: OWNER,
-    requesterLogin: 'octo-owner',
-    maskedRequestText: 'please add a health endpoint',
-    textExpiresAt: new Date(Date.now() + 30 * DAY),
     actor: ACTOR,
   });
+  const item = await store.getWorkItem(ref.workItemId);
+  if (!item) throw new Error('createItem: the item was not stored');
+  return item;
 }
 
 /** An item through triage and accept: a queued run. */

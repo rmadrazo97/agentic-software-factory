@@ -12,6 +12,8 @@ import {
   DraftBriefSchema,
   MAX_ATTEMPTS,
   OnboardRepoUrlSchema,
+  type Repo,
+  RepoSchema,
   type Run,
   type RunStep,
   ShaSchema,
@@ -367,18 +369,18 @@ async function insertItem(
   i: {
     app: string;
     requesterId: number;
-    requesterLogin: string;
     route: string;
-    textId: string | null;
+    /** v0.8 (inv-70): an onboarding item's repository, `<owner>/<name>`; no request text. */
+    onboardRepo: string | null;
     parentId: string | null;
     actor: Actor;
   },
 ): Promise<WorkItem> {
   const rows = await db.query(
     // v0.8 (V8-1): the opaque requester too, when the person already has a link row (never made here).
-    `INSERT INTO work_items (app, requester_id, requester_login, route, request_text_id, parent_id, requester)
-     VALUES ($1, $2, $3, $4, $5, $6, (SELECT opaque_id FROM person_ids WHERE forge_id = $2)) RETURNING ${ITEM_COLUMNS}`,
-    [i.app, i.requesterId, i.requesterLogin, i.route, i.textId, i.parentId],
+    `INSERT INTO work_items (app, requester_id, route, onboard_repo, parent_id, requester)
+     VALUES ($1, $2, $3, $4, $5, (SELECT opaque_id FROM person_ids WHERE forge_id = $2)) RETURNING ${ITEM_COLUMNS}`,
+    [i.app, i.requesterId, i.route, i.onboardRepo, i.parentId],
   );
   const item = toWorkItem(rows[0] ?? {});
   await appendLog(db, {
@@ -398,19 +400,19 @@ export async function createOnboardItem(
   db: Db,
   i: {
     app: string;
-    repoUrl: string;
+    repo: Repo;
     requesterId: number;
-    requesterLogin: string;
     brief: BriefBody;
     sha256: string;
     expiresAt: Date;
-    textExpiresAt: Date;
     actor: Actor;
   },
 ): Promise<{ item: WorkItem; brief: Brief }> {
   if (!AppNameSchema.safeParse(i.app).success) throw new StoreInputError('run', 'app must be an app name');
-  if (!OnboardRepoUrlSchema.safeParse(i.repoUrl).success) {
-    throw new StoreInputError('run', 'repoUrl must be https://github.com/<owner>/<name>');
+  // The repository is an identifier (`onboard_repo`), checked as the onboarding URL was.
+  const repo = RepoSchema.safeParse(i.repo);
+  if (!repo.success || !OnboardRepoUrlSchema.safeParse(`https://github.com/${repo.data.owner}/${repo.data.name}`).success) {
+    throw new StoreInputError('run', 'repo must be a GitHub owner and name');
   }
   const body = parseBody(BriefBodySchema, i.brief, i.sha256);
   if (body.route !== 'onboard') throw new StoreInputError('brief', 'an onboarding brief has route onboard');
@@ -422,16 +424,11 @@ export async function createOnboardItem(
       [i.app, TERMINAL_ITEM_STATES],
     );
     if (open[0]) throw new StoreConflictError('unique', 'an onboarding of this app is open');
-    const text = await t.query<{ id: string }>(
-      `INSERT INTO run_text (kind, body, expires_at) VALUES ('request', $1, $2) RETURNING id`,
-      [i.repoUrl, i.textExpiresAt],
-    );
     const created = await insertItem(t, {
       app: i.app,
       requesterId: i.requesterId,
-      requesterLogin: i.requesterLogin,
       route: 'onboard',
-      textId: text[0]?.id ?? null,
+      onboardRepo: `${repo.data.owner}/${repo.data.name}`,
       parentId: null,
       actor: i.actor,
     });
@@ -470,9 +467,8 @@ export async function createChildItems(
     if (existing.length > 0) return existing.map(toWorkItem);
     if (parent.route !== 'program') throw new StoreConflictError('state', 'only a Program item has children');
     // v0.5: an agent item has no requester until accepted; a child needs its parent's (V5-0).
-    const { requesterId, requesterLogin } = parent;
-    if (requesterId === null || requesterLogin === null)
-      throw new StoreConflictError('state', 'the parent has no requester');
+    const { requesterId } = parent;
+    if (requesterId === null) throw new StoreConflictError('state', 'the parent has no requester');
 
     const children: WorkItem[] = [];
     for (const c of bodies) {
@@ -480,9 +476,8 @@ export async function createChildItems(
       const created = await insertItem(t, {
         app: parent.app,
         requesterId,
-        requesterLogin,
         route: 'brief',
-        textId: null,
+        onboardRepo: null,
         parentId: parent.id,
         actor: i.actor,
       });
