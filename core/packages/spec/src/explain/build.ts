@@ -10,9 +10,9 @@ import { CORE_PACK_ALIAS } from '../core-pack.js';
 import type { Agent } from '../generated/agent.js';
 import type { Factory, Lane, Runner } from '../generated/factory.js';
 import type { FactoryLock } from '../generated/lock.js';
-import type { ModelMap } from '../generated/models.js';
 import type { Pack } from '../generated/pack.js';
 import type { Policy } from '../generated/policy.js';
+import type { ModelMapV07 } from '../model-route.js';
 import type { PackResolution } from '../resolve/packs.js';
 import { resolvePacks } from '../resolve/packs.js';
 import { effectiveSandbox } from '../sandbox.js';
@@ -57,8 +57,9 @@ function addRunnerRows(
   rows.add(`${prefix}.model`, runner.model, at('model'), boundOf(policy, 'models'));
   const limits = runner.limits ?? {};
   rows.add(`${prefix}.maxTurns`, limits.maxTurns, at('limits', 'maxTurns'), boundOf(policy, 'maxTurns'));
+  // v0.7: `EffectiveRunner.limits.maxBudgetUsd` (the api nests it under `limits`).
   rows.add(
-    `${prefix}.maxBudgetUsd`,
+    `${prefix}.limits.maxBudgetUsd`,
     limits.maxBudgetUsd,
     at('limits', 'maxBudgetUsd'),
     boundOf(policy, 'maxBudgetUsd'),
@@ -242,11 +243,16 @@ function addPackRows(rows: RowList, tree: Tree, f: ManifestFile, resolved: PackR
 }
 
 function addModelRows(rows: RowList, m: ManifestFile): void {
-  const map = m.parsed.value as ModelMap;
+  const map = m.parsed.value as ModelMapV07;
   rows.add('models.provider', map.provider, fileOrigin(m, ['provider']));
   rows.add('models.plan', map.plan, fileOrigin(m, ['plan']));
   for (const [tier, id] of Object.entries(map.tiers))
     rows.add(`models.tiers.${tier}`, id, fileOrigin(m, ['tiers', tier]));
+  // v0.7: as written (the effective map leaves both out with plan: seat).
+  for (const [id, row] of Object.entries(map.prices ?? {})) {
+    for (const [k, v] of Object.entries(row)) rows.add(`models.prices.${id}.${k}`, v, fileOrigin(m, ['prices', id, k]));
+  }
+  rows.add('models.monthlyBudgetUsd', map.monthlyBudgetUsd, fileOrigin(m, ['monthlyBudgetUsd']));
 }
 
 function factoryTreeRows(tree: Tree, o: BuildOptions): RowList {

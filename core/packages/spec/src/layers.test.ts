@@ -254,20 +254,7 @@ const REFUSED: [string, Edit, string][] = [
     },
     'one runner',
   ],
-  [
-    'limits.maxBudgetUsd',
-    (d) => {
-      d.factory.spec.runners.default.limits = { maxTurns: 60, timeoutMinutes: 45, maxBudgetUsd: 5 };
-    },
-    'no dollar count',
-  ],
-  [
-    'ceilings.maxBudgetUsd',
-    (d) => {
-      d.policy.spec.ceilings = { ...d.policy.spec.ceilings, maxBudgetUsd: 5 };
-    },
-    'no dollar count',
-  ],
+  // v0.7: limits.maxBudgetUsd and ceilings.maxBudgetUsd are enforced (budget.test.ts).
   [
     'ceilings.tools beyond raise',
     (d) => void Object.assign(d.policy.spec.ceilings ?? {}, { tools: ['raise', 'github'] }),
@@ -427,7 +414,7 @@ const REFUSED: [string, Edit, string][] = [
     (d) => {
       d.models.plan = 'api-key';
     },
-    'only seat',
+    'the plans are api and seat',
   ],
 ];
 
@@ -767,7 +754,7 @@ describe('effective configuration', () => {
       }),
     ).problems;
     expect(p && formatSpecProblem(p)).toMatch(
-      /^\.factory\/models\.yaml:\d+ unsupported-in-v0\.1 'plan': .+ Set plan: seat\.$/,
+      /^\.factory\/models\.yaml:\d+ unsupported-in-v0\.1 'plan': .+ Set plan: api, with prices and monthlyBudgetUsd\.$/,
     );
   });
 

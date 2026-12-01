@@ -4,6 +4,8 @@ import {
   type ActionName,
   ApiError,
   AppNameSchema,
+  KEY_ROUTES,
+  type KeyRouteName,
   NO_ACCEPTED_BRIEF_RULE,
   PERSON_CLOSE_REASONS,
   type PersonCloseReason,
@@ -18,6 +20,7 @@ import { Command, CommanderError, InvalidArgumentError } from 'commander';
 import { ZodError } from 'zod';
 import { acceptCommand, assertTypedKeyPossible, requestCommand } from './commands/accept.js';
 import { answerCommand, RECOMMENDED_FLAG } from './commands/answer.js';
+import { credentialCheckCommand } from './commands/credential.js';
 import {
   closeCommand,
   configCommand,
@@ -85,6 +88,12 @@ function parseCommit(v: string): string {
 function parseAppName(v: string): string {
   if (!AppNameSchema.safeParse(v).success) throw new InvalidArgumentError('letters, digits, ".", "_" or "-"');
   return v;
+}
+
+/** `credential check --route`: a key route (plan-v0.7 3.1). */
+function parseKeyRoute(v: string): KeyRouteName {
+  if ((KEY_ROUTES as readonly string[]).includes(v)) return v as KeyRouteName;
+  throw new InvalidArgumentError(`one of ${KEY_ROUTES.join(', ')}`);
 }
 
 function parseMinutes(v: string): number {
@@ -316,6 +325,22 @@ export function buildProgram(deps: CliDeps, setResult: (code: ExitCode) => void)
     .description('Validate .factory/ (or a pack) with the service’s own code (exit 0 valid, 1 refused)')
     .argument('[path]', 'a repo root holding .factory/, the .factory folder, or a pack folder', '.')
     .action(run(async (path: string) => validateCommand(deps, path)));
+
+  const credential = program
+    .command('credential')
+    .description('The model key held for the run proxy (local; never prints the key)');
+  credential
+    .command('check')
+    .description(
+      'Check the model key file on this host: 0600, yours, and the route’s API-key form. Prints only a pass or the refusal',
+    )
+    .option('--file <path>', 'the key file (default: deploy.modelKey.file in service.yaml)')
+    .option('--route <route>', `the key route: ${KEY_ROUTES.join(' or ')}`, parseKeyRoute, 'anthropic-api')
+    .action(
+      run(async (o: { file?: string; route: KeyRouteName }) =>
+        credentialCheckCommand(deps, o.file === undefined ? { route: o.route } : { file: o.file, route: o.route }),
+      ),
+    );
 
   program
     .command('explain')

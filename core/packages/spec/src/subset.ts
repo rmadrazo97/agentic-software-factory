@@ -2,11 +2,15 @@
 // ignores (inert) and (v0.5) what it reads for a report only (`report-only`), and requires what v0.1 needs but the full spec leaves optional
 // (`required-in-v0.1`). Driven by the subset table; a leaf with no row is refused (fail closed).
 import type { SpecProblem } from '@asf/api';
+import { isKeyRoute } from '@asf/api';
 import type { Factory } from './generated/factory.js';
 import type { Policy } from './generated/policy.js';
+import { policiesInForce } from './combine.js';
+import type { ModelMapV07 } from './model-route.js';
+import { modelIdProblem, routeOfMap, TIER_UNPRICED_RULE } from './model-route.js';
 import type { DocPath } from './parse.js';
 import type { SpecNotice } from './problems.js';
-import { notice, problem, REQUIRED_RULE, UNSUPPORTED_RULE } from './problems.js';
+import { notice, problem, quote, REQUIRED_RULE, UNSUPPORTED_RULE } from './problems.js';
 import { walkDocument } from './schema-walk.js';
 import { laneKind, subsetRow, V01_POLICY } from './subset-table.js';
 import type { ManifestFile, Tree } from './tree.js';
@@ -20,7 +24,7 @@ function label(f: ManifestFile, docPath: DocPath): string {
   return docPath.length === 0 ? f.path : `'${docPath.join('.')}'`;
 }
 
-function walkFile(f: ManifestFile, factory: Factory | null, out: SubsetFindings): void {
+function walkFile(f: ManifestFile, factory: Factory | null, models: ModelMapV07 | null, out: SubsetFindings): void {
   walkDocument(f.kind, f.parsed.value, (n) => {
     const row = subsetRow(n.schemaPath);
     if (!row) {
@@ -37,12 +41,12 @@ function walkFile(f: ManifestFile, factory: Factory | null, out: SubsetFindings)
       );
       return false;
     }
-    const narrowed = row.narrow?.({ value: n.value, keys: n.keys, docPath: n.docPath, factory }) ?? null;
+    const narrowed = row.narrow?.({ value: n.value, keys: n.keys, docPath: n.docPath, factory, models }) ?? null;
     if (narrowed && 'refuse' in narrowed) {
       out.problems.push(
         problem(
           'subset',
-          UNSUPPORTED_RULE,
+          narrowed.rule ?? UNSUPPORTED_RULE,
           f.path,
           f.parsed.locate([...n.docPath, ...(narrowed.at ?? [])]),
           `${label(f, n.docPath)}: ${narrowed.refuse}`,
@@ -94,8 +98,70 @@ function required(f: ManifestFile | string, path: DocPath, message: string, fix:
   return problem('subset', REQUIRED_RULE, f.path, f.parsed.locate(path), message, fix);
 }
 
-function requirements(tree: Tree): SpecProblem[] {
+/**
+ * v0.7 (plan-v0.7 3.1 to 3.4): what a key route needs before anything starts on it. The model map:
+ * `prices`, `monthlyBudgetUsd`, a price row for every tier's model (inv-61). The factory: the
+ * default runner's `limits.maxBudgetUsd` and a local policy's `ceilings.maxBudgetUsd` (a pack
+ * policy cannot create one). On `seat` nothing here applies (until V7-11 removes it).
+ */
+function keyRouteRequirements(tree: Tree): SpecProblem[] {
+  const m = tree.models;
+  const map = (m?.parsed.value as ModelMapV07 | undefined) ?? null;
+  const route = routeOfMap(map);
+  if (!m || !map || route === null || !isKeyRoute(route)) return [];
   const out: SpecProblem[] = [];
+  const onKey = `route ${route}`;
+  if (map.prices === undefined) {
+    out.push(
+      required(m, [], `the model map needs prices on ${onKey}`, 'Add prices: <model ID>: { input, output, cacheRead, cacheWrite, maxCallUsd }.'),
+    );
+  } else {
+    for (const [tier, id] of Object.entries(map.tiers)) {
+      if (modelIdProblem(map.provider, id) !== null || Object.hasOwn(map.prices, id)) continue; // the tier row says why
+      out.push(
+        problem(
+          'subset',
+          TIER_UNPRICED_RULE,
+          m.path,
+          m.parsed.locate(['tiers', tier]),
+          `tier ${quote(tier)} uses ${quote(id)}, which has no price row: a tier with no price starts no run`,
+          `Add prices.${id} with the provider's price.`,
+        ),
+      );
+    }
+  }
+  if (map.monthlyBudgetUsd === undefined) {
+    out.push(required(m, [], `the model map needs monthlyBudgetUsd on ${onKey}`, 'Add monthlyBudgetUsd: the monthly cap in USD.'));
+  }
+  const f = tree.factory;
+  if (f && (f.parsed.value as Factory).spec.runners.default?.limits?.maxBudgetUsd === undefined) {
+    out.push(
+      required(
+        f,
+        ['spec', 'runners', 'default'],
+        `runners.default.limits.maxBudgetUsd is required on ${onKey}: a run with no dollar cap does not start`,
+        'Set limits.maxBudgetUsd on the default runner.',
+      ),
+    );
+  }
+  const local = policiesInForce(tree);
+  if (f && local.length > 0 && !local.some((p) => (p.parsed.value as Policy).spec.ceilings?.maxBudgetUsd !== undefined)) {
+    const first = local[0] as ManifestFile;
+    const ceilings = (first.parsed.value as Policy).spec.ceilings;
+    out.push(
+      required(
+        first,
+        ceilings ? ['spec', 'ceilings'] : ['spec'],
+        `ceilings.maxBudgetUsd is required on ${onKey}: with no ceiling no run starts, and a pack policy cannot set one`,
+        'Set ceilings.maxBudgetUsd in the local policy.',
+      ),
+    );
+  }
+  return out;
+}
+
+function requirements(tree: Tree): SpecProblem[] {
+  const out: SpecProblem[] = [...keyRouteRequirements(tree)];
   if (!tree.models) {
     out.push(
       required(
@@ -201,12 +267,13 @@ export function checkSubset(tree: Tree): SubsetFindings {
   if (tree.mode === 'pack') {
     // A pack repo: its manifest and its policies (v0.3 applies the core pack's policies). Its
     // agents and skills are read by loadPack, which holds them to the CorePack layout.
-    if (tree.pack) walkFile(tree.pack, null, out);
-    for (const p of tree.policies.values()) walkFile(p, null, out);
+    if (tree.pack) walkFile(tree.pack, null, null, out);
+    for (const p of tree.policies.values()) walkFile(p, null, null, out);
     return out;
   }
   const factory = (tree.factory?.parsed.value as Factory | undefined) ?? null;
-  for (const m of tree.manifests) walkFile(m, factory, out);
+  const models = (tree.models?.parsed.value as ModelMapV07 | undefined) ?? null;
+  for (const m of tree.manifests) walkFile(m, factory, models, out);
   for (const skill of tree.skills.values()) {
     out.problems.push(
       problem(

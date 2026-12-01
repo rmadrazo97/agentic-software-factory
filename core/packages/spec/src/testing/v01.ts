@@ -1,14 +1,15 @@
 // Test helper: the three v0.1 files of plan §9 as objects, to mutate per test and serialise.
 import { stringify } from 'yaml';
 import type { Factory } from '../generated/factory.js';
-import type { ModelMap } from '../generated/models.js';
 import type { Policy } from '../generated/policy.js';
+import type { ModelMapV07 } from '../model-route.js';
 import { filesOf } from './tree-files.js';
 
 export interface V01Docs {
   factory: Factory;
   policy: Policy;
-  models: ModelMap;
+  /** v0.7: with the model map's `prices` and `monthlyBudgetUsd` (request V7-2 §1). */
+  models: ModelMapV07;
 }
 
 export function v01Docs(): V01Docs {

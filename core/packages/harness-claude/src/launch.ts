@@ -3,7 +3,15 @@
 // arrives through `get_step_input`, and the MCP token sits only in the 0600 MCP config file.
 // v0.6 §3.4 (inv-51): `LaunchInput.harnessHost` picks the step table. `seat-box` (candidate A):
 // an empty `--tools` allow-list and `factory` MCP tool IDs only; the plan is otherwise the same.
-import { HARNESS_DIR_FROM_CWD, type LaunchInput, type LaunchPlan } from '@asf/seams';
+// v0.7 (3.5): `ClaudeLaunchInput.route` is a key-route launch in the run's microVM (host `sandbox`,
+// built-in tools): the route's exact environment, the proxy, and the MCP door through the proxy.
+import {
+  HARNESS_DIR_FROM_CWD,
+  type KeyRouteName,
+  type LaunchInput,
+  type LaunchPlan,
+  proxyEnvFor,
+} from '@asf/seams';
 import {
   CLAUDE_PERMISSION_PROMPTS,
   CLAUDE_STEP_TOOLS,
@@ -19,7 +27,27 @@ import {
   stepToolsFor,
 } from './constants.js';
 import { HarnessLaunchError } from './errors.js';
+import { CA_FILE_ENV, KEY_ROUTE_HARNESS_ENV, keyRouteMcpUrlOk, proxyHostOf, routeEnvRefusals } from './key-route.js';
 import type { ResolvedOptions } from './options.js';
+
+/**
+ * v0.7 (3.5): what a key-route launch adds to `LaunchInput` (request V7-7 #1 asks seams to carry it
+ * on `LaunchInput` itself; until then the run module cannot pass it and every launch is a seat or
+ * v0.5 launch). Only with `harnessHost: 'sandbox'`.
+ */
+export interface KeyRouteLaunch {
+  /** The run's key route, fixed at its start (inv-67). */
+  name: KeyRouteName;
+  /** `KeyRoutePrep.env` as the route returned it: exactly the route's variables (`KEY_ROUTE_ENV_KEYS`). */
+  env: Record<string, string>;
+  /** The run proxy's sandbox listener (`ProxyHandle.sandbox.url`): the microVM's only way out. */
+  proxyUrl: string;
+}
+
+/** `LaunchInput` with v0.7's key route (absent: as before). */
+export interface ClaudeLaunchInput extends LaunchInput {
+  route?: KeyRouteLaunch;
+}
 
 // Model IDs and aliases: `claude-opus-4-1-20250805`, `us.anthropic.claude-…`, `sonnet[1m]`.
 // Never starting with `-`, so a model ID cannot become a flag.
@@ -55,21 +83,24 @@ function turnsFor(kind: StepKind, maxTurns: number): number {
   return maxTurns;
 }
 
+/** Seat and v0.5 launches: the service reaches the VM's loopback through `ssh -R`. */
+function loopbackUrlOk(raw: string): boolean {
+  const url = new URL(raw);
+  return url.protocol === 'http:' && LOOPBACK_HOSTS.has(url.hostname) && !url.username && !url.password;
+}
+
 /**
- * The MCP config file. The service reaches the VM's loopback through `ssh -R`, so the URL must be
- * loopback; anything else would send the run token off the machine.
+ * The MCP config file. The URL must pass `urlOk` (loopback, or on a key route the proxy's MCP
+ * rule); anything else would send the run token off the machine.
  */
-function mcpConfig(kind: StepKind, mcp: LaunchInput['mcp']): string {
+function mcpConfig(kind: StepKind, mcp: LaunchInput['mcp'], urlOk: (url: string) => boolean): string {
   if (!CLAUDE_STEP_TOOLS[kind].mcp) return JSON.stringify({ mcpServers: {} });
   if (!mcp) throw new HarnessLaunchError('missing-mcp', `${kind} needs an MCP URL and token`);
-  let url: URL;
-  try {
-    url = new URL(mcp.url);
-  } catch {
+  if (typeof mcp.url !== 'string' || !URL.canParse(mcp.url)) {
     throw new HarnessLaunchError('bad-mcp-url', 'MCP URL does not parse');
   }
-  if (url.protocol !== 'http:' || !LOOPBACK_HOSTS.has(url.hostname) || url.username || url.password) {
-    throw new HarnessLaunchError('bad-mcp-url', 'MCP URL must be plain http on loopback');
+  if (!urlOk(mcp.url)) {
+    throw new HarnessLaunchError('bad-mcp-url', 'MCP URL must be plain http on loopback or the run proxy');
   }
   if (!TOKEN_RE.test(mcp.token)) throw new HarnessLaunchError('bad-token', 'MCP token has unexpected characters');
   return JSON.stringify({
@@ -140,17 +171,53 @@ export function buildArgv(opts: ResolvedOptions, i: LaunchInput): string[] {
   ];
 }
 
-export function buildLaunchPlan(opts: ResolvedOptions, i: LaunchInput): LaunchPlan {
+/**
+ * A key-route launch's environment and MCP URL rule (3.5). The route runs only on the `sandbox`
+ * host; its environment must be exactly the route's (`routeEnvRefusals`: the credential a
+ * placeholder, never `CLAUDE_CODE_OAUTH_TOKEN` or a cloud flag); the proxy URL an IP and port.
+ * The closed environment is then: the base (`HOME`, `PATH`, `LANG`, auto-update off), the route's
+ * variables, nonessential traffic off, the proxy's CA file, and the proxy variables.
+ */
+function keyRoute(
+  opts: ResolvedOptions,
+  i: ClaudeLaunchInput,
+): { env: Record<string, string>; urlOk: (url: string) => boolean } {
+  const r = i.route as KeyRouteLaunch;
+  if (r === null || typeof r !== 'object') throw new HarnessLaunchError('bad-route-env', 'route must be an object');
+  if (i.harnessHost !== 'sandbox') {
+    throw new HarnessLaunchError('bad-host', 'a key route runs the harness on the sandbox host only');
+  }
+  const refusals = routeEnvRefusals(r.name, r.env);
+  if (refusals.length > 0) {
+    throw new HarnessLaunchError('bad-route-env', refusals.map((x) => x.message).join('; '));
+  }
+  const proxyHost = proxyHostOf(r.proxyUrl);
+  if (proxyHost === null) throw new HarnessLaunchError('bad-proxy', 'proxy URL must be http://<IPv4>:<port>');
+  return {
+    env: {
+      ...opts.env,
+      ...r.env,
+      ...KEY_ROUTE_HARNESS_ENV,
+      [CA_FILE_ENV]: opts.proxyCaFile,
+      ...proxyEnvFor({ url: r.proxyUrl, caPem: '' }),
+    },
+    urlOk: (url) => keyRouteMcpUrlOk(url, proxyHost),
+  };
+}
+
+export function buildLaunchPlan(opts: ResolvedOptions, i: ClaudeLaunchInput): LaunchPlan {
   const argv = buildArgv(opts, i);
   if (typeof i.kitText !== 'string' || typeof i.stdinText !== 'string') {
     throw new HarnessLaunchError('bad-text', 'kit text and stdin text must be strings');
   }
+  const { env, urlOk } =
+    i.route === undefined ? { env: { ...opts.env }, urlOk: loopbackUrlOk } : keyRoute(opts, i);
   return {
     argv,
-    env: { ...opts.env },
+    env,
     stdin: i.stdinText,
     files: [
-      { pathRel: HARNESS_FILES.mcpConfig, content: mcpConfig(i.kind, i.mcp), mode: 0o600 },
+      { pathRel: HARNESS_FILES.mcpConfig, content: mcpConfig(i.kind, i.mcp, urlOk), mode: 0o600 },
       { pathRel: HARNESS_FILES.kit, content: i.kitText, mode: 0o644 },
     ],
   };

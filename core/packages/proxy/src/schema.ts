@@ -23,13 +23,20 @@ export const TYPE = {
   routeFilterConfig: 'type.googleapis.com/envoy.config.route.v3.FilterConfig',
 } as const;
 
-/** Listener names. `sandbox_ended` is Envoy-internal (no socket): it ends TLS for read hosts. */
-export const LISTENERS = ['sandbox', 'seat', 'sandbox_ended'] as const;
+/**
+ * Listener names. `sandbox_ended` is Envoy-internal (no socket): it ends TLS for read hosts.
+ * v0.7: `sandbox_model`, internal too, ends TLS for the model host alone, with its own connection
+ * manager that neither normalises paths nor merges slashes, so the key goes only on a path equal
+ * to a bound one byte for byte (plan-v0.7 3.1).
+ */
+export const LISTENERS = ['sandbox', 'seat', 'sandbox_ended', 'sandbox_model'] as const;
 export type ListenerName = (typeof LISTENERS)[number];
-export const CLUSTERS = ['dfp_tunnel', 'dfp_tls', 'sandbox_ended'] as const;
+/** The internal listeners, each reached through the cluster of the same name. */
+export const INTERNAL_LISTENERS = ['sandbox_ended', 'sandbox_model'] as const;
+export const CLUSTERS = ['dfp_tunnel', 'dfp_tls', 'sandbox_ended', 'sandbox_model'] as const;
 export type ClusterName = (typeof CLUSTERS)[number];
 /** The `class` field of every route and log line. */
-export const HOST_CLASSES = ['mirror', 'tunnel', 'inject', 'open', 'seat', 'default'] as const;
+export const HOST_CLASSES = ['mirror', 'tunnel', 'inject', 'open', 'seat', 'model', 'default'] as const;
 export type HostClass = (typeof HOST_CLASSES)[number];
 export const DENY_STATUS = 403;
 export const DENY_BODY = 'egress denied by the factory proxy\n';
@@ -62,10 +69,12 @@ const meta = <A extends 'allow' | 'deny'>(action: A) =>
   });
 
 const headerMatcher = z.strictObject({
-  name: z.enum([':method', ':authority']),
+  /** `:method`, `:authority`, or (v0.7, the model rule's value guards) a lowercase request header. */
+  name: z.string().regex(/^(?::method|:authority|[a-z0-9][a-z0-9-]{0,63})$/),
   string_match: z.union([
     z.strictObject({ exact: z.string().min(1) }),
     z.strictObject({ safe_regex: z.strictObject({ regex: z.string().min(1) }) }),
+    z.strictObject({ contains: z.string().regex(/^[A-Za-z0-9._-]{1,64}$/), ignore_case: z.literal(true) }),
   ]),
 });
 
@@ -74,7 +83,12 @@ const prefixMatch = z.strictObject({
   prefix: z.string().regex(/^\//),
   headers: z.array(headerMatcher).min(1).optional(),
 });
-export const routeMatchSchema = z.union([connectMatch, prefixMatch]);
+/** v0.7: an exact path (Envoy compares `:path` without its query), the model rule's only allow match. */
+const pathMatch = z.strictObject({
+  path: z.string().regex(/^\/[A-Za-z0-9._~/-]*$/),
+  headers: z.array(headerMatcher).min(1).optional(),
+});
+export const routeMatchSchema = z.union([connectMatch, prefixMatch, pathMatch]);
 
 const allowRoute = z.strictObject({
   name,
@@ -169,8 +183,9 @@ export const hcmSchema = z.strictObject({
     '@type': T('envoy.extensions.filters.network.http_connection_manager.v3.HttpConnectionManager'),
     stat_prefix: name,
     codec_type: z.literal('AUTO'),
-    normalize_path: z.literal(true),
-    merge_slashes: z.literal(true),
+    // True everywhere but `sandbox_model` (checked by `checkEnvoyConfig`): there a path is compared as sent.
+    normalize_path: z.boolean(),
+    merge_slashes: z.boolean(),
     path_with_escaped_slashes_action: z.literal('REJECT_REQUEST'),
     common_http_protocol_options: z.strictObject({ headers_with_underscores_action: z.literal('REJECT_REQUEST') }),
     upgrade_configs: z.tuple([z.strictObject({ upgrade_type: z.literal('CONNECT') })]).optional(),
@@ -195,7 +210,7 @@ const socketListener = z.strictObject({
   filter_chains: z.tuple([z.strictObject({ filters: z.tuple([hcmSchema]) })]),
 });
 const internalListener = z.strictObject({
-  name: z.literal('sandbox_ended'),
+  name: z.enum(INTERNAL_LISTENERS),
   internal_listener: empty,
   filter_chains: z.tuple([
     z.strictObject({
@@ -251,17 +266,17 @@ const tlsCluster = z.strictObject({
   }),
 });
 const endedCluster = z.strictObject({
-  name: z.literal('sandbox_ended'),
+  name: z.enum(INTERNAL_LISTENERS),
   connect_timeout: z.string().regex(/^[0-9]+s$/),
   load_assignment: z.strictObject({
-    cluster_name: z.literal('sandbox_ended'),
+    cluster_name: z.enum(INTERNAL_LISTENERS),
     endpoints: z.tuple([
       z.strictObject({
         lb_endpoints: z.tuple([
           z.strictObject({
             endpoint: z.strictObject({
               address: z.strictObject({
-                envoy_internal_address: z.strictObject({ server_listener_name: z.literal('sandbox_ended') }),
+                envoy_internal_address: z.strictObject({ server_listener_name: z.enum(INTERNAL_LISTENERS) }),
               }),
             }),
           }),
@@ -285,8 +300,8 @@ export const envoyBootstrapSchema = z.strictObject({
     ])
     .optional(),
   static_resources: z.strictObject({
-    listeners: z.array(listenerSchema).min(1).max(3),
-    clusters: z.array(clusterSchema).max(3),
+    listeners: z.array(listenerSchema).min(1).max(4),
+    clusters: z.array(clusterSchema).max(4),
   }),
 });
 

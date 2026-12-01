@@ -367,7 +367,11 @@ function rowPathOf(
       if (top === 'metadata') return 'name';
       const [block, key, ...leaf] = rest;
       if (block === 'policies') return 'policies';
-      if (block === 'runners') return `runners.${key}.${leaf[0] === 'harness' ? leaf.join('.') : leaf.at(-1)}`;
+      // v0.7: the dollar cap keeps its `limits.` segment (`EffectiveRunner.limits.maxBudgetUsd`).
+      if (block === 'runners') {
+        const nested = leaf[0] === 'harness' || leaf.at(-1) === 'maxBudgetUsd';
+        return `runners.${key}.${nested ? leaf.join('.') : leaf.at(-1)}`;
+      }
       return `${block}.${key}.${leaf.join('.')}`;
     }
     case 'policy': {

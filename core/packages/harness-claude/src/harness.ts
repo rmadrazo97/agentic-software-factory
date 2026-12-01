@@ -1,8 +1,18 @@
 // The `claude-code` harness adapter (C4, plan §4 and §6): the unmodified `claude` CLI in
 // print mode, with the closed argv, a closed environment, preflight and the pin check.
-import type { Harness, HarnessHost, HarnessResult, LaunchInput, LaunchPlan, PreflightInput, Refusal } from '@asf/seams';
+import type {
+  Harness,
+  HarnessHost,
+  HarnessResult,
+  LaunchPlan,
+  PreflightInput,
+  Refusal,
+  Sandbox,
+  SandboxHandle,
+} from '@asf/seams';
 import { CLAUDE_CLEAR_LIST, CLAUDE_HARNESS_TYPE, type StepKind } from './constants.js';
-import { buildLaunchPlan } from './launch.js';
+import { checkDigest, claudeSandboxHost, digestRefusals } from './digest.js';
+import { buildLaunchPlan, type ClaudeLaunchInput } from './launch.js';
 import { type ClaudeHarnessOptions, type ResolvedOptions, resolveOptions } from './options.js';
 import { parseClaudeResult } from './parse.js';
 import { postStepRefusals, preflight } from './preflight.js';
@@ -54,9 +64,45 @@ export class ClaudeHarness implements Harness {
     return postStepRefusals(this.opts.settingsMayLoadMidRun, kind, checkoutFiles, afterFiles);
   }
 
-  /** Throws `HarnessLaunchError` on input it will not run. */
-  launch(i: LaunchInput): LaunchPlan {
+  /**
+   * Throws `HarnessLaunchError` on input it will not run. v0.7: `i.route` makes it a key-route
+   * launch in the microVM (`ClaudeLaunchInput`).
+   */
+  launch(i: ClaudeLaunchInput): LaunchPlan {
     return buildLaunchPlan(this.opts, i);
+  }
+
+  /**
+   * v0.7 (3.5): the `sandbox` harness host over one live microVM, with `digest` (`sha256sum` of
+   * this adapter's binary in that microVM). The run module asks for the digest right after
+   * `create`, before `putFiles` brings any worktree byte in.
+   */
+  sandboxHost(sb: Sandbox, h: SandboxHandle): HarnessHost {
+    return claudeSandboxHost(this.opts, sb, h);
+  }
+
+  /**
+   * v0.7 (inv-66): refusals (rule `harness-digest`) unless the host's binary is exactly the digest
+   * recorded for `version` in `digests` (`DeployConfig.harness.digests`). A host without `digest`
+   * is refused.
+   */
+  checkDigest(
+    host: HarnessHost,
+    runId: string,
+    stepId: string,
+    digests: Readonly<Record<string, string>> | undefined,
+    version: string,
+  ): Promise<Refusal[]> {
+    return checkDigest(host, runId, stepId, digests, version);
+  }
+
+  /** The digest check on an already-read digest (null: unreadable). */
+  digestRefusals(
+    reported: string | null,
+    digests: Readonly<Record<string, string>> | undefined,
+    version: string,
+  ): Refusal[] {
+    return digestRefusals(reported, digests, version);
   }
 
   parseResult(stdout: string): HarnessResult {

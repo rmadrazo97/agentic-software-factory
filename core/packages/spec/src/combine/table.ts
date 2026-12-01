@@ -16,7 +16,9 @@
 // pack's entry is dropped: a pack policy can only tighten. v0.6: `ceilings.allowHosts` is such a
 // grant too (unset allows no host), so a pack can narrow the base's list, never create one; the
 // built-in default sets `egress` and `isolation`, so `min` keeps a pack from widening either. The raise caps are numbers the built-in
-// default always sets (2 and 3), so `min` keeps a pack from raising either.
+// default always sets (2 and 3), so `min` keeps a pack from raising either. v0.7:
+// `ceilings.maxBudgetUsd` unset starts no key-route run, so it is a grant too: a pack can lower the
+// base's cap, never create one (the built-in default sets none).
 import type { EgressLevel, HistoryLevel, IsolationLevel, PolicySpec, Tier } from '@asf/api';
 import {
   EGRESS_ORDER as API_EGRESS_ORDER,
@@ -218,7 +220,9 @@ function ceilings(a: Ceilings | undefined, b: Ceilings | undefined, mode: Mode):
     // v0.6: unset allows no host (effective.ts), so a list is a grant, as `tools` (inv-25).
     allowHosts: mode === 'floor' && a?.allowHosts === undefined ? undefined : intersect(a?.allowHosts, b?.allowHosts),
     maxTurns: min(a?.maxTurns, b?.maxTurns),
-    maxBudgetUsd: min(a?.maxBudgetUsd, b?.maxBudgetUsd),
+    // v0.7: unset allows no key-route run (api `ceilings.maxBudgetUsd`), so a number is a grant:
+    // under the floor a pack can lower the base's cap, never create one (inv-25).
+    maxBudgetUsd: mode === 'floor' && a?.maxBudgetUsd === undefined ? undefined : min(a?.maxBudgetUsd, b?.maxBudgetUsd),
     timeoutMinutes: min(a?.timeoutMinutes, b?.timeoutMinutes),
     maxOpenPRs: min(a?.maxOpenPRs, b?.maxOpenPRs),
     maxRaisedPerDay: min(a?.maxRaisedPerDay, b?.maxRaisedPerDay),

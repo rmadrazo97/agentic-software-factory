@@ -25,10 +25,19 @@
 // is a public DNS name: no IP literal, single label or local-only name (`allowHostsNarrow`, the
 // same refusals `buildEgressPlan` makes, inv-53).
 //
+// v0.7 (plan-v0.7 §4, 3.1 to 3.4): `limits.maxBudgetUsd` and `ceilings.maxBudgetUsd` move from
+// refused to enforced (the run's dollar cap at the proxy, under its ceiling; a pack policy can only
+// lower the ceiling, never create one: combine/table.ts). The model map gains `prices` and
+// `monthlyBudgetUsd` (enforced on a key route, inert with `plan: seat`), `provider` widens to
+// `anthropic` and `openrouter`, and `plan` selects the route (model-route.ts): `plan: seat` holds
+// only while `'seat'` is in `MODEL_ROUTES`, then fails with `route-seat-removed` (V7-11).
+//
 // The unclassified-leaf test (subset-table.test.ts) walks every schema and fails on a leaf with
 // no row, a row with no schema node, or a duplicate. Widening a later rung = changing rows here.
 import { AUTO_MERGE_MODE, RAISE_TOOL } from '@asf/api';
 import type { Factory, Lane } from './generated/factory.js';
+import type { ModelMapV07 } from './model-route.js';
+import { MODEL_ID_RULE, modelIdProblem, onSeatPlan, selectRoute, USD_RULE, usdProblem } from './model-route.js';
 import type { DocPath } from './parse.js';
 import type { SchemaPath } from './schema-walk.js';
 
@@ -45,10 +54,13 @@ export interface SubsetValue {
   readonly docPath: DocPath;
   /** The tree's Factory manifest, for rows that depend on another field (the lane kind). */
   readonly factory: Factory | null;
+  /** v0.7: the tree's model map, for rows that depend on its provider or plan. Absent: none. */
+  readonly models?: ModelMapV07 | null;
 }
 
 export type Narrowing =
-  | { readonly refuse: string; readonly fix?: string; readonly at?: DocPath }
+  /** `rule`: the problem's rule; absent, `unsupported-in-v0.1`. */
+  | { readonly refuse: string; readonly fix?: string; readonly at?: DocPath; readonly rule?: string }
   | { readonly inert: string }
   | null;
 
@@ -75,7 +87,15 @@ const CEILING_EGRESS =
   'the widest egress a Runner may request; combined by min (none < package-mirrors < open); a pack policy cannot widen it';
 const CEILING_ALLOW_HOSTS =
   'the hosts a Runner may list in allowHosts, intersected; unset allows none, and a pack policy cannot grant any';
-const NO_DOLLARS = 'no dollar count on route seat';
+const RUN_BUDGET =
+  "the run's dollar cap at its proxy on a key route (usage mode stops calls at it; count mode shows it); at most ceilings.maxBudgetUsd; route seat counts no dollars";
+const CEILING_BUDGET =
+  'the most a Runner may set as limits.maxBudgetUsd; combined by min; a pack policy can lower it, never create one; unset: no key-route run starts';
+const PRICES =
+  "the provider's list or contract price per model, nothing else (decision 42): prices every call the proxy records; required on a key route, ignored with plan seat";
+const MONTHLY =
+  'the monthly cap in USD: 80% queues background work, 100% starts nothing; required on a key route, ignored with plan seat';
+const SEAT_IGNORES = 'ignored with plan seat: route seat counts no dollars';
 const LOCAL_AGENT = 'v0.1 loads no local Agent file: lanes use the built-in core:implementer';
 const PACK_MANIFEST = 'loadPack reads pack.yaml first: v0.3 loads one pack, core';
 const LOCK = 'factory.lock pins packs.core: resolve checks it against factory.yaml; apply fetches that commit and hash';
@@ -92,8 +112,6 @@ export const V05_TOOLS: readonly string[] = [RAISE_TOOL];
 
 export const V01_TRIGGERS = ['request', 'session'] as const;
 export const V01_HARNESS = 'claude-code';
-export const V01_PROVIDER = 'anthropic';
-export const V01_PLAN = 'seat';
 /** The api's `EffectiveLane.name`: the request lane's name in v0.1. */
 export const V01_REQUEST_LANE = 'development';
 export const V01_AGENT = 'core:implementer';
@@ -290,6 +308,45 @@ const packAlias = (v: SubsetValue): Narrowing =>
     ? null
     : { refuse: `pack ${v.keys[0]}: v0.3 loads one pack, ${V03_PACK}`, fix: 'Remove the pack.' };
 
+const modelProvider = (v: SubsetValue): Narrowing => {
+  const r = selectRoute(String(v.value), 'api');
+  return r.ok ? null : { refuse: r.refuse, fix: r.fix, rule: r.rule };
+};
+
+/** v0.7: the plan selects the route; `seat` only while it is in `MODEL_ROUTES` (model-route.ts). */
+const modelPlan = (v: SubsetValue): Narrowing => {
+  const provider = v.models?.provider;
+  if (provider !== undefined && !selectRoute(provider, 'api').ok) return null; // the provider row says why
+  const r = selectRoute(provider ?? 'anthropic', String(v.value));
+  return r.ok ? null : { refuse: r.refuse, fix: r.fix, rule: r.rule };
+};
+
+/** A tier's model on a key route: a concrete model ID of the provider (route-key refuses the rest). */
+const tierModel = (v: SubsetValue): Narrowing => {
+  const m = v.models;
+  if (!m || onSeatPlan(m)) return null;
+  const why = modelIdProblem(m.provider, String(v.value));
+  return why ? { refuse: `model ${String(v.value)} is ${why}`, fix: 'Use the concrete model ID.', rule: MODEL_ID_RULE } : null;
+};
+
+const seatIgnores = (v: SubsetValue): Narrowing => (onSeatPlan(v.models) ? { inert: SEAT_IGNORES } : null);
+
+const priceModel = (v: SubsetValue): Narrowing => {
+  const m = v.models;
+  const id = v.keys[0] ?? '';
+  const why = m ? modelIdProblem(m.provider, id) : null;
+  return why
+    ? { refuse: `a price row for ${id}, which is ${why}`, fix: 'Key the row by a concrete model ID.', rule: MODEL_ID_RULE }
+    : null;
+};
+
+const usd = (v: SubsetValue): Narrowing => {
+  const why = usdProblem(v.value);
+  return why ? { refuse: `${String(v.value)} ${why}`, fix: 'Round it to six decimals.', rule: USD_RULE } : null;
+};
+
+const monthly = (v: SubsetValue): Narrowing => seatIgnores(v) ?? usd(v);
+
 const fixedValue = (what: string, expected: string) => {
   return (v: SubsetValue): Narrowing =>
     v.value === expected
@@ -313,7 +370,7 @@ function runnerRows(base: string, cls: 'enforced' | 'refused'): SubsetRow[] {
     r('sandbox.egress', 'enforced', EGRESS),
     r('sandbox.allowHosts', 'enforced', ALLOW_HOSTS, allowHostsNarrow),
     r('limits.maxTurns', 'enforced', '--max-turns of every step; bounded by ceilings.maxTurns'),
-    r('limits.maxBudgetUsd', 'refused', NO_DOLLARS),
+    r('limits.maxBudgetUsd', 'enforced', RUN_BUDGET, usd),
     r('limits.timeoutMinutes', 'enforced', 'the run wall clock; bounded by ceilings.timeoutMinutes'),
   ];
 }
@@ -439,7 +496,7 @@ export const SUBSET_TABLE: readonly SubsetRow[] = [
     narrow: allowHostsNarrow,
   },
   { path: 'policy:spec.ceilings.maxTurns', class: 'enforced', reason: 'guardrails layer: runner limits' },
-  { path: 'policy:spec.ceilings.maxBudgetUsd', class: 'refused', reason: NO_DOLLARS },
+  { path: 'policy:spec.ceilings.maxBudgetUsd', class: 'enforced', reason: CEILING_BUDGET },
   { path: 'policy:spec.ceilings.timeoutMinutes', class: 'enforced', reason: 'guardrails layer: runner limits' },
   { path: 'policy:spec.ceilings.maxOpenPRs', class: 'enforced', reason: 'guardrails layer: lane review budgets' },
   { path: 'policy:spec.ceilings.maxRaisedPerDay', class: 'enforced', reason: `${RAISE_CAP}; 0 pauses raising` },
@@ -501,11 +558,27 @@ export const SUBSET_TABLE: readonly SubsetRow[] = [
   {
     path: 'models:provider',
     class: 'enforced',
-    reason: 'the one provider of route seat',
-    narrow: fixedValue('provider', V01_PROVIDER),
+    reason: 'the one model provider: anthropic (route anthropic-api, or seat) or openrouter (route openrouter)',
+    narrow: modelProvider,
   },
-  { path: 'models:plan', class: 'enforced', reason: 'the plan of route seat', narrow: fixedValue('plan', V01_PLAN) },
-  { path: 'models:tiers.*', class: 'enforced', reason: 'the model ID per tier; write-once at apply' },
+  {
+    path: 'models:plan',
+    class: 'enforced',
+    reason: 'with the provider, selects the route: api is a per-token key held at the proxy; seat until it is removed',
+    narrow: modelPlan,
+  },
+  {
+    path: 'models:tiers.*',
+    class: 'enforced',
+    reason: 'the model ID per tier; write-once at apply; on a key route a concrete model with a price row',
+    narrow: tierModel,
+  },
+  { path: 'models:prices', class: 'enforced', reason: PRICES, narrow: seatIgnores },
+  { path: 'models:prices.*', class: 'enforced', reason: PRICES, narrow: priceModel },
+  ...(['input', 'output', 'cacheRead', 'cacheWrite', 'maxCallUsd'] as const).map(
+    (leaf): SubsetRow => ({ path: `models:prices.*.${leaf}`, class: 'enforced', reason: PRICES, narrow: usd }),
+  ),
+  { path: 'models:monthlyBudgetUsd', class: 'enforced', reason: MONTHLY, narrow: monthly },
 ];
 
 const byPath = new Map(SUBSET_TABLE.map((r) => [r.path, r]));

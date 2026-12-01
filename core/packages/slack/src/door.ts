@@ -193,7 +193,7 @@ export async function startDoor(o: DoorOptions): Promise<Door> {
       }
       case 'config': {
         const r = await call('config', () => o.api.config(c.refresh ? { refresh: true } : {}));
-        return r.ok ? t.config(r.value) : r.reply;
+        return r.ok ? t.config(r.value, now()) : r.reply;
       }
       case 'digest': {
         // Fixed fields only, no title (inv-36); never `claimPost`: the weekly post is `weekly.ts`'s.

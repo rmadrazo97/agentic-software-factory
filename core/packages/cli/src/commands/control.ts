@@ -71,6 +71,6 @@ export async function configCommand(
   o: { refresh?: boolean; json?: boolean },
 ): Promise<ExitCode> {
   const r = await client.config(o.refresh ? { refresh: true } : {});
-  deps.io.out(o.json ? JSON.stringify(r, null, 2) : renderConfig(r));
+  deps.io.out(o.json ? JSON.stringify(r, null, 2) : renderConfig(r, deps.now()));
   return EXIT.ok;
 }

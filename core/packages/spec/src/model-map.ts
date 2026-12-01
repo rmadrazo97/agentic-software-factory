@@ -1,8 +1,12 @@
 // The model map `.factory/models.yaml` (plan §9, decision D11): provider, plan and tier → model
 // ID. Deployment config under an always-human path, read from the control repo's protected head.
 // A tier's model ID is write-once: apply refuses a commit that changes or drops one.
-import type { SpecProblem } from '@asf/api';
-import type { ModelMap } from './generated/models.js';
+// v0.7 (plan-v0.7 §5): `prices` and `monthlyBudgetUsd`, required with `plan: api` and ignored
+// (left out of the effective map) with `plan: seat`; the route follows from provider and plan
+// (model-route.ts).
+import type { EffectiveModels, ModelPlan, ModelProvider, SpecProblem } from '@asf/api';
+import { pricesSchemaFor } from '@asf/api';
+import type { ModelMapV07 } from './model-route.js';
 import { decode, parseYaml } from './parse.js';
 import { problem, quote, tidy } from './problems.js';
 import { validateSchema } from './schemas.js';
@@ -11,15 +15,16 @@ import type { Tree } from './tree.js';
 
 export const MODELS_FILE = '.factory/models.yaml';
 
-export interface EffectiveModelMap {
-  provider: 'anthropic';
-  plan: 'seat';
-  tiers: Record<string, string>;
-}
+/** The api's `EffectiveModels` (kept as a name for callers of v0.1). */
+export type EffectiveModelMap = EffectiveModels;
 
 export type ModelMapResult = { ok: true; models: EffectiveModelMap } | { ok: false; problems: SpecProblem[] };
 
-/** Loads `.factory/models.yaml` alone: parse, schema and the v0.1 subset (provider, plan). */
+/**
+ * Loads `.factory/models.yaml` alone: parse, schema and the subset rows (provider, plan, tier IDs,
+ * prices) and, on a key route, the map's own requirements (prices, monthly cap, a price per tier).
+ * The factory's budget fields are checked with the whole tree (`load`), not here.
+ */
 export function loadModelMap(bytes: Buffer | null, file: string = MODELS_FILE): ModelMapResult {
   if (bytes === null) {
     return {
@@ -50,12 +55,30 @@ export function loadModelMap(bytes: Buffer | null, file: string = MODELS_FILE): 
   };
   const subset = checkSubset(tree);
   if (subset.problems.length > 0) return { ok: false, problems: tidy(subset.problems) };
-  return { ok: true, models: toEffectiveModelMap(parsed.parsed.value as ModelMap) };
+  return { ok: true, models: toEffectiveModelMap(parsed.parsed.value as ModelMapV07) };
 }
 
-/** Call only on a map the subset layer accepted (provider and plan checked there). */
-export function toEffectiveModelMap(map: ModelMap): EffectiveModelMap {
-  return { provider: 'anthropic', plan: 'seat', tiers: { ...map.tiers } };
+/** Thrown when a map the subset layer accepted does not fit the api's types: a bug, never input. */
+export class ModelMapError extends Error {}
+
+/**
+ * Call only on a map the subset layer accepted (provider, plan and prices checked there). With
+ * `plan: seat` the prices and the monthly cap are left out (ignored). With `plan: api` the price
+ * rows are parsed by the api's own `pricesSchemaFor`, the service's rule set, so the two cannot
+ * disagree: a map it refuses throws here rather than reaching a meter.
+ */
+export function toEffectiveModelMap(map: ModelMapV07): EffectiveModelMap {
+  const provider = map.provider as ModelProvider;
+  const plan = map.plan as ModelPlan;
+  const out: EffectiveModelMap = { provider, plan, tiers: { ...map.tiers } };
+  if (plan === 'seat') return out;
+  if (map.prices !== undefined) {
+    const parsed = pricesSchemaFor(provider).safeParse(map.prices);
+    if (!parsed.success) throw new ModelMapError('validated model map has prices the api refuses');
+    out.prices = structuredClone(parsed.data);
+  }
+  if (map.monthlyBudgetUsd !== undefined) out.monthlyBudgetUsd = map.monthlyBudgetUsd;
+  return out;
 }
 
 /**

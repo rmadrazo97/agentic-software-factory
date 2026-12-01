@@ -40,7 +40,16 @@ export interface ClaudeHarnessOptions {
    * only on a recorded "no" in `core/spikes/s3/RESULTS.md`.
    */
   settingsMayLoadMidRun?: boolean;
+  /**
+   * v0.7 (3.5; spike KR-2): the CA file the harness trusts besides its own bundle on a key-route
+   * launch (`NODE_EXTRA_CA_CERTS`), so it accepts the run's TLS-ending proxy. Default
+   * `PROXY_CA_FILE`, where the template's `asf-lockdown` installs the per-sandbox CA.
+   */
+  proxyCaFile?: string;
 }
+
+/** Where `asf-lockdown` (sandbox-e2b template) installs the run's per-sandbox proxy CA. */
+export const PROXY_CA_FILE = '/usr/local/share/ca-certificates/asf-proxy.crt';
 
 export interface ResolvedOptions {
   binaryPath: string;
@@ -49,6 +58,7 @@ export interface ResolvedOptions {
   env: Readonly<Record<string, string>>;
   versionTimeoutMs: number;
   settingsMayLoadMidRun: boolean;
+  proxyCaFile: string;
 }
 
 const ENV_NAME_RE = /^[A-Z][A-Z0-9_]*$/;
@@ -56,7 +66,11 @@ const BASE_ENV_KEYS = ['HOME', 'PATH', 'LANG'];
 // A value goes into an `env -i` list and an argv: plain printable text only.
 const SAFE_VALUE_RE = /^[\x20-\x7e]*$/;
 
-function absolutePath(value: unknown, what: string, code: 'bad-binary' | 'bad-env' | 'bad-pinned-root'): string {
+function absolutePath(
+  value: unknown,
+  what: string,
+  code: 'bad-binary' | 'bad-env' | 'bad-pinned-root' | 'bad-ca-file',
+): string {
   if (typeof value !== 'string' || !isAbsolute(value) || normalize(value) !== value || !SAFE_VALUE_RE.test(value)) {
     throw new HarnessConfigError(code, `${what} must be a normalised absolute path`);
   }
@@ -112,6 +126,7 @@ export function resolveOptions(o: ClaudeHarnessOptions): ResolvedOptions {
     },
     versionTimeoutMs: timeout,
     settingsMayLoadMidRun: settingsMayLoadMidRun(o.settingsMayLoadMidRun),
+    proxyCaFile: absolutePath(o.proxyCaFile ?? PROXY_CA_FILE, 'proxyCaFile', 'bad-ca-file'),
   };
 }
 

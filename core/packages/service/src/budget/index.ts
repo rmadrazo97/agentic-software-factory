@@ -1,7 +1,10 @@
-// The budget module (plan-v0.7 3.2 to 3.4; V7-5 owns this folder from wave B). V7-0 moved the pure
-// rules of the ahead package route-anthropic (`caps.ts`) and the pricing half of the shared
-// accounting here; V7-5 adds `ledger.ts` (the meter over the store) and `createBudget(ctx)`.
+// The budget module (plan-v0.7 3.2 to 3.4; V7-5). The pure rules (`admit`, `month`, `notices`,
+// `start-class`, `preflight`, `price`; moved from route-anthropic by V7-0), the meter's facts from
+// config (`facts`), the ledger (`LedgerMeter`, the `Meter` over the store) and `createBudget`.
 export * from './admit.js';
+export * from './budget.js';
+export * from './facts.js';
+export * from './ledger.js';
 export * from './month.js';
 export * from './notices.js';
 export * from './preflight.js';

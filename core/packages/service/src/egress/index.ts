@@ -8,7 +8,15 @@ import { planEgress } from './plan.js';
 
 export { COLLECT_STATE_MAX, type CollectContext, DENIED_PAIRS_MAX, knownInternalHosts } from './collect.js';
 export { hostOf, isInternalDestination } from './internal.js';
-export { EGRESS_SERVICE_RULES, egressStartFailure, planEgress } from './plan.js';
+export {
+  EGRESS_SERVICE_RULES,
+  egressStartFailure,
+  type KeyEgressPlanRequest,
+  type McpDoorRule,
+  mcpRuleProblem,
+  modelRuleProblem,
+  planEgress,
+} from './plan.js';
 
 export function createEgress(ctx: CollectContext): EgressModule {
   const collect = createCollector(ctx);

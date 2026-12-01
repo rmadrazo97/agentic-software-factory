@@ -1,5 +1,6 @@
 // WP-2 acceptance: the unclassified-leaf test (plan §9). Every leaf of every schema has exactly
 // one row in the subset table; every row names a node that exists; §9's classes hold.
+import { PRICE_ROW_KEYS } from '@asf/api';
 import { describe, expect, it } from 'vitest';
 import type { SchemaPath } from './schema-walk.js';
 import { allSchemaContainers, allSchemaLeaves } from './schema-walk.js';
@@ -93,8 +94,7 @@ describe('the classes of plan §9', () => {
   const refused = [
     'factory:spec.runners.*',
     'factory:spec.runners.*.harness.type',
-    'factory:spec.runners.default.limits.maxBudgetUsd',
-    'policy:spec.ceilings.maxBudgetUsd',
+    'factory:spec.runners.*.limits.maxBudgetUsd',
     'factory:spec.runners.*.sandbox',
     'factory:spec.runners.*.sandbox.isolation',
     'agent:',
@@ -111,6 +111,31 @@ describe('the classes of plan §9', () => {
 
   it.each(enforced)('%s is enforced', (p) => expect(classOf(p)).toBe('enforced'));
   it.each(refused)('%s is refused', (p) => expect(classOf(p)).toBe('refused'));
+});
+
+describe('v0.7 moves (plan-v0.7 §4)', () => {
+  const moved = [
+    'factory:spec.runners.default.limits.maxBudgetUsd',
+    'policy:spec.ceilings.maxBudgetUsd',
+    'models:prices',
+    'models:prices.*',
+    'models:prices.*.input',
+    'models:prices.*.output',
+    'models:prices.*.cacheRead',
+    'models:prices.*.cacheWrite',
+    'models:prices.*.maxCallUsd',
+    'models:monthlyBudgetUsd',
+  ];
+  it.each(moved)('%s: enforced', (p) => expect(classOf(p)).toBe('enforced'));
+
+  it('no row still says route seat counts no dollars as a refusal', () => {
+    for (const row of SUBSET_TABLE) if (row.class === 'refused') expect(row.reason, row.path).not.toMatch(/dollar/);
+  });
+
+  it('a price row has exactly the five keys of the api (no fee, markup or multiplier leaf)', () => {
+    const leaves = allSchemaLeaves().filter((l) => l.startsWith('models:prices.*.'));
+    expect(leaves.map((l) => l.slice('models:prices.*.'.length)).sort()).toEqual([...PRICE_ROW_KEYS].sort());
+  });
 });
 
 describe('v0.6 moves (plan-v0.6 §4)', () => {

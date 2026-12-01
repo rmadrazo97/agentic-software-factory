@@ -6,7 +6,13 @@ import { constants } from 'node:fs';
 import { access } from 'node:fs/promises';
 import { delimiter, join } from 'node:path';
 import type { EgressPlan } from '@asf/seams';
-import { injectorName, OPEN_ALLOW_AUTHORITY, OPEN_DENY_AUTHORITY, SANDBOX_CREDENTIAL_HEADERS } from './render.js';
+import {
+  injectorName,
+  modelStrippedHeaders,
+  OPEN_ALLOW_AUTHORITY,
+  OPEN_DENY_AUTHORITY,
+  SANDBOX_CREDENTIAL_HEADERS,
+} from './render.js';
 import {
   DENY_STATUS,
   type EnvoyBootstrap,
@@ -104,10 +110,23 @@ export function checkEnvoyConfig(config: unknown, plan: EgressPlan): string[] {
   const sb = plan.sandbox;
   const injectHosts = [...new Set(sb.inject.map((r) => r.host))];
   const ended = sb.mirrors.length + injectHosts.length > 0;
-  const expectListeners = ['sandbox', ...(ended ? ['sandbox_ended'] : []), ...(plan.seat ? ['seat'] : [])].sort();
+  const model = plan.model ?? null;
+  const expectListeners = [
+    'sandbox',
+    ...(ended ? ['sandbox_ended'] : []),
+    ...(model ? ['sandbox_model'] : []),
+    ...(plan.seat ? ['seat'] : []),
+  ].sort();
   const names = c.static_resources.listeners.map((l) => l.name).sort();
   if (names.join() !== expectListeners.join()) out.push(`listeners: ${names.join()} (want ${expectListeners.join()})`);
-  if (!!c.bootstrap_extensions !== ended) out.push('bootstrap_extensions: internal listener extension mismatch');
+  if (!!c.bootstrap_extensions !== (ended || !!model))
+    out.push('bootstrap_extensions: internal listener extension mismatch');
+  for (const k of c.static_resources.clusters)
+    if ('load_assignment' in k) {
+      const at = k.load_assignment.endpoints[0].lb_endpoints[0].endpoint.address.envoy_internal_address;
+      if (k.load_assignment.cluster_name !== k.name || at.server_listener_name !== k.name)
+        out.push(`clusters: ${k.name} does not lead to its own internal listener`);
+    }
 
   const clusterNames = new Set(c.static_resources.clusters.map((k) => k.name));
   if (clusterNames.size !== c.static_resources.clusters.length) out.push('clusters: duplicate name');
@@ -121,26 +140,38 @@ export function checkEnvoyConfig(config: unknown, plan: EgressPlan): string[] {
       mirror: new Set(port(sb.mirrors)),
       inject: new Set(port(injectHosts)),
       ...(sb.open ? { open: new Set(['*:443']) } : {}),
+      ...(model ? { model: new Set(port([model.host])) } : {}),
     },
     sandbox_ended: {
       mirror: new Set([...sb.mirrors, ...port(sb.mirrors)]),
       inject: new Set([...injectHosts, ...port(injectHosts)]),
     },
+    sandbox_model: model ? { model: new Set([model.host, ...port([model.host])]) } : {},
     seat: { seat: new Set(port(seatHosts)) },
   };
   const wantCluster: Record<ListenerName, Partial<Record<HostClass, string>>> = {
-    sandbox: { tunnel: 'dfp_tunnel', open: 'dfp_tunnel', mirror: 'sandbox_ended', inject: 'sandbox_ended' },
+    sandbox: {
+      tunnel: 'dfp_tunnel',
+      open: 'dfp_tunnel',
+      mirror: 'sandbox_ended',
+      inject: 'sandbox_ended',
+      model: 'sandbox_model',
+    },
     sandbox_ended: { mirror: 'dfp_tls', inject: 'dfp_tls' },
+    sandbox_model: { model: 'dfp_tls' },
     seat: { seat: 'dfp_tunnel' },
   };
+  const internal = (l: ListenerName) => l === 'sandbox_ended' || l === 'sandbox_model';
 
-  for (const listener of ['sandbox', 'sandbox_ended', 'seat'] as const) {
+  for (const listener of ['sandbox', 'sandbox_ended', 'sandbox_model', 'seat'] as const) {
     const h = hcmOf(c, listener);
     if (!h) continue;
     const at = `${listener}`;
     const tc = h.typed_config;
-    if ((listener === 'sandbox_ended') !== (tc.upgrade_configs === undefined))
-      out.push(`${at}: CONNECT upgrade mismatch`);
+    if (internal(listener) !== (tc.upgrade_configs === undefined)) out.push(`${at}: CONNECT upgrade mismatch`);
+    // Only the model listener compares paths as sent (byte-exact paths); every other one normalises.
+    const exactPaths = listener === 'sandbox_model';
+    if (tc.normalize_path === exactPaths || tc.merge_slashes === exactPaths) out.push(`${at}: path normalising`);
     if (tc.access_log[0].typed_config.log_format.json_format.listener !== listener)
       out.push(`${at}: access log listener`);
     const vhosts = tc.route_config.virtual_hosts;
@@ -151,6 +182,13 @@ export function checkEnvoyConfig(config: unknown, plan: EgressPlan): string[] {
 
     const injectors = tc.http_filters.filter((f) => f.name.startsWith('asf.inject.'));
     if (listener !== 'sandbox_ended' && injectors.length > 0) out.push(`${at}: injector outside the ended listener`);
+    // No key filter on the model listener until spike ID-1 (never `credential_injector` while
+    // INJECTION_MODE is off) and no meter filter until T-1: only the forward proxy and the router.
+    if (
+      listener === 'sandbox_model' &&
+      !tc.http_filters.every((f) => ['envoy.filters.http.dynamic_forward_proxy', 'envoy.filters.http.router'].includes(f.name))
+    )
+      out.push(`${at}: a filter other than the forward proxy and the router`);
     if (listener === 'sandbox_ended') {
       if (injectors.length !== sb.inject.length) out.push(`${at}: injector count`);
       sb.inject.forEach((rule, i) => {
@@ -182,8 +220,40 @@ export function checkEnvoyConfig(config: unknown, plan: EgressPlan): string[] {
         if (r.route.cluster !== wantCluster[listener][cls]) out.push(`${vat}/${r.name}: cluster ${r.route.cluster}`);
         if (!clusterNames.has(r.route.cluster)) out.push(`${vat}/${r.name}: missing cluster`);
         if (isConnect(r) !== (r.route.upgrade_configs !== undefined)) out.push(`${vat}/${r.name}: upgrade mismatch`);
-        if (listener !== 'sandbox_ended' && (!isConnect(r) || (r.match.headers && cls !== 'open')))
+        if (!internal(listener) && (!isConnect(r) || (r.match.headers && cls !== 'open')))
           out.push(`${vat}/${r.name}: not CONNECT`);
+        if ('path' in r.match && listener !== 'sandbox_model') out.push(`${vat}/${r.name}: an exact path outside the model`);
+        if (listener === 'sandbox_model' && model) {
+          const m = r.match.headers;
+          const ok =
+            'path' in r.match &&
+            [...model.paths, ...model.unmeteredPaths].includes(r.match.path) &&
+            m?.length === 1 &&
+            m[0]?.name === ':method' &&
+            'exact' in m[0].string_match &&
+            m[0].string_match.exact === 'POST' &&
+            v.domains.every((d) => d === model.host || d === `${model.host}:443`);
+          if (!ok) out.push(`${vat}/${r.name}: a model route that is not POST on a bound exact path`);
+          const strip = v.request_headers_to_remove ?? [];
+          if (!modelStrippedHeaders(model).every((x) => strip.includes(x))) out.push(`${vat}: model headers kept`);
+          const i = v.routes.indexOf(r);
+          const guards = model.stripValues.flatMap((sv) => sv.prefixes.map((p) => ({ h: sv.header.toLowerCase(), p })));
+          const before = v.routes.slice(0, i).filter(isDeny);
+          if (
+            !guards.every((g) =>
+              before.some((d) =>
+                d.match.headers?.some(
+                  (x) =>
+                    x.name === g.h &&
+                    'contains' in x.string_match &&
+                    x.string_match.contains === g.p &&
+                    x.string_match.ignore_case,
+                ),
+              ),
+            )
+          )
+            out.push(`${vat}/${r.name}: a stripped value is not refused before the allow`);
+        }
         if (r.typed_per_filter_config && cls !== 'inject') out.push(`${vat}/${r.name}: filter config outside inject`);
         if (cls === 'open') {
           // The deny guards, in order, right before the allow, and nothing else before them.

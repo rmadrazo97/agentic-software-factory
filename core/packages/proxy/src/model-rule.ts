@@ -12,16 +12,11 @@
 // `credential_injector` filter (L4); v0.6's ID-1 row: "injection stays off; v0.7 injects with a
 // header-mutation filter and SDS instead". So the model rule injects whatever the constant says,
 // and the Envoy side never uses `credential_injector` for it while the constant is `off`.
-import {
-  EGRESS_PLAN_RULES,
-  MAX_OPEN_CALLS,
-  METER_MODES,
-  type ModelRule,
-  EGRESS_PLAN_RULES as R,
-  type Refusal,
-} from '@asf/seams';
+import { MAX_OPEN_CALLS, METER_MODES, type ModelRule, EGRESS_PLAN_RULES as R, type Refusal } from '@asf/seams';
 import { hostProblem, normaliseHost } from './hosts.js';
-import { SECRET_REF } from './plan.js';
+
+/** A secret's name: an SDS resource and a file name (`render.ts`), never the value. */
+export const SECRET_REF = /^[a-z0-9][a-z0-9-]{0,62}$/;
 
 /** An exact model path: `/` and plain segments only; no empty, dot or escaped segment, no query. */
 export const MODEL_PATH = /^(?:\/[A-Za-z0-9_~-][A-Za-z0-9._~-]*)+$/;
@@ -131,7 +126,7 @@ export function mcpRuleProblems(mcp: { port: number; path: string }): Refusal[] 
     mcp.port >= 1 &&
     mcp.port <= 65535 &&
     isPlainPath(mcp.path);
-  return ok ? [] : [{ rule: EGRESS_PLAN_RULES.badMcpRule, message: 'mcp is not a port and one plain path' }];
+  return ok ? [] : [{ rule: R.badMcpRule, message: 'mcp is not a port and one plain path' }];
 }
 
 /** One request to the model host as the proxy received it (TLS ended, or absolute form). */

@@ -14,9 +14,21 @@
 // - `seat` listener (socket): CONNECT `<pass-through>:443` → `dfp_tunnel`, nothing read or added.
 // - Every virtual host ends in a CONNECT 403 and a catch-all 403; `*` is the deny-all default.
 // - No admin listener, no `allow_any`, no original-destination cluster. One DNS cache, IPv4 only.
+// - v0.7 (plan-v0.7 3.1), the model rule: `<model host>:443` → the internal listener
+//   `sandbox_model`, which ends TLS with the same leaf and has its own connection manager with no
+//   path normalising and no slash merging: `POST` on a bound path, compared exactly (query
+//   ignored), is the only allow; every credential header and each exact `strip` name is removed;
+//   a request carrying a `stripValues` value is refused (403) where the reference proxy drops the
+//   value (narrower: Envoy's subset cannot edit a list header). A `prefix*` strip entry is refused at
+//   render (the subset removes exact names only); route `openrouter` is off until T-1 anyway.
+//   No key filter and no meter filter yet: which filter writes the key is spike ID-1 (while
+//   `INJECTION_MODE` is `off` it is never the alpha `credential_injector`, L4; v0.6 ID-1's fallback
+//   is a header-mutation filter with SDS), and the admit/record filters are spike T-1. Until then
+//   `EnvoyRunner` refuses a plan with a model rule; this rendering is pinned by golden files.
 
-import type { EgressPlan, InjectRule } from '@asf/seams';
+import type { EgressPlan, InjectRule, ModelRule } from '@asf/seams';
 import { LOCAL_SUFFIXES } from './hosts.js';
+import { MODEL_CREDENTIAL_HEADERS } from './model-rule.js';
 import { planProblems } from './plan.js';
 import {
   DENY_BODY,
@@ -123,7 +135,9 @@ function denyTail(vh: string, cls: HostClass): EnvoyRoute[] {
   return [deny(`${vh}/deny-connect`, { connect_matcher: {} }, cls), deny(`${vh}/deny-other`, { prefix: '/' }, cls)];
 }
 
-function connectTo(vh: string, cls: HostClass, cluster: 'dfp_tunnel' | 'sandbox_ended'): EnvoyRoute {
+type ConnectCluster = 'dfp_tunnel' | 'sandbox_ended' | 'sandbox_model';
+
+function connectTo(vh: string, cls: HostClass, cluster: ConnectCluster): EnvoyRoute {
   return {
     name: `${vh}/connect`,
     match: { connect_matcher: {} },
@@ -132,7 +146,7 @@ function connectTo(vh: string, cls: HostClass, cluster: 'dfp_tunnel' | 'sandbox_
   };
 }
 
-function connectVhost(host: string, cls: HostClass, cluster: 'dfp_tunnel' | 'sandbox_ended'): EnvoyVirtualHost {
+function connectVhost(host: string, cls: HostClass, cluster: ConnectCluster): EnvoyVirtualHost {
   const vh = `${cls}:${host}`;
   return { name: vh, domains: [`${host}:443`], routes: [connectTo(vh, cls, cluster), ...denyTail(vh, cls)] };
 }
@@ -214,6 +228,83 @@ function injectorFilter(rule: InjectRule, index: number, runDir: string): EnvoyH
   };
 }
 
+/** The headers the model vhost removes: every credential header and each exact `strip` name. */
+export function modelStrippedHeaders(rule: ModelRule): string[] {
+  return [...new Set([...MODEL_CREDENTIAL_HEADERS, ...rule.strip.filter((s) => !s.endsWith('*'))])].sort();
+}
+
+/** The `sandbox_model` virtual host: value guards, then `POST` on each exact path, then the deny tail. */
+function modelVhost(rule: ModelRule): EnvoyVirtualHost {
+  const vh = `model:${rule.host}`;
+  const guards = rule.stripValues.flatMap((sv, i) =>
+    sv.prefixes.map((p, j) =>
+      deny(
+        `${vh}/deny-value/${i}/${j}`,
+        { prefix: '/', headers: [{ name: sv.header.toLowerCase(), string_match: { contains: p, ignore_case: true } }] },
+        'model',
+      ),
+    ),
+  );
+  const allow = (kind: 'metered' | 'unmetered', path: string, i: number): EnvoyRoute => ({
+    name: `${vh}/${kind}/${i}`,
+    match: { path, headers: [methodIs('POST')] },
+    metadata: meta('allow', 'model'),
+    route: { cluster: 'dfp_tls', timeout: READ_TIMEOUT },
+  });
+  return {
+    name: vh,
+    domains: [rule.host, `${rule.host}:443`],
+    request_headers_to_remove: modelStrippedHeaders(rule),
+    routes: [
+      ...guards,
+      ...rule.paths.map((p, i) => allow('metered', p, i)),
+      ...rule.unmeteredPaths.map((p, i) => allow('unmetered', p, i)),
+      ...denyTail(vh, 'model'),
+    ],
+  };
+}
+
+/** An internal listener that ends TLS with the per-sandbox leaf (SDS file). */
+function internalListener(name: 'sandbox_ended' | 'sandbox_model', h: EnvoyHcm, runDir: string): EnvoyListener {
+  return {
+    name,
+    internal_listener: {},
+    filter_chains: [
+      {
+        filters: [h],
+        transport_socket: {
+          name: 'envoy.transport_sockets.tls',
+          typed_config: {
+            '@type': TYPE.downstreamTls,
+            common_tls_context: {
+              tls_certificate_sds_secret_configs: [
+                {
+                  name: 'sandbox_leaf',
+                  sds_config: {
+                    path_config_source: { path: envoyRunFiles(runDir).leafSds },
+                    resource_api_version: 'V3',
+                  },
+                },
+              ],
+            },
+          },
+        },
+      },
+    ],
+  };
+}
+
+function internalCluster(name: 'sandbox_ended' | 'sandbox_model'): EnvoyCluster {
+  return {
+    name,
+    connect_timeout: CONNECT_TIMEOUT,
+    load_assignment: {
+      cluster_name: name,
+      endpoints: [{ lb_endpoints: [{ endpoint: { address: { envoy_internal_address: { server_listener_name: name } } } }] }],
+    },
+  };
+}
+
 const DFP_FILTER: EnvoyHttpFilter = {
   name: 'envoy.filters.http.dynamic_forward_proxy',
   typed_config: { '@type': TYPE.dfpFilter, dns_cache_config: dnsCache },
@@ -226,6 +317,8 @@ function hcm(
   extraFilters: EnvoyHttpFilter[],
   runDir: string,
   connect: boolean,
+  /** False only on `sandbox_model`: its paths are compared as sent. */
+  normalise = true,
 ): EnvoyHcm {
   const usesDfp = virtualHosts.some((v) =>
     v.routes.some((r) => 'route' in r && (r.route.cluster === 'dfp_tunnel' || r.route.cluster === 'dfp_tls')),
@@ -236,8 +329,8 @@ function hcm(
       '@type': TYPE.hcm,
       stat_prefix: listener,
       codec_type: 'AUTO',
-      normalize_path: true,
-      merge_slashes: true,
+      normalize_path: normalise,
+      merge_slashes: normalise,
       path_with_escaped_slashes_action: 'REJECT_REQUEST',
       common_http_protocol_options: { headers_with_underscores_action: 'REJECT_REQUEST' },
       ...(connect ? { upgrade_configs: [{ upgrade_type: 'CONNECT' }] as [{ upgrade_type: 'CONNECT' }] } : {}),
@@ -301,6 +394,9 @@ function optionProblems(plan: EgressPlan, o: RenderOptions): string[] {
     o.seatListener.address === o.sandboxListener.address
   )
     out.push('the seat and sandbox listeners share an address and port');
+  if (plan.model?.strip.some((s) => s.endsWith('*')))
+    out.push('model.strip has a prefix entry, which the rendered subset cannot remove (spike T-1)');
+  if (plan.mcp) out.push('mcp: the MCP door rule is not rendered yet');
   return out;
 }
 
@@ -317,12 +413,14 @@ export function renderEnvoy(plan: EgressPlan, options: RenderOptions): EnvoyBoot
   });
   const injectHosts = [...byHost.keys()].sort();
   const ended = sb.mirrors.length + injectHosts.length > 0;
+  const model = plan.model ?? null;
 
   // Outer sandbox listener.
   const outer: EnvoyVirtualHost[] = [
     ...sb.tunnels.map((h) => connectVhost(h, 'tunnel', 'dfp_tunnel')),
     ...sb.mirrors.map((h) => connectVhost(h, 'mirror', 'sandbox_ended')),
     ...injectHosts.map((h) => connectVhost(h, 'inject', 'sandbox_ended')),
+    ...(model ? [connectVhost(model.host, 'model', 'sandbox_model')] : []),
   ];
   if (sb.open) {
     // Exact domains beat `*:443`, so the seat's hosts stay unreachable from the sandbox.
@@ -358,32 +456,11 @@ export function renderEnvoy(plan: EgressPlan, options: RenderOptions): EnvoyBoot
       defaultVhost(),
     ];
     const injectors = sb.inject.map((r, i) => injectorFilter(r, i, runDir));
-    listeners.push({
-      name: 'sandbox_ended',
-      internal_listener: {},
-      filter_chains: [
-        {
-          filters: [hcm('sandbox_ended', inner, injectors, runDir, false)],
-          transport_socket: {
-            name: 'envoy.transport_sockets.tls',
-            typed_config: {
-              '@type': TYPE.downstreamTls,
-              common_tls_context: {
-                tls_certificate_sds_secret_configs: [
-                  {
-                    name: 'sandbox_leaf',
-                    sds_config: {
-                      path_config_source: { path: envoyRunFiles(runDir).leafSds },
-                      resource_api_version: 'V3',
-                    },
-                  },
-                ],
-              },
-            },
-          },
-        },
-      ],
-    });
+    listeners.push(internalListener('sandbox_ended', hcm('sandbox_ended', inner, injectors, runDir, false), runDir));
+  }
+  if (model) {
+    const vhosts = [modelVhost(model), defaultVhost()];
+    listeners.push(internalListener('sandbox_model', hcm('sandbox_model', vhosts, [], runDir, false, false), runDir));
   }
 
   if (plan.seat && options.seatListener) {
@@ -404,7 +481,7 @@ export function renderEnvoy(plan: EgressPlan, options: RenderOptions): EnvoyBoot
       },
     });
   }
-  if (ended) {
+  if (ended || model) {
     clusters.push({
       name: 'dfp_tls',
       connect_timeout: CONNECT_TIMEOUT,
@@ -428,25 +505,13 @@ export function renderEnvoy(plan: EgressPlan, options: RenderOptions): EnvoyBoot
         },
       },
     });
-    clusters.push({
-      name: 'sandbox_ended',
-      connect_timeout: CONNECT_TIMEOUT,
-      load_assignment: {
-        cluster_name: 'sandbox_ended',
-        endpoints: [
-          {
-            lb_endpoints: [
-              { endpoint: { address: { envoy_internal_address: { server_listener_name: 'sandbox_ended' } } } },
-            ],
-          },
-        ],
-      },
-    });
   }
+  if (ended) clusters.push(internalCluster('sandbox_ended'));
+  if (model) clusters.push(internalCluster('sandbox_model'));
 
   return {
     node: { id: `asf-egress-${plan.runId}`, cluster: 'asf-egress' },
-    ...(ended
+    ...(ended || model
       ? {
           bootstrap_extensions: [
             { name: 'envoy.bootstrap.internal_listener', typed_config: { '@type': TYPE.internalListener } },

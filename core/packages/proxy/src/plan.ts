@@ -5,10 +5,14 @@ import {
   type EgressPlan,
   INJECTION_MODE,
   type InjectRule,
+  type ModelRule,
   EGRESS_PLAN_RULES as R,
   type Refusal,
 } from '@asf/seams';
 import { hostProblem, normaliseHost } from './hosts.js';
+import { mcpRuleProblems, modelRuleProblems, SECRET_REF } from './model-rule.js';
+
+export { SECRET_REF };
 
 /**
  * Input to `buildEgressPlan`: the lane's effective sandbox block, the deployment's mirror list and
@@ -25,6 +29,14 @@ export interface EgressPlanInput {
   seat: { passThroughHosts: string[] } | null;
   /** Always `[]` in v0.6 (inv-54). */
   inject: InjectRule[];
+  /**
+   * v0.7 (plan-v0.7 3.1, 3.2): `KeyRoutePrep.model`, the key route's rule; never with `seat`
+   * (inv-64). Not gated by `INJECTION_MODE`: the model key is the plan's own exception (see
+   * `model-rule.ts`). Absent or null: no model rule.
+   */
+  model?: ModelRule | null;
+  /** v0.7 (3.5, inv-69): the MCP door, a port and one path. Absent or null: none. */
+  mcp?: { port: number; path: string } | null;
 }
 
 /** Run IDs become Envoy names and file names: the runner's ID rule. */
@@ -32,7 +44,6 @@ export const RUN_ID = /^[A-Za-z0-9-]{1,64}$/;
 export const INJECT_METHODS = ['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE'] as const;
 /** A path prefix the proxy can compare literally after normalisation: no dot segment, escape or `//`. */
 export const PATH_PREFIX = /^\/(?:[A-Za-z0-9._~-]+\/?)*$/;
-export const SECRET_REF = /^[a-z0-9][a-z0-9-]{0,62}$/;
 const HEADER = /^[a-z0-9][a-z0-9-]{0,63}$/;
 /** Headers a rule may not write: framing, routing and hop-by-hop ones. */
 const RESERVED_HEADERS = new Set([
@@ -97,6 +108,10 @@ export function injectRuleProblems(rule: InjectRule, index: number): Refusal[] {
  * - A seat pass-through host (model, login) in the sandbox's lists is refused (decision 47, inv-51).
  * - Inject rules are refused while `INJECTION_MODE` is `'off'` (inv-54); their host must be in
  *   `allowHosts` and not a mirror (identity 5), and such a host leaves `tunnels`.
+ * - v0.7: a model rule is refused beside a seat block (inv-64) and when its host is also an
+ *   `allowHosts`, mirror or seat host (an unread tunnel to the model host would bypass the meter).
+ *   It stays under `egress: none`: egress is the lane's hosts, the model host is the route's. It is
+ *   not gated by `INJECTION_MODE` (the plan's exception for the model key).
  */
 export function buildEgressPlan(input: EgressPlanInput): EgressPlan | Refusal[] {
   const refusals: Refusal[] = [];
@@ -128,6 +143,21 @@ export function buildEgressPlan(input: EgressPlanInput): EgressPlan | Refusal[] 
   if (INJECTION_MODE === 'off' && input.inject.length > 0)
     refusals.push({ rule: R.injectionOff, message: 'credential injection is off until spike ID-1 passes' });
 
+  let model: ModelRule | null = null;
+  if (input.model) {
+    if (input.seat) refusals.push({ rule: R.modelWithSeat, message: 'a model rule and a seat listener never share a run' });
+    const own = modelRuleProblems(input.model);
+    refusals.push(...own);
+    if (own.length === 0) {
+      const host = input.model.host;
+      if (allow.includes(host) || mirrorsIn.includes(host) || seatHosts?.includes(host))
+        refusals.push({ rule: R.badModelRule, message: 'model.host is also an allowHosts, mirror or seat host' });
+      model = copyModelRule(input.model);
+    }
+  }
+  const mcp = input.mcp ? { port: input.mcp.port, path: input.mcp.path } : null;
+  if (input.mcp) refusals.push(...mcpRuleProblems(input.mcp));
+
   if (refusals.length > 0) return refusals;
 
   const mirrors = input.egress === 'none' ? [] : mirrorsIn;
@@ -137,6 +167,21 @@ export function buildEgressPlan(input: EgressPlanInput): EgressPlan | Refusal[] 
     runId: input.runId,
     sandbox: { mirrors, tunnels, open: input.egress === 'open', inject },
     seat: seatHosts ? { passThrough: seatHosts } : null,
+    ...(model ? { model } : {}),
+    ...(mcp ? { mcp } : {}),
+  };
+}
+
+/** A deep copy, so a caller's later change to its rule cannot reach a built plan. */
+function copyModelRule(r: ModelRule): ModelRule {
+  return {
+    ...r,
+    methods: ['POST'],
+    paths: [...r.paths],
+    unmeteredPaths: [...r.unmeteredPaths],
+    strip: [...r.strip],
+    stripValues: r.stripValues.map((s) => ({ header: s.header, prefixes: [...s.prefixes] })),
+    models: [...r.models],
   };
 }
 
@@ -172,5 +217,12 @@ export function planProblems(plan: EgressPlan): string[] {
   if (new Set(sandboxHosts).size !== plan.sandbox.mirrors.length + plan.sandbox.tunnels.length + injectHosts.size)
     out.push('a sandbox host is in two classes');
   for (const h of plan.seat?.passThrough ?? []) if (sandboxHosts.includes(h)) out.push('a seat host is in the sandbox');
+  if (plan.model) {
+    if (modelRuleProblems(plan.model).length > 0) out.push('model');
+    if (plan.seat) out.push('a model rule with a seat listener');
+    const h = plan.model.host;
+    if (sandboxHosts.includes(h) || plan.seat?.passThrough.includes(h)) out.push('the model host is in another class');
+  }
+  if (plan.mcp && mcpRuleProblems(plan.mcp).length > 0) out.push('mcp');
   return out;
 }

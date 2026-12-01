@@ -22,7 +22,7 @@ export const ROUTE_SEAT_REMOVED_RULE = 'route-seat-removed';
 /** A price row or tier that names no concrete model of the provider. */
 export const MODEL_ID_RULE = 'model-map.model-id';
 /** A dollar figure with more than six decimals (not an exact number of micro-dollars). */
-export const USD_RULE = 'model-map.usd';
+export const USD_RULE = 'usd-six-decimals';
 /** A tier whose model has no price row (inv-61). */
 export const TIER_UNPRICED_RULE = 'model-map.tier-unpriced';
 

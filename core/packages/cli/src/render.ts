@@ -15,13 +15,18 @@ import {
   type NeedsYouRow,
   PERSON_CLOSE_REASONS,
   type RunLogEntryWire,
+  type RunReason,
   type SessionInput,
   type SessionLaneCount,
   type SessionRowState,
   terminalClean,
   terminalLine,
 } from '@asf/api';
+import { BUDGET_REASON_NOTES, renderBudgetConfig, renderSpend, spendMarker } from './render-budget.js';
 import { deniedMarker, renderSandbox, renderSandboxConfig, SANDBOX_REASON_NOTES } from './render-sandbox.js';
+
+/** Fixed notes beside a reason code: v0.6's sandbox reasons and v0.7's budget reasons. */
+const REASON_NOTES: Partial<Record<RunReason, string>> = { ...SANDBOX_REASON_NOTES, ...BUDGET_REASON_NOTES };
 
 /** Escapes terminal control and invisible characters (shared with the launcher: `@asf/api`). */
 export const clean: (text: string) => string = terminalClean;
@@ -186,15 +191,21 @@ export function renderFactoryStatus(s: FactoryStatus): string {
       const would = i.wouldAutoMerge === true ? ' [would auto-merge]' : '';
       // v0.6: the run's denied requests, as a count (never a host).
       const denied = deniedMarker(i.deniedEgress);
+      // v0.7: the run's dollars against its cap (usage mode) or its calls against the call cap (count mode).
+      const spend = spendMarker(i);
       out.push(
-        `  ${i.key.padEnd(9)} ${line(i.app)}  ${i.state}${i.reason ? ` (${i.reason})` : ''}${run}${i.tier ? ` ${i.tier}` : ''}${raised}${would}${denied}  ${line(i.title ?? '(triage running)')}${pr}`,
+        `  ${i.key.padEnd(9)} ${line(i.app)}  ${i.state}${i.reason ? ` (${i.reason})` : ''}${run}${i.tier ? ` ${i.tier}` : ''}${raised}${would}${denied}${spend}  ${line(i.title ?? '(triage running)')}${pr}`,
       );
     }
   }
   return out.join('\n');
 }
 
-export function renderItemHeader(s: ItemStatus, now: Date): string {
+/**
+ * The item header. `month` (v0.7): the month's line from `config`, appended to the spend line of a
+ * key-route run as plan-v0.7 §1 shows it; absent when the service did not give it.
+ */
+export function renderItemHeader(s: ItemStatus, now: Date, month?: string): string {
   const i = s.item;
   const out: string[] = [];
   out.push(`${i.key}  ${line(i.app)}  ${line(i.title ?? '(triage running)')}`);
@@ -203,9 +214,9 @@ export function renderItemHeader(s: ItemStatus, now: Date): string {
   );
   const origin = renderOrigin(i);
   if (origin) out.push(origin);
-  // v0.6: what the two new fail reasons mean (the item's reason, else the run's).
+  // v0.6, v0.7: what the new reasons mean (the item's reason, else the run's).
   const reason = i.reason ?? s.run?.reason ?? null;
-  const note = reason === null ? undefined : SANDBOX_REASON_NOTES[reason];
+  const note = reason === null ? undefined : REASON_NOTES[reason];
   if (note) out.push(`  ${note}`);
   if (s.run) {
     const r = s.run;
@@ -227,6 +238,9 @@ export function renderItemHeader(s: ItemStatus, now: Date): string {
       deniedEgress: r.deniedEgress ?? i.deniedEgress,
     });
     if (sandbox) out.push(sandbox);
+    // v0.7 §1: route, meter mode, dollars or calls against the cap, and the month.
+    const spend = renderSpend(i);
+    if (spend) out.push(month ? `${spend} · ${month}` : spend);
     // v0.2: where the run started and the commit it last published (the takeover opens only that one).
     const from = r.startFrom === 'session-head' ? 'your session pull request head' : r.startFrom;
     const head = r.headSha === undefined ? undefined : (r.headSha ?? 'none published yet');
@@ -380,7 +394,7 @@ export function renderNeedsYou(n: ActionOutput<'needsYou'>): string {
   return out.join('\n').trimEnd();
 }
 
-export function renderConfig(c: ConfigView): string {
+export function renderConfig(c: ConfigView, now: Date = new Date()): string {
   const out: string[] = [];
   out.push(`control repo   ${c.controlRepo.owner}/${c.controlRepo.name}`);
   out.push(`owner          ${line(c.owner.login)} (${c.owner.id})`);
@@ -408,6 +422,8 @@ export function renderConfig(c: ConfigView): string {
   }
   // v0.6 §5: the sandbox block (absent from an older service).
   out.push(...renderSandboxConfig(c.sandbox));
+  // v0.7 §5: the route, the month, the provider limit and tier, the price rows (absent before v0.7).
+  out.push(...renderBudgetConfig(c.budget, now));
   out.push('apps');
   if (c.apps.length === 0) out.push('  none');
   for (const a of c.apps) {

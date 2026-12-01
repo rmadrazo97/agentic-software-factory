@@ -6,7 +6,9 @@
 // key, app, the agent's name, its evidence label and counts; its title (triage wrote it from the
 // raised text) is never posted, and a private raise is only ever a count. v0.6 (V6-10): never a
 // denied host either (a destination a hostile run chose): denied egress is only ever a count, and
-// the sandbox block of `config` posts its hosts as counts too. Every variable string is masked,
+// the sandbox block of `config` posts its hosts as counts too. v0.7 (V7-8): never a key, a fragment
+// of one or a secret's name: spend is route and mode codes, dollars and counts; price rows are a
+// count (their model IDs stay on the CLI); notices are fixed text. Every variable string is masked,
 // capped and escaped for Slack here, and the whole post is masked again in `post` (door.ts).
 import {
   type AcceptHandover,
@@ -15,6 +17,7 @@ import {
   type AutoMergeBlocker,
   acceptCommand as apiAcceptCommand,
   type BriefView,
+  BUDGET_QUEUE_DAYS,
   type ConfigView,
   type Containment,
   type DeliveredIsolation,
@@ -43,6 +46,7 @@ import {
   type StepInput,
   type V05ActionErrorRule,
 } from '@asf/api';
+import { budgetConfig, budgetDigest, MONTHLY_CAP_LINE, spendShort, spendText } from './budget.js';
 import type { HelpProblem } from './commands.js';
 
 export type FactoryStatus = Extract<ActionOutput<'status'>, { kind: 'factory' }>;
@@ -292,7 +296,7 @@ export function noAcceptedBrief(key: string): string {
 }
 
 /** `config`: the applied version, apps, pack and limits. Problems as a count (their text is the repo's). */
-export function config(c: ConfigView): string {
+export function config(c: ConfigView, now: Date = new Date()): string {
   const short = (sha: string | null) => (sha === null ? 'none' : sha.slice(0, 12));
   const lines = [
     join([
@@ -317,6 +321,9 @@ export function config(c: ConfigView): string {
   }
   const sandbox = sandboxConfig(c.sandbox);
   if (sandbox) lines.push(sandbox);
+  // v0.7: route, mode, the month, the provider limit and tier, the price rows as a count.
+  const budget = budgetConfig(c.budget, now);
+  if (budget) lines.push(budget);
   lines.push(c.apps.length ? `Apps (${c.apps.length}):` : 'No app is configured yet.');
   for (const a of c.apps) {
     lines.push(
@@ -419,6 +426,9 @@ export function sandboxText(f: SandboxFields): string {
 const REASON_NOTES: Partial<Record<RunReason, string>> = {
   'isolation-unavailable': 'no microVM isolation on this host; nothing started',
   'proxy-lost': "the run's egress proxy stopped and the restarts ran out",
+  // v0.7 (3.3, 3.6): cancelled from the budget queue; a route the model map no longer selects.
+  budget: `waited ${BUDGET_QUEUE_DAYS} days in the month's budget queue; raise ${MONTHLY_CAP_LINE} by pull request, or retry next month`,
+  'route-changed': 'the model route changed before it started; nothing ran',
 };
 
 /** `reason <code>`, with the fixed note of a v0.6 reason; '' for null. */
@@ -438,6 +448,8 @@ function itemLine(i: OpenItemRow): string {
     i.wouldAutoMerge === true ? 'would auto-merge' : '',
     // v0.6: a run with denied requests shows the count (never a host).
     i.deniedEgress ? `denied egress ${i.deniedEgress}` : '',
+    // v0.7: dollars against the run cap (usage mode) or calls against the call cap (count mode).
+    spendShort(i),
     prLink(i.prUrl, i.prNumber),
     itemTitle(i),
   ]);
@@ -522,6 +534,9 @@ export function itemStatus(s: ItemStatus): string {
     deniedEgress: s.run?.deniedEgress ?? i.deniedEgress,
   });
   if (sandbox) lines.push(sandbox);
+  // v0.7 §1: route, meter mode, dollars or calls against the cap (the month: `config`).
+  const spend = spendText(i);
+  if (spend) lines.push(spend);
   if (s.step) lines.push(`step ${s.step.kind} #${s.step.seq} ${s.step.state}`);
   if (s.brief) lines.push(briefSummary(i.key, s.brief));
   return lines.join('\n');
@@ -907,6 +922,8 @@ export function digest(v: DigestView, head = 'Digest'): string {
   if (v.autoMerge) lines.push(...autoMergeDigest(v.autoMerge));
   // v0.6: denied egress in the window, counts only (absent from an older service).
   if (v.deniedEgress) lines.push(deniedDigest(v.deniedEgress));
+  // v0.7: the month, the budget queue and the notices sent (absent before v0.7; null on `seat`).
+  if (v.budget) lines.push(budgetDigest(v.budget));
   lines.push(`unverified: ${v.unverified}`);
   const backlog = exportBacklog(v.export);
   if (backlog) lines.push(backlog);

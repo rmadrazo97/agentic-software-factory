@@ -11,6 +11,8 @@ export interface SimRequest {
   authority: string;
   /** Ignored for CONNECT. */
   path?: string;
+  /** Other request headers, lower-case names (the model rule's value guards read them). */
+  headers?: Record<string, string>;
 }
 
 export interface SimVerdict {
@@ -49,12 +51,19 @@ function routeMatches(r: EnvoyRoute, req: SimRequest): boolean {
     if (!connect) return false;
   } else {
     if (connect) return false;
-    if (!(req.path ?? '/').startsWith(r.match.prefix)) return false;
+    const path = req.path ?? '/';
+    // Envoy's exact `path` match compares `:path` without its query.
+    if ('path' in r.match ? path.split('?')[0] !== r.match.path : !path.startsWith(r.match.prefix)) return false;
   }
   for (const h of r.match.headers ?? []) {
-    const value = h.name === ':method' ? req.method : req.authority;
+    const value = h.name === ':method' ? req.method : h.name === ':authority' ? req.authority : req.headers?.[h.name];
+    if (value === undefined) return false;
     const m = h.string_match;
-    if ('exact' in m ? value !== m.exact : !new RegExp(m.safe_regex.regex).test(value)) return false;
+    if ('exact' in m) {
+      if (value !== m.exact) return false;
+    } else if ('contains' in m) {
+      if (!value.toLowerCase().includes(m.contains.toLowerCase())) return false;
+    } else if (!new RegExp(m.safe_regex.regex).test(value)) return false;
   }
   return true;
 }

@@ -357,8 +357,9 @@ describe('loadPack refuses a malformed pack (invariant 24: invalid)', () => {
           apiVersion: 'asf.dev/v1alpha1',
           kind: 'Policy',
           metadata: { name: 'strict' },
-          // v0.6: egress is enforced; a dollar ceiling still is not (route seat counts none).
-          spec: { ceilings: { egress: 'none', maxBudgetUsd: 3 } },
+          // v0.6: egress is enforced; v0.7: so is a dollar ceiling (it can only lower the base's).
+          // A second level-holder still is not.
+          spec: { ceilings: { egress: 'none', maxBudgetUsd: 3 }, levels: { ship: ['@o/t'] } },
         }),
       },
       'unsupported-in-v0.1',

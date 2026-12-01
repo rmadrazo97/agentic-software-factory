@@ -1,9 +1,10 @@
 // `factory status [key] [--watch]`: health and open items, or one item with its log events.
 // `--watch` pages forward with `sinceLogId` and stops when the item reaches an end state.
-import type { ActionOutput, ApiClient, ItemState } from '@asf/api';
+import { type ActionOutput, type ApiClient, ApiError, type ItemState, isKeyRoute } from '@asf/api';
 import type { CliDeps } from '../deps.js';
 import { CliError, EXIT, type ExitCode } from '../errors.js';
 import { renderEvent, renderFactoryStatus, renderItemHeader } from '../render.js';
+import { renderMonth } from '../render-budget.js';
 import { itemStatus } from './accept.js';
 
 type ItemStatus = Extract<ActionOutput<'status'>, { kind: 'item' }>;
@@ -42,11 +43,33 @@ function headerKey(s: ItemStatus): string {
     r?.egress ?? s.item.egress,
     r?.containment ?? s.item.containment,
     r?.deniedEgress ?? s.item.deniedEgress,
+    // v0.7: the route, the mode and the caps. Spend and calls move with every model call, so they
+    // do not reprint the header alone; the next reprint shows them.
+    s.item.modelRoute,
+    s.item.meterMode,
+    s.item.budgetUsd,
+    s.item.callCap,
     st?.kind,
     st?.seq,
     st?.state,
     s.brief?.status,
   ].join('|');
+}
+
+/**
+ * v0.7 §1: the month's line beside a key-route run's spend (`config`'s budget block). Read once per
+ * command (`--watch`: again only while it is missing); a refused or failed read leaves it out
+ * rather than failing `status`.
+ */
+async function monthLine(client: ApiClient, s: ItemStatus): Promise<string | undefined> {
+  if (!s.item.modelRoute || !isKeyRoute(s.item.modelRoute)) return undefined;
+  try {
+    const b = (await client.config({})).budget;
+    return b ? renderMonth(b) : undefined;
+  } catch (e) {
+    if (e instanceof ApiError) return undefined;
+    throw e;
+  }
 }
 
 export async function statusCommand(
@@ -69,7 +92,8 @@ export async function statusCommand(
     deps.io.out(JSON.stringify(s, null, 2));
     return EXIT.ok;
   }
-  deps.io.out(renderItemHeader(s, deps.now()));
+  let month = await monthLine(client, s);
+  deps.io.out(renderItemHeader(s, deps.now(), month));
   if (s.events.length > 0) {
     deps.io.out('events');
     for (const e of s.events) deps.io.out(renderEvent(e));
@@ -83,7 +107,9 @@ export async function statusCommand(
     s = await itemStatus(client, key, since);
     if (headerKey(s) !== shown) {
       deps.io.out('');
-      deps.io.out(renderItemHeader(s, deps.now()));
+      // A run that took its route since the last read: read the month once more.
+      month ??= await monthLine(client, s);
+      deps.io.out(renderItemHeader(s, deps.now(), month));
       shown = headerKey(s);
     }
     for (const e of s.events) if (e.id > since) deps.io.out(renderEvent(e));

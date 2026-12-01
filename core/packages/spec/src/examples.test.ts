@@ -115,12 +115,12 @@ const EXPECTED: Record<string, string[]> = {
     // v0.5: mergeTiers.autoMerge (line 32) is report-only, no longer refused.
     '.factory/policies/acme.yaml:41 unsupported-in-v0.1', // ceilings.tools: github is not raise
     // v0.6: ceilings.egress (line 43) is enforced, no longer refused.
-    '.factory/policies/acme.yaml:45 unsupported-in-v0.1', // ceilings.maxBudgetUsd
+    // v0.7: ceilings.maxBudgetUsd (line 45) is enforced, no longer refused.
   ],
   pack: [
     'pack.yaml:8 unsupported-in-v0.1', // v0.3 loads one pack, core (this one is review-kit)
     // v0.6: a pack policy's egress (line 8) is enforced (it can only narrow).
-    'policies/reviewer-baseline.yaml:9 unsupported-in-v0.1', // a pack policy's maxBudgetUsd
+    // v0.7: a pack policy's maxBudgetUsd (line 9) is enforced (it can only lower the base's cap).
   ],
   startup: [
     '.factory/agents/architect.md:2 unsupported-in-v0.1', // local Agent files
@@ -134,7 +134,7 @@ const EXPECTED: Record<string, string[]> = {
     '.factory/factory.yaml:15 unsupported-in-v0.1', // policy acme: only local
     '.factory/factory.yaml:18 unsupported-in-v0.1', // harness opencode
     // v0.6: the sandbox block (line 20) is enforced; acme's ceilings.allowHosts lists api.stripe.com.
-    '.factory/factory.yaml:24 unsupported-in-v0.1', // limits.maxBudgetUsd
+    // v0.7: limits.maxBudgetUsd (line 24) is enforced, no longer refused.
     '.factory/factory.yaml:25 unsupported-in-v0.1', // other runners
     '.factory/factory.yaml:30 required-in-v0.1', // no request-only lane
     '.factory/factory.yaml:34 unsupported-in-v0.1', // other triggers
@@ -147,7 +147,7 @@ const EXPECTED: Record<string, string[]> = {
     // v0.5: autoMerge (line 17) is report-only, no longer refused.
     '.factory/policies/acme.yaml:25 unsupported-in-v0.1', // ceilings.tools: github is not raise
     // v0.6: ceilings.egress and ceilings.allowHosts (lines 26, 27) are enforced.
-    '.factory/policies/acme.yaml:29 unsupported-in-v0.1', // ceilings.maxBudgetUsd
+    // v0.7: ceilings.maxBudgetUsd (line 29) is enforced, no longer refused.
     '.factory/skills/checkout-flow/SKILL.md:1 unsupported-in-v0.1', // local skills
   ],
 };

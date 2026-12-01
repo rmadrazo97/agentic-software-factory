@@ -3,6 +3,7 @@
 // but every string is still cleaned before it reaches the terminal.
 import { type ActionOutput, DIGEST_FOOTER, HEARTBEAT_NUMBERS, type HeartbeatRow, PERSON_CLOSE_REASONS } from '@asf/api';
 import { formatAge, line } from './render.js';
+import { renderBudgetDigest } from './render-budget.js';
 import { renderDeniedDigest } from './render-sandbox.js';
 
 type DigestOutput = ActionOutput<'digest'>;
@@ -112,6 +113,8 @@ export function renderDigest(d: DigestOutput): string {
   if (d.autoMerge) out.push('', ...autoMergeLines(d.autoMerge));
   // v0.6: denied egress in the window, counts only (absent from an older service).
   if (d.deniedEgress) out.push('', renderDeniedDigest(d.deniedEgress));
+  // v0.7: the month, the budget queue and the notices sent (absent before v0.7; null on `seat`).
+  if (d.budget) out.push('', renderBudgetDigest(d.budget));
 
   out.push('');
   out.push(`unverified: ${d.unverified}`);

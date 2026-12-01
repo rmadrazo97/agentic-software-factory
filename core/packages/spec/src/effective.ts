@@ -3,13 +3,15 @@
 // the setting it would bound; v0.5's `ceilings.tools` is the exception (unset allows no tool), and
 // the raise caps fall back to the built-in default. v0.6: the sandbox ceilings read fail closed when
 // unset (`vm`, `none`, no host), and `lane.sandbox` is the default Runner's block narrowed to them
-// (sandbox.ts).
+// (sandbox.ts). v0.7: `runner.limits.maxBudgetUsd` when the default runner states it, and
+// `policy.ceilings.maxBudgetUsd` when a policy sets it; unset stays unset (no key-route run starts:
+// fail closed, never the setting it bounds). The model map's prices and monthly cap on a key route.
 import type { CorePack, EffectiveConfig, EffectivePolicy, LockedPack, PolicySpec, Repo, Tier } from '@asf/api';
 import { RAISE_DEFAULTS } from '@asf/api';
 import { policiesInForce, toCombined, treePolicy } from './combine.js';
 import type { Factory, Lane } from './generated/factory.js';
-import type { ModelMap } from './generated/models.js';
 import { toEffectiveModelMap } from './model-map.js';
+import type { ModelMapV07 } from './model-route.js';
 import { effectiveSandbox, effectiveSandboxCeilings } from './sandbox.js';
 import { laneKind, parseGitHubUrl, V01_POLICY, V01_REQUEST_LANE, V05_TOOLS } from './subset-table.js';
 import type { Tree } from './tree.js';
@@ -119,6 +121,8 @@ export function buildEffectiveConfig(
       tools: combined.ceilings.tools,
       // v0.6 (3.6): the floor and the egress bounds the service's gates read.
       ...effectiveSandboxCeilings(combined.ceilings),
+      // v0.7: unset is left out: no key-route run starts (api), never a fallback.
+      ...(combined.ceilings.maxBudgetUsd !== null ? { maxBudgetUsd: combined.ceilings.maxBudgetUsd } : {}),
     },
     deny: combined.deny,
     packsAllow: [...packs.allow],
@@ -131,6 +135,7 @@ export function buildEffectiveConfig(
       model: runner.model,
       maxTurns,
       timeoutMinutes,
+      ...(runner.limits?.maxBudgetUsd !== undefined ? { limits: { maxBudgetUsd: runner.limits.maxBudgetUsd } } : {}),
     },
     lane: {
       name: V01_REQUEST_LANE,
@@ -154,7 +159,7 @@ export function buildEffectiveConfig(
       ]),
     ),
     policy,
-    models: toEffectiveModelMap(need(tree.models, 'models.yaml').parsed.value as ModelMap),
+    models: toEffectiveModelMap(need(tree.models, 'models.yaml').parsed.value as ModelMapV07),
     pack: packs.pack === null ? null : { ...packs.pack },
   };
 }
