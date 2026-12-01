@@ -1,0 +1,2807 @@
+From 071eb97df4b9fd7d5c12ff5d6cc8375964c42ca5 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Tue, 1 Dec 2026 03:17:43 +0000
+Subject: [PATCH] v1.x ahead: @asf/campaigns (CMP campaign planning,
+ OpenRewrite recipe-run port)
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01XFDgWAx11SfQwBccSAMnQs
+---
+ core/.build/notes/ahead-v1x-campaigns.md      |  61 +++++
+ core/.build/requests/ahead-v1x-campaigns.md   |  50 ++++
+ core/packages/campaigns/package.json          |  35 +++
+ .../packages/campaigns/src/codeowners.test.ts |  50 ++++
+ core/packages/campaigns/src/codeowners.ts     |  88 ++++++
+ .../packages/campaigns/src/definition.test.ts |  61 +++++
+ core/packages/campaigns/src/definition.ts     |  80 ++++++
+ core/packages/campaigns/src/e-cmp-a.test.ts   | 142 ++++++++++
+ core/packages/campaigns/src/index.ts          |  11 +
+ core/packages/campaigns/src/licence.test.ts   |  69 +++++
+ core/packages/campaigns/src/licence.ts        | 130 +++++++++
+ core/packages/campaigns/src/progress.test.ts  | 209 ++++++++++++++
+ core/packages/campaigns/src/progress.ts       | 256 ++++++++++++++++++
+ .../campaigns/src/proposed-contract.ts        |  97 +++++++
+ core/packages/campaigns/src/rewrite.test.ts   | 151 +++++++++++
+ core/packages/campaigns/src/rewrite.ts        |  80 ++++++
+ core/packages/campaigns/src/split.test.ts     | 195 +++++++++++++
+ core/packages/campaigns/src/split.ts          | 245 +++++++++++++++++
+ core/packages/campaigns/src/switch.test.ts    |  96 +++++++
+ core/packages/campaigns/src/switch.ts         |  76 ++++++
+ .../src/testing/fake-recipe-runner.ts         |  67 +++++
+ .../campaigns/src/testing/fixtures.ts         |  71 +++++
+ .../testing/fixtures/dead-code/campaign.json  |   9 +
+ .../testing/fixtures/dead-code/codeowners.txt |   6 +
+ .../testing/fixtures/dead-code/findings.json  | 129 +++++++++
+ .../src/testing/recipe-runner-contract.ts     |  68 +++++
+ core/packages/campaigns/tsconfig.json         |  14 +
+ core/pnpm-lock.yaml                           |  19 ++
+ 28 files changed, 2565 insertions(+)
+ create mode 100644 core/.build/notes/ahead-v1x-campaigns.md
+ create mode 100644 core/.build/requests/ahead-v1x-campaigns.md
+ create mode 100644 core/packages/campaigns/package.json
+ create mode 100644 core/packages/campaigns/src/codeowners.test.ts
+ create mode 100644 core/packages/campaigns/src/codeowners.ts
+ create mode 100644 core/packages/campaigns/src/definition.test.ts
+ create mode 100644 core/packages/campaigns/src/definition.ts
+ create mode 100644 core/packages/campaigns/src/e-cmp-a.test.ts
+ create mode 100644 core/packages/campaigns/src/index.ts
+ create mode 100644 core/packages/campaigns/src/licence.test.ts
+ create mode 100644 core/packages/campaigns/src/licence.ts
+ create mode 100644 core/packages/campaigns/src/progress.test.ts
+ create mode 100644 core/packages/campaigns/src/progress.ts
+ create mode 100644 core/packages/campaigns/src/proposed-contract.ts
+ create mode 100644 core/packages/campaigns/src/rewrite.test.ts
+ create mode 100644 core/packages/campaigns/src/rewrite.ts
+ create mode 100644 core/packages/campaigns/src/split.test.ts
+ create mode 100644 core/packages/campaigns/src/split.ts
+ create mode 100644 core/packages/campaigns/src/switch.test.ts
+ create mode 100644 core/packages/campaigns/src/switch.ts
+ create mode 100644 core/packages/campaigns/src/testing/fake-recipe-runner.ts
+ create mode 100644 core/packages/campaigns/src/testing/fixtures.ts
+ create mode 100644 core/packages/campaigns/src/testing/fixtures/dead-code/campaign.json
+ create mode 100644 core/packages/campaigns/src/testing/fixtures/dead-code/codeowners.txt
+ create mode 100644 core/packages/campaigns/src/testing/fixtures/dead-code/findings.json
+ create mode 100644 core/packages/campaigns/src/testing/recipe-runner-contract.ts
+ create mode 100644 core/packages/campaigns/tsconfig.json
+
+diff --git a/core/.build/notes/ahead-v1x-campaigns.md b/core/.build/notes/ahead-v1x-campaigns.md
+new file mode 100644
+index 0000000..19f7cbc
+--- /dev/null
++++ b/core/.build/notes/ahead-v1x-campaigns.md
+@@ -0,0 +1,61 @@
++# ahead-v1x-campaigns: `@asf/campaigns` (v1.x CMP, built ahead): notes
++
++Sources: plan v1.x §4 CMP card, §8 call 10; code health §3 (campaigns) and §5 (licences); onboarding §8;
++decisions 4, 34 and L2; S-560 (OpenRewrite module licence table, `rewrite-bom` 8.120.0 / `rewrite-recipe-bom` 3.68.0).
++
++## What it is
++Pure planning logic for cleanup and `migrate` campaigns, with no I/O except the recipe-run port. Nothing imports
++it yet (off by default, inv-X-1/X-2). Files under `src/`:
++- `definition.ts`: zod schema. One app, one finding type (`tool:rule`), `cleanup | migrate`, source `finder`
++  (command) or `openrewrite` (pinned recipes), `limits {maxLinesPerItem, maxFilesPerItem, maxItems}`, `skip` globs.
++- `switch.ts`: `campaignSwitch` is `off` with neither the `migrate` skill nor a scan schedule; a scan without the
++  skill, or bad numbers, is `misconfigured` with `module: 'campaigns'` (X-4). `prepareCampaign` derives the size
++  cap: `min(limits.maxLinesPerItem, approveMerge.maxLines)`; a definition can lower it, never raise it. No
++  approve-merge tier and no explicit cap fails closed. Recipe licences are checked here first.
++- `split.ts`: targets (untrusted, zod-parsed one by one) become work items. One file never spans two items; each
++  item is one CODEOWNERS area (owner set of the last matching rule) and under the cap; a single file over the cap
++  is its own item with `expectedTier: full-review` (CMP-3: the existing tier rule, no new refusal). Excluded with a
++  reason: invalid, duplicate, other finding, unsafe path, `.github/code-health/**` (CMP-2), always-human,
++  forbidden (incl. `deny`), never-auto-merge, skip-listed, ignore entry, text-match veto, and an unchecked deletion
++  (fail closed). Deterministic in input order. `autoMerge: false` on every item (CMP-1).
++- `codeowners.ts`: GitHub semantics: last match wins, `!` and `[...]` lines ignored, `dir/*` direct children only.
++- `progress.ts`: state + events + `nextAction` + `planRun` + `summarize`. Only a person accepts, pauses, closes
++  or merges (an agent or auto-merge `pr-merged` is refused: CMP-1). Slots: `min(lane.maxOpenPRs,
++  ceilings.maxOpenPRs) - openInLane`, `openInLane` counted from the forge and including the campaign's own open
++  pull requests; a count below our own is `inconsistent-count` (fail closed). Conflicted pull requests are
++  regenerated before any new one opens, without a new slot. "Done" is a person's `closed`; settled items only
++  make the campaign `closable`.
++- `licence.ts`: decision L2 as an allowlist of the 24 Apache-2.0 recipe-carrying modules in S-560. Refusal
++  reasons: `moderne-source-available` (the 29 MSAL modules), `moderne-proprietary` (`io.moderne*`),
++  `pulls-moderne-modules` (`rewrite-all`, Apache itself but depends on MSAL modules), `not-allowlisted`
++  (anything else, so new modules fail closed), `version-not-pinned` (ranges, `+`, `latest.*`, snapshots),
++  `licence-not-apache` (a loaded module whose declared licence is not Apache-2.0).
++- `rewrite.ts`: `guardRecipeRunner(runner)` checks recipe licences before the engine is called; always adds
++  `.github/code-health/**` and the always-human paths to `exclude`; requires item paths for `apply`; after the
++  run, refuses the whole result if any loaded OpenRewrite module (transitive included) is refused, a requested
++  module is not reported, or a change is unsafe, excluded or outside `include`. `targetsFromRecipeRun` feeds a
++  dry run into `splitCampaign`.
++- `proposed-contract.ts`: the `RecipeRunner` seam and `CampaignSwitchInput`, `SweepMode`; diff in
++  `core/.build/requests/ahead-v1x-campaigns.md`.
++- `testing/`: `FakeRecipeRunner` (no fs, no network; models module resolution and transitive pulls, can be told
++  to misbehave), `recipeRunnerContract` (run against the fake alone and behind the guard), fixtures (`dead-code/`:
++  CODEOWNERS as `codeowners.txt` so this repo's own CODEOWNERS rules never match it, campaign, normalised knip
++  findings).
++
++## Choices *(ours)*
++- Owner call 10 is not decided here: `planRun` takes `SweepMode` (`several-prs-per-run` = the plan's one service
++  rule; `one-pr-per-run` = decision 34 untouched). Both are tested.
++- Never-auto-merge paths are excluded rather than swept into a full-review item: sweeps "touch only code".
++- The text-match veto needs the sweep's search result per deletion; a deletion with no search is vetoed.
++- Work-item IDs are `<campaign>-NNN` in plan order; a plan is fixed at accept time, and a rescan raises a new item.
++- `rewrite-java-{8,11,17,21,25}` parser modules are not in S-560's table, so they are not allowlisted. A real
++  adapter must report them as resolved modules; the owner adds them after checking their `LICENSE`.
++- Not built: the `migrate` skill and `raise` references (pack text), `service/src/gates/sweep.ts`, the scan
++  schedule (TRG), the CI-side Apache-only check in `kit/ci/` (manual item; `licence.ts` is reusable for it).
++
++## Checks
++- `npx tsc -b packages/campaigns`: ok. Not in the root `tsconfig.json` references (request 1).
++- `pnpm --filter @asf/campaigns test`: 8 files, 117 tests pass. E-CMP-a at the planning layer:
++  `src/e-cmp-a.test.ts` (scan, raise, accept, three pull requests, lane slots 2, CMP-1 refusal, close).
++- `biome check packages/campaigns`: ok. `pnpm run depcruise`: no violations (429 modules). No new third-party
++  dependency, so the licence gate is unchanged.
+diff --git a/core/.build/requests/ahead-v1x-campaigns.md b/core/.build/requests/ahead-v1x-campaigns.md
+new file mode 100644
+index 0000000..05f686c
+--- /dev/null
++++ b/core/.build/requests/ahead-v1x-campaigns.md
+@@ -0,0 +1,50 @@
++# Requests from ahead-v1x-campaigns (v1.x CMP, built ahead)
++
++Package: `core/packages/campaigns` (`@asf/campaigns`), deps `@asf/api`, `zod` (catalog). Nothing else was edited
++except `core/pnpm-lock.yaml` (the new importer, from `pnpm install`). For the CMP wave's contracts agent.
++
++## 1. Root `tsconfig.json`: add the project reference
++- What: `{ "path": "./packages/campaigns" }` in `core/tsconfig.json` `references` (after `./packages/slack`).
++- Why: `pnpm build` (`tsc -b`) builds only referenced projects. Vitest, Biome and dependency-cruiser already pick
++  the package up by folder. Until then, build it with `npx tsc -b packages/campaigns`.
++
++## 2. New seam `RecipeRunner` in `@asf/seams` (from `src/proposed-contract.ts`)
++```diff
++--- a/core/packages/seams/src/types.ts
+++++ b/core/packages/seams/src/types.ts
+++/** One OpenRewrite recipe, pinned. `module` is Maven `group:artifact`; `version` is exact. */
+++export interface RecipeRef { module: string; version: string; recipe: string }
+++export interface RecipeRunRequest {
+++  app: string;
+++  /** A sandbox path, never the host's. */
+++  checkoutDir: string;
+++  recipes: readonly RecipeRef[];
+++  /** `dry-run` reports (planning); `apply` writes one work item's change. Never commits or opens a PR. */
+++  mode: 'dry-run' | 'apply';
+++  /** Globs the engine may change; null = whole repo (dry-run only). */
+++  include: readonly string[] | null;
+++  /** Globs it must not change; the guard always adds `.github/code-health/**` and ALWAYS_HUMAN_PATHS. */
+++  exclude: readonly string[];
+++}
+++export interface RecipeChange { path: string; recipe: string; linesAdded: number; linesRemoved: number; deleted: boolean }
+++/** Every OpenRewrite module the engine loaded, transitive ones included, with its declared licence. */
+++export interface ResolvedModule { module: string; version: string; licence: string }
+++export interface RecipeRunResult { changes: RecipeChange[]; resolved: ResolvedModule[] }
+++export interface RecipeRunner { readonly name: string; run(request: RecipeRunRequest): Promise<RecipeRunResult> }
++```
++- Contract suite: move `campaigns/src/testing/recipe-runner-contract.ts` to `seams/src/contract/recipe-runner.ts`
++  and export it from `@asf/seams/contract`; move `FakeRecipeRunner` to `seams/src/fakes/`.
++- `@asf/campaigns` then imports the types from `@asf/seams` and deletes `src/proposed-contract.ts`'s seam half.
++- A real adapter (e.g. `packages/rewrite-openrewrite`) is a separate package added to the `ADAPTERS` list of
++  `only-wiring-imports-adapters`; `wiring.ts` always wraps it in `guardRecipeRunner` (decision L2, CMP-2).
++
++## 3. The switch input (no new `DeployConfig` key)
++`CampaignSwitchInput { migrateAttached, scanSchedule, approveMerge, ceilingMaxOpenPRs }` is assembled by the
++wiring from existing facts: the `migrate` skill on the accepting lane, TRG's `DeployConfig.schedules[<scan lane>]`
++(TRG's own contract change), `EffectivePolicy.approveMerge` and `ceilings.maxOpenPRs`. No api change is asked
++for; this is a note so the wiring agent builds it rather than a `campaigns:` key (plan call 4).
++
++## 4. Owner call 10 is still open
++`planRun(state, slots, mode)` takes `SweepMode = 'several-prs-per-run' | 'one-pr-per-run'`. The first needs the
++one service rule (`service/src/gates/sweep.ts`, plan recommendation); the second leaves decision 34 untouched.
++The wiring passes whichever the owner picks; no code change either way.
+diff --git a/core/packages/campaigns/package.json b/core/packages/campaigns/package.json
+new file mode 100644
+index 0000000..8ec5ecc
+--- /dev/null
++++ b/core/packages/campaigns/package.json
+@@ -0,0 +1,35 @@
++{
++  "name": "@asf/campaigns",
++  "version": "0.1.0",
++  "private": true,
++  "description": "v1.x CMP: cleanup and migrate campaign planning (pure logic) and the OpenRewrite recipe-run port",
++  "license": "UNLICENSED",
++  "type": "module",
++  "engines": {
++    "node": ">=22.22"
++  },
++  "exports": {
++    ".": {
++      "source": "./src/index.ts",
++      "types": "./dist/index.d.ts",
++      "default": "./dist/index.js"
++    }
++  },
++  "files": [
++    "dist"
++  ],
++  "scripts": {
++    "build": "tsc -b",
++    "typecheck": "tsc -b",
++    "test": "vitest run --config ../../vitest.workspace.ts --project @asf/campaigns"
++  },
++  "dependencies": {
++    "@asf/api": "workspace:*",
++    "zod": "catalog:"
++  },
++  "devDependencies": {
++    "@types/node": "catalog:",
++    "typescript": "catalog:",
++    "vitest": "catalog:"
++  }
++}
+diff --git a/core/packages/campaigns/src/codeowners.test.ts b/core/packages/campaigns/src/codeowners.test.ts
+new file mode 100644
+index 0000000..68b2ba0
+--- /dev/null
++++ b/core/packages/campaigns/src/codeowners.test.ts
+@@ -0,0 +1,50 @@
++import { describe, expect, it } from 'vitest';
++import { areaOf, codeownersMatch, parseCodeowners, UNOWNED_AREA } from './codeowners.js';
++import { deadCodeFixture } from './testing/fixtures.js';
++
++describe('CODEOWNERS areas', () => {
++  it.each([
++    ['*', 'a/b/c.ts', true],
++    ['*.js', 'src/deep/x.js', true],
++    ['*.js', 'src/deep/x.ts', false],
++    ['/docs/', 'docs/a/b.md', true],
++    ['/docs/', 'pkg/docs/a.md', false],
++    ['apps/', 'x/apps/y.ts', true],
++    ['docs/*', 'docs/getting-started.md', true],
++    ['docs/*', 'docs/build-app/troubleshooting.md', false],
++    ['/build/logs/', 'build/logs/x.log', true],
++    ['**/logs', 'deep/a/logs/x.log', true],
++    ['apps/**/test', 'apps/web/src/test/a.ts', true],
++    ['apps/**/test', 'apps/test/a.ts', true],
++    ['apps/**/test', 'lib/apps/web/test/a.ts', false],
++    ['/scripts/**', 'scripts/a/b.sh', true],
++    ['README.md', 'pkg/README.md', true],
++    ['/README.md', 'pkg/README.md', false],
++  ])('%s matches %s: %s', (pattern, path, want) => {
++    expect(codeownersMatch(pattern, path)).toBe(want);
++  });
++
++  it('parses the fixture, the last rule wins, and owners are normalised', () => {
++    const rules = parseCodeowners(deadCodeFixture().codeowners);
++    expect(rules.map((r) => r.pattern)).toEqual(['*', '/apps/web/', '/apps/api/', '/packages/shared/', 'docs/*']);
++    expect(areaOf('apps/web/src/a.ts', rules).key).toBe('@acme/web');
++    expect(areaOf('apps/api/src/a.ts', rules)).toEqual({
++      key: '@acme/api @acme/backend',
++      owners: ['@acme/api', '@acme/backend'],
++    });
++    expect(areaOf('docs/x.md', rules).key).toBe('@acme/docs');
++    expect(areaOf('docs/sub/x.md', rules).key).toBe('@acme/founder');
++    expect(areaOf('tools/x.ts', rules).key).toBe('@acme/founder');
++  });
++
++  it('drops lines GitHub ignores and treats owner-less rules and no match as unowned', () => {
++    const rules = parseCodeowners('!negated @a\n[ab].ts @b\n/vendor/\n# comment\n/lib/ @c # trailing comment\n');
++    expect(rules.map((r) => [r.pattern, r.owners])).toEqual([
++      ['/vendor/', []],
++      ['/lib/', ['@c']],
++    ]);
++    expect(areaOf('vendor/x.ts', rules)).toBe(UNOWNED_AREA);
++    expect(areaOf('other/x.ts', rules)).toBe(UNOWNED_AREA);
++    expect(areaOf('lib/x.ts', rules).key).toBe('@c');
++  });
++});
+diff --git a/core/packages/campaigns/src/codeowners.ts b/core/packages/campaigns/src/codeowners.ts
+new file mode 100644
+index 0000000..3d4cfdf
+--- /dev/null
++++ b/core/packages/campaigns/src/codeowners.ts
+@@ -0,0 +1,88 @@
++// CODEOWNERS areas for CMP-3: each sweep pull request stays in one area, so one set of code owners
++// reviews it. Pure. GitHub's rules: the last matching line wins; patterns follow gitignore except
++// that `!` negation and `[...]` ranges are unsupported, and `dir/*` matches direct children only.
++// An area is the owner set of the winning rule; a path no rule (or an owner-less rule) matches is in
++// the unowned area.
++
++export interface CodeownersRule {
++  pattern: string;
++  owners: string[];
++  line: number;
++}
++
++export interface Area {
++  /** Sorted, lower-cased owners joined by a space; `(unowned)` for none. */
++  key: string;
++  owners: string[];
++}
++
++export const UNOWNED_AREA: Area = { key: '(unowned)', owners: [] };
++
++/** Parses a CODEOWNERS file. Lines GitHub would ignore (negation, ranges) are dropped. */
++export function parseCodeowners(text: string): CodeownersRule[] {
++  const rules: CodeownersRule[] = [];
++  text.split(/\r?\n/).forEach((raw, idx) => {
++    const line = raw.replace(/(^|\s)#.*$/, '').trim();
++    if (!line) return;
++    const [pattern, ...owners] = line.split(/\s+/);
++    if (!pattern || pattern.startsWith('!') || /[[\]]/.test(pattern)) return;
++    rules.push({ pattern, owners, line: idx + 1 });
++  });
++  return rules;
++}
++
++const cache = new Map<string, RegExp>();
++
++function segmentSource(seg: string): string {
++  return seg
++    .replace(/[.+^${}()|\\]/g, '\\$&')
++    .replace(/\*/g, '[^/]*')
++    .replace(/\?/g, '[^/]');
++}
++
++function patternRegex(pattern: string): RegExp {
++  let re = cache.get(pattern);
++  if (re) return re;
++  let p = pattern;
++  const dirOnly = p.endsWith('/');
++  if (dirOnly) p = p.slice(0, -1);
++  const anchored = p.includes('/');
++  if (p.startsWith('/')) p = p.slice(1);
++  const childrenOnly = p.endsWith('/*');
++  const segs = p.split('/');
++  let body = '';
++  let afterGlobstar = false;
++  segs.forEach((s, i) => {
++    const sep = i === 0 ? '' : '/';
++    if (s === '**') {
++      body += i === segs.length - 1 ? `${sep}.*` : `${sep}(?:[^/]+/)*`;
++      afterGlobstar = true;
++    } else {
++      body += (afterGlobstar ? '' : sep) + segmentSource(s);
++      afterGlobstar = false;
++    }
++  });
++  const prefix = anchored ? '^' : '^(?:[^/]+/)*';
++  // A matched directory covers its contents, except `dir/*` (direct children only) on GitHub.
++  const suffix = childrenOnly ? '$' : dirOnly ? '/.*$' : '(?:/.*)?$';
++  re = new RegExp(prefix + body + suffix);
++  cache.set(pattern, re);
++  return re;
++}
++
++export function codeownersMatch(pattern: string, path: string): boolean {
++  if (pattern === '*') return true;
++  return patternRegex(pattern).test(path);
++}
++
++/** The area of one repo-relative path. */
++export function areaOf(path: string, rules: readonly CodeownersRule[]): Area {
++  for (let i = rules.length - 1; i >= 0; i--) {
++    const rule = rules[i] as CodeownersRule;
++    if (!codeownersMatch(rule.pattern, path)) continue;
++    if (rule.owners.length === 0) return UNOWNED_AREA;
++    const owners = [...new Set(rule.owners.map((o) => o.toLowerCase()))].sort();
++    return { key: owners.join(' '), owners };
++  }
++  return UNOWNED_AREA;
++}
+diff --git a/core/packages/campaigns/src/definition.test.ts b/core/packages/campaigns/src/definition.test.ts
+new file mode 100644
+index 0000000..85caca4
+--- /dev/null
++++ b/core/packages/campaigns/src/definition.test.ts
+@@ -0,0 +1,61 @@
++import { describe, expect, it } from 'vitest';
++import { parseCampaignDefinition } from './definition.js';
++import { deadCodeFixture } from './testing/fixtures.js';
++
++const rewrite = {
++  id: 'unused-imports',
++  app: 'orders',
++  kind: 'cleanup',
++  finding: 'openrewrite:org.openrewrite.java.RemoveUnusedImports',
++  source: {
++    kind: 'openrewrite',
++    recipes: [
++      {
++        module: 'org.openrewrite:rewrite-java',
++        version: '8.120.0',
++        recipe: 'org.openrewrite.java.RemoveUnusedImports',
++      },
++    ],
++  },
++};
++
++describe('campaign definition schema', () => {
++  it('parses the fixture and fills defaults', () => {
++    const r = parseCampaignDefinition(deadCodeFixture().campaign);
++    expect(r.ok).toBe(true);
++    if (!r.ok) return;
++    expect(r.value.finding).toBe('knip:unused-export');
++    expect(r.value.limits.maxItems).toBe(10);
++    const bare = parseCampaignDefinition(rewrite);
++    expect(bare.ok && bare.value.limits).toEqual({});
++    expect(bare.ok && bare.value.skip).toEqual([]);
++  });
++
++  it.each([
++    ['an unknown key', { ...rewrite, autoMerge: true }],
++    [
++      'an unpinned recipe version',
++      {
++        ...rewrite,
++        source: { kind: 'openrewrite', recipes: [{ ...rewrite.source.recipes[0], version: 'latest.release' }] },
++      },
++    ],
++    ['no recipe', { ...rewrite, source: { kind: 'openrewrite', recipes: [] } }],
++    ['an unknown source kind', { ...rewrite, source: { kind: 'shell', command: 'rm -rf /' } }],
++    ['a finding without a tool', { ...rewrite, finding: 'unused-export' }],
++    ['a bad id', { ...rewrite, id: 'Bad_ID' }],
++    ['an absolute skip glob', { ...rewrite, skip: ['/etc/..'] }],
++    ['a parent-relative skip glob', { ...rewrite, skip: ['../other'] }],
++    ['a zero size cap', { ...rewrite, limits: { maxLinesPerItem: 0 } }],
++    ['a third kind', { ...rewrite, kind: 'rewrite-everything' }],
++  ])('refuses %s', (_name, input) => {
++    const r = parseCampaignDefinition(input);
++    expect(r.ok).toBe(false);
++    if (!r.ok) expect(r.problems.length).toBeGreaterThan(0);
++  });
++
++  it('refuses non-objects', () => {
++    expect(parseCampaignDefinition(null).ok).toBe(false);
++    expect(parseCampaignDefinition('campaign').ok).toBe(false);
++  });
++});
+diff --git a/core/packages/campaigns/src/definition.ts b/core/packages/campaigns/src/definition.ts
+new file mode 100644
+index 0000000..620dcd3
+--- /dev/null
++++ b/core/packages/campaigns/src/definition.ts
+@@ -0,0 +1,80 @@
++// A campaign definition (code health §3): one app, one finding type, one work item. The `raise`
++// skill writes it from a scan; a person accepts it once. Everything in it is untrusted until parsed.
++import { AppNameSchema, pathSegments } from '@asf/api';
++import { z } from 'zod';
++import { isPinnedVersion } from './licence.js';
++
++export const CAMPAIGN_KINDS = ['cleanup', 'migrate'] as const;
++export type CampaignKind = (typeof CAMPAIGN_KINDS)[number];
++
++export const CampaignIdSchema = z.string().regex(/^[a-z0-9][a-z0-9-]{0,62}$/);
++
++/** `tool:rule`, e.g. `knip:unused-export` or `openrewrite:org.openrewrite.java.RemoveUnusedImports`. */
++export const FindingTypeSchema = z.string().regex(/^[a-z0-9][a-z0-9-]{0,63}:[A-Za-z0-9][A-Za-z0-9._/$-]{0,191}$/);
++
++export const RecipeRefSchema = z
++  .object({
++    module: z.string().regex(/^[A-Za-z0-9_.-]{1,128}:[A-Za-z0-9_.-]{1,128}$/),
++    version: z.string().refine(isPinnedVersion, 'an exact release version'),
++    recipe: z.string().regex(/^[A-Za-z_][A-Za-z0-9_$]*(\.[A-Za-z_][A-Za-z0-9_$]*)+$/),
++  })
++  .strict();
++
++const FinderSourceSchema = z
++  .object({
++    kind: z.literal('finder'),
++    /** The finder command from the `raise` reference file; the service re-runs it as evidence. */
++    command: z.string().min(1).max(1000),
++  })
++  .strict();
++
++const RewriteSourceSchema = z
++  .object({
++    kind: z.literal('openrewrite'),
++    recipes: z.array(RecipeRefSchema).min(1).max(20),
++  })
++  .strict();
++
++const GlobSchema = z
++  .string()
++  .min(1)
++  .max(512)
++  .refine((g) => pathSegments(g.replace(/^\//, '').replace(/\/$/, '')) !== null, 'a repo-relative glob');
++
++export const CampaignLimitsSchema = z
++  .object({
++    /** Lines per work item; clamped to `approveMerge.maxLines` (CMP-3). Required when there is no approve-merge tier. */
++    maxLinesPerItem: z.number().int().positive().max(100_000).optional(),
++    maxFilesPerItem: z.number().int().positive().max(1000).optional(),
++    /** Work items per campaign; targets past it wait for the next scan. */
++    maxItems: z.number().int().positive().max(500).optional(),
++  })
++  .strict();
++
++export const CampaignDefinitionSchema = z
++  .object({
++    id: CampaignIdSchema,
++    app: AppNameSchema,
++    kind: z.enum(CAMPAIGN_KINDS),
++    finding: FindingTypeSchema,
++    source: z.discriminatedUnion('kind', [FinderSourceSchema, RewriteSourceSchema]),
++    limits: CampaignLimitsSchema.default({}),
++    /** Published entry points and apps with dependents (code health §3, cleanup rules): never swept. */
++    skip: z.array(GlobSchema).max(200).default([]),
++  })
++  .strict();
++
++export type CampaignDefinition = z.infer<typeof CampaignDefinitionSchema>;
++export type CampaignLimits = z.infer<typeof CampaignLimitsSchema>;
++
++export type ParseResult<T> = { ok: true; value: T } | { ok: false; problems: string[] };
++
++export function issuesToProblems(issues: readonly z.core.$ZodIssue[]): string[] {
++  return issues.map((i) => `${i.path.length ? i.path.join('.') : '(root)'}: ${i.message}`);
++}
++
++export function parseCampaignDefinition(input: unknown): ParseResult<CampaignDefinition> {
++  const r = CampaignDefinitionSchema.safeParse(input);
++  if (!r.success) return { ok: false, problems: issuesToProblems(r.error.issues) };
++  return { ok: true, value: r.data };
++}
+diff --git a/core/packages/campaigns/src/e-cmp-a.test.ts b/core/packages/campaigns/src/e-cmp-a.test.ts
+new file mode 100644
+index 0000000..6e77d80
+--- /dev/null
++++ b/core/packages/campaigns/src/e-cmp-a.test.ts
+@@ -0,0 +1,142 @@
++// E-CMP-a (plan v1.x, CMP acceptance), at the planning layer: on a fixture repo with dead code,
++// scan, raise, accept, three pull requests, slots respected. The service, forge and skill halves are
++// the CMP wave's; here every forge fact is an event and the lane count is a number.
++import { describe, expect, it } from 'vitest';
++import { parseCodeowners } from './codeowners.js';
++import { parseCampaignDefinition } from './definition.js';
++import {
++  type Actor,
++  applyEvent,
++  type CampaignProgress,
++  nextAction,
++  planRun,
++  startProgress,
++  summarize,
++} from './progress.js';
++import { splitCampaign } from './split.js';
++import { campaignSwitch, prepareCampaign } from './switch.js';
++import { deadCodeFixture } from './testing/fixtures.js';
++
++const founder: Actor = { kind: 'person', login: 'founder' };
++const reviewer: Actor = { kind: 'person', login: 'web-owner' };
++
++function step(state: CampaignProgress, ...events: Parameters<typeof applyEvent>[1][]): CampaignProgress {
++  let s = state;
++  for (const e of events) {
++    const r = applyEvent(s, e);
++    if (!r.ok) throw new Error(r.error);
++    s = r.state;
++  }
++  return s;
++}
++
++describe('E-CMP-a: dead-code campaign on a fixture repo', () => {
++  it('is off on a default install: nothing is planned', () => {
++    expect(campaignSwitch(undefined).state).toBe('off');
++    expect(
++      campaignSwitch({
++        migrateAttached: false,
++        scanSchedule: undefined,
++        approveMerge: { maxLines: 40 },
++        ceilingMaxOpenPRs: 3,
++      }).state,
++    ).toBe('off');
++  });
++
++  it('scan, raise, accept, three pull requests, slots respected', () => {
++    // Switch on: the skill is attached and the scan scheduled (both human-merged).
++    const sw = campaignSwitch({
++      migrateAttached: true,
++      scanSchedule: '17 3 * * 1',
++      approveMerge: { maxLines: 40 },
++      ceilingMaxOpenPRs: 3,
++    });
++    if (sw.state !== 'on') throw new Error(sw.state);
++
++    // Raise: the scan's definition and targets.
++    const f = deadCodeFixture();
++    const def = parseCampaignDefinition(f.campaign);
++    if (!def.ok) throw new Error(def.problems.join());
++    const prepared = prepareCampaign(def.value, sw.settings);
++    if (!prepared.ok) throw new Error(prepared.problems.join());
++    const plan = splitCampaign({
++      definition: def.value,
++      targets: f.targets,
++      cap: prepared.cap,
++      codeowners: parseCodeowners(f.codeowners),
++      ignores: f.ignores,
++    });
++    expect(plan.items.length).toBe(3);
++    expect(plan.items.every((i) => i.autoMerge === false && i.lines <= 40)).toBe(true);
++
++    // Accept: a person, once. The lane's maxOpenPRs (2) is the slot.
++    let s = startProgress(plan);
++    expect(nextAction(s, { laneMaxOpenPRs: 2, ceilingMaxOpenPRs: 3, openInLane: 0 })).toEqual({
++      kind: 'wait',
++      reason: 'not-accepted',
++    });
++    s = step(s, { type: 'accepted', by: founder, lane: 'development' });
++    const lane = (openInLane: number) => ({ laneMaxOpenPRs: 2, ceilingMaxOpenPRs: 3, openInLane });
++
++    // Sweep, run 1: two slots, two pull requests; the third waits.
++    const run1 = planRun(s, lane(0), 'several-prs-per-run');
++    expect(run1.actions.map((a) => a.item.id)).toEqual(['dead-exports-2026-12-001', 'dead-exports-2026-12-002']);
++    expect(run1.stop).toEqual({ kind: 'wait', reason: 'no-slot' });
++    s = step(
++      s,
++      { type: 'pr-opened', itemId: 'dead-exports-2026-12-001', pr: 101 },
++      { type: 'pr-opened', itemId: 'dead-exports-2026-12-002', pr: 102 },
++    );
++    expect(nextAction(s, lane(2))).toEqual({ kind: 'wait', reason: 'no-slot' });
++
++    // CMP-1: the agent cannot merge; a person does, which frees a slot.
++    expect(
++      applyEvent(s, { type: 'pr-merged', itemId: 'dead-exports-2026-12-001', by: { kind: 'auto-merge' } }).ok,
++    ).toBe(false);
++    s = step(s, { type: 'pr-merged', itemId: 'dead-exports-2026-12-001', by: founder });
++
++    // Run 2: one slot free, the third pull request opens.
++    const run2 = planRun(s, lane(1), 'several-prs-per-run');
++    expect(run2.actions.map((a) => a.item.id)).toEqual(['dead-exports-2026-12-003']);
++    s = step(s, { type: 'pr-opened', itemId: 'dead-exports-2026-12-003', pr: 103 });
++    expect(nextAction(s, lane(2))).toEqual({ kind: 'wait', reason: 'awaiting-review' });
++
++    // Review: one merged, one refused (the reviewer adds an ignore entry outside this package).
++    s = step(
++      s,
++      { type: 'pr-merged', itemId: 'dead-exports-2026-12-003', by: reviewer },
++      { type: 'pr-closed', itemId: 'dead-exports-2026-12-002', by: reviewer },
++    );
++    expect(nextAction(s, lane(0))).toEqual({ kind: 'wait', reason: 'all-settled' });
++    expect(summarize(s)).toMatchObject({ state: 'closable', percentDone: 100, linesMerged: 59 });
++
++    // Done: a person closes the item.
++    s = step(s, { type: 'closed', by: founder });
++    expect(nextAction(s, lane(0))).toEqual({ kind: 'done' });
++    expect(summarize(s).state).toBe('closed');
++  });
++
++  it('under one-pr-per-run, the same plan takes three runs', () => {
++    const f = deadCodeFixture();
++    const def = parseCampaignDefinition(f.campaign);
++    if (!def.ok) throw new Error(def.problems.join());
++    const plan = splitCampaign({
++      definition: def.value,
++      targets: f.targets,
++      cap: { maxLines: 40, maxFiles: null, approveMergeMaxLines: 40 },
++      codeowners: parseCodeowners(f.codeowners),
++      ignores: f.ignores,
++    });
++    let s = step(startProgress(plan), { type: 'accepted', by: founder, lane: 'development' });
++    const opened: string[] = [];
++    for (let run = 0; run < 5; run++) {
++      const r = planRun(s, { laneMaxOpenPRs: 5, ceilingMaxOpenPRs: 5, openInLane: opened.length }, 'one-pr-per-run');
++      expect(r.actions.length).toBeLessThanOrEqual(1);
++      const a = r.actions[0];
++      if (!a) break;
++      opened.push(a.item.id);
++      s = step(s, { type: 'pr-opened', itemId: a.item.id, pr: 200 + run });
++    }
++    expect(opened.length).toBe(3);
++  });
++});
+diff --git a/core/packages/campaigns/src/index.ts b/core/packages/campaigns/src/index.ts
+new file mode 100644
+index 0000000..eae9b05
+--- /dev/null
++++ b/core/packages/campaigns/src/index.ts
+@@ -0,0 +1,11 @@
++// @asf/campaigns: v1.x CMP planning, pure logic. Off unless configured (see switch.ts): nothing in
++// the service imports it until the CMP wave wires it, and `campaignSwitch` returns `off` when the
++// `migrate` skill is unattached and no scan is scheduled.
++export * from './codeowners.js';
++export * from './definition.js';
++export * from './licence.js';
++export * from './progress.js';
++export type * from './proposed-contract.js';
++export * from './rewrite.js';
++export * from './split.js';
++export * from './switch.js';
+diff --git a/core/packages/campaigns/src/licence.test.ts b/core/packages/campaigns/src/licence.test.ts
+new file mode 100644
+index 0000000..e7dfea1
+--- /dev/null
++++ b/core/packages/campaigns/src/licence.test.ts
+@@ -0,0 +1,69 @@
++import { describe, expect, it } from 'vitest';
++import {
++  APACHE_OPENREWRITE_MODULES,
++  checkRecipeLicences,
++  checkResolvedModules,
++  isPinnedVersion,
++  MODERNE_SOURCE_AVAILABLE_MODULES,
++  moduleRefusal,
++} from './licence.js';
++
++describe('decision L2: Apache-2.0 OpenRewrite modules only', () => {
++  it('lists the 24 Apache-2.0 recipe-carrying modules of S-560 and no MSAL one', () => {
++    // 29 Apache-2.0 rows minus the two BOMs, the two build plugins and rewrite-all.
++    expect(APACHE_OPENREWRITE_MODULES.size).toBe(24);
++    expect(MODERNE_SOURCE_AVAILABLE_MODULES.size).toBe(29);
++    for (const m of APACHE_OPENREWRITE_MODULES) expect(MODERNE_SOURCE_AVAILABLE_MODULES.has(m)).toBe(false);
++  });
++
++  it.each([
++    ['org.openrewrite:rewrite-java', '8.120.0', null],
++    ['org.openrewrite.recipe:rewrite-jackson', '1.20.0', null],
++    ['org.openrewrite.recipe:rewrite-static-analysis', '2.20.0', 'moderne-source-available'],
++    ['org.openrewrite.recipe:rewrite-migrate-java', '3.20.0', 'moderne-source-available'],
++    ['org.openrewrite:rewrite-javascript', '8.120.0', 'moderne-source-available'],
++    ['io.moderne.recipe:rewrite-devcenter', '1.0.0', 'moderne-source-available'],
++    ['io.moderne.recipe:rewrite-spring-boot-4', '1.0.0', 'moderne-proprietary'],
++    ['org.openrewrite.recipe:rewrite-all', '1.10.0', 'pulls-moderne-modules'],
++    ['org.openrewrite.recipe:rewrite-brand-new', '0.1.0', 'not-allowlisted'],
++    ['com.example:rewrite-java', '8.120.0', 'not-allowlisted'],
++    ['org.openrewrite:rewrite-java', 'latest.release', 'version-not-pinned'],
++    ['org.openrewrite:rewrite-java', '8.+', 'version-not-pinned'],
++    ['org.openrewrite:rewrite-java', '[8.0,9.0)', 'version-not-pinned'],
++    ['org.openrewrite:rewrite-java', '8.121.0-SNAPSHOT', 'version-not-pinned'],
++  ])('%s:%s -> %s', (module, version, reason) => {
++    expect(moduleRefusal(module, version)).toBe(reason);
++  });
++
++  it('accepts release versions with qualifiers', () => {
++    expect(isPinnedVersion('8.120.0')).toBe(true);
++    expect(isPinnedVersion('2.0.0-rc.1')).toBe(true);
++    expect(isPinnedVersion('')).toBe(false);
++  });
++
++  it('checks every named module once', () => {
++    const refused = checkRecipeLicences([
++      { module: 'org.openrewrite:rewrite-java', version: '8.120.0', recipe: 'a.B' },
++      { module: 'org.openrewrite.recipe:rewrite-spring', version: '6.0.0', recipe: 'a.C' },
++      { module: 'org.openrewrite.recipe:rewrite-spring', version: '6.0.0', recipe: 'a.D' },
++    ]);
++    expect(refused).toEqual([
++      { module: 'org.openrewrite.recipe:rewrite-spring', version: '6.0.0', reason: 'moderne-source-available' },
++    ]);
++  });
++
++  it('judges loaded OpenRewrite modules by allowlist and declared licence, and ignores other libraries', () => {
++    expect(
++      checkResolvedModules([
++        { module: 'org.openrewrite:rewrite-java', version: '8.120.0', licence: 'Apache-2.0' },
++        { module: 'org.openrewrite:rewrite-core', version: '8.120.0', licence: 'MSAL' },
++        { module: 'org.openrewrite:rewrite-python', version: '8.120.0', licence: 'Apache-2.0' },
++        { module: 'com.fasterxml.jackson.core:jackson-core', version: '2.18.0', licence: 'Apache-2.0' },
++        { module: 'org.jetbrains:annotations', version: '26.0.0', licence: 'whatever' },
++      ]).map((r) => [r.module, r.reason]),
++    ).toEqual([
++      ['org.openrewrite:rewrite-core', 'licence-not-apache'],
++      ['org.openrewrite:rewrite-python', 'moderne-source-available'],
++    ]);
++  });
++});
+diff --git a/core/packages/campaigns/src/licence.ts b/core/packages/campaigns/src/licence.ts
+new file mode 100644
+index 0000000..68d5801
+--- /dev/null
++++ b/core/packages/campaigns/src/licence.ts
+@@ -0,0 +1,130 @@
++// Decision L2 (owner, 2026-11-30; code health §5): Apache-2.0 OpenRewrite modules only. Recipes
++// under the Moderne Source Available License forbid paid services that run them, which is our
++// consulting model. The check is an allowlist: anything not named here is refused, so a new or
++// renamed module fails closed until a person adds it. Source: S-560, the module/licence table at
++// `rewrite-bom` 8.120.0 / `rewrite-recipe-bom` 3.68.0 (retrieved 2026-11-30).
++import type { RecipeRef, ResolvedModule } from './proposed-contract.js';
++
++const CORE_GROUP = 'org.openrewrite';
++const RECIPE_GROUP = 'org.openrewrite.recipe';
++
++/** Apache-2.0 modules that can carry recipes. BOMs and build plugins name no recipe and are not listed. */
++export const APACHE_OPENREWRITE_MODULES: ReadonlySet<string> = new Set([
++  ...[
++    'core',
++    'docker',
++    'gradle',
++    'groovy',
++    'hcl',
++    'java',
++    'json',
++    'kotlin',
++    'maven',
++    'polyglot',
++    'properties',
++    'protobuf',
++    'templating',
++    'toml',
++    'xml',
++    'yaml',
++  ].map((m) => `${CORE_GROUP}:rewrite-${m}`),
++  ...['jackson', 'java-dependencies', 'liberty', 'micronaut', 'netty', 'openapi', 'quarkus', 'third-party'].map(
++    (m) => `${RECIPE_GROUP}:rewrite-${m}`,
++  ),
++]);
++
++/** Moderne Source Available modules (S-560), named so the refusal can say why. */
++export const MODERNE_SOURCE_AVAILABLE_MODULES: ReadonlySet<string> = new Set([
++  ...['android', 'coldfusion', 'csharp', 'go', 'javascript', 'mainframe', 'python', 'ruby', 'scala'].map(
++    (m) => `${CORE_GROUP}:rewrite-${m}`,
++  ),
++  ...[
++    'apache',
++    'cucumber-jvm',
++    'github-actions',
++    'gitlab',
++    'hibernate',
++    'jenkins',
++    'joda',
++    'logging-frameworks',
++    'micrometer',
++    'migrate-gradle',
++    'migrate-java',
++    'okhttp',
++    'pmd',
++    'prethink',
++    'rewrite',
++    'spring',
++    'spring-to-quarkus',
++    'static-analysis',
++    'testing-frameworks',
++  ].map((m) => `${RECIPE_GROUP}:rewrite-${m}`),
++  'io.moderne.recipe:rewrite-devcenter',
++]);
++
++/** Apache-2.0 itself, but its build depends on MSAL modules, so using it pulls MSAL code (S-560 "trap"). */
++export const PULLS_MODERNE_MODULES: ReadonlySet<string> = new Set([`${RECIPE_GROUP}:rewrite-all`]);
++
++export type LicenceRefusal =
++  | 'moderne-source-available'
++  | 'moderne-proprietary'
++  | 'pulls-moderne-modules'
++  | 'not-allowlisted'
++  | 'licence-not-apache'
++  | 'version-not-pinned';
++
++export interface RefusedModule {
++  module: string;
++  version: string;
++  reason: LicenceRefusal;
++}
++
++/** Exact release versions only: no ranges, `+`, `latest.*` or snapshots (a pinned tool, code health §1). */
++const PINNED_VERSION = /^[0-9]+(\.[0-9]+){0,3}([.-][A-Za-z0-9]+)*$/;
++
++export function isPinnedVersion(version: string): boolean {
++  return PINNED_VERSION.test(version) && !/snapshot/i.test(version) && version.length <= 64;
++}
++
++/** Why a module may not be used, or null when it may. */
++export function moduleRefusal(module: string, version: string): LicenceRefusal | null {
++  if (!isPinnedVersion(version)) return 'version-not-pinned';
++  if (PULLS_MODERNE_MODULES.has(module)) return 'pulls-moderne-modules';
++  if (MODERNE_SOURCE_AVAILABLE_MODULES.has(module)) return 'moderne-source-available';
++  if (module.startsWith('io.moderne')) return 'moderne-proprietary';
++  if (!APACHE_OPENREWRITE_MODULES.has(module)) return 'not-allowlisted';
++  return null;
++}
++
++/** Checks the modules a campaign names, before any engine runs. */
++export function checkRecipeLicences(recipes: readonly RecipeRef[]): RefusedModule[] {
++  const out: RefusedModule[] = [];
++  const seen = new Set<string>();
++  for (const r of recipes) {
++    const key = `${r.module}@${r.version}`;
++    if (seen.has(key)) continue;
++    seen.add(key);
++    const reason = moduleRefusal(r.module, r.version);
++    if (reason) out.push({ module: r.module, version: r.version, reason });
++  }
++  return out;
++}
++
++/**
++ * Checks what the engine actually loaded. Every OpenRewrite module (any `org.openrewrite*` or
++ * `io.moderne*` group) must be allowlisted and must declare Apache-2.0; other libraries on the
++ * engine's classpath (parsers' own dependencies) are the client's build and not judged here.
++ */
++export function checkResolvedModules(resolved: readonly ResolvedModule[]): RefusedModule[] {
++  const out: RefusedModule[] = [];
++  for (const m of resolved) {
++    const group = m.module.split(':')[0] ?? '';
++    const isRewrite = group === CORE_GROUP || group.startsWith(`${CORE_GROUP}.`) || group.startsWith('io.moderne');
++    if (!isRewrite) continue;
++    const reason = moduleRefusal(m.module, m.version);
++    if (reason) out.push({ module: m.module, version: m.version, reason });
++    else if (!/^Apache-2\.0$/i.test(m.licence.trim()))
++      out.push({ module: m.module, version: m.version, reason: 'licence-not-apache' });
++  }
++  return out;
++}
+diff --git a/core/packages/campaigns/src/progress.test.ts b/core/packages/campaigns/src/progress.test.ts
+new file mode 100644
+index 0000000..796a5a3
+--- /dev/null
++++ b/core/packages/campaigns/src/progress.test.ts
+@@ -0,0 +1,209 @@
++import { describe, expect, it } from 'vitest';
++import { parseCodeowners } from './codeowners.js';
++import { parseCampaignDefinition } from './definition.js';
++import {
++  type Actor,
++  applyEvent,
++  type CampaignEvent,
++  type CampaignProgress,
++  nextAction,
++  openSlots,
++  planRun,
++  replay,
++  startProgress,
++  summarize,
++} from './progress.js';
++import { splitCampaign } from './split.js';
++
++const person: Actor = { kind: 'person', login: 'founder' };
++const agent: Actor = { kind: 'agent', name: 'core:implementer' };
++
++function fourItems(): CampaignProgress {
++  const def = parseCampaignDefinition({
++    id: 'c1',
++    app: 'shop',
++    kind: 'cleanup',
++    finding: 'knip:unused-file',
++    source: { kind: 'finder', command: 'knip' },
++  });
++  if (!def.ok) throw new Error(def.problems.join());
++  const plan = splitCampaign({
++    definition: def.value,
++    cap: { maxLines: 10, maxFiles: null, approveMergeMaxLines: 10 },
++    codeowners: parseCodeowners('* @o'),
++    targets: ['a', 'b', 'c', 'd'].map((n) => ({ id: n, finding: 'knip:unused-file', path: `src/${n}.ts`, lines: 8 })),
++  });
++  return startProgress(plan);
++}
++
++function must(state: CampaignProgress, events: CampaignEvent[]): CampaignProgress {
++  const r = replay(state, events);
++  if (!r.ok) throw new Error(r.error);
++  return r.state;
++}
++
++const slots = (openInLane: number, laneMaxOpenPRs = 2, ceilingMaxOpenPRs = 5) => ({
++  laneMaxOpenPRs,
++  ceilingMaxOpenPRs,
++  openInLane,
++});
++
++describe('campaign progress', () => {
++  it('waits for a person to accept; an agent cannot accept or close', () => {
++    const s = fourItems();
++    expect(nextAction(s, slots(0))).toEqual({ kind: 'wait', reason: 'not-accepted' });
++    expect(applyEvent(s, { type: 'accepted', by: agent, lane: 'development' })).toMatchObject({ ok: false });
++    expect(applyEvent(s, { type: 'pr-opened', itemId: 'c1-001', pr: 1 })).toMatchObject({ ok: false });
++    const accepted = must(s, [{ type: 'accepted', by: person, lane: 'development' }]);
++    expect(applyEvent(accepted, { type: 'accepted', by: person, lane: 'development' })).toMatchObject({ ok: false });
++    expect(applyEvent(accepted, { type: 'closed', by: agent })).toMatchObject({ ok: false });
++    expect(summarize(s).state).toBe('proposed');
++  });
++
++  it('hands out one slot at a time, within min(lane, ceiling) minus what the lane already holds', () => {
++    let s = must(fourItems(), [{ type: 'accepted', by: person, lane: 'development' }]);
++    expect(nextAction(s, slots(0))).toMatchObject({ kind: 'open', item: { id: 'c1-001' } });
++    s = must(s, [{ type: 'pr-opened', itemId: 'c1-001', pr: 11 }]);
++    expect(nextAction(s, slots(1))).toMatchObject({ kind: 'open', item: { id: 'c1-002' } });
++    s = must(s, [{ type: 'pr-opened', itemId: 'c1-002', pr: 12 }]);
++    expect(nextAction(s, slots(2))).toEqual({ kind: 'wait', reason: 'no-slot' });
++    // Other items' pull requests in the same lane take slots too: lane 4, ours 2, others 2.
++    expect(nextAction(s, slots(4, 4))).toEqual({ kind: 'wait', reason: 'no-slot' });
++    expect(nextAction(s, slots(3, 4))).toMatchObject({ kind: 'open', item: { id: 'c1-003' } });
++    expect(nextAction(s, slots(2, 4, 2))).toEqual({ kind: 'wait', reason: 'no-slot' });
++    expect(nextAction(s, slots(2, 0))).toEqual({ kind: 'wait', reason: 'no-slot' });
++  });
++
++  it('fails closed on a stale or invalid count', () => {
++    const s = must(fourItems(), [
++      { type: 'accepted', by: person, lane: 'development' },
++      { type: 'pr-opened', itemId: 'c1-001', pr: 11 },
++    ]);
++    expect(openSlots(s, slots(0))).toBe('inconsistent-count');
++    expect(nextAction(s, slots(0))).toEqual({ kind: 'wait', reason: 'inconsistent-count' });
++    expect(nextAction(s, slots(1.5))).toEqual({ kind: 'wait', reason: 'invalid-slots' });
++    expect(nextAction(s, slots(1, -1))).toEqual({ kind: 'wait', reason: 'invalid-slots' });
++  });
++
++  it('CMP-1: only a person merges a sweep pull request', () => {
++    const s = must(fourItems(), [
++      { type: 'accepted', by: person, lane: 'development' },
++      { type: 'pr-opened', itemId: 'c1-001', pr: 11 },
++    ]);
++    for (const by of [agent, { kind: 'auto-merge' } as const, { kind: 'person', login: '' } as const]) {
++      const r = applyEvent(s, { type: 'pr-merged', itemId: 'c1-001', by });
++      expect(r).toEqual({ ok: false, error: 'CMP-1: a sweep pull request is merged by a person only' });
++    }
++    expect(applyEvent(s, { type: 'pr-merged', itemId: 'c1-001', by: person }).ok).toBe(true);
++  });
++
++  it('regenerates a conflicted pull request before opening a new one, without a new slot', () => {
++    let s = must(fourItems(), [
++      { type: 'accepted', by: person, lane: 'development' },
++      { type: 'pr-opened', itemId: 'c1-001', pr: 11 },
++      { type: 'pr-opened', itemId: 'c1-002', pr: 12 },
++      { type: 'pr-conflicted', itemId: 'c1-001' },
++    ]);
++    expect(nextAction(s, slots(2))).toMatchObject({ kind: 'regenerate', item: { id: 'c1-001' }, pr: 11 });
++    s = must(s, [{ type: 'pr-regenerated', itemId: 'c1-001' }]);
++    expect(nextAction(s, slots(2))).toEqual({ kind: 'wait', reason: 'no-slot' });
++  });
++
++  it('refuses illegal transitions and duplicate pull request numbers', () => {
++    const s = must(fourItems(), [
++      { type: 'accepted', by: person, lane: 'development' },
++      { type: 'pr-opened', itemId: 'c1-001', pr: 11 },
++    ]);
++    expect(applyEvent(s, { type: 'pr-opened', itemId: 'c1-001', pr: 13 }).ok).toBe(false);
++    expect(applyEvent(s, { type: 'pr-opened', itemId: 'c1-002', pr: 11 }).ok).toBe(false);
++    expect(applyEvent(s, { type: 'pr-opened', itemId: 'c1-002', pr: 0 }).ok).toBe(false);
++    expect(applyEvent(s, { type: 'pr-opened', itemId: 'nope', pr: 14 }).ok).toBe(false);
++    expect(applyEvent(s, { type: 'pr-regenerated', itemId: 'c1-001' }).ok).toBe(false);
++    expect(applyEvent(s, { type: 'pr-merged', itemId: 'c1-002', by: person }).ok).toBe(false);
++    const r = replay(s, [
++      { type: 'pr-merged', itemId: 'c1-001', by: person },
++      { type: 'pr-merged', itemId: 'c1-001', by: person },
++    ]);
++    expect(r).toMatchObject({ ok: false, error: expect.stringMatching(/^event 1 \(pr-merged\)/) });
++  });
++
++  it('pauses and resumes by a person only; a paused campaign opens nothing', () => {
++    let s = must(fourItems(), [{ type: 'accepted', by: person, lane: 'development' }]);
++    expect(applyEvent(s, { type: 'paused', by: agent }).ok).toBe(false);
++    s = must(s, [{ type: 'paused', by: person }]);
++    expect(nextAction(s, slots(0))).toEqual({ kind: 'wait', reason: 'paused' });
++    expect(applyEvent(s, { type: 'pr-opened', itemId: 'c1-001', pr: 1 }).ok).toBe(false);
++    expect(summarize(s).state).toBe('paused');
++    s = must(s, [{ type: 'resumed', by: person }]);
++    expect(nextAction(s, slots(0)).kind).toBe('open');
++  });
++
++  it('closing is a person action; open pull requests can still be settled after it', () => {
++    let s = must(fourItems(), [
++      { type: 'accepted', by: person, lane: 'development' },
++      { type: 'pr-opened', itemId: 'c1-001', pr: 11 },
++      { type: 'closed', by: person },
++    ]);
++    expect(nextAction(s, slots(1))).toEqual({ kind: 'done' });
++    expect(applyEvent(s, { type: 'pr-opened', itemId: 'c1-002', pr: 12 }).ok).toBe(false);
++    s = must(s, [{ type: 'pr-closed', itemId: 'c1-001', by: person }]);
++    expect(summarize(s)).toMatchObject({ state: 'closed', items: { refused: 1, pending: 3 } });
++  });
++});
++
++describe('planRun: owner call 10', () => {
++  const accepted = () => must(fourItems(), [{ type: 'accepted', by: person, lane: 'development' }]);
++
++  it('one-pr-per-run opens at most one pull request per run', () => {
++    const r = planRun(accepted(), slots(0, 3), 'one-pr-per-run');
++    expect(r.actions.map((a) => [a.kind, a.item.id])).toEqual([['open', 'c1-001']]);
++    expect(r.stop).toMatchObject({ kind: 'open', item: { id: 'c1-002' } });
++  });
++
++  it('several-prs-per-run fills the free slots one at a time and stops', () => {
++    const r = planRun(accepted(), slots(1, 3), 'several-prs-per-run');
++    expect(r.actions.map((a) => a.item.id)).toEqual(['c1-001', 'c1-002']);
++    expect(r.stop).toEqual({ kind: 'wait', reason: 'no-slot' });
++  });
++
++  it('regeneration comes first and takes no new slot', () => {
++    const s = must(accepted(), [
++      { type: 'pr-opened', itemId: 'c1-001', pr: 11 },
++      { type: 'pr-conflicted', itemId: 'c1-001' },
++    ]);
++    const r = planRun(s, slots(1, 2), 'several-prs-per-run');
++    expect(r.actions.map((a) => [a.kind, a.item.id])).toEqual([
++      ['regenerate', 'c1-001'],
++      ['open', 'c1-002'],
++    ]);
++    expect(r.stop).toEqual({ kind: 'wait', reason: 'no-slot' });
++  });
++
++  it('does not mutate the state it is given', () => {
++    const s = accepted();
++    const copy = structuredClone(s);
++    planRun(s, slots(0, 4), 'several-prs-per-run');
++    expect(s).toEqual(copy);
++  });
++});
++
++describe('summarize', () => {
++  it('counts lines and percent over the items still in scope', () => {
++    const s = must(fourItems(), [
++      { type: 'accepted', by: person, lane: 'development' },
++      { type: 'pr-opened', itemId: 'c1-001', pr: 1 },
++      { type: 'pr-opened', itemId: 'c1-002', pr: 2 },
++      { type: 'pr-merged', itemId: 'c1-001', by: person },
++      { type: 'pr-closed', itemId: 'c1-002', by: person },
++    ]);
++    expect(summarize(s)).toEqual({
++      campaignId: 'c1',
++      state: 'active',
++      items: { pending: 2, open: 0, conflicted: 0, merged: 1, refused: 1 },
++      total: 4,
++      linesTotal: 32,
++      linesMerged: 8,
++      percentDone: 33,
++    });
++  });
++});
+diff --git a/core/packages/campaigns/src/progress.ts b/core/packages/campaigns/src/progress.ts
+new file mode 100644
+index 0000000..5cc171b
+--- /dev/null
++++ b/core/packages/campaigns/src/progress.ts
+@@ -0,0 +1,256 @@
++// Campaign progress as pure logic: a state, the events that move it, and the next action under the
++// lane's review slots (code health §3: "Budget. Review slots, not agent time"). No I/O: the caller
++// records events from the forge and counts the lane's open pull requests there.
++//
++// Rules:
++// - Nothing sweeps before a person accepts, after a person closes, or while paused.
++// - One work item holds one pull request slot. A new pull request opens only while the lane's open
++//   count is under `min(lane.maxOpenPRs, ceilings.maxOpenPRs)`; slots are handed out one at a time.
++// - CMP-1: a sweep pull request is merged by a person only; an agent or auto-merge is refused.
++// - A conflicted pull request is regenerated before any new one opens (code health §3).
++// - "Done" is a person closing the campaign; settled items only make it closable.
++import type { SweepMode } from './proposed-contract.js';
++import type { SplitPlan, WorkItem } from './split.js';
++
++export type Actor = { kind: 'person'; login: string } | { kind: 'agent'; name: string } | { kind: 'auto-merge' };
++
++export type ItemStatus = 'pending' | 'open' | 'conflicted' | 'merged' | 'refused';
++const SETTLED: ReadonlySet<ItemStatus> = new Set(['merged', 'refused']);
++const HOLDS_SLOT: ReadonlySet<ItemStatus> = new Set(['open', 'conflicted']);
++
++export interface ItemProgress {
++  item: WorkItem;
++  status: ItemStatus;
++  pr: number | null;
++}
++
++export interface CampaignProgress {
++  campaignId: string;
++  accepted: { by: string; lane: string } | null;
++  paused: boolean;
++  closed: { by: string } | null;
++  /** In plan order. */
++  items: ItemProgress[];
++}
++
++export type CampaignEvent =
++  | { type: 'accepted'; by: Actor; lane: string }
++  | { type: 'paused'; by: Actor }
++  | { type: 'resumed'; by: Actor }
++  | { type: 'closed'; by: Actor }
++  | { type: 'pr-opened'; itemId: string; pr: number }
++  | { type: 'pr-conflicted'; itemId: string }
++  | { type: 'pr-regenerated'; itemId: string }
++  | { type: 'pr-merged'; itemId: string; by: Actor }
++  /** The reviewer closed it unmerged; the target becomes an ignore entry with a reason. */
++  | { type: 'pr-closed'; itemId: string; by: Actor };
++
++export type ApplyResult = { ok: true; state: CampaignProgress } | { ok: false; error: string };
++
++export function startProgress(plan: SplitPlan): CampaignProgress {
++  return {
++    campaignId: plan.campaignId,
++    accepted: null,
++    paused: false,
++    closed: null,
++    items: plan.items.map((item) => ({ item, status: 'pending', pr: null })),
++  };
++}
++
++function personLogin(actor: Actor): string | null {
++  return actor.kind === 'person' && actor.login.length > 0 ? actor.login : null;
++}
++
++function withItem(
++  state: CampaignProgress,
++  itemId: string,
++  from: readonly ItemStatus[],
++  to: ItemStatus,
++  pr?: number,
++): ApplyResult {
++  const idx = state.items.findIndex((p) => p.item.id === itemId);
++  if (idx < 0) return { ok: false, error: `unknown work item ${itemId}` };
++  const cur = state.items[idx] as ItemProgress;
++  if (!from.includes(cur.status))
++    return { ok: false, error: `work item ${itemId} is ${cur.status}, not ${from.join(' or ')}` };
++  const items = [...state.items];
++  items[idx] = { ...cur, status: to, pr: pr ?? cur.pr };
++  return { ok: true, state: { ...state, items } };
++}
++
++/** Applies one event; an event the rules refuse leaves the state unchanged and says why. */
++export function applyEvent(state: CampaignProgress, event: CampaignEvent): ApplyResult {
++  if (state.closed && event.type !== 'pr-merged' && event.type !== 'pr-closed')
++    return { ok: false, error: 'the campaign is closed' };
++  switch (event.type) {
++    case 'accepted': {
++      const by = personLogin(event.by);
++      if (!by) return { ok: false, error: 'only a person accepts a campaign' };
++      if (state.accepted) return { ok: false, error: 'the campaign is already accepted' };
++      if (!/^[a-z0-9][a-z0-9-]{0,62}$/.test(event.lane)) return { ok: false, error: 'invalid lane name' };
++      return { ok: true, state: { ...state, accepted: { by, lane: event.lane } } };
++    }
++    case 'paused':
++    case 'resumed': {
++      if (!personLogin(event.by))
++        return { ok: false, error: `only a person may ${event.type.replace(/d$/, '')} a campaign` };
++      return { ok: true, state: { ...state, paused: event.type === 'paused' } };
++    }
++    case 'closed': {
++      const by = personLogin(event.by);
++      if (!by) return { ok: false, error: 'only a person closes a campaign' };
++      return { ok: true, state: { ...state, closed: { by } } };
++    }
++    case 'pr-opened': {
++      if (!state.accepted) return { ok: false, error: 'the campaign is not accepted' };
++      if (state.paused) return { ok: false, error: 'the campaign is paused' };
++      if (!(Number.isInteger(event.pr) && event.pr > 0)) return { ok: false, error: 'invalid pull request number' };
++      if (state.items.some((p) => p.pr === event.pr))
++        return { ok: false, error: `pull request ${event.pr} is already recorded` };
++      return withItem(state, event.itemId, ['pending'], 'open', event.pr);
++    }
++    case 'pr-conflicted':
++      return withItem(state, event.itemId, ['open'], 'conflicted');
++    case 'pr-regenerated':
++      return withItem(state, event.itemId, ['conflicted'], 'open');
++    case 'pr-merged': {
++      // CMP-1: campaign items are agent-raised, so no sweep pull request auto-merges.
++      if (!personLogin(event.by)) return { ok: false, error: 'CMP-1: a sweep pull request is merged by a person only' };
++      return withItem(state, event.itemId, ['open'], 'merged');
++    }
++    case 'pr-closed':
++      return withItem(state, event.itemId, ['open', 'conflicted'], 'refused');
++  }
++}
++
++/** Applies events in order; stops at the first refusal. */
++export function replay(state: CampaignProgress, events: readonly CampaignEvent[]): ApplyResult {
++  let s = state;
++  for (const [i, e] of events.entries()) {
++    const r = applyEvent(s, e);
++    if (!r.ok) return { ok: false, error: `event ${i} (${e.type}): ${r.error}` };
++    s = r.state;
++  }
++  return { ok: true, state: s };
++}
++
++export interface SlotInput {
++  /** The accepting lane's `maxOpenPRs`. */
++  laneMaxOpenPRs: number;
++  ceilingMaxOpenPRs: number;
++  /** Open pull requests of the lane right now, counted from the forge; includes this campaign's. */
++  openInLane: number;
++}
++
++export type WaitReason =
++  | 'not-accepted'
++  | 'paused'
++  | 'no-slot'
++  | 'awaiting-review'
++  | 'all-settled'
++  | 'inconsistent-count'
++  | 'invalid-slots';
++
++export type NextAction =
++  | { kind: 'open'; item: WorkItem }
++  | { kind: 'regenerate'; item: WorkItem; pr: number }
++  | { kind: 'wait'; reason: WaitReason }
++  | { kind: 'done' };
++
++export function openSlots(state: CampaignProgress, slots: SlotInput): number | WaitReason {
++  const { laneMaxOpenPRs, ceilingMaxOpenPRs, openInLane } = slots;
++  for (const n of [laneMaxOpenPRs, ceilingMaxOpenPRs, openInLane])
++    if (!(Number.isInteger(n) && n >= 0)) return 'invalid-slots';
++  const own = state.items.filter((p) => HOLDS_SLOT.has(p.status)).length;
++  // The forge count must include our own open pull requests; if it does not, a count is stale.
++  if (openInLane < own) return 'inconsistent-count';
++  return Math.max(0, Math.min(laneMaxOpenPRs, ceilingMaxOpenPRs) - openInLane);
++}
++
++/** The one next thing a sweep may do. */
++export function nextAction(state: CampaignProgress, slots: SlotInput): NextAction {
++  if (state.closed) return { kind: 'done' };
++  if (!state.accepted) return { kind: 'wait', reason: 'not-accepted' };
++  if (state.paused) return { kind: 'wait', reason: 'paused' };
++  const free = openSlots(state, slots);
++  if (typeof free === 'string') return { kind: 'wait', reason: free };
++  const conflicted = state.items.find((p) => p.status === 'conflicted');
++  if (conflicted) return { kind: 'regenerate', item: conflicted.item, pr: conflicted.pr as number };
++  const pending = state.items.find((p) => p.status === 'pending');
++  if (!pending) {
++    const anyOpen = state.items.some((p) => HOLDS_SLOT.has(p.status));
++    return { kind: 'wait', reason: anyOpen ? 'awaiting-review' : 'all-settled' };
++  }
++  if (free <= 0) return { kind: 'wait', reason: 'no-slot' };
++  return { kind: 'open', item: pending.item };
++}
++
++export interface RunPlan {
++  actions: Exclude<NextAction, { kind: 'wait' } | { kind: 'done' }>[];
++  /** Why the run stops after its actions. */
++  stop: NextAction;
++}
++
++/**
++ * The actions one run may take. `one-pr-per-run` (decision 34 untouched) gives at most one;
++ * `several-prs-per-run` (the one service rule, owner call 10) takes slots one at a time until none
++ * is free. Each opened pull request counts against the lane before the next is planned.
++ */
++export function planRun(state: CampaignProgress, slots: SlotInput, mode: SweepMode): RunPlan {
++  const actions: RunPlan['actions'] = [];
++  let s = state;
++  let open = slots.openInLane;
++  let placeholder = -1;
++  for (;;) {
++    const next = nextAction(s, { ...slots, openInLane: open });
++    if (next.kind === 'wait' || next.kind === 'done') return { actions, stop: next };
++    if (mode === 'one-pr-per-run' && actions.length === 1) return { actions, stop: next };
++    actions.push(next);
++    // Simulate the action so the next one sees it. Placeholder numbers never leave this function.
++    if (next.kind === 'regenerate') {
++      s = { ...s, items: s.items.map((p) => (p.item.id === next.item.id ? { ...p, status: 'open' } : p)) };
++    } else {
++      s = {
++        ...s,
++        items: s.items.map((p) => (p.item.id === next.item.id ? { ...p, status: 'open', pr: placeholder-- } : p)),
++      };
++      open += 1;
++    }
++  }
++}
++
++export interface ProgressSummary {
++  campaignId: string;
++  state: 'proposed' | 'active' | 'paused' | 'closable' | 'closed';
++  items: Record<ItemStatus, number>;
++  total: number;
++  linesTotal: number;
++  linesMerged: number;
++  /** Merged share of the items still in scope (refused ones leave the scope), 0 to 100, floored. */
++  percentDone: number;
++}
++
++export function summarize(state: CampaignProgress): ProgressSummary {
++  const items: Record<ItemStatus, number> = { pending: 0, open: 0, conflicted: 0, merged: 0, refused: 0 };
++  let linesTotal = 0;
++  let linesMerged = 0;
++  for (const p of state.items) {
++    items[p.status] += 1;
++    linesTotal += p.item.lines;
++    if (p.status === 'merged') linesMerged += p.item.lines;
++  }
++  const total = state.items.length;
++  const inScope = total - items.refused;
++  const settled = state.items.every((p) => SETTLED.has(p.status));
++  const percentDone = inScope === 0 ? (total === 0 ? 0 : 100) : Math.floor((items.merged * 100) / inScope);
++  const st: ProgressSummary['state'] = state.closed
++    ? 'closed'
++    : !state.accepted
++      ? 'proposed'
++      : state.paused
++        ? 'paused'
++        : settled
++          ? 'closable'
++          : 'active';
++  return { campaignId: state.campaignId, state: st, items, total, linesTotal, linesMerged, percentDone };
++}
+diff --git a/core/packages/campaigns/src/proposed-contract.ts b/core/packages/campaigns/src/proposed-contract.ts
+new file mode 100644
+index 0000000..2c59149
+--- /dev/null
++++ b/core/packages/campaigns/src/proposed-contract.ts
+@@ -0,0 +1,97 @@
++// Proposed contract changes for CMP (plan v1.x §4, "CMP — `migrate` and campaigns"). Nothing here
++// exists in @asf/api or @asf/seams yet. This package implements against these local definitions; the
++// exact diff is in core/.build/requests/ahead-v1x-campaigns.md for the v1.x wave's contracts agent.
++//
++// Two proposals:
++// 1. `RecipeRunner`, a port to a deterministic rewrite engine (OpenRewrite), for `@asf/seams`. Its
++//    first adapter would be a new workspace package added to the `ADAPTERS` list of
++//    `only-wiring-imports-adapters` and loaded by `wiring.ts` only when `DeployConfig` names it.
++// 2. `CampaignSwitchInput`: the facts the service already has (lane, approve-merge size, ceilings)
++//    plus TRG's `DeployConfig.schedules` entry for the scan lane. No new `DeployConfig` key: absence
++//    is the switch (plan v1.x §8, call 4).
++
++/** One OpenRewrite recipe, pinned. `module` is Maven `group:artifact`; `version` is exact. */
++export interface RecipeRef {
++  module: string;
++  version: string;
++  /** The fully qualified recipe name, e.g. `org.openrewrite.java.RemoveUnusedImports`. */
++  recipe: string;
++}
++
++/** What a recipe run may touch and how. */
++export interface RecipeRunRequest {
++  app: string;
++  /** The checkout the engine reads (and, in `apply` mode, writes). A sandbox path, never the host's. */
++  checkoutDir: string;
++  recipes: readonly RecipeRef[];
++  /**
++   * `dry-run` reports what would change (planning); `apply` writes the change into the checkout for
++   * one work item. The engine opens no pull request and commits nothing: the run does that.
++   */
++  mode: 'dry-run' | 'apply';
++  /** Repo-relative globs the engine may change. Null: the whole repo (dry-run only). */
++  include: readonly string[] | null;
++  /** Repo-relative globs the engine must not change. The guard always adds the protected paths. */
++  exclude: readonly string[];
++}
++
++/** One changed file, as the engine reports it. Counts are the unified-diff line counts. */
++export interface RecipeChange {
++  path: string;
++  /** The recipe that made (the first part of) the change. */
++  recipe: string;
++  linesAdded: number;
++  linesRemoved: number;
++  /** The file was deleted. */
++  deleted: boolean;
++}
++
++/** A module the engine actually loaded, with the licence its POM or `LICENSE.md` declares. */
++export interface ResolvedModule {
++  module: string;
++  version: string;
++  licence: string;
++}
++
++export interface RecipeRunResult {
++  changes: RecipeChange[];
++  /**
++   * Every OpenRewrite module on the engine's recipe classpath, transitive ones included. The guard
++   * checks each against the Apache-2.0 allowlist (decision L2): `rewrite-all` is Apache-2.0 itself
++   * but pulls Moderne-licensed modules, which only the resolved list shows.
++   */
++  resolved: ResolvedModule[];
++}
++
++/**
++ * Proposed seam (`@asf/seams`): a deterministic rewrite engine. An adapter runs inside the run's
++ * sandbox and never needs network beyond the client's own artifact mirror. Errors are thrown;
++ * a result is complete or absent.
++ */
++export interface RecipeRunner {
++  /** `[a-z0-9-]+`, e.g. `openrewrite-maven`. */
++  readonly name: string;
++  run(request: RecipeRunRequest): Promise<RecipeRunResult>;
++}
++
++/**
++ * The facts that switch campaigns on, all from existing human-merged sources. Off unless configured:
++ * with no attached `migrate` skill and no scan schedule, campaigns are off and nothing is planned.
++ */
++export interface CampaignSwitchInput {
++  /** The `migrate` skill is attached to the accepting lane (pack lock + lane config). */
++  migrateAttached: boolean;
++  /** TRG's `DeployConfig.schedules[<scan lane>]`, a cron string; absent means no scan. */
++  scanSchedule: string | undefined;
++  /** `EffectivePolicy.approveMerge`: the one-click size bound, or null (everything full review). */
++  approveMerge: { maxLines: number } | null;
++  /** `EffectivePolicy.ceilings.maxOpenPRs`. */
++  ceilingMaxOpenPRs: number;
++}
++
++/**
++ * Owner call 10 (plan v1.x §8): either a `migrate` step may open several pull requests for one item
++ * (the one service rule, `service/src/gates/sweep.ts`), or each run opens one and the item gets one
++ * run per batch (decision 34 untouched). The planner supports both; the caller passes the one chosen.
++ */
++export type SweepMode = 'several-prs-per-run' | 'one-pr-per-run';
+diff --git a/core/packages/campaigns/src/rewrite.test.ts b/core/packages/campaigns/src/rewrite.test.ts
+new file mode 100644
+index 0000000..d1a9f6d
+--- /dev/null
++++ b/core/packages/campaigns/src/rewrite.test.ts
+@@ -0,0 +1,151 @@
++import { describe, expect, it } from 'vitest';
++import type { RecipeRef, RecipeRunRequest } from './proposed-contract.js';
++import { guardRecipeRunner, PROTECTED_PATHS, RecipeRunError, targetsFromRecipeRun } from './rewrite.js';
++import { FakeRecipeRunner } from './testing/fake-recipe-runner.js';
++import { fakeModules, REMOVE_UNUSED_IMPORTS, REWRITE_VERSION } from './testing/fixtures.js';
++import { recipeRunnerContract } from './testing/recipe-runner-contract.js';
++
++const removeUnusedImports: RecipeRef = {
++  module: 'org.openrewrite:rewrite-java',
++  version: REWRITE_VERSION,
++  recipe: REMOVE_UNUSED_IMPORTS,
++};
++
++const touches = [
++  'svc/billing/src/main/java/acme/Invoice.java',
++  'svc/orders/src/main/java/acme/OrderLine.java',
++  'svc/orders/src/main/java/acme/Orders.java',
++];
++
++const request = (over: Partial<RecipeRunRequest> = {}): RecipeRunRequest => ({
++  app: 'orders',
++  checkoutDir: '/work/checkout',
++  recipes: [removeUnusedImports],
++  mode: 'dry-run',
++  include: null,
++  exclude: [],
++  ...over,
++});
++
++async function refusal(p: Promise<unknown>): Promise<RecipeRunError> {
++  try {
++    await p;
++  } catch (e) {
++    if (e instanceof RecipeRunError) return e;
++    throw e;
++  }
++  throw new Error('expected a RecipeRunError');
++}
++
++// The fake passes the seam's contract suite, alone and behind the guard.
++recipeRunnerContract('FakeRecipeRunner', async () => ({
++  runner: new FakeRecipeRunner({ modules: fakeModules() }),
++  checkoutDir: '/work/checkout',
++  recipe: removeUnusedImports,
++  touches: [...touches, '.github/code-health/Baseline.java', 'svc/billing/src/main/java/acme/Unchanged.java'],
++}));
++recipeRunnerContract('guardRecipeRunner(FakeRecipeRunner)', async () => ({
++  runner: guardRecipeRunner(new FakeRecipeRunner({ modules: fakeModules() })),
++  checkoutDir: '/work/checkout',
++  recipe: removeUnusedImports,
++  touches: [...touches, 'svc/billing/src/main/java/acme/Unchanged.java'],
++}));
++
++describe('guardRecipeRunner: decision L2', () => {
++  it.each([
++    [
++      'org.openrewrite.recipe:rewrite-static-analysis',
++      '2.20.0',
++      'org.openrewrite.staticanalysis.CommonStaticAnalysis',
++      'moderne-source-available',
++    ],
++    ['org.openrewrite.recipe:rewrite-all', '1.10.0', REMOVE_UNUSED_IMPORTS, 'pulls-moderne-modules'],
++    ['org.openrewrite:rewrite-java', 'latest.release', REMOVE_UNUSED_IMPORTS, 'version-not-pinned'],
++  ])('never calls the engine with %s', async (module, version, recipe, reason) => {
++    const fake = new FakeRecipeRunner({ modules: fakeModules() });
++    const e = await refusal(guardRecipeRunner(fake).run(request({ recipes: [{ module, version, recipe }] })));
++    expect(e.code).toBe('recipe-licence');
++    expect(e.refused[0]?.reason).toBe(reason);
++    expect(fake.calls).toEqual([]);
++  });
++
++  it('refuses a result whose engine loaded a Moderne module transitively', async () => {
++    const fake = new FakeRecipeRunner({ modules: fakeModules(), bomVersion: '3.68.0' });
++    const e = await refusal(
++      guardRecipeRunner(fake).run(
++        request({
++          recipes: [
++            {
++              module: 'org.openrewrite.recipe:rewrite-jackson',
++              version: '1.20.0',
++              recipe: 'org.openrewrite.java.jackson.CodehausToFasterXML',
++            },
++          ],
++        }),
++      ),
++    );
++    expect(e.code).toBe('recipe-result-licence');
++    expect(e.refused.map((r) => r.module)).toEqual(['org.openrewrite.recipe:rewrite-migrate-java']);
++  });
++
++  it('refuses a result that does not report the modules it was asked to load', async () => {
++    const fake = new FakeRecipeRunner({ modules: fakeModules() });
++    const lying = { name: fake.name, run: async (r: RecipeRunRequest) => ({ ...(await fake.run(r)), resolved: [] }) };
++    const e = await refusal(guardRecipeRunner(lying).run(request()));
++    expect(e.code).toBe('recipe-result-licence');
++  });
++});
++
++describe('guardRecipeRunner: paths (CMP-2, bounded items)', () => {
++  it('always excludes the code-health limits and always-human paths', async () => {
++    const fake = new FakeRecipeRunner({ modules: fakeModules() });
++    const r = await guardRecipeRunner(fake).run(request({ exclude: ['vendor/**'] }));
++    expect(fake.calls[0]?.exclude).toEqual(['vendor/**', ...PROTECTED_PATHS]);
++    expect(r.changes.map((c) => c.path)).not.toContain('.github/code-health/Baseline.java');
++  });
++
++  it('refuses the whole result when an engine ignores the exclusions', async () => {
++    const fake = new FakeRecipeRunner({ modules: fakeModules(), ignorePathLimits: true });
++    const e = await refusal(guardRecipeRunner(fake).run(request()));
++    expect(e.code).toBe('recipe-result-path');
++    expect(e.message).toContain('.github/code-health/Baseline.java');
++  });
++
++  it('refuses an apply run with no item paths, and a result outside the item', async () => {
++    const fake = new FakeRecipeRunner({ modules: fakeModules(), ignorePathLimits: true });
++    const guarded = guardRecipeRunner(fake);
++    expect((await refusal(guarded.run(request({ mode: 'apply', include: null })))).code).toBe('recipe-request');
++    expect((await refusal(guarded.run(request({ mode: 'apply', include: [] })))).code).toBe('recipe-request');
++    const e = await refusal(guarded.run(request({ mode: 'apply', include: ['svc/orders/**'], exclude: [] })));
++    expect(e.code).toBe('recipe-result-path');
++  });
++
++  it('refuses unsafe paths and bad counts from the engine', async () => {
++    for (const change of [
++      { path: '../outside.java', linesAdded: 1, linesRemoved: 0, deleted: false },
++      { path: 'svc/a.java', linesAdded: -1, linesRemoved: 0, deleted: false },
++    ]) {
++      const engine = {
++        name: 'bad-engine',
++        run: async () => ({
++          changes: [{ ...change, recipe: REMOVE_UNUSED_IMPORTS }],
++          resolved: [{ module: removeUnusedImports.module, version: REWRITE_VERSION, licence: 'Apache-2.0' }],
++        }),
++      };
++      expect((await refusal(guardRecipeRunner(engine).run(request()))).code).toBe('recipe-result-path');
++    }
++  });
++});
++
++describe('targetsFromRecipeRun', () => {
++  it('makes one target per changed file and skips files with no change', async () => {
++    const r = await guardRecipeRunner(new FakeRecipeRunner({ modules: fakeModules() })).run(request());
++    const targets = targetsFromRecipeRun(r, `openrewrite:${REMOVE_UNUSED_IMPORTS}`);
++    expect(targets.map((t) => [t.path, t.lines, t.deletes])).toEqual([
++      ['svc/billing/src/main/java/acme/Invoice.java', 3, false],
++      ['svc/orders/src/main/java/acme/OrderLine.java', 2, false],
++      ['svc/orders/src/main/java/acme/Orders.java', 4, false],
++    ]);
++    expect(new Set(targets.map((t) => t.id)).size).toBe(3);
++  });
++});
+diff --git a/core/packages/campaigns/src/rewrite.ts b/core/packages/campaigns/src/rewrite.ts
+new file mode 100644
+index 0000000..ede61e5
+--- /dev/null
++++ b/core/packages/campaigns/src/rewrite.ts
+@@ -0,0 +1,80 @@
++// The guard around any `RecipeRunner` adapter, and the bridge from a recipe dry run to split
++// targets. The guard is the structural half of decision L2 and CMP-2: an adapter never receives a
++// non-allowlisted module, and a result that loaded one, or that touches a protected path or a path
++// outside the item, is refused whole.
++import { ALWAYS_HUMAN_PATHS, hasHiddenPathCodePoint, matchAny, pathSegments } from '@asf/api';
++import { checkRecipeLicences, checkResolvedModules, type RefusedModule } from './licence.js';
++import type { RecipeRunner, RecipeRunRequest, RecipeRunResult } from './proposed-contract.js';
++import { CODE_HEALTH_CONFIG_PATHS, type Target } from './split.js';
++
++export type RecipeErrorCode = 'recipe-licence' | 'recipe-request' | 'recipe-result-licence' | 'recipe-result-path';
++
++export class RecipeRunError extends Error {
++  constructor(
++    readonly code: RecipeErrorCode,
++    message: string,
++    readonly refused: RefusedModule[] = [],
++  ) {
++    super(message);
++    this.name = 'RecipeRunError';
++  }
++}
++
++/** Always excluded from a recipe run, whatever the caller passes. */
++export const PROTECTED_PATHS: readonly string[] = [...CODE_HEALTH_CONFIG_PATHS, ...ALWAYS_HUMAN_PATHS];
++
++function describe(refused: readonly RefusedModule[]): string {
++  return refused.map((r) => `${r.module}:${r.version} (${r.reason})`).join(', ');
++}
++
++/** Wraps an adapter so every call is checked before and after. */
++export function guardRecipeRunner(runner: RecipeRunner): RecipeRunner {
++  return {
++    name: runner.name,
++    async run(request: RecipeRunRequest): Promise<RecipeRunResult> {
++      const refused = checkRecipeLicences(request.recipes);
++      if (refused.length > 0)
++        throw new RecipeRunError('recipe-licence', `decision L2 refuses ${describe(refused)}`, refused);
++      if (request.recipes.length === 0) throw new RecipeRunError('recipe-request', 'no recipe to run');
++      if (request.mode === 'apply' && (request.include === null || request.include.length === 0))
++        throw new RecipeRunError('recipe-request', 'an apply run must name the paths of one work item');
++      const exclude = [...new Set([...request.exclude, ...PROTECTED_PATHS])];
++      const result = await runner.run({ ...request, exclude });
++
++      const loaded = checkResolvedModules(result.resolved);
++      if (loaded.length > 0)
++        throw new RecipeRunError('recipe-result-licence', `the engine loaded ${describe(loaded)}`, loaded);
++      const requested = new Set(request.recipes.map((r) => `${r.module}@${r.version}`));
++      for (const key of requested) {
++        if (!result.resolved.some((m) => `${m.module}@${m.version}` === key))
++          throw new RecipeRunError('recipe-result-licence', `the engine did not report loading ${key}`);
++      }
++      for (const c of result.changes) {
++        if (pathSegments(c.path) === null || hasHiddenPathCodePoint(c.path))
++          throw new RecipeRunError('recipe-result-path', `unsafe path in result: ${JSON.stringify(c.path)}`);
++        if (matchAny(exclude, c.path))
++          throw new RecipeRunError('recipe-result-path', `the engine changed an excluded path: ${c.path}`);
++        if (request.include !== null && !matchAny(request.include, c.path))
++          throw new RecipeRunError('recipe-result-path', `the engine changed a path outside the item: ${c.path}`);
++        for (const n of [c.linesAdded, c.linesRemoved])
++          if (!(Number.isInteger(n) && n >= 0))
++            throw new RecipeRunError('recipe-result-path', `invalid line count for ${c.path}`);
++      }
++      return result;
++    },
++  };
++}
++
++/**
++ * Turns a dry run into split targets for the campaign's one finding type. A file can carry several
++ * recipes' changes; each (recipe, path) is one target. Unchanged files (0 lines) are not targets.
++ */
++export function targetsFromRecipeRun(result: RecipeRunResult, finding: string): Target[] {
++  const out: Target[] = [];
++  for (const c of result.changes) {
++    const lines = c.linesAdded + c.linesRemoved;
++    if (lines <= 0) continue;
++    out.push({ id: `${c.recipe}:${c.path}`, finding, path: c.path, lines, deletes: c.deleted });
++  }
++  return out;
++}
+diff --git a/core/packages/campaigns/src/split.test.ts b/core/packages/campaigns/src/split.test.ts
+new file mode 100644
+index 0000000..9006830
+--- /dev/null
++++ b/core/packages/campaigns/src/split.test.ts
+@@ -0,0 +1,195 @@
++import { describe, expect, it } from 'vitest';
++import { parseCodeowners } from './codeowners.js';
++import { type CampaignDefinition, parseCampaignDefinition } from './definition.js';
++import { type SplitInput, splitCampaign, type Target } from './split.js';
++import type { SizeCap } from './switch.js';
++import { deadCodeFixture } from './testing/fixtures.js';
++
++function definition(): CampaignDefinition {
++  const r = parseCampaignDefinition(deadCodeFixture().campaign);
++  if (!r.ok) throw new Error(r.problems.join('; '));
++  return r.value;
++}
++
++const cap: SizeCap = { maxLines: 40, maxFiles: null, approveMergeMaxLines: 40 };
++
++function fixtureInput(): SplitInput {
++  const f = deadCodeFixture();
++  return {
++    definition: definition(),
++    targets: f.targets,
++    cap,
++    codeowners: parseCodeowners(f.codeowners),
++    ignores: f.ignores,
++    deny: [],
++  };
++}
++
++const t = (id: string, path: string, lines: number, extra: Partial<Target> = {}): Target => ({
++  id,
++  finding: 'knip:unused-export',
++  path,
++  lines,
++  deletes: false,
++  ...extra,
++});
++
++describe('splitCampaign on the dead-code fixture', () => {
++  const plan = splitCampaign(fixtureInput());
++
++  it('makes three items, one CODEOWNERS area each, under the cap', () => {
++    expect(plan.items.map((i) => [i.id, i.area.key, i.paths, i.lines])).toEqual([
++      [
++        'dead-exports-2026-12-001',
++        '@acme/api @acme/backend',
++        ['apps/api/src/handlers/v1-helpers.ts', 'apps/api/src/handlers/v1.ts'],
++        27,
++      ],
++      ['dead-exports-2026-12-002', '@acme/platform', ['packages/shared/src/internal/unused.ts'], 30],
++      [
++        'dead-exports-2026-12-003',
++        '@acme/web',
++        ['apps/web/src/legacy/banner.ts', 'apps/web/src/legacy/old-modal.ts'],
++        32,
++      ],
++    ]);
++    for (const i of plan.items) {
++      expect(i.expectedTier).toBe('approve-merge');
++      expect(i.lines).toBeLessThanOrEqual(cap.maxLines);
++    }
++    expect(plan.deferred).toEqual([]);
++  });
++
++  it('excludes every target a sweep must not touch, with a reason', () => {
++    expect(Object.fromEntries(plan.excluded.map((e) => [e.targetId, e.reason]))).toEqual({
++      'shared-entry': 'skip-listed',
++      'code-health-config': 'code-health-config',
++      'web-used-by-text': 'text-match-veto',
++      'api-unchecked': 'text-match-unchecked',
++      'web-ignored': 'ignored',
++      'agents-md': 'never-auto-merge',
++      clone: 'other-finding',
++      'web-banner': 'duplicate-target',
++      '#13': 'invalid-target',
++    });
++    const veto = plan.excluded.find((e) => e.targetId === 'web-used-by-text');
++    expect(veto?.detail).toBe('scripts/build.sh');
++  });
++
++  it('is deterministic whatever the input order', () => {
++    const input = fixtureInput();
++    const reversed = splitCampaign({ ...input, targets: [...input.targets].reverse() });
++    expect(reversed.items.map((i) => [i.id, i.paths, i.targetIds])).toEqual(
++      plan.items.map((i) => [i.id, i.paths, i.targetIds]),
++    );
++  });
++});
++
++describe('invariants', () => {
++  const base = { ...fixtureInput(), codeowners: parseCodeowners('* @o\n/a/ @a\n/b/ @b\n') };
++
++  it('CMP-1: no item may auto-merge', () => {
++    const plan = splitCampaign({ ...base, targets: [t('1', 'a/x.ts', 3), t('2', 'b/y.ts', 300)] });
++    expect(plan.items.length).toBe(2);
++    for (const i of plan.items) expect(i.autoMerge).toBe(false);
++  });
++
++  it.each([
++    '.github/code-health/eslint.config.js',
++    '.github/code-health/ignore.json',
++    '.github/code-health/baselines/archunit_store/stored.rules',
++  ])('CMP-2: never touches %s', (path) => {
++    const plan = splitCampaign({ ...base, targets: [t('1', path, 1)] });
++    expect(plan.items).toEqual([]);
++    expect(plan.excluded).toEqual([{ targetId: '1', path, reason: 'code-health-config' }]);
++  });
++
++  it.each([
++    ['.github/workflows/ci.yml', 'always-human'],
++    ['.factory/factory.yaml', 'always-human'],
++    ['CODEOWNERS', 'always-human'],
++    ['.claude/settings.json', 'forbidden'],
++    ['secrets/prod.env', 'forbidden'],
++    ['CLAUDE.md', 'never-auto-merge'],
++    ['skills/x/SKILL.md', 'never-auto-merge'],
++    ['../escape.ts', 'unsafe-path'],
++    ['/etc/passwd', 'unsafe-path'],
++    ['a/‮evil.ts', 'unsafe-path'],
++  ])('excludes %s as %s', (path, reason) => {
++    const plan = splitCampaign({ ...base, deny: ['secrets/**'], targets: [t('1', path, 1)] });
++    expect(plan.items).toEqual([]);
++    expect(plan.excluded[0]?.reason).toBe(reason);
++  });
++
++  it('CMP-3: each item stays in one CODEOWNERS area', () => {
++    const plan = splitCampaign({
++      ...base,
++      targets: [t('1', 'a/1.ts', 1), t('2', 'b/1.ts', 1), t('3', 'a/2.ts', 1), t('4', 'c/1.ts', 1)],
++    });
++    expect(plan.items.map((i) => [i.area.key, i.paths])).toEqual([
++      ['@a', ['a/1.ts', 'a/2.ts']],
++      ['@b', ['b/1.ts']],
++      ['@o', ['c/1.ts']],
++    ]);
++  });
++
++  it('CMP-3: a file over the cap is its own item, expected full review; nothing is refused', () => {
++    const plan = splitCampaign({
++      ...base,
++      targets: [t('1', 'a/1.ts', 10), t('2', 'a/2.ts', 41), t('3', 'a/3.ts', 10)],
++    });
++    expect(plan.items.map((i) => [i.paths, i.expectedTier, i.tierReason])).toEqual([
++      [['a/1.ts'], 'approve-merge', 'within-limit'],
++      [['a/2.ts'], 'full-review', 'over-max-lines'],
++      [['a/3.ts'], 'approve-merge', 'within-limit'],
++    ]);
++    expect(plan.excluded).toEqual([]);
++  });
++
++  it('never splits one file across items, and sums its targets', () => {
++    const plan = splitCampaign({
++      ...base,
++      targets: [t('1', 'a/1.ts', 15), t('2', 'a/1.ts', 15), t('3', 'a/2.ts', 15)],
++    });
++    expect(plan.items.map((i) => [i.paths, i.lines, i.targetIds])).toEqual([
++      [['a/1.ts'], 30, ['1', '2']],
++      [['a/2.ts'], 15, ['3']],
++    ]);
++  });
++
++  it('honours maxFiles and defers items past maxItems to the next scan', () => {
++    const def = { ...base.definition, limits: { maxItems: 2 } };
++    const plan = splitCampaign({
++      ...base,
++      definition: def,
++      cap: { ...cap, maxFiles: 2 },
++      targets: ['1', '2', '3', '4', '5'].map((n) => t(n, `a/${n}.ts`, 1)),
++    });
++    expect(plan.items.map((i) => i.paths)).toEqual([
++      ['a/1.ts', 'a/2.ts'],
++      ['a/3.ts', 'a/4.ts'],
++    ]);
++    expect(plan.deferred).toEqual(['5']);
++  });
++
++  it('with no approve-merge tier, every item is expected full review', () => {
++    const plan = splitCampaign({
++      ...base,
++      cap: { maxLines: 40, maxFiles: null, approveMergeMaxLines: null },
++      targets: [t('1', 'a/1.ts', 1)],
++    });
++    expect(plan.items[0]).toMatchObject({ expectedTier: 'full-review', tierReason: 'no-approve-merge-tier' });
++  });
++
++  it('an ignore entry can be narrowed to one symbol', () => {
++    const plan = splitCampaign({
++      ...base,
++      ignores: [{ path: 'a/1.ts', finding: '*', symbol: 'Keep', reason: 'used by reflection' }],
++      targets: [t('1', 'a/1.ts', 1, { symbol: 'Keep' }), t('2', 'a/1.ts', 1, { symbol: 'Drop' })],
++    });
++    expect(plan.excluded.map((e) => [e.targetId, e.reason, e.detail])).toEqual([
++      ['1', 'ignored', 'used by reflection'],
++    ]);
++    expect(plan.items[0]?.targetIds).toEqual(['2']);
++  });
++});
+diff --git a/core/packages/campaigns/src/split.ts b/core/packages/campaigns/src/split.ts
+new file mode 100644
+index 0000000..3a4c377
+--- /dev/null
++++ b/core/packages/campaigns/src/split.ts
+@@ -0,0 +1,245 @@
++// Splitting one accepted campaign into bounded work items (code health §3, cleanup rules; plan v1.x
++// CMP-1 to CMP-3). Pure and deterministic: the same targets, CODEOWNERS and cap give the same plan.
++//
++// - One file is never split across items (two open pull requests on one file conflict).
++// - Each item stays inside one CODEOWNERS area and under the cap; a single file over the cap is its
++//   own item, expected to be full review by the existing tier rule (CMP-3: no new refusal).
++// - Targets a sweep must not touch are excluded with a reason, never silently dropped.
++// - No item may auto-merge: campaign items are agent-raised (CMP-1, decision 4).
++import {
++  ALWAYS_HUMAN_PATHS,
++  forbiddenClass,
++  hasHiddenPathCodePoint,
++  matchAny,
++  neverAutoMergeClass,
++  pathSegments,
++} from '@asf/api';
++import { z } from 'zod';
++import { type Area, areaOf, type CodeownersRule } from './codeowners.js';
++import type { CampaignDefinition } from './definition.js';
++import type { SizeCap } from './switch.js';
++
++/** CMP-2: a sweep never touches the code-health limits. */
++export const CODE_HEALTH_CONFIG_PATHS = ['.github/code-health/**'] as const;
++
++/** One finding a finder (or a recipe dry run) reported. Untrusted input. */
++export const TargetSchema = z
++  .object({
++    id: z.string().min(1).max(256),
++    /** The finding type, `tool:rule`; must equal the campaign's (one campaign, one finding type). */
++    finding: z.string().min(1).max(256),
++    path: z.string().min(1).max(1024),
++    /** Estimated changed lines (added + removed). */
++    lines: z.number().int().positive().max(1_000_000),
++    /** The fix deletes code (a symbol or the file): the text-match veto applies. */
++    deletes: z.boolean().default(false),
++    symbol: z.string().min(1).max(256).optional(),
++    /**
++     * Repo paths where the deleted symbol's name appears as text, from the sweep's search. Required
++     * for a deletion: an unchecked deletion is vetoed (fail closed).
++     */
++    textMatches: z.array(z.string().max(1024)).max(10_000).optional(),
++  })
++  .strict();
++export type Target = z.infer<typeof TargetSchema>;
++
++/** A refused target the reviewer turned into an ignore entry (under `.github/code-health/`). */
++export interface IgnoreEntry {
++  path: string;
++  /** The finding type; `*` for every type. */
++  finding: string;
++  symbol?: string;
++  reason: string;
++}
++
++export const EXCLUSION_REASONS = [
++  'invalid-target',
++  'duplicate-target',
++  'other-finding',
++  'unsafe-path',
++  'code-health-config',
++  'always-human',
++  'forbidden',
++  'never-auto-merge',
++  'skip-listed',
++  'ignored',
++  'text-match-veto',
++  'text-match-unchecked',
++] as const;
++export type ExclusionReason = (typeof EXCLUSION_REASONS)[number];
++
++export interface Exclusion {
++  /** The target's id, or `#<index>` for an input that did not parse. */
++  targetId: string;
++  path: string | null;
++  reason: ExclusionReason;
++  detail?: string;
++}
++
++export type ExpectedTier = 'approve-merge' | 'full-review';
++export type TierReason = 'within-limit' | 'over-max-lines' | 'no-approve-merge-tier';
++
++export interface WorkItem {
++  id: string;
++  campaignId: string;
++  ordinal: number;
++  area: Area;
++  paths: string[];
++  targetIds: string[];
++  lines: number;
++  /** What the existing tier rule is expected to give; the service's tier function decides. */
++  expectedTier: ExpectedTier;
++  tierReason: TierReason;
++  /** CMP-1: always false. */
++  autoMerge: false;
++}
++
++export interface SplitPlan {
++  campaignId: string;
++  app: string;
++  cap: SizeCap;
++  items: WorkItem[];
++  excluded: Exclusion[];
++  /** Target ids past `limits.maxItems`, left for the next scan. */
++  deferred: string[];
++}
++
++export interface SplitInput {
++  definition: CampaignDefinition;
++  targets: readonly unknown[];
++  cap: SizeCap;
++  codeowners: readonly CodeownersRule[];
++  ignores?: readonly IgnoreEntry[];
++  /** `dataBoundaries.deny`. */
++  deny?: readonly string[];
++}
++
++function exclusionFor(t: Target, definition: CampaignDefinition, input: SplitInput): Exclusion | null {
++  const ex = (reason: ExclusionReason, detail?: string): Exclusion => ({
++    targetId: t.id,
++    path: t.path,
++    reason,
++    ...(detail ? { detail } : {}),
++  });
++  if (t.finding !== definition.finding) return ex('other-finding', t.finding);
++  if (pathSegments(t.path) === null || hasHiddenPathCodePoint(t.path)) return ex('unsafe-path');
++  if (matchAny(CODE_HEALTH_CONFIG_PATHS, t.path)) return ex('code-health-config');
++  if (matchAny(ALWAYS_HUMAN_PATHS, t.path)) return ex('always-human');
++  const forbidden = forbiddenClass(t.path, input.deny ?? []);
++  if (forbidden) return ex('forbidden', forbidden);
++  const nam = neverAutoMergeClass(t.path);
++  if (nam) return ex('never-auto-merge', nam);
++  if (matchAny(definition.skip, t.path)) return ex('skip-listed');
++  const ignore = (input.ignores ?? []).find(
++    (i) =>
++      i.path === t.path &&
++      (i.finding === '*' || i.finding === t.finding) &&
++      (i.symbol === undefined || i.symbol === t.symbol),
++  );
++  if (ignore) return ex('ignored', ignore.reason);
++  if (t.deletes) {
++    if (t.textMatches === undefined) return ex('text-match-unchecked');
++    const elsewhere = t.textMatches.filter((p) => p !== t.path);
++    if (elsewhere.length > 0) return ex('text-match-veto', [...new Set(elsewhere)].sort().slice(0, 5).join(', '));
++  }
++  return null;
++}
++
++interface FileUnit {
++  path: string;
++  area: Area;
++  targetIds: string[];
++  lines: number;
++}
++
++const byString = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
++
++export function splitCampaign(input: SplitInput): SplitPlan {
++  const { definition, cap } = input;
++  const excluded: Exclusion[] = [];
++  const seen = new Set<string>();
++  const files = new Map<string, FileUnit>();
++
++  input.targets.forEach((raw, index) => {
++    const parsed = TargetSchema.safeParse(raw);
++    if (!parsed.success) {
++      const path = typeof (raw as { path?: unknown })?.path === 'string' ? (raw as { path: string }).path : null;
++      excluded.push({ targetId: `#${index}`, path, reason: 'invalid-target' });
++      return;
++    }
++    const t = parsed.data;
++    if (seen.has(t.id)) {
++      excluded.push({ targetId: t.id, path: t.path, reason: 'duplicate-target' });
++      return;
++    }
++    seen.add(t.id);
++    const ex = exclusionFor(t, definition, input);
++    if (ex) {
++      excluded.push(ex);
++      return;
++    }
++    let unit = files.get(t.path);
++    if (!unit) {
++      unit = { path: t.path, area: areaOf(t.path, input.codeowners), targetIds: [], lines: 0 };
++      files.set(t.path, unit);
++    }
++    unit.targetIds.push(t.id);
++    unit.lines += t.lines;
++  });
++
++  // Areas in key order, files in path order: related files stay together and the plan is stable.
++  const units = [...files.values()].sort((a, b) => byString(a.area.key, b.area.key) || byString(a.path, b.path));
++
++  const groups: FileUnit[][] = [];
++  let current: FileUnit[] = [];
++  let currentLines = 0;
++  const flush = () => {
++    if (current.length > 0) groups.push(current);
++    current = [];
++    currentLines = 0;
++  };
++  for (const u of units) {
++    const head = current[0];
++    const fits =
++      head !== undefined &&
++      head.area.key === u.area.key &&
++      currentLines + u.lines <= cap.maxLines &&
++      (cap.maxFiles === null || current.length + 1 <= cap.maxFiles);
++    if (!fits) flush();
++    current.push(u);
++    currentLines += u.lines;
++    // A file alone over the cap is closed at once, so nothing joins it.
++    if (u.lines > cap.maxLines) flush();
++  }
++  flush();
++
++  const maxItems = definition.limits.maxItems ?? Number.POSITIVE_INFINITY;
++  const items: WorkItem[] = [];
++  const deferred: string[] = [];
++  groups.forEach((g, i) => {
++    const targetIds = g.flatMap((u) => [...u.targetIds].sort(byString));
++    if (i >= maxItems) {
++      deferred.push(...targetIds);
++      return;
++    }
++    const lines = g.reduce((n, u) => n + u.lines, 0);
++    const ordinal = i + 1;
++    const approve = cap.approveMergeMaxLines;
++    const tierReason: TierReason =
++      approve === null ? 'no-approve-merge-tier' : lines > approve ? 'over-max-lines' : 'within-limit';
++    items.push({
++      id: `${definition.id}-${String(ordinal).padStart(3, '0')}`,
++      campaignId: definition.id,
++      ordinal,
++      area: (g[0] as FileUnit).area,
++      paths: g.map((u) => u.path),
++      targetIds,
++      lines,
++      expectedTier: tierReason === 'within-limit' ? 'approve-merge' : 'full-review',
++      tierReason,
++      autoMerge: false,
++    });
++  });
++
++  return { campaignId: definition.id, app: definition.app, cap, items, excluded, deferred };
++}
+diff --git a/core/packages/campaigns/src/switch.test.ts b/core/packages/campaigns/src/switch.test.ts
+new file mode 100644
+index 0000000..b59e2ac
+--- /dev/null
++++ b/core/packages/campaigns/src/switch.test.ts
+@@ -0,0 +1,96 @@
++import { describe, expect, it } from 'vitest';
++import { type CampaignDefinition, parseCampaignDefinition } from './definition.js';
++import { campaignSwitch, prepareCampaign } from './switch.js';
++import { deadCodeFixture } from './testing/fixtures.js';
++
++function fixtureDefinition(): CampaignDefinition {
++  const r = parseCampaignDefinition(deadCodeFixture().campaign);
++  if (!r.ok) throw new Error(r.problems.join('; '));
++  return r.value;
++}
++
++const on = { approveMerge: { maxLines: 40 }, ceilingMaxOpenPRs: 5 };
++
++describe('off unless configured (inv-X-1, X-4)', () => {
++  it('is off with no input, and off with neither the skill nor a scan', () => {
++    expect(campaignSwitch(undefined)).toEqual({ state: 'off' });
++    expect(campaignSwitch({ ...on, migrateAttached: false, scanSchedule: undefined })).toEqual({ state: 'off' });
++  });
++
++  it('is on with the skill attached, with or without a scan', () => {
++    expect(campaignSwitch({ ...on, migrateAttached: true, scanSchedule: undefined })).toMatchObject({
++      state: 'on',
++      scan: false,
++    });
++    expect(campaignSwitch({ ...on, migrateAttached: true, scanSchedule: '17 3 * * 1' })).toMatchObject({
++      state: 'on',
++      scan: true,
++      settings: on,
++    });
++  });
++
++  it.each([
++    ['a scan with no migrate skill', { ...on, migrateAttached: false, scanSchedule: '17 3 * * 1' }],
++    ['an empty schedule', { ...on, migrateAttached: true, scanSchedule: ' ' }],
++    [
++      'a non-positive maxLines',
++      { ...on, migrateAttached: true, scanSchedule: undefined, approveMerge: { maxLines: 0 } },
++    ],
++    ['a negative ceiling', { ...on, migrateAttached: true, scanSchedule: undefined, ceilingMaxOpenPRs: -1 }],
++  ])('a half-on switch fails closed and names itself: %s', (_name, input) => {
++    const s = campaignSwitch(input);
++    expect(s.state).toBe('misconfigured');
++    if (s.state === 'misconfigured') {
++      expect(s.module).toBe('campaigns');
++      expect(s.problems.length).toBeGreaterThan(0);
++    }
++  });
++});
++
++describe('prepareCampaign: size cap (CMP-3) and licences (L2)', () => {
++  it('uses approveMerge.maxLines by default', () => {
++    expect(prepareCampaign(fixtureDefinition(), on)).toEqual({
++      ok: true,
++      cap: { maxLines: 40, maxFiles: null, approveMergeMaxLines: 40 },
++    });
++  });
++
++  it('lets a definition lower the cap but never raise it', () => {
++    const d = fixtureDefinition();
++    const lower = prepareCampaign({ ...d, limits: { maxLinesPerItem: 25, maxFilesPerItem: 3 } }, on);
++    expect(lower).toMatchObject({ ok: true, cap: { maxLines: 25, maxFiles: 3 } });
++    const higher = prepareCampaign({ ...d, limits: { maxLinesPerItem: 400 } }, on);
++    expect(higher).toMatchObject({ ok: true, cap: { maxLines: 40 } });
++  });
++
++  it('without an approve-merge tier, needs an explicit cap or fails closed', () => {
++    const d = fixtureDefinition();
++    const none = { ...on, approveMerge: null };
++    const r = prepareCampaign(d, none);
++    expect(r.ok).toBe(false);
++    if (!r.ok) expect(r.module).toBe('campaigns');
++    expect(prepareCampaign({ ...d, limits: { maxLinesPerItem: 60 } }, none)).toMatchObject({
++      ok: true,
++      cap: { maxLines: 60, approveMergeMaxLines: null },
++    });
++  });
++
++  it('refuses a Moderne-licensed recipe before anything runs', () => {
++    const d: CampaignDefinition = {
++      ...fixtureDefinition(),
++      source: {
++        kind: 'openrewrite',
++        recipes: [
++          {
++            module: 'org.openrewrite.recipe:rewrite-static-analysis',
++            version: '2.20.0',
++            recipe: 'org.openrewrite.staticanalysis.CommonStaticAnalysis',
++          },
++        ],
++      },
++    };
++    const r = prepareCampaign(d, on);
++    expect(r.ok).toBe(false);
++    if (!r.ok) expect(r.problems.join()).toMatch(/rewrite-static-analysis.*moderne-source-available.*L2/);
++  });
++});
+diff --git a/core/packages/campaigns/src/switch.ts b/core/packages/campaigns/src/switch.ts
+new file mode 100644
+index 0000000..5718476
+--- /dev/null
++++ b/core/packages/campaigns/src/switch.ts
+@@ -0,0 +1,76 @@
++// Off unless configured (plan v1.x §1 rule 1, inv-X-1, X-4). Campaigns are off when the `migrate`
++// skill is unattached and no scan is scheduled; nothing is planned and no slot is handed out. A
++// switch that is half on (a scan with nothing to sweep it) fails closed and names the module.
++import type { CampaignDefinition } from './definition.js';
++import { checkRecipeLicences } from './licence.js';
++import type { CampaignSwitchInput } from './proposed-contract.js';
++
++export const MODULE = 'campaigns';
++
++export type CampaignSwitch =
++  | { state: 'off' }
++  | { state: 'misconfigured'; module: typeof MODULE; problems: string[] }
++  | { state: 'on'; scan: boolean; settings: CampaignSettings };
++
++/** What planning needs, once the switch is on. */
++export interface CampaignSettings {
++  approveMerge: { maxLines: number } | null;
++  ceilingMaxOpenPRs: number;
++}
++
++export function campaignSwitch(input: CampaignSwitchInput | undefined): CampaignSwitch {
++  if (!input) return { state: 'off' };
++  const scan = input.scanSchedule !== undefined;
++  if (!input.migrateAttached && !scan) return { state: 'off' };
++  const problems: string[] = [];
++  if (!input.migrateAttached) problems.push('a campaign scan is scheduled but the migrate skill is not attached');
++  if (scan && (input.scanSchedule as string).trim() === '') problems.push('the scan schedule is empty');
++  if (
++    input.approveMerge !== null &&
++    !(Number.isInteger(input.approveMerge.maxLines) && input.approveMerge.maxLines > 0)
++  )
++    problems.push('approveMerge.maxLines must be a positive integer');
++  if (!(Number.isInteger(input.ceilingMaxOpenPRs) && input.ceilingMaxOpenPRs >= 0))
++    problems.push('ceilings.maxOpenPRs must be a non-negative integer');
++  if (problems.length > 0) return { state: 'misconfigured', module: MODULE, problems };
++  return {
++    state: 'on',
++    scan,
++    settings: { approveMerge: input.approveMerge, ceilingMaxOpenPRs: input.ceilingMaxOpenPRs },
++  };
++}
++
++/** The size bound every work item is packed under, and why. */
++export interface SizeCap {
++  maxLines: number;
++  maxFiles: number | null;
++  /** `approveMerge.maxLines`, or null when there is no approve-merge tier (every item is full review). */
++  approveMergeMaxLines: number | null;
++}
++
++export type Prepared = { ok: true; cap: SizeCap } | { ok: false; module: typeof MODULE; problems: string[] };
++
++/**
++ * Checks one definition against the settings: the size cap (CMP-3: never above `approveMerge.maxLines`;
++ * a definition cannot raise it) and the recipe licences (decision L2). Fails closed and names itself.
++ */
++export function prepareCampaign(definition: CampaignDefinition, settings: CampaignSettings): Prepared {
++  const problems: string[] = [];
++  const approve = settings.approveMerge?.maxLines ?? null;
++  const asked = definition.limits.maxLinesPerItem;
++  let maxLines = 0;
++  if (approve === null && asked === undefined)
++    problems.push(`campaign ${definition.id}: no approve-merge tier, so limits.maxLinesPerItem is required`);
++  else maxLines = Math.min(asked ?? Number.POSITIVE_INFINITY, approve ?? Number.POSITIVE_INFINITY);
++  if (definition.source.kind === 'openrewrite') {
++    for (const r of checkRecipeLicences(definition.source.recipes))
++      problems.push(
++        `campaign ${definition.id}: recipe module ${r.module}:${r.version} refused (${r.reason}, decision L2)`,
++      );
++  }
++  if (problems.length > 0) return { ok: false, module: MODULE, problems };
++  return {
++    ok: true,
++    cap: { maxLines, maxFiles: definition.limits.maxFilesPerItem ?? null, approveMergeMaxLines: approve },
++  };
++}
+diff --git a/core/packages/campaigns/src/testing/fake-recipe-runner.ts b/core/packages/campaigns/src/testing/fake-recipe-runner.ts
+new file mode 100644
+index 0000000..96bd964
+--- /dev/null
++++ b/core/packages/campaigns/src/testing/fake-recipe-runner.ts
+@@ -0,0 +1,67 @@
++// A fake OpenRewrite engine for tests. It models what the real engine does that the guard relies
++// on: recipes load only from the modules the request names, modules pull their transitive modules
++// (as `rewrite-all` pulls MSAL ones), `include`/`exclude` limit the changes, and every loaded module
++// is reported with its declared licence. It touches no file system and no network.
++import { matchAny } from '@asf/api';
++import type {
++  RecipeChange,
++  RecipeRunner,
++  RecipeRunRequest,
++  RecipeRunResult,
++  ResolvedModule,
++} from '../proposed-contract.js';
++
++export interface FakeModule {
++  licence: string;
++  /** Transitive OpenRewrite modules, as `group:artifact`; resolved at the same version table. */
++  pulls?: string[];
++  /** Recipe name → changes it would make. */
++  recipes?: Record<string, Omit<RecipeChange, 'recipe'>[]>;
++}
++
++export interface FakeRecipeRunnerOptions {
++  /** `group:artifact` → module. */
++  modules: Record<string, FakeModule>;
++  /** Version for transitive modules (the BOM's). */
++  bomVersion?: string;
++  /** Misbehave on purpose, to prove the guard: ignore include/exclude. */
++  ignorePathLimits?: boolean;
++  /** Misbehave on purpose: leave transitive modules out of the report. */
++  hideTransitive?: boolean;
++}
++
++export class FakeRecipeRunner implements RecipeRunner {
++  readonly name = 'fake-openrewrite';
++  readonly calls: RecipeRunRequest[] = [];
++
++  constructor(private readonly options: FakeRecipeRunnerOptions) {}
++
++  async run(request: RecipeRunRequest): Promise<RecipeRunResult> {
++    this.calls.push(structuredClone({ ...request, recipes: [...request.recipes] }));
++    const resolved = new Map<string, ResolvedModule>();
++    const visit = (module: string, version: string) => {
++      if (resolved.has(module)) return;
++      const m = this.options.modules[module];
++      if (!m) throw new Error(`fake-openrewrite: cannot resolve ${module}:${version}`);
++      resolved.set(module, { module, version, licence: m.licence });
++      if (!this.options.hideTransitive) for (const t of m.pulls ?? []) visit(t, this.options.bomVersion ?? version);
++    };
++    for (const r of request.recipes) visit(r.module, r.version);
++
++    const changes: RecipeChange[] = [];
++    for (const r of request.recipes) {
++      const recipeChanges = this.options.modules[r.module]?.recipes?.[r.recipe];
++      if (!recipeChanges) throw new Error(`fake-openrewrite: recipe ${r.recipe} not found in ${r.module}`);
++      for (const c of recipeChanges) {
++        if (!this.options.ignorePathLimits) {
++          if (matchAny(request.exclude, c.path)) continue;
++          if (request.include !== null && !matchAny(request.include, c.path)) continue;
++        }
++        if (changes.some((x) => x.path === c.path)) continue; // first recipe wins a file, like a composite run
++        changes.push({ ...c, recipe: r.recipe });
++      }
++    }
++    changes.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
++    return { changes, resolved: [...resolved.values()] };
++  }
++}
+diff --git a/core/packages/campaigns/src/testing/fixtures.ts b/core/packages/campaigns/src/testing/fixtures.ts
+new file mode 100644
+index 0000000..3828bb9
+--- /dev/null
++++ b/core/packages/campaigns/src/testing/fixtures.ts
+@@ -0,0 +1,71 @@
++// Fixture loaders and a fake OpenRewrite module table for tests.
++import { readFileSync } from 'node:fs';
++import type { IgnoreEntry } from '../split.js';
++import type { FakeModule } from './fake-recipe-runner.js';
++
++const dir = new URL('./fixtures/dead-code/', import.meta.url);
++
++export function deadCodeFixture(): {
++  codeowners: string;
++  campaign: unknown;
++  targets: unknown[];
++  ignores: IgnoreEntry[];
++} {
++  const findings = JSON.parse(readFileSync(new URL('findings.json', dir), 'utf8')) as {
++    targets: unknown[];
++    ignores: IgnoreEntry[];
++  };
++  return {
++    codeowners: readFileSync(new URL('codeowners.txt', dir), 'utf8'),
++    campaign: JSON.parse(readFileSync(new URL('campaign.json', dir), 'utf8')),
++    targets: findings.targets,
++    ignores: findings.ignores,
++  };
++}
++
++export const REWRITE_VERSION = '8.120.0';
++export const RECIPE_BOM_VERSION = '3.68.0';
++
++export const REMOVE_UNUSED_IMPORTS = 'org.openrewrite.java.RemoveUnusedImports';
++export const CHANGE_TYPE_JUNIT = 'org.openrewrite.java.ChangeType';
++
++/** A Java fixture repo as the fake engine sees it. Licences follow S-560. */
++export function fakeModules(): Record<string, FakeModule> {
++  return {
++    'org.openrewrite:rewrite-java': {
++      licence: 'Apache-2.0',
++      pulls: ['org.openrewrite:rewrite-core'],
++      recipes: {
++        [REMOVE_UNUSED_IMPORTS]: [
++          { path: 'svc/orders/src/main/java/acme/Orders.java', linesAdded: 0, linesRemoved: 4, deleted: false },
++          { path: 'svc/orders/src/main/java/acme/OrderLine.java', linesAdded: 0, linesRemoved: 2, deleted: false },
++          { path: 'svc/billing/src/main/java/acme/Invoice.java', linesAdded: 0, linesRemoved: 3, deleted: false },
++          { path: '.github/code-health/Baseline.java', linesAdded: 0, linesRemoved: 1, deleted: false },
++          { path: 'svc/billing/src/main/java/acme/Unchanged.java', linesAdded: 0, linesRemoved: 0, deleted: false },
++        ],
++      },
++    },
++    'org.openrewrite:rewrite-core': { licence: 'Apache-2.0' },
++    'org.openrewrite.recipe:rewrite-static-analysis': {
++      licence: 'Moderne Source Available License',
++      recipes: { 'org.openrewrite.staticanalysis.CommonStaticAnalysis': [] },
++    },
++    'org.openrewrite.recipe:rewrite-all': {
++      licence: 'Apache-2.0',
++      pulls: ['org.openrewrite:rewrite-python', 'org.openrewrite:rewrite-java'],
++      recipes: {
++        'org.openrewrite.java.RemoveUnusedImports': [
++          { path: 'svc/orders/src/main/java/acme/Orders.java', linesAdded: 0, linesRemoved: 4, deleted: false },
++        ],
++      },
++    },
++    'org.openrewrite:rewrite-python': { licence: 'Moderne Source Available License' },
++    // Invented dependency: proves the guard checks transitive modules, not only the named ones.
++    'org.openrewrite.recipe:rewrite-jackson': {
++      licence: 'Apache-2.0',
++      pulls: ['org.openrewrite.recipe:rewrite-migrate-java'],
++      recipes: { 'org.openrewrite.java.jackson.CodehausToFasterXML': [] },
++    },
++    'org.openrewrite.recipe:rewrite-migrate-java': { licence: 'Moderne Source Available License' },
++  };
++}
+diff --git a/core/packages/campaigns/src/testing/fixtures/dead-code/campaign.json b/core/packages/campaigns/src/testing/fixtures/dead-code/campaign.json
+new file mode 100644
+index 0000000..c5b32c8
+--- /dev/null
++++ b/core/packages/campaigns/src/testing/fixtures/dead-code/campaign.json
+@@ -0,0 +1,9 @@
++{
++  "id": "dead-exports-2026-12",
++  "app": "shop",
++  "kind": "cleanup",
++  "finding": "knip:unused-export",
++  "source": { "kind": "finder", "command": "npx knip --reporter json --include exports" },
++  "limits": { "maxItems": 10 },
++  "skip": ["packages/shared/src/index.ts"]
++}
+diff --git a/core/packages/campaigns/src/testing/fixtures/dead-code/codeowners.txt b/core/packages/campaigns/src/testing/fixtures/dead-code/codeowners.txt
+new file mode 100644
+index 0000000..242a8ef
+--- /dev/null
++++ b/core/packages/campaigns/src/testing/fixtures/dead-code/codeowners.txt
+@@ -0,0 +1,6 @@
++# Fixture repo for E-CMP-a: four areas. The last matching rule wins.
++*                   @acme/founder
++/apps/web/          @acme/web
++/apps/api/          @acme/api @acme/Backend
++/packages/shared/   @acme/platform
++docs/*              @acme/docs
+diff --git a/core/packages/campaigns/src/testing/fixtures/dead-code/findings.json b/core/packages/campaigns/src/testing/fixtures/dead-code/findings.json
+new file mode 100644
+index 0000000..dbdd365
+--- /dev/null
++++ b/core/packages/campaigns/src/testing/fixtures/dead-code/findings.json
+@@ -0,0 +1,129 @@
++{
++  "comment": "Normalised finder output for E-CMP-a (knip unused exports) after the sweep's text search. Untrusted input.",
++  "ignores": [
++    {
++      "path": "apps/web/src/legacy/ignored.ts",
++      "finding": "knip:unused-export",
++      "reason": "loaded by name from the CMS plugin registry"
++    }
++  ],
++  "targets": [
++    {
++      "id": "web-banner",
++      "finding": "knip:unused-export",
++      "path": "apps/web/src/legacy/banner.ts",
++      "lines": 12,
++      "deletes": true,
++      "symbol": "Banner",
++      "textMatches": ["apps/web/src/legacy/banner.ts"]
++    },
++    {
++      "id": "web-old-modal",
++      "finding": "knip:unused-export",
++      "path": "apps/web/src/legacy/old-modal.ts",
++      "lines": 20,
++      "deletes": true,
++      "symbol": "OldModal",
++      "textMatches": []
++    },
++    {
++      "id": "api-v1",
++      "finding": "knip:unused-export",
++      "path": "apps/api/src/handlers/v1.ts",
++      "lines": 18,
++      "deletes": true,
++      "symbol": "handleV1",
++      "textMatches": ["apps/api/src/handlers/v1.ts"]
++    },
++    {
++      "id": "api-v1-helpers",
++      "finding": "knip:unused-export",
++      "path": "apps/api/src/handlers/v1-helpers.ts",
++      "lines": 9,
++      "deletes": true,
++      "symbol": "toV1",
++      "textMatches": []
++    },
++    {
++      "id": "shared-internal",
++      "finding": "knip:unused-export",
++      "path": "packages/shared/src/internal/unused.ts",
++      "lines": 30,
++      "deletes": true,
++      "symbol": "unusedHelper",
++      "textMatches": []
++    },
++    {
++      "id": "shared-entry",
++      "finding": "knip:unused-export",
++      "path": "packages/shared/src/index.ts",
++      "lines": 4,
++      "deletes": true,
++      "symbol": "publicApi",
++      "textMatches": []
++    },
++    {
++      "id": "code-health-config",
++      "finding": "knip:unused-export",
++      "path": ".github/code-health/knip.config.ts",
++      "lines": 3,
++      "deletes": true,
++      "symbol": "config",
++      "textMatches": []
++    },
++    {
++      "id": "web-used-by-text",
++      "finding": "knip:unused-export",
++      "path": "apps/web/src/legacy/used-by-text.ts",
++      "lines": 6,
++      "deletes": true,
++      "symbol": "registerLegacyRoutes",
++      "textMatches": ["apps/web/src/legacy/used-by-text.ts", "scripts/build.sh"]
++    },
++    {
++      "id": "api-unchecked",
++      "finding": "knip:unused-export",
++      "path": "apps/api/src/old.ts",
++      "lines": 5,
++      "deletes": true,
++      "symbol": "oldThing"
++    },
++    {
++      "id": "web-ignored",
++      "finding": "knip:unused-export",
++      "path": "apps/web/src/legacy/ignored.ts",
++      "lines": 7,
++      "deletes": true,
++      "symbol": "Plugin",
++      "textMatches": []
++    },
++    {
++      "id": "agents-md",
++      "finding": "knip:unused-export",
++      "path": "AGENTS.md",
++      "lines": 2,
++      "deletes": false
++    },
++    {
++      "id": "clone",
++      "finding": "jscpd:clone",
++      "path": "apps/web/src/util/format.ts",
++      "lines": 11,
++      "deletes": false
++    },
++    {
++      "id": "web-banner",
++      "finding": "knip:unused-export",
++      "path": "apps/web/src/legacy/banner.ts",
++      "lines": 12,
++      "deletes": true,
++      "textMatches": []
++    },
++    {
++      "id": "zero-lines",
++      "finding": "knip:unused-export",
++      "path": "apps/web/src/zero.ts",
++      "lines": 0
++    }
++  ]
++}
+diff --git a/core/packages/campaigns/src/testing/recipe-runner-contract.ts b/core/packages/campaigns/src/testing/recipe-runner-contract.ts
+new file mode 100644
+index 0000000..dea00c5
+--- /dev/null
++++ b/core/packages/campaigns/src/testing/recipe-runner-contract.ts
+@@ -0,0 +1,68 @@
++// Contract suite for the proposed `RecipeRunner` seam (moves to `@asf/seams/contract` with the
++// seam). Any adapter, fake or real, must pass it against a fixture checkout it is given.
++import { describe, expect, it } from 'vitest';
++import type { RecipeRef, RecipeRunner } from '../proposed-contract.js';
++
++export interface RecipeRunnerFixture {
++  runner: RecipeRunner;
++  checkoutDir: string;
++  /** An allowlisted recipe that changes every path in `touches` (at least two) on a dry run. */
++  recipe: RecipeRef;
++  touches: string[];
++}
++
++export function recipeRunnerContract(name: string, make: () => Promise<RecipeRunnerFixture>): void {
++  describe(`recipeRunnerContract: ${name}`, () => {
++    const base = (f: RecipeRunnerFixture) => ({
++      app: 'my-app',
++      checkoutDir: f.checkoutDir,
++      recipes: [f.recipe],
++      mode: 'dry-run' as const,
++      include: null,
++      exclude: [],
++    });
++
++    it('names itself', async () => {
++      const f = await make();
++      expect(f.runner.name).toMatch(/^[a-z0-9-]+$/);
++    });
++
++    it('reports every change and the module it loaded, deterministically', async () => {
++      const f = await make();
++      expect(f.touches.length).toBeGreaterThanOrEqual(2);
++      const a = await f.runner.run(base(f));
++      const b = await f.runner.run(base(f));
++      expect(a).toEqual(b);
++      expect(a.changes.map((c) => c.path).sort()).toEqual([...f.touches].sort());
++      for (const c of a.changes) {
++        expect(c.recipe).toBe(f.recipe.recipe);
++        expect(Number.isInteger(c.linesAdded) && c.linesAdded >= 0).toBe(true);
++        expect(Number.isInteger(c.linesRemoved) && c.linesRemoved >= 0).toBe(true);
++      }
++      expect(a.resolved).toContainEqual(
++        expect.objectContaining({ module: f.recipe.module, version: f.recipe.version }),
++      );
++    });
++
++    it('changes only included paths', async () => {
++      const f = await make();
++      const only = f.touches[0] as string;
++      const r = await f.runner.run({ ...base(f), mode: 'apply', include: [only] });
++      expect(r.changes.map((c) => c.path)).toEqual([only]);
++    });
++
++    it('never changes an excluded path', async () => {
++      const f = await make();
++      const skip = f.touches[0] as string;
++      const r = await f.runner.run({ ...base(f), exclude: [skip] });
++      expect(r.changes.map((c) => c.path)).not.toContain(skip);
++    });
++
++    it('rejects a recipe its modules do not contain', async () => {
++      const f = await make();
++      await expect(
++        f.runner.run({ ...base(f), recipes: [{ ...f.recipe, recipe: 'org.example.NoSuchRecipe' }] }),
++      ).rejects.toThrow();
++    });
++  });
++}
+diff --git a/core/packages/campaigns/tsconfig.json b/core/packages/campaigns/tsconfig.json
+new file mode 100644
+index 0000000..f39b4f1
+--- /dev/null
++++ b/core/packages/campaigns/tsconfig.json
+@@ -0,0 +1,14 @@
++{
++  "extends": "../../tsconfig.base.json",
++  "compilerOptions": {
++    "rootDir": "src",
++    "outDir": "dist",
++    "tsBuildInfoFile": "dist/.tsbuildinfo"
++  },
++  "include": ["src/**/*"],
++  "references": [
++    {
++      "path": "../api"
++    }
++  ]
++}
+diff --git a/core/pnpm-lock.yaml b/core/pnpm-lock.yaml
+index b9f3fcc..f158b06 100644
+--- a/core/pnpm-lock.yaml
++++ b/core/pnpm-lock.yaml
+@@ -207,6 +207,25 @@ importers:
+         specifier: 'catalog:'
+         version: 5.1.2(@types/node@22.20.7)(vite@8.4.0(@types/node@22.20.7)(jiti@2.7.0)(yaml@2.9.1))
+ 
++  packages/campaigns:
++    dependencies:
++      '@asf/api':
++        specifier: workspace:*
++        version: link:../api
++      zod:
++        specifier: 'catalog:'
++        version: 4.6.7
++    devDependencies:
++      '@types/node':
++        specifier: 'catalog:'
++        version: 22.20.7
++      typescript:
++        specifier: 'catalog:'
++        version: 5.9.3
++      vitest:
++        specifier: 'catalog:'
++        version: 5.1.2(@types/node@22.20.7)(vite@8.4.0(@types/node@22.20.7)(jiti@2.7.0)(yaml@2.9.1))
++
+   packages/cli:
+     dependencies:
+       '@asf/api':
+-- 
+2.43.0
+

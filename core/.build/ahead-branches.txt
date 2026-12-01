@@ -11,3 +11,4 @@ worktree-agent-a99bec8128f9518a6  v0.8 value  559976b
 worktree-agent-a447aeb2c2893761a  v1.x redactor-presidio  27220c7
 worktree-agent-a750a7aacc68ecd2e  v1.x accept-screen  c833322
 worktree-agent-aa2f961d217d8d77f  v1.x curator  8b7fb85
+worktree-agent-a605ec1ea47caf526  v1.x campaigns  071eb97
