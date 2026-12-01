@@ -10,15 +10,19 @@
 //                        opened (every PoC pull request needs a person: no auto-merge tier)
 //   6 model cost         harness-reported `step.ended` cost of every step in the window, failed
 //                        runs and run-less steps included, ÷ merged changes
-//   8 health-gate trips  "not measured" (no code-health job on ring 0)
+//   8 health-gate trips  v0.5 (3.4 step 5): pull requests whose final head's `code-health` check
+//                        failed (`digest-health.ts`); "not measured" with no such check
 // Numbers 4 and 7 are never rows (one reviewer). Small counts: under `DIGEST_SMALL_COUNT` merged
 // changes in the week the window is four weeks; under it there too, counts only.
+// v0.5 below the block, over the same window: raised per agent (`@asf/raise`'s `raisedDigest`),
+// the auto-merge report (`digest-automerge.ts`), and `unverified` from the agent items.
 import {
   DIGEST_NEEDS_YOU_MAX,
   DIGEST_REFUSAL_CHECKS,
   DIGEST_SMALL_COUNT,
   type DigestView,
   DigestViewSchema,
+  HEARTBEAT_NOTES,
   HEARTBEAT_NUMBERS,
   type HeartbeatNumber,
   type HeartbeatRow,
@@ -26,8 +30,11 @@ import {
   isoWeekRange,
   type LogEventName,
   RING0_HEARTBEAT,
+  type RaisedItemView,
   type RunLogEntry,
 } from '@asf/api';
+import { needsYouRaised, raisedDigest } from '@asf/raise';
+import type { HealthReading } from './digest-health.js';
 import type { RevertCommit } from './digest-reverts.js';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -51,7 +58,24 @@ export const DIGEST_EVENTS = [
   'publish.done',
   'merge.decision',
   'step.ended',
+  // v0.5: number 8's session pull requests (one row per review attempt of the owner's own pull
+  // request heads) and the auto-merge report (at most two per run head).
+  'session.review',
+  'automerge.report',
 ] as const satisfies readonly LogEventName[];
+
+/** `DigestView.raised` holds at most this many agents. */
+export const RAISED_AGENTS_MAX = 50;
+
+/**
+ * Number 8's mark for a pull request merged while `code-health` failed (code health §4: "a trip,
+ * marked as such"). The view's notes are a fixed list; until it holds this note (request V5-9) the
+ * trip is counted unmarked.
+ */
+export const MERGED_OVER_RED_NOTE = 'includes merges over red';
+const KNOWN_NOTES: readonly string[] = HEARTBEAT_NOTES;
+const mergedOverRedNote = (): HeartbeatRow['note'] =>
+  KNOWN_NOTES.includes(MERGED_OVER_RED_NOTE) ? (MERGED_OVER_RED_NOTE as HeartbeatRow['note']) : undefined;
 
 type Refusal = (typeof DIGEST_REFUSAL_CHECKS)[number];
 type NeedsYouRow = DigestView['needsYou'][number];
@@ -119,6 +143,12 @@ export interface DigestInput {
   /** The week's refusals per check, as `store.digestRefusals` counted them. */
   refusals: readonly { check: string; count: number }[];
   export: DigestView['export'];
+  /** v0.5: number 8 for the window (`readHealth`); null reads "not measured". */
+  health: HealthReading | null;
+  /** v0.5: every agent item (`store.raisedItems`): codes, names and counts only. */
+  raisedItems: readonly RaisedItemView[];
+  /** v0.5: the window's auto-merge report (`autoMergeBlock`). */
+  autoMerge: NonNullable<DigestView['autoMerge']>;
 }
 
 function median(xs: readonly number[]): number | null {
@@ -202,7 +232,12 @@ export function heartbeat(i: DigestInput): HeartbeatRow[] {
         i.seat ? 'harness-reported, at list price, not a bill' : undefined,
       ),
     ],
-    [8, row(8, null, 0, 'not measured')],
+    [
+      8,
+      i.health === null
+        ? row(8, null, 0, 'not measured')
+        : row(8, show(i.health.trips), i.health.trips, i.health.mergedOverRed > 0 ? mergedOverRedNote() : undefined),
+    ],
   ]);
   // Numbers 4 and 7 need three reviewers: ring 0 never builds them.
   return RING0_HEARTBEAT.flatMap((n) => byN.get(n) ?? []);
@@ -250,8 +285,24 @@ export function buildDigest(i: DigestInput): DigestView {
     needsYouMore: Math.max(0, i.needsYou.total - shown.length),
     limitFailures: i.limitFailures.slice(0, LIMIT_FAILURES_MAX),
     refusals: refusalCounts(i.refusals),
-    // Changes merged without verified evidence: no evidence re-runs before v0.5, so always 0.
-    unverified: 0,
+    // v0.5 (3.2): undecided public agent items whose evidence check said `unverified`: a count, never a row.
+    unverified: needsYouRaised(i.raisedItems).unverified,
     export: i.export,
+    raised: raisedBlock(i.raisedItems, i.window.from, new Date(i.window.end)),
+    autoMerge: i.autoMerge,
   } satisfies DigestView);
+}
+
+/**
+ * Raised per agent over the window (agent requests, "Owner controls"), by agent name; an agent
+ * with nothing in the window and nothing undecided is left out. Agents are not persons: no
+ * requester or acceptor is read.
+ */
+export function raisedBlock(items: readonly RaisedItemView[], from: Date, to: Date): NonNullable<DigestView['raised']> {
+  return raisedDigest(items, { from, to })
+    .filter(
+      (r) =>
+        r.raised + r.accepted + r.expired + r.undecided + Object.values(r.closed).reduce((a, b) => a + b, 0) > 0,
+    )
+    .slice(0, RAISED_AGENTS_MAX);
 }
