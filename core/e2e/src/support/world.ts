@@ -173,7 +173,10 @@ export class World {
 
   private async init(): Promise<void> {
     const lock = this.opts.noLock ? undefined : lockText(await publishPack(this.forge));
-    await this.forge.addRepo(this.repo, { ...appFiles({ ...this.opts, ...(lock ? { lock } : {}) }), ...this.opts.files });
+    await this.forge.addRepo(this.repo, {
+      ...appFiles({ ...this.opts, ...(lock ? { lock } : {}) }),
+      ...this.opts.files,
+    });
     this.forge.addUser(USER_TOKEN, { ...OWNER });
     if (this.opts.oauth) {
       this.idp = await FakeIdp.forForge(this.forge, { clientId: OAUTH_CLIENT_ID, now: () => this.clock.now() });

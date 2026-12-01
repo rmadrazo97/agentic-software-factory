@@ -17,8 +17,11 @@ export interface ClaudeRecord {
   /** `git rev-parse HEAD` and the branch in the folder `claude` was opened in. */
   head: string;
   branch: string;
-  /** The factory MCP server the session was given (review M1: the session token it reads with). */
-  mcp: { url: string; token: string } | null;
+  /**
+   * The factory MCP server the session was given. v0.3 §3.6: the URL only (`/session`); `token`
+   * is any header token the config held (none: the agent signs in with the owner's forge session).
+   */
+  mcp: { url: string; token: string | null } | null;
 }
 
 const GIT_ENV = {
@@ -39,7 +42,8 @@ let mcp = null;
 const i = argv.indexOf('--mcp-config');
 if (i >= 0) {
   const servers = Object.values(JSON.parse(fs.readFileSync(argv[i + 1], 'utf8')).mcpServers);
-  if (servers[0]) mcp = { url: servers[0].url, token: servers[0].headers.Authorization.replace(/^Bearer /, '') };
+  const auth = servers[0] && servers[0].headers ? servers[0].headers.Authorization : undefined;
+  if (servers[0]) mcp = { url: servers[0].url, token: auth ? auth.replace(/^Bearer /, '') : null };
 }
 fs.writeFileSync(${JSON.stringify(record)}, JSON.stringify({
   argv,

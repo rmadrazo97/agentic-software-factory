@@ -6,12 +6,15 @@
 //     creates no branch or worktree. The same for a run that writes docs/x.md when the base
 //     CLAUDE.md imports it with `@docs/x.md`.
 // (t) After a later commit lands on the run branch, `--reviewed <the run's commit>` opens exactly
-//     that commit on `session/<key>`; a SHA not on the branch is refused.
+//     that commit on `session/<key>`; a SHA not on the branch is refused. v0.3: the session's
+//     config holds no token (the retired `asfs.` session token); its agent signs in at the door's
+//     `/session` endpoint and reads the brief through the takeover marker `start` recorded.
 import { readStepInput } from '@asf/mcp';
 import { editBehaviour, FAKE_CLAUDE_AGENTS_MD } from '@asf/seams/fakes';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { ensureCliBuilt } from './support/cli.js';
 import { dropTemplates, hasDatabase } from './support/db.js';
+import { sessionUrl, signIn, tool } from './support/mcp.js';
 import { Person } from './support/person.js';
 import { OWNER } from './support/repo.js';
 import { World } from './support/world.js';
@@ -87,7 +90,7 @@ describe.skipIf(!hasDatabase)('(s), (t) the takeover check of factory start', ()
   }, 90_000);
 
   it('(t) --reviewed opens exactly the reviewed commit though the branch moved; a SHA not on the branch is refused', async () => {
-    w = await World.create('t');
+    w = await World.create('t', { oauth: true });
     const p = await Person.create(w);
     w.script('write-agents-md');
     const { key, run } = await killedRun(w);
@@ -134,18 +137,33 @@ describe.skipIf(!hasDatabase)('(s), (t) the takeover check of factory start', ()
     expect(after.item.state).toBe('cancelled');
     expect(after.run?.headSha).toBe(run.headSha);
 
-    // Review M1 (owner call): the takeover session reads the item's accepted brief through the
-    // real MCP door, with project settings off for the run's commit (review M4) ...
+    // Review M1 (owner call), kept under OAuth (v0.3 §3.6, the takeover marker): the session's
+    // config names the door's read-only `/session` endpoint and holds no token; project settings
+    // stay off for the run's commit (review M4) ...
     expect(opened?.argv.slice(-2)).toEqual(['--setting-sources', 'user']);
     const mcp = opened?.mcp;
-    expect(mcp).toBeTruthy();
-    const read = await readStepInput({ url: mcp?.url ?? '', token: mcp?.token ?? null });
-    expect(read).toMatchObject({ ok: true, input: { kind: 'session', key } });
-    // ... until a new run starts: then the same token reads nothing.
-    await w.client.retry({ key });
-    expect(await readStepInput({ url: mcp?.url ?? '', token: mcp?.token ?? null })).toEqual({
+    expect(mcp).toMatchObject({ url: sessionUrl(w), token: null });
+    // ... the agent signs in with the owner's forge session and reads the taken-over item's
+    // accepted brief: `factory start` recorded the passed takeover check (`session.takeover`).
+    const bearer = await signIn(w, mcp?.url);
+    expect(await readStepInput({ url: mcp?.url ?? '', token: bearer, key })).toMatchObject({
+      ok: true,
+      input: { kind: 'session', key },
+    });
+    expect((await w.events()).filter((e) => e.event === 'session.takeover')).toHaveLength(1);
+    // The marker is honoured on `/session` only: `/mcp` serves an ended item nothing.
+    expect(await tool(w, bearer, 'get_step_input', { key })).toMatchObject({
       ok: false,
-      refusal: 'no-brief',
+      error: { error: { code: 'not-found' } },
+    });
+    // ... until a new run starts: the marker names the taken-over run only, so once a later run of
+    // the item has ended too, the same session reads nothing (the owner's new `start` would ask).
+    await w.client.retry({ key });
+    await w.client.kill({ key });
+    expect((await w.item(key)).item.state).toBe('cancelled');
+    expect(await tool(w, bearer, 'get_step_input', { key }, mcp?.url)).toMatchObject({
+      ok: false,
+      error: { error: { code: 'not-found' } },
     });
   }, 90_000);
 });
