@@ -2,6 +2,14 @@
 export { E2B_ADAPTER, E2B_DELIVERS, E2bSandbox, type E2bSandboxOptions } from './adapter.js';
 export { buildCreateRequest, CREATE_REQUEST_KEYS, checkProxy, kvmUsable, unexpectedCreateKeys } from './checks.js';
 export {
+  checkE2bUrl,
+  createE2bSandbox,
+  E2bConfigError,
+  type E2bDeployInput,
+  e2bSandboxOptionsFromDeploy,
+  readApiKey,
+} from './deploy.js';
+export {
   E2bApiError,
   type E2bClient,
   type E2bCreated,

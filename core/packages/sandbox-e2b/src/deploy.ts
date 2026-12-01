@@ -77,7 +77,7 @@ export async function readApiKey(path: string): Promise<string> {
     throw new E2bConfigError(`deploy.sandbox.apiKeyPath: ${why}`);
   };
   // O_NOFOLLOW, then fstat of what was opened: a link is refused and nothing is swapped in between.
-  const fh = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW).catch(() => refuse('cannot be read'));
+  const fh = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK).catch(() => refuse('cannot be read'));
   let text: string;
   try {
     const st = await fh.stat();
