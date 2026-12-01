@@ -361,7 +361,8 @@ async function v08Facts(
   const facts = await readRepoFacts(
     { forge: v.forge, owner: v.owner, ...(v.account ? { account: v.account } : {}) },
     i.repo,
-   , i.run.appCommit);
+    i.run.appCommit,
+  );
   // The checked report keeps `smoke`; absent (a v0.3 report) is null, so level 3 fails closed.
   const assessment = assessLevel({
     sandbox: {
