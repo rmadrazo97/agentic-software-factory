@@ -138,3 +138,21 @@ deploy/**                                       V8-11   full
 compose.build.yaml                              V8-11   full
 packs/kit/**                                    V8-12   full
 scripts/promote.sh                              V8-12   full
+# v0.8 agentic defence (plan-v0.8-security §3, §5): the ported packages and pack, the watch's
+# adapter, and the wave-B module folders. VS-0's shared files stay under their rows above.
+packages/webhooks/**                            VS-1    full
+packages/store/src/triggers.ts                  VS-1    full
+packages/service/src/triggers/**                VS-1    full
+packages/script-monitor/**                      VS-2    full
+packs/security/**                               VS-2    full
+packs/security/package.json                     WP-0a   full
+packs/security/tsconfig.json                    WP-0a   full
+packages/spec/src/pack/addon.ts                 VS-2    full
+packages/store/src/pages.ts                     VS-2    full
+packs/core/kit/scan.md                          VS-2    full
+packages/service/src/egress/pm-config.ts        VS-3    full
+packages/advisory-osv/**                        VS-4    full
+packages/forge-github/src/dependencies.ts       VS-4    full
+packages/store/src/depwatch.ts                  VS-4    full
+packages/service/src/watch/**                   VS-4    full
+packs/kit/log-watch/**                          VS-5    full

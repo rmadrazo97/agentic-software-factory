@@ -4,16 +4,56 @@
 
 // v0.6 (V6-0): `proxy` (C5) and `seat-box` join `sandbox-e2b`; like every adapter they import seams only.
 // v0.7 (V7-0): `route-key` (C10, both key routes; was route-anthropic and route-openrouter).
+// v0.8 agentic defence: `advisory-osv` (the watch's OSV-Scanner and OSV adapters).
 const ADAPTERS =
-  '(sandbox-poc|sandbox-e2b|proxy|seat-box|harness-claude|forge-github|telemetry-otlp|route-key|tracker-github|dump-s3)';
+  '(sandbox-poc|sandbox-e2b|proxy|seat-box|harness-claude|forge-github|telemetry-otlp|route-key|tracker-github|dump-s3|advisory-osv)';
 // The reference proxy (plan-v0.6 owner call 5): test code only, never wiring.
 const REFERENCE_PROXY = '^packages/proxy/src/(node-proxy\\.ts|testing/)';
 // An adapter's own test code (test files and testing/ folders).
 const ADAPTER_TEST_CODE = `^packages/${ADAPTERS}/(.*\\.(test|spec)\\.[cm]?[jt]s$|(test|tests|__tests__|testing)/|.*/(test|tests|__tests__|testing)/)`;
-// Any first-party module: a workspace package, the e2e suite or the core pack.
-const FIRST_PARTY = '^(packages/[^/]+|e2e|\\.\\./packs/core)/';
+// Any first-party module: a workspace package, the e2e suite, the core pack or (v0.8 agentic
+// defence) the security add-on pack.
+const FIRST_PARTY = '^(packages/[^/]+|e2e|\\.\\./packs/(core|security))/';
 // Test code: test files, test folders, the e2e suite.
 const TEST_CODE = ['\\.(test|spec)\\.[cm]?[jt]s$', '(^|/)(test|tests|__tests__|testing)/', '^e2e/'];
+
+// v0.8 agentic defence (ported from v1.x C6; inv-X-2): each optional module imports only the listed
+// workspace packages, and only the listed importers (and test code) import it. A static importer
+// under `service/src/<module>/` is itself reached only from `wiring.ts` when the module is on.
+const WIRING = '^packages/service/src/wiring\\.ts$';
+const DEFENCE_MODULES = [
+  {
+    pkg: 'webhooks',
+    imports: ['api', 'seams'],
+    importers: [WIRING, '^packages/service/src/triggers/hooks\\.ts$'],
+    by: 'wiring-and-triggers-hooks',
+  },
+  {
+    pkg: 'script-monitor',
+    imports: ['api'],
+    importers: [
+      '^packages/service/src/(triggers/alert|ops/pages|observe/digest[^/]*)\\.ts$',
+      '^\\.\\./packs/security/',
+    ],
+    by: 'service-alerts-and-the-security-pack',
+  },
+];
+const DEFENCE_MODULE_RULES = DEFENCE_MODULES.flatMap((m) => [
+  {
+    name: `${m.pkg}-imports-only-${m.imports.join('-')}`,
+    comment: `v0.8 agentic defence (v1.x C6): ${m.pkg} imports only ${m.imports.join(' and ')} (and its own files).`,
+    severity: 'error',
+    from: { path: `^packages/${m.pkg}/`, pathNot: TEST_CODE },
+    to: { path: FIRST_PARTY, pathNot: [`^packages/${m.pkg}/`, ...m.imports.map((i) => `^packages/${i}/`)] },
+  },
+  {
+    name: `nothing-imports-${m.pkg}-but-${m.by}`,
+    comment: `v0.8 agentic defence (v1.x C6, inv-X-2): only the listed importers (and test code) import ${m.pkg}.`,
+    severity: 'error',
+    from: { pathNot: [`^packages/${m.pkg}/`, ...m.importers, ...TEST_CODE] },
+    to: { path: `^packages/${m.pkg}/` },
+  },
+]);
 
 /** @type {import('dependency-cruiser').IConfiguration} */
 module.exports = {
@@ -90,6 +130,22 @@ module.exports = {
       },
     },
     {
+      name: 'script-monitor-sensor-node-only',
+      comment:
+        'v1.x SEC: the sensor is bundled into one file a client commits under .github/; it imports only Node built-ins and its own folder.',
+      severity: 'error',
+      from: { path: '^packages/script-monitor/src/sensor/', pathNot: TEST_CODE },
+      to: { pathNot: '^packages/script-monitor/src/sensor/', dependencyTypesNot: ['core'] },
+    },
+    {
+      name: 'only-the-security-pack-imports-the-sensor',
+      comment:
+        'v1.x SEC: the service never runs the sensor; only its own package, the security pack and tests import it.',
+      severity: 'error',
+      from: { pathNot: ['^packages/script-monitor/', '^\\.\\./packs/security/', ...TEST_CODE] },
+      to: { path: '^packages/script-monitor/src/sensor/' },
+    },
+    {
       name: 'api-imports-no-workspace-package',
       comment: 'api is the bottom layer.',
       severity: 'error',
@@ -127,6 +183,7 @@ module.exports = {
       from: { path: '^packages/(release|operator-access)/' },
       to: { path: FIRST_PARTY, pathNot: ['^packages/$1/', '^packages/api/'] },
     },
+    ...DEFENCE_MODULE_RULES,
     {
       name: 'no-fakes-outside-tests',
       comment: 'Reference fakes are for tests only (plan §15).',
@@ -171,7 +228,7 @@ module.exports = {
   ],
   options: {
     doNotFollow: { path: 'node_modules' },
-    exclude: { path: ['^(packages/[^/]+|e2e|\\.\\./packs/core)/(dist|coverage)/'] },
+    exclude: { path: ['^(packages/[^/]+|e2e|\\.\\./packs/(core|security))/(dist|coverage)/'] },
     tsPreCompilationDeps: true,
     combinedDependencies: false,
     moduleSystems: ['es6', 'cjs'],

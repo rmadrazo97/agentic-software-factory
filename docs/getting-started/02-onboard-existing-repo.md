@@ -118,9 +118,9 @@ Check:
 - No secrets, no personal names, no instructions to agents beyond how to build, test and change the app.
 - Nothing copied from the repo's own text that tries to steer an agent.
 
-**To improve it:** push commits to the pull request branch yourself (or with your own `claude`, in your own session), or request changes. Add what only you know: deploy steps that agents must not run, areas that need care, owners. Keep it short and factual.
+Read it on GitHub (or with `gh pr diff <number>`). Do not check the `factory/**` branch out on your machine: it was written by an unattended agent, and `AGENTS.md` is exactly the kind of file your own `claude` would load.
 
-Merge it yourself.
+Merge it yourself when it is accurate. **Then improve it** in an ordinary pull request on the default branch: add what only you know, such as deploy steps agents must not run, areas that need care, and owners. Keep it short and factual. `/factory-onboard-repo` can draft that follow-up with you.
 
 ### 8. Live
 

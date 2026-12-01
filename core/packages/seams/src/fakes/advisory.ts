@@ -16,7 +16,10 @@ export class FakeDependencyScanner implements DependencyScanner {
   down = false;
 
   setRows(path: string, rows: readonly DepRow[]): void {
-    this.byPath.set(path, rows.map((r) => ({ ...r })));
+    this.byPath.set(
+      path,
+      rows.map((r) => ({ ...r })),
+    );
   }
 
   async scan(files: readonly LockfileText[]): Promise<DepScan> {
@@ -49,7 +52,10 @@ export class FakeAdvisorySource implements AdvisorySource {
   down = false;
 
   setHits(row: Pick<DepRow, 'ecosystem' | 'name' | 'version'>, hits: readonly Omit<AdvisoryHit, 'row'>[]): void {
-    this.hits.set(rowKey(row), hits.map((h) => ({ ...h, aliases: [...h.aliases], fixed: [...h.fixed] })));
+    this.hits.set(
+      rowKey(row),
+      hits.map((h) => ({ ...h, aliases: [...h.aliases], fixed: [...h.fixed] })),
+    );
   }
 
   async query(rows: readonly DepRow[]): Promise<AdvisoryHit[]> {

@@ -1,5 +1,7 @@
 # Factory Core PoC: runbook (v0.1 to v0.7)
 
+> New here? Start with [getting started](../docs/getting-started/README.md): the local path step by step, with agent-assisted setup.
+
 How to set up and run the factory on your own machine (macOS or Linux), following
 [the PoC plan](../docs/poc/plan.md) §1, [the v0.2 attended plan](../docs/poc/plan-v0.2.md),
 [the v0.3 full-line plan](../docs/poc/plan-v0.3.md), [the v0.4 observation

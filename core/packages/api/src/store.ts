@@ -43,6 +43,7 @@ import type {
   TakeoverMarker,
   WorkItem,
 } from './records.js';
+import type { AdvisoryEcosystem } from './sre.js';
 import type {
   AutoMergeBlocker,
   AutoMergeReportPoint,
@@ -61,7 +62,6 @@ import type {
   Tier,
   WaitKind,
 } from './states.js';
-import type { AdvisoryEcosystem } from './sre.js';
 import type { BriefBody, DraftBrief, StepKind } from './steps.js';
 import type { AlertFieldValue } from './triggers.js';
 import type { IsoWeek } from './week.js';

@@ -727,9 +727,7 @@ export const LOG_EVENTS = {
    * not covered (`notWatched`), packages not checked because the advisory source was down
    * (`notChecked`), and whether the run failed. Counts only: no package name, path or advisory ID.
    */
-  'depwatch.ran': z
-    .object({ packages: count, notWatched: count, notChecked: count, failed: z.boolean() })
-    .strict(),
+  'depwatch.ran': z.object({ packages: count, notWatched: count, notChecked: count, failed: z.boolean() }).strict(),
   /**
    * VS-3: a run's sandbox package-manager files excepted exactly one version from the release-age
    * rule (`runs.cooldown_version` written; the blocker `cooldown-exception` follows). `runs`: the

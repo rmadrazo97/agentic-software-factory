@@ -177,9 +177,17 @@ describe.skipIf(!baseUrl)('agentic-defence migrations over a v0.8 database', () 
         expect((await one<{ id: string }>(c, alertRunSql().replace(`'security')`, `'${cls}')`))).id).toBeTruthy();
       }
       expect(await codeOf(c.query(alertRunSql().replace(`'security')`, `'urgent')`)))).toBe('23514');
-      await c.query('UPDATE runs SET auto_merge_blockers = $2 WHERE id = $1', [before.run, [...AUTO_MERGE_BLOCKERS]]);
+      await c.query('UPDATE runs SET would_auto_merge = false, auto_merge_blockers = $2 WHERE id = $1', [
+        before.run,
+        [...AUTO_MERGE_BLOCKERS],
+      ]);
       expect(
-        await codeOf(c.query('UPDATE runs SET auto_merge_blockers = $2 WHERE id = $1', [before.run, ['made-up']])),
+        await codeOf(
+          c.query('UPDATE runs SET would_auto_merge = false, auto_merge_blockers = $2 WHERE id = $1', [
+            before.run,
+            ['made-up'],
+          ]),
+        ),
       ).toBe('23514');
     });
   });
@@ -212,7 +220,11 @@ describe.skipIf(!baseUrl)('agentic-defence migrations over a v0.8 database', () 
       expect(await codeOf(c.query('UPDATE work_items SET private = true WHERE id = $1', [ci.item]))).toBe('23514');
       // Evidence stays agent-only.
       expect(
-        await codeOf(c.query(`UPDATE work_items SET evidence = 'checked' WHERE id = $1`, [(await itemRun(c, 'security-update')).item])),
+        await codeOf(
+          c.query(`UPDATE work_items SET evidence = 'checked' WHERE id = $1`, [
+            (await itemRun(c, 'security-update')).item,
+          ]),
+        ),
       ).toBe('23514');
     });
   });
@@ -226,22 +238,30 @@ describe.skipIf(!baseUrl)('agentic-defence migrations over a v0.8 database', () 
         ),
       ).toBe('23514');
       const a = await itemRun(c, 'security-update');
-      expect(await codeOf(c.query('UPDATE work_items SET dep_key = $2 WHERE id = $1', [a.item, DEP_KEY]))).toBe('23514');
+      expect(await codeOf(c.query('UPDATE work_items SET dep_key = $2 WHERE id = $1', [a.item, DEP_KEY]))).toBe(
+        '23514',
+      );
       expect(
         await codeOf(
-          c.query(`UPDATE work_items SET dep_key = 'security-update:npm:lodash@4' , dep_first_seen_at = now() WHERE id = $1`, [
-            a.item,
-          ]),
+          c.query(
+            `UPDATE work_items SET dep_key = 'security-update:npm:lodash@4' , dep_first_seen_at = now() WHERE id = $1`,
+            [a.item],
+          ),
         ),
       ).toBe('23514');
       await c.query('UPDATE work_items SET dep_key = $2, dep_first_seen_at = now() WHERE id = $1', [a.item, DEP_KEY]);
       const b = await itemRun(c, 'security-update');
       expect(
-        await codeOf(c.query('UPDATE work_items SET dep_key = $2, dep_first_seen_at = now() WHERE id = $1', [b.item, DEP_KEY])),
+        await codeOf(
+          c.query('UPDATE work_items SET dep_key = $2, dep_first_seen_at = now() WHERE id = $1', [b.item, DEP_KEY]),
+        ),
       ).toBe('23505');
       expect(
         await codeOf(
-          c.query(`UPDATE work_items SET dep_key = $2 WHERE id = $1`, [a.item, `security-update:pip:${'d'.repeat(64)}`]),
+          c.query(`UPDATE work_items SET dep_key = $2 WHERE id = $1`, [
+            a.item,
+            `security-update:pip:${'d'.repeat(64)}`,
+          ]),
         ),
       ).toBe('23514');
       // Merged, the key is free again for a new finding of the same package and version.
@@ -286,7 +306,9 @@ describe.skipIf(!baseUrl)('agentic-defence migrations over a v0.8 database', () 
           c.query(`INSERT INTO alert_events (source, delivery_id, app, fields) VALUES ('logs', 'a-1', 'my-app', '{}')`),
         ),
       ).toBe('23505');
-      await c.query(`INSERT INTO hook_deliveries (source, key, expires_at) VALUES ('logs', 'a-1', now() + interval '7 days')`);
+      await c.query(
+        `INSERT INTO hook_deliveries (source, key, expires_at) VALUES ('logs', 'a-1', now() + interval '7 days')`,
+      );
       expect(
         await codeOf(c.query(`INSERT INTO hook_deliveries (source, key, expires_at) VALUES ('logs', 'a-1', now())`)),
       ).toBe('23505');

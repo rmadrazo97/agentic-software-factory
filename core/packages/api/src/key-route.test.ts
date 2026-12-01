@@ -48,7 +48,8 @@ describe('routes (plan-v0.7 3.1, 3.6)', () => {
 
   it('the new codes', () => {
     expect(METER_MODES).toEqual(['count', 'usage']);
-    expect(START_CLASSES).toEqual(['person-accepted', 'alert', 'background']);
+    // v0.8 agentic defence appends `security` (`alert` stays for old rows).
+    expect(START_CLASSES).toEqual(['person-accepted', 'alert', 'background', 'security']);
     expect(MODEL_REFUSALS).toEqual([
       'run-cap',
       'call-cap',

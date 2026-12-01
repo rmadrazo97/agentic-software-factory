@@ -44,6 +44,13 @@
 // is read by loadPack (`agents/sre.md`), not by these rows. `mergeTiers.autoMerge` stays
 // `report-only`.
 //
+// v0.8 agentic defence (plan-v0.8-security §4): `alert` joins `apps.*.triggers` (`APP_TRIGGERS`). It
+// starts work only while `DeployConfig.hooks` (the deployment's file, not a `.factory/` row) has a
+// source naming the app (inv-X-1, X-3); `backlog` and `schedule` stay refused. The dependency watch
+// (`DeployConfig.depWatch`) reads `security-update` in the same list: an app without it is not
+// watched. `dataBoundaries` now also names what the watch sends: public-registry package names and
+// versions, to `api.osv.dev` only (`depWatch.osv: false` refuses the host).
+//
 // Decision 68: `mergeTiers.autoMerge.mode` (new leaf), enforced: the auto-merge switch, off
 // (`report-only`) by default. A pack repo's policy cannot set `low-risk` (refused by `checkSubset`; the
 // combine table's floor drops it anyway); the block's other leaves stay `report-only` (they bound the tier).
@@ -54,7 +61,14 @@
 //
 // The unclassified-leaf test (subset-table.test.ts) walks every schema and fails on a leaf with
 // no row, a row with no schema node, or a duplicate. Widening a later rung = changing rows here.
-import { AUTO_MERGE_MODE, HISTORY_MODES, ONBOARD_TRIGGERS, RAISE_TOOL, REFUSED_APP_TRIGGERS } from '@asf/api';
+import {
+  APP_TRIGGERS,
+  AUTO_MERGE_MODE,
+  HISTORY_MODES,
+  ONBOARD_TRIGGERS,
+  RAISE_TOOL,
+  REFUSED_APP_TRIGGERS,
+} from '@asf/api';
 import type { Factory, Lane } from './generated/factory.js';
 import type { ModelMapV07 } from './model-route.js';
 import {
@@ -141,7 +155,7 @@ const RAISE_CAP = 'the raise admission caps, counted under the raise lock (built
 const NO_READERS = 'v0.8 runs read no other app: cross-app changes wait for a pilot with two coupled apps';
 const CREDENTIALS =
   "the deployment's credential registry: a run of the app gets only these names, each bound to host, method and path at its proxy; an unregistered name fails apply; a pack policy can only narrow the list";
-const APP_TRIGGERS = `the run-time gate: an app starts work only on a listed trigger (${ONBOARD_TRIGGERS.join(', ')}; session always); a pack policy can only narrow the list`;
+const APP_TRIGGERS_REASON = `the run-time gate: an app starts work only on a listed trigger (${APP_TRIGGERS.join(', ')}; session always; alert only while a hook source names the app; security-update also lets the dependency watch read the app); a pack policy can only narrow the list`;
 const HISTORY =
   'none: no history analysis; aggregates (the built-in default): onboarding computes history statistics by fixed tools, and runs get shallow checkouts';
 const PACK_TRUST =
@@ -285,16 +299,19 @@ const appRepo = (v: SubsetValue): Narrowing =>
         fix: 'Use . or a GitHub repo URL.',
       };
 
-/** v0.8: `apps.*.triggers` admits `ONBOARD_TRIGGERS`; `REFUSED_APP_TRIGGERS` need webhooks and a clock. */
+/**
+ * v0.8: `apps.*.triggers` admits `ONBOARD_TRIGGERS`; v0.8 agentic defence: and `alert`
+ * (`APP_TRIGGERS`). `REFUSED_APP_TRIGGERS` (`backlog`, `schedule`) need a backlog and a clock.
+ */
 export const appTriggersNarrow = (v: SubsetValue): Narrowing => {
   const list = v.value as string[];
-  const i = list.findIndex((t) => !(ONBOARD_TRIGGERS as readonly string[]).includes(t));
+  const i = list.findIndex((t) => !(APP_TRIGGERS as readonly string[]).includes(t));
   if (i < 0) return null;
   const t = list[i] as string;
   return {
     refuse: (REFUSED_APP_TRIGGERS as readonly string[]).includes(t)
-      ? `trigger ${t}: v0.8 does not start work on ${REFUSED_APP_TRIGGERS.join(', ')} (they need webhooks and a clock)`
-      : `trigger ${t}: v0.8 starts work only on ${ONBOARD_TRIGGERS.join(', ')}`,
+      ? `trigger ${t}: v0.8 does not start work on ${REFUSED_APP_TRIGGERS.join(', ')} (they need a backlog and a clock)`
+      : `trigger ${t}: v0.8 starts work only on ${APP_TRIGGERS.join(', ')}`,
     fix: 'Remove the trigger.',
     at: [i],
   };
@@ -533,7 +550,7 @@ export const SUBSET_TABLE: readonly SubsetRow[] = [
   { path: 'policy:spec.levels.ship', class: 'enforced', reason: LEVELS },
   { path: 'policy:spec.levels.build', class: 'enforced', reason: LEVELS },
   { path: 'policy:spec.levels.propose', class: 'enforced', reason: LEVELS },
-  { path: 'policy:spec.apps.*.triggers', class: 'enforced', reason: APP_TRIGGERS, narrow: appTriggersNarrow },
+  { path: 'policy:spec.apps.*.triggers', class: 'enforced', reason: APP_TRIGGERS_REASON, narrow: appTriggersNarrow },
   { path: 'policy:spec.apps.*.readers', class: 'refused', reason: NO_READERS },
   { path: 'policy:spec.apps.*.credentials', class: 'enforced', reason: CREDENTIALS },
   { path: 'policy:spec.apps.*.reviews', class: 'enforced', reason: APP_REVIEWS_REASON },
@@ -581,7 +598,8 @@ export const SUBSET_TABLE: readonly SubsetRow[] = [
   {
     path: 'policy:spec.dataBoundaries.deny',
     class: 'enforced',
-    reason: 'kept out of every checkout and refused in every change',
+    reason:
+      'kept out of every checkout and refused in every change; the dependency watch sends nothing of a repo but public-registry package names and versions, to api.osv.dev only',
   },
   { path: 'policy:spec.dataBoundaries.history', class: 'enforced', reason: HISTORY, narrow: historyNarrow },
   { path: 'policy:spec.packs', class: 'enforced', reason: PACK_TRUST },

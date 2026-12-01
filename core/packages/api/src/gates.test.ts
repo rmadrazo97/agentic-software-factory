@@ -133,9 +133,10 @@ describe('the raise tool (3.1 step 1)', () => {
   it('is mcp__factory__raise, for build and fix only, and in no step’s fixed tool list', () => {
     expect(RAISE_TOOL).toBe('raise');
     expect(RAISE_TOOL_ID).toBe('mcp__factory__raise');
-    expect(RAISE_STEP_KINDS).toEqual(['build', 'fix']);
+    // v0.8 agentic defence: `scan` (an alert run's finding) may carry the tool too, per launch.
+    expect(RAISE_STEP_KINDS).toEqual(['build', 'fix', 'scan']);
     for (const k of STEP_KINDS) {
-      expect(isRaiseStepKind(k), k).toBe(k === 'build' || k === 'fix');
+      expect(isRaiseStepKind(k), k).toBe(k === 'build' || k === 'fix' || k === 'scan');
       expect(STEP_TOOLS[k].allowedTools ?? [], k).not.toContain(RAISE_TOOL_ID);
       expect(STEP_TOOLS[k].tools, k).not.toContain(RAISE_TOOL_ID);
     }
@@ -152,7 +153,7 @@ describe('report only (3.6, inv-43)', () => {
     expect(AUTO_MERGE_MODE).toBe('report-only');
   });
 
-  it('the blockers are v0.5’s fifteen and v0.8’s three, in order', () => {
+  it('the blockers are v0.5’s fifteen, v0.8’s three and the agentic defence’s one, in order', () => {
     expect(AUTO_MERGE_BLOCKERS).toEqual([
       'no-auto-merge-tier',
       'not-approve-merge',
@@ -172,6 +173,7 @@ describe('report only (3.6, inv-43)', () => {
       'non-member',
       'no-owner',
       'below-ship',
+      'cooldown-exception',
     ]);
     expect(CODE_HEALTH_STATUS).toBe('code-health');
     expect(DIFF_COVERAGE_STATUS).toBe('diff-coverage');

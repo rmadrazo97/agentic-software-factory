@@ -6,7 +6,13 @@
 //   the public, non-private rows only (review A9), then each record's fixed fields.
 // Until VS-4 lands both are fail-closed stubs: every call throws `AdvisoryUnavailable`, so the
 // watch counts every package "not checked" and opens or closes nothing.
-import { AdvisoryUnavailable, type AdvisoryHit, type AdvisorySource, type DependencyScanner, type DepScan } from '@asf/seams';
+import {
+  type AdvisoryHit,
+  type AdvisorySource,
+  AdvisoryUnavailable,
+  type DependencyScanner,
+  type DepScan,
+} from '@asf/seams';
 
 /** The one host the watch's advisory source talks to (`dataBoundaries`, the compliance sheet). */
 export const OSV_API_HOST = 'api.osv.dev';

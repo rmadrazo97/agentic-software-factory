@@ -283,9 +283,7 @@ export const LogRulesSchema = z
           .object({
             id: LogRuleIdSchema,
             owner: z.string().regex(/^[a-z@][a-z0-9/_-]{0,63}$/),
-            dashboard: z
-              .url({ protocol: /^https$/ })
-              .max(500),
+            dashboard: z.url({ protocol: /^https$/ }).max(500),
             runbook: z.string().min(1).max(LOG_RUNBOOK_MAX),
           })
           .strict(),

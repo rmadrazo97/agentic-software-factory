@@ -2,7 +2,7 @@
 
 Design record for an agentic software factory framework, used to deliver software engineering consulting services.
 
-> **Status: design complete (decisions 1–54); building the proof of concept.** The build follows the [PoC plan](docs/poc/plan.md) and the [roadmap](docs/08-roadmap.md). Code lives in `core/` and `packs/`.
+> **Status: design complete (decisions 1–54); building the proof of concept.** The build follows the [PoC plan](docs/poc/plan.md) and the [roadmap](docs/08-roadmap.md). Code lives in `core/` and `packs/`. To run it on your own machine, start with [getting started](docs/getting-started/README.md).
 
 **Values:** every design follows the nine [framework values](docs/values/README.md) ([ADR-0005](docs/adr/0005-framework-values.md)).
 

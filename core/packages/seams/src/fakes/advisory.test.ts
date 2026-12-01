@@ -1,5 +1,5 @@
-import { advisorySourceContract, dependencyScannerContract } from '../contract/advisory.js';
 import type { DepRow } from '../advisory.js';
+import { advisorySourceContract, dependencyScannerContract } from '../contract/advisory.js';
 import { FakeAdvisorySource, FakeDependencyScanner } from './advisory.js';
 
 const lodash: DepRow = { ecosystem: 'npm', name: 'lodash', version: '4.17.20', publicRegistry: true };

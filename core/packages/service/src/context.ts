@@ -51,6 +51,7 @@ import {
   type ConfigView,
   type CorePack,
   type DeployConfig,
+  type DepWatchStore,
   type DigestView,
   type DoorKind,
   type EffectiveConfig,
@@ -67,6 +68,7 @@ import {
   type ModelRouteName,
   type OnboardReport,
   type PackRefusal,
+  type PagedKeys,
   type PublishCheck,
   type RaiseSink,
   type ReplayRun,
@@ -85,9 +87,12 @@ import {
   type StepReport,
   type Store,
   type TierReason,
+  type TriggerStore,
 } from '@asf/api';
 import type {
+  AdvisorySource,
   Clock,
+  DependencyScanner,
   DumpStore,
   EgressPlan,
   Forge,
@@ -1245,10 +1250,29 @@ export interface ServiceContext {
   /** v0.8: the heartbeat script (3.4), `@asf/heartbeat` itself. */
   readonly heartbeat: HeartbeatScript;
   /**
+   * v0.8 agentic defence (plan-v0.8-security §4): the alert path's and the watch's ports. Absent
+   * (or a port absent): that module is off. VS-6 wires them; nothing reads them while off.
+   */
+  readonly defence?: DefencePorts;
+  /**
    * The URL the agent's MCP client is given for `get_step_input`: the MCP door's bound address
    * once it listens (so a test can bind port 0), the configured port before that.
    */
   mcpUrl(): string;
+}
+
+/**
+ * v0.8 agentic defence: the store's own ports (`PgStore.triggers`, `.depWatch`, `.pagedKeys`) and
+ * the watch's two adapters (`@asf/advisory-osv`). Each absent: its module is off (inv-X-1).
+ */
+export interface DefencePorts {
+  readonly triggers?: TriggerStore;
+  readonly depWatch?: DepWatchStore;
+  readonly pagedKeys?: PagedKeys;
+  /** OSV at `api.osv.dev` (`depWatch.osv: false`: absent). */
+  readonly advisories?: AdvisorySource;
+  /** OSV-Scanner, pinned and sandboxed (DW-1's fallback). */
+  readonly dependencyScanner?: DependencyScanner;
 }
 
 /** The adapters `startService` takes; `main.ts` passes real ones, tests pass the seams fakes. */
@@ -1273,6 +1297,8 @@ export interface ServiceAdapters extends LaunchAdapters {
   seatTools?: SeatTools;
   /** v0.7: the budget (`createBudget`, V7-5). Absent: `notWiredBudget()` (fail closed on key routes). */
   budget?: Budget;
+  /** v0.8 agentic defence: the alert path's and the watch's ports (`DefencePorts`). Absent: off. */
+  defence?: DefencePorts;
 }
 
 export interface RunningService {

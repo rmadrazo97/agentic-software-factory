@@ -1,10 +1,13 @@
 // `openStore`: the Postgres implementation of the store port (@asf/api `Store`).
-import type { Store, StoreQueries } from '@asf/api';
+import type { DepWatchStore, PagedKeys, Store, StoreQueries, TriggerStore } from '@asf/api';
 import pg from 'pg';
 import { SERVICE_ROLE, serviceClientConfig } from './connection.js';
 import { PoolDb } from './db.js';
+import { depWatchStore } from './depwatch.js';
+import { pagedKeys } from './pages.js';
 import { bindQueries } from './queries.js';
 import { withSandboxSlot } from './slot.js';
+import { triggerStore } from './triggers.js';
 
 export interface StoreOptions {
   /** A login that is a member of `asf_service` (or a superuser, in tests). Never logged. */
@@ -15,6 +18,17 @@ export interface StoreOptions {
   onError?: (e: Error) => void;
 }
 
+/**
+ * v0.8 agentic defence (plan-v0.8-security §4): the store port plus the three ports of its own
+ * (`TriggerStore`, `DepWatchStore`, `PagedKeys`), each over the same pool. Wave B fills them (VS-1,
+ * VS-4, VS-2); until then each throws `StoreNotBuilt`. Nothing calls them while the modules are off.
+ */
+export type PgStore = Store & {
+  readonly triggers: TriggerStore;
+  readonly depWatch: DepWatchStore;
+  readonly pagedKeys: PagedKeys;
+};
+
 export class StoreRoleError extends Error {
   override readonly name = 'StoreRoleError';
 }
@@ -23,7 +37,7 @@ export class StoreRoleError extends Error {
  * Opens a pool whose connections all run as `asf_service`, and checks that they do (fails
  * closed: a store that would run as the table owner is refused).
  */
-export async function openStore(o: StoreOptions): Promise<Store> {
+export async function openStore(o: StoreOptions): Promise<PgStore> {
   const config = serviceClientConfig(o.databaseUrl);
   const onError = o.onError ?? (() => undefined);
   const pool = new pg.Pool({ ...config, max: o.poolMax ?? 10 });
@@ -46,5 +60,8 @@ export async function openStore(o: StoreOptions): Promise<Store> {
       await pool.query('SELECT 1');
     },
     close: () => pool.end(),
+    triggers: triggerStore(db),
+    depWatch: depWatchStore(db),
+    pagedKeys: pagedKeys(db),
   };
 }

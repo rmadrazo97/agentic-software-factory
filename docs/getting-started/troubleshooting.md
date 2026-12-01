@@ -1,0 +1,75 @@
+# Troubleshooting the local install
+
+Common failures and their fixes. The full table is [core/README.md](../../core/README.md) §12. Agent help: `/factory-doctor` diagnoses read-only first.
+
+**First, always:** `factory status`, then the last lines of `~/.local/share/asf/logs/service.log`.
+
+## Install and setup
+
+| Symptom | Cause | Fix |
+|---|---|---|
+| `asf service: start refused (deploy): v0.6 needs deploy.sandbox, deploy.proxy and deploy.seatBox` | You ran setup or `factory up` from `main` (v0.8), not the v0.5 release | Use the worktree at `ffcd558` ([01](01-install-local.md) step 1). Run setup from `~/asf-ring0/core`; it relinks `factory` to that checkout |
+| Setup warns `no deploy block: this v0.6 service refuses to start without one` | Same | Same |
+| `Node.js >= … is required` | Node too old | Install Node 24 and put it on your `PATH` (`node -v`) |
+| `pnpm: command not found` | corepack not enabled | `corepack enable`, then `pnpm install --frozen-lockfile` |
+| `core is not built` | Build missing or stale | `pnpm install --frozen-lockfile && pnpm build` in `core/` |
+| `factory: command not found` | `~/.local/bin` not on `PATH` | Add it in `~/.zshrc` (or `~/.bashrc`), open a new terminal |
+| `PostgreSQL 16 binaries not found` | Not installed, or not where setup looks | `brew install postgresql@16`, or `export PG_BIN=/path/to/pg16/bin` |
+| `Postgres did not start` | Often a stale `postmaster.pid` after a crash | Read `~/.local/share/asf/pg/postgres.log`; `scripts/poc.sh down --all`, then `factory up` |
+| `limactl create failed` | Lima or virtualisation problem | Read `~/.local/share/asf/run/limactl-create.log`. Linux: `qemu-system-*` installed and `/dev/kvm` readable |
+| `provisioning failed` | The VM needs internet for apt and npm | Read `~/.local/share/asf/run/provision.log`; check your network; `./scripts/poc-setup.sh --redo vm` |
+| Setup skipped the GitHub App, Slack or the login step | It ran without a terminal (for example, from an agent's shell) | Run `./scripts/poc-setup.sh` yourself in a terminal. Finished steps are skipped |
+| `gh is not logged in` | | `gh auth login` |
+| Rulesets refused (403 or 422) | Private personal repo without GitHub Pro, or you are not admin | Upgrade to Pro, or use a public repo, or get admin |
+| `branch asf-init exists with commits setup did not write` | Your own branch named `asf-init` | Rename or delete it, then run again |
+
+## Health (`factory status`)
+
+| Line | Fix |
+|---|---|
+| `cannot reach the factory service` | `factory up`, then read `service.log` |
+| `vm` not `ok`; probe `host-reachable` | The VM's firewall rule is not loaded: `limactl shell asf sudo systemctl status asf-nftables`. No run starts until the probe passes |
+| `harness pin` mismatch | The VM's `claude` and `.factory/factory.yaml` disagree. Change `runners.default.harness.version` by a pull request (or re-pin with `--claude-version`) |
+| `extra usage  NOT confirmed off` | `./scripts/poc-setup.sh --redo extra-usage`, type `off`. No run starts until then |
+| `ci check` failures (`file:line rule fix`) | Before `asf-init` is merged, CODEOWNERS and workflow failures are expected. After: follow each fix; `branch-app-bypass` or `probe-ref-created` → run `--init-repo` again |
+| `config` failed, or every run fails start check `lock` | No valid core pack lock. Publish the pack, `factory install --update` in the control repo, merge the lock ([01](01-install-local.md) step 4). `factory config` shows the applied pack; `service.log` has a `pack.refused` line |
+| `ssh -F ~/.config/asf/ssh_config asf-ctl@asf-vm list` fails | Check that `~/.config/asf/ssh_config` exists (`factory up` rewrites it); add `-v` to see the failing step |
+
+## Runs and requests
+
+| Symptom | Fix |
+|---|---|
+| Runs fail in their first step, and the VM has no `claude` login (`limactl shell asf sudo test -f /home/asf-run/.claude/.credentials.json && echo login` prints nothing) | `limactl shell asf sudo -iu asf-run claude`, sign in, `/status`, exit |
+| Runs wait and do not start | `factory status`: paused? daily runs at the cap (10)? a live step already? extra usage confirmed? Your Claude plan limit may be reached: runs queue until it resets |
+| A run `failed (interrupted)` after a restart or sleep | Its branch moved by hand, or it had three attempts. `factory retry <key>` |
+| `factory accept`: "needs a person at a terminal" | Run it yourself in a terminal: never piped, never inside an agent's shell (`CLAUDECODE` set) |
+| Accept refused `bad-token` | `service.yaml` needs `identityApp`; the token must come from the identity App, not the factory App. `--redo github` |
+| `factory onboard`: `repo-not-installed` / `app-exists` | Install the factory App on that repo; pick another `--name` |
+| `factory request --app <app>` refused for a new app | It is not live yet: merge both onboarding pull requests; at level 1 it takes sessions only |
+| `factory answer`: `answers-incomplete` / `not-waiting` / `not-requester` | Answer every question at once; the run is not parked; only the requester answers |
+| `start` exits 3 with `path  class` lines | Takeover hits. Read each file on GitHub at the printed commit, then `factory start <key> --agent claude --reviewed <full SHA>` |
+| `start`: a run is live | `factory kill <key>` first; `start` stops nothing |
+| `retry`/`accept` refused `session-head-forbidden-path` | Your session diff touches `.factory/`, `.github/`, `CODEOWNERS` or agent settings: merge that part yourself, then repeat |
+| A ready session pull request gets no review brief | Checks still running; head under 2 minutes old; both attempts on this head used; daily cap reached; paused; not on `session/<key>`; or lane number 0 |
+| `factory brief` or `retry`: `text-expired` | By design after 30 days. Request again |
+
+## Doors
+
+| Symptom | Fix |
+|---|---|
+| Slack door does not start | `~/.local/share/asf/logs/slack.log` has a one-line reason (file mode, a token for another workspace) |
+| Slack test message failed | Check the app is installed and has its scopes; `--redo slack` |
+| MCP: `refused: no-token`, `expired` or `not-owner` | Sign in again in your agent's `/mcp` menu as yourself. `service.yaml` needs `oauth`; the identity App needs its callback URLs (`--redo oauth`) |
+| MCP sign-in never works | Spike S3-2 has not run; it may fail closed. The CLI and Slack still work. Record what you find in `core/spikes/s3/RESULTS.md` |
+| MCP or Slack `accept` starts nothing | By design: run the printed `factory accept <key>` in your terminal |
+
+## Telemetry
+
+| Symptom | Fix |
+|---|---|
+| `Langfuse refused the key (401)` | Public and secret key from the same project and region (EU: `https://cloud.langfuse.com`). `--redo telemetry` |
+| `export: off` after the telemetry step | `scripts/poc.sh restart`: the service reads the files when it starts |
+
+## Still stuck
+
+Run `/factory-doctor` in Claude Code from your `main` checkout. It reads status and logs, never your secrets, and proposes the next step.

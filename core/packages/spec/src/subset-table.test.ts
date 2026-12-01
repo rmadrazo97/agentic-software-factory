@@ -151,6 +151,8 @@ describe('v0.8 moves (plan-v0.8 §4)', () => {
     expect(narrow(p, [...ONBOARD_TRIGGERS])).toBeNull();
     expect(narrow(p, [])).toBeNull();
     expect(narrow(p, ['request', 'ci-failure'])).toBeNull();
+    // v0.8 agentic defence: `alert` is admitted (it starts nothing without a hook source naming the app).
+    expect(narrow(p, ['request', 'alert'])).toBeNull();
     for (const t of REFUSED_APP_TRIGGERS) {
       expect(narrow(p, ['request', t]), t).toMatchObject({ refuse: expect.stringContaining(`trigger ${t}`), at: [1] });
     }

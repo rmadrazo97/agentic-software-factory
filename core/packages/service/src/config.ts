@@ -12,6 +12,8 @@ import {
   DeployModelKeySchema,
   DeployPagesSchema,
   DeployTrackerSchema,
+  DepWatchConfigSchema,
+  type HooksConfig,
   LOCAL_FILES,
   LOOPBACK_HOST,
   MCP_AUTH_MODES,
@@ -240,6 +242,10 @@ const DeploySchema = z
     listen: DeployListenSchema.optional(),
     channel: z.enum(RELEASE_CHANNELS).optional(),
     image: DeployImageSchema.optional(),
+    // v0.8 agentic defence (plan-v0.8-security §4): names, hours and prefixes only. `hooks` is checked
+    // in full by `@asf/webhooks`' loader at wiring (VS-1); absent, no listener is bound (inv-X-1).
+    hooks: z.custom<HooksConfig>((v) => v !== null && typeof v === 'object' && !Array.isArray(v)).optional(),
+    depWatch: DepWatchConfigSchema.optional(),
   })
   .strict()
   .superRefine((d, c) => {

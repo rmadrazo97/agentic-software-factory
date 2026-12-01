@@ -33,20 +33,17 @@ function packFiles(alias: AddOnPack): Map<string, Buffer | null> {
 }
 
 describe('loadAddOnPack', () => {
-  it.each(['security'] as const)(
-    'loads the shipped %s pack: named, text only, tools raise only',
-    (alias) => {
-      const p = loadAddOnPack(alias, { files: packFiles(alias), lock: { alias, ...PIN } });
-      expect(p.alias).toBe(alias);
-      expect(p.version).toBe('1.0.0');
-      for (const [name, a] of Object.entries(p.agents)) {
-        expect(a.name).toBe(`${alias}:${name}`);
-        expect(a.tools?.every((t) => t === 'raise')).toBe(true);
-      }
-      for (const [name, s] of Object.entries(p.skills)) expect(s.name).toBe(`${alias}:${name}`);
-      expect(Object.keys(p.skills).length).toBeGreaterThan(0);
-    },
-  );
+  it.each(['security'] as const)('loads the shipped %s pack: named, text only, tools raise only', (alias) => {
+    const p = loadAddOnPack(alias, { files: packFiles(alias), lock: { alias, ...PIN } });
+    expect(p.alias).toBe(alias);
+    expect(p.version).toBe('1.0.0');
+    for (const [name, a] of Object.entries(p.agents)) {
+      expect(a.name).toBe(`${alias}:${name}`);
+      expect(a.tools?.every((t) => t === 'raise')).toBe(true);
+    }
+    for (const [name, s] of Object.entries(p.skills)) expect(s.name).toBe(`${alias}:${name}`);
+    expect(Object.keys(p.skills).length).toBeGreaterThan(0);
+  });
 
   it('the security pack’s agents are the two lanes’ cards', () => {
     const p = loadAddOnPack('security', { files: packFiles('security') });
