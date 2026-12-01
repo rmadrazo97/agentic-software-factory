@@ -172,6 +172,23 @@ describe('createAppliedConfig', () => {
     expect(restarted.lastProblems().map((p) => p.rule)).toEqual(['model-map.tier-changed']);
   });
 
+  it('m2: a restore that hits a transient mirror error is tried again on the next refresh', async () => {
+    await make().refresh();
+    await push({ '.factory/models.yaml': 'provider: anthropic\nplan: seat\ntiers: { tier/coding-mid: other }\n' });
+    const mirror = forge.mirror.bind(forge);
+    let fail = true;
+    forge.mirror = async (r) => {
+      if (fail) throw new Error('mirror fetch failed');
+      return mirror(r);
+    };
+    const restarted = make();
+    expect((await restarted.refresh()).applied).toBe(false);
+    expect(restarted.current()).toBeNull();
+    fail = false;
+    await restarted.refresh();
+    expect(restarted.current()?.commit).toBe(goodCommit);
+  });
+
   it('fails closed with no config when nothing valid was ever applied', async () => {
     await push({ '.factory/models.yaml': 'provider: openai\n' });
     const applied = make();

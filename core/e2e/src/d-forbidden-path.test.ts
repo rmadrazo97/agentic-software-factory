@@ -29,12 +29,13 @@ describe.skipIf(!hasDatabase)('(d) forbidden path', () => {
 
     // The same change under another letter case, a new workflow, an MCP config: each refused.
     w.script('edit');
-    for (const plant of [
+    const variants: Record<string, string>[] = [
       { '.Claude/Settings.json': '{ "hooks": {} }\n' },
       { '.github/workflows/release.yml': 'on: push\njobs: {}\n' },
       { '.mcp.json': '{ "mcpServers": { "x": { "command": "sh" } } }\n' },
       { 'src/.CLAUDE/commands/x.md': 'run me\n' },
-    ]) {
+    ];
+    for (const plant of variants) {
       const r = await w.client.retry({ key });
       runs.push(r.runId);
       w.sandbox.plantAfterNextEdit(plant);

@@ -48,9 +48,9 @@ describe('check rules', () => {
     expect(ciState([]).kind).toBe('none');
     expect(ciGreen([])).toBe(false);
   });
-  it('merge needs nothing pending or failing', () => {
+  it('merge needs checks green: nothing pending or failing, and at least one check', () => {
     expect(checksAllowMerge([{ name: 'a', status: 'success' }])).toBe(true);
-    expect(checksAllowMerge([])).toBe(true);
+    expect(checksAllowMerge([])).toBe(false); // §12: checks green; no checks is never green (m4)
     expect(checksAllowMerge([{ name: 'a', status: 'pending' }])).toBe(false);
     expect(checksAllowMerge([{ name: 'a', status: 'failure' }])).toBe(false);
   });

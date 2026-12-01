@@ -200,8 +200,8 @@ describe('refusals', () => {
     }
   });
 
-  it('a session token valid for more than 24 hours', async () => {
-    const exp = Math.floor(now.getTime() / 1000) + 25 * 3600;
+  it('a session token valid for more than 8 hours (review m6)', async () => {
+    const exp = Math.floor(now.getTime() / 1000) + 9 * 3600;
     const mac = createHmac('sha256', API_TOKEN).update(`asf-session-v1\nASF-1\n${exp}`, 'utf8').digest('base64url');
     expect(await read(`asfs.ASF-1.${exp}.${mac}`)).toEqual({ ok: false, refusal: 'too-long' });
   });

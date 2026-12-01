@@ -1,5 +1,6 @@
 // Typed client of the loopback API, used by every HTTP door (CLI, Slack). It sends the door
-// kind, never the Slack pin. Inputs are validated before sending and outputs after receiving,
+// kind for the logs, never the Slack pin; the service ignores that header and knows the door by
+// the API token (each door has its own: review m2). Inputs are validated before sending and outputs after receiving,
 // so a door renders only fields the catalogue declares.
 import { ACTIONS, type ActionInput, type ActionOutput, HTTP_ACTION_NAMES, type HttpActionName } from './actions.js';
 import type { DoorIdentity } from './door.js';
@@ -9,7 +10,7 @@ import { ApiError, ApiErrorBodySchema } from './errors.js';
 export interface ApiClientOptions {
   /** e.g. `http://127.0.0.1:7461`. Must be a loopback URL (refused otherwise). */
   baseUrl: string;
-  /** The API bearer token (from `LOCAL_FILES.apiToken`). */
+  /** This door's API bearer token (`LOCAL_FILES.apiToken` for the CLI, `slackApiToken` for Slack). */
   apiToken: string;
   door: Exclude<DoorIdentity, { kind: 'mcp' }>;
   /** Injected for tests; defaults to global `fetch`. */

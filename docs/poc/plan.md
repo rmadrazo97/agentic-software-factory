@@ -23,7 +23,7 @@ Setup prints each step and can be run again:
 1. Checks the tools. Links `factory` into `~/.local/bin`.
 2. Creates the Lima VM `asf` from `vm/lima.yaml` and provisions it (§3).
 3. Starts a private Postgres (unix socket only) and migrates.
-4. Opens GitHub's "new App" page with the permissions of §11 filled in. You create it, tick **Device flow**, download the key and install it on your repos. You paste the App ID, client ID and key path.
+4. Opens GitHub's "new App" page with the permissions of §11 filled in. You create it (device flow **off**), download the key and install it on your repos. Setup then opens a second page for an identity-only App with no permissions and device flow on: it is used only to confirm who you are at accept (code review fix, doors M1). You paste the App ID, both client IDs and the key path.
 5. Prints the login command: `limactl shell asf sudo -iu asf-run claude`. You sign in, check `/status`, exit.
 6. Asks you to confirm that extra usage is off on your plan, and stores the date.
 7. Slack (about 5 minutes; `--no-slack` skips it). Prints `slack/manifest.yaml`. You paste it into Slack's "Create app from manifest", install the app in your workspace and create an app-level token. You paste the bot token, the app-level token and your member ID. Setup reads the workspace ID from the bot token, writes `~/.config/asf/slack.yaml` (0600) and sends a test message to your DM.
@@ -349,7 +349,7 @@ Three doors in v0.1: CLI, MCP (one tool) and Slack. How they differ is proposed 
 | `retry <key>` | A new run from the same accepted brief, with the same limits |
 | `validate [path]`, `start`, `up`, `logout` | Local: validation with the service's own code; the launcher; start-up; drop the cached user token |
 
-**User token.** GitHub device flow with token expiry on. The CLI keeps the 8-hour access token in a 0600 file on the host and drops the refresh token. The service uses it for one `GET /user` per accept and never stores or logs it.
+**User token.** GitHub device flow on the identity-only App (no permissions), with token expiry on; the factory App's own user tokens are refused. The CLI keeps the 8-hour access token in a 0600 file on the host and drops the refresh token. The service uses it for one `GET /user` per accept and never stores or logs it.
 
 **MCP door.** A second loopback port with one tool, `get_step_input`. Token kinds are a wave-0 type:
 - `run`: random, in the generated `--mcp-config` file, its hash on the step row. It works only while that step is `running`.
@@ -385,7 +385,7 @@ Three doors in v0.1: CLI, MCP (one tool) and Slack. How they differ is proposed 
 
 ## 11. GitHub App, rulesets, CI check
 
-**App.** Webhook inactive; device flow on.
+**App.** Webhook inactive; device flow off. A second, identity-only App (no permissions, device flow on) serves accept.
 
 | Permission | Level | Use |
 |---|---|---|

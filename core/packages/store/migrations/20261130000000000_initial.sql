@@ -106,13 +106,13 @@ CREATE TABLE runs (
   wall_ms bigint NOT NULL DEFAULT 0 CHECK (wall_ms >= 0),
   claimed_by text,
   claimed_at timestamptz,
-  -- The claim lease while queued; the review deadline while waiting on review (§8: 14 days).
+  -- The claim lease while queued; the wait deadline while waiting on CI or review (§8: 14 days).
   expires_at timestamptz,
   created_at timestamptz NOT NULL DEFAULT now(),
   -- wait_kind is set exactly while the run waits; a reason only on a failed or cancelled run.
   CHECK ((state = 'waiting') = (wait_kind IS NOT NULL)),
-  -- A run waiting on review always has its expiry.
-  CHECK (wait_kind IS DISTINCT FROM 'review' OR expires_at IS NOT NULL),
+  -- A waiting run always has its expiry: no wait holds a lane slot forever.
+  CHECK (wait_kind IS NULL OR expires_at IS NOT NULL),
   CHECK (reason IS NULL OR state IN ('failed', 'cancelled')),
   CHECK (state <> 'failed' OR reason IS NOT NULL),
   CHECK ((claimed_by IS NULL) = (claimed_at IS NULL))

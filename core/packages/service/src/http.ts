@@ -1,8 +1,8 @@
 // The loopback API (plan §10, decision 57): one `POST` route per HTTP action in the catalogue,
 // generated from `ACTIONS`, nothing else. Every request must:
 //   - arrive on 127.0.0.1 with a loopback `Host` header and no `Origin` (no browser, no rebinding);
-//   - carry the API bearer token (constant-time compare);
-//   - name a door (`x-asf-door: cli|slack`) that holds the action (`doorHolds`);
+//   - carry a door's API bearer token (constant-time compare); the door is the one whose token
+//     matched, never a header (review m2), and it must hold the action (`doorHolds`);
 //   - have a body that parses with the action's input schema.
 // Handlers come from the module named in `ACTION_OWNERS`; the output is validated with the
 // action's output schema before it is sent. Errors carry fixed text and codes only.
@@ -15,7 +15,6 @@ import {
   ApiError,
   type ApiErrorBody,
   type ApiErrorCode,
-  DOOR_HEADER,
   type DoorKind,
   doorHolds,
   HTTP_ACTION_NAMES,
@@ -38,10 +37,13 @@ import {
 /** Largest request body: the biggest input is a request text (≤ 8000 chars) in JSON. */
 export const MAX_BODY_BYTES = 64 * 1024;
 const RULE_RE = /^[a-z0-9-]{1,64}$/;
-const HTTP_DOORS: readonly Caller['door'][] = ['cli', 'slack'];
+type HttpDoor = Extract<Caller['door'], 'cli' | 'slack'>;
 
 export interface HttpApiOptions {
+  /** The CLI door's token (`LOCAL_FILES.apiToken`). */
   apiToken: string;
+  /** The Slack door's own token (`LOCAL_FILES.slackApiToken`); null or absent: the Slack door cannot call. */
+  slackApiToken?: string | null;
   owner: { login: string; id: number };
   log: ServiceLogger;
   /** Told when a door calls an action it does not hold (e.g. Slack calling `accept`), after the refusal. */
@@ -87,7 +89,19 @@ function loopbackHost(host: string | undefined, port: number): boolean {
 }
 
 export function createHttpApi(o: HttpApiOptions): HttpApi {
-  const tokenDigest = sha256(o.apiToken);
+  if (o.slackApiToken && o.slackApiToken === o.apiToken) {
+    throw new HttpSetupError('the Slack door needs its own API token');
+  }
+  const doorTokens: { door: HttpDoor; digest: Buffer }[] = [{ door: 'cli', digest: sha256(o.apiToken) }];
+  if (o.slackApiToken) doorTokens.push({ door: 'slack', digest: sha256(o.slackApiToken) });
+  /** The door whose token this is; every digest is compared, so timing names no door. */
+  const doorOf = (token: string): HttpDoor | null => {
+    const given = sha256(token);
+    let found: HttpDoor | null = null;
+    for (const t of doorTokens) if (timingSafeEqual(given, t.digest)) found = t.door;
+    return found;
+  };
+  const doorByRequest = new WeakMap<FastifyRequest, HttpDoor>();
   const handlers = new Map<HttpActionName, ActionHandler<HttpActionName>>();
   let boundPort = -1;
 
@@ -110,9 +124,9 @@ export function createHttpApi(o: HttpApiOptions): HttpApi {
     if (req.headers.origin !== undefined) return send(reply, 'forbidden', 'browser requests are refused', 'origin');
     const auth = req.headers.authorization;
     const m = typeof auth === 'string' ? /^Bearer ([^\s]+)$/.exec(auth) : null;
-    if (!m?.[1] || !timingSafeEqual(sha256(m[1]), tokenDigest)) {
-      return send(reply, 'unauthorized', 'missing or bad API token');
-    }
+    const door = m?.[1] ? doorOf(m[1]) : null;
+    if (door === null) return send(reply, 'unauthorized', 'missing or bad API token');
+    doorByRequest.set(req, door);
     return undefined;
   });
 
@@ -132,8 +146,8 @@ export function createHttpApi(o: HttpApiOptions): HttpApi {
     const def = ACTIONS[name];
     app.post(def.path as string, async (req: FastifyRequest, reply: FastifyReply) => {
       const started = Date.now();
-      const doorHeader = req.headers[DOOR_HEADER];
-      const door = HTTP_DOORS.find((d) => d === doorHeader);
+      // The `x-asf-door` header a client sends is ignored: a door is bound to its token.
+      const door = doorByRequest.get(req);
       if (door === undefined) return send(reply, 'forbidden', 'unknown door', 'door');
       if (!doorHolds(door as DoorKind, name as ActionName)) {
         o.log.warn('http.door_refused', { action: name, door });

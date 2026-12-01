@@ -66,6 +66,14 @@ export async function finishStepIn(db: Db, id: string, end: StepEnd, actor: Acto
     [id, end.state, end.exitCode, end.turns, end.reportedCostUsd],
   );
   const step = toStep(rows[0] ?? {});
+  // The run's wall clock and turns move with the step's end, so neither is lost to a crash.
+  if (step.runId !== null) {
+    await db.query('UPDATE runs SET wall_ms = wall_ms + $2, turns = turns + $3 WHERE id = $1', [
+      step.runId,
+      Math.max(0, Math.round(end.wallMs)),
+      end.turns ?? 0,
+    ]);
+  }
   await appendLog(db, {
     event: 'step.ended',
     data: {
@@ -93,34 +101,39 @@ export function finishStep(db: Db, id: string, end: StepEnd, actor: Actor): Prom
   return db.atomic((t) => finishStepIn(t, id, end, actor));
 }
 
-/** Start-up recovery for steps: every `running` step ends `failed`. */
-export async function failRunningSteps(db: Db, actor: Actor): Promise<RunStep[]> {
+const FAILED_END: Omit<StepEnd, 'wallMs'> = {
+  state: 'failed',
+  exitCode: null,
+  timedOut: false,
+  turns: null,
+  reportedCostUsd: null,
+  permissionDenials: 0,
+  errorCode: null,
+};
+
+async function failSteps(db: Db, where: string, params: readonly unknown[], actor: Actor): Promise<RunStep[]> {
   const rows = await db.query<{ id: string; wall_ms: string }>(
     `SELECT id, greatest(0, floor(extract(epoch FROM now() - started_at) * 1000))::bigint AS wall_ms
-     FROM run_steps WHERE state = 'running' FOR UPDATE`,
+     FROM run_steps WHERE state = 'running' ${where} FOR UPDATE`,
+    params,
   );
   const ended: RunStep[] = [];
   for (const row of rows) {
-    const wallMs = Number(row.wall_ms);
-    ended.push(
-      await finishStepIn(
-        db,
-        row.id,
-        {
-          state: 'failed',
-          exitCode: null,
-          timedOut: false,
-          turns: null,
-          reportedCostUsd: null,
-          permissionDenials: 0,
-          errorCode: null,
-          wallMs,
-        },
-        actor,
-      ),
-    );
+    ended.push(await finishStepIn(db, row.id, { ...FAILED_END, wallMs: Number(row.wall_ms) }, actor));
   }
   return ended;
+}
+
+/** Start-up recovery for steps: every `running` step ends `failed`, its wall time added to its run. */
+export function failRunningSteps(db: Db, actor: Actor): Promise<RunStep[]> {
+  return failSteps(db, '', [], actor);
+}
+
+/** One `running` step whose executor is gone ends `failed`; null when it is not `running`. */
+export async function failOrphanStep(db: Db, id: string, actor: Actor): Promise<RunStep | null> {
+  if (!isUuid(id)) return null;
+  const ended = await db.atomic((t) => failSteps(t, 'AND id = $1', [id], actor));
+  return ended[0] ?? null;
 }
 
 export async function setStepCommit(db: Db, id: string, commitSha: string): Promise<void> {

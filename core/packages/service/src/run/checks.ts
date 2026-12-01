@@ -1,7 +1,7 @@
 // Start checks the worker runs on a claimed run before its first step (plan §12 "queued",
 // §13 invariants 1, 8, 14, 16). Each check fails closed: missing data means "do not start".
 // The harness pin, preflight and sandbox `create` checks run in the executor, for every step.
-import type { EffectiveConfig, Run, StartCheck, WorkItem } from '@asf/api';
+import { type EffectiveConfig, isFactoryBranch, type Run, type StartCheck, type WorkItem } from '@asf/api';
 import type { ServiceContext } from '../context.js';
 import { laneOpenPrLimit, utcDayStart } from './limits.js';
 
@@ -23,7 +23,7 @@ function refuse(check: StartCheck, rules: string[], fatal = false): StartCheckRe
   return { ok: false, check, rules: clean.length > 0 ? clean : [check], fatal };
 }
 
-type CheckCtx = Pick<ServiceContext, 'config' | 'store' | 'factory' | 'gates' | 'clock'>;
+type CheckCtx = Pick<ServiceContext, 'config' | 'store' | 'factory' | 'gates' | 'clock' | 'forge'>;
 
 export async function runStartChecks(ctx: CheckCtx, run: Run, item: WorkItem): Promise<StartCheckResult> {
   const config = ctx.factory.current();
@@ -43,9 +43,12 @@ export async function runStartChecks(ctx: CheckCtx, run: Run, item: WorkItem): P
 
   if (!ctx.config.extraUsageOffConfirmedAt) return refuse('extra-usage-unconfirmed', ['extra-usage-unconfirmed']);
 
+  // A run's tier and model ID are frozen at accept: when they are no longer allowed, this run
+  // fails (`retry` makes a run on the current model) and the runs behind it go on (M2).
   const ceilings = config.policy.ceilings;
-  if (!ceilings.models.includes(run.modelTier)) return refuse('model-not-allowed', ['model-not-allowed']);
-  if (config.models.tiers[run.modelTier] !== run.modelId) return refuse('model-not-allowed', ['model-id-mismatch']);
+  if (!ceilings.models.includes(run.modelTier)) return refuse('model-not-allowed', ['model-not-allowed'], true);
+  if (config.models.tiers[run.modelTier] !== run.modelId)
+    return refuse('model-not-allowed', ['model-id-mismatch'], true);
 
   const over: string[] = [];
   if (config.runner.maxTurns > ceilings.maxTurns) over.push('max-turns');
@@ -56,7 +59,9 @@ export async function runStartChecks(ctx: CheckCtx, run: Run, item: WorkItem): P
   const used = await ctx.store.countRunsStartedSince(utcDayStart(ctx.clock.now()));
   if (used >= ctx.config.dailyRunCap) return refuse('daily-cap', ['daily-cap']);
 
-  if ((await ctx.store.countOpenRunPrs(run.app)) >= laneOpenPrLimit(config)) return refuse('lane-full', ['lane-full']);
+  const open = await openLanePrs(ctx, config, run.lane);
+  if (open === null) return refuse('lane-full', ['lane-unreadable']);
+  if (open >= laneOpenPrLimit(config)) return refuse('lane-full', ['lane-full']);
 
   // Invariant 14: the CI credential check passes before any unattended run. A throw is a fail.
   let ci: Awaited<ReturnType<ServiceContext['gates']['ciCheck']>>;
@@ -71,4 +76,37 @@ export async function runStartChecks(ctx: CheckCtx, run: Run, item: WorkItem): P
   }
 
   return { ok: true, config };
+}
+
+/**
+ * Open pull requests on the lane (M3), across every app: the lane's live runs with a PR, plus
+ * every open `factory/**` PR on the apps' repos, which counts the PRs that failed, expired and
+ * killed runs leave open. Null when a repo cannot be read (fail closed: do not start).
+ */
+export async function openLanePrs(
+  ctx: Pick<ServiceContext, 'store' | 'forge'>,
+  config: EffectiveConfig,
+  lane: Run['lane'],
+): Promise<number | null> {
+  const repoKey = (r: { owner: string; name: string }) => `${r.owner}/${r.name}`.toLowerCase();
+  const open = new Set<string>();
+  for (const r of await ctx.store.listRuns({ states: ['running', 'waiting'] })) {
+    if (r.lane !== lane || r.prNumber === null) continue;
+    const repo = config.apps[r.app]?.repo;
+    open.add(`${repo ? repoKey(repo) : `app:${r.app}`}#${r.prNumber}`);
+  }
+  // `factory/**` is the request lane's branch space (§11 ruleset 2); sessions use `session/`.
+  if (lane === 'development') {
+    const repos = new Map(Object.values(config.apps).map((a) => [repoKey(a.repo), a.repo]));
+    for (const [key, repo] of repos) {
+      try {
+        for (const pr of await ctx.forge.listOpenPRs(repo)) {
+          if (isFactoryBranch(pr.headRef)) open.add(`${key}#${pr.number}`);
+        }
+      } catch {
+        return null;
+      }
+    }
+  }
+  return open.size;
 }

@@ -31,6 +31,8 @@ ASF_RUN_DIR="$ASF_DATA_DIR/run"
 ASF_SERVICE_YAML="$ASF_CONFIG_DIR/service.yaml"
 ASF_SLACK_YAML="$ASF_CONFIG_DIR/slack.yaml"
 ASF_API_TOKEN="$ASF_CONFIG_DIR/api-token"
+# The Slack door's own API token: the service knows a door by its token (review m2).
+ASF_SLACK_API_TOKEN="$ASF_CONFIG_DIR/api-token-slack"
 ASF_APP_KEY="$ASF_CONFIG_DIR/github-app.pem"
 ASF_VM_KEY="$ASF_CONFIG_DIR/vm_ed25519"
 ASF_VM_KNOWN_HOSTS="$ASF_CONFIG_DIR/vm_known_hosts"
@@ -270,8 +272,9 @@ asf_vm_ssh_port() {
   limactl list --format '{{.Name}} {{.SSHLocalPort}}' 2>/dev/null | awk -v n="$ASF_VM_NAME" '$1 == n { print $2 }'
 }
 
-# The service reaches the VM as `asf-ctl@asf-vm` through ~/.ssh/config, which includes this
-# file. Lima may pick a new local ssh port at each start, so `up` rewrites it every time.
+# The service reaches the VM as `asf-ctl@asf-vm` through this file (`ssh -F`, named by
+# service.yaml `vm.sshConfigPath`); the owner's ~/.ssh/config is never edited. Lima may pick a
+# new local ssh port at each start, so `up` rewrites it every time.
 asf_vm_write_ssh_config() {
   local port
   port="$(asf_vm_ssh_port)"

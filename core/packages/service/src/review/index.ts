@@ -18,5 +18,5 @@ export {
   reviewAction,
   verifyStatus,
 } from './rules.js';
-export { budgetLeftMs, publishReason, TEXT_EXPIRY_DAYS } from './steps.js';
+export { budgetLeftMs, publishReason } from './steps.js';
 export { decideTier, startVerify, type VerifyRequest } from './verify.js';

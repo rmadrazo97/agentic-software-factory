@@ -1,11 +1,9 @@
 // `~/.config/asf/service.yaml` (plan §3): the service's own configuration. It names files that
 // hold secrets (App key, API token, ssh key) and never a secret itself; every file it names, and
 // the config file itself, must be 0600 (or narrower) and a regular file.
-import { constants as fsConstants, type Stats } from 'node:fs';
-import { lstat, open } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { isAbsolute, join, normalize } from 'node:path';
-import { DEFAULT_PORTS, LOCAL_FILES, RepoSchema } from '@asf/api';
+import { DEFAULT_PORTS, LOCAL_FILES, PrivateFileError, RepoSchema, readPrivateFileChecked } from '@asf/api';
 import { parse as parseYaml } from 'yaml';
 import { z } from 'zod';
 import type { ServiceConfig } from './context.js';
@@ -81,6 +79,17 @@ export const ServiceConfigSchema = z
         privateKeyPath: absPath,
       })
       .strict(),
+    // The identity-only client the CLI's device flow runs against (review M1): it must hold no
+    // permission, so its token proves who the owner is and can do nothing else. Optional in the
+    // schema so tests can build a config without it; `loadServiceConfig` requires it, and
+    // without it every accept is refused.
+    identityApp: z
+      .object({
+        clientId: z.string().regex(/^[A-Za-z0-9._-]{1,64}$/),
+        kind: z.enum(['github-app', 'oauth-app']).default('github-app'),
+      })
+      .strict()
+      .optional(),
     postgres: z
       .object({
         url: z
@@ -92,12 +101,23 @@ export const ServiceConfigSchema = z
           }),
       })
       .strict(),
-    vm: z.object({ sshTarget: z.string().regex(/^[A-Za-z0-9._-]+@[A-Za-z0-9._-]+$/), sshKeyPath: absPath }).strict(),
+    vm: z
+      .object({
+        sshTarget: z.string().regex(/^[A-Za-z0-9._-]+@[A-Za-z0-9._-]+$/),
+        sshKeyPath: absPath,
+        // An ssh config file for the VM (Lima picks its port at start); the owner's ~/.ssh/config
+        // is then never edited (WP-16 request 2).
+        sshConfigPath: absPath.optional(),
+      })
+      .strict(),
     ports: z.object({ api: port, mcp: port }).strict().default({ api: DEFAULT_PORTS.api, mcp: DEFAULT_PORTS.mcp }),
     dailyRunCap: z.number().int().min(0).max(1000).default(10),
     harnessBinaryPath: absPath,
     extraUsageOffConfirmedAt: z.iso.date().nullable().default(null),
     apiTokenPath: absPath,
+    // The Slack door's own API token (review m2): the door a call comes through is the door whose
+    // token it carries. Absent or unreadable: the Slack door cannot call the API.
+    slackApiTokenPath: absPath.optional(),
     workerId: z
       .string()
       .regex(/^[A-Za-z0-9-]{1,64}$/)
@@ -112,6 +132,13 @@ export const ServiceConfigSchema = z
     // Decision 47: the control repo is in the owner's own account.
     if (c.controlRepo.owner.toLowerCase() !== c.owner.login.toLowerCase()) {
       ctx.addIssue({ code: 'custom', path: ['controlRepo'], message: 'must be in the owner account' });
+    }
+    // Review M1: the factory App's user tokens carry its write permissions.
+    if (c.identityApp && c.identityApp.clientId === c.githubApp.clientId) {
+      ctx.addIssue({ code: 'custom', path: ['identityApp'], message: 'must not be the factory App' });
+    }
+    if (c.slackApiTokenPath !== undefined && c.slackApiTokenPath === c.apiTokenPath) {
+      ctx.addIssue({ code: 'custom', path: ['slackApiTokenPath'], message: 'must differ from apiTokenPath' });
     }
   });
 
@@ -131,26 +158,28 @@ export function parseServiceConfig(raw: unknown): ServiceConfig {
 }
 
 /**
- * Reads a file the service relies on for a secret or its config: a regular file (no symlink),
- * no group or other permission bits, at most 64 KiB. Opened with O_NOFOLLOW.
+ * Reads a file the service relies on for a secret or its config through the shared checked reader
+ * (review m3): opened with O_NOFOLLOW|O_NONBLOCK, then checked on the descriptor (a regular file,
+ * no group or other bits, owned by this user, at most 64 KiB), in a folder no one else can write.
  */
 export async function readPrivateFile(path: string): Promise<Buffer> {
-  let st: Stats;
   try {
-    st = await lstat(path);
-  } catch {
-    throw new ServiceConfigError('missing', `file not found: ${path}`);
-  }
-  if (!st.isFile()) throw new ServiceConfigError('not-a-file', `not a regular file: ${path}`);
-  if ((st.mode & 0o077) !== 0) {
-    throw new ServiceConfigError('mode', `file mode is wider than 0600: ${path}`);
-  }
-  if (st.size > MAX_FILE_BYTES) throw new ServiceConfigError('too-large', `file too large: ${path}`);
-  const fh = await open(path, fsConstants.O_RDONLY | fsConstants.O_NOFOLLOW);
-  try {
-    return await fh.readFile();
-  } finally {
-    await fh.close();
+    return await readPrivateFileChecked(path, { maxBytes: MAX_FILE_BYTES });
+  } catch (e) {
+    if (!(e instanceof PrivateFileError)) throw new ServiceConfigError('not-a-file', `cannot read: ${path}`);
+    switch (e.problem) {
+      case 'missing':
+        throw new ServiceConfigError('missing', `file not found: ${path}`);
+      case 'mode':
+        throw new ServiceConfigError('mode', `file mode is wider than 0600: ${path}`);
+      case 'too-large':
+        throw new ServiceConfigError('too-large', `file too large: ${path}`);
+      case 'owner':
+      case 'folder':
+        throw new ServiceConfigError('mode', e.message);
+      default:
+        throw new ServiceConfigError('not-a-file', `not a regular file: ${path}`);
+    }
   }
 }
 
@@ -179,8 +208,20 @@ export async function loadServiceConfig(path: string, home: string = homedir()):
     throw new ServiceConfigError('yaml', 'service config is not valid YAML');
   }
   if (raw === null || typeof raw !== 'object') throw new ServiceConfigError('invalid', 'service config is empty');
-  const withDefaults = { apiTokenPath: join(home, LOCAL_FILES.apiToken), ...(raw as Record<string, unknown>) };
-  return parseServiceConfig(expandHome(withDefaults, home));
+  const withDefaults = {
+    apiTokenPath: join(home, LOCAL_FILES.apiToken),
+    slackApiTokenPath: join(home, LOCAL_FILES.slackApiToken),
+    ...(raw as Record<string, unknown>),
+  };
+  const config = parseServiceConfig(expandHome(withDefaults, home));
+  if (!config.identityApp) {
+    throw new ServiceConfigError(
+      'invalid',
+      'service config invalid: identityApp (the identity-only GitHub client; run scripts/poc-setup.sh)',
+      ['identityApp'],
+    );
+  }
+  return config;
 }
 
 /** Reads the API bearer token (0600 file). Never logged. */
@@ -188,4 +229,18 @@ export async function readApiToken(path: string): Promise<string> {
   const token = (await readPrivateFile(path)).toString('utf8').trim();
   if (!API_TOKEN_RE.test(token)) throw new ServiceConfigError('token', 'the API token file holds no valid token');
   return token;
+}
+
+/**
+ * The Slack door's API token (review m2), or null when no path is set or the file is absent (the
+ * Slack door is then shut out). A file that exists but fails a check is an error, not a null.
+ */
+export async function readSlackApiToken(path: string | undefined): Promise<string | null> {
+  if (path === undefined) return null;
+  try {
+    return await readApiToken(path);
+  } catch (e) {
+    if (e instanceof ServiceConfigError && e.code === 'missing') return null;
+    throw e;
+  }
 }

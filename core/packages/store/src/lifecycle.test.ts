@@ -129,6 +129,7 @@ describe.skipIf(!baseUrl)('lifecycle', () => {
     expect(build.seq).toBe(2);
     expect((await s.findRunningStepByTokenHash(hash))?.id).toBe(build.id);
     expect((await s.getRunningStep())?.id).toBe(build.id);
+    const openBefore = await s.countOpenRunPrs('development');
     const ended = await s.finishStep(build.id, STEP_OK, 'service');
     expect(ended).toMatchObject({ state: 'ok', exitCode: 0, turns: 7, reportedCostUsd: 0.25 });
     expect(ended.endedAt).toBeInstanceOf(Date);
@@ -136,9 +137,20 @@ describe.skipIf(!baseUrl)('lifecycle', () => {
     await s.setStepCommit(build.id, 'b'.repeat(40));
     expect((await s.getStep(build.id))?.commitSha).toBe('b'.repeat(40));
 
-    await s.updateRun(run.id, { headSha: 'b'.repeat(40), prNumber: 7, turns: 7, wallMs: 1200 });
-    expect(await s.countOpenRunPrs('my-app')).toBe(1);
-    await s.moveRun(run.id, { from: 'running', to: 'waiting', waitKind: 'ci', actor: 'service' });
+    // The step's end added its wall time and turns to the run, in the same transaction.
+    expect(await s.getRun(run.id)).toMatchObject({ turns: 7, wallMs: 1200 });
+    await s.updateRun(run.id, { headSha: 'b'.repeat(40), prNumber: 7 });
+    expect(await s.countOpenRunPrs('development')).toBe(openBefore + 1);
+    expect(
+      (await conflict(s.moveRun(run.id, { from: 'running', to: 'waiting', waitKind: 'ci', actor: 'service' }))).code,
+    ).toBe('state');
+    await s.moveRun(run.id, {
+      from: 'running',
+      to: 'waiting',
+      waitKind: 'ci',
+      expiresAt: new Date(Date.now() + 14 * DAY),
+      actor: 'service',
+    });
     const reviewBy = new Date(Date.now() + 14 * DAY);
     expect(
       (await conflict(s.moveRun(run.id, { from: 'waiting', to: 'waiting', waitKind: 'review', actor: 'service' })))
@@ -163,7 +175,7 @@ describe.skipIf(!baseUrl)('lifecycle', () => {
     });
     expect(done).toMatchObject({ state: 'done', waitKind: null, reason: null, expiresAt: null });
     expect((await s.getWorkItem(item.id))?.state).toBe('merged');
-    expect(await s.countOpenRunPrs('my-app')).toBe(0);
+    expect(await s.countOpenRunPrs('development')).toBe(openBefore);
 
     const log = await s.listLog({ workItemId: item.id });
     expect(events(log)).toEqual([
@@ -195,7 +207,17 @@ describe.skipIf(!baseUrl)('lifecycle', () => {
     const { item, run } = await queuedRun(s);
     const before = await s.listLog({ workItemId: item.id });
     expect(
-      (await conflict(s.moveRun(run.id, { from: 'running', to: 'waiting', waitKind: 'ci', actor: 'service' }))).code,
+      (
+        await conflict(
+          s.moveRun(run.id, {
+            from: 'running',
+            to: 'waiting',
+            waitKind: 'ci',
+            expiresAt: new Date(Date.now() + DAY),
+            actor: 'service',
+          }),
+        )
+      ).code,
     ).toBe('state');
     expect((await conflict(s.moveRun(run.id, { from: 'queued', to: 'done', actor: 'service' }))).code).toBe('state');
     expect((await conflict(s.moveItem(item.id, { from: 'queued', to: 'merged', actor: 'service' }))).code).toBe(
@@ -418,7 +440,13 @@ describe.skipIf(!baseUrl)('lifecycle', () => {
           item: { from: 'queued', to: 'running' },
         });
       }
-      await s.moveRun(waiting.run.id, { from: 'running', to: 'waiting', waitKind: 'ci', actor: 'service' });
+      await s.moveRun(waiting.run.id, {
+        from: 'running',
+        to: 'waiting',
+        waitKind: 'ci',
+        expiresAt: new Date(Date.now() + DAY),
+        actor: 'service',
+      });
       const step = await s.startStep({
         runId: live.run.id,
         workItemId: live.item.id,

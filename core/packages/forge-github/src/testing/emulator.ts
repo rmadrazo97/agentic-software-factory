@@ -81,6 +81,10 @@ interface ERepo {
 interface EUser {
   login: string;
   id: number;
+  /** The OAuth client GitHub names for this user's token (`x-oauth-client-id`); null: no header. */
+  clientId: string | null;
+  /** `x-oauth-scopes` for this token; null: no header. */
+  scopes: string | null;
   /** Repository role ID on every repo (5 = admin), for ruleset bypass. */
   roleId: number | null;
 }
@@ -89,7 +93,10 @@ export interface EmulatorOptions {
   appId?: number;
   /** The App's bot user (author of the App's PRs and pushes). */
   botId?: number;
+  /** The factory App's client ID. */
   clientId?: string;
+  /** The identity-only client the device flow runs against (user tokens name it by default). */
+  identityClientId?: string;
   /** Largest page GitHub returns; small values force the adapter to paginate. */
   pageSize?: number;
 }
@@ -119,6 +126,7 @@ export class GitHubEmulator {
   readonly appId: number;
   readonly botId: number;
   readonly clientId: string;
+  readonly identityClientId: string;
   readonly privateKey: string;
   private readonly publicKey: ReturnType<typeof createPublicKey>;
   private readonly pageSize: number;
@@ -129,7 +137,7 @@ export class GitHubEmulator {
   private readonly usersById = new Map<number, EUser>();
   private readonly tokens = new Map<
     string,
-    { installationId: number; repositories: string[] | null; expires: number }
+    { installationId: number; repositories: string[] | null; permissions: Record<string, string>; expires: number }
   >();
   private readonly installations = new Map<number, { accountId: number; permissions: Record<string, string> }>();
   private readonly faults: Fault[] = [];
@@ -141,11 +149,16 @@ export class GitHubEmulator {
   readonly minted: string[] = [];
   /** The `repositories` each minted token was scoped to (null: the whole installation). */
   readonly mintedScopes: (string[] | null)[] = [];
+  /** The permissions each minted token carries. */
+  readonly mintedPermissions: Record<string, string>[] = [];
+  /** Installation-token calls refused for a missing permission: `<method> <path> <permission>`. */
+  readonly permissionRefusals: string[] = [];
 
   constructor(o: EmulatorOptions = {}) {
     this.appId = o.appId ?? 4242;
     this.botId = o.botId ?? 900_001;
     this.clientId = o.clientId ?? 'Iv23liEMULATOR';
+    this.identityClientId = o.identityClientId ?? 'Iv23liIDENTITY';
     this.pageSize = o.pageSize ?? 100;
     const { privateKey, publicKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
     this.privateKey = privateKey.export({ type: 'pkcs1', format: 'pem' }).toString();
@@ -165,7 +178,7 @@ export class GitHubEmulator {
     this.root = await mkdtemp(join(tmpdir(), 'asf-gh-emu-'));
     this.gitServer = await startGitHttpServer({
       root: this.root,
-      authorize: (repo, token) => this.gitActor(repo, token),
+      authorize: (repo, token, write) => this.gitActor(repo, token, write),
       onPush: (repo, actorId, changes) => this.recordPush(repo, actorId, changes),
     });
     nock.disableNetConnect();
@@ -193,8 +206,22 @@ export class GitHubEmulator {
 
   // ---- scripting ----
 
-  addUser(token: string, user: { login: string; id: number; roleId?: number | null }): void {
-    const u = { login: user.login, id: user.id, roleId: user.roleId ?? null };
+  /**
+   * A user token. By default GitHub names the identity client for it and sends no scopes header
+   * (a GitHub App user token); `clientId`/`scopes` script other clients and OAuth App tokens.
+   */
+  addUser(
+    token: string,
+    user: { login: string; id: number; roleId?: number | null },
+    o: { clientId?: string | null; scopes?: string | null } = {},
+  ): void {
+    const u: EUser = {
+      login: user.login,
+      id: user.id,
+      roleId: user.roleId ?? null,
+      clientId: o.clientId === undefined ? this.identityClientId : o.clientId,
+      scopes: o.scopes ?? null,
+    };
     this.users.set(token, u);
     this.usersById.set(u.id, u);
   }
@@ -287,6 +314,13 @@ export class GitHubEmulator {
     if (inst) inst.permissions = permissions;
   }
 
+  /** A token minted directly for `repo` with the installation's permissions (tests of the git transport). */
+  writeToken(repo: Repo): string {
+    const e = this.repoOf(repo);
+    const reply = this.mintToken(e.installationId, { repositories: [e.repo.name] });
+    return (reply[1] as { token: string }).token;
+  }
+
   setRulesets(repo: Repo, rulesets: Ruleset[]): void {
     this.repoOf(repo).rulesets = rulesets;
   }
@@ -367,10 +401,31 @@ export class GitHubEmulator {
     return t.repositories === null || t.repositories.includes(e.repo.name);
   }
 
-  private gitActor(repo: { owner: string; name: string }, token: string | null): number | null {
+  private gitActor(repo: { owner: string; name: string }, token: string | null, write: boolean): number | null {
     const e = this.repos.get(this.key(repo));
     if (!e || !token || !this.tokenCovers(token, e)) return null;
+    if (write && !this.tokenAllows(token, 'contents', 'write')) {
+      this.permissionRefusals.push('git push contents');
+      return null;
+    }
     return this.botId;
+  }
+
+  private tokenAllows(token: string, permission: string, level: 'read' | 'write'): boolean {
+    const held = this.tokens.get(token)?.permissions[permission];
+    return held === 'write' || held === 'admin' || (level === 'read' && held === 'read');
+  }
+
+  /** The write permission a REST call needs from an installation token, or null for a read. */
+  private static writeNeeded(method: string, rest: string): string | null {
+    if (method === 'GET') return null;
+    if (rest === '/git/refs' || rest.startsWith('/git/refs/')) return 'contents';
+    if (/^\/pulls\/\d+\/merge$/.test(rest)) return 'contents';
+    if (rest === '/pulls' || /^\/pulls\/\d+$/.test(rest) || /^\/issues\/\d+\/comments$/.test(rest)) {
+      return 'pull_requests';
+    }
+    if (rest.startsWith('/statuses/')) return 'statuses';
+    return 'contents';
   }
 
   private recordPush(repo: { owner: string; name: string }, actorId: number, changes: RefChange[]): void {
@@ -422,7 +477,10 @@ export class GitHubEmulator {
     const { method, path } = ctx;
     if (method === 'GET' && path === '/user') {
       if (auth?.kind !== 'user') return [401, { message: 'Bad credentials' }];
-      return [200, { login: auth.user.login, id: auth.user.id, type: 'User' }, { 'x-oauth-client-id': this.clientId }];
+      const h: Record<string, string> = {};
+      if (auth.user.clientId !== null) h['x-oauth-client-id'] = auth.user.clientId;
+      if (auth.user.scopes !== null) h['x-oauth-scopes'] = auth.user.scopes;
+      return [200, { login: auth.user.login, id: auth.user.id, type: 'User' }, h];
     }
     let m = /^\/app\/installations\/(\d+)\/access_tokens$/.exec(path);
     if (m && method === 'POST') {
@@ -444,6 +502,17 @@ export class GitHubEmulator {
     if (auth.kind === 'installation' && !this.tokenCovers(auth.token, e)) {
       return [403, { message: 'Resource not accessible by integration' }];
     }
+    if (auth.kind === 'installation') {
+      const need = GitHubEmulator.writeNeeded(method, rest);
+      const merge = /^\/pulls\/\d+\/merge$/.test(rest);
+      const lacks =
+        (need !== null && !this.tokenAllows(auth.token, need, 'write')) ||
+        (merge && !this.tokenAllows(auth.token, 'pull_requests', 'write'));
+      if (lacks) {
+        this.permissionRefusals.push(`${method} ${path} ${need}`);
+        return [403, { message: 'Resource not accessible by integration' }];
+      }
+    }
     const actor: Actor =
       auth.kind === 'installation'
         ? { kind: 'app', appId: this.appId }
@@ -462,17 +531,29 @@ export class GitHubEmulator {
         if (!ok) return [422, { message: 'There is at least one repository that does not exist or is not accessible' }];
       }
     }
+    // GitHub refuses a token asking for a permission (or level) the installation does not hold.
+    let permissions = { ...inst.permissions };
+    if (body.permissions && typeof body.permissions === 'object') {
+      permissions = {};
+      for (const [k, v] of Object.entries(body.permissions as Record<string, unknown>)) {
+        const held = inst.permissions[k];
+        const ok = v === 'read' ? held === 'read' || held === 'write' : v === 'write' && held === 'write';
+        if (!ok) return [422, { message: `The permissions requested are not granted to this installation.` }];
+        permissions[k] = v as string;
+      }
+    }
     const token = `ghs_${randomBytes(18).toString('base64url')}`;
     const expires = Date.now() + 3600_000;
-    this.tokens.set(token, { installationId, repositories: names, expires });
+    this.tokens.set(token, { installationId, repositories: names, permissions, expires });
     this.minted.push(token);
     this.mintedScopes.push(names);
+    this.mintedPermissions.push(permissions);
     return [
       201,
       {
         token,
         expires_at: new Date(expires).toISOString(),
-        permissions: inst.permissions,
+        permissions,
         repository_selection: 'selected',
         repositories: names?.map((n) => ({ name: n, id: 1 })),
       },

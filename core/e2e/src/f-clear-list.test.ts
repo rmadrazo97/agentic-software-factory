@@ -1,0 +1,57 @@
+// Scenario (f), plan §15 and invariant 3: a model-access variable of the clear list set in the
+// service's environment refuses every step at preflight, before any sandbox exists. Nothing of
+// the variable reaches a step, a log row or the forge.
+import { CLAUDE_CLEAR_LIST } from '@asf/api';
+import { afterAll, afterEach, describe, expect, it } from 'vitest';
+import { dropTemplates, hasDatabase } from './support/db.js';
+import { itemFailReason, World } from './support/world.js';
+
+const KEY_VALUE = 'sk-ant-api03-E2Eclearlistvalue0123456789abcdefABCDEF';
+
+describe.skipIf(!hasDatabase)('(f) clear-list variable set', () => {
+  let w: World;
+  afterEach(async () => w?.close());
+  afterAll(dropTemplates);
+
+  it('refuses the run at preflight with no sandbox; triage is refused too; nothing leaks', async () => {
+    w = await World.create('f');
+    const { key, runId } = await w.accepted();
+    expect(CLAUDE_CLEAR_LIST).toContain('ANTHROPIC_API_KEY');
+
+    // The owner's shell exports an API key; the service is restarted from it.
+    await w.svc.stop();
+    await w.start({ hostEnv: { PATH: '/usr/bin:/bin', ANTHROPIC_API_KEY: KEY_VALUE, CLAUDE_CODE_USE_BEDROCK: '1' } });
+    const createsBefore = w.sandbox.execs.length;
+    await w.tick();
+    const s = await w.item(key);
+    expect(s.item.state).toBe('failed');
+    expect(s.run).toMatchObject({ id: runId, state: 'failed', reason: 'preflight', prNumber: null });
+    const refused = (await w.events()).filter((e) => e.event === 'run.start_refused').map((e) => e.data);
+    expect(refused).toEqual([{ check: 'preflight', rules: ['clear-list-variable'] }]);
+    // Preflight runs before `create`: no sandbox, no exec, no push.
+    expect(w.sandbox.execs.length).toBe(createsBefore);
+    expect(await w.fakeSandbox.list()).toEqual([]);
+    expect(await w.branches()).toEqual(['main']);
+
+    // Triage is a step too: it is refused the same way.
+    const other = await w.client.request({ app: w.app, text: 'Another change' });
+    await w.tick();
+    expect((await w.item(other.key)).item.state).toBe('failed');
+    expect(await itemFailReason(w, other.key)).toBe('preflight');
+    expect(w.sandbox.execs.length).toBe(createsBefore);
+
+    const everything = JSON.stringify(await w.events()) + w.log.lines.join('\n');
+    expect(everything).not.toContain(KEY_VALUE);
+    expect(everything).not.toContain('ANTHROPIC_API_KEY');
+
+    // Unset again (restart without it): retry runs.
+    await w.svc.stop();
+    await w.start({ hostEnv: { PATH: '/usr/bin:/bin', HOME: '/nonexistent' } });
+    await w.client.retry({ key });
+    await w.tick();
+    const after = await w.item(key);
+    expect(after.run).toMatchObject({ state: 'waiting', waitKind: 'ci' });
+    const build = w.sandbox.of('build-or-fix').at(-1);
+    expect(Object.keys(build?.env ?? {}).some((k) => (CLAUDE_CLEAR_LIST as readonly string[]).includes(k))).toBe(false);
+  }, 60_000);
+});

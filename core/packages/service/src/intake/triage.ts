@@ -7,6 +7,7 @@ import {
   DRAFT_BRIEF_EXPIRY_DAYS,
   type DraftBrief,
   DraftBriefSchema,
+  isUnsafeForTerminal,
   type Mask,
   type RunReason,
   StoreConflictError,
@@ -36,7 +37,21 @@ export function triageOutcome(r: Pick<RunStepResult, 'result' | 'timedOut' | 'ki
   // Mask every string, then check the shape again: masking can lengthen a field past its cap.
   const masked = DraftBriefSchema.safeParse(maskBrief(first.data, mask));
   if (!masked.success) return { kind: 'failed', reason: 'harness' };
+  // Review M3: the brief is shown on the owner's terminal and in Slack; a control, bidi or
+  // invisible character (an OSC-52 clipboard write, a Trojan Source reorder) fails the item,
+  // whether the model wrote it or masking left it.
+  const raw = [...briefStrings(first.data), ...briefStrings(masked.data)];
+  if (raw.some(hasUnsafeChar)) return { kind: 'failed', reason: 'hidden-text' };
   return { kind: 'draft', body: masked.data, sha256: briefSha256(masked.data) };
+}
+
+function briefStrings(b: DraftBrief): string[] {
+  return [b.title, b.intent, ...b.acceptance, ...b.questions];
+}
+
+function hasUnsafeChar(s: string): boolean {
+  for (const ch of s) if (isUnsafeForTerminal(ch.codePointAt(0) ?? 0)) return true;
+  return false;
 }
 
 function maskBrief(b: DraftBrief, mask: Mask): DraftBrief {

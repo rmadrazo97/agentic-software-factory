@@ -1,5 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import { deriveSessionToken, generateRunToken, hashRunToken, tokenKind, verifySessionToken } from './tokens.js';
+import {
+  deriveSessionToken,
+  generateRunToken,
+  hashRunToken,
+  SESSION_TOKEN_MAX_MS,
+  tokenKind,
+  verifySessionToken,
+} from './tokens.js';
 
 const apiToken = 'k'.repeat(48);
 const now = new Date('2026-11-30T12:00:00Z');
@@ -34,5 +41,14 @@ describe('session tokens', () => {
     expect(() =>
       deriveSessionToken({ apiToken, key: 'ASF-7', expiresAt: new Date(now.getTime() + 25 * 3600_000), now }),
     ).toThrow();
+  });
+
+  it('caps a session token at 8 hours (review m6)', () => {
+    expect(SESSION_TOKEN_MAX_MS).toBe(8 * 3600_000);
+    expect(() =>
+      deriveSessionToken({ apiToken, key: 'ASF-7', expiresAt: new Date(now.getTime() + 9 * 3600_000), now }),
+    ).toThrow();
+    const t = deriveSessionToken({ apiToken, key: 'ASF-7', expiresAt: new Date(now.getTime() + 8 * 3600_000), now });
+    expect(verifySessionToken(t, { apiToken, now })).toMatchObject({ ok: true });
   });
 });

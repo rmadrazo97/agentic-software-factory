@@ -134,11 +134,7 @@ export class ScriptedSteps implements StepExecutor {
       },
       'service',
     );
-    // As WP-12's executor does: the step's wall time and turns count against the run.
-    if (i.runId) {
-      const run = await this.store.getRun(i.runId);
-      if (run) await this.store.updateRun(run.id, { wallMs: run.wallMs + wallMs, turns: run.turns + result.turns });
-    }
+    // `finishStep` adds the step's wall time and turns to the run, as for WP-12's executor.
     return {
       stepId: step.id,
       result,
@@ -346,7 +342,13 @@ export async function waitingRun(h: Harness): Promise<{ run: Run; item: WorkItem
   });
   const pr = await h.forge.openOrUpdatePR(h.repo, { branch, title: BRIEF.title, body: 'brief' });
   await store.updateRun(queued.id, { headSha: head, prNumber: pr.number, wallMs: 5 * 60_000 });
-  const run = await store.moveRun(queued.id, { from: 'running', to: 'waiting', waitKind: 'ci', actor: 'service' });
+  const run = await store.moveRun(queued.id, {
+    from: 'running',
+    to: 'waiting',
+    waitKind: 'ci',
+    expiresAt: new Date(h.clock.now().getTime() + 14 * 24 * 60 * 60 * 1000),
+    actor: 'service',
+  });
   return { run, item: (await store.getWorkItem(item.id)) as WorkItem, pr };
 }
 

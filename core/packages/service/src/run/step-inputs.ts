@@ -2,7 +2,14 @@
 // in memory against the SHA-256 of its run token for exactly as long as the executor runs the
 // step, and is served only while the step row is `running`: never written to argv, env, a file
 // or the database. A session input is the item's accepted brief, read from the store.
-import { ACCEPTABLE_ROUTES, type SessionInput, type StepInput, type StepInputSource, type Store } from '@asf/api';
+import {
+  ACCEPTABLE_ROUTES,
+  type SessionInput,
+  type StepInput,
+  type StepInputSource,
+  type Store,
+  TERMINAL_ITEM_STATES,
+} from '@asf/api';
 
 export type RunStepInput = Exclude<StepInput, SessionInput>;
 
@@ -32,7 +39,8 @@ export class StepInputs implements StepInputSource {
   async forSession(key: string): Promise<SessionInput | null> {
     const store = this.store();
     const item = await store.getWorkItemByKey(key);
-    if (!item) return null;
+    // Review m6: a merged, failed or cancelled item revokes every session token for it.
+    if (!item || TERMINAL_ITEM_STATES.includes(item.state)) return null;
     const brief = await store.getAcceptedBrief(item.id);
     if (!brief || !ACCEPTABLE_ROUTES.includes(brief.body.route)) return null;
     return {

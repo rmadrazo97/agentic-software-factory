@@ -51,6 +51,13 @@ describe('createAdapters', () => {
     expect(a.apiToken).toBeUndefined();
   });
 
+  it('without an identity client every user session is refused before any call (review M1)', async () => {
+    const a = await createAdapters(config(keyPath), { mirrorRoot: join(dir, 'mirrors') });
+    await expect(a.forge.verifyUserSession('ghu_ownerDeviceFlowToken0001')).rejects.toMatchObject({
+      code: 'bad-token',
+    });
+  });
+
   it('refuses an App key file wider than 0600', async () => {
     const wide = join(dir, 'wide.pem');
     await writeFile(wide, 'not a key');

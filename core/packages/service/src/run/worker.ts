@@ -1,10 +1,12 @@
 // The run worker (plan §12 "queued" → "running" → "waiting (ci)"). Each tick: unless paused or a
 // step is live, claim the oldest queued run (`FOR UPDATE SKIP LOCKED`), run the start checks,
-// move it to `running`, run its build step, publish through WP-13, and move it on. A refused
-// run stays queued (claim released) unless it can never pass; `run.start_refused` is logged
-// once per run and refusal, not on every tick.
+// move it to `running` (refused if a pause landed meanwhile), run its build step, publish
+// through WP-13 (unless a kill landed meanwhile), and move it on. A refused run stays queued
+// (claim released) unless it can never pass; `run.start_refused` is logged once per run and
+// refusal, not on every tick. A step row left `running` by a failed end is reaped first.
 import {
   type BuildInput,
+  CI_WAIT_EXPIRY_DAYS,
   type Run,
   type StartCheck,
   type StepReport,
@@ -12,8 +14,9 @@ import {
   StoreConflictError,
   type WorkItem,
 } from '@asf/api';
-import { type ServiceContext, StartRefused } from '../context.js';
+import { type ServiceContext, StartRefused, StepPaused } from '../context.js';
 import { runStartChecks } from './checks.js';
+import type { Executor } from './executor.js';
 import { remainingBudgetMs } from './limits.js';
 import { failRun, publishRefusalReason } from './outcome.js';
 
@@ -29,14 +32,20 @@ export interface WorkerOptions {
   detach?: boolean;
 }
 
-/** Checks that refuse every queued run alike: no point claiming the next one this tick. */
+/**
+ * Checks that refuse every queued run alike: no point claiming the next one this tick. Never a
+ * check that depends on the run itself (its model, its app), or one run would block the queue.
+ * `lane-full` is here because v0.1 has one request lane, which every queued run is on.
+ */
 const GLOBAL_CHECKS: readonly StartCheck[] = [
   'paused',
   'extra-usage-unconfirmed',
   'daily-cap',
   'limits-over-ceiling',
-  'model-not-allowed',
+  'lane-full',
 ];
+
+const DAY_MS = 24 * 60 * 60 * 1000;
 
 export class Worker {
   private inFlight: Promise<void> | null = null;
@@ -47,6 +56,7 @@ export class Worker {
 
   constructor(
     private readonly ctx: () => ServiceContext,
+    private readonly steps: Pick<Executor, 'reapOrphanStep'>,
     opts: WorkerOptions = {},
   ) {
     this.leaseMs = opts.leaseMs ?? 5 * 60_000;
@@ -76,7 +86,8 @@ export class Worker {
     const ctx = this.ctx();
     if ((await ctx.store.getFactoryState()).paused) return;
     if (!ctx.factory.current()) return;
-    if (await ctx.store.getRunningStep()) return;
+    // A live step holds the slot; a `running` row nobody owns is ended here, not waited on (M5).
+    if (!(await this.steps.reapOrphanStep())) return;
 
     const refused: Run[] = [];
     let chosen: {
@@ -138,15 +149,21 @@ export class Worker {
     const ctx = this.ctx();
     let run: Run;
     try {
+      // Invariant 16 (M1): the move reads the pause flag under a share lock, so a pause (or a
+      // `kill --all`) during the start checks leaves the run queued.
       run = await ctx.store.moveRun(claimed.id, {
         from: 'queued',
         to: 'running',
         actor: 'service',
+        unlessPaused: true,
         item: { from: 'queued', to: 'running' },
       });
     } catch (err) {
-      // Killed between the claim and here.
-      if (err instanceof StoreConflictError) return;
+      // Paused, or killed, between the claim and here.
+      if (err instanceof StoreConflictError) {
+        await ctx.store.releaseClaim(claimed.id, ctx.config.workerId).catch(() => undefined);
+        return;
+      }
       throw err;
     }
 
@@ -181,6 +198,12 @@ export class Worker {
         budgetMs,
       });
     } catch (err) {
+      if (err instanceof StepPaused) {
+        // Paused after the run turned `running` but before its step began: nothing ran. A
+        // `kill --all` has cancelled it already; a plain pause ends it as a restart would.
+        await failRun(ctx, run.id, 'interrupted');
+        return;
+      }
       if (err instanceof StartRefused) {
         await this.logRefusal(run, err.check, err.rules);
         await failRun(ctx, run.id, err.check === 'sandbox-refused' ? 'sandbox' : 'preflight');
@@ -197,7 +220,7 @@ export class Worker {
     if (res.timedOut) {
       // §7, §12: at the limit, publish what exists, then fail with `limit`.
       let reason: 'limit' | ReturnType<typeof publishRefusalReason> = 'limit';
-      if (res.worktree) {
+      if (res.worktree && (await this.stillRunning(run.id))) {
         const pub = await this.publish(run.id, res.stepId, res.worktree);
         if (pub?.kind === 'refused') reason = publishRefusalReason(pub.check);
       }
@@ -214,6 +237,8 @@ export class Worker {
       await failRun(ctx, run.id, 'sandbox');
       return;
     }
+    // A kill that landed after the step ended: nothing is pushed for a cancelled run (m1).
+    if (!(await this.stillRunning(run.id))) return;
     // The validated claim goes into the PR body (§6 "Agent's claim (not verified)"); WP-13 masks it.
     const pub = await this.publish(run.id, res.stepId, res.worktree, report.data);
     if (!pub) {
@@ -230,10 +255,21 @@ export class Worker {
       return;
     }
     try {
-      await ctx.store.moveRun(run.id, { from: 'running', to: 'waiting', waitKind: 'ci', actor: 'service' });
+      await ctx.store.moveRun(run.id, {
+        from: 'running',
+        to: 'waiting',
+        waitKind: 'ci',
+        expiresAt: new Date(ctx.clock.now().getTime() + CI_WAIT_EXPIRY_DAYS * DAY_MS),
+        actor: 'service',
+      });
     } catch (err) {
       if (!(err instanceof StoreConflictError)) throw err;
     }
+  }
+
+  /** Re-read right before a publish: a run a kill cancelled meanwhile publishes nothing. */
+  private async stillRunning(runId: string): Promise<boolean> {
+    return (await this.ctx().store.getRun(runId))?.state === 'running';
   }
 
   /** Publishes through WP-13. Null when publishing threw (the run fails; nothing half-done is assumed). */

@@ -13,7 +13,7 @@
 import type { Actor, LogEntryInput, RunLogEntry } from './events.js';
 import type { Repo } from './ids.js';
 import type { AppCheck, Brief, FactoryState, NewRun, Run, RunStep, StepEnd, WorkItem } from './records.js';
-import type { ItemState, RunReason, RunState, RunTextKind, Tier, WaitKind } from './states.js';
+import type { ItemState, Lane, RunReason, RunState, RunTextKind, Tier, WaitKind } from './states.js';
 import type { DraftBrief, StepKind } from './steps.js';
 
 /** Thrown when an expected state, version or lock does not hold. Nothing was written. */
@@ -44,11 +44,17 @@ export interface RunMove {
   reason?: RunReason | null;
   /**
    * `runs.expires_at` after the move, written in the same transaction. Required when `to` is
-   * `waiting` with `waitKind: 'review'` (§8: the review wait expires after
-   * `REVIEW_WAIT_EXPIRY_DAYS`); optional otherwise. Omitted or null clears it, so a claim lease
-   * never reads as a review deadline.
+   * `waiting` (§8: the review wait expires after `REVIEW_WAIT_EXPIRY_DAYS`, the CI wait after
+   * `CI_WAIT_EXPIRY_DAYS`, so no wait holds a lane slot forever); optional otherwise. Omitted or
+   * null clears it, so a claim lease never reads as a wait deadline.
    */
   expiresAt?: Date | null;
+  /**
+   * Refuse the move (StoreConflictError 'state', nothing written) when the factory is paused.
+   * The flag is read under a share lock on `factory_state`, so a concurrent `setPaused` commits
+   * either before the move (refused) or after it (the run is already live when pause looks).
+   */
+  unlessPaused?: boolean;
   actor: Actor;
   /**
    * Also move the run's item, in the same transaction (e.g. run `failed` → item `failed`).
@@ -139,15 +145,23 @@ export interface StoreQueries {
   claimNextRun(i: { workerId: string; now: Date; leaseMs: number }): Promise<Run | null>;
   /** Clears the claim (start checks failed; the run stays queued). No-op if another worker holds it. */
   releaseClaim(runId: string, workerId: string): Promise<void>;
+  /** Start-up: clears every claim `workerId` holds on a `queued` run (a restart reclaims at once). */
+  releaseClaims(workerId: string): Promise<number>;
   moveRun(id: string, m: RunMove): Promise<Run>;
+  /** The run, read with a row lock (`FOR UPDATE`) held to the end of the caller's `tx`. */
+  lockRun(id: string): Promise<Run | null>;
   updateRun(id: string, patch: RunPatch): Promise<Run>;
   /** Runs whose first step started at or after `since` (the daily run cap). */
   countRunsStartedSince(since: Date): Promise<number>;
-  /** Runs of an app with a pull request and state `running` or `waiting` (lane `maxOpenPRs`). */
-  countOpenRunPrs(app: string): Promise<number>;
   /**
-   * Start-up recovery: every `running` step becomes `failed`, every `running` run becomes
-   * `failed (interrupted)` and its item `failed`. Returns the runs moved.
+   * Runs of a lane, any app, with a pull request and state `running` or `waiting` (lane
+   * `maxOpenPRs`). Pull requests left open by ended runs are counted from the forge by the caller.
+   */
+  countOpenRunPrs(lane: Lane): Promise<number>;
+  /**
+   * Start-up recovery: every `running` step becomes `failed` (its wall time since start added to
+   * its run), every `running` run becomes `failed (interrupted)` and its item `failed`. Returns
+   * the runs moved.
    */
   failInterrupted(actor: Actor): Promise<Run[]>;
 
@@ -160,8 +174,16 @@ export interface StoreQueries {
     mcpTokenHash: string | null;
     actor: Actor;
   }): Promise<RunStep>;
-  /** Ends a step; logs `step.ended` with the same facts. Refuses a step that is not `running`. */
+  /**
+   * Ends a step; logs `step.ended` with the same facts and adds `wallMs` and `turns` to its run,
+   * all in one transaction. Refuses a step that is not `running`.
+   */
   finishStep(id: string, end: StepEnd, actor: Actor): Promise<RunStep>;
+  /**
+   * Ends a `running` step whose executor is gone (its end was never recorded) as `failed`, with
+   * the wall time since it started added to its run. Null when the step is not `running`.
+   */
+  failOrphanStep(id: string, actor: Actor): Promise<RunStep | null>;
   setStepCommit(id: string, commitSha: string): Promise<void>;
   getStep(id: string): Promise<RunStep | null>;
   listSteps(f: { runId?: string; workItemId?: string }): Promise<RunStep[]>;

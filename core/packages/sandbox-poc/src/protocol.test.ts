@@ -1,3 +1,7 @@
+import { spawnSync } from 'node:child_process';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { SANDBOX_CREATE_RULES } from '@asf/seams';
 import { describe, expect, it } from 'vitest';
 import { sshChannel } from './channel.js';
@@ -142,6 +146,22 @@ describe('sshChannel', () => {
       '-o',
       'PermitLocalCommand=no',
       '-o',
+      'ControlMaster=no',
+      '-o',
+      'ControlPath=none',
+      '-o',
+      'ControlPersist=no',
+      '-o',
+      'ProxyCommand=none',
+      '-o',
+      'ProxyJump=none',
+      '-o',
+      'Tunnel=no',
+      '-o',
+      'StrictHostKeyChecking=yes',
+      '-o',
+      'UpdateHostKeys=no',
+      '-o',
       'ConnectTimeout=15',
       '-o',
       'ServerAliveInterval=15',
@@ -162,6 +182,31 @@ describe('sshChannel', () => {
     expect(ch.execPrefix).not.toContain('ClearAllForwardings=yes');
     expect(sshChannel({ target: 'a@b' }).execPrefix).toBeUndefined();
   });
+  it.skipIf(spawnSync('ssh', ['-V']).error !== undefined)(
+    "a Host * block in the owner's ssh config cannot add sharing, a proxy or lax host keys (isolation review, finding 8)",
+    async () => {
+      const dir = await mkdtemp(join(tmpdir(), 'asf-sshcfg-'));
+      try {
+        const cfg = join(dir, 'config');
+        await writeFile(
+          cfg,
+          'Host *\n  ControlMaster auto\n  ControlPath /tmp/asf-mux-%r\n  ControlPersist yes\n  ProxyCommand nc %h %p\n  StrictHostKeyChecking no\n',
+        );
+        const ch = sshChannel({ target: 'asf-ctl@vm', configFile: cfg, mcpPort: 7462 });
+        for (const argv of [ch.prefix, ch.execPrefix ?? []]) {
+          const out = spawnSync(argv[0] as string, ['-G', ...argv.slice(1)], { encoding: 'utf8' });
+          expect(out.status).toBe(0);
+          const conf = out.stdout.toLowerCase();
+          expect(conf).toContain('controlmaster false');
+          expect(conf).toContain('stricthostkeychecking true');
+          expect(conf).not.toMatch(/^controlpath /m);
+          expect(conf).not.toMatch(/^proxycommand /m);
+        }
+      } finally {
+        await rm(dir, { recursive: true, force: true });
+      }
+    },
+  );
   it('refuses a target or port that could read as an option', () => {
     expect(() => sshChannel({ target: '-oProxyCommand=x' })).toThrow();
     expect(() => sshChannel({ target: 'a@b', mcpPort: 0 })).toThrow();

@@ -15,7 +15,6 @@ import {
   hashRunToken,
   MCP_PATH,
   matchAny,
-  type Run,
   type StepEnd,
   StoreConflictError,
   stepOutputJsonSchema,
@@ -38,6 +37,7 @@ import {
   type ServiceContext,
   StartRefused,
   type StepExecutor,
+  StepPaused,
 } from '../context.js';
 import { runnerModelId, stepMaxTurns } from './limits.js';
 import type { LiveEntry, LiveSteps } from './live.js';
@@ -51,6 +51,8 @@ export interface ExecutorOptions {
   backstopGraceMs?: number;
   /** Monotonic milliseconds for wall time (default `performance.now`). Dates come from `ctx.clock`. */
   monotonicMs?: () => number;
+  /** Waits before each retry of a failed `finishStep` (default 100 ms, 500 ms, 2 s). */
+  finishRetryMs?: readonly number[];
 }
 
 /** Internal: the step was killed; unwinds to the killed outcome. */
@@ -62,6 +64,7 @@ const RULE_RE = /^[a-z0-9-]{1,64}$/;
 export class Executor implements StepExecutor {
   private readonly graceMs: number;
   private readonly mono: () => number;
+  private readonly finishRetryMs: readonly number[];
 
   constructor(
     private readonly ctx: () => ServiceContext,
@@ -71,6 +74,37 @@ export class Executor implements StepExecutor {
   ) {
     this.graceMs = opts.backstopGraceMs ?? 30_000;
     this.mono = opts.monotonicMs ?? (() => performance.now());
+    this.finishRetryMs = opts.finishRetryMs ?? [100, 500, 2000];
+  }
+
+  /**
+   * Ends a `running` step that no executor owns any more (its end was never recorded, M5), so it
+   * cannot wedge the queue. Takes the sandbox slot without waiting: a holder elsewhere means a
+   * step may be live there. True when no step is running afterwards.
+   */
+  async reapOrphanStep(): Promise<boolean> {
+    const store = this.ctx().store;
+    if (!(await store.getRunningStep())) return true;
+    // A step of this process is live, or about to take the slot: never touch it.
+    if (this.live.all().length > 0) return false;
+    const slot = await store.withSandboxSlot(
+      async () => {
+        await this.reapInSlot(null);
+        return (await store.getRunningStep()) === null;
+      },
+      { wait: false },
+    );
+    return slot.acquired && slot.value;
+  }
+
+  /** Inside the slot: a `running` step other than a live one of this process is an orphan. */
+  private async reapInSlot(own: LiveEntry | null): Promise<void> {
+    const ctx = this.ctx();
+    const running = await ctx.store.getRunningStep();
+    if (!running) return;
+    if (this.live.all().some((e) => e !== own && e.stepId === running.id)) return;
+    await ctx.store.failOrphanStep(running.id, 'service');
+    ctx.log.error('run.orphan_step_failed', { stepId: running.id, runId: running.runId });
   }
 
   async runStep(i: RunStepRequest): Promise<RunStepResult> {
@@ -98,6 +132,13 @@ export class Executor implements StepExecutor {
     if (i.runId && !run) throw new StoreConflictError('not-found', 'run not found');
     const modelId = run ? run.modelId : runnerModelId(config);
     if (!modelId) throw new StartRefused('preflight', ['model-not-allowed']);
+
+    // Invariant 16 (M1): a pause that landed after the caller's own check stops a run's step
+    // here. The entry was registered before this read and `pauseAll` sets the flag before it
+    // scans the live entries, so a `kill --all` either sees this entry or this read sees the flag.
+    if (i.runId !== undefined && (await ctx.store.getFactoryState()).paused) throw new StepPaused();
+    // We hold the slot: a `running` step row no live executor owns is left from a failed end.
+    await this.reapInSlot(entry);
 
     const token = i.kind === 'triage' ? null : generateRunToken();
     const tokenHash = token ? hashRunToken(token) : null;
@@ -221,7 +262,7 @@ export class Executor implements StepExecutor {
         errorCode: outcome === 'done' ? (result.errorCode ?? null) : null,
         wallMs,
       };
-      await this.endStep(step.id, end, run, i, entry, modelId, handle);
+      await this.endStep(step.id, end, i, entry, modelId, handle);
     }
     return {
       stepId: step.id,
@@ -290,7 +331,6 @@ export class Executor implements StepExecutor {
   private async endStep(
     stepId: string,
     end: StepEnd,
-    run: Run | null,
     i: RunStepRequest,
     entry: LiveEntry,
     modelId: string,
@@ -298,18 +338,20 @@ export class Executor implements StepExecutor {
   ): Promise<void> {
     const ctx = this.ctx();
     const endedAt = ctx.clock.now();
-    try {
-      await ctx.store.finishStep(stepId, end, 'service');
-    } catch {
-      ctx.log.error('run.finish_step_failed', { stepId });
-    }
-    if (run) {
+    // One transaction ends the step and adds its wall time and turns to the run (m6). A
+    // transient failure is retried; if every try fails, the next slot holder or worker tick
+    // ends the orphaned row (M5) and recovers the wall time from its start.
+    for (let attempt = 0; ; attempt += 1) {
       try {
-        const now = await ctx.store.getRun(run.id);
-        if (now)
-          await ctx.store.updateRun(run.id, { wallMs: now.wallMs + end.wallMs, turns: now.turns + (end.turns ?? 0) });
-      } catch {
-        ctx.log.error('run.update_wall_failed', { runId: run.id });
+        await ctx.store.finishStep(stepId, end, 'service');
+        break;
+      } catch (err) {
+        const wait = this.finishRetryMs[attempt];
+        if (err instanceof StoreConflictError || wait === undefined) {
+          ctx.log.error('run.finish_step_failed', { stepId, attempts: attempt + 1 });
+          break;
+        }
+        await new Promise((r) => setTimeout(r, wait));
       }
     }
     ctx.telemetry.step({

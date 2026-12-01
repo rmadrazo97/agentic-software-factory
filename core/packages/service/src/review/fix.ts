@@ -22,14 +22,14 @@ import { type Check, fixAllowed } from './rules.js';
 import {
   briefInput,
   budgetLeftMs,
-  DAY_MS,
+  ciWaitExpiry,
   errorName,
   failRun,
   publishReason,
+  runIs,
   runRow,
   runStep,
   SERVICE,
-  TEXT_EXPIRY_DAYS,
 } from './steps.js';
 
 export interface FixRequest {
@@ -66,11 +66,8 @@ export async function startFix(ctx: ServiceContext, f: FixRequest): Promise<void
   const brief = await ctx.store.getBrief(run.briefId);
   if (!brief || !run.headSha) return endWith('harness');
 
-  const now = ctx.clock.now();
+  // The masked review text reaches the agent only through `get_step_input` (held in memory).
   const reviewText = f.review ? cut(mask(f.review.body), STEP_LIMITS.reviewText) : undefined;
-  if (reviewText !== undefined) {
-    await ctx.store.putText('review_text', reviewText, new Date(now.getTime() + TEXT_EXPIRY_DAYS * DAY_MS));
-  }
   const input: FixInput = FixInputSchema.parse({
     kind: 'fix',
     key: f.item.key,
@@ -87,13 +84,17 @@ export async function startFix(ctx: ServiceContext, f: FixRequest): Promise<void
     await ctx.store.tx(async (q) => {
       // The review that asked for this fix is recorded with it, so it is acted on exactly once.
       for (const row of seen) await q.appendLog(row);
+      // Invariant 16 (M1): refused, and nothing recorded, when a pause landed after our check.
       await q.moveRun(run.id, {
         from: 'waiting',
         to: 'running',
+        unlessPaused: true,
         actor: SERVICE,
         ...(f.item.state === 'in_review' ? { item: { from: 'in_review' as const, to: 'running' as const } } : {}),
       });
-      await q.updateRun(run.id, { fixSteps });
+      // The tier judged the head this fix replaces; verify chooses it again for the new head
+      // (as `headMoved` does), so no view shows an unverified head with the old tier.
+      await q.updateRun(run.id, { fixSteps, tier: null });
       await q.appendLog({
         ...runRow(run),
         event: 'fix.started',
@@ -115,6 +116,8 @@ export async function startFix(ctx: ServiceContext, f: FixRequest): Promise<void
     checkout: { repo: f.repo, commit: run.headSha },
     budgetMs,
   });
+  // Paused after the run turned `running`, before the step began: nothing ran (as the worker does).
+  if (outcome.kind === 'paused') return failRun(ctx, run.id, 'interrupted');
   if (outcome.kind === 'refused') return failRun(ctx, run.id, outcome.reason);
   const { result } = outcome;
   // A kill cancelled the run and ended the step: nothing is published (as the worker does).
@@ -122,6 +125,8 @@ export async function startFix(ctx: ServiceContext, f: FixRequest): Promise<void
   // `report`: the fix's validated claim for the PR body (null after a timeout); WP-13 masks it.
   const publish = async (report: StepReport | null) => {
     if (!result.worktree) return null;
+    // A kill after the step ended: nothing is pushed for a cancelled run (m1).
+    if (!(await runIs(ctx, run.id, 'running'))) return 'ended' as const;
     try {
       return await ctx.publisher.publishStep(run.id, result.stepId, result.worktree, { report });
     } catch (err) {
@@ -132,17 +137,18 @@ export async function startFix(ctx: ServiceContext, f: FixRequest): Promise<void
   if (result.timedOut) {
     // §7, §12: at the limit, publish what exists, then fail with `limit` (or the publish refusal).
     const p = await publish(null);
+    if (p === 'ended') return;
     return failRun(ctx, run.id, p?.kind === 'refused' ? publishReason(p.check) : 'limit');
   }
   const report = result.result.ok ? StepReportSchema.safeParse(result.result.structured) : null;
   if (!report?.success) return failRun(ctx, run.id, 'harness');
   const p = await publish(report.data);
+  if (p === 'ended') return;
   if (!p) return failRun(ctx, run.id, 'sandbox');
   if (p.kind === 'refused') return failRun(ctx, run.id, publishReason(p.check));
   // `unchanged`: the fix changed nothing. It still counts; CI and verify read the same head again.
 
   const summary = mask(report.data.summary);
-  await ctx.store.putText('report', summary, new Date(now.getTime() + TEXT_EXPIRY_DAYS * DAY_MS));
   const tests = report.data.testsRun.map(
     (t) => `- ${t.passed ? 'passed' : 'failed'}: \`${inline(t.command, 300).replace(/`/g, "'")}\``,
   );
@@ -160,7 +166,13 @@ export async function startFix(ctx: ServiceContext, f: FixRequest): Promise<void
     .catch(() => ctx.log.warn('review.comment_failed', { runId: run.id }));
 
   try {
-    await ctx.store.moveRun(run.id, { from: 'running', to: 'waiting', waitKind: 'ci', actor: SERVICE });
+    await ctx.store.moveRun(run.id, {
+      from: 'running',
+      to: 'waiting',
+      waitKind: 'ci',
+      expiresAt: ciWaitExpiry(ctx.clock.now()),
+      actor: SERVICE,
+    });
   } catch (err) {
     if (!(err instanceof StoreConflictError)) throw err;
   }

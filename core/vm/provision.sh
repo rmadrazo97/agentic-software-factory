@@ -67,7 +67,7 @@ pubkey=$(head -n 1 "$SRC/asf-ctl.pub")
 
 # ---- packages ----
 need=()
-for p in nftables git sudo openssh-server tar util-linux nodejs npm; do
+for p in nftables git sudo openssh-server tar util-linux nodejs npm jq; do
   dpkg-query -W -f='${Status}' "$p" 2>/dev/null | grep -q 'install ok installed' || need+=("$p")
 done
 if [ "${#need[@]}" -gt 0 ]; then
@@ -100,6 +100,45 @@ grep -qx "$RUN_USER" /etc/cron.deny || echo "$RUN_USER" >>/etc/cron.deny
 loginctl disable-linger "$RUN_USER" >/dev/null 2>&1 || true
 rm -f "/var/lib/systemd/linger/$RUN_USER"
 if command -v crontab >/dev/null 2>&1; then crontab -r -u "$RUN_USER" >/dev/null 2>&1 || true; fi
+
+# ---- kernel: root never acts on a link the run user made ----
+# The runner keeps the login files across steps. Without these settings, a hard link from the
+# home to a root file, or a symlink planted in /tmp, would make root act on a file the run user
+# names. The runner refuses to run unless both are 1.
+cat >/etc/sysctl.d/60-asf.conf <<'EOF'
+# Written by vm/provision.sh (plan §3). asf-runner refuses to run without these.
+fs.protected_hardlinks = 1
+fs.protected_symlinks = 1
+EOF
+chmod 0644 /etc/sysctl.d/60-asf.conf
+sysctl -q -p /etc/sysctl.d/60-asf.conf >/dev/null || die "cannot set fs.protected_hardlinks and fs.protected_symlinks"
+for s in protected_hardlinks protected_symlinks; do
+  [ "$(cat "/proc/sys/fs/$s")" = 1 ] || die "fs.$s is not 1"
+done
+
+# ---- host data: nothing of the host user's for the run user to read ----
+# Lima mounts its cidata ISO (host user name, uid, home path) at /mnt/lima-cidata and reads it
+# at boot. A oneshot unit unmounts it once boot is done; the runner's create refuses while it
+# is readable (spike S0 confirms Lima keeps working without it).
+cat >/etc/systemd/system/asf-hide-cidata.service <<'EOF'
+[Unit]
+Description=Factory PoC: unmount Lima's cidata once boot is done
+After=cloud-final.service multi-user.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/bin/sh -c 'if mountpoint -q /mnt/lima-cidata; then umount /mnt/lima-cidata; fi'
+
+[Install]
+WantedBy=multi-user.target
+EOF
+systemctl daemon-reload
+systemctl enable asf-hide-cidata.service >/dev/null 2>&1
+systemctl start asf-hide-cidata.service || die "cannot unmount Lima's cidata"
+if grep -Eiq '^[^#]*_proxy=["'"'"']?[a-z0-9+.-]+://[^/@[:space:]]+@' /etc/environment 2>/dev/null; then
+  die "/etc/environment holds a proxy URL with a credential: set propagateProxyEnv: false in vm/lima.yaml"
+fi
 
 # ---- runner, its config and the home skeleton ----
 install -d -m 0755 -o root -g root "$LIB" /etc/asf

@@ -1,15 +1,17 @@
-// The real GitHub device flow (App with "Device flow" ticked and token expiry on). Only the
-// access token and its expiry leave this function; the refresh token is dropped here.
+// The real GitHub device flow, run against the identity-only client (review M1): a GitHub App with
+// no permissions ("Device flow" ticked, token expiry on), or an OAuth App asked for no scope. Its
+// token proves who signed in and can do nothing else; the factory App's own client is never used
+// here. Only the access token and its expiry leave this function; the refresh token is dropped.
 import { createOAuthDeviceAuth } from '@octokit/auth-oauth-device';
 import type { DeviceFlow } from './deps.js';
 
-export const githubDeviceFlow: DeviceFlow = async ({ clientId, onVerification }) => {
-  const auth = createOAuthDeviceAuth({
-    clientType: 'github-app',
-    clientId,
-    onVerification: (v) =>
-      onVerification({ verificationUri: v.verification_uri, userCode: v.user_code, expiresInSeconds: v.expires_in }),
-  });
+export const githubDeviceFlow: DeviceFlow = async ({ clientId, kind, onVerification }) => {
+  const shown = (v: { verification_uri: string; user_code: string; expires_in: number }) =>
+    onVerification({ verificationUri: v.verification_uri, userCode: v.user_code, expiresInSeconds: v.expires_in });
+  const auth =
+    kind === 'oauth-app'
+      ? createOAuthDeviceAuth({ clientType: 'oauth-app', clientId, scopes: [], onVerification: shown })
+      : createOAuthDeviceAuth({ clientType: 'github-app', clientId, onVerification: shown });
   const a = await auth({ type: 'oauth' });
   const expiresAt = 'expiresAt' in a && typeof a.expiresAt === 'string' ? new Date(a.expiresAt) : null;
   return { token: a.token, expiresAt };

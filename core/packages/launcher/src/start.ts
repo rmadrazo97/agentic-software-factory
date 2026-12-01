@@ -12,6 +12,7 @@ import {
   MCP_PATH,
   type RunState,
   SESSION_TOKEN_MAX_MS,
+  terminalLine,
   WorkItemKeySchema,
 } from '@asf/api';
 import { childEnv, claudeArgs, resolveAgentBinary, runInteractive, writeSessionFiles } from './claude.js';
@@ -105,7 +106,7 @@ async function run(opts: StartOptions, deps: StartDeps): Promise<StartOutcome> {
   const key = opts.key;
   const mcpUrl = checkMcpUrl(deps.mcpUrl ?? defaultMcpUrl());
   const ttl = deps.sessionTtlMs ?? DEFAULT_SESSION_TTL_MS;
-  if (!(ttl > 0 && ttl <= SESSION_TOKEN_MAX_MS)) throw new RangeError('session token lifetime must be within 24 hours');
+  if (!(ttl > 0 && ttl <= SESSION_TOKEN_MAX_MS)) throw new RangeError('session token lifetime must be within 8 hours');
   if (deps.kitText.trim() === '') throw new RangeError('kit start text is empty');
 
   const item = await readItem(deps, key);
@@ -126,9 +127,12 @@ async function run(opts: StartOptions, deps: StartDeps): Promise<StartOutcome> {
 
   const wt = await prepareWorktree({ git: makeGit(deps.env), cwd: deps.cwd, repo: app.repo, key, out });
 
-  out(`${key} · ${item.brief?.title ?? ''}`);
-  out(`${wt.created ? 'Created' : 'Reusing'} worktree ${wt.path} on ${wt.branch} (from ${wt.defaultBranch})`);
-  if (item.run?.branch) out(`Run branch ${item.run.branch} is not opened: ${TAKEOVER_NOTE}.`);
+  // The title is model output from untrusted request text: escape it before the terminal (review M3).
+  out(`${key} · ${terminalLine(item.brief?.title ?? '')}`);
+  out(
+    `${wt.created ? 'Created' : 'Reusing'} worktree ${terminalLine(wt.path)} on ${terminalLine(wt.branch)} (from ${terminalLine(wt.defaultBranch)})`,
+  );
+  if (item.run?.branch) out(`Run branch ${terminalLine(item.run.branch)} is not opened: ${TAKEOVER_NOTE}.`);
   const count = await openSessionCount(deps);
   const lane = config.lanes?.attended?.maxOpenPRs;
   const laneText = lane === undefined ? '' : ` (session lane maxOpenPRs: ${lane}, applied at review from v0.2)`;

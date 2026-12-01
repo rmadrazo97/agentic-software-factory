@@ -4,7 +4,9 @@ export { FACTORY_PREFIX, isFactoryBranch, isValidBranchName } from './names.js';
 export {
   DEFAULT_API_BASE_URL,
   DEFAULT_GIT_BASE_URL,
-  DEFAULT_USER_TOKEN_PREFIXES,
   GIT_ENV_ALLOWED,
   type GitHubForgeOptions,
+  IDENTITY_TOKEN_PREFIX,
+  type IdentityClient,
+  type IdentityClientKind,
 } from './options.js';

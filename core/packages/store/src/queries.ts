@@ -30,10 +30,12 @@ export function bindQueries(db: Db): StoreQueries {
     listRuns: (f) => runs.listRuns(db, f),
     claimNextRun: (i) => runs.claimNextRun(db, i),
     releaseClaim: (runId, workerId) => runs.releaseClaim(db, runId, workerId),
+    releaseClaims: (workerId) => runs.releaseClaims(db, workerId),
     moveRun: (id, m) => db.atomic((t) => runs.moveRunIn(t, id, m)),
+    lockRun: (id) => runs.lockRunRow(db, id),
     updateRun: (id, patch) => runs.updateRun(db, id, patch),
     countRunsStartedSince: (since) => runs.countRunsStartedSince(db, since),
-    countOpenRunPrs: (app) => runs.countOpenRunPrs(db, app),
+    countOpenRunPrs: (lane) => runs.countOpenRunPrs(db, lane),
     failInterrupted: (actor) =>
       db.atomic(async (t) => {
         await steps.failRunningSteps(t, actor);
@@ -42,6 +44,7 @@ export function bindQueries(db: Db): StoreQueries {
 
     startStep: (i) => steps.startStep(db, i),
     finishStep: (id, end, actor) => steps.finishStep(db, id, end, actor),
+    failOrphanStep: (id, actor) => steps.failOrphanStep(db, id, actor),
     setStepCommit: (id, sha) => steps.setStepCommit(db, id, sha),
     getStep: (id) => steps.getStep(db, id),
     listSteps: (f) => steps.listSteps(db, f),

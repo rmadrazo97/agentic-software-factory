@@ -64,8 +64,13 @@ export class Control implements RunControl {
     if (!killLive) return { cancelled: [], killedLiveStep: false };
     const entries = this.live.all();
     const killedLiveStep = await this.endLive(entries);
+    // Live means `running` (§12): a run moved to `running` before the pause whose step has not
+    // registered yet (or has ended and not yet published) is cancelled too (M1). The worker's
+    // start move is ordered against `setPaused`, so no run turns `running` after this read.
+    const runIds = new Set(entries.flatMap((e) => (e.runId ? [e.runId] : [])));
+    for (const r of await store.listRuns({ states: ['running'] })) runIds.add(r.id);
     const cancelled: Run[] = [];
-    for (const runId of new Set(entries.flatMap((e) => (e.runId ? [e.runId] : [])))) {
+    for (const runId of runIds) {
       const run = await this.cancel(runId, 'killed', actor);
       if (run) cancelled.push(run);
     }

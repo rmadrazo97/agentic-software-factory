@@ -6,7 +6,7 @@ import { mkdir } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import type { BranchRules, Forge, ForgeCheckStatus, Pr, Repo, Review } from '@asf/seams';
 import { ForgeError, git, revParse } from '@asf/seams';
-import { AppAuth, type Kit, makeKit } from './auth.js';
+import { AppAuth, type Kit, makeKit, type TokenClass } from './auth.js';
 import { call, githubMessage, statusOf, toForgeError } from './errors.js';
 import { GitTransport } from './git-transport.js';
 import {
@@ -47,8 +47,9 @@ export class GitHubForge implements Forge {
     this.userKit = makeKit({ ...this.o, retries: 0, throttle: false }, null);
   }
 
-  private kit(r: Repo): Kit {
-    return this.auth.repoKit(checkRepo(r));
+  /** Read-only unless the call names a write class (review m5). */
+  private kit(r: Repo, cls: TokenClass = 'read'): Kit {
+    return this.auth.repoKit(checkRepo(r), cls);
   }
 
   private async withLock<T>(key: string, fn: () => Promise<T>): Promise<T> {
@@ -79,7 +80,7 @@ export class GitHubForge implements Forge {
       if (!existsSync(gitDir)) await mkdir(dirname(gitDir), { recursive: true, mode: 0o700 });
       // Re-applied on every call: a mirror's config is never trusted to have kept hooks off.
       await this.transport.initBare(gitDir);
-      await this.transport.fetchHeads(r, gitDir, await this.auth.installationToken(r));
+      await this.transport.fetchHeads(r, gitDir, await this.auth.installationToken(r, 'read'));
       return { gitDir };
     });
   }
@@ -91,7 +92,7 @@ export class GitHubForge implements Forge {
     await this.mirror(r);
     if ((await revParse(gitDir, sha)) === sha) return gitDir;
     const ok = await this.withLock(gitDir, async () =>
-      this.transport.fetchCommit(r, gitDir, sha, await this.auth.installationToken(r)),
+      this.transport.fetchCommit(r, gitDir, sha, await this.auth.installationToken(r, 'read')),
     );
     if (!ok || (await revParse(gitDir, sha)) !== sha) throw new ForgeError('not-found', 'commit not in the mirror');
     return gitDir;
@@ -148,7 +149,7 @@ export class GitHubForge implements Forge {
       const ff = await git(['merge-base', '--is-ancestor', current, sha], { gitDir, check: false });
       if (ff.code !== 0) throw new ForgeError('not-fast-forward', 'not a fast-forward');
     }
-    const outcome = await this.transport.push(r, gitDir, sha, branch, await this.auth.installationToken(r));
+    const outcome = await this.transport.push(r, gitDir, sha, branch, await this.auth.installationToken(r, 'push'));
     switch (outcome) {
       case 'ok':
         return;
@@ -177,7 +178,7 @@ export class GitHubForge implements Forge {
     checkRepo(r);
     if (!isFactoryBranch(i.branch))
       throw new ForgeError('refused-branch', 'the App opens pull requests only from factory/**');
-    const kit = this.kit(r);
+    const kit = this.kit(r, 'pr');
     const title = cut(i.title, TEXT_LIMITS.title);
     const body = cut(i.body, TEXT_LIMITS.body);
     const update = async (n: number): Promise<Pr> => {
@@ -334,7 +335,7 @@ export class GitHubForge implements Forge {
     description: string,
   ): Promise<void> {
     if (!isSha(sha)) throw new ForgeError('not-found', 'not a commit SHA');
-    const kit = this.kit(r);
+    const kit = this.kit(r, 'status');
     await call('POST status', () =>
       kit.rest.repos.createCommitStatus({
         owner: r.owner,
@@ -369,7 +370,7 @@ export class GitHubForge implements Forge {
   }
 
   async merge(r: Repo, n: number, expectHeadSha: string, title: string): Promise<{ sha: string }> {
-    const kit = this.kit(r);
+    const kit = this.kit(r, 'merge');
     const { data: pull } = await call('GET pull request', () =>
       kit.rest.pulls.get({ owner: r.owner, repo: r.name, pull_number: n }),
     );
@@ -397,7 +398,7 @@ export class GitHubForge implements Forge {
   }
 
   async comment(r: Repo, n: number, body: string): Promise<void> {
-    const kit = this.kit(r);
+    const kit = this.kit(r, 'pr');
     await call('POST comment', () =>
       kit.rest.issues.createComment({
         owner: r.owner,
@@ -411,12 +412,17 @@ export class GitHubForge implements Forge {
   // ---- identity, installation, rules ----
 
   /**
-   * The device-flow check (plan §10, inv 13). Local first: a GitHub App user token (`ghu_`), sane
-   * characters. Then one `GET /user` with it, no retry. If GitHub names the OAuth client and it
-   * is not this App, refused. The token is never stored, logged or put into an error.
+   * The device-flow check (plan §10, inv 13; review M1, m1). The token must come from the
+   * identity-only client, which can do nothing but prove who signed in. Local first: the prefix
+   * of that client's kind, sane characters. Then one `GET /user` with it, no retry. Refused when
+   * no identity client is configured, when GitHub does not name the client (`x-oauth-client-id`
+   * missing: fail closed), names another one (the factory App included), or reports any OAuth
+   * scope. The token is never stored, logged or put into an error, and goes nowhere but `/user`.
    */
   async verifyUserSession(userToken: string): Promise<{ login: string; id: number }> {
     const bad = (): ForgeError => new ForgeError('bad-token', 'the user session was not accepted');
+    const identity = this.o.identityClient;
+    if (identity === null) throw bad();
     if (typeof userToken !== 'string' || !TOKEN_RE.test(userToken)) throw bad();
     if (!this.o.userTokenPrefixes.some((p) => userToken.startsWith(p))) throw bad();
     let res: Awaited<ReturnType<Kit['rest']['users']['getAuthenticated']>>;
@@ -426,7 +432,13 @@ export class GitHubForge implements Forge {
       throw bad();
     }
     const clientId = res.headers['x-oauth-client-id'];
-    if (this.o.clientId !== null && typeof clientId === 'string' && clientId !== this.o.clientId) throw bad();
+    if (typeof clientId !== 'string' || clientId !== identity.clientId) throw bad();
+    if (this.o.clientId !== null && clientId === this.o.clientId) throw bad();
+    // An OAuth App token always names its scopes; the identity client is asked for none. A GitHub
+    // App user token has no scopes (the header is absent or empty).
+    const scopes = res.headers['x-oauth-scopes'];
+    if (scopes !== undefined && (typeof scopes !== 'string' || scopes.trim() !== '')) throw bad();
+    if (identity.kind === 'oauth-app' && scopes === undefined) throw bad();
     const { id, login } = res.data;
     if (!Number.isInteger(id) || id <= 0 || typeof login !== 'string' || login.length === 0) throw bad();
     return { login, id };
@@ -493,7 +505,8 @@ export class GitHubForge implements Forge {
     if (isFactoryBranch(ref)) return 'refused';
     if (!isValidBranchName(ref)) throw new ForgeError('not-found', 'not a branch name');
     const { sha } = await this.defaultBranch(r);
-    const kit = this.kit(r);
+    // A write token, as a real push would have: a read token's refusal would prove nothing.
+    const kit = this.kit(r, 'push');
     try {
       await kit.rest.git.createRef({ owner: r.owner, repo: r.name, ref: `refs/heads/${ref}`, sha });
     } catch (e) {

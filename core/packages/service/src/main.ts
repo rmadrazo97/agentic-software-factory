@@ -22,7 +22,13 @@ import { noopTelemetry, systemClock } from '@asf/seams';
 import { spec as specApi } from '@asf/spec';
 import { openStore } from '@asf/store';
 import { configAction, createAppliedConfig, type FactoryConfig } from './apply.js';
-import { defaultServiceConfigPath, loadServiceConfig, parseServiceConfig, readApiToken } from './config.js';
+import {
+  defaultServiceConfigPath,
+  loadServiceConfig,
+  parseServiceConfig,
+  readApiToken,
+  readSlackApiToken,
+} from './config.js';
 import type {
   Module,
   RunningService,
@@ -142,6 +148,9 @@ export async function startService(
   const log = options.log ?? jsonLogger();
   const clock = adapters.clock ?? systemClock;
   const apiToken = adapters.apiToken ?? (await readApiToken(config.apiTokenPath));
+  // The Slack door's own token (review m2): the API tells doors apart by token, not by header.
+  const slackApiToken =
+    adapters.slackApiToken !== undefined ? adapters.slackApiToken : await readSlackApiToken(config.slackApiTokenPath);
   const cleanups: (() => Promise<void>)[] = [];
   const cleanup = async () => {
     for (const c of cleanups.reverse()) await c().catch(() => undefined);
@@ -233,6 +242,7 @@ export async function startService(
 
     const http: HttpApi = createHttpApi({
       apiToken,
+      slackApiToken,
       owner: config.owner,
       log,
       onDoorRefused: async (name, door) => {
@@ -267,8 +277,19 @@ export async function startService(
       log.warn('startup.config_unreadable', { error: e instanceof Error ? e.name : 'unknown' });
     }
 
-    // Restart recovery and other start hooks, in module order.
-    for (const m of modules) await m.start?.(ctx);
+    // Restart recovery and other start hooks, in module order. A VM that does not answer does
+    // not get here (recovery goes on without it); a store that fails mid-recovery refuses the
+    // start, typed, rather than run with live rows from before.
+    for (const m of modules) {
+      try {
+        await m.start?.(ctx);
+      } catch (e) {
+        throw new ServiceStartError(
+          'modules',
+          `module ${m.name} could not start (${e instanceof Error ? e.name : 'unknown'})`,
+        );
+      }
+    }
 
     // The MCP door before the probe: the VM's `exec` forwards its port.
     let mcp: McpDoor;

@@ -51,6 +51,13 @@ describe('mask pattern table', () => {
   it('is idempotent', () => {
     for (const [, input] of MASKED) expect(mask(mask(input))).toBe(mask(input));
   });
+  it('masks a token hidden by a zero-width character or fullwidth letters', () => {
+    expect(mask('key s\u200bk-ant-api03-AbCdEf_123-xyz')).toBe('key [anthropic-key]');
+    expect(mask('ghp_0123456789\u2060abcdefghijABCDEFGHIJ012345')).toBe('[github-token]');
+    expect(mask('\uff53\uff4b-ant-api03-AbCdEf_123-xyz')).toBe('[anthropic-key]');
+    const odd = 'e\u200d\u0301 \uffa0x\u0301';
+    expect(mask(mask(odd))).toBe(mask(odd));
+  });
   it('masks deep structures and leaves non-strings', () => {
     expect(maskDeep({ a: ['x@y.io', 3], b: { c: 'sk-ant-12345678' }, d: null })).toEqual({
       a: ['[email]', 3],

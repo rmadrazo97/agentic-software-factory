@@ -13,12 +13,11 @@ import {
   type DraftBrief,
   LOCAL_FILES,
   type ReviewBrief,
-  type Store,
   type StepReport,
+  type Store,
 } from '@asf/api';
-import { FakeHarness, FakeSandbox, fakeSeatRoute } from '@asf/seams/fakes';
 import type { FakeClaudeBehaviour } from '@asf/seams/fakes';
-import { FakeForge } from '@asf/seams/fakes';
+import { FakeForge, FakeHarness, FakeSandbox, fakeSeatRoute } from '@asf/seams/fakes';
 import { parseServiceConfig, type RunningService, type ServiceLogger, startService } from '@asf/service';
 import { openStore } from '@asf/store';
 import { type Database, freshDatabase } from './db.js';
@@ -96,6 +95,8 @@ export interface WorldOptions extends FactoryOptions {
   /** Extra repo files at the initial commit. */
   files?: Record<string, string>;
   hostEnv?: Record<string, string>;
+  /** Arranges the forge before the service starts (its start-up probe caches the CI check). */
+  prepare?: (forge: FakeForge) => void | Promise<void>;
 }
 
 export interface StartOverrides {
@@ -103,6 +104,8 @@ export interface StartOverrides {
   hostEnv?: Record<string, string>;
   owner?: { login: string; id: number };
   store?: Store;
+  /** New loopback ports (a crashed process may still hold the old ones in this test process). */
+  freshPorts?: boolean;
 }
 
 export class World {
@@ -140,6 +143,7 @@ export class World {
   private async init(): Promise<void> {
     await this.forge.addRepo(this.repo, { ...appFiles(this.opts), ...this.opts.files });
     this.forge.addUser(USER_TOKEN, { ...OWNER });
+    await this.opts.prepare?.(this.forge);
     this.home = await mkdtemp(join(tmpdir(), 'asf-e2e-home-'));
     await mkdir(join(this.home, LOCAL_FILES.dir), { recursive: true, mode: 0o700 });
     await this.writePrivate(LOCAL_FILES.apiToken, `${API_TOKEN}\n`);
@@ -168,6 +172,7 @@ export class World {
   /** Starts a service on this world's database (a restart when one ran before). */
   async start(o: StartOverrides = {}): Promise<RunningService> {
     if (o.sandbox) this.sandbox = o.sandbox;
+    if (o.freshPorts) this.ports = { api: await freePort(), mcp: await freePort() };
     const config = parseServiceConfig({
       controlRepo: this.repo,
       owner: o.owner ?? { ...OWNER },
@@ -299,4 +304,12 @@ export class World {
     if (this.home) await rm(this.home, { recursive: true, force: true });
     await this.db.drop().catch(() => undefined);
   }
+}
+
+/** The reason on an item's move to `failed` (a triage failure has no run to carry it). */
+export async function itemFailReason(w: World, key: string): Promise<string | null> {
+  const id = (await w.store.getWorkItemByKey(key))?.id;
+  const rows = await w.store.listLog({ workItemId: id, limit: 1000 });
+  const failed = rows.filter((e) => e.event === 'item.transition' && (e.data as { to: string }).to === 'failed');
+  return failed.at(-1)?.reason ?? null;
 }

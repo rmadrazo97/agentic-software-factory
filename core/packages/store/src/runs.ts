@@ -171,6 +171,25 @@ export async function releaseClaim(db: Db, runId: string, workerId: string): Pro
   );
 }
 
+export async function releaseClaims(db: Db, workerId: string): Promise<number> {
+  if (!WORKER_ID.test(workerId)) throw new StoreInputError('worker-id', 'worker id must match [A-Za-z0-9-]{1,64}');
+  const rows = await db.query<{ n: number }>(
+    `WITH released AS (
+       UPDATE runs SET claimed_by = NULL, claimed_at = NULL, expires_at = NULL
+       WHERE claimed_by = $1 AND state = 'queued' RETURNING 1
+     ) SELECT count(*)::int AS n FROM released`,
+    [workerId],
+  );
+  return rows[0]?.n ?? 0;
+}
+
+/** Reads the run with a row lock held to the end of the caller's transaction. */
+export async function lockRunRow(db: Db, id: string): Promise<Run | null> {
+  if (!isUuid(id)) return null;
+  const rows = await db.query(`SELECT ${RUN_COLUMNS} FROM runs r WHERE r.id = $1 FOR UPDATE`, [id]);
+  return rows[0] ? toRun(rows[0]) : null;
+}
+
 async function lockRun(db: Db, id: string): Promise<{ state: RunState; workItemId: string }> {
   if (!isUuid(id)) throw new StoreConflictError('not-found', 'run not found');
   const rows = await db.query<{ state: RunState; work_item_id: string }>(
@@ -191,8 +210,13 @@ export async function moveRunIn(db: Db, id: string, m: RunMove): Promise<Run> {
   if (ends && reason === null) throw new StoreConflictError('state', `a ${m.to} run needs a reason`);
   if (!ends && reason !== null) throw new StoreConflictError('state', `no reason allowed moving to ${m.to}`);
   const expiresAt = m.expiresAt ?? null;
-  if (waitKind === 'review' && expiresAt === null) {
-    throw new StoreConflictError('state', 'a run waiting on review needs an expiry');
+  if (waitKind !== null && expiresAt === null) {
+    throw new StoreConflictError('state', `a run waiting on ${waitKind} needs an expiry`);
+  }
+  if (m.unlessPaused) {
+    // Share lock: `setPaused` (FOR UPDATE) orders strictly before or after this move.
+    const st = await db.query<{ paused: boolean }>('SELECT paused FROM factory_state WHERE id = 1 FOR SHARE');
+    if (st[0]?.paused !== false) throw new StoreConflictError('state', 'the factory is paused');
   }
   const run = await lockRun(db, id);
   if (!asList(m.from).includes(run.state) || !canMoveRun(run.state, m.to)) {
@@ -269,11 +293,11 @@ export async function countRunsStartedSince(db: Db, since: Date): Promise<number
   return rows[0]?.n ?? 0;
 }
 
-export async function countOpenRunPrs(db: Db, app: string): Promise<number> {
+export async function countOpenRunPrs(db: Db, lane: string): Promise<number> {
   const rows = await db.query<{ n: number }>(
     `SELECT count(*)::int AS n FROM runs
-     WHERE app = $1 AND pr_number IS NOT NULL AND state IN ('running', 'waiting')`,
-    [app],
+     WHERE lane = $1 AND pr_number IS NOT NULL AND state IN ('running', 'waiting')`,
+    [lane],
   );
   return rows[0]?.n ?? 0;
 }

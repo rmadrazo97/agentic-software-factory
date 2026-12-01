@@ -8,7 +8,7 @@ import type { ServiceContext } from '../context.js';
 import { startFix } from './fix.js';
 import { finishMerged, tryMerge } from './merge.js';
 import { ciChecks, ciState, NO_CHECKS_GRACE_MS, reviewAction } from './rules.js';
-import { errorName, runRow, SERVICE } from './steps.js';
+import { ciWaitExpiry, errorName, runRow, SERVICE } from './steps.js';
 import { startVerify } from './verify.js';
 
 /** In-memory poller state. Losing it (restart) only delays a decision or repeats a log row. */
@@ -55,7 +55,9 @@ async function pollRun(
   opts: PollerOptions,
 ): Promise<void> {
   const now = ctx.clock.now();
-  if (run.waitKind === 'review' && run.expiresAt && run.expiresAt.getTime() <= now.getTime()) {
+  // Both waits expire (§8; m3): a check stuck `pending`, or a PR that cannot be read, does not
+  // hold a lane slot forever.
+  if (run.expiresAt && run.expiresAt.getTime() <= now.getTime()) {
     await ctx.control.kill(run.id, 'expired', SERVICE);
     return;
   }
@@ -106,6 +108,7 @@ async function headMoved(ctx: ServiceContext, run: Run, pr: Pr): Promise<void> {
           from: 'waiting',
           to: 'waiting',
           waitKind: 'ci',
+          expiresAt: ciWaitExpiry(ctx.clock.now()),
           actor: SERVICE,
           item: { from: 'in_review', to: 'running' },
         });

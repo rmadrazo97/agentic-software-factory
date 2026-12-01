@@ -7,8 +7,8 @@ import type { ApiClient } from '@asf/api';
 export const LAUNCHER_AGENTS = ['claude'] as const;
 export type LauncherAgent = (typeof LAUNCHER_AGENTS)[number];
 
-/** A session token lives this long by default (the token kind allows at most 24 hours). */
-export const DEFAULT_SESSION_TTL_MS = 12 * 60 * 60 * 1000;
+/** A session token lives this long by default (the token kind allows at most 8 hours; review m6). */
+export const DEFAULT_SESSION_TTL_MS = 4 * 60 * 60 * 1000;
 
 /** The own-count warning starts at this many open session pull requests (plan §10, solo default). */
 export const OWN_COUNT_WARNING = 2;
@@ -43,7 +43,7 @@ export interface StartDeps {
   now: () => Date;
   /** One line of output for the person (never a token value, never brief text). */
   out: (line: string) => void;
-  /** Session token lifetime; default `DEFAULT_SESSION_TTL_MS`, at most 24 hours. */
+  /** Session token lifetime; default `DEFAULT_SESSION_TTL_MS`, at most `SESSION_TOKEN_MAX_MS` (8 hours). */
   sessionTtlMs?: number;
   /** Where the 0600 MCP config and kit files go (a private folder is made inside). Default: the OS temp folder. */
   tmpDir?: string;

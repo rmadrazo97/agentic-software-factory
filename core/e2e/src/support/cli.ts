@@ -41,10 +41,26 @@ export async function cacheUserToken(w: World, token = USER_TOKEN): Promise<void
   await w.writePrivate(LOCAL_FILES.userToken, `${JSON.stringify(body)}\n`);
 }
 
-/** Runs `factory <args>` against the world's service. */
-export function factory(w: World, args: string[], stdin = ''): Promise<CliResult> {
+function shellQuote(s: string): string {
+  return `'${s.replace(/'/g, `'\\''`)}'`;
+}
+
+/**
+ * Runs `factory <args>` at a terminal: under `script`, which gives the CLI a pseudo-terminal for
+ * stdin and stdout, as a person typing would have (accept never reads piped input: review M2).
+ * The terminal merges stdout and stderr into `stdout`, with \r\n folded to \n.
+ */
+export async function factoryAtTerminal(w: World, args: string[], typed: string): Promise<CliResult> {
+  const command = [process.execPath, CLI_BIN, ...args].map(shellQuote).join(' ');
+  const r = await factory(w, args, typed, ['script', '-qec', command, '/dev/null']);
+  return { ...r, stdout: r.stdout.replace(/\r\n/g, '\n') };
+}
+
+/** Runs `factory <args>` against the world's service (stdin piped: not a terminal). */
+export function factory(w: World, args: string[], stdin = '', argv?: string[]): Promise<CliResult> {
   return new Promise((resolve, reject) => {
-    const child = spawn(process.execPath, [CLI_BIN, ...args], {
+    const [file, ...rest] = argv ?? [process.execPath, CLI_BIN, ...args];
+    const child = spawn(file as string, rest, {
       cwd: w.home,
       env: {
         PATH: process.env.PATH ?? '/usr/bin:/bin',

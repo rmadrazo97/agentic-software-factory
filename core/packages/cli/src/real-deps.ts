@@ -25,8 +25,22 @@ function gitOut(cwd: string, args: readonly string[]): Promise<string | null> {
   });
 }
 
-async function prompt(question: string): Promise<string | null> {
-  const rl = createInterface({ input: process.stdin, output: process.stderr, terminal: process.stdin.isTTY });
+/** Both ends are terminals: a person typing, not a pipe, a file or an agent's tool (review M2). */
+export function isInteractive(
+  stdin: { isTTY?: boolean } = process.stdin,
+  stdout: { isTTY?: boolean } = process.stdout,
+): boolean {
+  return stdin.isTTY === true && stdout.isTTY === true;
+}
+
+/** One line typed at the terminal. Never reads piped input: without a terminal it answers null. */
+export async function prompt(
+  question: string,
+  stdin: NodeJS.ReadableStream & { isTTY?: boolean } = process.stdin,
+  stdout: { isTTY?: boolean } = process.stdout,
+): Promise<string | null> {
+  if (!isInteractive(stdin, stdout)) return null;
+  const rl = createInterface({ input: stdin, output: process.stderr, terminal: true });
   try {
     const answer = await new Promise<string | null>((res) => {
       rl.once('close', () => res(null));
@@ -59,7 +73,8 @@ export function realDeps(): CliDeps {
     io: {
       out: (t) => process.stdout.write(`${t}\n`),
       err: (t) => process.stderr.write(`${t}\n`),
-      prompt,
+      prompt: (q) => prompt(q),
+      isInteractive: () => isInteractive(),
     },
     env,
     homeDir: homedir(),

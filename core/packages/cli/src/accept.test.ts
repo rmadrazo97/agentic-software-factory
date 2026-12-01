@@ -1,8 +1,8 @@
-import { stat } from 'node:fs/promises';
+import { stat, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { ApiError } from '@asf/api';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { makeTestEnv, type TestEnv } from './testing/env.js';
+import { CLIENT_ID, FACTORY_CLIENT_ID, makeTestEnv, type TestEnv } from './testing/env.js';
 import { briefView, configView, DRAFT, itemStatus, RUN_ID } from './testing/fixtures.js';
 
 let t: TestEnv;
@@ -135,7 +135,7 @@ describe('factory accept', () => {
     expect(await t.run('accept', 'ASF-1')).toBe(0);
     t.clock.advance(7 * 3600_000);
     expect(await t.run('accept', 'ASF-1')).toBe(0);
-    expect(t.deviceFlows).toEqual([{ clientId: 'Iv1.0123456789abcdef' }]);
+    expect(t.deviceFlows).toEqual([{ clientId: 'Iv1.0123456789abcdef', kind: 'github-app' }]);
     expect(t.stderr()).toContain('enter ABCD-1234');
     expect((await stat(join(t.home, '.config/asf/user-token'))).mode & 0o777).toBe(0o600);
 
@@ -176,6 +176,55 @@ describe('factory accept', () => {
     // biome-ignore lint/suspicious/noControlCharactersInRegex: the test looks for them.
     expect(out).not.toMatch(/[\u001b\u0007‮​]/);
     expect(out).toContain('Evil \\u{1b}]0;pwned\\u{7} title');
+  });
+
+  it('refuses without a terminal: no prompt, no sign-in, nothing sent (review M2)', async () => {
+    await t.cleanup();
+    t = await makeTestEnv({ interactive: false });
+    t.server.on('status', () => triaged());
+    t.answers.push('ASF-1');
+    expect(await t.run('accept', 'ASF-1')).toBe(1);
+    expect(t.prompts).toHaveLength(0);
+    expect(t.deviceFlows).toHaveLength(0);
+    expect(t.server.callsOf('accept')).toHaveLength(0);
+    expect(t.stderr()).toContain('needs a person at a terminal');
+  });
+
+  it("refuses inside an agent's shell even with a terminal (review M2)", async () => {
+    t.server.on('status', () => triaged());
+    for (const marker of ['CLAUDECODE', 'CLAUDE_CODE_ENTRYPOINT']) {
+      t.deps.env = { [marker]: '1' };
+      t.answers.push('ASF-1');
+      expect(await t.run('accept', 'ASF-1')).toBe(1);
+      expect(t.stderr()).toContain(`${marker} is set`);
+    }
+    expect(t.prompts).toHaveLength(0);
+    expect(t.server.callsOf('accept')).toHaveLength(0);
+  });
+
+  it('runs the device flow against the identity client, never the factory App (review M1)', async () => {
+    t.server.on('status', () => triaged());
+    t.server.on('accept', (i) => ({ key: i.key, runId: RUN_ID, state: 'queued' }));
+    t.answers.push('ASF-1');
+    expect(await t.run('accept', 'ASF-1')).toBe(0);
+    expect(t.deviceFlows).toEqual([{ clientId: CLIENT_ID, kind: 'github-app' }]);
+    expect(t.deviceFlows[0]?.clientId).not.toBe(FACTORY_CLIENT_ID);
+  });
+
+  it('refuses to sign in when the identity client is the factory App or is missing', async () => {
+    t.server.on('status', () => triaged());
+    const cfg = join(t.home, '.config/asf/service.yaml');
+    const app = `githubApp:\n  appId: 1\n  clientId: ${FACTORY_CLIENT_ID}\n  privateKeyPath: /k\nports:\n  api: ${new URL(t.server.url).port}\n`;
+    await writeFile(cfg, `${app}identityApp:\n  clientId: ${FACTORY_CLIENT_ID}\n`, { mode: 0o600 });
+    t.answers.push('ASF-1');
+    expect(await t.run('accept', 'ASF-1')).toBe(2);
+    expect(t.stderr()).toContain('must not be the factory App');
+    await writeFile(cfg, app, { mode: 0o600 });
+    t.answers.push('ASF-1');
+    expect(await t.run('accept', 'ASF-1')).toBe(2);
+    expect(t.stderr()).toContain('no identity client');
+    expect(t.deviceFlows).toHaveLength(0);
+    expect(t.server.callsOf('accept')).toHaveLength(0);
   });
 
   it('rejects a malformed key before calling anything', async () => {

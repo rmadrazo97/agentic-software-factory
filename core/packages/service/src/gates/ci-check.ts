@@ -20,6 +20,8 @@ export const SETTINGS_FILES = {
 export const SETTINGS_FIX = {
   'app-permission-administration': 'remove the Administration permission from the GitHub App',
   'app-permission-workflows': 'remove the Workflows permission from the GitHub App',
+  'app-permission-actions': 'remove the Actions permission from the GitHub App (it could dispatch or re-run workflows)',
+  'app-permission-secrets': 'remove the Secrets permission from the GitHub App',
   'installation-owner': "install the App only on the owner's own account",
   'branch-requires-pr': 'apply ruleset 1 (pull request required on the default branch): poc-setup.sh --init-repo',
   'branch-approvals': 'require at least one approval in ruleset 1',
@@ -87,7 +89,9 @@ export async function runCiCheck(
   return { head: tree.head, treeSha: tree.treeSha, failures };
 }
 
-// Rule 1: the installation holds no `administration` or `workflows` permission, and is the owner's.
+// Rule 1: the installation holds no `administration`, `workflows`, `actions` or `secrets`
+// permission (§11 table; review m4: with Actions the App could dispatch or re-run a workflow that
+// rule 4 leaves out of scope), and is the owner's.
 async function installationRule(i: CiCheckInput): Promise<CheckFailure[]> {
   const f = SETTINGS_FILES.installation;
   try {
@@ -96,6 +100,8 @@ async function installationRule(i: CiCheckInput): Promise<CheckFailure[]> {
     // Any level, even read, fails: the App must not hold these at all (§11).
     if ('administration' in inst.permissions) out.push(failure(f, 'app-permission-administration'));
     if ('workflows' in inst.permissions) out.push(failure(f, 'app-permission-workflows'));
+    if ('actions' in inst.permissions) out.push(failure(f, 'app-permission-actions'));
+    if ('secrets' in inst.permissions) out.push(failure(f, 'app-permission-secrets'));
     if (inst.ownerId !== i.owner.id) out.push(failure(f, 'installation-owner'));
     return out;
   } catch {

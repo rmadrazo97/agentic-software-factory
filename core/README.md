@@ -43,14 +43,26 @@ skipped, and the end of the output lists what is still to do.
    `--claude-version <x.y.z>` to choose a version.
 3. **Postgres.** Starts a private PostgreSQL 16 in `~/.local/share/asf/pg`. It listens on a unix
    socket in a 0700 folder and has no TCP port. Setup migrates it and creates the service's role.
-4. **GitHub App.** Opens GitHub's "new App" page with the permissions already filled in. On that
-   page you:
+4. **GitHub Apps (two).** First the **factory App**: setup opens GitHub's "new App" page with the
+   permissions already filled in. On that page you:
    - type a name;
-   - tick **Enable Device Flow** and keep "Expire user authorization tokens" ticked;
+   - leave **Enable Device Flow** unticked (nobody signs in with this App: its user token would
+     carry its write permissions, so it could approve and merge as you);
    - create the App, generate a private key, and install the App on your repositories.
 
    Then paste the App ID, the client ID and the path of the downloaded `.pem` file. Setup copies
    the key to `~/.config/asf/github-app.pem` (0600). After that, delete the download.
+
+   Then the **identity App**, used only by `factory accept` to prove who you are (device flow).
+   Setup opens a second "new App" page (`github/identity-app-url.txt`) with **no permissions**:
+   - type a name, tick **Enable Device Flow**, keep "Expire user authorization tokens" ticked;
+   - leave every permission at "No access"; do not install it; it needs no private key.
+
+   Paste its client ID. Its token can call `GET /user` and nothing else, so the cached
+   `user-token` cannot approve, merge or push. The service accepts only a token GitHub names as
+   this client (`x-oauth-client-id`, required) with no OAuth scope, and refuses the factory App's
+   own client. An OAuth App asked for no scope also works (`identityApp.kind: oauth-app` in
+   `service.yaml`), but its tokens do not expire.
 5. **claude login.** Run the command setup prints, sign in, check `/status`, and exit:
    `limactl shell asf sudo -iu asf-run claude`
 6. **Extra usage.** Check claude.ai → Settings → Usage and type `off` to confirm that extra
@@ -122,15 +134,19 @@ Nothing else from your shell (such as `GITHUB_TOKEN` or `ANTHROPIC_API_KEY`) rea
 | Path | What | Mode |
 |---|---|---|
 | `~/.config/asf/service.yaml` | Service config: names files, never holds a secret | 0600 |
-| `~/.config/asf/api-token` | Loopback API bearer token (CLI, door, launcher) | 0600 |
+| `~/.config/asf/api-token` | Loopback API bearer token of the CLI door (CLI, launcher) | 0600 |
+| `~/.config/asf/api-token-slack` | The Slack door's own API token: the service knows a door by the token it sends, never by a header | 0600 |
 | `~/.config/asf/github-app.pem` | GitHub App private key | 0600 |
-| `~/.config/asf/user-token` | 8-hour GitHub user token from device flow (CLI only) | 0600 |
+| `~/.config/asf/user-token` | 8-hour token of the identity App (no permissions) from device flow (CLI only) | 0600 |
 | `~/.config/asf/slack.yaml` | Slack workspace ID, member ID, bot and app-level tokens | 0600 |
-| `~/.config/asf/vm_ed25519`, `vm_known_hosts`, `ssh_config` | The service's runner login to the VM | 0600 |
-| `~/.config/asf/setup/` | Setup's answers, one value per file (App ID, client ID, key path, owner, control repo, harness version, model ID, extra-usage date) | 0600 |
+| `~/.config/asf/vm_ed25519`, `vm_known_hosts`, `ssh_config` | The service's runner login to the VM (`ssh -F ssh_config`, `vm.sshConfigPath`) | 0600 |
+| `~/.config/asf/setup/` | Setup's answers, one value per file (App ID, client IDs, key path, owner, control repo, harness version, model ID, extra-usage date) | 0600 |
 | `~/.local/share/asf/pg/` | Postgres data and socket (`run/`) | 0700 |
 | `~/.local/share/asf/mirrors/` | The service's bare mirrors | 0700 |
-| `~/.ssh/config` | Setup adds one line at the top: `Include ~/.config/asf/ssh_config` | |
+
+Every reader opens these files with `O_NOFOLLOW`, then checks on the open file that it is a
+regular file of yours with mode 0600 or narrower, in a folder of yours that nobody else can
+write. Setup never edits your `~/.ssh/config` (an `Include` line an earlier setup added can go).
 
 Environment overrides: `ASF_PG_DIR`, `ASF_PG_PORT` (it names the socket only), `PG_BIN`,
 `ASF_API_PORT`, `ASF_MCP_PORT`, `ASF_DAILY_RUN_CAP`. Set them when you run setup; setup records
@@ -142,7 +158,9 @@ them.
   `runners.default.harness.version` in the control repo's `.factory/factory.yaml` and merge that
   pull request yourself. Runs refuse until the two match (invariant 4).
 - **Rotate the Slack tokens.** Create new ones in Slack, then run `./scripts/poc-setup.sh --redo slack`.
-- **Other GitHub App, new key.** Run `./scripts/poc-setup.sh --redo github`.
+- **Other GitHub App, new key, other identity App.** Run `./scripts/poc-setup.sh --redo github`.
+- **Sign out of GitHub.** `factory logout` drops the cached identity token. To revoke it at
+  GitHub too: Settings → Applications → Authorized GitHub Apps → the identity App → Revoke.
 - **Re-provision the VM** (for example after editing `vm/`): `--redo vm`. To start over:
   `limactl delete asf`, then run setup.
 
@@ -155,7 +173,9 @@ them.
 | `Postgres did not start` | Read `~/.local/share/asf/pg/postgres.log`. A stale `postmaster.pid` after a crash: `scripts/poc.sh down --all`, then `factory up` |
 | `limactl create failed` | Read `~/.local/share/asf/run/limactl-create.log`. Linux: check that `qemu-system-*` is installed and that you can open `/dev/kvm` |
 | `provisioning failed` | Read `~/.local/share/asf/run/provision.log`. The VM needs internet access for apt and npm |
-| `ssh asf-ctl@asf-vm list` fails | Check that `~/.ssh/config` starts with the Include line and that `~/.config/asf/ssh_config` exists (`factory up` rewrites it). `ssh -v asf-ctl@asf-vm list` shows the step that fails |
+| `ssh -F ~/.config/asf/ssh_config asf-ctl@asf-vm list` fails | Check that `~/.config/asf/ssh_config` exists (`factory up` rewrites it). Add `-v` to see the step that fails |
+| `factory accept`: "needs a person at a terminal" | Run it yourself in a terminal: accept never reads the key from a pipe, and refuses inside an agent's shell (`CLAUDECODE` set) |
+| Accept refused with `bad-token` | `service.yaml` needs `identityApp` (setup's GitHub step); the token must come from that App, not the factory App |
 | `factory status`: VM probe `host-reachable` | The nftables rule is not loaded in the VM: `limactl shell asf sudo systemctl status asf-nftables`. No run starts until the probe passes |
 | `factory status`: pin mismatch | The VM's `claude` and `.factory/factory.yaml` disagree; see "Upgrade `claude`" |
 | Rulesets refused (403/422) | A private repository of a personal account needs GitHub Pro; or you are not an admin |
@@ -174,7 +194,14 @@ Spike S0 (plan §5) runs by hand on your machine before the build. Until its res
 | 1. Headless permission mode | `dontAsk`, never `bypassPermissions` | Stop the project |
 | 3. Auto-update switch, login keep-list | `DISABLE_AUTOUPDATER=1` and `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1` in `vm/skel`. The harness is root-owned, so `claude` cannot update itself. The login check looks for `~/.claude/.credentials.json` | Edit `vm/skel` and the runner's keep-list, then `--redo vm` |
 | 4. Host closed from the VM; `ssh -R` carries MCP | `plain: true`, `mounts: []` and the nftables rule. DNS goes only through the VM's local resolver (127.0.0.53) | Fix `vm/lima.yaml` or `vm/nftables.conf` before wave 3 |
-| 5. Rulesets, admin bypass, device flow | The shapes in `github/rulesets/` | Adjust ruleset 1 |
+| 5. Rulesets, admin bypass, device flow | The shapes in `github/rulesets/`. GitHub names the identity client on `GET /user` (`x-oauth-client-id`); accept fails closed without it | Adjust ruleset 1; if the header is absent, check the token with `POST /applications/{client_id}/token` instead |
+
+**Known residual risk (review m4).** Contents write lets whoever holds the App key create a
+GitHub Release for an existing tag. That creates no ref, so ruleset 3 never runs, and workflows
+triggered `on: release` run with their secrets. The service never calls the releases API and its
+tokens are narrowed per call, but the key itself can mint a full token. Keep `release` workflows
+behind a protected `environment` with required reviewers. The CI check refuses an App holding
+Actions or Secrets, so the App cannot dispatch or re-run a workflow.
 
 ## 8. Manual acceptance (only on your machine)
 

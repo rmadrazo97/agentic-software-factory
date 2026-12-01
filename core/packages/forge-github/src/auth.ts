@@ -1,5 +1,7 @@
 // App authentication (plan §11). The App key signs short JWTs; a JWT buys an installation token
-// scoped to the one repository a call is about. Tokens live in this process's memory only
+// scoped to the one repository a call is about and to the permissions its call class needs
+// (review m5): reads carry read-only tokens, and write is asked for only to push, to open or
+// update a pull request, to set a status or to merge. Tokens live in this process's memory only
 // (auth-app's cache) and leave it only as an HTTP header: to GitHub's REST API, or to git
 // through the environment (never argv, never a file). Nothing here logs.
 
@@ -43,6 +45,37 @@ export function makeKit(o: ResolvedOptions, authorization: (() => Promise<string
   return kit;
 }
 
+/** What a call needs from an installation token. */
+export type TokenClass = 'read' | 'push' | 'pr' | 'status' | 'merge';
+type Level = 'read' | 'write';
+
+/** The permissions asked for per class (always narrowed further to what the installation holds). */
+export const TOKEN_PERMISSIONS: Readonly<Record<TokenClass, Readonly<Record<string, Level>>>> = {
+  read: { metadata: 'read', contents: 'read', pull_requests: 'read', statuses: 'read', checks: 'read' },
+  push: { metadata: 'read', contents: 'write' },
+  pr: { metadata: 'read', contents: 'read', pull_requests: 'write' },
+  status: { metadata: 'read', statuses: 'write' },
+  merge: { metadata: 'read', contents: 'write', pull_requests: 'write' },
+};
+
+/**
+ * `want` narrowed to what the installation `held`: a permission it lacks is left out, and write
+ * becomes read when only read is held (GitHub refuses a token asking for more than the App has).
+ */
+export function narrowPermissions(
+  want: Readonly<Record<string, Level>>,
+  held: Readonly<Record<string, string>>,
+): Record<string, Level> {
+  const out: Record<string, Level> = {};
+  for (const [k, level] of Object.entries(want)) {
+    const h = held[k];
+    if (h === 'write' || h === 'admin') out[k] = level;
+    else if (h === 'read') out[k] = 'read';
+  }
+  if (Object.keys(out).length === 0) out.metadata = 'read';
+  return out;
+}
+
 function repoKey(r: Repo): string {
   return `${r.owner}/${r.name}`.toLowerCase();
 }
@@ -51,7 +84,7 @@ export class AppAuth {
   private readonly appAuth: ReturnType<typeof createAppAuth>;
   /** Calls made as the App itself (JWT): installation lookup only. */
   readonly appKit: Kit;
-  private readonly installations = new Map<string, number>();
+  private readonly installations = new Map<string, { id: number; permissions: Record<string, string> }>();
   private readonly kits = new Map<string, Kit>();
 
   constructor(private readonly o: ResolvedOptions) {
@@ -62,24 +95,37 @@ export class AppAuth {
 
   /** The installation that covers `r` (`GET /repos/{owner}/{repo}/installation`, as the App). */
   async installationId(r: Repo): Promise<number> {
+    return (await this.installationOf(r)).id;
+  }
+
+  private async installationOf(r: Repo): Promise<{ id: number; permissions: Record<string, string> }> {
     const k = repoKey(r);
     const known = this.installations.get(k);
     if (known !== undefined) return known;
     const { data } = await call('GET installation', () =>
       this.appKit.rest.apps.getRepoInstallation({ owner: r.owner, repo: r.name }),
     );
-    this.installations.set(k, data.id);
-    return data.id;
+    const permissions: Record<string, string> = {};
+    for (const [p, v] of Object.entries(data.permissions ?? {})) if (typeof v === 'string') permissions[p] = v;
+    const inst = { id: data.id, permissions };
+    this.installations.set(k, inst);
+    return inst;
   }
 
   /**
-   * An installation token for `r` only (`repositories: [name]`), cached by auth-app until shortly
-   * before it expires. A failure drops the cached installation so an uninstall or reinstall is seen.
+   * An installation token for `r` only (`repositories: [name]`) with the permissions of `cls`
+   * only, cached by auth-app (keyed on both) until shortly before it expires. A failure drops the
+   * cached installation so an uninstall, reinstall or permission change is seen.
    */
-  async installationToken(r: Repo): Promise<string> {
-    const installationId = await this.installationId(r);
+  async installationToken(r: Repo, cls: TokenClass): Promise<string> {
+    const inst = await this.installationOf(r);
     try {
-      const a = await this.appAuth({ type: 'installation', installationId, repositoryNames: [r.name] });
+      const a = await this.appAuth({
+        type: 'installation',
+        installationId: inst.id,
+        repositoryNames: [r.name],
+        permissions: narrowPermissions(TOKEN_PERMISSIONS[cls], inst.permissions),
+      });
       return a.token;
     } catch (e) {
       this.installations.delete(repoKey(r));
@@ -91,12 +137,12 @@ export class AppAuth {
     }
   }
 
-  /** An Octokit whose every call carries `r`'s installation token. */
-  repoKit(r: Repo): Kit {
-    const k = repoKey(r);
+  /** An Octokit whose every call carries `r`'s installation token of class `cls`. */
+  repoKit(r: Repo, cls: TokenClass): Kit {
+    const k = `${repoKey(r)} ${cls}`;
     let kit = this.kits.get(k);
     if (!kit) {
-      kit = makeKit(this.o, async () => `token ${await this.installationToken(r)}`);
+      kit = makeKit(this.o, async () => `token ${await this.installationToken(r, cls)}`);
       this.kits.set(k, kit);
     }
     return kit;

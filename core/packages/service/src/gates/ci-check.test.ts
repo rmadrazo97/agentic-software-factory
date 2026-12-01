@@ -7,7 +7,7 @@ import { makeHarness } from '../review/testing/context.js';
 import { baseUrl, freshDatabase, type TestDb } from '../review/testing/db.js';
 import { EMPTY_TREE_SHA, formatCiFailure, runCiCheck } from './ci-check.js';
 import { checkCodeowners } from './codeowners.js';
-import { CI_CHECK_TTL_MS } from './gates.js';
+import { CI_CHECK_TTL_MS, ciCheckKey } from './gates.js';
 
 const WORKFLOW = `on: [push, pull_request]
 permissions: { contents: read }
@@ -45,6 +45,14 @@ describe('runCiCheck', () => {
     expect(await rules()).toEqual([
       'github:installation:app-permission-administration',
       'github:installation:app-permission-workflows',
+    ]);
+  });
+
+  it('rule 1: an actions or secrets permission fails: the App must not dispatch workflows (review m4)', async () => {
+    forge.setInstallation(repo, { permissions: { contents: 'write', actions: 'write', secrets: 'read' } });
+    expect(await rules()).toEqual([
+      'github:installation:app-permission-actions',
+      'github:installation:app-permission-secrets',
     ]);
   });
 
@@ -162,7 +170,12 @@ d('Gates.ciCheck', () => {
     const first = await h.ctx.gates.ciCheck('my-app');
     expect(first).toMatchObject({ passed: true, failures: [] });
     expect(first.treeSha).toBe(EMPTY_TREE_SHA);
-    expect(await db.store.getAppCheck('my-app', 'ci-credentials', EMPTY_TREE_SHA)).toMatchObject({ result: 'pass' });
+    expect(await db.store.getAppCheck('my-app', 'ci-credentials', EMPTY_TREE_SHA)).toBeNull();
+    const head = (await h.forge.defaultBranch(h.repo)).sha;
+    const { gitDir } = await h.forge.mirror(h.repo);
+    const key = await ciCheckKey(gitDir, head, EMPTY_TREE_SHA);
+    expect(key).toMatch(/^[0-9a-f]{64}$/);
+    expect(await db.store.getAppCheck('my-app', 'ci-credentials', key as string)).toMatchObject({ result: 'pass' });
     const logged = (await db.store.listLog({})).filter((e) => e.event === 'ci_check.result');
     expect(logged.at(-1)?.data).toEqual({ app: 'my-app', treeSha: EMPTY_TREE_SHA, passed: true, failures: 0 });
 
@@ -183,6 +196,28 @@ d('Gates.ciCheck', () => {
     expect(probes).toBe(3);
     const cached = await h.ctx.gates.ciCheck('my-app');
     expect(cached).toEqual(bad);
+    await h.forge.cleanup();
+  });
+
+  it('m5: a changed root CODEOWNERS is a new key, checked at once, not a cached pass', async () => {
+    const h = await makeHarness(db.store);
+    let probes = 0;
+    const probe = h.forge.probeRefCreate.bind(h.forge);
+    h.forge.probeRefCreate = async (r, ref) => {
+      probes += 1;
+      return probe(r, ref);
+    };
+    expect(await h.ctx.gates.ciCheck('my-app')).toMatchObject({ passed: true, treeSha: EMPTY_TREE_SHA });
+    expect(probes).toBe(1);
+    // The `.github` tree is unchanged; only the root CODEOWNERS loses the owner's `*` rule.
+    await h.forge.pushAs(h.repo, 'main', {
+      authorId: h.forge.owner.id,
+      files: { CODEOWNERS: `docs/ @${h.forge.owner.login}\n` },
+    });
+    const after = await h.ctx.gates.ciCheck('my-app');
+    expect(after).toMatchObject({ passed: false, treeSha: EMPTY_TREE_SHA });
+    expect(after.failures.map((f) => f.rule)).toContain('codeowners-owner');
+    expect(probes).toBe(2);
     await h.forge.cleanup();
   });
 

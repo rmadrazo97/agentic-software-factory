@@ -470,6 +470,20 @@ describe.skipIf(!hasDatabase)('step executor', () => {
     });
     expect(await w.run.stepInputs.forSession('ASF-999')).toBeNull();
   });
+
+  it('a session input is no longer served once the item is cancelled (review m6)', async () => {
+    w = await makeWorld('session_revoked');
+    const { item, run } = await queuedRun(w);
+    expect(await w.run.stepInputs.forSession(item.key)).not.toBeNull();
+    await w.store.moveRun(run.id, {
+      from: 'queued',
+      to: 'cancelled',
+      reason: 'killed',
+      actor: 'service',
+      item: { from: 'queued', to: 'cancelled' },
+    });
+    expect(await w.run.stepInputs.forSession(item.key)).toBeNull();
+  });
 });
 
 describe.skipIf(!hasDatabase)('status and retry', () => {

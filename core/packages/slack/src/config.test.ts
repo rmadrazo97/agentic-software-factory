@@ -125,7 +125,7 @@ describe('locations', () => {
   it('reads both files under ~/.config/asf', () => {
     expect(doorPaths('/home/o')).toEqual({
       slackConfig: '/home/o/.config/asf/slack.yaml',
-      apiToken: '/home/o/.config/asf/api-token',
+      apiToken: '/home/o/.config/asf/api-token-slack',
     });
   });
 

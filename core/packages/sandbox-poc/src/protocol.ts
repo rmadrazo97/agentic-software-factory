@@ -115,6 +115,10 @@ const REFUSAL_MESSAGES: Record<string, string> = {
   [SANDBOX_CREATE_RULES.hostReachable]: 'the run user can open a connection to the host',
   [SANDBOX_CREATE_RULES.hostMount]: 'a host folder is mounted in the VM',
   [SANDBOX_CREATE_RULES.scheduledJob]: 'the run user has a cron table, an at job or a linger flag',
+  // Runner rules the seam has no constant for yet (isolation review, findings 7 and 9).
+  'stray-file': 'a run-user file outside its home and step folders could not be removed',
+  'stray-ipc': 'a run-user SysV IPC object could not be removed',
+  'host-data': 'the run user can read host data (VM tool data or a proxy credential)',
 };
 
 /** `refused <rule>` lines of a refused `create`. Unknown rules stay refusals (fail closed). */

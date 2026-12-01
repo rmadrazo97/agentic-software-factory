@@ -49,6 +49,7 @@ const GOOD_FILES = {
 const OWNER = { login: 'owner', id: 1001 };
 const REPO: Repo = { owner: 'owner', name: 'my-app' };
 const TOKEN = randomBytes(32).toString('base64url');
+const SLACK_TOKEN = randomBytes(32).toString('base64url');
 const quiet: ServiceLogger = { info() {}, warn() {}, error() {} };
 
 const dbName = `asf_wp10_main_${randomBytes(5).toString('hex')}`;
@@ -143,6 +144,7 @@ describe.skipIf(!baseUrl)('startService', () => {
         harness: new FakeHarness({ version: o.version ?? '2.1.7' }),
         route: fakeSeatRoute,
         apiToken: TOKEN,
+        slackApiToken: SLACK_TOKEN,
         hostEnv: {},
         ...(o.clock ? { clock: o.clock } : {}),
       },
@@ -249,7 +251,8 @@ describe.skipIf(!baseUrl)('startService', () => {
     svc = await start();
     const res = await fetch(`${svc.apiUrl}/v1/accept`, {
       method: 'POST',
-      headers: { authorization: `Bearer ${TOKEN}`, [DOOR_HEADER]: 'slack', 'content-type': 'application/json' },
+      // The Slack door's own token (review m2); the header alone would not make it Slack.
+      headers: { authorization: `Bearer ${SLACK_TOKEN}`, [DOOR_HEADER]: 'cli', 'content-type': 'application/json' },
       body: JSON.stringify({
         key: 'ASF-1',
         confirmKey: 'ASF-1',

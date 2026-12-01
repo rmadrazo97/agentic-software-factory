@@ -7,10 +7,17 @@ export interface GitHubForgeOptions {
   /** The App's private key (PEM). Signs App JWTs; never written anywhere by this adapter. */
   privateKey: string;
   /**
-   * The App's client ID (device flow). When set, a user token whose response names another
-   * client (`x-oauth-client-id`) is refused. *(verify: whether GitHub sends it for `ghu_` tokens.)*
+   * The factory App's own client ID. A user token of this client is always refused: the App's
+   * user tokens carry its write permissions, so they must never stand for the owner (review M1).
    */
   clientId?: string;
+  /**
+   * The identity-only client the CLI's device flow runs against (review M1): a GitHub App with no
+   * permissions (`ghu_` tokens, expiring) or an OAuth App asked for no scopes (`gho_` tokens).
+   * `verifyUserSession` accepts only a token GitHub names as this client (`x-oauth-client-id`,
+   * required) that carries no OAuth scope. Without it, every user session is refused.
+   */
+  identityClient?: IdentityClient;
   /** Host folder for bare mirrors, one per repo (`<root>/<owner>/<name>.git`). */
   mirrorRoot: string;
   /** REST base URL. Default `https://api.github.com`. */
@@ -18,8 +25,8 @@ export interface GitHubForgeOptions {
   /** Git base URL; a repo is `<gitBaseUrl>/<owner>/<name>.git`. Default `https://github.com`. */
   gitBaseUrl?: string;
   /**
-   * Token prefixes `verifyUserSession` accepts before any call. Default `['ghu_']`: a GitHub App
-   * user token, which is what the CLI's device flow yields. A PAT or OAuth-app token is refused.
+   * Token prefixes `verifyUserSession` accepts before any call. Default: the one prefix of the
+   * identity client's kind (`ghu_` or `gho_`). A PAT or installation token is refused.
    */
   userTokenPrefixes?: readonly string[];
   /** Retries for 5xx and network failures (Octokit retry plugin). Default 2. */
@@ -32,10 +39,26 @@ export interface GitHubForgeOptions {
   userAgent?: string;
 }
 
+export type IdentityClientKind = 'github-app' | 'oauth-app';
+
+export interface IdentityClient {
+  clientId: string;
+  kind: IdentityClientKind;
+}
+
+/** Token prefix GitHub gives a user token of each client kind. */
+export const IDENTITY_TOKEN_PREFIX: Readonly<Record<IdentityClientKind, string>> = {
+  'github-app': 'ghu_',
+  'oauth-app': 'gho_',
+};
+
+const CLIENT_ID_RE = /^[A-Za-z0-9._-]{1,64}$/;
+
 export interface ResolvedOptions {
   appId: number;
   privateKey: string;
   clientId: string | null;
+  identityClient: IdentityClient | null;
   mirrorRoot: string;
   apiBaseUrl: string;
   gitBaseUrl: string;
@@ -48,7 +71,6 @@ export interface ResolvedOptions {
 
 export const DEFAULT_API_BASE_URL = 'https://api.github.com';
 export const DEFAULT_GIT_BASE_URL = 'https://github.com';
-export const DEFAULT_USER_TOKEN_PREFIXES = ['ghu_'] as const;
 
 /** The only variables `gitEnv` may set: proxy and CA settings. Nothing that changes git config. */
 export const GIT_ENV_ALLOWED = [
@@ -93,12 +115,21 @@ export function resolveOptions(o: GitHubForgeOptions): ResolvedOptions {
   for (const k of Object.keys(o.gitEnv ?? {})) {
     if (!(GIT_ENV_ALLOWED as readonly string[]).includes(k)) throw new TypeError(`gitEnv may not set ${k}`);
   }
-  const prefixes = o.userTokenPrefixes ?? DEFAULT_USER_TOKEN_PREFIXES;
+  const identity = o.identityClient ?? null;
+  if (identity) {
+    if (!CLIENT_ID_RE.test(identity.clientId)) throw new TypeError('identityClient.clientId is malformed');
+    if (!(identity.kind in IDENTITY_TOKEN_PREFIX)) throw new TypeError('identityClient.kind is unknown');
+    if (o.clientId !== undefined && identity.clientId === o.clientId) {
+      throw new TypeError('the identity client must not be the factory App (its user tokens can write)');
+    }
+  }
+  const prefixes = o.userTokenPrefixes ?? (identity ? [IDENTITY_TOKEN_PREFIX[identity.kind]] : ['ghu_']);
   if (prefixes.length === 0 || prefixes.some((p) => p.length < 4)) throw new TypeError('userTokenPrefixes too loose');
   return {
     appId: o.appId,
     privateKey: o.privateKey,
     clientId: o.clientId ?? null,
+    identityClient: identity ? { ...identity } : null,
     mirrorRoot: o.mirrorRoot,
     apiBaseUrl: checkBaseUrl(o.apiBaseUrl ?? DEFAULT_API_BASE_URL, 'apiBaseUrl'),
     gitBaseUrl: checkBaseUrl(o.gitBaseUrl ?? DEFAULT_GIT_BASE_URL, 'gitBaseUrl'),

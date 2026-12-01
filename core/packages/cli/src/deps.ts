@@ -6,8 +6,13 @@ import type { validateFactory } from '@asf/spec';
 export interface Io {
   out(text: string): void;
   err(text: string): void;
-  /** Asks one question and reads one line; null when input ended (no answer). */
+  /**
+   * Asks one question and reads one line from the person at the terminal; null when input ended
+   * or there is no terminal. The real one never reads piped input (review M2).
+   */
   prompt(question: string): Promise<string | null>;
+  /** True only when both stdin and stdout are terminals (a person, not a pipe or an agent's tool). */
+  isInteractive(): boolean;
 }
 
 /** What the user is shown to finish the GitHub device flow. */
@@ -24,8 +29,12 @@ export interface DeviceFlowToken {
   expiresAt: Date | null;
 }
 
+/** The identity-only GitHub client of the device flow (review M1): no permissions at all. */
+export type IdentityClientKind = 'github-app' | 'oauth-app';
+
 export type DeviceFlow = (i: {
   clientId: string;
+  kind: IdentityClientKind;
   onVerification: (v: DeviceVerification) => void;
 }) => Promise<DeviceFlowToken>;
 

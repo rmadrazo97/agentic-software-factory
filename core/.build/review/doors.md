@@ -221,3 +221,141 @@ hours.
   - the session folder is created 0700 with 0600 files written exclusively (`wx`);
   - the brief is in no argv or file;
   - only absolute PATH entries are searched.
+
+---
+
+## Fixes (fix round, 2026-12-01)
+
+Each fix has a regression test. All checks pass: `tsc -b`, Biome on the touched files,
+dependency-cruiser and shellcheck. These test suites pass: api 125, cli 65, launcher 46,
+forge-github 69, mcp 38 and slack 113. The touched service files pass 143 tests on Postgres.
+e2e (a) passes.
+
+### Majors
+
+**M1. Identity-only client.**
+
+Device flow now runs against a second, identity-only client: `service.yaml identityApp: {clientId, kind}`.
+- Recommended: a GitHub App with no permissions, `ghu_`, expiring.
+- Alternative: an OAuth App asked for no scopes, `gho_`.
+
+On the CLI side:
+- `cli/device-flow.ts` and `service-config.ts` read `identityApp` only.
+- They refuse an identity client equal to `githubApp.clientId`.
+
+`forge-github` `verifyUserSession` (still one `GET /user`, nothing else) refuses when:
+- no `identityClient` is configured;
+- the prefix does not match the kind;
+- `x-oauth-client-id` is missing or names another client, including the factory App;
+- `x-oauth-scopes` is non-empty;
+- the kind is `oauth-app` and the scopes header is missing.
+
+Fail-closed configuration:
+- `resolveOptions` and the service schema both refuse identity == factory client.
+- `loadServiceConfig` requires `identityApp`.
+- Wiring passes it through.
+
+Setup and docs:
+- Setup now says to leave Device Flow off on the factory App.
+- It adds `step_identity_app` with `github/identity-app-url.txt` (no permissions) and `ASF_IDENTITY_CLIENT_ID/KIND`.
+- It renders `identityApp`.
+- README §2.4, §4, §5, §6 and §7 are updated.
+- `live.test.ts` now uses a separate `ASF_LIVE_REVIEW_TOKEN` and checks that the identity token cannot review.
+
+Tests:
+- `forge.test.ts`: factory-App token refused, header absent, scoped, unconfigured, OAuth kind.
+- `accept.test.ts`: identity client used; factory client or missing client refused.
+- `config.test.ts` and `wiring.test.ts`.
+
+Plan §11 still says "device flow on" for the factory App. The coordinator should update it.
+
+**M2. Typed key at a TTY only.**
+
+Before asking for the key, `acceptFlow` refuses when:
+- stdin and stdout are not both TTYs (`io.isInteractive`);
+- `CLAUDECODE` or `CLAUDE_CODE_ENTRYPOINT` is set.
+
+The real `prompt` also returns null for non-TTY input.
+
+Tests:
+- `accept.test.ts` (no terminal; agent markers).
+- `real-deps.test.ts` (`printf ASF-7 | …` gets no answer).
+
+e2e: `support/cli.ts` gains `factoryAtTerminal`, which runs under `script -qec` (a pty). Scenario (a) now also asserts that piped accept is refused.
+
+Residual risk: an agent can still wrap the CLI in a pty with `env -u CLAUDECODE`. That needs a hostile agent on the owner's uid. No unprivileged process can close it.
+
+**M3. Escaping the brief title.**
+
+- `@asf/api terminal-text.ts` (`terminalClean`, `terminalLine`, `isUnsafeForTerminal`) handles C0/C1, bidi, invisible and tag characters.
+- The CLI's `render.ts` uses it.
+- The launcher escapes the title, worktree path and branches.
+- `intake/triage.ts` fails the item (`hidden-text`) when any brief string holds such a character, checked before and after masking.
+
+Tests: `terminal-text.test.ts`, `start.test.ts` (OSC-52 title), `pure.test.ts`.
+
+### Minors
+
+**m1.** A missing `x-oauth-client-id` now refuses (see M1).
+
+**m2. Door bound to its token.**
+
+- Each door has its own token: `api-token` for the CLI, `api-token-slack` for Slack (`LOCAL_FILES.slackApiToken`, `slackApiTokenPath`, default under `~/.config/asf`).
+- `http.ts` derives the door from the token that matched, comparing every digest, and ignores `x-asf-door`.
+- With no Slack token, nothing passes as Slack. The CLI and Slack tokens must differ.
+- `main.ts` reads the Slack token (`readSlackApiToken`; absent means null).
+- The Slack door reads only its own token.
+- Setup creates both tokens.
+
+Tests: `http.test.ts` (the Slack token with `x-asf-door: cli` is refused and logged), `main.test.ts`, `slack/run.test.ts`, `config.test.ts`.
+
+**m3. One private-file reader.**
+
+One helper, `@asf/api readPrivateFileChecked`, now serves the service config, the CLI files and the Slack door:
+- it opens with `O_NOFOLLOW|O_NONBLOCK|O_NOCTTY`;
+- it runs `fstat` on the descriptor: regular file, mode within 0600, owner uid, size cap;
+- it reads from that descriptor;
+- it requires a parent folder owned by the user and not writable by group or other.
+
+The CLI's `writePrivateFile` now runs `chmod 700` on an existing folder.
+
+Tests: `private-file.test.ts` (symlink, FIFO, owner, folder, size) and a FIFO test in `config.test.ts`.
+
+**m4.**
+- CI check rule 1 also refuses `actions` and `secrets` permissions, so the App cannot dispatch or re-run a workflow. Test in `ci-check.test.ts`.
+- Release-on-existing-tag is documented as a residual risk (README §7). Making `release` in scope would fail every repository that has a release workflow, because in-scope rules forbid `environment`. That decision is left to the gates owner and the coordinator.
+
+**m5. Narrow installation tokens.** Installation tokens are narrowed per call class:
+
+| Class | Permissions |
+|---|---|
+| `read` | contents, PRs, statuses, checks: read |
+| `push` | contents: write (also the ref probe) |
+| `pr` | pull requests: write |
+| `status` | statuses: write |
+| `merge` | contents and PRs: write |
+
+Each class is intersected with what the installation holds. auth-app caches per class. The emulator now enforces token permissions.
+
+Tests: `forge.test.ts`.
+
+**m6. Session tokens.**
+- `SESSION_TOKEN_MAX_MS` is now 8 h and the launcher default is 4 h.
+- `StepInputs.forSession` refuses merged, failed and cancelled items, which revokes every session token for them.
+
+Tests: `tokens.test.ts`, `door.test.ts`, `run.test.ts`.
+
+### WP-16 request
+
+- `vm.sshConfigPath` is optional in the service config, `ServiceConfig` and wiring (`sshChannel configFile`).
+- Setup writes `sshConfigPath` and checks with `ssh -F`.
+- Setup no longer edits `~/.ssh/config`. It only mentions an old `Include` line.
+- CI's setup step now passes `--no-github --no-slack`.
+
+### Files outside the listed scope, edited in place with targeted changes
+
+- `service/src/context.ts`, `wiring.ts`, `main.ts` and `main.test.ts`
+- `run/step-inputs.ts` and `run.test.ts`
+- `gates/ci-check.ts` and `ci-check.test.ts`
+- `e2e/src/support/cli.ts` and `a-request-to-merge.test.ts`
+- `.github/workflows/core.yml`

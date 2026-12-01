@@ -72,9 +72,43 @@ describe('authentication', () => {
       expect(c.auth).not.toBe('bad');
       expect(c.auth).not.toBe('none');
     }
-    // One token, reused (auth-app cache), scoped to the one repository.
-    expect(e.emu.minted).toHaveLength(1);
-    expect(e.emu.mintedScopes).toEqual([['app']]);
+    // One token per call class, reused (auth-app cache), each scoped to the one repository.
+    expect(e.emu.minted).toHaveLength(3);
+    expect(e.emu.mintedScopes).toEqual([['app'], ['app'], ['app']]);
+  });
+
+  it('narrows each installation token to the permissions of its call class (review m5)', async () => {
+    const e = await setup();
+    await e.forge.defaultBranch(e.repo);
+    await e.forge.readProtected(e.repo, ['README.md']);
+    // Reads alone: one token, and it can write nothing.
+    expect(e.emu.mintedPermissions).toEqual([
+      { metadata: 'read', contents: 'read', pull_requests: 'read', statuses: 'read', checks: 'read' },
+    ]);
+    const { c, n } = await openPr(e);
+    await e.forge.setStatus(e.repo, c, 'factory/verify', 'success', 'ok');
+    await e.forge.comment(e.repo, n, 'hello');
+    await e.forge.reviews(e.repo, n);
+    await e.forge.checks(e.repo, c);
+    expect(e.emu.mintedPermissions.slice(1)).toEqual([
+      { metadata: 'read', contents: 'write' },
+      { metadata: 'read', contents: 'read', pull_requests: 'write' },
+      { metadata: 'read', statuses: 'write' },
+    ]);
+    // Every call got through with its narrow token.
+    expect(e.emu.permissionRefusals).toEqual([]);
+  });
+
+  it('a token is never asked for more than the installation holds', async () => {
+    const e = await setup();
+    e.emu.setPermissions(e.repo, { metadata: 'read', contents: 'read' });
+    await e.forge.defaultBranch(e.repo);
+    expect(e.emu.mintedPermissions).toEqual([{ metadata: 'read', contents: 'read' }]);
+    const { gitDir } = await e.forge.mirror(e.repo);
+    const c = await commitFiles(gitDir, { parent: e.initial, files: { 'x.txt': 'x' }, message: 'm' });
+    // The push token is narrowed to read, so GitHub refuses the push; nothing is asked beyond.
+    await expect(e.forge.push(e.repo, gitDir, c, 'factory/ASF-1-x', null)).rejects.toBeInstanceOf(ForgeError);
+    expect(e.emu.mintedPermissions.every((p) => !Object.values(p).includes('write'))).toBe(true);
   });
 
   it('git carries the installation token as Basic auth from the environment, never in the URL or argv', async () => {
@@ -165,7 +199,7 @@ describe('authentication', () => {
 });
 
 describe('verifyUserSession (device-flow check)', () => {
-  it('accepts the App user token and returns login and ID', async () => {
+  it('accepts a user token of the identity client and returns login and ID', async () => {
     const e = await setup();
     await expect(e.forge.verifyUserSession(OWNER_TOKEN)).resolves.toEqual({ login: OWNER.login, id: OWNER.id });
     expect(e.emu.calls.filter((c) => c.auth === 'user').map((c) => c.path)).toEqual(['/user']);
@@ -196,7 +230,42 @@ describe('verifyUserSession (device-flow check)', () => {
   });
 
   it('refuses a token GitHub says belongs to another OAuth client', async () => {
-    const e = await setup({ forge: { clientId: 'Iv23liSOMEONEELSE' } });
+    const e = await setup({ forge: { identityClient: { clientId: 'Iv23liSOMEONEELSE', kind: 'github-app' } } });
+    expect(await codeOf(e.forge.verifyUserSession(OWNER_TOKEN))).toBe('bad-token');
+  });
+
+  it("refuses the factory App's own user token: it could approve and merge (review M1)", async () => {
+    const e = await setup();
+    e.emu.addUser('ghu_factoryAppUserToken01', { ...OWNER, roleId: 5 }, { clientId: e.emu.clientId });
+    expect(await codeOf(e.forge.verifyUserSession('ghu_factoryAppUserToken01'))).toBe('bad-token');
+  });
+
+  it('fails closed when GitHub does not name the client (review m1)', async () => {
+    const e = await setup();
+    e.emu.addUser('ghu_noClientHeader000001', { ...OWNER }, { clientId: null });
+    expect(await codeOf(e.forge.verifyUserSession('ghu_noClientHeader000001'))).toBe('bad-token');
+  });
+
+  it('refuses a token that carries any OAuth scope', async () => {
+    const e = await setup();
+    e.emu.addUser('ghu_scopedToken00000001', { ...OWNER }, { scopes: 'repo' });
+    expect(await codeOf(e.forge.verifyUserSession('ghu_scopedToken00000001'))).toBe('bad-token');
+  });
+
+  it('with no identity client configured, every user session is refused without a call', async () => {
+    const e = await setup({ forge: { identityClient: undefined } });
+    expect(await codeOf(e.forge.verifyUserSession(OWNER_TOKEN))).toBe('bad-token');
+    expect(e.emu.calls).toHaveLength(0);
+  });
+
+  it('an OAuth App identity client: gho_ tokens with an empty scopes header only', async () => {
+    const e = await setup({ forge: { identityClient: { clientId: 'Ov23liIDENTITY', kind: 'oauth-app' } } });
+    e.emu.addUser('gho_noScopes0000000001', { ...OWNER }, { clientId: 'Ov23liIDENTITY', scopes: '' });
+    e.emu.addUser('gho_repoScope000000001', { ...OWNER }, { clientId: 'Ov23liIDENTITY', scopes: 'repo, read:org' });
+    e.emu.addUser('gho_noScopeHeader00001', { ...OWNER }, { clientId: 'Ov23liIDENTITY' });
+    await expect(e.forge.verifyUserSession('gho_noScopes0000000001')).resolves.toEqual({ ...OWNER });
+    expect(await codeOf(e.forge.verifyUserSession('gho_repoScope000000001'))).toBe('bad-token');
+    expect(await codeOf(e.forge.verifyUserSession('gho_noScopeHeader00001'))).toBe('bad-token');
     expect(await codeOf(e.forge.verifyUserSession(OWNER_TOKEN))).toBe('bad-token');
   });
 
@@ -309,7 +378,7 @@ describe('push', () => {
       mirrorRoot: e.mirrorRoot,
       gitBaseUrl: e.emu.gitUrl,
     });
-    const token = e.emu.minted[0] as string;
+    const token = e.emu.writeToken(e.repo);
     expect(await new GitTransport(o).push(e.repo, gitDir, c, 'session/ASF-1', token)).toBe('rejected-other');
     expect(await e.emu.branchSha(e.repo, 'session/ASF-1')).toBeNull();
   });
@@ -324,7 +393,7 @@ describe('push', () => {
       mirrorRoot: e.mirrorRoot,
       gitBaseUrl: e.emu.gitUrl,
     });
-    const token = e.emu.minted[0] as string;
+    const token = e.emu.writeToken(e.repo);
     expect(await new GitTransport(o).push(e.repo, gitDir, sideways, branch, token)).toBe('rejected-non-fast-forward');
     expect(await e.emu.branchSha(e.repo, branch)).toBe(c);
   });
@@ -494,6 +563,12 @@ describe('options', () => {
     expect(() => resolveOptions({ ...base, userTokenPrefixes: [''] })).toThrow(TypeError);
     expect(() => resolveOptions({ ...base, appId: 0 })).toThrow(TypeError);
     expect(() => resolveOptions({ ...base, privateKey: 'nope' })).toThrow(TypeError);
+    expect(() =>
+      resolveOptions({ ...base, clientId: 'Iv1.same', identityClient: { clientId: 'Iv1.same', kind: 'github-app' } }),
+    ).toThrow(TypeError);
+    expect(() => resolveOptions({ ...base, identityClient: { clientId: 'bad id', kind: 'github-app' } })).toThrow(
+      TypeError,
+    );
     expect(
       resolveOptions({ ...base, gitBaseUrl: 'http://127.0.0.1:9/', gitEnv: { HTTPS_PROXY: 'http://p' } }),
     ).toMatchObject({

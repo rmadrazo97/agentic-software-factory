@@ -87,6 +87,8 @@ export type SpendNote = (typeof SPEND_NOTES)[number];
 /** §8 expiry (runtime 8): an unaccepted draft brief and a run waiting on review, in days. */
 export const DRAFT_BRIEF_EXPIRY_DAYS = 14;
 export const REVIEW_WAIT_EXPIRY_DAYS = 14;
+/** A run waiting on CI (a check stuck `pending`, an unreadable PR) is cancelled `expired` after this. */
+export const CI_WAIT_EXPIRY_DAYS = 14;
 
 /** Item states that are not terminal ("open" in `status` with no key). */
 export const OPEN_ITEM_STATES: readonly ItemState[] = ['created', 'triaged', 'queued', 'running', 'in_review'];

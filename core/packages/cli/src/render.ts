@@ -1,21 +1,21 @@
 // Plain-text views of action outputs. Text the service returns is already masked, but brief and
 // title text comes from a model reading untrusted request text, so every string is cleaned of
 // terminal control and invisible characters before it reaches the terminal.
-import type { ActionOutput, BriefView, ConfigView, NeedsYouRow, RunLogEntryWire } from '@asf/api';
+import {
+  type ActionOutput,
+  type BriefView,
+  type ConfigView,
+  type NeedsYouRow,
+  type RunLogEntryWire,
+  terminalClean,
+  terminalLine,
+} from '@asf/api';
 
-// C0 controls except tab and newline, DEL, C1 controls, bidi controls, zero-width and other
-// invisible format characters, tag characters. Shown as \u{…} so nothing is hidden or executed.
-// biome-ignore lint/suspicious/noControlCharactersInRegex: finding control characters is the point.
-const UNSAFE = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f­؜᠎​-‏‪-‮⁠-⁤⁦-⁯﻿￹-￻]|[\u{e0000}-\u{e007f}]/gu;
-
-export function clean(text: string): string {
-  return text.replace(UNSAFE, (c) => `\\u{${(c.codePointAt(0) ?? 0).toString(16)}}`);
-}
+/** Escapes terminal control and invisible characters (shared with the launcher: `@asf/api`). */
+export const clean: (text: string) => string = terminalClean;
 
 /** One line: newlines folded too (titles, codes, URLs). */
-export function line(text: string): string {
-  return clean(text.replace(/\r?\n/g, ' '));
-}
+export const line: (text: string) => string = terminalLine;
 
 export function formatElapsed(ms: number): string {
   const s = Math.max(0, Math.floor(ms / 1000));

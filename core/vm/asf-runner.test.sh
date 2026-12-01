@@ -148,6 +148,34 @@ unprivileged_cases() {
   check 'user mode: destroy removes the folder' test ! -e "$TMP/user-runs/r1/s1"
   { header worktree /bin/true --; } | user_runner exec r1 s1 5 >/dev/null 2>&1
   check 'user mode: exec after destroy is not found' test $? = 4
+
+  # Isolation review, finding 3: a tracked file that matches .gitignore stays in the worktree
+  # export (it used to be left out, so export read it as deleted); new ignored files stay out.
+  mkdir -p "$TMP/src3"
+  printf '*.env\nignored.txt\n' >"$TMP/src3/.gitignore"
+  printf 'EXAMPLE=1\n' >"$TMP/src3/example.env"
+  user_runner create r3 s1 && tar_of "$TMP/src3" .gitignore example.env | user_runner put r3 s1 worktree
+  { header worktree /bin/sh -c 'echo x > new.env; echo i > ignored.txt' -- PATH=/usr/bin:/bin; } |
+    user_runner exec r3 s1 30 >/dev/null 2>&1
+  listing=$(user_runner get r3 s1 | tar -tf - | sort | tr '\n' ' ')
+  check 'user mode: a tracked file matching .gitignore is exported; new ignored files are not' \
+    test "$listing" = '.gitignore example.env '
+  user_runner destroy r3 s1
+
+  # Isolation review, finding 6: the verbs are serialised. An exec waiting for the lock while a
+  # destroy removes its step finds no step; it never starts a child in a deleted folder.
+  user_runner create r4 s1
+  exec 8>>"$TMP/user-runs.lock"
+  flock 8
+  { header worktree /bin/sh -c 'echo started' -- PATH=/usr/bin:/bin; } |
+    user_runner exec r4 s1 30 >"$TMP/lock.out" 2>/dev/null 8>&- &
+  local waiter=$!
+  sleep 0.5
+  rm -rf "$TMP/user-runs/r4/s1"
+  exec 8>&-
+  wait "$waiter"
+  rc=$?
+  check 'user mode: an exec that waited for the lock finds its step destroyed' test "$rc" = 4 -a ! -s "$TMP/lock.out"
 }
 
 # ---- root ----
@@ -158,6 +186,16 @@ as_u() { setpriv --reuid="$U" --regid="$U" --clear-groups -- "$@"; }
 
 # Live processes of the run user (a zombie has already ended; reaping is PID 1's job).
 u_processes() { ps -u "$U" -U "$U" -o stat=,pid= | awk '$1 !~ /^Z/'; }
+
+# SysV IPC objects the run user owns or created, one line each.
+u_ipc() {
+  local f u
+  u=$(id -u "$U")
+  for f in /proc/sysvipc/msg /proc/sysvipc/sem /proc/sysvipc/shm; do
+    awk -v u="$u" 'NR == 1 { for (i = 1; i <= NF; i++) { if ($i == "uid") a = i; if ($i == "cuid") b = i }; next }
+      $a == u || $b == u' "$f"
+  done
+}
 
 start_listener() { # prints the port of a TCP listener on 127.0.0.1
   python3 -c '
@@ -211,6 +249,20 @@ api_port=$API_PORT
 mcp_port=$MCP_PORT
 EOF
   chmod 0644 "$TMP/root.conf"
+  # The runner needs both link protections (isolation review, finding 4); set them for the run
+  # and put back what was there.
+  local f
+  for f in protected_hardlinks protected_symlinks; do
+    SYSCTL_SAVED[$f]=$(cat "/proc/sys/fs/$f")
+    printf '1\n' >"/proc/sys/fs/$f" || return 1
+  done
+}
+
+declare -A SYSCTL_SAVED=()
+restore_sysctl() {
+  local f
+  for f in "${!SYSCTL_SAVED[@]}"; do printf '%s\n' "${SYSCTL_SAVED[$f]}" >"/proc/sys/fs/$f"; done
+  SYSCTL_SAVED=()
 }
 
 root_cleanup() {
@@ -219,7 +271,9 @@ root_cleanup() {
   pkill -KILL -u "$U" 2>/dev/null
   pkill -KILL -U "$U" 2>/dev/null
   sleep 0.2
-  find /tmp /var/tmp /dev/shm -xdev -user "$U" -prune -exec rm -rf -- {} + 2>/dev/null
+  setpriv --reuid="$U" --regid="$U" --clear-groups -- ipcrm --all >/dev/null 2>&1
+  find /tmp /var/tmp /dev/shm /run/lock -xdev -user "$U" -prune -exec rm -rf -- {} + 2>/dev/null
+  restore_sysctl
   userdel "$U" 2>/dev/null
   getent group "$U" >/dev/null && groupdel "$U" 2>/dev/null
   U=''
@@ -307,6 +361,45 @@ root_cases() {
     test ! -L "$HOME_DIR/.claude" -a "$(cat "$TMP/outside/.credentials.json")" = outside
   check 'root: a symlinked keep-list file is removed' test ! -L "$HOME_DIR/.claude.json" -a ! -e "$HOME_DIR/.claude.json"
 
+  # Isolation review, finding 4: a kept login file that is a hard link (the kernel would allow
+  # it with fs.protected_hardlinks=0) is removed, and root never chowns its inode.
+  printf 'root secret\n' >"$TMP/rootfile" && chmod 0600 "$TMP/rootfile"
+  install -d -o "$U" -g "$U" -m 0700 "$HOME_DIR/.claude"
+  ln "$TMP/rootfile" "$HOME_DIR/.claude/.credentials.json"
+  printf '{}\n' >"$HOME_DIR/.claude.json" # root-owned: not the run user's
+  run_exec r1 s1 30 "$H/claude" --version --
+  check 'root: a hard-linked keep-list file is removed; the linked inode stays root-owned' \
+    test "$(stat -c '%U %h' "$TMP/rootfile")" = 'root 1' -a ! -e "$HOME_DIR/.claude/.credentials.json"
+  check 'root: a keep-list file the run user does not own is removed' test ! -e "$HOME_DIR/.claude.json"
+  printf '0\n' >/proc/sys/fs/protected_hardlinks
+  ASF_RUNNER_CONF=$TMP/root.conf bash "$RUNNER" list >/dev/null 2>&1
+  rc=$?
+  printf '1\n' >/proc/sys/fs/protected_hardlinks
+  check 'root: the runner refuses to run with fs.protected_hardlinks=0' test "$rc" = 7
+  printf '0\n' >/proc/sys/fs/protected_symlinks
+  ASF_RUNNER_CONF=$TMP/root.conf bash "$RUNNER" list >/dev/null 2>&1
+  rc=$?
+  printf '1\n' >/proc/sys/fs/protected_symlinks
+  check 'root: the runner refuses to run with fs.protected_symlinks=0' test "$rc" = 7
+
+  # Finding 7: .claude.json keeps its login keys only; nothing else carries over to a step.
+  printf '{"oauthAccount":{"emailAddress":"x"},"userID":"u1","projects":{"/w":{"allowedTools":["Bash"]}},"mcpServers":{"m":{}}}\n' \
+    >"$HOME_DIR/.claude.json"
+  chown "$U:$U" "$HOME_DIR/.claude.json"
+  run_exec r1 s1 30 "$H/claude" --version --
+  check 'root: .claude.json keeps the login keys and drops the rest' \
+    test "$(jq -cS . "$HOME_DIR/.claude.json")" = '{"oauthAccount":{"emailAddress":"x"},"userID":"u1"}' \
+    -a "$(stat -c '%U' "$HOME_DIR/.claude.json")" = "$U"
+  printf 'not json\n' >"$HOME_DIR/.claude.json" && chown "$U:$U" "$HOME_DIR/.claude.json"
+  run_exec r1 s1 30 "$H/claude" --version --
+  check 'root: a .claude.json that is not a JSON object is removed' test ! -e "$HOME_DIR/.claude.json"
+
+  # Finding 7: /run/lock and SysV IPC are swept before every exec.
+  as_u /bin/sh -c "echo t > /run/lock/asf-test-$U; ipcmk -M 4096 >/dev/null; ipcmk -Q >/dev/null"
+  run_exec r1 s1 30 "$H/claude" --version --
+  check 'root: run-user files in /run/lock are gone' test ! -e "/run/lock/asf-test-$U"
+  check 'root: run-user SysV IPC objects are gone' test -z "$(u_ipc)"
+
   # Invariant 7: kill and timeout.
   marker="9781$RANDOM"
   t0=$SECONDS
@@ -383,6 +476,67 @@ root_cases() {
   rm -f "$linger/$U"
   [ "$made_linger" = 1 ] && rmdir "$linger"
   check 'root: create refuses while a scheduled job or linger exists' test "$rc" = 3 -a "$out" = 'refused scheduled-job'
+
+  # Isolation review, finding 7: a run-user file in any world-writable folder (not only the
+  # swept ones) is removed by create, before the next step can find it.
+  install -d -m 1777 "$TMP/ww"
+  as_u /bin/sh -c "mkdir $TMP/ww/d && echo t > $TMP/ww/d/f && echo t > $TMP/ww/g"
+  root_runner create r3 s1
+  rc=$?
+  check 'root: create removes stray run-user files anywhere and passes' \
+    test "$rc" = 0 -a ! -e "$TMP/ww/d" -a ! -e "$TMP/ww/g"
+  root_runner destroy r3 s1
+
+  # Finding 7: destroy resets the home too (the owner may later log in as the run user).
+  printf 'planted\n' >"$HOME_DIR/.bashrc" && chown "$U:$U" "$HOME_DIR/.bashrc"
+  root_runner create r3 s1 && root_runner destroy r3 s1
+  check 'root: destroy resets the home' test ! -e "$HOME_DIR/.bashrc" -a -f "$HOME_DIR/.claude/settings.json"
+
+  # Finding 9: host data the run user can read (Lima's cidata) refuses create.
+  install -d -m 0755 "$TMP/cidata" && printf 'LIMA_CIDATA_USER=owner\n' >"$TMP/cidata/param.env"
+  { cat "$TMP/root.conf"; printf 'host_data=%s\n' "$TMP/cidata"; } >"$TMP/hd.conf" && chmod 0644 "$TMP/hd.conf"
+  out=$(ASF_RUNNER_CONF=$TMP/hd.conf bash "$RUNNER" create r3 s1)
+  rc=$?
+  check 'root: create refuses while the run user can read host data' test "$rc" = 3 -a "$out" = 'refused host-data'
+  chmod 0700 "$TMP/cidata"
+  ASF_RUNNER_CONF=$TMP/hd.conf bash "$RUNNER" create r3 s1
+  check 'root: ... and passes once it cannot' test $? = 0
+  root_runner destroy r3 s1
+
+  # Finding 1: IPv6 probe targets are accepted, and the probe dials IPv6 loopback.
+  { cat "$TMP/root.conf"; printf 'probe=[fec0::2]:%s [::1]:1 127.0.0.1:1\n' "$API_PORT"; } >"$TMP/v6.conf"
+  chmod 0644 "$TMP/v6.conf"
+  ASF_RUNNER_CONF=$TMP/v6.conf bash "$RUNNER" list >/dev/null 2>&1
+  check 'root: an IPv6 probe target is accepted' test $? = 0
+  if python3 -c 'import socket; socket.socket(socket.AF_INET6).bind(("::1", 0))' 2>/dev/null; then
+    python3 -c '
+import socket, sys
+s = socket.socket(socket.AF_INET6); s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+s.bind(("::1", int(sys.argv[1]))); s.listen(16)
+while True:
+    c, _ = s.accept(); c.close()
+' "$API_PORT" &
+    local l6=$!
+    sleep 0.3
+    out=$(root_runner create r3 s1)
+    rc=$?
+    kill "$l6" 2>/dev/null
+    wait "$l6" 2>/dev/null
+    check 'root: create refuses when a host listener on [::1] answers' test "$rc" = 3 -a "$out" = 'refused host-reachable'
+  else
+    printf 'skip root: IPv6 listener probe (no IPv6 in this kernel)\n'
+  fi
+
+  # Finding 1: the nftables rule drops every IPv6 packet of the run user, before any accept.
+  if command -v nft >/dev/null && unshare -n true 2>/dev/null; then
+    sed "s/\"asf-run\"/\"$U\"/" "$here/nftables.conf" >"$TMP/nft.conf"
+    out=$(unshare -n /bin/sh -c 'nft -f "$1" && nft list chain inet asf output' sh "$TMP/nft.conf" 2>&1)
+    out=$(printf '%s\n' "$out" | sed -n '/skuid/,$p' | sed -n '2p')
+    check 'root: nftables drops all IPv6 of the run user right after the owner match' \
+      test -n "$(printf '%s' "$out" | grep -E '^[[:space:]]*meta nfproto ipv6 .*drop$')"
+  else
+    printf 'skip root: nftables rule check (no nft or no network namespaces)\n'
+  fi
 
   # put defence in depth: the run user's tar refuses an escaping member too.
   printf 'x' >"$TMP/esc"

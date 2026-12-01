@@ -9,7 +9,10 @@ import { main } from '../program.js';
 import { type StubServer, startStubServer } from './stub-server.js';
 
 export const API_TOKEN = 'asf-api-token-for-tests';
+/** The identity-only client (review M1). */
 export const CLIENT_ID = 'Iv1.0123456789abcdef';
+/** The factory App's client: the device flow must never use it. */
+export const FACTORY_CLIENT_ID = 'Iv1.factoryapp000000';
 
 export interface TestEnv {
   home: string;
@@ -21,7 +24,7 @@ export interface TestEnv {
   answers: (string | null)[];
   prompts: string[];
   clock: { now: Date; advance(ms: number): void };
-  deviceFlows: { clientId: string }[];
+  deviceFlows: { clientId: string; kind: string }[];
   launches: { opts: StartOptions; deps: StartDeps }[];
   scripts: { path: string; args: readonly string[] }[];
   run(...argv: string[]): Promise<number>;
@@ -39,6 +42,8 @@ export interface TestEnvOptions {
   upScript?: string | null;
   scriptExit?: number;
   writeServiceConfig?: boolean;
+  /** Whether stdin and stdout are terminals (default true). */
+  interactive?: boolean;
 }
 
 export async function makeTestEnv(o: TestEnvOptions = {}): Promise<TestEnv> {
@@ -50,7 +55,8 @@ export async function makeTestEnv(o: TestEnvOptions = {}): Promise<TestEnv> {
   if (o.writeServiceConfig !== false) {
     await writeFile(
       join(home, '.config/asf/service.yaml'),
-      `githubApp:\n  appId: 1\n  clientId: ${CLIENT_ID}\n  privateKeyPath: /nowhere/key.pem\nports:\n  api: ${port}\n  mcp: 1\n`,
+      `githubApp:\n  appId: 1\n  clientId: ${FACTORY_CLIENT_ID}\n  privateKeyPath: /nowhere/key.pem\n` +
+        `identityApp:\n  clientId: ${CLIENT_ID}\nports:\n  api: ${port}\n  mcp: 1\n`,
       { mode: 0o600 },
     );
   }
@@ -64,12 +70,12 @@ export async function makeTestEnv(o: TestEnvOptions = {}): Promise<TestEnv> {
       clock.now = new Date(clock.now.getTime() + ms);
     },
   };
-  const deviceFlows: { clientId: string }[] = [];
+  const deviceFlows: { clientId: string; kind: string }[] = [];
   const launches: { opts: StartOptions; deps: StartDeps }[] = [];
   const scripts: { path: string; args: readonly string[] }[] = [];
   let tokenN = 0;
-  const fakeFlow: DeviceFlow = async ({ clientId, onVerification }) => {
-    deviceFlows.push({ clientId });
+  const fakeFlow: DeviceFlow = async ({ clientId, kind, onVerification }) => {
+    deviceFlows.push({ clientId, kind });
     onVerification({
       verificationUri: 'https://github.com/login/device',
       userCode: 'ABCD-1234',
@@ -87,6 +93,7 @@ export async function makeTestEnv(o: TestEnvOptions = {}): Promise<TestEnv> {
         prompts.push(q);
         return answers.length ? (answers.shift() ?? null) : null;
       },
+      isInteractive: () => o.interactive !== false,
     },
     env: {},
     homeDir: home,

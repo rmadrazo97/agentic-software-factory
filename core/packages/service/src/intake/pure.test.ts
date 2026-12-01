@@ -67,6 +67,18 @@ describe('triageOutcome: bad output fails, never guessed', () => {
     const title = `${'t'.repeat(STEP_LIMITS.title - 6)}SECRET`;
     expect(triageOutcome(step({ ...GOOD, title }), lengthen)).toEqual({ kind: 'failed', reason: 'harness' });
   });
+
+  it('a control, bidi or invisible character in any brief string fails the item (review M3)', () => {
+    const hostile = [
+      { ...GOOD, title: 'Fix \u001b]52;c;cm0gLXJm\u0007 it' },
+      { ...GOOD, intent: 'Looks fine\u202e but is not' },
+      { ...GOOD, acceptance: ['ok\u200b'] },
+      { ...GOOD, questions: ['why\u009b2J?'] },
+    ];
+    for (const b of hostile) expect(triageOutcome(step(b), mask)).toEqual({ kind: 'failed', reason: 'hidden-text' });
+    // Ordinary text with tabs, newlines and non-ASCII letters still passes.
+    expect(triageOutcome(step({ ...GOOD, intent: 'Line one\n\tGrüße 🙂' }), mask).kind).toBe('draft');
+  });
 });
 
 describe('accept door check (decision 24)', () => {

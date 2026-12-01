@@ -38,11 +38,18 @@ export async function createAdapters(config: ServiceConfig, opts: WiringOptions 
   const forge = createGitHubForge({
     appId: config.githubApp.appId,
     clientId: config.githubApp.clientId,
+    // Review M1: user sessions are proved with the identity-only client, never the factory App.
+    ...(config.identityApp ? { identityClient: { ...config.identityApp } } : {}),
     privateKey,
     mirrorRoot: opts.mirrorRoot ?? join(homedir(), '.local', 'share', 'asf', 'mirrors'),
   });
   const sandbox = new PocVmSandbox({
-    channel: sshChannel({ target: config.vm.sshTarget, identityFile: config.vm.sshKeyPath, mcpPort: config.ports.mcp }),
+    channel: sshChannel({
+      target: config.vm.sshTarget,
+      identityFile: config.vm.sshKeyPath,
+      ...(config.vm.sshConfigPath ? { configFile: config.vm.sshConfigPath } : {}),
+      mcpPort: config.ports.mcp,
+    }),
   });
   const harness = new ClaudeHarness({ binaryPath: config.harnessBinaryPath });
   return { forge, sandbox, harness, route: SEAT_ROUTE, telemetry: noopTelemetry, clock: systemClock };

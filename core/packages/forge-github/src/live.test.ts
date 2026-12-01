@@ -2,7 +2,8 @@
 // real GitHub. Skipped unless ASF_LIVE_TESTS=1 and the variables below are set; CI never sets them.
 //
 // Use a THROWAWAY repository in your own account. It needs:
-//   - the App installed on it, created from core/github/app-url.txt (Device flow ticked);
+//   - the factory App installed on it, created from core/github/app-url.txt (Device flow off);
+//   - the identity App (no permissions, Device flow on; core/README.md "Identity App");
 //   - the three rulesets applied: for f in core/github/rulesets/*.json; do
 //       gh api -X POST repos/<owner>/<repo>/rulesets --input "$f"; done
 //   - on the default branch: README.md and CODEOWNERS holding `* @<owner>`.
@@ -10,10 +11,13 @@
 //   ASF_LIVE_REPO          <owner>/<repo>
 //   ASF_LIVE_APP_ID        the App ID
 //   ASF_LIVE_APP_KEY_FILE  path to the App's private key (.pem)
-//   ASF_LIVE_USER_TOKEN    your ghu_ token from the device flow (the CLI's cached token works)
-//   ASF_LIVE_CLIENT_ID     optional: the App's client ID
-// The suite pushes `factory/ASF-*` branches, opens and merges pull requests (your token submits
-// the reviews), and closes and deletes what it left behind.
+//   ASF_LIVE_CLIENT_ID     the factory App's client ID
+//   ASF_LIVE_IDENTITY_CLIENT_ID  the identity App's client ID
+//   ASF_LIVE_USER_TOKEN    your ghu_ token from the identity App's device flow (the CLI's cache works)
+//   ASF_LIVE_REVIEW_TOKEN  a token that can review as you (e.g. `gh auth token`); the identity
+//                          token cannot, by design (review M1)
+// The suite pushes `factory/ASF-*` branches, opens and merges pull requests (the review token
+// submits the reviews), and closes and deletes what it left behind.
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -29,7 +33,9 @@ const live =
   !!E.ASF_LIVE_REPO &&
   !!E.ASF_LIVE_APP_ID &&
   !!E.ASF_LIVE_APP_KEY_FILE &&
-  !!E.ASF_LIVE_USER_TOKEN;
+  !!E.ASF_LIVE_USER_TOKEN &&
+  !!E.ASF_LIVE_REVIEW_TOKEN &&
+  !!E.ASF_LIVE_IDENTITY_CLIENT_ID;
 /** Branches this suite creates (forgeContract names them `factory/ASF-<n>-<uuid>`). */
 const OWN_BRANCH = /^factory\/ASF-\d-[0-9a-f-]{36}$/;
 
@@ -42,7 +48,8 @@ if (!live) {
   const [owner, name] = (E.ASF_LIVE_REPO as string).split('/') as [string, string];
   const repo = { owner, name };
   const userToken = E.ASF_LIVE_USER_TOKEN as string;
-  const user = new Octokit({ auth: userToken, log: SILENT_LOG });
+  const identity = new Octokit({ auth: userToken, log: SILENT_LOG });
+  const user = new Octokit({ auth: E.ASF_LIVE_REVIEW_TOKEN, log: SILENT_LOG });
   let mirrorRoot = '';
 
   forgeContract('GitHubForge live', async () => {
@@ -51,9 +58,10 @@ if (!live) {
       appId: Number(E.ASF_LIVE_APP_ID),
       privateKey: await readFile(E.ASF_LIVE_APP_KEY_FILE as string, 'utf8'),
       clientId: E.ASF_LIVE_CLIENT_ID,
+      identityClient: { clientId: E.ASF_LIVE_IDENTITY_CLIENT_ID as string, kind: 'github-app' },
       mirrorRoot,
     });
-    const { data: me } = await user.rest.users.getAuthenticated();
+    const { data: me } = await identity.rest.users.getAuthenticated();
     return {
       forge,
       repo,
@@ -86,11 +94,19 @@ if (!live) {
   });
 
   describe('live extras (S0 question 5)', () => {
-    it('(verify) GitHub names the App client on the user token', async () => {
-      const res = await user.rest.users.getAuthenticated();
-      const header = res.headers['x-oauth-client-id'];
-      if (E.ASF_LIVE_CLIENT_ID) expect(header).toBe(E.ASF_LIVE_CLIENT_ID);
-      else expect(typeof header === 'string' || header === undefined).toBe(true);
+    it('(verify) GitHub names the identity client on the user token, with no scopes', async () => {
+      const res = await identity.rest.users.getAuthenticated();
+      expect(res.headers['x-oauth-client-id']).toBe(E.ASF_LIVE_IDENTITY_CLIENT_ID);
+      expect(String(res.headers['x-oauth-scopes'] ?? '').trim()).toBe('');
+    });
+
+    it('(verify) the identity token cannot review: it holds no permission', async () => {
+      const { data: pulls } = await user.rest.pulls.list({ owner, repo: name, state: 'open', per_page: 1 });
+      const n = pulls[0]?.number;
+      if (n === undefined) return;
+      await expect(
+        identity.rest.pulls.createReview({ owner, repo: name, pull_number: n, event: 'COMMENT', body: 'probe' }),
+      ).rejects.toMatchObject({ status: expect.any(Number) });
     });
   });
 }

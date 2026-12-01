@@ -1,5 +1,6 @@
 // `factory accept <key>` and `factory request [--wait]` (plan §1, §10; security 5, decision 24).
-// Accept prints the whole brief, asks the person to type the key, then sends a GitHub user token
+// Accept prints the whole brief, asks the person to type the key (only at a terminal, never from
+// piped input or an agent's shell: review M2), then sends a GitHub user token
 // (cached for at most 8 hours) with the brief's version and the hash of exactly what was shown.
 import { type ActionOutput, type ApiClient, ApiError, briefSha256, type DraftBrief } from '@asf/api';
 import { resolveApp } from '../app.js';
@@ -14,6 +15,22 @@ export async function itemStatus(client: ApiClient, key: string, sinceLogId?: nu
   const s = await client.status(sinceLogId === undefined ? { key } : { key, sinceLogId });
   if (s.kind !== 'item') throw new CliError('the service answered status without the item');
   return s;
+}
+
+/**
+ * Set in the shell of an agent (Claude Code's Bash tool sets `CLAUDECODE`): the typed key must
+ * come from a person, so accept refuses to ask for it there (review M2).
+ */
+export const AGENT_ENV_MARKERS = ['CLAUDECODE', 'CLAUDE_CODE_ENTRYPOINT'] as const;
+
+/** Why the typed key cannot be asked for here, or null when a person is at a terminal. */
+export function typedKeyRefusal(deps: CliDeps): string | null {
+  const marker = AGENT_ENV_MARKERS.find((m) => (deps.env[m] ?? '') !== '');
+  if (marker) return `accept refuses to run inside an agent session (${marker} is set): run it in your own terminal`;
+  if (!deps.io.isInteractive()) {
+    return 'accept needs a person at a terminal: stdin and stdout must be a TTY (piped input is never read)';
+  }
+  return null;
 }
 
 /** A refusal that may be about the user token itself: drop the cache so the next accept signs in again. */
@@ -55,6 +72,8 @@ export async function acceptFlow(
     throw new CliError('the brief shown does not match its stored hash: nothing accepted', EXIT.refused);
   }
 
+  const refusal = typedKeyRefusal(deps);
+  if (refusal) throw new CliError(`${refusal}. Nothing accepted.`, EXIT.refused);
   const typed = (await deps.io.prompt(`Type ${key} to accept this brief (anything else cancels): `))?.trim();
   if (typed !== key) {
     deps.io.err('Not accepted.');

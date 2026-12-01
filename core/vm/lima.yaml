@@ -14,6 +14,10 @@
 # Plain mode: no mounts, no port forwarding, no containerd (Lima >= 1.0).
 plain: true
 
+# The host's http(s)_proxy would land in the guest's world-readable /etc/environment, and a
+# proxy URL can carry a credential. The run user holds the claude login and nothing else.
+propagateProxyEnv: false
+
 # Ubuntu 24.04 LTS cloud images. The "release" path moves with point releases; pin by digest
 # after S0 if you want the exact image every time.
 images:

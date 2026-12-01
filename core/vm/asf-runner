@@ -5,19 +5,25 @@
 # `sudo /usr/local/lib/asf/asf-runner` (the VM's one sudoers line, keeping SSH_ORIGINAL_COMMAND),
 # so the words of the ssh command select one verb:
 #
-#   create  <run> <step>             fail-closed checks (no run-user process, scheduled job or host
-#                                    mount; the host unreachable), then a fresh step folder
+#   create  <run> <step>             fail-closed checks (no run-user process, scheduled job, host
+#                                    mount, host data, stray file or IPC object; the host unreachable
+#                                    over IPv4 and IPv6), then a fresh step folder
 #   put     <run> <step> <dest>      extract a tar from stdin as the run user (worktree: git init + base commit)
 #   exec    <run> <step> <seconds>   reset the home, run the argv of the stdin header as the run user
 #                                    under `timeout -k 5`, then kill every run-user process
 #   get     <run> <step>             tar of the worktree's tracked and untracked, not ignored, files
-#   destroy <run> <step>             kill every run-user process, remove the folder (idempotent)
+#   destroy <run> <step>             kill every run-user process, remove the folder, reset the home
+#                                    (idempotent)
 #   list    [<run>]                  "<run> <step>" per live step folder
 #
 # exec reads a header from stdin before the child's stdin, NUL-terminated fields:
 #   ASF-EXEC-1, cwd (relative to the step folder), argc, argv..., envc, NAME=VALUE...
 # and reports, as the last line on stderr after every run-user process is gone:
 #   ASF-RUNNER-STATUS <exit code> <timed out 0|1>
+#
+# Every verb but `list` holds one lock (/run/asf-runner.lock), so a `destroy` never runs in the
+# middle of another verb's setup: exec holds it until its child is started, and checks again
+# that the step exists once it has it.
 #
 # Exit codes: 0 ok, 1 failure, 2 usage, 3 create refused ("refused <rule>" lines on stdout),
 # 4 no such step, 5 binary outside the harness folder, 6 a run-user process survived the kill,
@@ -27,6 +33,9 @@
 # run user and kills by user. `user` (ASF_RUNNER_MODE=user, direct invocation only) is a test
 # channel for an unprivileged developer: it runs as the caller, resets no home, pins no binary and
 # kills by session and working directory. It isolates nothing.
+#
+# Root mode needs fs.protected_hardlinks=1 and fs.protected_symlinks=1: without them the run
+# user could hard-link a root file into its home, or plant a link in /tmp, for root to act on.
 #
 # Configuration: /etc/asf/runner.conf (root-owned, key=value), or ASF_RUNNER_CONF on direct
 # invocation only. Through ssh every override is refused.
@@ -58,7 +67,18 @@ KEEP=(.claude/.credentials.json .claude.json)
 API_PORT=7461 # DEFAULT_PORTS.api in @asf/api
 MCP_PORT=7462 # DEFAULT_PORTS.mcp
 PROBE=()
-SWEEP=(/tmp /var/tmp /dev/shm)
+# World-writable folders on Ubuntu, swept before every exec; create also finds any other file.
+SWEEP=(/tmp /var/tmp /dev/shm /run/lock /var/crash /dev/mqueue)
+# Host data a VM tool may expose in the guest (Lima's cidata: host user name, uid, home path).
+HOST_DATA=(/mnt/lima-cidata)
+# What of `.claude.json` (Claude Code's whole global config) survives a step: the login only.
+LOGIN_JSON=.claude.json
+LOGIN_JSON_KEYS=(oauthAccount userID hasCompletedOnboarding lastOnboardingVersion primaryApiKey customApiKeyResponses)
+LOGIN_JSON_MAX=1048576
+LOCK=/run/asf-runner.lock
+LOCK_WAIT=300
+# File system types `create` searches for stray run-user files (never a host mount).
+readonly SCAN_TYPES=' ext2 ext3 ext4 xfs btrfs f2fs zfs tmpfs ramfs overlay mqueue devtmpfs '
 CONF=/etc/asf/runner.conf
 CONF_EXPLICIT=0
 MODE=root
@@ -124,9 +144,9 @@ root_dir_ok() {
 as_run_user() {
   if [ "$MODE" = root ]; then
     setpriv --reuid="$RUN_UID" --regid="$RUN_GID" --clear-groups --no-new-privs \
-      --inh-caps=-all --bounding-set=-all -- "$@"
+      --inh-caps=-all --bounding-set=-all -- "$@" 9>&-
   else
-    "$@"
+    "$@" 9>&-
   fi
 }
 
@@ -200,6 +220,24 @@ on_signal() {
   exit "$E_FAIL"
 }
 
+# ---- lock ----
+
+# Serialises the verbs (all but `list`) on fd 9. Root mode: a root-owned file in /run, which the
+# run user cannot create or replace. User mode: a file beside the base folder.
+take_lock() {
+  local lock=$LOCK
+  if [ "$MODE" = root ]; then
+    [ ! -L "$lock" ] && { [ ! -e "$lock" ] || [ "$(owner_of "$lock")" = 0 ]; } || die "$E_CONFIG" "the runner lock is not root's"
+  else
+    lock=$BASE.lock
+    mkdir -p -- "$(dirname -- "$lock")" || die "$E_FAIL" "cannot create the runner lock"
+  fi
+  exec 9>>"$lock" || die "$E_FAIL" "cannot open the runner lock"
+  flock -w "$LOCK_WAIT" 9 || die "$E_FAIL" "the runner is busy"
+}
+
+release_lock() { exec 9>&-; }
+
 # ---- configuration ----
 
 load_conf() {
@@ -214,7 +252,7 @@ load_conf() {
   fi
   while IFS= read -r line || [ -n "$line" ]; do
     [[ $line =~ ^[[:space:]]*(#.*)?$ ]] && continue
-    [[ $line =~ ^([a-z_]+)=([A-Za-z0-9\ ._/:-]*)$ ]] || die "$E_CONFIG" "bad configuration line"
+    [[ $line =~ ^([a-z_]+)=([][A-Za-z0-9\ ._/:-]*)$ ]] || die "$E_CONFIG" "bad configuration line"
     key=${BASH_REMATCH[1]}
     val=${BASH_REMATCH[2]}
     case $key in
@@ -227,6 +265,8 @@ load_conf() {
     mcp_port) MCP_PORT=$val ;;
     probe) read -r -a PROBE <<<"$val" ;;
     sweep) read -r -a SWEEP <<<"$val" ;;
+    host_data) read -r -a HOST_DATA <<<"$val" ;;
+    login_json_keys) read -r -a LOGIN_JSON_KEYS <<<"$val" ;;
     *) die "$E_CONFIG" "unknown configuration key" ;;
     esac
   done <"$CONF"
@@ -242,9 +282,16 @@ check_conf() {
   [ "${#KEEP[@]}" -gt 0 ] || die "$E_CONFIG" "keep must name the login files"
   for k in "${KEEP[@]}"; do valid_rel "$k" || die "$E_CONFIG" "bad keep path"; done
   for t in "${PROBE[@]}"; do
-    [[ $t =~ ^[A-Za-z0-9.-]+:[1-9][0-9]{0,4}$ ]] || die "$E_CONFIG" "bad probe target"
+    [[ $t =~ ^([A-Za-z0-9.-]+|\[[0-9A-Fa-f:.]+\]):[1-9][0-9]{0,4}$ ]] || die "$E_CONFIG" "bad probe target"
   done
-  for t in "${SWEEP[@]}"; do valid_abs "$t" || die "$E_CONFIG" "bad sweep folder"; done
+  for t in "${SWEEP[@]}" "${HOST_DATA[@]}"; do valid_abs "$t" || die "$E_CONFIG" "bad sweep or host data folder"; done
+  for t in "${LOGIN_JSON_KEYS[@]}"; do [[ $t =~ ^[A-Za-z][A-Za-z0-9_]{0,63}$ ]] || die "$E_CONFIG" "bad login_json_keys"; done
+  # Without these the run user can hard-link a root file into its home (reset_home keeps login
+  # files) or plant a symlink in a sticky folder for root to follow.
+  local s
+  for s in protected_hardlinks protected_symlinks; do
+    [ "$(cat "/proc/sys/fs/$s" 2>/dev/null)" = 1 ] || die "$E_CONFIG" "fs.$s must be 1"
+  done
 
   # The run user's home is emptied before every exec: refuse anything but a dedicated account.
   [[ $RUN_USER =~ ^asf-[a-z0-9-]+$ && $RUN_USER != asf-ctl ]] || die "$E_CONFIG" "run_user must be a dedicated asf-* account"
@@ -325,6 +372,65 @@ scheduled_job_present() {
   return 1
 }
 
+# Mount points of the local file systems the run user could write to (never a host mount).
+scan_mounts() {
+  local line fstype mnt
+  while IFS= read -r line; do
+    fstype=${line#* - }
+    fstype=${fstype%% *}
+    [[ $SCAN_TYPES == *" $fstype "* ]] || continue
+    read -r _ _ _ _ mnt _ <<<"$line"
+    # mountinfo writes a space, tab, newline or backslash as \ooo.
+    printf '%b\n' "${mnt//\\/\\0}"
+  done </proc/self/mountinfo | sort -u
+}
+
+# The run user's files and folders outside its home and the step folders, on every local file
+# system: `delete` removes them, `list` prints the first one left. Only called while no run-user
+# process exists, so nothing can swap a path under it.
+stray_files() {
+  local m
+  while IFS= read -r m; do
+    [ -d "$m" ] && [ ! -L "$m" ] || continue
+    if [ "$1" = delete ]; then
+      find "$m" -xdev -mindepth 1 \( -path "$BASE" -o -path "$RUN_HOME" \) -prune -o \
+        -user "$RUN_UID" -prune -exec rm -rf -- {} + 2>/dev/null
+    else
+      find "$m" -xdev -mindepth 1 \( -path "$BASE" -o -path "$RUN_HOME" \) -prune -o \
+        -user "$RUN_UID" -print -quit 2>/dev/null
+    fi
+  done < <(scan_mounts)
+}
+
+# SysV message queues, semaphores and shared memory the run user owns or created: they outlive
+# every process. Removed as the run user, which may remove its own objects only.
+remove_ipc() { as_run_user env -i PATH="$PATH" ipcrm --all </dev/null >/dev/null 2>&1 || true; }
+
+ipc_present() {
+  local f
+  for f in /proc/sysvipc/msg /proc/sysvipc/sem /proc/sysvipc/shm; do
+    [ -r "$f" ] || continue
+    awk -v u="$RUN_UID" '
+      NR == 1 { for (i = 1; i <= NF; i++) { if ($i == "uid") a = i; if ($i == "cuid") b = i }; next }
+      (a && $a == u) || (b && $b == u) { found = 1; exit }
+      END { exit !found }' "$f" && return 0
+  done
+  return 1
+}
+
+# True when the run user can read host data a VM tool left in the guest (Lima's cidata ISO:
+# host user name, uid, home path), or a proxy URL with a credential in /etc/environment.
+host_data_present() {
+  local d
+  for d in "${HOST_DATA[@]}"; do
+    [ -e "$d" ] || continue
+    as_run_user env -i PATH="$PATH" /bin/bash -c \
+      'if [ -d "$0" ]; then [ -r "$0" ] && [ -x "$0" ] && [ -n "$(ls -A -- "$0" 2>/dev/null)" ]; else [ -r "$0" ]; fi' \
+      "$d" </dev/null >/dev/null 2>&1 && return 0
+  done
+  [ -r /etc/environment ] && grep -Eiq '^[^#]*_proxy=["'"'"']?[a-z0-9+.-]+://[^/@[:space:]]+@' /etc/environment
+}
+
 gateways() { # default IPv4 gateways from the routing table
   local dest gw
   while read -r _ dest gw _; do
@@ -333,15 +439,39 @@ gateways() { # default IPv4 gateways from the routing table
   done < <(tail -n +2 /proc/net/route)
 }
 
+gateways6() { # default IPv6 gateways (link-local ones with their interface as the scope)
+  local dest plen gw dev a i
+  [ -r /proc/net/ipv6_route ] || return 0
+  while read -r dest plen _ _ gw _ _ _ _ dev; do
+    [ "$dest" = 00000000000000000000000000000000 ] && [ "$plen" = 00 ] || continue
+    [[ $gw =~ ^[0-9a-f]{32}$ ]] && [ "$gw" != 00000000000000000000000000000000 ] || continue
+    a=''
+    for ((i = 0; i < 32; i += 4)); do
+      a+=${gw:i:4}
+      ((i < 28)) && a+=:
+    done
+    [[ $a == fe80:* && $dev =~ ^[A-Za-z0-9._-]+$ ]] && a+=%$dev
+    printf '%s\n' "$a"
+  done </proc/net/ipv6_route
+}
+
 # True when the run user can open a TCP connection to the host (gateway or Lima host name, on
-# the API and MCP ports), to the API port on loopback, or to a configured probe target.
+# the API and MCP ports), to the API port on loopback, or to a configured probe target, over
+# IPv4 or IPv6. QEMU's user network (Lima on Linux) gives the guest IPv6 with the host at
+# fec0::2, which it maps onto the host's ::1; so that address is always dialled too.
 host_reachable() {
   local -a targets=() pids=()
-  local g t p hit=1
+  local g t p hit=1 host port
   while IFS= read -r g; do targets+=("$g:$API_PORT" "$g:$MCP_PORT"); done < <(gateways)
-  targets+=("host.lima.internal:$API_PORT" "host.lima.internal:$MCP_PORT" "127.0.0.1:$API_PORT" "${PROBE[@]}")
+  while IFS= read -r g; do targets+=("[$g]:$API_PORT" "[$g]:$MCP_PORT"); done < <(gateways6)
+  targets+=("host.lima.internal:$API_PORT" "host.lima.internal:$MCP_PORT" "127.0.0.1:$API_PORT")
+  targets+=("[fec0::2]:$API_PORT" "[fec0::2]:$MCP_PORT" "[::1]:$API_PORT" "[::1]:$MCP_PORT" "${PROBE[@]}")
   for t in "${targets[@]}"; do
-    as_run_user env -i PATH="$PATH" timeout 3 /bin/bash -c 'exec 3<>"/dev/tcp/$0/$1"' "${t%:*}" "${t##*:}" \
+    host=${t%:*}
+    port=${t##*:}
+    host=${host#[}
+    host=${host%]}
+    as_run_user env -i PATH="$PATH" timeout 3 /bin/bash -c 'exec 3<>"/dev/tcp/$0/$1"' "$host" "$port" \
       </dev/null >/dev/null 2>&1 &
     pids+=("$!")
   done
@@ -358,9 +488,16 @@ cmd_create() {
     if [ -n "$(target_pids)" ]; then
       refusals+=(leftover-process)
     else
+      # Nothing of a step may persist to the next one: files the sweep of exec does not cover,
+      # in any world-writable folder, and IPC objects. Removed, then checked.
+      remove_ipc
+      ipc_present && refusals+=(stray-ipc)
+      stray_files delete
+      [ -n "$(stray_files list)" ] && refusals+=(stray-file)
       host_reachable && refusals+=(host-reachable)
     fi
     host_mount_present && refusals+=(host-mount)
+    host_data_present && refusals+=(host-data)
     scheduled_job_present && refusals+=(scheduled-job)
     # A refused create still ends the leftover, so it can do no more and the next create can pass.
     if ! kill_all && [[ " ${refusals[*]} " != *" leftover-process "* ]]; then refusals+=(leftover-process); fi
@@ -409,7 +546,11 @@ cmd_put() {
   if [ "$dest" = worktree ]; then
     local wt=$d/worktree ok=1
     if [ ! -e "$wt/.git" ]; then git_as_run_user "$wt" init -q -b main </dev/null >/dev/null || ok=0; fi
-    [ "$ok" = 1 ] && { git_as_run_user "$wt" add -A </dev/null >/dev/null || ok=0; }
+    # --force: every path in the checkout tar is tracked upstream, so it is tracked here too,
+    # even when it matches a .gitignore (`.env.example` force-added beside `.env*`). Otherwise
+    # `get` would leave it out and export would read it as deleted. Untracked files the step
+    # makes later still go through the ignore rules in `get`.
+    [ "$ok" = 1 ] && { git_as_run_user "$wt" add -A --force </dev/null >/dev/null || ok=0; }
     [ "$ok" = 1 ] && { git_as_run_user "$wt" commit -q --allow-empty --no-verify -m base </dev/null >/dev/null || ok=0; }
     if [ "$ok" = 0 ]; then
       kill_all "" "$d"
@@ -483,8 +624,42 @@ pin_binary() {
   printf '%s' "$real"
 }
 
+# A kept login file: a regular file of the run user with no other name. A hard link (to
+# /etc/shadow, say) is never kept, so root never acts on an inode the run user did not make.
+kept_file_ok() {
+  [ -f "$1" ] && [ ! -L "$1" ] && [ "$(stat -c '%h %u' -- "$1" 2>/dev/null)" = "1 $RUN_UID" ]
+}
+
+# `.claude.json` is Claude Code's whole global config (project trust, allowed tools, MCP
+# servers), not only the login: keep its login keys and drop the rest, so a step cannot leave
+# settings for the next one. Parsed by jq as the run user; anything odd removes the file.
+filter_login_json() {
+  local home=$1 f out
+  f=$home/$LOGIN_JSON
+  [ -f "$f" ] && [ ! -L "$f" ] || return 0
+  command -v jq >/dev/null || die "$E_CONFIG" "jq is required to reset the login config"
+  if [ "$(stat -c %s -- "$f")" -gt "$LOGIN_JSON_MAX" ]; then
+    rm -f -- "$f"
+    return
+  fi
+  if ! out=$(as_run_user env -i PATH="$PATH" jq -c \
+    'if type == "object" then with_entries(select(.key | IN($ARGS.positional[]))) else error("not an object") end' \
+    --args "${LOGIN_JSON_KEYS[@]}" <"$f" 2>/dev/null) || [[ $out != '{'* ]]; then
+    rm -f -- "$f"
+    return
+  fi
+  rm -f -- "$f.asf-new" || return 1
+  (
+    umask 077
+    set -C
+    printf '%s\n' "$out" >"$f.asf-new"
+  ) || return 1
+  chown -h "$RUN_UID:$RUN_GID" -- "$f.asf-new" && mv -f -- "$f.asf-new" "$f"
+}
+
 # Empties the home except the keep-list (moved past by name, never opened), then copies the
 # skeleton. No run-user process exists while this runs (kill_all just passed), so nothing races it.
+# Only what the skeleton copy made is chowned: a kept path is never chowned.
 reset_home() {
   local home=$RUN_HOME k p rel
   local -A keep=() ancestors=()
@@ -503,12 +678,18 @@ reset_home() {
   [ -d "$home" ] || install -d -m 0700 -o "$RUN_UID" -g "$RUN_GID" -- "$home" || return 1
   while IFS= read -r -d '' p; do
     rel=${p#"$home"/}
-    if [ -n "${keep[$rel]+x}" ] && [ -f "$p" ] && [ ! -L "$p" ]; then continue; fi
-    if [ -n "${ancestors[$rel]+x}" ] && [ -d "$p" ] && [ ! -L "$p" ]; then continue; fi
+    if [ -n "${keep[$rel]+x}" ] && kept_file_ok "$p"; then continue; fi
+    if [ -n "${ancestors[$rel]+x}" ] && [ -d "$p" ] && [ ! -L "$p" ] && [ "$(owner_of "$p")" = "$RUN_UID" ]; then
+      continue
+    fi
     rm -rf -- "$p" || return 1
   done < <(find "$home" -xdev -mindepth 1 -depth -print0)
   cp -R -P --preserve=mode,timestamps -- "$SKEL/." "$home/" || return 1
-  chown -R -h "$RUN_UID:$RUN_GID" -- "$home" || return 1
+  (cd -- "$SKEL" && find . -mindepth 1 -print0) | while IFS= read -r -d '' p; do
+    chown -h "$RUN_UID:$RUN_GID" -- "$home/${p#./}" || exit 1
+  done || return 1
+  if [ -n "${keep[$LOGIN_JSON]+x}" ]; then filter_login_json "$home" || return 1; fi
+  chown -h "$RUN_UID:$RUN_GID" -- "$home" || return 1
   chmod 0700 -- "$home"
 }
 
@@ -530,6 +711,7 @@ now_us() { printf '%s' "${EPOCHREALTIME/./}"; }
 
 cmd_exec() {
   local run=$1 step=$2 secs=$3 d bin rc timed=0 start elapsed
+  # Checked under the lock: a destroy that ran while this exec waited for it is seen here.
   step_exists "$run" "$step" || die "$E_NOTFOUND" "no such step"
   d=$(step_dir "$run" "$step")
   CWD_REL=''
@@ -547,6 +729,9 @@ cmd_exec() {
   if [ "$MODE" = root ]; then
     reset_home || die "$E_FAIL" "home reset failed"
     sweep_tmp || die "$E_FAIL" "temporary folder sweep failed"
+    remove_ipc
+    ! ipc_present || die "$E_FAIL" "a run-user IPC object survived"
+    kill_all "" "$d" || die "$E_KILL" "a run-user process survived the kill"
   fi
 
   start=$(now_us)
@@ -555,13 +740,15 @@ cmd_exec() {
   # mode, so the run user cannot end it; it ends the step even if the service is gone.
   if [ "$MODE" = root ]; then
     setsid -w timeout -k 5 "$secs" setpriv --reuid="$RUN_UID" --regid="$RUN_GID" --clear-groups --no-new-privs \
-      --inh-caps=-all --bounding-set=-all -- env -i -C "$d/$CWD_REL" -- "${ENVV[@]}" "${ARGV[@]}" 0<&3 3<&- &
+      --inh-caps=-all --bounding-set=-all -- env -i -C "$d/$CWD_REL" -- "${ENVV[@]}" "${ARGV[@]}" 0<&3 3<&- 9>&- &
   else
-    setsid -w timeout -k 5 "$secs" env -i -C "$d/$CWD_REL" -- "${ENVV[@]}" "${ARGV[@]}" 0<&3 3<&- &
+    setsid -w timeout -k 5 "$secs" env -i -C "$d/$CWD_REL" -- "${ENVV[@]}" "${ARGV[@]}" 0<&3 3<&- 9>&- &
   fi
   CHILD_SID=$!
   exec 3<&- 0</dev/null
   [ "$MODE" = user ] && printf '%s\n' "$CHILD_SID" >"$d/.asf-sid"
+  # The child is in place: a destroy may now run, and its kill reaches the child.
+  release_lock
   wait "$CHILD_SID"
   rc=$?
   elapsed=$(($(now_us) - start))
@@ -585,6 +772,14 @@ cmd_destroy() {
     rmdir -- "$BASE/$run" 2>/dev/null
   fi
   [ "$killed" = 1 ] || die "$E_KILL" "a run-user process survived the kill"
+  # The owner may later log in as the run user (`sudo -iu asf-run claude`): nothing a step
+  # planted in the home (~/.bashrc, a settings hook) may be there then.
+  if [ "$MODE" = root ]; then
+    reset_home || die "$E_FAIL" "home reset failed"
+    sweep_tmp || die "$E_FAIL" "temporary folder sweep failed"
+    remove_ipc
+    kill_all "" "$d" || die "$E_KILL" "a run-user process survived the kill"
+  fi
 }
 
 cmd_list() {
@@ -653,6 +848,7 @@ main() {
   *) die "$E_USAGE" "unknown verb" ;;
   esac
   [[ ${w[1]} =~ $ID_RE && ${w[2]} =~ $ID_RE ]] || die "$E_USAGE" "bad id"
+  take_lock
   case $verb in
   create) cmd_create "${w[1]}" "${w[2]}" ;;
   put) cmd_put "${w[1]}" "${w[2]}" "${w[3]}" ;;

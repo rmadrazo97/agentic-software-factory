@@ -3,14 +3,17 @@
 import { z } from 'zod';
 
 /**
- * Door kinds. `cli` and `slack` call the loopback HTTP API with the owner's API token;
+ * Door kinds. `cli` and `slack` call the loopback HTTP API, each with its own API token;
  * `mcp` serves `get_step_input` with a step or session token.
  */
 export const DOOR_KINDS = ['cli', 'slack', 'mcp'] as const;
 export type DoorKind = (typeof DOOR_KINDS)[number];
 export const DoorKindSchema = z.enum(DOOR_KINDS);
 
-/** HTTP header a door sets on every API call. The service refuses an action the door does not hold. */
+/**
+ * HTTP header a door sets on every API call. Informational only: the service derives the door
+ * from the API token that matched (review m2) and refuses an action that door does not hold.
+ */
 export const DOOR_HEADER = 'x-asf-door';
 
 /** Slack IDs: workspace (team) `T…`, user `U…`/`W…`, DM channel `D…`. */

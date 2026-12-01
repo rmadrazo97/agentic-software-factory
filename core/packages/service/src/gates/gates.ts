@@ -1,9 +1,13 @@
-// `Gates` (context.ts; WP-14): the CI credential check, cached per `.github` tree SHA, and the
-// merge tier. Built by WP-10's wiring with `createGates(ctx)`: every dependency is read when a
-// method runs, so the context may be completed after the call.
+// `Gates` (context.ts; WP-14): the CI credential check, cached per `.github` tree SHA and the
+// other CODEOWNERS files GitHub reads, and the merge tier. Built by WP-10's wiring with
+// `createGates(ctx)`: every dependency is read when a method runs, so the context may be
+// completed after the call.
+import { createHash } from 'node:crypto';
 import { AppNameSchema } from '@asf/api';
+import { git } from '@asf/seams';
 import type { CiCheckResult, Gates, ServiceContext } from '../context.js';
 import { readProtectedTree, runCiCheck } from './ci-check.js';
+import { CODEOWNERS_PATHS } from './codeowners.js';
 import { chooseTier } from './tier.js';
 import type { CheckFailure } from './workflows.js';
 
@@ -37,16 +41,17 @@ export function createGates(deps: GatesDeps): Gates {
       }
       const tree = await readProtectedTree(deps.forge, target.repo);
       const now = deps.clock.now();
-      if (tree) {
-        const cached = await deps.store.getAppCheck(app, CI_CHECK_NAME, tree.treeSha).catch(() => null);
+      const key = tree ? await ciCheckKey(tree.gitDir, tree.head, tree.treeSha) : null;
+      if (tree && key) {
+        const cached = await deps.store.getAppCheck(app, CI_CHECK_NAME, key).catch(() => null);
         const ttl = cached?.result === 'pass' ? CI_CHECK_TTL_MS.pass : CI_CHECK_TTL_MS.fail;
         if (cached && now.getTime() - cached.at.getTime() < ttl && now.getTime() >= cached.at.getTime()) {
-          return { passed: cached.result === 'pass', treeSha: cached.treeSha, failures: cached.details };
+          return { passed: cached.result === 'pass', treeSha: tree.treeSha, failures: cached.details };
         }
       }
       const run = await runCiCheck({ forge: deps.forge, repo: target.repo, owner: deps.config.owner }, tree);
       const passed = run.treeSha !== null && run.failures.length === 0;
-      if (run.treeSha) await record(deps, app, run.treeSha, passed, run.failures, now);
+      if (run.treeSha && key) await record(deps, app, { key, treeSha: run.treeSha }, passed, run.failures, now);
       return { passed, treeSha: run.treeSha, failures: run.failures };
     },
 
@@ -62,10 +67,29 @@ export function createGates(deps: GatesDeps): Gates {
   };
 }
 
+/**
+ * The cache key of a check result (m5): the `.github` tree plus the blob of every CODEOWNERS path
+ * outside it that GitHub reads (`CODEOWNERS`, `docs/CODEOWNERS`), so a change to any file rule 2
+ * reads is a new key and is checked at once. Null when the head cannot be read (no caching).
+ */
+export async function ciCheckKey(gitDir: string, head: string, treeSha: string): Promise<string | null> {
+  const parts = ['ci-check-key-v1', treeSha];
+  try {
+    for (const path of CODEOWNERS_PATHS) {
+      if (path.startsWith('.github/')) continue;
+      const r = await git(['rev-parse', '--verify', '--quiet', `${head}:${path}`], { gitDir, check: false });
+      parts.push(r.code === 0 ? r.stdout.trim() : '-');
+    }
+  } catch {
+    return null;
+  }
+  return createHash('sha256').update(parts.join('\n')).digest('hex');
+}
+
 async function record(
   deps: GatesDeps,
   app: string,
-  treeSha: string,
+  checked: { key: string; treeSha: string },
   passed: boolean,
   failures: CheckFailure[],
   at: Date,
@@ -74,14 +98,15 @@ async function record(
     await deps.store.putAppCheck({
       app,
       checkName: CI_CHECK_NAME,
-      treeSha,
+      // `app_checks.tree_sha` holds the cache key (a SHA-256 over the tree and CODEOWNERS blobs).
+      treeSha: checked.key,
       result: passed ? 'pass' : 'fail',
       details: failures,
       at,
     });
     await deps.store.appendLog({
       event: 'ci_check.result',
-      data: { app, treeSha, passed, failures: failures.length },
+      data: { app, treeSha: checked.treeSha, passed, failures: failures.length },
       workItemId: null,
       runId: null,
       stepId: null,

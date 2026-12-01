@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process';
 import { chmod, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -8,6 +9,7 @@ import {
   parseServiceConfig,
   readApiToken,
   readPrivateFile,
+  readSlackApiToken,
   ServiceConfigError,
 } from './config.js';
 
@@ -76,6 +78,25 @@ describe('parseServiceConfig', () => {
     );
   });
 
+  it('takes an identity-only client that is not the factory App (review M1)', () => {
+    const c = parseServiceConfig({ ...VALID, identityApp: { clientId: 'Iv23liIDENTITY' } });
+    expect(c.identityApp).toEqual({ clientId: 'Iv23liIDENTITY', kind: 'github-app' });
+    expect(parseServiceConfig({ ...VALID, identityApp: { clientId: 'Ov1.x', kind: 'oauth-app' } }).identityApp).toEqual(
+      { clientId: 'Ov1.x', kind: 'oauth-app' },
+    );
+    expect(codeOf(() => parseServiceConfig({ ...VALID, identityApp: { clientId: 'Iv1.abc123' } }))).toBe('invalid');
+    expect(codeOf(() => parseServiceConfig({ ...VALID, identityApp: { clientId: 'x', kind: 'pat' } }))).toBe('invalid');
+  });
+
+  it('takes an optional ssh config file for the VM and a Slack token path apart from the CLI one', () => {
+    const vm = { ...VALID.vm, sshConfigPath: '/home/octo/.config/asf/ssh_config' };
+    expect(parseServiceConfig({ ...VALID, vm }).vm.sshConfigPath).toBe('/home/octo/.config/asf/ssh_config');
+    expect(codeOf(() => parseServiceConfig({ ...VALID, vm: { ...VALID.vm, sshConfigPath: 'ssh_config' } }))).toBe(
+      'invalid',
+    );
+    expect(codeOf(() => parseServiceConfig({ ...VALID, slackApiTokenPath: VALID.apiTokenPath }))).toBe('invalid');
+  });
+
   it('names fields, never values, in its error', () => {
     try {
       parseServiceConfig({ ...VALID, vm: { sshTarget: 'ghp_secretvalue123', sshKeyPath: '/k' } });
@@ -106,6 +127,7 @@ describe('loadServiceConfig', () => {
     'controlRepo: octo/my-app',
     'owner: { login: octo, id: 4242 }',
     'githubApp: { appId: 12, clientId: Iv1.abc123, privateKeyPath: ~/.config/asf/app.pem }',
+    'identityApp: { clientId: Iv23liIDENTITY }',
     'postgres: { url: "postgresql://asf@localhost/asf?host=/run/asf-pg" }',
     'vm: { sshTarget: asf-ctl@lima-asf, sshKeyPath: ~/.lima/_config/user }',
     'harnessBinaryPath: /opt/asf/harness/2.1.7/claude',
@@ -118,7 +140,16 @@ describe('loadServiceConfig', () => {
     const c = await loadServiceConfig(p, '/home/octo');
     expect(c.githubApp.privateKeyPath).toBe('/home/octo/.config/asf/app.pem');
     expect(c.apiTokenPath).toBe('/home/octo/.config/asf/api-token');
+    expect(c.slackApiTokenPath).toBe('/home/octo/.config/asf/api-token-slack');
     expect(c.extraUsageOffConfirmedAt).toBe('2026-11-30');
+  });
+
+  it('refuses a config with no identity client: accept could never be verified (review M1)', async () => {
+    const p = await file('no-identity.yaml', yaml.replace(/^identityApp:.*\n/m, ''));
+    await expect(loadServiceConfig(p, '/home/octo')).rejects.toMatchObject({
+      code: 'invalid',
+      fields: ['identityApp'],
+    });
   });
 
   it('refuses a file wider than 0600', async () => {
@@ -138,6 +169,12 @@ describe('loadServiceConfig', () => {
     await symlink(target, link);
     await expect(readPrivateFile(link)).rejects.toMatchObject({ code: 'not-a-file' });
   });
+
+  it('refuses a FIFO at once instead of hanging (review m3)', async () => {
+    const fifo = join(dir, 'fifo.yaml');
+    execFileSync('mkfifo', ['-m', '600', fifo]);
+    await expect(loadServiceConfig(fifo, '/home/octo')).rejects.toMatchObject({ code: 'not-a-file' });
+  });
 });
 
 describe('readApiToken', () => {
@@ -146,5 +183,13 @@ describe('readApiToken', () => {
     expect(await readApiToken(await file('tok', `${good}\n`))).toBe(good);
     await expect(readApiToken(await file('tok-wide', good, 0o640))).rejects.toMatchObject({ code: 'mode' });
     await expect(readApiToken(await file('tok-short', 'short'))).rejects.toMatchObject({ code: 'token' });
+  });
+
+  it("the Slack door's token: null when unset or absent, refused when wide", async () => {
+    const good = 'b'.repeat(43);
+    expect(await readSlackApiToken(undefined)).toBeNull();
+    expect(await readSlackApiToken(join(dir, 'no-slack-token'))).toBeNull();
+    expect(await readSlackApiToken(await file('slack-tok', `${good}\n`))).toBe(good);
+    await expect(readSlackApiToken(await file('slack-wide', good, 0o644))).rejects.toMatchObject({ code: 'mode' });
   });
 });

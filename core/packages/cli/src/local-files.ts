@@ -2,14 +2,21 @@
 // than 0600 or that is not a regular file; writers create the file 0600 in a 0700 folder and
 // replace it atomically, so a token never sits in a file other users can read, even briefly.
 import { randomBytes } from 'node:crypto';
-import { lstat, mkdir, open, readFile, rename, rm } from 'node:fs/promises';
+import { chmod, lstat, mkdir, open, rename, rm } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
-import { LOCAL_DIR_MODE, LOCAL_FILE_MODE, LOCAL_FILES } from '@asf/api';
+import {
+  LOCAL_DIR_MODE,
+  LOCAL_FILE_MODE,
+  LOCAL_FILES,
+  PrivateFileError,
+  type PrivateFileProblem,
+  readPrivateFileChecked,
+} from '@asf/api';
 
 export class LocalFileError extends Error {
   override readonly name = 'LocalFileError';
   constructor(
-    readonly rule: 'mode-too-wide' | 'not-a-file' | 'unreadable',
+    readonly rule: 'mode-too-wide' | 'not-a-file' | 'unreadable' | 'wrong-owner' | 'folder',
     message: string,
   ) {
     super(message);
@@ -22,34 +29,38 @@ export function localPath(homeDir: string, name: LocalFileName | 'dir'): string 
   return join(homeDir, LOCAL_FILES[name]);
 }
 
-function modeText(mode: number): string {
-  return `0${(mode & 0o777).toString(8)}`;
-}
+const RULE_OF: Readonly<Record<Exclude<PrivateFileProblem, 'missing'>, LocalFileError['rule']>> = {
+  symlink: 'not-a-file',
+  'not-a-file': 'not-a-file',
+  mode: 'mode-too-wide',
+  owner: 'wrong-owner',
+  'too-large': 'unreadable',
+  folder: 'folder',
+  unreadable: 'unreadable',
+};
 
-/** Reads a 0600 file. Null when absent; a typed error when its mode is wider or it is not a regular file. */
+/**
+ * Reads a 0600 file through the shared checked reader (review m3: the checks are made on the open
+ * descriptor, symlinks and FIFOs are refused, the owner and folder are checked). Null when absent.
+ */
 export async function readPrivateFile(path: string): Promise<string | null> {
-  let st: Awaited<ReturnType<typeof lstat>>;
   try {
-    st = await lstat(path);
+    return (await readPrivateFileChecked(path)).toString('utf8');
   } catch (e) {
-    if ((e as NodeJS.ErrnoException).code === 'ENOENT') return null;
-    throw new LocalFileError('unreadable', `cannot read ${path}`);
+    if (!(e instanceof PrivateFileError)) throw e;
+    if (e.problem === 'missing') return null;
+    const rule = RULE_OF[e.problem];
+    const msg = rule === 'mode-too-wide' ? `${e.message}; refusing to read it` : e.message;
+    throw new LocalFileError(rule, msg);
   }
-  // lstat, not stat: a symlink could point the reader at a file whose mode we never checked.
-  if (!st.isFile()) throw new LocalFileError('not-a-file', `${path} is not a regular file`);
-  if ((st.mode & 0o777 & ~LOCAL_FILE_MODE) !== 0) {
-    throw new LocalFileError(
-      'mode-too-wide',
-      `${path} has mode ${modeText(st.mode)}, wider than ${modeText(LOCAL_FILE_MODE)}; refusing to read it`,
-    );
-  }
-  return readFile(path, 'utf8');
 }
 
 /** Writes `content` to `path` as a fresh 0600 file (temp file + rename), creating the folder 0700. */
 export async function writePrivateFile(path: string, content: string): Promise<void> {
   const dir = dirname(path);
   await mkdir(dir, { recursive: true, mode: LOCAL_DIR_MODE });
+  // mkdir's mode does not narrow a folder that already exists.
+  await chmod(dir, LOCAL_DIR_MODE);
   const tmp = join(dir, `.${randomBytes(8).toString('hex')}.tmp`);
   // 'wx' refuses an existing path (no following a planted symlink); the mode applies at creation.
   const fh = await open(tmp, 'wx', LOCAL_FILE_MODE);

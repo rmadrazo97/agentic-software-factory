@@ -67,7 +67,11 @@ jobs:
 `;
 
 /** The same workflow reading a repository secret: rule 4 fails (scenario h). */
-export const SECRET_WORKFLOW = GOOD_WORKFLOW.replace('      - run: echo ok', '      - run: echo ${{ secrets.NPM_TOKEN }}');
+export const SECRET_WORKFLOW = GOOD_WORKFLOW.replace(
+  '      - run: echo ok',
+  // biome-ignore lint/suspicious/noTemplateCurlyInString: a GitHub Actions expression, not JS.
+  '      - run: echo ${{ secrets.NPM_TOKEN }}',
+);
 
 /** Content of the protected harness config at the app commit (a step must not change it). */
 export const CLAUDE_SETTINGS = '{ "permissions": { "deny": ["WebFetch"] } }\n';

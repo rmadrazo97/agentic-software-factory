@@ -40,8 +40,10 @@ export class PublishError extends Error {
       | 'unknown-app'
       | 'bad-branch'
       | 'parent-missing'
-      | 'forge-unavailable',
-    /** For `forge-unavailable` after the push: the commit now at the branch head. */
+      | 'forge-unavailable'
+      /** The run left `running` (a kill or `pause --kill`) while the step was being published. */
+      | 'run-ended',
+    /** For `forge-unavailable` and `run-ended` after the push: the commit now at the branch head. */
     readonly pushedCommit: string | null = null,
   ) {
     super(`publish failed: ${code}`);
@@ -81,6 +83,14 @@ export function createPublisher(deps: PublisherDeps): FactoryPublisher {
     deps.log?.warn('publish.refused', { runId: ids.runId, check, paths: paths.length });
     const shown = paths.slice(0, MAX_REPORTED_PATHS).map((p) => deps.mask(p).slice(0, 300));
     return { kind: 'refused', check, paths: shown };
+  }
+
+  // A kill that lands after the step ended finds no live step to end; it only cancels the run.
+  // So the run's state is read again right before each outside effect: nothing is pushed, and
+  // no pull request is opened or updated, for a run that is no longer running.
+  async function stillRunning(runId: string, pushed: string | null): Promise<void> {
+    const now = await deps.store.getRun(runId);
+    if (now?.state !== 'running') throw new PublishError('run-ended', pushed);
   }
 
   return {
@@ -140,6 +150,7 @@ export function createPublisher(deps: PublisherDeps): FactoryPublisher {
         const commit = await commitTree(scratch.gitDir, exp.tree, parentCommit, message);
 
         // §7 step 7: push with the expected head; a moved branch fails closed.
+        await stillRunning(runId, null);
         try {
           await deps.forge.push(repo, scratch.gitDir, commit, run.branch, run.headSha);
         } catch (err) {
@@ -153,6 +164,7 @@ export function createPublisher(deps: PublisherDeps): FactoryPublisher {
         await deps.store.setStepCommit(stepId, commit);
 
         let prNumber: number;
+        await stillRunning(runId, commit);
         try {
           const pr = await deps.forge.openOrUpdatePR(repo, {
             branch: run.branch,

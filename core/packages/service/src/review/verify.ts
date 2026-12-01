@@ -23,7 +23,7 @@ import { areaCapHits, chooseTier, coverageFact, neverAutoMergeHits, stricterTier
 import { readDiff } from './diff.js';
 import { inline, renderReviewComment } from './render.js';
 import { allCriteriaMet, type Check, ciGreen, verifyStatus } from './rules.js';
-import { briefInput, budgetLeftMs, DAY_MS, failRun, runRow, runStep, SERVICE, TEXT_EXPIRY_DAYS } from './steps.js';
+import { briefInput, budgetLeftMs, DAY_MS, failRun, runIs, runRow, runStep, SERVICE } from './steps.js';
 
 export interface VerifyRequest {
   run: Run;
@@ -65,9 +65,13 @@ export async function startVerify(ctx: ServiceContext, v: VerifyRequest): Promis
     checkout: { repo: v.repo, commit: pr.headSha },
     budgetMs,
   });
+  // Paused before the step began: the run still waits on CI and is verified after `resume`.
+  if (outcome.kind === 'paused') return;
   if (outcome.kind === 'refused') return failRun(ctx, run.id, outcome.reason);
   const { result } = outcome;
   if (result.killed) return;
+  // A kill or expiry after the step ended: no status, comment or tier for an ended run (m1).
+  if (!(await runIs(ctx, run.id, 'waiting'))) return;
   // A limit after green checks keeps the PR and leaves `factory/verify` unset (§12).
   if (result.timedOut) return failRun(ctx, run.id, 'limit');
   const parsed = result.result.ok ? ReviewBriefSchema.safeParse(result.result.structured) : null;
@@ -97,7 +101,6 @@ export async function startVerify(ctx: ServiceContext, v: VerifyRequest): Promis
   const tier = await decideTier(ctx, v, tierChecks, truncated);
 
   const now = ctx.clock.now();
-  await ctx.store.putText('review_brief', JSON.stringify(review), new Date(now.getTime() + TEXT_EXPIRY_DAYS * DAY_MS));
   const body = renderReviewComment(review, {
     key: v.item.key,
     runId: run.id,

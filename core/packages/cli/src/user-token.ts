@@ -1,11 +1,13 @@
 // The GitHub user token cache (plan §10, decision D14). One device flow per 8 hours: the access
 // token is kept in a 0600 file on the host with its expiry, the refresh token is never written,
 // and the token leaves this host only in the body of `accept` (the service never stores it).
+// The token comes from the identity-only client (review M1): it proves who signed in and holds no
+// permission, so a copy of the cache cannot approve, merge or push.
 import { z } from 'zod';
 import type { CliDeps } from './deps.js';
 import { CliError } from './errors.js';
 import { LocalFileError, localPath, readPrivateFile, removePrivateFile, writePrivateFile } from './local-files.js';
-import { githubClientId } from './service-config.js';
+import { identityClient } from './service-config.js';
 
 /** A cached token is used for at most 8 hours, even if GitHub's expiry is later or off. */
 export const USER_TOKEN_MAX_AGE_MS = 8 * 60 * 60 * 1000;
@@ -75,11 +77,12 @@ export function dropUserToken(homeDir: string): Promise<boolean> {
 export async function getUserToken(deps: CliDeps): Promise<string> {
   const cached = await readCachedUserToken(deps.homeDir, deps.now());
   if (cached) return cached;
-  const clientId = await githubClientId(deps.homeDir, deps.env);
+  const client = await identityClient(deps.homeDir, deps.env);
   let result: Awaited<ReturnType<CliDeps['deviceFlow']>>;
   try {
     result = await deps.deviceFlow({
-      clientId,
+      clientId: client.clientId,
+      kind: client.kind,
       onVerification: (v) => {
         deps.io.err(`GitHub sign-in (at most once per 8 hours): open ${v.verificationUri} and enter ${v.userCode}`);
         deps.io.err(`The code is good for ${Math.round(v.expiresInSeconds / 60)} minutes. Waiting...`);

@@ -4,7 +4,7 @@ import { briefSha256, isFactoryBranch, VERIFY_STATUS_CONTEXT } from '@asf/api';
 import { git } from '@asf/seams';
 import { FAKE_CLAUDE_EDIT_FILE } from '@asf/seams/fakes';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
-import { cacheUserToken, ensureCliBuilt, factory } from './support/cli.js';
+import { cacheUserToken, ensureCliBuilt, factory, factoryAtTerminal } from './support/cli.js';
 import { dropTemplates, hasDatabase } from './support/db.js';
 import { OWNER } from './support/repo.js';
 import { API_TOKEN, BRIEF, USER_TOKEN, World } from './support/world.js';
@@ -38,11 +38,15 @@ describe.skipIf(!hasDatabase)('(a) request to merge', () => {
 
     // Accept on the CLI: it prints the whole brief and sends only after the key is typed.
     await cacheUserToken(w);
-    const wrong = await factory(w, ['accept', key], 'ASF-2\n');
+    // Piped input is never read as the typed key (review M2): a script cannot accept.
+    const piped = await factory(w, ['accept', key], `${key}\n`);
+    expect(piped.code).toBe(1);
+    expect(piped.stderr).toContain('needs a person at a terminal');
+    const wrong = await factoryAtTerminal(w, ['accept', key], 'ASF-2\n');
     expect(wrong.code).toBe(1);
     expect((await w.item(key)).item.state).toBe('triaged');
     expect(w.forge.verifyCalls).toBe(0);
-    const acc = await factory(w, ['accept', key], `${key}\n`);
+    const acc = await factoryAtTerminal(w, ['accept', key], `${key}\n`);
     expect(acc.code).toBe(0);
     expect(acc.stdout).toContain(BRIEF.intent);
     expect(acc.stdout).toContain(BRIEF.acceptance[1]);

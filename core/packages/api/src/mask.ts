@@ -80,9 +80,27 @@ export const MASK_RULES: readonly MaskRule[] = [
   { name: 'phone-trunk', pattern: /(?<![\w.-])0\d{2,4}[ .-]\d{3,4}[ .-]\d{3,4}(?![\w.-])/g, replace: '[phone]' },
 ];
 
-/** Masks every rule's matches in `text`. Idempotent: masking masked text changes nothing. */
+const IGNORABLE_RE = /\p{Default_Ignorable_Code_Point}/gu;
+
+/** Removes default-ignorable code points and applies NFKC until neither changes the text. */
+function foldForMask(text: string): string {
+  let cur = text;
+  for (let i = 0; i < 4; i += 1) {
+    const next = cur.replace(IGNORABLE_RE, '').normalize('NFKC');
+    if (next === cur) break;
+    cur = next;
+  }
+  return cur;
+}
+
+/**
+ * Masks every rule's matches in `text`. Idempotent: masking masked text changes nothing.
+ * The text is first folded (NFKC, default-ignorable code points removed), so a zero-width
+ * character or a fullwidth letter inside a token cannot hide it from the rules. The result is
+ * the folded text: what is published never carries invisible characters either.
+ */
 export function mask(text: string): string {
-  let out = text;
+  let out = foldForMask(text);
   for (const rule of MASK_RULES) {
     rule.pattern.lastIndex = 0;
     out =

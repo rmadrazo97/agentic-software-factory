@@ -47,10 +47,15 @@ export interface ServiceConfig {
   /** The only requester and acceptor (decision 47). Decisions use the numeric ID. */
   owner: { login: string; id: number };
   githubApp: { appId: number; clientId: string; privateKeyPath: string };
+  /**
+   * The identity-only GitHub client of the CLI's device flow (review M1): no permissions, so its
+   * token proves who signed in and nothing else. Without it every accept is refused.
+   */
+  identityApp?: { clientId: string; kind: 'github-app' | 'oauth-app' };
   /** A unix-socket Postgres URL (dev-pg.sh form); loopback only. */
   postgres: { url: string };
   /** The VM `ssh` target and key for `sandbox-poc`. */
-  vm: { sshTarget: string; sshKeyPath: string };
+  vm: { sshTarget: string; sshKeyPath: string; sshConfigPath?: string };
   /** Loopback ports (listeners bind 127.0.0.1 only: invariant 1). */
   ports: { api: number; mcp: number };
   /** Runs started per UTC day (default 10). */
@@ -61,6 +66,8 @@ export interface ServiceConfig {
   extraUsageOffConfirmedAt: string | null;
   /** The API bearer token file (0600). Also the session-token HMAC key. */
   apiTokenPath: string;
+  /** The Slack door's own API token file (0600; review m2). Absent: the Slack door cannot call. */
+  slackApiTokenPath?: string;
   /** Names this process in `runs.claimed_by`. */
   workerId: string;
   environment: 'production' | 'pilot' | 'local';
@@ -189,6 +196,17 @@ export class StartRefused extends Error {
   }
 }
 
+/**
+ * The factory was paused before a run's step could start (invariant 16): no step row exists and
+ * nothing ran. Triage is not refused this way (intake checks the flag itself before it starts).
+ */
+export class StepPaused extends Error {
+  override readonly name = 'StepPaused';
+  constructor() {
+    super('step refused: the factory is paused');
+  }
+}
+
 /** Run-level and factory-level kill switch (WP-12; invariant 16). */
 export interface RunControl {
   /** Cancels the run (and its item) with `reason`; ends its live step (sandbox destroyed). Idempotent. */
@@ -311,6 +329,8 @@ export interface ServiceAdapters {
   hostEnv?: Readonly<Record<string, string | undefined>>;
   /** For tests: the API token instead of reading `apiTokenPath`. */
   apiToken?: string;
+  /** For tests: the Slack door's token instead of reading `slackApiTokenPath` (null: none). */
+  slackApiToken?: string | null;
 }
 
 export interface RunningService {

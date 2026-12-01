@@ -6,8 +6,13 @@ export const LOCAL_FILES = {
   dir: '.config/asf',
   /** Service config (plan §3). Read only by the service and `factory up`. */
   serviceConfig: '.config/asf/service.yaml',
-  /** The loopback API bearer token. Read by the service, the CLI, the launcher (session-token HMAC key) and the Slack door. */
+  /** The CLI door's loopback API bearer token. Read by the service, the CLI and the launcher (session-token HMAC key). */
   apiToken: '.config/asf/api-token',
+  /**
+   * The Slack door's own API bearer token (review m2). The service tells doors apart by the token
+   * a call carries, never by a header, so the Slack door cannot pass for the CLI.
+   */
+  slackApiToken: '.config/asf/api-token-slack',
   /** The 8-hour GitHub user access token from device flow. Read only by the CLI; never sent anywhere but `accept`. */
   userToken: '.config/asf/user-token',
   /** Slack door config. Read only by the Slack door. */

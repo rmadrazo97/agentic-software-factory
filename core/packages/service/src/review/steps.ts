@@ -3,19 +3,28 @@
 import {
   type Actor,
   type BriefInput,
+  CI_WAIT_EXPIRY_DAYS,
   type PublishCheck,
   type Run,
   type RunReason,
   StoreConflictError,
   TERMINAL_RUN_STATES,
 } from '@asf/api';
-import { type RunStepRequest, type RunStepResult, type ServiceContext, StartRefused } from '../context.js';
+import { type RunStepRequest, type RunStepResult, type ServiceContext, StartRefused, StepPaused } from '../context.js';
 
 export const SERVICE: Actor = 'service';
 
-/** How long the review module keeps run text it stores (review briefs, review text, reports). */
-export const TEXT_EXPIRY_DAYS = 30;
 export const DAY_MS = 24 * 60 * 60 * 1000;
+
+/** The CI-wait deadline for a run that goes (back) to waiting on CI now (m3). */
+export function ciWaitExpiry(now: Date): Date {
+  return new Date(now.getTime() + CI_WAIT_EXPIRY_DAYS * DAY_MS);
+}
+
+/** Re-read right before a forge side effect: a run a kill or expiry ended meanwhile does nothing more (m1). */
+export async function runIs(ctx: ServiceContext, runId: string, state: Run['state']): Promise<boolean> {
+  return (await ctx.store.getRun(runId))?.state === state;
+}
 
 /** What is left of `timeoutMinutes` for the run, summed over its steps (§12 "Limits"). */
 export function budgetLeftMs(run: Run, timeoutMinutes: number): number {
@@ -25,12 +34,15 @@ export function budgetLeftMs(run: Run, timeoutMinutes: number): number {
 export type StepOutcome =
   | { kind: 'ran'; result: RunStepResult }
   /** A start check refused the step (version, preflight, sandbox) or the executor failed: no output exists. */
-  | { kind: 'refused'; reason: RunReason };
+  | { kind: 'refused'; reason: RunReason }
+  /** The factory was paused before the step began (invariant 16): nothing ran. */
+  | { kind: 'paused' };
 
 export async function runStep(ctx: ServiceContext, req: RunStepRequest): Promise<StepOutcome> {
   try {
     return { kind: 'ran', result: await ctx.steps.runStep(req) };
   } catch (err) {
+    if (err instanceof StepPaused) return { kind: 'paused' };
     if (err instanceof StartRefused) {
       return { kind: 'refused', reason: err.check === 'sandbox-refused' ? 'sandbox' : 'preflight' };
     }

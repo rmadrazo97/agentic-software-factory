@@ -96,8 +96,12 @@ export function createAppliedConfig(deps: ApplyDeps): FactoryConfig {
     return { applied: false, commit, problems };
   }
 
-  /** After a restart with a bad head: bring back the last applied commit, if it still validates. */
-  async function restoreApplied(appliedCommit: string, modelMap: Record<string, string>): Promise<void> {
+  /**
+   * After a restart with a bad head: bring back the last applied commit, if it still validates.
+   * Returns whether the answer is final (restored, or refused by validation); a read that failed
+   * is tried again on the next refresh (m2).
+   */
+  async function restoreApplied(appliedCommit: string, modelMap: Record<string, string>): Promise<boolean> {
     try {
       const files = await readAtCommit(deps.forge, deps.controlRepo, appliedCommit);
       const v = validate(files, appliedCommit, modelMap);
@@ -107,8 +111,10 @@ export function createAppliedConfig(deps: ApplyDeps): FactoryConfig {
       } else {
         deps.log.warn('config.restore_refused', { problems: v.problems.length });
       }
+      return true;
     } catch (e) {
       deps.log.warn('config.restore_failed', { error: e instanceof Error ? e.name : 'unknown' });
+      return false;
     }
   }
 
@@ -126,8 +132,7 @@ export function createAppliedConfig(deps: ApplyDeps): FactoryConfig {
     if (!v.ok) {
       const result = await refuse(commit, v.problems, state.lastFailedCommit === commit);
       if (current === null && !restored && state.appliedCommit !== null && state.appliedCommit !== commit) {
-        restored = true;
-        await restoreApplied(state.appliedCommit, state.modelMap);
+        restored = await restoreApplied(state.appliedCommit, state.modelMap);
       }
       return result;
     }

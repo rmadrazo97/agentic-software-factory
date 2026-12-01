@@ -159,5 +159,5 @@ jobs:
       - name: Setup --no-github, twice
         if: hashFiles('core/scripts/poc-setup.sh') != ''
         run: |
-          sudo -E bash scripts/poc-setup.sh --no-github
-          sudo -E bash scripts/poc-setup.sh --no-github
+          sudo -E bash scripts/poc-setup.sh --no-github --no-slack
+          sudo -E bash scripts/poc-setup.sh --no-github --no-slack

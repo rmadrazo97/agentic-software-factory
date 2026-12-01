@@ -65,6 +65,8 @@ async function admin(sql: string): Promise<void> {
 
 export interface TestDb {
   store: Store;
+  /** Runs one statement as the database owner (to set up states the service role cannot). */
+  admin(sql: string, params?: unknown[]): Promise<void>;
   drop(): Promise<void>;
 }
 
@@ -76,6 +78,15 @@ export async function freshDatabase(tag: string): Promise<TestDb> {
   const store = await openStore({ databaseUrl: url, poolMax: 6 });
   return {
     store,
+    async admin(sql: string, params: unknown[] = []) {
+      const c = new pg.Client({ connectionString: url });
+      await c.connect();
+      try {
+        await c.query(sql, params);
+      } finally {
+        await c.end();
+      }
+    },
     async drop() {
       await store.close().catch(() => undefined);
       await admin(`DROP DATABASE IF EXISTS ${name} WITH (FORCE)`);

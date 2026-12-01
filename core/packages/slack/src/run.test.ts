@@ -40,7 +40,7 @@ async function writePrivate(name: string, text: string, mode = 0o600): Promise<v
 beforeEach(async () => {
   home = await mkdtemp(join(tmpdir(), 'asf-slack-home-'));
   await mkdir(join(home, '.config/asf'), { recursive: true, mode: 0o700 });
-  await writePrivate('api-token', `${API_TOKEN}\n`);
+  await writePrivate('api-token-slack', `${API_TOKEN}\n`);
   slack = new FakeSlack();
   stub = createStubApi();
   log = rawLogger();
@@ -78,9 +78,18 @@ describe('start-up', () => {
 
   it('a 0644 API token file is refused', async () => {
     await writePrivate('slack.yaml', CONFIG);
-    await writePrivate('api-token', API_TOKEN, 0o644);
+    await writePrivate('api-token-slack', API_TOKEN, 0o644);
     await expect(start()).rejects.toMatchObject({ rule: 'mode-too-wide' });
     expect(slack.started).toBe(false);
+  });
+
+  it("uses its own API token, never the CLI's (review m2)", async () => {
+    await writePrivate('slack.yaml', CONFIG);
+    await rm(join(home, '.config/asf/api-token-slack'));
+    await writePrivate('api-token', `${API_TOKEN}\n`);
+    await expect(start()).rejects.toMatchObject({ rule: 'missing' });
+    expect(slack.started).toBe(false);
+    expect(stub.calls).toEqual([]);
   });
 
   it('with 0600 files it connects, sets the baseline and posts one connected line', async () => {

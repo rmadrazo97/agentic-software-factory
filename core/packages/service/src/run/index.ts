@@ -62,8 +62,9 @@ export function createRunModule(opts: RunModuleOptions & { ctx?: () => ServiceCo
   const stepInputs = new StepInputs(() => ctx().store);
   const steps = new Executor(ctx, live, stepInputs, opts.executor);
   const control = new Control(ctx, live, opts.control);
-  const worker = new Worker(ctx, opts.worker);
+  const worker = new Worker(ctx, steps, opts.worker);
   const health = opts.health ?? contextHealth;
+  const sweepTexts = textSweeper();
 
   const module: Module = {
     name: 'run',
@@ -81,7 +82,10 @@ export function createRunModule(opts: RunModuleOptions & { ctx?: () => ServiceCo
       });
       http.handle('retry', (input, caller) => retry(c, input, caller));
     },
-    tick: () => worker.tick(),
+    async tick(c: ServiceContext): Promise<void> {
+      await sweepTexts(c);
+      await worker.tick();
+    },
     async start(c: ServiceContext): Promise<void> {
       bound = c;
       await recover(c);
@@ -94,10 +98,18 @@ export function createRunModule(opts: RunModuleOptions & { ctx?: () => ServiceCo
  * Restart recovery (§12 "Restart"): first end every sandbox left from before (its processes
  * end with it), then every `running` step fails and every `running` run becomes
  * `failed (interrupted)`; its branch stays. A run waiting on CI or review is not live and is
- * left as it is; a claimed `queued` run is claimable again when its lease ends.
+ * left as it is; this worker's own claims on `queued` runs are released, so they are claimable
+ * at once. A VM that does not answer does not stop recovery or the service (M4): the runs fail
+ * without it, and the next `create` refuses while a sandbox from before is left.
  */
 export async function recover(ctx: ServiceContext): Promise<void> {
-  for (const h of await ctx.sandbox.list()) {
+  let left: Awaited<ReturnType<ServiceContext['sandbox']['list']>> = [];
+  try {
+    left = await ctx.sandbox.list();
+  } catch (err) {
+    ctx.log.error('run.recover_list_failed', { error: err instanceof Error ? err.name : 'unknown' });
+  }
+  for (const h of left) {
     try {
       await ctx.sandbox.destroy(h);
     } catch {
@@ -106,4 +118,25 @@ export async function recover(ctx: ServiceContext): Promise<void> {
   }
   const moved = await ctx.store.failInterrupted('service');
   if (moved.length > 0) ctx.log.warn('run.interrupted', { runs: moved.length });
+  const released = await ctx.store.releaseClaims(ctx.config.workerId);
+  if (released > 0) ctx.log.info('run.claims_released', { runs: released });
+}
+
+/** How often the run module deletes expired run text (m7). */
+export const TEXT_SWEEP_EVERY_MS = 60 * 60 * 1000;
+
+/** Deletes expired run text at most once per `TEXT_SWEEP_EVERY_MS` (§8 retention). */
+export function textSweeper(): (ctx: ServiceContext) => Promise<void> {
+  let last: number | null = null;
+  return async (ctx) => {
+    const now = ctx.clock.now();
+    if (last !== null && now.getTime() - last < TEXT_SWEEP_EVERY_MS) return;
+    last = now.getTime();
+    try {
+      const n = await ctx.store.deleteExpiredTexts(now);
+      if (n > 0) ctx.log.info('run.texts_expired', { texts: n });
+    } catch (err) {
+      ctx.log.warn('run.text_sweep_failed', { error: err instanceof Error ? err.name : 'unknown' });
+    }
+  };
 }

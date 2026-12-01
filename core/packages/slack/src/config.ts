@@ -1,15 +1,17 @@
-// The door's local files (plan §3, inv 2): `slack.yaml` and the API token, both 0600 on the host.
+// The door's local files (plan §3, inv 2): `slack.yaml` and the door's own API token
+// (`api-token-slack`, review m2), both 0600 on the host.
 // A file whose mode is wider than 0600, that is not a regular file (a symlink included) or that
 // another user owns is refused, and the door does not start. Errors name the file and the field,
 // never a value: the file holds tokens.
-import { lstat, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import {
   API_URL_ENV,
   DEFAULT_PORTS,
-  LOCAL_FILE_MODE,
   LOCAL_FILES,
   LOOPBACK_HOST,
+  PrivateFileError,
+  type PrivateFileProblem,
+  readPrivateFileChecked,
   type SlackDoorConfig,
   SlackDoorConfigSchema,
 } from '@asf/api';
@@ -20,6 +22,7 @@ export type ConfigErrorRule =
   | 'not-a-file'
   | 'mode-too-wide'
   | 'wrong-owner'
+  | 'folder'
   | 'unreadable'
   | 'parse'
   | 'invalid'
@@ -35,33 +38,34 @@ export class SlackConfigError extends Error {
   }
 }
 
-function modeText(mode: number): string {
-  return `0${(mode & 0o777).toString(8)}`;
-}
+const RULE_OF: Readonly<Record<PrivateFileProblem, ConfigErrorRule>> = {
+  missing: 'missing',
+  symlink: 'not-a-file',
+  'not-a-file': 'not-a-file',
+  mode: 'mode-too-wide',
+  owner: 'wrong-owner',
+  'too-large': 'unreadable',
+  folder: 'folder',
+  unreadable: 'unreadable',
+};
 
-/** Reads a file that must be a regular 0600 (or narrower) file owned by this user. */
+/**
+ * Reads a file that must be a regular 0600 (or narrower) file owned by this user, in a folder no
+ * one else can write: the shared checked reader (review m3), checks made on the open descriptor.
+ */
 export async function readPrivateFile(path: string): Promise<string> {
-  let st: Awaited<ReturnType<typeof lstat>>;
   try {
-    // lstat, not stat: a symlink could point the door at a file whose mode was never checked.
-    st = await lstat(path);
+    return (await readPrivateFileChecked(path)).toString('utf8');
   } catch (e) {
-    if ((e as NodeJS.ErrnoException).code === 'ENOENT') throw new SlackConfigError('missing', `${path} does not exist`);
-    throw new SlackConfigError('unreadable', `cannot read ${path}`);
-  }
-  if (!st.isFile()) throw new SlackConfigError('not-a-file', `${path} is not a regular file`);
-  if ((st.mode & 0o777 & ~LOCAL_FILE_MODE) !== 0) {
-    throw new SlackConfigError(
-      'mode-too-wide',
-      `${path} has mode ${modeText(st.mode)}, wider than ${modeText(LOCAL_FILE_MODE)}; refusing to start (chmod 600 it)`,
-    );
-  }
-  const uid = typeof process.getuid === 'function' ? process.getuid() : null;
-  if (uid !== null && st.uid !== uid) throw new SlackConfigError('wrong-owner', `${path} is owned by another user`);
-  try {
-    return await readFile(path, 'utf8');
-  } catch {
-    throw new SlackConfigError('unreadable', `cannot read ${path}`);
+    if (!(e instanceof PrivateFileError)) throw new SlackConfigError('unreadable', `cannot read ${path}`);
+    const rule = RULE_OF[e.problem];
+    const msg =
+      rule === 'mode-too-wide'
+        ? `${e.message}; refusing to start (chmod 600 it)`
+        : rule === 'missing'
+          ? `${path} does not exist`
+          : e.message;
+    throw new SlackConfigError(rule, msg);
   }
 }
 
@@ -98,11 +102,12 @@ export async function loadApiToken(path: string): Promise<string> {
 
 export interface DoorPaths {
   slackConfig: string;
+  /** The Slack door's own API token (review m2), never the CLI's: the service knows the door by it. */
   apiToken: string;
 }
 
 export function doorPaths(homeDir: string): DoorPaths {
-  return { slackConfig: join(homeDir, LOCAL_FILES.slack), apiToken: join(homeDir, LOCAL_FILES.apiToken) };
+  return { slackConfig: join(homeDir, LOCAL_FILES.slack), apiToken: join(homeDir, LOCAL_FILES.slackApiToken) };
 }
 
 /** The loopback API URL: `ASF_API_URL` when set (`factory up` sets it for a non-default port), else the default. */

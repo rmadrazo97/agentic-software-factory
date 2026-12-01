@@ -9,7 +9,8 @@
 #   1 tools, and `factory` linked into ~/.local/bin     6 "extra usage is off", with the date
 #   2 the Lima VM `asf`, provisioned (vm/provision.sh)  7 Slack (--no-slack skips it)
 #   3 private Postgres (unix socket only), migrated     8 service.yaml, checked by the service's loader
-#   4 the GitHub App (new-App page, ID, client ID, key) 9 the user service, if you want one
+#   4 the GitHub Apps: the factory App (ID, key) and   9 the user service, if you want one
+#     the identity-only sign-in App (client ID)
 #   5 the claude login command (VM)                    10 `factory status`
 # --redo <step> asks again for a step already done: github, slack, extra-usage, vm.
 #
@@ -20,7 +21,8 @@
 # --no-github touches no GitHub at all (CI and offline runs): no `gh`, no App page, no rulesets,
 # no push, no live CI check. Values a step needs may come from the environment instead:
 # ASF_OWNER_LOGIN, ASF_OWNER_ID, ASF_GITHUB_APP_ID, ASF_GITHUB_CLIENT_ID, ASF_GITHUB_APP_KEY
-# (a key file path), ASF_CLAUDE_VERSION, ASF_MODEL_ID. Without a terminal every question is
+# (a key file path), ASF_IDENTITY_CLIENT_ID (the sign-in App; ASF_IDENTITY_CLIENT_KIND is
+# github-app or oauth-app), ASF_CLAUDE_VERSION, ASF_MODEL_ID. Without a terminal every question is
 # skipped and listed at the end as still to do.
 #
 # Nothing here prints a token or a key. Secrets are read without echo and written to 0600 files
@@ -181,6 +183,7 @@ switch (cmd) {
     try {
       const c = await cfg.loadServiceConfig(args[0]);
       await cfg.readApiToken(c.apiTokenPath);
+      await cfg.readSlackApiToken(c.slackApiTokenPath);
       await cfg.readPrivateFile(c.githubApp.privateKeyPath);
       console.log('ok');
     } catch (e) {
@@ -332,14 +335,17 @@ step_tools() {
     *) todo "add ~/.local/bin to your PATH (e.g. in ~/.zshrc or ~/.bashrc)" ;;
   esac
 
-  # The loopback API's bearer token: random, never printed.
-  if [ ! -s "$ASF_API_TOKEN" ] || ! grep -Eq '^[A-Za-z0-9._~+/=-]{32,256}$' "$ASF_API_TOKEN"; then
-    od -An -tx1 -N32 /dev/urandom | tr -d ' \n' | asf_write_private "$ASF_API_TOKEN"
-    asf_ok "API token created ($ASF_API_TOKEN)"
-  else
-    chmod 0600 "$ASF_API_TOKEN"
-    asf_ok "API token present"
-  fi
+  # The loopback API's bearer tokens, one per door (review m2): random, never printed.
+  local tok
+  for tok in "$ASF_API_TOKEN" "$ASF_SLACK_API_TOKEN"; do
+    if [ ! -s "$tok" ] || ! grep -Eq '^[A-Za-z0-9._~+/=-]{32,256}$' "$tok"; then
+      od -An -tx1 -N32 /dev/urandom | tr -d ' \n' | asf_write_private "$tok"
+      asf_ok "API token created ($tok)"
+    else
+      chmod 0600 "$tok"
+      asf_ok "API token present ($tok)"
+    fi
+  done
   # The service's runner key for the VM (asf-ctl). It can only run the runner.
   if [ ! -f "$ASF_VM_KEY" ]; then
     ssh-keygen -q -t ed25519 -N '' -C asf-ctl -f "$ASF_VM_KEY" >/dev/null
@@ -360,16 +366,14 @@ claude_version() { # the pinned harness version, or nothing
   if [ -n "$claude_version_arg" ]; then printf '%s\n' "$claude_version_arg"; else asf_state_get claude-version; fi
 }
 
-ensure_ssh_include() {
-  local cfg="$HOME/.ssh/config" inc="Include $ASF_SSH_CONFIG"
-  asf_private_dir "$HOME/.ssh"
-  if [ -f "$cfg" ] && grep -Fqx "$inc" "$cfg"; then return 0; fi
-  # An Include must come before any Host block to apply to every host lookup.
-  {
-    printf '%s\n' "# The factory VM's runner login (core/scripts/poc-setup.sh)." "$inc" ""
-    if [ -f "$cfg" ]; then cat "$cfg"; fi
-  } | asf_write_private "$cfg"
-  asf_ok "added '$inc' at the top of ~/.ssh/config"
+# The service reaches the VM with `ssh -F $ASF_SSH_CONFIG` (service.yaml vm.sshConfigPath), so
+# your own ~/.ssh/config is never edited (WP-16). An Include line an earlier setup added is
+# harmless; this says it can go.
+note_old_ssh_include() {
+  local cfg="$HOME/.ssh/config"
+  if [ -f "$cfg" ] && grep -Fqx "Include $ASF_SSH_CONFIG" "$cfg"; then
+    asf_say "   ~/.ssh/config still has 'Include $ASF_SSH_CONFIG' from an earlier setup; it is no longer needed"
+  fi
 }
 
 step_vm() {
@@ -436,12 +440,12 @@ step_vm() {
   out="$(limactl shell --workdir / "$ASF_VM_NAME" cat /etc/ssh/ssh_host_ed25519_key.pub)"
   printf '%s\n' "$out" | awk -v h="$ASF_VM_ALIAS" '$1 == "ssh-ed25519" { print h, $1, $2 }' | asf_write_private "$ASF_VM_KNOWN_HOSTS"
   [ -s "$ASF_VM_KNOWN_HOSTS" ] || asf_die "could not read the VM's host key"
-  ensure_ssh_include
-  if ssh -o BatchMode=yes -o ConnectTimeout=15 "$ASF_VM_TARGET" list >/dev/null 2>&1; then
+  note_old_ssh_include
+  if ssh -F "$ASF_SSH_CONFIG" -o BatchMode=yes -o ConnectTimeout=15 "$ASF_VM_TARGET" list >/dev/null 2>&1; then
     asf_ok "the service's ssh login reaches the runner ($ASF_VM_TARGET)"
   else
-    asf_warn "ssh $ASF_VM_TARGET list failed: see the README, troubleshooting"
-    todo "make 'ssh $ASF_VM_TARGET list' succeed (README, troubleshooting)"
+    asf_warn "ssh -F $ASF_SSH_CONFIG $ASF_VM_TARGET list failed: see the README, troubleshooting"
+    todo "make 'ssh -F $ASF_SSH_CONFIG $ASF_VM_TARGET list' succeed (README, troubleshooting)"
   fi
 }
 
@@ -485,6 +489,15 @@ step_github() {
     asf_state_set client-id "$ASF_GITHUB_CLIENT_ID"
     store_app_key "$ASF_GITHUB_APP_KEY"
   fi
+  if [ -n "${ASF_IDENTITY_CLIENT_ID:-}" ]; then
+    [[ $ASF_IDENTITY_CLIENT_ID =~ ^[A-Za-z0-9._-]{1,64}$ ]] || asf_die "ASF_IDENTITY_CLIENT_ID is malformed"
+    case "${ASF_IDENTITY_CLIENT_KIND:-github-app}" in
+      github-app | oauth-app) ;;
+      *) asf_die "ASF_IDENTITY_CLIENT_KIND is github-app or oauth-app" ;;
+    esac
+    asf_state_set identity-client-id "$ASF_IDENTITY_CLIENT_ID"
+    asf_state_set identity-client-kind "${ASF_IDENTITY_CLIENT_KIND:-github-app}"
+  fi
 
   if [ "$no_github" = 0 ]; then
     login="$(gh api user --jq .login)"
@@ -505,16 +518,19 @@ step_github() {
   key="$(asf_state_get app-key-path)"
   if [ -n "$app" ] && [ -n "$client" ] && [ -f "$key" ] && ! redoing github; then
     asf_ok "App $app (client ID $client), key $key"
+    step_identity_app
     return 0
   fi
   if [ "$no_github" = 1 ]; then
     asf_skip "the GitHub App (--no-github)"
     todo "create the GitHub App: run setup without --no-github"
+    step_identity_app
     return 0
   fi
   if [ "$interactive" = 0 ]; then
     asf_skip "the GitHub App needs a terminal"
     todo "create the GitHub App: run setup in a terminal"
+    step_identity_app
     return 0
   fi
   local url
@@ -525,7 +541,8 @@ step_github() {
      Administration, Workflows, Secrets, Actions: none. Webhook: inactive.
    On the page:
      1. Type a name (App names are global, e.g. "asf-$(asf_state_get owner-login)").
-     2. Tick "Enable Device Flow" and keep "Expire user authorization tokens" ticked.
+     2. Leave "Enable Device Flow" UNticked: nobody signs in with this App (its user token could
+        approve and merge as you). Sign-in uses a separate identity App, next.
      3. "Only on this account". Create the App.
      4. Note the App ID and the Client ID. "Generate a private key" downloads a .pem file.
      5. "Install App" → only select repositories → the repos the factory will work on.
@@ -542,6 +559,42 @@ EOF
   asf_state_set client-id "$client"
   asf_ok "App $app (client ID $client)"
   todo "delete the downloaded key file ($key); the factory uses its own copy"
+  step_identity_app
+}
+
+# The identity-only App (review M1): `factory accept` signs in with it to prove who you are. It
+# has no permissions, so its token can call GET /user and nothing else: it cannot approve, merge
+# or push. It is never installed and needs no key.
+step_identity_app() {
+  local factory_client ident url
+  factory_client="$(asf_state_get client-id)"
+  ident="$(asf_state_get identity-client-id)"
+  if [ -n "$ident" ] && ! redoing github; then
+    [ "$ident" != "$factory_client" ] || asf_die "the identity App must not be the factory App: run setup --redo github"
+    asf_ok "identity App (client ID $ident, $(asf_state_get identity-client-kind))"
+    return 0
+  fi
+  if [ "$no_github" = 1 ] || [ "$interactive" = 0 ]; then
+    asf_skip "the identity App (sign-in for factory accept) needs a terminal and GitHub"
+    todo "create the identity App: run setup in a terminal (or set ASF_IDENTITY_CLIENT_ID)"
+    return 0
+  fi
+  url="$(head -n 1 "$ASF_CORE_DIR/github/identity-app-url.txt")"
+  cat <<EOF
+   Create a second GitHub App, for sign-in only. The page opens with NO permissions; keep it so.
+     1. Type a name (e.g. "asf-signin-$(asf_state_get owner-login)").
+     2. Tick "Enable Device Flow" and keep "Expire user authorization tokens" ticked.
+     3. Leave every permission at "No access". Webhook: inactive. "Only on this account".
+     4. Create it and note its Client ID. Do not install it anywhere; it needs no private key.
+   URL: $url
+EOF
+  open_url "$url"
+  ident="$(ask "Identity App Client ID" "")"
+  [[ $ident =~ ^[A-Za-z0-9._-]{1,64}$ ]] || asf_die "that is not a client ID"
+  [ "$ident" != "$factory_client" ] || asf_die "that is the factory App's client ID; the identity App is a second App"
+  asf_state_set identity-client-id "$ident"
+  asf_state_set identity-client-kind github-app
+  asf_ok "identity App (client ID $ident)"
 }
 
 # ---- 5. claude login ----
@@ -678,7 +731,14 @@ service_yaml_missing() { # sets `missing` to the values service.yaml still lacks
   [ -n "$(asf_state_get owner-login)" ] && [ -n "$(asf_state_get owner-id)" ] || missing+=("owner")
   [ -n "$(asf_state_get app-id)" ] && [ -n "$(asf_state_get client-id)" ] && [ -n "$(asf_state_get app-key-path)" ] ||
     missing+=("GitHub App")
+  [ -n "$(asf_state_get identity-client-id)" ] || missing+=("identity App (sign-in)")
   [ -n "$(asf_state_get claude-version)" ] || missing+=("harness version (VM step)")
+}
+
+identity_kind() { # github-app unless setup recorded oauth-app
+  local k
+  k="$(asf_state_get identity-client-kind)"
+  printf '%s\n' "${k:-github-app}"
 }
 
 render_service_yaml() { # prints service.yaml; call service_yaml_missing first
@@ -696,11 +756,15 @@ githubApp:
   appId: $(asf_state_get app-id)
   clientId: "$(asf_state_get client-id)"
   privateKeyPath: "$(asf_state_get app-key-path)"
+identityApp:
+  clientId: "$(asf_state_get identity-client-id)"
+  kind: "$(identity_kind)"
 postgres:
   url: "$(asf_pg_url "$ASF_PG_SERVICE_ROLE")"
 vm:
   sshTarget: "$ASF_VM_TARGET"
   sshKeyPath: "$ASF_VM_KEY"
+  sshConfigPath: "$ASF_SSH_CONFIG"
 ports:
   api: $(asf_api_port)
   mcp: $(asf_mcp_port)
@@ -708,6 +772,7 @@ dailyRunCap: ${cap:-10}
 harnessBinaryPath: "/opt/asf/harness/$(asf_state_get claude-version)/bin/claude"
 extraUsageOffConfirmedAt: $(if [ -n "$extra" ]; then printf '"%s"' "$extra"; else printf 'null'; fi)
 apiTokenPath: "$ASF_API_TOKEN"
+slackApiTokenPath: "$ASF_SLACK_API_TOKEN"
 EOF
 }
 

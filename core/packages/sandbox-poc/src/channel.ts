@@ -64,6 +64,26 @@ export function sshChannel(o: SshChannelOptions): RunnerChannel {
     'ForwardX11=no',
     '-o',
     'PermitLocalCommand=no',
+    // The owner's `~/.ssh/config` is read when no config file is given, and a `Host *` block
+    // there must not change how the service reaches the VM. Options given here win over any
+    // file. No connection sharing: a mux master would carry the MCP forward past the step and
+    // outlive the backstop kill. No proxy hop, no tunnel, and the VM's host key must be known.
+    '-o',
+    'ControlMaster=no',
+    '-o',
+    'ControlPath=none',
+    '-o',
+    'ControlPersist=no',
+    '-o',
+    'ProxyCommand=none',
+    '-o',
+    'ProxyJump=none',
+    '-o',
+    'Tunnel=no',
+    '-o',
+    'StrictHostKeyChecking=yes',
+    '-o',
+    'UpdateHostKeys=no',
     '-o',
     'ConnectTimeout=15',
     '-o',

@@ -3,7 +3,7 @@
 // the step's token (as `claude` would), records what each step was given, plants extra files in
 // the worktree after a step (scenario d's case variants, m's denied path) and can freeze, as a
 // crashed service process would (scenario k). Everything else is FakeSandbox, unchanged.
-import { readdir, readFile, writeFile, mkdir } from 'node:fs/promises';
+import { mkdir, readdir, readFile, writeFile } from 'node:fs/promises';
 import { dirname, join, relative } from 'node:path';
 import type { Readable } from 'node:stream';
 import { MCP_SERVER_NAME, type StepInput } from '@asf/api';

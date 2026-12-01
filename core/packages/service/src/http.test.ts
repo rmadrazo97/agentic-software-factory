@@ -18,6 +18,7 @@ import { ACTION_OWNERS, type ActionHandler, type Caller, type ServiceLogger } fr
 import { createHttpApi, type HttpApi, HttpSetupError } from './http.js';
 
 const TOKEN = 'T'.repeat(48);
+const SLACK_TOKEN = 'S'.repeat(48);
 const OWNER = { login: 'octo', id: 4242 };
 const quiet: ServiceLogger = { info() {}, warn() {}, error() {} };
 
@@ -53,6 +54,7 @@ beforeEach(async () => {
   next = {};
   api = createHttpApi({
     apiToken: TOKEN,
+    slackApiToken: SLACK_TOKEN,
     owner: OWNER,
     log: quiet,
     onDoorRefused: async (name, door) => {
@@ -109,7 +111,7 @@ describe('routes', () => {
   it('marks a Slack call with the slack actor', async () => {
     const slack = createApiClient({
       baseUrl: url,
-      apiToken: TOKEN,
+      apiToken: SLACK_TOKEN,
       door: { kind: 'slack', pin: { workspaceId: 'T0001', userId: 'U0001' } },
     });
     await slack.pause({});
@@ -134,23 +136,54 @@ describe('refusals', () => {
       sha256: 'a'.repeat(64),
       userToken: 'ghu_xxxxxxxxxxxxxxxxxxxx',
     };
-    const accept = await raw('/v1/accept', { door: 'slack', body: JSON.stringify(input) });
+    const accept = await raw('/v1/accept', { token: SLACK_TOKEN, door: 'slack', body: JSON.stringify(input) });
     expect(accept.status).toBe(403);
     expect(accept.json.error).toMatchObject({ code: 'forbidden', rule: 'door' });
     expect(accept.text).not.toContain('ghu_');
-    const retry = await raw('/v1/retry', { door: 'slack', body: JSON.stringify({ key: 'ASF-1' }) });
+    const retry = await raw('/v1/retry', { token: SLACK_TOKEN, door: 'slack', body: JSON.stringify({ key: 'ASF-1' }) });
     expect(retry.status).toBe(403);
     expect(calls).toEqual([]);
     expect(doorRefusals).toEqual(['slack:accept', 'slack:retry']);
   });
 
-  it('refuses a missing, unknown or mcp door header', async () => {
-    for (const door of [null, 'mcp', 'browser']) {
-      const r = await raw('/v1/pause', { door });
+  it('binds the door to the token, not the header: the Slack token cannot pass for the CLI (review m2)', async () => {
+    const input: ActionInput<'accept'> = {
+      key: 'ASF-1',
+      confirmKey: 'ASF-1',
+      version: 1,
+      sha256: 'a'.repeat(64),
+      userToken: 'ghu_xxxxxxxxxxxxxxxxxxxx',
+    };
+    for (const door of ['cli', null, 'mcp']) {
+      const r = await raw('/v1/accept', { token: SLACK_TOKEN, door, body: JSON.stringify(input) });
       expect(r.status).toBe(403);
       expect(r.json.error?.rule).toBe('door');
     }
     expect(calls).toEqual([]);
+    expect(doorRefusals).toEqual(['slack:accept', 'slack:accept', 'slack:accept']);
+    // The CLI token is the CLI door whatever the header says.
+    await raw('/v1/pause', { door: 'slack' });
+    await raw('/v1/pause', { door: null });
+    expect(calls.map((c) => c.caller.door)).toEqual(['cli', 'cli']);
+  });
+
+  it('without a Slack token configured, no call can come through the Slack door', async () => {
+    const solo = createHttpApi({ apiToken: TOKEN, owner: OWNER, log: quiet });
+    registerAll(solo);
+    const soloUrl = await solo.listen(0);
+    try {
+      const res = await fetch(`${soloUrl}/v1/pause`, {
+        method: 'POST',
+        headers: { authorization: `Bearer ${SLACK_TOKEN}`, 'content-type': 'application/json' },
+        body: '{}',
+      });
+      expect(res.status).toBe(401);
+    } finally {
+      await solo.close();
+    }
+    expect(() => createHttpApi({ apiToken: TOKEN, slackApiToken: TOKEN, owner: OWNER, log: quiet })).toThrow(
+      HttpSetupError,
+    );
   });
 
   it('refuses a browser (Origin) and a non-loopback Host header', async () => {

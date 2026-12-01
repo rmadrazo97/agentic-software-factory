@@ -299,7 +299,8 @@ d('review poller', () => {
       expect(fix.reviewText).not.toContain('ghp_abcdefghijklmnopqrstuvwxyz0123456789');
       expect(fix.failedChecks).toEqual([]);
       let cur = await db.store.getRun(run.id);
-      expect(cur).toMatchObject({ state: 'waiting', waitKind: 'ci', fixSteps: 1 });
+      // WP-15 regression: the old head's tier is cleared until verify judges the new head.
+      expect(cur).toMatchObject({ state: 'waiting', waitKind: 'ci', fixSteps: 1, tier: null });
       expect((await db.store.getWorkItem(item.id))?.state).toBe('running');
       expect((await named(run.id, 'fix.started'))[0]?.data).toEqual({ cause: 'review', fixSteps: 1 });
 
@@ -309,6 +310,7 @@ d('review poller', () => {
       await tick();
       cur = await db.store.getRun(run.id);
       expect(cur?.waitKind).toBe('review');
+      expect(cur?.tier).not.toBeNull();
       // The old request is handled: no second fix step on later ticks.
       await tick();
       expect(h.steps.calls.map((c) => c.kind)).toEqual(['verify', 'fix', 'verify']);

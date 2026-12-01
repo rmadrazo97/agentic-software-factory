@@ -5,9 +5,16 @@
 //   4. `forbidden-path` if the change touches a denied path, `.claude/**`, `.mcp.json`,
 //      `.factory/**`, `.github/**`, any `CODEOWNERS`, `.gitmodules`, a nested `.git`, or a
 //      submodule (gitlink) — compared raw and case/Unicode-folded.
-//   5. `hidden-text` if an instruction or skill file gains invisible or bidi characters or `<!--`.
+//      A symlink is resolved segment by segment through the new tree's other links (`links.ts`):
+//      it may not leave the tree, loop, or reach or pass through a forbidden or kept path. Two
+//      paths that fold to one name (`Agents.md` beside `AGENTS.md`) are refused: on a macOS or
+//      Windows checkout one silently overwrites the other.
+//   5. `hidden-text` if an instruction or skill file gains invisible or bidi characters, a bare
+//      CR, `<!--` or a Markdown comment. The scope includes every path an in-scope symlink
+//      resolves to (`CLAUDE.md -> docs/notes.md` puts `docs/notes.md` in scope), and a link that
+//      newly points somewhere makes all of its target's text count as added.
 import { type ForbiddenClass, findHiddenText } from '@asf/api';
-import { forbiddenClassFolded, hasGitSegment, isDenied, isHiddenTextScopeFolded } from './fold.js';
+import { foldPath, forbiddenClassFolded, hasGitSegment, isDenied, isHiddenTextScopeFolded } from './fold.js';
 import {
   type BlobReader,
   blobId,
@@ -22,8 +29,9 @@ import {
   treeOf,
   writeBlob,
 } from './git-objects.js';
-import { type ExportableEntry, type KeptReason, keptCollision, keptIndex, type ParentView } from './parent.js';
-import { symlinkResolved, type WorktreeEntry } from './tar-reader.js';
+import { type LinkResolution, resolveLink, sameResolution } from './links.js';
+import { type ExportableEntry, type KeptIndex, type KeptReason, keptCollision, keptIndex, type ParentView } from './parent.js';
+import type { WorktreeEntry } from './tar-reader.js';
 
 export type ExportRefusal = {
   ok: false;
@@ -76,6 +84,9 @@ export async function exportTree(i: ExportInput): Promise<ExportResult> {
   // Step 4, before anything is built: entries that can only exist because the step made them.
   const pre = new Refusals();
   let unexportable = false;
+  const links = linkMap(i.entries);
+  const parentLinks = parentLinkMap(parent);
+  const resolved = new Map<string, LinkResolution>();
   for (const e of i.entries) {
     if (isDenied(e.path, deny)) pre.add(e.path, 'denied');
     else if (hasGitSegment(e.path)) pre.add(e.path, 'nested-git');
@@ -83,13 +94,13 @@ export async function exportTree(i: ExportInput): Promise<ExportResult> {
     if (kept === 'unexportable') unexportable = true;
     else if (kept) pre.add(e.path, KEPT_CLASS[kept]);
     if (e.kind === 'symlink') {
-      const before = parent.exportable.get(e.path);
-      if (before?.linkTarget !== e.target) {
-        const to = symlinkResolved(e.path, e.target);
-        const cls = to === '.' ? null : forbiddenClassFolded(to, deny);
-        if (cls) pre.add(e.path, `symlink-to-${cls}`);
-        else if (to !== '.' && keptCollision(idx, to, true)) pre.add(e.path, 'symlink-to-kept');
-      }
+      const now = resolveLink(e.path, e.target, links);
+      resolved.set(e.path, now);
+      // A link that resolves exactly as it did in the parent is upstream's, not the step's.
+      const was = parentLinks.get(e.path);
+      if (sameResolution(was === undefined ? null : resolveLink(e.path, was, parentLinks), now)) continue;
+      const cls = linkProblem(now, idx, deny);
+      if (cls) pre.add(e.path, cls);
     }
   }
   if (pre.any) return pre.result('forbidden-path');
@@ -131,16 +142,28 @@ export async function exportTree(i: ExportInput): Promise<ExportResult> {
     if (cls) post.add(c.path, cls);
     if (parent.kept.has(c.path)) post.add(c.path, `kept-${parent.kept.get(c.path)}`);
   }
+  for (const path of foldCollisions(changes, i.entries, parent)) post.add(path, 'case-collision');
   if (post.any) return post.result('forbidden-path');
 
-  // Step 5: hidden text added to instruction and skill files.
+  // Step 5: hidden text added to instruction and skill files, and to what their links reach.
+  const scope = hiddenTextScope(i.entries, resolved);
+  const files = new Map<string, Buffer>();
+  for (const e of i.entries) if (e.kind === 'file') files.set(e.path, e.content);
   const hidden = new Refusals();
   for (const c of changes) {
     const path = c.path as string;
-    if (c.status === 'D' || !isHiddenTextScopeFolded(path)) continue;
+    if (c.status === 'D' || !scope.covers(path)) continue;
     const after = newContent.get(path) ?? (await i.reader.read(c.newId));
     const before = /^0+$/u.test(c.oldId) || c.oldMode === MODE_GITLINK ? null : await i.reader.read(c.oldId);
     if (findHiddenText(addedLines(before, after)).length > 0) hidden.add(path, 'hidden-text');
+  }
+  // A link at an instruction path that now points somewhere new makes its target's whole text
+  // new instruction text, even when the target itself did not change.
+  for (const [linkPath, to] of scope.retargeted(parentLinks)) {
+    for (const [path, content] of files) {
+      if (!within(path, to)) continue;
+      if (findHiddenText(content.toString('utf8')).length > 0) hidden.add(linkPath, 'hidden-text');
+    }
   }
   if (hidden.any) return hidden.result('hidden-text');
 
@@ -161,4 +184,106 @@ export function addedLines(before: Buffer | null, after: Buffer): string {
     else out.push(l);
   }
   return out.join('\n');
+}
+
+function linkMap(entries: readonly WorktreeEntry[]): Map<string, string> {
+  const m = new Map<string, string>();
+  for (const e of entries) if (e.kind === 'symlink') m.set(e.path, e.target);
+  return m;
+}
+
+function parentLinkMap(parent: ParentView): Map<string, string> {
+  const m = new Map<string, string>();
+  for (const [path, e] of parent.exportable) if (e.linkTarget !== undefined) m.set(path, e.linkTarget);
+  return m;
+}
+
+/** The refusal class of a link's resolution: escaping, looping, or reaching a guarded path. */
+function linkProblem(r: LinkResolution, idx: KeptIndex, deny: readonly string[]): string | null {
+  if (!r.ok) return r.problem;
+  if (r.path !== '') {
+    const cls = forbiddenClassFolded(r.path, deny);
+    if (cls) return `symlink-to-${cls}`;
+  }
+  // Standing on a kept path (a denied folder, a submodule, a kept link) at any point of the walk.
+  for (const p of r.via) if (p !== '' && keptCollision(idx, p, true)) return 'symlink-to-kept';
+  return null;
+}
+
+/** True when `path` is `root` or below it (folded; `''` is the repo root). */
+function within(path: string, root: string): boolean {
+  if (root === '') return true;
+  const p = foldPath(path);
+  const r = foldPath(root);
+  return p === r || p.startsWith(`${r}/`);
+}
+
+interface HiddenTextScope {
+  covers(path: string): boolean;
+  /** In-scope links whose resolution is new in this step: link path → the path it reaches. */
+  retargeted(parentLinks: ReadonlyMap<string, string>): [string, string][];
+}
+
+function hiddenTextScope(entries: readonly WorktreeEntry[], resolved: ReadonlyMap<string, LinkResolution>): HiddenTextScope {
+  const reached: [string, string][] = [];
+  for (const e of entries) {
+    if (e.kind !== 'symlink' || !isHiddenTextScopeFolded(e.path)) continue;
+    const r = resolved.get(e.path);
+    if (r?.ok) reached.push([e.path, r.path]);
+  }
+  return {
+    covers: (path) => isHiddenTextScopeFolded(path) || reached.some(([, to]) => within(path, to)),
+    retargeted: (parentLinks) =>
+      reached.filter(([linkPath]) => {
+        const was = parentLinks.get(linkPath);
+        const now = resolved.get(linkPath);
+        return now === undefined || !sameResolution(was === undefined ? null : resolveLink(linkPath, was, parentLinks), now);
+      }),
+  };
+}
+
+function withAncestors(paths: Iterable<string>): Set<string> {
+  const out = new Set<string>();
+  for (const p of paths) {
+    const segs = p.split('/');
+    for (let n = 1; n <= segs.length; n++) out.add(segs.slice(0, n).join('/'));
+  }
+  return out;
+}
+
+function foldGroups(paths: Iterable<string>): Map<string, Set<string>> {
+  const groups = new Map<string, Set<string>>();
+  for (const p of withAncestors(paths)) {
+    const f = foldPath(p);
+    const g = groups.get(f) ?? new Set<string>();
+    g.add(p);
+    groups.set(f, g);
+  }
+  return groups;
+}
+
+/**
+ * Changed paths (or their folders) that share a folded name with another path of the new tree,
+ * where that pair is new in this step. Upstream's own collisions are left as they are.
+ */
+function foldCollisions(changes: readonly TreeChange[], entries: readonly WorktreeEntry[], parent: ParentView): string[] {
+  const now = foldGroups([
+    ...entries.filter((e) => e.kind !== 'directory').map((e) => e.path),
+    ...parent.kept.keys(),
+  ]);
+  const before = foldGroups([...parent.exportable.keys(), ...parent.kept.keys()]);
+  const out: string[] = [];
+  for (const c of changes) {
+    if (c.status === 'D' || c.path === null) continue;
+    for (const p of withAncestors([c.path])) {
+      const group = now.get(foldPath(p));
+      if (!group || group.size < 2) continue;
+      const old = before.get(foldPath(p));
+      if ([...group].some((m) => !old?.has(m))) {
+        out.push(c.path);
+        break;
+      }
+    }
+  }
+  return out;
 }

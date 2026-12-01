@@ -43,6 +43,7 @@ export async function makeEnv(
     appId: emu.appId,
     privateKey: emu.privateKey,
     clientId: emu.clientId,
+    identityClient: { clientId: emu.identityClientId, kind: 'github-app' },
     mirrorRoot,
     gitBaseUrl: emu.gitUrl,
     retries: 0,
