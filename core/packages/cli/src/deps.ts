@@ -49,6 +49,9 @@ export type SpecValidate = typeof validateFactory;
  */
 export type SpecLock = Pick<SpecApi, 'readLock' | 'treeHash'>;
 
+/** `@asf/spec`'s `explain` (v0.4 §3.3): the same resolve and combine code the service applies. */
+export type SpecExplain = SpecApi['explain'];
+
 export interface GitResult {
   code: number;
   stdout: string;
@@ -81,7 +84,9 @@ export interface CliDeps {
   loadValidator(): Promise<SpecValidate>;
   /** `@asf/spec`'s `readLock` and `treeHash` (`factory install`). */
   loadSpecLock(): Promise<SpecLock>;
-  /** The person's own git (`factory install`). */
+  /** `@asf/spec`'s `explain` (`factory explain`). */
+  loadSpecExplain(): Promise<SpecExplain>;
+  /** The person's own git (`factory install`, `factory explain --diff`). */
   git: GitRunner;
   loadLauncher(): Promise<StartSession>;
   /** Runs a local script with inherited stdio; resolves to its exit code. */

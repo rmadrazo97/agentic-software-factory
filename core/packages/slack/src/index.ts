@@ -15,4 +15,13 @@ export { createLogger, type DoorLogger, stderrLogger } from './log.js';
 export { createNotifier, type Notifier, POLL_INTERVAL_MS } from './notifier.js';
 export type { InboundMessage, MessageHandler, SlackPort, SlackSession } from './port.js';
 export { type RunningDoor, runSlackDoor } from './run.js';
+export {
+  createWeeklyDigest,
+  lastEndedWeek,
+  postableFrom,
+  WEEKLY_CHECK_MS,
+  WEEKLY_POST_HOUR,
+  type WeeklyDigest,
+  type WeeklyOutcome,
+} from './weekly.js';
 export { parseYamlLite, YamlLiteError, type YamlValue } from './yaml-lite.js';

@@ -87,6 +87,7 @@ export function realDeps(): CliDeps {
     deviceFlow: githubDeviceFlow,
     loadValidator: async () => validateFactory,
     loadSpecLock: async () => spec,
+    loadSpecExplain: async () => (files, target, opts) => spec.explain(files, target, opts),
     git: makeGit(env),
     loadLauncher: async () => factoryStart,
     runScript: (path, args) =>

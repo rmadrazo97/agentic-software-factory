@@ -8,6 +8,7 @@ import { type Door, type SlackApi, startDoor } from './door.js';
 import { type DoorLogger, errorName } from './log.js';
 import { createNotifier, type Notifier } from './notifier.js';
 import type { SlackPort } from './port.js';
+import { createWeeklyDigest, type WeeklyDigest } from './weekly.js';
 
 export interface RunDeps {
   homeDir?: string;
@@ -17,11 +18,16 @@ export interface RunDeps {
   makePort?: (config: Awaited<ReturnType<typeof loadSlackConfig>>) => SlackPort;
   makeApi?: (baseUrl: string, apiToken: string, pin: { workspaceId: string; userId: string }) => SlackApi;
   pollMs?: number;
+  /** Tests: the weekly post's check interval and clock (plan-v0.4 §3.2). */
+  weeklyMs?: number;
+  now?: () => Date;
 }
 
 export interface RunningDoor {
   door: Door;
   notifier: Notifier;
+  /** The Monday post of the week that just ended, claimed once with `digest { claimPost }`. */
+  weekly: WeeklyDigest;
   stop(): Promise<void>;
 }
 
@@ -42,6 +48,7 @@ export async function runSlackDoor(d: RunDeps): Promise<RunningDoor> {
     api,
     pin,
     logger: d.logger,
+    ...(d.now ? { now: d.now } : {}),
     handOver: (key) => notifierRef?.handOver(key) ?? null,
   });
   const notifier = createNotifier({
@@ -52,12 +59,22 @@ export async function runSlackDoor(d: RunDeps): Promise<RunningDoor> {
   });
   notifierRef = notifier;
   await notifier.start();
+  const weekly = createWeeklyDigest({
+    api,
+    post: door.post,
+    logger: d.logger,
+    ...(d.now ? { now: d.now } : {}),
+    ...(d.weeklyMs ? { intervalMs: d.weeklyMs } : {}),
+  });
+  weekly.start();
   d.logger.info('started');
   return {
     door,
     notifier,
+    weekly,
     async stop() {
       notifier.stop();
+      weekly.stop();
       try {
         await door.stop();
       } catch (e) {

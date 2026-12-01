@@ -168,7 +168,7 @@ export async function readFactoryAt(
   for (const f of FACTORY_FILES) files.set(f, null);
   const listing = await deps.git(root, ['ls-tree', '-r', '-l', '-z', commit, '--', FACTORY_DIR]);
   if (listing.code !== 0) throw new CliError(`cannot list .factory/ at ${commit}: ${firstLine(listing.stderr)}`);
-  let found = false;
+  let count = 0;
   for (const rec of listing.stdout.split('\0')) {
     if (rec === '') continue;
     const m = LS_TREE_LONG.exec(rec);
@@ -176,13 +176,13 @@ export async function readFactoryAt(
       throw new CliError(`unexpected git ls-tree entry: ${line(rec.slice(0, 80))}`);
     }
     const [, mode, type, object, size, path] = m;
-    found = true;
+    count += 1;
     if (mode === '120000') throw new CliError(`${line(path)} is a symbolic link at ${commit}`, EXIT.refused);
     if (type !== 'blob' || (mode !== '100644' && mode !== '100755')) {
       throw new CliError(`${line(path)} is not a plain file at ${commit}`, EXIT.refused);
     }
     if (path.split('/').length > MAX_DEPTH + 1) throw new CliError(`${line(path)}: folders nest too deep`);
-    if (files.size >= MAX_TREE_FILES + FACTORY_FILES.length) {
+    if (count > MAX_TREE_FILES) {
       throw new CliError(`more than ${MAX_TREE_FILES} files under .factory/ at ${commit}`);
     }
     if (Number(size) > MAX_TREE_FILE_BYTES) {
@@ -194,7 +194,7 @@ export async function readFactoryAt(
     if (text.includes('�')) throw new CliError(`${line(path)} is not UTF-8 text at ${commit}`, EXIT.refused);
     files.set(path, Buffer.from(text, 'utf8'));
   }
-  return { found, files };
+  return { found: count > 0, files };
 }
 
 // ---- the command ----
