@@ -24,6 +24,7 @@ export interface ReviewHeadInput {
   repo: Repo;
   pr: Pr;
   briefId: string;
+  stillWanted?: () => Promise<boolean>;
 }
 
 export function createReviewer(ctx: ServiceContext): Reviewer {
@@ -90,7 +91,8 @@ async function reviewSessionHead(ctx: ServiceContext, i: ReviewHeadInput): Promi
   const review = parseReview(result);
   if (!review) return NOT_REVIEWED;
   // The head moved or the slot was lost during the step: nothing is posted for the old head.
-  if (!(await stillSlotted(ctx, head))) {
+  // The caller's own check (the session tick's slot read) is asked as well as ours.
+  if (!(await stillSlotted(ctx, head)) || !(await callerStillWants(i))) {
     ctx.log.info('review.session_head_gone', { prNumber: i.pr.number });
     return NOT_REVIEWED;
   }
@@ -146,6 +148,16 @@ async function mergeBase(ctx: ServiceContext, repo: Repo, head: string): Promise
   const r = await git(['merge-base', base.sha, head], { gitDir, check: false });
   const sha = r.code === 0 ? r.stdoutBuffer.toString('utf8').trim() : '';
   return ShaSchema.safeParse(sha).success ? sha : null;
+}
+
+/** The caller's `stillWanted` hook; absent means yes, a throw means no (fail closed). */
+async function callerStillWants(i: ReviewHeadInput): Promise<boolean> {
+  if (!i.stillWanted) return true;
+  try {
+    return (await i.stillWanted()) === true;
+  } catch {
+    return false;
+  }
 }
 
 /** The pull request is still open and ready at the reviewed head, and still holds a slot. */

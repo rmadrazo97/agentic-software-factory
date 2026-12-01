@@ -37,7 +37,6 @@ import type {
   ServiceContext,
   ServiceLogger,
 } from './context.js';
-import { notWiredSessionParts } from './context.js';
 import { createHealth, type HealthProbe } from './health.js';
 import { createHttpApi, type HttpApi } from './http.js';
 import { createLoop, type Loop, orderModules, type ServiceParts, type ServicePartsFactory } from './loop.js';
@@ -54,7 +53,7 @@ export class ServiceStartError extends Error {
 }
 
 export interface StartOptions {
-  /** The modules and implementations (default: WP-11..14 through `wiring.ts`). */
+  /** The modules and implementations (default: WP-11..14 and the v0.2 session parts, through `wiring.ts`). */
   parts?: ServicePartsFactory;
   /** `auto: false` leaves the loop to `RunningService.tick()` (tests). */
   loop?: { auto?: boolean; intervalMs?: number };
@@ -222,9 +221,17 @@ export async function startService(
       get stepInputs() {
         return wired((p) => p.stepInputs);
       },
+      // v0.2: the session lane's parts (V2-4) and the shared Reviewer (V2-5), wired like the others.
+      get sessionLane() {
+        return wired((p) => p.sessionLane);
+      },
+      get handover() {
+        return wired((p) => p.handover);
+      },
+      get reviewer() {
+        return wired((p) => p.reviewer);
+      },
       mcpUrl: () => mcpUrl,
-      // v0.2 (V2-0): fail-closed placeholders until V2-9 wires SessionLane, Handover and Reviewer.
-      ...notWiredSessionParts(),
     });
 
     try {

@@ -3,7 +3,7 @@
 #
 #   scripts/poc-setup.sh [--no-github] [--no-slack] [--redo <step>] [--claude-version <v>]
 #   scripts/poc-setup.sh --init-repo <path> [--no-github] [--yes] [--push] [--repo <owner/name>]
-#                                           [--model-id <id>] [--claude-version <v>]
+#                                           [--model-id <id>] [--lane-number <n>] [--claude-version <v>]
 #
 # Setup prints each step and can be run again: a step that is done says so and is skipped.
 #   1 tools, and `factory` linked into ~/.local/bin     6 "extra usage is off", with the date
@@ -17,12 +17,16 @@
 # --init-repo shows the three rulesets and applies them through your own `gh` session, writes
 # branch `asf-init` (.factory/, CODEOWNERS, an AGENTS.md stub, read-only `permissions` on
 # workflows that lack one) without touching your working tree, and runs the CI credential check.
+# It asks the session lane number (default 2): how many of your ready session pull requests get a
+# review brief at a time (lanes.attended.maxOpenPRs, v0.2 §3.2). It must be 0 to the policy's
+# ceiling (3); 0 means no session pull request gets a review brief. --lane-number sets it without
+# asking. A .factory/ that already exists is left as it is: change the number there by a pull request.
 #
 # --no-github touches no GitHub at all (CI and offline runs): no `gh`, no App page, no rulesets,
 # no push, no live CI check. Values a step needs may come from the environment instead:
 # ASF_OWNER_LOGIN, ASF_OWNER_ID, ASF_GITHUB_APP_ID, ASF_GITHUB_CLIENT_ID, ASF_GITHUB_APP_KEY
 # (a key file path), ASF_IDENTITY_CLIENT_ID (the sign-in App; ASF_IDENTITY_CLIENT_KIND is
-# github-app or oauth-app), ASF_CLAUDE_VERSION, ASF_MODEL_ID. Without a terminal every question is
+# github-app or oauth-app), ASF_CLAUDE_VERSION, ASF_MODEL_ID, ASF_LANE_NUMBER. Without a terminal every question is
 # skipped and listed at the end as still to do.
 #
 # Nothing here prints a token or a key. Secrets are read without echo and written to 0600 files
@@ -39,6 +43,11 @@ readonly CLAUDE_VERSION_RE='^[0-9]+\.[0-9]+\.[0-9]+$'
 readonly LOGIN_RE='^[A-Za-z0-9][A-Za-z0-9-]{0,38}$'
 readonly REPO_RE='^[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9._-]{1,100}$'
 readonly MODEL_RE='^[A-Za-z0-9][A-Za-z0-9._:@/-]{0,127}$'
+# The session lane number (decision 53): a plain integer, no sign, no leading zero (YAML 1.1 reads
+# 010 as octal). The ceiling is the one policy_yaml writes; factory validate checks the pair again.
+readonly LANE_NUMBER_RE='^(0|[1-9][0-9]{0,2})$'
+readonly DEFAULT_LANE_NUMBER=2
+readonly CEILING_MAX_OPEN_PRS=3
 
 no_github=0
 no_slack=0
@@ -49,6 +58,8 @@ repo_arg=''
 redo=' '
 claude_version_arg="${ASF_CLAUDE_VERSION:-}"
 model_id_arg="${ASF_MODEL_ID:-}"
+lane_number_arg="${ASF_LANE_NUMBER:-}"
+lane_number_flag=0
 pending=()
 step_no=0
 
@@ -88,6 +99,12 @@ while [ "$#" -gt 0 ]; do
       model_id_arg=$2
       shift
       ;;
+    --lane-number)
+      [ "$#" -ge 2 ] || usage
+      lane_number_arg=$2
+      lane_number_flag=1
+      shift
+      ;;
     -h | --help) usage ;;
     *) usage ;;
   esac
@@ -99,6 +116,17 @@ if [ -n "$claude_version_arg" ] && ! [[ $claude_version_arg =~ $CLAUDE_VERSION_R
 fi
 if [ -n "$model_id_arg" ] && ! [[ $model_id_arg =~ $MODEL_RE ]]; then
   asf_die "--model-id is not a model ID"
+fi
+
+lane_number_ok() { # n → success when n is a lane number within the ceiling
+  [[ $1 =~ $LANE_NUMBER_RE ]] && [ "$1" -le "$CEILING_MAX_OPEN_PRS" ]
+}
+
+if [ "$lane_number_flag" = 1 ] && [ -z "$init_path" ]; then
+  asf_die "--lane-number applies only with --init-repo"
+fi
+if [ -n "$init_path" ] && [ -n "$lane_number_arg" ] && ! lane_number_ok "$lane_number_arg"; then
+  asf_die "--lane-number (or ASF_LANE_NUMBER) must be a whole number from 0 to $CEILING_MAX_OPEN_PRS (the policy's ceilings.maxOpenPRs)"
 fi
 
 interactive=0
@@ -864,7 +892,7 @@ stage_file() { # path, source file
   changed+=("$1")
 }
 
-factory_yaml() { # app name, owner login, harness version
+factory_yaml() { # app name, owner login, harness version, session lane number
   cat <<EOF
 # The factory's configuration (plan §9). Written by core/scripts/poc-setup.sh --init-repo.
 # Changes merge only by a human-reviewed pull request; the service reads them at the protected head.
@@ -881,7 +909,7 @@ spec:
       limits: { maxTurns: 60, timeoutMinutes: 45 }
   lanes:
     development: { triggers: [request], agent: core:implementer, intake: core:triage, maxOpenPRs: 2 }
-    attended: { triggers: [session], maxOpenPRs: 2 }
+    attended: { triggers: [session], maxOpenPRs: $4 }
   apps:
     $1: { repo: . }
 EOF
@@ -896,7 +924,7 @@ metadata: { name: local }
 spec:
   apps: { $1: { triggers: [request] } }
   mergeTiers: { approveMerge: { maxLines: 200, require: [factory/verify] } }
-  ceilings: { maxTurns: 80, timeoutMinutes: 60, maxOpenPRs: 3, models: [tier/coding-mid] }
+  ceilings: { maxTurns: 80, timeoutMinutes: 60, maxOpenPRs: $CEILING_MAX_OPEN_PRS, models: [tier/coding-mid] }
   dataBoundaries: { deny: [".env*", "secrets/**"] }
 EOF
 }
@@ -909,6 +937,43 @@ provider: anthropic
 plan: seat
 tiers: { tier/coding-mid: $1 }
 EOF
+}
+
+earlier_lane_number() { # → the lane number of an unmerged asf-init that setup wrote, or nothing
+  local old
+  old="$(g rev-parse --verify -q refs/heads/asf-init 2>/dev/null)" || return 0
+  g log -1 --format=%B "$old" | grep -qx 'Asf-Setup: init' || return 0
+  blob_at "$old" .factory/factory.yaml 2>/dev/null |
+    sed -E -n 's/^    attended: \{ triggers: \[session\], maxOpenPRs: ([0-9]+) \}$/\1/p' | head -n 1 || true
+}
+
+pick_lane_number() { # → the session lane number on stdout (questions and warnings on stderr)
+  local n tries=0 def
+  if [ -n "$lane_number_arg" ]; then
+    printf '%s\n' "$lane_number_arg"
+    return 0
+  fi
+  def="$(earlier_lane_number)"
+  lane_number_ok "${def:-x}" || def=$DEFAULT_LANE_NUMBER
+  if [ "$interactive" = 0 ]; then
+    printf '%s\n' "$def"
+    return 0
+  fi
+  {
+    asf_say "   Session lane number: how many of your ready session pull requests get a review brief at"
+    asf_say "   a time (review slots). Others wait for a slot. 0 to $CEILING_MAX_OPEN_PRS (the policy's ceiling); 0 turns"
+    asf_say "   session review briefs off. Change it later by a .factory/ pull request you merge."
+  } >&2
+  while :; do
+    n="$(ask "Session lane number" "$def")"
+    if lane_number_ok "$n"; then
+      printf '%s\n' "$n"
+      return 0
+    fi
+    tries=$((tries + 1))
+    [ "$tries" -lt 3 ] || asf_die "the session lane number must be a whole number from 0 to $CEILING_MAX_OPEN_PRS"
+    asf_warn "'$n' is not a whole number from 0 to $CEILING_MAX_OPEN_PRS (ceilings.maxOpenPRs in policies/local.yaml)"
+  done
 }
 
 agents_stub() {
@@ -928,6 +993,12 @@ Instructions for coding agents working in this repository (the factory's runs an
 
 - <what a change must follow here>
 EOF
+}
+
+lane_not_applied() { # repo holding .factory/
+  if [ -n "$lane_number_arg" ]; then
+    asf_warn "the session lane number $lane_number_arg is not applied: change lanes.attended.maxOpenPRs in $1's .factory/factory.yaml by a pull request you merge"
+  fi
 }
 
 show_and_apply_rulesets() {
@@ -1030,15 +1101,19 @@ init_repo() {
   base_tree="$(g rev-parse "$base^{tree}")"
 
   # .factory/: only where the default branch has none; an existing one is yours.
-  local control
+  local control lane
   control="$(asf_state_get control-repo)"
   if [ -n "$control" ] && [ "$(lower "$control")" != "$(lower "$slug")" ]; then
     asf_warn "the control repo is $control: .factory/ is not written here (list this repo under apps in $control instead)"
+    lane_not_applied "$control"
   elif blob_at "$base" .factory/factory.yaml >/dev/null; then
     asf_ok ".factory/ exists on $default_branch: left as it is"
+    lane_not_applied "$slug"
   else
+    lane="$(pick_lane_number)"
+    lane_number_ok "$lane" || asf_die "the session lane number is not a whole number from 0 to $CEILING_MAX_OPEN_PRS"
     mkdir -p "$tmp/check/.factory/policies"
-    factory_yaml "$app" "$login" "$ver" >"$tmp/check/.factory/factory.yaml"
+    factory_yaml "$app" "$login" "$ver" "$lane" >"$tmp/check/.factory/factory.yaml"
     policy_yaml "$app" >"$tmp/check/.factory/policies/local.yaml"
     models_yaml "$model" >"$tmp/check/.factory/models.yaml"
     # The same validation the service runs (factory validate), before anything is written.
@@ -1051,7 +1126,10 @@ init_repo() {
     stage_file .factory/policies/local.yaml "$tmp/check/.factory/policies/local.yaml"
     stage_file .factory/models.yaml "$tmp/check/.factory/models.yaml"
     asf_state_set model-id "$model"
-    asf_ok ".factory/ (app '$app', claude $ver, tier/coding-mid → $model) validates"
+    asf_ok ".factory/ (app '$app', claude $ver, tier/coding-mid → $model, session lane number $lane) validates"
+    if [ "$lane" = 0 ]; then
+      asf_warn "session lane number 0: no session pull request gets a review brief until you raise it"
+    fi
   fi
 
   # CODEOWNERS: the file GitHub uses must say `* @<owner>` and nothing else.

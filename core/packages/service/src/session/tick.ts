@@ -189,7 +189,14 @@ async function considerHead(
   const before = await ctx.store.listSessionVerifySteps(item.id, pr.headSha);
   let result: Awaited<ReturnType<ServiceContext['reviewer']['reviewHead']>> | null = null;
   try {
-    result = await ctx.reviewer.reviewHead({ workItemId: item.id, repo: c.repo, pr, briefId });
+    result = await ctx.reviewer.reviewHead({
+      workItemId: item.id,
+      repo: c.repo,
+      pr,
+      briefId,
+      // §3.3: a slot lost during the step means nothing is posted for this head.
+      stillWanted: () => stillSlotted(ctx, c.app, pr),
+    });
   } catch (err) {
     if (err instanceof StepPaused) return 'stop';
     ctx.log.warn('session.review_failed', { prNumber: pr.number, error: errorName(err) });
@@ -222,8 +229,8 @@ type Due = { reason: SkipReason } | { reason: null; item: WorkItem; briefId: str
 
 /**
  * Whether `pr` still holds a slot at the same head (§3.3: nothing is posted for a head that moved
- * or lost its slot during the step). False on any read failure. For the `Reviewer` to call just
- * before it posts, once its input carries such a hook (request V2-4 in `.build/requests`).
+ * or lost its slot during the step). False on any read failure. The tick passes it to the
+ * `Reviewer` as `stillWanted`, which calls it just before it posts.
  */
 export async function stillSlotted(
   ctx: Pick<SessionTickCtx, 'sessionLane'>,

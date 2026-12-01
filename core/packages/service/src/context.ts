@@ -412,7 +412,19 @@ export interface Handover {
  * checks finished, daily cap, pause) and logs `session.review`.
  */
 export interface Reviewer {
-  reviewHead(i: { workItemId: string; runId?: string; repo: Repo; pr: Pr; briefId: string }): Promise<ReviewHeadResult>;
+  reviewHead(i: {
+    workItemId: string;
+    runId?: string;
+    repo: Repo;
+    pr: Pr;
+    briefId: string;
+    /**
+     * Session reviews (V2-4 request, V2-9): the caller's own "is this head still wanted" check,
+     * called after the step and just before `factory/verify` and the comment are written. False,
+     * or a throw, posts nothing (the slot was lost during the step: §3.3).
+     */
+    stillWanted?: () => Promise<boolean>;
+  }): Promise<ReviewHeadResult>;
 }
 
 export interface ReviewHeadResult {

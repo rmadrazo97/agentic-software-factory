@@ -9,13 +9,25 @@ import { ClaudeHarness } from '@asf/harness-claude';
 import { PocVmSandbox, type RunnerChannel, sshChannel } from '@asf/sandbox-poc';
 import { type ModelRoute, noopTelemetry, systemClock } from '@asf/seams';
 import { readPrivateFile } from './config.js';
-import type { Gates, Module, Publisher, RunControl, ServiceAdapters, ServiceConfig, StepExecutor } from './context.js';
+import type {
+  Gates,
+  Handover,
+  Module,
+  Publisher,
+  Reviewer,
+  RunControl,
+  ServiceAdapters,
+  ServiceConfig,
+  SessionLane,
+  StepExecutor,
+} from './context.js';
 import * as gatesFolder from './gates/index.js';
 import * as intakeFolder from './intake/index.js';
 import type { ServiceParts, ServicePartsFactory } from './loop.js';
 import * as publishFolder from './publish/index.js';
 import * as reviewFolder from './review/index.js';
 import * as runFolder from './run/index.js';
+import * as sessionFolder from './session/index.js';
 
 /**
  * Route `seat` (plan §3: "one constant in wiring"): the owner's own plan inside decision 47's
@@ -70,17 +82,21 @@ export function vmChannel(config: Pick<ServiceConfig, 'vm' | 'ports'>): RunnerCh
  *   run/index.ts      createRunParts(ctx: () => ServiceContext): { module, steps, control, stepInputs }
  *   publish/index.ts  createPublisher(ctx: ServiceContext): Publisher
  *   review/index.ts   createReviewModule(): Module
+ *                     createReviewer(ctx: ServiceContext): Reviewer            (v0.2, V2-5)
  *   gates/index.ts    createGates(ctx: ServiceContext): Gates
- * `createRunParts` gets a getter (its parts read the context when they work); the publisher and
- * gates get the context object, whose adapters, store and applied config are already set (only
- * `steps`, `publisher`, `control`, `gates` and `stepInputs` throw until assembly ends).
+ *   session/index.ts  createSessionParts(ctx: () => ServiceContext): { module, sessionLane, handover }  (v0.2, V2-4)
+ * `createRunParts` and `createSessionParts` get a getter (their parts read the context when they
+ * work); the publisher, gates and reviewer get the context object, whose adapters, store and
+ * applied config are already set (only `steps`, `publisher`, `control`, `gates`, `stepInputs`,
+ * `sessionLane`, `handover` and `reviewer` throw until assembly ends).
  */
 export const MODULE_EXPORTS = {
   intake: { path: './intake/index.js', module: 'intakeModule' },
   run: { path: './run/index.js', factory: 'createRunParts' },
   publish: { path: './publish/index.js', factory: 'createPublisher' },
-  review: { path: './review/index.js', module: 'createReviewModule' },
+  review: { path: './review/index.js', module: 'createReviewModule', reviewer: 'createReviewer' },
   gates: { path: './gates/index.js', factory: 'createGates' },
+  session: { path: './session/index.js', factory: 'createSessionParts' },
 } as const;
 
 export type ModuleImporter = (path: string) => Promise<Record<string, unknown>>;
@@ -96,6 +112,7 @@ const MODULE_FOLDERS: Readonly<Record<string, Record<string, unknown>>> = {
   [MODULE_EXPORTS.publish.path]: publishFolder,
   [MODULE_EXPORTS.review.path]: reviewFolder,
   [MODULE_EXPORTS.gates.path]: gatesFolder,
+  [MODULE_EXPORTS.session.path]: sessionFolder,
 };
 
 /** A module folder by its `MODULE_EXPORTS` path. Tests inject another importer to check the start-up checks. */
@@ -139,7 +156,11 @@ function factoryOf(mod: Record<string, unknown>, name: string, path: string): (a
   return f as (arg: unknown) => unknown;
 }
 
-/** The default assembly of WP-11..14 (`MODULE_EXPORTS`). Fails closed: a missing export refuses start-up. */
+/**
+ * The default assembly of WP-11..14 and the v0.2 session parts (`MODULE_EXPORTS`). Fails closed:
+ * a missing export refuses start-up (a missing `Handover` or `SessionLane` would otherwise refuse
+ * every accept and grant no review slot, silently).
+ */
 export function defaultServiceParts(importer: ModuleImporter = importServiceModule): ServicePartsFactory {
   return async (ctx) => {
     const load = async (path: string) => {
@@ -150,18 +171,21 @@ export function defaultServiceParts(importer: ModuleImporter = importServiceModu
       }
     };
     const E = MODULE_EXPORTS;
-    const [intake, run, publish, review, gates] = await Promise.all([
+    const [intake, run, publish, review, gates, session] = await Promise.all([
       load(E.intake.path),
       load(E.run.path),
       load(E.publish.path),
       load(E.review.path),
       load(E.gates.path),
+      load(E.session.path),
     ]);
 
     const runParts = factoryOf(run, E.run.factory, E.run.path)(ctx) as Record<string, unknown>;
+    const sessionParts = factoryOf(session, E.session.factory, E.session.path)(ctx) as Record<string, unknown>;
     const modules: Module[] = [
       moduleFrom(exported(intake, E.intake.module, E.intake.path), E.intake.module),
       moduleFrom(runParts.module, `${E.run.factory}().module`),
+      moduleFrom(sessionParts.module, `${E.session.factory}().module`),
       moduleFrom(exported(review, E.review.module, E.review.path), E.review.module),
     ];
     return {
@@ -175,6 +199,13 @@ export function defaultServiceParts(importer: ModuleImporter = importServiceModu
         'publisher',
       ),
       gates: hasMethods<Gates>(factoryOf(gates, E.gates.factory, E.gates.path)(ctx()), ['ciCheck', 'tier'], 'gates'),
+      sessionLane: hasMethods<SessionLane>(sessionParts.sessionLane, ['snapshot'], 'sessionLane'),
+      handover: hasMethods<Handover>(sessionParts.handover, ['resolveStart'], 'handover'),
+      reviewer: hasMethods<Reviewer>(
+        factoryOf(review, E.review.reviewer, E.review.path)(ctx()),
+        ['reviewHead'],
+        'reviewer',
+      ),
     } satisfies ServiceParts;
   };
 }

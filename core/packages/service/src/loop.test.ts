@@ -36,7 +36,13 @@ describe('the tick loop', () => {
     const slow = () => new Promise<void>((r) => setTimeout(r, 10));
     const loop = createLoop(
       ctx,
-      [mod('review', events), mod('run', events, slow), mod('core', events), mod('intake', events, slow)],
+      [
+        mod('review', events),
+        mod('session', events, slow),
+        mod('run', events, slow),
+        mod('core', events),
+        mod('intake', events, slow),
+      ],
       log,
     );
     await loop.tick();
@@ -47,10 +53,13 @@ describe('the tick loop', () => {
       'intake:end',
       'run:start',
       'run:end',
+      // v0.2: the session tick right after run, so a queued run takes the sandbox first.
+      'session:start',
+      'session:end',
       'review:start',
       'review:end',
     ]);
-    expect(MODULE_ORDER).toEqual(['core', 'intake', 'run', 'publish', 'review']);
+    expect(MODULE_ORDER).toEqual(['core', 'intake', 'run', 'session', 'publish', 'review']);
   });
 
   it('never overlaps an iteration: a second tick joins the one in progress', async () => {

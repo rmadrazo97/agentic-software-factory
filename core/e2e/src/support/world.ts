@@ -16,6 +16,7 @@ import {
   type StepReport,
   type Store,
 } from '@asf/api';
+import type { Clock } from '@asf/seams';
 import type { FakeClaudeBehaviour } from '@asf/seams/fakes';
 import { FakeForge, FakeHarness, FakeSandbox, fakeSeatRoute } from '@asf/seams/fakes';
 import { parseServiceConfig, type RunningService, type ServiceLogger, startService } from '@asf/service';
@@ -93,6 +94,23 @@ export async function waitFor<T>(
   }
 }
 
+/**
+ * Real time plus an offset the scenario moves forward (v0.2: the session review's 2-minute rule,
+ * a draft's expiry). Sleeps are real. With no `advance` it is the system clock.
+ */
+export class OffsetClock implements Clock {
+  private offsetMs = 0;
+  now(): Date {
+    return new Date(Date.now() + this.offsetMs);
+  }
+  sleep(ms: number): Promise<void> {
+    return new Promise((r) => setTimeout(r, ms));
+  }
+  advance(ms: number): void {
+    this.offsetMs += ms;
+  }
+}
+
 export interface WorldOptions extends FactoryOptions {
   /** Extra repo files at the initial commit. */
   files?: Record<string, string>;
@@ -116,6 +134,7 @@ export class World {
   sandbox = new ScriptedSandbox(this.fakeSandbox);
   readonly harness = new FakeHarness({ version: PIN });
   readonly log = recordingLogger();
+  readonly clock = new OffsetClock();
   readonly repo = REPO;
   readonly app = APP;
   svc!: RunningService;
@@ -198,6 +217,7 @@ export class World {
         sandbox: this.sandbox,
         harness: this.harness,
         route: fakeSeatRoute,
+        clock: this.clock,
         hostEnv: o.hostEnv ?? this.opts.hostEnv ?? { PATH: '/usr/bin:/bin', HOME: this.home },
       },
       { loop: { auto: false }, log: this.log, ...(o.store ? { store: o.store } : {}) },
@@ -215,7 +235,7 @@ export class World {
     return s;
   }
 
-  /** One loop iteration: core, intake, run, publish, review. */
+  /** One loop iteration: core, intake, run, session, publish, review. */
   tick(): Promise<void> {
     return this.svc.tick();
   }

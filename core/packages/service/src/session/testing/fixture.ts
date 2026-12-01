@@ -183,18 +183,30 @@ export class MemoryStore {
 /** A scripted `Reviewer`: records each call; makes the step row as the executor would; posts a comment. */
 export class StubReviewer implements Reviewer {
   readonly calls: { workItemId: string; pr: Pr; briefId: string }[] = [];
+  /** What each call's `stillWanted` answered after the step (true when the caller gave none). */
+  readonly stillWanted: boolean[] = [];
   next: (Partial<ReviewHeadResult> & { throws?: Error; noStep?: boolean; during?: () => Promise<void> })[] = [];
   constructor(
     private readonly store: MemoryStore,
     private readonly forge: FakeForge,
   ) {}
-  async reviewHead(i: { workItemId: string; runId?: string; repo: Repo; pr: Pr; briefId: string }) {
+  async reviewHead(i: {
+    workItemId: string;
+    runId?: string;
+    repo: Repo;
+    pr: Pr;
+    briefId: string;
+    stillWanted?: () => Promise<boolean>;
+  }) {
     this.calls.push({ workItemId: i.workItemId, pr: i.pr, briefId: i.briefId });
     const s = this.next.shift() ?? {};
     if (!s.noStep) this.store.startSessionStep(i.workItemId, i.pr.headSha);
     await s.during?.();
     if (s.throws) throw s.throws;
-    const posted = s.posted ?? true;
+    // As V2-5's Reviewer: the caller's check just before posting; false posts nothing.
+    const wanted = i.stillWanted ? await i.stillWanted() : true;
+    this.stillWanted.push(wanted);
+    const posted = wanted && (s.posted ?? true);
     if (posted) await this.forge.comment(i.repo, i.pr.number, `review brief for ${i.pr.headSha}`);
     return {
       posted,

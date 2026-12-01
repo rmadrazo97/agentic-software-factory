@@ -23,6 +23,11 @@ export interface ExecRecord {
   worktree: string[];
   /** Every file under the step's `harness/` folder, path → content. */
   harnessFiles: Record<string, string>;
+  /**
+   * v0.2: the harness config the checkout gave the agent (`.claude/**`, `.mcp.json` at any depth),
+   * path → content: what a session head may not steer (the protected overlay, invariant 5).
+   */
+  harnessConfig: Record<string, string>;
   /** What `get_step_input` served for the step's token, when the step has one. */
   input?: StepInput;
   /** The MCP door's refusal for the step's token, if it refused. */
@@ -55,6 +60,12 @@ async function listFiles(root: string, dir = root): Promise<string[]> {
   return out.sort();
 }
 
+/** `.claude/**` and `.mcp.json`, at any depth: the paths the session overlay takes from the protected head. */
+function isHarnessConfig(path: string): boolean {
+  const parts = path.split('/');
+  return parts.slice(0, -1).includes('.claude') || parts.at(-1) === '.mcp.json';
+}
+
 export class ScriptedSandbox implements Sandbox {
   readonly adapter: string;
   readonly execs: ExecRecord[] = [];
@@ -63,6 +74,7 @@ export class ScriptedSandbox implements Sandbox {
   /** Agent processes started (build, fix, verify, triage), for "the step is live" waits. */
   started = 0;
   private plants: Record<string, string>[] = [];
+  private during: { kind: ExecKind; fn: () => Promise<void> | void }[] = [];
   private frozen = false;
   private released = false;
   private parked: (() => void)[] = [];
@@ -78,6 +90,14 @@ export class ScriptedSandbox implements Sandbox {
   /** After the next build or fix step's agent ends, these files appear in its worktree. */
   plantAfterNextEdit(files: Record<string, string>): void {
     this.plants.push(files);
+  }
+
+  /**
+   * v0.2: runs `fn` while the next step of `kind` is live, after its agent ended and before the
+   * service sees the result (e.g. a pull request made ready while a session review step runs).
+   */
+  duringNext(kind: ExecKind, fn: () => Promise<void> | void): void {
+    this.during.push({ kind, fn });
   }
 
   /**
@@ -126,20 +146,27 @@ export class ScriptedSandbox implements Sandbox {
       const harnessDir = join(dir, STEP_DIRS.harness);
       const harnessFiles: Record<string, string> = {};
       for (const f of await listFiles(harnessDir)) harnessFiles[f] = await readFile(join(harnessDir, f), 'utf8');
+      const worktreeDir = join(dir, STEP_DIRS.worktree);
+      const worktree = await listFiles(worktreeDir);
+      const harnessConfig: Record<string, string> = {};
+      for (const f of worktree.filter(isHarnessConfig)) harnessConfig[f] = await readFile(join(worktreeDir, f), 'utf8');
       const rec: ExecRecord = {
         kind,
         handle: h,
         argv: [...req.argv],
         env: { ...req.env },
         stdin: req.stdin ?? '',
-        worktree: await listFiles(join(dir, STEP_DIRS.worktree)),
+        worktree,
         harnessFiles,
+        harnessConfig,
       };
       this.execs.push(rec);
       if (this.readInputs) await this.readInput(rec);
       const running = this.inner.exec(h, req);
       this.started += 1;
       const res = await running;
+      const i = this.during.findIndex((d) => d.kind === kind);
+      if (i >= 0) await this.during.splice(i, 1)[0]?.fn();
       const plant = kind === 'build-or-fix' ? this.plants.shift() : undefined;
       if (plant) {
         for (const [p, content] of Object.entries(plant)) {

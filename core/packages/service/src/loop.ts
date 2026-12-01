@@ -1,21 +1,24 @@
 // The tick loop (plan §12): drives every module through `Module.tick`, one module at a time and
-// in a fixed order (core, intake, run, publish, review), so no module's tick ever overlaps
+// in a fixed order (core, intake, run, session, publish, review), so no module's tick ever overlaps
 // another's or its own. A failing tick is logged by code and the loop goes on; the next
 // iteration starts `intervalMs` after the previous one ended, so a long step delays the loop
 // rather than stacking iterations.
 import type { StepInputSource } from '@asf/api';
 import type {
   Gates,
+  Handover,
   Module,
   ModuleName,
   Publisher,
+  Reviewer,
   RunControl,
   ServiceContext,
   ServiceLogger,
+  SessionLane,
   StepExecutor,
 } from './context.js';
 
-/** The modules besides core, and the cross-module implementations the context holds (WP-11..14). */
+/** The modules besides core, and the cross-module implementations the context holds (WP-11..14, v0.2). */
 export interface ServiceParts {
   modules: Module[];
   steps: StepExecutor;
@@ -23,6 +26,12 @@ export interface ServiceParts {
   stepInputs: StepInputSource;
   publisher: Publisher;
   gates: Gates;
+  /** v0.2: the session lane's review slots (`session/`, V2-4). */
+  sessionLane: SessionLane;
+  /** v0.2: where `accept` and `retry` start a run (`session/`, V2-4). */
+  handover: Handover;
+  /** v0.2: the verify step and review brief of a pull request head (`review/`, V2-5). */
+  reviewer: Reviewer;
 }
 
 /**
@@ -31,7 +40,11 @@ export interface ServiceParts {
  */
 export type ServicePartsFactory = (ctx: () => ServiceContext) => ServiceParts | Promise<ServiceParts>;
 
-export const MODULE_ORDER: readonly ModuleName[] = ['core', 'intake', 'run', 'publish', 'review'];
+/**
+ * `session` comes right after `run` (v0.2 §3.3): a queued run is claimed by the `run` tick before
+ * the session tick starts its (at most one) review step, so queued runs take the sandbox first.
+ */
+export const MODULE_ORDER: readonly ModuleName[] = ['core', 'intake', 'run', 'session', 'publish', 'review'];
 
 export interface LoopOptions {
   /** Pause between iterations (default 2 s). */

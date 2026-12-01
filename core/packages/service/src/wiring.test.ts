@@ -92,6 +92,12 @@ const run = {
   control: { kill: async () => {}, pause: async () => {}, resume: async () => {}, paused: async () => false },
   stepInputs: { forRunToken: async () => null, forSession: async () => null },
 };
+const session = {
+  module: aModule('session'),
+  sessionLane: { snapshot: async () => ({}) },
+  handover: { resolveStart: async () => ({}) },
+};
+const reviewer = { reviewHead: async () => ({}) };
 
 function importer(over: Record<string, Record<string, unknown>> = {}): ModuleImporter {
   const table: Record<string, Record<string, unknown>> = {
@@ -108,7 +114,20 @@ function importer(over: Record<string, Record<string, unknown>> = {}): ModuleImp
         return { checkout: async () => {}, publishStep: async () => {} };
       },
     },
-    [MODULE_EXPORTS.review.path]: { createReviewModule: () => aModule('review') },
+    [MODULE_EXPORTS.review.path]: {
+      createReviewModule: () => aModule('review'),
+      createReviewer: (c: unknown) => {
+        expect(c).toBe(theCtx);
+        return reviewer;
+      },
+    },
+    [MODULE_EXPORTS.session.path]: {
+      createSessionParts: (c: unknown) => {
+        // A getter, like the run parts: the session parts read the context only when they work.
+        expect(c).toBe(ctx);
+        return session;
+      },
+    },
     [MODULE_EXPORTS.gates.path]: {
       createGates: (c: unknown) => {
         expect(c).toBe(theCtx);
@@ -125,19 +144,24 @@ function importer(over: Record<string, Record<string, unknown>> = {}): ModuleImp
 }
 
 describe('defaultServiceParts', () => {
-  it('assembles WP-11..14 from their exports', async () => {
+  it('assembles WP-11..14 and the v0.2 session parts from their exports', async () => {
     const parts = await defaultServiceParts(importer())(ctx);
-    expect(parts.modules.map((m) => m.name)).toEqual(['intake', 'run', 'review']);
+    expect(parts.modules.map((m) => m.name)).toEqual(['intake', 'run', 'session', 'review']);
     expect(parts.steps).toBe(run.steps);
     expect(parts.control).toBe(run.control);
     expect(parts.stepInputs).toBe(run.stepInputs);
+    expect(parts.sessionLane).toBe(session.sessionLane);
+    expect(parts.handover).toBe(session.handover);
+    expect(parts.reviewer).toBe(reviewer);
   });
 
   it('takes a module object as well as a module factory', async () => {
     const parts = await defaultServiceParts(
-      importer({ [MODULE_EXPORTS.review.path]: { createReviewModule: aModule('review') } }),
+      importer({
+        [MODULE_EXPORTS.review.path]: { createReviewModule: aModule('review'), createReviewer: () => reviewer },
+      }),
     )(ctx);
-    expect(parts.modules.map((m) => m.name)).toEqual(['intake', 'run', 'review']);
+    expect(parts.modules.map((m) => m.name)).toEqual(['intake', 'run', 'session', 'review']);
   });
 
   it('fails closed on a missing folder, export or method', async () => {
@@ -155,14 +179,43 @@ describe('defaultServiceParts', () => {
     ).rejects.toThrow(/could not be loaded/);
   });
 
+  it('v0.2: fails closed without the session parts or the Reviewer (never NotWired placeholders)', async () => {
+    await expect(defaultServiceParts(importer({ [MODULE_EXPORTS.session.path]: {} }))(ctx)).rejects.toThrow(
+      /does not export createSessionParts/,
+    );
+    await expect(
+      defaultServiceParts(
+        importer({ [MODULE_EXPORTS.session.path]: { createSessionParts: () => ({ ...session, handover: {} }) } }),
+      )(ctx),
+    ).rejects.toThrow(/handover does not implement resolveStart/);
+    await expect(
+      defaultServiceParts(
+        importer({ [MODULE_EXPORTS.session.path]: { createSessionParts: () => ({ ...session, module: {} }) } }),
+      )(ctx),
+    ).rejects.toThrow(/createSessionParts\(\)\.module is not a Module/);
+    await expect(
+      defaultServiceParts(importer({ [MODULE_EXPORTS.review.path]: { createReviewModule: aModule('review') } }))(ctx),
+    ).rejects.toThrow(/does not export createReviewer/);
+    await expect(
+      defaultServiceParts(
+        importer({
+          [MODULE_EXPORTS.review.path]: { createReviewModule: aModule('review'), createReviewer: () => ({}) },
+        }),
+      )(ctx),
+    ).rejects.toThrow(/reviewer does not implement reviewHead/);
+  });
+
   it('serves each module folder by its MODULE_EXPORTS path, and nothing else', async () => {
     const intake = await importServiceModule(MODULE_EXPORTS.intake.path);
     expect((intake.intakeModule as Module | undefined)?.name).toBe('intake');
     await expect(importServiceModule('./wiring.js')).rejects.toThrow(/not a module folder/);
   });
 
-  it('assembles the real WP-11..14 modules', async () => {
+  it('assembles the real WP-11..14 modules and the v0.2 session parts', async () => {
     const parts = await defaultServiceParts()(ctx);
-    expect(parts.modules.map((m) => m.name).sort()).toEqual(['intake', 'review', 'run']);
+    expect(parts.modules.map((m) => m.name).sort()).toEqual(['intake', 'review', 'run', 'session']);
+    expect(typeof parts.sessionLane.snapshot).toBe('function');
+    expect(typeof parts.handover.resolveStart).toBe('function');
+    expect(typeof parts.reviewer.reviewHead).toBe('function');
   });
 });

@@ -118,7 +118,7 @@ describe.skipIf(!baseUrl)('startService', () => {
       },
     });
     return {
-      modules: [owned('intake'), owned('run'), owned('review')],
+      modules: [owned('intake'), owned('run'), owned('session'), owned('review')],
       steps: {
         runStep: async () => Promise.reject(new Error('unused')),
         holdLive: async () => Promise.reject(new Error('unused')),
@@ -133,6 +133,9 @@ describe.skipIf(!baseUrl)('startService', () => {
         ciCheck: async () => ({ passed: true, treeSha: 'd'.repeat(40), failures: [] }),
         tier: () => ({ tier: 'full-review', reasons: [] }),
       },
+      sessionLane: { snapshot: async () => Promise.reject(new Error('unused')) },
+      handover: { resolveStart: async () => Promise.reject(new Error('unused')) },
+      reviewer: { reviewHead: async () => Promise.reject(new Error('unused')) },
     };
   }
 
@@ -247,7 +250,7 @@ describe.skipIf(!baseUrl)('startService', () => {
   it('ticks core and then the modules in order', async () => {
     svc = await start();
     await svc.tick();
-    expect(ticks).toEqual(['intake', 'run', 'review']);
+    expect(ticks).toEqual(['intake', 'run', 'session', 'review']);
   });
 
   it('refuses accept through the Slack door and logs it', async () => {
@@ -280,6 +283,27 @@ describe.skipIf(!baseUrl)('startService', () => {
     expect(status.health.harnessPin).toEqual({ status: 'ok', pinned: '2.1.7', found: '2.1.7' });
     expect((await cli(svc).config({})).session.mcpUrl).toBe(svc.mcpUrl);
     await svc.tick();
+  });
+
+  it('v0.2: wires the real SessionLane, Handover and Reviewer (no NotWired placeholder is left)', async () => {
+    svc = await start({ real: true });
+    const ctx = svc.ctx;
+    // The lane reads the forge: the app's lane number from the applied config, no pull request yet.
+    const lane = await ctx.sessionLane.snapshot('my-app');
+    expect(lane).toMatchObject({ app: 'my-app', held: 0, waiting: 0, prs: [] });
+    // No session pull request: a run would start from the default branch head.
+    const start0 = await ctx.handover.resolveStart({ key: 'ASF-1', app: 'my-app', requesterId: OWNER.id });
+    expect(start0).toEqual({ startFrom: 'base', commit: (await forge.defaultBranch(REPO)).sha, sessionPr: null });
+    // The Reviewer fails closed on an item it cannot read: nothing posted, no status.
+    const pr = { number: 1, headRef: 'session/ASF-1', headSha: 'e'.repeat(40), baseSha: 'f'.repeat(40) };
+    const r = await ctx.reviewer.reviewHead({
+      workItemId: '00000000-0000-4000-8000-000000000000',
+      repo: REPO,
+      pr: { ...pr, title: 't', state: 'open', draft: false, authorId: OWNER.id, files: [], additions: 0, deletions: 0, mergeable: null },
+      briefId: '00000000-0000-4000-8000-000000000001',
+    });
+    expect(r).toEqual({ posted: false, statusSet: null, verdict: null });
+    expect(forge.statusWrites).toEqual([]);
   });
 
   it('refuses to start when an action has no handler', async () => {

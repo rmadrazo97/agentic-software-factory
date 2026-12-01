@@ -56,18 +56,25 @@ export async function factoryAtTerminal(w: World, args: string[], typed: string)
   return { ...r, stdout: r.stdout.replace(/\r\n/g, '\n') };
 }
 
+/** Where and how the CLI runs: v0.2 `factory start` runs in the person's clone with a fake `claude` on PATH. */
+export interface CliPlace {
+  cwd?: string;
+  env?: Record<string, string>;
+}
+
 /** Runs `factory <args>` against the world's service (stdin piped: not a terminal). */
-export function factory(w: World, args: string[], stdin = '', argv?: string[]): Promise<CliResult> {
+export function factory(w: World, args: string[], stdin = '', argv?: string[], place: CliPlace = {}): Promise<CliResult> {
   return new Promise((resolve, reject) => {
     const [file, ...rest] = argv ?? [process.execPath, CLI_BIN, ...args];
     const child = spawn(file as string, rest, {
-      cwd: w.home,
+      cwd: place.cwd ?? w.home,
       env: {
         PATH: process.env.PATH ?? '/usr/bin:/bin',
         HOME: w.home,
         LANG: 'C.UTF-8',
         [API_URL_ENV]: w.svc.apiUrl,
         NO_COLOR: '1',
+        ...place.env,
       },
       stdio: ['pipe', 'pipe', 'pipe'],
     });

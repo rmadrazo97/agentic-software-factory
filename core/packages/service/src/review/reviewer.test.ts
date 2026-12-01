@@ -178,6 +178,41 @@ d('Reviewer.reviewHead', () => {
       expect(h.forge.comments(h.repo, b.pr.number)).toEqual([]);
     });
 
+    it("V2-9 (V2-4 request 1): when the caller's stillWanted says no or throws, though our own lane read still holds the slot", async () => {
+      for (const stillWanted of [async () => false, async () => Promise.reject(new Error('lane gone'))]) {
+        const { run, item, pr, head } = await sessionPr();
+        let asked = 0;
+        h.steps.push({ result: { structured: reviewBrief('pass') } });
+        const r = await h.ctx.reviewer.reviewHead({
+          workItemId: item.id,
+          repo: h.repo,
+          pr,
+          briefId: run.briefId,
+          stillWanted: () => {
+            asked += 1;
+            return stillWanted();
+          },
+        });
+        expect(r).toEqual(NONE);
+        // Asked once, after the step ran (the step happened: an attempt was spent).
+        expect(asked).toBe(1);
+        expect(h.lane.held.has(pr.number)).toBe(true);
+        expect(h.forge.comments(h.repo, pr.number)).toEqual([]);
+        expect((await h.forge.checks(h.repo, head)).some((c) => c.name === VERIFY_STATUS_CONTEXT)).toBe(false);
+      }
+      // A caller that still wants the head gets its brief as before.
+      const ok = await sessionPr();
+      h.steps.push({ result: { structured: reviewBrief('pass') } });
+      const r = await h.ctx.reviewer.reviewHead({
+        workItemId: ok.item.id,
+        repo: h.repo,
+        pr: ok.pr,
+        briefId: ok.run.briefId,
+        stillWanted: async () => true,
+      });
+      expect(r).toMatchObject({ posted: true, verdict: 'pass' });
+    });
+
     it('when the session lane cannot be read (fail closed)', async () => {
       const { run, item, pr, head } = await sessionPr();
       h.steps.push({

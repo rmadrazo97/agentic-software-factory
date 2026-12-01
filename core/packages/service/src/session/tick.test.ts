@@ -337,6 +337,38 @@ describe('pause', () => {
   });
 });
 
+describe('a slot lost during the review step (V2-9, V2-4 request 1)', () => {
+  it('a lower-numbered draft made ready during the step takes the slot: nothing is posted, the attempt is logged failed', async () => {
+    env.setConfig(effectiveConfig(env.repo, 1));
+    // a: the lower number, a draft while b is reviewed; b: ready, holds the one slot.
+    env.store.addItem('ASF-1');
+    env.store.addItem('ASF-2');
+    const a = await env.sessionPr('ASF-1');
+    env.forge.setDraft(env.repo, a.number, true);
+    const b = await env.sessionPr('ASF-2');
+    green(a.headSha);
+    green(b.headSha);
+    env.reviewer.next.push({ during: async () => env.forge.setDraft(env.repo, a.number, false) });
+    await settleAndTick();
+    expect(env.reviewer.calls.map((x) => x.pr.number)).toEqual([b.number]);
+    // The tick's own slot check was passed to the Reviewer and said no after the step.
+    expect(env.reviewer.stillWanted).toEqual([false]);
+    expect(env.forge.comments(env.repo, b.number)).toEqual([]);
+    expect(env.store.sessionReviews().map((r) => [r.data.prNumber, r.data.outcome])).toEqual([[b.number, 'failed']]);
+
+    // b now waits (no further step for it); a is reviewed once settled.
+    await tick();
+    expect(slotState(b.headSha)).toBe('pending');
+    expect(slotState(a.headSha)).toBe('success');
+    env.clock.advance(HEAD_SETTLE_MS);
+    await tick();
+    expect(env.reviewer.calls.map((x) => x.pr.number)).toEqual([b.number, a.number]);
+    expect(env.reviewer.stillWanted).toEqual([false, true]);
+    expect(env.forge.comments(env.repo, a.number)).toHaveLength(1);
+    expect(env.forge.comments(env.repo, b.number)).toEqual([]);
+  });
+});
+
 describe('stillSlotted (no brief for a head that moved or lost its slot during the step)', () => {
   it('is true only for a held pull request at the same head; false on a read failure', async () => {
     env.setConfig(effectiveConfig(env.repo, 1));
