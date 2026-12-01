@@ -5,6 +5,8 @@
 // is never looked at. `triageStdin` is built from a text template with exactly one placeholder,
 // replaced by concatenation (no pattern, no evaluation). The onboarding scripts are returned as
 // text for the sandbox; the service never runs them.
+// v0.5 (plan-v0.5 §4): the implementer's `spec.tools` is read into `PackAgent.tools`, held to the
+// subset table's narrowing (`raise` only); `skills/raise/SKILL.md` is read when the pack ships it.
 //
 // Any problem refuses the whole pack (the caller keeps the last valid version: `PackRefused
 // ('invalid')`). The tree hash is the caller's check (`treeHash` over `git ls-tree` entries).

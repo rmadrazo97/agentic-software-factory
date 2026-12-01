@@ -89,10 +89,15 @@ export function coveredPaths(text, repoDir) {
   };
   const out = new Set();
   if (/^\s*</.test(text)) {
-    const unescape = (s) =>
-      s.replaceAll('&lt;', '<').replaceAll('&gt;', '>').replaceAll('&quot;', '"').replaceAll('&apos;', "'").replaceAll('&amp;', '&');
-    const sources = [...text.matchAll(/<source>([^<]*)<\/source>/g)].map((m) => unescape(m[1]).trim());
-    const names = [...text.matchAll(/\sfilename="([^"]*)"/g)].map((m) => unescape(m[1]));
+    const unxml = (s) =>
+      s
+        .replaceAll('&lt;', '<')
+        .replaceAll('&gt;', '>')
+        .replaceAll('&quot;', '"')
+        .replaceAll('&apos;', "'")
+        .replaceAll('&amp;', '&');
+    const sources = [...text.matchAll(/<source>([^<]*)<\/source>/g)].map((m) => unxml(m[1]).trim());
+    const names = [...text.matchAll(/\sfilename="([^"]*)"/g)].map((m) => unxml(m[1]));
     if (names.length === 0 && !/<coverage[\s>]/.test(text)) return null;
     for (const name of names) {
       const roots = isAbsolute(name) || sources.length === 0 ? [''] : sources;
@@ -202,7 +207,11 @@ export function evaluate(o) {
   }
   const coverageFile = join(o.repo, config.coverage);
   if (!existsSync(coverageFile)) {
-    return { verdict: 'red', files: code, failures: [...failures, { code: 'no-coverage-file', detail: config.coverage }] };
+    return {
+      verdict: 'red',
+      files: code,
+      failures: [...failures, { code: 'no-coverage-file', detail: config.coverage }],
+    };
   }
   const listed = coveredPaths(readFileSync(coverageFile, 'utf8'), realpathSync(o.repo));
   if (listed === null) {
@@ -240,7 +249,8 @@ export function evaluate(o) {
         continue;
       }
       const s = stats?.get(path);
-      if (s && s.missed > 0 && s.run === 0) failures.push({ code: 'untested', detail: `${s.missed} lines, none run`, path });
+      if (s && s.missed > 0 && s.run === 0)
+        failures.push({ code: 'untested', detail: `${s.missed} lines, none run`, path });
     }
   } finally {
     rmSync(work, { recursive: true, force: true });

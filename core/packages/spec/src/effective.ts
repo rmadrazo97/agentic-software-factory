@@ -52,10 +52,7 @@ export function effectiveAgentTools(tools: readonly string[] | undefined): strin
  * v0.5: `config` with `lane.agentTools` from the loaded pack (`CorePack.agents.implementer.tools`),
  * for a caller that loads the pack after `SpecApi.load` (the service's apply). No pack: none.
  */
-export function withPackAgentTools(
-  config: EffectiveConfig,
-  pack: Pick<CorePack, 'agents'> | null,
-): EffectiveConfig {
+export function withPackAgentTools(config: EffectiveConfig, pack: Pick<CorePack, 'agents'> | null): EffectiveConfig {
   return { ...config, lane: { ...config.lane, agentTools: effectiveAgentTools(pack?.agents.implementer.tools) } };
 }
 

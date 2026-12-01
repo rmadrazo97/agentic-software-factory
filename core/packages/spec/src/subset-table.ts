@@ -407,15 +407,7 @@ export const SUBSET_TABLE: readonly SubsetRow[] = [
   // Agent files stay refused.
   ...refusedAll(
     'agent',
-    [
-      'apiVersion',
-      'kind',
-      'metadata.name',
-      'spec.extends',
-      'spec.description',
-      'spec.runner',
-      'spec.skills',
-    ],
+    ['apiVersion', 'kind', 'metadata.name', 'spec.extends', 'spec.description', 'spec.runner', 'spec.skills'],
     LOCAL_AGENT,
   ),
   {

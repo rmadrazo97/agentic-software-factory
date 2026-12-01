@@ -1,0 +1,76 @@
+# diff-coverage: are the changed lines run by a test (plan-v0.5 3.5; decision 44; invariant 46)?
+# The factory reads this job's status only: a change is never "would auto-merge" unless
+# `diff-coverage` is `success`, whatever the Policy lists. It never changes the merge tier.
+#
+# Copy into the app repo (the factory never writes under .github/):
+#   workflow.yml                          -> .github/workflows/diff-coverage.yml
+#   rule.mjs, config.json,
+#   requirements.txt                      -> .github/diff-coverage/
+# Then edit the two app steps below so that the tests write the coverage file `config.json`
+# names (lcov or Cobertura XML), and list the app's code and test files in `config.json`.
+#
+# The rule (assumed, pending the short design DC-1) is red when a changed code file has measured
+# changed lines and none was run, is missing from the coverage report, or gains a
+# coverage-ignore comment; green when no changed file is code. The job runs on every pull request
+# and always reports: there is no path filter. The rule, its config and the pinned diff-cover
+# are read from the merge base, never from the change under review; until the merge base holds
+# them, the job is red (fail closed). The tests are the head's own code, so a green status is
+# evidence, not proof.
+name: diff-coverage
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: diff-coverage-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  diff-coverage:
+    name: diff-coverage
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      BASE_SHA: ${{ github.event.pull_request.base.sha }}
+      HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "22"
+      - name: Read the rule and its tool from the merge base
+        run: |
+          set -euo pipefail
+          mb="$(git merge-base "$BASE_SHA" "$HEAD_SHA")"
+          dir="$RUNNER_TEMP/diff-coverage"
+          mkdir -p "$dir"
+          for f in rule.mjs config.json requirements.txt; do
+            git show "$mb:.github/diff-coverage/$f" > "$dir/$f"
+          done
+      - name: Install diff-cover (pinned by hash, never from the app's manifest)
+        run: |
+          set -euo pipefail
+          dir="$RUNNER_TEMP/diff-coverage"
+          python3 -m venv "$dir/venv"
+          "$dir/venv/bin/pip" install --quiet --require-hashes --no-deps --only-binary :all: \
+            -r "$dir/requirements.txt"
+      # The app's own steps: edit both to match the app. The tests must write the coverage file
+      # named in config.json (Jest writes coverage/lcov.info with --coverage; Vitest also needs
+      # --coverage.reporter=lcov).
+      - name: Install the app's dependencies
+        run: npm ci
+      - name: Run the tests with coverage
+        run: npm test -- --coverage
+      - name: Apply the rule
+        run: |
+          set -euo pipefail
+          dir="$RUNNER_TEMP/diff-coverage"
+          node "$dir/rule.mjs" --repo "$GITHUB_WORKSPACE" --base "$BASE_SHA" --head "$HEAD_SHA" \
+            --config "$dir/config.json" --diff-cover "$dir/venv/bin/diff-cover"

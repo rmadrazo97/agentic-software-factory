@@ -103,7 +103,8 @@
       "id": "V5-7",
       "name": "Gates and review",
       "wave": "B",
-      "status": "in-progress"
+      "status": "done",
+      "tests": 59
     },
     {
       "id": "V5-8",

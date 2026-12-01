@@ -11,9 +11,9 @@
 // as fixed lines beside the step's gaps, never read from the step's report; and the rendered
 // policy never puts the new app in `mergeTiers.autoMerge.apps` (onboarding grants no auto-merge
 // report scope it did not have).
-import type { OnboardGapCode } from '@asf/api';
+
 import { isDeepStrictEqual } from 'node:util';
-import type { OnboardingRender, OnboardReport, SpecProblem } from '@asf/api';
+import type { OnboardGapCode, OnboardingRender, OnboardReport, SpecProblem } from '@asf/api';
 import {
   findHiddenText,
   mask,

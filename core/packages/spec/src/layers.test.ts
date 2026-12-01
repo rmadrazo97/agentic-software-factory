@@ -618,7 +618,9 @@ describe('subset layer: v0.5 moves', () => {
       delete d.policy.spec.mergeTiers?.autoMerge?.[k];
     });
     const report = run(files);
-    expect(report.problems.map((p) => [p.rule, p.message])).toEqual([['required-in-v0.1', `autoMerge needs ${k} in v0.5`]]);
+    expect(report.problems.map((p) => [p.rule, p.message])).toEqual([
+      ['required-in-v0.1', `autoMerge needs ${k} in v0.5`],
+    ]);
     expect(report.config).toBeNull();
   });
 

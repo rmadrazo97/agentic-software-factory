@@ -241,6 +241,49 @@ describe('ControlPublisher', () => {
     await refused(report(), 'hidden-text');
   });
 
+  it('v0.5: the gate gaps are the service’s own; a report that claims the jobs exist changes none', async () => {
+    const claims = report({
+      gaps: [],
+      commands: [{ kind: 'lint', command: 'node .github/code-health/compare.mjs' }],
+    });
+    const { pr } = await publisher.publishOnboarding(RUN_ID, claims);
+    expect(renders[0]?.serviceGaps).toEqual([
+      'code-health-job-missing',
+      'code-health-not-required',
+      'diff-coverage-missing',
+    ]);
+    expect(forge.prText(control, pr.number).body).toContain(
+      'Gate gaps the service found itself: code-health-job-missing, code-health-not-required, diff-coverage-missing',
+    );
+  });
+
+  it('v0.5: the gaps are read from the new repo, not the control repo', async () => {
+    const ready: Repo = { owner: 'owner', name: 'ready' };
+    const { sha } = await forge.addRepo(ready, {
+      '.github/workflows/code-health.yml': 'name: code-health\n',
+      '.github/workflows/diff-coverage.yaml': 'name: diff-coverage\n',
+    });
+    forge.setBranchRules(ready, 'main', {
+      ...(await forge.branchRules(ready, 'main')),
+      requiredChecks: ['code-health'],
+    });
+    requestText = 'https://github.com/owner/ready';
+    current = run({ appCommit: sha });
+    const { pr } = await publisher.publishOnboarding(RUN_ID, report());
+    expect(renders[0]?.serviceGaps).toEqual([]);
+    expect(forge.prText(control, pr.number).body).toContain('Gate gaps the service found itself: none');
+  });
+
+  it('v0.5: a rendered Policy that adds or changes `autoMerge` (its `apps` above all) is refused', async () => {
+    render = (i) => {
+      const r = fakeRender(i);
+      if (!r.ok) return r;
+      const policy = `${r.files['.factory/policies/local.yaml']}  mergeTiers:\n    autoMerge: { apps: [${i.app}], paths: ['docs/**'], maxLines: 50, require: [] }\n`;
+      return { ok: true, files: { ...r.files, '.factory/policies/local.yaml': policy } };
+    };
+    await refused(report(), 'render');
+  });
+
   it('refuses a run that is not an onboarding run, not running, or whose repo text is not canonical', async () => {
     item = workItem({ route: 'brief' });
     await refused(report(), 'not-onboarding');

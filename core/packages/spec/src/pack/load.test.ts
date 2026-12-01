@@ -227,7 +227,10 @@ describe('loadPack v0.5: the Agent tools and the raise skill (plan-v0.5 §4)', (
   });
 
   it('refuses any other tool name, at its line', () => {
-    const r = loadPack({ files: files({ 'agents/implementer.md': implementer({ tools: ['raise', 'shell'] }) }), lock: LOCK });
+    const r = loadPack({
+      files: files({ 'agents/implementer.md': implementer({ tools: ['raise', 'shell'] }) }),
+      lock: LOCK,
+    });
     expect(r.ok).toBe(false);
     if (!r.ok) {
       expect(r.problems.map((p) => [p.rule, p.file])).toEqual([['pack.agent-tools', 'agents/implementer.md']]);
@@ -246,7 +249,11 @@ describe('loadPack v0.5: the Agent tools and the raise skill (plan-v0.5 §4)', (
   it.each([
     ['a raise folder with no SKILL.md', { 'skills/raise/notes.md': 'notes\n' }, 'pack.missing-file'],
     ['a raise skill named otherwise', { 'skills/raise/SKILL.md': skill('raised') }, 'pack.name-mismatch'],
-    ['a raise skill with hidden text', { 'skills/raise/SKILL.md': skill('raise', 'Body\u200b.\n') }, 'pack.hidden-text'],
+    [
+      'a raise skill with hidden text',
+      { 'skills/raise/SKILL.md': skill('raise', 'Body\u200b.\n') },
+      'pack.hidden-text',
+    ],
   ] as const)('refuses %s (never skipped)', (_name, edit, rule) => {
     expect(rulesOf(edit as Record<string, string>)).toContain(rule);
   });
@@ -258,7 +265,11 @@ describe('loadPack v0.5: the Agent tools and the raise skill (plan-v0.5 §4)', (
       files: files({ 'policies/strict.yaml': policy({ tools: ['raise'], maxRaisedPerDay: 1, maxOpenRaised: 1 }) }),
       lock: LOCK,
     });
-    expect(r.ok && r.policies.get('strict')?.ceilings).toEqual({ tools: ['raise'], maxRaisedPerDay: 1, maxOpenRaised: 1 });
+    expect(r.ok && r.policies.get('strict')?.ceilings).toEqual({
+      tools: ['raise'],
+      maxRaisedPerDay: 1,
+      maxOpenRaised: 1,
+    });
     expect(rulesOf({ 'policies/strict.yaml': policy({ tools: ['github'] }) })).toEqual(['unsupported-in-v0.1']);
   });
 });

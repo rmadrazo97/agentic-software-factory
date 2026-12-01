@@ -119,23 +119,22 @@ describe('the classes of plan §9', () => {
 });
 
 describe('v0.5 moves (plan-v0.5 §4)', () => {
-  it.each([
-    'policy:spec.ceilings.maxRaisedPerDay',
-    'policy:spec.ceilings.maxOpenRaised',
-  ])('%s: inert → enforced', (p) => expect(classOf(p)).toBe('enforced'));
+  it.each(['policy:spec.ceilings.maxRaisedPerDay', 'policy:spec.ceilings.maxOpenRaised'])('%s: inert → enforced', (p) =>
+    expect(classOf(p)).toBe('enforced'),
+  );
 
-  it.each([
-    'policy:spec.ceilings.tools',
-    'agent:spec.tools',
-  ])('%s: refused → enforced for raise only (narrowed)', (p) => {
-    const row = SUBSET_TABLE.find((r) => r.path === p);
-    expect(row?.class).toBe('enforced');
-    const narrow = (value: string[]) => row?.narrow?.({ value, keys: [], docPath: [], factory: null }) ?? null;
-    expect(narrow(['raise'])).toBeNull();
-    expect(narrow([])).toBeNull();
-    expect(narrow(['raise', 'github'])).toMatchObject({ refuse: expect.stringContaining('github'), at: [1] });
-    expect(narrow(['Raise'])).toMatchObject({ at: [0] });
-  });
+  it.each(['policy:spec.ceilings.tools', 'agent:spec.tools'])(
+    '%s: refused → enforced for raise only (narrowed)',
+    (p) => {
+      const row = SUBSET_TABLE.find((r) => r.path === p);
+      expect(row?.class).toBe('enforced');
+      const narrow = (value: string[]) => row?.narrow?.({ value, keys: [], docPath: [], factory: null }) ?? null;
+      expect(narrow(['raise'])).toBeNull();
+      expect(narrow([])).toBeNull();
+      expect(narrow(['raise', 'github'])).toMatchObject({ refuse: expect.stringContaining('github'), at: [1] });
+      expect(narrow(['Raise'])).toMatchObject({ at: [0] });
+    },
+  );
 
   it('a local Agent file stays refused as a whole', () => {
     expect(classOf('agent:')).toBe('refused');
