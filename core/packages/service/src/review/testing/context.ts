@@ -20,18 +20,22 @@ import {
 } from '@asf/api';
 import type { HarnessResult, Pr, Repo } from '@asf/seams';
 import { FakeClock, FakeForge, fakeRepo } from '@asf/seams/fakes';
-import type {
-  AppliedConfig,
-  Publisher,
-  PublishResult,
-  RunControl,
-  RunStepRequest,
-  RunStepResult,
-  ServiceConfig,
-  ServiceContext,
-  StepExecutor,
+import {
+  type AppliedConfig,
+  NotWired,
+  type Publisher,
+  type PublishResult,
+  type RunControl,
+  type RunStepRequest,
+  type RunStepResult,
+  type ServiceConfig,
+  type ServiceContext,
+  type SessionLane,
+  type SessionLaneSnapshot,
+  type StepExecutor,
 } from '../../context.js';
 import { createGates } from '../../gates/gates.js';
+import { createReviewer } from '../reviewer.js';
 
 export const APP = 'my-app';
 const DAY = 24 * 60 * 60 * 1000;
@@ -98,6 +102,8 @@ export interface StepScript {
   wallMs?: number;
   edit?: boolean;
   throws?: Error;
+  /** Runs while the step "runs" (after its row exists): a push, a draft toggle, a lost slot. */
+  during?: () => Promise<void> | void;
 }
 
 export class ScriptedSteps implements StepExecutor {
@@ -117,7 +123,10 @@ export class ScriptedSteps implements StepExecutor {
       kind: i.kind,
       mcpTokenHash: null,
       actor: 'service',
+      // v0.2: a run-less verify step (a session review) stores the reviewed head, as WP-12's executor does.
+      ...(i.runId === undefined && i.checkout ? { commitSha: i.checkout.commit } : {}),
     });
+    await s.during?.();
     const result: HarnessResult = { ok: true, turns: 3, permissionDenials: 0, ...s.result };
     const wallMs = s.wallMs ?? 60_000;
     await this.store.finishStep(
@@ -222,8 +231,40 @@ export class StubControl implements RunControl {
   }
 }
 
+/**
+ * V2-4's `SessionLane`, stubbed: the app's open, ready pull requests by number, those in `held`
+ * holding a slot. `fail` plays unreadable data (the snapshot throws).
+ */
+export class StubLane implements SessionLane {
+  readonly held = new Set<number>();
+  fail = false;
+  calls = 0;
+  constructor(
+    private readonly forge: FakeForge,
+    private readonly repo: Repo,
+  ) {}
+  async snapshot(app: string): Promise<SessionLaneSnapshot> {
+    this.calls += 1;
+    if (this.fail) throw new NotWired('sessionLane');
+    const open = (await this.forge.listOpenPRs(this.repo)).filter((p) => !p.draft).sort((a, b) => a.number - b.number);
+    let waiting = 0;
+    const prs = open.map((pr) => {
+      const held = this.held.has(pr.number);
+      if (!held) waiting += 1;
+      return {
+        pr,
+        itemKey: pr.headRef.startsWith('session/') ? pr.headRef.slice('session/'.length) : null,
+        slot: held ? ('held' as const) : ('waiting' as const),
+        ahead: held ? 0 : waiting,
+      };
+    });
+    return { app, max: this.held.size, held: open.length - waiting, waiting, prs };
+  }
+}
+
 export interface Harness {
   ctx: ServiceContext;
+  lane: StubLane;
   forge: FakeForge;
   clock: FakeClock;
   steps: ScriptedSteps;
@@ -264,6 +305,7 @@ export async function makeHarness(store: Store, opts: { spec?: SpecApi } = {}): 
     environment: 'local',
   };
   const steps = new ScriptedSteps(store);
+  const lane = new StubLane(forge, repo);
   const publisher = new StubPublisher(store, forge, repo);
   const control = new StubControl(store);
   const warnings: string[] = [];
@@ -291,10 +333,13 @@ export async function makeHarness(store: Store, opts: { spec?: SpecApi } = {}): 
     log,
     hostEnv: {},
     stepInputs: {} as StepInputSource,
+    sessionLane: lane,
+    handover: { resolveStart: () => Promise.reject(new NotWired('handover')) },
     mcpUrl: () => 'http://127.0.0.1:7462/mcp',
   };
   const ctx = { ...partial, gates: createGates(partial as unknown as ServiceContext) } as unknown as ServiceContext;
-  return { ctx, forge, clock, steps, publisher, control, repo, config, warnings };
+  (ctx as { reviewer: ServiceContext['reviewer'] }).reviewer = createReviewer(ctx);
+  return { ctx, forge, clock, steps, publisher, control, repo, config, warnings, lane };
 }
 
 /** An item through accept, claim and build: run `waiting (ci)` with an open factory PR. */

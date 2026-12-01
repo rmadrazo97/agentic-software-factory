@@ -3,7 +3,16 @@
 // Never code, diffs, brief intent or criteria, review or report text, log lines, harness output
 // or a token. Every variable string is masked, capped and escaped for Slack here, and the whole
 // post is masked again in `post` (door.ts).
-import { type ActionOutput, type BriefView, mask, maskLine, type NeedsYouRow, type OpenItemRow } from '@asf/api';
+import {
+  type ActionOutput,
+  type BriefView,
+  mask,
+  maskLine,
+  type NeedsYouRow,
+  type OpenItemRow,
+  type SessionLaneCount,
+  type SessionRowState,
+} from '@asf/api';
 import type { HelpProblem } from './commands.js';
 
 export type FactoryStatus = Extract<ActionOutput<'status'>, { kind: 'factory' }>;
@@ -201,6 +210,7 @@ export function itemStatus(s: ItemStatus): string {
     lines.push(
       join([
         `run ${r.state}${r.waitKind ? ` (${r.waitKind})` : ''}`,
+        r.startFrom === 'session-head' ? 'from your session PR head' : '',
         r.reason ? `reason ${r.reason}` : '',
         `elapsed ${formatElapsed(r.elapsedMs)}`,
         plural(r.fixSteps, 'fix step'),
@@ -213,6 +223,29 @@ export function itemStatus(s: ItemStatus): string {
 }
 
 // ---- needs-you ----
+
+type SessionPrRow = Extract<NeedsYouRow, { kind: 'session-pr' }>;
+
+/** `waiting_slot` with its place in the queue (v0.2 §3.2); other states as their name. */
+function sessionState(st: SessionRowState, slot: SessionPrRow['slot']): string {
+  if (st !== 'waiting_slot') return st;
+  if (!slot) return 'waiting for a review slot';
+  if (slot.max === 0) return 'waiting: no session lane number';
+  return `waiting for a review slot (${slot.ahead} ahead, lane of ${slot.max})`;
+}
+
+function sessionStates(r: SessionPrRow): string {
+  const states = r.states.map((st) => sessionState(st, r.slot));
+  if (r.slot?.ahead === 0) states.push('review slot held');
+  return states.length ? states.join(', ') : 'open';
+}
+
+/** One app's session lane: counts only (v0.2 §3.4). */
+export function sessionLane(l: SessionLaneCount): string {
+  return l.max === 0
+    ? `Session lane ${field(l.app)}: no lane number, nothing is reviewed · ${l.waiting} waiting`
+    : `Session lane ${field(l.app)}: ${l.held} of ${l.max} review slots held · ${l.waiting} waiting`;
+}
 
 export function needsYouRow(r: NeedsYouRow): string {
   switch (r.kind) {
@@ -245,10 +278,12 @@ export function needsYouRow(r: NeedsYouRow): string {
     case 'session-pr':
       return join([
         `Session PR${r.key ? ` ${r.key}` : ''} ${field(r.app)}`,
-        r.states.length ? r.states.join(', ') : 'open',
+        sessionStates(r),
+        r.reviewBrief ? `review brief ${r.reviewBrief.verdict}` : '',
         r.sharedFiles.length ? `shares ${plural(r.sharedFiles.length, 'file')} with other PRs` : '',
         title(r.title),
         prLink(r.prUrl, r.prNumber),
+        r.reviewBrief ? link(r.reviewBrief.url, 'brief') : '',
       ]);
     case 'session-branch':
       return join([
@@ -256,13 +291,14 @@ export function needsYouRow(r: NeedsYouRow): string {
         'no pull request',
         link(r.branchUrl, maskLine(r.branch, NAME_MAX)),
       ]);
-    // v0.2 (V2-0 placeholder so the workspace compiles; V2-8 owns the template and the notifier skip).
+    // The reviewer's row (v0.2 §3.4): shown on `needs-you`, never posted by the notifier.
     case 'session-review':
       return join([
         `Session review ${r.key} ${field(r.app)}`,
-        `brief ${r.reviewBrief.verdict}`,
+        `review brief ${r.reviewBrief.verdict}`,
         title(r.title),
         prLink(r.prUrl, r.prNumber),
+        link(r.reviewBrief.url, 'brief'),
       ]);
   }
 }
@@ -274,6 +310,7 @@ export function needsYou(n: NeedsYou): string {
   const shown = n.rows.filter((r) => r.kind === 'brief').length;
   if (n.briefsTotal > shown)
     lines.push(`${n.briefsTotal - shown} more brief(s) waiting; \`factory needs-you\` lists them.`);
+  for (const l of n.sessionLane ?? []) lines.push(sessionLane(l));
   if (n.forgeUnavailable) lines.push('Session rows are missing: GitHub did not answer.');
   return lines.join('\n');
 }
@@ -309,11 +346,17 @@ export function briefReady(r: Extract<NeedsYouRow, { kind: 'brief' }>): string {
   return `${head}\n${tail}`;
 }
 
-export function rowAdded(r: NeedsYouRow): string {
+/**
+ * Row kinds the notifier posts. `session-review` is pull, not push (v0.2 §3.4): it is never
+ * posted, so it has no added or cleared template.
+ */
+export type NotifiedRow = Exclude<NeedsYouRow, { kind: 'session-review' }>;
+
+export function rowAdded(r: NotifiedRow): string {
   return r.kind === 'brief' ? briefReady(r) : `Needs you: ${needsYouRow(r)}`;
 }
 
-export function rowCleared(r: NeedsYouRow): string {
+export function rowCleared(r: NotifiedRow): string {
   switch (r.kind) {
     case 'brief':
       return `Cleared: ${r.key} brief v${r.version}.`;
@@ -327,9 +370,6 @@ export function rowCleared(r: NeedsYouRow): string {
       return `Cleared: session PR #${r.prNumber} on ${field(r.app)}.`;
     case 'session-branch':
       return `Cleared: session branch on ${field(r.app)}.`;
-    // v0.2 (V2-0 placeholder; V2-8 owns it).
-    case 'session-review':
-      return `Cleared: session review of PR #${r.prNumber} on ${field(r.app)}.`;
   }
 }
 

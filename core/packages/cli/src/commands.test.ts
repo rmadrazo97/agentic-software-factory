@@ -340,7 +340,7 @@ describe('factory start, up, logout', () => {
     expect(await t.run('start', 'ASF-2', '--reviewed', 'abc123')).toBe(2);
     expect(t.launches).toHaveLength(0);
     expect(t.stderr()).toContain('a full commit SHA');
-    expect(await t.run('start', 'ASF-2', '--reviewed', 'ABC'.repeat(13) + 'D')).toBe(0);
+    expect(await t.run('start', 'ASF-2', '--reviewed', `${'ABC'.repeat(13)}D`)).toBe(0);
     expect(t.launches[0]?.opts).toEqual({ key: 'ASF-2', agent: 'claude', reviewed: `${'abc'.repeat(13)}d` });
   });
 

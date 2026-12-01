@@ -1,12 +1,6 @@
 // The `factory` command line (plan §1, §10). A thin client of the loopback API plus four local
 // commands. `main` never throws and never prints a stack: it returns an exit code.
-import {
-  ApiError,
-  NO_ACCEPTED_BRIEF_RULE,
-  SESSION_HEAD_REFUSAL_RULES,
-  ShaSchema,
-  WorkItemKeySchema,
-} from '@asf/api';
+import { ApiError, NO_ACCEPTED_BRIEF_RULE, SESSION_HEAD_REFUSAL_RULES, ShaSchema, WorkItemKeySchema } from '@asf/api';
 import { Command, CommanderError, InvalidArgumentError } from 'commander';
 import { ZodError } from 'zod';
 import { acceptCommand, requestCommand } from './commands/accept.js';
@@ -53,7 +47,8 @@ const SESSION_HEAD_FIX =
 const REFUSAL_HINTS: Readonly<Record<string, string>> = {
   [SESSION_HEAD_REFUSAL_RULES['forbidden-path']]: `the session diff touches a guardrail path: ${SESSION_HEAD_FIX}`,
   [SESSION_HEAD_REFUSAL_RULES['hidden-text']]: `the session diff holds hidden text: ${SESSION_HEAD_FIX}`,
-  [SESSION_HEAD_REFUSAL_RULES.unreadable]: 'your session pull request could not be read; nothing was started: try again',
+  [SESSION_HEAD_REFUSAL_RULES.unreadable]:
+    'your session pull request could not be read; nothing was started: try again',
   [NO_ACCEPTED_BRIEF_RULE]: 'this item has no accepted brief and earlier run to hand over: request it again',
 };
 
@@ -140,7 +135,7 @@ export function buildProgram(deps: CliDeps, setResult: (code: ExitCode) => void)
 
   program
     .command('needs-you')
-    .description('Briefs to accept, run pull requests by tier, failed runs, your own session rows')
+    .description('Briefs to accept, run pull requests by tier, failed runs, session reviews, your own session rows and lane')
     .option('--app <name>', 'only this app')
     .option('--json', 'print the answer as JSON')
     .action(run(async (o: { app?: string; json?: boolean }) => needsYouCommand(deps, (await api()).client, o)));

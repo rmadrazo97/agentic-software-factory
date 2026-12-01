@@ -3,7 +3,7 @@
 import { connect } from '../connect.js';
 import type { CliDeps } from '../deps.js';
 import { CliError, EXIT, type ExitCode } from '../errors.js';
-import { renderFactoryStatus } from '../render.js';
+import { line, renderFactoryStatus } from '../render.js';
 import { dropUserToken } from '../user-token.js';
 
 /**
@@ -12,6 +12,19 @@ import { dropUserToken } from '../user-token.js';
  * A string set, not the launcher's union, so the CLI builds against a launcher of either rung.
  */
 export const TAKEOVER_HIT_CODES: ReadonlySet<string> = new Set(['takeover-hits']);
+
+/** What a `takeover-hits` refusal carries (v0.2 launcher), read structurally for the same reason. */
+interface TakeoverHitsDetail {
+  hits?: readonly { path: string; class: string; note?: string }[];
+  commit?: string;
+}
+
+/** `path  class` per hit, and the commit they were found at (§3.6 step 4). Paths come from a run: cleaned. */
+function printHits(deps: CliDeps, d: TakeoverHitsDetail): void {
+  if (!d.hits?.length) return;
+  deps.io.out(`Takeover check${d.commit ? ` at ${line(d.commit)}` : ''}: read these on the forge first`);
+  for (const h of d.hits) deps.io.out(`  ${line(h.path)}  ${line(h.class)}${h.note ? ` (${line(h.note)})` : ''}`);
+}
 
 /**
  * `start <key> --agent claude`: the local launcher (WP-8), not a service action. The launcher
@@ -42,10 +55,13 @@ export async function startCommand(
     },
   );
   if (!outcome.ok) {
-    const exit = TAKEOVER_HIT_CODES.has(outcome.code) ? EXIT.takeoverHits : EXIT.refused;
-    throw new CliError(`start refused (${outcome.code}): ${outcome.message}`, exit);
+    const hits = TAKEOVER_HIT_CODES.has(outcome.code);
+    if (hits) printHits(deps, outcome as TakeoverHitsDetail);
+    throw new CliError(`start refused (${outcome.code}): ${outcome.message}`, hits ? EXIT.takeoverHits : EXIT.refused);
   }
-  deps.io.out(`Session ended. Worktree ${outcome.worktree} on ${outcome.branch}.`);
+  const opened = outcome as { from?: string; commit?: string };
+  const at = opened.from === 'takeover' && opened.commit ? ` (taken over at run commit ${line(opened.commit)})` : '';
+  deps.io.out(`Session ended. Worktree ${outcome.worktree} on ${outcome.branch}${at}.`);
   return outcome.exitCode === 0 ? EXIT.ok : EXIT.refused;
 }
 

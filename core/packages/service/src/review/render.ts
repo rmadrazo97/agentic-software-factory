@@ -61,7 +61,9 @@ export function renderReviewComment(brief: ReviewBrief, f: ReviewFacts): string 
   // A session pull request is never merged by the service (plan-v0.2 §3.3): its owner merges it.
   const stamp = f.runId === null ? 'session pull request' : `run ${f.runId}`;
   const merges =
-    f.runId === null ? 'the factory never merges a session pull request' : 'nothing merges without your approval on this head';
+    f.runId === null
+      ? 'the factory never merges a session pull request'
+      : 'nothing merges without your approval on this head';
   const lines: string[] = [
     `### Review brief · ${f.key} · ${stamp}`,
     '',

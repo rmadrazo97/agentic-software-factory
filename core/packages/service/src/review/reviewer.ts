@@ -11,9 +11,9 @@
 //
 // Built by the wiring with `createReviewer(ctx)`, like `createGates`: every dependency is read
 // when a method runs.
-import { type EffectiveConfig, type Repo, sessionKeyOfBranch, ShaSchema } from '@asf/api';
+import { type EffectiveConfig, type Repo, ShaSchema, sessionKeyOfBranch } from '@asf/api';
 import { git, type Pr } from '@asf/seams';
-import { type ReviewHeadResult, type Reviewer, SESSION_VERIFY_OVERLAY, type ServiceContext } from '../context.js';
+import { type Reviewer, type ReviewHeadResult, SESSION_VERIFY_OVERLAY, type ServiceContext } from '../context.js';
 import { ciChecks, ciState } from './rules.js';
 import { errorName } from './steps.js';
 import { type HeadReview, NOT_REVIEWED, parseReview, postReview, runVerifyStep, startVerify } from './verify.js';
@@ -30,7 +30,9 @@ export function createReviewer(ctx: ServiceContext): Reviewer {
   return {
     async reviewHead(i) {
       try {
-        return i.runId === undefined ? await reviewSessionHead(ctx, i) : await reviewRunHead(ctx, { ...i, runId: i.runId });
+        return i.runId === undefined
+          ? await reviewSessionHead(ctx, i)
+          : await reviewRunHead(ctx, { ...i, runId: i.runId });
       } catch (err) {
         // Unreadable facts: nothing more is posted (fail closed, invariant 16).
         ctx.log.warn('review.head_failed', { runId: i.runId ?? null, prNumber: i.pr.number, error: errorName(err) });
@@ -54,8 +56,7 @@ async function reviewRunHead(ctx: ServiceContext, i: ReviewHeadInput & { runId: 
   if (!config) return NOT_REVIEWED;
   const run = await ctx.store.getRun(i.runId);
   if (
-    !run ||
-    run.state !== 'waiting' ||
+    run?.state !== 'waiting' ||
     run.waitKind !== 'ci' ||
     run.workItemId !== i.workItemId ||
     run.briefId !== i.briefId ||

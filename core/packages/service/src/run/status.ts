@@ -13,10 +13,11 @@ import {
   type Run,
   type RunLogEntry,
   type RunLogEntryWire,
+  type RunStartFrom,
   type WorkItem,
 } from '@asf/api';
 import type { ServiceContext } from '../context.js';
-import { utcDayStart } from './limits.js';
+import { dailyRunsUsed } from './checks.js';
 
 export type FactoryStatus = Extract<ActionOutput<'status'>, { kind: 'factory' }>;
 export type ItemStatus = Extract<ActionOutput<'status'>, { kind: 'item' }>;
@@ -34,7 +35,7 @@ export async function status(ctx: ServiceContext, input: ActionInput<'status'>, 
 
 async function factoryStatus(ctx: ServiceContext, health: HealthProvider): Promise<FactoryStatus> {
   const state = await ctx.store.getFactoryState();
-  const used = await ctx.store.countRunsStartedSince(utcDayStart(ctx.clock.now()));
+  const used = await dailyRunsUsed(ctx);
   const running = await ctx.store.getRunningStep();
   const liveItem = running ? await ctx.store.getWorkItem(running.workItemId) : null;
   const open = await ctx.store.listWorkItems({ states: OPEN_ITEM_STATES, limit: 200 });
@@ -87,6 +88,8 @@ async function itemStatus(ctx: ServiceContext, key: string, sinceLogId: number |
           turns: run.turns,
           harnessVersion: run.harnessVersion,
           modelId: run.modelId,
+          headSha: run.headSha,
+          startFrom: await runStartFrom(ctx, run),
           createdAt: run.createdAt.toISOString(),
           elapsedMs: Math.round(elapsedMs),
         }
@@ -130,6 +133,18 @@ async function itemRow(
       updatedAt: item.updatedAt.toISOString(),
     },
   };
+}
+
+/**
+ * v0.2: where the run's `app_commit` came from, read from its `run.created` row; `base` when the
+ * row predates v0.2 (no `startFrom`) or is not found.
+ */
+async function runStartFrom(ctx: ServiceContext, run: Run): Promise<RunStartFrom> {
+  // `run.created` is the run's first row.
+  for (const e of await ctx.store.listLog({ runId: run.id, limit: 5 })) {
+    if (e.event === 'run.created') return e.data.startFrom === 'session-head' ? 'session-head' : 'base';
+  }
+  return 'base';
 }
 
 export function prUrl(repo: Repo, n: number): string {

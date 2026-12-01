@@ -116,6 +116,7 @@ export async function makeTestEnv(o: TestEnvOptions = {}): Promise<TestEnv> {
           worktree: '/tmp/my-app-ASF-2',
           branch: 'session/ASF-2',
           created: true,
+          from: 'base',
           exitCode: 0,
           signal: null,
         };

@@ -12,6 +12,7 @@ import {
   ownerActor,
   type Repo,
   type Store,
+  sessionKeyOfBranch,
 } from '@asf/api';
 import type { Forge } from '@asf/seams';
 import { FakeClock, fakeSeatRoute } from '@asf/seams/fakes';
@@ -20,12 +21,16 @@ import pg from 'pg';
 import type {
   ActionHandler,
   Caller,
+  Handover,
+  HandoverStart,
   Http,
   RunStepRequest,
   RunStepResult,
   ServiceConfig,
   ServiceContext,
   ServiceLogger,
+  SessionLane,
+  SessionLaneSnapshot,
 } from '../../context.js';
 import { notWiredSessionParts } from '../../context.js';
 
@@ -156,6 +161,73 @@ export class StubSteps {
   }
 }
 
+/**
+ * `SessionLane` stub (V2-4's part). A scripted snapshot (or error) per app wins; otherwise a
+ * plain reading of the forge: the owner's open, non-draft pull requests by number, the first
+ * `min(attended, ceiling)` holding a slot. Enough for intake; the real rules are V2-4's.
+ */
+export class StubSessionLane implements SessionLane {
+  readonly calls: string[] = [];
+  private readonly scripted = new Map<string, SessionLaneSnapshot | Error>();
+  constructor(
+    private readonly forge: Forge,
+    private readonly config: () => EffectiveConfig | null,
+    private readonly ownerId: number,
+  ) {}
+  set(app: string, answer: SessionLaneSnapshot | Error): void {
+    this.scripted.set(app, answer);
+  }
+  clear(): void {
+    this.scripted.clear();
+  }
+  async snapshot(app: string): Promise<SessionLaneSnapshot> {
+    this.calls.push(app);
+    const s = this.scripted.get(app);
+    if (s instanceof Error) throw s;
+    if (s) return s;
+    const config = this.config();
+    const entry = config && Object.hasOwn(config.apps, app) ? config.apps[app] : undefined;
+    if (!config || !entry) throw new Error(`StubSessionLane: unknown app ${app}`);
+    const max = Math.min(config.attended?.maxOpenPRs ?? 0, config.policy.ceilings.maxOpenPRs);
+    const open = (await this.forge.listOpenPRs(entry.repo))
+      .filter((p) => p.state === 'open' && !p.draft && p.authorId === this.ownerId)
+      .sort((a, b) => a.number - b.number);
+    const prs = open.map((pr, n) => ({
+      pr,
+      itemKey: sessionKeyOfBranch(pr.headRef),
+      slot: n < max ? ('held' as const) : ('waiting' as const),
+      ahead: n < max ? 0 : n - max + 1,
+    }));
+    return { app, max, held: Math.min(max, prs.length), waiting: Math.max(0, prs.length - max), prs };
+  }
+}
+
+/**
+ * `Handover` stub (V2-4's part). The next scripted answer (a start, or an error to throw) wins;
+ * otherwise `base` at the default branch head, as v0.1 started every run.
+ */
+export class StubHandover implements Handover {
+  readonly calls: { key: string; app: string; requesterId: number }[] = [];
+  private answers: (HandoverStart | Error)[] = [];
+  constructor(
+    private readonly forge: Forge,
+    private readonly config: () => EffectiveConfig | null,
+  ) {}
+  push(...a: (HandoverStart | Error)[]): void {
+    this.answers.push(...a);
+  }
+  async resolveStart(i: { key: string; app: string; requesterId: number }): Promise<HandoverStart> {
+    this.calls.push({ ...i });
+    const a = this.answers.shift();
+    if (a instanceof Error) throw a;
+    if (a) return a;
+    const config = this.config();
+    const entry = config && Object.hasOwn(config.apps, i.app) ? config.apps[i.app] : undefined;
+    if (!entry) throw new Error(`StubHandover: unknown app ${i.app}`);
+    return { startFrom: 'base', commit: (await this.forge.defaultBranch(entry.repo)).sha, sessionPr: null };
+  }
+}
+
 export class RecordingLogger implements ServiceLogger {
   readonly lines: string[] = [];
   info(event: string, fields?: Record<string, string | number | boolean | null>): void {
@@ -190,6 +262,8 @@ export interface TestCtx {
   clock: FakeClock;
   log: RecordingLogger;
   state: { config: EffectiveConfig | null; paused: boolean };
+  sessionLane: StubSessionLane;
+  handover: StubHandover;
 }
 
 export function makeCtx(i: { store: Store; forge: Forge; config: EffectiveConfig | null; controlRepo: Repo }): TestCtx {
@@ -197,6 +271,8 @@ export function makeCtx(i: { store: Store; forge: Forge; config: EffectiveConfig
   const clock = new FakeClock('2026-11-30T09:00:00Z');
   const log = new RecordingLogger();
   const state = { config: i.config, paused: false };
+  const sessionLane = new StubSessionLane(i.forge, () => state.config, OWNER.id);
+  const handover = new StubHandover(i.forge, () => state.config);
   const ctx: ServiceContext = {
     config: serviceConfig(i.controlRepo),
     store: i.store,
@@ -239,13 +315,16 @@ export function makeCtx(i: { store: Store; forge: Forge; config: EffectiveConfig
     hostEnv: {},
     log,
     health: unused('health'),
-    // v0.2 (V2-0): placeholders; V2-6 stubs the session parts intake uses.
+    // v0.2: intake reads the session lane (needsYou) and the hand-over (accept); the reviewer is
+    // never intake's, so it stays a placeholder that fails.
     ...notWiredSessionParts(),
+    sessionLane,
+    handover,
     mcpUrl: () => {
       throw new Error('intake used ctx.mcpUrl');
     },
   };
-  return { ctx, steps, clock, log, state };
+  return { ctx, steps, clock, log, state, sessionLane, handover };
 }
 
 /** Collects the handlers a module registers. */

@@ -2,9 +2,9 @@ export { cutUtf8, readDiff } from './diff.js';
 export { type FixRequest, startFix } from './fix.js';
 export { checksAllowMerge, finishMerged, type MergeRequest, mergeTitle, tryMerge } from './merge.js';
 export { createReviewModule } from './module.js';
-export { appOfRepo, createReviewer, type ReviewHeadInput } from './reviewer.js';
 export { newPollerMemory, type PollerMemory, type PollerOptions, pollReviews } from './poller.js';
 export { inline, type ReviewFacts, renderReviewComment } from './render.js';
+export { appOfRepo, createReviewer, type ReviewHeadInput } from './reviewer.js';
 export {
   allCriteriaMet,
   type Check,

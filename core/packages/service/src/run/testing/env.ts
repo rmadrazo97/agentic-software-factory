@@ -16,6 +16,7 @@ import {
   type EffectiveConfig,
   type HttpActionName,
   mask,
+  matchAny,
   ownerActor,
   type Repo,
   type Run,
@@ -41,7 +42,7 @@ import type {
   ServiceContext,
   ServiceLogger,
 } from '../../context.js';
-import { notWiredSessionParts } from '../../context.js';
+import { type Handover, type HandoverStart, NotWired } from '../../context.js';
 import { basicHealth, createRunModule, type RunModule, type RunModuleOptions } from '../index.js';
 
 const baseUrl = process.env.DATABASE_URL;
@@ -191,13 +192,34 @@ export class StubPublisher implements Publisher {
   readonly published: { runId: string; stepId: string; entries: TarEntry[]; extras: PublishExtras | undefined }[] = [];
   /** Files per commit; `default` for any other commit. */
   readonly trees = new Map<string, Record<string, string>>();
+  /** Every checkout asked for (v0.2: to see `overlayProtected`). */
+  readonly checkouts: { commit: string; overlayProtected: readonly string[] | null }[] = [];
+  /**
+   * v0.2: the commit whose files replace the overlay globs' paths (as WP-13's real overlay does with
+   * the protected head); null ignores the overlay, as a broken publisher would.
+   */
+  overlayFrom: string | null = null;
   next: PublishResult['kind'] | { refused: Extract<PublishResult, { kind: 'refused' }>['check'] } = 'published';
   private pr = 0;
 
   constructor(private readonly store: () => Store) {}
 
-  async checkout(i: { repo: Repo; commit: string; deny: readonly string[] }): Promise<Readable> {
-    const files = this.trees.get(i.commit) ?? APP_FILES;
+  async checkout(i: {
+    repo: Repo;
+    commit: string;
+    deny: readonly string[];
+    overlayProtected?: readonly string[];
+  }): Promise<Readable> {
+    this.checkouts.push({ commit: i.commit, overlayProtected: i.overlayProtected ?? null });
+    let files = this.trees.get(i.commit) ?? APP_FILES;
+    const globs = i.overlayProtected ?? [];
+    if (globs.length > 0 && this.overlayFrom !== null) {
+      const prot = this.trees.get(this.overlayFrom) ?? APP_FILES;
+      files = Object.fromEntries([
+        ...Object.entries(files).filter(([p]) => !matchAny(globs, p)),
+        ...Object.entries(prot).filter(([p]) => matchAny(globs, p)),
+      ]);
+    }
     const entries: TarEntry[] = Object.entries(files)
       .filter(([p]) => !i.deny.some((d) => p.startsWith(d.replace(/\*+.*$/, ''))))
       .map(([path, c]) => ({ path, type: 'file', content: Buffer.from(c) }));
@@ -229,6 +251,26 @@ export class StubGates implements Gates {
   }
 }
 
+/**
+ * V2-4 stand-in for `Handover`: by default the v0.1 start (the default-branch head, `base`).
+ * `next` scripts one answer: a session head, or an error to throw (`HandoverRefused`, any other).
+ */
+export class StubHandover implements Handover {
+  next: HandoverStart | Error | null = null;
+  readonly calls: { key: string; app: string; requesterId: number }[] = [];
+  constructor(
+    private readonly forge: FakeForge,
+    private readonly repo: Repo,
+  ) {}
+  async resolveStart(i: { key: string; app: string; requesterId: number }): Promise<HandoverStart> {
+    this.calls.push(i);
+    const next = this.next;
+    if (next instanceof Error) throw next;
+    if (next) return next;
+    return { startFrom: 'base', commit: (await this.forge.defaultBranch(this.repo)).sha, sessionPr: null };
+  }
+}
+
 export class StubApplied implements AppliedConfig {
   constructor(public config: EffectiveConfig | null) {}
   current(): EffectiveConfig | null {
@@ -257,6 +299,7 @@ export interface World {
   harness: FakeHarness;
   publisher: StubPublisher;
   gates: StubGates;
+  handover: StubHandover;
   applied: StubApplied;
   clock: FakeClock;
   log: RecordingLog;
@@ -279,6 +322,7 @@ export async function makeWorld(
   const applied = new StubApplied(effectiveConfig(repo));
   const publisher = new StubPublisher(() => db.store);
   const gates = new StubGates();
+  const handover = new StubHandover(forge, repo);
   const clock = new FakeClock(new Date());
   const log = new RecordingLog();
   const hostEnv: Record<string, string | undefined> = {};
@@ -334,8 +378,10 @@ export async function makeWorld(
     // WP-10's prober is not here: Postgres and config live, VM/pin/CI `unknown`.
     health: { report: () => basicHealth(ctx as ServiceContext) },
     mcpUrl: () => mcpUrl,
-    // v0.2 (V2-0): placeholders; V2-7 stubs the session parts runs use.
-    ...notWiredSessionParts(),
+    // v0.2: `retry` uses the hand-over; the session lane and the reviewer are not the run module's.
+    handover,
+    sessionLane: { snapshot: () => Promise.reject(new NotWired('sessionLane')) },
+    reviewer: { reviewHead: () => Promise.reject(new NotWired('reviewer')) },
   };
   const http = new RecordingHttp();
   run.module.register(ctx, http);
@@ -352,6 +398,7 @@ export async function makeWorld(
     harness,
     publisher,
     gates,
+    handover,
     applied,
     clock,
     log,

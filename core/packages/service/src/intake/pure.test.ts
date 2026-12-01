@@ -1,10 +1,14 @@
 // Pure rules of intake (WP-11): the triage output gate, the accept door check, session states,
 // overlap, display lines.
+
+import type { NeedsYouRow, Verdict } from '@asf/api';
 import { briefSha256, type DraftBrief, mask, STEP_LIMITS } from '@asf/api';
-import type { Review } from '@asf/seams';
+import type { Pr, Review } from '@asf/seams';
 import { describe, expect, it } from 'vitest';
+import type { SessionLaneSnapshot } from '../context.js';
 import { acceptDoorCheck, acceptHandOver } from './accept.js';
 import { displayLine, requestApp } from './common.js';
+import { briefCandidates, laneRows, withWaitingSlot } from './lane-rows.js';
 import { keyFromBranch, sessionStates, sharedFiles } from './session-rows.js';
 import { effectiveConfig } from './testing/harness.js';
 import { triageOutcome } from './triage.js';
@@ -179,5 +183,189 @@ describe('displayLine', () => {
     const astral = '😀'.repeat(79);
     expect(displayLine(astral).length).toBeLessThanOrEqual(80);
     expect(displayLine('   ')).toBe('-');
+  });
+});
+
+describe('session lane rows (v0.2 §3.4, inv-19): rows for each state from a stubbed snapshot', () => {
+  const repo = { owner: 'owner', name: 'app' };
+  const sha = (c: string) => c.repeat(40);
+  type PrRow = Extract<NeedsYouRow, { kind: 'session-pr' }>;
+
+  function pr(n: number, more: Partial<Pr> = {}): Pr {
+    return {
+      number: n,
+      title: `PR ${n}`,
+      headRef: `session/ASF-${n}`,
+      headSha: sha(String(n % 10)),
+      baseSha: sha('f'),
+      state: 'open',
+      draft: false,
+      authorId: 1001,
+      files: [`f${n}.ts`, 'shared.ts'],
+      additions: 1,
+      deletions: 0,
+      mergeable: true,
+      ...more,
+    };
+  }
+  function row(p: Pr, states: PrRow['states']): PrRow {
+    return {
+      kind: 'session-pr',
+      id: `session-pr:app:${p.number}`,
+      app: 'app',
+      key: keyFromBranch(p.headRef),
+      prNumber: p.number,
+      prUrl: `https://github.com/owner/app/pull/${p.number}`,
+      branch: p.headRef,
+      title: p.title,
+      states,
+      sharedFiles: [{ path: 'shared.ts', prNumbers: [99] }],
+    };
+  }
+  function snap(max: number, prs: Pr[], keyOf: (p: Pr) => string | null = (p) => keyFromBranch(p.headRef)) {
+    const ready = prs.filter((p) => !p.draft);
+    const out: SessionLaneSnapshot = {
+      app: 'app',
+      max,
+      held: Math.min(max, ready.length),
+      waiting: Math.max(0, ready.length - max),
+      prs: ready.map((p, n) => ({
+        pr: p,
+        itemKey: keyOf(p),
+        slot: n < max ? 'held' : 'waiting',
+        ahead: n < max ? 0 : n - max + 1,
+      })),
+    };
+    return out;
+  }
+  function briefs(posted: Record<string, Verdict>) {
+    return (key: string, n: number, head: string) => posted[`${key}:${n}:${head}`] ?? null;
+  }
+  function merge(prs: Pr[], states: PrRow['states'][], snapshot: SessionLaneSnapshot, posted = {}) {
+    return laneRows({
+      app: 'app',
+      repo,
+      rows: {
+        prs: prs.map((p, i) => row(p, states[i] ?? ['in_review'])),
+        heads: new Map(prs.map((p) => [p.number, p.headSha])),
+      },
+      snapshot,
+      briefOf: briefs(posted),
+    });
+  }
+
+  it('waiting_slot replaces in_review; a reviewer word stands first; flags follow', () => {
+    expect(withWaitingSlot(['in_review'])).toEqual(['waiting_slot']);
+    expect(withWaitingSlot(['in_review', 'checks_red', 'base_conflict'])).toEqual([
+      'waiting_slot',
+      'checks_red',
+      'base_conflict',
+    ]);
+    expect(withWaitingSlot(['changes_requested', 'checks_red'])).toEqual([
+      'changes_requested',
+      'waiting_slot',
+      'checks_red',
+    ]);
+    expect(withWaitingSlot(['approved'])).toEqual(['approved', 'waiting_slot']);
+    expect(withWaitingSlot(['waiting_slot'])).toEqual(['waiting_slot']);
+  });
+
+  it('lane number 2, three ready: two hold a slot, the third waits (1 ahead); a draft has no slot', () => {
+    const prs = [pr(1), pr(2), pr(3), pr(4, { draft: true })];
+    const out = merge(prs, [['in_review'], ['approved'], ['in_review', 'checks_red'], ['draft']], snap(2, prs));
+    expect(out.prs.map((r) => [r.prNumber, r.states, r.slot])).toEqual([
+      [1, ['in_review'], { ahead: 0, max: 2 }],
+      [2, ['approved'], { ahead: 0, max: 2 }],
+      [3, ['waiting_slot', 'checks_red'], { ahead: 1, max: 2 }],
+      [4, ['draft'], undefined],
+    ]);
+    expect(out.lane).toEqual({ app: 'app', max: 2, held: 2, waiting: 1 });
+    // Overlap is left exactly as read (names by read rights unchanged).
+    for (const r of out.prs) expect(r.sharedFiles).toEqual([{ path: 'shared.ts', prNumbers: [99] }]);
+    expect(out.reviews).toEqual([]);
+  });
+
+  it('the n-th waiting pull request has n ahead; no attended lane (0) means every one waits', () => {
+    const prs = [pr(1), pr(2), pr(3)];
+    expect(merge(prs, [], snap(1, prs)).prs.map((r) => r.slot?.ahead)).toEqual([0, 1, 2]);
+    const none = merge(prs, [], snap(0, prs), { 'ASF-1:1:1111111111111111111111111111111111111111': 'pass' });
+    expect(none.prs.map((r) => [r.states, r.slot])).toEqual([
+      [['waiting_slot'], { ahead: 1, max: 0 }],
+      [['waiting_slot'], { ahead: 2, max: 0 }],
+      [['waiting_slot'], { ahead: 3, max: 0 }],
+    ]);
+    expect(none.reviews).toEqual([]);
+    expect(none.lane).toEqual({ app: 'app', max: 0, held: 0, waiting: 3 });
+  });
+
+  it('session-review only when slotted and posted on the current head (inv-19)', () => {
+    const prs = [pr(1), pr(2), pr(3), pr(4)];
+    const out = merge(prs, [], snap(3, prs.slice(0, 3).concat(pr(4))), {
+      [`ASF-1:1:${sha('1')}`]: 'pass', // held, posted on the head: a reviewer row
+      [`ASF-2:2:${sha('9')}`]: 'fail', // held, posted on an older head only: no brief now
+      [`ASF-4:4:${sha('4')}`]: 'concerns', // posted, then displaced (waiting): the brief stays, no reviewer row
+    });
+    expect(out.reviews).toEqual([
+      {
+        kind: 'session-review',
+        id: 'session-review:app:1',
+        app: 'app',
+        key: 'ASF-1',
+        prNumber: 1,
+        prUrl: 'https://github.com/owner/app/pull/1',
+        branch: 'session/ASF-1',
+        title: 'PR 1',
+        headSha: sha('1'),
+        reviewBrief: { verdict: 'pass', url: 'https://github.com/owner/app/pull/1' },
+      },
+    ]);
+    expect(out.prs.map((r) => r.reviewBrief?.verdict ?? null)).toEqual(['pass', null, null, 'concerns']);
+    expect(out.prs[3]?.states).toEqual(['waiting_slot']);
+  });
+
+  it('a held pull request with no item (or a key the snapshot did not confirm) gets no reviewer row', () => {
+    const noItem = pr(1, { headRef: 'spike' });
+    const fork = pr(2);
+    const prs = [noItem, fork];
+    const posted = { [`ASF-2:2:${sha('2')}`]: 'pass' as const };
+    const out = merge(
+      prs,
+      [],
+      snap(2, prs, () => null),
+      posted,
+    );
+    expect(out.prs.map((r) => r.slot)).toEqual([
+      { ahead: 0, max: 2 },
+      { ahead: 0, max: 2 },
+    ]);
+    expect(out.reviews).toEqual([]);
+    // A snapshot key that disagrees with the branch is not trusted either.
+    expect(
+      merge(
+        [fork],
+        [],
+        snap(1, [fork], () => 'ASF-7'),
+        posted,
+      ).reviews,
+    ).toEqual([]);
+  });
+
+  it('a title is masked and capped in the reviewer row', () => {
+    const p = pr(1, { title: `Fix sk-ant-api03-${'A'.repeat(40)} ${'x'.repeat(200)}` });
+    const out = merge([p], [], snap(1, [p]), { [`ASF-1:1:${p.headSha}`]: 'pass' });
+    expect(out.reviews[0]?.title).not.toContain('sk-ant-api03');
+    expect(out.reviews[0]?.title.length).toBeLessThanOrEqual(80);
+  });
+
+  it('a pull request read as ready but missing from the snapshot gets no slot; candidates cover both reads', () => {
+    const prs = [pr(1), pr(2)];
+    const out = merge(prs, [], snap(2, [pr(1)]));
+    expect(out.prs.map((r) => r.slot)).toEqual([{ ahead: 0, max: 2 }, undefined]);
+    const moved = pr(1, { headSha: sha('e') });
+    const rows = { prs: [row(pr(1), ['in_review'])], heads: new Map([[1, sha('1')]]) };
+    expect(briefCandidates(rows, snap(1, [moved]))).toEqual([
+      { key: 'ASF-1', prNumber: 1, headSha: sha('1') },
+      { key: 'ASF-1', prNumber: 1, headSha: sha('e') },
+    ]);
   });
 });

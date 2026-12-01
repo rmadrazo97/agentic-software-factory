@@ -173,7 +173,9 @@ function needsYouRow(r: NeedsYouRow): string {
       const shared = r.sharedFiles.map((f) => `${line(f.path)} (#${f.prNumbers.join(', #')})`).join(', ');
       const states = r.states.map((st) => sessionState(st, r.slot)).join(', ') || 'open';
       const held = r.slot?.ahead === 0 ? ', review slot held' : '';
-      const brief = r.reviewBrief ? `\n             review brief: ${r.reviewBrief.verdict}  ${line(r.reviewBrief.url)}` : '';
+      const brief = r.reviewBrief
+        ? `\n             review brief: ${r.reviewBrief.verdict}  ${line(r.reviewBrief.url)}`
+        : '';
       return `  ${(r.key ?? '-').padEnd(9)} ${line(r.app)}  #${r.prNumber} ${line(r.title)}  ${states}${held}  ${line(r.prUrl)}${brief}${shared ? `\n             shares: ${shared}` : ''}`;
     }
     case 'session-branch':

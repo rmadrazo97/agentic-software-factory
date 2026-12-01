@@ -2,6 +2,10 @@
 // answer held in memory and post each change to the owner's DM: a new or cleared needs-you row,
 // and an item's state transition. The first answer is the baseline (one "connected" line, no
 // diff). The same answer twice posts nothing. Nothing is stored.
+//
+// v0.2 (§3.4, attended lane "pull, not push"): `session-review` rows are never posted, and a
+// session pull request's slot (`waiting_slot`, its place, its review brief) is not compared, so a
+// slot change posts nothing. Rows are matched by id only; a session-pr row keeps its id.
 import type { NeedsYouRow, OpenItemRow } from '@asf/api';
 import type { SlackApi } from './door.js';
 import { type DoorLogger, errorName } from './log.js';
@@ -11,8 +15,13 @@ export const POLL_INTERVAL_MS = 15_000;
 
 const SESSION_KINDS: ReadonlySet<NeedsYouRow['kind']> = new Set(['session-pr', 'session-branch']);
 
+function notified(r: NeedsYouRow): r is t.NotifiedRow {
+  return r.kind !== 'session-review';
+}
+
 interface Baseline {
-  rows: Map<string, NeedsYouRow>;
+  /** Only the rows the notifier posts: `session-review` rows are dropped on read. */
+  rows: Map<string, t.NotifiedRow>;
   items: Map<string, t.ItemSnapshot>;
 }
 
@@ -68,7 +77,7 @@ export function createNotifier(o: NotifierOptions): Notifier {
   async function read(previous: Baseline | null): Promise<Baseline> {
     const [needs, status] = await Promise.all([o.api.needsYou({}), o.api.status({})]);
     if (status.kind !== 'factory') throw new Error('status without a key answered for one item');
-    const rows = new Map(needs.rows.map((r) => [r.id, r]));
+    const rows = new Map(needs.rows.filter(notified).map((r) => [r.id, r]));
     // Session rows are read from the forge on each call; when it did not answer they are
     // missing, not cleared (fail visible), so keep the last known ones.
     if (needs.forgeUnavailable && previous) {

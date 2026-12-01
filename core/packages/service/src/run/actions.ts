@@ -5,10 +5,14 @@ import {
   type ActionOutput,
   ApiError,
   factoryBranch,
+  type HandoverCheck,
+  NO_ACCEPTED_BRIEF_RULE,
   type NewRun,
+  SESSION_HEAD_REFUSAL_RULES,
   StoreConflictError,
+  type WorkItem,
 } from '@asf/api';
-import type { Caller, ServiceContext } from '../context.js';
+import { type Caller, type HandoverStart, HandoverRefused, type ServiceContext } from '../context.js';
 import type { Control } from './control.js';
 import { runnerModelId } from './limits.js';
 
@@ -41,7 +45,10 @@ export async function kill(
 
 /**
  * `retry` (plan §10, D16): a new run from the same accepted brief, under the same applied limits
- * (nothing retries with higher ones), from the app's current default-branch head.
+ * (nothing retries with higher ones). v0.2 (§3.5): also from `cancelled` (a killed run or a closed
+ * pull request hands the item back), and the run starts where `Handover` says: the requester's
+ * open `session/<key>` pull request head when there is one, else the default-branch head. A
+ * refused hand-over logs `handover.refused` and creates nothing (invariant 20).
  */
 export async function retry(
   ctx: ServiceContext,
@@ -51,22 +58,24 @@ export async function retry(
   const item = await ctx.store.getWorkItemByKey(input.key);
   if (!item) throw new ApiError('not-found', 'no such item', 'unknown-key');
   if (item.requesterId !== ctx.config.owner.id) throw new ApiError('refused', 'not the owner’s item', 'not-owner');
-  if (item.state !== 'failed') throw new ApiError('conflict', 'only a failed item can be retried', 'not-failed');
+  if (item.state !== 'failed' && item.state !== 'cancelled')
+    throw new ApiError('conflict', 'only a failed or cancelled item can be retried', 'not-failed');
   if (await ctx.store.getActiveRun(item.id)) throw new ApiError('conflict', 'a run is active', 'run-active');
-  if (!(await ctx.store.getAcceptedBrief(item.id)))
-    throw new ApiError('conflict', 'the item has no accepted brief', 'no-accepted-brief');
+  const brief = await ctx.store.getAcceptedBrief(item.id);
+  // A declined or expired draft is `cancelled` too, with no accepted brief and no run: it stays ended.
+  if (item.state === 'cancelled') {
+    const earlier = await ctx.store.listRuns({ workItemId: item.id, limit: 1 });
+    if (!brief || earlier.length === 0)
+      throw new ApiError('refused', 'the item has no accepted brief and no earlier run', NO_ACCEPTED_BRIEF_RULE);
+  }
+  if (!brief) throw new ApiError('conflict', 'the item has no accepted brief', NO_ACCEPTED_BRIEF_RULE);
   const config = ctx.factory.current();
   if (!config) throw new ApiError('unavailable', 'no applied configuration', 'config-invalid');
   const repo = config.apps[item.app]?.repo;
   if (!repo) throw new ApiError('refused', 'the app is not configured', 'unknown-app');
   const modelId = runnerModelId(config);
   if (!modelId) throw new ApiError('refused', 'the runner model is not allowed', 'model-not-allowed');
-  let head: { sha: string };
-  try {
-    head = await ctx.forge.defaultBranch(repo);
-  } catch {
-    throw new ApiError('unavailable', 'the forge did not answer', 'forge-unavailable');
-  }
+  const start = await resolveStart(ctx, item, caller);
   const delivered = ctx.sandbox.delivers();
   const fields: Omit<NewRun, 'briefId' | 'trigger'> = {
     workItemId: item.id,
@@ -82,18 +91,55 @@ export async function retry(
     modelTier: config.runner.model,
     modelId,
     factoryCommit: config.commit,
-    appCommit: head.sha,
+    appCommit: start.commit,
     // The branch names the run ID, which exists only once the row does: set in the same transaction.
     branch: `factory/${item.key}-pending`,
   };
   try {
     const run = await ctx.store.tx(async (q) => {
-      const r = await q.createRetryRun({ workItemId: item.id, run: fields, actor: caller.actor });
+      const r = await q.createRetryRun({
+        workItemId: item.id,
+        run: fields,
+        startFrom: start.startFrom,
+        sessionPr: start.sessionPr,
+        actor: caller.actor,
+      });
       return q.updateRun(r.id, { branch: factoryBranch(item.key, r.id) });
     });
     return { key: item.key, runId: run.id, state: 'queued' };
   } catch (err) {
     if (err instanceof StoreConflictError) throw new ApiError('conflict', 'the item moved; try again', err.code);
     throw err;
+  }
+}
+
+/** Fixed refusal texts per check (never a path or a pull request title). */
+const HANDOVER_REFUSAL_TEXT: Record<HandoverCheck, string> = {
+  'forbidden-path': 'your session pull request changes a guarded path; merge that part yourself, then retry',
+  'hidden-text': 'your session pull request has hidden text in an instruction file; remove it, then retry',
+  unreadable: 'the session pull request or the default branch could not be read; nothing was started',
+};
+
+/**
+ * Where the new run starts (v0.2 §3.5 step 1), through `ctx.handover`. A `HandoverRefused`, or
+ * any other failure to say (forge down, not wired), is a refusal: never a guessed base (inv 16).
+ */
+async function resolveStart(ctx: ServiceContext, item: WorkItem, caller: Caller): Promise<HandoverStart> {
+  try {
+    return await ctx.handover.resolveStart({ key: item.key, app: item.app, requesterId: item.requesterId });
+  } catch (err) {
+    const refused = err instanceof HandoverRefused ? err : new HandoverRefused('unreadable', null);
+    await ctx.store.appendLog({
+      event: 'handover.refused',
+      data: { check: refused.check, sessionPr: refused.sessionPr, paths: refused.paths.length },
+      workItemId: item.id,
+      runId: null,
+      stepId: null,
+      decision: 'refused',
+      reason: null,
+      actor: caller.actor,
+    });
+    ctx.log.warn('run.handover_refused', { check: refused.check, paths: refused.paths.length });
+    throw new ApiError('refused', HANDOVER_REFUSAL_TEXT[refused.check], SESSION_HEAD_REFUSAL_RULES[refused.check]);
   }
 }

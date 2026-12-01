@@ -1,6 +1,12 @@
 // v0.2 (attended lane) against the stub server: `start --reviewed` and exit code 3, the session
 // lane in `needs-you`, the hand-over refusals of `retry` and `accept`, and the run's start in `status`.
-import { type ActionOutput, ApiError, NO_ACCEPTED_BRIEF_RULE, type NeedsYouRow, SESSION_HEAD_REFUSAL_RULES } from '@asf/api';
+import {
+  type ActionOutput,
+  ApiError,
+  type NeedsYouRow,
+  NO_ACCEPTED_BRIEF_RULE,
+  SESSION_HEAD_REFUSAL_RULES,
+} from '@asf/api';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { EXIT } from './errors.js';
 import { makeTestEnv, type TestEnv, type TestEnvOptions } from './testing/env.js';
@@ -52,20 +58,47 @@ describe('factory start (v0.2 takeover)', () => {
     t.server.on('config', () => configView());
   });
 
-  it('exits 3 when the takeover check stops on hits, and creates nothing itself', async () => {
+  it('exits 3 when the takeover check stops on hits, printing each path, its class and the commit', async () => {
     await env({
       launcher: async () => ({
         ok: false,
-        // The launcher's code for "hits found" (v0.2 §3.6 step 4); cast so this builds on either rung.
-        code: 'takeover-hits' as never,
+        code: 'takeover-hits',
         message: `ASF-2: the run branch changes files that load on open; read them, then --reviewed ${HEAD}`,
+        commit: HEAD,
+        hits: [
+          { path: 'AGENTS.md', class: 'instruction' },
+          { path: 'docs/x.md', class: 'instruction', note: 'imported by CLAUDE.md' },
+          { path: 'evil\u001b[2J.md', class: 'instruction' },
+        ],
       }),
     });
     t.server.on('config', () => configView());
     expect(await t.run('start', 'ASF-2')).toBe(EXIT.takeoverHits);
     expect(EXIT.takeoverHits).toBe(3);
+    expect(t.out[0]).toBe(`Takeover check at ${HEAD}: read these on the forge first`);
+    expect(t.out).toContain('  AGENTS.md  instruction');
+    expect(t.out).toContain('  docs/x.md  instruction (imported by CLAUDE.md)');
+    expect(t.stdout()).not.toContain('\u001b');
     expect(t.stderr()).toContain('start refused (takeover-hits)');
     expect(t.stderr()).toContain(`--reviewed ${HEAD}`);
+  });
+
+  it('a takeover that opened prints the run commit it opened at', async () => {
+    await env({
+      launcher: async () => ({
+        ok: true,
+        worktree: '/tmp/my-app-ASF-2',
+        branch: 'session/ASF-2',
+        created: true,
+        from: 'takeover',
+        commit: HEAD,
+        exitCode: 0,
+        signal: null,
+      }),
+    });
+    t.server.on('config', () => configView());
+    expect(await t.run('start', 'ASF-2', '--reviewed', HEAD)).toBe(EXIT.ok);
+    expect(t.stdout()).toContain(`on session/ASF-2 (taken over at run commit ${HEAD}).`);
   });
 
   it('any other launcher refusal stays exit 1', async () => {

@@ -12,6 +12,7 @@ import {
   MCP_PATH,
   type RunState,
   SESSION_TOKEN_MAX_MS,
+  ShaSchema,
   terminalLine,
   WorkItemKeySchema,
 } from '@asf/api';
@@ -27,7 +28,7 @@ import {
   type StartOutcome,
   StartRefused,
 } from './types.js';
-import { prepareWorktree, TAKEOVER_NOTE } from './worktree.js';
+import { prepareWorktree } from './worktree.js';
 
 type ItemStatus = Extract<ActionOutput<'status'>, { kind: 'item' }>;
 
@@ -85,21 +86,52 @@ export function checkItem(key: string, s: ItemStatus): void {
   }
 }
 
-async function openSessionCount(deps: StartDeps): Promise<number | null> {
+interface SessionCount {
+  open: number;
+  /** Ready session pull requests of the item's app waiting for a review slot; null: unknown. */
+  waiting: number | null;
+  max: number | null;
+}
+
+async function sessionCount(deps: StartDeps, app: string): Promise<SessionCount | null> {
   try {
     const n = await deps.api.needsYou({});
-    return n.forgeUnavailable ? null : n.openSessionPrs;
+    if (n.forgeUnavailable) return null;
+    const lane = n.sessionLane?.find((l) => l.app === app);
+    return { open: n.openSessionPrs, waiting: lane?.waiting ?? null, max: lane?.max ?? null };
   } catch {
     return null;
   }
 }
 
+/** The count print (v0.2 §1): every start, warning from `OWN_COUNT_WARNING`. */
+export function sessionCountLines(c: SessionCount | null): string[] {
+  if (c === null) return ['Your unreviewed session pull requests: unknown, the forge could not be read'];
+  const waiting = c.waiting === null ? 'unknown' : String(c.waiting);
+  const lane = c.max === null ? '' : ` (review slots: ${c.max})`;
+  const lines = [`Your unreviewed session pull requests: ${c.open} · waiting for a slot: ${waiting}${lane}`];
+  if (c.open >= OWN_COUNT_WARNING) {
+    lines.push(`warning: ${c.open} session pull requests are already open and wait for review`);
+  }
+  return lines;
+}
+
+/** `--reviewed` takes a full commit SHA only: an abbreviation could name another object. */
+function parseReviewed(raw: string | undefined): string | undefined {
+  if (raw === undefined) return undefined;
+  const sha = raw.trim().toLowerCase();
+  if (!ShaSchema.safeParse(sha).success) {
+    throw new StartRefused('bad-reviewed', '--reviewed takes the full commit SHA (40 hex characters) the check printed');
+  }
+  return sha;
+}
+
 async function run(opts: StartOptions, deps: StartDeps): Promise<StartOutcome> {
   const { out } = deps;
   if (!isAgent(opts.agent)) {
-    throw new StartRefused('unsupported-agent', `v0.1 opens --agent ${LAUNCHER_AGENTS.join('|')} only`);
+    throw new StartRefused('unsupported-agent', `factory start opens --agent ${LAUNCHER_AGENTS.join('|')} only`);
   }
-  if (opts.reviewed !== undefined) throw new StartRefused('takeover-v0.2', `--reviewed: ${TAKEOVER_NOTE}`);
+  const reviewed = parseReviewed(opts.reviewed);
   if (!WorkItemKeySchema.safeParse(opts.key).success) {
     throw new StartRefused('no-item', 'a work item key looks like ASF-12');
   }
@@ -125,22 +157,31 @@ async function run(opts: StartOptions, deps: StartDeps): Promise<StartOutcome> {
   const binary = resolveAgentBinary(opts.agent, deps.env.PATH);
   const { env, cleared } = childEnv(deps.env);
 
-  const wt = await prepareWorktree({ git: makeGit(deps.env), cwd: deps.cwd, repo: app.repo, key, out });
+  const run = item.run;
+  const wt = await prepareWorktree({
+    git: makeGit(deps.env),
+    cwd: deps.cwd,
+    repo: app.repo,
+    key,
+    out,
+    ...(run
+      ? { run: { branch: run.branch, state: run.state, headSha: run.headSha, prNumber: run.prNumber } }
+      : {}),
+    ...(reviewed !== undefined ? { reviewed } : {}),
+  });
 
   // The title is model output from untrusted request text: escape it before the terminal (review M3).
   out(`${key} · ${terminalLine(item.brief?.title ?? '')}`);
+  const from =
+    wt.from === 'takeover'
+      ? `run commit ${wt.commit ?? ''}`
+      : wt.from === 'session'
+        ? `existing ${terminalLine(wt.branch)}`
+        : terminalLine(wt.defaultBranch);
   out(
-    `${wt.created ? 'Created' : 'Reusing'} worktree ${terminalLine(wt.path)} on ${terminalLine(wt.branch)} (from ${terminalLine(wt.defaultBranch)})`,
+    `${wt.created ? 'Created' : 'Reusing'} worktree ${terminalLine(wt.path)} on ${terminalLine(wt.branch)} (from ${from})`,
   );
-  if (item.run?.branch) out(`Run branch ${terminalLine(item.run.branch)} is not opened: ${TAKEOVER_NOTE}.`);
-  const count = await openSessionCount(deps);
-  const lane = config.lanes?.attended?.maxOpenPRs;
-  const laneText = lane === undefined ? '' : ` (session lane maxOpenPRs: ${lane}, applied at review from v0.2)`;
-  if (count === null) out(`Your open session pull requests: unknown, the forge could not be read${laneText}`);
-  else {
-    out(`Your open session pull requests: ${count}${laneText}`);
-    if (count >= OWN_COUNT_WARNING) out(`warning: ${count} session pull requests are already open and wait for review`);
-  }
+  for (const line of sessionCountLines(await sessionCount(deps, app.name))) out(line);
   out(
     `Cleared from ${opts.agent}'s environment: ${CLAUDE_CLEAR_LIST.join(', ')}` +
       (cleared.length ? ` (set here: ${cleared.join(', ')})` : ' (none was set)'),
@@ -163,7 +204,15 @@ async function run(opts: StartOptions, deps: StartDeps): Promise<StartOutcome> {
       cwd: wt.path,
       env,
     });
-    return { ok: true, worktree: wt.path, branch: wt.branch, created: wt.created, ...r };
+    return {
+      ok: true,
+      worktree: wt.path,
+      branch: wt.branch,
+      created: wt.created,
+      from: wt.from,
+      ...(wt.commit ? { commit: wt.commit } : {}),
+      ...r,
+    };
   } finally {
     files.remove();
   }
@@ -174,7 +223,9 @@ export async function factoryStart(opts: StartOptions, deps: StartDeps): Promise
   try {
     return await run(opts, deps);
   } catch (e) {
-    if (e instanceof StartRefused) return { ok: false, code: e.code, message: e.message };
+    if (e instanceof StartRefused) {
+      return { ok: false, code: e.code, message: e.message, ...(e.detail ? { ...e.detail } : {}) };
+    }
     throw e;
   }
 }

@@ -79,14 +79,7 @@ export async function handleNeedsYou(
   }
 
   return {
-    rows: [
-      ...briefs.rows,
-      ...runPrs.rows,
-      ...failed.rows,
-      ...session.reviews,
-      ...session.prs,
-      ...session.branches,
-    ],
+    rows: [...briefs.rows, ...runPrs.rows, ...failed.rows, ...session.reviews, ...session.prs, ...session.branches],
     briefsTotal: briefs.total,
     openSessionPrs,
     sessionLane,

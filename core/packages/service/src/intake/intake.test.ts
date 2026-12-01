@@ -1,10 +1,10 @@
 // Intake (WP-11) on fakes and the real store (plan §14): a non-owner is refused; the snapshot is
 // stored; a bad triage output fails the item; session rows carry overlap; a Slack or MCP door
 // identity cannot complete accept; drafts expire.
-import { ApiError, briefSha256, type DraftBrief, type Repo, type Store } from '@asf/api';
+import { ApiError, briefSha256, type DraftBrief, type Repo, type Store, type Verdict } from '@asf/api';
 import { FakeForge, fakeRepo } from '@asf/seams/fakes';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import { StartRefused } from '../context.js';
+import { HandoverRefused, NotWired, StartRefused } from '../context.js';
 import { intakeModule } from './index.js';
 import {
   caller,
@@ -697,6 +697,251 @@ describe.skipIf(!hasDatabase)('intake: needsYou (plan §10, scenario n)', () => 
       expect(out.rows.some((r) => r.kind === 'brief')).toBe(true);
     } finally {
       w.forge.listOpenPRs = real;
+    }
+  });
+});
+
+describe.skipIf(!hasDatabase)('intake: accept through Handover (v0.2 §3.5, inv-20)', () => {
+  let w: World;
+  beforeAll(async () => {
+    w = await world('hand');
+  });
+  afterAll(() => closeWorld(w));
+
+  function acceptInput(key: string, brief: { version: number; sha256: string }) {
+    return { key, confirmKey: key, version: brief.version, sha256: brief.sha256, userToken: USER_TOKEN };
+  }
+
+  async function runCreated(itemId: string) {
+    return (await logEvents(w.db.store, itemId)).find((e) => e.event === 'run.created');
+  }
+
+  it("starts from the requester's session pull request head when Handover says so", async () => {
+    const { key, item, brief } = await drafted(w);
+    const headSha = await w.forge.pushAs(w.repo, `session/${key}`, { authorId: OWNER.id, files: { 'src/a.ts': 's' } });
+    const pr = await w.forge.openPrAs(w.repo, { branch: `session/${key}`, title: 'mine', authorId: OWNER.id });
+    w.t.handover.push({ startFrom: 'session-head', commit: headSha, sessionPr: pr.number });
+    const calls = w.t.handover.calls.length;
+
+    const out = await w.http.call('accept', acceptInput(key, brief), caller());
+    expect(w.t.handover.calls.slice(calls)).toEqual([{ key, app: 'my-app', requesterId: OWNER.id }]);
+    const run = await w.db.store.getRun(out.runId);
+    // Only the start commit changes: the run reads the stored brief snapshot (inv 13).
+    expect(run).toMatchObject({ appCommit: headSha, briefId: brief.id, branch: `factory/${key}-${out.runId}` });
+    expect((await runCreated(item.id))?.data).toMatchObject({ startFrom: 'session-head', sessionPr: pr.number });
+  });
+
+  it('with no session pull request the run starts from the default branch head (base)', async () => {
+    const { key, item, brief } = await drafted(w);
+    const head = await w.forge.defaultBranch(w.repo);
+    const out = await w.http.call('accept', acceptInput(key, brief), caller());
+    expect((await w.db.store.getRun(out.runId))?.appCommit).toBe(head.sha);
+    expect((await runCreated(item.id))?.data).toMatchObject({ startFrom: 'base', sessionPr: null });
+  });
+
+  it.each([
+    ['forbidden-path', new HandoverRefused('forbidden-path', 12, ['.github/workflows/ci.yml', 'AGENTS.md']), 12, 2],
+    ['hidden-text', new HandoverRefused('hidden-text', 12, ['CLAUDE.md']), 12, 1],
+    ['unreadable', new HandoverRefused('unreadable', null), null, 0],
+    ['unreadable', new NotWired('handover'), null, 0],
+    ['unreadable', new Error('forge down'), null, 0],
+  ] as const)(
+    'a refused hand-over (%s) creates no run and logs handover.refused',
+    async (check, err, sessionPr, paths) => {
+      const { key, item, brief } = await drafted(w);
+      w.t.handover.push(err);
+      const e = await refusal(w.http.call('accept', acceptInput(key, brief), caller()));
+      expect([e.code, e.rule]).toEqual(['refused', `session-head-${check}`]);
+      // Fixed text: no path, no title.
+      expect(e.message).not.toMatch(/github|AGENTS|CLAUDE|forge down/);
+
+      expect((await w.db.store.getWorkItem(item.id))?.state).toBe('triaged');
+      expect(await w.db.store.getAcceptedBrief(item.id)).toBeNull();
+      expect(await w.db.store.listRuns({ workItemId: item.id })).toEqual([]);
+      const last = (await logEvents(w.db.store, item.id)).at(-1);
+      expect(last).toMatchObject({
+        event: 'handover.refused',
+        data: { check, sessionPr, paths },
+        decision: 'refused',
+        runId: null,
+        actor: `owner:${OWNER.id}@cli`,
+      });
+      expect(JSON.stringify(last)).not.toMatch(/github|AGENTS|CLAUDE/);
+
+      // Nothing was spent: once the person fixes their pull request, the same draft is accepted.
+      const out = await w.http.call('accept', acceptInput(key, brief), caller());
+      expect((await w.db.store.getRun(out.runId))?.state).toBe('queued');
+    },
+  );
+
+  it('Handover is not asked before the v0.1 checks pass (door, token, owner, repo)', async () => {
+    const { key, item, brief } = await drafted(w);
+    const calls = w.t.handover.calls.length;
+    await refusal(w.http.call('accept', acceptInput(key, brief), caller('slack')));
+    await refusal(w.http.call('accept', { ...acceptInput(key, brief), userToken: 'gho_bad' }, caller()));
+    await refusal(w.http.call('accept', { ...acceptInput(key, brief), version: 9 }, caller()));
+    expect(w.t.handover.calls.length).toBe(calls);
+    expect((await logEvents(w.db.store, item.id)).some((e) => e.event === 'handover.refused')).toBe(false);
+  });
+});
+
+describe.skipIf(!hasDatabase)('intake: needsYou session lane (v0.2 §3.4, inv-19)', () => {
+  let w: World;
+  beforeAll(async () => {
+    w = await world('lane');
+  });
+  afterAll(() => closeWorld(w));
+
+  async function review(itemId: string, prNumber: number, headSha: string, verdict: Verdict | null) {
+    await w.db.store.appendLog({
+      event: 'session.review',
+      data: { prNumber, headSha, outcome: verdict ? 'posted' : 'failed', verdict },
+      workItemId: itemId,
+      runId: null,
+      stepId: null,
+      decision: verdict ? 'ok' : 'failed',
+      reason: null,
+      actor: 'service',
+    });
+  }
+
+  async function sessionPr(key: string, title = `work on ${key}`) {
+    await w.forge.pushAs(w.repo, `session/${key}`, { authorId: OWNER.id, files: { [`${key}.txt`]: key } });
+    return w.forge.openPrAs(w.repo, { branch: `session/${key}`, title, authorId: OWNER.id });
+  }
+
+  it('lane number 2, three ready: slots, the waiting row, posted briefs, reviewer rows and the counts', async () => {
+    const d1 = await drafted(w);
+    const d2 = await drafted(w);
+    const d3 = await drafted(w);
+    const d = [d1, d2, d3] as const;
+    const [p1, p2, p3] = [await sessionPr(d1.key), await sessionPr(d2.key), await sessionPr(d3.key)];
+    await w.forge.pushAs(w.repo, 'spike', { authorId: OWNER.id, files: { 'x.txt': 'x' } });
+    const draft = await w.forge.openPrAs(w.repo, { branch: 'spike', title: 'draft', authorId: OWNER.id, draft: true });
+
+    await review(d[0].item.id, p1.number, p1.headSha, 'pass'); // slotted, posted: a reviewer row
+    await review(d[1].item.id, p2.number, 'a'.repeat(40), 'fail'); // an old head only
+    await review(d[1].item.id, p2.number, p2.headSha, null); // a failed attempt is not a brief
+    await review(d[2].item.id, p3.number, p3.headSha, 'concerns'); // posted before it was displaced
+    // The service's own statuses never read as red checks.
+    w.forge.setCheck(w.repo, p1.headSha, 'factory/verify', 'failure');
+    w.forge.setCheck(w.repo, p3.headSha, 'factory/review-slot', 'pending');
+
+    const out = await w.http.call('needsYou', {}, caller());
+    expect(out.forgeUnavailable).toBe(false);
+    expect(out.openSessionPrs).toBe(4);
+    expect(out.sessionLane).toEqual([
+      { app: 'my-app', max: 2, held: 2, waiting: 1 },
+      { app: 'their-app', max: 2, held: 0, waiting: 0 },
+    ]);
+    const url = (n: number) => `https://github.com/${w.repo.owner}/${w.repo.name}/pull/${n}`;
+    expect(out.rows.filter((r) => r.kind === 'session-review')).toEqual([
+      {
+        kind: 'session-review',
+        id: `session-review:my-app:${p1.number}`,
+        app: 'my-app',
+        key: d[0].key,
+        prNumber: p1.number,
+        prUrl: url(p1.number),
+        branch: `session/${d[0].key}`,
+        title: `work on ${d[0].key}`,
+        headSha: p1.headSha,
+        reviewBrief: { verdict: 'pass', url: url(p1.number) },
+      },
+    ]);
+    const prs = out.rows.flatMap((r) => (r.kind === 'session-pr' ? [r] : []));
+    expect(prs.map((r) => [r.prNumber, r.states, r.slot ?? null, r.reviewBrief ?? null])).toEqual([
+      [p1.number, ['in_review'], { ahead: 0, max: 2 }, { verdict: 'pass', url: url(p1.number) }],
+      [p2.number, ['in_review'], { ahead: 0, max: 2 }, null],
+      [p3.number, ['waiting_slot'], { ahead: 1, max: 2 }, { verdict: 'concerns', url: url(p3.number) }],
+      [draft.number, ['draft'], null, null],
+    ]);
+    // Row order: reviewer rows before the session pull requests.
+    const kinds = out.rows.map((r) => r.kind);
+    expect(kinds.indexOf('session-review')).toBeLessThan(kinds.indexOf('session-pr'));
+
+    // The first is closed: the third takes its slot, and with its posted brief gets the reviewer row.
+    await w.forge.closePr(w.repo, p1.number);
+    const after = await w.http.call('needsYou', { app: 'my-app' }, caller());
+    expect(after.rows.filter((r) => r.kind === 'session-review').map((r) => r.prNumber)).toEqual([p3.number]);
+    const p3row = after.rows.find((r) => r.kind === 'session-pr' && r.prNumber === p3.number);
+    expect(p3row).toMatchObject({ states: ['in_review'], slot: { ahead: 0, max: 2 } });
+    expect(after.sessionLane?.find((l) => l.app === 'my-app')).toEqual({ app: 'my-app', max: 2, held: 2, waiting: 0 });
+    // Set back to draft: it leaves the count, keeps its brief and loses the reviewer row.
+    w.forge.setDraft(w.repo, p3.number, true);
+    const drafted3 = await w.http.call('needsYou', { app: 'my-app' }, caller());
+    expect(drafted3.rows.some((r) => r.kind === 'session-review')).toBe(false);
+    expect(drafted3.rows.find((r) => r.kind === 'session-pr' && r.prNumber === p3.number)).toMatchObject({
+      states: ['draft'],
+      reviewBrief: { verdict: 'concerns' },
+    });
+    w.forge.setDraft(w.repo, p3.number, false);
+  });
+
+  it("a brief logged for an item of another repo is not this repo's (§3.1)", async () => {
+    const d = await drafted(w);
+    const p = await sessionPr(d.key);
+    await review(d.item.id, p.number, p.headSha, 'pass');
+    const before = w.t.state.config;
+    if (!before) throw new Error('no config');
+    // The item's app now names the other repo; this repo's rows sit under another app name.
+    w.t.state.config = effectiveConfig({ 'a-app': w.repo, 'my-app': w.otherRepo });
+    try {
+      const out = await w.http.call('needsYou', {}, caller());
+      const row = out.rows.find((r) => r.kind === 'session-pr' && r.prNumber === p.number);
+      expect(row).toMatchObject({ app: 'a-app', key: d.key });
+      expect(row && 'reviewBrief' in row ? row.reviewBrief : undefined).toBeUndefined();
+      expect(out.rows.some((r) => r.kind === 'session-review')).toBe(false);
+    } finally {
+      w.t.state.config = before;
+    }
+    // Back under its own app the brief shows (it waits for a slot: no reviewer row yet).
+    const ok = await w.http.call('needsYou', {}, caller());
+    expect(ok.rows.find((r) => r.kind === 'session-pr' && r.prNumber === p.number)).toMatchObject({
+      states: ['waiting_slot'],
+      reviewBrief: { verdict: 'pass' },
+    });
+  });
+
+  it('an unreadable lane fails closed: that app has no session rows and no lane entry', async () => {
+    for (const err of [new Error('down'), new NotWired('sessionLane')]) {
+      w.t.sessionLane.set('my-app', err);
+      try {
+        const out = await w.http.call('needsYou', {}, caller());
+        expect(out.forgeUnavailable).toBe(true);
+        expect(out.rows.some((r) => r.kind.startsWith('session-') && 'app' in r && r.app === 'my-app')).toBe(false);
+        expect(out.rows.some((r) => r.kind === 'brief')).toBe(true);
+        expect(out.sessionLane).toEqual([{ app: 'their-app', max: 2, held: 0, waiting: 0 }]);
+        expect(out.openSessionPrs).toBe(0);
+      } finally {
+        w.t.sessionLane.clear();
+      }
+    }
+  });
+
+  it('a stubbed snapshot with lane number 0 (no attended lane): every ready one waits, no reviewer row', async () => {
+    const live = await w.t.sessionLane.snapshot('my-app');
+    w.t.sessionLane.set('my-app', {
+      app: 'my-app',
+      max: 0,
+      held: 0,
+      waiting: live.prs.length,
+      prs: live.prs.map((p, n) => ({ ...p, slot: 'waiting', ahead: n + 1 })),
+    });
+    try {
+      const out = await w.http.call('needsYou', { app: 'my-app' }, caller());
+      expect(out.rows.some((r) => r.kind === 'session-review')).toBe(false);
+      const ready = out.rows.filter((r) => r.kind === 'session-pr' && !r.states.includes('draft'));
+      expect(ready.length).toBe(live.prs.length);
+      for (const r of ready) if (r.kind === 'session-pr') expect(r.states).toContain('waiting_slot');
+      expect(out.sessionLane?.find((l) => l.app === 'my-app')).toEqual({
+        app: 'my-app',
+        max: 0,
+        held: 0,
+        waiting: live.prs.length,
+      });
+    } finally {
+      w.t.sessionLane.clear();
     }
   });
 });

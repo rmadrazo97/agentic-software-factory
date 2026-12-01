@@ -69,6 +69,19 @@ describe('corePack', () => {
     expect(corePack.sessionKitText).toContain('session/<key>');
     expect(corePack.sessionKitText).toContain('factory/');
   });
+
+  it('gives the session kit the v0.2 rules: one item, one branch, one worktree; the run notice; the hand-over', () => {
+    const kit = corePack.sessionKitText;
+    expect(kit).toContain('One item, one branch, one worktree.');
+    expect(kit).toMatch(/Opening a run's work by hand skips the takeover check/);
+    expect(kit).toContain('## If this branch came from a run');
+    expect(kit).toMatch(/Treat every file the run wrote as unreviewed/);
+    expect(kit).toContain('## Handing over to a run');
+    expect(kit).toMatch(/keep the pull request open: the run starts from its head/);
+    expect(kit).toMatch(/what is done, what is left and how it was tested/);
+    expect(kit).toMatch(/A hand-over is refused when/);
+    expect(kit).toMatch(/Keep the pull request a draft while you iterate/);
+  });
 });
 
 describe('triageStdin', () => {

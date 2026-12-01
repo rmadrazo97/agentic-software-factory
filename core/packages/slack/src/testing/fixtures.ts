@@ -80,7 +80,9 @@ export function itemStatus(
   };
 }
 
-export function briefRow(over: Partial<Extract<NeedsYouRow, { kind: 'brief' }>> = {}): NeedsYouRow {
+export function briefRow(
+  over: Partial<Extract<NeedsYouRow, { kind: 'brief' }>> = {},
+): Extract<NeedsYouRow, { kind: 'brief' }> {
   return {
     kind: 'brief',
     id: `brief:${over.key ?? 'ASF-1'}:${over.version ?? 1}`,
@@ -97,7 +99,9 @@ export function briefRow(over: Partial<Extract<NeedsYouRow, { kind: 'brief' }>> 
   };
 }
 
-export function runPrRow(over: Partial<Extract<NeedsYouRow, { kind: 'run-pr' }>> = {}): NeedsYouRow {
+export function runPrRow(
+  over: Partial<Extract<NeedsYouRow, { kind: 'run-pr' }>> = {},
+): Extract<NeedsYouRow, { kind: 'run-pr' }> {
   return {
     kind: 'run-pr',
     id: `run-pr:${RUN_ID}:full-review`,
@@ -115,7 +119,9 @@ export function runPrRow(over: Partial<Extract<NeedsYouRow, { kind: 'run-pr' }>>
   };
 }
 
-export function sessionPrRow(over: Partial<Extract<NeedsYouRow, { kind: 'session-pr' }>> = {}): NeedsYouRow {
+export function sessionPrRow(
+  over: Partial<Extract<NeedsYouRow, { kind: 'session-pr' }>> = {},
+): Extract<NeedsYouRow, { kind: 'session-pr' }> {
   return {
     kind: 'session-pr',
     id: 'session-pr:my-app:7',
@@ -127,6 +133,27 @@ export function sessionPrRow(over: Partial<Extract<NeedsYouRow, { kind: 'session
     title: 'My own change',
     states: ['in_review'],
     sharedFiles: [{ path: 'src/secret-path.ts', prNumbers: [12] }],
+    ...over,
+  };
+}
+
+export const SESSION_HEAD = 'c'.repeat(40);
+
+/** The reviewer's row (v0.2): a slotted session pull request with a posted review brief. */
+export function sessionReviewRow(
+  over: Partial<Extract<NeedsYouRow, { kind: 'session-review' }>> = {},
+): Extract<NeedsYouRow, { kind: 'session-review' }> {
+  return {
+    kind: 'session-review',
+    id: 'session-review:my-app:7',
+    app: 'my-app',
+    key: 'ASF-2',
+    prNumber: 7,
+    prUrl: 'https://github.com/owner/my-app/pull/7',
+    branch: 'session/ASF-2',
+    title: 'My own change',
+    headSha: SESSION_HEAD,
+    reviewBrief: { verdict: 'concerns', url: 'https://github.com/owner/my-app/pull/7#issuecomment-1' },
     ...over,
   };
 }

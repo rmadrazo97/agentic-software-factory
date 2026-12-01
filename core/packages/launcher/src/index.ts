@@ -1,5 +1,6 @@
 export { childEnv, claudeArgs, KIT_FILE, MCP_CONFIG_FILE, resolveAgentBinary } from './claude.js';
 export { parseOriginUrl, sameRepo } from './origin.js';
-export { checkItem, defaultMcpUrl, factoryStart } from './start.js';
+export { checkItem, defaultMcpUrl, factoryStart, sessionCountLines } from './start.js';
+export { importHits, importRefs, MAX_IMPORT_FILES, parseLsTree, parseRawDiff, resolveRef } from './takeover.js';
 export * from './types.js';
-export { assertNotFactoryBranch, TAKEOVER_NOTE } from './worktree.js';
+export { assertNotFactoryBranch, TAKEOVER_NOTE, TAKEOVER_RUN_STATES } from './worktree.js';

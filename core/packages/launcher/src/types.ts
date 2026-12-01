@@ -1,7 +1,7 @@
 // Public shapes of `factory start` (plan §10, attended slice). The CLI (WP-7) parses the
 // command line, builds `StartDeps` from its API client and token file, and maps the outcome
 // to an exit code. Nothing here is a service action: the launcher only reads the API.
-import type { ApiClient } from '@asf/api';
+import type { ApiClient, TakeoverHit } from '@asf/api';
 
 /** Agents `factory start --agent` can open in v0.1. Model access lists more; they come later. */
 export const LAUNCHER_AGENTS = ['claude'] as const;
@@ -19,8 +19,9 @@ export interface StartOptions {
   /** `--agent`. Only `claude` in v0.1. */
   agent: string;
   /**
-   * `--reviewed <commit>`: the takeover flag of the full design. Takeover (opening from a run's
-   * `factory/**` branch after its check) arrives in v0.2, so any value is refused.
+   * `--reviewed <commit>`: open exactly this commit of a failed or cancelled run's branch, after
+   * the person read the takeover check's hits on the forge (v0.2 §3.6 step 5). A full SHA that is
+   * on the fetched run branch, after its merge base. Refused when there is nothing to take over.
    */
   reviewed?: string;
 }
@@ -51,7 +52,12 @@ export interface StartDeps {
 
 export const START_REFUSALS = [
   'unsupported-agent',
-  'takeover-v0.2',
+  'bad-reviewed',
+  'reviewed-without-takeover',
+  'takeover-hits',
+  'takeover-head-moved',
+  'takeover-not-on-branch',
+  'takeover-no-merge-base',
   'service-unavailable',
   'no-item',
   'no-accepted-brief',
@@ -67,16 +73,44 @@ export const START_REFUSALS = [
 ] as const;
 export type StartRefusalCode = (typeof START_REFUSALS)[number];
 
+/** The CLI's exit code for a takeover check with hits (v0.2 §3.6 step 4). */
+export const TAKEOVER_HITS_EXIT_CODE = 3;
+
+/** One takeover hit as printed (`path  class`); `note` says why when it is not the path's own class. */
+export interface StartHit extends TakeoverHit {
+  note?: string;
+}
+
+/** What a `takeover-hits` refusal carries: the hits and the commit they were found at. */
+export interface TakeoverHitsDetail {
+  hits: StartHit[];
+  commit: string;
+}
+
 export class StartRefused extends Error {
   constructor(
     readonly code: StartRefusalCode,
     message: string,
+    readonly detail?: TakeoverHitsDetail,
   ) {
     super(message);
     this.name = 'StartRefused';
   }
 }
 
+/** Where the session branch came from: v0.1's default branch, an existing session branch, or a takeover. */
+export type StartFrom = 'base' | 'session' | 'takeover';
+
 export type StartOutcome =
-  | { ok: true; worktree: string; branch: string; created: boolean; exitCode: number | null; signal: string | null }
-  | { ok: false; code: StartRefusalCode; message: string };
+  | {
+      ok: true;
+      worktree: string;
+      branch: string;
+      created: boolean;
+      /** What the worktree was opened from; `commit` is set for a takeover. */
+      from: StartFrom;
+      commit?: string;
+      exitCode: number | null;
+      signal: string | null;
+    }
+  | { ok: false; code: StartRefusalCode; message: string; hits?: StartHit[]; commit?: string };

@@ -1,21 +1,26 @@
-// Step 3 of `factory start` (plan §10): create or reuse worktree `../<repo>-<key>` on branch
-// `session/<key>`, cut from the default branch. Never a `factory/**` branch: takeover (opening a
-// run's branch after the takeover check) arrives in v0.2. Never touches a folder it did not make.
+// Step 3 of `factory start` (plan §10; v0.2 §3.6): create or reuse worktree `../<repo>-<key>` on
+// branch `session/<key>`. Cut from the default branch, or, for a takeover, from a failed or
+// cancelled run's commit after its check. Never a `factory/**` branch: a run's commit opens only
+// as the new branch `session/<key>`, which tracks nothing. Never touches a folder it did not make.
 import { existsSync, realpathSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
-import type { Repo } from '@asf/api';
-import { BranchNameSchema, isFactoryBranch, sessionBranch } from '@asf/api';
+import type { Repo, RunState } from '@asf/api';
+import { BranchNameSchema, FACTORY_BRANCH_PREFIX, isFactoryBranch, sessionBranch, terminalLine } from '@asf/api';
 import { type Git, gitMaybe, gitOk, parseWorktreeList } from './git.js';
 import { parseOriginUrl, sameRepo } from './origin.js';
-import { StartRefused } from './types.js';
+import { type TakeoverRunInfo, takeoverCheck } from './takeover.js';
+import { type StartFrom, type StartHit, StartRefused } from './types.js';
 
-export const TAKEOVER_NOTE = 'takeover of a run branch, with its check, arrives in v0.2';
+export const TAKEOVER_NOTE = 'a run branch opens only through the takeover check, as a new session branch';
+
+/** Run states after which `factory start` takes the run's branch over (v0.2 §3.6). */
+export const TAKEOVER_RUN_STATES: readonly RunState[] = ['failed', 'cancelled'];
 
 /** Refuses any `factory/**` branch or ref. Every branch the launcher checks out passes here. */
 export function assertNotFactoryBranch(nameOrRef: string): void {
   const name = nameOrRef.replace(/^refs\/(heads|remotes\/[^/]+)\//, '');
-  if (isFactoryBranch(name) || name.startsWith('factory/')) {
-    throw new StartRefused('factory-branch', `factory start never opens ${name}: ${TAKEOVER_NOTE}`);
+  if (isFactoryBranch(name) || name.startsWith(FACTORY_BRANCH_PREFIX)) {
+    throw new StartRefused('factory-branch', `factory start never checks out ${name}: ${TAKEOVER_NOTE}`);
   }
 }
 
@@ -24,6 +29,14 @@ export interface PreparedWorktree {
   branch: string;
   defaultBranch: string;
   created: boolean;
+  from: StartFrom;
+  /** Takeover only: the commit opened and the hits it had (printed; non-empty only with `--reviewed`). */
+  commit?: string;
+  hits?: StartHit[];
+}
+
+export interface TakeoverRequest extends TakeoverRunInfo {
+  state: RunState;
 }
 
 export interface PrepareInput {
@@ -32,6 +45,10 @@ export interface PrepareInput {
   repo: Repo;
   key: string;
   out: (line: string) => void;
+  /** The item's latest run, when it has one. */
+  run?: TakeoverRequest;
+  /** `--reviewed <commit>`, validated. */
+  reviewed?: string;
 }
 
 /** Real path of `p`, or of its parent plus its base name when `p` does not exist yet. */
@@ -73,13 +90,46 @@ async function defaultBranchOf(git: Git, top: string): Promise<string> {
   return name;
 }
 
+/** Which of the given branches exist on the forge now. Throws when origin cannot be read (fail closed). */
+async function remoteBranches(git: Git, top: string, names: readonly string[]): Promise<Set<string>> {
+  const refs = names.map((n) => `refs/heads/${n}`);
+  const r = await git(top, ['ls-remote', '--refs', 'origin', ...refs]);
+  if (r.code !== 0) {
+    const line = r.stderr.split('\n').find((l) => l.trim() !== '') ?? `exit ${r.code}`;
+    throw new StartRefused('git-failed', `cannot read origin's branches, so no takeover check is possible: ${line.trim()}`);
+  }
+  const found = new Set<string>();
+  for (const line of r.stdout.split('\n')) {
+    const ref = line.split('\t')[1];
+    if (ref && refs.includes(ref)) found.add(ref.slice('refs/heads/'.length));
+  }
+  return found;
+}
+
+function secondTakeoverHint(key: string, branch: string, run: TakeoverRequest): string {
+  return (
+    `${branch} exists, so it is reused and run branch ${terminalLine(run.branch)} (${run.state}) is not taken over. ` +
+    `To take the run over instead: delete ${branch} here (git branch -D ${branch}) and on the forge ` +
+    `(git push origin --delete ${branch}), then run factory start ${key} again.`
+  );
+}
+
+function checkRunBranch(key: string, run: TakeoverRequest): void {
+  // The service names its run branches `factory/<key>-<run id>`; anything else is not taken over.
+  if (!isFactoryBranch(run.branch) || !run.branch.startsWith(`${FACTORY_BRANCH_PREFIX}${key}-`)) {
+    throw new StartRefused('factory-branch', `the run branch ${terminalLine(run.branch)} is not a run branch of ${key}`);
+  }
+}
+
 export async function prepareWorktree(i: PrepareInput): Promise<PreparedWorktree> {
-  const { git, repo, key, out } = i;
+  const { git, repo, key, out, reviewed } = i;
   const top = await checkout(git, i.cwd, repo);
   const defaultBranch = await defaultBranchOf(git, top);
   const branch = sessionBranch(key);
   assertNotFactoryBranch(branch);
   const branchRef = `refs/heads/${branch}`;
+  const takeoverRun = i.run && TAKEOVER_RUN_STATES.includes(i.run.state) ? i.run : null;
+  if (takeoverRun) checkRunBranch(key, takeoverRun);
 
   const fetched = await git(top, [
     'fetch',
@@ -95,33 +145,128 @@ export async function prepareWorktree(i: PrepareInput): Promise<PreparedWorktree
   if (!main) throw new StartRefused('not-app-checkout', 'git lists no worktree for this checkout');
   const target = canonical(join(dirname(main.path), `${repo.name}-${key}`));
 
+  let worktreeExists = false;
   for (const w of list) {
     const here = canonical(w.path) === target;
     if (here && w.branchRef) assertNotFactoryBranch(w.branchRef);
     if (here && w.branchRef !== branchRef) {
       throw new StartRefused('worktree-conflict', `${target} is a worktree on another branch; expected ${branch}`);
     }
-    if (here) return { path: target, branch, defaultBranch, created: false };
-    if (w.branchRef === branchRef) {
+    if (here) worktreeExists = true;
+    else if (w.branchRef === branchRef) {
       throw new StartRefused('worktree-conflict', `${branch} is already checked out at ${w.path}`);
     }
   }
-  if (existsSync(target)) {
+  if (!worktreeExists && existsSync(target)) {
     throw new StartRefused('worktree-conflict', `${target} exists and is not a worktree of this repository`);
   }
 
-  const hasLocal = (await gitMaybe(git, top, ['rev-parse', '--verify', '--quiet', branchRef])) !== null;
-  if (hasLocal) {
-    const upstream = await gitMaybe(git, top, ['config', '--get', `branch.${branch}.merge`]);
-    if (upstream) assertNotFactoryBranch(upstream);
-    await gitOk(git, top, ['worktree', 'add', target, branch], 'git worktree add');
-    return { path: target, branch, defaultBranch, created: true };
+  const hasLocal = worktreeExists || (await gitMaybe(git, top, ['rev-parse', '--verify', '--quiet', branchRef])) !== null;
+  // A takeover is possible: ask the forge (not a stale remote-tracking ref) what exists now.
+  const onForge = !hasLocal && takeoverRun ? await remoteBranches(git, top, [branch, takeoverRun.branch]) : null;
+  const sessionExists = hasLocal || (onForge?.has(branch) ?? false);
+
+  // An existing session branch is reused with no takeover (v0.2 §3.6, last paragraph).
+  if (sessionExists) {
+    const hint = takeoverRun ? secondTakeoverHint(key, branch, takeoverRun) : null;
+    if (reviewed !== undefined) {
+      throw new StartRefused(
+        'reviewed-without-takeover',
+        `--reviewed opens a run's commit as a new ${branch}, but ${hint ?? `${branch} exists and there is no failed or cancelled run to take over`}`,
+      );
+    }
+    if (hint) out(hint);
+    if (worktreeExists) return { path: target, branch, defaultBranch, created: false, from: 'session' };
+    if (hasLocal) {
+      const upstream = await gitMaybe(git, top, ['config', '--get', `branch.${branch}.merge`]);
+      if (upstream) assertNotFactoryBranch(upstream);
+      await gitOk(git, top, ['worktree', 'add', target, branch], 'git worktree add');
+      return { path: target, branch, defaultBranch, created: true, from: 'session' };
+    }
+    const remoteRef = `refs/remotes/origin/${branch}`;
+    await gitOk(
+      git,
+      top,
+      ['fetch', '--no-tags', '--no-recurse-submodules', '--quiet', 'origin', `+${branchRef}:${remoteRef}`],
+      `git fetch ${branch}`,
+    );
+    await gitOk(git, top, ['worktree', 'add', '--track', '-b', branch, target, remoteRef], 'git worktree add');
+    return { path: target, branch, defaultBranch, created: true, from: 'session' };
   }
+
+  if (takeoverRun && onForge?.has(takeoverRun.branch)) {
+    return takeOver({ git, top, key, defaultBranch, branch, target, run: takeoverRun, reviewed, out });
+  }
+  if (reviewed !== undefined) {
+    throw new StartRefused(
+      'reviewed-without-takeover',
+      `--reviewed applies only to a failed or cancelled run whose branch is still on the forge; ${key} has none`,
+    );
+  }
+  if (takeoverRun) {
+    out(`Run branch ${terminalLine(takeoverRun.branch)} is no longer on the forge; ${branch} starts from ${defaultBranch}.`);
+  }
+
   const remoteRef = `refs/remotes/origin/${branch}`;
-  const hasRemote = (await gitMaybe(git, top, ['rev-parse', '--verify', '--quiet', remoteRef])) !== null;
+  const hasRemote =
+    !takeoverRun && (await gitMaybe(git, top, ['rev-parse', '--verify', '--quiet', remoteRef])) !== null;
   const args = hasRemote
     ? ['worktree', 'add', '--track', '-b', branch, target, remoteRef]
     : ['worktree', 'add', '--no-track', '-b', branch, target, `refs/remotes/origin/${defaultBranch}`];
   await gitOk(git, top, args, 'git worktree add');
-  return { path: target, branch, defaultBranch, created: true };
+  return { path: target, branch, defaultBranch, created: true, from: hasRemote ? 'session' : 'base' };
+}
+
+async function takeOver(t: {
+  git: Git;
+  top: string;
+  key: string;
+  defaultBranch: string;
+  branch: string;
+  target: string;
+  run: TakeoverRequest;
+  reviewed: string | undefined;
+  out: (line: string) => void;
+}): Promise<PreparedWorktree> {
+  const { git, top, key, branch, target, run, reviewed, out } = t;
+  const runName = terminalLine(run.branch);
+  const r = await takeoverCheck({
+    git,
+    top,
+    key,
+    defaultBranch: t.defaultBranch,
+    run,
+    ...(reviewed !== undefined ? { reviewed } : {}),
+    out,
+  });
+  out(`Takeover check of ${runName} at ${r.commit} (merge base ${r.mergeBase}):`);
+  if (r.hits.length === 0) out('  no instruction, settings, dependency or guardrail file changed');
+  for (const h of r.hits) out(`  ${terminalLine(h.path)}  ${h.class}${h.note ? `  (${terminalLine(h.note)})` : ''}`);
+  if (r.hits.length > 0 && reviewed === undefined) {
+    out(`Read these files at ${r.commit} on the forge, then open exactly that commit with:`);
+    out(`  factory start ${key} --agent claude --reviewed ${r.commit}`);
+    throw new StartRefused(
+      'takeover-hits',
+      `${run.branch} changes ${r.hits.length} file(s) that would load unseen; nothing was created`,
+      { hits: r.hits, commit: r.commit },
+    );
+  }
+  if (reviewed !== undefined && r.commit !== r.fetchedHead) {
+    out(`Opening the reviewed commit ${r.commit}, not the branch head ${r.fetchedHead}.`);
+  }
+  // A new branch at the commit, tracking nothing: never `factory/**`, never its upstream.
+  await gitOk(git, top, ['worktree', 'add', '--no-track', '-b', branch, target, r.commit], 'git worktree add');
+  const opened = await gitOk(git, target, ['rev-parse', 'HEAD'], 'git rev-parse');
+  if (opened !== r.commit) throw new StartRefused('git-failed', `the worktree is at ${opened}, not ${r.commit}`);
+  out(`${branch} starts at ${r.commit} from run branch ${runName}.`);
+  if (run.prNumber !== null) out(`Close pull request #${run.prNumber}: its run is superseded by your session.`);
+  return {
+    path: target,
+    branch,
+    defaultBranch: t.defaultBranch,
+    created: true,
+    from: 'takeover',
+    commit: r.commit,
+    hits: r.hits,
+  };
 }

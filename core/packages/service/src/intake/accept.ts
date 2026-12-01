@@ -16,7 +16,7 @@ import {
   StoreConflictError,
 } from '@asf/api';
 import { ForgeError } from '@asf/seams';
-import { type Caller, type HandoverStart, HandoverRefused, NotWired, type ServiceContext } from '../context.js';
+import { type Caller, HandoverRefused, type HandoverStart, NotWired, type ServiceContext } from '../context.js';
 import { type BriefRefusalCheck, refuseAccept, requestApp } from './common.js';
 
 /** What a door other than the CLI gives the owner instead of accepting (decision 24). */
@@ -178,8 +178,7 @@ export async function handleAccept(
 
 /** Fixed text per hand-over check; never a path or a title (paths are only counted in the log). */
 const HANDOVER_MESSAGES = {
-  'forbidden-path':
-    'your session pull request changes a guardrail path; merge that part yourself, then accept again',
+  'forbidden-path': 'your session pull request changes a guardrail path; merge that part yourself, then accept again',
   'hidden-text': 'your session pull request holds hidden text in an instruction file; nothing was accepted',
   unreadable: 'your session pull request could not be read; nothing was accepted',
 } as const satisfies Record<keyof typeof SESSION_HEAD_REFUSAL_RULES, string>;
@@ -197,10 +196,7 @@ async function resolveStart(
   try {
     return await ctx.handover.resolveStart({ key: item.key, app: item.app, requesterId });
   } catch (e) {
-    const refused =
-      e instanceof HandoverRefused
-        ? e
-        : new HandoverRefused('unreadable', null, []); // NotWired or an unexpected failure: no guessed base
+    const refused = e instanceof HandoverRefused ? e : new HandoverRefused('unreadable', null, []); // NotWired or an unexpected failure: no guessed base
     if (!(e instanceof HandoverRefused)) {
       ctx.log.warn('intake.accept.handover-error', { kind: e instanceof NotWired ? 'not-wired' : 'error' });
     }

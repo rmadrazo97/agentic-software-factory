@@ -56,8 +56,7 @@ export async function runStartChecks(ctx: CheckCtx, run: Run, item: WorkItem): P
   if (config.lane.maxOpenPRs > ceilings.maxOpenPRs) over.push('max-open-prs');
   if (over.length > 0) return refuse('limits-over-ceiling', over);
 
-  const used = await ctx.store.countRunsStartedSince(utcDayStart(ctx.clock.now()));
-  if (used >= ctx.config.dailyRunCap) return refuse('daily-cap', ['daily-cap']);
+  if ((await dailyRunsUsed(ctx)) >= ctx.config.dailyRunCap) return refuse('daily-cap', ['daily-cap']);
 
   const open = await openLanePrs(ctx, config, run.lane);
   if (open === null) return refuse('lane-full', ['lane-unreadable']);
@@ -76,6 +75,19 @@ export async function runStartChecks(ctx: CheckCtx, run: Run, item: WorkItem): P
   }
 
   return { ok: true, config };
+}
+
+/**
+ * What the daily run cap counts today (UTC): runs started, plus v0.2's session review attempts
+ * (run-less `verify` steps, §3.3), each of which costs one run (§12 call e).
+ */
+export async function dailyRunsUsed(ctx: Pick<ServiceContext, 'store' | 'clock'>): Promise<number> {
+  const since = utcDayStart(ctx.clock.now());
+  const [runs, sessionReviews] = await Promise.all([
+    ctx.store.countRunsStartedSince(since),
+    ctx.store.countSessionVerifyStepsSince(since),
+  ]);
+  return runs + sessionReviews;
 }
 
 /**
