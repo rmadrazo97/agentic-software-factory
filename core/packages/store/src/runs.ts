@@ -4,7 +4,6 @@ import {
   canMoveRun,
   type NewRun,
   RUN_START_FROM,
-  SPEND_NOTES,
   type Run,
   type RunMove,
   type RunPatch,
@@ -12,6 +11,7 @@ import {
   type RunStartFrom,
   type RunState,
   type RunTrigger,
+  SPEND_NOTES,
   StoreConflictError,
   type WaitKind,
 } from '@asf/api';

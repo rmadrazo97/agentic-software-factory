@@ -205,7 +205,12 @@ function checkCall(c: NewModelCall): void {
   checkMicros('call', c.micros, 'micros');
   if (typeof c.priced !== 'boolean') throw new StoreInputError('call', 'priced must be a boolean');
   if (typeof c.drift !== 'boolean') throw new StoreInputError('call', 'drift must be a boolean');
-  if (typeof c.priceRef !== 'string' || c.priceRef.length < 3 || c.priceRef.length > 200 || !PRICE_REF.test(c.priceRef)) {
+  if (
+    typeof c.priceRef !== 'string' ||
+    c.priceRef.length < 3 ||
+    c.priceRef.length > 200 ||
+    !PRICE_REF.test(c.priceRef)
+  ) {
     throw new StoreInputError('call', 'priceRef must be <commit>:<model>');
   }
   if (c.priced) {
@@ -375,10 +380,7 @@ function checkPeriod(period: unknown, kind: BudgetNoticeKind): string {
   return period as string;
 }
 
-export async function putNotice(
-  db: Db,
-  n: { period: string; kind: BudgetNoticeKind; actor: Actor },
-): Promise<boolean> {
+export async function putNotice(db: Db, n: { period: string; kind: BudgetNoticeKind; actor: Actor }): Promise<boolean> {
   if (n === null || typeof n !== 'object') throw new StoreInputError('notice', 'a notice must be an object');
   if (!(BUDGET_NOTICE_KINDS as readonly string[]).includes(n.kind)) throw new StoreInputError('notice', 'unknown kind');
   const period = checkPeriod(n.period, n.kind);
@@ -530,7 +532,7 @@ function checkLease(l: { runId: string | null; stepId: string; name: string; hos
   }
 }
 
-interface LeaseRow {
+type LeaseRow = {
   id: string;
   run_id: string | null;
   step_id: string;
@@ -538,7 +540,7 @@ interface LeaseRow {
   host: string;
   issued_at: Date;
   ended_at: Date | null;
-}
+};
 
 function toLease(r: LeaseRow): CredentialLease {
   return {

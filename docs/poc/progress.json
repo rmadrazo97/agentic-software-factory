@@ -77,7 +77,8 @@
       "id": "V7-3",
       "name": "Key route",
       "wave": "B",
-      "status": "in-progress"
+      "status": "done",
+      "tests": 297
     },
     {
       "id": "V7-4",

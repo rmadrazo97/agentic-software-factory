@@ -109,7 +109,7 @@ export function bindQueries(db: Db): StoreQueries {
     liveSteps: () => sandbox.liveSteps(db),
     deniedDigestRows: (i) => sandbox.deniedDigestRows(db, i),
 
-    // v0.7 (plan-v0.7 §5, §6): placeholders until V7-1.
+    // v0.7 (plan-v0.7 §5, §6): the meter, the month, the budget queue, leases.
     ...keyRouteQueries(db),
 
     appendLog: (entry) => log.appendLog(db, entry),
