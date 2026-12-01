@@ -36,6 +36,7 @@ import { PACK_REFUSALS } from './pack.js';
 import { EVIDENCE_STATES, PERSON_CLOSE_REASONS } from './raise.js';
 import {
   AUTO_MERGE_BLOCKERS,
+  BUDGET_NOTICE_KINDS,
   CONTAINMENT,
   DELIVERED_ISOLATION,
   DIGEST_NEEDS_YOU_MAX,
@@ -46,6 +47,8 @@ import {
   ITEM_ROUTES,
   ITEM_STATES,
   MAX_ATTEMPTS,
+  METER_MODES,
+  MODEL_ROUTES,
   RUN_REASONS,
   RUN_START_FROM,
   RUN_STATES,
@@ -147,6 +150,24 @@ const V06StatusFields = {
   deniedEgress: z.number().int().nonnegative().nullable().optional(),
 } as const;
 
+/**
+ * v0.7 §5: the spend fields `status` rows gain, from the item's run (null with no run).
+ * `modelRoute` the run's route; `meterMode` null on `seat` (printed "seat, uncounted" until V7-11);
+ * `spendUsd` the stored sum of the run's priced calls (`runs.spend_usd`); `reportedUsd` the
+ * harness-reported figure in count mode, evidence only, never part of `spendUsd`; `budgetUsd` the
+ * run's `maxBudgetUsd`; `calls` and `callCap` the admitted calls and count mode's cap. Optional
+ * only so an older service's answer parses; every v0.7 producer sets them.
+ */
+const V07StatusFields = {
+  modelRoute: z.enum(MODEL_ROUTES).nullable().optional(),
+  meterMode: z.enum(METER_MODES).nullable().optional(),
+  spendUsd: z.number().nonnegative().nullable().optional(),
+  reportedUsd: z.number().nonnegative().nullable().optional(),
+  budgetUsd: z.number().nonnegative().nullable().optional(),
+  calls: z.number().int().nonnegative().nullable().optional(),
+  callCap: z.number().int().positive().nullable().optional(),
+} as const;
+
 /** One open item, for `status` with no key (and the Slack door's state-change notices). */
 export const OpenItemRowSchema = z
   .object({
@@ -164,6 +185,7 @@ export const OpenItemRowSchema = z
     updatedAt: TimestampSchema,
     ...V05StatusFields,
     ...V06StatusFields,
+    ...V07StatusFields,
   })
   .strict();
 export type OpenItemRow = z.infer<typeof OpenItemRowSchema>;
@@ -685,6 +707,24 @@ export const DigestViewSchema = z
       })
       .strict()
       .refine((d) => d.internal <= d.total && d.runs <= d.total, { message: 'internal ≤ total, runs ≤ total' })
+      .optional(),
+    /**
+     * v0.7 §5 (3.3): the month at digest time. `monthCounted` false in count mode ("reported, not
+     * counted"); `queued` runs waiting in the budget queue; `expired` those cancelled `budget` in
+     * the window; `notices` the kinds sent in the window. Null on `seat`. Optional only so an
+     * older service's answer parses.
+     */
+    budget: z
+      .object({
+        monthlyBudgetUsd: z.number().nonnegative(),
+        monthSpentUsd: z.number().nonnegative(),
+        monthCounted: z.boolean(),
+        queued: z.number().int().nonnegative(),
+        expired: z.number().int().nonnegative(),
+        notices: z.array(z.enum(BUDGET_NOTICE_KINDS)).max(64),
+      })
+      .strict()
+      .nullable()
       .optional(),
   })
   .strict();

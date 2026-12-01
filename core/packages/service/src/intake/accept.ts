@@ -367,7 +367,9 @@ function newRunFields(
     ? config.models.tiers[config.runner.model]
     : undefined;
   if (!modelId) throw new ApiError('refused', 'the Runner model tier has no model ID', 'model-not-mapped');
-  if (ctx.route.name !== 'seat') throw new ApiError('refused', 'only route seat exists in v0.1', 'route-not-seat');
+  // v0.7 (V7-0): runs are made on `seat` until V7-6 records the model map's route.
+  if (ctx.routes.seat?.name !== 'seat')
+    throw new ApiError('refused', 'only route seat exists in v0.1', 'route-not-seat');
   const delivered = ctx.sandbox.delivers();
   return {
     workItemId: i.workItemId,

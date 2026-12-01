@@ -59,61 +59,61 @@
       "id": "V7-0",
       "name": "Contracts (+ merge ahead routes)",
       "wave": "A",
-      "status": "in-progress"
+      "status": "done"
     },
     {
       "id": "V7-1",
       "name": "Store",
       "wave": "B",
-      "status": "todo"
+      "status": "in-progress"
     },
     {
       "id": "V7-2",
       "name": "Spec",
       "wave": "B",
-      "status": "todo"
+      "status": "in-progress"
     },
     {
       "id": "V7-3",
       "name": "Key route",
       "wave": "B",
-      "status": "todo"
+      "status": "in-progress"
     },
     {
       "id": "V7-4",
       "name": "Proxy metering",
       "wave": "B",
-      "status": "todo"
+      "status": "in-progress"
     },
     {
       "id": "V7-5",
       "name": "Budget",
       "wave": "B",
-      "status": "todo"
+      "status": "in-progress"
     },
     {
       "id": "V7-6",
       "name": "Run and egress",
       "wave": "B",
-      "status": "todo"
+      "status": "in-progress"
     },
     {
       "id": "V7-7",
       "name": "Harness",
       "wave": "B",
-      "status": "todo"
+      "status": "in-progress"
     },
     {
       "id": "V7-8",
       "name": "CLI and Slack",
       "wave": "B",
-      "status": "todo"
+      "status": "in-progress"
     },
     {
       "id": "V7-9",
       "name": "Telemetry",
       "wave": "B",
-      "status": "todo"
+      "status": "in-progress"
     },
     {
       "id": "V7-10",

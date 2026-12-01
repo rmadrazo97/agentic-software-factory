@@ -28,9 +28,14 @@ import type {
 import type {
   AppCheck,
   Brief,
+  BudgetQueuedRun,
+  CredentialLease,
   FactoryState,
+  MonthSpend,
+  NewModelCall,
   NewRun,
   Run,
+  RunMeter,
   RunStep,
   StepEnd,
   TakeoverMarker,
@@ -39,6 +44,7 @@ import type {
 import type {
   AutoMergeBlocker,
   AutoMergeReportPoint,
+  BudgetNoticeKind,
   Containment,
   ItemState,
   Lane,
@@ -48,6 +54,7 @@ import type {
   RunState,
   RunTextKind,
   RunTrigger,
+  StartClass,
   Tier,
   WaitKind,
 } from './states.js';
@@ -765,6 +772,53 @@ export interface StoreQueries extends RaiseStore {
    * counts, of those `internal`, and the runs with any. Counts only, never a host.
    */
   deniedDigestRows(i: { from: Date; to: Date }): Promise<DeniedDigest>;
+
+  // ---- v0.7 (plan-v0.7 §5, §6): the meter, the month, the budget queue, leases (V7-1) ----
+  /**
+   * Fixes the run's meter facts at its start (`runs.meter_mode`, `start_class`, `budget_usd`,
+   * `call_cap`). Set once: the same values again are a no-op; others throw `StoreConflictError`
+   * (inv-67: a model-map change mid-run changes no running rule).
+   */
+  setRunMeter(runId: string, m: RunMeter): Promise<void>;
+  /**
+   * Inserts one call (insert-only: a trigger refuses UPDATE and DELETE) and, when it has a run,
+   * adds its dollars to `runs.spend_usd` and one to `runs.calls`, in one transaction. A second
+   * `(stepId, seq)` changes nothing and returns `added: false` (a replayed record counts once).
+   * Refuses negative counts or micros (`StoreInputError`). Caps read these rows, never traces.
+   */
+  addCall(c: NewModelCall): Promise<{ added: boolean }>;
+  /**
+   * The stored calls and dollars of a run (`runs.calls`, `spend_usd`) or of a run-less step
+   * (triage: summed from `model_calls`), for the meter's `admit`.
+   */
+  spendOf(of: { runId: string } | { stepId: string }): Promise<{ calls: number; micros: bigint }>;
+  /** Count mode: adds harness-reported dollars to `runs.reported_usd` (evidence; never `spend_usd`). */
+  addReportedUsd(runId: string, micros: bigint): Promise<void>;
+  /** The month's and day's sums for `at` (UTC), triage included (3.3). */
+  monthSpend(at: Date): Promise<MonthSpend>;
+  /**
+   * Records a notice as sent (`budget_notices (period, kind)`; `period` `YYYY-MM-01`, or the day
+   * for `day`) and writes `budget.notice {kind}`. True only for the caller that inserted it, so two
+   * callers never both send one (inv-60).
+   */
+  putNotice(n: { period: string; kind: BudgetNoticeKind; actor: Actor }): Promise<boolean>;
+  /**
+   * Puts a `queued` run in the budget queue (`runs.budget_queued_at = now()`, set once while
+   * queued) and writes `run.budget_queued {startClass}`; or, with `held: false`, takes it out
+   * (a resume). Refuses a run that is not `queued` (`StoreConflictError('state')`).
+   */
+  setBudgetHold(runId: string, h: { held: boolean; startClass: StartClass; actor: Actor }): Promise<void>;
+  /** Runs in the budget queue, any order (the caller sorts with `resumeOrder`). */
+  budgetQueued(): Promise<BudgetQueuedRun[]>;
+  /**
+   * Cancels every budget-queued run held since before `olderThan` (14 days, `BUDGET_QUEUE_DAYS`)
+   * with reason `budget`, moving its item too, each with its `run.transition` row. Returns them.
+   */
+  expireBudgetQueued(i: { olderThan: Date; actor: Actor }): Promise<string[]>;
+  /** Records a lease issued (or renewed) and writes `credential.issued {name, host}`; names only. */
+  issueLease(l: { runId: string | null; stepId: string; name: string; host: string }): Promise<CredentialLease>;
+  /** Ends every open lease of the step and writes `credential.ended` for each. Idempotent. */
+  endLeases(stepId: string): Promise<number>;
 
   // ---- run log ----
   /** v0.4: takes `EXPORT_LOCK` shared for its transaction before the insert (3.1 step 2). */

@@ -33,6 +33,7 @@
     "@asf/pack-core": "workspace:*",
     "@asf/proxy": "workspace:*",
     "@asf/raise": "workspace:*",
+    "@asf/route-key": "workspace:*",
     "@asf/sandbox-e2b": "workspace:*",
     "@asf/sandbox-poc": "workspace:*",
     "@asf/seams": "workspace:*",

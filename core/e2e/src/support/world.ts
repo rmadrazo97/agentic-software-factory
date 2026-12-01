@@ -366,7 +366,7 @@ export class World {
         forge: this.forge,
         sandbox: seat.sandbox,
         harness: this.harness,
-        route: fakeSeatRoute,
+        routes: { seat: fakeSeatRoute },
         telemetry: otlp.telemetry,
         clock: this.clock,
         hostEnv: o.hostEnv ?? this.opts.hostEnv ?? { PATH: '/usr/bin:/bin', HOME: this.home },

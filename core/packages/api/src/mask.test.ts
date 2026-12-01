@@ -12,6 +12,12 @@ const MASKED: [rule: string, input: string, output: string][] = [
   ['card-number', 'card 4111-1111-1111-1111', 'card [card]'],
   ['card-number', '5500005555555559', '[card]'],
   ['anthropic-key', 'key sk-ant-api03-AbCdEf_123-xyz', 'key [anthropic-key]'],
+  // Built by concatenation so no fixture looks like a secret to a scanner (plan-v0.7 inv-63).
+  [
+    'openrouter-key',
+    `key ${['sk', 'or', 'v1', '0123456789abcdef'.repeat(4)].join('-')} end`,
+    'key [openrouter-key] end',
+  ],
   ['github-token', 'ghp_0123456789abcdefghijABCDEFGHIJ012345', '[github-token]'],
   ['github-token', 'x ghs_0123456789abcdefghij0123 y', 'x [github-token] y'],
   ['github-token', 'github_pat_11ABCDEFG0123456789_abcdefghijklmnop', '[github-token]'],

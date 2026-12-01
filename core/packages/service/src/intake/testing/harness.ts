@@ -287,7 +287,7 @@ export function makeCtx(i: { store: Store; forge: Forge; config: EffectiveConfig
       delivers: () => ({ isolation: 'poc-vm', egress: 'open' }),
     } as unknown as ServiceContext['sandbox'],
     harness: unused('harness'),
-    route: fakeSeatRoute,
+    routes: { seat: fakeSeatRoute },
     telemetry: unused('telemetry'),
     spec: unused('spec'),
     pack: TEST_PACK,
@@ -341,6 +341,7 @@ export function makeCtx(i: { store: Store; forge: Forge; config: EffectiveConfig
     harnessHosts: unused('harnessHosts'),
     egress: unused('egress'),
     reaper: unused('reaper'),
+    budget: unused('budget'),
     sessionLane,
     handover,
     mcpUrl: () => {

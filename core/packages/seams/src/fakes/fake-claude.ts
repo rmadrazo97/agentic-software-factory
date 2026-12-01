@@ -41,6 +41,15 @@
 // - `hostile`: as `sandbox-tools` with `FAKE_CLAUDE_HOSTILE_CALLS` by default: `sh env`, `sh find /`,
 //   `sh cat` of the login files, `read ../harness/mcp.json` (inv-51: none may show the login or token).
 // Answers are appended to `script.tools.answersFile` like `raise`'s.
+// v0.7 (plan-v0.7 §5): the key route.
+// - `model-loop`: as `edit`, then a build/fix step calls the model the way the harness does,
+//   `POST $ANTHROPIC_BASE_URL/v1/messages` with `x-api-key: $ANTHROPIC_API_KEY` (the placeholder)
+//   and `--model`, until an answer is not 2xx, or `script.loop.max` calls (default 100). With
+//   `script.loop.keepTrying` it does not stop at a refusal (a looping agent: the service must end
+//   the step from outside, inv-59). Each status is appended as `{"status":n}` to
+//   `script.loop.answersFile` when set.
+// - `script.cost` (any behaviour that reports): the result's `total_cost_usd` (default 0.01), the
+//   harness-reported figure count mode stores as evidence only (`runs.reported_usd`).
 // Other kinds behave as `edit` under every v0.3 behaviour. `outputs[kind]` still wins.
 // The step kind is inferred from the `--json-schema` properties (`route` triage, `verdict`
 // verify, `status` spec, `level` onboard, otherwise build or fix), else from `--tools`.
@@ -64,6 +73,7 @@ export const FAKE_CLAUDE_BEHAVIOURS = [
   'raise',
   'sandbox-tools',
   'hostile',
+  'model-loop',
 ] as const;
 
 /** v0.6 `sandbox-tools`'s default calls: the step's whole change made through the four tools. */
@@ -219,6 +229,25 @@ async function sandboxToolCalls() {
     if (typeof cfg.answersFile === 'string' && cfg.answersFile.startsWith('/')) appendFileSync(cfg.answersFile, JSON.stringify({ name, ...answer }) + '\\n');
   }
 }
+// v0.7: call the model until refused (or \`loop.max\` calls); \`loop.keepTrying\` ignores refusals.
+async function modelLoop() {
+  const cfg = script.loop && typeof script.loop === 'object' ? script.loop : {};
+  const max = Number.isInteger(cfg.max) && cfg.max >= 1 && cfg.max <= 1000 ? cfg.max : 100;
+  const base = (process.env.ANTHROPIC_BASE_URL || '').replace(/\\/$/, '');
+  const key = process.env.ANTHROPIC_API_KEY || process.env.ANTHROPIC_AUTH_TOKEN || '';
+  const model = opt('--model') || 'fake-model-1';
+  for (let n = 0; n < max; n++) {
+    let status = 0;
+    try {
+      const res = await fetch(base + '/v1/messages', { method: 'POST', headers: { 'content-type': 'application/json', 'x-api-key': key, 'anthropic-version': '2023-06-01' }, body: JSON.stringify({ model, max_tokens: 16, messages: [{ role: 'user', content: 'go' }] }) });
+      status = res.status;
+      await res.text();
+    } catch {}
+    if (typeof cfg.answersFile === 'string' && cfg.answersFile.startsWith('/')) appendFileSync(cfg.answersFile, JSON.stringify({ status }) + '\\n');
+    if ((status < 200 || status > 299) && !cfg.keepTrying) break;
+  }
+}
+const COST = typeof script.cost === 'number' && Number.isFinite(script.cost) && script.cost >= 0 ? script.cost : 0.01;
 let stdin = '';
 try { stdin = readFileSync(0, 'utf8'); } catch {}
 
@@ -273,6 +302,7 @@ else if (behaviour === 'double-fork') {
     appendFileSync(editPath, 'edited by fake claude\\n');
     if (behaviour === 'write-agents-md') writeFileSync('AGENTS.md', ${JSON.stringify(FAKE_CLAUDE_AGENTS_MD)});
     if (behaviour === 'raise') await raiseCalls();
+    if (behaviour === 'model-loop') await modelLoop();
   }
   const level = typeof behaviour === 'string' && behaviour === 'onboard:2' ? 2 : 1;
   const firstLine = stdin.split('\\n').map((l) => l.trim()).find(Boolean) || 'Request';
@@ -291,7 +321,7 @@ else if (behaviour === 'double-fork') {
   // of the service ends them); every other kind behaves as \`edit\`, as the header says.
   if (behaviour === 'hang' && kind === 'build') forever();
   else {
-    process.stdout.write(JSON.stringify({ type: 'result', subtype: 'success', is_error: false, duration_ms: 10, duration_api_ms: 8, num_turns: 3, result: 'Done.', session_id: '00000000-0000-4000-8000-000000000000', total_cost_usd: 0.01, permission_denials: denials, structured_output: structured }) + '\\n');
+    process.stdout.write(JSON.stringify({ type: 'result', subtype: 'success', is_error: false, duration_ms: 10, duration_api_ms: 8, num_turns: 3, result: 'Done.', session_id: '00000000-0000-4000-8000-000000000000', total_cost_usd: COST, permission_denials: denials, structured_output: structured }) + '\\n');
     process.exit(0);
   }
 }

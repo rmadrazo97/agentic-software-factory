@@ -36,6 +36,8 @@ export const MASK_RULES: readonly MaskRule[] = [
   },
   { name: 'pem-unterminated', pattern: /-----BEGIN [A-Z0-9 ]{1,40}-----[\s\S]*$/g, replace: '[pem]' },
   { name: 'anthropic-key', pattern: /sk-ant-[A-Za-z0-9_-]{8,}/g, replace: '[anthropic-key]' },
+  // v0.7 (request ahead-v07-openrouter §3; inv-62): a bare OpenRouter key, wherever it appears.
+  { name: 'openrouter-key', pattern: /sk-or-v1-[A-Za-z0-9]{8,}/g, replace: '[openrouter-key]' },
   {
     name: 'github-token',
     pattern: /\b(?:gh[pousr]_[A-Za-z0-9]{20,255}|github_pat_[A-Za-z0-9_]{20,255})/g,

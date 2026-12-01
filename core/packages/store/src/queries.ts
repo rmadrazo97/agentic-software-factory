@@ -3,6 +3,7 @@ import * as briefs from './briefs.js';
 import type { Db } from './db.js';
 import * as fullLine from './full-line.js';
 import * as items from './items.js';
+import { keyRouteQueries } from './key-route.js';
 import * as log from './log.js';
 import * as observation from './observation.js';
 import * as raise from './raise.js';
@@ -107,6 +108,9 @@ export function bindQueries(db: Db): StoreQueries {
     addDenials: (runId, rows, actor) => sandbox.addDenials(db, runId, rows, actor),
     liveSteps: () => sandbox.liveSteps(db),
     deniedDigestRows: (i) => sandbox.deniedDigestRows(db, i),
+
+    // v0.7 (plan-v0.7 §5, §6): placeholders until V7-1.
+    ...keyRouteQueries(db),
 
     appendLog: (entry) => log.appendLog(db, entry),
     listLog: (f) => log.listLog(db, f),

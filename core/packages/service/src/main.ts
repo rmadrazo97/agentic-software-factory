@@ -47,6 +47,7 @@ import {
 } from './config.js';
 import {
   type Module,
+  notWiredBudget,
   notWiredSandboxParts,
   type PackSource,
   type RunningService,
@@ -344,7 +345,9 @@ export async function startService(
       forge: adapters.forge,
       sandbox: adapters.sandbox,
       harness: adapters.harness,
-      route: adapters.route,
+      routes: adapters.routes,
+      // v0.7: the budget V7-5 builds; until wired, fail closed on key routes, unchanged on seat.
+      budget: adapters.budget ?? notWiredBudget(),
       telemetry,
       spec,
       // v0.3 §3.5: the applied version's locked pack; before any applies, the built-in pack serves

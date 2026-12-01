@@ -12,6 +12,7 @@ export {
   harnessSeatContract,
   loadClaudeFixtures,
 } from './harness.js';
+export { type KeyRouteContractEnv, keyRouteContract } from './key-route.js';
 export {
   type ContractUpstreams,
   exchange,

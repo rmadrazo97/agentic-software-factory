@@ -144,8 +144,12 @@ describe.skipIf(!baseUrl)('initial migration', () => {
       expect(tables.rows.map((r) => r.table_name)).toEqual([
         'app_checks',
         'briefs',
+        // v0.7 (plan-v0.7 §6): the three tables of the key route.
+        'budget_notices',
+        'credential_leases',
         'egress_denials',
         'factory_state',
+        'model_calls',
         // v0.4 (plan-v0.4 §6) and v0.5 (plan-v0.5 §6): the two tables added since v0.1.
         'person_ids',
         'pgmigrations',

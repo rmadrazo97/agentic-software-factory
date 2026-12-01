@@ -123,6 +123,33 @@ export function rawRequest(
   });
 }
 
+/** v0.7: the model path the HTTP upstream answers as a Messages API (`proxyContract`'s model group). */
+export const CONTRACT_MESSAGES_PATH = '/v1/messages';
+/** The usage every contract Messages answer reports. */
+export const CONTRACT_USAGE = { input: 100, output: 50, cacheRead: 0, cacheWrite: 0 } as const;
+
+function contractMessagesAnswer(requestBody: string): string {
+  let model = 'unknown';
+  try {
+    const b: unknown = JSON.parse(requestBody);
+    if (typeof b === 'object' && b !== null && typeof (b as { model?: unknown }).model === 'string') {
+      model = (b as { model: string }).model;
+    }
+  } catch {}
+  return JSON.stringify({
+    type: 'message',
+    role: 'assistant',
+    model,
+    content: [{ type: 'text', text: 'ok' }],
+    usage: {
+      input_tokens: CONTRACT_USAGE.input,
+      output_tokens: CONTRACT_USAGE.output,
+      cache_read_input_tokens: CONTRACT_USAGE.cacheRead,
+      cache_creation_input_tokens: CONTRACT_USAGE.cacheWrite,
+    },
+  });
+}
+
 /** A request an upstream received. */
 export interface SeenRequest {
   method: string;
@@ -135,7 +162,10 @@ export interface SeenRequest {
 export interface ContractUpstreams {
   /** Replies `echo:<data>` to whatever it gets (a tunnel's far end). */
   echo: HostPort;
-  /** Records every request in `seen` and answers `200 ok <method> <url>` (a read host's far end). */
+  /**
+   * Records every request in `seen` and answers `200 ok <method> <url>` (a read host's far end);
+   * v0.7: a `POST` to `CONTRACT_MESSAGES_PATH` gets a Messages JSON answer naming the asked model.
+   */
   http: HostPort & { seen: SeenRequest[] };
   close(): Promise<void>;
 }
@@ -153,6 +183,11 @@ export async function startUpstreams(): Promise<ContractUpstreams> {
     });
     req.on('end', () => {
       seen.push({ method: req.method ?? '', url: req.url ?? '', headers: req.headers, body });
+      // v0.7: the model host's far end answers a Messages call with the asked model and usage.
+      if (req.method === 'POST' && (req.url ?? '').split('?')[0] === CONTRACT_MESSAGES_PATH) {
+        res.writeHead(200, { 'content-type': 'application/json' }).end(contractMessagesAnswer(body));
+        return;
+      }
       res.writeHead(200, { 'content-type': 'text/plain' }).end(`ok ${req.method} ${req.url}`);
     });
   });

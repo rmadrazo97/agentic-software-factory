@@ -50,6 +50,13 @@ export interface FakeClaudeScript {
    * file the answers are appended to, one JSON line each. See `fake-claude.ts`.
    */
   tools?: { calls?: { name: string; arguments: Record<string, unknown> }[]; answersFile?: string };
+  /** v0.7: the result's `total_cost_usd` (default 0.01): the harness-reported figure. */
+  cost?: number;
+  /**
+   * v0.7, behaviour `model-loop`: at most `max` model calls (default 100); `keepTrying` keeps
+   * calling after a refusal; each status appended to `answersFile` (absolute) as one JSON line.
+   */
+  loop?: { max?: number; keepTrying?: boolean; answersFile?: string };
 }
 
 export interface FakeHarnessOptions {

@@ -40,6 +40,17 @@ export const RUN_REASONS = [
    * ran out (until then a proxy loss requeues the run).
    */
   'proxy-lost',
+  /**
+   * v0.7 (plan-v0.7 3.3): a run that waited in the budget queue (`runs.budget_queued_at`) for
+   * `BUDGET_QUEUE_DAYS` is cancelled into the digest with this reason. A run is never `failed`
+   * for budget: a cap refusal mid-run is `limit` (v0.1).
+   */
+  'budget',
+  /**
+   * v0.7 (plan-v0.7 3.6 step 3): a queued or waiting run whose row names a route the applied
+   * model map no longer selects (from V7-11: `seat`) is cancelled with this reason, never started.
+   */
+  'route-changed',
 ] as const;
 export type RunReason = (typeof RUN_REASONS)[number];
 
@@ -140,13 +151,107 @@ export type Lane = (typeof LANES)[number];
 export const RUN_TRIGGERS = ['request', 'retry'] as const;
 export type RunTrigger = (typeof RUN_TRIGGERS)[number];
 
-/** The model route. `seat` is the only one in v0.1 (decision 47). */
-export const MODEL_ROUTES = ['seat'] as const;
+/**
+ * The model routes. `seat` (v0.1, decision 47's exception) until V7-11 removes it (plan-v0.7 3.6);
+ * v0.7 adds the two key routes. A run's route is fixed at its start (inv-67).
+ */
+export const MODEL_ROUTES = ['seat', 'anthropic-api', 'openrouter'] as const;
 export type ModelRouteName = (typeof MODEL_ROUTES)[number];
+
+/** v0.7: the routes that run on a per-token key held only at the run's proxy (plan-v0.7 3.1). */
+export const KEY_ROUTES = ['anthropic-api', 'openrouter'] as const;
+export type KeyRouteName = (typeof KEY_ROUTES)[number];
+
+export function isKeyRoute(r: string): r is KeyRouteName {
+  return (KEY_ROUTES as readonly string[]).includes(r);
+}
+
+/** v0.7 (plan-v0.7 §5 `config.ts`): `models.provider` and `models.plan` of the model map. */
+export const MODEL_PROVIDERS = ['anthropic', 'openrouter'] as const;
+export type ModelProvider = (typeof MODEL_PROVIDERS)[number];
+export const MODEL_PLANS = ['api', 'seat'] as const;
+export type ModelPlan = (typeof MODEL_PLANS)[number];
+
+/**
+ * The route a model map selects (plan-v0.7 3.1): `anthropic` + `api` → `anthropic-api`;
+ * `openrouter` + `api` → `openrouter`; `anthropic` + `seat` → `seat` while `seat` is in
+ * `MODEL_ROUTES` (until V7-11). Any other pair, or a route no longer listed, is null: `validate`
+ * and service start refuse it (V7-2's `route-seat-removed` keys on this).
+ */
+export function routeOf(provider: string, plan: string): ModelRouteName | null {
+  const r =
+    provider === 'anthropic' && plan === 'api'
+      ? 'anthropic-api'
+      : provider === 'openrouter' && plan === 'api'
+        ? 'openrouter'
+        : provider === 'anthropic' && plan === 'seat'
+          ? 'seat'
+          : null;
+  return r !== null && (MODEL_ROUTES as readonly string[]).includes(r) ? r : null;
+}
 
 /** `runs.spend_note`: what a run's model use costs, by route (§8). Seat use is not metered. */
 export const SPEND_NOTES = ['seat, uncounted'] as const;
 export type SpendNote = (typeof SPEND_NOTES)[number];
+
+// ---- v0.7 (plan-v0.7 3.2 to 3.4, §5): metering and the month ----
+
+/**
+ * How a key route's calls are metered (plan-v0.7 3.2). `count` (default): the proxy reads no body;
+ * the call cap (`2 × maxTurns`) is the stop and call rows hold no dollars. `usage` (per provider,
+ * after spike T-1, `DeployConfig.meter.usage`): the proxy reads `usage` and the service prices
+ * each call once. A `seat` run has none (`runs.meter_mode` null).
+ */
+export const METER_MODES = ['count', 'usage'] as const;
+export type MeterMode = (typeof METER_MODES)[number];
+
+/**
+ * A run start's class (plan-v0.7 3.3, ours), derived by the service, never by a run:
+ * `person-accepted` (a level-holder accepted the brief, or the triage of a level-holder's own
+ * request), `alert` (that trigger), `background` (everything else). From 80% of the month only the
+ * first two start.
+ */
+export const START_CLASSES = ['person-accepted', 'alert', 'background'] as const;
+export type StartClass = (typeof START_CLASSES)[number];
+
+/**
+ * Why the meter or a key route refused a model call (`model.refused {reason}`). `run-cap`: the
+ * run's stored dollars reached `maxBudgetUsd` (usage mode); `call-cap`: its calls reached the call
+ * cap (count mode); `open-calls`: `MAX_OPEN_CALLS` are open (429; the harness may wait); `drift`:
+ * the answer came from another model or provider, or the request asked for a fallback; `key-form`:
+ * the key is not the API-key form. `price-modifier` (request ahead-v07-anthropic §2): a request
+ * asks for a billed premium no price row holds (fast mode, a pinned geography); decision 42 keeps
+ * every multiplier out of `prices`, so it is refused rather than under-counted.
+ */
+export const MODEL_REFUSALS = ['run-cap', 'call-cap', 'open-calls', 'drift', 'key-form', 'price-modifier'] as const;
+export type ModelRefusal = (typeof MODEL_REFUSALS)[number];
+
+/** At most this many model calls of one step are open at once (plan-v0.7 3.2): the overshoot bound. */
+export const MAX_OPEN_CALLS = 4;
+
+/**
+ * What a model answer means for the run (plan-v0.7 3.1 "Errors, never retried elsewhere";
+ * `KeyRoute.classifyAnswer`). `ok`: 2xx. `budget`: the provider's spend limit or credit refused it;
+ * the run queues with reason `budget`. `auth`: the key was refused (401); the run queues. `queue`:
+ * 403 or 404 (OpenRouter also 503: no provider meets the pin); the run queues. `retryable`: a rate
+ * limit or overload; the harness may retry the same pinned call. `refused`: any other 4xx. The
+ * proxy never retries a call elsewhere (security 6).
+ */
+export const ANSWER_CLASSES = ['ok', 'budget', 'auth', 'queue', 'retryable', 'refused'] as const;
+export type AnswerClass = (typeof ANSWER_CLASSES)[number];
+
+/** `budget.notice {kind}` and `budget_notices.kind`: a day over its share, 80% and 100% of the month. */
+export const BUDGET_NOTICE_KINDS = ['day', 'p80', 'p100'] as const;
+export type BudgetNoticeKind = (typeof BUDGET_NOTICE_KINDS)[number];
+
+/** Budget-queued runs are cancelled (`budget`) into the digest after this many days (plan-v0.7 3.3). */
+export const BUDGET_QUEUE_DAYS = 14;
+
+/** A provider limit and tier check (`DeployConfig.modelAccount.checkedOn`) older than this is a "Needs you" line (3.4, ours). */
+export const PROVIDER_CHECK_MAX_DAYS = 35;
+
+/** A credential lease ends at step end or after this long; the service renews it up to the run's timeout (3.1). */
+export const CREDENTIAL_LEASE_MS = 60 * 60 * 1000;
 
 /** §8 expiry (runtime 8): an unaccepted draft brief and a run waiting on review, in days. */
 export const DRAFT_BRIEF_EXPIRY_DAYS = 14;

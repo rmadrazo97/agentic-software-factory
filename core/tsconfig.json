@@ -38,6 +38,9 @@
       "path": "./packages/sandbox-e2b"
     },
     {
+      "path": "./packages/route-key"
+    },
+    {
       "path": "./packages/harness-claude"
     },
     {

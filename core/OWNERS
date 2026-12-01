@@ -70,6 +70,12 @@ packages/proxy/src/not-built.ts                 V6-5    full
 packages/proxy/src/contract.test.ts             V6-5    full
 packages/proxy/src/index.ts                     V6-5    full
 packages/seat-box/**                            V6-6    full
+# v0.7 (plan-v0.7 §8): the key routes (route-anthropic and route-openrouter, built ahead, merged
+# into route-key by V7-0) and the service's budget module.
+packages/route-key/package.json                 WP-0a   full
+packages/route-key/tsconfig.json                WP-0a   full
+packages/route-key/**                           V7-3    full
+packages/service/src/budget/**                  V7-5    full
 packages/service/src/egress/**                  V6-8    full
 packages/service/src/reaper/**                  V6-9    full
 Dockerfile                                      V6-11   full

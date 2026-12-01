@@ -44,6 +44,7 @@ import {
   ProxyRefused,
   proxyEnvFor,
   type Refusal,
+  type RoutePrep,
   readTar,
   SandboxError,
   type SandboxHandle,
@@ -303,7 +304,12 @@ export class Executor implements StepExecutor {
       if (refusals.length > 0) throw new StartRefused('preflight', ruleCodes(refusals.map((r) => r.rule)));
       stop();
 
-      const route = await ctx.route.prepare({ runId: i.runId ?? step.id });
+      // v0.7 (V7-0): the run's own route (fixed at its start, inv-67); triage and session reviews
+      // use `seat` until V7-6 gives them the model map's route. A key route is refused here until
+      // V7-6 builds its model rule, lease and meter binding (fail closed).
+      const modelRoute = ctx.routes[run?.route ?? 'seat'];
+      if (modelRoute?.name !== 'seat') throw new SandboxStartRefused('sandbox-refused', ['route-not-wired'], 'sandbox');
+      const route = await modelRoute.prepare({ runId: i.runId ?? step.id, modelId });
       // 3.4: the harness runs where the route says; a host that is not wired fails closed.
       const host = ctx.harnessHosts[route.harnessHost];
       if (!host || host.name !== route.harnessHost)
@@ -477,12 +483,7 @@ export class Executor implements StepExecutor {
    * `preflight`, anything else `proxy-refused` (`sandbox`). A plan with an inject rule is refused here too:
    * injection is off (`INJECTION_MODE`, inv-54), whatever the module returned.
    */
-  private egressPlan(
-    runId: string,
-    config: EffectiveConfig,
-    route: Awaited<ReturnType<ServiceContext['route']['prepare']>>,
-    repos: RepoFacts[],
-  ): EgressPlan {
+  private egressPlan(runId: string, config: EffectiveConfig, route: RoutePrep, repos: RepoFacts[]): EgressPlan {
     const ctx = this.ctx();
     const planned = ctx.egress.plan({
       runId,

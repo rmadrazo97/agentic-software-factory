@@ -13,12 +13,14 @@ import type {
   ItemRoute,
   ItemState,
   Lane,
+  MeterMode,
   ModelRouteName,
   RunReason,
   RunState,
   RunTextKind,
   RunTrigger,
   SpendNote,
+  StartClass,
   StepState,
   Tier,
   WaitKind,
@@ -122,8 +124,11 @@ export interface Run {
   waitKind: WaitKind | null;
   reason: RunReason | null;
   route: ModelRouteName;
-  /** `seat, uncounted` on route seat. */
-  spendNote: SpendNote;
+  /**
+   * `seat, uncounted` on route seat; null on a key route (v0.7: the column stays, unread; the spend
+   * fields below replace it, plan-v0.7 §5).
+   */
+  spendNote: SpendNote | null;
   /** `poc-vm` in v0.1 (decision 55). */
   isolationDelivered: string;
   /** `open` in v0.1 (decision 55). */
@@ -178,6 +183,29 @@ export interface Run {
   containment?: Containment | null;
   /** v0.6 §6: requests the run's proxy denied (`runs.egress_denied`). Absent: read as 0. */
   egressDenied?: number;
+  /**
+   * v0.7 §6 (plan-v0.7 3.2, 3.3): fixed at the run's start (`setRunMeter`), null before it and on
+   * `seat`. `meterMode` how calls are metered; `startClass` the class the service derived;
+   * `budgetUsd` the run's `maxBudgetUsd`; `callCap` count mode's `2 × maxTurns`. Absent: a record
+   * built before v0.7 (read as null).
+   */
+  meterMode?: MeterMode | null;
+  startClass?: StartClass | null;
+  budgetUsd?: number | null;
+  callCap?: number | null;
+  /**
+   * v0.7: the stored sum of the run's priced calls (`runs.spend_usd`, only grows; inv-58) and its
+   * admitted-and-recorded calls (`runs.calls`). Absent: read as 0.
+   */
+  spendUsd?: number;
+  calls?: number;
+  /**
+   * v0.7 (count mode): the harness-reported dollars, evidence from inside the sandbox
+   * (`runs.reported_usd`); never part of `spendUsd`. Null when none was reported.
+   */
+  reportedUsd?: number | null;
+  /** v0.7 (3.3): when `mayStart` held the queued run for the month; null when not budget-queued. */
+  budgetQueuedAt?: Date | null;
 }
 
 /**
@@ -265,7 +293,8 @@ export interface NewRun {
   agent: string;
   trigger: RunTrigger;
   route: ModelRouteName;
-  spendNote: SpendNote;
+  /** `seat, uncounted` on `seat`; null on a key route (v0.7). */
+  spendNote: SpendNote | null;
   isolationDelivered: string;
   egressDelivered: string;
   harnessType: string;
@@ -287,4 +316,77 @@ export interface StepEnd {
   permissionDenials: number;
   errorCode: HarnessErrorCode | null;
   wallMs: number;
+}
+
+// ---- v0.7 (plan-v0.7 §5, §6): model calls, the month, leases ----
+
+/**
+ * One model call as the meter stores it (`model_calls`, insert-only; inv-58). Keyed by
+ * `(stepId, seq)`: `seq` comes from `Meter.admit`, so a replayed record counts once. `runId` null:
+ * triage. `micros` the price in micro-dollars, computed once with the row in force (`priceRef`:
+ * `<model-map commit>:<model>`), never recomputed; `priced` false in count mode and for a lost
+ * count. `drift` the proxy ended the call because the answer came from another model or provider.
+ */
+export interface NewModelCall {
+  runId: string | null;
+  stepId: string;
+  seq: number;
+  model: string | null;
+  provider: string | null;
+  status: number;
+  input: number | null;
+  output: number | null;
+  cacheRead: number | null;
+  cacheWrite: number | null;
+  micros: bigint;
+  priced: boolean;
+  priceRef: string;
+  drift: boolean;
+}
+
+export interface ModelCall extends NewModelCall {
+  at: Date;
+}
+
+/** `setRunMeter`'s input: fixed once at the run's start (inv-67). */
+export interface RunMeter {
+  meterMode: MeterMode;
+  startClass: StartClass;
+  /** `limits.maxBudgetUsd`; null in count mode only if none is configured (a key route needs it, V7-5). */
+  budgetUsd: number | null;
+  /** `2 × maxTurns` in count mode; null in usage mode. */
+  callCap: number | null;
+}
+
+/**
+ * The month's sums (3.3), UTC calendar month of `at`, triage included, in micro-dollars: `micros`
+ * from `model_calls.usd` (usage mode), `reportedMicros` from `runs.reported_usd` (count mode:
+ * "reported, not counted"), and `dayMicros` the UTC day of `at` from `model_calls`.
+ */
+export interface MonthSpend {
+  micros: bigint;
+  reportedMicros: bigint;
+  dayMicros: bigint;
+}
+
+/** A run waiting in the budget queue (3.3), for `resumeOrder` and the 14-day expiry. */
+export interface BudgetQueuedRun {
+  runId: string;
+  workItemId: string;
+  startClass: StartClass;
+  /** When a level-holder accepted the brief; null when nobody did. */
+  acceptedAt: Date | null;
+  queuedAt: Date;
+}
+
+/** One credential lease (`credential_leases`): names only, never a value (identity 7, 9). */
+export interface CredentialLease {
+  id: string;
+  runId: string | null;
+  stepId: string;
+  /** The SDS secret name. */
+  name: string;
+  host: string;
+  issuedAt: Date;
+  endedAt: Date | null;
 }

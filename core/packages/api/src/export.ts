@@ -106,11 +106,11 @@ export const TAMPER_SIGNALS = ['proxy_stopped', 'orphan', 'webhook_signature'] a
 /** `isolation.unavailable`'s `requested` and `available`: an isolation level, `poc-vm` (decision 55) or `none`. */
 export const ISOLATION_CODES = ['vm', 'gvisor', 'container', 'poc-vm', 'none'] as const;
 /**
- * `credential.issued`'s `class`: empty until the rung that writes the event (v0.6) lists its
- * values. Empty means every value is dropped and counted. `raise.cap_hit`'s `cap` is
+ * `credential.issued`'s `class`. v0.7 writes the event for the key route's key only
+ * (`model-key`); any other value is dropped and counted. `raise.cap_hit`'s `cap` is
  * `RAISE_CAPS` (`raise.ts`) from v0.5.
  */
-export const CREDENTIAL_CLASSES = [] as const satisfies readonly string[];
+export const CREDENTIAL_CLASSES = ['model-key'] as const satisfies readonly string[];
 
 /**
  * Security events (telemetry "Security events"), their observation type and level. `level` is
@@ -209,6 +209,8 @@ export const OBSERVATION_METADATA_CLASSES = {
   turns: COUNT_CLASS,
   source: oneOf(['harness-result', 'proxy']),
   trust: oneOf(['evidence', 'truth']),
+  /** v0.7: a generation's dollars were priced from proxy-read counts (false: count mode or a lost count). */
+  priced: BOOL_CLASS,
   ...EXTRA_CLASSES,
 } as const satisfies Record<string, ValueClass>;
 
@@ -529,6 +531,20 @@ export const EXPORT_MAP = {
     decision: 'column',
     extras: { signal: { value: 'proxy_stopped' } },
   },
+  // v0.7 §5: an issued lease leaves as `credential.issued` (class and host; the SDS name is a
+  // lower-case reference, not a variable name, so it is not sent). The rest stay in the run log
+  // until V7-9 maps them; a priced call leaves as a `generation` (GenAttrs.priced).
+  'credential.issued': {
+    span: 'event',
+    event: 'credential.issued',
+    ...EVENT_LEVELS['credential.issued'],
+    decision: 'column',
+    extras: { class: { value: 'model-key' }, host: { data: 'host' } },
+  },
+  'credential.ended': null,
+  'model.refused': null,
+  'budget.notice': null,
+  'run.budget_queued': null,
 } as const satisfies Record<LogEventName, ExportEntry>;
 
 function matches(

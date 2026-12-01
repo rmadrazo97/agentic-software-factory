@@ -6,6 +6,7 @@ import {
   ATTRIBUTE_ALLOW_LIST,
   CLAUDE_CLEAR_LIST,
   checkValue,
+  MODEL_ROUTES,
   RESOURCE_ALLOW_LIST,
   spanIdFor,
   traceIdFor,
@@ -15,22 +16,41 @@ import { ExportFailed } from '../errors.js';
 import type { CollectedSpan, OtlpCollectorView } from '../otlp-collected.js';
 import type { Clock, ModelRoute, RunAttrs, Telemetry } from '../types.js';
 
-/** A model route never hands the run a key on `seat`, and names itself. */
-export function modelRouteContract(name: string, make: () => Promise<ModelRoute>): void {
+/**
+ * A model route never hands the run a key on `seat`, and names itself. v0.7: a key route also
+ * prepares a run (its `modelId` is the route's concrete model) with the harness in the microVM, a
+ * rule for the proxy and no seat host; `keyRouteContract` checks the rest.
+ */
+export function modelRouteContract(
+  name: string,
+  make: () => Promise<ModelRoute>,
+  opts: { modelId?: string } = {},
+): void {
   describe(`modelRouteContract: ${name}`, () => {
     it('prepares a run', async () => {
       const route = await make();
       expect(route.name).toMatch(/^[a-z0-9-]+$/);
-      const p = await route.prepare({ runId: '3f2b8c1e-9a4d-4c3e-8f1a-2b3c4d5e6f70' });
-      for (const k of Object.keys(p.env)) expect(k).toMatch(/^[A-Z][A-Z0-9_]*$/);
-      if (route.name === 'seat') {
-        expect(route.countsSpend).toBe(false);
-        // v0.6 §5: the seat route's harness runs in the seat box; only model and login hosts
-        // pass through, and only on the seat listener (`EgressPlan.seat`).
-        expect(p.harnessHost).toBe('seat-box');
-        for (const h of p.passThroughHosts) expect(h).toMatch(/^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$/);
-        for (const v of CLAUDE_CLEAR_LIST) expect(p.env).not.toHaveProperty(v);
+      expect((MODEL_ROUTES as readonly string[]).includes(route.name)).toBe(true);
+      const runId = '3f2b8c1e-9a4d-4c3e-8f1a-2b3c4d5e6f70';
+      if (route.name !== 'seat') {
+        expect(route.countsSpend).toBe(true);
+        expect(opts.modelId, 'a key route needs the modelId option').toBeTypeOf('string');
+        const p = await route.prepare({ runId, modelId: opts.modelId ?? '' });
+        for (const k of Object.keys(p.env)) expect(k).toMatch(/^[A-Z][A-Z0-9_]*$/);
+        expect(p.harnessHost).toBe('sandbox');
+        expect(p.passThroughHosts).toEqual([]);
+        expect(p.model.models).toContain(opts.modelId);
+        return;
       }
+      const p = await route.prepare({ runId });
+      for (const k of Object.keys(p.env)) expect(k).toMatch(/^[A-Z][A-Z0-9_]*$/);
+      expect(p.model ?? null).toBeNull();
+      expect(route.countsSpend).toBe(false);
+      // v0.6 §5: the seat route's harness runs in the seat box; only model and login hosts
+      // pass through, and only on the seat listener (`EgressPlan.seat`).
+      expect(p.harnessHost).toBe('seat-box');
+      for (const h of p.passThroughHosts) expect(h).toMatch(/^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$/);
+      for (const v of CLAUDE_CLEAR_LIST) expect(p.env).not.toHaveProperty(v);
     });
   });
 }

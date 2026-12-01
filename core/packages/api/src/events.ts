@@ -17,15 +17,18 @@ import {
 import {
   AUTO_MERGE_BLOCKERS,
   AUTO_MERGE_REPORT_POINTS,
+  BUDGET_NOTICE_KINDS,
   HANDOVER_CHECKS,
   ITEM_ROUTES,
   ITEM_STATES,
   MAX_ATTEMPTS,
+  MODEL_REFUSALS,
   REAPED_KINDS,
   RUN_REASONS,
   RUN_START_FROM,
   RUN_STATES,
   RUN_TRIGGERS,
+  START_CLASSES,
   STEP_STATES,
   TIER_REASONS,
   TIERS,
@@ -33,6 +36,9 @@ import {
 } from './states.js';
 import { CHECK_STATUSES, STEP_KINDS, VERDICTS } from './steps.js';
 import { IsoWeekSchema } from './week.js';
+
+/** v0.7: an SDS secret name (`ModelRule.secretRef`, `DeployModelKey.secretRef`): never a value. */
+const SecretNameSchema = z.string().regex(/^[a-z0-9][a-z0-9-]{0,62}$/);
 
 /** The `decision` column: what the service decided at this event. */
 export const DECISIONS = ['ok', 'refused', 'failed', 'cancelled', 'info'] as const;
@@ -538,6 +544,32 @@ export const LOG_EVENTS = {
    * Exported as `tamper.signal { signal: proxy_stopped }`. Decision `failed`.
    */
   'proxy.lost': z.object({}).strict(),
+
+  // ---- v0.7 (plan-v0.7 §5): the key route and the budget. Names, hosts, codes and kinds only. ----
+
+  /**
+   * The lease writer gave the run's proxy a credential at step start, or renewed it (3.1; identity
+   * 7, 9). `name` is the SDS secret name (`ModelRule.secretRef`), `host` the bound model host;
+   * never the value. Run-less for triage. Decision `info`.
+   */
+  'credential.issued': z.object({ name: SecretNameSchema, host: DeniedHostSchema }).strict(),
+  /** The lease ended: step end, or 60 minutes with no renewal; the SDS file is gone. Decision `info`. */
+  'credential.ended': z.object({ name: SecretNameSchema, host: DeniedHostSchema }).strict(),
+  /**
+   * The meter or the route refused a model call (`MODEL_REFUSALS`). `run-cap`, `call-cap` and
+   * `drift` end the step by the kill path (3.2); `open-calls` does not. Decision `refused`.
+   */
+  'model.refused': z.object({ reason: z.enum(MODEL_REFUSALS) }).strict(),
+  /**
+   * A month or day notice was sent to every door (3.3): `day` once per UTC day, `p80` and `p100`
+   * once per UTC month (`budget_notices` keeps it to one under concurrency). Decision `info`.
+   */
+  'budget.notice': z.object({ kind: z.enum(BUDGET_NOTICE_KINDS) }).strict(),
+  /**
+   * *(ours, V7-0)* `mayStart` refused a run start for the month (3.3): the run stays `queued` in
+   * the budget queue (`runs.budget_queued_at`) with its derived class. Decision `refused`.
+   */
+  'run.budget_queued': z.object({ startClass: z.enum(START_CLASSES) }).strict(),
 } as const satisfies Record<string, z.ZodType>;
 
 export type LogEventName = keyof typeof LOG_EVENTS;

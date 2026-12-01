@@ -12,10 +12,10 @@ import { type RunnerChannel, sshChannel } from '@asf/sandbox-poc';
 import {
   type Clock,
   type Environment,
-  type ModelRoute,
   noopTelemetry,
   type Sandbox,
   type SeatListener,
+  type SeatRoute,
   systemClock,
   type Telemetry,
 } from '@asf/seams';
@@ -65,7 +65,7 @@ import * as sessionFolder from './session/index.js';
  * pass-through hosts (the seat listener's, `SEAT_PASS_THROUGH_HOSTS`) and runs the harness in the
  * seat box (candidate A).
  */
-export const SEAT_ROUTE: ModelRoute = Object.freeze({
+export const SEAT_ROUTE: SeatRoute = Object.freeze({
   name: 'seat',
   countsSpend: false,
   prepare: async () => ({ env: {}, passThroughHosts: [...SEAT_PASS_THROUGH_HOSTS], harnessHost: 'seat-box' as const }),
@@ -324,7 +324,8 @@ export async function createAdapters(config: ServiceConfig, opts: WiringOptions 
     forge,
     ...places,
     harness,
-    route: SEAT_ROUTE,
+    // v0.7: `seat` only until V7-10 wires the key routes from the model map and `deploy`.
+    routes: { seat: SEAT_ROUTE },
     telemetry: opts.telemetry ?? noopTelemetry,
     clock: systemClock,
   };

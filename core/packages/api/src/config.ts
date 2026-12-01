@@ -6,8 +6,17 @@ import type { Repo } from './ids.js';
 import { AppNameSchema, RepoSchema, ShaSchema } from './ids.js';
 import type { FactoryLock, LockedPack, PackTreeEntry } from './pack.js';
 import type { EgressLevel, IsolationLevel, PolicySpec } from './policy.js';
-import type { Tier } from './states.js';
-import { CONTAINMENT, DELIVERED_ISOLATION, EGRESS_ORDER, INJECTION_MODE, ISOLATION_ORDER, TIERS } from './states.js';
+import type { ModelPlan, ModelProvider, Tier } from './states.js';
+import {
+  CONTAINMENT,
+  DELIVERED_ISOLATION,
+  EGRESS_ORDER,
+  INJECTION_MODE,
+  ISOLATION_ORDER,
+  METER_MODES,
+  MODEL_ROUTES,
+  TIERS,
+} from './states.js';
 import type { OnboardGapCode, OnboardLevel, OnboardReport } from './steps.js';
 
 export interface EffectiveRunner {
@@ -16,6 +25,12 @@ export interface EffectiveRunner {
   model: string;
   maxTurns: number;
   timeoutMinutes: number;
+  /**
+   * v0.7 (plan-v0.7 §5, 3.2): `limits.maxBudgetUsd`, the run's dollar cap (usage mode), at most
+   * `policy.ceilings.maxBudgetUsd` (V7-2). Absent (a config built before v0.7, or a `seat` model
+   * map): no dollar cap, so a key-route run does not start (fail closed, V7-5).
+   */
+  limits?: { maxBudgetUsd: number };
 }
 
 export interface EffectiveLane {
@@ -124,7 +139,200 @@ export interface DeployConfig {
   proxy: DeployProxyConfig | null;
   /** The seat box (candidate A); absent: no `seat-box` harness host is wired. */
   seatBox?: DeploySeatBoxConfig;
+  /**
+   * v0.7 (plan-v0.7 3.1, ours until v0.8's registry): where the key route's key lives on the KVM
+   * host. Absent: no key route is wired, so no key-route run starts.
+   */
+  modelKey?: DeployModelKey;
+  /** v0.7 (3.4): the provider limit and tier a person read in the console. Absent on a key route: no start. */
+  modelAccount?: ModelAccount;
+  /**
+   * v0.7 (3.5, inv-66): `harness.version` → the binary's `sha256:<hex>` in the template. A version
+   * with no digest refuses the step. Absent: no digest, so no step on the `sandbox` host starts.
+   */
+  harness?: { digests: Record<string, string> };
+  /**
+   * v0.7 (3.2): usage mode per provider, set only after spike T-1 passed for it. Absent or false:
+   * count mode. Never a run's or a pack's choice.
+   */
+  meter?: { usage: Partial<Record<ModelProvider, boolean>> };
+  /**
+   * v0.7 (3.1; request ahead-v07-openrouter §4): route `openrouter`'s config, checked by the route
+   * itself (`openRouterRoute`). Absent: the route is off; `models.provider: openrouter` then fails
+   * service start. `model` is filled by wiring from the model map's tier slug.
+   */
+  openrouter?: OpenRouterRouteConfig;
 }
+
+// ---- v0.7 (plan-v0.7 §5): the key route, prices and the month ----
+
+/**
+ * The key's file (3.1): one file on the KVM host, mode 0600, read by the lease writer into the
+ * proxy's SDS file at step start. `secretRef` is the SDS resource name the route's `ModelRule`
+ * names (lower case; never the value). `factory credential check` prints only a pass or a refusal.
+ */
+export interface DeployModelKey {
+  file: string;
+  secretRef: string;
+}
+
+export const SecretRefSchema = z.string().regex(/^[a-z0-9][a-z0-9-]{0,62}$/);
+
+export const DeployModelKeySchema = z
+  .object({ file: z.string().min(1).max(4096).startsWith('/'), secretRef: SecretRefSchema })
+  .strict();
+
+/**
+ * What a person read in the provider console (3.4), recorded in deployment config. `checkedOn`
+ * `YYYY-MM-DD`; older than `PROVIDER_CHECK_MAX_DAYS` is a "Needs you" line. `dedicated`: nothing
+ * else spends on the key and its workspace (false refuses every start).
+ */
+export interface ModelAccount {
+  spendLimitUsd: number;
+  tierUsd: number;
+  checkedOn: string;
+  dedicated: boolean;
+}
+
+export const ModelAccountSchema = z
+  .object({
+    spendLimitUsd: z.number().finite().positive().max(10_000_000),
+    tierUsd: z.number().finite().positive().max(10_000_000),
+    checkedOn: z.iso.date(),
+    dedicated: z.boolean(),
+  })
+  .strict();
+
+/** A spike's recorded result (`core/spikes/s7/RESULTS.md`). Only `passed` turns a gated feature on. */
+export type SpikeResult = 'passed' | 'failed' | 'open';
+
+/**
+ * Route `openrouter`'s deployment config (request ahead-v07-openrouter §4). Every field required,
+ * no defaults; unknown fields are refused by the route's loader, which reports each problem. The
+ * BYOK switches and account settings live in OpenRouter's console, not in git, so this records
+ * what a person read there, and the route is off unless each reads safe and spikes OR-1 and T-1
+ * passed (plan 3.1: body reading needs T-1, the drift check OR-1).
+ */
+export interface OpenRouterRouteConfig {
+  /** Must be `true`: the route is off unless a person turned it on by pull request. */
+  enabled: true;
+  /** Spike S7 results (`core/spikes/s7/RESULTS.md`): both `passed`, or the route is off. */
+  spikes: { or1: SpikeResult; t1: SpikeResult };
+  /** The tier's concrete slug from the model map, e.g. `anthropic/claude-sonnet-5.5`. */
+  model: string;
+  /** Extra concrete slugs the harness may call (spike KR-2). May be empty; never defaulted. */
+  helperModels: string[];
+  /** The one upstream: `slug` goes in `provider.only`; `answersAs` is how an answer names it (OR-1). */
+  upstream: { slug: string; answersAs: string };
+  /** The SDS secret name the proxy injects. Never the key itself. */
+  secretRef: string;
+  /** The BYOK switches (S-488). All three must read true. */
+  byok: {
+    /** "Never use any other provider or key for this key's models" (`is_exclusive`). */
+    exclusive: boolean;
+    /** `include_byok_in_limit` on the OpenRouter key: off, the key limit counts nothing. */
+    includeInKeyLimit: boolean;
+    /** "Include BYOK spend" on the workspace budget. */
+    includeInWorkspaceBudget: boolean;
+  };
+  /** Account and workspace settings, read in the console (model access: checklist lines). */
+  account: {
+    training: 'off' | 'on';
+    promptLogging: 'off' | 'on';
+    responseCache: 'off' | 'on';
+    /** Zero-data-retention routing: either value, but stated. Sent as `provider.zdr`. */
+    zdr: boolean;
+    /** The day a person read these settings, `YYYY-MM-DD`. */
+    checkedOn: string;
+  };
+}
+
+/**
+ * The model map as the service enforces it (plan-v0.7 §5). `prices` and `monthlyBudgetUsd` are
+ * required with `plan: api` (V7-2) and ignored with `seat` (until V7-11). Which route a map selects:
+ * `routeOf(provider, plan)`.
+ */
+export interface EffectiveModels {
+  provider: ModelProvider;
+  plan: ModelPlan;
+  tiers: Record<string, string>;
+  prices?: Prices;
+  monthlyBudgetUsd?: number;
+}
+
+/**
+ * One price row (plan-v0.7 §5; cost invariants 1 and 3): the provider's list or contract price in
+ * USD per million tokens for each of the four counts, and `maxCallUsd` (call 7), the dearest single
+ * call a person expects of the model (full context in, largest output out), which prices a call
+ * that lost its count. Nothing else: no fee, markup, multiplier, discount or invoice line exists
+ * here (decision 42), and the schema is strict, so such a key fails `validate` (inv-61).
+ */
+export interface PriceRow {
+  input: number;
+  output: number;
+  cacheRead: number;
+  cacheWrite: number;
+  maxCallUsd: number;
+}
+
+/** The only keys a price row has (the no-markup rule: anything else is refused). */
+export const PRICE_ROW_KEYS = ['input', 'output', 'cacheRead', 'cacheWrite', 'maxCallUsd'] as const;
+
+/** Six decimals at most, so dollars are exact integers of micro-dollars (`numeric(12,6)`). */
+function sixDecimals(n: number): boolean {
+  return Math.abs(Math.round(n * 1_000_000) - n * 1_000_000) < 1e-6;
+}
+
+/** A positive dollar figure of at most six decimals. */
+export const UsdSchema = z
+  .number()
+  .finite()
+  .positive()
+  .max(1_000_000)
+  .refine(sixDecimals, { message: 'at most six decimal places' });
+
+export const PriceRowSchema = z.strictObject({
+  input: UsdSchema,
+  output: UsdSchema,
+  cacheRead: UsdSchema,
+  cacheWrite: UsdSchema,
+  maxCallUsd: UsdSchema,
+});
+
+/**
+ * A concrete model ID or slug that may key a price row: lower case, no alias (`-latest`, `~`), no
+ * preset (`@`), router or variant (`:`), no wildcard. Anthropic IDs (`claude-opus-5-5`) and
+ * OpenRouter slugs (`anthropic/claude-sonnet-5.5`) both fit.
+ */
+export const PriceModelIdSchema = z
+  .string()
+  .regex(/^[a-z0-9][a-z0-9._-]*(\/[a-z0-9][a-z0-9._-]*)?$/)
+  .max(128)
+  .refine((id) => !id.endsWith('-latest'), { message: 'a concrete model ID, not an alias' });
+
+/**
+ * Whether a price row's key is a concrete model of `provider` (V7-2 applies it to the model map):
+ * an Anthropic model ID (`claude-…`), or an OpenRouter `author/model` slug. So no row can be keyed
+ * by a pseudo-model such as `fee` (decision 42).
+ */
+export function priceModelFits(provider: ModelProvider, id: string): boolean {
+  if (!PriceModelIdSchema.safeParse(id).success) return false;
+  return provider === 'anthropic' ? /^claude-[a-z0-9]+(-[a-z0-9]+)*$/.test(id) : /^[a-z0-9-]+\/[a-z0-9._-]+$/.test(id);
+}
+
+/** `models.prices` for one provider: the shape of `PricesSchema` and every key `priceModelFits`. */
+export function pricesSchemaFor(provider: ModelProvider) {
+  return PricesSchema.refine((t) => Object.keys(t).every((id) => priceModelFits(provider, id)), {
+    message: `every price row names a concrete ${provider} model`,
+  });
+}
+
+/** `models.prices`: concrete model ID → row, at least one row. */
+export type Prices = Record<string, PriceRow>;
+export const PricesSchema = z
+  .record(PriceModelIdSchema, PriceRowSchema)
+  .refine((t) => Object.keys(t).length > 0, { message: 'at least one price row' })
+  .refine((t) => Object.keys(t).length <= 50, { message: 'at most 50 price rows' });
 
 /**
  * v0.5 §5: `mergeTiers.autoMerge`, read for the report only (`AUTO_MERGE_MODE`, inv-43): nothing
@@ -174,6 +382,11 @@ export interface EffectivePolicy {
     egress?: EgressLevel;
     /** v0.6: hosts a lane's `allowHosts` must be within (intersected). Absent: none allowed. */
     allowHosts?: string[];
+    /**
+     * v0.7 (plan-v0.7 §5): the most `runner.limits.maxBudgetUsd` may be, combined by min (a pack
+     * policy cannot raise it). Absent: no key-route run starts (V7-2, V7-5).
+     */
+    maxBudgetUsd?: number;
   };
   /** `dataBoundaries.deny`: kept out of every checkout, refused in every change, kept on export. */
   deny: string[];
@@ -204,7 +417,7 @@ export interface EffectiveConfig {
    */
   apps: Record<string, { repo: Repo; triggers?: string[] }>;
   policy: EffectivePolicy;
-  models: { provider: 'anthropic'; plan: 'seat'; tiers: Record<string, string> };
+  models: EffectiveModels;
   /**
    * v0.3 §3.5: `packs.core` as the resolve layer checked it: `factory.yaml`'s git URL and ref
    * agree with `factory.lock`, and the URL passes `packs.allow`. Absent or null: no valid lock
@@ -413,6 +626,27 @@ export const ConfigViewSchema = z
      * tool whose mirror had to become a tunnel shows `readOnly: false`). `injection` is always
      * `off` in v0.6 (inv-54).
      */
+    /**
+     * v0.7 (plan-v0.7 §5 `actions.ts`): the route and the month. `monthCounted` false: count mode,
+     * where the month is the harness-reported sum, "reported, not counted" (3.3). Provider limit,
+     * tier and check date from `DeployConfig.modelAccount`; `prices` the applied model map's rows.
+     * Null on `seat` (uncounted). Absent: a service before v0.7.
+     */
+    budget: z
+      .object({
+        route: z.enum(MODEL_ROUTES),
+        meterMode: z.enum(METER_MODES),
+        monthlyBudgetUsd: z.number().nonnegative().nullable(),
+        monthSpentUsd: z.number().nonnegative(),
+        monthCounted: z.boolean(),
+        providerLimitUsd: z.number().nonnegative().nullable(),
+        tierUsd: z.number().nonnegative().nullable(),
+        checkedOn: z.iso.date().nullable(),
+        prices: z.array(z.object({ model: PriceModelIdSchema }).extend(PriceRowSchema.shape).strict()).max(50),
+      })
+      .strict()
+      .nullable()
+      .optional(),
     sandbox: z
       .object({
         adapter: z.string().regex(/^[a-z0-9-]{1,40}$/),

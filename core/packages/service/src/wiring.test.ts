@@ -85,9 +85,9 @@ describe('createAdapters', () => {
     expect(a.sandbox.adapter).toBe('e2b');
     expect(a.sandbox.delivers()).toEqual({ isolation: 'vm', egress: 'package-mirrors' });
     expect(a.harness.type).toBe('claude-code');
-    expect(a.route).toBe(SEAT_ROUTE);
-    expect(a.route.countsSpend).toBe(false);
-    expect(await a.route.prepare({ runId: 'r' })).toEqual({
+    expect(a.routes).toEqual({ seat: SEAT_ROUTE });
+    expect(a.routes.seat?.countsSpend).toBe(false);
+    expect(await a.routes.seat?.prepare({ runId: 'r' })).toEqual({
       env: {},
       passThroughHosts: [...SEAT_PASS_THROUGH_HOSTS],
       harnessHost: 'seat-box',
@@ -323,7 +323,7 @@ describe('telemetryFromEnv (v0.4 §3.1 steps 7 to 9, invariant 33)', () => {
     expect(on.telemetry).toBe(w.telemetry);
     const off = await createAdapters(deployed(keyPath), { mirrorRoot: join(dir, 'mirrors') });
     expect(off.telemetry).toBe(noopTelemetry);
-    const env = (await on.route.prepare({ runId: 'r' })).env;
+    const env = (await on.routes.seat?.prepare({ runId: 'r' }))?.env ?? {};
     expect(Object.keys(env).filter((k) => k.startsWith('OTEL_'))).toEqual([]);
   });
 });

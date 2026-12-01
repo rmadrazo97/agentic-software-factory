@@ -2,9 +2,23 @@
 // OTel) implement these unchanged. A change here is its own pull request by the wave-0 owner.
 // Each seam has a contract suite in `./contract` and a reference fake in `./fakes`.
 import type { Readable } from 'node:stream';
-import type { Repo, StepKind } from '@asf/api';
+import type { AnswerClass, KeyRouteName, MeterMode, ModelRefusal, Repo, StepKind } from '@asf/api';
 
-export type { Repo, StepKind } from '@asf/api';
+export type {
+  AnswerClass,
+  KeyRouteName,
+  MeterMode,
+  ModelAccount,
+  ModelRefusal,
+  ModelRouteName,
+  OpenRouterRouteConfig,
+  PriceRow,
+  Prices,
+  Repo,
+  SpikeResult,
+  StartClass,
+  StepKind,
+} from '@asf/api';
 
 // ---- sandbox (C4) ----
 
@@ -130,6 +144,18 @@ export interface EgressPlan {
   runId: string;
   sandbox: { mirrors: string[]; tunnels: string[]; open: boolean; inject: InjectRule[] };
   seat: { passThrough: string[] } | null;
+  /**
+   * v0.7 (plan-v0.7 §5, 3.1): the key route's rule on the sandbox listener: the model host, `POST`,
+   * exact paths, the key injected from `secretRef` (never with `seat`: `buildEgressPlan` refuses
+   * both, inv-64). Absent or null: no model rule, no key anywhere. `Proxy.start` refuses a plan
+   * with a rule and no `ModelBinding`, or a binding and no rule.
+   */
+  model?: ModelRule | null;
+  /**
+   * v0.7 (3.5, call 6; inv-69): the one service path the sandbox may reach, the MCP door (`POST`,
+   * `path` only, nothing injected), when the harness runs in the microVM. Absent or null: none.
+   */
+  mcp?: { port: number; path: string } | null;
 }
 
 /** A running proxy: the sandbox listener and (with a seat plan) the seat listener, two ports. */
@@ -154,8 +180,13 @@ export interface ProxyDenial {
  */
 export interface Proxy {
   readonly adapter: string;
-  /** Throws `ProxyRefused` (every refusal at once) when the plan or a secret fails its checks. */
-  start(plan: EgressPlan, secrets: Record<string, string>): Promise<ProxyHandle>;
+  /**
+   * Throws `ProxyRefused` (every refusal at once) when the plan or a secret fails its checks.
+   * v0.7 (plan-v0.7 §5): `model` binds `plan.model` to the step's meter and route; required exactly
+   * when the plan has a model rule (see `ModelBinding`). Adapters before V7-4 take two arguments
+   * and refuse any plan with a model rule.
+   */
+  start(plan: EgressPlan, secrets: Record<string, string>, model?: ModelBinding): Promise<ProxyHandle>;
   /** Idempotent. */
   stop(h: ProxyHandle): Promise<void>;
   /** Live proxies, of one run or all (the reaper and restart recovery). */
@@ -270,8 +301,18 @@ export interface Harness {
  */
 export interface HarnessHost {
   readonly name: 'sandbox' | 'seat-box';
-  /** True where the owner's login is (the seat box; decision 47's exception row stays open). */
+  /**
+   * True where the owner's login is (the seat box; decision 47's exception row stays open). v0.7:
+   * the `sandbox` host (the harness inside the microVM, 3.5) holds none: false.
+   */
   readonly holdsLogin: boolean;
+  /**
+   * v0.7 (plan-v0.7 §5, 3.5; inv-66): `sha256:<hex>` of the harness binary where it will run,
+   * hashed right after `create` and before any worktree byte arrives. The run module compares it
+   * with `DeployConfig.harness.digests[version]`; a mismatch refuses the step. Absent: the host
+   * cannot prove its binary, so no key-route step starts on it (fail closed).
+   */
+  digest?(runId: string, stepId: string): Promise<string>;
   exec(runId: string, stepId: string, plan: LaunchPlan, timeoutMs: number): Promise<ExecRes>;
   kill(runId: string, stepId: string): Promise<void>;
   /**
@@ -380,19 +421,175 @@ export interface Forge {
 /**
  * What a route prepares for one run (plan-v0.6 §5; was `{ env; proxy? }`). `passThroughHosts`: the
  * model and login hosts the harness needs, put on the seat listener only (`EgressPlan.seat`);
- * `harnessHost`: where the harness runs (v0.6's `seat` route: `seat-box`).
+ * `harnessHost`: where the harness runs (v0.6's `seat` route: `seat-box`). v0.7 (plan-v0.7 §5):
+ * `model`, a key route's rule for the proxy (absent or null on `seat`). V7-11 removes
+ * `passThroughHosts`.
  */
 export interface RoutePrep {
   env: Record<string, string>;
   passThroughHosts: string[];
   harnessHost: 'sandbox' | 'seat-box';
+  model?: ModelRule | null;
 }
 
-export interface ModelRoute {
-  readonly name: string;
-  /** False for `seat` (spend recorded as "seat, uncounted"). */
-  readonly countsSpend: boolean;
-  prepare(run: { runId: string }): Promise<RoutePrep>;
+/**
+ * A key route's preparation: the harness environment (the base URL and a fixed placeholder, never
+ * a key: identity 3), the proxy's one `ModelRule`, the harness inside the microVM, no seat host.
+ */
+export interface KeyRoutePrep extends RoutePrep {
+  passThroughHosts: [];
+  harnessHost: 'sandbox';
+  model: ModelRule;
+}
+
+/**
+ * The proxy's model rule (plan-v0.7 §5, 3.1; inv-59, inv-62, inv-65). The key is bound to one host,
+ * `POST` and exact paths: the path before `?` must equal one byte for byte, never as a prefix, so
+ * `/v1/messages/batches` (no `usage`, bills later) never carries the key. Every header in `strip`
+ * (lower case; an entry ending in `*` is a name prefix, e.g. `x-openrouter-*`, V7-0) is removed
+ * from each request before the proxy writes `header` = `valuePrefix` +
+ * the secret named `secretRef` (an SDS resource; never the value). `maxOpenCalls` is the overshoot
+ * bound (cost 2).
+ */
+export interface ModelRule {
+  host: string;
+  methods: ['POST'];
+  /** Exact paths, each an admitted (metered) call. */
+  paths: string[];
+  /**
+   * (request ahead-v07-anthropic §1) Exact paths that carry the key but are never admitted as a
+   * call: token counting, only if spike KR-2 shows the harness needs it. Empty by default.
+   */
+  unmeteredPaths: string[];
+  header: 'x-api-key' | 'authorization';
+  valuePrefix: '' | 'Bearer ';
+  secretRef: string;
+  strip: string[];
+  /**
+   * (V7-0, from route-anthropic's rule) Values removed from a comma-separated request header, in
+   * both meter modes with no body read: each value starting with one of `prefixes` (any case). The
+   * Anthropic route strips the server-side-fallback and fast-mode betas (security 6, decision 42).
+   */
+  stripValues: { header: string; prefixes: string[] }[];
+  /** The tier's concrete model ID(s) (OpenRouter: the slug and its helpers). */
+  models: string[];
+  mode: MeterMode;
+  maxOpenCalls: 4;
+}
+
+/**
+ * One record per model call (plan-v0.7 §5), written by the proxy at call end. `runId` null: triage
+ * (no run row). `model` null in count mode (no body is read). IDs come from the proxy's own
+ * configuration (`ModelBinding`), never from a request; `seq` from `Meter.admit`.
+ */
+export interface UsageRecord {
+  runId: string | null;
+  stepId: string;
+  seq: number;
+  model: string | null;
+  provider: string | null;
+  /** The answer's HTTP status; 0 when the call was forwarded and no answer arrived. */
+  status: number;
+  input: number | null;
+  output: number | null;
+  cacheRead: number | null;
+  cacheWrite: number | null;
+  /**
+   * (V7-0) True when the proxy ended the call because `checkAnswer` failed (another model or
+   * provider): the meter ends the step by the kill path (3.2). Absent: false.
+   */
+  drift?: boolean;
+}
+
+/**
+ * The service's meter as the proxy sees it (plan-v0.7 §5, 3.2), one per step (`Budget.meterFor`).
+ * It listens where no sandbox can reach it (v0.6 inv-48).
+ * - `admit`: at call start; refuses at the run's cap (`run-cap`, `call-cap`) or at `MAX_OPEN_CALLS`
+ *   open (`open-calls`: the proxy answers 429). Never looks at the month. A throw or an unreachable
+ *   meter refuses the call (fail closed). Returns the call's `seq`.
+ * - `record`: at call end; never throws; `(stepId, seq)` twice counts once.
+ * - `close`: at step end; prices every call admitted and never recorded at the highest `maxCallUsd`.
+ */
+export interface Meter {
+  admit(stepId: string): Promise<{ ok: true; seq: number } | { ok: false; reason: ModelRefusal }>;
+  record(r: UsageRecord): Promise<void>;
+  close(stepId: string): Promise<void>;
+}
+
+/** What a usage reader makes of one answer body (request ahead-v07-anthropic §1). */
+export interface UsageReading {
+  /** The answering model; a fallback-served answer names a model never equal to a pin. */
+  model: string | null;
+  /** The answering upstream (OpenRouter names it; Anthropic answers name none: null). */
+  provider: string | null;
+  input: number | null;
+  output: number | null;
+  cacheRead: number | null;
+  cacheWrite: number | null;
+  /** True only when the body ended with its final usage (a whole JSON body, or a stream's last usage event). */
+  complete: boolean;
+}
+
+/** An incremental reader, fed an answer body as it streams through the proxy (spike T-1). Never throws. */
+export interface UsageReader {
+  push(chunk: string | Uint8Array): void;
+  /** Called once, at body end or when either side cut the stream. */
+  finish(): UsageReading;
+}
+
+/**
+ * Usage mode's request check (the proxy reads the body): the asked model, or a refusal. `body`,
+ * when present, is the request body to forward instead (route `openrouter`: its routing fields
+ * stripped and its own pin set); absent, the body goes as sent.
+ */
+export type RequestCheck =
+  | { ok: true; model: string; body?: Record<string, unknown> }
+  | { ok: false; reason: ModelRefusal; detail: string };
+
+/** The `seat` route (decision 47's exception; V7-11 deletes it). No key, spend uncounted, the seat box. */
+export interface SeatRoute {
+  readonly name: 'seat';
+  /** False: spend recorded as "seat, uncounted". */
+  readonly countsSpend: false;
+  prepare(run: { runId: string; modelId?: string }): Promise<RoutePrep>;
+}
+
+/**
+ * A key route (plan-v0.7 §5, 3.1): `anthropic-api` or `openrouter`. It holds no key: `checkKey`
+ * checks a value's shape once at load (fixed text, never the value), and `prepare` names the SDS
+ * secret. The proxy (V7-4) runs `checkRequest` (usage mode), `usageReader` and `checkAnswer`, so
+ * `packages/proxy` needs no vendor format; the service runs `classifyAnswer` on a non-2xx.
+ */
+export interface KeyRoute {
+  readonly name: KeyRouteName;
+  /** True; V7-11 removes the field with `seat`. */
+  readonly countsSpend: true;
+  checkKey(value: string): Refusal | null;
+  /** Refuses (throws) a model the route does not pin or that is not concrete. */
+  prepare(run: { runId: string; modelId: string }): Promise<KeyRoutePrep>;
+  /** False when the answer names another model (or provider) than the asked one: `drift`. */
+  checkAnswer(asked: string, r: UsageRecord): boolean;
+  checkRequest(body: unknown): RequestCheck;
+  usageReader(contentType: string | undefined): UsageReader;
+  classifyAnswer(status: number, body: unknown): AnswerClass;
+}
+
+/** A model route: `seat` until V7-11, then key routes only. Narrow on `name` (or `countsSpend`). */
+export type ModelRoute = SeatRoute | KeyRoute;
+
+/** v0.7: the routes a service is wired with, by name. A run whose route is missing fails closed. */
+export type ModelRoutes = Readonly<{ seat?: SeatRoute } & { [K in KeyRouteName]?: KeyRoute }>;
+
+/**
+ * What the proxy needs beyond the plan for a model rule (V7-0, plan-v0.7 §5 `Proxy.start(plan,
+ * secrets, meter)`): the step's meter, the route whose reader and checks it applies, and the IDs it
+ * writes on every record (from the service, never from a request: 3.2).
+ */
+export interface ModelBinding {
+  meter: Meter;
+  route: KeyRoute;
+  runId: string | null;
+  stepId: string;
 }
 
 // ---- telemetry (C11) ----

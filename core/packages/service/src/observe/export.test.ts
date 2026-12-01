@@ -372,6 +372,15 @@ const PER_ENTRY = {
       { kind: 'event', a: { event: 'tamper.signal', extras: { signal: 'proxy_stopped' } } },
     ]);
   },
+  // v0.7 (V7-0): a lease leaves with its class and host; the SDS name stays in the run log.
+  'credential.issued': async () => {
+    const { calls } = await exportRows([
+      row('credential.issued', { name: 'model-key', host: 'api.anthropic.com' }, { decision: 'info' }),
+    ]);
+    expect(calls).toMatchObject([
+      { kind: 'event', a: { event: 'credential.issued', extras: { class: 'model-key', host: 'api.anthropic.com' } } },
+    ]);
+  },
 } satisfies Record<Exported, () => Promise<void>>;
 
 describe('the mapper: one case per EXPORT_MAP entry', () => {

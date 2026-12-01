@@ -44,5 +44,16 @@ export const EGRESS_PLAN_RULES = {
   badPlan: 'bad-plan',
   /** `Proxy.start`: an inject rule's `secretRef` has no usable secret. */
   missingSecret: 'missing-secret',
+  /**
+   * v0.7 (plan-v0.7 §5, inv-64): a plan with both a model rule and a seat listener (a key rule and a
+   * pass-through tunnel never share a run).
+   */
+  modelWithSeat: 'model-with-seat',
+  /** v0.7: a model rule that fails its checks (host, exact paths, header, `maxOpenCalls`), or one that `INJECTION_MODE` forbids. */
+  badModelRule: 'bad-model-rule',
+  /** v0.7 `Proxy.start`: a model rule with no `ModelBinding` (meter and route), or a binding with no rule. */
+  modelUnbound: 'model-unbound',
+  /** v0.7: the MCP door rule is not a port and the MCP path (inv-69). */
+  badMcpRule: 'bad-mcp-rule',
 } as const;
 export type EgressPlanRule = (typeof EGRESS_PLAN_RULES)[keyof typeof EGRESS_PLAN_RULES];

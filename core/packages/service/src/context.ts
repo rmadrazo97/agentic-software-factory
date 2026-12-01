@@ -61,6 +61,8 @@ import {
   type LockedPack,
   type Mask,
   type McpAuthMode,
+  type MeterMode,
+  type ModelRouteName,
   type OnboardReport,
   type PackRefusal,
   type PublishCheck,
@@ -73,6 +75,7 @@ import {
   type SpecApi,
   type SpecProblem,
   type SpecQuestion,
+  type StartClass,
   type StepInput,
   type StepInputSource,
   type StepKind,
@@ -87,7 +90,8 @@ import type {
   Harness,
   HarnessHost,
   HarnessResult,
-  ModelRoute,
+  Meter,
+  ModelRoutes,
   Pr,
   ProxyHandle,
   Proxy as ProxySeam,
@@ -96,6 +100,7 @@ import type {
   Sandbox,
   SandboxHandle,
   Telemetry,
+  UsageRecord,
 } from '@asf/seams';
 
 export type { ActionInvoker, InvokeCaller } from '@asf/api';
@@ -999,6 +1004,73 @@ export function notWiredSandboxParts(): Pick<ServiceContext, 'proxy' | 'harnessH
   };
 }
 
+// ---- v0.7: the budget (plan-v0.7 3.2 to 3.4, §5) ----
+
+/**
+ * What `Budget.mayStart` reads of a start, all derived by the service (never by a run): the route,
+ * the class (`START_CLASSES`, 3.3), whether this is a run start or a step start of a running run,
+ * the tier's model (a tier with no price row starts nothing, inv-61), and the meter mode the run
+ * would get (`DeployConfig.meter.usage[provider]`).
+ */
+export interface RunFacts {
+  route: ModelRouteName;
+  kind: 'run' | 'step';
+  startClass: StartClass;
+  modelId: string;
+  meterMode: MeterMode;
+}
+
+/**
+ * V7-5 (`budget/`, `createBudget(ctx)`): spend counted at the proxy, the run and month caps, the
+ * provider-limit check (inv-58 to inv-61, inv-68). Only key routes are metered; on `seat` (until
+ * V7-11) `preflight` checks nothing and `mayStart` admits every start.
+ * - `preflight`: at service start and at each run start, on a key route: the month under the tier,
+ *   the provider limit against the month by meter mode, a dedicated key (3.4); every refusal at once.
+ * - `mayStart`: every run start (80% and 100% of the UTC month) and step start (100%); `unpriced`
+ *   when the tier's model has no price row.
+ * - `meterFor`: the step's `Meter` (`Proxy.start`'s `ModelBinding.meter`); triage has `runId` null.
+ * - `price`: one record, in dollars, with the price row in force at `at` (`priceCall`, `@asf/api`).
+ * - `sweep`: the day and month notices, and the budget queue's 14-day expiry.
+ */
+export interface Budget {
+  preflight(): Refusal[];
+  mayStart(run: RunFacts, now: Date): { ok: true } | { ok: false; reason: 'budget' | 'unpriced' };
+  meterFor(step: { runId: string | null; stepId: string }): Meter;
+  price(r: UsageRecord, at: Date): number;
+  sweep(now: Date): Promise<void>;
+}
+
+/** Thrown by the placeholder budget's `price` and by its meter's `admit` (fail closed). */
+export class BudgetNotWired extends Error {
+  override readonly name = 'BudgetNotWired';
+  constructor() {
+    super('the budget is not wired (V7-5, V7-10)');
+  }
+}
+
+/**
+ * The placeholder until V7-5 and V7-10 wire the real budget (and for test contexts that do not use
+ * it). Fail closed on key routes, unchanged on `seat`: `preflight` has nothing to check, a `seat`
+ * start passes (plan 3.4) and a key-route start is refused `unpriced`; a meter's `admit` throws (the
+ * proxy then refuses every call), `record` and `close` do nothing; `price` throws; `sweep` sends nothing.
+ */
+export function notWiredBudget(): Budget {
+  const meter: Meter = {
+    admit: () => Promise.reject(new BudgetNotWired()),
+    record: async () => {},
+    close: async () => {},
+  };
+  return {
+    preflight: () => [],
+    mayStart: (run) => (run.route === 'seat' ? { ok: true } : { ok: false, reason: 'unpriced' }),
+    meterFor: () => meter,
+    price: () => {
+      throw new BudgetNotWired();
+    },
+    sweep: async () => {},
+  };
+}
+
 // ---- health (WP-10) ----
 
 export type FactoryHealth = Extract<ActionOutput<'status'>, { kind: 'factory' }>['health'];
@@ -1024,7 +1096,11 @@ export interface ServiceContext {
   readonly forge: Forge;
   readonly sandbox: Sandbox;
   readonly harness: Harness;
-  readonly route: ModelRoute;
+  /**
+   * v0.7 (plan-v0.7 §5; was `route: ModelRoute`): the wired routes by name. A run uses the route its
+   * row names (fixed at its start, inv-67); a missing route fails the step closed.
+   */
+  readonly routes: ModelRoutes;
   readonly telemetry: Telemetry;
   readonly spec: SpecApi;
   /**
@@ -1083,6 +1159,8 @@ export interface ServiceContext {
   readonly egress: EgressModule;
   /** v0.6: orphaned sandboxes and proxies (V6-9). */
   readonly reaper: Reaper;
+  /** v0.7: spend, caps, the month and the provider limit (V7-5; `notWiredBudget` until wired). */
+  readonly budget: Budget;
   /**
    * The URL the agent's MCP client is given for `get_step_input`: the MCP door's bound address
    * once it listens (so a test can bind port 0), the configured port before that.
@@ -1095,7 +1173,8 @@ export interface ServiceAdapters {
   forge: Forge;
   sandbox: Sandbox;
   harness: Harness;
-  route: ModelRoute;
+  /** v0.7: the wired model routes (was `route`); `{ seat: SEAT_ROUTE }` until V7-10 wires the key routes. */
+  routes: ModelRoutes;
   telemetry?: Telemetry;
   clock?: Clock;
   hostEnv?: Readonly<Record<string, string | undefined>>;
@@ -1109,6 +1188,8 @@ export interface ServiceAdapters {
   harnessHosts?: HarnessHosts;
   /** v0.6: candidate A's tool binding and the MCP door's sink (`createSeatBox` in wiring). Absent: none. */
   seatTools?: SeatTools;
+  /** v0.7: the budget (`createBudget`, V7-5). Absent: `notWiredBudget()` (fail closed on key routes). */
+  budget?: Budget;
 }
 
 export interface RunningService {

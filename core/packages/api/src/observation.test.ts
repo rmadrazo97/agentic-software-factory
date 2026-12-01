@@ -89,6 +89,8 @@ describe('EXPORT_MAP (plan 3.1 steps 1, 4, 5)', () => {
         'egress.denied',
         'sandbox.reaped',
         'proxy.lost',
+        // v0.7 §5: an issued key lease is an event span (class and host).
+        'credential.issued',
         'request.refused',
         'run.created',
         'run.start_refused',
@@ -107,6 +109,7 @@ describe('EXPORT_MAP (plan 3.1 steps 1, 4, 5)', () => {
         'raise.cap_hit',
         'egress.denied',
         'tamper.signal',
+        'credential.issued',
       ]),
     );
   });

@@ -181,7 +181,7 @@ describe.skipIf(!baseUrl)('startService', () => {
         forge,
         sandbox,
         harness: new FakeHarness({ version: o.version ?? '2.1.7' }),
-        route: fakeSeatRoute,
+        routes: { seat: fakeSeatRoute },
         apiToken: TOKEN,
         slackApiToken: SLACK_TOKEN,
         hostEnv: {},
@@ -344,7 +344,7 @@ describe.skipIf(!baseUrl)('startService', () => {
         forge,
         sandbox,
         harness: new FakeHarness({ version: '2.1.7' }),
-        route: fakeSeatRoute,
+        routes: { seat: fakeSeatRoute },
         apiToken: TOKEN,
         slackApiToken: SLACK_TOKEN,
         hostEnv: {},
@@ -378,7 +378,7 @@ describe.skipIf(!baseUrl)('startService', () => {
         forge,
         sandbox,
         harness: new FakeHarness({ version: '2.1.7' }),
-        route: fakeSeatRoute,
+        routes: { seat: fakeSeatRoute },
         apiToken: TOKEN,
         slackApiToken: SLACK_TOKEN,
         hostEnv: {},
@@ -599,7 +599,7 @@ describe.skipIf(!baseUrl)('startService', () => {
     await expect(
       startService(
         cfg,
-        { forge, sandbox, harness: new FakeHarness(), route: fakeSeatRoute, apiToken: TOKEN },
+        { forge, sandbox, harness: new FakeHarness(), routes: { seat: fakeSeatRoute }, apiToken: TOKEN },
         { parts: () => parts(), loop: { auto: false }, log: quiet },
       ),
     ).rejects.toBeInstanceOf(ServiceStartError);

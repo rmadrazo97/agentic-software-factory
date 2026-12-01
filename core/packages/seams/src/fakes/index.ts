@@ -32,6 +32,7 @@ export {
   HARNESS_FILES,
   parseClaudeResult,
 } from './harness.js';
+export { FakeMeter, type FakeMeterCall, type FakeMeterOptions, type FakeMeterStep } from './meter.js';
 export {
   type CollectedRequest,
   type CollectedSpan,
@@ -42,6 +43,15 @@ export {
   OtlpCollector,
 } from './otlp-collector.js';
 export { FakeProxy } from './proxy.js';
-export { FAKE_SEAT_PASS_THROUGH, fakeSeatRoute } from './route.js';
+export {
+  FAKE_KEY_PLACEHOLDER,
+  FAKE_KEY_RE,
+  FAKE_MODEL_HOST,
+  FAKE_MODEL_PATH,
+  FAKE_SEAT_PASS_THROUGH,
+  type FakeKeyRouteOptions,
+  fakeKeyRoute,
+  fakeSeatRoute,
+} from './route.js';
 export { FakeSandbox, type FakeSandboxOptions } from './sandbox.js';
 export { RecordingTelemetry } from './telemetry.js';

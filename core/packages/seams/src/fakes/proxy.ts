@@ -7,7 +7,8 @@
 import { randomUUID } from 'node:crypto';
 import net, { type AddressInfo } from 'node:net';
 import { ProxyRefused } from '../errors.js';
-import type { EgressPlan, ProxyDenial, ProxyHandle, Proxy as ProxySeam, Refusal } from '../types.js';
+import { EGRESS_PLAN_RULES } from '../rules.js';
+import type { EgressPlan, ModelBinding, ProxyDenial, ProxyHandle, Proxy as ProxySeam, Refusal } from '../types.js';
 
 interface Live {
   handle: ProxyHandle;
@@ -21,8 +22,17 @@ export class FakeProxy implements ProxySeam {
   readonly adapter = 'fake-proxy';
   private readonly live = new Map<string, Live>();
   private refuseNext: Refusal[] | null = null;
-  /** Every `start`: the plan and the names of the secrets it got (values are never kept). */
-  readonly starts: { plan: EgressPlan; secretNames: string[]; handle: ProxyHandle | null }[] = [];
+  /**
+   * Every `start`: the plan, the names of the secrets it got (values are never kept) and, v0.7,
+   * the model binding's step IDs and route name (null without one).
+   */
+  readonly starts: {
+    plan: EgressPlan;
+    secretNames: string[];
+    handle: ProxyHandle | null;
+    /** v0.7: present only when a binding was given. */
+    model?: { route: string; runId: string | null; stepId: string };
+  }[] = [];
   /** Every `stop` call's handle ID, in order. */
   readonly stops: string[] = [];
 
@@ -31,14 +41,29 @@ export class FakeProxy implements ProxySeam {
     this.refuseNext = refusals;
   }
 
-  async start(plan: EgressPlan, secrets: Record<string, string>): Promise<ProxyHandle> {
-    const record: FakeProxy['starts'][number] = { plan, secretNames: Object.keys(secrets).sort(), handle: null };
+  async start(plan: EgressPlan, secrets: Record<string, string>, model?: ModelBinding): Promise<ProxyHandle> {
+    const record: FakeProxy['starts'][number] = {
+      plan,
+      secretNames: Object.keys(secrets).sort(),
+      handle: null,
+      ...(model ? { model: { route: model.route.name, runId: model.runId, stepId: model.stepId } } : {}),
+    };
     this.starts.push(record);
     if (this.refuseNext) {
       const r = this.refuseNext;
       this.refuseNext = null;
       throw new ProxyRefused(r);
     }
+    // v0.7 (inv-64, §5): a key rule never shares a run with a seat listener; a rule needs its binding.
+    const refusals: Refusal[] = [];
+    if (plan.model && plan.seat) refusals.push({ rule: EGRESS_PLAN_RULES.modelWithSeat, message: 'model and seat' });
+    if (Boolean(plan.model) !== Boolean(model)) {
+      refusals.push({ rule: EGRESS_PLAN_RULES.modelUnbound, message: 'model rule and binding go together' });
+    }
+    if (plan.model && !Object.hasOwn(secrets, plan.model.secretRef)) {
+      refusals.push({ rule: EGRESS_PLAN_RULES.missingSecret, message: 'model.secretRef' });
+    }
+    if (refusals.length > 0) throw new ProxyRefused(refusals);
     const l: Live = {
       handle: { id: `fake-proxy-${randomUUID()}`, runId: plan.runId, sandbox: { url: '', caPem: '' }, seat: null },
       servers: [],

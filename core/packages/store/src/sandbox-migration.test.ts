@@ -24,6 +24,10 @@ if (!baseUrl && process.env.CI) throw new Error('DATABASE_URL must be set in CI'
 const MIGRATION = '20261205000000000_sandbox';
 /** v0.1's two, v0.2's one, v0.3's one, v0.4's one and v0.5's one. */
 const V05_MIGRATIONS = 6;
+/** v0.7's key-route migration (V7-0). */
+const LATER_MIGRATIONS = 1;
+/** The reasons v0.7 added after this migration (its own CHECK names them, V7-0). */
+const LATER_REASONS: readonly string[] = ['budget', 'route-changed'];
 const SHA = 'a'.repeat(40);
 const created: string[] = [];
 
@@ -116,18 +120,19 @@ describe('sandbox migration file', () => {
     expect(text.match(/^\s*--[\s-]*up\s+migration/gim)).toHaveLength(1);
     expect(text).not.toMatch(/^\s*--[\s-]*down\s+migration/im);
   });
-  it('sorts after every v0.1 to v0.5 migration, last', () => {
+  it('sorts after every v0.1 to v0.5 migration, before v0.7', () => {
     const files = readdirSync(migrationsDir)
       .filter((f) => f.endsWith('.sql'))
       .sort((a, b) => a.localeCompare(b));
-    expect(files).toHaveLength(V05_MIGRATIONS + 1);
-    expect(files[files.length - 1]).toBe(`${MIGRATION}.sql`);
+    expect(files).toHaveLength(V05_MIGRATIONS + 1 + LATER_MIGRATIONS);
+    expect(files[V05_MIGRATIONS]).toBe(`${MIGRATION}.sql`);
   });
-  it('names exactly the api’s fail reasons (twice) and containments', () => {
+  it('names exactly the api’s fail reasons of v0.6 (twice) and containments', () => {
     const reasons = [...text.matchAll(/reason_check CHECK \(reason IN \(([^)]*)\)\)/g)].map((m) =>
       m[1]?.match(/'[^']+'/g)?.map((w) => w.slice(1, -1)),
     );
-    expect(reasons).toEqual([[...RUN_REASONS], [...RUN_REASONS]]);
+    const v06 = RUN_REASONS.filter((r) => !LATER_REASONS.includes(r));
+    expect(reasons).toEqual([v06, v06]);
     const containment = /containment IN \(([^)]*)\)/.exec(text)?.[1] ?? '';
     expect(containment.match(/'[^']+'/g)?.map((w) => w.slice(1, -1))).toEqual([...CONTAINMENT]);
   });
@@ -159,8 +164,8 @@ describe.skipIf(!baseUrl)('sandbox migration', () => {
       const names = (await c.query<{ name: string }>('SELECT name FROM pgmigrations ORDER BY id')).rows.map(
         (r) => r.name,
       );
-      expect(names).toHaveLength(V05_MIGRATIONS + 1);
-      expect(names[names.length - 1]).toBe(MIGRATION);
+      expect(names).toHaveLength(V05_MIGRATIONS + 1 + LATER_MIGRATIONS);
+      expect(names[V05_MIGRATIONS]).toBe(MIGRATION);
       expect(
         await one(
           c,

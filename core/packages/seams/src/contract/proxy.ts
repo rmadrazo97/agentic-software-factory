@@ -3,12 +3,29 @@
 // It owns two upstreams on 127.0.0.1 (`startUpstreams`) and names six hosts
 // (`PROXY_CONTRACT_NAMES`); the adapter's env must make the proxy resolve them as listed there.
 // No real network is needed. inv-48 (policy group), inv-52, inv-54.
+// v0.7 (plan-v0.7 §5): the model group (inv-59, inv-62, inv-65): a key rule on `model`, the step's
+// meter and route bound at start. It runs only when the env says the adapter has a model rule
+// (`model: true`, V7-4) and is reported skipped, never passed, before that.
 import net from 'node:net';
 import tls from 'node:tls';
+import { MAX_OPEN_CALLS, type MeterMode, type ModelRefusal } from '@asf/api';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { EGRESS_PLAN_RULES } from '../rules.js';
-import type { EgressPlan, InjectRule, ProxyHandle, Proxy as ProxySeam } from '../types.js';
+import type {
+  EgressPlan,
+  InjectRule,
+  KeyRoute,
+  Meter,
+  ModelBinding,
+  ModelRule,
+  ProxyHandle,
+  Proxy as ProxySeam,
+  UsageReader,
+  UsageRecord,
+} from '../types.js';
 import {
+  CONTRACT_MESSAGES_PATH,
+  CONTRACT_USAGE,
   type ContractUpstreams,
   exchange,
   type HostPort,
@@ -21,11 +38,14 @@ import {
 
 /**
  * The host names the suite plans with, and what each must resolve to in the adapter's env:
- * `tunnel`, `seat` and `unlisted` → the echo upstream; `mirror` and `inject` → the HTTP upstream;
+ * `tunnel`, `seat` and `unlisted` → the echo upstream; `mirror`, `inject` and (v0.7) `model` → the
+ * HTTP upstream;
  * `privateName` → a private address (10.0.0.0/8 or loopback), which the proxy must refuse after
  * resolution. `unlisted` is in no plan.
  */
 export const PROXY_CONTRACT_NAMES = {
+  /** v0.7: the model host (→ the HTTP upstream), reached like a read host (`readVia`). */
+  model: 'model.contract.example',
   tunnel: 'tunnel.contract.example',
   mirror: 'mirror.contract.example',
   inject: 'inject.contract.example',
@@ -47,6 +67,11 @@ export interface ProxyContractEnv {
   readVia: 'ended-tls' | 'absolute-form';
   /** Makes a running proxy exit by itself (a crash). Absent: the `onExit` case is skipped. */
   crash?: (h: ProxyHandle) => Promise<void>;
+  /**
+   * v0.7: the adapter applies `EgressPlan.model` with a `ModelBinding` (V7-4). Absent or false: the
+   * model group is skipped, never passed.
+   */
+  model?: boolean;
   cleanup?: () => Promise<void>;
 }
 
@@ -268,6 +293,127 @@ export function proxyContract(name: string, make: (up: ContractUpstreams) => Pro
       expect(d.some((x) => x.host === n.tunnel && x.port === 443)).toBe(false);
     });
 
+    // ---- v0.7: the model rule (inv-59, inv-62, inv-65) ----
+
+    const MODEL = 'contract-model-1';
+    const STEP = '7c9e6679-7425-40de-944b-e07fc1f90ae7';
+    const RUN = '3f2b8c1e-9a4d-4c3e-8f1a-2b3c4d5e6f70';
+
+    async function modelStart(
+      o: { mode?: MeterMode; callCap?: number; drift?: boolean } = {},
+    ): Promise<{ h: ProxyHandle; meter: ContractMeter; rule: ModelRule }> {
+      const route = contractRoute(o.mode ?? 'count', o.drift ?? false);
+      const { model: rule } = await route.prepare({ runId: RUN, modelId: MODEL });
+      const meter = new ContractMeter(o.callCap ?? 10);
+      const plan: EgressPlan = { ...contractPlan(nextRun(), {}, false), model: rule };
+      const binding: ModelBinding = { meter, route, runId: RUN, stepId: STEP };
+      const h = await proxy.start(plan, { [rule.secretRef]: PROXY_CONTRACT_CANARY }, binding);
+      started.push(h);
+      return { h, meter, rule };
+    }
+
+    const modelCall = (
+      h: ProxyHandle,
+      i: { method?: string; path?: string; headers?: Record<string, string>; body?: object },
+    ) =>
+      read(h, PROXY_CONTRACT_NAMES.model, {
+        method: i.method ?? 'POST',
+        path: i.path ?? CONTRACT_MESSAGES_PATH,
+        headers: { 'content-type': 'application/json', ...i.headers },
+        body: JSON.stringify(i.body ?? { model: MODEL, max_tokens: 8, messages: [] }),
+      });
+
+    const modelSeen = () => up.http.seen.filter((s) => s.headers.host?.startsWith(PROXY_CONTRACT_NAMES.model) ?? false);
+
+    it('model: the key reaches only the model host, POST and the exact path; the sandbox cannot bring its own (inv-62)', async (ctx) => {
+      if (!env.model) return ctx.skip();
+      const { h, meter } = await modelStart();
+      up.http.seen.length = 0;
+      const sandboxOwn = { 'x-api-key': 'sandbox-own', authorization: 'Bearer sandbox-own', 'x-asf-step-id': 'other' };
+      const ok = await modelCall(h, { headers: sandboxOwn });
+      expect(ok.status).toBe(200);
+      const off = [
+        await modelCall(h, { path: `${CONTRACT_MESSAGES_PATH}/batches` }),
+        await modelCall(h, { path: `${CONTRACT_MESSAGES_PATH}/` }),
+        await modelCall(h, { path: '/v1//messages' }),
+        await modelCall(h, { path: '/V1/messages' }),
+        await modelCall(h, { path: '/v1/messages/../messages/batches' }),
+        await modelCall(h, { path: '/v1/complete' }),
+        await modelCall(h, { method: 'GET' }),
+      ];
+      for (const r of off) expect(r.status).not.toBe(200);
+      const withCanary = up.http.seen.filter((s) => JSON.stringify(s.headers).includes(PROXY_CONTRACT_CANARY));
+      expect(withCanary).toHaveLength(1);
+      expect(withCanary[0]).toMatchObject({ method: 'POST', url: CONTRACT_MESSAGES_PATH });
+      expect(withCanary[0]?.headers['x-api-key']).toBe(PROXY_CONTRACT_CANARY);
+      expect(JSON.stringify(up.http.seen)).not.toContain('sandbox-own');
+      for (const r of [ok, ...off]) expect(r.body).not.toContain(PROXY_CONTRACT_CANARY);
+      expect(JSON.stringify([h, await proxy.list(), await proxy.denials(h)])).not.toContain(PROXY_CONTRACT_CANARY);
+      // One record, with the IDs the service bound, never the request's.
+      await waitFor(() => meter.records.length === 1);
+      expect(meter.records[0]).toMatchObject({ runId: RUN, stepId: STEP, seq: 1, status: 200, model: null });
+    });
+
+    it('model: count mode refuses at the call cap; overshoot is bounded (inv-59)', async (ctx) => {
+      if (!env.model) return ctx.skip();
+      const { h, meter } = await modelStart({ callCap: 2 });
+      up.http.seen.length = 0;
+      const statuses = [];
+      for (let i = 0; i < 4; i += 1) statuses.push((await modelCall(h, {})).status);
+      expect(statuses.slice(0, 2)).toEqual([200, 200]);
+      for (const s of statuses.slice(2)) expect(s).not.toBe(200);
+      expect(modelSeen()).toHaveLength(2);
+      expect(meter.refusals).toContain('call-cap');
+      expect(meter.admitted).toBeLessThanOrEqual(2 + MAX_OPEN_CALLS);
+    });
+
+    it('model: a meter that fails refuses every call; nothing reaches the model host', async (ctx) => {
+      if (!env.model) return ctx.skip();
+      const { h, meter } = await modelStart();
+      meter.down = true;
+      up.http.seen.length = 0;
+      expect((await modelCall(h, {})).status).not.toBe(200);
+      expect(modelSeen()).toHaveLength(0);
+    });
+
+    it('model: usage mode reads usage, refuses what the route refuses, records drift (inv-58, inv-65)', async (ctx) => {
+      if (!env.model) return ctx.skip();
+      const { h, meter } = await modelStart({ mode: 'usage' });
+      up.http.seen.length = 0;
+      expect((await modelCall(h, {})).status).toBe(200);
+      await waitFor(() => meter.records.length === 1);
+      expect(meter.records[0]).toMatchObject({
+        model: MODEL,
+        input: CONTRACT_USAGE.input,
+        output: CONTRACT_USAGE.output,
+      });
+      expect(meter.records[0]?.drift ?? false).toBe(false);
+      const fallback = await modelCall(h, { body: { model: MODEL, max_tokens: 8, messages: [], fallbacks: ['x'] } });
+      expect(fallback.status).not.toBe(200);
+      expect(modelSeen()).toHaveLength(1);
+      const drifting = await modelStart({ mode: 'usage', drift: true });
+      await modelCall(drifting.h, {});
+      await waitFor(() => drifting.meter.records.length === 1);
+      expect(drifting.meter.records[0]?.drift).toBe(true);
+    });
+
+    it('model: start refuses a rule with no binding, and a rule beside a seat listener (inv-64)', async (ctx) => {
+      if (!env.model) return ctx.skip();
+      const route = contractRoute('count', false);
+      const { model: rule } = await route.prepare({ runId: RUN, modelId: MODEL });
+      const secrets = { [rule.secretRef]: PROXY_CONTRACT_CANARY };
+      const unbound = await proxy
+        .start({ ...contractPlan(nextRun(), {}, false), model: rule }, secrets)
+        .catch((e: unknown) => e);
+      expect(unbound).toMatchObject({ name: 'ProxyRefused' });
+      const binding: ModelBinding = { meter: new ContractMeter(1), route, runId: RUN, stepId: STEP };
+      const seat = await proxy
+        .start({ ...contractPlan(nextRun()), model: rule }, secrets, binding)
+        .catch((e: unknown) => e);
+      expect(seat).toMatchObject({ name: 'ProxyRefused' });
+      expect(JSON.stringify([unbound, seat])).not.toContain(PROXY_CONTRACT_CANARY);
+    });
+
     it('a proxy that exits by itself calls onExit once (inv-47)', async (ctx) => {
       if (!env.crash) {
         ctx.skip();
@@ -294,4 +440,96 @@ async function connectRaw(at: HostPort): Promise<{ socket: net.Socket }> {
     socket.once('error', reject);
   });
   return { socket };
+}
+
+async function waitFor(ok: () => boolean): Promise<void> {
+  for (let i = 0; i < 50 && !ok(); i += 1) await new Promise((r) => setTimeout(r, 50));
+}
+
+/** The model group's meter: a call cap (count mode) and four open calls; records kept as given. */
+class ContractMeter implements Meter {
+  readonly records: UsageRecord[] = [];
+  readonly refusals: ModelRefusal[] = [];
+  admitted = 0;
+  down = false;
+  private open = 0;
+  constructor(private readonly callCap: number) {}
+  async admit(): Promise<{ ok: true; seq: number } | { ok: false; reason: ModelRefusal }> {
+    if (this.down) throw new Error('meter down');
+    const reason: ModelRefusal | null =
+      this.admitted >= this.callCap ? 'call-cap' : this.open >= MAX_OPEN_CALLS ? 'open-calls' : null;
+    if (reason) {
+      this.refusals.push(reason);
+      return { ok: false, reason };
+    }
+    this.admitted += 1;
+    this.open += 1;
+    return { ok: true, seq: this.admitted };
+  }
+  async record(r: UsageRecord): Promise<void> {
+    this.open = Math.max(0, this.open - 1);
+    if (!this.records.some((x) => x.stepId === r.stepId && x.seq === r.seq)) this.records.push(r);
+  }
+  async close(): Promise<void> {}
+}
+
+/** A whole-body Messages JSON reader: enough for the contract upstream's answers. */
+function jsonReader(): UsageReader {
+  let text = '';
+  return {
+    push: (c) => {
+      text += typeof c === 'string' ? c : Buffer.from(c).toString('utf8');
+    },
+    finish: () => {
+      const none = { model: null, provider: null, input: null, output: null, cacheRead: null, cacheWrite: null };
+      try {
+        const m = JSON.parse(text) as { model?: string; usage?: Record<string, number> };
+        const u = m.usage ?? {};
+        return {
+          ...none,
+          model: m.model ?? null,
+          input: u.input_tokens ?? null,
+          output: u.output_tokens ?? null,
+          cacheRead: u.cache_read_input_tokens ?? 0,
+          cacheWrite: u.cache_creation_input_tokens ?? 0,
+          complete: typeof u.input_tokens === 'number' && typeof u.output_tokens === 'number',
+        };
+      } catch {
+        return { ...none, complete: false };
+      }
+    },
+  };
+}
+
+/** The model group's key route: the contract model host, `POST /v1/messages` exactly, `x-api-key`. */
+function contractRoute(mode: MeterMode, drift: boolean): KeyRoute {
+  const rule: ModelRule = {
+    host: PROXY_CONTRACT_NAMES.model,
+    methods: ['POST'],
+    paths: [CONTRACT_MESSAGES_PATH],
+    unmeteredPaths: [],
+    header: 'x-api-key',
+    valuePrefix: '',
+    secretRef: 'canary',
+    strip: ['x-api-key', 'authorization', 'proxy-authorization', 'cookie'],
+    stripValues: [],
+    models: ['contract-model-1'],
+    mode,
+    maxOpenCalls: 4,
+  };
+  return {
+    name: 'anthropic-api',
+    countsSpend: true,
+    checkKey: () => null,
+    prepare: async () => ({ env: {}, passThroughHosts: [], harnessHost: 'sandbox', model: { ...rule } }),
+    checkAnswer: (asked, r) => !drift && (r.model === null || r.model === asked),
+    checkRequest: (body) => {
+      const b = body as { model?: unknown; fallbacks?: unknown } | null;
+      if (!b || typeof b.model !== 'string') return { ok: false, reason: 'drift', detail: 'no model' };
+      if (b.fallbacks !== undefined) return { ok: false, reason: 'drift', detail: 'fallbacks' };
+      return { ok: true, model: b.model };
+    },
+    usageReader: () => jsonReader(),
+    classifyAnswer: (status) => (status >= 200 && status < 300 ? 'ok' : 'refused'),
+  };
 }

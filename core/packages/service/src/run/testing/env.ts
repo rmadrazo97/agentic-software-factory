@@ -54,6 +54,7 @@ import {
   type HandoverStart,
   NotWired,
   notBuiltAutoMergeReport,
+  notWiredBudget,
   notWiredFullLineParts,
   notWiredObservationParts,
   notWiredRaiseParts,
@@ -527,7 +528,7 @@ export async function makeWorld(
     forge,
     sandbox,
     harness,
-    route: fakeSeatRoute,
+    routes: { seat: fakeSeatRoute },
     telemetry: noopTelemetry,
     spec: {
       load: () => ({ ok: false, problems: [] }),
@@ -564,6 +565,8 @@ export async function makeWorld(
     harnessHosts: { 'seat-box': seatHost },
     egress,
     reaper: createReaper(live),
+    // v0.7: the budget placeholder (seat starts pass; key-route starts refused).
+    budget: notWiredBudget(),
     packSource,
     parked: run.parked,
     controlPublisher,
