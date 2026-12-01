@@ -1,0 +1,278 @@
+// The control-repo pull request (plan-v0.3 §3.4 step 4; invariant 26): the service writes it from
+// validated fields only, on `controlBranch`, exactly three files, merged by nobody here. A secret
+// finding, a bad report, hidden text or a render outside the three files opens nothing.
+// FakeForge (real git); the store and `renderOnboarding` (V3-2) are stubbed.
+import {
+  controlBranch,
+  type OnboardingRender,
+  type OnboardReport,
+  onboardingReportPath,
+  type Repo,
+  type Run,
+  type SpecApi,
+  type WorkItem,
+} from '@asf/api';
+import { git } from '@asf/seams';
+import { FakeForge, fakeRepo } from '@asf/seams/fakes';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import type { ControlPublisher } from '../context.js';
+import { type ControlPrPatch, controlFiles, createControlPublisher, OnboardRefused } from './control.js';
+import { appliedConfig, OWNER, RUN_ID, recordingLog, report, run, TEXT_ID, workItem } from './testing/fixtures.js';
+
+const FACTORY_YAML = 'apiVersion: factory/v1\nkind: Factory\nspec:\n  apps:\n    core: { repo: . }\n';
+const LOCAL_POLICY = 'apiVersion: factory/v1\nkind: Policy\nspec:\n  apps:\n    core: { triggers: [request] }\n';
+const REPORT_PATH = onboardingReportPath('shop');
+
+/** A stand-in for V3-2's `renderOnboarding`: adds one app, renders free text as code spans. */
+function fakeRender(i: OnboardingRender): ReturnType<SpecApi['renderOnboarding']> {
+  const triggers = i.level === 2 ? '[request]' : '[]';
+  return {
+    ok: true,
+    files: {
+      '.factory/factory.yaml': `${i.factoryYaml.toString()}    ${i.app}: { repo: https://github.com/${i.repo.owner}/${i.repo.name} }\n`,
+      '.factory/policies/local.yaml': `${i.localPolicy.toString()}    ${i.app}: { triggers: ${triggers} }\n`,
+      [onboardingReportPath(i.app)]: [
+        `# Onboarding report: ${i.app} (${i.key})`,
+        '',
+        `Level ${i.level}.`,
+        ...i.report.commands.map((c) => `- ${c.kind}: \`${c.command}\``),
+        ...i.report.gaps.map((g) => `- gap: \`${g}\``),
+        '',
+      ].join('\n'),
+    },
+  };
+}
+
+describe('ControlPublisher', () => {
+  let forge: FakeForge;
+  let control: Repo;
+  let shop: Repo;
+  let current: Run;
+  let item: WorkItem;
+  let requestText: string | null;
+  let patches: ControlPrPatch[];
+  let renders: OnboardingRender[];
+  let render: SpecApi['renderOnboarding'];
+  let runReads: number;
+  let killAfterReads: number | null;
+  let publisher: ControlPublisher;
+  let log: ReturnType<typeof recordingLog>;
+  let base: string;
+
+  beforeEach(async () => {
+    forge = new FakeForge({ owner: OWNER });
+    control = fakeRepo('owner');
+    shop = { owner: 'owner', name: 'shop' };
+    ({ sha: base } = await forge.addRepo(control, {
+      '.factory/factory.yaml': FACTORY_YAML,
+      '.factory/policies/local.yaml': LOCAL_POLICY,
+      'README.md': '# control\n',
+    }));
+    await forge.addRepo(shop, { 'package.json': '{}' });
+    current = run();
+    item = workItem();
+    requestText = 'https://github.com/owner/shop';
+    patches = [];
+    renders = [];
+    render = fakeRender;
+    runReads = 0;
+    killAfterReads = null;
+    log = recordingLog();
+    publisher = createControlPublisher({
+      config: { controlRepo: control },
+      store: {
+        getRun: async (id) => {
+          runReads += 1;
+          if (killAfterReads !== null && runReads > killAfterReads) current = { ...current, state: 'cancelled' };
+          return id === current.id ? current : null;
+        },
+        getWorkItem: async (id) => (id === item.id ? item : null),
+        getText: async (id) => (id === TEXT_ID ? requestText : null),
+        updateRun: async (_id, patch) => {
+          patches.push(patch);
+          current = { ...current, controlPrNumber: patch.controlPrNumber ?? current.controlPrNumber };
+          return current;
+        },
+      },
+      forge,
+      factory: { current: () => appliedConfig(control) },
+      spec: {
+        renderOnboarding: (i) => {
+          renders.push(i);
+          return render(i);
+        },
+      },
+      log,
+    });
+  });
+  afterEach(() => forge.cleanup());
+
+  const branch = () => controlBranch(item.key, RUN_ID);
+  const branches = async (r: Repo) => (await forge.listBranches(r)).map((b) => b.name).sort();
+
+  async function refused(r: OnboardReport | unknown, check: string): Promise<void> {
+    const err = await publisher.publishOnboarding(RUN_ID, r as OnboardReport).then(
+      () => null,
+      (e: unknown) => e,
+    );
+    expect(err).toBeInstanceOf(OnboardRefused);
+    expect((err as OnboardRefused).check).toBe(check);
+    // Nothing pushed, no pull request in either repo, nothing recorded.
+    expect(await branches(control)).toEqual(['main']);
+    expect(await forge.listOpenPRs(control)).toEqual([]);
+    expect(await forge.listOpenPRs(shop)).toEqual([]);
+    expect(patches).toEqual([]);
+  }
+
+  it('opens the control-repo pull request with exactly the three files, on the control branch', async () => {
+    const { pr } = await publisher.publishOnboarding(RUN_ID, report());
+    expect(pr.headRef).toBe(branch());
+    expect(pr.state).toBe('open');
+    expect(pr.authorId).toBe(forge.appId);
+    expect([...pr.files].sort()).toEqual(['.factory/factory.yaml', '.factory/policies/local.yaml', REPORT_PATH].sort());
+
+    const origin = forge.originDir(control);
+    const head = (await git(['rev-parse', `refs/heads/${branch()}`], { gitDir: origin })).stdout.trim();
+    expect((await git(['rev-parse', `${head}^`], { gitDir: origin })).stdout.trim()).toBe(base);
+    const yaml = (await git(['show', `${head}:.factory/factory.yaml`], { gitDir: origin })).stdout;
+    expect(yaml).toBe(`${FACTORY_YAML}    shop: { repo: https://github.com/owner/shop }\n`);
+    const policy = (await git(['show', `${head}:.factory/policies/local.yaml`], { gitDir: origin })).stdout;
+    expect(policy).toContain('shop: { triggers: [request] }');
+
+    // The service records the number (the review poller finishes the run from it) and merges nothing.
+    expect(patches).toEqual([{ controlPrNumber: pr.number }]);
+    expect((await forge.getPR(control, pr.number)).state).toBe('open');
+    // The app repo is untouched here: its AGENTS.md pull request is the run module's, second.
+    expect(await branches(shop)).toEqual(['main']);
+  });
+
+  it('renders from the masked report only; the pull request body carries no agent text', async () => {
+    const token = `ghp_${'a'.repeat(36)}`;
+    const r = report({ gaps: [`token ${token} found in docs`], commands: [{ kind: 'test', command: `npm test ${token}` }] });
+    const { pr } = await publisher.publishOnboarding(RUN_ID, r);
+    const seen = renders[0] as OnboardingRender;
+    expect(seen.app).toBe('shop');
+    expect(seen.repo).toEqual(shop);
+    expect(seen.level).toBe(2);
+    expect(seen.key).toBe('ASF-7');
+    expect(seen.factoryYaml.toString()).toBe(FACTORY_YAML);
+    expect(JSON.stringify(seen.report)).not.toContain(token);
+    expect(seen.report.gaps[0]).toContain('[github-token]');
+    const { title, body } = forge.prText(control, pr.number);
+    expect(title).toBe('ASF-7: onboard app shop (control repo)');
+    expect(body).not.toContain('token');
+    expect(body).not.toContain('npm test');
+    expect(body).toContain('Level: 2; proposed triggers: request');
+    expect(body).toContain('merges neither');
+  });
+
+  it('level 1 proposes no trigger', async () => {
+    const { pr } = await publisher.publishOnboarding(RUN_ID, report({ level: 1 }));
+    expect(renders[0]?.level).toBe(1);
+    expect(forge.prText(control, pr.number).body).toContain('Level: 1; proposed triggers: none');
+    const origin = forge.originDir(control);
+    const policy = (await git(['show', `refs/heads/${branch()}:.factory/policies/local.yaml`], { gitDir: origin }))
+      .stdout;
+    expect(policy).toContain('shop: { triggers: [] }');
+  });
+
+  it('a secret finding opens no pull request and reads nothing', async () => {
+    await refused(report({ secretFindings: 1 }), 'secret-finding');
+    expect(renders).toEqual([]);
+    expect(runReads).toBe(0);
+  });
+
+  it('refuses a report outside its schema (level 3, an extra field, a non-AGENTS.md path)', async () => {
+    await refused({ ...report(), level: 3 }, 'invalid-report');
+    await refused({ ...report(), note: 'hi' }, 'invalid-report');
+    await refused(report({ agentsMd: ['.github/workflows/ci.yml'] }), 'invalid-report');
+  });
+
+  it('refuses hidden text in a free-text field (bidi, an HTML comment)', async () => {
+    await refused(report({ gaps: ['ok ‮evil'] }), 'hidden-text');
+    await refused(report({ commands: [{ kind: 'build', command: 'make <!-- hidden -->' }] }), 'hidden-text');
+  });
+
+  it('refuses a render that writes anything but the three files, or reports problems', async () => {
+    render = (i) => {
+      const r = fakeRender(i);
+      return r.ok ? { ok: true, files: { ...r.files, '.github/workflows/ci.yml': 'on: push\n' } } : r;
+    };
+    await refused(report(), 'render');
+    render = () => ({
+      ok: false,
+      problems: [{ file: '.factory/factory.yaml', line: 1, rule: 'app-exists', layer: 'schema', message: 'm', fix: 'f' }],
+    });
+    await refused(report(), 'render');
+    render = (i) => {
+      const r = fakeRender(i);
+      return r.ok ? { ok: true, files: { ...r.files, [REPORT_PATH]: 'text ​ hidden\n' } } : r;
+    };
+    await refused(report(), 'hidden-text');
+  });
+
+  it('refuses a run that is not an onboarding run, not running, or whose repo text is not canonical', async () => {
+    item = workItem({ route: 'brief' });
+    await refused(report(), 'not-onboarding');
+    item = workItem();
+    current = run({ state: 'cancelled' });
+    await refused(report(), 'run-ended');
+    current = run();
+    requestText = 'https://github.com/owner/shop.git';
+    await refused(report(), 'unreadable');
+    requestText = null;
+    await refused(report(), 'unreadable');
+  });
+
+  it('refuses an app the applied config already lists', async () => {
+    publisher = createControlPublisher({
+      config: { controlRepo: control },
+      store: {
+        getRun: async () => current,
+        getWorkItem: async () => item,
+        getText: async () => requestText,
+        updateRun: async () => current,
+      },
+      forge,
+      factory: { current: () => appliedConfig(control, { shop }) },
+      spec: { renderOnboarding: fakeRender },
+    });
+    await refused(report(), 'app-exists');
+  });
+
+  it('pushes nothing when the run is killed before the push', async () => {
+    killAfterReads = 1;
+    await refused(report(), 'run-ended');
+  });
+
+  it('publishes again idempotently (a requeued run), and never forces a moved branch', async () => {
+    const first = await publisher.publishOnboarding(RUN_ID, report());
+    const head = (await forge.listBranches(control)).find((b) => b.name === branch())?.sha;
+    const again = await publisher.publishOnboarding(RUN_ID, report());
+    expect(again.pr.number).toBe(first.pr.number);
+    expect((await forge.listBranches(control)).find((b) => b.name === branch())?.sha).toBe(head);
+    expect((await forge.listOpenPRs(control)).length).toBe(1);
+
+    const err = await publisher.publishOnboarding(RUN_ID, report({ level: 1 })).then(
+      () => null,
+      (e: unknown) => e,
+    );
+    expect((err as OnboardRefused).check).toBe('branch-moved');
+    expect((await forge.listBranches(control)).find((b) => b.name === branch())?.sha).toBe(head);
+  });
+
+  it('controlFiles keeps exactly the three paths', () => {
+    const three = { '.factory/factory.yaml': 'a', '.factory/policies/local.yaml': 'b', [REPORT_PATH]: 'c' };
+    expect(controlFiles(three, 'shop')).toEqual(three);
+    expect(controlFiles({ ...three, 'AGENTS.md': 'x' }, 'shop')).toBeNull();
+    expect(controlFiles({ '.factory/factory.yaml': 'a', '.factory/policies/local.yaml': 'b' }, 'shop')).toBeNull();
+    expect(controlFiles({ ...three, [REPORT_PATH]: '' }, 'shop')).toBeNull();
+    expect(controlFiles(three, 'web')).toBeNull();
+  });
+
+  it('suggests a run reason per refusal (a secret finding fails `checks`)', () => {
+    expect(new OnboardRefused('secret-finding').reason).toBe('checks');
+    expect(new OnboardRefused('hidden-text').reason).toBe('hidden-text');
+    expect(log.lines).toEqual([]);
+  });
+});
