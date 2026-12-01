@@ -1,5 +1,13 @@
 import { describe, expect, it } from 'vitest';
-import { ACTION_NAMES, ACTIONS, doorHolds, HTTP_ACTION_NAMES } from './actions.js';
+import {
+  ACCEPT_HANDOVER_TOOL,
+  ACTION_NAMES,
+  ACTIONS,
+  doorHolds,
+  HTTP_ACTION_NAMES,
+  MCP_ACTION_NAMES,
+  MCP_SESSION_ACTION_NAMES,
+} from './actions.js';
 import { briefSha256, canonicalJson } from './canonical.js';
 import { createApiClient } from './client.js';
 import { ApiError } from './errors.js';
@@ -7,18 +15,48 @@ import { LOG_EVENTS, parseLogEntry } from './events.js';
 import { STEP_KINDS, STEP_OUTPUT_SCHEMAS, stepOutputJsonSchema } from './steps.js';
 
 describe('catalogue', () => {
-  it('holds exactly the v0.1 actions', () => {
+  it('holds exactly the v0.3 actions (v0.1 and answer, onboard)', () => {
     expect([...ACTION_NAMES].sort()).toEqual(
-      ['accept', 'config', 'getStepInput', 'kill', 'needsYou', 'pause', 'request', 'resume', 'retry', 'status'].sort(),
+      [
+        'accept',
+        'answer',
+        'config',
+        'getStepInput',
+        'kill',
+        'needsYou',
+        'onboard',
+        'pause',
+        'request',
+        'resume',
+        'retry',
+        'status',
+      ].sort(),
     );
   });
-  it('gives the Slack door no accept and no retry (decision 57)', () => {
+  it('v0.3 §3.8: accept has door cli only, and no MCP tool', () => {
+    expect(ACTIONS.accept.doors).toEqual(['cli']);
+    expect(ACTIONS.accept.mcpTool).toBeNull();
     expect(doorHolds('slack', 'accept')).toBe(false);
-    expect(doorHolds('slack', 'retry')).toBe(false);
-    for (const n of ['request', 'status', 'needsYou', 'pause', 'resume', 'kill'] as const)
-      expect(doorHolds('slack', n)).toBe(true);
+    expect(doorHolds('mcp', 'accept')).toBe(false);
+    expect(MCP_ACTION_NAMES).not.toContain('accept');
+  });
+  it('invariant 28: every action but accept is on all three doors, with an MCP tool and an HTTP path', () => {
+    for (const n of ACTION_NAMES.filter((x) => x !== 'accept')) {
+      expect([...ACTIONS[n].doors].sort(), n).toEqual(['cli', 'mcp', 'slack']);
+      expect(ACTIONS[n].mcpTool, n).not.toBeNull();
+      expect(HTTP_ACTION_NAMES, n).toContain(n);
+    }
     expect(doorHolds('mcp', 'getStepInput')).toBe(true);
-    expect(HTTP_ACTION_NAMES).not.toContain('getStepInput');
+    expect(ACTIONS.getStepInput.path).toBe('/v1/step-input');
+  });
+  it('has unique MCP tool names, and none is the hand-over tool', () => {
+    const tools = MCP_ACTION_NAMES.map((n) => ACTIONS[n].mcpTool);
+    expect(new Set(tools).size).toBe(tools.length);
+    expect(tools).not.toContain(ACCEPT_HANDOVER_TOOL);
+  });
+  it('the /session tool list holds no mutating action (invariant 27)', () => {
+    expect(MCP_SESSION_ACTION_NAMES.sort()).toEqual(['config', 'getStepInput', 'needsYou', 'status'].sort());
+    for (const n of MCP_SESSION_ACTION_NAMES) expect(ACTIONS[n].mutates, n).toBe(false);
   });
   it('has unique paths', () => {
     const paths = HTTP_ACTION_NAMES.map((n) => ACTIONS[n].path);
@@ -113,7 +151,9 @@ describe('client', () => {
       fetch: fakeFetch,
     });
     const n = calls.length;
-    await expect(c.retry({ key: 'ASF-1' })).rejects.toMatchObject({ code: 'forbidden' });
+    await expect(
+      c.accept({ key: 'ASF-1', confirmKey: 'ASF-1', version: 1, sha256: 'a'.repeat(64), userToken: 't' }),
+    ).rejects.toMatchObject({ code: 'forbidden' });
     expect(calls.length).toBe(n);
   });
   it('maps error bodies', async () => {

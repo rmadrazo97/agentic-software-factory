@@ -6,10 +6,10 @@ import type { HarnessErrorCode } from './events.js';
 import type { Repo } from './ids.js';
 import type {
   BriefStatus,
+  ItemRoute,
   ItemState,
   Lane,
   ModelRouteName,
-  Route,
   RunReason,
   RunState,
   RunTextKind,
@@ -19,7 +19,7 @@ import type {
   Tier,
   WaitKind,
 } from './states.js';
-import type { DraftBrief, StepKind } from './steps.js';
+import type { BriefBody, StepKind } from './steps.js';
 
 export interface WorkItem {
   id: string;
@@ -28,7 +28,8 @@ export interface WorkItem {
   requesterId: number;
   requesterLogin: string;
   state: ItemState;
-  route: Route | null;
+  /** Triage's route, or (v0.3) the service's `onboard`; null before triage ends. */
+  route: ItemRoute | null;
   /** `run_text` row holding the masked request text; null once that text has expired. */
   requestTextId: string | null;
   /**
@@ -36,6 +37,8 @@ export interface WorkItem {
    * triage has no run, so this is where its reason lives (`status`, `needs-you`).
    */
   reason: RunReason | null;
+  /** v0.3 §3.2: the Program item this child was made from (`work_items.parent_id`); null otherwise. */
+  parentId: string | null;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -45,8 +48,12 @@ export interface Brief {
   workItemId: string;
   version: number;
   status: BriefStatus;
-  /** The masked draft as triage produced it (validated against `DraftBriefSchema`). */
-  body: DraftBrief;
+  /**
+   * The masked draft as triage produced it (validated against `DraftBriefSchema`), or (v0.3) a
+   * service-written body: an onboarding estimate (route `onboard`), a Program child's draft, or a
+   * `spec` step's changed criteria (§3.1 step 6). Always valid against `BriefBodySchema`.
+   */
+  body: BriefBody;
   /** SHA-256 of the canonical JSON of `body` (`briefSha256`); `accept` must name it. */
   sha256: string;
   acceptedBy: number | null;
@@ -57,7 +64,10 @@ export interface Brief {
 export interface Run {
   id: string;
   workItemId: string;
-  /** The accepted brief snapshot this run reads. Never changes (invariant 13). */
+  /**
+   * The accepted brief snapshot this run reads (invariant 13). Changes only by a CLI accept of a
+   * changed-criteria version (v0.3 §3.1 step 6, `resumeWithBrief`), never otherwise.
+   */
   briefId: string;
   app: string;
   lane: Lane;
@@ -91,6 +101,14 @@ export interface Run {
   claimedAt: Date | null;
   /** The claim lease while `queued`; the review deadline while `waiting` on review (`RunMove.expiresAt`). */
   expiresAt: Date | null;
+  /** v0.3 §3.3: crash requeues so far, 0 to `MAX_ATTEMPTS` (`runs.attempts`). */
+  attempts: number;
+  /** v0.3 §3.1: the `question` text row of the parked questions (masked JSON); null once expired or never parked. */
+  questionTextId: string | null;
+  /** v0.3 §3.1: the `answer` text row (masked JSON); null before `answer` or once expired. */
+  answerTextId: string | null;
+  /** v0.3 §3.4: an onboarding run's control-repo pull request; null otherwise. */
+  controlPrNumber: number | null;
   createdAt: Date;
 }
 

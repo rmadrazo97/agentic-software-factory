@@ -1,7 +1,11 @@
 // The action catalogue (C1/C2, ADR-0003, value 2): one Zod definition per action feeds the
 // loopback HTTP API (service, WP-10), the CLI (WP-7), the Slack door (WP-17) and the MCP door
-// (WP-9). There are no door-only actions; `doors` says which door holds which action in v0.1
-// (proposed decision 57), and the service refuses an action called through another door.
+// (WP-9). There are no door-only actions; `doors` says which door holds which action (decision
+// 57), and the service refuses an action called through another door.
+//
+// v0.3 (plan-v0.3 §3.6 to §3.8, invariant 28): one catalogue, three doors. Every action but
+// `accept` is held by `cli`, `slack` and `mcp` and has an MCP tool. `accept` stays `cli` only:
+// the MCP `accept` tool and the Slack `accept` command return `AcceptHandover` and call nothing.
 //
 // Wire: every HTTP action is `POST <path>` with a JSON body (the input) and
 // `Authorization: Bearer <api token>` and `x-asf-door: <kind>`; 200 carries the output,
@@ -9,11 +13,13 @@
 import { z } from 'zod';
 import { ConfigViewSchema } from './config.js';
 import type { DoorKind } from './door.js';
+import type { ApiErrorCode } from './errors.js';
 import { RunLogEntryWireSchema } from './events.js';
 import { GET_STEP_INPUT_TOOL } from './harness.js';
 import {
   AppNameSchema,
   BranchNameSchema,
+  RepoSchema,
   Sha256HexSchema,
   ShaSchema,
   TimestampSchema,
@@ -22,8 +28,9 @@ import {
 } from './ids.js';
 import {
   type HandoverCheck,
+  ITEM_ROUTES,
   ITEM_STATES,
-  ROUTES,
+  MAX_ATTEMPTS,
   RUN_REASONS,
   RUN_START_FROM,
   RUN_STATES,
@@ -32,14 +39,14 @@ import {
   TIERS,
   WAIT_KINDS,
 } from './states.js';
-import { DraftBriefSchema, STEP_KINDS, STEP_LIMITS, StepInputSchema, VERDICTS } from './steps.js';
+import { BriefBodySchema, STEP_KINDS, STEP_LIMITS, StepInputSchema, VERDICTS } from './steps.js';
 
 export interface ActionDef<I extends z.ZodType = z.ZodType, O extends z.ZodType = z.ZodType> {
   readonly name: string;
   readonly summary: string;
   readonly input: I;
   readonly output: O;
-  /** Doors that hold this action in v0.1. */
+  /** Doors that hold this action. */
   readonly doors: readonly DoorKind[];
   /** `POST` path on the loopback API; null when the action is served only as an MCP tool. */
   readonly path: `/v1/${string}` | null;
@@ -70,12 +77,15 @@ export type CheckView = z.infer<typeof CheckViewSchema>;
 
 // ---- shared views ----
 
-/** The latest brief of an item. The CLI prints all of it; the Slack door posts only the summary fields. */
-export const BriefViewSchema = DraftBriefSchema.extend({
+/**
+ * The latest brief of an item. The CLI prints all of it; the Slack door posts only the summary
+ * fields. v0.3: `route` may be `onboard` (the service's fixed-template estimate, §3.4).
+ */
+export const BriefViewSchema = BriefBodySchema.extend({
   version: z.number().int().positive(),
   status: z.enum(['draft', 'accepted', 'superseded']),
   sha256: Sha256HexSchema,
-  /** False for spec and program routes ("needs v0.3"). */
+  /** `isAcceptableRoute(route)`: true for every route in v0.3 (before v0.3, false for spec and program). */
   acceptable: z.boolean(),
   expiresAt: TimestampSchema,
 }).strict();
@@ -142,13 +152,23 @@ export const SessionLaneCountSchema = z
 export type SessionLaneCount = z.infer<typeof SessionLaneCountSchema>;
 
 /**
+ * v0.3 §3.4: an onboarding run's second pull request, in the control repo (`controlBranch`).
+ * The run's own `prNumber` is the app-repo pull request.
+ */
+const ControlPrSchema = z.object({ number: z.number().int().positive(), url }).strict();
+
+/**
  * A "Needs you" row. `id` is stable across calls while the row means the same thing, so a door
  * can diff two answers (Slack notifications): `brief:<key>:<version>`, `run-pr:<runId>:<tier>`,
  * `failed-run:<runId>`, `failed-triage:<key>`, `session-pr:<app>:<number>`,
- * `session-branch:<app>:<branch>`, `session-review:<app>:<number>`.
+ * `session-branch:<app>:<branch>`, `session-review:<app>:<number>`, (v0.3)
+ * `question:<runId>:<count>`.
  *
  * v0.2: the Slack notifier posts nothing for `session-review` rows nor for a `session-pr` row
  * entering or leaving `waiting_slot` (attended lane, "pull, not push").
+ * v0.3: a `brief` row also stands for a changed-criteria version of a waiting run (§3.1 step 6),
+ * an onboarding estimate and each Program child. A `question` row never carries question text:
+ * the key, the count and the expiry; the Slack door posts the key, the count and the command.
  */
 export const NeedsYouRowSchema = z.discriminatedUnion('kind', [
   z
@@ -158,7 +178,7 @@ export const NeedsYouRowSchema = z.discriminatedUnion('kind', [
       key: WorkItemKeySchema,
       app: AppNameSchema,
       title,
-      route: z.enum(ROUTES),
+      route: z.enum(ITEM_ROUTES),
       acceptable: z.boolean(),
       version: z.number().int().positive(),
       acceptanceCount: z.number().int().nonnegative(),
@@ -180,6 +200,8 @@ export const NeedsYouRowSchema = z.discriminatedUnion('kind', [
       tierReasons: z.array(z.enum(TIER_REASONS)),
       state: z.enum(RUN_STATES),
       waitKind: z.enum(WAIT_KINDS).nullable(),
+      /** v0.3: an onboarding run's control-repo pull request (opened first; both need the owner's merge). */
+      controlPr: ControlPrSchema.optional(),
     })
     .strict(),
   z
@@ -195,6 +217,23 @@ export const NeedsYouRowSchema = z.discriminatedUnion('kind', [
       branchUrl: url.nullable(),
       prNumber: z.number().int().positive().nullable(),
       prUrl: url.nullable(),
+      /** v0.3: an onboarding run's control-repo pull request, when one was opened. */
+      controlPr: ControlPrSchema.optional(),
+    })
+    .strict(),
+  /**
+   * v0.3 §3.1: a run parked on `answer`. Never the question text (`status` with the key shows it
+   * in the CLI): the key, how many questions, and when the run expires.
+   */
+  z
+    .object({
+      kind: z.literal('question'),
+      id: z.string(),
+      key: WorkItemKeySchema,
+      app: AppNameSchema,
+      runId: UuidSchema,
+      count: z.number().int().min(1).max(STEP_LIMITS.questionsMax),
+      expiresAt: TimestampSchema,
     })
     .strict(),
   /** An item whose triage failed: no run and no brief exist, so only the key and the reason. */
@@ -274,6 +313,92 @@ export type SessionHeadRefusalRule = (typeof SESSION_HEAD_REFUSAL_RULES)[Handove
 /** v0.2 §3.5: `retry` on an item with no accepted brief or no earlier run (a declined or expired draft). */
 export const NO_ACCEPTED_BRIEF_RULE = 'no-accepted-brief';
 
+/**
+ * v0.3 §5: refusal rules of the new actions, each with the `ApiError` code it is thrown with
+ * (`new ApiError(V03_ACTION_ERRORS[rule], <fixed text>, rule)`).
+ * - `not-waiting`: `answer` on an item whose run is not waiting on `answer`.
+ * - `answers-incomplete`: `answer` that does not take every open question exactly once.
+ * - `not-requester`: `answer` from anyone but the item's requester.
+ * - `repo-not-installed`: `onboard` on a repo the App is not installed on, or not the owner's.
+ * - `app-exists`: `onboard` with a name `factory.yaml` already lists (or an open item uses).
+ */
+export const V03_ACTION_ERRORS = {
+  'not-waiting': 'conflict',
+  'answers-incomplete': 'invalid-input',
+  'not-requester': 'forbidden',
+  'repo-not-installed': 'refused',
+  'app-exists': 'conflict',
+} as const satisfies Record<string, ApiErrorCode>;
+export type V03ActionErrorRule = keyof typeof V03_ACTION_ERRORS;
+
+// ---- accept hand-over (v0.3 §3.8; security 5, decision 24) ----
+
+/**
+ * Doors whose `accept` returns the hand-over and calls nothing: the MCP `accept` tool and the
+ * Slack `accept` command. `accept` itself stays `cli` only (`ACTIONS.accept.doors`).
+ */
+export const ACCEPT_HANDOVER_DOORS = ['mcp', 'slack'] as const satisfies readonly DoorKind[];
+/** The MCP tool name of the hand-over. Its input is `{ key }` only (`AcceptHandoverInputSchema`). */
+export const ACCEPT_HANDOVER_TOOL = 'accept';
+export const AcceptHandoverInputSchema = z.object({ key: WorkItemKeySchema }).strict();
+
+/** The command the person types in their own terminal to accept (the accept step, §3.8). */
+export function acceptCommand(key: string): string {
+  return `factory accept ${WorkItemKeySchema.parse(key)}`;
+}
+
+/**
+ * What the MCP and Slack doors answer to `accept` (§3.8): the brief's summary and the CLI command.
+ * Covers a first accept, a changed-criteria accept, an onboarding accept and each Program child.
+ * `title` is masked (≤ 80); `criteria` and `questions` are counts; `command` is `acceptCommand(key)`.
+ */
+export const AcceptHandoverSchema = z
+  .object({
+    key: WorkItemKeySchema,
+    title,
+    route: z.enum(ITEM_ROUTES),
+    criteria: z.number().int().nonnegative(),
+    questions: z.number().int().nonnegative(),
+    command: z.string().regex(/^factory accept ASF-[1-9][0-9]{0,9}$/),
+  })
+  .strict();
+export type AcceptHandover = z.infer<typeof AcceptHandoverSchema>;
+
+/** One answer of `answer`: the text, or the step's recommended answer for that question. */
+export const AnswerItemSchema = z.union([
+  z
+    .object({ n: z.number().int().min(1).max(STEP_LIMITS.questionsMax), text: z.string().min(1).max(STEP_LIMITS.answer) })
+    .strict(),
+  z.object({ n: z.number().int().min(1).max(STEP_LIMITS.questionsMax), recommended: z.literal(true) }).strict(),
+]);
+export type AnswerItem = z.infer<typeof AnswerItemSchema>;
+
+/** A parked question as `status` shows it to the requester (masked; CLI and MCP only, never Slack). */
+const QuestionViewSchema = z
+  .object({
+    n: z.number().int().min(1).max(STEP_LIMITS.questionsMax),
+    text: z.string().max(STEP_LIMITS.question),
+    recommended: z.string().max(STEP_LIMITS.question),
+  })
+  .strict();
+
+/** `onboard`'s repo: `https://github.com/<owner>/<name>` (no `.git`, query, fragment or credentials). */
+export const OnboardRepoUrlSchema = z
+  .string()
+  .max(200)
+  .regex(/^https:\/\/github\.com\/[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})\/[A-Za-z0-9._-]{1,100}$/)
+  .refine((u) => !u.endsWith('.git'), 'no .git suffix');
+
+/** The repo of an `onboard` URL (`OnboardRepoUrlSchema`), or null. */
+export function repoOfOnboardUrl(u: string): z.infer<typeof RepoSchema> | null {
+  if (!OnboardRepoUrlSchema.safeParse(u).success) return null;
+  const [owner, name] = u.slice('https://github.com/'.length).split('/') as [string, string];
+  const r = RepoSchema.safeParse({ owner, name });
+  return r.success ? r.data : null;
+}
+
+const ALL_DOORS = ['cli', 'slack', 'mcp'] as const satisfies readonly DoorKind[];
+
 // ---- the catalogue ----
 
 export const ACTIONS = {
@@ -283,9 +408,9 @@ export const ACTIONS = {
     summary: 'Create a work item; triage starts',
     input: z.object({ app: AppNameSchema, text: z.string().min(1).max(STEP_LIMITS.requestText) }).strict(),
     output: z.object({ key: WorkItemKeySchema, state: z.literal('created') }).strict(),
-    doors: ['cli', 'slack'],
+    doors: ALL_DOORS,
     path: '/v1/request',
-    mcpTool: null,
+    mcpTool: 'request',
     mutates: true,
   }),
   /**
@@ -294,6 +419,13 @@ export const ACTIONS = {
    * hand-over check refuses the accept with rule `session-head-*` and creates nothing. The service verifies `userToken`
    * with one `GET /user` (`Forge.verifyUserSession`), checks the login and ID are the owner's,
    * and never stores or logs the token. CLI only: Slack identity is never a forge identity.
+   *
+   * v0.3 (§3.8): still CLI only, for door `cli` with a valid `userToken`, `confirmKey`, version
+   * and hash; the service refuses every other door (`forbidden`), token kind or cached session.
+   * It takes routes `direct`, `brief`, `spec`, `program` (`ACCEPTABLE_ROUTES`) and `onboard`
+   * (queues the onboarding run; no hand-over, its base is the new repo's protected head), and a
+   * waiting run's new draft version (§3.1 step 6: supersedes the old version, sets the run's brief
+   * and queues the same run; `runId` is that run). MCP and Slack answer `AcceptHandover` instead.
    */
   accept: action({
     name: 'accept',
@@ -336,9 +468,9 @@ export const ACTIONS = {
         forgeUnavailable: z.boolean(),
       })
       .strict(),
-    doors: ['cli', 'slack'],
+    doors: ALL_DOORS,
     path: '/v1/needs-you',
-    mcpTool: null,
+    mcpTool: 'needs_you',
     mutates: false,
   }),
   /**
@@ -398,7 +530,12 @@ export const ACTIONS = {
       z
         .object({
           kind: z.literal('item'),
-          item: OpenItemRowSchema.extend({ route: z.enum(ROUTES).nullable(), createdAt: TimestampSchema }).strict(),
+          item: OpenItemRowSchema.extend({
+            route: z.enum(ITEM_ROUTES).nullable(),
+            createdAt: TimestampSchema,
+            /** v0.3 §3.2: the Program item a child was made from. Absent: no parent (or before v0.3). */
+            parentKey: WorkItemKeySchema.nullable().optional(),
+          }).strict(),
           brief: BriefViewSchema.nullable(),
           run: z
             .object({
@@ -428,6 +565,19 @@ export const ACTIONS = {
                * (`base` when the row predates v0.2). Absent: a service before v0.2.
                */
               startFrom: z.enum(RUN_START_FROM).optional(),
+              /**
+               * v0.3 §3.3: crash requeues so far (0 to `MAX_ATTEMPTS`). Optional only so an older
+               * service's answer parses; every v0.3 producer sets it.
+               */
+              attempts: z.number().int().min(0).max(MAX_ATTEMPTS).optional(),
+              /**
+               * v0.3 §3.1: while the run waits on `answer`, the open questions (masked), so the
+               * requester can read them before `answer`. Only the CLI and MCP doors show it; the
+               * Slack door never posts question text.
+               */
+              questions: z.array(QuestionViewSchema).max(STEP_LIMITS.questionsMax).optional(),
+              /** v0.3 §3.4: an onboarding run's control-repo pull request. */
+              controlPr: ControlPrSchema.optional(),
             })
             .strict()
             .nullable(),
@@ -447,9 +597,9 @@ export const ACTIONS = {
         })
         .strict(),
     ]),
-    doors: ['cli', 'slack'],
+    doors: ALL_DOORS,
     path: '/v1/status',
-    mcpTool: null,
+    mcpTool: 'status',
     mutates: false,
   }),
   /**
@@ -467,9 +617,9 @@ export const ACTIONS = {
         killedLiveStep: z.boolean(),
       })
       .strict(),
-    doors: ['cli', 'slack'],
+    doors: ALL_DOORS,
     path: '/v1/kill',
-    mcpTool: null,
+    mcpTool: 'kill',
     mutates: true,
   }),
   /** Blocks claims. The live step, if any, runs on. */
@@ -478,9 +628,9 @@ export const ACTIONS = {
     summary: 'Stop starting runs',
     input: z.object({}).strict(),
     output: z.object({ paused: z.literal(true) }).strict(),
-    doors: ['cli', 'slack'],
+    doors: ALL_DOORS,
     path: '/v1/pause',
-    mcpTool: null,
+    mcpTool: 'pause',
     mutates: true,
   }),
   resume: action({
@@ -488,9 +638,9 @@ export const ACTIONS = {
     summary: 'Start runs again',
     input: z.object({}).strict(),
     output: z.object({ paused: z.literal(false) }).strict(),
-    doors: ['cli', 'slack'],
+    doors: ALL_DOORS,
     path: '/v1/resume',
-    mcpTool: null,
+    mcpTool: 'resume',
     mutates: true,
   }),
   /**
@@ -499,15 +649,16 @@ export const ACTIONS = {
    * `no-accepted-brief` (a declined or expired draft stays terminal). v0.2 (§3.5): the run starts
    * from the requester's open `session/<key>` pull request head when there is one, and is refused
    * (rule `session-head-*`, `SESSION_HEAD_REFUSAL_RULES`) when that head fails the hand-over check.
+   * v0.3: on every door (Slack shows a refusal's rule code).
    */
   retry: action({
     name: 'retry',
     summary: 'New run from the same accepted brief',
     input: z.object({ key: WorkItemKeySchema }).strict(),
     output: z.object({ key: WorkItemKeySchema, runId: UuidSchema, state: z.literal('queued') }).strict(),
-    doors: ['cli'],
+    doors: ALL_DOORS,
     path: '/v1/retry',
-    mcpTool: null,
+    mcpTool: 'retry',
     mutates: true,
   }),
   /**
@@ -519,25 +670,65 @@ export const ACTIONS = {
     summary: 'Applied .factory configuration',
     input: z.object({ refresh: z.boolean().optional() }).strict(),
     output: ConfigViewSchema,
-    doors: ['cli', 'slack'],
+    doors: ALL_DOORS,
     path: '/v1/config',
-    mcpTool: null,
+    mcpTool: 'config',
     mutates: false,
   }),
   /**
-   * The current step's input (MCP door only). The caller's token decides everything: a `run`
-   * token gives its step's input while that step is `running`; a `session` token gives the
-   * item's accepted brief. Read-only.
+   * The current step's input. On the MCP door with a `run` token: that step's input while it is
+   * `running` (unchanged; `key` must be absent). v0.3 §3.6: with an owner session (an OAuth bearer
+   * on the MCP door, or a door's API token over HTTP, `factory brief`), `key` is required and the
+   * answer is that item's accepted brief as a `session` input (null brief: `not-found`). Read-only.
    */
   getStepInput: action({
     name: 'getStepInput',
-    summary: 'The step input for the presented token',
-    input: z.object({}).strict(),
+    summary: 'The step input for the presented token, or an item’s accepted brief',
+    input: z.object({ key: WorkItemKeySchema.optional() }).strict(),
     output: StepInputSchema,
-    doors: ['mcp'],
-    path: null,
+    doors: ALL_DOORS,
+    path: '/v1/step-input',
     mcpTool: GET_STEP_INPUT_TOOL,
     mutates: false,
+  }),
+  /**
+   * v0.3 §3.1 step 3: answers every open question of the item's parked run at once, from the
+   * requester only; each answer is a text or `{ recommended: true }`. The texts are masked and
+   * stored as one `answer` row; they reach the next `spec` step only through `get_step_input`.
+   * The run and item go `queued` (same run, same branch; the daily cap does not count it).
+   * Refusals: `not-waiting`, `answers-incomplete`, `not-requester` (`V03_ACTION_ERRORS`).
+   */
+  answer: action({
+    name: 'answer',
+    summary: 'Answer a parked run’s questions; the run resumes',
+    input: z
+      .object({
+        key: WorkItemKeySchema,
+        answers: z.array(AnswerItemSchema).min(1).max(STEP_LIMITS.questionsMax),
+      })
+      .strict(),
+    output: z.object({ key: WorkItemKeySchema, runId: UuidSchema, state: z.literal('queued') }).strict(),
+    doors: ALL_DOORS,
+    path: '/v1/answer',
+    mcpTool: 'answer',
+    mutates: true,
+  }),
+  /**
+   * v0.3 §3.4 step 1: proposes onboarding `repo` (an HTTPS GitHub URL) as app `name`. Requires the
+   * App installed on it, the repo the owner's and the name unused. Stores a fixed-template brief
+   * (repo, name, file and commit counts, the Runner's limits): the estimate. The item waits in
+   * `triaged` on route `onboard` for `factory accept`. Refusals: `repo-not-installed`,
+   * `app-exists` (`V03_ACTION_ERRORS`).
+   */
+  onboard: action({
+    name: 'onboard',
+    summary: 'Propose onboarding a repo as a new app (an estimate to accept)',
+    input: z.object({ repo: OnboardRepoUrlSchema, name: AppNameSchema }).strict(),
+    output: z.object({ key: WorkItemKeySchema, state: z.literal('triaged') }).strict(),
+    doors: ALL_DOORS,
+    path: '/v1/onboard',
+    mcpTool: 'onboard',
+    mutates: true,
   }),
 } as const;
 
@@ -553,3 +744,12 @@ export const HTTP_ACTION_NAMES = ACTION_NAMES.filter((n) => ACTIONS[n].path !== 
 export function doorHolds(door: DoorKind, name: ActionName): boolean {
   return (ACTIONS[name].doors as readonly DoorKind[]).includes(door);
 }
+
+/** Actions with an MCP tool (every action but `accept` in v0.3). */
+export type McpActionName = { [N in ActionName]: Actions[N]['mcpTool'] extends null ? never : N }[ActionName];
+export const MCP_ACTION_NAMES = ACTION_NAMES.filter((n) => ACTIONS[n].mcpTool !== null) as McpActionName[];
+/**
+ * v0.3 §3.6: the tools the launcher's `/session` endpoint lists: read-only ones only (a session
+ * may read run-written text, so it gets nothing that starts, stops or answers a run).
+ */
+export const MCP_SESSION_ACTION_NAMES = MCP_ACTION_NAMES.filter((n) => !ACTIONS[n].mutates);

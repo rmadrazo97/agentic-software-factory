@@ -261,8 +261,8 @@ function matchWhole(pat: readonly string[], pi: number, path: readonly string[],
 /**
  * Like `matchGlob`, but the pattern must name the file itself, never a folder it sits in: a
  * pattern with no `/` matches the last segment only, and a pattern with a `/` must match the
- * whole path. So `AGENTS.md` and `**/AGENTS.md` cover `a/AGENTS.md` but not
- * `AGENTS.md/run.sh` (a folder named like an allowed file). Used for write scopes, where a
+ * whole path. So the onboard scope covers `a/AGENTS.md` but not `AGENTS.md/run.sh` (a folder
+ * named like an allowed file). Used for write scopes, where a
  * leading-folder match would let a step write anything under that folder.
  */
 export function matchGlobWhole(pattern: string, path: string): boolean {
