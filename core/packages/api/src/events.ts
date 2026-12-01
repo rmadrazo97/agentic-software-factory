@@ -252,15 +252,29 @@ export const DOOR_AUTH_WINDOW_MS = 60_000;
 const id = UuidSchema;
 
 /** Every event name and its `data` shape. Adding an event is a contracts change (wave-0 owner). */
+/**
+ * v0.8 (plan-v0.8 3.5, §6; request V8-1 §1): a person field of a log row: the opaque ID
+ * (`person_ids.opaque_id`, which `factory-admin forget` unlinks), or a forge ID on a row written
+ * before the launch migration's rewrite.
+ */
+export const PersonRefSchema = z.union([ForgeUserIdSchema, PersonIdSchema]);
+
 export const LOG_EVENTS = {
   /** A door created an item. */
-  'item.created': z.object({ key: WorkItemKeySchema, app: AppNameSchema, requesterId: ForgeUserIdSchema }).strict(),
+  /**
+   * v0.8 (3.5, §6; request V8-1 §1): `requesterId` is the requester's opaque ID (a v0.7 row the
+   * launch migration did not rewrite may still hold a forge ID), or null: an item no person asked
+   * for (a bot's issue, an event item).
+   */
+  'item.created': z
+    .object({ key: WorkItemKeySchema, app: AppNameSchema, requesterId: PersonRefSchema.nullable() })
+    .strict(),
   /** Any item state move; `reason` column set on failed/cancelled. */
   'item.transition': z.object({ from: z.enum(ITEM_STATES), to: z.enum(ITEM_STATES) }).strict(),
   /** A request from anyone but the configured owner (invariant 1). Nothing starts. */
   'request.refused': z
     .object({
-      requesterId: ForgeUserIdSchema.nullable(),
+      requesterId: PersonRefSchema.nullable(),
       check: z.enum(REQUEST_REFUSAL_CHECKS),
     })
     .strict(),
@@ -278,7 +292,8 @@ export const LOG_EVENTS = {
       briefId: id,
       version: z.number().int().positive(),
       sha256: Sha256HexSchema,
-      acceptorId: ForgeUserIdSchema,
+      /** Null only for an event item's service-built brief (3.6: nobody accepts it). */
+      acceptorId: PersonRefSchema.nullable(),
     })
     .strict(),
   'brief.refused': z
@@ -490,7 +505,7 @@ export const LOG_EVENTS = {
    * v0.2's conditions hold: the item `failed` or `cancelled`, the run its latest and itself
    * `failed` or `cancelled`. `store.recordTakeover` writes it; `store.findTakeover` reads it.
    */
-  'session.takeover': z.object({ ownerId: ForgeUserIdSchema, expiresAt: z.iso.datetime({ offset: true }) }).strict(),
+  'session.takeover': z.object({ ownerId: PersonRefSchema, expiresAt: z.iso.datetime({ offset: true }) }).strict(),
 
   // ---- v0.4 (plan-v0.4 §5): observation. Counts and codes only; none of them is exported (`EXPORT_MAP`). ----
 

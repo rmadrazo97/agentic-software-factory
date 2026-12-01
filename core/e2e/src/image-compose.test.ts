@@ -33,6 +33,7 @@ interface Service {
   pid?: string;
   ipc?: string;
   userns_mode?: string;
+  environment?: Record<string, string> | string[];
 }
 const compose = parse(composeText) as { services: Record<string, Service>; volumes?: Record<string, unknown> };
 const services = Object.entries(compose.services);
@@ -119,6 +120,31 @@ describe('inv-57: only the service holds the runtime channel (compose.yaml, Dock
       .map(([n]) => n);
     expect(holders).toEqual(['service']);
     expect(compose.services.service?.volumes).toContain('/run/asf-access:/run/asf/access');
+  });
+
+  // Request V8-11 §7: what V8-11 added to the Compose file and the image.
+  it("v0.8: the host's update stamps reach `service` only, read-only (health's host-update age)", () => {
+    const holders = services
+      .filter(([, s]) => (s.volumes ?? []).some((v) => v.startsWith('/var/lib/apt/periodic')))
+      .map(([n]) => n);
+    expect(holders).toEqual(['service']);
+    expect(compose.services.service?.volumes).toContain('/var/lib/apt/periodic:/run/asf/host-apt:ro');
+  });
+
+  it("v0.8: `service`'s environment holds the image reference only: no key, token or secret", () => {
+    const env = compose.services.service?.environment ?? {};
+    const names = Array.isArray(env) ? env.map((e) => e.split('=')[0]) : Object.keys(env);
+    expect(names).toEqual(['ASF_SERVICE_IMAGE']);
+    for (const n of names) expect(n).not.toMatch(/KEY|TOKEN|SECRET|PASSWORD/);
+  });
+
+  it('v0.8: factory-admin runs the built entry; the release facts are build args with no secret', () => {
+    expect(dockerfile).toMatch(/exec node \S*\/packages\/service\/dist\/ops\/factory-admin\.js "\$@"/);
+    expect(dockerfile).toMatch(/^ARG ASF_RELEASE=/m);
+    expect(dockerfile).toMatch(/^ARG ASF_BUILT_AT=/m);
+    expect(dockerfile).not.toMatch(/^(ENV|ARG)\s+\S*(KEY|TOKEN|SECRET|PASSWORD)/m);
+    const args = buildOverlay.services.service?.build?.args ?? {};
+    expect(Object.keys(args)).toEqual(expect.arrayContaining(['ASF_RELEASE', 'ASF_BUILT_AT']));
   });
 
   it('no secret is built into the image: only core/ and packs/core/ are copied, without local state', () => {

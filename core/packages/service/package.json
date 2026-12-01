@@ -27,6 +27,7 @@
   "dependencies": {
     "@asf/api": "workspace:*",
     "@asf/code-health": "workspace:*",
+    "@asf/dump-s3": "workspace:*",
     "@asf/forge-github": "workspace:*",
     "@asf/harness-claude": "workspace:*",
     "@asf/heartbeat": "workspace:*",

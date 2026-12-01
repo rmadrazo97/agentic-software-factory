@@ -1,12 +1,11 @@
 // `factory-admin tracker export [--dry-run]` (plan-v0.8 3.2, Ring 0 migration): one tracker issue
 // per open item and the key mapping (`export.ts`). Output: counts and keys only, never a title.
-// The mapping needs a store query that the launch contract does not have yet (request V8-4 §2):
-// until the store offers `mapLegacyItem`, the command refuses before it creates any issue, so a
-// rerun can never duplicate issues it could not map.
+// The mapping is the store's `mapLegacyItem` (api `LaunchStore`); a store without it (a test
+// double) refuses before any issue is created, so a rerun can never duplicate issues it could not map.
 import { ADMIN_EXIT, type AdminCommand, type AdminDeps } from '../admin-command.js';
 import { type ExportReport, exportOpenItems, type MapLegacyItem } from './export.js';
 
-/** The store's mapping query, when the store has it (request V8-4 §2); null otherwise. */
+/** The store's mapping query; null for a store object without it (the command then refuses). */
 export function storeMapLegacyItem(store: AdminDeps['store']): MapLegacyItem | null {
   const q = (store as unknown as { mapLegacyItem?: unknown }).mapLegacyItem;
   return typeof q === 'function' ? (q.bind(store) as MapLegacyItem) : null;

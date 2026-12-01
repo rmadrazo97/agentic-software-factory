@@ -20,6 +20,7 @@ import {
 } from '@asf/api';
 import { type Pr, type Review, readTar, type TarEntry } from '@asf/seams';
 import type { ServiceContext } from '../context.js';
+import { levelGate } from '../run/level.js';
 import { deferRun } from '../run/proxy-lost.js';
 import { checkWriteScope } from '../run/scope.js';
 import { inline } from './render.js';
@@ -83,6 +84,10 @@ export async function startFix(ctx: ServiceContext, f: FixRequest): Promise<void
       .map((c) => ({ name: inline(c.name, STEP_LIMITS.checkName) || 'check', conclusion: c.status })),
     ...(reviewText !== undefined ? { reviewText } : {}),
   });
+
+  // v0.8 (3.5, identity 8; request V8-9 §6): no fix while the accountable person's level is gone;
+  // the run keeps waiting (its CI or review wait) and the poller tries again on a later tick.
+  if (!(await levelGate(ctx, f.config, f.item)).go) return;
 
   const fixSteps = run.fixSteps + 1;
   try {

@@ -29,6 +29,7 @@ export function bindQueries(db: Db): StoreQueries {
     getLatestBrief: (id) => briefs.getLatestBrief(db, id),
     getAcceptedBrief: (id) => briefs.getAcceptedBrief(db, id),
     acceptBrief: (i) => briefs.acceptBrief(db, i),
+    acceptEventBrief: (i) => briefs.acceptEventBrief(db, i),
     listExpiredDrafts: (now) => briefs.listExpiredDrafts(db, now),
 
     createRetryRun: (i) => runs.createRetryRun(db, i),

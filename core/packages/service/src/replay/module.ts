@@ -1,9 +1,11 @@
 // The `replay` module as the service registers it (plan-v0.8 3.6, V8-10): `createReplay` over the
 // context, its v0.8 parts read from the applied config at each call. The module takes from the
 // context only what `replayDepsFromContext` names, plus the store's replay queries, the step
-// executor's replay form, V8-8's level read and the locked pack's build sentence: never the forge,
-// the tracker or a publish (inv-80, structural).
+// executor's replay form, the level read, the locked pack's build sentence and one read-only mirror
+// read (the merged change's paths, request V8-1 §3): never a forge write, the tracker or a publish
+// (inv-80, structural).
 import type { EffectiveConfig } from '@asf/api';
+import { git } from '@asf/seams';
 import { meterModeOf } from '../budget/facts.js';
 import type { Module, ServiceContext } from '../context.js';
 import { lockedPack } from '../run/checks.js';
@@ -19,6 +21,9 @@ import {
 } from './replay.js';
 import { type ReplayAppFacts, type ReplayRunnerFacts, replayPeopleOf, replayStoreOf } from './types.js';
 
+/** The candidate runner's name (plan §4: `runners.next`). */
+export const CANDIDATE_RUNNER = 'next';
+
 /**
  * Where an app's baseline test command comes from. The plan names none (onboarding keeps commands
  * in `AGENTS.md`, prose, and "the service reads only" `repo`, `path`, `environment`): an owner call,
@@ -33,11 +38,12 @@ export interface ReplayWiring {
 }
 
 /**
- * The runner a replay re-runs on, by name, from the applied config as a live run fixes it (route,
- * tier, model, harness, meter mode, dollar cap: inv-67). `default` is the config's Runner. The
- * candidate (`runners.next`) has no field in the effective config yet (V8-2's subset move), so it
- * is absent and a set for it is refused `unknown-runner`. A runner the service could not start a
- * live run on (no route wired, no model ID, no dollar cap) is absent too.
+ * The runners a replay re-runs on, by name, from the applied config as a live run fixes them (route,
+ * tier, model, harness, meter mode, dollar cap: inv-67). `default` is the config's Runner; `next`
+ * the candidate (`runners.next`, `EffectiveConfig.nextRunner`), absent when the factory declares
+ * none (a set for it is then refused `unknown-runner`). Both run on the route the model map selects.
+ * A runner the service could not start a live run on (no route wired, no model ID, no dollar cap)
+ * is absent too.
  */
 export function replayRunners(
   ctx: Pick<ServiceContext, 'routes' | 'config'>,
@@ -46,20 +52,28 @@ export function replayRunners(
   const out: Record<string, ReplayRunnerFacts> = {};
   const route = selectedRoute(config);
   if (route === null || ctx.routes[route]?.name !== route) return out;
-  const tier = config.runner.model;
-  const modelId = Object.hasOwn(config.models.tiers, tier) ? config.models.tiers[tier] : undefined;
-  const maxBudgetUsd = runBudgetUsd(config);
-  if (!modelId || maxBudgetUsd === null) return out;
-  out[INCUMBENT_RUNNER] = {
-    name: INCUMBENT_RUNNER,
-    route,
-    modelTier: tier,
-    modelId,
-    harness: { type: config.runner.harness.type, version: config.runner.harness.version },
-    meterMode: meterModeOf(ctx.config.deploy, config.models.provider),
-    maxBudgetUsd,
-    timeoutMs: config.runner.timeoutMinutes * 60_000,
-  };
+  const runners: [string, EffectiveConfig['runner'] | undefined][] = [
+    [INCUMBENT_RUNNER, config.runner],
+    [CANDIDATE_RUNNER, config.nextRunner],
+  ];
+  for (const [name, runner] of runners) {
+    if (!runner) continue;
+    const tier = runner.model;
+    const modelId = Object.hasOwn(config.models.tiers, tier) ? config.models.tiers[tier] : undefined;
+    // The dollar cap a live run of this runner would carry (`runBudgetUsd` reads `config.runner`).
+    const maxBudgetUsd = runBudgetUsd({ ...config, runner });
+    if (!modelId || maxBudgetUsd === null) continue;
+    out[name] = {
+      name,
+      route,
+      modelTier: tier,
+      modelId,
+      harness: { type: runner.harness.type, version: runner.harness.version },
+      meterMode: meterModeOf(ctx.config.deploy, config.models.provider),
+      maxBudgetUsd,
+      timeoutMs: runner.timeoutMinutes * 60_000,
+    };
+  }
   return out;
 }
 
@@ -70,6 +84,7 @@ export function replayExtrasFromContext(ctx: ServiceContext, w: ReplayWiring = {
     store: replayStoreOf(ctx.store),
     steps: ctx.steps,
     people: replayPeopleOf(ctx.people),
+    factoryCommit: () => ctx.factory.current()?.commit ?? null,
     runners() {
       const config = ctx.factory.current();
       return config ? replayRunners(ctx, config) : null;
@@ -85,6 +100,15 @@ export function replayExtrasFromContext(ctx: ServiceContext, w: ReplayWiring = {
     },
     deny() {
       return [...(ctx.factory.current()?.policy.deny ?? [])];
+    },
+    // Request V8-1 §3: the merged change's paths from the app's mirror (plumbing, read-only).
+    async mergedFiles(repo, mergeCommit) {
+      if (!/^[0-9a-f]{40}$/.test(mergeCommit)) return [];
+      const { gitDir } = await ctx.forge.mirror({ owner: repo.owner, name: repo.name });
+      const r = await git(['diff-tree', '--no-commit-id', '--name-only', '-r', '-z', `${mergeCommit}^`, mergeCommit], {
+        gitDir,
+      });
+      return r.stdout.split('\0').filter((p) => p !== '');
     },
     setSize: () => REPLAY_DEFAULT_SET_SIZE,
     // The locked pack's fixed build sentence; no lock (or an unloadable one) fails the run `infra`.

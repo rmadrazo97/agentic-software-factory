@@ -28,7 +28,7 @@ import {
 import type { Clock, Proxy as ProxySeam, Sandbox } from '@asf/seams';
 import { startClassOf } from '../budget/start-class.js';
 import type { Budget, Caller, RunControl, RunStepResult, ServiceContext, ServiceLogger } from '../context.js';
-import { buildBrief, readCandidates } from './candidates.js';
+import { buildBrief, type MergedFilesReader, readCandidates } from './candidates.js';
 import { type GraderOptions, ReplayGrader } from './grader.js';
 import {
   REPLAY_TRIGGER,
@@ -66,10 +66,14 @@ export interface ReplayDeps {
   budget: Pick<Budget, 'mayStart'>;
   control: Pick<RunControl, 'paused'>;
   people: ReplayPeople;
+  /** The applied configuration's commit (a replay run records it as a live run does); null: none. */
+  factoryCommit(): string | null;
   /** Registered runners by name, from the applied config; null when no config applies. */
   runners(): Readonly<Record<string, ReplayRunnerFacts>> | null;
   /** Apps by name: repo and baseline test command. */
   apps(): Readonly<Record<string, ReplayAppFacts>>;
+  /** The paths a merged change touched (the app's mirror, read-only); absent: none are known. */
+  mergedFiles?: MergedFilesReader;
   /** `dataBoundaries.deny` with the Policy's `deny` (fixed into the set). */
   deny(): readonly string[];
   /** Items per set (per size: 10, 20, 30). */
@@ -90,8 +94,9 @@ export interface ReplayModule {
 /** What `replayDepsFromContext` takes besides the context: v0.8's parts V8-0, V8-1, V8-2, V8-8 add. */
 export type ReplayExtras = Pick<
   ReplayDeps,
-  'store' | 'steps' | 'people' | 'runners' | 'apps' | 'deny' | 'setSize' | 'stdin'
->;
+  'store' | 'steps' | 'people' | 'factoryCommit' | 'runners' | 'apps' | 'deny' | 'setSize' | 'stdin'
+> &
+  Partial<Pick<ReplayDeps, 'mergedFiles'>>;
 
 /**
  * The replay module's view of the service (wiring, V8-14). It takes from the context only the
@@ -178,7 +183,7 @@ class Replay implements ReplayModule {
     const now = this.d.clock.now();
     const runners = this.d.runners();
     if (!runners) throw new ApiError('refused', 'No applied config: no runner is registered.', 'no-config');
-    const read = await readCandidates(this.d.store, this.d.apps(), now);
+    const read = await readCandidates(this.d.store, this.d.apps(), now, this.d.mergedFiles);
     const planned = planReplay({
       runner: input.runner,
       incumbent: INCUMBENT_RUNNER,
@@ -289,6 +294,9 @@ class Replay implements ReplayModule {
     const runner = this.d.runners()?.[run.runner];
     if (!app?.testCommand || !runner) return;
 
+    const factoryCommit = this.d.factoryCommit();
+    if (factoryCommit === null) return;
+    const delivered = this.d.sandbox.delivers();
     const created = await this.d.store.createReplayRun({
       setId: plan.setId,
       planRunId: run.id,
@@ -297,6 +305,10 @@ class Replay implements ReplayModule {
       lane: 'development',
       runner,
       appCommit: run.start.appCommit,
+      // A live run's facts (request V8-1 §2): the applied commit and what the sandbox delivers now.
+      factoryCommit,
+      isolationDelivered: delivered.isolation,
+      egressDelivered: delivered.egress,
     });
     if (!created) return;
     const runId = created.runId;

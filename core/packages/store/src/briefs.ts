@@ -12,7 +12,7 @@ import {
 import type { Db } from './db.js';
 import { StoreInputError } from './errors.js';
 import { isUuid, lockItem, moveItemIn } from './items.js';
-import { appendLog } from './log.js';
+import { appendLog, personRef } from './log.js';
 import { BRIEF_COLUMNS, toBrief } from './rows.js';
 import { insertRun, runStartFields } from './runs.js';
 
@@ -151,9 +151,76 @@ export async function acceptBrief(
     await appendLog(t, {
       ...common,
       event: 'brief.accepted',
-      data: { briefId: brief.id, version: brief.version, sha256: brief.sha256, acceptorId: i.acceptedBy },
+      data: {
+        briefId: brief.id,
+        version: brief.version,
+        sha256: brief.sha256,
+        acceptorId: await personRef(t, i.acceptedBy),
+      },
     });
     await appendLog(t, { ...common, event: 'run.created', data: { trigger: 'request', briefId: brief.id, ...start } });
+    await moveItemIn(t, item.id, { from: 'triaged', to: 'queued', actor: i.actor }, { runId: run.id, stepId: null });
+    return { brief: toBrief(accepted[0] ?? {}), run };
+  });
+}
+
+/**
+ * v0.8 (3.6, decision 50; request V8-4 §1): accepts an event item's service-built brief and queues
+ * its run, in one transaction: the brief `accepted` with no person (`accepted_by` NULL), the run's
+ * trigger the item's `event_kind`, the item `triaged → queued`, `brief.accepted` (acceptor null) and
+ * `run.created`. Refused (`StoreConflictError` 'state') on an item without `event_kind`: a person's
+ * item is only ever accepted by a person (`acceptBrief`).
+ */
+export async function acceptEventBrief(
+  db: Db,
+  i: { briefId: string; sha256: string; at: Date; run: Omit<NewRun, 'briefId' | 'trigger'>; actor: Actor } & RunStart,
+): Promise<{ brief: Brief; run: Run }> {
+  const start = runStartFields(i);
+  if (!isUuid(i.briefId)) throw new StoreConflictError('not-found', 'brief not found');
+  return db.atomic(async (t) => {
+    const found = await t.query(`SELECT ${BRIEF_COLUMNS} FROM briefs WHERE id = $1`, [i.briefId]);
+    if (!found[0]) throw new StoreConflictError('not-found', 'brief not found');
+    const item = await lockItem(t, toBrief(found[0]).workItemId);
+    const kind = await t.query<{ event_kind: string | null }>('SELECT event_kind FROM work_items WHERE id = $1', [
+      item.id,
+    ]);
+    const eventKind = kind[0]?.event_kind ?? null;
+    if (eventKind === null) throw new StoreConflictError('state', 'only an event item has a service-accepted brief');
+    const locked = await t.query(`SELECT ${BRIEF_COLUMNS} FROM briefs WHERE id = $1 FOR UPDATE`, [i.briefId]);
+    const brief = toBrief(locked[0] ?? {});
+    const latest = await t.query<{ v: number }>('SELECT max(version)::int AS v FROM briefs WHERE work_item_id = $1', [
+      item.id,
+    ]);
+    if (brief.status !== 'draft') throw new StoreConflictError('state', `brief is ${brief.status}`);
+    if (brief.version !== latest[0]?.v) throw new StoreConflictError('version', 'brief is not the latest draft');
+    if (brief.sha256 !== i.sha256) throw new StoreConflictError('sha', 'brief hash does not match');
+    if (brief.expiresAt.getTime() <= i.at.getTime()) throw new StoreConflictError('state', 'brief has expired');
+    if (i.run.workItemId !== item.id) throw new StoreInputError('run', 'run.workItemId differs from the brief item');
+    if (item.state !== 'triaged') throw new StoreConflictError('state', `item is ${item.state}, cannot accept`);
+    const accepted = await t.query(
+      `UPDATE briefs SET status = 'accepted', accepted_by = NULL, accepted_at = $2 WHERE id = $1
+       RETURNING ${BRIEF_COLUMNS}`,
+      [brief.id, i.at],
+    );
+    const run = await insertRun(t, { ...i.run, briefId: brief.id }, eventKind as Run['trigger']);
+    const common = {
+      workItemId: item.id,
+      runId: run.id,
+      stepId: null,
+      decision: 'ok',
+      reason: null,
+      actor: i.actor,
+    } as const;
+    await appendLog(t, {
+      ...common,
+      event: 'brief.accepted',
+      data: { briefId: brief.id, version: brief.version, sha256: brief.sha256, acceptorId: null },
+    });
+    await appendLog(t, {
+      ...common,
+      event: 'run.created',
+      data: { trigger: eventKind as Run['trigger'], briefId: brief.id, ...start },
+    });
     await moveItemIn(t, item.id, { from: 'triaged', to: 'queued', actor: i.actor }, { runId: run.id, stepId: null });
     return { brief: toBrief(accepted[0] ?? {}), run };
   });

@@ -416,6 +416,16 @@ export interface StoreQueries extends RaiseStore, LaunchStore {
       actor: Actor;
     } & RunStart,
   ): Promise<{ brief: Brief; run: Run }>;
+  /**
+   * v0.8 (3.6, decision 50; request V8-4 §1): accepts an event item's service-built brief (the
+   * item's latest draft, `work_items.event_kind` set) and queues its run in one transaction: brief
+   * `accepted` with no person, run trigger = the item's `event_kind`, item `triaged → queued`,
+   * `brief.accepted` (acceptorId null) and `run.created`. Refused (`StoreConflictError` 'state') on
+   * any item without `event_kind`.
+   */
+  acceptEventBrief(
+    i: { briefId: string; sha256: string; at: Date; run: Omit<NewRun, 'briefId' | 'trigger'>; actor: Actor } & RunStart,
+  ): Promise<{ brief: Brief; run: Run }>;
   /** Drafts past `expires_at` whose item is still `triaged`. */
   listExpiredDrafts(now: Date): Promise<Brief[]>;
 
@@ -483,7 +493,8 @@ export interface StoreQueries extends RaiseStore, LaunchStore {
    */
   startStep(i: {
     runId: string | null;
-    workItemId: string;
+    /** v0.8 (request V8-1 §4): null only for a replay run's build step (`runId` of a `replay` run). */
+    workItemId: string | null;
     kind: StepKind;
     mcpTokenHash: string | null;
     /** v0.2: the reviewed head of a run-less `verify` step; omit otherwise. */

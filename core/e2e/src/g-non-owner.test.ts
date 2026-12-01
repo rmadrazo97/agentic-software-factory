@@ -4,7 +4,7 @@
 // someone else's account, and items left from another owner when the configured owner changes.
 import { afterAll, afterEach, describe, expect, it } from 'vitest';
 import { dropTemplates, hasDatabase } from './support/db.js';
-import { STRANGER } from './support/repo.js';
+import { OWNER, STRANGER } from './support/repo.js';
 import { World } from './support/world.js';
 
 const THEIRS = { owner: STRANGER.login, name: 'their-app' };
@@ -40,7 +40,7 @@ describe.skipIf(!hasDatabase)('(g) non-owner request', () => {
 
     // The service restarts configured for another owner (same login, another account ID).
     await w.svc.stop();
-    await w.start({ owner: { login: 'owner', id: 3003 } });
+    await w.start({ owner: { login: OWNER.login, id: 3003 } });
     const execs = w.sandbox.execs.length;
     await w.tick();
     await w.tick();

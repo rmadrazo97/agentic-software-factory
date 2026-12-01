@@ -69,9 +69,17 @@ export async function refuseRequest(
   code: ApiErrorCode,
   refusal: AppRefusal,
 ): Promise<ApiError> {
+  // v0.8 (3.5, call 4): the configured owner is stored by the opaque ID made at start; anyone else
+  // stays unlinked (nothing is created for a refused person), so the field is null.
+  const person =
+    requesterId === null
+      ? null
+      : requesterId === ctx.config.owner.id
+        ? (await ctx.store.personId(requesterId)).id
+        : null;
   await ctx.store.appendLog({
     event: 'request.refused',
-    data: { requesterId, check: refusal.check },
+    data: { requesterId: person, check: refusal.check },
     workItemId: null,
     runId: null,
     stepId: null,

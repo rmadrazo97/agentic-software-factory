@@ -59,24 +59,27 @@ describe('factory-admin', () => {
     };
   }
 
-  it('holds the three commands of plan 3.1', () => {
-    expect(ADMIN_COMMANDS.map((c) => c.name)).toEqual(['tracker', 'forget', 'restore']);
+  it('holds the commands of plan 3.1: tracker export, forget and the operations commands', () => {
+    expect(ADMIN_COMMANDS.map((c) => c.name)).toEqual(['tracker', 'forget', 'restore', 'dump', 'health']);
   });
 
   it('lists them on help; an unknown command is a usage error', async () => {
     const h = deps();
     expect(await runAdmin(['help'], h.d)).toBe(ADMIN_EXIT.ok);
-    expect(h.out).toHaveLength(3);
+    expect(h.out).toHaveLength(5);
     const u = deps();
     expect(await runAdmin(['drop-database'], u.d)).toBe(ADMIN_EXIT.usage);
   });
 
-  it.each([
-    ['tracker', 'export'],
-    ['forget', '0f8b7a52-0b7e-4c47-9d0e-3d4b8e5a6c71'],
-    ['restore', '--check'],
-  ])('the wave-A scaffold of %s refuses: not built', async (...argv) => {
+  // `forget` and `restore` are built (their own tests run them through `runAdmin`); a store
+  // without the mapping query still refuses the export before any issue is made.
+  it('tracker export refuses on a store that cannot write the key mapping', async () => {
     const r = deps();
-    expect(await runAdmin(argv, r.d)).toBe(ADMIN_EXIT.notBuilt);
+    expect(await runAdmin(['tracker', 'export'], r.d)).toBe(ADMIN_EXIT.notBuilt);
+  });
+
+  it('restore --check without an identity is a usage error (nothing is read)', async () => {
+    const r = deps();
+    expect(await runAdmin(['restore', '--check'], r.d)).toBe(ADMIN_EXIT.usage);
   });
 });

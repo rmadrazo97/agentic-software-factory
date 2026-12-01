@@ -193,8 +193,7 @@ export function createControlPublisher(deps: ControlPublisherDeps): ControlPubli
 
       // v0.5 3.4 step 4: the gate gaps the service read itself, never the agent's report.
       const serviceGaps = await onboardGateGaps(deps.forge, repo);
-      // `OnboardingRender.level` is 1 to 4 (V8-0); the spec's render refuses 3 and 4 until V8-2
-      // renders them (fail closed).
+      // `OnboardingRender.level` is 1 to 4; levels 3 and 4 render `LEVEL_TRIGGERS[level]`.
       const rendered = deps.spec.renderOnboarding({
         factoryYaml,
         localPolicy,

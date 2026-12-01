@@ -14,6 +14,8 @@ import {
   fromMicros,
   type MeterMode,
   type ModelCall,
+  opaqueIdOfActor,
+  PersonIdSchema,
   type RunLogEntry,
 } from '@asf/api';
 import type { Environment, EventAttrs, GenAttrs, RunAttrs, RunFields, StepAttrs } from '@asf/seams';
@@ -118,7 +120,14 @@ async function eventExtras(
       const v = data[src.data];
       if (isPrimitive(v)) out[key] = v;
     } else {
-      const raw = src.person === 'actor' ? forgeIdOfActor(entry.actor) : data[src.person];
+      const raw =
+        src.person === 'actor' ? (opaqueIdOfActor(entry.actor) ?? forgeIdOfActor(entry.actor)) : data[src.person];
+      // v0.8 (request V8-1 §1): a row the launch migration rewrote (or wrote since) already holds
+      // the opaque ID, which is the exported `user.id` as it is.
+      if (typeof raw === 'string' && PersonIdSchema.safeParse(raw).success) {
+        out[key] = raw;
+        continue;
+      }
       const forgeId = typeof raw === 'number' && Number.isSafeInteger(raw) && raw > 0 ? raw : null;
       const id = forgeId === null ? null : await ctx.personId(forgeId);
       if (id !== null) out[key] = id;

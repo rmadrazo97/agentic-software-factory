@@ -7,7 +7,6 @@ import {
   EXPORT_LOCK,
   type ItemState,
   type LogEntryInput,
-  PersonIdSchema,
   parseLogEntry,
   RUN_REASONS,
   type RunLogEntry,
@@ -18,36 +17,6 @@ import type { Db } from './db.js';
 import { StoreInputError } from './errors.js';
 import { LOG_COLUMNS, toLogEntry } from './rows.js';
 
-/**
- * v0.8 (plan-v0.8 3.5, §6; V8-1 stand-in for request V8-1 §1): the person field of these four
- * events may hold an opaque person ID (`person_ids.opaque_id`) where api's shape still says forge
- * ID, and `null` where marked (an item no person asked for: a bot's issue, an event item). The
- * launch migration rewrites old rows to that form and `putItemRef` writes it. Every other key is
- * still checked by api's own shape: the field is swapped for a valid forge ID for that parse only.
- * Delete this once api's shapes take `ForgeUserId | PersonId` (the request).
- */
-const OPAQUE_PERSON_FIELDS: Readonly<Record<string, { field: string; nullable: boolean }>> = {
-  'item.created': { field: 'requesterId', nullable: true },
-  'request.refused': { field: 'requesterId', nullable: true },
-  'brief.accepted': { field: 'acceptorId', nullable: false },
-  'session.takeover': { field: 'ownerId', nullable: false },
-};
-
-/** Parses `entry`; an opaque (or allowed null) person field is checked here and kept as given. */
-function parseWithOpaquePerson(entry: LogEntryInput): LogEntryInput {
-  const rule = OPAQUE_PERSON_FIELDS[entry.event];
-  const data = entry.data as unknown;
-  if (!rule || data === null || typeof data !== 'object' || !Object.hasOwn(data, rule.field)) {
-    return parseLogEntry(entry);
-  }
-  const value = (data as Record<string, unknown>)[rule.field];
-  const opaque = typeof value === 'string' && PersonIdSchema.safeParse(value).success;
-  if (!opaque && !(value === null && rule.nullable)) return parseLogEntry(entry);
-  const swapped = { ...(data as Record<string, unknown>), [rule.field]: 1 };
-  const parsed = parseLogEntry({ ...entry, data: swapped } as LogEntryInput);
-  return { ...parsed, data: { ...(parsed.data as Record<string, unknown>), [rule.field]: value } } as LogEntryInput;
-}
-
 function validate(entry: LogEntryInput): LogEntryInput {
   if (!(DECISIONS as readonly string[]).includes(entry.decision)) {
     throw new StoreInputError('log-entry', `log entry ${String(entry.event)}: unknown decision`);
@@ -56,7 +25,7 @@ function validate(entry: LogEntryInput): LogEntryInput {
     throw new StoreInputError('log-entry', `log entry ${String(entry.event)}: unknown reason`);
   }
   try {
-    return parseWithOpaquePerson(entry);
+    return parseLogEntry(entry);
   } catch (e) {
     // The Zod error may quote the refused value; keep it as the cause, never in the message.
     throw new StoreInputError('log-entry', `log entry ${String(entry.event)}: data or actor refused`, { cause: e });
@@ -128,4 +97,15 @@ export function decisionForStep(state: Exclude<StepState, 'running'>): Decision 
   if (state === 'ok') return 'ok';
   if (state === 'killed') return 'cancelled';
   return 'failed';
+}
+
+/**
+ * v0.8 (plan-v0.8 3.5, call 4; request V8-1 §1): the person field a new log row stores for `forgeId`:
+ * the opaque ID when the person has a link row (the service makes one for every level-holder it lets
+ * act, and for the configured owner at start), else the forge ID (a row about someone the service
+ * never linked). `factory-admin forget` then unlinks the person from every row that names them.
+ */
+export async function personRef(db: Db, forgeId: number): Promise<string | number> {
+  const rows = await db.query<{ opaque_id: string }>('SELECT opaque_id FROM person_ids WHERE forge_id = $1', [forgeId]);
+  return rows[0]?.opaque_id ?? forgeId;
 }

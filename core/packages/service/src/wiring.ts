@@ -12,6 +12,7 @@ import {
   SEAT_PASS_THROUGH_HOSTS,
   type StepInputSource,
 } from '@asf/api';
+import { dumpStoreFromDeploy } from '@asf/dump-s3';
 import { createGitHubForge } from '@asf/forge-github';
 import { ClaudeHarness } from '@asf/harness-claude';
 import { EnvoyRunner, type GuardResult, probeHostFirewall } from '@asf/proxy';
@@ -20,6 +21,7 @@ import { createE2bSandbox, STEP_ROOT } from '@asf/sandbox-e2b';
 import { type RunnerChannel, sshChannel } from '@asf/sandbox-poc';
 import {
   type Clock,
+  type DumpStore,
   type Environment,
   type KeyRoute,
   type ModelRoute,
@@ -31,9 +33,11 @@ import {
   type SeatRoute,
   systemClock,
   type Telemetry,
+  type Tracker,
 } from '@asf/seams';
 import { createSeatBox, type SeatBox, type SeatRunnerChannel, sshSeatChannel } from '@asf/seat-box';
 import { OtlpTelemetry, otlpConfigFromEnv } from '@asf/telemetry-otlp';
+import { createGitHubTracker } from '@asf/tracker-github';
 import { type BudgetOptions, createBudget, type LedgerBudget, meterModeOf } from './budget/index.js';
 import { readPrivateFile } from './config.js';
 import {
@@ -577,6 +581,55 @@ export async function conformanceAdapters(
   return { sandbox, proxy: envoyRunnerFor(deploy.proxy), deploy };
 }
 
+/**
+ * v0.8 (3.2): the tracker door on GitHub Issues, from `deploy.tracker` and the client's own App
+ * (C1: the same App key as the forge, held in this process only). Null without `deploy.tracker`:
+ * the service then keeps the fail-closed placeholder (`notWiredLaunchParts`) and v0.7's intake.
+ */
+export function trackerFromDeploy(config: ServiceConfig, privateKey: string): Tracker | null {
+  const t = config.deploy?.tracker;
+  if (!t) return null;
+  try {
+    return createGitHubTracker({
+      appId: config.githubApp.appId,
+      privateKey,
+      repo: { owner: t.repo.owner, name: t.repo.name },
+      keyPrefix: t.keyPrefix,
+      label: t.label,
+    });
+  } catch (e) {
+    // The adapter's messages name the option, never the key.
+    throw new DeployWiringError(`deploy.tracker: ${e instanceof Error ? e.message : 'not configured'}`);
+  }
+}
+
+/**
+ * v0.8 (3.1, inv-82): the dump store from `deploy.dump` (the credential is the host's instance role;
+ * the config names none). Null without `deploy.dump`: every dump-store call fails closed.
+ */
+export function dumpStoreOf(config: ServiceConfig): DumpStore | null {
+  const d = config.deploy?.dump;
+  if (!d) return null;
+  try {
+    return dumpStoreFromDeploy(d);
+  } catch (e) {
+    throw new DeployWiringError(`deploy.dump: ${e instanceof Error ? e.message : 'not configured'}`);
+  }
+}
+
+/**
+ * `factory-admin`'s adapters (`ops/factory-admin.ts` looks this export up by name,
+ * `ADMIN_ADAPTERS_EXPORT`; request V8-11 §1): the tracker (for `tracker export`) and the dump store,
+ * built exactly as `createAdapters` builds them. Each absent from the deployment stays a placeholder.
+ */
+export async function adminAdapters(config: ServiceConfig): Promise<{ tracker?: Tracker; dumpStore?: DumpStore }> {
+  const dumpStore = dumpStoreOf(config);
+  const tracker = config.deploy?.tracker
+    ? trackerFromDeploy(config, (await readPrivateFile(config.githubApp.privateKeyPath)).toString('utf8'))
+    : null;
+  return { ...(tracker ? { tracker } : {}), ...(dumpStore ? { dumpStore } : {}) };
+}
+
 /** The real adapters for `startService`. Reads the App key from its 0600 file; makes no network call. */
 export async function createAdapters(config: ServiceConfig, opts: WiringOptions = {}): Promise<ServiceAdapters> {
   const privateKey = (await readPrivateFile(config.githubApp.privateKeyPath)).toString('utf8');
@@ -602,11 +655,16 @@ export async function createAdapters(config: ServiceConfig, opts: WiringOptions 
       ? { settingsMayLoadMidRun: config.spikeS3.settingsMayLoadMidRun }
       : {}),
   });
+  // v0.8: the tracker door and the dump store, when the deployment names them.
+  const tracker = trackerFromDeploy(config, privateKey);
+  const dumpStore = dumpStoreOf(config);
   return {
     forge,
     ...places,
     harness,
     routes,
+    ...(tracker ? { tracker } : {}),
+    ...(dumpStore ? { dumpStore } : {}),
     // v0.7 (V7-5): spend, caps, the month; bound to the context by `defaultServiceParts`.
     budget: budgetFor().budget,
     telemetry: opts.telemetry ?? noopTelemetry,
@@ -758,7 +816,7 @@ function factoryOf(mod: Record<string, unknown>, name: string, path: string): (a
  */
 export function defaultServiceParts(
   importer: ModuleImporter = importServiceModule,
-  o: { seatTools?: ServiceAdapters['seatTools'] } = {},
+  o: { seatTools?: ServiceAdapters['seatTools']; replay?: replayFolder.ReplayWiring } = {},
 ): ServicePartsFactory {
   return async (ctx) => {
     const load = async (path: string) => {
@@ -820,7 +878,11 @@ export function defaultServiceParts(
       moduleFrom(exported(raise, E.raise.module, E.raise.path), E.raise.module),
       moduleFrom(exported(egress, E.egress.module, E.egress.path), E.egress.module),
       moduleFrom(exported(reaper, E.reaper.module, E.reaper.path), E.reaper.module),
-      moduleFrom(exported(replay, E.replay.module, E.replay.path), E.replay.module),
+      // v0.8 (3.6): the replay module; a deployment (or a test) may name the baseline test command
+      // source, an owner call that is open, so by default every item is left out (`no-test-command`).
+      o.replay
+        ? replayFolder.replayModuleWith(o.replay)
+        : moduleFrom(exported(replay, E.replay.module, E.replay.path), E.replay.module),
     ];
     // v0.3: the crash sweep never touches what this process holds live (V3-13, V3-10).
     if (typeof runParts.isLive !== 'function') throw new ModuleWiringError('run parts do not implement isLive');
@@ -866,7 +928,16 @@ export function defaultServiceParts(
           onboard,
           E.onboard.factory,
           E.onboard.path,
-        )({ config: c.config, store: c.store, forge: c.forge, factory: c.factory, spec: c.spec, log: c.log }),
+        )({
+          config: c.config,
+          store: c.store,
+          forge: c.forge,
+          factory: c.factory,
+          spec: c.spec,
+          log: c.log,
+          // v0.8 (request V8-9 §1): the publisher's own rescan, levels 3 and 4 and the step-5 drafts.
+          v08: { store: c.store, forge: c.forge, owner: c.config.owner, now: () => c.clock.now() },
+        }),
         ['publishOnboarding'],
         'controlPublisher',
       ),

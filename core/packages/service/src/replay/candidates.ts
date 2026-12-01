@@ -60,10 +60,17 @@ export interface CandidateRead {
  * now: `storedSha256` is the hash of the body as stored (null once redacted or gone), so the planner
  * can refuse a changed or expired one.
  */
+/**
+ * The paths a merged change touched, read from the app's mirror (request V8-1 §3: the store keeps no
+ * list). Read-only; a failure reads as none, so the item is left out (`no-merged-tests`, fail closed).
+ */
+export type MergedFilesReader = (repo: ReplayAppFacts['repo'], mergeCommit: string) => Promise<string[]>;
+
 export async function readCandidates(
   store: Pick<ReplayStore, 'replayCandidates' | 'getBrief'>,
   apps: Readonly<Record<string, ReplayAppFacts>>,
   now: Date,
+  mergedFiles?: MergedFilesReader,
 ): Promise<CandidateRead> {
   const rows = await store.replayCandidates({
     since: new Date(now.getTime() - REPLAY_WINDOW_DAYS * DAY_MS),
@@ -82,7 +89,11 @@ export async function readCandidates(
       excluded.push({ key: row.key, reason: 'no-build-brief' });
       continue;
     }
-    candidates.push(candidateOf(row, brief));
+    const files =
+      row.mergedFiles.length > 0 || !mergedFiles || !row.mergeCommit
+        ? row.mergedFiles
+        : await mergedFiles(app.repo, row.mergeCommit).catch(() => []);
+    candidates.push(candidateOf({ ...row, mergedFiles: files }, brief));
   }
   return { candidates, excluded };
 }

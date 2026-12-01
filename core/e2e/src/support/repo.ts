@@ -3,7 +3,7 @@
 // a protected harness config, and denied files (`dataBoundaries.deny`).
 import type { Repo } from '@asf/api';
 
-export const OWNER = { login: 'owner', id: 1001 } as const;
+export const OWNER = { login: 'octo-owner', id: 1001 } as const;
 export const STRANGER = { login: 'someone', id: 2002 } as const;
 export const REPO: Repo = { owner: OWNER.login, name: 'my-app' };
 export const APP = 'my-app';
@@ -70,6 +70,14 @@ export interface FactoryOptions {
   monthlyBudgetUsd?: number;
   /** v0.7: the tier's price row (default `E2E_PRICE`). */
   price?: E2ePriceRow;
+  /** v0.8 (3.5): `levels` from host teams (`'*'` or `@org/team` entries); absent: the owner alone acts. */
+  levels?: { ship?: string[]; build?: string[]; propose?: string[] };
+  /** v0.8 (3.6): `apps.my-app.triggers` (default `[request]`), e.g. with an event kind. */
+  appTriggers?: string[];
+  /** v0.8 (3.6): `runners.next`, the candidate runner replay measures (same pin, tier and limits). */
+  nextRunner?: boolean;
+  /** v0.8 (3.4, (ca)): no app yet; the factory's only app comes through onboarding. */
+  noApps?: boolean;
 }
 
 const keyed = (o: FactoryOptions) => (o.route ?? E2E_ROUTE) !== 'seat';
@@ -96,13 +104,29 @@ spec:
     default:
       harness: { type: claude-code, version: "${PIN}" }
       model: tier/coding-mid
-      limits: { maxTurns: ${o.maxTurns ?? 60}, timeoutMinutes: ${o.timeoutMinutes ?? 45}${keyed(o) ? `, maxBudgetUsd: ${o.maxBudgetUsd ?? 6}` : ''} }${o.sandbox ? `\n      sandbox: ${flowMap(o.sandbox)}` : ''}
+      limits: { maxTurns: ${o.maxTurns ?? 60}, timeoutMinutes: ${o.timeoutMinutes ?? 45}${keyed(o) ? `, maxBudgetUsd: ${o.maxBudgetUsd ?? 6}` : ''} }${o.sandbox ? `\n      sandbox: ${flowMap(o.sandbox)}` : ''}${o.nextRunner ? nextRunner(o) : ''}
   lanes:
     development: { triggers: [request], agent: core:implementer, intake: core:triage, maxOpenPRs: ${o.maxOpenPRs ?? 2} }
     attended: { triggers: [session], maxOpenPRs: 2 }
-  apps:
-    my-app: { repo: . }${foreign}
+  apps:${o.noApps ? ' {}' : `\n    my-app: { repo: . }${foreign}`}
 `;
+}
+
+/** v0.8: `runners.next`, the default runner's twin (replay measures it beside `default`). */
+function nextRunner(o: FactoryOptions): string {
+  return `
+    next:
+      harness: { type: claude-code, version: "${PIN}" }
+      model: tier/coding-mid
+      limits: { maxTurns: ${o.maxTurns ?? 60}, timeoutMinutes: ${o.timeoutMinutes ?? 45}${keyed(o) ? `, maxBudgetUsd: ${o.maxBudgetUsd ?? 6}` : ''} }`;
+}
+
+/** v0.8: the policy's `levels` block (only the lists set). */
+function levelsYaml(l: NonNullable<FactoryOptions['levels']>): string {
+  const parts = (['ship', 'build', 'propose'] as const)
+    .filter((k) => l[k] !== undefined)
+    .map((k) => `${k}: ${JSON.stringify(l[k])}`);
+  return `\n  levels: { ${parts.join(', ')} }`;
 }
 
 /** A YAML flow list; plain names stay plain (so the default policy is byte-for-byte v0.4's). */
@@ -126,10 +150,10 @@ export function policyYaml(o: FactoryOptions = {}): string {
 kind: Policy
 metadata: { name: local }
 spec:
-  apps: { my-app: { triggers: [request] }${foreign} }
+  apps: {${o.noApps ? '' : ` my-app: { triggers: ${list(o.appTriggers ?? ['request'])} }${foreign} `}}
   mergeTiers: { ${auto}approveMerge: { maxLines: 200, require: ${list(o.require ?? ['factory/verify'])} } }
   ceilings: { maxTurns: 80, timeoutMinutes: 60, maxOpenPRs: 3, models: [tier/coding-mid]${budget}${tools}${sb} }
-  dataBoundaries: { deny: [".env*", "secrets/**"] }
+  dataBoundaries: { deny: [".env*", "secrets/**"] }${o.levels ? levelsYaml(o.levels) : ''}
 `;
 }
 

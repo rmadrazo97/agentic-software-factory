@@ -76,8 +76,16 @@ describe.skipIf(!hasDatabase)('(af), (ag) onboarding a second repo', () => {
     expect(s.run?.controlPr).toBeTruthy();
     const control = await w.forge.getPR(w.repo, s.run?.controlPr?.number as number);
     expect(control.headRef).toBe(controlBranch(key, runId));
+    // v0.8 (3.5, step 5): the control pull request holds the context drafts and HANDOVER.md too.
     expect([...control.files].sort()).toEqual(
-      ['.factory/factory.yaml', '.factory/policies/local.yaml', onboardingReportPath('shop')].sort(),
+      [
+        '.factory/factory.yaml',
+        '.factory/policies/local.yaml',
+        onboardingReportPath('shop'),
+        'HANDOVER.md',
+        '.factory/skills/conventions/SKILL.md',
+        '.factory/skills/verify-shop/SKILL.md',
+      ].sort(),
     );
     const app = await w.forge.getPR(SHOP, s.run?.prNumber as number);
     expect(app.files).toEqual(['AGENTS.md']);

@@ -17,9 +17,11 @@
 // v0.8 (3.2, 3.4): the at-merge report gains `non-member`, `below-ship` and `no-owner`
 // (`judgeHead`), and a merged tracker item is marked "Merged" (`tracker-merged.ts`).
 import {
+  type Actor,
   type EffectiveConfig,
   type LogEventData,
   maskLine,
+  personActor,
   type Repo,
   type Run,
   StoreConflictError,
@@ -94,6 +96,9 @@ export async function tryMerge(
   if (!brief) return 'waiting';
   const title = mergeTitle(brief.body.title, m.item.key);
   const hooked = hasMergeHook(m.item);
+  // v0.8 (3.4, inv-75): the service merges only on the configured owner's approval of the head, so
+  // the merge row is that person's act (by the opaque ID made at start), which the no-owner rule counts.
+  const approver = await ownerPersonActor(ctx);
   type Outcome = { kind: 'merged'; sha: string } | { kind: 'ended' | 'head-mismatch' | 'not-mergeable' };
   const outcome = await ctx.store.tx(async (q): Promise<Outcome> => {
     // m1: a kill or expiry that landed while the facts were read is seen here; one that lands
@@ -110,7 +115,7 @@ export async function tryMerge(
       throw err;
     }
     // A run with a merge hook is recorded after the hook, outside this lock (below).
-    if (!hooked) await recordMerged(q, run, m.item, sha);
+    if (!hooked) await recordMerged(q, run, m.item, sha, approver);
     return { kind: 'merged', sha };
   });
   if (outcome.kind === 'ended') return 'waiting';
@@ -235,9 +240,17 @@ function isSpawnRefusal(check: string): check is LogEventData<'program.spawn_ref
 }
 
 /** The merge row, item through `in_review` if needed, run `done`, item `merged`. Inside a `tx`. */
-export async function recordMerged(q: StoreQueries, run: Run, item: WorkItem, mergeSha: string | null): Promise<void> {
+export async function recordMerged(
+  q: StoreQueries,
+  run: Run,
+  item: WorkItem,
+  mergeSha: string | null,
+  /** v0.8: the person whose approval the service merged on; absent (a merge seen afterwards): `service`. */
+  approver?: Actor,
+): Promise<void> {
   await q.appendLog({
     ...runRow(run),
+    ...(approver ? { actor: approver } : {}),
     event: 'merge.decision',
     data: { tier: run.tier ?? 'full-review', merged: true, check: 'merged', mergeSha },
     decision: 'ok',
@@ -250,6 +263,15 @@ export async function recordMerged(q: StoreQueries, run: Run, item: WorkItem, me
     actor: SERVICE,
     item: { from: 'in_review', to: 'merged' },
   });
+}
+
+/** The configured owner's stored actor (`person:<uuid>`); `service` when no link can be read. */
+async function ownerPersonActor(ctx: ServiceContext): Promise<Actor> {
+  try {
+    return personActor((await ctx.store.personId(ctx.config.owner.id)).id);
+  } catch {
+    return SERVICE;
+  }
 }
 
 /**

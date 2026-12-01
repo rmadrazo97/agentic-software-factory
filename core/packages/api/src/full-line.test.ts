@@ -178,6 +178,7 @@ describe('steps (v0.3 §5 steps.ts)', () => {
         app: 'shop',
         repo: { owner: 'me', name: 'shop' },
         scriptsDir: '../harness/scripts',
+        history: null,
       }).success,
     ).toBe(true);
     expect(

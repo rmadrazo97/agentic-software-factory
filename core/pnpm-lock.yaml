@@ -595,6 +595,9 @@ importers:
       '@asf/code-health':
         specifier: workspace:*
         version: link:../code-health
+      '@asf/dump-s3':
+        specifier: workspace:*
+        version: link:../dump-s3
       '@asf/forge-github':
         specifier: workspace:*
         version: link:../forge-github

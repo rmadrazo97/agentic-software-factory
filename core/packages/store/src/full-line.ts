@@ -22,7 +22,7 @@ import {
 import type { Db } from './db.js';
 import { StoreInputError } from './errors.js';
 import { isUuid, lockItem, moveItemIn } from './items.js';
-import { appendLog } from './log.js';
+import { appendLog, personRef } from './log.js';
 import { BRIEF_COLUMNS, ITEM_COLUMNS, RUN_COLUMNS, toBrief, toRun, toWorkItem } from './rows.js';
 import { moveRunIn } from './runs.js';
 import { finishStepIn, LOST_STEP_WALL_MS_SQL, lostStepWallMs } from './steps.js';
@@ -267,7 +267,12 @@ export async function resumeWithBrief(
     await t.query('UPDATE runs SET brief_id = $2 WHERE id = $1', [run.id, brief.id]);
     await appendLog(t, {
       event: 'brief.accepted',
-      data: { briefId: brief.id, version: brief.version, sha256: brief.sha256, acceptorId: i.acceptedBy },
+      data: {
+        briefId: brief.id,
+        version: brief.version,
+        sha256: brief.sha256,
+        acceptorId: await personRef(t, i.acceptedBy),
+      },
       workItemId: item.id,
       runId: run.id,
       stepId: null,
@@ -378,7 +383,7 @@ async function insertItem(
   const item = toWorkItem(rows[0] ?? {});
   await appendLog(db, {
     event: 'item.created',
-    data: { key: item.key, app: item.app, requesterId: i.requesterId },
+    data: { key: item.key, app: item.app, requesterId: await personRef(db, i.requesterId) },
     workItemId: item.id,
     runId: null,
     stepId: null,

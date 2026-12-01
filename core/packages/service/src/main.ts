@@ -14,14 +14,17 @@ import {
   type ActionInput,
   type ActionName,
   type ActionOutput,
+  type Actor,
   type CorePack,
   DEFAULT_PORTS,
   type DoorAuthOutcome,
+  type DoorKind,
   type InvokeCaller,
   LOOPBACK_HOST,
   MCP_PATH,
   type McpDoor,
   mask,
+  personActor,
   S3_DEFAULT_MCP_AUTH_MODE,
   type SpecApi,
   type Store,
@@ -58,8 +61,9 @@ import {
   type ServiceContext,
   type ServiceLogger,
 } from './context.js';
+import { checkCredentialRegistry } from './credentials/index.js';
 import { createDoorAuthLog } from './door-auth-log.js';
-import { createHealth, type HealthProbe } from './health.js';
+import { createHealth, createHealthz, type HealthProbe } from './health.js';
 import { createHttpApi, type HttpApi } from './http.js';
 import {
   BUDGET_RETRY_AFTER_FAILED_START_MS,
@@ -77,7 +81,10 @@ import {
   type ServiceParts,
   type ServicePartsFactory,
 } from './loop.js';
+import { createOps, type OpsDeps } from './ops/index.js';
 import { createPackSource } from './packs/index.js';
+import { checkListen, createPeople } from './people/index.js';
+import type { ReplayWiring } from './replay/index.js';
 import {
   createAdapters,
   defaultServiceParts,
@@ -147,6 +154,15 @@ export interface StartOptions {
    * `auto: false` tests call `ctx.budget.sweep(now)` by hand. The start-up refresh always runs.
    */
   budget?: BudgetTimerOptions & { auto?: boolean };
+  /**
+   * v0.8 (3.1; request V8-11 §3): the operations parts, the session-hook socket and the minute tick
+   * (the nightly dump, `patch.stale`, pages). `auto` defaults to the loop's; with `auto: false`
+   * tests call `RunningService.ops.tick()` by hand and no socket is bound. The rest are tests'
+   * fakes (the tools, the socket path, fetch, the environment).
+   */
+  ops?: { auto?: boolean } & Partial<Pick<OpsDeps, 'tools' | 'accessSocketPath' | 'fetch' | 'env' | 'access'>>;
+  /** v0.8 (3.6): the replay module's test command source and grader options (default: none, owner call). */
+  replay?: ReplayWiring;
 }
 
 export const DEFAULT_APPLY_EVERY_MS = 60_000;
@@ -273,6 +289,26 @@ export async function startService(
   };
   const log = options.log ?? jsonLogger();
   const clock = adapters.clock ?? systemClock;
+  // v0.8 (inv-79; decision 7; request V8-9 §2): the credential registry before anything is wired. A
+  // production entry, a duplicate, a file that is not this user's 0600 file or a value with a known
+  // live prefix refuses the start; problems name the rule and the entry, never a value or a path.
+  // v0.8 (3.1, 3.5): `deploy.listen` (a private address for the team's doors). The checks exist
+  // (`people/listener.ts`) but the doors still bind loopback only and check the loopback `Host`: a
+  // listen address is refused here, never silently ignored, until that is wired (V8-14 notes).
+  if (config.deploy?.listen) {
+    const rules = checkListen(config.deploy.listen);
+    throw new ServiceStartError(
+      'config',
+      `deploy.listen: ${rules.length > 0 ? rules.join(', ') : 'a private listen address is not wired yet; the doors bind loopback only'}`,
+    );
+  }
+  const credentialProblems = await checkCredentialRegistry(config.deploy);
+  if (credentialProblems.length > 0) {
+    throw new ServiceStartError(
+      'config',
+      `deploy.credentials: ${credentialProblems.map((p) => `${p.rule} (${p.entry})`).join(', ')}`,
+    );
+  }
   const apiToken = adapters.apiToken ?? (await readApiToken(config.apiTokenPath));
   // The Slack door's own token (review m2): the API tells doors apart by token, not by header.
   const slackApiToken =
@@ -295,6 +331,15 @@ export async function startService(
       cleanups.push(() => opened.close());
     }
     await checkPostgres(store);
+    // v0.8 (3.5, call 4): every stored actor is an opaque ID. The configured owner's, made once here
+    // (`person.created` on first use), is the actor of every door call; never the forge ID.
+    let ownerPersonId: string;
+    try {
+      ownerPersonId = (await store.personId(config.owner.id)).id;
+    } catch {
+      throw new ServiceStartError('postgres', 'the owner could not be linked to an opaque ID');
+    }
+    const actorOf = (door: DoorKind): Actor => personActor(ownerPersonId, door);
 
     const spec = options.spec ?? specApi;
     // v0.3 §3.5: the locked pack, fetched at its commit, hashed and loaded from files only.
@@ -323,6 +368,21 @@ export async function startService(
       log,
       packSource,
       packPolicies,
+      // v0.8 (inv-79): an app's credential names must be in the deployment's registry.
+      ...(config.deploy ? { deploy: config.deploy } : {}),
+    });
+    // v0.8 (3.5, inv-78): levels from host teams, read again on every call. Without `policy.levels`
+    // the configured owner alone acts (v0.7's rule); with no applied config nobody does.
+    const people = createPeople({
+      forge: adapters.forge,
+      store,
+      org: config.deploy?.organisation ?? config.controlRepo.owner,
+      levels: () => factory.current()?.policy.levels ?? null,
+      ownerOnly: () => {
+        const applied = factory.current();
+        return applied && !applied.policy.levels ? config.owner.id : null;
+      },
+      warn: (event) => log.warn(event),
     });
     let parts: ServiceParts | null = null;
     const wired = <T>(pick: (p: ServiceParts) => T): T => {
@@ -437,12 +497,11 @@ export async function startService(
       get reaper() {
         return wired((p) => p.reaper);
       },
-      // v0.8 (V8-0): the tracker and the dump store when the deployment passes them, else the
-      // fail-closed placeholders; nobody holds a level until V8-8's `people`; the heartbeat is the
-      // pure module itself. V8-14 wires the real parts.
+      // v0.8: the tracker and the dump store when the deployment passes them, else the fail-closed
+      // placeholders; people from host teams; the heartbeat is the pure module itself.
       tracker: adapters.tracker ?? launchNotWired.tracker,
       dumpStore: adapters.dumpStore ?? launchNotWired.dumpStore,
-      people: launchNotWired.people,
+      people,
       heartbeat: heartbeatScript,
       // The catalogue's handlers in-process (§5 `ActionInvoker`); `accept` only from `cli`.
       invoker: {
@@ -454,7 +513,13 @@ export async function startService(
     });
 
     try {
-      parts = await (options.parts ?? defaultServiceParts(undefined, { seatTools: adapters.seatTools }))(() => ctx);
+      parts = await (
+        options.parts ??
+        defaultServiceParts(undefined, {
+          seatTools: adapters.seatTools,
+          ...(options.replay ? { replay: options.replay } : {}),
+        })
+      )(() => ctx);
     } catch (e) {
       throw new ServiceStartError('modules', e instanceof Error ? e.message : 'modules could not be wired');
     }
@@ -471,11 +536,15 @@ export async function startService(
     );
     const modules = orderModules([core, ...parts.modules]);
 
+    // v0.8 (3.1): `GET /healthz`, the fixed health fields, under the same token and Host rules.
+    const healthz = createHealthz({ health, store, now: () => clock.now() });
     const api: HttpApi = createHttpApi({
       apiToken,
       slackApiToken,
       owner: config.owner,
       log,
+      healthz: () => healthz.read(),
+      actorOf,
       onDoorRefused: async (name, door) => {
         // Accept needs a forge session; the Slack door must never reach it (invariant 13, 17).
         if (name !== 'accept') return;
@@ -487,7 +556,7 @@ export async function startService(
           stepId: null,
           decision: 'refused',
           reason: null,
-          actor: `owner:${config.owner.id}@${door}`,
+          actor: actorOf(door),
         });
       },
     });
@@ -615,6 +684,20 @@ export async function startService(
     });
     cleanups.push(() => budgetTimer.stop());
     if ((options.budget?.auto ?? options.loop?.auto) !== false) budgetTimer.start();
+    // v0.8 (3.1; request V8-11 §3): the session-hook socket and the minute tick (dump, patch.stale,
+    // pages); stopped before the store closes.
+    const { auto: opsAuto, ...opsTest } = options.ops ?? {};
+    const ops = createOps({
+      deploy: config.deploy,
+      postgresUrl: config.postgres.url,
+      store,
+      dumpStore: ctx.dumpStore,
+      now: () => clock.now(),
+      log,
+      ...opsTest,
+    });
+    cleanups.push(() => ops.stop());
+    if ((opsAuto ?? options.loop?.auto) !== false) await ops.start();
     log.info('startup.listening', { api: apiUrl, mcp: mcpUrl });
 
     let stopped: Promise<void> | null = null;
@@ -622,6 +705,7 @@ export async function startService(
       apiUrl,
       mcpUrl,
       ctx,
+      ops,
       tick: () => activeLoop.tick(),
       stop() {
         stopped ??= cleanup().then(() => log.info('service.stopped'));

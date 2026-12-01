@@ -157,6 +157,7 @@ export async function replayWorld(o: { testCommand?: string | null } = {}): Prom
         return level.value;
       },
     },
+    factoryCommit: () => 'f'.repeat(40),
     runners: () => runners,
     apps: () => apps,
     deny: () => ['.env*'],

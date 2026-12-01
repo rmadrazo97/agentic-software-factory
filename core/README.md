@@ -909,17 +909,23 @@ A proxy that dies mid-step ends the step the same way (`proxy.lost`).
 
 ### 8.7 The image (optional, spike RT-1b)
 
-`core/Dockerfile` builds one image (Node 22, the service, the pinned Envoy); `core/compose.yaml`
-runs it with Postgres 16 on a unix socket (no port), the service on the host network, the E2B
-channel mounted into the service only, nothing privileged. Every base image is pinned by digest:
+`core/Dockerfile` builds one image (Node 24, the service, the pinned Envoy, `pg_dump` and `age`
+for the nightly dump, and `factory-admin`); `core/compose.yaml` runs it with Postgres 16 on a unix
+socket (no port), the service on the host network, the E2B channel mounted into the service only,
+nothing privileged. Compose never builds: it runs the image `ASF_SERVICE_IMAGE` names (the build
+is `compose.build.yaml`). Every base image is pinned by digest:
 
 ```bash
-export ASF_NODE_IMAGE='node:22-bookworm-slim@sha256:<digest>' \
+export ASF_NODE_IMAGE='node:24-bookworm-slim@sha256:<digest>' \
        ASF_ENVOY_IMAGE='envoyproxy/envoy:v1.34.1@sha256:<digest>' \
        ASF_POSTGRES_IMAGE='postgres:16@sha256:<digest>' \
        ASF_CONFIG_DIR=/etc/asf ASF_E2B_CHANNEL=/etc/asf/e2b
-scripts/image-build.sh && docker compose -f core/compose.yaml up -d
+scripts/image-build.sh
+ASF_SERVICE_IMAGE=asf-service:local docker compose -f core/compose.yaml up -d
 ```
+
+A client host uses `deploy/install.sh` instead (§9.8): the image by digest from the client's own
+registry, never a local build. `factory-admin health` prints the health fields on the host.
 
 The build context leaves out local secrets and state (`.env*`, `*.pem`, `*.key`, ssh keys,
 `.npmrc`, `.pg-*`, `.claude`): build from a clean checkout anyway. The mounted `service.yaml` and
@@ -1110,6 +1116,51 @@ wrong side of the month for the mode), a key not `dedicated`, and missing prices
 The e2e suite runs every scenario on route `anthropic-api` on fakes (the fake API behind the
 reference proxy; no real key, no socket to a model host); `ASF_E2E_ROUTE=seat` runs it on `seat`.
 v0.6's seat-box scenarios (bc, bf, bg) run on `seat` either way.
+
+### 9.8 Launch-ready (v0.8)
+
+Plan: `docs/poc/plan-v0.8.md`. What a client install adds; every part below is off until its
+`deploy` field is set, and a missing part fails closed where it is read.
+
+- **Install.** `deploy/install.sh --config deploy.yaml` on one KVM host in the client's account (§3.1
+  of the plan): the image by digest, Compose, the first dump, the session hook. It adds no user, key,
+  token or agent of ours. `deploy/install.sh --config deploy.yaml --restore-check < identity-file`
+  runs the restore check with the client's `age` identity on stdin; it is never written to the host.
+  **Until one restore check has passed, no lane but `session` starts** (`install-incomplete`: a run
+  waits queued). `GET /healthz` (the API's token, loopback) and `factory-admin health` show the
+  version, image digest, isolation, export backlog, the last dump and restore-check ages, host-update
+  and image ages and the last offered release.
+- **`deploy` fields** (`service.yaml`, strict; names, paths and pins only): `organisation`,
+  `credentials[]` (the registry: `{name, file, host, methods, pathPrefixes, header, owner,
+  rotatesOn, production: false}`; a production entry, a duplicate, a file that is not the service
+  user's 0600 file or a value with a known live prefix refuses the start), `dump` (`s3`, bucket,
+  prefix, region, the `age` recipients, `at` in UTC; the credential is the host's instance role),
+  `pages` (`ours` and `client`, write-only webhooks; every page goes to both), `tracker`
+  (`github-issues`, the tracker repo, label, key prefix), `listen`, `channel`, `image`.
+- **`factory-admin`** (host only, not a door): `tracker export [--dry-run]` (Ring 0: one issue per
+  open item and the `ASF-n GH-m` mapping; run it with the service stopped, so the label poll does not
+  record an exported issue as a new, gated item), `forget <opaque id>`, `restore --check --identity -`,
+  `dump [--if-older-hours N]`, `health`.
+- **The tracker door.** With `deploy.tracker`, `request` creates the tracker item (key
+  `<prefix>-<n>`, the request's link in its answer); the service keeps key, tracker ID, app and queue
+  state, no title or text. Issues with the label are polled every minute; one no level-holder filed is
+  gated (triage only, `non-member` in every auto-merge report, for good). Merge sets "Merged"; the
+  client's release step (`packs/kit/ci/release-mark.yml`) completes or reopens it.
+- **People.** `levels.{ship,build,propose}` in a Policy map host teams (`'*'` or `@org/team`), read
+  again on every call; a person in no team is a non-member; the forge down refuses. Without `levels`
+  the configured owner alone acts, as before. Every stored actor is an opaque ID (`person:<uuid>`).
+- **`sre`.** An app whose merged Policy lists `ci-failure`, `dependency-update` or `security-update`
+  gets an item from fixed fields when the forge reports one; its run is `sre`'s (maintenance lane)
+  and its pull request waits for a person.
+- **Replay.** `factory replay --runner next` (Ship level) needs `runners.next` in `factory.yaml` and a
+  key route (a dollar cap). The baseline test command a replay grades with is an **owner call that is
+  still open** (`core/.build/notes/V8-F.md`): until it is made, every item is left out
+  (`no-test-command`) and a set is refused `no-items`.
+- **Auto-merge** stays report-only; `no-owner` (nobody named for `.factory/**` in CODEOWNERS merged or
+  accepted in 8 weeks), `non-member` and `below-ship` are blockers.
+- **Open owner calls** (the code refuses until each is made): the OS users `asf-read`/`asf-ops` and
+  the grant (OP-1), who records an offered release (OP-2; `patch.stale` counts from `offered_at`),
+  the replay baseline command, and the "repository writers" default level (no `levels`: owner only).
 
 ## 10. Files
 

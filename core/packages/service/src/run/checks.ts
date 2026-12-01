@@ -27,6 +27,7 @@ import {
 } from '@asf/api';
 import { PackRefused, type ServiceContext } from '../context.js';
 import { sandboxStartGate } from '../gates/sandbox.js';
+import { installGate } from '../ops/rules.js';
 import { packsAllowOf } from '../packs/allow.js';
 import { meterModeFor, routeChanged, runBudgetUsd } from './key-route.js';
 import { checkedModelKey, LeaseRefused, type ModelKeyReader, readModelKey } from './lease.js';
@@ -106,17 +107,26 @@ export async function runStartChecks(
   } else {
     const app = config.apps[run.app];
     if (!app) return refuse('config-invalid', ['unknown-app']);
-    if (!config.policy.apps[run.app]?.triggers.includes('request'))
+    // v0.8 (3.6, inv-77): an event item's run starts only on a kind the app's merged Policy lists.
+    const trigger = item.eventKind ? run.trigger : 'request';
+    if (!config.policy.apps[run.app]?.triggers.includes(trigger))
       return refuse('config-invalid', ['trigger-not-allowed']);
     repo = app.repo;
   }
 
-  if ((await ctx.store.getFactoryState()).paused) return refuse('paused', ['paused']);
+  const state = await ctx.store.getFactoryState();
+  if (state.paused) return refuse('paused', ['paused']);
+  // v0.8 (3.1, inv-82's runtime half): an install that dumps (`deploy.dump`, install.sh's
+  // service.yaml) starts no lane but `session` until one restore check has passed. Not fatal: the
+  // run stays queued and starts once `factory-admin restore --check` passes.
+  if (ctx.config.deploy?.dump && installGate(run.lane, state.restoreCheckedAt ?? null))
+    return refuse('install-incomplete', ['install-incomplete']);
 
   // Invariant 1: only the owner's items, on repos in the owner's account, start anything. v0.8
   // (3.5, inv-78): with `policy.levels`, a level-holder's item starts too; the worker reads the
   // accountable person's level again at each step start and parks the run when it is gone.
-  if (item.app !== run.app || (!levelsOn(config) && item.requesterId !== ctx.config.owner.id))
+  // v0.8 (3.6): an event item has no person behind it (its brief is the service's own fixed fields).
+  if (item.app !== run.app || (!item.eventKind && !levelsOn(config) && item.requesterId !== ctx.config.owner.id))
     return refuse('owner-mismatch', ['not-owner'], true);
   if (repo.owner.toLowerCase() !== ctx.config.owner.login.toLowerCase())
     return refuse('owner-mismatch', ['repo-not-owned'], true);

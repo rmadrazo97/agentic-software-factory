@@ -1,6 +1,6 @@
 import { type Actor, canMoveItem, type ItemMove, type ItemState, StoreConflictError, type WorkItem } from '@asf/api';
 import type { Db } from './db.js';
-import { appendLog, decisionForMove } from './log.js';
+import { appendLog, decisionForMove, personRef } from './log.js';
 import { ITEM_COLUMNS, toWorkItem } from './rows.js';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -39,7 +39,7 @@ export async function createWorkItem(
     const item = toWorkItem(rows[0] ?? {});
     await appendLog(t, {
       event: 'item.created',
-      data: { key: item.key, app: item.app, requesterId: i.requesterId },
+      data: { key: item.key, app: item.app, requesterId: await personRef(t, i.requesterId) },
       workItemId: item.id,
       runId: null,
       stepId: null,

@@ -168,6 +168,7 @@ const onboardInput: OnboardInput = {
   app: 'web',
   repo: { owner: 'acme', name: 'web' },
   scriptsDir: '../kit/scripts',
+  history: null,
 };
 
 describe('who sees the sandbox tools', () => {

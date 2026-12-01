@@ -21,6 +21,8 @@ import {
   factoryBranch,
   isAcceptableRoute,
   type NewRun,
+  type PeopleRefusal,
+  personActor,
   type Repo,
   repoOfOnboardUrl,
   SESSION_HEAD_REFUSAL_RULES,
@@ -31,6 +33,7 @@ import {
 import { ForgeError } from '@asf/seams';
 import { type Caller, HandoverRefused, type HandoverStart, NotWired, type ServiceContext } from '../context.js';
 import { newRunRoute } from '../run/key-route.js';
+import { levelsOn } from '../run/level.js';
 import { type BriefRefusalCheck, displayLine, refuseAccept, requestApp } from './common.js';
 import { GATED_HANDOVER_TITLE, isUnacceptedAgentItem, isUnacceptedGatedItem, mayAccept } from './raised.js';
 
@@ -86,6 +89,13 @@ export function acceptDoorCheck(door: DoorKind, key: string): AcceptHandOver | n
 
 type Refusal = { check: BriefRefusalCheck; code: ApiError['code']; rule: string; message: string };
 
+/** v0.8 (inv-78): the fixed text of a person rule at accept. */
+const PEOPLE_LINES: Readonly<Record<PeopleRefusal, string>> = {
+  'not-a-member': 'you hold no level in this factory',
+  'level-too-low': 'your level does not allow accepting a brief',
+  'level-unreadable': 'levels could not be read; nothing was accepted',
+};
+
 const R = {
   door: (key: string): Refusal => ({
     check: 'door',
@@ -136,8 +146,9 @@ const R = {
 export async function handleAccept(
   ctx: ServiceContext,
   input: ActionInput<'accept'>,
-  caller: Caller,
+  callerIn: Caller,
 ): Promise<ActionOutput<'accept'>> {
+  let caller = callerIn;
   // The door is checked first: from any other door no token is looked at and nothing is read
   // but the item's ID for the refusal row (§3.8: MCP and Slack answer the hand-over instead).
   if (acceptDoorCheck(caller.door, input.key)) {
@@ -182,7 +193,14 @@ export async function handleAccept(
     if (e instanceof ForgeError && e.code !== 'bad-token') ctx.log.warn('intake.accept.forge-error', { code: e.code });
     throw await refuse(ctx, caller, item.id, R.badToken);
   }
-  if (user.id !== owner.id || user.login.toLowerCase() !== owner.login.toLowerCase()) {
+  if (config && levelsOn(config)) {
+    // v0.8 (3.5, inv-78): with `levels`, any level-holder may accept, at the level read just now from
+    // the host teams; a non-member, a level too low or an unreadable roster refuses (nothing created).
+    const a = await ctx.people.authorize(user.id, 'accept');
+    if (!a.ok) throw await refuse(ctx, caller, item.id, { ...R.notOwner, rule: a.rule, message: PEOPLE_LINES[a.rule] });
+    // The accept is the person's act: their opaque ID is the actor of what it writes.
+    caller = { ...caller, actor: personActor(a.person.opaqueId, caller.door), person: a.person };
+  } else if (user.id !== owner.id || user.login.toLowerCase() !== owner.login.toLowerCase()) {
     throw await refuse(ctx, caller, item.id, R.notOwner);
   }
 

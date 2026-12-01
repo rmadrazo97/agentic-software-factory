@@ -46,18 +46,12 @@ function repoOf(value: string, controlRepo: Repo): Repo {
   return need(parseGitHubUrl(value), `a GitHub repo for ${value}`);
 }
 
-/**
- * v0.8: the effective configuration with the candidate runner (`runners.next`), which
- * `replay --runner next` measures beside `runner`. Absent: the factory declares no candidate.
- * (`EffectiveConfig.nextRunner` is asked of the api: request V8-2.)
- */
-export interface SpecEffectiveConfig extends EffectiveConfig {
-  nextRunner?: EffectiveRunner;
-}
+/** v0.8: the effective configuration (`EffectiveConfig.nextRunner` is in the api now, request V8-2 §1). */
+export type SpecEffectiveConfig = EffectiveConfig;
 
 /** v0.8: the candidate runner of a configuration `SpecApi.load` built, or null when none is declared. */
 export function nextRunnerOf(config: EffectiveConfig): EffectiveRunner | null {
-  return (config as SpecEffectiveConfig).nextRunner ?? null;
+  return config.nextRunner ?? null;
 }
 
 /** v0.8: the combined history as the service applies it; unknown or `full` reads `none` (fail closed). */

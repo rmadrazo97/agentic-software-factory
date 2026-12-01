@@ -7,6 +7,7 @@
 // `scripts/dev-pg.sh run -- pnpm --filter @asf/store test`).
 import { randomUUID } from 'node:crypto';
 import {
+  briefSha256,
   type NewReplayRun,
   type ReplayRunnerFacts,
   type Store,
@@ -15,12 +16,14 @@ import {
 } from '@asf/api';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { StoreInputError } from './errors.js';
-import type { LaunchStoreAhead } from './launch.js';
 import {
   ACTOR,
+  BRIEF,
   baseUrl,
   createItem,
+  DAY,
   freshDatabase,
+  newRun,
   OWNER,
   queuedRun,
   SHA,
@@ -68,6 +71,9 @@ const newReplay = (setId: string, n: 1 | 2 | 3, runner: ReplayRunnerFacts = RUNN
   lane: 'development',
   runner,
   appCommit: SHA,
+  factoryCommit: SHA,
+  isolationDelivered: 'vm',
+  egressDelivered: 'package-mirrors',
 });
 
 describe.skipIf(!baseUrl)('launch queries', () => {
@@ -132,7 +138,8 @@ describe.skipIf(!baseUrl)('launch queries', () => {
     ]);
     const item = await s.getWorkItem(put.ref.workItemId);
     expect(item).toMatchObject({ key: 'GH-11', trackerId: '9011', requester: person, requesterId: null });
-    expect(item?.gated).toBeUndefined();
+    // A tracker item always reports its gate (the gates read an unreported flag as gated).
+    expect(item?.gated).toBe(false);
   });
 
   it('a repeat is unchanged; gated is raised, never lowered (inv-71)', async () => {
@@ -196,7 +203,7 @@ describe.skipIf(!baseUrl)('launch queries', () => {
 
   it('Ring 0 mapping: an exported item keeps its key, gains tracker ID and key, and answers to both', async () => {
     const legacy = await createItem(s);
-    const q = s as unknown as LaunchStoreAhead;
+    const q = s;
     const map = { workItemId: legacy.id, legacyKey: legacy.key, key: 'GH-301', trackerId: '9301' };
     await q.mapLegacyItem(map);
     await q.mapLegacyItem(map);
@@ -617,4 +624,68 @@ describe.skipIf(!baseUrl)('launch queries', () => {
     }
     expect((await s.getFactoryState()).lastOfferedRelease).toBe('0.8.1');
   });
+});
+
+// Its own database: the queued event run must not be claimed by the replay cases above.
+describe.skipIf(!baseUrl)('event items (3.6, decision 50; request V8-4 §1)', () => {
+  let db: TestDb;
+  let s: Store;
+  beforeAll(async () => {
+    db = await freshDatabase('launch_event');
+    s = await db.store();
+  }, 60_000);
+  afterAll(async () => {
+    await db?.drop();
+  });
+
+  it("acceptEventBrief queues an event item's run with no person, on its kind; any other item is refused", async () => {
+    const { ref } = await s.putItemRef({
+      key: 'GH-91',
+      trackerId: '9091',
+      app: 'my-app',
+      gated: false,
+      eventKind: 'ci-failure',
+      requester: null,
+      actor: 'service',
+    });
+    const draft = await s.insertDraftBrief({
+      workItemId: ref.workItemId,
+      body: BRIEF,
+      sha256: briefSha256(BRIEF),
+      expiresAt: new Date(Date.now() + 7 * DAY),
+      actor: 'service',
+    });
+    const item = await s.getWorkItem(ref.workItemId);
+    if (!item) throw new Error('fixture');
+    const r = await s.acceptEventBrief({
+      briefId: draft.id,
+      sha256: draft.sha256,
+      at: new Date(),
+      run: { ...newRun(item), lane: 'maintenance', agent: 'core:sre' },
+      actor: 'service',
+    });
+    expect(r.run).toMatchObject({ trigger: 'ci-failure', lane: 'maintenance', state: 'queued' });
+    expect(r.brief).toMatchObject({ status: 'accepted', acceptedBy: null });
+    const rows = await s.listLog({ workItemId: ref.workItemId, limit: 20 });
+    expect(rows.find((e) => e.event === 'brief.accepted')?.data).toMatchObject({ acceptorId: null });
+
+    // A person's item is never accepted by no one: refused in the store and by the database.
+    const person = await createItem(s);
+    const pd = await s.insertDraftBrief({
+      workItemId: person.id,
+      body: BRIEF,
+      sha256: briefSha256(BRIEF),
+      expiresAt: new Date(Date.now() + 7 * DAY),
+      actor: ACTOR,
+    });
+    await expect(
+      s.acceptEventBrief({ briefId: pd.id, sha256: pd.sha256, at: new Date(), run: newRun(person), actor: 'service' }),
+    ).rejects.toBeInstanceOf(StoreConflictError);
+    await withAdmin(db.url, async (c) => {
+      await expect(
+        c.query("UPDATE briefs SET status = 'accepted', accepted_at = now() WHERE id = $1", [pd.id]),
+      ).rejects.toThrow(/accepted by no person/);
+    });
+  });
+
 });

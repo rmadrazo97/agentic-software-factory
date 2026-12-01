@@ -11,6 +11,7 @@ import { AUTO_MERGE_BLOCKERS, type AutoMergeBlocker, type OwnerStatus, type Work
 import { applyNoOwner } from '@asf/heartbeat';
 import type { AutoMergeReport, ServiceContext } from '../context.js';
 import { itemBlockers as gateBlockers } from '../items/index.js';
+import { levelsOn } from '../run/level.js';
 
 /** The facts of the item a run pull request works on (`WorkItem`'s v0.8 fields). */
 export interface LaunchItemFacts {
@@ -49,8 +50,15 @@ export function withNoOwner(report: AutoMergeReport, status: OwnerStatus): AutoM
  * single-person path) and items with none (event and agent items) add nothing here; agent items
  * are already `agent-raised`.
  */
-export async function belowShip(ctx: Pick<ServiceContext, 'people'>, item: LaunchItemFacts): Promise<boolean> {
+export async function belowShip(
+  ctx: Pick<ServiceContext, 'people'> & Partial<Pick<ServiceContext, 'factory'>>,
+  item: LaunchItemFacts,
+): Promise<boolean> {
   if (item.requester === undefined || item.requester === null) return false;
+  // Without `levels` the configured owner alone acts (v0.7's rule, Ship by definition): the
+  // requester is that owner, so there is no level to fall short of (as `run/level.ts` reads it).
+  const config = ctx.factory?.current();
+  if (config && !levelsOn(config)) return false;
   try {
     const r = await ctx.people.stepStart(item.requester);
     return !(r.go && r.level === 'ship');
@@ -61,7 +69,7 @@ export async function belowShip(ctx: Pick<ServiceContext, 'people'>, item: Launc
 
 /** The run blockers of one item: `non-member` and `below-ship`. */
 export async function itemBlockers(
-  ctx: Pick<ServiceContext, 'people'>,
+  ctx: Pick<ServiceContext, 'people'> & Partial<Pick<ServiceContext, 'factory'>>,
   item: LaunchItemFacts,
 ): Promise<AutoMergeBlocker[]> {
   // V8-4's gate rule (request V8-4 §4), read the stricter way here (`isGated`).

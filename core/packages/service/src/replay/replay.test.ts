@@ -156,6 +156,7 @@ describe('the runs publish nothing and have no raise (inv-80)', () => {
       store: w.store,
       steps: w.steps,
       people: w.deps.people,
+      factoryCommit: w.deps.factoryCommit,
       runners: w.deps.runners,
       apps: w.deps.apps,
       deny: w.deps.deny,
@@ -405,6 +406,9 @@ describe('the set is fixed: edits, expiry, kill and restarts end it, never widen
       lane: 'development',
       runner: w.runners.default as NonNullable<(typeof w.runners)['default']>,
       appCommit: APP_COMMIT,
+      factoryCommit: APP_COMMIT,
+      isolationDelivered: 'vm',
+      egressDelivered: 'package-mirrors',
     });
     await w.replay.tick();
     expect(w.store.results[0]).toMatchObject({ planRunId: first.id, runId: created?.runId, outcome: 'infra' });

@@ -32,6 +32,7 @@ import {
   type ModelRefusal,
   type ModelRouteName,
   matchAny,
+  type ReplayRun,
   type Run,
   type StepEnd,
   StoreConflictError,
@@ -62,6 +63,7 @@ import {
 import {
   type AnyStepRequest,
   NotWired,
+  type ReplayStepRequest,
   type RepoFacts,
   type RunStepRequest,
   type RunStepResult,
@@ -80,6 +82,8 @@ import {
   meterModeFor,
   reportedMicros,
   routeChanged,
+  runBudgetUsd,
+  runCallCap,
   runStartClass,
   type StopAnswer,
   selectedRoute,
@@ -217,10 +221,11 @@ export class Executor implements StepExecutor {
   }
 
   async runStep(r: AnyStepRequest): Promise<RunStepResult> {
-    // v0.8 (V8-0): the replay form is V8-9's to build; until then it starts nothing.
-    if (r.workItemId === null) throw new StartRefused('preflight', ['replay-not-built']);
-    const i: RunStepRequest = r;
-    const entry = this.live.register({ runId: i.runId ?? null, workItemId: i.workItemId });
+    // v0.8 (3.6, inv-80): the replay form (`ReplayStepRequest`): one build step of a replay run, no
+    // work item, no publish, no `raise`, no branch. Its literals are checked before anything starts.
+    if (r.workItemId === null) checkReplayRequest(r);
+    const i: StepRequest = r;
+    const entry = this.live.register({ runId: i.runId ?? null, workItemId: i.workItemId ?? '' });
     try {
       const slot = await this.ctx().store.withSandboxSlot(() => this.inSlot(i, entry), { wait: true });
       if (!slot.acquired) throw new Error('sandbox slot not acquired');
@@ -244,9 +249,10 @@ export class Executor implements StepExecutor {
     }
   }
 
-  private async inSlot(i: RunStepRequest, entry: LiveEntry): Promise<RunStepResult> {
+  private async inSlot(i: StepRequest, entry: LiveEntry): Promise<RunStepResult> {
     const ctx = this.ctx();
     const t0 = this.mono();
+    const replay = i.workItemId === null ? (i.replay ?? null) : null;
     if (entry.killed) throw new StoreConflictError('state', 'step killed before it started');
     if (i.kind === 'triage' && i.runId !== undefined) throw new Error('triage has no run');
     const runless = i.kind !== 'triage' && i.runId === undefined;
@@ -254,10 +260,13 @@ export class Executor implements StepExecutor {
     if (i.kind !== 'triage' && i.input?.kind !== i.kind) throw new Error('step input kind differs from the step kind');
     checkKitFiles(i);
 
-    const config = ctx.factory.current();
-    if (!config) throw new StartRefused('harness-version', ['no-applied-config']);
+    const applied = ctx.factory.current();
+    if (!applied) throw new StartRefused('harness-version', ['no-applied-config']);
     const run = i.runId ? await ctx.store.getRun(i.runId) : null;
     if (i.runId && !run) throw new StoreConflictError('not-found', 'run not found');
+    // v0.8 (inv-80): a replay step runs only on its own replay run, with the runner it names (the
+    // candidate's limits, harness pin and turns when it is `next`).
+    const config = replay ? replayConfig(applied, replay, run) : applied;
     const modelId = run ? run.modelId : runnerModelId(config);
     if (!modelId) throw new StartRefused('preflight', ['model-not-allowed']);
     // v0.3 §3.5, invariant 24: a run's step gets its kit and its stdin from the locked pack,
@@ -273,6 +282,9 @@ export class Executor implements StepExecutor {
       if ('rules' in locked) throw new StartRefused('preflight', ['lock']);
       runPack = locked.pack;
       kitText = locked.pack.kitText[i.kind];
+      // v0.8 (3.6): an event item's run is `sre`'s: its card in place of the implementer's. A locked
+      // pack that ships no `sre` card starts no such step.
+      if (run.agent === 'core:sre') kitText = sreKitText(kitText, locked.pack);
       if (i.kind !== 'triage') stdinText = locked.pack.stdin[i.kind];
       packUsed = locked.pack.source?.commit ?? 'builtin';
     }
@@ -294,7 +306,7 @@ export class Executor implements StepExecutor {
     // v0.5 §3.1 step 1: the `raise` tool only for a run's build or fix step, and only when the
     // effective agent's `tools` and `ceilings.tools` both hold it (the sink checks again). Its skill
     // rides in that launch's kit text only (V5-10 choice 1): a run without the tool is never told of it.
-    const raise = runPack !== null && token !== null && launchRaise(i.kind, config);
+    const raise = replay === null && runPack !== null && token !== null && launchRaise(i.kind, config);
     if (raise && runPack) kitText = withRaiseSkill(kitText, runPack);
     const step = await ctx.store.startStep({
       runId: i.runId ?? null,
@@ -343,7 +355,7 @@ export class Executor implements StepExecutor {
     };
     try {
       // Preflight is pure and needs no sandbox: do it first.
-      const entries = i.checkout ? await this.checkoutEntries(i.checkout, config) : null;
+      const entries = i.checkout ? await this.checkoutEntries(i.checkout, config, replay?.deny ?? []) : null;
       const protectedEntries = await this.protectedEntries(i, run, entries, config);
       const refusals = ctx.harness.preflight({
         hostEnv: ctx.hostEnv,
@@ -367,6 +379,9 @@ export class Executor implements StepExecutor {
       keyRouteStep = keyRoute !== null;
       if (keyRoute) meterMode = run?.meterMode ?? meterModeFor(ctx.config.deploy, config.models.provider);
       if (keyRoute) this.preflightKeyRoute(step.id);
+      // v0.8 (inv-80): a replay run's meter facts are fixed at its one step: `background`, and a
+      // dollar cap no higher than the set fixed for it.
+      if (replay && run && keyRoute && run.meterMode == null) await this.fixReplayMeter(run, replay, config);
       // 3.3, inv-60: every start asks the budget. A run's step is a step start (at 100% none
       // starts); triage and a session review are starts of their own, with a class the service derives.
       await this.mayStart(i, run, routeName, modelId, meterMode ?? 'count', step.id);
@@ -411,9 +426,11 @@ export class Executor implements StepExecutor {
         if (!mcp) throw refusedAs('proxy-refused', ['bad-mcp-rule']);
       }
       // v0.8 (inv-79): the app's own credential names, from the applied policy (unknown app: null).
-      const app = run ? run.app : await this.itemApp(i.workItemId);
+      const app = run ? run.app : i.workItemId === null ? null : await this.itemApp(i.workItemId);
       const names = app === null ? null : appCredentialNames(config, app);
-      const plan = this.egressPlan(sbRunId, config, route, await this.repoFacts(i, config), mcp, names);
+      // A replay never asks the forge (inv-80): its repo reads as private (`null`, the gate's reading).
+      const repos = replay ? replayRepoFacts(i) : await this.repoFacts(i, config);
+      const plan = this.egressPlan(sbRunId, config, route, repos, mcp, names);
       stop();
 
       // 3.1 (identity 7, 9; inv-62, inv-63): the key, checked and its issue recorded, goes to the
@@ -651,7 +668,8 @@ export class Executor implements StepExecutor {
     }
     if (outcome === 'lost') {
       // A run-less step has nothing to requeue: its caller fails it.
-      if (!i.runId) throw new ProxyLost();
+      // A replay run is never requeued: its caller records `infra`.
+      if (!i.runId || replay) throw new ProxyLost();
       await afterProxyLoss(ctx, i.runId, step.id);
     }
     // A lost proxy reads as a kill to the caller: the run was requeued or failed here, and nothing
@@ -715,7 +733,7 @@ export class Executor implements StepExecutor {
    * running run is never queued again here); `unpriced` with `preflight`. A throw fails closed.
    */
   private async mayStart(
-    i: RunStepRequest,
+    i: StepRequest,
     run: Run | null,
     route: ModelRouteName,
     modelId: string,
@@ -725,7 +743,7 @@ export class Executor implements StepExecutor {
     const ctx = this.ctx();
     let startClass: Run['startClass'];
     if (run) startClass = runStartClass(run, null, ctx.config.owner.id);
-    else if (i.kind === 'triage') {
+    else if (i.kind === 'triage' && i.workItemId !== null) {
       const item = await ctx.store.getWorkItem(i.workItemId).catch(() => null);
       startClass = stepStartClass('triage', item, ctx.config.owner.id);
     } else startClass = stepStartClass('session-review', null, ctx.config.owner.id);
@@ -753,7 +771,7 @@ export class Executor implements StepExecutor {
   }
 
   /** A run-less step's budget questions, before its step row: preflight, then `mayStart`. */
-  private async runlessBudgetGate(i: RunStepRequest, config: EffectiveConfig, modelId: string): Promise<void> {
+  private async runlessBudgetGate(i: StepRequest, config: EffectiveConfig, modelId: string): Promise<void> {
     const ctx = this.ctx();
     const routeName = selectedRoute(config);
     if (!routeName || routeName === 'seat' || ctx.routes[routeName]?.name !== routeName) return; // refused inside
@@ -809,7 +827,7 @@ export class Executor implements StepExecutor {
    * Once per step; a kill or a lost proxy that came first wins.
    */
   private endFromMeter(
-    i: RunStepRequest,
+    i: StepRequest,
     places: StepPlaces,
     cap: { reason: ModelRefusal | null; ending: Promise<void> | null; worktree?: Readable },
     reason: ModelRefusal,
@@ -868,7 +886,7 @@ export class Executor implements StepExecutor {
    * The mounted repo and whether it is private (3.6). Read only when the lane asks for `open`, the
    * one level the fact decides; otherwise left unknown (`null`), which the gate reads as private.
    */
-  private async repoFacts(i: RunStepRequest, config: EffectiveConfig): Promise<RepoFacts[]> {
+  private async repoFacts(i: StepRequest, config: EffectiveConfig): Promise<RepoFacts[]> {
     if (!i.checkout) return [];
     let priv: boolean | null = null;
     if ((config.lane.sandbox?.egress ?? DEFAULT_EFFECTIVE_SANDBOX.egress) === 'open') {
@@ -887,6 +905,26 @@ export class Executor implements StepExecutor {
       return (await this.ctx().store.getWorkItem(workItemId))?.app ?? null;
     } catch {
       return null;
+    }
+  }
+
+  /**
+   * v0.8 (inv-80): a replay run's meter facts, once, at its one step: the class `background` the
+   * store created it with, the runner's meter mode and a dollar cap no higher than the set's.
+   */
+  private async fixReplayMeter(run: Run, replay: ReplayRun, config: EffectiveConfig): Promise<void> {
+    const ctx = this.ctx();
+    const own = runBudgetUsd(config);
+    const meterMode = meterModeFor(ctx.config.deploy, config.models.provider);
+    try {
+      await ctx.store.setRunMeter(run.id, {
+        meterMode,
+        startClass: 'background',
+        budgetUsd: own === null ? replay.maxBudgetUsd : Math.min(own, replay.maxBudgetUsd),
+        callCap: meterMode === 'count' ? runCallCap(config) : null,
+      });
+    } catch {
+      throw new StartRefused('preflight', ['meter-unset']);
     }
   }
 
@@ -944,11 +982,13 @@ export class Executor implements StepExecutor {
   private async checkoutEntries(
     c: { repo: { owner: string; name: string }; commit: string; overlayProtected?: readonly string[] },
     config: EffectiveConfig,
+    /** v0.8: a replay set's own deny list (fixed into the set), beside the applied one. */
+    extraDeny: readonly string[] = [],
   ): Promise<TarEntry[]> {
     const tar = await this.ctx().publisher.checkout({
       repo: c.repo,
       commit: c.commit,
-      deny: config.policy.deny,
+      deny: [...new Set([...config.policy.deny, ...extraDeny])],
       ...(c.overlayProtected && c.overlayProtected.length > 0 ? { overlayProtected: c.overlayProtected } : {}),
     });
     return readTar(tar);
@@ -964,7 +1004,7 @@ export class Executor implements StepExecutor {
    * head behind a `.claude/**` or `.mcp.json` change on the default branch fails with `preflight`).
    */
   private async protectedEntries(
-    i: RunStepRequest,
+    i: StepRequest,
     run: { id: string; appCommit: string } | null,
     entries: TarEntry[] | null,
     config: EffectiveConfig,
@@ -1061,7 +1101,7 @@ export class Executor implements StepExecutor {
  * head under the protected overlay, and an input about that same head. Anything else is a bug in
  * the caller: refused before any row or sandbox exists.
  */
-function checkRunlessVerify(i: RunStepRequest): void {
+function checkRunlessVerify(i: StepRequest): void {
   if (i.kind !== 'verify') throw new Error('only triage and a session verify step run without a run');
   const overlay = i.checkout?.overlayProtected ?? [];
   if (!i.checkout || overlay.length === 0) throw new Error('a session verify step needs the protected overlay');
@@ -1075,7 +1115,7 @@ function checkRunlessVerify(i: RunStepRequest): void {
  * Kit files (v0.3) are fixed pack text for a run's step: relative paths with no empty, `.` or
  * `..` segment, at most 64 files. Anything else is a bug in the caller, refused before any row.
  */
-function checkKitFiles(i: RunStepRequest): void {
+function checkKitFiles(i: StepRequest): void {
   const kit = i.kitFiles ?? [];
   if (kit.length === 0) return;
   if (i.runId === undefined) throw new Error('kit files are for a run step only');
@@ -1148,4 +1188,58 @@ function withinMs<T>(p: Promise<T>, ms: number): Promise<T> {
     t.unref();
   });
   return Promise.race([p, timer]).finally(() => clearTimeout(t));
+}
+
+/** A step as the executor runs it: an item's step, or a replay run's build step (no item). */
+type StepRequest = Omit<RunStepRequest, 'workItemId'> & { workItemId: string | null; replay?: ReplayRun };
+
+/**
+ * The replay form's literals (`ReplayStepRequest`, inv-80): a build step of a run (`runId`), from
+ * the set's stored start commit, with the plan run's own read-only literals. Anything else refuses
+ * before a step row exists.
+ */
+function checkReplayRequest(r: ReplayStepRequest): void {
+  const p = r.replay;
+  const ok =
+    r.kind === 'build' &&
+    r.input?.kind === 'build' &&
+    typeof r.runId === 'string' &&
+    p.trigger === 'replay' &&
+    p.workItem === null &&
+    p.publish === false &&
+    p.raise === false &&
+    p.branch === null &&
+    r.checkout?.commit === p.start.appCommit &&
+    r.checkout.overlayProtected === undefined;
+  if (!ok) throw new StartRefused('preflight', ['replay-form']);
+}
+
+/**
+ * The configuration a replay step runs under: the applied one with the runner the plan run names
+ * (`next`: `EffectiveConfig.nextRunner`), checked against the run row (trigger `replay`, its set).
+ */
+function replayConfig(config: EffectiveConfig, replay: ReplayRun, run: Run | null): EffectiveConfig {
+  if (run?.trigger !== 'replay' || (run.replaySetId ?? null) !== replay.setId)
+    throw new StartRefused('preflight', ['replay-run']);
+  if (replay.runner === 'default') return config;
+  if (replay.runner === 'next' && config.nextRunner) return { ...config, runner: config.nextRunner };
+  throw new StartRefused('preflight', ['replay-runner-gone']);
+}
+
+/** A replay's mounted repo: never read from the forge (inv-80), so its visibility is unknown. */
+function replayRepoFacts(i: StepRequest): RepoFacts[] {
+  return i.checkout ? [{ repo: i.checkout.repo, private: null }] : [];
+}
+
+/**
+ * A step's kit text with `sre`'s card in place of the implementer's (plan 3.6). A kind whose kit
+ * carries no agent card (`verify`: the reviewer's skill) is unchanged; a pack with no `sre` card
+ * starts no build or fix step of an event run.
+ */
+function sreKitText(kitText: string, pack: CorePack): string {
+  const card = pack.agents.implementer.card;
+  if (!kitText.includes(card)) return kitText;
+  const sre = pack.agents.sre;
+  if (!sre) throw new StartRefused('preflight', ['sre-card-missing']);
+  return kitText.replace(card, sre.card);
 }

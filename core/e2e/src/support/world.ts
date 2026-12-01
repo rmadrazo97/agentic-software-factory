@@ -22,7 +22,7 @@ import {
 import { NodeProxy, type NodeProxyOptions } from '@asf/proxy/testing';
 import type { Clock, HarnessHost, Telemetry } from '@asf/seams';
 import type { FakeClaudeBehaviour, FakeClaudeScript } from '@asf/seams/fakes';
-import { FakeForge, FakeHarness, FakeIdp, FakeSandbox, fakeSeatRoute } from '@asf/seams/fakes';
+import { FakeForge, FakeHarness, FakeIdp, FakeSandbox, FakeTracker, fakeSeatRoute } from '@asf/seams/fakes';
 import {
   BUDGET_SWEEP_EVERY_MS,
   budgetFor,
@@ -248,7 +248,20 @@ export interface WorldOptions extends FactoryOptions {
   account?: Partial<E2eModelAccount>;
   /** v0.7: the key file's content (default the route's canary key). */
   keyText?: string;
+  /** v0.8 (3.2): the tracker door (`deploy.tracker` on `FakeTracker`); `request` creates the tracker item. */
+  tracker?: boolean;
+  /** v0.8: more `deploy` fields (e.g. `dump`, `pages`, `organisation`), beside the route's. */
+  deployExtra?: Record<string, unknown>;
 }
+
+/** v0.8: the scenarios' tracker repo (private, in the owner's account) and its door settings. */
+export const TRACKER_REPO = { owner: OWNER.login, name: 'tracker' } as const;
+export const TRACKER_DEPLOY = {
+  adapter: 'github-issues',
+  repo: TRACKER_REPO,
+  label: 'factory',
+  keyPrefix: 'GH',
+} as const;
 
 /** The identity App's client ID the fake IdP registers (never the factory App's `Iv1.e2e`). */
 export const OAUTH_CLIENT_ID = 'Iv23li.e2e.identity';
@@ -268,6 +281,8 @@ export interface StartOverrides {
 
 export class World {
   readonly forge = new FakeForge({ owner: { ...OWNER } });
+  /** v0.8: the tracker (used when the world has `tracker`). */
+  readonly tracker = new FakeTracker({ keyPrefix: 'GH' });
   readonly fakeSandbox = new FakeSandbox();
   sandbox = new ScriptedSandbox(this.fakeSandbox);
   readonly harness: FakeHarness;
@@ -470,6 +485,7 @@ export class World {
     });
     const common = {
       forge: this.forge,
+      ...(this.opts.tracker ? { tracker: this.tracker } : {}),
       harness: this.harness,
       telemetry: otlp.telemetry,
       clock: this.clock,
@@ -525,9 +541,10 @@ export class World {
 
   /** The deployment block: v0.6's seat deployment, or a key route's (v0.7). */
   async deploy() {
+    const v08 = { ...(this.opts.tracker ? { tracker: TRACKER_DEPLOY } : {}), ...this.opts.deployExtra };
     const key = this.keyRoute;
-    if (!key) return E2E_DEPLOY;
-    return keyRouteDeploy({
+    if (!key) return { ...E2E_DEPLOY, ...v08 };
+    const routeDeploy = keyRouteDeploy({
       route: key,
       keyFile: this.keyFile,
       ...(this.anthropicKeyFile ? { anthropicKeyFile: this.anthropicKeyFile } : {}),
@@ -535,6 +552,7 @@ export class World {
       usage: this.opts.usage === true || key === 'openrouter',
       ...(this.opts.account ? { account: this.opts.account } : {}),
     });
+    return { ...routeDeploy, ...v08 };
   }
 
   /** v0.7: the budget sweep now (the timer's job; scenarios tick by hand). */
@@ -622,6 +640,24 @@ export class World {
   async review(key: string, state: 'approved' | 'changes_requested', body = '', authorId: number = OWNER.id) {
     const pr = await this.pr(key);
     return this.forge.addReview(this.repo, pr.number, { authorId, state, commitSha: pr.headSha, body });
+  }
+
+  /** v0.8 (3.1): `GET /healthz` as a door calls it (its token, loopback). */
+  async healthz(): Promise<{ restoreCheckAgeHours: number | null; lastDumpAgeHours: number | null }> {
+    const r = await fetch(`${this.svc.apiUrl}/healthz`, { headers: { authorization: `Bearer ${API_TOKEN}` } });
+    if (r.status !== 200) throw new Error(`healthz answered ${r.status}`);
+    return (await r.json()) as { restoreCheckAgeHours: number | null; lastDumpAgeHours: number | null };
+  }
+
+  /** v0.8: the tracker's clock moved up to the world's (its completions and reopenings land now). */
+  syncTracker(): void {
+    const behind = Math.floor((this.clock.now().getTime() - this.tracker.now().getTime()) / 1000);
+    if (behind > 0) this.tracker.advance(behind);
+  }
+
+  /** v0.8 (3.5, call 4): the stored actor of the owner's calls through `door` (opaque, never the forge ID). */
+  async ownerActor(door: 'cli' | 'slack' | 'mcp'): Promise<string> {
+    return `person:${(await this.store.personId(OWNER.id)).id}@${door}`;
   }
 
   /** Every log row of the database, oldest first. */

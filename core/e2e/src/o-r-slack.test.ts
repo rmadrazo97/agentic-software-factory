@@ -38,7 +38,7 @@ describe.skipIf(!hasDatabase)('(o–r) the Slack door', () => {
     expect(d.calls).toContain('/v1/request');
     // The same request through the door is the same as through the CLI: the owner's, masked.
     const created = (await w.events()).find((e) => e.event === 'item.created');
-    expect(created?.actor).toBe('owner:1001@slack');
+    expect(created?.actor).toBe(await w.ownerActor('slack'));
 
     // Triage; the door posts the summary and the command, not the brief.
     await w.tick();
@@ -153,7 +153,7 @@ describe.skipIf(!hasDatabase)('(o–r) the Slack door', () => {
     expect(w.forge.verifyCalls).toBe(0);
     expect((await w.item('ASF-1')).item.state).toBe('triaged');
     const refused = (await w.events()).filter((e) => e.event === 'brief.refused');
-    expect(refused).toMatchObject([{ data: { check: 'door' }, actor: 'owner:1001@slack' }]);
+    expect(refused).toMatchObject([{ data: { check: 'door' }, actor: await w.ownerActor('slack') }]);
     expect(JSON.stringify(await w.events()) + w.log.lines.join('\n')).not.toContain(USER_TOKEN);
   }, 60_000);
 

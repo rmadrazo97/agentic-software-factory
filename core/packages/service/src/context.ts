@@ -1271,6 +1271,11 @@ export interface RunningService {
   readonly apiUrl: string;
   readonly mcpUrl: string;
   readonly ctx: ServiceContext;
+  /**
+   * v0.8 (3.1): the operations parts (`ops/index.ts`): the session-hook socket and the minute tick.
+   * `tick` runs one pass now (tests drive it instead of the timer).
+   */
+  readonly ops: { tick(): Promise<void> };
   /** Runs one loop iteration now (tests drive the loop instead of waiting). */
   tick(): Promise<void>;
   stop(): Promise<void>;

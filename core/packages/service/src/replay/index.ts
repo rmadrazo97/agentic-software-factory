@@ -5,9 +5,17 @@
 // A refusal starts nothing and publishes nothing.
 import { replayModuleWith } from './module.js';
 
-export { buildBrief, candidateOf, isTestPath, REPLAY_CANDIDATE_ROWS, readCandidates } from './candidates.js';
+export {
+  buildBrief,
+  candidateOf,
+  isTestPath,
+  type MergedFilesReader,
+  REPLAY_CANDIDATE_ROWS,
+  readCandidates,
+} from './candidates.js';
 export { GRADER_ENV, heldOutFiles, REPLAY_TEST_TIMEOUT_MS, ReplayGrader } from './grader.js';
 export {
+  CANDIDATE_RUNNER,
   type ReplayTestCommandSource,
   type ReplayWiring,
   replayExtrasFromContext,

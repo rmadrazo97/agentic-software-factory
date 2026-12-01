@@ -17,6 +17,7 @@ import {
   type ActionInvoker,
   type ActionName,
   type ActionOutput,
+  type Actor,
   API_ERROR_STATUS,
   ApiError,
   type ApiErrorBody,
@@ -41,6 +42,7 @@ import {
   type ModuleName,
   type ServiceLogger,
 } from './context.js';
+import { HEALTHZ_PATH } from './health.js';
 
 /** Largest request body: the biggest input is a request text (≤ 8000 chars) in JSON. */
 export const MAX_BODY_BYTES = 64 * 1024;
@@ -56,6 +58,16 @@ export interface HttpApiOptions {
   log: ServiceLogger;
   /** Told when a door calls an action it does not hold (e.g. Slack calling `accept`), after the refusal. */
   onDoorRefused?: (name: HttpActionName, door: Caller['door']) => Promise<void>;
+  /**
+   * v0.8 (3.1): `GET /healthz`, the fixed health fields (codes, ages, numbers; no person, path or
+   * key). Same rules as every route: loopback, the `Host` check, a door's token. Absent: not found.
+   */
+  healthz?: () => Promise<unknown>;
+  /**
+   * v0.8 (3.5, call 4: opaque IDs everywhere): the stored actor of a call through `door`. `main`
+   * passes the owner's opaque form (`person:<uuid>@door`); absent: v0.7's `owner:<id>@door`.
+   */
+  actorOf?: (door: DoorKind) => Actor;
 }
 
 export interface HttpApi {
@@ -115,6 +127,7 @@ export function createHttpApi(o: HttpApiOptions): HttpApi {
     for (const t of doorTokens) if (timingSafeEqual(given, t.digest)) found = t.door;
     return found;
   };
+  const actorOf = o.actorOf ?? ((door: DoorKind): Actor => ownerActor(o.owner.id, door));
   const doorByRequest = new WeakMap<FastifyRequest, HttpDoor>();
   const handlers = new Map<HttpActionName, ActionHandler<HttpActionName>>();
   let boundPort = -1;
@@ -156,6 +169,21 @@ export function createHttpApi(o: HttpApiOptions): HttpApi {
     return send(reply, 'internal', 'internal error');
   });
 
+  if (o.healthz) {
+    const read = o.healthz;
+    app.get(HEALTHZ_PATH, async (_req: FastifyRequest, reply: FastifyReply) => {
+      try {
+        return reply
+          .code(200)
+          .type('application/json')
+          .send(await read());
+      } catch (e) {
+        o.log.error('http.healthz_failed', { error: e instanceof Error ? e.name : 'unknown' });
+        return send(reply, 'unavailable', 'health could not be read');
+      }
+    });
+  }
+
   for (const name of HTTP_ACTION_NAMES) {
     const def = ACTIONS[name];
     app.post(def.path as string, async (req: FastifyRequest, reply: FastifyReply) => {
@@ -176,7 +204,7 @@ export function createHttpApi(o: HttpApiOptions): HttpApi {
         const fields = [...new Set(input.error.issues.map((i) => i.path.join('.') || '(body)'))].slice(0, 10);
         return send(reply, 'invalid-input', `invalid input: ${fields.join(', ')}`, 'schema');
       }
-      const caller: Caller = { door, owner: { ...o.owner }, actor: ownerActor(o.owner.id, door) };
+      const caller: Caller = { door, owner: { ...o.owner }, actor: actorOf(door) };
       try {
         const out = await handler(input.data as never, caller);
         const checked = def.output.safeParse(out);
@@ -234,7 +262,7 @@ export function createHttpApi(o: HttpApiOptions): HttpApi {
     const caller: Caller = {
       door: who.door,
       owner: { ...o.owner },
-      actor: ownerActor(o.owner.id, who.door),
+      actor: actorOf(who.door),
       ...(who.sessionUserId !== undefined ? { sessionUserId: who.sessionUserId } : {}),
     };
     let out: unknown;

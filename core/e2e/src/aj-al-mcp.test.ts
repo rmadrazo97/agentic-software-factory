@@ -52,7 +52,7 @@ describe.skipIf(!hasDatabase)('(aj), (ak), (al) the MCP door', () => {
     const key = created.key;
     expect((await w.item(key)).item.state).toBe('triaged');
     const item = await w.store.getWorkItemByKey(key);
-    expect((await w.events()).find((e) => e.event === 'item.created')?.actor).toBe(`owner:${OWNER.id}@mcp`);
+    expect((await w.events()).find((e) => e.event === 'item.created')?.actor).toBe(await w.ownerActor('mcp'));
 
     // The accept tool hands over: no run, the brief still a draft.
     const before = await acceptState(w);
@@ -82,7 +82,7 @@ describe.skipIf(!hasDatabase)('(aj), (ak), (al) the MCP door', () => {
       }),
     );
     expect(answered.runId).toBe(acc.runId);
-    expect((await w.events()).find((e) => e.event === 'run.answered')?.actor).toBe(`owner:${OWNER.id}@mcp`);
+    expect((await w.events()).find((e) => e.event === 'run.answered')?.actor).toBe(await w.ownerActor('mcp'));
     w.script('write-spec', { triage: SPEC_BRIEF, verify: passingReview(SPEC_BRIEF.acceptance) });
     await w.tick();
     expect((await w.item(key)).run).toMatchObject({ id: acc.runId, state: 'waiting', waitKind: 'ci' });
@@ -208,7 +208,7 @@ describe.skipIf(!hasDatabase)('(aj), (ak), (al) the MCP door', () => {
       config: {},
       getStepInput: { key },
       answer: { key, answers: [{ n: 1, recommended: true }] },
-      onboard: { repo: 'https://github.com/owner/not-installed', name: 'nope' },
+      onboard: { repo: 'https://github.com/octo-owner/not-installed', name: 'nope' },
       // v0.4: `digest` answers on every door (V4-9 wires `Digests`).
       digest: {},
       // v0.5: `close` answers on every door (a refusal until V5-1 builds the query; V5-0).
@@ -232,7 +232,7 @@ describe.skipIf(!hasDatabase)('(aj), (ak), (al) the MCP door', () => {
       config: 'config',
       getStepInput: `brief ${key}`,
       answer: `answer ${key} 1 --recommended`,
-      onboard: 'onboard https://github.com/owner/not-installed --name nope',
+      onboard: 'onboard https://github.com/octo-owner/not-installed --name nope',
       digest: 'digest',
       close: 'close ASF-99 wrong',
       replay: 'replay --runner next',

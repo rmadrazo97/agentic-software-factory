@@ -66,6 +66,8 @@ export async function raiseFromRunToken(deps: RaiseSinkDeps, tokenHash: string, 
     if (step?.state !== 'running' || step.runId === null) return NOT_ALLOWED;
     const run = await deps.store.getRun(step.runId);
     if (run?.state !== 'running') return NOT_ALLOWED;
+    // v0.8 (3.6, inv-80): a replay run has no `raise`, whatever its step's token asks.
+    if (run.trigger === 'replay') return NOT_ALLOWED;
 
     const facts = factsFor(deps.factory.current(), step.kind, input);
     // The mask runs whatever the decision: a refusal stores nothing, so masking early costs nothing.

@@ -91,8 +91,13 @@ describe('autoMergeReport', () => {
     ]);
   });
 
-  it('every blocker of the contract has a case here', () => {
-    expect(new Set([...cases.map(([b]) => b), 'dependency-manifest'])).toEqual(new Set(AUTO_MERGE_BLOCKERS));
+  // v0.8's three (`non-member`, `no-owner`, `below-ship`) are the service's own (`gates/launch-blockers.ts`,
+  // its tests and `review/automerge.test.ts`): they read the tracker, CODEOWNERS and levels, not a diff.
+  it('every blocker of the contract has a case here, or is added by the service', () => {
+    const service = ['non-member', 'no-owner', 'below-ship'];
+    expect(new Set([...cases.map(([b]) => b), 'dependency-manifest', ...service])).toEqual(
+      new Set(AUTO_MERGE_BLOCKERS),
+    );
   });
 
   it('lists every blocker that applies, in contract order', () => {

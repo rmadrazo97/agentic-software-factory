@@ -17,6 +17,7 @@ import {
   type ForgeAdvisory,
   type ForgeCheckEvent,
   type ForgePullEvent,
+  factoryBranch,
   type SreWakeup,
   type Store,
 } from '@asf/api';
@@ -24,6 +25,7 @@ import { evaluateSreEvents, type SreApp } from '@asf/release';
 import type { ServiceContext } from '../context.js';
 import { DAY_MS } from '../intake/common.js';
 import { serialItems } from '../items/lock.js';
+import { newRunRoute } from '../run/key-route.js';
 import { eventDraftBrief, eventFieldsOf } from './fields.js';
 
 /**
@@ -36,14 +38,19 @@ export const UPDATE_BOT_IDS: readonly number[] = [49699333, 29139614];
 /** How far back each poll reads forge events; dedup makes re-reading harmless. */
 export const EVENT_LOOKBACK_MS = DAY_MS;
 
+/** The agent of an event item's run (plan 3.6: `sre`, the maintenance lane's card). */
+export const SRE_AGENT = 'core:sre';
+
 /** `event.item_opened` rows read for dedup, at most. */
 const OPENED_ROWS_MAX = 20_000;
 
-export type EventsStore = Pick<Store, 'digestRows' | 'putItemRef' | 'appendLog' | 'insertDraftBrief'>;
+export type EventsStore = Pick<Store, 'digestRows' | 'putItemRef' | 'appendLog' | 'insertDraftBrief'> &
+  Partial<Pick<Store, 'acceptEventBrief' | 'updateRun'>>;
 
-export type EventsCtx = Pick<ServiceContext, 'forge' | 'tracker' | 'factory' | 'clock' | 'log' | 'control'> & {
-  store: EventsStore;
-};
+export type EventsCtx = Pick<ServiceContext, 'forge' | 'tracker' | 'factory' | 'clock' | 'log' | 'control'> &
+  Partial<Pick<ServiceContext, 'routes' | 'sandbox'>> & {
+    store: EventsStore;
+  };
 
 export interface EventsReport {
   /** Apps read (their Policy lists an event kind and the forge answered). */
@@ -150,7 +157,7 @@ export async function openEventItem(ctx: EventsCtx, w: SreWakeup, now: Date): Pr
     reason: null,
     actor: 'service',
   });
-  await ctx.store.insertDraftBrief({
+  const draft = await ctx.store.insertDraftBrief({
     workItemId: ref.workItemId,
     body: brief,
     sha256: briefSha256(brief),
@@ -158,5 +165,66 @@ export async function openEventItem(ctx: EventsCtx, w: SreWakeup, now: Date): Pr
     actor: 'service',
   });
   ctx.log.info('events.open.opened', { key: ref.key, kind: w.kind });
+  await startEventRun(
+    ctx,
+    { workItemId: ref.workItemId, key: ref.key, app: w.app, briefId: draft.id, sha256: draft.sha256 },
+    now,
+  );
   return ref.key;
+}
+
+/**
+ * Plan 3.6 (decision 50; request V8-4 §1): the event item's brief is the service's own row of fixed
+ * fields; nobody accepts it. Its run is queued at once: lane `maintenance`, agent `core:sre`,
+ * trigger the event kind, from the app's protected head. Its start class is `background` (no person
+ * accepted it) and its pull request waits for a person at approve-merge, as every fix does. Anything
+ * that cannot be read leaves the item `triaged` (its draft expires as any other): nothing starts.
+ */
+async function startEventRun(
+  ctx: EventsCtx,
+  i: { workItemId: string; key: string; app: string; briefId: string; sha256: string },
+  now: Date,
+): Promise<void> {
+  const accept = ctx.store.acceptEventBrief;
+  const update = ctx.store.updateRun;
+  const config = ctx.factory.current();
+  const app = config?.apps[i.app];
+  if (!accept || !update || !ctx.routes || !ctx.sandbox || !config || !app) return;
+  try {
+    const modelId = Object.hasOwn(config.models.tiers, config.runner.model)
+      ? config.models.tiers[config.runner.model]
+      : undefined;
+    if (!modelId) throw new Error('model-not-mapped');
+    const { route, spendNote } = newRunRoute({ routes: ctx.routes }, config);
+    const head = await ctx.forge.defaultBranch(app.repo);
+    const delivered = ctx.sandbox.delivers();
+    const r = await accept.call(ctx.store, {
+      briefId: i.briefId,
+      sha256: i.sha256,
+      at: now,
+      run: {
+        workItemId: i.workItemId,
+        app: i.app,
+        lane: 'maintenance',
+        agent: SRE_AGENT,
+        route,
+        spendNote,
+        isolationDelivered: delivered.isolation,
+        egressDelivered: delivered.egress,
+        harnessType: config.runner.harness.type,
+        harnessVersion: config.runner.harness.version,
+        modelTier: config.runner.model,
+        modelId,
+        factoryCommit: config.commit,
+        appCommit: head.sha,
+        branch: `factory/${i.key}-pending`,
+      },
+      actor: 'service',
+    });
+    // The branch is named from the run (signals: never from an event's text), as an accept names it.
+    await update.call(ctx.store, r.run.id, { branch: factoryBranch(i.key, r.run.id) });
+    ctx.log.info('events.run.queued', { key: i.key, runId: r.run.id });
+  } catch (e) {
+    ctx.log.warn('events.run.not-queued', { key: i.key, error: e instanceof Error ? e.name : 'unknown' });
+  }
 }

@@ -13,6 +13,7 @@ import {
   type ConfigView,
   type CorePack,
   DELIVERED_ISOLATION,
+  type DeployConfig,
   type EffectiveConfig,
   EGRESS_ORDER,
   FACTORY_FILES,
@@ -34,6 +35,7 @@ import {
 import { type Forge, git } from '@asf/seams';
 import { withPackAgentTools } from '@asf/spec';
 import { type AppliedConfig, PackRefused, type ServiceContext, type ServiceLogger } from './context.js';
+import { unregisteredCredentialProblems } from './credentials/index.js';
 import { packsAllowOf } from './packs/allow.js';
 
 /** The pack source apply uses: `LockedPackSource.load` with the `packs.allow` of the version being applied. */
@@ -67,6 +69,8 @@ export interface ApplyDeps {
   packSource?: ApplyPackSource;
   /** v0.3: absent, a listed `core:<policy>` stays refused (`resolve.pack-policy-unloaded`). */
   packPolicies?: PackPolicyLoads;
+  /** v0.8 (inv-79): the deployment, whose credential registry every name an app lists must be in. */
+  deploy?: DeployConfig;
 }
 
 export interface RefreshResult {
@@ -227,6 +231,9 @@ export function createAppliedConfig(deps: ApplyDeps): FactoryConfig {
   ): Promise<{ ok: true; config: EffectiveConfig; pack: CorePack | null } | { ok: false; problems: SpecProblem[] }> {
     const loaded = await loadVersion(files, commit);
     if (!loaded.ok) return loaded;
+    // v0.8 (inv-79): an app that lists a credential the registry does not hold fails apply.
+    const unregistered = unregisteredCredentialProblems(loaded.config, deps.deploy);
+    if (unregistered.length > 0) return { ok: false, problems: unregistered };
     const mapProblems = deps.spec.checkModelMap(storedModelMap, loaded.config.models.tiers);
     if (mapProblems.length > 0) return { ok: false, problems: mapProblems };
     return loaded;

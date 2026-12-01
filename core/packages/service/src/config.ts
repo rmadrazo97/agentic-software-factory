@@ -5,7 +5,13 @@ import { homedir } from 'node:os';
 import { isAbsolute, join, normalize } from 'node:path';
 import {
   DEFAULT_PORTS,
+  DeployCredentialSchema,
+  DeployDumpSchema,
+  DeployImageSchema,
+  DeployListenSchema,
   DeployModelKeySchema,
+  DeployPagesSchema,
+  DeployTrackerSchema,
   LOCAL_FILES,
   LOOPBACK_HOST,
   MCP_AUTH_MODES,
@@ -13,6 +19,7 @@ import {
   ModelAccountSchema,
   type OpenRouterRouteConfig,
   PrivateFileError,
+  RELEASE_CHANNELS,
   RepoSchema,
   readPrivateFileChecked,
 } from '@asf/api';
@@ -219,6 +226,20 @@ const DeploySchema = z
     openrouter: z
       .custom<OpenRouterRouteConfig>((v) => v !== null && typeof v === 'object' && !Array.isArray(v))
       .optional(),
+    // v0.8 (plan-v0.8 3.1, 3.2, 3.6; requests V8-9 §3, V8-11 §4): the install's own fields, names,
+    // paths, addresses and pins only, never a value. Each schema is api's (strict: no field for an
+    // `age` identity, inv-82; no endpoint the service reads from, inv-84).
+    organisation: z
+      .string()
+      .regex(/^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$/)
+      .optional(),
+    credentials: z.array(DeployCredentialSchema).max(64).optional(),
+    dump: DeployDumpSchema.optional(),
+    pages: DeployPagesSchema.optional(),
+    tracker: DeployTrackerSchema.optional(),
+    listen: DeployListenSchema.optional(),
+    channel: z.enum(RELEASE_CHANNELS).optional(),
+    image: DeployImageSchema.optional(),
   })
   .strict()
   .superRefine((d, c) => {

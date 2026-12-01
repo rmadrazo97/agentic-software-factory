@@ -2,14 +2,15 @@
 // `people`, `heartbeat`"; "`RunStepRequest` gains the replay form"). Re-exported by `context.ts`;
 // kept apart so v0.7's and v0.8's additions do not interleave.
 //
-// Who implements what (v0.8 wave B):
-//   ServiceContext.tracker (`@asf/tracker-github` in wiring; `FakeTracker` in tests) .... V8-14 (wiring.ts)
-//   ServiceContext.dumpStore (`packages/dump-s3`; `FakeDumpStore`) ...................... V8-11, V8-14
-//   People (levels from host teams, the opaque ID, the level re-read) .................. V8-8 (people/)
-//   ServiceContext.heartbeat: the `@asf/heartbeat` module itself ......................... V8-14 (wiring.ts)
-//   StepExecutor.runStep's replay form (`ReplayStepRequest` in context.ts) ............. V8-9 (run/)
-//   the `replay` module and action ...................................................... V8-10 (replay/)
-//   factory-admin's three commands (`admin.ts` imports them) .......................... V8-4, V8-8, V8-11
+// Where each part comes from (v0.8, wired in wave C):
+//   ServiceContext.tracker: `@asf/tracker-github` from `deploy.tracker` (wiring.ts); `FakeTracker` in tests
+//   ServiceContext.dumpStore: `@asf/dump-s3` from `deploy.dump` (wiring.ts); `FakeDumpStore` in tests
+//   ServiceContext.people: `people/createPeople` (main.ts), levels from host teams, read on every call
+//   ServiceContext.heartbeat: the `@asf/heartbeat` module itself (main.ts)
+//   StepExecutor.runStep's replay form (`ReplayStepRequest`): `run/executor.ts`
+//   the `replay` module and action: `replay/`
+//   factory-admin's commands (`admin.ts`): `items/admin.ts`, `people/admin.ts`, `ops/admin.ts`
+// `notWiredLaunchParts` remains the fail-closed placeholder for a part a deployment does not name.
 import type { ActionName, PeopleRefusal, PersonLevel } from '@asf/api';
 import type * as HeartbeatModule from '@asf/heartbeat';
 import { type DumpStore, DumpStoreError, type Tracker, TrackerError } from '@asf/seams';
@@ -83,7 +84,7 @@ export class LaunchPartNotWired extends Error {
 }
 
 /**
- * Placeholders until V8-14 wires the real parts (and for test contexts that do not use them):
+ * Placeholders for a part the deployment does not name (and for test contexts that do not use them):
  * - `tracker`: every call rejects `TrackerError('unavailable')`; `authorOf` answers `unavailable`
  *   (never throws, so the gate reads a non-member); `url` throws `bad-key`.
  * - `dumpStore`: every call rejects `DumpStoreError('unavailable')`: no dump leaves, none restores.

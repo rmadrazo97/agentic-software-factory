@@ -442,6 +442,13 @@ export interface EffectiveConfig {
   /** The control-repo commit the three files were read at. */
   commit: string;
   runner: EffectiveRunner;
+  /**
+   * v0.8 (plan-v0.8 §4, 3.6; request V8-2 §1): `runners.next`, the candidate runner
+   * `replay --runner next` measures beside `runner`; held to the same subset rows, ceilings and
+   * model map; never runs live work. Absent: the factory declares no candidate (replay refuses
+   * `--runner next`).
+   */
+  nextRunner?: EffectiveRunner;
   lane: EffectiveLane;
   /**
    * The `session` lane's `maxOpenPRs`. v0.2: enforced at the review step (§3.2): the first
@@ -481,8 +488,8 @@ export interface OnboardingRender {
   repo: Repo;
   /**
    * Sets `Policy.apps.<app>.triggers`: level 1 `[]`, level 2 `['request']`. v0.8: the service's
-   * assessed level (1 to 4; `report.level` stays the sandbox's 1 or 2); the render refuses 3 and 4
-   * until V8-2 renders `LEVEL_TRIGGERS[level]`.
+   * assessed level (1 to 4; `report.level` stays the sandbox's 1 or 2); levels 3 and 4 render
+   * `LEVEL_TRIGGERS[level]` (the three event kinds) and the report's level must be `min(level, 2)`.
    */
   level: OnboardLevelV08;
   /** The step's validated, masked report; `command` and `gaps` are rendered as code spans only. */

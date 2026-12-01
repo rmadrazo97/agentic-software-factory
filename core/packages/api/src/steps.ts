@@ -596,9 +596,9 @@ export const OnboardInputSchema = z
     scriptsDir: z.string().min(1).max(200),
     /**
      * v0.8: the service's aggregates, or null when `dataBoundaries.history` is `none` or the repo
-     * has no history. Optional until V8-9's `onboardStep` passes it (absent reads as null).
+     * has no history. Required: the worker always passes it (request V8-9 §5).
      */
-    history: HistoryAggregatesSchema.nullable().optional(),
+    history: HistoryAggregatesSchema.nullable(),
   })
   .strict();
 export type OnboardInput = z.infer<typeof OnboardInputSchema>;

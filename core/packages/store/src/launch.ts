@@ -34,17 +34,8 @@ import { StoreInputError } from './errors.js';
 import { isUuid } from './items.js';
 import { appendLog } from './log.js';
 
-/**
- * Ring 0's mapping (request V8-1 §5, for V8-4's `factory-admin tracker export`): the open item
- * `workItemId`, whose key is `legacyKey`, is the tracker item `key` with `trackerId`. Not in api's
- * `LaunchStore` yet; bound here so the store has it the moment api names it.
- */
-export interface LaunchStoreAhead {
-  mapLegacyItem(i: { workItemId: string; legacyKey: string; key: string; trackerId: string }): Promise<void>;
-}
-
 /** The launch queries bound to `db`. */
-export function launchQueries(db: Db): LaunchStore & LaunchStoreAhead {
+export function launchQueries(db: Db): LaunchStore {
   return {
     mapLegacyItem: (i) => mapLegacyItem(db, i),
     itemRef: (key) => itemRef(db, key),
@@ -203,8 +194,7 @@ export async function putItemRef(db: Db, i: PutItemRef): Promise<{ ref: ItemRef;
     );
     if (inserted[0]) {
       const ref = toItemRef(inserted[0]);
-      // The requester is opaque (or null: a bot's issue, an event item): see log.ts
-      // `OPAQUE_PERSON_FIELDS` until api's `item.created` shape takes it (request V8-1 §1).
+      // The requester is opaque, or null: a bot's issue, an event item.
       await appendLog(t, {
         event: 'item.created',
         data: { key: ref.key, app: ref.app, requesterId: ref.requester },
@@ -214,7 +204,7 @@ export async function putItemRef(db: Db, i: PutItemRef): Promise<{ ref: ItemRef;
         decision: 'ok',
         reason: null,
         actor: i.actor,
-      } as unknown as LogEntryInput);
+      });
       return { ref, created: true };
     }
     const rows = await t.query(
@@ -380,11 +370,8 @@ export async function endReplaySet(db: Db, setId: string, reason: ReplayEndReaso
  * and the delivered isolation and egress the weakest values, so a row never claims more than it
  * knows. The executor fixes the run's meter facts at its step start (`setRunMeter`), as for live runs.
  */
-type NewReplayRunRow = NewReplayRun & {
-  factoryCommit?: string;
-  isolationDelivered?: string;
-  egressDelivered?: string;
-};
+type NewReplayRunRow = Omit<NewReplayRun, 'factoryCommit' | 'isolationDelivered' | 'egressDelivered'> &
+  Partial<Pick<NewReplayRun, 'factoryCommit' | 'isolationDelivered' | 'egressDelivered'>>;
 
 /**
  * The replay run's row: trigger `replay`, state `running` (no claim ever takes it), no item, brief

@@ -67,7 +67,12 @@ export const ITEM_COLUMNS =
 function launchItemFields(r: Row): Pick<WorkItem, 'trackerId' | 'gated' | 'eventKind' | 'requester'> {
   return {
     ...(r.tracker_id === null || r.tracker_id === undefined ? {} : { trackerId: str(r.tracker_id) }),
-    ...(r.gated === true ? { gated: true } : {}),
+    // A tracker item always reports its gate (the gates read an unreported flag as gated).
+    ...(r.gated === true
+      ? { gated: true }
+      : r.tracker_id !== null && r.tracker_id !== undefined
+        ? { gated: false }
+        : {}),
     ...(r.event_kind === null || r.event_kind === undefined
       ? {}
       : { eventKind: r.event_kind as NonNullable<WorkItem['eventKind']> }),

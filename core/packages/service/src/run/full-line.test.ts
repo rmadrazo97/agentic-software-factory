@@ -558,7 +558,7 @@ describe.skipIf(!hasDatabase)('route onboard', () => {
     expect(steps).toHaveLength(1);
     expect(steps[0]).toMatchObject({
       kind: 'onboard',
-      input: { kind: 'onboard', app: 'shop', repo, scriptsDir: '../kit/onboard-scripts' },
+      input: { kind: 'onboard', app: 'shop', repo, scriptsDir: '../kit/onboard-scripts', history: null },
       checkout: { repo, commit: head.sha },
       writeScope: ['AGENTS.md', '**/AGENTS.md'],
     });

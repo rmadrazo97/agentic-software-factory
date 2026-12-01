@@ -48,7 +48,7 @@ describe.skipIf(!hasDatabase)('(c) kill, kill --all, pause and resume', () => {
     expect(await w.fakeSandbox.list()).toEqual([]);
     expect(await w.branches()).toEqual(['main']);
     const kills = (await w.events()).filter((e) => e.event === 'kill_switch');
-    expect(kills).toMatchObject([{ data: { scope: 'run' }, actor: 'owner:1001@cli' }]);
+    expect(kills).toMatchObject([{ data: { scope: 'run' }, actor: await w.ownerActor('cli') }]);
     // Killing again finds nothing to kill.
     expect((await factory(w, ['kill', key])).code).toBe(1);
   }, 60_000);

@@ -244,7 +244,9 @@ function requirements(tree: Tree): SpecProblem[] {
       }
     }
   }
-  if (Object.keys(spec.apps ?? {}).length === 0) {
+  // v0.8 (plan-v0.8 §1, 3.4): an install before its first onboarding lists `apps: {}` explicitly;
+  // `factory onboard` adds the first app. Absent stays refused (no implicit "this repo" app).
+  if (spec.apps === undefined) {
     out.push(
       required(
         f,

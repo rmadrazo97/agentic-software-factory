@@ -128,6 +128,11 @@ export interface NewReplayRun {
   lane: Lane;
   runner: ReplayRunnerFacts;
   appCommit: string;
+  /** The applied configuration's commit, as a live run records it (`config.commit`; request V8-1 §2). */
+  factoryCommit: string;
+  /** What the sandbox delivers now (`Sandbox.delivers()`): a row never claims more than it knows. */
+  isolationDelivered: string;
+  egressDelivered: string;
 }
 
 /** `factory_state`'s operations columns (3.1, 3.6). Only the fields given change. */
@@ -140,6 +145,13 @@ export interface OpsStatePatch {
 }
 
 export interface LaunchStore {
+  /**
+   * Ring 0 export (3.2; requests V8-1 §5, V8-4 §2): the open item `workItemId`, whose key is
+   * `legacyKey`, is the tracker item `key` with `trackerId`. Set once; idempotent for the same
+   * mapping, any other is a conflict (`StoreConflictError`) and writes nothing. The row keeps its
+   * `ASF-n` key; `itemRef` answers to either key.
+   */
+  mapLegacyItem(i: { workItemId: string; legacyKey: string; key: string; trackerId: string }): Promise<void>;
   /** The item with this key or (Ring 0 mapping) legacy key; null when none. */
   itemRef(key: string): Promise<ItemRef | null>;
   /** The item with this tracker ID; null when none. */

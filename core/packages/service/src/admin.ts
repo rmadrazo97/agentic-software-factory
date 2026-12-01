@@ -1,18 +1,19 @@
 // `factory-admin` (plan-v0.8 3.1): a host-only binary in the service image, not a door. One command
-// table; V8-4 (`items/admin.ts`: `tracker export`), V8-8 (`people/admin.ts`: `forget <id>`) and
-// V8-11 (`ops/admin.ts`: `restore --check --identity <file>`) each export their command, and V8-0's
-// scaffolds of the three refuse until then. Nothing here listens or reads a network request: it runs
-// from a root shell on the host, under the client's grant. Output is codes, counts and IDs only.
-// V8-11 adds the binary's entry (it opens the store and the two seams, then calls `runAdmin`).
+// table: `tracker export` (`items/admin.ts`), `forget <id>` (`people/admin.ts`) and the operations
+// commands `restore --check`, `dump`, `health` (`ops/admin.ts`). Nothing here listens or reads a
+// network request: it runs from a root shell on the host, under the client's grant. Output is codes,
+// counts and IDs only. The binary's entry is `ops/factory-admin.ts` (the Dockerfile's
+// `factory-admin` runs `dist/ops/factory-admin.js`): it opens the store and the two seams
+// (`wiring.adminAdapters`), then calls `runAdmin`.
 import { ADMIN_EXIT, type AdminCommand, type AdminDeps, type AdminExit } from './admin-command.js';
 import { trackerExportCommand } from './items/admin.js';
-import { restoreCheckCommand } from './ops/admin.js';
+import { OPS_ADMIN_COMMANDS } from './ops/admin.js';
 import { forgetCommand } from './people/admin.js';
 
 export { ADMIN_EXIT, type AdminCommand, type AdminDeps, type AdminExit, type AdminIo } from './admin-command.js';
 
 /** The command table: one row per command, in `help` order. */
-export const ADMIN_COMMANDS: readonly AdminCommand[] = [trackerExportCommand, forgetCommand, restoreCheckCommand];
+export const ADMIN_COMMANDS: readonly AdminCommand[] = [trackerExportCommand, forgetCommand, ...OPS_ADMIN_COMMANDS];
 
 /** Runs `factory-admin <command> [args]`; never throws (a throw is exit 1 with a fixed line). */
 export async function runAdmin(argv: readonly string[], deps: AdminDeps): Promise<AdminExit> {

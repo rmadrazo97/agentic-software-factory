@@ -130,9 +130,9 @@ describe('launch migration file', () => {
     expect(text.match(/^\s*--[\s-]*up\s+migration/gim)).toHaveLength(1);
     expect(text).not.toMatch(/^\s*--[\s-]*down\s+migration/im);
   });
-  it('sorts after every earlier migration, last', () => {
+  it('sorts after every earlier migration; only V8-14\'s `items_out` follows it', () => {
     const files = migrationFiles();
-    expect(files[files.length - 1]).toBe(`${MIGRATION}.sql`);
+    expect(files.slice(files.indexOf(`${MIGRATION}.sql`) + 1)).toEqual(['20261207000000001_items_out.sql']);
   });
   it('names exactly the api’s event kinds, auto-merge blockers and wait kinds', () => {
     const kinds = /event_kind IN \(([^)]*)\)/.exec(text)?.[1] ?? '';
@@ -162,7 +162,7 @@ describe.skipIf(!baseUrl)('launch migration', () => {
   });
 
   it('applies over the earlier database; a requester gets an opaque ID, other values stay', async () => {
-    const before = migrationFiles().length - 1;
+    const before = migrationFiles().indexOf(`${MIGRATION}.sql`);
     const old = await freshDatabase();
     await migrate(old, before);
     const seeded = await withClient(old, (c) => personRun(c, 4242));
@@ -171,7 +171,7 @@ describe.skipIf(!baseUrl)('launch migration', () => {
       const names = (await c.query<{ name: string }>('SELECT name FROM pgmigrations ORDER BY id')).rows.map(
         (r) => r.name,
       );
-      expect(names[names.length - 1]).toBe(MIGRATION);
+      expect(names[migrationFiles().indexOf(`${MIGRATION}.sql`)]).toBe(MIGRATION);
       const item = await one<{ key: string; requester: string; requester_id: string; gated: boolean }>(
         c,
         'SELECT key, requester, requester_id, gated FROM work_items WHERE id = $1',
@@ -192,7 +192,7 @@ describe.skipIf(!baseUrl)('launch migration', () => {
   }, 60_000);
 
   it('rewrites every forge ID in the v0.7 run log to an opaque ID, once, and leaves the log append-only', async () => {
-    const before = migrationFiles().length - 1;
+    const before = migrationFiles().indexOf(`${MIGRATION}.sql`);
     const old = await freshDatabase();
     await migrate(old, before);
     const OWNER = 4242;

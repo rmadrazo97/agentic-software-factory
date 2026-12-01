@@ -6,7 +6,6 @@ import { FAKE_CLAUDE_EDIT_FILE } from '@asf/seams/fakes';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { cacheUserToken, ensureCliBuilt, factory, factoryAtTerminal } from './support/cli.js';
 import { dropTemplates, hasDatabase } from './support/db.js';
-import { OWNER } from './support/repo.js';
 import { verifyTools, verifyToolsOf } from './support/session.js';
 import { API_TOKEN, BRIEF, USER_TOKEN, World } from './support/world.js';
 
@@ -135,7 +134,7 @@ describe.skipIf(!hasDatabase)('(a) request to merge', () => {
     const names = events.map((e) => e.event);
     for (const e of ['brief.accepted', 'run.created', 'run.claimed', 'publish.done', 'checks.finished', 'tier.chosen'])
       expect(names).toContain(e);
-    expect(events.find((e) => e.event === 'brief.accepted')?.actor).toBe(`owner:${OWNER.id}@cli`);
+    expect(events.find((e) => e.event === 'brief.accepted')?.actor).toBe(await w.ownerActor('cli'));
     const logged = JSON.stringify(events) + w.log.lines.join('\n');
     expect(logged).not.toContain(USER_TOKEN);
     expect(logged).not.toContain(API_TOKEN);

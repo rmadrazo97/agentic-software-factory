@@ -15,6 +15,13 @@ export interface PeopleDeps {
   org: string;
   /** `EffectivePolicy.levels` of the applied configuration; null when none is applied. */
   levels: () => EffectiveLevels | null;
+  /**
+   * v0.7's single-owner rule (api `EffectivePolicy.levels`: "absent: only the configured owner
+   * acts"): the configured owner's forge ID when a configuration is applied whose Policy sets no
+   * `levels`, else null. That owner then holds Ship and everyone else is a non-member; no team is
+   * read. Absent: no such rule (every reading needs `levels`).
+   */
+  ownerOnly?: () => number | null;
   /** Fixed-text warnings only: never a forge ID, login or team name. */
   warn?: (event: 'people.forge-unreadable') => void;
 }
@@ -22,7 +29,13 @@ export interface PeopleDeps {
 export function createPeople(deps: PeopleDeps): People {
   async function levelOf(forgeId: number): Promise<LevelReading> {
     const levels = deps.levels();
-    if (!levels) return { kind: 'unreadable', why: 'policy' };
+    if (!levels) {
+      const owner = deps.ownerOnly?.() ?? null;
+      if (owner === null) return { kind: 'unreadable', why: 'policy' };
+      return Number.isSafeInteger(forgeId) && forgeId > 0 && forgeId === owner
+        ? { kind: 'level', level: 'ship' }
+        : { kind: 'non-member' };
+    }
     let roster: Awaited<ReturnType<ForgeTeams['teams']>>;
     try {
       roster = await deps.forge.teams(deps.org, namedSlugs(levels, deps.org));
