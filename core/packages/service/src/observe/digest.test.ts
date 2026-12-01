@@ -271,7 +271,8 @@ function makeCtx(o: CtxOpts) {
     },
     log: { info: () => {}, warn: () => {}, error: () => {} },
   } as unknown as DigestContext;
-  return { digests: createDigests(ctx), reads };
+  // The v0.8 fields have their own tests (`digest-launch.test.ts`).
+  return { digests: createDigests(ctx, { launch: false }), reads };
 }
 
 const hb = (view: { heartbeat: { n: number; value: number | null; count: number; note?: string }[] }, n: number) => {

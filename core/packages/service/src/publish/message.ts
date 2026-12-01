@@ -19,6 +19,16 @@ export function oneLine(text: string, max: number): string {
   return chars.length <= max ? flat : `${chars.slice(0, max - 1).join('')}…`;
 }
 
+/**
+ * v0.8 (plan-v0.8 3.2, inv-73): breaks GitHub issue references in brief and agent text, so no
+ * commit or pull request text can link or close a tracker item (`Fixes #12`, `owner/tracker#12`,
+ * `Closes https://github.com/o/r/issues/12`). The only reference the factory writes is the
+ * `Refs: <key>` trailer, and a `<prefix>-<n>` key is no GitHub reference.
+ */
+export function noIssueRefs(text: string): string {
+  return text.replace(/#(?=[0-9])/gu, '#-').replace(/\/issues\/(?=[0-9])/giu, '/issues/-');
+}
+
 export function commitMessage(i: {
   key: string;
   runId: string;
@@ -27,7 +37,7 @@ export function commitMessage(i: {
   changed: number;
   mask: Mask;
 }): string {
-  const title = i.title ? oneLine(i.mask(i.title), SUBJECT_MAX - i.key.length - 2) : `${i.kind} step`;
+  const title = i.title ? oneLine(noIssueRefs(i.mask(i.title)), SUBJECT_MAX - i.key.length - 2) : `${i.kind} step`;
   return [
     `${i.key}: ${title}`,
     '',
@@ -40,7 +50,7 @@ export function commitMessage(i: {
 }
 
 export function prTitle(i: { key: string; title: string | null; mask: Mask }): string {
-  const title = i.title ? oneLine(i.mask(i.title), PR_TITLE_MAX - i.key.length - 2) : 'factory change';
+  const title = i.title ? oneLine(noIssueRefs(i.mask(i.title)), PR_TITLE_MAX - i.key.length - 2) : 'factory change';
   return `${i.key}: ${title}`;
 }
 
@@ -60,7 +70,7 @@ export function prBody(i: {
   changed: number;
   mask: Mask;
 }): string {
-  const m = i.mask;
+  const m = (t: string) => noIssueRefs(i.mask(t));
   const parts: string[] = [`Factory run for **${i.key}** (run \`${i.runId}\`).`, ''];
   if (i.brief) {
     parts.push('### Brief', '', fenced(m(i.brief.intent)), '', '### Acceptance', '');

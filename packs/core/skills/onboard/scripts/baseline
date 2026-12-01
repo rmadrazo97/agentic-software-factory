@@ -1,13 +1,14 @@
 #!/usr/bin/env bash
 # Onboarding step 2, baseline. Runs the commands `detect` chose, as found: install and build
-# once, the test command three times. It works in a copy of the checkout's tracked files inside
-# the state folder, so the checkout itself never changes. A red baseline is recorded, not failed.
+# once, the test command three times, then the smoke boot once (v0.8). It works in a copy of the
+# checkout's tracked files inside the state folder, so the checkout itself never changes. A red
+# baseline is recorded, not failed.
 #
 # Usage, from the checkout root: bash <scriptsDir>/baseline [phase ...]
-#   phases: install build test-1 test-2 test-3 (default: all, in order, on a fresh copy)
+#   phases: install build test-1 test-2 test-3 smoke (default: all, in order, on a fresh copy)
 # Writes <state>/baseline.txt and prints it. Tab-separated lines:
 #   phase <name> <exit code | none | not-run> | build-passed true|false |
-#   tests-complete true|false | failing <n> | flaky <n>
+#   tests-complete true|false | failing <n> | flaky <n> | smoke passed|failed|none
 # Logs: <state>/baseline/<phase>.log. Failing and flaky test names: <state>/baseline/failing.txt,
 # <state>/baseline/flaky.txt. Each command is stopped after $ASF_BASELINE_TIMEOUT seconds
 # (default 600); a stopped command exits 124.
@@ -19,7 +20,7 @@ die() {
   exit 2
 }
 
-PHASES=(install build test-1 test-2 test-3)
+PHASES=(install build test-1 test-2 test-3 smoke)
 # A test run that ended with one of these never reached the test runner: timeout, not
 # executable, not found, killed.
 NOT_RUN_CODES=" 124 126 127 137 "
@@ -43,7 +44,11 @@ tree=$state/tree
 out=$state/baseline
 
 command_for() { # kind -> the command detect chose, or nothing
-  awk -F'\t' -v k="$1" '$1 == "command" && $2 == k { print $3; exit }' "$state/detect.txt"
+  if [[ $1 == smoke ]]; then
+    awk -F'\t' '$1 == "smoke" { print $2; exit }' "$state/detect.txt"
+  else
+    awk -F'\t' -v k="$1" '$1 == "command" && $2 == k { print $3; exit }' "$state/detect.txt"
+  fi
 }
 
 fresh_copy() {
@@ -105,7 +110,7 @@ summarise() {
     done
   } >"$out/phases.txt"
 
-  local install build
+  local install build smoke
   install=$(awk -F'\t' '$2 == "install" { print $3 }' "$out/phases.txt")
   build=$(awk -F'\t' '$2 == "build" { print $3 }' "$out/phases.txt")
   if [[ $build == 0 ]] || [[ $build == none && ($install == none || $install == 0) ]]; then
@@ -133,6 +138,13 @@ summarise() {
   sort "$out/all-failed.txt" | uniq -c | awk '$1 == 3 { sub(/^ *3 /, ""); print }' >"$out/failing.txt"
   sort "$out/all-failed.txt" | uniq -c | awk '$1 < 3 { sub(/^ *[12] /, ""); print }' >"$out/flaky.txt"
   [[ $ran -eq 3 ]] || complete=false
+  # The smoke boot: passed on exit 0, none when there is no smoke command or it was not run.
+  smoke=$(awk -F'\t' '$2 == "smoke" { print $3 }' "$out/phases.txt")
+  case $smoke in
+    0) smoke=passed ;;
+    none | not-run) smoke=none ;;
+    *) smoke=failed ;;
+  esac
 
   {
     cat "$out/phases.txt"
@@ -140,6 +152,7 @@ summarise() {
     printf 'tests-complete\t%s\n' "$complete"
     printf 'failing\t%s\n' "$(wc -l <"$out/failing.txt" | tr -d ' ')"
     printf 'flaky\t%s\n' "$(wc -l <"$out/flaky.txt" | tr -d ' ')"
+    printf 'smoke\t%s\n' "$smoke"
   } >"$state/baseline.txt.tmp"
   mv "$state/baseline.txt.tmp" "$state/baseline.txt"
   cat "$state/baseline.txt"

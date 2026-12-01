@@ -66,7 +66,7 @@ async function startReplayStep(db: Db, i: StartStepInput & { runId: string }): P
       [i.runId],
     );
     const run = runs[0];
-    if (!run || run.trigger !== 'replay') throw new StoreConflictError('not-found', 'run not found');
+    if (run?.trigger !== 'replay') throw new StoreConflictError('not-found', 'run not found');
     if (run.state !== 'running') throw new StoreConflictError('state', `run is ${run.state}, cannot start a step`);
     const rows = await t.query(
       `INSERT INTO run_steps (run_id, work_item_id, seq, kind, mcp_token_hash)
@@ -172,7 +172,8 @@ export async function finishStepIn(db: Db, id: string, end: StepEnd, actor: Acto
       errorCode: end.errorCode,
       wallMs: end.wallMs,
     },
-    workItemId: step.workItemId,
+    // v0.8: a replay run's step has no item (read as '').
+    workItemId: step.workItemId === '' ? null : step.workItemId,
     runId: step.runId,
     stepId: step.id,
     decision: decisionForStep(end.state),

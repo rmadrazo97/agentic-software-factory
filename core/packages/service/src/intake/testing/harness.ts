@@ -57,6 +57,8 @@ async function admin(sql: string): Promise<void> {
 
 export interface TestDb {
   store: Store;
+  /** v0.8 (V8-4): the database's URL, for tests that read the schema or every row directly. */
+  url: string;
   drop(): Promise<void>;
 }
 
@@ -68,6 +70,7 @@ export async function freshDatabase(tag: string): Promise<TestDb> {
   const store = await openStore({ databaseUrl: url, poolMax: 4 });
   return {
     store,
+    url,
     async drop() {
       await store.close().catch(() => undefined);
       await admin(`DROP DATABASE IF EXISTS ${name} WITH (FORCE)`);

@@ -1,6 +1,6 @@
 // The onboard step's report as the service may use it (plan-v0.3 §3.4 step 4, invariant 26):
 // validated against the fixed schema, its free text (`command`, `gaps`) masked to single lines and
-// refused when it carries hidden text. Pure.
+// refused when it carries hidden text; v0.8's `smoke` (one of three fixed words) is kept. Pure.
 import {
   findHiddenText,
   isUnsafeForTerminal,
@@ -31,6 +31,8 @@ export function checkReport(raw: unknown): ReportCheck {
     secretFindings: r.secretFindings,
     gaps: r.gaps.map((g) => line(g, STEP_LIMITS.onboardGap)),
     agentsMd: [...r.agentsMd],
+    // v0.8: the baseline's smoke boot (a fixed word), kept so a stored report renders the same level.
+    ...(r.smoke === undefined ? {} : { smoke: r.smoke }),
   };
   const again = OnboardReportSchema.safeParse(masked);
   if (!again.success) return { ok: false, check: 'invalid-report' };

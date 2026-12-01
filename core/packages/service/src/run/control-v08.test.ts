@@ -1,0 +1,311 @@
+// v0.8 control (plan-v0.8 3.1, 3.5; V8-9): the app level of the kill switch (inv-83's kill half: an
+// app kill leaves the other app's step alive, blocks the killed app's claims, ends its live step,
+// proxy and sandbox) and the level re-read at each step start (identity 8: a level that is gone
+// parks the run `waiting (level)`; it comes back when the level does, or expires). Real store.
+import { briefSha256, type DraftBrief, type EffectiveConfig, type Run, type WorkItem } from '@asf/api';
+import { afterEach, describe, expect, it } from 'vitest';
+import type { People } from '../context.js';
+import {
+  BRIEF,
+  DAY,
+  DEPLOY,
+  hasDatabase,
+  MODEL_ID,
+  makeWorld,
+  OWNER,
+  OWNER_ACTOR,
+  PIN,
+  pidsUnder,
+  queuedRun,
+  SHA_C,
+  until,
+  type World,
+} from './testing/env.js';
+
+let w: World | undefined;
+afterEach(async () => {
+  await w?.close();
+  w = undefined;
+});
+
+/** `queuedRun` for another app (same repo: the run never starts in these tests unless asked). */
+async function queuedRunOf(
+  world: World,
+  app: string,
+  brief: DraftBrief = BRIEF,
+): Promise<{ item: WorkItem; run: Run }> {
+  const item = await world.store.createWorkItem({
+    app,
+    requesterId: OWNER.id,
+    requesterLogin: OWNER.login,
+    maskedRequestText: 'another app',
+    textExpiresAt: new Date(Date.now() + 30 * DAY),
+    actor: OWNER_ACTOR,
+  });
+  const draft = await world.store.insertDraftBrief({
+    workItemId: item.id,
+    body: brief,
+    sha256: briefSha256(brief),
+    expiresAt: new Date(Date.now() + 14 * DAY),
+    actor: 'service',
+  });
+  const head = await world.forge.defaultBranch(world.repo);
+  const { run } = await world.store.acceptBrief({
+    briefId: draft.id,
+    version: draft.version,
+    sha256: draft.sha256,
+    acceptedBy: OWNER.id,
+    at: new Date(),
+    run: {
+      workItemId: item.id,
+      app,
+      lane: 'development',
+      agent: 'core:implementer',
+      route: 'seat',
+      spendNote: 'seat, uncounted',
+      isolationDelivered: 'poc-vm',
+      egressDelivered: 'open',
+      harnessType: 'claude-code',
+      harnessVersion: PIN,
+      modelTier: 'tier/coding-mid',
+      modelId: MODEL_ID,
+      factoryCommit: SHA_C,
+      appCommit: head.sha,
+      branch: `factory/${item.key}-pending`,
+    },
+    actor: OWNER_ACTOR,
+  });
+  return { item, run: await world.store.updateRun(run.id, { branch: `factory/${item.key}-${run.id}` }) };
+}
+
+function withOtherApp(world: World): void {
+  const cfg = world.applied.config as EffectiveConfig;
+  world.applied.config = {
+    ...cfg,
+    apps: { ...cfg.apps, 'other-app': { repo: world.repo } },
+    policy: { ...cfg.policy, apps: { ...cfg.policy.apps, 'other-app': { triggers: ['request'] } } },
+  };
+}
+
+describe.skipIf(!hasDatabase)('inv-83: kill --app', () => {
+  it('an app kill leaves the other app’s step alive; the killed app’s step, proxy and sandbox end; its claims are blocked until resume', async () => {
+    w = await makeWorld('killapp');
+    withOtherApp(w);
+    w.harness.setScript({ behaviour: 'double-fork' });
+    const mine = await queuedRun(w);
+    const ticking = w.run.worker.tick();
+    await until(async () => (await pidsUnder(w?.sandboxRoot ?? '/nonexistent')).length >= 2);
+    const other = await queuedRunOf(w, 'other-app');
+
+    // Kill the other app: its queued run is cancelled; this app's live step runs on.
+    const out1 = await w.http.call('kill', { app: 'other-app' });
+    expect(out1).toEqual({
+      cancelled: [{ key: other.item.key, runId: other.run.id }],
+      paused: false,
+      killedLiveStep: false,
+    });
+    expect(await w.store.getRun(other.run.id)).toMatchObject({ state: 'cancelled', reason: 'killed' });
+    expect((await w.store.getWorkItem(other.item.id))?.state).toBe('cancelled');
+    expect(await w.store.getRunningStep()).toMatchObject({ runId: mine.run.id, state: 'running' });
+    expect((await pidsUnder(w.sandboxRoot)).length).toBeGreaterThan(0);
+    expect(await w.proxy.list(mine.run.id)).toHaveLength(1);
+    expect(await w.store.getRun(mine.run.id)).toMatchObject({ state: 'running' });
+
+    // Kill this app: its step, proxy and sandbox end before the answer; the run is cancelled.
+    const out2 = await w.http.call('kill', { app: 'my-app' });
+    expect(out2).toEqual({
+      cancelled: [{ key: mine.item.key, runId: mine.run.id }],
+      paused: false,
+      killedLiveStep: true,
+    });
+    expect(await pidsUnder(w.sandboxRoot)).toEqual([]);
+    expect(await w.proxy.list()).toEqual([]);
+    await ticking;
+    expect(await w.store.getRun(mine.run.id)).toMatchObject({ state: 'cancelled', reason: 'killed' });
+    expect((await w.store.listSteps({ runId: mine.run.id }))[0]?.state).toBe('killed');
+    expect(w.publisher.published).toEqual([]);
+    expect(await w.sandbox.list()).toEqual([]);
+    const log = (await w.store.listLog({ limit: 1000 })).filter((e) => e.event === 'kill_switch');
+    expect(log.map((e) => e.data)).toEqual([
+      { scope: 'app', killLive: false, app: 'other-app' },
+      { scope: 'app', killLive: true, app: 'my-app' },
+    ]);
+    expect(log.every((e) => e.actor === OWNER_ACTOR)).toBe(true);
+
+    // The killed app's claims are blocked: a new run of it is cancelled at the claim, never started.
+    w.harness.setScript(undefined);
+    const blocked = await queuedRun(w);
+    await w.run.worker.tick();
+    expect(await w.store.getRun(blocked.run.id)).toMatchObject({ state: 'cancelled', reason: 'killed' });
+    expect(await w.store.listSteps({ runId: blocked.run.id })).toEqual([]);
+    expect(await w.store.getFactoryState()).toMatchObject({ paused: false });
+
+    // `resume` lifts the block.
+    await w.http.call('resume', {});
+    const again = await queuedRun(w);
+    await w.run.worker.tick();
+    expect(await w.store.getRun(again.run.id)).toMatchObject({ state: 'waiting', waitKind: 'ci' });
+  }, 40_000);
+
+  it('an app nobody configured and no run names is refused, never read as a kill', async () => {
+    w = await makeWorld('killappunknown');
+    await expect(w.http.call('kill', { app: 'nope' })).rejects.toMatchObject({ code: 'not-found' });
+    expect((await w.store.listLog({ limit: 100 })).some((e) => e.event === 'kill_switch')).toBe(false);
+  });
+});
+
+describe.skipIf(!hasDatabase)('the level re-read (3.5, identity 8)', () => {
+  function withLevels(world: World): void {
+    const cfg = world.applied.config as EffectiveConfig;
+    world.applied.config = {
+      ...cfg,
+      policy: { ...cfg.policy, levels: { ship: ['@acme/leads'], build: ['@acme/devs'], propose: [] } },
+    };
+  }
+
+  /** A `People` whose `stepStart` answers `go` while `holds` is true; records who was asked. */
+  function people(world: World, state: { holds: boolean; asked: string[] }): void {
+    const p: People = {
+      levelOf: async () => ({ kind: 'non-member' }),
+      authorize: async () => ({ ok: false, rule: 'not-a-member' }),
+      stepStart: async (accountable) => {
+        state.asked.push(accountable);
+        return state.holds ? { go: true, level: 'build' } : { go: false, why: 'level-too-low' };
+      },
+    };
+    Object.assign(world.ctx, { people: p });
+  }
+
+  async function requesterOf(world: World, item: WorkItem): Promise<string> {
+    const p = await world.store.personId(OWNER.id);
+    await world.db.admin('UPDATE work_items SET requester = $1 WHERE id = $2', [p.id, item.id]);
+    return p.id;
+  }
+
+  it('a level that is gone parks the run before any step; it starts once the level is back', async () => {
+    w = await makeWorld('level');
+    withLevels(w);
+    const state = { holds: false, asked: [] as string[] };
+    people(w, state);
+    const { item, run } = await queuedRun(w);
+    const accountable = await requesterOf(w, item);
+
+    await w.run.worker.tick();
+    expect(await w.store.getRun(run.id)).toMatchObject({ state: 'waiting', waitKind: 'level' });
+    expect((await w.store.getRun(run.id))?.expiresAt?.getTime()).toBeGreaterThan(Date.now() + 13 * DAY);
+    expect((await w.store.getWorkItem(item.id))?.state).toBe('running');
+    expect(await w.store.listSteps({ runId: run.id })).toEqual([]);
+    expect(state.asked).toEqual([accountable]);
+
+    // Still gone: the tick reads it again and the run keeps waiting.
+    await w.run.module.tick?.(w.ctx);
+    expect(await w.store.getRun(run.id)).toMatchObject({ state: 'waiting', waitKind: 'level' });
+
+    // Back: the tick queues it and the ordinary claim starts it.
+    state.holds = true;
+    await w.run.module.tick?.(w.ctx);
+    await w.run.worker.whenIdle();
+    expect(await w.store.getRun(run.id)).toMatchObject({ state: 'waiting', waitKind: 'ci' });
+    expect(await w.store.listSteps({ runId: run.id })).toHaveLength(1);
+  }, 30_000);
+
+  it('a level wait past its deadline is cancelled `expired`', async () => {
+    w = await makeWorld('levelexpiry');
+    withLevels(w);
+    people(w, { holds: false, asked: [] });
+    const { item, run } = await queuedRun(w);
+    await requesterOf(w, item);
+    await w.run.worker.tick();
+    expect(await w.store.getRun(run.id)).toMatchObject({ state: 'waiting', waitKind: 'level' });
+    w.clock.advance(15 * DAY);
+    await w.run.module.tick?.(w.ctx);
+    expect(await w.store.getRun(run.id)).toMatchObject({ state: 'cancelled', reason: 'expired' });
+    expect((await w.store.getWorkItem(item.id))?.state).toBe('cancelled');
+  }, 30_000);
+
+  it('no accountable person, or a people part that fails: the run waits (fail closed)', async () => {
+    w = await makeWorld('levelnone');
+    withLevels(w);
+    // `notWiredLaunchParts().people` answers `level-unreadable` for everyone.
+    const { item, run } = await queuedRun(w);
+    await w.run.worker.tick();
+    expect(await w.store.getRun(run.id)).toMatchObject({ state: 'waiting', waitKind: 'level' });
+    await requesterOf(w, item);
+    Object.assign(w.ctx, {
+      people: {
+        ...w.ctx.people,
+        stepStart: async () => {
+          throw new Error('forge down');
+        },
+      },
+    });
+    await w.run.module.tick?.(w.ctx);
+    expect(await w.store.getRun(run.id)).toMatchObject({ state: 'waiting', waitKind: 'level' });
+  }, 30_000);
+
+  it('without `policy.levels` the v0.7 owner rule stands and no level is read', async () => {
+    w = await makeWorld('leveloff');
+    const state = { holds: false, asked: [] as string[] };
+    people(w, state);
+    const { run } = await queuedRun(w);
+    await w.run.worker.tick();
+    expect(await w.store.getRun(run.id)).toMatchObject({ state: 'waiting', waitKind: 'ci' });
+    expect(state.asked).toEqual([]);
+  }, 30_000);
+});
+
+describe.skipIf(!hasDatabase)('inv-79 at the step: a run gets only its app’s registered credentials', () => {
+  const PAY = {
+    name: 'payments',
+    file: '/run/secrets/payments',
+    host: 'api.payments.example',
+    methods: ['POST' as const],
+    pathPrefixes: ['/v1/'],
+    header: 'authorization',
+    owner: 'platform-team',
+    rotatesOn: 'on-departure',
+    production: false as const,
+  };
+
+  async function runWith(tag: string, credentials: string[]): Promise<{ world: World; run: Run }> {
+    const world = await makeWorld(tag, { config: { deploy: { ...DEPLOY, credentials: [PAY] } } });
+    const cfg = world.applied.config as EffectiveConfig;
+    world.applied.config = {
+      ...cfg,
+      policy: { ...cfg.policy, apps: { 'my-app': { triggers: ['request'], credentials } } },
+    };
+    const { run } = await queuedRun(world);
+    await world.run.worker.tick();
+    return { world, run };
+  }
+
+  async function refusedRules(world: World, runId: string): Promise<unknown[]> {
+    return (await world.store.listLog({ runId, limit: 100 }))
+      .filter((e) => e.event === 'run.start_refused')
+      .map((e) => e.data);
+  }
+
+  it('a registered credential: refused while injection is off (inv-54); no proxy, no sandbox', async () => {
+    const r = await runWith('credoff', ['payments']);
+    w = r.world;
+    expect(await w.store.getRun(r.run.id)).toMatchObject({ state: 'failed', reason: 'sandbox' });
+    expect(await refusedRules(w, r.run.id)).toEqual([
+      { check: 'proxy-refused', rules: expect.arrayContaining(['injection-off']) },
+    ]);
+    expect(await w.proxy.list()).toEqual([]);
+    expect(await w.sandbox.list()).toEqual([]);
+  }, 30_000);
+
+  it('an unregistered credential refuses the step', async () => {
+    const r = await runWith('credunreg', ['npm-token']);
+    w = r.world;
+    expect(await w.store.getRun(r.run.id)).toMatchObject({ state: 'failed', reason: 'sandbox' });
+    expect(await refusedRules(w, r.run.id)).toEqual([{ check: 'proxy-refused', rules: ['credential-unregistered'] }]);
+  }, 30_000);
+
+  it('`model` alone is the route’s: a seat run plans as before', async () => {
+    const r = await runWith('credmodel', ['model']);
+    w = r.world;
+    expect(await w.store.getRun(r.run.id)).toMatchObject({ state: 'waiting', waitKind: 'ci' });
+  }, 30_000);
+});

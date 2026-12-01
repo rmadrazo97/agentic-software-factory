@@ -67,7 +67,10 @@ export async function runDump(d: DumpDeps, o: { ifOlderHours?: number } = {}): P
     const [put, tool] = await Promise.allSettled([d.dumpStore.put(name, data), done]);
     // A tool failure explains a store `source` refusal: report the tool.
     if (tool.status === 'rejected') {
-      return { status: 'failed', reason: tool.reason instanceof DbToolError && tool.reason.code === 'encrypt' ? 'encrypt' : 'dump' };
+      return {
+        status: 'failed',
+        reason: tool.reason instanceof DbToolError && tool.reason.code === 'encrypt' ? 'encrypt' : 'dump',
+      };
     }
     if (put.status === 'rejected') return { status: 'failed', reason: storeReason(put.reason) };
   } finally {

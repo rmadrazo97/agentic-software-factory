@@ -15,13 +15,22 @@ import {
 } from '@asf/api';
 import type { Pr } from '@asf/seams';
 import { describe, expect, it } from 'vitest';
-import type { AutoMergeReportInput, TierDecision } from '../context.js';
+import type { AutoMergeReport, AutoMergeReportInput, People, TierDecision } from '../context.js';
 import { joinReports, reportAutoMerge } from './automerge.js';
+import { addBlockers, itemBlockers, withNoOwner } from './launch-blockers.js';
 import { createGates, type GatesDeps } from './gates.js';
 import { chooseTier } from './tier.js';
 
 // Only `ciCheck` reads the dependencies; the report and the tier are pure.
 const gates = createGates({} as GatesDeps);
+/** A requester who holds Ship now (`People.stepStart`). */
+const SHIP: { people: People } = {
+  people: {
+    levelOf: async () => ({ kind: 'level', level: 'ship' }),
+    authorize: async () => ({ ok: false, rule: 'level-unreadable' }),
+    stepStart: async () => ({ go: true, level: 'ship' }),
+  },
+};
 
 const APP = 'web';
 const DOCS_AUTO: EffectiveAutoMerge = { apps: [APP], paths: ['docs/**'], maxLines: 50, require: ['ci/test'] };
@@ -147,11 +156,38 @@ describe('Gates.autoMergeReport (3.6)', () => {
     ['data-unavailable', { pr: null }],
   ];
 
+  // v0.8 (V8-6): the three blockers `judgeHead` adds after the report, each with its facts.
+  const v08Cases: [AutoMergeBlocker, () => Promise<AutoMergeReport>][] = [
+    [
+      'non-member',
+      async () => addBlockers(gates.autoMergeReport(facts()), await itemBlockers(SHIP, { gated: true, trackerId: '7' })),
+    ],
+    [
+      'no-owner',
+      async () => withNoOwner(gates.autoMergeReport(facts()), { noOwner: true, reason: 'inactive', lastActivityAt: null }),
+    ],
+    [
+      'below-ship',
+      async () =>
+        addBlockers(
+          gates.autoMergeReport(facts()),
+          await itemBlockers({ people: { ...SHIP.people, stepStart: async () => ({ go: true, level: 'build' }) } }, {
+            requester: 'p-1',
+          }),
+        ),
+    ],
+  ];
+
   it('covers every blocker once', () => {
-    // v0.8's `non-member`, `no-owner` and `below-ship` are V8-6's to add here, with their facts.
-    const v08 = ['non-member', 'no-owner', 'below-ship'];
-    expect(cases.map(([b]) => b).sort()).toEqual([...AUTO_MERGE_BLOCKERS].filter((b) => !v08.includes(b)).sort());
+    expect([...cases.map(([b]) => b), ...v08Cases.map(([b]) => b)].sort()).toEqual([...AUTO_MERGE_BLOCKERS].sort());
   });
+
+  for (const [blocker, judgeV08] of v08Cases) {
+    it(`blocker ${blocker} (v0.8, on a report that would auto-merge)`, async () => {
+      const r = await judgeV08();
+      expect(r).toEqual({ would: false, blockers: [blocker] });
+    });
+  }
 
   for (const [blocker, over] of cases) {
     it(`blocker ${blocker}`, () => {

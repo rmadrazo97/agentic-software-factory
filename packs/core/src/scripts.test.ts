@@ -147,8 +147,10 @@ describe('onboard scripts on a node app', () => {
       ['phase', 'test-1', '0'],
       ['phase', 'test-2', '0'],
       ['phase', 'test-3', '0'],
+      ['phase', 'smoke', 'none'],
     ]);
     expect(value(baseline, 'build-passed')).toBe('true');
+    expect(value(baseline, 'smoke')).toBe('none');
     expect(value(baseline, 'tests-complete')).toBe('true');
     expect(value(baseline, 'failing')).toBe('0');
     expect(value(baseline, 'flaky')).toBe('0');
@@ -176,6 +178,7 @@ describe('onboard scripts on a node app', () => {
       secretFindings: 0,
       gaps: [],
       agentsMd: ['AGENTS.md'],
+      smoke: 'none',
     });
     expect(JSON.parse(readFileSync(join(state, 'report.json'), 'utf8'))).toEqual(report);
     expect(gitStatus(repo)).toBe('?? AGENTS.md\n');
@@ -194,13 +197,66 @@ describe('onboard scripts on a node app', () => {
     const state = temp('asf-onboard-state-');
     ok(script('detect', repo, state));
     let last = '';
-    for (const phase of ['install', 'build', 'test-1', 'test-2', 'test-3'])
+    for (const phase of ['install', 'build', 'test-1', 'test-2', 'test-3', 'smoke'])
       last = ok(script('baseline', repo, state, [phase]));
     expect(value(last, 'build-passed')).toBe('true');
     expect(value(last, 'tests-complete')).toBe('true');
     const partial = ok(script('baseline', repo, state, ['test-1']));
     expect(value(partial, 'tests-complete')).toBe('true');
     expect(script('baseline', repo, state, ['deploy']).status).toBe(2);
+  });
+});
+
+describe('onboard scripts: the smoke boot (v0.8, request ahead-v08-onboard §7)', () => {
+  const withSmoke = (smoke: string): Record<string, string> => ({
+    ...NODE_APP,
+    'package.json': `${JSON.stringify(
+      { name: 'fixture-node', private: true, scripts: { build: 'node build.js', test: 'node --test', smoke } },
+      null,
+      2,
+    )}\n`,
+    'AGENTS.md': '# fixture-node\n',
+  });
+
+  it('detect names the smoke script apart from the report commands; baseline runs it once; level prints it', {
+    timeout: 120_000,
+  }, () => {
+    const repo = fixtureRepo(withSmoke('node -e 0'));
+    const state = temp('asf-onboard-state-');
+    const detect = ok(script('detect', repo, state));
+    expect(lines(detect, 'smoke')).toEqual([['smoke', 'npm run smoke']]);
+    expect(lines(detect, 'command').map((l) => l[1])).toEqual(['build', 'test']);
+    const baseline = ok(script('baseline', repo, state));
+    expect(lines(baseline, 'phase').at(-1)).toEqual(['phase', 'smoke', '0']);
+    expect(value(baseline, 'smoke')).toBe('passed');
+    ok(script('secret-scan', repo, state));
+    const report = OnboardReportSchema.parse(JSON.parse(ok(script('level', repo, state))));
+    expect(report.smoke).toBe('passed');
+    // The smoke command is no report command: the report's kinds stay fixed.
+    expect(report.commands.map((c) => c.kind)).toEqual(['build', 'test']);
+  });
+
+  it('a failing smoke boot reads failed; the level the script assesses does not change', {
+    timeout: 120_000,
+  }, () => {
+    const repo = fixtureRepo(withSmoke('node -e "process.exit(3)"'));
+    const state = temp('asf-onboard-state-');
+    ok(script('detect', repo, state));
+    const baseline = ok(script('baseline', repo, state));
+    expect(lines(baseline, 'phase').at(-1)).toEqual(['phase', 'smoke', '3']);
+    expect(value(baseline, 'smoke')).toBe('failed');
+    ok(script('secret-scan', repo, state));
+    const report = OnboardReportSchema.parse(JSON.parse(ok(script('level', repo, state))));
+    expect(report.smoke).toBe('failed');
+    expect(report.level).toBe(2);
+  });
+
+  it('a phase-by-phase baseline that never ran smoke reads none', { timeout: 120_000 }, () => {
+    const repo = fixtureRepo(withSmoke('node -e 0'));
+    const state = temp('asf-onboard-state-');
+    ok(script('detect', repo, state));
+    const partial = ok(script('baseline', repo, state, ['build', 'test-1']));
+    expect(value(partial, 'smoke')).toBe('none');
   });
 });
 
@@ -270,6 +326,7 @@ describe.skipIf(!has('make'))('onboard scripts on a make app', () => {
       ['phase', 'test-1', '124'],
       ['phase', 'test-2', '124'],
       ['phase', 'test-3', '124'],
+      ['phase', 'smoke', 'none'],
     ]);
     expect(value(baseline, 'tests-complete')).toBe('false');
     ok(script('secret-scan', repo, state));

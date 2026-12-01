@@ -6,9 +6,10 @@ import { spawnSync } from 'node:child_process';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, describe, it } from 'node:test';
-import { KIT_ROOT, listFiles, REPO_ROOT, tempDir } from './helpers.mjs';
+import { importBuilt, KIT_ROOT, listFiles, REPO_ROOT, tempDir } from './helpers.mjs';
 
 const read = (rel) => readFileSync(join(KIT_ROOT, rel), 'utf8');
+const api = await importBuilt('api', 'index.js', 'ASF_API_DIST');
 
 /** Every file the kit ships, and where a client installs it (null: ours, not installed). */
 const KIT_FILES = {
@@ -21,6 +22,7 @@ const KIT_FILES = {
   'update-bot/renovate.json': 'renovate.json',
   'update-bot/factory-release.example.yaml': 'factory-release.yaml',
   'fleet.example.yaml': null,
+  'checklist.md': null,
   'compliance/sheet.md': '.factory/sheet.md',
   'compliance/dpa-cover-page.md': null,
   'compliance/services-cover-page.md': null,
@@ -100,6 +102,31 @@ describe('the kit', () => {
         .filter((f) => f.startsWith('ci/'))
         .sort(),
     );
+  });
+});
+
+describe('the install checklist (request ahead-v08-kit 5)', () => {
+  const text = read('checklist.md');
+
+  it('names every repository variable and secret the workflows read', () => {
+    for (const wf of WORKFLOWS) {
+      for (const [, name] of read(wf).matchAll(/\b(?:vars|secrets)\.([A-Z][A-Z0-9_]*)/g)) {
+        assert.ok(text.includes(`\`${name}\``), `${wf}: ${name} is on the checklist`);
+      }
+    }
+  });
+
+  it("lists the App's three v0.8 permissions and grants no administration or workflows", () => {
+    for (const p of ['| Issues | Read and write, **tracker repo only**', '| Organisation members | Read', '| Dependabot alerts | Read'])
+      assert.ok(text.includes(p), p);
+    assert.match(text, /^\s*\| Administration, Workflows, Secrets, Actions \| \*\*None\*\* \|/m);
+    assert.ok(!/\| (Administration|Workflows) \| (Read|Write)/.test(text));
+  });
+
+  it('pins the image by digest, and names the release-mark App, environment and the licence status', () => {
+    for (const s of ['`DeployConfig.image`', '`FACTORY_MIRROR_IMAGE`', '`release-mark`', '`RELEASE_MARK_APP_KEY`', '`licence-check`'])
+      assert.ok(text.includes(s), s);
+    assert.ok(text.includes('never a tag'));
   });
 });
 
@@ -219,6 +246,51 @@ describe("the mirror's pin check (its script, run by bash)", () => {
     for (const dest of ['', 'ghcr.io', 'GHCR.io/a/b', 'ghcr.io/a/b:tag', 'ghcr.io/a/b; x']) {
       assert.notEqual(check(`image: ghcr.io/our-org/factory:stable@${digest}\n`, dest).code, 0, dest);
     }
+  });
+});
+
+describe("the mirror's pin agrees with DeployConfig.image (@asf/api, request ahead-v08-kit 4)", {
+  skip: api === null && '@asf/api is not built here',
+}, () => {
+  const script = steps(read('ci/mirror.yml')).find((s) => s.name.startsWith('Read the pin')).run;
+  const digest = `sha256:${'d'.repeat(64)}`;
+
+  function check(destination) {
+    const dir = tempDir(cleanups);
+    writeFileSync(join(dir, 'factory-release.yaml'), `image: ghcr.io/our-org/factory:stable@${digest}\n`);
+    const envFile = join(dir, 'github.env');
+    writeFileSync(envFile, '');
+    const r = spawnSync('bash', ['-c', script], {
+      cwd: dir,
+      encoding: 'utf8',
+      env: { PATH: process.env.PATH, GITHUB_ENV: envFile, DESTINATION: destination },
+    });
+    return { code: r.status, env: readFileSync(envFile, 'utf8') };
+  }
+
+  it('a destination the mirror accepts is a repository the install config accepts, and only that', () => {
+    for (const dest of [
+      'ghcr.io/acme/factory',
+      'registry.example:5000/a/b/factory',
+      '',
+      'ghcr.io',
+      'GHCR.io/a/b',
+      'ghcr.io/a/b:tag',
+      'ghcr.io/a/b; x',
+      `ghcr.io/a/b@${digest}`,
+    ]) {
+      const mirror = check(dest).code === 0;
+      const install = api.DeployImageSchema.safeParse({ repository: dest, digest }).success;
+      assert.equal(mirror, install, dest);
+    }
+  });
+
+  it('what the mirror copies is what the install runs: the pin file digest', () => {
+    const r = check('ghcr.io/acme/factory');
+    const digestLine = r.env.split('\n').find((l) => l.startsWith('DIGEST='));
+    const pinned = digestLine.slice('DIGEST='.length);
+    assert.ok(api.DeployImageSchema.safeParse({ repository: 'ghcr.io/acme/factory', digest: pinned }).success);
+    assert.ok(!api.DeployImageSchema.safeParse({ repository: 'ghcr.io/acme/factory', digest: 'stable' }).success);
   });
 });
 

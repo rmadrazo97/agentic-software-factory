@@ -25,10 +25,7 @@ export const OPS_TICK_MS = 60_000;
 export interface OpsDeps {
   deploy: { dump?: DeployDump; pages?: DeployPages } | undefined;
   postgresUrl: string;
-  store: Pick<
-    Store,
-    'appendLog' | 'getFactoryState' | 'setOpsState' | 'listLog' | 'exportBacklog'
-  >;
+  store: Pick<Store, 'appendLog' | 'getFactoryState' | 'setOpsState' | 'listLog' | 'exportBacklog'>;
   dumpStore: DumpStore;
   now: () => Date;
   log: ServiceLogger;

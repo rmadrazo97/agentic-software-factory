@@ -209,7 +209,12 @@ describe.skipIf(!baseUrl)('launch migration', () => {
         ).id;
       return {
         ...r,
-        created: await row('item.created', `owner:${OWNER}@cli`, { key: 'ASF-1', app: 'my-app', requesterId: OWNER }, null),
+        created: await row(
+          'item.created',
+          `owner:${OWNER}@cli`,
+          { key: 'ASF-1', app: 'my-app', requesterId: OWNER },
+          null,
+        ),
         accepted: await row('brief.accepted', `owner:${OWNER}@slack`, {
           briefId: r.brief,
           version: 1,
@@ -223,7 +228,12 @@ describe.skipIf(!baseUrl)('launch migration', () => {
         ownReview: await row('review.received', `forge:${OWNER}`, { reviewId: 1 }),
         strangerReview: await row('review.received', `forge:${STRANGER}`, { reviewId: 2 }),
         refusedStranger: await row('request.refused', 'service', { requesterId: STRANGER, check: 'not-owner' }, null),
-        refusedOwner: await row('request.refused', `owner:${OWNER}@mcp`, { requesterId: OWNER, check: 'unknown-app' }, null),
+        refusedOwner: await row(
+          'request.refused',
+          `owner:${OWNER}@mcp`,
+          { requesterId: OWNER, check: 'unknown-app' },
+          null,
+        ),
         refusedAnon: await row('request.refused', 'service', { requesterId: null, check: 'not-owner' }, null),
         plain: await row('run.claimed', 'service', { workerId: 'w-1' }),
         count: Number((await one<{ n: string }>(c, 'SELECT count(*) AS n FROM run_log')).n),
@@ -231,7 +241,9 @@ describe.skipIf(!baseUrl)('launch migration', () => {
     });
     await migrate(old);
     await withClient(old, async (c) => {
-      const people = await c.query<{ opaque_id: string; forge_id: string }>('SELECT opaque_id, forge_id FROM person_ids');
+      const people = await c.query<{ opaque_id: string; forge_id: string }>(
+        'SELECT opaque_id, forge_id FROM person_ids',
+      );
       expect(people.rows.map((p) => Number(p.forge_id))).toEqual([OWNER]);
       const o = people.rows[0]?.opaque_id as string;
       const at = async (id: string) =>
@@ -240,7 +252,10 @@ describe.skipIf(!baseUrl)('launch migration', () => {
         actor: `person:${o}@cli`,
         data: { key: 'ASF-1', app: 'my-app', requesterId: o },
       });
-      expect(await at(seeded.accepted)).toMatchObject({ actor: `person:${o}@slack`, data: { acceptorId: o, version: 1 } });
+      expect(await at(seeded.accepted)).toMatchObject({
+        actor: `person:${o}@slack`,
+        data: { acceptorId: o, version: 1 },
+      });
       expect(await at(seeded.takeover)).toMatchObject({ actor: `person:${o}@cli`, data: { ownerId: o } });
       expect(await at(seeded.ownReview)).toEqual({ actor: `person:${o}`, data: { reviewId: 1 } });
       // An outsider keeps no forge ID and gets no link row.
@@ -253,7 +268,10 @@ describe.skipIf(!baseUrl)('launch migration', () => {
         actor: `person:${o}@mcp`,
         data: { requesterId: o, check: 'unknown-app' },
       });
-      expect(await at(seeded.refusedAnon)).toEqual({ actor: 'service', data: { requesterId: null, check: 'not-owner' } });
+      expect(await at(seeded.refusedAnon)).toEqual({
+        actor: 'service',
+        data: { requesterId: null, check: 'not-owner' },
+      });
       expect(await at(seeded.plain)).toEqual({ actor: 'service', data: { workerId: 'w-1' } });
       // No forge ID is left in any actor or person field; nothing was added or removed.
       const left = await c.query(

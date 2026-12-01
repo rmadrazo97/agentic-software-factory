@@ -26,7 +26,6 @@ import {
   type OnboardGapCode,
   type OnboardLevelV08,
   type OnboardReport,
-  OnboardReportSchema,
   onboardingReportPath,
   type Repo,
   type Run,
@@ -154,8 +153,7 @@ export function createControlPublisher(deps: ControlPublisherDeps): ControlPubli
 
   return {
     async publishOnboarding(runId: string, raw: OnboardReport): Promise<{ pr: Pr }> {
-      // v0.8: `smoke` (proposed `OnboardReport.smoke`) is read apart; the rest is v0.3's report.
-      const checked = checkReport(deps.v08 ? withoutSmoke(raw) : raw);
+      const checked = checkReport(raw);
       if (!checked.ok) throw refuse(checked.check, runId);
       const report = checked.report;
 
@@ -177,7 +175,7 @@ export function createControlPublisher(deps: ControlPublisherDeps): ControlPubli
       // v0.8: the history gate, the service's level and step 3's aggregates.
       let v08: V08Facts | null = null;
       if (deps.v08) {
-        v08 = await v08Facts(deps, deps.v08, { run, itemId: item.id, repo, raw, report, config }, refuse);
+        v08 = await v08Facts(deps, deps.v08, { run, itemId: item.id, repo, report, config }, refuse);
       }
       const level: OnboardLevelV08 = v08 ? v08.assessment.level : report.level;
 
@@ -291,13 +289,6 @@ export function createControlPublisher(deps: ControlPublisherDeps): ControlPubli
   };
 }
 
-/** A v0.8 report without its `smoke` field (a valid one only; anything else is left to `checkReport`). */
-function withoutSmoke(raw: unknown): unknown {
-  if (!OnboardReportSchema.safeParse(raw).success) return raw;
-  const { smoke: _smoke, ...rest } = raw as Record<string, unknown>;
-  return rest;
-}
-
 interface V08Facts {
   assessment: Extract<Assessment, { ok: true }>;
   history: HistoryAggregates | null;
@@ -312,7 +303,7 @@ interface V08Facts {
 async function v08Facts(
   deps: ControlPublisherDeps,
   v: OnboardV08Deps,
-  i: { run: Run; itemId: string; repo: Repo; raw: OnboardReport; report: OnboardReport; config: EffectiveConfig },
+  i: { run: Run; itemId: string; repo: Repo; report: OnboardReport; config: EffectiveConfig },
   refuse: (c: OnboardRefusal, runId: string) => OnboardRefused,
 ): Promise<V08Facts> {
   const runId = i.run.id;
@@ -355,14 +346,13 @@ async function v08Facts(
     throw refuse('unreadable', runId);
   }
   const facts = await readRepoFacts({ forge: v.forge, owner: v.owner }, i.repo, i.run.appCommit);
-  // `smoke` reaches the service once V8-0 adds it to `OnboardReport` (until then: absent, level <= 2).
-  const smoke = OnboardReportSchema.safeParse(i.raw);
+  // The checked report keeps `smoke`; absent (a v0.3 report) is null, so level 3 fails closed.
   const assessment = assessLevel({
     sandbox: {
       reportLevel: i.report.level,
       build: i.report.baseline.build,
       failing: i.report.baseline.failing,
-      smoke: smoke.success ? (smoke.data.smoke ?? null) : null,
+      smoke: i.report.smoke ?? null,
     },
     secrets: { treeClean: true, history: state },
     repo: facts,

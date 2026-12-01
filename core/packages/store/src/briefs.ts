@@ -130,11 +130,8 @@ export async function acceptBrief(
       await t.query(
         `UPDATE work_items SET requester_id = $2, requester_login = $3,
            requester = coalesce(requester, (SELECT opaque_id FROM person_ids WHERE forge_id = $2)) WHERE id = $1`,
-        [
-        item.id,
-        i.acceptedBy,
-        i.acceptorLogin,
-      ]);
+        [item.id, i.acceptedBy, i.acceptorLogin],
+      );
     }
 
     const accepted = await t.query(

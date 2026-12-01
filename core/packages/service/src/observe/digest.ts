@@ -5,10 +5,13 @@
 // v0.5 (V5-9): number 8 from `Forge.checks` (`digest-health.ts`), raised per agent and `unverified`
 // from `store.raisedItems`, and the auto-merge block from the `automerge.report` rows.
 // Cadence (decision 51, Solo): weekly; the Slack door posts the week that just ended once.
+// v0.8 (V8-6): the heartbeat blocks, the no-owner line, the value note line, the host sessions and
+// v0.7's month line (`digest-launch.ts`), each read on its own and left out when it cannot be read.
 import {
   BranchNameSchema,
   DIGEST_NEEDS_YOU_MAX,
   type DigestView,
+  DigestViewSchema,
   type IsoWeek,
   type NeedsYouRow,
   type Repo,
@@ -28,6 +31,7 @@ import {
   weekBounds,
 } from './digest-build.js';
 import { readHealth } from './digest-health.js';
+import { launchDigest } from './digest-launch.js';
 import { type RevertCommit, readReverts } from './digest-reverts.js';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -43,11 +47,23 @@ const HISTORY_PAGE = 1000;
 
 export type DigestContext = Pick<
   ServiceContext,
-  'store' | 'forge' | 'factory' | 'clock' | 'config' | 'invoker' | 'log'
+  'store' | 'forge' | 'factory' | 'clock' | 'config' | 'invoker' | 'log' | 'tracker' | 'budget'
 >;
 
-export function createDigests(ctx: DigestContext): Digests {
-  return { build: (week, reader) => buildFor(ctx, week, reader) };
+export interface DigestOptions {
+  /** v0.8's fields and the month line (`digest-launch.ts`); default on. Off: the v0.4 to v0.7 view only. */
+  launch?: boolean;
+}
+
+export function createDigests(ctx: DigestContext, o: DigestOptions = {}): Digests {
+  return {
+    async build(week, reader) {
+      const view = await buildFor(ctx, week, reader);
+      if (o.launch === false) return view;
+      const { start, end } = weekBounds(week);
+      return DigestViewSchema.parse({ ...view, ...(await launchDigest(ctx, week, start, end)) });
+    },
+  };
 }
 
 async function rowsBetween(

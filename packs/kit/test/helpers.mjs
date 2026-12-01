@@ -68,6 +68,20 @@ export async function importRelease() {
   return dir === null ? null : import(pathToFileURL(join(dir, 'index.js')).href);
 }
 
+/**
+ * A module of another built workspace package (`core/packages/<pkg>/dist/<file>`), or null when it
+ * is not built here. `envVar` names another build. In CI a missing build is a failure, never a skip.
+ */
+export async function importBuilt(pkg, file, envVar) {
+  const dir = process.env[envVar] ?? join(REPO_ROOT, 'core', 'packages', pkg, 'dist');
+  const path = join(dir, file);
+  if (!existsSync(path)) {
+    if (process.env.CI === 'true') throw new Error(`@asf/${pkg} is not built at ${dir}`);
+    return null;
+  }
+  return import(pathToFileURL(path).href);
+}
+
 /** Every file under `dir`, relative, with `/` separators. */
 export function listFiles(dir, rel = '') {
   return readdirSync(join(dir, rel), { withFileTypes: true }).flatMap((e) =>

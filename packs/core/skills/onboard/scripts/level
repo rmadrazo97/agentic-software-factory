@@ -2,7 +2,9 @@
 # Onboarding step 4, assess (levels 1 and 2 only). Applies fixed checks to what detect,
 # baseline and secret-scan recorded and to the AGENTS.md files in the checkout, and prints the
 # onboarding report's fixed fields as JSON: level, commands, baseline, secretFindings, gaps,
-# agentsMd. Level 2 needs every check; anything missing or failed is level 1, with a gap.
+# agentsMd, smoke. Level 2 needs every check; anything missing or failed is level 1, with a gap.
+# `smoke` (passed, failed or none) is the baseline's smoke boot; the service assesses levels 3
+# and 4 from it and its own checks.
 #
 # Usage, from the checkout root, last: bash <scriptsDir>/level
 # Writes <state>/report.json and prints it; the checks go to stderr.
@@ -90,7 +92,10 @@ check "$([[ -n $test_cmd ]] && echo true || echo false)" test-command "No test c
 build_passed=false
 failing=0
 flaky=0
+smoke=none
 if [[ -f $state/baseline.txt ]]; then
+  smoke=$(field smoke "$state/baseline.txt")
+  [[ $smoke == passed || $smoke == failed ]] || smoke=none
   check true baseline ""
   install=$(phase install)
   build=$(phase build)
@@ -174,7 +179,8 @@ done
   printf '  "baseline": { "build": %s, "failing": %s, "flaky": %s },\n' "$build_passed" "$failing" "$flaky"
   printf '  "secretFindings": %s,\n' "$findings"
   printf '  "gaps": [%s],\n' "$(join "${gap_items[@]}")"
-  printf '  "agentsMd": [%s]\n' "$(join "${agent_items[@]}")"
+  printf '  "agentsMd": [%s],\n' "$(join "${agent_items[@]}")"
+  printf '  "smoke": "%s"\n' "$smoke"
   printf '}\n'
 } >"$state/report.json.tmp"
 mv "$state/report.json.tmp" "$state/report.json"

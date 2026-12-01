@@ -186,7 +186,9 @@ describe('a run gets only its app’s credentials (inv-79)', () => {
 
 describe('`model` is modelKey.file’s successor (3.1)', () => {
   it('its file is the key file; it must be bound to the route’s model host and POST', () => {
-    const d = deploy([entry({ name: 'model', file: '/run/secrets/model', host: 'api.anthropic.com', methods: ['POST'] })]);
+    const d = deploy([
+      entry({ name: 'model', file: '/run/secrets/model', host: 'api.anthropic.com', methods: ['POST'] }),
+    ]);
     expect(modelCredentialFile(d)).toBe('/run/secrets/model');
     expect(modelCredentialFile(deploy([entry()]))).toBeUndefined();
     expect(modelCredentialProblem(d, { host: 'api.anthropic.com' })).toBeNull();

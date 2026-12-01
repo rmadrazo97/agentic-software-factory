@@ -249,7 +249,8 @@ export function toFactoryState(r: Row): FactoryState {
 /** `factory_state`'s v0.8 operations columns, each present only when set (api: "Absent: read as null"). */
 function launchStateFields(r: Row): Partial<FactoryState> {
   const out: Partial<FactoryState> = {};
-  if (r.restore_checked_at !== null && r.restore_checked_at !== undefined) out.restoreCheckedAt = date(r.restore_checked_at);
+  if (r.restore_checked_at !== null && r.restore_checked_at !== undefined)
+    out.restoreCheckedAt = date(r.restore_checked_at);
   if (r.last_dump_at !== null && r.last_dump_at !== undefined) {
     out.lastDumpAt = date(r.last_dump_at);
     out.lastDumpName = strOrNull(r.last_dump_name);

@@ -119,6 +119,23 @@ export type DeployListen = z.infer<typeof DeployListenSchema>;
 export const RELEASE_CHANNELS = ['stable'] as const;
 export type ReleaseChannel = (typeof RELEASE_CHANNELS)[number];
 
+/**
+ * The image the install runs (3.1, 3.6; request ahead-v08-kit 4): the client's mirror of it and the
+ * promoted digest, never a tag. `repository` is `<registry>/<name>` (the mirror job's
+ * `FACTORY_MIRROR_IMAGE`, the same pattern: `packs/kit` tests the two agree); `digest` the one in the
+ * client's `factory-release.yaml`, which only a merged pull request changes. The host runs
+ * `<repository>@<digest>`.
+ */
+export const IMAGE_REPOSITORY_RE = /^[a-z0-9][a-z0-9.-]*(:[0-9]+)?(\/[a-z0-9][a-z0-9._-]*)+$/;
+export const IMAGE_DIGEST_RE = /^sha256:[0-9a-f]{64}$/;
+export const DeployImageSchema = z
+  .object({
+    repository: z.string().max(255).regex(IMAGE_REPOSITORY_RE),
+    digest: z.string().regex(IMAGE_DIGEST_RE),
+  })
+  .strict();
+export type DeployImage = z.infer<typeof DeployImageSchema>;
+
 /** The v0.8 deployment fields, as `DeployConfig` holds them. Each absent: fails closed where read. */
 export interface DeployLaunchFields {
   /** The one GitHub organisation this install serves (inv-84: nothing of ours reaches two clients). */
@@ -129,4 +146,6 @@ export interface DeployLaunchFields {
   tracker?: DeployTracker;
   listen?: DeployListen;
   channel?: ReleaseChannel;
+  /** The image pin (`DeployImageSchema`); absent: no pin is known, so none can be checked (V8-11). */
+  image?: DeployImage;
 }

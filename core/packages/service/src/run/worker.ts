@@ -46,10 +46,10 @@ import { type RunStepRequest, type RunStepResult, type ServiceContext, StartRefu
 import { onboardStepFacts } from '../onboard/gate.js';
 import { checkReport } from '../onboard/report.js';
 import { runStartChecks, type StartCheckResult } from './checks.js';
+import type { KilledApps } from './control.js';
 import { parkForAccept, sameCriteria } from './criteria.js';
 import { type Executor, KIT_DIR_FROM_CWD } from './executor.js';
 import { meterModeFor, runBudgetUsd, runCallCap, runStartClass } from './key-route.js';
-import type { KilledApps } from './control.js';
 import type { ModelKeyReader } from './lease.js';
 import { levelGate, levelsOn, parkOnLevel } from './level.js';
 import { remainingBudgetMs } from './limits.js';

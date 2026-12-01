@@ -498,6 +498,9 @@ describe('v0.8 credential registry in the plan (inv-79)', () => {
 
   it('a credential host outside allowHosts is refused too (identity 5)', () => {
     const r = refused({ deploy: withRegistry, appCredentials: ['payments'] });
-    expect(r.map((x) => x.rule).sort()).toEqual([EGRESS_PLAN_RULES.injectHostNotAllowed, EGRESS_PLAN_RULES.injectionOff]);
+    expect(r.map((x) => x.rule).sort()).toEqual([
+      EGRESS_PLAN_RULES.injectHostNotAllowed,
+      EGRESS_PLAN_RULES.injectionOff,
+    ]);
   });
 });

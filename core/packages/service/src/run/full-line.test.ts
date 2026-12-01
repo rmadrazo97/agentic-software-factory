@@ -8,8 +8,10 @@ import {
   ApiError,
   briefSha256,
   type DraftBrief,
+  type EffectiveConfig,
   ownerActor,
   ProgramSpecsSchema,
+  type Repo,
   type Run,
   type RunLogEntry,
   type SpecInput,
@@ -22,11 +24,13 @@ import {
   FAKE_CLAUDE_ADDED_CRITERION,
   FAKE_CLAUDE_CRITERION,
   type FakeClaudeScript,
+  type FakeForge,
   onboardBehaviour,
   writeSpecBehaviour,
 } from '@asf/seams/fakes';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { Caller, RunStepRequest } from '../context.js';
+import { ALICE, commitAs } from '../onboard/testing/history.js';
 import { KIT_DIR, specPathsValid } from './index.js';
 import { lineCount } from './scope.js';
 import {
@@ -469,9 +473,10 @@ describe.skipIf(!hasDatabase)('start checks lock and agents-md', () => {
 });
 
 describe.skipIf(!hasDatabase)('route onboard', () => {
-  async function onboardRun(world: World) {
+  async function onboardRun(world: World, history?: (repo: Repo) => Promise<unknown>) {
     const repo = { owner: OWNER.login, name: 'shop' };
     await world.forge.addRepo(repo, { 'README.md': '# shop\n', 'src/x.ts': 'x\n' });
+    await history?.(repo);
     const body = {
       route: 'onboard' as const,
       title: 'Onboard shop',
@@ -563,6 +568,52 @@ describe.skipIf(!hasDatabase)('route onboard', () => {
     expect(detect?.type === 'file' && (detect.mode ?? 0) & 0o100).toBeTruthy();
     expect(harnessFiles.flat().map((e) => e.path)).not.toContain('onboard-scripts/detect');
     expect(w.publisher.published[0]?.entries.map((e) => e.path)).toContain('AGENTS.md');
+  });
+
+  it('v0.8 (onboarding §3, request ahead-v08-onboard §5): the step gets the history aggregates, never history', async () => {
+    w = await makeWorld('onboard_history');
+    const steps = recordSteps(w);
+    const cfg = w.applied.config as EffectiveConfig;
+    w.applied.config = { ...cfg, policy: { ...cfg.policy, history: 'aggregates' } };
+    const { item, run } = await onboardRun(w, (repo) =>
+      commitAs(w?.forge as FakeForge, repo, [{ author: ALICE, files: { 'src/y.ts': 'y\n' } }]),
+    );
+    script(w, item.key, onboardBehaviour(2));
+    await w.run.worker.tick();
+    expect(await w.store.getRun(run.id)).toMatchObject({ state: 'waiting', waitKind: 'ci' });
+    const input = steps[0]?.input;
+    expect(input?.kind === 'onboard' && input.history).toMatchObject({
+      head: run.appCommit,
+      window: { commits: expect.any(Number) },
+    });
+    expect(JSON.stringify(input)).not.toContain('Alice');
+  });
+
+  it('v0.8: with `history: none` the step gets `history: null`', async () => {
+    w = await makeWorld('onboard_nohistory');
+    const steps = recordSteps(w);
+    const { item } = await onboardRun(w);
+    script(w, item.key, onboardBehaviour(2));
+    await w.run.worker.tick();
+    expect(steps[0]?.input).toMatchObject({ kind: 'onboard', history: null });
+  });
+
+  it('inv-77 (third clause): a secret in history the accepted estimate does not acknowledge fails `checks` before any model call', async () => {
+    w = await makeWorld('onboard_histsecret');
+    const steps = recordSteps(w);
+    const key = ['AKIA', 'Z7Q2EXAMPLE0FAKE'].join('');
+    const { item, run } = await onboardRun(w, async (repo) => {
+      const forge = w?.forge as FakeForge;
+      await commitAs(forge, repo, [{ author: ALICE, files: { 'config/settings.py': `KEY = "${key}"\n` } }]);
+      await commitAs(forge, repo, [{ author: ALICE, files: { 'config/settings.py': 'KEY = env()\n' } }]);
+    });
+    script(w, item.key, onboardBehaviour(2));
+    await w.run.worker.tick();
+    expect(await w.store.getRun(run.id)).toMatchObject({ state: 'failed', reason: 'checks' });
+    expect(steps).toHaveLength(0);
+    expect(await w.store.listSteps({ runId: run.id })).toEqual([]);
+    expect(w.controlPublisher.calls).toHaveLength(0);
+    expect(w.publisher.published).toHaveLength(0);
   });
 
   it('a secret finding opens no pull request', async () => {

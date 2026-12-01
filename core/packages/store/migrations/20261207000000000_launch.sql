@@ -9,6 +9,8 @@
 -- comes from the tracker; V8-14's second migration (`…01_items_out.sql`) drops it with the text
 -- columns, `requester_id`, `requester_login` and the forge-ID actor forms.
 -- Numbering: v0.7's migration is 20261206…; this one follows it (plan-v0.8 "Numbering" stands).
+-- V8-1 (end of file): Ring 0's tracker key (the export's mapping) and the one-time opaque-ID rewrite
+-- of the run log.
 
 -- ---- work_items (3.2, 3.5, 3.6) ----
 
@@ -205,6 +207,31 @@ ALTER TABLE run_log DROP CONSTRAINT run_log_actor_check;
 ALTER TABLE run_log ADD CONSTRAINT run_log_actor_check CHECK (actor ~ ('^(service|owner:[1-9][0-9]{0,18}@(cli|slack|mcp)'
   || '|forge:[1-9][0-9]{0,18}'
   || '|person:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}(@(cli|slack|mcp))?)$'));
+
+-- ---- Ring 0's mapping (3.2: "the mapping keeps old ASF-n keys readable"; V8-1, request V8-1 §5) ----
+--
+-- `factory-admin tracker export` gives an open Ring 0 item its tracker issue. The row keeps its
+-- `ASF-n` key (its branches, sessions and log rows name it) and gains the issue's tracker ID and
+-- key; `itemRef` finds it by either key. Set once, together with the tracker ID; no text.
+ALTER TABLE work_items
+  ADD COLUMN tracker_key text UNIQUE CHECK (tracker_key ~ '^[A-Z][A-Z0-9]{1,9}-[1-9][0-9]{0,9}$'),
+  ADD CONSTRAINT work_items_tracker_key_pair CHECK (tracker_key IS NULL OR (tracker_id IS NOT NULL AND tracker_key <> key));
+
+CREATE FUNCTION work_items_tracker_key_once() RETURNS trigger
+LANGUAGE plpgsql AS $$
+BEGIN
+  IF OLD.tracker_key IS NOT NULL AND NEW.tracker_key IS DISTINCT FROM OLD.tracker_key THEN
+    RAISE EXCEPTION 'work_items.tracker_key is set once' USING ERRCODE = 'check_violation';
+  END IF;
+  IF OLD.tracker_key IS NULL AND NEW.tracker_key IS NOT NULL AND OLD.tracker_id IS NOT NULL THEN
+    RAISE EXCEPTION 'work_items.tracker_key is set with the tracker ID' USING ERRCODE = 'check_violation';
+  END IF;
+  RETURN NEW;
+END
+$$;
+CREATE TRIGGER work_items_tracker_key_once BEFORE UPDATE ON work_items
+  FOR EACH ROW EXECUTE FUNCTION work_items_tracker_key_once();
+REVOKE ALL ON FUNCTION work_items_tracker_key_once() FROM PUBLIC;
 
 -- ---- the opaque-ID rewrite (3.5, §6; V8-1): once, here ----
 --

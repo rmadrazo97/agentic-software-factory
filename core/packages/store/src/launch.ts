@@ -20,10 +20,10 @@ import {
   type ReplayCandidateRow,
   type ReplayEndReason,
   type ReplayPlanRecord,
-  type RunState,
   RunnerNameSchema,
-  SPEND_NOTES,
+  type RunState,
   type ServiceExclusion,
+  SPEND_NOTES,
   StoreConflictError,
   type StoredReplayResult,
   type StoredReplaySet,
@@ -34,9 +34,19 @@ import { StoreInputError } from './errors.js';
 import { isUuid } from './items.js';
 import { appendLog } from './log.js';
 
+/**
+ * Ring 0's mapping (request V8-1 §5, for V8-4's `factory-admin tracker export`): the open item
+ * `workItemId`, whose key is `legacyKey`, is the tracker item `key` with `trackerId`. Not in api's
+ * `LaunchStore` yet; bound here so the store has it the moment api names it.
+ */
+export interface LaunchStoreAhead {
+  mapLegacyItem(i: { workItemId: string; legacyKey: string; key: string; trackerId: string }): Promise<void>;
+}
+
 /** The launch queries bound to `db`. */
-export function launchQueries(db: Db): LaunchStore {
+export function launchQueries(db: Db): LaunchStore & LaunchStoreAhead {
   return {
+    mapLegacyItem: (i) => mapLegacyItem(db, i),
     itemRef: (key) => itemRef(db, key),
     itemRefByTrackerId: (trackerId) => itemRefByTrackerId(db, trackerId),
     putItemRef: (i) => putItemRef(db, i),
@@ -93,13 +103,55 @@ function toItemRef(r: Row): ItemRef {
 }
 
 /**
- * By key. The Ring 0 items keep their `ASF-n` key (the export sets their tracker ID: one row per
- * item, no second key), so an old key is found here as it always was.
+ * By key, or by the tracker key of a Ring 0 item (`tracker_key`): an exported item keeps its
+ * `ASF-n` key, which is the ref's `key` either way (its branches and log rows name it).
  */
 export async function itemRef(db: Db, key: string): Promise<ItemRef | null> {
   if (!isKey(key)) return null;
-  const rows = await db.query(`SELECT ${REF_COLUMNS} FROM work_items WHERE key = $1`, [key]);
+  const rows = await db.query(
+    `SELECT ${REF_COLUMNS} FROM work_items WHERE key = $1 OR tracker_key = $1 ORDER BY key = $1 DESC LIMIT 1`,
+    [key],
+  );
   return rows[0] ? toItemRef(rows[0]) : null;
+}
+
+/**
+ * Sets an open Ring 0 item's tracker ID and tracker key, once. Idempotent for the same mapping;
+ * any other (the item moved, already mapped elsewhere, the tracker key taken as an item key, the
+ * tracker ID held) is a conflict and writes nothing.
+ */
+export async function mapLegacyItem(
+  db: Db,
+  i: { workItemId: string; legacyKey: string; key: string; trackerId: string },
+): Promise<void> {
+  if (!isKey(i.legacyKey) || !isKey(i.key)) throw new StoreInputError('item', 'an item key is <prefix>-<n>');
+  if (typeof i.trackerId !== 'string' || !TRACKER_ID.test(i.trackerId)) {
+    throw new StoreInputError('item', 'a tracker ID is 1 to 64 of [A-Za-z0-9_-]');
+  }
+  if (!isUuid(i.workItemId)) throw new StoreConflictError('not-found', 'work item not found');
+  await db.atomic(async (t) => {
+    const rows = await t.query<{ key: string; tracker_id: string | null; tracker_key: string | null }>(
+      'SELECT key, tracker_id, tracker_key FROM work_items WHERE id = $1 FOR UPDATE',
+      [i.workItemId],
+    );
+    const row = rows[0];
+    if (!row) throw new StoreConflictError('not-found', 'work item not found');
+    if (row.key !== i.legacyKey) throw new StoreConflictError('state', 'the item has another key');
+    const trackerKey = i.key === row.key ? null : i.key;
+    if (row.tracker_id !== null) {
+      if (row.tracker_id === i.trackerId && row.tracker_key === trackerKey) return;
+      throw new StoreConflictError('state', 'the item is already mapped');
+    }
+    if (trackerKey !== null) {
+      const taken = await t.query('SELECT 1 FROM work_items WHERE key = $1', [trackerKey]);
+      if (taken[0]) throw new StoreConflictError('state', 'the tracker key is another item’s key');
+    }
+    await t.query('UPDATE work_items SET tracker_id = $2, tracker_key = $3, updated_at = now() WHERE id = $1', [
+      i.workItemId,
+      i.trackerId,
+      trackerKey,
+    ]);
+  });
 }
 
 export async function itemRefByTrackerId(db: Db, trackerId: string): Promise<ItemRef | null> {
@@ -137,6 +189,13 @@ function checkPutItemRef(i: PutItemRef): void {
 export async function putItemRef(db: Db, i: PutItemRef): Promise<{ ref: ItemRef; created: boolean }> {
   checkPutItemRef(i);
   return db.atomic(async (t) => {
+    // A Ring 0 item already answers to this key through its mapping: never a second item for it.
+    const mapped = await t.query<{ tracker_id: string }>('SELECT tracker_id FROM work_items WHERE tracker_key = $1', [
+      i.key,
+    ]);
+    if (mapped[0] && mapped[0].tracker_id !== i.trackerId) {
+      throw new StoreConflictError('state', 'the key or the tracker ID is held by another item');
+    }
     const inserted = await t.query(
       `INSERT INTO work_items (key, app, tracker_id, gated, event_kind, requester)
        VALUES ($1, $2, $3, $4, $5, $6) ON CONFLICT DO NOTHING RETURNING ${REF_COLUMNS}`,
@@ -158,7 +217,10 @@ export async function putItemRef(db: Db, i: PutItemRef): Promise<{ ref: ItemRef;
       } as unknown as LogEntryInput);
       return { ref, created: true };
     }
-    const rows = await t.query(`SELECT ${REF_COLUMNS} FROM work_items WHERE key = $1 FOR UPDATE`, [i.key]);
+    const rows = await t.query(
+      `SELECT ${REF_COLUMNS} FROM work_items WHERE key = $1 OR tracker_key = $1 ORDER BY key = $1 DESC LIMIT 1 FOR UPDATE`,
+      [i.key],
+    );
     const held = rows[0] ? toItemRef(rows[0]) : null;
     if (!held || held.trackerId !== i.trackerId) {
       throw new StoreConflictError('state', 'the key or the tracker ID is held by another item');
@@ -336,7 +398,8 @@ export async function createReplayRun(db: Db, r: NewReplayRunRow): Promise<{ run
     throw new StoreInputError('replay', 'a plan run ID starts with its set');
   }
   const runner = r.runner;
-  if (runner === null || typeof runner !== 'object') throw new StoreInputError('replay', 'a replay run names its runner');
+  if (runner === null || typeof runner !== 'object')
+    throw new StoreInputError('replay', 'a replay run names its runner');
   return db.atomic(async (t) => {
     const state = await t.query<{ applied_commit: string | null }>(
       'SELECT applied_commit FROM factory_state WHERE id = 1',
@@ -411,7 +474,8 @@ function checkResult(r: StoredReplayResult): void {
     throw new StoreInputError('replay', 'key or runner refused');
   }
   if (r.n !== 1 && r.n !== 2 && r.n !== 3) throw new StoreInputError('replay', 'n is 1, 2 or 3');
-  if (!(REPLAY_OUTCOMES as readonly string[]).includes(r.outcome)) throw new StoreInputError('replay', 'unknown outcome');
+  if (!(REPLAY_OUTCOMES as readonly string[]).includes(r.outcome))
+    throw new StoreInputError('replay', 'unknown outcome');
   if (typeof r.usd !== 'number' || !Number.isFinite(r.usd) || r.usd < 0 || r.usd >= 1e6) {
     throw new StoreInputError('replay', 'usd is a non-negative amount');
   }
@@ -508,7 +572,8 @@ function personRow(event: 'person.created' | 'person.forgotten'): LogEntryInput 
  * for the first's commit, inserts nothing, and its read (a new snapshot) sees that row.
  */
 export async function personId(db: Db, forgeId: number): Promise<{ id: string; created: boolean }> {
-  if (!Number.isSafeInteger(forgeId) || forgeId <= 0) throw new StoreInputError('person', 'a forge ID is a positive integer');
+  if (!Number.isSafeInteger(forgeId) || forgeId <= 0)
+    throw new StoreInputError('person', 'a forge ID is a positive integer');
   return db.atomic(async (t) => {
     const ins = await t.query<{ id: string }>(
       'INSERT INTO person_ids (forge_id) VALUES ($1) ON CONFLICT (forge_id) DO NOTHING RETURNING opaque_id AS id',
@@ -526,9 +591,7 @@ export async function personId(db: Db, forgeId: number): Promise<{ id: string; c
 
 export async function forgeIdOf(db: Db, opaqueId: string): Promise<number | null> {
   if (!isPerson(opaqueId)) return null;
-  const rows = await db.query<{ forge_id: string }>('SELECT forge_id FROM person_ids WHERE opaque_id = $1', [
-    opaqueId,
-  ]);
+  const rows = await db.query<{ forge_id: string }>('SELECT forge_id FROM person_ids WHERE opaque_id = $1', [opaqueId]);
   return rows[0] ? Number(rows[0].forge_id) : null;
 }
 

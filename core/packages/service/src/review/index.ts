@@ -11,7 +11,7 @@ export {
   reportAtMerge,
   tryMerge,
 } from './merge.js';
-export { createReviewModule } from './module.js';
+export { createReviewModule, type ReviewModuleOptions } from './module.js';
 export { controlPrOf, ONBOARDING_TIER, onboardingRepo, pollOnboarding } from './onboarding.js';
 export { newPollerMemory, type PollerMemory, type PollerOptions, pollReviews } from './poller.js';
 export { inline, type ReviewFacts, renderReviewComment } from './render.js';
@@ -31,6 +31,7 @@ export {
   verifyStatus,
 } from './rules.js';
 export { budgetLeftMs, publishReason } from './steps.js';
+export { MERGED_SWEEP_DAYS, type MarkMergedResult, markMerged, reconcileMerged } from './tracker-merged.js';
 export {
   decideTier,
   type HeadJudgement,

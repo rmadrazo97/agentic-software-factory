@@ -1,0 +1,49 @@
+# Install checklist
+
+The client's own steps before and at install (plan-v0.8 3.1, 3.3, 3.6, 3.7 and §11). Each line is done by a person of the client, in the client's own accounts. Nothing here is done by the factory, and nothing here hands the factory a credential it does not already hold. Tick a line when it is done.
+
+## 1. The client's own accounts
+
+- [ ] **A GitHub App of the client's own** for the factory, webhook inactive, device flow off, installed on the app repos, the control repo and the tracker repo. Its permissions, and no others:
+
+  | Permission | Level | Use |
+  |---|---|---|
+  | Contents | Read and write | Mirror; push to `factory/**`; merge |
+  | Pull requests | Read and write | Open, update, comment, read reviews |
+  | Commit statuses | Read and write | `factory/verify` |
+  | Checks, Metadata | Read | CI results; rules |
+  | Issues | Read and write, **tracker repo only** | The tracker door: create items, the "Merged" label (v0.8) |
+  | Organisation members | Read | Levels from host teams (v0.8) |
+  | Dependabot alerts | Read | `sre`'s `security-update` events (v0.8) |
+  | Administration, Workflows, Secrets, Actions | **None** | Identity |
+
+- [ ] A second, identity-only App with no permission and device flow on (it only confirms who a person is).
+- [ ] If any app repo is public, the tracker repo is private; onboarding stops before the first lane otherwise.
+- [ ] The client's own Langfuse project and model key. The key file is 0600 on the host and named once in `DeployConfig.credentials` (`model`).
+- [ ] `CODEOWNERS` names a person of the client for `.factory/**`. With nobody named, every merge decision is approve-merge (`no-owner`).
+
+## 2. The image: mirror and update bot
+
+- [ ] `factory-release.yaml` at the root of the repo that runs the mirror job, from `update-bot/factory-release.example.yaml`, with the one image line we give at onboarding: `image: <registry>/<name>:stable@sha256:<64 hex>`.
+- [ ] `ci/mirror.yml` committed as `.github/workflows/factory-mirror.yml`, and the repository variable `FACTORY_MIRROR_IMAGE` (`<registry>/<name>`, no tag) set. The job copies the pinned digest into the client's registry with the job's own token.
+- [ ] `DeployConfig.image` in `service.yaml`: `repository` is `FACTORY_MIRROR_IMAGE`, `digest` is the digest in `factory-release.yaml`. The host runs `<repository>@<digest>`, never a tag.
+- [ ] `update-bot/renovate.json` as the client's own Renovate config (or merged into it). It opens a pull request when our `stable` tag moves; a person of the client merges it. Nothing merges alone.
+- [ ] Packs pinned in `.factory/factory.yaml` as `ref: <commit>  # stable`.
+
+## 3. The release step
+
+- [ ] `ci/release-mark.yml` committed as `.github/workflows/release-mark.yml` and `ci/release-mark.mjs` as `.github/release-mark/release-mark.mjs`, by a person (the factory never writes under `.github/`).
+- [ ] A GitHub App of the client's own, `release-mark`, installed on the tracker repo only, with one permission: Issues, read and write. Never the factory's App.
+- [ ] An environment `release-mark` whose deployment branches are the default branch only, holding the App's private key as the secret `RELEASE_MARK_APP_KEY`.
+- [ ] Repository variables: `FACTORY_APP`, `FACTORY_APP_ROOT` (`.` for the whole repo), `FACTORY_TAG_PREFIX`, `FACTORY_TRACKER_REPO` (`owner/name`), `FACTORY_KEY_PREFIX` (`GH` by default), `FACTORY_PRODUCTION_ENVIRONMENT` (`production` when unset), `RELEASE_MARK_APP_ID`.
+- [ ] Versions are git tags `<FACTORY_TAG_PREFIX>X.Y.Z` on the deployed commit.
+- [ ] The production deploy job declares `environment: <FACTORY_PRODUCTION_ENVIRONMENT>`, or calls `release-mark.yml` as a job with the deployed commit.
+
+## 4. The licence check
+
+- [ ] Where the client has no licence check of its own: `ci/licence-check.yml`, `ci/licence-check.mjs` and `ci/licence-policy.yml` committed under `.github/`, and the status name `licence-check` listed in `mergeTiers.*.require`. Where it has one (dependency review, FOSSA), that check's name instead.
+- [ ] Counsel has read the licence policy before it is used (K1).
+
+## 5. The compliance sheet
+
+- [ ] `compliance/sheet.md` filled for this deployment and committed as `.factory/sheet.md` (or under `.github/`, spike CS-1). Not used before counsel has read it (K1).

@@ -6,8 +6,9 @@
 # Writes <state>/detect.txt (state: $ASF_ONBOARD_STATE, default $TMPDIR/asf-onboard, always
 # outside the checkout) and prints it. One fact per line, tab-separated:
 #   files <n> | language <name> | tool <name> | command <kind> <command> |
-#   ambiguous <kind> <command> | <command> ... | ci <path> | devenv <path> | generated <path> |
-#   subapp <dir> | agents-md <path> | note <text>
+#   ambiguous <kind> <command> | <command> ... | smoke <command> | ci <path> | devenv <path> |
+#   generated <path> | subapp <dir> | agents-md <path> | note <text>
+# `smoke` is the repository's own boot check (a `smoke` script or Makefile target), if it has one.
 # Commands are fixed templates chosen by the files present; no text from a manifest is copied
 # into a command.
 set -euo pipefail
@@ -132,6 +133,7 @@ if has package.json; then
   elif [[ -n ${scripts[format]:-} ]]; then
     candidate format "$pm run format"
   fi
+  [[ -n ${scripts[smoke]:-} ]] && candidate smoke "$pm run smoke"
   if [[ -n ${scripts[start]:-} ]]; then
     candidate run "$pm run start"
   elif [[ -n ${scripts[dev]:-} ]]; then
@@ -218,7 +220,7 @@ fi
 for mk in GNUmakefile makefile Makefile; do
   has "$mk" || continue
   fact tool make
-  for target in build test check lint format; do
+  for target in build test check lint format smoke; do
     grep -qE "^${target}[[:space:]]*:([^=]|$)" -- "$mk" 2>/dev/null || continue
     case $target in
       check) candidate test "make check" ;;
@@ -233,6 +235,11 @@ for kind in install build test lint format run; do
   fact command "$kind" "${first[$kind]}"
   [[ -n ${others[$kind]:-} ]] && fact ambiguous "$kind" "${first[$kind]} | ${others[$kind]}"
 done
+# The smoke boot is not a report command (the report's command kinds are fixed); baseline runs it once.
+if [[ -n ${first[smoke]:-} ]]; then
+  fact smoke "${first[smoke]}"
+  [[ -n ${others[smoke]:-} ]] && fact ambiguous smoke "${first[smoke]} | ${others[smoke]}"
+fi
 
 # ---- CI, dev environment, generated folders, sub-apps, AGENTS.md ----
 declare -A subapps=() generated=()
@@ -292,7 +299,7 @@ done < <(sorted_keys "${!subapps[@]}")
   printf 'files\t%s\n' "${#paths[@]}"
   # Grouped by kind of fact, each group in the order found, so one tree always prints one file.
   [[ ${#facts[@]} -eq 0 ]] || printf '%s\n' "${facts[@]}" | awk -F'\t' '
-    BEGIN { n = split("language tool command ambiguous ci devenv generated subapp agents-md note", o, " ");
+    BEGIN { n = split("language tool command ambiguous smoke ci devenv generated subapp agents-md note", o, " ");
             for (i = 1; i <= n; i++) rank[o[i]] = i }
     !seen[$0]++ { printf "%02d\t%06d\t%s\n", rank[$1], NR, $0 }' |
     sort -t$'\t' -k1,1n -k2,2n | cut -f3-

@@ -96,7 +96,11 @@ describe('inv-79: two apps, two credentials, two canaries (NodeProxy)', () => {
 
   it("each run's canary reaches only its own host, method and path; the other app's host is refused", async () => {
     up.http.seen.length = 0;
-    const okA = await read(a, HOST_A, { method: 'GET', path: '/v1/charges/1', headers: { authorization: 'sandbox-own' } });
+    const okA = await read(a, HOST_A, {
+      method: 'GET',
+      path: '/v1/charges/1',
+      headers: { authorization: 'sandbox-own' },
+    });
     const okB = await read(b, HOST_B, { method: 'POST', path: '/v3/batch/x', body: '{}' });
     expect(okA.status).toBe(200);
     expect(okB.status).toBe(200);

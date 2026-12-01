@@ -46,7 +46,9 @@ export function ageHours(at: Date | null, now: Date): number | null {
 export function dumpDue(at: string, lastDumpAt: Date | null, now: Date): boolean {
   const m = /^([01][0-9]|2[0-3]):([0-5][0-9])$/.exec(at);
   if (!m) return false;
-  const slot = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate(), Number(m[1]), Number(m[2])));
+  const slot = new Date(
+    Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate(), Number(m[1]), Number(m[2])),
+  );
   if (slot.getTime() > now.getTime()) slot.setUTCDate(slot.getUTCDate() - 1);
   return lastDumpAt === null || lastDumpAt.getTime() < slot.getTime();
 }

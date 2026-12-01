@@ -89,7 +89,8 @@ export async function readCredentialFile(file: string): Promise<string> {
     buf = await readPrivateFileChecked(file, { maxBytes: CREDENTIAL_FILE_MAX_BYTES });
   } catch (err) {
     const p = err instanceof PrivateFileError ? err.problem : 'unreadable';
-    const rule = p === 'mode' || p === 'owner' || p === 'folder' ? CREDENTIAL_RULES.fileMode : CREDENTIAL_RULES.unreadable;
+    const rule =
+      p === 'mode' || p === 'owner' || p === 'folder' ? CREDENTIAL_RULES.fileMode : CREDENTIAL_RULES.unreadable;
     throw new CredentialRefused(rule, '');
   }
   const value = buf.toString('utf8').replace(/\r?\n$/, '');

@@ -2,7 +2,7 @@
 // request ahead-v08-ops 5). Real ones spawn `psql`, `pg_dump`, `pg_restore` and `age` from the
 // service image (the Dockerfile installs the client of the server's major and `age`); tests pass
 // fakes. Nothing here writes a file: the clear dump flows from `pg_dump` into `age` on a pipe, and
-// the identity reaches `age -d` on a pipe (fd 3), never a path on disk.
+// the identity reaches `age -d` on a pipe, never a path on disk.
 //
 // Connection: the URL's login role (the database owner in compose.yaml), not the store's
 // `asf_service` role, so the dump holds every table. A password in the URL goes to the children
@@ -69,7 +69,7 @@ export interface PgCliToolsOptions {
   /** Default `asf_restore_check`. */
   scratch?: string;
   /** Default: `PATH` lookup in the image. */
-  bin?: { psql?: string; pgDump?: string; pgRestore?: string; age?: string };
+  bin?: { psql?: string; pgDump?: string; pgRestore?: string; age?: string; bash?: string };
 }
 
 interface Conn {
@@ -130,7 +130,7 @@ function quiet(p: ChildProcess): void {
 export function pgCliTools(o: PgCliToolsOptions): DbTools {
   const scratch = o.scratch ?? RESTORE_SCRATCH_DB;
   if (!DB_NAME_RE.test(scratch)) throw new DbToolError('scratch');
-  const bin = { psql: 'psql', pgDump: 'pg_dump', pgRestore: 'pg_restore', age: 'age', ...o.bin };
+  const bin = { psql: 'psql', pgDump: 'pg_dump', pgRestore: 'pg_restore', age: 'age', bash: 'bash', ...o.bin };
   const main = connOf(o.url);
   const scratchConn = connOf(o.url, scratch);
 
@@ -232,10 +232,14 @@ export function pgCliTools(o: PgCliToolsOptions): DbTools {
         ['--format=custom', '--no-owner', `--snapshot=${snapshotId}`, `--dbname=${main.conn}`],
         { env: main.env, stdio: ['ignore', 'pipe', 'pipe'] },
       );
-      const age = spawn(bin.age, recipients.flatMap((r) => ['-r', r]), {
-        env: { PATH: main.env.PATH, LC_ALL: 'C' },
-        stdio: ['pipe', 'pipe', 'pipe'],
-      });
+      const age = spawn(
+        bin.age,
+        recipients.flatMap((r) => ['-r', r]),
+        {
+          env: { PATH: main.env.PATH, LC_ALL: 'C' },
+          stdio: ['pipe', 'pipe', 'pipe'],
+        },
+      );
       quiet(dump);
       quiet(age);
       if (dump.stdout && age.stdin) dump.stdout.pipe(age.stdin);
@@ -257,7 +261,9 @@ export function pgCliTools(o: PgCliToolsOptions): DbTools {
     async restoreScratch(encrypted, identity) {
       await dropScratch();
       await psql(main, `CREATE DATABASE "${scratch}";\n`, 'scratch');
-      const age = spawn(bin.age, ['-d', '-i', '/dev/fd/3'], {
+      // Node's extra stdio is a socket, which `age` cannot open as `/dev/fd/3`; bash's process
+      // substitution turns it into a pipe (`/dev/fd/63`). Still no file: the key is only in memory.
+      const age = spawn(bin.bash, ['-c', 'exec "$0" -d -i <(exec cat <&3) 3<&-', bin.age], {
         env: { PATH: main.env.PATH, LC_ALL: 'C' },
         stdio: ['pipe', 'pipe', 'pipe', 'pipe'],
       });
