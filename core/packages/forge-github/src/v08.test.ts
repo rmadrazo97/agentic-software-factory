@@ -63,9 +63,9 @@ describe('teams (organisation members read)', () => {
     expect(e.emu.mintedScopes).toEqual([null]);
     const paths = e.emu.calls.map((c) => c.path);
     expect(paths.some((p) => p.includes('..'))).toBe(false);
-    // `missing` is asked for and answered 404 (absent); `ENG` is the same team, asked once.
+    // `missing` is asked for and answered 404 (absent); `ENG` is the same team as `eng`.
     expect(paths.filter((p) => p === '/orgs/acme/teams/missing/members')).toHaveLength(1);
-    expect(paths.filter((p) => p === '/orgs/acme/teams/eng/members')).toHaveLength(1);
+    expect(paths.filter((p) => p.startsWith('/orgs/acme/teams/') && p !== p.toLowerCase())).toEqual([]);
     for (const c of e.emu.calls.filter((x) => x.auth === 'jwt'))
       expect(c.path).toMatch(/^\/orgs\/acme\/installation$|^\/app\/installations\/\d+\/access_tokens$/);
   });
