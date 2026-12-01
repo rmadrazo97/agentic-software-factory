@@ -27,7 +27,8 @@ export type HarnessLaunchErrorCode =
   | 'bad-turns'
   | 'bad-schema'
   | 'bad-kind'
-  | 'bad-text';
+  | 'bad-text'
+  | 'bad-raise';
 
 /** `launch` was given input it will not turn into an argv (a caller bug; the step does not run). */
 export class HarnessLaunchError extends Error {

@@ -1,7 +1,13 @@
 // Plain-text views of v0.4's observation outputs: the weekly digest (plan-v0.4 §3.2) and the
 // export line of `status` (3.1 step 8). The digest holds fixed fields only (no title, no person),
 // but every string is still cleaned before it reaches the terminal.
-import { type ActionOutput, DIGEST_FOOTER, HEARTBEAT_NUMBERS, type HeartbeatRow } from '@asf/api';
+import {
+  type ActionOutput,
+  DIGEST_FOOTER,
+  HEARTBEAT_NUMBERS,
+  type HeartbeatRow,
+  PERSON_CLOSE_REASONS,
+} from '@asf/api';
 import { formatAge, line } from './render.js';
 
 type DigestOutput = ActionOutput<'digest'>;
@@ -29,10 +35,36 @@ function plural(n: number, one: string, many = `${one}s`): string {
   return `${n} ${n === 1 ? one : many}`;
 }
 
+type RaisedRow = NonNullable<DigestOutput['raised']>[number];
+
+/** v0.5: one agent's requests in the window. Counts only; a private raise is never listed. */
+function raisedLine(r: RaisedRow, width: number): string {
+  const closed = PERSON_CLOSE_REASONS.filter((c) => r.closed[c] > 0)
+    .map((c) => `${c} ${r.closed[c]}`)
+    .join(', ');
+  return [
+    `  ${line(r.raisedBy).padEnd(width)}  raised ${r.raised}${r.private ? ` (${r.private} private)` : ''}`,
+    `accepted ${r.accepted}`,
+    `closed ${closed || '0'}`,
+    `expired ${r.expired}`,
+    `undecided ${r.undecided}`,
+  ].join(' · ');
+}
+
+/** v0.5 3.6: the auto-merge report block (report only: nothing merged by it). */
+function autoMergeLines(a: NonNullable<DigestOutput['autoMerge']>): string[] {
+  const out = [
+    `Would auto-merge (report only; every change merged on your approval): ${a.would} of ${a.total}`,
+    `  later changed: ${a.laterChanged} (changes requested, a fix step or a revert after "would")`,
+  ];
+  if (a.byBlocker.length > 0) out.push(`  blockers: ${a.byBlocker.map((b) => `${b.blocker} ${b.count}`).join(', ')}`);
+  return out;
+}
+
 /**
  * The digest as the CLI prints it: the window, the heartbeat block (every number with its count),
- * "Needs you" (three rows at most, then a count), limit failures, refusals by check, `unverified`
- * as a count, the export backlog when it is not zero, and delivery's footer, always.
+ * "Needs you" (three rows at most, then a count), limit failures, refusals by check, agent requests
+ * per agent and the auto-merge report (v0.5), `unverified` as a count, the export backlog when it is not zero, and delivery's footer, always.
  */
 export function renderDigest(d: DigestOutput): string {
   const w = d.window;
@@ -75,6 +107,14 @@ export function renderDigest(d: DigestOutput): string {
     const width = Math.max(...d.refusals.map((r) => r.check.length));
     for (const r of d.refusals) out.push(`  ${r.check.padEnd(width)}  ${r.count}`);
   }
+
+  // v0.5: agent requests per agent, and the auto-merge report. Absent from an older service.
+  if (d.raised && d.raised.length > 0) {
+    out.push('', 'Agent requests');
+    const width = Math.max(...d.raised.map((r) => line(r.raisedBy).length));
+    for (const r of d.raised) out.push(raisedLine(r, width));
+  }
+  if (d.autoMerge) out.push('', ...autoMergeLines(d.autoMerge));
 
   out.push('');
   out.push(`unverified: ${d.unverified}`);

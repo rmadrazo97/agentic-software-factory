@@ -1,3 +1,4 @@
+export { joinReports, reportAutoMerge } from './automerge.js';
 export {
   type CiCheckInput,
   type CiCheckRun,

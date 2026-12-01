@@ -6,7 +6,9 @@ import {
   CLAUDE_PERMISSION_PROMPTS,
   CLAUDE_STEP_TOOLS,
   HARNESS_FILES,
+  isRaiseStepKind,
   MCP_SERVER_NAME,
+  RAISE_TOOL_ID,
   STEP_KINDS,
   type StepKind,
 } from './constants.js';
@@ -59,6 +61,22 @@ function mcpConfig(kind: StepKind, mcp: LaunchInput['mcp']): string {
   });
 }
 
+/**
+ * `--allowedTools` of the step (null: the flag is left out). v0.5 §3.1 step 1: `raise: true` adds
+ * `RAISE_TOOL_ID` once, for `build` and `fix` only; any other kind, or a non-boolean value, is a
+ * caller's bug and the step does not run. Nothing else changes: `--tools` lists built-in tools
+ * only, and the `factory` MCP server in the config already serves the tool to the run token.
+ */
+function allowedTools(kind: StepKind, raise: unknown): readonly string[] | null {
+  const base = CLAUDE_STEP_TOOLS[kind].allowedTools;
+  if (raise === undefined || raise === false) return base;
+  if (raise !== true) throw new HarnessLaunchError('bad-raise', 'raise must be a boolean');
+  if (!isRaiseStepKind(kind) || base === null) {
+    throw new HarnessLaunchError('bad-raise', `${kind} cannot carry the raise tool`);
+  }
+  return base.includes(RAISE_TOOL_ID) ? base : [...base, RAISE_TOOL_ID];
+}
+
 function schemaArg(schema: unknown): string {
   if (schema === null || typeof schema !== 'object' || Array.isArray(schema)) {
     throw new HarnessLaunchError('bad-schema', 'output schema must be a JSON object');
@@ -70,6 +88,7 @@ function schemaArg(schema: unknown): string {
 export function buildArgv(opts: ResolvedOptions, i: LaunchInput): string[] {
   const kind = kindOf(i.kind);
   const t = CLAUDE_STEP_TOOLS[kind];
+  const allowed = allowedTools(kind, i.raise);
   if (typeof i.modelId !== 'string' || !MODEL_ID_RE.test(i.modelId)) {
     throw new HarnessLaunchError('bad-model', 'model ID has unexpected characters');
   }
@@ -99,7 +118,7 @@ export function buildArgv(opts: ResolvedOptions, i: LaunchInput): string[] {
     schemaArg(i.outputSchema),
     '--tools',
     t.tools.join(','),
-    ...(t.allowedTools ? ['--allowedTools', t.allowedTools.join(',')] : []),
+    ...(allowed ? ['--allowedTools', allowed.join(',')] : []),
   ];
 }
 

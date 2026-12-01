@@ -166,10 +166,34 @@ export interface BranchRuleLike {
 export type BypassView = 'always' | 'pull_requests_only' | 'never' | 'exempt' | undefined;
 
 /**
+ * v0.5 §5: the status checks the `required_status_checks` rules require, by context name, sorted
+ * and once each (several rulesets: the union). A check bound to one App (`integration_id`) is still
+ * required by that name. Any such rule GitHub does not spell out in full (no parameters, a list
+ * that is not one, an entry without a non-blank `context`) is unreadable, and one unreadable rule
+ * makes the whole answer `null` ("the forge does not say"): a partial list could hide a check that
+ * is in fact required, or name one that is not. Only required checks count, whoever may bypass them:
+ * the owner on the bypass list may merge over red, and number 8 counts that trip (plan 3.4).
+ */
+export function requiredChecksOf(rules: BranchRuleLike[]): string[] | null {
+  const names = new Set<string>();
+  for (const r of rules) {
+    if (r.type !== 'required_status_checks') continue;
+    const list = r.parameters?.required_status_checks;
+    if (!Array.isArray(list)) return null;
+    for (const c of list as unknown[]) {
+      const context = typeof c === 'object' && c !== null ? (c as { context?: unknown }).context : undefined;
+      if (typeof context !== 'string' || context.trim().length === 0) return null;
+      names.add(context);
+    }
+  }
+  return [...names].sort();
+}
+
+/**
  * Rules from `GET /repos/{o}/{r}/rules/branches/{branch}` (every active ruleset, org ones too),
  * plus each pull-request ruleset's `current_user_can_bypass` as the App sees it. Several
  * pull-request rules: the strongest count wins. Any bypass, or an unknown answer, is reported
- * (`true` / `null`): the CI credential check refuses both.
+ * (`true` / `null`): the CI credential check refuses both. `requiredChecks`: `requiredChecksOf`.
  */
 export function mapBranchRules(rules: BranchRuleLike[], bypass: Map<number, BypassView>): BranchRules {
   const pr = rules.filter((r) => r.type === 'pull_request');
@@ -189,7 +213,11 @@ export function mapBranchRules(rules: BranchRuleLike[], bypass: Map<number, Bypa
       appCanBypass = true;
     }
   }
-  // v0.5 §5 (V5-0 placeholder): the required status checks are not read yet, so the forge "does
-  // not say" (null: the onboarding gap reads "check by hand"). V5-4 reads them from the rulesets.
-  return { requiresPR: pr.length > 0, approvals, codeOwnerReview, appCanBypass, requiredChecks: null };
+  return {
+    requiresPR: pr.length > 0,
+    approvals,
+    codeOwnerReview,
+    appCanBypass,
+    requiredChecks: requiredChecksOf(rules),
+  };
 }

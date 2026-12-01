@@ -8,9 +8,12 @@ import {
   DEFAULT_PERMISSION_MODE,
   DEFAULT_SETTINGS_MAY_LOAD_MID_RUN,
   GET_STEP_INPUT_TOOL_ID,
+  isRaiseStepKind,
   NEVER_PERMISSION_MODES,
   NEVER_TOOLS,
   parseClaudeVersion,
+  RAISE_STEP_KINDS,
+  RAISE_TOOL_ID,
   STEP_KINDS,
   stepMayWrite,
 } from './constants.js';
@@ -78,6 +81,11 @@ describe('tool constants of §6', () => {
     expect([...NEVER_PERMISSION_MODES].sort()).toEqual(['auto', 'bypassPermissions', 'default', 'manual', 'plan']);
     expect(DEFAULT_AUTOUPDATE_ENV).toEqual({ DISABLE_AUTOUPDATER: '1' });
     expect(GET_STEP_INPUT_TOOL_ID).toBe('mcp__factory__get_step_input');
+    // v0.5 §3.1 step 1: added per launch, never in the step table.
+    expect(RAISE_TOOL_ID).toBe('mcp__factory__raise');
+    expect(RAISE_STEP_KINDS).toEqual(['build', 'fix']);
+    expect(STEP_KINDS.filter(isRaiseStepKind)).toEqual(['build', 'fix']);
+    for (const kind of STEP_KINDS) expect(CLAUDE_STEP_TOOLS[kind].allowedTools ?? []).not.toContain(RAISE_TOOL_ID);
     expect(CLAUDE_CLEAR_LIST).toEqual(
       expect.arrayContaining(['ANTHROPIC_API_KEY', 'ANTHROPIC_BASE_URL', 'CLAUDE_CODE_OAUTH_TOKEN']),
     );

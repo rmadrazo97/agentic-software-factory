@@ -5,6 +5,8 @@
 //   run token on `/mcp`     get_step_input only (its step's input)
 //   owner on `/mcp`         every action tool and the `accept` hand-over
 //   owner on `/session`     the read-only action tools only (`MCP_SESSION_ACTION_NAMES`)
+// v0.5 §3.1: a run token on `/mcp` also sees `raise` when the door has a raise sink and its step
+// is a running `build` or `fix` step (`raise.ts`). Never an owner, never `/session`.
 import {
   ACCEPT_HANDOVER_TOOL,
   ACTIONS,
@@ -13,10 +15,13 @@ import {
   MCP_ACTION_NAMES,
   MCP_SESSION_ACTION_NAMES,
   type McpActionName,
+  RAISE_TOOL,
+  RaiseInputSchema,
 } from '@asf/api';
 import { z } from 'zod';
 import type { Principal } from './authorize.js';
 import type { McpEndpoint } from './http-guard.js';
+import { RAISE_DESCRIPTION } from './raise.js';
 
 /** A JSON Schema object as an MCP tool lists it (`type: 'object'` at the root). */
 export type ToolInputSchema = { type: 'object'; [k: string]: unknown };
@@ -30,7 +35,8 @@ export interface ToolAnnotations {
 
 export type DoorTool =
   | { kind: 'action'; name: string; action: McpActionName; description: string; inputSchema: ToolInputSchema }
-  | { kind: 'handover'; name: typeof ACCEPT_HANDOVER_TOOL; description: string; inputSchema: ToolInputSchema };
+  | { kind: 'handover'; name: typeof ACCEPT_HANDOVER_TOOL; description: string; inputSchema: ToolInputSchema }
+  | { kind: 'raise'; name: typeof RAISE_TOOL; description: string; inputSchema: ToolInputSchema };
 
 /**
  * The JSON Schema of a Zod input, as listed: the catalogue's schema converted whole. MCP wants an
@@ -67,8 +73,16 @@ const HANDOVER_TOOL: DoorTool = {
   inputSchema: toolInputJsonSchema(AcceptHandoverInputSchema),
 };
 
+/** v0.5: the `raise` tool, listed to a run token whose step may raise (`runMayRaise`). */
+export const RAISE_DOOR_TOOL: DoorTool = {
+  kind: 'raise',
+  name: RAISE_TOOL,
+  description: RAISE_DESCRIPTION,
+  inputSchema: toolInputJsonSchema(RaiseInputSchema),
+};
+
 export function annotationsOf(t: DoorTool): ToolAnnotations {
-  const mutates = t.kind === 'action' && ACTIONS[t.action].mutates;
+  const mutates = t.kind === 'raise' || (t.kind === 'action' && ACTIONS[t.action].mutates);
   return {
     readOnlyHint: !mutates,
     destructiveHint: t.kind === 'action' && t.action === 'kill',
@@ -77,9 +91,20 @@ export function annotationsOf(t: DoorTool): ToolAnnotations {
   };
 }
 
-/** The tools `principal` may see and call on `endpoint`; with no invoker, no action tool. */
-export function toolsFor(principal: Principal, endpoint: McpEndpoint, invoke: ActionInvoker | null): DoorTool[] {
-  if (principal.kind === 'run') return endpoint === 'mcp' ? [actionTool('getStepInput')] : [];
+/**
+ * The tools `principal` may see and call on `endpoint`; with no invoker, no action tool. `mayRaise`
+ * (a run token whose step may raise, with a sink wired) adds `raise` for a run token on `/mcp` only.
+ */
+export function toolsFor(
+  principal: Principal,
+  endpoint: McpEndpoint,
+  invoke: ActionInvoker | null,
+  mayRaise = false,
+): DoorTool[] {
+  if (principal.kind === 'run') {
+    if (endpoint !== 'mcp') return [];
+    return mayRaise ? [actionTool('getStepInput'), RAISE_DOOR_TOOL] : [actionTool('getStepInput')];
+  }
   if (!invoke) return [];
   if (endpoint === 'session') return MCP_SESSION_ACTION_NAMES.map(actionTool);
   return [...MCP_ACTION_NAMES.map(actionTool), HANDOVER_TOOL];

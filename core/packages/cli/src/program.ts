@@ -11,6 +11,7 @@ import {
   ShaSchema,
   type V03ActionErrorRule,
   type V04ActionErrorRule,
+  type V05ActionErrorRule,
   WorkItemKeySchema,
 } from '@asf/api';
 import { Command, CommanderError, InvalidArgumentError } from 'commander';
@@ -18,6 +19,7 @@ import { ZodError } from 'zod';
 import { acceptCommand, assertTypedKeyPossible, requestCommand } from './commands/accept.js';
 import { answerCommand, RECOMMENDED_FLAG } from './commands/answer.js';
 import {
+  closeCommand,
   configCommand,
   killCommand,
   needsYouCommand,
@@ -58,7 +60,7 @@ export const CLI_COMMAND_OF: Readonly<Record<ActionName, string>> = {
   takeover: 'start',
   // v0.4 §3.2: the weekly digest (`claimPost` is the Slack door's; the CLI never sends it).
   digest: 'digest',
-  // v0.5 §3.3: close an undecided agent-raised item with a reason (V5-0 thin command; V5-5 owns it).
+  // v0.5 3.3: close an undecided agent-raised item with a reason (blocks its key).
   close: 'close',
 };
 
@@ -67,12 +69,13 @@ function parseKey(v: string): string {
   return v;
 }
 
-/** `--reviewed`: a full commit SHA (v0.2 §3.6 step 5). An abbreviation could name another commit. */
+/** `close --reason`: a person's reason only (`expired` is the daily tick's, v0.5 3.3). */
 function parseCloseReason(v: string): PersonCloseReason {
   if ((PERSON_CLOSE_REASONS as readonly string[]).includes(v)) return v as PersonCloseReason;
   throw new InvalidArgumentError(`one of ${PERSON_CLOSE_REASONS.join(', ')}`);
 }
 
+/** `--reviewed`: a full commit SHA (v0.2 §3.6 step 5). An abbreviation could name another commit. */
 function parseCommit(v: string): string {
   const sha = v.trim().toLowerCase();
   if (!ShaSchema.safeParse(sha).success) throw new InvalidArgumentError('a full commit SHA (40 hex characters)');
@@ -111,6 +114,12 @@ const V04_HINTS: Readonly<Record<V04ActionErrorRule, string>> = {
   'bad-week': 'that year has no such ISO week (W53 exists only in some years)',
 };
 
+/** What to do next after a v0.5 `close` refusal (`V05_ACTION_ERRORS`). */
+const V05_HINTS: Readonly<Record<V05ActionErrorRule, string>> = {
+  'not-agent-raised': 'only an agent-raised item can be closed; to stop your own item: factory kill <key>',
+  'already-decided': 'that item is already accepted, closed or expired: factory status <key>',
+};
+
 /** What to do next after a v0.2 refusal rule (§3.5); the service's message says what was found. */
 const REFUSAL_HINTS: Readonly<Record<string, string>> = {
   [SESSION_HEAD_REFUSAL_RULES['forbidden-path']]: `the session diff touches a guardrail path: ${SESSION_HEAD_FIX}`,
@@ -120,6 +129,7 @@ const REFUSAL_HINTS: Readonly<Record<string, string>> = {
   [NO_ACCEPTED_BRIEF_RULE]: 'this item has no accepted brief and earlier run to hand over: request it again',
   ...V03_HINTS,
   ...V04_HINTS,
+  ...V05_HINTS,
 };
 
 function report(deps: CliDeps, e: unknown, url: string | null): ExitCode {
@@ -276,15 +286,15 @@ export function buildProgram(deps: CliDeps, setResult: (code: ExitCode) => void)
 
   program
     .command('close')
-    .description('Close an undecided agent-raised item; its key is blocked (later: 14 days, the others: 90)')
+    .description(
+      'Close an undecided agent-raised item; the agent cannot raise it again for a while (later: 14 days, the others: 90)',
+    )
     .argument('<key>', 'the item key', parseKey)
     .requiredOption('--reason <reason>', `one of ${PERSON_CLOSE_REASONS.join(', ')}`, parseCloseReason)
     .action(
-      run(async (key: string, o: { reason: PersonCloseReason }) => {
-        const r = await (await api()).client.close({ key, reason: o.reason });
-        deps.io.out(`${r.key}: ${r.state} (${r.reason}).`);
-        return EXIT.ok;
-      }),
+      run(async (key: string, o: { reason: PersonCloseReason }) =>
+        closeCommand(deps, (await api()).client, key, o),
+      ),
     );
 
   program

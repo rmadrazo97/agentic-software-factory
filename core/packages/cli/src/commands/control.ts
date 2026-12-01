@@ -1,5 +1,5 @@
-// Run-level and factory-level controls (plan §10, invariant 16), `retry`, `needs-you`, `config`.
-import type { ApiClient } from '@asf/api';
+// Run-level and factory-level controls (plan §10, invariant 16), `retry`, `close`, `needs-you`, `config`.
+import { type ApiClient, KEY_BLOCK_DAYS, type PersonCloseReason } from '@asf/api';
 import type { CliDeps } from '../deps.js';
 import { CliError, EXIT, type ExitCode } from '../errors.js';
 import { renderConfig, renderNeedsYou } from '../render.js';
@@ -35,6 +35,23 @@ export async function resumeCommand(deps: CliDeps, client: ApiClient): Promise<E
 export async function retryCommand(deps: CliDeps, client: ApiClient, key: string): Promise<ExitCode> {
   const r = await client.retry({ key });
   deps.io.out(`${r.key}: new run ${r.runId} is ${r.state}, from the same accepted brief and limits.`);
+  return EXIT.ok;
+}
+
+/**
+ * v0.5 3.3: closes an undecided agent-raised item. The answer names the reason and how long the
+ * item's dedupe key stays blocked; never the raised title, text or key (inv-41).
+ */
+export async function closeCommand(
+  deps: CliDeps,
+  client: ApiClient,
+  key: string,
+  o: { reason: PersonCloseReason },
+): Promise<ExitCode> {
+  const r = await client.close({ key, reason: o.reason });
+  deps.io.out(
+    `${r.key}: ${r.state} (${r.reason}). The agent cannot raise the same finding again for ${KEY_BLOCK_DAYS[r.reason]} days.`,
+  );
   return EXIT.ok;
 }
 

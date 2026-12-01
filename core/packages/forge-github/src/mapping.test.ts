@@ -1,6 +1,14 @@
 // Pure mappings, on response shapes copied from GitHub's REST documentation.
 import { describe, expect, it } from 'vitest';
-import { checkRunStatus, commitStatusState, mapBranchRules, mapPull, mapReview, mergeChecks } from './mapping.js';
+import {
+  checkRunStatus,
+  commitStatusState,
+  mapBranchRules,
+  mapPull,
+  mapReview,
+  mergeChecks,
+  requiredChecksOf,
+} from './mapping.js';
 import { isFactoryBranch, isSha, isTreePath, isValidBranchName } from './names.js';
 
 describe('checks', () => {
@@ -126,7 +134,7 @@ describe('branch rules', () => {
       approvals: 1,
       codeOwnerReview: true,
       appCanBypass: false,
-      requiredChecks: null,
+      requiredChecks: [],
     });
     expect(mapBranchRules(rules, new Map([[42, 'pull_requests_only']])).appCanBypass).toBe(true);
     expect(mapBranchRules(rules, new Map([[42, 'always']])).appCanBypass).toBe(true);
@@ -153,7 +161,7 @@ describe('branch rules', () => {
       approvals: 2,
       codeOwnerReview: true,
       appCanBypass: true,
-      requiredChecks: null,
+      requiredChecks: [],
     });
     expect(mapBranchRules([...rules, org], new Map([[42, 'always']])).appCanBypass).toBe(true);
   });
@@ -164,7 +172,77 @@ describe('branch rules', () => {
       approvals: 0,
       codeOwnerReview: false,
       appCanBypass: false,
-      requiredChecks: null,
+      requiredChecks: [],
+    });
+  });
+});
+
+describe('required status checks (v0.5 §5)', () => {
+  // A `required_status_checks` rule as `GET /rules/branches/{branch}` documents it.
+  const checks = (ruleset_id: number, list: unknown) => ({
+    type: 'required_status_checks',
+    ruleset_source_type: 'Repository',
+    ruleset_source: 'o/r',
+    ruleset_id,
+    parameters: { strict_required_status_checks_policy: false, required_status_checks: list },
+  });
+  const pr = { type: 'pull_request', ruleset_id: 42, parameters: { required_approving_review_count: 1 } };
+
+  it('reads the context names beside the pull-request rule', () => {
+    const rules = [pr, checks(42, [{ context: 'code-health' }, { context: 'diff-coverage', integration_id: 15368 }])];
+    expect(mapBranchRules(rules, new Map([[42, 'never']]))).toEqual({
+      requiresPR: true,
+      approvals: 1,
+      codeOwnerReview: false,
+      appCanBypass: false,
+      requiredChecks: ['code-health', 'diff-coverage'],
+    });
+  });
+
+  it('several rulesets: the union, sorted, each name once', () => {
+    const rules = [
+      checks(42, [{ context: 'test' }, { context: 'code-health' }]),
+      checks(7, [{ context: 'code-health', integration_id: 1 }, { context: 'build' }]),
+    ];
+    expect(requiredChecksOf(rules)).toEqual(['build', 'code-health', 'test']);
+  });
+
+  it('no such rule, or an empty list: none required (never null)', () => {
+    expect(requiredChecksOf([pr, { type: 'deletion', ruleset_id: 42 }])).toEqual([]);
+    expect(requiredChecksOf([checks(42, [])])).toEqual([]);
+    expect(requiredChecksOf([])).toEqual([]);
+  });
+
+  it('a rule GitHub does not spell out is unreadable: the forge does not say (null), never a partial list', () => {
+    const good = checks(42, [{ context: 'code-health' }]);
+    const unreadable = [
+      { type: 'required_status_checks', ruleset_id: 7 },
+      { type: 'required_status_checks', ruleset_id: 7, parameters: {} },
+      checks(7, 'code-health'),
+      checks(7, [{ context: 'diff-coverage' }, null]),
+      checks(7, ['diff-coverage']),
+      checks(7, [{ integration_id: 1 }]),
+      checks(7, [{ context: '' }]),
+      checks(7, [{ context: '  ' }]),
+      checks(7, [{ context: 42 }]),
+    ];
+    for (const bad of unreadable) {
+      expect(requiredChecksOf([good, bad])).toBeNull();
+      expect(requiredChecksOf([bad, good])).toBeNull();
+      // The rest of the rules are still read.
+      expect(mapBranchRules([pr, bad], new Map([[42, 'never']]))).toMatchObject({
+        requiresPR: true,
+        appCanBypass: false,
+        requiredChecks: null,
+      });
+    }
+  });
+
+  it('a required check counts whoever may bypass it', () => {
+    const rules = [pr, checks(42, [{ context: 'code-health' }])];
+    expect(mapBranchRules(rules, new Map([[42, 'always']]))).toMatchObject({
+      appCanBypass: true,
+      requiredChecks: ['code-health'],
     });
   });
 });

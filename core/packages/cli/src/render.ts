@@ -3,12 +3,17 @@
 // terminal control and invisible characters before it reaches the terminal.
 import {
   type ActionOutput,
+  type AutoMergeBlocker,
   acceptCommand,
   type BriefView,
   type ConfigView,
+  type EvidenceState,
   type ExportHealth,
+  type ItemOrigin,
   MAX_ATTEMPTS,
+  NEEDS_YOU_RAISED_MAX,
   type NeedsYouRow,
+  PERSON_CLOSE_REASONS,
   type RunLogEntryWire,
   type SessionInput,
   type SessionLaneCount,
@@ -101,6 +106,38 @@ export function renderAcceptedBrief(i: SessionInput): string {
   return out.join('\n');
 }
 
+/**
+ * v0.5 3.6: the auto-merge report of an item's run. '' before the tier was chosen (null) or from
+ * an older service (absent). Report only (inv-43): the change still merges on the owner's approval.
+ */
+export function renderAutoMerge(
+  would: boolean | null | undefined,
+  blockers: readonly AutoMergeBlocker[] | null | undefined,
+): string {
+  if (would === null || would === undefined) return '';
+  if (would) return 'would auto-merge: yes (report only: it merges on your approval)';
+  return `would auto-merge: no (${blockers?.length ? blockers.join(', ') : 'blockers not reported'})`;
+}
+
+/** v0.5 3.2: an agent item's evidence label; null is a check that has not run yet. */
+function evidenceText(e: EvidenceState | null | undefined): string {
+  return e === null || e === undefined ? 'not checked yet' : e;
+}
+
+/**
+ * v0.5: an agent-raised item's origin, evidence label and occurrences ('' for a person's item or
+ * an older service). Codes and counts only: never the raised title, text or dedupe key (inv-41).
+ */
+export function renderOrigin(i: {
+  origin?: ItemOrigin | undefined;
+  evidence?: EvidenceState | null | undefined;
+  occurrences?: number | undefined;
+}): string {
+  if (i.origin !== 'agent') return '';
+  const n = i.occurrences ?? 1;
+  return `raised by an agent   evidence: ${evidenceText(i.evidence)}   occurrences: ${n}`;
+}
+
 function check(name: string, c: { status: string; rule?: string | undefined }, extra = ''): string {
   return `${name.padEnd(12)} ${c.status}${c.rule ? ` (${c.rule})` : ''}${extra}`;
 }
@@ -143,8 +180,11 @@ export function renderFactoryStatus(s: FactoryStatus): string {
     for (const i of s.items) {
       const run = i.runState ? ` run ${i.runState}${i.waitKind ? ` (${i.waitKind})` : ''}` : '';
       const pr = i.prUrl ? `  ${line(i.prUrl)}` : '';
+      // v0.5: an agent item's label (evidence) and the run's auto-merge report, as codes.
+      const raised = i.origin === 'agent' ? ` [agent-raised, evidence ${evidenceText(i.evidence)}]` : '';
+      const would = i.wouldAutoMerge === true ? ' [would auto-merge]' : '';
       out.push(
-        `  ${i.key.padEnd(9)} ${line(i.app)}  ${i.state}${i.reason ? ` (${i.reason})` : ''}${run}${i.tier ? ` ${i.tier}` : ''}  ${line(i.title ?? '(triage running)')}${pr}`,
+        `  ${i.key.padEnd(9)} ${line(i.app)}  ${i.state}${i.reason ? ` (${i.reason})` : ''}${run}${i.tier ? ` ${i.tier}` : ''}${raised}${would}  ${line(i.title ?? '(triage running)')}${pr}`,
       );
     }
   }
@@ -158,6 +198,8 @@ export function renderItemHeader(s: ItemStatus, now: Date): string {
   out.push(
     `state: ${i.state}${i.reason ? ` (${i.reason})` : ''}${i.route ? `   route: ${i.route}` : ''}${i.parentKey ? `   from: ${i.parentKey}` : ''}`,
   );
+  const origin = renderOrigin(i);
+  if (origin) out.push(origin);
   if (s.run) {
     const r = s.run;
     out.push(
@@ -166,6 +208,9 @@ export function renderItemHeader(s: ItemStatus, now: Date): string {
     out.push(
       `branch: ${line(r.branch)}${r.prUrl ? `   pr: ${line(r.prUrl)}` : ''}${r.tier ? `   tier: ${r.tier}` : ''}`,
     );
+    // v0.5 3.6: the run's report; the item's copy when the run object does not carry one.
+    const would = renderAutoMerge(r.wouldAutoMerge ?? i.wouldAutoMerge, r.autoMergeBlockers ?? i.autoMergeBlockers);
+    if (would) out.push(would);
     // v0.2: where the run started and the commit it last published (the takeover opens only that one).
     const from = r.startFrom === 'session-head' ? 'your session pull request head' : r.startFrom;
     const head = r.headSha === undefined ? undefined : (r.headSha ?? 'none published yet');
@@ -222,9 +267,10 @@ export function renderSessionLane(l: SessionLaneCount): string {
 
 function needsYouRow(r: NeedsYouRow): string {
   switch (r.kind) {
-    // v0.5 (V5-0 thin line; V5-5 owns the wording): never a title or text, only codes and counts.
+    // v0.5: never a title or text, only the agent's name, codes and counts (inv-41). The person
+    // reads the brief on the accept screen, by choice.
     case 'raised':
-      return `  ${r.key.padEnd(9)} ${line(r.app)}  raised by ${line(r.raisedBy)}  [evidence checked, ${r.occurrences} occurrence${r.occurrences === 1 ? '' : 's'}]  factory status ${r.key}; factory close ${r.key} --reason <reason>`;
+      return `  ${r.key.padEnd(9)} ${line(r.app)}  raised by ${line(r.raisedBy)}  [evidence checked, ${r.occurrences} occurrence${r.occurrences === 1 ? '' : 's'}]  ${acceptCommand(r.key)} | factory close ${r.key} --reason <${PERSON_CLOSE_REASONS.join('|')}>`;
     case 'brief':
       return `  ${r.key.padEnd(9)} ${line(r.app)}  ${line(r.title)}  [${r.route}, ${r.acceptanceCount} criteria, ${r.questionCount} questions]  ${r.acceptable ? acceptCommand(r.key) : 'this service cannot accept its route'}`;
     case 'run-pr':
@@ -256,6 +302,7 @@ function needsYouRow(r: NeedsYouRow): string {
 const SECTIONS: { title: string; tierOrKind: (r: NeedsYouRow) => boolean }[] = [
   { title: 'Briefs to accept', tierOrKind: (r) => r.kind === 'brief' },
   { title: 'Questions to answer', tierOrKind: (r) => r.kind === 'question' },
+  { title: 'Agent-raised items to decide', tierOrKind: (r) => r.kind === 'raised' },
   { title: 'Run pull requests: full review', tierOrKind: (r) => r.kind === 'run-pr' && r.tier === 'full-review' },
   { title: 'Run pull requests: approve-merge', tierOrKind: (r) => r.kind === 'run-pr' && r.tier === 'approve-merge' },
   { title: 'Failed runs', tierOrKind: (r) => r.kind === 'failed-run' },
@@ -265,18 +312,45 @@ const SECTIONS: { title: string; tierOrKind: (r: NeedsYouRow) => boolean }[] = [
   { title: 'Your pushed branches with no pull request', tierOrKind: (r) => r.kind === 'session-branch' },
 ];
 
+/** The "(shown of total)" suffix of a capped section, or ''. */
+function moreOf(shown: number, total: number | undefined): string {
+  return total !== undefined && total > shown ? ` (${shown} of ${total})` : '';
+}
+
+/**
+ * v0.5: the agent-raised counts beside the rows: unverified, waiting for their check, private.
+ * Counts only: those items are never rows (3.2) and a private one is never listed.
+ */
+export function renderRaisedCounts(n: ActionOutput<'needsYou'>): string {
+  const parts = [
+    n.raisedUnverified ? `${n.raisedUnverified} unverified` : '',
+    n.raisedPending ? `${n.raisedPending} waiting for the evidence check` : '',
+    n.raisedPrivate ? `${n.raisedPrivate} private` : '',
+  ].filter(Boolean);
+  return parts.length ? `Agent-raised, not listed: ${parts.join(', ')}` : '';
+}
+
 export function renderNeedsYou(n: ActionOutput<'needsYou'>): string {
   const out: string[] = [];
-  if (n.rows.length === 0 && n.briefsTotal === 0) out.push('Nothing needs you.', '');
+  // At most NEEDS_YOU_RAISED_MAX raised rows, whatever the service sent (agent requests, "Routing" 2).
+  let raised = 0;
+  const rows = n.rows.filter((r) => r.kind !== 'raised' || ++raised <= NEEDS_YOU_RAISED_MAX);
+  const raisedCounts = renderRaisedCounts(n);
+  if (rows.length === 0 && n.briefsTotal === 0 && !n.raisedTotal) out.push('Nothing needs you.', '');
   for (const s of SECTIONS) {
-    const rows = n.rows.filter(s.tierOrKind);
+    const section = rows.filter(s.tierOrKind);
     const more =
-      s.title === 'Briefs to accept' && n.briefsTotal > rows.length ? ` (${rows.length} of ${n.briefsTotal})` : '';
-    if (rows.length === 0 && !more) continue;
+      s.title === 'Briefs to accept'
+        ? moreOf(section.length, n.briefsTotal)
+        : s.title === 'Agent-raised items to decide'
+          ? moreOf(section.length, n.raisedTotal)
+          : '';
+    if (section.length === 0 && !more) continue;
     out.push(`${s.title}${more}`);
-    for (const r of rows) out.push(needsYouRow(r));
+    for (const r of section) out.push(needsYouRow(r));
     out.push('');
   }
+  if (raisedCounts) out.push(raisedCounts, '');
   const lanes = n.sessionLane ?? [];
   if (lanes.length > 0) {
     out.push('Session lane');

@@ -939,7 +939,10 @@ export class GitHubEmulator {
     return [201, await this.pullJson(e, p)];
   }
 
-  /** GitHub's merge check under the rulesets on the base branch (pull_request rule). */
+  /**
+   * GitHub's merge check under the rulesets on the base branch: the pull_request rule, and (v0.5)
+   * the required_status_checks rule, whose every context must pass on the head.
+   */
   private async mergePull(e: ERepo, p: EPr, ctx: Ctx, actor: Actor, actorId: number): Promise<Reply> {
     if (p.state !== 'open') return [405, { message: 'Pull Request is not mergeable' }];
     const { head, baseTip } = await this.pullShas(e, p);
@@ -950,6 +953,17 @@ export class GitHubEmulator {
     const baseRef = `refs/heads/${p.base}`;
     for (const rs of e.rulesets.filter((x) => rulesetApplies(x, baseRef, e.defaultBranch))) {
       if (bypassFor(rs, actor) !== 'never') continue;
+      for (const rule of rs.rules.filter((r) => r.type === 'required_status_checks')) {
+        const required = rule.parameters?.required_status_checks;
+        for (const c of Array.isArray(required) ? (required as { context?: unknown }[]) : []) {
+          if (!this.requiredCheckPasses(e, head, String(c.context))) {
+            return [
+              405,
+              { message: `Repository rule violations found\n\nRequired status check "${c.context}" is expected.` },
+            ];
+          }
+        }
+      }
       for (const rule of rs.rules.filter((r) => r.type === 'pull_request')) {
         const prm = rule.parameters ?? {};
         const allowed = prm.allowed_merge_methods;
@@ -992,6 +1006,18 @@ export class GitHubEmulator {
     p.mergedAt = new Date().toISOString();
     p.frozenHead = head;
     return [200, { sha, merged: true, message: 'Pull Request successfully merged' }];
+  }
+
+  /**
+   * A required check passes as GitHub counts it: the latest check run of that name on `sha` is
+   * completed `success`, `neutral` or `skipped`, or else the latest status of that context is
+   * `success`. Anything else, missing included, blocks the merge.
+   */
+  private requiredCheckPasses(e: ERepo, sha: string, name: string): boolean {
+    const run = e.checkRuns.filter((c) => c.sha === sha && c.name === name).sort((a, b) => b.id - a.id)[0];
+    if (run) return run.status === 'completed' && ['success', 'neutral', 'skipped'].includes(run.conclusion ?? '');
+    const status = e.statuses.filter((x) => x.sha === sha && x.context === name).sort((a, b) => b.id - a.id)[0];
+    return status?.state === 'success';
   }
 
   /** User IDs named in `CODEOWNERS` (`* @login` lines) at `sha`. */

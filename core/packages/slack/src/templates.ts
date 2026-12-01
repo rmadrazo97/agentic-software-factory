@@ -2,31 +2,40 @@
 // reason code, tier, counts, elapsed time, the capped title, links to the pull request or branch.
 // Never code, diffs, brief intent or criteria, review or report text, log lines, harness output
 // or a token. v0.3 (§3.7): never question or answer text either: a question notice is the key,
-// a count and the command. Every variable string is masked, capped and escaped for Slack here,
+// a count and the command. v0.5 (inv-41): never raised text either. An agent-raised item is its
+// key, app, the agent's name, its evidence label and counts; its title (triage wrote it from the
+// raised text) is never posted, and a private raise is only ever a count. Every variable string is masked, capped and escaped for Slack here,
 // and the whole post is masked again in `post` (door.ts).
 import {
   type AcceptHandover,
   AcceptHandoverSchema,
   type ActionOutput,
+  type AutoMergeBlocker,
   acceptCommand as apiAcceptCommand,
   type BriefView,
   type ConfigView,
   DIGEST_FOOTER,
   type DigestView,
+  type EvidenceState,
   type ExportHealth,
   HEARTBEAT_NUMBERS,
   type HeartbeatRow,
+  type ItemOrigin,
+  KEY_BLOCK_DAYS,
   MAX_ATTEMPTS,
   mask,
   maskLine,
+  NEEDS_YOU_RAISED_MAX,
   type NeedsYouRow,
   NO_ACCEPTED_BRIEF_RULE,
   type OpenItemRow,
+  PERSON_CLOSE_REASONS,
   SESSION_HEAD_REFUSAL_RULES,
   type SessionLaneCount,
   type SessionRowState,
   STEP_LIMITS,
   type StepInput,
+  type V05ActionErrorRule,
 } from '@asf/api';
 import type { HelpProblem } from './commands.js';
 
@@ -36,6 +45,7 @@ export type NeedsYou = ActionOutput<'needsYou'>;
 export type KillResult = ActionOutput<'kill'>;
 export type BriefRow = Extract<NeedsYouRow, { kind: 'brief' }>;
 export type QuestionRow = Extract<NeedsYouRow, { kind: 'question' }>;
+export type RaisedRow = Extract<NeedsYouRow, { kind: 'raised' }>;
 
 export const TITLE_MAX = 80;
 const NAME_MAX = 80;
@@ -52,6 +62,14 @@ export function field(text: string, max = NAME_MAX): string {
 
 export function title(text: string | null): string {
   return text === null ? '(untitled)' : `“${field(text, TITLE_MAX)}”`;
+}
+
+/** v0.5 (inv-41): an agent-raised item's title is never posted; the CLI shows it, by choice. */
+export const AGENT_TITLE = '(agent-raised: read it on the CLI)';
+
+/** The title of an item: never an agent-raised item's (its brief title was written from raised text). */
+function itemTitle(i: { title: string | null; origin?: ItemOrigin | undefined }): string {
+  return i.origin === 'agent' ? AGENT_TITLE : title(i.title);
 }
 
 /** A link to the owner's pull request or branch. Only http(s) URLs; anything else is dropped. */
@@ -114,7 +132,7 @@ function controlPrLink(pr: { number: number; url: string } | undefined): string 
 // ---- replies to commands ----
 
 export const HELP =
-  'Commands: `request [--app <name>] <text>` · `status [key]` · `needs-you` · `digest [YYYY-Www]` · `brief <key>` · `answer <key> <n> "<text>" <n> --recommended` · `retry <key>` · `close <key> <reason>` · `onboard <repo URL> --name <app>` · `config [--refresh]` · `pause` · `resume` · `kill <key>` · `kill --all`. Accept stays on the CLI: `factory accept <key>`.';
+  'Commands: `request [--app <name>] <text>` · `status [key]` · `needs-you` · `digest [YYYY-Www]` · `brief <key>` · `answer <key> <n> "<text>" <n> --recommended` · `retry <key>` · `close <key> wrong|not-worth-it|duplicate|later` · `onboard <repo URL> --name <app>` · `config [--refresh]` · `pause` · `resume` · `kill <key>` · `kill --all`. Accept stays on the CLI: `factory accept <key>`.';
 
 const HELP_PROBLEM: Record<HelpProblem, string> = {
   unknown: 'Not a command.',
@@ -126,6 +144,7 @@ const HELP_PROBLEM: Record<HelpProblem, string> = {
   'bad-answers': `Answers are \`<n> "<text>"\` or \`<n> --recommended\`, each question once (1 to ${STEP_LIMITS.questionsMax}).`,
   'answer-too-long': `An answer is at most ${STEP_LIMITS.answer} characters.`,
   'bad-repo': 'That needs one repo URL: `https://github.com/<owner>/<repo>`.',
+  'bad-reason': `Close needs one reason: \`close <key> <reason>\`, the reason one of ${PERSON_CLOSE_REASONS.join(', ')}.`,
 };
 
 export function help(problem: HelpProblem | null): string {
@@ -219,6 +238,10 @@ const REFUSAL_HINTS: Readonly<Record<string, string>> = {
   'not-requester': 'Only the person who asked can answer.',
   'repo-not-installed': 'Install the GitHub App on that repo (in your account) first.',
   'app-exists': 'That app name is taken; choose another `--name`.',
+  ...({
+    'not-agent-raised': 'Only an agent-raised item can be closed; to stop your own item, `kill <key>`.',
+    'already-decided': 'That item is already accepted, closed or expired.',
+  } satisfies Record<V05ActionErrorRule, string>),
 };
 
 export function refused(code: string, rule: string | undefined): string {
@@ -231,9 +254,9 @@ export function retried(r: ActionOutput<'retry'>): string {
   return `${r.key}: a new run is queued from the same accepted brief.`;
 }
 
-/** v0.5 §3.3: the item is closed; its key stays blocked for the reason's window. */
+/** v0.5 3.3: the item is closed; its (never shown) dedupe key stays blocked for the reason's window. */
 export function closed(r: ActionOutput<'close'>): string {
-  return `${r.key}: closed (${r.reason}).`;
+  return `${r.key}: closed (${r.reason}). The agent cannot raise the same finding again for ${KEY_BLOCK_DAYS[r.reason]} days.`;
 }
 
 /** Never the answers themselves: how many were sent. */
@@ -309,14 +332,44 @@ function checkLine(name: string, c: { status: string; rule?: string | undefined 
   return `${name} ${c.status}${c.rule ? ` (${field(c.rule, 64)})` : ''}`;
 }
 
+/** v0.5 3.2: an agent item's evidence label; null is a check that has not run yet. */
+function evidenceText(e: EvidenceState | null | undefined): string {
+  return `evidence ${e === null || e === undefined ? 'not checked yet' : e}`;
+}
+
+/** v0.5: an agent item's origin, label and occurrences ('' for a person's item or an older service). */
+function originText(i: {
+  origin?: ItemOrigin | undefined;
+  evidence?: EvidenceState | null | undefined;
+  occurrences?: number | undefined;
+}): string {
+  if (i.origin !== 'agent') return '';
+  return join(['agent-raised', evidenceText(i.evidence), plural(i.occurrences ?? 1, 'occurrence')]);
+}
+
+/**
+ * v0.5 3.6: the run's auto-merge report; '' before the tier was chosen or from an older service.
+ * Report only (inv-43): the change still merges on the owner's approval.
+ */
+export function autoMergeText(
+  would: boolean | null | undefined,
+  blockers: readonly AutoMergeBlocker[] | null | undefined,
+): string {
+  if (would === null || would === undefined) return '';
+  if (would) return 'would auto-merge: yes (report only; merges on your approval)';
+  return `would auto-merge: no (${blockers?.length ? blockers.join(', ') : 'blockers not reported'})`;
+}
+
 function itemLine(i: OpenItemRow): string {
   return join([
     `${i.key} ${i.state}`,
     i.runState ? `run ${i.runState}${i.waitKind ? ` (${i.waitKind})` : ''}` : '',
     i.reason ? `reason ${i.reason}` : '',
     i.tier ? `tier ${i.tier}` : '',
+    i.origin === 'agent' ? `agent-raised, ${evidenceText(i.evidence)}` : '',
+    i.wouldAutoMerge === true ? 'would auto-merge' : '',
     prLink(i.prUrl, i.prNumber),
-    title(i.title),
+    itemTitle(i),
   ]);
 }
 
@@ -360,17 +413,21 @@ function briefSummary(key: string, b: BriefView): string {
 
 export function itemStatus(s: ItemStatus): string {
   const i = s.item;
-  const lines = [`${i.key} ${title(i.title)}`];
+  const lines = [`${i.key} ${itemTitle(i)}`];
   lines.push(
     join([
       `state ${i.state}`,
       i.route ? `route ${i.route}` : '',
       i.reason ? `reason ${i.reason}` : '',
       i.tier ? `tier ${i.tier}` : '',
+      // The run's report; the item's copy when the run object does not carry one.
+      autoMergeText(s.run?.wouldAutoMerge ?? i.wouldAutoMerge, s.run?.autoMergeBlockers ?? i.autoMergeBlockers),
       i.parentKey ? `from ${i.parentKey}` : '',
       prLink(i.prUrl, i.prNumber),
     ]),
   );
+  const origin = originText(i);
+  if (origin) lines.push(origin);
   if (s.run) {
     const r = s.run;
     lines.push(
@@ -438,6 +495,21 @@ function questionRow(r: QuestionRow): string {
   return `${r.key} ${questionsLine(r.key, r.count, r.expiresAt)}`;
 }
 
+/**
+ * v0.5: an agent-raised item to decide. The key, app, the agent's name, the label and the count:
+ * never a title, text or dedupe key (inv-41). The brief is read and accepted on the CLI.
+ */
+function raisedRow(r: RaisedRow): string {
+  return join([
+    `${r.key} raised by ${field(r.raisedBy)}`,
+    field(r.app),
+    'evidence checked',
+    plural(r.occurrences, 'occurrence'),
+    `read and accept on the CLI: ${acceptCommand(r.key)}`,
+    `or close here: ${code(`close ${r.key} <reason>`)}`,
+  ]);
+}
+
 export function needsYouRow(r: NeedsYouRow): string {
   switch (r.kind) {
     case 'brief':
@@ -486,14 +558,8 @@ export function needsYouRow(r: NeedsYouRow): string {
       ]);
     case 'question':
       return questionRow(r);
-    // v0.5 (V5-0 thin line; V5-5 owns the wording): codes, names and counts only, never raised text.
     case 'raised':
-      return join([
-        `${r.key} raised by ${field(r.raisedBy)}`,
-        field(r.app),
-        'evidence checked',
-        plural(r.occurrences, 'occurrence'),
-      ]);
+      return raisedRow(r);
     // The reviewer's row (v0.2 §3.4): shown on `needs-you`, never posted by the notifier.
     case 'session-review':
       return join([
@@ -506,13 +572,32 @@ export function needsYouRow(r: NeedsYouRow): string {
   }
 }
 
+/**
+ * v0.5: agent-raised items that are no row: over the three, unverified, waiting for their check,
+ * and private (whatever their evidence). Counts only; '' when there are none.
+ */
+export function raisedCounts(n: NeedsYou, shown: number): string {
+  const more = (n.raisedTotal ?? 0) - shown;
+  return join([
+    more > 0 ? `${more} more agent-raised item(s) to decide` : '',
+    n.raisedUnverified ? `${n.raisedUnverified} unverified` : '',
+    n.raisedPending ? `${n.raisedPending} waiting for the evidence check` : '',
+    n.raisedPrivate ? `${n.raisedPrivate} private` : '',
+  ]);
+}
+
 export function needsYou(n: NeedsYou): string {
   const lines: string[] = [];
-  lines.push(n.rows.length ? `Needs you (${n.rows.length}):` : 'Nothing needs you.');
-  for (const r of n.rows) lines.push(`• ${needsYouRow(r)}`);
-  const shown = n.rows.filter((r) => r.kind === 'brief').length;
+  // At most NEEDS_YOU_RAISED_MAX raised rows, whatever the service sent (agent requests, "Routing" 2).
+  let raised = 0;
+  const rows = n.rows.filter((r) => r.kind !== 'raised' || ++raised <= NEEDS_YOU_RAISED_MAX);
+  lines.push(rows.length ? `Needs you (${rows.length}):` : 'Nothing needs you.');
+  for (const r of rows) lines.push(`• ${needsYouRow(r)}`);
+  const shown = rows.filter((r) => r.kind === 'brief').length;
   if (n.briefsTotal > shown)
     lines.push(`${n.briefsTotal - shown} more brief(s) waiting; \`factory needs-you\` lists them.`);
+  const counts = raisedCounts(n, rows.filter((r) => r.kind === 'raised').length);
+  if (counts) lines.push(`Agent-raised, not listed: ${counts}.`);
   for (const l of n.sessionLane ?? []) lines.push(sessionLane(l));
   if (n.forgeUnavailable) lines.push('Session rows are missing: GitHub did not answer.');
   return lines.join('\n');
@@ -674,6 +759,32 @@ export function exportStatus(e: ExportHealth): string {
   ]);
 }
 
+/** v0.5: one agent's requests in the window. Counts only; a private raise is never listed. */
+function raisedDigestLine(r: NonNullable<DigestView['raised']>[number]): string {
+  const closed = PERSON_CLOSE_REASONS.filter((c) => r.closed[c] > 0).map((c) => `${c} ${r.closed[c]}`);
+  return join([
+    field(r.raisedBy),
+    `raised ${r.raised}${r.private ? ` (${r.private} private)` : ''}`,
+    `accepted ${r.accepted}`,
+    `closed ${closed.length ? closed.join(', ') : '0'}`,
+    `expired ${r.expired}`,
+    `undecided ${r.undecided}`,
+  ]);
+}
+
+/** v0.5 3.6: the auto-merge report block. Report only: nothing merged by it. */
+function autoMergeDigest(a: NonNullable<DigestView['autoMerge']>): string[] {
+  const lines = [
+    join([
+      `Would auto-merge (report only): ${a.would} of ${a.total}`,
+      `later changed ${a.laterChanged}`,
+      'every change merged on your approval',
+    ]),
+  ];
+  if (a.byBlocker.length) lines.push(`Blockers: ${a.byBlocker.map((b) => `${b.blocker} ${b.count}`).join(' · ')}`);
+  return lines;
+}
+
 /** The digest of one week, as `digest [week]` answers it and the Monday post sends it. */
 export function digest(v: DigestView, head = 'Digest'): string {
   const lines = [windowLine(v.window, head)];
@@ -700,6 +811,12 @@ export function digest(v: DigestView, head = 'Digest'): string {
       ? `Refusals: ${v.refusals.map((r) => `${field(r.check, 32)} ${r.count}`).join(' · ')}`
       : 'Refusals: none',
   );
+  // v0.5: agent requests per agent and the auto-merge report; absent from an older service.
+  if (v.raised?.length) {
+    lines.push('Agent requests:');
+    for (const r of v.raised) lines.push(`• ${raisedDigestLine(r)}`);
+  }
+  if (v.autoMerge) lines.push(...autoMergeDigest(v.autoMerge));
   lines.push(`unverified: ${v.unverified}`);
   const backlog = exportBacklog(v.export);
   if (backlog) lines.push(backlog);

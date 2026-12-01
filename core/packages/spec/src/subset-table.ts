@@ -10,13 +10,25 @@
 // `unsupported-in-v0.1`, kept for every rung so tools can match it), an inert notice, or null to
 // keep the row's class.
 //
+// v0.5 (plan-v0.5 §4): `ceilings.maxRaisedPerDay` and `ceilings.maxOpenRaised` move from inert to
+// enforced (the raise caps); `ceilings.tools` moves from refused to enforced for the one name
+// `raise` (any other name stays refused); `mergeTiers.autoMerge` moves from refused to a new class,
+// `report-only`: it is read for the would-auto-merge report and nothing merges by it
+// (`AUTO_MERGE_MODE`, inv-43). A local Agent file stays refused as a whole; a pack Agent's
+// `spec.tools` is held to the same one name by `loadPack` (`allowedToolsNarrow`).
+//
 // The unclassified-leaf test (subset-table.test.ts) walks every schema and fails on a leaf with
 // no row, a row with no schema node, or a duplicate. Widening a later rung = changing rows here.
+import { AUTO_MERGE_MODE, RAISE_TOOL } from '@asf/api';
 import type { Factory, Lane } from './generated/factory.js';
 import type { DocPath } from './parse.js';
 import type { SchemaPath } from './schema-walk.js';
 
-export type SubsetClass = 'enforced' | 'refused' | 'inert';
+/**
+ * `report-only` (v0.5): the leaf is accepted and read, but only to report; it changes no decision
+ * (`mergeTiers.autoMerge`: "would auto-merge"). `validate` notes it once per block.
+ */
+export type SubsetClass = 'enforced' | 'refused' | 'inert' | 'report-only';
 
 export interface SubsetValue {
   readonly value: unknown;
@@ -50,12 +62,15 @@ const LOCAL_AGENT = 'v0.1 loads no local Agent file: lanes use the built-in core
 const PACK_MANIFEST = 'loadPack reads pack.yaml first: v0.3 loads one pack, core';
 const LOCK = 'factory.lock pins packs.core: resolve checks it against factory.yaml; apply fetches that commit and hash';
 const LEVELS = 'a second level-holder; v0.1 has one owner (decision 47)';
-const AUTO_MERGE = 'v0.1 has no auto-merge tier; everything else gets approve-merge or full review';
-const NO_RAISE = 'no raise action exists in v0.1';
+const AUTO_MERGE = `read for the would-auto-merge report only (${AUTO_MERGE_MODE}): nothing merges without the owner's approval`;
+const RAISE_CAP = 'the raise admission caps, counted under the raise lock (built-in default 2 a day, 3 open)';
 const NO_CREDENTIALS = 'v0.1 runs get no credentials and no cross-app reads';
 const PACK_TRUST =
   'the resolve layer refuses a packs.core URL outside packs.allow; local lines replace the official default, pack policies intersect';
-const NO_TOOLS = 'v0.1 registers no tools or MCP servers for runs';
+const RAISE_ONLY = `v0.5 registers one tool, ${RAISE_TOOL}: a build or fix step carries it only when the agent's tools and ceilings.tools both list it`;
+
+/** v0.5: the only tool name a Policy's `ceilings.tools` or a pack Agent's `spec.tools` may list. */
+export const V05_TOOLS: readonly string[] = [RAISE_TOOL];
 
 export const V01_TRIGGERS = ['request', 'session'] as const;
 export const V01_HARNESS = 'claude-code';
@@ -206,6 +221,18 @@ const history = (v: SubsetValue): Narrowing =>
     ? { refuse: 'history: full: v0.1 runs get no git history', fix: 'Use aggregates or none, or remove it.' }
     : null;
 
+/** `ceilings.tools` and a pack Agent's `spec.tools`: `raise` only (v0.5). */
+export const allowedToolsNarrow = (v: SubsetValue): Narrowing => {
+  const i = (v.value as string[]).findIndex((t) => !V05_TOOLS.includes(t));
+  return i < 0
+    ? null
+    : {
+        refuse: `tool ${(v.value as string[])[i]}: v0.5 registers only ${V05_TOOLS.join(', ')}`,
+        fix: 'Remove the tool.',
+        at: [i],
+      };
+};
+
 const packAlias = (v: SubsetValue): Narrowing =>
   v.keys[0] === V03_PACK
     ? null
@@ -343,14 +370,14 @@ export const SUBSET_TABLE: readonly SubsetRow[] = [
     class: 'enforced',
     reason: 'caps the merge tier of a change touching the area',
   },
-  { path: 'policy:spec.mergeTiers.autoMerge', class: 'refused', reason: AUTO_MERGE },
-  { path: 'policy:spec.mergeTiers.autoMerge.apps', class: 'refused', reason: AUTO_MERGE },
-  { path: 'policy:spec.mergeTiers.autoMerge.paths', class: 'refused', reason: AUTO_MERGE },
-  { path: 'policy:spec.mergeTiers.autoMerge.maxLines', class: 'refused', reason: AUTO_MERGE },
-  { path: 'policy:spec.mergeTiers.autoMerge.require', class: 'refused', reason: AUTO_MERGE },
+  { path: 'policy:spec.mergeTiers.autoMerge', class: 'report-only', reason: AUTO_MERGE },
+  { path: 'policy:spec.mergeTiers.autoMerge.apps', class: 'report-only', reason: AUTO_MERGE },
+  { path: 'policy:spec.mergeTiers.autoMerge.paths', class: 'report-only', reason: AUTO_MERGE },
+  { path: 'policy:spec.mergeTiers.autoMerge.maxLines', class: 'report-only', reason: AUTO_MERGE },
+  { path: 'policy:spec.mergeTiers.autoMerge.require', class: 'report-only', reason: AUTO_MERGE },
   { path: 'policy:spec.mergeTiers.approveMerge.maxLines', class: 'enforced', reason: 'tier function: size bound' },
   { path: 'policy:spec.mergeTiers.approveMerge.require', class: 'enforced', reason: 'tier function: required checks' },
-  { path: 'policy:spec.ceilings.tools', class: 'refused', reason: NO_TOOLS },
+  { path: 'policy:spec.ceilings.tools', class: 'enforced', reason: RAISE_ONLY, narrow: allowedToolsNarrow },
   { path: 'policy:spec.ceilings.models', class: 'enforced', reason: 'guardrails layer: runner tiers' },
   { path: 'policy:spec.ceilings.egress', class: 'refused', reason: SANDBOX },
   { path: 'policy:spec.ceilings.allowHosts', class: 'refused', reason: SANDBOX },
@@ -358,8 +385,8 @@ export const SUBSET_TABLE: readonly SubsetRow[] = [
   { path: 'policy:spec.ceilings.maxBudgetUsd', class: 'refused', reason: NO_DOLLARS },
   { path: 'policy:spec.ceilings.timeoutMinutes', class: 'enforced', reason: 'guardrails layer: runner limits' },
   { path: 'policy:spec.ceilings.maxOpenPRs', class: 'enforced', reason: 'guardrails layer: lane review budgets' },
-  { path: 'policy:spec.ceilings.maxRaisedPerDay', class: 'inert', reason: NO_RAISE },
-  { path: 'policy:spec.ceilings.maxOpenRaised', class: 'inert', reason: NO_RAISE },
+  { path: 'policy:spec.ceilings.maxRaisedPerDay', class: 'enforced', reason: `${RAISE_CAP}; 0 pauses raising` },
+  { path: 'policy:spec.ceilings.maxOpenRaised', class: 'enforced', reason: RAISE_CAP },
   { path: 'policy:spec.ceilings.isolation', class: 'refused', reason: SANDBOX },
   {
     path: 'policy:spec.dataBoundaries.deny',
@@ -388,10 +415,17 @@ export const SUBSET_TABLE: readonly SubsetRow[] = [
       'spec.description',
       'spec.runner',
       'spec.skills',
-      'spec.tools',
     ],
     LOCAL_AGENT,
   ),
+  {
+    // v0.5: never reached in a local Agent file (the `agent:` row refuses the file); loadPack holds
+    // a pack Agent's tools to this narrowing.
+    path: 'agent:spec.tools',
+    class: 'enforced',
+    reason: `a pack Agent's tools, read by loadPack: ${RAISE_TOOL} only (local Agent files stay refused)`,
+    narrow: allowedToolsNarrow,
+  },
   { path: 'pack:', class: 'enforced', reason: PACK_MANIFEST },
   { path: 'pack:apiVersion', class: 'enforced', reason: ENVELOPE },
   { path: 'pack:kind', class: 'enforced', reason: ENVELOPE },

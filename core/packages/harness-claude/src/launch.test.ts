@@ -22,8 +22,8 @@ function input(kind: StepKind, over: Partial<LaunchInput> = {}): LaunchInput {
   };
 }
 
-function argvOf(kind: StepKind, opts: Partial<ClaudeHarnessOptions> = {}): string[] {
-  return new ClaudeHarness({ binaryPath: BIN, ...opts }).launch(input(kind)).argv;
+function argvOf(kind: StepKind, opts: Partial<ClaudeHarnessOptions> = {}, over: Partial<LaunchInput> = {}): string[] {
+  return new ClaudeHarness({ binaryPath: BIN, ...opts }).launch(input(kind, over)).argv;
 }
 
 describe('argv snapshots per step kind (invariant 3)', () => {
@@ -223,6 +223,48 @@ describe('argv snapshots per step kind (invariant 3)', () => {
     const argv = argvOf('build', { permissionMode: 'acceptEdits' });
     expect(argv[argv.indexOf('--permission-mode') + 1]).toBe('acceptEdits');
     expect(argv).toContain('--permission-prompts');
+  });
+});
+
+// v0.5 §3.1 step 1 (`LaunchInput.raise`): the tool joins `--allowedTools` for build and fix only.
+describe('argv snapshots with the raise tool', () => {
+  it.each(['build', 'fix'] as const)('%s with raise: one more allowed tool at the end, nothing else', (kind) => {
+    const argv = argvOf(kind, {}, { raise: true });
+    expect(argv.slice(-2)).toMatchInlineSnapshot(`
+      [
+        "--allowedTools",
+        "Read,Grep,Glob,Edit,Write,Bash,mcp__factory__get_step_input,mcp__factory__raise",
+      ]
+    `);
+    expect(argv.slice(0, -1)).toEqual(argvOf(kind).slice(0, -1));
+  });
+
+  it.each(['build', 'fix'] as const)('%s with raise false or absent: the v0.4 argv', (kind) => {
+    expect(argvOf(kind, {}, { raise: false })).toEqual(argvOf(kind));
+    expect(argvOf(kind).join(' ')).not.toContain('raise');
+  });
+
+  it.each(['triage', 'verify', 'spec', 'onboard'] as const)('%s with raise: refused, the step does not run', (kind) => {
+    expect(() => argvOf(kind, {}, { raise: true })).toThrow(
+      expect.objectContaining({ name: HarnessLaunchError.name, code: 'bad-raise' }),
+    );
+    expect(argvOf(kind, {}, { raise: false })).toEqual(argvOf(kind));
+  });
+
+  it.each([1, 'true', null, {}])('a non-boolean raise %j is refused', (raise) => {
+    expect(() => argvOf('build', {}, { raise: raise as unknown as boolean })).toThrow(
+      expect.objectContaining({ name: HarnessLaunchError.name, code: 'bad-raise' }),
+    );
+  });
+
+  it('with raise, the files, env and stdin are the same, and no token reaches argv', () => {
+    const hs = new ClaudeHarness({ binaryPath: BIN });
+    const base = hs.launch(input('build'));
+    const plan = hs.launch(input('build', { raise: true }));
+    expect(plan.files).toEqual(base.files);
+    expect(plan.env).toEqual(base.env);
+    expect(plan.stdin).toBe(base.stdin);
+    expect(plan.argv.join(' ')).not.toContain(TOKEN);
   });
 });
 

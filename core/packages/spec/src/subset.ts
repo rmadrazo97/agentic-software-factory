@@ -1,5 +1,5 @@
 // Layer 5, subset: refuses what v0.1 cannot enforce (rule `unsupported-in-v0.1`), notes what it
-// ignores (inert), and requires what v0.1 needs but the full spec leaves optional
+// ignores (inert) and (v0.5) what it reads for a report only (`report-only`), and requires what v0.1 needs but the full spec leaves optional
 // (`required-in-v0.1`). Driven by the subset table; a leaf with no row is refused (fail closed).
 import type { SpecProblem } from '@asf/api';
 import type { Factory } from './generated/factory.js';
@@ -69,6 +69,15 @@ function walkFile(f: ManifestFile, factory: Factory | null, out: SubsetFindings)
         ),
       );
       return false;
+    }
+    if (row.class === 'report-only') {
+      // Accepted and read (the leaves are classified too); noted once, on the block.
+      if (!n.leaf) {
+        out.notices.push(
+          notice(f.path, f.parsed.locate(n.docPath), 'report-only', `${label(f, n.docPath)}: ${row.reason}`),
+        );
+      }
+      return true;
     }
     if (row.class === 'inert') {
       out.notices.push(
@@ -156,7 +165,8 @@ function requirements(tree: Tree): SpecProblem[] {
     );
   }
   const local = tree.policies.get(V01_POLICY);
-  const approve = local ? (local.parsed.value as Policy).spec.mergeTiers?.approveMerge : undefined;
+  const tiers = local ? (local.parsed.value as Policy).spec.mergeTiers : undefined;
+  const approve = tiers?.approveMerge;
   if (local && approve && approve.maxLines === undefined) {
     out.push(
       required(
@@ -166,6 +176,21 @@ function requirements(tree: Tree): SpecProblem[] {
         'Set mergeTiers.approveMerge.maxLines.',
       ),
     );
+  }
+  // v0.5: the report reads an auto-merge tier with a size bound and its paths. An unset field adds
+  // no constraint in the full spec, which here would report every path or size as in scope.
+  const auto = tiers?.autoMerge;
+  for (const key of ['paths', 'maxLines'] as const) {
+    if (local && auto && auto[key] === undefined) {
+      out.push(
+        required(
+          local,
+          ['spec', 'mergeTiers', 'autoMerge'],
+          `autoMerge needs ${key} in v0.5`,
+          `Set mergeTiers.autoMerge.${key}.`,
+        ),
+      );
+    }
   }
   return out;
 }

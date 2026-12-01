@@ -43,6 +43,27 @@ async function openPr(e: TestEnv, files: Record<string, string> = { 'b.txt': 'b\
   return { gitDir, c, branch, n: pr.number };
 }
 
+/** Ruleset 1 plus a `required_status_checks` rule naming `contexts` (v0.5 §11: the owner adds it). */
+function withRequiredChecks(rs: Ruleset[], contexts: string[]): Ruleset[] {
+  return rs.map((r) =>
+    r.id === 1
+      ? {
+          ...r,
+          rules: [
+            ...r.rules,
+            {
+              type: 'required_status_checks',
+              parameters: {
+                strict_required_status_checks_policy: false,
+                required_status_checks: contexts.map((context) => ({ context })),
+              },
+            },
+          ],
+        }
+      : r,
+  );
+}
+
 function withBypass(rs: Ruleset[], mode: 'always' | 'pull_request', appId: number): Ruleset[] {
   return rs.map((r) =>
     r.id === 1
@@ -288,7 +309,7 @@ describe('branchRules and probeRefCreate against the shipped rulesets', () => {
       approvals: 1,
       codeOwnerReview: true,
       appCanBypass: false,
-      requiredChecks: null,
+      requiredChecks: [],
     });
   });
 
@@ -313,6 +334,58 @@ describe('branchRules and probeRefCreate against the shipped rulesets', () => {
     await expect(e.forge.branchRules(e.repo, 'main')).resolves.toMatchObject({ requiresPR: true, appCanBypass: null });
   });
 
+  it('v0.5: the required status checks of every ruleset on the branch, by name', async () => {
+    const shipped = withRequiredChecks(loadShippedRulesets(), ['diff-coverage', 'code-health']);
+    const org: Ruleset = {
+      id: 9,
+      name: 'org-checks',
+      target: 'branch',
+      enforcement: 'active',
+      conditions: { ref_name: { include: ['~DEFAULT_BRANCH'], exclude: [] } },
+      rules: [{ type: 'required_status_checks', parameters: { required_status_checks: [{ context: 'build' }] } }],
+    };
+    const e = await setup({ rulesets: [...shipped, org, { ...org, id: 10, enforcement: 'evaluate' }] });
+    await expect(e.forge.branchRules(e.repo, 'main')).resolves.toEqual({
+      requiresPR: true,
+      approvals: 1,
+      codeOwnerReview: true,
+      appCanBypass: false,
+      requiredChecks: ['build', 'code-health', 'diff-coverage'],
+    });
+    // Ruleset 1 is the default branch's only: a factory branch requires none.
+    await expect(e.forge.branchRules(e.repo, 'factory/ASF-1-x')).resolves.toMatchObject({ requiredChecks: [] });
+  });
+
+  it('v0.5: an unreadable ruleset is null ("the forge does not say"), the other rules still read', async () => {
+    const e = await setup();
+    e.emu.setRulesets(
+      e.repo,
+      loadShippedRulesets().map((r) =>
+        r.id === 1 ? { ...r, rules: [...r.rules, { type: 'required_status_checks' }] } : r,
+      ),
+    );
+    await expect(e.forge.branchRules(e.repo, 'main')).resolves.toEqual({
+      requiresPR: true,
+      approvals: 1,
+      codeOwnerReview: true,
+      appCanBypass: false,
+      requiredChecks: null,
+    });
+    // A ruleset whose bypass view is unreadable still names its checks (they come with the rules).
+    e.emu.setRulesets(e.repo, withRequiredChecks(loadShippedRulesets(), ['code-health']));
+    e.emu.fail({ method: 'GET', path: /\/rulesets\/\d+$/, status: 404 });
+    await expect(e.forge.branchRules(e.repo, 'main')).resolves.toMatchObject({
+      appCanBypass: null,
+      requiredChecks: ['code-health'],
+    });
+  });
+
+  it('rules GitHub will not list throw, never read as "nothing required"', async () => {
+    const e = await setup({ rulesets: withRequiredChecks(loadShippedRulesets(), ['code-health']) });
+    e.emu.fail({ method: 'GET', path: /\/rules\/branches\//, status: 404 });
+    await expect(e.forge.branchRules(e.repo, 'main')).rejects.toBeInstanceOf(ForgeError);
+  });
+
   it('no rulesets: nothing required', async () => {
     const e = await setup({ rulesets: [] });
     await expect(e.forge.branchRules(e.repo, 'main')).resolves.toEqual({
@@ -320,7 +393,7 @@ describe('branchRules and probeRefCreate against the shipped rulesets', () => {
       approvals: 0,
       codeOwnerReview: false,
       appCanBypass: false,
-      requiredChecks: null,
+      requiredChecks: [],
     });
   });
 
@@ -526,6 +599,31 @@ describe('pull requests, checks, reviews, merge', () => {
     expect((await e.forge.defaultBranch(e.repo)).sha).toBe(sha);
     const pr = await e.forge.getPR(e.repo, n);
     expect(pr).toMatchObject({ state: 'merged', headSha: c2, baseSha: e.initial });
+  });
+
+  it('v0.5: a required check not green on the head blocks the merge even with the approval (not-mergeable)', async () => {
+    const e = await setup({ rulesets: withRequiredChecks(loadShippedRulesets(), ['code-health']) });
+    const { c, n } = await openPr(e);
+    e.emu.addReview(e.repo, n, { authorId: OWNER.id, state: 'APPROVED', commitSha: c, body: '' });
+    // Missing, then red, then still running: each refused by GitHub.
+    expect(await codeOf(e.forge.merge(e.repo, n, c, 'ASF-9: t'))).toBe('not-mergeable');
+    e.emu.addCheckRun(e.repo, c, 'code-health', 'completed', 'failure');
+    expect(await codeOf(e.forge.merge(e.repo, n, c, 'ASF-9: t'))).toBe('not-mergeable');
+    e.emu.addCheckRun(e.repo, c, 'code-health', 'in_progress', null);
+    expect(await codeOf(e.forge.merge(e.repo, n, c, 'ASF-9: t'))).toBe('not-mergeable');
+    expect(await e.forge.getPR(e.repo, n)).toMatchObject({ state: 'open' });
+    e.emu.addCheckRun(e.repo, c, 'code-health', 'completed', 'success');
+    const { sha } = await e.forge.merge(e.repo, n, c, 'ASF-9: t');
+    expect((await e.forge.defaultBranch(e.repo)).sha).toBe(sha);
+  });
+
+  it('v0.5: a green required check does not stand in for the owner approval', async () => {
+    const e = await setup({ rulesets: withRequiredChecks(loadShippedRulesets(), ['code-health']) });
+    const { c, n } = await openPr(e);
+    e.emu.addStatus(e.repo, c, 'code-health', 'success');
+    expect(await codeOf(e.forge.merge(e.repo, n, c, 'ASF-9: t'))).toBe('not-mergeable');
+    e.emu.addReview(e.repo, n, { authorId: OWNER.id, state: 'APPROVED', commitSha: c, body: '' });
+    await expect(e.forge.merge(e.repo, n, c, 'ASF-9: t')).resolves.toMatchObject({ sha: expect.any(String) });
   });
 
   it('a head that moves between the check and the merge is head-mismatch (GitHub 409)', async () => {

@@ -31,7 +31,8 @@ import {
   type McpEndpoint,
   readJsonBody,
 } from './http-guard.js';
-import { annotationsOf, findTool, toolsFor } from './tools.js';
+import { runMayRaise } from './raise.js';
+import { annotationsOf, type DoorTool, findTool, RAISE_DOOR_TOOL, toolsFor } from './tools.js';
 
 export const MCP_SERVER_INFO = { name: 'asf-factory', version: '0.3.0' } as const;
 
@@ -102,11 +103,24 @@ function refuseAuth(res: ServerResponse, r: AuthRefusal, host: string, endpoint:
   sendRefusal(res, r.status, `refused: ${r.code}`, headers);
 }
 
+/** v0.5: whether `raise` is served to this caller at all (a run token on `/mcp`, a sink wired). */
+function raiseServed(
+  principal: Principal,
+  endpoint: McpEndpoint,
+  deps: DoorDeps,
+): principal is Extract<Principal, { kind: 'run' }> {
+  return principal.kind === 'run' && endpoint === 'mcp' && !!deps.raises;
+}
+
 function buildServer(principal: Principal, endpoint: McpEndpoint, deps: DoorDeps): Server {
   const tools = toolsFor(principal, endpoint, deps.invoke);
   const server = new Server(MCP_SERVER_INFO, { capabilities: { tools: {} } });
-  server.setRequestHandler(ListToolsRequestSchema, () => ({
-    tools: tools.map((t) => ({
+  server.setRequestHandler(ListToolsRequestSchema, async () => ({
+    // `raise` is listed only while the token's step is a running build or fix step.
+    tools: (raiseServed(principal, endpoint, deps) && (await runMayRaise(principal.token, deps.source))
+      ? toolsFor(principal, endpoint, deps.invoke, true)
+      : tools
+    ).map((t) => ({
       name: t.name,
       description: t.description,
       inputSchema: t.inputSchema,
@@ -114,7 +128,11 @@ function buildServer(principal: Principal, endpoint: McpEndpoint, deps: DoorDeps
     })),
   }));
   server.setRequestHandler(CallToolRequestSchema, async (req) => {
-    const tool = findTool(tools, req.params.name);
+    // A `raise` call checks the step itself (`callRaise`): `not-running` or `not-allowed`, not unknown.
+    const tool: DoorTool | null =
+      raiseServed(principal, endpoint, deps) && req.params.name === RAISE_DOOR_TOOL.name
+        ? RAISE_DOOR_TOOL
+        : findTool(tools, req.params.name);
     if (!tool) return { isError: true, content: [{ type: 'text' as const, text: 'refused: unknown-tool' }] };
     return callTool(principal, tool, req.params.arguments, deps, endpoint);
   });
@@ -187,7 +205,13 @@ export async function startMcpDoor(opts: McpDoorOptions): Promise<McpDoor> {
   if (opts.host !== LOOPBACK_HOST) throw new Error(`MCP door binds ${LOOPBACK_HOST} only`);
   if (!Number.isInteger(opts.port) || opts.port < 0 || opts.port > 65535) throw new Error('MCP door port invalid');
   const invoke: ActionInvoker | null = opts.invoke ?? null;
-  const deps: DoorDeps = { source: opts.source, invoke, onAuth: safeOnAuth(opts.onAuth), ...oauthDeps(opts) };
+  const deps: DoorDeps = {
+    source: opts.source,
+    invoke,
+    raises: opts.raises ?? null,
+    onAuth: safeOnAuth(opts.onAuth),
+    ...oauthDeps(opts),
+  };
 
   const http: HttpServer = createServer((req, res) => {
     handle(req, res, deps).catch(() => {

@@ -1,12 +1,16 @@
 // The verify step (plan §6): once CI has finished on the head, a read-only step reviews the diff
 // against the brief and returns a `ReviewBrief`. The service masks it, adds the facts it computed
 // itself, posts it, sets `factory/verify`, chooses the tier and hands the PR to the owner.
+// v0.5 (3.6): with the tier, the report-only "would auto-merge" (`Gates.autoMergeReport`), stored
+// on the run (`store.setAutoMergeReport`, `at: tier`). It changes no tier and merges nothing.
 // v0.2 (§3.3): the step and the post are shared with session pull requests (`reviewer.ts`); only
 // the run's bookkeeping (budget, failure reasons, the review wait) stays in `startVerify`.
 import {
+  type AutoMergeReportPoint,
   type DraftBrief,
   type EffectiveConfig,
   FACTORY_FILES,
+  type ItemOrigin,
   type ItemRoute,
   maskDeep,
   REVIEW_WAIT_EXPIRY_DAYS,
@@ -23,7 +27,15 @@ import {
   type WorkItem,
 } from '@asf/api';
 import { git, type Pr } from '@asf/seams';
-import type { ReviewHeadResult, RunStepResult, ServiceContext, TierDecision } from '../context.js';
+import {
+  type AutoMergeReport,
+  notBuiltAutoMergeReport,
+  type ReviewHeadResult,
+  type RunStepResult,
+  type ServiceContext,
+  type TierDecision,
+} from '../context.js';
+import { joinReports } from '../gates/automerge.js';
 import { areaCapHits, chooseTier, coverageFact, neverAutoMergeHits, stricterTier } from '../gates/tier.js';
 import { postStampedComment } from '../publish/stamp.js';
 import { readDiff } from './diff.js';
@@ -33,6 +45,7 @@ import {
   briefInput,
   budgetLeftMs,
   DAY_MS,
+  errorName,
   failRun,
   runIs,
   runRow,
@@ -76,6 +89,20 @@ export interface HeadReview {
   overlayProtected?: readonly string[];
   /** The run's item route (v0.3): `program` forces full review. Absent for a session head. */
   route?: ItemRoute | null;
+  /** v0.5: the item's origin (`originOf`); `agent` is always an auto-merge blocker (inv-38). */
+  origin: ItemOrigin;
+}
+
+/**
+ * v0.5: an item's origin for the auto-merge report, read the stricter way: an item with raise
+ * state or no requester is an agent's whatever its `origin` says (absent reads as `person` only
+ * for a person's item with a requester).
+ */
+export function originOf(item: Pick<WorkItem, 'origin' | 'raise' | 'requesterId'>): ItemOrigin {
+  if (item.origin === 'agent' || (item.raise !== undefined && item.raise !== null) || item.requesterId === null) {
+    return 'agent';
+  }
+  return 'person';
 }
 
 /** Reads the diff, builds the `VerifyInput` and runs the verify step. */
@@ -122,6 +149,8 @@ export function parseReview(result: RunStepResult): ReviewBrief | null {
 export interface PostedReview {
   statusSet: 'success' | 'failure' | null;
   tier: TierDecision;
+  /** v0.5 3.6: the report-only auto-merge evaluation of this head, with this tier. */
+  autoMerge: AutoMergeReport;
   posted: boolean;
 }
 
@@ -161,9 +190,17 @@ export async function postReview(
   }
 
   const tierChecks: Check[] = [...h.checks, ...(statusSet ? [{ name: VERIFY_STATUS_CONTEXT, status: statusSet }] : [])];
-  const tier = await decideTier(
+  const { tier, autoMerge } = await judgeHead(
     ctx,
-    { app: h.app, pr: { ...pr, baseSha: h.baseSha }, repo: h.repo, config: h.config, route: h.route ?? null },
+    {
+      app: h.app,
+      pr: { ...pr, baseSha: h.baseSha },
+      repo: h.repo,
+      config: h.config,
+      route: h.route ?? null,
+      origin: h.origin,
+      isRun: h.runId !== null,
+    },
     tierChecks,
     truncated,
   );
@@ -185,7 +222,7 @@ export async function postReview(
   });
   if (beforeComment && !(await beforeComment())) {
     ctx.log.info('review.session_head_gone', { prNumber: pr.number });
-    return { statusSet, tier, posted: false };
+    return { statusSet, tier, autoMerge, posted: false };
   }
   // A failed comment is retried by nobody on a run (the brief is stored either way), so say so in the log.
   // v0.3 §3.3 (invariant 23): a run's review brief is stamped and posted once per head, so a
@@ -208,7 +245,7 @@ export async function postReview(
       return false;
     },
   );
-  return { statusSet, tier, posted };
+  return { statusSet, tier, autoMerge, posted };
 }
 
 /** The v0.1 verify of a run pull request (plan §6); `Reviewer.reviewHead` with a `runId` ends here too. */
@@ -240,6 +277,7 @@ export async function startVerify(ctx: ServiceContext, v: VerifyRequest): Promis
     brief: brief.body,
     budgetMs,
     route: v.item.route,
+    origin: originOf(v.item),
   };
   const { outcome, truncated } = await runVerifyStep(ctx, head);
   // Paused before the step began: the run still waits on CI and is verified after `resume`.
@@ -263,8 +301,9 @@ export async function startVerify(ctx: ServiceContext, v: VerifyRequest): Promis
     return NOT_REVIEWED;
   }
 
-  const { statusSet, tier, posted } = await postReview(ctx, head, review, truncated);
+  const { statusSet, tier, autoMerge, posted } = await postReview(ctx, head, review, truncated);
   const now = ctx.clock.now();
+  let handed = false;
   try {
     await ctx.store.tx(async (q) => {
       await q.appendLog({
@@ -294,10 +333,37 @@ export async function startVerify(ctx: ServiceContext, v: VerifyRequest): Promis
         item: { from: 'running', to: 'in_review' },
       });
     });
+    handed = true;
   } catch (err) {
     if (!(err instanceof StoreConflictError)) throw err;
   }
+  // Only for a tier that was recorded: a run that ended meanwhile gets no report.
+  if (handed) await storeAutoMergeReport(ctx, run.id, autoMerge, 'tier');
   return { posted, statusSet, verdict: posted ? review.verdict : null };
+}
+
+type TierFacts = { app: string; pr: Pr; repo: Repo; config: EffectiveConfig; route?: ItemRoute | null };
+
+/** The Policies a head is judged by: the applied one, and on the control repo the merge base's (null: unreadable). */
+async function judgingConfigs(ctx: ServiceContext, v: TierFacts): Promise<(EffectiveConfig | null)[]> {
+  const configs: (EffectiveConfig | null)[] = [v.config];
+  const control = ctx.config.controlRepo;
+  const sameRepo =
+    control.owner.toLowerCase() === v.repo.owner.toLowerCase() &&
+    control.name.toLowerCase() === v.repo.name.toLowerCase();
+  if (sameRepo && v.pr.baseSha !== v.config.commit) configs.push(await policyAt(ctx, v.repo, v.pr.baseSha));
+  return configs;
+}
+
+function tierBy(
+  configs: readonly (EffectiveConfig | null)[],
+  v: TierFacts,
+  checks: readonly Check[],
+  diffTruncated: boolean,
+): TierDecision {
+  return stricterTier(
+    configs.map((config) => chooseTier({ app: v.app, pr: v.pr, checks, config, diffTruncated, route: v.route ?? null })),
+  );
 }
 
 /**
@@ -307,20 +373,69 @@ export async function startVerify(ctx: ServiceContext, v: VerifyRequest): Promis
  */
 export async function decideTier(
   ctx: ServiceContext,
-  v: { app: string; pr: Pr; repo: Repo; config: EffectiveConfig; route?: ItemRoute | null },
+  v: TierFacts,
   checks: readonly Check[],
   diffTruncated: boolean,
 ): Promise<TierDecision> {
-  const configs: (EffectiveConfig | null)[] = [v.config];
-  const control = ctx.config.controlRepo;
-  const sameRepo =
-    control.owner.toLowerCase() === v.repo.owner.toLowerCase() &&
-    control.name.toLowerCase() === v.repo.name.toLowerCase();
-  if (sameRepo && v.pr.baseSha !== v.config.commit) configs.push(await policyAt(ctx, v.repo, v.pr.baseSha));
-  const decisions = configs.map((config) =>
-    chooseTier({ app: v.app, pr: v.pr, checks, config, diffTruncated, route: v.route ?? null }),
-  );
-  return stricterTier(decisions);
+  return tierBy(await judgingConfigs(ctx, v), v, checks, diffTruncated);
+}
+
+/** A head's tier and its auto-merge report, judged by the same Policies (v0.5 3.6). */
+export interface HeadJudgement {
+  tier: TierDecision;
+  autoMerge: AutoMergeReport;
+}
+
+/**
+ * `decideTier`, plus the report-only auto-merge evaluation under every Policy the tier read,
+ * joined the stricter way (a head would auto-merge only if each Policy says so; an unreadable
+ * merge-base Policy is `data-unavailable`). The report takes the tier as given (inv-42): it
+ * cannot lower it, and `floor` (the run's stored tier, at merge) can only raise it.
+ */
+export async function judgeHead(
+  ctx: ServiceContext,
+  v: TierFacts & { origin: ItemOrigin; isRun: boolean },
+  checks: readonly Check[],
+  diffTruncated: boolean,
+  floor?: TierDecision,
+): Promise<HeadJudgement> {
+  const configs = await judgingConfigs(ctx, v);
+  const computed = tierBy(configs, v, checks, diffTruncated);
+  const tier = floor ? stricterTier([computed, floor]) : computed;
+  const reports = configs.map((config) => {
+    try {
+      return ctx.gates.autoMergeReport({
+        app: v.app,
+        pr: v.pr,
+        checks: [...checks],
+        config,
+        diffTruncated,
+        tier,
+        origin: v.origin,
+        isRun: v.isRun,
+      });
+    } catch {
+      return notBuiltAutoMergeReport();
+    }
+  });
+  return { tier, autoMerge: joinReports(reports) };
+}
+
+/**
+ * Stores a run's auto-merge report and its `automerge.report` row. Report only: a failure is
+ * logged and changes nothing else (no tier, state or merge depends on it).
+ */
+export async function storeAutoMergeReport(
+  ctx: ServiceContext,
+  runId: string,
+  report: AutoMergeReport,
+  at: AutoMergeReportPoint,
+): Promise<void> {
+  try {
+    await ctx.store.setAutoMergeReport(runId, { would: report.would, blockers: [...report.blockers], at }, SERVICE);
+  } catch (err) {
+    ctx.log.warn('automerge.report_failed', { runId, at, error: errorName(err) });
+  }
 }
 
 async function policyAt(ctx: ServiceContext, repo: Repo, commit: string): Promise<EffectiveConfig | null> {

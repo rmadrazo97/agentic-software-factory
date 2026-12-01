@@ -32,6 +32,11 @@ function headerKey(s: ItemStatus): string {
     r?.attempts,
     r?.questions?.length,
     r?.controlPr?.number,
+    // v0.5: the auto-merge report and an agent item's evidence label and occurrences.
+    r?.wouldAutoMerge ?? s.item.wouldAutoMerge,
+    (r?.autoMergeBlockers ?? s.item.autoMergeBlockers)?.join(','),
+    s.item.evidence,
+    s.item.occurrences,
     st?.kind,
     st?.seq,
     st?.state,

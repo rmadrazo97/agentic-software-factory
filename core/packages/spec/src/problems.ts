@@ -15,7 +15,7 @@ export const REQUIRED_RULE = 'required-in-v0.1';
 export interface SpecNotice {
   file: string;
   line: number | null;
-  rule: 'inert-in-v0.1' | 'ignored-file' | 'lock-missing' | 'pack-policy-unchecked';
+  rule: 'inert-in-v0.1' | 'report-only' | 'ignored-file' | 'lock-missing' | 'pack-policy-unchecked';
   message: string;
 }
 

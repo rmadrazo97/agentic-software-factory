@@ -21,11 +21,13 @@ import {
   type McpRefusal,
   maskDeep,
   maskLine,
+  type RaiseSink,
   type StepInputSource,
 } from '@asf/api';
 import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
 import { type Principal, readRunInput } from './authorize.js';
 import type { McpEndpoint } from './http-guard.js';
+import { callRaise } from './raise.js';
 import type { DoorTool } from './tools.js';
 
 /** Longest hand-over title (§3.8). */
@@ -74,6 +76,8 @@ async function guarded(f: () => Promise<unknown>): Promise<CallToolResult> {
 export interface CallDeps {
   source: StepInputSource;
   invoke: ActionInvoker | null;
+  /** v0.5: `McpDoorOptions.raises`; absent or null: no `raise` tool. */
+  raises?: RaiseSink | null;
 }
 
 /**
@@ -165,6 +169,11 @@ export async function callTool(
   endpoint: McpEndpoint = 'mcp',
 ): Promise<CallToolResult> {
   if (tool.kind === 'action') return callAction(principal, endpoint, tool.action, args, deps);
+  if (tool.kind === 'raise') {
+    // Only a run token on `/mcp` with a sink wired; anything else never reaches the sink.
+    if (principal.kind !== 'run' || endpoint !== 'mcp' || !deps.raises) return refused('malformed');
+    return callRaise(principal.token, args, { source: deps.source, raises: deps.raises });
+  }
   if (principal.kind !== 'owner' || !deps.invoke) return refused('malformed');
   const parsed = AcceptHandoverInputSchema.safeParse(args ?? {});
   if (!parsed.success) return invalidInput();

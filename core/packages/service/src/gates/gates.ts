@@ -1,11 +1,12 @@
 // `Gates` (context.ts; WP-14): the CI credential check, cached per `.github` tree SHA and the
-// other CODEOWNERS files GitHub reads, and the merge tier. Built by WP-10's wiring with
-// `createGates(ctx)`: every dependency is read when a method runs, so the context may be
-// completed after the call.
+// other CODEOWNERS files GitHub reads, the merge tier and (v0.5) the report-only auto-merge
+// report. Built by WP-10's wiring with `createGates(ctx)`: every dependency is read when a method
+// runs, so the context may be completed after the call.
 import { createHash } from 'node:crypto';
 import { AppNameSchema, type Repo } from '@asf/api';
 import { git } from '@asf/seams';
-import { type CiCheckResult, type Gates, notBuiltAutoMergeReport, type ServiceContext } from '../context.js';
+import type { CiCheckResult, Gates, ServiceContext } from '../context.js';
+import { reportAutoMerge } from './automerge.js';
 import { readProtectedTree, runCiCheck } from './ci-check.js';
 import { CODEOWNERS_PATHS } from './codeowners.js';
 import { chooseTier } from './tier.js';
@@ -77,9 +78,9 @@ export function createGates(deps: GatesDeps): Gates {
       });
     },
 
-    // v0.5 3.6: wave-A placeholder (V5-0); V5-7 builds the report. Never `would` until then.
-    autoMergeReport() {
-      return notBuiltAutoMergeReport();
+    // v0.5 3.6: report only, pure, fail closed (`automerge.ts`).
+    autoMergeReport(i) {
+      return reportAutoMerge(i);
     },
   };
 }
