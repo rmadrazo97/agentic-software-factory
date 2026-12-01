@@ -1,11 +1,12 @@
 // An onboarding run in review (v0.3 §3.4 steps 5 and 6, invariant 26). The run has two pull
 // requests: the app repo's (`runs.pr_number`, `AGENTS.md` only) and the control repo's
-// (`runs.control_pr_number`, written by the service). Both get full review and the service merges
+// (written by the service; its number as `controlPrOf` finds it). Both get full review and the service merges
 // neither: no verify or fix step runs, and the forge's `merge` is never called from here. The run
 // is `done` when both are merged by a person, `cancelled (closed)` when either is closed. Any fact
 // that cannot be read leaves the run where it is (fail closed); the review wait's expiry still
 // ends it.
 import {
+  controlBranch,
   type EffectiveConfig,
   REVIEW_WAIT_EXPIRY_DAYS,
   type Repo,
@@ -42,6 +43,21 @@ export async function onboardingRepo(
   return fromItem ?? fromConfig;
 }
 
+/**
+ * The control pull request's number: `runs.control_pr_number`, else the `onboard.published` row
+ * (no store query writes the column yet), else the open pull request on the run's control branch.
+ * Null when none says: the run waits (fail closed). The same order as V3-14's `finish.ts`.
+ */
+export async function controlPrOf(ctx: ServiceContext, run: Run, item: WorkItem): Promise<number | null> {
+  if (run.controlPrNumber !== null) return run.controlPrNumber;
+  for (const row of await ctx.store.listLog({ runId: run.id, limit: 1000 })) {
+    if (row.event === 'onboard.published') return row.data.controlPr;
+  }
+  const branch = controlBranch(item.key, run.id);
+  const open = await ctx.forge.listOpenPRs(ctx.config.controlRepo);
+  return open.find((p) => p.headRef === branch)?.number ?? null;
+}
+
 /** One poll of an onboarding run waiting on CI or review. Never merges. */
 export async function pollOnboarding(
   ctx: ServiceContext,
@@ -50,12 +66,13 @@ export async function pollOnboarding(
   item: WorkItem,
 ): Promise<void> {
   const repo = await onboardingRepo(ctx, item, config);
-  if (!repo || run.prNumber === null || run.controlPrNumber === null) {
+  const controlNumber = run.prNumber === null ? null : await controlPrOf(ctx, run, item);
+  if (!repo || run.prNumber === null || controlNumber === null) {
     ctx.log.warn('review.onboarding_unreadable', { runId: run.id });
     return;
   }
   const appPr = await ctx.forge.getPR(repo, run.prNumber);
-  const controlPr = await ctx.forge.getPR(ctx.config.controlRepo, run.controlPrNumber);
+  const controlPr = await ctx.forge.getPR(ctx.config.controlRepo, controlNumber);
   if (appPr.state === 'closed' || controlPr.state === 'closed') {
     await ctx.control.kill(run.id, 'closed', SERVICE);
     return;

@@ -1,18 +1,23 @@
 // The run module (WP-12; plan §12): the worker, start checks, the StepExecutor, the wall clock,
-// RunControl, `status`, `retry`, and restart recovery. WP-10's wiring calls
-// `createRunParts(() => ctx)` once and puts `steps`, `control` and `stepInputs` in the context;
-// the parts read the context lazily, when they work.
-import { ApiError } from '@asf/api';
+// RunControl, `status`, `retry`. v0.3 (plan-v0.3 §3.1 to §3.4, V3-10): the step sequence per
+// route, the `answer` and `accept` waits (`Parked`, their expiry), start checks `lock` and
+// `agents-md`, and `getStepInput` over HTTP (`factory brief`). Restart handling is V3-13's crash
+// sweep (`Recovery.sweep`) alone: this module no longer marks runs `interrupted` at start-up.
+// WP-10's wiring calls `createRunParts(() => ctx)` once and puts `steps`, `control`,
+// `stepInputs` and (v0.3) `parked` in the context; the parts read the context lazily.
+import { type ActionInput, type ActionOutput, ApiError } from '@asf/api';
 import type { Http, Module, ServiceContext } from '../context.js';
 import { kill, retry } from './actions.js';
 import { Control, type ControlOptions } from './control.js';
 import { Executor, type ExecutorOptions } from './executor.js';
 import { LiveSteps } from './live.js';
+import { expireParked, ParkedRuns } from './parked.js';
 import { type HealthProvider, status } from './status.js';
 import { StepInputs } from './step-inputs.js';
 import { Worker, type WorkerOptions } from './worker.js';
 
-export { dailyRunsUsed, runStartChecks, type StartCheckResult } from './checks.js';
+export { dailyRunsUsed, lockedPack, runStartChecks, type StartCheckResult } from './checks.js';
+export { canonicalCriterion, changedDraft, sameCriteria } from './criteria.js';
 export { Control, type ControlOptions } from './control.js';
 export { Executor, type ExecutorOptions, harnessConfigHashes } from './executor.js';
 export {
@@ -24,9 +29,11 @@ export {
   utcDayStart,
 } from './limits.js';
 export { failRun, publishRefusalReason } from './outcome.js';
+export { expireParked, type ParkedQuestion, ParkedRuns, parseQuestions } from './parked.js';
+export { checkWriteScope } from './scope.js';
 export { basicHealth, type FactoryHealth, type HealthProvider, prUrl } from './status.js';
 export { StepInputs } from './step-inputs.js';
-export { Worker, type WorkerOptions } from './worker.js';
+export { ONBOARD_KIT_DIR, specDecided, specPathsValid, startCommit, Worker, type WorkerOptions } from './worker.js';
 
 export interface RunModuleOptions {
   /** Health for `status`; default: the context's `health.report()` (WP-10). */
@@ -42,6 +49,13 @@ export interface RunModule {
   readonly control: Control;
   readonly stepInputs: StepInputs;
   readonly worker: Worker;
+  /** v0.3: `ServiceContext.parked` (V3-15 wires it). */
+  readonly parked: ParkedRuns;
+  /**
+   * v0.3: the runs this process is driving now (a live step, a publish held live, or the worker
+   * between two steps of one run). V3-13's sweep must leave these alone (V3-15 wires it).
+   */
+  liveRunIds(): Set<string>;
 }
 
 /** What WP-10's `defaultServiceParts` calls (`MODULE_EXPORTS.run.parts`). */
@@ -66,12 +80,19 @@ export function createRunModule(opts: RunModuleOptions & { ctx?: () => ServiceCo
   const worker = new Worker(ctx, steps, opts.worker);
   const health = opts.health ?? contextHealth;
   const sweepTexts = textSweeper();
+  const parked = new ParkedRuns(ctx);
+  const liveRunIds = (): Set<string> => {
+    const ids = new Set(live.all().flatMap((e) => (e.runId ? [e.runId] : [])));
+    const current = worker.liveRunId();
+    if (current) ids.add(current);
+    return ids;
+  };
 
   const module: Module = {
     name: 'run',
     register(c: ServiceContext, http: Http): void {
       bound = c;
-      http.handle('status', (input) => status(c, input, health));
+      http.handle('status', (input, caller) => status(c, input, health, caller));
       http.handle('kill', (input, caller) => kill(c, control, input, caller));
       http.handle('pause', async (_input, caller) => {
         await control.pause('owner', false, caller.actor);
@@ -82,33 +103,44 @@ export function createRunModule(opts: RunModuleOptions & { ctx?: () => ServiceCo
         return { paused: false };
       });
       http.handle('retry', (input, caller) => retry(c, input, caller));
-      // V3-0 placeholder (wave A): V3-10 serves an item's accepted brief here (`factory brief`,
-      // plan-v0.3 §3.6). Refuses, reading nothing.
-      http.handle('getStepInput', async () => {
-        throw new ApiError('unavailable', 'the brief is not available here yet', 'not-built');
-      });
+      http.handle('getStepInput', (input) => briefForKey(stepInputs, input));
     },
     async tick(c: ServiceContext): Promise<void> {
       await sweepTexts(c);
+      await expireWaits(c);
       await worker.tick();
     },
     async start(c: ServiceContext): Promise<void> {
       bound = c;
-      await recover(c);
+      await startUp(c);
     },
   };
-  return { module, steps, control, stepInputs, worker };
+  return { module, steps, control, stepInputs, worker, parked, liveRunIds };
 }
 
 /**
- * Restart recovery (§12 "Restart"): first end every sandbox left from before (its processes
- * end with it), then every `running` step fails and every `running` run becomes
- * `failed (interrupted)`; its branch stays. A run waiting on CI or review is not live and is
- * left as it is; this worker's own claims on `queued` runs are released, so they are claimable
- * at once. A VM that does not answer does not stop recovery or the service (M4): the runs fail
- * without it, and the next `create` refuses while a sandbox from before is left.
+ * `getStepInput` over HTTP (plan-v0.3 §3.6, `factory brief`; the MCP door's owner session calls
+ * it through the invoker): an owner session names an item and gets its accepted brief as a
+ * `session` input. A run token never comes here (the MCP door serves it from `forRunToken`).
  */
-export async function recover(ctx: ServiceContext): Promise<void> {
+export async function briefForKey(
+  stepInputs: Pick<StepInputs, 'forSession'>,
+  input: ActionInput<'getStepInput'>,
+): Promise<ActionOutput<'getStepInput'>> {
+  if (input.key === undefined) throw new ApiError('invalid-input', 'name the item: key', 'key-required');
+  const brief = await stepInputs.forSession(input.key);
+  if (!brief) throw new ApiError('not-found', 'no accepted brief for that item', 'no-accepted-brief');
+  return brief;
+}
+
+/**
+ * Start-up (plan-v0.3 §3.3): every sandbox left from before is destroyed (no step of this process
+ * is live yet; its processes end with it) and this worker's claims on `queued` runs are released,
+ * so they are claimable at once. `running` runs and steps are left to the crash sweep
+ * (`Recovery.sweep`), which requeues or fails them: no `interrupted` marking here. A VM that does
+ * not answer does not stop start-up (M4).
+ */
+export async function startUp(ctx: ServiceContext): Promise<void> {
   let left: Awaited<ReturnType<ServiceContext['sandbox']['list']>> = [];
   try {
     left = await ctx.sandbox.list();
@@ -122,10 +154,18 @@ export async function recover(ctx: ServiceContext): Promise<void> {
       ctx.log.error('run.recover_destroy_failed', { runId: h.runId, stepId: h.stepId });
     }
   }
-  const moved = await ctx.store.failInterrupted('service');
-  if (moved.length > 0) ctx.log.warn('run.interrupted', { runs: moved.length });
   const released = await ctx.store.releaseClaims(ctx.config.workerId);
   if (released > 0) ctx.log.info('run.claims_released', { runs: released });
+}
+
+/** The `answer` and `accept` waits past their deadline end `expired` (a failure is logged only). */
+async function expireWaits(ctx: ServiceContext): Promise<void> {
+  try {
+    const n = await expireParked(ctx);
+    if (n > 0) ctx.log.info('run.waits_expired', { runs: n });
+  } catch (err) {
+    ctx.log.warn('run.wait_expiry_failed', { error: err instanceof Error ? err.name : 'unknown' });
+  }
 }
 
 /** How often the run module deletes expired run text (m7). */

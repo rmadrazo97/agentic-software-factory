@@ -118,7 +118,9 @@ export function declaredCorePack(bytes: Buffer): DeclaredPack {
       ),
     ]);
   }
+  const corePair = packs.items.find((p) => isScalar(p.key) && p.key.value === 'core');
   const core = packs.get('core', true);
+  const coreLine = lineOf(corePair?.key) ?? lineOf(packs);
   const git = isMap(core) ? core.get('git') : undefined;
   const ref = isMap(core) ? core.get('ref') : undefined;
   if (!isMap(core) || typeof git !== 'string' || typeof ref !== 'string' || !PACK_GIT.test(git)) {
@@ -126,7 +128,7 @@ export function declaredCorePack(bytes: Buffer): DeclaredPack {
       problem(
         INSTALL_RULES.packs,
         FACTORY_YAML,
-        lineOf(core ?? packs),
+        coreLine,
         'packs.core needs git (an https URL) and ref',
         'set packs.core.git and packs.core.ref',
       ),
@@ -137,13 +139,13 @@ export function declaredCorePack(bytes: Buffer): DeclaredPack {
       problem(
         INSTALL_RULES.packs,
         FACTORY_YAML,
-        lineOf(core),
+        lineOf(isMap(core) ? core.get('ref', true) : null) ?? coreLine,
         'packs.core.ref is not a tag vX.Y.Z or a full commit SHA',
         'pin a tag; branches are not allowed',
       ),
     ]);
   }
-  return { git, ref, line: lineOf(core) };
+  return { git, ref, line: coreLine };
 }
 
 async function gitOk(git: GitRunner, cwd: string, args: readonly string[]): Promise<string | null> {

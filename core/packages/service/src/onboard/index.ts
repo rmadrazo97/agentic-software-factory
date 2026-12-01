@@ -1,17 +1,30 @@
-// The `onboard` module (v0.3, V3-14; plan-v0.3 §3.4): the `onboard` action, the control-repo
-// pull request (`ControlPublisher`) and an onboarding run's end (both pull requests merged).
-//
-// V3-0 placeholder (wave A): the action is registered so the service starts with every HTTP
-// action handled, and refuses with `unavailable` (rule `not-built`), creating nothing. V3-14
-// replaces this file and keeps the export name; V3-15 moves the module into `wiring.ts`.
-import { ApiError } from '@asf/api';
+// The `onboard` module (v0.3, V3-14; plan-v0.3 §3.4, invariant 26): the `onboard` action (the
+// estimate, `action.ts`) and the control-repo pull request (`ControlPublisher`, `control.ts`).
+// The run's step sequence (one `onboard` step, the control pull request first, the `AGENTS.md`
+// pull request second) is the run module's (V3-10); the run's end (both pull requests merged by
+// a person → `done`, either closed → `cancelled`) is the review poller's (V3-12,
+// `review/onboarding.ts`), so one writer moves it. V3-15 wires `createControlPublisher` into
+// `ServiceContext.controlPublisher`.
 import type { Module } from '../context.js';
+import { handleOnboard } from './action.js';
+
+export { DAY_MS, handleOnboard, ONBOARD_TEXT_DAYS, type OnboardActionDeps } from './action.js';
+export {
+  type ControlPrPatch,
+  type ControlPublisherDeps,
+  createControlPublisher,
+  ONBOARD_REFUSAL_REASON,
+  ONBOARD_REFUSALS,
+  type OnboardRefusal,
+  OnboardRefused,
+  onboardRepo,
+} from './control.js';
+export { canonicalRepoUrl, countRepo, onboardBrief, onboardLimits } from './estimate.js';
+export { checkReport } from './report.js';
 
 export const onboardModule: Module = {
   name: 'onboard',
-  register(_ctx, http) {
-    http.handle('onboard', async () => {
-      throw new ApiError('unavailable', 'onboarding is not available yet', 'not-built');
-    });
+  register(ctx, http) {
+    http.handle('onboard', (input, caller) => handleOnboard(ctx, input, caller));
   },
 };

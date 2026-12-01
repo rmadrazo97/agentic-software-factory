@@ -232,7 +232,7 @@ describe('factory install: usage', () => {
     expect(t.stdout()).toContain('only the core pack is supported; found extra');
     await writeFactoryYaml(PACK_URL, 'main');
     expect(await t.run('install', '--update')).toBe(1);
-    expect(t.stdout()).toMatch(/factory\.yaml:7 install\.packs packs\.core\.ref is not a tag/);
+    expect(t.stdout()).toMatch(/factory\.yaml:9 install\.packs packs\.core\.ref is not a tag/);
     await rm(join(control, '.factory/factory.yaml'));
     expect(await t.run('install', '--frozen')).toBe(2);
   });

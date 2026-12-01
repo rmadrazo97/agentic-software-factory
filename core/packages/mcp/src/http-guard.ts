@@ -45,7 +45,9 @@ function metadataRoute(path: string): DoorRoute | null {
 
 export const BAD_ORIGIN: GuardRefusal = { status: 403, message: 'refused: bad-origin' };
 
-export function checkRequest(req: IncomingMessage): { ok: true; route: DoorRoute } | { ok: false; refusal: GuardRefusal } {
+export function checkRequest(
+  req: IncomingMessage,
+): { ok: true; route: DoorRoute } | { ok: false; refusal: GuardRefusal } {
   const host = req.headers.host;
   if (host === undefined || !isLoopbackAuthority(host)) return { ok: false, refusal: BAD_ORIGIN };
   if (req.headers.origin !== undefined) return { ok: false, refusal: BAD_ORIGIN };

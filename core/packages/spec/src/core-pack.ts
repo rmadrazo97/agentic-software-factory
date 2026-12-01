@@ -1,12 +1,14 @@
-// What `packs.core` resolves to in v0.1: the pack built into the service (`@asf/pack-core`,
-// plan §2). Spec does not import the pack; it only needs the names a reference may resolve to.
-// `packs.core.{git, ref}` are inert and no `factory.lock` is read.
+// The names a `core:` reference may resolve to. v0.1 and v0.2: the pack built into the service.
+// v0.3 (plan-v0.3 §3.5): core is a pinned pack fetched at apply, but its shape is fixed by the
+// `CorePack` contract (api `pack.ts`), so the resolve layer still checks agent and skill names
+// from the files alone. Core ships no policy; a `core:<policy>` reference resolves when the pack
+// loads (pack/policies.ts), where a missing one is refused.
 
 export const CORE_PACK_ALIAS = 'core';
 
 export const BUILT_IN_CORE_PACK = {
   agents: ['implementer'],
-  skills: ['triage', 'verify'],
+  skills: ['triage', 'verify', 'interview', 'spec', 'onboard'],
   policies: [] as string[],
 } as const;
 

@@ -8,22 +8,12 @@
 // Missing data never requeues (invariant 16): a sandbox that will not go, no applied
 // configuration, or an unreadable forge leaves the run `running` for the next sweep. A stale
 // run-less step (triage, a session review's `verify`) is failed as before (V2-7).
-import {
-  type AppliedConfigView,
-  canonicalRepoOfRun,
-  type RepoLookup,
-} from './repo.js';
-import {
-  MAX_ATTEMPTS,
-  type Repo,
-  type Run,
-  type RunStep,
-  StoreConflictError,
-} from '@asf/api';
+import { MAX_ATTEMPTS, type Repo, type Run, type RunStep, StoreConflictError } from '@asf/api';
 import type { Recovery, ServiceContext } from '../context.js';
 import { runTimeoutMs } from '../run/limits.js';
 import { failRun } from '../run/outcome.js';
 import { decideRequeue } from './decide.js';
+import { repoOfRun } from './repo.js';
 
 /**
  * Whether this process holds the run or step now (a live step, a publish held live, a step about
@@ -78,7 +68,7 @@ export class CrashRecovery implements Recovery {
     // A fourth crash fails without reading anything more.
     if (run.attempts >= MAX_ATTEMPTS) return this.fail(c, run, stale, capMs, 'attempts');
 
-    const where = await canonicalRepoOfRun(c, run, config);
+    const where = await repoOfRun(c, run, config);
     if (where.kind === 'gone') return this.fail(c, run, stale, capMs, 'unverifiable');
     if (where.kind === 'unknown' || capMs === null) return this.waiting(c, run, 'config');
 
@@ -215,5 +205,3 @@ export class CrashRecovery implements Recovery {
 export function createRecovery(ctx: () => RecoveryContext, live: LiveCheck): CrashRecovery {
   return new CrashRecovery(ctx, live);
 }
-
-export type { AppliedConfigView, RepoLookup };

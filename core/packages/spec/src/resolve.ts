@@ -1,9 +1,9 @@
 // Layer 3, resolve: references, `extends`, name equals path, every local policy listed, agent
-// bodies. `packs.core` resolves to the built-in pack (core-pack.ts); other packs are never
-// fetched in v0.1, so references into them are left to the subset layer, which refuses the pack.
+// bodies. `core:` agent and skill names are checked against the CorePack shape (core-pack.ts);
+// other packs are refused by the subset layer. The lock and `packs.allow` are resolve/packs.ts.
 import type { SpecProblem } from '@asf/api';
 import type { RefKind } from './core-pack.js';
-import { builtInHas, CORE_PACK_ALIAS, splitRef } from './core-pack.js';
+import { BUILT_IN_CORE_PACK, builtInHas, CORE_PACK_ALIAS, splitRef } from './core-pack.js';
 import type { Agent } from './generated/agent.js';
 import type { Factory } from './generated/factory.js';
 import type { Pack } from './generated/pack.js';
@@ -80,8 +80,8 @@ function checkRef(ctx: Ctx, f: ManifestFile, path: DocPath, kind: RefKind, ref: 
         'resolve.ref-dangling',
         f.path,
         line,
-        `the built-in core pack has no ${kind} ${quote(name)}`,
-        kind === 'agent' ? 'Use core:implementer.' : 'Use core:triage or core:verify.',
+        `the core pack has no ${kind} ${quote(name)}`,
+        kind === 'agent' ? 'Use core:implementer.' : `Use one of the core skills: ${BUILT_IN_CORE_PACK.skills.join(', ')}.`,
       ),
     );
   }

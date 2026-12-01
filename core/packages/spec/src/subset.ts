@@ -100,13 +100,13 @@ function requirements(tree: Tree): SpecProblem[] {
   const f = tree.factory;
   if (!f) return out;
   const spec = (f.parsed.value as Factory).spec;
-  // A non-empty list other than [local] is refused by the `spec.policies` row.
-  if ((spec.policies ?? []).length === 0) {
+  // Other local names and other packs' policies are refused by the `spec.policies` row.
+  if (!(spec.policies ?? []).includes(V01_POLICY)) {
     out.push(
       required(
         f,
         spec.policies ? ['spec', 'policies'] : ['spec'],
-        `v0.1 needs the local policy: spec.policies must be [${V01_POLICY}]`,
+        `the local policy is required: spec.policies must list ${V01_POLICY}`,
         `Set policies: [${V01_POLICY}] and add .factory/policies/${V01_POLICY}.yaml.`,
       ),
     );
@@ -173,7 +173,10 @@ function requirements(tree: Tree): SpecProblem[] {
 export function checkSubset(tree: Tree): SubsetFindings {
   const out: SubsetFindings = { problems: [], notices: [] };
   if (tree.mode === 'pack') {
+    // A pack repo: its manifest and its policies (v0.3 applies the core pack's policies). Its
+    // agents and skills are read by loadPack, which holds them to the CorePack layout.
     if (tree.pack) walkFile(tree.pack, null, out);
+    for (const p of tree.policies.values()) walkFile(p, null, out);
     return out;
   }
   const factory = (tree.factory?.parsed.value as Factory | undefined) ?? null;
@@ -185,7 +188,7 @@ export function checkSubset(tree: Tree): SubsetFindings {
         UNSUPPORTED_RULE,
         skill.path,
         1,
-        `local skill ${skill.name} is not supported: v0.1 loads no local skill (core:triage and core:verify are built in)`,
+        `local skill ${skill.name} is not supported: no local skill is loaded (the core pack's skills are)`,
         'Remove the skill folder.',
       ),
     );

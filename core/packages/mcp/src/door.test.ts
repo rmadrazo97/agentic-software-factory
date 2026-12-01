@@ -82,7 +82,14 @@ const sessionUrl = () => door.url.replace(/\/mcp$/, '/session');
 
 beforeAll(async () => {
   // An invoker is wired but OAuth is off: no bearer reaches it (only run tokens are served).
-  door = await startMcpDoor({ host: '127.0.0.1', port: 0, apiToken: API_TOKEN, source, now: () => T0, invoke: invoker });
+  door = await startMcpDoor({
+    host: '127.0.0.1',
+    port: 0,
+    apiToken: API_TOKEN,
+    source,
+    now: () => T0,
+    invoke: invoker,
+  });
 });
 afterAll(async () => {
   await door.close();
@@ -160,23 +167,19 @@ describe('refusals', () => {
     expect(await read(null)).toEqual({ ok: false, refusal: 'no-token' });
   });
 
-  it.each([
-    'nonsense',
-    'asfr_short',
-    `asfr_${'A'.repeat(44)}`,
-    `ghp_${'a'.repeat(36)}`,
-    API_TOKEN,
-    'x'.repeat(5000),
-  ])('malformed token %# (OAuth off: only run tokens are served)', async (token) => {
-    expect(await read(token)).toEqual({ ok: false, refusal: 'malformed' });
-  });
+  it.each(['nonsense', 'asfr_short', `asfr_${'A'.repeat(44)}`, `ghp_${'a'.repeat(36)}`, API_TOKEN, 'x'.repeat(5000)])(
+    'malformed token %# (OAuth off: only run tokens are served)',
+    async (token) => {
+      expect(await read(token)).toEqual({ ok: false, refusal: 'malformed' });
+    },
+  );
 
-  it.each([
-    'asfs.ASF-1.1.x',
-    `asfs.ASF-1.1893456000.${'A'.repeat(43)}`,
-  ])('a v0.2 session token is retired %#', async (token) => {
-    expect(await read(token)).toEqual({ ok: false, refusal: 'session-token-retired' });
-  });
+  it.each(['asfs.ASF-1.1.x', `asfs.ASF-1.1893456000.${'A'.repeat(43)}`])(
+    'a v0.2 session token is retired %#',
+    async (token) => {
+      expect(await read(token)).toEqual({ ok: false, refusal: 'session-token-retired' });
+    },
+  );
 
   it('a wrong run token (never issued)', async () => {
     expect(await read(generateRunToken())).toEqual({ ok: false, refusal: 'not-running' });
@@ -245,7 +248,11 @@ describe('HTTP guard', () => {
           const chunks: Buffer[] = [];
           res.on('data', (c: Buffer) => chunks.push(c));
           res.on('end', () =>
-            resolve({ status: res.statusCode ?? 0, body: Buffer.concat(chunks).toString('utf8'), headers: res.headers }),
+            resolve({
+              status: res.statusCode ?? 0,
+              body: Buffer.concat(chunks).toString('utf8'),
+              headers: res.headers,
+            }),
           );
         },
       );

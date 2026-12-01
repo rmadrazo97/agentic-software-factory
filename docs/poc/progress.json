@@ -138,7 +138,8 @@
       "id": "V3-12",
       "name": "Review",
       "wave": "B",
-      "status": "in-progress"
+      "status": "done",
+      "tests": 156
     },
     {
       "id": "V3-13",

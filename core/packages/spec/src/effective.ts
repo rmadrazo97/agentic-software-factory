@@ -1,7 +1,7 @@
 // Builds the `EffectiveConfig` (api) from a tree that passed all five layers. Only enforced
 // leaves appear in it. A ceiling no policy sets adds no constraint, so the effective ceiling is
 // the setting it would bound.
-import type { EffectiveConfig, EffectivePolicy, Repo, Tier } from '@asf/api';
+import type { EffectiveConfig, EffectivePolicy, LockedPack, Repo, Tier } from '@asf/api';
 import { combinePolicies } from './combine.js';
 import type { Factory, Lane } from './generated/factory.js';
 import type { ModelMap } from './generated/models.js';
@@ -24,7 +24,20 @@ function repoOf(value: string, controlRepo: Repo): Repo {
   return need(parseGitHubUrl(value), `a GitHub repo for ${value}`);
 }
 
-export function buildEffectiveConfig(tree: Tree, commit: string, controlRepo: Repo): EffectiveConfig {
+/** What the resolve layer found for packs (resolve/packs.ts). */
+export interface EffectivePacks {
+  /** The locked `core` entry, or null (no lock: every run fails start check `lock`). */
+  pack: LockedPack | null;
+  /** The effective `packs.allow`. */
+  allow: string[];
+}
+
+export function buildEffectiveConfig(
+  tree: Tree,
+  commit: string,
+  controlRepo: Repo,
+  packs: EffectivePacks,
+): EffectiveConfig {
   const factory = need(tree.factory, 'factory.yaml').parsed.value as Factory;
   const spec = factory.spec;
   const runner = spec.runners.default;
@@ -65,6 +78,7 @@ export function buildEffectiveConfig(tree: Tree, commit: string, controlRepo: Re
       models: combined.ceilings.models ?? [runner.model],
     },
     deny: combined.deny,
+    packsAllow: [...packs.allow],
   };
 
   return {
@@ -83,10 +97,15 @@ export function buildEffectiveConfig(tree: Tree, commit: string, controlRepo: Re
       maxOpenPRs: laneMax,
     },
     attended: session?.maxOpenPRs !== undefined ? { maxOpenPRs: session.maxOpenPRs } : null,
+    // v0.3: each app's allowed triggers, copied from the policy (onboarding level 1 is []).
     apps: Object.fromEntries(
-      Object.entries(spec.apps ?? {}).map(([name, app]) => [name, { repo: repoOf(app.repo, controlRepo) }]),
+      Object.entries(spec.apps ?? {}).map(([name, app]) => [
+        name,
+        { repo: repoOf(app.repo, controlRepo), triggers: [...need(policy.apps[name], `apps.${name} in the local policy`).triggers] },
+      ]),
     ),
     policy,
     models: toEffectiveModelMap(need(tree.models, 'models.yaml').parsed.value as ModelMap),
+    pack: packs.pack === null ? null : { ...packs.pack },
   };
 }

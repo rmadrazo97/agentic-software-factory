@@ -97,10 +97,17 @@ export async function acceptFlow(
   }
 }
 
-export async function acceptCommand(deps: CliDeps, client: ApiClient, key: string): Promise<ExitCode> {
-  // v0.3 §3.8: piped stdin is not a typed key. Refused before anything is read or sent.
+/**
+ * v0.3 §3.8: piped stdin is not a typed key. `factory accept` runs this before it connects, so
+ * without a person at a terminal nothing is read or sent.
+ */
+export function assertTypedKeyPossible(deps: CliDeps): void {
   const refusal = typedKeyRefusal(deps);
   if (refusal) throw new CliError(`${refusal}. Nothing accepted.`, EXIT.refused);
+}
+
+export async function acceptCommand(deps: CliDeps, client: ApiClient, key: string): Promise<ExitCode> {
+  assertTypedKeyPossible(deps);
   return acceptFlow(deps, client, key);
 }
 

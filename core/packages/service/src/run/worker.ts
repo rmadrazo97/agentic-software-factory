@@ -1,24 +1,52 @@
-// The run worker (plan §12 "queued" → "running" → "waiting (ci)"). Each tick: unless paused or a
-// step is live, claim the oldest queued run (`FOR UPDATE SKIP LOCKED`), run the start checks,
-// move it to `running` (refused if a pause landed meanwhile), run its build step, publish
-// through WP-13 (unless a kill landed meanwhile), and move it on. A refused run stays queued
-// (claim released) unless it can never pass; `run.start_refused` is logged once per run and
-// refusal, not on every tick. A step row left `running` by a failed end is reaped first.
+// The run worker (plan §12 "queued" → "running" → "waiting (ci)"; plan-v0.3 §3.1 to §3.4). Each
+// tick: unless paused or a step is live, claim the oldest queued run (`FOR UPDATE SKIP LOCKED`),
+// run the start checks, move it to `running` (refused if a pause landed meanwhile), run the step
+// sequence of its route, publish through WP-13 (unless a kill landed meanwhile), and move it on.
+// A refused run stays queued (claim released) unless it can never pass; `run.start_refused` is
+// logged once per run and refusal, not on every tick. A step row left `running` by a failed end
+// is reaped first.
+import type { Readable } from 'node:stream';
 import {
+  type Brief,
+  type BriefInput,
   type BuildInput,
   CI_WAIT_EXPIRY_DAYS,
+  type ItemRoute,
+  type OnboardInput,
+  OnboardReportSchema,
   type Run,
+  type SpecInput,
+  SpecOutputSchema,
+  STEP_WRITE_SCOPE,
   type StartCheck,
   type StepReport,
   StepReportSchema,
   StoreConflictError,
+  specDir,
+  specPath,
   type WorkItem,
 } from '@asf/api';
-import { type ServiceContext, StartRefused, StepPaused } from '../context.js';
-import { runStartChecks } from './checks.js';
+import { HARNESS_DIR_FROM_CWD, readTar, type TarEntry } from '@asf/seams';
+import {
+  type RunStepRequest,
+  type RunStepResult,
+  type ServiceContext,
+  StartRefused,
+  StepPaused,
+} from '../context.js';
+import { runStartChecks, type StartCheckResult } from './checks.js';
+import { parkForAccept, sameCriteria } from './criteria.js';
 import type { Executor } from './executor.js';
 import { remainingBudgetMs } from './limits.js';
 import { failRun, publishRefusalReason } from './outcome.js';
+import { answersFor, wasParked } from './parked.js';
+import { AGENTS_MD_LINES_MAX, checkWriteScope } from './scope.js';
+
+type StartReady = Extract<StartCheckResult, { ok: true }>;
+type PublishOutcome = Awaited<ReturnType<ServiceContext['publisher']['publishStep']>> | 'ended' | null;
+
+/** Where an `onboard` step's fixed scripts go in the harness folder (`OnboardInput.scriptsDir`). */
+export const ONBOARD_KIT_DIR = 'onboard-scripts';
 
 export interface WorkerOptions {
   /** Claim lease while a claimed run is checked (default 5 minutes). */
@@ -43,12 +71,15 @@ const GLOBAL_CHECKS: readonly StartCheck[] = [
   'daily-cap',
   'limits-over-ceiling',
   'lane-full',
+  'lock',
 ];
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
 export class Worker {
   private inFlight: Promise<void> | null = null;
+  /** The run this worker has moved to `running` and not yet left (between steps too). */
+  private current: string | null = null;
   private readonly lastRefusal = new Map<string, string>();
   private readonly leaseMs: number;
   private readonly maxClaims: number;
@@ -77,6 +108,14 @@ export class Worker {
     if (!this.detach) await p;
   }
 
+  /**
+   * The run this worker is driving now, if any: `running` and owned by this process even between
+   * its steps (V3-13's crash sweep must leave it alone).
+   */
+  liveRunId(): string | null {
+    return this.current;
+  }
+
   /** Resolves when no run is in flight. */
   async whenIdle(): Promise<void> {
     await this.inFlight;
@@ -90,11 +129,7 @@ export class Worker {
     if (!(await this.steps.reapOrphanStep())) return;
 
     const refused: Run[] = [];
-    let chosen: {
-      run: Run;
-      item: WorkItem;
-      config: NonNullable<ReturnType<ServiceContext['factory']['current']>>;
-    } | null = null;
+    let chosen: { run: Run; item: WorkItem; checks: StartReady } | null = null;
     try {
       for (let n = 0; n < this.maxClaims && !chosen; n += 1) {
         const run = await ctx.store.claimNextRun({
@@ -111,7 +146,7 @@ export class Worker {
         const checks = await runStartChecks(ctx, run, item);
         if (checks.ok) {
           this.lastRefusal.delete(run.id);
-          chosen = { run, item, config: checks.config };
+          chosen = { run, item, checks };
           break;
         }
         await this.logRefusal(run, checks.check, checks.rules);
@@ -122,7 +157,7 @@ export class Worker {
     } finally {
       for (const r of refused) await ctx.store.releaseClaim(r.id, ctx.config.workerId).catch(() => undefined);
     }
-    if (chosen) await this.start(chosen.run, chosen.item, chosen.config);
+    if (chosen) await this.start(chosen.run, chosen.item, chosen.checks);
   }
 
   private async logRefusal(run: Run, check: StartCheck, rules: string[]): Promise<void> {
@@ -141,11 +176,7 @@ export class Worker {
     });
   }
 
-  private async start(
-    claimed: Run,
-    item: WorkItem,
-    config: NonNullable<ReturnType<ServiceContext['factory']['current']>>,
-  ): Promise<void> {
+  private async start(claimed: Run, item: WorkItem, checks: StartReady): Promise<void> {
     const ctx = this.ctx();
     let run: Run;
     try {
@@ -166,56 +197,61 @@ export class Worker {
       }
       throw err;
     }
+    this.current = run.id;
+    try {
+      await this.sequence(run, item, checks);
+    } finally {
+      this.current = null;
+    }
+  }
 
-    const budgetMs = remainingBudgetMs(run, config);
-    if (budgetMs <= 0) {
-      await failRun(ctx, run.id, 'limit');
+  /**
+   * The step sequence of the run's route (plan-v0.3 §3.1, §3.2, §3.4). `direct`, `brief`:
+   * `build`. `spec`: `spec` (questions park the run; changed criteria wait for an accept), then
+   * `build` with `specPath`. `program`: `spec` with 1 to 5 specs, no `build`. `onboard`: one
+   * `onboard` step, the control-repo pull request, then the app-repo pull request. Each ends in
+   * `waiting (ci)` once something is published. A run queued again (an answer, an accept, a crash
+   * requeue) continues from where its steps say, on its branch head.
+   */
+  private async sequence(run: Run, item: WorkItem, c: StartReady): Promise<void> {
+    if (c.route === 'onboard') {
+      await this.onboardStep(run, item, c);
       return;
     }
-    const brief = await ctx.store.getBrief(run.briefId);
-    const repo = config.apps[run.app]?.repo;
-    if (brief?.status !== 'accepted' || !repo) {
-      // Invariant 13: the run reads only its stored, accepted snapshot; nothing else will do.
-      await failRun(ctx, run.id, 'preflight');
-      return;
+    if (c.route === 'spec' || c.route === 'program') {
+      if (!(await specDecided(this.ctx(), run))) {
+        const r = await this.specStep(run, item, c);
+        if (r === 'ended') return;
+      }
+      if (c.route === 'program') {
+        await this.toCi(run.id);
+        return;
+      }
     }
+    await this.buildStep(run, item, c);
+  }
+
+  private async buildStep(claimedRun: Run, item: WorkItem, c: StartReady): Promise<void> {
+    const ctx = this.ctx();
+    const run = await this.fresh(claimedRun.id);
+    if (!run) return;
     const input: BuildInput = {
       kind: 'build',
       key: item.key,
       app: run.app,
-      brief: { title: brief.body.title, intent: brief.body.intent, acceptance: [...brief.body.acceptance] },
+      brief: briefInput(c.brief),
+      ...(c.route === 'spec' ? { specPath: specPath(item.key) } : {}),
     };
-
-    let res: Awaited<ReturnType<ServiceContext['steps']['runStep']>>;
-    try {
-      res = await ctx.steps.runStep({
-        kind: 'build',
-        workItemId: item.id,
-        runId: run.id,
-        stdinText: ctx.pack.stdin.build,
-        input,
-        checkout: { repo, commit: run.appCommit },
-        budgetMs,
-      });
-    } catch (err) {
-      if (err instanceof StepPaused) {
-        // Paused after the run turned `running` but before its step began: nothing ran. A
-        // `kill --all` has cancelled it already; a plain pause ends it as a restart would.
-        await failRun(ctx, run.id, 'interrupted');
-        return;
-      }
-      if (err instanceof StartRefused) {
-        await this.logRefusal(run, err.check, err.rules);
-        await failRun(ctx, run.id, err.check === 'sandbox-refused' ? 'sandbox' : 'preflight');
-        return;
-      }
-      ctx.log.error('run.step_error', { runId: run.id, error: err instanceof Error ? err.name : 'unknown' });
-      await failRun(ctx, run.id, 'sandbox');
-      return;
-    }
-
-    // A kill cancelled the run and ended the step: nothing is published.
-    if (res.killed) return;
+    const res = await this.execStep(run, {
+      kind: 'build',
+      workItemId: item.id,
+      runId: run.id,
+      stdinText: c.pack.stdin.build,
+      input,
+      checkout: { repo: c.repo, commit: startCommit(run) },
+      budgetMs: remainingBudgetMs(run, c.config),
+    });
+    if (res === 'ended') return;
 
     if (res.timedOut) {
       // §7, §12: at the limit, publish what exists, then fail with `limit`.
@@ -240,22 +276,267 @@ export class Worker {
     }
     // The validated claim goes into the PR body (§6 "Agent's claim (not verified)"); WP-13 masks it.
     const pub = await this.publish(run, res.stepId, res.worktree, report.data);
-    if (pub === 'ended') return;
-    if (!pub) {
+    if ((await this.published(run.id, pub, false)) === 'ok') await this.toCi(run.id);
+  }
+
+  /**
+   * One `spec` step (§3.1 steps 1 to 6, §3.2). `continue` when the spec is on the branch and its
+   * criteria are the accepted ones; `ended` when the run parked, failed or was killed.
+   */
+  private async specStep(claimedRun: Run, item: WorkItem, c: StartReady): Promise<'continue' | 'ended'> {
+    const ctx = this.ctx();
+    const run = await this.fresh(claimedRun.id);
+    if (!run) return 'ended';
+    const prior = await answersFor(ctx, run);
+    if (!prior) {
+      // Answered, but the texts are gone or do not pair: no step on a partial answer.
+      await failRun(ctx, run.id, 'harness');
+      return 'ended';
+    }
+    const dir = specDir(item.key);
+    const input: SpecInput = {
+      kind: 'spec',
+      key: item.key,
+      app: run.app,
+      brief: briefInput(c.brief),
+      specDir: dir,
+      ...(prior.answers ? { answers: prior.answers } : {}),
+    };
+    const scope = [`${dir}/**`];
+    const commit = startCommit(run);
+    const res = await this.execStep(run, {
+      kind: 'spec',
+      workItemId: item.id,
+      runId: run.id,
+      stdinText: c.pack.stdin.spec,
+      input,
+      // §3.1 step 4: the second step starts from the branch head, or `app_commit` if nothing was pushed.
+      checkout: { repo: c.repo, commit },
+      budgetMs: remainingBudgetMs(run, c.config),
+      writeScope: scope,
+    });
+    if (res === 'ended') return 'ended';
+    // A spec cut short is not published: it would be a contract nobody finished writing.
+    if (res.timedOut) {
+      await failRun(ctx, run.id, 'limit');
+      return 'ended';
+    }
+    const parsed = res.result.ok ? SpecOutputSchema.safeParse(res.result.structured) : null;
+    if (!parsed?.success) {
+      await failRun(ctx, run.id, 'harness');
+      return 'ended';
+    }
+    const out = parsed.data;
+    if (out.status === 'questions') {
+      // §3.1 step 4: one round only; more questions fail the run.
+      if (await wasParked(ctx, run)) {
+        await failRun(ctx, run.id, 'harness');
+        return 'ended';
+      }
+      try {
+        await ctx.parked.park(run.id, res.stepId, out.questions);
+      } catch (err) {
+        if (err instanceof StoreConflictError && err.code === 'state') return 'ended'; // killed meanwhile
+        ctx.log.error('run.park_failed', { runId: run.id, error: err instanceof Error ? err.name : 'unknown' });
+        await failRun(ctx, run.id, 'harness');
+      }
+      return 'ended';
+    }
+    if (!specPathsValid(c.route, item.key, out.specs.map((s) => s.path))) {
+      await failRun(ctx, run.id, 'harness');
+      return 'ended';
+    }
+    if (!res.worktree) {
       await failRun(ctx, run.id, 'sandbox');
+      return 'ended';
+    }
+    const checked = await this.scopeChecked(run, c, commit, res.worktree, scope);
+    if (checked === 'ended') return 'ended';
+    const pub = await this.publish(run, res.stepId, checked);
+    // A redone spec step (after a crash) finds its spec already on the branch: nothing to push.
+    const redone = (await ctx.store.listSteps({ runId: run.id })).some(
+      (s) => s.kind === 'spec' && s.id !== res.stepId && s.commitSha !== null,
+    );
+    if ((await this.published(run.id, pub, redone)) !== 'ok') return 'ended';
+
+    // §3.1 step 6, invariant 22: a changed contract waits for a new accept (CLI only).
+    if (!sameCriteria(c.brief.body.acceptance, out.acceptance, ctx.mask)) {
+      try {
+        await parkForAccept(ctx, run, c.brief, out.acceptance);
+      } catch (err) {
+        if (!(err instanceof StoreConflictError && err.code === 'state')) {
+          ctx.log.error('run.park_failed', { runId: run.id, error: err instanceof Error ? err.name : 'unknown' });
+          await failRun(ctx, run.id, 'harness');
+        }
+      }
+      return 'ended';
+    }
+    return 'continue';
+  }
+
+  /**
+   * The `onboard` step (§3.4 steps 3 and 4): the pack's fixed scripts beside a checkout of the
+   * new repo; the agent may write `AGENTS.md` files only. A secret finding opens nothing. The
+   * service's control-repo pull request is opened first, then the app-repo one; neither is merged.
+   */
+  private async onboardStep(claimedRun: Run, item: WorkItem, c: StartReady): Promise<void> {
+    const ctx = this.ctx();
+    const run = await this.fresh(claimedRun.id);
+    if (!run) return;
+    const scope = [...STEP_WRITE_SCOPE.onboard];
+    const commit = startCommit(run);
+    const input: OnboardInput = {
+      kind: 'onboard',
+      app: run.app,
+      repo: c.repo,
+      scriptsDir: `${HARNESS_DIR_FROM_CWD}/${ONBOARD_KIT_DIR}`,
+    };
+    const res = await this.execStep(run, {
+      kind: 'onboard',
+      workItemId: item.id,
+      runId: run.id,
+      stdinText: c.pack.stdin.onboard,
+      input,
+      checkout: { repo: c.repo, commit },
+      budgetMs: remainingBudgetMs(run, c.config),
+      kitFiles: c.pack.onboardScripts.map((f) => ({
+        pathRel: `${ONBOARD_KIT_DIR}/${f.pathRel}`,
+        content: f.content,
+        mode: 0o755,
+      })),
+      writeScope: scope,
+    });
+    if (res === 'ended') return;
+    if (res.timedOut) {
+      await failRun(ctx, run.id, 'limit');
       return;
     }
-    if (pub.kind === 'refused') {
-      await failRun(ctx, run.id, publishRefusalReason(pub.check));
-      return;
-    }
-    if (pub.kind === 'unchanged') {
-      // The agent changed nothing: there is nothing to review.
+    const report = res.result.ok ? OnboardReportSchema.safeParse(res.result.structured) : null;
+    if (!report?.success) {
       await failRun(ctx, run.id, 'harness');
       return;
     }
+    // §3.4 step 4: a secret finding opens no pull request.
+    if (report.data.secretFindings > 0) {
+      await failRun(ctx, run.id, 'checks');
+      return;
+    }
+    if (!res.worktree) {
+      await failRun(ctx, run.id, 'sandbox');
+      return;
+    }
+    const checked = await this.scopeChecked(run, c, commit, res.worktree, scope, AGENTS_MD_LINES_MAX);
+    if (checked === 'ended') return;
+
+    const control = await ctx.steps.holdLive({ runId: run.id, workItemId: run.workItemId, stepId: res.stepId }, async (signal) => {
+      if (signal.aborted || !(await this.stillRunning(run.id))) return 'ended' as const;
+      try {
+        return await ctx.controlPublisher.publishOnboarding(run.id, report.data);
+      } catch (err) {
+        if (signal.aborted || !(await this.stillRunning(run.id))) return 'ended' as const;
+        ctx.log.error('run.control_publish_error', { runId: run.id, error: err instanceof Error ? err.name : 'unknown' });
+        return null;
+      }
+    });
+    if (control === 'ended') return;
+    if (!control) {
+      await failRun(ctx, run.id, 'checks');
+      return;
+    }
+    const pub = await this.publish(run, res.stepId, checked);
+    if ((await this.published(run.id, pub, false)) === 'ok') await this.toCi(run.id);
+  }
+
+  /**
+   * Runs one step of the run; `ended` when the run did not get a usable result and has been
+   * failed (or was killed), else the step result.
+   */
+  private async execStep(run: Run, req: RunStepRequest): Promise<RunStepResult | 'ended'> {
+    const ctx = this.ctx();
+    if (req.budgetMs <= 0) {
+      await failRun(ctx, run.id, 'limit');
+      return 'ended';
+    }
+    let res: RunStepResult;
     try {
-      await ctx.store.moveRun(run.id, {
+      res = await ctx.steps.runStep(req);
+    } catch (err) {
+      if (err instanceof StepPaused) {
+        // Paused after the run turned `running` but before its step began: nothing ran. A
+        // `kill --all` has cancelled it already; a plain pause ends it as v0.1 did.
+        await failRun(ctx, run.id, 'interrupted');
+        return 'ended';
+      }
+      if (err instanceof StartRefused) {
+        await this.logRefusal(run, err.check, err.rules);
+        await failRun(ctx, run.id, err.check === 'sandbox-refused' ? 'sandbox' : 'preflight');
+        return 'ended';
+      }
+      ctx.log.error('run.step_error', { runId: run.id, error: err instanceof Error ? err.name : 'unknown' });
+      await failRun(ctx, run.id, 'sandbox');
+      return 'ended';
+    }
+    // A kill cancelled the run and ended the step: nothing is published.
+    if (res.killed) return 'ended';
+    return res;
+  }
+
+  /** The write-scope pre-check (`scope.ts`); fails the run and returns `ended` on a refusal. */
+  private async scopeChecked(
+    run: Run,
+    c: StartReady,
+    commit: string,
+    worktree: Readable,
+    scope: readonly string[],
+    agentsMdLinesMax?: number,
+  ): Promise<Readable | 'ended'> {
+    const ctx = this.ctx();
+    let parent: TarEntry[];
+    try {
+      parent = await readTar(await ctx.publisher.checkout({ repo: c.repo, commit, deny: c.config.policy.deny }));
+    } catch {
+      await failRun(ctx, run.id, 'sandbox');
+      return 'ended';
+    }
+    const r = await checkWriteScope(worktree, parent, scope, agentsMdLinesMax === undefined ? {} : { agentsMdLinesMax });
+    if (r.ok) return r.worktree;
+    ctx.log.warn('run.write_scope_refused', { runId: run.id, paths: r.paths.length });
+    await failRun(ctx, run.id, r.reason);
+    return 'ended';
+  }
+
+  /**
+   * What a publish result means for the run: `ok` when something is (or, with `unchangedOk`,
+   * already was) on the branch; otherwise the run has been failed or had ended.
+   */
+  private async published(
+    runId: string,
+    pub: PublishOutcome,
+    unchangedOk: boolean,
+  ): Promise<'ok' | 'ended'> {
+    const ctx = this.ctx();
+    if (pub === 'ended') return 'ended';
+    if (!pub) {
+      await failRun(ctx, runId, 'sandbox');
+      return 'ended';
+    }
+    if (pub.kind === 'refused') {
+      await failRun(ctx, runId, publishRefusalReason(pub.check));
+      return 'ended';
+    }
+    if (pub.kind === 'unchanged' && !unchangedOk) {
+      // The agent changed nothing: there is nothing to review.
+      await failRun(ctx, runId, 'harness');
+      return 'ended';
+    }
+    return 'ok';
+  }
+
+  /** `running → waiting (ci)`; a run a kill ended meanwhile is left as it is. */
+  private async toCi(runId: string): Promise<void> {
+    const ctx = this.ctx();
+    try {
+      await ctx.store.moveRun(runId, {
         from: 'running',
         to: 'waiting',
         waitKind: 'ci',
@@ -265,6 +546,12 @@ export class Worker {
     } catch (err) {
       if (!(err instanceof StoreConflictError)) throw err;
     }
+  }
+
+  /** The run re-read (its wall time grows with each step); null once it is no longer `running`. */
+  private async fresh(runId: string): Promise<Run | null> {
+    const run = await this.ctx().store.getRun(runId);
+    return run?.state === 'running' ? run : null;
   }
 
   /** Re-read right before a publish: a run a kill cancelled meanwhile publishes nothing. */
@@ -281,9 +568,9 @@ export class Worker {
   private async publish(
     run: Run,
     stepId: string,
-    worktree: NonNullable<Awaited<ReturnType<ServiceContext['steps']['runStep']>>['worktree']>,
+    worktree: Readable,
     report: StepReport | null = null,
-  ): Promise<Awaited<ReturnType<ServiceContext['publisher']['publishStep']>> | 'ended' | null> {
+  ): Promise<PublishOutcome> {
     const ctx = this.ctx();
     // Decided while still held: a kill waiting on this publish has not cancelled the run yet.
     return ctx.steps.holdLive({ runId: run.id, workItemId: run.workItemId, stepId }, async (signal) => {
@@ -299,4 +586,48 @@ export class Worker {
       }
     });
   }
+}
+
+/** The commit a run's next step checks out: its pushed head, else `app_commit` (§3.1 step 4, §3.3). */
+export function startCommit(run: Pick<Run, 'headSha' | 'appCommit'>): string {
+  return run.headSha ?? run.appCommit;
+}
+
+/** The accepted brief as a step sees it (no route, no questions). */
+function briefInput(b: Brief): BriefInput {
+  return { title: b.body.title, intent: b.body.intent, acceptance: [...b.body.acceptance] };
+}
+
+const PROGRAM_SPEC_FILE = /^([1-9][0-9]?)-[a-z0-9](?:[a-z0-9-]{0,38}[a-z0-9])?\.md$/;
+
+/**
+ * The paths a `spec` step reports (§3.1 step 5, §3.2): route Spec, exactly `specs/<key>/SPEC.md`;
+ * route Program, `specs/<key>/<n>-<slug>.md` with `n` = 1, 2, … in order.
+ */
+export function specPathsValid(route: ItemRoute, key: string, paths: readonly string[]): boolean {
+  if (route === 'spec') return paths.length === 1 && paths[0] === specPath(key);
+  if (route !== 'program') return false;
+  const dir = `${specDir(key)}/`;
+  return paths.every((p, i) => {
+    if (!p.startsWith(dir)) return false;
+    const m = PROGRAM_SPEC_FILE.exec(p.slice(dir.length));
+    return m !== null && Number(m[1]) === i + 1;
+  });
+}
+
+/**
+ * Whether a Spec or Program run's spec is settled, so its next step is not `spec` again: a
+ * `build` step ran (it runs only after the decision), or a changed-criteria version was
+ * accepted for this run (its `brief.changed` version is the run's brief now). Otherwise the
+ * `spec` step runs, again after a crash requeue: redone from the branch head, it compares the
+ * criteria again, so no `build` step can run on a contract nobody accepted (invariant 22).
+ */
+export async function specDecided(ctx: Pick<ServiceContext, 'store'>, run: Run): Promise<boolean> {
+  if ((await ctx.store.listSteps({ runId: run.id })).some((s) => s.kind === 'build')) return true;
+  const changed = (await ctx.store.listLog({ runId: run.id, limit: 1000 }))
+    .filter((e) => e.event === 'brief.changed')
+    .map((e) => Number(e.data.version));
+  if (changed.length === 0) return false;
+  const brief = await ctx.store.getBrief(run.briefId);
+  return brief?.status === 'accepted' && brief.version >= Math.max(...changed);
 }

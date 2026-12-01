@@ -11,7 +11,7 @@ export {
   tryMerge,
 } from './merge.js';
 export { createReviewModule } from './module.js';
-export { ONBOARDING_TIER, onboardingRepo, pollOnboarding } from './onboarding.js';
+export { controlPrOf, ONBOARDING_TIER, onboardingRepo, pollOnboarding } from './onboarding.js';
 export { newPollerMemory, type PollerMemory, type PollerOptions, pollReviews } from './poller.js';
 export { inline, type ReviewFacts, renderReviewComment } from './render.js';
 export { appOfRepo, createReviewer, type ReviewHeadInput } from './reviewer.js';

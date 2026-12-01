@@ -4,20 +4,21 @@
 // the next `spec` step reads them back here, and they reach the agent only through
 // `get_step_input` (`SpecInput.answers`). One round: a run that was parked once never parks again.
 //
-// The two text rows are JSON, shared with intake (`answer` checks every `n`) and `status`:
-//   question row: `[{ "n": 1, "text": "…", "recommended": "…" }, …]`   (n = 1..count, in order)
-//   answer row:   `[{ "n": 1, "answer": "…" }, …]`   (each open `n` once; `text` is read as
-//                 `answer` too, and `{ "n", "recommended": true }` takes the question's
-//                 recommended answer)
+// The two text rows are masked JSON, in the format V3-9's `intake/parked.ts` reads and writes:
+//   question row: `SpecQuestion[]` in order, `n` the 1-based position (`{ questions }` read too)
+//   answer row:   exactly `SpecInput.answers`, `[{ n, question, answer }]`, recommended resolved
 import {
   ANSWER_WAIT_EXPIRY_DAYS,
+  maskLine,
   type Run,
   type SpecInput,
+  SpecInputSchema,
   type SpecQuestion,
+  SpecQuestionSchema,
   STEP_LIMITS,
   StoreConflictError,
-  maskLine,
 } from '@asf/api';
+import { z } from 'zod';
 import type { Parked, ServiceContext } from '../context.js';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -51,8 +52,7 @@ export class ParkedRuns implements Parked {
     if (!step || step.runId !== runId || step.kind !== 'spec' || step.state === 'running')
       throw new StoreConflictError('state', 'only an ended spec step of this run parks it');
     if (await wasParked(ctx, run)) throw new SecondRound();
-    const questions: ParkedQuestion[] = q.map((x, i) => ({
-      n: i + 1,
+    const questions: SpecQuestion[] = q.map((x) => ({
       text: maskLine(x.text, STEP_LIMITS.question),
       recommended: maskLine(x.recommended, STEP_LIMITS.question),
     }));
@@ -71,56 +71,37 @@ export async function wasParked(ctx: Pick<ServiceContext, 'store'>, run: Run): P
   return (await ctx.store.listLog({ runId: run.id, limit: 1000 })).some((e) => e.event === 'run.parked');
 }
 
-/** The stored questions, or null when the row is gone or not in the shape above. */
-export function parseQuestions(json: string | null): ParkedQuestion[] | null {
-  if (json === null) return null;
-  let raw: unknown;
+const QuestionsSchema = z.array(SpecQuestionSchema).min(1).max(STEP_LIMITS.questionsMax);
+const QuestionsTextSchema = z.union([QuestionsSchema, z.object({ questions: QuestionsSchema }).strict()]);
+const AnswersTextSchema = SpecInputSchema.shape.answers.unwrap();
+
+function parseJson(text: string | null): unknown {
+  if (text === null) return undefined;
   try {
-    raw = JSON.parse(json);
+    return JSON.parse(text);
   } catch {
-    return null;
+    return undefined;
   }
-  if (!Array.isArray(raw) || raw.length < 1 || raw.length > STEP_LIMITS.questionsMax) return null;
-  const out: ParkedQuestion[] = [];
-  for (const [i, x] of raw.entries()) {
-    if (typeof x !== 'object' || x === null) return null;
-    const { n, text, recommended } = x as Record<string, unknown>;
-    if (n !== i + 1 || typeof text !== 'string' || typeof recommended !== 'string') return null;
-    out.push({ n, text: text.slice(0, STEP_LIMITS.question), recommended: recommended.slice(0, STEP_LIMITS.question) });
-  }
-  return out;
+}
+
+/** The stored questions, numbered, or null when the row is gone or not in the shape above. */
+export function parseQuestions(text: string | null): ParkedQuestion[] | null {
+  const r = QuestionsTextSchema.safeParse(parseJson(text));
+  if (!r.success) return null;
+  const list = Array.isArray(r.data) ? r.data : r.data.questions;
+  return list.map((q, i) => ({ n: i + 1, text: q.text, recommended: q.recommended }));
 }
 
 /**
- * The stored answers against the stored questions: every question answered exactly once, else
- * null (fail closed: the step does not run on a partial answer).
+ * The stored answers against the stored questions: valid `SpecInput.answers`, every question
+ * answered exactly once, else null (fail closed: the step does not run on a partial answer).
  */
-export function pairAnswers(questions: readonly ParkedQuestion[], json: string | null): SpecInput['answers'] | null {
-  if (json === null) return null;
-  let raw: unknown;
-  try {
-    raw = JSON.parse(json);
-  } catch {
-    return null;
-  }
-  if (!Array.isArray(raw)) return null;
-  const byN = new Map<number, string>();
-  for (const x of raw) {
-    if (typeof x !== 'object' || x === null) return null;
-    const r = x as Record<string, unknown>;
-    const q = questions.find((y) => y.n === r.n);
-    if (!q || byN.has(q.n)) return null;
-    const text = typeof r.answer === 'string' ? r.answer : typeof r.text === 'string' ? r.text : null;
-    if (text !== null) byN.set(q.n, text);
-    else if (r.recommended === true) byN.set(q.n, q.recommended);
-    else return null;
-  }
-  if (byN.size !== questions.length) return null;
-  return questions.map((q) => ({
-    n: q.n,
-    question: q.text,
-    answer: maskLine(byN.get(q.n) ?? '', STEP_LIMITS.answer),
-  }));
+export function pairAnswers(questions: readonly ParkedQuestion[], text: string | null): SpecInput['answers'] | null {
+  const r = AnswersTextSchema.safeParse(parseJson(text));
+  if (!r.success || r.data.length !== questions.length) return null;
+  const ns = new Set(r.data.map((a) => a.n));
+  if (ns.size !== questions.length || !questions.every((q) => ns.has(q.n))) return null;
+  return [...r.data].sort((x, y) => x.n - y.n);
 }
 
 /**

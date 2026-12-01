@@ -1,0 +1,296 @@
+#!/usr/bin/env bash
+# Onboarding step 1, detect. Reads the checkout's tracked file names and manifests and prints
+# what it finds. It runs nothing from the repository: manifests are read as data only.
+#
+# Usage, from the checkout root: bash <scriptsDir>/detect
+# Writes <state>/detect.txt (state: $ASF_ONBOARD_STATE, default $TMPDIR/asf-onboard, always
+# outside the checkout) and prints it. One fact per line, tab-separated:
+#   files <n> | language <name> | tool <name> | command <kind> <command> |
+#   ambiguous <kind> <command> | <command> ... | ci <path> | devenv <path> | generated <path> |
+#   subapp <dir> | agents-md <path> | note <text>
+# Commands are fixed templates chosen by the files present; no text from a manifest is copied
+# into a command.
+set -euo pipefail
+export LC_ALL=C
+
+die() {
+  echo "detect: $*" >&2
+  exit 2
+}
+
+root=$(git rev-parse --show-toplevel 2>/dev/null) || die "run it from inside the checkout (a git work tree)"
+state=${ASF_ONBOARD_STATE:-${TMPDIR:-/tmp}/asf-onboard}
+mkdir -p "$state"
+state=$(cd "$state" && pwd -P)
+root=$(cd "$root" && pwd -P)
+case "$state/" in "$root"/*) die "the state folder must be outside the checkout" ;; esac
+cd "$root"
+
+# Tracked paths. A path with a control character (tab and newline included) is never printed.
+declare -A tracked=()
+paths=()
+while IFS= read -r -d '' p; do
+  [[ $p =~ [[:cntrl:]] ]] && continue
+  tracked[$p]=1
+  paths+=("$p")
+done < <(git ls-files -z)
+
+has() { [[ -n ${tracked[$1]:-} ]]; }
+
+facts=()
+fact() {
+  local IFS=$'\t'
+  facts+=("$*")
+}
+
+# Candidate commands per kind, in a fixed order: the first one is used, the rest are reported.
+declare -A first=() others=()
+candidate() {
+  local kind=$1 cmd=$2
+  if [[ -z ${first[$kind]:-} ]]; then
+    first[$kind]=$cmd
+  elif [[ ${first[$kind]} != "$cmd" && ${others[$kind]:-} != *"$cmd"* ]]; then
+    others[$kind]="${others[$kind]:-}${others[$kind]:+ | }$cmd"
+  fi
+}
+
+# Reads `package.json` with a JSON parser (node, else python3) and prints the script names and
+# whether any dependency is declared. Nothing in the file is evaluated.
+package_facts() {
+  if command -v node >/dev/null 2>&1; then
+    (cd / && node -e '
+      let j; try { j = JSON.parse(require("fs").readFileSync(0, "utf8")); } catch { process.exit(3); }
+      const s = j && typeof j.scripts === "object" && j.scripts ? Object.keys(j.scripts) : [];
+      for (const k of s) if (/^[a-z:-]{1,30}$/.test(k)) console.log("script " + k);
+      const deps = ["dependencies", "devDependencies", "optionalDependencies"]
+        .some((d) => j && j[d] && typeof j[d] === "object" && Object.keys(j[d]).length > 0);
+      if (deps) console.log("deps");
+    ') <package.json
+  elif command -v python3 >/dev/null 2>&1; then
+    (cd / && python3 -I -c '
+import json, re, sys
+try:
+    j = json.load(sys.stdin)
+except Exception:
+    sys.exit(3)
+s = j.get("scripts") if isinstance(j, dict) else None
+for k in (s.keys() if isinstance(s, dict) else []):
+    if re.fullmatch(r"[a-z:-]{1,30}", k):
+        print("script " + k)
+if any(isinstance(j.get(d), dict) and j.get(d) for d in ("dependencies", "devDependencies", "optionalDependencies")):
+    print("deps")
+') <package.json
+  else
+    return 4
+  fi
+}
+
+mentions() { # file pattern: the tracked file holds the fixed pattern
+  has "$1" && grep -qiE "$2" -- "$1" 2>/dev/null
+}
+
+# ---- node ----
+if has package.json; then
+  fact language node
+  pm=npm
+  if has pnpm-lock.yaml; then
+    pm=pnpm
+  elif has yarn.lock; then
+    pm=yarn
+  elif has bun.lockb || has bun.lock; then
+    pm=bun
+  fi
+  fact tool "$pm"
+  declare -A scripts=()
+  deps=0
+  if pkg=$(package_facts); then
+    while read -r what name; do
+      case $what in
+        script) scripts[$name]=1 ;;
+        deps) deps=1 ;;
+      esac
+    done <<<"$pkg"
+  else
+    fact note "package.json could not be read as JSON; no node command was taken from it"
+  fi
+  if [[ $deps == 1 ]]; then
+    case $pm in
+      npm) if has package-lock.json; then candidate install "npm ci"; else candidate install "npm install"; fi ;;
+      *) candidate install "$pm install --frozen-lockfile" ;;
+    esac
+  fi
+  [[ -n ${scripts[build]:-} ]] && candidate build "$pm run build"
+  [[ -n ${scripts[test]:-} ]] && candidate test "$pm run test"
+  [[ -n ${scripts[lint]:-} ]] && candidate lint "$pm run lint"
+  if [[ -n ${scripts[format:check]:-} ]]; then
+    candidate format "$pm run format:check"
+  elif [[ -n ${scripts[format]:-} ]]; then
+    candidate format "$pm run format"
+  fi
+  if [[ -n ${scripts[start]:-} ]]; then
+    candidate run "$pm run start"
+  elif [[ -n ${scripts[dev]:-} ]]; then
+    candidate run "$pm run dev"
+  fi
+fi
+
+# ---- python ----
+if has pyproject.toml || has setup.py || has setup.cfg || has requirements.txt; then
+  fact language python
+  py="python3 -m"
+  if has uv.lock; then
+    candidate install "uv sync"
+    py="uv run"
+  elif has poetry.lock; then
+    candidate install "poetry install"
+    py="poetry run"
+  elif has requirements.txt; then
+    candidate install "python3 -m pip install -r requirements.txt"
+  else
+    candidate install "python3 -m pip install -e ."
+  fi
+  if has pytest.ini || has conftest.py || mentions pyproject.toml 'pytest' || mentions setup.cfg 'pytest' ||
+    mentions tox.ini 'pytest' || mentions requirements.txt '^pytest' || mentions requirements-dev.txt '^pytest'; then
+    if [[ $py == "python3 -m" ]]; then candidate test "python3 -m pytest"; else candidate test "$py pytest"; fi
+  elif printf '%s\n' "${paths[@]}" | grep -qE '^tests?/'; then
+    candidate test "python3 -m unittest discover"
+  fi
+  if has ruff.toml || has .ruff.toml || mentions pyproject.toml '^\[tool\.ruff'; then
+    if [[ $py == "python3 -m" ]]; then candidate lint "ruff check ."; else candidate lint "$py ruff check ."; fi
+  fi
+fi
+
+# ---- go ----
+if has go.mod; then
+  fact language go
+  candidate install "go mod download"
+  candidate build "go build ./..."
+  candidate test "go test ./..."
+  candidate lint "go vet ./..."
+  candidate format "gofmt -l ."
+fi
+
+# ---- rust ----
+if has Cargo.toml; then
+  fact language rust
+  candidate install "cargo fetch"
+  candidate build "cargo build"
+  candidate test "cargo test"
+  candidate lint "cargo clippy"
+  candidate format "cargo fmt --check"
+fi
+
+# ---- java ----
+if has pom.xml; then
+  fact language java
+  mvn=mvn
+  has mvnw && mvn="./mvnw"
+  fact tool maven
+  candidate build "$mvn -B -DskipTests package"
+  candidate test "$mvn -B test"
+fi
+if has build.gradle || has build.gradle.kts; then
+  fact language java
+  gradle=gradle
+  has gradlew && gradle="./gradlew"
+  fact tool gradle
+  candidate build "$gradle build -x test"
+  candidate test "$gradle test"
+fi
+
+# ---- ruby ----
+if has Gemfile; then
+  fact language ruby
+  candidate install "bundle install"
+  if printf '%s\n' "${paths[@]}" | grep -q '^spec/'; then
+    candidate test "bundle exec rspec"
+  elif has Rakefile; then
+    candidate test "bundle exec rake test"
+  fi
+fi
+
+# ---- make: the repository's own entry points, after the manifests ----
+for mk in GNUmakefile makefile Makefile; do
+  has "$mk" || continue
+  fact tool make
+  for target in build test check lint format; do
+    grep -qE "^${target}[[:space:]]*:([^=]|$)" -- "$mk" 2>/dev/null || continue
+    case $target in
+      check) candidate test "make check" ;;
+      *) candidate "$target" "make $target" ;;
+    esac
+  done
+  break
+done
+
+for kind in install build test lint format run; do
+  [[ -n ${first[$kind]:-} ]] || continue
+  fact command "$kind" "${first[$kind]}"
+  [[ -n ${others[$kind]:-} ]] && fact ambiguous "$kind" "${first[$kind]} | ${others[$kind]}"
+done
+
+# ---- CI, dev environment, generated folders, sub-apps, AGENTS.md ----
+declare -A subapps=() generated=()
+for p in "${paths[@]}"; do
+  case $p in
+    .github/workflows/*.yml | .github/workflows/*.yaml | .gitlab-ci.yml | .circleci/config.yml | Jenkinsfile | \
+      azure-pipelines.yml | bitbucket-pipelines.yml | .travis.yml | .buildkite/*.yml | .woodpecker.yml | \
+      .woodpecker/*.yml | .forgejo/workflows/*.yml | .gitea/workflows/*.yml)
+      fact ci "$p"
+      ;;
+    .devcontainer/* | .devcontainer.json | devcontainer.json | Dockerfile | Dockerfile.* | */Dockerfile | \
+      docker-compose.yml | docker-compose.yaml | compose.yml | compose.yaml | .tool-versions | .nvmrc | \
+      .node-version | .python-version | rust-toolchain | rust-toolchain.toml | flake.nix | shell.nix | mise.toml)
+      fact devenv "$p"
+      ;;
+  esac
+  top=${p%%/*}
+  if [[ $top != "$p" ]]; then
+    case $top in
+      dist | build | out | target | vendor | node_modules | coverage | .next | __pycache__ | generated | gen)
+        generated[$top]=1
+        ;;
+    esac
+  fi
+  base=${p##*/}
+  dir=${p%/*}
+  if [[ $dir != "$p" ]]; then
+    case $base in
+      package.json | pyproject.toml | setup.py | go.mod | Cargo.toml | pom.xml | build.gradle | build.gradle.kts | Gemfile)
+        case /$dir/ in
+          */node_modules/* | */vendor/* | */fixtures/* | */testdata/* | */examples/*) ;;
+          *) [[ $(tr -cd / <<<"$dir" | wc -c) -lt 3 ]] && subapps[$dir]=1 ;;
+        esac
+        ;;
+      AGENTS.md) fact agents-md "$p" ;;
+    esac
+  elif [[ $base == AGENTS.md ]]; then
+    fact agents-md "$p"
+  fi
+done
+if has .gitattributes; then
+  while read -r pattern rest; do
+    [[ $rest == *linguist-generated* && $rest != *linguist-generated=false* && $pattern =~ ^[A-Za-z0-9._/*-]+$ ]] &&
+      generated[$pattern]=1
+  done <.gitattributes
+fi
+sorted_keys() { [[ $# -eq 0 ]] || printf '%s\n' "$@" | sort; }
+while IFS= read -r g; do fact generated "$g"; done < <(sorted_keys "${!generated[@]}")
+n=0
+while IFS= read -r d; do
+  n=$((n + 1))
+  [[ $n -le 20 ]] && fact subapp "$d"
+done < <(sorted_keys "${!subapps[@]}")
+[[ $n -gt 20 ]] && fact note "$((n - 20)) more sub-app folders were not listed"
+
+{
+  printf 'files\t%s\n' "${#paths[@]}"
+  # Grouped by kind of fact, each group in the order found, so one tree always prints one file.
+  [[ ${#facts[@]} -eq 0 ]] || printf '%s\n' "${facts[@]}" | awk -F'\t' '
+    BEGIN { n = split("language tool command ambiguous ci devenv generated subapp agents-md note", o, " ");
+            for (i = 1; i <= n; i++) rank[o[i]] = i }
+    !seen[$0]++ { printf "%02d\t%06d\t%s\n", rank[$1], NR, $0 }' |
+    sort -t$'\t' -k1,1n -k2,2n | cut -f3-
+} >"$state/detect.txt.tmp"
+mv "$state/detect.txt.tmp" "$state/detect.txt"
+cat "$state/detect.txt"

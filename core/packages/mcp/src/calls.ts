@@ -5,10 +5,10 @@
 //                                     structured content
 // No other detail (no stack, no forge or database text) ever reaches the caller.
 import {
+  ACTIONS,
   type AcceptHandover,
   AcceptHandoverInputSchema,
   AcceptHandoverSchema,
-  ACTIONS,
   type ActionInput,
   type ActionInvoker,
   ApiError,
@@ -17,9 +17,9 @@ import {
   type McpActionName,
   type McpFault,
   type McpRefusal,
-  type StepInputSource,
   maskDeep,
   maskLine,
+  type StepInputSource,
 } from '@asf/api';
 import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
 import { type Principal, readRunInput } from './authorize.js';

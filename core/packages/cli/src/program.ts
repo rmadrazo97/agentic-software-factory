@@ -1,6 +1,7 @@
 // The `factory` command line (plan §1, §10). A thin client of the loopback API plus four local
 // commands. `main` never throws and never prints a stack: it returns an exit code.
 import {
+  type ActionName,
   ApiError,
   AppNameSchema,
   NO_ACCEPTED_BRIEF_RULE,
@@ -11,7 +12,7 @@ import {
 } from '@asf/api';
 import { Command, CommanderError, InvalidArgumentError } from 'commander';
 import { ZodError } from 'zod';
-import { acceptCommand, requestCommand } from './commands/accept.js';
+import { acceptCommand, assertTypedKeyPossible, requestCommand } from './commands/accept.js';
 import { answerCommand, RECOMMENDED_FLAG } from './commands/answer.js';
 import {
   configCommand,
@@ -30,6 +31,25 @@ import { type Connection, connect } from './connect.js';
 import type { CliDeps } from './deps.js';
 import { CliError, EXIT, type ExitCode } from './errors.js';
 import { line } from './render.js';
+
+/**
+ * The CLI command of each catalogue action (v0.3 invariant 28: one catalogue, a handler per action
+ * per door). Typed over every action, so a new one does not build until it has a command here.
+ */
+export const CLI_COMMAND_OF: Readonly<Record<ActionName, string>> = {
+  request: 'request',
+  accept: 'accept',
+  needsYou: 'needs-you',
+  status: 'status',
+  kill: 'kill',
+  pause: 'pause',
+  resume: 'resume',
+  retry: 'retry',
+  config: 'config',
+  getStepInput: 'brief',
+  answer: 'answer',
+  onboard: 'onboard',
+};
 
 function parseKey(v: string): string {
   if (!WorkItemKeySchema.safeParse(v).success) throw new InvalidArgumentError('a key looks like ASF-12');
@@ -145,7 +165,12 @@ export function buildProgram(deps: CliDeps, setResult: (code: ExitCode) => void)
     .command('accept')
     .description('Print the whole brief, type the key, accept (GitHub sign-in at most once per 8 hours)')
     .argument('<key>', 'the item key', parseKey)
-    .action(run(async (key: string) => acceptCommand(deps, (await api()).client, key)));
+    .action(
+      run(async (key: string) => {
+        assertTypedKeyPossible(deps);
+        return acceptCommand(deps, (await api()).client, key);
+      }),
+    );
 
   program
     .command('answer')

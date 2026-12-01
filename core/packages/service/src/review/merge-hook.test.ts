@@ -229,8 +229,35 @@ d('merge hook and v0.3 tiers', () => {
       expect(await db.store.getRun(run.id)).toMatchObject({ state: 'cancelled', reason: 'expired' });
     });
 
-    it('fail closed: no control pull request, or a config that names another repo, moves nothing', async () => {
+    it('without control_pr_number: the onboard.published row, else the open control-branch pull request', async () => {
+      const noColumn = async () => undefined;
+      const a = await onboardingRun(h, noColumn);
+      await tick();
+      expect(await db.store.getRun(a.run.id)).toMatchObject({ waitKind: 'review', tier: 'full-review' });
+
+      const b = await onboardingRun(h, noColumn);
+      await db.store.appendLog({
+        workItemId: b.item.id,
+        runId: b.run.id,
+        stepId: null,
+        actor: 'service',
+        reason: null,
+        event: 'onboard.published',
+        data: { controlPr: b.controlPr.number, appPr: b.appPr.number, level: 2 },
+        decision: 'ok',
+      });
+      // Merged, so no longer open: only the log row names it.
+      await mergeByHand(h.repo, b.controlPr.number);
+      await mergeByHand(b.appRepo, b.appPr.number);
+      await tick();
+      expect(await db.store.getRun(b.run.id)).toMatchObject({ state: 'done' });
+      expect(serviceMerge).not.toHaveBeenCalled();
+    });
+
+    it('fail closed: a control pull request no record names, or a config that names another repo, moves nothing', async () => {
       const a = await onboardingRun(h, async () => undefined);
+      await mergeByHand(h.repo, a.controlPr.number);
+      await mergeByHand(a.appRepo, a.appPr.number);
       await tick();
       expect(await db.store.getRun(a.run.id)).toMatchObject({ state: 'waiting', waitKind: 'ci', tier: null });
       expect(h.warnings).toContain('review.onboarding_unreadable');

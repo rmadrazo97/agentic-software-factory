@@ -16,6 +16,7 @@ import {
   type LogEventData,
   type Repo,
   repoOfOnboardUrl,
+  StoreConflictError,
   type StoreQueries,
   TERMINAL_ITEM_STATES,
   V03_ACTION_ERRORS,
@@ -51,14 +52,35 @@ export async function handleOnboard(
 ): Promise<ActionOutput<'onboard'>> {
   const owner = deps.config.owner;
   if (caller.owner.id !== owner.id) {
-    throw await refuse(deps, caller.actor, caller.owner.id, 'not-owner', 'refused', 'only the configured owner can onboard');
+    throw await refuse(
+      deps,
+      caller.actor,
+      caller.owner.id,
+      'not-owner',
+      'refused',
+      'only the configured owner can onboard',
+    );
   }
   if (await deps.control.paused()) {
-    throw await refuse(deps, caller.actor, owner.id, 'paused', 'refused', 'the factory is paused; run `factory resume` first');
+    throw await refuse(
+      deps,
+      caller.actor,
+      owner.id,
+      'paused',
+      'refused',
+      'the factory is paused; run `factory resume` first',
+    );
   }
   const config = deps.factory.current();
   if (!config) {
-    throw await refuse(deps, caller.actor, owner.id, 'config-invalid', 'refused', 'no valid .factory configuration is applied');
+    throw await refuse(
+      deps,
+      caller.actor,
+      owner.id,
+      'config-invalid',
+      'refused',
+      'no valid .factory configuration is applied',
+    );
   }
   // The schema already holds the URL to `https://github.com/<owner>/<name>`; read it once more here.
   const repo = repoOfOnboardUrl(input.repo);
@@ -87,18 +109,31 @@ export async function handleOnboard(
 
   const brief = onboardBrief({ app: input.name, repo, counts, limits: onboardLimits(config) });
   const now = deps.clock.now();
-  const { item } = await deps.store.createOnboardItem({
-    app: input.name,
-    repoUrl: canonicalRepoUrl(repo),
-    requesterId: owner.id,
-    requesterLogin: owner.login,
-    brief,
-    sha256: briefSha256(brief),
-    expiresAt: new Date(now.getTime() + DRAFT_BRIEF_EXPIRY_DAYS * DAY_MS),
-    textExpiresAt: new Date(now.getTime() + ONBOARD_TEXT_DAYS * DAY_MS),
-    actor: caller.actor,
+  let created: Awaited<ReturnType<OnboardActionDeps['store']['createOnboardItem']>>;
+  try {
+    created = await deps.store.createOnboardItem({
+      app: input.name,
+      repoUrl: canonicalRepoUrl(repo),
+      requesterId: owner.id,
+      requesterLogin: owner.login,
+      brief,
+      sha256: briefSha256(brief),
+      expiresAt: new Date(now.getTime() + DRAFT_BRIEF_EXPIRY_DAYS * DAY_MS),
+      textExpiresAt: new Date(now.getTime() + ONBOARD_TEXT_DAYS * DAY_MS),
+      actor: caller.actor,
+    });
+  } catch (err) {
+    // Another open onboarding item took the name meanwhile (the store serialises per name).
+    if (err instanceof StoreConflictError && err.code === 'unique') throw appExists(deps);
+    throw err;
+  }
+  const { item } = created;
+  deps.log.info('onboard.estimated', {
+    key: item.key,
+    files: counts.files,
+    commits: counts.commits,
+    door: caller.door,
   });
-  deps.log.info('onboard.estimated', { key: item.key, files: counts.files, commits: counts.commits, door: caller.door });
   return { key: item.key, state: 'triaged' };
 }
 

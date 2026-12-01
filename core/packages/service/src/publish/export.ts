@@ -161,7 +161,11 @@ export async function exportTree(i: ExportInput): Promise<ExportResult> {
   if (post.any) return post.result('forbidden-path');
 
   if (i.scope) {
-    const out = await checkWriteScope(i.scope, changes, async (c) => newContent.get(c.path as string) ?? i.reader.read(c.newId));
+    const out = await checkWriteScope(
+      i.scope,
+      changes,
+      async (c) => newContent.get(c.path as string) ?? i.reader.read(c.newId),
+    );
     if (out) return { ok: false, ...out };
   }
 

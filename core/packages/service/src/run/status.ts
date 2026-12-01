@@ -16,8 +16,9 @@ import {
   type RunStartFrom,
   type WorkItem,
 } from '@asf/api';
-import type { ServiceContext } from '../context.js';
+import type { Caller, ServiceContext } from '../context.js';
 import { dailyRunsUsed } from './checks.js';
+import { openQuestions } from './parked.js';
 
 export type FactoryStatus = Extract<ActionOutput<'status'>, { kind: 'factory' }>;
 export type ItemStatus = Extract<ActionOutput<'status'>, { kind: 'item' }>;
@@ -29,8 +30,20 @@ export type HealthProvider = (ctx: ServiceContext) => Promise<FactoryHealth>;
 const EVENTS_PER_PAGE = 200;
 const ISO_DATE = /^\d{4}-\d{2}-\d{2}/;
 
-export async function status(ctx: ServiceContext, input: ActionInput<'status'>, health: HealthProvider) {
-  return input.key === undefined ? factoryStatus(ctx, health) : itemStatus(ctx, input.key, input.sinceLogId);
+/**
+ * v0.3: the run's open questions (masked) go to the CLI and MCP doors only; the Slack door never
+ * posts question text (plan-v0.3 §3.7, §13 call 4). An absent caller is treated as Slack.
+ */
+export async function status(
+  ctx: ServiceContext,
+  input: ActionInput<'status'>,
+  health: HealthProvider,
+  caller?: Pick<Caller, 'door'>,
+) {
+  const showQuestions = caller !== undefined && caller.door !== 'slack';
+  return input.key === undefined
+    ? factoryStatus(ctx, health)
+    : itemStatus(ctx, input.key, input.sinceLogId, showQuestions);
 }
 
 async function factoryStatus(ctx: ServiceContext, health: HealthProvider): Promise<FactoryStatus> {
@@ -55,7 +68,12 @@ async function factoryStatus(ctx: ServiceContext, health: HealthProvider): Promi
   };
 }
 
-async function itemStatus(ctx: ServiceContext, key: string, sinceLogId: number | undefined): Promise<ItemStatus> {
+async function itemStatus(
+  ctx: ServiceContext,
+  key: string,
+  sinceLogId: number | undefined,
+  showQuestions: boolean,
+): Promise<ItemStatus> {
   const item = await ctx.store.getWorkItemByKey(key);
   if (!item) throw new ApiError('not-found', 'no such item', 'unknown-key');
   const { row, run, brief } = await itemRow(ctx, item);
@@ -70,9 +88,16 @@ async function itemStatus(ctx: ServiceContext, key: string, sinceLogId: number |
   if (run && step && step.runId === run.id && step.state === 'running') {
     elapsedMs += Math.max(0, ctx.clock.now().getTime() - step.startedAt.getTime());
   }
+  const questions = run && showQuestions ? await openQuestions(ctx, run) : null;
+  const parent = item.parentId ? await ctx.store.getWorkItem(item.parentId) : null;
   return {
     kind: 'item',
-    item: { ...row, route: item.route, createdAt: item.createdAt.toISOString() },
+    item: {
+      ...row,
+      route: item.route,
+      createdAt: item.createdAt.toISOString(),
+      parentKey: parent?.key ?? null,
+    },
     brief: brief ? briefView(brief) : null,
     run: run
       ? {
@@ -92,6 +117,16 @@ async function itemStatus(ctx: ServiceContext, key: string, sinceLogId: number |
           startFrom: await runStartFrom(ctx, run),
           createdAt: run.createdAt.toISOString(),
           elapsedMs: Math.round(elapsedMs),
+          attempts: run.attempts,
+          ...(questions ? { questions } : {}),
+          ...(run.controlPrNumber !== null
+            ? {
+                controlPr: {
+                  number: run.controlPrNumber,
+                  url: prUrl(ctx.config.controlRepo, run.controlPrNumber),
+                },
+              }
+            : {}),
         }
       : null,
     step: step

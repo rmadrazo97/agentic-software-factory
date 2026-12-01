@@ -109,11 +109,11 @@ describe('factory accept', () => {
     expect(t.server.callsOf('accept')).toHaveLength(0);
   });
 
-  it('refuses a route that needs v0.3, after showing it', async () => {
+  it('refuses a route the service marks not acceptable, after showing it', async () => {
     t.server.on('status', () => triaged({ acceptable: false, route: 'spec' }, { ...DRAFT, route: 'spec' }));
     expect(await t.run('accept', 'ASF-1')).toBe(1);
     expect(t.stdout()).toContain('route: spec');
-    expect(t.stderr()).toContain('needs v0.3');
+    expect(t.stderr()).toContain('cannot accept route spec');
     expect(t.server.callsOf('accept')).toHaveLength(0);
   });
 

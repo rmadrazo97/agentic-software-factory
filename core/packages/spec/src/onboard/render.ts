@@ -1,0 +1,223 @@
+// `SpecApi.renderOnboarding` (plan-v0.3 §3.4 step 4, invariant 26): the control-repo pull request
+// of an onboarding run, written by the service from validated fields only. The agent writes
+// nothing under `.factory/`. Three files:
+// - `factory.yaml` with one new `apps.<app>: { repo }` entry (comments and layout kept);
+// - the local policy with `apps.<app>.triggers`: level 1 `[]`, level 2 `[request]`, never more;
+// - `onboardingReportPath(app)`: fixed headings and numbers; the report's free text (`command`,
+//   `gaps`, `agentsMd` paths) is masked, refused on hidden text and rendered only as code spans.
+// Refused (problems) when the result would not validate, or would change anything but adding
+// exactly that one app.
+import { isDeepStrictEqual } from 'node:util';
+import type { OnboardingRender, OnboardReport, SpecProblem } from '@asf/api';
+import {
+  findHiddenText,
+  mask,
+  OnboardReportSchema,
+  onboardingReportPath,
+  RepoSchema,
+  WorkItemKeySchema,
+} from '@asf/api';
+import { type Document, parse, parseDocument } from 'yaml';
+import { validateFactory } from '../validate.js';
+import { problem } from '../problems.js';
+import { V01_POLICY } from '../subset-table.js';
+
+export type OnboardingResult = { ok: true; files: Record<string, string> } | { ok: false; problems: SpecProblem[] };
+
+export const FACTORY_YAML = '.factory/factory.yaml';
+export const LOCAL_POLICY_YAML = `.factory/policies/${V01_POLICY}.yaml`;
+/** Level → the triggers the control-repo pull request grants (onboarding §1). */
+export const LEVEL_TRIGGERS: Readonly<Record<1 | 2, readonly string[]>> = { 1: [], 2: ['request'] };
+
+const DNS_LABEL = /^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$/;
+// biome-ignore lint/suspicious/noControlCharactersInRegex: control characters are what is replaced.
+const CONTROL = /[\u0000-\u001f\u007f-\u009f]/g;
+
+function refuse(rule: string, file: string, message: string, fix: string): OnboardingResult {
+  return { ok: false, problems: [problem('resolve', rule, file, null, message, fix)] };
+}
+
+class HiddenText extends Error {}
+
+/**
+ * Untrusted text as one inline code span: masked, control characters (newlines included) made
+ * spaces so the span cannot end a paragraph, fenced with more backticks than it holds. Hidden
+ * characters are refused rather than rendered.
+ */
+export function codeSpan(raw: string): string {
+  const masked = mask(raw);
+  if (findHiddenText(masked).some((h) => h.kind !== 'html-comment' && h.kind !== 'markdown-comment')) {
+    throw new HiddenText();
+  }
+  const text = masked.replace(CONTROL, ' ');
+  const longest = Math.max(0, ...[...text.matchAll(/`+/g)].map((m) => m[0].length));
+  const fence = '`'.repeat(longest + 1);
+  const pad = text.startsWith('`') || text.endsWith('`') || text.startsWith(' ') || text.endsWith(' ') ? ' ' : '';
+  return `${fence}${pad}${text}${pad}${fence}`;
+}
+
+function reportMarkdown(i: { app: string; repoUrl: string; key: string; level: 1 | 2; report: OnboardReport }): string {
+  const r = i.report;
+  const lines = [
+    `# Onboarding report: ${i.app}`,
+    '',
+    `Written by the factory service for ${i.key} from the onboarding step's validated report. Text`,
+    'that came from the repo is shown only as code.',
+    '',
+    `- Repo: ${i.repoUrl}`,
+    `- Level: ${i.level} (triggers: ${LEVEL_TRIGGERS[i.level].length === 0 ? 'none' : LEVEL_TRIGGERS[i.level].join(', ')})`,
+    `- Secret findings: ${r.secretFindings}`,
+    '',
+    '## Baseline',
+    '',
+    `- Build as found: ${r.baseline.build ? 'passed' : 'failed'}`,
+    `- Tests failing in all three runs: ${r.baseline.failing}`,
+    `- Flaky tests: ${r.baseline.flaky}`,
+    '',
+    '## Commands',
+    '',
+    ...(r.commands.length === 0 ? ['None found.'] : r.commands.map((c) => `- ${c.kind}: ${codeSpan(c.command)}`)),
+    '',
+    '## Gaps',
+    '',
+    ...(r.gaps.length === 0 ? ['None reported.'] : r.gaps.map((g) => `- ${codeSpan(g)}`)),
+    '',
+    '## AGENTS.md files',
+    '',
+    ...(r.agentsMd.length === 0 ? ['None.'] : r.agentsMd.map((p) => `- ${codeSpan(p)}`)),
+    '',
+    'The level is the onboarding step\'s report of the fixed scripts\' output: check it before merging.',
+    '',
+  ];
+  return lines.join('\n');
+}
+
+/** Adds `spec.apps.<app>` = `value` to a YAML document, keeping its comments and layout. */
+function addApp(text: string, app: string, value: unknown): { doc: Document; exists: boolean } | null {
+  const doc = parseDocument(text, { uniqueKeys: true, strict: true });
+  if (doc.errors.length > 0) return null;
+  const exists = doc.hasIn(['spec', 'apps', app]);
+  if (!exists) doc.setIn(['spec', 'apps', app], doc.createNode(value));
+  return { doc, exists };
+}
+
+/** Before and after are the same documents except `spec.apps.<app>`, which only `after` has. */
+function addsExactlyOneApp(before: string, after: string, app: string): boolean {
+  const b = parse(before) as { spec?: { apps?: Record<string, unknown> } } | null;
+  const a = parse(after) as { spec?: { apps?: Record<string, unknown> } } | null;
+  const apps = a?.spec?.apps;
+  if (!b || !a || !apps || !Object.hasOwn(apps, app) || Object.hasOwn(b.spec?.apps ?? {}, app)) return false;
+  const { [app]: _added, ...rest } = apps;
+  const trimmed = { ...a, spec: { ...a.spec } } as { spec: { apps?: Record<string, unknown> } };
+  if (b.spec?.apps === undefined && Object.keys(rest).length === 0) delete trimmed.spec.apps;
+  else trimmed.spec.apps = rest;
+  return isDeepStrictEqual(trimmed, b);
+}
+
+/** A model map that maps every runner tier, so the rendered pair can run every layer. */
+function stubModels(factoryText: string): string {
+  const f = parse(factoryText) as { spec?: { runners?: Record<string, { model?: unknown }> } } | null;
+  const tiers = Object.values(f?.spec?.runners ?? {})
+    .map((r) => r.model)
+    .filter((m): m is string => typeof m === 'string');
+  const lines = (tiers.length > 0 ? [...new Set(tiers)] : ['tier/none']).map((t) => `  ${JSON.stringify(t)}: onboarding-check`);
+  return `provider: anthropic\nplan: seat\ntiers:\n${lines.join('\n')}\n`;
+}
+
+export function renderOnboarding(i: OnboardingRender): OnboardingResult {
+  const reportFile = DNS_LABEL.test(i.app) ? onboardingReportPath(i.app) : FACTORY_YAML;
+  if (!DNS_LABEL.test(i.app)) {
+    return refuse('onboard.app-name', FACTORY_YAML, 'the app name is not a DNS label', 'Use a-z, 0-9 and -.');
+  }
+  const parsed = OnboardReportSchema.safeParse(i.report);
+  if (!parsed.success) {
+    return refuse('onboard.report-invalid', reportFile, 'the onboarding report fails its schema', 'Run onboarding again.');
+  }
+  const report = parsed.data;
+  if (report.level !== i.level) {
+    return refuse('onboard.level-mismatch', reportFile, 'the level differs from the report\'s', 'Run onboarding again.');
+  }
+  if (report.secretFindings > 0) {
+    return refuse(
+      'onboard.secret-finding',
+      reportFile,
+      `the onboarding step reported ${report.secretFindings} secret finding(s); no pull request is opened`,
+      'Remove the secrets from the repo and rotate them, then onboard again.',
+    );
+  }
+  if (!RepoSchema.safeParse(i.repo).success || !WorkItemKeySchema.safeParse(i.key).success) {
+    return refuse('onboard.input-invalid', reportFile, 'the repo or item key is malformed', 'Run onboarding again.');
+  }
+  const repoUrl = `https://github.com/${i.repo.owner}/${i.repo.name}`;
+
+  const decode = (b: Buffer) => {
+    try {
+      return new TextDecoder('utf-8', { fatal: true }).decode(b);
+    } catch {
+      return null;
+    }
+  };
+  const factoryBefore = decode(i.factoryYaml);
+  const policyBefore = decode(i.localPolicy);
+  if (factoryBefore === null || policyBefore === null) {
+    return refuse('onboard.base-invalid', FACTORY_YAML, 'the control repo files are not UTF-8', 'Fix them first.');
+  }
+  const factory = addApp(factoryBefore, i.app, { repo: repoUrl });
+  const policy = addApp(policyBefore, i.app, { triggers: [...LEVEL_TRIGGERS[i.level]] });
+  if (!factory || !policy) {
+    return refuse('onboard.base-invalid', FACTORY_YAML, 'the control repo files do not parse', 'Fix them first.');
+  }
+  if (factory.exists || policy.exists) {
+    return refuse(
+      'onboard.app-exists',
+      factory.exists ? FACTORY_YAML : LOCAL_POLICY_YAML,
+      `app ${i.app} is already listed`,
+      'Choose another name.',
+    );
+  }
+  const factoryAfter = factory.doc.toString();
+  const policyAfter = policy.doc.toString();
+
+  let markdown: string;
+  try {
+    markdown = reportMarkdown({ app: i.app, repoUrl, key: i.key, level: i.level, report });
+  } catch (e) {
+    if (!(e instanceof HiddenText)) throw e;
+    return refuse(
+      'onboard.hidden-text',
+      reportFile,
+      'the report holds hidden characters',
+      'Run onboarding again; hidden text is never published.',
+    );
+  }
+  if (findHiddenText(markdown).length > 0) {
+    return refuse('onboard.hidden-text', reportFile, 'the rendered report holds hidden text', 'Run onboarding again.');
+  }
+
+  const files = new Map<string, Buffer | null>([
+    [FACTORY_YAML, Buffer.from(factoryAfter, 'utf8')],
+    [LOCAL_POLICY_YAML, Buffer.from(policyAfter, 'utf8')],
+    ['.factory/models.yaml', Buffer.from(stubModels(factoryAfter), 'utf8')],
+  ]);
+  const report2 = validateFactory(files, { commit: '0'.repeat(40), controlRepo: { owner: 'control', name: 'control' } });
+  if (report2.problems.length > 0) return { ok: false, problems: report2.problems };
+  const app = report2.config?.apps[i.app];
+  const granted = app?.triggers ?? [];
+  if (
+    !app ||
+    !isDeepStrictEqual(granted, [...LEVEL_TRIGGERS[i.level]]) ||
+    !addsExactlyOneApp(factoryBefore, factoryAfter, i.app) ||
+    !addsExactlyOneApp(policyBefore, policyAfter, i.app)
+  ) {
+    return refuse(
+      'onboard.not-one-app',
+      FACTORY_YAML,
+      'the rendered files would change more than adding one app',
+      'Check factory.yaml and the local policy by hand.',
+    );
+  }
+  return {
+    ok: true,
+    files: { [FACTORY_YAML]: factoryAfter, [LOCAL_POLICY_YAML]: policyAfter, [onboardingReportPath(i.app)]: markdown },
+  };
+}

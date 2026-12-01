@@ -86,7 +86,11 @@ export async function callDoorTool(i: {
 export type ReadStepInputResult = { ok: true; input: StepInput } | { ok: false; refusal: DoorRefusalCode };
 
 /** Calls `get_step_input` once (with `key` for an owner session). */
-export async function readStepInput(i: { url: string; token: string | null; key?: string }): Promise<ReadStepInputResult> {
+export async function readStepInput(i: {
+  url: string;
+  token: string | null;
+  key?: string;
+}): Promise<ReadStepInputResult> {
   const r = await callDoorTool({
     url: i.url,
     token: i.token,

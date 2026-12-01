@@ -4,7 +4,7 @@
 // call. Two endpoints: `/mcp` (step runs with a run token; the owner's agent with an OAuth bearer)
 // and `/session` (the launcher's session: read-only tools only). The door is a resource server
 // only: it serves RFC 9728 metadata naming the authorization server and never issues a token.
-import { createServer, type IncomingMessage, type Server as HttpServer, type ServerResponse } from 'node:http';
+import { createServer, type Server as HttpServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import {
   type ActionInvoker,

@@ -82,12 +82,7 @@ function sameRepo(a: Repo, b: Repo): boolean {
  * one its item was created for (the item's request text, `createOnboardItem`), and if the app is
  * listed meanwhile it must be that same repo. Anything unreadable fails closed (`unknown-app`).
  */
-async function repoOf(
-  store: PublisherStore,
-  config: EffectiveConfig,
-  run: Run,
-  item: WorkItem,
-): Promise<Repo> {
+async function repoOf(store: PublisherStore, config: EffectiveConfig, run: Run, item: WorkItem): Promise<Repo> {
   const listed = config.apps[run.app]?.repo ?? null;
   if (item.route !== 'onboard') {
     if (!listed) throw new PublishError('unknown-app');
@@ -235,7 +230,7 @@ export function createPublisher(deps: PublisherDeps): FactoryPublisher {
           // pushed head with no pull request: a redone step that adds nothing opens it now,
           // pushing nothing, so the pushed work is not lost (§3.3).
           if (run.headSha !== null && run.prNumber === null) {
-            return openPr(ids, run.workItemId, repo, pr(run.headSha, 0), [], extras.signal);
+            return await openPr(ids, run.workItemId, repo, pr(run.headSha, 0), [], extras.signal);
           }
           deps.log?.info('publish.unchanged', { runId, stepId });
           return { kind: 'unchanged' };
