@@ -83,10 +83,22 @@ export interface NodeProxyOptions {
   onLog?: (line: AccessLogLine) => void;
   /** v0.7: the meter's admit and record timeouts (`meter-client.ts`). */
   meterTimeoutMs?: number;
+  /**
+   * v0.7 (plan-v0.7 3.5, inv-69; request V7-4): where the MCP door rule (`EgressPlan.mcp`) forwards:
+   * the service's MCP listener on this host (`address`; `port` defaults to the plan's door port).
+   * Absent: a plan with `mcp` is refused (`bad-mcp-rule`), fail closed.
+   */
+  mcpUpstream?: { address: string; port?: number };
 }
 
 /** The largest request body the model rule reads in usage mode; a larger one is 413. */
 export const MODEL_BODY_MAX = 32 * 1024 * 1024;
+
+/** The names the MCP door is reached by from the microVM: loopback, as the door's own URL says (3.5). */
+const MCP_DOOR_NAMES = new Set(['127.0.0.1', 'localhost']);
+
+/** Headers never forwarded to the MCP door: nothing a browser or another credential could bring. */
+const MCP_DROPPED_HEADERS = new Set(['origin', 'cookie', 'proxy-authorization', 'referer', 'forwarded', 'x-forwarded-for']);
 
 /** The port of a plain-HTTP request whose authority names none. */
 const HTTP_PORT = 80;
@@ -149,8 +161,9 @@ export class NodeProxy implements EgressProxy {
         });
     });
     problems.push(...modelStartProblems(plan, secrets, model, usable));
-    // inv-69's door is checked by the plan; serving it is not built here yet (see notes V7-4).
-    if (plan.mcp) problems.push({ rule: EGRESS_PLAN_RULES.badMcpRule, message: 'mcp: the MCP door is not served yet' });
+    // inv-69: the door is served only where this proxy knows the service's MCP listener.
+    if (plan.mcp && !this.opts.mcpUpstream)
+      problems.push({ rule: EGRESS_PLAN_RULES.badMcpRule, message: 'mcp: no MCP upstream is configured' });
     if (problems.length > 0) throw new ProxyRefused(problems);
 
     const id = `np-${plan.runId}-${randomBytes(4).toString('hex')}`;
@@ -410,6 +423,10 @@ export class NodeProxy implements EgressProxy {
       } catch {
         return this.deny(run, listener, req, res, url, 'default');
       }
+      // v0.7 (3.5, inv-69): the MCP door, by its loopback name and port only.
+      if (run.plan.mcp && u.port === String(run.plan.mcp.port) && MCP_DOOR_NAMES.has(u.hostname)) {
+        return this.mcpCall(run, req, res, url, u);
+      }
       const headerHost = (req.headers.host ?? '').toLowerCase();
       // The URL's host decides, and the Host header must agree with it (no routing by one, sending by the other).
       if (u.port !== '' || u.username !== '' || u.password !== '' || headerHost !== u.hostname) {
@@ -524,6 +541,71 @@ export class NodeProxy implements EgressProxy {
       } else res.destroy();
     });
     req.pipe(up);
+  }
+
+  /**
+   * One request to the MCP door (plan-v0.7 3.5, inv-69; request V7-4): `POST` on the plan's path
+   * exactly (no query, no user info), the Host header the URL's own, forwarded to the service's MCP
+   * listener with `Host: 127.0.0.1:<port>` (its DNS-rebinding guard stays) and nothing added: no
+   * secret, no `Origin`, no cookie or proxy credential. The sandbox's own `Authorization` (its run
+   * token) passes: the door checks it against the step. Anything else is 403 and never forwarded.
+   */
+  private mcpCall(run: Running, req: http.IncomingMessage, res: http.ServerResponse, url: string, u: URL): void {
+    const door = run.plan.mcp;
+    const up = this.opts.mcpUpstream;
+    const method = req.method ?? '';
+    const deny = () => this.deny(run, 'sandbox', req, res, u.host, 'mcp', HTTP_PORT);
+    const rawPath = url.slice(`http://${u.host}`.length);
+    const headerHost = (req.headers.host ?? '').toLowerCase();
+    if (
+      !door ||
+      !up ||
+      method !== 'POST' ||
+      rawPath !== door.path ||
+      u.username !== '' ||
+      u.password !== '' ||
+      headerHost !== u.host.toLowerCase() ||
+      Object.keys(req.headers).some((k) => k.includes('_'))
+    )
+      return deny();
+    const port = up.port ?? door.port;
+    const headers: Record<string, string | string[]> = {};
+    for (const [k, v] of Object.entries(req.headers)) {
+      if (v === undefined || HOP_BY_HOP.has(k) || MCP_DROPPED_HEADERS.has(k)) continue;
+      headers[k] = v;
+    }
+    const authority = u.host;
+    const fwd = http.request({
+      host: up.address,
+      port,
+      method,
+      path: door.path,
+      headers: { ...headers, host: `127.0.0.1:${port}`, connection: 'close' },
+    });
+    fwd.on('response', (ures) => {
+      this.record(
+        run,
+        { listener: 'sandbox', authority, method, code: ures.statusCode ?? 0, action: 'allow', class: 'mcp' },
+        u.hostname,
+        door.port,
+      );
+      const out: Record<string, string | string[]> = {};
+      for (const [k, v] of Object.entries(ures.headers)) if (v !== undefined && !HOP_BY_HOP.has(k)) out[k] = v;
+      res.writeHead(ures.statusCode ?? 502, out);
+      ures.pipe(res);
+    });
+    fwd.on('error', () => {
+      if (!res.headersSent) {
+        this.record(
+          run,
+          { listener: 'sandbox', authority, method, code: 502, action: 'error', class: 'mcp' },
+          u.hostname,
+          door.port,
+        );
+        res.writeHead(502, { 'content-type': 'text/plain', connection: 'close' }).end('upstream failed\n');
+      } else res.destroy();
+    });
+    req.pipe(fwd);
   }
 
   /**

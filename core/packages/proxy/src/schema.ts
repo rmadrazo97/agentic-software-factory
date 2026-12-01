@@ -36,7 +36,7 @@ export const INTERNAL_LISTENERS = ['sandbox_ended', 'sandbox_model'] as const;
 export const CLUSTERS = ['dfp_tunnel', 'dfp_tls', 'sandbox_ended', 'sandbox_model'] as const;
 export type ClusterName = (typeof CLUSTERS)[number];
 /** The `class` field of every route and log line. */
-export const HOST_CLASSES = ['mirror', 'tunnel', 'inject', 'open', 'seat', 'model', 'default'] as const;
+export const HOST_CLASSES = ['mirror', 'tunnel', 'inject', 'open', 'seat', 'model', 'mcp', 'default'] as const;
 export type HostClass = (typeof HOST_CLASSES)[number];
 export const DENY_STATUS = 403;
 export const DENY_BODY = 'egress denied by the factory proxy\n';
