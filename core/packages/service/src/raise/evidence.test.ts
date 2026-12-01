@@ -4,15 +4,26 @@
 import type { RaiseInput } from '@asf/api';
 import { needsYouRaised } from '@asf/raise';
 import { STEP_DIRS } from '@asf/seams';
+import { FakeProxy } from '@asf/seams/fakes';
 import { afterEach, describe, expect, it } from 'vitest';
-import { PENDING_READ_MAX } from './evidence.js';
+import { closedEgressPlan, PENDING_READ_MAX } from './evidence.js';
 import { GOOD_QUOTE, type RaiseWorld, raiseInput, raiseWorld } from './testing/world.js';
 
 let w: RaiseWorld | undefined;
+let proxy: FakeProxy | undefined;
 afterEach(async () => {
+  await proxy?.cleanup();
+  proxy = undefined;
   await w?.close();
   w = undefined;
 });
+
+/** v0.6: the world's context with a run proxy (the service's `ServiceContext.proxy`). */
+function withProxy(world: RaiseWorld): FakeProxy {
+  proxy = new FakeProxy();
+  Object.assign(world.ctx, { proxy });
+  return proxy;
+}
 
 type EvidenceIn = NonNullable<ReturnType<typeof raiseInput>['evidence']>;
 
@@ -391,3 +402,66 @@ async function until(fn: () => boolean, ms = 10_000): Promise<void> {
     await new Promise((r) => setTimeout(r, 10));
   }
 }
+
+describe('v0.6: the evidence re-run behind a closed proxy (V6-9)', () => {
+  it('the microVM gets a proxy that allows nothing, started first and stopped after it; no secret', async () => {
+    w = await raiseWorld({ evidence: { commandTimeoutMs: 20_000 } });
+    const px = withProxy(w);
+    const order: string[] = [];
+    const destroy = w.sandbox.destroy.bind(w.sandbox);
+    w.sandbox.destroy = async (h) => {
+      order.push('sandbox.destroy');
+      return destroy(h);
+    };
+    const stop = px.stop.bind(px);
+    px.stop = async (h) => {
+      order.push('proxy.stop');
+      return stop(h);
+    };
+    const { key, runId } = await raiseWith(w, { kind: 'command', script: 'grep -q x README.md\nexit 1' });
+    await w.parts.checkEvidence();
+    expect(await label(w, key)).toBe('checked');
+
+    expect(px.starts).toEqual([{ plan: closedEgressPlan(runId), secretNames: [], handle: expect.any(Object) }]);
+    expect(closedEgressPlan(runId)).toEqual({
+      runId,
+      sandbox: { mirrors: [], tunnels: [], open: false, inject: [] },
+      seat: null,
+    });
+    // inv-47: the create names the live proxy's sandbox listener; nothing outlives the check.
+    expect(w.sandbox.createLog).toEqual([{ runId, stepId: expect.any(String), proxy: px.starts[0]?.handle?.sandbox }]);
+    expect(await w.sandbox.list()).toEqual([]);
+    expect(await px.list()).toEqual([]);
+    expect(order).toEqual(['sandbox.destroy', 'proxy.stop']);
+    // The script gets no proxy variables: its egress is closed, not routed.
+    expect(w.sandbox.execLog[0]?.req.env).toEqual({});
+  });
+
+  it('a proxy that exits mid-check destroys the sandbox; the try is cut short', async () => {
+    w = await raiseWorld({ evidence: { commandTimeoutMs: 20_000 } });
+    const px = withProxy(w);
+    const { key } = await raiseWith(w, { kind: 'command', script: 'sleep 10\nexit 1' });
+    const world = w;
+    const check = w.parts.checkEvidence();
+    await until(() => world.sandbox.execLog.length === 1);
+    const [h] = await px.list();
+    if (!h) throw new Error('no proxy');
+    await px.crash(h);
+    await check;
+    expect(await label(w, key)).toBeNull();
+    expect(tries(w, key)).toBe(1);
+    expect(await w.sandbox.list()).toEqual([]);
+  });
+
+  it('a refused proxy start runs nothing and cuts the try short', async () => {
+    w = await raiseWorld({ evidence: { commandTimeoutMs: 20_000 } });
+    const px = withProxy(w);
+    px.refuseNextStart([{ rule: 'bad-plan', message: 'refused' }]);
+    const { key } = await raiseWith(w, { kind: 'command', script: 'exit 1' });
+    await w.parts.checkEvidence();
+    expect(await label(w, key)).toBeNull();
+    expect(tries(w, key)).toBe(1);
+    expect(w.sandbox.createLog).toEqual([]);
+    expect(w.sandbox.execLog).toEqual([]);
+  });
+});
