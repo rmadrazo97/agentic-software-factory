@@ -287,6 +287,21 @@ I-012, I-018 and I-025 to I-028 were already adopted and are unchanged.
 | 53 | B1 Price of the attended lane's cap | **Not priced in v1.** The `session` lane's `maxOpenPRs` is set at onboarding to the client's reviewers | It is the client's own engineers' work | [attended lane](../attended-lane/README.md) |
 | 54 | B2 Which offers include the attended lane | **Every offer** in this first version and the PoC | It adds no machinery | [attended lane](../attended-lane/README.md) |
 
+## Round 11 (owner answers on the build, 2026-12-01)
+
+> 2026-12-01 · The owner answered the calls the v0.7 and v0.8 builds raised, one by one.
+
+| # | Item | Decision | Why | Changed files |
+|---|---|---|---|---|
+| 58 | S7 Model key injection before spike ID-1 | **Yes, the model key only.** The proxy adds the client's model key (Anthropic, OpenRouter) to model calls now; every other secret's injection stays off until ID-1 | Without it the key route cannot run; the sandbox never holds the key | [plan v0.7](../poc/plan-v0.7.md) |
+| 59 | Budgets and pricing | **Record only in this first version.** Clients bring their own model keys; the factory records calls, tokens and dollars (dollars only where a price row is given) per run and month for traceability. Caps and the 80%/100% rules warn and report; they never stop work. The provider's spend limit is the hard stop | We do not resell tokens; the client pays the provider directly | [plan v0.7](../poc/plan-v0.7.md) |
+| 60 | Default levels | **Read repository writers from GitHub.** With no `levels` policy: everyone Propose, repository writers Build | Matches the factory-as-code default without a manual list | [plan v0.8](../poc/plan-v0.8.md) |
+| 61 | Replay baseline test command | **The locked pack's `detect` and `baseline` steps**, as onboarding step 2 ran them. No new config field | Nothing new to configure | [plan v0.8](../poc/plan-v0.8.md) |
+| 62 | OP-1 Operator access | **Cloud-managed pass only.** A 30-minute per-client grant through the cloud's own tool; install adds no OS user or key; the cloud audit log and the digest record it | No standing access on client hosts | [plan v0.8](../poc/plan-v0.8.md) |
+| 63 | OP-2 Who records an offered release | **The service reads the update bot's open pull request** through the forge and records the date | Nothing to run on the host | [plan v0.8](../poc/plan-v0.8.md) |
+| 64 | Team chat: failed runs for outsiders | **Show a safe outcome**: the word `failed` plus a fixed reason category (for example "checks did not pass", "over limit"), never logs, paths, code or names | Informs without leaking internals | [plan v1.x](../poc/plan-v1.x.md) |
+| 65 | Team chat: channel history | **Optional, set in the factory's code definition** (`chat.history: true`); off by default, so the bot works through `/factory` in DMs. The Slack admin creates the Socket Mode token by hand at install | The client chooses the data the bot may read | [plan v1.x](../poc/plan-v1.x.md) |
+
 ## Proposed (PoC plan, pending the owner)
 
 > 2026-11-30 · From the [PoC plan](../poc/plan.md) §17. Proposed, not decided: the owner accepts or changes them. The build proceeds on them; nothing runs on a real machine until the owner accepts 55.
