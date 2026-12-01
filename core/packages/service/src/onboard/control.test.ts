@@ -14,6 +14,7 @@ import {
 } from '@asf/api';
 import { git } from '@asf/seams';
 import { FakeForge, fakeRepo } from '@asf/seams/fakes';
+import { renderOnboarding } from '@asf/spec';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { ControlPublisher } from '../context.js';
 import { type ControlPrPatch, controlFiles, createControlPublisher, OnboardRefused } from './control.js';
@@ -148,7 +149,10 @@ describe('ControlPublisher', () => {
 
   it('renders from the masked report only; the pull request body carries no agent text', async () => {
     const token = `ghp_${'a'.repeat(36)}`;
-    const r = report({ gaps: [`token ${token} found in docs`], commands: [{ kind: 'test', command: `npm test ${token}` }] });
+    const r = report({
+      gaps: [`token ${token} found in docs`],
+      commands: [{ kind: 'test', command: `npm test ${token}` }],
+    });
     const { pr } = await publisher.publishOnboarding(RUN_ID, r);
     const seen = renders[0] as OnboardingRender;
     expect(seen.app).toBe('shop');
@@ -201,7 +205,9 @@ describe('ControlPublisher', () => {
     await refused(report(), 'render');
     render = () => ({
       ok: false,
-      problems: [{ file: '.factory/factory.yaml', line: 1, rule: 'app-exists', layer: 'schema', message: 'm', fix: 'f' }],
+      problems: [
+        { file: '.factory/factory.yaml', line: 1, rule: 'app-exists', layer: 'schema', message: 'm', fix: 'f' },
+      ],
     });
     await refused(report(), 'render');
     render = (i) => {
@@ -274,5 +280,65 @@ describe('ControlPublisher', () => {
     expect(new OnboardRefused('secret-finding').reason).toBe('checks');
     expect(new OnboardRefused('hidden-text').reason).toBe('hidden-text');
     expect(log.lines).toEqual([]);
+  });
+
+  it('with the real template (V3-2): one app added, triggers by level, free text only as code', async () => {
+    const factoryYaml = [
+      'apiVersion: asf.dev/v1alpha1',
+      'kind: Factory',
+      'metadata: { name: owner }',
+      'spec:',
+      '  packs:',
+      '    core: { git: https://github.com/asf-packs/core, ref: v0.1.0 }',
+      '  policies: [local]',
+      '  runners:',
+      '    default:',
+      '      harness: { type: claude-code, version: 2.1.7 }',
+      '      model: tier/coding-mid',
+      '      limits: { maxTurns: 60, timeoutMinutes: 45 }',
+      '  lanes:',
+      '    development: { triggers: [request], agent: core:implementer, intake: core:triage, maxOpenPRs: 2 }',
+      '  apps:',
+      "    my-app: { repo: '.' }",
+      '',
+    ].join('\n');
+    const localPolicy = [
+      'apiVersion: asf.dev/v1alpha1',
+      'kind: Policy',
+      'metadata: { name: local }',
+      'spec:',
+      '  apps:',
+      '    my-app: { triggers: [request] }',
+      '  ceilings: { maxTurns: 80, timeoutMinutes: 60, maxOpenPRs: 3, models: [tier/coding-mid] }',
+      '',
+    ].join('\n');
+    const real = fakeRepo('owner');
+    await forge.addRepo(real, { '.factory/factory.yaml': factoryYaml, '.factory/policies/local.yaml': localPolicy });
+    const p = createControlPublisher({
+      config: { controlRepo: real },
+      store: {
+        getRun: async () => current,
+        getWorkItem: async () => item,
+        getText: async () => requestText,
+        updateRun: async () => current,
+      },
+      forge,
+      factory: { current: () => appliedConfig(real) },
+      spec: { renderOnboarding },
+    });
+    const { pr } = await p.publishOnboarding(RUN_ID, report({ level: 1, gaps: ['no `CODEOWNERS` file'] }));
+    expect([...pr.files].sort()).toEqual(['.factory/factory.yaml', '.factory/policies/local.yaml', REPORT_PATH].sort());
+    const origin = forge.originDir(real);
+    const show = async (path: string) =>
+      (await git(['show', `refs/heads/${branch()}:${path}`], { gitDir: origin })).stdout;
+    const yaml = await show('.factory/factory.yaml');
+    expect(yaml).toContain('shop');
+    expect(yaml).toContain('https://github.com/owner/shop');
+    expect(yaml).toContain("my-app: { repo: '.' }");
+    const policy = await show('.factory/policies/local.yaml');
+    expect(policy).toMatch(/shop:[\s\S]*triggers: \[\]/);
+    const md = await show(REPORT_PATH);
+    expect(md).toContain('``no `CODEOWNERS` file``');
+    expect(md).toContain('pnpm build');
   });
 });

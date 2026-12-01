@@ -73,6 +73,22 @@ describe('the classes of plan §9', () => {
     'policy:spec.ceilings.models',
     'policy:spec.dataBoundaries.deny',
     'models:tiers.*',
+    // v0.3 (plan-v0.3 §10 item 5): packs.core, packs.allow, pack policies, the lock, the pack manifest.
+    'factory:spec.packs.*',
+    'factory:spec.packs.*.git',
+    'factory:spec.packs.*.ref',
+    'factory:spec.policies',
+    'policy:spec.packs',
+    'policy:spec.packs.allow',
+    'lock:',
+    'lock:lockVersion',
+    'lock:packs.*.git',
+    'lock:packs.*.ref',
+    'lock:packs.*.commit',
+    'lock:packs.*.contentHash',
+    'pack:',
+    'pack:metadata.name',
+    'pack:spec.requires.api',
   ];
   const refused = [
     'factory:spec.runners.*',
@@ -98,20 +114,25 @@ describe('the classes of plan §9', () => {
     'policy:spec.areas[].ship',
     'policy:spec.areas[].build',
     'policy:spec.mergeTiers.autoMerge',
-    'policy:spec.packs.allow',
-    'pack:',
   ];
-  const inert = [
-    'factory:spec.packs.*.git',
-    'factory:spec.packs.*.ref',
-    'policy:spec.ceilings.maxRaisedPerDay',
-    'policy:spec.ceilings.maxOpenRaised',
-    'lock:',
-  ];
+  const inert = ['policy:spec.ceilings.maxRaisedPerDay', 'policy:spec.ceilings.maxOpenRaised'];
 
   it.each(enforced)('%s is enforced', (p) => expect(classOf(p)).toBe('enforced'));
   it.each(refused)('%s is refused', (p) => expect(classOf(p)).toBe('refused'));
   it.each(inert)('%s is inert', (p) => expect(classOf(p)).toBe('inert'));
+});
+
+describe('v0.3 widening (plan-v0.3 §10 item 5)', () => {
+  it('no packs, lock or pack leaf is inert', () => {
+    const inertPacks = SUBSET_TABLE.filter(
+      (r) => r.class === 'inert' && /^(factory:spec\.packs|policy:spec\.packs|lock:|pack:)/.test(r.path),
+    );
+    expect(inertPacks).toEqual([]);
+  });
+
+  it('a second app in another repo is enforced: its repo row has no single-app narrowing', () => {
+    expect(SUBSET_TABLE.find((r) => r.path === 'factory:spec.apps.*.repo')?.class).toBe('enforced');
+  });
 });
 
 describe('v0.2 widening', () => {

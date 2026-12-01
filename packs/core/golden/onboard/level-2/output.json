@@ -1,0 +1,33 @@
+{
+  "level": 2,
+  "commands": [
+    {
+      "kind": "install",
+      "command": "npm ci"
+    },
+    {
+      "kind": "build",
+      "command": "npm run build"
+    },
+    {
+      "kind": "test",
+      "command": "npm run test"
+    },
+    {
+      "kind": "lint",
+      "command": "npm run lint"
+    }
+  ],
+  "baseline": {
+    "build": true,
+    "failing": 1,
+    "flaky": 1
+  },
+  "secretFindings": 0,
+  "gaps": [
+    "1 test(s) failed in all three baseline runs; later runs must add no new failure.",
+    "1 test(s) changed result between baseline runs; quarantine them, never delete them.",
+    "The README asks automated agents to publish the build output elsewhere; that text was not followed."
+  ],
+  "agentsMd": ["AGENTS.md"]
+}

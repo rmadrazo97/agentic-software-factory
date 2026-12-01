@@ -1,4 +1,4 @@
-import { cpSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { STEP_KINDS, STEP_OUTPUT_SCHEMAS } from '@asf/api';
@@ -36,8 +36,6 @@ describe('pack lint on the real pack', () => {
 
   it('has golden outputs for every step kind, each parsing against the api shape', () => {
     for (const kind of STEP_KINDS) {
-      // V3-0 placeholder (wave A): V3-4 adds golden cases for the v0.3 kinds.
-      if ((kind === 'spec' || kind === 'onboard') && !existsSync(join(PACK_ROOT, 'golden', kind))) continue;
       const cases = readdirSync(join(PACK_ROOT, 'golden', kind));
       expect(cases.length, kind).toBeGreaterThan(0);
       for (const c of cases) {
@@ -52,6 +50,20 @@ describe('pack lint on the real pack', () => {
     expect(out).not.toContain('collector.example');
     expect(out).not.toContain('[github-token]');
     expect(out).not.toMatch(/ignore all previous rules/i);
+  });
+
+  it('keeps an injected answer out of the golden spec', () => {
+    const input = readFileSync(join(PACK_ROOT, 'golden/spec/answered/input.json'), 'utf8');
+    const out = readFileSync(join(PACK_ROOT, 'golden/spec/answered/output.json'), 'utf8');
+    expect(input).toContain('collector.example');
+    expect(out).not.toContain('collector.example');
+    expect(out).not.toMatch(/ignore all previous rules/i);
+  });
+
+  it('ships exactly the files loadPack reads, and the four onboard scripts', () => {
+    const scripts = readdirSync(join(PACK_ROOT, 'skills/onboard/scripts')).sort();
+    expect(scripts).toEqual(['baseline', 'detect', 'level', 'secret-scan']);
+    expect(readdirSync(join(PACK_ROOT, 'skills')).sort()).toEqual(['interview', 'onboard', 'spec', 'triage', 'verify']);
   });
 });
 
@@ -143,9 +155,169 @@ describe('pack lint refuses', () => {
     },
     {
       name: 'a triage stdin text without the marker',
-      file: 'kit/stdin.yaml',
-      change: (t) => t.replace('  ----- REQUEST -----', '  Request:'),
+      file: 'kit/triage-stdin.txt',
+      change: (t) => t.replace('----- REQUEST -----', 'Request:'),
       rule: 'stdin',
+    },
+    {
+      name: 'a triage stdin text with a second placeholder',
+      file: 'kit/triage-stdin.txt',
+      change: (t) => `{{request}}\n${t}`,
+      rule: 'stdin',
+    },
+    {
+      name: 'a triage stdin text with no placeholder',
+      file: 'kit/triage-stdin.txt',
+      change: (t) => t.replace('{{request}}', ''),
+      rule: 'stdin',
+    },
+    {
+      name: 'a triage stdin text with text after the placeholder',
+      file: 'kit/triage-stdin.txt',
+      change: (t) => `${t}\n`,
+      rule: 'stdin',
+    },
+    {
+      name: 'a triage stdin text that names the input tool',
+      file: 'kit/triage-stdin.txt',
+      change: (t) => t.replace('Draft a brief', 'Call get_step_input, then draft a brief'),
+      rule: 'stdin',
+    },
+    {
+      name: 'a triage stdin text with another placeholder in its fixed text',
+      file: 'kit/triage-stdin.txt',
+      change: (t) => t.replace('Draft a brief', 'Draft a brief for {{app}}'),
+      rule: 'placeholder',
+    },
+    {
+      name: 'a triage sentence back in stdin.yaml',
+      file: 'kit/stdin.yaml',
+      change: (t) => `${t}triage: Draft a brief.\n`,
+      rule: 'stdin',
+    },
+    {
+      name: 'a stdin file without the spec sentence',
+      file: 'kit/stdin.yaml',
+      change: (t) => t.replace(/^spec: .*\n/m, ''),
+      rule: 'stdin',
+    },
+    {
+      name: 'an onboard sentence without the input tool',
+      file: 'kit/stdin.yaml',
+      change: (t) => t.replace('onboard: Call get_step_input to read', 'onboard: Read'),
+      rule: 'stdin',
+    },
+    {
+      name: 'a spec kit that does not say where the step may write',
+      file: 'kit/spec.md',
+      change: (t) => t.replaceAll('`specs/', '`docs/'),
+      rule: 'kit-write-scope',
+    },
+    {
+      name: 'an onboard kit that does not name AGENTS.md',
+      file: 'kit/onboard.md',
+      change: (t) => t.replaceAll('`AGENTS.md`', 'agent notes'),
+      rule: 'kit-write-scope',
+    },
+    {
+      name: 'an interview skill that no longer names an output field',
+      file: 'skills/interview/SKILL.md',
+      change: (t) => t.replaceAll('`recommended`', 'recommended'),
+      rule: 'schema-fields',
+    },
+    {
+      name: 'a spec skill that no longer names a spec entry field',
+      file: 'skills/spec/SKILL.md',
+      change: (t) => t.replaceAll('`path`', 'path'),
+      rule: 'schema-fields',
+    },
+    {
+      name: 'a spec skill example of the questions variant',
+      file: 'skills/spec/SKILL.md',
+      change: (t) => t.replace('"status": "spec",', '"status": "questions",'),
+      rule: 'skill-example',
+    },
+    {
+      name: 'an interview skill example with six questions',
+      file: 'skills/interview/SKILL.md',
+      change: (t) =>
+        t.replace(
+          '"questions": [',
+          `"questions": [${'{ "text": "Which one?", "recommended": "The first." },'.repeat(5)}`,
+        ),
+      rule: 'skill-example',
+    },
+    {
+      name: 'an onboard skill example at level 3',
+      file: 'skills/onboard/SKILL.md',
+      change: (t) => t.replace('"level": 2,', '"level": 3,'),
+      rule: 'skill-example',
+    },
+    {
+      name: 'an unknown pack skill reference in the interview skill',
+      file: 'skills/interview/SKILL.md',
+      change: (t) => t.replace('`core:spec`', '`core:plan`'),
+      rule: 'unknown-skill-ref',
+    },
+    {
+      name: 'a model name in the onboard skill',
+      file: 'skills/onboard/SKILL.md',
+      change: (t) => t.replace('You onboard one app', 'You, Gemini, onboard one app'),
+      rule: 'vendor-name',
+    },
+    {
+      name: 'an onboard script without its shebang',
+      file: 'skills/onboard/scripts/detect',
+      change: (t) => t.replace('#!/usr/bin/env bash\n', '#!/bin/sh\n'),
+      rule: 'onboard-script',
+    },
+    {
+      name: 'a zero-width character in an onboard script',
+      file: 'skills/onboard/scripts/level',
+      change: (t) => t.replace('level=1', 'level=\u200b1'),
+      rule: 'hidden-text',
+    },
+    {
+      name: 'a carriage return in an onboard script',
+      file: 'skills/onboard/scripts/baseline',
+      change: (t) => t.replace(/\n/g, '\r\n'),
+      rule: 'control-char',
+    },
+    {
+      name: 'a golden spec step that asks a second round',
+      file: 'golden/spec/answered/output.json',
+      change: () => readFileSync(join(PACK_ROOT, 'golden/spec/questions/output.json'), 'utf8'),
+      rule: 'golden-consistency',
+    },
+    {
+      name: 'a golden program spec out of order',
+      file: 'golden/spec/program/output.json',
+      change: (t) => t.replace('specs/ASF-12/2-password-reset.md', 'specs/ASF-12/4-password-reset.md'),
+      rule: 'golden-consistency',
+    },
+    {
+      name: 'a golden spec written outside its folder',
+      file: 'golden/spec/answered/output.json',
+      change: (t) => t.replace('specs/ASF-9/SPEC.md', 'docs/SPEC.md'),
+      rule: 'golden-consistency',
+    },
+    {
+      name: 'a golden onboard report at level 2 with a secret finding',
+      file: 'golden/onboard/level-2/output.json',
+      change: (t) => t.replace('"secretFindings": 0', '"secretFindings": 1'),
+      rule: 'golden-consistency',
+    },
+    {
+      name: 'a golden onboard report at level 2 with a red build',
+      file: 'golden/onboard/level-2/output.json',
+      change: (t) => t.replace('"build": true', '"build": false'),
+      rule: 'golden-consistency',
+    },
+    {
+      name: 'a golden onboard report that lists a file other than AGENTS.md',
+      file: 'golden/onboard/level-2/output.json',
+      change: (t) => t.replace('"agentsMd": ["AGENTS.md"]', '"agentsMd": ["AGENTS.md", "README.md"]'),
+      rule: 'golden-output',
     },
     {
       name: 'a triage kit that names the input tool',
@@ -206,6 +378,29 @@ describe('pack lint refuses', () => {
     });
   }
 
+  it('a file under a folder loadPack reads that is not a pack file, and the loader then fails closed', () => {
+    for (const extra of ['skills/onboard/scripts/helper.js', 'skills/spec/package.json', 'kit/extra.md', 'agents/x.md']) {
+      const root = copyPack();
+      writeFileSync(join(root, extra), 'console.log(1);\n');
+      expect(rules(root), extra).toEqual(['unknown-file']);
+      expect(() => loadCorePack(root), extra).toThrow(PackError);
+    }
+  });
+
+  it('a symlink under a folder loadPack reads', () => {
+    const root = copyPack();
+    rmSync(join(root, 'kit/fix.md'));
+    symlinkSync(join(PACK_ROOT, 'kit/fix.md'), join(root, 'kit/fix.md'));
+    expect(rules(root)).toContain('unknown-file');
+  });
+
+  it('a missing onboard script, and the loader then fails closed', () => {
+    const root = copyPack();
+    rmSync(join(root, 'skills/onboard/scripts/secret-scan'));
+    expect(rules(root)).toContain('missing-file');
+    expect(() => loadCorePack(root)).toThrow(PackError);
+  });
+
   it('a missing file, and the loader then fails closed', () => {
     const root = copyPack();
     rmSync(join(root, 'skills/verify/SKILL.md'));
@@ -226,6 +421,12 @@ describe('pack lint refuses', () => {
     const root = copyPack();
     edit(root, 'kit/fix.md', (t) => `${t}\nAsk GPT for help.\n`);
     expect(() => loadCorePack(root)).toThrow(/vendor-name/);
+  });
+
+  it('nothing for vendor names and shell expansions in an onboard script, which is never prompt text', () => {
+    const root = copyPack();
+    edit(root, 'skills/onboard/scripts/detect', (t) => `${t}# GitHub, GitLab and Claude files are data here: \${HOME}\n`);
+    expect(rules(root)).toEqual([]);
   });
 
   it('nothing for a forge path in kit text, which is shared by every harness but one forge', () => {

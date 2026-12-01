@@ -11,14 +11,17 @@ import { kill, retry } from './actions.js';
 import { Control, type ControlOptions } from './control.js';
 import { Executor, type ExecutorOptions } from './executor.js';
 import { LiveSteps } from './live.js';
+
+export { type LiveEntry, type LiveStep, LiveSteps } from './live.js';
+
 import { expireParked, ParkedRuns } from './parked.js';
 import { type HealthProvider, status } from './status.js';
 import { StepInputs } from './step-inputs.js';
 import { Worker, type WorkerOptions } from './worker.js';
 
 export { dailyRunsUsed, lockedPack, runStartChecks, type StartCheckResult } from './checks.js';
-export { canonicalCriterion, changedDraft, sameCriteria } from './criteria.js';
 export { Control, type ControlOptions } from './control.js';
+export { canonicalCriterion, changedDraft, sameCriteria } from './criteria.js';
 export { Executor, type ExecutorOptions, harnessConfigHashes } from './executor.js';
 export {
   laneOpenPrLimit,
@@ -52,9 +55,14 @@ export interface RunModule {
   /** v0.3: `ServiceContext.parked` (V3-15 wires it). */
   readonly parked: ParkedRuns;
   /**
-   * v0.3: the runs this process is driving now (a live step, a publish held live, or the worker
-   * between two steps of one run). V3-13's sweep must leave these alone (V3-15 wires it).
+   * v0.3 (V3-13 request): the live tracker. Its entries are every live step, publish held live,
+   * and the worker's run for its whole step sequence (between steps too), so `live.all()` is what
+   * "live in this process" means for the crash sweep.
    */
+  readonly live: LiveSteps;
+  /** The crash sweep's `LiveCheck` over `live` (V3-15: `createRecovery(ctx, run.isLive)`). */
+  isLive(i: { runId: string | null; stepId: string | null }): boolean;
+  /** The run IDs `live` holds now. */
   liveRunIds(): Set<string>;
 }
 
@@ -77,7 +85,7 @@ export function createRunModule(opts: RunModuleOptions & { ctx?: () => ServiceCo
   const stepInputs = new StepInputs(() => ctx().store);
   const steps = new Executor(ctx, live, stepInputs, opts.executor);
   const control = new Control(ctx, live, opts.control);
-  const worker = new Worker(ctx, steps, opts.worker);
+  const worker = new Worker(ctx, steps, opts.worker, live);
   const health = opts.health ?? contextHealth;
   const sweepTexts = textSweeper();
   const parked = new ParkedRuns(ctx);
@@ -87,6 +95,9 @@ export function createRunModule(opts: RunModuleOptions & { ctx?: () => ServiceCo
     if (current) ids.add(current);
     return ids;
   };
+  const isLive = (i: { runId: string | null; stepId: string | null }): boolean =>
+    (i.runId !== null && liveRunIds().has(i.runId)) ||
+    (i.stepId !== null && live.all().some((e) => e.stepId === i.stepId));
 
   const module: Module = {
     name: 'run',
@@ -115,7 +126,7 @@ export function createRunModule(opts: RunModuleOptions & { ctx?: () => ServiceCo
       await startUp(c);
     },
   };
-  return { module, steps, control, stepInputs, worker, parked, liveRunIds };
+  return { module, steps, control, stepInputs, worker, parked, live, isLive, liveRunIds };
 }
 
 /**

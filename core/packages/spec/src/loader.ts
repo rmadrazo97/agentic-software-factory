@@ -20,7 +20,11 @@ interface LoadInput {
 
 /** `SpecApi.load`: a listed `core:<policy>` is refused here; the service applies it with the pack. */
 function load(i: LoadInput): SpecResult {
-  const report = validateFactory(i.files, { commit: i.commit, controlRepo: i.controlRepo }, { requirePackPolicies: true });
+  const report = validateFactory(
+    i.files,
+    { commit: i.commit, controlRepo: i.controlRepo },
+    { requirePackPolicies: true },
+  );
   if (report.problems.length > 0 || !report.config) return { ok: false, problems: report.problems };
   return { ok: true, config: report.config };
 }

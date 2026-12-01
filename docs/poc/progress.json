@@ -155,7 +155,8 @@
       "id": "V3-14",
       "name": "Onboard and program",
       "wave": "B",
-      "status": "in-progress"
+      "status": "done",
+      "tests": 32
     },
     {
       "id": "V3-15",

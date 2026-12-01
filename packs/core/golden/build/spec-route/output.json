@@ -1,0 +1,4 @@
+{
+  "summary": "Followed specs/ASF-9/SPEC.md: added a --json flag to the export command that prints active records as a JSON array with the documented field names. Without the flag the table code runs unchanged. Added tests for both outputs.",
+  "testsRun": [{ "command": "npm test", "passed": true }]
+}

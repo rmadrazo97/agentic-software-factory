@@ -1,0 +1,608 @@
+// V3-10 (plan-v0.3 §8): the step sequence per route on the seams fakes and the real store.
+// inv-21 (questions are data, bounded, free while parked), inv-22 (a changed contract needs a new
+// accept), one question round, Program with no build, onboarding order, write scopes, start
+// checks `lock` and `agents-md`, the parked waits' expiry and `getStepInput` over HTTP.
+
+import {
+  type ActionOutput,
+  ApiError,
+  briefSha256,
+  type DraftBrief,
+  type Run,
+  type RunLogEntry,
+  type SpecInput,
+  type Store,
+} from '@asf/api';
+import { readTar, STEP_DIRS, type TarEntry } from '@asf/seams';
+import {
+  FAKE_CLAUDE_ADDED_CRITERION,
+  FAKE_CLAUDE_CRITERION,
+  type FakeClaudeScript,
+  onboardBehaviour,
+  writeSpecBehaviour,
+} from '@asf/seams/fakes';
+import { afterEach, describe, expect, it } from 'vitest';
+import type { RunStepRequest } from '../context.js';
+import { specPathsValid } from './index.js';
+import { lineCount } from './scope.js';
+import {
+  caller,
+  DAY,
+  hasDatabase,
+  LOCK,
+  makeWorld,
+  OWNER,
+  OWNER_ACTOR,
+  PackRefused,
+  queuedRun,
+  type World,
+} from './testing/env.js';
+
+let w: World | undefined;
+afterEach(async () => {
+  await w?.close();
+  w = undefined;
+});
+
+const SPEC_BRIEF: DraftBrief = {
+  route: 'spec',
+  title: 'Design the export format',
+  intent: 'SPEC-INTENT-MARKER: settle the export format first.',
+  acceptance: [FAKE_CLAUDE_CRITERION],
+  questions: [],
+};
+const PROGRAM_BRIEF: DraftBrief = { ...SPEC_BRIEF, route: 'program', title: 'Split the export work' };
+const ANSWER_MARKER = 'ANSWER-TEXT-MARKER-7731';
+
+async function events(store: Store, runId: string): Promise<RunLogEntry[]> {
+  return store.listLog({ runId, limit: 1000 });
+}
+
+/** Records every step request the executor gets (inputs included). */
+function recordSteps(world: World): RunStepRequest[] {
+  const seen: RunStepRequest[] = [];
+  const real = world.run.steps.runStep.bind(world.run.steps);
+  world.run.steps.runStep = (i) => {
+    seen.push(i);
+    return real(i);
+  };
+  return seen;
+}
+
+/** Records the harness-folder files each step was given. */
+function recordHarnessFiles(world: World): TarEntry[][] {
+  const out: TarEntry[][] = [];
+  const real = world.sandbox.putFiles.bind(world.sandbox);
+  world.sandbox.putFiles = async (h, tar, dest) => {
+    if (dest !== STEP_DIRS.harness) return real(h, tar, dest);
+    const entries = await readTar(tar);
+    out.push(entries);
+    const { tarFromEntries } = await import('@asf/seams');
+    return real(h, tarFromEntries(entries), dest);
+  };
+  return out;
+}
+
+function script(
+  world: World,
+  key: string,
+  behaviour: FakeClaudeScript['behaviour'],
+  extra: Partial<FakeClaudeScript> = {},
+) {
+  world.harness.setScript({ behaviour, key, ...extra });
+}
+
+/** The answer action's write (V3-9 format: exactly `SpecInput.answers`). */
+async function answer(world: World, run: Run, answers: NonNullable<SpecInput['answers']>): Promise<Run> {
+  return world.store.answerRun({
+    runId: run.id,
+    maskedAnswersJson: JSON.stringify(answers),
+    count: answers.length,
+    textExpiresAt: new Date(Date.now() + 30 * DAY),
+    actor: OWNER_ACTOR,
+  });
+}
+
+describe.skipIf(!hasDatabase)('route Spec', () => {
+  it('inv-21: questions park the run with no sandbox; the answers reach only the second spec step input; then SPEC.md, build with specPath, CI', async () => {
+    w = await makeWorld('spec_q');
+    const steps = recordSteps(w);
+    const harnessFiles = recordHarnessFiles(w);
+    const { item, run } = await queuedRun(w, SPEC_BRIEF);
+    script(w, item.key, 'ask-questions');
+    await w.run.worker.tick();
+
+    const parked = await w.store.getRun(run.id);
+    expect(parked).toMatchObject({ state: 'waiting', waitKind: 'answer' });
+    expect(parked?.questionTextId).not.toBeNull();
+    expect(parked?.expiresAt?.getTime()).toBeGreaterThan(Date.now() + 13 * DAY);
+    expect((await w.store.getWorkItem(item.id))?.state).toBe('running');
+    expect(await w.sandbox.list()).toEqual([]);
+    expect(await w.store.getRunningStep()).toBeNull();
+    expect(w.publisher.published).toHaveLength(0);
+    expect((await events(w.store, run.id)).find((e) => e.event === 'run.parked')?.data).toEqual({ count: 3 });
+
+    // `status`: the questions (masked) for the CLI, never for Slack.
+    const cli = (await w.http.call('status', { key: item.key })) as Extract<ActionOutput<'status'>, { kind: 'item' }>;
+    expect(cli.run?.questions).toEqual([
+      { n: 1, text: 'Question 1?', recommended: 'Answer 1.' },
+      { n: 2, text: 'Question 2?', recommended: 'Answer 2.' },
+      { n: 3, text: 'Question 3?', recommended: 'Answer 3.' },
+    ]);
+    expect(cli.run?.attempts).toBe(0);
+    const slack = (await w.http.call('status', { key: item.key }, caller('slack'))) as Extract<
+      ActionOutput<'status'>,
+      { kind: 'item' }
+    >;
+    expect(slack.run?.questions).toBeUndefined();
+
+    const answers = [
+      { n: 1, question: 'Question 1?', answer: ANSWER_MARKER },
+      { n: 2, question: 'Question 2?', answer: 'Answer 2.' },
+      { n: 3, question: 'Question 3?', answer: 'Answer 3.' },
+    ];
+    await answer(w, parked as Run, answers);
+    script(w, item.key, 'edit');
+    await w.run.worker.tick();
+
+    const done = await w.store.getRun(run.id);
+    expect(done).toMatchObject({ state: 'waiting', waitKind: 'ci', prNumber: 1 });
+    const kinds = (await w.store.listSteps({ runId: run.id })).map((s) => [s.kind, s.state]);
+    expect(kinds).toEqual([
+      ['spec', 'ok'],
+      ['spec', 'ok'],
+      ['build', 'ok'],
+    ]);
+    // The second spec step's input carries the answers; the first had none.
+    const specInputs = steps.filter((s) => s.kind === 'spec').map((s) => s.input as SpecInput);
+    expect(specInputs[0]?.answers).toBeUndefined();
+    expect(specInputs[1]?.answers).toEqual(answers);
+    expect(specInputs[1]).toMatchObject({ specDir: `specs/${item.key}`, key: item.key });
+    expect(steps.find((s) => s.kind === 'spec')?.writeScope).toEqual([`specs/${item.key}/**`]);
+    // The second spec step starts from the app commit (nothing was pushed), the build from the spec head.
+    expect(steps.map((s) => s.checkout?.commit)).toEqual([run.appCommit, run.appCommit, 'd'.repeat(40)]);
+    const build = steps.find((s) => s.kind === 'build');
+    expect(build?.input).toMatchObject({ kind: 'build', specPath: `specs/${item.key}/SPEC.md` });
+    // SPEC.md is the first publish (the pull request's first commit); the build updates the same PR.
+    expect(w.publisher.published.map((p) => p.entries.some((e) => e.path === `specs/${item.key}/SPEC.md`))).toEqual([
+      true,
+      true,
+    ]);
+
+    // Invariant 21: the answer is in no argv, environment, stdin, harness file or log row.
+    const blob = JSON.stringify({
+      exec: w.sandbox.execLog.map((x) => ({ argv: x.req.argv, env: x.req.env, stdin: x.req.stdin })),
+      files: harnessFiles.flat().map((e) => (e.type === 'file' ? e.content.toString('utf8') : e.path)),
+      log: await w.store.listLog({ workItemId: item.id, limit: 1000 }),
+      lines: w.log.lines,
+    });
+    expect(blob).not.toContain(ANSWER_MARKER);
+    expect(blob).not.toContain('Question 1?');
+  });
+
+  it('a second question round fails the run `harness`', async () => {
+    w = await makeWorld('spec_q2');
+    const { item, run } = await queuedRun(w, SPEC_BRIEF);
+    script(w, item.key, 'ask-questions');
+    await w.run.worker.tick();
+    const parked = (await w.store.getRun(run.id)) as Run;
+    await answer(w, parked, [
+      { n: 1, question: 'Question 1?', answer: 'a' },
+      { n: 2, question: 'Question 2?', answer: 'b' },
+      { n: 3, question: 'Question 3?', answer: 'c' },
+    ]);
+    await w.run.worker.tick();
+    expect(await w.store.getRun(run.id)).toMatchObject({ state: 'failed', reason: 'harness' });
+    expect((await events(w.store, run.id)).filter((e) => e.event === 'run.parked')).toHaveLength(1);
+    expect(w.publisher.published).toHaveLength(0);
+  });
+
+  it('the parked questions do not run twice: a direct park of an already parked run is refused', async () => {
+    w = await makeWorld('spec_park_once');
+    const { item, run } = await queuedRun(w, SPEC_BRIEF);
+    script(w, item.key, 'ask-questions');
+    await w.run.worker.tick();
+    const [step] = await w.store.listSteps({ runId: run.id });
+    await expect(w.run.parked.park(run.id, step?.id ?? '', [{ text: 'q', recommended: 'r' }])).rejects.toThrow();
+  });
+
+  it('inv-22: changed criteria wait (accept) with a new draft version; no build step before the accept; then build on the new brief', async () => {
+    w = await makeWorld('spec_change');
+    const { item, run } = await queuedRun(w, SPEC_BRIEF);
+    script(w, item.key, 'change-criteria');
+    await w.run.worker.tick();
+
+    expect(await w.store.getRun(run.id)).toMatchObject({ state: 'waiting', waitKind: 'accept', briefId: run.briefId });
+    const draft = await w.store.getLatestBrief(item.id);
+    expect(draft).toMatchObject({ status: 'draft', version: 2 });
+    expect(draft?.body.acceptance).toEqual([FAKE_CLAUDE_CRITERION, FAKE_CLAUDE_ADDED_CRITERION]);
+    expect(draft?.body.route).toBe('spec');
+    expect((await w.store.getAcceptedBrief(item.id))?.id).toBe(run.briefId);
+    expect((await events(w.store, run.id)).find((e) => e.event === 'brief.changed')?.data).toEqual({ version: 2 });
+    expect((await w.store.listSteps({ runId: run.id })).map((s) => s.kind)).toEqual(['spec']);
+    // SPEC.md is published for the person to read before the accept.
+    expect(w.publisher.published).toHaveLength(1);
+
+    // Nothing runs while it waits.
+    await w.run.worker.tick();
+    expect((await w.store.listSteps({ runId: run.id })).map((s) => s.kind)).toEqual(['spec']);
+
+    // The CLI accept (V3-9) of the stored draft: the same run is queued again on the new brief.
+    if (!draft) throw new Error('no draft');
+    await w.store.resumeWithBrief({
+      runId: run.id,
+      briefId: draft.id,
+      version: draft.version,
+      sha256: draft.sha256,
+      acceptedBy: OWNER.id,
+      at: new Date(),
+      actor: OWNER_ACTOR,
+    });
+    const steps = recordSteps(w);
+    script(w, item.key, 'edit');
+    await w.run.worker.tick();
+    expect(await w.store.getRun(run.id)).toMatchObject({ state: 'waiting', waitKind: 'ci', briefId: draft.id });
+    expect((await w.store.listSteps({ runId: run.id })).map((s) => s.kind)).toEqual(['spec', 'build']);
+    // The build reads the stored draft's criteria, never SPEC.md.
+    expect(steps[0]?.input).toMatchObject({
+      kind: 'build',
+      brief: { acceptance: [FAKE_CLAUDE_CRITERION, FAKE_CLAUDE_ADDED_CRITERION] },
+    });
+  });
+
+  it('inv-09 (extended): a spec step writing outside specs/<key>/ is refused `forbidden-path`; nothing is published', async () => {
+    w = await makeWorld('spec_scope');
+    const { item, run } = await queuedRun(w, SPEC_BRIEF);
+    script(w, item.key, 'touch-forbidden');
+    await w.run.worker.tick();
+    expect(await w.store.getRun(run.id)).toMatchObject({ state: 'failed', reason: 'forbidden-path' });
+    expect(w.publisher.published).toHaveLength(0);
+  });
+
+  it('a spec at another path than specs/<key>/SPEC.md fails `harness`', async () => {
+    w = await makeWorld('spec_path');
+    const { item, run } = await queuedRun(w, SPEC_BRIEF);
+    script(w, item.key, 'edit', {
+      outputs: {
+        spec: {
+          status: 'spec',
+          summary: 's',
+          acceptance: [FAKE_CLAUDE_CRITERION],
+          specs: [{ path: `specs/${item.key}/OTHER.md`, title: 't', intent: 'i', acceptance: ['a'] }],
+        },
+      },
+    });
+    await w.run.worker.tick();
+    expect(await w.store.getRun(run.id)).toMatchObject({ state: 'failed', reason: 'harness' });
+    expect(w.publisher.published).toHaveLength(0);
+  });
+
+  it('a crash requeue before the decision redoes the spec step (its spec already on the branch), then builds', async () => {
+    w = await makeWorld('spec_redo');
+    const { item, run } = await queuedRun(w, SPEC_BRIEF);
+    script(w, item.key, 'edit');
+    // First pass: the spec is published, then the build step's start is refused by a crash stand-in.
+    const real = w.run.steps.runStep.bind(w.run.steps);
+    let n = 0;
+    w.run.steps.runStep = async (i) => {
+      n += 1;
+      if (i.kind === 'build' && n === 2) {
+        // The service "dies" here: the run is left `running`; the sweep requeues it (V3-13's query).
+        await w?.store.requeueRun({
+          runId: run.id,
+          fromSha: 'd'.repeat(40),
+          stepCapMs: 60_000,
+          now: new Date(),
+          actor: 'service',
+        });
+        // This process is gone: nothing more happens on its side.
+        return {
+          stepId: 'gone',
+          result: { ok: false, turns: 0, permissionDenials: 0 },
+          timedOut: false,
+          killed: true,
+          wallMs: 0,
+        };
+      }
+      return real(i);
+    };
+    await w.run.worker.tick();
+    expect(await w.store.getRun(run.id)).toMatchObject({ state: 'queued', attempts: 1 });
+    // The redone spec step changes nothing on the branch: its publish is `unchanged`.
+    const realPublish = w.publisher.publishStep.bind(w.publisher);
+    let pubs = 0;
+    w.publisher.publishStep = async (...a) => {
+      pubs += 1;
+      return pubs === 1 ? { kind: 'unchanged' } : realPublish(...a);
+    };
+    await w.run.worker.tick();
+    expect(await w.store.getRun(run.id)).toMatchObject({ state: 'waiting', waitKind: 'ci', attempts: 1 });
+    // Redone spec (unchanged: nothing pushed), criteria compared again, then the build.
+    const kinds = (await w.store.listSteps({ runId: run.id })).map((s) => s.kind);
+    expect(kinds).toEqual(['spec', 'spec', 'build']);
+  });
+});
+
+describe.skipIf(!hasDatabase)('route Program', () => {
+  it('three specs, no build step, waiting (ci)', async () => {
+    w = await makeWorld('program');
+    const steps = recordSteps(w);
+    const { item, run } = await queuedRun(w, PROGRAM_BRIEF);
+    script(w, item.key, writeSpecBehaviour(3));
+    await w.run.worker.tick();
+    expect(await w.store.getRun(run.id)).toMatchObject({ state: 'waiting', waitKind: 'ci', prNumber: 1 });
+    expect((await w.store.listSteps({ runId: run.id })).map((s) => s.kind)).toEqual(['spec']);
+    expect(steps.map((s) => s.kind)).toEqual(['spec']);
+    const paths = w.publisher.published[0]?.entries.map((e) => e.path) ?? [];
+    for (const n of [1, 2, 3]) expect(paths).toContain(`specs/${item.key}/${n}-part-${n}.md`);
+  });
+
+  it('spec paths: Spec takes exactly SPEC.md; Program takes <n>-<slug>.md in order', () => {
+    expect(specPathsValid('spec', 'ASF-1', ['specs/ASF-1/SPEC.md'])).toBe(true);
+    expect(specPathsValid('spec', 'ASF-1', ['specs/ASF-2/SPEC.md'])).toBe(false);
+    expect(specPathsValid('spec', 'ASF-1', ['specs/ASF-1/SPEC.md', 'specs/ASF-1/SPEC.md'])).toBe(false);
+    expect(specPathsValid('program', 'ASF-1', ['specs/ASF-1/1-a.md', 'specs/ASF-1/2-b-c.md'])).toBe(true);
+    expect(specPathsValid('program', 'ASF-1', ['specs/ASF-1/2-a.md'])).toBe(false);
+    expect(specPathsValid('program', 'ASF-1', ['specs/ASF-1/1-A.md'])).toBe(false);
+    expect(specPathsValid('program', 'ASF-1', ['specs/ASF-1/x/1-a.md'])).toBe(false);
+    expect(specPathsValid('brief', 'ASF-1', ['specs/ASF-1/SPEC.md'])).toBe(false);
+  });
+});
+
+describe.skipIf(!hasDatabase)('parked waits expire', () => {
+  it('(ab) a run parked on answer past 14 days is cancelled `expired`', async () => {
+    w = await makeWorld('spec_expire');
+    const { item, run } = await queuedRun(w, SPEC_BRIEF);
+    script(w, item.key, 'ask-questions');
+    await w.run.worker.tick();
+    await w.run.module.tick?.(w.ctx);
+    expect(await w.store.getRun(run.id)).toMatchObject({ state: 'waiting' });
+    w.clock.set(new Date(Date.now() + 15 * DAY));
+    await w.run.module.tick?.(w.ctx);
+    expect(await w.store.getRun(run.id)).toMatchObject({ state: 'cancelled', reason: 'expired' });
+    expect((await w.store.getWorkItem(item.id))?.state).toBe('cancelled');
+  });
+});
+
+describe.skipIf(!hasDatabase)('start checks lock and agents-md', () => {
+  it('inv-24: no lock keeps every run queued (`lock`, no fallback); a refused or unlocked pack too; the step runs the locked pack', async () => {
+    w = await makeWorld('lock');
+    const { run } = await queuedRun(w);
+    const cfg = w.applied.config;
+    if (!cfg) throw new Error('no config');
+    w.applied.config = { ...cfg, pack: null };
+    await w.run.worker.tick();
+    expect(await w.store.getRun(run.id)).toMatchObject({ state: 'queued' });
+    w.applied.config = cfg;
+    w.packSource.next = new PackRefused('hash');
+    await w.run.worker.tick();
+    w.packSource.next = 'wrong-commit';
+    await w.run.worker.tick();
+    expect(await w.store.getRun(run.id)).toMatchObject({ state: 'queued' });
+    const refused = (await events(w.store, run.id)).filter((e) => e.event === 'run.start_refused').map((e) => e.data);
+    expect(refused).toEqual([
+      { check: 'lock', rules: ['no-lock'] },
+      { check: 'lock', rules: ['pack-hash'] },
+      { check: 'lock', rules: ['pack-not-locked'] },
+    ]);
+    expect(w.sandbox.execLog).toHaveLength(0);
+
+    w.packSource.next = null;
+    const files = recordHarnessFiles(w);
+    await w.run.worker.tick();
+    expect(await w.store.getRun(run.id)).toMatchObject({ state: 'waiting', waitKind: 'ci' });
+    expect(w.packSource.loads.at(-1)).toEqual(LOCK);
+    const kit = files[0]?.find((e) => e.path === 'kit.md');
+    expect(kit?.type === 'file' && kit.content.toString('utf8')).toContain(w.packSource.marker);
+  });
+
+  it('(af) an app without AGENTS.md at its protected head is not live: the run stays queued (`agents-md`)', async () => {
+    w = await makeWorld('agents_md');
+    const { run } = await queuedRun(w);
+    w.forge.readProtected = async (_r, paths) => ({
+      commit: 'c'.repeat(40),
+      files: new Map(paths.map((p) => [p, null])),
+    });
+    await w.run.worker.tick();
+    expect(await w.store.getRun(run.id)).toMatchObject({ state: 'queued' });
+    const refused = (await events(w.store, run.id)).filter((e) => e.event === 'run.start_refused').map((e) => e.data);
+    expect(refused).toEqual([{ check: 'agents-md', rules: ['agents-md-missing'] }]);
+    w.forge.readProtected = async () => {
+      throw new Error('forge down');
+    };
+    await w.run.worker.tick();
+    expect(await w.store.getRun(run.id)).toMatchObject({ state: 'queued' });
+  });
+
+  it('a resumed run’s own pull request does not fill the lane, and the daily cap does not stop it', async () => {
+    w = await makeWorld('lane_own', { config: { dailyRunCap: 1 } });
+    const cfg = w.applied.config;
+    if (!cfg) throw new Error('no config');
+    w.applied.config = { ...cfg, lane: { ...cfg.lane, maxOpenPRs: 1 } };
+    const { item, run } = await queuedRun(w, SPEC_BRIEF);
+    script(w, item.key, 'change-criteria');
+    await w.run.worker.tick();
+    expect(await w.store.getRun(run.id)).toMatchObject({ state: 'waiting', waitKind: 'accept', prNumber: 1 });
+    // Its pull request is open on the forge as a factory branch.
+    w.forge.listOpenPRs = async () => [
+      {
+        number: 1,
+        title: 't',
+        headRef: `factory/${item.key}-${run.id}`,
+        headSha: 'd'.repeat(40),
+        baseSha: 'c'.repeat(40),
+        state: 'open',
+        draft: false,
+        authorId: 1,
+        files: [],
+        additions: 0,
+        deletions: 0,
+        mergeable: true,
+      },
+    ];
+    const draft = await w.store.getLatestBrief(item.id);
+    if (!draft) throw new Error('no draft');
+    await w.store.resumeWithBrief({
+      runId: run.id,
+      briefId: draft.id,
+      version: draft.version,
+      sha256: draft.sha256,
+      acceptedBy: OWNER.id,
+      at: new Date(),
+      actor: OWNER_ACTOR,
+    });
+    script(w, item.key, 'edit');
+    await w.run.worker.tick();
+    expect(await w.store.getRun(run.id)).toMatchObject({ state: 'waiting', waitKind: 'ci' });
+  });
+});
+
+describe.skipIf(!hasDatabase)('route onboard', () => {
+  async function onboardRun(world: World) {
+    const repo = { owner: OWNER.login, name: 'shop' };
+    await world.forge.addRepo(repo, { 'README.md': '# shop\n', 'src/x.ts': 'x\n' });
+    const body = {
+      route: 'onboard' as const,
+      title: 'Onboard shop',
+      intent: 'Onboard https://github.com/owner/shop as shop.',
+      acceptance: ['Two pull requests'],
+      questions: [],
+    };
+    const { item, brief } = await world.store.createOnboardItem({
+      app: 'shop',
+      repoUrl: `https://github.com/${repo.owner}/${repo.name}`,
+      requesterId: OWNER.id,
+      requesterLogin: OWNER.login,
+      brief: body,
+      sha256: briefSha256(body),
+      expiresAt: new Date(Date.now() + 14 * DAY),
+      textExpiresAt: new Date(Date.now() + 30 * DAY),
+      actor: OWNER_ACTOR,
+    });
+    const head = await world.forge.defaultBranch(repo);
+    const { run } = await world.store.acceptBrief({
+      briefId: brief.id,
+      version: brief.version,
+      sha256: brief.sha256,
+      acceptedBy: OWNER.id,
+      at: new Date(),
+      run: {
+        workItemId: item.id,
+        app: 'shop',
+        lane: 'development',
+        agent: 'core:implementer',
+        route: 'seat',
+        spendNote: 'seat, uncounted',
+        isolationDelivered: 'poc-vm',
+        egressDelivered: 'open',
+        harnessType: 'claude-code',
+        harnessVersion: '2.1.332',
+        modelTier: 'tier/coding-mid',
+        modelId: 'claude-model-mid',
+        factoryCommit: 'c'.repeat(40),
+        appCommit: head.sha,
+        branch: `factory/${item.key}-pending`,
+      },
+      actor: OWNER_ACTOR,
+    });
+    return { item, run, repo, head };
+  }
+
+  it('inv-26: one onboard step with the fixed scripts beside the worktree; control PR first, then the app PR; waiting (ci)', async () => {
+    w = await makeWorld('onboard');
+    const steps = recordSteps(w);
+    const files = recordHarnessFiles(w);
+    const order: string[] = [];
+    const realPublish = w.publisher.publishStep.bind(w.publisher);
+    w.publisher.publishStep = async (...a) => {
+      order.push('app');
+      return realPublish(...a);
+    };
+    const realControl = w.controlPublisher.publishOnboarding.bind(w.controlPublisher);
+    w.controlPublisher.publishOnboarding = async (...a) => {
+      order.push('control');
+      return realControl(...a);
+    };
+    const { item, run, repo, head } = await onboardRun(w);
+    script(w, item.key, onboardBehaviour(2));
+    await w.run.worker.tick();
+
+    expect(await w.store.getRun(run.id)).toMatchObject({ state: 'waiting', waitKind: 'ci' });
+    expect(order).toEqual(['control', 'app']);
+    expect(w.controlPublisher.calls[0]?.report.level).toBe(2);
+    expect(steps).toHaveLength(1);
+    expect(steps[0]).toMatchObject({
+      kind: 'onboard',
+      input: { kind: 'onboard', app: 'shop', repo, scriptsDir: '../harness/onboard-scripts' },
+      checkout: { repo, commit: head.sha },
+      writeScope: ['AGENTS.md', '**/AGENTS.md'],
+    });
+    const names = files[0]?.map((e) => e.path) ?? [];
+    expect(names).toEqual(expect.arrayContaining(['onboard-scripts/detect', 'onboard-scripts/level']));
+    const detect = files[0]?.find((e) => e.path === 'onboard-scripts/detect');
+    expect(detect?.type === 'file' && (detect.mode ?? 0) & 0o100).toBeTruthy();
+    expect(w.publisher.published[0]?.entries.map((e) => e.path)).toContain('AGENTS.md');
+  });
+
+  it('a secret finding opens no pull request', async () => {
+    w = await makeWorld('onboard_secret');
+    const { item, run } = await onboardRun(w);
+    script(w, item.key, onboardBehaviour(1), {
+      outputs: {
+        onboard: {
+          level: 1,
+          commands: [],
+          baseline: { build: true, failing: 0, flaky: 0 },
+          secretFindings: 1,
+          gaps: [],
+          agentsMd: ['AGENTS.md'],
+        },
+      },
+    });
+    await w.run.worker.tick();
+    expect(await w.store.getRun(run.id)).toMatchObject({ state: 'failed', reason: 'checks' });
+    expect(w.controlPublisher.calls).toHaveLength(0);
+    expect(w.publisher.published).toHaveLength(0);
+  });
+
+  it('(ag) an onboard step that edits another file opens no pull request (`forbidden-path`)', async () => {
+    w = await makeWorld('onboard_scope');
+    const { item, run } = await onboardRun(w);
+    script(w, item.key, 'touch-forbidden');
+    await w.run.worker.tick();
+    expect(await w.store.getRun(run.id)).toMatchObject({ state: 'failed', reason: 'forbidden-path' });
+    expect(w.controlPublisher.calls).toHaveLength(0);
+    expect(w.publisher.published).toHaveLength(0);
+  });
+
+  it('an app name already in factory.yaml fails the onboarding run at the start checks', async () => {
+    w = await makeWorld('onboard_exists');
+    const { run } = await onboardRun(w);
+    const cfg = w.applied.config;
+    if (!cfg) throw new Error('no config');
+    w.applied.config = { ...cfg, apps: { ...cfg.apps, shop: { repo: w.repo } } };
+    await w.run.worker.tick();
+    expect(await w.store.getRun(run.id)).toMatchObject({ state: 'failed', reason: 'preflight' });
+    expect(w.sandbox.execLog).toHaveLength(0);
+  });
+});
+
+describe.skipIf(!hasDatabase)('getStepInput over HTTP (factory brief)', () => {
+  it('serves an item’s accepted brief by key; refuses without a key or a brief', async () => {
+    w = await makeWorld('brief_http');
+    const { item } = await queuedRun(w, SPEC_BRIEF);
+    const out = await w.http.call('getStepInput', { key: item.key });
+    expect(out).toMatchObject({ kind: 'session', key: item.key, brief: { title: SPEC_BRIEF.title } });
+    await expect(w.http.call('getStepInput', {})).rejects.toMatchObject({ code: 'invalid-input' });
+    await expect(w.http.call('getStepInput', { key: 'ASF-999' })).rejects.toBeInstanceOf(ApiError);
+  });
+});
+
+describe('write scope helpers', () => {
+  it('counts lines', () => {
+    expect(lineCount(Buffer.from(''))).toBe(0);
+    expect(lineCount(Buffer.from('a'))).toBe(1);
+    expect(lineCount(Buffer.from('a\nb\n'))).toBe(2);
+    expect(lineCount(Buffer.from('a\nb'))).toBe(2);
+  });
+});

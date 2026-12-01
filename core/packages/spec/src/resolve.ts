@@ -81,7 +81,9 @@ function checkRef(ctx: Ctx, f: ManifestFile, path: DocPath, kind: RefKind, ref: 
         f.path,
         line,
         `the core pack has no ${kind} ${quote(name)}`,
-        kind === 'agent' ? 'Use core:implementer.' : `Use one of the core skills: ${BUILT_IN_CORE_PACK.skills.join(', ')}.`,
+        kind === 'agent'
+          ? 'Use core:implementer.'
+          : `Use one of the core skills: ${BUILT_IN_CORE_PACK.skills.join(', ')}.`,
       ),
     );
   }

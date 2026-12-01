@@ -10,20 +10,20 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import {
   controlBranch,
-  FACTORY_FILES,
+  type FACTORY_FILES,
   type OnboardReport,
   onboardingReportPath,
   type Repo,
-  repoOfOnboardUrl,
   type Run,
   type RunPatch,
   type RunReason,
+  repoOfOnboardUrl,
   type SpecApi,
   type StoreQueries,
   TRAILER_REFS,
   TRAILER_RUN,
 } from '@asf/api';
-import { commitFiles, type Forge, ForgeError, git, type Pr, revParse } from '@asf/seams';
+import { commitFiles, type Forge, ForgeError, git, type Pr } from '@asf/seams';
 import type { AppliedConfig, ControlPublisher, ServiceConfig, ServiceLogger } from '../context.js';
 import { canonicalRepoUrl } from './estimate.js';
 import { checkReport, hasHiddenText } from './report.js';
@@ -228,9 +228,12 @@ async function ensureStillRunning(
 }
 
 async function sameTree(gitDir: string, a: string, b: string): Promise<boolean> {
-  const ta = await revParse(gitDir, `${a}^{tree}`).catch(() => null);
-  const tb = await revParse(gitDir, `${b}^{tree}`).catch(() => null);
-  return ta !== null && ta === tb;
+  const tree = async (c: string): Promise<string | null> => {
+    const r = await git(['rev-parse', '--verify', '--quiet', `${c}^{tree}`], { gitDir, check: false });
+    return r.code === 0 ? r.stdout.trim() : null;
+  };
+  const ta = await tree(a);
+  return ta !== null && ta === (await tree(b));
 }
 
 /** A bare scratch repo borrowing the mirror's objects (`objects/info/alternates`), as publish does. */

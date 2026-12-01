@@ -101,7 +101,10 @@ export function buildEffectiveConfig(
     apps: Object.fromEntries(
       Object.entries(spec.apps ?? {}).map(([name, app]) => [
         name,
-        { repo: repoOf(app.repo, controlRepo), triggers: [...need(policy.apps[name], `apps.${name} in the local policy`).triggers] },
+        {
+          repo: repoOf(app.repo, controlRepo),
+          triggers: [...need(policy.apps[name], `apps.${name} in the local policy`).triggers],
+        },
       ]),
     ),
     policy,

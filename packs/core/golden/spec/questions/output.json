@@ -1,0 +1,13 @@
+{
+  "status": "questions",
+  "questions": [
+    {
+      "text": "Should the export include archived records, or only active ones?",
+      "recommended": "Only active ones, as the export does today; archived records can get their own flag later."
+    },
+    {
+      "text": "Is the JSON output an interface other tools will rely on, so its field names must stay stable?",
+      "recommended": "Yes: treat the field names as stable and document them in the spec."
+    }
+  ]
+}

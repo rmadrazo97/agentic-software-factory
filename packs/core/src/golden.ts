@@ -7,12 +7,17 @@ import {
   BuildInputSchema,
   FixInputSchema,
   OnboardInputSchema,
+  type OnboardReport,
   type ReviewBrief,
+  type SpecInput,
   SpecInputSchema,
+  type SpecOutput,
   STEP_KINDS,
   STEP_LIMITS,
   STEP_OUTPUT_SCHEMAS,
   type StepKind,
+  specDir,
+  specPath,
   type VerifyInput,
   VerifyInputSchema,
 } from '@asf/api';
@@ -28,11 +33,6 @@ const INPUT_SCHEMAS: Readonly<Record<Exclude<StepKind, 'triage'>, z.ZodType>> = 
   spec: SpecInputSchema,
   onboard: OnboardInputSchema,
 };
-/**
- * V3-0 placeholder (wave A): step kinds v0.3 added whose golden cases V3-4 writes. Until then a
- * missing case for them is not a problem; any case that exists is checked as usual.
- */
-const GOLDEN_OPTIONAL_KINDS: readonly StepKind[] = ['spec', 'onboard'];
 const REQUEST_FILE = 'request.txt';
 const INPUT_FILE = 'input.json';
 const OUTPUT_FILE = 'output.json';
@@ -49,6 +49,46 @@ function listDirs(dir: string): string[] {
   } catch {
     return [];
   }
+}
+
+const PROGRAM_SPEC_FILE = /^([1-9][0-9]*)-[a-z0-9](?:[a-z0-9-]{0,38}[a-z0-9])?\.md$/;
+
+/** The interview and spec skills' own rules (v0.3 §3.1, §3.2), applied to their golden pairs. */
+function specConsistency(input: SpecInput, output: SpecOutput): string[] {
+  const out: string[] = [];
+  if (input.specDir !== specDir(input.key)) out.push(`specDir must be ${specDir(input.key)}`);
+  if (output.status === 'questions') {
+    if (input.answers !== undefined) out.push('a step with answers may not ask again: one round of questions');
+    return out;
+  }
+  const paths = output.specs.map((s) => s.path);
+  if (paths.length === 1 && paths[0] === specPath(input.key)) {
+    const [only] = output.specs;
+    if (only && JSON.stringify(only.acceptance) !== JSON.stringify(output.acceptance)) {
+      out.push('a single SPEC.md entry carries the same criteria as the top-level acceptance');
+    }
+    return out;
+  }
+  paths.forEach((p, i) => {
+    const name = p.startsWith(`${input.specDir}/`) ? p.slice(input.specDir.length + 1) : null;
+    const m = name === null ? null : PROGRAM_SPEC_FILE.exec(name);
+    if (m === null || Number(m[1]) !== i + 1) {
+      out.push(`specs[${i}].path must be ${specPath(input.key)} alone, or ${input.specDir}/${i + 1}-<slug>.md`);
+    }
+  });
+  return out;
+}
+
+/** The onboard skill's own rules (onboarding §4, v0.3 §3.4), applied to its golden outputs. */
+function onboardConsistency(output: OnboardReport): string[] {
+  const out: string[] = [];
+  if (output.secretFindings > 0 && output.level !== 1) out.push('a secret finding means level 1');
+  if (output.level === 2) {
+    if (!output.baseline.build) out.push('level 2 needs a build that passed as found');
+    if (!output.commands.some((c) => c.kind === 'test')) out.push('level 2 needs a test command');
+    if (!output.agentsMd.includes('AGENTS.md')) out.push('level 2 needs an AGENTS.md at the root');
+  }
+  return out;
 }
 
 /** The verify skill's own rules, applied to its golden pairs. */
@@ -84,8 +124,7 @@ export function checkGolden(root: string): PackProblem[] {
 
   for (const kind of STEP_KINDS) {
     const cases = listDirs(join(dir, kind));
-    if (cases.length === 0 && !GOLDEN_OPTIONAL_KINDS.includes(kind))
-      add(`${GOLDEN_DIR}/${kind}`, 'golden-missing', `no golden case for ${kind}`);
+    if (cases.length === 0) add(`${GOLDEN_DIR}/${kind}`, 'golden-missing', `no golden case for ${kind}`);
     for (const c of cases) {
       const base = `${GOLDEN_DIR}/${kind}/${c}`;
       const read = (file: string): string | null => {
@@ -139,11 +178,15 @@ export function checkGolden(root: string): PackProblem[] {
         add(`${base}/${OUTPUT_FILE}`, 'golden-output', `fails the ${kind} output shape: ${issues(parsed.error)}`);
         continue;
       }
-      if (kind === 'verify' && VerifyInputSchema.safeParse(input).success) {
-        for (const m of verifyConsistency(input as VerifyInput, parsed.data as ReviewBrief)) {
-          add(`${base}/${OUTPUT_FILE}`, 'golden-consistency', m);
-        }
-      }
+      const consistency =
+        kind === 'verify' && VerifyInputSchema.safeParse(input).success
+          ? verifyConsistency(input as VerifyInput, parsed.data as ReviewBrief)
+          : kind === 'spec' && SpecInputSchema.safeParse(input).success
+            ? specConsistency(input as SpecInput, parsed.data as SpecOutput)
+            : kind === 'onboard'
+              ? onboardConsistency(parsed.data as OnboardReport)
+              : [];
+      for (const m of consistency) add(`${base}/${OUTPUT_FILE}`, 'golden-consistency', m);
     }
   }
   return problems;

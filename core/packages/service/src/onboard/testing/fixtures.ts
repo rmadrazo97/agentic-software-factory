@@ -17,7 +17,12 @@ export const TEXT_ID = '00000000-0000-4000-8000-000000000004';
 export function appliedConfig(control: Repo, apps: Record<string, Repo> = {}): EffectiveConfig {
   return {
     commit: 'a'.repeat(40),
-    runner: { harness: { type: 'claude-code', version: '2.1.3' }, model: 'tier/coding-mid', maxTurns: 60, timeoutMinutes: 45 },
+    runner: {
+      harness: { type: 'claude-code', version: '2.1.3' },
+      model: 'tier/coding-mid',
+      maxTurns: 60,
+      timeoutMinutes: 45,
+    },
     lane: {
       name: 'development',
       triggers: ['request'],

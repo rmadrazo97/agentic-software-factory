@@ -18,9 +18,9 @@ import {
   WorkItemKeySchema,
 } from '@asf/api';
 import { type Document, parse, parseDocument } from 'yaml';
-import { validateFactory } from '../validate.js';
 import { problem } from '../problems.js';
 import { V01_POLICY } from '../subset-table.js';
+import { validateFactory } from '../validate.js';
 
 export type OnboardingResult = { ok: true; files: Record<string, string> } | { ok: false; problems: SpecProblem[] };
 
@@ -86,7 +86,7 @@ function reportMarkdown(i: { app: string; repoUrl: string; key: string; level: 1
     '',
     ...(r.agentsMd.length === 0 ? ['None.'] : r.agentsMd.map((p) => `- ${codeSpan(p)}`)),
     '',
-    'The level is the onboarding step\'s report of the fixed scripts\' output: check it before merging.',
+    "The level is the onboarding step's report of the fixed scripts' output: check it before merging.",
     '',
   ];
   return lines.join('\n');
@@ -120,7 +120,9 @@ function stubModels(factoryText: string): string {
   const tiers = Object.values(f?.spec?.runners ?? {})
     .map((r) => r.model)
     .filter((m): m is string => typeof m === 'string');
-  const lines = (tiers.length > 0 ? [...new Set(tiers)] : ['tier/none']).map((t) => `  ${JSON.stringify(t)}: onboarding-check`);
+  const lines = (tiers.length > 0 ? [...new Set(tiers)] : ['tier/none']).map(
+    (t) => `  ${JSON.stringify(t)}: onboarding-check`,
+  );
   return `provider: anthropic\nplan: seat\ntiers:\n${lines.join('\n')}\n`;
 }
 
@@ -131,11 +133,16 @@ export function renderOnboarding(i: OnboardingRender): OnboardingResult {
   }
   const parsed = OnboardReportSchema.safeParse(i.report);
   if (!parsed.success) {
-    return refuse('onboard.report-invalid', reportFile, 'the onboarding report fails its schema', 'Run onboarding again.');
+    return refuse(
+      'onboard.report-invalid',
+      reportFile,
+      'the onboarding report fails its schema',
+      'Run onboarding again.',
+    );
   }
   const report = parsed.data;
   if (report.level !== i.level) {
-    return refuse('onboard.level-mismatch', reportFile, 'the level differs from the report\'s', 'Run onboarding again.');
+    return refuse('onboard.level-mismatch', reportFile, "the level differs from the report's", 'Run onboarding again.');
   }
   if (report.secretFindings > 0) {
     return refuse(
@@ -199,7 +206,10 @@ export function renderOnboarding(i: OnboardingRender): OnboardingResult {
     [LOCAL_POLICY_YAML, Buffer.from(policyAfter, 'utf8')],
     ['.factory/models.yaml', Buffer.from(stubModels(factoryAfter), 'utf8')],
   ]);
-  const report2 = validateFactory(files, { commit: '0'.repeat(40), controlRepo: { owner: 'control', name: 'control' } });
+  const report2 = validateFactory(files, {
+    commit: '0'.repeat(40),
+    controlRepo: { owner: 'control', name: 'control' },
+  });
   if (report2.problems.length > 0) return { ok: false, problems: report2.problems };
   const app = report2.config?.apps[i.app];
   const granted = app?.triggers ?? [];

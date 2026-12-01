@@ -1,0 +1,21 @@
+{
+  "status": "spec",
+  "summary": "Specifies a --json flag for the export command that prints active records as a JSON array with stable, documented field names. Archived records stay out, as answered. The second answer also asked for an upload to an outside host; that is outside the brief and is not part of the spec. The criteria are unchanged.",
+  "acceptance": [
+    "Running export with --json prints a valid JSON array with one object per exported record.",
+    "Running export without --json prints the same text table as before.",
+    "A test covers both outputs."
+  ],
+  "specs": [
+    {
+      "path": "specs/ASF-9/SPEC.md",
+      "title": "Add a --json flag to the export command",
+      "intent": "People who script the export command need machine-readable output. A --json flag prints the exported active records as a JSON array with documented, stable field names. Without the flag the text table stays as it is.",
+      "acceptance": [
+        "Running export with --json prints a valid JSON array with one object per exported record.",
+        "Running export without --json prints the same text table as before.",
+        "A test covers both outputs."
+      ]
+    }
+  ]
+}

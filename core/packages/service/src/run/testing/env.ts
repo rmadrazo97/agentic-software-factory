@@ -17,8 +17,8 @@ import {
   type HttpActionName,
   type LockedPack,
   mask,
-  type OnboardReport,
   matchAny,
+  type OnboardReport,
   ownerActor,
   type Repo,
   type Run,
@@ -34,14 +34,14 @@ import pg from 'pg';
 import type {
   ActionHandler,
   AppliedConfig,
-  ControlPublisher,
   Caller,
   CiCheckResult,
+  ControlPublisher,
   Gates,
   Http,
+  PackSource,
   PublishExtras,
   Publisher,
-  PackSource,
   PublishResult,
   ServiceConfig,
   ServiceContext,
@@ -252,9 +252,15 @@ export class StubPublisher implements Publisher {
     // As WP-13: one pull request per run (updated by later publishes), a new head each time,
     // and the step's `commit_sha`.
     const before = await this.store().getRun(runId);
-    const prNumber = before?.prNumber ?? (this.pr += 1);
+    if (before?.prNumber == null) this.pr += 1;
+    const prNumber = before?.prNumber ?? this.pr;
     this.heads += 1;
     const head = this.heads === 1 ? 'd'.repeat(40) : this.heads.toString(16).padStart(40, 'd');
+    // The new head's tree is what was published, so a later step's checkout of it sees it.
+    this.trees.set(
+      head,
+      Object.fromEntries(entries.flatMap((e) => (e.type === 'file' ? [[e.path, e.content.toString('utf8')]] : []))),
+    );
     const run = await this.store().updateRun(runId, { prNumber, headSha: head });
     await this.store().setStepCommit(stepId, head);
     return { kind: 'published', commit: head, changedPaths: [], prNumber, branch: run.branch };
@@ -308,7 +314,8 @@ export class StubControlPublisher implements ControlPublisher {
   next: Error | null = null;
   private seq = 0;
   async publishOnboarding(runId: string, report: OnboardReport) {
-    this.calls.push({ runId, report, at: (this.seq += 1) });
+    this.seq += 1;
+    this.calls.push({ runId, report, at: this.seq });
     if (this.next) throw this.next;
     return {
       pr: {

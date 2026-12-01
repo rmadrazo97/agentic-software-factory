@@ -1,0 +1,9 @@
+{
+  "kind": "onboard",
+  "app": "shop",
+  "repo": {
+    "owner": "owner",
+    "name": "shop"
+  },
+  "scriptsDir": "../harness/scripts"
+}

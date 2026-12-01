@@ -100,8 +100,9 @@ function requirements(tree: Tree): SpecProblem[] {
   const f = tree.factory;
   if (!f) return out;
   const spec = (f.parsed.value as Factory).spec;
-  // Other local names and other packs' policies are refused by the `spec.policies` row.
-  if (!(spec.policies ?? []).includes(V01_POLICY)) {
+  // Another local name instead of `local` is refused by the `spec.policies` row; pack policies
+  // alone (no local one) are not enough: the local policy gates every app.
+  if (!(spec.policies ?? []).some((r) => !r.includes(':'))) {
     out.push(
       required(
         f,

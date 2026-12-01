@@ -289,7 +289,8 @@ function fieldNames(schema: z.ZodType): string[] {
     return Object.entries(schema.shape as Record<string, z.ZodType>).flatMap(([k, v]) => [k, ...fieldNames(v)]);
   }
   if (schema instanceof z.ZodArray) return fieldNames(schema.element as z.ZodType);
-  if (schema instanceof z.ZodOptional || schema instanceof z.ZodNullable) return fieldNames(schema.unwrap() as z.ZodType);
+  if (schema instanceof z.ZodOptional || schema instanceof z.ZodNullable)
+    return fieldNames(schema.unwrap() as z.ZodType);
   if (schema instanceof z.ZodUnion || schema instanceof z.ZodDiscriminatedUnion) {
     return (schema.options as readonly z.ZodType[]).flatMap(fieldNames);
   }

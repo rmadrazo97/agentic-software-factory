@@ -98,7 +98,11 @@ function appGate(a: AppGate | undefined, b: AppGate | undefined, mode: Mode): Ap
   // Readers and credentials default to none: a pack can narrow a list the base sets, never add one.
   const grant = (k: 'readers' | 'credentials') =>
     mode === 'floor' && a?.[k] === undefined ? undefined : intersect(a?.[k], b?.[k]);
-  return prune({ triggers: intersect(a?.triggers, b?.triggers), readers: grant('readers'), credentials: grant('credentials') });
+  return prune({
+    triggers: intersect(a?.triggers, b?.triggers),
+    readers: grant('readers'),
+    credentials: grant('credentials'),
+  });
 }
 
 function apps(a: PolicySpec['apps'], b: PolicySpec['apps'], mode: Mode): PolicySpec['apps'] {
@@ -116,7 +120,12 @@ function areaKey(area: Area): string {
   return JSON.stringify([[...(area.apps ?? ['*'])].sort(), [...area.paths].sort()]);
 }
 
-function areas(a: PolicySpec['areas'], b: PolicySpec['areas'], base: Levels | undefined, mode: Mode): Area[] | undefined {
+function areas(
+  a: PolicySpec['areas'],
+  b: PolicySpec['areas'],
+  base: Levels | undefined,
+  mode: Mode,
+): Area[] | undefined {
   if (a === undefined && b === undefined) return undefined;
   const out = new Map<string, Area>();
   for (const area of a ?? []) mergeArea(out, area, 'table');

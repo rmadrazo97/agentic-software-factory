@@ -34,8 +34,12 @@ describe('Programs.spawn', () => {
   beforeEach(async () => {
     forge = new FakeForge({ owner: OWNER });
     await forge.addRepo(app, { 'README.md': '# app\n' });
-    await forge.pushAs(app, 'factory/ASF-7-r1', { authorId: forge.appId, files: { 'specs/ASF-7/1-part-1.md': '# one\n' } });
-    prNumber = (await forge.openPrAs(app, { branch: 'factory/ASF-7-r1', title: 'specs', authorId: forge.appId })).number;
+    await forge.pushAs(app, 'factory/ASF-7-r1', {
+      authorId: forge.appId,
+      files: { 'specs/ASF-7/1-part-1.md': '# one\n' },
+    });
+    prNumber = (await forge.openPrAs(app, { branch: 'factory/ASF-7-r1', title: 'specs', authorId: forge.appId }))
+      .number;
     parent = workItem({ app: 'shop', route: 'program', state: 'in_review' });
     current = run({ state: 'waiting', waitKind: 'review', prNumber });
     items = [];
@@ -99,13 +103,15 @@ describe('Programs.spawn', () => {
     expect(c.parentRunId).toBe(current.id);
     expect(c.actor).toBe('service');
     expect(c.expiresAt.toISOString()).toBe('2026-12-15T09:00:00.000Z');
-    expect(c.children.map((x) => x.body)).toEqual([1, 2, 3].map((n) => ({
-      route: 'brief',
-      title: `Part ${n}`,
-      intent: `Build part ${n} of the program.`,
-      acceptance: [`part ${n} works`],
-      questions: [],
-    })));
+    expect(c.children.map((x) => x.body)).toEqual(
+      [1, 2, 3].map((n) => ({
+        route: 'brief',
+        title: `Part ${n}`,
+        intent: `Build part ${n} of the program.`,
+        acceptance: [`part ${n} works`],
+        questions: [],
+      })),
+    );
     for (const x of c.children) expect(DraftBriefSchema.parse(x.body)).toEqual(x.body);
   });
 

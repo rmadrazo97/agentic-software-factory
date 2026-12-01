@@ -56,7 +56,8 @@ export function checkScriptText(file: string, text: string): PackProblem[] {
   const problems: PackProblem[] = [];
   const add = (line: number, rule: PackProblem['rule'], message: string) =>
     problems.push({ file, line, rule, message });
-  if (Buffer.byteLength(text, 'utf8') > TEXT_FILE_MAX_BYTES) add(0, 'too-large', `larger than ${TEXT_FILE_MAX_BYTES} bytes`);
+  if (Buffer.byteLength(text, 'utf8') > TEXT_FILE_MAX_BYTES)
+    add(0, 'too-large', `larger than ${TEXT_FILE_MAX_BYTES} bytes`);
   if (text.trim().length === 0) add(0, 'empty', 'the script is empty');
   for (const hit of findHiddenText(text)) {
     const what = hit.codePoint ? `${hit.kind} character ${hit.codePoint}` : 'an HTML comment';

@@ -81,7 +81,8 @@ describe('onboard action', () => {
   });
   afterEach(() => forge.cleanup());
 
-  const onboard = (name = 'shop', repo = 'https://github.com/owner/shop') => handleOnboard(deps, { repo, name }, CALLER);
+  const onboard = (name = 'shop', repo = 'https://github.com/owner/shop') =>
+    handleOnboard(deps, { repo, name }, CALLER);
 
   async function refusedWith(p: Promise<unknown>, code: string, rule: string | undefined): Promise<void> {
     const err = await p.then(
@@ -122,7 +123,11 @@ describe('onboard action', () => {
 
   it('refuses a caller other than the owner', async () => {
     const other: Caller = { door: 'cli', owner: { login: 'x', id: 7 }, actor: 'owner:7@cli' };
-    await refusedWith(handleOnboard(deps, { repo: 'https://github.com/owner/shop', name: 'shop' }, other), 'refused', 'not-owner');
+    await refusedWith(
+      handleOnboard(deps, { repo: 'https://github.com/owner/shop', name: 'shop' }, other),
+      'refused',
+      'not-owner',
+    );
     expect(logRows.map((r) => r.event)).toEqual(['request.refused']);
   });
 

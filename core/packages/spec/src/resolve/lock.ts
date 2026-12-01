@@ -35,7 +35,14 @@ export function lockOf(m: ManifestFile): LockResult {
   const core = doc.packs[CORE_PACK_ALIAS];
   if (!core) {
     problems.push(
-      problem('resolve', 'resolve.lock-core-missing', m.path, m.parsed.locate(['packs']), 'the lock has no core entry', FIX_INSTALL),
+      problem(
+        'resolve',
+        'resolve.lock-core-missing',
+        m.path,
+        m.parsed.locate(['packs']),
+        'the lock has no core entry',
+        FIX_INSTALL,
+      ),
     );
   }
   if (problems.length > 0 || !core) return { ok: false, problems };

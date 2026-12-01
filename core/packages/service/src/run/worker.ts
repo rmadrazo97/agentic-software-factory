@@ -27,17 +27,12 @@ import {
   type WorkItem,
 } from '@asf/api';
 import { HARNESS_DIR_FROM_CWD, readTar, type TarEntry } from '@asf/seams';
-import {
-  type RunStepRequest,
-  type RunStepResult,
-  type ServiceContext,
-  StartRefused,
-  StepPaused,
-} from '../context.js';
+import { type RunStepRequest, type RunStepResult, type ServiceContext, StartRefused, StepPaused } from '../context.js';
 import { runStartChecks, type StartCheckResult } from './checks.js';
 import { parkForAccept, sameCriteria } from './criteria.js';
 import type { Executor } from './executor.js';
 import { remainingBudgetMs } from './limits.js';
+import type { LiveSteps } from './live.js';
 import { failRun, publishRefusalReason } from './outcome.js';
 import { answersFor, wasParked } from './parked.js';
 import { AGENTS_MD_LINES_MAX, checkWriteScope } from './scope.js';
@@ -89,6 +84,8 @@ export class Worker {
     private readonly ctx: () => ServiceContext,
     private readonly steps: Pick<Executor, 'reapOrphanStep'>,
     opts: WorkerOptions = {},
+    /** The live tracker (v0.3): the run is held live between its steps too (crash sweep). */
+    private readonly live: LiveSteps | null = null,
   ) {
     this.leaseMs = opts.leaseMs ?? 5 * 60_000;
     this.maxClaims = opts.maxClaimsPerTick ?? 20;
@@ -198,9 +195,13 @@ export class Worker {
       throw err;
     }
     this.current = run.id;
+    // Registered for the whole sequence (no step row, no sandbox): V3-13's sweep sees the run as
+    // live in this process between its steps, and a kill still reaches each step's own entry.
+    const held = this.live?.register({ runId: run.id, workItemId: run.workItemId }) ?? null;
     try {
       await this.sequence(run, item, checks);
     } finally {
+      held?.settle();
       this.current = null;
     }
   }
@@ -342,7 +343,13 @@ export class Worker {
       }
       return 'ended';
     }
-    if (!specPathsValid(c.route, item.key, out.specs.map((s) => s.path))) {
+    if (
+      !specPathsValid(
+        c.route,
+        item.key,
+        out.specs.map((s) => s.path),
+      )
+    ) {
       await failRun(ctx, run.id, 'harness');
       return 'ended';
     }
@@ -428,16 +435,22 @@ export class Worker {
     const checked = await this.scopeChecked(run, c, commit, res.worktree, scope, AGENTS_MD_LINES_MAX);
     if (checked === 'ended') return;
 
-    const control = await ctx.steps.holdLive({ runId: run.id, workItemId: run.workItemId, stepId: res.stepId }, async (signal) => {
-      if (signal.aborted || !(await this.stillRunning(run.id))) return 'ended' as const;
-      try {
-        return await ctx.controlPublisher.publishOnboarding(run.id, report.data);
-      } catch (err) {
+    const control = await ctx.steps.holdLive(
+      { runId: run.id, workItemId: run.workItemId, stepId: res.stepId },
+      async (signal) => {
         if (signal.aborted || !(await this.stillRunning(run.id))) return 'ended' as const;
-        ctx.log.error('run.control_publish_error', { runId: run.id, error: err instanceof Error ? err.name : 'unknown' });
-        return null;
-      }
-    });
+        try {
+          return await ctx.controlPublisher.publishOnboarding(run.id, report.data);
+        } catch (err) {
+          if (signal.aborted || !(await this.stillRunning(run.id))) return 'ended' as const;
+          ctx.log.error('run.control_publish_error', {
+            runId: run.id,
+            error: err instanceof Error ? err.name : 'unknown',
+          });
+          return null;
+        }
+      },
+    );
     if (control === 'ended') return;
     if (!control) {
       await failRun(ctx, run.id, 'checks');
@@ -498,7 +511,12 @@ export class Worker {
       await failRun(ctx, run.id, 'sandbox');
       return 'ended';
     }
-    const r = await checkWriteScope(worktree, parent, scope, agentsMdLinesMax === undefined ? {} : { agentsMdLinesMax });
+    const r = await checkWriteScope(
+      worktree,
+      parent,
+      scope,
+      agentsMdLinesMax === undefined ? {} : { agentsMdLinesMax },
+    );
     if (r.ok) return r.worktree;
     ctx.log.warn('run.write_scope_refused', { runId: run.id, paths: r.paths.length });
     await failRun(ctx, run.id, r.reason);
@@ -509,11 +527,7 @@ export class Worker {
    * What a publish result means for the run: `ok` when something is (or, with `unchangedOk`,
    * already was) on the branch; otherwise the run has been failed or had ended.
    */
-  private async published(
-    runId: string,
-    pub: PublishOutcome,
-    unchangedOk: boolean,
-  ): Promise<'ok' | 'ended'> {
+  private async published(runId: string, pub: PublishOutcome, unchangedOk: boolean): Promise<'ok' | 'ended'> {
     const ctx = this.ctx();
     if (pub === 'ended') return 'ended';
     if (!pub) {

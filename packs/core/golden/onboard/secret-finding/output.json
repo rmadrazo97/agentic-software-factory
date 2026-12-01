@@ -1,0 +1,24 @@
+{
+  "level": 1,
+  "commands": [
+    {
+      "kind": "build",
+      "command": "make build"
+    },
+    {
+      "kind": "test",
+      "command": "make test"
+    }
+  ],
+  "baseline": {
+    "build": true,
+    "failing": 0,
+    "flaky": 0
+  },
+  "secretFindings": 2,
+  "gaps": [
+    "The secret scan found 2 likely secret(s) in 1 file(s); no pull request opens until they are removed from the tree.",
+    "No CI configuration was found."
+  ],
+  "agentsMd": ["AGENTS.md"]
+}

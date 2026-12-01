@@ -349,18 +349,18 @@ const REFUSED: [string, Edit, string][] = [
     'reads only',
   ],
   [
-    'a pack policy',
+    'a policy of another pack',
     (d) => {
-      d.factory.spec.policies = ['core:baseline', 'local'];
+      d.factory.spec.policies = ['extra:baseline', 'local'];
     },
-    'no pack policy',
+    'policies of the core pack only',
   ],
   [
     'another pack',
     (d) => {
       d.factory.spec.packs = { ...d.factory.spec.packs, extra: { git: 'https://github.com/x/extra', ref: 'v1.0.0' } };
     },
-    'fetches no pack',
+    'loads one pack, core',
   ],
   [
     'apps.*.path',
@@ -425,13 +425,6 @@ const REFUSED: [string, Edit, string][] = [
       d.policy.spec.dataBoundaries = { history: 'full' };
     },
     'no git history',
-  ],
-  [
-    'packs.allow',
-    (d) => {
-      d.policy.spec.packs = { allow: ['https://github.com/x/*'] };
-    },
-    'pack source',
   ],
   [
     'another harness',
@@ -544,7 +537,7 @@ describe('subset layer: refused (unsupported-in-v0.1)', () => {
 });
 
 describe('subset layer: inert', () => {
-  it('notes raise ceilings and the lock, and accepts', () => {
+  it('notes raise ceilings, reads the lock (v0.3), and accepts', () => {
     const lock = stringify({
       lockVersion: 1,
       packs: {
@@ -568,8 +561,14 @@ describe('subset layer: inert', () => {
     const inert = report.notices.filter((n) => n.rule === 'inert-in-v0.1').map((n) => n.message);
     expect(inert.join('\n')).toContain('maxRaisedPerDay');
     expect(inert.join('\n')).toContain('maxOpenRaised');
-    expect(inert.join('\n')).toContain('factory.lock is not read');
-    expect(report.config).not.toBeNull();
+    expect(inert.join('\n')).not.toContain('factory.lock');
+    expect(report.config?.pack).toEqual({
+      alias: 'core',
+      git: 'https://github.com/asf-packs/core',
+      ref: 'v0.1.0',
+      commit: 'a'.repeat(40),
+      contentHash: `sha256:${'b'.repeat(64)}`,
+    });
   });
 });
 
@@ -646,8 +645,8 @@ describe('effective configuration', () => {
     expect(report.problems).toEqual([]);
     const config = report.config;
     expect(config?.apps).toEqual({
-      'my-app': { repo: { owner: 'octocat', name: 'control' } },
-      web: { repo: { owner: 'octocat', name: 'web' } },
+      'my-app': { repo: { owner: 'octocat', name: 'control' }, triggers: ['request'] },
+      web: { repo: { owner: 'octocat', name: 'web' }, triggers: ['request'] },
     });
     expect(config?.attended).toBeNull();
     expect(config?.policy).toEqual({
@@ -657,7 +656,9 @@ describe('effective configuration', () => {
       approveMerge: null,
       ceilings: { maxTurns: 60, timeoutMinutes: 45, maxOpenPRs: 2, models: ['tier/coding-mid'] },
       deny: [],
+      packsAllow: ['https://github.com/asf-packs/'],
     });
+    expect(config?.pack).toBeNull();
   });
 
   it('has no config without a target, and none when refused', () => {
@@ -682,7 +683,7 @@ describe('effective configuration', () => {
     );
   });
 
-  it('reads a pack repo as a pack and refuses it', () => {
+  it('reads a pack repo as a pack: only core is loaded (v0.3), and a pack agent cannot extend', () => {
     const files = filesOf({
       'pack.yaml': stringify({
         apiVersion: 'asf.dev/v1alpha1',
@@ -693,5 +694,14 @@ describe('effective configuration', () => {
       'agents/a.md': agentFile({ extends: 'core:implementer' }, '', 'a'),
     });
     expect(rulesOf(files)).toEqual(['resolve.pack-extends', 'unsupported-in-v0.1']);
+    const core = filesOf({
+      'pack.yaml': stringify({
+        apiVersion: 'asf.dev/v1alpha1',
+        kind: 'Pack',
+        metadata: { name: 'core' },
+        spec: { requires: { api: 'asf.dev/v1alpha1' } },
+      }),
+    });
+    expect(rulesOf(core)).toEqual([]);
   });
 });

@@ -1,0 +1,15 @@
+{
+  "kind": "build",
+  "key": "ASF-9",
+  "app": "my-app",
+  "brief": {
+    "title": "Add a --json flag to the export command",
+    "intent": "The owner wants to pipe the export command's output into other tools. Add a --json flag that prints the exported records as a JSON array instead of the text table. Without the flag the output stays as it is.",
+    "acceptance": [
+      "Running export with --json prints a valid JSON array with one object per exported record.",
+      "Running export without --json prints the same text table as before.",
+      "A test covers both outputs."
+    ]
+  },
+  "specPath": "specs/ASF-9/SPEC.md"
+}

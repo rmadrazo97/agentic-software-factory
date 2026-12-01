@@ -4,16 +4,15 @@
 // `EffectiveConfig.pack`. With `packs.core` declared and no lock, nothing is refused: the
 // configuration applies with no pack, so every run fails start check `lock` until the lock pull
 // request is merged (no built-in fallback). A lock that disagrees is refused.
-import type { LockedPack, SpecProblem } from '@asf/api';
-import type { PolicySpec } from '@asf/api';
+import type { LockedPack, PolicySpec, SpecProblem } from '@asf/api';
 import { treePolicy } from '../combine.js';
 import { CORE_PACK_ALIAS } from '../core-pack.js';
 import type { Factory } from '../generated/factory.js';
 import type { SpecNotice } from '../problems.js';
 import { notice, problem, quote } from '../problems.js';
 import type { Tree } from '../tree.js';
-import { lockOf } from './lock.js';
 import { packUrlAllowed } from './allow.js';
+import { lockOf } from './lock.js';
 
 export interface PackResolution {
   problems: SpecProblem[];
@@ -25,8 +24,7 @@ export interface PackResolution {
 }
 
 const FIX_LOCK = 'Run `factory install --update` and merge the lock change.';
-const FIX_ALLOW =
-  'Point packs.core.git at an allowed source, or allow it with a packs.allow line in a local policy.';
+const FIX_ALLOW = 'Point packs.core.git at an allowed source, or allow it with a packs.allow line in a local policy.';
 
 /**
  * The effective `packs.allow`: local lines replace the official default; listed pack policies

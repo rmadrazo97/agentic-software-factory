@@ -1,6 +1,8 @@
 // WP-2 acceptance: each spec example is accepted or refused exactly as plan §9 says. The v0.1
 // files of §9 are accepted; the four examples in docs/factory-as-code/examples are valid under
 // the full spec (schema layer) and refused by v0.1 for the reasons listed per line here.
+// v0.3 (V3-2): the lock is read, packs.core and packs.allow are enforced, core pack policies are
+// listed (checked when the pack loads), and a pack repo named core is accepted.
 import { join } from 'node:path';
 import type { SpecProblem } from '@asf/api';
 import { FACTORY_FILES, formatSpecProblem } from '@asf/api';
@@ -13,11 +15,12 @@ const target = { commit: 'c'.repeat(40), controlRepo: { owner: 'octocat', name: 
 const brief = (p: SpecProblem) => `${p.file}:${p.line ?? 0} ${p.rule}`;
 
 describe('the v0.1 files of plan §9', () => {
-  it('are accepted, with the inert leaves noted', () => {
+  it('are accepted, with the missing lock noted', () => {
     const report = validateFactory(readDirFiles(V01_FIXTURE_DIR), target);
     expect(report.problems).toEqual([]);
     expect(report.notices.map((n) => `${n.file}:${n.line} ${n.rule}`)).toEqual([
-      '.factory/factory.yaml:6 inert-in-v0.1', // packs.core: the built-in pack
+      // v0.3: packs.core is enforced; with no lock the config applies with no pack (start check lock).
+      '.factory/factory.lock:null lock-missing',
       // v0.2: the session lane's maxOpenPRs (line 15) is enforced, no longer an inert notice.
     ]);
   });
@@ -44,7 +47,7 @@ describe('the v0.1 files of plan §9', () => {
         maxOpenPRs: 2,
       },
       attended: { maxOpenPRs: 2 },
-      apps: { 'my-app': { repo: { owner: 'octocat', name: 'control' } } },
+      apps: { 'my-app': { repo: { owner: 'octocat', name: 'control' }, triggers: ['request'] } },
       policy: {
         name: 'local',
         apps: { 'my-app': { triggers: ['request'] } },
@@ -52,8 +55,10 @@ describe('the v0.1 files of plan §9', () => {
         approveMerge: { maxLines: 200, require: ['factory/verify'] },
         ceilings: { maxTurns: 80, timeoutMinutes: 60, maxOpenPRs: 3, models: ['tier/coding-mid'] },
         deny: ['.env*', 'secrets/**'],
+        packsAllow: ['https://github.com/asf-packs/'],
       },
       models: { provider: 'anthropic', plan: 'seat', tiers: { 'tier/coding-mid': 'model-id-from-setup' } },
+      pack: null,
     });
   });
 });
@@ -72,6 +77,7 @@ const EXPECTED: Record<string, string[]> = {
   ],
   'multi-app': [
     '.factory/factory.yaml:13 unsupported-in-v0.1', // policies [acme]: only local
+    // v0.3: acme's packs.allow (asf-packs/*) passes packs.core and is no longer refused.
     '.factory/factory.yaml:15 required-in-v0.1',
     '.factory/factory.yaml:15 required-in-v0.1',
     '.factory/factory.yaml:16 unsupported-in-v0.1', // harness opencode
@@ -94,19 +100,22 @@ const EXPECTED: Record<string, string[]> = {
     '.factory/policies/acme.yaml:41 unsupported-in-v0.1', // ceilings.tools
     '.factory/policies/acme.yaml:43 unsupported-in-v0.1', // ceilings.egress
     '.factory/policies/acme.yaml:45 unsupported-in-v0.1', // ceilings.maxBudgetUsd
-    '.factory/policies/acme.yaml:51 unsupported-in-v0.1', // packs.allow
   ],
   pack: [
-    'pack.yaml:5 unsupported-in-v0.1', // v0.1 loads no pack (pack policies, agents and skills with it)
+    'pack.yaml:8 unsupported-in-v0.1', // v0.3 loads one pack, core (this one is review-kit)
+    'policies/reviewer-baseline.yaml:8 unsupported-in-v0.1', // a pack policy's egress: not enforceable
+    'policies/reviewer-baseline.yaml:9 unsupported-in-v0.1', // a pack policy's maxBudgetUsd
   ],
   startup: [
     '.factory/agents/architect.md:2 unsupported-in-v0.1', // local Agent files
-    '.factory/agents/architect.md:9 resolve.ref-dangling', // core:spec is not in the built-in pack
+    // v0.3: core:spec (architect.md:9) is a core pack skill now.
     '.factory/agents/implementer.md:2 unsupported-in-v0.1', // local Agent files (and extends)
     '.factory/agents/implementer.md:14 resolve.ref-dangling', // core:git-lifecycle
+    '.factory/factory.lock:9 resolve.lock-pack-unsupported', // the lock pins stack-nextjs too
     '.factory/factory.yaml:5 required-in-v0.1', // no apps
     '.factory/factory.yaml:10 unsupported-in-v0.1', // pack stack-nextjs
-    '.factory/factory.yaml:14 unsupported-in-v0.1', // pack policy core:baseline
+    // v0.3: core:baseline is a core pack policy (a notice: checked when the pack loads).
+    '.factory/factory.yaml:15 unsupported-in-v0.1', // policy acme: only local
     '.factory/factory.yaml:18 unsupported-in-v0.1', // harness opencode
     '.factory/factory.yaml:20 unsupported-in-v0.1', // explicit sandbox block
     '.factory/factory.yaml:24 unsupported-in-v0.1', // limits.maxBudgetUsd
@@ -124,7 +133,6 @@ const EXPECTED: Record<string, string[]> = {
     '.factory/policies/acme.yaml:26 unsupported-in-v0.1', // ceilings.egress
     '.factory/policies/acme.yaml:27 unsupported-in-v0.1', // ceilings.allowHosts
     '.factory/policies/acme.yaml:29 unsupported-in-v0.1', // ceilings.maxBudgetUsd
-    '.factory/policies/acme.yaml:32 unsupported-in-v0.1', // packs.allow
     '.factory/skills/checkout-flow/SKILL.md:1 unsupported-in-v0.1', // local skills
   ],
 };
@@ -139,8 +147,19 @@ describe('docs/factory-as-code/examples', () => {
     for (const p of report.problems) expect(formatSpecProblem(p)).toMatch(/^\S+:\d+ [a-z0-9.-]+ .+ .+$/);
   });
 
-  it('startup notes that factory.lock is not read', () => {
+  it('startup: the lock is read (no inert notice) and core:baseline is noted as checked with the pack', () => {
     const report = validateFactory(readDirFiles(join(EXAMPLES_DIR, 'startup')), target);
-    expect(report.notices.some((n) => n.file === '.factory/factory.lock' && n.rule === 'inert-in-v0.1')).toBe(true);
+    expect(report.notices.filter((n) => n.rule === 'inert-in-v0.1')).toEqual([]);
+    expect(report.notices.map((n) => `${n.file}:${n.line} ${n.rule}`)).toEqual([
+      '.factory/factory.yaml:14 pack-policy-unchecked',
+    ]);
+  });
+
+  it('hello-world and multi-app declare packs.core with no lock: noted, not refused', () => {
+    for (const name of ['hello-world', 'multi-app']) {
+      const report = validateFactory(readDirFiles(join(EXAMPLES_DIR, name)), target);
+      expect(report.notices.map((n) => n.rule)).toEqual(['lock-missing']);
+      expect(report.problems.filter((p) => p.rule.startsWith('resolve.lock') || p.rule.includes('pack'))).toEqual([]);
+    }
   });
 });

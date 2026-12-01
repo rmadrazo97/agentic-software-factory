@@ -1,0 +1,43 @@
+{
+  "status": "spec",
+  "summary": "Splits user accounts into three changes in merge order: sign-up and login first, then password reset, then the admin list with disabling. Each ships alone; reset and admin build on the user table the first change adds. The program's criteria are the brief's, unchanged.",
+  "acceptance": [
+    "A person can sign up with an email address and a password.",
+    "A signed-up person can log in and log out.",
+    "A person who forgot their password can set a new one through a reset link sent by email.",
+    "An admin can list users and disable one; a disabled user cannot log in.",
+    "Each part has tests for its success and failure paths."
+  ],
+  "specs": [
+    {
+      "path": "specs/ASF-12/1-signup-login.md",
+      "title": "Add sign-up, login and logout",
+      "intent": "Add a user table, a sign-up form that takes an email address and a password, and login and logout. Passwords are stored hashed. This change adds the table the later changes use.",
+      "acceptance": [
+        "A person can sign up with an email address and a password.",
+        "A signed-up person can log in and log out.",
+        "Sign-up and login have tests for their success and failure paths."
+      ]
+    },
+    {
+      "path": "specs/ASF-12/2-password-reset.md",
+      "title": "Add password reset by email link",
+      "intent": "A person who forgot their password asks for a reset link by email address and sets a new password through it. The link expires and works once.",
+      "acceptance": [
+        "A person who forgot their password can set a new one through a reset link sent by email.",
+        "An expired or used reset link is refused.",
+        "Reset has tests for its success and failure paths."
+      ]
+    },
+    {
+      "path": "specs/ASF-12/3-admin-users.md",
+      "title": "Add an admin page to list and disable users",
+      "intent": "An admin page lists users and can disable one. A disabled user cannot log in. Only admins can open the page.",
+      "acceptance": [
+        "An admin can list users and disable one; a disabled user cannot log in.",
+        "A person who is not an admin cannot open the admin page.",
+        "The admin page has tests for its success and failure paths."
+      ]
+    }
+  ]
+}

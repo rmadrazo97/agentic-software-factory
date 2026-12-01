@@ -1,17 +1,21 @@
-import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
-import { findHiddenText, GET_STEP_INPUT_TOOL, STEP_KINDS } from '@asf/api';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { findHiddenText, GET_STEP_INPUT_TOOL, STEP_KINDS, STEP_WRITE_SCOPE } from '@asf/api';
 import { describe, expect, it } from 'vitest';
-import { corePack, loadCorePack, PACK_ROOT } from './index.js';
-import { ROLE_CARD_MAX_LINES, TRIAGE_REQUEST_MARKER } from './layout.js';
+import { corePack, loadCorePack, PACK_ROOT, PackError } from './index.js';
+import { ONBOARD_SCRIPTS, ROLE_CARD_MAX_LINES, STDIN_KINDS, TRIAGE_REQUEST_MARKER } from './layout.js';
+
+const SKILLS = ['triage', 'verify', 'interview', 'spec', 'onboard'] as const;
 
 const allText = (): [string, string][] => [
   ['card', corePack.agents.implementer.card],
-  ['skill triage', corePack.skills.triage.body],
-  ['skill verify', corePack.skills.verify.body],
+  ...SKILLS.map((s): [string, string] => [`skill ${s}`, corePack.skills[s].body]),
   ['session', corePack.sessionKitText],
   ...STEP_KINDS.map((k): [string, string] => [`kit ${k}`, corePack.kitText[k]]),
-  ...(['build', 'fix', 'verify'] as const).map((k): [string, string] => [`stdin ${k}`, corePack.stdin[k]]),
+  ...STDIN_KINDS.map((k): [string, string] => [`stdin ${k}`, corePack.stdin[k]]),
+  ['triage stdin', corePack.triageStdin('')],
+  ...corePack.onboardScripts.map((f): [string, string] => [`script ${f.pathRel}`, f.content]),
 ];
 
 describe('corePack', () => {
@@ -20,11 +24,28 @@ describe('corePack', () => {
     expect(corePack.name).toBe('core');
     expect(corePack.version).toBe(pkg.version);
     expect(corePack.agents.implementer.name).toBe('core:implementer');
-    expect(corePack.skills.triage.name).toBe('core:triage');
-    expect(corePack.skills.verify.name).toBe('core:verify');
+    for (const s of SKILLS) {
+      expect(corePack.skills[s].name).toBe(`core:${s}`);
+      expect(corePack.skills[s].body.trim().length, s).toBeGreaterThan(0);
+    }
+    expect(Object.keys(corePack.skills).sort()).toEqual([...SKILLS].sort());
     expect(Object.keys(corePack.kitText).sort()).toEqual([...STEP_KINDS].sort());
-    // v0.3: spec and onboard too (V3-0 placeholders until V3-4 writes their sentences).
     expect(Object.keys(corePack.stdin).sort()).toEqual(['build', 'fix', 'onboard', 'spec', 'verify']);
+  });
+
+  it('is a full CorePack: every part is non-empty text read from the pack files, with no lock', () => {
+    for (const kind of STEP_KINDS) expect(corePack.kitText[kind].trim().length, kind).toBeGreaterThan(0);
+    for (const kind of STDIN_KINDS) expect(corePack.stdin[kind].trim().length, kind).toBeGreaterThan(0);
+    expect(corePack.sessionKitText.trim().length).toBeGreaterThan(0);
+    expect(corePack.onboardScripts.map((f) => f.pathRel)).toEqual([...ONBOARD_SCRIPTS]);
+    for (const f of corePack.onboardScripts) {
+      expect(f.content).toBe(readFileSync(join(PACK_ROOT, 'skills/onboard/scripts', f.pathRel), 'utf8'));
+      expect(f.content.startsWith('#!/usr/bin/env bash\n'), f.pathRel).toBe(true);
+      expect(Object.isFrozen(f)).toBe(true);
+    }
+    expect(Object.isFrozen(corePack.onboardScripts)).toBe(true);
+    expect(Object.isFrozen(corePack.skills)).toBe(true);
+    expect(corePack.source).toBeNull();
   });
 
   it('is frozen and loads the same text twice', () => {
@@ -48,10 +69,49 @@ describe('corePack', () => {
     expect(corePack.kitText.triage).toContain(corePack.skills.triage.body.trim());
     expect(corePack.kitText.verify).toContain(corePack.skills.verify.body.trim());
     expect(corePack.kitText.verify).not.toContain(card);
+    // v0.3: the spec step carries the interview and spec skills; onboard its own skill. Neither
+    // carries the implementer's card or the build's change rules.
+    expect(corePack.kitText.spec).toContain(corePack.skills.interview.body.trim());
+    expect(corePack.kitText.spec).toContain(corePack.skills.spec.body.trim());
+    expect(corePack.kitText.spec.indexOf('# Interview')).toBeLessThan(corePack.kitText.spec.indexOf('# Spec'));
+    expect(corePack.kitText.onboard).toContain(corePack.skills.onboard.body.trim());
+    for (const kind of ['spec', 'onboard'] as const) {
+      expect(corePack.kitText[kind]).not.toContain(card);
+      expect(corePack.kitText[kind]).not.toContain('## Changing the checkout');
+      expect(corePack.kitText[kind]).toContain('# Factory step');
+    }
+    expect(corePack.kitText.onboard).not.toContain(corePack.skills.spec.body.trim());
+  });
+
+  it('tells the spec and onboard steps where they may write', () => {
+    expect(STEP_WRITE_SCOPE.spec).toEqual(['specs/**']);
+    expect(corePack.kitText.spec).toContain('`specs/<key>/`');
+    expect(corePack.kitText.spec).toMatch(/refuses the whole step/);
+    expect(corePack.kitText.onboard).toContain('only files named `AGENTS.md`, together at most 400 lines');
+    expect(corePack.kitText.onboard).toMatch(/refuses the whole step/);
+    expect(corePack.skills.spec.body).toContain('<specDir>/SPEC.md');
+    expect(corePack.skills.spec.body).toContain('<specDir>/<n>-<slug>.md');
+  });
+
+  it('gives the spec step one round of at most five questions, each with a recommended answer', () => {
+    const interview = corePack.skills.interview.body;
+    expect(interview).toMatch(/At most 5/);
+    expect(interview).toMatch(/Do not return questions again: a second round fails the run/);
+    expect(interview).toMatch(/never ask for secrets/);
+  });
+
+  it('runs the onboard scripts in their fixed order and never raises the level', () => {
+    const onboard = corePack.skills.onboard.body;
+    const order = ['Run `detect`', 'Run `baseline`', 'Draft `AGENTS.md`', 'Run `secret-scan`', 'Run `level`'];
+    const at = order.map((s) => onboard.indexOf(s));
+    expect(at.every((i) => i >= 0)).toBe(true);
+    expect([...at].sort((a, b) => a - b)).toEqual(at);
+    expect(onboard).toMatch(/Never raise it/);
+    expect(onboard).toMatch(/Never their text/);
   });
 
   it('sends every step but triage to get_step_input, and triage to no tool', () => {
-    for (const kind of ['build', 'fix', 'verify'] as const) {
+    for (const kind of STDIN_KINDS) {
       expect(corePack.kitText[kind]).toContain(GET_STEP_INPUT_TOOL);
       expect(corePack.stdin[kind]).toContain(GET_STEP_INPUT_TOOL);
       expect(corePack.stdin[kind]).not.toContain('\n');
@@ -88,6 +148,18 @@ describe('corePack', () => {
 describe('triageStdin', () => {
   const prefix = corePack.triageStdin('');
 
+  it('is the template file up to its one placeholder', () => {
+    const file = readFileSync(join(PACK_ROOT, 'kit/triage-stdin.txt'), 'utf8');
+    expect(file.endsWith('\n{{request}}')).toBe(true);
+    expect(prefix).toBe(file.slice(0, -'{{request}}'.length));
+  });
+
+  it('expands nothing in the request: no replacement pattern, no second placeholder', () => {
+    for (const request of ['$& $1 $$ $` $\'', '{{request}}', 'a\n{{request}}\n$&']) {
+      expect(corePack.triageStdin(request)).toBe(prefix + request);
+    }
+  });
+
   it('is a fixed prefix ending in the marker line, then the request verbatim', () => {
     expect(prefix.endsWith(`${TRIAGE_REQUEST_MARKER}\n`)).toBe(true);
     const request = 'Add a --json flag\nto the export command.';
@@ -106,5 +178,31 @@ describe('triageStdin', () => {
     const marker = 'REQUEST-CANARY-6f1d';
     corePack.triageStdin(marker);
     for (const [name, text] of allText()) expect(text, name).not.toContain(marker);
+  });
+});
+
+describe('loadCorePack, the pinned-pack shape', () => {
+  it('reads files only: a pack whose code folders hold a script that would leave a mark loads the same text', () => {
+    const root = mkdtempSync(join(tmpdir(), 'asf-pack-load-'));
+    try {
+      for (const entry of ['pack.yaml', 'package.json', 'agents', 'skills', 'kit']) {
+        cpSync(join(PACK_ROOT, entry), join(root, entry), { recursive: true });
+      }
+      const mark = join(root, 'ran');
+      const code = `require('node:fs').writeFileSync(${JSON.stringify(mark)}, 'x');\n`;
+      for (const f of ['index.js', 'src/index.js', 'dist/index.js']) {
+        mkdirSync(dirname(join(root, f)), { recursive: true });
+        writeFileSync(join(root, f), code);
+      }
+      const loaded = loadCorePack(root);
+      expect(loaded.kitText).toEqual(corePack.kitText);
+      expect(loaded.onboardScripts).toEqual(corePack.onboardScripts);
+      expect(existsSync(mark)).toBe(false);
+      writeFileSync(join(root, 'skills/onboard/scripts/postinstall.js'), code);
+      expect(() => loadCorePack(root)).toThrow(PackError);
+      expect(existsSync(mark)).toBe(false);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
   });
 });

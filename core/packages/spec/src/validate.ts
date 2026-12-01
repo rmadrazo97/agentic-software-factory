@@ -11,8 +11,8 @@ import { buildEffectiveConfig } from './effective.js';
 import { checkGuardrails } from './guardrails.js';
 import type { SpecNotice } from './problems.js';
 import { notice, problem, tidy } from './problems.js';
-import { resolveTree } from './resolve.js';
 import { resolvePacks } from './resolve/packs.js';
+import { resolveTree } from './resolve.js';
 import { checkSubset } from './subset.js';
 import type { Tree } from './tree.js';
 import { readTree } from './tree.js';
@@ -66,7 +66,9 @@ function lookUpPackPolicies(
           options.packPolicies
             ? `the core pack has no policy core:${ref.name}`
             : `pack policy core:${ref.name} is applied only with the loaded pack`,
-          options.packPolicies ? 'Remove it or name a policy the pack ships.' : 'Apply the configuration with its pack.',
+          options.packPolicies
+            ? 'Remove it or name a policy the pack ships.'
+            : 'Apply the configuration with its pack.',
         ),
       );
     } else {
@@ -103,7 +105,8 @@ export function validateFactory(
   ]);
   const notices = tidy([...read.notices, ...packPolicies.notices, ...packs.notices, ...subset.notices]);
   const config =
-    problems.length === 0 && target
+    // A pack repo validates (factory validate) but has no effective configuration.
+    problems.length === 0 && target && read.tree.mode === 'factory'
       ? buildEffectiveConfig(read.tree, target.commit, target.controlRepo, { ...packs, policies: packPolicies.specs })
       : null;
   return { problems, notices, config };
