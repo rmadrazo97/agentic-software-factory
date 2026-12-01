@@ -128,7 +128,8 @@
       "id": "V7-10",
       "name": "Wiring and e2e",
       "wave": "C",
-      "status": "building"
+      "status": "building",
+      "note": "split: V7-10a requests, V7-10b wiring and e2e"
     },
     {
       "id": "R7",
