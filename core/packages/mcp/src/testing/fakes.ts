@@ -9,6 +9,8 @@ import {
   assertDoorHolds,
   type DoorKind,
   type InvokeCaller,
+  type SandboxToolSink,
+  type StepKind,
   type VerifiedUser,
 } from '@asf/api';
 
@@ -32,6 +34,67 @@ interface FakeIdpModule {
 }
 
 const FAKE_IDP_PATH = fileURLToPath(new URL('../../../seams/src/fakes/fake-idp.ts', import.meta.url));
+
+// v0.6: the real sink of the four sandbox tools (`@asf/seat-box`'s `SandboxTools` over the seams
+// `FakeSandbox`), loaded by path for the door's inv-56 tests only, as the FakeIdp above.
+const SEAT_BOX_PATH = fileURLToPath(new URL('../../../seat-box/src/index.ts', import.meta.url));
+const SEAMS_FAKES_PATH = fileURLToPath(new URL('../../../seams/src/fakes/index.ts', import.meta.url));
+const SEAMS_PATH = fileURLToPath(new URL('../../../seams/src/index.ts', import.meta.url));
+
+/** The few members of a seams `SandboxHandle` the tests use. */
+export interface MicroVmHandle {
+  runId: string;
+  stepId: string;
+}
+
+/** A microVM step with a worktree, and the real tool sink bound to it by run-token hash. */
+export interface SeatToolsRig {
+  sink: SandboxToolSink;
+  /** Creates a step whose worktree holds `files`; binds `tokenHash` to it; returns its worktree folder and unbind. */
+  step(tokenHash: string, kind: StepKind, files: Record<string, string>): Promise<{ dir: string; unbind: () => void }>;
+  cleanup(): Promise<void>;
+}
+
+interface SeatBoxModule {
+  SandboxTools: new (o: { sandbox: unknown }) => SandboxToolSink & {
+    bind(hash: string, b: { handle: MicroVmHandle; kind: StepKind; env: Record<string, string> }): () => void;
+  };
+  SeatGuardedSandbox: new (inner: unknown, o: { seat: { host: string; port: number } }) => unknown;
+}
+interface SeamsFakesModule {
+  FakeSandbox: new (o: { delivers: { isolation: string; egress: string } }) => {
+    create(runId: string, stepId: string, o: object): Promise<MicroVmHandle>;
+    putFiles(h: MicroVmHandle, tar: unknown, dirRel: string): Promise<void>;
+    pathOf(h: MicroVmHandle): string;
+    cleanup(): Promise<void>;
+  };
+}
+interface SeamsModule {
+  tarFromFiles(files: Record<string, string>): unknown;
+  STEP_DIRS: { worktree: string };
+}
+
+export async function startSeatToolsRig(): Promise<SeatToolsRig> {
+  const seatBox = (await import(/* @vite-ignore */ SEAT_BOX_PATH)) as SeatBoxModule;
+  const fakes = (await import(/* @vite-ignore */ SEAMS_FAKES_PATH)) as SeamsFakesModule;
+  const seams = (await import(/* @vite-ignore */ SEAMS_PATH)) as SeamsModule;
+  const vm = new fakes.FakeSandbox({ delivers: { isolation: 'vm', egress: 'package-mirrors' } });
+  const tools = new seatBox.SandboxTools({
+    sandbox: new seatBox.SeatGuardedSandbox(vm, { seat: { host: '127.0.0.1', port: 7470 } }),
+  });
+  let n = 0;
+  return {
+    sink: tools,
+    async step(tokenHash, kind, files) {
+      const handle = await vm.create(`rig-run-${++n}`, 's1', {});
+      await vm.putFiles(handle, seams.tarFromFiles(files), seams.STEP_DIRS.worktree);
+      const env = { PATH: '/usr/local/bin:/usr/bin:/bin', HOME: '/nonexistent', LANG: 'C.UTF-8' };
+      const unbind = tools.bind(tokenHash, { handle, kind, env });
+      return { dir: `${vm.pathOf(handle)}/${seams.STEP_DIRS.worktree}`, unbind };
+    },
+    cleanup: () => vm.cleanup(),
+  };
+}
 
 /** A forge error as `Forge.verifyUserSession` throws it (`ForgeError`'s shape). */
 export class FakeForgeError extends Error {
