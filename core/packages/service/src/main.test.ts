@@ -118,7 +118,7 @@ describe.skipIf(!baseUrl)('startService', () => {
       },
     });
     return {
-      modules: [owned('intake'), owned('run'), owned('session'), owned('review')],
+      modules: [owned('intake'), owned('run'), owned('session'), owned('review'), owned('onboard')],
       steps: {
         runStep: async () => Promise.reject(new Error('unused')),
         holdLive: async () => Promise.reject(new Error('unused')),
@@ -136,6 +136,10 @@ describe.skipIf(!baseUrl)('startService', () => {
       sessionLane: { snapshot: async () => Promise.reject(new Error('unused')) },
       handover: { resolveStart: async () => Promise.reject(new Error('unused')) },
       reviewer: { reviewHead: async () => Promise.reject(new Error('unused')) },
+      recovery: { sweep: async () => ({ requeued: 0, failed: 0 }) },
+      parked: { park: async () => Promise.reject(new Error('unused')) },
+      controlPublisher: { publishOnboarding: async () => Promise.reject(new Error('unused')) },
+      programs: { spawn: async () => Promise.reject(new Error('unused')) },
     };
   }
 
@@ -175,7 +179,11 @@ describe.skipIf(!baseUrl)('startService', () => {
       lanes: { development: { maxOpenPRs: 2 }, attended: { maxOpenPRs: 2 } },
       dailyRunCap: 10,
       paused: false,
-      session: { kitText: corePack.sessionKitText, mcpUrl: svc.mcpUrl },
+      // v0.3 (request V3-7 #3): a session is given the read-only `/session` endpoint.
+      session: { kitText: corePack.sessionKitText, mcpUrl: svc.mcpUrl.replace(/\/mcp$/, '/session') },
+      // No `factory.lock` here and no `oauth` block: no pack, OAuth off.
+      pack: null,
+      oauth: null,
     });
     // The MCP door is up and refuses a call without a token.
     const mcp = await fetch(svc.mcpUrl, {
@@ -250,7 +258,7 @@ describe.skipIf(!baseUrl)('startService', () => {
   it('ticks core and then the modules in order', async () => {
     svc = await start();
     await svc.tick();
-    expect(ticks).toEqual(['intake', 'run', 'session', 'review']);
+    expect(ticks).toEqual(['intake', 'run', 'session', 'review', 'onboard']);
   });
 
   it('refuses accept through the Slack door and logs it', async () => {
@@ -281,7 +289,7 @@ describe.skipIf(!baseUrl)('startService', () => {
     expect(status.health.postgres).toEqual({ status: 'ok' });
     expect(status.health.vm).toEqual({ status: 'ok' });
     expect(status.health.harnessPin).toEqual({ status: 'ok', pinned: '2.1.7', found: '2.1.7' });
-    expect((await cli(svc).config({})).session.mcpUrl).toBe(svc.mcpUrl);
+    expect((await cli(svc).config({})).session.mcpUrl).toBe(svc.mcpUrl.replace(/\/mcp$/, '/session'));
     await svc.tick();
   });
 

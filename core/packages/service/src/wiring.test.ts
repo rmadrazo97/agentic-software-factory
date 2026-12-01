@@ -91,7 +91,12 @@ const run = {
   steps: { runStep: async () => ({}), holdLive: async () => ({}) },
   control: { kill: async () => {}, pause: async () => {}, resume: async () => {}, paused: async () => false },
   stepInputs: { forRunToken: async () => null, forSession: async () => null },
+  parked: { park: async () => {} },
+  isLive: () => false,
 };
+const recovery = { sweep: async () => ({ requeued: 0, failed: 0 }) };
+const controlPublisher = { publishOnboarding: async () => ({}) };
+const programs = { spawn: async () => ({ keys: [] }) };
 const session = {
   module: aModule('session'),
   sessionLane: { snapshot: async () => ({}) },
@@ -134,6 +139,26 @@ function importer(over: Record<string, Record<string, unknown>> = {}): ModuleImp
         return { ciCheck: async () => {}, tier: () => {} };
       },
     },
+    [MODULE_EXPORTS.recovery.path]: {
+      recoveryModule: aModule('recovery'),
+      createRecovery: (c: unknown, live: unknown) => {
+        // A getter, and the run parts' live check: the sweep never touches a live run.
+        expect(c).toBe(ctx);
+        expect(live).toBe(run.isLive);
+        return recovery;
+      },
+    },
+    [MODULE_EXPORTS.onboard.path]: {
+      onboardModule: aModule('onboard'),
+      createControlPublisher: () => controlPublisher,
+    },
+    [MODULE_EXPORTS.program.path]: {
+      createPrograms: (d: { specs: unknown }) => {
+        expect(d.specs).toBe('spec-source');
+        return programs;
+      },
+      textSpecSource: () => 'spec-source',
+    },
     ...over,
   };
   return async (path) => {
@@ -146,13 +171,35 @@ function importer(over: Record<string, Record<string, unknown>> = {}): ModuleImp
 describe('defaultServiceParts', () => {
   it('assembles WP-11..14 and the v0.2 session parts from their exports', async () => {
     const parts = await defaultServiceParts(importer())(ctx);
-    expect(parts.modules.map((m) => m.name)).toEqual(['intake', 'run', 'session', 'review']);
+    expect(parts.modules.map((m) => m.name)).toEqual(['recovery', 'intake', 'run', 'session', 'review', 'onboard']);
     expect(parts.steps).toBe(run.steps);
     expect(parts.control).toBe(run.control);
     expect(parts.stepInputs).toBe(run.stepInputs);
     expect(parts.sessionLane).toBe(session.sessionLane);
     expect(parts.handover).toBe(session.handover);
     expect(parts.reviewer).toBe(reviewer);
+    // v0.3: the six parts, never NotWired placeholders.
+    expect(parts.recovery).toBe(recovery);
+    expect(parts.parked).toBe(run.parked);
+    expect(parts.controlPublisher).toBe(controlPublisher);
+    expect(parts.programs).toBe(programs);
+  });
+
+  it('v0.3: fails closed without the recovery, onboard or program parts, or the live check', async () => {
+    await expect(defaultServiceParts(importer({ [MODULE_EXPORTS.recovery.path]: {} }))(ctx)).rejects.toThrow(
+      /does not export recoveryModule/,
+    );
+    await expect(
+      defaultServiceParts(importer({ [MODULE_EXPORTS.onboard.path]: { onboardModule: aModule('onboard') } }))(ctx),
+    ).rejects.toThrow(/does not export createControlPublisher/);
+    await expect(
+      defaultServiceParts(importer({ [MODULE_EXPORTS.program.path]: { createPrograms: () => programs } }))(ctx),
+    ).rejects.toThrow(/does not export textSpecSource/);
+    await expect(
+      defaultServiceParts(importer({ [MODULE_EXPORTS.run.path]: { createRunParts: () => ({ ...run, isLive: 1 }) } }))(
+        ctx,
+      ),
+    ).rejects.toThrow(/isLive/);
   });
 
   it('takes a module object as well as a module factory', async () => {
@@ -161,7 +208,7 @@ describe('defaultServiceParts', () => {
         [MODULE_EXPORTS.review.path]: { createReviewModule: aModule('review'), createReviewer: () => reviewer },
       }),
     )(ctx);
-    expect(parts.modules.map((m) => m.name)).toEqual(['intake', 'run', 'session', 'review']);
+    expect(parts.modules.map((m) => m.name)).toEqual(['recovery', 'intake', 'run', 'session', 'review', 'onboard']);
   });
 
   it('fails closed on a missing folder, export or method', async () => {
@@ -213,7 +260,14 @@ describe('defaultServiceParts', () => {
 
   it('assembles the real WP-11..14 modules and the v0.2 session parts', async () => {
     const parts = await defaultServiceParts()(ctx);
-    expect(parts.modules.map((m) => m.name).sort()).toEqual(['intake', 'review', 'run', 'session']);
+    expect(parts.modules.map((m) => m.name).sort()).toEqual([
+      'intake',
+      'onboard',
+      'recovery',
+      'review',
+      'run',
+      'session',
+    ]);
     expect(typeof parts.sessionLane.snapshot).toBe('function');
     expect(typeof parts.handover.resolveStart).toBe('function');
     expect(typeof parts.reviewer.reviewHead).toBe('function');

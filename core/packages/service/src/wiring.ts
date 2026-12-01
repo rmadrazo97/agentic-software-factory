@@ -10,10 +10,14 @@ import { PocVmSandbox, type RunnerChannel, sshChannel } from '@asf/sandbox-poc';
 import { type ModelRoute, noopTelemetry, systemClock } from '@asf/seams';
 import { readPrivateFile } from './config.js';
 import type {
+  ControlPublisher,
   Gates,
   Handover,
   Module,
+  Parked,
+  Programs,
   Publisher,
+  Recovery,
   Reviewer,
   RunControl,
   ServiceAdapters,
@@ -24,7 +28,10 @@ import type {
 import * as gatesFolder from './gates/index.js';
 import * as intakeFolder from './intake/index.js';
 import type { ServiceParts, ServicePartsFactory } from './loop.js';
+import * as onboardFolder from './onboard/index.js';
+import * as programFolder from './program/index.js';
 import * as publishFolder from './publish/index.js';
+import * as recoveryFolder from './recovery/index.js';
 import * as reviewFolder from './review/index.js';
 import * as runFolder from './run/index.js';
 import * as sessionFolder from './session/index.js';
@@ -56,7 +63,13 @@ export async function createAdapters(config: ServiceConfig, opts: WiringOptions 
     mirrorRoot: opts.mirrorRoot ?? join(homedir(), '.local', 'share', 'asf', 'mirrors'),
   });
   const sandbox = new PocVmSandbox({ channel: vmChannel(config) });
-  const harness = new ClaudeHarness({ binaryPath: config.harnessBinaryPath });
+  // Spike S3-1 (request V3-3 #3): undefined keeps the safe default (settings may load mid-run).
+  const harness = new ClaudeHarness({
+    binaryPath: config.harnessBinaryPath,
+    ...(config.spikeS3?.settingsMayLoadMidRun !== undefined
+      ? { settingsMayLoadMidRun: config.spikeS3.settingsMayLoadMidRun }
+      : {}),
+  });
   return { forge, sandbox, harness, route: SEAT_ROUTE, telemetry: noopTelemetry, clock: systemClock };
 }
 
@@ -85,6 +98,11 @@ export function vmChannel(config: Pick<ServiceConfig, 'vm' | 'ports'>): RunnerCh
  *                     createReviewer(ctx: ServiceContext): Reviewer            (v0.2, V2-5)
  *   gates/index.ts    createGates(ctx: ServiceContext): Gates
  *   session/index.ts  createSessionParts(ctx: () => ServiceContext): { module, sessionLane, handover }  (v0.2, V2-4)
+ *   recovery/index.ts recoveryModule: Module; createRecovery(ctx, live): Recovery      (v0.3, V3-13)
+ *   onboard/index.ts  onboardModule: Module; createControlPublisher(deps)               (v0.3, V3-14)
+ *   program/index.ts  createPrograms(deps); textSpecSource(store, textIdOf)             (v0.3, V3-14)
+ * The run parts also give `parked` and `isLive` (v0.3, V3-10): the crash sweep never touches a
+ * run or step this process holds live.
  * `createRunParts` and `createSessionParts` get a getter (their parts read the context when they
  * work); the publisher, gates and reviewer get the context object, whose adapters, store and
  * applied config are already set (only `steps`, `publisher`, `control`, `gates`, `stepInputs`,
@@ -97,6 +115,9 @@ export const MODULE_EXPORTS = {
   review: { path: './review/index.js', module: 'createReviewModule', reviewer: 'createReviewer' },
   gates: { path: './gates/index.js', factory: 'createGates' },
   session: { path: './session/index.js', factory: 'createSessionParts' },
+  recovery: { path: './recovery/index.js', module: 'recoveryModule', factory: 'createRecovery' },
+  onboard: { path: './onboard/index.js', module: 'onboardModule', factory: 'createControlPublisher' },
+  program: { path: './program/index.js', factory: 'createPrograms', specs: 'textSpecSource' },
 } as const;
 
 export type ModuleImporter = (path: string) => Promise<Record<string, unknown>>;
@@ -113,6 +134,9 @@ const MODULE_FOLDERS: Readonly<Record<string, Record<string, unknown>>> = {
   [MODULE_EXPORTS.review.path]: reviewFolder,
   [MODULE_EXPORTS.gates.path]: gatesFolder,
   [MODULE_EXPORTS.session.path]: sessionFolder,
+  [MODULE_EXPORTS.recovery.path]: recoveryFolder,
+  [MODULE_EXPORTS.onboard.path]: onboardFolder,
+  [MODULE_EXPORTS.program.path]: programFolder,
 };
 
 /** A module folder by its `MODULE_EXPORTS` path. Tests inject another importer to check the start-up checks. */
@@ -171,23 +195,36 @@ export function defaultServiceParts(importer: ModuleImporter = importServiceModu
       }
     };
     const E = MODULE_EXPORTS;
-    const [intake, run, publish, review, gates, session] = await Promise.all([
+    const [intake, run, publish, review, gates, session, recovery, onboard, program] = await Promise.all([
       load(E.intake.path),
       load(E.run.path),
       load(E.publish.path),
       load(E.review.path),
       load(E.gates.path),
       load(E.session.path),
+      load(E.recovery.path),
+      load(E.onboard.path),
+      load(E.program.path),
     ]);
 
     const runParts = factoryOf(run, E.run.factory, E.run.path)(ctx) as Record<string, unknown>;
     const sessionParts = factoryOf(session, E.session.factory, E.session.path)(ctx) as Record<string, unknown>;
     const modules: Module[] = [
+      moduleFrom(exported(recovery, E.recovery.module, E.recovery.path), E.recovery.module),
       moduleFrom(exported(intake, E.intake.module, E.intake.path), E.intake.module),
       moduleFrom(runParts.module, `${E.run.factory}().module`),
       moduleFrom(sessionParts.module, `${E.session.factory}().module`),
       moduleFrom(exported(review, E.review.module, E.review.path), E.review.module),
+      moduleFrom(exported(onboard, E.onboard.module, E.onboard.path), E.onboard.module),
     ];
+    // v0.3: the crash sweep never touches what this process holds live (V3-13, V3-10).
+    if (typeof runParts.isLive !== 'function') throw new ModuleWiringError('run parts do not implement isLive');
+    const isLive = runParts.isLive as (i: { runId: string | null; stepId: string | null }) => boolean;
+    const c = ctx();
+    const specsOf = factoryOf(program, E.program.specs, E.program.path) as unknown as (
+      store: unknown,
+      textIdOf: (r: { specsTextId: string | null }) => string | null,
+    ) => unknown;
     return {
       modules,
       steps: hasMethods<StepExecutor>(runParts.steps, ['runStep', 'holdLive'], 'steps'),
@@ -205,6 +242,42 @@ export function defaultServiceParts(importer: ModuleImporter = importServiceModu
         factoryOf(review, E.review.reviewer, E.review.path)(ctx()),
         ['reviewHead'],
         'reviewer',
+      ),
+      recovery: hasMethods<Recovery>(
+        (factoryOf(recovery, E.recovery.factory, E.recovery.path) as unknown as (a: unknown, b: unknown) => unknown)(
+          ctx,
+          isLive,
+        ),
+        ['sweep'],
+        'recovery',
+      ),
+      parked: hasMethods<Parked>(runParts.parked, ['park'], 'parked'),
+      controlPublisher: hasMethods<ControlPublisher>(
+        factoryOf(
+          onboard,
+          E.onboard.factory,
+          E.onboard.path,
+        )({ config: c.config, store: c.store, forge: c.forge, factory: c.factory, spec: c.spec, log: c.log }),
+        ['publishOnboarding'],
+        'controlPublisher',
+      ),
+      // A Program run's specs: the `report` text the run module stores (`runs.specs_text_id`).
+      programs: hasMethods<Programs>(
+        factoryOf(
+          program,
+          E.program.factory,
+          E.program.path,
+        )({
+          store: c.store,
+          forge: c.forge,
+          factory: c.factory,
+          clock: c.clock,
+          mask: c.mask,
+          log: c.log,
+          specs: specsOf(c.store, (r) => r.specsTextId),
+        }),
+        ['spawn'],
+        'programs',
       ),
     } satisfies ServiceParts;
   };

@@ -1,5 +1,5 @@
 // The owner's app repo for the scenarios: the three `.factory/` files of plan §9 (with setup's
-// placeholders filled in), CODEOWNERS and a CI workflow that pass the CI credential check (§11),
+// placeholders filled in), v0.3's `factory.lock` and `AGENTS.md` (start checks `lock`, `agents-md`), CODEOWNERS and a CI workflow that pass the CI credential check (§11),
 // a protected harness config, and denied files (`dataBoundaries.deny`).
 import type { Repo } from '@asf/api';
 
@@ -15,6 +15,8 @@ export interface FactoryOptions {
   maxOpenPRs?: number;
   /** A second app whose repo lives in another account (scenario g). */
   foreignApp?: Repo;
+  /** v0.3: `.factory/factory.lock` (the world publishes the pack and writes it); absent: no lock. */
+  lock?: string;
 }
 
 export function factoryYaml(o: FactoryOptions = {}): string {
@@ -85,6 +87,7 @@ export function appFiles(o: FactoryOptions = {}): Record<string, string> {
     '.factory/factory.yaml': factoryYaml(o),
     '.factory/policies/local.yaml': policyYaml(o),
     '.factory/models.yaml': MODELS_YAML,
+    ...(o.lock ? { '.factory/factory.lock': o.lock } : {}),
     CODEOWNERS: `* @${OWNER.login}\n`,
     '.github/workflows/ci.yml': GOOD_WORKFLOW,
     '.claude/settings.json': CLAUDE_SETTINGS,

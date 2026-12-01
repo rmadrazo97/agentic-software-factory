@@ -3,26 +3,64 @@
 // only then make them current. A bad commit never replaces the last valid version; it is
 // recorded (`factory_state.last_failed_commit`, a `config.refused` row) and its problems are
 // served by the `config` action and `status`.
+// v0.3 §3.5 (invariant 24): a version whose lock names a pack applies only with that pack, fetched
+// at the locked commit, hashed and loaded (`PackSource`); a refused pack refuses the version, so
+// the last valid configuration and its pack stay. A listed `core:<policy>` is combined from the
+// loaded pack (invariant 25). No lock: the configuration applies with no pack, and every run
+// fails start check `lock` (first start after v0.2).
 import {
   ApiError,
   type ConfigView,
+  type CorePack,
   type EffectiveConfig,
   FACTORY_FILES,
+  FACTORY_LOCK_FILE,
+  type LockedPack,
+  MCP_SESSION_PATH,
+  OFFICIAL_PACK_PREFIX,
+  type PackRefusal,
+  type PolicySpec,
   type Repo,
   type SpecApi,
   type SpecProblem,
+  type SpecResult,
   type Store,
   StoreConflictError,
 } from '@asf/api';
 import { type Forge, git } from '@asf/seams';
-import type { AppliedConfig, ServiceContext, ServiceLogger } from './context.js';
+import { type AppliedConfig, PackRefused, type ServiceContext, type ServiceLogger } from './context.js';
+
+/** The pack source apply uses: `LockedPackSource.load` with the `packs.allow` of the version being applied. */
+export interface ApplyPackSource {
+  load(l: LockedPack, allow?: readonly string[]): Promise<CorePack>;
+}
+
+/** The spec loads apply needs for a listed `core:<policy>` (V3-2: `validateFactory`, `loadWithPack`). */
+export interface PackPolicyLoads {
+  /** The version without pack policies (only noted), to read its lock and `packs.allow` first. */
+  preview(i: { files: Map<string, Buffer | null>; commit: string; controlRepo: Repo }): SpecResult;
+  /** The version with the loaded pack's policies combined under the floor rule. */
+  withPack(i: {
+    files: Map<string, Buffer | null>;
+    commit: string;
+    controlRepo: Repo;
+    packPolicies: ReadonlyMap<string, PolicySpec>;
+  }): SpecResult;
+}
 
 export interface ApplyDeps {
   controlRepo: Repo;
   forge: Pick<Forge, 'readProtected' | 'mirror'>;
   spec: SpecApi;
-  store: Pick<Store, 'getFactoryState' | 'setApplied' | 'setLastFailed'>;
+  store: Pick<Store, 'getFactoryState' | 'setApplied' | 'setLastFailed'> & Partial<Pick<Store, 'appendLog'>>;
   log: ServiceLogger;
+  /**
+   * v0.3: loads the locked pack. Absent (v0.2 tests): a version with a lock is applied without its
+   * pack, and `pack()` stays null, so every run still fails start check `lock`.
+   */
+  packSource?: ApplyPackSource;
+  /** v0.3: absent, a listed `core:<policy>` stays refused (`resolve.pack-policy-unloaded`). */
+  packPolicies?: PackPolicyLoads;
 }
 
 export interface RefreshResult {
@@ -35,10 +73,43 @@ export interface RefreshResult {
 export interface FactoryConfig extends AppliedConfig {
   /** The protected head seen by the last refresh (null before the first one). */
   headCommit(): string | null;
+  /** v0.3: the locked pack of the current version (null: none applied, or the version has no lock). */
+  pack(): CorePack | null;
 }
 
 /** The rule a store-side write-once refusal maps to (same as spec's). */
 const TIER_CHANGED_RULE = 'model-map.tier-changed';
+const PACK_POLICY_UNLOADED_RULE = 'resolve.pack-policy-unloaded';
+
+const PACK_REFUSAL_TEXT: Record<PackRefusal, { message: string; fix: string }> = {
+  'not-allowed': {
+    message: 'the locked pack URL is outside packs.allow',
+    fix: 'Pin a pack under an allowed URL, or add its URL to packs.allow in the local policy.',
+  },
+  fetch: {
+    message: 'the locked pack commit could not be fetched',
+    fix: 'Check that the pack repo has the commit and the App can read it, then run factory install --update.',
+  },
+  hash: {
+    message: 'the pack tree does not hash to the locked content hash',
+    fix: 'Run factory install --frozen locally; if the pack changed, review it and run factory install --update.',
+  },
+  invalid: {
+    message: 'the locked pack has files the loader refuses',
+    fix: 'Fix the pack (pack lint) and pin the fixed commit with factory install --update.',
+  },
+};
+
+/** A refused pack as a problem of the version (`file:line rule message fix`). */
+export function packProblem(check: PackRefusal): SpecProblem {
+  return {
+    file: FACTORY_LOCK_FILE,
+    line: null,
+    rule: `pack.${check}`,
+    layer: 'resolve',
+    ...PACK_REFUSAL_TEXT[check],
+  };
+}
 
 function problemRules(problems: readonly SpecProblem[]): string[] {
   return [...new Set(problems.map((p) => p.rule))];
@@ -64,22 +135,100 @@ async function readAtCommit(
 
 export function createAppliedConfig(deps: ApplyDeps): FactoryConfig {
   let current: EffectiveConfig | null = null;
+  let currentPack: CorePack | null = null;
   let lastProblems: SpecProblem[] = [];
   let head: string | null = null;
   let restored = false;
   let inFlight: Promise<RefreshResult> | null = null;
 
-  /** Validates files read at `commit` against the stored (write-once) model map. */
-  function validate(
+  async function logPack(event: 'pack.applied' | 'pack.refused', data: { commit: string } | { check: PackRefusal }) {
+    try {
+      await deps.store.appendLog?.({
+        event,
+        data,
+        workItemId: null,
+        runId: null,
+        stepId: null,
+        decision: event === 'pack.applied' ? 'ok' : 'refused',
+        reason: null,
+        actor: 'service',
+      } as Parameters<Store['appendLog']>[0]);
+    } catch (e) {
+      deps.log.error('config.pack_log_failed', { error: e instanceof Error ? e.name : 'unknown' });
+    }
+  }
+
+  /** The locked pack of `config` (fetched, hashed, loaded), or the check that refused it. */
+  async function loadPackOf(config: EffectiveConfig): Promise<{ ok: true; pack: CorePack } | { ok: false; check: PackRefusal }> {
+    const lock = config.pack;
+    if (!lock || !deps.packSource) throw new Error('no lock or pack source');
+    try {
+      const pack = await deps.packSource.load(lock, config.policy.packsAllow ?? [OFFICIAL_PACK_PREFIX]);
+      return { ok: true, pack };
+    } catch (e) {
+      // Anything but a typed refusal is a fetch failure: fail closed, the last version stays.
+      const check: PackRefusal = e instanceof PackRefused ? e.check : 'fetch';
+      deps.log.warn('config.pack_refused', { check });
+      await logPack('pack.refused', { check });
+      return { ok: false, check };
+    }
+  }
+
+  /** `spec.load`, or for a listed `core:<policy>`, the version with its loaded pack's policies. */
+  async function loadVersion(
+    files: Map<string, Buffer | null>,
+    commit: string,
+  ): Promise<{ ok: true; config: EffectiveConfig; pack: CorePack | null } | { ok: false; problems: SpecProblem[] }> {
+    const target = { files, commit, controlRepo: deps.controlRepo };
+    const loaded = deps.spec.load(target);
+    if (loaded.ok) {
+      if (!loaded.config.pack || !deps.packSource) return { ok: true, config: loaded.config, pack: null };
+      const p = await loadPackOf(loaded.config);
+      return p.ok ? { ok: true, config: loaded.config, pack: p.pack } : { ok: false, problems: [packProblem(p.check)] };
+    }
+    const onlyPackPolicies = loaded.problems.every((p) => p.rule === PACK_POLICY_UNLOADED_RULE);
+    if (!onlyPackPolicies || !deps.packPolicies || !deps.packSource) return { ok: false, problems: loaded.problems };
+    // A pack policy needs the pack, and the pack needs the version's lock and `packs.allow`.
+    const preview = deps.packPolicies.preview(target);
+    if (!preview.ok) return { ok: false, problems: preview.problems };
+    if (!preview.config.pack) return { ok: false, problems: loaded.problems };
+    const p = await loadPackOf(preview.config);
+    if (!p.ok) return { ok: false, problems: [packProblem(p.check)] };
+    const withPack = deps.packPolicies.withPack({
+      ...target,
+      packPolicies: new Map(Object.entries(p.pack.policies ?? {})),
+    });
+    if (!withPack.ok) return { ok: false, problems: withPack.problems };
+    // The pack the policies came from must be the one the full version locks.
+    const same =
+      withPack.config.pack?.commit === preview.config.pack.commit &&
+      withPack.config.pack?.contentHash === preview.config.pack.contentHash;
+    if (!same) return { ok: false, problems: loaded.problems };
+    return { ok: true, config: withPack.config, pack: p.pack };
+  }
+
+  /** Validates files read at `commit` (and its pack) against the stored (write-once) model map. */
+  async function validate(
     files: Map<string, Buffer | null>,
     commit: string,
     storedModelMap: Record<string, string>,
-  ): { ok: true; config: EffectiveConfig } | { ok: false; problems: SpecProblem[] } {
-    const loaded = deps.spec.load({ files, commit, controlRepo: deps.controlRepo });
-    if (!loaded.ok) return { ok: false, problems: loaded.problems };
+  ): Promise<
+    { ok: true; config: EffectiveConfig; pack: CorePack | null } | { ok: false; problems: SpecProblem[] }
+  > {
+    const loaded = await loadVersion(files, commit);
+    if (!loaded.ok) return loaded;
     const mapProblems = deps.spec.checkModelMap(storedModelMap, loaded.config.models.tiers);
     if (mapProblems.length > 0) return { ok: false, problems: mapProblems };
-    return { ok: true, config: loaded.config };
+    return loaded;
+  }
+
+  /** Makes a validated version current; logs `pack.applied` when its pack is new. */
+  async function makeCurrent(config: EffectiveConfig, pack: CorePack | null): Promise<void> {
+    const before = currentPack?.source?.commit ?? null;
+    current = config;
+    currentPack = pack;
+    const commit = pack?.source?.commit ?? null;
+    if (commit !== null && commit !== before) await logPack('pack.applied', { commit });
   }
 
   async function refuse(commit: string, problems: SpecProblem[], alreadyRecorded: boolean): Promise<RefreshResult> {
@@ -104,9 +253,9 @@ export function createAppliedConfig(deps: ApplyDeps): FactoryConfig {
   async function restoreApplied(appliedCommit: string, modelMap: Record<string, string>): Promise<boolean> {
     try {
       const files = await readAtCommit(deps.forge, deps.controlRepo, appliedCommit);
-      const v = validate(files, appliedCommit, modelMap);
+      const v = await validate(files, appliedCommit, modelMap);
       if (v.ok) {
-        current = v.config;
+        await makeCurrent(v.config, v.pack);
         deps.log.info('config.restored');
       } else {
         deps.log.warn('config.restore_refused', { problems: v.problems.length });
@@ -128,7 +277,7 @@ export function createAppliedConfig(deps: ApplyDeps): FactoryConfig {
       return { applied: false, commit, problems: lastProblems };
     }
 
-    const v = validate(files, commit, state.modelMap);
+    const v = await validate(files, commit, state.modelMap);
     if (!v.ok) {
       const result = await refuse(commit, v.problems, state.lastFailedCommit === commit);
       if (current === null && !restored && state.appliedCommit !== null && state.appliedCommit !== commit) {
@@ -167,7 +316,7 @@ export function createAppliedConfig(deps: ApplyDeps): FactoryConfig {
       }
       deps.log.info('config.applied');
     }
-    current = v.config;
+    await makeCurrent(v.config, v.pack);
     lastProblems = [];
     return { applied: true, commit, problems: [] };
   }
@@ -176,6 +325,7 @@ export function createAppliedConfig(deps: ApplyDeps): FactoryConfig {
     current: () => current,
     lastProblems: () => lastProblems,
     headCommit: () => head,
+    pack: () => currentPack,
     refresh(): Promise<RefreshResult> {
       // One apply at a time: the loop and a `config { refresh }` call share the same promise.
       if (!inFlight) {
@@ -190,6 +340,20 @@ export function createAppliedConfig(deps: ApplyDeps): FactoryConfig {
 
 const GITHUB = 'https://github.com';
 
+/**
+ * The door URL a session is given (request V3-7 #3): the MCP door's read-only `/session`
+ * endpoint, never `/mcp` (the launcher forces the path too).
+ */
+export function sessionMcpUrl(mcpUrl: string): string {
+  try {
+    const u = new URL(mcpUrl);
+    u.pathname = MCP_SESSION_PATH;
+    return u.toString();
+  } catch {
+    return mcpUrl;
+  }
+}
+
 /** The `config` action's view of the applied configuration. */
 export async function buildConfigView(ctx: ServiceContext, mcpUrl: string): Promise<ConfigView> {
   const state = await ctx.store.getFactoryState();
@@ -203,7 +367,12 @@ export async function buildConfigView(ctx: ServiceContext, mcpUrl: string): Prom
     apps: cfg
       ? Object.entries(cfg.apps)
           .sort(([a], [b]) => a.localeCompare(b))
-          .map(([name, { repo }]) => ({ name, repo, url: `${GITHUB}/${repo.owner}/${repo.name}` }))
+          .map(([name, { repo, triggers }]) => ({
+            name,
+            repo,
+            url: `${GITHUB}/${repo.owner}/${repo.name}`,
+            ...(triggers ? { triggers: [...triggers] } : {}),
+          }))
       : [],
     runner: cfg
       ? {
@@ -223,7 +392,9 @@ export async function buildConfigView(ctx: ServiceContext, mcpUrl: string): Prom
       : null,
     dailyRunCap: ctx.config.dailyRunCap,
     paused: state.paused,
-    session: { kitText: ctx.pack.sessionKitText, mcpUrl },
+    session: { kitText: ctx.pack.sessionKitText, mcpUrl: sessionMcpUrl(mcpUrl) },
+    pack: cfg?.pack ? { ref: cfg.pack.ref, commit: cfg.pack.commit, contentHash: cfg.pack.contentHash } : null,
+    oauth: ctx.config.oauth ? { issuer: ctx.config.oauth.issuer } : null,
   };
 }
 

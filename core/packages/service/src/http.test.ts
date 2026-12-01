@@ -293,3 +293,52 @@ describe('route table', () => {
     await a.close();
   });
 });
+
+describe('v0.3: the in-process invoker (ActionInvoker)', () => {
+  it('runs the same handler with the door, the owner actor and the session user ID', async () => {
+    expect(await api.invoker.call('pause', {}, { door: 'mcp', sessionUserId: OWNER.id })).toEqual({ paused: true });
+    expect(calls).toHaveLength(1);
+    expect(calls[0]?.caller).toEqual({ door: 'mcp', owner: OWNER, actor: 'owner:4242@mcp', sessionUserId: 4242 });
+    expect(await api.invoker.call('resume', {}, { door: 'mcp' })).toEqual({ paused: false });
+    expect(calls[1]?.caller).toEqual({ door: 'mcp', owner: OWNER, actor: 'owner:4242@mcp' });
+  });
+
+  it('inv-13 (extended): accept and takeover from mcp or slack reach no handler and are recorded', async () => {
+    for (const door of ['mcp', 'slack'] as const) {
+      for (const name of ['accept', 'takeover'] as const) {
+        const input =
+          name === 'accept'
+            ? { key: 'ASF-1', confirmKey: 'ASF-1', version: 1, sha256: 'a'.repeat(64), userToken: 'ghu_x' }
+            : { key: 'ASF-1', runId: '00000000-0000-4000-8000-000000000001' };
+        await expect(api.invoker.call(name, input as never, { door })).rejects.toMatchObject({
+          code: 'forbidden',
+          rule: 'door',
+        });
+      }
+    }
+    expect(calls).toEqual([]);
+    expect(doorRefusals).toEqual(['mcp:accept', 'mcp:takeover', 'slack:accept', 'slack:takeover']);
+  });
+
+  it('validates input and output with the catalogue and maps errors as the HTTP API does', async () => {
+    await expect(api.invoker.call('status', { key: 'no key' } as never, { door: 'mcp' })).rejects.toMatchObject({
+      code: 'invalid-input',
+    });
+    expect(calls).toEqual([]);
+    next.pause = async () => ({ paused: 'yes' });
+    await expect(api.invoker.call('pause', {}, { door: 'mcp' })).rejects.toMatchObject({ code: 'internal' });
+    next.resume = async () => {
+      throw new StoreConflictError('state', 'moved');
+    };
+    await expect(api.invoker.call('resume', {}, { door: 'mcp' })).rejects.toMatchObject({
+      code: 'conflict',
+      rule: 'state',
+    });
+    next.resume = async () => {
+      throw new Error('secret ghp_abcdefabcdefabcdefabcdefabcdefabcdef12');
+    };
+    const e = await api.invoker.call('resume', {}, { door: 'mcp' }).catch((x: unknown) => x);
+    expect(e).toBeInstanceOf(ApiError);
+    expect((e as ApiError).message).toBe('internal error');
+  });
+});

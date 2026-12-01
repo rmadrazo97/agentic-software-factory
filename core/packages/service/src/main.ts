@@ -1,27 +1,41 @@
 // `startService` (plan §4: the only entry) and the process entry point (`pnpm --filter
 // @asf/service start`). Start-up order: config → Postgres check → context and modules → routes
-// complete → apply `.factory/` → module start (restart recovery) → MCP door → VM and pin probe →
-// loopback API → loop. Postgres down, a module missing or a route without a handler refuses to
+// complete → apply `.factory/` (with its locked pack, v0.3 §3.5) → module start (the crash sweep
+// first, then the run module's start-up: v0.3 §3.3) → MCP door (run tokens; with `oauth`, owner
+// sessions calling the catalogue through the invoker) → VM and pin probe → loopback API → loop. Postgres down, a module missing or a route without a handler refuses to
 // start; a bad `.factory/`, a VM that does not answer or a wrong pin start the service anyway and
 // show in `status` (runs then fail their own start checks: fail visible, never run unchecked).
 import { realpathSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import {
+  type ActionInput,
+  type ActionName,
+  type ActionOutput,
   type CorePack,
   DEFAULT_PORTS,
+  type DoorAuthOutcome,
+  type InvokeCaller,
   LOOPBACK_HOST,
   MCP_PATH,
   type McpDoor,
   mask,
+  ownerActor,
+  S3_DEFAULT_MCP_AUTH_MODE,
   type SpecApi,
   type Store,
 } from '@asf/api';
 import { startMcpDoor } from '@asf/mcp';
 import { corePack } from '@asf/pack-core';
-import { noopTelemetry, systemClock } from '@asf/seams';
-import { spec as specApi } from '@asf/spec';
+import { ForgeError, noopTelemetry, systemClock } from '@asf/seams';
+import { loadPackOrThrow, loadWithPack, spec as specApi, validateFactory } from '@asf/spec';
 import { openStore } from '@asf/store';
-import { configAction, createAppliedConfig, type FactoryConfig } from './apply.js';
+import {
+  type ApplyPackSource,
+  configAction,
+  createAppliedConfig,
+  type FactoryConfig,
+  type PackPolicyLoads,
+} from './apply.js';
 import {
   defaultServiceConfigPath,
   loadServiceConfig,
@@ -31,7 +45,7 @@ import {
 } from './config.js';
 import {
   type Module,
-  notWiredFullLineParts,
+  type PackSource,
   type RunningService,
   type ServiceAdapters,
   type ServiceConfig,
@@ -41,7 +55,7 @@ import {
 import { createHealth, type HealthProbe } from './health.js';
 import { createHttpApi, type HttpApi } from './http.js';
 import { createLoop, type Loop, orderModules, type ServiceParts, type ServicePartsFactory } from './loop.js';
-import { onboardModule } from './onboard/index.js';
+import { createPackSource } from './packs/index.js';
 import { createAdapters, defaultServiceParts } from './wiring.js';
 
 export class ServiceStartError extends Error {
@@ -69,7 +83,14 @@ export interface StartOptions {
   /** For tests: an open store instead of `config.postgres.url` (not closed by `stop`). */
   store?: Store;
   spec?: SpecApi;
+  /**
+   * For tests: a fixed pack instead of the applied locked one. Without it `ctx.pack` is the pack
+   * of the applied version, or (no lock applied yet) the built-in one for triage and the session
+   * kit only: every run step needs the locked pack (start check `lock`, the executor).
+   */
   pack?: CorePack;
+  /** For tests: the pack source (default: `createPackSource` over the forge, with `loadPack`). */
+  packSource?: ApplyPackSource & PackSource;
 }
 
 export const DEFAULT_APPLY_EVERY_MS = 60_000;
@@ -127,6 +148,41 @@ function coreModule(
   };
 }
 
+/**
+ * v0.3 §3.6: the MCP door's owner sessions. With `oauth` in `service.yaml`: tokens checked with
+ * `Forge.verifyUserSession` against the owner's ID, the catalogue through the invoker, the
+ * protected-resource metadata naming the issuer. Without it the door takes run tokens only.
+ */
+export function mcpOAuthOptions(
+  config: ServiceConfig,
+  adapters: Pick<ServiceAdapters, 'forge'>,
+  ctx: Pick<ServiceContext, 'invoker'>,
+  onAuth: (outcome: DoorAuthOutcome) => void,
+): Partial<Parameters<typeof startMcpDoor>[0]> {
+  if (!config.oauth) return { onAuth };
+  const port = config.ports.mcp || DEFAULT_PORTS.mcp;
+  return {
+    verifyUser: async (token) => {
+      try {
+        return await adapters.forge.verifyUserSession(token);
+      } catch (e) {
+        // The door reads `unavailable`/`rate-limited` from the code; everything else is a bad token.
+        if (e instanceof ForgeError) throw e;
+        throw new ForgeError('bad-token', 'the token could not be verified');
+      }
+    },
+    ownerId: config.owner.id,
+    invoke: ctx.invoker,
+    oauth: {
+      issuer: config.oauth.issuer,
+      resource: `http://${LOOPBACK_HOST}:${port}${MCP_PATH}`,
+      clientId: config.oauth.clientId,
+      mode: config.oauth.mode ?? config.spikeS3?.mcpAuthMode ?? S3_DEFAULT_MCP_AUTH_MODE,
+    },
+    onAuth,
+  };
+}
+
 async function checkPostgres(store: Store): Promise<void> {
   try {
     await store.ping();
@@ -177,7 +233,31 @@ export async function startService(
     await checkPostgres(store);
 
     const spec = options.spec ?? specApi;
-    const factory = createAppliedConfig({ controlRepo: config.controlRepo, forge: adapters.forge, spec, store, log });
+    // v0.3 §3.5: the locked pack, fetched at its commit, hashed and loaded from files only.
+    const packSource =
+      options.packSource ??
+      createPackSource({
+        forge: adapters.forge,
+        treeHash: (e) => spec.treeHash(e),
+        loadPack: loadPackOrThrow,
+        ...(config.packCacheDir ? { cacheDir: config.packCacheDir } : {}),
+      });
+    const packPolicies: PackPolicyLoads = {
+      preview: (i) => {
+        const r = validateFactory(i.files, { commit: i.commit, controlRepo: i.controlRepo });
+        return r.problems.length === 0 && r.config ? { ok: true, config: r.config } : { ok: false, problems: r.problems };
+      },
+      withPack: (i) => loadWithPack(i),
+    };
+    const factory = createAppliedConfig({
+      controlRepo: config.controlRepo,
+      forge: adapters.forge,
+      spec,
+      store,
+      log,
+      packSource,
+      packPolicies,
+    });
     let parts: ServiceParts | null = null;
     const wired = <T>(pick: (p: ServiceParts) => T): T => {
       if (!parts) throw new Error('service parts are not wired yet');
@@ -196,6 +276,8 @@ export async function startService(
 
     // The configured port until the MCP door listens; then the door's bound address.
     let mcpUrl = mcpUrlFor(config.ports.mcp);
+    // The invoker is the HTTP API's handlers, in-process (built below, before any door calls it).
+    let http: HttpApi | null = null;
     const ctx: ServiceContext = Object.freeze({
       config,
       store,
@@ -205,7 +287,11 @@ export async function startService(
       route: adapters.route,
       telemetry: adapters.telemetry ?? noopTelemetry,
       spec,
-      pack: options.pack ?? corePack,
+      // v0.3 §3.5: the applied version's locked pack; before any applies, the built-in pack serves
+      // triage and the session kit only (runs fail start check `lock` without a locked pack).
+      get pack() {
+        return options.pack ?? factory.pack() ?? corePack;
+      },
       clock,
       mask,
       factory,
@@ -238,9 +324,27 @@ export async function startService(
         return wired((p) => p.reviewer);
       },
       mcpUrl: () => mcpUrl,
-      // V3-0 placeholder (wave A): V3-15 wires the six v0.3 parts (packs, recovery, parked runs,
-      // the control publisher, Program children, the action invoker). Until then each rejects.
-      ...notWiredFullLineParts(),
+      // v0.3: packs, the crash sweep, parked runs, the control publisher, Program children.
+      packSource,
+      get recovery() {
+        return wired((p) => p.recovery);
+      },
+      get parked() {
+        return wired((p) => p.parked);
+      },
+      get controlPublisher() {
+        return wired((p) => p.controlPublisher);
+      },
+      get programs() {
+        return wired((p) => p.programs);
+      },
+      // The catalogue's handlers in-process (§5 `ActionInvoker`); `accept` only from `cli`.
+      invoker: {
+        call<N extends ActionName>(n: N, input: ActionInput<N>, caller: InvokeCaller): Promise<ActionOutput<N>> {
+          if (!http) return Promise.reject(new Error('the invoker is not wired yet'));
+          return http.invoker.call(n, input, caller);
+        },
+      },
     });
 
     try {
@@ -259,11 +363,9 @@ export async function startService(
         probeMs: options.probeEveryMs ?? DEFAULT_PROBE_EVERY_MS,
       },
     );
-    // V3-0 placeholder (wave A): the `onboard` action's module until V3-15 wires V3-14's.
-    const withOnboard = parts.modules.some((m) => m.name === 'onboard') ? [] : [onboardModule];
-    const modules = orderModules([core, ...withOnboard, ...parts.modules]);
+    const modules = orderModules([core, ...parts.modules]);
 
-    const http: HttpApi = createHttpApi({
+    const api: HttpApi = createHttpApi({
       apiToken,
       slackApiToken,
       owner: config.owner,
@@ -283,13 +385,14 @@ export async function startService(
         });
       },
     });
-    cleanups.push(() => http.close());
+    http = api;
+    cleanups.push(() => api.close());
     try {
-      for (const m of modules) m.register(ctx, http.forModule(m.name));
+      for (const m of modules) m.register(ctx, api.forModule(m.name));
     } catch (e) {
       throw new ServiceStartError('routes', e instanceof Error ? e.message : 'route registration failed');
     }
-    const missing = http.missing();
+    const missing = api.missing();
     if (missing.length > 0) throw new ServiceStartError('routes', `no handler for ${missing.join(', ')}`);
 
     if (config.extraUsageOffConfirmedAt === null) log.warn('startup.extra_usage_unconfirmed');
@@ -314,6 +417,29 @@ export async function startService(
       }
     }
 
+    // `door.auth` (invariant 27): every refusal is a run-log row; an owner session at most once a
+    // minute (one sign-in makes many requests). Never the token or a non-owner's identity.
+    let lastOkLogged = Number.NEGATIVE_INFINITY;
+    const doorAuth = (outcome: DoorAuthOutcome): void => {
+      const t = clock.now().getTime();
+      if (outcome === 'ok') {
+        if (t - lastOkLogged < 60_000) return;
+        lastOkLogged = t;
+      }
+      void store
+        .appendLog({
+          event: 'door.auth',
+          data: { door: 'mcp', outcome },
+          workItemId: null,
+          runId: null,
+          stepId: null,
+          decision: outcome === 'ok' ? 'ok' : 'refused',
+          reason: null,
+          actor: outcome === 'ok' ? ownerActor(config.owner.id, 'mcp') : 'service',
+        })
+        .catch(() => log.error('door.auth_log_failed'));
+    };
+
     // The MCP door before the probe: the VM's `exec` forwards its port.
     let mcp: McpDoor;
     try {
@@ -323,6 +449,7 @@ export async function startService(
         apiToken,
         source: ctx.stepInputs,
         now: () => clock.now(),
+        ...mcpOAuthOptions(config, adapters, ctx, (outcome) => doorAuth(outcome)),
       });
     } catch (e) {
       throw new ServiceStartError('listen', e instanceof Error ? e.message : 'the MCP door could not listen');
@@ -342,7 +469,7 @@ export async function startService(
 
     let apiUrl: string;
     try {
-      apiUrl = await http.listen(config.ports.api);
+      apiUrl = await api.listen(config.ports.api);
     } catch (e) {
       throw new ServiceStartError('listen', e instanceof Error ? e.message : 'could not listen');
     }

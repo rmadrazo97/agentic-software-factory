@@ -96,6 +96,31 @@ describe('parseServiceConfig', () => {
     expect(codeOf(() => parseServiceConfig({ ...VALID, identityApp: { clientId: 'x', kind: 'pat' } }))).toBe('invalid');
   });
 
+  it('v0.3 (request V3-16): takes the oauth block setup writes, never with the factory App as client', () => {
+    const oauth = { issuer: 'https://github.com/login/oauth', clientId: 'Iv23liIDENTITY', mode: 'direct' };
+    expect(parseServiceConfig({ ...VALID, oauth }).oauth).toEqual(oauth);
+    expect(parseServiceConfig({ ...VALID, oauth: { ...oauth, mode: undefined } }).oauth?.mode).toBeUndefined();
+    // The fake IdP in tests: loopback http only.
+    expect(parseServiceConfig({ ...VALID, oauth: { ...oauth, issuer: 'http://127.0.0.1:4567' } }).oauth?.issuer).toBe(
+      'http://127.0.0.1:4567',
+    );
+    for (const issuer of ['http://github.com/login/oauth', 'https://u:p@github.com/x', 'https://x/?a=1', 'nope']) {
+      expect(codeOf(() => parseServiceConfig({ ...VALID, oauth: { ...oauth, issuer } }))).toBe('invalid');
+    }
+    expect(codeOf(() => parseServiceConfig({ ...VALID, oauth: { ...oauth, clientId: 'Iv1.abc123' } }))).toBe('invalid');
+    expect(codeOf(() => parseServiceConfig({ ...VALID, oauth: { ...oauth, mode: 'open' } }))).toBe('invalid');
+    expect(codeOf(() => parseServiceConfig({ ...VALID, oauth: { ...oauth, secret: 'x' } }))).toBe('invalid');
+    // Spike S3 answers and the pack cache are optional.
+    const c = parseServiceConfig({
+      ...VALID,
+      packCacheDir: '/home/octo/.cache/asf/packs',
+      spikeS3: { settingsMayLoadMidRun: false, mcpAuthMode: 'direct' },
+    });
+    expect(c.packCacheDir).toBe('/home/octo/.cache/asf/packs');
+    expect(c.spikeS3).toEqual({ settingsMayLoadMidRun: false, mcpAuthMode: 'direct' });
+    expect(codeOf(() => parseServiceConfig({ ...VALID, packCacheDir: 'packs' }))).toBe('invalid');
+  });
+
   it('takes an optional ssh config file for the VM and a Slack token path apart from the CLI one', () => {
     const vm = { ...VALID.vm, sshConfigPath: '/home/octo/.config/asf/ssh_config' };
     expect(parseServiceConfig({ ...VALID, vm }).vm.sshConfigPath).toBe('/home/octo/.config/asf/ssh_config');
@@ -150,6 +175,14 @@ describe('loadServiceConfig', () => {
     expect(c.apiTokenPath).toBe('/home/octo/.config/asf/api-token');
     expect(c.slackApiTokenPath).toBe('/home/octo/.config/asf/api-token-slack');
     expect(c.extraUsageOffConfirmedAt).toBe('2026-11-30');
+  });
+
+  it('v0.3 (request V3-16): reads the oauth block exactly as poc-setup.sh writes it', async () => {
+    const setup = `${yaml}oauth:\n  issuer: "https://github.com/login/oauth"\n  clientId: "Iv23liIDENTITY"\n  mode: direct\n`;
+    const c = await loadServiceConfig(await file('oauth.yaml', setup), '/home/octo');
+    expect(c.oauth).toEqual({ issuer: 'https://github.com/login/oauth', clientId: 'Iv23liIDENTITY', mode: 'direct' });
+    // `--no-oauth`: no block, OAuth off.
+    expect((await loadServiceConfig(await file('no-oauth.yaml', yaml), '/home/octo')).oauth).toBeUndefined();
   });
 
   it('refuses a config with no identity client: accept could never be verified (review M1)', async () => {

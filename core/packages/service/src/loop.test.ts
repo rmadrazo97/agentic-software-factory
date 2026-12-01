@@ -42,6 +42,7 @@ describe('the tick loop', () => {
         mod('run', events, slow),
         mod('core', events),
         mod('intake', events, slow),
+        mod('recovery', events),
       ],
       log,
     );
@@ -49,6 +50,9 @@ describe('the tick loop', () => {
     expect(events).toEqual([
       'core:start',
       'core:end',
+      // v0.3 §3.3: the crash sweep before run claims, so a requeued run is claimed this iteration.
+      'recovery:start',
+      'recovery:end',
       'intake:start',
       'intake:end',
       'run:start',
@@ -59,7 +63,7 @@ describe('the tick loop', () => {
       'review:start',
       'review:end',
     ]);
-    expect(MODULE_ORDER).toEqual(['core', 'intake', 'run', 'session', 'publish', 'review']);
+    expect(MODULE_ORDER).toEqual(['core', 'recovery', 'intake', 'run', 'session', 'publish', 'review', 'onboard']);
   });
 
   it('never overlaps an iteration: a second tick joins the one in progress', async () => {

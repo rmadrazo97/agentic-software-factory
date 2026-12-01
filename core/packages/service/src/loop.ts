@@ -1,15 +1,19 @@
 // The tick loop (plan §12): drives every module through `Module.tick`, one module at a time and
-// in a fixed order (core, intake, run, session, publish, review), so no module's tick ever overlaps
+// in a fixed order (core, recovery, intake, run, session, publish, review, onboard), so no module's tick ever overlaps
 // another's or its own. A failing tick is logged by code and the loop goes on; the next
 // iteration starts `intervalMs` after the previous one ended, so a long step delays the loop
 // rather than stacking iterations.
 import type { StepInputSource } from '@asf/api';
 import type {
+  ControlPublisher,
   Gates,
   Handover,
   Module,
   ModuleName,
+  Parked,
+  Programs,
   Publisher,
+  Recovery,
   Reviewer,
   RunControl,
   ServiceContext,
@@ -32,6 +36,14 @@ export interface ServiceParts {
   handover: Handover;
   /** v0.2: the verify step and review brief of a pull request head (`review/`, V2-5). */
   reviewer: Reviewer;
+  /** v0.3: the crash sweep (`recovery/`, V3-13), over the run module's live steps. */
+  recovery: Recovery;
+  /** v0.3: parks a run on its questions (`run/`, V3-10). */
+  parked: Parked;
+  /** v0.3: an onboarding run's control-repo pull request (`onboard/`, V3-14). */
+  controlPublisher: ControlPublisher;
+  /** v0.3: a merged Program run's children (`program/`, V3-14). */
+  programs: Programs;
 }
 
 /**
@@ -43,8 +55,20 @@ export type ServicePartsFactory = (ctx: () => ServiceContext) => ServiceParts | 
 /**
  * `session` comes right after `run` (v0.2 §3.3): a queued run is claimed by the `run` tick before
  * the session tick starts its (at most one) review step, so queued runs take the sandbox first.
+ * v0.3 §3.3: `recovery` (the crash sweep) runs before `run`, so a run it requeues is claimable in
+ * the same iteration; it comes right after `core` (the apply its repo lookup reads). `onboard`
+ * registers the `onboard` action only (no tick: the review poller ends onboarding runs).
  */
-export const MODULE_ORDER: readonly ModuleName[] = ['core', 'intake', 'run', 'session', 'publish', 'review'];
+export const MODULE_ORDER: readonly ModuleName[] = [
+  'core',
+  'recovery',
+  'intake',
+  'run',
+  'session',
+  'publish',
+  'review',
+  'onboard',
+];
 
 export interface LoopOptions {
   /** Pause between iterations (default 2 s). */

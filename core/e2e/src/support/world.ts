@@ -18,10 +18,11 @@ import {
 } from '@asf/api';
 import type { Clock } from '@asf/seams';
 import type { FakeClaudeBehaviour } from '@asf/seams/fakes';
-import { FakeForge, FakeHarness, FakeSandbox, fakeSeatRoute } from '@asf/seams/fakes';
+import { FakeForge, FakeHarness, FakeIdp, FakeSandbox, fakeSeatRoute } from '@asf/seams/fakes';
 import { parseServiceConfig, type RunningService, type ServiceLogger, startService } from '@asf/service';
 import { openStore } from '@asf/store';
 import { type Database, freshDatabase } from './db.js';
+import { lockText, publishPack } from './pack.js';
 import { APP, appFiles, type FactoryOptions, OWNER, PIN, REPO } from './repo.js';
 import { ScriptedSandbox } from './sandbox.js';
 
@@ -117,7 +118,14 @@ export interface WorldOptions extends FactoryOptions {
   hostEnv?: Record<string, string>;
   /** Arranges the forge before the service starts (its start-up probe caches the CI check). */
   prepare?: (forge: FakeForge) => void | Promise<void>;
+  /** v0.3: no pack repo and no `factory.lock` (the first start after v0.2). */
+  noLock?: boolean;
+  /** v0.3 §3.6: an `oauth` block naming a loopback fake IdP (the MCP door's owner sessions). */
+  oauth?: boolean;
 }
+
+/** The identity App's client ID the fake IdP registers (never the factory App's `Iv1.e2e`). */
+export const OAUTH_CLIENT_ID = 'Iv23li.e2e.identity';
 
 export interface StartOverrides {
   sandbox?: ScriptedSandbox;
@@ -135,6 +143,8 @@ export class World {
   readonly harness = new FakeHarness({ version: PIN });
   readonly log = recordingLogger();
   readonly clock = new OffsetClock();
+  /** v0.3: the fake authorization server, with `oauth`. */
+  idp: FakeIdp | null = null;
   readonly repo = REPO;
   readonly app = APP;
   svc!: RunningService;
@@ -162,8 +172,12 @@ export class World {
   }
 
   private async init(): Promise<void> {
-    await this.forge.addRepo(this.repo, { ...appFiles(this.opts), ...this.opts.files });
+    const lock = this.opts.noLock ? undefined : lockText(await publishPack(this.forge));
+    await this.forge.addRepo(this.repo, { ...appFiles({ ...this.opts, ...(lock ? { lock } : {}) }), ...this.opts.files });
     this.forge.addUser(USER_TOKEN, { ...OWNER });
+    if (this.opts.oauth) {
+      this.idp = await FakeIdp.forForge(this.forge, { clientId: OAUTH_CLIENT_ID, now: () => this.clock.now() });
+    }
     await this.opts.prepare?.(this.forge);
     this.home = await mkdtemp(join(tmpdir(), 'asf-e2e-home-'));
     await mkdir(join(this.home, LOCAL_FILES.dir), { recursive: true, mode: 0o700 });
@@ -209,6 +223,7 @@ export class World {
       apiTokenPath: join(this.home, LOCAL_FILES.apiToken),
       slackApiTokenPath: join(this.home, LOCAL_FILES.slackApiToken),
       workerId: 'asf-e2e',
+      ...(this.idp ? { oauth: { issuer: this.idp.issuer, clientId: OAUTH_CLIENT_ID, mode: 'direct' } } : {}),
     });
     const svc = await startService(
       config,
@@ -328,6 +343,7 @@ export class World {
     await this.fakeSandbox.cleanup().catch(() => undefined);
     this.harness.cleanup();
     await this.forge.cleanup().catch(() => undefined);
+    await this.idp?.close().catch(() => undefined);
     if (this.home) await rm(this.home, { recursive: true, force: true });
     await this.db.drop().catch(() => undefined);
   }
