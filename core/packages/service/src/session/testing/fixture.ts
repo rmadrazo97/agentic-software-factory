@@ -22,8 +22,8 @@ import type {
   AppliedConfig,
   CiCheckResult,
   Gates,
-  ReviewHeadResult,
   Reviewer,
+  ReviewHeadResult,
   RunControl,
   ServiceConfig,
   ServiceLogger,
@@ -44,7 +44,13 @@ export function effectiveConfig(repo: Repo, attended: number | null, deny: strin
       maxTurns: 60,
       timeoutMinutes: 45,
     },
-    lane: { name: 'development', triggers: ['request'], agent: 'core:implementer', intake: 'core:triage', maxOpenPRs: 2 },
+    lane: {
+      name: 'development',
+      triggers: ['request'],
+      agent: 'core:implementer',
+      intake: 'core:triage',
+      maxOpenPRs: 2,
+    },
     attended: attended === null ? null : { maxOpenPRs: attended },
     apps: { [APP]: { repo } },
     policy: {
@@ -249,7 +255,10 @@ export interface Env {
   setConfig(c: EffectiveConfig | null): void;
   config(): EffectiveConfig | null;
   /** Pushes `session/<key>` (or `branch`) as the owner and opens a ready pull request. */
-  sessionPr(key: string, opts?: { files?: Record<string, string>; draft?: boolean; authorId?: number; branch?: string }): Promise<Pr>;
+  sessionPr(
+    key: string,
+    opts?: { files?: Record<string, string>; draft?: boolean; authorId?: number; branch?: string },
+  ): Promise<Pr>;
   cleanup(): Promise<void>;
 }
 

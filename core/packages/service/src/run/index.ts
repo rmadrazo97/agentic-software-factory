@@ -11,7 +11,7 @@ import { type HealthProvider, status } from './status.js';
 import { StepInputs } from './step-inputs.js';
 import { Worker, type WorkerOptions } from './worker.js';
 
-export { runStartChecks, type StartCheckResult } from './checks.js';
+export { dailyRunsUsed, runStartChecks, type StartCheckResult } from './checks.js';
 export { Control, type ControlOptions } from './control.js';
 export { Executor, type ExecutorOptions, harnessConfigHashes } from './executor.js';
 export {

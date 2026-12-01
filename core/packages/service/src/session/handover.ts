@@ -2,7 +2,7 @@
 // requester's own open `session/<key>` pull request head when there is one and its diff passes the
 // hand-over check; otherwise from the default branch head, as in v0.1. Never a guessed base: any
 // read that fails refuses (`unreadable`), and the caller creates nothing.
-import { sessionBranch, sessionKeyOfBranch, ShaSchema } from '@asf/api';
+import { ShaSchema, sessionBranch, sessionKeyOfBranch } from '@asf/api';
 import type { Pr } from '@asf/seams';
 import { type Handover, HandoverRefused, type HandoverStart, type ServiceContext } from '../context.js';
 import { commitInMirror, mergeBase, scanSessionDiff } from './scan.js';

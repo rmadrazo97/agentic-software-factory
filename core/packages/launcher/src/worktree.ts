@@ -239,18 +239,18 @@ async function takeOver(t: {
     ...(reviewed !== undefined ? { reviewed } : {}),
     out,
   });
-  out(`Takeover check of ${runName} at ${r.commit} (merge base ${r.mergeBase}):`);
-  if (r.hits.length === 0) out('  no instruction, settings, dependency or guardrail file changed');
-  for (const h of r.hits) out(`  ${terminalLine(h.path)}  ${h.class}${h.note ? `  (${terminalLine(h.note)})` : ''}`);
   if (r.hits.length > 0 && reviewed === undefined) {
-    out(`Read these files at ${r.commit} on the forge, then open exactly that commit with:`);
-    out(`  factory start ${key} --agent claude --reviewed ${r.commit}`);
+    // The CLI prints the hits (`path  class`) from the typed refusal and exits 3; nothing is printed here.
     throw new StartRefused(
       'takeover-hits',
-      `${run.branch} changes ${r.hits.length} file(s) that would load unseen; nothing was created`,
+      `${run.branch} at ${r.commit} changes ${r.hits.length} file(s) that would load unseen; nothing was created. ` +
+        `Read them on the forge, then open exactly that commit with: factory start ${key} --agent claude --reviewed ${r.commit}`,
       { hits: r.hits, commit: r.commit },
     );
   }
+  out(`Takeover check of ${runName} at ${r.commit} (merge base ${r.mergeBase}):`);
+  if (r.hits.length === 0) out('  no instruction, settings, dependency or guardrail file changed');
+  for (const h of r.hits) out(`  ${terminalLine(h.path)}  ${h.class}${h.note ? `  (${terminalLine(h.note)})` : ''}`);
   if (reviewed !== undefined && r.commit !== r.fetchedHead) {
     out(`Opening the reviewed commit ${r.commit}, not the branch head ${r.fetchedHead}.`);
   }

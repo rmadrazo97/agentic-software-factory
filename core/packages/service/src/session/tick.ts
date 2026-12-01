@@ -6,8 +6,8 @@ import {
   type EffectiveConfig,
   isFactoryStatusContext,
   type LogEntryInput,
-  type Repo,
   REVIEW_SLOT_STATUS_CONTEXT,
+  type Repo,
   type RunLogEntry,
   type RunStep,
   ShaSchema,
@@ -220,6 +220,24 @@ function newestNew(before: readonly RunStep[], after: readonly RunStep[]): RunSt
 
 type Due = { reason: SkipReason } | { reason: null; item: WorkItem; briefId: string };
 
+/**
+ * Whether `pr` still holds a slot at the same head (§3.3: nothing is posted for a head that moved
+ * or lost its slot during the step). False on any read failure. For the `Reviewer` to call just
+ * before it posts, once its input carries such a hook (request V2-4 in `.build/requests`).
+ */
+export async function stillSlotted(
+  ctx: Pick<SessionTickCtx, 'sessionLane'>,
+  app: string,
+  pr: { number: number; headSha: string },
+): Promise<boolean> {
+  try {
+    const lane = await ctx.sessionLane.snapshot(app);
+    return lane.prs.some((p) => p.pr.number === pr.number && p.pr.headSha === pr.headSha && p.slot === 'held');
+  } catch {
+    return false;
+  }
+}
+
 /** Whether a slotted head is due a review brief (§3.3), cheapest checks first. */
 export async function skipReason(
   ctx: SessionTickCtx,
@@ -317,11 +335,19 @@ function sessionReviewRow(workItemId: string, stepId: string | null, data: Sessi
 }
 
 /** The item's `session.review` rows for one head. */
-async function sessionReviewRows(ctx: SessionTickCtx, workItemId: string, headSha: string): Promise<SessionReviewEntry[]> {
+async function sessionReviewRows(
+  ctx: SessionTickCtx,
+  workItemId: string,
+  headSha: string,
+): Promise<SessionReviewEntry[]> {
   const out: SessionReviewEntry[] = [];
   let afterId: number | undefined;
   for (;;) {
-    const page = await ctx.store.listLog({ workItemId, ...(afterId !== undefined ? { afterId } : {}), limit: LOG_PAGE });
+    const page = await ctx.store.listLog({
+      workItemId,
+      ...(afterId !== undefined ? { afterId } : {}),
+      limit: LOG_PAGE,
+    });
     for (const e of page) if (e.event === 'session.review' && e.data.headSha === headSha) out.push(e);
     if (page.length < LOG_PAGE) return out;
     afterId = page[page.length - 1]?.id;

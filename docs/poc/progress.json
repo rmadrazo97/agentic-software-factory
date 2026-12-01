@@ -100,7 +100,8 @@
       "id": "V2-7",
       "name": "Runs",
       "wave": "B",
-      "status": "in-progress"
+      "status": "done",
+      "tests": 25
     },
     {
       "id": "V2-8",

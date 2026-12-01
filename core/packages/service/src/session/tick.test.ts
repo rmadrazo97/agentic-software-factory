@@ -2,8 +2,8 @@ import { REVIEW_SLOT_STATUS_CONTEXT } from '@asf/api';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { StepPaused } from '../context.js';
 import { readSessionLane } from './lane.js';
-import { HEAD_SETTLE_MS, newSessionMemory, type SessionMemory, sessionTick } from './tick.js';
 import { APP, type Env, effectiveConfig, makeEnv, OTHER_ID, OWNER } from './testing/fixture.js';
+import { HEAD_SETTLE_MS, newSessionMemory, type SessionMemory, sessionTick, stillSlotted } from './tick.js';
 
 const MIN = 60_000;
 const OPEN_RULES = { requiresPR: false, approvals: 0, codeOwnerReview: false, appCanBypass: false };
@@ -334,5 +334,20 @@ describe('pause', () => {
     env.control.isPaused = false;
     await settleAndTick();
     expect(env.reviewer.calls).toHaveLength(1);
+  });
+});
+
+describe('stillSlotted (no brief for a head that moved or lost its slot during the step)', () => {
+  it('is true only for a held pull request at the same head; false on a read failure', async () => {
+    env.setConfig(effectiveConfig(env.repo, 1));
+    const a = await env.sessionPr('ASF-1');
+    const b = await env.sessionPr('ASF-2');
+    expect(await stillSlotted(env.ctx, APP, a)).toBe(true);
+    expect(await stillSlotted(env.ctx, APP, b)).toBe(false);
+    expect(await stillSlotted(env.ctx, APP, { number: a.number, headSha: b.headSha })).toBe(false);
+    env.forge.setDraft(env.repo, a.number, true);
+    expect(await stillSlotted(env.ctx, APP, a)).toBe(false);
+    env.setConfig(null);
+    expect(await stillSlotted(env.ctx, APP, b)).toBe(false);
   });
 });

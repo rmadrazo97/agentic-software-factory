@@ -14,4 +14,5 @@ export {
   type SkipReason,
   sessionTick,
   skipReason,
+  stillSlotted,
 } from './tick.js';

@@ -2,6 +2,8 @@
 // in memory against the SHA-256 of its run token for exactly as long as the executor runs the
 // step, and is served only while the step row is `running`: never written to argv, env, a file
 // or the database. A session input is the item's accepted brief, read from the store.
+// v0.2 §3.3: a run-less `verify` step (a session review) is served the same way, and only while
+// its row names the input's head (`commit_sha`) and item.
 import {
   ACCEPTABLE_ROUTES,
   type SessionInput,

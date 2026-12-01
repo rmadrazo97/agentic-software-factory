@@ -6,7 +6,15 @@ import { findHiddenText, type HandoverCheck, hasHiddenPathCodePoint } from '@asf
 import { git } from '@asf/seams';
 import { addedLines } from '../publish/export.js';
 import { foldPath, forbiddenClassFolded, hasGitSegment, isHiddenTextScopeFolded } from '../publish/fold.js';
-import { diffTrees, lsTree, MODE_EXEC, MODE_FILE, MODE_GITLINK, MODE_LINK, type TreeChange } from '../publish/git-objects.js';
+import {
+  diffTrees,
+  lsTree,
+  MODE_EXEC,
+  MODE_FILE,
+  MODE_GITLINK,
+  MODE_LINK,
+  type TreeChange,
+} from '../publish/git-objects.js';
 import { resolveLink } from '../publish/links.js';
 
 export type SessionScan = { ok: true; changed: number } | { ok: false; check: HandoverCheck; paths: string[] };
@@ -76,7 +84,8 @@ export async function scanSessionDiff(
   if (tree.some((e) => e.path === null)) return { ok: false, check: 'unreadable', paths: [] };
   const entries = new Map(tree.map((e) => [e.path as string, e]));
   const links = new Map<string, string>();
-  for (const [path, e] of entries) if (e.mode === MODE_LINK) links.set(path, (await blob(gitDir, e.id)).toString('utf8'));
+  for (const [path, e] of entries)
+    if (e.mode === MODE_LINK) links.set(path, (await blob(gitDir, e.id)).toString('utf8'));
 
   // §7 step 4.
   const forbidden = new Hits();

@@ -1,6 +1,6 @@
 // The `session` lane's review slots (v0.2 §3.1, §3.2). Pure: forge facts and the applied config
 // in, slots out. Nothing about a session is stored, so this is recomputed on every read.
-import { type EffectiveConfig, isFactoryBranch, sessionKeyOfBranch, ShaSchema } from '@asf/api';
+import { type EffectiveConfig, isFactoryBranch, ShaSchema, sessionKeyOfBranch } from '@asf/api';
 import type { Pr } from '@asf/seams';
 import type { SessionLanePr } from '../context.js';
 
