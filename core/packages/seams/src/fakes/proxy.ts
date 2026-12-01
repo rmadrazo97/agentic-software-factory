@@ -22,6 +22,7 @@ interface Live {
 
 export class FakeProxy implements ProxySeam {
   readonly adapter = 'fake-proxy';
+  readonly carriesModelRule = true;
   private readonly live = new Map<string, Live>();
   private refuseNext: Refusal[] | null = null;
   /**

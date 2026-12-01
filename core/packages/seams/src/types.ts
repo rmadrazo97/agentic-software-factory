@@ -181,6 +181,12 @@ export interface ProxyDenial {
 export interface Proxy {
   readonly adapter: string;
   /**
+   * v0.7 review fix W2: true when this adapter can carry a model rule (the key, the meter, the
+   * request guard). Absent or false: a key-route step is refused at `start`, and service start-up
+   * says so (`EnvoyRunner`, until spikes T-1 and ID-1).
+   */
+  readonly carriesModelRule?: boolean;
+  /**
    * Throws `ProxyRefused` (every refusal at once) when the plan or a secret fails its checks.
    * v0.7 (plan-v0.7 §5): `model` binds `plan.model` to the step's meter and route; required exactly
    * when the plan has a model rule (see `ModelBinding`). Adapters before V7-4 take two arguments

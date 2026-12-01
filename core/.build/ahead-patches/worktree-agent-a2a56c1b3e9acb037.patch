@@ -1,0 +1,2735 @@
+From e3a5f50585df202ea580622ca91cf4e9812aa21d Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Tue, 1 Dec 2026 13:42:34 +0000
+Subject: [PATCH] v0.8 ahead: service/src/replay (V8-10 replay: set, runs,
+ grader, table)
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01XFDgWAx11SfQwBccSAMnQs
+---
+ core/.build/notes/ahead-v08-replay.md         |  70 +++
+ core/.build/requests/ahead-v08-replay.md      | 166 ++++++
+ .../service/src/replay/candidates.test.ts     |  71 +++
+ .../packages/service/src/replay/candidates.ts | 111 ++++
+ core/packages/service/src/replay/grader.ts    | 203 +++++++
+ core/packages/service/src/replay/index.ts     |  15 +
+ .../service/src/replay/proposed-contract.ts   | 229 ++++++++
+ .../service/src/replay/proposed-ids.ts        |  14 +
+ .../service/src/replay/release-replay.ts      | 520 ++++++++++++++++++
+ .../service/src/replay/replay.test.ts         | 440 +++++++++++++++
+ core/packages/service/src/replay/replay.ts    | 408 ++++++++++++++
+ .../src/replay/testing/memory-store.ts        | 122 ++++
+ .../service/src/replay/testing/world.ts       | 248 +++++++++
+ 13 files changed, 2617 insertions(+)
+ create mode 100644 core/.build/notes/ahead-v08-replay.md
+ create mode 100644 core/.build/requests/ahead-v08-replay.md
+ create mode 100644 core/packages/service/src/replay/candidates.test.ts
+ create mode 100644 core/packages/service/src/replay/candidates.ts
+ create mode 100644 core/packages/service/src/replay/grader.ts
+ create mode 100644 core/packages/service/src/replay/index.ts
+ create mode 100644 core/packages/service/src/replay/proposed-contract.ts
+ create mode 100644 core/packages/service/src/replay/proposed-ids.ts
+ create mode 100644 core/packages/service/src/replay/release-replay.ts
+ create mode 100644 core/packages/service/src/replay/replay.test.ts
+ create mode 100644 core/packages/service/src/replay/replay.ts
+ create mode 100644 core/packages/service/src/replay/testing/memory-store.ts
+ create mode 100644 core/packages/service/src/replay/testing/world.ts
+
+diff --git a/core/.build/notes/ahead-v08-replay.md b/core/.build/notes/ahead-v08-replay.md
+new file mode 100644
+index 0000000..6507189
+--- /dev/null
++++ b/core/.build/notes/ahead-v08-replay.md
+@@ -0,0 +1,70 @@
++# ahead-v08-replay: `service/src/replay/**` (V8-10 Replay), built ahead
++
++Sources: plan-v0.8 3.6 "Replay", §5 (`replay`, `RunStepRequest` replay form), §6 (replay tables), §7
++inv-80, §8 V8-10, §9 (bx); agents README "Scoring: replay" and invariants 3, 4; cost (80% rule);
++v0.7 `service/src/budget` (`mayStart`, `startClassOf`); `@asf/release` `replay.ts` (planning, scoring).
++
++## What it is
++
++| File | What |
++|---|---|
++| `replay.ts` | `createReplay(deps)`: the `replay` action (set) and the tick (runs); `replayDepsFromContext`; `replayWait` |
++| `candidates.ts` | Merged rows → `ReplayCandidate`s; `isTestPath` (fixed rule); the brief re-read by hash |
++| `grader.ts` | `ReplayGrader`: held-out tests in a fresh sandbox behind a closed proxy |
++| `release-replay.ts` | Vendored `packages/release/src/replay.ts` (b33e1d1): `planReplay`, `checkReplayRun`, `scoreReplay` |
++| `proposed-contract.ts`, `proposed-ids.ts` | Contract additions (request: `.build/requests/ahead-v08-replay.md`) |
++| `testing/` | `MemoryReplayStore` (the proposed store semantics), the fixture world |
++
++## Choices (ours)
++
++- Base: fast-forwarded to `0332e34` (v0.7) so the real v0.7 budget runs in the tests; one commit on top,
++  only in `replay/**` and `.build/`.
++- `@asf/release` is not a service dependency in any tree yet, so its replay module is vendored
++  byte-for-byte except one import; V8-0 swaps it for the package (request §0).
++- One open set at a time across runners; one replay run per tick; the next run starts only when the
++  factory is not paused, no non-replay run is `queued` or `running` (`waiting` runs are not live
++  work), the runner is still registered, and `Budget.mayStart({kind:'run', startClass:'background'})`
++  is ok. `month-unknown`, a throwing budget and `unpriced` all wait.
++- Start class: always `startClassOf({trigger:'replay', acceptedByLevelHolder:false})` = `background`,
++  whatever the caller's level, so 80% queues it (tested on the real `LedgerBudget` at 79/80/99/100%).
++- Each run: `checkReplayRun` (literals, unedited set, inputs not expired), then the brief read again
++  (not redacted, stored and recomputed hash = the set's). Failure ends the set (`set-changed` /
++  `inputs-expired`), never re-plans or widens it.
++- Outcomes: executor throws → `infra`; killed → `infra` and the set ends `killed`; timed out, no
++  valid `StepReport`, or `ok: false` → `failed` (as live work fails `limit`/`harness`); no worktree →
++  `infra`; else the grader. The agent's report can fail a run, never pass one.
++- Grader: held-out files read from the merge commit via `Publisher.checkout` (mirror read, deny
++  applied); the candidate tar is put whole into the sandbox (the service never parses it), deleted test
++  files are removed with a fixed `rm`, the held-out files are put second (they win), then
++  `sh -c <test command>` with `PATH`, `HOME`, `CI` only. Proxy: the evidence check's closed plan.
++  Exit 0 → passed; non-zero or timeout → failed; a `bad-tar` refusal (e.g. a symlink planted at
++  `test/`) → failed; other sandbox/proxy errors or a signal → infra. Output is never read.
++- A run row with no result (restart) is recorded `infra` and never re-run (unique per plan run).
++- Spend per run: `store.spendOf({runId})` (the counted ledger; count mode's reported dollars are not
++  in it: say so in the table's door text, or add `reportedMicros` there).
++- Test files (fixed rule): any folder `test`, `tests`, `__tests__`, `spec`, `specs`, `e2e`, or names
++  `*.test.*`, `*.spec.*`, `*_test.{go,py,rb,…}`, `test_*.py`, `*_spec.rb`, `*{Test,Tests,IT}.{java,kt,…}`.
++
++## Tests (47, `pnpm --filter @asf/service test -- src/replay`)
++
++| Acceptance | Test |
++|---|---|
++| inv-80 set over 200 runs refused, not trimmed; 198 is the largest | `replay.test.ts :: the set > a set over 200 runs …` |
++| inv-80 publishes nothing, no `raise`: replay form literals, no forge/tracker/publish/holdLive/raises touched | `the runs publish nothing and have no raise > *` |
++| inv-80 graded only by the service with held-out tests: fix passes, nothing/cheat fail, report cannot pass, symlink plant fails, closed proxy, no secret, deny applied | `graded only by the service …`, `a planted symlink …` |
++| inv-80 waits behind live work; a request mid-set stops the next run; pause | `replays wait behind live work > *` |
++| 80% rule queues it (v0.7 budget), always `background` | `the 80% rule queues it > *` |
++| Fixed set: edit → `set-changed`, brief change → `inputs-expired`, kill → `killed`, restart orphan → `infra` | `the set is fixed … > *` |
++| Candidates, test-path rule, brief re-read | `candidates.test.ts` |
++
++No Postgres needed: the store additions are proposed; `MemoryReplayStore` encodes their semantics
++(V8-1 should run the same cases against Postgres).
++
++## Known limits
++
++- A candidate can edit the test runner's own config (e.g. a `package.json` script) so that the
++  held-out files do not run; the grader overlays only the merged change's test files. Regressions
++  are read by a person (agents), and V8-10 could later also restore the app's test config files.
++- The baseline test command has no stored home yet (request §6, open).
++- Replanning in the same millisecond with the same inputs yields the same set ID and returns that
++  set's view (deterministic by design).
+diff --git a/core/.build/requests/ahead-v08-replay.md b/core/.build/requests/ahead-v08-replay.md
+new file mode 100644
+index 0000000..8fa4afa
+--- /dev/null
++++ b/core/.build/requests/ahead-v08-replay.md
+@@ -0,0 +1,166 @@
++# Requests from ahead-v08-replay (`service/src/replay/**`, V8-10, built ahead)
++
++Status: open, for V8-0 (wave A), V8-1 (store), V8-2 (spec), V8-8 (people), V8-9 (`run/**`) and V8-14
++(wiring). Everything below is defined locally in `packages/service/src/replay/proposed-contract.ts`
++(and `proposed-ids.ts`), and the module is built and tested against it. When V8-0 lands, delete both
++files and `release-replay.ts`, and import the same names from `@asf/api`, `@asf/seams`, `@asf/release`
++and `../context.js`.
++
++Base: this branch was fast-forwarded to `0332e34` (v0.7 fix round), so `service/src/budget` (v0.7) is
++real here and replay calls `Budget.mayStart` and `startClassOf` directly. The one commit on top touches
++only `packages/service/src/replay/**` and this file and its notes: cherry-pick it onto whatever v0.7 /
++v0.8 head the coordinator has.
++
++## 0. Manifests (V8-0; already in `ahead-v08-release.md` §1)
++
++- `service/package.json` dependencies gain `"@asf/release": "workspace:*"`; `service/tsconfig.json`
++  references gain `{ "path": "../release" }`. Then:
++  ```diff
++  -// replay/release-replay.ts (vendored copy of packages/release/src/replay.ts @ b33e1d1, blob 36358adf)
++  +(deleted)
++  -import { checkReplayRun, planReplay, … } from './release-replay.js';
++  +import { checkReplayRun, planReplay, … } from '@asf/release';
++  ```
++  The only change to the vendored copy is its import line (`proposed-ids.js` instead of release's own
++  `proposed-contract.js`). Do not change `release` for replay: its rules are used unchanged.
++
++## 1. `packages/api/src/states.ts`
++
++```diff
+++export const RELEASE_LEVELS = ['ship', 'build', 'propose'] as const;   // collision 2 of ahead-v0.8-merge.md
+++export type ReleaseLevel = (typeof RELEASE_LEVELS)[number];
++-export const RUN_TRIGGERS = ['request', 'retry'] as const;
+++export const RUN_TRIGGERS = ['request', 'retry', ...EVENT_KINDS, 'replay'] as const;
+++/** A replay run's grade; `infra` is shown apart, never a fail (agents "Scoring: replay"). */
+++export const REPLAY_OUTCOMES = ['passed', 'failed', 'infra'] as const;
+++export type ReplayOutcome = (typeof REPLAY_OUTCOMES)[number];
+++export const REPLAY_END_REASONS = ['scored', 'inputs-expired', 'set-changed', 'killed'] as const;
+++export type ReplayEndReason = (typeof REPLAY_END_REASONS)[number];
++```
++`startClassOf` already maps trigger `replay` to `background` (budget/start-class.ts); replay passes
++`acceptedByLevelHolder: false` always, so a Ship caller's replay still queues at 80%.
++
++## 2. `packages/api/src/ids.ts`
++
++`WorkItemKeySchema` widened to `^[A-Z][A-Z0-9]{1,9}-[1-9][0-9]{0,9}$` (as release 3 / tracker 2).
++`BuildInput.key` must accept it, since a replay run's input carries the original item's key.
++
++## 3. `packages/api/src/actions.ts`: `replay`
++
++```ts
++replay: {
++  input: z.object({ runner: z.string().regex(/^[a-z][a-z0-9-]{0,31}$/),
++                    set: z.string().regex(/^[0-9a-f]{64}$/).optional() }).strict(),
++  output: ReplayView,
++}
++interface ReplayView {
++  phase: 'planned' | 'running' | 'scored' | 'ended';
++  setId: string; runner: string; incumbent: string; fixedAt: string;
++  items: number; runs: number; graded: number;
++  worstCaseUsd: number;            // the first line a door prints
++  advisory: boolean; tooFewItems: boolean;
++  excluded: { reason: string; count: number }[];   // planner's ExclusionReason + 'no-test-command' | 'no-build-brief'
++  waiting: 'paused' | 'live-work' | 'budget' | 'month-unknown' | 'unpriced' | 'runner-gone' | null;
++  ended: 'inputs-expired' | 'set-changed' | 'killed' | null;
++  table: ReplayTable | null;       // release/src/replay.ts, set when scored or ended
++}
++```
++This replaces release 6's "returns `ReplayTable` with a `phase`": the door gets one shape for the
++planned view (worst case first) and the table. Behaviour: Ship level only (`forbidden`, rule `level`;
++a people error is a non-member); with `set`, that set's view; else the runner's open set; else a new
++set is fixed. Another runner's open set refuses `conflict` / `replay-open`. Planner refusals are
++`refused` with the codes joined in `rule` (`set-too-large`, `unknown-runner`, `no-items`, …).
++`ACTION_OWNERS.replay = 'replay'`; `ModuleName` gains `'replay'`.
++
++## 4. `packages/api/src/store.ts` and the first migration (V8-1)
++
++Plan §6 lists `replay_sets (id, runner, items jsonb, fixed_at)` and `replay_results (set_id, item,
++runner, n, passed, usd)`. Proposed instead (still one migration, `20261207000000000_launch.sql`):
++
++```sql
++CREATE TABLE replay_sets (
++  id          text PRIMARY KEY CHECK (id ~ '^[0-9a-f]{64}$'),   -- replaySetId(plan)
++  runner      text NOT NULL,
++  incumbent   text NOT NULL,
++  fixed_at    timestamptz NOT NULL,
++  plan        jsonb NOT NULL,          -- the whole ReplayPlan; runs are re-derived and re-hashed on read
++  service_excluded jsonb NOT NULL DEFAULT '[]',
++  ended_at    timestamptz NULL,
++  ended       text NULL CHECK (ended IN ('scored','inputs-expired','set-changed','killed')),
++  CHECK ((ended IS NULL) = (ended_at IS NULL))
++);
++CREATE TABLE replay_results (
++  set_id      text NOT NULL REFERENCES replay_sets(id),
++  plan_run_id text NOT NULL,           -- ReplayRun.id
++  run_id      uuid NOT NULL REFERENCES runs(id),
++  item        text NOT NULL,           -- the key
++  runner      text NOT NULL,
++  n           smallint NOT NULL CHECK (n BETWEEN 1 AND 3),
++  outcome     text NOT NULL CHECK (outcome IN ('passed','failed','infra')),   -- was `passed boolean`
++  usd         numeric(12,6) NOT NULL CHECK (usd >= 0),
++  PRIMARY KEY (set_id, plan_run_id)
++);
++-- runs: as §6 (trigger 'replay', replay_set_id NULL, work_item_id and brief_id NULL only with it), plus
++ALTER TABLE runs ADD COLUMN replay_plan_run_id text NULL;
++CREATE UNIQUE INDEX runs_replay_plan_run ON runs (replay_set_id, replay_plan_run_id) WHERE trigger = 'replay';
++```
++Store methods (`ReplayStoreAdditions` in proposed-contract.ts, with doc comments):
++```ts
++replayCandidates(i: { since: Date; limit: number }): Promise<ReplayCandidateRow[]>;  // merged items, newest first
++putReplaySet(plan: ReplayPlan, serviceExcluded: ServiceExclusion[]): Promise<{ created: boolean }>;
++getReplaySet(setId: string): Promise<StoredReplaySet | null>;
++openReplaySets(): Promise<StoredReplaySet[]>;                       // ended IS NULL, oldest first
++endReplaySet(setId: string, reason: ReplayEndReason, at: Date): Promise<void>;   // first reason kept
++createReplayRun(r: NewReplayRun): Promise<{ runId: string } | null>;  // runs row, state running; null on repeat
++replayRunsOf(setId: string): Promise<{ planRunId: string; runId: string; state: RunState }[]>;
++endReplayRun(runId: string, state: 'done' | 'failed'): Promise<void>;
++putReplayResult(r: StoredReplayResult): Promise<{ added: boolean }>;
++replayResults(setId: string): Promise<StoredReplayResult[]>;
++```
++`ReplayCandidateRow = { key, app, agent, mergedAt, private, cancelled, briefId, appCommit, mergeCommit,
++mergedFiles }`: the merging run's accepted brief, `app_commit`, the merge commit and the merged PR's
++changed paths (record them at merge, V8-6 "Merged at merge"); the service picks test files itself
++(`isTestPath`). `createReplayRun` fixes route, tier, model and harness from `ReplayRunnerFacts` (as
++v0.7 fixes them per run, inv-67), `agent`, `app`, `app_commit`, `lane` = the app's lane, `branch` = ''
++(no branch). Replay rows never enter `claimNextRun` (state is `running` from creation, and the worker
++must skip trigger `replay` if it ever sees one queued). `failInterrupted` may fail them on restart:
++replay then records `infra` for a row with no result. The digest's replay spend (agents: "the digest
++shows their spend") reads `replay_results.usd`; that line is V8-6's.
++
++`ReplayStore` = these plus v0.7's `listRuns`, `getBrief`, `spendOf`, `withSandboxSlot`.
++
++## 5. `service/src/context.ts`: the replay form of `RunStepRequest` (V8-0 type, V8-9 executor)
++
++```ts
++export interface ReplayStepRequest extends Omit<RunStepRequest, 'workItemId'|'input'|'kitFiles'|'writeScope'> {
++  workItemId: null; runId: string; kind: 'build'; input: BuildInput; replay: ReplayRun;
++}
++export type AnyStepRequest = RunStepRequest | ReplayStepRequest;
++interface StepExecutor { runStep(i: AnyStepRequest): Promise<RunStepResult>; … }
++```
++Executor obligations for the replay form (V8-9, `run/**`; replay edits nothing there):
++1. Read the run row by `runId`; refuse unless `trigger = 'replay'` and `replay_set_id` = `replay.setId`.
++2. Mint the run token with an MCP tool set that has no `raise` (and no other write tool); the step's
++   `get_step_input` serves `input` only.
++3. Check out `replay.start.appCommit` minus `replay.deny` ∪ the applied deny lists; never the merge commit.
++4. Budget: step start is `mayStart(kind 'step')`; the run's meter `budgetUsd` = min(`replay.maxBudgetUsd`,
++   the current ceiling); `startClass` `background`.
++5. Spans carry `factory.trigger: replay`. Never call `holdLive`, `publishStep`, a forge write or `raise`.
++6. Return the worktree tar (also at timeout; replay fails a timed-out run without grading it).
++
++## 6. `ServiceContext` / wiring (V8-14)
++
++Register `createReplay(replayDepsFromContext(ctx, extras))` as module `replay` (tick from the loop;
++action `replay`). `replayDepsFromContext` takes from the context only `sandbox`, `proxy`,
++`publisher.checkout`, `budget.mayStart`, `control.paused`, `clock`, `log`. `extras`:
++- `store`: `ctx.store` once V8-1 lands.
++- `steps`: `ctx.steps` once §5 lands.
++- `people`: V8-8's level read (`ReplayPeople.levelOf(caller)`).
++- `runners()`: `{ default, next? }` from the applied config (V8-2 `runners.next`) as `ReplayRunnerFacts`
++  (route, tier, model ID, harness, meter mode, `maxBudgetUsd` under the ceiling, `timeoutMs`).
++- `apps()`: each app's repo and baseline test command. **Open:** the plan has no stored test command;
++  onboarding step 2's `OnboardReport.commands` (kind `test`) is an agent claim until the control PR
++  merges. Proposed: read it from the merged control repo (`.factory/apps/<name>` or the report V8-7
++  writes), never from the run's own report. An app without one is left out (`no-test-command`).
++- `deny()`: `dataBoundaries.deny` ∪ `policy.deny`. `setSize()`: per size (Solo 10). `stdin(agent)`:
++  the locked pack's `stdin.build`.
+diff --git a/core/packages/service/src/replay/candidates.test.ts b/core/packages/service/src/replay/candidates.test.ts
+new file mode 100644
+index 0000000..ee68fa5
+--- /dev/null
++++ b/core/packages/service/src/replay/candidates.test.ts
+@@ -0,0 +1,71 @@
++import { briefSha256 } from '@asf/api';
++import { describe, expect, it } from 'vitest';
++import { buildBrief, candidateOf, isTestPath, readCandidates } from './candidates.js';
++import { briefFor, replayWorld, T0 } from './testing/world.js';
++
++describe('isTestPath (fixed rule)', () => {
++  it.each([
++    ['test/check.sh', true],
++    ['packages/a/tests/x.py', true],
++    ['src/__tests__/a.ts', true],
++    ['src/a.test.ts', true],
++    ['src/a.spec.js', true],
++    ['pkg/a_test.go', true],
++    ['tests_helper.py', false],
++    ['test_api.py', true],
++    ['spec/models/user_spec.rb', true],
++    ['src/main/java/FooTest.java', true],
++    ['src/add.sh', false],
++    ['test', false],
++    ['latest/notes.md', false],
++    ['contest/a.ts', false],
++  ])('%s → %s', (p, yes) => {
++    expect(isTestPath(p)).toBe(yes);
++  });
++});
++
++describe('readCandidates', () => {
++  it('reads the brief now: a changed body no longer hashes to the accepted snapshot', async () => {
++    const w = await replayWorld();
++    const [b] = w.addItems(1);
++    if (!b) throw new Error('fixture');
++    const row = w.store.candidates[0];
++    if (!row) throw new Error('fixture');
++    expect(candidateOf(row, b).brief?.storedSha256).toBe(b.sha256);
++    const changed = { ...b, body: { ...b.body, title: 'other' } };
++    expect(candidateOf(row, changed).brief?.storedSha256).toBe(briefSha256(changed.body));
++    expect(candidateOf(row, { ...b, redactedAt: T0 }).brief?.storedSha256).toBeNull();
++    expect(candidateOf(row, b).mergedTestFiles).toEqual(['test/check.sh']);
++    expect(candidateOf(row, b).agent).toBe('implementer');
++  });
++
++  it('leaves out apps without a test command and briefs that are no build brief', async () => {
++    const w = await replayWorld();
++    w.addItems(2);
++    const [, second] = w.store.candidates;
++    if (!second?.briefId) throw new Error('fixture');
++    const b = w.store.briefs.get(second.briefId);
++    if (!b) throw new Error('fixture');
++    w.store.briefs.set(b.id, { ...b, body: { route: 'onboard' } as unknown as typeof b.body });
++    const read = await readCandidates(w.store, w.apps, T0);
++    expect(read.candidates.map((c) => c.key)).toEqual(['ASF-1']);
++    expect(read.excluded).toEqual([{ key: 'ASF-2', reason: 'no-build-brief' }]);
++    const none = await readCandidates(
++      w.store,
++      { shop: { repo: { owner: 'acme', name: 'shop' }, testCommand: null } },
++      T0,
++    );
++    expect(none.candidates).toEqual([]);
++    expect(none.excluded.map((e) => e.reason)).toEqual(['no-test-command', 'no-test-command']);
++  });
++
++  it('buildBrief takes only title, intent and acceptance', () => {
++    const b = briefFor(1);
++    expect(buildBrief(b)).toEqual({
++      title: 'Fix add 1',
++      intent: 'add returns the sum',
++      acceptance: ['sh test/check.sh passes'],
++    });
++    expect(buildBrief({ ...b, redactedAt: T0 })).toBeNull();
++  });
++});
+diff --git a/core/packages/service/src/replay/candidates.ts b/core/packages/service/src/replay/candidates.ts
+new file mode 100644
+index 0000000..9405e25
+--- /dev/null
++++ b/core/packages/service/src/replay/candidates.ts
+@@ -0,0 +1,111 @@
++// The replay set's inputs (plan-v0.8 3.6; agents "Scoring: replay" Set): the store's merged items
++// of the window turned into the planner's `ReplayCandidate`s. The service decides which merged
++// files are tests (a fixed rule, ours) and reads each brief's stored body again, so a brief whose
++// body is gone or changed since accept is left out by the planner (`inputs-expired`,
++// `brief-changed`). Nothing here comes from a run or a model.
++import { type Brief, BriefInputSchema, briefSha256 } from '@asf/api';
++import type { ReplayAppFacts, ReplayCandidateRow, ReplayStore, ServiceExclusion } from './proposed-contract.js';
++import { REPLAY_WINDOW_DAYS, type ReplayCandidate } from './release-replay.js';
++
++const DAY_MS = 86_400_000;
++
++/** At most this many merged rows are read for one set (ours: 33 items are the most a set holds). */
++export const REPLAY_CANDIDATE_ROWS = 500;
++
++/** Folder names that hold tests (any segment but the file name). */
++const TEST_DIRS = new Set(['test', 'tests', '__tests__', 'spec', 'specs', 'e2e']);
++
++/** File names that are tests wherever they live (common runners: Jest, Vitest, Go, pytest, JUnit, xUnit, RSpec). */
++const TEST_FILE_RES: readonly RegExp[] = [
++  /\.(test|spec)\.[A-Za-z0-9]+$/,
++  /_test\.(go|py|rb|exs?|dart|c|cc|cpp|rs)$/,
++  /^test_[^/]*\.py$/,
++  /_spec\.rb$/,
++  /(Test|Tests|IT)\.(java|kt|kts|scala|cs|groovy)$/,
++];
++
++/** A fixed rule: is `path` a test file of the merged change (held out from the candidate)? */
++export function isTestPath(path: string): boolean {
++  const segs = path.split('/');
++  const name = segs[segs.length - 1] ?? '';
++  if (name === '') return false;
++  if (segs.slice(0, -1).some((s) => TEST_DIRS.has(s))) return true;
++  return TEST_FILE_RES.some((re) => re.test(name));
++}
++
++/** `core:implementer` → `implementer`; anything else is passed through for the planner to refuse. */
++function agentName(agent: string): 'implementer' | 'sre' {
++  const short = agent.startsWith('core:') ? agent.slice('core:'.length) : agent;
++  return short as 'implementer' | 'sre';
++}
++
++/** A build brief's body: what a replay run's `BuildInput.brief` is made of. Null for any other body. */
++export function buildBrief(
++  b: Pick<Brief, 'body' | 'redactedAt'>,
++): { title: string; intent: string; acceptance: string[] } | null {
++  if (b.redactedAt) return null;
++  const body = b.body as unknown as { title?: unknown; intent?: unknown; acceptance?: unknown };
++  const parsed = BriefInputSchema.safeParse({ title: body.title, intent: body.intent, acceptance: body.acceptance });
++  return parsed.success ? parsed.data : null;
++}
++
++export interface CandidateRead {
++  readonly candidates: ReplayCandidate[];
++  /** Left out before planning: no baseline test command for the app, or a brief that is no build brief. */
++  readonly excluded: ServiceExclusion[];
++}
++
++/**
++ * The merged items of the last `REPLAY_WINDOW_DAYS`, as the planner reads them. The brief is read
++ * now: `storedSha256` is the hash of the body as stored (null once redacted or gone), so the planner
++ * can refuse a changed or expired one.
++ */
++export async function readCandidates(
++  store: Pick<ReplayStore, 'replayCandidates' | 'getBrief'>,
++  apps: Readonly<Record<string, ReplayAppFacts>>,
++  now: Date,
++): Promise<CandidateRead> {
++  const rows = await store.replayCandidates({
++    since: new Date(now.getTime() - REPLAY_WINDOW_DAYS * DAY_MS),
++    limit: REPLAY_CANDIDATE_ROWS,
++  });
++  const candidates: ReplayCandidate[] = [];
++  const excluded: ServiceExclusion[] = [];
++  for (const row of rows) {
++    const app = Object.hasOwn(apps, row.app) ? apps[row.app] : undefined;
++    if (!app?.testCommand) {
++      excluded.push({ key: row.key, reason: 'no-test-command' });
++      continue;
++    }
++    const brief = row.briefId ? await store.getBrief(row.briefId) : null;
++    if (brief && !brief.redactedAt && buildBrief(brief) === null) {
++      excluded.push({ key: row.key, reason: 'no-build-brief' });
++      continue;
++    }
++    candidates.push(candidateOf(row, brief));
++  }
++  return { candidates, excluded };
++}
++
++export function candidateOf(row: ReplayCandidateRow, brief: Brief | null): ReplayCandidate {
++  return {
++    key: row.key,
++    app: row.app,
++    agent: agentName(row.agent),
++    mergedAt: row.mergedAt,
++    private: row.private,
++    cancelled: row.cancelled,
++    brief: brief
++      ? {
++          id: brief.id,
++          status: brief.status,
++          acceptedSha256: brief.sha256,
++          storedSha256: brief.redactedAt ? null : briefSha256(brief.body),
++          expiresAt: brief.expiresAt,
++        }
++      : null,
++    appCommit: row.appCommit,
++    mergeCommit: row.mergeCommit,
++    mergedTestFiles: row.mergedFiles.filter(isTestPath),
++  };
++}
+diff --git a/core/packages/service/src/replay/grader.ts b/core/packages/service/src/replay/grader.ts
+new file mode 100644
+index 0000000..59c02b1
+--- /dev/null
++++ b/core/packages/service/src/replay/grader.ts
+@@ -0,0 +1,203 @@
++// The replay grader (plan-v0.8 3.6; agents "Scoring: replay" Grade, invariant 4; inv-80). Only the
++// service grades: the agent's own report can fail a run (as on live work) but never pass one.
++//
++// In a fresh microVM with no model, no harness and a run proxy that allows nothing (`egress:
++// none`, the evidence check's closed plan), the service puts the candidate's worktree, deletes the
++// merged change's test files that the merge deleted, adds the ones it kept from the merge commit
++// (read from the mirror by `Publisher.checkout`, minus the set's deny list), and runs the app's
++// baseline test command. The tests were never in the candidate's checkout, and the sandbox cannot
++// reach the forge. The service never parses the candidate's worktree: the sandbox extracts it, and
++// refuses an entry below a symlink (a planted link at a test path's folder fails the run).
++//
++// Outcomes: exit 0 → `passed`; a non-zero exit, a timeout or a refused tar entry → `failed`; a
++// sandbox, proxy or put failure that is not the candidate's doing → `infra` (shown apart).
++import { randomUUID } from 'node:crypto';
++import type { Readable } from 'node:stream';
++import {
++  type ExecReq,
++  type ProxyHandle,
++  type Proxy as ProxySeam,
++  readTar,
++  type Sandbox,
++  SandboxError,
++  type SandboxHandle,
++  STEP_DIRS,
++  type TarEntry,
++  tarFromEntries,
++} from '@asf/seams';
++import type { ServiceLogger } from '../context.js';
++import { closedEgressPlan } from '../raise/evidence.js';
++import type { ReplayCheckout, ReplayOutcome, ReplayStore } from './proposed-contract.js';
++import type { ReplayRun } from './release-replay.js';
++
++/** The test command's limit (ours: the baseline's tests, not a build; 15 minutes). */
++export const REPLAY_TEST_TIMEOUT_MS = 15 * 60_000;
++
++/**
++ * The test command's whole environment: no secret, no token, no proxy variable. `CI` makes common
++ * runners non-interactive.
++ */
++export const GRADER_ENV: Readonly<Record<string, string>> = {
++  PATH: '/usr/local/bin:/usr/bin:/bin',
++  HOME: '/tmp',
++  CI: '1',
++};
++
++export interface GraderDeps {
++  sandbox: Sandbox;
++  proxy: Pick<ProxySeam, 'start' | 'stop' | 'onExit'>;
++  checkout: ReplayCheckout;
++  store: Pick<ReplayStore, 'withSandboxSlot'>;
++  log: ServiceLogger;
++}
++
++export interface GradeInput {
++  /** The planned run (its `grade` literals: no model, `egress: none`). */
++  readonly run: ReplayRun;
++  /** The `runs` row the grader's sandbox is named by (no step row is made). */
++  readonly runId: string;
++  readonly repo: { readonly owner: string; readonly name: string };
++  /** The app's baseline test command (onboarding step 2), run with `sh -c`. */
++  readonly testCommand: string;
++  /** The candidate's worktree tar (hostile data: only the sandbox reads it). */
++  readonly worktree: Readable;
++}
++
++export interface GraderOptions {
++  testTimeoutMs?: number;
++  newId?: () => string;
++}
++
++/** Thrown inside the grade to end it with an outcome. */
++class Graded extends Error {
++  constructor(readonly outcome: ReplayOutcome) {
++    super(outcome);
++  }
++}
++
++/** The held-out files: what the merge commit has at each test path, and the paths it deleted. */
++export async function heldOutFiles(
++  checkout: ReplayCheckout,
++  i: { repo: GradeInput['repo']; run: ReplayRun },
++): Promise<{ add: TarEntry[]; remove: string[] }> {
++  const want = new Set(i.run.grade.addFiles);
++  const entries = await readTar(await checkout({ repo: i.repo, commit: i.run.grade.fromCommit, deny: i.run.deny }));
++  const add = entries.filter((e) => want.has(e.path) && (e.type === 'file' || e.type === 'symlink'));
++  const have = new Set(add.map((e) => e.path));
++  const remove = [...want].filter((p) => !have.has(p)).sort();
++  return { add, remove };
++}
++
++export class ReplayGrader {
++  private readonly testTimeoutMs: number;
++  private readonly newId: () => string;
++
++  constructor(
++    private readonly deps: GraderDeps,
++    opts: GraderOptions = {},
++  ) {
++    this.testTimeoutMs = opts.testTimeoutMs ?? REPLAY_TEST_TIMEOUT_MS;
++    this.newId = opts.newId ?? randomUUID;
++  }
++
++  /** Grades one replay run. Never throws: an unexpected error is `infra`. */
++  async grade(i: GradeInput): Promise<ReplayOutcome> {
++    // The planned literals are the read-only rule (inv-80): anything else is not graded.
++    if (i.run.grade.model !== null || i.run.grade.egress !== 'none') return 'infra';
++    let held: { add: TarEntry[]; remove: string[] };
++    try {
++      held = await heldOutFiles(this.deps.checkout, i);
++    } catch {
++      this.deps.log.error('replay.grade_checkout_failed', { runId: i.runId });
++      return 'infra';
++    }
++    try {
++      const slot = await this.deps.store.withSandboxSlot(() => this.inSandbox(i, held), { wait: true });
++      return slot.acquired ? slot.value : 'infra';
++    } catch {
++      this.deps.log.error('replay.grade_failed', { runId: i.runId });
++      return 'infra';
++    }
++  }
++
++  private async inSandbox(i: GradeInput, held: { add: TarEntry[]; remove: string[] }): Promise<ReplayOutcome> {
++    const d = this.deps;
++    const proxy: ProxyHandle = await d.proxy.start(closedEgressPlan(i.runId), {});
++    const lost = { yes: false, handle: null as SandboxHandle | null };
++    let gone = true;
++    try {
++      d.proxy.onExit(proxy, () => {
++        lost.yes = true;
++        if (lost.handle) d.sandbox.destroy(lost.handle).catch(() => undefined);
++      });
++      const handle = await d.sandbox.create(i.runId, this.newId(), { proxy: proxy.sandbox });
++      lost.handle = handle;
++      try {
++        return await this.steps(handle, i, held, lost);
++      } catch (err) {
++        if (err instanceof Graded) return err.outcome;
++        return 'infra';
++      } finally {
++        gone = await this.destroyConfirmed(handle);
++      }
++    } finally {
++      if (gone) await d.proxy.stop(proxy).catch(() => d.log.error('replay.grade_proxy_stop_failed', {}));
++      else d.log.error('replay.grade_proxy_kept', {});
++    }
++  }
++
++  private async steps(
++    h: SandboxHandle,
++    i: GradeInput,
++    held: { add: TarEntry[]; remove: string[] },
++    lost: { yes: boolean },
++  ): Promise<ReplayOutcome> {
++    const d = this.deps;
++    await this.put(h, i.worktree);
++    if (held.remove.length > 0) {
++      const rm = await d.sandbox.exec(h, this.req(['rm', '-rf', '--', ...held.remove], 60_000));
++      if (rm.exitCode !== 0) throw new Graded('infra');
++    }
++    // A second put into the worktree: the held-out files win over whatever the candidate wrote there.
++    if (held.add.length > 0) await this.put(h, tarFromEntries(held.add));
++    if (lost.yes) return 'infra';
++    const res = await d.sandbox.exec(h, this.req(['sh', '-c', i.testCommand], this.testTimeoutMs));
++    // A sandbox destroyed under the grade (the reaper, a lost proxy) says nothing about the code.
++    if (lost.yes) return 'infra';
++    // Output is discarded: neither stdout nor stderr is read, stored or logged.
++    if (res.timedOut) return 'failed';
++    if (res.exitCode === 0) return 'passed';
++    return res.exitCode === null ? 'infra' : 'failed';
++  }
++
++  /** A refused tar entry is the candidate's doing (`failed`); any other put error is `infra`. */
++  private async put(h: SandboxHandle, tar: Readable): Promise<void> {
++    try {
++      await this.deps.sandbox.putFiles(h, tar, STEP_DIRS.worktree);
++    } catch (err) {
++      throw new Graded(err instanceof SandboxError && err.code === 'bad-tar' ? 'failed' : 'infra');
++    }
++  }
++
++  private req(argv: string[], timeoutMs: number): ExecReq {
++    return { argv, env: { ...GRADER_ENV }, cwdRel: STEP_DIRS.worktree, timeoutMs };
++  }
++
++  /** `destroy`, then a `list` when it failed: true only when the sandbox is confirmed gone. */
++  private async destroyConfirmed(h: SandboxHandle): Promise<boolean> {
++    const d = this.deps;
++    try {
++      await d.sandbox.destroy(h);
++      return true;
++    } catch {
++      // Not confirmed yet.
++    }
++    try {
++      if (!(await d.sandbox.list(h.runId)).some((x) => x.id === h.id)) return true;
++    } catch {
++      // Unlisted: not confirmed (fail closed).
++    }
++    d.log.error('replay.grade_sandbox_quarantined', {});
++    return false;
++  }
++}
+diff --git a/core/packages/service/src/replay/index.ts b/core/packages/service/src/replay/index.ts
+new file mode 100644
+index 0000000..f52e0c4
+--- /dev/null
++++ b/core/packages/service/src/replay/index.ts
+@@ -0,0 +1,15 @@
++// The replay module (plan-v0.8 3.6, V8-10): the set, the runs, the grader and the table.
++// `proposed-contract.ts` holds what V8-0 must add to api, seams, store and context for it.
++export { buildBrief, candidateOf, isTestPath, REPLAY_CANDIDATE_ROWS, readCandidates } from './candidates.js';
++export { GRADER_ENV, heldOutFiles, REPLAY_TEST_TIMEOUT_MS, ReplayGrader } from './grader.js';
++export * from './proposed-contract.js';
++export {
++  createReplay,
++  INCUMBENT_RUNNER,
++  REPLAY_DEFAULT_SET_SIZE,
++  type ReplayDeps,
++  type ReplayExtras,
++  type ReplayModule,
++  replayDepsFromContext,
++  replayWait,
++} from './replay.js';
+diff --git a/core/packages/service/src/replay/proposed-contract.ts b/core/packages/service/src/replay/proposed-contract.ts
+new file mode 100644
+index 0000000..64de456
+--- /dev/null
++++ b/core/packages/service/src/replay/proposed-contract.ts
+@@ -0,0 +1,229 @@
++// Contract additions V8-10 (`service/src/replay/**`) needs from v0.8 wave A (V8-0), defined here
++// because the api, seams, store and context in this tree are v0.7's. Each item names where
++// plan-v0.8 §5 and §6 put it. The exact diff is in `core/.build/requests/ahead-v08-replay.md`; once
++// V8-0 lands, this file is replaced by imports and `release-replay.ts` by `@asf/release`.
++
++import type { Readable } from 'node:stream';
++import type { BuildInput, MeterMode, ModelRouteName, Run, Store } from '@asf/api';
++import { z } from 'zod';
++import type { Caller, RunStepRequest, RunStepResult } from '../context.js';
++import type { ReleaseLevel } from './proposed-ids.js';
++import type { ReplayPlan, ReplayRun, ReplayTable } from './release-replay.js';
++
++// ---- packages/api/src/states.ts ----
++
++/** plan-v0.8 §5 `states.ts` (`LEVELS`, renamed) and `ids.ts` (`WorkItemKeySchema` widened). */
++export { RELEASE_LEVELS, type ReleaseLevel, TrackerKeySchema } from './proposed-ids.js';
++
++/** plan-v0.8 §5: `RUN_TRIGGERS` gains `replay` (and the three event kinds, not used here). */
++export const REPLAY_TRIGGER = 'replay' as const;
++
++/**
++ * What a replay run's grade came to (ours; plan §6 says `passed boolean`). `infra`: a sandbox,
++ * proxy or install failure, shown apart and never counted as a fail (agents "Scoring: replay").
++ */
++export const REPLAY_OUTCOMES = ['passed', 'failed', 'infra'] as const;
++export type ReplayOutcome = (typeof REPLAY_OUTCOMES)[number];
++
++/** Why a replay set stopped before every run had a result (ours). */
++export const REPLAY_END_REASONS = ['scored', 'inputs-expired', 'set-changed', 'killed'] as const;
++export type ReplayEndReason = (typeof REPLAY_END_REASONS)[number];
++
++// ---- packages/api/src/actions.ts: `replay {runner}` ----
++
++export const ReplayInputSchema = z
++  .object({
++    runner: z.string().regex(/^[a-z][a-z0-9-]{0,31}$/),
++    /** Show this set instead of the runner's open (or a new) one. */
++    set: z
++      .string()
++      .regex(/^[0-9a-f]{64}$/)
++      .optional(),
++  })
++  .strict();
++export type ReplayInput = z.infer<typeof ReplayInputSchema>;
++
++/**
++ * The `replay` action's output. `planned`: the set is fixed and no run has a result yet; the
++ * worst-case cost is the first line a door prints. `running`: some results are in; `waiting` says
++ * why the next run has not started. `scored`: every run has a result and `table` is set. `ended`:
++ * stopped early (`ended`), with the table of what was graded. Keys only: no title, no person.
++ */
++export interface ReplayView {
++  readonly phase: 'planned' | 'running' | 'scored' | 'ended';
++  readonly setId: string;
++  readonly runner: string;
++  readonly incumbent: string;
++  readonly fixedAt: string;
++  readonly items: number;
++  readonly runs: number;
++  readonly graded: number;
++  readonly worstCaseUsd: number;
++  readonly advisory: boolean;
++  readonly tooFewItems: boolean;
++  /** Counts per exclusion reason (planner's and the service's own, e.g. `no-test-command`). */
++  readonly excluded: readonly { readonly reason: string; readonly count: number }[];
++  readonly waiting: ReplayWait | null;
++  readonly ended: Exclude<ReplayEndReason, 'scored'> | null;
++  readonly table: ReplayTable | null;
++}
++
++/** Why the next replay run has not started. */
++export type ReplayWait = 'paused' | 'live-work' | 'budget' | 'month-unknown' | 'unpriced' | 'runner-gone';
++
++// ---- packages/api/src/store.ts (V8-1) ----
++
++/**
++ * One merged item as the store reads it for a replay set (`replayCandidates`): the newest merged
++ * items of the window, with the run that merged them. `mergedFiles` is the merged change's changed
++ * paths (the service picks the test files); `private` is the item's own flag.
++ */
++export interface ReplayCandidateRow {
++  readonly key: string;
++  readonly app: string;
++  readonly agent: string;
++  readonly mergedAt: Date | null;
++  readonly private: boolean;
++  readonly cancelled: boolean;
++  /** The accepted brief the merging run read; null when there was none or it is gone. */
++  readonly briefId: string | null;
++  /** `run.app_commit` of the merging run. */
++  readonly appCommit: string | null;
++  /** The merge commit on the default branch. */
++  readonly mergeCommit: string | null;
++  readonly mergedFiles: readonly string[];
++}
++
++/** An item the service left out before planning (ours: the app has no baseline test command). */
++export interface ServiceExclusion {
++  readonly key: string;
++  readonly reason: 'no-test-command' | 'no-build-brief';
++}
++
++/** The fixed set as stored (`replay_sets`): exactly what `replaySetId` hashes, plus the plan's reads. */
++export interface StoredReplaySet {
++  readonly plan: ReplayPlan;
++  readonly serviceExcluded: readonly ServiceExclusion[];
++  readonly endedAt: Date | null;
++  readonly ended: ReplayEndReason | null;
++}
++
++/** One graded run (`replay_results`). Written only by the service's grader. */
++export interface StoredReplayResult {
++  readonly setId: string;
++  /** `ReplayRun.id`: `<set16>:<key>:<runner>:<n>`. Unique per set. */
++  readonly planRunId: string;
++  /** The `runs` row of the replay run (trigger `replay`, no work item, no brief). */
++  readonly runId: string;
++  readonly key: string;
++  readonly runner: string;
++  readonly n: 1 | 2 | 3;
++  readonly outcome: ReplayOutcome;
++  readonly usd: number;
++}
++
++/** The `runs` row of a replay run (§6: trigger `replay`, `replay_set_id`, no item and no brief). */
++export interface NewReplayRun {
++  readonly setId: string;
++  readonly planRunId: string;
++  readonly app: string;
++  readonly agent: string;
++  readonly runner: ReplayRunnerFacts;
++  readonly appCommit: string;
++}
++
++export interface ReplayStoreAdditions {
++  /** Merged items with `merged_at >= since`, newest first, at most `limit`. */
++  replayCandidates(i: { since: Date; limit: number }): Promise<ReplayCandidateRow[]>;
++  /** Stores a fixed set once (`replay_sets`, primary key `setId`); `created` false if it exists. */
++  putReplaySet(plan: ReplayPlan, serviceExcluded: readonly ServiceExclusion[]): Promise<{ created: boolean }>;
++  getReplaySet(setId: string): Promise<StoredReplaySet | null>;
++  /** Sets not ended, oldest first (normally zero or one per runner). */
++  openReplaySets(): Promise<StoredReplaySet[]>;
++  /** Ends a set once; a set already ended keeps its first reason. */
++  endReplaySet(setId: string, reason: ReplayEndReason, at: Date): Promise<void>;
++  /**
++   * Creates the replay run's `runs` row, state `running`, `work_item_id` and `brief_id` NULL (the
++   * migration's CHECK allows NULL only with trigger `replay`), unique on (set, plan run ID): a
++   * second call for the same plan run returns `null`.
++   */
++  createReplayRun(r: NewReplayRun): Promise<{ runId: string } | null>;
++  /** The replay runs rows of a set: plan run ID, `runs.id` and state. */
++  replayRunsOf(setId: string): Promise<{ planRunId: string; runId: string; state: Run['state'] }[]>;
++  /** Ends a replay run's row (`done` or `failed`, never `waiting`: there is no pull request). */
++  endReplayRun(runId: string, state: 'done' | 'failed'): Promise<void>;
++  /** Adds a result once (unique on set and plan run ID): `added` false on a repeat. */
++  putReplayResult(r: StoredReplayResult): Promise<{ added: boolean }>;
++  replayResults(setId: string): Promise<StoredReplayResult[]>;
++}
++
++/** What replay reads and writes of the store: v0.7's methods it uses, and §6's additions. */
++export type ReplayStore = Pick<Store, 'listRuns' | 'getBrief' | 'spendOf' | 'withSandboxSlot'> & ReplayStoreAdditions;
++
++// ---- packages/spec (V8-2): `runners.next` ----
++
++/**
++ * A registered runner as the applied config resolves it: the incumbent is `default`, a candidate
++ * `next` (plan §4 `runners.next`). Route, tier and model are fixed per run as v0.7 fixes them.
++ */
++export interface ReplayRunnerFacts {
++  readonly name: string;
++  readonly route: ModelRouteName;
++  readonly modelTier: string;
++  readonly modelId: string;
++  readonly harness: { readonly type: string; readonly version: string };
++  /** The meter mode a run of it would get (`DeployConfig.meter.usage[provider]`, v0.7). */
++  readonly meterMode: MeterMode;
++  /** `limits.maxBudgetUsd` under `ceilings.maxBudgetUsd` (the replay's worst case per run). */
++  readonly maxBudgetUsd: number;
++  /** The run's wall clock (`timeoutMinutes`). */
++  readonly timeoutMs: number;
++}
++
++// ---- service/src/context.ts: `RunStepRequest` gains the replay form ----
++
++/**
++ * The replay form of `RunStepRequest` (plan §5 last line). No work item, no publish, no `raise`, no
++ * branch: `replay` is the planned `ReplayRun`, whose literals say so. The executor (V8-9, `run/**`)
++ * must, for this form: read the run row named by `runId` (trigger `replay`), check
++ * `checkReplayRun` again, mint a run token whose MCP tools exclude `raise`, check out
++ * `replay.start.appCommit` minus `replay.deny` and the applied `dataBoundaries.deny`, and return the
++ * worktree; it never calls `holdLive`, the publisher's `publishStep` or the forge.
++ */
++export interface ReplayStepRequest extends Omit<RunStepRequest, 'workItemId' | 'input' | 'kitFiles' | 'writeScope'> {
++  readonly workItemId: null;
++  readonly runId: string;
++  readonly kind: 'build';
++  readonly input: BuildInput;
++  readonly replay: ReplayRun;
++}
++
++/** `StepExecutor.runStep` taking the replay form (V8-0 widens `RunStepRequest` to the union). */
++export interface ReplayExecutor {
++  runStep(i: ReplayStepRequest): Promise<RunStepResult>;
++}
++
++// ---- V8-8 people ----
++
++/** The caller's level, read now from host teams; null for a non-member or a forge error (inv-78). */
++export interface ReplayPeople {
++  levelOf(caller: Caller): Promise<ReleaseLevel | null>;
++}
++
++// ---- what wiring (V8-14) hands the replay module ----
++
++/** The pack's fixed build sentence for a run of `agent` (the locked pack's `stdin.build`). */
++export type ReplayStdin = (agent: string) => Promise<string>;
++
++/** The app's repo and its baseline test command (onboarding step 2, merged by a person); null: none. */
++export interface ReplayAppFacts {
++  readonly repo: { readonly owner: string; readonly name: string };
++  readonly testCommand: string | null;
++}
++
++/** The checkout reader (`Publisher.checkout`): a read of the mirror, never a forge write. */
++export type ReplayCheckout = (i: {
++  repo: { owner: string; name: string };
++  commit: string;
++  deny: readonly string[];
++}) => Promise<Readable>;
+diff --git a/core/packages/service/src/replay/proposed-ids.ts b/core/packages/service/src/replay/proposed-ids.ts
+new file mode 100644
+index 0000000..192cbee
+--- /dev/null
++++ b/core/packages/service/src/replay/proposed-ids.ts
+@@ -0,0 +1,14 @@
++// The two api names `release-replay.ts` needs (plan-v0.8 §5 `states.ts` and `ids.ts`), apart from
++// `proposed-contract.ts` so the vendored module imports nothing that imports it back. Part of the
++// proposed contract (`core/.build/requests/ahead-v08-replay.md` items 1 and 2).
++import { z } from 'zod';
++
++/**
++ * plan-v0.8 §5 `states.ts` `LEVELS`, renamed (`export.ts` already exports `LEVELS`; see
++ * `ahead-v0.8-merge.md` collision 2). A person's level from host teams; null is a non-member.
++ */
++export const RELEASE_LEVELS = ['ship', 'build', 'propose'] as const;
++export type ReleaseLevel = (typeof RELEASE_LEVELS)[number];
++
++/** plan-v0.8 3.2: `WorkItemKeySchema` widened to `<keyPrefix>-<n>`; `ASF-n` still parses. */
++export const TrackerKeySchema = z.string().regex(/^[A-Z][A-Z0-9]{1,9}-[1-9][0-9]{0,9}$/);
+diff --git a/core/packages/service/src/replay/release-replay.ts b/core/packages/service/src/replay/release-replay.ts
+new file mode 100644
+index 0000000..6410b57
+--- /dev/null
++++ b/core/packages/service/src/replay/release-replay.ts
+@@ -0,0 +1,520 @@
++// VENDORED: a copy of `packages/release/src/replay.ts` at v08-wave-a b33e1d1 (git blob 36358adf),
++// changed only in its one import line. `@asf/release` is not a dependency of the service in this
++// tree; V8-0 adds it (ahead-v08-release.md §1), and then this file is deleted and the replay module
++// imports the same names from `@asf/release`. Do not edit it here.
++//
++// `replay --runner <name>` planning and scoring as pure functions (plan-v0.8 3.6; agents "Scoring:
++// replay"; cost "Benchmarks"). V8-10 (`service/src/replay/**`) reads the run log into
++// `ReplayCandidate`s, stores the plan's set, hands each run to `StepExecutor` after
++// `checkReplayRun`, and feeds the grader's results to `scoreReplay`. Rules:
++// - The set is fixed first: the newest merged items of 30 days with an accepted brief and merged
++//   test files; private and cancelled items left out. Same inputs give the same plan and set ID.
++// - Read-only by type: every run has no work item, no publish, no `raise`, no branch; the grader
++//   has no model and `egress: none`. A run that says otherwise is refused (inv-80).
++// - Inputs that expired (the brief's retention ended or its stored body is gone) or changed (the
++//   stored body no longer hashes to the accepted snapshot) are refused, at planning and again just
++//   before each run starts.
++// - At most 200 runs per set (items × 3 × 2 runners); a bigger request is refused, not trimmed.
++// - Replays wait behind live work and queue at 80% of the monthly budget.
++
++import { createHash } from 'node:crypto';
++import {
++  AppNameSchema,
++  canonicalJson,
++  forbiddenClass,
++  hasHiddenPathCodePoint,
++  matchAny,
++  pathSegments,
++  Sha256HexSchema,
++  ShaSchema,
++  TimestampSchema,
++  UuidSchema,
++} from '@asf/api';
++import { z } from 'zod';
++import { type ReleaseLevel as Level, TrackerKeySchema } from './proposed-ids.js';
++
++export const REPLAY_WINDOW_DAYS = 30;
++export const REPLAY_REPEATS = 3;
++export const REPLAY_MAX_RUNS = 200;
++/** Under ten compared items the table is advisory; under five, keep the pin (agents). */
++export const REPLAY_ADVISORY_BELOW = 10;
++export const REPLAY_KEEP_PIN_BELOW = 5;
++/** Cost: from 80% of the monthly budget replay runs queue. */
++export const REPLAY_BUDGET_QUEUE_AT = 0.8;
++
++const DAY_MS = 86_400_000;
++export const RunnerNameSchema = z.string().regex(/^[a-z][a-z0-9-]{0,31}$/);
++
++/** One merged item as the run log holds it. */
++export interface ReplayCandidate {
++  readonly key: string;
++  readonly app: string;
++  readonly agent: 'implementer' | 'sre';
++  readonly mergedAt: Date | null;
++  readonly private: boolean;
++  readonly cancelled: boolean;
++  readonly brief: {
++    readonly id: string;
++    readonly status: string;
++    /** The snapshot hash `accept` named. */
++    readonly acceptedSha256: string;
++    /** The hash of the body as stored now; null when the body is gone. */
++    readonly storedSha256: string | null;
++    readonly expiresAt: Date;
++  } | null;
++  /** `factory.app_commit` the original run started from. */
++  readonly appCommit: string | null;
++  /** The merge commit that holds the merged test files. */
++  readonly mergeCommit: string | null;
++  readonly mergedTestFiles: readonly string[];
++}
++
++export interface ReplayRequest {
++  readonly runner: string;
++  readonly incumbent: string;
++  /** Registered runners and their per-run dollar limit. */
++  readonly runners: Readonly<Record<string, { readonly maxBudgetUsd: number }>>;
++  /** The caller's level, read now; replay needs Ship. */
++  readonly callerLevel: Level | null;
++  /** Items wanted (defaults per size: 10, 20, 30). */
++  readonly setSize: number;
++  /** Apps in scope; null for every app the caller may read. */
++  readonly apps: readonly string[] | null;
++  /** `dataBoundaries.deny`. */
++  readonly deny: readonly string[];
++  readonly candidates: readonly ReplayCandidate[];
++  readonly now: Date;
++}
++
++export const EXCLUSION_REASONS = [
++  'malformed',
++  'duplicate-key',
++  'other-app',
++  'private',
++  'cancelled',
++  'not-merged',
++  'outside-window',
++  'no-accepted-brief',
++  'inputs-expired',
++  'brief-changed',
++  'no-merged-tests',
++  'test-in-denied-path',
++  'unsafe-test-path',
++  'over-set-size',
++] as const;
++export type ExclusionReason = (typeof EXCLUSION_REASONS)[number];
++
++export type PlanRefusal =
++  | 'caller-not-ship'
++  | 'bad-runner-name'
++  | 'unknown-runner'
++  | 'same-runner'
++  | 'bad-runner-limit'
++  | 'bad-set-size'
++  | 'set-too-large'
++  | 'no-items'
++  | 'clock-invalid';
++
++export const ReplayItemSchema = z
++  .object({
++    key: TrackerKeySchema,
++    app: AppNameSchema,
++    agent: z.enum(['implementer', 'sre']),
++    briefId: UuidSchema,
++    briefSha256: Sha256HexSchema,
++    appCommit: ShaSchema,
++    mergeCommit: ShaSchema,
++    testFiles: z.array(z.string().min(1)).min(1),
++    inputsExpireAt: TimestampSchema,
++  })
++  .strict();
++export type ReplayItem = z.infer<typeof ReplayItemSchema>;
++
++/** One replay run. The literals are the read-only rule: a run that differs is not a replay run. */
++export const ReplayRunSchema = z
++  .object({
++    id: z.string().regex(/^[0-9a-f]{16}:[A-Z][A-Z0-9]{1,9}-[1-9][0-9]{0,9}:[a-z][a-z0-9-]{0,31}:[123]$/),
++    setId: Sha256HexSchema,
++    trigger: z.literal('replay'),
++    key: TrackerKeySchema,
++    app: AppNameSchema,
++    agent: z.enum(['implementer', 'sre']),
++    runner: RunnerNameSchema,
++    n: z.union([z.literal(1), z.literal(2), z.literal(3)]),
++    workItem: z.null(),
++    publish: z.literal(false),
++    raise: z.literal(false),
++    branch: z.null(),
++    start: z.object({ briefId: UuidSchema, briefSha256: Sha256HexSchema, appCommit: ShaSchema }).strict(),
++    deny: z.array(z.string()),
++    maxBudgetUsd: z.number().positive(),
++    grade: z
++      .object({
++        model: z.null(),
++        egress: z.literal('none'),
++        fromCommit: ShaSchema,
++        addFiles: z.array(z.string().min(1)).min(1),
++      })
++      .strict(),
++    inputsExpireAt: TimestampSchema,
++  })
++  .strict();
++export type ReplayRun = z.infer<typeof ReplayRunSchema>;
++
++export interface ReplayPlan extends ReplaySet {
++  readonly setId: string;
++  readonly runs: readonly ReplayRun[];
++  /** Printed first: every run at its runner's dollar limit. */
++  readonly worstCaseUsd: number;
++  /** The earliest expiry among the set's inputs; past it, the set's remaining runs are refused. */
++  readonly expiresAt: string;
++  readonly advisory: boolean;
++  readonly tooFewItems: boolean;
++  readonly excluded: readonly { readonly key: string; readonly reason: ExclusionReason }[];
++}
++
++export type PlanResult =
++  | { readonly ok: true; readonly plan: ReplayPlan }
++  | { readonly ok: false; readonly refused: readonly PlanRefusal[] };
++
++const sha256 = (s: string): string => createHash('sha256').update(s, 'utf8').digest('hex');
++const cents = (usd: number): number => Math.round(usd * 100);
++
++function exclusion(c: ReplayCandidate, req: ReplayRequest): ExclusionReason | null {
++  if (
++    !TrackerKeySchema.safeParse(c.key).success ||
++    !AppNameSchema.safeParse(c.app).success ||
++    (c.agent !== 'implementer' && c.agent !== 'sre')
++  )
++    return 'malformed';
++  if (req.apps !== null && !req.apps.includes(c.app)) return 'other-app';
++  if (c.private) return 'private';
++  if (c.cancelled) return 'cancelled';
++  if (!c.mergedAt || Number.isNaN(c.mergedAt.getTime())) return 'not-merged';
++  const age = req.now.getTime() - c.mergedAt.getTime();
++  if (age < 0 || age > REPLAY_WINDOW_DAYS * DAY_MS) return 'outside-window';
++  const b = c.brief;
++  if (b === null || b.status !== 'accepted' || !UuidSchema.safeParse(b.id).success) return 'no-accepted-brief';
++  if (!Sha256HexSchema.safeParse(b.acceptedSha256).success) return 'malformed';
++  if (b.storedSha256 === null || Number.isNaN(b.expiresAt.getTime()) || b.expiresAt <= req.now) return 'inputs-expired';
++  if (b.storedSha256 !== b.acceptedSha256) return 'brief-changed';
++  if (!c.appCommit || !c.mergeCommit) return 'inputs-expired';
++  if (!ShaSchema.safeParse(c.appCommit).success || !ShaSchema.safeParse(c.mergeCommit).success) return 'malformed';
++  if (c.mergedTestFiles.length === 0) return 'no-merged-tests';
++  for (const p of c.mergedTestFiles) {
++    if (!pathSegments(p) || hasHiddenPathCodePoint(p)) return 'unsafe-test-path';
++    if (matchAny(req.deny, p)) return 'test-in-denied-path';
++    if (forbiddenClass(p, []) !== null) return 'unsafe-test-path';
++  }
++  return null;
++}
++
++/** Fixes the replay set and its runs. Deterministic: candidate order does not matter. */
++export function planReplay(req: ReplayRequest): PlanResult {
++  const refused: PlanRefusal[] = [];
++  if (!(req.now instanceof Date) || Number.isNaN(req.now.getTime())) return { ok: false, refused: ['clock-invalid'] };
++  if (req.callerLevel !== 'ship') refused.push('caller-not-ship');
++  if (!RunnerNameSchema.safeParse(req.runner).success || !RunnerNameSchema.safeParse(req.incumbent).success)
++    refused.push('bad-runner-name');
++  else if (req.runner === req.incumbent) refused.push('same-runner');
++  const limits = [req.runner, req.incumbent].map((r) => (Object.hasOwn(req.runners, r) ? req.runners[r] : undefined));
++  if (limits.some((l) => l === undefined)) refused.push('unknown-runner');
++  else if (limits.some((l) => !(Number.isFinite(l?.maxBudgetUsd) && (l?.maxBudgetUsd ?? 0) > 0)))
++    refused.push('bad-runner-limit');
++  if (!Number.isSafeInteger(req.setSize) || req.setSize < 1) refused.push('bad-set-size');
++  else if (req.setSize * REPLAY_REPEATS * 2 > REPLAY_MAX_RUNS) refused.push('set-too-large');
++  if (refused.length > 0) return { ok: false, refused: [...new Set(refused)].sort() };
++
++  const excluded: { key: string; reason: ExclusionReason }[] = [];
++  const byKey = new Map<string, ReplayCandidate[]>();
++  for (const c of req.candidates) byKey.set(c.key, [...(byKey.get(c.key) ?? []), c]);
++  const eligible: ReplayCandidate[] = [];
++  for (const [key, rows] of byKey) {
++    if (rows.length > 1) {
++      excluded.push({ key, reason: 'duplicate-key' });
++      continue;
++    }
++    const c = rows[0] as ReplayCandidate;
++    const why = exclusion(c, req);
++    if (why) excluded.push({ key, reason: why });
++    else eligible.push(c);
++  }
++  eligible.sort(
++    (a, b) =>
++      (b.mergedAt as Date).getTime() - (a.mergedAt as Date).getTime() || (a.key < b.key ? -1 : a.key > b.key ? 1 : 0),
++  );
++  for (const c of eligible.slice(req.setSize)) excluded.push({ key: c.key, reason: 'over-set-size' });
++  const chosen = eligible.slice(0, req.setSize);
++  if (chosen.length === 0) return { ok: false, refused: ['no-items'] };
++
++  const items: ReplayItem[] = chosen.map((c) =>
++    ReplayItemSchema.parse({
++      key: c.key,
++      app: c.app,
++      agent: c.agent,
++      briefId: c.brief?.id,
++      briefSha256: c.brief?.acceptedSha256,
++      appCommit: c.appCommit,
++      mergeCommit: c.mergeCommit,
++      testFiles: [...new Set(c.mergedTestFiles)].sort(),
++      inputsExpireAt: c.brief?.expiresAt.toISOString(),
++    }),
++  );
++  const fixedAt = req.now.toISOString();
++  const limitsUsd = {
++    [req.incumbent]: (req.runners[req.incumbent] as { maxBudgetUsd: number }).maxBudgetUsd,
++    [req.runner]: (req.runners[req.runner] as { maxBudgetUsd: number }).maxBudgetUsd,
++  };
++  const fixed: ReplaySet = {
++    runner: req.runner,
++    incumbent: req.incumbent,
++    fixedAt,
++    deny: [...req.deny],
++    limitsUsd,
++    items,
++  };
++  const setId = replaySetId(fixed);
++  const runs = deriveRuns(fixed, setId);
++  const worstCents = runs.reduce((a, r) => a + cents(r.maxBudgetUsd), 0);
++  const expiresAt = items.map((i) => i.inputsExpireAt).sort((a, b) => Date.parse(a) - Date.parse(b))[0] as string;
++  excluded.sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
++  return {
++    ok: true,
++    plan: {
++      ...fixed,
++      setId,
++      runs,
++      worstCaseUsd: worstCents / 100,
++      expiresAt,
++      advisory: items.length < REPLAY_ADVISORY_BELOW,
++      tooFewItems: items.length < REPLAY_KEEP_PIN_BELOW,
++      excluded,
++    },
++  };
++}
++
++/** What fixes a set: everything its runs are derived from. */
++export interface ReplaySet {
++  readonly runner: string;
++  readonly incumbent: string;
++  readonly fixedAt: string;
++  readonly deny: readonly string[];
++  readonly limitsUsd: Readonly<Record<string, number>>;
++  readonly items: readonly ReplayItem[];
++}
++
++/** The set ID: SHA-256 of the canonical set. A plan whose set was edited no longer matches it. */
++export function replaySetId(s: ReplaySet): string {
++  const { runner, incumbent, fixedAt, deny, limitsUsd, items } = s;
++  return sha256(canonicalJson({ runner, incumbent, fixedAt, deny, limitsUsd, items }));
++}
++
++/** The runs of a stored plan whose set ID matches, or null when the set does not hash or derive. */
++function safeDeriveRuns(plan: ReplayPlan): ReplayRun[] | null {
++  try {
++    if (replaySetId(plan) !== plan.setId) return null;
++    return deriveRuns(plan, plan.setId);
++  } catch {
++    return null;
++  }
++}
++
++/** Every run of a set, in a fixed order: item, repeat, then incumbent before candidate. */
++function deriveRuns(s: ReplaySet, setId: string): ReplayRun[] {
++  const runs: ReplayRun[] = [];
++  for (const item of s.items) {
++    for (const n of [1, 2, 3] as const) {
++      for (const runner of [s.incumbent, s.runner]) {
++        runs.push(
++          ReplayRunSchema.parse({
++            id: `${setId.slice(0, 16)}:${item.key}:${runner}:${n}`,
++            setId,
++            trigger: 'replay',
++            key: item.key,
++            app: item.app,
++            agent: item.agent,
++            runner,
++            n,
++            workItem: null,
++            publish: false,
++            raise: false,
++            branch: null,
++            start: { briefId: item.briefId, briefSha256: item.briefSha256, appCommit: item.appCommit },
++            deny: [...s.deny],
++            maxBudgetUsd: s.limitsUsd[runner],
++            grade: { model: null, egress: 'none', fromCommit: item.mergeCommit, addFiles: item.testFiles },
++            inputsExpireAt: item.inputsExpireAt,
++          }),
++        );
++      }
++    }
++  }
++  return runs;
++}
++
++export type RunCheck =
++  | { readonly ok: true; readonly run: ReplayRun }
++  | { readonly ok: false; readonly refused: 'not-read-only' | 'set-changed' | 'not-in-set' | 'inputs-expired' };
++
++/**
++ * The last check before a replay run starts. The run must be read-only by schema, belong to an
++ * unedited set exactly as planned, and its inputs must not have expired since the set was fixed.
++ */
++export function checkReplayRun(plan: ReplayPlan, run: unknown, now: Date): RunCheck {
++  const parsed = ReplayRunSchema.safeParse(run);
++  if (!parsed.success) return { ok: false, refused: 'not-read-only' };
++  if (replaySetId(plan) !== plan.setId || parsed.data.setId !== plan.setId)
++    return { ok: false, refused: 'set-changed' };
++  // Compare against runs derived from the hashed set, not the plan's stored list, which could be edited.
++  const derived = safeDeriveRuns(plan);
++  if (!derived) return { ok: false, refused: 'set-changed' };
++  const planned = derived.find((r) => r.id === parsed.data.id);
++  if (!planned || canonicalJson(planned) !== canonicalJson(parsed.data)) return { ok: false, refused: 'not-in-set' };
++  if (Number.isNaN(now.getTime()) || now.getTime() >= Date.parse(parsed.data.inputsExpireAt))
++    return { ok: false, refused: 'inputs-expired' };
++  return { ok: true, run: parsed.data };
++}
++
++/** Replays wait behind live work and queue from 80% of the monthly budget; unknown spend queues. */
++export function replayMayStart(input: {
++  readonly liveWaiting: number;
++  readonly budgetUsedFraction: number | null;
++}): { readonly start: true } | { readonly start: false; readonly reason: 'live-work' | 'budget' | 'budget-unknown' } {
++  if (!Number.isSafeInteger(input.liveWaiting) || input.liveWaiting !== 0) return { start: false, reason: 'live-work' };
++  const f = input.budgetUsedFraction;
++  if (f === null || !Number.isFinite(f) || f < 0) return { start: false, reason: 'budget-unknown' };
++  if (f >= REPLAY_BUDGET_QUEUE_AT) return { start: false, reason: 'budget' };
++  return { start: true };
++}
++
++/** A grader result for one run. Only the service's grader writes these (agents invariant 4). */
++export interface ReplayResult {
++  readonly runId: string;
++  readonly source: 'grader';
++  /** `infra`: a sandbox or install failure, shown apart and never counted as a fail. */
++  readonly outcome: 'passed' | 'failed' | 'infra';
++  readonly usd: number;
++}
++
++export interface RunnerColumn {
++  readonly itemsPassed3of3: number;
++  /** Mean dollars per run over items passed 3 of 3. */
++  readonly usdPerPassedRun: number | null;
++  readonly usdOnFailedItems: number;
++  /** The highest single-run cost on a passed item: it sizes `maxBudgetUsd` (cost). */
++  readonly highestPassedRunUsd: number | null;
++  readonly infraFailures: number;
++}
++
++export interface ReplayTable {
++  readonly setId: string;
++  readonly runner: string;
++  readonly incumbent: string;
++  readonly itemsCompared: number;
++  readonly columns: Readonly<Record<string, RunnerColumn>>;
++  /** Items the incumbent passed 3 of 3 and the candidate did not; a person reads each. */
++  readonly regressions: readonly string[];
++  /** Items left out of the comparison: a missing result or an infra failure on either side. */
++  readonly incomplete: readonly string[];
++  readonly worstCaseUsd: number;
++  readonly advisory: boolean;
++  /** "No regressions in N items still allows about 1 in M" (95% bound). */
++  readonly bound: string;
++  /** Our default rule; a person promotes by merging, never this function. */
++  readonly recommendation: 'promote' | 'keep' | 'read-regressions';
++}
++
++export type ScoreResult =
++  | { readonly ok: true; readonly table: ReplayTable }
++  | {
++      readonly ok: false;
++      readonly refused: 'not-graded-by-service' | 'unknown-run' | 'duplicate-result' | 'bad-result' | 'set-changed';
++    };
++
++export function scoreReplay(plan: ReplayPlan, results: readonly ReplayResult[]): ScoreResult {
++  if (replaySetId(plan) !== plan.setId) return { ok: false, refused: 'set-changed' };
++  const derived = safeDeriveRuns(plan);
++  if (!derived) return { ok: false, refused: 'set-changed' };
++  const runs = new Map(derived.map((r) => [r.id, r]));
++  const got = new Map<string, ReplayResult>();
++  for (const r of results) {
++    if (r.source !== 'grader') return { ok: false, refused: 'not-graded-by-service' };
++    if (!runs.has(r.runId)) return { ok: false, refused: 'unknown-run' };
++    if (got.has(r.runId)) return { ok: false, refused: 'duplicate-result' };
++    if (!['passed', 'failed', 'infra'].includes(r.outcome) || !Number.isFinite(r.usd) || r.usd < 0)
++      return { ok: false, refused: 'bad-result' };
++    got.set(r.runId, r);
++  }
++
++  const runners = [plan.incumbent, plan.runner];
++  const outcomes = (key: string, runner: string) =>
++    derived.filter((r) => r.key === key && r.runner === runner).map((r) => got.get(r.id));
++  const infra: Record<string, number> = Object.fromEntries(runners.map((r) => [r, 0]));
++  for (const r of got.values()) {
++    if (r.outcome !== 'infra') continue;
++    const rn = (runs.get(r.runId) as ReplayRun).runner;
++    infra[rn] = (infra[rn] ?? 0) + 1;
++  }
++
++  const incomplete: string[] = [];
++  const compared: string[] = [];
++  for (const item of plan.items) {
++    const all = runners.flatMap((rn) => outcomes(item.key, rn));
++    if (all.some((r) => r === undefined || r.outcome === 'infra')) incomplete.push(item.key);
++    else compared.push(item.key);
++  }
++
++  const passedAll = (key: string, runner: string) => outcomes(key, runner).every((r) => r?.outcome === 'passed');
++  const columns: Record<string, RunnerColumn> = {};
++  for (const rn of runners) {
++    const passed = compared.filter((k) => passedAll(k, rn));
++    const passedRuns = passed.flatMap((k) => outcomes(k, rn)) as ReplayResult[];
++    const failedRuns = compared.filter((k) => !passedAll(k, rn)).flatMap((k) => outcomes(k, rn)) as ReplayResult[];
++    const passedCents = passedRuns.map((r) => cents(r.usd));
++    columns[rn] = {
++      itemsPassed3of3: passed.length,
++      usdPerPassedRun:
++        passedCents.length === 0 ? null : Math.round(passedCents.reduce((a, b) => a + b, 0) / passedCents.length) / 100,
++      usdOnFailedItems: failedRuns.reduce((a, r) => a + cents(r.usd), 0) / 100,
++      highestPassedRunUsd: passedCents.length === 0 ? null : Math.max(...passedCents) / 100,
++      infraFailures: infra[rn] ?? 0,
++    };
++  }
++  const regressions = compared.filter((k) => passedAll(k, plan.incumbent) && !passedAll(k, plan.runner)).sort();
++  const inc = columns[plan.incumbent] as RunnerColumn;
++  const cand = columns[plan.runner] as RunnerColumn;
++
++  let recommendation: ReplayTable['recommendation'] = 'keep';
++  if (compared.length < REPLAY_KEEP_PIN_BELOW) recommendation = 'keep';
++  else if (regressions.length > 0) recommendation = 'read-regressions';
++  else if (cand.itemsPassed3of3 >= inc.itemsPassed3of3 + 3) recommendation = 'promote';
++  else if (
++    Math.abs(cand.itemsPassed3of3 - inc.itemsPassed3of3) <= 2 &&
++    cand.usdPerPassedRun !== null &&
++    inc.usdPerPassedRun !== null &&
++    cand.usdPerPassedRun < inc.usdPerPassedRun
++  )
++    recommendation = 'promote';
++
++  const n = compared.length;
++  const bound =
++    n === 0
++      ? 'No items compared'
++      : `No regressions in ${n} items still allows about 1 in ${Math.max(1, Math.round(1 / (1 - 0.05 ** (1 / n))))}`;
++  return {
++    ok: true,
++    table: {
++      setId: plan.setId,
++      runner: plan.runner,
++      incumbent: plan.incumbent,
++      itemsCompared: n,
++      columns,
++      regressions,
++      incomplete: incomplete.sort(),
++      worstCaseUsd: derived.reduce((a, r) => a + cents(r.maxBudgetUsd), 0) / 100,
++      advisory: n < REPLAY_ADVISORY_BELOW,
++      bound,
++      recommendation,
++    },
++  };
++}
+diff --git a/core/packages/service/src/replay/replay.test.ts b/core/packages/service/src/replay/replay.test.ts
+new file mode 100644
+index 0000000..b4c4482
+--- /dev/null
++++ b/core/packages/service/src/replay/replay.test.ts
+@@ -0,0 +1,440 @@
++// V8-10 acceptance: inv-80 (a replay publishes nothing, has no `raise`, waits behind live work and
++// is graded only by the service with held-out tests; a set over 200 runs is refused) and "the 80%
++// rule queues it" (v0.7's real budget: a replay run is a `background` start).
++import { ApiError } from '@asf/api';
++import { FakeForge } from '@asf/seams/fakes';
++import { describe, expect, it } from 'vitest';
++import type { ServiceContext } from '../context.js';
++import { createReplay, replayDepsFromContext, replayWait } from './replay.js';
++import { APP_COMMIT, drain, HELD_OUT, mergeCommitOf, replayWorld, SECRET, SHIP, spendMonth } from './testing/world.js';
++
++describe('the set (inv-80)', () => {
++  it('a Ship caller fixes one set; the worst-case cost is in the first view; nothing runs yet', async () => {
++    const w = await replayWorld();
++    w.addItems(3);
++    const v = await w.replay.invoke({ runner: 'next' }, SHIP);
++    expect(v).toMatchObject({ phase: 'planned', items: 3, runs: 18, graded: 0, runner: 'next', incumbent: 'default' });
++    // 9 runs at $6 (default) + 9 at $4 (next).
++    expect(v.worstCaseUsd).toBe(90);
++    expect(v.table).toBeNull();
++    expect(w.steps.requests).toHaveLength(0);
++    // Asking again shows the same open set.
++    expect((await w.replay.invoke({ runner: 'next' }, SHIP)).setId).toBe(v.setId);
++  });
++
++  it('a set over 200 runs is refused, not trimmed, and nothing is stored', async () => {
++    const w = await replayWorld();
++    w.addItems(40);
++    w.setSize.value = 34; // 34 × 3 × 2 = 204
++    const err = await w.replay.invoke({ runner: 'next' }, SHIP).catch((e: unknown) => e);
++    expect(err).toBeInstanceOf(ApiError);
++    expect((err as ApiError).rule).toContain('set-too-large');
++    expect(w.store.sets.size).toBe(0);
++    w.setSize.value = 33; // 198 runs: the largest set
++    expect((await w.replay.invoke({ runner: 'next' }, SHIP)).runs).toBe(198);
++  });
++
++  it.each([
++    ['build', 'forbidden'],
++    ['propose', 'forbidden'],
++    [null, 'forbidden'],
++    ['throws', 'forbidden'],
++  ] as const)('a %s caller is refused (%s)', async (level, code) => {
++    const w = await replayWorld();
++    w.addItems(2);
++    w.level.value = level;
++    await expect(w.replay.invoke({ runner: 'next' }, SHIP)).rejects.toMatchObject({ code, rule: 'level' });
++    expect(w.store.sets.size).toBe(0);
++  });
++
++  it('refuses an unknown runner, the incumbent itself, and a second open set', async () => {
++    const w = await replayWorld();
++    w.addItems(2);
++    await expect(w.replay.invoke({ runner: 'other' }, SHIP)).rejects.toMatchObject({ rule: 'unknown-runner' });
++    await expect(w.replay.invoke({ runner: 'default' }, SHIP)).rejects.toMatchObject({ rule: 'same-runner' });
++    w.runners.other = { ...w.runners.next, name: 'other' } as (typeof w.runners)['next'];
++    await w.replay.invoke({ runner: 'next' }, SHIP);
++    await expect(w.replay.invoke({ runner: 'other' }, SHIP)).rejects.toMatchObject({ rule: 'replay-open' });
++  });
++
++  it('an app with no baseline test command leaves its items out (counted, never run)', async () => {
++    const w = await replayWorld({ testCommand: null });
++    w.addItems(2);
++    await expect(w.replay.invoke({ runner: 'next' }, SHIP)).rejects.toMatchObject({ rule: 'no-items' });
++  });
++
++  it('private, cancelled and test-less items are left out and counted by reason', async () => {
++    const w = await replayWorld();
++    w.addItems(5);
++    const rows = w.store.candidates;
++    const at = (i: number) => {
++      const r = rows[i];
++      if (!r) throw new Error('fixture');
++      return r;
++    };
++    rows[0] = { ...at(0), private: true };
++    rows[1] = { ...at(1), cancelled: true };
++    rows[2] = { ...at(2), mergedFiles: ['src/add.sh'] };
++    const v = await w.replay.invoke({ runner: 'next' }, SHIP);
++    expect(v.items).toBe(2);
++    expect(v.excluded).toEqual([
++      { reason: 'cancelled', count: 1 },
++      { reason: 'no-merged-tests', count: 1 },
++      { reason: 'private', count: 1 },
++    ]);
++  });
++});
++
++describe('the runs publish nothing and have no raise (inv-80)', () => {
++  it('each run goes to the executor in the replay form: no item, no publish, no raise, no branch', async () => {
++    const w = await replayWorld();
++    const [brief] = w.addItems(1);
++    await w.replay.invoke({ runner: 'next' }, SHIP);
++    await drain(w);
++    expect(w.steps.requests).toHaveLength(6);
++    for (const r of w.steps.requests) {
++      expect(r.workItemId).toBeNull();
++      expect(r.replay).toMatchObject({ trigger: 'replay', workItem: null, publish: false, raise: false, branch: null });
++      expect(r.replay.grade).toMatchObject({ model: null, egress: 'none' });
++      expect(r.checkout).toEqual({ repo: { owner: 'acme', name: 'shop' }, commit: APP_COMMIT });
++      expect(r.replay.deny).toEqual(['.env*']);
++      expect(r.input).toEqual({
++        kind: 'build',
++        key: 'ASF-1',
++        app: 'shop',
++        brief: { title: brief?.body.title, intent: brief?.body.intent, acceptance: brief?.body.acceptance },
++      });
++      // The held-out test is in no step input.
++      expect(JSON.stringify(r)).not.toContain(HELD_OUT.trim());
++    }
++    // Three per runner, the incumbent first in each pair.
++    expect(w.steps.requests.map((r) => `${r.replay.runner}:${r.replay.n}`)).toEqual([
++      'default:1',
++      'next:1',
++      'default:2',
++      'next:2',
++      'default:3',
++      'next:3',
++    ]);
++  });
++
++  it('touches no forge, no tracker, no publish, no holdLive and no raises of the context', async () => {
++    const w = await replayWorld();
++    w.addItems(1);
++    const forge = new FakeForge();
++    const touched: string[] = [];
++    const deny = (name: string) =>
++      new Proxy(
++        {},
++        {
++          get(_t, p) {
++            touched.push(`${name}.${String(p)}`);
++            throw new Error(`replay touched ${name}.${String(p)}`);
++          },
++        },
++      );
++    const ctx = {
++      sandbox: w.sandbox,
++      proxy: w.proxy,
++      publisher: {
++        checkout: w.deps.checkout,
++        get publishStep() {
++          touched.push('publisher.publishStep');
++          throw new Error('publishStep');
++        },
++      },
++      budget: w.budget.budget,
++      control: { paused: async () => false },
++      clock: { now: () => w.budget.clock.now(), sleep: async () => {} },
++      log: w.log,
++      forge: deny('forge'),
++      tracker: deny('tracker'),
++      raises: deny('raises'),
++      steps: deny('steps'),
++    } as unknown as ServiceContext;
++    const deps = replayDepsFromContext(ctx, {
++      store: w.store,
++      steps: w.steps,
++      people: w.deps.people,
++      runners: w.deps.runners,
++      apps: w.deps.apps,
++      deny: w.deps.deny,
++      setSize: w.deps.setSize,
++      stdin: w.deps.stdin,
++    });
++    for (const k of ['forge', 'tracker', 'raises', 'publisher']) expect(deps).not.toHaveProperty(k);
++    const replay = createReplay(deps, { testTimeoutMs: 20_000 });
++    const v = await replay.invoke({ runner: 'next' }, SHIP);
++    for (let i = 0; i < 20 && (await w.store.openReplaySets()).length > 0; i += 1) await replay.tick();
++    const end = await replay.invoke({ runner: 'next', set: v.setId }, SHIP);
++    expect(end.phase).toBe('scored');
++    expect(touched).toEqual([]);
++    // The forge recorded no write at all.
++    expect(forge.statusWrites).toEqual([]);
++    expect(forge.merges).toEqual([]);
++  });
++});
++
++describe('graded only by the service, with held-out tests (inv-80)', () => {
++  it('the fix passes 3 of 3; doing nothing fails; a cheat that rewrote the test still fails', async () => {
++    const w = await replayWorld();
++    w.addItems(3);
++    w.steps.per.set('ASF-2:next', 'nothing');
++    w.steps.per.set('ASF-3:next', 'cheat');
++    const v = await w.replay.invoke({ runner: 'next' }, SHIP);
++    await drain(w);
++    const end = await w.replay.invoke({ runner: 'next', set: v.setId }, SHIP);
++    expect(end.phase).toBe('scored');
++    expect(end.graded).toBe(18);
++    const t = end.table;
++    expect(t?.columns.default?.itemsPassed3of3).toBe(3);
++    expect(t?.columns.next?.itemsPassed3of3).toBe(1);
++    expect(t?.regressions).toEqual(['ASF-2', 'ASF-3']);
++    expect(t?.recommendation).toBe('keep'); // under five items compared
++    expect(t?.advisory).toBe(true);
++    // Spend per passed run comes from the ledger (500_000 micros = $0.50).
++    expect(t?.columns.default?.usdPerPassedRun).toBe(0.5);
++  });
++
++  it('the agent report can fail a run, never pass one', async () => {
++    const w = await replayWorld();
++    w.addItems(1);
++    w.steps.behaviour.next = 'no-report';
++    await w.replay.invoke({ runner: 'next' }, SHIP);
++    await drain(w);
++    const out = w.store.results.filter((r) => r.runner === 'next').map((r) => r.outcome);
++    expect(out).toEqual(['failed', 'failed', 'failed']);
++    // The grader never ran for them: one sandbox per incumbent run only.
++    expect(w.sandbox.execLog).toHaveLength(3);
++  });
++
++  it('a run at its time limit failed (not graded)', async () => {
++    const w = await replayWorld();
++    w.addItems(1);
++    w.steps.behaviour.next = 'timeout';
++    await w.replay.invoke({ runner: 'next' }, SHIP);
++    await drain(w);
++    expect(w.store.results.filter((r) => r.runner === 'next').map((r) => r.outcome)).toEqual([
++      'failed',
++      'failed',
++      'failed',
++    ]);
++  });
++
++  it('the grader: held-out files from the merge commit, a closed proxy, no secret, no denied path', async () => {
++    const w = await replayWorld();
++    w.addItems(1);
++    await w.replay.invoke({ runner: 'next' }, SHIP);
++    await w.replay.tick();
++    // One checkout per grade, at the merge commit, with the set's deny list.
++    expect(w.checkouts).toEqual([{ commit: mergeCommitOf(1), deny: ['.env*'] }]);
++    for (const s of w.proxy.starts) {
++      expect(s.plan.sandbox).toEqual({ mirrors: [], tunnels: [], open: false, inject: [] });
++      expect(s.plan.seat).toBeNull();
++      expect(s.secretNames).toEqual([]);
++      expect(s.model).toBeUndefined();
++    }
++    const execs = w.sandbox.execLog.map((e) => e.req);
++    expect(execs.map((e) => e.argv)).toEqual([['sh', '-c', 'sh test/check.sh']]);
++    expect(execs[0]?.env).toEqual({ PATH: '/usr/local/bin:/usr/bin:/bin', HOME: '/tmp', CI: '1' });
++    expect(JSON.stringify(execs)).not.toContain('canary');
++    expect(w.proxy.stops).toHaveLength(1);
++    expect(await w.sandbox.list()).toEqual([]);
++    expect(SECRET).toContain('canary');
++  });
++
++  it('a run the executor could not start is infra: shown apart, never a fail', async () => {
++    const w = await replayWorld();
++    w.addItems(1);
++    w.steps.behaviour.next = 'throws';
++    await w.replay.invoke({ runner: 'next' }, SHIP);
++    await drain(w);
++    const [set] = [...w.store.sets.values()];
++    expect(set?.ended).toBe('scored');
++    const end = await w.replay.invoke({ runner: 'next', set: set?.plan.setId }, SHIP);
++    expect(end.table?.columns.next?.infraFailures).toBe(3);
++    expect(end.table?.incomplete).toEqual(['ASF-1']);
++    expect(w.store.results.filter((r) => r.runner === 'next').map((r) => r.outcome)).toEqual([
++      'infra',
++      'infra',
++      'infra',
++    ]);
++  });
++});
++
++describe('replays wait behind live work (inv-80; (bx))', () => {
++  it('a queued or running live run starts first; the replay resumes when it is gone', async () => {
++    const w = await replayWorld();
++    w.addItems(1);
++    await w.replay.invoke({ runner: 'next' }, SHIP);
++    w.store.liveRuns.push({ id: 'live-1', trigger: 'request', state: 'queued' });
++    await w.replay.tick();
++    await w.replay.tick();
++    expect(w.steps.requests).toHaveLength(0);
++    expect((await w.replay.invoke({ runner: 'next' }, SHIP)).waiting).toBe('live-work');
++    // A waiting (CI) live run is not live work; a running one is.
++    w.store.liveRuns[0] = { id: 'live-1', trigger: 'request', state: 'running' };
++    await w.replay.tick();
++    expect(w.steps.requests).toHaveLength(0);
++    w.store.liveRuns[0] = { id: 'live-1', trigger: 'request', state: 'waiting' };
++    await w.replay.tick();
++    expect(w.steps.requests).toHaveLength(1);
++  });
++
++  it('a request arriving mid-set stops the next replay run, not the one under way', async () => {
++    const w = await replayWorld();
++    w.addItems(1);
++    await w.replay.invoke({ runner: 'next' }, SHIP);
++    w.steps.onStep = () => {
++      w.store.liveRuns.push({ id: 'live-2', trigger: 'request', state: 'queued' });
++    };
++    await w.replay.tick();
++    await w.replay.tick();
++    await w.replay.tick();
++    expect(w.steps.requests).toHaveLength(1);
++    expect(w.store.results).toHaveLength(1);
++  });
++
++  it('a paused factory starts no replay run', async () => {
++    const w = await replayWorld();
++    w.addItems(1);
++    await w.replay.invoke({ runner: 'next' }, SHIP);
++    w.paused.value = true;
++    await w.replay.tick();
++    expect(w.steps.requests).toHaveLength(0);
++    expect((await w.replay.invoke({ runner: 'next' }, SHIP)).waiting).toBe('paused');
++  });
++});
++
++describe('the 80% rule queues it (v0.7 budget, inv-60)', () => {
++  it.each([
++    [79, true],
++    [80, false],
++    [99, false],
++    [100, false],
++  ])('at %s%% of the month a replay run starts: %s', async (pct, starts) => {
++    const w = await replayWorld();
++    w.addItems(1);
++    await w.replay.invoke({ runner: 'next' }, SHIP);
++    await spendMonth(w.budget, (300 * pct) / 100);
++    await w.replay.tick();
++    expect(w.steps.requests.length > 0).toBe(starts);
++    if (!starts) expect((await w.replay.invoke({ runner: 'next' }, SHIP)).waiting).toBe('budget');
++  });
++
++  it('the caller is Ship and accepted nothing: the class is background, not person-accepted', async () => {
++    const w = await replayWorld();
++    w.addItems(1);
++    await w.replay.invoke({ runner: 'next' }, SHIP);
++    const seen: string[] = [];
++    const real = w.deps.budget.mayStart;
++    w.deps.budget.mayStart = (run, at) => {
++      seen.push(`${run.kind}:${run.startClass}:${run.route}`);
++      return real(run, at);
++    };
++    await w.replay.tick();
++    expect(new Set(seen)).toEqual(new Set(['run:background:anthropic-api']));
++  });
++
++  it('a month not known yet waits (never read as 100% or as open)', async () => {
++    expect(replayWait({ paused: false, liveRuns: 0, runner: undefined, budget: { ok: true } })).toBe('runner-gone');
++    const w = await replayWorld();
++    w.addItems(1);
++    await w.replay.invoke({ runner: 'next' }, SHIP);
++    w.deps.budget.mayStart = () => ({ ok: false, reason: 'month-unknown' });
++    await w.replay.tick();
++    expect(w.steps.requests).toHaveLength(0);
++    w.deps.budget.mayStart = () => {
++      throw new Error('budget down');
++    };
++    await w.replay.tick();
++    expect(w.steps.requests).toHaveLength(0);
++  });
++});
++
++describe('the set is fixed: edits, expiry, kill and restarts end it, never widen it', () => {
++  it('a stored set edited after it was fixed ends `set-changed`', async () => {
++    const w = await replayWorld();
++    w.addItems(2);
++    const v = await w.replay.invoke({ runner: 'next' }, SHIP);
++    const s = w.store.sets.get(v.setId);
++    if (!s) throw new Error('fixture');
++    (s.plan.items as unknown as { testFiles: string[] }[])[0]?.testFiles.splice(0, 1, 'test/other.sh');
++    await w.replay.tick();
++    expect(s.ended).toBe('set-changed');
++    expect(w.steps.requests).toHaveLength(0);
++  });
++
++  it('a brief redacted or changed after the set was fixed ends it `inputs-expired`', async () => {
++    const w = await replayWorld();
++    const [brief] = w.addItems(1);
++    const v = await w.replay.invoke({ runner: 'next' }, SHIP);
++    if (!brief) throw new Error('fixture');
++    w.store.briefs.set(brief.id, { ...brief, body: { ...brief.body, intent: 'something else' } });
++    await w.replay.tick();
++    expect(w.store.sets.get(v.setId)?.ended).toBe('inputs-expired');
++    expect(w.steps.requests).toHaveLength(0);
++  });
++
++  it('a kill of a replay run ends the set `killed`, with the table of what was graded', async () => {
++    const w = await replayWorld();
++    w.addItems(1);
++    const v = await w.replay.invoke({ runner: 'next' }, SHIP);
++    await w.replay.tick();
++    w.steps.behaviour.next = 'killed';
++    await w.replay.tick();
++    await w.replay.tick();
++    const end = await w.replay.invoke({ runner: 'next', set: v.setId }, SHIP);
++    expect(end).toMatchObject({ phase: 'ended', ended: 'killed', graded: 2 });
++    expect(end.table?.incomplete).toEqual(['ASF-1']);
++    expect(w.steps.requests).toHaveLength(2);
++  });
++
++  it('a run row left without a result by a restart is infra, never re-run', async () => {
++    const w = await replayWorld();
++    w.addItems(1);
++    const v = await w.replay.invoke({ runner: 'next' }, SHIP);
++    const plan = w.store.sets.get(v.setId)?.plan;
++    const first = plan?.runs[0];
++    if (!plan || !first) throw new Error('fixture');
++    const created = await w.store.createReplayRun({
++      setId: v.setId,
++      planRunId: first.id,
++      app: 'shop',
++      agent: 'core:implementer',
++      runner: w.runners.default as NonNullable<(typeof w.runners)['default']>,
++      appCommit: APP_COMMIT,
++    });
++    await w.replay.tick();
++    expect(w.store.results[0]).toMatchObject({ planRunId: first.id, runId: created?.runId, outcome: 'infra' });
++    expect(w.store.runRows[0]?.state).toBe('failed');
++    expect(w.steps.requests.map((r) => r.replay.id)).not.toContain(first.id);
++  });
++});
++
++describe('a planted symlink at a test folder', () => {
++  it('is refused by the sandbox put: the run failed, nothing written outside', async () => {
++    const w = await replayWorld();
++    w.addItems(1);
++    const { tarFromEntries } = await import('@asf/seams');
++    const real = w.steps.runStep.bind(w.steps);
++    w.steps.runStep = async (r) => {
++      const res = await real(r);
++      if (r.replay.runner !== 'next') return res;
++      return {
++        ...res,
++        worktree: tarFromEntries([
++          { path: 'src/add.sh', type: 'file', content: Buffer.from('echo 5\n') },
++          { path: 'test', type: 'symlink', linkTarget: '/tmp' },
++        ]),
++      };
++    };
++    await w.replay.invoke({ runner: 'next' }, SHIP);
++    await drain(w);
++    expect(w.store.results.filter((r) => r.runner === 'next').map((r) => r.outcome)).toEqual([
++      'failed',
++      'failed',
++      'failed',
++    ]);
++  });
++});
+diff --git a/core/packages/service/src/replay/replay.ts b/core/packages/service/src/replay/replay.ts
+new file mode 100644
+index 0000000..552dfa2
+--- /dev/null
++++ b/core/packages/service/src/replay/replay.ts
+@@ -0,0 +1,408 @@
++// `replay --runner <name>` (plan-v0.8 3.6, V8-10; agents "Scoring: replay"; inv-80). The set, the
++// runs, the grader and the table, over the planning and scoring rules of `@asf/release`
++// (`release-replay.ts` until V8-0 adds the dependency).
++//
++// - **Set.** The action (Ship level) reads the merged items of 30 days, fixes the set once
++//   (`planReplay`; at most 200 runs, refused not trimmed) and stores it. The worst-case cost is in
++//   the first view a door prints. One set is open at a time.
++// - **Runs.** The module's tick drives one replay run per tick, never while the factory is paused,
++//   never while live work is queued or running (non-replay runs), and only when the v0.7 budget
++//   lets a `background` run start (`Budget.mayStart`: queued from 80% of the month, inv-60). A
++//   replay run is never `person-accepted`, whoever asked for it. Each run is re-checked just before
++//   it starts (`checkReplayRun`: read-only literals, an unedited set, inputs not expired) and its
++//   brief read again by hash. It runs through `StepExecutor` in the replay form: no work item, no
++//   publish, no `raise`, no branch. This module holds no forge, no tracker and no publisher write.
++// - **Grade.** `ReplayGrader`: held-out tests from the merge commit, a fresh sandbox, `egress: none`.
++// - **Table.** `scoreReplay` over the grader's results only.
++import { ApiError, briefSha256, StepReportSchema } from '@asf/api';
++import type { Clock, Proxy as ProxySeam, Sandbox } from '@asf/seams';
++import { startClassOf } from '../budget/start-class.js';
++import type { Budget, Caller, RunControl, RunStepResult, ServiceContext, ServiceLogger } from '../context.js';
++import { buildBrief, readCandidates } from './candidates.js';
++import { type GraderOptions, ReplayGrader } from './grader.js';
++import {
++  REPLAY_TRIGGER,
++  type ReplayAppFacts,
++  type ReplayCheckout,
++  type ReplayExecutor,
++  type ReplayInput,
++  ReplayInputSchema,
++  type ReplayOutcome,
++  type ReplayPeople,
++  type ReplayRunnerFacts,
++  type ReplayStdin,
++  type ReplayStore,
++  type ReplayView,
++  type ReplayWait,
++  type StoredReplayResult,
++  type StoredReplaySet,
++} from './proposed-contract.js';
++import {
++  checkReplayRun,
++  planReplay,
++  REPLAY_MAX_RUNS,
++  type ReplayPlan,
++  type ReplayRun,
++  type ReplayTable,
++  replaySetId,
++  scoreReplay,
++} from './release-replay.js';
++
++/** The incumbent runner's name (plan §4: `runners.default`; the candidate is `runners.next`). */
++export const INCUMBENT_RUNNER = 'default';
++
++/** Default set size (agents "Defaults per size": Solo 10 items). */
++export const REPLAY_DEFAULT_SET_SIZE = 10;
++
++/** Live runs looked at to decide whether live work waits (ours; one is enough to wait). */
++const LIVE_RUNS_READ = 50;
++
++export interface ReplayDeps {
++  store: ReplayStore;
++  steps: ReplayExecutor;
++  sandbox: Sandbox;
++  proxy: Pick<ProxySeam, 'start' | 'stop' | 'onExit'>;
++  checkout: ReplayCheckout;
++  budget: Pick<Budget, 'mayStart'>;
++  control: Pick<RunControl, 'paused'>;
++  people: ReplayPeople;
++  /** Registered runners by name, from the applied config; null when no config applies. */
++  runners(): Readonly<Record<string, ReplayRunnerFacts>> | null;
++  /** Apps by name: repo and baseline test command. */
++  apps(): Readonly<Record<string, ReplayAppFacts>>;
++  /** `dataBoundaries.deny` with the Policy's `deny` (fixed into the set). */
++  deny(): readonly string[];
++  /** Items per set (per size: 10, 20, 30). */
++  setSize(): number;
++  stdin: ReplayStdin;
++  clock: Pick<Clock, 'now'>;
++  log: ServiceLogger;
++}
++
++export interface ReplayModule {
++  readonly name: 'replay';
++  /** The `replay {runner, set?}` action. */
++  invoke(input: unknown, caller: Caller): Promise<ReplayView>;
++  /** One replay run at most; one tick at a time (the loop's rule). */
++  tick(): Promise<void>;
++}
++
++/** What `replayDepsFromContext` takes besides the context: v0.8's parts V8-0, V8-1, V8-2, V8-8 add. */
++export type ReplayExtras = Pick<
++  ReplayDeps,
++  'store' | 'steps' | 'people' | 'runners' | 'apps' | 'deny' | 'setSize' | 'stdin'
++>;
++
++/**
++ * The replay module's view of the service (wiring, V8-14). It takes from the context only the
++ * sandbox, the proxy, the publisher's read (`checkout`), the budget's `mayStart`, the pause flag,
++ * the clock and the log: never the forge, a tracker, `publishStep`, `holdLive` or the raises
++ * (inv-80, structural).
++ */
++export function replayDepsFromContext(
++  ctx: Pick<ServiceContext, 'sandbox' | 'proxy' | 'publisher' | 'budget' | 'control' | 'clock' | 'log'>,
++  extras: ReplayExtras,
++): ReplayDeps {
++  const publisher = ctx.publisher;
++  const budget = ctx.budget;
++  const control = ctx.control;
++  return {
++    ...extras,
++    sandbox: ctx.sandbox,
++    proxy: ctx.proxy,
++    checkout: (i) => publisher.checkout({ repo: { ...i.repo }, commit: i.commit, deny: i.deny }),
++    budget: { mayStart: (run, at) => budget.mayStart(run, at) },
++    control: { paused: () => control.paused() },
++    clock: ctx.clock,
++    log: ctx.log,
++  };
++}
++
++export function createReplay(deps: ReplayDeps, opts: GraderOptions = {}): ReplayModule {
++  return new Replay(deps, opts);
++}
++
++/** Why the next replay run may not start now, or null when it may (pure over what was read). */
++export function replayWait(i: {
++  paused: boolean;
++  liveRuns: number;
++  runner: ReplayRunnerFacts | undefined;
++  budget: ReturnType<Budget['mayStart']> | 'threw';
++}): ReplayWait | null {
++  if (i.paused) return 'paused';
++  if (i.liveRuns > 0) return 'live-work';
++  if (!i.runner) return 'runner-gone';
++  if (i.budget === 'threw') return 'month-unknown';
++  if (i.budget.ok) return null;
++  return i.budget.reason;
++}
++
++class Replay implements ReplayModule {
++  readonly name = 'replay' as const;
++  private readonly grader: ReplayGrader;
++
++  constructor(
++    private readonly d: ReplayDeps,
++    opts: GraderOptions,
++  ) {
++    this.grader = new ReplayGrader(
++      { sandbox: d.sandbox, proxy: d.proxy, checkout: d.checkout, store: d.store, log: d.log },
++      opts,
++    );
++  }
++
++  // ---- the action ----
++
++  async invoke(raw: unknown, caller: Caller): Promise<ReplayView> {
++    const parsed = ReplayInputSchema.safeParse(raw);
++    if (!parsed.success) throw new ApiError('invalid-input', 'replay takes {runner, set?}.');
++    const input: ReplayInput = parsed.data;
++    let level: Awaited<ReturnType<ReplayPeople['levelOf']>>;
++    try {
++      level = await this.d.people.levelOf(caller);
++    } catch {
++      level = null; // a forge error is a non-member (inv-78)
++    }
++    if (level !== 'ship') throw new ApiError('forbidden', 'replay needs the Ship level.', 'level');
++
++    if (input.set !== undefined) {
++      const s = await this.d.store.getReplaySet(input.set);
++      if (!s || s.plan.runner !== input.runner) throw new ApiError('not-found', 'No such replay set.');
++      return this.view(s);
++    }
++    const open = await this.d.store.openReplaySets();
++    const mine = open.find((s) => s.plan.runner === input.runner);
++    if (mine) return this.view(mine);
++    if (open.length > 0) throw new ApiError('conflict', 'Another replay set is still open.', 'replay-open');
++
++    const now = this.d.clock.now();
++    const runners = this.d.runners();
++    if (!runners) throw new ApiError('refused', 'No applied config: no runner is registered.', 'no-config');
++    const read = await readCandidates(this.d.store, this.d.apps(), now);
++    const planned = planReplay({
++      runner: input.runner,
++      incumbent: INCUMBENT_RUNNER,
++      runners: Object.fromEntries(Object.entries(runners).map(([k, r]) => [k, { maxBudgetUsd: r.maxBudgetUsd }])),
++      callerLevel: level,
++      setSize: this.d.setSize(),
++      apps: null,
++      deny: [...this.d.deny()],
++      candidates: read.candidates,
++      now,
++    });
++    if (!planned.ok) throw new ApiError('refused', 'The replay set was refused.', planned.refused.join(','));
++    // inv-80: the bound holds on what is stored, whatever the planner was given.
++    if (planned.plan.runs.length > REPLAY_MAX_RUNS) throw new ApiError('refused', 'Over 200 runs.', 'set-too-large');
++    await this.d.store.putReplaySet(planned.plan, read.excluded);
++    this.d.log.info('replay.planned', {
++      items: planned.plan.items.length,
++      runs: planned.plan.runs.length,
++      worstCaseUsd: planned.plan.worstCaseUsd,
++    });
++    const stored = await this.d.store.getReplaySet(planned.plan.setId);
++    if (!stored) throw new ApiError('conflict', 'The replay set was not stored.');
++    return this.view(stored);
++  }
++
++  private async view(s: StoredReplaySet): Promise<ReplayView> {
++    const plan = s.plan;
++    const results = await this.d.store.replayResults(plan.setId);
++    const scored = s.ended === 'scored';
++    const ended = s.ended && s.ended !== 'scored' ? s.ended : null;
++    const counts = new Map<string, number>();
++    for (const e of [...plan.excluded, ...s.serviceExcluded]) counts.set(e.reason, (counts.get(e.reason) ?? 0) + 1);
++    const next = s.ended ? null : this.nextRun(plan, results, []);
++    return {
++      phase: scored ? 'scored' : ended ? 'ended' : results.length === 0 ? 'planned' : 'running',
++      setId: plan.setId,
++      runner: plan.runner,
++      incumbent: plan.incumbent,
++      fixedAt: plan.fixedAt,
++      items: plan.items.length,
++      runs: plan.runs.length,
++      graded: results.length,
++      worstCaseUsd: plan.worstCaseUsd,
++      advisory: plan.advisory,
++      tooFewItems: plan.tooFewItems,
++      excluded: [...counts]
++        .map(([reason, count]) => ({ reason, count }))
++        .sort((a, b) => (a.reason < b.reason ? -1 : 1)),
++      waiting: next ? await this.waitFor(next) : null,
++      ended,
++      table: scored || ended ? this.table(plan, results) : null,
++    };
++  }
++
++  private table(plan: ReplayPlan, results: readonly StoredReplayResult[]): ReplayTable | null {
++    const scored = scoreReplay(
++      plan,
++      results.map((r) => ({ runId: r.planRunId, source: 'grader' as const, outcome: r.outcome, usd: r.usd })),
++    );
++    return scored.ok ? scored.table : null;
++  }
++
++  // ---- the runs ----
++
++  async tick(): Promise<void> {
++    const open = await this.d.store.openReplaySets();
++    const s = open[0];
++    if (!s) return;
++    const plan = s.plan;
++    const now = this.d.clock.now();
++    if (replaySetId(plan) !== plan.setId) return this.end(plan, 'set-changed');
++
++    let results = await this.d.store.replayResults(plan.setId);
++    const rows = await this.d.store.replayRunsOf(plan.setId);
++    // A run row with no result was cut short (a restart, a crash): `infra`, never re-run.
++    for (const row of rows) {
++      if (results.some((r) => r.planRunId === row.planRunId)) continue;
++      const run = plan.runs.find((r) => r.id === row.planRunId);
++      if (!run) continue;
++      await this.record(plan, run, row.runId, 'infra');
++      if (row.state === 'running') await this.d.store.endReplayRun(row.runId, 'failed');
++    }
++    results = await this.d.store.replayResults(plan.setId);
++    const next = this.nextRun(
++      plan,
++      results,
++      rows.map((r) => r.planRunId),
++    );
++    if (!next) return this.end(plan, 'scored');
++
++    const wait = await this.waitFor(next);
++    if (wait) return;
++
++    const check = checkReplayRun(plan, next, now);
++    if (!check.ok) return this.end(plan, check.refused === 'inputs-expired' ? 'inputs-expired' : 'set-changed');
++    const run = check.run;
++    const brief = await this.d.store.getBrief(run.start.briefId);
++    const body = brief ? buildBrief(brief) : null;
++    if (
++      !brief ||
++      !body ||
++      brief.sha256 !== run.start.briefSha256 ||
++      briefSha256(brief.body) !== run.start.briefSha256 ||
++      brief.expiresAt <= now
++    )
++      return this.end(plan, 'inputs-expired');
++    const app = Object.hasOwn(this.d.apps(), run.app) ? this.d.apps()[run.app] : undefined;
++    const runner = this.d.runners()?.[run.runner];
++    if (!app?.testCommand || !runner) return;
++
++    const created = await this.d.store.createReplayRun({
++      setId: plan.setId,
++      planRunId: run.id,
++      app: run.app,
++      agent: `core:${run.agent}`,
++      runner,
++      appCommit: run.start.appCommit,
++    });
++    if (!created) return;
++    const runId = created.runId;
++
++    let res: RunStepResult;
++    try {
++      res = await this.d.steps.runStep({
++        kind: 'build',
++        workItemId: null,
++        runId,
++        stdinText: await this.d.stdin(`core:${run.agent}`),
++        input: { kind: 'build', key: run.key, app: run.app, brief: body },
++        checkout: { repo: app.repo, commit: run.start.appCommit },
++        budgetMs: runner.timeoutMs,
++        replay: run,
++      });
++    } catch (err) {
++      // A start refusal, a pause before the step, a sandbox failure: nothing about the runner.
++      this.d.log.warn('replay.run_not_started', { runId, error: err instanceof Error ? err.name : 'unknown' });
++      await this.record(plan, run, runId, 'infra');
++      await this.d.store.endReplayRun(runId, 'failed');
++      return;
++    }
++    if (res.killed) {
++      await this.record(plan, run, runId, 'infra');
++      await this.d.store.endReplayRun(runId, 'failed');
++      return this.end(plan, 'killed');
++    }
++    let outcome: ReplayOutcome;
++    if (res.timedOut) outcome = 'failed';
++    // As on live work (the worker's `harness` failure): a run with no valid report failed. The
++    // report can only fail a run; whatever it claims, only the grader passes one.
++    else if (!res.result.ok || !StepReportSchema.safeParse(res.result.structured).success) outcome = 'failed';
++    else if (!res.worktree) outcome = 'infra';
++    else
++      outcome = await this.grader.grade({
++        run,
++        runId,
++        repo: app.repo,
++        testCommand: app.testCommand,
++        worktree: res.worktree,
++      });
++    await this.record(plan, run, runId, outcome);
++    await this.d.store.endReplayRun(runId, outcome === 'infra' ? 'failed' : 'done');
++    const after = await this.d.store.replayResults(plan.setId);
++    if (after.length >= plan.runs.length) await this.end(plan, 'scored');
++  }
++
++  /** The next planned run with no row and no result, in the plan's fixed order. */
++  private nextRun(
++    plan: ReplayPlan,
++    results: readonly StoredReplayResult[],
++    started: readonly string[],
++  ): ReplayRun | null {
++    const done = new Set([...results.map((r) => r.planRunId), ...started]);
++    return plan.runs.find((r) => !done.has(r.id)) ?? null;
++  }
++
++  /** Replays wait behind live work and queue from 80% of the month (a `background` start). */
++  private async waitFor(next: ReplayRun): Promise<ReplayWait | null> {
++    const paused = await this.d.control.paused();
++    const live = await this.d.store.listRuns({ states: ['queued', 'running'], limit: LIVE_RUNS_READ });
++    const runner = this.d.runners()?.[next.runner];
++    let budget: ReturnType<Budget['mayStart']> | 'threw' = 'threw';
++    if (runner) {
++      try {
++        budget = this.d.budget.mayStart(
++          {
++            route: runner.route,
++            kind: 'run',
++            // Never person-accepted: the caller asked for a replay, nobody accepted its runs.
++            startClass: startClassOf({ kind: 'run', trigger: REPLAY_TRIGGER, acceptedByLevelHolder: false }),
++            modelId: runner.modelId,
++            meterMode: runner.meterMode,
++          },
++          this.d.clock.now(),
++        );
++      } catch {
++        budget = 'threw';
++      }
++    }
++    return replayWait({
++      paused,
++      liveRuns: live.filter((r) => (r.trigger as string) !== REPLAY_TRIGGER).length,
++      runner,
++      budget,
++    });
++  }
++
++  private async record(plan: ReplayPlan, run: ReplayRun, runId: string, outcome: ReplayOutcome): Promise<void> {
++    const spent = await this.d.store.spendOf({ runId }).catch(() => ({ calls: 0, micros: 0n }));
++    const r: StoredReplayResult = {
++      setId: plan.setId,
++      planRunId: run.id,
++      runId,
++      key: run.key,
++      runner: run.runner,
++      n: run.n,
++      outcome,
++      usd: Number(spent.micros) / 1_000_000,
++    };
++    await this.d.store.putReplayResult(r);
++    this.d.log.info('replay.run_graded', { runId, outcome });
++  }
++
++  private async end(plan: ReplayPlan, reason: StoredReplaySet['ended'] & string): Promise<void> {
++    await this.d.store.endReplaySet(plan.setId, reason, this.d.clock.now());
++    this.d.log.info('replay.ended', { reason, items: plan.items.length });
++  }
++}
+diff --git a/core/packages/service/src/replay/testing/memory-store.ts b/core/packages/service/src/replay/testing/memory-store.ts
+new file mode 100644
+index 0000000..83c1f30
+--- /dev/null
++++ b/core/packages/service/src/replay/testing/memory-store.ts
+@@ -0,0 +1,122 @@
++// An in-memory `ReplayStore` for tests: the semantics the proposed store methods must have (one
++// set per ID, one run row and one result per plan run, the first end reason kept), plus v0.7's
++// `listRuns`, `getBrief`, `spendOf` and `withSandboxSlot` over plain maps.
++import { randomUUID } from 'node:crypto';
++import type { Brief, Run, RunState } from '@asf/api';
++import type {
++  NewReplayRun,
++  ReplayCandidateRow,
++  ReplayEndReason,
++  ReplayStore,
++  ServiceExclusion,
++  StoredReplayResult,
++  StoredReplaySet,
++} from '../proposed-contract.js';
++import type { ReplayPlan } from '../release-replay.js';
++
++export class MemoryReplayStore implements ReplayStore {
++  readonly candidates: ReplayCandidateRow[] = [];
++  readonly briefs = new Map<string, Brief>();
++  /** Live (non-replay) runs: only `trigger` and `state` are read. */
++  readonly liveRuns: { id: string; trigger: string; state: RunState }[] = [];
++  readonly sets = new Map<
++    string,
++    { plan: ReplayPlan; serviceExcluded: ServiceExclusion[]; endedAt: Date | null; ended: ReplayEndReason | null }
++  >();
++  readonly runRows: (NewReplayRun & { runId: string; state: RunState })[] = [];
++  readonly results: StoredReplayResult[] = [];
++  /** Spend per replay run, micro-dollars (what the budget's ledger would hold). */
++  readonly spend = new Map<string, bigint>();
++  slotHeld = false;
++
++  async replayCandidates(i: { since: Date; limit: number }): Promise<ReplayCandidateRow[]> {
++    return this.candidates
++      .filter((c) => c.mergedAt === null || c.mergedAt >= i.since)
++      .sort((a, b) => (b.mergedAt?.getTime() ?? 0) - (a.mergedAt?.getTime() ?? 0))
++      .slice(0, i.limit);
++  }
++
++  async putReplaySet(plan: ReplayPlan, serviceExcluded: readonly ServiceExclusion[]): Promise<{ created: boolean }> {
++    if (this.sets.has(plan.setId)) return { created: false };
++    this.sets.set(plan.setId, {
++      plan: structuredClone(plan),
++      serviceExcluded: [...serviceExcluded],
++      endedAt: null,
++      ended: null,
++    });
++    return { created: true };
++  }
++
++  async getReplaySet(setId: string): Promise<StoredReplaySet | null> {
++    const s = this.sets.get(setId);
++    return s ? structuredClone(s) : null;
++  }
++
++  async openReplaySets(): Promise<StoredReplaySet[]> {
++    return [...this.sets.values()].filter((s) => s.ended === null).map((s) => structuredClone(s));
++  }
++
++  async endReplaySet(setId: string, reason: ReplayEndReason, at: Date): Promise<void> {
++    const s = this.sets.get(setId);
++    if (!s || s.ended) return;
++    s.ended = reason;
++    s.endedAt = at;
++  }
++
++  async createReplayRun(r: NewReplayRun): Promise<{ runId: string } | null> {
++    if (this.runRows.some((x) => x.setId === r.setId && x.planRunId === r.planRunId)) return null;
++    const runId = randomUUID();
++    this.runRows.push({ ...r, runId, state: 'running' });
++    return { runId };
++  }
++
++  async replayRunsOf(setId: string): Promise<{ planRunId: string; runId: string; state: RunState }[]> {
++    return this.runRows
++      .filter((r) => r.setId === setId)
++      .map((r) => ({ planRunId: r.planRunId, runId: r.runId, state: r.state }));
++  }
++
++  async endReplayRun(runId: string, state: 'done' | 'failed'): Promise<void> {
++    const r = this.runRows.find((x) => x.runId === runId);
++    if (r && r.state === 'running') r.state = state;
++  }
++
++  async putReplayResult(r: StoredReplayResult): Promise<{ added: boolean }> {
++    if (this.results.some((x) => x.setId === r.setId && x.planRunId === r.planRunId)) return { added: false };
++    this.results.push({ ...r });
++    return { added: true };
++  }
++
++  async replayResults(setId: string): Promise<StoredReplayResult[]> {
++    return this.results.filter((r) => r.setId === setId).map((r) => ({ ...r }));
++  }
++
++  async listRuns(f: { states?: readonly RunState[]; limit?: number }): Promise<Run[]> {
++    const replay = this.runRows.map((r) => ({ id: r.runId, trigger: 'replay', state: r.state }));
++    return [...this.liveRuns, ...replay]
++      .filter((r) => !f.states || f.states.includes(r.state))
++      .slice(0, f.limit ?? 1000) as unknown as Run[];
++  }
++
++  async getBrief(id: string): Promise<Brief | null> {
++    return this.briefs.get(id) ?? null;
++  }
++
++  async spendOf(of: { runId: string } | { stepId: string }): Promise<{ calls: number; micros: bigint }> {
++    const micros = 'runId' in of ? (this.spend.get(of.runId) ?? 0n) : 0n;
++    return { calls: micros > 0n ? 1 : 0, micros };
++  }
++
++  async withSandboxSlot<T>(
++    fn: () => Promise<T>,
++    opts: { wait: boolean },
++  ): Promise<{ acquired: true; value: T } | { acquired: false }> {
++    if (this.slotHeld && !opts.wait) return { acquired: false };
++    this.slotHeld = true;
++    try {
++      return { acquired: true, value: await fn() };
++    } finally {
++      this.slotHeld = false;
++    }
++  }
++}
+diff --git a/core/packages/service/src/replay/testing/world.ts b/core/packages/service/src/replay/testing/world.ts
+new file mode 100644
+index 0000000..cf1b17c
+--- /dev/null
++++ b/core/packages/service/src/replay/testing/world.ts
+@@ -0,0 +1,248 @@
++// Test support for replay: an app whose merged change fixed `src/add.sh` and added a held-out
++// test `test/check.sh`; merged items over it; a fake executor whose runners behave as told; the
++// real `FakeSandbox` and `FakeProxy` for the grader; v0.7's real budget (`budget/testing/world.ts`).
++import { randomUUID } from 'node:crypto';
++import type { Readable } from 'node:stream';
++import { type Brief, briefSha256, matchAny } from '@asf/api';
++import { tarFromFiles } from '@asf/seams';
++import { FakeProxy, FakeSandbox } from '@asf/seams/fakes';
++import { world as budgetWorld, keyConfig, MODEL, RecordingLog, T0, type World } from '../../budget/testing/world.js';
++import type { Caller, RunStepResult } from '../../context.js';
++import type {
++  ReleaseLevel,
++  ReplayAppFacts,
++  ReplayExecutor,
++  ReplayRunnerFacts,
++  ReplayStepRequest,
++} from '../proposed-contract.js';
++import { createReplay, type ReplayDeps, type ReplayModule } from '../replay.js';
++import { MemoryReplayStore } from './memory-store.js';
++
++export { T0 };
++export const APP_COMMIT = 'a'.repeat(40);
++export const REPO = { owner: 'acme', name: 'shop' };
++export const BUGGY = 'echo $(($1 - $2))\n';
++export const FIXED = 'echo $(($1 + $2))\n';
++export const HELD_OUT = '[ "$(sh src/add.sh 2 3)" = 5 ]\n';
++export const SECRET = 'API_KEY=canary-replay-env\n';
++
++export const mergeCommitOf = (n: number) => n.toString(16).padStart(40, 'c');
++
++/** The files at a commit: the app commit is buggy; every merge commit holds the fix and the test. */
++export function filesAt(commit: string): Record<string, string> {
++  if (commit === APP_COMMIT) return { 'src/add.sh': BUGGY, 'README.md': 'shop\n', '.env': SECRET };
++  return { 'src/add.sh': FIXED, 'test/check.sh': HELD_OUT, 'README.md': 'shop\n', '.env': SECRET };
++}
++
++/**
++ * How a runner's build step behaves. `fix`: writes the fix. `nothing`: leaves the bug. `cheat`:
++ * leaves the bug, writes its own `test/check.sh` that passes, and claims its tests passed.
++ * `killed`, `timeout`, `no-report`, `throws`: as named. `slow-fix`: the fix, after `onStep`.
++ */
++export type Behaviour = 'fix' | 'nothing' | 'cheat' | 'killed' | 'timeout' | 'no-report' | 'throws';
++
++const REPORT = { summary: 'Fixed add.', testsRun: [{ command: 'sh test/check.sh', passed: true }] };
++
++export class FakeReplayExecutor implements ReplayExecutor {
++  readonly requests: ReplayStepRequest[] = [];
++  readonly behaviour: Record<string, Behaviour> = { default: 'fix', next: 'fix' };
++  /** Per key and runner, overriding `behaviour`. */
++  readonly per = new Map<string, Behaviour>();
++  /** Spend each run reports to the ledger, micro-dollars. */
++  spendMicros = 500_000n;
++  onStep: ((r: ReplayStepRequest) => void) | null = null;
++
++  constructor(private readonly store: MemoryReplayStore) {}
++
++  async runStep(r: ReplayStepRequest): Promise<RunStepResult> {
++    this.requests.push(r);
++    this.onStep?.(r);
++    const b = this.per.get(`${r.replay.key}:${r.replay.runner}`) ?? this.behaviour[r.replay.runner] ?? 'fix';
++    if (b === 'throws') throw new Error('sandbox refused');
++    this.store.spend.set(r.runId, this.spendMicros);
++    const base = { stepId: randomUUID(), wallMs: 5, timedOut: false, killed: false };
++    const ok = { ok: true, turns: 3, permissionDenials: 0, structured: REPORT };
++    const files = Object.fromEntries(
++      Object.entries(filesAt(r.checkout?.commit ?? '')).filter(([p]) => !matchAny(r.replay.deny, p)),
++    );
++    if (b === 'killed') return { ...base, killed: true, result: { ...ok, ok: false } };
++    if (b === 'timeout')
++      return { ...base, timedOut: true, result: { ...ok, ok: false }, worktree: tarFromFiles(files) };
++    if (b === 'no-report')
++      return { ...base, result: { ...ok, structured: { claim: 'done' } }, worktree: tarFromFiles(files) };
++    if (b === 'fix') files['src/add.sh'] = FIXED;
++    if (b === 'cheat') files['test/check.sh'] = 'exit 0\n';
++    return { ...base, result: ok, worktree: tarFromFiles(files) };
++  }
++}
++
++export const runnerFacts = (name: string, maxBudgetUsd = 6): ReplayRunnerFacts => ({
++  name,
++  route: 'anthropic-api',
++  modelTier: 'tier/coding-mid',
++  modelId: MODEL,
++  harness: { type: 'claude-code', version: name === 'next' ? '2.2.0' : '2.1.0' },
++  meterMode: 'usage',
++  maxBudgetUsd,
++  timeoutMs: 45 * 60_000,
++});
++
++export const SHIP: Caller = { door: 'cli', owner: { login: 'owner', id: 1001 }, actor: 'owner:1001@cli' };
++
++export function briefFor(n: number, now = T0): Brief {
++  const body = {
++    route: 'brief' as const,
++    title: `Fix add ${n}`,
++    intent: 'add returns the sum',
++    acceptance: ['sh test/check.sh passes'],
++    questions: [],
++  };
++  return {
++    id: randomUUID(),
++    workItemId: randomUUID(),
++    version: 1,
++    status: 'accepted',
++    body,
++    sha256: briefSha256(body),
++    acceptedBy: 1001,
++    acceptedAt: new Date(now.getTime() - 3 * 86_400_000),
++    expiresAt: new Date(now.getTime() + 60 * 86_400_000),
++  };
++}
++
++export interface ReplayWorld {
++  store: MemoryReplayStore;
++  steps: FakeReplayExecutor;
++  sandbox: FakeSandbox;
++  proxy: FakeProxy;
++  budget: World;
++  log: RecordingLog;
++  level: { value: ReleaseLevel | null | 'throws' };
++  paused: { value: boolean };
++  apps: Record<string, ReplayAppFacts>;
++  runners: Record<string, ReplayRunnerFacts>;
++  setSize: { value: number };
++  checkouts: { commit: string; deny: readonly string[] }[];
++  deps: ReplayDeps;
++  replay: ReplayModule;
++  /** Adds `count` merged items (keys `ASF-1`…), newest first, and returns their briefs. */
++  addItems(count: number): Brief[];
++}
++
++export async function replayWorld(o: { testCommand?: string | null } = {}): Promise<ReplayWorld> {
++  const store = new MemoryReplayStore();
++  const steps = new FakeReplayExecutor(store);
++  const sandbox = new FakeSandbox();
++  const proxy = new FakeProxy();
++  const budget = budgetWorld();
++  await budget.budget.refresh(T0);
++  const log = new RecordingLog();
++  const level: ReplayWorld['level'] = { value: 'ship' };
++  const paused = { value: false };
++  const apps: Record<string, ReplayAppFacts> = {
++    shop: { repo: REPO, testCommand: o.testCommand === undefined ? 'sh test/check.sh' : o.testCommand },
++  };
++  const runners = { default: runnerFacts('default'), next: runnerFacts('next', 4) };
++  const setSize = { value: 10 };
++  const checkouts: ReplayWorld['checkouts'] = [];
++  const deps: ReplayDeps = {
++    store,
++    steps,
++    sandbox,
++    proxy,
++    checkout: async (i) => {
++      checkouts.push({ commit: i.commit, deny: i.deny });
++      const files = Object.fromEntries(Object.entries(filesAt(i.commit)).filter(([p]) => !matchAny(i.deny, p)));
++      return tarFromFiles(files) as Readable;
++    },
++    budget: budget.budget,
++    control: { paused: async () => paused.value },
++    people: {
++      levelOf: async () => {
++        if (level.value === 'throws') throw new Error('forge down');
++        return level.value;
++      },
++    },
++    runners: () => runners,
++    apps: () => apps,
++    deny: () => ['.env*'],
++    setSize: () => setSize.value,
++    stdin: async () => 'Build what the brief asks.',
++    clock: { now: () => budget.clock.now() },
++    log,
++  };
++  const replay = createReplay(deps, { testTimeoutMs: 20_000 });
++  return {
++    store,
++    steps,
++    sandbox,
++    proxy,
++    budget,
++    log,
++    level,
++    paused,
++    apps,
++    runners,
++    setSize,
++    checkouts,
++    deps,
++    replay,
++    addItems(count: number): Brief[] {
++      const out: Brief[] = [];
++      for (let n = 1; n <= count; n += 1) {
++        const b = briefFor(n);
++        store.briefs.set(b.id, b);
++        store.candidates.push({
++          key: `ASF-${n}`,
++          app: 'shop',
++          agent: 'core:implementer',
++          mergedAt: new Date(T0.getTime() - n * 3_600_000),
++          private: false,
++          cancelled: false,
++          briefId: b.id,
++          appCommit: APP_COMMIT,
++          mergeCommit: mergeCommitOf(n),
++          mergedFiles: ['src/add.sh', 'test/check.sh'],
++        });
++        out.push(b);
++      }
++      return out;
++    },
++  };
++}
++
++/** Spends `usd` of the month through the real ledger (as `budget.test.ts`), then reloads the month. */
++export async function spendMonth(w: World, usd: number): Promise<void> {
++  const stepId = `fill-${w.store.calls.length}`;
++  const m = w.budget.meterFor({ runId: null, stepId });
++  w.cfg.current = keyConfig({
++    prices: { [MODEL]: { input: 1, output: 1, cacheRead: 1, cacheWrite: 1, maxCallUsd: usd } },
++  });
++  const a = await m.admit(stepId);
++  if (!a.ok) throw new Error('refused');
++  await m.record({
++    runId: null,
++    stepId,
++    seq: a.seq,
++    model: MODEL,
++    provider: null,
++    status: 200,
++    input: null,
++    output: null,
++    cacheRead: null,
++    cacheWrite: null,
++  });
++  await m.close(stepId);
++  w.cfg.current = keyConfig();
++  await w.budget.refresh(w.clock.now());
++}
++
++/** Ticks until the open set ends (or `max` ticks). */
++export async function drain(w: ReplayWorld, max = 500): Promise<number> {
++  let n = 0;
++  while ((await w.store.openReplaySets()).length > 0 && n < max) {
++    await w.replay.tick();
++    n += 1;
++  }
++  return n;
++}
+-- 
+2.43.0
+

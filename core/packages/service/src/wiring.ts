@@ -147,11 +147,22 @@ export function modelRoutesFor(deploy: DeployConfig | undefined, o: KeyRouteWiri
   const off: Refusal[] = [];
   if (deploy.openrouter !== undefined) {
     const r = openRouterRoute(deploy.openrouter, o.now ?? new Date());
-    if (r.on) routes.openrouter = r.route;
-    else off.push(...r.refusals);
+    if (!r.on) off.push(...r.refusals);
+    else {
+      // Review fix W1: one key per file. The route is wired only with its own key file, under the
+      // secret name its config names, apart from `anthropic-api`'s.
+      const own = deploy.openrouterKey;
+      if (!own) off.push({ rule: 'openrouter-key-missing', message: OPENROUTER_KEY_LINE });
+      else if (own.secretRef !== r.route.config.secretRef || own.secretRef === deploy.modelKey.secretRef)
+        off.push({ rule: 'openrouter-key-mismatch', message: OPENROUTER_KEY_LINE });
+      else routes.openrouter = r.route;
+    }
   }
   return { routes, off };
 }
+
+const OPENROUTER_KEY_LINE =
+  'route openrouter needs its own key: deploy.openrouterKey, with the secretRef deploy.openrouter names (not deploy.modelKey’s)';
 
 /**
  * The model map against the route map (3.1): the route its provider and plan select, and whether
@@ -175,8 +186,13 @@ export function modelRouteProblem(
 
 /** Marks a budget `defaultServiceParts` binds to the finished context. */
 const BUDGET_BINDER: unique symbol = Symbol('asf.budget.bind');
+/** Review fix W2: start-up's key-route problems, kept as "Needs you" lines by a budget `budgetFor` made. */
+const BUDGET_STARTUP: unique symbol = Symbol('asf.budget.startup');
 
-type BindableBudget = LedgerBudget & { readonly [BUDGET_BINDER]: (ctx: () => ServiceContext) => void };
+type BindableBudget = LedgerBudget & {
+  readonly [BUDGET_BINDER]: (ctx: () => ServiceContext) => void;
+  readonly [BUDGET_STARTUP]: (lines: string[]) => void;
+};
 
 export interface BudgetWiring {
   budget: LedgerBudget;
@@ -208,6 +224,24 @@ export function budgetFor(o: BudgetOptions = {}): BudgetWiring {
     ctx = c;
   };
   Object.defineProperty(budget, BUDGET_BINDER, { value: bind });
+  // Review fixes W2, C10: "Needs you" holds the provider check's lines, start-up's key-route
+  // problems and route openrouter's own console-check lines, aged at each call (not at boot).
+  let startup: string[] = [];
+  Object.defineProperty(budget, BUDGET_STARTUP, {
+    value: (lines: string[]) => {
+      startup = [...lines];
+    },
+  });
+  const own = budget.needsYou.bind(budget);
+  budget.needsYou = (at?: Date) => {
+    const lines = [...own(at), ...startup];
+    const deploy = ctx?.().config.deploy;
+    if (deploy?.modelKey && deploy.openrouter !== undefined) {
+      const r = openRouterRoute(deploy.openrouter, at ?? new Date());
+      if (r.on) lines.push(...r.needsYou.map((n) => n.message));
+    }
+    return lines;
+  };
   return { budget, bind };
 }
 
@@ -220,24 +254,81 @@ export function bindBudget(budget: Budget | undefined, ctx: () => ServiceContext
 }
 
 /**
+ * Review fix W2: what would refuse every key-route step of this deployment, found at start-up
+ * instead of at each step: a route the deployment names but could not wire (`off`), each wired
+ * route's key file (present, this user's 0600 regular file, its form), the runner pin's harness
+ * digest, and a proxy adapter that cannot carry a model rule (`EnvoyRunner` until spikes T-1 and
+ * ID-1). Rules and fixed text only, never a value. Empty on a `seat` deployment.
+ */
+export async function keyRouteStartProblems(
+  ctx: Pick<ServiceContext, 'routes' | 'factory' | 'config' | 'proxy'>,
+  readKey: (file: string) => Promise<string> = runFolder.readModelKey,
+): Promise<Refusal[]> {
+  const deploy = ctx.config.deploy;
+  if (!deploy?.modelKey) return [];
+  const out: Refusal[] = [...modelRoutesFor(deploy).off];
+  for (const name of ['anthropic-api', 'openrouter'] as const) {
+    const route = ctx.routes[name];
+    if (!route) continue;
+    try {
+      await runFolder.checkedModelKey(deploy, route, null, readKey);
+    } catch (e) {
+      const rule = e instanceof runFolder.LeaseRefused ? e.rule : 'key-unreadable';
+      out.push({ rule, message: `route ${name}: its key file is refused (${rule}); every step on it is refused` });
+    }
+  }
+  const pin = ctx.factory.current()?.runner.harness.version;
+  if (pin && !deploy.harness?.digests?.[pin])
+    out.push({
+      rule: 'digest-missing',
+      message: `deploy.harness.digests has no digest for harness ${pin}; every key-route step is refused`,
+    });
+  if (ctx.proxy.carriesModelRule !== true)
+    out.push({
+      rule: 'proxy-no-model-rule',
+      message: `the ${ctx.proxy.adapter} proxy cannot carry a model rule yet (spikes T-1, ID-1); every key-route step is refused`,
+    });
+  return out;
+}
+
+/**
  * Service start (plan 3.4, V7-5): loads the month before any step can ask, then logs what would
- * stop a key-route start (the route map, `preflight`) and the "Needs you" lines, by rule and count
- * only. Never throws: a refusal shows in `status` and refuses each start, it does not stop the service.
+ * stop a key-route start (the route map, `preflight`, review fix W2's key-route problems) by rule,
+ * and keeps those problems as "Needs you" lines (`needs-you`, the doors). Never throws: every
+ * key-route start stays refused (fail closed) and says why, it does not stop the service.
+ * Returns whether the month loaded (a failed load is retried soon, review fix W3).
  */
 export async function startBudget(
-  ctx: Pick<ServiceContext, 'budget' | 'routes' | 'factory' | 'log' | 'clock'>,
-): Promise<void> {
+  ctx: Pick<ServiceContext, 'budget' | 'routes' | 'factory' | 'log' | 'clock' | 'config' | 'proxy'>,
+  o: { readKey?: (file: string) => Promise<string> } = {},
+): Promise<{ monthLoaded: boolean }> {
   const b = ctx.budget as Partial<LedgerBudget>;
+  let monthLoaded = true;
   try {
     if (typeof b.refresh === 'function') await b.refresh(ctx.clock.now());
   } catch (e) {
+    monthLoaded = false;
     ctx.log.error('startup.budget_refresh_failed', { error: e instanceof Error ? e.name : 'unknown' });
   }
+  const lines: string[] = [];
   const cfg = ctx.factory.current();
   if (cfg) {
     const p = modelRouteProblem(cfg.models, ctx.routes);
-    if (p) ctx.log.warn('startup.model_route', { rule: p.rule });
+    if (p) {
+      ctx.log.warn('startup.model_route', { rule: p.rule });
+      if (ctx.config.deploy?.modelKey) lines.push(p.message);
+    }
   }
+  try {
+    for (const p of await keyRouteStartProblems(ctx, o.readKey)) {
+      ctx.log.error('startup.key_route', { rule: p.rule });
+      lines.push(p.message);
+    }
+  } catch (e) {
+    ctx.log.error('startup.key_route_check_failed', { error: e instanceof Error ? e.name : 'unknown' });
+  }
+  const keep = (ctx.budget as Partial<BindableBudget>)[BUDGET_STARTUP];
+  if (typeof keep === 'function') keep(lines);
   try {
     for (const r of ctx.budget.preflight()) ctx.log.warn('startup.budget_preflight', { rule: r.rule });
     const needs = typeof b.needsYou === 'function' ? b.needsYou(ctx.clock.now()) : [];
@@ -245,6 +336,7 @@ export async function startBudget(
   } catch (e) {
     ctx.log.error('startup.budget_preflight_failed', { error: e instanceof Error ? e.name : 'unknown' });
   }
+  return { monthLoaded };
 }
 
 export interface WiringOptions {

@@ -204,6 +204,8 @@ const DeploySchema = z
     // v0.7 (plan-v0.7 3.1, 3.2, 3.4, 3.5; request V7-10b §4): the key route's deployment facts,
     // paths, names and figures only, never a key.
     modelKey: DeployModelKeySchema.optional(),
+    // v0.7 review fix W1: route `openrouter`'s own key file.
+    openrouterKey: DeployModelKeySchema.optional(),
     modelAccount: ModelAccountSchema.optional(),
     harness: z
       .object({ digests: z.record(z.string().regex(/^\d+\.\d+\.\d+$/), z.string().regex(SHA256_PIN_RE)) })

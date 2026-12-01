@@ -159,10 +159,17 @@ export interface DeployConfig {
   meter?: { usage: Partial<Record<ModelProvider, boolean>> };
   /**
    * v0.7 (3.1; request ahead-v07-openrouter §4): route `openrouter`'s config, checked by the route
-   * itself (`openRouterRoute`). Absent: the route is off; `models.provider: openrouter` then fails
-   * service start. `model` is filled by wiring from the model map's tier slug.
+   * itself (`openRouterRoute`). Absent, or off: the route is not wired; a model map that selects
+   * it refuses every start, and start-up says so (`startup.key_route`, a "Needs you" line).
+   * `model` is filled by wiring from the model map's tier slug.
    */
   openrouter?: OpenRouterRouteConfig;
+  /**
+   * v0.7 review fix W1: route `openrouter`'s own key file (one key per file, as `modelKey`). Its
+   * `secretRef` must be the one `openrouter.secretRef` names and differ from `modelKey`'s; else the
+   * route is not wired (start-up says why). Absent: route `openrouter` is not wired.
+   */
+  openrouterKey?: DeployModelKey;
 }
 
 // ---- v0.7 (plan-v0.7 §5): the key route, prices and the month ----

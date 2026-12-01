@@ -68,6 +68,17 @@ export async function readModelKey(file: string): Promise<string> {
 }
 
 /**
+ * The key file a route reads (review fix W1): `deploy.modelKey` for `anthropic-api`,
+ * `deploy.openrouterKey` for `openrouter`; one key per file, never shared.
+ */
+export function modelKeyOf(
+  deploy: DeployConfig | null | undefined,
+  route: KeyRoute['name'],
+): { file: string; secretRef: string } | undefined {
+  return route === 'openrouter' ? deploy?.openrouterKey : deploy?.modelKey;
+}
+
+/**
  * The key's value after every check a start makes (the deployment names one, the file reads, the
  * route accepts its form). Used by the start checks (a queued run stays queued) and by `issue`.
  */
@@ -77,7 +88,7 @@ export async function checkedModelKey(
   secretRef: string | null,
   readKey: ModelKeyReader,
 ): Promise<string> {
-  const mk = deploy?.modelKey;
+  const mk = modelKeyOf(deploy, route.name);
   if (!mk) throw new LeaseRefused(LEASE_RULES.noModelKey);
   if (secretRef !== null && mk.secretRef !== secretRef) throw new LeaseRefused(LEASE_RULES.secretRefMismatch);
   let value: string;

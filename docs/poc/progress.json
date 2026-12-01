@@ -845,10 +845,6 @@
       "detail": "Database dump and restore to S3-compatible storage, deploy files, Dockerfile, compose."
     },
     {
-      "what": "v0.8 Replay (V8-10, ahead)",
-      "detail": "Replay set, runs, grader and table; queued by the 80% budget rule."
-    },
-    {
       "what": "v0.8 Onboarding (V8-7, ahead)",
       "detail": "Onboarding steps, levels and the sre card; a red baseline still onboards."
     }
@@ -899,7 +895,7 @@
   "ahead": [
     {
       "rung": "v0.8",
-      "items": "tracker-github, value, heartbeat, operator-access, release (merged together, 825 tests); wave A running; People (V8-8, 124 tests)"
+      "items": "tracker-github, value, heartbeat, operator-access, release (merged together, 825 tests); wave A running; People (V8-8, 124 tests); Replay (V8-10, 47 tests)"
     },
     {
       "rung": "v1.x",

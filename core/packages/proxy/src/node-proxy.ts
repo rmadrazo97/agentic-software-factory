@@ -157,6 +157,7 @@ type Target = { cls: HostClass; readHost: boolean };
 
 export class NodeProxy implements EgressProxy {
   readonly adapter = 'node-reference';
+  readonly carriesModelRule = true;
   private readonly running = new Map<string, Running>();
   private readonly resolve: (host: string) => Promise<string[]>;
   private readonly dial: (address: string, port: number) => Socket;

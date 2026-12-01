@@ -121,6 +121,8 @@ const KEPT_AFTER_EXIT = 64;
 
 export class EnvoyRunner implements ProxySeam {
   readonly adapter = 'envoy';
+  /** The Envoy model filters (key, meter, request guard) wait for spikes T-1 and ID-1 (review fix W2). */
+  readonly carriesModelRule = false;
   private readonly live = new Map<string, Live>();
   /** Run folders being set up by this process: `list` must not take them for leftovers. */
   private readonly starting = new Set<string>();
