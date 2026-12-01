@@ -2,10 +2,9 @@
 // writer does, and prints only a pass or the refusal. Local, like `validate`: no service action and
 // no network. The value never leaves this function: no output, error or exit path holds the key or
 // a fragment of it (V7-8's acceptance); a refusal is fixed text, a file problem names the path.
-import { type KeyRouteName, PrivateFileError, readPrivateFileChecked } from '@asf/api';
+import { KEY_FORM_CHECKS, type KeyRouteName, PrivateFileError, readPrivateFileChecked } from '@asf/api';
 import type { CliDeps } from '../deps.js';
 import { CliError, EXIT, type ExitCode } from '../errors.js';
-import { KEY_CHECKS } from '../key-form.js';
 import { line } from '../render.js';
 import { modelKeyFile } from '../service-config.js';
 
@@ -47,7 +46,7 @@ export async function credentialCheckCommand(deps: CliDeps, o: CredentialCheckOp
     if (e instanceof PrivateFileError) return refused(deps, `key-file/${e.problem}`, e.message);
     throw new CliError(`cannot read ${line(file)}`);
   }
-  const problem = KEY_CHECKS[route](keyOf(bytes));
+  const problem = KEY_FORM_CHECKS[route](keyOf(bytes));
   bytes.fill(0);
   if (problem) return refused(deps, problem.rule, problem.message);
   deps.io.out(`credential check: pass (${route}: the API-key form; ${line(file)} is 0600 and yours)`);

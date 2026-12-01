@@ -158,6 +158,14 @@ describe('tokens and step kinds (inv-56)', () => {
     expect(readFileSync(join(a.dir, 'secret-of-a.txt'), 'utf8')).toBe('A only');
   });
 
+  it('serves only a bound token, and no longer after unbind (inv-69)', async () => {
+    const s = await step();
+    expect(tools.serves(s.hash)).toBe(true);
+    expect(tools.serves(hashRunToken(generateRunToken()))).toBe(false);
+    s.unbind();
+    expect(tools.serves(s.hash)).toBe(false);
+  });
+
   it('one token, one sandbox', async () => {
     const s = await step();
     expect(() => tools.bind(s.hash, { handle: s.handle, kind: 'build', env: ENV })).toThrow(TypeError);

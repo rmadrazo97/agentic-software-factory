@@ -9,6 +9,7 @@ export * from './export.js';
 export * from './harness.js';
 export * from './hidden-text.js';
 export * from './ids.js';
+export * from './key-form.js';
 export * from './local.js';
 export * from './mask.js';
 export * from './mcp.js';

@@ -253,6 +253,13 @@ export interface SandboxToolSink {
   read(tokenHash: string, input: unknown): Promise<ToolResult<ReadOutput>>;
   write(tokenHash: string, input: unknown): Promise<ToolResult<WriteOutput>>;
   edit(tokenHash: string, input: unknown): Promise<ToolResult<EditOutput>>;
+  /**
+   * v0.7 (plan-v0.7 3.5, inv-69): whether the step of `tokenHash` is bound to a microVM here (a
+   * seat-box step). The door lists and serves the four tools only to a step the sink serves; a throw
+   * or any answer but `true` serves nothing. Absent: v0.6's behaviour (every running step of a kind
+   * that may call them), for a seat-only deployment.
+   */
+  serves?(tokenHash: string): boolean | Promise<boolean>;
 }
 
 /** v0.3 §3.6: the endpoint the launcher's `--mcp-config` names. It lists only tools with `readOnlyHint`. */

@@ -5,7 +5,7 @@
 // an empty `--tools` allow-list and `factory` MCP tool IDs only; the plan is otherwise the same.
 // v0.7 (3.5): `ClaudeLaunchInput.route` is a key-route launch in the run's microVM (host `sandbox`,
 // built-in tools): the route's exact environment, the proxy, and the MCP door through the proxy.
-import { HARNESS_DIR_FROM_CWD, type KeyRouteName, type LaunchInput, type LaunchPlan, proxyEnvFor } from '@asf/seams';
+import { HARNESS_DIR_FROM_CWD, type KeyRouteLaunch, type LaunchInput, type LaunchPlan, proxyEnvFor } from '@asf/seams';
 import {
   CLAUDE_PERMISSION_PROMPTS,
   CLAUDE_STEP_TOOLS,
@@ -24,24 +24,11 @@ import { HarnessLaunchError } from './errors.js';
 import { CA_FILE_ENV, KEY_ROUTE_HARNESS_ENV, keyRouteMcpUrlOk, proxyHostOf, routeEnvRefusals } from './key-route.js';
 import type { ResolvedOptions } from './options.js';
 
-/**
- * v0.7 (3.5): what a key-route launch adds to `LaunchInput` (request V7-7 #1 asks seams to carry it
- * on `LaunchInput` itself; until then the run module cannot pass it and every launch is a seat or
- * v0.5 launch). Only with `harnessHost: 'sandbox'`.
- */
-export interface KeyRouteLaunch {
-  /** The run's key route, fixed at its start (inv-67). */
-  name: KeyRouteName;
-  /** `KeyRoutePrep.env` as the route returned it: exactly the route's variables (`KEY_ROUTE_ENV_KEYS`). */
-  env: Record<string, string>;
-  /** The run proxy's sandbox listener (`ProxyHandle.sandbox.url`): the microVM's only way out. */
-  proxyUrl: string;
-}
+/** v0.7 (3.5): seams' `KeyRouteLaunch` (request V7-7 #1 landed); kept as names for this package. */
+export type { KeyRouteLaunch };
 
-/** `LaunchInput` with v0.7's key route (absent: as before). */
-export interface ClaudeLaunchInput extends LaunchInput {
-  route?: KeyRouteLaunch;
-}
+/** `LaunchInput` with v0.7's key route: now the seam's own `LaunchInput`. */
+export type ClaudeLaunchInput = LaunchInput;
 
 // Model IDs and aliases: `claude-opus-4-1-20250805`, `us.anthropic.claude-…`, `sonnet[1m]`.
 // Never starting with `-`, so a model ID cannot become a flag.

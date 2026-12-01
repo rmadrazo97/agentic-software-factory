@@ -9,7 +9,7 @@ export interface ModelMap {
    */
   provider: string;
   /**
-   * The provider plan or route, for example seat.
+   * The provider plan: api (a per-token key held at the proxy) or seat (until V7-11).
    */
   plan: string;
   /**
@@ -18,4 +18,39 @@ export interface ModelMap {
   tiers: {
     [k: string]: string;
   };
+  /**
+   * Concrete model ID -> its price row. Required with plan api; ignored with plan seat. Prices hold the provider price only.
+   */
+  prices?: {
+    [k: string]: PriceRow;
+  };
+  /**
+   * The factory's monthly cap in USD, summed per UTC month. Required with plan api; ignored with seat.
+   */
+  monthlyBudgetUsd?: number;
+}
+/**
+ * The provider's list or contract price in USD per million tokens, and maxCallUsd: the dearest single call a person expects of the model. No other key (decision 42).
+ */
+export interface PriceRow {
+  /**
+   * USD per million input tokens.
+   */
+  input: number;
+  /**
+   * USD per million output tokens.
+   */
+  output: number;
+  /**
+   * USD per million cache-read tokens.
+   */
+  cacheRead: number;
+  /**
+   * USD per million cache-write tokens.
+   */
+  cacheWrite: number;
+  /**
+   * The dearest single call, in USD: prices a call that lost its count.
+   */
+  maxCallUsd: number;
 }

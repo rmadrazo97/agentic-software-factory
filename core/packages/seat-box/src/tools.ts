@@ -107,6 +107,11 @@ export class SandboxTools implements SandboxToolSink {
     };
   }
 
+  /** v0.7 (inv-69): the door serves the four tools only to a step bound to its microVM here. */
+  serves(tokenHash: string): boolean {
+    return this.bindings.has(tokenHash);
+  }
+
   sh(tokenHash: string, input: unknown): Promise<ToolResult<ShOutput>> {
     return this.call(tokenHash, 'sh', async (b) => {
       const parsed = ShInputSchema.safeParse(input);

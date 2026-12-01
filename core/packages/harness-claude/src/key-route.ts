@@ -7,41 +7,27 @@
 // The MCP door is reached through the proxy's one service rule (call 6, inv-69): the URL is plain
 // http to loopback or to the proxy's own address, path `MCP_PATH` exactly. The run token stays in
 // the 0600 MCP config file only.
-import { isKeyRoute, type KeyRouteName, MCP_PATH, proxyEnvFor, type Refusal } from '@asf/seams';
+import {
+  isKeyRoute,
+  KEY_ROUTE_CREDENTIAL_ENV,
+  KEY_PLACEHOLDER_RE,
+  KEY_ROUTE_ENV_KEYS,
+  MCP_PATH,
+  proxyEnvFor,
+  type Refusal,
+} from '@asf/seams';
 
 /** Refusal rule of a key-route environment that is not exactly the route's. */
 export const ROUTE_ENV_RULE = 'route-env';
 
 /**
- * What each key route's `prepare` hands the harness (`route-key`; request ahead-v07-openrouter §7):
- * exactly these variables, every one of them. Spike KR-2 confirms the names on the pinned CLI.
+ * What each key route's `prepare` hands the harness, and its credential variable: one list in
+ * `@asf/api` (request V7-7 §1), so `route-key`'s contract asserts the same names.
  */
-export const KEY_ROUTE_ENV_KEYS: Readonly<Record<KeyRouteName, readonly string[]>> = {
-  'anthropic-api': ['ANTHROPIC_BASE_URL', 'ANTHROPIC_API_KEY'],
-  openrouter: [
-    'ANTHROPIC_BASE_URL',
-    'ANTHROPIC_AUTH_TOKEN',
-    'ANTHROPIC_MODEL',
-    'ANTHROPIC_DEFAULT_OPUS_MODEL',
-    'ANTHROPIC_DEFAULT_SONNET_MODEL',
-    'ANTHROPIC_DEFAULT_HAIKU_MODEL',
-    'CLAUDE_CODE_SUBAGENT_MODEL',
-    'CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC',
-  ],
-};
+export { KEY_ROUTE_CREDENTIAL_ENV, KEY_ROUTE_ENV_KEYS };
 
-/** The one credential variable of each route. Its value is a placeholder, never a key (inv-62). */
-export const KEY_ROUTE_CREDENTIAL_ENV: Readonly<Record<KeyRouteName, string>> = {
-  'anthropic-api': 'ANTHROPIC_API_KEY',
-  openrouter: 'ANTHROPIC_AUTH_TOKEN',
-};
-
-/**
- * The form of every route's placeholder (`route-key`'s `KEY_PLACEHOLDER`, `PLACEHOLDER_CREDENTIAL`).
- * A value of any other form in the credential variable could be a real key that leaked into the
- * route's output: refused, so no key ever reaches the microVM through the harness's environment.
- */
-export const KEY_PLACEHOLDER_RE = /^asf-placeholder-[a-z0-9-]{1,80}$/;
+/** The form of every route's placeholder: one definition in `@asf/api`. */
+export { KEY_PLACEHOLDER_RE };
 
 /** Model variables of a route: a concrete model ID or slug, never a flag. */
 const MODEL_ENV_KEYS = [

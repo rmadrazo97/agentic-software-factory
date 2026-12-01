@@ -3,7 +3,7 @@
 // suites (requests ahead-v07-anthropic §4, ahead-v07-openrouter §2). Every key route runs it:
 // `anthropicRoute` and `openRouterRoute` (V7-3), `fakeKeyRoute`. Callers build credential-shaped
 // fixtures by concatenation, so no file holds a secret-shaped literal (inv-63).
-import { ANSWER_CLASSES, MAX_OPEN_CALLS } from '@asf/api';
+import { ANSWER_CLASSES, KEY_ROUTE_ENV_KEYS, MAX_OPEN_CALLS } from '@asf/api';
 import { describe, expect, it } from 'vitest';
 import type { KeyRoute, UsageRecord } from '../types.js';
 
@@ -82,6 +82,8 @@ export function keyRouteContract(name: string, make: () => Promise<KeyRouteContr
       const p = await e.route.prepare({ runId: RUN, modelId: e.model });
       expect(p.harnessHost).toBe('sandbox');
       expect(p.passThroughHosts).toEqual([]);
+      // Exactly the route's variables (request V7-7 §1): the harness's launch check reads the same list.
+      expect(Object.keys(p.env).sort()).toEqual([...KEY_ROUTE_ENV_KEYS[e.route.name]].sort());
       for (const [k, v] of Object.entries(p.env)) {
         expect(k).toMatch(/^[A-Z][A-Z0-9_]*$/);
         expect(e.route.checkKey(v), `${k} is shaped like a key`).not.toBeNull();

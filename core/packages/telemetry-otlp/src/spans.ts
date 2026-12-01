@@ -204,18 +204,10 @@ export function stepSpan(a: StepAttrs, ctx: BuildContext): SpanRecord | null {
 }
 
 /**
- * What `generation` reads: the seam's `GenAttrs` (since request V4-2 a run-less step's item key and
- * an optional model), plus the per-call fields of request V7-9, local until seams carries them.
+ * What `generation` reads: the seam's `GenAttrs` (request V7-9 added `seq`, `priced`, `costUsd`).
  * A `source: 'proxy'` generation is one priced call: one `model_calls` row, keyed `(stepId, seq)`.
  */
-export type GenerationInput = GenAttrs & {
-  /** The call's number within its step (`model_calls.seq`): with `stepId`, its identity. Proxy only. */
-  seq?: number;
-  /** The call's dollars were priced from proxy-read counts (`model_calls.priced`). Proxy only. */
-  priced?: boolean;
-  /** The dollars the ledger stored for the call (`model_calls.usd`), priced once. Proxy only. */
-  costUsd?: number;
-};
+export type GenerationInput = GenAttrs;
 
 /** A model name, or nothing: an absent, null or empty model is no model (never counted as a drop). */
 function modelAttr(model: string | null | undefined): string | undefined {

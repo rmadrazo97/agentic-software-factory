@@ -4,7 +4,6 @@ import { readFileSync } from 'node:fs';
 import type { SpecProblem } from '@asf/api';
 import type { ErrorObject, ValidateFunction } from 'ajv/dist/2020.js';
 import { Ajv2020 } from 'ajv/dist/2020.js';
-import { withModelMapV07 } from './model-map-schema.js';
 import type { DocPath, ParsedYaml } from './parse.js';
 import { problem, quote } from './problems.js';
 
@@ -42,8 +41,6 @@ export function schemaOf(name: SchemaName): SchemaNode {
   if (!schema) {
     const url = new URL(`../schemas/${SCHEMA_FILES[name]}`, import.meta.url);
     schema = JSON.parse(readFileSync(url, 'utf8')) as SchemaNode;
-    // v0.7: the model map's prices and monthly cap (a stub until request V7-2 §1 lands in the file).
-    if (name === 'models') schema = withModelMapV07(schema);
     loaded.set(name, schema);
   }
   return schema;

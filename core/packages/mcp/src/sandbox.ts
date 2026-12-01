@@ -41,15 +41,13 @@ export const SANDBOX_TOOL_DESCRIPTIONS: Readonly<Record<SandboxToolName, string>
 };
 
 /**
- * v0.7 (plan-v0.7 3.5, inv-69; request V7-7 #2): a sink that knows which run tokens it serves. The
- * four tools reach a microVM only for a step whose harness runs in the seat box (the sink bound
+ * v0.7 (plan-v0.7 3.5, inv-69; request V7-7 #2, now api `SandboxToolSink.serves`): a sink that
+ * knows which run tokens it serves. The four tools reach a microVM only for a step whose harness runs in the seat box (the sink bound
  * the token to that step's microVM); a step whose harness runs inside its microVM (host `sandbox`,
  * a key route) has built-in tools there and is offered `get_step_input` and `raise` only. A sink
  * without `serves` is v0.6's (seat only): every running step of a kind that may call the tools.
  */
-export interface StepBoundSink extends SandboxToolSink {
-  serves?(tokenHash: string): boolean | Promise<boolean>;
-}
+export type StepBoundSink = SandboxToolSink;
 
 /** Whether `sink` serves the step of `tokenHash`; a `serves` that throws or answers anything but true: no. */
 export async function sinkServes(sink: StepBoundSink, tokenHash: string): Promise<boolean> {

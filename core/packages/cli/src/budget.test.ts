@@ -4,9 +4,15 @@
 import { randomBytes } from 'node:crypto';
 import { chmod, mkdir, symlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { type ActionOutput, ConfigViewSchema, DigestViewSchema, OpenItemRowSchema } from '@asf/api';
+import {
+  type ActionOutput,
+  ConfigViewSchema,
+  checkAnthropicKey,
+  checkOpenRouterKey,
+  DigestViewSchema,
+  OpenItemRowSchema,
+} from '@asf/api';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { checkAnthropicKey, checkOpenRouterKey } from './key-form.js';
 import { renderConfig, renderFactoryStatus, renderItemHeader } from './render.js';
 import {
   MONTHLY_CAP_LINE,

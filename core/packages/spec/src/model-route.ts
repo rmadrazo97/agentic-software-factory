@@ -34,7 +34,7 @@ export const USD_RULE = 'usd-six-decimals';
 /** A tier whose model has no price row (inv-61). */
 export const TIER_UNPRICED_RULE = 'model-map.tier-unpriced';
 
-/** The model map with the v0.7 fields (request V7-2 §1 adds them to the generated type). */
+/** The model map with the v0.7 fields, prices typed by the api (`Prices`). */
 export type ModelMapV07 = ModelMap & { prices?: Prices; monthlyBudgetUsd?: number };
 
 /** Plan-v0.7 3.1: the route each (provider, plan) pair names, before the route list is read. */

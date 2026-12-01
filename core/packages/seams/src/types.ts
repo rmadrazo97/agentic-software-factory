@@ -266,6 +266,23 @@ export interface LaunchInput {
    * `harnessSeatContract` checks it (V6-7 runs it on `harness-claude`).
    */
   harnessHost?: 'sandbox' | 'seat-box';
+  /**
+   * v0.7 (plan-v0.7 3.5; request V7-7 #1): a key-route launch in the run's microVM; only with
+   * `harnessHost: 'sandbox'` (a harness throws otherwise). The harness checks `env` is exactly the
+   * route's variables (`KEY_ROUTE_ENV_KEYS`, the credential a placeholder) and builds the whole closed
+   * environment from it: the run module adds nothing to the plan's `env`. Absent: a seat or v0.5 launch.
+   */
+  route?: KeyRouteLaunch;
+}
+
+/** v0.7 (3.5): what a key-route launch hands the harness (`LaunchInput.route`). */
+export interface KeyRouteLaunch {
+  /** The run's key route, fixed at its start (inv-67). */
+  name: KeyRouteName;
+  /** `KeyRoutePrep.env` as the route returned it: exactly the route's variables. */
+  env: Record<string, string>;
+  /** The run proxy's sandbox listener (`ProxyHandle.sandbox.url`): the microVM's only way out. */
+  proxyUrl: string;
 }
 
 /**
@@ -287,6 +304,14 @@ export interface Harness {
   launch(i: LaunchInput): LaunchPlan;
   /** Never throws: anything unparseable is `{ ok: false, errorCode: 'bad-output' }`. */
   parseResult(stdout: string): HarnessResult;
+  /**
+   * v0.7 (3.5, inv-66; request V7-7 #3): the `sandbox` harness host over one live microVM, with
+   * `digest` (the binary's hash in that microVM). The run module asks for it right after `create`,
+   * hashes before any worktree byte arrives, and compares with `DeployConfig.harness.digests`.
+   * Absent: the harness cannot run in a microVM by itself (a deployment may still wire a fixed
+   * `sandbox` host); no host at all refuses every key-route step.
+   */
+  sandboxHost?(sb: Sandbox, h: SandboxHandle): HarnessHost;
 }
 
 /**
@@ -668,6 +693,15 @@ export interface GenAttrs {
   outputTokens?: number;
   cacheReadTokens?: number;
   cacheWriteTokens?: number;
+  /**
+   * v0.7, `source: 'proxy'` only: the call's `model_calls.seq`; with `stepId` its identity (span
+   * `anon:call:<stepId>:<seq>`). Required for a proxy generation: one without it is dropped and counted.
+   */
+  seq?: number;
+  /** v0.7, proxy only: `model_calls.priced`. Absent is false; `trust: truth` only when true. */
+  priced?: boolean;
+  /** v0.7, proxy only: `model_calls.usd`, the ledger's stored dollars (micros / 1e6). Never a harness figure. */
+  costUsd?: number;
   /** v0.4: the `step.ended` row's time. */
   at?: Date;
   /** v0.4: the `step.ended` row (span ID `log:<id>`; the step span uses `step:<id>`). */
