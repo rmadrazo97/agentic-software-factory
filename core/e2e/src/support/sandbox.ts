@@ -11,7 +11,8 @@ import { readStepInput } from '@asf/mcp';
 import { type ExecReq, type ExecRes, type Sandbox, type SandboxHandle, STEP_DIRS } from '@asf/seams';
 import type { FakeSandbox } from '@asf/seams/fakes';
 
-export type ExecKind = 'triage' | 'build-or-fix' | 'verify' | 'version';
+/** v0.3: `spec` and `onboard` steps (told apart by their output schema, as `fake-claude` does). */
+export type ExecKind = 'triage' | 'build-or-fix' | 'verify' | 'version' | 'spec' | 'onboard';
 
 export interface ExecRecord {
   kind: ExecKind;
@@ -36,6 +37,16 @@ export interface ExecRecord {
 
 function execKind(argv: readonly string[]): ExecKind {
   if (argv.includes('--version')) return 'version';
+  const j = argv.indexOf('--json-schema');
+  if (j >= 0) {
+    try {
+      const props = Object.keys((JSON.parse(argv[j + 1] ?? 'null') as { properties?: object }).properties ?? {});
+      if (props.includes('status')) return 'spec';
+      if (props.includes('level')) return 'onboard';
+    } catch {
+      // not JSON: by tools below
+    }
+  }
   const i = argv.indexOf('--tools');
   const tools = i >= 0 ? (argv[i + 1] ?? '') : '';
   if (tools === '') return 'triage';
@@ -87,7 +98,7 @@ export class ScriptedSandbox implements Sandbox {
     return this.inner.delivers();
   }
 
-  /** After the next build or fix step's agent ends, these files appear in its worktree. */
+  /** After the next build, fix, spec or onboard step's agent ends, these files appear in its worktree. */
   plantAfterNextEdit(files: Record<string, string>): void {
     this.plants.push(files);
   }
@@ -167,7 +178,8 @@ export class ScriptedSandbox implements Sandbox {
       const res = await running;
       const i = this.during.findIndex((d) => d.kind === kind);
       if (i >= 0) await this.during.splice(i, 1)[0]?.fn();
-      const plant = kind === 'build-or-fix' ? this.plants.shift() : undefined;
+      const plant =
+        kind === 'build-or-fix' || kind === 'spec' || kind === 'onboard' ? this.plants.shift() : undefined;
       if (plant) {
         for (const [p, content] of Object.entries(plant)) {
           const target = join(dir, STEP_DIRS.worktree, p);
