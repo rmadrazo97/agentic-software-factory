@@ -62,6 +62,15 @@ function specConsistency(input: SpecInput, output: SpecOutput): string[] {
     return out;
   }
   const paths = output.specs.map((s) => s.path);
+  // `SpecInput.route` (request V3-4): route Spec writes `SPEC.md` alone, route Program numbered specs.
+  if (input.route === 'spec' && !(paths.length === 1 && paths[0] === specPath(input.key))) {
+    out.push(`route spec writes ${specPath(input.key)} alone`);
+    return out;
+  }
+  if (input.route === 'program' && paths.includes(specPath(input.key))) {
+    out.push(`route program writes ${input.specDir}/<n>-<slug>.md, never ${specPath(input.key)}`);
+    return out;
+  }
   if (paths.length === 1 && paths[0] === specPath(input.key)) {
     const [only] = output.specs;
     if (only && JSON.stringify(only.acceptance) !== JSON.stringify(output.acceptance)) {

@@ -78,8 +78,8 @@ export class OnboardRefused extends Error {
   }
 }
 
-/** `RunPatch` with the control pull request (requested of V3-0: `core/.build/requests/V3-14.md`). */
-export type ControlPrPatch = RunPatch & { controlPrNumber?: number };
+/** The run patch the publisher writes (`RunPatch.controlPrNumber`, applied from request V3-14). */
+export type ControlPrPatch = RunPatch;
 
 export interface ControlPublisherDeps {
   config: Pick<ServiceConfig, 'controlRepo'>;
@@ -180,7 +180,7 @@ export function createControlPublisher(deps: ControlPublisherDeps): ControlPubli
         });
         const stored = await deps.store.updateRun(run.id, { controlPrNumber: pr.number });
         if (stored.controlPrNumber !== pr.number) {
-          // The store does not take the column yet; the finish tick finds the PR by its branch.
+          // A store that dropped the column: the finish tick still finds the PR by its branch.
           deps.log?.warn('onboard.control_pr_unrecorded', { runId, pr: pr.number });
         }
         deps.log?.info('onboard.control_published', { runId, pr: pr.number, level: report.level });

@@ -7,6 +7,7 @@ import * as log from './log.js';
 import * as runs from './runs.js';
 import * as state from './state.js';
 import * as steps from './steps.js';
+import * as takeover from './takeover.js';
 
 /** Binds every query of the port to one executor (the pool, or a transaction). */
 export function bindQueries(db: Db): StoreQueries {
@@ -69,6 +70,8 @@ export function bindQueries(db: Db): StoreQueries {
     requeueRun: (i) => fullLine.requeueRun(db, i),
     createOnboardItem: (i) => fullLine.createOnboardItem(db, i),
     createChildItems: (i) => fullLine.createChildItems(db, i),
+    recordTakeover: (i) => takeover.recordTakeover(db, i),
+    findTakeover: (i) => takeover.findTakeover(db, i),
 
     getAppCheck: (app, name, tree) => state.getAppCheck(db, app, name, tree),
     putAppCheck: (c) => state.putAppCheck(db, c),

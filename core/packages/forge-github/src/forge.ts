@@ -533,6 +533,31 @@ export class GitHubForge implements Forge {
     );
   }
 
+  /**
+   * v0.3 §3.3 (request V3-11): the App's own comments on PR `n`, oldest first. GitHub marks a
+   * comment written with an installation token with `performed_via_github_app`; only those of this
+   * App (`appId`) count, so a person who pastes a stamp, or another App, never suppresses one.
+   */
+  async ownComments(r: Repo, n: number): Promise<string[]> {
+    if (!Number.isSafeInteger(n) || n <= 0) throw new ForgeError('not-found', 'pull request not found');
+    const kit = this.kit(r);
+    const rows = await this.conditional.list<{
+      body?: string | null;
+      performed_via_github_app?: { id?: number | null } | null;
+    }>(kit, 'GET comments', 'GET /repos/{owner}/{repo}/issues/{issue_number}/comments', {
+      owner: r.owner,
+      repo: r.name,
+      issue_number: n,
+      per_page: 100,
+    });
+    const out: string[] = [];
+    for (const row of rows) {
+      if (row.performed_via_github_app?.id !== this.o.appId) continue;
+      if (typeof row.body === 'string') out.push(row.body);
+    }
+    return out;
+  }
+
   // ---- identity, installation, rules ----
 
   /**

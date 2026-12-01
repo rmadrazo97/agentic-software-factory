@@ -8,6 +8,7 @@ import { createServer, type Server as HttpServer, type IncomingMessage, type Ser
 import type { AddressInfo } from 'node:net';
 import {
   type ActionInvoker,
+  type DoorAuthOutcome,
   LOOPBACK_HOST,
   MCP_PATH,
   MCP_PROTECTED_RESOURCE_PATH,
@@ -22,6 +23,7 @@ import { CallToolRequestSchema, ListToolsRequestSchema } from '@modelcontextprot
 import { type AuthRefusal, identify, OwnerSessions, type Principal } from './authorize.js';
 import { type CallDeps, callTool } from './calls.js';
 import {
+  BAD_ORIGIN,
   bearerToken,
   checkRequest,
   ENDPOINT_PATHS,
@@ -37,6 +39,32 @@ export const MCP_SERVER_INFO = { name: 'asf-factory', version: '0.3.0' } as cons
 interface DoorDeps extends CallDeps {
   sessions: OwnerSessions | null;
   oauth: McpOAuthOptions | null;
+  /** `McpDoorOptions.onAuth`, made safe: it never throws into a request. */
+  onAuth: (outcome: DoorAuthOutcome) => void;
+}
+
+/** The `door.auth` outcome of a bearer refusal (request V3-5). */
+export function authOutcome(code: AuthRefusal['code']): DoorAuthOutcome {
+  switch (code) {
+    case 'no-token':
+    case 'not-owner':
+    case 'session-token-retired':
+    case 'unavailable':
+      return code;
+    default:
+      // `malformed`, `expired` and any other token fault: the bearer was not accepted.
+      return 'bad-token';
+  }
+}
+
+function safeOnAuth(f: McpDoorOptions['onAuth']): (outcome: DoorAuthOutcome) => void {
+  return (outcome) => {
+    try {
+      f?.(outcome);
+    } catch {
+      // A logging hook never changes the door's answer.
+    }
+  };
 }
 
 /** RFC 9728 metadata of one endpoint; the resource is the URL the client reached it by. */
@@ -88,14 +116,17 @@ function buildServer(principal: Principal, endpoint: McpEndpoint, deps: DoorDeps
   server.setRequestHandler(CallToolRequestSchema, async (req) => {
     const tool = findTool(tools, req.params.name);
     if (!tool) return { isError: true, content: [{ type: 'text' as const, text: 'refused: unknown-tool' }] };
-    return callTool(principal, tool, req.params.arguments, deps);
+    return callTool(principal, tool, req.params.arguments, deps, endpoint);
   });
   return server;
 }
 
 async function handle(req: IncomingMessage, res: ServerResponse, deps: DoorDeps): Promise<void> {
   const checked = checkRequest(req);
-  if (!checked.ok) return refuseGuard(res, checked.refusal);
+  if (!checked.ok) {
+    if (checked.refusal === BAD_ORIGIN) deps.onAuth('bad-origin');
+    return refuseGuard(res, checked.refusal);
+  }
   const { route } = checked;
   // `checkRequest` has checked the Host is loopback.
   const host = req.headers.host as string;
@@ -108,7 +139,12 @@ async function handle(req: IncomingMessage, res: ServerResponse, deps: DoorDeps)
   }
 
   const who = await identify(bearerToken(req), route.endpoint, deps.sessions);
-  if (!who.ok) return refuseAuth(res, who.refusal, host, route.endpoint, deps);
+  if (!who.ok) {
+    deps.onAuth(authOutcome(who.refusal.code));
+    return refuseAuth(res, who.refusal, host, route.endpoint, deps);
+  }
+  // A run token's step is logged already; only owner sessions are reported (`door.auth`).
+  if (who.principal.kind === 'owner') deps.onAuth('ok');
   const body = await readJsonBody(req);
   if (!body.ok) return refuseGuard(res, body.refusal);
 
@@ -151,7 +187,7 @@ export async function startMcpDoor(opts: McpDoorOptions): Promise<McpDoor> {
   if (opts.host !== LOOPBACK_HOST) throw new Error(`MCP door binds ${LOOPBACK_HOST} only`);
   if (!Number.isInteger(opts.port) || opts.port < 0 || opts.port > 65535) throw new Error('MCP door port invalid');
   const invoke: ActionInvoker | null = opts.invoke ?? null;
-  const deps: DoorDeps = { source: opts.source, invoke, ...oauthDeps(opts) };
+  const deps: DoorDeps = { source: opts.source, invoke, onAuth: safeOnAuth(opts.onAuth), ...oauthDeps(opts) };
 
   const http: HttpServer = createServer((req, res) => {
     handle(req, res, deps).catch(() => {

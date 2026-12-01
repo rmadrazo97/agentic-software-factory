@@ -3,6 +3,7 @@
 // locked commit, hashes its tree, and `loadPack` (spec, V3-2) builds this value from its files
 // only: it never imports, builds or executes anything from the fetched tree. All text is fixed:
 // none of it ever holds request, brief or repo text.
+import type { PolicySpec } from './config.js';
 import type { StepKind } from './steps.js';
 
 export interface PackAgent {
@@ -75,10 +76,21 @@ export interface CorePack {
    * from a local folder (`@asf/pack-core`'s test fixture): the service runs no step with it.
    */
   readonly source: PackOrigin | null;
+  /**
+   * v0.3 §3.5 (request V3-2): the pack's policies by name (`policies/<name>.yaml`), already
+   * schema- and subset-checked by `loadPack`. YAML data only: apply hands them to the combine
+   * (`spec.policies: [core:<name>]`), where a pack policy can only tighten (invariant 25). Absent
+   * or empty: the pack ships none (core ships none, §13 call 6); a listed `core:<name>` it lacks
+   * is refused by the spec, never skipped.
+   */
+  readonly policies?: Readonly<Record<string, PolicySpec>>;
 }
 
-/** v0.3 §3.5: the only files `loadPack` reads from a fetched pack tree. */
-export const PACK_READ_PATHS = ['pack.yaml', 'agents/', 'skills/', 'kit/'] as const;
+/**
+ * v0.3 §3.5: the only files `loadPack` reads from a fetched pack tree. `policies/` (request V3-2)
+ * holds YAML policy data for the combine, read as text like the rest: never executed.
+ */
+export const PACK_READ_PATHS = ['pack.yaml', 'agents/', 'skills/', 'kit/', 'policies/'] as const;
 /** v0.3 §3.5: the triage stdin template inside a pack. */
 export const PACK_TRIAGE_STDIN_FILE = 'kit/triage-stdin.txt';
 /** v0.3 §3.5: the one placeholder `PACK_TRIAGE_STDIN_FILE` holds; the masked request replaces it. */

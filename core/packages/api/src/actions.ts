@@ -733,7 +733,37 @@ export const ACTIONS = {
     mcpTool: 'onboard',
     mutates: true,
   }),
+  /**
+   * The takeover marker (v0.2 review M1 kept under OAuth; request V3-7, coordinator note).
+   * `factory start` calls it only after its local takeover check passed for the item's latest run
+   * (`runId`, `failed` or `cancelled`; v0.2 §3.6). The service records a short-lived marker bound
+   * to the owner, the item and that run (`store.recordTakeover`, `TAKEOVER_MARKER_TTL_MS`); the
+   * read-only `/session` brief read (`getStepInput { key }` from the owner's verified session)
+   * then serves the item's accepted brief while v0.2's conditions hold, and nothing else does.
+   * It starts, resumes and writes no run. CLI only, like `accept` (`CLI_ONLY_ACTIONS`): it vouches
+   * for a check made in the owner's terminal, so no agent-held door can make one. Refusals:
+   * `not-found`, `conflict` with rule `takeover-closed` (the item or run is no longer taken over).
+   */
+  takeover: action({
+    name: 'takeover',
+    summary: 'Record a passed takeover check (factory start)',
+    input: z.object({ key: WorkItemKeySchema, runId: UuidSchema }).strict(),
+    output: z.object({ key: WorkItemKeySchema, runId: UuidSchema, expiresAt: TimestampSchema }).strict(),
+    doors: ['cli'],
+    path: '/v1/takeover',
+    mcpTool: null,
+    mutates: true,
+  }),
 } as const;
+
+/**
+ * Actions only the CLI holds (inv-28's exceptions): `accept` (§3.8, the accept step) and
+ * `takeover` (the marker `factory start` records after its takeover check). Every other action
+ * is on all three doors with an MCP tool.
+ */
+export const CLI_ONLY_ACTIONS = ['accept', 'takeover'] as const;
+/** The rule of a `takeover` refused because the item or run is no longer one to take over. */
+export const TAKEOVER_CLOSED_RULE = 'takeover-closed';
 
 export type Actions = typeof ACTIONS;
 export type ActionName = keyof Actions;

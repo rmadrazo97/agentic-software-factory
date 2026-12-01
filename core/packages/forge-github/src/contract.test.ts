@@ -19,6 +19,9 @@ forgeContract('GitHubForge on nock fixtures', async () => {
         r.state === 'approved' ? 'APPROVED' : r.state === 'changes_requested' ? 'CHANGES_REQUESTED' : 'COMMENTED';
       env.emu.addReview(env.repo, n, { authorId: r.authorId, state, commitSha: r.commitSha, body: r.body });
     },
+    arrangeForeignComment: async (n, body) => {
+      env.emu.addComment(env.repo, n, { authorId: OWNER.id, body });
+    },
     cleanup: env.cleanup,
   };
 });

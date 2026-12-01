@@ -14,6 +14,7 @@ import {
   ApiError,
   type ApiErrorBody,
   acceptCommand,
+  type InvokeCaller,
   type McpActionName,
   type McpFault,
   type McpRefusal,
@@ -23,6 +24,7 @@ import {
 } from '@asf/api';
 import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
 import { type Principal, readRunInput } from './authorize.js';
+import type { McpEndpoint } from './http-guard.js';
 import type { DoorTool } from './tools.js';
 
 /** Longest hand-over title (§3.8). */
@@ -74,6 +76,17 @@ export interface CallDeps {
 }
 
 /**
+ * The invoker's caller for an owner on `endpoint`: on `/session` it carries the verified owner's
+ * ID (`InvokeCaller.sessionUserId`), so `getStepInput` may honour a takeover marker there and only
+ * there (v0.2 review M1 kept under OAuth).
+ */
+export function invokeCaller(principal: Principal, endpoint: McpEndpoint): InvokeCaller {
+  return principal.kind === 'owner' && endpoint === 'session'
+    ? { door: 'mcp', sessionUserId: principal.user.id }
+    : { door: 'mcp' };
+}
+
+/**
  * The hand-over of §3.8 for `key`, read from the item's `status` (read-only). The catalogue's
  * `accept` is never called: the door holds no path to it (`ACTIONS.accept.mcpTool` is null and the
  * service refuses `accept` from `mcp`).
@@ -96,6 +109,7 @@ export async function handover(key: string, invoke: ActionInvoker): Promise<Acce
 
 async function callAction(
   principal: Principal,
+  endpoint: McpEndpoint,
   action: McpActionName,
   args: unknown,
   deps: CallDeps,
@@ -115,7 +129,8 @@ async function callAction(
   if (!invoke) return refused('unavailable');
   // The owner reads an item's accepted brief by key; with no key there is no step to read.
   if (action === 'getStepInput' && (parsed.data as { key?: string }).key === undefined) return invalidInput();
-  return guarded(() => invoke.call(action, parsed.data as ActionInput<typeof action>, { door: 'mcp' }));
+  const caller = invokeCaller(principal, endpoint);
+  return guarded(() => invoke.call(action, parsed.data as ActionInput<typeof action>, caller));
 }
 
 export async function callTool(
@@ -123,8 +138,9 @@ export async function callTool(
   tool: DoorTool,
   args: unknown,
   deps: CallDeps,
+  endpoint: McpEndpoint = 'mcp',
 ): Promise<CallToolResult> {
-  if (tool.kind === 'action') return callAction(principal, tool.action, args, deps);
+  if (tool.kind === 'action') return callAction(principal, endpoint, tool.action, args, deps);
   if (principal.kind !== 'owner' || !deps.invoke) return refused('malformed');
   const parsed = AcceptHandoverInputSchema.safeParse(args ?? {});
   if (!parsed.success) return invalidInput();

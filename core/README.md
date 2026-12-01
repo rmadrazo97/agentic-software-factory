@@ -1,10 +1,12 @@
-# Factory Core PoC: runbook (v0.1, v0.2)
+# Factory Core PoC: runbook (v0.1 to v0.3)
 
 How to set up and run the factory on your own machine (macOS or Linux), following
-[the PoC plan](../docs/poc/plan.md) §1 and [the v0.2 attended plan](../docs/poc/plan-v0.2.md). The code
-is in `packages/`. This page covers setup, daily use, working in your own sessions (takeover,
-hand-over, review slots), the files setup writes, troubleshooting, and the checks that only you
-can run.
+[the PoC plan](../docs/poc/plan.md) §1, [the v0.2 attended plan](../docs/poc/plan-v0.2.md) and
+[the v0.3 full-line plan](../docs/poc/plan-v0.3.md). The code is in `packages/`; the core pack's
+source is `../packs/core`. This page covers setup, daily use, working in your own sessions
+(takeover, hand-over, review slots), the full line of v0.3 (accept, parked questions, your own
+agent on the MCP door, Slack, a second repo, the pinned core pack, crash recovery), the files setup
+writes, troubleshooting, and the checks that only you can run.
 
 The factory runs on your machine and works only on your own GitHub repositories. Every agent run
 happens inside one Lima VM. That VM holds only the `claude` login and the run folders. The
@@ -30,7 +32,7 @@ GitHub plan** (Pro); setup tells you if GitHub refuses them.
 ```sh
 git clone <private repo> asf && cd asf/core
 corepack enable && pnpm install --frozen-lockfile && pnpm build
-./scripts/poc-setup.sh
+./scripts/poc-setup.sh            # --no-slack skips Slack; --no-oauth skips the MCP door's sign-in
 ```
 
 Setup prints each step. You can run it again at any time: a finished step says `ok` and is
@@ -60,49 +62,73 @@ skipped, and the end of the output lists what is still to do.
    - type a name, tick **Enable Device Flow**, keep "Expire user authorization tokens" ticked;
    - leave every permission at "No access"; do not install it; it needs no private key.
 
+   - keep the two callback URLs the page fills in (`http://127.0.0.1/callback`,
+     `http://localhost/callback`): your own agent's sign-in to the MCP door returns there (step 5).
+
    Paste its client ID. Its token can call `GET /user` and nothing else, so the cached
    `user-token` cannot approve, merge or push. The service accepts only a token GitHub names as
    this client (`x-oauth-client-id`, required) with no OAuth scope, and refuses the factory App's
    own client. An OAuth App asked for no scope also works (`identityApp.kind: oauth-app` in
    `service.yaml`), but its tokens do not expire.
-5. **claude login.** Run the command setup prints, sign in, check `/status`, and exit:
+5. **MCP door sign-in** (v0.3; `--no-oauth` skips it). Your own agent signs in to the factory's
+   MCP door with GitHub, through the identity App (§5.3). Setup writes `oauth` into `service.yaml`:
+   the issuer `https://github.com/login/oauth`, the identity App's client ID, and `mode: direct`
+   (spike S3-2, §9). The door is only a resource server: it names GitHub in its metadata and checks
+   each bearer with `GET /user`; it issues no token and stores none. The factory App is never the
+   door's client (setup refuses it): an agent holds the bearer, and that App's user token could
+   approve and merge as you. An identity App made by an earlier setup has no callback URLs: setup
+   asks you to add them (Settings → Developer settings → GitHub Apps → the sign-in App → Edit) and
+   to confirm. With `--no-oauth`, `service.yaml` has no `oauth` and the door refuses every bearer
+   but a run's own token, so no agent of yours can sign in; the CLI and Slack work as before.
+6. **claude login.** Run the command setup prints, sign in, check `/status`, and exit:
    `limactl shell asf sudo -iu asf-run claude`
-6. **Extra usage.** Check claude.ai → Settings → Usage and type `off` to confirm that extra
+7. **Extra usage.** Check claude.ai → Settings → Usage and type `off` to confirm that extra
    usage is off. Setup stores the date. Until you confirm, no run starts.
-7. **Slack** (optional, about 5 minutes; `--no-slack` skips it). Paste the printed manifest into
+8. **Slack** (optional, about 5 minutes; `--no-slack` skips it). Paste the printed manifest into
    Slack ("Create New App" → "From an app manifest") and install the app. Create an app-level
    token with the scope `connections:write`. Then give setup the bot token, the app-level token
    and your member ID (the tokens are read without echo). Setup reads the workspace from Slack,
    writes `~/.config/asf/slack.yaml` (0600) and sends a test message to your DM.
-8. **Service config.** Writes `~/.config/asf/service.yaml` (0600) once nothing is missing, and
+9. **Service config.** Writes `~/.config/asf/service.yaml` (0600) once nothing is missing, and
    checks it with the service's own loader. The control repo is set by `--init-repo`, so the
    first full run asks you to do that.
-9. **User service** (optional). Installs a launchd agent (macOS) or a `systemd --user` unit
+10. **User service** (optional). Installs a launchd agent (macOS) or a `systemd --user` unit
    (Linux), so the factory starts when you log in.
-10. **`factory status`.** Shows the factory's health.
+11. **`factory status`.** Shows the factory's health.
 
-Then prepare each repository:
+Then prepare the control repository, the one that holds `.factory/` (a local checkout, or its
+URL: setup then works in a temporary clone made with your own git, so `--push` keeps the branch):
 
 ```sh
-./scripts/poc-setup.sh --init-repo ~/src/my-app
+./scripts/poc-setup.sh --init-repo ~/src/my-app          # or https://github.com/<you>/my-app --push
 ```
+
+Publish the core pack first (§5.6): setup pins it in `.factory/` and locks it. A second
+repository is prepared the same way and then onboarded (§5.5).
 
 - **Rulesets.** It shows the three rulesets (`github/rulesets/`) and, after you confirm, applies
   them through your own `gh` session. Running it again updates them in place.
 - **Branch `asf-init`.** It writes the branch from the default branch on origin, using git
   plumbing only, so your working tree and your current branch are not touched. The branch holds:
-  - `.factory/` (three files, validated with `factory validate` first), with the session lane
-    number you choose (see below);
+  - `.factory/` (validated with `factory validate` first): `factory.yaml` with the session lane
+    number you choose (see below) and `packs.core` (default `https://github.com/<you>/asf-pack-core`
+    at `v0.3.0`; `--pack-url`, `--pack-ref`), `policies/local.yaml` with one `packs.allow` line for
+    that repository, `models.yaml`, and `factory.lock`, written by `factory install --update` with
+    your own git. Without `--no-github` and with the pack published, the lock arrives with
+    `asf-init`; otherwise setup lists it as to do (§5.6);
   - `CODEOWNERS` (`* @you`);
   - an `AGENTS.md` stub;
   - a read-only `permissions` block on each workflow that has none.
 
-  An existing `.factory/` or `AGENTS.md` is left as it is. The first repository you prepare
-  becomes the control repo.
+  An existing `.factory/` or `AGENTS.md` is left as it is (setup says so if it has no lock). The
+  first repository you prepare becomes the control repo. Any other repository gets only
+  `CODEOWNERS` and the workflow blocks: its `AGENTS.md` and its entry in the control repo come
+  from onboarding (§5.5).
 - **CI credential check.** It runs the check of plan §11 with the service's own code and prints
   `file:line rule fix` for each failure. The CODEOWNERS and workflow failures clear once
   `asf-init` is merged.
-- **Push.** It asks whether to push `asf-init` (`--push` pushes without asking). Open the pull
+- **Push.** It asks whether to push `asf-init` (`--push` pushes without asking). An `asf-init`
+  that setup pushed earlier is replaced only while origin still has that commit. Open the pull
   request and merge it yourself as repository admin. Ruleset 1 lets an admin bypass in
   pull-request mode.
 
@@ -115,7 +141,7 @@ It must be a whole number from 0 to the policy's ceiling (`ceilings.maxOpenPRs`,
 as 3); setup asks again on any other answer. 0 means no session pull request ever gets a review
 brief. `--lane-number <n>` (or `ASF_LANE_NUMBER`) sets it without asking; without a terminal the
 default is used. Running `--init-repo` again before `asf-init` is merged keeps the number you gave
-last time. An existing `.factory/` is left as it is: change the number there by a pull request (§6).
+last time. An existing `.factory/` is left as it is: change the number there by a pull request (§7).
 
 ## 3. Every day
 
@@ -129,11 +155,20 @@ factory needs-you
 factory start ASF-2 --agent claude                     # your own session on the item (§4)
 factory start ASF-4 --agent claude --reviewed <sha>    # take over a killed run's commit you read (§4.2)
 factory retry ASF-3 · factory kill ASF-3 · factory pause · factory resume
+factory answer ASF-9                                   # the parked questions of a Spec run (§5.2)
+factory brief ASF-9 · factory config                   # the accepted brief; the applied config
+factory onboard https://github.com/<you>/shop --name shop   # a second repo (§5.5)
+factory install --frozen                               # in the control repo: the lock still holds (§5.6)
 ```
+
+Every action but `accept` also answers on the MCP door (§5.3) and in Slack (§5.4). `accept`
+completes only in `factory accept <key>`, in your terminal (§5.1).
 
 The CLI command `factory up` runs `scripts/poc.sh up`. The script itself has more commands:
 - `scripts/poc.sh down` stops the service and the Slack door; `down --all` also stops Postgres
   and the VM.
+- `scripts/poc.sh restart` stops the service and starts it again; `restart --kill` ends it with
+  `SIGKILL` instead, as a crash would (§5.7).
 - `scripts/poc.sh status` shows which local processes are running.
 - `scripts/poc.sh install-service` and `uninstall-service` add or remove the user service.
 
@@ -157,8 +192,12 @@ factory start ASF-7 --agent claude
 ```
 
 `start` needs an item with an accepted brief. It opens a worktree `../my-app-ASF-7` on branch
-`session/ASF-7` and starts `claude` there, connected to the factory's MCP tool `get_step_input`
-(the brief is never in a prompt or a file). Where the branch comes from:
+`session/ASF-7` and starts `claude` there, connected to the factory's MCP door (the brief is never
+in a prompt or a file). Since v0.3 the session's config names the door's read-only `/session`
+endpoint and holds no token: sign in with GitHub once, in the session's `/mcp` menu (server
+`factory`, §5.3), then the agent reads the brief with `get_step_input` and the key `start` prints.
+A session gets only read-only tools: it may read run-written text, so it can never start, stop or
+answer a run. Where the branch comes from:
 
 | What exists | `start` does |
 |---|---|
@@ -188,10 +227,10 @@ run by themselves (a hook's script, the status line command, an `apiKeyHelper`, 
 
 A takeover opens `claude` with `--setting-sources user`: the worktree's project settings, and
 their hooks and status line, are not loaded in that session. Git LFS content is not downloaded on
-that checkout (`GIT_LFS_SKIP_SMUDGE=1`); run `git lfs pull` after reading `.lfsconfig`. The
-session reads the item's accepted brief, though the item is `failed` or `cancelled`, until a new
-run starts (`retry`) or the item merges; a plain `factory start` of a failed or cancelled item
-gets no brief.
+that checkout (`GIT_LFS_SKIP_SMUDGE=1`); run `git lfs pull` after reading `.lfsconfig`. Since v0.3
+the session signs in over OAuth instead of carrying a takeover token. If `start` says the factory
+may serve no brief for a `failed` or `cancelled` item, show the agent the criteria yourself
+(`factory brief <key>` or `factory status <key>`).
 
 - **Clean.** `start` opens `session/ASF-7` at the run's head and prints its SHA and
   `Close pull request #n`: close the run's pull request, it is superseded by your session.
@@ -267,7 +306,7 @@ but gets no brief. The service never merges a session pull request: you merge yo
 |---|---|---|
 | `success` | `in review` | It holds a slot: a review brief follows when the head is ready |
 | `pending` | `waiting for a review slot, n ahead (lane number m)` | n pull requests come before it; nothing is reviewed until one clears |
-| `pending` | `waiting: no session lane number in .factory/factory.yaml` | The lane number is 0 or missing: nothing is reviewed (§6) |
+| `pending` | `waiting: no session lane number in .factory/factory.yaml` | The lane number is 0 or missing: nothing is reviewed (§7) |
 
 No ruleset requires `factory/review-slot`, so a pending status never blocks a merge, and the
 factory's own checks ignore it. `factory needs-you` shows the same: `waiting for a review slot (1
@@ -275,7 +314,203 @@ ahead, lane of 2)` or `review slot held` on your rows, the brief's verdict and l
 `Session pull requests to review`, and a `Session lane` block with the counts per app. Slack shows
 these rows when asked but never posts about them.
 
-## 5. Files
+## 5. The full line (v0.3)
+
+### 5.1 Accept: only in your terminal
+
+Every door offers accept; it completes in one place: `factory accept <key>`, typed by you in a
+terminal. The CLI signs you in with the identity App (device flow, your GitHub ID), shows the whole
+brief with its version and hash, and asks you to type the key. It refuses when stdin or stdout is
+not a terminal, or inside an agent's shell, so a piped or agent-typed key is never an accept.
+
+The MCP door's `accept` tool and Slack's `accept` call nothing. They return a hand-over: the key,
+the title, the route, the number of criteria and questions, and the command `factory accept <key>`.
+The service refuses `accept` from any door but the CLI (`forbidden`). The same holds for every
+accept v0.3 adds: a Spec or Program brief, a changed-criteria version (§5.2), an onboarding
+estimate (§5.5) and each Program child.
+
+### 5.2 Spec and Program routes: parked questions
+
+Triage may give a request route `spec` (unclear or larger work) or `program` (several specs).
+After you accept it, the run starts with a `spec` step, which returns either a spec or one round of
+at most five questions, each with a recommended answer.
+
+- **Questions park the run.** It waits (`answer`) and holds no sandbox. `factory needs-you` shows
+  `ASF-9  question  3 parked` with the expiry day; Slack posts only the key, the count and the
+  command, never the text.
+- **Answer every question at once** (you are the requester; nobody else can):
+
+  ```sh
+  factory answer ASF-9                       # shows each question, Enter takes the recommended answer
+  factory answer ASF-9 1 "<text>" 2 --recommended 3 --recommended
+  ```
+
+  The run is queued again on its own branch, and the next `spec` step reads your answers through
+  `get_step_input` only. A partial answer is refused (`answers-incomplete`), and so is one for a run
+  that is not waiting (`not-waiting`). A second round of questions fails the run (`harness`).
+  Unanswered questions expire after 14 days: the run ends and you request again.
+- **The spec is the pull request's first commit:** `specs/<key>/SPEC.md` (Program:
+  `specs/<key>/<n>-<slug>.md`, one to five). A `spec` step that changes any other path fails
+  `forbidden-path`.
+- **Changed criteria need a new accept.** If the spec's acceptance criteria differ from the brief
+  you accepted, the run waits (`accept`) and `factory needs-you` shows the new version. Read it and
+  `factory accept <key>` again: the same run is queued, and no `build` step runs before that.
+- **Program:** no `build` step and always a full review. When you merge the specs pull request, the
+  service creates one `triaged` child item per spec (route `brief`, `from <parent>` in `status`).
+  Each child needs its own `factory accept`.
+
+### 5.3 Your own agent on the MCP door
+
+The door listens on `http://127.0.0.1:7462` (loopback only; it refuses any request with an `Origin`
+header or a non-loopback `Host`). `/mcp` lists one tool per CLI action; `/session` lists only the
+read-only ones (the launcher's sessions use it). Every call is checked against your GitHub
+session: GitHub's `GET /user` must name the identity App and your owner ID. The result is kept 60
+seconds in memory under the token's hash; the token is never stored or logged.
+
+Add the door to your own `claude` once and sign in with GitHub:
+
+```sh
+claude mcp add --transport http factory http://127.0.0.1:7462/mcp
+claude            # then /mcp → factory → Authenticate: GitHub asks you to authorize the sign-in App
+```
+
+GitHub has no dynamic client registration, so the agent must sign in as the identity App: its
+client ID is in `service.yaml` (`oauth.clientId`), and `factory config` shows the issuer. How your
+`claude` takes a pre-registered client ID, and whether GitHub accepts the loopback sign-in at all,
+is spike S3-2 (§9): record the exact command that worked in `core/spikes/s3/RESULTS.md`. Until
+then sign-in may fail; it fails closed (no tool answers), and the CLI and Slack are unaffected.
+
+- The agent can call every action but accept (`request`, `retry`, `answer`, `onboard`, `kill`,
+  `pause`, ...). `accept` returns the hand-over (§5.1).
+- Refusals read `refused: <code>`: `no-token` or `expired` (sign in again), `not-owner` (another
+  GitHub user), `session-token-retired` (a v0.2 session config: restart the session with
+  `factory start`), `bad-origin` (a browser page or a forwarded host), `unavailable` (GitHub did
+  not answer; nothing was called).
+- A fooled agent of yours can call every tool but accept. Each is bounded by accept, the caps and
+  your review. An agent with a shell as you can do more (it can read your files); that is accepted
+  for ring 0 (plan-v0.3 §7).
+
+### 5.4 Slack
+
+Slack gains `retry <key>`, `answer <key> 1 "<text>" 2 --recommended`, `onboard <repo URL> --name
+<app>`, `brief <key>` and `config [--refresh]`, beside the v0.1 commands. `accept <key>` answers with
+the hand-over (§5.1). Question text is never posted: the notice is the key, the count and the
+command. `validate`, `install`, `start`, `up` and `logout` stay CLI-only.
+
+### 5.5 A second repo
+
+A second app lives in another repository of yours; the control repo (the one with `.factory/`)
+lists it. It goes live only through two pull requests that you merge.
+
+1. **Install the factory App** on the repository (GitHub → Settings → Applications → Installed
+   GitHub Apps → the factory App → Configure → add it).
+2. **Prepare it:** `./scripts/poc-setup.sh --init-repo https://github.com/<you>/shop --push` (or a
+   local checkout). This applies the rulesets and writes `asf-init` with `CODEOWNERS` and the
+   workflow blocks only. Merge `asf-init` as admin.
+3. **Ask for the estimate:**
+
+   ```sh
+   factory onboard https://github.com/<you>/shop --name shop
+   ```
+
+   The service counts files and commits from its mirror and stores a fixed-template brief: the
+   repo, the name, the counts and the runner's limits. It is refused when the App is not installed
+   (`repo-not-installed`) or the name is taken (`app-exists`).
+4. **Accept it** with `factory accept <key>` (§5.1). One `onboard` step runs in a checkout of the
+   new repository with the pack's fixed scripts beside it (`detect`, `baseline`: build and test as
+   found, tests three times, `secret-scan`: the tree only, `level`). The agent may write only
+   `AGENTS.md` files, 400 lines in all.
+5. **Two pull requests, both full review; the service merges neither.**
+   - First, in the control repo, on `factory/<key>-<run>-control`, written by the service: the
+     `apps.shop` entry in `factory.yaml`, `apps.shop.triggers` in `policies/local.yaml` (level 1:
+     none, sessions only; level 2: `[request]`) and `.factory/onboarding/shop/onboarding-report.md`.
+     The report's commands and gaps are the agent's words from an untrusted repository: they are
+     masked and shown as code, never as prose. The level is the agent's report of the scripts'
+     output: check it before you merge.
+   - Then, in the new repository, the `AGENTS.md` files.
+
+   A secret finding opens no pull request. The run is `done` when both are merged and `cancelled`
+   if you close one.
+6. **Live** means the control repo's default branch lists the app with `request` and `AGENTS.md` is
+   on the app's default branch (start check `agents-md`). Until then only `factory start` (your own
+   session) works on it. Then: `factory request --app shop "<text>"`.
+
+### 5.6 The core pack: lock and install
+
+The factory's agents, skills, kit text and onboarding scripts come from the core pack, pinned in
+`.factory/factory.yaml` (`packs.core`: git URL and tag) and locked in `.factory/factory.lock`
+(commit and content hash). The service reads the lock at the control repo's protected head,
+checks it against `factory.yaml` and `packs.allow`, fetches the pack at the locked commit as the
+App, hashes its tree and loads its files; it never runs anything from the pack. On any failure the
+last valid pack stays; a run in flight keeps the pack it started with. With no valid lock, the
+doors answer and every run fails start check `lock`.
+
+**Publish the pack** (once per version; until `asf-packs` exists it is a private repository of
+yours, plan-v0.3 §13 call 5). From your checkout of this repository:
+
+```sh
+gh repo create <you>/asf-pack-core --private
+pack="$(mktemp -d)"
+git archive HEAD:packs/core pack.yaml agents skills kit | tar -x -C "$pack"
+factory validate "$pack"                      # "valid (pack)"
+cd "$pack" && git init -q -b main && git add -A && git commit -qm "core pack v0.3.0"
+git tag v0.3.0 && git push https://github.com/<you>/asf-pack-core main v0.3.0
+```
+
+Install the factory App on `asf-pack-core` too: the service fetches the pack as the App. Never move
+a tag you have locked: publish a new tag instead.
+
+**Pin and lock it** in the control repo, on a branch, through a pull request you merge
+(`--init-repo` does this for a new `.factory/`):
+
+```sh
+# .factory/factory.yaml:        packs: { core: { git: "https://github.com/<you>/asf-pack-core", ref: v0.3.0 } }
+# .factory/policies/local.yaml: packs: { allow: ["https://github.com/<you>/asf-pack-core"] }
+factory install --update      # fetches the tag with your own git, writes .factory/factory.lock
+factory validate .            # the lock agrees with factory.yaml and packs.allow
+git add .factory && git commit -m "Pin the core pack v0.3.0" && git push   # then the pull request
+```
+
+A local `packs.allow` line replaces the built-in default (official packs only). `factory install`
+is local and uses your own git (a private pack needs your credentials, e.g. `gh auth setup-git`):
+the pack goes into a temporary bare repository, nothing is checked out or run, and the folder is
+removed.
+
+- `factory install --frozen` checks and writes nothing. It fails on each of three faults:
+  `install.lock-missing`, `install.lock-stale` (the lock disagrees with `factory.yaml`) and
+  `install.lock-tampered` (the tag now names another commit, or the tree hash differs). Run it in
+  the control repo after each pack or lock change.
+- `factory install --update` rewrites the lock from `factory.yaml`. A lock change is always your
+  merge.
+- `factory config` shows the applied pack (`ref`, commit, content hash). A refused one is logged
+  as `pack.refused` with its check (`not-allowed`, `fetch`, `hash` or `invalid`) in `service.log`.
+
+**Upgrading ring 0 from v0.2.** Its `.factory/` names `https://github.com/asf-packs/core` and has
+no lock, so after the upgrade every run fails start check `lock` until you publish the pack, pin
+and lock it as above, and merge that pull request. Then run setup once more (it adds `oauth` to
+`service.yaml` and asks for the identity App's callback URLs), `factory up`, and
+`factory config --refresh`.
+
+### 5.7 Crash recovery
+
+The service owns restart handling: at start-up and on every tick, a recovery sweep looks at each
+`running` run with no step alive in this process.
+
+1. It ends the stale step (`killed`) and destroys what is left of its sandbox in the VM.
+2. If the run has had fewer than three attempts and its branch on GitHub is still at the commit
+   the service last pushed (or neither exists), the run and item are queued again from that commit
+   (`run.requeued`); `factory status <key>` shows the attempt count. The interrupted step is
+   redone; the daily run cap does not count it.
+3. Otherwise the run fails `interrupted`. A branch moved by hand fails at once.
+
+Nothing is repeated twice: pushes name the expected head, the pull request is opened or updated,
+comments are found by their stamp. A waiting run (questions, accept) holds no sandbox and loses
+nothing. To check it: `scripts/poc.sh restart --kill` mid-step (`SIGKILL`, as a crash), or with the
+user service installed, `systemctl --user kill -s KILL asf-service` (Linux) or
+`launchctl kill KILL gui/$(id -u)/dev.asf.service` (macOS); the unit restarts the service after 30
+seconds.
+
+## 6. Files
 
 | Path | What | Mode |
 |---|---|---|
@@ -286,19 +521,23 @@ these rows when asked but never posts about them.
 | `~/.config/asf/user-token` | 8-hour token of the identity App (no permissions) from device flow (CLI only) | 0600 |
 | `~/.config/asf/slack.yaml` | Slack workspace ID, member ID, bot and app-level tokens | 0600 |
 | `~/.config/asf/vm_ed25519`, `vm_known_hosts`, `ssh_config` | The service's runner login to the VM (`ssh -F ssh_config`, `vm.sshConfigPath`) | 0600 |
-| `~/.config/asf/setup/` | Setup's answers, one value per file (App ID, client IDs, key path, owner, control repo, harness version, model ID, extra-usage date) | 0600 |
+| `~/.config/asf/setup/` | Setup's answers, one value per file (App ID, client IDs, key path, owner, control repo, harness version, model ID, extra-usage date; v0.3: pack URL and tag, OAuth issuer, client ID and mode overrides, the date you confirmed the callback URLs) | 0600 |
 | `~/.local/share/asf/pg/` | Postgres data and socket (`run/`) | 0700 |
 | `~/.local/share/asf/mirrors/` | The service's bare mirrors | 0700 |
+| `~/.cache/asf/packs/` | The service's pack cache: files keyed by content hash, rebuilt from GitHub (no secret) | 0700 |
+| `.factory/factory.lock` (control repo) | The core pack's commit and content hash, written by `factory install --update`, merged by you | in git |
 
 Every reader opens these files with `O_NOFOLLOW`, then checks on the open file that it is a
 regular file of yours with mode 0600 or narrower, in a folder of yours that nobody else can
 write. Setup never edits your `~/.ssh/config` (an `Include` line an earlier setup added can go).
 
 Environment overrides: `ASF_PG_DIR`, `ASF_PG_PORT` (it names the socket only), `PG_BIN`,
-`ASF_API_PORT`, `ASF_MCP_PORT`, `ASF_DAILY_RUN_CAP`. Set them when you run setup; setup records
-them.
+`ASF_API_PORT`, `ASF_MCP_PORT`, `ASF_DAILY_RUN_CAP`; v0.3: `ASF_PACK_URL`, `ASF_PACK_REF` (with
+`--init-repo`), `ASF_OAUTH_ISSUER` (an https URL, or a loopback http URL for a test authorization
+server such as the seams `FakeIdp`), `ASF_OAUTH_CLIENT_ID` (default: the identity App's) and
+`ASF_MCP_AUTH_MODE` (`direct` or `proxy`). Set them when you run setup; setup records them.
 
-## 6. Changing things
+## 7. Changing things
 
 - **Upgrade `claude`.** Run `./scripts/poc-setup.sh --claude-version <x.y.z>`. Then change
   `runners.default.harness.version` in the control repo's `.factory/factory.yaml` and merge that
@@ -309,13 +548,20 @@ them.
   GitHub too: Settings → Applications → Authorized GitHub Apps → the identity App → Revoke.
 - **Re-provision the VM** (for example after editing `vm/`): `--redo vm`. To start over:
   `limactl delete asf`, then run setup.
+- **A new core pack version.** Publish a new tag (§5.6; never move an old one), change
+  `packs.core.ref` in the control repo's `.factory/factory.yaml`, run `factory install --update`
+  and `factory validate .`, and merge that pull request. `factory install --frozen` then passes.
+- **The MCP door's sign-in.** `./scripts/poc-setup.sh --redo oauth` asks for the callback URLs
+  again and drops the overrides; set `ASF_OAUTH_ISSUER`, `ASF_OAUTH_CLIENT_ID` or
+  `ASF_MCP_AUTH_MODE` on that run to change them. `--no-oauth` writes `service.yaml` without
+  `oauth` (give it on every setup run, or the next run adds `oauth` back). Restart the service after either (`scripts/poc.sh restart`).
 - **Change the session lane number.** Edit `lanes.attended.maxOpenPRs` in the control repo's
   `.factory/factory.yaml`, check it with `factory validate .` in that repo, and merge the pull
   request yourself. It may not exceed `ceilings.maxOpenPRs` in `.factory/policies/local.yaml`
   (raise both in one pull request if you need more). The service uses the number at the default
   branch's head, from its next tick; slots and statuses follow.
 
-## 7. Troubleshooting
+## 8. Troubleshooting
 
 | Symptom | Fix |
 |---|---|
@@ -334,7 +580,7 @@ them.
 | `branch asf-init exists with commits setup did not write` | Rename or delete your own `asf-init` branch, then run again |
 | Slack door does not start | `~/.local/share/asf/logs/slack.log` has a one-line reason (file mode, a token for another workspace) |
 | `cannot reach the factory service` | `factory up`; then read `service.log` |
-| `--init-repo`: `the session lane number must be a whole number from 0 to 3` | Answer with a number within the policy's ceiling, or pass `--lane-number <n>`. For more, raise `ceilings.maxOpenPRs` by a pull request after `asf-init` is merged (§6) |
+| `--init-repo`: `the session lane number must be a whole number from 0 to 3` | Answer with a number within the policy's ceiling, or pass `--lane-number <n>`. For more, raise `ceilings.maxOpenPRs` by a pull request after `asf-init` is merged (§7) |
 | `factory validate`: `guardrail.ceiling-max-open-prs` | A lane's `maxOpenPRs` is above the policy's `ceilings.maxOpenPRs`: lower the number or raise the ceiling in the same pull request |
 | `start` exits 3 and lists `path  class` lines | Takeover hits (§4.2). Read each file on GitHub at the printed commit, then `factory start <key> --agent claude --reviewed <sha>`. Nothing was created |
 | `start`: `the service published <sha>` / `but the forge now has <sha>` | Someone pushed to the run branch after the service. Read the extra commits, then use `--reviewed` with the commit you read |
@@ -347,10 +593,25 @@ them.
 | `retry`/`accept` refused: `session-head-unreadable` | GitHub could not be read, or `session/<key>` is at another commit than its pull request's head (a push in flight). Try again |
 | `retry` refused: `no-accepted-brief` | The item's draft was never accepted (declined or expired): request it again |
 | A handed-over run fails with `preflight` | Your session branch is behind a `.claude/**` or `.mcp.json` change on the default branch: rebase, push, `retry` |
-| `factory/review-slot` pending: `waiting: no session lane number` | The lane number is 0 or missing in `.factory/factory.yaml`: set it (§6) |
+| `factory/review-slot` pending: `waiting: no session lane number` | The lane number is 0 or missing in `.factory/factory.yaml`: set it (§7) |
 | A ready pull request shows `in review` but gets no review brief | Its checks are still running; its head is under 2 minutes old (restarting the service restarts the wait); both attempts on this head are used (push again); the daily run cap is reached (`factory status`); the factory is paused; extra usage is not confirmed or the CI credential check fails; or it is not on `session/<key>` or its item has no accepted brief |
+| Every run fails start check `lock` | No valid core pack is applied: the control repo has no `.factory/factory.lock`, or it was refused. Publish, pin and lock the pack and merge the pull request (§5.6); `factory config` shows the applied pack and `service.log` a `pack.refused` line with its check |
+| `factory install`: `install.lock-missing` / `install.lock-stale` | Run `factory install --update` in the control repo and merge the lock with the `factory.yaml` change it belongs to |
+| `factory install`: `install.lock-tampered` | The tag now names another commit, or the tree differs from the lock: someone moved the tag or changed the pack. Find out why before anything else; publish a new tag and lock that instead |
+| `factory install`: `install.fetch` | Your git cannot fetch the pack at its tag: check the URL and tag, and your credentials for a private repo (`gh auth setup-git`) |
+| `factory validate`: `resolve.pack-not-allowed` | `packs.core.git` is not in `packs.allow`: add the line to `.factory/policies/local.yaml` in the same pull request (§5.6) |
+| `factory answer`: `answers-incomplete` / `not-waiting` / `not-requester` | Answer every open question at once (`factory answer <key>` lists them); the run is not parked (`factory status <key>`); only the requester answers |
+| A Spec run waits `(accept)` after the questions | The spec changed the acceptance criteria: read the new version and `factory accept <key>` again (§5.2) |
+| `factory onboard`: `repo-not-installed` / `app-exists` | Install the factory App on that repository (§5.5 step 1); pick another `--name` |
+| `factory request --app <app>` refused for a new app | It is not live yet: merge both onboarding pull requests (§5.5); at level 1 it takes sessions only |
+| MCP: `refused: no-token`, `expired` or `not-owner` | Sign in again in your agent's `/mcp` menu, as the owner. `service.yaml` needs `oauth` (setup without `--no-oauth`) and the identity App its callback URLs (`--redo oauth`) |
+| MCP: `refused: session-token-retired` | A v0.2 session config: start the session again with `factory start` |
+| MCP: `refused: bad-origin` | A request with an `Origin` header or a non-loopback `Host`: browsers and forwarded hosts cannot use the door |
+| MCP or Slack `accept` returns a hand-over and nothing starts | By design: run the printed `factory accept <key>` in your terminal (§5.1) |
+| The MCP door does not start, `oauth.mode: proxy` | The S3-2 fallback is not built: set `ASF_MCP_AUTH_MODE=direct` and run setup `--redo oauth` |
+| A run is `failed (interrupted)` after a restart | Its branch on GitHub moved after the service's last push, or it had three attempts (§5.7). `factory retry <key>` starts a new run |
 
-## 8. What spike S0 checks, and what setup assumes until then
+## 9. What spikes S0 and S3 check, and what setup assumes until then
 
 Spike S0 (plan §5) runs by hand on your machine before the build. Until its results are in
 `spikes/s0/RESULTS.md`, setup takes the safer choice:
@@ -362,6 +623,13 @@ Spike S0 (plan §5) runs by hand on your machine before the build. Until its res
 | 4. Host closed from the VM; `ssh -R` carries MCP | `plain: true`, `mounts: []` and the nftables rule. DNS goes only through the VM's local resolver (127.0.0.53) | Fix `vm/lima.yaml` or `vm/nftables.conf` before wave 3 |
 | 5. Rulesets, admin bypass, device flow | The shapes in `github/rulesets/`. GitHub names the identity client on `GET /user` (`x-oauth-client-id`); accept fails closed without it | Adjust ruleset 1; if the header is absent, check the token with `POST /applications/{client_id}/token` instead |
 
+Spike S3 (plan-v0.3 §12) also runs by hand. Until its results are in `spikes/s3/RESULTS.md`:
+
+| S3 question | Setup and the service assume | If S3 says otherwise |
+|---|---|---|
+| 1. Do hooks or settings written mid-run load? | They may: publish byte-compares `.claude/**` after every step, the run user's home is reset, and steps run with `--setting-sources user` | Only on a recorded "no": `spikeS3.settingsMayLoadMidRun: false` in `service.yaml` |
+| 2. Can your `claude` sign in to a loopback door whose metadata names GitHub, with a pre-registered client ID, also under `--strict-mcp-config`? | `oauth.mode: direct`: the door names GitHub (`https://github.com/login/oauth`) and the identity App's client ID, and forwards nothing. If sign-in fails, nothing is reachable (closed) | The proxy fallback (plan-v0.3 §3.6) is built, then `ASF_MCP_AUTH_MODE=proxy` and `--redo oauth`. Until it is built, the door refuses to start in `proxy` |
+
 **Known residual risk (review m4).** Contents write lets whoever holds the App key create a
 GitHub Release for an existing tag. That creates no ref, so ruleset 3 never runs, and workflows
 triggered `on: release` run with their secrets. The service never calls the releases API and its
@@ -369,10 +637,10 @@ tokens are narrowed per call, but the key itself can mint a full token. Keep `re
 behind a protected `environment` with required reviewers. The CI check refuses an App holding
 Actions or Secrets, so the App cannot dispatch or re-run a workflow.
 
-## 9. Manual acceptance (only on your machine)
+## 10. Manual acceptance (only on your machine)
 
-CI runs `poc-setup.sh --no-github` twice in a job that has no Lima and no GitHub. Only you can
-check the rest:
+CI runs `poc-setup.sh --no-github --no-slack` twice in a job that has no Lima and no GitHub. Only
+you can check the rest:
 
 - [ ] A clean run of §2 on **macOS** and on **Linux**, each ending with `factory status` all
       `ok`, in under 60 minutes.
@@ -406,3 +674,30 @@ GitHub and `claude`:
       draft.
 - [ ] `factory retry` on an item with your open `session/<key>` pull request starts the run from
       that head (`factory status <key>`: started from your session pull request head).
+
+v0.3 (the full line; [plan-v0.3](../docs/poc/plan-v0.3.md) §10), on ring 0 with the real VM, GitHub
+and `claude`:
+
+- [ ] Spike S3's two answers are in `spikes/s3/RESULTS.md`, with the `claude mcp add` command that
+      signed in.
+- [ ] Ring 0's `.factory/factory.lock` arrived by a pull request you merged; `factory install
+      --frozen` passes in the control repo, and `factory config` shows the locked commit.
+- [ ] After one changed byte in the pack repo (a new commit with the tag moved to it, on a
+      throwaway tag or repo), `factory install --frozen` fails `install.lock-tampered`, and
+      `factory config` still shows the old commit.
+- [ ] A second repo goes live only through its two merged onboarding pull requests: before the
+      merges `factory request --app <app>` is refused; the service merged neither.
+- [ ] A run survives a crash: `scripts/poc.sh restart --kill` during a `build` step after one pushed
+      commit; the run is queued again from that commit, ends with one pull request and one review
+      brief comment, and `factory status <key>` shows the attempt.
+- [ ] One Spec-route change is merged with its `specs/<key>/SPEC.md` as the pull request's first
+      commit, after `factory answer`.
+- [ ] Every CLI action answers through the MCP door (signed in once) and in Slack. `accept` on both
+      returns the hand-over and starts nothing; `factory accept <key>` with piped stdin
+      (`echo ASF-1 | factory accept ASF-1`) refuses. No brief was accepted except in
+      `factory accept`.
+- [ ] A session started with `factory start` lists only read-only tools (`/session`), and its
+      `--mcp-config` file holds no token.
+- [ ] `factory validate` and the subset table show `packs.core`, `packs.allow`, pack policies and a
+      second app as enforced, with no inert `packs` leaf.
+- [ ] Your sheet closes decision 57's exception row (plan-v0.3 §11).

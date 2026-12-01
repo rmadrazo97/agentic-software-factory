@@ -11,5 +11,6 @@
       "A test covers both outputs."
     ]
   },
-  "specDir": "specs/ASF-9"
+  "specDir": "specs/ASF-9",
+  "route": "spec"
 }

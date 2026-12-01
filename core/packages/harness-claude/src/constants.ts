@@ -11,6 +11,7 @@ import {
   CLAUDE_AUTOUPDATE_ENV,
   CLAUDE_NEVER_PERMISSION_MODES,
   CLAUDE_PERMISSION_MODE,
+  S3_SETTINGS_MAY_LOAD_MID_RUN,
   STEP_TOOLS,
   type StepKind,
 } from '@asf/seams';
@@ -82,11 +83,11 @@ export function stepMayWrite(kind: StepKind): boolean {
 /**
  * Spike S3 question 1 (plan-v0.3 §12), not run yet: may hooks or settings a step writes mid-run
  * load in that same `claude` process, despite `--setting-sources user`? The default is api's
- * `S3_SETTINGS_MAY_LOAD_MID_RUN` (true, the safer answer), mirrored here because an adapter
- * imports seams only and seams does not re-export it (request V3-3 #1); `constants.test.ts` pins
- * it. Overridden only by `ClaudeHarnessOptions.settingsMayLoadMidRun` on a recorded "no".
+ * `S3_SETTINGS_MAY_LOAD_MID_RUN` (true, the safer answer), through seams (request V3-3 #1);
+ * `constants.test.ts` pins it. Overridden only by `ClaudeHarnessOptions.settingsMayLoadMidRun`
+ * on a recorded "no".
  */
-export const DEFAULT_SETTINGS_MAY_LOAD_MID_RUN = true;
+export const DEFAULT_SETTINGS_MAY_LOAD_MID_RUN: boolean = S3_SETTINGS_MAY_LOAD_MID_RUN;
 
 /** Refusal rule of the pin check; the same code as the `harness-version` start check. */
 export const HARNESS_VERSION_RULE = 'harness-version';

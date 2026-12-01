@@ -8,6 +8,7 @@ import {
   ApiError,
   briefSha256,
   type DraftBrief,
+  ProgramSpecsSchema,
   type Run,
   type RunLogEntry,
   type SpecInput,
@@ -157,7 +158,7 @@ describe.skipIf(!hasDatabase)('route Spec', () => {
     const specInputs = steps.filter((s) => s.kind === 'spec').map((s) => s.input as SpecInput);
     expect(specInputs[0]?.answers).toBeUndefined();
     expect(specInputs[1]?.answers).toEqual(answers);
-    expect(specInputs[1]).toMatchObject({ specDir: `specs/${item.key}`, key: item.key });
+    expect(specInputs[1]).toMatchObject({ specDir: `specs/${item.key}`, key: item.key, route: 'spec' });
     expect(steps.find((s) => s.kind === 'spec')?.writeScope).toEqual([`specs/${item.key}/**`]);
     // The second spec step starts from the app commit (nothing was pushed), the build from the spec head.
     expect(steps.map((s) => s.checkout?.commit)).toEqual([run.appCommit, run.appCommit, 'd'.repeat(40)]);
@@ -335,6 +336,12 @@ describe.skipIf(!hasDatabase)('route Program', () => {
     expect(steps.map((s) => s.kind)).toEqual(['spec']);
     const paths = w.publisher.published[0]?.entries.map((e) => e.path) ?? [];
     for (const n of [1, 2, 3]) expect(paths).toContain(`specs/${item.key}/${n}-part-${n}.md`);
+    // Request V3-4: the step is told its layout. Request V3-14: the validated specs are stored.
+    expect(steps[0]?.input).toMatchObject({ kind: 'spec', route: 'program' });
+    const stored = await w.store.getRun(run.id);
+    const text = await w.store.getText(stored?.specsTextId ?? '');
+    const specs = ProgramSpecsSchema.parse(JSON.parse(text ?? 'null'));
+    expect(specs.map((e) => e.path)).toEqual([1, 2, 3].map((n) => `specs/${item.key}/${n}-part-${n}.md`));
   });
 
   it('spec paths: Spec takes exactly SPEC.md; Program takes <n>-<slug>.md in order', () => {

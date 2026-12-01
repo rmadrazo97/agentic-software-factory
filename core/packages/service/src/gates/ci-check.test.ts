@@ -228,4 +228,16 @@ d('Gates.ciCheck', () => {
     expect(await h.ctx.gates.ciCheck('my-app')).toMatchObject({ passed: false, treeSha: null });
     await h.forge.cleanup();
   });
+
+  it('§3.4 step 2: an onboarding app not yet listed is checked on the repo the caller names', async () => {
+    const h = await makeHarness(db.store);
+    // The harness repo stands for the new repo; app `shop` is not in the applied config.
+    expect(await h.ctx.gates.ciCheck('shop', h.repo)).toMatchObject({ passed: true, treeSha: EMPTY_TREE_SHA });
+    expect((await h.ctx.gates.ciCheck('shop')).failures.map((f) => f.rule)).toEqual(['unknown-app']);
+    // A listed app keeps its configured repo: another repo named for it fails closed.
+    const other = { owner: h.repo.owner, name: 'elsewhere' };
+    expect((await h.ctx.gates.ciCheck('my-app', other)).failures.map((f) => f.rule)).toEqual(['repo-mismatch']);
+    expect(await h.ctx.gates.ciCheck('my-app', h.repo)).toMatchObject({ passed: true });
+    await h.forge.cleanup();
+  });
 });

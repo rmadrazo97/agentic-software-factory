@@ -17,6 +17,7 @@ export { type LiveEntry, type LiveStep, LiveSteps } from './live.js';
 import { expireParked, ParkedRuns } from './parked.js';
 import { type HealthProvider, status } from './status.js';
 import { StepInputs } from './step-inputs.js';
+import { recordTakeover, takeoverRunFor } from './takeover.js';
 import { Worker, type WorkerOptions } from './worker.js';
 
 export { dailyRunsUsed, lockedPack, runStartChecks, type StartCheckResult } from './checks.js';
@@ -36,6 +37,7 @@ export { expireParked, type ParkedQuestion, ParkedRuns, parseQuestions } from '.
 export { checkWriteScope } from './scope.js';
 export { basicHealth, type FactoryHealth, type HealthProvider, prUrl } from './status.js';
 export { StepInputs } from './step-inputs.js';
+export { recordTakeover, takeoverRunFor } from './takeover.js';
 export { ONBOARD_KIT_DIR, specDecided, specPathsValid, startCommit, Worker, type WorkerOptions } from './worker.js';
 
 export interface RunModuleOptions {
@@ -114,7 +116,10 @@ export function createRunModule(opts: RunModuleOptions & { ctx?: () => ServiceCo
         return { paused: false };
       });
       http.handle('retry', (input, caller) => retry(c, input, caller));
-      http.handle('getStepInput', (input) => briefForKey(stepInputs, input));
+      http.handle('getStepInput', async (input, caller) =>
+        briefForKey(stepInputs, input, async (key) => takeoverRunFor(c, key, caller)),
+      );
+      http.handle('takeover', (input, caller) => recordTakeover(c, input, caller));
     },
     async tick(c: ServiceContext): Promise<void> {
       await sweepTexts(c);
@@ -137,9 +142,16 @@ export function createRunModule(opts: RunModuleOptions & { ctx?: () => ServiceCo
 export async function briefForKey(
   stepInputs: Pick<StepInputs, 'forSession'>,
   input: ActionInput<'getStepInput'>,
+  takeoverRun?: (key: string) => Promise<string | null>,
 ): Promise<ActionOutput<'getStepInput'>> {
   if (input.key === undefined) throw new ApiError('invalid-input', 'name the item: key', 'key-required');
-  const brief = await stepInputs.forSession(input.key);
+  let brief = await stepInputs.forSession(input.key);
+  // An ended item serves nothing, except to a `/session` read with a passed takeover check
+  // (v0.2 review M1; `takeoverRunFor`), and then only under v0.2's conditions (`forSession`).
+  if (!brief && takeoverRun) {
+    const runId = await takeoverRun(input.key);
+    if (runId !== null) brief = await stepInputs.forSession(input.key, { takeoverRunId: runId });
+  }
   if (!brief) throw new ApiError('not-found', 'no accepted brief for that item', 'no-accepted-brief');
   return brief;
 }

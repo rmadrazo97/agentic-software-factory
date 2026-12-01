@@ -193,11 +193,11 @@ describe.skipIf(!baseUrl)('full line migration', () => {
       expect(names).toHaveLength(V02_MIGRATIONS + 1);
       expect(names[names.length - 1]).toBe(MIGRATION);
       expect(await columns(c, 'runs')).toEqual(
-        expect.arrayContaining(['attempts', 'question_text_id', 'answer_text_id', 'control_pr_number']),
+        expect.arrayContaining(['attempts', 'question_text_id', 'answer_text_id', 'control_pr_number', 'specs_text_id']),
       );
       expect(await columns(c, 'work_items')).toContain('parent_id');
       const r = await c.query(
-        `SELECT state, wait_kind, attempts, question_text_id, answer_text_id, control_pr_number, brief_id FROM runs WHERE id = $1`,
+        `SELECT state, wait_kind, attempts, question_text_id, answer_text_id, control_pr_number, specs_text_id, brief_id FROM runs WHERE id = $1`,
         [ids.run],
       );
       expect(r.rows[0]).toEqual({
@@ -207,6 +207,7 @@ describe.skipIf(!baseUrl)('full line migration', () => {
         question_text_id: null,
         answer_text_id: null,
         control_pr_number: null,
+        specs_text_id: null,
         brief_id: ids.brief,
       });
       const w = await c.query(`SELECT route, parent_id, state FROM work_items WHERE id = $1`, [ids.item]);
@@ -287,18 +288,20 @@ describe.skipIf(!baseUrl)('full line migration', () => {
       });
     });
 
-    it('clears the question and answer links when their text expires', async () => {
+    it('clears the question, answer and specs links when their text expires', async () => {
       await inTx(async (c, ids) => {
         const t = await c.query<{ id: string }>(
           `INSERT INTO run_text (kind, body, expires_at) VALUES ('question', '[]', now()) RETURNING id`,
         );
-        await c.query(`UPDATE runs SET question_text_id = $2, answer_text_id = $2 WHERE id = $1`, [
+        await c.query(`UPDATE runs SET question_text_id = $2, answer_text_id = $2, specs_text_id = $2 WHERE id = $1`, [
           ids.run,
           t.rows[0]?.id,
         ]);
         await c.query(`DELETE FROM run_text WHERE id = $1`, [t.rows[0]?.id]);
-        const r = await c.query(`SELECT question_text_id, answer_text_id FROM runs WHERE id = $1`, [ids.run]);
-        expect(r.rows[0]).toEqual({ question_text_id: null, answer_text_id: null });
+        const r = await c.query(`SELECT question_text_id, answer_text_id, specs_text_id FROM runs WHERE id = $1`, [
+          ids.run,
+        ]);
+        expect(r.rows[0]).toEqual({ question_text_id: null, answer_text_id: null, specs_text_id: null });
       });
     });
 

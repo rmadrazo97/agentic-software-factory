@@ -60,6 +60,14 @@ interface EActivity {
   at: string;
 }
 
+interface EComment {
+  id: number;
+  authorId: number;
+  /** The App that wrote it (an installation token), or null for a user. */
+  appId: number | null;
+  body: string;
+}
+
 interface ERepo {
   repo: Repo;
   id: number;
@@ -71,7 +79,7 @@ interface ERepo {
   installationId: number;
   prs: Map<number, EPr>;
   reviews: Map<number, EReview[]>;
-  comments: Map<number, string[]>;
+  comments: Map<number, EComment[]>;
   statuses: { id: number; sha: string; context: string; state: string; description: string }[];
   checkRuns: { id: number; sha: string; name: string; status: string; conclusion: string | null }[];
   activity: EActivity[];
@@ -337,7 +345,14 @@ export class GitHubEmulator {
   }
 
   comments(repo: Repo, n: number): string[] {
-    return [...(this.repoOf(repo).comments.get(n) ?? [])];
+    return (this.repoOf(repo).comments.get(n) ?? []).map((c) => c.body);
+  }
+
+  /** A comment on PR `n` by a user (not the App): it carries no `performed_via_github_app`. */
+  addComment(repo: Repo, n: number, c: { authorId: number; body: string }): void {
+    const e = this.repoOf(repo);
+    if (!e.prs.has(n)) throw new Error('no such PR');
+    e.comments.set(n, [...(e.comments.get(n) ?? []), { id: this.nextId++, authorId: c.authorId, appId: null, body: c.body }]);
   }
 
   prText(repo: Repo, n: number): { title: string; body: string } {
@@ -582,6 +597,17 @@ export class GitHubEmulator {
     ];
   }
 
+  /** GitHub's issue comment, as far as the adapter reads it. */
+  private commentJson(c: EComment): Record<string, unknown> {
+    const bot = c.appId !== null;
+    return {
+      id: c.id,
+      body: c.body,
+      user: { id: c.authorId, login: bot ? 'asf-factory[bot]' : (this.usersById.get(c.authorId)?.login ?? 'someone'), type: bot ? 'Bot' : 'User' },
+      performed_via_github_app: bot ? { id: c.appId, slug: 'asf-factory' } : null,
+    };
+  }
+
   private page<T>(ctx: Ctx, items: T[]): Reply {
     const per = Math.min(Number(ctx.query.get('per_page') ?? '30'), this.pageSize);
     const page = Number(ctx.query.get('page') ?? '1');
@@ -746,8 +772,19 @@ export class GitHubEmulator {
     if (m && method === 'POST') {
       const n = Number(m[1]);
       if (!e.prs.has(n)) return [404, { message: 'Not Found' }];
-      e.comments.set(n, [...(e.comments.get(n) ?? []), String(ctx.body.body)]);
-      return [201, { id: this.nextId++, body: ctx.body.body }];
+      const c: EComment = {
+        id: this.nextId++,
+        authorId: actorId,
+        appId: actor.kind === 'app' ? this.appId : null,
+        body: String(ctx.body.body),
+      };
+      e.comments.set(n, [...(e.comments.get(n) ?? []), c]);
+      return [201, this.commentJson(c)];
+    }
+    if (m && method === 'GET') {
+      const n = Number(m[1]);
+      if (!e.prs.has(n)) return [404, { message: 'Not Found' }];
+      return this.page(ctx, (e.comments.get(n) ?? []).map((c) => this.commentJson(c)));
     }
     m = /^\/compare\/([0-9a-f]{40})\.\.\.([0-9a-f]{40})$/.exec(rest);
     if (m && method === 'GET') {

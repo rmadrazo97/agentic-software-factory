@@ -109,7 +109,26 @@ export interface Run {
   answerTextId: string | null;
   /** v0.3 §3.4: an onboarding run's control-repo pull request; null otherwise. */
   controlPrNumber: number | null;
+  /**
+   * v0.3 §3.2 (request V3-14): a Program run's `report` text row holding its validated, masked
+   * specs (`ProgramSpecsSchema` JSON), written before publish; null otherwise or once expired.
+   */
+  specsTextId: string | null;
   createdAt: Date;
+}
+
+/**
+ * A passed takeover check of the owner's `factory start` (v0.2 review M1 kept under OAuth): a
+ * `session.takeover` run-log row. The `/session` brief read honours it until `expiresAt`, for
+ * `ownerId` only, while the item is `failed` or `cancelled` and `runId` is its latest run, itself
+ * `failed` or `cancelled`.
+ */
+export interface TakeoverMarker {
+  workItemId: string;
+  runId: string;
+  ownerId: number;
+  expiresAt: Date;
+  recordedAt: Date;
 }
 
 export interface RunStep {

@@ -96,7 +96,7 @@ export function toBrief(r: Row): Brief {
 export const RUN_COLUMNS = `r.id, r.work_item_id, r.brief_id, r.app, r.lane, r.agent, r.trigger, r.state, r.wait_kind, r.reason, r.route, r.spend_note, r.isolation_delivered, r.egress_delivered,
   r.harness_type, r.harness_version, r.model_tier, r.model_id, r.factory_commit, r.app_commit, r.branch,
   r.head_sha, r.pr_number, r.tier, r.fix_steps, r.turns, r.wall_ms, r.claimed_by, r.claimed_at,
-  r.expires_at, r.attempts, r.question_text_id, r.answer_text_id, r.control_pr_number, r.created_at`;
+  r.expires_at, r.attempts, r.question_text_id, r.answer_text_id, r.control_pr_number, r.specs_text_id, r.created_at`;
 
 export function toRun(r: Row): Run {
   return {
@@ -135,6 +135,7 @@ export function toRun(r: Row): Run {
     questionTextId: strOrNull(r.question_text_id),
     answerTextId: strOrNull(r.answer_text_id),
     controlPrNumber: numOrNull(r.control_pr_number),
+    specsTextId: strOrNull(r.specs_text_id),
     createdAt: date(r.created_at),
   };
 }

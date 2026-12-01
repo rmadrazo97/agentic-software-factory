@@ -14,7 +14,10 @@ import {
   type ItemRoute,
   type OnboardInput,
   OnboardReportSchema,
+  PROGRAM_SPECS_TEXT_DAYS,
+  ProgramSpecsSchema,
   type Run,
+  type SpecEntry,
   type SpecInput,
   SpecOutputSchema,
   STEP_WRITE_SCOPE,
@@ -301,6 +304,8 @@ export class Worker {
       app: run.app,
       brief: briefInput(c.brief),
       specDir: dir,
+      // Request V3-4: the step writes `SPEC.md` (spec) or numbered specs (program).
+      route: c.route === 'program' ? 'program' : 'spec',
       ...(prior.answers ? { answers: prior.answers } : {}),
     };
     const scope = [`${dir}/**`];
@@ -359,6 +364,8 @@ export class Worker {
     }
     const checked = await this.scopeChecked(run, c, commit, res.worktree, scope);
     if (checked === 'ended') return 'ended';
+    // §3.2 (request V3-14): the children are made from these fields on the merge, never the files.
+    if (c.route === 'program' && !(await this.recordSpecs(run.id, out.specs))) return 'ended';
     const pub = await this.publish(run, res.stepId, checked);
     // A redone spec step (after a crash) finds its spec already on the branch: nothing to push.
     const redone = (await ctx.store.listSteps({ runId: run.id })).some(
@@ -379,6 +386,37 @@ export class Worker {
       return 'ended';
     }
     return 'continue';
+  }
+
+  /**
+   * §3.2 (request V3-14): a Program run's validated specs, masked, stored as one `report` text row
+   * (`runs.specs_text_id`) before anything is published, so `Programs.spawn` can make the children
+   * on the merge, after restarts. Not stored: the run fails `harness` and publishes nothing.
+   */
+  private async recordSpecs(runId: string, specs: readonly SpecEntry[]): Promise<boolean> {
+    const ctx = this.ctx();
+    const masked = ProgramSpecsSchema.safeParse(
+      specs.map((e) => ({
+        path: e.path,
+        title: ctx.mask(e.title),
+        intent: ctx.mask(e.intent),
+        acceptance: e.acceptance.map((a) => ctx.mask(a)),
+      })),
+    );
+    if (!masked.success) {
+      await failRun(ctx, runId, 'harness');
+      return false;
+    }
+    try {
+      const expires = new Date(ctx.clock.now().getTime() + PROGRAM_SPECS_TEXT_DAYS * DAY_MS);
+      const id = await ctx.store.putText('report', JSON.stringify(masked.data), expires);
+      await ctx.store.updateRun(runId, { specsTextId: id });
+      return true;
+    } catch (err) {
+      ctx.log.error('run.specs_unrecorded', { runId, error: err instanceof Error ? err.name : 'unknown' });
+      await failRun(ctx, runId, 'harness');
+      return false;
+    }
   }
 
   /**

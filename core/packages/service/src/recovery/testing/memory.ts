@@ -92,6 +92,7 @@ export class MemoryStore {
       questionTextId: null,
       answerTextId: null,
       controlPrNumber: null,
+      specsTextId: null,
       createdAt: T0,
       ...p,
     } as Run;

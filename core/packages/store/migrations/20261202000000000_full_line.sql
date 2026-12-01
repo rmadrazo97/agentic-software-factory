@@ -1,6 +1,7 @@
 -- Up Migration
 -- v0.3 "full line" (docs/poc/plan-v0.3.md §6). Forward only. Five columns, four widened checks,
 -- and (V3-0) the run log's actor check widened for the MCP door. No table, index or grant.
+-- Wave B (v0.3 unreleased, so changed in place): a sixth column, runs.specs_text_id (V3-14).
 --
 -- The widened checks were column checks without a name in the initial migration, so PostgreSQL
 -- named them <table>_<column>_check. Each is dropped by that name, with no IF EXISTS (a database
@@ -21,6 +22,10 @@ ALTER TABLE runs
 
 -- Onboarding (§3.4): the control-repo pull request of an onboarding run.
 ALTER TABLE runs ADD COLUMN control_pr_number int CHECK (control_pr_number > 0);
+
+-- Program (§3.2; request V3-14): the run's validated, masked specs, one text row. Children are made
+-- from it on the merge, days and restarts after the spec step; gone with the text, nothing spawns.
+ALTER TABLE runs ADD COLUMN specs_text_id uuid REFERENCES run_text (id) ON DELETE SET NULL;
 
 -- The two new step kinds (§5 steps.ts).
 ALTER TABLE run_steps DROP CONSTRAINT run_steps_kind_check;

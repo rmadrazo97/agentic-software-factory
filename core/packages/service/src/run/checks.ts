@@ -133,7 +133,7 @@ export async function runStartChecks(ctx: CheckCtx, run: Run, item: WorkItem): P
   // §3.4 step 2: an onboarding run checks the new repo (the gates resolve it for the app).
   let ci: Awaited<ReturnType<ServiceContext['gates']['ciCheck']>>;
   try {
-    ci = await ctx.gates.ciCheck(run.app);
+    ci = onboarding ? await ctx.gates.ciCheck(run.app, repo) : await ctx.gates.ciCheck(run.app);
   } catch {
     return refuse('ci-check', ['ci-check-unavailable']);
   }

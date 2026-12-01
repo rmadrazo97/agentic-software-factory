@@ -10,6 +10,7 @@ import {
   AcceptHandoverInputSchema,
   AcceptHandoverSchema,
   type ActionName,
+  CLI_ONLY_ACTIONS,
   ApiError,
   type BriefView,
   generateRunToken,
@@ -95,8 +96,9 @@ function itemStatus(key: string, brief: BriefView | null) {
   };
 }
 
-/** One valid input and a stub answer per action tool. */
-const CASES: { [N in Exclude<ActionName, 'accept'>]: { input: Record<string, unknown>; output: unknown } } = {
+/** One valid input and a stub answer per action tool (every action but the CLI-only ones). */
+type CliOnlyAction = (typeof CLI_ONLY_ACTIONS)[number];
+const CASES: { [N in Exclude<ActionName, CliOnlyAction>]: { input: Record<string, unknown>; output: unknown } } = {
   request: { input: { app: 'web', text: 'Add dark mode' }, output: { key: 'ASF-1', state: 'created' } },
   needsYou: {
     input: {},
@@ -144,7 +146,7 @@ const CASES: { [N in Exclude<ActionName, 'accept'>]: { input: Record<string, unk
 
 /** The tool name of an action that has one (the catalogue types `mcpTool` as nullable). */
 const toolOf = (n: ActionName): string => ACTIONS[n].mcpTool ?? '';
-const caseOf = (n: ActionName) => CASES[n as Exclude<ActionName, 'accept'>];
+const caseOf = (n: ActionName) => CASES[n as Exclude<ActionName, CliOnlyAction>];
 
 function stubAll(inv: StubInvoker): void {
   for (const [n, c] of Object.entries(CASES)) {

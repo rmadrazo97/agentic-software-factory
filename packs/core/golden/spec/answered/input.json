@@ -12,6 +12,7 @@
     ]
   },
   "specDir": "specs/ASF-9",
+  "route": "spec",
   "answers": [
     {
       "n": 1,

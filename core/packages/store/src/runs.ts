@@ -295,6 +295,8 @@ const PATCH_COLUMNS: Record<keyof RunPatch, string> = {
   branch: 'branch',
   headSha: 'head_sha',
   prNumber: 'pr_number',
+  controlPrNumber: 'control_pr_number',
+  specsTextId: 'specs_text_id',
   turns: 'turns',
   wallMs: 'wall_ms',
   tier: 'tier',

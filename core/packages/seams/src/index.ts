@@ -25,6 +25,7 @@ export {
   maskLine,
   mcpConfigFor,
   parseClaudeVersion,
+  S3_SETTINGS_MAY_LOAD_MID_RUN,
   START_CHECKS,
   STEP_KINDS,
   STEP_LIMITS,

@@ -147,7 +147,12 @@ describe('loadPack: a valid tree', () => {
     expect(withPolicy.ok && Object.fromEntries(withPolicy.policies)).toEqual({
       baseline: { mergeTiers: { approveMerge: { maxLines: 50 } } },
     });
+    // Request V3-2: the same policies ride on the pack, so `PackSource.load` reaches apply.
+    expect(withPolicy.ok && withPolicy.pack.policies).toEqual({
+      baseline: { mergeTiers: { approveMerge: { maxLines: 50 } } },
+    });
     expect(r.ok && r.policies.size).toBe(0);
+    expect(r.ok && 'policies' in r.pack).toBe(false);
   });
 });
 

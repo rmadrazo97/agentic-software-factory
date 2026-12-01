@@ -331,10 +331,34 @@ export const SessionInputSchema = z
 export type SessionInput = z.infer<typeof SessionInputSchema>;
 
 /**
+ * v0.3 §3.1: the requester's answers as a `spec` step reads them: each parked question (by its
+ * 1-based `n`) with the answer, masked (a `recommended` answer resolved to the question's own
+ * recommendation). Also the body of the `answer` text row (`ParkedAnswersSchema`).
+ */
+const SpecAnswersSchema = z
+  .array(
+    z
+      .object({
+        n: z.number().int().min(1).max(STEP_LIMITS.questionsMax),
+        question: text(STEP_LIMITS.question),
+        answer: text(STEP_LIMITS.answer),
+      })
+      .strict(),
+  )
+  .min(1)
+  .max(STEP_LIMITS.questionsMax);
+
+/** v0.3 §3.1, §3.2: the two layouts a `spec` step writes (request V3-4). */
+export const SPEC_ROUTES = ['spec', 'program'] as const satisfies readonly (typeof ITEM_ROUTES)[number][];
+export type SpecRoute = (typeof SPEC_ROUTES)[number];
+
+/**
  * v0.3 §3.1: a `spec` step's input. `specDir` is `specs/<key>` (`specDir(key)`), where the step
- * writes. `answers` is set on the second `spec` step of a run, after `answer`: each parked
- * question (by its 1-based `n`) with the requester's answer, masked; it reaches the agent only
- * here (invariant 21: in no argv, file or log row).
+ * writes. `route` (request V3-4) says which layout: `spec` writes `<specDir>/SPEC.md` alone,
+ * `program` writes 1 to 5 `<specDir>/<n>-<slug>.md` (publish scopes the write by it). `answers`
+ * is set on the second `spec` step of a run, after `answer`: each parked question (by its
+ * 1-based `n`) with the requester's answer, masked; it reaches the agent only here (invariant 21:
+ * in no argv, file or log row).
  */
 export const SpecInputSchema = z
   .object({
@@ -343,22 +367,38 @@ export const SpecInputSchema = z
     app: AppNameSchema,
     brief: BriefInputSchema,
     specDir: relPath,
-    answers: z
-      .array(
-        z
-          .object({
-            n: z.number().int().min(1).max(STEP_LIMITS.questionsMax),
-            question: text(STEP_LIMITS.question),
-            answer: text(STEP_LIMITS.answer),
-          })
-          .strict(),
-      )
-      .min(1)
-      .max(STEP_LIMITS.questionsMax)
-      .optional(),
+    route: z.enum(SPEC_ROUTES),
+    answers: SpecAnswersSchema.optional(),
   })
   .strict();
 export type SpecInput = z.infer<typeof SpecInputSchema>;
+
+// ---- v0.3 stored texts (one `run_text` row each, masked JSON; requests V3-9, V3-14) ----
+
+/**
+ * The `question` text row of a parked run (§3.1 step 2; `runs.question_text_id`): the parked
+ * questions in order, question `n` at index `n - 1`. Written by the run module (`Parked.park`),
+ * read by intake (`answer`, the `question` row) and status. Masked before it is stored.
+ */
+export const ParkedQuestionsSchema = z.array(SpecQuestionSchema).min(1).max(STEP_LIMITS.questionsMax);
+export type ParkedQuestions = z.infer<typeof ParkedQuestionsSchema>;
+
+/**
+ * The `answer` text row (§3.1 step 3; `runs.answer_text_id`): exactly `SpecInput.answers`, every
+ * parked question once. Written by intake (`answer`), read by the run module for the next `spec`
+ * step's input. Masked before it is stored.
+ */
+export const ParkedAnswersSchema = SpecAnswersSchema;
+export type ParkedAnswers = z.infer<typeof ParkedAnswersSchema>;
+
+/**
+ * The `report` text row of a Program run's specs (§3.2; `runs.specs_text_id`, request V3-14): the
+ * `spec` step's validated `specs`, `title`, `intent` and `acceptance` masked. Written by the run
+ * module after the paths are checked and before publish; read on the merge by `Programs.spawn`,
+ * which re-validates it and makes one child per entry. Never re-read from the published files.
+ */
+export const ProgramSpecsSchema = z.array(SpecEntrySchema).min(1).max(STEP_LIMITS.specsMax);
+export type ProgramSpecs = z.infer<typeof ProgramSpecsSchema>;
 
 /**
  * v0.3 §3.4 step 3: an `onboard` step's input. `repo` is the new repo (its checkout is the

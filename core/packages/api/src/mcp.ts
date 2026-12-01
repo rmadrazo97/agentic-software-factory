@@ -3,6 +3,7 @@
 // (WP-12) implements `StepInputSource`; wiring (WP-10) starts the door with it.
 import type { ActionInput, ActionName, ActionOutput } from './actions.js';
 import type { DoorKind } from './door.js';
+import type { DoorAuthOutcome } from './events.js';
 import type { SessionInput, StepInput } from './steps.js';
 
 export interface StepInputSource {
@@ -31,7 +32,19 @@ export interface StepInputSource {
  * `accept` tool can never be wired through to it by mistake (§3.8). Throws `ApiError` to refuse.
  */
 export interface ActionInvoker {
-  call<N extends ActionName>(n: N, input: ActionInput<N>, caller: { door: DoorKind }): Promise<ActionOutput<N>>;
+  call<N extends ActionName>(n: N, input: ActionInput<N>, caller: InvokeCaller): Promise<ActionOutput<N>>;
+}
+
+/** Who calls through the `ActionInvoker`. */
+export interface InvokeCaller {
+  door: DoorKind;
+  /**
+   * Set by the MCP door on its read-only `/session` endpoint only: the verified owner's forge ID
+   * (`verifyUser`, compared with `ownerId`). `getStepInput { key }` honours a takeover marker
+   * (`takeover`, `store.findTakeover`) only for such a caller whose ID recorded it; absent on
+   * `/mcp` and on every other door (no marker is honoured there).
+   */
+  sessionUserId?: number;
 }
 
 /** A forge user as `Forge.verifyUserSession` reports it. */
@@ -87,6 +100,14 @@ export interface McpDoorOptions {
   invoke?: ActionInvoker;
   /** v0.3: the protected-resource metadata (RFC 9728). Absent with `verifyUser`: refuse every OAuth bearer. */
   oauth?: McpOAuthOptions;
+  /**
+   * v0.3 §3.6 (request V3-5): told the outcome of each request's bearer check, for the `door.auth`
+   * event (invariant 27): `ok` for an owner session, else the refusal (`no-token`; `bad-token` for
+   * a malformed, forge-refused or expired token; `not-owner`; `session-token-retired`;
+   * `bad-origin`; `unavailable`). Never the token, its hash or a non-owner's identity. A run
+   * token the door accepts is not reported (its step is logged already). Must not throw.
+   */
+  onAuth?: (outcome: DoorAuthOutcome) => void;
 }
 
 /** v0.3 §3.6: the endpoint the launcher's `--mcp-config` names. It lists only tools with `readOnlyHint`. */

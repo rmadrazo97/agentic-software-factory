@@ -57,7 +57,7 @@ import {
 } from '@asf/api';
 import type { Clock, Forge, Harness, HarnessResult, ModelRoute, Pr, Sandbox, Telemetry } from '@asf/seams';
 
-export type { ActionInvoker } from '@asf/api';
+export type { ActionInvoker, InvokeCaller } from '@asf/api';
 
 // ---- configuration ----
 
@@ -146,6 +146,12 @@ export interface Caller {
   owner: { login: string; id: number };
   /** `owner:<id>@<door>`, for the run log. */
   actor: Actor;
+  /**
+   * `InvokeCaller.sessionUserId`: set only for a call from the MCP door's read-only `/session`
+   * endpoint (the verified owner's forge ID). `getStepInput { key }` honours a takeover marker
+   * (`store.findTakeover`) only then; the HTTP API never sets it.
+   */
+  sessionUserId?: number;
 }
 
 /**
@@ -182,6 +188,8 @@ export const ACTION_OWNERS = {
   answer: 'intake',
   getStepInput: 'run',
   onboard: 'onboard',
+  // The takeover marker (v0.2 review M1 under OAuth): beside `getStepInput`, which honours it.
+  takeover: 'run',
 } as const satisfies Record<HttpActionName, ModuleName>;
 
 /**
@@ -371,8 +379,14 @@ export interface TierDecision {
 }
 
 export interface Gates {
-  /** The CI credential check of §11 for one app, cached per `.github` tree SHA. Fails closed. */
-  ciCheck(app: string): Promise<CiCheckResult>;
+  /**
+   * The CI credential check of §11 for one app, cached per `.github` tree SHA. Fails closed.
+   * v0.3 §3.4 step 2 (request V3-10): `repo` is an onboarding run's new repo, for an app the
+   * applied config does not list yet (the caller read it from the item's request text). When the
+   * config lists the app, `repo` must be its repo (else a failure, rule `repo-mismatch`). Without
+   * `repo`, an app the config does not list fails `unknown-app`, as before.
+   */
+  ciCheck(app: string, repo?: Repo): Promise<CiCheckResult>;
   /** The merge tier of a PR (§12). Missing data gives full review. Pure apart from its inputs. */
   tier(i: {
     app: string;

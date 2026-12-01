@@ -133,6 +133,8 @@ export const LOG_EVENTS = {
         'unknown-app',
         'trigger-not-allowed',
         'config-invalid',
+        // v0.3 (request V3-9): an onboarding accept whose app name the applied config already lists.
+        'app-exists',
       ]),
     })
     .strict(),
@@ -292,6 +294,15 @@ export const LOG_EVENTS = {
    * hash, the login or the user ID of a non-owner.
    */
   'door.auth': z.object({ door: z.enum(DOOR_KINDS), outcome: z.enum(DOOR_AUTH_OUTCOMES) }).strict(),
+  /**
+   * The takeover marker (v0.2 review M1 kept under OAuth; request V3-7, coordinator note): the
+   * owner's `factory start` passed its takeover check for this item and run (`work_item_id`,
+   * `run_id` of the row; actor `owner:<ownerId>@cli`), and the `/session` brief read may serve
+   * the item's accepted brief until `expiresAt` (at most `TAKEOVER_MARKER_MAX_MS` later) while
+   * v0.2's conditions hold: the item `failed` or `cancelled`, the run its latest and itself
+   * `failed` or `cancelled`. `store.recordTakeover` writes it; `store.findTakeover` reads it.
+   */
+  'session.takeover': z.object({ ownerId: ForgeUserIdSchema, expiresAt: z.iso.datetime({ offset: true }) }).strict(),
 } as const satisfies Record<string, z.ZodType>;
 
 export type LogEventName = keyof typeof LOG_EVENTS;

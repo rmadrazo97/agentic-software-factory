@@ -5,6 +5,9 @@
 #                              exists, the Slack door. Uses the installed user service if any.
 #                              `factory up` runs this, then waits for `status`.
 #   poc.sh down [--all]        Stops the Slack door and the service; --all also Postgres and the VM.
+#   poc.sh restart [--kill]    Stops the service and starts it again. --kill ends it with SIGKILL
+#                              instead (the crash check of plan-v0.3 §10): on start, the recovery
+#                              sweep requeues each interrupted run from its last pushed commit.
 #   poc.sh status              Which local processes run (the factory's own health: `factory status`).
 #   poc.sh install-service     Installs a user service (launchd on macOS, systemd --user on Linux)
 #   poc.sh uninstall-service   so the factory starts at login; removes it again.
@@ -545,6 +548,32 @@ asf_unit_stop() {
   fi
 }
 
+# Ends the service at once (SIGKILL): nothing in it runs a shutdown, as in a crash.
+asf_proc_kill() { # name, command fragment
+  local pid
+  if asf_proc_alive "$1" "$2"; then
+    pid="$(cat "$(asf_pid_file "$1")")"
+    kill -KILL "$pid" 2>/dev/null || true
+  fi
+  rm -f "$(asf_pid_file "$1")"
+}
+
+asf_unit_kill_service() {
+  if [ "$(asf_unit_kind)" = launchd ]; then
+    launchctl kill KILL "gui/$(id -u)/$ASF_LAUNCHD_SERVICE" >/dev/null 2>&1 || true
+  else
+    systemctl --user kill -s KILL "$ASF_UNIT_SERVICE.service" >/dev/null 2>&1 || true
+  fi
+}
+
+asf_unit_stop_service() {
+  if [ "$(asf_unit_kind)" = launchd ]; then
+    launchctl kill TERM "gui/$(id -u)/$ASF_LAUNCHD_SERVICE" >/dev/null 2>&1 || true
+  else
+    systemctl --user stop "$ASF_UNIT_SERVICE.service" >/dev/null 2>&1 || true
+  fi
+}
+
 # ---- commands ----
 
 # Postgres and the VM, before the service starts. A missing VM is not fatal: the service starts
@@ -592,6 +621,34 @@ asf_cmd_down() {
   fi
 }
 
+# plan-v0.3 §3.3: restart handling is the service's recovery sweep alone, at start-up and on each
+# tick. A requeued run counts an attempt (three at most); a run whose branch moved fails closed.
+asf_cmd_restart() {
+  local how=TERM
+  case "${1:-}" in
+    '') ;;
+    --kill) how=KILL ;;
+    *) asf_die "restart takes only --kill" ;;
+  esac
+  [ -f "$ASF_SERVICE_YAML" ] || asf_die "$ASF_SERVICE_YAML is missing: finish scripts/poc-setup.sh (it lists what is missing)"
+  [ -f "$(asf_service_cmd)" ] || asf_die "the service is not built: run pnpm build in core/"
+  if asf_unit_installed; then
+    if [ "$how" = KILL ]; then asf_unit_kill_service; else asf_unit_stop_service; fi
+    asf_ok "service stopped (SIG$how)"
+    asf_prepare
+    asf_unit_start
+    return 0
+  fi
+  if [ "$how" = KILL ]; then
+    asf_proc_kill service "$(asf_service_cmd)"
+  else
+    asf_proc_stop service "$(asf_service_cmd)"
+  fi
+  asf_ok "service stopped (SIG$how)"
+  asf_prepare
+  asf_bg_start service "$(asf_service_cmd)" "$ASF_LOG_DIR/service.log" exec-service
+}
+
 asf_cmd_status() {
   local st
   if asf_pg_running; then asf_say "postgres  running ($ASF_PG_SOCKET_DIR)"; else asf_say "postgres  stopped"; fi
@@ -609,6 +666,7 @@ asf_poc_main() {
   case "$cmd" in
     up) asf_cmd_up ;;
     down) asf_cmd_down "${1:-}" ;;
+    restart) asf_cmd_restart "${1:-}" ;;
     status) asf_cmd_status ;;
     install-service) asf_install_service ;;
     uninstall-service) asf_uninstall_service ;;

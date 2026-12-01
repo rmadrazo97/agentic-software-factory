@@ -12,7 +12,17 @@
 // - No method takes or returns a secret (tokens are hashed by the caller).
 import type { Actor, LogEntryInput, RunLogEntry } from './events.js';
 import type { Repo } from './ids.js';
-import type { AppCheck, Brief, FactoryState, NewRun, Run, RunStep, StepEnd, WorkItem } from './records.js';
+import type {
+  AppCheck,
+  Brief,
+  FactoryState,
+  NewRun,
+  Run,
+  RunStep,
+  StepEnd,
+  TakeoverMarker,
+  WorkItem,
+} from './records.js';
 import type { ItemState, Lane, RunReason, RunStartFrom, RunState, RunTextKind, Tier, WaitKind } from './states.js';
 import type { BriefBody, DraftBrief, StepKind } from './steps.js';
 
@@ -78,9 +88,24 @@ export interface RunStart {
   sessionPr?: number | null;
 }
 
-/** Non-state run fields the service fills in as the run goes. */
+/**
+ * Non-state run fields the service fills in as the run goes. v0.3: `controlPrNumber` (requests
+ * V3-12, V3-14: the onboarding run's control-repo pull request) and `specsTextId` (request V3-14:
+ * a Program run's stored specs).
+ */
 export type RunPatch = Partial<
-  Pick<Run, 'harnessVersion' | 'appCommit' | 'branch' | 'headSha' | 'prNumber' | 'turns' | 'wallMs'>
+  Pick<
+    Run,
+    | 'harnessVersion'
+    | 'appCommit'
+    | 'branch'
+    | 'headSha'
+    | 'prNumber'
+    | 'controlPrNumber'
+    | 'specsTextId'
+    | 'turns'
+    | 'wallMs'
+  >
 > & { tier?: Tier | null; fixSteps?: number };
 
 export interface StoreQueries {
@@ -347,6 +372,31 @@ export interface StoreQueries {
     expiresAt: Date;
     actor: Actor;
   }): Promise<WorkItem[]>;
+
+  // ---- the takeover marker (v0.2 review M1 kept under OAuth; request V3-7 coordinator note) ----
+
+  /**
+   * `takeover` (CLI only, after `factory start`'s takeover check passed): appends a
+   * `session.takeover` run-log row for the item and run, actor `owner:<ownerId>@cli`. In one
+   * transaction, under the item's row lock: the item must be `failed` or `cancelled` and `runId`
+   * its latest run, itself `failed` or `cancelled` (else `StoreConflictError` 'state'; an unknown
+   * item or a run of another item is 'not-found'); `expiresAt` must be after `now` and at most
+   * `TAKEOVER_MARKER_MAX_MS` later (else a `StoreInputError`). Nothing else changes: no state
+   * move, no run is resumed.
+   */
+  recordTakeover(i: {
+    workItemId: string;
+    runId: string;
+    ownerId: number;
+    now: Date;
+    expiresAt: Date;
+  }): Promise<TakeoverMarker>;
+  /**
+   * The newest marker of item `workItemId` recorded by `ownerId`, if it is unexpired at `now`;
+   * null otherwise (an older, unexpired marker never stands in for a newer expired one). The
+   * reader checks v0.2's conditions again at read time: a later run, a retry or a merge revokes it.
+   */
+  findTakeover(i: { workItemId: string; ownerId: number; now: Date }): Promise<TakeoverMarker | null>;
 
   // ---- CI credential check cache ----
   getAppCheck(app: string, checkName: string, treeSha: string): Promise<AppCheck | null>;

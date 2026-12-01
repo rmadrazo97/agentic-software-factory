@@ -3,7 +3,7 @@
 // `createGates(ctx)`: every dependency is read when a method runs, so the context may be
 // completed after the call.
 import { createHash } from 'node:crypto';
-import { AppNameSchema } from '@asf/api';
+import { AppNameSchema, type Repo } from '@asf/api';
 import { git } from '@asf/seams';
 import type { CiCheckResult, Gates, ServiceContext } from '../context.js';
 import { readProtectedTree, runCiCheck } from './ci-check.js';
@@ -24,21 +24,33 @@ export const CI_CHECK_TTL_MS = { pass: 60 * 60 * 1000, fail: 60 * 1000 } as cons
 
 export type GatesDeps = Pick<ServiceContext, 'forge' | 'store' | 'config' | 'factory' | 'clock' | 'log'>;
 
+function sameRepo(a: Repo, b: Repo): boolean {
+  return a.owner.toLowerCase() === b.owner.toLowerCase() && a.name.toLowerCase() === b.name.toLowerCase();
+}
+
 function closed(rule: string, file: string, fix: string): CiCheckResult {
   return { passed: false, treeSha: null, failures: [{ file, line: null, rule, fix }] };
 }
 
 export function createGates(deps: GatesDeps): Gates {
   return {
-    async ciCheck(app: string): Promise<CiCheckResult> {
+    async ciCheck(app: string, onboardRepo?: Repo): Promise<CiCheckResult> {
       const config = deps.factory.current();
       if (!config) {
         return closed('config-unavailable', '.factory/factory.yaml', 'apply a valid .factory/ at the control repo');
       }
-      const target = config.apps[app];
-      if (!target || !AppNameSchema.safeParse(app).success) {
+      if (!AppNameSchema.safeParse(app).success) {
         return closed('unknown-app', '.factory/factory.yaml', 'add the app under spec.apps');
       }
+      // §3.4 step 2 (request V3-10): an onboarding run's app is not listed yet; its repo comes from
+      // the caller. A listed app keeps its configured repo, and a different `onboardRepo` fails.
+      const listed = config.apps[app]?.repo;
+      if (listed && onboardRepo && !sameRepo(listed, onboardRepo)) {
+        return closed('repo-mismatch', '.factory/factory.yaml', 'the app is listed with another repo');
+      }
+      const repo = listed ?? onboardRepo;
+      if (!repo) return closed('unknown-app', '.factory/factory.yaml', 'add the app under spec.apps');
+      const target = { repo };
       const tree = await readProtectedTree(deps.forge, target.repo);
       const now = deps.clock.now();
       const key = tree ? await ciCheckKey(tree.gitDir, tree.head, tree.treeSha) : null;

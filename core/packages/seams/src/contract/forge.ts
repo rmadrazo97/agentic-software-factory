@@ -31,6 +31,11 @@ export interface ForgeContractEnv {
   arrangeTag?(tag: string, files: Record<string, string>): Promise<{ commit: string; tree: string }>;
   /** v0.3 (inv-27): a user token that has expired; without it the expiry case is skipped. */
   expiredUserToken?: string;
+  /**
+   * v0.3 (§3.3, request V3-11): posts `body` on PR `n` as another author (a person). Optional:
+   * without it the foreign-comment part of the `ownComments` case is skipped.
+   */
+  arrangeForeignComment?(n: number, body: string): Promise<void>;
   cleanup?: () => Promise<void>;
 }
 
@@ -140,6 +145,20 @@ export function forgeContract(name: string, make: () => Promise<ForgeContractEnv
         expect.objectContaining({ authorId: env.user.id, state: 'changes_requested', commitSha: c1, body: 'fix it' }),
       );
       for (const rv of reviews) expect(Number.isInteger(rv.id)).toBe(true);
+    });
+
+    it('v0.3: ownComments returns the App’s own comments in order, never another author’s', async () => {
+      const { gitDir } = await f.mirror(r);
+      const branch = `factory/ASF-5-${randomUUID()}`;
+      const c1 = await newCommit(gitDir);
+      await f.push(r, gitDir, c1, branch, null);
+      const pr = await f.openOrUpdatePR(r, { branch, title: 'ASF-5: stamps', body: 'body' });
+      expect(await f.ownComments(r, pr.number)).toEqual([]);
+      await f.comment(r, pr.number, 'first <!-- asf:stamp -->');
+      if (env.arrangeForeignComment) await env.arrangeForeignComment(pr.number, 'pasted <!-- asf:stamp -->');
+      await f.comment(r, pr.number, 'second');
+      expect(await f.ownComments(r, pr.number)).toEqual(['first <!-- asf:stamp -->', 'second']);
+      await isForgeError(f.ownComments(r, 999_999), 'not-found');
     });
 
     it('v0.2: a status set with setStatus is returned by checks for that SHA, latest per context', async () => {

@@ -33,6 +33,9 @@ forgeContract('FakeForge', async () => {
     arrangeDraft: async (n, draft) => {
       forge.setDraft(repo, n, draft);
     },
+    arrangeForeignComment: async (n, body) => {
+      forge.addForeignComment(repo, n, body);
+    },
     cleanup: () => forge.cleanup(),
   };
 });

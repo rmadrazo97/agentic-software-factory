@@ -13,5 +13,6 @@
       "Each part has tests for its success and failure paths."
     ]
   },
-  "specDir": "specs/ASF-12"
+  "specDir": "specs/ASF-12",
+  "route": "program"
 }

@@ -348,6 +348,9 @@ export function loadPack(i: LoadPackInput): PackLoadResult {
   ) as Record<StepKind, string>;
   const skill = (n: PackSkillName) => Object.freeze({ name: `core:${n}`, body: `${body(n)}\n` });
 
+  const policies = new Map(
+    [...tree.policies].map(([name, m]) => [name, structuredClone(policySpecOf(m.parsed.value as Policy))]),
+  );
   const pack: CorePack = {
     name: 'core',
     version: versionOf(i),
@@ -366,10 +369,10 @@ export function loadPack(i: LoadPackInput): PackLoadResult {
     sessionKitText: compose(PACK_SESSION_COMPOSITION),
     onboardScripts: Object.freeze(scripts),
     source: ((o) => (o ? Object.freeze(o) : null))(originOf(i)),
+    // `CorePack.policies` (request V3-2): set only when the pack ships one, so a pack without
+    // policies (core) is the same value as before.
+    ...(policies.size > 0 ? { policies: Object.freeze(Object.fromEntries(policies)) } : {}),
   };
-  const policies = new Map(
-    [...tree.policies].map(([name, m]) => [name, structuredClone(policySpecOf(m.parsed.value as Policy))]),
-  );
   return { ok: true, pack: Object.freeze(pack), policies };
 }
 
@@ -383,8 +386,8 @@ export class PackLoadError extends Error {
 
 /**
  * `loadPack` in the shape the service's `PackSource` takes (`PackLoader`): the pack, or a thrown
- * `PackLoadError`. Its `source` is `origin`. The pack's policies are not returned here: listing a
- * `core:` policy is refused by `SpecApi.load` until the service applies them (`loadWithPack`).
+ * `PackLoadError`. Its `source` is `origin`. The pack's policies ride on `CorePack.policies`;
+ * listing a `core:` policy is refused by `SpecApi.load`, so apply passes them to `loadWithPack`.
  */
 export function loadPackOrThrow(i: { files: ReadonlyMap<string, Buffer>; origin: PackOrigin }): CorePack {
   const r = loadPack({ files: i.files, origin: i.origin });

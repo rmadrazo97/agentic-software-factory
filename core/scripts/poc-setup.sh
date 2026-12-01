@@ -1,33 +1,51 @@
 #!/usr/bin/env bash
-# poc-setup.sh: the owner's one-time setup of the factory PoC (plan §1 "Once", §3, §11; WP-16).
+# poc-setup.sh: the owner's one-time setup of the factory PoC (plan §1 "Once", §3, §11; WP-16;
+# plan-v0.3 §4: --init-repo <url>, the OAuth step, --no-oauth).
 #
-#   scripts/poc-setup.sh [--no-github] [--no-slack] [--redo <step>] [--claude-version <v>]
-#   scripts/poc-setup.sh --init-repo <path> [--no-github] [--yes] [--push] [--repo <owner/name>]
-#                                           [--model-id <id>] [--lane-number <n>] [--claude-version <v>]
+#   scripts/poc-setup.sh [--no-github] [--no-slack] [--no-oauth] [--redo <step>] [--claude-version <v>]
+#   scripts/poc-setup.sh --init-repo <path | https://github.com/<you>/<repo>> [--no-github] [--yes] [--push]
+#                        [--repo <owner/name>] [--model-id <id>] [--lane-number <n>] [--claude-version <v>]
+#                        [--pack-url <https URL>] [--pack-ref <vX.Y.Z>]
 #
 # Setup prints each step and can be run again: a step that is done says so and is skipped.
-#   1 tools, and `factory` linked into ~/.local/bin     6 "extra usage is off", with the date
-#   2 the Lima VM `asf`, provisioned (vm/provision.sh)  7 Slack (--no-slack skips it)
-#   3 private Postgres (unix socket only), migrated     8 service.yaml, checked by the service's loader
-#   4 the GitHub Apps: the factory App (ID, key) and   9 the user service, if you want one
-#     the identity-only sign-in App (client ID)
-#   5 the claude login command (VM)                    10 `factory status`
-# --redo <step> asks again for a step already done: github, slack, extra-usage, vm.
+#   1 tools, and `factory` linked into ~/.local/bin     7 "extra usage is off", with the date
+#   2 the Lima VM `asf`, provisioned (vm/provision.sh)  8 Slack (--no-slack skips it)
+#   3 private Postgres (unix socket only), migrated     9 service.yaml, checked by the service's loader
+#   4 the GitHub Apps: the factory App (ID, key) and   10 the user service, if you want one
+#     the identity-only sign-in App (client ID)        11 `factory status`
+#   5 the MCP door's sign-in (OAuth through the identity App; --no-oauth skips it)
+#   6 the claude login command (VM)
+# --redo <step> asks again for a step already done: github, oauth, slack, extra-usage, vm.
 #
 # --init-repo shows the three rulesets and applies them through your own `gh` session, writes
-# branch `asf-init` (.factory/, CODEOWNERS, an AGENTS.md stub, read-only `permissions` on
-# workflows that lack one) without touching your working tree, and runs the CI credential check.
-# It asks the session lane number (default 2): how many of your ready session pull requests get a
-# review brief at a time (lanes.attended.maxOpenPRs, v0.2 §3.2). It must be 0 to the policy's
-# ceiling (3); 0 means no session pull request gets a review brief. --lane-number sets it without
-# asking. A .factory/ that already exists is left as it is: change the number there by a pull request.
+# branch `asf-init` (CODEOWNERS, read-only `permissions` on workflows that lack one and, on the
+# control repo only, .factory/ and an AGENTS.md stub) without touching your working tree, and runs
+# the CI credential check. Given a URL instead of a path, it works in a temporary bare clone made
+# with your own git, so asf-init is kept only if you push it. The first repo prepared is the control
+# repo; any other repo gets no .factory/ and no AGENTS.md: `factory onboard <url> --name <app>`
+# writes both through the onboarding run's two pull requests (plan-v0.3 §3.4).
+# On the control repo it asks the session lane number (default 2): how many of your ready session
+# pull requests get a review brief at a time (lanes.attended.maxOpenPRs, v0.2 §3.2). It must be 0 to
+# the policy's ceiling (3); 0 means no session pull request gets a review brief. --lane-number sets
+# it without asking. It pins the core pack (packs.core, default https://github.com/<you>/asf-pack-core
+# at v0.3.0; --pack-url, --pack-ref) and allows that URL in the local policy (packs.allow), then
+# writes .factory/factory.lock with `factory install --update` (your own git; not with --no-github).
+# A .factory/ that already exists is left as it is: change it by a pull request.
 #
 # --no-github touches no GitHub at all (CI and offline runs): no `gh`, no App page, no rulesets,
-# no push, no live CI check. Values a step needs may come from the environment instead:
-# ASF_OWNER_LOGIN, ASF_OWNER_ID, ASF_GITHUB_APP_ID, ASF_GITHUB_CLIENT_ID, ASF_GITHUB_APP_KEY
-# (a key file path), ASF_IDENTITY_CLIENT_ID (the sign-in App; ASF_IDENTITY_CLIENT_KIND is
-# github-app or oauth-app), ASF_CLAUDE_VERSION, ASF_MODEL_ID, ASF_LANE_NUMBER. Without a terminal every question is
-# skipped and listed at the end as still to do.
+# no clone, no push, no pack fetch, no live CI check. Values a step needs may come from the
+# environment instead: ASF_OWNER_LOGIN, ASF_OWNER_ID, ASF_GITHUB_APP_ID, ASF_GITHUB_CLIENT_ID,
+# ASF_GITHUB_APP_KEY (a key file path), ASF_IDENTITY_CLIENT_ID (the sign-in App;
+# ASF_IDENTITY_CLIENT_KIND is github-app or oauth-app), ASF_CLAUDE_VERSION, ASF_MODEL_ID,
+# ASF_LANE_NUMBER, ASF_PACK_URL, ASF_PACK_REF. Without a terminal every question is skipped and
+# listed at the end as still to do.
+#
+# The OAuth step writes service.yaml `oauth` (issuer, client ID, mode). Defaults: GitHub
+# (https://github.com/login/oauth) with the identity App's client ID, mode `direct` (spike S3-2 has
+# not run; `proxy` only after it fails). ASF_OAUTH_ISSUER (an https URL, or a loopback http URL
+# for a test authorization server such as the seams FakeIdp), ASF_OAUTH_CLIENT_ID and
+# ASF_MCP_AUTH_MODE (direct or proxy) override them. --no-oauth leaves `oauth` out: the MCP door
+# then refuses every bearer but a run token, so no agent of yours can sign in.
 #
 # Nothing here prints a token or a key. Secrets are read without echo and written to 0600 files
 # in ~/.config/asf (0700).
@@ -48,9 +66,23 @@ readonly MODEL_RE='^[A-Za-z0-9][A-Za-z0-9._:@/-]{0,127}$'
 readonly LANE_NUMBER_RE='^(0|[1-9][0-9]{0,2})$'
 readonly DEFAULT_LANE_NUMBER=2
 readonly CEILING_MAX_OPEN_PRS=3
+# The core pack (plan-v0.3 §3.5, §13 call 5): a private repo of the owner's until asf-packs exists.
+# The same patterns as the spec's packSource and `factory install` (a vX.Y.Z tag).
+readonly PACK_URL_RE='^https://[A-Za-z0-9.-]+(/[A-Za-z0-9._~-]+)+$'
+readonly PACK_REF_RE='^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$'
+readonly DEFAULT_PACK_REF=v0.3.0
+readonly OFFICIAL_PACK_PREFIX='https://github.com/asf-packs/'
+# The MCP door's authorization server (plan-v0.3 §3.6): GitHub on ring 0. A test issuer may be a
+# loopback http URL (the seams FakeIdp listens on 127.0.0.1).
+readonly DEFAULT_OAUTH_ISSUER='https://github.com/login/oauth'
+readonly OAUTH_ISSUER_RE='^(https://[A-Za-z0-9.-]+(:[0-9]{1,5})?|http://(127\.0\.0\.1|localhost|\[::1\]):[0-9]{1,5})(/[A-Za-z0-9._~/-]*)?$'
+readonly CLIENT_ID_RE='^[A-Za-z0-9._-]{1,64}$'
+# Where your agent's MCP sign-in returns: GitHub lets a loopback callback URL take any port.
+readonly OAUTH_CALLBACKS='http://127.0.0.1/callback http://localhost/callback'
 
 no_github=0
 no_slack=0
+no_oauth=0
 assume_yes=0
 push=0
 init_path=''
@@ -60,6 +92,9 @@ claude_version_arg="${ASF_CLAUDE_VERSION:-}"
 model_id_arg="${ASF_MODEL_ID:-}"
 lane_number_arg="${ASF_LANE_NUMBER:-}"
 lane_number_flag=0
+pack_url_arg="${ASF_PACK_URL:-}"
+pack_ref_arg="${ASF_PACK_REF:-}"
+pack_flag=0
 pending=()
 step_no=0
 
@@ -72,6 +107,7 @@ while [ "$#" -gt 0 ]; do
   case "$1" in
     --no-github) no_github=1 ;;
     --no-slack) no_slack=1 ;;
+    --no-oauth) no_oauth=1 ;;
     --yes) assume_yes=1 ;;
     --push) push=1 ;;
     --init-repo)
@@ -86,7 +122,7 @@ while [ "$#" -gt 0 ]; do
       ;;
     --redo)
       [ "$#" -ge 2 ] || usage
-      case "$2" in github | slack | extra-usage | vm) redo="$redo$2 " ;; *) usage ;; esac
+      case "$2" in github | oauth | slack | extra-usage | vm) redo="$redo$2 " ;; *) usage ;; esac
       shift
       ;;
     --claude-version)
@@ -103,6 +139,18 @@ while [ "$#" -gt 0 ]; do
       [ "$#" -ge 2 ] || usage
       lane_number_arg=$2
       lane_number_flag=1
+      shift
+      ;;
+    --pack-url)
+      [ "$#" -ge 2 ] || usage
+      pack_url_arg=$2
+      pack_flag=1
+      shift
+      ;;
+    --pack-ref)
+      [ "$#" -ge 2 ] || usage
+      pack_ref_arg=$2
+      pack_flag=1
       shift
       ;;
     -h | --help) usage ;;
@@ -127,6 +175,15 @@ if [ "$lane_number_flag" = 1 ] && [ -z "$init_path" ]; then
 fi
 if [ -n "$init_path" ] && [ -n "$lane_number_arg" ] && ! lane_number_ok "$lane_number_arg"; then
   asf_die "--lane-number (or ASF_LANE_NUMBER) must be a whole number from 0 to $CEILING_MAX_OPEN_PRS (the policy's ceilings.maxOpenPRs)"
+fi
+if [ "$pack_flag" = 1 ] && [ -z "$init_path" ]; then
+  asf_die "--pack-url and --pack-ref apply only with --init-repo"
+fi
+if [ -n "$pack_url_arg" ] && ! [[ $pack_url_arg =~ $PACK_URL_RE ]]; then
+  asf_die "--pack-url (or ASF_PACK_URL) must be a plain https URL such as https://github.com/<you>/asf-pack-core"
+fi
+if [ -n "$pack_ref_arg" ] && ! [[ $pack_ref_arg =~ $PACK_REF_RE ]]; then
+  asf_die "--pack-ref (or ASF_PACK_REF) must be a release tag such as $DEFAULT_PACK_REF"
 fi
 
 interactive=0
@@ -607,13 +664,15 @@ step_identity_app() {
     todo "create the identity App: run setup in a terminal (or set ASF_IDENTITY_CLIENT_ID)"
     return 0
   fi
-  url="$(head -n 1 "$ASF_CORE_DIR/github/identity-app-url.txt")"
+  url="$(head -n 1 "$ASF_CORE_DIR/github/identity-app-url.txt")$(callback_url_params)"
   cat <<EOF
    Create a second GitHub App, for sign-in only. The page opens with NO permissions; keep it so.
      1. Type a name (e.g. "asf-signin-$(asf_state_get owner-login)").
      2. Tick "Enable Device Flow" and keep "Expire user authorization tokens" ticked.
-     3. Leave every permission at "No access". Webhook: inactive. "Only on this account".
-     4. Create it and note its Client ID. Do not install it anywhere; it needs no private key.
+     3. Keep the callback URLs filled in ($OAUTH_CALLBACKS): your agent's
+        sign-in to the MCP door returns there (plan-v0.3 §3.6).
+     4. Leave every permission at "No access". Webhook: inactive. "Only on this account".
+     5. Create it and note its Client ID. Do not install it anywhere; it needs no private key.
    URL: $url
 EOF
   open_url "$url"
@@ -622,10 +681,109 @@ EOF
   [ "$ident" != "$factory_client" ] || asf_die "that is the factory App's client ID; the identity App is a second App"
   asf_state_set identity-client-id "$ident"
   asf_state_set identity-client-kind github-app
+  # The page above carried the callback URLs, so the OAuth step need not ask for them.
+  asf_state_set oauth-callbacks "$(date -u +%Y-%m-%d)"
   asf_ok "identity App (client ID $ident)"
 }
 
-# ---- 5. claude login ----
+callback_url_params() { # the callback URLs as query parameters of GitHub's new-App page
+  local u
+  for u in $OAUTH_CALLBACKS; do
+    printf '&callback_urls%%5B%%5D=%s' "$(printf '%s' "$u" | sed -e 's#:#%3A#g' -e 's#/#%2F#g')"
+  done
+}
+
+# ---- 5. the MCP door's sign-in (plan-v0.3 §3.6) ----
+
+# The door is a resource server only: it names an authorization server in its protected-resource
+# metadata and checks each bearer with GET /user (the identity App's tokens only, owner ID). The
+# client is the identity App, never the factory App: an agent holds the bearer, and a factory-App
+# user token would carry the App's write permissions (review M1). Nothing here holds a secret.
+oauth_issuer() {
+  local v
+  v="$(asf_state_get oauth-issuer)"
+  printf '%s\n' "${v:-$DEFAULT_OAUTH_ISSUER}"
+}
+
+oauth_client() {
+  local v
+  v="$(asf_state_get oauth-client-id)"
+  printf '%s\n' "${v:-$(asf_state_get identity-client-id)}"
+}
+
+oauth_mode() {
+  local v
+  v="$(asf_state_get mcp-auth-mode)"
+  printf '%s\n' "${v:-direct}"
+}
+
+step_oauth() {
+  local issuer client mode u
+  step "MCP door sign-in (OAuth through the identity App; --no-oauth skips it)"
+  if redoing oauth; then
+    rm -f "$ASF_STATE_DIR/oauth-issuer" "$ASF_STATE_DIR/oauth-client-id" "$ASF_STATE_DIR/mcp-auth-mode" \
+      "$ASF_STATE_DIR/oauth-callbacks"
+  fi
+  if [ -n "${ASF_OAUTH_ISSUER:-}" ]; then
+    [[ $ASF_OAUTH_ISSUER =~ $OAUTH_ISSUER_RE ]] || asf_die "ASF_OAUTH_ISSUER must be an https URL (or a loopback http URL for a test server)"
+    asf_state_set oauth-issuer "$ASF_OAUTH_ISSUER"
+  fi
+  if [ -n "${ASF_OAUTH_CLIENT_ID:-}" ]; then
+    [[ $ASF_OAUTH_CLIENT_ID =~ $CLIENT_ID_RE ]] || asf_die "ASF_OAUTH_CLIENT_ID is malformed"
+    asf_state_set oauth-client-id "$ASF_OAUTH_CLIENT_ID"
+  fi
+  if [ -n "${ASF_MCP_AUTH_MODE:-}" ]; then
+    case "$ASF_MCP_AUTH_MODE" in direct | proxy) ;; *) asf_die "ASF_MCP_AUTH_MODE is direct or proxy" ;; esac
+    asf_state_set mcp-auth-mode "$ASF_MCP_AUTH_MODE"
+  fi
+  if [ "$no_oauth" = 1 ]; then
+    asf_skip "--no-oauth: service.yaml gets no oauth, so the MCP door takes run tokens only and no agent can sign in"
+    return 0
+  fi
+  issuer="$(oauth_issuer)"
+  client="$(oauth_client)"
+  mode="$(oauth_mode)"
+  if [ -z "$client" ]; then
+    asf_skip "no client ID yet: the identity App comes first (step 4)"
+    todo "the MCP door's sign-in needs the identity App: run setup in a terminal (or set ASF_IDENTITY_CLIENT_ID)"
+    return 0
+  fi
+  [ "$client" != "$(asf_state_get client-id)" ] ||
+    asf_die "the MCP door's client must not be the factory App (its user tokens can approve and merge): run setup --redo oauth"
+  asf_ok "issuer $issuer, client ID $client, mode $mode"
+  if [ "$mode" = proxy ]; then
+    asf_warn "mode proxy is spike S3-2's fallback: it is not built yet, so the MCP door refuses to start with it"
+    todo "set ASF_MCP_AUTH_MODE=direct and run setup --redo oauth, unless the proxy fallback has been built"
+  fi
+  if [ "$issuer" != "$DEFAULT_OAUTH_ISSUER" ]; then
+    asf_ok "a non-GitHub issuer: its client and callback are that server's (a test authorization server)"
+  elif [ -n "$(asf_state_get oauth-callbacks)" ]; then
+    asf_ok "the identity App's callback URLs were set on $(asf_state_get oauth-callbacks)"
+  elif [ "$interactive" = 1 ] && [ "$no_github" = 0 ] && [ "$assume_yes" = 0 ]; then
+    # Asked even with a terminal only, never assumed by --yes: GitHub cannot be asked for them.
+    cat <<EOF
+   Your agent signs in to the MCP door through the identity App, so that App needs callback URLs.
+   On GitHub: Settings → Developer settings → GitHub Apps → the sign-in App → Edit → General:
+     add these callback URLs (GitHub lets a loopback callback take any port):
+EOF
+    for u in $OAUTH_CALLBACKS; do printf '       %s\n' "$u"; done
+    asf_say "     Keep \"Enable Device Flow\" ticked and every permission at \"No access\". Save."
+    if [ "$(identity_kind)" = oauth-app ]; then
+      asf_say "     (An OAuth App has one \"Authorization callback URL\": use http://127.0.0.1/callback.)"
+    fi
+    if confirm "Are the callback URLs saved on the identity App?"; then
+      asf_state_set oauth-callbacks "$(date -u +%Y-%m-%d)"
+      asf_ok "callback URLs confirmed"
+    else
+      todo "add the callback URLs to the identity App, then run setup --redo oauth"
+    fi
+  else
+    todo "add the callback URLs ($OAUTH_CALLBACKS) to the identity App on GitHub, then run setup --redo oauth"
+  fi
+  asf_say "   Your agent's MCP server: http://127.0.0.1:$(asf_mcp_port)/mcp (sign in once; README §5.3)."
+}
+
+# ---- 6. claude login ----
 
 step_login() {
   step "claude login for the run user (in the VM)"
@@ -651,7 +809,7 @@ step_login() {
   todo "sign in: limactl shell $ASF_VM_NAME sudo -iu asf-run claude"
 }
 
-# ---- 6. extra usage ----
+# ---- 7. extra usage ----
 
 step_extra_usage() {
   local d
@@ -678,7 +836,7 @@ step_extra_usage() {
   fi
 }
 
-# ---- 7. Slack ----
+# ---- 8. Slack ----
 
 slack_call() { # method, token, then curl --data-urlencode args; prints the reply
   local method=$1 token=$2
@@ -751,7 +909,7 @@ EOF
   unset bot app
 }
 
-# ---- 8. service config, user service, status ----
+# ---- 9. service config, user service, status ----
 
 service_yaml_missing() { # sets `missing` to the values service.yaml still lacks
   missing=()
@@ -767,6 +925,21 @@ identity_kind() { # github-app unless setup recorded oauth-app
   local k
   k="$(asf_state_get identity-client-kind)"
   printf '%s\n' "${k:-github-app}"
+}
+
+oauth_yaml() { # the oauth block of service.yaml, or nothing (--no-oauth, or no client yet)
+  local client
+  [ "$no_oauth" = 0 ] || return 0
+  client="$(oauth_client)"
+  [ -n "$client" ] || return 0
+  cat <<EOF
+# The MCP door's authorization server (plan-v0.3 §3.6): the door only names it and checks each
+# bearer with GET /user; it issues nothing. mode: direct until spike S3-2 says otherwise.
+oauth:
+  issuer: "$(oauth_issuer)"
+  clientId: "$client"
+  mode: $(oauth_mode)
+EOF
 }
 
 render_service_yaml() { # prints service.yaml; call service_yaml_missing first
@@ -802,6 +975,7 @@ extraUsageOffConfirmedAt: $(if [ -n "$extra" ]; then printf '"%s"' "$extra"; els
 apiTokenPath: "$ASF_API_TOKEN"
 slackApiTokenPath: "$ASF_SLACK_API_TOKEN"
 EOF
+  oauth_yaml
 }
 
 step_service_config() {
@@ -872,6 +1046,11 @@ repo_slug_from_origin() { # path → owner/name of a github.com origin, or nothi
     sed -E 's#\.git$##'
 }
 
+slug_from_url() { # https://github.com/<owner>/<name> → owner/name, or nothing
+  printf '%s\n' "$1" | sed -E -n 's#^https://github\.com/([A-Za-z0-9-]+)/([A-Za-z0-9._-]+)/?$#\1/\2#p' |
+    sed -E 's#\.git$##'
+}
+
 app_name_for() { # repo name → an app name (AppNameSchema)
   local n
   n="$(lower "$1" | sed -E 's/[^a-z0-9._-]+/-/g; s/^[^a-z0-9]+//' | cut -c1-63)"
@@ -892,7 +1071,7 @@ stage_file() { # path, source file
   changed+=("$1")
 }
 
-factory_yaml() { # app name, owner login, harness version, session lane number
+factory_yaml() { # app name, owner login, harness version, session lane number, pack URL, pack tag
   cat <<EOF
 # The factory's configuration (plan §9). Written by core/scripts/poc-setup.sh --init-repo.
 # Changes merge only by a human-reviewed pull request; the service reads them at the protected head.
@@ -900,7 +1079,7 @@ apiVersion: asf.dev/v1alpha1
 kind: Factory
 metadata: { name: $(app_name_for "$2") }
 spec:
-  packs: { core: { git: https://github.com/asf-packs/core, ref: v0.1.0 } }
+  packs: { core: { git: "$5", ref: $6 } }
   policies: [local]
   runners:
     default:
@@ -915,7 +1094,7 @@ spec:
 EOF
 }
 
-policy_yaml() { # app name
+policy_yaml() { # app name, pack URL
   cat <<EOF
 # The owner's policy (plan §9). Written by core/scripts/poc-setup.sh --init-repo.
 apiVersion: asf.dev/v1alpha1
@@ -927,6 +1106,33 @@ spec:
   ceilings: { maxTurns: 80, timeoutMinutes: 60, maxOpenPRs: $CEILING_MAX_OPEN_PRS, models: [tier/coding-mid] }
   dataBoundaries: { deny: [".env*", "secrets/**"] }
 EOF
+  # One packs.allow line for a pack outside the official org (plan-v0.3 §13 call 5). A local line
+  # replaces the built-in default (official packs only), so exactly that repo is allowed.
+  case "$2" in
+    "$OFFICIAL_PACK_PREFIX"*) ;;
+    *) printf '  packs: { allow: ["%s"] }\n' "$2" ;;
+  esac
+}
+
+pick_pack() { # → "url tag" of the core pack on stdout (questions on stderr)
+  local url ref login
+  login="$(asf_state_get owner-login)"
+  url="${pack_url_arg:-$(asf_state_get pack-url)}"
+  ref="${pack_ref_arg:-$(asf_state_get pack-ref)}"
+  if [ -z "$url" ]; then
+    url="https://github.com/${login:-${slug%%/*}}/asf-pack-core"
+    if [ "$interactive" = 1 ]; then
+      asf_say "   The core pack: a repo of yours holding packs/core at a release tag (README §5.6)." >&2
+      url="$(ask "Core pack repository" "$url")"
+    fi
+  fi
+  if [ -z "$ref" ]; then
+    ref=$DEFAULT_PACK_REF
+    if [ "$interactive" = 1 ]; then ref="$(ask "Core pack tag" "$ref")"; fi
+  fi
+  [[ $url =~ $PACK_URL_RE ]] || asf_die "the core pack repository must be a plain https URL"
+  [[ $ref =~ $PACK_REF_RE ]] || asf_die "the core pack tag must look like $DEFAULT_PACK_REF"
+  printf '%s %s\n' "$url" "$ref"
 }
 
 models_yaml() { # model id
@@ -1047,10 +1253,25 @@ init_repo() {
   local -a workflows
   changed=()
   step "Repository $init_path"
-  repo_dir="$(cd "$init_path" 2>/dev/null && git -c core.fsmonitor=false rev-parse --show-toplevel 2>/dev/null)" ||
-    asf_die "$init_path is not a git repository"
-  slug="${repo_arg:-$(repo_slug_from_origin "$repo_dir")}"
-  [[ $slug =~ $REPO_RE ]] || asf_die "no github.com origin in $repo_dir: pass --repo <owner/name>"
+  url_mode=0
+  case "$init_path" in
+    https://*)
+      # plan-v0.3 §4: a URL works in a temporary bare clone (your own git), made below.
+      url_mode=1
+      slug="$(slug_from_url "$init_path")"
+      [[ $slug =~ $REPO_RE ]] || asf_die "--init-repo takes https://github.com/<owner>/<name> or a local checkout"
+      if [ -n "$repo_arg" ] && [ "$(lower "$repo_arg")" != "$(lower "$slug")" ]; then
+        asf_die "--repo $repo_arg is not the repository of $init_path"
+      fi
+      [ "$no_github" = 0 ] || asf_die "--init-repo <url> clones from GitHub: with --no-github pass a local checkout"
+      ;;
+    *)
+      repo_dir="$(cd "$init_path" 2>/dev/null && git -c core.fsmonitor=false rev-parse --show-toplevel 2>/dev/null)" ||
+        asf_die "$init_path is not a git repository"
+      slug="${repo_arg:-$(repo_slug_from_origin "$repo_dir")}"
+      [[ $slug =~ $REPO_RE ]] || asf_die "no github.com origin in $repo_dir: pass --repo <owner/name>"
+      ;;
+  esac
 
   login="${ASF_OWNER_LOGIN:-$(asf_state_get owner-login)}"
   id="${ASF_OWNER_ID:-$(asf_state_get owner-id)}"
@@ -1072,7 +1293,16 @@ init_repo() {
     [ "$(printf '%s' "$out" | awk '{ print $3 }')" = true ] || asf_die "you are not an admin of $slug"
     step "Rulesets (plan §11)"
     show_and_apply_rulesets
-    g fetch -q origin "+refs/heads/$default_branch:refs/remotes/origin/$default_branch" || asf_die "git fetch origin failed"
+    if [ "$url_mode" = 1 ]; then
+      repo_dir="$work_dir/clone.git"
+      rm -rf "$repo_dir"
+      git init -q --bare "$repo_dir"
+      g remote add origin "https://github.com/$slug"
+      # An asf-init an earlier run pushed, so running again reuses it rather than forking it.
+      g fetch -q origin "+refs/heads/asf-init:refs/heads/asf-init" >/dev/null 2>&1 || true
+    fi
+    g fetch -q origin "+refs/heads/$default_branch:refs/remotes/origin/$default_branch" ||
+      asf_die "git fetch origin failed (a private repo over https needs your git credentials: gh auth setup-git)"
     base="$(g rev-parse --verify -q "refs/remotes/origin/$default_branch^{commit}")"
   else
     default_branch="$(g symbolic-ref -q --short refs/remotes/origin/HEAD 2>/dev/null | sed 's#^origin/##')" || true
@@ -1100,22 +1330,32 @@ init_repo() {
   GIT_INDEX_FILE="$index" g read-tree "$base"
   base_tree="$(g rev-parse "$base^{tree}")"
 
-  # .factory/: only where the default branch has none; an existing one is yours.
-  local control lane
+  # .factory/: only on the control repo, and only where its default branch has none; an existing
+  # one is yours. Another repo is listed in the control repo by onboarding (plan-v0.3 §3.4).
+  local control lane pack pack_url pack_ref
   control="$(asf_state_get control-repo)"
+  is_control=1
   if [ -n "$control" ] && [ "$(lower "$control")" != "$(lower "$slug")" ]; then
-    asf_warn "the control repo is $control: .factory/ is not written here (list this repo under apps in $control instead)"
+    is_control=0
+    asf_ok "the control repo is $control: no .factory/ here; factory onboard lists this repo there by a pull request"
     lane_not_applied "$control"
   elif blob_at "$base" .factory/factory.yaml >/dev/null; then
     asf_ok ".factory/ exists on $default_branch: left as it is"
     lane_not_applied "$slug"
+    if ! blob_at "$base" .factory/factory.lock >/dev/null; then
+      todo "pin the core pack in $slug: factory install --update, then merge the lock by a pull request (README §5.6); until then every run fails start check lock"
+    fi
   else
     lane="$(pick_lane_number)"
     lane_number_ok "$lane" || asf_die "the session lane number is not a whole number from 0 to $CEILING_MAX_OPEN_PRS"
+    pack="$(pick_pack)"
+    pack_url="${pack% *}"
+    pack_ref="${pack#* }"
     mkdir -p "$tmp/check/.factory/policies"
-    factory_yaml "$app" "$login" "$ver" "$lane" >"$tmp/check/.factory/factory.yaml"
-    policy_yaml "$app" >"$tmp/check/.factory/policies/local.yaml"
+    factory_yaml "$app" "$login" "$ver" "$lane" "$pack_url" "$pack_ref" >"$tmp/check/.factory/factory.yaml"
+    policy_yaml "$app" "$pack_url" >"$tmp/check/.factory/policies/local.yaml"
     models_yaml "$model" >"$tmp/check/.factory/models.yaml"
+    write_lock "$tmp/check" "$pack_url" "$pack_ref"
     # The same validation the service runs (factory validate), before anything is written.
     if ! out="$(cd "$tmp/check" && node "$ASF_CORE_DIR/packages/cli/dist/bin.js" validate . 2>&1)"; then
       printf '%s\n' "$out" >&2
@@ -1125,8 +1365,13 @@ init_repo() {
     stage_file .factory/factory.yaml "$tmp/check/.factory/factory.yaml"
     stage_file .factory/policies/local.yaml "$tmp/check/.factory/policies/local.yaml"
     stage_file .factory/models.yaml "$tmp/check/.factory/models.yaml"
+    if [ -f "$tmp/check/.factory/factory.lock" ]; then
+      stage_file .factory/factory.lock "$tmp/check/.factory/factory.lock"
+    fi
     asf_state_set model-id "$model"
-    asf_ok ".factory/ (app '$app', claude $ver, tier/coding-mid → $model, session lane number $lane) validates"
+    asf_state_set pack-url "$pack_url"
+    asf_state_set pack-ref "$pack_ref"
+    asf_ok ".factory/ (app '$app', claude $ver, tier/coding-mid → $model, session lane number $lane, core pack $pack_ref) validates"
     if [ "$lane" = 0 ]; then
       asf_warn "session lane number 0: no session pull request gets a review brief until you raise it"
     fi
@@ -1149,7 +1394,9 @@ init_repo() {
     asf_ok "$picked: * @$login"
   fi
 
-  if blob_at "$base" AGENTS.md >/dev/null; then
+  if [ "$is_control" = 0 ]; then
+    asf_ok "AGENTS.md: not written here; the onboarding run's pull request writes it (plan-v0.3 §3.4)"
+  elif blob_at "$base" AGENTS.md >/dev/null; then
     asf_ok "AGENTS.md exists: left as it is"
   else
     agents_stub >"$tmp/agents.md"
@@ -1192,7 +1439,11 @@ init_repo() {
       commit="$(printf 'Set up the factory (asf-init)\n\nAdds .factory/, CODEOWNERS, AGENTS.md and read-only workflow permissions\nwhere missing (docs/poc/plan.md §1, §9, §11).\n\nAsf-Setup: init\n' | g commit-tree "$tree" -p "$base")"
       g update-ref refs/heads/asf-init "$commit" "${old:-}"
     fi
-    asf_ok "asf-init at ${commit:0:12} (your working tree and current branch are untouched)"
+    if [ "$url_mode" = 1 ]; then
+      asf_ok "asf-init at ${commit:0:12} (in a temporary clone)"
+    else
+      asf_ok "asf-init at ${commit:0:12} (your working tree and current branch are untouched)"
+    fi
   fi
 
   # What the CI credential check will see once asf-init is merged (local files only).
@@ -1232,9 +1483,17 @@ init_repo() {
 
     if [ -n "${commit:-}" ]; then
       if [ "$push" = 1 ] || confirm "Push asf-init to origin?"; then
-        g push -q origin refs/heads/asf-init:refs/heads/asf-init || asf_die "git push failed"
+        # An asf-init setup wrote before (checked above) is replaced only if origin still has it.
+        if [ -n "$old" ] && [ "$old" != "$commit" ]; then
+          g push -q --force-with-lease="refs/heads/asf-init:$old" origin refs/heads/asf-init:refs/heads/asf-init ||
+            asf_die "git push failed (origin's asf-init is not the one setup wrote: delete it there, then run again)"
+        else
+          g push -q origin refs/heads/asf-init:refs/heads/asf-init || asf_die "git push failed"
+        fi
         asf_ok "pushed: open https://github.com/$slug/compare/$default_branch...asf-init?expand=1"
         todo "open the asf-init pull request and merge it as repository admin"
+      elif [ "$url_mode" = 1 ]; then
+        todo "asf-init was written in a temporary clone and is gone: run --init-repo $init_path --push (or give a local checkout)"
       else
         todo "push asf-init (git push origin asf-init), open the pull request and merge it as admin"
       fi
@@ -1246,7 +1505,31 @@ init_repo() {
     asf_state_set control-repo "$slug"
     asf_ok "control repo: $slug"
   fi
+  if [ "$is_control" = 0 ]; then
+    todo "onboard $slug once the factory App is installed on it and asf-init is merged: factory onboard https://github.com/$slug --name $app, then factory accept <key> (README §5.5)"
+  fi
   step_service_config
+}
+
+# The lock for a new .factory/ (plan-v0.3 §3.5): `factory install --update`, local, with your own
+# git (the pack is fetched into a temporary bare repo and hashed; nothing from it runs). Without
+# GitHub, or when the pack is not published yet, no lock is written: the .factory/ still validates,
+# and every run fails start check lock until a lock pull request is merged.
+write_lock() { # check dir, pack URL, pack tag
+  local out
+  if [ "$no_github" = 1 ]; then
+    asf_skip "factory.lock (--no-github fetches no pack)"
+    todo "pin the core pack: publish it at $2 $3, run factory install --update in the control repo and merge the lock (README §5.6)"
+    return 0
+  fi
+  if out="$(cd "$1" && node "$ASF_CORE_DIR/packages/cli/dist/bin.js" install --update . 2>&1)"; then
+    asf_ok "factory.lock: core $3 locked (commit and content hash)"
+  else
+    rm -f "$1/.factory/factory.lock"
+    printf '%s\n' "$out" | sed 's/^/   /' >&2
+    asf_warn "the core pack at $2 $3 could not be locked: asf-init goes without factory.lock"
+    todo "publish the core pack at $2 $3 (README §5.6), then factory install --update in the control repo and merge the lock"
+  fi
 }
 
 # ---- main ----
@@ -1271,6 +1554,7 @@ main() {
   step_vm
   step_postgres
   step_github
+  step_oauth
   step_login
   step_extra_usage
   step_slack

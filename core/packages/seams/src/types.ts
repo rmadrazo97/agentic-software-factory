@@ -222,6 +222,12 @@ export interface Forge {
   /** Squash-merges only if the head is `expectHeadSha` (`head-mismatch` otherwise). */
   merge(r: Repo, n: number, expectHeadSha: string, title: string): Promise<{ sha: string }>;
   comment(r: Repo, n: number, body: string): Promise<void>;
+  /**
+   * v0.3 §3.3 (request V3-11): the bodies of the comments the App itself wrote on PR `n`, oldest
+   * first; never another author's (a person or another App), so a pasted stamp cannot stand for
+   * the factory's own comment. Used to find stamped comments before posting one again.
+   */
+  ownComments(r: Repo, n: number): Promise<string[]>;
   /** One `GET /user` with the person's token. Throws `ForgeError('bad-token')` on any failure. Never stores the token. */
   verifyUserSession(userToken: string): Promise<{ login: string; id: number }>;
   installation(r: Repo): Promise<{ permissions: Record<string, string>; ownerId: number; private: boolean }>;

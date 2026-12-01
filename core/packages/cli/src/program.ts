@@ -49,6 +49,8 @@ export const CLI_COMMAND_OF: Readonly<Record<ActionName, string>> = {
   getStepInput: 'brief',
   answer: 'answer',
   onboard: 'onboard',
+  // The takeover marker: `factory start` records it after its takeover check (the launcher).
+  takeover: 'start',
 };
 
 function parseKey(v: string): string {

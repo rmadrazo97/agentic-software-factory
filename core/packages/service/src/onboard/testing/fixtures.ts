@@ -129,6 +129,7 @@ export function run(over: Partial<Run> = {}): Run {
     questionTextId: null,
     answerTextId: null,
     controlPrNumber: null,
+    specsTextId: null,
     createdAt: new Date('2026-12-01T09:00:00Z'),
     ...over,
   };

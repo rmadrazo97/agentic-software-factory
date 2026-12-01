@@ -139,6 +139,23 @@ export const CI_WAIT_EXPIRY_DAYS = 14;
 export const ANSWER_WAIT_EXPIRY_DAYS = 14;
 /** v0.3 §3.1 step 6: a run waiting on the accept of a changed-criteria draft expires with that draft. */
 export const ACCEPT_WAIT_EXPIRY_DAYS = DRAFT_BRIEF_EXPIRY_DAYS;
+/**
+ * v0.3 §3.2 (request V3-14): how long a Program run's stored specs (`runs.specs_text_id`) live:
+ * every wait that can come between its `spec` step and the merge (a changed-criteria accept, CI,
+ * review), plus a day. Children are made from them on the merge; gone, `Programs.spawn` refuses.
+ */
+export const PROGRAM_SPECS_TEXT_DAYS = ACCEPT_WAIT_EXPIRY_DAYS + CI_WAIT_EXPIRY_DAYS + REVIEW_WAIT_EXPIRY_DAYS + 1;
+
+/**
+ * The takeover marker (v0.2 review M1 kept under OAuth; `takeover` action, `session.takeover`
+ * event): how long the `/session` brief read honours a passed takeover check (`factory start`
+ * asks for `TAKEOVER_MARKER_TTL_MS`), and the most the store records (`TAKEOVER_MARKER_MAX_MS`).
+ * Short: the session's agent reads the brief at its start; a later `factory start` records anew.
+ */
+export const TAKEOVER_MARKER_TTL_MS = 30 * 60 * 1000;
+export const TAKEOVER_MARKER_MAX_MS = 60 * 60 * 1000;
+/** Item and run states a takeover is recorded and honoured in (v0.2 §3.6: a failed or cancelled run). */
+export const TAKEOVER_STATES = ['failed', 'cancelled'] as const;
 
 /**
  * v0.3 §3.3 *(ours)*: a crashed run is requeued at most this many times (`runs.attempts`, 0 to 3).

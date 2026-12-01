@@ -35,6 +35,8 @@ interface RepoState {
   prs: Map<number, PrState>;
   reviews: Map<number, Review[]>;
   comments: Map<number, string[]>;
+  /** Comments by other authors (`addForeignComment`): never in `comments` or `ownComments`. */
+  foreignComments: Map<number, string[]>;
   checks: Map<string, Map<string, ForgeCheckStatus>>;
   statusDescriptions: Map<string, Map<string, string>>;
   branchAuthors: Map<string, number | null>;
@@ -113,6 +115,7 @@ export class FakeForge implements Forge {
       prs: new Map(),
       reviews: new Map(),
       comments: new Map(),
+      foreignComments: new Map(),
       checks: new Map(),
       statusDescriptions: new Map(),
       branchAuthors: new Map([['main', this.owner.id]]),
@@ -303,8 +306,22 @@ export class FakeForge implements Forge {
     this.pr(repo, n).mergeable = m;
   }
 
+  /** The App's own comments on PR `n` (every `comment` call), oldest first. */
   comments(repo: Repo, n: number): string[] {
     return [...(this.state(repo).comments.get(n) ?? [])];
+  }
+
+  /** A comment by someone else (a person pasting a stamp): `ownComments` never returns it. */
+  addForeignComment(repo: Repo, n: number, body: string): void {
+    this.pr(repo, n);
+    const s = this.state(repo);
+    s.foreignComments.set(n, [...(s.foreignComments.get(n) ?? []), body]);
+  }
+
+  /** Every comment on PR `n`, the App's and others', in no particular order (tests). */
+  allComments(repo: Repo, n: number): string[] {
+    const s = this.state(repo);
+    return [...(s.comments.get(n) ?? []), ...(s.foreignComments.get(n) ?? [])];
   }
 
   statusDescription(repo: Repo, sha: string, context: string): string | undefined {
@@ -511,6 +528,11 @@ export class FakeForge implements Forge {
     this.pr(r, n);
     const s = this.state(r);
     s.comments.set(n, [...(s.comments.get(n) ?? []), body]);
+  }
+
+  async ownComments(r: Repo, n: number): Promise<string[]> {
+    this.pr(r, n);
+    return this.comments(r, n);
   }
 
   async verifyUserSession(userToken: string): Promise<{ login: string; id: number }> {

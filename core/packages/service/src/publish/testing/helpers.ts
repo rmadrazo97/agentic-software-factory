@@ -242,6 +242,7 @@ export async function setup(i: {
     questionTextId: null,
     answerTextId: null,
     controlPrNumber: null,
+    specsTextId: null,
     createdAt: now,
   });
   let seq = 0;
