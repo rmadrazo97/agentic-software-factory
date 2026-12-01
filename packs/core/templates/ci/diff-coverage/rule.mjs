@@ -1,0 +1,317 @@
+// The diff-coverage rule (plan-v0.5 3.5, decision 44, invariant 46): the assumed rule, pending the
+// short design DC-1. Copy it to `.github/diff-coverage/rule.mjs`. Node 22, Node built-ins only.
+//
+//   node rule.mjs --repo <dir> --base <sha> --head <sha> --config <config.json> --diff-cover <bin>
+//
+// Red when a changed code file
+//   - has measurable changed lines and none of them was executed (`untested`),
+//   - is missing from the coverage report (`not-in-report`), or
+//   - gains a coverage-ignore comment (`ignore-comment`, code health's suppression rule).
+// Green when no changed file is code, or no changed code file breaks the rule. Anything the rule
+// cannot read (no merge base, no coverage file, a bad config, diff-cover failing or printing an
+// unknown shape) is red: the rule fails closed. diff-cover (pinned, Apache-2.0) measures the
+// changed lines; this file decides. Exit 0 green, 1 red, 2 bad arguments.
+//
+// Known limit: the tests that wrote the coverage file are the head's own code, so a green status
+// is evidence, not proof. The factory reads it only as one more reason not to merge alone.
+import { spawnSync } from 'node:child_process';
+import { appendFileSync, existsSync, mkdtempSync, readFileSync, realpathSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { isAbsolute, join, relative, resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { parseArgs } from 'node:util';
+
+/** Comments that take lines out of a coverage count, per tool. Matched on added lines only. */
+export const IGNORE_MARKERS =
+  /istanbul\s+ignore|c8\s+ignore|v8\s+ignore|node:coverage\s+(ignore|disable)|pragma:\s*no\s*(cover|branch)|:nocov:|#\s*nocov|LCOV_EXCL|@codeCoverageIgnore|ExcludeFromCodeCoverage|coverage:\s*ignore|coverage\s*\(\s*off\s*\)/i;
+
+const CONFIG_KEYS = ['version', 'coverage', 'code', 'exclude'];
+const GIT_ENV = { GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null', LANG: 'C.UTF-8' };
+
+/** A glob over `/`-separated repo paths: `**` any folders, `*` and `?` within one segment. */
+export function globToRegExp(glob) {
+  let re = '';
+  for (let i = 0; i < glob.length; i++) {
+    const c = glob[i];
+    if (c === '*' && glob[i + 1] === '*') {
+      if (glob[i + 2] === '/') {
+        re += '(?:.*/)?';
+        i += 2;
+      } else {
+        re += '.*';
+        i += 1;
+      }
+    } else if (c === '*') re += '[^/]*';
+    else if (c === '?') re += '[^/]';
+    else re += c.replace(/[.+^${}()|[\]\\]/g, '\\$&');
+  }
+  return new RegExp(`^${re}$`);
+}
+
+function isStringList(v) {
+  return Array.isArray(v) && v.every((s) => typeof s === 'string' && s.length > 0 && s.length <= 256);
+}
+
+/** The rule's config, `.github/diff-coverage/config.json`, read from the merge base. Strict. */
+export function parseConfig(text) {
+  let raw;
+  try {
+    raw = JSON.parse(text);
+  } catch {
+    return { ok: false, detail: 'not JSON' };
+  }
+  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return { ok: false, detail: 'not an object' };
+  if (!Object.keys(raw).every((k) => CONFIG_KEYS.includes(k))) return { ok: false, detail: 'unknown key' };
+  if (raw.version !== 1) return { ok: false, detail: 'version must be 1' };
+  const c = raw.coverage;
+  if (typeof c !== 'string' || c === '' || isAbsolute(c) || c.split('/').includes('..')) {
+    return { ok: false, detail: 'coverage must be a path inside the repo' };
+  }
+  if (!isStringList(raw.code) || raw.code.length === 0) return { ok: false, detail: 'code must list globs' };
+  if (raw.exclude !== undefined && !isStringList(raw.exclude)) return { ok: false, detail: 'exclude must list globs' };
+  return {
+    ok: true,
+    config: { coverage: c, code: raw.code.map(globToRegExp), exclude: (raw.exclude ?? []).map(globToRegExp) },
+  };
+}
+
+export function isCode(config, path) {
+  return config.code.some((r) => r.test(path)) && !config.exclude.some((r) => r.test(path));
+}
+
+/** Repo-relative paths a coverage file names (lcov `SF:`, or Cobertura XML `filename` under `source`). */
+export function coveredPaths(text, repoDir) {
+  const toRel = (p) => {
+    const clean = p.trim().replaceAll('\\', '/');
+    if (!isAbsolute(clean)) return clean.replace(/^(\.\/)+/, '');
+    const rel = relative(repoDir, clean).replaceAll('\\', '/');
+    return rel.startsWith('..') ? null : rel;
+  };
+  const out = new Set();
+  if (/^\s*</.test(text)) {
+    const unescape = (s) =>
+      s.replaceAll('&lt;', '<').replaceAll('&gt;', '>').replaceAll('&quot;', '"').replaceAll('&apos;', "'").replaceAll('&amp;', '&');
+    const sources = [...text.matchAll(/<source>([^<]*)<\/source>/g)].map((m) => unescape(m[1]).trim());
+    const names = [...text.matchAll(/\sfilename="([^"]*)"/g)].map((m) => unescape(m[1]));
+    if (names.length === 0 && !/<coverage[\s>]/.test(text)) return null;
+    for (const name of names) {
+      const roots = isAbsolute(name) || sources.length === 0 ? [''] : sources;
+      for (const root of roots) {
+        const rel = toRel(root === '' ? name : `${root.replace(/\/+$/, '')}/${name}`);
+        if (rel !== null) out.add(rel);
+      }
+    }
+    return out;
+  }
+  const lines = text.split('\n');
+  if (!lines.some((l) => l.startsWith('SF:') || l.startsWith('TN:') || l === 'end_of_record')) return null;
+  for (const l of lines) {
+    if (!l.startsWith('SF:')) continue;
+    const rel = toRel(l.slice(3));
+    if (rel !== null) out.add(rel);
+  }
+  return out;
+}
+
+function isIntList(v) {
+  return Array.isArray(v) && v.every((n) => Number.isSafeInteger(n) && n > 0);
+}
+
+/** diff-cover's JSON report (11.x): per changed file, the measured lines executed and not. Strict. */
+export function parseDiffCoverReport(text) {
+  let raw;
+  try {
+    raw = JSON.parse(text);
+  } catch {
+    return null;
+  }
+  if (typeof raw !== 'object' || raw === null || typeof raw.src_stats !== 'object' || raw.src_stats === null) {
+    return null;
+  }
+  const stats = new Map();
+  for (const [path, s] of Object.entries(raw.src_stats)) {
+    if (typeof s !== 'object' || s === null || !isIntList(s.violation_lines) || !isIntList(s.covered_lines)) {
+      return null;
+    }
+    stats.set(path, { missed: s.violation_lines.length, run: s.covered_lines.length });
+  }
+  return stats;
+}
+
+function run(bin, args, cwd, env = {}) {
+  const r = spawnSync(bin, args, {
+    cwd,
+    encoding: 'utf8',
+    maxBuffer: 256 * 1024 * 1024,
+    env: { PATH: process.env.PATH ?? '/usr/bin:/bin', HOME: process.env.HOME ?? tmpdir(), ...env },
+  });
+  return { ok: r.status === 0 && r.error === undefined, stdout: r.stdout ?? '', status: r.status };
+}
+
+function git(repo, ...args) {
+  const r = run('git', args, repo, GIT_ENV);
+  return r.ok ? r.stdout : null;
+}
+
+function commit(repo, ref) {
+  const out = git(repo, 'rev-parse', '--verify', '--quiet', `${ref}^{commit}`);
+  return out === null ? null : out.trim();
+}
+
+/** Added lines of one file between two commits that hold a coverage-ignore comment. */
+function addedIgnoreLines(repo, base, head, path) {
+  const out = git(repo, 'diff', '-U0', '--no-color', '--no-ext-diff', '-M', base, head, '--', `:(literal)${path}`);
+  if (out === null) return null;
+  return out.split('\n').filter((l) => l.startsWith('+') && !l.startsWith('+++') && IGNORE_MARKERS.test(l)).length;
+}
+
+/**
+ * Applies the rule. `diffCover` is the pinned binary; it runs only when a changed file is code.
+ * Never throws for a repo, report or tool problem: that is a red result.
+ */
+export function evaluate(o) {
+  const red = (code, detail, path) => ({ verdict: 'red', files: [], failures: [{ code, detail, path }] });
+  const parsed = parseConfig(o.configText);
+  if (!parsed.ok) return red('bad-config', parsed.detail);
+  const { config } = parsed;
+  const base = commit(o.repo, o.base);
+  const head = commit(o.repo, o.head);
+  if (base === null || head === null) return red('no-base', 'base or head not found');
+  const mbOut = git(o.repo, 'merge-base', base, head);
+  if (mbOut === null) return red('no-base', 'no merge base');
+  const mb = mbOut.trim();
+
+  const changedOut = git(o.repo, 'diff', '--name-only', '-z', '-M', '--diff-filter=ACMRT', mb, head);
+  if (changedOut === null) return red('git', 'the changed files could not be listed');
+  const code = changedOut
+    .split('\0')
+    .filter((p) => p !== '' && isCode(config, p))
+    .sort();
+  if (code.length === 0) return { verdict: 'green', files: [], failures: [], note: 'no changed file is code' };
+
+  const failures = [];
+  for (const path of code) {
+    const n = addedIgnoreLines(o.repo, mb, head, path);
+    if (n === null) failures.push({ code: 'git', detail: 'the diff could not be read', path });
+    else if (n > 0) failures.push({ code: 'ignore-comment', detail: `${n} added`, path });
+  }
+
+  const checkedOut = git(o.repo, 'rev-parse', 'HEAD');
+  if (checkedOut === null || checkedOut.trim() !== head) {
+    return { verdict: 'red', files: code, failures: [...failures, { code: 'head-not-checked-out', detail: head }] };
+  }
+  const coverageFile = join(o.repo, config.coverage);
+  if (!existsSync(coverageFile)) {
+    return { verdict: 'red', files: code, failures: [...failures, { code: 'no-coverage-file', detail: config.coverage }] };
+  }
+  const listed = coveredPaths(readFileSync(coverageFile, 'utf8'), realpathSync(o.repo));
+  if (listed === null) {
+    return {
+      verdict: 'red',
+      files: code,
+      failures: [...failures, { code: 'coverage-unparsable', detail: config.coverage }],
+    };
+  }
+
+  const work = mkdtempSync(join(o.workDir ?? tmpdir(), 'diff-coverage-'));
+  try {
+    const reportFile = join(work, 'report.json');
+    const dc = run(
+      o.diffCover,
+      [
+        config.coverage,
+        '--compare-branch',
+        mb,
+        '--format',
+        `json:${reportFile}`,
+        '--ignore-staged',
+        '--ignore-unstaged',
+        '--quiet',
+      ],
+      o.repo,
+      GIT_ENV,
+    );
+    const stats = dc.ok && existsSync(reportFile) ? parseDiffCoverReport(readFileSync(reportFile, 'utf8')) : null;
+    if (!dc.ok) failures.push({ code: 'diff-cover-failed', detail: `exit ${dc.status}` });
+    else if (stats === null) failures.push({ code: 'report-unparsable', detail: 'diff-cover JSON' });
+    for (const path of code) {
+      if (!listed.has(path)) {
+        failures.push({ code: 'not-in-report', detail: config.coverage, path });
+        continue;
+      }
+      const s = stats?.get(path);
+      if (s && s.missed > 0 && s.run === 0) failures.push({ code: 'untested', detail: `${s.missed} lines, none run`, path });
+    }
+  } finally {
+    rmSync(work, { recursive: true, force: true });
+  }
+  return { verdict: failures.length === 0 ? 'green' : 'red', files: code, failures };
+}
+
+/** The job summary. Paths are the repo's own file names; nothing from a tool's output is printed. */
+export function renderSummary(r) {
+  const lines = [`## diff-coverage: ${r.verdict === 'green' ? 'pass' : 'fail'}`, ''];
+  if (r.note) lines.push(`${r.note}.`, '');
+  if (r.files.length > 0) lines.push(`Changed code files: ${r.files.length}.`, '');
+  if (r.failures.length > 0) {
+    lines.push('**Fails:**');
+    for (const f of r.failures) lines.push(`- ${f.code}${f.path ? ` · \`${f.path}\`` : ''}: ${f.detail}`);
+  }
+  return lines.join('\n');
+}
+
+export function main(argv, io) {
+  let values;
+  try {
+    ({ values } = parseArgs({
+      args: [...argv],
+      options: {
+        repo: { type: 'string' },
+        base: { type: 'string' },
+        head: { type: 'string' },
+        config: { type: 'string' },
+        'diff-cover': { type: 'string' },
+      },
+      strict: true,
+      allowPositionals: false,
+    }));
+  } catch {
+    io.stderr('usage: rule --base <sha> --head <sha> --config <file> --diff-cover <bin> [--repo <dir>]\n');
+    return 2;
+  }
+  if (!values.base || !values.head || !values.config || !values['diff-cover']) {
+    io.stderr('rule: --base, --head, --config and --diff-cover are required\n');
+    return 2;
+  }
+  let configText;
+  try {
+    configText = readFileSync(values.config, 'utf8');
+  } catch {
+    configText = '';
+  }
+  const r = evaluate({
+    repo: resolve(values.repo ?? '.'),
+    base: values.base,
+    head: values.head,
+    configText,
+    diffCover: values['diff-cover'],
+  });
+  const text = renderSummary(r);
+  io.stdout(`${text}\n`);
+  const summaryFile = io.env.GITHUB_STEP_SUMMARY;
+  if (summaryFile) appendFileSync(summaryFile, `${text}\n`);
+  return r.verdict === 'green' ? 0 : 1;
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  try {
+    process.exitCode = main(process.argv.slice(2), {
+      stdout: (s) => process.stdout.write(s),
+      stderr: (s) => process.stderr.write(s),
+      env: process.env,
+    });
+  } catch {
+    process.stderr.write('rule: internal error\n');
+    process.exitCode = 1;
+  }
+}

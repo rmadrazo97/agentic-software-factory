@@ -4,12 +4,12 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { OnboardingRender, OnboardReport } from '@asf/api';
-import { onboardingReportPath } from '@asf/api';
+import { findHiddenText, onboardingReportPath } from '@asf/api';
 import { describe, expect, it } from 'vitest';
 import { parse } from 'yaml';
 import { spec, validateFactory } from '../loader.js';
 import { V01_FIXTURE_DIR } from '../testing/tree-files.js';
-import { codeSpan, renderOnboarding } from './render.js';
+import { codeSpan, renderOnboarding, SERVICE_GAP_LINES } from './render.js';
 
 const FACTORY = readFileSync(join(V01_FIXTURE_DIR, '.factory/factory.yaml'));
 const POLICY = readFileSync(join(V01_FIXTURE_DIR, '.factory/policies/local.yaml'));
@@ -211,5 +211,81 @@ describe('renderOnboarding refuses', () => {
   it('a result that would not validate (a ceiling the new app cannot meet is not invented)', () => {
     const noPolicyEntry = Buffer.from(POLICY.toString().replace('apps: { my-app: { triggers: [request] } }', ''));
     expect(refusedRules({ localPolicy: noPolicyEntry })).toContain('guardrail.app-ungated');
+  });
+});
+
+// V5-8/V5-2 (plan-v0.5 3.4 step 4): the gate gaps the service computed are fixed lines beside the
+// step's gaps; they never come from the step's report. No rendered Policy gains `autoMerge.apps`.
+describe('renderOnboarding v0.5: service-computed gaps and the auto-merge tier', () => {
+  const gapsOf = (md: string) => md.slice(md.indexOf('## Gaps'), md.indexOf('## AGENTS.md files'));
+
+  it('renders each service gap as its fixed line, once, in the codes order, beside the step gaps', () => {
+    const md = rendered({
+      serviceGaps: ['diff-coverage-missing', 'code-health-job-missing', 'diff-coverage-missing'],
+    })[onboardingReportPath('shop')] as string;
+    expect(gapsOf(md)).toBe(
+      [
+        '## Gaps',
+        '',
+        'Checked by the factory service:',
+        '',
+        `- ${SERVICE_GAP_LINES['code-health-job-missing']}`,
+        `- ${SERVICE_GAP_LINES['diff-coverage-missing']}`,
+        '',
+        'Reported by the onboarding step:',
+        '',
+        '- `No lint script`',
+        '',
+        '',
+      ].join('\n'),
+    );
+  });
+
+  it('an empty list says none found; the step gaps stay code spans', () => {
+    const md = rendered({ serviceGaps: [], report: { ...REPORT, gaps: [] } })[onboardingReportPath('shop')] as string;
+    expect(gapsOf(md)).toContain('Checked by the factory service:\n\nNone found.\n');
+    expect(gapsOf(md)).toContain('Reported by the onboarding step:\n\nNone reported.\n');
+  });
+
+  it('a step gap that names a gate code stays the step text, never a service line', () => {
+    const md = rendered({
+      serviceGaps: [],
+      report: { ...REPORT, gaps: ['code-health-job-missing'] },
+    })[onboardingReportPath('shop')] as string;
+    expect(md).toContain('- `code-health-job-missing`');
+    for (const line of Object.values(SERVICE_GAP_LINES)) expect(md).not.toContain(line);
+  });
+
+  it('every fixed line is one plain line with no hidden text', () => {
+    for (const line of Object.values(SERVICE_GAP_LINES)) {
+      expect(line).not.toContain('\n');
+      expect(findHiddenText(line)).toEqual([]);
+    }
+  });
+
+  it('refuses an unknown gap code', () => {
+    expect(refusedRules({ serviceGaps: ['no-such-gap' as never] })).toEqual(['onboard.input-invalid']);
+  });
+
+  const withAutoMerge = (apps: string) =>
+    Buffer.from(
+      POLICY.toString().replace(
+        'mergeTiers: { approveMerge:',
+        `mergeTiers: { autoMerge: { ${apps}paths: [docs/**], maxLines: 40 }, approveMerge:`,
+      ),
+    );
+
+  it('leaves the owner auto-merge tier as it was, never adding the new app to autoMerge.apps', () => {
+    for (const apps of ['', 'apps: [my-app], ']) {
+      const localPolicy = withAutoMerge(apps);
+      const files = rendered({ localPolicy });
+      const before = parse(localPolicy.toString()) as { spec: { mergeTiers: unknown } };
+      const after = parse(files['.factory/policies/local.yaml'] as string) as { spec: { mergeTiers: unknown } };
+      expect(after.spec.mergeTiers).toEqual(before.spec.mergeTiers);
+    }
+  });
+
+  it('refuses a policy that already lists the new app in autoMerge.apps', () => {
+    expect(refusedRules({ localPolicy: withAutoMerge('apps: [my-app, shop], ') })).toEqual(['onboard.auto-merge-app']);
   });
 });
