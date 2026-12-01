@@ -249,7 +249,7 @@ svg_css = svg_css or hero_css
 # ---- every Markdown file in the repo, embedded once as gzip+base64 JSON {path: text}
 md_files, md_text = [], {}
 for root, dirs, names in os.walk(REPO):
-    dirs[:] = sorted(d for d in dirs if d not in (".git", "node_modules"))
+    dirs[:] = sorted(d for d in dirs if d not in (".git", "node_modules", ".claude", "dist", "coverage"))
     for n in sorted(names):
         if not n.endswith(".md"):
             continue
