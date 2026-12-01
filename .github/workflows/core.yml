@@ -188,8 +188,8 @@ jobs:
       - name: Setup --no-github, twice
         if: hashFiles('core/scripts/poc-setup.sh') != ''
         run: |
-          sudo -E bash scripts/poc-setup.sh --no-github --no-slack
-          sudo -E bash scripts/poc-setup.sh --no-github --no-slack
+          sudo -E env "PATH=$PATH" bash scripts/poc-setup.sh --no-github --no-slack
+          sudo -E env "PATH=$PATH" bash scripts/poc-setup.sh --no-github --no-slack
 
   # v0.6 (plan-v0.6 §3.3 "Validation", V6-5; request V6-5 3): the pinned Envoy, by checksum. As root
   # with nftables and util-linux, `@asf/proxy`'s tests run `envoy --mode validate` on the rendered

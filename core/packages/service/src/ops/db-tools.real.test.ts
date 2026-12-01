@@ -13,9 +13,15 @@ import { runRestoreCheck } from './restore.js';
 import { FakeOpsStore, silentLog } from './testing/fake-ops-store.js';
 
 const URL_ = process.env.DATABASE_URL;
-const haveBins = ['psql', 'pg_dump', 'pg_restore', 'age', 'age-keygen'].every(
-  (b) => spawnSync('sh', ['-c', `command -v ${b}`]).status === 0,
-);
+// Resolve each tool to the absolute path the shell finds: on some runners Node's own PATH lookup
+// misses a binary that `command -v` sees, which failed this suite as `spawnSync age-keygen ENOENT`.
+function which(b: string): string | null {
+  const r = spawnSync('sh', ['-c', `command -v ${b}`], { encoding: 'utf8' });
+  const p = r.status === 0 ? r.stdout.trim() : '';
+  return p.startsWith('/') ? p : null;
+}
+const AGE_KEYGEN = which('age-keygen');
+const haveBins = ['psql', 'pg_dump', 'pg_restore', 'age'].every((b) => which(b) !== null) && AGE_KEYGEN !== null;
 const DB = `asf_ops_tools_${process.pid}`;
 const SCRATCH = `asf_ops_scratch_${process.pid}`;
 const CANARY = 'CANARY-ROW-5512-clear-text';
@@ -29,8 +35,8 @@ function psql(sql: string, db?: string): string {
 }
 
 function keypair(): { identity: string; recipient: string } {
-  const identity = execFileSync('age-keygen', [], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
-  const recipient = execFileSync('age-keygen', ['-y'], { input: identity, encoding: 'utf8' }).trim();
+  const identity = execFileSync(AGE_KEYGEN as string, [], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
+  const recipient = execFileSync(AGE_KEYGEN as string, ['-y'], { input: identity, encoding: 'utf8' }).trim();
   return { identity, recipient };
 }
 
