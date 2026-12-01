@@ -92,14 +92,22 @@ export const CI_WAIT_EXPIRY_DAYS = 14;
 
 /** Item states that are not terminal ("open" in `status` with no key). */
 export const OPEN_ITEM_STATES: readonly ItemState[] = ['created', 'triaged', 'queued', 'running', 'in_review'];
+/**
+ * Item states with no live work: nothing runs, nothing is served on the MCP door, the item is not
+ * "open". `failed` and `cancelled` can still be retried (`ITEM_TRANSITIONS`), so "terminal" here
+ * means "ended", not "final"; only `merged` is final.
+ */
 export const TERMINAL_ITEM_STATES: readonly ItemState[] = ['merged', 'failed', 'cancelled'];
 /** A run in one of these states blocks `factory start` and a second run on the item. */
 export const ACTIVE_RUN_STATES: readonly RunState[] = ['queued', 'running', 'waiting'];
 export const TERMINAL_RUN_STATES: readonly RunState[] = ['done', 'failed', 'cancelled'];
 
 /**
- * Allowed item moves (§12). `failed → queued` is `retry`. `in_review → running` is a fix step
- * after "changes requested". `merged` and `cancelled` are terminal.
+ * Allowed item moves (§12; v0.2 §3.5). `failed → queued` and `cancelled → queued` are `retry`
+ * (v0.2: a killed run or a closed pull request can be handed back). The table allows the move;
+ * the store and the service also require an accepted brief and an earlier run, so a declined or
+ * expired draft (`triaged → cancelled`) stays where it is (`ApiError` rule `no-accepted-brief`).
+ * `in_review → running` is a fix step after "changes requested". Only `merged` is final.
  */
 export const ITEM_TRANSITIONS: Readonly<Record<ItemState, readonly ItemState[]>> = {
   created: ['triaged', 'failed', 'cancelled'],
@@ -109,7 +117,7 @@ export const ITEM_TRANSITIONS: Readonly<Record<ItemState, readonly ItemState[]>>
   in_review: ['running', 'merged', 'failed', 'cancelled'],
   merged: [],
   failed: ['queued'],
-  cancelled: [],
+  cancelled: ['queued'],
 };
 
 /**
@@ -124,6 +132,20 @@ export const RUN_TRANSITIONS: Readonly<Record<RunState, readonly RunState[]>> = 
   failed: [],
   cancelled: [],
 };
+
+/**
+ * Why a hand-over (`accept` or `retry` starting a run from the requester's open `session/<key>`
+ * pull request head, v0.2 §3.5) was refused. Nothing is created on a refusal. `forbidden-path`:
+ * the session diff touches a path of v0.1 §7 step 4 (invariant 9); `hidden-text`: it adds hidden
+ * text to an instruction or skill file (§7 step 5); `unreadable`: the pull request, its head or its
+ * diff could not be read (invariant 16: no run from a guessed base).
+ */
+export const HANDOVER_CHECKS = ['forbidden-path', 'hidden-text', 'unreadable'] as const;
+export type HandoverCheck = (typeof HANDOVER_CHECKS)[number];
+
+/** Where a run's `app_commit` came from (v0.2 §3.5): the default branch head, or a session head. */
+export const RUN_START_FROM = ['base', 'session-head'] as const;
+export type RunStartFrom = (typeof RUN_START_FROM)[number];
 
 export function canMoveItem(from: ItemState, to: ItemState): boolean {
   return ITEM_TRANSITIONS[from].includes(to);

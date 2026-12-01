@@ -5,7 +5,7 @@ import { harnessContract } from '../contract/harness.js';
 import { listLocalProcesses } from '../contract/processes.js';
 import { STEP_DIRS } from '../layout.js';
 import { readTar, tarFromFiles } from '../tar.js';
-import { FAKE_CLAUDE_EDIT_FILE } from './fake-claude.js';
+import { editBehaviour, FAKE_CLAUDE_AGENTS_MD, FAKE_CLAUDE_EDIT_FILE } from './fake-claude.js';
 import { FakeHarness } from './harness.js';
 import { FakeSandbox } from './sandbox.js';
 
@@ -59,6 +59,30 @@ describe('fake-claude behaviours through FakeSandbox', () => {
     expect(hs.parseResult(res.stdout)).toMatchObject({ ok: true, turns: 3 });
     const files = await readTar(await sb.getFiles(h, { kind: 'worktree', srcRel: STEP_DIRS.worktree }));
     expect(files.map((f) => f.path)).toContain(FAKE_CLAUDE_EDIT_FILE);
+    await sb.destroy(h);
+  });
+  it('v0.2 edit:<path>: build appends to that path, parent folders created', async () => {
+    const { h, res } = await runStep('build', { behaviour: editBehaviour('docs/x.md') });
+    expect(hs.parseResult(res.stdout)).toMatchObject({ ok: true });
+    const files = await readTar(await sb.getFiles(h, { kind: 'worktree', srcRel: STEP_DIRS.worktree }));
+    const paths = files.map((f) => f.path);
+    expect(paths).toContain('docs/x.md');
+    expect(paths).not.toContain(FAKE_CLAUDE_EDIT_FILE);
+    await sb.destroy(h);
+  });
+  it('v0.2 write-agents-md: build writes AGENTS.md as well as its edit', async () => {
+    const { h } = await runStep('build', { behaviour: 'write-agents-md' });
+    const files = await readTar(await sb.getFiles(h, { kind: 'worktree', srcRel: STEP_DIRS.worktree }));
+    const agents = files.find((f) => f.path === 'AGENTS.md');
+    expect(agents && 'content' in agents ? agents.content.toString() : null).toBe(FAKE_CLAUDE_AGENTS_MD);
+    expect(files.map((f) => f.path)).toContain(FAKE_CLAUDE_EDIT_FILE);
+    await sb.destroy(h);
+  });
+  it('v0.2 edit:<path> never writes outside the worktree', async () => {
+    for (const bad of ['', '/etc/x', '../x', 'a/../../x', 'a//b', 'a\\b']) expect(() => editBehaviour(bad)).toThrow();
+    const { h, res } = await runStep('build', { behaviour: 'edit:../escape.md' });
+    expect(res.exitCode).toBe(2);
+    expect(hs.parseResult(res.stdout).ok).toBe(false);
     await sb.destroy(h);
   });
   it('triage drafts a brief from stdin', async () => {

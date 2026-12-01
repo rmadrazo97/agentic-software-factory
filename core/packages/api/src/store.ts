@@ -13,7 +13,7 @@
 import type { Actor, LogEntryInput, RunLogEntry } from './events.js';
 import type { Repo } from './ids.js';
 import type { AppCheck, Brief, FactoryState, NewRun, Run, RunStep, StepEnd, WorkItem } from './records.js';
-import type { ItemState, Lane, RunReason, RunState, RunTextKind, Tier, WaitKind } from './states.js';
+import type { ItemState, Lane, RunReason, RunStartFrom, RunState, RunTextKind, Tier, WaitKind } from './states.js';
 import type { DraftBrief, StepKind } from './steps.js';
 
 /** Thrown when an expected state, version or lock does not hold. Nothing was written. */
@@ -63,6 +63,17 @@ export interface RunMove {
   item?: { from: ItemState | readonly ItemState[]; to: ItemState };
 }
 
+/**
+ * v0.2 §3.5: where a new run starts, recorded on its `run.created` row. `startFrom` defaults to
+ * `base` and `sessionPr` to null (v0.1 behaviour); `session-head` requires `sessionPr`, and the run's
+ * `appCommit` is then that pull request's head. The store refuses `session-head` without a pull
+ * request number and `base` with one (`StoreInputError`).
+ */
+export interface RunStart {
+  startFrom?: RunStartFrom;
+  sessionPr?: number | null;
+}
+
 /** Non-state run fields the service fills in as the run goes. */
 export type RunPatch = Partial<
   Pick<Run, 'harnessVersion' | 'appCommit' | 'branch' | 'headSha' | 'prNumber' | 'turns' | 'wallMs'>
@@ -109,23 +120,32 @@ export interface StoreQueries {
    * Accept: the brief must be the latest `draft`, at `version`, with `sha256`, unexpired. Marks it
    * `accepted`, creates the run (`queued`), moves the item `triaged → queued`, logs
    * `brief.accepted`, `run.created` and both transitions. One transaction. At most one accepted
-   * brief per item.
+   * brief per item. v0.2: `run.created` carries `startFrom` and `sessionPr` (see `RunStart`).
    */
-  acceptBrief(i: {
-    briefId: string;
-    version: number;
-    sha256: string;
-    acceptedBy: number;
-    at: Date;
-    run: Omit<NewRun, 'briefId' | 'trigger'>;
-    actor: Actor;
-  }): Promise<{ brief: Brief; run: Run }>;
+  acceptBrief(
+    i: {
+      briefId: string;
+      version: number;
+      sha256: string;
+      acceptedBy: number;
+      at: Date;
+      run: Omit<NewRun, 'briefId' | 'trigger'>;
+      actor: Actor;
+    } & RunStart,
+  ): Promise<{ brief: Brief; run: Run }>;
   /** Drafts past `expires_at` whose item is still `triaged`. */
   listExpiredDrafts(now: Date): Promise<Brief[]>;
 
   // ---- runs ----
-  /** `retry`: a new queued run from the item's accepted brief; item `failed → queued`. Logs `run.created`. */
-  createRetryRun(i: { workItemId: string; run: Omit<NewRun, 'briefId' | 'trigger'>; actor: Actor }): Promise<Run>;
+  /**
+   * `retry`: a new queued run from the item's accepted brief; item `failed → queued`, or (v0.2)
+   * `cancelled → queued`. Refused (`StoreConflictError` 'state', nothing written) unless the item
+   * has an accepted brief and at least one earlier run, so a declined or expired draft stays
+   * `cancelled`. Logs `run.created` with `startFrom` and `sessionPr` (see `RunStart`).
+   */
+  createRetryRun(
+    i: { workItemId: string; run: Omit<NewRun, 'briefId' | 'trigger'>; actor: Actor } & RunStart,
+  ): Promise<Run>;
   getRun(id: string): Promise<Run | null>;
   /** The item's run in `queued`, `running` or `waiting`, if any (at most one). */
   getActiveRun(workItemId: string): Promise<Run | null>;
@@ -166,12 +186,19 @@ export interface StoreQueries {
   failInterrupted(actor: Actor): Promise<Run[]>;
 
   // ---- steps ----
-  /** Starts a step (`running`), seq = next for the item; logs `step.started`. `runId` null for triage. */
+  /**
+   * Starts a step (`running`), seq = next for the item; logs `step.started`. `runId` null for
+   * triage and (v0.2 §3.3) for a session review's `verify` step, which must then name the head it
+   * reviews in `commitSha` (stored as the step's `commit_sha`). The database refuses a run-less
+   * step of any other kind, and a run-less `verify` step without a head.
+   */
   startStep(i: {
     runId: string | null;
     workItemId: string;
     kind: StepKind;
     mcpTokenHash: string | null;
+    /** v0.2: the reviewed head of a run-less `verify` step; omit otherwise. */
+    commitSha?: string;
     actor: Actor;
   }): Promise<RunStep>;
   /**
@@ -191,6 +218,16 @@ export interface StoreQueries {
   getRunningStep(): Promise<RunStep | null>;
   /** A `running` step whose token hash equals `hash` (MCP run tokens work only while running). */
   findRunningStepByTokenHash(hash: string): Promise<RunStep | null>;
+  /**
+   * v0.2 §3.3: the run-less `verify` steps (session review attempts) of an item on one head, any
+   * state, oldest first. Two of them is the per-head attempt bound.
+   */
+  listSessionVerifySteps(workItemId: string, commitSha: string): Promise<RunStep[]>;
+  /**
+   * v0.2 §3.3: run-less `verify` steps started at or after `since`, any state. The daily run cap
+   * counts them with `countRunsStartedSince` (each attempt costs one run).
+   */
+  countSessionVerifyStepsSince(since: Date): Promise<number>;
 
   // ---- text ----
   /** Stores masked text; returns its id. */

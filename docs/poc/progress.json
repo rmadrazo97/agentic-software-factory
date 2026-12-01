@@ -54,55 +54,55 @@
       "id": "V2-0",
       "name": "Contracts",
       "wave": "A",
-      "status": "in-progress"
+      "status": "done"
     },
     {
       "id": "V2-1",
       "name": "Store",
       "wave": "B",
-      "status": "todo"
+      "status": "in-progress"
     },
     {
       "id": "V2-2",
       "name": "Spec",
       "wave": "B",
-      "status": "todo"
+      "status": "in-progress"
     },
     {
       "id": "V2-3",
       "name": "Launcher takeover",
       "wave": "B",
-      "status": "todo"
+      "status": "in-progress"
     },
     {
       "id": "V2-4",
       "name": "Session lane",
       "wave": "B",
-      "status": "todo"
+      "status": "in-progress"
     },
     {
       "id": "V2-5",
       "name": "Review",
       "wave": "B",
-      "status": "todo"
+      "status": "in-progress"
     },
     {
       "id": "V2-6",
       "name": "Intake",
       "wave": "B",
-      "status": "todo"
+      "status": "in-progress"
     },
     {
       "id": "V2-7",
       "name": "Runs",
       "wave": "B",
-      "status": "todo"
+      "status": "in-progress"
     },
     {
       "id": "V2-8",
       "name": "Doors and pack",
       "wave": "B",
-      "status": "todo"
+      "status": "in-progress"
     },
     {
       "id": "V2-9",

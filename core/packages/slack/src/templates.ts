@@ -256,6 +256,14 @@ export function needsYouRow(r: NeedsYouRow): string {
         'no pull request',
         link(r.branchUrl, maskLine(r.branch, NAME_MAX)),
       ]);
+    // v0.2 (V2-0 placeholder so the workspace compiles; V2-8 owns the template and the notifier skip).
+    case 'session-review':
+      return join([
+        `Session review ${r.key} ${field(r.app)}`,
+        `brief ${r.reviewBrief.verdict}`,
+        title(r.title),
+        prLink(r.prUrl, r.prNumber),
+      ]);
   }
 }
 
@@ -319,6 +327,9 @@ export function rowCleared(r: NeedsYouRow): string {
       return `Cleared: session PR #${r.prNumber} on ${field(r.app)}.`;
     case 'session-branch':
       return `Cleared: session branch on ${field(r.app)}.`;
+    // v0.2 (V2-0 placeholder; V2-8 owns it).
+    case 'session-review':
+      return `Cleared: session review of PR #${r.prNumber} on ${field(r.app)}.`;
   }
 }
 

@@ -7,6 +7,9 @@
 // - A pattern with a `/` is anchored at the repo root; `**` matches zero or more segments;
 //   a pattern matching a leading directory covers everything under it (`secrets/**`, `secrets`).
 // - `*` matches within one segment, `?` one character; everything else is literal. Case-sensitive.
+//   (Exception: `takeoverClass` below matches folded paths, because the owner's disk may not be.)
+
+import { BIDI_CODE_POINTS, INVISIBLE_CODE_POINTS } from './hidden-text.js';
 
 /** Refuses empty, absolute, `.`/`..` and backslash paths; returns segments or null. */
 export function pathSegments(path: string): string[] | null {
@@ -216,6 +219,148 @@ export function isHiddenTextScope(path: string): boolean {
   return matchAny(NEVER_AUTO_MERGE_PATHS.instruction, path) || matchAny(NEVER_AUTO_MERGE_PATHS.skill, path);
 }
 
+// ---- takeover check (v0.2 §3.6, invariant 18) ----
+
+/** What a changed path of a run branch is, for the launcher's takeover check. */
+export type TakeoverClass = NeverAutoMergeClass | 'always-human' | ForbiddenClass;
+/** A hit's class: a path class, or `fold-collision` (two changed paths that fold to one name). */
+export type TakeoverHitClass = TakeoverClass | 'fold-collision';
+
+/** git's mode of a gitlink (a submodule commit) in `git diff --raw`. */
+export const GITLINK_MODE = '160000';
+
+function inCodePointRanges(cp: number, ranges: readonly (readonly [number, number])[]): boolean {
+  for (const [a, b] of ranges) if (cp >= a && cp <= b) return true;
+  return false;
+}
+
+/**
+ * True when `path` holds a code point that does not show as itself: bidirectional controls,
+ * invisible and zero-width characters (`hidden-text.ts`), any other default-ignorable code
+ * point except U+FE0F (emoji presentation), and C0/C1 controls. Such a name can pass for another file on screen or on disk.
+ */
+export function hasHiddenPathCodePoint(path: string): boolean {
+  for (const ch of path) {
+    const cp = ch.codePointAt(0) as number;
+    if (cp < 0x20 || (cp >= 0x7f && cp <= 0x9f)) return true;
+    if (inCodePointRanges(cp, BIDI_CODE_POINTS) || inCodePointRanges(cp, INVISIBLE_CODE_POINTS)) return true;
+    // U+FE0F (emoji presentation) is allowed, as in `findHiddenText`.
+    if (cp !== 0xfe0f && /\p{Default_Ignorable_Code_Point}/u.test(ch)) return true;
+  }
+  return false;
+}
+
+/**
+ * The folded forms of a path the takeover check matches: NFC then lower case (macOS file systems
+ * ignore case and normalisation, so `.Claude/settings.json` and `agents.md` load as the real
+ * names), and NFKC then lower case (compatibility forms such as fullwidth letters; wider than
+ * any one file system, which is the safe direction). Null for a path git never emits (empty,
+ * absolute, an empty, `.` or `..` segment): the caller treats it as a hit.
+ */
+export function takeoverFoldedPaths(path: string): string[] | null {
+  if (path.length === 0 || path.startsWith('/') || path.endsWith('/')) return null;
+  const out = new Set<string>();
+  for (const form of ['NFC', 'NFKC'] as const) {
+    const folded = path.normalize(form).toLowerCase();
+    const segs = folded.split('/');
+    if (segs.some((s) => s === '' || s === '.' || s === '..')) return null;
+    out.add(folded);
+  }
+  return [...out];
+}
+
+/** `matchGlob`'s semantics over an already folded path (split on `/` only; `\` is a name byte). */
+function matchFoldedGlob(pattern: string, foldedPath: string): boolean {
+  let pat = pattern.toLowerCase();
+  if (pat.startsWith('./')) pat = pat.slice(2);
+  if (pat.startsWith('/')) pat = pat.slice(1);
+  if (pat.endsWith('/')) pat = pat.slice(0, -1);
+  if (pat.length === 0) return false;
+  const segs = foldedPath.split('/');
+  if (!pat.includes('/')) return segs.some((s) => segmentRegex(pat).test(s));
+  return matchFrom(pat.split('/'), 0, segs, 0);
+}
+
+function matchAnyFoldedGlob(patterns: readonly string[], foldedPaths: readonly string[]): boolean {
+  return patterns.some((p) => foldedPaths.some((f) => matchFoldedGlob(p, f)));
+}
+
+/**
+ * The takeover class of one changed path (v0.2 §3.6 step 3), or null when it is ordinary. The
+ * lists are this file's (security's never-auto-merge list, all six classes; the always-human
+ * paths; the forbidden classes, `.gitmodules` and nested `.git` included); the launcher holds
+ * none. Matching is folded (`takeoverFoldedPaths`) against the lower-cased lists, so a case or
+ * normalisation variant hits. Checked in that order, so a path in two lists reports the first.
+ * A path holding a hidden code point (`hasHiddenPathCodePoint`), or one git never emits, is a
+ * hit of class `instruction`: it may pass for an instruction file. `denied` is never returned
+ * (the launcher has no Policy). `matchGlob`, `forbiddenClass` and `neverAutoMergeClass` are
+ * unchanged and stay case-sensitive.
+ */
+export function takeoverClass(path: string): TakeoverClass | null {
+  if (hasHiddenPathCodePoint(path)) return 'instruction';
+  const folded = takeoverFoldedPaths(path);
+  if (!folded) return 'instruction';
+  for (const [cls, patterns] of Object.entries(NEVER_AUTO_MERGE_PATHS)) {
+    if (matchAnyFoldedGlob(patterns, folded)) return cls as NeverAutoMergeClass;
+  }
+  if (matchAnyFoldedGlob(ALWAYS_HUMAN_PATHS, folded)) return 'always-human';
+  for (const [cls, patterns] of Object.entries(FORBIDDEN_PATHS)) {
+    if (matchAnyFoldedGlob(patterns, folded)) return cls as ForbiddenClass;
+  }
+  return null;
+}
+
+/** One entry of `git diff --raw --no-renames --no-abbrev -z <base> <commit>`: path and both modes. */
+export interface TakeoverDiffEntry {
+  path: string;
+  /** Six octal digits as git prints them; `000000` for an added path. */
+  oldMode: string;
+  /** Six octal digits as git prints them; `000000` for a deleted path. */
+  newMode: string;
+}
+
+export interface TakeoverHit {
+  path: string;
+  class: TakeoverHitClass;
+}
+
+/**
+ * Every hit of a run branch's diff (v0.2 §3.6 step 3), one per path, in input order. A path hits
+ * when it is a gitlink on either side (mode `160000`: class `submodules`), when `takeoverClass`
+ * classes it, or when another changed path folds to the same name (both hit, class
+ * `fold-collision`, unless they have a class of their own). Empty means the commit may be opened.
+ */
+export function takeoverHits(entries: readonly TakeoverDiffEntry[]): TakeoverHit[] {
+  const byFold = new Map<string, Set<string>>();
+  for (const e of entries) {
+    for (const f of takeoverFoldedPaths(e.path) ?? []) {
+      const set = byFold.get(f) ?? new Set<string>();
+      set.add(e.path);
+      byFold.set(f, set);
+    }
+  }
+  const hits: TakeoverHit[] = [];
+  const seen = new Set<string>();
+  for (const e of entries) {
+    if (seen.has(e.path)) continue;
+    seen.add(e.path);
+    let cls: TakeoverHitClass | null =
+      e.oldMode === GITLINK_MODE || e.newMode === GITLINK_MODE ? 'submodules' : takeoverClass(e.path);
+    if (!cls) {
+      const folds = takeoverFoldedPaths(e.path) ?? [];
+      if (folds.some((f) => (byFold.get(f)?.size ?? 0) > 1)) cls = 'fold-collision';
+    }
+    if (cls) hits.push({ path: e.path, class: cls });
+  }
+  return hits;
+}
+
+/** Private local ref prefix the launcher fetches a run branch into (never a `factory/**` branch). */
+export const TAKEOVER_REF_PREFIX = 'refs/asf/takeover/';
+export function takeoverRef(key: string): string {
+  return `${TAKEOVER_REF_PREFIX}${key}`;
+}
+
 // ---- branches, statuses, trailers ----
 
 /** The only prefix the App may push to (ruleset 2; `Forge.push`). */
@@ -229,6 +374,16 @@ export function factoryBranch(key: string, runId: string): string {
 export function sessionBranch(key: string): string {
   return `${SESSION_BRANCH_PREFIX}${key}`;
 }
+/**
+ * The item key of an attended session branch: `session/<key>` exactly, with `<key>` a work-item
+ * key (`ASF-<n>`); null for anything else (`session/ASF-1/x`, `session/asf-1`, `session/`).
+ * Rule 3.1 of v0.2: only this branch maps a pull request to an item.
+ */
+export function sessionKeyOfBranch(branch: string): string | null {
+  if (!branch.startsWith(SESSION_BRANCH_PREFIX)) return null;
+  const key = branch.slice(SESSION_BRANCH_PREFIX.length);
+  return /^ASF-[1-9][0-9]{0,9}$/.test(key) ? key : null;
+}
 export function isFactoryBranch(branch: string): boolean {
   return (
     branch.startsWith(FACTORY_BRANCH_PREFIX) &&
@@ -239,6 +394,19 @@ export function isFactoryBranch(branch: string): boolean {
 
 /** The commit status the service sets from the review brief (§6). */
 export const VERIFY_STATUS_CONTEXT = 'factory/verify';
+/**
+ * The commit status the service sets on a ready `session` pull request head (v0.2 §3.2):
+ * `success` "in review" or `pending` "waiting for a review slot, n ahead". No ruleset requires it.
+ */
+export const REVIEW_SLOT_STATUS_CONTEXT = 'factory/review-slot';
+/**
+ * Status contexts the service writes itself. Its own check maths (session row states, the review
+ * brief's checks, the tier) ignores every context with this prefix (v0.2 §3.2 step 4).
+ */
+export const FACTORY_STATUS_PREFIX = 'factory/';
+export function isFactoryStatusContext(context: string): boolean {
+  return context.startsWith(FACTORY_STATUS_PREFIX);
+}
 /** Commit trailers on every factory commit (§7 step 6). No agent text in trailers. */
 export const TRAILER_REFS = 'Refs';
 export const TRAILER_RUN = 'Run';

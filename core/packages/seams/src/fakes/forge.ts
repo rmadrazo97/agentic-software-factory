@@ -41,6 +41,15 @@ interface RepoState {
   refCreate: 'refused' | 'created';
 }
 
+/** One `setStatus` call, as recorded by `FakeForge.statusWrites` (v0.2: "not rewritten when unchanged"). */
+export interface FakeStatusWrite {
+  repo: Repo;
+  sha: string;
+  context: string;
+  state: 'pending' | 'success' | 'failure';
+  description: string;
+}
+
 export interface FakeForgeOptions {
   owner?: { login: string; id: number };
   /** The App's bot user ID: the author of every PR and branch the service pushes. */
@@ -65,6 +74,8 @@ export class FakeForge implements Forge {
   private nextReviewId = 1;
   /** Every user token checked (counts only matter; never store real tokens here). */
   verifyCalls = 0;
+  /** Every `setStatus` call, in order (statuses written by the service under test). */
+  readonly statusWrites: FakeStatusWrite[] = [];
 
   constructor(opts: FakeForgeOptions = {}) {
     this.owner = opts.owner ?? { login: 'owner', id: 1001 };
@@ -151,6 +162,16 @@ export class FakeForge implements Forge {
       state: 'open',
     });
     return this.getPR(repo, n);
+  }
+
+  /**
+   * v0.2: marks an open PR draft or ready for review, as the author would on GitHub. A draft leaves
+   * the session lane's count; `listOpenPRs` and `getPR` report the new `draft` at once.
+   */
+  setDraft(repo: Repo, n: number, draft: boolean): void {
+    const p = this.pr(repo, n);
+    if (p.state !== 'open') throw new ForgeError('not-found', 'pull request is not open');
+    p.draft = draft;
   }
 
   async closePr(repo: Repo, n: number): Promise<void> {
@@ -361,7 +382,9 @@ export class FakeForge implements Forge {
     state: 'pending' | 'success' | 'failure',
     description: string,
   ): Promise<void> {
+    // Statuses come back from `checks` for that SHA, the latest per context (as GitHub's combined view).
     this.setCheck(r, sha, context, state);
+    this.statusWrites.push({ repo: { ...r }, sha, context, state, description });
     const s = this.state(r);
     const d = s.statusDescriptions.get(sha) ?? new Map<string, string>();
     d.set(context, description);

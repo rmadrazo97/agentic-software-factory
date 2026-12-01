@@ -44,7 +44,11 @@ export interface EffectiveConfig {
   commit: string;
   runner: EffectiveRunner;
   lane: EffectiveLane;
-  /** The `session` lane's `maxOpenPRs` (inert in v0.1: printed by `factory start`). */
+  /**
+   * The `session` lane's `maxOpenPRs`. v0.2: enforced at the review step (§3.2): the first
+   * `min(maxOpenPRs, ceilings.maxOpenPRs)` ready session pull requests hold a review slot. Null (no
+   * `attended` lane declared) means 0: no slot, no review brief (fail closed).
+   */
   attended: { maxOpenPRs: number } | null;
   /** App name → repo. `repo: .` resolves to the control repo. */
   apps: Record<string, { repo: Repo }>;

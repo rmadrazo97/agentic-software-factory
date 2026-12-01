@@ -149,6 +149,9 @@ function needsYouRow(r: NeedsYouRow): string {
     }
     case 'session-branch':
       return `  ${(r.key ?? '-').padEnd(9)} ${line(r.app)}  branch ${line(r.branch)} has no pull request  ${line(r.branchUrl)}`;
+    // v0.2 (V2-0 placeholder so the workspace compiles; V2-8 owns the rendering and its section).
+    case 'session-review':
+      return `  ${r.key.padEnd(9)} ${line(r.app)}  #${r.prNumber} ${line(r.title)}  review brief: ${r.reviewBrief.verdict}  ${line(r.prUrl)}`;
   }
 }
 

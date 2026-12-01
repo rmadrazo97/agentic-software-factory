@@ -2,7 +2,7 @@
 // back a real local bare `gitDir` from `mirror`; the suite makes commits there with plumbing.
 import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
-import { VERIFY_STATUS_CONTEXT } from '@asf/api';
+import { REVIEW_SLOT_STATUS_CONTEXT, VERIFY_STATUS_CONTEXT } from '@asf/api';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { ForgeError } from '../errors.js';
 import { commitFiles, git, revParse } from '../git.js';
@@ -18,6 +18,11 @@ export interface ForgeContractEnv {
   defaultBranchRules: BranchRules;
   /** Submits a review on PR `n` as another user (the App cannot review as the owner). */
   arrangeReview(n: number, r: { authorId: number; state: ReviewState; commitSha: string; body: string }): Promise<void>;
+  /**
+   * v0.2: sets PR `n` to draft or ready, as its author would. Optional: without it the draft
+   * case is skipped (the forge seam itself has no draft toggle; the service only reads `draft`).
+   */
+  arrangeDraft?(n: number, draft: boolean): Promise<void>;
   cleanup?: () => Promise<void>;
 }
 
@@ -127,6 +132,39 @@ export function forgeContract(name: string, make: () => Promise<ForgeContractEnv
         expect.objectContaining({ authorId: env.user.id, state: 'changes_requested', commitSha: c1, body: 'fix it' }),
       );
       for (const rv of reviews) expect(Number.isInteger(rv.id)).toBe(true);
+    });
+
+    it('v0.2: a status set with setStatus is returned by checks for that SHA, latest per context', async () => {
+      const { gitDir } = await f.mirror(r);
+      const branch = `factory/ASF-4-${randomUUID()}`;
+      const c1 = await newCommit(gitDir);
+      await f.push(r, gitDir, c1, branch, null);
+      await f.setStatus(r, c1, REVIEW_SLOT_STATUS_CONTEXT, 'pending', 'waiting for a review slot, 1 ahead');
+      expect(await f.checks(r, c1)).toContainEqual({ name: REVIEW_SLOT_STATUS_CONTEXT, status: 'pending' });
+      await f.setStatus(r, c1, REVIEW_SLOT_STATUS_CONTEXT, 'success', 'in review');
+      const slot = (await f.checks(r, c1)).filter((c) => c.name === REVIEW_SLOT_STATUS_CONTEXT);
+      expect(slot).toEqual([{ name: REVIEW_SLOT_STATUS_CONTEXT, status: 'success' }]);
+      // Another SHA does not see it.
+      const c2 = await newCommit(gitDir, c1);
+      expect((await f.checks(r, c2)).some((c) => c.name === REVIEW_SLOT_STATUS_CONTEXT)).toBe(false);
+    });
+
+    it('v0.2: listOpenPRs reports draft and authorId after a draft toggle', async (t) => {
+      if (!env.arrangeDraft) t.skip();
+      const arrangeDraft = env.arrangeDraft?.bind(env);
+      if (!arrangeDraft) return;
+      const { gitDir } = await f.mirror(r);
+      const branch = `factory/ASF-5-${randomUUID()}`;
+      await f.push(r, gitDir, await newCommit(gitDir), branch, null);
+      const pr = await f.openOrUpdatePR(r, { branch, title: 'ASF-5: draft toggle', body: '' });
+      const listed = async () => (await f.listOpenPRs(r)).find((p) => p.number === pr.number);
+      expect(await listed()).toMatchObject({ draft: false, authorId: pr.authorId });
+      expect(Number.isInteger(pr.authorId) && pr.authorId > 0).toBe(true);
+      await arrangeDraft(pr.number, true);
+      expect(await listed()).toMatchObject({ draft: true, authorId: pr.authorId });
+      expect((await f.getPR(r, pr.number)).draft).toBe(true);
+      await arrangeDraft(pr.number, false);
+      expect(await listed()).toMatchObject({ draft: false, authorId: pr.authorId });
     });
 
     it('merge refuses a head mismatch, then squash-merges the expected head', async () => {

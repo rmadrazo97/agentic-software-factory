@@ -27,6 +27,7 @@ import type {
   ServiceContext,
   ServiceLogger,
 } from '../../context.js';
+import { notWiredSessionParts } from '../../context.js';
 
 const baseUrl = process.env.DATABASE_URL;
 if (!baseUrl && process.env.CI) throw new Error('DATABASE_URL must be set in CI');
@@ -238,6 +239,8 @@ export function makeCtx(i: { store: Store; forge: Forge; config: EffectiveConfig
     hostEnv: {},
     log,
     health: unused('health'),
+    // v0.2 (V2-0): placeholders; V2-6 stubs the session parts intake uses.
+    ...notWiredSessionParts(),
     mcpUrl: () => {
       throw new Error('intake used ctx.mcpUrl');
     },

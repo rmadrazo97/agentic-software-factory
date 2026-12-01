@@ -10,28 +10,37 @@
 //   Publisher ................................................ WP-13 (publish/)
 //   Gates .................................................... WP-14 (gates/)
 //   Module ................................................... each of WP-10..14 exports one
+//
+// v0.2 (plan-v0.2 §5), wave B:
+//   SessionLane, Handover, the session-review tick ........... V2-4 (session/)
+//   Reviewer ................................................. V2-5 (review/)
+//   overlayProtected in the checkout; run-less verify steps .. V2-7 (run/, publish/ checkout tar)
+//   wiring the three into ServiceContext ..................... V2-9 (main.ts, wiring.ts)
 import type { Readable } from 'node:stream';
-import type {
-  ActionInput,
-  ActionOutput,
-  Actor,
-  CorePack,
-  DoorKind,
-  EffectiveConfig,
-  HttpActionName,
-  Mask,
-  PublishCheck,
-  Repo,
-  RunReason,
-  SessionInput,
-  SpecApi,
-  SpecProblem,
-  StepInput,
-  StepInputSource,
-  StepKind,
-  StepReport,
-  Store,
-  TierReason,
+import {
+  type ActionInput,
+  type ActionOutput,
+  type Actor,
+  type CorePack,
+  type DoorKind,
+  type EffectiveConfig,
+  FORBIDDEN_PATHS,
+  type HandoverCheck,
+  type HttpActionName,
+  type Mask,
+  type PublishCheck,
+  type Repo,
+  type RunReason,
+  type RunStartFrom,
+  type SessionInput,
+  type SpecApi,
+  type SpecProblem,
+  type StepInput,
+  type StepInputSource,
+  type StepKind,
+  type StepReport,
+  type Store,
+  type TierReason,
 } from '@asf/api';
 import type { Clock, Forge, Harness, HarnessResult, ModelRoute, Pr, Sandbox, Telemetry } from '@asf/seams';
 
@@ -128,7 +137,8 @@ export const ACTION_OWNERS = {
   config: 'core',
 } as const satisfies Record<HttpActionName, ModuleName>;
 
-export type ModuleName = 'core' | 'intake' | 'run' | 'publish' | 'review';
+/** v0.2: `session` is V2-4's module (the session-review tick); V2-9 places it in `MODULE_ORDER`. */
+export type ModuleName = 'core' | 'intake' | 'run' | 'publish' | 'review' | 'session';
 
 /** A service module (WP-10..14 each export one). `tick` runs from the loop, one at a time, never concurrently with itself. */
 export interface Module {
@@ -154,8 +164,18 @@ export interface RunStepRequest {
    * Absent for triage, which has no tool.
    */
   input?: Exclude<StepInput, SessionInput>;
-  /** The app at `commit` (minus `dataBoundaries.deny`) put into the worktree; absent: empty folder (triage). */
-  checkout?: { repo: Repo; commit: string };
+  /**
+   * The app at `commit` (minus `dataBoundaries.deny`) put into the worktree; absent: empty folder (triage).
+   *
+   * v0.2 (§3.3), a run-less `verify` step (a session review): `runId` is absent, `commit` is the
+   * reviewed session head (the executor stores it as the step's `commit_sha` through
+   * `startStep({ commitSha })`), and `overlayProtected` is `SESSION_VERIFY_OVERLAY`: every path
+   * matching one of those globs (`matchGlob` semantics) is deleted from the checkout and the
+   * protected head's version added instead, so a file the protected head lacks is absent.
+   * Preflight then compares the worktree with the protected head (not with `run.appCommit`, as
+   * there is no run), and holds unchanged. Set only for run-less verify steps.
+   */
+  checkout?: { repo: Repo; commit: string; overlayProtected?: readonly string[] };
   /** Wall-clock budget for this step: what is left of `timeoutMinutes` for the run. */
   budgetMs: number;
 }
@@ -257,8 +277,17 @@ export interface PublishExtras {
  * `commit_sha` and the `publish.*` log rows itself.
  */
 export interface Publisher {
-  /** The checkout tar for a step: the app at `commit` minus `deny` (`dataBoundaries.deny`). */
-  checkout(i: { repo: Repo; commit: string; deny: readonly string[] }): Promise<Readable>;
+  /**
+   * The checkout tar for a step: the app at `commit` minus `deny` (`dataBoundaries.deny`).
+   * v0.2: with `overlayProtected`, paths matching those globs come from the protected head
+   * (the default branch head) instead of `commit`, delete then add (see `RunStepRequest.checkout`).
+   */
+  checkout(i: {
+    repo: Repo;
+    commit: string;
+    deny: readonly string[];
+    overlayProtected?: readonly string[];
+  }): Promise<Readable>;
   publishStep(runId: string, stepId: string, worktree: Readable, extras?: PublishExtras): Promise<PublishResult>;
 }
 
@@ -287,6 +316,133 @@ export interface Gates {
     config: EffectiveConfig;
     diffTruncated: boolean;
   }): TierDecision;
+}
+
+// ---- session lane, hand-over, review (v0.2 §3; V2-4, V2-5) ----
+
+/**
+ * The globs a session review's checkout takes from the protected head (v0.2 §3.3, invariant 5
+ * extended): the harness-config class of v0.1 §7 step 4, at any depth, which is exactly what
+ * preflight compares (`run/executor.ts` `harnessConfigHashes`). `.claude/**` and `.mcp.json` at
+ * the root are inside it.
+ */
+export const SESSION_VERIFY_OVERLAY: readonly string[] = FORBIDDEN_PATHS['harness-config'];
+
+/** One open, non-draft session pull request in the lane (v0.2 §3.1, §3.2). */
+export interface SessionLanePr {
+  /** As `Forge.listOpenPRs` returned it (title untrusted: mask before showing). */
+  pr: Pr;
+  /** The item key from head branch `session/<key>` (head confirmed by `listBranches`); null otherwise. */
+  itemKey: string | null;
+  slot: 'held' | 'waiting';
+  /** 0 when `held`; for the n-th waiting pull request (by number), n. */
+  ahead: number;
+}
+
+/**
+ * The `session` lane of one app now: a pure function of forge state and the applied config
+ * (nothing is stored). Counted: the app's open, non-draft pull requests not authored by the App
+ * and authored by the configured owner, by number; the first `max` hold a slot.
+ */
+export interface SessionLaneSnapshot {
+  app: string;
+  /** `min(attended.maxOpenPRs, ceilings.maxOpenPRs)` of the applied config; 0 with no `attended` lane. */
+  max: number;
+  held: number;
+  waiting: number;
+  /** Ordered by pull request number. */
+  prs: SessionLanePr[];
+}
+
+/**
+ * V2-4 (`session/`). Throws when the lane number or the pull request list cannot be read: the
+ * caller then grants no slot and changes no status (fail closed, invariant 16). Readers: the
+ * session-review tick (V2-4), `needsYou` (V2-6).
+ */
+export interface SessionLane {
+  snapshot(app: string): Promise<SessionLaneSnapshot>;
+}
+
+/** Where a new run starts (v0.2 §3.5 step 1). `commit` becomes the run's `appCommit`. */
+export interface HandoverStart {
+  startFrom: RunStartFrom;
+  /** The default branch head (`base`) or the session pull request head, read once. */
+  commit: string;
+  /** The session pull request (`session-head`); null for `base`. */
+  sessionPr: number | null;
+}
+
+/**
+ * The session head failed the hand-over check (v0.2 §3.5 step 2). Nothing may be created: the
+ * caller logs `handover.refused` (`check`, `sessionPr`, `paths.length`) and throws `ApiError`
+ * `refused` with rule `SESSION_HEAD_REFUSAL_RULES[check]`. `paths` are repo paths for the log
+ * count only; never put them in a message.
+ */
+export class HandoverRefused extends Error {
+  override readonly name = 'HandoverRefused';
+  constructor(
+    readonly check: HandoverCheck,
+    readonly sessionPr: number | null,
+    readonly paths: readonly string[] = [],
+  ) {
+    super(`hand-over refused: ${check}`);
+  }
+}
+
+/**
+ * V2-4 (`session/`). Used by `accept` (V2-6) and `retry` (V2-7) before they create a run. Finds
+ * the item's session pull request (§3.1: open, owner-authored, not the App's, head branch exactly
+ * `session/<key>` confirmed by `listBranches`, draft or ready) whose author is `requesterId`;
+ * with one, scans its diff against the merge base (forbidden paths with the app's
+ * `dataBoundaries.deny`, hidden text) and returns `session-head`; without one, the default branch
+ * head and `base`. Throws `HandoverRefused` on a failed scan or unreadable data, never guessing a
+ * base. Changes only the start commit: the run still reads the stored brief snapshot (inv 13).
+ */
+export interface Handover {
+  resolveStart(i: { key: string; app: string; requesterId: number }): Promise<HandoverStart>;
+}
+
+/**
+ * V2-5 (`review/`): the v0.1 verify step behind one call, for a run pull request (`runId` set,
+ * the v0.1 path) and for a slotted session pull request (no `runId`: a run-less `verify` step on
+ * `pr.headSha`, checkout with `SESSION_VERIFY_OVERLAY`). Runs the step, posts the review brief
+ * comment and sets `factory/verify` on the reviewed head by the v0.1 rule. Never merges. Posts
+ * nothing when the head moved during the step. `briefId` is the item's accepted brief.
+ * The session-review tick (V2-4) decides whether to call it (slot, 2-minute rule, attempts,
+ * checks finished, daily cap, pause) and logs `session.review`.
+ */
+export interface Reviewer {
+  reviewHead(i: { workItemId: string; runId?: string; repo: Repo; pr: Pr; briefId: string }): Promise<ReviewHeadResult>;
+}
+
+export interface ReviewHeadResult {
+  /** The review brief comment was posted on `pr.headSha`. */
+  posted: boolean;
+  /** What `factory/verify` was set to on that head; null when it was not set. */
+  statusSet: 'success' | 'failure' | null;
+  /** The step's verdict when `posted` (for the `session.review` row); null otherwise. */
+  verdict: 'pass' | 'concerns' | 'fail' | null;
+}
+
+/** A v0.2 service part that is not wired yet. Every call fails, so a caller fails closed. */
+export class NotWired extends Error {
+  override readonly name = 'NotWired';
+  constructor(readonly part: 'sessionLane' | 'handover' | 'reviewer') {
+    super(`${part} is not wired`);
+  }
+}
+
+/**
+ * Placeholders for the three v0.2 parts until V2-9 wires the real ones (and for test contexts
+ * that do not use them): each method rejects with `NotWired`. `SessionLane` failing means no slot
+ * and no status change; `Handover` failing means no run (callers map it to `unreadable`).
+ */
+export function notWiredSessionParts(): Pick<ServiceContext, 'sessionLane' | 'handover' | 'reviewer'> {
+  return {
+    sessionLane: { snapshot: () => Promise.reject(new NotWired('sessionLane')) },
+    handover: { resolveStart: () => Promise.reject(new NotWired('handover')) },
+    reviewer: { reviewHead: () => Promise.reject(new NotWired('reviewer')) },
+  };
 }
 
 // ---- health (WP-10) ----
@@ -331,6 +487,12 @@ export interface ServiceContext {
   readonly hostEnv: Readonly<Record<string, string | undefined>>;
   readonly log: ServiceLogger;
   readonly health: HealthReporter;
+  /** v0.2: the `session` lane's review slots (V2-4). */
+  readonly sessionLane: SessionLane;
+  /** v0.2: where `accept` and `retry` start a run (V2-4). */
+  readonly handover: Handover;
+  /** v0.2: the verify step and review brief of a pull request head (V2-5). */
+  readonly reviewer: Reviewer;
   /**
    * The URL the agent's MCP client is given for `get_step_input`: the MCP door's bound address
    * once it listens (so a test can bind port 0), the configured port before that.

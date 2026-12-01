@@ -41,6 +41,7 @@ import type {
   ServiceContext,
   ServiceLogger,
 } from '../../context.js';
+import { notWiredSessionParts } from '../../context.js';
 import { basicHealth, createRunModule, type RunModule, type RunModuleOptions } from '../index.js';
 
 const baseUrl = process.env.DATABASE_URL;
@@ -333,6 +334,8 @@ export async function makeWorld(
     // WP-10's prober is not here: Postgres and config live, VM/pin/CI `unknown`.
     health: { report: () => basicHealth(ctx as ServiceContext) },
     mcpUrl: () => mcpUrl,
+    // v0.2 (V2-0): placeholders; V2-7 stubs the session parts runs use.
+    ...notWiredSessionParts(),
   };
   const http = new RecordingHttp();
   run.module.register(ctx, http);

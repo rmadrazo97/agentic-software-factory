@@ -5,9 +5,11 @@
 import { z } from 'zod';
 import { AppNameSchema, ForgeUserIdSchema, Sha256HexSchema, ShaSchema, UuidSchema, WorkItemKeySchema } from './ids.js';
 import {
+  HANDOVER_CHECKS,
   ITEM_STATES,
   ROUTES,
   RUN_REASONS,
+  RUN_START_FROM,
   RUN_STATES,
   RUN_TRIGGERS,
   STEP_STATES,
@@ -111,7 +113,60 @@ export const LOG_EVENTS = {
     })
     .strict(),
   'brief.expired': z.object({ briefId: id }).strict(),
-  'run.created': z.object({ trigger: z.enum(RUN_TRIGGERS), briefId: id }).strict(),
+  /**
+   * A run was created (accept or retry). v0.2 (§3.5): `startFrom` says whether its `app_commit` is
+   * the default branch head (`base`) or the requester's session pull request head
+   * (`session-head`, with that pull request's number in `sessionPr`; null for `base`). Both are
+   * optional only because rows written before v0.2 lack them: read a missing `startFrom` as
+   * `base` and a missing `sessionPr` as null. Every v0.2 writer sets both.
+   */
+  'run.created': z
+    .object({
+      trigger: z.enum(RUN_TRIGGERS),
+      briefId: id,
+      startFrom: z.enum(RUN_START_FROM).optional(),
+      sessionPr: z.number().int().positive().nullable().optional(),
+    })
+    .strict()
+    .refine((d) => d.startFrom !== 'session-head' || (d.sessionPr !== null && d.sessionPr !== undefined), {
+      message: 'a session-head start names its pull request',
+    })
+    .refine((d) => d.startFrom !== 'base' || d.sessionPr === null || d.sessionPr === undefined, {
+      message: 'a base start has no session pull request',
+    }),
+  /**
+   * `accept` or `retry` refused to start a run from a session head (v0.2 §3.5 step 2); nothing
+   * was created. `sessionPr` is null when the pull request itself could not be read; `paths`
+   * counts the paths that failed the check (0 for `unreadable`). Decision `refused`.
+   */
+  'handover.refused': z
+    .object({
+      check: z.enum(HANDOVER_CHECKS),
+      sessionPr: z.number().int().positive().nullable(),
+      paths: count,
+    })
+    .strict(),
+  /**
+   * One attempt at a session review brief (v0.2 §3.3) ended, for the session pull request
+   * `prNumber` at `headSha`. `posted`: the comment and `factory/verify` were written on that
+   * head (a head "has a brief" when such a row exists for its SHA); `failed`: the step or the
+   * post failed, or the head moved or lost its slot meanwhile, so nothing was posted;
+   * `attempts-exhausted`: the head has used its two attempts with no brief and gets no further
+   * step (logged once per head). The row carries the item's `workItemId`
+   * and the step's `stepId`, and no `runId`.
+   */
+  'session.review': z
+    .object({
+      prNumber: z.number().int().positive(),
+      headSha: ShaSchema,
+      outcome: z.enum(['posted', 'failed', 'attempts-exhausted']),
+      /** The posted brief's verdict (what `needsYou` shows); null unless `outcome` is `posted`. */
+      verdict: z.enum(VERDICTS).nullable(),
+    })
+    .strict()
+    .refine((d) => (d.outcome === 'posted') === (d.verdict !== null), {
+      message: 'a verdict exactly when the brief was posted',
+    }),
   /** Any run state move. `reason` column set on failed/cancelled; `waitKind` on waiting. */
   'run.transition': z
     .object({ from: z.enum(RUN_STATES), to: z.enum(RUN_STATES), waitKind: z.enum(WAIT_KINDS).nullable() })

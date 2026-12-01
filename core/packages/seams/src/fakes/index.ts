@@ -2,12 +2,14 @@
 // (dependency-cruiser refuses an import from shipped code).
 export { FakeClock } from './clock.js';
 export {
+  editBehaviour,
+  FAKE_CLAUDE_AGENTS_MD,
   FAKE_CLAUDE_BEHAVIOURS,
   FAKE_CLAUDE_EDIT_FILE,
   FAKE_CLAUDE_ENV,
   type FakeClaudeBehaviour,
 } from './fake-claude.js';
-export { FAKE_DEFAULT_RULES, FakeForge, type FakeForgeOptions, fakeRepo } from './forge.js';
+export { FAKE_DEFAULT_RULES, FakeForge, type FakeForgeOptions, type FakeStatusWrite, fakeRepo } from './forge.js';
 export {
   type FakeClaudeScript,
   FakeHarness,

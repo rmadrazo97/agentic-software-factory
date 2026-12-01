@@ -15,21 +15,24 @@ import {
   AppNameSchema,
   BranchNameSchema,
   Sha256HexSchema,
+  ShaSchema,
   TimestampSchema,
   UuidSchema,
   WorkItemKeySchema,
 } from './ids.js';
 import {
+  type HandoverCheck,
   ITEM_STATES,
   ROUTES,
   RUN_REASONS,
+  RUN_START_FROM,
   RUN_STATES,
   STEP_STATES,
   TIER_REASONS,
   TIERS,
   WAIT_KINDS,
 } from './states.js';
-import { DraftBriefSchema, STEP_KINDS, STEP_LIMITS, StepInputSchema } from './steps.js';
+import { DraftBriefSchema, STEP_KINDS, STEP_LIMITS, StepInputSchema, VERDICTS } from './steps.js';
 
 export interface ActionDef<I extends z.ZodType = z.ZodType, O extends z.ZodType = z.ZodType> {
   readonly name: string;
@@ -97,6 +100,10 @@ export const OpenItemRowSchema = z
   .strict();
 export type OpenItemRow = z.infer<typeof OpenItemRowSchema>;
 
+/**
+ * States of a `session-pr` row. v0.2: `waiting_slot`, a ready pull request beyond the `session`
+ * lane's `maxOpenPRs` (§3.2): it gets no review brief until one ahead of it clears.
+ */
 export const SESSION_ROW_STATES = [
   'draft',
   'in_review',
@@ -104,13 +111,44 @@ export const SESSION_ROW_STATES = [
   'checks_red',
   'base_conflict',
   'approved',
+  'waiting_slot',
 ] as const;
+export type SessionRowState = (typeof SESSION_ROW_STATES)[number];
+
+/**
+ * A session pull request's place in the review queue (v0.2 §3.2). `max` is the lane number in
+ * force (0 with no `attended` lane). `ahead` is how many pull requests must leave the count before
+ * this one holds a slot: 0 when it holds one, 1 for the first one waiting, and so on.
+ */
+const SessionSlotSchema = z
+  .object({ ahead: z.number().int().nonnegative(), max: z.number().int().nonnegative() })
+  .strict();
+
+/** A posted session review brief (v0.2 §3.3): its verdict and the pull request it is on. */
+const SessionReviewBriefSchema = z.object({ verdict: z.enum(VERDICTS), url }).strict();
+
+/** One app's `session` lane, for the launcher's count print (v0.2 §3.4). */
+export const SessionLaneCountSchema = z
+  .object({
+    app: AppNameSchema,
+    /** The lane number in force (0 with no `attended` lane: nothing is reviewed). */
+    max: z.number().int().nonnegative(),
+    /** Ready session pull requests holding a slot (at most `max`). */
+    held: z.number().int().nonnegative(),
+    /** Ready session pull requests waiting for a slot. */
+    waiting: z.number().int().nonnegative(),
+  })
+  .strict();
+export type SessionLaneCount = z.infer<typeof SessionLaneCountSchema>;
 
 /**
  * A "Needs you" row. `id` is stable across calls while the row means the same thing, so a door
  * can diff two answers (Slack notifications): `brief:<key>:<version>`, `run-pr:<runId>:<tier>`,
  * `failed-run:<runId>`, `failed-triage:<key>`, `session-pr:<app>:<number>`,
- * `session-branch:<app>:<branch>`.
+ * `session-branch:<app>:<branch>`, `session-review:<app>:<number>`.
+ *
+ * v0.2: the Slack notifier posts nothing for `session-review` rows nor for a `session-pr` row
+ * entering or leaving `waiting_slot` (attended lane, "pull, not push").
  */
 export const NeedsYouRowSchema = z.discriminatedUnion('kind', [
   z
@@ -184,6 +222,30 @@ export const NeedsYouRowSchema = z.discriminatedUnion('kind', [
       states: z.array(z.enum(SESSION_ROW_STATES)),
       /** Overlap: files this PR shares with other open PRs on the app (a hint). */
       sharedFiles: z.array(z.object({ path: z.string(), prNumbers: z.array(z.number().int().positive()) }).strict()),
+      /** v0.2: set on a ready pull request counted in the `session` lane; absent on a draft. */
+      slot: SessionSlotSchema.optional(),
+      /** v0.2: the review brief posted on the current head, when one exists. */
+      reviewBrief: SessionReviewBriefSchema.optional(),
+    })
+    .strict(),
+  /**
+   * v0.2 (§3.4): the reviewer's row. Exists only for a session pull request of an item that holds
+   * a slot and whose current head has a posted review brief.
+   */
+  z
+    .object({
+      kind: z.literal('session-review'),
+      id: z.string(),
+      app: AppNameSchema,
+      key: WorkItemKeySchema,
+      prNumber: z.number().int().positive(),
+      prUrl: url,
+      branch: BranchNameSchema,
+      /** The pull request title, masked, ≤ 80. */
+      title,
+      /** The head the brief was posted on. */
+      headSha: ShaSchema,
+      reviewBrief: SessionReviewBriefSchema,
     })
     .strict(),
   z
@@ -198,6 +260,19 @@ export const NeedsYouRowSchema = z.discriminatedUnion('kind', [
     .strict(),
 ]);
 export type NeedsYouRow = z.infer<typeof NeedsYouRowSchema>;
+
+// ---- refusal rules (ApiError code `refused`; `API_ERROR_CODES` is unchanged) ----
+
+/** v0.2 §3.5: `accept` or `retry` refused because the session head failed the hand-over check. */
+export const SESSION_HEAD_REFUSAL_RULES = {
+  'forbidden-path': 'session-head-forbidden-path',
+  'hidden-text': 'session-head-hidden-text',
+  unreadable: 'session-head-unreadable',
+} as const satisfies Record<HandoverCheck, string>;
+export type SessionHeadRefusalRule = (typeof SESSION_HEAD_REFUSAL_RULES)[HandoverCheck];
+
+/** v0.2 §3.5: `retry` on an item with no accepted brief or no earlier run (a declined or expired draft). */
+export const NO_ACCEPTED_BRIEF_RULE = 'no-accepted-brief';
 
 // ---- the catalogue ----
 
@@ -214,7 +289,9 @@ export const ACTIONS = {
     mutates: true,
   }),
   /**
-   * Accepts the latest draft brief (security 5, decision 24). The service verifies `userToken`
+   * Accepts the latest draft brief (security 5, decision 24). v0.2 (§3.5): the run starts from the
+   * requester's open `session/<key>` pull request head when there is one; a head that fails the
+   * hand-over check refuses the accept with rule `session-head-*` and creates nothing. The service verifies `userToken`
    * with one `GET /user` (`Forge.verifyUserSession`), checks the login and ID are the owner's,
    * and never stores or logs the token. CLI only: Slack identity is never a forge identity.
    */
@@ -249,6 +326,12 @@ export const ACTIONS = {
         briefsTotal: z.number().int().nonnegative(),
         /** Open session PRs across apps (the launcher warns from 2). */
         openSessionPrs: z.number().int().nonnegative(),
+        /**
+         * v0.2: each app's `session` lane, for the launcher's print ("your unreviewed session pull
+         * requests: 2 · waiting for a slot: 1"). The v0.2 service always sends it (empty when the
+         * forge could not be read, with `forgeUnavailable`); a door treats absent as unknown.
+         */
+        sessionLane: z.array(SessionLaneCountSchema).optional(),
         /** Session rows could not be read from the forge (rows are then missing, not empty). */
         forgeUnavailable: z.boolean(),
       })
@@ -334,6 +417,17 @@ export const ACTIONS = {
               createdAt: TimestampSchema,
               /** Wall time used so far over the run's steps (the limit is `timeoutMinutes`). */
               elapsedMs: z.number().int().nonnegative(),
+              /**
+               * v0.2: `Run.headSha`, the commit the service last published on the run branch (null
+               * before the first publish). The launcher's takeover opens only this commit unless
+               * `--reviewed` names another (§3.6 step 2). Absent: treat as unknown (no takeover).
+               */
+              headSha: ShaSchema.nullable().optional(),
+              /**
+               * v0.2: where the run's `app_commit` came from, read from its `run.created` row
+               * (`base` when the row predates v0.2). Absent: a service before v0.2.
+               */
+              startFrom: z.enum(RUN_START_FROM).optional(),
             })
             .strict()
             .nullable(),
@@ -399,7 +493,13 @@ export const ACTIONS = {
     mcpTool: null,
     mutates: true,
   }),
-  /** A new run from the same accepted brief, same limits. Only on a `failed` item with no active run. */
+  /**
+   * A new run from the same accepted brief, same limits, on a `failed` or (v0.2) `cancelled` item
+   * with no active run, an accepted brief and an earlier run; otherwise `refused` with rule
+   * `no-accepted-brief` (a declined or expired draft stays terminal). v0.2 (§3.5): the run starts
+   * from the requester's open `session/<key>` pull request head when there is one, and is refused
+   * (rule `session-head-*`, `SESSION_HEAD_REFUSAL_RULES`) when that head fails the hand-over check.
+   */
   retry: action({
     name: 'retry',
     summary: 'New run from the same accepted brief',

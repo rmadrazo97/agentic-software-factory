@@ -37,6 +37,7 @@ import type {
   ServiceContext,
   ServiceLogger,
 } from './context.js';
+import { notWiredSessionParts } from './context.js';
 import { createHealth, type HealthProbe } from './health.js';
 import { createHttpApi, type HttpApi } from './http.js';
 import { createLoop, type Loop, orderModules, type ServiceParts, type ServicePartsFactory } from './loop.js';
@@ -222,6 +223,8 @@ export async function startService(
         return wired((p) => p.stepInputs);
       },
       mcpUrl: () => mcpUrl,
+      // v0.2 (V2-0): fail-closed placeholders until V2-9 wires SessionLane, Handover and Reviewer.
+      ...notWiredSessionParts(),
     });
 
     try {

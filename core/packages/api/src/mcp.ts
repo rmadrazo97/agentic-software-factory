@@ -7,6 +7,9 @@ export interface StepInputSource {
   /**
    * The input of the step whose run-token hash is `tokenHash`, only while that step is
    * `running`; null otherwise (wrong token, other step, ended step). Triage has no token.
+   * v0.2 (§3.3): also serves a run-less `verify` step (a session review): its `VerifyInput` is
+   * built from the item's accepted brief and the step's `commit_sha` (the head), with `baseSha`
+   * the merge base of that head with the default branch.
    */
   forRunToken(tokenHash: string): Promise<Exclude<StepInput, SessionInput> | null>;
   /** The item's accepted brief as a session input; null when the item has no accepted brief. */
