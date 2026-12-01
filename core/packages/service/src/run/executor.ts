@@ -731,6 +731,8 @@ export class Executor implements StepExecutor {
    * `Budget.mayStart` for this start (3.3, inv-60, inv-61). A run's step is a step start; triage and
    * a session review are starts of their own class. `budget` refuses with the run's `limit` (a
    * running run is never queued again here); `unpriced` with `preflight`. A throw fails closed.
+   * Decision 59: the record-only budget answers yes and `preflight` refuses only `route-unknown`;
+   * the caps reached are reported by the meter (`budget.warning`), never by ending the step.
    */
   private async mayStart(
     i: StepRequest,

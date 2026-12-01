@@ -262,6 +262,41 @@ describe('advisories (security alerts read)', () => {
   });
 });
 
+describe('permission (decision 60: repository writers)', () => {
+  it("reads a user's permission by ID with the repo's read token; an unknown user is none", async () => {
+    const e = await setup();
+    e.emu.addUser('ghu_writer000000000000000001', { login: 'w-writer', id: 3201 });
+    e.emu.addUser('ghu_reader000000000000000001', { login: 'r-reader', id: 3202 });
+    e.emu.addUser('ghu_nobody000000000000000001', { login: 'n-nobody', id: 3203 });
+    e.emu.setPermission(e.repo, 3201, 'write');
+    e.emu.setPermission(e.repo, 3202, 'read');
+    expect(await e.forge.permission(e.repo, OWNER.id)).toBe('admin');
+    expect(await e.forge.permission(e.repo, 3201)).toBe('write');
+    expect(await e.forge.permission(e.repo, 3202)).toBe('read');
+    expect(await e.forge.permission(e.repo, 3203)).toBe('none');
+    // No such GitHub user at all: nobody, never an error that reads as a level.
+    expect(await e.forge.permission(e.repo, 999_999)).toBe('none');
+    // Read by the App's installation token (metadata read), never a user's token.
+    expect(e.emu.calls.filter((c) => c.path.includes('/permission')).every((c) => c.auth === 'installation')).toBe(
+      true,
+    );
+  });
+
+  it('fails closed: an answer off its shape, or the forge down, throws', async () => {
+    const e = await setup();
+    e.emu.addUser('ghu_writer000000000000000001', { login: 'w-writer', id: 3201 });
+    e.emu.setPermission(e.repo, 3201, 'superuser');
+    expect(await codeOf(e.forge.permission(e.repo, 3201))).toBe('unavailable');
+    e.emu.setPermission(e.repo, 3201, 'write');
+    e.emu.fail({ method: 'GET', path: /\/collaborators\/[^/]+\/permission$/, status: 500 });
+    expect(await codeOf(e.forge.permission(e.repo, 3201))).toBe('unavailable');
+    e.emu.fail({ method: 'GET', path: /^\/user\/\d+$/, status: 502 });
+    expect(await codeOf(e.forge.permission(e.repo, 3201))).toBe('unavailable');
+    expect(await e.forge.permission(e.repo, 3201)).toBe('write');
+    expect(await codeOf(e.forge.permission(e.repo, 0))).toBe('not-found');
+  });
+});
+
 describe('the mapping, on hostile shapes', () => {
   const repo = { owner: 'acme', name: 'app' };
   const sha = 'a'.repeat(40);

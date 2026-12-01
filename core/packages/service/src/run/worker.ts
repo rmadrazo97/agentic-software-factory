@@ -11,6 +11,9 @@
 // store no longer offers a held run, the budget's sweep releases it in resume order); unpriced, it
 // stays queued. A run whose route the model map no longer selects is cancelled `route-changed`. On a
 // key route the run's meter facts are fixed once, as it turns `running` (`setRunMeter`, inv-67).
+// Decision 59: the budget is record-only (`BUDGET_ENFORCE` false): `mayStart` answers yes, so no run
+// is held or refused for the month or a price row; this path is kept for the switch back. A run is
+// held now only by the provider's own spend-limit answer (`answer-budget`, `deferRun`).
 import type { Readable } from 'node:stream';
 import {
   type Brief,
