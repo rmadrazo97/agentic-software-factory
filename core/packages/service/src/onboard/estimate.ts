@@ -12,6 +12,8 @@ import {
   STEP_WRITE_SCOPE,
 } from '@asf/api';
 import { git } from '@asf/seams';
+import { ackLine, type HistoryScan, needsAck } from './history-secrets.js';
+import { AggregatePathSchema, HISTORY_SCAN_LIMITS } from './proposed-contract.js';
 
 export interface RepoCounts {
   /** The default branch head the counts were taken at. */
@@ -54,6 +56,12 @@ export function onboardBrief(i: {
   repo: Repo;
   counts: RepoCounts;
   limits: { maxTurns: number; timeoutMinutes: number };
+  /**
+   * v0.8 (onboarding §3): the service's history secret scan at `counts.head`. Its findings are
+   * listed by commit and path, and its fixed acceptance line (with the fingerprint) is what
+   * accepting the estimate acknowledges. Absent: a v0.3 brief.
+   */
+  history?: Extract<HistoryScan, { ok: true }>;
 }): BriefBody {
   const url = maskLine(canonicalRepoUrl(i.repo), 200);
   const app = maskLine(i.app, 64);
@@ -68,15 +76,38 @@ export function onboardBrief(i: {
       'It detects the stack, builds and tests as found (tests three times), scans the tree for secrets and proposes level 1 or 2.',
       `The agent may write only ${scope} (at most ${STEP_LIMITS.agentsMdLinesMax} lines in all).`,
       'The service then opens two pull requests, the control repo first. It merges neither.',
+      ...(i.history ? historySentences(i.history) : []),
     ].join(' '),
     acceptance: [
       `The control-repo pull request adds only apps.${app}, Policy.apps.${app}.triggers and the onboarding report`,
       `The app pull request changes only AGENTS.md files, at most ${STEP_LIMITS.agentsMdLinesMax} lines in all`,
       'The proposed triggers do not exceed the level: level 1 none, level 2 request',
       'A secret finding opens no pull request',
+      ...(i.history ? [ackLine(i.history)] : []),
     ],
     questions: [],
   };
   // The template is fixed; a schema failure here is a bug, never input. Fail loudly.
   return BriefBodySchema.parse(body);
+}
+
+/** The estimate's sentences on the history scan: counts, then findings by rule, path and commit. */
+function historySentences(scan: Extract<HistoryScan, { ok: true }>): string[] {
+  if (!needsAck(scan)) {
+    return [
+      `The service scanned ${scan.blobs} blobs in ${scan.commits} commits of history for secrets and found none.`,
+    ];
+  }
+  const listed = scan.findings.slice(0, HISTORY_SCAN_LIMITS.listed).map((f) => {
+    const path = AggregatePathSchema.safeParse(f.path).success
+      ? maskLine(f.path, 120)
+      : '(a path with unusual characters)';
+    return `${f.rule} in ${path} at ${f.commit.slice(0, 12)}`;
+  });
+  const more = scan.findings.length - listed.length;
+  const cut = scan.truncated ? ' and stopped at its bounds' : '';
+  return [
+    `The service's history secret scan found ${scan.findings.length} finding(s)${cut}: ${listed.join('; ') || 'none listed'}${more > 0 ? `; and ${more} more` : ''}.`,
+    'No pull request opens until they are acknowledged: accepting this estimate does that. Rotate them first.',
+  ];
 }

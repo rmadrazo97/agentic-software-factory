@@ -24,12 +24,16 @@ export function composeCorePack(sources: PackSources): CorePack {
     (Object.keys(KIT_COMPOSITION) as StepKind[]).map((kind) => [kind, compose(sources, KIT_COMPOSITION[kind])]),
   ) as Record<StepKind, string>;
   const triagePrefix = sources.triageStdin.before;
+  // v0.8 (V8-7): `sre` rides along as `CorePack.agents.sre` (proposed for V8-0's `pack.ts`; the
+  // maintenance lane's card). No step kind composes it yet: no kit text holds it.
+  const agents = {
+    implementer: Object.freeze({ name: 'core:implementer', card: `${sources.card}\n`, tools: sources.tools }),
+    sre: Object.freeze({ name: 'core:sre', card: `${sources.sre.card}\n`, tools: sources.sre.tools }),
+  };
   const pack: CorePack = {
     name: 'core',
     version: sources.version,
-    agents: {
-      implementer: Object.freeze({ name: 'core:implementer', card: `${sources.card}\n`, tools: sources.tools }),
-    },
+    agents: Object.freeze(agents),
     skills: Object.freeze({
       triage: skill(sources, 'triage'),
       verify: skill(sources, 'verify'),

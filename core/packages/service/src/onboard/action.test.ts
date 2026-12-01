@@ -15,7 +15,9 @@ import { FakeClock, FakeForge, fakeRepo } from '@asf/seams/fakes';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { Caller } from '../context.js';
 import { handleOnboard, type OnboardActionDeps } from './action.js';
+import { HISTORY_ACK_PREFIX } from './proposed-contract.js';
 import { appliedConfig, OWNER, recordingLog, TEXT_ID, workItem } from './testing/fixtures.js';
+import { ALICE, BOB, commitAs } from './testing/history.js';
 
 type Created = Parameters<StoreQueries['createOnboardItem']>[0];
 
@@ -193,5 +195,30 @@ describe('onboard action', () => {
       mirror: forge.mirror.bind(forge),
     };
     await refusedWith(onboard(), 'unavailable', undefined);
+  });
+
+  it('v0.8: a clean history is stated in the estimate, with its fixed acceptance line', async () => {
+    await onboard();
+    const c = created[0] as Created;
+    expect(c.brief.intent).toContain('of history for secrets and found none');
+    expect(c.brief.acceptance.at(-1)).toBe(`${HISTORY_ACK_PREFIX} no findings in 1 commits.`);
+  });
+
+  it('v0.8: a secret in history is listed by rule, path and commit; accepting acknowledges its fingerprint', async () => {
+    const key = ['AKIA', 'Z7Q2EXAMPLE0FAKE'].join('');
+    const leak = await commitAs(forge, shop, [{ author: ALICE, files: { 'src/keys.js': `k = "${key}"\n` } }]);
+    await commitAs(forge, shop, [{ author: BOB, deletes: ['src/keys.js'] }]);
+    await onboard();
+    const c = created[0] as Created;
+    expect(c.brief.intent).toContain(`cloud-access-key in src/keys.js at ${leak.slice(0, 12)}`);
+    expect(c.brief.intent).toContain('No pull request opens until they are acknowledged');
+    const line = c.brief.acceptance.find((l) => l.startsWith(HISTORY_ACK_PREFIX));
+    expect(line).toMatch(/1 likely secret\(s\) in 1 commit\(s\); fingerprint [0-9a-f]{64}\./);
+    expect(JSON.stringify(c.brief)).not.toContain(key);
+    expect(BriefBodySchema.parse(c.brief)).toEqual(c.brief);
+    const warned = (deps.log as ReturnType<typeof recordingLog>).lines.find(
+      (l) => l.event === 'onboard.history_findings',
+    );
+    expect(warned?.fields).toEqual({ findings: 1, commits: 1, truncated: false });
   });
 });

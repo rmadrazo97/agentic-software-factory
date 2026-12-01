@@ -18,7 +18,12 @@ import {
 export const PACK_MANIFEST = 'pack.yaml';
 export const PACKAGE_MANIFEST = 'package.json';
 
-export const AGENT_FILES = { implementer: 'agents/implementer.md' } as const;
+/**
+ * The pack's agents (agents design: `core` ships two). v0.8 (plan-v0.8 3.6, V8-7): `sre`, the
+ * maintenance lane's agent, started on the three event kinds with a service-built brief.
+ */
+export const AGENT_FILES = { implementer: 'agents/implementer.md', sre: 'agents/sre.md' } as const;
+export type AgentName = keyof typeof AGENT_FILES;
 export const SKILL_FILES = {
   triage: 'skills/triage/SKILL.md',
   verify: 'skills/verify/SKILL.md',
