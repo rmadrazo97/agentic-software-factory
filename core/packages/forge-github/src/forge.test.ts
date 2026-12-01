@@ -273,7 +273,9 @@ describe('verifyUserSession (device-flow check)', () => {
     const e = await setup();
     await e.forge.verifyUserSession(OWNER_TOKEN);
     await openPr(e);
-    expect(e.emu.calls.filter((c) => c.auth === 'user')).toEqual([{ method: 'GET', path: '/user', auth: 'user' }]);
+    expect(
+      e.emu.calls.filter((c) => c.auth === 'user').map(({ method, path, auth }) => ({ method, path, auth })),
+    ).toEqual([{ method: 'GET', path: '/user', auth: 'user' }]);
     for (const l of e.emu.gitLog) expect(l.token).not.toBe(OWNER_TOKEN);
   });
 });

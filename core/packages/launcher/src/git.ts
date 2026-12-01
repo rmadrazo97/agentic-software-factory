@@ -30,7 +30,11 @@ export interface GitResult {
 }
 
 /** `extraEnv` adds variables for this one call (e.g. `GIT_LFS_SKIP_SMUDGE` for a takeover checkout). */
-export type Git = (cwd: string, args: readonly string[], extraEnv?: Readonly<Record<string, string>>) => Promise<GitResult>;
+export type Git = (
+  cwd: string,
+  args: readonly string[],
+  extraEnv?: Readonly<Record<string, string>>,
+) => Promise<GitResult>;
 
 export function makeGit(hostEnv: Readonly<Record<string, string | undefined>>): Git {
   const env: Record<string, string> = {};

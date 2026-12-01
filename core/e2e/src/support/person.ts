@@ -17,6 +17,8 @@ export interface ClaudeRecord {
   /** `git rev-parse HEAD` and the branch in the folder `claude` was opened in. */
   head: string;
   branch: string;
+  /** The factory MCP server the session was given (review M1: the session token it reads with). */
+  mcp: { url: string; token: string } | null;
 }
 
 const GIT_ENV = {
@@ -32,11 +34,19 @@ function fakeClaude(record: string): string {
 const { execFileSync } = require('node:child_process');
 const fs = require('node:fs');
 const git = (a) => execFileSync('git', a, { encoding: 'utf8' }).trim();
+const argv = process.argv.slice(2);
+let mcp = null;
+const i = argv.indexOf('--mcp-config');
+if (i >= 0) {
+  const servers = Object.values(JSON.parse(fs.readFileSync(argv[i + 1], 'utf8')).mcpServers);
+  if (servers[0]) mcp = { url: servers[0].url, token: servers[0].headers.Authorization.replace(/^Bearer /, '') };
+}
 fs.writeFileSync(${JSON.stringify(record)}, JSON.stringify({
-  argv: process.argv.slice(2),
+  argv,
   cwd: process.cwd(),
   head: git(['rev-parse', 'HEAD']),
   branch: git(['symbolic-ref', '--short', 'HEAD']),
+  mcp,
 }));
 `;
 }

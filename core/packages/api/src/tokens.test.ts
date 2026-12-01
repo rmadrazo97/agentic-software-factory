@@ -78,7 +78,10 @@ describe('takeover session tokens (v0.2 close-out, review M1)', () => {
       reason: 'bad-signature',
     });
     const other = '11111111-2222-4333-8444-555555555555';
-    expect(verifySessionToken(t.replace(run, other), { apiToken, now })).toEqual({ ok: false, reason: 'bad-signature' });
+    expect(verifySessionToken(t.replace(run, other), { apiToken, now })).toEqual({
+      ok: false,
+      reason: 'bad-signature',
+    });
     expect(verifySessionToken(t.replace(`.t-${run}`, ''), { apiToken, now })).toEqual({
       ok: false,
       reason: 'bad-signature',

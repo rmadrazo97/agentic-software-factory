@@ -75,6 +75,11 @@ export class ConditionalCache {
     }
   }
 
+  /** One resource at an already expanded `url`, conditional. `rawErrors`: rethrow failures unmapped. */
+  async oneAt<T>(kit: Kit, what: string, url: string, o: { rawErrors?: boolean } = {}): Promise<T> {
+    return (await this.get(kit, what, url, o.rawErrors === true)).data as T;
+  }
+
   /** One resource (`route` with `params`), conditional. */
   async one<T>(kit: Kit, what: string, route: string, params: Record<string, unknown>): Promise<T> {
     const { url } = kit.request.endpoint(route, params);

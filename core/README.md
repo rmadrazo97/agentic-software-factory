@@ -182,7 +182,16 @@ anything is checked out, the launcher fetches the run branch into a private ref
 (`refs/asf/takeover/<key>`), diffs it against the merge base with no working tree, and checks
 every changed path against security's list. Matching ignores case and Unicode form (your disk may
 too); a path with hidden characters, a gitlink, `.gitmodules`, two paths that fold to one name and
-a file an instruction file imports all count.
+a file an instruction file imports all count. So does any changed file that your project settings
+run by themselves (a hook's script, the status line command, an `apiKeyHelper`, the `Makefile` of a
+`make` hook, or a script those name in turn, read from `.claude/settings*.json` and `.mcp.json`).
+
+A takeover opens `claude` with `--setting-sources user`: the worktree's project settings, and
+their hooks and status line, are not loaded in that session. Git LFS content is not downloaded on
+that checkout (`GIT_LFS_SKIP_SMUDGE=1`); run `git lfs pull` after reading `.lfsconfig`. The
+session reads the item's accepted brief, though the item is `failed` or `cancelled`, until a new
+run starts (`retry`) or the item merges; a plain `factory start` of a failed or cancelled item
+gets no brief.
 
 - **Clean.** `start` opens `session/ASF-7` at the run's head and prints its SHA and
   `Close pull request #n`: close the run's pull request, it is superseded by your session.

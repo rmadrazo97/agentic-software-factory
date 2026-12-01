@@ -40,8 +40,8 @@ import {
   StepPaused,
 } from '../context.js';
 import { runnerModelId, stepMaxTurns } from './limits.js';
-import { runStartFrom } from './status.js';
 import type { LiveEntry, LiveSteps } from './live.js';
+import { runStartFrom } from './status.js';
 import type { StepInputs } from './step-inputs.js';
 
 export interface ExecutorOptions {

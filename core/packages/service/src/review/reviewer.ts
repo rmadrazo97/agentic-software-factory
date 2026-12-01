@@ -119,9 +119,11 @@ async function reviewSessionHead(ctx: ServiceContext, i: ReviewHeadInput): Promi
   const { statusSet, posted } = await postReview(ctx, head, review, truncated, wanted);
   if (posted && i.onPosted) {
     // Review m7: recorded at once; a failure here is logged, and the caller records it instead.
-    await i.onPosted(review.verdict).catch((err: unknown) =>
-      ctx.log.warn('review.session_record_failed', { prNumber: i.pr.number, error: errorName(err) }),
-    );
+    await i
+      .onPosted(review.verdict)
+      .catch((err: unknown) =>
+        ctx.log.warn('review.session_record_failed', { prNumber: i.pr.number, error: errorName(err) }),
+      );
   }
   return { posted, statusSet, verdict: posted ? review.verdict : null };
 }

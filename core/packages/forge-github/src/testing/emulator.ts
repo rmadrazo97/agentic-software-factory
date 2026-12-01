@@ -4,7 +4,7 @@
 // rulesets. It checks auth the way GitHub does: an RS256 App JWT on App routes, an installation
 // token scoped to the repository on repository routes, a user token on `/user`. Response bodies
 // follow GitHub's REST shapes for the fields the adapter reads.
-import { createPublicKey, generateKeyPairSync, randomBytes, verify } from 'node:crypto';
+import { createHash, createPublicKey, generateKeyPairSync, randomBytes, verify } from 'node:crypto';
 import { chmod, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -144,7 +144,13 @@ export class GitHubEmulator {
   private nextId = 1000;
   private nextPr = 1;
   /** Every REST call: method, path, auth kind. */
-  readonly calls: { method: string; path: string; auth: 'jwt' | 'installation' | 'user' | 'none' | 'bad' }[] = [];
+  readonly calls: {
+    method: string;
+    path: string;
+    auth: 'jwt' | 'installation' | 'user' | 'none' | 'bad';
+    /** Review M3: the answer's status; 304 (not modified) costs no rate limit on GitHub. */
+    status?: number;
+  }[] = [];
   /** Tokens minted for installations (tests check they never appear in errors). */
   readonly minted: string[] = [];
   /** The `repositories` each minted token was scoped to (null: the whole installation). */
@@ -466,11 +472,27 @@ export class GitHubEmulator {
       fault.times -= 1;
       return [fault.status, fault.body ?? { message: 'fault' }, fault.headers ?? {}];
     }
+    const call = this.calls[this.calls.length - 1];
+    let reply: Reply;
     try {
-      return await this.route(ctx, auth);
+      reply = await this.route(ctx, auth);
     } catch (err) {
-      return [500, { message: `emulator: ${(err as Error).message}` }];
+      reply = [500, { message: `emulator: ${(err as Error).message}` }];
     }
+    // Conditional GETs as GitHub answers them (review M3): an ETag on every 200, and a bodiless
+    // 304 when the request's If-None-Match names the same answer.
+    if (method === 'GET' && reply[0] === 200) {
+      const headers = { ...(reply[2] ?? {}) };
+      const etag = `W/"${createHash('sha1')
+        .update(JSON.stringify(reply[1] ?? null))
+        .update(headers.link ?? '')
+        .digest('hex')}"`;
+      headers.etag = etag;
+      if (ctx.headers['if-none-match'] === etag) reply = [304, undefined, { etag }];
+      else reply = [200, reply[1], headers];
+    }
+    if (call) call.status = reply[0];
+    return reply;
   }
 
   private async route(ctx: Ctx, auth: ReturnType<GitHubEmulator['auth']>): Promise<Reply> {
@@ -809,6 +831,24 @@ export class GitHubEmulator {
       deletions: files.reduce((s, f) => s + f.deletions, 0),
       changed_files: files.length,
       mergeable,
+      // Not a timestamp: a value that changes whenever the pull request does, which is all the
+      // adapter compares (review M3). GitHub's comments and reviews bump it too.
+      updated_at: `2026-01-01T00:00:00Z#${createHash('sha1')
+        .update(
+          JSON.stringify([
+            head,
+            baseTip,
+            p.title,
+            p.body,
+            p.draft,
+            p.state,
+            p.merged,
+            e.comments.get(p.number)?.length ?? 0,
+            e.reviews.get(p.number)?.length ?? 0,
+          ]),
+        )
+        .digest('hex')
+        .slice(0, 12)}`,
     };
   }
 

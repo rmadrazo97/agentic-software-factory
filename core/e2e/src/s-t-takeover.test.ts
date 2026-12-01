@@ -7,6 +7,7 @@
 //     CLAUDE.md imports it with `@docs/x.md`.
 // (t) After a later commit lands on the run branch, `--reviewed <the run's commit>` opens exactly
 //     that commit on `session/<key>`; a SHA not on the branch is refused.
+import { readStepInput } from '@asf/mcp';
 import { editBehaviour, FAKE_CLAUDE_AGENTS_MD } from '@asf/seams/fakes';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { ensureCliBuilt } from './support/cli.js';
@@ -132,5 +133,19 @@ describe.skipIf(!hasDatabase)('(s), (t) the takeover check of factory start', ()
     const after = await w.item(key);
     expect(after.item.state).toBe('cancelled');
     expect(after.run?.headSha).toBe(run.headSha);
+
+    // Review M1 (owner call): the takeover session reads the item's accepted brief through the
+    // real MCP door, with project settings off for the run's commit (review M4) ...
+    expect(opened?.argv.slice(-2)).toEqual(['--setting-sources', 'user']);
+    const mcp = opened?.mcp;
+    expect(mcp).toBeTruthy();
+    const read = await readStepInput({ url: mcp?.url ?? '', token: mcp?.token ?? null });
+    expect(read).toMatchObject({ ok: true, input: { kind: 'session', key } });
+    // ... until a new run starts: then the same token reads nothing.
+    await w.client.retry({ key });
+    expect(await readStepInput({ url: mcp?.url ?? '', token: mcp?.token ?? null })).toEqual({
+      ok: false,
+      refusal: 'no-brief',
+    });
   }, 90_000);
 });

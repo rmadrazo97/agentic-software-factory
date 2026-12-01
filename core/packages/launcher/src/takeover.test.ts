@@ -199,8 +199,11 @@ describe('commandHits (review M4: files unchanged project settings run on open)'
   it('hits a changed script a SessionStart hook, the status line or an apiKeyHelper names', async () => {
     const s = settings({
       permissions: { allow: ['Bash(ls:*)'] },
-      hooks: { SessionStart: [{ hooks: [{ type: 'command', command: 'bash "$CLAUDE_PROJECT_DIR"/scripts/boot.sh' }] }] },
+      hooks: {
+        SessionStart: [{ hooks: [{ type: 'command', command: 'bash "$CLAUDE_PROJECT_DIR"/scripts/boot.sh' }] }],
+      },
       statusLine: { type: 'command', command: './tools/status --short' },
+      // biome-ignore lint/suspicious/noTemplateCurlyInString: a shell variable in a settings command, not a template
       apiKeyHelper: 'node ${CLAUDE_PROJECT_DIR}/bin/key.js',
     });
     const files = {
@@ -267,7 +270,9 @@ describe('commandHits (review M4: files unchanged project settings run on open)'
       'scripts/real/boot.sh': 'x',
     };
     expect(
-      await run(files, ['scripts/real/boot.sh'], { 'scripts/start': { mode: '120000' } }).then((h) => h.map((x) => x.path)),
+      await run(files, ['scripts/real/boot.sh'], { 'scripts/start': { mode: '120000' } }).then((h) =>
+        h.map((x) => x.path),
+      ),
     ).toEqual(['scripts/real/boot.sh']);
     expect(
       await run({ '.claude/settings.json': settings({ permissions: { allow: ['scripts/x'] } }), 'scripts/x': 'x' }, [

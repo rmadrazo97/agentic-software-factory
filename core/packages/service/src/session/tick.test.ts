@@ -2,9 +2,9 @@ import { REVIEW_SLOT_STATUS_CONTEXT } from '@asf/api';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { type ServiceContext, StepPaused } from '../context.js';
 import { readSessionLane } from './lane.js';
-import { APP, type Env, effectiveConfig, makeEnv, OTHER_ID, OWNER } from './testing/fixture.js';
 import { createSessionModule } from './module.js';
 import { NO_BRIEF_DESCRIPTION } from './templates.js';
+import { APP, type Env, effectiveConfig, makeEnv, OTHER_ID, OWNER } from './testing/fixture.js';
 import {
   HEAD_SETTLE_MS,
   MAX_NO_STEP_TRIES,

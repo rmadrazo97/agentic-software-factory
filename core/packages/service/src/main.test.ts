@@ -312,7 +312,7 @@ describe.skipIf(!baseUrl)('startService', () => {
       },
       briefId: '00000000-0000-4000-8000-000000000001',
     });
-    expect(r).toEqual({ posted: false, statusSet: null, verdict: null });
+    expect(r).toEqual({ posted: false, statusSet: null, verdict: null, reason: 'no-item' });
     expect(forge.statusWrites).toEqual([]);
   });
 

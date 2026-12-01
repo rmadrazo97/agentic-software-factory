@@ -220,7 +220,8 @@ export class World {
         clock: this.clock,
         hostEnv: o.hostEnv ?? this.opts.hostEnv ?? { PATH: '/usr/bin:/bin', HOME: this.home },
       },
-      { loop: { auto: false }, log: this.log, ...(o.store ? { store: o.store } : {}) },
+      // The scenarios tick the loop by hand: the session lane polls on every tick.
+      { loop: { auto: false }, sessionPollSeconds: 0, log: this.log, ...(o.store ? { store: o.store } : {}) },
     );
     this.services.push(svc);
     this.svc = svc;

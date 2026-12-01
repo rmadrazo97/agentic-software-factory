@@ -817,13 +817,18 @@ describe('factory start: takeover check (inv-18)', () => {
     const head = pushRun({ 'src/a.ts': 'a\n' });
     const r = await factoryStart({ key: KEY, agent: 'claude' }, deps(failedRun(head, { runState: 'cancelled' })));
     expect(r).toMatchObject({ ok: true, from: 'session' });
-    expect(out).toContain(`${KEY} is cancelled: the factory serves its brief only to the session that took its run over.`);
+    expect(out).toContain(
+      `${KEY} is cancelled: the factory serves its brief only to the session that took its run over.`,
+    );
     expect(record().argv.filter((a) => a.startsWith('-'))).toEqual([...LAUNCHER_FLAGS]);
     const cfg = JSON.parse(record().files['--mcp-config']?.content ?? '{}') as {
       mcpServers: Record<string, { headers: { Authorization: string } }>;
     };
     const token = cfg.mcpServers[MCP_SERVER_NAME]?.headers.Authorization.replace(/^Bearer /, '') ?? '';
-    expect(verifySessionToken(token, { apiToken: API_TOKEN, now: NOW })).toMatchObject({ ok: true, takeoverRunId: null });
+    expect(verifySessionToken(token, { apiToken: API_TOKEN, now: NOW })).toMatchObject({
+      ok: true,
+      takeoverRunId: null,
+    });
   });
 
   it('checks the takeover out with Git LFS downloads off, and says so', async () => {

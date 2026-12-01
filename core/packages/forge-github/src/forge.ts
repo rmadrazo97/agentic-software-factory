@@ -72,7 +72,10 @@ export class GitHubForge implements Forge {
   /** Review M3: polled reads are conditional (ETag); unchanged answers cost no rate limit. */
   private readonly conditional = new ConditionalCache();
   /** Review M3: pull requests read in full, by `<repo>#<number>`, reused while unchanged. */
-  private readonly pulls = new Map<string, { updatedAt: string; headSha: string; baseSha: string; pr: Pr; at: number }>();
+  private readonly pulls = new Map<
+    string,
+    { updatedAt: string; headSha: string; baseSha: string; pr: Pr; at: number }
+  >();
   /** A commit's author never changes: `<repo>@<sha>` → GitHub user ID (null: none). */
   private readonly commitAuthors = new Map<string, number | null>();
   /** The merge base of two commits never changes: `<repo>@<base>...<head>` → SHA. */
@@ -144,7 +147,16 @@ export class GitHubForge implements Forge {
 
   async defaultBranch(r: Repo): Promise<{ name: string; sha: string }> {
     const kit = this.kit(r);
-    const { data: repo } = await call('GET repository', () => kit.rest.repos.get({ owner: r.owner, repo: r.name }));
+    // Review M3: both reads are conditional; `needsYou` asks for the default branch on every answer.
+    const repo = await this.conditional.one<{ default_branch: string }>(
+      kit,
+      'GET repository',
+      'GET /repos/{owner}/{repo}',
+      {
+        owner: r.owner,
+        repo: r.name,
+      },
+    );
     const name = repo.default_branch;
     const sha = await this.refSha(r, name);
     if (!sha) throw new ForgeError('not-found', 'empty repository');
@@ -155,7 +167,13 @@ export class GitHubForge implements Forge {
   private async refSha(r: Repo, branch: string): Promise<string | null> {
     const kit = this.kit(r);
     try {
-      const { data } = await kit.rest.git.getRef({ owner: r.owner, repo: r.name, ref: `heads/${branch}` });
+      // Conditional (review M3): GitHub answers 304 only when the ref did not move, so a push's
+      // head check stays exact.
+      const { url } = kit.rest.git.getRef.endpoint({ owner: r.owner, repo: r.name, ref: `heads/${branch}` });
+      const data = await this.conditional.oneAt<
+        | { ref: string; object: { sha: string; type: string } }
+        | { ref: string; object: { sha: string; type: string } }[]
+      >(kit, 'GET ref', url, { rawErrors: true });
       // A prefix match answers with a list; only an exact ref counts.
       if (Array.isArray(data)) return null;
       if (data.ref !== `refs/heads/${branch}` || data.object.type !== 'commit') return null;
@@ -448,9 +466,19 @@ export class GitHubForge implements Forge {
 
   async reviews(r: Repo, n: number): Promise<Review[]> {
     const kit = this.kit(r);
-    const rows = await call('GET reviews', () =>
-      kit.paginate(kit.rest.pulls.listReviews, { owner: r.owner, repo: r.name, pull_number: n, per_page: 100 }),
-    );
+    // Review M3: conditional; `needsYou` reads every session pull request's reviews on each answer.
+    const rows = await this.conditional.list<{
+      id: number;
+      user: { id: number } | null;
+      state: string;
+      commit_id: string | null;
+      body: string;
+    }>(kit, 'GET reviews', 'GET /repos/{owner}/{repo}/pulls/{pull_number}/reviews', {
+      owner: r.owner,
+      repo: r.name,
+      pull_number: n,
+      per_page: 100,
+    });
     const out: Review[] = [];
     for (const row of rows) {
       const m = mapReview({

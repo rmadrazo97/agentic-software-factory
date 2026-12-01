@@ -59,6 +59,8 @@ export interface StartOptions {
   loop?: { auto?: boolean; intervalMs?: number };
   /** How often the loop re-reads the protected head (default 60 s). */
   applyEveryMs?: number;
+  /** For tests: the session lane's poll interval in seconds (0: every loop tick), past the config's 30 s floor. */
+  sessionPollSeconds?: number;
   /** How often the loop runs the VM, pin and CI probe (default 10 min). */
   probeEveryMs?: number;
   log?: ServiceLogger;
@@ -145,6 +147,8 @@ export async function startService(
   } catch (e) {
     throw new ServiceStartError('config', e instanceof Error ? e.message : 'service config invalid');
   }
+  // Tests drive the loop tick by tick; the config file cannot go below 30 s (review M3).
+  if (options.sessionPollSeconds !== undefined) config = { ...config, sessionPollSeconds: options.sessionPollSeconds };
   const log = options.log ?? jsonLogger();
   const clock = adapters.clock ?? systemClock;
   const apiToken = adapters.apiToken ?? (await readApiToken(config.apiTokenPath));

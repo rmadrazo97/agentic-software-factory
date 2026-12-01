@@ -48,6 +48,14 @@ function codeOf(fn: () => unknown): string | null {
 }
 
 describe('parseServiceConfig', () => {
+  it('review M3: the session lane polls every 60 s by default, never more often than every 30 s', () => {
+    expect(parseServiceConfig(VALID).sessionPollSeconds).toBe(60);
+    expect(parseServiceConfig({ ...VALID, sessionPollSeconds: 120 }).sessionPollSeconds).toBe(120);
+    for (const bad of [0, 2, 29, 3601, 1.5]) {
+      expect(codeOf(() => parseServiceConfig({ ...VALID, sessionPollSeconds: bad }))).toBe('invalid');
+    }
+  });
+
   it('fills defaults and splits owner/name', () => {
     const c = parseServiceConfig(VALID);
     expect(c.controlRepo).toEqual({ owner: 'octo', name: 'my-app' });
