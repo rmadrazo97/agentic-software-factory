@@ -1,0 +1,83 @@
+{
+  "duplicates": [
+    {
+      "firstFile": {
+        "end": 13,
+        "endLoc": {
+          "column": 1,
+          "line": 13,
+          "position": 257
+        },
+        "name": "src/a.ts",
+        "start": 1,
+        "startLoc": {
+          "column": 23,
+          "line": 1,
+          "position": 23
+        }
+      },
+      "format": "typescript",
+      "fragment": "export function compute(items: number[]): number {\n  let total = 0;\n  for (const item of items) {\n    if (item > 10) {\n      total += item * 2;\n    } else if (item > 5) {\n      total += item + 3;\n    } else {\n      total -= item;\n    }\n  }\n  return total;\n}",
+      "isNew": false,
+      "kind": "exact",
+      "lines": 13,
+      "secondFile": {
+        "end": 13,
+        "endLoc": {
+          "column": 1,
+          "line": 13,
+          "position": 255
+        },
+        "name": "src/b.ts",
+        "start": 1,
+        "startLoc": {
+          "column": 21,
+          "line": 1,
+          "position": 21
+        }
+      },
+      "tokens": 64
+    }
+  ],
+  "statistics": {
+    "detectionDate": "2026-12-01T02:33:04.314Z",
+    "formats": {
+      "javascript": {
+        "clones": 0,
+        "duplicatedLines": 0,
+        "duplicatedTokens": 0,
+        "lines": 13,
+        "newClones": 0,
+        "newDuplicatedLines": 0,
+        "percentage": 0.0,
+        "percentageTokens": 0.0,
+        "sources": 1,
+        "tokens": 70
+      },
+      "typescript": {
+        "clones": 1,
+        "duplicatedLines": 13,
+        "duplicatedTokens": 64,
+        "lines": 26,
+        "newClones": 0,
+        "newDuplicatedLines": 0,
+        "percentage": 50.0,
+        "percentageTokens": 47.76119402985074,
+        "sources": 2,
+        "tokens": 134
+      }
+    },
+    "total": {
+      "clones": 1,
+      "duplicatedLines": 13,
+      "duplicatedTokens": 64,
+      "lines": 39,
+      "newClones": 0,
+      "newDuplicatedLines": 0,
+      "percentage": 33.33333333333333,
+      "percentageTokens": 31.372549019607842,
+      "sources": 3,
+      "tokens": 204
+    }
+  }
+}
