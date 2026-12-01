@@ -110,7 +110,9 @@ describe.skipIf(!ns.ok)('E2bSandbox on the fake E2B server', () => {
         seatPort: seat.port,
       });
       const h = await sb.create(randomUUID(), randomUUID(), { proxy: rig.proxy });
-      const probe = rig.fake.requests.filter((r) => r.op === 'start' && r.sandboxId === h.id).map((r) => JSON.stringify(r.json));
+      const probe = rig.fake.requests
+        .filter((r) => r.op === 'start' && r.sandboxId === h.id)
+        .map((r) => JSON.stringify(r.json));
       expect(probe.some((j) => j.includes(`127.0.0.1:${seat.port}`))).toBe(true);
       await sb.destroy(h);
     } finally {

@@ -1,10 +1,14 @@
 // Invariant 25 (plan-v0.3 §7): a pack policy can only tighten. One test per row of the spec's
 // combine table (docs/factory-as-code, "Reuse and merging"), then the floor rule.
 import type { PolicySpec } from '@asf/api';
-import { OFFICIAL_PACK_PREFIX } from '@asf/api';
+import {
+  EGRESS_ORDER as API_EGRESS_ORDER,
+  ISOLATION_ORDER as API_ISOLATION_ORDER,
+  OFFICIAL_PACK_PREFIX,
+} from '@asf/api';
 import { describe, expect, it } from 'vitest';
 import { spec } from '../loader.js';
-import { BUILT_IN_POLICY, combine, meet } from './table.js';
+import { BUILT_IN_POLICY, combine, EGRESS_ORDER, ISOLATION_ORDER, meet } from './table.js';
 
 /** Two local policies combined (the table, no built-in default). */
 const both = (a: PolicySpec, b: PolicySpec) => combine({ builtIn: {}, local: [a, b], packs: [] });

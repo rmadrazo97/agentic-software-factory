@@ -27,7 +27,10 @@ const DEPLOY = {
     mirrors: ['registry.npmjs.org'],
   },
   proxy: { envoyBin: '/opt/envoy', envoyDigest: `sha256:${'0'.repeat(64)}`, listenHost: '10.0.2.2', seatPort: 7470 },
-} satisfies E2bDeployInput;
+};
+// Compile-time: the full shape is assignable to what the adapter reads.
+const _assignable: E2bDeployInput = DEPLOY;
+void _assignable;
 
 const client = new HttpE2bClient({ apiUrl: 'http://127.0.0.1:1' });
 
@@ -59,22 +62,20 @@ describe('checkE2bUrl', () => {
     expect(checkE2bUrl('http://127.0.0.1:3000/')).toBe('http://127.0.0.1:3000');
     expect(checkE2bUrl('https://e2b.internal/api')).toBe('https://e2b.internal/api');
   });
-  it.each([
-    'not a url',
-    'ftp://e2b.internal',
-    'http://u:secret@e2b.internal',
-    'http://e2b.internal/?k=v',
-  ])('refuses %s, without echoing it', (u) => {
-    let msg = '';
-    try {
-      checkE2bUrl(u);
-    } catch (err) {
-      expect(err).toBeInstanceOf(E2bConfigError);
-      msg = (err as Error).message;
-    }
-    expect(msg).not.toBe('');
-    expect(msg).not.toContain('secret');
-  });
+  it.each(['not a url', 'ftp://e2b.internal', 'http://u:secret@e2b.internal', 'http://e2b.internal/?k=v'])(
+    'refuses %s, without echoing it',
+    (u) => {
+      let msg = '';
+      try {
+        checkE2bUrl(u);
+      } catch (err) {
+        expect(err).toBeInstanceOf(E2bConfigError);
+        msg = (err as Error).message;
+      }
+      expect(msg).not.toBe('');
+      expect(msg).not.toContain('secret');
+    },
+  );
 });
 
 describe('readApiKey', () => {

@@ -18,7 +18,11 @@
 // built-in default sets `egress` and `isolation`, so `min` keeps a pack from widening either. The raise caps are numbers the built-in
 // default always sets (2 and 3), so `min` keeps a pack from raising either.
 import type { EgressLevel, HistoryLevel, IsolationLevel, PolicySpec, Tier } from '@asf/api';
-import { EGRESS_ORDER as API_EGRESS_ORDER, ISOLATION_ORDER as API_ISOLATION_ORDER, OFFICIAL_PACK_PREFIX } from '@asf/api';
+import {
+  EGRESS_ORDER as API_EGRESS_ORDER,
+  ISOLATION_ORDER as API_ISOLATION_ORDER,
+  OFFICIAL_PACK_PREFIX,
+} from '@asf/api';
 
 type Ceilings = NonNullable<PolicySpec['ceilings']>;
 type Area = NonNullable<PolicySpec['areas']>[number];

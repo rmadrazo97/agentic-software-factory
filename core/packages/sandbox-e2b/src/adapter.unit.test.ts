@@ -106,9 +106,9 @@ describe('create fails closed before any microVM exists (inv-47, inv-50)', () =>
   });
   it('a malformed proxy: bad-proxy; the seat listener: seat-listener; no create call', async () => {
     const c = new ScriptedClient();
-    expect(await refusal(make(c).create('r', 's', { proxy: { url: 'http://proxy.local:3128', caPem: TEST_CA_PEM } }))).toEqual([
-      SANDBOX_CREATE_RULES.badProxy,
-    ]);
+    expect(
+      await refusal(make(c).create('r', 's', { proxy: { url: 'http://proxy.local:3128', caPem: TEST_CA_PEM } })),
+    ).toEqual([SANDBOX_CREATE_RULES.badProxy]);
     const seat = new E2bSandbox({
       client: c,
       templateId: TEST_TEMPLATE.templateID,

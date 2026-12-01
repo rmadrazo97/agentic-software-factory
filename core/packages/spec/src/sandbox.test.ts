@@ -60,8 +60,10 @@ describe('the min rule over two policies', () => {
 
   it('allowHosts intersect; one policy unset adds no constraint', () => {
     expect(
-      local({ ceilings: { allowHosts: ['a.example.com', 'b.example.com'] } }, { ceilings: { allowHosts: ['b.example.com'] } })
-        .ceilings?.allowHosts,
+      local(
+        { ceilings: { allowHosts: ['a.example.com', 'b.example.com'] } },
+        { ceilings: { allowHosts: ['b.example.com'] } },
+      ).ceilings?.allowHosts,
     ).toEqual(['b.example.com']);
     expect(local({ ceilings: { allowHosts: ['a.example.com'] } }, {}).ceilings?.allowHosts).toEqual(['a.example.com']);
   });
@@ -87,11 +89,17 @@ describe('the min rule over two policies', () => {
     const r = loadWithPack({
       files,
       ...target,
-      packPolicies: new Map([['baseline', { ceilings: { isolation: 'gvisor', egress: 'none', allowHosts: ['b.example.com'] } }]]),
+      packPolicies: new Map([
+        ['baseline', { ceilings: { isolation: 'gvisor', egress: 'none', allowHosts: ['b.example.com'] } }],
+      ]),
     });
     expect(r.ok).toBe(true);
     if (r.ok) {
-      expect(r.config.policy.ceilings).toMatchObject({ isolation: 'gvisor', egress: 'none', allowHosts: ['b.example.com'] });
+      expect(r.config.policy.ceilings).toMatchObject({
+        isolation: 'gvisor',
+        egress: 'none',
+        allowHosts: ['b.example.com'],
+      });
       // The default runner states nothing: vm (stronger is allowed) and the default egress narrowed.
       expect(r.config.lane.sandbox).toEqual({ isolation: 'vm', egress: 'none', allowHosts: [] });
     }
@@ -133,14 +141,22 @@ describe('a pack policy cannot weaken (inv-25)', () => {
 
   it('a pack policy tightens all three, and the runner is then held to the tighter value', () => {
     const local = ceilings({ isolation: 'container', egress: 'open', allowHosts: ['a.example.com', 'b.example.com'] });
-    const pack: PolicySpec = { ceilings: { isolation: 'vm', egress: 'package-mirrors', allowHosts: ['a.example.com'] } };
-    const ok = withPack(pack, both(local, sandbox({ isolation: 'vm', egress: 'package-mirrors', allowHosts: ['a.example.com'] })));
+    const pack: PolicySpec = {
+      ceilings: { isolation: 'vm', egress: 'package-mirrors', allowHosts: ['a.example.com'] },
+    };
+    const ok = withPack(
+      pack,
+      both(local, sandbox({ isolation: 'vm', egress: 'package-mirrors', allowHosts: ['a.example.com'] })),
+    );
     expect(ok.ok && ok.config.lane.sandbox).toEqual({
       isolation: 'vm',
       egress: 'package-mirrors',
       allowHosts: ['a.example.com'],
     });
-    const over = withPack(pack, both(local, sandbox({ isolation: 'gvisor', egress: 'open', allowHosts: ['b.example.com'] })));
+    const over = withPack(
+      pack,
+      both(local, sandbox({ isolation: 'gvisor', egress: 'open', allowHosts: ['b.example.com'] })),
+    );
     expect(problemRules(over)).toEqual([
       'guardrail.ceiling-isolation',
       'guardrail.ceiling-egress',
@@ -191,21 +207,22 @@ describe('a Runner is held to its ceilings (checked, never clamped)', () => {
     expect(none.problems.map((p) => p.rule)).toEqual(['guardrail.ceiling-allow-hosts']);
     expect(none.problems[0]?.message).toContain('no policy sets ceilings.allowHosts');
     const some = run(
-      both(sandbox({ allowHosts: ['api.stripe.com', 'evil.example.com'] }), ceilings({ allowHosts: ['api.stripe.com'] })),
+      both(
+        sandbox({ allowHosts: ['api.stripe.com', 'evil.example.com'] }),
+        ceilings({ allowHosts: ['api.stripe.com'] }),
+      ),
     );
     expect(some.problems.map((p) => `${p.line} ${p.rule}`)).toEqual(['24 guardrail.ceiling-allow-hosts']);
-    const ok = run(
-      both(sandbox({ allowHosts: ['api.stripe.com'] }), ceilings({ allowHosts: ['api.stripe.com'] })),
-    );
+    const ok = run(both(sandbox({ allowHosts: ['api.stripe.com'] }), ceilings({ allowHosts: ['api.stripe.com'] })));
     expect(ok.problems).toEqual([]);
     expect(ok.config?.lane.sandbox?.allowHosts).toEqual(['api.stripe.com']);
     expect(ok.config?.policy.ceilings.allowHosts).toEqual(['api.stripe.com']);
   });
 
   it('an IP literal, single label or local-only name is refused by the subset layer', () => {
-    expect(rules(both(sandbox({ allowHosts: ['169.254.169.254'] }), ceilings({ allowHosts: ['169.254.169.254'] })))).toEqual(
-      ['unsupported-in-v0.1', 'unsupported-in-v0.1'],
-    );
+    expect(
+      rules(both(sandbox({ allowHosts: ['169.254.169.254'] }), ceilings({ allowHosts: ['169.254.169.254'] }))),
+    ).toEqual(['unsupported-in-v0.1', 'unsupported-in-v0.1']);
     expect(rules(ceilings({ allowHosts: ['db.internal'] }))).toEqual(['unsupported-in-v0.1']);
   });
 
@@ -250,7 +267,9 @@ describe('inv-50, the spec half: ceiling × runner', () => {
 
   it('effectiveSandbox is total: a value above its ceiling becomes the ceiling, an unlisted host is dropped', () => {
     const c = { isolation: 'vm' as const, egress: 'none' as const, allowHosts: ['a.example.com'] };
-    expect(effectiveSandbox({ isolation: 'container', egress: 'open', allowHosts: ['a.example.com', 'b.example.com'] }, c)).toEqual({
+    expect(
+      effectiveSandbox({ isolation: 'container', egress: 'open', allowHosts: ['a.example.com', 'b.example.com'] }, c),
+    ).toEqual({
       isolation: 'vm',
       egress: 'none',
       allowHosts: ['a.example.com'],
@@ -296,7 +315,12 @@ describe('explain carries the sandbox', () => {
   it('with nothing set: built-in rows, no host', () => {
     const r = explain(v01Files(), 'lane.sandbox', { controlRepo: target.controlRepo });
     expect(r.ok && r.rows).toEqual([
-      { path: 'lane.sandbox.isolation', value: 'vm', origin: 'built-in', bound: { by: 'policy.ceilings.isolation', value: 'vm' } },
+      {
+        path: 'lane.sandbox.isolation',
+        value: 'vm',
+        origin: 'built-in',
+        bound: { by: 'policy.ceilings.isolation', value: 'vm' },
+      },
       {
         path: 'lane.sandbox.egress',
         value: 'package-mirrors',

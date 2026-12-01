@@ -36,7 +36,9 @@ const API_KEY_MAX_BYTES = 4096;
  */
 export function e2bSandboxOptionsFromDeploy(
   deploy: E2bDeployInput,
-  deps: { client: E2bClient } & Partial<Omit<E2bSandboxOptions, 'client' | 'templateId' | 'templateDigest' | 'seatPort'>>,
+  deps: { client: E2bClient } & Partial<
+    Omit<E2bSandboxOptions, 'client' | 'templateId' | 'templateDigest' | 'seatPort'>
+  >,
 ): E2bSandboxOptions | null {
   const sb = deploy.sandbox;
   if (!sb || !deploy.proxy) return null;
@@ -62,7 +64,8 @@ export function checkE2bUrl(raw: string): string {
   } catch {
     throw new E2bConfigError('deploy.sandbox.e2bUrl is not a URL');
   }
-  if (u.protocol !== 'http:' && u.protocol !== 'https:') throw new E2bConfigError('deploy.sandbox.e2bUrl is not http(s)');
+  if (u.protocol !== 'http:' && u.protocol !== 'https:')
+    throw new E2bConfigError('deploy.sandbox.e2bUrl is not http(s)');
   if (u.username || u.password) throw new E2bConfigError('deploy.sandbox.e2bUrl must not carry credentials');
   if (u.search || u.hash) throw new E2bConfigError('deploy.sandbox.e2bUrl must have no query or fragment');
   return u.toString().replace(/\/+$/, '');
@@ -77,7 +80,9 @@ export async function readApiKey(path: string): Promise<string> {
     throw new E2bConfigError(`deploy.sandbox.apiKeyPath: ${why}`);
   };
   // O_NOFOLLOW, then fstat of what was opened: a link is refused and nothing is swapped in between.
-  const fh = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK).catch(() => refuse('cannot be read'));
+  const fh = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK).catch(() =>
+    refuse('cannot be read'),
+  );
   let text: string;
   try {
     const st = await fh.stat();
