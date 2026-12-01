@@ -15,7 +15,7 @@ import {
 } from '@asf/api';
 import { decideRaise, raisedRequestText as referenceRequestText } from '@asf/raise';
 import { CONTRACT_APP, preparedFor, raiseOnce, raiseStoreContract } from '@asf/raise/contract';
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { StoreInputError } from './errors.js';
 import { raisedRequestText } from './raise.js';
 import {

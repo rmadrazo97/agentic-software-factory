@@ -49,9 +49,7 @@ export function healthCandidates(rows: readonly RunLogEntry[], from: Date, to: D
   }
   const inWindow = (at: Date): boolean => at >= from && at < to;
   return {
-    runs: [...lastEnd]
-      .filter(([, at]) => inWindow(at))
-      .map(([runId]) => ({ runId, merged: merged.has(runId) })),
+    runs: [...lastEnd].filter(([, at]) => inWindow(at)).map(([runId]) => ({ runId, merged: merged.has(runId) })),
     sessions: [...lastReview.values()]
       .filter((s) => inWindow(s.at))
       .map(({ workItemId, prNumber, headSha }) => ({ workItemId, prNumber, headSha })),

@@ -1,0 +1,64 @@
+# code-health: the ratchet (plan-v0.5 3.4; invariant 44). A rule's count may not rise from the
+# merge base to the head, no new rule may appear and no suppression may be added.
+#
+# Copy into the app repo (the factory never writes under .github/):
+#   workflow.yml                         -> .github/workflows/code-health.yml
+#   compare.mjs, ratchet.json,
+#   biome.json, .jscpd.json              -> .github/code-health/
+#   tools/package.json,
+#   tools/package-lock.json              -> .github/code-health/tools/
+# Then make `code-health` a required status of the default branch, and add `code-health` to
+# `mergeTiers.approveMerge.require` in the Policy (a change you merge yourself).
+#
+# The job runs on every pull request and always reports: there is no path filter. The step, its
+# pinned tools and every limit are read from the merge base, never from the change under review,
+# so a change to them counts from the pull request after the one that merges it. Until the merge
+# base holds them, the job is red (fail closed). Clones (jscpd) are report-only for the first
+# month; set `reportOnly` to false in ratchet.json to make them count.
+name: code-health
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: code-health-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  code-health:
+    name: code-health
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      BASE_SHA: ${{ github.event.pull_request.base.sha }}
+      HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '22'
+      - name: Read the step and its tools from the merge base
+        run: |
+          set -euo pipefail
+          mb="$(git merge-base "$BASE_SHA" "$HEAD_SHA")"
+          dir="$RUNNER_TEMP/code-health"
+          mkdir -p "$dir/tools"
+          git show "$mb:.github/code-health/compare.mjs" > "$dir/compare.mjs"
+          git show "$mb:.github/code-health/tools/package.json" > "$dir/tools/package.json"
+          git show "$mb:.github/code-health/tools/package-lock.json" > "$dir/tools/package-lock.json"
+      - name: Install the pinned tools (never from the app's manifest)
+        working-directory: ${{ runner.temp }}/code-health/tools
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Compare the merge base and the head
+        run: |
+          set -euo pipefail
+          bin="$RUNNER_TEMP/code-health/tools/node_modules/.bin"
+          node "$RUNNER_TEMP/code-health/compare.mjs" --repo "$GITHUB_WORKSPACE" \
+            --base "$BASE_SHA" --head "$HEAD_SHA" --biome "$bin/biome" --jscpd "$bin/jscpd"

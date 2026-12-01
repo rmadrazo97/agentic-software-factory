@@ -29,8 +29,8 @@ import {
   type IsoWeek,
   isoWeekRange,
   type LogEventName,
-  RING0_HEARTBEAT,
   type RaisedItemView,
+  RING0_HEARTBEAT,
   type RunLogEntry,
 } from '@asf/api';
 import { needsYouRaised, raisedDigest } from '@asf/raise';
@@ -301,8 +301,7 @@ export function buildDigest(i: DigestInput): DigestView {
 export function raisedBlock(items: readonly RaisedItemView[], from: Date, to: Date): NonNullable<DigestView['raised']> {
   return raisedDigest(items, { from, to })
     .filter(
-      (r) =>
-        r.raised + r.accepted + r.expired + r.undecided + Object.values(r.closed).reduce((a, b) => a + b, 0) > 0,
+      (r) => r.raised + r.accepted + r.expired + r.undecided + Object.values(r.closed).reduce((a, b) => a + b, 0) > 0,
     )
     .slice(0, RAISED_AGENTS_MAX);
 }

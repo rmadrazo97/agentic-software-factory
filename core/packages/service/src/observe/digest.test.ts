@@ -1,14 +1,18 @@
 // V4-7 acceptance (plan-v0.4 §8): a table test per heartbeat rule and per small-count window; an
 // empty week renders counts of 0. Also: reverts from the mirror (number 3), "Needs you" cut to
 // key, app, kind and age, refusals by check, limit failures, the export line, and no person field.
+// V5-9 acceptance (plan-v0.5 §8): table tests for number 8 ("not measured" with no check), raised
+// per agent and `unverified`, and the auto-merge block.
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
   type ActionOutput,
+  type AutoMergeBlocker,
   DIGEST_REFUSAL_EVENTS,
   type DigestView,
   DigestViewSchema,
+  HEARTBEAT_NOTES,
   type LogEventData,
   type LogEventName,
   type NeedsYouRow,
@@ -23,7 +27,9 @@ import { FakeClock } from '@asf/seams/fakes';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { Caller } from '../context.js';
 import { createDigests, DIGEST_ROW_LIMIT, type DigestContext } from './digest.js';
-import { heartbeatWindow } from './digest-build.js';
+import { autoMergeBlock, autoMergeRuns } from './digest-automerge.js';
+import { heartbeatWindow, MERGED_OVER_RED_NOTE, raisedBlock } from './digest-build.js';
+import { HEALTH_PRS_MAX, healthCandidates, healthReading } from './digest-health.js';
 import { parseReverts } from './digest-reverts.js';
 
 // ---- fixtures ----
@@ -159,7 +165,7 @@ interface CtxOpts {
   telemetry?: boolean;
   backlog?: { rows: number; oldestAt: Date | null };
   /** v0.5: `store.raisedItems`. */
-  raisedItems?: RaisedItemView[];
+  raisedItems?: RaisedItemView[] | 'fail';
   /** v0.5: `Forge.checks` by head SHA (absent: none), or a forge that fails. */
   checks?: Record<string, { name: string; status: ForgeCheckStatus }[]> | 'fail';
 }
@@ -217,7 +223,10 @@ function makeCtx(o: CtxOpts) {
             (f.afterId === undefined || r.id > f.afterId),
         )
         .slice(0, f.limit ?? 1000),
-    raisedItems: async () => o.raisedItems ?? [],
+    raisedItems: async () => {
+      if (o.raisedItems === 'fail') throw new Error('store: not built');
+      return o.raisedItems ?? [];
+    },
     getWorkItem: async (id: string) => o.items?.find((i) => i.id === id) ?? null,
     getWorkItemByKey: async (key: string) => o.items?.find((i) => i.key === key) ?? null,
     getRun: async (id: string) => o.runs?.find((r) => r.id === id) ?? null,
@@ -599,6 +608,8 @@ describe('digest below the block', () => {
       export: { on: false, backlog: 0, oldestAgeSeconds: null },
     });
     expect(reads.mirror).toBe(0);
+    expect(reads.checks).toEqual([]);
+    expect(v).toMatchObject({ raised: [], autoMerge: { would: 0, total: 0, byBlocker: [], laterChanged: 0 } });
     expect(DigestViewSchema.safeParse(v).success).toBe(true);
   });
 
@@ -751,6 +762,416 @@ describe('digest below the block', () => {
       { check: 'expired', count: 1 },
     ]);
     expect(reads.rows).toBeLessThan(10);
+  });
+});
+
+// ---- v0.5 (V5-9): number 8, raised per agent, the auto-merge report ----
+
+const FINAL = sha(500);
+const EARLIER = sha(501);
+const CH = (status: ForgeCheckStatus) => [
+  { name: 'build', status: 'success' as const },
+  { name: 'code-health', status },
+];
+/** A run that ends at `at` (`to`), with its pull request at `head`. */
+function endedRun(log: Log, n: number, at: Date, to: 'done' | 'failed' | 'cancelled' = 'done'): void {
+  log.add(
+    'run.transition',
+    at,
+    { from: 'waiting', to, waitKind: null },
+    { runId: uuid('2', n), workItemId: uuid('1', n) },
+  );
+}
+const runRec = (n: number, headSha: string | null = FINAL, prNumber: number | null = n, app = 'web') =>
+  ({ id: uuid('2', n), workItemId: uuid('1', n), app, prNumber, headSha }) as Run;
+
+describe('digest number 8, health-gate trips (v0.5 3.4 step 5)', () => {
+  const cases: {
+    name: string;
+    checks: { name: string; status: ForgeCheckStatus }[];
+    row: { value: number | null; count: number; note?: string };
+  }[] = [
+    {
+      name: 'no code-health check',
+      checks: [{ name: 'build', status: 'failure' }],
+      row: { value: null, count: 0, note: 'not measured' },
+    },
+    { name: 'success', checks: CH('success'), row: { value: 0, count: 0 } },
+    { name: 'pending', checks: CH('pending'), row: { value: 0, count: 0 } },
+    { name: 'neutral', checks: CH('neutral'), row: { value: 0, count: 0 } },
+    { name: 'failure', checks: CH('failure'), row: { value: 1, count: 1 } },
+  ];
+  for (const c of cases) {
+    it(`a run's final head with ${c.name}`, async () => {
+      const log = new Log();
+      tenInWeek(log);
+      endedRun(log, 101, t(2), 'failed');
+      const { digests, reads } = makeCtx({ log, runs: [runRec(101)], checks: { [FINAL]: c.checks } });
+      const v = await digests.build(WEEK, caller());
+      expect(hb(v, 8)).toEqual({ n: 8, label: 'health-gate trips', ...c.row });
+      expect(reads.checks).toEqual([`acme/web@${FINAL}`]);
+    });
+  }
+
+  it('only the final head counts: an earlier head’s failure and re-runs add no trip', async () => {
+    const log = new Log();
+    tenInWeek(log);
+    endedRun(log, 101, t(2));
+    endedRun(log, 102, t(3));
+    const { digests, reads } = makeCtx({
+      log,
+      runs: [runRec(101), runRec(102, sha(502))],
+      checks: { [EARLIER]: CH('failure'), [FINAL]: CH('success'), [sha(502)]: CH('failure') },
+    });
+    const v = await digests.build(WEEK, caller());
+    expect(hb(v, 8)).toMatchObject({ value: 1, count: 1 });
+    expect(reads.checks).not.toContain(`acme/web@${EARLIER}`);
+  });
+
+  it('a pull request counts in the window of its run’s last end only, never twice', async () => {
+    const log = new Log();
+    tenInWeek(log);
+    endedRun(log, 101, t(2)); // in the week
+    endedRun(log, 102, t(-3)); // last week
+    endedRun(log, 103, t(8)); // next week
+    endedRun(log, 104, t(2), 'failed'); // failed in the week, retried, failed again next week
+    endedRun(log, 104, t(9), 'failed');
+    log.add('run.transition', t(1), { from: 'running', to: 'waiting', waitKind: 'ci' }, { runId: uuid('2', 105) }); // not an end
+    const runs = [101, 102, 103, 104, 105].map((n) => runRec(n));
+    const { digests, reads } = makeCtx({ log, runs, checks: { [FINAL]: CH('failure') } });
+    const v = await digests.build(WEEK, caller());
+    expect(hb(v, 8)).toMatchObject({ value: 1, count: 1 });
+    expect(reads.checks).toHaveLength(1);
+  });
+
+  it('a session pull request: read at the last head the service reviewed, in that review’s window', async () => {
+    const log = new Log();
+    tenInWeek(log);
+    const review = (at: Date, prNumber: number, headSha: string, item = uuid('6', 1)) =>
+      log.add('session.review', at, { prNumber, headSha, outcome: 'posted', verdict: 'pass' }, { workItemId: item });
+    review(t(1), 7, EARLIER);
+    review(t(2), 7, FINAL);
+    review(t(3), 8, sha(503), uuid('6', 2));
+    review(t(8), 8, sha(504), uuid('6', 2)); // reviewed again next week: counted there
+    const items = [
+      { id: uuid('6', 1), key: 'ASF-61', app: 'web' },
+      { id: uuid('6', 2), key: 'ASF-62', app: 'web' },
+    ] as WorkItem[];
+    const { digests, reads } = makeCtx({
+      log,
+      items,
+      checks: { [EARLIER]: CH('failure'), [FINAL]: CH('failure'), [sha(503)]: CH('failure') },
+    });
+    const v = await digests.build(WEEK, caller());
+    expect(hb(v, 8)).toMatchObject({ value: 1, count: 1 });
+    expect(reads.checks).toEqual([`acme/web@${FINAL}`]);
+  });
+
+  it('a pull request merged over red is a trip, marked (code health §4)', async () => {
+    const log = new Log();
+    tenInWeek(log);
+    endedRun(log, 101, t(2));
+    log.add(
+      'merge.decision',
+      t(2),
+      { tier: 'full-review', merged: true, check: 'merged', mergeSha: sha(601) },
+      { runId: uuid('2', 101), workItemId: uuid('1', 101) },
+    );
+    endedRun(log, 102, t(3), 'cancelled');
+    const v = await makeCtx({
+      log,
+      runs: [runRec(101), runRec(102)],
+      checks: { [FINAL]: CH('failure') },
+    }).digests.build(WEEK, caller());
+    const marked = (HEARTBEAT_NOTES as readonly string[]).includes(MERGED_OVER_RED_NOTE);
+    expect(hb(v, 8)).toEqual({
+      n: 8,
+      label: 'health-gate trips',
+      value: 2,
+      count: 2,
+      ...(marked ? { note: MERGED_OVER_RED_NOTE } : {}),
+    });
+    expect(
+      healthReading([
+        { merged: true, codeHealth: 'failure' },
+        { merged: false, codeHealth: 'failure' },
+        { merged: true, codeHealth: 'success' },
+        { merged: true, codeHealth: null },
+      ]),
+    ).toEqual({ measured: 3, trips: 2, mergedOverRed: 1 });
+  });
+
+  it('"not measured", never 0, when the forge or the config cannot be read; counts only keeps the count', async () => {
+    const setup = () => {
+      const log = new Log();
+      tenInWeek(log);
+      endedRun(log, 101, t(2));
+      return log;
+    };
+    const failing = await makeCtx({ log: setup(), runs: [runRec(101)], checks: 'fail' }).digests.build(WEEK, caller());
+    expect(hb(failing, 8)).toMatchObject({ value: null, count: 0, note: 'not measured' });
+    const noConfig = await makeCtx({
+      log: setup(),
+      runs: [runRec(101)],
+      noConfig: true,
+      checks: { [FINAL]: CH('failure') },
+    }).digests.build(WEEK, caller());
+    expect(hb(noConfig, 8)).toMatchObject({ value: null, note: 'not measured' });
+    const noPr = await makeCtx({
+      log: setup(),
+      runs: [runRec(101, null, null)],
+      checks: { [FINAL]: CH('failure') },
+    }).digests.build(WEEK, caller());
+    expect(hb(noPr, 8)).toMatchObject({ value: null, note: 'not measured' });
+
+    const small = new Log(); // a small week: counts only
+    endedRun(small, 101, t(2));
+    const v = await makeCtx({ log: small, runs: [runRec(101)], checks: { [FINAL]: CH('failure') } }).digests.build(
+      WEEK,
+      caller(),
+    );
+    expect(v.window.countsOnly).toBe(true);
+    expect(hb(v, 8)).toEqual({ n: 8, label: 'health-gate trips', value: null, count: 1 });
+  });
+
+  it('more pull requests than one digest reads: "not measured" and no forge read', async () => {
+    const log = new Log();
+    tenInWeek(log);
+    const runs: Run[] = [];
+    for (let n = 1; n <= HEALTH_PRS_MAX + 1; n += 1) {
+      endedRun(log, 1000 + n, t(2));
+      runs.push(runRec(1000 + n));
+    }
+    const { digests, reads } = makeCtx({ log, runs, checks: { [FINAL]: CH('failure') } });
+    expect(hb(await digests.build(WEEK, caller()), 8)).toMatchObject({ value: null, note: 'not measured' });
+    expect(reads.checks).toEqual([]);
+  });
+
+  it('healthCandidates alone: run ends and session reviews, each at its last row', () => {
+    const log = new Log();
+    endedRun(log, 1, t(1));
+    endedRun(log, 2, t(1));
+    endedRun(log, 2, t(8));
+    log.add(
+      'merge.decision',
+      t(1),
+      { tier: 'approve-merge', merged: true, check: 'merged', mergeSha: sha(1) },
+      { runId: uuid('2', 1) },
+    );
+    const c = healthCandidates(log.sorted(), t(0), t(7));
+    expect(c).toEqual({ runs: [{ runId: uuid('2', 1), merged: true }], sessions: [] });
+  });
+});
+
+describe('digest auto-merge report (v0.5 3.6)', () => {
+  const report = (log: Log, n: number, at: Date, blockers: AutoMergeBlocker[], point: 'tier' | 'merge' = 'tier') =>
+    log.add(
+      'automerge.report',
+      at,
+      { would: blockers.length === 0, blockers, at: point },
+      { runId: uuid('2', n), workItemId: uuid('1', n) },
+    );
+
+  it('would of total at each run’s latest report in the window; blockers most first, ties in report order', async () => {
+    const log = new Log();
+    report(log, 1, t(1), []);
+    report(log, 1, t(2), [], 'merge');
+    report(log, 2, t(1), ['coverage-unknown', 'agent-raised']);
+    report(log, 2, t(3), ['coverage-unknown']);
+    report(log, 3, t(1), ['path-outside', 'coverage-unknown']);
+    report(log, 4, t(-30), ['coverage-red']); // before the window
+    report(log, 5, t(1), []);
+    report(log, 5, t(2), ['verify-not-pass']);
+    report(log, 6, t(8), []); // after the week
+    const { digests, reads } = makeCtx({ log, mirror: 'fail' });
+    const v = await digests.build(WEEK, caller());
+    expect(v.autoMerge).toEqual({
+      would: 1,
+      total: 4,
+      byBlocker: [
+        { blocker: 'coverage-unknown', count: 2 },
+        { blocker: 'path-outside', count: 1 },
+        { blocker: 'verify-not-pass', count: 1 },
+      ],
+      laterChanged: 0,
+    });
+    expect(reads.mirror).toBe(0); // no `would` change merged: no forge read
+  });
+
+  it('laterChanged: changes requested, a fix step or a revert after the first would; not before, not a comment', async () => {
+    const log = new Log();
+    const runCols = (n: number) => ({ runId: uuid('2', n), workItemId: uuid('1', n) });
+    const reviewed = (n: number, at: Date, state: 'changes_requested' | 'commented' | 'approved') =>
+      log.add('review.received', at, { reviewId: 900 + n, state, commitSha: sha(n), onHead: true }, runCols(n));
+    reviewed(1, t(0.5), 'changes_requested'); // before its first would: not "later"
+    report(log, 1, t(1), []);
+    reviewed(1, t(1.5), 'commented');
+    report(log, 2, t(1), []);
+    reviewed(2, t(2), 'changes_requested');
+    report(log, 3, t(1), []);
+    log.add('fix.started', t(2), { cause: 'checks', fixSteps: 1 }, runCols(3));
+    report(log, 4, t(1), []);
+    report(log, 4, t(2), [], 'merge');
+    log.add(
+      'merge.decision',
+      t(2),
+      { tier: 'approve-merge', merged: true, check: 'merged', mergeSha: sha(704) },
+      runCols(4),
+    );
+    report(log, 5, t(1), []);
+    log.add(
+      'merge.decision',
+      t(2),
+      { tier: 'approve-merge', merged: true, check: 'merged', mergeSha: sha(705) },
+      runCols(5),
+    );
+    report(log, 6, t(1), ['coverage-red']);
+    reviewed(6, t(2), 'changes_requested'); // not a would change
+    const mirror = await repoWith([
+      { at: t(0.2), message: revertMsg(sha(705)) }, // before run 5's would: not "later"
+      { at: t(4), message: revertMsg(sha(704)) },
+    ]);
+    const v = await makeCtx({ log, mirror }).digests.build(WEEK, caller());
+    expect(v.autoMerge).toMatchObject({ would: 5, total: 6, laterChanged: 3 });
+    expect(hb(v, 3)).toMatchObject({ value: null }); // counts only: number 3 stays hidden
+  });
+
+  it('autoMergeRuns and autoMergeBlock alone', () => {
+    const log = new Log();
+    report(log, 1, t(1), ['coverage-unknown']);
+    report(log, 1, t(2), []);
+    const runs = autoMergeRuns(log.sorted(), t(0), t(7));
+    expect(runs).toEqual([
+      { runId: uuid('2', 1), would: true, blockers: [], firstWould: { id: 2, at: t(2) }, mergeSha: null },
+    ]);
+    expect(autoMergeBlock(runs, new Set([uuid('2', 1)]))).toEqual({
+      would: 1,
+      total: 1,
+      byBlocker: [],
+      laterChanged: 1,
+    });
+    expect(autoMergeBlock([], new Set())).toEqual({ would: 0, total: 0, byBlocker: [], laterChanged: 0 });
+  });
+});
+
+describe('digest raised per agent and unverified (v0.5 3.2, 3.3)', () => {
+  let k = 0;
+  const raised = (o: Partial<RaisedItemView>): RaisedItemView => {
+    k += 1;
+    return {
+      itemId: uuid('7', k),
+      key: `ASF-${700 + k}`,
+      app: 'web',
+      raisedBy: 'core:implementer',
+      raisedRunId: uuid('8', k),
+      private: false,
+      state: 'triaged',
+      evidence: 'checked',
+      occurrences: 1,
+      createdAt: t(1),
+      closeReason: null,
+      closedAt: null,
+      accepted: false,
+      ...o,
+    };
+  };
+
+  it('(ax) unverified evidence: a count, never a row; pending, private and decided items are not in it', async () => {
+    const items = [
+      raised({ evidence: 'unverified' }),
+      raised({ evidence: 'unverified', state: 'created' }),
+      raised({ evidence: 'unverified', private: true }),
+      raised({ evidence: null }),
+      raised({ evidence: 'unverified', state: 'cancelled', closeReason: 'expired', closedAt: t(2) }),
+    ];
+    const v = await makeCtx({ log: new Log(), raisedItems: items }).digests.build(WEEK, caller());
+    expect(v.unverified).toBe(2);
+    expect(v.needsYou).toEqual([]);
+    expect(v.raised).toEqual([
+      {
+        raisedBy: 'core:implementer',
+        raised: 5,
+        private: 1,
+        accepted: 0,
+        closed: { wrong: 0, 'not-worth-it': 0, duplicate: 0, later: 0 },
+        expired: 1,
+        undecided: 4,
+      },
+    ]);
+    const text = JSON.stringify(v);
+    for (const banned of ['ASF-7', 'requester', 'acceptor']) expect(text).not.toContain(banned);
+  });
+
+  it('per agent over the window: raised, private, accepted, closed by reason, expired; idle agents left out', async () => {
+    const log = new Log();
+    tenInWeek(log); // a one-week window
+    const items = [
+      raised({ createdAt: t(-3), state: 'cancelled', closeReason: 'wrong', closedAt: t(1) }), // raised last week
+      raised({ createdAt: t(1), state: 'running', accepted: true }),
+      raised({ createdAt: t(2), state: 'cancelled', closeReason: 'later', closedAt: t(3) }),
+      raised({ createdAt: t(2), private: true, state: 'created' }),
+      raised({ raisedBy: 'core:reviewer', createdAt: t(-3), state: 'triaged' }), // undecided from last week
+      raised({ raisedBy: 'core:old', createdAt: t(-30), state: 'cancelled', closeReason: 'wrong', closedAt: t(-20) }),
+    ];
+    const v = await makeCtx({ log, raisedItems: items }).digests.build(WEEK, caller());
+    expect(v.raised).toEqual([
+      {
+        raisedBy: 'core:implementer',
+        raised: 3,
+        private: 1,
+        accepted: 1,
+        closed: { wrong: 1, 'not-worth-it': 0, duplicate: 0, later: 1 },
+        expired: 0,
+        undecided: 1,
+      },
+      {
+        raisedBy: 'core:reviewer',
+        raised: 0,
+        private: 0,
+        accepted: 0,
+        closed: { wrong: 0, 'not-worth-it': 0, duplicate: 0, later: 0 },
+        expired: 0,
+        undecided: 1,
+      },
+    ]);
+    expect(raisedBlock([], t(0), t(7))).toEqual([]);
+  });
+
+  it('checked raised items beyond the action’s own rows count in "needs you"', async () => {
+    const row = (n: number): NeedsYouRow =>
+      ({
+        kind: 'raised',
+        id: `raised:ASF-${n}`,
+        key: `ASF-${n}`,
+        app: 'web',
+        raisedBy: 'core:implementer',
+        evidence: 'checked',
+        occurrences: 2,
+      }) as NeedsYouRow;
+    const v = await makeCtx({
+      log: new Log(),
+      needsYou: {
+        rows: [row(1), row(2), row(3)],
+        briefsTotal: 0,
+        openSessionPrs: 0,
+        forgeUnavailable: false,
+        raisedTotal: 5,
+        raisedUnverified: 1,
+        raisedPending: 1,
+        raisedPrivate: 1,
+      },
+    }).digests.build(WEEK, caller());
+    expect(v.needsYou.map((r) => [r.key, r.kind])).toEqual([
+      ['ASF-1', 'raised'],
+      ['ASF-2', 'raised'],
+      ['ASF-3', 'raised'],
+    ]);
+    expect(v.needsYouMore).toBe(2);
+  });
+
+  it('a store that cannot list agent items fails the digest rather than read unverified as 0', async () => {
+    const { digests } = makeCtx({ log: new Log(), raisedItems: 'fail' });
+    await expect(digests.build(WEEK, caller())).rejects.toThrow(/not built/);
   });
 });
 
