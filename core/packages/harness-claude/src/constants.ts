@@ -68,5 +68,25 @@ export const NEVER_TOOLS = ['WebFetch', 'WebSearch', 'Task', 'Agent', 'Skill', '
 /** Names of the files `launch` asks the service to write to the step's harness folder. */
 export const HARNESS_FILES = { mcpConfig: 'mcp.json', kit: 'kit.md' } as const;
 
+/**
+ * Built-in tools that can change files in the worktree. A step that has none of them (triage,
+ * verify) cannot write `.claude/**`, so the post-step byte compare (S3-1) skips it.
+ */
+export const WRITING_TOOLS = ['Edit', 'Write', 'Bash', 'NotebookEdit'] as const;
+
+/** Whether a step kind's `--tools` include a tool that can write files (build, fix, spec, onboard). */
+export function stepMayWrite(kind: StepKind): boolean {
+  return CLAUDE_STEP_TOOLS[kind].tools.some((t) => (WRITING_TOOLS as readonly string[]).includes(t));
+}
+
+/**
+ * Spike S3 question 1 (plan-v0.3 §12), not run yet: may hooks or settings a step writes mid-run
+ * load in that same `claude` process, despite `--setting-sources user`? The default is api's
+ * `S3_SETTINGS_MAY_LOAD_MID_RUN` (true, the safer answer), mirrored here because an adapter
+ * imports seams only and seams does not re-export it (request V3-3 #1); `constants.test.ts` pins
+ * it. Overridden only by `ClaudeHarnessOptions.settingsMayLoadMidRun` on a recorded "no".
+ */
+export const DEFAULT_SETTINGS_MAY_LOAD_MID_RUN = true;
+
 /** Refusal rule of the pin check; the same code as the `harness-version` start check. */
 export const HARNESS_VERSION_RULE = 'harness-version';

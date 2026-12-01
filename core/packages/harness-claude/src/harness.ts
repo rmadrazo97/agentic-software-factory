@@ -10,11 +10,11 @@ import type {
   Sandbox,
   SandboxHandle,
 } from '@asf/seams';
-import { CLAUDE_CLEAR_LIST, CLAUDE_HARNESS_TYPE } from './constants.js';
+import { CLAUDE_CLEAR_LIST, CLAUDE_HARNESS_TYPE, type StepKind } from './constants.js';
 import { buildLaunchPlan } from './launch.js';
 import { type ClaudeHarnessOptions, type ResolvedOptions, resolveOptions } from './options.js';
 import { parseClaudeResult } from './parse.js';
-import { preflight } from './preflight.js';
+import { postStepRefusals, preflight } from './preflight.js';
 import { checkPin, pinRefusals, readVersion } from './version.js';
 
 export class ClaudeHarness implements Harness {
@@ -49,6 +49,15 @@ export class ClaudeHarness implements Harness {
 
   preflight(i: PreflightInput): Refusal[] {
     return preflight(this.clearList, i);
+  }
+
+  /**
+   * S3 question 1: refusals when a step that can write changed harness config (`.claude/**`,
+   * `.mcp.json`) between its checkout and its end, while `settingsMayLoadMidRun` is true.
+   * Maps are path → sha256 hex, as for `preflight`.
+   */
+  postStepRefusals(kind: StepKind, checkoutFiles: Map<string, string>, afterFiles: Map<string, string>): Refusal[] {
+    return postStepRefusals(this.opts.settingsMayLoadMidRun, kind, checkoutFiles, afterFiles);
   }
 
   /** Throws `HarnessLaunchError` on input it will not run. */

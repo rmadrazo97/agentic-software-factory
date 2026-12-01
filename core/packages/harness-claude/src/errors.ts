@@ -1,7 +1,12 @@
 // Typed errors of the claude-code adapter. Messages are fixed text: never a token, a model
 // reply or a brief.
 
-export type HarnessConfigErrorCode = 'bad-binary' | 'bad-permission-mode' | 'bad-env' | 'bad-pinned-root';
+export type HarnessConfigErrorCode =
+  | 'bad-binary'
+  | 'bad-permission-mode'
+  | 'bad-env'
+  | 'bad-pinned-root'
+  | 'bad-spike-s3';
 
 /** `ClaudeHarnessOptions` were refused at construction (wiring error; the service does not start). */
 export class HarnessConfigError extends Error {

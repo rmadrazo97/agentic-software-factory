@@ -23,7 +23,7 @@ import {
   LAUNCHER_FLAGS,
   LAUNCHER_TAKEOVER_FLAGS,
   MCP_SERVER_NAME,
-  verifySessionToken,
+  MCP_SESSION_PATH,
 } from '@asf/api';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { type Git, makeGit } from './git.js';
@@ -221,6 +221,18 @@ function record(): FakeRecord {
   return JSON.parse(readFileSync(recordPath, 'utf8')) as FakeRecord;
 }
 
+/**
+ * v0.3 §3.6, V3-7 acceptance: the `--mcp-config` file names `/session` on loopback and holds no
+ * token: no header, no bearer, no `asfs.` session token, no API token, no other key.
+ */
+function expectTokenFreeConfig(rec: FakeRecord, url = `http://127.0.0.1:7462${MCP_SESSION_PATH}`): void {
+  const raw = rec.files['--mcp-config']?.content ?? '';
+  expect(JSON.parse(raw)).toEqual({ mcpServers: { [MCP_SERVER_NAME]: { type: 'http', url } } });
+  for (const secret of [API_TOKEN, 'Bearer', 'asfs.', 'Authorization', 'headers']) expect(raw).not.toContain(secret);
+  for (const a of rec.argv) expect(a).not.toContain(API_TOKEN);
+  for (const v of Object.values(rec.env)) expect(v).not.toContain(API_TOKEN);
+}
+
 function filesUnder(dir: string): string[] {
   const acc: string[] = [];
   for (const e of readdirSync(dir, { withFileTypes: true })) {
@@ -311,16 +323,9 @@ describe('factory start', () => {
     expect(rec.files['--append-system-prompt-file']).toEqual({ content: KIT, mode: 0o600 });
     expect(existsSync(tmpRun)).toBe(false);
 
-    // The MCP config: the factory server on loopback with a session token for this item only.
-    const cfg = JSON.parse(rec.files['--mcp-config']?.content ?? '{}') as {
-      mcpServers: Record<string, { type: string; url: string; headers: { Authorization: string } }>;
-    };
-    expect(Object.keys(cfg.mcpServers)).toEqual([MCP_SERVER_NAME]);
-    const server = cfg.mcpServers[MCP_SERVER_NAME];
-    expect(server?.url).toBe('http://127.0.0.1:7462/mcp');
-    const token = server?.headers.Authorization.replace(/^Bearer /, '') ?? '';
-    const check = verifySessionToken(token, { apiToken: API_TOKEN, now: NOW });
-    expect(check).toMatchObject({ ok: true, key: KEY });
+    // The MCP config (v0.3 §3.6): the factory server's read-only `/session` endpoint on loopback,
+    // its URL only: no header, no token.
+    expectTokenFreeConfig(rec);
 
     // The branch is cut from the default branch and lives in the worktree.
     expect(sh(wt, 'git', ['rev-parse', '--abbrev-ref', 'HEAD'])).toBe(`session/${KEY}`);
@@ -610,17 +615,11 @@ describe('factory start: takeover check (inv-18)', () => {
     expect(record().argv.filter((a) => a.startsWith('-'))).toEqual([...LAUNCHER_FLAGS, '--setting-sources']);
     expect(record().argv.slice(-2)).toEqual([...LAUNCHER_TAKEOVER_FLAGS]);
     expect(out.some((l) => l.includes('Project settings (.claude/settings*.json) are not loaded'))).toBe(true);
-    // Review M1 (owner call): the session token names the run taken over, so the service serves
-    // the ended item's brief to this session only.
-    const cfg = JSON.parse(record().files['--mcp-config']?.content ?? '{}') as {
-      mcpServers: Record<string, { headers: { Authorization: string } }>;
-    };
-    const token = cfg.mcpServers[MCP_SERVER_NAME]?.headers.Authorization.replace(/^Bearer /, '') ?? '';
-    expect(verifySessionToken(token, { apiToken: API_TOKEN, now: NOW })).toMatchObject({
-      ok: true,
-      key: KEY,
-      takeoverRunId: RUN_UUID,
-    });
+    // v0.3 §3.6: the takeover token of review M1 is retired; a takeover's config holds no token either.
+    expectTokenFreeConfig(record());
+    expect(out).toContain(
+      `${KEY} is failed: the factory may serve no brief for it in this session; show the agent its criteria yourself if so.`,
+    );
     // No factory/** ref and no private ref remain.
     expect(localRefs().filter((ref) => ref.includes(RUN_ID) || ref.startsWith('refs/asf/'))).toEqual([]);
   });
@@ -811,24 +810,17 @@ describe('factory start: takeover check (inv-18)', () => {
     expectNothingCreated();
   });
 
-  it('review M1: a start that is no takeover gets a plain token and says the ended item serves no brief', async () => {
-    // session/<key> exists, so the cancelled run is not taken over: v0.1's start, plain token.
+  it('review M1: a start that is no takeover gets no token and says the ended item may serve no brief', async () => {
+    // session/<key> exists, so the cancelled run is not taken over: v0.1's start.
     sh(repoDir, 'git', ['branch', `session/${KEY}`, 'origin/main']);
     const head = pushRun({ 'src/a.ts': 'a\n' });
     const r = await factoryStart({ key: KEY, agent: 'claude' }, deps(failedRun(head, { runState: 'cancelled' })));
     expect(r).toMatchObject({ ok: true, from: 'session' });
     expect(out).toContain(
-      `${KEY} is cancelled: the factory serves its brief only to the session that took its run over.`,
+      `${KEY} is cancelled: the factory may serve no brief for it in this session; show the agent its criteria yourself if so.`,
     );
     expect(record().argv.filter((a) => a.startsWith('-'))).toEqual([...LAUNCHER_FLAGS]);
-    const cfg = JSON.parse(record().files['--mcp-config']?.content ?? '{}') as {
-      mcpServers: Record<string, { headers: { Authorization: string } }>;
-    };
-    const token = cfg.mcpServers[MCP_SERVER_NAME]?.headers.Authorization.replace(/^Bearer /, '') ?? '';
-    expect(verifySessionToken(token, { apiToken: API_TOKEN, now: NOW })).toMatchObject({
-      ok: true,
-      takeoverRunId: null,
-    });
+    expectTokenFreeConfig(record());
   });
 
   it('checks the takeover out with Git LFS downloads off, and says so', async () => {
@@ -861,5 +853,60 @@ describe('factory start: takeover check (inv-18)', () => {
     const head = pushRun({ 'src/a.ts': 'a\n' });
     expect(await factoryStart({ key: KEY, agent: 'claude' }, deps(failedRun(head)))).toMatchObject({ ok: true });
     expect(existsSync(marker)).toBe(false);
+  });
+});
+
+// ---- v0.3 §3.6: the MCP door, token-free (V3-7) ----
+
+function withOAuth(oauth: { issuer: string } | null | undefined): LauncherApi & { calls: string[] } {
+  const api = stubApi(() => itemStatus());
+  const view = ACTIONS.config.output.parse({ ...configView, ...(oauth !== undefined ? { oauth } : {}) });
+  return { ...api, config: async () => view };
+}
+
+describe('factory start: the MCP door (v0.3 §3.6)', () => {
+  it('starts without an API token and names /session whatever path the door URL has', async () => {
+    const { apiToken: _unused, ...noToken } = deps(stubApi(() => itemStatus()), {
+      mcpUrl: 'http://localhost:7999/mcp#frag',
+    });
+    const r = await factoryStart({ key: KEY, agent: 'claude' }, noToken);
+    expect(r).toMatchObject({ ok: true });
+    expectTokenFreeConfig(record(), `http://localhost:7999${MCP_SESSION_PATH}`);
+  });
+
+  it('the default door URL also opens /session on the default MCP port', async () => {
+    const { mcpUrl: _u, ...d } = deps(stubApi(() => itemStatus()));
+    expect(await factoryStart({ key: KEY, agent: 'claude' }, d)).toMatchObject({ ok: true });
+    expectTokenFreeConfig(record());
+  });
+
+  it('refuses a door URL with credentials or a query, before anything is created', async () => {
+    for (const mcpUrl of ['http://u:p@127.0.0.1:7462/mcp', 'http://127.0.0.1:7462/mcp?token=x', 'https://127.0.0.1/mcp']) {
+      expectRefused(await factoryStart({ key: KEY, agent: 'claude' }, deps(stubApi(() => itemStatus()), { mcpUrl })), 'bad-mcp-url');
+    }
+    expect(existsSync(worktreePath())).toBe(false);
+    expect(existsSync(recordPath)).toBe(false);
+  });
+
+  it('prints the sign-in hint naming the authorization server, and the key to read', async () => {
+    const r = await factoryStart({ key: KEY, agent: 'claude' }, deps(withOAuth({ issuer: 'https://github.com/login/oauth' })));
+    expect(r).toMatchObject({ ok: true });
+    expect(out).toContain(
+      `The factory MCP server holds no token: sign in with github.com once, in the session's /mcp menu (server ${MCP_SERVER_NAME}).`,
+    );
+    expect(out).toContain(`Its tools here are read-only. The agent reads the brief with get_step_input and key ${KEY}.`);
+    expectTokenFreeConfig(record());
+  });
+
+  it('warns when the door has no sign-in set up, and still writes no token', async () => {
+    const r = await factoryStart({ key: KEY, agent: 'claude' }, deps(withOAuth(null)));
+    expect(r).toMatchObject({ ok: true });
+    expect(out.some((l) => l.startsWith("warning: the factory's MCP door has no sign-in set up"))).toBe(true);
+    expectTokenFreeConfig(record());
+  });
+
+  it('a config view from before v0.3 (no oauth field) gets the generic hint', async () => {
+    await factoryStart({ key: KEY, agent: 'claude' }, deps(withOAuth(undefined)));
+    expect(out.some((l) => l.includes('sign in with your forge account once'))).toBe(true);
   });
 });

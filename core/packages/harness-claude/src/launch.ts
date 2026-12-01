@@ -25,7 +25,7 @@ function kindOf(kind: unknown): StepKind {
   return kind as StepKind;
 }
 
-/** The step's turns: fixed for triage and verify, the item's limit for build and fix. */
+/** The step's turns: fixed for triage, verify and spec; the item's limit for build, fix and onboard. */
 function turnsFor(kind: StepKind, maxTurns: number): number {
   const fixed = CLAUDE_STEP_TOOLS[kind].maxTurns;
   if (fixed !== 'limits') return fixed;

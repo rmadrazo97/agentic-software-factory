@@ -7,9 +7,6 @@ import type { ApiClient, TakeoverHit } from '@asf/api';
 export const LAUNCHER_AGENTS = ['claude'] as const;
 export type LauncherAgent = (typeof LAUNCHER_AGENTS)[number];
 
-/** A session token lives this long by default (the token kind allows at most 8 hours; review m6). */
-export const DEFAULT_SESSION_TTL_MS = 4 * 60 * 60 * 1000;
-
 /** The own-count warning starts at this many open session pull requests (plan §10, solo default). */
 export const OWN_COUNT_WARNING = 2;
 
@@ -31,21 +28,26 @@ export type LauncherApi = Pick<ApiClient, 'status' | 'needsYou' | 'config'>;
 
 export interface StartDeps {
   api: LauncherApi;
-  /** The loopback API token (`LOCAL_FILES.apiToken`): only the HMAC key of the session token. */
-  apiToken: string;
+  /**
+   * @deprecated v0.3 §3.6: the session token is retired and the MCP config holds no secret. The
+   * launcher never reads this field; it stays optional only so v0.2 callers still compile.
+   */
+  apiToken?: string;
   /** Fixed kit start text (`CorePack.sessionKitText`), written to `--append-system-prompt-file`. */
   kitText: string;
-  /** The MCP door, `http://127.0.0.1:<mcp port>/mcp`. Default: the default port. */
+  /**
+   * The MCP door on loopback, e.g. `http://127.0.0.1:<mcp port>/mcp`. Default: the default port.
+   * Only its origin is used: the session's config always names the read-only `/session` endpoint.
+   */
   mcpUrl?: string;
   /** The folder `factory start` runs in: a checkout of the item's app. */
   cwd: string;
   /** The host environment. The child gets it minus the clear list. */
   env: Readonly<Record<string, string | undefined>>;
+  /** Unused since v0.3 (no token to date); kept so v0.2 callers still compile. */
   now: () => Date;
   /** One line of output for the person (never a token value, never brief text). */
   out: (line: string) => void;
-  /** Session token lifetime; default `DEFAULT_SESSION_TTL_MS`, at most `SESSION_TOKEN_MAX_MS` (8 hours). */
-  sessionTtlMs?: number;
   /** Where the 0600 MCP config and kit files go (a private folder is made inside). Default: the OS temp folder. */
   tmpDir?: string;
 }

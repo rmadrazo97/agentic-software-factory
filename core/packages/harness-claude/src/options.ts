@@ -8,6 +8,7 @@ import {
   type ClaudePermissionMode,
   DEFAULT_AUTOUPDATE_ENV,
   DEFAULT_PERMISSION_MODE,
+  DEFAULT_SETTINGS_MAY_LOAD_MID_RUN,
   HARNESS_ROOT,
 } from './constants.js';
 import { HarnessConfigError } from './errors.js';
@@ -32,6 +33,13 @@ export interface ClaudeHarnessOptions {
   autoUpdateEnv?: Readonly<Record<string, string>>;
   /** Timeout of `claude --version` (default 30 s). */
   versionTimeoutMs?: number;
+  /**
+   * *(S3 question 1)* Whether settings or hooks a step writes may load mid-run (default true, the
+   * safer answer; wiring passes `ServiceConfig.spikeS3.settingsMayLoadMidRun`). While true,
+   * `postStepRefusals` byte-compares harness config after every step that can write. Set false
+   * only on a recorded "no" in `core/spikes/s3/RESULTS.md`.
+   */
+  settingsMayLoadMidRun?: boolean;
 }
 
 export interface ResolvedOptions {
@@ -40,6 +48,7 @@ export interface ResolvedOptions {
   permissionMode: ClaudePermissionMode;
   env: Readonly<Record<string, string>>;
   versionTimeoutMs: number;
+  settingsMayLoadMidRun: boolean;
 }
 
 const ENV_NAME_RE = /^[A-Z][A-Z0-9_]*$/;
@@ -102,7 +111,16 @@ export function resolveOptions(o: ClaudeHarnessOptions): ResolvedOptions {
       ...autoUpdateEnv(o.autoUpdateEnv),
     },
     versionTimeoutMs: timeout,
+    settingsMayLoadMidRun: settingsMayLoadMidRun(o.settingsMayLoadMidRun),
   };
+}
+
+function settingsMayLoadMidRun(value: unknown): boolean {
+  if (value === undefined) return DEFAULT_SETTINGS_MAY_LOAD_MID_RUN;
+  // A config typo (`"false"`, `0`) must not switch the compare off silently.
+  if (typeof value !== 'boolean')
+    throw new HarnessConfigError('bad-spike-s3', 'settingsMayLoadMidRun must be a boolean');
+  return value;
 }
 
 function pathList(value: string): string {

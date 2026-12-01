@@ -57,3 +57,46 @@ describe('preflight', () => {
     ]);
   });
 });
+
+// Spike S3 question 1 (plan-v0.3 §12) has not run: settings a step writes mid-run may load, so a
+// step that can write is refused publish when its harness config bytes changed.
+describe('post-step byte compare (S3 question 1)', () => {
+  const B = 'b'.repeat(64);
+  const checkout = new Map([['.claude/settings.json', A]]);
+
+  it.each(['build', 'fix', 'spec', 'onboard'] as const)('%s: refuses a changed, added or removed file', (kind) => {
+    const changed = hs.postStepRefusals(kind, checkout, new Map([['.claude/settings.json', B]]));
+    expect(changed).toEqual([
+      {
+        rule: PREFLIGHT_RULES.harnessConfig,
+        message: 'the step changed harness config in its worktree',
+        path: '.claude/settings.json',
+      },
+    ]);
+    // An ignored or untracked hook counts as much as a tracked one: the caller lists them all.
+    const added = hs.postStepRefusals(kind, checkout, new Map([...checkout, ['.claude/hooks/pre.sh', A]]));
+    expect(added.map((r) => r.path)).toEqual(['.claude/hooks/pre.sh']);
+    expect(hs.postStepRefusals(kind, checkout, new Map()).map((r) => r.path)).toEqual(['.claude/settings.json']);
+    expect(hs.postStepRefusals(kind, checkout, new Map(checkout))).toEqual([]);
+  });
+
+  it('fails closed on a malformed hash', () => {
+    const bad = new Map([['.claude/settings.local.json', 'zz']]);
+    expect(hs.postStepRefusals('spec', bad, new Map(bad))).toHaveLength(1);
+  });
+
+  it('a step with no writing tool (triage, verify) is not compared', () => {
+    for (const kind of ['triage', 'verify'] as const) {
+      expect(hs.postStepRefusals(kind, checkout, new Map([['.claude/settings.json', B]]))).toEqual([]);
+    }
+  });
+
+  it('a recorded "no" (settingsMayLoadMidRun false) turns the compare off', () => {
+    const no = new ClaudeHarness({ binaryPath: '/opt/asf/harness/2.1.332/claude', settingsMayLoadMidRun: false });
+    expect(no.postStepRefusals('build', checkout, new Map([['.claude/settings.json', B]]))).toEqual([]);
+    // Preflight against the protected head is not part of S3: it stays on either way.
+    expect(
+      no.preflight({ hostEnv: {}, protectedFiles: checkout, worktreeFiles: new Map([['.claude/settings.json', B]]) }),
+    ).toHaveLength(1);
+  });
+});

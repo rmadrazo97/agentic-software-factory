@@ -71,11 +71,29 @@ describe('resolveAgentBinary', () => {
 describe('writeSessionFiles', () => {
   it('writes 0600 files in a 0700 folder and removes them', () => {
     const root = tmp();
-    const f = writeSessionFiles({ tmpDir: root, mcpUrl: 'http://127.0.0.1:7462/mcp', token: 'T', kitText: 'kit' });
+    const f = writeSessionFiles({ tmpDir: root, mcpUrl: 'http://127.0.0.1:7462/session', kitText: 'kit' });
     expect(statSync(f.dir).mode & 0o777).toBe(0o700);
     expect(statSync(f.mcpConfig).mode & 0o777).toBe(0o600);
     expect(statSync(f.kit).mode & 0o777).toBe(0o600);
+    // v0.3 §3.6: the config holds the URL only, no header and no token.
+    expect(JSON.parse(readFileSync(f.mcpConfig, 'utf8'))).toEqual({
+      mcpServers: { [MCP_SERVER_NAME]: { type: 'http', url: 'http://127.0.0.1:7462/session' } },
+    });
     f.remove();
     expect(() => statSync(f.dir)).toThrow();
+  });
+});
+
+describe('sessionMcpUrl', () => {
+  it('keeps the loopback origin and always names /session', () => {
+    expect(sessionMcpUrl('http://127.0.0.1:7462/mcp')).toBe(`http://127.0.0.1:7462${MCP_SESSION_PATH}`);
+    expect(sessionMcpUrl('http://[::1]:7462/')).toBe(`http://[::1]:7462${MCP_SESSION_PATH}`);
+    expect(sessionMcpUrl('http://localhost:7462/session#x')).toBe(`http://localhost:7462${MCP_SESSION_PATH}`);
+  });
+
+  it('refuses a non-loopback host, https, credentials and a query', () => {
+    for (const u of ['http://example.com/mcp', 'https://127.0.0.1/mcp', 'http://a:b@127.0.0.1/mcp', 'http://127.0.0.1/mcp?t=1', 'nope']) {
+      expect(() => sessionMcpUrl(u), u).toThrow(StartRefused);
+    }
   });
 });

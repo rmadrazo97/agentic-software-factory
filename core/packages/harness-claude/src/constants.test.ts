@@ -6,11 +6,13 @@ import {
   CLAUDE_STEP_TOOLS,
   DEFAULT_AUTOUPDATE_ENV,
   DEFAULT_PERMISSION_MODE,
+  DEFAULT_SETTINGS_MAY_LOAD_MID_RUN,
   GET_STEP_INPUT_TOOL_ID,
   NEVER_PERMISSION_MODES,
   NEVER_TOOLS,
   parseClaudeVersion,
   STEP_KINDS,
+  stepMayWrite,
 } from './constants.js';
 
 describe('tool constants of §6', () => {
@@ -18,11 +20,14 @@ describe('tool constants of §6', () => {
     expect(CLAUDE_STEP_TOOLS.triage).toEqual({ tools: [], allowedTools: null, mcp: false, maxTurns: 2 });
   });
 
-  it.each(['build', 'fix', 'verify'] as const)('%s allows exactly its tools plus get_step_input', (kind) => {
-    const t = CLAUDE_STEP_TOOLS[kind];
-    expect(t.mcp).toBe(true);
-    expect(t.allowedTools).toEqual([...t.tools, GET_STEP_INPUT_TOOL_ID]);
-  });
+  it.each(['build', 'fix', 'verify', 'spec', 'onboard'] as const)(
+    '%s allows exactly its tools plus get_step_input',
+    (kind) => {
+      const t = CLAUDE_STEP_TOOLS[kind];
+      expect(t.mcp).toBe(true);
+      expect(t.allowedTools).toEqual([...t.tools, GET_STEP_INPUT_TOOL_ID]);
+    },
+  );
 
   it('build and fix may edit and run commands; verify only reads', () => {
     expect(CLAUDE_STEP_TOOLS.build.tools).toEqual(['Read', 'Grep', 'Glob', 'Edit', 'Write', 'Bash']);
@@ -30,6 +35,24 @@ describe('tool constants of §6', () => {
     expect(CLAUDE_STEP_TOOLS.verify.tools).toEqual(['Read', 'Grep', 'Glob']);
     expect(CLAUDE_STEP_TOOLS.build.maxTurns).toBe('limits');
     expect(CLAUDE_STEP_TOOLS.verify.maxTurns).toBe(30);
+  });
+
+  // v0.3 §3.1 and §3.4 step 3.
+  it("spec writes but runs no command, 40 turns; onboard has build's tools and the item limit", () => {
+    expect(CLAUDE_STEP_TOOLS.spec.tools).toEqual(['Read', 'Grep', 'Glob', 'Edit', 'Write']);
+    expect(CLAUDE_STEP_TOOLS.spec.tools).not.toContain('Bash');
+    expect(CLAUDE_STEP_TOOLS.spec.maxTurns).toBe(40);
+    expect(CLAUDE_STEP_TOOLS.onboard.tools).toEqual(CLAUDE_STEP_TOOLS.build.tools);
+    expect(CLAUDE_STEP_TOOLS.onboard.maxTurns).toBe('limits');
+  });
+
+  it('every step kind has a row, and only triage and verify cannot write', () => {
+    expect([...STEP_KINDS].sort()).toEqual(['build', 'fix', 'onboard', 'spec', 'triage', 'verify']);
+    expect(STEP_KINDS.filter((k) => !stepMayWrite(k))).toEqual(['triage', 'verify']);
+  });
+
+  it('S3 question 1 is unanswered: settings may load mid-run (the safer default)', () => {
+    expect(DEFAULT_SETTINGS_MAY_LOAD_MID_RUN).toBe(true);
   });
 
   it('no step lists a network, subagent or skill tool, or an MCP tool other than get_step_input', () => {

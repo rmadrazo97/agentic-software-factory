@@ -1,17 +1,19 @@
 // `factory start <key> --agent claude` (plan §10, attended slice; attended lane; model access).
 // A local launcher, not a service action: it reads the API, never writes it, and never stops,
-// resumes or writes to a run (attended-lane invariant 1).
+// resumes or writes to a run (attended-lane invariant 1). v0.3 §3.6: the session's MCP config
+// names the door's read-only `/session` endpoint and holds no token; the person signs in once.
 import {
   ACTIVE_RUN_STATES,
   type ActionOutput,
   ApiError,
   CLAUDE_CLEAR_LIST,
   DEFAULT_PORTS,
-  deriveSessionToken,
+  GET_STEP_INPUT_TOOL,
   LOOPBACK_HOST,
   MCP_PATH,
+  MCP_SERVER_NAME,
+  MCP_SESSION_PATH,
   type RunState,
-  SESSION_TOKEN_MAX_MS,
   ShaSchema,
   terminalLine,
   WorkItemKeySchema,
@@ -19,7 +21,6 @@ import {
 import { childEnv, claudeArgs, resolveAgentBinary, runInteractive, writeSessionFiles } from './claude.js';
 import { makeGit } from './git.js';
 import {
-  DEFAULT_SESSION_TTL_MS,
   LAUNCHER_AGENTS,
   type LauncherAgent,
   OWN_COUNT_WARNING,
@@ -38,7 +39,13 @@ export function defaultMcpUrl(): string {
   return `http://${LOOPBACK_HOST}:${DEFAULT_PORTS.mcp}${MCP_PATH}`;
 }
 
-function checkMcpUrl(raw: string): string {
+/**
+ * The URL the session's MCP config names: the door's origin (plain http on loopback, no
+ * credentials or query) with the path always `MCP_SESSION_PATH`, whatever path `raw` had. The
+ * `/session` endpoint lists only read-only tools (v0.3 §3.6, §13 call 1): the session may read
+ * run-written text, so it must never be handed the door's full tool list at `/mcp`.
+ */
+export function sessionMcpUrl(raw: string): string {
   let u: URL;
   try {
     u = new URL(raw);
@@ -48,7 +55,23 @@ function checkMcpUrl(raw: string): string {
   if (u.protocol !== 'http:' || !LOOPBACK_NAMES.has(u.hostname) || u.username || u.password || u.search) {
     throw new StartRefused('bad-mcp-url', 'the MCP door URL must be plain http on loopback');
   }
-  return u.toString();
+  return new URL(MCP_SESSION_PATH, u.origin).toString();
+}
+
+type OAuthView = ActionOutput<'config'>['oauth'];
+
+/** The sign-in hint (v0.3 §3.6): the config holds no token, so the person signs the agent in once. */
+export function signInLines(oauth: OAuthView, key: string): string[] {
+  if (oauth === null) {
+    return [
+      `warning: the factory's MCP door has no sign-in set up (service.yaml oauth), so this session cannot call ${GET_STEP_INPUT_TOOL}.`,
+    ];
+  }
+  const at = oauth && URL.canParse(oauth.issuer) ? ` with ${terminalLine(new URL(oauth.issuer).host)}` : ' with your forge account';
+  return [
+    `The factory MCP server holds no token: sign in${at} once, in the session's /mcp menu (server ${MCP_SERVER_NAME}).`,
+    `Its tools here are read-only. The agent reads the brief with ${GET_STEP_INPUT_TOOL} and key ${key}.`,
+  ];
 }
 
 function isAgent(a: string): a is LauncherAgent {
@@ -146,9 +169,7 @@ async function run(opts: StartOptions, deps: StartDeps): Promise<StartOutcome> {
     throw new StartRefused('no-item', 'a work item key looks like ASF-12');
   }
   const key = opts.key;
-  const mcpUrl = checkMcpUrl(deps.mcpUrl ?? defaultMcpUrl());
-  const ttl = deps.sessionTtlMs ?? DEFAULT_SESSION_TTL_MS;
-  if (!(ttl > 0 && ttl <= SESSION_TOKEN_MAX_MS)) throw new RangeError('session token lifetime must be within 8 hours');
+  const mcpUrl = sessionMcpUrl(deps.mcpUrl ?? defaultMcpUrl());
   if (deps.kitText.trim() === '') throw new RangeError('kit start text is empty');
 
   const item = await readItem(deps, key);
@@ -195,32 +216,25 @@ async function run(opts: StartOptions, deps: StartDeps): Promise<StartOutcome> {
       (cleared.length ? ` (set here: ${cleared.join(', ')})` : ' (none was set)'),
   );
   out('An apiKeyHelper setting also outranks your login: check /status in the session.');
-  out('The brief arrives from the factory MCP tool get_step_input; it is in no prompt, argument or file.');
+  out(`The brief arrives from the factory MCP tool ${GET_STEP_INPUT_TOOL}; it is in no prompt, argument or file.`);
+  for (const line of signInLines(config.oauth, key)) out(line);
 
   const takeover = wt.from === 'takeover';
   if (takeover) {
     out('Project settings (.claude/settings*.json) are not loaded in this session (--setting-sources user):');
     out('  their hooks, status line and helpers would run files this run wrote. Read the diff before you load them.');
-  } else if (item.item.state === 'failed' || item.item.state === 'cancelled') {
-    // v0.2 close-out (review M1): only a takeover's session token reads an ended item's brief.
-    out(`${key} is ${item.item.state}: the factory serves its brief only to the session that took its run over.`);
+  }
+  if (item.item.state === 'failed' || item.item.state === 'cancelled') {
+    // v0.2's takeover token (review M1) named the run taken over; v0.3 retires it, so the launcher
+    // can no longer vouch for a takeover and the door decides alone what an ended item serves.
+    out(
+      `${key} is ${item.item.state}: the factory may serve no brief for it in this session; show the agent its criteria yourself if so.`,
+    );
   }
 
-  const now = deps.now();
-  // Review M1 (owner call): after a passed takeover check, the token names the run taken over;
-  // the service serves it the ended item's brief until a new run starts or the item merges.
-  const takeoverRunId = takeover && run ? run.id.toLowerCase() : undefined;
-  const token = deriveSessionToken({
-    apiToken: deps.apiToken,
-    key,
-    now,
-    expiresAt: new Date(now.getTime() + ttl),
-    ...(takeoverRunId ? { takeoverRunId } : {}),
-  });
   const files = writeSessionFiles({
     ...(deps.tmpDir ? { tmpDir: deps.tmpDir } : {}),
     mcpUrl,
-    token,
     kitText: deps.kitText,
   });
   try {

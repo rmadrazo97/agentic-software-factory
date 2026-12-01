@@ -1,12 +1,13 @@
 // Step 5 of `factory start` (plan §10, model access "Launch with your own agent"): the person's
 // own interactive `claude`, unmodified. Only `LAUNCHER_FLAGS`: no `-p`, no permission flag. The
-// brief is never in argv, environment or a file: the agent reads it with `get_step_input`,
-// authenticated by a session token that sits in a 0600 MCP config in a private 0700 folder.
+// brief is never in argv, environment or a file: the agent reads it with `get_step_input`.
+// v0.3 §3.6: the 0600 MCP config (in a private 0700 folder) names the door's read-only `/session`
+// endpoint and holds no secret; the person signs the agent in with their forge account.
 import { spawn } from 'node:child_process';
 import { accessSync, constants, mkdtempSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { delimiter, isAbsolute, join } from 'node:path';
-import { CLAUDE_CLEAR_LIST, LAUNCHER_FLAGS, LAUNCHER_TAKEOVER_FLAGS, mcpConfigFor } from '@asf/api';
+import { CLAUDE_CLEAR_LIST, LAUNCHER_FLAGS, LAUNCHER_TAKEOVER_FLAGS, MCP_SERVER_NAME } from '@asf/api';
 import { StartRefused } from './types.js';
 
 export const MCP_CONFIG_FILE = 'mcp.json';
@@ -64,17 +65,21 @@ export interface SessionFiles {
   remove(): void;
 }
 
-/** Writes the MCP config (holding the session token, never the brief) and the fixed kit text. */
-export function writeSessionFiles(i: {
-  tmpDir?: string;
-  mcpUrl: string;
-  token: string;
-  kitText: string;
-}): SessionFiles {
+/** The session's `--mcp-config`: one HTTP server, its URL only. No header, token or other secret. */
+export interface SessionMcpConfig {
+  mcpServers: Record<typeof MCP_SERVER_NAME, { type: 'http'; url: string }>;
+}
+
+export function sessionMcpConfig(url: string): SessionMcpConfig {
+  return { mcpServers: { [MCP_SERVER_NAME]: { type: 'http', url } } };
+}
+
+/** Writes the MCP config (the door's URL only: no token, never the brief) and the fixed kit text. */
+export function writeSessionFiles(i: { tmpDir?: string; mcpUrl: string; kitText: string }): SessionFiles {
   const dir = mkdtempSync(join(i.tmpDir ?? tmpdir(), 'asf-start-'));
   const mcpConfig = join(dir, MCP_CONFIG_FILE);
   const kit = join(dir, KIT_FILE);
-  writeFileSync(mcpConfig, `${JSON.stringify(mcpConfigFor({ url: i.mcpUrl, token: i.token }), null, 2)}\n`, {
+  writeFileSync(mcpConfig, `${JSON.stringify(sessionMcpConfig(i.mcpUrl), null, 2)}\n`, {
     mode: 0o600,
     flag: 'wx',
   });
