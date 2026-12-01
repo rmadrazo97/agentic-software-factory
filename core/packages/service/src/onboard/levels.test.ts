@@ -1,7 +1,7 @@
 // inv-77, first clause (plan-v0.8 §7): an app starts only the triggers a person merged. Level
 // fixtures 1 to 4: the fixed checks give the level, the level gives the proposed triggers, and at
 // run time only the merged list counts. A red baseline still onboards (at level 1).
-import type { Repo } from '@asf/api';
+import { EVENT_KINDS, LEVEL_CHECKS, LEVEL_TRIGGERS, ONBOARD_LEVELS_V08, type Repo } from '@asf/api';
 import { describe, expect, it } from 'vitest';
 import {
   appTriggers,
@@ -12,7 +12,6 @@ import {
   triggerAllowed,
   triggersKept,
 } from './levels.js';
-import { EVENT_KINDS, LEVEL_CHECKS, LEVEL_TRIGGERS, ONBOARD_LEVELS_V08 } from './proposed-contract.js';
 import { appliedConfig } from './testing/fixtures.js';
 
 const READY: RepoFacts = {

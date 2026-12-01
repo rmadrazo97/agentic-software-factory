@@ -1,9 +1,9 @@
 // Step 5's service-written drafts (onboarding §1, §7; delivery "Record"): fixed text, numbers,
 // safe paths and masked commands as code spans; never a person; files present are not rewritten.
 import { describe, expect, it } from 'vitest';
+import { CONVENTIONS_SKILL_PATH, HANDOVER_PATH, verifySkillPath } from './constants.js';
 import { code, conventionsSection, draftFiles, EXIT_CHECKS, handoverMd, verifySkillMd } from './drafts.js';
 import { assessLevel } from './levels.js';
-import { CONVENTIONS_SKILL_PATH, HANDOVER_PATH, verifySkillPath } from './proposed-contract.js';
 import { hasHiddenText } from './report.js';
 import { report } from './testing/fixtures.js';
 

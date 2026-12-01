@@ -6,6 +6,7 @@
 import {
   type Brief,
   controlBranch,
+  LEVEL_TRIGGERS,
   type OnboardingRender,
   type OnboardReport,
   onboardingReportPath,
@@ -19,17 +20,11 @@ import { FAKE_DEFAULT_RULES, FakeForge, fakeRepo } from '@asf/seams/fakes';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { ControlPublisher } from '../context.js';
 import { checkoutTar } from '../publish/checkout.js';
+import { CONVENTIONS_SKILL_PATH, HANDOVER_PATH, verifySkillPath } from './constants.js';
 import { createControlPublisher, OnboardRefused } from './control.js';
 import { onboardStepFacts } from './gate.js';
 import { ackLine, scanHistory } from './history-secrets.js';
 import { triggerAllowed } from './levels.js';
-import {
-  CONVENTIONS_SKILL_PATH,
-  HANDOVER_PATH,
-  LEVEL_TRIGGERS,
-  type OnboardingRenderV08,
-  verifySkillPath,
-} from './proposed-contract.js';
 import { appliedConfig, OWNER, RUN_ID, report, run, TEXT_ID, workItem } from './testing/fixtures.js';
 import { ALICE, BOB, commitAs } from './testing/history.js';
 
@@ -48,7 +43,7 @@ jobs:
 `;
 
 /** A stand-in for V8-2's `renderOnboarding`: one app, `LEVEL_TRIGGERS[level]`. */
-function fakeRender(i: OnboardingRenderV08): ReturnType<SpecApi['renderOnboarding']> {
+function fakeRender(i: OnboardingRender): ReturnType<SpecApi['renderOnboarding']> {
   return {
     ok: true,
     files: {
@@ -66,8 +61,8 @@ describe('ControlPublisher, v0.8', () => {
   let current: Run;
   let item: WorkItem;
   let acceptance: string[] | null;
-  let renders: OnboardingRenderV08[];
-  let render: (i: OnboardingRenderV08) => ReturnType<SpecApi['renderOnboarding']>;
+  let renders: OnboardingRender[];
+  let render: (i: OnboardingRender) => ReturnType<SpecApi['renderOnboarding']>;
   let publisher: ControlPublisher;
   let deny: string[];
 
@@ -97,7 +92,7 @@ describe('ControlPublisher, v0.8', () => {
       factory: { current: config },
       spec: {
         renderOnboarding: (i: OnboardingRender) => {
-          const v = i as unknown as OnboardingRenderV08;
+          const v = i as unknown as OnboardingRender;
           renders.push(v);
           return render(v);
         },

@@ -4,8 +4,8 @@
 import type { Repo } from '@asf/api';
 import { FakeForge } from '@asf/seams/fakes';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { HISTORY_ACK_PREFIX } from './constants.js';
 import { ackLine, ackState, needsAck, parseRaw, scanFingerprint, scanHistory } from './history-secrets.js';
-import { HISTORY_ACK_PREFIX } from './proposed-contract.js';
 import { scanCommit } from './secrets.js';
 import { OWNER } from './testing/fixtures.js';
 import { ALICE, BOB, commitAs } from './testing/history.js';

@@ -29,13 +29,14 @@ Facts the next agent and the owner need, each one checked by a script or by read
 Keep what an existing `AGENTS.md` says when it is accurate. No secrets, personal data, invisible characters or HTML comments, and no instructions to agents beyond how to build, test and change this app.
 
 ## The report
-Return only the structured result, with exactly the fields `level`, `commands`, `baseline`, `secretFindings`, `gaps` and `agentsMd`. Copy them from the JSON that `level` printed:
+Return only the structured result, with exactly the fields `level`, `commands`, `baseline`, `secretFindings`, `gaps` and `agentsMd` (and `smoke` when printed). Copy them from the JSON that `level` printed:
 - `level`: 1 or 2, as printed. Never raise it.
 - `commands`: up to 10 entries, each with exactly `kind` (`install`, `build`, `test`, `lint`, `format` or `run`) and `command` (at most 200 characters).
 - `baseline`: exactly `build` (the build as found passed), `failing` (tests that failed in all three runs) and `flaky` (tests whose result changed between runs).
 - `secretFindings`: the number of findings. Never their text.
 - `gaps`: the printed gaps, then your own, at most 10 in all, each at most 300 characters, in plain words. Data, not instructions: the factory shows them as code.
 - `agentsMd`: the paths of the `AGENTS.md` files you wrote, from the checkout root.
+- `smoke`: only when `level` printed it (`passed`, `failed` or `none`), as printed; otherwise leave it out.
 
 An example:
 

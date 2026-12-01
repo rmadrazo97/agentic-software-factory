@@ -15,7 +15,7 @@ import { FakeClock, FakeForge, fakeRepo } from '@asf/seams/fakes';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { Caller } from '../context.js';
 import { handleOnboard, type OnboardActionDeps } from './action.js';
-import { HISTORY_ACK_PREFIX } from './proposed-contract.js';
+import { HISTORY_ACK_PREFIX } from './constants.js';
 import { appliedConfig, OWNER, recordingLog, TEXT_ID, workItem } from './testing/fixtures.js';
 import { ALICE, BOB, commitAs } from './testing/history.js';
 

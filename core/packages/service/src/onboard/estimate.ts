@@ -3,6 +3,7 @@
 // from a fixed template. Nothing in it is model or repo text: the repo and app names are validated
 // by the action's schema, the counts are numbers, the limits come from the applied config.
 import {
+  AggregatePathSchema,
   type BriefBody,
   BriefBodySchema,
   type EffectiveConfig,
@@ -12,8 +13,8 @@ import {
   STEP_WRITE_SCOPE,
 } from '@asf/api';
 import { git } from '@asf/seams';
+import { HISTORY_SCAN_LIMITS } from './constants.js';
 import { ackLine, type HistoryScan, needsAck } from './history-secrets.js';
-import { AggregatePathSchema, HISTORY_SCAN_LIMITS } from './proposed-contract.js';
 
 export interface RepoCounts {
   /** The default branch head the counts were taken at. */

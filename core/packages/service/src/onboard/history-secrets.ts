@@ -8,7 +8,7 @@
 import { createHash } from 'node:crypto';
 import { git } from '@asf/seams';
 import { BlobReader, decodePath, MODE_GITLINK } from '../publish/git-objects.js';
-import { HISTORY_ACK_PREFIX, HISTORY_SCAN_LIMITS, type HistoryFinding } from './proposed-contract.js';
+import { HISTORY_ACK_PREFIX, HISTORY_SCAN_LIMITS, type HistoryFinding } from './constants.js';
 import { scanContent } from './secrets.js';
 
 export interface HistoryScanLimits {

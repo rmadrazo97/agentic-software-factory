@@ -3,9 +3,8 @@
 // proposes `Policy.apps.<name>.triggers` for it, and a person merging that Policy is the gate.
 // At run time only the merged list counts (`triggerAllowed`). Pure.
 import { isDeepStrictEqual } from 'node:util';
-import type { EffectiveConfig } from '@asf/api';
-import { parse } from 'yaml';
 import {
+  type EffectiveConfig,
   LEVEL_CHECKS,
   LEVEL_TRIGGERS,
   type LevelCheck,
@@ -13,7 +12,8 @@ import {
   type OnboardTrigger,
   REFUSED_APP_TRIGGERS,
   type SmokeResult,
-} from './proposed-contract.js';
+} from '@asf/api';
+import { parse } from 'yaml';
 
 /** What the sandbox step reported (levels 1 and 2 are the pack's fixed scripts; a claim). */
 export interface SandboxFacts {

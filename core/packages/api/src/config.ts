@@ -19,7 +19,7 @@ import {
   MODEL_ROUTES,
   TIERS,
 } from './states.js';
-import type { OnboardGapCode, OnboardLevel, OnboardReport } from './steps.js';
+import type { OnboardGapCode, OnboardLevelV08, OnboardReport } from './steps.js';
 
 export interface EffectiveRunner {
   harness: { type: 'claude-code'; version: string };
@@ -360,6 +360,10 @@ export interface EffectiveAutoMerge {
  * linked organisation's members) or `@org/team`; lists intersect across policies. A person in none
  * is a non-member; a missing or unreadable team holds nobody.
  */
+/** `dataBoundaries.history` as the service applies it (request ahead-v08-onboard 3). */
+export const HISTORY_MODES = ['none', 'aggregates'] as const satisfies readonly Exclude<HistoryLevel, 'full'>[];
+export type HistoryMode = (typeof HISTORY_MODES)[number];
+
 export interface EffectiveLevels {
   ship: string[];
   build: string[];
@@ -379,10 +383,12 @@ export interface EffectivePolicy {
    */
   levels?: EffectiveLevels | null;
   /**
-   * v0.8 (3.5): `dataBoundaries.history`: `none` or `aggregates` (`full` stays refused). Absent:
-   * `none`. `dataBoundaries.deny` stays the flat `deny` below.
+   * v0.8 (3.5): `dataBoundaries.history`: `none` or `aggregates` (`full` stays refused; the
+   * Policy's default is `aggregates`, filled by V8-2). Absent (an older spec): `none`, fail closed.
+   * `dataBoundaries.deny` stays the flat `deny` below (request ahead-v08-onboard 3's nested
+   * `dataBoundaries` is not taken: one field, one name).
    */
-  history?: Exclude<HistoryLevel, 'full'>;
+  history?: HistoryMode;
   areas: { apps: string[] | null; paths: string[]; maxTier: Tier }[];
   /** Null: no approve-merge tier, so everything is full review. */
   approveMerge: { maxLines: number; require: string[] } | null;
@@ -473,8 +479,12 @@ export interface OnboardingRender {
   /** The new app's name (unused in `factoryYaml`) and its HTTPS repo. */
   app: string;
   repo: Repo;
-  /** Sets `Policy.apps.<app>.triggers`: level 1 `[]`, level 2 `['request']`; never more. */
-  level: OnboardLevel;
+  /**
+   * Sets `Policy.apps.<app>.triggers`: level 1 `[]`, level 2 `['request']`. v0.8: the service's
+   * assessed level (1 to 4; `report.level` stays the sandbox's 1 or 2); the render refuses 3 and 4
+   * until V8-2 renders `LEVEL_TRIGGERS[level]`.
+   */
+  level: OnboardLevelV08;
   /** The step's validated, masked report; `command` and `gaps` are rendered as code spans only. */
   report: OnboardReport;
   /** The item key, for the report's heading. */

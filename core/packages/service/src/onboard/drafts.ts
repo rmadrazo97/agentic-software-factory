@@ -4,9 +4,9 @@
 // around numbers, validated names, safe paths and masked commands (as code spans): no model
 // prose, no person. Drafts: a person certifies them by merging the control-repo pull request.
 // Files the control repo already has are never rewritten. Pure.
-import type { OnboardReport } from '@asf/api';
+import type { HistoryAggregates, OnboardReport } from '@asf/api';
+import { CONVENTIONS_SKILL_PATH, HANDOVER_PATH, verifySkillPath } from './constants.js';
 import type { Assessment } from './levels.js';
-import { CONVENTIONS_SKILL_PATH, HANDOVER_PATH, type HistoryAggregates, verifySkillPath } from './proposed-contract.js';
 
 /** What the conventions section is drawn from: the app and its aggregates (null: step 3 skipped). */
 export interface DraftFacts {

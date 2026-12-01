@@ -160,6 +160,17 @@ export type Lane = (typeof LANES)[number];
 export const EVENT_KINDS = ['ci-failure', 'dependency-update', 'security-update'] as const;
 export type EventKind = (typeof EVENT_KINDS)[number];
 
+/** v0.8 (request ahead-v08-onboard 2): The triggers onboarding may ever propose in `Policy.apps.<name>.triggers` (`session` is always allowed). */
+export const ONBOARD_TRIGGERS = ['request', ...EVENT_KINDS] as const;
+export type OnboardTrigger = (typeof ONBOARD_TRIGGERS)[number];
+
+/**
+ * Level 3's triggers onboarding §4 lists that v0.8 still refuses (plan-v0.8 §2 call 3): they need
+ * webhooks and a clock. The subset table refuses them in `apps.*.triggers`; onboarding never
+ * proposes them and `triggerAllowed` refuses them even when a Policy lists one.
+ */
+export const REFUSED_APP_TRIGGERS = ['backlog', 'schedule', 'alert'] as const;
+
 /**
  * How a run came to exist. v0.8: the three event kinds (an `sre` run, no accept) and `replay`
  * (`replay --runner`: no work item, no publish, no `raise`; inv-80).

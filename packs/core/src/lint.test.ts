@@ -359,7 +359,7 @@ describe('pack lint refuses', () => {
     {
       name: 'a golden build input that fails the shape',
       file: 'golden/build/json-flag/input.json',
-      change: (t) => t.replace('"key": "ASF-1"', '"key": "TICKET-1"'),
+      change: (t) => t.replace('"key": "ASF-1"', '"key": "ticket-1"'),
       rule: 'golden-input',
     },
     {

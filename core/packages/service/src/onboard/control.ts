@@ -21,8 +21,12 @@ import {
   controlBranch,
   type EffectiveConfig,
   type FACTORY_FILES,
+  type HistoryAggregates,
+  LEVEL_TRIGGERS,
   type OnboardGapCode,
+  type OnboardLevelV08,
   type OnboardReport,
+  OnboardReportSchema,
   onboardingReportPath,
   type Repo,
   type Run,
@@ -37,24 +41,13 @@ import {
 import { commitFiles, type Forge, ForgeError, git, type Pr } from '@asf/seams';
 import { parse } from 'yaml';
 import type { AppliedConfig, ControlPublisher, ServiceConfig, ServiceLogger } from '../context.js';
+import { CONTROL_PR_LINES_MAX, CONVENTIONS_SKILL_PATH, HANDOVER_PATH, verifySkillPath } from './constants.js';
 import { draftFiles } from './drafts.js';
 import { canonicalRepoUrl } from './estimate.js';
 import { onboardGateGaps } from './gaps.js';
 import { readHistory } from './history.js';
 import { ackState, type HistoryScan, scanHistory } from './history-secrets.js';
 import { type Assessment, assessLevel, triggersKept } from './levels.js';
-import {
-  CONTROL_PR_LINES_MAX,
-  CONVENTIONS_SKILL_PATH,
-  HANDOVER_PATH,
-  type HistoryAggregates,
-  LEVEL_TRIGGERS,
-  type OnboardingRenderV08,
-  type OnboardLevelV08,
-  OnboardReportV08Schema,
-  type PolicyWithBoundaries,
-  verifySkillPath,
-} from './proposed-contract.js';
 import { type RepoFactsDeps, readRepoFacts } from './repo-facts.js';
 import { checkReport, hasHiddenText } from './report.js';
 import { type CommitScan, scanCommit } from './secrets.js';
@@ -202,10 +195,9 @@ export function createControlPublisher(deps: ControlPublisherDeps): ControlPubli
 
       // v0.5 3.4 step 4: the gate gaps the service read itself, never the agent's report.
       const serviceGaps = await onboardGateGaps(deps.forge, repo);
-      // V8-2 widens `OnboardingRender.level` to 1..4 (`OnboardingRenderV08`); until then a level
-      // above 2 is refused by the spec's render (fail closed).
-      const render = deps.spec.renderOnboarding as (i: OnboardingRenderV08) => ReturnType<SpecApi['renderOnboarding']>;
-      const rendered = render({
+      // `OnboardingRender.level` is 1 to 4 (V8-0); the spec's render refuses 3 and 4 until V8-2
+      // renders them (fail closed).
+      const rendered = deps.spec.renderOnboarding({
         factoryYaml,
         localPolicy,
         app: run.app,
@@ -301,7 +293,7 @@ export function createControlPublisher(deps: ControlPublisherDeps): ControlPubli
 
 /** A v0.8 report without its `smoke` field (a valid one only; anything else is left to `checkReport`). */
 function withoutSmoke(raw: unknown): unknown {
-  if (!OnboardReportV08Schema.safeParse(raw).success) return raw;
+  if (!OnboardReportSchema.safeParse(raw).success) return raw;
   const { smoke: _smoke, ...rest } = raw as Record<string, unknown>;
   return rest;
 }
@@ -348,15 +340,15 @@ async function v08Facts(
     });
     throw refuse('history-unacknowledged', runId);
   }
-  const policy = i.config.policy as PolicyWithBoundaries;
-  const deny = policy.dataBoundaries?.deny ?? policy.deny;
+  const policy = i.config.policy;
+  const deny = policy.deny;
   let history: HistoryAggregates | null;
   try {
     history = await readHistory({
       gitDir,
       head: i.run.appCommit,
       now: v.now(),
-      mode: policy.dataBoundaries?.history ?? 'aggregates',
+      mode: policy.history ?? 'none',
       deny,
     });
   } catch {
@@ -364,7 +356,7 @@ async function v08Facts(
   }
   const facts = await readRepoFacts({ forge: v.forge, owner: v.owner }, i.repo, i.run.appCommit);
   // `smoke` reaches the service once V8-0 adds it to `OnboardReport` (until then: absent, level <= 2).
-  const smoke = OnboardReportV08Schema.safeParse(i.raw);
+  const smoke = OnboardReportSchema.safeParse(i.raw);
   const assessment = assessLevel({
     sandbox: {
       reportLevel: i.report.level,

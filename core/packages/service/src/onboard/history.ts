@@ -5,9 +5,7 @@
 // and paths outside a safe character set are left out of every number and list (inv-77: denied
 // paths never reach a sandbox, and these aggregates are the `onboard` step's input).
 // `dataBoundaries.history: none` skips the step (null). Read only: nothing is written.
-import { git } from '@asf/seams';
-import { isDenied } from '../publish/fold.js';
-import { decodePath } from '../publish/git-objects.js';
+
 import {
   AggregatePathSchema,
   HISTORY_LIMITS,
@@ -15,7 +13,10 @@ import {
   type HistoryAggregates,
   HistoryAggregatesSchema,
   type HistoryMode,
-} from './proposed-contract.js';
+} from '@asf/api';
+import { git } from '@asf/seams';
+import { isDenied } from '../publish/fold.js';
+import { decodePath } from '../publish/git-objects.js';
 
 /** One commit as `git log` printed it. Identity fields stay in this module. */
 export interface LogCommit {

@@ -1,11 +1,10 @@
 // Onboarding step 3 (onboarding §2; plan-v0.8 3.5): fixed git tools over the mirror, identities
 // merged by `.mailmap`, bots left out, people counted and never named, denied paths in no number
 // or list (inv-77). FakeForge (real git).
-import type { Repo } from '@asf/api';
+import { HistoryAggregatesSchema, type Repo } from '@asf/api';
 import { FakeForge } from '@asf/seams/fakes';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { aggregate, isBot, type LogCommit, parseLog, readHistory } from './history.js';
-import { HistoryAggregatesSchema } from './proposed-contract.js';
 import { OWNER } from './testing/fixtures.js';
 import { ALICE, ALICE_OLD, BOB, BOT, commitAs } from './testing/history.js';
 
