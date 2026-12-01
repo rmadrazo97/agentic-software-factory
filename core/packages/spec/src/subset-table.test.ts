@@ -104,7 +104,6 @@ describe('the classes of plan §9', () => {
     'policy:spec.ceilings.isolation',
     'agent:',
     'agent:spec.extends',
-    'policy:spec.ceilings.tools',
     'factory:spec.apps.*.path',
     'factory:spec.apps.*.environment',
     'policy:spec.apps.*.credentials',
@@ -113,13 +112,51 @@ describe('the classes of plan §9', () => {
     'policy:spec.levels.ship',
     'policy:spec.areas[].ship',
     'policy:spec.areas[].build',
-    'policy:spec.mergeTiers.autoMerge',
   ];
-  const inert = ['policy:spec.ceilings.maxRaisedPerDay', 'policy:spec.ceilings.maxOpenRaised'];
 
   it.each(enforced)('%s is enforced', (p) => expect(classOf(p)).toBe('enforced'));
   it.each(refused)('%s is refused', (p) => expect(classOf(p)).toBe('refused'));
-  it.each(inert)('%s is inert', (p) => expect(classOf(p)).toBe('inert'));
+});
+
+describe('v0.5 moves (plan-v0.5 §4)', () => {
+  it.each([
+    'policy:spec.ceilings.maxRaisedPerDay',
+    'policy:spec.ceilings.maxOpenRaised',
+  ])('%s: inert → enforced', (p) => expect(classOf(p)).toBe('enforced'));
+
+  it.each([
+    'policy:spec.ceilings.tools',
+    'agent:spec.tools',
+  ])('%s: refused → enforced for raise only (narrowed)', (p) => {
+    const row = SUBSET_TABLE.find((r) => r.path === p);
+    expect(row?.class).toBe('enforced');
+    const narrow = (value: string[]) => row?.narrow?.({ value, keys: [], docPath: [], factory: null }) ?? null;
+    expect(narrow(['raise'])).toBeNull();
+    expect(narrow([])).toBeNull();
+    expect(narrow(['raise', 'github'])).toMatchObject({ refuse: expect.stringContaining('github'), at: [1] });
+    expect(narrow(['Raise'])).toMatchObject({ at: [0] });
+  });
+
+  it('a local Agent file stays refused as a whole', () => {
+    expect(classOf('agent:')).toBe('refused');
+  });
+
+  it('mergeTiers.autoMerge and its four leaves: refused → report-only', () => {
+    for (const leaf of ['', '.apps', '.paths', '.maxLines', '.require']) {
+      expect(classOf(`policy:spec.mergeTiers.autoMerge${leaf}`)).toBe('report-only');
+    }
+    expect(SUBSET_TABLE.filter((r) => r.class === 'report-only').map((r) => r.path)).toEqual([
+      'policy:spec.mergeTiers.autoMerge',
+      'policy:spec.mergeTiers.autoMerge.apps',
+      'policy:spec.mergeTiers.autoMerge.paths',
+      'policy:spec.mergeTiers.autoMerge.maxLines',
+      'policy:spec.mergeTiers.autoMerge.require',
+    ]);
+  });
+
+  it('no inert leaf remains', () => {
+    expect(SUBSET_TABLE.filter((r) => r.class === 'inert')).toEqual([]);
+  });
 });
 
 describe('v0.3 widening (plan-v0.3 §10 item 5)', () => {

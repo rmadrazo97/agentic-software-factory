@@ -7,11 +7,17 @@
 //   `gaps`, `agentsMd` paths) is masked, refused on hidden text and rendered only as code spans.
 // Refused (problems) when the result would not validate, or would change anything but adding
 // exactly that one app.
+// v0.5 (3.4 step 4): the gate gaps the service computed (`serviceGaps`, codes only) are rendered
+// as fixed lines beside the step's gaps, never read from the step's report; and the rendered
+// policy never puts the new app in `mergeTiers.autoMerge.apps` (onboarding grants no auto-merge
+// report scope it did not have).
+import type { OnboardGapCode } from '@asf/api';
 import { isDeepStrictEqual } from 'node:util';
 import type { OnboardingRender, OnboardReport, SpecProblem } from '@asf/api';
 import {
   findHiddenText,
   mask,
+  ONBOARD_GAP_CODES,
   OnboardReportSchema,
   onboardingReportPath,
   RepoSchema,
@@ -57,7 +63,39 @@ export function codeSpan(raw: string): string {
   return `${fence}${pad}${text}${pad}${fence}`;
 }
 
-function reportMarkdown(i: { app: string; repoUrl: string; key: string; level: 1 | 2; report: OnboardReport }): string {
+/** The fixed line per service-computed gate gap (no repo or agent text in any of them). */
+export const SERVICE_GAP_LINES: Readonly<Record<OnboardGapCode, string>> = {
+  'code-health-job-missing':
+    "The code-health job is missing: copy the core pack's templates/ci/code-health/ under .github/ and commit it.",
+  'code-health-not-required':
+    'code-health is not a required status check on the default branch, or the forge does not say: check the branch rules by hand.',
+  'diff-coverage-missing':
+    "The diff-coverage job is missing: copy the core pack's templates/ci/diff-coverage/ under .github/; until it reports, no change would auto-merge.",
+};
+
+function gapLines(r: OnboardReport, serviceGaps: readonly OnboardGapCode[] | null): string[] {
+  const agent = r.gaps.length === 0 ? ['None reported.'] : r.gaps.map((g) => `- ${codeSpan(g)}`);
+  // A caller before v0.5 passes none: the section is as it was.
+  if (serviceGaps === null) return agent;
+  return [
+    'Checked by the factory service:',
+    '',
+    ...(serviceGaps.length === 0 ? ['None found.'] : serviceGaps.map((c) => `- ${SERVICE_GAP_LINES[c]}`)),
+    '',
+    'Reported by the onboarding step:',
+    '',
+    ...agent,
+  ];
+}
+
+function reportMarkdown(i: {
+  app: string;
+  repoUrl: string;
+  key: string;
+  level: 1 | 2;
+  report: OnboardReport;
+  serviceGaps: readonly OnboardGapCode[] | null;
+}): string {
   const r = i.report;
   const lines = [
     `# Onboarding report: ${i.app}`,
@@ -81,7 +119,7 @@ function reportMarkdown(i: { app: string; repoUrl: string; key: string; level: 1
     '',
     '## Gaps',
     '',
-    ...(r.gaps.length === 0 ? ['None reported.'] : r.gaps.map((g) => `- ${codeSpan(g)}`)),
+    ...gapLines(r, i.serviceGaps),
     '',
     '## AGENTS.md files',
     '',
@@ -210,6 +248,12 @@ export function renderOnboarding(i: OnboardingRender): OnboardingResult {
     return refuse('onboard.input-invalid', reportFile, 'the repo or item key is malformed', 'Run onboarding again.');
   }
   const repoUrl = `https://github.com/${i.repo.owner}/${i.repo.name}`;
+  const gaps = i.serviceGaps;
+  if (gaps !== undefined && !gaps.every((c) => (ONBOARD_GAP_CODES as readonly string[]).includes(c))) {
+    return refuse('onboard.input-invalid', reportFile, 'a service gap code is unknown', 'Run onboarding again.');
+  }
+  // Once each, in the codes' order.
+  const serviceGaps = gaps === undefined ? null : ONBOARD_GAP_CODES.filter((c) => gaps.includes(c));
 
   const decode = (b: Buffer) => {
     try {
@@ -243,7 +287,7 @@ export function renderOnboarding(i: OnboardingRender): OnboardingResult {
 
   let markdown: string;
   try {
-    markdown = reportMarkdown({ app: i.app, repoUrl, key: i.key, level: i.level, report });
+    markdown = reportMarkdown({ app: i.app, repoUrl, key: i.key, level: i.level, report, serviceGaps });
   } catch (e) {
     if (!(e instanceof HiddenText)) throw e;
     return refuse(
@@ -267,6 +311,14 @@ export function renderOnboarding(i: OnboardingRender): OnboardingResult {
     controlRepo: { owner: 'control', name: 'control' },
   });
   if (report2.problems.length > 0) return { ok: false, problems: report2.problems };
+  if (report2.config?.policy.autoMerge?.apps?.includes(i.app)) {
+    return refuse(
+      'onboard.auto-merge-app',
+      LOCAL_POLICY_YAML,
+      `the local policy already lists ${i.app} in mergeTiers.autoMerge.apps`,
+      'Remove it; onboarding never adds an app to the auto-merge tier.',
+    );
+  }
   const app = report2.config?.apps[i.app];
   const granted = app?.triggers ?? [];
   if (

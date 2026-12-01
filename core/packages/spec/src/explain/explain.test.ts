@@ -89,10 +89,15 @@ describe('the v0.1 files of plan §9', () => {
       { path: 'policy.areas', value: [], origin: 'built-in' },
       { path: 'policy.approveMerge.maxLines', value: 200, origin: at(P, 6) },
       { path: 'policy.approveMerge.require', value: ['factory/verify'], origin: at(P, 6) },
+      // v0.5: no auto-merge tier, no ceilings.tools (so no raise tool), the built-in raise caps.
+      { path: 'policy.autoMerge', value: null, origin: 'built-in' },
+      { path: 'policy.ceilings.tools', value: null, origin: 'built-in' },
       { path: 'policy.ceilings.models', value: ['tier/coding-mid'], origin: at(P, 7) },
       { path: 'policy.ceilings.maxTurns', value: 80, origin: at(P, 7) },
       { path: 'policy.ceilings.timeoutMinutes', value: 60, origin: at(P, 7) },
       { path: 'policy.ceilings.maxOpenPRs', value: 3, origin: at(P, 7) },
+      { path: 'policy.ceilings.maxRaisedPerDay', value: 2, origin: 'built-in' },
+      { path: 'policy.ceilings.maxOpenRaised', value: 3, origin: 'built-in' },
       { path: 'policy.deny', value: ['.env*', 'secrets/**'], origin: at(P, 8) },
       { path: 'policy.packsAllow', value: ['https://github.com/asf-packs/'], origin: 'built-in' },
       { path: 'models.provider', value: 'anthropic', origin: at(M, 2) },
@@ -224,20 +229,39 @@ describe('rows equal the service EffectiveConfig', () => {
     ]);
   });
 
-  it('values the service does not carry are not rows (an inert ceiling, the built-in egress)', () => {
+  it('values the service does not carry are not rows (the built-in egress); v0.5 carries the raise caps', () => {
     const edit = (d: V01Docs) => {
       d.policy.spec.ceilings = { ...d.policy.spec.ceilings, maxRaisedPerDay: 1 };
     };
     const files = v01Files(edit);
-    const paths = rowsOf(files).map((r) => r.path);
-    expect(paths).not.toContain('policy.ceilings.maxRaisedPerDay');
-    expect(paths).not.toContain('policy.ceilings.egress');
-    // The full-spec report still shows them.
+    const rows = rowsOf(files);
+    expect(rows.map((r) => r.path)).not.toContain('policy.ceilings.egress');
+    expect(rows.find((r) => r.path === 'policy.ceilings.maxRaisedPerDay')).toEqual({
+      path: 'policy.ceilings.maxRaisedPerDay',
+      value: 1,
+      origin: local('maxRaisedPerDay', edit),
+    });
+    // The full-spec report still shows the egress.
     const full = explainTree(files, { controlRepo }).rows;
-    expect(full.find((r) => r.path === 'policy.ceilings.maxRaisedPerDay')?.origin).toEqual(
-      local('maxRaisedPerDay', edit),
-    );
     expect(full.find((r) => r.path === 'policy.ceilings.egress')?.origin).toBe('built-in');
+  });
+
+  it('v0.5: an auto-merge tier and ceilings.tools are rows equal to the effective config', () => {
+    const edit = (d: V01Docs) => {
+      d.policy.spec.mergeTiers = {
+        ...d.policy.spec.mergeTiers,
+        autoMerge: { paths: ['docs/**'], maxLines: 40 },
+      };
+      d.policy.spec.ceilings = { ...d.policy.spec.ceilings, tools: ['raise'] };
+    };
+    const rows = rowsOf(v01Files(edit), 'policy');
+    const value = (path: string) => rows.find((r) => r.path === path)?.value;
+    expect(value('policy.autoMerge.apps')).toBeNull(); // omitted: every app
+    expect(value('policy.autoMerge.paths')).toEqual(['docs/**']);
+    expect(value('policy.autoMerge.maxLines')).toBe(40);
+    expect(value('policy.autoMerge.require')).toEqual([]);
+    expect(value('policy.ceilings.tools')).toEqual(['raise']);
+    expect(rows.find((r) => r.path === 'policy.autoMerge')).toBeUndefined();
   });
 });
 
@@ -436,10 +460,13 @@ describe('target', () => {
 
   it('keeps the rows under a dotted prefix, never a longer name', () => {
     expect(rowsOf(files, 'policy.ceilings').map((r) => r.path)).toEqual([
+      'policy.ceilings.tools',
       'policy.ceilings.models',
       'policy.ceilings.maxTurns',
       'policy.ceilings.timeoutMinutes',
       'policy.ceilings.maxOpenPRs',
+      'policy.ceilings.maxRaisedPerDay',
+      'policy.ceilings.maxOpenRaised',
     ]);
     expect(rowsOf(files, 'lane').every((r) => r.path.startsWith('lane.'))).toBe(true);
     expect(rowsOf(files, 'runner.maxTurns').map((r) => r.path)).toEqual(['runner.maxTurns']);

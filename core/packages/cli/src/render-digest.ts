@@ -1,13 +1,7 @@
 // Plain-text views of v0.4's observation outputs: the weekly digest (plan-v0.4 §3.2) and the
 // export line of `status` (3.1 step 8). The digest holds fixed fields only (no title, no person),
 // but every string is still cleaned before it reaches the terminal.
-import {
-  type ActionOutput,
-  DIGEST_FOOTER,
-  HEARTBEAT_NUMBERS,
-  type HeartbeatRow,
-  PERSON_CLOSE_REASONS,
-} from '@asf/api';
+import { type ActionOutput, DIGEST_FOOTER, HEARTBEAT_NUMBERS, type HeartbeatRow, PERSON_CLOSE_REASONS } from '@asf/api';
 import { formatAge, line } from './render.js';
 
 type DigestOutput = ActionOutput<'digest'>;

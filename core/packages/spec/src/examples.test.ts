@@ -53,7 +53,17 @@ describe('the v0.1 files of plan §9', () => {
         apps: { 'my-app': { triggers: ['request'] } },
         areas: [],
         approveMerge: { maxLines: 200, require: ['factory/verify'] },
-        ceilings: { maxTurns: 80, timeoutMinutes: 60, maxOpenPRs: 3, models: ['tier/coding-mid'] },
+        // v0.5: no auto-merge tier; the built-in raise caps; no ceilings.tools, so no raise tool.
+        autoMerge: null,
+        ceilings: {
+          maxTurns: 80,
+          timeoutMinutes: 60,
+          maxOpenPRs: 3,
+          models: ['tier/coding-mid'],
+          maxRaisedPerDay: 2,
+          maxOpenRaised: 3,
+          tools: null,
+        },
         deny: ['.env*', 'secrets/**'],
         packsAllow: ['https://github.com/asf-packs/'],
       },
@@ -96,8 +106,8 @@ const EXPECTED: Record<string, string[]> = {
     '.factory/policies/acme.yaml:20 unsupported-in-v0.1',
     '.factory/policies/acme.yaml:26 unsupported-in-v0.1', // areas[].ship
     '.factory/policies/acme.yaml:30 unsupported-in-v0.1',
-    '.factory/policies/acme.yaml:32 unsupported-in-v0.1', // mergeTiers.autoMerge
-    '.factory/policies/acme.yaml:41 unsupported-in-v0.1', // ceilings.tools
+    // v0.5: mergeTiers.autoMerge (line 32) is report-only, no longer refused.
+    '.factory/policies/acme.yaml:41 unsupported-in-v0.1', // ceilings.tools: github is not raise
     '.factory/policies/acme.yaml:43 unsupported-in-v0.1', // ceilings.egress
     '.factory/policies/acme.yaml:45 unsupported-in-v0.1', // ceilings.maxBudgetUsd
   ],
@@ -128,8 +138,8 @@ const EXPECTED: Record<string, string[]> = {
     '.factory/policies/acme.yaml:6 unsupported-in-v0.1', // levels
     '.factory/policies/acme.yaml:12 unsupported-in-v0.1', // areas[].ship
     '.factory/policies/acme.yaml:14 unsupported-in-v0.1',
-    '.factory/policies/acme.yaml:17 unsupported-in-v0.1', // autoMerge
-    '.factory/policies/acme.yaml:25 unsupported-in-v0.1', // ceilings.tools
+    // v0.5: autoMerge (line 17) is report-only, no longer refused.
+    '.factory/policies/acme.yaml:25 unsupported-in-v0.1', // ceilings.tools: github is not raise
     '.factory/policies/acme.yaml:26 unsupported-in-v0.1', // ceilings.egress
     '.factory/policies/acme.yaml:27 unsupported-in-v0.1', // ceilings.allowHosts
     '.factory/policies/acme.yaml:29 unsupported-in-v0.1', // ceilings.maxBudgetUsd
@@ -152,13 +162,17 @@ describe('docs/factory-as-code/examples', () => {
     expect(report.notices.filter((n) => n.rule === 'inert-in-v0.1')).toEqual([]);
     expect(report.notices.map((n) => `${n.file}:${n.line} ${n.rule}`)).toEqual([
       '.factory/factory.yaml:14 pack-policy-unchecked',
+      '.factory/policies/acme.yaml:17 report-only', // v0.5: mergeTiers.autoMerge
     ]);
   });
 
   it('hello-world and multi-app declare packs.core with no lock: noted, not refused', () => {
     for (const name of ['hello-world', 'multi-app']) {
       const report = validateFactory(readDirFiles(join(EXAMPLES_DIR, name)), target);
-      expect(report.notices.map((n) => n.rule)).toEqual(['lock-missing']);
+      // v0.5: multi-app's mergeTiers.autoMerge is noted as report-only.
+      expect(report.notices.map((n) => n.rule)).toEqual(
+        name === 'multi-app' ? ['lock-missing', 'report-only'] : ['lock-missing'],
+      );
       expect(report.problems.filter((p) => p.rule.startsWith('resolve.lock') || p.rule.includes('pack'))).toEqual([]);
     }
   });

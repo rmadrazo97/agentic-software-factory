@@ -117,7 +117,7 @@ export async function readHealth(
   const targets: { repo: Repo; head: string; merged: boolean }[] = [];
   for (const { runId, merged } of c.runs) {
     const run: Run | null = await ctx.store.getRun(runId);
-    if (run === null || run.prNumber === null || run.headSha === null) continue;
+    if (run === null || !run.prNumber || !run.headSha) continue;
     const repo = repoOf(run.app);
     if (repo !== null) targets.push({ repo, head: run.headSha, merged });
   }

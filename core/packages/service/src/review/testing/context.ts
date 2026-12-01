@@ -382,6 +382,8 @@ export interface WaitingRunOptions {
   app?: string;
   repo?: Repo;
   requestText?: string;
+  /** The files the build pushes (default: one change to `src/export.ts`). */
+  files?: Record<string, string>;
 }
 
 /** An item through accept, claim and build: run `waiting (ci)` with an open factory PR. */
@@ -445,7 +447,7 @@ export async function waitingRun(
   });
   const head = await h.forge.pushAs(repo, branch, {
     authorId: h.forge.appId,
-    files: { 'src/export.ts': 'export const x = 2;\nexport const json = true;\n' },
+    files: opts.files ?? { 'src/export.ts': 'export const x = 2;\nexport const json = true;\n' },
   });
   const pr = await h.forge.openOrUpdatePR(repo, { branch, title: BRIEF.title, body: 'brief' });
   await store.updateRun(queued.id, { headSha: head, prNumber: pr.number, wallMs: 5 * 60_000 });

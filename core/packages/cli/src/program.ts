@@ -292,9 +292,7 @@ export function buildProgram(deps: CliDeps, setResult: (code: ExitCode) => void)
     .argument('<key>', 'the item key', parseKey)
     .requiredOption('--reason <reason>', `one of ${PERSON_CLOSE_REASONS.join(', ')}`, parseCloseReason)
     .action(
-      run(async (key: string, o: { reason: PersonCloseReason }) =>
-        closeCommand(deps, (await api()).client, key, o),
-      ),
+      run(async (key: string, o: { reason: PersonCloseReason }) => closeCommand(deps, (await api()).client, key, o)),
     );
 
   program

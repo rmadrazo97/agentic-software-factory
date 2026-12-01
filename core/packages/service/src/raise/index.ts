@@ -1,12 +1,25 @@
 // The `raise` module (v0.5, plan-v0.5 §3.1 to §3.3): agent requests. It registers the `close`
 // action over `store.closeRaised` and exports `createRaises(ctx)`, the `Raises` part (the `raise`
-// tool's sink, the evidence check, the daily expiry) for the wiring.
-//
-// Wave A (V5-0): `close` is complete over the store port; `createRaises` is the fail-closed
-// placeholder (`notWiredRaiseParts`: every raise refused `not-allowed`, nothing checked or
-// expired). V5-6 owns this folder and builds the part from `@asf/raise`; V5-11 wires its ticks.
-import { type ActionInput, type ActionOutput, ApiError, V05_ACTION_ERRORS } from '@asf/api';
-import { type Caller, type Module, notWiredRaiseParts, type Raises, type ServiceContext } from '../context.js';
+// tool's sink, the evidence check, the daily expiry) for the wiring, which ticks the last two.
+// The logic is `@asf/raise`'s pure functions; this folder gives them the store, the step row, the
+// effective config, the sandbox and the forge.
+import {
+  type ActionInput,
+  type ActionOutput,
+  ApiError,
+  type RaiseAnswer,
+  type RaiseInput,
+  type Store,
+  V05_ACTION_ERRORS,
+} from '@asf/api';
+import { expiryCutoff } from '@asf/raise';
+import type { Clock } from '@asf/seams';
+import type { Caller, Module, Raises, ServiceContext } from '../context.js';
+import { type EvidenceCheckOptions, EvidenceChecker, type EvidenceDeps } from './evidence.js';
+import { type RaiseSinkDeps, raiseFromRunToken } from './sink.js';
+
+export { type EvidenceCheckOptions, type EvidenceDeps, EvidenceChecker } from './evidence.js';
+export { factsFor, type RaiseSinkDeps, raiseFromRunToken } from './sink.js';
 
 /**
  * `close {key, reason}` (3.3): an undecided agent item goes `cancelled` with the person's reason.
@@ -17,19 +30,16 @@ export async function handleClose(
   input: ActionInput<'close'>,
   caller: Caller,
 ): Promise<ActionOutput<'close'>> {
-  const r = await ctx.store
-    .closeRaised({ key: input.key, reason: input.reason, now: ctx.clock.now(), actor: caller.actor })
-    .catch((e: unknown) => {
-      // Wave A: until V5-1 builds the query, every door gets a typed refusal, not a 500.
-      if (e instanceof Error && e.name === 'StoreNotBuilt') {
-        throw new ApiError('refused', 'close is not built yet', 'not-built');
-      }
-      throw e;
-    });
+  const r = await ctx.store.closeRaised({
+    key: input.key,
+    reason: input.reason,
+    now: ctx.clock.now(),
+    actor: caller.actor,
+  });
   if (r.ok) return { key: input.key, state: 'cancelled', reason: input.reason };
   switch (r.error) {
     case 'not-found':
-      throw new ApiError('not-found', 'no such item');
+      throw new ApiError('not-found', 'no such item', 'unknown-key');
     case 'not-agent-raised':
       throw new ApiError(
         V05_ACTION_ERRORS['not-agent-raised'],
@@ -43,9 +53,50 @@ export async function handleClose(
   }
 }
 
-/** The `Raises` part (V5-6). Wave A: the fail-closed placeholder. `ctx` is a getter, read when the part works. */
-export function createRaises(_ctx: () => ServiceContext): Raises {
-  return notWiredRaiseParts().raises;
+/** What the `Raises` part reads; `ServiceContext` has all of it (tests pass fakes). */
+export type RaiseContext = RaiseSinkDeps &
+  EvidenceDeps & {
+    store: RaiseSinkDeps['store'] & EvidenceDeps['store'] & Pick<Store, 'expireRaised'>;
+    clock: Pick<Clock, 'now'>;
+  };
+
+/** The `Raises` part. `ctx` is a getter, read when a raise, check or sweep runs. No method throws. */
+export class RaiseParts implements Raises {
+  private readonly evidence: EvidenceChecker;
+
+  constructor(
+    private readonly ctx: () => RaiseContext,
+    opts: { evidence?: EvidenceCheckOptions } = {},
+  ) {
+    this.evidence = new EvidenceChecker(ctx, opts.evidence);
+  }
+
+  raise(tokenHash: string, input: RaiseInput): Promise<RaiseAnswer> {
+    return raiseFromRunToken(this.ctx(), tokenHash, input);
+  }
+
+  checkEvidence(): Promise<void> {
+    return this.evidence.checkOne();
+  }
+
+  /** The daily tick: undecided public agent items older than `RAISED_EXPIRY_DAYS` close as `expired`. */
+  async sweep(): Promise<{ expired: number }> {
+    const ctx = this.ctx();
+    try {
+      const now = ctx.clock.now();
+      const r = await ctx.store.expireRaised({ cutoff: expiryCutoff(now), now });
+      if (r.expired > 0) ctx.log.info('raise.expired', { expired: r.expired });
+      return r;
+    } catch (err) {
+      ctx.log.error('raise.sweep_failed', { error: err instanceof Error ? err.name : 'unknown' });
+      return { expired: 0 };
+    }
+  }
+}
+
+/** The `Raises` part for the wiring (V5-11 ticks `checkEvidence` and, daily, `sweep`). */
+export function createRaises(ctx: () => ServiceContext): Raises {
+  return new RaiseParts(ctx);
 }
 
 export const raiseModule: Module = {

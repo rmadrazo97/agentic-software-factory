@@ -6,12 +6,16 @@
 // first, before the app-repo pull request; never merged by the service. A secret finding (the
 // agent's report, or the service's own scan of the repo's committed tree, `secrets.ts`), a bad
 // report or hidden text throws `OnboardRefused` before anything is written.
+// v0.5 3.4 step 4: the gate gaps are computed here from the new repo (`gaps.ts`), passed to the
+// rendering as `serviceGaps`, and a rendered Policy that changes `autoMerge` is refused.
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
+import { isDeepStrictEqual } from 'node:util';
 import {
   controlBranch,
   type FACTORY_FILES,
+  type OnboardGapCode,
   type OnboardReport,
   onboardingReportPath,
   type Repo,
@@ -25,8 +29,10 @@ import {
   TRAILER_RUN,
 } from '@asf/api';
 import { commitFiles, type Forge, ForgeError, git, type Pr } from '@asf/seams';
+import { parse } from 'yaml';
 import type { AppliedConfig, ControlPublisher, ServiceConfig, ServiceLogger } from '../context.js';
 import { canonicalRepoUrl } from './estimate.js';
+import { onboardGateGaps } from './gaps.js';
 import { checkReport, hasHiddenText } from './report.js';
 import { type CommitScan, scanCommit } from './secrets.js';
 
@@ -91,7 +97,10 @@ export interface ControlPublisherDeps {
   store: Pick<StoreQueries, 'getRun' | 'getWorkItem' | 'getText'> & {
     updateRun(id: string, patch: ControlPrPatch): Promise<Run>;
   };
-  forge: Pick<Forge, 'readProtected' | 'mirror' | 'listBranches' | 'push' | 'openOrUpdatePR'>;
+  forge: Pick<
+    Forge,
+    'readProtected' | 'mirror' | 'listBranches' | 'push' | 'openOrUpdatePR' | 'defaultBranch' | 'branchRules'
+  >;
   factory: Pick<AppliedConfig, 'current'>;
   spec: Pick<SpecApi, 'renderOnboarding'>;
   log?: ServiceLogger;
@@ -137,6 +146,8 @@ export function createControlPublisher(deps: ControlPublisherDeps): ControlPubli
       const localPolicy = base.files.get(LOCAL_POLICY);
       if (!factoryYaml || !localPolicy) throw refuse('unreadable', runId);
 
+      // v0.5 3.4 step 4: the gate gaps the service read itself, never the agent's report.
+      const serviceGaps = await onboardGateGaps(deps.forge, repo);
       const rendered = deps.spec.renderOnboarding({
         factoryYaml,
         localPolicy,
@@ -145,6 +156,7 @@ export function createControlPublisher(deps: ControlPublisherDeps): ControlPubli
         level: report.level,
         report,
         key: item.key,
+        serviceGaps,
       });
       if (!rendered.ok) {
         deps.log?.warn('onboard.render_problems', { runId, problems: rendered.problems.length });
@@ -152,6 +164,8 @@ export function createControlPublisher(deps: ControlPublisherDeps): ControlPubli
       }
       const files = controlFiles(rendered.files, run.app);
       if (!files) throw refuse('render', runId);
+      // v0.5 3.4 step 4: the service-written Policy never holds `autoMerge.apps` it did not find.
+      if (!autoMergeKept(localPolicy, files[LOCAL_POLICY] ?? '', run.app)) throw refuse('render', runId);
       const reportText = files[onboardingReportPath(run.app)] ?? '';
       if (hasHiddenText(reportText)) throw refuse('hidden-text', runId);
 
@@ -184,7 +198,15 @@ export function createControlPublisher(deps: ControlPublisherDeps): ControlPubli
         const pr = await deps.forge.openOrUpdatePR(control, {
           branch,
           title: prTitle(item.key, run.app),
-          body: prBody({ key: item.key, runId: run.id, app: run.app, repo, report, paths: Object.keys(files) }),
+          body: prBody({
+            key: item.key,
+            runId: run.id,
+            app: run.app,
+            repo,
+            report,
+            paths: Object.keys(files),
+            serviceGaps,
+          }),
         });
         const stored = await deps.store.updateRun(run.id, { controlPrNumber: pr.number });
         if (stored.controlPrNumber !== pr.number) {
@@ -224,6 +246,34 @@ export function controlFiles(files: Record<string, string>, app: string): Record
   if (keys.length !== allowed.size || !keys.every((k) => allowed.has(k))) return null;
   if (keys.some((k) => typeof files[k] !== 'string' || (files[k] as string).length === 0)) return null;
   return { ...files };
+}
+
+/**
+ * v0.5 3.4 step 4 (defence in depth over `renderOnboarding`): the rendered local Policy's
+ * `spec.mergeTiers.autoMerge` is exactly the protected head's, and its `apps` does not list the
+ * new app. The service never adds an app to the auto-merge report's list; the owner does, by hand.
+ * Unparsable YAML is refused.
+ */
+export function autoMergeKept(base: Buffer | string, rendered: string, app: string): boolean {
+  const block = (text: string): { ok: boolean; value: unknown } => {
+    try {
+      const doc: unknown = parse(text);
+      const spec = isRecord(doc) ? doc.spec : undefined;
+      const tiers = isRecord(spec) ? spec.mergeTiers : undefined;
+      return { ok: true, value: isRecord(tiers) ? tiers.autoMerge : undefined };
+    } catch {
+      return { ok: false, value: undefined };
+    }
+  };
+  const before = block(base.toString());
+  const after = block(rendered);
+  if (!before.ok || !after.ok || !isDeepStrictEqual(before.value, after.value)) return false;
+  const apps = isRecord(after.value) ? after.value.apps : undefined;
+  return !(Array.isArray(apps) && apps.includes(app));
+}
+
+function isRecord(v: unknown): v is Record<string, unknown> {
+  return typeof v === 'object' && v !== null && !Array.isArray(v);
 }
 
 /**
@@ -310,6 +360,8 @@ export function prBody(i: {
   repo: Repo;
   report: OnboardReport;
   paths: readonly string[];
+  /** v0.5: the gate gaps the service computed (codes only); absent before v0.5. */
+  serviceGaps?: readonly OnboardGapCode[];
 }): string {
   const r = i.report;
   const triggers = r.level === 2 ? 'request' : 'none (session only)';
@@ -320,6 +372,9 @@ export function prBody(i: {
     `- Level: ${r.level}; proposed triggers: ${triggers}`,
     `- Baseline: build ${r.baseline.build ? 'passed' : 'failed'}; ${r.baseline.failing} failing and ${r.baseline.flaky} flaky tests`,
     `- Commands found: ${r.commands.length}; gaps: ${r.gaps.length}; AGENTS.md files: ${r.agentsMd.length}`,
+    ...(i.serviceGaps === undefined
+      ? []
+      : [`- Gate gaps the service found itself: ${i.serviceGaps.length === 0 ? 'none' : i.serviceGaps.join(', ')}`]),
     `- Files: ${[...i.paths]
       .sort()
       .map((p) => `\`${p}\``)

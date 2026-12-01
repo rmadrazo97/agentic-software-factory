@@ -12,12 +12,13 @@ import {
   type LogEventData,
   type LogEventName,
   type NeedsYouRow,
+  type RaisedItemView,
   RING0_HEARTBEAT,
   type Run,
   type RunLogEntry,
   type WorkItem,
 } from '@asf/api';
-import { git } from '@asf/seams';
+import { type ForgeCheckStatus, git } from '@asf/seams';
 import { FakeClock } from '@asf/seams/fakes';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { Caller } from '../context.js';
@@ -157,10 +158,14 @@ interface CtxOpts {
   noConfig?: boolean;
   telemetry?: boolean;
   backlog?: { rows: number; oldestAt: Date | null };
+  /** v0.5: `store.raisedItems`. */
+  raisedItems?: RaisedItemView[];
+  /** v0.5: `Forge.checks` by head SHA (absent: none), or a forge that fails. */
+  checks?: Record<string, { name: string; status: ForgeCheckStatus }[]> | 'fail';
 }
 
 function makeCtx(o: CtxOpts) {
-  const reads = { mirror: 0, needsYouDoors: [] as string[], rows: 0 };
+  const reads = { mirror: 0, needsYouDoors: [] as string[], rows: 0, checks: [] as string[] };
   const installed = o.installedDaysBefore === undefined ? 400 : o.installedDaysBefore;
   const all = (): RunLogEntry[] => {
     const rows = o.log.sorted();
@@ -202,14 +207,17 @@ function makeCtx(o: CtxOpts) {
       }
       return [...counts].map(([check, count]) => ({ check, count }));
     },
-    listLog: async (f: { workItemId?: string; runId?: string; limit?: number }) =>
-      all()
+    listLog: async (f: { workItemId?: string; runId?: string; afterId?: number; limit?: number }) =>
+      [...all()]
+        .sort((a, b) => a.id - b.id)
         .filter(
           (r) =>
             (f.workItemId === undefined || r.workItemId === f.workItemId) &&
-            (f.runId === undefined || r.runId === f.runId),
+            (f.runId === undefined || r.runId === f.runId) &&
+            (f.afterId === undefined || r.id > f.afterId),
         )
         .slice(0, f.limit ?? 1000),
+    raisedItems: async () => o.raisedItems ?? [],
     getWorkItem: async (id: string) => o.items?.find((i) => i.id === id) ?? null,
     getWorkItemByKey: async (key: string) => o.items?.find((i) => i.key === key) ?? null,
     getRun: async (id: string) => o.runs?.find((r) => r.id === id) ?? null,
@@ -224,6 +232,11 @@ function makeCtx(o: CtxOpts) {
     defaultBranch: async () => {
       if (o.mirror === 'fail' || o.mirror === undefined) throw new Error('forge down');
       return { name: 'main', sha: o.mirror.sha };
+    },
+    checks: async (repo: { owner: string; name: string }, head: string) => {
+      reads.checks.push(`${repo.owner}/${repo.name}@${head}`);
+      if (o.checks === 'fail') throw new Error('forge down');
+      return o.checks?.[head] ?? [];
     },
   };
   const ctx = {

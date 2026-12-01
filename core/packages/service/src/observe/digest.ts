@@ -2,6 +2,8 @@
 // `buildDigest`. Sources: `store.digestRows` (the run log), the item and run tables (keys,
 // branches, ages), `Forge.mirror` (reverts), `store.exportBacklog`, and the `needsYou` action
 // through the invoker as the reader's door. Never traces (decision 26); nothing is stored.
+// v0.5 (V5-9): number 8 from `Forge.checks` (`digest-health.ts`), raised per agent and `unverified`
+// from `store.raisedItems`, and the auto-merge block from the `automerge.report` rows.
 // Cadence (decision 51, Solo): weekly; the Slack door posts the week that just ended once.
 import {
   BranchNameSchema,
@@ -14,6 +16,7 @@ import {
   WorkItemKeySchema,
 } from '@asf/api';
 import type { Caller, Digests, ServiceContext } from '../context.js';
+import { type AutoMergeRun, autoMergeBlock, autoMergeRuns, isLaterChange, revertedAfter } from './digest-automerge.js';
 import {
   buildDigest,
   DIGEST_EVENTS,
@@ -24,6 +27,7 @@ import {
   mergedItems,
   weekBounds,
 } from './digest-build.js';
+import { readHealth } from './digest-health.js';
 import { type RevertCommit, readReverts } from './digest-reverts.js';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -84,11 +88,16 @@ async function buildFor(ctx: DigestContext, week: IsoWeek, reader: Caller): Prom
     if (first) firstPublished.set(runId, first.at);
   }
 
-  // Number 3: only when it is shown and has a denominator (no forge read otherwise).
+  // Number 3: only when it is shown and has a denominator; the auto-merge block: only when a
+  // `would` change merged (no forge read otherwise). Reverts are read up to the horizon "later"
+  // is counted to (`MERGE_RATE_DAYS` after the window, as number 5); number 3 keeps its window.
   const config = ctx.factory.current();
+  const horizon = new Date(end.getTime() + MERGE_RATE_DAYS * DAY_MS);
+  const amRuns = autoMergeRuns(rows, hbFrom, end);
+  const number3 = !window.countsOnly && merged.size > 0;
   let factoryMerges = new Set<string>();
   let reverts: RevertCommit[] | null = null;
-  if (!window.countsOnly && merged.size > 0) {
+  if (number3) {
     factoryMerges = new Set(
       (await rowsBetween(ctx, new Date(0), end, ['merge.decision'])).flatMap((r) =>
         r.event === 'merge.decision' && r.data.merged && r.data.mergeSha !== null
@@ -96,11 +105,13 @@ async function buildFor(ctx: DigestContext, week: IsoWeek, reader: Caller): Prom
           : [],
       ),
     );
+  }
+  if (number3 || amRuns.some((r) => r.would && r.mergeSha !== null)) {
     reverts = await revertsOrNull(
       ctx,
       config === null ? null : Object.values(config.apps).map((a) => a.repo),
       hbFrom,
-      end,
+      horizon,
     );
   }
 
@@ -126,7 +137,47 @@ async function buildFor(ctx: DigestContext, week: IsoWeek, reader: Caller): Prom
           ? null
           : Math.max(0, Math.floor((now.getTime() - backlog.oldestAt.getTime()) / 1000)),
     },
+    health: await readHealth(ctx, config, rows, hbFrom, end),
+    // A store that cannot list agent items fails the digest: `unverified` is never guessed as 0.
+    raisedItems: await ctx.store.raisedItems(),
+    autoMerge: autoMergeBlock(amRuns, await laterChanged(ctx, amRuns, reverts, horizon)),
   });
+}
+
+/**
+ * The `would` runs that later changed: after their first `would` report and before `horizon`, the
+ * run log holds a "changes requested" review or a fix step, or their merge was reverted. Read per
+ * run (`listLog` after the report row), never as digest rows: anyone may review a pull request,
+ * and the row limit is for the owner's work only (review M1). Without the mirror a revert is not
+ * seen, so the count is then a lower bound.
+ */
+async function laterChanged(
+  ctx: DigestContext,
+  runs: readonly AutoMergeRun[],
+  reverts: readonly RevertCommit[] | null,
+  horizon: Date,
+): Promise<Set<string>> {
+  const out = new Set<string>();
+  for (const run of runs) {
+    if (!run.would || run.firstWould === null) continue;
+    if (revertedAfter(run, reverts, horizon)) {
+      out.add(run.runId);
+      continue;
+    }
+    let afterId = run.firstWould.id;
+    for (;;) {
+      const page = await ctx.store.listLog({ runId: run.runId, afterId, limit: HISTORY_PAGE });
+      const inRange = page.filter((r) => r.at < horizon);
+      if (inRange.some(isLaterChange)) {
+        out.add(run.runId);
+        break;
+      }
+      const last = page.at(-1);
+      if (page.length < HISTORY_PAGE || last === undefined || inRange.length < page.length) break;
+      afterId = last.id;
+    }
+  }
+  return out;
 }
 
 /**
@@ -159,7 +210,8 @@ async function revertsOrNull(
 
 /**
  * "Needs you" as the reader's door sees it (`needsYou`), cut to key, app, kind and age: never a
- * title. Rows keep the action's order; the total adds the briefs beyond its own three. Age: days
+ * title. Rows keep the action's order; the total adds the briefs and raised items beyond the
+ * action's own rows. Age: days
  * since the item's last state move; a session row with no item key has no age source and reads 0.
  */
 async function needsYou(
@@ -169,7 +221,10 @@ async function needsYou(
 ): Promise<{ rows: DigestView['needsYou']; total: number }> {
   const out = await ctx.invoker.call('needsYou', {}, { door: reader.door });
   const briefRows = out.rows.filter((r) => r.kind === 'brief').length;
-  const total = out.rows.length + Math.max(0, out.briefsTotal - briefRows);
+  const raisedRows = out.rows.filter((r) => r.kind === 'raised').length;
+  // v0.5: checked raised items beyond the action's own rows count too (never unverified, pending or private).
+  const total =
+    out.rows.length + Math.max(0, out.briefsTotal - briefRows) + Math.max(0, (out.raisedTotal ?? 0) - raisedRows);
   const rows: DigestView['needsYou'] = [];
   for (const r of out.rows.slice(0, DIGEST_NEEDS_YOU_MAX)) {
     rows.push({ key: keyOf(r), app: r.app, kind: r.kind, ageDays: await ageDays(ctx, keyOf(r), now) });

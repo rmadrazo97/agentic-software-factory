@@ -89,7 +89,8 @@
       "id": "V5-5",
       "name": "CLI and Slack",
       "wave": "B",
-      "status": "in-progress"
+      "status": "done",
+      "tests": 375
     },
     {
       "id": "V5-6",

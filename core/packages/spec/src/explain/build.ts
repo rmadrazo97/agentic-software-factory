@@ -117,6 +117,8 @@ function ceilingFallbacks(f: ManifestFile, factory: Factory): Partial<Record<Cei
   limit('maxTurns');
   limit('timeoutMinutes');
   out.models = { value: [runner.model], origin: at('runners', 'default', 'model') };
+  // v0.5: no policy sets ceilings.tools: no tool at all (effective.ts), from no line.
+  out.tools = { value: null, origin: 'built-in' };
   const { request, session } = lanesOf(factory);
   const laneMax = request?.[1].maxOpenPRs;
   if (request && laneMax !== undefined) {

@@ -10,7 +10,10 @@ import type { ExplainBound, ExplainOrigin, RowList } from './rows.js';
 type Ceilings = NonNullable<PolicySpec['ceilings']>;
 export type CeilingKey = keyof Ceilings;
 
-/** Schema order. The first four are the ones `EffectivePolicy.ceilings` carries. */
+/**
+ * Schema order. `EffectivePolicy.ceilings` carries `tools`, `models`, `maxTurns`, `timeoutMinutes`,
+ * `maxOpenPRs` and (v0.5) the two raise caps.
+ */
 const CEILING_KEYS: readonly CeilingKey[] = [
   'tools',
   'models',
@@ -27,7 +30,8 @@ const CEILING_KEYS: readonly CeilingKey[] = [
 
 /** A value a ceiling falls back to when no policy sets it (the setting it would bound). */
 export interface Fallback {
-  readonly value: number | string[];
+  /** Null: the effective value when no policy sets it allows nothing (v0.5 `ceilings.tools`). */
+  readonly value: number | string[] | null;
   readonly origin: ExplainOrigin;
 }
 
@@ -112,8 +116,17 @@ export function addPolicyRows(rows: RowList, policy: AttributedPolicy, o: Policy
     rows.add(path('approveMerge'), null, 'built-in');
   }
   const auto = p.mergeTiers?.autoMerge;
-  for (const k of ['apps', 'paths', 'maxLines', 'require'] as const) {
-    rows.add(path(`autoMerge.${k}`), auto?.[k], at('mergeTiers', 'autoMerge', k));
+  if (auto) {
+    // v0.5 (report only): as `EffectivePolicy.autoMerge` reads it, `apps` omitted is every app (null).
+    const tier = at('mergeTiers', 'autoMerge');
+    const am = (k: string) => at('mergeTiers', 'autoMerge', k);
+    rows.add(path('autoMerge.apps'), auto.apps ?? (eff ? null : undefined), am('apps') ?? tier);
+    rows.add(path('autoMerge.paths'), auto.paths, am('paths'));
+    rows.add(path('autoMerge.maxLines'), auto.maxLines, am('maxLines'));
+    rows.add(path('autoMerge.require'), auto.require ?? (eff ? [] : undefined), am('require') ?? tier);
+  } else if (eff) {
+    // No auto-merge tier (the built-in default): every report holds `no-auto-merge-tier`.
+    rows.add(path('autoMerge'), null, 'built-in');
   }
 
   for (const k of CEILING_KEYS) {

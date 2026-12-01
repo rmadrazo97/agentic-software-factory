@@ -289,7 +289,11 @@ const REFUSED: [string, Edit, string][] = [
     'decision 55',
   ],
   ['ceilings.isolation', (d) => void Object.assign(d.policy.spec.ceilings ?? {}, { isolation: 'vm' }), 'decision 55'],
-  ['ceilings.tools', (d) => void Object.assign(d.policy.spec.ceilings ?? {}, { tools: ['github'] }), 'no tools'],
+  [
+    'ceilings.tools beyond raise',
+    (d) => void Object.assign(d.policy.spec.ceilings ?? {}, { tools: ['raise', 'github'] }),
+    'tool github: v0.5 registers only raise',
+  ],
   [
     'another lane trigger',
     (d) => {
@@ -418,7 +422,6 @@ const REFUSED: [string, Edit, string][] = [
     },
     'decision 47',
   ],
-  ['mergeTiers.autoMerge', (d) => void Object.assign(d.policy.spec.mergeTiers ?? {}, { autoMerge: {} }), 'auto-merge'],
   [
     'history: full',
     (d) => {
@@ -536,8 +539,102 @@ describe('subset layer: refused (unsupported-in-v0.1)', () => {
   });
 });
 
+describe('subset layer: v0.5 moves', () => {
+  it('enforces the raise caps (no inert notice) and carries them', () => {
+    const report = run(
+      v01Files((d) => {
+        Object.assign(d.policy.spec.ceilings ?? {}, { maxRaisedPerDay: 0, maxOpenRaised: 5 });
+      }),
+    );
+    expect(report.problems).toEqual([]);
+    expect(report.notices.filter((n) => n.message.includes('Raised'))).toEqual([]);
+    expect(report.config?.policy.ceilings).toMatchObject({ maxRaisedPerDay: 0, maxOpenRaised: 5 });
+  });
+
+  it('with no policy setting them, the caps are the built-in default (2 and 3) and no tool is allowed', () => {
+    const c = run(v01Files()).config?.policy.ceilings;
+    expect(c).toMatchObject({ maxRaisedPerDay: 2, maxOpenRaised: 3, tools: null });
+  });
+
+  it('ceilings.tools: [raise] is enforced; an empty list allows nothing', () => {
+    const one = run(v01Files((d) => void Object.assign(d.policy.spec.ceilings ?? {}, { tools: ['raise'] })));
+    expect(one.problems).toEqual([]);
+    expect(one.config?.policy.ceilings.tools).toEqual(['raise']);
+    const none = run(v01Files((d) => void Object.assign(d.policy.spec.ceilings ?? {}, { tools: [] })));
+    expect(none.config?.policy.ceilings.tools).toEqual([]);
+  });
+
+  it('refuses any other tool at its own line', () => {
+    const files = v01Files((d) => void Object.assign(d.policy.spec.ceilings ?? {}, { tools: ['raise', 'github'] }));
+    const text = (files.get('.factory/policies/local.yaml') as Buffer).toString('utf8').split('\n');
+    const line = text.findIndex((l) => l.trim() === '- github') + 1;
+    expect(briefs(files)).toEqual([`.factory/policies/local.yaml:${line} unsupported-in-v0.1`]);
+  });
+
+  const autoMerge = (d: V01Docs) => {
+    d.policy.spec.mergeTiers = {
+      ...d.policy.spec.mergeTiers,
+      autoMerge: { paths: ['docs/**'], maxLines: 50, require: ['code-health'] },
+    };
+  };
+
+  it('mergeTiers.autoMerge is accepted, noted once as report-only, and read with apps null (every app)', () => {
+    const report = run(v01Files(autoMerge));
+    expect(report.problems).toEqual([]);
+    const notes = report.notices.filter((n) => n.rule === 'report-only');
+    expect(notes).toHaveLength(1);
+    expect(notes[0]?.message).toContain('report-only');
+    expect(notes[0]?.message).toContain("nothing merges without the owner's approval");
+    expect(report.config?.policy.autoMerge).toEqual({
+      apps: null,
+      paths: ['docs/**'],
+      maxLines: 50,
+      require: ['code-health'],
+    });
+  });
+
+  it('no auto-merge tier: autoMerge is null', () => {
+    expect(run(v01Files()).config?.policy.autoMerge).toBeNull();
+  });
+
+  it('autoMerge.apps naming an unlisted app is refused (guardrail), a listed one is kept', () => {
+    const unknown = v01Files((d) => {
+      autoMerge(d);
+      Object.assign(d.policy.spec.mergeTiers?.autoMerge ?? {}, { apps: ['nope'] });
+    });
+    expect(rulesOf(unknown)).toEqual(['guardrail.app-unknown']);
+    const listed = run(
+      v01Files((d) => {
+        autoMerge(d);
+        Object.assign(d.policy.spec.mergeTiers?.autoMerge ?? {}, { apps: ['my-app'] });
+      }),
+    );
+    expect(listed.config?.policy.autoMerge?.apps).toEqual(['my-app']);
+  });
+
+  it.each(['paths', 'maxLines'] as const)('autoMerge needs %s (an unset bound is not every path or size)', (k) => {
+    const files = v01Files((d) => {
+      autoMerge(d);
+      delete d.policy.spec.mergeTiers?.autoMerge?.[k];
+    });
+    const report = run(files);
+    expect(report.problems.map((p) => [p.rule, p.message])).toEqual([['required-in-v0.1', `autoMerge needs ${k} in v0.5`]]);
+    expect(report.config).toBeNull();
+  });
+
+  it('a pack Agent is not read from a factory tree: lane.agentTools only from the loaded pack', () => {
+    expect(run(v01Files()).config?.lane.agentTools).toBeUndefined();
+    const withTools = validateFactory(
+      v01Files(),
+      { commit: 'c'.repeat(40), controlRepo: { owner: 'octocat', name: 'control' } },
+      { packAgentTools: ['raise', 'raise', 'github'] },
+    );
+    expect(withTools.config?.lane.agentTools).toEqual(['raise']);
+  });
+});
+
 describe('subset layer: inert', () => {
-  it('notes raise ceilings, reads the lock (v0.3), and accepts', () => {
+  it('reads the lock (v0.3) and accepts', () => {
     const lock = stringify({
       lockVersion: 1,
       packs: {
@@ -558,10 +655,7 @@ describe('subset layer: inert', () => {
       ),
     );
     expect(report.problems).toEqual([]);
-    const inert = report.notices.filter((n) => n.rule === 'inert-in-v0.1').map((n) => n.message);
-    expect(inert.join('\n')).toContain('maxRaisedPerDay');
-    expect(inert.join('\n')).toContain('maxOpenRaised');
-    expect(inert.join('\n')).not.toContain('factory.lock');
+    expect(report.notices.filter((n) => n.rule === 'inert-in-v0.1')).toEqual([]);
     expect(report.config?.pack).toEqual({
       alias: 'core',
       git: 'https://github.com/asf-packs/core',
@@ -654,7 +748,16 @@ describe('effective configuration', () => {
       apps: { 'my-app': { triggers: ['request'] }, web: { triggers: ['request'] } },
       areas: [{ apps: null, paths: ['db/**'], maxTier: 'full-review' }],
       approveMerge: null,
-      ceilings: { maxTurns: 60, timeoutMinutes: 45, maxOpenPRs: 2, models: ['tier/coding-mid'] },
+      autoMerge: null,
+      ceilings: {
+        maxTurns: 60,
+        timeoutMinutes: 45,
+        maxOpenPRs: 2,
+        models: ['tier/coding-mid'],
+        maxRaisedPerDay: 2,
+        maxOpenRaised: 3,
+        tools: null,
+      },
       deny: [],
       packsAllow: ['https://github.com/asf-packs/'],
     });

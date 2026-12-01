@@ -4,12 +4,13 @@
 // pull request second) is the run module's (V3-10); the run's end (both pull requests merged by
 // a person → `done`, either closed → `cancelled`) is the review poller's (V3-12,
 // `review/onboarding.ts`), so one writer moves it. V3-15 wires `createControlPublisher` into
-// `ServiceContext.controlPublisher`.
+// `ServiceContext.controlPublisher`. v0.5 (V5-8): the service-computed gate gaps (`gaps.ts`).
 import type { Module } from '../context.js';
 import { handleOnboard } from './action.js';
 
 export { DAY_MS, handleOnboard, ONBOARD_TEXT_DAYS, type OnboardActionDeps } from './action.js';
 export {
+  autoMergeKept,
   type ControlPrPatch,
   type ControlPublisherDeps,
   createControlPublisher,
@@ -20,6 +21,15 @@ export {
   onboardRepo,
 } from './control.js';
 export { canonicalRepoUrl, countRepo, onboardBrief, onboardLimits } from './estimate.js';
+export {
+  CODE_HEALTH_WORKFLOW_PATHS,
+  DIFF_COVERAGE_WORKFLOW_PATHS,
+  type GapForge,
+  type GateFacts,
+  gateGaps,
+  onboardGateGaps,
+  readGateFacts,
+} from './gaps.js';
 export { checkReport } from './report.js';
 
 export const onboardModule: Module = {

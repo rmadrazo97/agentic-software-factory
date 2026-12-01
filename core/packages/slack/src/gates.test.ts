@@ -14,6 +14,7 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { parseCommand } from './commands.js';
 import { startDoor } from './door.js';
 import { createNotifier } from './notifier.js';
+import * as t from './templates.js';
 import { FakeSlack, ownerMessage, PIN } from './testing/fake-slack.js';
 import {
   digestView,
@@ -26,7 +27,6 @@ import {
   rawLogger,
 } from './testing/fixtures.js';
 import { createStubApi, type StubApi } from './testing/stub-api.js';
-import * as t from './templates.js';
 
 /** What triage could copy from the raised title into the brief title: it must reach no post. */
 const CANARY = 'RAISED-CANARY-7f3a title from the agent';
@@ -121,13 +121,16 @@ describe('close: the door', () => {
     expect(slack.posts[0]).toContain('Close needs one reason');
   });
 
-  it.each(Object.entries(V05_ACTION_ERRORS))('a %s refusal gets its code, rule and fixed advice', async (rule, code) => {
-    stub.on('close', () => {
-      throw new ApiError(code, 'fixed', rule);
-    });
-    await slack.deliver(ownerMessage('close ASF-31 wrong'));
-    expect(slack.posts[0]).toMatch(new RegExp(`^Refused \\(${code}: ${rule}\\)\\. \\S`));
-  });
+  it.each(Object.entries(V05_ACTION_ERRORS))(
+    'a %s refusal gets its code, rule and fixed advice',
+    async (rule, code) => {
+      stub.on('close', () => {
+        throw new ApiError(code, 'fixed', rule);
+      });
+      await slack.deliver(ownerMessage('close ASF-31 wrong'));
+      expect(slack.posts[0]).toMatch(new RegExp(`^Refused \\(${code}: ${rule}\\)\\. \\S`));
+    },
+  );
 });
 
 describe('needs-you: agent-raised rows (max 3, checked only) and counts', () => {
@@ -139,9 +142,7 @@ describe('needs-you: agent-raised rows (max 3, checked only) and counts', () => 
 
   it(`at most ${NEEDS_YOU_RAISED_MAX} raised rows, the rest and the other raised items as counts`, () => {
     const rows = [1, 2, 3, 4, 5].map((n) => raisedRow(n));
-    const out = t.needsYou(
-      needsYou(rows, { raisedTotal: 6, raisedUnverified: 2, raisedPending: 1, raisedPrivate: 4 }),
-    );
+    const out = t.needsYou(needsYou(rows, { raisedTotal: 6, raisedUnverified: 2, raisedPending: 1, raisedPrivate: 4 }));
     for (const n of [1, 2, 3]) expect(out).toContain(`ASF-${n} raised by`);
     for (const n of [4, 5]) expect(out).not.toContain(`ASF-${n} `);
     expect(out).toContain('Needs you (3):');
@@ -152,9 +153,9 @@ describe('needs-you: agent-raised rows (max 3, checked only) and counts', () => 
 
   it('no counts line when every raised count is zero or absent (an older service)', () => {
     expect(t.needsYou(needsYou([]))).toBe('Nothing needs you.');
-    expect(
-      t.needsYou(needsYou([], { raisedTotal: 0, raisedUnverified: 0, raisedPending: 0, raisedPrivate: 0 })),
-    ).toBe('Nothing needs you.');
+    expect(t.needsYou(needsYou([], { raisedTotal: 0, raisedUnverified: 0, raisedPending: 0, raisedPrivate: 0 }))).toBe(
+      'Nothing needs you.',
+    );
   });
 
   it('a private raise is a count only, even when it is all there is', () => {
@@ -192,11 +193,15 @@ describe('status: origin, evidence and the auto-merge report; never an agent ite
       waitKind: 'review' as const,
       reason: null,
       branch: 'factory/ASF-27-0b0d7a52',
+      prNumber: null,
       prUrl: null,
       tier: 'approve-merge' as const,
-      elapsedMs: 1000,
       fixSteps: 0,
       turns: 3,
+      harnessVersion: '2.1.0',
+      modelId: 'claude-sonnet-x',
+      createdAt: '2026-11-30T10:00:00.000Z',
+      elapsedMs: 1000,
     };
     const no = t.itemStatus(
       itemStatus({
@@ -301,7 +306,9 @@ describe('no post holds raised text (inv-41)', () => {
     let rows: NeedsYouRow[] = [];
     let items = [openItem({ key: 'ASF-31', title: CANARY, origin: 'agent', evidence: null })];
     stub.on('needsYou', () => needsYou(rows, { raisedTotal: rows.length, raisedPrivate: 1 }));
-    stub.on('status', (i) => (i.key ? agentItem({ item: { key: i.key, state: 'cancelled' } }) : factoryStatus({ items })));
+    stub.on('status', (i) =>
+      i.key ? agentItem({ item: { key: i.key, state: 'cancelled' } }) : factoryStatus({ items }),
+    );
     const posts: string[] = [];
     const n = createNotifier({
       api: stub.client(),

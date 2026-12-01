@@ -1,0 +1,8 @@
+{
+  "version": 1,
+  "tools": [
+    { "id": "biome", "version": "2.6.9" },
+    { "id": "biome-suppressions" },
+    { "id": "jscpd", "version": "5.4.3", "reportOnly": true }
+  ]
+}

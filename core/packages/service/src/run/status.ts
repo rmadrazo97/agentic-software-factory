@@ -41,19 +41,22 @@ export async function status(
   caller?: Pick<Caller, 'door'>,
 ) {
   const showQuestions = caller !== undefined && caller.door !== 'slack';
+  // v0.5 (agent requests, "Security privacy"): the Slack door shows a private raised item's row
+  // with no title, as it shows no question text; the CLI and MCP doors are the owner's.
+  const showPrivate = showQuestions;
   return input.key === undefined
-    ? factoryStatus(ctx, health)
-    : itemStatus(ctx, input.key, input.sinceLogId, showQuestions);
+    ? factoryStatus(ctx, health, showPrivate)
+    : itemStatus(ctx, input.key, input.sinceLogId, showQuestions, showPrivate);
 }
 
-async function factoryStatus(ctx: ServiceContext, health: HealthProvider): Promise<FactoryStatus> {
+async function factoryStatus(ctx: ServiceContext, health: HealthProvider, showPrivate: boolean): Promise<FactoryStatus> {
   const state = await ctx.store.getFactoryState();
   const used = await dailyRunsUsed(ctx);
   const running = await ctx.store.getRunningStep();
   const liveItem = running ? await ctx.store.getWorkItem(running.workItemId) : null;
   const open = await ctx.store.listWorkItems({ states: OPEN_ITEM_STATES, limit: 200 });
   const items: OpenItemRow[] = [];
-  for (const item of open) items.push((await itemRow(ctx, item)).row);
+  for (const item of open) items.push((await itemRow(ctx, item, showPrivate)).row);
   return {
     kind: 'factory',
     health: await health(ctx),
@@ -73,10 +76,11 @@ async function itemStatus(
   key: string,
   sinceLogId: number | undefined,
   showQuestions: boolean,
+  showPrivate: boolean,
 ): Promise<ItemStatus> {
   const item = await ctx.store.getWorkItemByKey(key);
   if (!item) throw new ApiError('not-found', 'no such item', 'unknown-key');
-  const { row, run, brief } = await itemRow(ctx, item);
+  const { row, run, brief } = await itemRow(ctx, item, showPrivate);
   const steps = await ctx.store.listSteps({ workItemId: item.id });
   const step = steps.reduce<(typeof steps)[number] | null>((a, s) => (a === null || s.seq > a.seq ? s : a), null);
   const events = await ctx.store.listLog({
@@ -118,6 +122,7 @@ async function itemStatus(
           createdAt: run.createdAt.toISOString(),
           elapsedMs: Math.round(elapsedMs),
           attempts: run.attempts,
+          ...autoMergeFields(run),
           ...(questions ? { questions } : {}),
           ...(run.controlPrNumber !== null
             ? {
@@ -146,11 +151,13 @@ async function itemStatus(
 async function itemRow(
   ctx: ServiceContext,
   item: WorkItem,
+  showPrivate: boolean,
 ): Promise<{ row: OpenItemRow; run: Run | null; brief: Brief | null }> {
   const run = (await ctx.store.listRuns({ workItemId: item.id, limit: 1 }))[0] ?? null;
   const latest = await ctx.store.getLatestBrief(item.id);
   // v0.4 §3.4 step 3: a redacted brief has no title or view; the item and its log events stay.
-  const brief = latest?.redactedAt ? null : latest;
+  const redacted = latest?.redactedAt ? null : latest;
+  const brief = !showPrivate && item.origin === 'agent' && item.raise?.private ? null : redacted;
   const repo = ctx.factory.current()?.apps[item.app]?.repo ?? null;
   return {
     run,
@@ -168,7 +175,35 @@ async function itemRow(
       prNumber: run?.prNumber ?? null,
       prUrl: run?.prNumber && repo ? prUrl(repo, run.prNumber) : null,
       updatedAt: item.updatedAt.toISOString(),
+      ...v05ItemFields(item, run),
     },
+  };
+}
+
+/**
+ * v0.5 §5: the item's origin, evidence label and occurrences, and its run's latest auto-merge
+ * report (null before the tier was chosen; report only, inv-43). Codes and counts only: never
+ * the raised title, text or dedupe key.
+ */
+export function v05ItemFields(
+  item: Pick<WorkItem, 'origin' | 'raise'>,
+  run: Pick<Run, 'wouldAutoMerge' | 'autoMergeBlockers'> | null,
+): Pick<OpenItemRow, 'origin' | 'evidence' | 'occurrences' | 'wouldAutoMerge' | 'autoMergeBlockers'> {
+  const raised = item.origin === 'agent' ? (item.raise ?? null) : null;
+  return {
+    origin: item.origin ?? 'person',
+    evidence: raised?.evidence ?? null,
+    occurrences: raised?.occurrences ?? 1,
+    ...autoMergeFields(run),
+  };
+}
+
+function autoMergeFields(
+  run: Pick<Run, 'wouldAutoMerge' | 'autoMergeBlockers'> | null,
+): Pick<OpenItemRow, 'wouldAutoMerge' | 'autoMergeBlockers'> {
+  return {
+    wouldAutoMerge: run?.wouldAutoMerge ?? null,
+    autoMergeBlockers: run?.autoMergeBlockers ? [...run.autoMergeBlockers] : null,
   };
 }
 

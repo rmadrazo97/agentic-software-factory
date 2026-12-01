@@ -40,6 +40,7 @@ import {
   StepPaused,
 } from '../context.js';
 import { lockedPack } from './checks.js';
+import { launchRaise } from './raise-launch.js';
 import { runnerModelId, runTimeoutMs, stepMaxTurns } from './limits.js';
 import type { LiveEntry, LiveSteps } from './live.js';
 import { runStartFrom } from './status.js';
@@ -268,6 +269,9 @@ export class Executor implements StepExecutor {
         outputSchema: stepOutputJsonSchema(i.kind),
         kitText,
         stdinText,
+        // v0.5 §3.1 step 1: the `raise` tool only for a run's build or fix step, and only when the
+        // effective agent's `tools` and `ceilings.tools` both hold it (the sink checks again).
+        ...(run && token && launchRaise(i.kind, config) ? { raise: true } : {}),
       });
       // v0.3 §3.4 step 3: fixed pack files (the onboard scripts) beside the worktree, never in it.
       const own = new Set(plan.files.map((f) => f.pathRel));

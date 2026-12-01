@@ -7,8 +7,15 @@
 // - an app in `Factory.apps` with no `Policy.apps` entry, or a policy naming an unlisted app;
 // - a runner's model tier missing from `.factory/models.yaml` (a run uses only the mapped model);
 // - two apps on the same repo and path (v0.1 could not tell their runs apart).
-// Egress, isolation, tools and pack trust are refused by the subset layer instead (v0.1 cannot
-// deliver them), so they have no guardrail here yet.
+// Egress and isolation are refused by the subset layer instead (v0.1 cannot deliver them), so they
+// have no guardrail here yet; pack trust is the resolve layer's.
+// v0.5: `mergeTiers.autoMerge.apps` is held to listed apps like the areas (below). `ceilings.tools`
+// is narrowed to `raise` by the subset layer. The pack Agent's `tools` is not checked against it
+// here: the two lists gate the launch together (a build or fix step carries `raise` only when
+// both list it), so a pack that lists `raise` under a policy that does not is no error, only no
+// tool (plan-v0.5 §13 call 8). The raise caps need no guardrail: they bound no other setting, and
+// a pack policy can only lower them (combine/table.ts).
+
 import type { PolicySpec, SpecProblem } from '@asf/api';
 import type { CombinedPolicy } from './combine.js';
 import { policiesInForce, toCombined, treePolicy } from './combine.js';

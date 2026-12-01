@@ -202,7 +202,13 @@ async function admitOnce(t: Db, i: AdmitRaiseInput): Promise<AdmitRaiseResult> {
         data: { check: d.code },
       });
       if (d.cap) {
-        await appendLog(t, { ...base, workItemId: null, event: 'raise.cap_hit', decision: 'refused', data: { cap: d.cap } });
+        await appendLog(t, {
+          ...base,
+          workItemId: null,
+          event: 'raise.cap_hit',
+          decision: 'refused',
+          data: { cap: d.cap },
+        });
       }
     }
     return { refused: d.code, cap: d.cap, logged: log };
@@ -358,7 +364,8 @@ export function evidenceInterrupted(db: Db, itemId: string): Promise<{ tries: nu
 }
 
 export async function setEvidence(db: Db, itemId: string, state: EvidenceState): Promise<void> {
-  if (!(EVIDENCE_STATES as readonly string[]).includes(state)) throw new StoreInputError('raise', 'unknown evidence state');
+  if (!(EVIDENCE_STATES as readonly string[]).includes(state))
+    throw new StoreInputError('raise', 'unknown evidence state');
   await db.atomic(async (t) => {
     const row = await lockAgentItem(t, itemId);
     if (row.evidence !== null) throw new StoreConflictError('state', 'evidence already set');
