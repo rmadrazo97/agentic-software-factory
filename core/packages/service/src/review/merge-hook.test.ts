@@ -129,7 +129,9 @@ d('merge hook and v0.3 tiers', () => {
       expect(h.programs.calls).toEqual([run.id, run.id]);
       expect(await db.store.getRun(run.id)).toMatchObject({ state: 'done' });
       expect((await db.store.getWorkItem(item.id))?.state).toBe('merged');
-      expect((await named(run.id, 'merge.decision')).filter((e) => 'merged' in e.data && e.data.merged)).toHaveLength(1);
+      expect((await named(run.id, 'merge.decision')).filter((e) => 'merged' in e.data && e.data.merged)).toHaveLength(
+        1,
+      );
     });
 
     it('a merge of any other route calls no spawn', async () => {
@@ -250,6 +252,29 @@ d('merge hook and v0.3 tiers', () => {
       h.config.current = { ...current, apps: { ...current.apps, [NEW_APP]: { repo: appRepo } } };
       await mergeByHand(h.repo, controlPr.number);
       await mergeByHand(appRepo, appPr.number);
+      await tick();
+      expect(await db.store.getRun(run.id)).toMatchObject({ state: 'done' });
+    });
+
+    it('with the app already in the applied config: still no verify, no merge, and one merged pull request is not enough', async () => {
+      const { run, appRepo, appPr, controlPr } = await onboardingRun(h, setControlPr);
+      const current = h.config.current;
+      if (!current) throw new Error('no config');
+      h.config.current = { ...current, apps: { ...current.apps, [NEW_APP]: { repo: appRepo } } };
+      h.forge.setCheck(appRepo, appPr.headSha, 'ci/test', 'success');
+      h.forge.addReview(appRepo, appPr.number, {
+        authorId: h.forge.owner.id,
+        state: 'approved',
+        commitSha: appPr.headSha,
+      });
+      await tick();
+      await tick();
+      expect(h.steps.calls).toEqual([]);
+      expect(serviceMerge).not.toHaveBeenCalled();
+      await handMerge(appRepo, appPr.number, appPr.headSha, 'merged by hand');
+      await tick();
+      expect(await db.store.getRun(run.id)).toMatchObject({ state: 'waiting', waitKind: 'review' });
+      await mergeByHand(h.repo, controlPr.number);
       await tick();
       expect(await db.store.getRun(run.id)).toMatchObject({ state: 'done' });
     });

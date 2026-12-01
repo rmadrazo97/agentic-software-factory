@@ -119,7 +119,8 @@
       "id": "V3-9",
       "name": "Intake",
       "wave": "B",
-      "status": "in-progress"
+      "status": "done",
+      "tests": 94
     },
     {
       "id": "V3-10",
