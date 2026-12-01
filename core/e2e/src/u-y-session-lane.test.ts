@@ -6,7 +6,6 @@
 //     no `session-review` row. The first is merged; the third gets its brief. A slot lost during
 //     the review step posts nothing for that head (§3.3).
 // (y) Slack `needs-you` shows the waiting row; nothing is posted for it, nor for a slot change.
-import { FAKE_CLAUDE_EDIT_FILE } from '@asf/seams/fakes';
 import { ownerMessage } from '@asf/slack/testing';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { ensureCliBuilt, factory } from './support/cli.js';
@@ -103,19 +102,15 @@ describe.skipIf(!hasDatabase)('(u), (y) review slots of the session lane', () =>
   it('(u) a slot lost during the review step: nothing is posted for that head, the attempt is logged failed', async () => {
     w = await World.create('u-lost');
     const [a, b, c] = (await killedItems(w, 3)) as [{ key: string; id: string }, { key: string; id: string }, { key: string; id: string }];
-    // a: the lowest number, a draft for now; b and c hold the two slots.
+    // a: the lowest number, a draft for now; b and c hold the two slots (by number).
     const prA = await sessionPr(w, a.key, { draft: true });
     const prB = await sessionPr(w, b.key);
     const prC = await sessionPr(w, c.key);
-    // While b's review step runs, the owner makes a ready: by number it displaces c (§12 call 3),
-    // and b keeps its slot. Then while c's step... c never starts. So displace b instead: make a
-    // ready during b's step with c already ahead of b? Slots go by number: a < b < c. Making a
-    // ready takes the slot of the highest-numbered holder, c. To make b lose its slot, the step
-    // must be c's; so b gets its brief first, then a is made ready during c's step.
-    w.sandbox.duringNext('verify', () => undefined); // b's step: nothing happens
-    await settleAndTick(w);
+    await settleAndTick(w); // b's review (one per tick)
     expect(w.forge.comments(w.repo, prB.number)).toHaveLength(1);
-    w.sandbox.duringNext('verify', () => w.forge.setDraft(w.repo, prA.number, false)); // c's step
+    // While c's review step runs, the owner makes a ready: by number a and b now hold the two
+    // slots and c waits (§12 call 3).
+    w.sandbox.duringNext('verify', () => w.forge.setDraft(w.repo, prA.number, false));
     await w.tick();
     expect(w.sandbox.of('verify')).toHaveLength(2);
     // c's step ran (one attempt spent), but c lost its slot during it: no brief, no factory/verify.
@@ -129,7 +124,6 @@ describe.skipIf(!hasDatabase)('(u), (y) review slots of the session lane', () =>
     expect(await slotState(w, prA.headSha)).toBe('success');
     const n = await w.client.needsYou({});
     expect(rowsOf(n, 'session-review').map((r) => r.prNumber)).not.toContain(prC.number);
-    expect(FAKE_CLAUDE_EDIT_FILE).toBeTruthy();
   }, 90_000);
 
   it('(y) Slack needs-you shows the waiting row; nothing is posted for it or for a slot change', async () => {
