@@ -332,8 +332,6 @@ function checkSkillAgainstOutput(
     const parsed = schema.safeParse(json);
     if (!parsed.success)
       r.add(file, line, 'skill-example', `the example fails the ${kind} output shape: ${zodMessage(parsed.error)}`);
-    else if (!STEP_OUTPUT_SCHEMAS[kind].safeParse(json).success)
-      r.add(file, line, 'skill-example', `the example fails the ${kind} output shape`);
     i = end;
   }
   if (examples === 0) r.add(file, 0, 'skill-example', 'the skill has no ```json example of its output');
@@ -399,6 +397,17 @@ function readKit(r: Reader): Record<KitPart, string> | null {
   if (!kit.triage.includes(TRIAGE_REQUEST_MARKER)) {
     r.add(KIT_FILES.triage, 0, 'stdin', `must name the request marker line "${TRIAGE_REQUEST_MARKER}"`);
   }
+  for (const [part, { kind, mustName }] of Object.entries(KIT_WRITE_SCOPE_PARTS) as [
+    KitPart,
+    (typeof KIT_WRITE_SCOPE_PARTS)[keyof typeof KIT_WRITE_SCOPE_PARTS],
+  ][]) {
+    if (!KIT_COMPOSITION[kind].includes(part)) {
+      r.add(KIT_FILES[part], 0, 'kit-write-scope', `is not part of the ${kind} step's kit`);
+    }
+    if (!kit[part].includes(mustName)) {
+      r.add(KIT_FILES[part], 0, 'kit-write-scope', `must name where the ${kind} step may write (${mustName}...)`);
+    }
+  }
   const forbidden = Object.values(FORBIDDEN_PATHS)
     .flat()
     .filter((p) => isVendorNeutral(p));
@@ -429,7 +438,7 @@ function readStdin(r: Reader): StdinSentences | null {
     return null;
   }
   const stdin = parsed.data;
-  for (const kind of ['build', 'fix', 'verify'] as const) {
+  for (const kind of STDIN_KINDS) {
     const sentence = stdin[kind];
     const line = lineOf(text, `${kind}:`);
     r.problems.push(...checkText(file, sentence, { forgeNeutral: false }, line));
@@ -445,14 +454,107 @@ function readStdin(r: Reader): StdinSentences | null {
     if (!sentence.includes(GET_STEP_INPUT_TOOL))
       r.add(file, line, 'stdin', `the ${kind} sentence must name ${GET_STEP_INPUT_TOOL}`);
   }
-  const triageLine = lineOf(text, 'triage:');
-  r.problems.push(...checkText(file, stdin.triage, { forgeNeutral: false }, triageLine + 1));
-  if (stdin.triage.split('\n').at(-1) !== TRIAGE_REQUEST_MARKER) {
-    r.add(file, triageLine, 'stdin', `the triage text must end with the line "${TRIAGE_REQUEST_MARKER}"`);
-  }
-  if (stdin.triage.includes(GET_STEP_INPUT_TOOL))
-    r.add(file, triageLine, 'stdin', 'triage has no tools; its text must not name one');
   return stdin;
+}
+
+/**
+ * `kit/triage-stdin.txt`: fixed text, the marker line, then exactly one placeholder as the last
+ * line with nothing after it, so the masked request runs to the end of the input.
+ */
+function readTriageStdin(r: Reader): TriageStdinTemplate | null {
+  const file = TRIAGE_STDIN_FILE;
+  const text = r.read(file);
+  if (text === null) return null;
+  const count = text.split(TRIAGE_STDIN_PLACEHOLDER).length - 1;
+  if (count !== 1) {
+    r.add(file, 0, 'stdin', `must hold ${TRIAGE_STDIN_PLACEHOLDER} exactly once (found ${count})`);
+    return null;
+  }
+  const lines = text.split('\n');
+  const before = text.slice(0, text.length - TRIAGE_STDIN_PLACEHOLDER.length);
+  const fixed = lines.slice(0, -1);
+  const problems = checkText(file, fixed.join('\n'), { forgeNeutral: false });
+  r.problems.push(...problems);
+  if (lines.at(-1) !== TRIAGE_STDIN_PLACEHOLDER) {
+    r.add(
+      file,
+      lines.length,
+      'stdin',
+      `the last line must be exactly ${TRIAGE_STDIN_PLACEHOLDER}, with no newline after it`,
+    );
+    return null;
+  }
+  if (fixed.at(-1) !== TRIAGE_REQUEST_MARKER) {
+    r.add(file, fixed.length, 'stdin', `the line before the placeholder must be "${TRIAGE_REQUEST_MARKER}"`);
+  }
+  if (text.includes(GET_STEP_INPUT_TOOL)) {
+    r.add(file, lineOf(text, GET_STEP_INPUT_TOOL), 'stdin', 'triage has no tools; its text must not name one');
+  }
+  return problems.length > 0 ? null : { before };
+}
+
+/** The onboard scripts: exactly `ONBOARD_SCRIPTS`, each a bash script that passes the script text rules. */
+function readOnboardScripts(r: Reader): PackFile[] | null {
+  const scripts: PackFile[] = [];
+  let ok = true;
+  for (const name of ONBOARD_SCRIPTS) {
+    const file = `${ONBOARD_SCRIPTS_DIR}/${name}`;
+    const content = r.read(file);
+    if (content === null) {
+      ok = false;
+      continue;
+    }
+    const problems = checkScriptText(file, content);
+    r.problems.push(...problems);
+    if (content.split('\n', 1)[0] !== ONBOARD_SCRIPT_SHEBANG) {
+      r.add(file, 1, 'onboard-script', `the first line must be "${ONBOARD_SCRIPT_SHEBANG}"`);
+      ok = false;
+    }
+    if (!content.endsWith('\n')) r.add(file, 0, 'onboard-script', 'the script must end with a newline');
+    if (problems.length > 0) ok = false;
+    scripts.push(Object.freeze({ pathRel: name, content }));
+  }
+  return ok ? scripts : null;
+}
+
+/** Every file `loadPack` may read (§3.5 `PACK_READ_PATHS`) that this pack ships. */
+function expectedReadFiles(): Set<string> {
+  return new Set<string>([
+    PACK_MANIFEST,
+    ...Object.values(AGENT_FILES),
+    ...Object.values(SKILL_FILES),
+    ...ONBOARD_SCRIPTS.map((s) => `${ONBOARD_SCRIPTS_DIR}/${s}`),
+    ...Object.values(KIT_FILES),
+    STDIN_FILE,
+    TRIAGE_STDIN_FILE,
+  ]);
+}
+
+/**
+ * The pinned-pack shape: under the folders `loadPack` reads there is nothing but the files above.
+ * No code, no manifest, no symlink: a fetched tree is data, and an unknown file is refused rather
+ * than ignored, so the lint and the loader always agree on what the pack is.
+ */
+function checkReadPaths(r: Reader, root: string): void {
+  const expected = expectedReadFiles();
+  const walk = (rel: string): void => {
+    let names: string[];
+    try {
+      names = readdirSync(join(root, rel)).sort();
+    } catch {
+      return; // A missing folder is reported by the reader of its files.
+    }
+    for (const name of names) {
+      const path = `${rel}/${name}`;
+      const stat = lstatSync(join(root, path));
+      if (stat.isSymbolicLink()) r.add(path, 0, 'unknown-file', 'a symlink; a pack ships plain files only');
+      else if (stat.isDirectory()) walk(path);
+      else if (!stat.isFile()) r.add(path, 0, 'unknown-file', 'not a plain file');
+      else if (!expected.has(path)) r.add(path, 0, 'unknown-file', 'not a file of the core pack; remove it');
+      else if (stat.size > TEXT_FILE_MAX_BYTES) r.add(path, 0, 'too-large', `larger than ${TEXT_FILE_MAX_BYTES} bytes`);
+    }
+  };
+  for (const dir of PACK_READ_PATHS.filter((p) => p.endsWith('/'))) walk(dir.slice(0, -1));
 }
 
 /** Reads and checks every shipped pack file. `sources` is null when a file is missing or malformed. */
@@ -461,13 +563,27 @@ export function readPackSources(root: string): { sources: PackSources | null; pr
   readManifest(r);
   const version = readVersion(r);
   const card = readCard(r);
-  const triage = readSkill(r, 'triage');
-  const verify = readSkill(r, 'verify');
+  const skills = {} as Record<SkillName, string>;
+  let skillsOk = true;
+  for (const name of Object.keys(SKILL_FILES) as SkillName[]) {
+    const body = readSkill(r, name);
+    if (body === null) skillsOk = false;
+    else skills[name] = body;
+  }
   const kit = readKit(r);
   const stdin = readStdin(r);
+  const triageStdin = readTriageStdin(r);
+  const onboardScripts = readOnboardScripts(r);
+  checkReadPaths(r, root);
   const sources =
-    version !== null && card !== null && triage !== null && verify !== null && kit !== null && stdin !== null
-      ? { version, card, skills: { triage, verify }, kit, stdin }
+    version !== null &&
+    card !== null &&
+    skillsOk &&
+    kit !== null &&
+    stdin !== null &&
+    triageStdin !== null &&
+    onboardScripts !== null
+      ? { version, card, skills, kit, stdin, triageStdin, onboardScripts }
       : null;
   return { sources, problems: r.problems };
 }
