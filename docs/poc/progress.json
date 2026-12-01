@@ -1,6 +1,6 @@
 {
   "updated": "2026-12-01",
-  "current_rung": "v0.2",
+  "current_rung": "v0.3",
   "rungs": [
     {
       "id": "v0.1",
@@ -11,12 +11,13 @@
     {
       "id": "v0.2",
       "name": "Attended",
-      "status": "building"
+      "status": "done",
+      "note": "Built and tested (1901 tests); owner manual run pending"
     },
     {
       "id": "v0.3",
       "name": "Full line",
-      "status": "planned"
+      "status": "building"
     },
     {
       "id": "v0.4",
@@ -51,88 +52,121 @@
   ],
   "work_packages": [
     {
-      "id": "V2-0",
+      "id": "S3",
+      "name": "Spike S3 (owner, by hand)",
+      "wave": "S3",
+      "status": "owner"
+    },
+    {
+      "id": "V3-0",
       "name": "Contracts",
       "wave": "A",
-      "status": "done"
-    },
-    {
-      "id": "V2-1",
-      "name": "Store",
-      "wave": "B",
-      "status": "done",
-      "tests": 132
-    },
-    {
-      "id": "V2-2",
-      "name": "Spec",
-      "wave": "B",
-      "status": "done",
-      "tests": 206
-    },
-    {
-      "id": "V2-3",
-      "name": "Launcher takeover",
-      "wave": "B",
-      "status": "done",
-      "tests": 76
-    },
-    {
-      "id": "V2-4",
-      "name": "Session lane",
-      "wave": "B",
-      "status": "done",
-      "tests": 68
-    },
-    {
-      "id": "V2-5",
-      "name": "Review",
-      "wave": "B",
-      "status": "done",
-      "tests": 131
-    },
-    {
-      "id": "V2-6",
-      "name": "Intake",
-      "wave": "B",
-      "status": "done",
-      "tests": 73
-    },
-    {
-      "id": "V2-7",
-      "name": "Runs",
-      "wave": "B",
-      "status": "done",
-      "tests": 25
-    },
-    {
-      "id": "V2-8",
-      "name": "Doors and pack",
-      "wave": "B",
-      "status": "done",
-      "tests": 247
-    },
-    {
-      "id": "V2-9",
-      "name": "Wiring and e2e",
-      "wave": "C",
-      "status": "done",
-      "tests": 30
-    },
-    {
-      "id": "V2-10",
-      "name": "Setup",
-      "wave": "C",
-      "status": "done"
-    },
-    {
-      "id": "R2",
-      "name": "Code review and fixes",
-      "wave": "D",
       "status": "in-progress"
     },
     {
-      "id": "M2",
+      "id": "V3-1",
+      "name": "Store",
+      "wave": "B",
+      "status": "todo"
+    },
+    {
+      "id": "V3-2",
+      "name": "Spec and packs",
+      "wave": "B",
+      "status": "todo"
+    },
+    {
+      "id": "V3-3",
+      "name": "Harness",
+      "wave": "B",
+      "status": "todo"
+    },
+    {
+      "id": "V3-4",
+      "name": "Core pack",
+      "wave": "B",
+      "status": "todo"
+    },
+    {
+      "id": "V3-5",
+      "name": "MCP door with OAuth",
+      "wave": "B",
+      "status": "todo"
+    },
+    {
+      "id": "V3-6",
+      "name": "CLI",
+      "wave": "B",
+      "status": "todo"
+    },
+    {
+      "id": "V3-7",
+      "name": "Launcher",
+      "wave": "B",
+      "status": "todo"
+    },
+    {
+      "id": "V3-8",
+      "name": "Slack",
+      "wave": "B",
+      "status": "todo"
+    },
+    {
+      "id": "V3-9",
+      "name": "Intake",
+      "wave": "B",
+      "status": "todo"
+    },
+    {
+      "id": "V3-10",
+      "name": "Runs",
+      "wave": "B",
+      "status": "todo"
+    },
+    {
+      "id": "V3-11",
+      "name": "Publish",
+      "wave": "B",
+      "status": "todo"
+    },
+    {
+      "id": "V3-12",
+      "name": "Review",
+      "wave": "B",
+      "status": "todo"
+    },
+    {
+      "id": "V3-13",
+      "name": "Recovery and packs",
+      "wave": "B",
+      "status": "todo"
+    },
+    {
+      "id": "V3-14",
+      "name": "Onboard and program",
+      "wave": "B",
+      "status": "todo"
+    },
+    {
+      "id": "V3-15",
+      "name": "Wiring and e2e",
+      "wave": "C",
+      "status": "todo"
+    },
+    {
+      "id": "V3-16",
+      "name": "Setup",
+      "wave": "C",
+      "status": "todo"
+    },
+    {
+      "id": "R3",
+      "name": "Code review and fixes",
+      "wave": "D",
+      "status": "todo"
+    },
+    {
+      "id": "M3",
       "name": "Owner's manual run",
       "wave": "E",
       "status": "owner"
@@ -295,6 +329,95 @@
         "id": "M",
         "name": "Owner's manual run",
         "wave": "5",
+        "status": "owner"
+      }
+    ],
+    "v0.2": [
+      {
+        "id": "V2-0",
+        "name": "Contracts",
+        "wave": "A",
+        "status": "done"
+      },
+      {
+        "id": "V2-1",
+        "name": "Store",
+        "wave": "B",
+        "status": "done",
+        "tests": 132
+      },
+      {
+        "id": "V2-2",
+        "name": "Spec",
+        "wave": "B",
+        "status": "done",
+        "tests": 206
+      },
+      {
+        "id": "V2-3",
+        "name": "Launcher takeover",
+        "wave": "B",
+        "status": "done",
+        "tests": 76
+      },
+      {
+        "id": "V2-4",
+        "name": "Session lane",
+        "wave": "B",
+        "status": "done",
+        "tests": 68
+      },
+      {
+        "id": "V2-5",
+        "name": "Review",
+        "wave": "B",
+        "status": "done",
+        "tests": 131
+      },
+      {
+        "id": "V2-6",
+        "name": "Intake",
+        "wave": "B",
+        "status": "done",
+        "tests": 73
+      },
+      {
+        "id": "V2-7",
+        "name": "Runs",
+        "wave": "B",
+        "status": "done",
+        "tests": 25
+      },
+      {
+        "id": "V2-8",
+        "name": "Doors and pack",
+        "wave": "B",
+        "status": "done",
+        "tests": 247
+      },
+      {
+        "id": "V2-9",
+        "name": "Wiring and e2e",
+        "wave": "C",
+        "status": "done",
+        "tests": 30
+      },
+      {
+        "id": "V2-10",
+        "name": "Setup",
+        "wave": "C",
+        "status": "done"
+      },
+      {
+        "id": "R2",
+        "name": "Code review and fixes",
+        "wave": "D",
+        "status": "done"
+      },
+      {
+        "id": "M2",
+        "name": "Owner's manual run",
+        "wave": "E",
         "status": "owner"
       }
     ]
