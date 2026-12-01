@@ -1,5 +1,5 @@
 {
-  "updated": "2026-12-01 13:41 UTC",
+  "updated": "2026-12-01 14:10 UTC",
   "current_rung": "v0.7",
   "rungs": [
     {
@@ -831,6 +831,10 @@
     {
       "what": "v0.7 fix round",
       "detail": "Fixing the findings of three reviews (security, correctness, wiring): unmetered provider tools, triage skipping the spend-limit check, count-mode month totals, budget-hold order, 401/403 must queue the run, pricing gaps, OpenRouter key, silent start-up, e2e that could reach real hosts."
+    },
+    {
+      "what": "v0.8 integration",
+      "detail": "Rebasing v0.8 wave A onto v0.7 and adding the five early-built v0.8 packages (people, replay, ops infra, kit, onboarding), so wave B can start when v0.7 closes."
     }
   ],
   "next": [
