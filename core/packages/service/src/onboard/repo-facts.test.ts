@@ -114,6 +114,7 @@ describe('readRepoFacts', () => {
       codeowners: true,
       ciCredentialCheck: true,
       requiredContractCheck: false,
+      licenceCheck: false,
     });
     expect(assessLevel({ sandbox: sandbox3, secrets, repo: facts, denyCount: 0 })).toMatchObject({ level: 3 });
 

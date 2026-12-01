@@ -9,10 +9,10 @@ import type { Pr, Repo, Review } from '@asf/seams';
 import type { ServiceContext } from '../context.js';
 import { startFix } from './fix.js';
 import { finishMerged, neverMerged, reportAtMerge, tryMerge } from './merge.js';
-import { markMerged } from './tracker-merged.js';
 import { pollOnboarding } from './onboarding.js';
 import { ciChecks, ciState, NO_CHECKS_GRACE_MS, reviewAction } from './rules.js';
 import { ciWaitExpiry, errorName, runRow, SERVICE } from './steps.js';
+import { markMerged } from './tracker-merged.js';
 import { startVerify } from './verify.js';
 
 /** In-memory poller state. Losing it (restart) only delays a decision or repeats a log row. */

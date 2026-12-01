@@ -38,7 +38,10 @@ export type LaunchDigestContext = Pick<
   'store' | 'forge' | 'tracker' | 'factory' | 'clock' | 'config' | 'log' | 'budget'
 >;
 
-export type LaunchDigestFields = Pick<DigestView, 'heartbeats' | 'noOwner' | 'valueNote' | 'operatorSessions' | 'budget'>;
+export type LaunchDigestFields = Pick<
+  DigestView,
+  'heartbeats' | 'noOwner' | 'valueNote' | 'operatorSessions' | 'budget'
+>;
 
 async function part<T>(ctx: LaunchDigestContext, name: string, fn: () => Promise<T>): Promise<T | undefined> {
   try {
@@ -128,7 +131,7 @@ export async function newestValueNote(
 ): Promise<DigestView['valueNote'] | undefined> {
   const notes = await ctx.store.digestRows({ from: new Date(0), to: end, events: ['value.note'], limit: LIMIT });
   const last = notes.at(-1);
-  if (!last || last.event !== 'value.note') return undefined;
+  if (last?.event !== 'value.note') return undefined;
   return { app: last.data.app, week: last.data.week, governing: last.data.governing, prUrl: last.data.prUrl };
 }
 

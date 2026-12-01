@@ -17,8 +17,8 @@ import type { Pr } from '@asf/seams';
 import { describe, expect, it } from 'vitest';
 import type { AutoMergeReport, AutoMergeReportInput, People, TierDecision } from '../context.js';
 import { joinReports, reportAutoMerge } from './automerge.js';
-import { addBlockers, itemBlockers, withNoOwner } from './launch-blockers.js';
 import { createGates, type GatesDeps } from './gates.js';
+import { addBlockers, itemBlockers, withNoOwner } from './launch-blockers.js';
 import { chooseTier } from './tier.js';
 
 // Only `ciCheck` reads the dependencies; the report and the tier are pure.
@@ -160,20 +160,25 @@ describe('Gates.autoMergeReport (3.6)', () => {
   const v08Cases: [AutoMergeBlocker, () => Promise<AutoMergeReport>][] = [
     [
       'non-member',
-      async () => addBlockers(gates.autoMergeReport(facts()), await itemBlockers(SHIP, { gated: true, trackerId: '7' })),
+      async () =>
+        addBlockers(gates.autoMergeReport(facts()), await itemBlockers(SHIP, { gated: true, trackerId: '7' })),
     ],
     [
       'no-owner',
-      async () => withNoOwner(gates.autoMergeReport(facts()), { noOwner: true, reason: 'inactive', lastActivityAt: null }),
+      async () =>
+        withNoOwner(gates.autoMergeReport(facts()), { noOwner: true, reason: 'inactive', lastActivityAt: null }),
     ],
     [
       'below-ship',
       async () =>
         addBlockers(
           gates.autoMergeReport(facts()),
-          await itemBlockers({ people: { ...SHIP.people, stepStart: async () => ({ go: true, level: 'build' }) } }, {
-            requester: 'p-1',
-          }),
+          await itemBlockers(
+            { people: { ...SHIP.people, stepStart: async () => ({ go: true, level: 'build' }) } },
+            {
+              requester: 'p-1',
+            },
+          ),
         ),
     ],
   ];

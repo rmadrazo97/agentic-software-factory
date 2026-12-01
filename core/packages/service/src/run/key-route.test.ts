@@ -19,6 +19,7 @@ import { FAKE_KEY_PLACEHOLDER, FAKE_MODEL_HOST, fakeKeyRoute, fakeSeatRoute } fr
 import { afterEach, describe, expect, it } from 'vitest';
 import { buildConfigView } from '../apply.js';
 import type { Budget, RunFacts } from '../context.js';
+import { stepStartClass } from './key-route.js';
 import {
   BRIEF,
   DAY,
@@ -674,5 +675,27 @@ describe.skipIf(!hasDatabase)('v0.7 key route: the config budget block', () => {
   it('no budget view (seat, or a budget without one): no block', async () => {
     const k = await keyWorld('v710cfgnone');
     expect((await buildConfigView(k.w.ctx, k.w.ctx.mcpUrl())).budget).toBeNull();
+  });
+});
+
+// v0.8 (3.2; request V8-4 §3): a member's tracker item triages as a level-holder's request; a gated
+// (non-member) item stays `background` (the 80% rule stops a flood of issues).
+describe('stepStartClass for tracker items (v0.8)', () => {
+  const OWNER_ID = 1001;
+  const item = (o: Partial<Parameters<typeof stepStartClass>[1] & object>) => ({
+    origin: 'person' as const,
+    requesterId: null,
+    requester: null,
+    gated: false,
+    ...o,
+  });
+  it('member item: person-accepted; gated or anonymous: background; the owner and agents as before', () => {
+    const uuid = '0b9f5a52-6a4e-4b8e-9a51-0d9d3e0e0a01';
+    expect(stepStartClass('triage', item({ requester: uuid }), OWNER_ID)).toBe('person-accepted');
+    expect(stepStartClass('triage', item({ requester: uuid, gated: true }), OWNER_ID)).toBe('background');
+    expect(stepStartClass('triage', item({}), OWNER_ID)).toBe('background');
+    expect(stepStartClass('triage', item({ requesterId: OWNER_ID }), OWNER_ID)).toBe('person-accepted');
+    expect(stepStartClass('triage', item({ origin: 'agent', requester: uuid }), OWNER_ID)).toBe('background');
+    expect(stepStartClass('triage', null, OWNER_ID)).toBe('background');
   });
 });

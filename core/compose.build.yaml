@@ -11,3 +11,7 @@ services:
         ENVOY_IMAGE: ${ASF_ENVOY_IMAGE:?pin envoyproxy/envoy by digest}
         # The same Postgres image compose.yaml runs: the dump tools come from its PGDG source.
         POSTGRES_IMAGE: ${ASF_POSTGRES_IMAGE:?pin postgres:16 by digest}
+        # The release and build time `GET /healthz` reports (version, image age); `patch.stale`
+        # compares the release with the one offered. Unset: `unreleased`, no age.
+        ASF_RELEASE: ${ASF_RELEASE:-unreleased}
+        ASF_BUILT_AT: ${ASF_BUILT_AT:-}

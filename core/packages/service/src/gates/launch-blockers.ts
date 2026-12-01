@@ -10,6 +10,7 @@
 import { AUTO_MERGE_BLOCKERS, type AutoMergeBlocker, type OwnerStatus, type WorkItem } from '@asf/api';
 import { applyNoOwner } from '@asf/heartbeat';
 import type { AutoMergeReport, ServiceContext } from '../context.js';
+import { itemBlockers as gateBlockers } from '../items/index.js';
 
 /** The facts of the item a run pull request works on (`WorkItem`'s v0.8 fields). */
 export interface LaunchItemFacts {
@@ -63,8 +64,9 @@ export async function itemBlockers(
   ctx: Pick<ServiceContext, 'people'>,
   item: LaunchItemFacts,
 ): Promise<AutoMergeBlocker[]> {
-  const out: AutoMergeBlocker[] = [];
-  if (isGated(item)) out.push('non-member');
+  // V8-4's gate rule (request V8-4 §4), read the stricter way here (`isGated`).
+  const out: AutoMergeBlocker[] = [...gateBlockers({ gated: item.gated })];
+  if (isGated(item) && !out.includes('non-member')) out.push('non-member');
   if (await belowShip(ctx, item)) out.push('below-ship');
   return out;
 }

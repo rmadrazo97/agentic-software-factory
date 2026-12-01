@@ -79,7 +79,9 @@ export async function reconcileMerged(
     try {
       facts = await ctx.tracker.facts(keys.slice(i, i + FACTS_BATCH));
     } catch (err) {
-      ctx.log.warn('tracker.merged_sweep_unreadable', { code: err instanceof TrackerError ? err.code : errorName(err) });
+      ctx.log.warn('tracker.merged_sweep_unreadable', {
+        code: err instanceof TrackerError ? err.code : errorName(err),
+      });
       return marked;
     }
     for (const f of facts) {

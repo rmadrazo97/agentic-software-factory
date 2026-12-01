@@ -34,13 +34,20 @@ export interface World {
   people: Map<string, number>;
   state: { config: EffectiveConfig | null };
   /** Adds a run-log row dated `at` (the store's clock). */
-  row(r: Omit<RunLogEntry, 'id' | 'at' | 'decision' | 'reason' | 'actor' | 'stepId'> & Partial<RunLogEntry>, at: Date): void;
+  row(
+    r: Omit<RunLogEntry, 'id' | 'at' | 'decision' | 'reason' | 'actor' | 'stepId'> & Partial<RunLogEntry>,
+    at: Date,
+  ): void;
   /** Commits `files` on `repo`'s main with this committer time and message. */
   commitAt(repo: Repo, at: Date, message: string, files?: Record<string, string>): Promise<string>;
   cleanup(): Promise<void>;
 }
 
-export async function makeWorld(o: { now: string; config?: EffectiveConfig | null; codeowners?: string }): Promise<World> {
+export async function makeWorld(o: {
+  now: string;
+  config?: EffectiveConfig | null;
+  codeowners?: string;
+}): Promise<World> {
   const forge = new FakeForge({ owner: OWNER });
   await forge.addRepo(CONTROL, { '.factory/factory.yaml': 'x\n', CODEOWNERS: o.codeowners ?? `* @${OWNER.login}\n` });
   await forge.addRepo(APP_REPO, { 'README.md': '# shop\n' });
@@ -111,10 +118,7 @@ export async function makeWorld(o: { now: string; config?: EffectiveConfig | nul
     people,
     state,
     row(r, at) {
-      add(
-        { stepId: null, decision: 'info', reason: null, actor: 'service', ...r } as unknown as LogEntryInput,
-        at,
-      );
+      add({ stepId: null, decision: 'info', reason: null, actor: 'service', ...r } as unknown as LogEntryInput, at);
     },
     async commitAt(repo, at, message, files = {}) {
       const origin = forge.originDir(repo);

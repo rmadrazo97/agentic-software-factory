@@ -51,7 +51,9 @@ describe('markMerged', () => {
 
 describe('reconcileMerged: the sweep after a tracker outage', () => {
   function world(t: FakeTracker, keys: string[]) {
-    const items: WorkItem[] = keys.map((key, i) => ({ id: `w${i}`, key, app: 'shop', trackerId: String(i + 1) }) as WorkItem);
+    const items: WorkItem[] = keys.map(
+      (key, i) => ({ id: `w${i}`, key, app: 'shop', trackerId: String(i + 1) }) as WorkItem,
+    );
     items.push({ id: 'legacy', key: 'ASF-9', app: 'shop', trackerId: null } as unknown as WorkItem);
     const runs = items.map((it, i) => ({ id: `r${i}`, app: 'shop', workItemId: it.id, prNumber: 20 + i }) as Run);
     const rows = runs.map(

@@ -6,15 +6,15 @@
 import { VALUE_NOTE_PATH_RE, ValueNoteDataSchema } from '@asf/api';
 import {
   computeDLine,
-  judge as valueJudge,
   parseCriteria,
   parseSeriesCsv,
-  renderSeriesCsv,
   type Revision,
+  renderSeriesCsv,
+  judge as valueJudge,
   type WeekRow,
 } from '@asf/value';
 import { describe, expect, it } from 'vitest';
-import { judgeNote, noteWords, notePath, renderNote } from './note.js';
+import { judgeNote, notePath, noteWords, renderNote } from './note.js';
 import { RULE_IDS } from './rules.js';
 import { SERIES_CSV_HEADER, seriesFromCsv, seriesToCsv } from './series.js';
 import { baselineForValue, simulate, toWeekRows } from './simulate.js';
@@ -170,9 +170,14 @@ describe('toWeekRows: this script’s series as the value judgement’s weekly r
 describe('simulate: the d line, computed by the value package', () => {
   it('is the value package’s d line over the mapped rows', () => {
     const { baseline } = synthetic(0);
-    const judged = { primary: { number: 3 as const, direction: 'down' as const }, guard: { number: 3 as const, marginPoints: 2 } };
+    const judged = {
+      primary: { number: 3 as const, direction: 'down' as const },
+      guard: { number: 3 as const, marginPoints: 2 },
+    };
     expect(simulate(baseline, APP, judged)).toBe(computeDLine(toWeekRows(baseline, APP), judged, []));
-    expect(simulate(baseline, APP, judged)).toMatch(/^number 3: [0-9.]+ points at week 12, [0-9.]+ points at week 24; number 4:/);
+    expect(simulate(baseline, APP, judged)).toMatch(
+      /^number 3: [0-9.]+ points at week 12, [0-9.]+ points at week 24; number 4:/,
+    );
   });
 
   it('a short baseline is "not computable"', () => {
@@ -185,7 +190,14 @@ describe('simulate: the d line, computed by the value package', () => {
 describe('inv-76: the three words follow the table, on this script’s files', () => {
   const words = (change: number, week = 24) => {
     const s = synthetic(change);
-    const note = judgeNote({ app: APP, judgingWeek: week, firstRunAt, ...files(s.baseline), since: s.since, reviewersInWindow: 5 });
+    const note = judgeNote({
+      app: APP,
+      judgingWeek: week,
+      firstRunAt,
+      ...files(s.baseline),
+      since: s.since,
+      reviewersInWindow: 5,
+    });
     return { note, v: note.verdicts.find((x) => x.number === 3) };
   };
 
@@ -214,7 +226,11 @@ describe('inv-76: the three words follow the table, on this script’s files', (
     const s = synthetic(-0.05);
     const f = files(s.baseline);
     const pinned = f.criteria[0] as Revision;
-    const edited = { mergedAt: '2026-04-20T00:00:00Z', author: 'commit 9f8e7d6', text: pinned.text.replace('margin 2', 'margin 4') };
+    const edited = {
+      mergedAt: '2026-04-20T00:00:00Z',
+      author: 'commit 9f8e7d6',
+      text: pinned.text.replace('margin 2', 'margin 4'),
+    };
     const note = judgeNote({ app: APP, judgingWeek: 12, firstRunAt, ...f, criteria: [pinned, edited], since: s.since });
     expect(note.governingWord).toBe('cannot tell');
     expect(note.forced).toEqual(['criteria changed']);
@@ -247,8 +263,21 @@ describe('the note file and its event', () => {
 
   it('the words fit the value.note event; the text names no person and says "since install"', () => {
     const s = synthetic(-0.05);
-    const note = judgeNote({ app: APP, judgingWeek: 24, firstRunAt, ...files(s.baseline), since: s.since, reviewersInWindow: 5 });
-    const data = { app: APP, week: 24, path: notePath(24), prUrl: 'https://github.com/acme/control/pull/9', ...noteWords(note) };
+    const note = judgeNote({
+      app: APP,
+      judgingWeek: 24,
+      firstRunAt,
+      ...files(s.baseline),
+      since: s.since,
+      reviewersInWindow: 5,
+    });
+    const data = {
+      app: APP,
+      week: 24,
+      path: notePath(24),
+      prUrl: 'https://github.com/acme/control/pull/9',
+      ...noteWords(note),
+    };
     expect(ValueNoteDataSchema.parse(data)).toEqual(data);
     expect(data.words).toEqual([{ number: 3, word: 'better', standing: 'binding' }]);
     const text = renderNote(note, { app: APP, since: s.since });

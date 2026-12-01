@@ -96,17 +96,19 @@ export function runStartClass(
 /**
  * Triage's class (call 5): the triage of a level-holder's own request is `person-accepted`, of an
  * agent-raised item (or an unknown item) `background`. A session review (a run-less `verify`) is the
- * owner's own request: `person-accepted` (ours).
+ * owner's own request: `person-accepted` (ours). v0.8 (3.2; request V8-4 §3): a tracker item a member
+ * created (opaque `requester` set, not `gated`) is a level-holder's; a gated (non-member) item stays
+ * `background`, so a flood of issues stops at 80% of the month.
  */
 export function stepStartClass(
   kind: 'triage' | 'session-review',
-  item: Pick<WorkItem, 'origin' | 'requesterId'> | null,
+  item: Pick<WorkItem, 'origin' | 'requesterId' | 'requester' | 'gated'> | null,
   ownerId: number,
 ): StartClass {
   if (kind === 'session-review') return 'person-accepted';
   if (!item) return 'background';
-  const raisedBy =
-    item.origin === 'agent' ? 'agent' : item.requesterId === ownerId ? ('level-holder' as const) : ('person' as const);
+  const member = item.requesterId === ownerId || (item.requester != null && item.gated !== true);
+  const raisedBy = item.origin === 'agent' ? 'agent' : member ? ('level-holder' as const) : ('person' as const);
   return startClassOf({ kind: 'triage', trigger: 'request', raisedBy });
 }
 

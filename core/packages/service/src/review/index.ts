@@ -31,7 +31,7 @@ export {
   verifyStatus,
 } from './rules.js';
 export { budgetLeftMs, publishReason } from './steps.js';
-export { MERGED_SWEEP_DAYS, type MarkMergedResult, markMerged, reconcileMerged } from './tracker-merged.js';
+export { type MarkMergedResult, MERGED_SWEEP_DAYS, markMerged, reconcileMerged } from './tracker-merged.js';
 export {
   decideTier,
   type HeadJudgement,

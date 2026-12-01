@@ -10,18 +10,18 @@
 //   (the digest's line). Opened once per week: the row is the record.
 // Every read fails closed: nothing unreadable is opened, and the next tick tries again.
 import {
-  type EffectiveConfig,
   isoWeekOf as apiIsoWeekOf,
+  type EffectiveConfig,
   type Repo,
-  ValueNoteDataSchema,
   type ValueNoteData,
+  ValueNoteDataSchema,
 } from '@asf/api';
 import {
   addWeeks,
   isoWeekOf,
   judgeNote,
-  noteSchedule,
   notePath,
+  noteSchedule,
   noteWords,
   renderNote,
   series,

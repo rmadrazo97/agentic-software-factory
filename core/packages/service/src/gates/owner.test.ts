@@ -55,16 +55,19 @@ describe('inv-75: the no-owner rule on both sides of 8 weeks (fake clock)', () =
 
   it('an owner’s merge exactly 8 weeks ago still counts; a moment older does not', async () => {
     const at8 = await readOwnerStatus(deps({ activity: [act('p-owner', 8 * WEEK)], ids }));
-    expect(at8).toEqual({ status: { noOwner: false, reason: null, lastActivityAt: act('p-owner', 8 * WEEK).at }, readable: true });
+    expect(at8).toEqual({
+      status: { noOwner: false, reason: null, lastActivityAt: act('p-owner', 8 * WEEK).at },
+      readable: true,
+    });
     const past = await readOwnerStatus(deps({ activity: [act('p-owner', 8 * WEEK + 1)], ids }));
     expect(past.status).toMatchObject({ noOwner: true, reason: 'inactive' });
     expect(past.readable).toBe(true);
   });
 
   it('a brief accept counts like a merge; someone else’s act does not', async () => {
-    expect((await readOwnerStatus(deps({ activity: [act('p-owner', WEEK, 'brief-accept')], ids }))).status.noOwner).toBe(
-      false,
-    );
+    expect(
+      (await readOwnerStatus(deps({ activity: [act('p-owner', WEEK, 'brief-accept')], ids }))).status.noOwner,
+    ).toBe(false);
     expect((await readOwnerStatus(deps({ activity: [act('p-other', WEEK)], ids }))).status).toMatchObject({
       noOwner: true,
       reason: 'inactive',
@@ -104,7 +107,11 @@ describe('who is named', () => {
   });
 
   it('a login the service cannot resolve, or an e-mail, is named but can never be active', async () => {
-    const w = { codeowners: '* @someone-else ops@example.com\n', activity: [act('p-owner', WEEK)], ids: { 'p-owner': 1001 } };
+    const w = {
+      codeowners: '* @someone-else ops@example.com\n',
+      activity: [act('p-owner', WEEK)],
+      ids: { 'p-owner': 1001 },
+    };
     expect(await readOwnerStatus(deps(w))).toEqual({
       status: { noOwner: true, reason: 'inactive', lastActivityAt: null },
       readable: true,
@@ -114,7 +121,11 @@ describe('who is named', () => {
 
 describe('fail closed', () => {
   it('a forge or store that cannot be read is "no owner", unreadable', async () => {
-    for (const w of [{ codeowners: 'throw' as const }, { activity: 'throw' as const }, { codeowners: '* @acme/platform\n', roster: 'throw' as const }]) {
+    for (const w of [
+      { codeowners: 'throw' as const },
+      { activity: 'throw' as const },
+      { codeowners: '* @acme/platform\n', roster: 'throw' as const },
+    ]) {
       expect(await readOwnerStatus(deps(w))).toEqual({
         status: { noOwner: true, reason: 'inactive', lastActivityAt: null },
         readable: false,

@@ -272,7 +272,16 @@ export function createControlPublisher(deps: ControlPublisherDeps): ControlPubli
             report,
             paths: Object.keys(files),
             serviceGaps,
-            ...(v08 ? { v08: { assessment: v08.assessment, history: v08.history, scan: v08.scan } } : {}),
+            ...(v08
+              ? {
+                  v08: {
+                    assessment: v08.assessment,
+                    history: v08.history,
+                    scan: v08.scan,
+                    licenceCheck: v08.licenceCheck,
+                  },
+                }
+              : {}),
           }),
         });
         const stored = await deps.store.updateRun(run.id, { controlPrNumber: pr.number });
@@ -492,7 +501,7 @@ function commitMessage(key: string, runId: string, app: string): string {
 }
 
 /** The v0.8 lines of the body: fixed text around codes and numbers. */
-function v08Lines(v: Pick<V08Facts, 'assessment' | 'history' | 'scan'> & Partial<Pick<V08Facts, 'licenceCheck'>>): string[] {
+function v08Lines(v: Pick<V08Facts, 'assessment' | 'history' | 'scan' | 'licenceCheck'>): string[] {
   const failed = v.assessment.failed;
   const h = v.history;
   const licence =
@@ -531,7 +540,7 @@ export function prBody(i: {
   /** v0.5: the gate gaps the service computed (codes only); absent before v0.5. */
   serviceGaps?: readonly OnboardGapCode[];
   /** v0.8: the service's level, the history scan's state and step 3's counts. */
-  v08?: Pick<V08Facts, 'assessment' | 'history' | 'scan'> & Partial<Pick<V08Facts, 'licenceCheck'>>;
+  v08?: Pick<V08Facts, 'assessment' | 'history' | 'scan' | 'licenceCheck'>;
 }): string {
   const r = i.report;
   const level: OnboardLevelV08 = i.v08 ? i.v08.assessment.level : r.level;

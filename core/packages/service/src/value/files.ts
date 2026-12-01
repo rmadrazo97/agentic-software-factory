@@ -1,12 +1,12 @@
 // `.factory/value/` on the control repo (plan-v0.8 3.4, value §1, §4): the paths, and reads of what
 // is merged. The files sit on an always-human path: the service opens pull requests with them
-// (`value-prs.ts`) and never merges one; no run writes, computes or merges any of it (inv-76).
+// (`prs.ts`) and never merges one; no run writes, computes or merges any of it (inv-76).
 //
 // One folder per factory *(ours)*: api's `VALUE_NOTE_PATH_RE` names no app, and the first pilots
 // are one app each (plan call 5). With more than one app the service opens no value pull request
 // and says so (request V8-6 §2 asks for a per-app path).
 import type { EffectiveConfig, Repo } from '@asf/api';
-import { type Revision, type SeriesRow, SeriesCsvError, seriesFromCsv } from '@asf/heartbeat';
+import { type Revision, SeriesCsvError, type SeriesRow, seriesFromCsv } from '@asf/heartbeat';
 import { type Forge, git } from '@asf/seams';
 
 export const VALUE_DIR = '.factory/value';

@@ -5,14 +5,14 @@
 // Scenario (ca), service side: baseline and criteria pull requests at onboarding; a week-12 note
 // reads "cannot tell" on a short baseline; a criteria edit voids it.
 import { forbiddenClass, type Run, ValueNoteDataSchema, type WorkItem } from '@asf/api';
-import { parseCriteria } from '@asf/value';
 import { seriesFromCsv, seriesToCsv, simulate } from '@asf/heartbeat';
+import { parseCriteria } from '@asf/value';
 import { afterEach, describe, expect, it } from 'vitest';
 import { BASELINE_PATH, CRITERIA_PATH } from './files.js';
 import { sendOwnerNotice } from './notice.js';
 import { BASELINE_BRANCH, dueNote, noteBranch, openBaselinePr, openNotePr } from './prs.js';
-import { valueTick, newValueMemory } from './tick.js';
 import { APP, APP_REPO, CONTROL, config, makeWorld, type World } from './testing/world.js';
+import { newValueMemory, valueTick } from './tick.js';
 
 const DAY = 86_400_000;
 const WEEK = 7 * DAY;
@@ -29,8 +29,22 @@ function onboarded(world: World): void {
 
 /** The app's first run row (week 0) at `at`. */
 function firstRun(world: World, at: Date): void {
-  world.items.push({ id: 'w1', key: 'GH-1', app: APP, state: 'merged', route: 'build', trackerId: '1' } as unknown as WorkItem);
-  world.runs.push({ id: 'r1', app: APP, workItemId: 'w1', prNumber: null, headSha: null, meterMode: null } as unknown as Run);
+  world.items.push({
+    id: 'w1',
+    key: 'GH-1',
+    app: APP,
+    state: 'merged',
+    route: 'build',
+    trackerId: '1',
+  } as unknown as WorkItem);
+  world.runs.push({
+    id: 'r1',
+    app: APP,
+    workItemId: 'w1',
+    prNumber: null,
+    headSha: null,
+    meterMode: null,
+  } as unknown as Run);
   world.row({ event: 'run.created', data: { trigger: 'request', briefId: 'b1' }, runId: 'r1', workItemId: 'w1' }, at);
 }
 
@@ -53,8 +67,12 @@ describe('the baseline pull request, at onboarding (value §1)', () => {
     const read = async (p: string) =>
       (await import('@asf/seams')).git(['cat-file', 'blob', `${pr.headSha}:${p}`], { gitDir: files.gitDir });
     const baseline = seriesFromCsv((await read(BASELINE_PATH)).stdout);
-    expect(baseline.filter((r) => r.n === 3 && r.variant === 'all').reduce((a, r) => a + (r.denominator ?? 0), 0)).toBe(2);
-    expect(baseline.filter((r) => r.n === 3 && r.variant === 'all').reduce((a, r) => a + (r.numerator ?? 0), 0)).toBe(1);
+    expect(baseline.filter((r) => r.n === 3 && r.variant === 'all').reduce((a, r) => a + (r.denominator ?? 0), 0)).toBe(
+      2,
+    );
+    expect(baseline.filter((r) => r.n === 3 && r.variant === 'all').reduce((a, r) => a + (r.numerator ?? 0), 0)).toBe(
+      1,
+    );
     const criteria = parseCriteria((await read(CRITERIA_PATH)).stdout);
     expect(criteria.ok).toBe(true);
     if (!criteria.ok) return;
@@ -93,7 +111,10 @@ describe('the value note (value §4)', () => {
     const now = world.clock.now().getTime();
     const first = new Date(now - 12 * WEEK - 3 * DAY);
     const baseline = seriesFromCsv('week,app,n,variant,rule,value,count,numerator,denominator\n');
-    const judged = { primary: { number: 3 as const, direction: 'down' as const }, guard: { number: 3 as const, marginPoints: 2 } };
+    const judged = {
+      primary: { number: 3 as const, direction: 'down' as const },
+      guard: { number: 3 as const, marginPoints: 2 },
+    };
     const criteria = (judgedText: string) =>
       [
         `# Value criteria: ${APP}`,
@@ -134,9 +155,12 @@ describe('the value note (value §4)', () => {
     const notes = w.rows.filter((r) => r.event === 'value.note');
     expect(notes).toHaveLength(1);
     expect(notes[0]).toMatchObject({ actor: 'service', runId: null, workItemId: null });
-    const { stdout } = await (await import('@asf/seams')).git(['cat-file', 'blob', `${prs[0]?.headSha}:.factory/value/week-12.md`], {
-      gitDir: (await w.forge.mirror(CONTROL)).gitDir,
-    });
+    const { stdout } = await (await import('@asf/seams')).git(
+      ['cat-file', 'blob', `${prs[0]?.headSha}:.factory/value/week-12.md`],
+      {
+        gitDir: (await w.forge.mirror(CONTROL)).gitDir,
+      },
+    );
     expect(stdout).toContain('the baseline is short');
     // Once per week; nothing merged; no run started (inv-76).
     expect(await openNotePr(w.ctx)).toBeNull();
@@ -150,9 +174,12 @@ describe('the value note (value §4)', () => {
     const data = await openNotePr(w.ctx);
     expect(data?.governing).toBe('cannot tell');
     const pr = (await w.forge.listOpenPRs(CONTROL))[0];
-    const { stdout } = await (await import('@asf/seams')).git(['cat-file', 'blob', `${pr?.headSha}:.factory/value/week-12.md`], {
-      gitDir: (await w.forge.mirror(CONTROL)).gitDir,
-    });
+    const { stdout } = await (await import('@asf/seams')).git(
+      ['cat-file', 'blob', `${pr?.headSha}:.factory/value/week-12.md`],
+      {
+        gitDir: (await w.forge.mirror(CONTROL)).gitDir,
+      },
+    );
     expect(stdout).toContain('Forced for every number: criteria changed.');
     expect(stdout).toMatch(/criteria\.md on .* by commit [0-9a-f]{7}: Judged numbers \(voids the verdict\)/);
   });

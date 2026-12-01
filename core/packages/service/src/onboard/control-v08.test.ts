@@ -225,6 +225,7 @@ describe('ControlPublisher, v0.8', () => {
       CODEOWNERS: '* @owner\n',
       '.github/workflows/ci.yml': GOOD_WORKFLOW,
     });
+    forge.setBranchRules(shop, 'main', { ...FAKE_DEFAULT_RULES, requiredChecks: [] });
     current = run({ appCommit: sha });
     const smoke = { ...report({ baseline: { build: true, failing: 0, flaky: 1 } }), smoke: 'passed' };
     const { pr } = await publisher.publishOnboarding(RUN_ID, smoke as OnboardReport);

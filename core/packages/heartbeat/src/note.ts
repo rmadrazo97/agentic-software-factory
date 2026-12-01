@@ -15,7 +15,7 @@ import {
   type ValueNoteData,
   type ValueVerdict,
 } from '@asf/api';
-import { judge as valueJudge, type Revision, type ValueNote, verdictLine } from '@asf/value';
+import { type Revision, type ValueNote, judge as valueJudge, verdictLine } from '@asf/value';
 import { FOOTER } from './render.js';
 import { LABELS } from './rules.js';
 import { baselineForValue, toWeekRows } from './simulate.js';
@@ -118,7 +118,8 @@ export function renderNote(note: ValueNote, o: { app: string; since: readonly Se
   if (note.dLine) {
     push();
     push(`Smallest detectable change, as pinned: ${note.dLine.pinned}`);
-    if (note.dLine.pinned !== note.dLine.expected) push(`Smallest detectable change, as computed: ${note.dLine.expected}`);
+    if (note.dLine.pinned !== note.dLine.expected)
+      push(`Smallest detectable change, as computed: ${note.dLine.expected}`);
   }
   const edits = [
     ...note.criteriaEdits.map((e) => ({ file: 'criteria.md', ...e })),

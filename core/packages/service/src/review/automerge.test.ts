@@ -1,6 +1,8 @@
 // V5-7: the two call points of the auto-merge report (plan-v0.5 3.6), when the tier is chosen
 // (`at: tier`) and at merge (`at: merge`), on the real store and FakeForge (merge guard on).
 // Scenarios (az), (ba), (bb) at the module's level; inv-43: no merge without the owner's approval.
+// v0.8 (V8-6): the owner named in CODEOWNERS is active unless a test says otherwise (inv-75's
+// rule); (by) eight silent weeks, and inv-71's merge half (a gated item's fix), at both points.
 import {
   type Actor,
   type AutoMergeReportRecord,
@@ -17,6 +19,7 @@ import { baseUrl, freshDatabase, type TestDb } from './testing/db.js';
 import { postReview, startVerify } from './verify.js';
 
 const d = baseUrl ? describe : describe.skip;
+const DAY_MS = 86_400_000;
 
 const DOCS: EffectiveAutoMerge = { apps: null, paths: ['docs/**'], maxLines: 50, require: ['ci/test'] };
 const DOCS_CHANGE = { 'docs/guide.md': '# Guide\n\nRun `export --json`.\n' };
@@ -29,6 +32,12 @@ d('auto-merge report call points (V5-7)', () => {
   let mem: PollerMemory;
   let stored: Stored[];
   let realSet: Store['setAutoMergeReport'];
+  let realActivity: Store['ownerActivity'];
+  let realForgeIdOf: Store['forgeIdOf'];
+  let realGetItem: Store['getWorkItem'];
+  /** The owner's last act (`store.ownerActivity`), relative to the harness clock; null: none. */
+  let ownerActedMsAgo: number | null;
+  let gatedItems: Set<string>;
   const tick = () => pollReviews(h.ctx, mem, { noChecksGraceMs: 60_000 });
   const reportsOf = (runId: string, at?: 'tier' | 'merge') =>
     stored.filter((s) => s.runId === runId && (at === undefined || s.report.at === at)).map((s) => s.report);
@@ -36,9 +45,15 @@ d('auto-merge report call points (V5-7)', () => {
   beforeAll(async () => {
     db = await freshDatabase('automerge');
     realSet = db.store.setAutoMergeReport;
+    realActivity = db.store.ownerActivity;
+    realForgeIdOf = db.store.forgeIdOf;
+    realGetItem = db.store.getWorkItem;
   });
   afterAll(async () => {
     db.store.setAutoMergeReport = realSet;
+    db.store.ownerActivity = realActivity;
+    db.store.forgeIdOf = realForgeIdOf;
+    db.store.getWorkItem = realGetItem;
     await db?.drop();
   });
   beforeEach(async () => {
@@ -47,7 +62,20 @@ d('auto-merge report call points (V5-7)', () => {
     db.store.setAutoMergeReport = async (runId, report, actor) => {
       stored.push({ runId, report, actor });
     };
+    // The store's person queries are V8-1's (their own tests); here the owner's acts are scripted.
+    ownerActedMsAgo = DAY_MS;
+    gatedItems = new Set();
     h = await makeHarness(db.store);
+    const harness = h;
+    db.store.ownerActivity = async () =>
+      ownerActedMsAgo === null
+        ? []
+        : [{ person: 'p-owner', kind: 'merge', at: new Date(harness.clock.now().getTime() - ownerActedMsAgo) }];
+    db.store.forgeIdOf = async (p) => (p === 'p-owner' ? harness.forge.owner.id : null);
+    db.store.getWorkItem = async (id) => {
+      const item = await realGetItem.call(db.store, id);
+      return item && gatedItems.has(id) ? { ...item, gated: true, trackerId: '41' } : item;
+    };
     mem = newPollerMemory();
     const current = h.config.current;
     if (!current) throw new Error('no config');
@@ -212,6 +240,50 @@ d('auto-merge report call points (V5-7)', () => {
     await h.forge.mergeByOwner(h.repo, pr.number, pr.headSha, 'over red');
     await tick();
     expect(reportsOf(run.id, 'merge')[0]?.blockers).toEqual(['not-approve-merge', 'required-status-not-green']);
+  });
+
+  it('(by) eight silent weeks: a green docs change reports no-owner at both points; no merge without the owner', async () => {
+    ownerActedMsAgo = 8 * 7 * DAY_MS + 1;
+    const { run } = await reviewed();
+    expect(reportsOf(run.id, 'tier')).toEqual([{ would: false, blockers: ['no-owner'], at: 'tier' }]);
+    // inv-43: nothing merges on its own, whatever the report says.
+    for (let i = 0; i < 20; i += 1) await tick();
+    expect(h.forge.merges).toEqual([]);
+    approve(run);
+    await tick();
+    expect(h.forge.merges).toHaveLength(1);
+    expect(h.forge.mergeGuardTrips).toEqual([]);
+    expect(reportsOf(run.id, 'merge')).toEqual([{ would: false, blockers: ['no-owner'], at: 'merge' }]);
+  });
+
+  it('(by) an owner’s act lifts it: the next change reports would auto-merge yes', async () => {
+    ownerActedMsAgo = 9 * 7 * DAY_MS;
+    const first = await reviewed();
+    expect(reportsOf(first.run.id, 'tier')[0]?.blockers).toEqual(['no-owner']);
+    ownerActedMsAgo = 60_000;
+    await h.control.kill(first.run.id, 'killed', 'service');
+    const next = await reviewed();
+    expect(reportsOf(next.run.id, 'tier')).toEqual([{ would: true, blockers: [], at: 'tier' }]);
+  });
+
+  it('a CODEOWNERS the forge cannot read is no owner (fail closed), report only', async () => {
+    h.forge.failReads(new Set(['codeowners']));
+    const { run } = await reviewed();
+    expect(reportsOf(run.id, 'tier')[0]?.blockers).toEqual(['no-owner']);
+    expect(await db.store.getRun(run.id)).toMatchObject({ tier: 'approve-merge' });
+  });
+
+  it('inv-71 (merge half): a gated item’s fix reports non-member at the tier and at merge', async () => {
+    const w = await waitingRun(h, { files: DOCS_CHANGE });
+    gatedItems.add(w.item.id);
+    setChecks(w.run.headSha as string, ALL_GREEN);
+    h.steps.push({ result: { structured: reviewBrief('pass') } });
+    await tick();
+    expect(reportsOf(w.run.id, 'tier')).toEqual([{ would: false, blockers: ['non-member'], at: 'tier' }]);
+    approve(w.run);
+    await tick();
+    expect(await db.store.getRun(w.run.id)).toMatchObject({ state: 'done' });
+    expect(reportsOf(w.run.id, 'merge')).toEqual([{ would: false, blockers: ['non-member'], at: 'merge' }]);
   });
 
   it('a store that fails the report changes nothing else: the run is in review, a warning is logged', async () => {

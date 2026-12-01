@@ -125,12 +125,13 @@ export async function gatherFacts(ctx: FactsContext, req: FactsRequest): Promise
   const rows =
     req.phase === 'baseline'
       ? []
-      : await rowsBetween(
-          ctx,
-          new Date(req.from.getTime() - PULL_LOOKBACK_DAYS * DAY_MS),
-          req.asOf,
-          ['run.created', 'publish.done', 'merge.decision', 'run.transition', 'step.ended'],
-        );
+      : await rowsBetween(ctx, new Date(req.from.getTime() - PULL_LOOKBACK_DAYS * DAY_MS), req.asOf, [
+          'run.created',
+          'publish.done',
+          'merge.decision',
+          'run.transition',
+          'step.ended',
+        ]);
   const runs = new Map<string, Run | null>();
   const runOf = async (id: string): Promise<Run | null> => {
     if (!runs.has(id)) runs.set(id, await ctx.store.getRun(id));
