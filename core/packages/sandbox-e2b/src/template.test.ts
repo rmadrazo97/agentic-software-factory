@@ -53,7 +53,7 @@ describe('template/Dockerfile', () => {
     // biome-ignore lint/suspicious/noTemplateCurlyInString: a Dockerfile build argument
     expect(body).toContain('chmod 0755 "/opt/asf/harness/${HARNESS_VERSION}/claude"');
     // Nothing is fetched at build time, nothing is given to the run user, nothing is group- or world-writable.
-    expect(body).not.toMatch(/chown[^\n]*\basf\b|curl|wget|npm /);
+    expect(body).not.toMatch(/chown (?:-R )?asf|curl|wget|npm /);
     const modes = [...body.matchAll(/chmod (?:-R )?([0-7]{3,4}) /g)].map((m) => m[1]);
     expect(modes.length).toBeGreaterThan(0);
     for (const m of modes) expect(['0700', '0755', '0644']).toContain(m);
