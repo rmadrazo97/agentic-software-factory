@@ -4,8 +4,10 @@ import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { StartDeps, StartOptions } from '@asf/launcher';
-import type { CliDeps, DeviceFlow, SpecValidate, StartSession } from '../deps.js';
+import type { CliDeps, DeviceFlow, SpecLock, SpecValidate, StartSession } from '../deps.js';
+import { makeGit } from '../git.js';
 import { main } from '../program.js';
+import { testSpecLock } from './spec-lock.js';
 import { type StubServer, startStubServer } from './stub-server.js';
 
 export const API_TOKEN = 'asf-api-token-for-tests';
@@ -44,6 +46,10 @@ export interface TestEnvOptions {
   writeServiceConfig?: boolean;
   /** Whether stdin and stdout are terminals (default true). */
   interactive?: boolean;
+  /** `readLock` and `treeHash` for `install` (default: the contract double). */
+  specLock?: SpecLock;
+  /** Extra environment for the real git `install` runs (e.g. an `insteadOf` rewrite). */
+  gitEnv?: Record<string, string>;
 }
 
 export async function makeTestEnv(o: TestEnvOptions = {}): Promise<TestEnv> {
@@ -103,6 +109,15 @@ export async function makeTestEnv(o: TestEnvOptions = {}): Promise<TestEnv> {
     readOrigin: async () => (o.origin === undefined ? 'git@github.com:owner/my-app.git' : o.origin),
     readHead: async () => (o.head === undefined ? 'b'.repeat(40) : o.head),
     deviceFlow: o.deviceFlow ?? fakeFlow,
+    loadSpecLock: async () => o.specLock ?? testSpecLock,
+    // The real git, isolated from the host's git configuration.
+    git: makeGit({
+      PATH: process.env.PATH,
+      HOME: home,
+      GIT_CONFIG_NOSYSTEM: '1',
+      GIT_CONFIG_GLOBAL: '/dev/null',
+      ...o.gitEnv,
+    }),
     loadValidator: async () => {
       if (!o.validate) throw new Error('no validator in this test');
       return o.validate;

@@ -24,8 +24,8 @@ import {
 import type { LaneReads, ServiceContext } from '../context.js';
 import { laneReads } from '../session/lane.js';
 import { branchUrl, displayLine, prUrl, repoOf } from './common.js';
-import { parseParkedQuestions } from './parked.js';
 import { briefCandidates, type LaneRows, laneRows, postedBriefs } from './lane-rows.js';
+import { parseParkedQuestions } from './parked.js';
 import { readSessionRows } from './session-rows.js';
 
 /** At most this many `brief` rows; `briefsTotal` counts them all. */
@@ -90,7 +90,15 @@ export async function handleNeedsYou(
   }
 
   return {
-    rows: [...briefs.rows, ...questions.rows, ...runPrs.rows, ...failed.rows, ...session.reviews, ...session.prs, ...session.branches],
+    rows: [
+      ...briefs.rows,
+      ...questions.rows,
+      ...runPrs.rows,
+      ...failed.rows,
+      ...session.reviews,
+      ...session.prs,
+      ...session.branches,
+    ],
     briefsTotal: briefs.total,
     openSessionPrs,
     sessionLane,
@@ -159,7 +167,12 @@ async function questionRows(
   app: string | undefined,
   now: Date,
 ): Promise<{ rows: Row<'question'>[]; missing: boolean }> {
-  const runs = await ctx.store.listRuns({ states: ['waiting'], waitKind: 'answer', ...(app ? { app } : {}), limit: 1000 });
+  const runs = await ctx.store.listRuns({
+    states: ['waiting'],
+    waitKind: 'answer',
+    ...(app ? { app } : {}),
+    limit: 1000,
+  });
   const rows: Row<'question'>[] = [];
   let missing = false;
   for (const run of runs) {

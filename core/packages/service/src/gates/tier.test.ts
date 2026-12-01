@@ -3,7 +3,7 @@ import type { EffectiveConfig } from '@asf/api';
 import { describe, expect, it } from 'vitest';
 import { effectiveConfig } from '../review/testing/context.js';
 import { createGates } from './gates.js';
-import { chooseTier, coverageFact, neverAutoMergeHits, stricterTier, type TierInput } from './tier.js';
+import { chooseTier, coverageFact, neverAutoMergeHits, routeTierReason, stricterTier, type TierInput } from './tier.js';
 
 const repo = { owner: 'owner', name: 'app' };
 const config = effectiveConfig(repo, 'a'.repeat(40));
@@ -136,6 +136,40 @@ describe('chooseTier', () => {
       'never-auto-merge-path',
       'diff-truncated',
     ]);
+  });
+});
+
+describe('v0.3 route tiers (plan-v0.3 §3.2, §3.4)', () => {
+  it('a Program run is full review (program), though every other condition holds', () => {
+    expect(chooseTier(input({ route: 'program' }))).toEqual({ tier: 'full-review', reasons: ['program'] });
+  });
+
+  it('an onboarding pull request is full review (onboarding), though every other condition holds', () => {
+    expect(chooseTier(input({ route: 'onboard' }))).toEqual({ tier: 'full-review', reasons: ['onboarding'] });
+  });
+
+  it('a route reason joins the others, in the fixed order (route reasons last), and survives no-policy', () => {
+    expect(chooseTier(input({ route: 'program', checks: [] })).reasons).toEqual([
+      'required-status-missing',
+      'no-checks',
+      'program',
+    ]);
+    expect(chooseTier(input({ route: 'onboard', config: null }))).toEqual({
+      tier: 'full-review',
+      reasons: ['no-policy', 'onboarding'],
+    });
+  });
+
+  it('the other routes, and none, leave the tier to the Policy', () => {
+    for (const route of ['direct', 'brief', 'spec', null, undefined] as const) {
+      expect(routeTierReason(route)).toBeNull();
+      expect(chooseTier(input({ route }))).toEqual({ tier: 'approve-merge', reasons: [] });
+    }
+  });
+
+  it('a looser second decision cannot lower a forced full review', () => {
+    const forced = chooseTier(input({ route: 'program' }));
+    expect(stricterTier([forced, chooseTier(input())])).toEqual({ tier: 'full-review', reasons: ['program'] });
   });
 });
 

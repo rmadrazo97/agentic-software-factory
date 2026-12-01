@@ -53,7 +53,7 @@ function actionTool(n: McpActionName): DoorTool {
   const def = ACTIONS[n];
   return {
     kind: 'action',
-    name: def.mcpTool,
+    name: def.mcpTool as string,
     action: n,
     description: n === 'getStepInput' ? STEP_INPUT_DESCRIPTION : def.summary,
     inputSchema: toolInputJsonSchema(def.input),

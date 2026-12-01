@@ -96,7 +96,7 @@ d('merge hook and v0.3 tiers', () => {
       expect((await db.store.getWorkItem(item.id))?.state).toBe('merged');
       const decision = (await named(run.id, 'merge.decision')).at(-1);
       expect(decision?.data).toMatchObject({ merged: true, check: 'merged', tier: 'full-review' });
-      expect((decision?.data as { mergeSha: string | null }).mergeSha).toMatch(/^[0-9a-f]{40}$/);
+      expect(decision?.data).toHaveProperty('mergeSha', expect.stringMatching(/^[0-9a-f]{40}$/));
     });
 
     it('a merge by hand calls spawn exactly once too', async () => {

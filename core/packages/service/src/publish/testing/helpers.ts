@@ -9,6 +9,7 @@ import { Readable } from 'node:stream';
 import {
   type Brief,
   type EffectiveConfig,
+  type ItemRoute,
   type LogEntryInput,
   mask,
   parseLogEntry,
@@ -16,6 +17,7 @@ import {
   type Run,
   type RunPatch,
   type RunStep,
+  type StepKind,
   type WorkItem,
 } from '@asf/api';
 import { git, readTar, type TarEntry, tarFromEntries } from '@asf/seams';
@@ -58,6 +60,7 @@ export class StubStore implements PublisherStore {
   readonly steps = new Map<string, RunStep>();
   readonly logs: LogEntryInput[] = [];
   readonly stepCommits = new Map<string, string>();
+  readonly texts = new Map<string, string>();
 
   async getRun(id: string): Promise<Run | null> {
     return this.runs.get(id) ?? null;
@@ -80,6 +83,9 @@ export class StubStore implements PublisherStore {
   }
   async setStepCommit(id: string, commitSha: string): Promise<void> {
     this.stepCommits.set(id, commitSha);
+  }
+  async getText(id: string): Promise<string | null> {
+    return this.texts.get(id) ?? null;
   }
   async appendLog(entry: LogEntryInput): Promise<number> {
     this.logs.push(parseLogEntry(entry));
@@ -127,11 +133,11 @@ export interface Env {
   item: WorkItem;
   deny: string[];
   /** Starts a new step row for the run and returns its ID. */
-  newStep(kind?: 'build' | 'fix'): string;
+  newStep(kind?: StepKind): string;
   /** The checkout of the run's current parent (head or app commit) as entries. */
   checkout(): Promise<Map<string, TarEntry>>;
-  /** Runs one step: checkout, `edit`, publish. */
-  step(edit: (files: Map<string, TarEntry>) => void): ReturnType<FactoryPublisher['publishStep']>;
+  /** Runs one step (default `build`): checkout, `edit`, publish. */
+  step(edit: (files: Map<string, TarEntry>) => void, kind?: StepKind): ReturnType<FactoryPublisher['publishStep']>;
   /** A file of the branch head (or null). */
   headFile(path: string): Promise<string | null>;
   /** Mode and ID of a path in the branch head's tree (or null). */
@@ -145,6 +151,10 @@ export async function setup(i: {
   special?: SpecialEntry[];
   deny?: string[];
   title?: string;
+  /** The item's route (default `brief`). */
+  route?: ItemRoute;
+  /** The item's request text (an `onboard` item keeps its repo URL there). */
+  requestText?: string;
 }): Promise<Env> {
   const forge = new FakeForge();
   await forge.addRepo(REPO, i.files);
@@ -161,6 +171,8 @@ export async function setup(i: {
 
   const itemId = randomUUID();
   const runId = randomUUID();
+  const requestTextId = i.requestText === undefined ? null : randomUUID();
+  if (requestTextId !== null) store.texts.set(requestTextId, i.requestText as string);
   const briefId = randomUUID();
   const now = new Date();
   const item: WorkItem = {
@@ -170,8 +182,8 @@ export async function setup(i: {
     requesterId: forge.owner.id,
     requesterLogin: forge.owner.login,
     state: 'running',
-    route: 'brief',
-    requestTextId: null,
+    route: i.route ?? 'brief',
+    requestTextId,
     reason: null,
     parentId: null,
     createdAt: now,
@@ -184,7 +196,7 @@ export async function setup(i: {
     version: 1,
     status: 'accepted',
     body: {
-      route: 'brief',
+      route: i.route ?? 'brief',
       title: i.title ?? 'Add a greeting',
       intent: 'Say hello.',
       acceptance: ['It greets'],
@@ -267,10 +279,10 @@ export async function setup(i: {
       const tar = await publisher.checkout({ repo: REPO, commit: r.headSha ?? r.appCommit, deny });
       return new Map((await readTar(tar)).map((e) => [e.path, e]));
     },
-    async step(edit) {
+    async step(edit, kind) {
       const files = await env.checkout();
       edit(files);
-      return publisher.publishStep(runId, env.newStep(), tarFromEntries([...files.values()]));
+      return publisher.publishStep(runId, env.newStep(kind), tarFromEntries([...files.values()]));
     },
     async headFile(path) {
       const r = await git(['cat-file', 'blob', `refs/heads/${env.run().branch}:${path}`], {

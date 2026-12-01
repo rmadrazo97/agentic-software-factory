@@ -13,8 +13,8 @@ import {
   type PublishCheck,
   type Repo,
   type Run,
+  repoOfOnboardUrl,
   type StoreQueries,
-  sameRepo,
   type WorkItem,
 } from '@asf/api';
 import { type Forge, ForgeError } from '@asf/seams';
@@ -71,6 +71,11 @@ export type { PublishExtras };
 export type FactoryPublisher = Publisher;
 
 const MAX_REPORTED_PATHS = 50;
+
+/** GitHub owner and repo names are case-insensitive. */
+function sameRepo(a: Repo, b: Repo): boolean {
+  return a.owner.toLowerCase() === b.owner.toLowerCase() && a.name.toLowerCase() === b.name.toLowerCase();
+}
 
 /**
  * The repo a run publishes to. An `onboard` run's app is not listed yet (§3.4): its repo is the

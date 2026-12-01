@@ -31,7 +31,11 @@ describe('resolveAnswers (every open question, exactly once)', () => {
   it('resolves texts and recommended answers into the spec step input shape, masked', () => {
     const out = resolveAnswers(
       QUESTIONS,
-      [{ n: 3, recommended: true }, { n: 1, text: `CSV, key ${SECRET}` }, { n: 2, recommended: true }],
+      [
+        { n: 3, recommended: true },
+        { n: 1, text: `CSV, key ${SECRET}` },
+        { n: 2, recommended: true },
+      ],
       mask,
     );
     expect(out).toEqual([
@@ -45,11 +49,49 @@ describe('resolveAnswers (every open question, exactly once)', () => {
 
   it('refuses a missing, repeated or out-of-range question', () => {
     const r = { recommended: true } as const;
-    expect(resolveAnswers(QUESTIONS, [{ n: 1, ...r }, { n: 2, ...r }], mask)).toBeNull();
-    expect(resolveAnswers(QUESTIONS, [{ n: 1, ...r }, { n: 1, ...r }, { n: 2, ...r }], mask)).toBeNull();
-    expect(resolveAnswers(QUESTIONS, [{ n: 1, ...r }, { n: 2, ...r }, { n: 4, ...r }], mask)).toBeNull();
     expect(
-      resolveAnswers(QUESTIONS, [{ n: 1, ...r }, { n: 2, ...r }, { n: 3, ...r }, { n: 4, ...r }], mask),
+      resolveAnswers(
+        QUESTIONS,
+        [
+          { n: 1, ...r },
+          { n: 2, ...r },
+        ],
+        mask,
+      ),
+    ).toBeNull();
+    expect(
+      resolveAnswers(
+        QUESTIONS,
+        [
+          { n: 1, ...r },
+          { n: 1, ...r },
+          { n: 2, ...r },
+        ],
+        mask,
+      ),
+    ).toBeNull();
+    expect(
+      resolveAnswers(
+        QUESTIONS,
+        [
+          { n: 1, ...r },
+          { n: 2, ...r },
+          { n: 4, ...r },
+        ],
+        mask,
+      ),
+    ).toBeNull();
+    expect(
+      resolveAnswers(
+        QUESTIONS,
+        [
+          { n: 1, ...r },
+          { n: 2, ...r },
+          { n: 3, ...r },
+          { n: 4, ...r },
+        ],
+        mask,
+      ),
     ).toBeNull();
   });
 });

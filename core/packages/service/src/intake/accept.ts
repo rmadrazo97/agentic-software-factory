@@ -10,10 +10,10 @@
 import {
   type AcceptHandover,
   AcceptHandoverSchema,
-  acceptCommand,
   type ActionInput,
   type ActionOutput,
   ApiError,
+  acceptCommand,
   type DoorKind,
   type EffectiveConfig,
   factoryBranch,
@@ -155,7 +155,9 @@ export async function handleAccept(
   }
 
   const config = ctx.factory.current();
-  const target = onboarding ? await onboardTarget(ctx, caller, item, config) : await appTarget(ctx, caller, item, config);
+  const target = onboarding
+    ? await onboardTarget(ctx, caller, item, config)
+    : await appTarget(ctx, caller, item, config);
 
   // The forge session: one `GET /user`. The token goes nowhere else.
   let user: { login: string; id: number };
@@ -192,7 +194,12 @@ export async function handleAccept(
     const start = onboarding
       ? await repoHead(ctx, target.repo)
       : await resolveStart(ctx, caller, { id: item.id, key: item.key, app: item.app }, item.requesterId);
-    const run = newRunFields(ctx, { workItemId: item.id, app: item.app, appCommit: start.commit, config: target.config });
+    const run = newRunFields(ctx, {
+      workItemId: item.id,
+      app: item.app,
+      appCommit: start.commit,
+      config: target.config,
+    });
     const accepted = await ctx.store.tx(async (q) => {
       const r = await q.acceptBrief({
         ...accept,

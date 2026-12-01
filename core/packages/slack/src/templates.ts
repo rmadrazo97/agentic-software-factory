@@ -237,7 +237,7 @@ export function onboardCreated(r: ActionOutput<'onboard'>, name: string): string
 
 /** `brief <key>`: the accepted brief's summary fields and the CLI command, never intent or criteria. */
 export function briefAccepted(key: string, input: StepInput): string {
-  if (input.kind !== 'session') return serviceDown();
+  if (input.kind !== 'session') return noAcceptedBrief(key);
   const b = input.brief;
   return join([
     `${key} accepted brief`,

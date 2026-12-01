@@ -1,12 +1,40 @@
-// Start checks the worker runs on a claimed run before its first step (plan §12 "queued",
-// §13 invariants 1, 8, 14, 16). Each check fails closed: missing data means "do not start".
-// The harness pin, preflight and sandbox `create` checks run in the executor, for every step.
-import { type EffectiveConfig, isFactoryBranch, type Run, type StartCheck, type WorkItem } from '@asf/api';
-import type { ServiceContext } from '../context.js';
+// Start checks the worker runs on a claimed run before its next step (plan §12 "queued",
+// §13 invariants 1, 8, 14, 16; plan-v0.3 §3.4, §3.5, invariants 24 and 26). Each check fails
+// closed: missing data means "do not start". The harness pin, preflight and sandbox `create`
+// checks run in the executor, for every step.
+//
+// v0.3: `lock`, the applied config names a locked core pack and `PackSource` loads exactly that
+// pack (there is no built-in fallback: until the lock pull request is merged every run stays
+// queued); `agents-md`, an app is live only with `AGENTS.md` at its protected head (an
+// onboarding run is the one that writes it). An onboarding run's app is not in `factory.yaml`
+// yet: its repo is the item's request text, it must be the owner's and the name unused.
+import {
+  type Brief,
+  type CorePack,
+  type EffectiveConfig,
+  isFactoryBranch,
+  type ItemRoute,
+  type Repo,
+  type Run,
+  repoOfOnboardUrl,
+  type StartCheck,
+  type WorkItem,
+} from '@asf/api';
+import { PackRefused, type ServiceContext } from '../context.js';
 import { laneOpenPrLimit, utcDayStart } from './limits.js';
 
 export type StartCheckResult =
-  | { ok: true; config: EffectiveConfig }
+  | {
+      ok: true;
+      config: EffectiveConfig;
+      /** The locked core pack the run's steps use (invariant 24). */
+      pack: CorePack;
+      /** The app's repo: `factory.yaml`'s, or (route `onboard`) the new repo. */
+      repo: Repo;
+      /** The run's accepted brief (invariant 13). */
+      brief: Brief;
+      route: ItemRoute;
+    }
   | {
       ok: false;
       check: StartCheck;
@@ -17,28 +45,47 @@ export type StartCheckResult =
 
 const RULE_RE = /^[a-z0-9-]{1,64}$/;
 const MAX_RULES = 20;
+const AGENTS_MD = 'AGENTS.md';
 
-function refuse(check: StartCheck, rules: string[], fatal = false): StartCheckResult {
+function refuse(check: StartCheck, rules: string[], fatal = false): Extract<StartCheckResult, { ok: false }> {
   const clean = rules.map((r) => (RULE_RE.test(r) ? r : 'unknown-rule')).slice(0, MAX_RULES);
   return { ok: false, check, rules: clean.length > 0 ? clean : [check], fatal };
 }
 
-type CheckCtx = Pick<ServiceContext, 'config' | 'store' | 'factory' | 'gates' | 'clock' | 'forge'>;
+type CheckCtx = Pick<ServiceContext, 'config' | 'store' | 'factory' | 'gates' | 'clock' | 'forge' | 'packSource'>;
 
 export async function runStartChecks(ctx: CheckCtx, run: Run, item: WorkItem): Promise<StartCheckResult> {
   const config = ctx.factory.current();
   if (!config) return refuse('config-invalid', ['no-applied-config']);
-  const app = config.apps[run.app];
-  if (!app) return refuse('config-invalid', ['unknown-app']);
-  if (!config.policy.apps[run.app]?.triggers.includes('request'))
-    return refuse('config-invalid', ['trigger-not-allowed']);
+  // Invariant 13: the run reads only its stored, accepted snapshot; nothing else will do.
+  const brief = await ctx.store.getBrief(run.briefId);
+  if (brief?.status !== 'accepted' || brief.workItemId !== item.id)
+    return refuse('config-invalid', ['no-accepted-brief'], true);
+  const route = brief.body.route;
+  const onboarding = route === 'onboard';
+
+  let repo: Repo;
+  if (onboarding) {
+    // §3.4: the app is added by the onboarding pull requests; until then it is not in the config.
+    if (config.apps[run.app]) return refuse('config-invalid', ['app-exists'], true);
+    const url = item.requestTextId ? await ctx.store.getText(item.requestTextId) : null;
+    const found = url === null ? null : repoOfOnboardUrl(url.trim());
+    if (!found) return refuse('config-invalid', ['repo-unreadable'], true);
+    repo = found;
+  } else {
+    const app = config.apps[run.app];
+    if (!app) return refuse('config-invalid', ['unknown-app']);
+    if (!config.policy.apps[run.app]?.triggers.includes('request'))
+      return refuse('config-invalid', ['trigger-not-allowed']);
+    repo = app.repo;
+  }
 
   if ((await ctx.store.getFactoryState()).paused) return refuse('paused', ['paused']);
 
   // Invariant 1: only the owner's items, on repos in the owner's account, start anything.
   if (item.requesterId !== ctx.config.owner.id || item.app !== run.app)
     return refuse('owner-mismatch', ['not-owner'], true);
-  if (app.repo.owner.toLowerCase() !== ctx.config.owner.login.toLowerCase())
+  if (repo.owner.toLowerCase() !== ctx.config.owner.login.toLowerCase())
     return refuse('owner-mismatch', ['repo-not-owned'], true);
 
   if (!ctx.config.extraUsageOffConfirmedAt) return refuse('extra-usage-unconfirmed', ['extra-usage-unconfirmed']);
@@ -56,13 +103,34 @@ export async function runStartChecks(ctx: CheckCtx, run: Run, item: WorkItem): P
   if (config.lane.maxOpenPRs > ceilings.maxOpenPRs) over.push('max-open-prs');
   if (over.length > 0) return refuse('limits-over-ceiling', over);
 
-  if ((await dailyRunsUsed(ctx)) >= ctx.config.dailyRunCap) return refuse('daily-cap', ['daily-cap']);
+  // Invariant 24: the pack that runs is the locked one. No lock, or a pack that does not load,
+  // keeps every run queued until a valid lock is applied (§3.5: no built-in fallback).
+  const lock = await lockedPack(ctx, config);
+  if ('rules' in lock) return refuse('lock', lock.rules);
 
-  const open = await openLanePrs(ctx, config, run.lane);
+  // A run resumed after `answer`, an accept or a requeue was counted by its first step (§3.1
+  // step 3, §3.3): the cap neither counts nor stops it.
+  const continued = (await ctx.store.listSteps({ runId: run.id })).length > 0;
+  if (!continued && (await dailyRunsUsed(ctx)) >= ctx.config.dailyRunCap) return refuse('daily-cap', ['daily-cap']);
+
+  // The run's own pull request (a resumed spec run, a requeued run) does not count against it.
+  const open = await openLanePrs(ctx, config, run.lane, run.prNumber === null ? null : { repo, number: run.prNumber });
   if (open === null) return refuse('lane-full', ['lane-unreadable']);
   if (open >= laneOpenPrLimit(config)) return refuse('lane-full', ['lane-full']);
 
+  // §3.4 step 6: an app is live only once `AGENTS.md` is at its protected head.
+  if (!onboarding) {
+    let agents: Buffer | null | undefined;
+    try {
+      agents = (await ctx.forge.readProtected(repo, [AGENTS_MD])).files.get(AGENTS_MD);
+    } catch {
+      return refuse('agents-md', ['agents-md-unreadable']);
+    }
+    if (!agents) return refuse('agents-md', ['agents-md-missing']);
+  }
+
   // Invariant 14: the CI credential check passes before any unattended run. A throw is a fail.
+  // §3.4 step 2: an onboarding run checks the new repo (the gates resolve it for the app).
   let ci: Awaited<ReturnType<ServiceContext['gates']['ciCheck']>>;
   try {
     ci = await ctx.gates.ciCheck(run.app);
@@ -74,7 +142,28 @@ export async function runStartChecks(ctx: CheckCtx, run: Run, item: WorkItem): P
     return refuse('ci-check', rules.length > 0 ? rules : ['ci-check-failed']);
   }
 
-  return { ok: true, config };
+  return { ok: true, config, pack: lock.pack, repo, brief, route };
+}
+
+/**
+ * The applied config's locked core pack, loaded through `PackSource` (fetched at the locked
+ * commit, tree-hashed, files only). The loaded pack must name the locked commit and hash.
+ */
+export async function lockedPack(
+  ctx: Pick<ServiceContext, 'packSource'>,
+  config: EffectiveConfig,
+): Promise<{ pack: CorePack } | { rules: string[] }> {
+  const lock = config.pack;
+  if (!lock) return { rules: ['no-lock'] };
+  let pack: CorePack;
+  try {
+    pack = await ctx.packSource.load(lock);
+  } catch (err) {
+    return { rules: [err instanceof PackRefused ? `pack-${err.check}` : 'pack-unavailable'] };
+  }
+  if (pack.source?.commit !== lock.commit || pack.source.contentHash !== lock.contentHash)
+    return { rules: ['pack-not-locked'] };
+  return { pack };
 }
 
 /**
@@ -93,12 +182,14 @@ export async function dailyRunsUsed(ctx: Pick<ServiceContext, 'store' | 'clock'>
 /**
  * Open pull requests on the lane (M3), across every app: the lane's live runs with a PR, plus
  * every open `factory/**` PR on the apps' repos, which counts the PRs that failed, expired and
- * killed runs leave open. Null when a repo cannot be read (fail closed: do not start).
+ * killed runs leave open. `except` (the claimed run's own pull request) is not counted. Null
+ * when a repo cannot be read (fail closed: do not start).
  */
 export async function openLanePrs(
   ctx: Pick<ServiceContext, 'store' | 'forge'>,
   config: EffectiveConfig,
   lane: Run['lane'],
+  except: { repo: Repo; number: number } | null = null,
 ): Promise<number | null> {
   const repoKey = (r: { owner: string; name: string }) => `${r.owner}/${r.name}`.toLowerCase();
   const open = new Set<string>();
@@ -120,5 +211,6 @@ export async function openLanePrs(
       }
     }
   }
+  if (except) open.delete(`${repoKey(except.repo)}#${except.number}`);
   return open.size;
 }

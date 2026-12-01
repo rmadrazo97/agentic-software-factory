@@ -39,6 +39,7 @@ import {
   type StepExecutor,
   StepPaused,
 } from '../context.js';
+import { lockedPack } from './checks.js';
 import { runnerModelId, stepMaxTurns } from './limits.js';
 import type { LiveEntry, LiveSteps } from './live.js';
 import { runStartFrom } from './status.js';
@@ -55,6 +56,9 @@ export interface ExecutorOptions {
   /** Waits before each retry of a failed `finishStep` (default 100 ms, 500 ms, 2 s). */
   finishRetryMs?: readonly number[];
 }
+
+/** Step kinds whose worktree is taken for publish (v0.3: `spec` and `onboard` publish too). */
+const WORKTREE_KINDS: readonly RunStepRequest['kind'][] = ['build', 'fix', 'spec', 'onboard'];
 
 /** Internal: the step was killed; unwinds to the killed outcome. */
 class Killed extends Error {}
@@ -141,6 +145,7 @@ export class Executor implements StepExecutor {
     const runless = i.kind !== 'triage' && i.runId === undefined;
     if (runless) checkRunlessVerify(i);
     if (i.kind !== 'triage' && i.input?.kind !== i.kind) throw new Error('step input kind differs from the step kind');
+    checkKitFiles(i);
 
     const config = ctx.factory.current();
     if (!config) throw new StartRefused('harness-version', ['no-applied-config']);
@@ -148,6 +153,14 @@ export class Executor implements StepExecutor {
     if (i.runId && !run) throw new StoreConflictError('not-found', 'run not found');
     const modelId = run ? run.modelId : runnerModelId(config);
     if (!modelId) throw new StartRefused('preflight', ['model-not-allowed']);
+    // v0.3 §3.5, invariant 24: a run's step gets its kit from the locked pack, never a fallback.
+    // Triage and a session review (no run) still use the service's pack (V3-15 wires it).
+    let kitText = ctx.pack.kitText[i.kind];
+    if (run) {
+      const locked = await lockedPack(ctx, config);
+      if ('rules' in locked) throw new StartRefused('preflight', ['lock']);
+      kitText = locked.pack.kitText[i.kind];
+    }
 
     // Invariant 16 (M1): a pause that landed after the caller's own check stops a run's step
     // here. The entry was registered before this read and `pauseAll` sets the flag before it
@@ -226,10 +239,15 @@ export class Executor implements StepExecutor {
         // The door's bound address, not the configured port (a test binds port 0).
         ...(token ? { mcp: { url: ctx.mcpUrl(), token } } : {}),
         outputSchema: stepOutputJsonSchema(i.kind),
-        kitText: ctx.pack.kitText[i.kind],
+        kitText,
         stdinText: i.stdinText,
       });
-      const files: TarEntry[] = plan.files.map((f) => ({
+      // v0.3 §3.4 step 3: fixed pack files (the onboard scripts) beside the worktree, never in it.
+      const own = new Set(plan.files.map((f) => f.pathRel));
+      const nested = (a: string, b: string) => a === b || a.startsWith(`${b}/`) || b.startsWith(`${a}/`);
+      if ((i.kitFiles ?? []).some((f) => [...own].some((o) => nested(o, f.pathRel))))
+        throw new Error('a kit file collides with the harness files');
+      const files: TarEntry[] = [...plan.files, ...(i.kitFiles ?? [])].map((f) => ({
         path: f.pathRel,
         type: 'file',
         content: Buffer.from(f.content, 'utf8'),
@@ -250,7 +268,7 @@ export class Executor implements StepExecutor {
       stop();
 
       result = trustedResult(ctx.harness.parseResult(res.stdout), res);
-      if ((i.kind === 'build' || i.kind === 'fix') && entry.handle) {
+      if (WORKTREE_KINDS.includes(i.kind) && entry.handle) {
         // §7: on timeout too, take what exists so it can be published.
         worktree = await this.takeWorktree(entry.handle);
       }
@@ -440,6 +458,25 @@ function checkRunlessVerify(i: RunStepRequest): void {
     throw new Error('a session verify step overlays every harness-config path');
   if (i.input?.kind !== 'verify' || i.input.headSha !== i.checkout.commit)
     throw new Error('a session verify step reviews the head it checks out');
+}
+
+/**
+ * Kit files (v0.3) are fixed pack text for a run's step: relative paths with no empty, `.` or
+ * `..` segment, at most 64 files. Anything else is a bug in the caller, refused before any row.
+ */
+function checkKitFiles(i: RunStepRequest): void {
+  const kit = i.kitFiles ?? [];
+  if (kit.length === 0) return;
+  if (i.runId === undefined) throw new Error('kit files are for a run step only');
+  if (kit.length > 64) throw new Error('too many kit files');
+  const seen = new Set<string>();
+  for (const f of kit) {
+    const segs = f.pathRel.split('/');
+    if (f.pathRel.startsWith('/') || f.pathRel.includes('\\') || f.pathRel.includes('\0') || seen.has(f.pathRel))
+      throw new Error('a kit file path must be relative and unique');
+    if (segs.some((s) => s === '' || s === '.' || s === '..')) throw new Error('a kit file path must be relative');
+    seen.add(f.pathRel);
+  }
 }
 
 /** SHA-256 per harness-config path (`.claude/**`, `.mcp.json` at any depth) for preflight. */

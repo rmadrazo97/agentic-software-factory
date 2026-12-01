@@ -4,7 +4,14 @@
 // - The `answer` text row (written here, read by the next `spec` step's input only) is masked JSON
 //   in exactly `SpecInput.answers`' shape: `[{ n, question, answer }]`, a recommended answer
 //   resolved to its text, so the step input needs no second lookup.
-import { type AnswerItem, type Mask, type SpecInput, type SpecQuestion, SpecQuestionSchema, STEP_LIMITS } from '@asf/api';
+import {
+  type AnswerItem,
+  type Mask,
+  type SpecInput,
+  type SpecQuestion,
+  SpecQuestionSchema,
+  STEP_LIMITS,
+} from '@asf/api';
 import { z } from 'zod';
 
 const QuestionsSchema = z.array(SpecQuestionSchema).min(1).max(STEP_LIMITS.questionsMax);

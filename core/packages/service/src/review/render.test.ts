@@ -62,4 +62,30 @@ describe('renderReviewComment', () => {
     expect(body).not.toContain('@everyone');
     expect(body).not.toContain('<script>');
   });
+
+  const facts = {
+    key: 'ASF-4',
+    runId: '00000000-0000-4000-8000-000000000002',
+    headSha: 'd'.repeat(40),
+    checks: [],
+    additions: 1,
+    deletions: 0,
+    files: 1,
+    neverAutoMerge: [],
+    areaCapped: [],
+    coverage: { status: 'unknown' as const, name: null },
+    diffTruncated: false,
+    verifyStatus: 'success' as const,
+  };
+  it('v0.3: names the route reasons, and says the factory never merges an onboarding pull request', () => {
+    const program = renderReviewComment(brief, { ...facts, tier: { tier: 'full-review', reasons: ['program'] } });
+    expect(program).toContain('tier **full review** (a Program run publishes specs only');
+    expect(program).toContain('nothing merges without your approval on this head');
+    const onboarding = renderReviewComment(brief, {
+      ...facts,
+      tier: { tier: 'full-review', reasons: ['onboarding'] },
+    });
+    expect(onboarding).toContain('an onboarding pull request, which only a person merges');
+    expect(onboarding).toContain('the factory never merges an onboarding pull request');
+  });
 });

@@ -3,8 +3,8 @@
 // onboarding estimate and Spec and Program briefs are accepted only on the CLI door (invariants 13
 // and 22); accepting a newer version queues the same run; `question` rows carry no text.
 import {
-  AcceptHandoverSchema,
   ACCEPT_WAIT_EXPIRY_DAYS,
+  AcceptHandoverSchema,
   ANSWER_WAIT_EXPIRY_DAYS,
   ApiError,
   type BriefBody,
@@ -214,7 +214,11 @@ describe.skipIf(!hasDatabase)('intake v0.3: answer (invariant 21)', () => {
       w.http.call('answer', { key: p.key, answers: all }, caller('mcp', { login: 'mallory', id: 2002 })),
     );
     expect([e.code, e.rule]).toEqual(['forbidden', 'not-requester']);
-    expect(await w.db.store.getRun(p.runId)).toMatchObject({ state: 'waiting', waitKind: 'answer', answerTextId: null });
+    expect(await w.db.store.getRun(p.runId)).toMatchObject({
+      state: 'waiting',
+      waitKind: 'answer',
+      answerTextId: null,
+    });
   });
 
   it('refuses partial, repeated and out-of-range answers; nothing changes', async () => {
@@ -222,15 +226,35 @@ describe.skipIf(!hasDatabase)('intake v0.3: answer (invariant 21)', () => {
     const r = { recommended: true } as const;
     for (const answers of [
       [{ n: 1, ...r }],
-      [{ n: 1, ...r }, { n: 2, ...r }],
-      [{ n: 1, ...r }, { n: 1, ...r }, { n: 2, ...r }],
-      [{ n: 1, ...r }, { n: 2, ...r }, { n: 4, ...r }],
-      [{ n: 1, ...r }, { n: 2, ...r }, { n: 3, ...r }, { n: 4, ...r }],
+      [
+        { n: 1, ...r },
+        { n: 2, ...r },
+      ],
+      [
+        { n: 1, ...r },
+        { n: 1, ...r },
+        { n: 2, ...r },
+      ],
+      [
+        { n: 1, ...r },
+        { n: 2, ...r },
+        { n: 4, ...r },
+      ],
+      [
+        { n: 1, ...r },
+        { n: 2, ...r },
+        { n: 3, ...r },
+        { n: 4, ...r },
+      ],
     ]) {
       const e = await refusal(w.http.call('answer', { key: p.key, answers }, caller()));
       expect([e.code, e.rule]).toEqual(['invalid-input', 'answers-incomplete']);
     }
-    expect(await w.db.store.getRun(p.runId)).toMatchObject({ state: 'waiting', waitKind: 'answer', answerTextId: null });
+    expect(await w.db.store.getRun(p.runId)).toMatchObject({
+      state: 'waiting',
+      waitKind: 'answer',
+      answerTextId: null,
+    });
     expect((await logOf(w.db.store, p.item.id)).map((e) => e.event)).not.toContain('run.answered');
   });
 
@@ -243,9 +267,7 @@ describe.skipIf(!hasDatabase)('intake v0.3: answer (invariant 21)', () => {
       const e = await refusal(w.http.call('answer', { key, answers: all }, caller()));
       expect([e.code, e.rule]).toEqual(['conflict', 'not-waiting']);
     }
-    expect((await refusal(w.http.call('answer', { key: 'ASF-99999', answers: all }, caller()))).code).toBe(
-      'not-found',
-    );
+    expect((await refusal(w.http.call('answer', { key: 'ASF-99999', answers: all }, caller()))).code).toBe('not-found');
   });
 
   it('refuses a parked run past its 14 days', async () => {
@@ -407,7 +429,13 @@ describe.skipIf(!hasDatabase)('intake v0.3: hand-over and needsYou rows', () => 
     const d = await drafted(w, { ...SPEC_BRIEF, title: 'Mail ops@example.com the export', questions: ['Which one?'] });
     const h = await buildAcceptHandover(w.t.ctx, d.key);
     expect(AcceptHandoverSchema.parse(h)).toEqual(h);
-    expect(h).toMatchObject({ key: d.key, route: 'spec', criteria: 1, questions: 1, command: `factory accept ${d.key}` });
+    expect(h).toMatchObject({
+      key: d.key,
+      route: 'spec',
+      criteria: 1,
+      questions: 1,
+      command: `factory accept ${d.key}`,
+    });
     expect(h.title).not.toContain('ops@example.com');
 
     const p = await parkedOnAccept(w);
