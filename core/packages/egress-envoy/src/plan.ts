@@ -1,0 +1,159 @@
+// buildEgressPlan (plan-v0.6 §3.3): pure. It decides which host belongs to which class; the
+// renderer and the reference proxy only read the result. Every host it emits passed `hostProblem`.
+import type { Refusal } from '@asf/seams';
+import { hostProblem, normaliseHost } from './hosts.js';
+import {
+  type EgressPlan,
+  type EgressPlanInput,
+  INJECTION_MODE,
+  type InjectRule,
+  EGRESS_PLAN_RULES as R,
+} from './proposed-contract.js';
+
+/** Run IDs become Envoy names and file names: the runner's ID rule. */
+export const RUN_ID = /^[A-Za-z0-9-]{1,64}$/;
+export const INJECT_METHODS = ['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE'] as const;
+/** A path prefix the proxy can compare literally after normalisation: no dot segment, escape or `//`. */
+export const PATH_PREFIX = /^\/(?:[A-Za-z0-9._~-]+\/?)*$/;
+export const SECRET_REF = /^[a-z0-9][a-z0-9-]{0,62}$/;
+const HEADER = /^[a-z0-9][a-z0-9-]{0,63}$/;
+/** Headers a rule may not write: framing, routing and hop-by-hop ones. */
+const RESERVED_HEADERS = new Set([
+  'host',
+  'connection',
+  'content-length',
+  'transfer-encoding',
+  'te',
+  'trailer',
+  'upgrade',
+  'keep-alive',
+  'proxy-connection',
+  'expect',
+  'cookie',
+  'forwarded',
+  'via',
+  'x-forwarded-for',
+  'x-forwarded-host',
+  'x-forwarded-proto',
+  'x-envoy-original-path',
+]);
+
+function hostList(field: string, raw: readonly string[], refusals: Refusal[]): string[] {
+  const out = new Set<string>();
+  raw.forEach((h, i) => {
+    const host = normaliseHost(h);
+    const problem = hostProblem(host);
+    if (problem) refusals.push({ rule: R.badHost, message: `${field}[${i}] is ${problem}` });
+    else out.add(host);
+  });
+  return [...out].sort();
+}
+
+/** Problems of one inject rule's own fields (not its host's class). */
+export function injectRuleProblems(rule: InjectRule, index: number): Refusal[] {
+  const out: Refusal[] = [];
+  const at = `inject[${index}]`;
+  const bad = (what: string) => out.push({ rule: R.badInjectRule, message: `${at}: ${what}` });
+  const hp = hostProblem(normaliseHost(rule.host));
+  if (hp) out.push({ rule: R.badHost, message: `${at}.host is ${hp}` });
+  if (!Array.isArray(rule.methods) || rule.methods.length === 0) bad('no method');
+  else if (!rule.methods.every((m) => (INJECT_METHODS as readonly string[]).includes(m))) bad('an unknown method');
+  if (
+    typeof rule.pathPrefix !== 'string' ||
+    !PATH_PREFIX.test(rule.pathPrefix) ||
+    rule.pathPrefix.split('/').some((s) => s === '.' || s === '..')
+  )
+    bad('pathPrefix is not a plain path');
+  if (typeof rule.header !== 'string' || !HEADER.test(rule.header) || RESERVED_HEADERS.has(rule.header))
+    bad('header is not a writable lowercase header name');
+  if (typeof rule.secretRef !== 'string' || !SECRET_REF.test(rule.secretRef)) bad('secretRef is not a plain name');
+  return out;
+}
+
+/**
+ * The run's egress plan, or every reason it cannot have one.
+ *
+ * - `none`: the sandbox reaches nothing; `allowHosts` and the mirrors are dropped (narrowing).
+ * - `package-mirrors`: the deployment's mirrors (read-only, TLS ended) and `allowHosts` (tunnels).
+ * - `open`: the same, plus any public host on 443 (the gate of security 4 runs before this).
+ * - A host that is both a mirror and in `allowHosts` is a mirror: the narrower class wins.
+ * - A seat pass-through host (model, login) in the sandbox's lists is refused (decision 47, inv-51).
+ * - Inject rules are refused while `INJECTION_MODE` is `'off'` (inv-54); their host must be in
+ *   `allowHosts` and not a mirror (identity 5), and such a host leaves `tunnels`.
+ */
+export function buildEgressPlan(input: EgressPlanInput): EgressPlan | Refusal[] {
+  const refusals: Refusal[] = [];
+  if (typeof input.runId !== 'string' || !RUN_ID.test(input.runId))
+    refusals.push({ rule: R.badRunId, message: 'runId is not [A-Za-z0-9-]{1,64}' });
+
+  const allow = hostList('allowHosts', input.allowHosts, refusals);
+  const mirrorsIn = hostList('mirrors', input.mirrors, refusals);
+  const seatHosts = input.seat ? hostList('seat.passThroughHosts', input.seat.passThroughHosts, refusals) : null;
+
+  const reachable = input.egress === 'none' ? [] : [...new Set([...allow, ...mirrorsIn])];
+  for (const h of seatHosts ?? []) {
+    if (reachable.includes(h))
+      refusals.push({ rule: R.seatHostInSandbox, message: 'a seat pass-through host is also listed for the sandbox' });
+  }
+
+  const inject: InjectRule[] = [];
+  input.inject.forEach((rule, i) => {
+    const own = injectRuleProblems(rule, i);
+    refusals.push(...own);
+    if (own.length > 0) return;
+    const host = normaliseHost(rule.host);
+    if (input.egress === 'none' || !allow.includes(host) || mirrorsIn.includes(host) || seatHosts?.includes(host)) {
+      refusals.push({ rule: R.injectHostNotAllowed, message: `inject[${i}].host is not an allowHosts entry` });
+      return;
+    }
+    inject.push({ ...rule, host, methods: [...new Set(rule.methods)].sort() });
+  });
+  if (INJECTION_MODE === 'off' && input.inject.length > 0)
+    refusals.push({ rule: R.injectionOff, message: 'credential injection is off until spike ID-1 passes' });
+
+  if (refusals.length > 0) return refusals;
+
+  const mirrors = input.egress === 'none' ? [] : mirrorsIn;
+  const injectHosts = new Set(inject.map((r) => r.host));
+  const tunnels = input.egress === 'none' ? [] : allow.filter((h) => !mirrors.includes(h) && !injectHosts.has(h));
+  return {
+    runId: input.runId,
+    sandbox: { mirrors, tunnels, open: input.egress === 'open', inject },
+    seat: seatHosts ? { passThrough: seatHosts } : null,
+  };
+}
+
+/** Narrowing helper for callers: a plan or refusals. */
+export function isEgressPlan(x: EgressPlan | Refusal[]): x is EgressPlan {
+  return !Array.isArray(x);
+}
+
+/**
+ * Problems of a plan that did not come from `buildEgressPlan` (the renderer and the reference proxy
+ * check what they are given). Unlike `buildEgressPlan` it accepts inject rules: they are built and
+ * tested even though no wiring path can produce them in v0.6.
+ */
+export function planProblems(plan: EgressPlan): string[] {
+  const out: string[] = [];
+  if (!RUN_ID.test(plan.runId)) out.push('runId');
+  const lists: [string, string[]][] = [
+    ['sandbox.mirrors', plan.sandbox.mirrors],
+    ['sandbox.tunnels', plan.sandbox.tunnels],
+    ['seat.passThrough', plan.seat?.passThrough ?? []],
+  ];
+  for (const [name, list] of lists) {
+    list.forEach((h, i) => {
+      if (h !== normaliseHost(h) || hostProblem(h)) out.push(`${name}[${i}]`);
+    });
+    if (new Set(list).size !== list.length) out.push(`${name} has duplicates`);
+  }
+  plan.sandbox.inject.forEach((r, i) => {
+    if (injectRuleProblems(r, i).length > 0 || r.host !== normaliseHost(r.host)) out.push(`sandbox.inject[${i}]`);
+  });
+  const injectHosts = new Set(plan.sandbox.inject.map((r) => r.host));
+  const sandboxHosts = [...plan.sandbox.mirrors, ...plan.sandbox.tunnels, ...injectHosts];
+  if (new Set(sandboxHosts).size !== plan.sandbox.mirrors.length + plan.sandbox.tunnels.length + injectHosts.size)
+    out.push('a sandbox host is in two classes');
+  for (const h of plan.seat?.passThrough ?? []) if (sandboxHosts.includes(h)) out.push('a seat host is in the sandbox');
+  return out;
+}
