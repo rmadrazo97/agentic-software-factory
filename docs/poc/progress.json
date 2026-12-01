@@ -56,55 +56,55 @@
       "id": "V4-0",
       "name": "Contracts",
       "wave": "A",
-      "status": "in-progress"
+      "status": "done"
     },
     {
       "id": "V4-1",
       "name": "Store",
       "wave": "B",
-      "status": "todo"
+      "status": "in-progress"
     },
     {
       "id": "V4-2",
       "name": "OTLP adapter",
       "wave": "B",
-      "status": "todo"
+      "status": "in-progress"
     },
     {
       "id": "V4-3",
       "name": "Explain",
       "wave": "B",
-      "status": "todo"
+      "status": "in-progress"
     },
     {
       "id": "V4-4",
       "name": "CLI",
       "wave": "B",
-      "status": "todo"
+      "status": "in-progress"
     },
     {
       "id": "V4-5",
       "name": "MCP and Slack",
       "wave": "B",
-      "status": "todo"
+      "status": "in-progress"
     },
     {
       "id": "V4-6",
       "name": "Export",
       "wave": "B",
-      "status": "todo"
+      "status": "in-progress"
     },
     {
       "id": "V4-7",
       "name": "Digest",
       "wave": "B",
-      "status": "todo"
+      "status": "in-progress"
     },
     {
       "id": "V4-8",
       "name": "Retention",
       "wave": "B",
-      "status": "todo"
+      "status": "in-progress"
     },
     {
       "id": "V4-9",
