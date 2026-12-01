@@ -8,6 +8,7 @@ import {
   type ActionOutput,
   assertDoorHolds,
   type DoorKind,
+  type InvokeCaller,
   type VerifiedUser,
 } from '@asf/api';
 
@@ -89,6 +90,8 @@ export interface InvokerCall {
   name: ActionName;
   input: unknown;
   door: DoorKind;
+  /** Only when the door set it (`/session`, the takeover marker's reader). */
+  sessionUserId?: number;
 }
 
 /**
@@ -99,8 +102,13 @@ export class StubInvoker implements ActionInvoker {
   readonly calls: InvokerCall[] = [];
   readonly answers: { [N in ActionName]?: (input: ActionInput<N>) => ActionOutput<N> | Promise<ActionOutput<N>> } = {};
 
-  async call<N extends ActionName>(n: N, input: ActionInput<N>, caller: { door: DoorKind }): Promise<ActionOutput<N>> {
-    this.calls.push({ name: n, input, door: caller.door });
+  async call<N extends ActionName>(n: N, input: ActionInput<N>, caller: InvokeCaller): Promise<ActionOutput<N>> {
+    this.calls.push({
+      name: n,
+      input,
+      door: caller.door,
+      ...(caller.sessionUserId !== undefined ? { sessionUserId: caller.sessionUserId } : {}),
+    });
     assertDoorHolds(caller.door, n);
     const answer = this.answers[n] as ((i: ActionInput<N>) => ActionOutput<N> | Promise<ActionOutput<N>>) | undefined;
     if (!answer) throw new Error(`no stub answer for ${n}`);

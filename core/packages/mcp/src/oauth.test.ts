@@ -626,4 +626,68 @@ describe('/session: the launcher’s session gets read-only tools only', () => {
       expect(invoker.names()).toEqual(['getStepInput']);
     });
   });
+
+  it('a /session call carries the verified owner ID (the takeover marker’s reader); /mcp never does', async () => {
+    await withDoor(async (d) => {
+      expect((await readStepInput({ url: d.url.replace(/\/mcp$/, '/session'), token: ownerToken, key: 'ASF-1' })).ok).toBe(
+        true,
+      );
+      expect((await readStepInput({ url: d.url, token: ownerToken, key: 'ASF-1' })).ok).toBe(true);
+      expect(invoker.calls.map((c) => c.sessionUserId)).toEqual([OWNER.id, undefined]);
+    });
+  });
+});
+
+describe('door.auth (request V3-5): the door reports each bearer check, never the token', () => {
+  it('ok for the owner; each refusal by its outcome; nothing for a run token', async () => {
+    const seen: string[] = [];
+    await withDoor(
+      async (d) => {
+        const session = d.url.replace(/\/mcp$/, '/session');
+        const expectOnly = async (f: () => Promise<unknown>, outcome: string) => {
+          seen.length = 0;
+          await f();
+          expect(new Set(seen), outcome).toEqual(new Set([outcome]));
+        };
+        await expectOnly(() => readStepInput({ url: session, token: ownerToken, key: 'ASF-1' }), 'ok');
+        await expectOnly(() => callDoorTool({ url: d.url, token: null, name: 'status', args: {} }), 'no-token');
+        await expectOnly(
+          () => callDoorTool({ url: d.url, token: `gho_${'x'.repeat(36)}`, name: 'status', args: {} }),
+          'bad-token',
+        );
+        await expectOnly(
+          () => callDoorTool({ url: d.url, token: `asfs.ASF-1.1893456000.${'A'.repeat(43)}`, name: 'status', args: {} }),
+          'session-token-retired',
+        );
+        await expectOnly(
+          () =>
+            rawPost(d.url, {
+              'content-type': 'application/json',
+              accept: 'application/json, text/event-stream',
+              authorization: `Bearer ${ownerToken}`,
+              origin: 'http://127.0.0.1:1234',
+            }),
+          'bad-origin',
+        );
+        seen.length = 0;
+        await readStepInput({ url: d.url, token: generateRunToken() });
+        expect(seen).toEqual([]);
+        expect(JSON.stringify(seen)).not.toContain(ownerToken);
+      },
+      { onAuth: (o) => seen.push(o) },
+    );
+  });
+
+  it('a throwing hook never changes the answer', async () => {
+    await withDoor(
+      async (d) => {
+        expect((await readStepInput({ url: d.url, token: ownerToken, key: 'ASF-1' })).ok).toBe(true);
+      },
+      {
+        onAuth: () => {
+          throw new Error('logger down');
+        },
+      },
+    );
+  });
 });
