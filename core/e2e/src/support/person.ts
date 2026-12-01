@@ -77,7 +77,12 @@ export class Person {
   /** git in the clone (or in `cwd`); trimmed stdout, or null when git exits non-zero. */
   git(args: string[], cwd = this.clone): string | null {
     try {
-      return execFileSync('git', args, { cwd, env: { ...process.env, ...this.env }, encoding: 'utf8' }).trim();
+      return execFileSync('git', args, {
+        cwd,
+        env: { ...process.env, ...this.env },
+        encoding: 'utf8',
+        stdio: ['ignore', 'pipe', 'ignore'],
+      }).trim();
     } catch {
       return null;
     }
