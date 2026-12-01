@@ -9,6 +9,8 @@ export {
   ServiceConfigError,
 } from './config.js';
 export * from './context.js';
+// Decision 80: the sandbox start gate (the e2e suite checks local mode's branch is in it).
+export { type SandboxGateResult, sandboxStartGate } from './gates/sandbox.js';
 export { createHealth, type HealthDeps, type HealthProbe, type Healthz } from './health.js';
 export { MAX_BODY_BYTES } from './http.js';
 export {
@@ -21,6 +23,15 @@ export {
   type ServicePartsFactory,
   SWEEP_EVERY_MS,
 } from './loop.js';
+// Decision 80: `deploy.mode: local` (its start checks and its egress plan).
+export {
+  isLocalMode,
+  LOCAL_MODE_RULES,
+  type LocalModeProblem,
+  localEgressPlan,
+  localModeAppProblems,
+  localModeStartProblems,
+} from './local-mode.js';
 export { jsonLogger, main, ServiceStartError, type StartOptions, startService } from './main.js';
 // v0.4: the adapter choice by the `OTEL_*` variables (the e2e suite builds its exporter with it).
 // v0.6: candidate A's parts over a microVM (the e2e suite wires the shipped seat box with it), and
@@ -31,6 +42,8 @@ export {
   type BudgetWiring,
   budgetFor,
   DeployWiringError,
+  // Decision 80: local mode's parts over a VM sandbox (the e2e suite wires the shipped ones).
+  localModeParts,
   type ModelRouteWiring,
   modelRouteProblem,
   modelRoutesFor,

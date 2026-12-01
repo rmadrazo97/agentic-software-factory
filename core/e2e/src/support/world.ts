@@ -28,6 +28,7 @@ import {
   BUDGET_SWEEP_EVERY_MS,
   budgetFor,
   type Healthz,
+  localModeParts,
   modelRoutesFor,
   parseServiceConfig,
   type RunningService,
@@ -259,6 +260,11 @@ export interface WorldOptions extends FactoryOptions {
   /** v0.8: more `deploy` fields (e.g. `dump`, `pages`, `organisation`), beside the route's. */
   deployExtra?: Record<string, unknown>;
   /**
+   * Decision 80: `deploy.mode: local` on the seat route: the shipped `localModeParts` over the
+   * scripted VM (it delivers what the Lima VM does: `poc-vm`, open egress), no E2B, Envoy or seat box.
+   */
+  local?: boolean;
+  /**
    * v0.8 (correctness review 1, R8 §1): the account that holds the app/control repo and the tracker
    * repo (default the owner's login), e.g. a client organisation named in `deployExtra.organisation`.
    */
@@ -294,8 +300,8 @@ export class World {
   readonly forge = new FakeForge({ owner: { ...OWNER } });
   /** v0.8: the tracker (used unless the world has `tracker: false`). */
   readonly tracker = new FakeTracker({ keyPrefix: 'GH' });
-  readonly fakeSandbox = new FakeSandbox();
-  sandbox = new ScriptedSandbox(this.fakeSandbox);
+  readonly fakeSandbox: FakeSandbox;
+  sandbox: ScriptedSandbox;
   readonly harness: FakeHarness;
   /** v0.6: one reference proxy for every start (a restarted service finds the orphans it left, bh). */
   proxy!: NodeProxy;
@@ -337,6 +343,9 @@ export class World {
     readonly db: Database,
     private readonly opts: WorldOptions,
   ) {
+    // Decision 80: in local mode the VM fake delivers what the Lima VM does (`poc-vm`, open egress).
+    this.fakeSandbox = new FakeSandbox(opts.local ? { delivers: { isolation: 'poc-vm', egress: 'open' } } : {});
+    this.sandbox = new ScriptedSandbox(this.fakeSandbox);
     this.harness = new FakeHarness({ version: PIN, ...(opts.harnessHome ? { home: opts.harnessHome } : {}) });
     this.route = opts.route ?? E2E_ROUTE;
     const account = opts.repoOwner ?? OWNER.login;
@@ -512,7 +521,14 @@ export class World {
       proxy: this.proxy,
     };
     let adapters: ServiceAdapters;
-    if (this.keyRoute) {
+    if (this.opts.local) {
+      // Decision 80: the shipped local parts (open-local proxy, the in-VM seat host, the four tools).
+      const local = localModeParts({ vm: this.sandbox });
+      const host = local.harnessHosts['seat-box'];
+      if (!host) throw new Error('local mode wired no seat-box host');
+      this.seatHost = host;
+      adapters = { ...common, ...local, routes: { seat: fakeSeatRoute } };
+    } else if (this.keyRoute) {
       // v0.7: the shipped route map and budget over this deployment; the harness in the raw microVM
       // (no seat box, inv-64), the step's `sandbox` host colocated there.
       this.seatHost = new ColocatedSandboxHost(this.sandbox, this.harness.binPath);
@@ -562,6 +578,8 @@ export class World {
   async deploy() {
     const tracker = { ...TRACKER_DEPLOY, repo: this.trackerRepo };
     const v08 = { ...(this.opts.tracker !== false ? { tracker } : {}), ...this.opts.deployExtra };
+    // Decision 80: the smallest local block (mode, no client work, the owner's tracker) and the extras.
+    if (this.opts.local) return { mode: 'local', clientWork: false, ...v08 };
     const key = this.keyRoute;
     if (!key) return { ...E2E_DEPLOY, ...v08 };
     const routeDeploy = keyRouteDeploy({
