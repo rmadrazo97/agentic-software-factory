@@ -38,7 +38,7 @@ describe.skipIf(!hasDatabase || !CURL)('(bc) denied egress is refused, counted a
   it('(bc) an unlisted host, the metadata address and the service port: three 403s, the change merges', async () => {
     // The harness in the real seat runner: a tool call ends every process of the microVM, so the
     // harness cannot share it (candidate A's point: it never does).
-    w = await World.create('bc', { seatRunner: true });
+    w = await World.create('bc', { route: 'seat', seatRunner: true });
     dir = await mkdtemp(join(tmpdir(), 'asf-e2e-bc-'));
     const answersFile = join(dir, 'answers.jsonl');
     const servicePort = new URL(w.svc.apiUrl).port;

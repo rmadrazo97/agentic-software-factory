@@ -442,7 +442,11 @@ export class World {
   /** Starts a service on this world's database (a restart when one ran before). */
   async start(o: StartOverrides = {}): Promise<RunningService> {
     if (o.sandbox) this.sandbox = o.sandbox;
-    if (o.freshPorts) this.ports = { api: await freePort() };
+    if (o.freshPorts) {
+      this.ports = { api: await freePort() };
+      // A crashed process may still hold the door's port; the proxy's door rule follows the new one.
+      if (this.keyRoute) this.mcpPort = await freePort();
+    }
     // v0.4 §3.1 step 9: the adapter by environment, exactly as `main` chooses it.
     const otlp = telemetryFromEnv(o.otelEnv ?? this.opts.otelEnv ?? {}, { environment: 'local' });
     this.telemetry = otlp.telemetry;

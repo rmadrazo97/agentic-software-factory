@@ -4,7 +4,8 @@
 // boundary group is skipped (FakeSandbox cannot close the network), never passed. No real
 // network: the contract names resolve through a table and their addresses dial local upstreams.
 // v0.7 (V7-4): the model group runs on both (`model: true`); the model host resolves to the HTTP
-// upstream, which answers `POST /v1/messages` as a Messages API.
+// upstream, which answers `POST /v1/messages` as a Messages API. The MCP group (`mcp: true`): the
+// door forwards to the HTTP upstream on loopback.
 
 import net from 'node:net';
 import { type ContractUpstreams, egressContract, PROXY_CONTRACT_NAMES, proxyContract } from '@asf/seams/contract';
@@ -35,6 +36,8 @@ function options(up: ContractUpstreams): NodeProxyOptions {
     // An address the table does not map dials a closed port, so it fails loudly.
     dial: (address) => net.connect({ host: '127.0.0.1', port: ports[address] ?? 1 }),
     upstreamTls: false,
+    // v0.7 (inv-69): the MCP door forwards to the HTTP upstream (the plan's door port is its port).
+    mcpUpstream: { address: '127.0.0.1' },
   };
 }
 
@@ -44,6 +47,7 @@ proxyContract('NodeProxy', async (up) => {
     proxy,
     readVia: 'absolute-form',
     model: true,
+    mcp: true,
     crash: async (h) => proxy.crash(h),
     cleanup: async () => {
       for (const h of await proxy.list()) await proxy.stop(h);
@@ -59,6 +63,7 @@ proxyContract('NodeProxy (ended TLS, per-run CA)', async (up) => {
     proxy,
     readVia: 'ended-tls',
     model: true,
+    mcp: true,
     crash: async (h) => proxy.crash(h),
     cleanup: async () => {
       for (const h of await proxy.list()) await proxy.stop(h);

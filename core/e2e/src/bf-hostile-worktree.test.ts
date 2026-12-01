@@ -65,7 +65,7 @@ describe.skipIf(!hasDatabase || !existsSync('/bin/bash'))('(bf) a hostile worktr
     await writeFile(join(seatHome, '.claude.json'), `{"oauthAccount":"${CANARY}"}\n`, { mode: 0o600 });
     const answersFile = join(dir, 'answers.jsonl');
 
-    w = await World.create('bf', { seatRunner: true, harnessHome: seatHome, files: HOSTILE_FILES });
+    w = await World.create('bf', { route: 'seat', seatRunner: true, harnessHome: seatHome, files: HOSTILE_FILES });
     w.script('hostile', {}, undefined, undefined, { calls: HOSTILE_CALLS, answersFile });
     const { key, runId } = await w.accepted();
     await w.tick();

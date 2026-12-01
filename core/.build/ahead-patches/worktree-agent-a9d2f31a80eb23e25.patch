@@ -1,0 +1,3070 @@
+From e0e33c34d1b4d73cd4552321f4019cd0d2f1d751 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Tue, 1 Dec 2026 12:51:27 +0000
+Subject: [PATCH] v1.x ahead: multi-app (MAP)
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01XFDgWAx11SfQwBccSAMnQs
+---
+ core/.build/notes/ahead-v1x-map.md            |  40 ++
+ core/.build/requests/ahead-v1x-map.md         | 215 +++++++++
+ core/packages/multi-app/package.json          |  35 ++
+ core/packages/multi-app/src/apps.test.ts      | 131 ++++++
+ core/packages/multi-app/src/apps.ts           | 122 +++++
+ core/packages/multi-app/src/check.test.ts     | 153 +++++++
+ core/packages/multi-app/src/check.ts          |  78 ++++
+ core/packages/multi-app/src/cross-app.test.ts | 425 ++++++++++++++++++
+ core/packages/multi-app/src/cross-app.ts      | 287 ++++++++++++
+ core/packages/multi-app/src/index.ts          |   9 +
+ core/packages/multi-app/src/mounts.test.ts    | 172 +++++++
+ core/packages/multi-app/src/mounts.ts         | 129 ++++++
+ .../multi-app/src/proposed-contract.ts        | 210 +++++++++
+ core/packages/multi-app/src/readers.test.ts   | 166 +++++++
+ core/packages/multi-app/src/readers.ts        |  96 ++++
+ core/packages/multi-app/src/scope.ts          |  48 ++
+ core/packages/multi-app/src/subset.ts         | 128 ++++++
+ .../multi-app/src/testing/fixtures.ts         | 137 ++++++
+ core/packages/multi-app/src/tier.test.ts      | 174 +++++++
+ core/packages/multi-app/src/tier.ts           |  89 ++++
+ core/packages/multi-app/tsconfig.json         |  14 +
+ core/pnpm-lock.yaml                           |  19 +
+ 22 files changed, 2877 insertions(+)
+ create mode 100644 core/.build/notes/ahead-v1x-map.md
+ create mode 100644 core/.build/requests/ahead-v1x-map.md
+ create mode 100644 core/packages/multi-app/package.json
+ create mode 100644 core/packages/multi-app/src/apps.test.ts
+ create mode 100644 core/packages/multi-app/src/apps.ts
+ create mode 100644 core/packages/multi-app/src/check.test.ts
+ create mode 100644 core/packages/multi-app/src/check.ts
+ create mode 100644 core/packages/multi-app/src/cross-app.test.ts
+ create mode 100644 core/packages/multi-app/src/cross-app.ts
+ create mode 100644 core/packages/multi-app/src/index.ts
+ create mode 100644 core/packages/multi-app/src/mounts.test.ts
+ create mode 100644 core/packages/multi-app/src/mounts.ts
+ create mode 100644 core/packages/multi-app/src/proposed-contract.ts
+ create mode 100644 core/packages/multi-app/src/readers.test.ts
+ create mode 100644 core/packages/multi-app/src/readers.ts
+ create mode 100644 core/packages/multi-app/src/scope.ts
+ create mode 100644 core/packages/multi-app/src/subset.ts
+ create mode 100644 core/packages/multi-app/src/testing/fixtures.ts
+ create mode 100644 core/packages/multi-app/src/tier.test.ts
+ create mode 100644 core/packages/multi-app/src/tier.ts
+ create mode 100644 core/packages/multi-app/tsconfig.json
+
+diff --git a/core/.build/notes/ahead-v1x-map.md b/core/.build/notes/ahead-v1x-map.md
+new file mode 100644
+index 0000000..dbf96c4
+--- /dev/null
++++ b/core/.build/notes/ahead-v1x-map.md
+@@ -0,0 +1,40 @@
++# Build-ahead v1x-map: `@asf/multi-app` (plan-v1.x §4 MAP, with §3 rules and inv-X-1 to X-4)
++
++State: `tsc -b packages/multi-app` passes; 168 tests green (6 files); Biome clean; dependency-cruiser clean. Imports `@asf/api` and zod only; no new third-party dependency (lockfile gains the importer only). Contract changes: `core/.build/requests/ahead-v1x-map.md`. Root `tsconfig.json` reference not added (coordinator's file; request §0).
++
++## What is in the package
++- `proposed-contract.ts`: `MapConfig` (EffectiveConfig with `apps.<n>.{path, environment}` and `policy.apps.<n>.readers`), step folder `readers/`, reader caps, start/publish checks, phases, leg states, flags, `CrossAppPlanSchema`, `CrossAppLeg`, three log events, `ItemFactsV1x.crossApp`, `ReleaseMarkAction`, the tier function's shape.
++- `apps.ts`: app roots, `ownership` (deepest root wins; shared root files are nobody's; two apps on one root are ambiguous → nobody's), root and environment shape checks, duplicate-root layout check.
++- `readers.ts`: `readableApps` (MAP-1), `intersectReaders` / `combineReadersFloor` (`"*"`-aware floor), `readersWidening` (MAP-2 check of record).
++- `mounts.ts`: `planMounts`, `ownCheckoutIncludes`, `readerEntryPath`.
++- `scope.ts`: `outsideAppHits` (publish check `outside-app`), `filesOfApp`.
++- `tier.ts`: `chooseAppTier` over the service's own `chooseTier` (injected), `stricter`, `autoMergeCoversApps`.
++- `cross-app.ts`: `checkCrossAppPlan`, `legStillValid`, `legsToStart`, `crossAppStatus`, `nextItemState`, `trackerActions`, `releaseMarkAction`, `crossAppComment`.
++- `subset.ts`: the three subset rows and their narrowings in spec's shape; `appRootKey`.
++- `check.ts`: `multiAppOn`, `checkMultiApp`, `formatMapProblem` (inv-X-4).
++- `testing/fixtures.ts`: the multi-app example as a `MapConfig`, a recording stand-in for `chooseTier`, leg builder.
++
++## Choices (ours, one line each)
++- Own checkout = the run's repo less other apps' subtrees that do not grant the read; files under no app root (root manifest, lockfile) are readable by every app of the repo but writable by none (`outside-app`). To change them, the client declares the repo root as an app and names it in the item.
++- A same-repo reader stays in place in the checkout (read, never written: `outside-app`); a reader in another repo is `readers/<app>/` beside `worktree/`, at its protected head, read-only.
++- A reader mount drops `dataBoundaries.deny` (repo paths), harness configs, `CLAUDE.md`, `CLAUDE.local.md`, `AGENTS.override.md`, nested `.git`, and deeper apps' subtrees; keeps `AGENTS.md` and `context/`.
++- Reader cap 8 mounts per run, 400 MiB in total; over it fails start (`reader-unavailable`) and start-up (`readers-over-cap`).
++- A multi-app leg reads the union of what its apps may read: all its apps share the one repo the pull request lands in.
++- Tier: the service's `chooseTier` once per run app with app-relative files, most reviewed wins; repo-path never-auto-merge/always-human hits and any file outside the run apps add full review. One root app per repo → input passed through untouched.
++- `autoMerge.apps` stays report-only; a leg is covered only if every one of its apps is listed.
++- A cross-app plan lives in the brief (`crossApp`), so the accepted brief hash covers which apps are written. One leg = one repo × one phase; contract needs expand on the same repo; ≥ 2 legs, ≤ 6; every app must allow the item's trigger; the item's own app must be in a leg.
++- Phase gate: a later phase's legs start only when every earlier leg is merged. Merge order is still not enforced (onboarding §9); this only keeps a contract pull request from existing before its consumers moved.
++- Stalled: a closed or refused leg starts nothing more; merged legs stay (DB trigger proposed); the item is flagged, never failed or cancelled by the service.
++- Item state from legs: all planned → `queued`; any running → `running`; all merged → `merged` (+ `complete-me`); else `in_review`. A move the store would refuse is skipped.
++- Tracker: `setCrossApp` at plan, `setMerged` at the last merge, no `complete` member at all. Release step: cross-app key → comment while open or merged, never complete.
++- The linking comment is a fixed ASCII template from validated service values (key, repo, app names, numbers, fixed words); it never puts a closing keyword before a reference.
++- `runs_one_live_per_item` becomes per leg (`runs.cross_app_leg`), so legs run side by side; an ordinary item keeps the old index (coalesce 0).
++- Existing guardrails already refuse unknown app names in `areas[].apps` and `autoMerge.apps` and duplicate repo+path; MAP adds the readers names and a trailing-slash-proof root key.
++
++## Not done / open
++- No service code, spec edits, migration or pack text: all in the request (§1–§10), per the brief's rule 1.
++- `core:plan` skill does not exist in `packs/core` yet; the request carries the `references/cross-app.md` text. Who writes `crossApp` (triage, or a `spec` step's changed version) is the MAP agent's call at wave 2; both reach `accept`.
++- `environment` booting is the sandbox adapter's: the request adds `SandboxSpec.environment` and an `environment-unsupported` refusal; no adapter boots a devcontainer today, so on any current adapter a set `environment` fails closed.
++- Comment dedupe across leg-state changes at the same head needs a stamp extension or whole-body dedupe (request §9).
++- A private reader mounted into a public app's run can end up quoted in a public pull request; the design leaves this to the human who merges `readers`. Worth one line on the onboarding sheet.
++- No live proof needed beyond ring 0: everything is pure; E-MAP-a in `e2e/` needs the wave-2 service wiring and two `FakeForge` repos.
+diff --git a/core/.build/requests/ahead-v1x-map.md b/core/.build/requests/ahead-v1x-map.md
+new file mode 100644
+index 0000000..32ab509
+--- /dev/null
++++ b/core/.build/requests/ahead-v1x-map.md
+@@ -0,0 +1,215 @@
++# Request ahead-v1x-map: contract deltas for MAP (multi-app fields and cross-app items)
++
++From: build-ahead agent `v1x-map`. Package: `core/packages/multi-app` (`@asf/multi-app`, imports `@asf/api` and zod only). It implements plan-v1.x §4 "MAP" as pure functions against `src/proposed-contract.ts`. Apply at v1.x wave 2's contracts pull request (plan-v1.x §5: the contracts agent owns api, seams, `subset-table.ts`, `context.ts`, migrations, root manifests). Once the shapes below land, `proposed-contract.ts` becomes re-exports and nothing else in the package changes.
++
++Choices of ours are marked *(ours)*, each with its reason. Everything else is onboarding §5 and §6, decision 21, signals "Multi-app", and the spec's "Policy.apps … mounts only the run's own apps plus the apps that list them as readers".
++
++## 0. Where the package goes (coordinator)
++
++- Root `core/tsconfig.json`: add `{ "path": "./packages/multi-app" }`. Lockfile already carries the importer (no new third-party dependency).
++- Recommended: keep `@asf/multi-app` as a package. `spec` imports `subset.ts`/`apps.ts`/`readers.ts`, `service` imports the rest; it imports only `api`, so no cycle. It is not an adapter: it loads nothing and does nothing when the three fields are absent (inv-X-1 tests in `mounts.test.ts`, `tier.test.ts`, `check.test.ts`), so it needs no `ADAPTERS` entry and no dynamic import (X-2 is about optional adapters).
++- Alternative, if the owner wants the card's paths literally: `mounts.ts` → `service/src/mounts.ts`; `cross-app.ts` → `service/src/items/cross-app.ts`; `scope.ts`, `tier.ts`, `check.ts` → `service/src/multi-app/`; `subset.ts`, `apps.ts`, `readers.ts` → `spec/src/multi-app/` (service already imports spec). Tests move with them unchanged.
++
++## 1. `packages/spec/src/subset-table.ts`: refused → enforced (the switch)
++
++```diff
++-  { path: 'factory:spec.apps.*.path', class: 'refused', reason: 'v0.1 checks out whole repos (no monorepo subfolder)' },
++-  { path: 'factory:spec.apps.*.environment', class: 'refused', reason: 'v0.1 boots no app environment' },
+++  ...MAP_SUBSET_ROWS.filter((r) => r.path.startsWith('factory:')),   // path, environment
++@@
++-  { path: 'policy:spec.apps.*.readers', class: 'refused', reason: NO_CREDENTIALS },
+++  ...MAP_SUBSET_ROWS.filter((r) => r.path.startsWith('policy:')),    // readers
++   { path: 'policy:spec.apps.*.credentials', class: 'refused', reason: NO_CREDENTIALS },
++```
++`MAP_SUBSET_ROWS`, `appPathNarrow`, `appEnvironmentNarrow`, `readersNarrow` are in `multi-app/src/subset.ts`, typed structurally (`SubsetValueLike`, `NarrowingLike`) so they drop into `SubsetRow` unchanged. Narrowings: `path` is a plain relative folder outside `.git`/`.github`/`.factory`/`.claude` (`forbiddenClass`); `environment` is a `devcontainer.json` or `.devcontainer.json`; `readers` is `"*"` alone or `factory.yaml` app names, never the app itself. `NO_CREDENTIALS` keeps its text for `credentials` only (v0.8 moves that row).
++
++Unchanged on purpose: `areas[].apps` (enforced since v0.1); `mergeTiers.autoMerge.apps` (stays `report-only`, inv-43; v0.8 call 9). guardrails already refuses an unknown app name in both.
++
++## 2. `packages/spec/src/guardrails.ts`
++
++```diff
++   const unknown = (p, path, app) => { ... };          // existing
++   for (const p of inForce) {
++     const spec = (p.parsed.value as Policy).spec;
++     for (const app of Object.keys(spec.apps ?? {})) unknown(p, ['spec', 'apps', app], app);
+++    for (const [app, gate] of Object.entries(spec.apps ?? {})) {
+++      (gate.readers ?? []).forEach((r, j) => { if (r !== '*') unknown(p, ['spec', 'apps', app, 'readers', j], r); });
+++    }
++@@  duplicate check
++-    const key = `${app.repo.toLowerCase().replace(/\.git$/, '').replace(/\/$/, '')}\u0000${app.path ?? ''}`;
+++    const key = appRootKey(app.repo, app.path);         // `apps/web` and `apps/web/` are one root
++```
++And one new problem, after the combine (resolve layer): `guardrail.readers-widened` for every entry of `readersWidening(localCombined.apps, combined.apps)` ("app X grants readers Y that no local policy grants"). With §3 below it is empty by construction; it is the MAP-2 check of record.
++
++## 3. `packages/spec/src/combine/table.ts`: `"*"`-aware intersect for readers
++
++```diff
++ function appGate(a, b, mode) {
++-  const grant = (k: 'readers' | 'credentials') =>
++-    mode === 'floor' && a?.[k] === undefined ? undefined : intersect(a?.[k], b?.[k]);
+++  const grant = (k: 'readers' | 'credentials') =>
+++    mode === 'floor' && a?.[k] === undefined ? undefined
+++    : k === 'readers' ? intersectReaders(a?.readers, b?.readers)      // "*" ∩ X = X
+++    : intersect(a?.[k], b?.[k]);
++```
++Why: a literal intersect makes a pack's `["web"]` against a local `["*"]` into `[]` (safe, but it drops a legal narrowing) and two locals `["*"]` and `["web"]` into `[]`. `combineReadersFloor` and `intersectReaders` (`readers.ts`) are table-tested and property-tested never to widen (MAP-2).
++
++## 4. `packages/spec/src/effective.ts` and `packages/api/src/config.ts`
++
++```diff
++ export interface EffectivePolicy {
++-  apps: Record<string, { triggers: string[] }>;
+++  /** v1.x MAP: `readers` after the combine; absent: none (a pack alone can never set it, MAP-2). */
+++  apps: Record<string, { triggers: string[]; readers?: string[] }>;
++@@
++ export interface EffectiveConfig {
++-  apps: Record<string, { repo: Repo; triggers?: string[] }>;
+++  /** v1.x MAP: `path` (no trailing `/`) and `environment`; absent or null: the repo root, none. */
+++  apps: Record<string, { repo: Repo; triggers?: string[]; path?: string | null; environment?: string | null }>;
++```
++`effective.ts` copies `Factory.apps.<n>.path` (trailing `/` dropped) and `.environment`, and `readers` from the combined Policy. Absent fields stay absent, so every v0.8 snapshot is byte-equal (inv-X-1).
++
++## 5. `packages/api/src/events.ts`
++
++```diff
++ export const START_CHECKS = [ ...,
+++  /** v1.x MAP: a reader app's protected head could not be read, or more than 8 reader mounts. */
+++  'reader-unavailable',
+++  /** v1.x MAP: `apps.<n>.environment` missing or denied at the app commit, or the adapter cannot boot it. */
+++  'environment-missing',
+++  /** v1.x MAP: a cross-app leg's stored plan no longer passes on the current config. */
+++  'cross-app-plan',
++ ] as const;
++ export const PUBLISH_CHECKS = [ ...,
+++  /** v1.x MAP: a changed path outside every one of the run's app roots (onboarding §6 "Write"). */
+++  'outside-app',
++ ] as const;
+++export const BRIEF_REFUSAL_CHECKS = [ ..., 'cross-app-plan' ];   // accept of a brief whose crossApp fails checkCrossAppPlan
++ export const LOG_EVENTS = { ...,
+++  'crossapp.planned': z.object({ legs: z.number().int().min(1).max(6) }).strict(),
+++  'crossapp.leg': z.object({ seq: z.number().int().min(1).max(6), phase: z.enum(CROSS_APP_PHASES), state: z.enum(LEG_STATES) }).strict(),
+++  'crossapp.flagged': z.object({ flag: z.enum(CROSS_APP_FLAGS) }).strict(),
++ };
++```
++The `run_log.event` code CHECK already admits these names. Reader refusals carry rule codes only (`over-cap`, `unknown-app`, `split-repo`), never a path.
++
++## 6. `packages/api/src/states.ts` and `steps.ts`
++
++```diff
+++export const CROSS_APP_PHASES = ['expand', 'migrate', 'contract'] as const;
+++export const LEG_STATES = ['planned', 'running', 'open', 'merged', 'closed', 'refused'] as const;   // (ours)
+++export const CROSS_APP_FLAGS = ['stalled', 'leg-refused', 'complete-me'] as const;
+++export const MAX_CROSS_APP_LEGS = 6;                                                              // (ours)
++@@ steps.ts
++ export const DraftBriefSchema = z.object({ ...,
+++  /** v1.x MAP: the cross-app plan (core:plan's reference). Checked by checkCrossAppPlan at accept. */
+++  crossApp: CrossAppPlanSchema.optional(),
++ }).strict();
++```
++`CrossAppPlanSchema` is in `proposed-contract.ts` verbatim (legs 1..6, apps 1..6 DNS labels, phase enum, strict). Because the plan is in the brief, `briefSha256` covers it: the person who accepts approves exactly which apps are written. Absent `crossApp`: today's single-app item, unchanged. `LEG_STATES` *(ours)*: the minimum the scheduler and the stalled rule need. `MAX_CROSS_APP_LEGS = 6` *(ours)*: expand and contract on a provider plus four consumers.
++
++## 7. `packages/seams`
++
++```diff
++ // layout.ts
++-export const STEP_DIRS = { worktree: 'worktree', harness: 'harness' } as const;
+++export const STEP_DIRS = { worktree: 'worktree', harness: 'harness', readers: 'readers' } as const;   // (ours)
+++export const READERS_DIR_FROM_CWD = '../readers';
+++export const READER_MOUNT_CAPS = { maxReaders: 8, maxTotalBytes: 400 * 1024 * 1024 } as const;      // (ours)
++ // types.ts
++-  putFiles(h: SandboxHandle, tar: Readable, destRel: string): Promise<void>;
+++  /** `readOnly` (v1.x MAP): the files and folders under destRel end not writable by the run user. */
+++  putFiles(h: SandboxHandle, tar: Readable, destRel: string, o?: { readOnly?: boolean }): Promise<void>;
+++  // SandboxSpec gains `environment?: string` (repo path of the devcontainer.json); an adapter that
+++  // cannot boot it throws SandboxRefused('environment-unsupported') → start check environment-missing.
++ // contract/sandbox.ts: one case: a readOnly put under `readers/x` cannot be written by exec, and
++ //   getFiles('worktree') never contains it.
++ // v0.8 Tracker (contract/tracker.ts, FakeTracker, tracker-github):
+++  ItemFacts.crossApp: boolean;                               // label `factory:cross-app` present (ours)
+++  setCrossApp(key: string): Promise<void>;                   // adds the label; idempotent; never removes
++   // still no complete(): the service never completes (inv-73); the trackerContract gains
++   // "setCrossApp then facts() reads crossApp: true".
++```
++`readers/` sits beside `worktree/`, never in it *(ours)*: nothing there can be published, and it is no parent of the harness's cwd, so no harness loads instructions from it. A reader mount also drops harness configs, `CLAUDE.md`, `CLAUDE.local.md`, `AGENTS.override.md` and nested `.git`, and `dataBoundaries.deny` (`readerEntryPath`); `AGENTS.md` and `context/` stay (onboarding §7: that is what the shared reader is for).
++
++## 8. Migration `store/migrations/<merge date>_map.sql` (the module's one migration)
++
++```sql
++-- Up Migration
++-- v1.x MAP: cross-app items. Empty until a brief with crossApp is accepted (inv-X-1).
++CREATE TABLE cross_app_legs (
++  work_item_id uuid NOT NULL REFERENCES work_items (id),
++  seq smallint NOT NULL CHECK (seq BETWEEN 1 AND 6),
++  phase text NOT NULL CHECK (phase IN ('expand', 'migrate', 'contract')),
++  apps text[] NOT NULL CHECK (cardinality(apps) BETWEEN 1 AND 6),
++  repo_owner text NOT NULL CHECK (repo_owner ~ '^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$'),
++  repo_name text NOT NULL CHECK (repo_name ~ '^[A-Za-z0-9._-]{1,100}$'),
++  state text NOT NULL DEFAULT 'planned'
++    CHECK (state IN ('planned', 'running', 'open', 'merged', 'closed', 'refused')),
++  run_id uuid NULL REFERENCES runs (id),
++  pr_number integer NULL CHECK (pr_number > 0),
++  created_at timestamptz NOT NULL DEFAULT now(),
++  updated_at timestamptz NOT NULL DEFAULT now(),
++  PRIMARY KEY (work_item_id, seq)
++);
++CREATE UNIQUE INDEX cross_app_legs_repo_phase
++  ON cross_app_legs (work_item_id, lower(repo_owner), lower(repo_name), phase);
++
++-- A merged leg stays merged (onboarding §6: "merged ones stay"; nothing is auto-reverted).
++CREATE FUNCTION cross_app_legs_merged_final() RETURNS trigger LANGUAGE plpgsql AS $$
++BEGIN
++  IF OLD.state = 'merged' AND NEW.state <> 'merged' THEN
++    RAISE EXCEPTION 'cross_app_legs: a merged leg is final';
++  END IF;
++  RETURN NEW;
++END $$;
++CREATE TRIGGER cross_app_legs_merged_final BEFORE UPDATE ON cross_app_legs
++  FOR EACH ROW EXECUTE FUNCTION cross_app_legs_merged_final();
++REVOKE ALL ON FUNCTION cross_app_legs_merged_final() FROM PUBLIC;
++GRANT SELECT, INSERT, UPDATE ON cross_app_legs TO asf_service;   -- no DELETE
++
++-- One live run per leg instead of per item: a cross-app item runs its legs side by side.
++ALTER TABLE runs ADD COLUMN cross_app_leg smallint NULL CHECK (cross_app_leg BETWEEN 1 AND 6);
++DROP INDEX runs_one_live_per_item;
++CREATE UNIQUE INDEX runs_one_live_per_item ON runs (work_item_id, coalesce(cross_app_leg, 0))
++  WHERE state IN ('queued', 'running', 'waiting');
++```
++Store port (`api/store.ts`): `insertLegs(itemId, legs, actor)` (writes `crossapp.planned`), `moveLeg(itemId, seq, {state, runId?, prNumber?}, actor)` (writes `crossapp.leg` in the same transaction), `legs(itemId)`. `Run` gains `crossAppLeg: number | null`. For an ordinary item `cross_app_leg` is NULL and the index is the old one (coalesce 0).
++
++## 9. Service wiring (wave 2's MAP agent and wiring agent)
++
++| Where | Call |
++|---|---|
++| start-up (`main.ts`) | `checkMultiApp(config, localApps)`; any problem refuses start with `formatMapProblem` lines (`MAP: <code> (app <name>)`), inv-X-4 |
++| `publish/checkout.ts` | `checkoutTar(..., include?: (path) => boolean)`: pass `ownCheckoutIncludes(config, plan, p)` after the existing deny/submodule/symlink rules |
++| `run/executor.ts` before `create` | `planMounts(config, runApps)`; refusal → its `check`; each reader: tar of its protected head through `readerEntryPath`, `putFiles(h, tar, mount.dest, { readOnly: true })`, total within `READER_MOUNT_CAPS`; failure → `reader-unavailable` |
++| `run/checks.ts` | `environment-missing` (file absent or denied at the app commit); a leg's `legStillValid` → `cross-app-plan` |
++| `publish/publisher.ts` after `forbidden-path` | `outsideAppHits(config, repo, runApps, changed)` non-empty → `outside-app` |
++| `gates/gates.ts` | `chooseAppTier({ ...input, repo, runApps }, chooseTier)`; the auto-merge report adds `autoMergeCoversApps` |
++| `intake/accept` | brief with `crossApp`: `checkCrossAppPlan(brief.crossApp, { config, itemApp, trigger })` → refuse `cross-app-plan`; else `insertLegs` and `trackerActions(...)` (`setCrossApp`) |
++| `items/cross-app.ts` (new) on every leg event (run end, PR open, merge, close) | `moveLeg`; `legsToStart` → claim runs with `cross_app_leg`; `nextItemState` → item move; `crossAppStatus` flags → needs-you rows; `trackerActions` → `setMerged` when the last leg merges; `crossAppComment` on every leg PR |
++| `packs/kit/ci/release-mark.mjs` (v0.8) | mirror `releaseMarkAction`: `crossApp` → comment "released in `<app>@<version>`" while open or merged, never complete |
++
++Comment dedupe: today's stamp is `(purpose, run, head)`; a leg-state change at the same head must post again. Proposal: purpose `cross-app` and dedupe on the whole stamped body (`ownComments` holds the exact text), or extend `CommentStamp` with an optional `state` digest. Either keeps "service values only".
++
++## 10. `packs/core/skills/plan/references/cross-app.md` (new; text for the pack agent)
++
++> # Cross-app changes
++> Use this when one request needs changes in more than one repo. Write one plan for the item, as `crossApp.legs` in the brief. A person accepts the brief, and with it the list of apps that will be changed.
++>
++> - One leg is one repo and one phase. Put two apps of one repo in the same leg.
++> - Phases: **expand** (the provider adds the new thing beside the old), **migrate** (each consumer moves to it), **contract** (the provider removes the old thing). Each pull request must work with what is merged before it.
++> - A contract leg needs an expand leg on the same repo. A change every consumer can take at once needs only migrate legs.
++> - At most 6 legs. Name only apps whose triggers allow the request.
++> - Contracts between apps (Pact, OpenAPI diff) are the client's own CI checks. Do not invent one.
++> - The factory opens a later phase only when every earlier pull request is merged. It never merges, reverts or completes: if a pull request is closed, the item waits for a person.
++
++## Invariants as built (tests in `core/packages/multi-app/src`)
++
++- **MAP-1** (`readers.test.ts`, `mounts.test.ts`): reader table over the multi-app example; 300 random grant tables checked pair by pair; the step folder (own checkout plus every mount) for each app holds its apps and its granted readers only; same-repo apps excluded unless they grant; denied, harness-config, `CLAUDE.md` and nested `.git` never in a mount.
++- **MAP-2** (`readers.test.ts`, `check.test.ts`): floor table; 2,000 random local/pack chains never widen; `readersWidening` flags pack-only grants; start-up refuses them (`readers-widened`).
++- **MAP-3** (`cross-app.test.ts`): tracker writes over every leg-state pair are only `set-cross-app`/`set-merged`; release step comments, never completes, a cross-app key; item never `failed`/`cancelled` from legs; every computed move is in `ITEM_TRANSITIONS`; comment is a fixed template (no hidden text, no closing keyword before a reference, ASCII only, throws on non-service values); a closed leg stalls the item and opens nothing.
++- **E-MAP-a** (`cross-app.test.ts`): one item, api (expand, `area-cap` → full review) then web (migrate, approve-merge), each mounted, scoped and tiered on its own; tracker Merged at the end; release step comments.
++- **inv-X-1**: fields absent → checkout identical, no mounts, tier input passed through untouched (spy), `outside-app` never fires, `multiAppOn` false, `checkMultiApp` empty.
++- **inv-X-3**: a readers grant only a pack made fails start-up.
++- **inv-X-4**: `checkMultiApp` names `MAP`, the code and the app for each misconfiguration.
+diff --git a/core/packages/multi-app/package.json b/core/packages/multi-app/package.json
+new file mode 100644
+index 0000000..bd2a754
+--- /dev/null
++++ b/core/packages/multi-app/package.json
+@@ -0,0 +1,35 @@
++{
++  "name": "@asf/multi-app",
++  "version": "0.1.0",
++  "private": true,
++  "description": "v1.x MAP: app roots, readers mounts, write scope, per-app tiers and cross-app items (expand, migrate, contract) as pure functions over a proposed contract",
++  "license": "UNLICENSED",
++  "type": "module",
++  "engines": {
++    "node": ">=22.22"
++  },
++  "exports": {
++    ".": {
++      "source": "./src/index.ts",
++      "types": "./dist/index.d.ts",
++      "default": "./dist/index.js"
++    }
++  },
++  "files": [
++    "dist"
++  ],
++  "scripts": {
++    "build": "tsc -b",
++    "typecheck": "tsc -b",
++    "test": "vitest run --config ../../vitest.workspace.ts --project @asf/multi-app"
++  },
++  "dependencies": {
++    "@asf/api": "workspace:*",
++    "zod": "catalog:"
++  },
++  "devDependencies": {
++    "@types/node": "catalog:",
++    "typescript": "catalog:",
++    "vitest": "catalog:"
++  }
++}
+diff --git a/core/packages/multi-app/src/apps.test.ts b/core/packages/multi-app/src/apps.test.ts
+new file mode 100644
+index 0000000..be17e37
+--- /dev/null
++++ b/core/packages/multi-app/src/apps.test.ts
+@@ -0,0 +1,131 @@
++import { describe, expect, it } from 'vitest';
++import {
++  appRelative,
++  appRoot,
++  appRootProblem,
++  appsInRepo,
++  environmentProblem,
++  environmentRepoPath,
++  layoutProblems,
++  ownership,
++  repoKey,
++  repoPath,
++} from './apps.js';
++import { API, exampleConfig, PLATFORM, repo } from './testing/fixtures.js';
++
++describe('app roots', () => {
++  it('reads an absent or null path as the repo root and drops a trailing slash', () => {
++    expect(appRoot({})).toBe('');
++    expect(appRoot({ path: null })).toBe('');
++    expect(appRoot({ path: 'apps/web/' })).toBe('apps/web');
++  });
++
++  it.each([
++    ['apps/web/src/a.ts', 'apps/web', 'src/a.ts'],
++    ['apps/web', 'apps/web', null],
++    ['apps/webby/a.ts', 'apps/web', null],
++    ['README.md', 'apps/web', null],
++    ['README.md', '', 'README.md'],
++    ['../x', '', null],
++    ['/etc/passwd', '', null],
++    ['a//b', '', null],
++  ])('%s under %j → %j', (path, root, rel) => {
++    expect(appRelative(path, root)).toBe(rel);
++  });
++
++  it('round-trips app-relative paths', () => {
++    expect(repoPath('src/a.ts', 'apps/web')).toBe('apps/web/src/a.ts');
++    expect(repoPath('src/a.ts', '')).toBe('src/a.ts');
++  });
++
++  it('compares repos case-insensitively', () => {
++    expect(repoKey(repo('Acme', 'API'))).toBe(repoKey(API));
++  });
++});
++
++describe('ownership: the deepest root wins', () => {
++  const apps = [
++    { name: 'root', root: '' },
++    { name: 'web', root: 'apps/web' },
++    { name: 'web-admin', root: 'apps/web/admin' },
++  ];
++  it.each([
++    ['package.json', { kind: 'app', name: 'root' }],
++    ['apps/web/index.ts', { kind: 'app', name: 'web' }],
++    ['apps/web/admin/index.ts', { kind: 'app', name: 'web-admin' }],
++    ['apps/webx/index.ts', { kind: 'app', name: 'root' }],
++    ['../x', { kind: 'unsafe' }],
++  ])('%s', (path, want) => {
++    expect(ownership(path, apps)).toEqual(want);
++  });
++
++  it('is nobody for a path under no root, and ambiguous for a shared root', () => {
++    expect(ownership('pnpm-lock.yaml', [{ name: 'web', root: 'apps/web' }])).toEqual({ kind: 'none' });
++    expect(
++      ownership('apps/web/a', [
++        { name: 'a', root: 'apps/web' },
++        { name: 'b', root: 'apps/web' },
++      ]),
++    ).toEqual({ kind: 'ambiguous' });
++  });
++
++  it('lists the apps of a repo with their roots', () => {
++    expect(appsInRepo(exampleConfig(), PLATFORM)).toEqual([
++      { name: 'admin', root: 'apps/admin' },
++      { name: 'web', root: 'apps/web' },
++    ]);
++  });
++});
++
++describe('field shapes', () => {
++  it.each([
++    ['apps/web', null],
++    ['apps/web/', null],
++    ['services', null],
++    ['.', 'unsafe-path'],
++    ['apps/../x', 'unsafe-path'],
++    ['apps//web', 'unsafe-path'],
++    ['/abs', 'unsafe-path'],
++    ['apps\\web', 'unsafe-path'],
++    ['.github/x', 'forbidden-root'],
++    ['tools/.claude', 'forbidden-root'],
++    ['.factory', 'forbidden-root'],
++    ['.git', 'forbidden-root'],
++  ])('app root %j → %j', (p, want) => {
++    expect(appRootProblem(p)).toBe(want);
++  });
++
++  it.each([
++    ['tools/dev/devcontainer.json', null],
++    ['.devcontainer/devcontainer.json', null],
++    ['.devcontainer.json', null],
++    ['tools/Dockerfile', 'not-devcontainer'],
++    ['devcontainer.json/', 'unsafe-path'],
++    ['../devcontainer.json', 'unsafe-path'],
++  ])('environment %j → %j', (p, want) => {
++    expect(environmentProblem(p)).toBe(want);
++  });
++
++  it('resolves the environment under the app root', () => {
++    expect(environmentRepoPath({ repo: API, environment: 'tools/dev/devcontainer.json' })).toBe(
++      'tools/dev/devcontainer.json',
++    );
++    expect(environmentRepoPath({ repo: PLATFORM, path: 'apps/web', environment: '.devcontainer.json' })).toBe(
++      'apps/web/.devcontainer.json',
++    );
++    expect(environmentRepoPath({ repo: API })).toBeNull();
++  });
++
++  it('refuses two apps on one repo and root, trailing slash or not', () => {
++    expect(
++      layoutProblems({
++        apps: {
++          a: { repo: PLATFORM, path: 'apps/web' },
++          b: { repo: repo('ACME', 'platform'), path: 'apps/web/' },
++          c: { repo: PLATFORM },
++        },
++      }),
++    ).toEqual([{ code: 'duplicate-root', apps: ['a', 'b'] }]);
++    expect(layoutProblems(exampleConfig())).toEqual([]);
++  });
++});
+diff --git a/core/packages/multi-app/src/apps.ts b/core/packages/multi-app/src/apps.ts
+new file mode 100644
+index 0000000..ca051cc
+--- /dev/null
++++ b/core/packages/multi-app/src/apps.ts
+@@ -0,0 +1,122 @@
++// App roots (onboarding §5): `apps.<name>.path` makes an app a subfolder of its repo, and policy
++// paths (`areas[].paths`, `mergeTiers.autoMerge.paths`) are relative to that root (§6). Several
++// apps may share one repo; a repo path belongs to the app with the deepest root holding it.
++// Absent `path` is the repo root, which is exactly what every rung before MAP does.
++import { forbiddenClass, pathSegments, type Repo } from '@asf/api';
++import type { EffectiveAppV1x, MapConfig } from './proposed-contract.js';
++
++/** Repos compare case-insensitively, as the forge does. */
++export function repoKey(repo: Repo): string {
++  return `${repo.owner}/${repo.name}`.toLowerCase();
++}
++
++/** The app's root, repo-relative without a trailing `/`; `''` is the repo root. */
++export function appRoot(app: Pick<EffectiveAppV1x, 'path'>): string {
++  const p = app.path ?? '';
++  return p.endsWith('/') ? p.slice(0, -1) : p;
++}
++
++/** True when the repo path `path` lies under `root` (`''` holds every path). */
++export function isUnder(path: string, root: string): boolean {
++  return root === '' || path.startsWith(`${root}/`);
++}
++
++/** `path` relative to `root`, or null when it is not under it (or is not a safe path). */
++export function appRelative(path: string, root: string): string | null {
++  if (pathSegments(path) === null) return null;
++  if (root === '') return path;
++  return isUnder(path, root) ? path.slice(root.length + 1) : null;
++}
++
++/** The repo path of an app-relative path. */
++export function repoPath(rel: string, root: string): string {
++  return root === '' ? rel : `${root}/${rel}`;
++}
++
++export interface RootedApp {
++  name: string;
++  root: string;
++}
++
++/** The apps of `config` in `repo`, with their roots, sorted by name. */
++export function appsInRepo(config: Pick<MapConfig, 'apps'>, repo: Repo): RootedApp[] {
++  const key = repoKey(repo);
++  return Object.entries(config.apps)
++    .filter(([, a]) => repoKey(a.repo) === key)
++    .map(([name, a]) => ({ name, root: appRoot(a) }))
++    .sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
++}
++
++export type Ownership =
++  | { kind: 'app'; name: string }
++  /** Under no app root of the repo: a shared file (a monorepo's root manifest, its lockfile). */
++  | { kind: 'none' }
++  /** Two apps share the deepest root holding it: nobody's (fail closed; `validate` refuses it). */
++  | { kind: 'ambiguous' }
++  | { kind: 'unsafe' };
++
++/** Who owns a repo path among `apps` (the apps of one repo): the app with the deepest root holding it. */
++export function ownership(path: string, apps: readonly RootedApp[]): Ownership {
++  if (pathSegments(path) === null) return { kind: 'unsafe' };
++  let best: RootedApp[] = [];
++  let depth = -1;
++  for (const a of apps) {
++    if (!isUnder(path, a.root)) continue;
++    const d = a.root === '' ? 0 : a.root.split('/').length;
++    if (d > depth) {
++      best = [a];
++      depth = d;
++    } else if (d === depth) best.push(a);
++  }
++  if (best.length === 0) return { kind: 'none' };
++  if (best.length > 1) return { kind: 'ambiguous' };
++  return { kind: 'app', name: (best[0] as RootedApp).name };
++}
++
++export type AppRootProblem = 'unsafe-path' | 'forbidden-root';
++
++/**
++ * Why `path` cannot be an app root: not a plain relative path (`.`, `..`, empty segments,
++ * backslash), or inside a folder no app can live in (`.git`, `.github`, `.factory`, `.claude`, ...).
++ */
++export function appRootProblem(path: string): AppRootProblem | null {
++  const p = path.endsWith('/') ? path.slice(0, -1) : path;
++  if (pathSegments(p) === null || p.includes('//')) return 'unsafe-path';
++  if (forbiddenClass(p, []) !== null) return 'forbidden-root';
++  return null;
++}
++
++export type EnvironmentProblem = 'unsafe-path' | 'not-devcontainer';
++
++const DEVCONTAINER = /^\.?devcontainer\.json$/u;
++
++/** Why `env` cannot be `apps.<name>.environment` (a devcontainer.json under the app root). */
++export function environmentProblem(env: string): EnvironmentProblem | null {
++  const segs = pathSegments(env);
++  if (segs === null || env.endsWith('/')) return 'unsafe-path';
++  return DEVCONTAINER.test(segs[segs.length - 1] as string) ? null : 'not-devcontainer';
++}
++
++/** The repo path of the app's environment file, or null when it has none. */
++export function environmentRepoPath(app: EffectiveAppV1x): string | null {
++  if (app.environment === undefined || app.environment === null) return null;
++  return repoPath(app.environment, appRoot(app));
++}
++
++export interface LayoutProblem {
++  code: 'duplicate-root';
++  /** The apps sharing one repo and root, sorted. */
++  apps: string[];
++}
++
++/** Two apps on the same repo and root: which one a path belongs to would be a guess. */
++export function layoutProblems(config: Pick<MapConfig, 'apps'>): LayoutProblem[] {
++  const groups = new Map<string, string[]>();
++  for (const [name, a] of Object.entries(config.apps)) {
++    const k = `${repoKey(a.repo)}\n${appRoot(a)}`;
++    groups.set(k, [...(groups.get(k) ?? []), name]);
++  }
++  return [...groups.values()]
++    .filter((names) => names.length > 1)
++    .map((names) => ({ code: 'duplicate-root' as const, apps: [...names].sort() }));
++}
+diff --git a/core/packages/multi-app/src/check.test.ts b/core/packages/multi-app/src/check.test.ts
+new file mode 100644
+index 0000000..42bf9ea
+--- /dev/null
++++ b/core/packages/multi-app/src/check.test.ts
+@@ -0,0 +1,153 @@
++// The spec rows (refused → enforced) and the start-up check (inv-X-3, inv-X-4).
++import { describe, expect, it } from 'vitest';
++import { checkMultiApp, formatMapProblem, multiAppOn } from './check.js';
++import { MAP_MODULE } from './proposed-contract.js';
++import {
++  appEnvironmentNarrow,
++  appPathNarrow,
++  appRootKey,
++  MAP_SUBSET_ROWS,
++  readersNarrow,
++  type SubsetValueLike,
++} from './subset.js';
++import { API, exampleConfig, MOBILE, makeConfig, PLATFORM } from './testing/fixtures.js';
++
++const factory = {
++  spec: {
++    apps: {
++      shared: { repo: '.' },
++      web: { repo: 'https://github.com/acme/platform', path: 'apps/web' },
++      api: { repo: 'https://github.com/acme/api' },
++    },
++  },
++};
++const v = (value: unknown, keys: string[] = ['api'], f: SubsetValueLike['factory'] = factory): SubsetValueLike => ({
++  value,
++  keys,
++  docPath: [],
++  factory: f,
++});
++
++describe('subset rows', () => {
++  it('moves exactly the three refused rows, each enforced with a narrowing', () => {
++    expect(MAP_SUBSET_ROWS.map((r) => [r.path, r.class])).toEqual([
++      ['factory:spec.apps.*.path', 'enforced'],
++      ['factory:spec.apps.*.environment', 'enforced'],
++      ['policy:spec.apps.*.readers', 'enforced'],
++    ]);
++  });
++
++  it.each([
++    ['apps/web', null],
++    ['apps/web/', null],
++    ['../web', 'refuse'],
++    ['.github/web', 'refuse'],
++  ])('path %j', (p, want) => {
++    const got = appPathNarrow(v(p));
++    expect(got === null ? null : 'refuse' in got ? 'refuse' : 'inert').toBe(want);
++  });
++
++  it.each([
++    ['tools/dev/devcontainer.json', null],
++    ['Dockerfile', 'refuse'],
++    ['/abs/devcontainer.json', 'refuse'],
++  ])('environment %j', (p, want) => {
++    const got = appEnvironmentNarrow(v(p));
++    expect(got === null ? null : 'refuse' in got ? 'refuse' : 'inert').toBe(want);
++  });
++
++  it.each([
++    [['web'], null],
++    [['*'], null],
++    [[], null],
++    [['*', 'web'], { refuse: 'readers lists "*" with other names' }],
++    [['web', 'api'], { refuse: 'app api lists itself as a reader: a run always reads its own app', at: [1] }],
++    [['ghost'], { refuse: 'reader ghost is not an app in factory.yaml', at: [0] }],
++  ])('readers %j', (list, want) => {
++    const got = readersNarrow(v(list));
++    if (want === null) expect(got).toBeNull();
++    else expect(got).toMatchObject(want);
++  });
++
++  it('cannot check names without a Factory manifest, and leaves that to guardrails', () => {
++    expect(readersNarrow(v(['ghost'], ['api'], null))).toBeNull();
++  });
++
++  it('keys duplicate roots without the trailing slash', () => {
++    expect(appRootKey('https://github.com/Acme/Platform.git', 'apps/web/')).toBe(
++      appRootKey('https://github.com/acme/platform', 'apps/web'),
++    );
++    expect(appRootKey('https://github.com/acme/platform', undefined)).not.toBe(
++      appRootKey('https://github.com/acme/platform', 'apps/web'),
++    );
++  });
++});
++
++describe('inv-X-1 and the switch: off means the three fields are absent', () => {
++  it('is off on a v0.8-shaped config and on with any one field', () => {
++    expect(multiAppOn(makeConfig())).toBe(false);
++    expect(multiAppOn(makeConfig({ apps: { app: { repo: API, path: null, environment: null } } }))).toBe(false);
++    expect(multiAppOn(makeConfig({ apps: { app: { repo: API, path: 'a' } } }))).toBe(true);
++    expect(multiAppOn(makeConfig({ apps: { app: { repo: API, environment: 'devcontainer.json' } } }))).toBe(true);
++    expect(multiAppOn(makeConfig({ policyApps: { app: { triggers: [], readers: [] } } }))).toBe(true);
++  });
++
++  it('finds no problem on a v0.8-shaped config or on the example', () => {
++    expect(checkMultiApp(makeConfig(), { app: {} })).toEqual([]);
++    const ex = exampleConfig();
++    expect(checkMultiApp(ex, ex.policy.apps)).toEqual([]);
++  });
++});
++
++describe('inv-X-4: on and misconfigured fails closed and names itself', () => {
++  it('names every problem with the module, its code and the app', () => {
++    const config = makeConfig({
++      apps: {
++        a: { repo: PLATFORM, path: 'apps/x' },
++        b: { repo: PLATFORM, path: 'apps/x/' },
++        c: { repo: API, path: '.github/c' },
++        d: { repo: MOBILE, environment: 'Dockerfile' },
++      },
++      policyApps: {
++        a: { triggers: [], readers: ['ghost'] },
++        b: { triggers: [], readers: ['b'] },
++        c: { triggers: [], readers: ['*'] },
++        d: { triggers: [] },
++      },
++    });
++    const local = { a: { readers: ['ghost'] }, b: { readers: ['b'] }, d: {} };
++    const got = checkMultiApp(config, local);
++    expect(got.map((p) => [p.app, p.code])).toEqual([
++      ['a', 'duplicate-root'],
++      ['a', 'unknown-reader'],
++      ['b', 'duplicate-root'],
++      ['b', 'unknown-reader'],
++      ['c', 'bad-root'],
++      ['c', 'readers-widened'],
++      ['d', 'bad-environment'],
++    ]);
++    expect(got.every((p) => p.module === MAP_MODULE)).toBe(true);
++    expect(formatMapProblem(got[0] as (typeof got)[number])).toBe('MAP: duplicate-root (app a)');
++  });
++
++  it('refuses a fan of more reader mounts than the cap', () => {
++    const apps: Record<string, { repo: { owner: string; name: string } }> = { run: { repo: API } };
++    const gates: Record<string, { triggers: string[]; readers?: string[] }> = { run: { triggers: [] } };
++    for (let i = 0; i < 9; i++) {
++      apps[`r${i}`] = { repo: { owner: 'acme', name: `r${i}` } };
++      gates[`r${i}`] = { triggers: [], readers: ['run'] };
++    }
++    const config = makeConfig({ apps, policyApps: gates });
++    expect(checkMultiApp(config, gates).map((p) => [p.app, p.code])).toEqual([['run', 'readers-over-cap']]);
++  });
++});
++
++describe('inv-X-3: a pack alone cannot switch MAP on', () => {
++  it('a readers grant only a pack made is refused at start-up', () => {
++    const config = makeConfig({
++      apps: { a: { repo: API }, b: { repo: MOBILE } },
++      policyApps: { a: { triggers: [], readers: ['b'] }, b: { triggers: [] } },
++    });
++    expect(checkMultiApp(config, { a: {}, b: {} }).map((p) => p.code)).toEqual(['readers-widened']);
++  });
++});
+diff --git a/core/packages/multi-app/src/check.ts b/core/packages/multi-app/src/check.ts
+new file mode 100644
+index 0000000..94ba1e7
+--- /dev/null
++++ b/core/packages/multi-app/src/check.ts
+@@ -0,0 +1,78 @@
++// The start-up check (inv-X-4): MAP switched on (any `path`, `environment` or `readers` set) and
++// misconfigured fails closed and names itself. The spec layer refuses most of this at
++// `validate`; this runs on the applied config again, so a config that slipped past (a pack combine
++// bug, a hand-built config, a later rung) still stops the service with a `MAP:` line.
++import { appRootProblem, environmentProblem, layoutProblems, repoKey } from './apps.js';
++import { MAP_MODULE, type MapConfig, READER_MOUNT_CAPS, READER_WILDCARD } from './proposed-contract.js';
++import { readableApps, readersWidening } from './readers.js';
++
++export const MAP_CONFIG_PROBLEMS = [
++  'duplicate-root',
++  'bad-root',
++  'bad-environment',
++  'unknown-reader',
++  'readers-widened',
++  'readers-over-cap',
++] as const;
++export type MapConfigProblemCode = (typeof MAP_CONFIG_PROBLEMS)[number];
++
++export interface MapConfigProblem {
++  module: typeof MAP_MODULE;
++  code: MapConfigProblemCode;
++  app: string;
++}
++
++/** True when the config uses any MAP field: off means all three absent (plan-v1.x §1). */
++export function multiAppOn(config: Pick<MapConfig, 'apps' | 'policy'>): boolean {
++  return (
++    Object.values(config.apps).some((a) => (a.path ?? null) !== null || (a.environment ?? null) !== null) ||
++    Object.values(config.policy.apps).some((g) => g.readers !== undefined)
++  );
++}
++
++/**
++ * Every MAP problem in the applied config, sorted by app then code. `localApps` is the
++ * `Policy.apps` the local (human-merged) policies combine to, before any pack policy: a grant in
++ * the applied config beyond it is `readers-widened` (MAP-2).
++ */
++export function checkMultiApp(
++  config: Pick<MapConfig, 'apps' | 'policy'>,
++  localApps: Readonly<Record<string, { readers?: readonly string[] } | undefined>>,
++): MapConfigProblem[] {
++  const out: MapConfigProblem[] = [];
++  const add = (code: MapConfigProblemCode, app: string) => out.push({ module: MAP_MODULE, code, app });
++  for (const p of layoutProblems(config)) for (const app of p.apps) add('duplicate-root', app);
++  for (const [name, a] of Object.entries(config.apps)) {
++    if (a.path !== undefined && a.path !== null && appRootProblem(a.path) !== null) add('bad-root', name);
++    if (a.environment !== undefined && a.environment !== null && environmentProblem(a.environment) !== null) {
++      add('bad-environment', name);
++    }
++  }
++  for (const [name, gate] of Object.entries(config.policy.apps)) {
++    for (const r of gate.readers ?? []) {
++      if (r !== READER_WILDCARD && (r === name || !Object.hasOwn(config.apps, r))) add('unknown-reader', name);
++    }
++  }
++  for (const w of readersWidening(localApps, config.policy.apps)) add('readers-widened', w.app);
++  for (const name of Object.keys(config.apps)) {
++    const r = readableApps(config, [name]);
++    if (!r.ok) continue;
++    const own = repoKey((config.apps[name] as MapConfig['apps'][string]).repo);
++    const mounts = r.apps.filter((x) => repoKey((config.apps[x] as MapConfig['apps'][string]).repo) !== own);
++    if (mounts.length > READER_MOUNT_CAPS.maxReaders) add('readers-over-cap', name);
++  }
++  const seen = new Set<string>();
++  return out
++    .filter((p) => {
++      const k = `${p.app}\n${p.code}`;
++      if (seen.has(k)) return false;
++      seen.add(k);
++      return true;
++    })
++    .sort((a, b) => (a.app < b.app ? -1 : a.app > b.app ? 1 : a.code < b.code ? -1 : a.code > b.code ? 1 : 0));
++}
++
++/** One fixed line per problem: the module, the code and the app name (config values only). */
++export function formatMapProblem(p: MapConfigProblem): string {
++  return `${p.module}: ${p.code} (app ${p.app})`;
++}
+diff --git a/core/packages/multi-app/src/cross-app.test.ts b/core/packages/multi-app/src/cross-app.test.ts
+new file mode 100644
+index 0000000..3b70c66
+--- /dev/null
++++ b/core/packages/multi-app/src/cross-app.test.ts
+@@ -0,0 +1,425 @@
++// Cross-app items: the plan, the legs, MAP-3 (comments only; a person completes) and E-MAP-a.
++import { findHiddenText, ITEM_TRANSITIONS, type ItemState } from '@asf/api';
++import { describe, expect, it } from 'vitest';
++import {
++  checkCrossAppPlan,
++  crossAppComment,
++  crossAppStatus,
++  legStillValid,
++  legsToStart,
++  nextItemState,
++  releaseMarkAction,
++  trackerActions,
++} from './cross-app.js';
++import { planMounts } from './mounts.js';
++import { type CrossAppLeg, LEG_STATES, type LegState } from './proposed-contract.js';
++import { outsideAppHits } from './scope.js';
++import { API, exampleConfig, GREEN, leg, MOBILE, PLATFORM, stubChooseTier } from './testing/fixtures.js';
++import { chooseAppTier } from './tier.js';
++
++const ctx = { config: exampleConfig(), itemApp: 'api', trigger: 'request' };
++
++describe('the plan', () => {
++  it('orders legs by phase, then repo, and fixes seq', () => {
++    const got = checkCrossAppPlan(
++      {
++        legs: [
++          { apps: ['api'], phase: 'contract' },
++          { apps: ['web'], phase: 'migrate' },
++          { apps: ['mobile'], phase: 'migrate' },
++          { apps: ['api'], phase: 'expand' },
++        ],
++      },
++      ctx,
++    );
++    expect(got).toEqual({
++      ok: true,
++      legs: [
++        { seq: 1, phase: 'expand', apps: ['api'], repo: API },
++        { seq: 2, phase: 'migrate', apps: ['mobile'], repo: MOBILE },
++        { seq: 3, phase: 'migrate', apps: ['web'], repo: PLATFORM },
++        { seq: 4, phase: 'contract', apps: ['api'], repo: API },
++      ],
++    });
++  });
++
++  it('takes two apps of one repo in one leg (one pull request per repo)', () => {
++    const got = checkCrossAppPlan(
++      {
++        legs: [
++          { apps: ['api'], phase: 'migrate' },
++          { apps: ['web', 'admin'], phase: 'migrate' },
++        ],
++      },
++      ctx,
++    );
++    expect(got.ok && got.legs[1]).toEqual({ seq: 2, phase: 'migrate', apps: ['admin', 'web'], repo: PLATFORM });
++  });
++
++  it.each([
++    ['not an object', 'x', [{ code: 'malformed' }]],
++    ['an extra field', { legs: [{ apps: ['api'], phase: 'expand', note: 'hi' }] }, [{ code: 'malformed' }]],
++    ['an unknown phase', { legs: [{ apps: ['api'], phase: 'release' }] }, [{ code: 'malformed' }]],
++    ['a bad app name', { legs: [{ apps: ['API'], phase: 'expand' }] }, [{ code: 'malformed' }]],
++    [
++      'too many legs',
++      { legs: Array.from({ length: 7 }, () => ({ apps: ['api'], phase: 'migrate' })) },
++      [{ code: 'malformed' }],
++    ],
++    ['one leg', { legs: [{ apps: ['api'], phase: 'migrate' }] }, [{ code: 'not-cross-app' }]],
++    [
++      'an unknown app',
++      {
++        legs: [
++          { apps: ['api'], phase: 'migrate' },
++          { apps: ['ghost'], phase: 'migrate' },
++        ],
++      },
++      [{ code: 'unknown-app', leg: 2, app: 'ghost' }],
++    ],
++    [
++      'apps of two repos in one leg',
++      {
++        legs: [
++          { apps: ['api', 'web'], phase: 'migrate' },
++          { apps: ['mobile'], phase: 'migrate' },
++        ],
++      },
++      [{ code: 'split-repo-leg', leg: 1 }],
++    ],
++    [
++      'one repo twice in a phase',
++      {
++        legs: [
++          { apps: ['api'], phase: 'migrate' },
++          { apps: ['web'], phase: 'migrate' },
++          { apps: ['admin'], phase: 'migrate' },
++        ],
++      },
++      [{ code: 'duplicate-leg', leg: 3 }],
++    ],
++    [
++      'an app twice in a leg',
++      {
++        legs: [
++          { apps: ['api', 'api'], phase: 'migrate' },
++          { apps: ['web'], phase: 'migrate' },
++        ],
++      },
++      [{ code: 'duplicate-app', leg: 1 }],
++    ],
++    [
++      'a contract with no expand on its repo',
++      {
++        legs: [
++          { apps: ['web'], phase: 'migrate' },
++          { apps: ['api'], phase: 'contract' },
++        ],
++      },
++      [{ code: 'contract-without-expand', leg: 2 }],
++    ],
++    [
++      'no leg for the item’s app',
++      {
++        legs: [
++          { apps: ['web'], phase: 'migrate' },
++          { apps: ['mobile'], phase: 'migrate' },
++        ],
++      },
++      [{ code: 'item-app-missing', app: 'api' }],
++    ],
++  ])('refuses %s', (_name, plan, problems) => {
++    expect(checkCrossAppPlan(plan, ctx)).toEqual({ ok: false, problems });
++  });
++
++  it('refuses an app whose triggers do not allow the item’s trigger', () => {
++    const config = exampleConfig({
++      policyApps: { ...exampleConfig().policy.apps, mobile: { triggers: [] } },
++    });
++    expect(
++      checkCrossAppPlan(
++        {
++          legs: [
++            { apps: ['api'], phase: 'migrate' },
++            { apps: ['mobile'], phase: 'migrate' },
++          ],
++        },
++        { ...ctx, config },
++      ),
++    ).toEqual({ ok: false, problems: [{ code: 'trigger-not-allowed', leg: 2, app: 'mobile' }] });
++  });
++
++  it('reads the triggers copied onto the app first (onboarding levels)', () => {
++    const base = exampleConfig();
++    const config = { ...base, apps: { ...base.apps, mobile: { repo: MOBILE, triggers: [] } } };
++    expect(
++      checkCrossAppPlan(
++        {
++          legs: [
++            { apps: ['api'], phase: 'migrate' },
++            { apps: ['mobile'], phase: 'migrate' },
++          ],
++        },
++        { ...ctx, config },
++      ).ok,
++    ).toBe(false);
++  });
++
++  it('re-checks a stored leg against the config of the day', () => {
++    const plan = {
++      legs: [
++        { apps: ['api'], phase: 'expand' },
++        { apps: ['web'], phase: 'migrate' },
++      ],
++    };
++    const stored = { seq: 2, repo: PLATFORM, apps: ['web'] };
++    expect(legStillValid(plan, ctx, stored)).toBe(true);
++    const moved = exampleConfig({
++      apps: { ...exampleConfig().apps, web: { repo: MOBILE, path: 'web' } },
++    });
++    expect(legStillValid(plan, { ...ctx, config: moved }, stored)).toBe(false);
++    const gone = exampleConfig({ policyApps: { ...exampleConfig().policy.apps, web: { triggers: [] } } });
++    expect(legStillValid(plan, { ...ctx, config: gone }, stored)).toBe(false);
++    expect(legStillValid(plan, ctx, { ...stored, seq: 9 })).toBe(false);
++  });
++});
++
++describe('legs over time', () => {
++  const legs = (s: [LegState, LegState, LegState, LegState]): CrossAppLeg[] => [
++    leg(1, 'expand', ['api'], API, s[0]),
++    leg(2, 'migrate', ['mobile'], MOBILE, s[1]),
++    leg(3, 'migrate', ['web'], PLATFORM, s[2]),
++    leg(4, 'contract', ['api'], API, s[3]),
++  ];
++
++  it.each([
++    [['planned', 'planned', 'planned', 'planned'], [1]],
++    [['running', 'planned', 'planned', 'planned'], []],
++    [['open', 'planned', 'planned', 'planned'], []],
++    [
++      ['merged', 'planned', 'planned', 'planned'],
++      [2, 3],
++    ],
++    [['merged', 'open', 'planned', 'planned'], [3]],
++    [['merged', 'merged', 'open', 'planned'], []],
++    [['merged', 'merged', 'merged', 'planned'], [4]],
++    [['merged', 'merged', 'merged', 'merged'], []],
++    [['merged', 'closed', 'planned', 'planned'], []],
++    [['merged', 'merged', 'refused', 'planned'], []],
++  ] as [[LegState, LegState, LegState, LegState], number[]][])('%j starts %j', (s, want) => {
++    expect(legsToStart(legs(s)).map((l) => l.seq)).toEqual(want);
++  });
++
++  it('a contract leg never starts before every migrate leg is merged: all 6^4 states', () => {
++    for (const a of LEG_STATES)
++      for (const b of LEG_STATES)
++        for (const c of LEG_STATES)
++          for (const d of LEG_STATES) {
++            const started = legsToStart(legs([a, b, c, d])).map((l) => l.seq);
++            if (started.includes(4)) expect([a, b, c]).toEqual(['merged', 'merged', 'merged']);
++            if (started.includes(2) || started.includes(3)) expect(a).toBe('merged');
++          }
++  });
++
++  it.each([
++    [['planned', 'planned', 'planned', 'planned'], 'queued', []],
++    [['running', 'planned', 'planned', 'planned'], 'running', []],
++    [['open', 'planned', 'planned', 'planned'], 'in_review', []],
++    [['merged', 'planned', 'planned', 'planned'], 'in_review', []],
++    [['merged', 'running', 'open', 'planned'], 'running', []],
++    [['merged', 'closed', 'merged', 'planned'], 'in_review', ['stalled']],
++    [['merged', 'refused', 'open', 'planned'], 'in_review', ['leg-refused']],
++    [['merged', 'merged', 'merged', 'merged'], 'merged', ['complete-me']],
++  ] as [[LegState, LegState, LegState, LegState], ItemState, string[]][])('%j adds up to %s %j', (s, state, flags) => {
++    expect(crossAppStatus(legs(s))).toEqual({ state, flags });
++  });
++
++  it('never fails or cancels the item, and never moves it where the store would refuse', () => {
++    const items: ItemState[] = ['queued', 'running', 'in_review', 'merged', 'failed', 'cancelled'];
++    for (const a of LEG_STATES)
++      for (const b of LEG_STATES)
++        for (const c of LEG_STATES) {
++          const ls = [
++            leg(1, 'expand', ['api'], API, a),
++            leg(2, 'migrate', ['web'], PLATFORM, b),
++            leg(3, 'contract', ['api'], API, c),
++          ];
++          const st = crossAppStatus(ls).state;
++          expect(['failed', 'cancelled']).not.toContain(st);
++          for (const cur of items) {
++            const next = nextItemState(cur, ls);
++            if (next !== null) expect(ITEM_TRANSITIONS[cur]).toContain(next);
++          }
++        }
++  });
++});
++
++describe('MAP-3: comments only; a person completes the item', () => {
++  it('the tracker writes are cross-app at plan and merged at the last merge: never complete', () => {
++    const all: CrossAppLeg[][] = [];
++    for (const a of LEG_STATES)
++      for (const b of LEG_STATES)
++        all.push([leg(1, 'migrate', ['api'], API, a), leg(2, 'migrate', ['web'], PLATFORM, b)]);
++    for (const before of [[], ...all])
++      for (const after of all) {
++        for (const act of trackerActions('ASF-12', before, after)) {
++          expect(['set-cross-app', 'set-merged']).toContain(act.kind);
++          expect(Object.keys(act).sort()).toEqual(['key', 'kind']);
++        }
++      }
++    expect(trackerActions('ASF-12', [], [leg(1, 'migrate', ['api'], API)])).toEqual([
++      { kind: 'set-cross-app', key: 'ASF-12' },
++    ]);
++    expect(
++      trackerActions(
++        'ASF-12',
++        [leg(1, 'migrate', ['api'], API, 'merged'), leg(2, 'migrate', ['web'], PLATFORM, 'open')],
++        [leg(1, 'migrate', ['api'], API, 'merged'), leg(2, 'migrate', ['web'], PLATFORM, 'merged')],
++      ),
++    ).toEqual([{ kind: 'set-merged', key: 'ASF-12' }]);
++  });
++
++  it.each([
++    [{ status: 'merged', crossApp: false }, 'complete'],
++    [{ status: 'open', crossApp: false }, 'none'],
++    [{ status: 'completed', crossApp: false }, 'none'],
++    [{ status: 'cancelled', crossApp: false }, 'none'],
++    [{ status: 'merged', crossApp: true }, 'comment'],
++    [{ status: 'open', crossApp: true }, 'comment'],
++    [{ status: 'completed', crossApp: true }, 'none'],
++    [{ status: 'cancelled', crossApp: true }, 'none'],
++  ] as const)('release step on %j → %s', (facts, want) => {
++    expect(releaseMarkAction(facts)).toBe(want);
++  });
++
++  const legs4 = [
++    leg(1, 'expand', ['api'], API, 'merged', 4),
++    leg(2, 'migrate', ['mobile'], MOBILE, 'open', 31),
++    leg(3, 'migrate', ['admin', 'web'], PLATFORM, 'running'),
++    leg(4, 'contract', ['api'], API, 'planned'),
++  ];
++
++  it('links every leg in a fixed template', () => {
++    expect(crossAppComment('ASF-12', legs4, 2)).toBe(
++      [
++        'Cross-app change ASF-12: 4 pull requests, one per repo and phase (expand, migrate, contract).',
++        '',
++        '1. expand: acme/api (api), acme/api#4, merged',
++        '2. migrate: acme/mobile (mobile), acme/mobile#31, open (this pull request)',
++        '3. migrate: acme/platform (admin, web), no pull request, in progress',
++        '4. contract: acme/api (api), no pull request, not opened yet',
++        '',
++        'A later phase opens when every earlier pull request is merged. A person completes ASF-12.',
++      ].join('\n'),
++    );
++  });
++
++  it('says stalled, and complete-by-a-person, in fixed words', () => {
++    const stalled = legs4.map((l) => (l.seq === 2 ? { ...l, state: 'closed' as const } : l));
++    expect(crossAppComment('ASF-12', stalled, 1)).toContain(
++      'ASF-12 is stalled: merged pull requests stay merged and nothing is reverted.',
++    );
++    const done = legs4.map((l) => ({ ...l, state: 'merged' as const, prNumber: l.seq + 40 }));
++    expect(crossAppComment('ASF-12', done, 1)).toContain('Every pull request is merged. A person completes ASF-12');
++  });
++
++  it('carries no hidden text, no closing keyword before a reference, and no free text', () => {
++    for (const s of LEG_STATES) {
++      const body = crossAppComment(
++        'GH-7',
++        legs4.map((l) => ({ ...l, state: s, prNumber: l.prNumber ?? 9 })),
++        1,
++      );
++      expect(findHiddenText(body)).toEqual([]);
++      expect(body).not.toMatch(/\b(close[sd]?|fix(e[sd])?|resolve[sd]?)\s*:?\s+[\w./-]*#\d/iu);
++      expect(body).toMatch(/^[\x20-\x7e\n]+$/u);
++    }
++  });
++
++  it.each([
++    ['a key with text', 'ASF-12 <script>', legs4],
++    ['a bad repo', 'ASF-12', [{ ...legs4[0], repo: { owner: 'a b', name: 'x' } } as CrossAppLeg]],
++    ['a bad app', 'ASF-12', [{ ...legs4[0], apps: ['Web App'] } as CrossAppLeg]],
++    ['no app', 'ASF-12', [{ ...legs4[0], apps: [] } as unknown as CrossAppLeg]],
++    ['a bad number', 'ASF-12', [{ ...legs4[0], prNumber: -1 } as CrossAppLeg]],
++  ])('throws on %s', (_n, key, ls) => {
++    expect(() => crossAppComment(key, ls as CrossAppLeg[], 1)).toThrow();
++  });
++});
++
++describe('E-MAP-a: one item, two repos, two pull requests, each under its own tier', () => {
++  it('runs api then web, each scoped, mounted and tiered on its own', () => {
++    // api's openapi.yaml is a full-review area; web has none.
++    const config = exampleConfig();
++    const plan = {
++      legs: [
++        { apps: ['web'], phase: 'migrate' },
++        { apps: ['api'], phase: 'expand' },
++      ],
++    };
++    const checked = checkCrossAppPlan(plan, { config, itemApp: 'web', trigger: 'request' });
++    if (!checked.ok) throw new Error('plan refused');
++    let legs: CrossAppLeg[] = checked.legs.map((l) => ({
++      ...l,
++      workItemId: 'w',
++      state: 'planned',
++      runId: null,
++      prNumber: null,
++    }));
++    expect(trackerActions('ASF-3', [], legs)).toEqual([{ kind: 'set-cross-app', key: 'ASF-3' }]);
++    expect(nextItemState('triaged', legs)).toBe('queued');
++
++    // Leg 1, api (expand): its own repo, reading shared; writes stay under api.
++    expect(legsToStart(legs).map((l) => l.seq)).toEqual([1]);
++    const m1 = planMounts(config, ['api']);
++    expect(m1.ok && m1.readers.map((r) => r.app)).toEqual(['shared']);
++    expect(outsideAppHits(config, API, ['api'], ['openapi.yaml', 'src/v2.ts'])).toEqual([]);
++    const t1 = chooseAppTier(
++      {
++        config,
++        repo: API,
++        runApps: ['api'],
++        pr: { files: ['openapi.yaml', 'src/v2.ts'], additions: 30, deletions: 0 },
++        checks: GREEN,
++        diffTruncated: false,
++      },
++      stubChooseTier(),
++    );
++    expect(t1).toEqual({ tier: 'full-review', reasons: ['area-cap'] });
++    legs = legs.map((l) => (l.seq === 1 ? { ...l, state: 'open', prNumber: 4 } : l));
++    expect(nextItemState('running', legs)).toBe('in_review');
++    expect(legsToStart(legs)).toEqual([]);
++
++    // A person merges leg 1; leg 2, web (migrate), opens next.
++    legs = legs.map((l) => (l.seq === 1 ? { ...l, state: 'merged' } : l));
++    expect(legsToStart(legs).map((l) => l.seq)).toEqual([2]);
++    const m2 = planMounts(config, ['web']);
++    expect(m2.ok && m2.readers.map((r) => r.app)).toEqual(['api', 'shared']);
++    expect(outsideAppHits(config, PLATFORM, ['web'], ['apps/web/src/client.ts', 'apps/admin/x.ts'])).toEqual([
++      'apps/admin/x.ts',
++    ]);
++    const t2 = chooseAppTier(
++      {
++        config,
++        repo: PLATFORM,
++        runApps: ['web'],
++        pr: { files: ['apps/web/src/client.ts'], additions: 12, deletions: 4 },
++        checks: GREEN,
++        diffTruncated: false,
++      },
++      stubChooseTier(),
++    );
++    expect(t2).toEqual({ tier: 'approve-merge', reasons: [] });
++    legs = legs.map((l) => (l.seq === 2 ? { ...l, state: 'open', prNumber: 77 } : l));
++    expect(crossAppComment('ASF-3', legs, 2)).toContain(
++      '2. migrate: acme/platform (web), acme/platform#77, open (this pull request)',
++    );
++
++    // Both merged: the tracker reads Merged, the release step only comments, a person completes.
++    const before = legs;
++    legs = legs.map((l) => ({ ...l, state: 'merged' }));
++    expect(trackerActions('ASF-3', before, legs)).toEqual([{ kind: 'set-merged', key: 'ASF-3' }]);
++    expect(crossAppStatus(legs)).toEqual({ state: 'merged', flags: ['complete-me'] });
++    expect(releaseMarkAction({ status: 'merged', crossApp: true })).toBe('comment');
++  });
++});
+diff --git a/core/packages/multi-app/src/cross-app.ts b/core/packages/multi-app/src/cross-app.ts
+new file mode 100644
+index 0000000..3f878f0
+--- /dev/null
++++ b/core/packages/multi-app/src/cross-app.ts
+@@ -0,0 +1,287 @@
++// Cross-app items (onboarding §6, decision 21, MAP-3; plan-v1.x MAP "service/src/items/cross-app.ts").
++//
++// One work item, one plan, linked pull requests. `core:plan` writes the plan as legs in the
++// brief: one leg per repo and phase (expand: the provider adds; migrate: consumers move;
++// contract: the provider removes), so a person accepting the brief approves exactly which apps are
++// written. Each leg is its own run, branch and pull request under its own tier.
++//
++// MAP-3: the item gets comments only and a person completes it. The service posts fixed-template
++// comments that link the legs, marks the tracker item cross-app, and sets "Merged" when every
++// leg is merged; it has no way to complete an item (the action type has no such member), and the
++// release step only comments on a cross-app key. A closed leg stalls the item: merged legs stay,
++// nothing is reverted, no later leg opens, and the item is flagged for a person.
++import { ITEM_TRANSITIONS, type ItemState, RepoSchema } from '@asf/api';
++import { repoKey } from './apps.js';
++import {
++  CROSS_APP_PHASES,
++  type CrossAppFlag,
++  type CrossAppLeg,
++  type CrossAppPhase,
++  type CrossAppPlan,
++  type CrossAppPlanProblem,
++  CrossAppPlanSchema,
++  type ItemFactsV1x,
++  type LegState,
++  type MapConfig,
++  type ReleaseMarkAction,
++} from './proposed-contract.js';
++
++// ---- the plan ----
++
++export interface PlanContext {
++  config: Pick<MapConfig, 'apps' | 'policy'>;
++  /** The app the request named (`work_items.app`). */
++  itemApp: string;
++  /** The trigger the item runs on (`request` for a person's item). */
++  trigger: string;
++}
++
++export interface PlanProblem {
++  code: CrossAppPlanProblem;
++  /** 1-based index of the leg in the plan as written, when the problem is about one leg. */
++  leg?: number;
++  app?: string;
++}
++
++/** A checked leg before it is stored: `seq` fixed, state `planned`. */
++export type PlannedLeg = Pick<CrossAppLeg, 'seq' | 'phase' | 'apps' | 'repo'>;
++
++export type PlanCheck = { ok: true; legs: PlannedLeg[] } | { ok: false; problems: PlanProblem[] };
++
++const phaseRank = (p: CrossAppPhase): number => CROSS_APP_PHASES.indexOf(p);
++
++/** The triggers an app allows: `apps.<name>.triggers` if copied, else the Policy's; absent: none. */
++export function appTriggers(config: Pick<MapConfig, 'apps' | 'policy'>, app: string): readonly string[] {
++  const copied = Object.hasOwn(config.apps, app) ? config.apps[app]?.triggers : undefined;
++  if (copied !== undefined) return copied;
++  return Object.hasOwn(config.policy.apps, app) ? (config.policy.apps[app]?.triggers ?? []) : [];
++}
++
++/**
++ * Checks an untrusted plan against the config (at accept, and again before every leg starts:
++ * start check `cross-app-plan`). Every problem is returned, not only the first.
++ */
++export function checkCrossAppPlan(raw: unknown, ctx: PlanContext): PlanCheck {
++  const parsed = CrossAppPlanSchema.safeParse(raw);
++  if (!parsed.success) return { ok: false, problems: [{ code: 'malformed' }] };
++  const plan: CrossAppPlan = parsed.data;
++  const problems: PlanProblem[] = [];
++  const seen = new Map<string, number>();
++  const expandRepos = new Set<string>();
++  const shaped: { index: number; phase: CrossAppPhase; apps: string[]; repoKey: string | null }[] = [];
++
++  if (plan.legs.length < 2) problems.push({ code: 'not-cross-app' });
++  for (const [i, leg] of plan.legs.entries()) {
++    const n = i + 1;
++    const apps = [...leg.apps].sort();
++    if (new Set(apps).size !== apps.length) problems.push({ code: 'duplicate-app', leg: n });
++    const keys = new Set<string>();
++    for (const app of new Set(apps)) {
++      const entry = Object.hasOwn(ctx.config.apps, app) ? ctx.config.apps[app] : undefined;
++      if (!entry) {
++        problems.push({ code: 'unknown-app', leg: n, app });
++        continue;
++      }
++      if (!appTriggers(ctx.config, app).includes(ctx.trigger)) {
++        problems.push({ code: 'trigger-not-allowed', leg: n, app });
++      }
++      keys.add(repoKey(entry.repo));
++    }
++    if (keys.size > 1) problems.push({ code: 'split-repo-leg', leg: n });
++    const key = keys.size === 1 ? ([...keys][0] as string) : null;
++    if (key !== null) {
++      const id = `${key}\n${leg.phase}`;
++      if (seen.has(id)) problems.push({ code: 'duplicate-leg', leg: n });
++      else seen.set(id, n);
++      if (leg.phase === 'expand') expandRepos.add(key);
++    }
++    shaped.push({ index: n, phase: leg.phase, apps: [...new Set(apps)], repoKey: key });
++  }
++  for (const s of shaped) {
++    if (s.phase === 'contract' && s.repoKey !== null && !expandRepos.has(s.repoKey)) {
++      problems.push({ code: 'contract-without-expand', leg: s.index });
++    }
++  }
++  if (!plan.legs.some((l) => l.apps.includes(ctx.itemApp))) {
++    problems.push({ code: 'item-app-missing', app: ctx.itemApp });
++  }
++  if (problems.length > 0) return { ok: false, problems };
++
++  const legs = [...shaped]
++    .sort(
++      (a, b) =>
++        phaseRank(a.phase) - phaseRank(b.phase) ||
++        ((a.repoKey as string) < (b.repoKey as string) ? -1 : (a.repoKey as string) > (b.repoKey as string) ? 1 : 0),
++    )
++    .map(
++      (s, i): PlannedLeg => ({
++        seq: i + 1,
++        phase: s.phase,
++        apps: s.apps,
++        repo: (ctx.config.apps[s.apps[0] as string] as { repo: CrossAppLeg['repo'] }).repo,
++      }),
++    );
++  return { ok: true, legs };
++}
++
++/**
++ * Before a stored leg starts: the plan still passes on the current config and the leg's apps
++ * still live in the repo it was planned for (start check `cross-app-plan` otherwise).
++ */
++export function legStillValid(
++  plan: unknown,
++  ctx: PlanContext,
++  leg: Pick<CrossAppLeg, 'seq' | 'repo' | 'apps'>,
++): boolean {
++  const check = checkCrossAppPlan(plan, ctx);
++  if (!check.ok) return false;
++  const now = check.legs.find((l) => l.seq === leg.seq);
++  return (
++    now !== undefined &&
++    repoKey(now.repo) === repoKey(leg.repo) &&
++    now.apps.length === leg.apps.length &&
++    now.apps.every((a, i) => a === leg.apps[i])
++  );
++}
++
++// ---- legs over time ----
++
++const ENDED_BAD: readonly LegState[] = ['closed', 'refused'];
++
++/**
++ * The legs to start now, in seq order *(ours)*: none once any leg is closed or refused (the item
++ * is stalled until a person acts); otherwise the planned legs of the first phase that is not
++ * fully merged. A later phase opens only when every earlier leg is merged, so a contract pull
++ * request never exists before its consumers have moved. Merge order itself is not enforced
++ * (onboarding §9): people merge.
++ */
++export function legsToStart(legs: readonly CrossAppLeg[]): CrossAppLeg[] {
++  if (legs.some((l) => ENDED_BAD.includes(l.state))) return [];
++  for (const phase of CROSS_APP_PHASES) {
++    const inPhase = legs.filter((l) => l.phase === phase);
++    if (inPhase.every((l) => l.state === 'merged')) continue;
++    return inPhase.filter((l) => l.state === 'planned').sort((a, b) => a.seq - b.seq);
++  }
++  return [];
++}
++
++export interface CrossAppStatus {
++  /** The item state the legs add up to. */
++  state: ItemState;
++  flags: CrossAppFlag[];
++}
++
++/**
++ * What the legs add up to. All merged: `merged` and flag `complete-me` (a person completes it).
++ * A closed leg: `stalled`; a refused leg: `leg-refused`. Never `failed` or `cancelled`: only a
++ * person ends a cross-app item, and merged legs stay merged.
++ */
++export function crossAppStatus(legs: readonly CrossAppLeg[]): CrossAppStatus {
++  const flags: CrossAppFlag[] = [];
++  if (legs.some((l) => l.state === 'closed')) flags.push('stalled');
++  if (legs.some((l) => l.state === 'refused')) flags.push('leg-refused');
++  if (legs.length > 0 && legs.every((l) => l.state === 'merged')) {
++    return { state: 'merged', flags: ['complete-me'] };
++  }
++  let state: ItemState;
++  if (legs.length === 0 || legs.every((l) => l.state === 'planned')) state = 'queued';
++  else if (legs.some((l) => l.state === 'running')) state = 'running';
++  else state = 'in_review';
++  return { state, flags };
++}
++
++/**
++ * The item move to make now: the legs' state if `ITEM_TRANSITIONS` allows it from `current`,
++ * otherwise none (the store would refuse it, and the item waits for the next leg event).
++ */
++export function nextItemState(current: ItemState, legs: readonly CrossAppLeg[]): ItemState | null {
++  const target = crossAppStatus(legs).state;
++  if (target === current) return null;
++  return ITEM_TRANSITIONS[current].includes(target) ? target : null;
++}
++
++// ---- what the service writes ----
++
++/** Tracker writes for a cross-app item. There is deliberately no `complete` (MAP-3, inv-73). */
++export type CrossAppTrackerAction = { kind: 'set-cross-app'; key: string } | { kind: 'set-merged'; key: string };
++
++/**
++ * The tracker writes a leg change calls for: `set-cross-app` when the legs are first stored
++ * (`before` empty), `set-merged` when the last leg merges. Nothing else, ever.
++ */
++export function trackerActions(
++  key: string,
++  before: readonly CrossAppLeg[],
++  after: readonly CrossAppLeg[],
++): CrossAppTrackerAction[] {
++  const out: CrossAppTrackerAction[] = [];
++  if (before.length === 0 && after.length > 0) out.push({ kind: 'set-cross-app', key });
++  const allMerged = (ls: readonly CrossAppLeg[]) => ls.length > 0 && ls.every((l) => l.state === 'merged');
++  if (!allMerged(before) && allMerged(after)) out.push({ kind: 'set-merged', key });
++  return out;
++}
++
++/**
++ * The release step's rule for one key in a production deploy (`packs/kit/ci/release-mark.mjs`
++ * mirrors it). An ordinary item reading "Merged" is completed. A cross-app item gets a
++ * "released in <app>@<version>" comment while it is open or merged, and is never completed by
++ * the step (decision 21). Anything else: no write.
++ */
++export function releaseMarkAction(facts: Pick<ItemFactsV1x, 'status' | 'crossApp'>): ReleaseMarkAction {
++  if (facts.crossApp) return facts.status === 'open' || facts.status === 'merged' ? 'comment' : 'none';
++  return facts.status === 'merged' ? 'complete' : 'none';
++}
++
++// ---- the linking comment ----
++
++const KEY = /^[A-Z][A-Z0-9]{1,9}-[1-9][0-9]{0,9}$/u;
++const APP = /^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$/u;
++
++const LEG_WORDS: Record<LegState, string> = {
++  planned: 'not opened yet',
++  running: 'in progress',
++  open: 'open',
++  merged: 'merged',
++  closed: 'closed without merging',
++  refused: 'ended without a pull request',
++};
++
++/**
++ * The comment the service posts on every leg's pull request, built from service values only
++ * (key, repo names, app names, numbers, fixed words); a value of any other shape throws. It
++ * names no closing keyword, so no merge closes anything. The caller stamps it
++ * (`postStampedComment`) and posts it again when a leg changes state.
++ */
++export function crossAppComment(key: string, legs: readonly CrossAppLeg[], thisSeq: number): string {
++  if (!KEY.test(key)) throw new Error('crossAppComment: bad key');
++  const sorted = [...legs].sort((a, b) => a.seq - b.seq);
++  const lines = [
++    `Cross-app change ${key}: ${sorted.length} pull requests, one per repo and phase (expand, migrate, contract).`,
++    '',
++  ];
++  for (const l of sorted) {
++    if (!RepoSchema.safeParse(l.repo).success) throw new Error('crossAppComment: bad repo');
++    if (l.apps.length === 0 || !l.apps.every((a) => APP.test(a))) throw new Error('crossAppComment: bad app');
++    if (!Number.isSafeInteger(l.seq) || l.seq < 1) throw new Error('crossAppComment: bad seq');
++    if (l.prNumber !== null && (!Number.isSafeInteger(l.prNumber) || l.prNumber < 1)) {
++      throw new Error('crossAppComment: bad pull request number');
++    }
++    const pr = l.prNumber === null ? 'no pull request' : `${l.repo.owner}/${l.repo.name}#${l.prNumber}`;
++    const here = l.seq === thisSeq ? ' (this pull request)' : '';
++    lines.push(
++      `${l.seq}. ${l.phase}: ${l.repo.owner}/${l.repo.name} (${l.apps.join(', ')}), ${pr}, ${LEG_WORDS[l.state]}${here}`,
++    );
++  }
++  const status = crossAppStatus(sorted);
++  lines.push('');
++  if (status.flags.includes('complete-me')) {
++    lines.push(`Every pull request is merged. A person completes ${key} once each app is released.`);
++  } else if (status.flags.includes('stalled') || status.flags.includes('leg-refused')) {
++    lines.push(
++      `${key} is stalled: merged pull requests stay merged and nothing is reverted. A person decides the next step.`,
++    );
++  } else {
++    lines.push(`A later phase opens when every earlier pull request is merged. A person completes ${key}.`);
++  }
++  return lines.join('\n');
++}
+diff --git a/core/packages/multi-app/src/index.ts b/core/packages/multi-app/src/index.ts
+new file mode 100644
+index 0000000..9f524e5
+--- /dev/null
++++ b/core/packages/multi-app/src/index.ts
+@@ -0,0 +1,9 @@
++export * from './apps.js';
++export * from './check.js';
++export * from './cross-app.js';
++export * from './mounts.js';
++export * from './proposed-contract.js';
++export * from './readers.js';
++export * from './scope.js';
++export * from './subset.js';
++export * from './tier.js';
+diff --git a/core/packages/multi-app/src/mounts.test.ts b/core/packages/multi-app/src/mounts.test.ts
+new file mode 100644
+index 0000000..92ff605
+--- /dev/null
++++ b/core/packages/multi-app/src/mounts.test.ts
+@@ -0,0 +1,172 @@
++// MAP-1 as the plan words its test: what lands in the step folder (the own checkout plus every
++// reader mount) holds the run's own apps and the apps that list them, and nothing else.
++import type { Repo } from '@asf/api';
++import { describe, expect, it } from 'vitest';
++import { repoKey } from './apps.js';
++import { type MountPlan, ownCheckoutIncludes, planMounts, readerEntryPath } from './mounts.js';
++import type { MapConfig } from './proposed-contract.js';
++import { API, CONTROL, exampleConfig, MOBILE, makeConfig, PLATFORM } from './testing/fixtures.js';
++
++/** Every file of every repo, as a mirror would list them at the protected head. */
++const TREES: Record<string, string[]> = {
++  [repoKey(CONTROL)]: [
++    'AGENTS.md',
++    'context/glossary.md',
++    '.factory/factory.yaml',
++    '.claude/settings.json',
++    'CLAUDE.md',
++    'keys/deploy.pem',
++  ],
++  [repoKey(PLATFORM)]: [
++    'package.json',
++    'pnpm-lock.yaml',
++    'apps/web/src/page.tsx',
++    'apps/web/AGENTS.md',
++    'apps/web/.env.local',
++    'apps/admin/src/secret-admin.tsx',
++    'apps/admin/AGENTS.md',
++  ],
++  [repoKey(API)]: [
++    'openapi.yaml',
++    'src/server.ts',
++    'AGENTS.md',
++    '.mcp.json',
++    '.claude/commands/x.md',
++    'sub/.git/config',
++    'legacy/billing/rates.ts',
++    'tools/dev/devcontainer.json',
++  ],
++  [repoKey(MOBILE)]: ['App.tsx', 'AGENTS.md'],
++};
++
++/** The step folder a run on `runApps` would see: `worktree/...` and `readers/<app>/...`. */
++function stepView(config: MapConfig, runApps: string[]): { plan: Extract<MountPlan, { ok: true }>; files: string[] } {
++  const plan = planMounts(config, runApps);
++  if (!plan.ok) throw new Error(`refused: ${plan.reason}`);
++  const files: string[] = [];
++  for (const p of TREES[repoKey(plan.repo)] ?? [])
++    if (ownCheckoutIncludes(config, plan, p)) files.push(`worktree/${p}`);
++  for (const m of plan.readers) {
++    for (const p of TREES[repoKey(m.repo)] ?? []) {
++      const dest = readerEntryPath(config, m, p);
++      if (dest !== null) files.push(dest);
++    }
++  }
++  return { plan, files: files.sort() };
++}
++
++describe('MAP-1: the step folder of a run', () => {
++  const config = exampleConfig();
++
++  it('web (a monorepo app read by nobody) sees its app, the shared root files, api and shared context', () => {
++    const { plan, files } = stepView(config, ['web']);
++    expect(plan.inPlace).toEqual([]);
++    expect(plan.readers.map((r) => [r.app, r.dest, r.fromCwd, r.ref])).toEqual([
++      ['api', 'readers/api', '../readers/api', 'protected-head'],
++      ['shared', 'readers/shared', '../readers/shared', 'protected-head'],
++    ]);
++    expect(files).toEqual([
++      'readers/api/AGENTS.md',
++      'readers/api/openapi.yaml',
++      'readers/api/src/server.ts',
++      'readers/api/tools/dev/devcontainer.json',
++      'readers/shared/.factory/factory.yaml',
++      'readers/shared/AGENTS.md',
++      'readers/shared/context/glossary.md',
++      'worktree/apps/web/AGENTS.md',
++      'worktree/apps/web/src/page.tsx',
++      'worktree/package.json',
++      'worktree/pnpm-lock.yaml',
++    ]);
++  });
++
++  it('admin, in the same repo, never sees web, and web never sees admin', () => {
++    expect(stepView(config, ['admin']).files.some((f) => f.includes('apps/web'))).toBe(false);
++    expect(stepView(config, ['web']).files.some((f) => f.includes('apps/admin'))).toBe(false);
++  });
++
++  it('api is read by web and mobile only: admin and api itself mount no api reader', () => {
++    expect(stepView(config, ['admin']).plan.readers.map((r) => r.app)).toEqual(['shared']);
++    expect(stepView(config, ['api']).plan.readers.map((r) => r.app)).toEqual(['shared']);
++    expect(stepView(config, ['mobile']).plan.readers.map((r) => r.app)).toEqual(['api', 'shared']);
++  });
++
++  it('a reader mount drops denied paths, harness configs, instruction files of harnesses and nested .git', () => {
++    const files = stepView(config, ['mobile']).files;
++    for (const bad of ['.mcp.json', '.claude', 'CLAUDE.md', 'sub/.git', 'legacy/billing', 'deploy.pem']) {
++      expect(files.filter((f) => f.startsWith('readers/') && f.includes(bad))).toEqual([]);
++    }
++  });
++
++  it('the own checkout drops denied paths too', () => {
++    expect(stepView(config, ['web']).files).not.toContain('worktree/apps/web/.env.local');
++  });
++
++  it('a same-repo app that grants the read stays in place in the checkout', () => {
++    const c = exampleConfig({
++      policyApps: { ...exampleConfig().policy.apps, admin: { triggers: ['request'], readers: ['web'] } },
++    });
++    const { plan, files } = stepView(c, ['web']);
++    expect(plan.inPlace).toEqual(['admin']);
++    expect(files).toContain('worktree/apps/admin/src/secret-admin.tsx');
++    expect(stepView(c, ['admin']).files.some((f) => f.includes('apps/web'))).toBe(false);
++  });
++
++  it('a reader at a repo root does not carry a deeper app it holds', () => {
++    const c = makeConfig({
++      apps: { root: { repo: PLATFORM }, web: { repo: PLATFORM, path: 'apps/web' }, mobile: { repo: MOBILE } },
++      policyApps: {
++        root: { triggers: [], readers: ['mobile'] },
++        web: { triggers: [] },
++        mobile: { triggers: [] },
++      },
++    });
++    const files = stepView(c, ['mobile']).files;
++    expect(files).toContain('readers/root/package.json');
++    expect(files).toContain('readers/root/apps/admin/AGENTS.md');
++    expect(files.some((f) => f.startsWith('readers/root/apps/web'))).toBe(false);
++  });
++
++  it('refuses an unknown app, apps in two repos, and too many reader mounts', () => {
++    expect(planMounts(config, ['nope'])).toMatchObject({ ok: false, check: 'cross-app-plan', reason: 'unknown-app' });
++    expect(planMounts(config, ['web', 'api'])).toMatchObject({
++      ok: false,
++      check: 'cross-app-plan',
++      reason: 'split-repo',
++    });
++    const many: MapConfig['apps'] = { run: { repo: API } };
++    const gates: MapConfig['policy']['apps'] = { run: { triggers: [] } };
++    for (let i = 0; i < 9; i++) {
++      many[`r${i}`] = { repo: { owner: 'acme', name: `r${i}` } as Repo };
++      gates[`r${i}`] = { triggers: [], readers: ['*'] };
++    }
++    expect(planMounts(makeConfig({ apps: many, policyApps: gates }), ['run'])).toMatchObject({
++      ok: false,
++      check: 'reader-unavailable',
++      reason: 'over-cap',
++    });
++  });
++});
++
++describe('inv-X-1: fields absent, the checkout is what it was', () => {
++  it('one app, no path, no readers: every non-denied path, no mount', () => {
++    const c = makeConfig({ apps: { app: { repo: API } }, deny: ['legacy/billing/**'] });
++    const { plan, files } = stepView(c, ['app']);
++    expect(plan.readers).toEqual([]);
++    expect(plan.inPlace).toEqual([]);
++    expect(files).toEqual(
++      (TREES[repoKey(API)] ?? [])
++        .filter((p) => !p.startsWith('legacy/billing/'))
++        .map((p) => `worktree/${p}`)
++        .sort(),
++    );
++  });
++
++  it('several apps in several repos, no path, no readers: each sees its own repo only', () => {
++    const c = makeConfig({
++      apps: { api: { repo: API }, mobile: { repo: MOBILE } },
++      policyApps: { api: { triggers: ['request'] }, mobile: { triggers: ['request'] } },
++    });
++    expect(stepView(c, ['mobile']).files).toEqual(['worktree/AGENTS.md', 'worktree/App.tsx']);
++  });
++});
+diff --git a/core/packages/multi-app/src/mounts.ts b/core/packages/multi-app/src/mounts.ts
+new file mode 100644
+index 0000000..c534a0e
+--- /dev/null
++++ b/core/packages/multi-app/src/mounts.ts
+@@ -0,0 +1,129 @@
++// What a run sees (MAP-1; plan-v1.x MAP "service/src/mounts.ts"). Pure: the service's checkout
++// (publish/checkout.ts) asks these predicates per path, after its own deny, submodule and
++// symlink rules, which still apply.
++//
++// - The run's own checkout is its repo at the run's commit, less the subtrees of other apps in
++//   that repo that do not list a run app in `readers`. Files under no app root (a monorepo's root
++//   manifest, its lockfile) are read by every app of the repo. A path two apps claim is nobody's.
++// - Each readable app in another repo is a read-only folder `readers/<app>/` holding that app's
++//   root at its protected head, less `dataBoundaries.deny`, harness configs and nested `.git`,
++//   and less the subtrees of deeper apps there (each has its own mount if it grants the read).
++// - No `path` and no `readers` anywhere (every install before MAP): the own checkout keeps every
++//   path and there is no reader mount (inv-X-1).
++import { FORBIDDEN_PATHS, matchAny, NEVER_AUTO_MERGE_PATHS, type Repo } from '@asf/api';
++import { appRelative, appsInRepo, ownership, repoKey } from './apps.js';
++import {
++  type MapConfig,
++  type MapStartCheck,
++  READER_MOUNT_CAPS,
++  READERS_DIR_FROM_CWD,
++  STEP_DIRS_V1X,
++} from './proposed-contract.js';
++import { readableApps } from './readers.js';
++
++export interface ReaderMount {
++  app: string;
++  repo: Repo;
++  /** The reader app's root in its repo (`''`: the repo root). */
++  root: string;
++  /** Where it lands, relative to the step folder. */
++  dest: string;
++  /** How the harness reaches it from its cwd (`worktree/`). */
++  fromCwd: string;
++  /** Always the reader repo's protected head: never a factory branch, never the run's commit. */
++  ref: 'protected-head';
++}
++
++export type MountPlan =
++  | {
++      ok: true;
++      repo: Repo;
++      /** The run's own apps (the item's app, or a leg's apps), sorted. */
++      runApps: string[];
++      /** Readable apps of the same repo: kept in place in the checkout (read, never written). */
++      inPlace: string[];
++      readers: ReaderMount[];
++    }
++  | { ok: false; check: MapStartCheck; reason: 'unknown-app' | 'split-repo' | 'over-cap' };
++
++/** The mounts of a run on `runApps` (MAP-1). Every run app must be in one repo. */
++export function planMounts(config: Pick<MapConfig, 'apps' | 'policy'>, runApps: readonly string[]): MountPlan {
++  const apps = [...new Set(runApps)].sort();
++  const readable = readableApps(config, apps);
++  if (!readable.ok) return { ok: false, check: 'cross-app-plan', reason: 'unknown-app' };
++  const repoOf = (name: string): Repo => (config.apps[name] as { repo: Repo }).repo;
++  if (new Set(apps.map((a) => repoKey(repoOf(a)))).size !== 1) {
++    return { ok: false, check: 'cross-app-plan', reason: 'split-repo' };
++  }
++  const repo = repoOf(apps[0] as string);
++  const inPlace: string[] = [];
++  const readers: ReaderMount[] = [];
++  for (const name of readable.apps) {
++    const app = config.apps[name] as { repo: Repo; path?: string | null };
++    if (repoKey(app.repo) === repoKey(repo)) {
++      inPlace.push(name);
++      continue;
++    }
++    readers.push({
++      app: name,
++      repo: app.repo,
++      root: (app.path ?? '').replace(/\/$/u, ''),
++      dest: `${STEP_DIRS_V1X.readers}/${name}`,
++      fromCwd: `${READERS_DIR_FROM_CWD}/${name}`,
++      ref: 'protected-head',
++    });
++  }
++  if (readers.length > READER_MOUNT_CAPS.maxReaders) {
++    return { ok: false, check: 'reader-unavailable', reason: 'over-cap' };
++  }
++  return { ok: true, repo, runApps: apps, inPlace, readers };
++}
++
++/**
++ * Whether a repo path of the run's own repo is in its checkout. `deny` is `dataBoundaries.deny`
++ * (repo-relative, as v0.1). An unsafe or ambiguous path is left out.
++ */
++export function ownCheckoutIncludes(
++  config: Pick<MapConfig, 'apps' | 'policy'>,
++  plan: Extract<MountPlan, { ok: true }>,
++  path: string,
++): boolean {
++  if (matchAny(config.policy.deny, path)) return false;
++  const o = ownership(path, appsInRepo(config, plan.repo));
++  if (o.kind === 'none') return true;
++  if (o.kind !== 'app') return false;
++  return plan.runApps.includes(o.name) || plan.inPlace.includes(o.name);
++}
++
++/**
++ * Harness configs and the instruction files a harness loads on its own (`CLAUDE.md`, the
++ * `AGENTS.override.md` overlay) never reach a reader mount, whatever the reader repo holds: a
++ * reader is data. `AGENTS.md` and `context/` stay: they are what the reader is for (onboarding §7).
++ */
++const READER_DROP: readonly string[] = [
++  'CLAUDE.md',
++  'CLAUDE.local.md',
++  'AGENTS.override.md',
++  ...NEVER_AUTO_MERGE_PATHS['harness-config'],
++  ...FORBIDDEN_PATHS['harness-config'],
++  ...FORBIDDEN_PATHS['nested-git'],
++];
++
++/**
++ * Where a repo path of a reader app's repo lands, relative to the step folder
++ * (`readers/<app>/<app-relative path>`), or null when it is left out: outside the reader's root,
++ * under a deeper app's root, denied, a harness config, a nested `.git`, or unsafe.
++ */
++export function readerEntryPath(
++  config: Pick<MapConfig, 'apps' | 'policy'>,
++  mount: ReaderMount,
++  path: string,
++): string | null {
++  if (matchAny(config.policy.deny, path)) return null;
++  const rel = appRelative(path, mount.root);
++  if (rel === null) return null;
++  if (matchAny(READER_DROP, path) || matchAny(READER_DROP, rel)) return null;
++  const o = ownership(path, appsInRepo(config, mount.repo));
++  if (o.kind !== 'app' || o.name !== mount.app) return null;
++  return `${mount.dest}/${rel}`;
++}
+diff --git a/core/packages/multi-app/src/proposed-contract.ts b/core/packages/multi-app/src/proposed-contract.ts
+new file mode 100644
+index 0000000..5108716
+--- /dev/null
++++ b/core/packages/multi-app/src/proposed-contract.ts
+@@ -0,0 +1,210 @@
++// The contract MAP (plan-v1.x §4 "MAP") needs and that does not exist yet. Each block names the
++// file it belongs in; the exact diff is in core/.build/requests/ahead-v1x-map.md. When the
++// contracts agent lands them, this file becomes re-exports and nothing else in the package moves.
++//
++// Ours (marked *(ours)* in the request): the `readers/` step folder, the reader caps, leg states,
++// the leg scheduler's phase gate, the cross-app label and `MAX_CROSS_APP_LEGS`.
++import type { EffectiveConfig, Repo, Tier, TierReason } from '@asf/api';
++import { z } from 'zod';
++
++/** The module ID every MAP refusal and start-up problem carries (inv-X-4: names itself). */
++export const MAP_MODULE = 'MAP';
++
++// ---- packages/api/src/config.ts ----
++
++/**
++ * `Factory.apps.<name>` after the spec layer. `path` and `environment` are absent or null when the
++ * field is omitted, which reads exactly as v0.8 does: the app is the whole repo, no environment.
++ */
++export interface EffectiveAppV1x {
++  repo: Repo;
++  triggers?: string[];
++  /** `apps.<name>.path`, normalised (no trailing `/`); null or absent: the repo root. */
++  path?: string | null;
++  /** `apps.<name>.environment`, relative to the app root; null or absent: none. */
++  environment?: string | null;
++}
++
++/**
++ * `Policy.apps.<name>` after the combine. `readers` absent means none (the built-in default, and
++ * what a pack policy alone can never change: MAP-2).
++ */
++export interface EffectivePolicyAppV1x {
++  triggers: string[];
++  readers?: string[];
++}
++
++/** `EffectiveConfig` with the two widened maps. Structurally a superset of today's shape. */
++export type MapConfig = Omit<EffectiveConfig, 'apps' | 'policy'> & {
++  apps: Record<string, EffectiveAppV1x>;
++  policy: Omit<EffectiveConfig['policy'], 'apps'> & { apps: Record<string, EffectivePolicyAppV1x> };
++};
++
++/** `readers: ["*"]`: every app's runs may read this one (onboarding §6: shared context). */
++export const READER_WILDCARD = '*';
++
++// ---- packages/seams/src/layout.ts ----
++
++/**
++ * The step folder gains `readers/<app>/`: one read-only folder per reader app in another repo.
++ * It sits beside `worktree/`, never inside it, so nothing there is exported or published, and it
++ * is no parent of the cwd, so no harness loads instructions from it. *(ours)*
++ */
++export const STEP_DIRS_V1X = { worktree: 'worktree', harness: 'harness', readers: 'readers' } as const;
++export const READERS_DIR_FROM_CWD = '../readers';
++
++/** *(ours)* At most this many reader mounts per run; each mount within `WORKTREE_TAR_CAPS`. */
++export const READER_MOUNT_CAPS = { maxReaders: 8, maxTotalBytes: 400 * 1024 * 1024 } as const;
++
++// ---- packages/api/src/events.ts ----
++
++/** New start checks (`START_CHECKS` gains them). */
++export const MAP_START_CHECKS = [
++  /** A reader app's protected head could not be read or checked out: the run does not start. */
++  'reader-unavailable',
++  /** `apps.<name>.environment` is missing or denied at the app commit, or the adapter cannot boot it. */
++  'environment-missing',
++  /** The leg's apps no longer match the config (an app removed, its repo moved, its trigger gone). */
++  'cross-app-plan',
++] as const;
++export type MapStartCheck = (typeof MAP_START_CHECKS)[number];
++
++/** New publish check (`PUBLISH_CHECKS` gains it): a change outside the run's app roots. */
++export const MAP_PUBLISH_CHECKS = ['outside-app'] as const;
++export type MapPublishCheck = (typeof MAP_PUBLISH_CHECKS)[number];
++
++// ---- packages/api/src/states.ts ----
++
++/** Expand, migrate, contract (onboarding §6): the provider adds, consumers move, the provider removes. */
++export const CROSS_APP_PHASES = ['expand', 'migrate', 'contract'] as const;
++export type CrossAppPhase = (typeof CROSS_APP_PHASES)[number];
++
++/**
++ * One leg = one repo and one phase = one run, one branch and one pull request. *(ours)*
++ * `planned` (not started) → `running` (its run is live, no pull request yet) → `open` (pull
++ * request open) → `merged` | `closed` (closed unmerged). `refused`: its run failed or was cancelled
++ * before a pull request existed. `merged` is final; nothing ever reverts it.
++ */
++export const LEG_STATES = ['planned', 'running', 'open', 'merged', 'closed', 'refused'] as const;
++export type LegState = (typeof LEG_STATES)[number];
++
++/** Why a cross-app item is flagged on the needs-you list. Codes, never text. */
++export const CROSS_APP_FLAGS = [
++  /** A leg's pull request was closed unmerged: merged legs stay, nothing is reverted. */
++  'stalled',
++  /** A leg's run ended without a pull request. */
++  'leg-refused',
++  /** Every leg is merged: a person completes the item (decision 21). */
++  'complete-me',
++] as const;
++export type CrossAppFlag = (typeof CROSS_APP_FLAGS)[number];
++
++/** *(ours)* Legs per item: two phases on a provider plus four consumers. */
++export const MAX_CROSS_APP_LEGS = 6;
++
++/** Why a cross-app plan is refused (at accept and again at each leg's start). */
++export const CROSS_APP_PLAN_PROBLEMS = [
++  'malformed',
++  'not-cross-app',
++  'too-many-legs',
++  'unknown-app',
++  'trigger-not-allowed',
++  'split-repo-leg',
++  'duplicate-leg',
++  'duplicate-app',
++  'contract-without-expand',
++  'item-app-missing',
++] as const;
++export type CrossAppPlanProblem = (typeof CROSS_APP_PLAN_PROBLEMS)[number];
++
++// ---- packages/api/src/steps.ts: BriefBody gains `crossApp` ----
++
++const appName = z.string().regex(/^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$/);
++
++/**
++ * The plan `core:plan` writes for a cross-app change, carried in the brief (so `accept` names it
++ * by the brief's hash, and a person approves which apps are written). Untrusted until
++ * `checkCrossAppPlan` passes; checked again at every leg's start.
++ */
++export const CrossAppPlanSchema = z
++  .object({
++    legs: z
++      .array(
++        z
++          .object({
++            apps: z.array(appName).min(1).max(MAX_CROSS_APP_LEGS),
++            phase: z.enum(CROSS_APP_PHASES),
++          })
++          .strict(),
++      )
++      .min(1)
++      .max(MAX_CROSS_APP_LEGS),
++  })
++  .strict();
++export type CrossAppPlan = z.infer<typeof CrossAppPlanSchema>;
++
++// ---- packages/api/src/records.ts and the migration ----
++
++/** A `cross_app_legs` row. */
++export interface CrossAppLeg {
++  workItemId: string;
++  /** 1-based, phase order then app order; fixed at accept. */
++  seq: number;
++  phase: CrossAppPhase;
++  /** Sorted; all in `repo`. */
++  apps: string[];
++  repo: Repo;
++  state: LegState;
++  runId: string | null;
++  prNumber: number | null;
++}
++
++// ---- packages/api/src/events.ts: LOG_EVENTS gains three ----
++
++export const CROSS_APP_LOG_EVENTS = {
++  'crossapp.planned': z.object({ legs: z.number().int().min(1).max(MAX_CROSS_APP_LEGS) }).strict(),
++  'crossapp.leg': z
++    .object({
++      seq: z.number().int().min(1).max(MAX_CROSS_APP_LEGS),
++      phase: z.enum(CROSS_APP_PHASES),
++      state: z.enum(LEG_STATES),
++    })
++    .strict(),
++  'crossapp.flagged': z.object({ flag: z.enum(CROSS_APP_FLAGS) }).strict(),
++} as const;
++
++// ---- packages/seams/src/types.ts (v0.8's Tracker) ----
++
++/** The fixed label the service puts on a cross-app item's tracker issue. *(ours)* */
++export const CROSS_APP_LABEL = 'factory:cross-app';
++
++/**
++ * v0.8's `ItemFacts` gains `crossApp`, and `Tracker` gains `setCrossApp`. There is still no
++ * `complete` method: the service never completes an item (inv-73), and a cross-app item is not
++ * completed by the release step either (decision 21): MAP-3.
++ */
++export interface ItemFactsV1x {
++  key: string;
++  status: 'open' | 'merged' | 'completed' | 'cancelled';
++  crossApp: boolean;
++}
++
++/** What the release step (`packs/kit/ci/release-mark.mjs`) does for one deployed key. */
++export type ReleaseMarkAction = 'complete' | 'comment' | 'none';
++
++// ---- service/src/context.ts ----
++
++/** `TierDecision` and the tier function's input, as the service has them today. */
++export interface TierDecisionLike {
++  tier: Tier;
++  reasons: TierReason[];
++}
++export interface TierInputLike {
++  app: string;
++  pr: { files: readonly string[]; additions: number; deletions: number } | null;
++  checks: readonly { name: string; status: string }[] | null;
++  config: EffectiveConfig | null;
++  diffTruncated: boolean;
++  route?: unknown;
++}
++export type ChooseTier = (i: TierInputLike) => TierDecisionLike;
+diff --git a/core/packages/multi-app/src/readers.test.ts b/core/packages/multi-app/src/readers.test.ts
+new file mode 100644
+index 0000000..9b598f4
+--- /dev/null
++++ b/core/packages/multi-app/src/readers.test.ts
+@@ -0,0 +1,166 @@
++// MAP-1 (who reads what) and MAP-2 (a pack cannot widen readers).
++import { describe, expect, it } from 'vitest';
++import { combineReadersFloor, intersectReaders, readableApps, readersWidening } from './readers.js';
++import { API, exampleConfig, MOBILE, makeConfig, PLATFORM } from './testing/fixtures.js';
++
++describe('MAP-1: a run reads its own app and the apps that list it; default none', () => {
++  const config = exampleConfig();
++  it.each([
++    [['web'], ['api', 'shared']],
++    [['mobile'], ['api', 'shared']],
++    [['admin'], ['shared']],
++    [['api'], ['shared']],
++    [['shared'], []],
++    [
++      ['web', 'admin'],
++      ['api', 'shared'],
++    ],
++  ])('run on %j reads %j', (run, want) => {
++    expect(readableApps(config, run)).toEqual({ ok: true, apps: want });
++  });
++
++  it('reads nothing by default: no readers anywhere', () => {
++    const plain = makeConfig({
++      apps: { a: { repo: API }, b: { repo: MOBILE } },
++      policyApps: { a: { triggers: ['request'] }, b: { triggers: ['request'] } },
++    });
++    expect(readableApps(plain, ['a'])).toEqual({ ok: true, apps: [] });
++  });
++
++  it('an app with no Policy.apps entry is read by nobody', () => {
++    const c = makeConfig({
++      apps: { a: { repo: API }, b: { repo: MOBILE } },
++      policyApps: { a: { triggers: ['request'], readers: ['b'] } },
++    });
++    expect(readableApps(c, ['a'])).toEqual({ ok: true, apps: [] });
++    expect(readableApps(c, ['b'])).toEqual({ ok: true, apps: ['a'] });
++  });
++
++  it('an empty readers list grants nothing', () => {
++    const c = makeConfig({
++      apps: { a: { repo: API }, b: { repo: MOBILE } },
++      policyApps: { a: { triggers: [], readers: [] }, b: { triggers: [] } },
++    });
++    expect(readableApps(c, ['b'])).toEqual({ ok: true, apps: [] });
++  });
++
++  it('refuses an unknown run app or none at all, and reads nothing then', () => {
++    expect(readableApps(config, ['nope'])).toEqual({ ok: false, unknown: ['nope'] });
++    expect(readableApps(config, [])).toEqual({ ok: false, unknown: [] });
++    // `__proto__` and friends are not apps.
++    expect(readableApps(config, ['constructor'])).toEqual({ ok: false, unknown: ['constructor'] });
++  });
++
++  it('never lists the run app itself, even under "*"', () => {
++    expect(readableApps(config, ['shared'])).toEqual({ ok: true, apps: [] });
++  });
++
++  it('holds for every pair over a random grant table', () => {
++    const names = ['a', 'b', 'c', 'd', 'e'];
++    let seed = 7;
++    const rnd = () => {
++      seed = (seed * 1103515245 + 12345) & 0x7fffffff;
++      return seed / 0x7fffffff;
++    };
++    for (let n = 0; n < 300; n++) {
++      const policyApps: Record<string, { triggers: string[]; readers?: string[] }> = {};
++      for (const x of names) {
++        const r = rnd();
++        if (r < 0.2) continue; // no entry
++        if (r < 0.4) policyApps[x] = { triggers: [] };
++        else if (r < 0.5) policyApps[x] = { triggers: [], readers: ['*'] };
++        else policyApps[x] = { triggers: [], readers: names.filter((y) => y !== x && rnd() < 0.4) };
++      }
++      const c = makeConfig({
++        apps: Object.fromEntries(names.map((x) => [x, { repo: { owner: 'o', name: x } }])),
++        policyApps,
++      });
++      for (const run of names) {
++        const got = readableApps(c, [run]);
++        if (!got.ok) throw new Error('unexpected');
++        for (const other of names) {
++          const readers = policyApps[other]?.readers;
++          const want = other !== run && readers !== undefined && (readers.includes('*') || readers.includes(run));
++          expect(got.apps.includes(other)).toBe(want);
++        }
++      }
++    }
++  });
++
++  it('the same answer whatever repos hold the apps', () => {
++    const c = exampleConfig({
++      apps: {
++        shared: { repo: PLATFORM },
++        web: { repo: PLATFORM, path: 'apps/web' },
++        admin: { repo: PLATFORM, path: 'apps/admin' },
++        api: { repo: PLATFORM, path: 'services/api' },
++        mobile: { repo: MOBILE },
++      },
++    });
++    expect(readableApps(c, ['admin'])).toEqual({ ok: true, apps: ['shared'] });
++  });
++});
++
++describe('MAP-2: a pack cannot widen readers', () => {
++  it.each([
++    // local, pack, combined
++    [undefined, undefined, undefined],
++    [undefined, ['*'], undefined],
++    [undefined, ['web'], undefined],
++    [[], ['web'], []],
++    [['web'], ['*'], ['web']],
++    [['web'], ['web', 'mobile'], ['web']],
++    [['web', 'mobile'], ['mobile'], ['mobile']],
++    [['*'], ['web'], ['web']],
++    [['*'], ['*'], ['*']],
++    [['web'], undefined, ['web']],
++    [['web'], [], []],
++  ])('local %j, pack %j → %j', (local, pack, want) => {
++    expect(combineReadersFloor(local, pack)).toEqual(want);
++  });
++
++  it('intersects "*" as everything, unset as no constraint', () => {
++    expect(intersectReaders(['*'], ['a', 'a'])).toEqual(['a']);
++    expect(intersectReaders(undefined, ['a'])).toEqual(['a']);
++    expect(intersectReaders(['a', 'b'], ['b', 'c'])).toEqual(['b']);
++  });
++
++  it('flags every grant beyond the local policies', () => {
++    expect(
++      readersWidening(
++        { api: { readers: ['web'] }, shared: { readers: ['*'] }, mobile: {} },
++        {
++          api: { readers: ['web', 'mobile'] },
++          shared: { readers: ['*'] },
++          mobile: { readers: ['web'] },
++          ghost: { readers: ['*'] },
++        },
++      ),
++    ).toEqual([
++      { app: 'api', reader: 'mobile' },
++      { app: 'ghost', reader: '*' },
++      { app: 'mobile', reader: 'web' },
++    ]);
++    expect(readersWidening({ api: { readers: ['web'] } }, { api: { readers: ['*'] } })).toEqual([
++      { app: 'api', reader: '*' },
++    ]);
++  });
++
++  it('the floor never widens: random local and pack lists', () => {
++    const pool = ['*', 'a', 'b', 'c'];
++    let seed = 11;
++    const rnd = () => {
++      seed = (seed * 1103515245 + 12345) & 0x7fffffff;
++      return seed / 0x7fffffff;
++    };
++    const pick = (): string[] | undefined => (rnd() < 0.25 ? undefined : pool.filter(() => rnd() < 0.4));
++    for (let n = 0; n < 2000; n++) {
++      const local = pick();
++      let combined = local;
++      for (let k = 0; k < 3; k++) combined = combineReadersFloor(combined, pick());
++      const localGate = local === undefined ? {} : { readers: local };
++      const out = combined === undefined ? {} : { readers: combined };
++      expect(readersWidening({ x: localGate }, { x: out })).toEqual([]);
++    }
++  });
++});
+diff --git a/core/packages/multi-app/src/readers.ts b/core/packages/multi-app/src/readers.ts
+new file mode 100644
+index 0000000..dd5c337
+--- /dev/null
++++ b/core/packages/multi-app/src/readers.ts
+@@ -0,0 +1,96 @@
++// Readers (onboarding §6, MAP-1 and MAP-2).
++//
++// MAP-1: a run reads its own apps, plus the apps whose `Policy.apps.<name>.readers` list one of
++// them (or `"*"`). Default: none. Nothing else is mounted.
++// MAP-2: a pack cannot widen `readers`. The combine table's floor rule already drops a pack's
++// readers where the local policy sets none; `combineReaders` below is the same rule made aware of
++// `"*"` (a literal intersect turns `["*"]` ∩ `["web"]` into `[]`, safe but wrong), and
++// `readersWidening` is the check run after the combine: any grant the local policies did not
++// make is a start-up refusal (inv-X-4), whatever path produced it.
++import { type MapConfig, READER_WILDCARD } from './proposed-contract.js';
++
++/** True when `readers` lets a run on any of `runApps` read the app that lists it. */
++export function grantsRead(readers: readonly string[] | undefined, runApps: readonly string[]): boolean {
++  if (readers === undefined) return false;
++  return readers.includes(READER_WILDCARD) || runApps.some((a) => readers.includes(a));
++}
++
++export type Readable =
++  | { ok: true; apps: string[] }
++  /** A run app with no `Factory.apps` entry: nothing is mounted at all. */
++  | { ok: false; unknown: string[] };
++
++/**
++ * The apps a run on `runApps` may read besides its own, sorted (MAP-1). An app with no
++ * `Policy.apps` entry, or an entry without `readers`, is read by nobody.
++ */
++export function readableApps(config: Pick<MapConfig, 'apps' | 'policy'>, runApps: readonly string[]): Readable {
++  const unknown = runApps.filter((a) => !Object.hasOwn(config.apps, a));
++  if (unknown.length > 0 || runApps.length === 0) return { ok: false, unknown };
++  const apps = Object.keys(config.apps)
++    .filter((name) => !runApps.includes(name))
++    .filter((name) => {
++      const gate = Object.hasOwn(config.policy.apps, name) ? config.policy.apps[name] : undefined;
++      return grantsRead(gate?.readers, runApps);
++    })
++    .sort();
++  return { ok: true, apps };
++}
++
++function dedupe(list: readonly string[]): string[] {
++  return [...new Set(list)];
++}
++
++/**
++ * The combine table's `intersect` for `readers`, aware of `"*"`: `"*"` ∩ X = X. Unset adds no
++ * constraint.
++ */
++export function intersectReaders(
++  a: readonly string[] | undefined,
++  b: readonly string[] | undefined,
++): string[] | undefined {
++  if (a === undefined) return b === undefined ? undefined : dedupe(b);
++  if (b === undefined) return dedupe(a);
++  if (a.includes(READER_WILDCARD)) return dedupe(b);
++  if (b.includes(READER_WILDCARD)) return dedupe(a);
++  return dedupe(a.filter((x) => b.includes(x)));
++}
++
++/**
++ * The floor rule for a pack policy's `readers` against the local result: where the local
++ * policies set none, the pack's entry is dropped (a pack can narrow a list, never create one).
++ */
++export function combineReadersFloor(
++  local: readonly string[] | undefined,
++  pack: readonly string[] | undefined,
++): string[] | undefined {
++  return local === undefined ? undefined : intersectReaders(local, pack);
++}
++
++export interface ReadersWidening {
++  /** The app whose `readers` grants more than the local policies did. */
++  app: string;
++  /** The grant no local policy made (`"*"` included). */
++  reader: string;
++}
++
++/**
++ * Every reader grant in `effective` that the local (human-merged) policies' combined `readers`
++ * do not make (MAP-2). Empty on a correct combine; anything else fails the start-up check.
++ */
++export function readersWidening(
++  local: Readonly<Record<string, { readers?: readonly string[] } | undefined>>,
++  effective: Readonly<Record<string, { readers?: readonly string[] }>>,
++): ReadersWidening[] {
++  const out: ReadersWidening[] = [];
++  for (const app of Object.keys(effective).sort()) {
++    const granted = effective[app]?.readers ?? [];
++    const base = Object.hasOwn(local, app) ? local[app]?.readers : undefined;
++    for (const reader of granted) {
++      const ok =
++        base !== undefined && (base.includes(READER_WILDCARD) || (reader !== READER_WILDCARD && base.includes(reader)));
++      if (!ok) out.push({ app, reader });
++    }
++  }
++  return out;
++}
+diff --git a/core/packages/multi-app/src/scope.ts b/core/packages/multi-app/src/scope.ts
+new file mode 100644
+index 0000000..5773bc7
+--- /dev/null
++++ b/core/packages/multi-app/src/scope.ts
+@@ -0,0 +1,48 @@
++// Write scope (onboarding §6 "Write: only the work item's apps"). A run publishes to one repo; a
++// changed path is in scope only when it belongs to one of the run's apps (the deepest app root
++// holding it). Anything else is publish check `outside-app`: no pull request is opened or updated.
++// A shared root file of a monorepo (its lockfile) belongs to no app: to change it, the client
++// declares the repo root as an app and the item names it.
++//
++// With no `path` anywhere (every install before MAP) the run's one app owns every path, so the
++// check never fires (inv-X-1).
++import type { Repo } from '@asf/api';
++import { appRelative, appsInRepo, ownership } from './apps.js';
++import type { MapConfig } from './proposed-contract.js';
++
++/** Changed repo paths outside every one of `runApps`' roots, in input order. */
++export function outsideAppHits(
++  config: Pick<MapConfig, 'apps'>,
++  repo: Repo,
++  runApps: readonly string[],
++  changed: readonly string[],
++): string[] {
++  const apps = appsInRepo(config, repo);
++  return changed.filter((p) => {
++    const o = ownership(p, apps);
++    return !(o.kind === 'app' && runApps.includes(o.name));
++  });
++}
++
++/**
++ * `files` (repo paths) that belong to `app`, made relative to its root: what the app's policy
++ * paths (`areas[].paths`, `autoMerge.paths`) are matched against.
++ */
++export function filesOfApp(
++  config: Pick<MapConfig, 'apps'>,
++  repo: Repo,
++  app: string,
++  files: readonly string[],
++): string[] {
++  const apps = appsInRepo(config, repo);
++  const root = apps.find((a) => a.name === app)?.root;
++  if (root === undefined) return [];
++  const out: string[] = [];
++  for (const f of files) {
++    const o = ownership(f, apps);
++    if (o.kind !== 'app' || o.name !== app) continue;
++    const rel = appRelative(f, root);
++    if (rel !== null) out.push(rel);
++  }
++  return out;
++}
+diff --git a/core/packages/multi-app/src/subset.ts b/core/packages/multi-app/src/subset.ts
+new file mode 100644
+index 0000000..b75f200
+--- /dev/null
++++ b/core/packages/multi-app/src/subset.ts
+@@ -0,0 +1,128 @@
++// The spec side of MAP's switch (plan-v1.x MAP "Seam, switch"): three subset rows move from
++// `refused` to `enforced`, each with the narrowing below, written in the shape of
++// `spec/src/subset-table.ts` (`SubsetValue` → `Narrowing`) so the contracts agent can paste them in.
++// The types are structural copies: this package imports `@asf/api` only, so spec can import it.
++//
++// What stays as is: `areas[].apps` (enforced since v0.1; guardrails already refuses an unknown
++// name), `mergeTiers.autoMerge.apps` (report-only, inv-43; guardrails refuses an unknown name),
++// and the duplicate-root refusal (`guardrail.app-repo-duplicate`, which `appRootKey` makes
++// blind to a trailing `/`).
++import { appRootProblem, environmentProblem } from './apps.js';
++import { READER_WILDCARD } from './proposed-contract.js';
++
++type DocPathLike = readonly (string | number)[];
++
++export interface SubsetValueLike {
++  readonly value: unknown;
++  readonly keys: readonly string[];
++  readonly docPath: DocPathLike;
++  readonly factory: { spec: { apps?: Record<string, { repo: string; path?: string }> } } | null;
++}
++
++export type NarrowingLike =
++  | { readonly refuse: string; readonly fix?: string; readonly at?: DocPathLike }
++  | { readonly inert: string }
++  | null;
++
++export interface SubsetRowLike {
++  readonly path: string;
++  readonly class: 'enforced';
++  readonly reason: string;
++  readonly narrow: (v: SubsetValueLike) => NarrowingLike;
++}
++
++/** `factory:spec.apps.*.path`: a plain relative folder outside the forbidden folders. */
++export const appPathNarrow = (v: SubsetValueLike): NarrowingLike => {
++  const why = appRootProblem(String(v.value));
++  if (why === 'unsafe-path') {
++    return { refuse: `app root ${String(v.value)} is not a plain relative folder`, fix: 'Use a path like apps/web.' };
++  }
++  if (why === 'forbidden-root') {
++    return {
++      refuse: `app root ${String(v.value)} is inside a folder no app may live in (.git, .github, .factory, .claude)`,
++      fix: 'Point path at the app folder.',
++    };
++  }
++  return null;
++};
++
++/** `factory:spec.apps.*.environment`: a devcontainer.json under the app root. */
++export const appEnvironmentNarrow = (v: SubsetValueLike): NarrowingLike => {
++  const why = environmentProblem(String(v.value));
++  if (why === 'unsafe-path') {
++    return {
++      refuse: `environment ${String(v.value)} is not a plain relative file path`,
++      fix: 'Use a path like .devcontainer/devcontainer.json.',
++    };
++  }
++  if (why === 'not-devcontainer') {
++    return {
++      refuse: `environment ${String(v.value)} is not a devcontainer.json`,
++      fix: 'Point environment at the devcontainer.json.',
++    };
++  }
++  return null;
++};
++
++/**
++ * `policy:spec.apps.*.readers`: `"*"` alone or app names; an app does not list itself (a run
++ * always reads its own app); every name is a `factory.yaml` app (checked here when the tree has
++ * a Factory manifest; guardrails checks it again across files).
++ */
++export const readersNarrow = (v: SubsetValueLike): NarrowingLike => {
++  const list = v.value as string[];
++  const self = v.keys[0];
++  if (list.includes(READER_WILDCARD) && list.length > 1) {
++    return { refuse: 'readers lists "*" with other names', fix: 'Keep "*" alone, or list the apps.' };
++  }
++  const apps = v.factory?.spec.apps;
++  for (const [i, name] of list.entries()) {
++    if (name === READER_WILDCARD) continue;
++    if (name === self) {
++      return {
++        refuse: `app ${name} lists itself as a reader: a run always reads its own app`,
++        fix: 'Remove it.',
++        at: [i],
++      };
++    }
++    if (apps !== undefined && !Object.hasOwn(apps, name)) {
++      return {
++        refuse: `reader ${name} is not an app in factory.yaml`,
++        fix: 'List the app in factory.yaml or remove it.',
++        at: [i],
++      };
++    }
++  }
++  return null;
++};
++
++const READS =
++  'a run reads its own app and the apps that list it here (default none); each is a read-only mount at its protected head, less dataBoundaries.deny; a pack policy can narrow this list, never set or widen it';
++
++/** The three rows that replace today's `refused` rows. */
++export const MAP_SUBSET_ROWS: readonly SubsetRowLike[] = [
++  {
++    path: 'factory:spec.apps.*.path',
++    class: 'enforced',
++    reason:
++      "the app root: the checkout leaves out other apps' roots that do not grant a read; a change must stay under the item's app roots (outside-app); policy paths are relative to it",
++    narrow: appPathNarrow,
++  },
++  {
++    path: 'factory:spec.apps.*.environment',
++    class: 'enforced',
++    reason:
++      "the app's devcontainer.json, relative to its root, handed to the sandbox adapter; missing, denied or unsupported fails the start (environment-missing)",
++    narrow: appEnvironmentNarrow,
++  },
++  { path: 'policy:spec.apps.*.readers', class: 'enforced', reason: READS, narrow: readersNarrow },
++];
++
++/** The duplicate-root key guardrails should use: repo as today, root without a trailing `/`. */
++export function appRootKey(repo: string, path: string | undefined): string {
++  const r = repo
++    .toLowerCase()
++    .replace(/\.git$/u, '')
++    .replace(/\/$/u, '');
++  return `${r}\u0000${(path ?? '').replace(/\/$/u, '')}`;
++}
+diff --git a/core/packages/multi-app/src/testing/fixtures.ts b/core/packages/multi-app/src/testing/fixtures.ts
+new file mode 100644
+index 0000000..ce884b8
+--- /dev/null
++++ b/core/packages/multi-app/src/testing/fixtures.ts
+@@ -0,0 +1,137 @@
++// Test fixtures: a full `MapConfig` built from the multi-app example
++// (docs/factory-as-code/examples/multi-app), plus a stand-in for the service's tier function.
++import { matchAny, neverAutoMergeClass, type Repo, TIER_REASONS, type TierReason } from '@asf/api';
++import type {
++  ChooseTier,
++  CrossAppLeg,
++  EffectiveAppV1x,
++  EffectivePolicyAppV1x,
++  MapConfig,
++  TierDecisionLike,
++} from '../proposed-contract.js';
++
++export const repo = (owner: string, name: string): Repo => ({ owner, name });
++
++export const CONTROL = repo('acme', 'control');
++export const PLATFORM = repo('acme', 'platform');
++export const API = repo('acme', 'api');
++export const MOBILE = repo('acme', 'mobile');
++
++export interface ConfigParts {
++  apps?: Record<string, EffectiveAppV1x>;
++  policyApps?: Record<string, EffectivePolicyAppV1x>;
++  areas?: MapConfig['policy']['areas'];
++  deny?: string[];
++  approveMerge?: MapConfig['policy']['approveMerge'];
++  autoMerge?: MapConfig['policy']['autoMerge'];
++}
++
++export function makeConfig(p: ConfigParts = {}): MapConfig {
++  return {
++    commit: 'a'.repeat(40),
++    runner: {
++      harness: { type: 'claude-code', version: '2.1.0' },
++      model: 'tier/coding-mid',
++      maxTurns: 40,
++      timeoutMinutes: 30,
++    },
++    lane: {
++      name: 'development',
++      triggers: ['request'],
++      agent: 'core:implementer',
++      intake: 'core:triage',
++      maxOpenPRs: 5,
++    },
++    attended: null,
++    apps: p.apps ?? { app: { repo: API } },
++    policy: {
++      name: 'local',
++      apps: p.policyApps ?? { app: { triggers: ['request'] } },
++      areas: p.areas ?? [],
++      approveMerge: p.approveMerge === undefined ? { maxLines: 400, require: ['ci'] } : p.approveMerge,
++      autoMerge: p.autoMerge ?? null,
++      ceilings: { maxTurns: 60, timeoutMinutes: 45, maxOpenPRs: 10, models: ['tier/coding-mid'] },
++      deny: p.deny ?? [],
++    },
++    models: { provider: 'anthropic', plan: 'seat', tiers: { 'tier/coding-mid': 'claude-x' } },
++  };
++}
++
++/** The example's four apps: `shared` (control repo, read by all), `web` in a monorepo, `api`, `mobile`. */
++export function exampleConfig(over: Partial<ConfigParts> = {}): MapConfig {
++  return makeConfig({
++    apps: {
++      shared: { repo: CONTROL },
++      web: { repo: PLATFORM, path: 'apps/web' },
++      admin: { repo: PLATFORM, path: 'apps/admin' },
++      api: { repo: API, environment: 'tools/dev/devcontainer.json' },
++      mobile: { repo: MOBILE },
++    },
++    policyApps: {
++      shared: { triggers: ['request', 'backlog'], readers: ['*'] },
++      api: { triggers: ['request', 'backlog'], readers: ['web', 'mobile'] },
++      web: { triggers: ['request', 'backlog'] },
++      admin: { triggers: ['request'] },
++      mobile: { triggers: ['request'] },
++    },
++    areas: [
++      { apps: ['api'], paths: ['openapi.yaml', 'db/migrations/**'], maxTier: 'full-review' },
++      { apps: ['shared'], paths: ['AGENTS.md', 'context/**'], maxTier: 'full-review' },
++    ],
++    deny: ['**/*.pem', '**/.env*', 'legacy/billing/**'],
++    ...over,
++  });
++}
++
++/**
++ * A stand-in for `service/src/gates/tier.ts` `chooseTier`, faithful on what MAP changes: area caps
++ * by app (paths matched as given), the line bound, the never-auto-merge list and data checks.
++ * It records every call so tests can see what the service's function would have been asked.
++ */
++export function stubChooseTier(): ChooseTier & { calls: Parameters<ChooseTier>[0][] } {
++  const calls: Parameters<ChooseTier>[0][] = [];
++  const fn = ((i) => {
++    calls.push(i);
++    const reasons = new Set<TierReason>();
++    if (!i.config) return { tier: 'full-review', reasons: ['no-policy'] };
++    const approve = i.config.policy.approveMerge;
++    if (!approve) reasons.add('no-approve-merge-tier');
++    if (!i.pr || !i.checks) reasons.add('data-unavailable');
++    if (i.pr) {
++      if (approve && i.pr.additions + i.pr.deletions > approve.maxLines) reasons.add('too-many-lines');
++      if (i.pr.files.some((f) => neverAutoMergeClass(f) !== null)) reasons.add('never-auto-merge-path');
++      const capped = i.config.policy.areas.filter(
++        (a) => a.maxTier === 'full-review' && (a.apps === null || a.apps.includes(i.app)),
++      );
++      if (i.pr.files.some((f) => capped.some((a) => matchAny(a.paths, f)))) reasons.add('area-cap');
++    }
++    const list = TIER_REASONS.filter((r) => reasons.has(r));
++    const out: TierDecisionLike =
++      list.length === 0 ? { tier: 'approve-merge', reasons: [] } : { tier: 'full-review', reasons: list };
++    return out;
++  }) as ChooseTier & { calls: Parameters<ChooseTier>[0][] };
++  fn.calls = calls;
++  return fn;
++}
++
++export const GREEN = [{ name: 'ci', status: 'success' }] as const;
++
++export function leg(
++  seq: number,
++  phase: CrossAppLeg['phase'],
++  apps: string[],
++  r: Repo,
++  state: CrossAppLeg['state'] = 'planned',
++  prNumber: number | null = null,
++): CrossAppLeg {
++  return {
++    workItemId: '00000000-0000-4000-8000-000000000001',
++    seq,
++    phase,
++    apps,
++    repo: r,
++    state,
++    runId: null,
++    prNumber,
++  };
++}
+diff --git a/core/packages/multi-app/src/tier.test.ts b/core/packages/multi-app/src/tier.test.ts
+new file mode 100644
+index 0000000..aa542e0
+--- /dev/null
++++ b/core/packages/multi-app/src/tier.test.ts
+@@ -0,0 +1,174 @@
++// Write scope (`outside-app`) and the per-app tier (E-MAP-a's "each under its own tier").
++import { describe, expect, it } from 'vitest';
++import { filesOfApp, outsideAppHits } from './scope.js';
++import { API, exampleConfig, GREEN, makeConfig, PLATFORM, stubChooseTier } from './testing/fixtures.js';
++import { autoMergeCoversApps, chooseAppTier, stricter } from './tier.js';
++
++describe('write scope: only the run apps’ roots', () => {
++  const config = exampleConfig();
++  it('refuses another app, a shared root file and an unsafe path', () => {
++    expect(
++      outsideAppHits(
++        config,
++        PLATFORM,
++        ['web'],
++        ['apps/web/src/a.ts', 'apps/admin/src/b.ts', 'pnpm-lock.yaml', 'apps/web/../admin/x', 'apps/webby/x'],
++      ),
++    ).toEqual(['apps/admin/src/b.ts', 'pnpm-lock.yaml', 'apps/web/../admin/x', 'apps/webby/x']);
++  });
++
++  it('a leg holding both apps of a repo may write both', () => {
++    expect(outsideAppHits(config, PLATFORM, ['admin', 'web'], ['apps/web/a', 'apps/admin/b'])).toEqual([]);
++  });
++
++  it('inv-X-1: one app at the repo root owns every safe path', () => {
++    expect(outsideAppHits(makeConfig(), API, ['app'], ['a', 'deep/b/c', '.github/x'])).toEqual([]);
++  });
++
++  it('gives an app its files relative to its root', () => {
++    expect(filesOfApp(config, PLATFORM, 'web', ['apps/web/a.ts', 'apps/admin/b.ts', 'x'])).toEqual(['a.ts']);
++    expect(filesOfApp(config, PLATFORM, 'ghost', ['apps/web/a.ts'])).toEqual([]);
++  });
++});
++
++describe('per-app tier', () => {
++  it('inv-X-1: one app at the repo root passes the input to the service’s function untouched', () => {
++    const tier = stubChooseTier();
++    const config = makeConfig();
++    const input = {
++      config,
++      repo: API,
++      runApps: ['app'],
++      pr: { files: ['openapi.yaml', 'src/a.ts'], additions: 3, deletions: 1 },
++      checks: GREEN,
++      diffTruncated: false,
++      route: 'direct',
++    };
++    const got = chooseAppTier(input, tier);
++    expect(tier.calls).toEqual([
++      {
++        config,
++        app: 'app',
++        pr: input.pr,
++        checks: GREEN,
++        diffTruncated: false,
++        route: 'direct',
++      },
++    ]);
++    expect(got).toEqual({ tier: 'approve-merge', reasons: [] });
++  });
++
++  it('matches area paths relative to the app root', () => {
++    const config = exampleConfig({
++      areas: [{ apps: ['web'], paths: ['src/billing/**'], maxTier: 'full-review' }],
++    });
++    const tier = stubChooseTier();
++    const base = { config, repo: PLATFORM, checks: GREEN, diffTruncated: false };
++    expect(
++      chooseAppTier(
++        { ...base, runApps: ['web'], pr: { files: ['apps/web/src/billing/x.ts'], additions: 1, deletions: 0 } },
++        tier,
++      ),
++    ).toEqual({ tier: 'full-review', reasons: ['area-cap'] });
++    expect(tier.calls[0]?.pr?.files).toEqual(['src/billing/x.ts']);
++    // The same relative path under another app is not capped by web's area.
++    expect(
++      chooseAppTier(
++        { ...base, runApps: ['admin'], pr: { files: ['apps/admin/src/billing/x.ts'], additions: 1, deletions: 0 } },
++        stubChooseTier(),
++      ),
++    ).toEqual({ tier: 'approve-merge', reasons: [] });
++  });
++
++  it('a leg over two apps takes the most reviewed answer', () => {
++    const config = exampleConfig({ areas: [{ apps: ['admin'], paths: ['**'], maxTier: 'full-review' }] });
++    const tier = stubChooseTier();
++    const got = chooseAppTier(
++      {
++        config,
++        repo: PLATFORM,
++        runApps: ['web', 'admin'],
++        pr: { files: ['apps/web/a.ts', 'apps/admin/b.ts'], additions: 2, deletions: 0 },
++        checks: GREEN,
++        diffTruncated: false,
++      },
++      tier,
++    );
++    expect(got).toEqual({ tier: 'full-review', reasons: ['area-cap'] });
++    expect(tier.calls.map((c) => [c.app, c.pr?.files])).toEqual([
++      ['admin', ['b.ts']],
++      ['web', ['a.ts']],
++    ]);
++  });
++
++  it('a file outside the run apps is full review, whatever the per-app answers', () => {
++    const got = chooseAppTier(
++      {
++        config: exampleConfig(),
++        repo: PLATFORM,
++        runApps: ['web'],
++        pr: { files: ['apps/web/a.ts', 'apps/admin/x.ts'], additions: 2, deletions: 0 },
++        checks: GREEN,
++        diffTruncated: false,
++      },
++      stubChooseTier(),
++    );
++    expect(got).toEqual({ tier: 'full-review', reasons: ['data-unavailable'] });
++  });
++
++  it('keeps the never-auto-merge list on repo paths', () => {
++    const got = chooseAppTier(
++      {
++        config: exampleConfig(),
++        repo: PLATFORM,
++        runApps: ['web'],
++        pr: { files: ['apps/web/.claude/settings.json'], additions: 1, deletions: 0 },
++        checks: GREEN,
++        diffTruncated: false,
++      },
++      stubChooseTier(),
++    );
++    expect(got.tier).toBe('full-review');
++    expect(got.reasons).toContain('never-auto-merge-path');
++  });
++
++  it('no config, no pull request or no run app: the service’s fail-closed answers', () => {
++    const base = { repo: PLATFORM, runApps: ['web'], checks: GREEN, diffTruncated: false };
++    expect(chooseAppTier({ ...base, config: null, pr: null }, stubChooseTier())).toEqual({
++      tier: 'full-review',
++      reasons: ['no-policy'],
++    });
++    expect(chooseAppTier({ ...base, config: exampleConfig(), pr: null }, stubChooseTier()).reasons).toContain(
++      'data-unavailable',
++    );
++    expect(chooseAppTier({ ...base, runApps: [], config: exampleConfig(), pr: null }, stubChooseTier())).toEqual({
++      tier: 'full-review',
++      reasons: ['data-unavailable'],
++    });
++  });
++
++  it('stricter: full review wins with the union of reasons, in the service’s order', () => {
++    expect(
++      stricter([
++        { tier: 'approve-merge', reasons: [] },
++        { tier: 'full-review', reasons: ['area-cap'] },
++        { tier: 'full-review', reasons: ['no-checks', 'area-cap'] },
++      ]),
++    ).toEqual({ tier: 'full-review', reasons: ['no-checks', 'area-cap'] });
++    expect(stricter([])).toEqual({ tier: 'full-review', reasons: ['no-policy'] });
++  });
++});
++
++describe('autoMerge.apps (report-only)', () => {
++  const am = { apps: ['web'], paths: ['docs/**'], maxLines: 80, require: [] };
++  it.each([
++    [am, ['web'], true],
++    [am, ['web', 'admin'], false],
++    [am, ['api'], false],
++    [{ ...am, apps: null }, ['api'], true],
++    [null, ['web'], false],
++    [am, [], false],
++  ])('%j covers %j → %j', (autoMerge, apps, want) => {
++    expect(autoMergeCoversApps(autoMerge, apps)).toBe(want);
++  });
++});
+diff --git a/core/packages/multi-app/src/tier.ts b/core/packages/multi-app/src/tier.ts
+new file mode 100644
+index 0000000..6ac30f6
+--- /dev/null
++++ b/core/packages/multi-app/src/tier.ts
+@@ -0,0 +1,89 @@
++// The tier of a pull request whose repo holds app roots (onboarding §6: policy paths are relative
++// to the app root; E-MAP-a: each pull request under its own tier). The service's own tier function
++// (`service/src/gates/tier.ts` `chooseTier`) stays the one judge: it is called once per run app
++// with that app's files made relative to its root, and the most reviewed answer wins. Two checks
++// are added on the repo paths, which app-relative matching alone could miss: the never-auto-merge
++// and always-human lists, and a file that belongs to no run app (`outside-app` refuses such a
++// publish; a person's push can still add one).
++//
++// One app at the repo root (every install before MAP) passes the input through untouched, so the
++// answer is the service's exactly (inv-X-1).
++import {
++  ALWAYS_HUMAN_PATHS,
++  type EffectiveAutoMerge,
++  matchAny,
++  neverAutoMergeClass,
++  type Repo,
++  TIER_REASONS,
++  type TierReason,
++} from '@asf/api';
++import { appsInRepo } from './apps.js';
++import type { ChooseTier, MapConfig, TierDecisionLike, TierInputLike } from './proposed-contract.js';
++import { filesOfApp, outsideAppHits } from './scope.js';
++
++const FULL = 'full-review' as const;
++
++function ordered(reasons: Iterable<TierReason>): TierReason[] {
++  const set = new Set(reasons);
++  return TIER_REASONS.filter((r) => set.has(r));
++}
++
++/** The more reviewed of several decisions, with the union of their reasons (as the service's). */
++export function stricter(decisions: readonly TierDecisionLike[]): TierDecisionLike {
++  if (decisions.length === 0) return { tier: FULL, reasons: ['no-policy'] };
++  if (decisions.every((d) => d.tier !== FULL)) return { tier: 'approve-merge', reasons: [] };
++  return { tier: FULL, reasons: ordered(decisions.flatMap((d) => d.reasons)) };
++}
++
++export interface AppTierInput extends Omit<TierInputLike, 'config' | 'app'> {
++  config: MapConfig | null;
++  repo: Repo;
++  /** The run's apps in `repo` (one for an ordinary item; a leg's apps for a cross-app item). */
++  runApps: readonly string[];
++}
++
++/** The tier of a pull request in `repo` for `runApps`, by the service's `chooseTier`. */
++export function chooseAppTier(i: AppTierInput, chooseTier: ChooseTier): TierDecisionLike {
++  const { repo, runApps, ...rest } = i;
++  const first = [...runApps].sort()[0];
++  if (first === undefined) return { tier: FULL, reasons: ['data-unavailable'] };
++  const base: TierInputLike = { ...rest, app: first };
++  if (!i.config || !i.pr) return chooseTier(base);
++  const config = i.config;
++  const apps = appsInRepo(config, repo);
++  // Pass-through: the repo's only app, at its root, owns every path, as before MAP.
++  if (runApps.length === 1 && apps.length === 1 && apps[0]?.name === first && apps[0].root === '') {
++    return chooseTier(base);
++  }
++
++  const pr = i.pr;
++  const decisions: TierDecisionLike[] = [];
++  for (const app of [...new Set(runApps)].sort()) {
++    const files = filesOfApp(config, repo, app, pr.files);
++    if (files.length === 0) continue;
++    decisions.push(chooseTier({ ...base, app, pr: { ...pr, files } }));
++  }
++  if (decisions.length === 0) decisions.push(chooseTier(base));
++  const extra: TierReason[] = [];
++  if (outsideAppHits(config, repo, runApps, pr.files).length > 0) extra.push('data-unavailable');
++  if (pr.files.some((f) => neverAutoMergeClass(f) !== null || matchAny(ALWAYS_HUMAN_PATHS, f))) {
++    extra.push('never-auto-merge-path');
++  }
++  if (extra.length > 0) decisions.push({ tier: FULL, reasons: extra });
++  return stricter(decisions);
++}
++
++/**
++ * Whether `mergeTiers.autoMerge.apps` covers the run (the would-auto-merge report, still
++ * `report-only`, inv-43): every run app must be listed. No tier, or no list read as "every app"
++ * only when the field was omitted (`apps: null`).
++ */
++export function autoMergeCoversApps(
++  autoMerge: EffectiveAutoMerge | null | undefined,
++  runApps: readonly string[],
++): boolean {
++  if (!autoMerge || runApps.length === 0) return false;
++  if (autoMerge.apps === null) return true;
++  const listed = autoMerge.apps;
++  return runApps.every((a) => listed.includes(a));
++}
+diff --git a/core/packages/multi-app/tsconfig.json b/core/packages/multi-app/tsconfig.json
+new file mode 100644
+index 0000000..f39b4f1
+--- /dev/null
++++ b/core/packages/multi-app/tsconfig.json
+@@ -0,0 +1,14 @@
++{
++  "extends": "../../tsconfig.base.json",
++  "compilerOptions": {
++    "rootDir": "src",
++    "outDir": "dist",
++    "tsBuildInfoFile": "dist/.tsbuildinfo"
++  },
++  "include": ["src/**/*"],
++  "references": [
++    {
++      "path": "../api"
++    }
++  ]
++}
+diff --git a/core/pnpm-lock.yaml b/core/pnpm-lock.yaml
+index 2c901c4..834e76c 100644
+--- a/core/pnpm-lock.yaml
++++ b/core/pnpm-lock.yaml
+@@ -372,6 +372,25 @@ importers:
+         specifier: 'catalog:'
+         version: 5.1.2(@opentelemetry/api@1.10.0)(@types/node@22.20.7)(vite@8.4.0(@types/node@22.20.7)(jiti@2.7.0)(yaml@2.9.1))
+ 
++  packages/multi-app:
++    dependencies:
++      '@asf/api':
++        specifier: workspace:*
++        version: link:../api
++      zod:
++        specifier: 'catalog:'
++        version: 4.6.7
++    devDependencies:
++      '@types/node':
++        specifier: 'catalog:'
++        version: 22.20.7
++      typescript:
++        specifier: 'catalog:'
++        version: 5.9.3
++      vitest:
++        specifier: 'catalog:'
++        version: 5.1.2(@opentelemetry/api@1.10.0)(@types/node@22.20.7)(vite@8.4.0(@types/node@22.20.7)(jiti@2.7.0)(yaml@2.9.1))
++
+   packages/proxy:
+     dependencies:
+       '@asf/seams':
+-- 
+2.43.0
+

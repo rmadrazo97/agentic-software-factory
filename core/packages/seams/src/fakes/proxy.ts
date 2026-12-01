@@ -16,6 +16,8 @@ interface Live {
   sockets: Set<net.Socket>;
   denials: Map<string, ProxyDenial>;
   exitCbs: (() => void)[];
+  /** v0.7: the names of the secrets it holds (values are never kept). */
+  secretNames: Set<string>;
 }
 
 export class FakeProxy implements ProxySeam {
@@ -35,6 +37,8 @@ export class FakeProxy implements ProxySeam {
   }[] = [];
   /** Every `stop` call's handle ID, in order. */
   readonly stops: string[] = [];
+  /** v0.7: every accepted `renew`: the handle ID and the renewed names (values are never kept). */
+  readonly renewals: { id: string; secretNames: string[] }[] = [];
 
   /** The next `start` throws `ProxyRefused(refusals)`. */
   refuseNextStart(refusals: Refusal[]): void {
@@ -70,6 +74,7 @@ export class FakeProxy implements ProxySeam {
       sockets: new Set(),
       denials: new Map(),
       exitCbs: [],
+      secretNames: new Set(Object.keys(secrets)),
     };
     l.handle.sandbox = { url: `http://127.0.0.1:${await this.listen(l)}`, caPem: '' };
     if (plan.seat) l.handle.seat = { url: `http://127.0.0.1:${await this.listen(l)}`, caPem: '' };
@@ -119,6 +124,19 @@ export class FakeProxy implements ProxySeam {
     this.live.delete(h.id);
     await close(l);
     for (const cb of l.exitCbs.splice(0)) cb();
+  }
+
+  /** v0.7: a renewed lease; only names this proxy holds, each a non-empty one-line value. */
+  async renew(h: ProxyHandle, secrets: Record<string, string>): Promise<void> {
+    const l = this.live.get(h.id);
+    const names = Object.keys(secrets);
+    const bad = names.filter(
+      (n) => !l?.secretNames.has(n) || typeof secrets[n] !== 'string' || !/^[^\r\n\0]{1,4096}$/.test(secrets[n] ?? ''),
+    );
+    if (!l || names.length === 0 || bad.length > 0) {
+      throw new ProxyRefused([{ rule: EGRESS_PLAN_RULES.missingSecret, message: 'renew: unknown or unusable secret' }]);
+    }
+    this.renewals.push({ id: h.id, secretNames: names.sort() });
   }
 
   async stop(h: ProxyHandle): Promise<void> {

@@ -34,7 +34,7 @@ describe.skipIf(!hasDatabase)('(bg) open egress and read-only mirrors', () => {
   afterAll(dropTemplates);
 
   it('(bg) egress open on a private repo is refused at the gate: no proxy, no microVM, no harness', async () => {
-    w = await World.create('bg_open');
+    w = await World.create('bg_open', { route: 'seat' });
     // The repo is private (the fake forge's default), so `open` must never run with it.
     expect((await w.forge.installation(w.repo)).private).toBe(true);
     const { key, runId } = await w.accepted();
@@ -43,8 +43,8 @@ describe.skipIf(!hasDatabase)('(bg) open egress and read-only mirrors', () => {
       authorId: OWNER.id,
       message: 'open egress',
       files: {
-        '.factory/factory.yaml': factoryYaml({ sandbox: { egress: 'open' } }),
-        '.factory/policies/local.yaml': policyYaml({ sandboxCeilings: { egress: 'open' } }),
+        '.factory/factory.yaml': factoryYaml({ route: 'seat', sandbox: { egress: 'open' } }),
+        '.factory/policies/local.yaml': policyYaml({ route: 'seat', sandboxCeilings: { egress: 'open' } }),
       },
     });
     await w.client.config({ refresh: true });
@@ -79,6 +79,7 @@ describe.skipIf(!hasDatabase)('(bg) open egress and read-only mirrors', () => {
       dir = await mkdtemp(join(tmpdir(), 'asf-e2e-bg-'));
       const answersFile = join(dir, 'answers.jsonl');
       w = await World.create('bg_mirror', {
+        route: 'seat',
         seatRunner: true,
         proxy: {
           resolve: async (h) => (h === MIRROR_HOST ? [MIRROR_IP] : []),

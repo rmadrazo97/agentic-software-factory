@@ -8,7 +8,7 @@
 // (`model: true`, V7-4) and is reported skipped, never passed, before that.
 import net from 'node:net';
 import tls from 'node:tls';
-import { MAX_OPEN_CALLS, type MeterMode, type ModelRefusal } from '@asf/api';
+import { MAX_OPEN_CALLS, MCP_PATH, type MeterMode, type ModelRefusal } from '@asf/api';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { EGRESS_PLAN_RULES } from '../rules.js';
 import type {
@@ -72,6 +72,12 @@ export interface ProxyContractEnv {
    * model group is skipped, never passed.
    */
   model?: boolean;
+  /**
+   * v0.7 (3.5, inv-69; request V7-4): the adapter serves `EgressPlan.mcp` and forwards the door to
+   * the HTTP upstream (`up.http`, standing in for the service's MCP listener; the plan's door port is
+   * its port). Absent or false: the MCP group is skipped, never passed.
+   */
+  mcp?: boolean;
   cleanup?: () => Promise<void>;
 }
 
@@ -412,6 +418,69 @@ export function proxyContract(name: string, make: (up: ContractUpstreams) => Pro
         .catch((e: unknown) => e);
       expect(seat).toMatchObject({ name: 'ProxyRefused' });
       expect(JSON.stringify([unbound, seat])).not.toContain(PROXY_CONTRACT_CANARY);
+    });
+
+    // ---- v0.7 MCP door (3.5, inv-69): the service's MCP path, POST, nothing injected ----
+
+    async function door(
+      h: ProxyHandle,
+      i: { method?: string; host?: string; port?: number; path?: string; headers?: Record<string, string> } = {},
+    ): Promise<RawResponse> {
+      const { socket } = await connectRaw(sandboxOf(h));
+      const authority = `${i.host ?? '127.0.0.1'}:${i.port ?? up.http.port}`;
+      return rawRequest(socket, {
+        method: i.method ?? 'POST',
+        target: `http://${authority}${i.path ?? MCP_PATH}`,
+        host: authority,
+        headers: { 'content-type': 'application/json', authorization: 'Bearer asfr_contract-run-token', ...i.headers },
+        body: '{"jsonrpc":"2.0","id":1,"method":"tools/list"}',
+      });
+    }
+    const doorSeen = () => up.http.seen.filter((s) => s.url === MCP_PATH || s.url.startsWith(`${MCP_PATH}`));
+
+    it('mcp: the door answers POST on its path only; nothing injected, no Origin; every other service path and port refused (inv-69)', async (ctx) => {
+      if (!env.mcp) return ctx.skip();
+      const plan: EgressPlan = {
+        ...contractPlan(nextRun(), { inject: [INJECT_RULE] }, false),
+        mcp: { port: up.http.port, path: MCP_PATH },
+      };
+      const h = await start(plan, { canary: PROXY_CONTRACT_CANARY });
+      up.http.seen.length = 0;
+      const ok = await door(h, { headers: { origin: 'http://evil.example', cookie: 'c=1' } });
+      expect(ok.status).toBe(200);
+      expect(up.http.seen).toHaveLength(1);
+      const seen = up.http.seen[0];
+      expect(seen).toMatchObject({ method: 'POST', url: MCP_PATH });
+      expect(seen?.headers.host).toBe(`127.0.0.1:${up.http.port}`);
+      expect(seen?.headers.authorization).toBe('Bearer asfr_contract-run-token');
+      expect(seen?.headers.origin).toBeUndefined();
+      expect(seen?.headers.cookie).toBeUndefined();
+      expect(JSON.stringify(seen)).not.toContain(PROXY_CONTRACT_CANARY);
+      up.http.seen.length = 0;
+      const refused = [
+        await door(h, { method: 'GET' }),
+        await door(h, { method: 'PUT' }),
+        await door(h, { path: `${MCP_PATH}/` }),
+        await door(h, { path: `${MCP_PATH}?x=1` }),
+        await door(h, { path: '/session' }),
+        await door(h, { path: '/' }),
+        await door(h, { path: `/x${MCP_PATH}` }),
+        await door(h, { port: up.http.port + 1 }),
+        await door(h, { port: up.echo.port }),
+        await door(h, { host: '10.0.0.5' }),
+        await door(h, { host: PROXY_CONTRACT_NAMES.unlisted }),
+      ];
+      for (const r of refused) expect(r.status).not.toBe(200);
+      expect(doorSeen()).toHaveLength(0);
+      expect(await connectStatus(sandboxOf(h), `127.0.0.1:${up.http.port}`)).not.toBe(200);
+    });
+
+    it('mcp: with no door in the plan, the MCP path is refused like any service path', async (ctx) => {
+      if (!env.mcp) return ctx.skip();
+      const h = await start(contractPlan(nextRun(), {}, false));
+      up.http.seen.length = 0;
+      expect((await door(h)).status).not.toBe(200);
+      expect(up.http.seen).toHaveLength(0);
     });
 
     it('a proxy that exits by itself calls onExit once (inv-47)', async (ctx) => {

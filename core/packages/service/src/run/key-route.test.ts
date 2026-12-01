@@ -435,6 +435,8 @@ describe.skipIf(!hasDatabase)('v0.7 key route: a run step', () => {
       await until(
         async () => (await events(k.w.store, runId)).filter((e) => e.event === 'credential.issued').length === 2,
       );
+      // Request V7-6 #3: the renewed value reached the running proxy (names only are kept).
+      await until(async () => k.proxy.renewals.length === 1);
       return undefined;
     };
     const { run } = await keyRun(k.w);
@@ -444,6 +446,7 @@ describe.skipIf(!hasDatabase)('v0.7 key route: a run step', () => {
     expect(log.filter((e) => e.event === 'credential.issued')).toHaveLength(2);
     expect(log.filter((e) => e.event === 'credential.ended')).toHaveLength(2);
     expect(k.proxy.starts).toHaveLength(1);
+    expect(k.proxy.renewals).toEqual([{ id: k.proxy.starts[0]?.handle?.id, secretNames: ['model-key'] }]);
     expect(await k.w.store.getRun(run.id)).toMatchObject({ callCap: 120 });
   });
 });

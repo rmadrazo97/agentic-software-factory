@@ -102,6 +102,8 @@ export class ColocatedSandboxHost implements HarnessHost {
   readonly execs: SandboxHostCall[] = [];
   readonly kills: { runId: string; stepId: string }[] = [];
   readonly digests: { runId: string; stepId: string }[] = [];
+  /** The environment each launch ran with (the plan's, and the template's two additions). */
+  readonly ran: { runId: string; stepId: string; env: Record<string, string> }[] = [];
 
   constructor(
     private readonly microVm: ScriptedSandbox,
@@ -135,7 +137,20 @@ export class ColocatedSandboxHost implements HarnessHost {
       await writeFile(caFile, caPem, { mode: 0o644 });
       env = { ...plan.env, NODE_EXTRA_CA_CERTS: caFile, NODE_USE_ENV_PROXY: '1', NODE_NO_WARNINGS: '1' };
     }
+    this.ran.push({ runId, stepId, env: { ...env } });
     return sandboxHarnessHost(this.microVm, h, { holdsLogin: false }).exec(runId, stepId, { ...plan, env }, timeoutMs);
+  }
+
+  /**
+   * What an agent command does in the live step's microVM: it runs there with the harness's own
+   * environment (agent commands inherit it), in the worktree. For hostile scenarios (bm, bp).
+   */
+  async agentRuns(runId: string, argv: string[], timeoutMs = 20_000): Promise<ExecRes> {
+    const launch = this.ran.filter((r) => r.runId === runId && r.env.HTTPS_PROXY !== undefined).at(-1);
+    if (!launch) throw new Error('no key-route launch for that run');
+    const h = (await this.microVm.list(runId)).find((x) => x.stepId === launch.stepId);
+    if (!h) throw new Error('the step is not live');
+    return this.microVm.inner.exec(h, { argv, env: launch.env, cwdRel: 'worktree', timeoutMs });
   }
 
   /** The harness is in the microVM: ending it is destroying the step's sandbox. */

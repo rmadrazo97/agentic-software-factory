@@ -26,6 +26,8 @@ export const LEASE_RULES = {
   keyForm: 'key-form',
   /** The issue could not be recorded: no record, no key (identity 9). */
   leaseUnrecorded: 'lease-unrecorded',
+  /** v0.7: the running proxy refused the renewed value (`Proxy.renew`). */
+  proxyRenew: 'proxy-renew',
 } as const;
 
 /** A lease refused; `rule` is one of `LEASE_RULES` and the message never holds the value. */
@@ -128,6 +130,11 @@ export interface LeaseRequest {
   mayRenew: () => boolean;
   /** A renewal failed (`LEASE_RULES` code): the caller ends the step. Called at most once. */
   onLost: (rule: string) => void;
+  /**
+   * v0.7 (request V7-6 #3): hands a renewed value to the running proxy (`Proxy.renew`). A throw is
+   * a failed renewal (`proxy-renew`): the step ends. Absent: the proxy keeps its first value.
+   */
+  onRenew?: (secrets: Readonly<Record<string, string>>) => Promise<void>;
 }
 
 /** A live lease: `secrets` goes to `Proxy.start` once; `end` stops renewals and ends the record. */
@@ -171,10 +178,17 @@ export async function issueLease(ctx: LeaseCtx, r: LeaseRequest, o: LeaseOptions
       await Promise.race([sleep(leaseMs, stop.signal), aborted]);
       if (stop.signal.aborted || !r.mayRenew()) return;
       try {
-        await checkedModelKey(ctx.config.deploy, r.route, name, readKey);
+        const renewed = await checkedModelKey(ctx.config.deploy, r.route, name, readKey);
         if (stop.signal.aborted) return;
         await record();
         issues += 1;
+        if (r.onRenew) {
+          try {
+            await r.onRenew(Object.freeze({ [name]: renewed }));
+          } catch {
+            throw new LeaseRefused(LEASE_RULES.proxyRenew);
+          }
+        }
       } catch (err) {
         if (stop.signal.aborted) return;
         const rule = err instanceof LeaseRefused ? err.rule : LEASE_RULES.leaseUnrecorded;

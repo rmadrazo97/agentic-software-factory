@@ -187,6 +187,13 @@ export interface Proxy {
    * and refuse any plan with a model rule.
    */
   start(plan: EgressPlan, secrets: Record<string, string>, model?: ModelBinding): Promise<ProxyHandle>;
+  /**
+   * v0.7 (plan-v0.7 3.1 "Lease", identity 7; request V7-6 #3): a renewed lease reaches the running
+   * proxy: each named secret's value is replaced (Envoy: the SDS file rewritten). Only names the
+   * proxy already holds; throws `ProxyRefused` on an unknown name or an unusable value and changes
+   * nothing then. Absent: the proxy keeps the value it started with until it stops.
+   */
+  renew?(h: ProxyHandle, secrets: Record<string, string>): Promise<void>;
   /** Idempotent. */
   stop(h: ProxyHandle): Promise<void>;
   /** Live proxies, of one run or all (the reaper and restart recovery). */

@@ -235,6 +235,24 @@ describe('inv-62: the key is only at the proxy, and only on the bound host, meth
     expect([...meter.calls.values()][0]?.record).toMatchObject({ runId: RUN, stepId: STEP, seq: 1, status: 200 });
   });
 
+  it('identity 7 (request V7-6 #3): a renewed lease reaches the running proxy; an unknown name changes nothing', async () => {
+    const { h, rule } = await startModel();
+    const renewed = ['asf', 'canary', 'renewed', 'key', '5e7a'].join('-');
+    expect((await call(h)).status).toBe(200);
+    await proxy.renew(h, { [rule.secretRef]: renewed });
+    expect((await call(h)).status).toBe(200);
+    expect(seen.map((x) => x.headers['x-api-key'])).toEqual([CANARY, renewed]);
+    for (const bad of [{ other: 'x' }, { [rule.secretRef]: '' }, { [rule.secretRef]: 'a\nb' }, {}]) {
+      const err = await proxy.renew(h, bad).catch((e: unknown) => e);
+      expect(err).toMatchObject({ name: 'ProxyRefused' });
+      expect(JSON.stringify(err)).not.toContain(renewed);
+    }
+    expect((await call(h)).status).toBe(200);
+    expect(seen.at(-1)?.headers['x-api-key']).toBe(renewed);
+    await proxy.stop(h);
+    await expect(proxy.renew(h, { [rule.secretRef]: CANARY })).rejects.toMatchObject({ name: 'ProxyRefused' });
+  });
+
   it('the query is ignored for the match and forwarded as sent', async () => {
     const { h } = await startModel();
     expect((await call(h, { path: '/v1/messages?beta=true' })).status).toBe(200);

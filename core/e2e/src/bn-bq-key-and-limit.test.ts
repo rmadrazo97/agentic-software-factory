@@ -1,0 +1,85 @@
+// Scenarios (bn) and (bq), plan-v0.7 §9, 3.1, 3.4, inv-63, inv-68.
+// (bn) A subscription-shaped token as the key: `factory credential check` refuses it, and nothing
+//      starts (the lease refuses the form before any proxy or microVM exists). Forced past the shape
+//      check (a key of the right form the provider does not accept), the fake API answers 401.
+// (bq) Count mode with the provider's spend limit above the monthly cap: no run starts (the caps and
+//      the provider limit must agree, or nothing starts), and service start says so.
+import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
+import { ensureCliBuilt, factory } from './support/cli.js';
+import { dropTemplates, hasDatabase } from './support/db.js';
+import { ANTHROPIC_KEY, SUBSCRIPTION_TOKEN } from './support/key-route.js';
+import { World } from './support/world.js';
+
+/** Every 8-character window of `secret` (no output may hold a fragment of a key). */
+function windows(secret: string): string[] {
+  const out: string[] = [];
+  for (let i = 0; i + 8 <= secret.length; i += 1) out.push(secret.slice(i, i + 8));
+  return out;
+}
+
+describe.skipIf(!hasDatabase)('(bn), (bq) the key and the provider limit', () => {
+  let w: World;
+  beforeAll(ensureCliBuilt, 180_000);
+  afterEach(async () => w?.close(), 30_000);
+  afterAll(dropTemplates);
+
+  it('(bn) a subscription token as the key: credential check refuses it; nothing starts; no fragment anywhere', async () => {
+    w = await World.create('bn', { route: 'anthropic-api', keyText: SUBSCRIPTION_TOKEN });
+    const check = await factory(w, ['credential', 'check', '--file', w.keyFile]);
+    expect(check.code).toBe(1);
+    expect(check.stdout).toContain('refused (key-form)');
+    for (const piece of windows(SUBSCRIPTION_TOKEN.slice('sk-ant-oat01-'.length))) {
+      expect(check.stdout + check.stderr).not.toContain(piece);
+    }
+
+    // The owner's request: its triage on the key route needs the key, which the lease refuses by form.
+    const key = await w.request();
+    expect(w.sandbox.creates).toEqual([]);
+    expect(w.sandbox.execs).toEqual([]);
+    expect(await w.proxy.list()).toEqual([]);
+    expect(w.modelApi?.calls).toEqual([]);
+    expect((await w.item(key)).item.state).not.toBe('triaged');
+    const everything = JSON.stringify(await w.events()) + w.log.lines.join('\n');
+    for (const piece of windows(SUBSCRIPTION_TOKEN.slice('sk-ant-oat01-'.length))) {
+      expect(everything).not.toContain(piece);
+    }
+  }, 120_000);
+
+  it('(bn) forced past the shape check, the provider answers 401: the key never works', async () => {
+    // A key of the API-key form that is not the provider's (as a subscription token is not, KR-1).
+    const notTheKey = ['sk', 'ant', 'api03', `e2eNotTheKey${'R'.repeat(40)}`].join('-');
+    w = await World.create('bn_forced', { route: 'anthropic-api', keyText: notTheKey });
+    const { key, runId } = await w.accepted();
+    const answers = `${w.home}/model-answers.jsonl`;
+    w.modelLoop({ max: 3, answersFile: answers });
+    await w.tick();
+    // The proxy injected the configured key; the fake API refused it; the harness stopped at once.
+    const seen = w.modelApi?.messages() ?? [];
+    expect(seen).toHaveLength(1);
+    expect(seen[0]).toMatchObject({ status: 401 });
+    expect(seen[0]?.headers['x-api-key']).toBe(notTheKey);
+    expect(seen[0]?.headers['x-api-key']).not.toBe(ANTHROPIC_KEY);
+    const calls = await w.store.getRun(runId);
+    expect(calls?.calls).toBe(1);
+    // A 401 is a call that cost nothing (no usage, a real non-2xx) and is never retried elsewhere.
+    expect(Number(calls?.spendUsd ?? 0)).toBe(0);
+    expect((await w.item(key)).run?.id).toBe(runId);
+  }, 120_000);
+
+  it('(bq) count mode, provider limit above the monthly cap: no run starts; service start says so', async () => {
+    w = await World.create('bq', { route: 'anthropic-api', account: { spendLimitUsd: 400 } });
+    expect(w.log.lines.some((l) => l.includes('startup.budget_preflight') && l.includes('provider-limit-mismatch'))).toBe(
+      true,
+    );
+    const { key, runId } = await w.accepted();
+    const creates = w.sandbox.creates.length;
+    await w.tick();
+    await w.tick();
+    const s = await w.item(key);
+    expect(s.run).toMatchObject({ id: runId, state: 'queued' });
+    expect(w.sandbox.creates.slice(creates)).toEqual([]);
+    expect(w.modelApi?.calls).toEqual([]);
+    const refused = (await w.events()).filter((e) => e.event === 'run.start_refused').map((e) => e.data);
+    expect(JSON.stringify(refused)).toContain('provider-limit-mismatch');
+  }, 120_000);
+});

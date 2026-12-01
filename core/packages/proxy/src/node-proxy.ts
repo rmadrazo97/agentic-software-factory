@@ -19,6 +19,11 @@
 //   applies the route's `checkRequest` (forwarding the body it returns). A metered path is admitted
 //   by the binding's meter first (fail closed; `open-calls` is 429), and recorded once at call end
 //   with the binding's IDs, the route's reading of the answer and `drift` when `checkAnswer` fails.
+// - v0.7 MCP door (plan-v0.7 3.5, inv-69): with `EgressPlan.mcp` and `mcpUpstream`, an absolute-form
+//   `POST http://127.0.0.1:<door port><door path>` (or `localhost`) is forwarded to the service's MCP
+//   listener with a loopback Host, nothing injected and no Origin; any other method, path, query or
+//   port of the service is 403. Envoy does not render the door yet (its runner refuses key routes
+//   until spike T-1 anyway).
 // - Every resolved address must be public IPv4 or the request is 403 (inv-48's "a listed name
 //   resolving to a private address"). This is the one rule Envoy's config cannot express: see
 //   notes/ahead-v06-egress.md.
@@ -201,6 +206,20 @@ export class NodeProxy implements EgressProxy {
     }
     this.running.set(id, run);
     return run.handle;
+  }
+
+  /**
+   * v0.7 (identity 7; request V7-6 #3): a renewed lease. Each named secret the proxy already holds
+   * gets its new value for every later request; an unknown name or an unusable value refuses the
+   * whole renewal (nothing changes) and the message names no secret.
+   */
+  async renew(h: ProxyHandle, secrets: Record<string, string>): Promise<void> {
+    const run = this.running.get(h.id);
+    const names = Object.keys(secrets);
+    const usable = (v: unknown) => typeof v === 'string' && v.length > 0 && v.length <= 4096 && !/[\r\n\0]/.test(v);
+    if (!run || run.stopped || names.length === 0 || names.some((n) => !Object.hasOwn(run.secrets, n) || !usable(secrets[n])))
+      throw new ProxyRefused([{ rule: EGRESS_PLAN_RULES.missingSecret, message: 'renew: unknown or unusable secret' }]);
+    for (const n of names) run.secrets[n] = secrets[n] as string;
   }
 
   async stop(h: ProxyHandle): Promise<void> {

@@ -411,6 +411,10 @@ export class Executor implements StepExecutor {
               stepId: step.id,
               mayRenew: () => this.mono() < deadline,
               onLost: () => this.endFromMeter(i, places, cap, 'drift'),
+              // Identity 7 (request V7-6 #3): the renewed value reaches the running proxy.
+              onRenew: async (renewed) => {
+                if (places.proxy && ctx.proxy.renew) await ctx.proxy.renew(places.proxy, { ...renewed });
+              },
             },
             this.leaseOpts,
           );
