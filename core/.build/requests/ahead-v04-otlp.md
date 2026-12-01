@@ -127,3 +127,23 @@ export class ExportFailed extends Error {
   up by itself.
 - The serializer's input type needs no extra declared package: the adapter derives it with
   `Parameters<typeof ProtobufTraceSerializer.serializeRequest>` (S4 note for §5's "if its input type needs").
+
+## Status (V4-0, wave A, 2026-12-01)
+1. **Applied** in `seams/src/types.ts` as filed (`at`, `logId`, `RunFields`, optional `runId` on
+   `StepAttrs`/`GenAttrs`, `workItemKey`, `run`), plus `FlushResult`. `proposed-contract.ts` is now
+   aliases of the seam types.
+2. **Applied** (`seams/src/errors.ts`, `ExportFailed`, `ExportFailureStatus`).
+3. **Applied** (`noopTelemetry.flush`; `RecordingTelemetry` has `flush`, `flushes`, `flushed`,
+   `failNextFlush(status)`, `rejectNext(n)`, `throwOnCall()`).
+4. **Applied, tightened** (`api/src/export.ts`): every code field is an enum built from api lists
+   (`gate`, `check`, `tier`, `scope`, `signal`, `decision`, `reason`, `requested`, `available`,
+   `lane`, `trigger`, `harness`; `class` and `cap` are empty until their rung); `agent` needs the
+   `:`; `model` admits `@` only before an 8-digit date; person keys are the UUID class
+   (`PERSON_ATTRIBUTE_KEYS`). `step_kind` and span names no longer admit `session`. `EXPORT_MAP`
+   names `TELEMETRY_EVENTS` and `exportRuleFor` applies it. The package re-exports through seams.
+5. **Applied** (`seams/src/fakes/otlp-collector.ts`, `otlp-proto.ts`; the collector's types in
+   `seams/src/otlp-collected.ts` so `contract/small.ts` imports no fake; `telemetryExportContract`,
+   `emitOneRun`, `CONTRACT_RUN` from `@asf/seams/contract`; `protobufjs` a seams dependency).
+   `telemetry-otlp/src/testing/` is gone.
+6. **Applied** (`tsconfig.json` reference, `OWNERS` line `packages/telemetry-otlp/** V4-2 full`,
+   lockfile regenerated with `pnpm install`).

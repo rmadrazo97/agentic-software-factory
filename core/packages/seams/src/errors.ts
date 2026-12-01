@@ -42,3 +42,17 @@ export class ForgeError extends Error {
     super(message);
   }
 }
+
+/** v0.4: why `Telemetry.flush` failed: an HTTP status (a `3xx` is never followed), or no response at all. */
+export type ExportFailureStatus = number | 'network' | 'timeout';
+
+/**
+ * `Telemetry.flush` rejects with this, and only this (plan-v0.4 §5). The message holds the status
+ * only: never the endpoint, a header or anything the backend sent (telemetry invariant 4, inv-37).
+ */
+export class ExportFailed extends Error {
+  override readonly name = 'ExportFailed';
+  constructor(readonly status: ExportFailureStatus) {
+    super(`OTLP export failed: ${status}`);
+  }
+}

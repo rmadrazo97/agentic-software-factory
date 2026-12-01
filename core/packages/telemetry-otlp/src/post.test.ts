@@ -1,6 +1,6 @@
+import { encodeTraceRequest } from '@asf/seams/fakes';
 import { describe, expect, it } from 'vitest';
 import { checkHeaders, checkTracesUrl, isLoopbackHost, OtlpConfigError, rejectedFromBody } from './post.js';
-import { encodeTraceRequest } from './testing/otlp-collector.js';
 
 describe('checkTracesUrl', () => {
   it('allows https anywhere and http to loopback only', () => {

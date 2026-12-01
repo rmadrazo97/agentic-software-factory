@@ -140,11 +140,23 @@ export const ANSWER_WAIT_EXPIRY_DAYS = 14;
 /** v0.3 §3.1 step 6: a run waiting on the accept of a changed-criteria draft expires with that draft. */
 export const ACCEPT_WAIT_EXPIRY_DAYS = DRAFT_BRIEF_EXPIRY_DAYS;
 /**
+ * v0.4 §3.4 (decision 27, runtime 8): `run_text` rows and brief bodies live this many days. The
+ * one value every writer of a text expiry uses (`now + TEXT_TTL_DAYS`); the expiry sweep also
+ * deletes any text row created more than this many days before the database's `now()`.
+ */
+export const TEXT_TTL_DAYS = 30;
+/**
  * v0.3 §3.2 (request V3-14): how long a Program run's stored specs (`runs.specs_text_id`) live:
  * every wait that can come between its `spec` step and the merge (a changed-criteria accept, CI,
  * review), plus a day. Children are made from them on the merge; gone, `Programs.spawn` refuses.
+ * v0.4 (V4-0): capped at `TEXT_TTL_DAYS` (30, not v0.3's 43), because the expiry sweep's
+ * database-clock backstop deletes every text row at 30 days whatever its `expires_at`
+ * (invariant 34). A Program run whose waits pass 30 days fails closed at spawn.
  */
-export const PROGRAM_SPECS_TEXT_DAYS = ACCEPT_WAIT_EXPIRY_DAYS + CI_WAIT_EXPIRY_DAYS + REVIEW_WAIT_EXPIRY_DAYS + 1;
+export const PROGRAM_SPECS_TEXT_DAYS = Math.min(
+  ACCEPT_WAIT_EXPIRY_DAYS + CI_WAIT_EXPIRY_DAYS + REVIEW_WAIT_EXPIRY_DAYS + 1,
+  TEXT_TTL_DAYS,
+);
 
 /**
  * The takeover marker (v0.2 review M1 kept under OAuth; `takeover` action, `session.takeover`
@@ -232,3 +244,10 @@ export function canMoveItem(from: ItemState, to: ItemState): boolean {
 export function canMoveRun(from: RunState, to: RunState): boolean {
   return RUN_TRANSITIONS[from].includes(to);
 }
+
+// ---- v0.4 (plan-v0.4 §5): observation ----
+
+/** v0.4 §3.5 (decision 27): `run_log` rows older than this, by the database clock, are pruned, sent or not. */
+export const LOG_RETENTION_MONTHS = 12;
+/** v0.4 §3.2: the digest's "Needs you" rows; the rest is one count (`DigestView.needsYouMore`). */
+export const DIGEST_NEEDS_YOU_MAX = 3;

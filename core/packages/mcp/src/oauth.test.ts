@@ -142,6 +142,27 @@ const CASES: { [N in Exclude<ActionName, CliOnlyAction>]: { input: Record<string
     input: { repo: 'https://github.com/owner/shop', name: 'shop' },
     output: { key: 'ASF-10', state: 'triaged' },
   },
+  // v0.4 §3.2 (V4-0): the digest tool comes from the catalogue like every other.
+  digest: {
+    input: { week: '2026-W49' },
+    output: {
+      window: {
+        week: '2026-W49',
+        start: '2026-11-30T00:00:00.000Z',
+        end: '2026-12-07T00:00:00.000Z',
+        weeks: 4,
+        countsOnly: true,
+        early: true,
+      },
+      heartbeat: [],
+      needsYou: [],
+      needsYouMore: 0,
+      limitFailures: [],
+      refusals: [],
+      unverified: 0,
+      export: { on: false, backlog: 0, oldestAgeSeconds: null },
+    },
+  },
 };
 
 /** The tool name of an action that has one (the catalogue types `mcpTool` as nullable). */

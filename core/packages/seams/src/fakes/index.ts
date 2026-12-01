@@ -22,6 +22,15 @@ export {
   HARNESS_FILES,
   parseClaudeResult,
 } from './harness.js';
+export {
+  type CollectedRequest,
+  type CollectedSpan,
+  type CollectedValue,
+  type CollectorReply,
+  decodeTraceRequest,
+  encodeTraceRequest,
+  OtlpCollector,
+} from './otlp-collector.js';
 export { fakeSeatRoute } from './route.js';
 export { FakeSandbox, type FakeSandboxOptions } from './sandbox.js';
 export { RecordingTelemetry } from './telemetry.js';

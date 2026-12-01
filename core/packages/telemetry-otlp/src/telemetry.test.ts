@@ -1,14 +1,13 @@
 // The adapter on the collector fake: v0.1's telemetryContract, the v0.4 extension, and the V4-2
 // acceptance (inv-29, inv-37, replay IDs, http refused off loopback), plus inv-30/31 at unit level.
 import { hostname } from 'node:os';
-import { telemetryContract } from '@asf/seams/contract';
+import { CONTRACT_RUN, emitOneRun, telemetryContract, telemetryExportContract } from '@asf/seams/contract';
+import { type CollectedSpan, OtlpCollector } from '@asf/seams/fakes';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { factoryRootSpanId, factoryTraceId, spanIdFor, traceIdFor } from './ids.js';
 import { OtlpConfigError } from './post.js';
 import { ExportFailed, type RunFields } from './proposed-contract.js';
 import { OtlpTelemetry, type OtlpTelemetryOptions } from './telemetry.js';
-import { CONTRACT_RUN, emitOneRun, telemetryExportContract } from './testing/contract.js';
-import { type CollectedSpan, OtlpCollector } from './testing/otlp-collector.js';
 
 telemetryContract('otlp', async () => new OtlpTelemetry({ url: 'http://127.0.0.1:9/v1/traces', environment: 'local' }));
 

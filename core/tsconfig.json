@@ -38,6 +38,9 @@
       "path": "./packages/slack"
     },
     {
+      "path": "./packages/telemetry-otlp"
+    },
+    {
       "path": "./e2e"
     },
     {

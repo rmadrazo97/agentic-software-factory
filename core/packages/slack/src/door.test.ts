@@ -96,6 +96,8 @@ describe('each command calls exactly one catalogue action', () => {
     ['brief ASF-9', 'getStepInput', { key: 'ASF-9' }],
     ['config', 'config', {}],
     ['config --refresh', 'config', { refresh: true }],
+    ['digest', 'digest', {}],
+    ['digest 2026-w50', 'digest', { week: '2026-W50' }],
   ];
   for (const [text, action, body] of cases) {
     it(`${text} → ${action}`, async () => {

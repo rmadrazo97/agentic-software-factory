@@ -159,6 +159,7 @@ function importer(over: Record<string, Record<string, unknown>> = {}): ModuleImp
       },
       textSpecSource: () => 'spec-source',
     },
+    [MODULE_EXPORTS.observe.path]: { observeModule: aModule('observe') },
     ...over,
   };
   return async (path) => {
@@ -171,7 +172,15 @@ function importer(over: Record<string, Record<string, unknown>> = {}): ModuleImp
 describe('defaultServiceParts', () => {
   it('assembles WP-11..14 and the v0.2 session parts from their exports', async () => {
     const parts = await defaultServiceParts(importer())(ctx);
-    expect(parts.modules.map((m) => m.name)).toEqual(['recovery', 'intake', 'run', 'session', 'review', 'onboard']);
+    expect(parts.modules.map((m) => m.name)).toEqual([
+      'recovery',
+      'intake',
+      'run',
+      'session',
+      'review',
+      'onboard',
+      'observe',
+    ]);
     expect(parts.steps).toBe(run.steps);
     expect(parts.control).toBe(run.control);
     expect(parts.stepInputs).toBe(run.stepInputs);
@@ -208,7 +217,15 @@ describe('defaultServiceParts', () => {
         [MODULE_EXPORTS.review.path]: { createReviewModule: aModule('review'), createReviewer: () => reviewer },
       }),
     )(ctx);
-    expect(parts.modules.map((m) => m.name)).toEqual(['recovery', 'intake', 'run', 'session', 'review', 'onboard']);
+    expect(parts.modules.map((m) => m.name)).toEqual([
+      'recovery',
+      'intake',
+      'run',
+      'session',
+      'review',
+      'onboard',
+      'observe',
+    ]);
   });
 
   it('fails closed on a missing folder, export or method', async () => {
@@ -262,6 +279,7 @@ describe('defaultServiceParts', () => {
     const parts = await defaultServiceParts()(ctx);
     expect(parts.modules.map((m) => m.name).sort()).toEqual([
       'intake',
+      'observe',
       'onboard',
       'recovery',
       'review',

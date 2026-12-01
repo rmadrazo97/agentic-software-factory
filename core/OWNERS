@@ -42,6 +42,7 @@ vm/asf-runner                                   WP-3    full
 vm/asf-runner.test.sh                           WP-3    full
 packages/harness-claude/**                      WP-4    full
 packages/forge-github/**                        WP-5    standard
+packages/telemetry-otlp/**                      V4-2    full
 github/rulesets/*.json                          WP-5    full
 github/app-url.txt                              WP-5    full
 packs/core/**                                   WP-6    standard

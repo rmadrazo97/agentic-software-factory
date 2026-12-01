@@ -14,7 +14,13 @@ import { z } from 'zod';
 import { ConfigViewSchema } from './config.js';
 import type { DoorKind } from './door.js';
 import { ApiError, type ApiErrorCode } from './errors.js';
-import { RunLogEntryWireSchema } from './events.js';
+import {
+  BRIEF_REFUSAL_CHECKS,
+  PUBLISH_CHECKS,
+  REQUEST_REFUSAL_CHECKS,
+  RunLogEntryWireSchema,
+  START_CHECKS,
+} from './events.js';
 import { GET_STEP_INPUT_TOOL } from './harness.js';
 import {
   AppNameSchema,
@@ -26,7 +32,10 @@ import {
   UuidSchema,
   WorkItemKeySchema,
 } from './ids.js';
+import { PACK_REFUSALS } from './pack.js';
 import {
+  DIGEST_NEEDS_YOU_MAX,
+  HANDOVER_CHECKS,
   type HandoverCheck,
   ITEM_ROUTES,
   ITEM_STATES,
@@ -40,6 +49,7 @@ import {
   WAIT_KINDS,
 } from './states.js';
 import { BriefBodySchema, STEP_KINDS, STEP_LIMITS, StepInputSchema, VERDICTS } from './steps.js';
+import { IsoWeekSchema } from './week.js';
 
 export interface ActionDef<I extends z.ZodType = z.ZodType, O extends z.ZodType = z.ZodType> {
   readonly name: string;
@@ -400,6 +410,157 @@ export function repoOfOnboardUrl(u: string): z.infer<typeof RepoSchema> | null {
   return r.success ? r.data : null;
 }
 
+// ---- v0.4 (plan-v0.4 §3.2, §5): the digest ----
+
+/**
+ * The heartbeat numbers (delivery "The heartbeat"): each `n` with its fixed label and unit. Ring 0
+ * shows 1, 2, 3, 5, 6 and 8; numbers 4 and 7 need three reviewers and are hidden (never a row).
+ * Units: `count`, `hours` (a median), `ratio` (0 to 1), `usd` (harness-reported, at list price).
+ */
+export const HEARTBEAT_NUMBERS = {
+  1: { label: 'changes released', unit: 'count' },
+  2: { label: 'lead time, median', unit: 'hours' },
+  3: { label: 'change fail rate', unit: 'ratio' },
+  4: { label: 'review wait, median', unit: 'hours' },
+  5: { label: 'merge rate', unit: 'ratio' },
+  6: { label: 'model cost per accepted change', unit: 'usd' },
+  7: { label: 'review minutes per accepted change', unit: 'count' },
+  8: { label: 'health-gate trips', unit: 'count' },
+} as const;
+export type HeartbeatNumber = keyof typeof HEARTBEAT_NUMBERS;
+/** The numbers ring 0 renders, in order (3.2: 1 and 2 with 3, 5 beside 3). */
+export const RING0_HEARTBEAT: readonly HeartbeatNumber[] = [1, 2, 3, 5, 6, 8];
+/**
+ * A number's fixed note (3.2, *ours* for the PoC inputs). `merged, not released`: 1 and 2 (no
+ * release step); `reverts only`: 3 (no hotfix rule, §13 call 9); `harness-reported, at list price,
+ * not a bill`: 6 on route `seat`; `not measured`: 8 (no code-health job).
+ */
+export const HEARTBEAT_NOTES = [
+  'merged, not released',
+  'reverts only',
+  'harness-reported, at list price, not a bill',
+  'not measured',
+] as const;
+/** Every digest's footer, rendered by each door (delivery: no self-reported time saved). */
+export const DIGEST_FOOTER = 'measured from events; not a with-and-without-AI comparison';
+/** Under this many events in the week the window is four weeks; under it there too, counts only. */
+export const DIGEST_SMALL_COUNT = 10;
+
+export const HeartbeatRowSchema = z
+  .object({
+    n: z.literal([1, 2, 3, 4, 5, 6, 7, 8]),
+    label: z.enum(Object.values(HEARTBEAT_NUMBERS).map((h) => h.label)),
+    /** In the number's unit (`HEARTBEAT_NUMBERS[n].unit`); null: not measured, or counts only. */
+    value: z.number().finite().nonnegative().nullable(),
+    /** The events the number is computed from (every number shows its count). */
+    count: z.number().int().nonnegative(),
+    note: z.enum(HEARTBEAT_NOTES).optional(),
+  })
+  .strict()
+  .refine((r) => r.label === HEARTBEAT_NUMBERS[r.n].label, { message: 'the label is the number’s own' });
+export type HeartbeatRow = z.infer<typeof HeartbeatRowSchema>;
+
+/** Every refusal code the digest counts (`DigestView.refusals`), each from its run-log row's `check`. */
+export const DIGEST_REFUSAL_CHECKS = [
+  ...new Set([
+    ...REQUEST_REFUSAL_CHECKS,
+    ...BRIEF_REFUSAL_CHECKS,
+    ...START_CHECKS,
+    ...PUBLISH_CHECKS,
+    ...HANDOVER_CHECKS,
+    ...PACK_REFUSALS,
+    'door-auth',
+  ] as const),
+];
+
+/**
+ * The weekly digest (3.2). Fixed fields only: no title, no text, and no requester, reviewer or
+ * actor field (invariant 31, no per-person number). `.strict()` everywhere, so a person or text
+ * field added by mistake is refused, not passed on.
+ */
+export const DigestViewSchema = z
+  .object({
+    window: z
+      .object({
+        /** The reported ISO week; `start` inclusive, `end` exclusive (Monday 00:00 UTC). */
+        week: IsoWeekSchema,
+        start: TimestampSchema,
+        end: TimestampSchema,
+        /** The heartbeat's window in weeks: 4 when the week had under `DIGEST_SMALL_COUNT` events. */
+        weeks: z.union([z.literal(1), z.literal(4)]),
+        /** Under `DIGEST_SMALL_COUNT` events in the four weeks too: the block shows counts only. */
+        countsOnly: z.boolean(),
+        /** The first four weeks after install: "early weeks", never a baseline. */
+        early: z.boolean(),
+      })
+      .strict(),
+    heartbeat: z.array(HeartbeatRowSchema).max(8),
+    /** At most `DIGEST_NEEDS_YOU_MAX` rows: key, app, kind and age; never a title. */
+    needsYou: z
+      .array(
+        z
+          .object({
+            /** Null for a session row whose branch names no item. */
+            key: WorkItemKeySchema.nullable(),
+            app: AppNameSchema,
+            kind: z.enum([
+              'brief',
+              'run-pr',
+              'failed-run',
+              'question',
+              'failed-triage',
+              'session-pr',
+              'session-review',
+              'session-branch',
+            ]),
+            ageDays: z.number().int().nonnegative(),
+          })
+          .strict(),
+      )
+      .max(DIGEST_NEEDS_YOU_MAX),
+    /** Rows beyond the first `DIGEST_NEEDS_YOU_MAX` ("1 more"). */
+    needsYouMore: z.number().int().nonnegative(),
+    /** Runs that failed at a limit (reason `limit`) in the week, with their branch. */
+    limitFailures: z
+      .array(z.object({ key: WorkItemKeySchema, app: AppNameSchema, branch: BranchNameSchema.nullable() }).strict())
+      .max(50),
+    refusals: z
+      .array(z.object({ check: z.enum(DIGEST_REFUSAL_CHECKS), count: z.number().int().positive() }).strict())
+      .max(DIGEST_REFUSAL_CHECKS.length),
+    /** Changes merged without verified evidence: a count, never a row (0 until v0.5). */
+    unverified: z.number().int().nonnegative(),
+    /** The export backlog (3.1): rows after the cursor, and the oldest one's age; null with none. */
+    export: z
+      .object({
+        on: z.boolean(),
+        backlog: z.number().int().nonnegative(),
+        oldestAgeSeconds: z.number().int().nonnegative().nullable(),
+      })
+      .strict(),
+  })
+  .strict();
+export type DigestView = z.infer<typeof DigestViewSchema>;
+
+/** The export line of `status` health (3.1 step 8): `on` false with no endpoint configured. */
+export const ExportHealthSchema = DigestViewSchema.shape.export;
+export type ExportHealth = z.infer<typeof ExportHealthSchema>;
+
+/**
+ * v0.4 §5: refusal rules of `digest` and the expired-text readers, each with its `ApiError` code
+ * (`new ApiError(V04_ACTION_ERRORS[rule], <fixed text>, rule)`).
+ * - `text-expired`: `brief`, `get_step_input` and `retry` reach a text row or brief body that the
+ *   expiry sweep deleted or redacted (3.4 step 3). Readers fail closed; `status` still answers.
+ * - `bad-week`: `digest { week }` names a week that does not exist (e.g. W53 of a 52-week year).
+ * `claimPost` from any door but Slack is `forbidden` with rule `door`, like `assertDoorHolds`.
+ */
+export const V04_ACTION_ERRORS = {
+  'text-expired': 'refused',
+  'bad-week': 'invalid-input',
+} as const satisfies Record<string, ApiErrorCode>;
+export type V04ActionErrorRule = keyof typeof V04_ACTION_ERRORS;
+/** The one door `digest { claimPost: true }` is served on (3.2: the Slack door posts the week once). */
+export const DIGEST_CLAIM_DOOR = 'slack' as const satisfies DoorKind;
+
 const ALL_DOORS = ['cli', 'slack', 'mcp'] as const satisfies readonly DoorKind[];
 
 // ---- the catalogue ----
@@ -518,6 +679,11 @@ export const ACTIONS = {
                 }).strict(),
               ),
               extraUsageOffConfirmedAt: z.iso.date().nullable(),
+              /**
+               * v0.4 §3.1 step 8: `export: on|off`, backlog rows and the oldest unsent row's age.
+               * Optional only so an older service's answer parses; every v0.4 producer sets it.
+               */
+              export: ExportHealthSchema.optional(),
             })
             .strict(),
           paused: z.boolean(),
@@ -754,6 +920,27 @@ export const ACTIONS = {
     mcpTool: null,
     mutates: true,
   }),
+  /**
+   * v0.4 §3.2: the weekly digest, recomputed from the run log, the forge mirror and the item table
+   * (never traces, decision 26); nothing is stored. `week` absent: the current week (the service's
+   * clock). A week that does not exist is refused (`bad-week`). `claimPost: true` (Slack door only;
+   * any other door is `forbidden`, rule `door`): the service writes `digest.posted { week }` unless
+   * such a row exists and answers `claimed: true` that one time, `false` after; the door posts only
+   * on `claimed`. Not on the `/session` tool list (`MCP_SESSION_EXCLUDED`).
+   */
+  digest: action({
+    name: 'digest',
+    summary: 'The weekly digest: heartbeat, needs-you, counts, export backlog',
+    input: z.object({ week: IsoWeekSchema.optional(), claimPost: z.boolean().optional() }).strict(),
+    output: DigestViewSchema.extend({
+      /** Set only with `claimPost`: true the one time this call wrote `digest.posted`. */
+      claimed: z.boolean().optional(),
+    }).strict(),
+    doors: ALL_DOORS,
+    path: '/v1/digest',
+    mcpTool: 'digest',
+    mutates: false,
+  }),
 } as const;
 
 /**
@@ -792,7 +979,14 @@ export function assertDoorHolds(door: DoorKind, name: ActionName): void {
 export type McpActionName = { [N in ActionName]: Actions[N]['mcpTool'] extends null ? never : N }[ActionName];
 export const MCP_ACTION_NAMES = ACTION_NAMES.filter((n) => ACTIONS[n].mcpTool !== null) as McpActionName[];
 /**
+ * Read-only actions kept off `/session` all the same. v0.4 §3.2: `digest` (a session's agent has
+ * no use for the owner's weekly numbers, and v0.3's list is closed).
+ */
+export const MCP_SESSION_EXCLUDED = ['digest'] as const satisfies readonly ActionName[];
+/**
  * v0.3 §3.6: the tools the launcher's `/session` endpoint lists: read-only ones only (a session
  * may read run-written text, so it gets nothing that starts, stops or answers a run).
  */
-export const MCP_SESSION_ACTION_NAMES = MCP_ACTION_NAMES.filter((n) => !ACTIONS[n].mutates);
+export const MCP_SESSION_ACTION_NAMES = MCP_ACTION_NAMES.filter(
+  (n) => !ACTIONS[n].mutates && !(MCP_SESSION_EXCLUDED as readonly string[]).includes(n),
+);

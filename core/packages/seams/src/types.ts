@@ -247,7 +247,12 @@ export interface ModelRoute {
 
 // ---- telemetry (C11) ----
 // Only telemetry's allow-listed fields (telemetry: "Attribute allow-list"). No names, emails,
-// text, URLs or paths. v0.1 ships the type and `noopTelemetry`; OTLP export is v0.4.
+// text, URLs or paths. v0.1 shipped the type and `noopTelemetry`. v0.4 (plan-v0.4 §3.1, §5): every
+// span is built from `run_log` rows by the export tick, which passes each row's ID (`logId`, the
+// derived span ID) and time (`at`, the span is backdated to it), and the run's fixed columns
+// (`run`) so every span carries the trace-level allow-list without the adapter looking anything
+// up (request ahead-v04-otlp item 1). `@asf/api`'s `ATTRIBUTE_ALLOW_LIST` (re-exported here) is
+// the list; the adapter drops and counts anything else.
 
 export interface RunAttrs {
   runId: string;
@@ -260,28 +265,50 @@ export interface RunAttrs {
   providerPlan: string;
   appCommit: string;
   factoryCommit: string;
-  /** Opaque requester ID; never a name or email. */
+  /**
+   * Opaque requester ID: the owner's `person_ids` UUID (`StoreQueries.opaqueId`); never a name,
+   * login, email or forge ID. v0.4: the mapper omits the run (or passes no ID) for anyone else.
+   */
   requesterId: string;
   environment: 'production' | 'pilot' | 'local';
   /** Set on `endRun` only. */
   outcome?: 'done' | 'failed' | 'cancelled';
   reason?: string;
+  /** v0.4: when the row was written; the span is backdated to it. Default: the clock's now. */
+  at?: Date;
+  /** v0.4: the `run_log` row the span is built from (derived span ID, plan 3.1 step 3). */
+  logId?: number;
 }
 
+/** v0.4: the run's fixed columns, joined by the export mapper to every row of the run. */
+export type RunFields = Omit<RunAttrs, 'outcome' | 'reason' | 'at' | 'logId'>;
+
 export interface StepAttrs {
-  runId: string;
+  /**
+   * v0.4: absent for a run-less step (triage, a session review's `verify`): it goes on the day's
+   * `factory` trace with `session.id` set from `workItemKey` (plan 3.1 step 4).
+   */
+  runId?: string;
+  /** v0.4: the item key of a run-less step (`session.id`). */
+  workItemKey?: string;
   stepId: string;
   kind: StepKind;
   startedAt: Date;
   endedAt: Date;
   exitCode: number | null;
   timedOut: boolean;
+  /** 1 when a `build` or `fix` step's `run_steps.commit_sha` is set, else 0 (plan 3.1 step 4). */
   commitsExported: number;
+  /** v0.4: the `step.ended` row. The step's span ID derives from `stepId`, not from this. */
+  logId?: number;
+  /** v0.4: the run's fixed columns (absent for a run-less step). */
+  run?: RunFields;
 }
 
 /** One per step on `seat`, from the harness result: marked evidence, not truth (no proxy log). */
 export interface GenAttrs {
-  runId: string;
+  /** v0.4: absent for a run-less step's generation, like `StepAttrs.runId`. */
+  runId?: string;
   stepId: string;
   model: string;
   turns: number;
@@ -291,6 +318,12 @@ export interface GenAttrs {
   outputTokens?: number;
   cacheReadTokens?: number;
   cacheWriteTokens?: number;
+  /** v0.4: the `step.ended` row's time. */
+  at?: Date;
+  /** v0.4: the `step.ended` row (span ID `log:<id>`; the step span uses `step:<id>`). */
+  logId?: number;
+  /** v0.4: the run's fixed columns. */
+  run?: RunFields;
 }
 
 export interface EventAttrs {
@@ -302,14 +335,36 @@ export interface EventAttrs {
   reason?: string;
   /** Fixed codes, registered names, hosts and counts only. */
   extras?: Record<string, string | number | boolean>;
+  /** v0.4: when the row was written. */
+  at?: Date;
+  /** v0.4: the `run_log` row (span ID `log:<id>`). */
+  logId?: number;
+  /** v0.4: a run-less event's work item (`session.id` on the `factory` trace). */
+  workItemKey?: string;
+  /** v0.4: the run's fixed columns. */
+  run?: RunFields;
+}
+
+/** What one `flush` sent: spans accepted, and spans the backend or the adapter refused (counted lost). */
+export interface FlushResult {
+  sent: number;
+  rejected: number;
 }
 
 export interface Telemetry {
+  /** The five calls never throw and never block: they only build and buffer. */
   startRun(a: RunAttrs): void;
   step(a: StepAttrs): void;
   generation(a: GenAttrs): void;
   event(a: EventAttrs): void;
   endRun(a: RunAttrs): void;
+  /**
+   * v0.4: sends what the five calls buffered, then empties the buffer whatever happens (the export
+   * tick rebuilds from the log on retry). Rejects with `ExportFailed` only, whose message names
+   * the status and never the endpoint, a header or the response. Nothing the backend answers acts
+   * (invariant 37): only a partial success's rejected-span count is read.
+   */
+  flush(): Promise<FlushResult>;
 }
 
 // ---- clock ----

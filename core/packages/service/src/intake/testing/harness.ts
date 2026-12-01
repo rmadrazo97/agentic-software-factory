@@ -330,6 +330,10 @@ export function makeCtx(i: { store: Store; forge: Forge; config: EffectiveConfig
     controlPublisher: unused('controlPublisher'),
     programs: unused('programs'),
     invoker: unused('invoker'),
+    // v0.4: intake uses none of the observation parts.
+    exporter: unused('exporter'),
+    digests: unused('digests'),
+    retention: unused('retention'),
     sessionLane,
     handover,
     mcpUrl: () => {

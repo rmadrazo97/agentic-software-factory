@@ -27,7 +27,7 @@ import {
   type WorkItem,
 } from '@asf/api';
 import { corePack } from '@asf/pack-core';
-import { readTar, type TarEntry, tarFromEntries } from '@asf/seams';
+import { noopTelemetry, readTar, type TarEntry, tarFromEntries } from '@asf/seams';
 import { FakeClock, FakeForge, FakeHarness, FakeSandbox, fakeRepo, fakeSeatRoute } from '@asf/seams/fakes';
 import { migrate, openStore } from '@asf/store';
 import pg from 'pg';
@@ -47,7 +47,14 @@ import type {
   ServiceContext,
   ServiceLogger,
 } from '../../context.js';
-import { type Handover, type HandoverStart, NotWired, notWiredFullLineParts, PackRefused } from '../../context.js';
+import {
+  type Handover,
+  type HandoverStart,
+  NotWired,
+  notWiredFullLineParts,
+  notWiredObservationParts,
+  PackRefused,
+} from '../../context.js';
 import { basicHealth, createRunModule, type RunModule, type RunModuleOptions } from '../index.js';
 
 const baseUrl = process.env.DATABASE_URL;
@@ -456,7 +463,7 @@ export async function makeWorld(
     sandbox,
     harness,
     route: fakeSeatRoute,
-    telemetry: { startRun() {}, step() {}, generation() {}, event() {}, endRun() {} },
+    telemetry: noopTelemetry,
     spec: {
       load: () => ({ ok: false, problems: [] }),
       checkModelMap: () => [],
@@ -483,6 +490,8 @@ export async function makeWorld(
     // v0.3: the parts the run module uses are its own (`parked`) or stand-ins (V3-13, V3-14);
     // the rest fail if touched.
     ...notWiredFullLineParts(),
+    // v0.4: the observation parts are not the run module's.
+    ...notWiredObservationParts(),
     packSource,
     parked: run.parked,
     controlPublisher,

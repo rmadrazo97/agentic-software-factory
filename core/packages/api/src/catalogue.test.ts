@@ -16,12 +16,13 @@ import { LOG_EVENTS, parseLogEntry } from './events.js';
 import { STEP_KINDS, STEP_OUTPUT_SCHEMAS, stepOutputJsonSchema } from './steps.js';
 
 describe('catalogue', () => {
-  it('holds exactly the v0.3 actions (v0.1 and answer, onboard, takeover)', () => {
+  it('holds exactly the v0.4 actions (v0.1, answer, onboard, takeover and digest)', () => {
     expect([...ACTION_NAMES].sort()).toEqual(
       [
         'accept',
         'answer',
         'config',
+        'digest',
         'getStepInput',
         'kill',
         'needsYou',

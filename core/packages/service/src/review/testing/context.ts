@@ -26,6 +26,7 @@ import {
   type AppliedConfig,
   NotWired,
   notWiredFullLineParts,
+  notWiredObservationParts,
   type Programs,
   type Publisher,
   type PublishResult,
@@ -366,6 +367,7 @@ export async function makeHarness(store: Store, opts: { spec?: SpecApi } = {}): 
     handover: { resolveStart: () => Promise.reject(new NotWired('handover')) },
     mcpUrl: () => 'http://127.0.0.1:7462/mcp',
     ...notWiredFullLineParts(),
+    ...notWiredObservationParts(),
     programs,
   };
   const ctx = { ...partial, gates: createGates(partial as unknown as ServiceContext) } as unknown as ServiceContext;

@@ -23,6 +23,12 @@
 //   ControlPublisher, Programs, the `onboard` module ......... V3-14 (onboard/, program/)
 //   `answer`, accept from a waiting run ...................... V3-9 (intake/)
 //   ActionInvoker, OAuth config, wiring the six .............. V3-15 (main.ts, wiring.ts, config.ts)
+//
+// v0.4 (plan-v0.4 §5), wave B:
+//   Exporter (the export tick and the row-to-attrs mapper) .. V4-6 (observe/export*.ts)
+//   Digests .................................................. V4-7 (observe/digest*.ts)
+//   Retention, the `observe` module .......................... V4-8 (observe/{retention,index}.ts)
+//   wiring the three, the observe timers, health's export .... V4-9 (wiring.ts, health.ts, loop.ts, config.ts)
 import type { Readable } from 'node:stream';
 import {
   type ActionInput,
@@ -30,11 +36,13 @@ import {
   type ActionOutput,
   type Actor,
   type CorePack,
+  type DigestView,
   type DoorKind,
   type EffectiveConfig,
   FORBIDDEN_PATHS,
   type HandoverCheck,
   type HttpActionName,
+  type IsoWeek,
   type LockedPack,
   type Mask,
   type McpAuthMode,
@@ -118,6 +126,13 @@ export interface ServiceConfig {
    * `S3_DEFAULT_MCP_AUTH_MODE`, `direct`): set `proxy` only after S3-2 failed.
    */
   spikeS3?: { settingsMayLoadMidRun?: boolean; mcpAuthMode?: McpAuthMode };
+  /**
+   * v0.4 §3.1 step 9: whether trace export is on, and the `deployment.environment.name` it sends
+   * (default `environment`). Nothing else: the endpoint and headers come from the four standard
+   * `OTEL_*` variables, go to the adapter's constructor in `wiring.ts` only, and are never logged,
+   * shown, stored or put in a run's environment (invariant 33). Absent: export off.
+   */
+  telemetry?: { enabled: boolean; environment?: 'production' | 'pilot' | 'local' };
 }
 
 /** The applied `.factory/` (WP-10 `apply.ts`). Every reader fails closed on `null`. */
@@ -190,6 +205,8 @@ export const ACTION_OWNERS = {
   onboard: 'onboard',
   // The takeover marker (v0.2 review M1 under OAuth): beside `getStepInput`, which honours it.
   takeover: 'run',
+  // v0.4 §3.2: the `observe` module (V4-8's `observe/index.ts`, over V4-7's `Digests`).
+  digest: 'observe',
 } as const satisfies Record<HttpActionName, ModuleName>;
 
 /**
@@ -197,8 +214,19 @@ export const ACTION_OWNERS = {
  * v0.3: `recovery` is V3-13's (`Recovery.sweep` at start-up and on each tick, before `run`
  * claims); `onboard` is V3-14's (the `onboard` action; both pull requests merged → `done`).
  * V3-15 places both in `MODULE_ORDER`.
+ * v0.4: `observe` is V4-8's (the `digest` action; the export, expiry and prune timers run apart
+ * from the loop, V4-9).
  */
-export type ModuleName = 'core' | 'intake' | 'run' | 'publish' | 'review' | 'session' | 'recovery' | 'onboard';
+export type ModuleName =
+  | 'core'
+  | 'intake'
+  | 'run'
+  | 'publish'
+  | 'review'
+  | 'session'
+  | 'recovery'
+  | 'onboard'
+  | 'observe';
 
 /** A service module (WP-10..14 each export one). `tick` runs from the loop, one at a time, never concurrently with itself. */
 export interface Module {
@@ -562,7 +590,10 @@ export type WirablePart =
   | 'parked'
   | 'controlPublisher'
   | 'programs'
-  | 'invoker';
+  | 'invoker'
+  | 'exporter'
+  | 'digests'
+  | 'retention';
 
 /** A service part that is not wired yet. Every call fails, so a caller fails closed. */
 export class NotWired extends Error {
@@ -680,6 +711,53 @@ export function notWiredFullLineParts(): Pick<
   };
 }
 
+// ---- v0.4: observation (plan-v0.4 §3.1 to §3.5, §5) ----
+
+/**
+ * V4-6 (`observe/export*.ts`, `createExporter(ctx)`): one export tick (3.1 step 2). Reads up to
+ * `EXPORT_BATCH_MAX` rows after the cursor (`store.exportBatch`), maps each through
+ * `exportRuleFor` and the run's fixed columns to the `Telemetry` calls, then `flush()`. Moves the
+ * cursor on success, on a permanent failure (counted in `export.failed`) and on an empty batch;
+ * backs off to 15 minutes on a retryable one. Runs on its own timer, outside every run
+ * transaction; never awaited by the loop that drives runs. **Never throws** (invariant 32): a
+ * failure is a count and at most one log row per streak.
+ */
+export interface Exporter {
+  /** `sent`: spans the backend accepted this tick; `backlog`: rows still after the cursor. */
+  tick(): Promise<{ sent: number; backlog: number }>;
+}
+
+/**
+ * V4-7 (`observe/digest*.ts`, `createDigests(ctx)`): the weekly digest of `week` (3.2), from
+ * `store.digestRows`, the item table and the forge mirror (reverts), never traces. Stores nothing.
+ * `reader` is the caller (the doors' owner); it adds no person field: `DigestView` has none.
+ */
+export interface Digests {
+  build(week: IsoWeek, reader: Caller): Promise<DigestView>;
+}
+
+/**
+ * V4-8 (`observe/retention.ts`): one sweep (3.4, 3.5). Deletes expired text
+ * (`store.deleteExpiredTexts`), redacts old brief bodies (`store.redactBriefs`, skipping a live
+ * run's), prunes the run log when due (`store.pruneLog`), and writes `text.expired` when text or
+ * briefs changed. Idempotent: a second sweep at the same time changes nothing.
+ */
+export interface Retention {
+  sweep(): Promise<{ texts: number; briefs: number; logRows: number }>;
+}
+
+/**
+ * Placeholders for the three v0.4 parts until V4-9 wires the real ones (and for test contexts that
+ * do not use them): each method rejects with `NotWired`. The export tick is not started at all.
+ */
+export function notWiredObservationParts(): Pick<ServiceContext, 'exporter' | 'digests' | 'retention'> {
+  return {
+    exporter: { tick: () => Promise.reject(new NotWired('exporter')) },
+    digests: { build: () => Promise.reject(new NotWired('digests')) },
+    retention: { sweep: () => Promise.reject(new NotWired('retention')) },
+  };
+}
+
 // ---- health (WP-10) ----
 
 export type FactoryHealth = Extract<ActionOutput<'status'>, { kind: 'factory' }>['health'];
@@ -748,6 +826,12 @@ export interface ServiceContext {
    * door other than `cli` throws `ApiError` `forbidden` (rule `door`) before any handler (§3.8).
    */
   readonly invoker: ActionInvoker;
+  /** v0.4: the export tick (V4-6). */
+  readonly exporter: Exporter;
+  /** v0.4: the weekly digest (V4-7). */
+  readonly digests: Digests;
+  /** v0.4: text expiry and run-log pruning (V4-8). */
+  readonly retention: Retention;
   /**
    * The URL the agent's MCP client is given for `get_step_input`: the MCP door's bound address
    * once it listens (so a test can bind port 0), the configured port before that.

@@ -42,14 +42,15 @@ import {
   readApiToken,
   readSlackApiToken,
 } from './config.js';
-import type {
-  Module,
-  PackSource,
-  RunningService,
-  ServiceAdapters,
-  ServiceConfig,
-  ServiceContext,
-  ServiceLogger,
+import {
+  type Module,
+  notWiredObservationParts,
+  type PackSource,
+  type RunningService,
+  type ServiceAdapters,
+  type ServiceConfig,
+  type ServiceContext,
+  type ServiceLogger,
 } from './context.js';
 import { createHealth, type HealthProbe } from './health.js';
 import { createHttpApi, type HttpApi } from './http.js';
@@ -339,6 +340,8 @@ export async function startService(
       get programs() {
         return wired((p) => p.programs);
       },
+      // v0.4: placeholders (V4-0) until V4-9 wires the exporter, digests and retention.
+      ...notWiredObservationParts(),
       // The catalogue's handlers in-process (§5 `ActionInvoker`); `accept` only from `cli`.
       invoker: {
         call<N extends ActionName>(n: N, input: ActionInput<N>, caller: InvokeCaller): Promise<ActionOutput<N>> {

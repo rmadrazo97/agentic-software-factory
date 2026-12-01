@@ -22,6 +22,8 @@ if (!baseUrl && process.env.CI) throw new Error('DATABASE_URL must be set in CI'
 const MIGRATION = '20261202000000000_full_line';
 /** v0.1's two migrations and v0.2's one. */
 const V02_MIGRATIONS = 3;
+/** Migrations after this one (v0.4's observation), applied by a plain `migrate(url)` too. */
+const LATER_MIGRATIONS = 1;
 const SHA = 'a'.repeat(40);
 const HEAD = 'c'.repeat(40);
 const created: string[] = [];
@@ -163,12 +165,12 @@ describe('full line migration file', () => {
     // No table and no grant (§6).
     expect(sql).not.toMatch(/create\s+table|grant\s/i);
   });
-  it('sorts after every v0.1 and v0.2 migration, last', () => {
+  it('sorts after every v0.1 and v0.2 migration (v0.4 adds one after it)', () => {
     const files = readdirSync(migrationsDir)
       .filter((f) => f.endsWith('.sql'))
       .sort((a, b) => a.localeCompare(b));
-    expect(files).toHaveLength(V02_MIGRATIONS + 1);
-    expect(files[files.length - 1]).toBe(`${MIGRATION}.sql`);
+    expect(files).toHaveLength(V02_MIGRATIONS + 1 + LATER_MIGRATIONS);
+    expect(files[V02_MIGRATIONS]).toBe(`${MIGRATION}.sql`);
   });
 });
 
@@ -190,8 +192,8 @@ describe.skipIf(!baseUrl)('full line migration', () => {
     await migrate(url);
     await withClient(url, async (c) => {
       const names = await appliedNames(c);
-      expect(names).toHaveLength(V02_MIGRATIONS + 1);
-      expect(names[names.length - 1]).toBe(MIGRATION);
+      expect(names).toHaveLength(V02_MIGRATIONS + 1 + LATER_MIGRATIONS);
+      expect(names[V02_MIGRATIONS]).toBe(MIGRATION);
       expect(await columns(c, 'runs')).toEqual(
         expect.arrayContaining([
           'attempts',
@@ -236,7 +238,9 @@ describe.skipIf(!baseUrl)('full line migration', () => {
     });
     // A second run applies nothing.
     await migrate(url);
-    await withClient(url, async (c) => expect(await appliedNames(c)).toHaveLength(V02_MIGRATIONS + 1));
+    await withClient(url, async (c) =>
+      expect(await appliedNames(c)).toHaveLength(V02_MIGRATIONS + 1 + LATER_MIGRATIONS),
+    );
   }, 60_000);
 
   describe('after it', () => {

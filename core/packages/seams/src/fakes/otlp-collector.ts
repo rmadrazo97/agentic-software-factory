@@ -1,57 +1,23 @@
-// An in-process OTLP/HTTP collector fake (plan §5 `fakes/otlp-collector.ts`, built here ahead of
-// wave A). A `node:http` server on 127.0.0.1, port 0, inside the test process: no test opens a
-// connection off the machine. It decodes `ExportTraceServiceRequest` with protobufjs from the
+// An in-process OTLP/HTTP collector fake (plan-v0.4 §5 `fakes/otlp-collector.ts`; built ahead of
+// wave A in `telemetry-otlp`, moved here by V4-0). A `node:http` server on 127.0.0.1, port 0, inside
+// the test process: no test opens a connection off the machine. It decodes `ExportTraceServiceRequest` with protobufjs from the
 // vendored proto text, records headers and spans, and can answer an error status, hang, redirect,
 // return a partial success, or send a body full of instructions.
 import { once } from 'node:events';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import protobuf from 'protobufjs';
+
+export type { CollectedRequest, CollectedSpan, CollectedValue, CollectorReply } from '../otlp-collected.js';
+
+import type {
+  CollectedRequest,
+  CollectedSpan,
+  CollectedValue,
+  CollectorReply,
+  OtlpCollectorView,
+} from '../otlp-collected.js';
 import { OTLP_PROTOS } from './otlp-proto.js';
-
-export type CollectedValue = string | number | boolean | null;
-
-export interface CollectedSpan {
-  traceId: string;
-  spanId: string;
-  /** Empty string when the span is a root. */
-  parentSpanId: string;
-  traceState: string;
-  name: string;
-  kind: number;
-  startNs: bigint;
-  endNs: bigint;
-  attributes: Record<string, CollectedValue>;
-  events: number;
-  links: number;
-  statusCode: number;
-  statusMessage: string;
-  resource: Record<string, CollectedValue>;
-  scope: { name: string; version: string };
-}
-
-export interface CollectedRequest {
-  method: string;
-  path: string;
-  /** Lowercase header names. */
-  headers: Record<string, string>;
-  raw: Buffer;
-  spans: CollectedSpan[];
-  /** Each `ResourceSpans` resource, in order. */
-  resources: Record<string, CollectedValue>[];
-  /** Set when the body did not decode. */
-  decodeError?: string;
-}
-
-/** How the collector answers the next request. */
-export type CollectorReply =
-  | { kind: 'ok' }
-  | { kind: 'partial'; rejected: number; message?: string }
-  | { kind: 'status'; status: number; body?: string; contentType?: string }
-  | { kind: 'redirect'; status: 301 | 302 | 307 | 308; location: string }
-  | { kind: 'hang' }
-  /** 200 with a JSON body that tries to instruct the client (inv-37: it must change nothing). */
-  | { kind: 'instructions' };
 
 let rootPromise: protobuf.Root | undefined;
 function otlpRoot(): protobuf.Root {
@@ -169,7 +135,7 @@ function encodeResponse(rejected: number, message: string): Uint8Array {
     .finish();
 }
 
-export class OtlpCollector {
+export class OtlpCollector implements OtlpCollectorView {
   readonly requests: CollectedRequest[] = [];
   /** Connections accepted, including ones that never sent a full request. */
   connections = 0;

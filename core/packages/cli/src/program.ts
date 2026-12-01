@@ -51,6 +51,8 @@ export const CLI_COMMAND_OF: Readonly<Record<ActionName, string>> = {
   onboard: 'onboard',
   // The takeover marker: `factory start` records it after its takeover check (the launcher).
   takeover: 'start',
+  // v0.4 §3.2: the weekly digest (V4-4 builds the command; a V4-0 placeholder until then).
+  digest: 'digest',
 };
 
 function parseKey(v: string): string {
@@ -251,6 +253,17 @@ export function buildProgram(deps: CliDeps, setResult: (code: ExitCode) => void)
     )
     .argument('<key>', 'the item key', parseKey)
     .action(run(async (key: string) => retryCommand(deps, (await api()).client, key)));
+
+  // v0.4 (V4-0 placeholder): V4-4 replaces this with the digest command (`--week`).
+  program
+    .command('digest')
+    .description('The weekly digest: heartbeat, needs-you, counts, export backlog')
+    .option('--week <week>', 'an ISO week, e.g. 2026-W50 (default: this week)')
+    .action(
+      run(async () => {
+        throw new CliError('digest: not built yet', EXIT.error);
+      }),
+    );
 
   program
     .command('config')

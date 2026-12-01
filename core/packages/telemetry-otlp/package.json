@@ -29,7 +29,6 @@
   },
   "devDependencies": {
     "@types/node": "catalog:",
-    "protobufjs": "catalog:",
     "typescript": "catalog:",
     "vitest": "catalog:"
   }

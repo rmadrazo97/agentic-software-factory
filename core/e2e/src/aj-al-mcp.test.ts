@@ -209,6 +209,8 @@ describe.skipIf(!hasDatabase)('(aj), (ak), (al) the MCP door', () => {
       getStepInput: { key },
       answer: { key, answers: [{ n: 1, recommended: true }] },
       onboard: { repo: 'https://github.com/owner/not-installed', name: 'nope' },
+      // v0.4 (V4-0): `digest` answers on every door; until V4-7 wires `Digests` it fails closed.
+      digest: {},
     };
     for (const n of MCP_ACTION_NAMES) {
       const r = await tool(w, bearer, ACTIONS[n].mcpTool as string, mcp[n] ?? {});
@@ -227,6 +229,7 @@ describe.skipIf(!hasDatabase)('(aj), (ak), (al) the MCP door', () => {
       getStepInput: `brief ${key}`,
       answer: `answer ${key} 1 --recommended`,
       onboard: 'onboard https://github.com/owner/not-installed --name nope',
+      digest: 'digest',
     };
     for (const n of MCP_ACTION_NAMES) {
       const at = d.calls.length;

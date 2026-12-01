@@ -68,6 +68,8 @@ export const MODULE_ORDER: readonly ModuleName[] = [
   'publish',
   'review',
   'onboard',
+  // v0.4: registers `digest`; no tick (its timers run apart from the loop, V4-9).
+  'observe',
 ];
 
 export interface LoopOptions {

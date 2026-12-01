@@ -27,6 +27,7 @@ export type SlackApi = Pick<
   | 'getStepInput'
   | 'answer'
   | 'onboard'
+  | 'digest'
 >;
 
 export type Outcome =
@@ -181,6 +182,12 @@ export async function startDoor(o: DoorOptions): Promise<Door> {
       case 'config': {
         const r = await call('config', () => o.api.config(c.refresh ? { refresh: true } : {}));
         return r.ok ? t.config(r.value) : r.reply;
+      }
+      case 'digest': {
+        // V4-0 placeholder: V4-5 renders the view (fixed fields, no title, inv-36) and the weekly post.
+        const week = c.week;
+        const r = await call('digest', () => o.api.digest(week === null ? {} : { week }));
+        return r.ok ? t.digestNotBuilt() : r.reply;
       }
       case 'accept':
         return t.acceptHandOver(c.key, c.key === null ? null : (o.handOver?.(c.key) ?? null));

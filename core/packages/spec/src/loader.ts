@@ -2,6 +2,7 @@
 // read at the protected head, plus the v0.3 parts: the lock reader, the pack tree hash, the
 // policy combine table and the onboarding templates. Pure: no I/O beyond the package's schemas.
 import type { PolicySpec, Repo, SpecApi, SpecResult } from '@asf/api';
+import { unbuiltExplain } from '@asf/api';
 import { combine } from './combine/table.js';
 import { checkModelMap } from './model-map.js';
 import { renderOnboarding } from './onboard/render.js';
@@ -51,4 +52,6 @@ export const spec: SpecApi = {
   treeHash,
   combine,
   renderOnboarding,
+  // v0.4 §3.3: a placeholder (V4-0) that throws `SpecNotBuilt` until V4-3 builds `src/explain/**`.
+  ...unbuiltExplain(),
 };

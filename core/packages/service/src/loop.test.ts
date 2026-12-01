@@ -63,7 +63,17 @@ describe('the tick loop', () => {
       'review:start',
       'review:end',
     ]);
-    expect(MODULE_ORDER).toEqual(['core', 'recovery', 'intake', 'run', 'session', 'publish', 'review', 'onboard']);
+    expect(MODULE_ORDER).toEqual([
+      'core',
+      'recovery',
+      'intake',
+      'run',
+      'session',
+      'publish',
+      'review',
+      'onboard',
+      'observe',
+    ]);
   });
 
   it('never overlaps an iteration: a second tick joins the one in progress', async () => {

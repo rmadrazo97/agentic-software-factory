@@ -2,8 +2,10 @@
 // included, passes through here: a key outside the list, a value of the wrong type, a value that
 // fails its class, or a string that `mask` would change is dropped and counted. Nothing is
 // rewritten: a masked value is still a value we did not mean to send.
-import { mask } from '@asf/seams';
-import { ATTRIBUTE_ALLOW_LIST, RESOURCE_ALLOW_LIST, type ValueClass } from './allow-list.js';
+import { ATTRIBUTE_ALLOW_LIST, checkValue, RESOURCE_ALLOW_LIST, type ValueClass } from '@asf/seams';
+
+/** The one value check, in `@asf/api` since wave A (request ahead-v04-otlp item 5). */
+export { checkValue };
 
 export type AttrValue = string | number | boolean;
 export type Attributes = Record<string, AttrValue>;
@@ -22,30 +24,6 @@ export interface DropCounts {
 
 export function emptyDropCounts(): DropCounts {
   return { 'unknown-key': 0, 'bad-type': 0, 'bad-value': 0, masked: 0, span: 0 };
-}
-
-/** Checks one value against its class; `null` when it passes. */
-export function checkValue(cls: ValueClass, value: unknown): DropReason | null {
-  switch (cls.kind) {
-    case 'bool':
-      return typeof value === 'boolean' ? null : 'bad-type';
-    case 'count':
-      if (typeof value !== 'number') return 'bad-type';
-      return Number.isSafeInteger(value) && value >= 0 ? null : 'bad-value';
-    case 'int':
-      if (typeof value !== 'number') return 'bad-type';
-      return Number.isSafeInteger(value) && value >= cls.min && value <= cls.max ? null : 'bad-value';
-    case 'amount':
-      if (typeof value !== 'number') return 'bad-type';
-      return Number.isFinite(value) && value >= 0 && value < 1e9 ? null : 'bad-value';
-    case 'enum':
-      if (typeof value !== 'string') return 'bad-type';
-      return cls.values.includes(value) ? null : 'bad-value';
-    case 'pattern':
-      if (typeof value !== 'string') return 'bad-type';
-      if (!cls.re.test(value)) return 'bad-value';
-      return mask(value) === value ? null : 'masked';
-  }
 }
 
 function filterWith(

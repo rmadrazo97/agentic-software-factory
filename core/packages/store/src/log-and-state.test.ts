@@ -83,11 +83,12 @@ describe.skipIf(!baseUrl)('run log and state', () => {
   });
 
   describe('append-only for the service role (§8 "INSERT and SELECT only")', () => {
+    // v0.4 (§6) grants DELETE for retention: a row younger than 12 months is refused by the trigger.
     it.each([
-      ['UPDATE', `UPDATE run_log SET event = 'forged'`],
-      ['DELETE', 'DELETE FROM run_log'],
-      ['TRUNCATE', 'TRUNCATE run_log'],
-    ])('denies %s on a store connection', async (_op, sql) => {
+      ['UPDATE', `UPDATE run_log SET event = 'forged'`, /permission denied for table run_log/],
+      ['DELETE', 'DELETE FROM run_log', /run_log is append-only: DELETE refused/],
+      ['TRUNCATE', 'TRUNCATE run_log', /permission denied for table run_log/],
+    ])('denies %s on a store connection', async (_op, sql, message) => {
       await s.appendLog(PAUSED);
       const client = new pg.Client(serviceClientConfig(db.url));
       await client.connect();
@@ -95,7 +96,7 @@ describe.skipIf(!baseUrl)('run log and state', () => {
         expect((await client.query('SELECT current_user AS u')).rows[0]?.u).toBe('asf_service');
         const err = await client.query(sql).catch((e: { code?: string; message: string }) => e);
         expect(err).toMatchObject({ code: '42501' });
-        expect((err as Error).message).toMatch(/permission denied for table run_log/);
+        expect((err as Error).message).toMatch(message);
       } finally {
         await client.end();
       }

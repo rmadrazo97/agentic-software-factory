@@ -1,6 +1,7 @@
 import type { StoreQueries } from '@asf/api';
 import * as briefs from './briefs.js';
 import type { Db } from './db.js';
+import { StoreNotBuilt } from './errors.js';
 import * as fullLine from './full-line.js';
 import * as items from './items.js';
 import * as log from './log.js';
@@ -78,7 +79,21 @@ export function bindQueries(db: Db): StoreQueries {
     getAppCheck: (app, name, tree) => state.getAppCheck(db, app, name, tree),
     putAppCheck: (c) => state.putAppCheck(db, c),
 
+    // v0.4 (plan-v0.4 §4): placeholders until V4-1 builds them; each rejects with `StoreNotBuilt`.
+    exportBatch: () => notBuilt('exportBatch'),
+    advanceExportCursor: () => notBuilt('advanceExportCursor'),
+    exportBacklog: () => notBuilt('exportBacklog'),
+    opaqueId: () => notBuilt('opaqueId'),
+    redactBriefs: () => notBuilt('redactBriefs'),
+    pruneLog: () => notBuilt('pruneLog'),
+    digestRows: () => notBuilt('digestRows'),
+    claimDigestPost: () => notBuilt('claimDigestPost'),
+
     appendLog: (entry) => log.appendLog(db, entry),
     listLog: (f) => log.listLog(db, f),
   };
+}
+
+function notBuilt(query: string): Promise<never> {
+  return Promise.reject(new StoreNotBuilt(query));
 }

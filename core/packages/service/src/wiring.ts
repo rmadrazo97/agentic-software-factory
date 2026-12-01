@@ -28,6 +28,7 @@ import type {
 import * as gatesFolder from './gates/index.js';
 import * as intakeFolder from './intake/index.js';
 import type { ServiceParts, ServicePartsFactory } from './loop.js';
+import * as observeFolder from './observe/index.js';
 import * as onboardFolder from './onboard/index.js';
 import * as programFolder from './program/index.js';
 import * as publishFolder from './publish/index.js';
@@ -101,6 +102,7 @@ export function vmChannel(config: Pick<ServiceConfig, 'vm' | 'ports'>): RunnerCh
  *   recovery/index.ts recoveryModule: Module; createRecovery(ctx, live): Recovery      (v0.3, V3-13)
  *   onboard/index.ts  onboardModule: Module; createControlPublisher(deps)               (v0.3, V3-14)
  *   program/index.ts  createPrograms(deps); textSpecSource(store, textIdOf)             (v0.3, V3-14)
+ *   observe/index.ts  observeModule: Module                                            (v0.4, V4-0 scaffold)
  * The run parts also give `parked` and `isLive` (v0.3, V3-10): the crash sweep never touches a
  * run or step this process holds live.
  * `createRunParts` and `createSessionParts` get a getter (their parts read the context when they
@@ -118,6 +120,9 @@ export const MODULE_EXPORTS = {
   recovery: { path: './recovery/index.js', module: 'recoveryModule', factory: 'createRecovery' },
   onboard: { path: './onboard/index.js', module: 'onboardModule', factory: 'createControlPublisher' },
   program: { path: './program/index.js', factory: 'createPrograms', specs: 'textSpecSource' },
+  // v0.4 (V4-0 scaffold): the `observe` module; V4-9 adds `createExporter`, `createDigests` and
+  // the retention factory once V4-6 to V4-8 export them.
+  observe: { path: './observe/index.js', module: 'observeModule' },
 } as const;
 
 export type ModuleImporter = (path: string) => Promise<Record<string, unknown>>;
@@ -137,6 +142,7 @@ const MODULE_FOLDERS: Readonly<Record<string, Record<string, unknown>>> = {
   [MODULE_EXPORTS.recovery.path]: recoveryFolder,
   [MODULE_EXPORTS.onboard.path]: onboardFolder,
   [MODULE_EXPORTS.program.path]: programFolder,
+  [MODULE_EXPORTS.observe.path]: observeFolder,
 };
 
 /** A module folder by its `MODULE_EXPORTS` path. Tests inject another importer to check the start-up checks. */
@@ -195,7 +201,7 @@ export function defaultServiceParts(importer: ModuleImporter = importServiceModu
       }
     };
     const E = MODULE_EXPORTS;
-    const [intake, run, publish, review, gates, session, recovery, onboard, program] = await Promise.all([
+    const [intake, run, publish, review, gates, session, recovery, onboard, program, observe] = await Promise.all([
       load(E.intake.path),
       load(E.run.path),
       load(E.publish.path),
@@ -205,6 +211,7 @@ export function defaultServiceParts(importer: ModuleImporter = importServiceModu
       load(E.recovery.path),
       load(E.onboard.path),
       load(E.program.path),
+      load(E.observe.path),
     ]);
 
     const runParts = factoryOf(run, E.run.factory, E.run.path)(ctx) as Record<string, unknown>;
@@ -216,6 +223,7 @@ export function defaultServiceParts(importer: ModuleImporter = importServiceModu
       moduleFrom(sessionParts.module, `${E.session.factory}().module`),
       moduleFrom(exported(review, E.review.module, E.review.path), E.review.module),
       moduleFrom(exported(onboard, E.onboard.module, E.onboard.path), E.onboard.module),
+      moduleFrom(exported(observe, E.observe.module, E.observe.path), E.observe.module),
     ];
     // v0.3: the crash sweep never touches what this process holds live (V3-13, V3-10).
     if (typeof runParts.isLive !== 'function') throw new ModuleWiringError('run parts do not implement isLive');

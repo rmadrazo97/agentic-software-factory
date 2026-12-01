@@ -127,6 +127,11 @@ export function help(problem: HelpProblem | null): string {
   return problem ? `${HELP_PROBLEM[problem]} ${HELP}` : HELP;
 }
 
+/** V4-0 placeholder for the digest reply (V4-5 replaces it): fixed text, nothing from the view. */
+export function digestNotBuilt(): string {
+  return 'The digest is not shown on Slack yet; use `factory digest`.';
+}
+
 export function cliOnly(name: string): string {
   return `\`${name}\` runs on your own machine, not in Slack; use the CLI: \`factory ${name}\`.`;
 }

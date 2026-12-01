@@ -145,6 +145,8 @@ describe.skipIf(!baseUrl)('initial migration', () => {
         'app_checks',
         'briefs',
         'factory_state',
+        // v0.4 (plan-v0.4 §6): the one table added since v0.1.
+        'person_ids',
         'pgmigrations',
         'run_log',
         'run_steps',
@@ -183,16 +185,17 @@ describe.skipIf(!baseUrl)('initial migration', () => {
       });
     });
 
+    // v0.4 (§6) grants DELETE for retention: a row younger than 12 months is refused by the trigger.
     it.each([
-      ['UPDATE', `UPDATE run_log SET event = 'forged'`],
-      ['DELETE', 'DELETE FROM run_log'],
-      ['TRUNCATE', 'TRUNCATE run_log'],
-    ])('denies %s to the service role by grant', async (_op, sql) => {
+      ['UPDATE', `UPDATE run_log SET event = 'forged'`, /permission denied for table run_log/],
+      ['DELETE', 'DELETE FROM run_log', /run_log is append-only: DELETE refused/],
+      ['TRUNCATE', 'TRUNCATE run_log', /permission denied for table run_log/],
+    ])('denies %s to the service role', async (_op, sql, message) => {
       await withClient(url, async (c) => {
         await c.query(`INSERT INTO run_log (event, actor) VALUES ('run.state', 'service')`);
         const err = await errorOf(asService(c, sql));
         expect(err.code).toBe('42501');
-        expect(err.message).toMatch(/permission denied for table run_log/);
+        expect(err.message).toMatch(message);
       });
     });
 

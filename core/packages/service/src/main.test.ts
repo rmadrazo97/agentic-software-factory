@@ -118,7 +118,7 @@ describe.skipIf(!baseUrl)('startService', () => {
       },
     });
     return {
-      modules: [owned('intake'), owned('run'), owned('session'), owned('review'), owned('onboard')],
+      modules: [owned('intake'), owned('run'), owned('session'), owned('review'), owned('onboard'), owned('observe')],
       steps: {
         runStep: async () => Promise.reject(new Error('unused')),
         holdLive: async () => Promise.reject(new Error('unused')),
@@ -258,7 +258,7 @@ describe.skipIf(!baseUrl)('startService', () => {
   it('ticks core and then the modules in order', async () => {
     svc = await start();
     await svc.tick();
-    expect(ticks).toEqual(['intake', 'run', 'session', 'review', 'onboard']);
+    expect(ticks).toEqual(['intake', 'run', 'session', 'review', 'onboard', 'observe']);
   });
 
   it('refuses accept through the Slack door and logs it', async () => {

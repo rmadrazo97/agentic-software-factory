@@ -35,3 +35,14 @@ export function mapPgError(e: unknown): unknown {
   }
   return e;
 }
+
+/**
+ * A wave-A placeholder (V4-0) for a v0.4 query V4-1 has not built yet. Every call rejects with it,
+ * so a caller fails closed: no export, no prune, no redaction, no opaque ID.
+ */
+export class StoreNotBuilt extends Error {
+  override readonly name = 'StoreNotBuilt';
+  constructor(readonly query: string) {
+    super(`store: ${query} is not built yet`);
+  }
+}

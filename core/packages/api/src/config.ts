@@ -152,7 +152,62 @@ export interface SpecApi {
   renderOnboarding(
     i: OnboardingRender,
   ): { ok: true; files: Record<string, string> } | { ok: false; problems: SpecProblem[] };
+  /**
+   * v0.4 §3.3: every effective value with its origin, from the same resolve and combine code
+   * `load` applies (so the rows equal the service's `EffectiveConfig`). Local and pure, like
+   * `load`: the CLI runs it on the person's checkout; `service.yaml` and the `OTEL_*` variables
+   * are never read. `target` keeps the rows whose `path` equals it or starts with `<target>.` or
+   * `<target>/` (e.g. `agent/build`, `policy.ceilings`); absent, every row. Invalid files answer
+   * their problems, as `load` would.
+   */
+  explain(files: ReadonlyMap<string, Buffer | null>, target?: string, opts?: ExplainOptions): ExplainResult;
 }
+
+/** `SpecApi.explain` options. The control repo resolves `repo: .`; pack policies take origin `pack`. */
+export interface ExplainOptions {
+  controlRepo?: Repo;
+  /** The locked pack's policies, when the caller fetched them (otherwise pack rows are absent). */
+  packPolicies?: readonly PolicySpec[];
+}
+
+/** A JSON value an explain row may show: a scalar or a list of scalars (no nested text blocks). */
+const ExplainValueSchema = z.union([
+  z.string().max(500),
+  z.number(),
+  z.boolean(),
+  z.null(),
+  z.array(z.union([z.string().max(500), z.number(), z.boolean()])).max(200),
+]);
+
+/**
+ * One `explain` row (v0.4 §3.3): a dotted effective-config `path`, its `value`, where it came from
+ * (a `.factory/` file and 1-based line, the built-in default, or the locked pack's policy) and,
+ * when a ceiling bounds it, that ceiling's path (`by`) and value.
+ */
+export const ExplainRowSchema = z
+  .object({
+    path: z
+      .string()
+      .min(1)
+      .max(200)
+      .regex(/^[A-Za-z0-9_][A-Za-z0-9_.:/[\]-]*$/),
+    value: ExplainValueSchema,
+    origin: z.union([
+      z.object({ file: z.string().min(1).max(200), line: z.number().int().positive() }).strict(),
+      z.literal('built-in'),
+      z.literal('pack'),
+    ]),
+    bound: z
+      .object({
+        by: z.string().min(1).max(200),
+        value: ExplainValueSchema,
+      })
+      .strict()
+      .optional(),
+  })
+  .strict();
+export type ExplainRow = z.infer<typeof ExplainRowSchema>;
+export type ExplainResult = { ok: true; rows: ExplainRow[] } | { ok: false; problems: SpecProblem[] };
 
 /** Wire view of the applied configuration (the `config` action). */
 export const ConfigViewSchema = z
@@ -212,21 +267,25 @@ export type ConfigView = z.infer<typeof ConfigViewSchema>;
 
 export const TierSchema = z.enum(TIERS);
 
-/** A wave-A placeholder (V3-0) for a `SpecApi` method that is not built yet. */
+/** A wave-A placeholder (V3-0, V4-0) for a `SpecApi` method that is not built yet. */
 export class SpecNotBuilt extends Error {
   override readonly name = 'SpecNotBuilt';
-  constructor(readonly method: 'readLock' | 'treeHash' | 'combine' | 'renderOnboarding') {
+  constructor(readonly method: 'readLock' | 'treeHash' | 'combine' | 'renderOnboarding' | 'explain') {
     super(`spec: ${method} is not built yet`);
   }
 }
 
 /**
- * The four v0.3 `SpecApi` methods as placeholders that throw `SpecNotBuilt`, so a caller fails
- * closed (no lock read means no pack and no run). For `@asf/spec` until V3-2 builds them, and for
- * test doubles of `SpecApi` that never reach them.
+ * The four v0.3 `SpecApi` methods (and v0.4's `explain`) as placeholders that throw
+ * `SpecNotBuilt`, so a caller fails closed (no lock read means no pack and no run). For test
+ * doubles of `SpecApi` that never reach them.
  */
-export function unbuiltSpecParts(): Pick<SpecApi, 'readLock' | 'treeHash' | 'combine' | 'renderOnboarding'> {
+export function unbuiltSpecParts(): Pick<
+  SpecApi,
+  'readLock' | 'treeHash' | 'combine' | 'renderOnboarding' | 'explain'
+> {
   return {
+    ...unbuiltExplain(),
     readLock: () => {
       throw new SpecNotBuilt('readLock');
     },
@@ -238,6 +297,18 @@ export function unbuiltSpecParts(): Pick<SpecApi, 'readLock' | 'treeHash' | 'com
     },
     renderOnboarding: () => {
       throw new SpecNotBuilt('renderOnboarding');
+    },
+  };
+}
+
+/**
+ * v0.4: `SpecApi.explain` as a placeholder that throws `SpecNotBuilt` (V4-0), for `@asf/spec`
+ * until V4-3 builds it and for test doubles of `SpecApi` that never reach it.
+ */
+export function unbuiltExplain(): Pick<SpecApi, 'explain'> {
+  return {
+    explain: () => {
+      throw new SpecNotBuilt('explain');
     },
   };
 }

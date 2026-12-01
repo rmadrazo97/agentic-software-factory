@@ -35,6 +35,7 @@
   },
   "dependencies": {
     "@asf/api": "workspace:*",
+    "protobufjs": "catalog:",
     "tar-stream": "catalog:"
   },
   "peerDependencies": {

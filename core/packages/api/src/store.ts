@@ -7,10 +7,14 @@
 //   Methods that move state take the actor and write the log row themselves.
 // - A move not allowed by ITEM_TRANSITIONS / RUN_TRANSITIONS, or from a state other than the
 //   caller's expected `from`, throws `StoreConflictError` and changes nothing.
-// - `run_log` is append-only: the service role has INSERT and SELECT only.
+// - `run_log` is append-only: the service role has INSERT and SELECT only. v0.4 (§3.5): DELETE of
+//   rows older than `LOG_RETENTION_MONTHS` by the database clock, through `pruneLog` only; UPDATE
+//   and TRUNCATE stay refused for every role.
+// - v0.4 (§3.1 step 2): every `run_log` insert first takes `pg_advisory_xact_lock_shared` on
+//   `EXPORT_LOCK`, so `exportBatch` never hands out a bound below a row still to commit.
 // - Every `data` is validated with `parseLogEntry` before insert.
 // - No method takes or returns a secret (tokens are hashed by the caller).
-import type { Actor, LogEntryInput, RunLogEntry } from './events.js';
+import type { Actor, LogEntryInput, LogEventName, RunLogEntry } from './events.js';
 import type { Repo } from './ids.js';
 import type {
   AppCheck,
@@ -23,8 +27,84 @@ import type {
   TakeoverMarker,
   WorkItem,
 } from './records.js';
-import type { ItemState, Lane, RunReason, RunStartFrom, RunState, RunTextKind, Tier, WaitKind } from './states.js';
+import type {
+  ItemState,
+  Lane,
+  ModelRouteName,
+  RunReason,
+  RunStartFrom,
+  RunState,
+  RunTextKind,
+  RunTrigger,
+  Tier,
+  WaitKind,
+} from './states.js';
 import type { BriefBody, DraftBrief, StepKind } from './steps.js';
+import type { IsoWeek } from './week.js';
+
+// ---- v0.4 (plan-v0.4 §3.1, §3.4, §3.5, §5): export, retention, digest ----
+
+/**
+ * The export bound's advisory lock (3.1 step 2, commit order), as `(int, int)` like the
+ * sandbox-slot (`'ASF\0'`) and onboarding (`'ASF\1'`) namespaces: `'ASF\2'`, key 1. Every log
+ * insert takes it shared for its transaction; `exportBatch` tries it exclusively to read
+ * `max(id)` and skips the tick when a writer holds it. The same bound applies when export is off.
+ */
+export const EXPORT_LOCK = { namespace: 0x41534602, key: 1 } as const;
+/** Rows one export tick reads at most (3.1 step 2). */
+export const EXPORT_BATCH_MAX = 500;
+
+/** A run's fixed columns, joined to each exported row of the run (3.1 step 2). */
+export interface ExportRunColumns {
+  runId: string;
+  workItemKey: string;
+  app: string;
+  agent: string;
+  lane: Lane;
+  trigger: RunTrigger;
+  harnessType: string;
+  /** `runs.route`: with `models.provider` it gives `provider_plan` (`anthropic/seat`). */
+  route: ModelRouteName;
+  modelId: string;
+  appCommit: string;
+  factoryCommit: string;
+  /**
+   * The requester's forge ID (`work_items.requester_id`). Never exported: the mapper sends the
+   * owner's opaque ID (`opaqueId`) as `user.id`, and nothing for anyone else (3.1 step 6).
+   */
+  requesterForgeId: number;
+}
+
+/** The `run_steps` row of a `step.ended` row (the step span and its `generation`, 3.1 step 4). */
+export interface ExportStepColumns {
+  stepId: string;
+  kind: StepKind;
+  startedAt: Date;
+  /** Null only if the step row was never ended (the log row says it was: treat as `startedAt`). */
+  endedAt: Date | null;
+  /** `build` or `fix` with a commit: `commitsExported` 1, else 0. */
+  commitSha: string | null;
+}
+
+/** One run-log row as the export tick reads it, with what the mapper joins to it. */
+export interface ExportRow {
+  entry: RunLogEntry;
+  /** The row's item key (`session.id` for run-less rows); null when the row names no item. */
+  workItemKey: string | null;
+  /** The row's run's fixed columns; null for a run-less row. */
+  run: ExportRunColumns | null;
+  /** Set for a `step.ended` row (its step), null otherwise. */
+  step: ExportStepColumns | null;
+}
+
+/**
+ * `exportBatch`'s answer. `busy`: a log writer held `EXPORT_LOCK`, so no bound could be read; the
+ * tick does nothing. `batch`: the rows with `cursor < id <= upTo`, ascending, at most `limit`;
+ * `upTo` is where the cursor may move once they are handled (the last row's ID when the batch is
+ * full, else the bound `max(id)` read under the lock, so an empty batch lets the cursor follow
+ * the log).
+ */
+export type ExportBatch = { kind: 'busy' } | { kind: 'batch'; cursor: number; upTo: number; rows: ExportRow[] };
 
 /**
  * Thrown when an expected state, version or lock does not hold. Nothing was written.
@@ -279,10 +359,16 @@ export interface StoreQueries {
   countSessionVerifyStepsSince(since: Date): Promise<number>;
 
   // ---- text ----
-  /** Stores masked text; returns its id. */
+  /** Stores masked text; returns its id. v0.4: `expiresAt` is at most `now + TEXT_TTL_DAYS`. */
   putText(kind: RunTextKind, maskedBody: string, expiresAt: Date): Promise<string>;
   /** Null when absent or expired. */
   getText(id: string): Promise<string | null>;
+  /**
+   * Deletes `run_text` rows past `expires_at` at `now`. v0.4 (§3.4 step 1): also every row whose
+   * `created_at` is more than `TEXT_TTL_DAYS` before the database's own `now()`, whatever its
+   * `expires_at` (a backstop that needs no caller to be right). References are `ON DELETE SET
+   * NULL`. Returns the rows deleted.
+   */
   deleteExpiredTexts(now: Date): Promise<number>;
 
   // ---- factory state ----
@@ -429,7 +515,63 @@ export interface StoreQueries {
   getAppCheck(app: string, checkName: string, treeSha: string): Promise<AppCheck | null>;
   putAppCheck(c: AppCheck): Promise<void>;
 
+  // ---- v0.4: export, retention, digest (plan-v0.4 §4 store row) ----
+
+  /**
+   * 3.1 step 2: reads `factory_state.export_cursor`, then, under `pg_try_advisory_xact_lock` on
+   * `EXPORT_LOCK` (exclusive, not waiting), the bound `max(id)` of `run_log`; `busy` when a writer
+   * holds the lock. Then up to `limit` (≤ `EXPORT_BATCH_MAX`) rows above the cursor and at or below
+   * the bound, ascending, each joined to its item key, its run's fixed columns and (for
+   * `step.ended`) its step. Reads only: the cursor moves with `advanceExportCursor`.
+   */
+  exportBatch(i: { limit: number }): Promise<ExportBatch>;
+  /**
+   * Moves `factory_state.export_cursor` to `to`, never backwards (`GREATEST`); returns the cursor
+   * after. Called after a successful flush, a permanent failure (the rows are counted lost), or
+   * an empty batch, with the batch's `upTo`.
+   */
+  advanceExportCursor(to: number): Promise<number>;
+  /**
+   * The backlog for health and the digest (3.1): the cursor, the rows above it, and the `at` of
+   * the oldest of them (null with none). Computed on read.
+   */
+  exportBacklog(): Promise<{ cursor: number; rows: number; oldestAt: Date | null }>;
+  /**
+   * 3.1 step 6: the opaque `person_ids` ID of `forgeId`, created on first use (stable under
+   * concurrent first use: one row per forge ID) with a `person.created` log row in the same
+   * transaction. Only for the configured owner: when `forgeId !== ownerId` it answers null,
+   * creates nothing and logs nothing, so a refused stranger never gets an ID.
+   */
+  opaqueId(i: { forgeId: number; ownerId: number }): Promise<{ id: string; created: boolean } | null>;
+  /**
+   * 3.4 step 2: sets `body = '{}'` and `redacted_at = now()` on every not-yet-redacted brief whose
+   * `created_at` is before `olderThan` and whose item has no run in `ACTIVE_RUN_STATES` (*ours*:
+   * a live run's brief waits until the run ends). `sha256`, version and acceptor stay. Returns the
+   * briefs redacted. The caller writes `text.expired` when this or `deleteExpiredTexts` changed
+   * anything.
+   */
+  redactBriefs(i: { olderThan: Date }): Promise<number>;
+  /**
+   * 3.5: deletes `run_log` rows whose `at` is more than `LOG_RETENTION_MONTHS` before the
+   * database's `now()` (the trigger's clock), sent or not; `unsent` counts those above the export
+   * cursor. When `rows > 0`, writes `log.pruned { rows, unsent }` in the same transaction.
+   */
+  pruneLog(): Promise<{ rows: number; unsent: number }>;
+  /**
+   * 3.2: the run-log rows with `from <= at < to`, ascending by ID, optionally only `events`, at
+   * most `limit` (default 50,000). Reads only; the digest is computed from these, the item table
+   * (`listWorkItems`) and the forge mirror, and nothing is stored.
+   */
+  digestRows(i: { from: Date; to: Date; events?: readonly LogEventName[]; limit?: number }): Promise<RunLogEntry[]>;
+  /**
+   * 3.2 (Slack door, `digest { claimPost: true }`): writes `digest.posted { week }` (decision
+   * `info`) unless a row for `week` exists, under a transaction advisory lock so two callers cannot
+   * both write it. True when this call wrote it.
+   */
+  claimDigestPost(i: { week: IsoWeek; actor: Actor }): Promise<boolean>;
+
   // ---- run log ----
+  /** v0.4: takes `EXPORT_LOCK` shared for its transaction before the insert (3.1 step 2). */
   appendLog(entry: LogEntryInput): Promise<number>;
   /** Ascending by id. `afterId` pages forward (for `status --watch` and door polling). */
   listLog(f: { workItemId?: string; runId?: string; afterId?: number; limit?: number }): Promise<RunLogEntry[]>;

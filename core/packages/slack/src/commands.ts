@@ -2,7 +2,14 @@
 // arguments are read; the text of `request` and of each `answer` is passed on unchanged as
 // untrusted input (inv 6) and is never parsed for further commands. Anything else is help, which
 // starts nothing.
-import { type AnswerItem, AppNameSchema, OnboardRepoUrlSchema, STEP_LIMITS, WorkItemKeySchema } from '@asf/api';
+import {
+  type AnswerItem,
+  AppNameSchema,
+  IsoWeekSchema,
+  OnboardRepoUrlSchema,
+  STEP_LIMITS,
+  WorkItemKeySchema,
+} from '@asf/api';
 
 export type HelpProblem =
   | 'unknown'
@@ -32,6 +39,8 @@ export type Command =
   | { kind: 'onboard'; repo: string; name: string }
   | { kind: 'brief'; key: string }
   | { kind: 'config'; refresh: boolean }
+  /** v0.4 §3.2: the weekly digest; `week` an ISO week (`2026-W50`), null for this week. */
+  | { kind: 'digest'; week: string | null }
   /** Accept is never completed here: the door answers with the hand-over and calls nothing. */
   | { kind: 'accept'; key: string | null }
   | { kind: 'cli-only'; name: CliOnlyCommand }
@@ -198,6 +207,13 @@ export function parseCommand(input: string): Command {
       return args.length === 1 && args[0] === '--refresh'
         ? { kind: 'config', refresh: true }
         : { kind: 'help', problem: 'bad-arguments' };
+    case 'digest': {
+      if (args.length === 0) return { kind: 'digest', week: null };
+      const week = args.length === 1 ? args[0]?.toUpperCase() : undefined;
+      return week !== undefined && IsoWeekSchema.safeParse(week).success
+        ? { kind: 'digest', week }
+        : { kind: 'help', problem: 'bad-arguments' };
+    }
     case 'accept':
       return { kind: 'accept', key: oneKey() };
     case 'help':

@@ -59,6 +59,13 @@ export interface Brief {
   acceptedBy: number | null;
   acceptedAt: Date | null;
   expiresAt: Date;
+  /**
+   * v0.4 §3.4 step 2: when the expiry sweep redacted the body. Then `body` is `{}` (not a valid
+   * `BriefBody`, whatever its type says): every reader checks this first and answers
+   * `text-expired` (`brief`, `get_step_input`, `retry`). `sha256`, version and acceptor stay.
+   * Absent: a record built before v0.4 (read as null).
+   */
+  redactedAt?: Date | null;
 }
 
 export interface Run {

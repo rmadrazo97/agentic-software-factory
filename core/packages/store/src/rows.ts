@@ -76,7 +76,7 @@ export function toWorkItem(r: Row): WorkItem {
 }
 
 export const BRIEF_COLUMNS =
-  'id, work_item_id, version, status, body, sha256, accepted_by, accepted_at, expires_at, created_at';
+  'id, work_item_id, version, status, body, sha256, accepted_by, accepted_at, expires_at, created_at, redacted_at';
 
 export function toBrief(r: Row): Brief {
   return {
@@ -89,6 +89,8 @@ export function toBrief(r: Row): Brief {
     acceptedBy: numOrNull(r.accepted_by),
     acceptedAt: dateOrNull(r.accepted_at),
     expiresAt: date(r.expires_at),
+    // v0.4 (§3.4 step 2): set only on a redacted brief, whose body is then `{}`.
+    ...(r.redacted_at === null || r.redacted_at === undefined ? {} : { redactedAt: date(r.redacted_at) }),
   };
 }
 

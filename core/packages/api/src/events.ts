@@ -21,6 +21,7 @@ import {
   WAIT_KINDS,
 } from './states.js';
 import { CHECK_STATUSES, STEP_KINDS, VERDICTS } from './steps.js';
+import { IsoWeekSchema } from './week.js';
 
 /** The `decision` column: what the service decided at this event. */
 export const DECISIONS = ['ok', 'refused', 'failed', 'cancelled', 'info'] as const;
@@ -79,6 +80,54 @@ export type PublishCheck = (typeof PUBLISH_CHECKS)[number];
 export const HARNESS_ERROR_CODES = ['max-turns', 'plan-limit', 'bad-output', 'crash'] as const;
 export type HarnessErrorCode = (typeof HARNESS_ERROR_CODES)[number];
 
+/** Why `request` refused a requester (invariant 1): `request.refused { check }`. */
+export const REQUEST_REFUSAL_CHECKS = [
+  'not-owner',
+  'repo-not-owned',
+  'unknown-app',
+  'trigger-not-allowed',
+  'config-invalid',
+  'paused',
+] as const;
+export type RequestRefusalCheck = (typeof REQUEST_REFUSAL_CHECKS)[number];
+
+/** Why `accept` refused (decision 24): `brief.refused { check }`. */
+export const BRIEF_REFUSAL_CHECKS = [
+  'bad-token',
+  'not-owner',
+  'stale-version',
+  'sha-mismatch',
+  'route-unsupported',
+  'expired',
+  'key-mismatch',
+  'door',
+  'repo-not-owned',
+  'unknown-app',
+  'trigger-not-allowed',
+  'config-invalid',
+  // v0.3 (request V3-9): an onboarding accept whose app name the applied config already lists.
+  'app-exists',
+] as const;
+export type BriefRefusalCheck = (typeof BRIEF_REFUSAL_CHECKS)[number];
+
+/** `merge.decision { check }`: `merged`, or why the service did not merge. */
+export const MERGE_CHECKS = [
+  'merged',
+  'not-owner',
+  'not-head',
+  'checks-not-green',
+  'not-mergeable',
+  'head-mismatch',
+] as const;
+export type MergeCheck = (typeof MERGE_CHECKS)[number];
+
+/**
+ * v0.4 §3.1 step 2: what `export.failed` names. An HTTP status (a `3xx` is never followed; `200`
+ * for spans a partial success rejected), or no response at all. Mirrors seams `ExportFailureStatus`.
+ */
+export const EXPORT_FAILURE_WORDS = ['network', 'timeout'] as const;
+export const ExportFailureStatusSchema = z.union([z.number().int().min(100).max(599), z.enum(EXPORT_FAILURE_WORDS)]);
+
 const count = z.number().int().nonnegative();
 
 /**
@@ -108,7 +157,7 @@ export const LOG_EVENTS = {
   'request.refused': z
     .object({
       requesterId: ForgeUserIdSchema.nullable(),
-      check: z.enum(['not-owner', 'repo-not-owned', 'unknown-app', 'trigger-not-allowed', 'config-invalid', 'paused']),
+      check: z.enum(REQUEST_REFUSAL_CHECKS),
     })
     .strict(),
   'brief.drafted': z
@@ -130,22 +179,7 @@ export const LOG_EVENTS = {
     .strict(),
   'brief.refused': z
     .object({
-      check: z.enum([
-        'bad-token',
-        'not-owner',
-        'stale-version',
-        'sha-mismatch',
-        'route-unsupported',
-        'expired',
-        'key-mismatch',
-        'door',
-        'repo-not-owned',
-        'unknown-app',
-        'trigger-not-allowed',
-        'config-invalid',
-        // v0.3 (request V3-9): an onboarding accept whose app name the applied config already lists.
-        'app-exists',
-      ]),
+      check: z.enum(BRIEF_REFUSAL_CHECKS),
     })
     .strict(),
   'brief.expired': z.object({ briefId: id }).strict(),
@@ -263,7 +297,7 @@ export const LOG_EVENTS = {
     .object({
       tier: z.enum(TIERS),
       merged: z.boolean(),
-      check: z.enum(['merged', 'not-owner', 'not-head', 'checks-not-green', 'not-mergeable', 'head-mismatch']),
+      check: z.enum(MERGE_CHECKS),
       mergeSha: ShaSchema.nullable(),
     })
     .strict(),
@@ -341,6 +375,35 @@ export const LOG_EVENTS = {
    * `failed` or `cancelled`. `store.recordTakeover` writes it; `store.findTakeover` reads it.
    */
   'session.takeover': z.object({ ownerId: ForgeUserIdSchema, expiresAt: z.iso.datetime({ offset: true }) }).strict(),
+
+  // ---- v0.4 (plan-v0.4 §5): observation. Counts and codes only; none of them is exported (`EXPORT_MAP`). ----
+
+  /**
+   * The export tick lost or keeps failing to send `rows` run-log rows (3.1 step 2; under status
+   * `200`, spans a partial success rejected). Written when a failure streak starts and when its
+   * status changes, never per tick; a loss streak writes one more when it ends. Decision `failed`.
+   */
+  'export.failed': z.object({ rows: count, status: ExportFailureStatusSchema }).strict(),
+  /**
+   * A text sweep that deleted something (3.4 step 4): `texts` `run_text` rows deleted, `briefs`
+   * brief bodies redacted to `{}`. Never written for a sweep that changed nothing.
+   */
+  'text.expired': z.object({ texts: count, briefs: count }).strict(),
+  /**
+   * The daily prune (3.5): `rows` run-log rows older than `LOG_RETENTION_MONTHS` deleted, of which
+   * `unsent` were above the export cursor (never exported). Sent or not, by the database clock.
+   */
+  'log.pruned': z.object({ rows: count, unsent: count }).strict(),
+  /**
+   * The Slack door claimed the post of `week`'s digest (3.2, `digest { claimPost: true }`): at most
+   * one such row per week, so a restart of the door or the service posts nothing twice.
+   */
+  'digest.posted': z.object({ week: IsoWeekSchema }).strict(),
+  /**
+   * A `person_ids` row was created for the configured owner (3.1 step 6). Carries nothing: neither
+   * the forge ID nor the opaque ID.
+   */
+  'person.created': z.object({}).strict(),
 } as const satisfies Record<string, z.ZodType>;
 
 export type LogEventName = keyof typeof LOG_EVENTS;
