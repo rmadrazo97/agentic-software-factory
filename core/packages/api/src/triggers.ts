@@ -131,6 +131,8 @@ export interface HooksConfig {
  */
 export interface DeliveryLedger {
   claim(source: string, keys: readonly string[], expiresAt: Date): Promise<'new' | 'seen' | 'full'>;
+  /** Security review 3 (defence-fix §1): gives back the keys of a delivery that did not wake. */
+  release?(source: string, keys: readonly string[]): Promise<void>;
 }
 
 /**

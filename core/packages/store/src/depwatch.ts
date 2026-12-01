@@ -130,6 +130,15 @@ export async function openDepItem(db: Db, app: string, depKey: string): Promise<
   return rows[0] ? toItem(rows[0]) : null;
 }
 
+/** VS-6: the watch item with this ID, open or not, or null. */
+export async function depItemOf(db: Db, workItemId: string): Promise<DepItem | null> {
+  if (!/^[0-9a-f-]{36}$/.test(workItemId)) return null;
+  const rows = await db.query(`SELECT ${ITEM_COLUMNS} FROM work_items WHERE id = $1 AND dep_key IS NOT NULL`, [
+    workItemId,
+  ]);
+  return rows[0] ? toItem(rows[0]) : null;
+}
+
 /** The latest item of `(app, depKey)` closed with a person's reason, or null (request VS-4 §4). */
 export async function closedDepItem(
   db: Db,
@@ -298,6 +307,7 @@ export function depWatchStore(db: Db): DepWatchStore & MaliciousDepStore {
     depWatchRuns: (i) => depWatchRuns(db, i),
     openDepItem: (app, depKey) => openDepItem(db, app, depKey),
     closedDepItem: (app, depKey) => closedDepItem(db, app, depKey),
+    depItemOf: (id) => depItemOf(db, id),
     markDepItem: (i) => markDepItem(db, i),
     addDepOccurrence: (i) => addDepOccurrence(db, i),
     depFixRunsOn: (app, day) => depFixRunsOn(db, app, day),

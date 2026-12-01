@@ -196,6 +196,11 @@ export function safeDashboard(raw: string | null): string | null {
   }
 }
 
+/** Call 7: the one page of a malicious-package (`MAL-`) report on an app's item. */
+export function maliciousPageText(app: string, key: string): string {
+  return `Security: possible compromise on ${app} (${key}): a malicious-package report names one of its dependencies. Rotate CI secrets now.`;
+}
+
 /** The defence page a log row calls for, with its client line, or null (VS-6; call 4, call 7). */
 export async function defencePageOf(
   d: DefencePageDeps,
@@ -218,10 +223,7 @@ export async function defencePageOf(
   if (row.event === 'event.item_opened' && data.kind === 'security-update' && data.malicious === true) {
     const item = await itemOf();
     if (!item || !(await d.pagedKeys.claim(item.key))) return null;
-    return {
-      kind: 'security.fix',
-      text: `Security: possible compromise on ${item.app} (${item.key}): a malicious-package report names one of its dependencies. Rotate CI secrets now.`,
-    };
+    return { kind: 'security.fix', text: maliciousPageText(item.app, item.key) };
   }
   // A fast-lane watch fix's pull request is ready for a person (call 4: critical, high).
   if (row.event === 'run.transition' && data.to === 'waiting' && data.waitKind === 'ci' && row.runId) {

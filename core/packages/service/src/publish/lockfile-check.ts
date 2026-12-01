@@ -6,8 +6,9 @@
 // time read by the service, decision 82) or exactly the run's one excepted version, and no version
 // of an open `MAL-` item is locked. Anything it cannot read fails it; the publish is refused
 // (`lockfile-check`), with the lockfile paths only.
-import { type Run, SreWakeupSchema, type Store } from '@asf/api';
+import { type DepWatchStore, type Run, SreWakeupSchema, type Store } from '@asf/api';
 import { checkLockfile, type LockedVersion, managerOfLockfile } from '../egress/pm-config.js';
+import { watchWakeupOf } from '../watch/item-fields.js';
 import type { RegistryMeta } from '../watch/registry.js';
 import { NO_REGISTRY_META } from '../watch/registry.js';
 
@@ -19,7 +20,9 @@ export interface ChangedLockfile {
 }
 
 export interface LockfileGateDeps {
-  store: Partial<Pick<Store, 'listLog' | 'cooldownVersion'>>;
+  store: Partial<Pick<Store, 'listLog' | 'cooldownVersion' | 'digestRows'>>;
+  /** The watch's store (a watch item's key and first sighting, for its fixed fields). */
+  defence?: { readonly depWatch?: Partial<DepWatchStore> };
   registry?: RegistryMeta;
   now: () => Date;
   /** The app's open `MAL-` versions; throws: unknown (the check then denies nothing it cannot name). */
@@ -27,12 +30,34 @@ export interface LockfileGateDeps {
 }
 
 /** The package the run's item names (`event.item_opened`), for its excepted version; else null. */
-async function itemPackage(store: LockfileGateDeps['store'], run: Run): Promise<string | null> {
-  if (!run.workItemId || !store.listLog) return null;
-  const rows = await store.listLog({ workItemId: run.workItemId, limit: 200 });
-  const row = rows.find((r) => r.event === 'event.item_opened');
-  const w = row ? SreWakeupSchema.safeParse(row.data) : null;
-  return w?.success && w.data.kind === 'security-update' ? (w.data.package ?? null) : null;
+export async function itemPackage(d: Pick<LockfileGateDeps, 'store' | 'defence'>, run: Run): Promise<string | null> {
+  const store = d.store;
+  if (!run.workItemId) return null;
+  if (store.listLog) {
+    const rows = await store.listLog({ workItemId: run.workItemId, limit: 200 });
+    const row = rows.find((r) => r.event === 'event.item_opened');
+    const w = row ? SreWakeupSchema.safeParse(row.data) : null;
+    if (w?.success) return w.data.kind === 'security-update' ? (w.data.package ?? null) : null;
+  }
+  const w = await watchWakeupOf({ store, ...(d.defence ? { defence: d.defence } : {}) }, run.workItemId);
+  return w?.kind === 'security-update' ? (w.package ?? null) : null;
+}
+
+/**
+ * Scenario (cf), review A5: the pull request of a run with an excepted version says so: the one
+ * version, its publish time as the service read it (decision 82), and that it will not auto-merge.
+ * Empty for any other run.
+ */
+export async function cooldownNote(
+  d: Pick<LockfileGateDeps, 'store' | 'registry' | 'defence'>,
+  run: Run,
+): Promise<string> {
+  const version = d.store.cooldownVersion ? await d.store.cooldownVersion(run.id).catch(() => null) : null;
+  if (version === null) return '';
+  const pkg = await itemPackage(d, run).catch(() => null);
+  const at = pkg ? await (d.registry ?? NO_REGISTRY_META).publishedAt('pnpm', pkg, version).catch(() => null) : null;
+  const when = at ? at.toISOString().replace(/\.\d{3}Z$/, 'Z') : 'unknown';
+  return `\n\n**Cooldown exception:** \`${pkg ?? 'the package'}@${version}\`, published ${when} (newer than the 7-day release age; the advisory's named fix). Would auto-merge: no (cooldown-exception).`;
 }
 
 /** The changed lockfile paths that fail the check (empty: every one passed, or none changed). */
@@ -46,7 +71,7 @@ export async function lockfileRefusals(
   let excepted: { package: string; version: string } | null = null;
   const version = d.store.cooldownVersion ? await d.store.cooldownVersion(run.id).catch(() => null) : null;
   if (version !== null) {
-    const pkg = await itemPackage(d.store, run).catch(() => null);
+    const pkg = await itemPackage(d, run).catch(() => null);
     if (pkg !== null) excepted = { package: pkg, version };
   }
   let denied: readonly LockedVersion[] = [];

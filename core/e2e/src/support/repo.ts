@@ -83,6 +83,8 @@ export interface FactoryOptions {
   nextRunner?: boolean;
   /** v0.8 (3.4, (ca)): no app yet; the factory's only app comes through onboarding. */
   noApps?: boolean;
+  /** v0.8 agentic defence (VS-6): `packs.security` pinned beside core (the world publishes it). */
+  securityPack?: boolean;
 }
 
 const keyed = (o: FactoryOptions) => (o.route ?? E2E_ROUTE) !== 'seat';
@@ -103,7 +105,7 @@ export function factoryYaml(o: FactoryOptions = {}): string {
 kind: Factory
 metadata: { name: owner }
 spec:
-  packs: { core: { git: ${o.packUrl ?? 'https://github.com/asf-packs/core'}, ref: v0.1.0 } }
+  packs: { core: { git: ${o.packUrl ?? 'https://github.com/asf-packs/core'}, ref: v0.1.0 }${o.securityPack ? ', security: { git: https://github.com/asf-packs/security, ref: v0.1.0 }' : ''} }
   policies: [${['local', ...(o.packPolicies ?? []).map((n) => `core:${n}`)].join(', ')}]
   runners:
     default:

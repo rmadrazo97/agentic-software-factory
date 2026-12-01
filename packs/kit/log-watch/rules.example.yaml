@@ -25,6 +25,8 @@ rules:
       (check its status page); failures spread evenly and drop once it is fixed.
       Suspect an attack when: many accounts fail from few addresses or networks, or the failures
       move through a list of user names (credential stuffing); successes follow a burst of failures.
+      From the fields alone (all the triage agent sees): benign when fewer than 50 in 300 seconds;
+      suspect an attack when more than 500 in 300 seconds, or severity critical.
       Steps: open the dashboard; check the top client addresses; if it looks like stuffing, turn on
       the sign-in rate limit or challenge, and tell the security contact.
 
@@ -37,6 +39,8 @@ rules:
       one failing card.
       Suspect an attack when: many small payments with different cards come from few sessions or
       addresses (card testing).
+      From the fields alone: benign when fewer than 20 in 600 seconds; suspect an attack when more
+      than 200 in 600 seconds, or severity critical.
       Steps: open the dashboard; if it looks like card testing, turn on the checkout challenge and
       tell the payment provider and the security contact.
 
@@ -48,5 +52,7 @@ rules:
       Benign when: a known scanner the team runs, or a search crawler following an old link.
       Suspect an attack when: one source tries many such paths in a short time, or a path that does
       exist answers with success.
+      From the fields alone: benign when fewer than 100 in 300 seconds; suspect an attack when more
+      than 1000 in 300 seconds, or severity critical.
       Steps: open the dashboard; block the source at the edge if it keeps on; if an existing admin
       path answered with success, treat it as an incident and tell the security contact.

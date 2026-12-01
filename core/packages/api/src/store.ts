@@ -114,6 +114,17 @@ export interface TriggerStore {
   alertOfRun(
     runId: string,
   ): Promise<{ deliveryId: string; source: string; fields: Readonly<Record<string, AlertFieldValue>> } | null>;
+  /**
+   * Security review 3 (defence-fix §1): forgets the ledger keys of a delivery that did not wake
+   * (capped, rejected, ignored, failed). Optional on the port: without it nothing is given back.
+   */
+  releaseHookDelivery?(i: { source: string; keys: readonly string[] }): Promise<void>;
+  /**
+   * VS-6: ends a `running` `alert` run `done` once its one `scan` step ended (an alert run has no
+   * pull request to wait for, so it never passes `waiting`), with its `run.transition` row. False:
+   * not a running alert run (nothing written).
+   */
+  endAlertRun?(runId: string): Promise<boolean>;
 }
 
 // ---- v0.8 agentic defence (plan-v0.8-security §4): the dependency watch's store port ----
@@ -157,6 +168,8 @@ export interface DepWatchStore {
   depWatchRuns(i: { from: Date; to: Date }): Promise<DepWatchRun[]>;
   /** The open item (any state but merged and cancelled) of `(app, depKey)`, or null. */
   openDepItem(app: string, depKey: string): Promise<DepItem | null>;
+  /** VS-6: the watch item with this ID (open or not), or null: its key and first sighting. */
+  depItemOf?(workItemId: string): Promise<DepItem | null>;
   /**
    * The latest item of `(app, depKey)` a person closed with a reason (request VS-4 §4): its reason
    * and time, or null. The watch skips a finding whose item is blocked for `KEY_BLOCK_DAYS[reason]`.
@@ -180,6 +193,22 @@ export interface DepWatchStore {
   addDepOccurrence(i: { workItemId: string; at: Date; actor: Actor }): Promise<DepItem>;
   /** The app's runs started from watch items in the UTC day of `day` (the per-app cap, decision 78). */
   depFixRunsOn(app: string, day: Date): Promise<number>;
+  /**
+   * Security review 2 (defence-fix §1): a `MAL-` record on an open security item: `private` and the
+   * flagged version (`dep_denied`), one transaction. Optional on the port: a store without it makes
+   * the run guard fail closed.
+   */
+  markDepMalicious?(i: { workItemId: string; package: string; version: string; actor: Actor }): Promise<DepItem>;
+  /** The app's open private watch items with each flagged version (nulls: none recorded). By app, no window. */
+  openMaliciousDeps?(app: string): Promise<
+    {
+      workItemId: string;
+      depKey: string;
+      ecosystem: AdvisoryEcosystem | null;
+      package: string | null;
+      version: string | null;
+    }[]
+  >;
 }
 
 // ---- v0.4 (plan-v0.4 §3.1, §3.4, §3.5, §5): export, retention, digest ----

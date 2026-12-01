@@ -326,6 +326,12 @@ async function handleFinding(
     await startWaiting(ctx, depWatch, f, open, now, report);
     return;
   }
+  // Request VS-4 §4: a finding whose item a person closed is blocked as an agent request's key is
+  // (`KEY_BLOCK_DAYS[reason]`); a `MAL-` finding never is (inv-88: it pages and denies).
+  if (f.malicious !== true && (await closedBlocked(depWatch, f, now))) {
+    report.blocked += 1;
+    return;
+  }
   const opened = await serialItems(ctx.tracker, () =>
     openEventItemOnly(ctx, wakeupOf(f), now, async (ref) => {
       const item = await depWatch.markDepItem({
@@ -379,6 +385,19 @@ async function markMalicious(
       actor: 'service',
     });
   }
+}
+
+/** True while a person's close of the finding's item (by its own key) still blocks it. */
+async function closedBlocked(
+  depWatch: NonNullable<DefencePorts['depWatch']>,
+  f: WatchFinding,
+  now: Date,
+): Promise<boolean> {
+  if (typeof depWatch.closedDepItem !== 'function') return false;
+  const c = await depWatch.closedDepItem(f.app, f.dedupKey);
+  if (!c) return false;
+  const days = KEY_BLOCK_DAYS[c.closeReason] ?? 0;
+  return days > 0 && now.getTime() < c.closedAt.getTime() + days * DAY_MS;
 }
 
 /** A sighting of an item still `triaged` with its service draft: its run may start now. */

@@ -33,6 +33,8 @@ export {
   SWEEP_EVERY_MS,
 } from './loop.js';
 export { jsonLogger, main, ServiceStartError, type StartOptions, startService } from './main.js';
+// v0.8 agentic defence (VS-6): the watch's run guard and reports, for the e2e suite and tools.
+export { type DepWatchAppReport, maliciousRunGuard } from './watch/index.js';
 // v0.4: the adapter choice by the `OTEL_*` variables (the e2e suite builds its exporter with it).
 // v0.6: candidate A's parts over a microVM (the e2e suite wires the shipped seat box with it), and
 // the reaper timer's period.

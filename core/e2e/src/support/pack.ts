@@ -72,7 +72,31 @@ export async function publishPack(
   return lockFor(forge, repo, tag, commit);
 }
 
-/** `.factory/factory.lock` for `core` (what `factory install --update` writes). */
-export function lockText(core: LockedPack): string {
-  return formatLock({ lockVersion: 1, packs: { core } });
+/** `.factory/factory.lock` for `core` (what `factory install --update` writes), and `security` when pinned. */
+export function lockText(core: LockedPack, security?: LockedPack<'security'>): string {
+  return formatLock({ lockVersion: 1, packs: { core, ...(security ? { security } : {}) } });
+}
+
+// ---- v0.8 agentic defence (VS-6): the security add-on pack, pinned beside core ----
+
+export const SECURITY_PACK_REPO: Repo = { owner: 'asf-packs', name: 'security' };
+export const SECURITY_PACK_URL = `https://github.com/${SECURITY_PACK_REPO.owner}/${SECURITY_PACK_REPO.name}`;
+const SECURITY_DIR = fileURLToPath(new URL('../../../../packs/security/', import.meta.url));
+
+/** The security pack's files as `loadAddOnPack` reads them (`pack.yaml`, `agents/`, `skills/`). */
+export function securityPackFiles(): Record<string, string> {
+  const files: Record<string, string> = {};
+  for (const top of ['pack.yaml', 'agents', 'skills']) {
+    const abs = join(SECURITY_DIR, top);
+    const paths = top.includes('.') ? [abs] : walk(abs);
+    for (const p of paths) files[relative(SECURITY_DIR, p).split('\\').join('/')] = readFileSync(p, 'utf8');
+  }
+  return files;
+}
+
+/** Publishes the security pack at `PACK_TAG` and returns its lock entry. */
+export async function publishSecurityPack(forge: FakeForge): Promise<LockedPack<'security'>> {
+  const { commit } = await forge.addPackRepo(SECURITY_PACK_REPO, securityPackFiles(), PACK_TAG);
+  const core = await lockFor(forge, SECURITY_PACK_REPO, PACK_TAG, commit);
+  return { ...core, alias: 'security' };
 }

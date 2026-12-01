@@ -84,7 +84,15 @@ export function hooksIntakeOptions(
     secrets: (name, kind) => deps.secrets(name, kind),
     ledger: hookLedger(triggers),
     onWake: async (w) => {
-      if (w.kind === 'alert') return handleAlert(alertCtx, w);
+      if (w.kind === 'alert') {
+        try {
+          return await handleAlert(alertCtx, w);
+        } catch (e) {
+          // The intake answers 500 and gives the keys back; the operator log names the error only.
+          ctx.log.error('alert.failed', { source: w.source, error: e instanceof Error ? e.name : 'unknown' });
+          throw e;
+        }
+      }
       if (!deps.onForgeWake) return 'ignored';
       await deps.onForgeWake(w);
       return undefined;

@@ -12,6 +12,7 @@ import { posix } from 'node:path';
 import {
   AUTO_MERGE_BLOCKERS,
   type AutoMergeBlocker,
+  type DepWatchStore,
   type Repo,
   type SreWakeup,
   SreWakeupSchema,
@@ -27,6 +28,7 @@ import {
   parseLockfile,
   SRE_AGENT_NAME,
 } from '../egress/pm-config.js';
+import { watchWakeupOf } from '../watch/item-fields.js';
 import type { RegistryMeta } from '../watch/registry.js';
 
 /** Manifests a watch fix may also change (the package's own line only). */
@@ -37,7 +39,9 @@ const DEP_KEYS = ['dependencies', 'devDependencies', 'optionalDependencies', 'pe
 const FILE_MAX_BYTES = 20 * 1024 * 1024;
 
 export interface WatchFixDeps {
-  store: Pick<Store, 'getRun' | 'getWorkItem' | 'listLog' | 'cooldownVersion'>;
+  store: Pick<Store, 'getRun' | 'getWorkItem' | 'listLog' | 'cooldownVersion'> & Partial<Pick<Store, 'digestRows'>>;
+  /** The watch's store (the item's key and first sighting, for its fixed fields). */
+  defence?: { readonly depWatch?: Partial<DepWatchStore> };
   forge: Pick<Forge, 'mirror'>;
   registry: RegistryMeta;
   now: () => Date;
@@ -46,11 +50,12 @@ export interface WatchFixDeps {
 }
 
 /** The item's fixed fields as the watch wrote them, or null. */
-async function wakeupOf(store: WatchFixDeps['store'], workItemId: string): Promise<SreWakeup | null> {
-  const rows = await store.listLog({ workItemId, limit: 200 });
+async function wakeupOf(d: WatchFixDeps, workItemId: string): Promise<SreWakeup | null> {
+  const rows = await d.store.listLog({ workItemId, limit: 200 });
   const row = rows.find((r) => r.event === 'event.item_opened');
   const parsed = row ? SreWakeupSchema.safeParse(row.data) : null;
-  return parsed?.success ? parsed.data : null;
+  if (parsed?.success) return parsed.data;
+  return watchWakeupOf({ store: d.store, ...(d.defence ? { defence: d.defence } : {}) }, workItemId);
 }
 
 /** PEP 503 for PyPI names; npm names compare as written. */
@@ -117,12 +122,11 @@ export async function watchFixExempt(
 ): Promise<boolean> {
   try {
     const run = await d.store.getRun(i.runId);
-    if (!run || run.trigger !== 'security-update' || run.lane !== 'maintenance' || run.agent !== SRE_AGENT_NAME)
-      return false;
+    if (run?.trigger !== 'security-update' || run.lane !== 'maintenance' || run.agent !== SRE_AGENT_NAME) return false;
     const item = await d.store.getWorkItem(run.workItemId);
     // A `MAL-` finding's item is private (its fixed fields say `malicious`, refused below too).
     if (!item || item.raise?.private === true) return false;
-    const w = await wakeupOf(d.store, item.id);
+    const w = await wakeupOf(d, item.id);
     if (w?.kind !== 'security-update' || w.malicious === true) return false;
     const pkg = w.package;
     const fixed = w.fixed ?? null;

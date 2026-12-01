@@ -840,8 +840,9 @@ export function publicRowsOnly(source: AdvisorySource, privatePrefixes: readonly
  * inv-X-1). `given` (tests: the seams fakes) wins over what is built here.
  * - `triggers`: `deploy.hooks` names a source, on the Postgres store.
  * - `pagedKeys`: with hooks or the watch (the `alert.raise` and `security.fix` pages, once per key).
- * - `depWatch`, `dependencyScanner`: `deploy.depWatch` with `scannerDigest` (the pinned scanner;
- *   never unpinned), the scanner in a sandbox with no model, credential or egress.
+ * - `depWatch`: the store's watch port, always (the `MAL-` guard and the poll's cap read it).
+ * - `dependencyScanner`: `deploy.depWatch` with `scannerDigest` (the pinned scanner; never
+ *   unpinned), in a sandbox with no model, credential or egress. Without it the watch is off.
  * - `advisories` (`api.osv.dev`): only when `deploy.depWatch.osv` is literally `true` (the owner opted
  *   in; security review 6), and only public rows outside `privatePrefixes` ever reach it.
  * - `registry` (decision 82): the read-only publish-time lookups; kept as given.
@@ -859,8 +860,10 @@ export function defencePortsFor(
   const out: { -readonly [K in keyof DefencePorts]: DefencePorts[K] } = { ...given };
   if (hooks && !out.triggers && pg.triggers) out.triggers = pg.triggers;
   if ((hooks || watch) && !out.pagedKeys && pg.pagedKeys) out.pagedKeys = pg.pagedKeys;
+  // Defence-fix §2, §3: the watch's store is always given (a read port; it turns nothing on): the
+  // `MAL-` run guard reads it (absent: "none open"), and the forge poll counts the per-app cap with it.
+  if (!out.depWatch && pg.depWatch) out.depWatch = pg.depWatch;
   if (watch) {
-    if (!out.depWatch && pg.depWatch) out.depWatch = pg.depWatch;
     if (!out.dependencyScanner && watch.scannerDigest) {
       out.dependencyScanner = osvScanner({
         exec: sandboxScannerExec({ sandbox: o.sandbox, proxy: o.proxy }),
@@ -872,8 +875,7 @@ export function defencePortsFor(
       out.advisories = publicRowsOnly(src, watch.privatePrefixes);
     } else delete out.advisories;
   } else {
-    // No watch configured: none of its ports, whatever was given (off by default).
-    delete out.depWatch;
+    // No watch configured: no scanner and no advisory source, whatever was given (off by default).
     delete out.dependencyScanner;
     delete out.advisories;
   }

@@ -54,12 +54,17 @@ export async function securityDigest(
     notChecked += r.notChecked;
   }
   const log = await rows(ctx, start, end, ['event.item_opened', 'run.transition']);
+  // The watch's `event.item_opened` rows name no item (written before it exists): each finding's
+  // item and first sighting come from the watch's own store, by app and key.
   const opened = new Map<string, Date>();
+  let advisories = 0;
   for (const r of log) {
-    const d = r.data as { kind?: string; source?: string };
-    if (r.event === 'event.item_opened' && d.kind === 'security-update' && d.source === 'osv' && r.workItemId) {
-      if (!opened.has(r.workItemId)) opened.set(r.workItemId, r.at);
-    }
+    const d = r.data as { kind?: string; source?: string; app?: string; dedupKey?: string };
+    if (r.event !== 'event.item_opened' || d.kind !== 'security-update' || d.source !== 'osv') continue;
+    advisories += 1;
+    if (typeof d.app !== 'string' || typeof d.dedupKey !== 'string') continue;
+    const item = await depWatch.openDepItem(d.app, d.dedupKey);
+    if (item && !opened.has(item.workItemId)) opened.set(item.workItemId, item.firstSeenAt);
   }
   const ready = new Map<string, Date>();
   const started = new Set<string>();
@@ -75,7 +80,7 @@ export async function securityDigest(
     if (seen) hours.push(Math.max(0, (at.getTime() - seen.getTime()) / HOUR_MS));
   }
   return {
-    advisories: opened.size,
+    advisories,
     medianHoursToPr: median(hours),
     notWatched,
     notChecked,

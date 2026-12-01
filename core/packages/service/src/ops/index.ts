@@ -24,6 +24,7 @@ export {
   createPageWatcher,
   type DefencePageDeps,
   defencePageOf,
+  maliciousPageText,
   pageKindOf,
   pageText,
   safeDashboard,

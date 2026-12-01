@@ -15,12 +15,16 @@ export const SCANNER_BINARY = 'osv-scanner';
 /** Where the job's files go, relative to the step folder; the scanner runs from there. */
 export const SCANNER_DIR = 'scan';
 const SOURCE_PATH_RE = /^\/scan\/in\/([0-9]{1,3})\/([A-Za-z.-]{1,32})$/;
+const DB_PATH_RE = /^\/scan\/db\/osv-scanner\/([A-Za-z0-9.]{1,32})\/all\.zip$/;
+const LOCAL_DB_ARG = '--local-db-path=/scan/db';
 const REPORTED_RE = /(?:^|\/)in\/([0-9]{1,3})\/([A-Za-z.-]{1,32})$/;
 
 export interface ScannerExecJob {
   image: string;
   argv: readonly string[];
   files: readonly { path: string; bytes: Buffer }[];
+  /** Defence-fix §5: the offline databases (`/scan/db/osv-scanner/<ecosystem>/all.zip`). */
+  databases?: readonly { path: string; bytes: Buffer }[];
   allowHosts: readonly string[];
   timeoutMs: number;
 }
@@ -58,7 +62,19 @@ export function sandboxScannerExec(d: { sandbox: () => Sandbox; proxy: () => Pic
         rel.push(path);
         return { path, type: 'file' as const, content: f.bytes, mode: 0o644 };
       });
-      const argv = job.argv.map((a) => (SOURCE_PATH_RE.test(a) ? `in/${a.split('/').slice(3).join('/')}` : a));
+      // The offline databases go beside the lockfiles, under the same relative folder.
+      const dbEntries = (job.databases ?? []).map((f) => {
+        const m = DB_PATH_RE.exec(f.path);
+        if (!m) throw new Error('a scanner database outside /scan/db');
+        return { path: `db/osv-scanner/${m[1]}/all.zip`, type: 'file' as const, content: f.bytes, mode: 0o644 };
+      });
+      const argv = job.argv.map((a) =>
+        SOURCE_PATH_RE.test(a)
+          ? `in/${a.split('/').slice(3).join('/')}`
+          : a === LOCAL_DB_ARG
+            ? '--local-db-path=db'
+            : a,
+      );
       const runId = `depwatch-${randomUUID()}`;
       const stepId = randomUUID();
       const sandbox = d.sandbox();
@@ -72,7 +88,7 @@ export function sandboxScannerExec(d: { sandbox: () => Sandbox; proxy: () => Pic
         );
         p = started;
         h = await sandbox.create(runId, stepId, { image: job.image, proxy: started.sandbox });
-        await sandbox.putFiles(h, tarFromEntries(entries), SCANNER_DIR);
+        await sandbox.putFiles(h, tarFromEntries([...entries, ...dbEntries]), SCANNER_DIR);
         const res = await sandbox.exec(h, {
           argv: [SCANNER_BINARY, ...argv],
           env: {},

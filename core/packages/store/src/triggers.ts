@@ -112,6 +112,29 @@ export interface HookLedgerRelease {
 
 export function triggerStore(db: Db): TriggerStore & HookLedgerRelease {
   return {
+    async endAlertRun(runId) {
+      if (!isUuid(runId)) return false;
+      return db.atomic(async (t) => {
+        const rows = await t.query<{ id: string }>(
+          `UPDATE runs SET state = 'done', expires_at = NULL, claimed_by = NULL, claimed_at = NULL
+            WHERE id = $1 AND trigger = 'alert' AND state = 'running' RETURNING id`,
+          [runId],
+        );
+        if (!rows[0]) return false;
+        await appendLog(t, {
+          event: 'run.transition',
+          data: { from: 'running', to: 'done', waitKind: null },
+          workItemId: null,
+          runId,
+          stepId: null,
+          decision: 'ok',
+          reason: null,
+          actor: 'service',
+        });
+        return true;
+      });
+    },
+
     async releaseHookDelivery({ source, keys }) {
       checkSource(source);
       if (!Array.isArray(keys) || keys.length === 0 || keys.length > KEYS_MAX) refuse('ledger keys refused');

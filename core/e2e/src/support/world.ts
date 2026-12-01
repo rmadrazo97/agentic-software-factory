@@ -56,7 +56,7 @@ import {
   SECRET_REF,
 } from './key-route.js';
 import { FakeModelApi } from './model-api.js';
-import { corePackFiles, lockText, publishPack } from './pack.js';
+import { corePackFiles, lockText, publishPack, publishSecurityPack } from './pack.js';
 import { APP, appFiles, E2E_ROUTE, type E2eRoute, type FactoryOptions, OWNER, PIN, REPO } from './repo.js';
 import { ScriptedSandbox } from './sandbox.js';
 import { ColocatedSeatHost, SEAT, SEAT_PORT, type SeatRunnerRig, userModeSeatRunner } from './seat.js';
@@ -269,7 +269,23 @@ export interface WorldOptions extends FactoryOptions {
    * repo (default the owner's login), e.g. a client organisation named in `deployExtra.organisation`.
    */
   repoOwner?: string;
+  /**
+   * v0.8 agentic defence (VS-6): the defence adapters beside the store's own ports (the seams
+   * fakes: scanner, advisory source, registry), as `ServiceAdapters.defence`.
+   */
+  defence?: ServiceAdapters['defence'];
+  /**
+   * v0.8 agentic defence: a log-watch hook source (`deploy.hooks`, token auth) and its registry
+   * secret, written as a 0600 file before the start; the route binds a free loopback port.
+   */
+  hookToken?: string;
+  /** Start options of the first start (e.g. the ops tick's recording fetch). */
+  startOptions?: Partial<StartOptions>;
 }
+
+/** The scenarios' log-watch source (`POST /v1/hooks/logs`) and its registry secret name. */
+export const HOOK_SOURCE = 'logs';
+export const HOOK_SECRET = 'hook-logs';
 
 /** v0.8: the scenarios' tracker repo (private, in the owner's account) and its door settings. */
 export const TRACKER_REPO = { owner: OWNER.login, name: 'tracker' } as const;
@@ -317,6 +333,8 @@ export class World {
   keyFile = '';
   /** Route openrouter: the anthropic-api key file beside its own (review fix W1). */
   anthropicKeyFile = '';
+  /** v0.8 agentic defence: the hook source's token file (with `hookToken`). */
+  hookTokenFile = '';
 
   /** v0.6: the real seat runner, with `seatRunner`. */
   seatRunner: SeatRunnerRig | null = null;
@@ -401,7 +419,10 @@ export class World {
   private async init(): Promise<void> {
     const lock = this.opts.noLock
       ? undefined
-      : lockText(await publishPack(this.forge, { ...corePackFiles(), ...this.opts.packFiles }));
+      : lockText(
+          await publishPack(this.forge, { ...corePackFiles(), ...this.opts.packFiles }),
+          this.opts.securityPack ? await publishSecurityPack(this.forge) : undefined,
+        );
     await this.forge.addRepo(this.repo, {
       ...appFiles({ ...this.opts, ...(lock ? { lock } : {}) }),
       ...this.opts.files,
@@ -433,10 +454,12 @@ export class World {
         this.keyFile = await this.writePrivate('openrouter-key', `${this.opts.keyText ?? keyOf(key)}\n`);
       } else this.keyFile = await this.writePrivate('model-key', `${this.opts.keyText ?? keyOf(key)}\n`);
     }
+    if (this.opts.hookToken !== undefined)
+      this.hookTokenFile = await this.writePrivate('hook-token', this.opts.hookToken);
     this.proxy = this.makeProxy();
     if (this.opts.seatRunner) this.seatRunner = await userModeSeatRunner(this.harness.binPath);
     this.script('edit');
-    await this.start();
+    await this.start(this.opts.startOptions ? { options: this.opts.startOptions } : {});
   }
 
   async writePrivate(rel: string, text: string): Promise<string> {
@@ -520,6 +543,7 @@ export class World {
       clock: this.clock,
       hostEnv: o.hostEnv ?? this.opts.hostEnv ?? { PATH: '/usr/bin:/bin', HOME: this.home },
       proxy: this.proxy,
+      ...(this.opts.defence ? { defence: this.opts.defence } : {}),
     };
     let adapters: ServiceAdapters;
     if (this.opts.local) {
@@ -567,6 +591,8 @@ export class World {
         log: this.log,
         ...(o.store ? { store: o.store } : {}),
         ...o.options,
+        // v0.8 agentic defence: the hooks route on a free port, the watch ticked by hand.
+        defence: { hooksPort: 0, auto: false, ...o.options?.defence },
       },
     );
     this.services.push(svc);
@@ -578,7 +604,11 @@ export class World {
   /** The deployment block: v0.6's seat deployment, or a key route's (v0.7). */
   async deploy() {
     const tracker = { ...TRACKER_DEPLOY, repo: this.trackerRepo };
-    const v08 = { ...(this.opts.tracker !== false ? { tracker } : {}), ...this.opts.deployExtra };
+    const v08 = {
+      ...(this.opts.tracker !== false ? { tracker } : {}),
+      ...(this.hookTokenFile ? this.hooksDeploy() : {}),
+      ...this.opts.deployExtra,
+    };
     // Decision 80: the smallest local block (mode, no client work, the owner's tracker) and the extras.
     if (this.opts.local) return { mode: 'local', clientWork: false, ...v08 };
     const key = this.keyRoute;
@@ -592,6 +622,45 @@ export class World {
       ...(this.opts.account ? { account: this.opts.account } : {}),
     });
     return { ...routeDeploy, ...v08 };
+  }
+
+  /** v0.8 agentic defence: `deploy.hooks` with one token-auth log-watch source, and its secret. */
+  private hooksDeploy() {
+    return {
+      credentials: [
+        {
+          name: HOOK_SECRET,
+          kind: 'hook-secret',
+          file: this.hookTokenFile,
+          owner: 'platform',
+          rotatesOn: 'on-departure',
+          production: false,
+        },
+      ],
+      hooks: {
+        // A placeholder port: the start binds a free one (`defence.hooksPort: 0`).
+        listen: { host: '127.0.0.1', port: 8790 },
+        sources: [
+          { name: HOOK_SOURCE, kind: 'alert', auth: 'token', secret: HOOK_SECRET, app: this.app, lane: 'log-watch' },
+        ],
+      },
+    };
+  }
+
+  /** v0.8 agentic defence: one POST to the hooks route as the client's tool sends it. */
+  async postAlert(
+    body: unknown,
+    o: { token?: string; source?: string; method?: string; raw?: string } = {},
+  ): Promise<number> {
+    const url = this.svc.defence.hooksUrl;
+    if (!url) throw new Error('the hooks route is not bound');
+    const r = await fetch(`${url}/v1/hooks/${o.source ?? HOOK_SOURCE}`, {
+      method: o.method ?? 'POST',
+      headers: { authorization: `Bearer ${o.token ?? this.opts.hookToken ?? ''}`, 'content-type': 'application/json' },
+      ...((o.method ?? 'POST') === 'GET' ? {} : { body: o.raw ?? JSON.stringify(body) }),
+    });
+    await r.body?.cancel().catch(() => undefined);
+    return r.status;
   }
 
   /** v0.7: the budget sweep now (the timer's job; scenarios tick by hand). */

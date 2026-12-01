@@ -72,6 +72,40 @@ describe.skipIf(!baseUrl)('trigger store: postgres only', () => {
   const admin = <T>(sql: string, params: unknown[] = []) =>
     withAdmin(db.url, async (c) => (await c.query(sql, params)).rows as T[]);
 
+  describe('VS-6: an alert run ends done after its one scan step', () => {
+    it('only a running alert run, with its transition row; anything else is left as it is', async () => {
+      const r = await t.insertAlertRun(alert('login-spike', 'end-1'));
+      if (typeof r !== 'object') throw new Error('not inserted');
+      expect(await t.endAlertRun?.(r.runId)).toBe(false); // still queued
+      await admin(`UPDATE runs SET state = 'running' WHERE id = $1`, [r.runId]);
+      // Its one step is a `scan` with no item; a `build` step (a replay run's form) is refused.
+      const step = await store.startStep({
+        runId: r.runId,
+        workItemId: null,
+        kind: 'scan',
+        mcpTokenHash: null,
+        actor: 'service',
+      });
+      expect(step).toMatchObject({ kind: 'scan', workItemId: '' });
+      await expect(
+        store.startStep({ runId: r.runId, workItemId: null, kind: 'build', mcpTokenHash: null, actor: 'service' }),
+      ).rejects.toMatchObject({ code: 'not-found' });
+      await expect(
+        store.startStep({ runId: r.runId, workItemId: null, kind: 'fix', mcpTokenHash: null, actor: 'service' }),
+      ).rejects.toThrow(StoreInputError);
+      expect(await t.endAlertRun?.(r.runId)).toBe(true);
+      expect((await store.getRun(r.runId))?.state).toBe('done');
+      expect(await t.endAlertRun?.(r.runId)).toBe(false);
+      const rows = await store.listLog({ runId: r.runId, limit: 50 });
+      expect(rows.filter((e) => e.event === 'run.transition').at(-1)?.data).toEqual({
+        from: 'running',
+        to: 'done',
+        waitKind: null,
+      });
+      expect(await t.endAlertRun?.('not-a-uuid')).toBe(false);
+    });
+  });
+
   describe('the replay ledger', () => {
     const later = () => new Date(Date.now() + 7 * 24 * 3_600_000);
 

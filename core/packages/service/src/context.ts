@@ -1335,6 +1335,10 @@ export interface DepWatchSummary {
   readonly app: string;
   readonly failed: boolean;
   readonly opened: readonly string[];
+  readonly occurrences: number;
+  readonly packages: number;
+  readonly notWatched: number;
+  readonly notChecked: number;
   readonly started: number;
   readonly waiting: number;
 }

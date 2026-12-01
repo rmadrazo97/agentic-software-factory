@@ -32,7 +32,7 @@ import { maliciousRunGuard } from '../watch/watch.js';
 import { checkoutTar } from './checkout.js';
 import { exportTree } from './export.js';
 import { BlobReader, commitExists, commitTree, createScratch, MODE_GITLINK, type TreeChange } from './git-objects.js';
-import { type ChangedLockfile, lockfileRefusals } from './lockfile-check.js';
+import { type ChangedLockfile, cooldownNote, lockfileRefusals } from './lockfile-check.js';
 import { commitMessage, prBody, prTitle } from './message.js';
 import { classifyParent } from './parent.js';
 import { writeScopeFor } from './scope.js';
@@ -43,7 +43,7 @@ export type PublisherStore = Pick<
   StoreQueries,
   'getRun' | 'getWorkItem' | 'getBrief' | 'getStep' | 'updateRun' | 'recordPushedCommit' | 'appendLog'
 > &
-  Partial<Pick<StoreQueries, 'cooldownVersion' | 'listLog'>>;
+  Partial<Pick<StoreQueries, 'cooldownVersion' | 'listLog' | 'digestRows'>>;
 
 export interface PublisherDeps {
   store: PublisherStore;
@@ -280,6 +280,7 @@ export function createPublisher(deps: PublisherDeps): FactoryPublisher {
           const bad = await lockfileRefusals(
             {
               store: deps.store,
+              ...(deps.defence ? { defence: deps.defence } : {}),
               ...(deps.defence?.registry ? { registry: deps.defence.registry } : {}),
               now: () => deps.clock?.now() ?? new Date(),
               denied: deps.deniedVersions ?? ((app) => guardDenied(deps, app)),
@@ -296,18 +297,27 @@ export function createPublisher(deps: PublisherDeps): FactoryPublisher {
           if (hits.length > 0) return refuse(ids, 'secret-finding', hits);
         }
         const brief: BriefBody | null = (await deps.store.getBrief(run.briefId))?.body ?? null;
+        const cooldown = await cooldownNote(
+          {
+            store: deps.store,
+            ...(deps.defence ? { defence: deps.defence } : {}),
+            ...(deps.defence?.registry ? { registry: deps.defence.registry } : {}),
+          },
+          run,
+        );
         const pr = (commit: string, changed: number) => ({
           branch: run.branch,
           title: prTitle({ key: item.key, title: brief?.title ?? null, mask: deps.mask }),
-          body: prBody({
-            key: item.key,
-            runId,
-            kind: step.kind,
-            brief,
-            report: extras.report ?? null,
-            changed,
-            mask: deps.mask,
-          }),
+          body:
+            prBody({
+              key: item.key,
+              runId,
+              kind: step.kind,
+              brief,
+              report: extras.report ?? null,
+              changed,
+              mask: deps.mask,
+            }) + cooldown,
           commit,
         });
         if (exp.changes.length === 0) {

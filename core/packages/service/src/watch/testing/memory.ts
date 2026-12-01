@@ -134,6 +134,12 @@ export class MemoryDepWatch implements DepWatchStore, MaliciousDepStore {
     return it ? this.view(it) : null;
   }
 
+  async depItemOf(workItemId: string): Promise<DepItem | null> {
+    this.check();
+    const it = this.items.get(workItemId);
+    return it ? this.view(it) : null;
+  }
+
   /** Items a person closed with a reason (`close(id, reason, at)`). */
   async closedDepItem(app: string, depKey: string): Promise<{ closeReason: CloseReason; closedAt: Date } | null> {
     this.check();

@@ -83,10 +83,21 @@ export async function recordTriage(
     .catch(() => ctx.log.error('alert.triage_unrecorded', { runId: run.id }));
 }
 
-/** Ends a `running` alert run `done` (a raced move leaves it as it is). */
-export async function endAlertRun(ctx: Pick<ServiceContext, 'store'>, runId: string): Promise<void> {
+/**
+ * Ends a `running` alert run `done` through the alert store (`TriggerStore.endAlertRun`: an alert
+ * run never waits on a pull request, so it never passes `waiting`). Without that store it fails the
+ * run `interrupted` rather than leave it running (fail visible). A raced move leaves it as it is.
+ */
+export async function endAlertRun(ctx: Pick<ServiceContext, 'store' | 'defence'>, runId: string): Promise<void> {
+  const end = ctx.defence?.triggers?.endAlertRun;
+  if (end) {
+    await end.call(ctx.defence?.triggers, runId);
+    return;
+  }
   try {
-    await ctx.store.moveRun(runId, { from: 'running', to: 'done', actor: 'service' });
+    const run = await ctx.store.getRun(runId);
+    if (run?.state === 'running')
+      await ctx.store.moveRun(runId, { from: 'running', to: 'failed', reason: 'interrupted', actor: 'service' });
   } catch (err) {
     if (!(err instanceof StoreConflictError)) throw err;
   }

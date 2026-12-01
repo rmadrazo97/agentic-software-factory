@@ -469,6 +469,7 @@ async function defenceJudged(
     const exempt = await watchFixExempt(
       {
         store: ctx.store,
+        ...(ctx.defence ? { defence: ctx.defence } : {}),
         forge: ctx.forge,
         registry: ctx.defence?.registry ?? NO_REGISTRY_META,
         now: () => ctx.clock.now(),

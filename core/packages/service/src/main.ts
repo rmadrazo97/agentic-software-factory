@@ -96,14 +96,14 @@ import {
   type ServiceParts,
   type ServicePartsFactory,
 } from './loop.js';
-import { createOps, type DefencePageDeps, type OpsDeps, readOfferedImage } from './ops/index.js';
+import { createOps, type DefencePageDeps, maliciousPageText, type OpsDeps, readOfferedImage } from './ops/index.js';
 import { createPackSource } from './packs/index.js';
 import { checkListen, createPeople } from './people/index.js';
 import type { ReplayWiring } from './replay/index.js';
 import { purgeHookLedger } from './triggers/hooks.js';
 import { type HooksListener, startHooks } from './triggers/listen.js';
 import { ruleDashboard } from './triggers/verify.js';
-import { depWatchOn, runDepWatch, tickDepWatch } from './watch/index.js';
+import { type DepWatchAppReport, depWatchOn, runDepWatch, tickDepWatch } from './watch/index.js';
 import {
   createAdapters,
   defaultServiceParts,
@@ -830,7 +830,20 @@ export async function startService(
       cleanups.push(() => h.close());
       log.info('startup.hooks', { sources: config.deploy?.hooks?.sources.length ?? 0 });
     }
-    const watchTick = depWatchOn(ctx) ? () => tickDepWatch(ctx) : null;
+    // Defence-fix §2: a `MAL-` record marks an item malicious when it opens or later (an open item);
+    // either way one "rotate CI secrets" page per item key (`PagedKeys`), and a count to ours.
+    const pageMalicious = async (reports: readonly DepWatchAppReport[]) => {
+      const paged = ctx.defence?.pagedKeys;
+      if (!paged) return reports;
+      for (const r of reports) {
+        for (const key of r.malicious ?? []) {
+          if (!(await paged.claim(key).catch(() => false))) continue;
+          await ops.pager.page('security.fix', { text: maliciousPageText(r.app, key) });
+        }
+      }
+      return reports;
+    };
+    const watchTick = depWatchOn(ctx) ? () => tickDepWatch(ctx).then(pageMalicious) : null;
     const triggerStore = ctx.defence?.triggers;
     const purge = triggerStore && hooks ? () => purgeHookLedger(triggerStore, clock.now()) : null;
     const defenceTimers = createDefenceTimers({ watch: watchTick, purge }, log, defenceOpts);
@@ -846,8 +859,8 @@ export async function startService(
       ops,
       defence: {
         hooksUrl: hooks?.url ?? null,
-        watch: () => runDepWatch(ctx),
-        tick: () => tickDepWatch(ctx),
+        watch: () => runDepWatch(ctx).then(pageMalicious),
+        tick: () => tickDepWatch(ctx).then(pageMalicious),
       },
       tick: () => activeLoop.tick(),
       stop() {

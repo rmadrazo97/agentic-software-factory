@@ -339,6 +339,21 @@ describe('inv-88: one item per package version; shown, never read as clean', () 
     expect(r?.opened).toHaveLength(3);
   });
 
+  it('request VS-4 §4: an item a person closed blocks its key for KEY_BLOCK_DAYS; a MAL- finding never', async () => {
+    const e = setup();
+    await runDepWatch(e.ctx);
+    const closedAt = e.clock.now();
+    for (const id of e.depWatch.items.keys()) e.depWatch.close(id, { reason: 'later', at: closedAt });
+    e.clock.advance(DAY);
+    const [r] = await runDepWatch(e.ctx);
+    // The `MAL-` finding reopens at once; the other two wait out `later`'s 14 days.
+    expect(r?.opened).toHaveLength(1);
+    expect(r?.blocked).toBe(2);
+    e.clock.advance(14 * DAY);
+    const [later] = await runDepWatch(e.ctx);
+    expect(later?.opened).toHaveLength(2);
+  });
+
   it('an uncovered lockfile, an odd path and a rejected row show as not watched', async () => {
     const e = setup();
     const [r] = await runDepWatch(e.ctx);

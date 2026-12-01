@@ -13,10 +13,12 @@ import {
   type ExecRes,
   type ProxySpec,
   type Refusal,
+  readTar,
   type Sandbox,
   type SandboxHandle,
   SandboxRefused,
   STEP_DIRS,
+  tarFromEntries,
 } from '@asf/seams';
 import type { FakeSandbox } from '@asf/seams/fakes';
 
@@ -122,6 +124,8 @@ export class ScriptedSandbox implements Sandbox {
   /** Agent processes started (build, fix, verify, triage), for "the step is live" waits. */
   started = 0;
   private plants: Record<string, string>[] = [];
+  /** v0.8 agentic defence: each step's package-manager user files, by run. */
+  readonly pmFiles: { runId: string; files: Record<string, string> }[] = [];
   private during: { kind: ExecKind; fn: () => Promise<void> | void }[] = [];
   private frozen = false;
   /** v0.6 (bd): the next creates are refused with these rules (e.g. no usable `/dev/kvm`). */
@@ -195,6 +199,16 @@ export class ScriptedSandbox implements Sandbox {
   }
 
   putFiles(h: SandboxHandle, tar: Readable, destRel: string): Promise<void> {
+    // v0.8 agentic defence: the package managers' user files (`pm/`) are recorded, as the step got them.
+    if (destRel === 'pm') {
+      return this.guard(async () => {
+        const entries = await readTar(tar);
+        const files: Record<string, string> = {};
+        for (const e of entries) if (e.type === 'file') files[e.path] = e.content.toString('utf8');
+        this.pmFiles.push({ runId: h.runId, files });
+        await this.inner.putFiles(h, tarFromEntries(entries), destRel);
+      });
+    }
     return this.guard(() => this.inner.putFiles(h, tar, destRel));
   }
 

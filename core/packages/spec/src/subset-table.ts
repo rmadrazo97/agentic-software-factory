@@ -62,6 +62,7 @@
 // The unclassified-leaf test (subset-table.test.ts) walks every schema and fails on a leaf with
 // no row, a row with no schema node, or a duplicate. Widening a later rung = changing rows here.
 import {
+  ADD_ON_PACKS,
   APP_TRIGGERS,
   AUTO_MERGE_MODE,
   HISTORY_MODES,
@@ -382,8 +383,10 @@ export const allowHostsNarrow = (v: SubsetValue): Narrowing => {
   return null;
 };
 
+// v0.8 agentic defence (VS-6): `security` (an `ADD_ON_PACKS` alias) is loaded too: its lock entry
+// pins it, and only `alert` runs read its agents and skills (`loadAddOnPack`: text, never a policy).
 const packAlias = (v: SubsetValue): Narrowing =>
-  v.keys[0] === V03_PACK
+  v.keys[0] === V03_PACK || (ADD_ON_PACKS as readonly string[]).includes(String(v.keys[0]))
     ? null
     : { refuse: `pack ${v.keys[0]}: v0.3 loads one pack, ${V03_PACK}`, fix: 'Remove the pack.' };
 
@@ -478,7 +481,8 @@ export const SUBSET_TABLE: readonly SubsetRow[] = [
   {
     path: 'factory:spec.packs.*',
     class: 'enforced',
-    reason: 'packs.core: the pinned core pack (lock, packs.allow, commit and tree hash)',
+    reason:
+      'packs.core: the pinned core pack (lock, packs.allow, commit and tree hash); packs.security (v0.8 agentic defence): the add-on pack of alert runs, pinned the same way',
     narrow: packAlias,
   },
   {

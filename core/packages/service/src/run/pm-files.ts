@@ -24,6 +24,7 @@ import {
   packageManagerFiles,
   USER_FILES,
 } from '../egress/pm-config.js';
+import { watchWakeupOf } from '../watch/item-fields.js';
 
 /** The step folder that holds the user-level files (beside `worktree/`, never in it). */
 export const PM_DIR = 'pm';
@@ -52,11 +53,16 @@ export function stepPackageConfig(exception: CooldownException | null): StepPack
 }
 
 /** The item's fixed fields as the watch or the forge poll wrote them, or null. */
-async function wakeupOfItem(ctx: Pick<ServiceContext, 'store'>, workItemId: string): Promise<SreWakeup | null> {
+async function wakeupOfItem(
+  ctx: Pick<ServiceContext, 'store' | 'defence'>,
+  workItemId: string,
+): Promise<SreWakeup | null> {
   const rows = await ctx.store.listLog({ workItemId, limit: 200 });
   const row = rows.find((r) => r.event === 'event.item_opened');
   const parsed = row ? SreWakeupSchema.safeParse(row.data) : null;
-  return parsed?.success ? parsed.data : null;
+  if (parsed?.success) return parsed.data;
+  // The watch's row names no item: found by the item's key and first sighting.
+  return watchWakeupOf(ctx, workItemId);
 }
 
 /**
