@@ -165,7 +165,8 @@
       "id": "V3-15",
       "name": "Wiring and e2e",
       "wave": "C",
-      "status": "in-progress"
+      "status": "done",
+      "tests": 46
     },
     {
       "id": "V3-16",
@@ -177,7 +178,7 @@
       "id": "R3",
       "name": "Code review and fixes",
       "wave": "D",
-      "status": "todo"
+      "status": "in-progress"
     },
     {
       "id": "M3",
