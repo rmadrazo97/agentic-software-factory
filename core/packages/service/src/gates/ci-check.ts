@@ -1,8 +1,13 @@
 // The CI credential check (plan §11; invariant 14; decision D2). Fixed, fails closed. Runs the
 // four rules against one app's repo at its protected head and returns `file:line rule fix`
 // failures. Any read that fails is itself a failure (`data-unavailable`), never a pass.
+// Decision 75: rule 2 per the app's `reviews` mark. `required` (the default): one approval and a
+// code owner's review, as before. `optional` (only the factory's own Policy can mark it): no
+// review is required, but the default branch must still require a pull request and status
+// checks, block force-push and deletion, keep the App off the bypass list, and `CODEOWNERS` must
+// name the owner. A repo without required reviews passes only when it is marked.
 import { randomBytes } from 'node:crypto';
-import type { Repo } from '@asf/api';
+import type { AppReviews, Repo } from '@asf/api';
 import { type Forge, git, revParse } from '@asf/seams';
 import { CODEOWNERS_PATHS, checkCodeowners, pickCodeowners } from './codeowners.js';
 import { type CheckFailure, checkWorkflow, isWorkflowPath } from './workflows.js';
@@ -27,6 +32,10 @@ export const SETTINGS_FIX = {
   'branch-approvals': 'require at least one approval in ruleset 1',
   'branch-code-owner-review': 'require code-owner review in ruleset 1',
   'branch-app-bypass': 'remove the App from every bypass list of ruleset 1',
+  'branch-required-checks':
+    'require status checks on the default branch (a repo marked reviews: optional needs them, decision 75)',
+  'branch-force-push': 'block force pushes on the default branch (ruleset 1 non_fast_forward)',
+  'branch-deletion': 'block deletion of the default branch (ruleset 1 deletion)',
   'probe-ref-created': 'apply ruleset 2 (restrict branch creation outside factory/**): poc-setup.sh --init-repo',
   'data-unavailable': 'make the repository and its settings readable by the App, then run the check again',
 } as const;
@@ -46,6 +55,11 @@ export interface CiCheckInput {
    * login must be the organisation. Absent: the owner's own account (v0.1 to v0.7).
    */
   account?: { login: string; id: number | null };
+  /**
+   * Decision 75: the app's `Policy.apps.<name>.reviews` mark. Absent or `required`: one approval
+   * and a code owner's review are required (as before).
+   */
+  reviews?: AppReviews;
 }
 
 export interface CiCheckRun {
@@ -126,8 +140,16 @@ async function branchRule(i: CiCheckInput, gitDir: string, head: string): Promis
     const { name } = await i.forge.defaultBranch(i.repo);
     const rules = await i.forge.branchRules(i.repo, name);
     if (rules.requiresPR !== true) out.push(failure(f, 'branch-requires-pr'));
-    if (!(rules.approvals >= 1)) out.push(failure(f, 'branch-approvals'));
-    if (rules.codeOwnerReview !== true) out.push(failure(f, 'branch-code-owner-review'));
+    if (i.reviews === 'optional') {
+      // Decision 75: reviews off by the client's mark; what still guards the branch is required.
+      const checks = rules.requiredChecks;
+      if (!Array.isArray(checks) || checks.length === 0) out.push(failure(f, 'branch-required-checks'));
+      if (rules.blocksForcePush !== true) out.push(failure(f, 'branch-force-push'));
+      if (rules.blocksDeletion !== true) out.push(failure(f, 'branch-deletion'));
+    } else {
+      if (!(rules.approvals >= 1)) out.push(failure(f, 'branch-approvals'));
+      if (rules.codeOwnerReview !== true) out.push(failure(f, 'branch-code-owner-review'));
+    }
     // `null` means the bypass list could not be read: fail closed.
     if (rules.appCanBypass !== false) out.push(failure(f, 'branch-app-bypass'));
   } catch {
