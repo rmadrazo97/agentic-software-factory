@@ -31,8 +31,9 @@ export async function createWorkItem(
       [i.maskedRequestText, i.textExpiresAt],
     );
     const rows = await t.query(
-      `INSERT INTO work_items (app, requester_id, requester_login, request_text_id)
-       VALUES ($1, $2, $3, $4) RETURNING ${ITEM_COLUMNS}`,
+      // v0.8 (V8-1): the opaque requester too, when the person already has a link row (never made here).
+      `INSERT INTO work_items (app, requester_id, requester_login, request_text_id, requester)
+       VALUES ($1, $2, $3, $4, (SELECT opaque_id FROM person_ids WHERE forge_id = $2)) RETURNING ${ITEM_COLUMNS}`,
       [i.app, i.requesterId, i.requesterLogin, text[0]?.id],
     );
     const item = toWorkItem(rows[0] ?? {});

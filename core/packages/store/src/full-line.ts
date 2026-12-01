@@ -370,8 +370,9 @@ async function insertItem(
   },
 ): Promise<WorkItem> {
   const rows = await db.query(
-    `INSERT INTO work_items (app, requester_id, requester_login, route, request_text_id, parent_id)
-     VALUES ($1, $2, $3, $4, $5, $6) RETURNING ${ITEM_COLUMNS}`,
+    // v0.8 (V8-1): the opaque requester too, when the person already has a link row (never made here).
+    `INSERT INTO work_items (app, requester_id, requester_login, route, request_text_id, parent_id, requester)
+     VALUES ($1, $2, $3, $4, $5, $6, (SELECT opaque_id FROM person_ids WHERE forge_id = $2)) RETURNING ${ITEM_COLUMNS}`,
     [i.app, i.requesterId, i.requesterLogin, i.route, i.textId, i.parentId],
   );
   const item = toWorkItem(rows[0] ?? {});

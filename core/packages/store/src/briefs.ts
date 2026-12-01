@@ -126,7 +126,11 @@ export async function acceptBrief(
     // v0.5 3.1 step 5: an agent item's acceptor becomes its requester, once (the trigger refuses a change).
     if (item.requesterId === null) {
       if (i.acceptorLogin === undefined) throw new StoreInputError('accept', 'an agent item needs the acceptor login');
-      await t.query('UPDATE work_items SET requester_id = $2, requester_login = $3 WHERE id = $1', [
+      // v0.8 (V8-1): and the opaque requester, when the acceptor already has a link row.
+      await t.query(
+        `UPDATE work_items SET requester_id = $2, requester_login = $3,
+           requester = coalesce(requester, (SELECT opaque_id FROM person_ids WHERE forge_id = $2)) WHERE id = $1`,
+        [
         item.id,
         i.acceptedBy,
         i.acceptorLogin,

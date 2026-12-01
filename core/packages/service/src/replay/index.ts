@@ -1,12 +1,19 @@
 // The replay module (plan-v0.8 3.6, V8-10): the set, the runs, the grader and the table.
-// `replayModule` is still V8-0's SCAFFOLD: it registers the `replay` action and refuses it until
-// V8-10 wires `createReplay` into it (and V8-9 builds `runStep`'s replay form). A refusal starts
-// nothing and publishes nothing.
-import { ApiError } from '@asf/api';
-import type { Module } from '../context.js';
+// `replayModule` registers the `replay` action and the module's tick over `createReplay`
+// (`module.ts`). Until V8-9 builds `runStep`'s replay form, a run's step is refused and recorded
+// `infra`; until an owner call names the baseline test command, no set is planned (`no-items`).
+// A refusal starts nothing and publishes nothing.
+import { replayModuleWith } from './module.js';
 
 export { buildBrief, candidateOf, isTestPath, REPLAY_CANDIDATE_ROWS, readCandidates } from './candidates.js';
 export { GRADER_ENV, heldOutFiles, REPLAY_TEST_TIMEOUT_MS, ReplayGrader } from './grader.js';
+export {
+  type ReplayTestCommandSource,
+  type ReplayWiring,
+  replayExtrasFromContext,
+  replayModuleWith,
+  replayRunners,
+} from './module.js';
 export {
   createReplay,
   INCUMBENT_RUNNER,
@@ -19,11 +26,4 @@ export {
 } from './replay.js';
 export * from './types.js';
 
-export const replayModule: Module = {
-  name: 'replay',
-  register(_ctx, http) {
-    http.handle('replay', async () => {
-      throw new ApiError('refused', 'replay is not built yet', 'replay-not-built');
-    });
-  },
-};
+export const replayModule = replayModuleWith();
