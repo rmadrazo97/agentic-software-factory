@@ -19,10 +19,12 @@
 # for the shared functions; sourcing runs nothing.
 #
 # Trace export (plan-v0.4 3.1 step 9): when setup's telemetry step saved ~/.config/asf/otlp-endpoint
-# and ~/.config/asf/otlp-headers (both 0600), the service starts with OTEL_EXPORTER_OTLP_ENDPOINT,
-# OTEL_EXPORTER_OTLP_HEADERS and OTEL_EXPORTER_OTLP_PROTOCOL set from them, and with none of them
-# otherwise (export off). The values are read by the shell that becomes the service, never put on
-# a command line, and never reach the Slack door or the VM.
+# and ~/.config/asf/otlp-headers (both 0600), the service starts with OTEL_EXPORTER_OTLP_ENDPOINT
+# and OTEL_EXPORTER_OTLP_PROTOCOL set, and with ASF_OTLP_HEADERS_FILE naming the headers file: the
+# service reads the ingest key from that file itself, so the key is never in any process's
+# environment, where /proc/<pid>/environ would keep it for the process's life (v0.4 review m4).
+# With neither file, none of them is set (export off). Nothing is put on a command line, and
+# nothing reaches the Slack door or the VM.
 #
 # Runs on macOS's bash 3.2: no associative arrays, no ${x,,}, no mapfile, no GNU-only flags.
 
@@ -395,12 +397,14 @@ asf_otlp_state() { # prints on, off or broken
   fi
 }
 
-# Run by a fresh bash with the clean environment: reads the two files into the standard variables
-# and becomes the service. The values never appear in any process's arguments.
+# Run by a fresh bash with the clean environment: reads the endpoint (not a secret) into the
+# standard variable, names the headers file in ASF_OTLP_HEADERS_FILE, and becomes the service.
+# The headers are never read here: the service reads its 0600 file (review m4).
 # shellcheck disable=SC2016 # expanded by that bash, not here
 ASF_OTLP_EXEC='IFS= read -r OTEL_EXPORTER_OTLP_ENDPOINT <"$1" || [ -n "$OTEL_EXPORTER_OTLP_ENDPOINT" ] || exit 1
-IFS= read -r OTEL_EXPORTER_OTLP_HEADERS <"$2" || [ -n "$OTEL_EXPORTER_OTLP_HEADERS" ] || exit 1
-export OTEL_EXPORTER_OTLP_ENDPOINT OTEL_EXPORTER_OTLP_HEADERS
+[ -s "$2" ] || exit 1
+ASF_OTLP_HEADERS_FILE=$2
+export OTEL_EXPORTER_OTLP_ENDPOINT ASF_OTLP_HEADERS_FILE
 shift 2
 exec "$@"'
 

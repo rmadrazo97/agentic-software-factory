@@ -1,6 +1,6 @@
 // FakeSlack: the test implementation of `SlackPort`. It delivers message events the way the Bolt
 // adapter would (already reduced to `InboundMessage`) and records every post. Test code only.
-import type { InboundMessage, MessageHandler, SlackPort, SlackSession } from '../port.js';
+import type { InboundMessage, MessageHandler, PostOnceResult, SlackPort, SlackSession } from '../port.js';
 
 export const PIN = { workspaceId: 'T0PINNED1', userId: 'U0OWNER01' } as const;
 export const DM = 'D0OWNERDM1';
@@ -37,6 +37,7 @@ export class FakeSlack implements SlackPort {
   stopped = false;
   private handler: MessageHandler | null = null;
   private failPosts = 0;
+  private readonly onceAnswers: Exclude<PostOnceResult, 'posted'>[] = [];
 
   constructor(private readonly dmChannelId: string = DM) {}
 
@@ -53,6 +54,23 @@ export class FakeSlack implements SlackPort {
     }
     this.posts.push(text);
     this.history.push(text);
+  }
+
+  /**
+   * Review m6: one attempt. A scripted `not-posted` posts nothing; a scripted `unknown` delivers
+   * the message (as a timeout after Slack took it would) and answers `unknown`.
+   */
+  async postToDmOnce(text: string): Promise<PostOnceResult> {
+    const next = this.onceAnswers.shift();
+    if (next === 'not-posted') return 'not-posted';
+    this.posts.push(text);
+    this.history.push(text);
+    return next ?? 'posted';
+  }
+
+  /** The next `postToDmOnce` calls answer these, in order. */
+  answerNextOnce(...answers: Exclude<PostOnceResult, 'posted'>[]): void {
+    this.onceAnswers.push(...answers);
   }
 
   async stop(): Promise<void> {

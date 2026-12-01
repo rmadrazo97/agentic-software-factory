@@ -43,6 +43,8 @@ function fakeWebApi(over: Answers = {}) {
     const h = config.headers;
     const auth = (typeof h?.get === 'function' ? h.get('Authorization') : h?.Authorization) as string | undefined;
     calls.push({ method, params, authorization: auth });
+    // `{ __lost: true }`: the request may have reached Slack, but no answer came back (a timeout).
+    if (answers[method]?.__lost === true) throw Object.assign(new Error('socket hang up'), { request: {} });
     return {
       data: answers[method] ?? { ok: false, error: 'unknown_method' },
       status: 200,
@@ -176,6 +178,23 @@ describe('Bolt Socket Mode adapter', () => {
     expect(all).not.toContain(CONFIG.botToken);
     expect(all).not.toContain(CONFIG.appToken);
     expect(all).not.toMatch(/xox[a-z]-|xapp-/);
+  });
+
+  it('review m6: postOnce is one request, never retried; refused is not-posted, a lost answer is unknown', async () => {
+    const ok = await setup();
+    expect(await door?.postOnce('Weekly digest x')).toBe('posted');
+    expect(ok.web.calls.filter((c) => c.method === 'chat.postMessage')).toHaveLength(1);
+    await door?.stop();
+
+    const refused = await setup({ 'chat.postMessage': { ok: false, error: 'channel_not_found' } });
+    expect(await door?.postOnce('Weekly digest x')).toBe('not-posted');
+    expect(refused.web.calls.filter((c) => c.method === 'chat.postMessage')).toHaveLength(1);
+    await door?.stop();
+
+    const lost = await setup({ 'chat.postMessage': { __lost: true } });
+    expect(await door?.postOnce('Weekly digest x')).toBe('unknown');
+    // The ordinary client would retry a lost request for half an hour; this one sent exactly one.
+    expect(lost.web.calls.filter((c) => c.method === 'chat.postMessage')).toHaveLength(1);
   });
 
   it('stop disconnects the socket', async () => {

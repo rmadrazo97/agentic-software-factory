@@ -29,6 +29,8 @@ export interface InboundMessage {
 
 export type MessageHandler = (m: InboundMessage) => Promise<void>;
 
+export type PostOnceResult = 'posted' | 'not-posted' | 'unknown';
+
 export interface SlackSession {
   /** The DM channel between the pinned user and the app (`conversations.open`). */
   dmChannelId: string;
@@ -39,5 +41,12 @@ export interface SlackPort {
   start(onMessage: MessageHandler): Promise<SlackSession>;
   /** Posts to the pinned user's DM. There is no way to post anywhere else. */
   postToDm(text: string): Promise<void>;
+  /**
+   * v0.4 review m6: posts to the DM with one request and no retry inside the client, and says
+   * whether Slack took it: `posted`; `not-posted` when Slack answered and refused (an error
+   * answer, a rate limit) or nothing was sent; `unknown` when the request may have reached Slack
+   * (a timeout, a lost connection, an unexpected status). Never throws.
+   */
+  postToDmOnce(text: string): Promise<PostOnceResult>;
   stop(): Promise<void>;
 }

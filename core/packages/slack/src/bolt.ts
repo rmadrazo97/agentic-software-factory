@@ -5,16 +5,9 @@
 
 import type { SlackDoorConfig } from '@asf/api';
 import { SlackChannelIdSchema } from '@asf/api';
-import {
-  App,
-  type Logger,
-  LogLevel,
-  type SlackEventMiddlewareArgs,
-  SocketModeReceiver,
-  type webApi,
-} from '@slack/bolt';
+import { App, type Logger, LogLevel, type SlackEventMiddlewareArgs, SocketModeReceiver, webApi } from '@slack/bolt';
 import { type DoorLogger, errorName } from './log.js';
-import type { InboundMessage, MessageHandler, SlackPort, SlackSession } from './port.js';
+import type { InboundMessage, MessageHandler, PostOnceResult, SlackPort, SlackSession } from './port.js';
 
 export class SlackStartError extends Error {
   override readonly name = 'SlackStartError';
@@ -79,10 +72,22 @@ export function toInbound(body: Record<string, unknown>, event: Record<string, u
   };
 }
 
+/**
+ * Review m6: whether Slack took a post that threw. Slack's answer with `ok: false` (the platform
+ * error) and a rate limit mean it was refused; any other failure may have reached Slack.
+ */
+export function postOutcomeOf(e: unknown): Exclude<PostOnceResult, 'posted'> {
+  const code = (e as { code?: unknown } | null)?.code;
+  if (code === webApi.ErrorCode.PlatformError || code === webApi.ErrorCode.RateLimitedError) return 'not-posted';
+  return 'unknown';
+}
+
 export function createBoltSlackPort(o: BoltPortOptions): SlackPort {
   const logger = boltLogger(o.logger);
   let app: App | null = null;
   let dm: string | null = null;
+  /** One request per call, no retry and no waiting out a rate limit (review m6): the weekly post's client. */
+  let once: webApi.WebClient | null = null;
 
   return {
     async start(onMessage: MessageHandler): Promise<SlackSession> {
@@ -112,6 +117,13 @@ export function createBoltSlackPort(o: BoltPortOptions): SlackPort {
         throw new SlackStartError('no-dm', 'could not open the DM with the pinned user');
       }
       dm = channel as string;
+      once = new webApi.WebClient(o.config.botToken, {
+        retryConfig: { retries: 0 },
+        rejectRateLimitedCalls: true,
+        logger,
+        logLevel: LogLevel.WARN,
+        ...(o.webApiAdapter ? { adapter: o.webApiAdapter } : {}),
+      });
 
       a.event('message', async ({ event, body }: SlackEventMiddlewareArgs<'message'>) => {
         await onMessage(
@@ -131,7 +143,18 @@ export function createBoltSlackPort(o: BoltPortOptions): SlackPort {
       await app.client.chat.postMessage({ channel: dm, text, mrkdwn: true, unfurl_links: false, unfurl_media: false });
     },
 
+    async postToDmOnce(text: string): Promise<PostOnceResult> {
+      if (!once || !dm) return 'not-posted';
+      try {
+        await once.chat.postMessage({ channel: dm, text, mrkdwn: true, unfurl_links: false, unfurl_media: false });
+        return 'posted';
+      } catch (e) {
+        return postOutcomeOf(e);
+      }
+    },
+
     async stop(): Promise<void> {
+      once = null;
       const a = app;
       app = null;
       if (a) await a.stop();

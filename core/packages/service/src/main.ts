@@ -66,7 +66,14 @@ import {
   type ServicePartsFactory,
 } from './loop.js';
 import { createPackSource } from './packs/index.js';
-import { createAdapters, defaultServiceParts, TelemetryConfigError, telemetryFromEnv } from './wiring.js';
+import {
+  createAdapters,
+  defaultServiceParts,
+  OTLP_HEADERS_FILE_VAR,
+  otlpEnvWithHeadersFile,
+  TelemetryConfigError,
+  telemetryFromEnv,
+} from './wiring.js';
 
 export class ServiceStartError extends Error {
   override readonly name = 'ServiceStartError';
@@ -544,15 +551,18 @@ export async function main(argv: readonly string[] = process.argv.slice(2)): Pro
   const path = i >= 0 && argv[i + 1] ? (argv[i + 1] as string) : defaultServiceConfigPath();
   const loaded = await loadServiceConfig(path);
   // v0.4 §3.1 step 9: the four standard `OTEL_*` variables, read here once. The headers hold the
-  // ingest key: once the adapter has them they leave this process's environment, so no child
-  // process (git, ssh, the harness) inherits them (invariant 33).
+  // ingest key. `scripts/poc.sh` passes only the path of their 0600 file (`ASF_OTLP_HEADERS_FILE`,
+  // review m4), so the key is never in this process's start environment (`/proc/<pid>/environ`).
+  // A launcher that sets the standard variable instead: it leaves `process.env` once read, so no
+  // child process (git, ssh, the harness) inherits it (invariant 33).
   let otlp: ReturnType<typeof telemetryFromEnv>;
   try {
-    otlp = telemetryFromEnv(process.env, loaded);
+    otlp = telemetryFromEnv(await otlpEnvWithHeadersFile(process.env), loaded);
   } catch (e) {
     throw new ServiceStartError('config', e instanceof TelemetryConfigError ? e.message : 'OTEL_* variables invalid');
   } finally {
     delete process.env.OTEL_EXPORTER_OTLP_HEADERS;
+    delete process.env[OTLP_HEADERS_FILE_VAR];
   }
   const config: ServiceConfig = { ...loaded, telemetry: otlp.settings };
   const adapters = await createAdapters(config, { telemetry: otlp.telemetry });

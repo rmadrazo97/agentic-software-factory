@@ -2,12 +2,16 @@
 // owner's DM from Monday 08:00 local. The service holds no Slack client, so the door claims the
 // post with `digest { week, claimPost: true }`: the service writes `digest.posted { week }` unless
 // such a row exists and answers `claimed: true` that one time. The door posts only on `claimed`,
-// so a restart of either side never posts a week twice. A crash between the claim and the post
-// loses that post (`factory digest --week` still shows it); a failed post is retried from memory
-// while this process runs. Nothing is stored here.
+// so a restart of either side never posts a week twice. Within one run of the door the post is
+// one request with no retry inside the Slack client (review m6): a post Slack refused is retried
+// from memory; a post that may have reached Slack (a timeout, a lost connection) counts as posted
+// and is never sent again. So a week is posted at most once: a crash between the claim and the
+// post, or a lost post that never arrived, loses it, and `factory digest --week` still shows it.
+// Nothing is stored here.
 import { ApiError, type IsoWeek, isoWeekMinus, isoWeekOf, isoWeekRange } from '@asf/api';
 import type { SlackApi } from './door.js';
 import { type DoorLogger, errorName } from './log.js';
+import type { PostOnceResult } from './port.js';
 import * as t from './templates.js';
 
 /** How often the door checks whether a week is due. A due week costs one call; the rest are local. */
@@ -40,8 +44,10 @@ export type WeeklyOutcome =
   | { kind: 'posted'; week: IsoWeek }
   /** The service had already recorded this week's post (a restart of either side): nothing posted. */
   | { kind: 'not-claimed'; week: IsoWeek }
-  /** Claimed, but the post failed; retried on the next tick. */
+  /** Claimed, but Slack refused the post (nothing was posted); retried on the next tick. */
   | { kind: 'post-failed'; week: IsoWeek }
+  /** Claimed, and the post may have reached Slack: counted as posted, never sent again (review m6). */
+  | { kind: 'post-unknown'; week: IsoWeek }
   /** The service refused the claim (an `ApiError` code); not retried for this week. */
   | { kind: 'refused'; week: IsoWeek; code: string }
   /** The service did not answer; retried on the next tick. */
@@ -49,8 +55,8 @@ export type WeeklyOutcome =
 
 export interface WeeklyDigestOptions {
   api: Pick<SlackApi, 'digest'>;
-  /** The door's `post`: masks the whole text again and posts it to the owner's DM. */
-  post: (text: string) => Promise<boolean>;
+  /** The door's `postOnce`: masks the whole text again and posts it to the owner's DM, one request. */
+  post: (text: string) => Promise<PostOnceResult>;
   logger: DoorLogger;
   now?: () => Date;
   intervalMs?: number;
@@ -77,10 +83,17 @@ export function createWeeklyDigest(o: WeeklyDigestOptions): WeeklyDigest {
 
   async function postPending(): Promise<WeeklyOutcome> {
     const p = pending as { week: IsoWeek; text: string };
-    if (await o.post(p.text)) {
+    const r = await o.post(p.text);
+    if (r === 'posted') {
       pending = null;
       o.logger.info(`weekly digest ${p.week} posted`);
       return { kind: 'posted', week: p.week };
+    }
+    if (r === 'unknown') {
+      // It may be in the DM already: a second post could be a duplicate, so none is made.
+      pending = null;
+      o.logger.warn(`weekly digest ${p.week} may not have been posted; not retried (factory digest --week shows it)`);
+      return { kind: 'post-unknown', week: p.week };
     }
     o.logger.warn(`weekly digest ${p.week} not posted yet; retrying`);
     return { kind: 'post-failed', week: p.week };

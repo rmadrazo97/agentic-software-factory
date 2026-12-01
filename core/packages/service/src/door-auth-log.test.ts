@@ -44,27 +44,26 @@ describe('door.auth coalescing (review M1)', () => {
     for (let i = 0; i < 1000; i += 1) d.record(i % 2 === 0 ? 'bad-origin' : 'no-token');
     d.record('ok'); // operator log only
     await settle();
-    expect(f.rows).toEqual([
-      { outcome: 'bad-origin', count: 1 },
-      { outcome: 'no-token', count: 1 },
-    ]);
+    // One row per outcome in this window, at once: the first stands for one refusal; the second,
+    // written while the first insert was in flight, for every refusal counted by then.
+    expect(f.rows.map((r) => r.outcome)).toEqual(['bad-origin', 'no-token']);
+    expect(f.rows[0]).toEqual({ outcome: 'bad-origin', count: 1 });
+    const sum = (o: string) => f.rows.filter((r) => r.outcome === o).reduce((n, r) => n + r.count, 0);
     await d.flush();
-    expect(f.rows).toHaveLength(4);
-    expect(f.rows.slice(2)).toEqual([
-      { outcome: 'bad-origin', count: 499 },
-      { outcome: 'no-token', count: 499 },
-    ]);
+    expect(f.rows.length).toBeLessThanOrEqual(4);
+    expect([sum('bad-origin'), sum('no-token')]).toEqual([500, 500]);
+    const rowsSoFar = f.rows.length;
     // The window that just opened was used by those rows: more refusals wait for the next one.
     d.record('bad-origin');
     await settle();
-    expect(f.rows).toHaveLength(4);
+    expect(f.rows).toHaveLength(rowsSoFar);
     await d.flush();
-    expect(f.rows[4]).toEqual({ outcome: 'bad-origin', count: 1 });
+    expect(f.rows[rowsSoFar]).toEqual({ outcome: 'bad-origin', count: 1 });
     // A quiet window: the next refusal is prompt again.
     await d.flush();
     d.record('bad-token');
     await settle();
-    expect(f.rows[5]).toEqual({ outcome: 'bad-token', count: 1 });
+    expect(f.rows[rowsSoFar + 1]).toEqual({ outcome: 'bad-token', count: 1 });
     await d.stop();
     expect(total(f.rows)).toBe(1002);
   });

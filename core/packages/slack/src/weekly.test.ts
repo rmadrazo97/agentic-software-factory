@@ -70,7 +70,7 @@ describe('the Monday post', () => {
 
   async function weeklyDoor(): Promise<WeeklyDigest> {
     const door = await startDoor({ port: slack, api: stub.client(), pin: PIN, logger: log });
-    return createWeeklyDigest({ api: stub.client(), post: door.post, logger: log, now: () => now });
+    return createWeeklyDigest({ api: stub.client(), post: door.postOnce, logger: log, now: () => now });
   }
 
   it('waits until Monday 08:00 local, then claims the week that ended and posts it once', async () => {
@@ -113,15 +113,30 @@ describe('the Monday post', () => {
     expect(stub.callsOf('digest').every((c) => (c.body as { claimPost?: boolean }).claimPost === true)).toBe(true);
   });
 
-  it('a failed post is retried from memory and never claimed again', async () => {
+  it('a post Slack refused is retried from memory and never claimed again', async () => {
     now = new Date('2026-12-08T10:00:00.000Z');
     const w = await weeklyDoor();
-    slack.failNextPosts(1);
+    slack.answerNextOnce('not-posted');
     expect(await w.tick()).toEqual({ kind: 'post-failed', week: '2026-W49' });
     expect(slack.take()).toEqual([]);
     expect(await w.tick()).toEqual({ kind: 'posted', week: '2026-W49' });
     expect(slack.take()).toHaveLength(1);
     expect(stub.callsOf('digest')).toHaveLength(1);
+  });
+
+  it('review m6: a post that may have reached Slack counts as posted and is never sent again', async () => {
+    now = new Date('2026-12-08T10:00:00.000Z');
+    const w = await weeklyDoor();
+    // Slack took the message, but the answer was lost (a timeout): the door cannot tell.
+    slack.answerNextOnce('unknown');
+    expect(await w.tick()).toEqual({ kind: 'post-unknown', week: '2026-W49' });
+    for (let i = 0; i < 5; i += 1) {
+      now = new Date(now.getTime() + 5 * 60_000);
+      expect((await w.tick()).kind).toBe('done');
+    }
+    expect(slack.history.filter((p) => p.startsWith('Weekly digest'))).toHaveLength(1);
+    expect(stub.callsOf('digest')).toHaveLength(1);
+    expect(log.lines.some((l) => l.includes('may not have been posted'))).toBe(true);
   });
 
   it('a service that does not answer is asked again on the next tick', async () => {
@@ -164,7 +179,13 @@ describe('the Monday post', () => {
   it('start checks on its own timer; stop ends it', async () => {
     now = new Date('2026-12-08T10:00:00.000Z');
     const door = await startDoor({ port: slack, api: stub.client(), pin: PIN, logger: log });
-    const w = createWeeklyDigest({ api: stub.client(), post: door.post, logger: log, now: () => now, intervalMs: 5 });
+    const w = createWeeklyDigest({
+      api: stub.client(),
+      post: door.postOnce,
+      logger: log,
+      now: () => now,
+      intervalMs: 5,
+    });
     w.start();
     for (let i = 0; i < 100 && slack.posts.length === 0; i += 1) await new Promise((r) => setTimeout(r, 5));
     w.stop();

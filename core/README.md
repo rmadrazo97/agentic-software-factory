@@ -190,9 +190,10 @@ The logs are `~/.local/share/asf/logs/service.log` and `slack.log`. The service 
 start with a clean environment: `HOME`, `PATH`, `LANG`, `USER`, `LOGNAME` and `TMPDIR` only.
 Nothing else from your shell (such as `GITHUB_TOKEN` or `ANTHROPIC_API_KEY`) reaches them. When
 setup saved the telemetry files, the service alone also gets `OTEL_EXPORTER_OTLP_ENDPOINT`,
-`OTEL_EXPORTER_OTLP_HEADERS` and `OTEL_EXPORTER_OTLP_PROTOCOL=http/protobuf`, read from those files
-when it starts (never put on a command line); `OTEL_*` variables in your shell are dropped like the
-rest.
+`OTEL_EXPORTER_OTLP_PROTOCOL=http/protobuf` and `ASF_OTLP_HEADERS_FILE` (the path of the headers
+file, never its content: the service reads the key from the 0600 file itself, so it is in no
+process environment and not in `/proc/<pid>/environ`). Nothing is put on a command line; `OTEL_*`
+variables in your shell are dropped like the rest.
 
 ## 4. Working in your own session (attended lane, v0.2)
 
@@ -559,13 +560,16 @@ No request, brief, report, review or question text, no file path and no URL path
 spans, posts them (10-second timeout, no redirects, `https` unless the endpoint is loopback) and
 then moves its cursor. On a network error, a timeout, `401`, `403`, `404`, `408`, `429` or `5xx`
 nothing moves and it retries, backing off to 15 minutes; runs never wait for it. Any other `4xx`
-can never succeed: that batch is counted in an `export.failed` log row and skipped. The backlog
+can never succeed for that body: the batch is split in half and re-sent, down to the one row
+Langfuse still refuses, and only that row is counted in an `export.failed` log row and skipped
+(a `413` keeps the smaller batches for the rest of the tick). The backlog
 (rows not yet sent, and the oldest one's age) is in `factory status` and in the digest. Span IDs
 are derived from the rows, so a re-send is the same span.
 
-**The key** is the service's only: it is read from `~/.config/asf/otlp-headers` (0600) by
-`scripts/poc.sh` when the service starts, and is never in the VM, a run's environment,
-`service.yaml`, a log row, `factory config`, health or an error. The Slack door does not get it.
+**The key** is the service's only: the service reads it from `~/.config/asf/otlp-headers` (0600)
+when it starts (`scripts/poc.sh` passes only the file's path), and it is never in the VM, a run's
+environment, any process environment, `service.yaml`, a log row, `factory config`, health or an
+error. The Slack door does not get it.
 The service only ever posts to the ingest endpoint: it has no read and no delete call, and nothing
 Langfuse answers changes what it does.
 
@@ -789,6 +793,9 @@ body. Until its results are in `spikes/s4/RESULTS.md`:
 | 3. Can `level` be filtered and counted per day? | `level` is set on every span | No Langfuse alert later; the digest's counts stand alone |
 | 4. Does Langfuse price a `generation` from model and tokens? | Number 6 is the harness-reported cost, labelled so | It stays harness-reported; revisit at v0.7 |
 | 5. Are spans backdated by hours or days accepted, and does a re-sent span ID replace the first? | Span IDs are derived, so a re-send is identical; the cursor moves only after a successful post | Refill is capped at the accepted age; if re-sends duplicate, the cursor moves before the post |
+| Key scope (v0.4 review m5). Can the project's key pair (`pk:sk`, the one setup saves) read or delete traces (`GET` and `DELETE /api/public/traces`)? Is there an ingest-only key? | Nothing: the service never reads or deletes (it has no such call, inv-37). The docs' "it sends and cannot read" is unconfirmed | If it can read or delete and no ingest-only key exists: record it as accepted in `spikes/s4/RESULTS.md`, treat the headers file as a read-and-delete key (it already never leaves the service and its 0600 file), and rotate it on the key-rotation schedule and after a factory-level kill. If an ingest-only key exists: `--redo telemetry` with it |
+
+To check the key scope by hand (S4), with the pair in shell variables and off every command line: `printf 'user = "%s:%s"\n' "$pk" "$sk" | curl -s -o /dev/null -w '%{http_code}\n' -K - 'https://cloud.langfuse.com/api/public/traces?limit=1'`. A `200` means the key can read traces. Do not try `DELETE` on a real trace; the API reference for the key type is enough. Write the answer in `spikes/s4/RESULTS.md`.
 
 **Known residual risk (review m4).** Contents write lets whoever holds the App key create a
 GitHub Release for an existing tag. That creates no ref, so ruleset 3 never runs, and workflows
@@ -885,5 +892,5 @@ project (§6.1):
       reach day 31: `factory brief <key>` answers `text-expired` and `factory status <key>` still
       lists its events.
 - [ ] One `.factory/` pull request carried an `explain --diff` (§6.3).
-- [ ] Telemetry spikes 2 to 5 are recorded in `spikes/s4/RESULTS.md` (§10).
+- [ ] Telemetry spikes 2 to 5, and the key-scope check (review m5), are recorded in `spikes/s4/RESULTS.md` (§10).
 - [ ] The H5 clock's start date is written down.

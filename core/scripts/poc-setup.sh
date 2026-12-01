@@ -56,7 +56,9 @@
 # (Authorization=Basic … and x-langfuse-ingestion-version=4, in OTEL_EXPORTER_OTLP_HEADERS form),
 # both 0600 on this machine, never in the VM, service.yaml or a log. It first checks them with the
 # exporter's own code and posts one empty OTLP request (no span); a refused key saves nothing.
-# scripts/poc.sh gives them to the service alone. Without a terminal it needs ASF_LANGFUSE_KEY_FILE
+# scripts/poc.sh gives them to the service alone: the endpoint as OTEL_EXPORTER_OTLP_ENDPOINT, the
+# headers file by its path (ASF_OTLP_HEADERS_FILE), so the key is in no process environment (review
+# m4). Without a terminal it needs ASF_LANGFUSE_KEY_FILE
 # (a file: the public key on line 1, the secret key on line 2) and optionally ASF_LANGFUSE_HOST (an
 # https URL, or a loopback http URL for a test endpoint); otherwise it is skipped and export stays
 # as it is. --no-telemetry skips it (by default it runs); --redo telemetry asks again, and

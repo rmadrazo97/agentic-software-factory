@@ -1,7 +1,11 @@
+import { execFile } from 'node:child_process';
 import { generateKeyPairSync } from 'node:crypto';
+import { existsSync } from 'node:fs';
 import { chmod, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { promisify } from 'node:util';
 import { noopTelemetry } from '@asf/seams';
 import { OtlpCollector } from '@asf/seams/fakes';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -14,6 +18,8 @@ import {
   MODULE_EXPORTS,
   type ModuleImporter,
   ModuleWiringError,
+  OTLP_HEADERS_FILE_VAR,
+  otlpEnvWithHeadersFile,
   SEAT_ROUTE,
   TelemetryConfigError,
   telemetryFromEnv,
@@ -88,6 +94,65 @@ describe('createAdapters', () => {
 });
 
 // The exporter reads `config.telemetry` when it is built (the other parts read the context later).
+describe('the headers file (v0.4 review m4): the ingest key is in no process environment', () => {
+  const KEY = 'sk-lf-canary-file-0123456789';
+  const HEADERS = `Authorization=Basic%20${KEY},x-langfuse-ingestion-version=4`;
+  const headersFile = async (mode: number, content = `${HEADERS}\n`) => {
+    const p = join(dir, `otlp-headers-${mode.toString(8)}-${Math.random().toString(36).slice(2)}`);
+    await writeFile(p, content);
+    await chmod(p, mode);
+    return p;
+  };
+
+  it('reads the first line of a 0600 file into the headers, in a copy; the variable naming it is dropped', async () => {
+    const path = await headersFile(0o600);
+    const env = { OTEL_EXPORTER_OTLP_ENDPOINT: 'https://otlp.example.com', [OTLP_HEADERS_FILE_VAR]: path };
+    const out = await otlpEnvWithHeadersFile(env);
+    expect(out.OTEL_EXPORTER_OTLP_HEADERS).toBe(HEADERS);
+    expect(out).not.toHaveProperty(OTLP_HEADERS_FILE_VAR);
+    expect(env).not.toHaveProperty('OTEL_EXPORTER_OTLP_HEADERS');
+    const w = telemetryFromEnv(out, { environment: 'local' });
+    expect(w.settings.enabled).toBe(true);
+    // Without the file variable the standard one still works (other launchers).
+    expect((await otlpEnvWithHeadersFile({ OTEL_EXPORTER_OTLP_HEADERS: HEADERS })).OTEL_EXPORTER_OTLP_HEADERS).toBe(
+      HEADERS,
+    );
+  });
+
+  it('refuses a file readable by others, an empty file, a missing one, or both ways at once, never quoting the key', async () => {
+    const cases: Record<string, string | undefined>[] = [
+      { [OTLP_HEADERS_FILE_VAR]: await headersFile(0o644) },
+      { [OTLP_HEADERS_FILE_VAR]: await headersFile(0o600, '') },
+      { [OTLP_HEADERS_FILE_VAR]: join(dir, 'no-such-headers') },
+      { [OTLP_HEADERS_FILE_VAR]: await headersFile(0o600), OTEL_EXPORTER_OTLP_HEADERS: HEADERS },
+    ];
+    for (const env of cases) {
+      const err = await otlpEnvWithHeadersFile(env).catch((e: unknown) => e);
+      expect(err).toBeInstanceOf(TelemetryConfigError);
+      expect(String((err as Error).message)).not.toContain(KEY);
+    }
+  });
+
+  const POC_SH = fileURLToPath(new URL('../../../scripts/poc.sh', import.meta.url));
+  it.skipIf(!existsSync('/proc/self/environ'))(
+    "poc.sh's launch: the process it becomes has the file's path in its environment, not the key",
+    async () => {
+      const path = await headersFile(0o600);
+      const endpoint = await headersFile(0o600, 'https://otlp.example.com/api/public/otel\n');
+      // The service stand-in prints its own start environment, as /proc keeps it.
+      const script = [
+        `source ${JSON.stringify(POC_SH)}`,
+        'exec env -i PATH="$PATH" /bin/bash -c "$ASF_OTLP_EXEC" asf-service "$1" "$2" /bin/sh -c \'tr "\\0" "\\n" </proc/self/environ\'',
+      ].join('\n');
+      const { stdout } = await promisify(execFile)('bash', ['-c', script, 'x', endpoint, path]);
+      expect(stdout).toContain(`${OTLP_HEADERS_FILE_VAR}=${path}`);
+      expect(stdout).toContain('OTEL_EXPORTER_OTLP_ENDPOINT=https://otlp.example.com/api/public/otel');
+      expect(stdout).not.toContain(KEY);
+      expect(stdout).not.toContain('OTEL_EXPORTER_OTLP_HEADERS');
+    },
+  );
+});
+
 describe('telemetryFromEnv (v0.4 §3.1 steps 7 to 9, invariant 33)', () => {
   const KEY = 'sk-lf-canary-secret-0123456789';
   const headers = `Authorization=Basic%20${KEY},x-langfuse-ingestion-version=4`;

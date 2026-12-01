@@ -61,7 +61,7 @@ export async function runSlackDoor(d: RunDeps): Promise<RunningDoor> {
   await notifier.start();
   const weekly = createWeeklyDigest({
     api,
-    post: door.post,
+    post: door.postOnce,
     logger: d.logger,
     ...(d.now ? { now: d.now } : {}),
     ...(d.weeklyMs ? { intervalMs: d.weeklyMs } : {}),

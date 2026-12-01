@@ -317,7 +317,11 @@ const PER_ENTRY = {
       row('door.auth', { door: 'mcp', outcome: 'bad-token' }, { run: null, key: null, decision: 'refused', id: 1 }),
       row('door.auth', { door: 'mcp', outcome: 'ok' }, { run: null, key: null, id: 2 }),
       // Review M1: a coalesced row carries how many refusals it stands for.
-      row('door.auth', { door: 'mcp', outcome: 'no-token', count: 4096 }, { run: null, key: null, decision: 'refused', id: 3 }),
+      row(
+        'door.auth',
+        { door: 'mcp', outcome: 'no-token', count: 4096 },
+        { run: null, key: null, decision: 'refused', id: 3 },
+      ),
     ]);
     expect(calls).toEqual([
       {
@@ -553,10 +557,16 @@ describe('the tick: cursor and failures', () => {
     await s.exporter.tick();
     expect(s.store.cursor).toBe(500);
     expect(s.store.appended.map((e) => e.data)).toEqual([{ rows: 1, status: 400 }]);
-    expect(accepted.sort((a, b) => a - b)).toEqual(Array.from({ length: 500 }, (_, i) => i + 1).filter((i) => i !== BAD));
+    expect(accepted.sort((a, b) => a - b)).toEqual(
+      Array.from({ length: 500 }, (_, i) => i + 1).filter((i) => i !== BAD),
+    );
     expect(s.logged.filter((l) => l.event === 'export.split').length).toBeGreaterThan(0);
     // The next tick is back to full batches.
-    s.store.rows.push(...Array.from({ length: 10 }, (_, i) => row('run.created', { trigger: 'request', briefId: ITEM }, { id: 501 + i })));
+    s.store.rows.push(
+      ...Array.from({ length: 10 }, (_, i) =>
+        row('run.created', { trigger: 'request', briefId: ITEM }, { id: 501 + i }),
+      ),
+    );
     const before = s.telemetry.flushes;
     await s.exporter.tick();
     expect(s.telemetry.flushes - before).toBe(1);

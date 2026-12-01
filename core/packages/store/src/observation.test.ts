@@ -398,7 +398,12 @@ describe.skipIf(!baseUrl)('observation queries', () => {
         actor: 'service',
       });
       const live = await queuedRun(s);
-      await s.moveRun(live.run.id, { from: 'queued', to: 'running', actor: 'service', item: { from: 'queued', to: 'running' } });
+      await s.moveRun(live.run.id, {
+        from: 'queued',
+        to: 'running',
+        actor: 'service',
+        item: { from: 'queued', to: 'running' },
+      });
       const liveBrief = await s.getAcceptedBrief(live.item.id);
       // Review m3: a run still queued does not hold its brief (it may wait without bound).
       const waiting = await queuedRun(s);

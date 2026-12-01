@@ -5,7 +5,7 @@ import { type AcceptHandover, type ApiClient, ApiError, mask, type SlackPin } fr
 import { type Command, parseCommand } from './commands.js';
 import { checkIdentity, type DropReason, type IgnoreReason, SeenEvents } from './identity.js';
 import { type DoorLogger, errorName } from './log.js';
-import type { InboundMessage, SlackPort } from './port.js';
+import type { InboundMessage, PostOnceResult, SlackPort } from './port.js';
 import * as t from './templates.js';
 
 /**
@@ -57,6 +57,8 @@ export interface Door {
   handle(m: InboundMessage): Promise<Outcome>;
   /** Masks the whole text once more and posts it to the owner's DM. Never throws. */
   post(text: string): Promise<boolean>;
+  /** Review m6: one masked post with no retry anywhere, for the weekly digest (`SlackPort.postToDmOnce`). */
+  postOnce(text: string): Promise<PostOnceResult>;
   counters(): DoorCounters;
   stop(): Promise<void>;
 }
@@ -91,6 +93,15 @@ export async function startDoor(o: DoorOptions): Promise<Door> {
     } catch (e) {
       o.logger.warn(`post to the DM failed (${errorName(e)})`);
       return false;
+    }
+  }
+
+  async function postOnce(text: string): Promise<PostOnceResult> {
+    try {
+      return await o.port.postToDmOnce(mask(text));
+    } catch (e) {
+      o.logger.warn(`post to the DM failed (${errorName(e)})`);
+      return 'unknown';
     }
   }
 
@@ -242,6 +253,7 @@ export async function startDoor(o: DoorOptions): Promise<Door> {
     },
     handle,
     post,
+    postOnce,
     counters: () => ({ ...counts }),
     stop: () => o.port.stop(),
   };

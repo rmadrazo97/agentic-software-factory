@@ -1,6 +1,6 @@
 {
   "updated": "2026-12-01",
-  "current_rung": "v0.4",
+  "current_rung": "v0.5",
   "rungs": [
     {
       "id": "v0.1",
@@ -23,12 +23,13 @@
     {
       "id": "v0.4",
       "name": "Observation",
-      "status": "building"
+      "status": "done",
+      "note": "Built and tested (3431 tests incl. merged v0.5 packages); owner manual run and spike S4 pending"
     },
     {
       "id": "v0.5",
       "name": "Gates",
-      "status": "planned"
+      "status": "building"
     },
     {
       "id": "v0.6",
@@ -53,88 +54,86 @@
   ],
   "work_packages": [
     {
-      "id": "V4-0",
+      "id": "V5-0",
       "name": "Contracts",
       "wave": "A",
-      "status": "done"
-    },
-    {
-      "id": "V4-1",
-      "name": "Store",
-      "wave": "B",
-      "status": "done",
-      "tests": 214
-    },
-    {
-      "id": "V4-2",
-      "name": "OTLP adapter",
-      "wave": "B",
-      "status": "done",
-      "tests": 91
-    },
-    {
-      "id": "V4-3",
-      "name": "Explain",
-      "wave": "B",
-      "status": "done",
-      "tests": 415
-    },
-    {
-      "id": "V4-4",
-      "name": "CLI",
-      "wave": "B",
-      "status": "done",
-      "tests": 148
-    },
-    {
-      "id": "V4-5",
-      "name": "MCP and Slack",
-      "wave": "B",
-      "status": "done",
-      "tests": 259
-    },
-    {
-      "id": "V4-6",
-      "name": "Export",
-      "wave": "B",
-      "status": "done",
-      "tests": 48
-    },
-    {
-      "id": "V4-7",
-      "name": "Digest",
-      "wave": "B",
-      "status": "done",
-      "tests": 23
-    },
-    {
-      "id": "V4-8",
-      "name": "Retention",
-      "wave": "B",
-      "status": "done",
-      "tests": 8
-    },
-    {
-      "id": "V4-9",
-      "name": "Wiring and e2e",
-      "wave": "C",
-      "status": "done"
-    },
-    {
-      "id": "V4-10",
-      "name": "Setup",
-      "wave": "C",
-      "status": "done"
-    },
-    {
-      "id": "R4",
-      "name": "Code review and fixes",
-      "wave": "D",
       "status": "in-progress"
     },
     {
-      "id": "M4",
-      "name": "Owner's manual run (real Langfuse)",
+      "id": "V5-1",
+      "name": "Store",
+      "wave": "B",
+      "status": "todo"
+    },
+    {
+      "id": "V5-2",
+      "name": "Spec",
+      "wave": "B",
+      "status": "todo"
+    },
+    {
+      "id": "V5-3",
+      "name": "MCP and harness",
+      "wave": "B",
+      "status": "todo"
+    },
+    {
+      "id": "V5-4",
+      "name": "Forge",
+      "wave": "B",
+      "status": "todo"
+    },
+    {
+      "id": "V5-5",
+      "name": "CLI and Slack",
+      "wave": "B",
+      "status": "todo"
+    },
+    {
+      "id": "V5-6",
+      "name": "Raise",
+      "wave": "B",
+      "status": "todo"
+    },
+    {
+      "id": "V5-7",
+      "name": "Gates and review",
+      "wave": "B",
+      "status": "todo"
+    },
+    {
+      "id": "V5-8",
+      "name": "Intake and onboard",
+      "wave": "B",
+      "status": "todo"
+    },
+    {
+      "id": "V5-9",
+      "name": "Digest",
+      "wave": "B",
+      "status": "todo"
+    },
+    {
+      "id": "V5-10",
+      "name": "Pack",
+      "wave": "B",
+      "status": "todo"
+    },
+    {
+      "id": "V5-11",
+      "name": "Wiring, e2e, runbook",
+      "wave": "C",
+      "status": "todo"
+    },
+    {
+      "id": "R5",
+      "name": "Code review and fixes",
+      "wave": "D",
+      "status": "todo"
+    },
+    {
+      "id": "M5",
+      "name": "Owner's manual run",
       "wave": "E",
       "status": "owner"
     }
@@ -521,6 +520,94 @@
       {
         "id": "M3",
         "name": "Owner's manual run",
+        "wave": "E",
+        "status": "owner"
+      }
+    ],
+    "v0.4": [
+      {
+        "id": "V4-0",
+        "name": "Contracts",
+        "wave": "A",
+        "status": "done"
+      },
+      {
+        "id": "V4-1",
+        "name": "Store",
+        "wave": "B",
+        "status": "done",
+        "tests": 214
+      },
+      {
+        "id": "V4-2",
+        "name": "OTLP adapter",
+        "wave": "B",
+        "status": "done",
+        "tests": 91
+      },
+      {
+        "id": "V4-3",
+        "name": "Explain",
+        "wave": "B",
+        "status": "done",
+        "tests": 415
+      },
+      {
+        "id": "V4-4",
+        "name": "CLI",
+        "wave": "B",
+        "status": "done",
+        "tests": 148
+      },
+      {
+        "id": "V4-5",
+        "name": "MCP and Slack",
+        "wave": "B",
+        "status": "done",
+        "tests": 259
+      },
+      {
+        "id": "V4-6",
+        "name": "Export",
+        "wave": "B",
+        "status": "done",
+        "tests": 48
+      },
+      {
+        "id": "V4-7",
+        "name": "Digest",
+        "wave": "B",
+        "status": "done",
+        "tests": 23
+      },
+      {
+        "id": "V4-8",
+        "name": "Retention",
+        "wave": "B",
+        "status": "done",
+        "tests": 8
+      },
+      {
+        "id": "V4-9",
+        "name": "Wiring and e2e",
+        "wave": "C",
+        "status": "done"
+      },
+      {
+        "id": "V4-10",
+        "name": "Setup",
+        "wave": "C",
+        "status": "done"
+      },
+      {
+        "id": "R4",
+        "name": "Code review and fixes",
+        "wave": "D",
+        "status": "done"
+      },
+      {
+        "id": "M4",
+        "name": "Owner's manual run (real Langfuse)",
         "wave": "E",
         "status": "owner"
       }

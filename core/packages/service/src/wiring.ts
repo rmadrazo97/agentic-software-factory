@@ -112,6 +112,42 @@ export function telemetryFromEnv(
   }
 }
 
+/**
+ * Review m4: the variable naming the 0600 file that holds the `OTEL_EXPORTER_OTLP_HEADERS` value.
+ * `scripts/poc.sh` passes this path, never the value: a variable deleted after start-up stays in
+ * the kernel's copy of the start environment (`/proc/<pid>/environ`), readable by any process of
+ * the same user. Other launchers may still set the standard variable; setting both is refused.
+ */
+export const OTLP_HEADERS_FILE_VAR = 'ASF_OTLP_HEADERS_FILE';
+
+/**
+ * The `OTEL_*` variables as `telemetryFromEnv` reads them: a copy of `env` whose headers come from
+ * `ASF_OTLP_HEADERS_FILE` when it is set (the file's first line; it must be a 0600 file of this
+ * user, as every key file the service reads). Never logs or returns the value in an error.
+ */
+export async function otlpEnvWithHeadersFile(
+  env: Readonly<Record<string, string | undefined>>,
+): Promise<Record<string, string | undefined>> {
+  const path = env[OTLP_HEADERS_FILE_VAR];
+  const out: Record<string, string | undefined> = { ...env };
+  delete out[OTLP_HEADERS_FILE_VAR];
+  if (path === undefined || path === '') return out;
+  if (env.OTEL_EXPORTER_OTLP_HEADERS !== undefined) {
+    throw new TelemetryConfigError(`set ${OTLP_HEADERS_FILE_VAR} or OTEL_EXPORTER_OTLP_HEADERS, not both`);
+  }
+  let text: string;
+  try {
+    text = (await readPrivateFile(path)).toString('utf8');
+  } catch (e) {
+    // The config error names the path and the fault (mode, owner, missing), never the content.
+    throw new TelemetryConfigError(`${OTLP_HEADERS_FILE_VAR}: ${e instanceof Error ? e.message : 'unreadable'}`);
+  }
+  const line = text.split('\n')[0]?.replace(/\r$/, '') ?? '';
+  if (line === '') throw new TelemetryConfigError(`${OTLP_HEADERS_FILE_VAR}: the file is empty`);
+  out.OTEL_EXPORTER_OTLP_HEADERS = line;
+  return out;
+}
+
 /** The real adapters for `startService`. Reads the App key from its 0600 file; makes no network call. */
 export async function createAdapters(config: ServiceConfig, opts: WiringOptions = {}): Promise<ServiceAdapters> {
   const privateKey = (await readPrivateFile(config.githubApp.privateKeyPath)).toString('utf8');

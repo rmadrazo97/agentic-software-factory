@@ -727,7 +727,8 @@ describe('digest below the block', () => {
 
   it('review M1: a refusal flood past the row limit neither breaks the digest nor is read as rows', async () => {
     const log = new Log();
-    for (let k = 0; k < DIGEST_ROW_LIMIT + 10; k += 1) log.add('door.auth', t(1), { door: 'mcp', outcome: 'bad-origin' });
+    for (let k = 0; k < DIGEST_ROW_LIMIT + 10; k += 1)
+      log.add('door.auth', t(1), { door: 'mcp', outcome: 'bad-origin' });
     log.add('door.auth', t(2), { door: 'mcp', outcome: 'no-token', count: 70_000 }); // one coalesced row
     log.add('brief.refused', t(2), { check: 'expired' });
     const { digests, reads } = makeCtx({ log });
