@@ -1,5 +1,5 @@
 {
-  "updated": "2026-12-01 18:50 UTC",
+  "updated": "2026-12-01 22:25 UTC",
   "current_rung": "v1.x",
   "rungs": [
     {
@@ -57,15 +57,15 @@
   "work_packages": [
     {
       "id": "S-0",
-      "name": "Security contracts (agentic defence)",
+      "name": "Security port (TRG/SEC) + contracts",
       "wave": "S",
-      "status": "todo"
+      "status": "done"
     },
     {
       "id": "S-B",
       "name": "Security build: port TRG/SEC, fast lane, dependency watch (OSV-Scanner), alert intake, log watch",
       "wave": "S",
-      "status": "todo"
+      "status": "in-progress"
     },
     {
       "id": "S-C",
@@ -970,12 +970,17 @@
   "ring0_release": "ffcd558 (v0.5)",
   "now": [
     {
-      "what": "Push v0.8 to main and confirm GitHub CI",
-      "detail": "First CI run with the CI fixes."
+      "what": "Agentic defence wave B (5 agents)",
+      "detail": "Alert trigger intake; security pack (log triage); fast lane with exact-version cooldown exception and lockfile check; daily dependency watch with OSV-Scanner; log-watch setup kit and a local security guide."
+    },
+    {
+      "what": "GitHub CI",
+      "detail": "v0.8 on main: 3 of 4 checks green; last two test failures fixed (seat-port race, real-tool test). Re-check running."
     }
   ],
   "next": [
-    "Build agentic defence (decision 74) in the security plan's order",
+    "Security wiring + e2e, review, fix, push to main",
+    "Local mode for the latest version (decision pending: your Mac can only run v0.5 today)",
     "v1.x: rebase remaining modules, review, push to main",
     "Morning report"
   ],
