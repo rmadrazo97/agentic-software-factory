@@ -3,7 +3,15 @@
 // the config file itself, must be 0600 (or narrower) and a regular file.
 import { homedir } from 'node:os';
 import { isAbsolute, join, normalize } from 'node:path';
-import { DEFAULT_PORTS, LOCAL_FILES, PrivateFileError, RepoSchema, readPrivateFileChecked } from '@asf/api';
+import {
+  DEFAULT_PORTS,
+  LOCAL_FILES,
+  LOOPBACK_HOST,
+  MCP_AUTH_MODES,
+  PrivateFileError,
+  RepoSchema,
+  readPrivateFileChecked,
+} from '@asf/api';
 import { parse as parseYaml } from 'yaml';
 import { z } from 'zod';
 import type { ServiceConfig } from './context.js';
@@ -55,6 +63,24 @@ export function checkPostgresUrl(raw: string): string | null {
   const socketHost = url.searchParams.get('host');
   if (socketHost !== null) return isAbsolute(socketHost) ? null : 'host parameter must be a socket folder';
   return ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname) ? null : 'host must be local';
+}
+
+/**
+ * v0.3 §3.6: the MCP door's authorization server. `https`, or loopback `http` (the fake IdP in
+ * tests), with no credentials, query or fragment; the MCP door refuses anything else at start.
+ */
+export function checkOAuthIssuer(raw: string): string | null {
+  let url: URL;
+  try {
+    url = new URL(raw);
+  } catch {
+    return 'not a URL';
+  }
+  if (url.username !== '' || url.password !== '') return 'holds credentials';
+  if (url.search !== '' || url.hash !== '') return 'has a query or fragment';
+  if (url.protocol === 'https:') return null;
+  if (url.protocol === 'http:' && url.hostname === LOOPBACK_HOST) return null;
+  return 'must be https (or http on 127.0.0.1)';
 }
 
 export const ServiceConfigSchema = z
@@ -126,6 +152,29 @@ export const ServiceConfigSchema = z
     // Review M3: how often the session lane reads the forge. At least 30 s, so a misconfiguration
     // cannot bring back a poll on every 2-second loop iteration (the App gets 5,000 requests an hour).
     sessionPollSeconds: z.number().int().min(30).max(3600).default(60),
+    // v0.3 §3.6 (written by setup's "MCP door sign-in" step, absent with `--no-oauth`): the door's
+    // authorization server and the identity client a person's agent signs in with.
+    oauth: z
+      .object({
+        issuer: z
+          .string()
+          .max(2048)
+          .superRefine((u, c) => {
+            const why = checkOAuthIssuer(u);
+            if (why) c.addIssue({ code: 'custom', message: why });
+          }),
+        clientId: z.string().regex(/^[A-Za-z0-9._-]{1,64}$/),
+        mode: z.enum(MCP_AUTH_MODES).optional(),
+      })
+      .strict()
+      .optional(),
+    // v0.3 §3.5: the pack cache (files keyed by content hash; rebuilt from the forge).
+    packCacheDir: absPath.optional(),
+    // Spike S3 (plan-v0.3 §12): each answer overridable; absent keeps the safer default.
+    spikeS3: z
+      .object({ settingsMayLoadMidRun: z.boolean().optional(), mcpAuthMode: z.enum(MCP_AUTH_MODES).optional() })
+      .strict()
+      .optional(),
   })
   .strict()
   .superRefine((c, ctx) => {
@@ -139,6 +188,11 @@ export const ServiceConfigSchema = z
     // Review M1: the factory App's user tokens carry its write permissions.
     if (c.identityApp && c.identityApp.clientId === c.githubApp.clientId) {
       ctx.addIssue({ code: 'custom', path: ['identityApp'], message: 'must not be the factory App' });
+    }
+    // v0.3 (request V3-16): an agent holds the door's bearer; a factory-App user token could
+    // approve and merge, so the door's client is never the factory App.
+    if (c.oauth && c.oauth.clientId === c.githubApp.clientId) {
+      ctx.addIssue({ code: 'custom', path: ['oauth', 'clientId'], message: 'must not be the factory App' });
     }
     if (c.slackApiTokenPath !== undefined && c.slackApiTokenPath === c.apiTokenPath) {
       ctx.addIssue({ code: 'custom', path: ['slackApiTokenPath'], message: 'must differ from apiTokenPath' });

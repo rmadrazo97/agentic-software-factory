@@ -6,11 +6,17 @@
 //   - have a body that parses with the action's input schema.
 // Handlers come from the module named in `ACTION_OWNERS`; the output is validated with the
 // action's output schema before it is sent. Errors carry fixed text and codes only.
+// v0.3 (§5 `ActionInvoker`): the same handlers, called in-process by the MCP door, through
+// `invoker`: the door check first (`assertDoorHolds`: `accept` and `takeover` only from `cli`),
+// then the same input and output schemas.
 import { createHash, timingSafeEqual } from 'node:crypto';
 import type { AddressInfo } from 'node:net';
 import {
   ACTIONS,
+  type ActionInput,
+  type ActionInvoker,
   type ActionName,
+  type ActionOutput,
   API_ERROR_STATUS,
   ApiError,
   type ApiErrorBody,
@@ -19,9 +25,11 @@ import {
   doorHolds,
   HTTP_ACTION_NAMES,
   type HttpActionName,
+  type InvokeCaller,
   LOOPBACK_HOST,
   mask,
   ownerActor,
+  assertDoorHolds,
   StoreConflictError,
 } from '@asf/api';
 import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest } from 'fastify';
@@ -60,6 +68,12 @@ export interface HttpApi {
   close(): Promise<void>;
   /** For tests: the Fastify instance (`inject`). */
   readonly server: FastifyInstance;
+  /**
+   * v0.3: the catalogue's handlers called in-process as a door (the MCP door's tools). Refuses an
+   * action the door does not hold before anything else (`forbidden`, rule `door`): `accept` from
+   * `mcp` or `slack` reaches no handler (§3.8). Throws `ApiError` to refuse.
+   */
+  readonly invoker: ActionInvoker;
 }
 
 export class HttpSetupError extends Error {
@@ -189,8 +203,71 @@ export function createHttpApi(o: HttpApiOptions): HttpApi {
     });
   }
 
+  async function invoke<N extends ActionName>(
+    name: N,
+    raw: ActionInput<N>,
+    who: InvokeCaller,
+  ): Promise<ActionOutput<N>> {
+    // The door check first, so a refused `accept` reads nothing (invariant 13 extended).
+    try {
+      assertDoorHolds(who.door, name);
+    } catch (e) {
+      o.log.warn('invoke.door_refused', { action: name, door: who.door });
+      if (HTTP_ACTION_NAMES.includes(name as HttpActionName)) {
+        await o.onDoorRefused?.(name as HttpActionName, who.door).catch(() => o.log.error('http.door_refused_log_failed'));
+      }
+      throw e;
+    }
+    if (!HTTP_ACTION_NAMES.includes(name as HttpActionName)) {
+      throw new ApiError('not-found', 'no such action', 'local-only');
+    }
+    const handler = handlers.get(name as HttpActionName);
+    if (!handler) throw new ApiError('unavailable', 'action not available', 'no-handler');
+    const def = ACTIONS[name];
+    const input = def.input.safeParse(raw ?? {});
+    if (!input.success) {
+      const fields = [...new Set(input.error.issues.map((i) => i.path.join('.') || '(body)'))].slice(0, 10);
+      throw new ApiError('invalid-input', `invalid input: ${fields.join(', ')}`, 'schema');
+    }
+    const caller: Caller = {
+      door: who.door,
+      owner: { ...o.owner },
+      actor: ownerActor(o.owner.id, who.door),
+      ...(who.sessionUserId !== undefined ? { sessionUserId: who.sessionUserId } : {}),
+    };
+    let out: unknown;
+    try {
+      out = await handler(input.data as never, caller);
+    } catch (e) {
+      if (e instanceof ApiError) {
+        o.log.info('invoke.refused', { action: name, door: who.door, code: e.code, rule: e.rule ?? null });
+        throw e;
+      }
+      if (e instanceof StoreConflictError) {
+        o.log.info('invoke.conflict', { action: name, door: who.door, code: e.code });
+        throw e.code === 'not-found'
+          ? new ApiError('not-found', 'not found')
+          : new ApiError('conflict', 'state changed; try again', e.code);
+      }
+      o.log.error('invoke.handler_failed', {
+        action: name,
+        door: who.door,
+        error: e instanceof Error ? e.name : 'unknown',
+      });
+      throw new ApiError('internal', 'internal error');
+    }
+    const checked = def.output.safeParse(out);
+    if (!checked.success) {
+      o.log.error('invoke.bad_output', { action: name });
+      throw new ApiError('internal', 'internal error', 'bad-output');
+    }
+    o.log.info('invoke.ok', { action: name, door: who.door });
+    return checked.data as ActionOutput<N>;
+  }
+
   return {
     server: app,
+    invoker: { call: invoke },
     forModule(module: ModuleName): Http {
       return {
         handle<N extends HttpActionName>(name: N, handler: ActionHandler<N>): void {
