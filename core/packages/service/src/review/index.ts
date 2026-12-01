@@ -2,6 +2,7 @@ export { cutUtf8, readDiff } from './diff.js';
 export { type FixRequest, startFix } from './fix.js';
 export { checksAllowMerge, finishMerged, type MergeRequest, mergeTitle, tryMerge } from './merge.js';
 export { createReviewModule } from './module.js';
+export { appOfRepo, createReviewer, type ReviewHeadInput } from './reviewer.js';
 export { newPollerMemory, type PollerMemory, type PollerOptions, pollReviews } from './poller.js';
 export { inline, type ReviewFacts, renderReviewComment } from './render.js';
 export {
@@ -19,4 +20,14 @@ export {
   verifyStatus,
 } from './rules.js';
 export { budgetLeftMs, publishReason } from './steps.js';
-export { decideTier, startVerify, type VerifyRequest } from './verify.js';
+export {
+  decideTier,
+  type HeadReview,
+  NOT_REVIEWED,
+  type PostedReview,
+  parseReview,
+  postReview,
+  runVerifyStep,
+  startVerify,
+  type VerifyRequest,
+} from './verify.js';

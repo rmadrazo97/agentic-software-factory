@@ -33,6 +33,24 @@ export class StepInputs implements StepInputSource {
     // The row is the authority: an ended (or killed) step serves nothing, even if memory lags.
     const step = await this.store().findRunningStepByTokenHash(tokenHash);
     if (!step || step.kind !== input.kind) return null;
+    if (step.runId === null) return this.sessionVerifyInput(step, input);
+    return input;
+  }
+
+  /**
+   * v0.2 §3.3: a run-less `verify` step (a session review). Served only while its row says what
+   * the input says: a verify step on the head in `commit_sha`, for this item, whose accepted brief
+   * still exists. The reviewer built the input from that brief and the head's merge base.
+   */
+  private async sessionVerifyInput(
+    step: { workItemId: string; kind: string; commitSha: string | null },
+    input: RunStepInput,
+  ): Promise<RunStepInput | null> {
+    if (input.kind !== 'verify' || step.commitSha === null || step.commitSha !== input.headSha) return null;
+    const store = this.store();
+    const item = await store.getWorkItem(step.workItemId);
+    if (!item || item.key !== input.key) return null;
+    if (!(await store.getAcceptedBrief(item.id))) return null;
     return input;
   }
 

@@ -126,12 +126,26 @@ describe('session rows', () => {
   });
 
   it('checks red and base conflict are flags; an unknown mergeable is not a conflict', () => {
-    expect(sessionStates({ ...pr, mergeable: false }, [], [{ status: 'failure' }, { status: 'success' }])).toEqual([
-      'in_review',
-      'checks_red',
-      'base_conflict',
-    ]);
-    expect(sessionStates({ ...pr, mergeable: null }, [], [{ status: 'pending' }])).toEqual(['in_review']);
+    expect(
+      sessionStates(
+        { ...pr, mergeable: false },
+        [],
+        [
+          { name: 'ci', status: 'failure' },
+          { name: 'lint', status: 'success' },
+        ],
+      ),
+    ).toEqual(['in_review', 'checks_red', 'base_conflict']);
+    expect(sessionStates({ ...pr, mergeable: null }, [], [{ name: 'ci', status: 'pending' }])).toEqual(['in_review']);
+  });
+
+  it("the service's own factory/* statuses are not checks (v0.2 §3.2 step 4)", () => {
+    const own = [
+      { name: 'factory/verify', status: 'failure' as const },
+      { name: 'factory/review-slot', status: 'pending' as const },
+    ];
+    expect(sessionStates(pr, [], own)).toEqual(['in_review']);
+    expect(sessionStates(pr, [], [...own, { name: 'ci', status: 'failure' }])).toEqual(['in_review', 'checks_red']);
   });
 
   it('overlap lists each shared path with the other PR numbers', () => {
