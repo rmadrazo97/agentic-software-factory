@@ -71,7 +71,7 @@ d('auto-merge report call points (V5-7)', () => {
       ownerActedMsAgo === null
         ? []
         : [{ person: 'p-owner', kind: 'merge', at: new Date(harness.clock.now().getTime() - ownerActedMsAgo) }];
-    db.store.forgeIdOf = async (p) => (p === 'p-owner' ? harness.forge.owner.id : null);
+    db.store.forgeIdOf = async (p) => (p === 'p-owner' ? harness.forge.owner.id : realForgeIdOf.call(db.store, p));
     db.store.getWorkItem = async (id) => {
       const item = await realGetItem.call(db.store, id);
       return item && gatedItems.has(id) ? { ...item, gated: true, trackerId: '41' } : item;
