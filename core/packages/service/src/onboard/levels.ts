@@ -42,6 +42,12 @@ export interface RepoFacts {
   codeowners: boolean | null;
   ciCredentialCheck: boolean | null;
   requiredContractCheck: boolean | null;
+  /**
+   * v0.8 3.7 (request ahead-v08-kit 5): the repo runs a licence check of its own (a workflow or a
+   * required check). No level depends on it: false makes onboarding propose the kit's
+   * `licence-check` for `mergeTiers.*.require`. Absent or null: could not tell.
+   */
+  licenceCheck?: boolean | null;
 }
 
 export interface LevelInput {

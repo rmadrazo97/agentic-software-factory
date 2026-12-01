@@ -233,6 +233,10 @@ describe('ControlPublisher, v0.8', () => {
     expect(policy).toContain('shop: { triggers: [request, ci-failure, dependency-update, security-update] }');
     for (const t of ['backlog', 'schedule', 'alert']) expect(policy).not.toContain(t);
     expect(forge.prText(control, pr.number).body).toContain('failed: required-contract-check');
+    // No licence check of the repo's own: the kit's is proposed (request ahead-v08-kit 5).
+    expect(forge.prText(control, pr.number).body).toContain(
+      '- Licence check: none found; proposed: commit the kit’s `licence-check` workflow',
+    );
   });
 
   it('level 4 with a required e2e check; the Policy still lists no auto-merge app', async () => {

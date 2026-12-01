@@ -91,6 +91,9 @@ describe('EXPORT_MAP (plan 3.1 steps 1, 4, 5)', () => {
         'proxy.lost',
         // v0.7 §5: an issued key lease is an event span (class and host).
         'credential.issued',
+        // v0.8 (V8-11): a host session and a stale patch are event spans on the day's trace.
+        'operator.access',
+        'patch.stale',
         'request.refused',
         'run.created',
         'run.start_refused',
@@ -110,6 +113,8 @@ describe('EXPORT_MAP (plan 3.1 steps 1, 4, 5)', () => {
         'egress.denied',
         'tamper.signal',
         'credential.issued',
+        'operator.access',
+        'patch.stale',
       ]),
     );
   });

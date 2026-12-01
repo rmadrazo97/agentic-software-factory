@@ -86,7 +86,9 @@
       "id": "V8-4",
       "name": "Items and events",
       "wave": "B",
-      "status": "in-progress"
+      "status": "done",
+      "tests": 64,
+      "note": "event items wait triaged until request \u00a71 (api+store) lands in wave C"
     },
     {
       "id": "V8-5",

@@ -291,6 +291,8 @@ export function createControlPublisher(deps: ControlPublisherDeps): ControlPubli
 
 interface V08Facts {
   assessment: Extract<Assessment, { ok: true }>;
+  /** The repo's own licence check (3.7): false proposes the kit's `licence-check`; null: could not tell. */
+  licenceCheck: boolean | null;
   history: HistoryAggregates | null;
   scan: Extract<HistoryScan, { ok: true }> & { state: 'clean' | 'acknowledged' };
 }
@@ -360,7 +362,7 @@ async function v08Facts(
   });
   if (!assessment.ok) throw refuse('no-level', runId);
   deps.log?.info('onboard.level_assessed', { runId, level: assessment.level, failed: assessment.failed.length });
-  return { assessment, history, scan: { ...scan, state } };
+  return { assessment, licenceCheck: facts.licenceCheck ?? null, history, scan: { ...scan, state } };
 }
 
 /** The new repo, read back from the item's request text (the canonical URL `onboard` stored). */
@@ -490,9 +492,15 @@ function commitMessage(key: string, runId: string, app: string): string {
 }
 
 /** The v0.8 lines of the body: fixed text around codes and numbers. */
-function v08Lines(v: Pick<V08Facts, 'assessment' | 'history' | 'scan'>): string[] {
+function v08Lines(v: Pick<V08Facts, 'assessment' | 'history' | 'scan'> & Partial<Pick<V08Facts, 'licenceCheck'>>): string[] {
   const failed = v.assessment.failed;
   const h = v.history;
+  const licence =
+    v.licenceCheck === true
+      ? '- Licence check: the repo runs its own; name its status in `mergeTiers.*.require`'
+      : v.licenceCheck === false
+        ? '- Licence check: none found; proposed: commit the kit’s `licence-check` workflow and add `licence-check` to `mergeTiers.*.require` (install checklist §4)'
+        : '- Licence check: could not tell; see the install checklist §4';
   return [
     `- Level checks the service ran itself that failed: ${failed.length === 0 ? 'none' : failed.join(', ')}`,
     ...(v.assessment.level === 4
@@ -504,6 +512,7 @@ function v08Lines(v: Pick<V08Facts, 'assessment' | 'history' | 'scan'>): string[
     h === null
       ? '- History: not analysed (`dataBoundaries.history: none`)'
       : `- History: ${h.window.commits} commits by ${h.contributors} people; ${h.hotspots.length} hotspots, ${h.areas.filter((a) => a.fullReview).length} areas suggested for \`full-review\`; aggregates are not committed`,
+    licence,
   ];
 }
 
@@ -522,7 +531,7 @@ export function prBody(i: {
   /** v0.5: the gate gaps the service computed (codes only); absent before v0.5. */
   serviceGaps?: readonly OnboardGapCode[];
   /** v0.8: the service's level, the history scan's state and step 3's counts. */
-  v08?: Pick<V08Facts, 'assessment' | 'history' | 'scan'>;
+  v08?: Pick<V08Facts, 'assessment' | 'history' | 'scan'> & Partial<Pick<V08Facts, 'licenceCheck'>>;
 }): string {
   const r = i.report;
   const level: OnboardLevelV08 = i.v08 ? i.v08.assessment.level : r.level;

@@ -21,6 +21,11 @@ export const FACT_FILE_MAX_BYTES = 256 * 1024;
  * *(ours)* A fixed pattern over the default branch's required check names.
  */
 export const CONTRACT_CHECK_RE = /(^|[^a-z0-9])(contracts?|e2e|end-to-end|pact|openapi-diff)([^a-z0-9]|$)/i;
+/**
+ * v0.8 3.7 *(ours)*: a licence check of the repo's own, by a fixed pattern over workflow paths,
+ * workflow text and required check names (the kit's own `licence-check` counts too).
+ */
+export const LICENCE_CHECK_RE = /licen[cs]e|scancode|fossa|dependency-review/i;
 /** The pull request types a new or updated pull request sends. */
 const EVERY_PR_TYPES = ['opened', 'synchronize', 'reopened'];
 
@@ -88,6 +93,22 @@ export function codeownersCovers(text: string | null): boolean {
   return covered;
 }
 
+/**
+ * v0.8 3.7: does the repo run a licence check of its own? True on any matching workflow or required
+ * check; false only when the workflows were read and the forge named its required checks. Pure.
+ */
+export function licenceCheckFound(
+  workflows: readonly WorkflowFile[] | null,
+  requiredChecks: readonly string[] | null,
+): boolean | null {
+  const inWorkflows = (workflows ?? []).some(
+    (w) => LICENCE_CHECK_RE.test(w.path) || (w.text !== null && LICENCE_CHECK_RE.test(w.text)),
+  );
+  if (inWorkflows || (requiredChecks ?? []).some((c) => LICENCE_CHECK_RE.test(c))) return true;
+  if (workflows === null || requiredChecks === null || workflows.some((w) => w.text === null)) return null;
+  return false;
+}
+
 /** Level 4's fact from the default branch's required checks; null when the forge does not say. */
 export function contractCheckRequired(requiredChecks: readonly string[] | null): boolean | null {
   if (requiredChecks === null) return null;
@@ -132,6 +153,7 @@ export async function readRepoFacts(deps: RepoFactsDeps, repo: Repo, commit: str
     codeowners: files === null ? null : codeownersCovers(files.codeowners),
     ciCredentialCheck,
     requiredContractCheck: contractCheckRequired(required),
+    licenceCheck: licenceCheckFound(files === null ? null : files.workflows, required),
   };
 }
 
