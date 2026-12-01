@@ -118,11 +118,14 @@ describe('Biome adapter', () => {
       'lint',
       '--config-path=/w/config',
       '--vcs-root=/w/head',
+      '--vcs-use-ignore-file=false', // review F3: every tracked file counts
       '--reporter=json',
       '--max-diagnostics=none',
       '--colors=off',
       '.',
     ]);
+    // Only the hide check of the head's own ignore files honours them.
+    expect(biomeArgs('/w/config', '/w/head', true)).not.toContain('--vcs-use-ignore-file=false');
     expect(biomeVersionMatches('Version: 2.6.9\n', '2.6.9')).toBe(true);
     expect(biomeVersionMatches('Version: 2.6.90\n', '2.6.9')).toBe(false);
   });
@@ -181,8 +184,10 @@ describe('jscpd adapter', () => {
       '--output',
       '/w/out',
       '--no-colors',
+      '--no-gitignore', // review F3: every tracked file counts
       '.',
     ]);
+    expect(jscpdArgs('/w/c.json', '/w/out', true)).not.toContain('--no-gitignore');
     expect(args.some((a) => a.includes('semantic'))).toBe(false);
     expect(jscpdVersionMatches('jscpd 5.4.3\n', '5.4.3')).toBe(true);
   });

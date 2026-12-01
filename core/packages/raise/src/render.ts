@@ -6,7 +6,6 @@
 // private. `unverified` items are one count with no slot ("counted, never pushed"); private items
 // are one count; items still waiting for their check are one count too.
 
-import { isUndecidedItem } from './proposed-contract.js';
 import type {
   AdmitRaiseResult,
   PreparedRaise,
@@ -16,7 +15,7 @@ import type {
   RaisedItemView,
   RaiseRefusal,
 } from './proposed-contract.js';
-import { type CloseReason, NEEDS_YOU_RAISED_MAX } from './proposed-contract.js';
+import { type CloseReason, isUndecidedItem, NEEDS_YOU_RAISED_MAX } from './proposed-contract.js';
 
 /** The `needsYou` row kind `raised` (§5 `actions.ts`): codes, names and counts only. */
 export interface RaisedNeedsYouRow {

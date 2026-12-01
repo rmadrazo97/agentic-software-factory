@@ -21,6 +21,7 @@ export {
   type EvidenceState,
   ITEM_ORIGINS,
   type ItemOrigin,
+  isUndecidedItem,
   KEY_BLOCK_DAYS,
   type KeyMatch,
   NEEDS_YOU_RAISED_MAX,
@@ -49,6 +50,5 @@ export {
   type RaiseSink,
   type RaiseSnapshot,
   type RaiseStore,
-  isUndecidedItem,
   UNDECIDED_ITEM_STATES,
 } from '@asf/api';

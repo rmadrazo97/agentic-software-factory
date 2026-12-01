@@ -229,7 +229,8 @@ export type RunPatch = Partial<
  *    concurrent raises at a cap admit exactly the remainder (inv-39). Snapshot reads: `runAdmitted`
  *    = an item with `raised_run_id = run` or a `raise_occurrences` row with `run_id = run`;
  *    `refusalsLogged` = the run's `raise.refused` rows; `matches` = items with the same `(app,
- *    private, dedupe_key)`, any state; `admittedToday` = agent items with `raised_by = agent`, the
+ *    private, dedupe_key)`, any state, plus those of the other `private` a person closed with a
+ *    reason (review F7: a block on either flag refuses both); `admittedToday` = agent items with `raised_by = agent`, the
  *    same `private`, `created_at` in the UTC day of `now`; `undecided` = agent items that are
  *    undecided (`isUndecidedItem`: `UNDECIDED_ITEM_STATES`, or `failed` with no requester, review
  *    F1) with the same `private`.

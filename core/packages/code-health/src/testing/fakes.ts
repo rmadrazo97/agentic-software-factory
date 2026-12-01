@@ -1,7 +1,8 @@
 // Fake linters for the fixture repos. They behave like the real tools in the ways a head could
-// abuse: they walk the tree, honour every `.gitignore` on the way, obey a nested `biome.json` that
-// turns linting off for its folder, and read an ignore list from the root `package.json`. They
-// print the real tools' output formats (recorded in `fixtures/`).
+// abuse: they walk the tree, honour every `.gitignore` on the way (unless told not to, as the
+// real tools can be: review F3), obey a nested `biome.json` that turns linting off for its
+// folder, and read an ignore list from the root `package.json`. They print the real tools' output
+// formats (recorded in `fixtures/`).
 //
 // Markers in any file: `WARN(rule)` is one finding of `lint/fake/<rule>`; `SYNTAX_ERROR` is a
 // `parse` error; `CLONE(format)` is one clone of that format. A file named `CRASH_ME` makes the
@@ -28,7 +29,7 @@ function ignoredBy(rules, rel) {
   return false;
 }
 
-export function walk(root, { nestedConfig }) {
+export function walk(root, { nestedConfig, gitignore = true }) {
   const files = [];
   const pkg = readJson(join(root, 'package.json'));
   const pkgIgnore = Array.isArray(pkg?.fakeIgnore) ? pkg.fakeIgnore : [];
@@ -40,7 +41,7 @@ export function walk(root, { nestedConfig }) {
       if (nested?.linter?.enabled === false) return;
     }
     const gi = join(dir, '.gitignore');
-    const next = existsSync(gi)
+    const next = gitignore && existsSync(gi)
       ? [...rules, ...readFileSync(gi, 'utf8').split('\n').map((l) => l.trim()).filter((l) => l && !l.startsWith('#')).map((pat) => ({ base: rel, pat }))]
       : rules;
     for (const name of readdirSync(dir).sort()) {
@@ -74,7 +75,8 @@ if (args[0] !== 'lint' || !cfgArg || !args.includes('--reporter=json') || !args.
 }
 const cfg = JSON.parse(readFileSync(join(cfgArg.slice('--config-path='.length), 'biome.json'), 'utf8'));
 const off = new Set(cfg.fake?.off ?? []);
-const { files, special } = walk(process.cwd(), { nestedConfig: true });
+// Like Biome 2.6.9: --vcs-use-ignore-file=false lints the files .gitignore names too.
+const { files, special } = walk(process.cwd(), { nestedConfig: true, gitignore: !args.includes('--vcs-use-ignore-file=false') });
 if (special.has('CRASH_ME')) process.exit(3);
 if (special.has('GARBAGE_ME')) { console.log('Oops, internal panic'); process.exit(0); }
 if (special.has('SLEEP_ME')) { setTimeout(() => {}, 1e9); }
@@ -100,7 +102,7 @@ const args = process.argv.slice(2);
 if (args[0] === '--version') { console.log('jscpd 0.0.0-fake'); process.exit(0); }
 const out = args[args.indexOf('--output') + 1];
 if (!args.includes('--config') || !out) { console.error('fake jscpd: bad argv'); process.exit(2); }
-const { files } = walk(process.cwd(), { nestedConfig: false });
+const { files } = walk(process.cwd(), { nestedConfig: false, gitignore: !args.includes('--no-gitignore') });
 const formats = {};
 let total = 0;
 for (const f of files) {

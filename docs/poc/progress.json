@@ -1,6 +1,6 @@
 {
   "updated": "2026-12-01",
-  "current_rung": "v0.5",
+  "current_rung": "v0.6",
   "rungs": [
     {
       "id": "v0.1",
@@ -29,12 +29,13 @@
     {
       "id": "v0.5",
       "name": "Gates",
-      "status": "building"
+      "status": "done",
+      "note": "Built and tested (4361 tests); owner manual run and spike S5 pending"
     },
     {
       "id": "v0.6",
       "name": "Sandbox and egress",
-      "status": "planned"
+      "status": "building"
     },
     {
       "id": "v0.7",
@@ -54,97 +55,92 @@
   ],
   "work_packages": [
     {
-      "id": "V5-0",
-      "name": "Contracts",
+      "id": "V6-0",
+      "name": "Contracts (+ merge ahead packages)",
       "wave": "A",
-      "status": "done"
-    },
-    {
-      "id": "V5-1",
-      "name": "Store",
-      "wave": "B",
-      "status": "done",
-      "tests": 276
-    },
-    {
-      "id": "V5-2",
-      "name": "Spec",
-      "wave": "B",
-      "status": "done",
-      "tests": 452
-    },
-    {
-      "id": "V5-3",
-      "name": "MCP and harness",
-      "wave": "B",
-      "status": "done",
-      "tests": 296
-    },
-    {
-      "id": "V5-4",
-      "name": "Forge",
-      "wave": "B",
-      "status": "done",
-      "tests": 84
-    },
-    {
-      "id": "V5-5",
-      "name": "CLI and Slack",
-      "wave": "B",
-      "status": "done",
-      "tests": 375
-    },
-    {
-      "id": "V5-6",
-      "name": "Raise",
-      "wave": "B",
-      "status": "done",
-      "tests": 69
-    },
-    {
-      "id": "V5-7",
-      "name": "Gates and review",
-      "wave": "B",
-      "status": "done",
-      "tests": 59
-    },
-    {
-      "id": "V5-8",
-      "name": "Intake and onboard",
-      "wave": "B",
-      "status": "done",
-      "tests": 153
-    },
-    {
-      "id": "V5-9",
-      "name": "Digest",
-      "wave": "B",
-      "status": "done",
-      "tests": 43
-    },
-    {
-      "id": "V5-10",
-      "name": "Pack",
-      "wave": "B",
-      "status": "done",
-      "tests": 176
-    },
-    {
-      "id": "V5-11",
-      "name": "Wiring, e2e, runbook",
-      "wave": "C",
-      "status": "done",
-      "tests": 62
-    },
-    {
-      "id": "R5",
-      "name": "Code review and fixes",
-      "wave": "D",
       "status": "in-progress"
     },
     {
-      "id": "M5",
-      "name": "Owner's manual run",
+      "id": "V6-1",
+      "name": "Store",
+      "wave": "B",
+      "status": "todo"
+    },
+    {
+      "id": "V6-2",
+      "name": "Spec",
+      "wave": "B",
+      "status": "todo"
+    },
+    {
+      "id": "V6-3",
+      "name": "E2B adapter",
+      "wave": "B",
+      "status": "todo"
+    },
+    {
+      "id": "V6-4",
+      "name": "Proxy plan and render",
+      "wave": "B",
+      "status": "todo"
+    },
+    {
+      "id": "V6-5",
+      "name": "Proxy processes",
+      "wave": "B",
+      "status": "todo"
+    },
+    {
+      "id": "V6-6",
+      "name": "Seat box",
+      "wave": "B",
+      "status": "todo"
+    },
+    {
+      "id": "V6-7",
+      "name": "MCP and harness",
+      "wave": "B",
+      "status": "todo"
+    },
+    {
+      "id": "V6-8",
+      "name": "Egress and gates",
+      "wave": "B",
+      "status": "todo"
+    },
+    {
+      "id": "V6-9",
+      "name": "Run and reaper",
+      "wave": "B",
+      "status": "todo"
+    },
+    {
+      "id": "V6-10",
+      "name": "CLI and Slack",
+      "wave": "B",
+      "status": "todo"
+    },
+    {
+      "id": "V6-11",
+      "name": "Wiring, image, e2e",
+      "wave": "C",
+      "status": "todo"
+    },
+    {
+      "id": "R6",
+      "name": "Code review and fixes",
+      "wave": "D",
+      "status": "todo"
+    },
+    {
+      "id": "V6-12",
+      "name": "Remove poc-vm (after real conformance)",
+      "wave": "E",
+      "status": "owner"
+    },
+    {
+      "id": "M6",
+      "name": "Owner: E2B + Envoy spikes, real conformance",
       "wave": "E",
       "status": "owner"
     }
@@ -619,6 +615,103 @@
       {
         "id": "M4",
         "name": "Owner's manual run (real Langfuse)",
+        "wave": "E",
+        "status": "owner"
+      }
+    ],
+    "v0.5": [
+      {
+        "id": "V5-0",
+        "name": "Contracts",
+        "wave": "A",
+        "status": "done"
+      },
+      {
+        "id": "V5-1",
+        "name": "Store",
+        "wave": "B",
+        "status": "done",
+        "tests": 276
+      },
+      {
+        "id": "V5-2",
+        "name": "Spec",
+        "wave": "B",
+        "status": "done",
+        "tests": 452
+      },
+      {
+        "id": "V5-3",
+        "name": "MCP and harness",
+        "wave": "B",
+        "status": "done",
+        "tests": 296
+      },
+      {
+        "id": "V5-4",
+        "name": "Forge",
+        "wave": "B",
+        "status": "done",
+        "tests": 84
+      },
+      {
+        "id": "V5-5",
+        "name": "CLI and Slack",
+        "wave": "B",
+        "status": "done",
+        "tests": 375
+      },
+      {
+        "id": "V5-6",
+        "name": "Raise",
+        "wave": "B",
+        "status": "done",
+        "tests": 69
+      },
+      {
+        "id": "V5-7",
+        "name": "Gates and review",
+        "wave": "B",
+        "status": "done",
+        "tests": 59
+      },
+      {
+        "id": "V5-8",
+        "name": "Intake and onboard",
+        "wave": "B",
+        "status": "done",
+        "tests": 153
+      },
+      {
+        "id": "V5-9",
+        "name": "Digest",
+        "wave": "B",
+        "status": "done",
+        "tests": 43
+      },
+      {
+        "id": "V5-10",
+        "name": "Pack",
+        "wave": "B",
+        "status": "done",
+        "tests": 176
+      },
+      {
+        "id": "V5-11",
+        "name": "Wiring, e2e, runbook",
+        "wave": "C",
+        "status": "done",
+        "tests": 62
+      },
+      {
+        "id": "R5",
+        "name": "Code review and fixes",
+        "wave": "D",
+        "status": "done"
+      },
+      {
+        "id": "M5",
+        "name": "Owner's manual run",
         "wave": "E",
         "status": "owner"
       }

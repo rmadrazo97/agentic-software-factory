@@ -9,6 +9,8 @@
 // - no merge base, no or bad config at the merge base, no tool configured, an unsafe overlay;
 // - the head's own protected files (ignore files, manifests) lowering a rule against the head
 //   measured with the merge base's (`head-files-hide`).
+// The counts compared are of every tracked file, ignore files or not (review F3): a file the head
+// adds or moves under a path the merge base ignores still counts.
 // Green: every rule equal or lower, which includes "nothing relevant changed".
 // A report-only tool's findings and failures go to `notes` and never make the job red.
 import type {
@@ -62,6 +64,7 @@ export function compareRatchet(i: CompareInput): RatchetResult {
       outcomeFailure(t.tool, 'base', t.base),
       outcomeFailure(t.tool, 'head', t.head),
       t.headAsIs ? outcomeFailure(t.tool, 'head-as-is', t.headAsIs) : null,
+      t.headIgnoring ? outcomeFailure(t.tool, 'head', t.headIgnoring) : null,
     ].filter((f): f is RatchetFailure => f !== null);
     if (broken.length > 0) {
       sink.push(...broken);
@@ -85,9 +88,11 @@ export function compareRatchet(i: CompareInput): RatchetResult {
 
     if (t.headAsIs?.ok) {
       const asIs = t.headAsIs.counts;
-      const asIsRules = [...new Set([...head.keys(), ...asIs.keys()])].sort();
+      // Like with like: both honour ignore files, the head's own against the merge base's.
+      const ignoring = t.headIgnoring?.ok ? t.headIgnoring.counts : head;
+      const asIsRules = [...new Set([...ignoring.keys(), ...asIs.keys()])].sort();
       for (const rule of asIsRules) {
-        const h = count(head, rule);
+        const h = count(ignoring, rule);
         const a = count(asIs, rule);
         if (a < h) {
           sink.push({ code: 'head-files-hide', tool: t.tool, rule, side: 'head-as-is', detail: `${h} -> ${a}` });

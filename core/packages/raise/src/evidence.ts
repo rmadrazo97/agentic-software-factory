@@ -3,8 +3,10 @@
 // sandbox, the forge read and the run log. The raiser never learns the result.
 //
 // What each kind proves is small (§13 call 3): "runs and fails", "that run failed", "this text is
-// in that file". The guards below make sure each proves at least that much, and that a cheap
-// payload (a one-character quote, `exit 1`, the raiser's own run) proves nothing.
+// in that file". The guards below are noise filters, not proofs (review F5): they turn away the
+// cheapest payloads (a one-character quote, `exit 1`, the raiser's own run, a run whose only
+// failure the agent could provoke), and a determined agent can still pass each of them. A person
+// reads every brief, and the caps bound how many there are.
 import {
   FORBIDDEN_PATHS,
   forbiddenClass,
@@ -147,7 +149,7 @@ export function evaluateCommand(r: { exitCode: number | null; timedOut: boolean 
 /** What the run log says about the cited run; null when it does not exist. */
 export interface CitedRun {
   app: string;
-  /** The run holds a `failed` or `refused` row. */
+  /** The run holds a failed step or a red CI check (review F5: the service reads only those rows). */
   failedOrRefused: boolean;
 }
 

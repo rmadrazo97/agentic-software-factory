@@ -11,8 +11,23 @@ export const JSCPD_REPORT = 'jscpd-report.json';
 
 const FORMAT = /^[a-z0-9_+#.-]{1,64}$/;
 
-export function jscpdArgs(configFile: string, outDir: string): string[] {
-  return ['--config', configFile, '--reporters', 'json', '--output', outDir, '--no-colors', '.'];
+/**
+ * Without `ignoreFiles` (the counts compared, review F3) `--no-gitignore` overrides the config's
+ * `gitignore`, so tracked files under ignored paths count. The config's own `ignore` list (the
+ * owner's, always-human, from the merge base) stays.
+ */
+export function jscpdArgs(configFile: string, outDir: string, ignoreFiles = false): string[] {
+  return [
+    '--config',
+    configFile,
+    '--reporters',
+    'json',
+    '--output',
+    outDir,
+    '--no-colors',
+    ...(ignoreFiles ? [] : ['--no-gitignore']),
+    '.',
+  ];
 }
 
 function isRecord(v: unknown): v is Record<string, unknown> {

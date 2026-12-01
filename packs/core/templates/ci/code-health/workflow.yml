@@ -14,7 +14,9 @@
 # pinned tools and every limit are read from the merge base, never from the change under review,
 # so a change to them counts from the pull request after the one that merges it. Until the merge
 # base holds them, the job is red (fail closed). Clones (jscpd) are report-only for the first
-# month; set `reportOnly` to false in ratchet.json to make them count.
+# month; set `reportOnly` to false in ratchet.json to make them count. Every tracked file is
+# counted, whatever `.gitignore` says, so a file moved under an ignored path still counts; the
+# scope the configs here set (Biome's `files.includes`, jscpd's `ignore`) is yours.
 name: code-health
 
 on:

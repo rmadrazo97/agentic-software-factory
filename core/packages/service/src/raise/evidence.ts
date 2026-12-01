@@ -54,17 +54,23 @@ type Attempt = { result: EvidenceState } | { cutShort: true };
 
 const CUT_SHORT: Attempt = { cutShort: true };
 
+/** The most `pendingEvidence` returns in one read (the store's bound). */
+export const PENDING_READ_MAX = 1000;
+
 /** Pages of the cited run's log read for a `failed` or `refused` row (ours: a bound, 50 × 500 rows). */
 const RUN_LOG_PAGE = 500;
 const RUN_LOG_PAGES = 50;
 
 /**
- * Rows a raise itself writes are `refused` too (`raise.refused`, `raise.cap_hit`): they say nothing
- * about the code, so a run whose only refusal is a raise refusal does not count (ours).
+ * v0.5 review F5: only a failed step or a red CI check says something about the code. A raise's
+ * own refusals, and refusals an agent can provoke on purpose (`publish.refused` by touching a
+ * forbidden path, `run.start_refused`, ...), do not count; nor does the run's own `failed`
+ * transition, which any of those leads to.
  */
+const CODE_FAILURES: Readonly<Record<string, string>> = { 'step.ended': 'failed', 'ci_check.result': 'refused' };
+
 function countsAsFailure(e: { event: string; decision: string }): boolean {
-  if (e.event.startsWith('raise.') || e.event.startsWith('evidence.')) return false;
-  return e.decision === 'failed' || e.decision === 'refused';
+  return Object.hasOwn(CODE_FAILURES, e.event) && CODE_FAILURES[e.event] === e.decision;
 }
 
 function appRepo(config: EffectiveConfig, app: string): Repo | null {
@@ -115,6 +121,10 @@ export class EvidenceChecker {
       if (next.evidence.kind !== 'command') return this.attempt(next, () => this.runCheap(next, next.evidence, config));
       const plan = planCommandCheck(next.evidence);
       if ('result' in plan) return this.label(next, plan.result);
+      // v0.5 review F6: a script runs only on the checkout of the raiser's own app. The agent ran
+      // there already; another app's code (and the sandbox's egress) it never had.
+      const raiser = await d.store.getRun(next.raisedRunId);
+      if (raiser?.app !== next.app) return this.label(next, 'unverified');
       const run = this.commandTimeoutMs === null ? plan.run : { ...plan.run, timeoutMs: this.commandTimeoutMs };
       // One sandbox at a time: the check takes the sandbox slot and never waits for it (a run's
       // step may hold it); it is tried again on a later call, with no try counted.
@@ -134,7 +144,10 @@ export class EvidenceChecker {
     const store = this.deps().store;
     const unlabelled = (await store.raisedItems()).filter((i) => i.evidence === null);
     if (unlabelled.length === 0) return [];
-    const pending = await store.pendingEvidence(unlabelled.length);
+    const pending = await store.pendingEvidence(Math.min(unlabelled.length, PENDING_READ_MAX));
+    // Review F8: only a read that could hold every unlabelled item says which are not due; past
+    // the store's limit a due item may just not have been returned. Those wait for a later tick.
+    if (unlabelled.length > PENDING_READ_MAX) return pending;
     const due = new Set(pending.map((p) => p.itemId));
     for (const i of unlabelled) {
       if (!due.has(i.itemId)) await this.labelId(i.itemId, 'unverified', 'none');
@@ -185,6 +198,7 @@ export class EvidenceChecker {
       return { result: evaluateQuote(e.quote, file === null ? null : new Uint8Array(file)) };
     }
     if (e.kind === 'run') {
+      // `failedOrRefused` reads `countsAsFailure`: a failed step or a red CI check only (review F5).
       const run = await d.store.getRun(e.runId);
       const cited: CitedRun | null = run ? { app: run.app, failedOrRefused: await this.failedOrRefused(run.id) } : null;
       return { result: evaluateRun(e, { runId: p.raisedRunId, app: p.app }, cited) };

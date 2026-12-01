@@ -79,6 +79,25 @@ describe.skipIf(!existsSync(BIOME))('inv-44 with the real Biome 2.6.9', () => {
     expect(has(r, { code: 'head-files-hide', tool: 'biome', rule: 'lint/suspicious/noDebugger' })).toBe(true);
   });
 
+  it('review F3: a tracked file added under a path the merge base ignores counts', async () => {
+    const r = await pr({ 'dist/c.js': 'export function c() {\n  debugger;\n  debugger;\n  debugger;\n}\n' });
+    expect(r.verdict).toBe('red');
+    expect(has(r, { code: 'rule-up', tool: 'biome', rule: 'lint/suspicious/noDebugger', detail: '2 -> 5' })).toBe(true);
+  });
+
+  it('review F3: moving a file with warnings under dist/ and re-exporting it is no improvement', async () => {
+    const r = await pr({
+      'src/a.js': null,
+      'dist/a.js': BASE['src/a.js'] as string,
+      'src/b.js': "export const b = 1;\nexport { a } from '../dist/a.js';\n",
+    });
+    expect(r.rows.find((x) => x.rule === 'lint/suspicious/noDebugger')).toMatchObject({
+      base: 2,
+      head: 2,
+      verdict: 'equal',
+    });
+  });
+
   it('a nested biome.json that turns the linter off: stripped, so the new warning counts', async () => {
     const r = await pr({
       'src/gen/biome.json': JSON.stringify({ root: false, linter: { enabled: false } }),

@@ -7,6 +7,8 @@ import { ApiError, type DraftBrief, type RaiseInput, type Repo, type WorkItem } 
 import { prepareRaise } from '@asf/raise';
 import { FakeForge, fakeRepo } from '@asf/seams/fakes';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import type { Caller } from '../context.js';
+import { type HealthProvider, mayShowBrief, status } from '../run/status.js';
 import { AGENT_HANDOVER_TITLE, buildAcceptHandover } from './accept.js';
 import { expireDrafts } from './expiry.js';
 import { intakeModule } from './index.js';
@@ -23,8 +25,6 @@ import {
   type TestDb,
 } from './testing/harness.js';
 import { triageNext } from './triage.js';
-import type { Caller } from '../context.js';
-import { type HealthProvider, mayShowBrief, status } from '../run/status.js';
 
 const DAY = 24 * 60 * 60 * 1000;
 const USER_TOKEN = 'gho_TestUserToken0123456789abcdefABCDEF';
@@ -311,7 +311,6 @@ describe.skipIf(!hasDatabase)('agent items: needsYou (raised rows and counts; in
     expect(failed).toContain(checked.key);
     noCanary(out);
   });
-
 });
 
 describe.skipIf(!hasDatabase)('agent items: a failed triage (review F1)', () => {
@@ -340,7 +339,12 @@ describe.skipIf(!hasDatabase)('agent items: a failed triage (review F1)', () => 
     expect(out.raisedTotal).toBe(before.raisedTotal);
     expect(out.rows.filter((r) => r.key === unverified.key || r.key === priv.key)).toEqual([]);
     for (const item of [unverified, priv]) {
-      const closed = await w.db.store.closeRaised({ key: item.key, reason: 'wrong', now: w.t.clock.now(), actor: 'service' });
+      const closed = await w.db.store.closeRaised({
+        key: item.key,
+        reason: 'wrong',
+        now: w.t.clock.now(),
+        actor: 'service',
+      });
       expect(closed).toEqual({ ok: true });
       expect((await w.db.store.getWorkItem(item.id))?.state).toBe('cancelled');
     }

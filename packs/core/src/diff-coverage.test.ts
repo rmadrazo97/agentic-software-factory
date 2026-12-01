@@ -298,7 +298,7 @@ describe('review F2: the status job runs no head code', () => {
       'actions/checkout',
       'actions/setup-node',
       'Read the rule and its tool from the merge base',
-      'Install diff-cover (pinned by hash, never from the app\'s manifest)',
+      "Install diff-cover (pinned by hash, never from the app's manifest)",
       'actions/download-artifact',
       'Apply the rule',
     ]);
@@ -322,7 +322,7 @@ describe('review F2: the status job runs no head code', () => {
     const up = tests.steps.at(-1)?.with ?? {};
     const down = judge.steps.find((s) => action(s) === 'actions/download-artifact')?.with ?? {};
     expect(up.name).toBe(down.name);
-    expect(up.path).toBe('${{ runner.temp }}/diff-coverage-handover/coverage');
+    expect(up.path).toBe(`$\{{ runner.temp }}/diff-coverage-handover/coverage`);
     expect(up['if-no-files-found']).toBe('error');
   });
 
@@ -352,7 +352,10 @@ describe('review F2: the status job runs no head code', () => {
     const cov = join(temp, 'diff-coverage', 'report', 'coverage');
     mkdirSync(dirname(cov), { recursive: true });
     writeFileSync(cov, lcov('src/a.js', 'src/new.js'));
-    const r = runBash(workflowStep('diff-coverage', 'Apply the rule'), repo.dir, { ...env, GITHUB_WORKSPACE: repo.dir });
+    const r = runBash(workflowStep('diff-coverage', 'Apply the rule'), repo.dir, {
+      ...env,
+      GITHUB_WORKSPACE: repo.dir,
+    });
     red(r, 'untested · `src/new.js`');
     expect(existsSync(join(repo.dir, 'coverage'))).toBe(false); // nothing was written into the checkout
   });

@@ -8,7 +8,10 @@
 //    (ignore files, manifests) replaced by the merge base's; and, only when the head changed one of
 //    them, the head as it is. Tool config files are stripped from every tree.
 // 4. Run each configured tool on each tree, with the copied config, an empty home and no inherited
-//    tool settings. Any failure is red (fail closed); a report-only tool only shows.
+//    tool settings. Any failure is red (fail closed); a report-only tool only shows. The counts
+//    compared ignore no tracked file (review F3: ignore files are not honoured, so a file under a
+//    path the merge base ignores still counts); ignore files are honoured only to see whether the
+//    head's own hide anything (the head as is, against the head with the merge base's).
 import { lstat, mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -42,6 +45,11 @@ export interface ToolRunContext {
   /** Environment for the tool: no inherited tool settings, an empty home. */
   env: NodeJS.ProcessEnv;
   timeoutMs: number;
+  /**
+   * Whether the tool honours ignore files. False for the counts compared (review F3: every
+   * tracked file counts); true only for the hide check of the head's own ignore files.
+   */
+  ignoreFiles: boolean;
 }
 
 export interface ToolAdapter {
@@ -115,7 +123,7 @@ function biomeAdapter(t: ToolConfig, bin: string | undefined, cwd: string): Tool
       }
       const v = check ? await check(ctx.env) : null;
       if (v) return v;
-      const r = await runProc(bin, biomeArgs(ctx.configDir, ctx.tree), {
+      const r = await runProc(bin, biomeArgs(ctx.configDir, ctx.tree, ctx.ignoreFiles), {
         cwd: ctx.tree,
         env: ctx.env,
         timeoutMs: ctx.timeoutMs,
@@ -161,7 +169,7 @@ function jscpdAdapter(t: ToolConfig, bin: string | undefined, cwd: string): Tool
       if (v) return v;
       const out = join(ctx.scratch, 'jscpd');
       await mkdir(out, { recursive: true });
-      const r = await runProc(bin, jscpdArgs(configFile, out), {
+      const r = await runProc(bin, jscpdArgs(configFile, out, ctx.ignoreFiles), {
         cwd: ctx.tree,
         env: ctx.env,
         timeoutMs: ctx.timeoutMs,
@@ -273,11 +281,11 @@ export async function runRatchet(
     const tools: ToolComparison[] = [];
     let n = 0;
     for (const a of makeAdapters(parsed.config, o.bins, work)) {
-      const measure = async (tree: string) => {
+      const measure = async (tree: string, ignoreFiles = false) => {
         const scratch = join(work, `out-${n++}`);
         await mkdir(scratch, { recursive: true });
         try {
-          return await a.run({ tree, configDir, scratch, env, timeoutMs });
+          return await a.run({ tree, configDir, scratch, env, timeoutMs, ignoreFiles });
         } catch {
           return failed('tool-crash', 'adapter error');
         }
@@ -287,7 +295,8 @@ export async function runRatchet(
         reportOnly: a.reportOnly,
         base: await measure(baseDir),
         head: await measure(headDir),
-        headAsIs: asIsDir ? await measure(asIsDir) : null,
+        headAsIs: asIsDir ? await measure(asIsDir, true) : null,
+        headIgnoring: asIsDir ? await measure(headDir, true) : null,
       });
     }
     return result({ mergeBase: mb, head: headSha, setup: [], tools });

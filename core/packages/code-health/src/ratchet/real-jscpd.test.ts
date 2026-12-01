@@ -73,6 +73,11 @@ describe.skipIf(!JSCPD)('inv-44 with the real jscpd 5.4.3', () => {
     expect(has(r, { code: 'head-files-hide', tool: 'jscpd', rule: 'clones/typescript' })).toBe(true);
   });
 
+  it('review F3: a copy added under a path the merge base ignores counts', async () => {
+    const r = await pr({ 'dist/c.ts': BODY('c') });
+    expect(has(r, { code: 'rule-up', tool: 'jscpd', rule: 'clones/typescript' })).toBe(true);
+  });
+
   it('a .jscpd.json in the head is stripped', async () => {
     const r = await pr({ '.jscpd.json': JSON.stringify({ minTokens: 5000 }), 'src/c.ts': BODY('c') });
     expect(has(r, { code: 'rule-up', tool: 'jscpd', rule: 'clones/typescript' })).toBe(true);

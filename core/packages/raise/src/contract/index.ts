@@ -193,6 +193,25 @@ export function raiseStoreContract(name: string, make: () => Promise<RaiseStoreC
         expect('key' in pub && 'key' in priv && pub.key !== priv.key).toBe(true);
       });
 
+      it('review F7: a key a person closed on either flag is blocked on both', async () => {
+        const actor = 'owner:1@cli' as const;
+        const caps = { perDay: 10, open: 10 };
+        const pub = await raiseOnce(env.store, { runId: await run(), key: 'k', caps });
+        await env.store.closeRaised({ key: 'key' in pub ? pub.key : '', reason: 'wrong', now: T0, actor });
+        expect(refusedWith(await raiseOnce(env.store, { runId: await run(), key: 'k', caps, private: true }))).toBe(
+          'key-blocked',
+        );
+        const priv = await raiseOnce(env.store, { runId: await run(), key: 'j', caps, private: true });
+        await env.store.closeRaised({ key: 'key' in priv ? priv.key : '', reason: 'later', now: T0, actor });
+        expect(refusedWith(await raiseOnce(env.store, { runId: await run(), key: 'j', caps }))).toBe('key-blocked');
+        // A kill (no reason) on one flag still blocks nothing on the other.
+        const killed = await raiseOnce(env.store, { runId: await run(), key: 'x', caps });
+        await env.moveItem('key' in killed ? killed.key : '', 'cancelled');
+        expect(admitted(await raiseOnce(env.store, { runId: await run(), key: 'x', caps, private: true }))).toBe(true);
+        const day15 = new Date(T0.getTime() + 15 * DAY_MS);
+        expect(admitted(await raiseOnce(env.store, { runId: await run(), key: 'j', caps, now: day15 }))).toBe(true);
+      });
+
       it('never expire', async () => {
         await raiseOnce(env.store, { runId: await run(), key: 'p', private: true });
         await raiseOnce(env.store, { runId: await run(), key: 'q' });

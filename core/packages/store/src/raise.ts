@@ -21,6 +21,7 @@ import {
   EvidenceSchema,
   type EvidenceState,
   type ItemState,
+  isUndecidedItem,
   type KeyMatch,
   LOG_EVENTS,
   NOT_OPEN_ITEM_STATES,
@@ -34,7 +35,6 @@ import {
   type RaiseRefusal,
   type RaiseSnapshot,
   StoreConflictError,
-  isUndecidedItem,
   TEXT_TTL_DAYS,
   UNDECIDED_ITEM_STATES,
 } from '@asf/api';
@@ -130,9 +130,14 @@ async function readSnapshot(t: Db, i: AdmitRaiseInput): Promise<RaiseSnapshot> {
     `SELECT DISTINCT data ->> 'check' AS check FROM run_log WHERE run_id = $1 AND event = 'raise.refused'`,
     [i.runId],
   );
+  // Same `(app, private, key)`; plus, from the other flag, items a person closed with a reason:
+  // a block on either flag refuses both (review F7), so a key closed `wrong` is not laundered
+  // through `private`. Such an item is never open, so it adds no occurrence and no regression.
   const matches = await t.query(
     `SELECT id, key, state, close_reason, closed_at, created_at FROM work_items
-     WHERE app = $1 AND private = $2 AND dedupe_key = $3 ORDER BY created_at, id FOR UPDATE`,
+     WHERE app = $1 AND dedupe_key = $3
+       AND (private = $2 OR (state = 'cancelled' AND close_reason IS NOT NULL))
+     ORDER BY created_at, id FOR UPDATE`,
     [i.raise.app, i.raise.private, i.raise.dedupeKey],
   );
   const dayStart = utcDayStart(i.now);

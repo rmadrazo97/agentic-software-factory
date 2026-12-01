@@ -3,7 +3,7 @@
 // `.github/code-health/compare.mjs`. Node 22, Node built-ins only, no dependency.
 // Generated from core/packages/code-health/src/ratchet/main.ts by
 // packs/core/scripts/bundle-compare.mjs. Do not edit: regenerate it.
-// source-sha256: 16eda2fbad51d1ebb6c91b4815dad515834c848558d9b08e0cfe5f15a18342ba
+// source-sha256: eba2f762b96c86057fbf507fe5b9c4b213c4dcd6cc5176f0d4237c9adf97970c
 
 import { execFile } from 'node:child_process';
 import { appendFile, lstat, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
@@ -21,13 +21,16 @@ const RULE_KEY = /^[A-Za-z0-9_./:@-]{1,128}$/;
  * The argv for one Biome run on `tree` (absolute; also the cwd). `configDir` is the merge base's
  * `.github/code-health/` copy, outside every tree; `--config-path` turns Biome's own config
  * discovery off. Biome resolves `vcs.root` from the config's folder, so the tree is passed as the
- * VCS root: its (overlaid) `.gitignore` and `.ignore` files are the ones read.
+ * VCS root: its (overlaid) `.gitignore` and `.ignore` files are the ones read when `ignoreFiles`.
+ * Without it (the counts compared, review F3) every file of the tree is linted: a worktree holds
+ * tracked files only, so that is every tracked file, wherever an ignore file points.
  */
-function biomeArgs(configDir, tree) {
+function biomeArgs(configDir, tree, ignoreFiles = false) {
   return [
     'lint',
     `--config-path=${configDir}`,
     `--vcs-root=${tree}`,
+    ...(ignoreFiles ? [] : ['--vcs-use-ignore-file=false']),
     '--reporter=json',
     '--max-diagnostics=none',
     '--colors=off',
@@ -193,6 +196,7 @@ function compareRatchet(i) {
       outcomeFailure(t.tool, 'base', t.base),
       outcomeFailure(t.tool, 'head', t.head),
       t.headAsIs ? outcomeFailure(t.tool, 'head-as-is', t.headAsIs) : null,
+      t.headIgnoring ? outcomeFailure(t.tool, 'head', t.headIgnoring) : null,
     ].filter((f) => f !== null);
     if (broken.length > 0) {
       sink.push(...broken);
@@ -225,9 +229,10 @@ function compareRatchet(i) {
     }
     if (t.headAsIs?.ok) {
       const asIs = t.headAsIs.counts;
-      const asIsRules = [...new Set([...head.keys(), ...asIs.keys()])].sort();
+      const ignoring = t.headIgnoring?.ok ? t.headIgnoring.counts : head;
+      const asIsRules = [...new Set([...ignoring.keys(), ...asIs.keys()])].sort();
       for (const rule of asIsRules) {
-        const h = count(head, rule);
+        const h = count(ignoring, rule);
         const a = count(asIs, rule);
         if (a < h)
           sink.push({
@@ -490,8 +495,23 @@ async function checkoutPaths(worktree, commit, paths) {
 // core/packages/code-health/src/ratchet/jscpd.ts
 const JSCPD_REPORT = 'jscpd-report.json';
 const FORMAT = /^[a-z0-9_+#.-]{1,64}$/;
-function jscpdArgs(configFile, outDir) {
-  return ['--config', configFile, '--reporters', 'json', '--output', outDir, '--no-colors', '.'];
+/**
+ * Without `ignoreFiles` (the counts compared, review F3) `--no-gitignore` overrides the config's
+ * `gitignore`, so tracked files under ignored paths count. The config's own `ignore` list (the
+ * owner's, always-human, from the merge base) stays.
+ */
+function jscpdArgs(configFile, outDir, ignoreFiles = false) {
+  return [
+    '--config',
+    configFile,
+    '--reporters',
+    'json',
+    '--output',
+    outDir,
+    '--no-colors',
+    ...(ignoreFiles ? [] : ['--no-gitignore']),
+    '.',
+  ];
 }
 function isRecord(v) {
   return typeof v === 'object' && v !== null && !Array.isArray(v);
@@ -666,7 +686,7 @@ function biomeAdapter(t, bin, cwd) {
         return failed('tool-config-missing', 'no biome.json at the merge base');
       const v = check ? await check(ctx.env) : null;
       if (v) return v;
-      const r = await runProc(bin, biomeArgs(ctx.configDir, ctx.tree), {
+      const r = await runProc(bin, biomeArgs(ctx.configDir, ctx.tree, ctx.ignoreFiles), {
         cwd: ctx.tree,
         env: ctx.env,
         timeoutMs: ctx.timeoutMs,
@@ -712,7 +732,7 @@ function jscpdAdapter(t, bin, cwd) {
       if (v) return v;
       const out = join(ctx.scratch, 'jscpd');
       await mkdir(out, { recursive: true });
-      const r = await runProc(bin, jscpdArgs(configFile, out), {
+      const r = await runProc(bin, jscpdArgs(configFile, out, ctx.ignoreFiles), {
         cwd: ctx.tree,
         env: ctx.env,
         timeoutMs: ctx.timeoutMs,
@@ -845,7 +865,7 @@ async function runRatchet(o, makeAdapters = adaptersFor) {
     const tools = [];
     let n = 0;
     for (const a of makeAdapters(parsed.config, o.bins, work)) {
-      const measure = async (tree) => {
+      const measure = async (tree, ignoreFiles = false) => {
         const scratch = join(work, `out-${n++}`);
         await mkdir(scratch, { recursive: true });
         try {
@@ -855,6 +875,7 @@ async function runRatchet(o, makeAdapters = adaptersFor) {
             scratch,
             env,
             timeoutMs,
+            ignoreFiles,
           });
         } catch {
           return failed('tool-crash', 'adapter error');
@@ -865,7 +886,8 @@ async function runRatchet(o, makeAdapters = adaptersFor) {
         reportOnly: a.reportOnly,
         base: await measure(baseDir),
         head: await measure(headDir),
-        headAsIs: asIsDir ? await measure(asIsDir) : null,
+        headAsIs: asIsDir ? await measure(asIsDir, true) : null,
+        headIgnoring: asIsDir ? await measure(headDir, true) : null,
       });
     }
     return result({

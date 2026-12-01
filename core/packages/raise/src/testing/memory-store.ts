@@ -97,7 +97,13 @@ export class MemoryRaiseStore implements RaiseStore {
         .filter((r) => r.startsWith(`${i.runId}\n`))
         .map((r) => r.slice(i.runId.length + 1) as RaiseRefusal),
       matches: all
-        .filter((x) => x.app === i.raise.app && x.private === i.raise.private && x.dedupeKey === i.raise.dedupeKey)
+        .filter(
+          (x) =>
+            x.app === i.raise.app &&
+            x.dedupeKey === i.raise.dedupeKey &&
+            // Review F7: a person's close on either flag blocks both.
+            (x.private === i.raise.private || (x.state === 'cancelled' && x.closeReason !== null)),
+        )
         .map((x) => ({
           itemId: x.itemId,
           key: x.key,

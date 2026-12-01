@@ -5,6 +5,7 @@ import type { RaiseInput } from '@asf/api';
 import { needsYouRaised } from '@asf/raise';
 import { STEP_DIRS } from '@asf/seams';
 import { afterEach, describe, expect, it } from 'vitest';
+import { PENDING_READ_MAX } from './evidence.js';
 import { GOOD_QUOTE, type RaiseWorld, raiseInput, raiseWorld } from './testing/world.js';
 
 let w: RaiseWorld | undefined;
@@ -87,6 +88,24 @@ describe('command evidence (3.2)', () => {
     const { key } = await raiseWith(w, { kind: 'command', script });
     await w.parts.checkEvidence();
     expect(await label(w, key)).toBe('unverified');
+  });
+
+  it('review F6: a script for another app than the raiser’s run is `unverified`, and never runs', async () => {
+    w = await raiseWorld({ evidence: { commandTimeoutMs: 20_000 } });
+    const step = w.store.addRunningStep({ app: 'my-app' });
+    const a = await w.parts.raise(
+      step.tokenHash,
+      raiseInput({
+        app: 'other-app',
+        dedupeKey: 'cross:1',
+        evidence: { kind: 'command', script: 'grep -q "negative quantities" src/orders/parse.ts\nexit 3\n' },
+      }) as RaiseInput,
+    );
+    if (!('key' in a)) throw new Error(`refused ${a.refused}`);
+    await w.parts.checkEvidence();
+    expect(await label(w, a.key)).toBe('unverified');
+    expect(w.sandbox.execLog).toEqual([]);
+    expect(w.checkouts).toEqual([]);
   });
 
   it('a timeout is `unverified`', async () => {
@@ -257,14 +276,31 @@ describe('quote evidence (3.2)', () => {
 });
 
 describe('run evidence (3.2)', () => {
-  it('another run of the app with a failed or refused row is `checked`', async () => {
+  it.each([
+    ['a failed step', 'step.ended', 'failed'],
+    ['a red CI check', 'ci_check.result', 'refused'],
+  ] as const)('another run of the app with %s is `checked`', async (_name, event, decision) => {
     w = await raiseWorld();
     const cited = w.store.addRunningStep();
     w.store.addLogRow(cited.runId, 'step.ended', 'ok');
-    w.store.addLogRow(cited.runId, 'run.failed', 'failed');
+    w.store.addLogRow(cited.runId, event, decision);
     const { key } = await raiseWith(w, { kind: 'run', runId: cited.runId });
     await w.parts.checkEvidence();
     expect(await label(w, key)).toBe('checked');
+  });
+
+  it.each([
+    ['a refused publish (a forbidden path the agent touched)', 'publish.refused', 'refused'],
+    ['a refused start', 'run.start_refused', 'refused'],
+    ['a failed run transition alone', 'run.transition', 'failed'],
+  ] as const)('review F5: a run whose only failure is %s is `unverified`', async (_name, event, decision) => {
+    w = await raiseWorld();
+    const cited = w.store.addRunningStep();
+    w.store.addLogRow(cited.runId, 'step.ended', 'ok');
+    w.store.addLogRow(cited.runId, event, decision);
+    const { key } = await raiseWith(w, { kind: 'run', runId: cited.runId });
+    await w.parts.checkEvidence();
+    expect(await label(w, key)).toBe('unverified');
   });
 
   it.each([
@@ -276,7 +312,7 @@ describe('run evidence (3.2)', () => {
   ])('%s is `unverified`', async (_name, which) => {
     w = await raiseWorld();
     const other = w.store.addRunningStep({ app: which === 'other-app' ? 'other-app' : 'my-app' });
-    if (which === 'other-app') w.store.addLogRow(other.runId, 'run.failed', 'failed');
+    if (which === 'other-app') w.store.addLogRow(other.runId, 'step.ended', 'failed');
     if (which === 'clean') w.store.addLogRow(other.runId, 'step.ended', 'ok');
     if (which === 'raise-refusal') w.store.addLogRow(other.runId, 'raise.refused', 'refused');
     const step = w.store.addRunningStep();
@@ -312,6 +348,29 @@ describe('labels and what they reach (inv-40)', () => {
       raiseInput({ evidence: { kind: 'quote', path: 'src/orders/parse.ts', quote: GOOD_QUOTE } }) as RaiseInput,
     );
     expect(a).toEqual({ key: 'ASF-1' });
+  });
+
+  it('review F8: past the store’s read limit, no unlabelled item is labelled without its check', async () => {
+    w = await raiseWorld();
+    await raiseWith(w, { kind: 'quote', path: 'src/orders/parse.ts', quote: GOOD_QUOTE });
+    const [one] = await w.store.raisedItems();
+    if (!one) throw new Error('no item');
+    // More unlabelled items than one read returns; the read returns none of them (as if the due
+    // ones sorted past the limit).
+    const many = Array.from({ length: PENDING_READ_MAX + 1 }, (_, n) => ({ ...one, itemId: `${one.itemId}-${n}` }));
+    w.store.raisedItems = async () => many;
+    const limits: number[] = [];
+    w.store.pendingEvidence = async (limit: number) => {
+      limits.push(limit);
+      return [];
+    };
+    const labelled: string[] = [];
+    w.store.setEvidence = async (id: string) => {
+      labelled.push(id);
+    };
+    await w.parts.checkEvidence();
+    expect(limits).toEqual([PENDING_READ_MAX]);
+    expect(labelled).toEqual([]);
   });
 
   it('never throws', async () => {

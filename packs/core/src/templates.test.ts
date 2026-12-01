@@ -169,7 +169,8 @@ describe('pack lint refuses in the templates', () => {
     {
       name: 'review F2: the test job skipped by a condition',
       file: `${DC}/workflow.yml`,
-      change: (t) => t.replace('    name: diff-coverage-tests\n', "    name: diff-coverage-tests\n    if: github.actor == 'x'\n"),
+      change: (t) =>
+        t.replace('    name: diff-coverage-tests\n', "    name: diff-coverage-tests\n    if: github.actor == 'x'\n"),
       rule: 'template-workflow',
     },
     {

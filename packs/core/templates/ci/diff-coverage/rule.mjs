@@ -292,7 +292,9 @@ export function main(argv, io) {
       allowPositionals: false,
     }));
   } catch {
-    io.stderr('usage: rule --base <sha> --head <sha> --config <file> --diff-cover <bin> [--repo <dir>] [--coverage <file>]\n');
+    io.stderr(
+      'usage: rule --base <sha> --head <sha> --config <file> --diff-cover <bin> [--repo <dir>] [--coverage <file>]\n',
+    );
     return 2;
   }
   if (!values.base || !values.head || !values.config || !values['diff-cover']) {

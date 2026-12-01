@@ -17,13 +17,16 @@ const RULE_KEY = /^[A-Za-z0-9_./:@-]{1,128}$/;
  * The argv for one Biome run on `tree` (absolute; also the cwd). `configDir` is the merge base's
  * `.github/code-health/` copy, outside every tree; `--config-path` turns Biome's own config
  * discovery off. Biome resolves `vcs.root` from the config's folder, so the tree is passed as the
- * VCS root: its (overlaid) `.gitignore` and `.ignore` files are the ones read.
+ * VCS root: its (overlaid) `.gitignore` and `.ignore` files are the ones read when `ignoreFiles`.
+ * Without it (the counts compared, review F3) every file of the tree is linted: a worktree holds
+ * tracked files only, so that is every tracked file, wherever an ignore file points.
  */
-export function biomeArgs(configDir: string, tree: string): string[] {
+export function biomeArgs(configDir: string, tree: string, ignoreFiles = false): string[] {
   return [
     'lint',
     `--config-path=${configDir}`,
     `--vcs-root=${tree}`,
+    ...(ignoreFiles ? [] : ['--vcs-use-ignore-file=false']),
     '--reporter=json',
     '--max-diagnostics=none',
     '--colors=off',

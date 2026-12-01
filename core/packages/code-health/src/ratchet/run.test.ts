@@ -187,10 +187,27 @@ describe('inv-44 red', () => {
     expect(has(r, { code: 'head-files-hide' })).toBe(true);
   });
 
-  it('a head that deletes the .gitignore is measured with the merge base one', async () => {
+  it('a head that deletes the .gitignore: a tracked file under dist/ counts all the same (review F3)', async () => {
     const r = await pr({ '.gitignore': null, 'dist/out.js': 'WARN(noAny)\n' });
-    // dist/ stays ignored under the base's .gitignore: no rise in the gated count.
-    expect(r.rows.find((x) => x.rule === 'lint/fake/noAny')).toMatchObject({ base: 2, head: 2 });
+    expect(r.rows.find((x) => x.rule === 'lint/fake/noAny')).toMatchObject({ base: 2, head: 3 });
+    expect(has(r, { code: 'rule-up', rule: 'lint/fake/noAny', detail: '2 -> 3' })).toBe(true);
+  });
+
+  it('review F3: a tracked file added under a path the merge base ignores counts', async () => {
+    const r = await pr({ 'dist/c.ts': 'WARN(noAny)\nWARN(noAny)\nWARN(noAny)\n' });
+    expect(r.verdict).toBe('red');
+    expect(has(r, { code: 'rule-up', tool: 'biome', rule: 'lint/fake/noAny', detail: '2 -> 5' })).toBe(true);
+  });
+
+  it('review F3: a file with warnings moved under a path the merge base ignores is no improvement', async () => {
+    const r = await pr({ 'src/a.ts': null, 'dist/a.ts': 'x WARN(noAny)\ny WARN(noAny)\nz WARN(other)\n' });
+    expect(r.rows.find((x) => x.rule === 'lint/fake/noAny')).toMatchObject({ base: 2, head: 2, verdict: 'equal' });
+    expect(r.rows.some((x) => x.verdict === 'down')).toBe(false);
+  });
+
+  it('review F3: jscpd counts clones under base-ignored paths too (report-only, as a note)', async () => {
+    const r = await pr({ 'dist/copy.ts': 'CLONE(typescript)\n' });
+    expect(r.notes.some((n) => n.code === 'rule-new' && n.tool === 'jscpd')).toBe(true);
   });
 
   it('a tool-ignore entry in package.json over a file with warnings', async () => {
