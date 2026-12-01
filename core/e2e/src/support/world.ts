@@ -22,7 +22,7 @@ import { FakeForge, FakeHarness, FakeIdp, FakeSandbox, fakeSeatRoute } from '@as
 import { parseServiceConfig, type RunningService, type ServiceLogger, startService } from '@asf/service';
 import { openStore } from '@asf/store';
 import { type Database, freshDatabase } from './db.js';
-import { lockText, publishPack } from './pack.js';
+import { corePackFiles, lockText, publishPack } from './pack.js';
 import { APP, appFiles, type FactoryOptions, OWNER, PIN, REPO } from './repo.js';
 import { ScriptedSandbox } from './sandbox.js';
 
@@ -147,6 +147,8 @@ export interface WorldOptions extends FactoryOptions {
   prepare?: (forge: FakeForge) => void | Promise<void>;
   /** v0.3: no pack repo and no `factory.lock` (the first start after v0.2). */
   noLock?: boolean;
+  /** v0.3: extra files in the published core pack (e.g. `policies/<name>.yaml`, scenario am). */
+  packFiles?: Record<string, string>;
   /** v0.3 §3.6: an `oauth` block naming a loopback fake IdP (the MCP door's owner sessions). */
   oauth?: boolean;
 }
@@ -200,7 +202,9 @@ export class World {
   }
 
   private async init(): Promise<void> {
-    const lock = this.opts.noLock ? undefined : lockText(await publishPack(this.forge));
+    const lock = this.opts.noLock
+      ? undefined
+      : lockText(await publishPack(this.forge, { ...corePackFiles(), ...this.opts.packFiles }));
     await this.forge.addRepo(this.repo, {
       ...appFiles({ ...this.opts, ...(lock ? { lock } : {}) }),
       ...this.opts.files,
@@ -366,13 +370,13 @@ export class World {
     this.cleanups.push(fn);
   }
 
-  /** Runs first at `close`, before any service stops (e.g. letting a "crashed" service's code unwind). */
+  /** Run first at `close`, together, before any service stops (e.g. a "crashed" service's code unwinding). */
   beforeStop(fn: () => Promise<unknown>): void {
     this.preStops.push(fn);
   }
 
   async close(): Promise<void> {
-    for (const f of this.preStops.splice(0)) await f().catch(() => undefined);
+    await Promise.all(this.preStops.splice(0).map((f) => f().catch(() => undefined)));
     // A scenario that failed mid-step leaves a tick waiting on it: end every live step first.
     if (this.svc) await this.svc.ctx.control.pause('teardown', true, 'service').catch(() => undefined);
     for (const s of this.services.reverse()) await s.stop().catch(() => undefined);

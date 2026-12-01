@@ -43,7 +43,7 @@ export function restart(w: World): Promise<RunningService> {
 }
 
 /** Ticks `d` until a build or fix step's agent is live, then kills the process. */
-export async function crashMidBuild(w: World, d: Doomed): Promise<void> {
+export async function crashMidBuild(d: Doomed): Promise<void> {
   const before = d.sandbox.of('build-or-fix').length;
   d.ticking = d.svc.tick().catch(() => undefined);
   await waitFor('a build step to be live', async () => d.sandbox.of('build-or-fix').length > before);

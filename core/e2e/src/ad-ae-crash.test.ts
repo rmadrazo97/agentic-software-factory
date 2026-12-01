@@ -18,7 +18,7 @@ const OUTPUTS = { triage: SPEC_BRIEF, verify: passingReview(SPEC_BRIEF.acceptanc
 
 describe.skipIf(!hasDatabase)('(ad), (ae) crash recovery', () => {
   let w: World;
-  afterEach(async () => w?.close());
+  afterEach(async () => w?.close(), 30_000);
   afterAll(dropTemplates);
 
   it('(ad) a restart mid-build after one pushed commit resumes from it: one PR, one review brief', async () => {
@@ -27,7 +27,7 @@ describe.skipIf(!hasDatabase)('(ad), (ae) crash recovery', () => {
     const { key, runId } = await w.accepted('Write the export spec first');
     await w.svc.stop();
     const dead = await doomedService(w);
-    await crashMidBuild(w, dead);
+    await crashMidBuild(dead);
     // The spec step had published: the run's branch head is its commit.
     const pushed = (await w.forge.listBranches(w.repo)).find((b) => b.name === `factory/${key}-${runId}`)?.sha;
     expect(pushed).toBeTruthy();
@@ -76,7 +76,7 @@ describe.skipIf(!hasDatabase)('(ad), (ae) crash recovery', () => {
     for (let attempt = 1; attempt <= 4; attempt += 1) {
       const d = await doomedService(w);
       if (attempt > 1) expect((await w.item(key)).run).toMatchObject({ state: 'queued', attempts: attempt - 1 });
-      await crashMidBuild(w, d);
+      await crashMidBuild(d);
     }
     // ... the fourth has no attempt left: the run fails `interrupted` at the restart, no sandbox left.
     const svc = await restart(w);
@@ -98,7 +98,7 @@ describe.skipIf(!hasDatabase)('(ad), (ae) crash recovery', () => {
     // CI red: a fix step starts and hangs; the crash comes while it runs.
     w.script('hang');
     await w.ci(second.key, 'failure');
-    await crashMidBuild(w, d);
+    await crashMidBuild(d);
     const branch = waiting.run?.branch as string;
     await w.forge.pushAs(w.repo, branch, { authorId: OWNER.id, files: { 'src/by-hand.ts': 'export const x = 1;\n' } });
     await restart(w);

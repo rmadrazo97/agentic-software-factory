@@ -21,6 +21,7 @@ import {
   ApiError,
   type ApiErrorBody,
   type ApiErrorCode,
+  assertDoorHolds,
   type DoorKind,
   doorHolds,
   HTTP_ACTION_NAMES,
@@ -29,7 +30,6 @@ import {
   LOOPBACK_HOST,
   mask,
   ownerActor,
-  assertDoorHolds,
   StoreConflictError,
 } from '@asf/api';
 import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest } from 'fastify';
@@ -214,7 +214,9 @@ export function createHttpApi(o: HttpApiOptions): HttpApi {
     } catch (e) {
       o.log.warn('invoke.door_refused', { action: name, door: who.door });
       if (HTTP_ACTION_NAMES.includes(name as HttpActionName)) {
-        await o.onDoorRefused?.(name as HttpActionName, who.door).catch(() => o.log.error('http.door_refused_log_failed'));
+        await o
+          .onDoorRefused?.(name as HttpActionName, who.door)
+          .catch(() => o.log.error('http.door_refused_log_failed'));
       }
       throw e;
     }

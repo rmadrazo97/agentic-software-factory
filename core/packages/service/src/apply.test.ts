@@ -5,12 +5,20 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { type FactoryState, type Repo, type Store, StoreConflictError } from '@asf/api';
+import {
+  type CorePack,
+  type FactoryState,
+  type LockedPack,
+  type PolicySpec,
+  type Repo,
+  type Store,
+  StoreConflictError,
+} from '@asf/api';
 import { FakeForge } from '@asf/seams/fakes';
-import { spec } from '@asf/spec';
+import { formatLock, loadWithPack, spec, validateFactory } from '@asf/spec';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { createAppliedConfig } from './apply.js';
-import type { ServiceLogger } from './context.js';
+import { type ApplyPackSource, createAppliedConfig, type PackPolicyLoads } from './apply.js';
+import { PackRefused, type ServiceLogger } from './context.js';
 
 const FIXTURE = fileURLToPath(new URL('../../spec/src/testing/fixtures/v0.1/.factory/', import.meta.url));
 const read = (p: string) => readFileSync(join(FIXTURE, p), 'utf8');
@@ -217,5 +225,123 @@ describe('createAppliedConfig', () => {
     await expect(broken.refresh()).rejects.toThrow();
     expect(broken.current()).toBeNull();
     expect(applied.current()?.commit).toBe(goodCommit);
+  });
+});
+
+describe('v0.3: the locked pack (invariants 24, 25)', () => {
+  const LOCK = {
+    alias: 'core' as const,
+    git: 'https://github.com/asf-packs/core',
+    ref: 'v0.1.0',
+    commit: 'a'.repeat(40),
+    contentHash: `sha256:${'b'.repeat(64)}`,
+  };
+  const lockFile = (l = LOCK) => formatLock({ lockVersion: 1, packs: { core: l } });
+  const packOf = (l = LOCK, policies?: Record<string, PolicySpec>): CorePack =>
+    ({
+      name: 'core',
+      source: { commit: l.commit, contentHash: l.contentHash },
+      ...(policies ? { policies } : {}),
+    }) as unknown as CorePack;
+
+  let logged: { event: string; data: unknown }[];
+  let loads: { lock: LockedPack; allow: readonly string[] | undefined }[];
+  let next: (l: LockedPack) => Promise<CorePack>;
+  const packSource: ApplyPackSource = {
+    load: (lock, allow) => {
+      loads.push({ lock, allow });
+      return next(lock);
+    },
+  };
+  const packPolicies: PackPolicyLoads = {
+    preview: (i) => {
+      const r = validateFactory(i.files, { commit: i.commit, controlRepo: i.controlRepo });
+      return r.config ? { ok: true, config: r.config } : { ok: false, problems: r.problems };
+    },
+    withPack: (i) => loadWithPack(i),
+  };
+  const makeWithPack = () =>
+    createAppliedConfig({
+      controlRepo: REPO,
+      forge,
+      spec,
+      store: {
+        ...store,
+        appendLog: async (e) => {
+          logged.push({ event: e.event, data: e.data });
+          return logged.length;
+        },
+      },
+      log: quiet,
+      packSource,
+      packPolicies,
+    });
+
+  beforeEach(() => {
+    logged = [];
+    loads = [];
+    next = async (l) => packOf(l);
+  });
+
+  it('applies a locked version with its pack, loaded with the version’s packs.allow; pack.applied once', async () => {
+    const head = await push({ '.factory/factory.lock': lockFile() });
+    const applied = makeWithPack();
+    expect(await applied.refresh()).toEqual({ applied: true, commit: head, problems: [] });
+    expect(applied.pack()?.source).toEqual({ commit: LOCK.commit, contentHash: LOCK.contentHash });
+    expect(loads).toEqual([{ lock: LOCK, allow: ['https://github.com/asf-packs/'] }]);
+    await applied.refresh();
+    expect(logged).toEqual([{ event: 'pack.applied', data: { commit: LOCK.commit } }]);
+  });
+
+  it('a refused pack refuses the version: the last valid version and its pack stay (pack.refused)', async () => {
+    await push({ '.factory/factory.lock': lockFile() });
+    const applied = makeWithPack();
+    await applied.refresh();
+    const good = applied.current()?.commit;
+    next = async () => {
+      throw new PackRefused('hash');
+    };
+    const tampered = { ...LOCK, commit: 'c'.repeat(40) };
+    const head = await push({ '.factory/factory.lock': lockFile(tampered) });
+    const r = await applied.refresh();
+    expect(r.applied).toBe(false);
+    expect(r.problems.map((p) => `${p.file} ${p.rule}`)).toEqual(['.factory/factory.lock pack.hash']);
+    expect(applied.current()?.commit).toBe(good);
+    expect(applied.pack()?.source?.commit).toBe(LOCK.commit);
+    expect(store.failed.at(-1)).toEqual({ commit: head, rules: ['pack.hash'] });
+    expect(logged.map((l) => l.event)).toEqual(['pack.applied', 'pack.refused']);
+    expect(logged[1]?.data).toEqual({ check: 'hash' });
+    // Anything but a typed refusal is a fetch failure: fail closed too.
+    next = async () => {
+      throw new Error('mirror broke');
+    };
+    await push({ '.factory/factory.lock': lockFile({ ...LOCK, commit: 'd'.repeat(40) }) });
+    expect((await applied.refresh()).problems.map((p) => p.rule)).toEqual(['pack.fetch']);
+    expect(applied.current()?.commit).toBe(good);
+  });
+
+  it('no lock: the version applies with no pack (every run then fails start check lock)', async () => {
+    const applied = makeWithPack();
+    expect((await applied.refresh()).applied).toBe(true);
+    expect(applied.pack()).toBeNull();
+    expect(applied.current()?.pack ?? null).toBeNull();
+    expect(loads).toEqual([]);
+  });
+
+  it('a listed core:<policy> applies with the loaded pack’s policy: a lower maxLines tightens', async () => {
+    next = async (l) => packOf(l, { strict: { mergeTiers: { approveMerge: { maxLines: 50 } } } });
+    await push({
+      '.factory/factory.lock': lockFile(),
+      '.factory/factory.yaml':
+        GOOD_FILES['.factory/factory.yaml']?.replace('policies: [local]', 'policies: [local, core:strict]') ?? '',
+    });
+    const applied = makeWithPack();
+    expect((await applied.refresh()).problems).toEqual([]);
+    expect(applied.current()?.policy.approveMerge?.maxLines).toBe(50);
+    // A pack without that policy: refused as dangling, never skipped.
+    next = async (l) => packOf({ ...l });
+    await push({ '.factory/factory.lock': lockFile({ ...LOCK, commit: 'e'.repeat(40) }) });
+    expect((await applied.refresh()).problems.map((p) => p.rule)).toEqual(['resolve.ref-dangling']);
+    expect(applied.current()?.policy.approveMerge?.maxLines).toBe(50);
   });
 });

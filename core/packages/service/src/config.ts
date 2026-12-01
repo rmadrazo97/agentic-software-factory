@@ -268,6 +268,8 @@ export async function loadServiceConfig(path: string, home: string = homedir()):
   const withDefaults = {
     apiTokenPath: join(home, LOCAL_FILES.apiToken),
     slackApiTokenPath: join(home, LOCAL_FILES.slackApiToken),
+    // v0.3 §3.5: the pack cache (files keyed by content hash; holds no secret).
+    packCacheDir: join(home, '.cache', 'asf', 'packs'),
     ...(raw as Record<string, unknown>),
   };
   const config = parseServiceConfig(expandHome(withDefaults, home));

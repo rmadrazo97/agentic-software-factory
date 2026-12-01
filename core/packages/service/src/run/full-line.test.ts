@@ -541,6 +541,12 @@ describe.skipIf(!hasDatabase)('route onboard', () => {
     expect(await w.store.getRun(run.id)).toMatchObject({ state: 'waiting', waitKind: 'ci' });
     expect(order).toEqual(['control', 'app']);
     expect(w.controlPublisher.calls[0]?.report.level).toBe(2);
+    // V3-15 fix: `onboard.published` (§5) once both pull requests exist.
+    const published = (await w.store.listLog({ runId: run.id, limit: 100 })).filter(
+      (e) => e.event === 'onboard.published',
+    );
+    const after = await w.store.getRun(run.id);
+    expect(published.map((e) => e.data)).toEqual([{ controlPr: expect.any(Number), appPr: after?.prNumber, level: 2 }]);
     expect(steps).toHaveLength(1);
     expect(steps[0]).toMatchObject({
       kind: 'onboard',

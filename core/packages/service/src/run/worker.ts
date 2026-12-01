@@ -495,7 +495,24 @@ export class Worker {
       return;
     }
     const pub = await this.publish(run, res.stepId, checked);
-    if ((await this.published(run.id, pub, false)) === 'ok') await this.toCi(run.id);
+    if ((await this.published(run.id, pub, false)) !== 'ok') return;
+    // §5 (V3-15 fix): both pull requests exist, the control repo's first (`onboard.published`).
+    const after = await ctx.store.getRun(run.id);
+    if (after?.prNumber) {
+      await ctx.store
+        .appendLog({
+          event: 'onboard.published',
+          data: { controlPr: control.pr.number, appPr: after.prNumber, level: report.data.level },
+          workItemId: run.workItemId,
+          runId: run.id,
+          stepId: res.stepId,
+          decision: 'ok',
+          reason: null,
+          actor: 'service',
+        })
+        .catch(() => ctx.log.error('run.onboard_published_log_failed', { runId: run.id }));
+    }
+    await this.toCi(run.id);
   }
 
   /**

@@ -174,6 +174,7 @@ describe('loadServiceConfig', () => {
     expect(c.githubApp.privateKeyPath).toBe('/home/octo/.config/asf/app.pem');
     expect(c.apiTokenPath).toBe('/home/octo/.config/asf/api-token');
     expect(c.slackApiTokenPath).toBe('/home/octo/.config/asf/api-token-slack');
+    expect(c.packCacheDir).toBe('/home/octo/.cache/asf/packs');
     expect(c.extraUsageOffConfirmedAt).toBe('2026-11-30');
   });
 

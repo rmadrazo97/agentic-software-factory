@@ -17,6 +17,10 @@ export interface FactoryOptions {
   foreignApp?: Repo;
   /** v0.3: `.factory/factory.lock` (the world publishes the pack and writes it); absent: no lock. */
   lock?: string;
+  /** v0.3: core pack policies listed after `local` (`core:<name>`, scenario am). */
+  packPolicies?: string[];
+  /** v0.3: `packs.core.git` (default the official `https://github.com/asf-packs/core`). */
+  packUrl?: string;
 }
 
 export function factoryYaml(o: FactoryOptions = {}): string {
@@ -27,8 +31,8 @@ export function factoryYaml(o: FactoryOptions = {}): string {
 kind: Factory
 metadata: { name: owner }
 spec:
-  packs: { core: { git: https://github.com/asf-packs/core, ref: v0.1.0 } }
-  policies: [local]
+  packs: { core: { git: ${o.packUrl ?? 'https://github.com/asf-packs/core'}, ref: v0.1.0 } }
+  policies: [${['local', ...(o.packPolicies ?? []).map((n) => `core:${n}`)].join(', ')}]
   runners:
     default:
       harness: { type: claude-code, version: "${PIN}" }

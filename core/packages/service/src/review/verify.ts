@@ -25,6 +25,7 @@ import {
 import { git, type Pr } from '@asf/seams';
 import type { ReviewHeadResult, RunStepResult, ServiceContext, TierDecision } from '../context.js';
 import { areaCapHits, chooseTier, coverageFact, neverAutoMergeHits, stricterTier } from '../gates/tier.js';
+import { postStampedComment } from '../publish/stamp.js';
 import { readDiff } from './diff.js';
 import { inline, renderReviewComment } from './render.js';
 import { allCriteriaMet, type Check, ciGreen, verifyStatus } from './rules.js';
@@ -187,7 +188,20 @@ export async function postReview(
     return { statusSet, tier, posted: false };
   }
   // A failed comment is retried by nobody on a run (the brief is stored either way), so say so in the log.
-  const posted = await ctx.forge.comment(h.repo, pr.number, body).then(
+  // v0.3 §3.3 (invariant 23): a run's review brief is stamped and posted once per head, so a
+  // verify redone after a crash finds its own comment and posts nothing twice.
+  const post =
+    h.runId === null
+      ? ctx.forge.comment(h.repo, pr.number, body)
+      : postStampedComment({
+          forge: ctx.forge,
+          ownComments: (r, n) => ctx.forge.ownComments(r, n),
+          repo: h.repo,
+          prNumber: pr.number,
+          stamp: { purpose: 'review-brief', runId: h.runId, headSha: pr.headSha },
+          body,
+        });
+  const posted = await post.then(
     () => true,
     () => {
       ctx.log.warn('review.comment_failed', { runId: h.runId, prNumber: pr.number });

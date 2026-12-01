@@ -19,7 +19,6 @@ import {
   MCP_PATH,
   type McpDoor,
   mask,
-  ownerActor,
   S3_DEFAULT_MCP_AUTH_MODE,
   type SpecApi,
   type Store,
@@ -43,14 +42,14 @@ import {
   readApiToken,
   readSlackApiToken,
 } from './config.js';
-import {
-  type Module,
-  type PackSource,
-  type RunningService,
-  type ServiceAdapters,
-  type ServiceConfig,
-  type ServiceContext,
-  type ServiceLogger,
+import type {
+  Module,
+  PackSource,
+  RunningService,
+  ServiceAdapters,
+  ServiceConfig,
+  ServiceContext,
+  ServiceLogger,
 } from './context.js';
 import { createHealth, type HealthProbe } from './health.js';
 import { createHttpApi, type HttpApi } from './http.js';
@@ -245,7 +244,9 @@ export async function startService(
     const packPolicies: PackPolicyLoads = {
       preview: (i) => {
         const r = validateFactory(i.files, { commit: i.commit, controlRepo: i.controlRepo });
-        return r.problems.length === 0 && r.config ? { ok: true, config: r.config } : { ok: false, problems: r.problems };
+        return r.problems.length === 0 && r.config
+          ? { ok: true, config: r.config }
+          : { ok: false, problems: r.problems };
       },
       withPack: (i) => loadWithPack(i),
     };
@@ -417,14 +418,12 @@ export async function startService(
       }
     }
 
-    // `door.auth` (invariant 27): every refusal is a run-log row; an owner session at most once a
-    // minute (one sign-in makes many requests). Never the token or a non-owner's identity.
-    let lastOkLogged = Number.NEGATIVE_INFINITY;
+    // `door.auth` (invariant 27): every refusal is a run-log row (never the token or a
+    // non-owner's identity); an owner session goes to the operator log only.
     const doorAuth = (outcome: DoorAuthOutcome): void => {
-      const t = clock.now().getTime();
       if (outcome === 'ok') {
-        if (t - lastOkLogged < 60_000) return;
-        lastOkLogged = t;
+        log.info('door.auth', { door: 'mcp', outcome });
+        return;
       }
       void store
         .appendLog({
@@ -433,9 +432,9 @@ export async function startService(
           workItemId: null,
           runId: null,
           stepId: null,
-          decision: outcome === 'ok' ? 'ok' : 'refused',
+          decision: 'refused',
           reason: null,
-          actor: outcome === 'ok' ? ownerActor(config.owner.id, 'mcp') : 'service',
+          actor: 'service',
         })
         .catch(() => log.error('door.auth_log_failed'));
     };

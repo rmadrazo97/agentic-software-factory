@@ -159,7 +159,9 @@ export function createAppliedConfig(deps: ApplyDeps): FactoryConfig {
   }
 
   /** The locked pack of `config` (fetched, hashed, loaded), or the check that refused it. */
-  async function loadPackOf(config: EffectiveConfig): Promise<{ ok: true; pack: CorePack } | { ok: false; check: PackRefusal }> {
+  async function loadPackOf(
+    config: EffectiveConfig,
+  ): Promise<{ ok: true; pack: CorePack } | { ok: false; check: PackRefusal }> {
     const lock = config.pack;
     if (!lock || !deps.packSource) throw new Error('no lock or pack source');
     try {
@@ -212,9 +214,7 @@ export function createAppliedConfig(deps: ApplyDeps): FactoryConfig {
     files: Map<string, Buffer | null>,
     commit: string,
     storedModelMap: Record<string, string>,
-  ): Promise<
-    { ok: true; config: EffectiveConfig; pack: CorePack | null } | { ok: false; problems: SpecProblem[] }
-  > {
+  ): Promise<{ ok: true; config: EffectiveConfig; pack: CorePack | null } | { ok: false; problems: SpecProblem[] }> {
     const loaded = await loadVersion(files, commit);
     if (!loaded.ok) return loaded;
     const mapProblems = deps.spec.checkModelMap(storedModelMap, loaded.config.models.tiers);

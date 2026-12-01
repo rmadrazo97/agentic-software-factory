@@ -23,7 +23,7 @@ import {
   type ServiceLogger,
 } from './context.js';
 import type { ServiceParts } from './loop.js';
-import { ServiceStartError, startService } from './main.js';
+import { mcpOAuthOptions, ServiceStartError, startService } from './main.js';
 
 const run = promisify(execFile);
 const baseUrl = process.env.DATABASE_URL;
@@ -322,6 +322,71 @@ describe.skipIf(!baseUrl)('startService', () => {
     });
     expect(r).toEqual({ posted: false, statusSet: null, verdict: null, reason: 'no-item' });
     expect(forge.statusWrites).toEqual([]);
+  });
+
+  it('v0.3: wires the six full-line parts (no NotWired placeholder); the invoker refuses accept from mcp', async () => {
+    svc = await start({ real: true });
+    const ctx = svc.ctx;
+    expect(await ctx.recovery.sweep()).toEqual({ requeued: 0, failed: 0 });
+    expect(typeof ctx.parked.park).toBe('function');
+    expect(typeof ctx.controlPublisher.publishOnboarding).toBe('function');
+    // No Program run: refused (typed), never NotWired.
+    await expect(ctx.programs.spawn('00000000-0000-4000-8000-000000000000')).rejects.toMatchObject({
+      name: 'ProgramRefused',
+    });
+    // No lock in this repo: no pack applied; the source refuses a URL outside packs.allow.
+    await expect(
+      ctx.packSource.load({
+        alias: 'core',
+        git: 'https://github.com/someone/core',
+        ref: 'v1.0.0',
+        commit: 'a'.repeat(40),
+        contentHash: `sha256:${'b'.repeat(64)}`,
+      }),
+    ).rejects.toMatchObject({ name: 'PackRefused', check: 'not-allowed' });
+    // The invoker: the HTTP API's handlers in-process, `accept` only from the CLI (§3.8).
+    const view = await ctx.invoker.call('config', {}, { door: 'mcp' });
+    expect(view.controlRepo).toEqual(REPO);
+    await expect(
+      ctx.invoker.call(
+        'accept',
+        { key: 'ASF-1', confirmKey: 'ASF-1', version: 1, sha256: 'a'.repeat(64), userToken: 'ghu_x' },
+        { door: 'mcp' },
+      ),
+    ).rejects.toMatchObject({ code: 'forbidden', rule: 'door' });
+    const refused = (await store.listLog({ limit: 100 })).filter((e) => e.event === 'brief.refused');
+    expect(refused.at(-1)).toMatchObject({ data: { check: 'door' }, actor: 'owner:1001@mcp' });
+    // Without `oauth` the door takes no owner session: a bearer that is no run token is refused.
+    const r = await fetch(svc.mcpUrl, {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        accept: 'application/json, text/event-stream',
+        authorization: 'Bearer ghu_ownerSession00000000000000000000',
+      },
+      body: '{}',
+    });
+    expect(r.status).toBeGreaterThanOrEqual(400);
+  });
+
+  it('v0.3: the MCP door options follow service.yaml oauth', () => {
+    const onAuth = () => {};
+    const invoker = { call: async () => Promise.reject(new Error('unused')) } as never;
+    expect(mcpOAuthOptions(config(), { forge }, { invoker }, onAuth)).toEqual({ onAuth });
+    const withOAuth = config({ oauth: { issuer: 'https://github.com/login/oauth', clientId: 'Iv23liIDENTITY' } });
+    const o = mcpOAuthOptions(withOAuth, { forge }, { invoker }, onAuth);
+    expect(o).toMatchObject({
+      ownerId: OWNER.id,
+      invoke: invoker,
+      onAuth,
+      oauth: { issuer: 'https://github.com/login/oauth', clientId: 'Iv23liIDENTITY', mode: 'direct' },
+    });
+    expect(o.oauth?.resource).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/mcp$/);
+    const proxy = config({
+      oauth: { issuer: 'https://github.com/login/oauth', clientId: 'Iv23liIDENTITY' },
+      spikeS3: { mcpAuthMode: 'proxy' },
+    });
+    expect(mcpOAuthOptions(proxy, { forge }, { invoker }, onAuth).oauth?.mode).toBe('proxy');
   });
 
   it('refuses to start when an action has no handler', async () => {

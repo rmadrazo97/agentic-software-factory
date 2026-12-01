@@ -10,6 +10,7 @@ import { appOfRepo } from './reviewer.js';
 import { ciChecks } from './rules.js';
 import { effectiveConfig, type Harness, makeHarness, reviewBrief, waitingRun } from './testing/context.js';
 import { baseUrl, freshDatabase, type TestDb } from './testing/db.js';
+import { postReview } from './verify.js';
 
 const d = baseUrl ? describe : describe.skip;
 const NONE: ReviewHeadResult = { posted: false, statusSet: null, verdict: null };
@@ -388,6 +389,40 @@ d('Reviewer.reviewHead', () => {
         waitKind: 'review',
         tier: 'approve-merge',
       });
+    });
+
+    it('V3-15 fix (inv-23): the run review brief is stamped, and posted once per head however often it is posted', async () => {
+      const { run, item, pr } = await waitingRun(h);
+      h.forge.setCheck(h.repo, run.headSha as string, 'ci/test', 'success');
+      h.steps.push({ result: { structured: reviewBrief('pass') } });
+      await h.ctx.reviewer.reviewHead({ workItemId: item.id, runId: run.id, repo: h.repo, pr, briefId: run.briefId });
+      const comments = h.forge.comments(h.repo, pr.number);
+      expect(comments.at(-1)?.trimEnd().split('\n').at(-1)).toBe(
+        `factory-stamp: review-brief run=${run.id} head=${pr.headSha}`,
+      );
+      // A verify redone after a crash posts the same brief again: nothing new appears.
+      const config = h.ctx.factory.current();
+      if (!config) throw new Error('no config');
+      const again = await postReview(
+        h.ctx,
+        {
+          key: item.key,
+          workItemId: item.id,
+          app: run.app,
+          runId: run.id,
+          repo: h.repo,
+          pr,
+          config,
+          checks: [{ name: 'ci/test', status: 'success' }],
+          baseSha: pr.baseSha,
+          brief: { title: 'T', intent: 'I', acceptance: ['c'] },
+          budgetMs: 60_000,
+        },
+        reviewBrief('pass'),
+        false,
+      );
+      expect(again.posted).toBe(true);
+      expect(h.forge.comments(h.repo, pr.number)).toHaveLength(comments.length);
     });
 
     it('does nothing for a run that is not waiting on CI at that head, or another item or brief', async () => {
