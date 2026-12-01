@@ -2,7 +2,8 @@
 // ID in log rows names no one. Host-only (admin.ts is not a door). Text-free log rows stay their
 // 12 months; nothing else is deleted. Output is fixed text: it never prints a forge ID or login.
 import { z } from 'zod';
-import type { AdminCommand, PersonStore } from './proposed-contract.js';
+import type { AdminCommand } from '../admin-command.js';
+import type { PersonStore } from './types.js';
 
 const OpaqueIdSchema = z.uuid();
 

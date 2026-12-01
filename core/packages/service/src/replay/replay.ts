@@ -1,6 +1,6 @@
 // `replay --runner <name>` (plan-v0.8 3.6, V8-10; agents "Scoring: replay"; inv-80). The set, the
 // runs, the grader and the table, over the planning and scoring rules of `@asf/release`
-// (`release-replay.ts` until V8-0 adds the dependency).
+// (a service dependency since V8-0).
 //
 // - **Set.** The action (Ship level) reads the merged items of 30 days, fixes the set once
 //   (`planReplay`; at most 200 runs, refused not trimmed) and stores it. The worst-case cost is in
@@ -36,7 +36,7 @@ import {
   type ReplayWait,
   type StoredReplayResult,
   type StoredReplaySet,
-} from './proposed-contract.js';
+} from './types.js';
 import {
   checkReplayRun,
   planReplay,
@@ -46,7 +46,7 @@ import {
   type ReplayTable,
   replaySetId,
   scoreReplay,
-} from './release-replay.js';
+} from '@asf/release';
 
 /** The incumbent runner's name (plan §4: `runners.default`; the candidate is `runners.next`). */
 export const INCUMBENT_RUNNER = 'default';
@@ -233,12 +233,12 @@ class Replay implements ReplayModule {
     };
   }
 
-  private table(plan: ReplayPlan, results: readonly StoredReplayResult[]): ReplayTable | null {
+  private table(plan: ReplayPlan, results: readonly StoredReplayResult[]): ReplayView['table'] {
     const scored = scoreReplay(
       plan,
       results.map((r) => ({ runId: r.planRunId, source: 'grader' as const, outcome: r.outcome, usd: r.usd })),
     );
-    return scored.ok ? scored.table : null;
+    return scored.ok ? viewTable(scored.table) : null;
   }
 
   // ---- the runs ----
@@ -294,6 +294,7 @@ class Replay implements ReplayModule {
       planRunId: run.id,
       app: run.app,
       agent: `core:${run.agent}`,
+      lane: 'development',
       runner,
       appCommit: run.start.appCommit,
     });
@@ -405,4 +406,14 @@ class Replay implements ReplayModule {
     await this.d.store.endReplaySet(plan.setId, reason, this.d.clock.now());
     this.d.log.info('replay.ended', { reason, items: plan.items.length });
   }
+}
+
+/** `release`'s read-only table as the door's view holds it (api's `ReplayTableSchema`). */
+function viewTable(t: ReplayTable): NonNullable<ReplayView['table']> {
+  return {
+    ...t,
+    columns: Object.fromEntries(Object.entries(t.columns).map(([k, c]) => [k, { ...c }])),
+    regressions: [...t.regressions],
+    incomplete: [...t.incomplete],
+  };
 }

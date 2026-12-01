@@ -402,6 +402,7 @@ describe('the set is fixed: edits, expiry, kill and restarts end it, never widen
       planRunId: first.id,
       app: 'shop',
       agent: 'core:implementer',
+      lane: 'development',
       runner: w.runners.default as NonNullable<(typeof w.runners)['default']>,
       appCommit: APP_COMMIT,
     });

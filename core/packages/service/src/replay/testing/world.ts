@@ -3,18 +3,17 @@
 // real `FakeSandbox` and `FakeProxy` for the grader; v0.7's real budget (`budget/testing/world.ts`).
 import { randomUUID } from 'node:crypto';
 import type { Readable } from 'node:stream';
-import { type Brief, briefSha256, matchAny } from '@asf/api';
+import { type Brief, briefSha256, matchAny, type PersonLevel } from '@asf/api';
 import { tarFromFiles } from '@asf/seams';
 import { FakeProxy, FakeSandbox } from '@asf/seams/fakes';
 import { world as budgetWorld, keyConfig, MODEL, RecordingLog, T0, type World } from '../../budget/testing/world.js';
 import type { Caller, RunStepResult } from '../../context.js';
 import type {
-  ReleaseLevel,
   ReplayAppFacts,
   ReplayExecutor,
   ReplayRunnerFacts,
   ReplayStepRequest,
-} from '../proposed-contract.js';
+} from '../types.js';
 import { createReplay, type ReplayDeps, type ReplayModule } from '../replay.js';
 import { MemoryReplayStore } from './memory-store.js';
 
@@ -117,7 +116,7 @@ export interface ReplayWorld {
   proxy: FakeProxy;
   budget: World;
   log: RecordingLog;
-  level: { value: ReleaseLevel | null | 'throws' };
+  level: { value: PersonLevel | null | 'throws' };
   paused: { value: boolean };
   apps: Record<string, ReplayAppFacts>;
   runners: Record<string, ReplayRunnerFacts>;

@@ -1,23 +1,22 @@
 // inv-78: a person acts at their level from host teams; missing data means non-member.
 // Table: team × action. Forge down → refused. A level removed mid-run: the next step waits.
-import { ApiError } from '@asf/api';
+import { ApiError, type EffectiveLevels, type PersonLevel } from '@asf/api';
 import { describe, expect, it } from 'vitest';
 import {
   ACTION_LEVELS,
   atLeast,
   createPeople,
-  type EffectiveLevels,
   levelFromRoster,
   mergeReach,
   namedSlugs,
-  PERSON_ACTOR_RE,
   type PersonAction,
-  type PersonLevel,
   parseHostTeam,
   peopleRefusal,
   personActor,
 } from './index.js';
 import { FakeTeams, MemoryPersonStore } from './testing/fakes.js';
+
+const PERSON_ACTOR_RE = /^person:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}@(?:cli|slack|mcp)$/;
 
 const SHIP = 101;
 const BUILD = 202;

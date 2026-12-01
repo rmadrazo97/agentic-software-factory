@@ -1,7 +1,12 @@
 // Levels from host teams (plan-v0.8 3.5; F-005; inv-78). Pure: the roster and the effective
 // levels go in, a level or "non-member" comes out. Missing data is never a level.
-import type { EffectiveLevels, HostTeam, OrgRoster, PersonAction, PersonLevel } from './proposed-contract.js';
-import { PERSON_LEVELS } from './proposed-contract.js';
+import type { ActionName, EffectiveLevels, OrgRoster, PersonLevel } from '@asf/api';
+import { PERSON_LEVELS } from '@asf/api';
+
+/** `'*'` (linked organisation members) or `@org/team`, as the Policy schema's `hostTeam`. */
+export type HostTeam = string;
+/** Actions a person invokes: the catalogue, v0.8's `replay` included. */
+export type PersonAction = ActionName;
 
 /** Rank: higher reaches further. */
 const RANK: Readonly<Record<PersonLevel, number>> = { propose: 1, build: 2, ship: 3 };

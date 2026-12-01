@@ -2,19 +2,20 @@
 // `factory-admin forget`. Registers no HTTP action: doors call `people.authorize` before a
 // handler runs, `run/**` calls `people.stepStart` before each step (V8-9), and `main.ts` checks
 // `DeployConfig.listen` with `checkListen` / `boundMatches` and each request with `checkRequest`.
-import { ApiError, type DoorKind } from '@asf/api';
-import type { PeopleRefusal, PersonActor } from './proposed-contract.js';
+import { ApiError, type PeopleRefusal } from '@asf/api';
 
 export { FORGET_USAGE, forgetCommand } from './forget.js';
 export {
   ACCOUNTABLE_LEVEL,
   ACTION_LEVELS,
   atLeast,
+  type HostTeam,
   levelFromRoster,
   mergeReach,
   namedSlugs,
   type ParsedTeam,
   parseHostTeam,
+  type PersonAction,
   requiredLevel,
   type TeamMiss,
 } from './levels.js';
@@ -29,7 +30,9 @@ export {
   type RequestRefusal,
 } from './listener.js';
 export { createPeople, type PeopleDeps } from './people.js';
-export * from './proposed-contract.js';
+/** The stored actor of a person acting through a door: the opaque ID, never the forge ID (api, V8-0). */
+export { personActor } from '@asf/api';
+export type { ForgeTeams, PersonStore } from './types.js';
 
 const MESSAGES: Readonly<Record<PeopleRefusal, string>> = {
   'not-a-member': 'you hold no level in this factory',
@@ -42,7 +45,3 @@ export function peopleRefusal(rule: PeopleRefusal): ApiError {
   return new ApiError('refused', MESSAGES[rule], rule);
 }
 
-/** The stored actor of a person acting through a door: the opaque ID, never the forge ID. */
-export function personActor(opaqueId: string, door: DoorKind): PersonActor {
-  return `person:${opaqueId}@${door}`;
-}

@@ -9,7 +9,7 @@
 import type { Actor } from './events.js';
 import type { OwnerActivity } from './heartbeat.js';
 import type { ReplayEndReason, ReplayOutcome } from './launch.js';
-import type { EventKind, RunState } from './states.js';
+import type { EventKind, Lane, MeterMode, ModelRouteName, RunState } from './states.js';
 
 /** One item as `work_items` holds it for the tracker door: no title, no text (3.2). */
 export interface ItemRef {
@@ -106,12 +106,12 @@ export interface StoredReplayResult {
  */
 export interface ReplayRunnerFacts {
   name: string;
-  route: string;
+  route: ModelRouteName;
   modelTier: string;
   modelId: string;
   harness: { type: string; version: string };
-  /** The meter mode a run of it gets (v0.7 `DeployConfig.meter.usage`); a string here (v0.7's `MeterMode`). */
-  meterMode: string;
+  /** The meter mode a run of it gets (v0.7 `DeployConfig.meter.usage`). */
+  meterMode: MeterMode;
   /** `limits.maxBudgetUsd` under `ceilings.maxBudgetUsd`: the replay's worst case per run. */
   maxBudgetUsd: number;
   /** The run's wall clock (`timeoutMinutes`). */
@@ -124,7 +124,8 @@ export interface NewReplayRun {
   planRunId: string;
   app: string;
   agent: string;
-  lane: string;
+  /** `development`: a replay re-runs build work, measured, never published. */
+  lane: Lane;
   runner: ReplayRunnerFacts;
   appCommit: string;
 }

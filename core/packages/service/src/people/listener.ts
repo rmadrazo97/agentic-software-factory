@@ -4,7 +4,7 @@
 // with "loopback or private", checked three times: the configured address before binding, the
 // bound address after, and each request's peer, Host and Origin. Pure, on `node:net` only.
 import { BlockList, isIP } from 'node:net';
-import type { DeployListen } from './proposed-contract.js';
+import type { DeployListen } from '@asf/api';
 
 export type AddressClass = 'loopback' | 'private' | 'unspecified' | 'link-local' | 'public' | 'not-ip';
 

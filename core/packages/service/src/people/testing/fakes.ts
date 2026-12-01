@@ -1,7 +1,7 @@
-// Test doubles for `people/**`: a roster-backed `ForgeTeams` (the proposed seam method, until
-// `FakeForge` gains it at V8-0) and an in-memory `PersonStore`. Test code only.
+// Test doubles for `people/**`: a roster-backed `ForgeTeams` (the seam's `Forge.teams` alone) and an in-memory `PersonStore`. Test code only.
 import { randomUUID } from 'node:crypto';
-import type { ForgeTeams, OrgRoster, PersonStore } from '../proposed-contract.js';
+import type { OrgRoster } from '@asf/api';
+import type { ForgeTeams, PersonStore } from '../types.js';
 
 export class FakeTeams implements ForgeTeams {
   members = new Set<number>();

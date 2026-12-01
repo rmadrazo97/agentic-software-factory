@@ -2,14 +2,10 @@
 // forge on every call: no cache, so a person removed from a team loses the level at the next
 // action or step start. A forge error, an unapplied Policy or a forgotten person is never a level.
 import { ACCOUNTABLE_LEVEL, atLeast, levelFromRoster, namedSlugs, requiredLevel } from './levels.js';
-import type {
-  EffectiveLevels,
-  ForgeTeams,
-  LevelReading,
-  People,
-  PersonAction,
-  PersonStore,
-} from './proposed-contract.js';
+import type { EffectiveLevels } from '@asf/api';
+import type { LevelReading, People } from '../launch-context.js';
+import type { PersonAction } from './levels.js';
+import type { ForgeTeams, PersonStore } from './types.js';
 
 export interface PeopleDeps {
   forge: ForgeTeams;

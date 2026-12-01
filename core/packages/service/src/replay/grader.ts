@@ -27,8 +27,8 @@ import {
 } from '@asf/seams';
 import type { ServiceLogger } from '../context.js';
 import { closedEgressPlan } from '../raise/evidence.js';
-import type { ReplayCheckout, ReplayOutcome, ReplayStore } from './proposed-contract.js';
-import type { ReplayRun } from './release-replay.js';
+import type { ReplayCheckout, ReplayOutcome, ReplayStore } from './types.js';
+import type { ReplayRun } from '@asf/release';
 
 /** The test command's limit (ours: the baseline's tests, not a build; 15 minutes). */
 export const REPLAY_TEST_TIMEOUT_MS = 15 * 60_000;

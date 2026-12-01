@@ -1,4 +1,4 @@
-// An in-memory `ReplayStore` for tests: the semantics the proposed store methods must have (one
+// An in-memory `ReplayStore` for tests: the semantics V8-0's replay store queries must have (V8-1 runs the same cases on Postgres) (one
 // set per ID, one run row and one result per plan run, the first end reason kept), plus v0.7's
 // `listRuns`, `getBrief`, `spendOf` and `withSandboxSlot` over plain maps.
 import { randomUUID } from 'node:crypto';
@@ -11,8 +11,8 @@ import type {
   ServiceExclusion,
   StoredReplayResult,
   StoredReplaySet,
-} from '../proposed-contract.js';
-import type { ReplayPlan } from '../release-replay.js';
+} from '../types.js';
+import type { ReplayPlan } from '@asf/release';
 
 export class MemoryReplayStore implements ReplayStore {
   readonly candidates: ReplayCandidateRow[] = [];
