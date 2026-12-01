@@ -129,7 +129,7 @@ d('merge hook and v0.3 tiers', () => {
       expect(h.programs.calls).toEqual([run.id, run.id]);
       expect(await db.store.getRun(run.id)).toMatchObject({ state: 'done' });
       expect((await db.store.getWorkItem(item.id))?.state).toBe('merged');
-      expect((await named(run.id, 'merge.decision')).filter((e) => e.data.merged)).toHaveLength(1);
+      expect((await named(run.id, 'merge.decision')).filter((e) => 'merged' in e.data && e.data.merged)).toHaveLength(1);
     });
 
     it('a merge of any other route calls no spawn', async () => {

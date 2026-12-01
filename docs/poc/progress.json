@@ -112,7 +112,8 @@
       "id": "V3-8",
       "name": "Slack",
       "wave": "B",
-      "status": "in-progress"
+      "status": "done",
+      "tests": 151
     },
     {
       "id": "V3-9",

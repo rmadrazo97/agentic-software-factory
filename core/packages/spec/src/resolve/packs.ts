@@ -1,0 +1,112 @@
+// Resolve layer, packs (plan-v0.3 §3.5, invariant 24): `factory.lock` must agree with
+// `factory.yaml`'s `packs.core` (git URL and ref), and the URL must pass `packs.allow` (the built-in
+// default, official packs only, unless a local policy sets the field). The locked entry becomes
+// `EffectiveConfig.pack`. With `packs.core` declared and no lock, nothing is refused: the
+// configuration applies with no pack, so every run fails start check `lock` until the lock pull
+// request is merged (no built-in fallback). A lock that disagrees is refused.
+import type { LockedPack, SpecProblem } from '@asf/api';
+import { BUILT_IN_POLICY, combine } from '../combine/table.js';
+import { policySpecOf } from '../combine.js';
+import { CORE_PACK_ALIAS } from '../core-pack.js';
+import type { Factory } from '../generated/factory.js';
+import type { Policy } from '../generated/policy.js';
+import { policiesInForce } from '../guardrails.js';
+import type { SpecNotice } from '../problems.js';
+import { notice, problem, quote } from '../problems.js';
+import type { Tree } from '../tree.js';
+import { lockOf } from './lock.js';
+import { packUrlAllowed } from './allow.js';
+
+export interface PackResolution {
+  problems: SpecProblem[];
+  notices: SpecNotice[];
+  /** The locked `core` entry when the lock is present and agrees; else null. */
+  pack: LockedPack | null;
+  /** The effective `packs.allow`. */
+  allow: string[];
+}
+
+const FIX_LOCK = 'Run `factory install --update` and merge the lock change.';
+const FIX_ALLOW =
+  'Point packs.core.git at an allowed source, or allow it with a packs.allow line in a local policy.';
+
+/** The effective `packs.allow` of a tree's local policies (local lines replace the default). */
+export function packsAllowOf(tree: Tree): string[] {
+  const local = policiesInForce(tree).map((p) => policySpecOf(p.parsed.value as Policy));
+  return combine({ builtIn: BUILT_IN_POLICY, local, packs: [] }).packs?.allow ?? [];
+}
+
+export function resolvePacks(tree: Tree): PackResolution {
+  const out: PackResolution = { problems: [], notices: [], pack: null, allow: [] };
+  const f = tree.factory;
+  if (tree.mode !== 'factory' || !f) return out;
+  out.allow = packsAllowOf(tree);
+  const declared = (f.parsed.value as Factory).spec.packs?.[CORE_PACK_ALIAS];
+  const corePath = ['spec', 'packs', CORE_PACK_ALIAS];
+
+  if (declared && !packUrlAllowed(declared.git, out.allow)) {
+    out.problems.push(
+      problem(
+        'resolve',
+        'resolve.pack-not-allowed',
+        f.path,
+        f.parsed.locate([...corePath, 'git']),
+        `pack core's git URL ${quote(declared.git)} does not pass packs.allow`,
+        FIX_ALLOW,
+      ),
+    );
+  }
+
+  const lockFile = tree.lock;
+  if (!lockFile) {
+    if (declared) {
+      out.notices.push(
+        notice(
+          `${tree.base}factory.lock`,
+          null,
+          'lock-missing',
+          'no factory.lock: no pack is applied and every run fails start check lock until `factory install --update` writes one',
+        ),
+      );
+    }
+    return out;
+  }
+  const read = lockOf(lockFile);
+  if (!read.ok) {
+    out.problems.push(...read.problems);
+    return out;
+  }
+  const locked = read.lock.packs.core;
+  const lockLine = (k?: 'git' | 'ref') =>
+    lockFile.parsed.locate(['packs', CORE_PACK_ALIAS, ...(k === undefined ? [] : [k])]);
+  if (!declared) {
+    out.problems.push(
+      problem(
+        'resolve',
+        'resolve.lock-mismatch',
+        lockFile.path,
+        lockLine(),
+        'the lock pins pack core, which factory.yaml spec.packs does not declare',
+        FIX_LOCK,
+      ),
+    );
+    return out;
+  }
+  for (const k of ['git', 'ref'] as const) {
+    if (locked[k] !== declared[k]) {
+      out.problems.push(
+        problem(
+          'resolve',
+          'resolve.lock-mismatch',
+          lockFile.path,
+          lockLine(k),
+          `the lock's ${k} ${quote(locked[k])} differs from factory.yaml's packs.core.${k} ${quote(declared[k])}`,
+          FIX_LOCK,
+        ),
+      );
+    }
+  }
+  // A URL outside packs.allow (checked above) or a disagreeing lock leaves no pack.
+  if (out.problems.length === 0) out.pack = locked;
+  return out;
+}
