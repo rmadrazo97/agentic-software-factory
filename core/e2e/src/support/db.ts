@@ -5,8 +5,22 @@ import { randomBytes } from 'node:crypto';
 import { migrate } from '@asf/store';
 import pg from 'pg';
 
-export const baseUrl = process.env.DATABASE_URL;
-if (!baseUrl && process.env.CI) throw new Error('DATABASE_URL must be set in CI');
+if (!process.env.DATABASE_URL && process.env.CI) throw new Error('DATABASE_URL must be set in CI');
+/**
+ * DATABASE_URL without its password. The service refuses a password in its Postgres URL
+ * (`checkPostgresUrl`); CI's Postgres takes one over TCP, so it goes where `pg` and libpq read it,
+ * PGPASSWORD, and no URL here holds it.
+ */
+export const baseUrl = passwordToEnv(process.env.DATABASE_URL);
+
+function passwordToEnv(raw: string | undefined): string | undefined {
+  if (!raw) return raw;
+  const url = new URL(raw);
+  if (url.password === '') return raw;
+  process.env.PGPASSWORD = decodeURIComponent(url.password);
+  url.password = '';
+  return url.toString();
+}
 /** `describe.skipIf(!hasDatabase)`: without DATABASE_URL the scenarios cannot run. */
 export const hasDatabase = Boolean(baseUrl);
 

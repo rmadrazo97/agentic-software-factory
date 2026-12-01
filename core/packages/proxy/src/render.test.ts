@@ -434,7 +434,7 @@ describe('structural checks catch a widened config (inv-53)', () => {
     const mr = vhosts(e, 'sandbox_ended').find((v) => v.name.startsWith('mirror:'))?.routes[0];
     if (!mr || !('route' in mr)) throw new Error('fixture');
     mr.typed_per_filter_config = {
-      'asf.inject.0': { '@type': 'type.googleapis.com/envoy.config.route.v3.FilterConfig' },
+      'asf.inject.0': { '@type': 'type.googleapis.com/envoy.config.route.v3.FilterConfig', config: {} },
     };
     expect(checkEnvoyConfig(e, INJECT_PLAN).join('\n')).toMatch(/filter config outside inject/);
   });

@@ -195,7 +195,9 @@ function injectVhost(host: string, rules: { rule: InjectRule; index: number }[])
         metadata: meta('allow', 'inject'),
         route: { cluster: 'dfp_tls', timeout: READ_TIMEOUT },
         ...(strip.length > 0 ? { request_headers_to_remove: strip } : {}),
-        typed_per_filter_config: { [injectorName(index)]: { '@type': TYPE.routeFilterConfig } },
+        // Enables the disabled injector here. Envoy refuses a FilterConfig without `config` ("Empty
+        // route/virtual host per filter configuration"); an empty `config` enables the filter as is.
+        typed_per_filter_config: { [injectorName(index)]: { '@type': TYPE.routeFilterConfig, config: {} } },
       });
     }
   }

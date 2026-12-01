@@ -118,7 +118,9 @@ describe.skipIf(!baseUrl)('run log and state', () => {
       const login = `asf_wp1_nobody_${process.pid}`;
       await withAdmin(db.url, async (c) => {
         await c.query(`DROP ROLE IF EXISTS ${login}`);
-        await c.query(`CREATE ROLE ${login} LOGIN`);
+        // A server with password auth (CI's, over TCP) must let the login in to reach SET ROLE.
+        const pw = decodeURIComponent(new URL(db.url).password);
+        await c.query(`CREATE ROLE ${login} LOGIN${pw ? ` PASSWORD ${c.escapeLiteral(pw)}` : ''}`);
       });
       try {
         const url = new URL(db.url);
