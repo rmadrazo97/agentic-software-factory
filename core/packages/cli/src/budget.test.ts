@@ -1,6 +1,7 @@
 // v0.7 (V7-8): the spend fields of `status`, the `config` budget block, the digest's month and
 // `factory credential check`. Acceptance: no output holds a key or a fragment of one. Key-shaped
 // fixtures are built by concatenation, so no source line looks like a secret.
+// Decision 59: budgets are record-only; a cap passed or a month at 80%/100% is reported, never a stop.
 import { randomBytes } from 'node:crypto';
 import { chmod, mkdir, symlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -17,7 +18,9 @@ import { renderConfig, renderFactoryStatus, renderItemHeader } from './render.js
 import {
   MONTHLY_CAP_LINE,
   monthLevel,
+  OVER_CAP,
   priceUsd,
+  RECORD_ONLY_LINE,
   renderBudgetConfig,
   renderBudgetDigest,
   renderMonth,
@@ -86,6 +89,18 @@ describe('status: the run line of plan-v0.7 §1', () => {
     expect(renderSpend({ ...COUNT, reportedUsd: null })).toBe('route anthropic-api · count mode · 3 of 80 calls');
   });
 
+  it('decision 59: a run past its cap is reported, not stopped', () => {
+    expect(renderSpend({ ...USAGE, spendUsd: 7.1 })).toBe(
+      `route anthropic-api · usage mode · $7.10 of $6.00 · 12 calls · ${OVER_CAP}`,
+    );
+    expect(renderSpend({ ...COUNT, calls: 95, reportedUsd: null })).toBe(
+      `route anthropic-api · count mode · 95 of 80 calls · ${OVER_CAP}`,
+    );
+    expect(renderSpend({ ...USAGE, spendUsd: 6 })).not.toContain(OVER_CAP);
+    expect(spendMarker({ ...USAGE, spendUsd: 7.1 })).toBe(' [$7.10/$6.00, over]');
+    expect(spendMarker({ ...COUNT, calls: 81 })).toBe(' [81 of 80 calls, over]');
+  });
+
   it('seat is uncounted; a key-route run not metered yet; nothing from an older service', () => {
     expect(renderSpend({ modelRoute: 'seat', meterMode: null })).toBe('route seat, uncounted');
     expect(renderSpend({ modelRoute: 'openrouter', meterMode: null })).toBe('route openrouter · not metered yet');
@@ -133,16 +148,16 @@ describe('status: the run line of plan-v0.7 §1', () => {
 
   it('the month in count mode is "reported, not counted"', () => {
     expect(renderMonth({ ...BUDGET, monthCounted: false })).toBe('month $212.00 of $300.00 (reported, not counted)');
-    expect(renderMonth({ ...BUDGET, monthlyBudgetUsd: null })).toBe('month $212.00 (no monthly cap applied)');
+    expect(renderMonth({ ...BUDGET, monthlyBudgetUsd: null })).toBe('month $212.00 (no monthly figure set)');
   });
 
-  it('budget and route-changed carry a fixed note; budget names the line to change', () => {
+  it('budget and route-changed carry a fixed note; budget names the provider limit (decision 59)', () => {
     const b = renderItemHeader(
       itemStatus({ state: 'cancelled', reason: 'budget', run: run({ state: 'cancelled' }) }),
       NOW,
     );
     expect(b).toContain('state: cancelled (budget)');
-    expect(b).toContain(MONTHLY_CAP_LINE);
+    expect(b).toContain('raise the limit in the provider console');
     const r = renderItemHeader(
       itemStatus({ state: 'cancelled', reason: 'route-changed', run: run({ state: 'cancelled' }) }),
       NOW,
@@ -218,17 +233,20 @@ describe('factory config: the budget block', () => {
       '  claude-sonnet-x  in $3.00 · out $15.00 · cache read $0.30 · cache write $3.75 · largest call $2.00',
       '  claude-haiku-x  in $1.00 · out $5.00 · cache read $0.10 · cache write $1.25 · largest call $0.50',
       '  claude-opus-x  in $5.00 · out $25.00 · cache read $0.075 · cache write $6.25 · largest call $4.00',
+      `budget         ${RECORD_ONLY_LINE}`,
     ]);
   });
 
-  it('80% and 100% say what starts; 100% names the line to change (a pull request, not a door action)', () => {
+  it('decision 59: 80% and 100% are reported only, work goes on; 100% names the line (a pull request, not a door action)', () => {
     const at80 = renderBudgetConfig({ ...BUDGET, monthSpentUsd: 240 }, NOW);
-    expect(at80[2]).toBe('               80%: only person-accepted and alert work starts; the rest queues (budget)');
+    expect(at80[2]).toBe(
+      "               80%: reported only; work goes on (the provider's spend limit is the hard stop)",
+    );
     const at100 = renderBudgetConfig({ ...BUDGET, monthSpentUsd: 300, monthCounted: false, meterMode: 'count' }, NOW);
     expect(at100[0]).toBe('model route    anthropic-api, count mode');
     expect(at100[1]).toBe('month          $300.00 of $300.00 (reported, not counted) (100%)');
     expect(at100[2]).toBe(
-      `               100%: no run or step starts; to raise the cap change ${MONTHLY_CAP_LINE} by pull request`,
+      `               100%: reported only; work goes on (the provider's spend limit is the hard stop); the figure is ${MONTHLY_CAP_LINE}`,
     );
   });
 
@@ -246,7 +264,7 @@ describe('factory config: the budget block', () => {
     );
     expect(renderBudgetConfig({ ...BUDGET, checkedOn: '2026-11-15' }, NOW)[2]).not.toContain('older');
     expect(renderBudgetConfig({ ...BUDGET, checkedOn: null, providerLimitUsd: null, tierUsd: null }, NOW)[2]).toBe(
-      'provider       provider limit not recorded (never checked: record deploy.modelAccount; no run starts) · tier not recorded',
+      'provider       provider limit not recorded (never checked: record deploy.modelAccount) · tier not recorded',
     );
   });
 

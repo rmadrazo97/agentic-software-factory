@@ -99,49 +99,28 @@ function required(f: ManifestFile | string, path: DocPath, message: string, fix:
 }
 
 /**
- * v0.7 (plan-v0.7 3.1 to 3.4): what a key route needs before anything starts on it. The model map:
- * `prices`, `monthlyBudgetUsd`, a price row for every tier's model (inv-61). The factory: the
- * default runner's `limits.maxBudgetUsd` and a local policy's `ceilings.maxBudgetUsd` (a pack
- * policy cannot create one). On `seat` nothing here applies (until V7-11 removes it).
+ * v0.7 (plan-v0.7 3.1 to 3.4): what a key route needs before anything starts on it. Decision 59
+ * (record-only budgets): `prices` and `monthlyBudgetUsd` are optional; a tier whose model has no
+ * price row is a notice (its calls are recorded without dollars), not a problem. The factory still
+ * needs the default runner's `limits.maxBudgetUsd` and a local policy's `ceilings.maxBudgetUsd` (a
+ * pack policy cannot create one): the run's cap, reported when reached. On `seat` nothing here
+ * applies (until V7-11 removes it).
  */
-function keyRouteRequirements(tree: Tree): SpecProblem[] {
+function keyRouteRequirements(tree: Tree, notices: SpecNotice[]): SpecProblem[] {
   const m = tree.models;
   const map = (m?.parsed.value as ModelMapV07 | undefined) ?? null;
   const route = routeOfMap(map);
   if (!m || !map || route === null || !isKeyRoute(route)) return [];
   const out: SpecProblem[] = [];
   const onKey = `route ${route}`;
-  if (map.prices === undefined) {
-    out.push(
-      required(
-        m,
-        [],
-        `the model map needs prices on ${onKey}`,
-        'Add prices: <model ID>: { input, output, cacheRead, cacheWrite, maxCallUsd }.',
-      ),
-    );
-  } else {
-    for (const [tier, id] of Object.entries(map.tiers)) {
-      if (modelIdProblem(map.provider, id) !== null || Object.hasOwn(map.prices, id)) continue; // the tier row says why
-      out.push(
-        problem(
-          'subset',
-          TIER_UNPRICED_RULE,
-          m.path,
-          m.parsed.locate(['tiers', tier]),
-          `tier ${quote(tier)} uses ${quote(id)}, which has no price row: a tier with no price starts no run`,
-          `Add prices.${id} with the provider's price.`,
-        ),
-      );
-    }
-  }
-  if (map.monthlyBudgetUsd === undefined) {
-    out.push(
-      required(
-        m,
-        [],
-        `the model map needs monthlyBudgetUsd on ${onKey}`,
-        'Add monthlyBudgetUsd: the monthly cap in USD.',
+  for (const [tier, id] of Object.entries(map.tiers)) {
+    if (modelIdProblem(map.provider, id) !== null || (map.prices && Object.hasOwn(map.prices, id))) continue; // the tier row says why
+    notices.push(
+      notice(
+        m.path,
+        m.parsed.locate(['tiers', tier]),
+        'report-only',
+        `tier ${quote(tier)} uses ${quote(id)}, which has no price row (${TIER_UNPRICED_RULE}): its calls and tokens are recorded, without dollars`,
       ),
     );
   }
@@ -155,7 +134,7 @@ function keyRouteRequirements(tree: Tree): SpecProblem[] {
       required(
         f,
         ['spec', 'runners', name],
-        `runners.${name}.limits.maxBudgetUsd is required on ${onKey}: a run with no dollar cap does not start`,
+        `runners.${name}.limits.maxBudgetUsd is required on ${onKey}: the run's dollar cap, reported when reached`,
         `Set limits.maxBudgetUsd on the ${name} runner.`,
       ),
     );
@@ -172,7 +151,7 @@ function keyRouteRequirements(tree: Tree): SpecProblem[] {
       required(
         first,
         ceilings ? ['spec', 'ceilings'] : ['spec'],
-        `ceilings.maxBudgetUsd is required on ${onKey}: with no ceiling no run starts, and a pack policy cannot set one`,
+        `ceilings.maxBudgetUsd is required on ${onKey}: the ceiling of the run's dollar cap, and a pack policy cannot set one`,
         'Set ceilings.maxBudgetUsd in the local policy.',
       ),
     );
@@ -180,8 +159,8 @@ function keyRouteRequirements(tree: Tree): SpecProblem[] {
   return out;
 }
 
-function requirements(tree: Tree): SpecProblem[] {
-  const out: SpecProblem[] = [...keyRouteRequirements(tree)];
+function requirements(tree: Tree, notices: SpecNotice[]): SpecProblem[] {
+  const out: SpecProblem[] = [...keyRouteRequirements(tree, notices)];
   if (!tree.models) {
     out.push(
       required(
@@ -312,6 +291,6 @@ export function checkSubset(tree: Tree): SubsetFindings {
       ),
     );
   }
-  out.problems.push(...requirements(tree));
+  out.problems.push(...requirements(tree, out.notices));
   return out;
 }

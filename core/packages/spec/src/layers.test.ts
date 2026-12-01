@@ -742,7 +742,7 @@ describe('effective configuration', () => {
       }),
     ).problems;
     expect(p && formatSpecProblem(p)).toMatch(
-      /^\.factory\/models\.yaml:\d+ unsupported-in-v0\.1 'plan': .+ Set plan: api, with prices and monthlyBudgetUsd\.$/,
+      /^\.factory\/models\.yaml:\d+ unsupported-in-v0\.1 'plan': .+ Set plan: api \(prices and monthlyBudgetUsd optional\)\.$/,
     );
   });
 

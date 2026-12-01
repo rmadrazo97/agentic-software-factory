@@ -2,8 +2,10 @@
 // (bn) A subscription-shaped token as the key: `factory credential check` refuses it, and nothing
 //      starts (the lease refuses the form before any proxy or microVM exists). Forced past the shape
 //      check (a key of the right form the provider does not accept), the fake API answers 401.
-// (bq) Count mode with the provider's spend limit above the monthly cap: no run starts (the caps and
-//      the provider limit must agree, or nothing starts), and service start says so.
+// (bq) As decision 59 (Round 11) changed it, budgets are record-only: count mode with the provider's
+//      spend limit above the monthly figure is a warning (`budget.warning provider-limit-mismatch`
+//      at service start, a "Needs you" line), and work still starts. With `plan: api` and no prices
+//      or monthly figure at all, work runs and every call is recorded, without dollars.
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { ensureCliBuilt, factory } from './support/cli.js';
 import { dropTemplates, hasDatabase } from './support/db.js';
@@ -72,22 +74,31 @@ describe.skipIf(!hasDatabase)('(bn), (bq) the key and the provider limit', () =>
     expect(await w.branches()).not.toContain(`factory/${key}-${runId}`);
   }, 120_000);
 
-  it('(bq) count mode, provider limit above the monthly cap: no run starts; service start says so', async () => {
+  it('(bq) count mode, provider limit above the monthly figure: service start warns; work still starts', async () => {
     w = await World.create('bq', { route: 'anthropic-api', account: { spendLimitUsd: 400 } });
-    expect(
-      w.log.lines.some((l) => l.includes('startup.budget_preflight') && l.includes('provider-limit-mismatch')),
-    ).toBe(true);
-    // Review fix S2 (inv-68): nothing starts, triage included: the owner's request is not triaged
-    // (no step, no lease, no microVM) and waits, `created`, until the caps and the limit agree.
-    const creates = w.sandbox.creates.filter((c) => c.runId !== 'health').length;
-    const key = await w.request();
+    expect(w.log.lines.some((l) => l.includes('budget.warning') && l.includes('provider-limit-mismatch'))).toBe(true);
+    expect(w.log.lines.some((l) => l.includes('startup.budget_preflight'))).toBe(false);
+    // Decision 59: nothing of ours stops it: the owner's request is triaged, accepted and runs.
+    const { key, runId } = await w.accepted();
+    w.modelLoop({ max: 2 });
     await w.tick();
-    const s = await w.item(key);
-    expect(s.item.state).toBe('created');
-    expect(s.run ?? null).toBeNull();
-    expect(w.sandbox.creates.filter((c) => c.runId !== 'health')).toHaveLength(creates);
-    expect(w.modelApi?.calls).toEqual([]);
-    expect((await w.events()).filter((e) => e.event === 'credential.issued')).toEqual([]);
-    expect(w.log.lines.some((l) => l.includes('intake.triage.deferred') && l.includes('preflight'))).toBe(true);
+    expect((await w.item(key)).run).toMatchObject({ id: runId, state: 'waiting' });
+    expect((await w.events()).filter((e) => e.event === 'credential.issued').length).toBeGreaterThan(0);
+    expect(w.log.lines.some((l) => l.includes('intake.triage.deferred'))).toBe(false);
+  }, 120_000);
+
+  it('(bq) plan: api with no prices and no monthly figure: work runs; calls and tokens recorded, no dollars', async () => {
+    w = await World.create('bq_unpriced', { route: 'anthropic-api', usage: true, price: null, monthlyBudgetUsd: null });
+    const { key, runId } = await w.accepted();
+    w.modelLoop({ max: 3 }, 0);
+    await w.tick();
+    expect((await w.item(key)).run).toMatchObject({ id: runId, state: 'waiting' });
+    expect(w.modelApi?.messages()).toHaveLength(3);
+    const r = await w.store.getRun(runId);
+    expect(r?.calls).toBe(3);
+    expect(Number(r?.spendUsd ?? 0)).toBe(0);
+    expect(w.log.lines.some((l) => l.includes('budget.warning') && l.includes('prices-missing'))).toBe(true);
+    // The month is reported against no figure.
+    expect((await w.client.config({})).budget).toMatchObject({ monthlyBudgetUsd: null, prices: [] });
   }, 120_000);
 });

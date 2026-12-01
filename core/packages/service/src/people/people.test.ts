@@ -212,3 +212,125 @@ describe('opaque IDs and reach', () => {
     ]);
   });
 });
+
+describe('decision 60: no `levels` → the owner Ship, repository writers Build, readers Propose', () => {
+  const OWNER_ID = 9;
+  const WRITER = 202;
+  const ADMIN = 203;
+  const READER = 303;
+  const CONTROL = { owner: 'acme', name: 'control' };
+
+  function builtIn() {
+    const forge = new FakeTeams('acme');
+    forge.perms.set(WRITER, 'write').set(ADMIN, 'admin').set(READER, 'read');
+    const store = new MemoryPersonStore();
+    const people = createPeople({
+      forge,
+      store,
+      org: 'acme',
+      levels: () => null,
+      builtIn: () => OWNER_ID,
+      writersRepo: CONTROL,
+    });
+    return { forge, store, people };
+  }
+
+  it('reads the control repository permission, never a team; the owner reads nothing', async () => {
+    const { people, forge, store } = builtIn();
+    expect(await people.levelOf(OWNER_ID)).toEqual({ kind: 'level', level: 'ship' });
+    expect(forge.permissionCalls).toHaveLength(0);
+    expect(await people.levelOf(WRITER)).toEqual({ kind: 'level', level: 'build' });
+    expect(await people.levelOf(ADMIN)).toEqual({ kind: 'level', level: 'build' });
+    expect(await people.levelOf(READER)).toEqual({ kind: 'level', level: 'propose' });
+    expect(await people.levelOf(STRANGER)).toEqual({ kind: 'non-member' });
+    expect(forge.calls).toHaveLength(0);
+    expect(forge.permissionCalls.every((c) => c.repo === CONTROL)).toBe(true);
+    // A writer accepts; a reader may ask, not decide; a stranger gets no person row.
+    expect((await people.authorize(WRITER, 'accept')).ok).toBe(true);
+    expect(await people.authorize(WRITER, 'replay')).toEqual({ ok: false, rule: 'level-too-low' });
+    expect((await people.authorize(READER, 'request')).ok).toBe(true);
+    expect(await people.authorize(READER, 'accept')).toEqual({ ok: false, rule: 'level-too-low' });
+    expect(await people.authorize(STRANGER, 'status')).toEqual({ ok: false, rule: 'not-a-member' });
+    expect(store.rows.size).toBe(2);
+  });
+
+  it('the forge down: refused for everyone but the owner (stopping never waits on the forge)', async () => {
+    const { people, forge, store } = builtIn();
+    forge.permissionDown = true;
+    expect(await people.authorize(WRITER, 'status')).toEqual({ ok: false, rule: 'level-unreadable' });
+    expect(await people.authorize(READER, 'request')).toEqual({ ok: false, rule: 'level-unreadable' });
+    expect((await people.authorize(OWNER_ID, 'kill')).ok).toBe(true);
+    expect(store.rows.size).toBe(1);
+  });
+
+  it("the re-read at each step start: a writer's access removed or unreadable, the step waits", async () => {
+    const { people, forge } = builtIn();
+    const ok = await people.authorize(WRITER, 'accept');
+    const id = ok.ok ? ok.person.opaqueId : '';
+    expect(await people.stepStart(id)).toEqual({ go: true, level: 'build' });
+    forge.permissionDown = true;
+    expect(await people.stepStart(id)).toEqual({ go: false, why: 'level-unreadable' });
+    forge.permissionDown = false;
+    forge.perms.set(WRITER, 'read');
+    expect(await people.stepStart(id)).toEqual({ go: false, why: 'level-too-low' });
+    forge.perms.delete(WRITER);
+    expect(await people.stepStart(id)).toEqual({ go: false, why: 'not-a-member' });
+    forge.perms.set(WRITER, 'write');
+    expect(await people.stepStart(id)).toEqual({ go: true, level: 'build' });
+  });
+
+  it('no repository to read, or a forge without the read: unreadable (fail closed)', async () => {
+    const forge = new FakeTeams('acme');
+    forge.perms.set(WRITER, 'write');
+    const store = new MemoryPersonStore();
+    const noRepo = createPeople({ forge, store, org: 'acme', levels: () => null, builtIn: () => OWNER_ID });
+    expect(await noRepo.levelOf(WRITER)).toEqual({ kind: 'unreadable', why: 'forge' });
+    const noRead = createPeople({
+      forge: { teams: (o, only) => forge.teams(o, only) },
+      store,
+      org: 'acme',
+      levels: () => null,
+      builtIn: () => OWNER_ID,
+      writersRepo: CONTROL,
+    });
+    expect(await noRead.levelOf(WRITER)).toEqual({ kind: 'unreadable', why: 'forge' });
+    expect(await noRead.levelOf(OWNER_ID)).toEqual({ kind: 'level', level: 'ship' });
+  });
+});
+
+describe('decision 60: the `writers` selector in `levels`', () => {
+  const CONTROL = { owner: 'acme', name: 'control' };
+  const OUTSIDE_WRITER = 606; // a collaborator who writes, not an organisation member
+
+  function selector(levels: EffectiveLevels) {
+    const forge = new FakeTeams('acme').addTeam('leads', SHIP);
+    forge.members.add(MEMBER);
+    forge.perms.set(OUTSIDE_WRITER, 'write').set(MEMBER, 'read').set(SHIP, 'admin');
+    const people = createPeople({ forge, store: new MemoryPersonStore(), org: 'acme', levels: () => levels, writersRepo: CONTROL });
+    return { forge, people };
+  }
+
+  it('writers hold the level named; teams and `*` as before; highest wins', async () => {
+    const { people } = selector({ ship: ['@acme/leads'], build: ['writers'], propose: ['*'] });
+    expect(await people.levelOf(SHIP)).toEqual({ kind: 'level', level: 'ship' });
+    expect(await people.levelOf(OUTSIDE_WRITER)).toEqual({ kind: 'level', level: 'build' });
+    expect(await people.levelOf(MEMBER)).toEqual({ kind: 'level', level: 'propose' });
+    expect(await people.levelOf(STRANGER)).toEqual({ kind: 'non-member' });
+    expect(parseHostTeam('writers', 'acme')).toEqual({ kind: 'writers' });
+  });
+
+  it('only `writers` named: no team is read; the permission read down is unreadable', async () => {
+    const { people, forge } = selector({ ship: [], build: ['writers'], propose: [] });
+    expect(await people.levelOf(OUTSIDE_WRITER)).toEqual({ kind: 'level', level: 'build' });
+    expect(await people.levelOf(MEMBER)).toEqual({ kind: 'non-member' });
+    expect(forge.calls).toHaveLength(0);
+    forge.permissionDown = true;
+    expect(await people.levelOf(OUTSIDE_WRITER)).toEqual({ kind: 'unreadable', why: 'forge' });
+  });
+
+  it('teams only: the permission is never read', async () => {
+    const { people, forge } = selector(LEVELS);
+    await people.levelOf(SHIP);
+    expect(forge.permissionCalls).toHaveLength(0);
+  });
+});

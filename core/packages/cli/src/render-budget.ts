@@ -2,6 +2,9 @@
 // budget block and the digest's month, as the CLI prints them. Codes, dollars and counts only:
 // never a key, a fragment of one, or a secret's name. A cap raise is a change to the model map by
 // pull request (plan §11), never a door action: the 100% line names the line to change.
+// Decision 59: budgets are record-only. The service records calls, tokens and dollars (dollars only
+// where a price row is given); a run past its cap and a month past 80% or 100% are reported here,
+// never stopped or held. The provider's spend limit is the hard stop.
 import {
   type ActionOutput,
   BUDGET_QUEUE_DAYS,
@@ -15,7 +18,7 @@ import {
   toMicros,
 } from '@asf/api';
 
-/** The one line a person changes to raise the month's cap (plan 3.3: "the notice names the line"). */
+/** The one line a person changes to move the month's figure (plan 3.3: "the notice names the line"). */
 export const MONTHLY_CAP_LINE = 'monthlyBudgetUsd in .factory/models.yaml';
 
 /** `$1.84`: dollars with cents (stored sums are exact micro-dollars; cents are enough to read). */
@@ -45,11 +48,22 @@ function callsOf(f: SpendFields): string {
   return `${calls} call${calls === 1 ? '' : 's'}`;
 }
 
+/** Decision 59: the fixed note beside a cap that was passed. */
+export const OVER_CAP = 'over the cap: recorded, not enforced';
+
+/** True when the run passed its cap: the call cap in count mode, the dollar cap in usage mode. */
+export function overCap(f: SpendFields): boolean {
+  if (f.meterMode === 'count') return f.callCap != null && (f.calls ?? 0) > f.callCap;
+  if (f.meterMode === 'usage') return f.budgetUsd != null && toMicros(f.spendUsd ?? 0) > toMicros(f.budgetUsd);
+  return false;
+}
+
 /**
  * The run's spend line, as plan-v0.7 §1 shows it: `route anthropic-api · usage mode · $1.84 of
- * $6.00 · 12 calls`. Count mode puts the call cap first (the stop there) and the harness-reported
- * dollars as evidence, never as spend. `seat` is `route seat, uncounted` (until V7-11). '' when no
- * field is set (an older service, or an item with no run).
+ * $6.00 · 12 calls`. Count mode puts the call cap first and the harness-reported dollars as
+ * evidence, never as spend. A run past its cap gets `OVER_CAP` (decision 59: reported, never a
+ * stop). `seat` is `route seat, uncounted` (until V7-11). '' when no field is set (an older
+ * service, or an item with no run).
  */
 export function renderSpend(f: SpendFields): string {
   const route = f.modelRoute;
@@ -65,6 +79,7 @@ export function renderSpend(f: SpendFields): string {
       f.reportedUsd === null || f.reportedUsd === undefined
         ? ''
         : `reported ${usd(f.reportedUsd)} (evidence, not counted)`,
+      overCap(f) ? OVER_CAP : '',
     ]
       .filter(Boolean)
       .join(' · ');
@@ -75,15 +90,19 @@ export function renderSpend(f: SpendFields): string {
     'usage mode',
     f.budgetUsd === null || f.budgetUsd === undefined ? `${spent} (no run cap)` : `${spent} of ${usd(f.budgetUsd)}`,
     callsOf(f),
-  ].join(' · ');
+    overCap(f) ? OVER_CAP : '',
+  ]
+    .filter(Boolean)
+    .join(' · ');
 }
 
 /** An open-items marker: `[$1.84/$6.00]` in usage mode, `[3/40 calls]` in count mode; '' otherwise. */
 export function spendMarker(f: SpendFields): string {
   if (!f.modelRoute || !isKeyRoute(f.modelRoute) || !f.meterMode) return '';
-  if (f.meterMode === 'count') return ` [${callsOf(f)}]`;
+  const over = overCap(f) ? ', over' : '';
+  if (f.meterMode === 'count') return ` [${callsOf(f)}${over}]`;
   const cap = f.budgetUsd === null || f.budgetUsd === undefined ? '' : `/${usd(f.budgetUsd)}`;
-  return ` [${usd(f.spendUsd ?? 0)}${cap}]`;
+  return ` [${usd(f.spendUsd ?? 0)}${cap}${over}]`;
 }
 
 type Budget = NonNullable<ConfigView['budget']>;
@@ -92,7 +111,7 @@ export type MonthLevel = 'under' | 'p80' | 'p100';
 
 /**
  * The month's level for display, by the service's thresholds in exact micro-dollars (plan 3.3):
- * below 80%, from 80%, from 100%. The service decides every start; this only labels the line.
+ * below 80%, from 80%, from 100%. A label only (decision 59: the month holds nothing).
  */
 export function monthLevel(spent: number, cap: number | null): MonthLevel {
   if (cap === null) return 'under';
@@ -104,18 +123,25 @@ export function monthLevel(spent: number, cap: number | null): MonthLevel {
 
 /** `month $212.00 of $300.00`; count mode labels the figure "reported, not counted" (3.3). */
 export function renderMonth(b: Pick<Budget, 'monthSpentUsd' | 'monthlyBudgetUsd' | 'monthCounted'>): string {
-  const of = b.monthlyBudgetUsd === null ? ' (no monthly cap applied)' : ` of ${usd(b.monthlyBudgetUsd)}`;
+  const of = b.monthlyBudgetUsd === null ? ' (no monthly figure set)' : ` of ${usd(b.monthlyBudgetUsd)}`;
   return `month ${usd(b.monthSpentUsd)}${of}${b.monthCounted ? '' : ' (reported, not counted)'}`;
 }
 
-/** What the month's level means for starts (plan 3.3), fixed text; '' below 80%. */
+/**
+ * What the month's level means (decision 59: record-only), fixed text; '' below 80%. Nothing is
+ * held or stopped by it: the provider's spend limit is the hard stop.
+ */
 export function monthRule(level: MonthLevel): string {
-  if (level === 'p80') return '80%: only person-accepted and alert work starts; the rest queues (budget)';
+  if (level === 'p80') return "80%: reported only; work goes on (the provider's spend limit is the hard stop)";
   if (level === 'p100') {
-    return `100%: no run or step starts; to raise the cap change ${MONTHLY_CAP_LINE} by pull request`;
+    return `100%: reported only; work goes on (the provider's spend limit is the hard stop); the figure is ${MONTHLY_CAP_LINE}`;
   }
   return '';
 }
+
+/** Decision 59: the `config` line that says what the budget does. */
+export const RECORD_ONLY_LINE =
+  "record-only: calls, tokens and dollars recorded per run and month (dollars where a price row is given); caps warn, never stop; the provider's spend limit is the hard stop";
 
 function daysBetween(fromIsoDate: string, now: Date): number {
   return Math.floor((now.getTime() - Date.parse(`${fromIsoDate}T00:00:00.000Z`)) / 86_400_000);
@@ -125,7 +151,7 @@ function daysBetween(fromIsoDate: string, now: Date): number {
 export function renderProvider(b: Budget, now: Date): string {
   const limit = b.providerLimitUsd === null ? 'not recorded' : usd(b.providerLimitUsd);
   const tier = b.tierUsd === null ? 'not recorded' : usd(b.tierUsd);
-  let checked = 'never checked: record deploy.modelAccount; no run starts';
+  let checked = 'never checked: record deploy.modelAccount';
   if (b.checkedOn !== null) {
     const stale = daysBetween(b.checkedOn, now) > PROVIDER_CHECK_MAX_DAYS;
     checked = `checked ${b.checkedOn}${stale ? `, older than ${PROVIDER_CHECK_MAX_DAYS} days: read the console again` : ''}`;
@@ -146,12 +172,15 @@ export function renderBudgetConfig(b: ConfigView['budget'], now: Date): string[]
   const rule = monthRule(level);
   if (rule) out.push(`               ${rule}`);
   out.push(`provider       ${renderProvider(b, now)}`);
-  out.push(`prices         ${b.prices.length} row${b.prices.length === 1 ? '' : 's'} (per million tokens)`);
+  out.push(
+    `prices         ${b.prices.length} row${b.prices.length === 1 ? '' : 's'} (per million tokens)${b.prices.length === 0 ? ': calls recorded without dollars' : ''}`,
+  );
   for (const p of b.prices) {
     out.push(
       `  ${line(p.model)}  in ${priceUsd(p.input)} · out ${priceUsd(p.output)} · cache read ${priceUsd(p.cacheRead)} · cache write ${priceUsd(p.cacheWrite)} · largest call ${priceUsd(p.maxCallUsd)}`,
     );
   }
+  out.push(`budget         ${RECORD_ONLY_LINE}`);
   return out;
 }
 
@@ -172,6 +201,6 @@ export function renderBudgetDigest(b: DigestBudget): string {
  * run whose route the model map no longer selects.
  */
 export const BUDGET_REASON_NOTES: Partial<Record<RunReason, string>> = {
-  budget: `cancelled after waiting in the month's budget queue; raise ${MONTHLY_CAP_LINE} by pull request, or retry next month`,
+  budget: `cancelled after waiting in the budget queue (the provider refused for its spend limit); raise the limit in the provider console, then factory retry <key>`,
   'route-changed': 'the model route changed before it started; nothing ran: factory retry <key>',
 };

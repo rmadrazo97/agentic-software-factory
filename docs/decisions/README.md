@@ -301,6 +301,10 @@ I-012, I-018 and I-025 to I-028 were already adopted and are unchanged.
 | 63 | OP-2 Who records an offered release | **The service reads the update bot's open pull request** through the forge and records the date | Nothing to run on the host | [plan v0.8](../poc/plan-v0.8.md) |
 | 64 | Team chat: failed runs for outsiders | **Show a safe outcome**: the word `failed` plus a fixed reason category (for example "checks did not pass", "over limit"), never logs, paths, code or names | Informs without leaking internals | [plan v1.x](../poc/plan-v1.x.md) |
 | 65 | Team chat: channel history | **Optional, set in the factory's code definition** (`chat.history: true`); off by default, so the bot works through `/factory` in DMs. The Slack admin creates the Socket Mode token by hand at install | The client chooses the data the bot may read | [plan v1.x](../poc/plan-v1.x.md) |
+| 66 | Decision 55, PoC runner | **Accepted.** PoC runs use a dedicated Lima VM on the owner's machine holding only the owner's `claude` login and run folders; egress open; inside decision 47's scope only | Unblocks ring 0 on the owner's own repos | [plan](../poc/plan.md) |
+| 67 | Cloud for the v0.8 dry run | **The first pilot's cloud**, once a likely pilot is known | Build for one cloud, the one that matters | [plan v0.8](../poc/plan-v0.8.md) |
+| 68 | Auto-merge | **On for low-risk tiers only.** A real switch, off by default, enabled by a human-merged config pull request; every merge blocker still applies; higher tiers stay report-only | The owner wants merges without a click where the risk is lowest | [plan v0.5](../poc/plan-v0.5.md), [plan v0.8](../poc/plan-v0.8.md) |
+| 69 | Route for the PoC | **Stay on the Claude subscription (seat route) for the PoC** until there is a product to ship, then move to pay-as-you-go API usage. V7-11 (seat-route removal) waits until then. Decision 47 still holds: the seat route is for the owner's own work only, never client work; client installs use the client's own key | Cost and speed while building; API keys when it ships | [plan v0.7](../poc/plan-v0.7.md) |
 
 ## Proposed (PoC plan, pending the owner)
 
@@ -308,7 +312,7 @@ I-012, I-018 and I-025 to I-028 were already adopted and are unchanged.
 
 | # | Item | Proposal |
 |---|---|---|
-| 55 | PoC runner isolation and egress | Inside decision 47's scope only: runs use a dedicated Lima VM on the owner's machine that holds only the `claude` login and run folders; egress is open; the service, Postgres and the GitHub App key stay outside. Sets aside runtime invariants 1, 2, 4 and 9 and security invariant 4 for the owner's own repos; recorded on each run row. No OS-user mode. Ends with decision 47, or when the E2B adapter passes conformance (v0.6). A values exception |
+| 55 | PoC runner isolation and egress | **Accepted as decision 66.** Inside decision 47's scope only: runs use a dedicated Lima VM on the owner's machine that holds only the `claude` login and run folders; egress is open; the service, Postgres and the GitHub App key stay outside. Sets aside runtime invariants 1, 2, 4 and 9 and security invariant 4 for the owner's own repos; recorded on each run row. No OS-user mode. Ends with decision 47, or when the E2B adapter passes conformance (v0.6). A values exception |
 | 56 | Items in the service table | Until the tracker door, work items live in the service's Postgres. Fails value 9; ends at the launch-ready rung (v0.8) |
 | 57 | Doors differ in the PoC | The CLI holds every action. The MCP door holds `get_step_input` only, with a token in place of OAuth. The Slack door (owner request) holds `request`, `status`, `needsYou`, `pause`, `resume` and `kill`, for one workspace and one user pinned in local config; it lacks `retry` and hands accept over to the CLI (decision 24). Fails value 2; ends at v0.3, when one catalogue serves all three doors |
 

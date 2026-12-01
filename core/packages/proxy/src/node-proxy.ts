@@ -19,6 +19,10 @@
 //   applies the route's `checkRequest` (forwarding the body it returns). A metered path is admitted
 //   by the binding's meter first (fail closed; `open-calls` is 429), and recorded once at call end
 //   with the binding's IDs, the route's reading of the answer and `drift` when `checkAnswer` fails.
+//   Decision 59 (record-only budgets): the proxy only carries the meter's answer. The service's
+//   meter admits past every cap (it reports them, `budget.warning`), so the proxy refuses no call on
+//   a budget verdict; what it still refuses is security: a step ended for drift, a meter it cannot
+//   reach (a call nobody can record never goes), and every host, path, header and body rule above.
 // - v0.7 MCP door (plan-v0.7 3.5, inv-69): with `EgressPlan.mcp` and `mcpUpstream`, an absolute-form
 //   `POST http://127.0.0.1:<door port><door path>` (or `localhost`) is forwarded to the service's MCP
 //   listener with a loopback Host, nothing injected and no Origin; any other method, path, query or

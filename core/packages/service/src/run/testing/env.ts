@@ -1,6 +1,7 @@
 // Test support for the run module (WP-12): a fresh Postgres database per test file (the real
 // store on dev-pg), the seams fakes for sandbox, harness and forge, stub Publisher and Gates
 // (WP-13, WP-14), and a recording Http. Test code only.
+import { createPeople } from '../../people/index.js';
 import { randomBytes } from 'node:crypto';
 import { mkdtemp, readdir, readlink, realpath, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -562,8 +563,18 @@ export async function makeWorld(
     ...notWiredObservationParts(),
     // v0.5: the raise part is V5-6's; a placeholder that admits nothing until it is wired.
     ...notWiredRaiseParts(),
-    // v0.8: the tracker, dump store, people and heartbeat placeholders (V8-0; wave B replaces).
+    // v0.8: the tracker, dump store and heartbeat placeholders (V8-0; wave B replaces).
     ...notWiredLaunchParts(),
+    // v0.8: the real people module as `main.ts` wires it (decision 60's default without `levels`:
+    // the owner Ship with no forge read, the control repo's writers Build).
+    people: createPeople({
+      forge,
+      store: db.store,
+      org: repo.owner,
+      levels: () => applied.current()?.policy.levels ?? null,
+      builtIn: () => (applied.current() ? OWNER.id : null),
+      writersRepo: repo,
+    }),
     // v0.6: the run proxy, the seat-box host, V6-8's egress module and the reaper.
     proxy,
     harnessHosts: { 'seat-box': seatHost },

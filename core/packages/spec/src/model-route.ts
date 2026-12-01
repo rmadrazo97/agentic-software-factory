@@ -6,10 +6,11 @@
 //   + `seat` → `seat` while `'seat'` is in `MODEL_ROUTES`. The pair is mapped first and then looked
 //   up in the route list, so the day V7-11 drops `'seat'` from the list, `plan: seat` fails with
 //   `route-seat-removed` and no line here changes.
-// - On a key route the model map needs `prices` and `monthlyBudgetUsd`, every tier a concrete model
-//   ID with a price row (inv-61: a tier with no price row starts no run), and the factory needs the
-//   default runner's `limits.maxBudgetUsd` and a local `ceilings.maxBudgetUsd` (absent: no key-route
-//   run starts, so validation says so first). On `seat` both blocks are ignored (inert).
+// - On a key route every tier is a concrete model ID; `prices` and `monthlyBudgetUsd` are optional
+//   (decision 59: budgets are record-only; dollars are recorded only where a price row is given, and
+//   a tier with no row is a notice). The factory needs the default runner's `limits.maxBudgetUsd`
+//   and a local `ceilings.maxBudgetUsd` (the run's cap, reported when reached). On `seat` both
+//   blocks are ignored (inert).
 // - A price row holds the provider's price only (decision 42): the schema refuses any other key,
 //   and the api's `UsdSchema`/`pricesSchemaFor` (the service's rule set) check six decimals and that
 //   each row names a concrete model of the provider.
@@ -31,7 +32,7 @@ export const ROUTE_SEAT_REMOVED_RULE = 'route-seat-removed';
 export const MODEL_ID_RULE = 'model-map.model-id';
 /** A dollar figure with more than six decimals (not an exact number of micro-dollars). */
 export const USD_RULE = 'usd-six-decimals';
-/** A tier whose model has no price row (inv-61). */
+/** A tier whose model has no price row: a notice since decision 59 (its calls are recorded without dollars). */
 export const TIER_UNPRICED_RULE = 'model-map.tier-unpriced';
 
 /** The model map with the v0.7 fields, prices typed by the api (`Prices`). */
@@ -48,7 +49,7 @@ export type RouteSelection =
   | { readonly ok: true; readonly route: ModelRouteName }
   | { readonly ok: false; readonly rule: string; readonly refuse: string; readonly fix: string };
 
-const SET_API = 'Set plan: api, with prices and monthlyBudgetUsd.';
+const SET_API = 'Set plan: api (prices and monthlyBudgetUsd optional).';
 
 /**
  * The route `provider` and `plan` select, keyed on `routes` (`MODEL_ROUTES`; a test passes the

@@ -2,7 +2,7 @@
 // back a real local bare `gitDir` from `mirror`; the suite makes commits there with plumbing.
 import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
-import { REVIEW_SLOT_STATUS_CONTEXT, VERIFY_STATUS_CONTEXT } from '@asf/api';
+import { isRepoWriter, REPO_PERMISSIONS, REVIEW_SLOT_STATUS_CONTEXT, VERIFY_STATUS_CONTEXT } from '@asf/api';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { ForgeError } from '../errors.js';
 import { commitFiles, git, revParse } from '../git.js';
@@ -36,6 +36,11 @@ export interface ForgeContractEnv {
    * without it the foreign-comment part of the `ownComments` case is skipped.
    */
   arrangeForeignComment?(n: number, body: string): Promise<void>;
+  /**
+   * v0.8 (decision 60): gives user `userId` (created if the forge needs a user) permission `p` on
+   * `repo`. Optional: without it only the owner and the unknown user are checked.
+   */
+  arrangePermission?(userId: number, p: 'write' | 'read'): Promise<void>;
   cleanup?: () => Promise<void>;
 }
 
@@ -260,6 +265,18 @@ export function forgeContract(name: string, make: () => Promise<ForgeContractEnv
       const ref = `asf-probe-${randomUUID()}`;
       expect(await f.probeRefCreate(r, ref)).toBe('refused');
       expect((await f.listBranches(r)).map((b) => b.name)).not.toContain(ref);
+    });
+
+    it('v0.8 (decision 60): permission: the owner writes, an unknown user is none, scripted levels read back', async () => {
+      expect(REPO_PERMISSIONS).toContain(await f.permission(r, env.user.id));
+      expect(isRepoWriter(await f.permission(r, env.user.id))).toBe(true);
+      expect(await f.permission(r, 2_000_000_007)).toBe('none');
+      if (env.arrangePermission) {
+        await env.arrangePermission(3301, 'write');
+        await env.arrangePermission(3302, 'read');
+        expect(await f.permission(r, 3301)).toBe('write');
+        expect(await f.permission(r, 3302)).toBe('read');
+      }
     });
 
     it('installation reports permissions and owner', async () => {

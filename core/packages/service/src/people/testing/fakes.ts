@@ -1,13 +1,24 @@
-// Test doubles for `people/**`: a roster-backed `ForgeTeams` (the seam's `Forge.teams` alone) and an in-memory `PersonStore`. Test code only.
+// Test doubles for `people/**`: a roster-backed `ForgePeople` (the seam's `Forge.teams` and, for
+// decision 60, `Forge.permission`) and an in-memory `PersonStore`. Test code only.
 import { randomUUID } from 'node:crypto';
-import type { OrgRoster } from '@asf/api';
-import type { ForgeTeams, PersonStore } from '../types.js';
+import type { OrgRoster, Repo, RepoPermission } from '@asf/api';
+import type { ForgePeople, PersonStore } from '../types.js';
 
-export class FakeTeams implements ForgeTeams {
+export class FakeTeams implements Required<ForgePeople> {
   members = new Set<number>();
   readonly teamMap = new Map<string, Set<number>>();
   down = false;
   readonly calls: { org: string; only: string[] }[] = [];
+  /** Decision 60: permissions on any repository by forge ID (unset: `none`). */
+  readonly perms = new Map<number, RepoPermission>();
+  permissionDown = false;
+  readonly permissionCalls: { repo: Repo; userId: number }[] = [];
+
+  async permission(repo: Repo, userId: number): Promise<RepoPermission> {
+    this.permissionCalls.push({ repo, userId });
+    if (this.permissionDown) throw new Error('forge unavailable');
+    return this.perms.get(userId) ?? 'none';
+  }
 
   constructor(readonly org: string) {}
 

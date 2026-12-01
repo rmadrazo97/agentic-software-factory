@@ -53,7 +53,7 @@ import { parkForAccept, sameCriteria } from './criteria.js';
 import { type Executor, KIT_DIR_FROM_CWD } from './executor.js';
 import { meterModeFor, runBudgetUsd, runCallCap, runStartClass } from './key-route.js';
 import type { ModelKeyReader } from './lease.js';
-import { levelGate, levelsOn, parkOnLevel } from './level.js';
+import { levelGate, parkOnLevel } from './level.js';
 import { remainingBudgetMs } from './limits.js';
 import type { LiveSteps } from './live.js';
 import { failRun, publishRefusalReason } from './outcome.js';
@@ -868,7 +868,6 @@ export class Worker {
       await failRun(ctx, run.id, 'preflight');
       return 'ended';
     }
-    if (!levelsOn(config)) return 'go';
     const item = await ctx.store.getWorkItem(workItemId);
     if (!item) {
       await failRun(ctx, run.id, 'preflight');

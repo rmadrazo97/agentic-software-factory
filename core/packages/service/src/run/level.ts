@@ -1,13 +1,15 @@
 // The level re-read (plan-v0.8 3.5; identity 8: "the requester's level is re-checked at every issue.
-// If it is gone, the run waits"; inv-78's "a level removed mid-run: the next step waits"). With
-// `policy.levels` set (people from host teams), every step of a person's run starts only while its
-// accountable person (the item's `requester`, an opaque ID) still holds Build, read again from the
-// forge through `People.stepStart` (no cache). Otherwise the run parks `waiting (level)` for
-// `LEVEL_WAIT_EXPIRY_DAYS`; the run module's tick reads the level again for each such run and
-// queues it once the level is back, or cancels it `expired` at the deadline.
-// Without `policy.levels` the v0.7 single-owner rule stands (the owner's items only, the start
-// checks' `owner-mismatch`) and nothing here applies. An event item (`sre`, decision 50) has no
-// accountable person: its brief is the service's own row and nobody accepts it.
+// If it is gone, the run waits"; inv-78's "a level removed mid-run: the next step waits"). Every
+// step of a person's run starts only while its accountable person (the item's `requester`, an
+// opaque ID) still holds Build, read again from the forge through `People.stepStart` (no cache):
+// host teams with `policy.levels`; without them decision 60's default (the configured owner Ship
+// with no forge read, the control repository's writers Build). Otherwise the run parks
+// `waiting (level)` for `LEVEL_WAIT_EXPIRY_DAYS`; the run module's tick reads the level again for
+// each such run and queues it once the level is back, or cancels it `expired` at the deadline. A
+// forge that does not answer is no level (fail closed).
+// Without `policy.levels` the start checks' `owner-mismatch` also stands (v0.7). An event item
+// (`sre`, decision 50) has no accountable person: its brief is the service's own row and nobody
+// accepts it.
 import {
   canMoveItem,
   type EffectiveConfig,
@@ -30,19 +32,23 @@ export function levelsOn(config: Pick<EffectiveConfig, 'policy'>): boolean {
 }
 
 /**
- * May a step of `item`'s run start now? `go` without levels, and for an event item; otherwise the
- * accountable person must hold Build now (`People.stepStart`). No accountable person, a forge that
+ * May a step of `item`'s run start now? `go` for an event item; otherwise the accountable person
+ * must hold Build now (`People.stepStart`). Without levels, an item with no opaque requester (made
+ * before v0.8) that is the configured owner's goes as in v0.7. No accountable person, a forge that
  * does not answer or a `people` that throws: `go: false` (fail closed: missing data is never a level).
  */
 export async function levelGate(
-  ctx: Pick<ServiceContext, 'people'>,
+  ctx: Pick<ServiceContext, 'people'> & Partial<Pick<ServiceContext, 'config'>>,
   config: Pick<EffectiveConfig, 'policy'>,
-  item: Pick<WorkItem, 'requester' | 'eventKind'>,
+  item: Pick<WorkItem, 'requester' | 'eventKind'> & Partial<Pick<WorkItem, 'requesterId'>>,
 ): Promise<LevelGate> {
-  if (!levelsOn(config)) return { go: true };
   if (item.eventKind) return { go: true };
   const accountable = item.requester ?? null;
-  if (!accountable) return { go: false, why: 'not-a-member' };
+  if (!accountable) {
+    const owner = ctx.config?.owner.id;
+    if (!levelsOn(config) && owner !== undefined && item.requesterId === owner) return { go: true };
+    return { go: false, why: 'not-a-member' };
+  }
   try {
     const r = await ctx.people.stepStart(accountable);
     return r.go ? { go: true } : { go: false, why: r.why };
@@ -80,7 +86,7 @@ export async function parkOnLevel(
  * the ordinary claim, where every start check runs again. Returns how many moved.
  */
 export async function sweepLevelWaits(
-  ctx: Pick<ServiceContext, 'store' | 'clock' | 'people' | 'factory'>,
+  ctx: Pick<ServiceContext, 'store' | 'clock' | 'people' | 'factory'> & Partial<Pick<ServiceContext, 'config'>>,
 ): Promise<{ requeued: number; expired: number }> {
   const out = { requeued: 0, expired: 0 };
   const waiting = await ctx.store.listRuns({ states: ['waiting'], waitKind: 'level' });

@@ -28,6 +28,10 @@ forgeContract('GitHubForge on nock fixtures', async () => {
     arrangeForeignComment: async (n, body) => {
       env.emu.addComment(env.repo, n, { authorId: OWNER.id, body });
     },
+    arrangePermission: async (userId, p) => {
+      env.emu.addUser(`ghu_contractUser${userId}`, { login: `user-${userId}`, id: userId });
+      env.emu.setPermission(env.repo, userId, p);
+    },
     cleanup: env.cleanup,
   };
 });

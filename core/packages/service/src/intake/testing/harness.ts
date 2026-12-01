@@ -1,5 +1,6 @@
 // Test support for intake (WP-11): a fresh Postgres database per describe block (the real store
 // on dev-pg, as wave 2 does), a ServiceContext whose other modules are stubs, and recorders.
+import { createPeople } from '../../people/index.js';
 import { randomBytes } from 'node:crypto';
 import {
   type ActionInput,
@@ -300,6 +301,15 @@ export function makeCtx(i: { store: Store; forge: Forge; config: EffectiveConfig
     // is a `FakeTracker` (V8-14: `request` needs one).
     ...notWiredLaunchParts(),
     tracker,
+    // v0.8: the real people module as `main.ts` wires it (decision 60's default without `levels`).
+    people: createPeople({
+      forge: i.forge,
+      store: i.store,
+      org: i.controlRepo.owner,
+      levels: () => state.config?.policy.levels ?? null,
+      builtIn: () => (state.config ? OWNER.id : null),
+      writersRepo: i.controlRepo,
+    }),
     config: serviceConfig(i.controlRepo),
     store: i.store,
     forge: i.forge,

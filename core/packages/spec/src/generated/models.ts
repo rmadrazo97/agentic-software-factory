@@ -19,13 +19,13 @@ export interface ModelMap {
     [k: string]: string;
   };
   /**
-   * Concrete model ID -> its price row. Required with plan api; ignored with plan seat. Prices hold the provider price only.
+   * Concrete model ID -> its price row. Optional with plan api (decision 59: dollars are recorded only where a row is given); ignored with plan seat. Prices hold the provider price only.
    */
   prices?: {
     [k: string]: PriceRow;
   };
   /**
-   * The factory's monthly cap in USD, summed per UTC month. Required with plan api; ignored with seat.
+   * The factory's monthly figure in USD, summed per UTC month: notices at 80% and 100%, never a stop (decision 59). Optional with plan api; ignored with seat.
    */
   monthlyBudgetUsd?: number;
 }

@@ -45,7 +45,7 @@ import {
   type StepInput,
   type V05ActionErrorRule,
 } from '@asf/api';
-import { budgetConfig, budgetDigest, MONTHLY_CAP_LINE, spendShort, spendText } from './budget.js';
+import { budgetConfig, budgetDigest, spendShort, spendText } from './budget.js';
 import type { HelpProblem } from './commands.js';
 import { killedApp, launchDigest, replayView, slackHeartbeats } from './launch.js';
 import { escapeSlack, field, link, NAME_MAX } from './slack-text.js';
@@ -413,7 +413,8 @@ const REASON_NOTES: Partial<Record<RunReason, string>> = {
   'isolation-unavailable': 'no microVM isolation on this host; nothing started',
   'proxy-lost': "the run's egress proxy stopped and the restarts ran out",
   // v0.7 (3.3, 3.6): cancelled from the budget queue; a route the model map no longer selects.
-  budget: `waited ${BUDGET_QUEUE_DAYS} days in the month's budget queue; raise ${MONTHLY_CAP_LINE} by pull request, or retry next month`,
+  // Decision 59: only the provider's own spend-limit answer holds a run in that queue now.
+  budget: `waited ${BUDGET_QUEUE_DAYS} days in the budget queue (the provider refused for its spend limit); raise the limit in the provider console, then retry`,
   'route-changed': 'the model route changed before it started; nothing ran',
 };
 

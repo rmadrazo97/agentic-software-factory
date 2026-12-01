@@ -11,7 +11,6 @@ import { AUTO_MERGE_BLOCKERS, type AutoMergeBlocker, type OwnerStatus, type Work
 import { applyNoOwner } from '@asf/heartbeat';
 import type { AutoMergeReport, ServiceContext } from '../context.js';
 import { itemBlockers as gateBlockers } from '../items/index.js';
-import { levelsOn } from '../run/level.js';
 
 /** The facts of the item a run pull request works on (`WorkItem`'s v0.8 fields). */
 export interface LaunchItemFacts {
@@ -55,10 +54,8 @@ export async function belowShip(
   item: LaunchItemFacts,
 ): Promise<boolean> {
   if (item.requester === undefined || item.requester === null) return false;
-  // Without `levels` the configured owner alone acts (v0.7's rule, Ship by definition): the
-  // requester is that owner, so there is no level to fall short of (as `run/level.ts` reads it).
-  const config = ctx.factory?.current();
-  if (config && !levelsOn(config)) return false;
+  // Without `levels`, decision 60's default reads the requester's level too: the configured owner
+  // is Ship (no forge read), a repository writer Build, so a writer's run is `below-ship`.
   try {
     const r = await ctx.people.stepStart(item.requester);
     return !(r.go && r.level === 'ship');

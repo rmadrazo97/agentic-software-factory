@@ -81,7 +81,8 @@ describe.skipIf(!hasDatabase)('(bo), (bp) routes', () => {
     const r = await w.store.getRun(runId);
     expect(r?.calls).toBe(1);
     expect(Number(r?.spendUsd ?? 0)).toBe(0);
-    // Plan 3.1, (bp) (review fix C2): the run waits in the budget queue, nothing published.
+    // Plan 3.1, (bp) (review fix C2): the run waits in the budget queue, nothing published. Decision 59:
+    // this is the provider's own spend limit, the hard stop; it still stops the step and requeues.
     expect(r).toMatchObject({ state: 'queued' });
     expect(r?.budgetQueuedAt ?? null).not.toBeNull();
     const deferred = (await w.events()).filter((e) => e.event === 'run.deferred');

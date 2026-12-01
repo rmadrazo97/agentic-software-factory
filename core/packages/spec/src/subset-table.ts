@@ -28,7 +28,7 @@
 // v0.7 (plan-v0.7 §4, 3.1 to 3.4): `limits.maxBudgetUsd` and `ceilings.maxBudgetUsd` move from
 // refused to enforced (the run's dollar cap at the proxy, under its ceiling; a pack policy can only
 // lower the ceiling, never create one: combine/table.ts). The model map gains `prices` and
-// `monthlyBudgetUsd` (enforced on a key route, inert with `plan: seat`), `provider` widens to
+// `monthlyBudgetUsd` (read on a key route, optional since decision 59; inert with `plan: seat`), `provider` widens to
 // `anthropic` and `openrouter`, and `plan` selects the route (model-route.ts): `plan: seat` holds
 // only while `'seat'` is in `MODEL_ROUTES`, then fails with `route-seat-removed` (V7-11).
 //
@@ -110,19 +110,19 @@ const CEILING_EGRESS =
 const CEILING_ALLOW_HOSTS =
   'the hosts a Runner may list in allowHosts, intersected; unset allows none, and a pack policy cannot grant any';
 const RUN_BUDGET =
-  "the run's dollar cap at its proxy on a key route (usage mode stops calls at it; count mode shows it); at most ceilings.maxBudgetUsd; route seat counts no dollars";
+  "the run's dollar cap on a key route, recorded and reported when reached, never a stop (decision 59: record-only); at most ceilings.maxBudgetUsd; route seat counts no dollars";
 const CEILING_BUDGET =
-  'the most a Runner may set as limits.maxBudgetUsd; combined by min; a pack policy can lower it, never create one; unset: no key-route run starts';
+  'the most a Runner may set as limits.maxBudgetUsd; combined by min; a pack policy can lower it, never create one; required on a key route';
 const PRICES =
-  "the provider's list or contract price per model, nothing else (decision 42): prices every call the proxy records; required on a key route, ignored with plan seat";
+  "the provider's list or contract price per model, nothing else (decision 42): prices the calls of that model the proxy records; optional on a key route (decision 59: no row, no dollars), ignored with plan seat";
 const MONTHLY =
-  'the monthly cap in USD: 80% queues background work, 100% starts nothing; required on a key route, ignored with plan seat';
+  'the monthly figure in USD the month is reported against: notices at 80% and 100%, nothing held or stopped (decision 59); optional on a key route, ignored with plan seat';
 const SEAT_IGNORES = 'ignored with plan seat: route seat counts no dollars';
 const LOCAL_AGENT = 'v0.1 loads no local Agent file: lanes use the built-in core:implementer';
 const PACK_MANIFEST = 'loadPack reads pack.yaml first: v0.3 loads one pack, core';
 const LOCK = 'factory.lock pins packs.core: resolve checks it against factory.yaml; apply fetches that commit and hash';
 const LEVELS =
-  "the people module: a person's level from these host teams ('*': the linked organisation's members), read again at each step start; a person in none is a non-member; a pack policy can only narrow a list";
+  "the people module: a person's level from these host teams ('*': the linked organisation's members; writers: the control repository's writers), read again at each step start; a person in none is a non-member; absent, the owner is Ship, writers Build and readers Propose (decision 60); a pack policy can only narrow a list";
 const AREA_LEVELS = 'v0.8 reads levels per factory: an area cannot replace the teams of a level';
 const AUTO_MERGE = `read for the would-auto-merge report only (${AUTO_MERGE_MODE}): nothing merges without the owner's approval`;
 const RAISE_CAP = 'the raise admission caps, counted under the raise lock (built-in default 2 a day, 3 open)';
@@ -623,7 +623,8 @@ export const SUBSET_TABLE: readonly SubsetRow[] = [
   {
     path: 'models:tiers.*',
     class: 'enforced',
-    reason: 'the model ID per tier; write-once at apply; on a key route a concrete model with a price row',
+    reason:
+      'the model ID per tier; write-once at apply; on a key route a concrete model (a price row records its dollars)',
     narrow: tierModel,
   },
   { path: 'models:prices', class: 'enforced', reason: PRICES, narrow: seatIgnores },

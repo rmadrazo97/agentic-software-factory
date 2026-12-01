@@ -3,6 +3,9 @@
 // only: route and mode codes, dollars, counts, a date, kinds. Never a key or a fragment of one,
 // never a secret's name, never a model ID or price row (those stay on the CLI). A cap raise is a
 // change to the model map by pull request, never a door action: the 100% notice names the line.
+// Decision 59: budgets are record-only. Calls, tokens and dollars are recorded (dollars only where
+// a price row is given); a cap passed and the month at 80% or 100% are reported here, never a stop
+// or a hold. The provider's spend limit is the hard stop.
 import {
   BUDGET_NOTICE_KINDS,
   BUDGET_QUEUE_DAYS,
@@ -16,7 +19,7 @@ import {
   toMicros,
 } from '@asf/api';
 
-/** The one line a person changes to raise the month's cap (3.3: "the notice names the line to change"). */
+/** The one line a person changes to move the month's figure (3.3: "the notice names the line to change"). */
 export const MONTHLY_CAP_LINE = '`monthlyBudgetUsd` in `.factory/models.yaml`';
 
 export type Budget = NonNullable<ConfigView['budget']>;
@@ -47,6 +50,16 @@ function callsText(f: SpendFields): string {
   return `${calls} call${calls === 1 ? '' : 's'}`;
 }
 
+/** Decision 59: the fixed note beside a cap that was passed. */
+export const OVER_CAP = 'over the cap: recorded, not enforced';
+
+/** True when the run passed its cap: the call cap in count mode, the dollar cap in usage mode. */
+export function overCap(f: SpendFields): boolean {
+  if (f.meterMode === 'count') return f.callCap != null && (f.calls ?? 0) > f.callCap;
+  if (f.meterMode === 'usage') return f.budgetUsd != null && toMicros(f.spendUsd ?? 0) > toMicros(f.budgetUsd);
+  return false;
+}
+
 /**
  * `route anthropic-api · usage mode · $1.84 of $6.00 · 12 calls` (plan §1). Count mode: the call cap
  * (the stop there) and the harness-reported dollars as evidence. `seat`: `route seat, uncounted`.
@@ -63,6 +76,7 @@ export function spendText(f: SpendFields): string {
       'count mode',
       callsText(f),
       f.reportedUsd === null || f.reportedUsd === undefined ? '' : `reported ${usd(f.reportedUsd)} (not counted)`,
+      overCap(f) ? OVER_CAP : '',
     ]);
   }
   const spent = usd(f.spendUsd ?? 0);
@@ -71,18 +85,20 @@ export function spendText(f: SpendFields): string {
     'usage mode',
     f.budgetUsd === null || f.budgetUsd === undefined ? spent : `${spent} of ${usd(f.budgetUsd)}`,
     callsText(f),
+    overCap(f) ? OVER_CAP : '',
   ]);
 }
 
 /** The open-items short form: `$1.84 of $6.00` (usage) or `3 of 40 calls` (count); '' otherwise. */
 export function spendShort(f: SpendFields): string {
   if (!f.modelRoute || !isKeyRoute(f.modelRoute) || !f.meterMode) return '';
-  if (f.meterMode === 'count') return callsText(f);
+  const over = overCap(f) ? ', over' : '';
+  if (f.meterMode === 'count') return `${callsText(f)}${over}`;
   const spent = usd(f.spendUsd ?? 0);
-  return f.budgetUsd === null || f.budgetUsd === undefined ? spent : `${spent} of ${usd(f.budgetUsd)}`;
+  return `${f.budgetUsd === null || f.budgetUsd === undefined ? spent : `${spent} of ${usd(f.budgetUsd)}`}${over}`;
 }
 
-/** The level, by the service's thresholds in exact micro-dollars (3.3). A label only: the service decides. */
+/** The level, by the service's thresholds in exact micro-dollars (3.3). A label only (decision 59: nothing is held). */
 export function monthLevel(spent: number, cap: number | null): MonthLevel {
   if (cap === null) return 'under';
   const s = toMicros(spent);
@@ -93,7 +109,7 @@ export function monthLevel(spent: number, cap: number | null): MonthLevel {
 
 /** `month $212.00 of $300.00`; count mode: "(reported, not counted)" (3.3). */
 export function monthText(b: Pick<Budget, 'monthSpentUsd' | 'monthlyBudgetUsd' | 'monthCounted'>): string {
-  const of = b.monthlyBudgetUsd === null ? ' (no monthly cap applied)' : ` of ${usd(b.monthlyBudgetUsd)}`;
+  const of = b.monthlyBudgetUsd === null ? ' (no monthly figure set)' : ` of ${usd(b.monthlyBudgetUsd)}`;
   return `month ${usd(b.monthSpentUsd)}${of}${b.monthCounted ? '' : ' (reported, not counted)'}`;
 }
 
@@ -112,7 +128,7 @@ export function budgetConfig(b: ConfigView['budget'], now: Date): string {
   if (b === undefined) return '';
   if (b === null) return 'Model route seat, uncounted.';
   const level = monthLevel(b.monthSpentUsd, b.monthlyBudgetUsd);
-  let checked = 'provider limit never checked: no run starts';
+  let checked = 'provider limit never checked';
   if (b.checkedOn !== null) {
     checked = join([
       `provider limit ${b.providerLimitUsd === null ? 'not recorded' : usd(b.providerLimitUsd)}`,
@@ -126,6 +142,7 @@ export function budgetConfig(b: ConfigView['budget'], now: Date): string {
     level === 'p100' ? 'at 100%' : level === 'p80' ? 'at 80%' : '',
     checked,
     `${b.prices.length} price row${b.prices.length === 1 ? '' : 's'}`,
+    'record-only: caps warn, never stop',
   ]);
 }
 
@@ -149,15 +166,15 @@ export function budgetNotice(
     case 'day':
       return `Model budget: today's spend passed its daily share of the month (${month}).`;
     case 'p80':
-      return `Model budget at 80% (${month}). Only work you accepted and alerts start; the rest queues (budget). Running steps go on.`;
+      return `Model budget at 80% (${month}). Recorded only: work goes on. The provider's spend limit is the hard stop.`;
     case 'p100':
-      return `Model budget at 100% (${month}). No run or step starts; running steps finish inside their limits. To raise the cap, change ${MONTHLY_CAP_LINE} by pull request.`;
+      return `Model budget at 100% (${month}). Recorded only: work goes on; the provider's spend limit is the hard stop. The figure is ${MONTHLY_CAP_LINE}, changed by pull request.`;
   }
 }
 
-/** The month left 100% (a merged higher cap, or a new month): queued work starts again (3.3). */
+/** The month left 100% (a merged higher figure, or a new month). Decision 59: nothing was held for it. */
 export function budgetResumed(b: Pick<Budget, 'monthSpentUsd' | 'monthlyBudgetUsd' | 'monthCounted'>): string {
-  return `Model budget under the cap again (${monthText(b)}). Queued work starts, accepted work first.`;
+  return `Model budget under the monthly figure again (${monthText(b)}).`;
 }
 
 // ---- the notices, diffed by the notifier ----

@@ -5,7 +5,7 @@
  */
 export type DnsLabel = string;
 /**
- * A host team ('@org/team') or '*' (linked organisation members).
+ * A host team ('@org/team'), '*' (linked organisation members) or 'writers' (the control repository's writers, decision 60).
  */
 export type HostTeam = string;
 export type HostTeams = HostTeam[];

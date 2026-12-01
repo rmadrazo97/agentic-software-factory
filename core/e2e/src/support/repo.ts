@@ -66,10 +66,10 @@ export interface FactoryOptions {
   maxBudgetUsd?: number;
   /** v0.7: the local policy's `ceilings.maxBudgetUsd` on a key route (default 10). */
   ceilingBudgetUsd?: number;
-  /** v0.7: `monthlyBudgetUsd` on a key route (default 300, cost's Solo default). */
-  monthlyBudgetUsd?: number;
-  /** v0.7: the tier's price row (default `E2E_PRICE`). */
-  price?: E2ePriceRow;
+  /** v0.7: `monthlyBudgetUsd` on a key route (default 300, cost's Solo default; null: none, decision 59). */
+  monthlyBudgetUsd?: number | null;
+  /** v0.7: the tier's price row (default `E2E_PRICE`; null: no prices, decision 59). */
+  price?: E2ePriceRow | null;
   /** v0.8 (3.5): `levels` from host teams (`'*'` or `@org/team` entries); absent: the owner alone acts. */
   levels?: { ship?: string[]; build?: string[]; propose?: string[] };
   /** v0.8 (3.6): `apps.my-app.triggers` (default `[request]`), e.g. with an event kind. */
@@ -162,14 +162,16 @@ export function modelsYaml(o: FactoryOptions = {}): string {
   const route = o.route ?? E2E_ROUTE;
   if (route === 'seat') return `provider: anthropic\nplan: seat\ntiers: { tier/coding-mid: ${MODEL_ID} }\n`;
   const model = route === 'openrouter' ? OPENROUTER_MODEL : MODEL_ID;
-  const p = o.price ?? E2E_PRICE;
-  const row = `{ input: ${p.input}, output: ${p.output}, cacheRead: ${p.cacheRead}, cacheWrite: ${p.cacheWrite}, maxCallUsd: ${p.maxCallUsd} }`;
+  const p = o.price === undefined ? E2E_PRICE : o.price;
+  const row = p
+    ? `{ input: ${p.input}, output: ${p.output}, cacheRead: ${p.cacheRead}, cacheWrite: ${p.cacheWrite}, maxCallUsd: ${p.maxCallUsd} }`
+    : null;
+  const month = o.monthlyBudgetUsd === undefined ? 300 : o.monthlyBudgetUsd;
+  // Decision 59: prices and the monthly figure are optional with plan: api.
   return `provider: ${route === 'openrouter' ? 'openrouter' : 'anthropic'}
 plan: api
 tiers: { tier/coding-mid: ${model} }
-prices: { ${model}: ${row} }
-monthlyBudgetUsd: ${o.monthlyBudgetUsd ?? 300}
-`;
+${row ? `prices: { ${model}: ${row} }\n` : ''}${month === null ? '' : `monthlyBudgetUsd: ${month}\n`}`;
 }
 
 /** The default route's model map (scenario bi validates a tree with it). */

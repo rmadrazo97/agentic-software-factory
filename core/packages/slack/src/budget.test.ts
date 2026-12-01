@@ -1,6 +1,7 @@
 // v0.7 (V7-8): spend in `status`, the `config` budget block, the digest's month and the three month
 // notices (day, 80%, 100%) as fixed fields. Acceptance: no post holds a key or a fragment of one;
 // price rows are a count (model IDs stay on the CLI); the 100% notice names the line to change.
+// Decision 59: budgets are record-only; the notices and a cap passed report, never stop or hold.
 import { randomBytes } from 'node:crypto';
 import { type ActionOutput, ConfigViewSchema, DigestViewSchema, OpenItemRowSchema } from '@asf/api';
 import { beforeEach, describe, expect, it } from 'vitest';
@@ -11,7 +12,7 @@ import {
   budgetNotice,
   budgetPosts,
   budgetSnapshot,
-  MONTHLY_CAP_LINE,
+  OVER_CAP,
   sentNoticesOf,
   spendShort,
   spendText,
@@ -106,8 +107,19 @@ describe('status: route, mode, dollars or calls', () => {
       prNumber: null,
       prUrl: null,
     });
-    expect(b).toContain('reason budget (waited 14 days in the month');
-    expect(b).toContain(MONTHLY_CAP_LINE);
+    expect(b).toContain('reason budget (waited 14 days in the budget queue');
+    expect(b).toContain('raise the limit in the provider console');
+  });
+});
+
+describe('decision 59: a cap passed is reported, never a stop', () => {
+  it('usage and count mode say so; the short form marks it', () => {
+    const usage = { modelRoute: 'anthropic-api', meterMode: 'usage', spendUsd: 7.1, budgetUsd: 6, calls: 12 } as const;
+    expect(spendText(usage)).toBe(`route anthropic-api · usage mode · $7.10 of $6.00 · 12 calls · ${OVER_CAP}`);
+    expect(spendShort(usage)).toBe('$7.10 of $6.00, over');
+    const count = { modelRoute: 'anthropic-api', meterMode: 'count', calls: 81, callCap: 80 } as const;
+    expect(spendText(count)).toBe(`route anthropic-api · count mode · 81 of 80 calls · ${OVER_CAP}`);
+    expect(spendShort({ ...count, calls: 80 })).toBe('80 of 80 calls');
   });
 });
 
@@ -116,7 +128,7 @@ describe('config: the budget block as fixed fields', () => {
     expect(ConfigViewSchema.safeParse({ ...configView(), budget: BUDGET }).success).toBe(true);
     const line = budgetConfig(BUDGET, NOW);
     expect(line).toBe(
-      'Model route anthropic-api, usage mode · month $212.00 of $300.00 · provider limit $300.00 · tier $500.00 · checked 2026-12-14 · 2 price rows',
+      'Model route anthropic-api, usage mode · month $212.00 of $300.00 · provider limit $300.00 · tier $500.00 · checked 2026-12-14 · 2 price rows · record-only: caps warn, never stop',
     );
     expect(line).not.toContain('claude-');
     expect(t.config({ ...configView(), budget: BUDGET }, NOW)).toContain(line);
@@ -130,7 +142,7 @@ describe('config: the budget block as fixed fields', () => {
     expect(budgetConfig({ ...BUDGET, checkedOn: '2026-11-14' }, NOW)).toContain(
       'checked 2026-11-14 (older than 35 days)',
     );
-    expect(budgetConfig({ ...BUDGET, checkedOn: null }, NOW)).toContain('provider limit never checked: no run starts');
+    expect(budgetConfig({ ...BUDGET, checkedOn: null }, NOW)).toContain('provider limit never checked ·');
     expect(budgetConfig(null, NOW)).toBe('Model route seat, uncounted.');
     expect(budgetConfig(undefined, NOW)).toBe('');
     expect(t.config(configView())).not.toContain('Model route');
@@ -154,15 +166,15 @@ describe('digest: the month', () => {
 });
 
 describe('the three notices (plan 3.3)', () => {
-  it('fixed text; 100% names the line to change, by pull request', () => {
+  it('fixed text; decision 59: reported only, work goes on; 100% names the line, by pull request', () => {
     expect(budgetNotice('day', BUDGET)).toBe(
       "Model budget: today's spend passed its daily share of the month (month $212.00 of $300.00).",
     );
     expect(budgetNotice('p80', { ...BUDGET, monthSpentUsd: 240 })).toBe(
-      'Model budget at 80% (month $240.00 of $300.00). Only work you accepted and alerts start; the rest queues (budget). Running steps go on.',
+      "Model budget at 80% (month $240.00 of $300.00). Recorded only: work goes on. The provider's spend limit is the hard stop.",
     );
     expect(budgetNotice('p100', { ...BUDGET, monthSpentUsd: 300, monthCounted: false })).toBe(
-      'Model budget at 100% (month $300.00 of $300.00 (reported, not counted)). No run or step starts; running steps finish inside their limits. To raise the cap, change `monthlyBudgetUsd` in `.factory/models.yaml` by pull request.',
+      "Model budget at 100% (month $300.00 of $300.00 (reported, not counted)). Recorded only: work goes on; the provider's spend limit is the hard stop. The figure is `monthlyBudgetUsd` in `.factory/models.yaml`, changed by pull request.",
     );
   });
 
@@ -183,13 +195,13 @@ describe('the three notices (plan 3.3)', () => {
     expect(budgetPosts(snap(301), snap(302))).toEqual([]);
   });
 
-  it('leaving 100% (a merged higher cap, or a new month) posts the resume line', () => {
+  it('leaving 100% (a merged higher figure, or a new month) posts the under-again line', () => {
     const raised = snap(301, NOW, { monthlyBudgetUsd: 400 });
     expect(budgetPosts(snap(301), raised)).toEqual([
-      'Model budget under the cap again (month $301.00 of $400.00). Queued work starts, accepted work first.',
+      'Model budget under the monthly figure again (month $301.00 of $400.00).',
     ]);
     const nextMonth = snap(0, new Date('2027-01-01T00:00:10.000Z'));
-    expect(budgetPosts(snap(301), nextMonth)[0]).toContain('under the cap again');
+    expect(budgetPosts(snap(301), nextMonth)[0]).toContain('under the monthly figure again');
     // A new month that starts at 80% is a baseline, not a notice from the level (the service sends that one).
     expect(budgetPosts(snap(200), snap(250, new Date('2027-01-01T00:00:10.000Z')))).toEqual([]);
   });
@@ -250,7 +262,7 @@ describe('notifier: the notices from config', () => {
     });
   }
 
-  it('scenario (bl): 80% once, 100% once naming the line, then a merged higher cap resumes', async () => {
+  it('scenario (bl): 80% once, 100% once naming the line, then a merged higher figure posts the under-again line', async () => {
     const n = notifier();
     await n.tick();
     expect(posts).toEqual(['Factory door connected. I will post changes here. Type `help` for commands.']);
@@ -265,12 +277,10 @@ describe('notifier: the notices from config', () => {
     await n.tick();
     expect(posts).toHaveLength(2);
     expect(posts[1]).toContain('Model budget at 100%');
-    expect(posts[1]).toContain('change `monthlyBudgetUsd` in `.factory/models.yaml` by pull request');
+    expect(posts[1]).toContain('`monthlyBudgetUsd` in `.factory/models.yaml`, changed by pull request');
     cap = 500;
     await n.tick();
-    expect(posts[2]).toBe(
-      'Model budget under the cap again (month $300.50 of $500.00). Queued work starts, accepted work first.',
-    );
+    expect(posts[2]).toBe('Model budget under the monthly figure again (month $300.50 of $500.00).');
     expect(posts).toHaveLength(3);
   });
 

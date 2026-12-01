@@ -3,7 +3,8 @@
 // where no sandbox can reach it (v0.6 inv-48); the proxy trusts nothing it answers beyond the
 // shapes below. A throw, a timeout or an answer of another shape refuses the call
 // (`meter-unavailable`); only a known refusal reason passes through (`open-calls` is answered 429,
-// the others 403).
+// the others 403). Decision 59: the service's meter is record-only and answers no cap refusal; the
+// pass-through stays for a meter that does (the kept enforcing path, and the seams contract).
 import { type Meter, MODEL_REFUSALS, type ModelRefusal, type UsageRecord } from '@asf/seams';
 
 /** How long the proxy waits on the meter before it refuses the call (fail closed). */

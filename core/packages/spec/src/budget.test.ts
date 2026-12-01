@@ -2,6 +2,7 @@
 // `monthlyBudgetUsd`), `limits.maxBudgetUsd` under `ceilings.maxBudgetUsd`, a pack policy that
 // cannot raise or create the ceiling (inv-25), prices that must be positive and hold the provider's
 // price only (inv-61's schema half), and `plan: seat` with no prices still valid before V7-11.
+// Decision 59 (record-only budgets): `prices` and `monthlyBudgetUsd` are optional with `plan: api`.
 import type { PolicySpec, PriceRow } from '@asf/api';
 import { KEY_ROUTES, MODEL_PLANS, MODEL_PROVIDERS, MODEL_ROUTES, PRICE_ROW_KEYS, routeOf } from '@asf/api';
 import { describe, expect, it } from 'vitest';
@@ -103,26 +104,31 @@ describe('the model map on a key route', () => {
     expect(rules(openrouter(MODEL))).toEqual(['model-map.model-id', 'model-map.model-id']);
   });
 
-  it('needs prices and monthlyBudgetUsd with plan: api', () => {
+  it('decision 59: plan: api validates without prices or monthlyBudgetUsd (record-only budgets)', () => {
     const bare: Edit = then(keyRoute, (d) => {
       delete d.models.prices;
       delete d.models.monthlyBudgetUsd;
     });
-    expect(briefs(bare)).toEqual([
-      '.factory/models.yaml:1 required-in-v0.1',
-      '.factory/models.yaml:1 required-in-v0.1',
-    ]);
-    expect(run(bare).problems.map((p) => p.message)).toEqual([
-      'the model map needs prices on route anthropic-api',
-      'the model map needs monthlyBudgetUsd on route anthropic-api',
-    ]);
+    expect(rules(bare)).toEqual([]);
+    expect(run(bare).config?.models).toEqual({
+      provider: 'anthropic',
+      plan: 'api',
+      tiers: { 'tier/coding-mid': MODEL },
+    });
+    // Each tier with no row is a notice: its calls are recorded without dollars.
+    const notes = run(bare).notices.filter((n) => n.rule === 'report-only' && n.message.includes('no price row'));
+    expect(notes.map((n) => n.file)).toEqual(['.factory/models.yaml']);
+    expect(
+      loadModelMap(Buffer.from('provider: anthropic\nplan: api\ntiers: { tier/coding-mid: claude-sonnet-4-5 }\n')),
+    ).toMatchObject({ ok: true });
   });
 
-  it('a tier with no price row is refused (inv-61: it would start no run)', () => {
+  it('decision 59: a tier with no price row is a notice, not a problem (its calls carry no dollars)', () => {
     const unpriced = then(keyRoute, (d) => {
       d.models.tiers['tier/small'] = 'claude-haiku-4-5';
     });
-    expect(rules(unpriced)).toEqual(['model-map.tier-unpriced']);
+    expect(rules(unpriced)).toEqual([]);
+    expect(run(unpriced).notices.some((n) => n.message.includes('model-map.tier-unpriced'))).toBe(true);
   });
 
   it('a tier model that is no concrete Anthropic ID is refused on the key route', () => {
@@ -198,8 +204,12 @@ describe('the model map on a key route', () => {
         monthlyBudgetUsd: 300,
       },
     });
-    const r = loadModelMap(text(prices));
-    expect(r.ok ? [] : r.problems.map((p) => p.rule)).toEqual(['required-in-v0.1']);
+    // Decision 59: no monthly figure (and no prices) still loads.
+    expect(loadModelMap(text(prices))).toMatchObject({ ok: true, models: { prices: { [MODEL]: ROW } } });
+    expect(loadModelMap(text(''))).toEqual({
+      ok: true,
+      models: { provider: 'anthropic', plan: 'api', tiers: { 'tier/a': MODEL } },
+    });
   });
 });
 

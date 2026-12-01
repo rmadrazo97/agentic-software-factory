@@ -35,9 +35,9 @@
       "items": { "$ref": "#/$defs/pathGlob" }
     },
     "hostTeam": {
-      "description": "A host team ('@org/team') or '*' (linked organisation members).",
+      "description": "A host team ('@org/team'), '*' (linked organisation members) or 'writers' (the control repository's writers, decision 60).",
       "type": "string",
-      "pattern": "^(\\*|@[A-Za-z0-9][A-Za-z0-9._-]*(/[A-Za-z0-9][A-Za-z0-9._-]*)+)$"
+      "pattern": "^(\\*|writers|@[A-Za-z0-9][A-Za-z0-9._-]*(/[A-Za-z0-9][A-Za-z0-9._-]*)+)$"
     },
     "hostTeams": {
       "type": "array",

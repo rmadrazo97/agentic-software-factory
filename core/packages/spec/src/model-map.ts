@@ -1,9 +1,9 @@
 // The model map `.factory/models.yaml` (plan §9, decision D11): provider, plan and tier → model
 // ID. Deployment config under an always-human path, read from the control repo's protected head.
 // A tier's model ID is write-once: apply refuses a commit that changes or drops one.
-// v0.7 (plan-v0.7 §5): `prices` and `monthlyBudgetUsd`, required with `plan: api` and ignored
-// (left out of the effective map) with `plan: seat`; the route follows from provider and plan
-// (model-route.ts).
+// v0.7 (plan-v0.7 §5): `prices` and `monthlyBudgetUsd`, optional with `plan: api` (decision 59:
+// budgets are record-only; dollars only where a price row is given) and ignored (left out of the
+// effective map) with `plan: seat`; the route follows from provider and plan (model-route.ts).
 import type { EffectiveModels, ModelPlan, ModelProvider, SpecProblem } from '@asf/api';
 import { pricesSchemaFor } from '@asf/api';
 import type { ModelMapV07 } from './model-route.js';
@@ -22,7 +22,7 @@ export type ModelMapResult = { ok: true; models: EffectiveModelMap } | { ok: fal
 
 /**
  * Loads `.factory/models.yaml` alone: parse, schema and the subset rows (provider, plan, tier IDs,
- * prices) and, on a key route, the map's own requirements (prices, monthly cap, a price per tier).
+ * prices when given). Decision 59: a key route needs no prices or monthly cap (record-only).
  * The factory's budget fields are checked with the whole tree (`load`), not here.
  */
 export function loadModelMap(bytes: Buffer | null, file: string = MODELS_FILE): ModelMapResult {

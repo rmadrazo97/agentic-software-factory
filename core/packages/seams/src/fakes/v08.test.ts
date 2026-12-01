@@ -111,4 +111,16 @@ describe('FakeForge v0.8 reads', () => {
     forge.failReads(new Set());
     expect((await forge.teams('acme', [])).teams).toEqual([]);
   });
+
+  it('decision 60: permission is scripted per repo; unscripted, the account owner is admin; down throws', async () => {
+    forge = new FakeForge();
+    const repo = fakeRepo();
+    await forge.addRepo(repo, { 'README.md': 'x\n' });
+    expect(await forge.permission(repo, forge.owner.id)).toBe('admin');
+    expect(await forge.permission(repo, 4242)).toBe('none');
+    forge.setPermission(repo, 4242, 'write');
+    expect(await forge.permission(repo, 4242)).toBe('write');
+    forge.failReads(new Set(['permission']));
+    await expect(forge.permission(repo, 4242)).rejects.toMatchObject({ code: 'unavailable' });
+  });
 });

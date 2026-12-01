@@ -3,7 +3,10 @@
 import type { ActionName, EffectiveLevels, OrgRoster, PersonLevel } from '@asf/api';
 import { PERSON_LEVELS } from '@asf/api';
 
-/** `'*'` (linked organisation members) or `@org/team`, as the Policy schema's `hostTeam`. */
+/**
+ * `'*'` (linked organisation members), `writers` (decision 60: the control repository's writers) or
+ * `@org/team`, as the Policy schema's `hostTeam`.
+ */
 export type HostTeam = string;
 /** Actions a person invokes: the catalogue, v0.8's `replay` included. */
 export type PersonAction = ActionName;
@@ -18,7 +21,15 @@ export function atLeast(held: PersonLevel, required: PersonLevel): boolean {
 /** The policy schema's `hostTeam`: `'*'` or `@org/team` (GitHub has no nested slug path). */
 const TEAM_RE = /^@([A-Za-z0-9][A-Za-z0-9-]{0,38})\/([A-Za-z0-9][A-Za-z0-9._-]*)$/;
 
-export type ParsedTeam = { kind: 'members' } | { kind: 'team'; slug: string } | { kind: 'none'; why: TeamMiss };
+export type ParsedTeam =
+  | { kind: 'members' }
+  | { kind: 'writers' }
+  | { kind: 'team'; slug: string }
+  | { kind: 'none'; why: TeamMiss };
+
+/** Decision 60's selector: the people with write (or admin) on the control repository. */
+export const WRITERS = 'writers';
+
 /** Why a listed team grants nobody: another organisation, or a shape GitHub cannot name. */
 export type TeamMiss = 'other-org' | 'bad-shape';
 
@@ -29,6 +40,7 @@ export type TeamMiss = 'other-org' | 'bad-shape';
  */
 export function parseHostTeam(entry: HostTeam, org: string): ParsedTeam {
   if (entry === '*') return { kind: 'members' };
+  if (entry === WRITERS) return { kind: 'writers' };
   const m = TEAM_RE.exec(entry);
   if (!m?.[1] || !m[2]) return { kind: 'none', why: 'bad-shape' };
   if (m[1].toLowerCase() !== org.toLowerCase()) return { kind: 'none', why: 'other-org' };
@@ -47,13 +59,33 @@ export function namedSlugs(levels: EffectiveLevels, org: string): string[] {
   return [...out].sort();
 }
 
+/** Whether the levels name `'*'` or a team of `org`: only then is the roster read. */
+export function needsRoster(levels: EffectiveLevels, org: string): boolean {
+  return PERSON_LEVELS.some((l) => levels[l].some((e) => ['members', 'team'].includes(parseHostTeam(e, org).kind)));
+}
+
+/** Whether the levels name `writers`: only then is the person's repository permission read. */
+export function needsWriters(levels: EffectiveLevels): boolean {
+  return PERSON_LEVELS.some((l) => levels[l].includes(WRITERS));
+}
+
+/** What a level is read from: the roster (null when none was read) and whether the person writes. */
+export interface LevelFacts {
+  roster: OrgRoster | null;
+  writer: boolean;
+}
+
 /** Whether `forgeId` is in any entry of one level's list. */
-function inList(forgeId: number, list: readonly HostTeam[], roster: OrgRoster): boolean {
+function inList(forgeId: number, list: readonly HostTeam[], org: string, f: LevelFacts): boolean {
+  // A person must also be a member of the organisation for `'*'` and teams: a roster whose team
+  // lists someone the member list lacks is not trusted for that person (fail closed).
+  const member = f.roster?.members.includes(forgeId) === true;
   for (const e of list) {
-    const p = parseHostTeam(e, roster.org);
-    if (p.kind === 'members' && roster.members.includes(forgeId)) return true;
-    if (p.kind === 'team') {
-      const team = roster.teams.find((t) => t.slug.toLowerCase() === p.slug);
+    const p = parseHostTeam(e, org);
+    if (p.kind === 'writers' && f.writer) return true;
+    if (p.kind === 'members' && member) return true;
+    if (p.kind === 'team' && member) {
+      const team = f.roster?.teams.find((t) => t.slug.toLowerCase() === p.slug);
       if (team?.memberIds.includes(forgeId)) return true;
     }
   }
@@ -61,18 +93,21 @@ function inList(forgeId: number, list: readonly HostTeam[], roster: OrgRoster): 
 }
 
 /**
- * The highest level `forgeId` holds, or null (a non-member). A person must also be a member of
- * the organisation: a roster whose team lists someone the member list lacks is not trusted for
- * that person (fail closed). Levels do not inherit downward by list: a Ship team member is Ship
- * whatever the other lists say, and highest wins.
+ * The highest level `forgeId` holds, or null (a non-member). Levels do not inherit downward by
+ * list: a Ship team member is Ship whatever the other lists say, and highest wins. `writers` is
+ * the forge's own answer for the repository (an outside collaborator who writes is a writer).
  */
-export function levelFromRoster(forgeId: number, levels: EffectiveLevels, roster: OrgRoster): PersonLevel | null {
+export function levelFromFacts(forgeId: number, levels: EffectiveLevels, org: string, f: LevelFacts): PersonLevel | null {
   if (!Number.isSafeInteger(forgeId) || forgeId <= 0) return null;
-  if (!roster.members.includes(forgeId)) return null;
   for (const l of PERSON_LEVELS) {
-    if (inList(forgeId, levels[l], roster)) return l;
+    if (inList(forgeId, levels[l], org, f)) return l;
   }
   return null;
+}
+
+/** `levelFromFacts` from a roster alone (nobody is a writer). */
+export function levelFromRoster(forgeId: number, levels: EffectiveLevels, roster: OrgRoster): PersonLevel | null {
+  return levelFromFacts(forgeId, levels, roster.org, { roster, writer: false });
 }
 
 /**

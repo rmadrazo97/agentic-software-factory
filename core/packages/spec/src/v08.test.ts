@@ -47,7 +47,20 @@ describe('v0.8 fields reach the effective configuration', () => {
     expect(policy?.deny).toEqual(['.env*']);
   });
 
-  it('defaults: no levels (only the owner acts), no credentials, request only, history aggregates', () => {
+  it('decision 60: `writers` (the control repository writers) is a level entry; an unknown word is refused', () => {
+    const r = run((d) => {
+      d.policy.spec.levels = { ship: ['@acme/leads'], build: ['writers'], propose: ['*'] };
+    });
+    expect(r.problems).toEqual([]);
+    expect(r.config?.policy.levels).toEqual({ ship: ['@acme/leads'], build: ['writers'], propose: ['*'] });
+    expect(
+      rules((d) => {
+        d.policy.spec.levels = { build: ['readers'] };
+      }).length,
+    ).toBeGreaterThan(0);
+  });
+
+  it('defaults: no levels (decision 60: owner, writers Build, readers Propose), no credentials, request only, history aggregates', () => {
     const r = run((d) => {
       d.policy.spec.apps = { 'my-app': {} };
     });

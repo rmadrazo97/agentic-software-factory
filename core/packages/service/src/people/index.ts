@@ -12,14 +12,19 @@ export {
   ACTION_LEVELS,
   atLeast,
   type HostTeam,
+  type LevelFacts,
+  levelFromFacts,
   levelFromRoster,
   mergeReach,
   namedSlugs,
+  needsRoster,
+  needsWriters,
   type ParsedTeam,
   type PersonAction,
   parseHostTeam,
   requiredLevel,
   type TeamMiss,
+  WRITERS,
 } from './levels.js';
 export {
   type AddressClass,
@@ -32,7 +37,7 @@ export {
   type RequestRefusal,
 } from './listener.js';
 export { createPeople, type PeopleDeps } from './people.js';
-export type { ForgeTeams, PersonStore } from './types.js';
+export type { ForgePeople, ForgeTeams, PersonStore } from './types.js';
 
 const MESSAGES: Readonly<Record<PeopleRefusal, string>> = {
   'not-a-member': 'you hold no level in this factory',

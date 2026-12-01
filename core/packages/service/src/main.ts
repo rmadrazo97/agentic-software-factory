@@ -265,7 +265,8 @@ export function mcpOAuthOptions(
 /**
  * v0.8 (3.5, inv-78): the door's level check. With no applied configuration only the configured
  * owner acts (as v0.7: nobody else holds anything yet); otherwise `People.authorize` reads the
- * acting person's level from the host teams now (without `policy.levels`: the owner alone, Ship).
+ * acting person's level from the forge now (without `policy.levels`, decision 60: the owner Ship,
+ * the control repository's writers Build, its readers Propose).
  */
 export async function authorizeDoorCall(
   deps: { people: Pick<People, 'authorize'>; factory: Pick<AppliedConfig, 'current'>; ownerId: number },
@@ -396,16 +397,18 @@ export async function startService(
       ...(config.deploy ? { deploy: config.deploy } : {}),
     });
     // v0.8 (3.5, inv-78): levels from host teams, read again on every call. Without `policy.levels`
-    // the configured owner alone acts (v0.7's rule); with no applied config nobody does.
+    // decision 60's default: the configured owner is Ship, the control repository's writers Build,
+    // its readers Propose (read from the forge each time); with no applied config nobody acts.
     const people = createPeople({
       forge: adapters.forge,
       store,
       org: config.deploy?.organisation ?? config.controlRepo.owner,
       levels: () => factory.current()?.policy.levels ?? null,
-      ownerOnly: () => {
+      builtIn: () => {
         const applied = factory.current();
         return applied && !applied.policy.levels ? config.owner.id : null;
       },
+      writersRepo: config.controlRepo,
       warn: (event) => log.warn(event),
     });
     const trackerRepo = config.deploy?.tracker?.repo;

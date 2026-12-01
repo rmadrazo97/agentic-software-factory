@@ -36,6 +36,9 @@ forgeContract('FakeForge', async () => {
     arrangeForeignComment: async (n, body) => {
       forge.addForeignComment(repo, n, body);
     },
+    arrangePermission: async (userId, p) => {
+      forge.setPermission(repo, userId, p);
+    },
     cleanup: () => forge.cleanup(),
   };
 });

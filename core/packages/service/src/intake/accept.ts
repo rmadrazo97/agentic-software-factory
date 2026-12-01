@@ -33,7 +33,6 @@ import { ForgeError } from '@asf/seams';
 import { inLinkedAccount } from '../account.js';
 import { type Caller, HandoverRefused, type HandoverStart, NotWired, type ServiceContext } from '../context.js';
 import { newRunRoute } from '../run/key-route.js';
-import { levelsOn } from '../run/level.js';
 import { type BriefRefusalCheck, displayLine, refuseAccept, requestApp } from './common.js';
 import { GATED_HANDOVER_TITLE, isUnacceptedAgentItem, isUnacceptedGatedItem, mayAccept } from './raised.js';
 
@@ -133,7 +132,7 @@ const R = {
     check: 'repo-not-owned',
     code: 'refused',
     rule: 'repo-not-owned',
-    message: "the app's repository is not in the owner's account",
+    message: "the app's repository is not in this install's account",
   },
   route: {
     check: 'route-unsupported',
@@ -193,9 +192,11 @@ export async function handleAccept(
     if (e instanceof ForgeError && e.code !== 'bad-token') ctx.log.warn('intake.accept.forge-error', { code: e.code });
     throw await refuse(ctx, caller, item.id, R.badToken);
   }
-  if (config && levelsOn(config)) {
-    // v0.8 (3.5, inv-78): with `levels`, any level-holder may accept, at the level read just now from
-    // the host teams; a non-member, a level too low or an unreadable roster refuses (nothing created).
+  if (config) {
+    // v0.8 (3.5, inv-78): any level-holder may accept, at the level read just now from the forge
+    // (host teams with `levels`; without them decision 60's default: the configured owner Ship, the
+    // control repository's writers Build); a non-member, a level too low or an unreadable read
+    // refuses (nothing created).
     const a = await ctx.people.authorize(user.id, 'accept');
     if (!a.ok) throw await refuse(ctx, caller, item.id, { ...R.notOwner, rule: a.rule, message: PEOPLE_LINES[a.rule] });
     // The accept is the person's act: their opaque ID is the actor of what it writes.

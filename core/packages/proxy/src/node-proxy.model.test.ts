@@ -397,6 +397,27 @@ describe('inv-59: the meter admits every metered call first; overshoot is at mos
     expect((await call(h)).status).toBe(403);
     expect(seen).toHaveLength(0);
   });
+
+  it("decision 59: a record-only meter (the service's) admits past any cap: every call is forwarded and recorded", async () => {
+    const admits: number[] = [];
+    let seq = 0;
+    const inner = meterFor('count', { callCap: 1000 });
+    const recordOnly = {
+      admit: async (_s: string) => {
+        seq += 1;
+        admits.push(seq);
+        return { ok: true as const, seq };
+      },
+      record: (r: Parameters<FakeMeter['record']>[0]) => inner.record(r),
+      close: (s: string) => inner.close(s),
+    };
+    const { h } = await startModel({ meter: recordOnly as unknown as FakeMeter });
+    const statuses: number[] = [];
+    for (let i = 0; i < 6; i += 1) statuses.push((await call(h)).status);
+    expect(statuses).toEqual([200, 200, 200, 200, 200, 200]);
+    expect(seen).toHaveLength(6);
+    await until(() => inner.calls.size === 6);
+  });
 });
 
 describe('inv-58 at the proxy: no call closes for free', () => {
