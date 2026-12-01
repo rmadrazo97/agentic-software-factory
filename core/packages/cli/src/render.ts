@@ -182,6 +182,9 @@ function needsYouRow(r: NeedsYouRow): string {
       return `  ${(r.key ?? '-').padEnd(9)} ${line(r.app)}  branch ${line(r.branch)} has no pull request  ${line(r.branchUrl)}`;
     case 'session-review':
       return `  ${r.key.padEnd(9)} ${line(r.app)}  #${r.prNumber} ${line(r.title)}  review brief: ${r.reviewBrief.verdict} on ${r.headSha.slice(0, 12)}  ${line(r.reviewBrief.url)}`;
+    // V3-0 placeholder (wave A; V3-6 owns the section): never the question text.
+    case 'question':
+      return `  ${r.key.padEnd(9)} ${line(r.app)}  question  ${r.count} parked  factory answer ${r.key}`;
   }
 }
 

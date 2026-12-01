@@ -2,7 +2,7 @@
 // Accept prints the whole brief, asks the person to type the key (only at a terminal, never from
 // piped input or an agent's shell: review M2), then sends a GitHub user token
 // (cached for at most 8 hours) with the brief's version and the hash of exactly what was shown.
-import { type ActionOutput, type ApiClient, ApiError, briefSha256, type DraftBrief } from '@asf/api';
+import { type ActionOutput, type ApiClient, ApiError, type BriefBody, briefSha256 } from '@asf/api';
 import { resolveApp } from '../app.js';
 import type { CliDeps } from '../deps.js';
 import { CliError, EXIT, type ExitCode } from '../errors.js';
@@ -60,7 +60,7 @@ export async function acceptFlow(
   }
   // The hash names exactly the text printed above; a mismatch means what was shown is not what
   // the service would accept, so nothing is sent.
-  const body: DraftBrief = {
+  const body: BriefBody = {
     route: b.route,
     title: b.title,
     intent: b.intent,

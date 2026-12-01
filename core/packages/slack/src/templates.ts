@@ -291,6 +291,10 @@ export function needsYouRow(r: NeedsYouRow): string {
         'no pull request',
         link(r.branchUrl, maskLine(r.branch, NAME_MAX)),
       ]);
+    // V3-0 placeholder (wave A; V3-8 owns it): the key, the count and the command, never the
+    // question text (plan-v0.3 §3.7).
+    case 'question':
+      return join([`${r.key} questions`, `${plural(r.count, 'question')} parked`, `factory answer ${r.key}`]);
     // The reviewer's row (v0.2 §3.4): shown on `needs-you`, never posted by the notifier.
     case 'session-review':
       return join([
@@ -370,6 +374,9 @@ export function rowCleared(r: NotifiedRow): string {
       return `Cleared: session PR #${r.prNumber} on ${field(r.app)}.`;
     case 'session-branch':
       return `Cleared: session branch on ${field(r.app)}.`;
+    // V3-0 placeholder (wave A; V3-8 owns it).
+    case 'question':
+      return `Cleared: ${r.key} questions.`;
   }
 }
 

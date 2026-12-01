@@ -29,13 +29,14 @@ import {
   readApiToken,
   readSlackApiToken,
 } from './config.js';
-import type {
-  Module,
-  RunningService,
-  ServiceAdapters,
-  ServiceConfig,
-  ServiceContext,
-  ServiceLogger,
+import {
+  type Module,
+  notWiredFullLineParts,
+  type RunningService,
+  type ServiceAdapters,
+  type ServiceConfig,
+  type ServiceContext,
+  type ServiceLogger,
 } from './context.js';
 import { createHealth, type HealthProbe } from './health.js';
 import { createHttpApi, type HttpApi } from './http.js';
@@ -236,6 +237,9 @@ export async function startService(
         return wired((p) => p.reviewer);
       },
       mcpUrl: () => mcpUrl,
+      // V3-0 placeholder (wave A): V3-15 wires the six v0.3 parts (packs, recovery, parked runs,
+      // the control publisher, Program children, the action invoker). Until then each rejects.
+      ...notWiredFullLineParts(),
     });
 
     try {
