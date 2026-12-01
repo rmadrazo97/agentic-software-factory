@@ -39,6 +39,8 @@ export class FakeProxy implements ProxySeam {
   readonly stops: string[] = [];
   /** v0.7: every accepted `renew`: the handle ID and the renewed names (values are never kept). */
   readonly renewals: { id: string; secretNames: string[] }[] = [];
+  /** Review fix S6: handles whose secrets were revoked (the lease ended), in order. */
+  readonly revoked: string[] = [];
 
   /** The next `start` throws `ProxyRefused(refusals)`. */
   refuseNextStart(refusals: Refusal[]): void {
@@ -137,6 +139,13 @@ export class FakeProxy implements ProxySeam {
       throw new ProxyRefused([{ rule: EGRESS_PLAN_RULES.missingSecret, message: 'renew: unknown or unusable secret' }]);
     }
     this.renewals.push({ id: h.id, secretNames: names.sort() });
+  }
+
+  /** Review fix S6: the lease ended; a renewal after it is refused. Idempotent. */
+  async revoke(h: ProxyHandle): Promise<void> {
+    if (!this.revoked.includes(h.id)) this.revoked.push(h.id);
+    const l = this.live.get(h.id);
+    if (l) l.secretNames.clear();
   }
 
   async stop(h: ProxyHandle): Promise<void> {

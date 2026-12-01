@@ -312,6 +312,14 @@ export const BUDGET_SWEEP_EVERY_MS = 5 * 60_000;
 export interface BudgetTimerOptions {
   /** Default `BUDGET_SWEEP_EVERY_MS`; never 10 minutes or more (the month would go stale first). */
   everyMs?: number;
+  /**
+   * Review fix W3: the longest one sweep is waited on (default: the time left before the month
+   * goes stale, 10 minutes − `everyMs`). A sweep past it is logged `budget.sweep_timeout` and the
+   * timer goes on (and `stop` returns); the hung call is left to finish or fail by itself.
+   */
+  timeoutMs?: number;
+  /** Review fix W3: the first sweep's delay (default `everyMs`); shorter after a failed start-up load. */
+  firstMs?: number;
 }
 
 /**
@@ -327,8 +335,23 @@ export function createBudgetTimer(
   const everyMs = opts.everyMs ?? BUDGET_SWEEP_EVERY_MS;
   if (!(everyMs > 0 && everyMs < 10 * 60_000))
     throw new RangeError('the budget sweep must run more often than every 10 minutes');
+  const timeoutMs = opts.timeoutMs ?? 10 * 60_000 - everyMs;
+  const run = async (): Promise<void> => {
+    let t: NodeJS.Timeout | undefined;
+    const late = new Promise<'late'>((resolve) => {
+      t = setTimeout(() => resolve('late'), timeoutMs);
+      t.unref?.();
+    });
+    const sweep = ctx.budget.sweep(ctx.clock.now()).then(() => 'done' as const);
+    sweep.catch(() => undefined);
+    try {
+      if ((await Promise.race([sweep, late])) === 'late') log.error('budget.sweep_timeout', { afterMs: timeoutMs });
+    } finally {
+      clearTimeout(t);
+    }
+  };
   return createPartTimers(
-    [{ name: 'budget', everyMs, run: () => ctx.budget.sweep(ctx.clock.now()) }],
+    [{ name: 'budget', everyMs, ...(opts.firstMs !== undefined ? { firstMs: opts.firstMs } : {}), run }],
     log,
     'budget.timer_failed',
   );
@@ -337,6 +360,8 @@ export function createBudgetTimer(
 interface PartTimer {
   name: string;
   everyMs: number;
+  /** The first call's delay (default `everyMs`). */
+  firstMs?: number;
   run: () => Promise<unknown>;
 }
 
@@ -346,7 +371,7 @@ function createPartTimers(timers: readonly PartTimer[], log: ServiceLogger, fail
   const inFlight = new Set<Promise<void>>();
   let started = false;
 
-  function arm(t: PartTimer): void {
+  function arm(t: PartTimer, first = false): void {
     if (!started) return;
     const h = setTimeout(() => {
       handles.delete(t.name);
@@ -361,7 +386,7 @@ function createPartTimers(timers: readonly PartTimer[], log: ServiceLogger, fail
           arm(t);
         });
       inFlight.add(p);
-    }, t.everyMs);
+    }, first && t.firstMs !== undefined ? t.firstMs : t.everyMs);
     h.unref?.();
     handles.set(t.name, h);
   }
@@ -370,7 +395,7 @@ function createPartTimers(timers: readonly PartTimer[], log: ServiceLogger, fail
     start() {
       if (started) return;
       started = true;
-      for (const t of timers) arm(t);
+      for (const t of timers) arm(t, true);
     },
     async stop() {
       started = false;

@@ -111,6 +111,8 @@ export async function handleNeedsYou(
     openSessionPrs,
     sessionLane,
     forgeUnavailable: unavailable,
+    // Review fix C10 (plan 3.4): the provider check's lines reach the doors, not only the log.
+    ...budgetLines(ctx),
     // Unreadable: the counts are absent (unknown), never zero; `forgeUnavailable` says rows are missing.
     ...(raised
       ? {
@@ -372,4 +374,16 @@ async function tierReasons(ctx: ServiceContext, runId: string): Promise<TierReas
     if (page.length < 1000 || !last) return reasons;
     afterId = last.id;
   }
+}
+
+/** The budget's "Needs you" lines (at most eight); none when there are none or it cannot say. */
+function budgetLines(ctx: ServiceContext): { budget?: string[] } {
+  let lines: string[];
+  try {
+    lines = ctx.budget.needsYou?.(ctx.clock.now()) ?? [];
+  } catch {
+    return {};
+  }
+  const ok = lines.filter((l) => typeof l === 'string' && l.length > 0).map((l) => l.slice(0, 300));
+  return ok.length > 0 ? { budget: ok.slice(0, 8) } : {};
 }

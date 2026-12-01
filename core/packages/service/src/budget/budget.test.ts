@@ -314,3 +314,84 @@ describe('a run meter at start (inv-67) and the config view', () => {
     expect(toMicros(150)).toBe(150_000_000n);
   });
 });
+
+describe('v0.7 review fixes: notices and the month under concurrency', () => {
+  it('C11: a notice whose delivery throws is recorded once and delivered on a later sweep', async () => {
+    const sentTo: string[] = [];
+    let fail = true;
+    const w = world({
+      options: {
+        onNotice: (n) => {
+          if (fail) throw new Error('slack down');
+          sentTo.push(n.kind);
+        },
+      },
+    });
+    await spend(w, 241);
+    await w.budget.sweep(T0);
+    expect(sentTo).toEqual([]);
+    expect(w.store.log.filter((e) => e.event === 'budget.notice')).toHaveLength(2);
+    fail = false;
+    await w.budget.sweep(T0);
+    expect(sentTo.sort()).toEqual(['day', 'p80']);
+    await w.budget.sweep(T0);
+    expect(sentTo).toHaveLength(2);
+  });
+
+  it('C12: a call stored while a load is in flight is not lost when the older snapshot lands', async () => {
+    const w = world();
+    await w.budget.refresh(T0);
+    let release: () => void = () => undefined;
+    const gate = new Promise<void>((r) => {
+      release = r;
+    });
+    const real = w.store.monthSpend.bind(w.store);
+    w.store.monthSpend = async (at: Date) => {
+      const snap = await real(at);
+      await gate;
+      return snap;
+    };
+    const loading = w.budget.refresh(T0);
+    await spend(w, 250); // stored after the snapshot was read
+    release();
+    await loading;
+    expect(w.budget.view(T0)).toMatchObject({ monthSpentUsd: 250 });
+    expect(w.budget.mayStart(facts('background'), T0)).toEqual({ ok: false, reason: 'budget' });
+  });
+
+  it('C6: in count mode the day holds the reported dollars, so the day notice fires', async () => {
+    const sentTo: string[] = [];
+    const w = world({ usage: false, options: { onNotice: (n) => void sentTo.push(n.kind) } });
+    w.store.addRun('r1', { meterMode: 'count', startClass: 'background', budgetUsd: 6, callCap: 80 });
+    await w.budget.refresh(T0);
+    const m = w.budget.meterFor({ runId: 'r1', stepId: 's1' });
+    for (let i = 0; i < 20; i += 1) {
+      const a = await m.admit('s1');
+      if (!a.ok) throw new Error('refused');
+      await m.record({ runId: 'r1', stepId: 's1', seq: a.seq, model: null, provider: null, status: 200, input: null, output: null, cacheRead: null, cacheWrite: null });
+    }
+    await m.close('s1');
+    await w.budget.addReported({ runId: 'r1', stepId: 's1' }, 31);
+    await w.budget.sweep(T0);
+    expect(sentTo).toEqual(['day']);
+  });
+});
+
+describe('v0.7 review fix W3: a hung month load gives up', () => {
+  it('a load that never answers is given up after refreshTimeoutMs; the next load works and the late one is dropped', async () => {
+    const w = world({ options: { refreshTimeoutMs: 20 } });
+    const real = w.store.monthSpend.bind(w.store);
+    let hang = true;
+    w.store.monthSpend = async (at: Date) => {
+      if (hang) await new Promise((r) => setTimeout(r, 200));
+      return real(at);
+    };
+    await expect(w.budget.refresh(T0)).rejects.toMatchObject({ name: 'MonthLoadTimeout' });
+    hang = false;
+    await w.budget.refresh(T0);
+    expect(w.budget.mayStart(facts('alert'), T0)).toEqual({ ok: true });
+    await spend(w, 100);
+    await new Promise((r) => setTimeout(r, 250)); // the hung load answers late
+    expect(w.budget.view(T0)).toMatchObject({ monthSpentUsd: 100 });
+  });
+});

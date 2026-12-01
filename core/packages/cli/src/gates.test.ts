@@ -234,3 +234,14 @@ describe('factory digest: agent requests and the auto-merge report', () => {
     expect(out).not.toContain('auto-merge');
   });
 });
+
+describe('factory needs-you: the provider check (v0.7 review fix C10)', () => {
+  it('prints the budget lines under "Model spend", terminal-safe; nothing else then needs you', () => {
+    const out = renderNeedsYou(
+      needsYou([], { budget: ['The provider limit and tier were last checked on 2026-10-01: check them again.\u001b[2J'] }),
+    );
+    expect(out).toContain('Model spend\n  The provider limit and tier were last checked on 2026-10-01: check them again.');
+    expect(out).not.toContain('\u001b');
+    expect(out).not.toContain('Nothing needs you.');
+  });
+});

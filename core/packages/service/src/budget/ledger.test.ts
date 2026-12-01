@@ -347,3 +347,47 @@ describe('admit at the cap (inv-59, the meter side)', () => {
     expect((await m.admit('s1')).ok).toBe(true);
   });
 });
+
+describe('v0.7 review fixes: no call closes for free across a restart (S4), names the store takes (S9)', () => {
+  it('S4: every admit is written first; a failed write admits nothing (fail closed)', async () => {
+    const w = world();
+    w.store.addRun('r1', usageRun());
+    const m = w.budget.meterFor({ runId: 'r1', stepId: 's1' });
+    await admitOk(m, 's1');
+    expect(w.store.admissions.map((a) => [a.stepId, a.seq, a.mode])).toEqual([['s1', 1, 'usage']]);
+    w.store.failAdmits = 1;
+    await expect(m.admit('s1')).rejects.toBeInstanceOf(MeterNotReady);
+    expect(m.openCalls()).toBe(1);
+  });
+
+  it('S4: a call admitted by a process that died (no record, no close) is charged at maxCallUsd by the sweep, once', async () => {
+    const w = world({ options: { admissionGraceMs: 0 } });
+    w.store.addRun('r1', usageRun());
+    const dead = w.budget.meterFor({ runId: 'r1', stepId: 's1' });
+    w.store.runningSteps.add('s1');
+    await admitOk(dead, 's1');
+    await admitOk(dead, 's1');
+    await dead.record(rec('r1', 's1', 1));
+    // Still running: its own meter will close it; the sweep leaves it.
+    w.clock.at = new Date(T0.getTime() + 1000);
+    await w.budget.sweep(w.clock.now());
+    expect(w.store.calls).toHaveLength(1);
+    // The process died: the step is no longer running and nothing closed the meter.
+    w.store.runningSteps.delete('s1');
+    await w.budget.sweep(w.clock.now());
+    await w.budget.sweep(w.clock.now());
+    expect(w.store.calls.map((c) => [c.seq, c.micros, c.priced, c.status])).toEqual([
+      [1, CALL, true, 200],
+      [2, $(2), false, 0],
+    ]);
+    expect(w.store.runs.get('r1')?.spendMicros).toBe(CALL + $(2));
+  });
+
+  it('S9: a model or provider name the store would refuse is stored as null, never a failed write', async () => {
+    const w = world();
+    w.store.addRun('r1', usageRun());
+    const m = w.budget.meterFor({ runId: 'r1', stepId: 's1' });
+    await m.record(rec('r1', 's1', await admitOk(m, 's1'), { model: 'claude~x+1', provider: 'a@b' }));
+    expect(w.store.calls[0]).toMatchObject({ model: null, provider: null, priced: true });
+  });
+});

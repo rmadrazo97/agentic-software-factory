@@ -829,6 +829,12 @@ export const ACTIONS = {
         raisedUnverified: z.number().int().nonnegative().optional(),
         raisedPending: z.number().int().nonnegative().optional(),
         raisedPrivate: z.number().int().nonnegative().optional(),
+        /**
+         * v0.7 review fix C10 (plan 3.4): the provider check's "Needs you" lines (the provider
+         * limit and tier were last checked more than 35 days ago; a key route the service could
+         * not wire). Fixed text the service writes; absent from an older service.
+         */
+        budget: z.array(z.string().min(1).max(300)).max(8).optional(),
       })
       .strict(),
     doors: ALL_DOORS,

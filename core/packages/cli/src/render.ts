@@ -367,7 +367,8 @@ export function renderNeedsYou(n: ActionOutput<'needsYou'>): string {
   let raised = 0;
   const rows = n.rows.filter((r) => r.kind !== 'raised' || ++raised <= NEEDS_YOU_RAISED_MAX);
   const raisedCounts = renderRaisedCounts(n);
-  if (rows.length === 0 && n.briefsTotal === 0 && !n.raisedTotal) out.push('Nothing needs you.', '');
+  if (rows.length === 0 && n.briefsTotal === 0 && !n.raisedTotal && !n.budget?.length)
+    out.push('Nothing needs you.', '');
   for (const s of SECTIONS) {
     const section = rows.filter(s.tierOrKind);
     const more =
@@ -382,6 +383,12 @@ export function renderNeedsYou(n: ActionOutput<'needsYou'>): string {
     out.push('');
   }
   if (raisedCounts) out.push(raisedCounts, '');
+  // v0.7 review fix C10: the provider check's lines (plan 3.4).
+  if (n.budget && n.budget.length > 0) {
+    out.push('Model spend');
+    for (const l of n.budget) out.push(`  ${line(l)}`);
+    out.push('');
+  }
   const lanes = n.sessionLane ?? [];
   if (lanes.length > 0) {
     out.push('Session lane');

@@ -18,6 +18,7 @@ import {
   type BuildInput,
   CI_WAIT_EXPIRY_DAYS,
   canMoveItem,
+  fromMicros,
   type ItemRoute,
   type OnboardInput,
   type OnboardReport,
@@ -38,6 +39,7 @@ import {
   TERMINAL_RUN_STATES,
   TEXT_TTL_DAYS,
   type WorkItem,
+  worstCaseMicros,
 } from '@asf/api';
 import { readTar, type TarEntry } from '@asf/seams';
 import { type RunStepRequest, type RunStepResult, type ServiceContext, StartRefused, StepPaused } from '../context.js';
@@ -259,6 +261,16 @@ export class Worker {
         budgetUsd: runBudgetUsd(c.config),
         callCap: meterMode === 'count' ? runCallCap(c.config) : null,
       });
+      // Review fix C7 (plan 3.2): count mode's worst case (call cap × the largest `maxCallUsd`) is
+      // printed at start; it is not a start check.
+      const prices = c.config.models.prices;
+      if (meterMode === 'count' && prices && Object.keys(prices).length > 0) {
+        ctx.log.info('run.worst_case', {
+          runId: run.id,
+          calls: runCallCap(c.config),
+          usd: fromMicros(worstCaseMicros(runCallCap(c.config), prices)),
+        });
+      }
       return true;
     } catch (err) {
       ctx.log.error('run.meter_unset', { runId: run.id, error: err instanceof Error ? err.name : 'unknown' });

@@ -64,6 +64,8 @@ export interface BudgetOptions {
   onEnded?: (e: MeterEnd) => void;
   /** A notice sent once (per month and kind, per day for `day`): to every door (V7-8). */
   onNotice?: (n: SentNotice) => Promise<void> | void;
+  /** Review fix W3: how long one month load may take before it is given up (default 60 s). */
+  refreshTimeoutMs?: number;
   /**
    * Review fix S4: how long after its admit an admitted call with no record, of a step no longer
    * running, waits before the sweep charges it. Default 2 minutes.
@@ -102,6 +104,14 @@ interface MonthSnapshot {
 }
 
 const ACTOR: Actor = 'service';
+
+/** A month load took longer than `refreshTimeoutMs` (review fix W3). */
+export class MonthLoadTimeout extends Error {
+  override readonly name = 'MonthLoadTimeout';
+  constructor() {
+    super('the month did not load in time');
+  }
+}
 const DAY_MS = 24 * 60 * 60 * 1000;
 
 export function createBudget(ctx: BudgetContext | (() => BudgetContext), o: BudgetOptions = {}): LedgerBudget {
@@ -121,6 +131,8 @@ export function createBudget(ctx: BudgetContext | (() => BudgetContext), o: Budg
   let loading: Promise<void> | null = null;
   /** Review fix C12: what this process stored while a load was in flight, added to the loaded month. */
   let inflight: { micros: bigint; reported: bigint } | null = null;
+  let generation = 0;
+  const refreshTimeoutMs = o.refreshTimeoutMs ?? 60_000;
   const graceMs = o.admissionGraceMs ?? 2 * 60 * 1000;
 
   const now = () => c().clock.now();
@@ -189,11 +201,19 @@ export function createBudget(ctx: BudgetContext | (() => BudgetContext), o: Budg
   async function refresh(at: Date = now()): Promise<void> {
     if (loading) return loading;
     inflight = { micros: 0n, reported: 0n };
-    loading = (async () => {
-      try {
-        const s = await c().store.monthSpend(at);
-        const extra = inflight ?? { micros: 0n, reported: 0n };
-        month = {
+    const gen = ++generation;
+    let timer: NodeJS.Timeout | undefined;
+    // Review fix W3: a hung load (a stalled database) gives up after `refreshTimeoutMs`, so the
+    // next start or sweep loads again instead of waiting on it forever; a late answer is dropped.
+    const timeout = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => reject(new MonthLoadTimeout()), refreshTimeoutMs);
+      timer.unref?.();
+    });
+    const load = (async () => {
+      const s = await c().store.monthSpend(at);
+      if (gen !== generation) return;
+      const extra = inflight ?? { micros: 0n, reported: 0n };
+      month = {
           period: monthPeriod(at),
           day: dayPeriod(at),
           micros: s.micros + extra.micros,
@@ -201,11 +221,16 @@ export function createBudget(ctx: BudgetContext | (() => BudgetContext), o: Budg
           dayMicros: s.dayMicros + extra.micros + extra.reported,
           loadedAt: Date.now(),
         };
-      } finally {
+    })();
+    loading = Promise.race([load, timeout]).finally(() => {
+      clearTimeout(timer);
+      if (gen === generation) {
+        generation += 1; // a load that answers after this is dropped
         inflight = null;
         loading = null;
       }
-    })();
+    });
+    load.catch(() => undefined);
     return loading;
   }
 

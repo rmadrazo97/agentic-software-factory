@@ -89,6 +89,14 @@ class TestBudget implements Budget {
     return 0;
   }
   async sweep(): Promise<void> {}
+  refreshes = 0;
+  async refresh(): Promise<void> {
+    this.refreshes += 1;
+  }
+  readonly reported: { step: { runId: string | null; stepId: string }; usd: number }[] = [];
+  async addReported(step: { runId: string | null; stepId: string }, usd: number): Promise<void> {
+    this.reported.push({ step, usd });
+  }
 }
 
 function keyConfig(w: World, runner: Partial<EffectiveConfig['runner']> = {}): EffectiveConfig {
@@ -424,6 +432,41 @@ describe.skipIf(!hasDatabase)('v0.7 key route: a run step', () => {
     expect(k.w.publisher.published).toEqual([]);
   });
 
+  it.each([
+    ['auth', null],
+    ['queue', null],
+    ['budget', 'held'],
+  ] as const)('review fix C2: a %s answer stops the step; the run is requeued (%s), nothing published, never failed', async (cls, held) => {
+    const k = await keyWorld(`v7c2${cls}`);
+    k.host.script = async ({ stepId, handle, killed }) => {
+      await agentWrites(k, handle);
+      const meter = k.proxy.bindings.at(-1)?.meter as Meter;
+      const r = await meter.admit(stepId);
+      if (r.ok) await meter.record({ ...NO_USAGE, runId: null, stepId, seq: r.seq, status: 401, answer: cls });
+      await aborted(killed);
+      return undefined;
+    };
+    const { run } = await keyRun(k.w);
+    await k.w.run.worker.tick();
+    const after = await k.w.store.getRun(run.id);
+    expect(after).toMatchObject({ state: 'queued', reason: null });
+    expect(after?.budgetQueuedAt != null).toBe(held === 'held');
+    expect((await events(k.w.store, run.id)).filter((e) => e.event === 'run.deferred').map((e) => e.data)).toEqual([
+      { why: `answer-${cls}` },
+    ]);
+    expect(k.w.publisher.published).toEqual([]);
+  });
+
+  it('review fix S6: the lease end makes the proxy drop the key; count mode reports go to the budget per step (S3/C4)', async () => {
+    const k = await keyWorld('v7s6');
+    const { run } = await keyRun(k.w);
+    await k.w.run.worker.tick();
+    const handles = k.proxy.starts.map((x) => x.handle?.id);
+    expect(handles.length).toBeGreaterThan(0);
+    expect(k.proxy.revoked).toEqual(handles);
+    for (const r of k.budget.reported) expect(r.step.runId).toBe(run.id);
+  });
+
   it('inv-67: renewed at 60 minutes with a second issue; ended at step end; a mid-step model-map change moves no rule', async () => {
     let clock: World['clock'] | null = null;
     const k = await keyWorld('v76lease', { sleep: (ms) => (clock as World['clock']).sleep(ms) });
@@ -540,12 +583,12 @@ describe.skipIf(!hasDatabase)('v0.7 key route: starts', () => {
     k.budget.refusals = [{ rule: 'provider-limit-mismatch', message: 'limit above the month' }];
     const item = await k.w.store.createWorkItem({
       app: 'my-app',
-      origin: 'cli',
-      requesterId: OWNER_ID,
-      requestTextId: null,
-      requestText: 'Add a button',
-      actor: 'person',
-    } as never);
+      requesterId: OWNER.id,
+      requesterLogin: OWNER.login,
+      maskedRequestText: 'please add a json flag',
+      textExpiresAt: new Date(Date.now() + 30 * DAY),
+      actor: OWNER_ACTOR,
+    });
     await expect(
       k.w.run.steps.runStep({ kind: 'triage', workItemId: item.id, stdinText: 'x', budgetMs: 60_000 }),
     ).rejects.toMatchObject({ name: 'StepDeferred', why: 'preflight', stepId: null });
