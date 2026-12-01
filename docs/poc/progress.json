@@ -1,5 +1,5 @@
 {
-  "updated": "2026-12-01 16:05 UTC",
+  "updated": "2026-12-01 17:10 UTC",
   "current_rung": "v0.8",
   "rungs": [
     {
@@ -152,8 +152,8 @@
       "id": "V8-14",
       "name": "Wiring, e2e, removal",
       "wave": "C",
-      "status": "in-progress",
-      "note": "wiring + e2e (a)-(cb) green both routes; decision 56 removal remaining"
+      "status": "done",
+      "note": "wiring, e2e both routes, decision 56 removal"
     },
     {
       "id": "R8",
@@ -938,8 +938,12 @@
   "ring0_release": "ffcd558 (v0.5)",
   "now": [
     {
-      "what": "v0.8 decision 56 removal",
-      "detail": "Dropping the stored request text: items live only in the tracker; inv-70 schema test."
+      "what": "v0.8 owner decisions, part 1",
+      "detail": "Client-org installs accepted end to end; repository writers get Build by default (read from GitHub); replay uses the pack's detect and baseline; offered release read from the update PR."
+    },
+    {
+      "what": "v0.8 owner decisions, part 2",
+      "detail": "Budgets become record-only: calls, tokens and dollars recorded for traceability; caps warn, never stop work. Key-safety rules unchanged."
     }
   ],
   "next": [
@@ -997,14 +1001,11 @@
   "owner_items": [
     "Run spikes by hand: S0, S3-S7; for v0.7 ID-1, T-1, OR-1, KR-2",
     "Real E2B and Envoy conformance run (ring 0 stays on v0.5 ffcd558 until then)",
-    "v0.7 wave D: real Anthropic key, switch PR, exit checks 2-4; calls S7 (key injection mode), tiered price rows, server tools off in Console",
+    "v0.7 wave D: real Anthropic key, switch PR, exit checks 2-4; server tools off in Console",
     "V7-11: remove the seat route (after the key route is proven)",
     "Langfuse instance for telemetry",
-    "Team-chat calls: 'failed' shown as 'declined' to outsiders; DM-only /factory; Socket Mode token by hand",
-    "v0.8 People: choose the default level for repository writers (no default yet)",
     "Docker build and compose run on a real host (not testable here: no Docker daemon)",
-    "Kit, real-service checks: GitHub deployment_status trigger, Renovate digest updates, real ScanCode output (running ScanCode here was denied)",
-    "v0.8 ops calls: OP-1 OS users asf-read/asf-ops (not created); OP-2 who records an offered release",
-    "v0.8 replay: where each app's baseline test command comes from (replay refuses to plan a set until decided)"
-  ]
+    "Kit, real-service checks: GitHub deployment_status trigger, Renovate digest updates, real ScanCode output (running ScanCode here was denied)"
+  ],
+  "decided": "Decisions 58-65 (2026-12-01): model key injected before ID-1; budgets record-only; writers Build; replay uses pack steps; cloud-managed operator pass; offered release from the update PR; chat shows safe failure reasons; chat history optional."
 }
