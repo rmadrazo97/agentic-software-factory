@@ -63,7 +63,13 @@ export interface CliPlace {
 }
 
 /** Runs `factory <args>` against the world's service (stdin piped: not a terminal). */
-export function factory(w: World, args: string[], stdin = '', argv?: string[], place: CliPlace = {}): Promise<CliResult> {
+export function factory(
+  w: World,
+  args: string[],
+  stdin = '',
+  argv?: string[],
+  place: CliPlace = {},
+): Promise<CliResult> {
   return new Promise((resolve, reject) => {
     const [file, ...rest] = argv ?? [process.execPath, CLI_BIN, ...args];
     const child = spawn(file as string, rest, {

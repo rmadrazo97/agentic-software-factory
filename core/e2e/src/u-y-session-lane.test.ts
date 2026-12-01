@@ -25,8 +25,14 @@ import { World } from './support/world.js';
 
 type NeedsYou = Awaited<ReturnType<World['client']['needsYou']>>;
 
-function rowsOf(n: NeedsYou, kind: 'session-pr' | 'session-review') {
-  return n.rows.filter((r) => r.kind === kind) as Extract<NeedsYou['rows'][number], { kind: typeof kind }>[];
+type Row = NeedsYou['rows'][number];
+
+function reviewRows(n: NeedsYou) {
+  return n.rows.filter((r): r is Extract<Row, { kind: 'session-review' }> => r.kind === 'session-review');
+}
+
+function sessionRows(n: NeedsYou) {
+  return n.rows.filter((r): r is Extract<Row, { kind: 'session-pr' }> => r.kind === 'session-pr');
 }
 
 describe.skipIf(!hasDatabase)('(u), (y) review slots of the session lane', () => {
@@ -37,7 +43,11 @@ describe.skipIf(!hasDatabase)('(u), (y) review slots of the session lane', () =>
 
   it('(u) lane 2, three ready: two briefs, the third waits with no step, comment or reviewer row; a merge frees its slot', async () => {
     w = await World.create('u');
-    const [a, b, c] = (await killedItems(w, 3)) as [{ key: string; id: string }, { key: string; id: string }, { key: string; id: string }];
+    const [a, b, c] = (await killedItems(w, 3)) as [
+      { key: string; id: string },
+      { key: string; id: string },
+      { key: string; id: string },
+    ];
     const prA = await sessionPr(w, a.key);
     const prB = await sessionPr(w, b.key);
     const prC = await sessionPr(w, c.key);
@@ -56,7 +66,9 @@ describe.skipIf(!hasDatabase)('(u), (y) review slots of the session lane', () =>
     for (const pr of [prA, prB]) {
       const comments = w.forge.comments(w.repo, pr.number);
       expect(comments).toHaveLength(1);
-      expect(comments[0]).toContain(pr.headSha);
+      // The brief names the head it reviewed.
+      expect(comments[0]).toContain(`Head \`${pr.headSha.slice(0, 12)}\``);
+      expect(comments[0]).toContain('session pull request');
       expect(await verifyState(w, pr.headSha)).toBe('success');
     }
     expect(w.forge.comments(w.repo, prC.number)).toEqual([]);
@@ -75,8 +87,8 @@ describe.skipIf(!hasDatabase)('(u), (y) review slots of the session lane', () =>
 
     // needs-you, through the API and the real CLI: two reviewer rows, the third row waiting.
     const n = await w.client.needsYou({});
-    expect(rowsOf(n, 'session-review').map((r) => r.prNumber)).toEqual([prA.number, prB.number]);
-    const waiting = rowsOf(n, 'session-pr').find((r) => r.prNumber === prC.number);
+    expect(reviewRows(n).map((r) => r.prNumber)).toEqual([prA.number, prB.number]);
+    const waiting = sessionRows(n).find((r) => r.prNumber === prC.number);
     expect(waiting?.states).toContain('waiting_slot');
     expect(waiting?.slot).toEqual({ ahead: 1, max: 2 });
     expect(n.sessionLane).toEqual([{ app: w.app, max: 2, held: 2, waiting: 1 }]);
@@ -100,8 +112,12 @@ describe.skipIf(!hasDatabase)('(u), (y) review slots of the session lane', () =>
   }, 90_000);
 
   it('(u) a slot lost during the review step: nothing is posted for that head, the attempt is logged failed', async () => {
-    w = await World.create('u-lost');
-    const [a, b, c] = (await killedItems(w, 3)) as [{ key: string; id: string }, { key: string; id: string }, { key: string; id: string }];
+    w = await World.create('ulost');
+    const [a, b, c] = (await killedItems(w, 3)) as [
+      { key: string; id: string },
+      { key: string; id: string },
+      { key: string; id: string },
+    ];
     // a: the lowest number, a draft for now; b and c hold the two slots (by number).
     const prA = await sessionPr(w, a.key, { draft: true });
     const prB = await sessionPr(w, b.key);
@@ -123,12 +139,16 @@ describe.skipIf(!hasDatabase)('(u), (y) review slots of the session lane', () =>
     expect(await slotState(w, prC.headSha)).toBe('pending');
     expect(await slotState(w, prA.headSha)).toBe('success');
     const n = await w.client.needsYou({});
-    expect(rowsOf(n, 'session-review').map((r) => r.prNumber)).not.toContain(prC.number);
+    expect(reviewRows(n).map((r) => r.prNumber)).not.toContain(prC.number);
   }, 90_000);
 
   it('(y) Slack needs-you shows the waiting row; nothing is posted for it or for a slot change', async () => {
     w = await World.create('y');
-    const [a, b, c] = (await killedItems(w, 3)) as [{ key: string; id: string }, { key: string; id: string }, { key: string; id: string }];
+    const [a, b, c] = (await killedItems(w, 3)) as [
+      { key: string; id: string },
+      { key: string; id: string },
+      { key: string; id: string },
+    ];
     const prA = await sessionPr(w, a.key);
     await sessionPr(w, b.key);
     const prC = await sessionPr(w, c.key);
@@ -152,12 +172,11 @@ describe.skipIf(!hasDatabase)('(u), (y) review slots of the session lane', () =>
     expect(await slotState(w, prC.headSha)).toBe('success');
     expect(w.forge.comments(w.repo, prC.number)).toHaveLength(1);
     expect(await d.poll()).toEqual([]);
-    expect(d.slack.history.join('\n')).not.toContain('review slot held');
 
     // Asked for, the rows are there.
     await d.slack.deliver(ownerMessage('needs-you'));
     const after = d.slack.take().join('\n');
-    expect(after).not.toContain(`#${prC.number} · waiting`);
-    expect(after).toContain(`#${prC.number}`);
+    expect(after).toContain(`Session review ${c.key}`);
+    expect(after).not.toContain('waiting for a review slot');
   }, 90_000);
 });

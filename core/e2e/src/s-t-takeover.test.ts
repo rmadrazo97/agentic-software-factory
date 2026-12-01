@@ -11,8 +11,8 @@ import { editBehaviour, FAKE_CLAUDE_AGENTS_MD } from '@asf/seams/fakes';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { ensureCliBuilt } from './support/cli.js';
 import { dropTemplates, hasDatabase } from './support/db.js';
-import { OWNER } from './support/repo.js';
 import { Person } from './support/person.js';
+import { OWNER } from './support/repo.js';
 import { World } from './support/world.js';
 
 /** The base CLAUDE.md pulls docs/x.md in when the person's agent opens the folder. */

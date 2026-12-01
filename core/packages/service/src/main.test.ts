@@ -299,7 +299,17 @@ describe.skipIf(!baseUrl)('startService', () => {
     const r = await ctx.reviewer.reviewHead({
       workItemId: '00000000-0000-4000-8000-000000000000',
       repo: REPO,
-      pr: { ...pr, title: 't', state: 'open', draft: false, authorId: OWNER.id, files: [], additions: 0, deletions: 0, mergeable: null },
+      pr: {
+        ...pr,
+        title: 't',
+        state: 'open',
+        draft: false,
+        authorId: OWNER.id,
+        files: [],
+        additions: 0,
+        deletions: 0,
+        mergeable: null,
+      },
       briefId: '00000000-0000-4000-8000-000000000001',
     });
     expect(r).toEqual({ posted: false, statusSet: null, verdict: null });

@@ -61,11 +61,10 @@ export class Person {
     const env = { ...GIT_ENV, PATH: `${bin}:${process.env.PATH ?? '/usr/bin:/bin'}` };
     const clone = join(root, 'src', w.repo.name);
     const url = `https://github.com/${w.repo.owner}/${w.repo.name}.git`;
-    execFileSync(
-      'git',
-      ['clone', '--quiet', '-c', `url.${w.forge.originDir(w.repo)}.insteadOf=${url}`, url, clone],
-      { cwd: root, env: { ...process.env, ...env } },
-    );
+    execFileSync('git', ['clone', '--quiet', '-c', `url.${w.forge.originDir(w.repo)}.insteadOf=${url}`, url, clone], {
+      cwd: root,
+      env: { ...process.env, ...env },
+    });
     return new Person(root, clone, env, recordPath);
   }
 
