@@ -1,51 +1,49 @@
 // Builds the `CorePack` value from checked sources. All text is fixed at load: nothing from a
 // request, brief or repo is ever added, except triage's stdin, which frames the masked request.
-import type { CorePack, StepKind } from '@asf/api';
-import { KIT_COMPOSITION, type KitSource, SESSION_COMPOSITION } from './layout.js';
+// The same files make the same value in the service's `loadPack` (v0.3 §3.5), which reads the
+// pinned pack's files only: see `layout.ts` for the composition both follow.
+import type { CorePack, PackSkill, StepKind } from '@asf/api';
+import { KIT_COMPOSITION, type KitSource, SESSION_COMPOSITION, type SkillName } from './layout.js';
 import type { PackSources } from './sources.js';
 
 function part(sources: PackSources, source: KitSource): string {
   if (source === 'card') return sources.card;
-  if (source === 'skill:triage') return sources.skills.triage;
-  if (source === 'skill:verify') return sources.skills.verify;
-  return sources.kit[source];
+  if (source.startsWith('skill:')) return sources.skills[source.slice('skill:'.length) as SkillName];
+  return sources.kit[source as Exclude<KitSource, 'card' | `skill:${string}`>];
 }
 
 function compose(sources: PackSources, parts: readonly KitSource[]): string {
   return `${parts.map((p) => part(sources, p)).join('\n\n')}\n`;
 }
 
+const skill = (sources: PackSources, name: SkillName): PackSkill =>
+  Object.freeze({ name: `core:${name}`, body: `${sources.skills[name]}\n` });
+
 export function composeCorePack(sources: PackSources): CorePack {
   const kitText = Object.fromEntries(
     (Object.keys(KIT_COMPOSITION) as StepKind[]).map((kind) => [kind, compose(sources, KIT_COMPOSITION[kind])]),
   ) as Record<StepKind, string>;
-  const triagePrefix = `${sources.stdin.triage}\n`;
+  const triagePrefix = sources.triageStdin.before;
   const pack: CorePack = {
     name: 'core',
     version: sources.version,
     agents: { implementer: Object.freeze({ name: 'core:implementer', card: `${sources.card}\n` }) },
-    skills: {
-      triage: Object.freeze({ name: 'core:triage', body: `${sources.skills.triage}\n` }),
-      verify: Object.freeze({ name: 'core:verify', body: `${sources.skills.verify}\n` }),
-      // V3-0 placeholders (wave A): V3-4 adds `skills/interview`, `skills/spec`, `skills/onboard`.
-      interview: Object.freeze({ name: 'core:interview', body: '' }),
-      spec: Object.freeze({ name: 'core:spec', body: '' }),
-      onboard: Object.freeze({ name: 'core:onboard', body: '' }),
-    },
-    kitText: Object.freeze(kitText),
-    stdin: Object.freeze({
-      build: sources.stdin.build,
-      fix: sources.stdin.fix,
-      verify: sources.stdin.verify,
-      // V3-0 placeholders (wave A): V3-4 adds the `spec` and `onboard` sentences to `kit/stdin.yaml`.
-      spec: sources.stdin.build,
-      onboard: sources.stdin.build,
+    skills: Object.freeze({
+      triage: skill(sources, 'triage'),
+      verify: skill(sources, 'verify'),
+      interview: skill(sources, 'interview'),
+      spec: skill(sources, 'spec'),
+      onboard: skill(sources, 'onboard'),
     }),
-    // The request runs to the end of the input, so no text inside it can close a delimiter early.
+    kitText: Object.freeze(kitText),
+    stdin: Object.freeze({ ...sources.stdin }),
+    // The template's text before its one placeholder, then the request verbatim: concatenation,
+    // never a replace, so nothing in the request (`$&`, a second placeholder) is ever expanded,
+    // and the request runs to the end of the input, so no text inside it can close a delimiter.
     triageStdin: (maskedRequest: string): string => triagePrefix + maskedRequest,
     sessionKitText: compose(sources, SESSION_COMPOSITION),
-    // V3-0 placeholders (wave A): V3-4 ships the onboard scripts; a local folder has no lock.
-    onboardScripts: Object.freeze([]),
+    onboardScripts: Object.freeze(sources.onboardScripts.map((f) => Object.freeze({ ...f }))),
+    // A pack read from a local folder has no lock: the service runs no step with it (§3.5).
     source: null,
   };
   return Object.freeze(pack);

@@ -47,6 +47,27 @@ export function checkText(file: string, text: string, check: TextCheck, firstLin
   return problems;
 }
 
+/**
+ * The rules for an onboard script (v0.3 §3.4): size, no hidden text, no control characters other
+ * than tab and newline. A script is never prompt text, so it may name forges and CI vendors (it
+ * looks for their files) and hold shell `${...}`; it reaches the sandbox only, never a prompt.
+ */
+export function checkScriptText(file: string, text: string): PackProblem[] {
+  const problems: PackProblem[] = [];
+  const add = (line: number, rule: PackProblem['rule'], message: string) =>
+    problems.push({ file, line, rule, message });
+  if (Buffer.byteLength(text, 'utf8') > TEXT_FILE_MAX_BYTES) add(0, 'too-large', `larger than ${TEXT_FILE_MAX_BYTES} bytes`);
+  if (text.trim().length === 0) add(0, 'empty', 'the script is empty');
+  for (const hit of findHiddenText(text)) {
+    const what = hit.codePoint ? `${hit.kind} character ${hit.codePoint}` : 'an HTML comment';
+    add(hit.line, 'hidden-text', `${what} at column ${hit.column}`);
+  }
+  text.split('\n').forEach((lineText, i) => {
+    if (CONTROL.test(lineText)) add(i + 1, 'control-char', 'a control character (carriage returns included)');
+  });
+  return problems;
+}
+
 /** True when `text` names no model, harness or model vendor. */
 export function isVendorNeutral(text: string): boolean {
   return !MODEL_VENDORS.test(text);
