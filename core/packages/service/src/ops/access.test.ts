@@ -74,13 +74,13 @@ describe('inv-84: the session hook socket', () => {
     await listener.settled();
     const rows = store.events('operator.access');
     expect(rows.map((r) => r.data)).toEqual([
-      { kind: 'open', at: '2026-12-01T10:00:00Z', account: 'operator-write', service: 'sshd', session: 4242 },
-      { kind: 'close', at: '2026-12-01T10:25:00Z', account: 'operator-write', service: 'sshd', session: 4242 },
+      { kind: 'open', at: '2026-12-01T10:00:00Z', account: 'root', service: 'sshd', session: 4242 },
+      { kind: 'close', at: '2026-12-01T10:25:00Z', account: 'root', service: 'sshd', session: 4242 },
     ]);
     expect(rows.every((r) => r.actor === 'service' && r.runId === null && r.workItemId === null)).toBe(true);
     expect(pairSessions(rows.map((r) => r.data))).toEqual([
       {
-        account: 'operator-write',
+        account: 'root',
         service: 'sshd',
         openedAt: '2026-12-01T10:00:00Z',
         closedAt: '2026-12-01T10:25:00Z',

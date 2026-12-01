@@ -81,7 +81,7 @@ const DIGEST: DigestView = DigestViewSchema.parse({
   valueNote: { app: 'shop', week: 12, governing: 'cannot tell', prUrl: 'https://github.com/acme/shop/pull/41' },
   operatorSessions: [
     {
-      account: 'operator-write',
+      account: 'root',
       service: 'sshd',
       openedAt: '2026-12-01T10:00:00.000Z',
       closedAt: null,

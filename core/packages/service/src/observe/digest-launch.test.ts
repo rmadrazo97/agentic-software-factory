@@ -161,7 +161,7 @@ describe('the lines below the block', () => {
     const open = {
       kind: 'open',
       at: inWeek(1).toISOString(),
-      account: 'operator-read',
+      account: 'other',
       service: 'sshd',
       session: 4242,
     };

@@ -62,7 +62,7 @@ describe('the v0.8 log events are strict', () => {
   const ok = (event: keyof typeof LOG_EVENTS, data: unknown) => LOG_EVENTS[event].safeParse(data).success;
   it('operator.access: a class, never a login; unreadable keeps the time only', () => {
     const at = '2026-12-01T10:00:00Z';
-    expect(ok('operator.access', { kind: 'open', at, account: 'operator-read', service: 'sshd', session: 4242 })).toBe(
+    expect(ok('operator.access', { kind: 'open', at, account: 'other', service: 'sshd', session: 4242 })).toBe(
       true,
     );
     expect(ok('operator.access', { kind: 'open', at, account: 'alice', service: 'sshd', session: 4242 })).toBe(false);

@@ -106,7 +106,7 @@ const LAUNCH: Partial<Digest> = {
   valueNote: { app: 'shop', week: 12, governing: 'cannot tell', prUrl: PR },
   operatorSessions: [
     {
-      account: 'operator-read',
+      account: 'other',
       service: 'sshd',
       openedAt: '2026-12-01T10:00:00.000Z',
       closedAt: '2026-12-01T10:30:00.000Z',
@@ -114,7 +114,7 @@ const LAUNCH: Partial<Digest> = {
       unreadable: false,
     },
     {
-      account: 'operator-write',
+      account: 'root',
       service: 'sudo',
       openedAt: '2026-12-02T08:00:00.000Z',
       closedAt: null,
@@ -325,8 +325,8 @@ describe('the digest’s v0.8 fields', () => {
     expect(out).toContain(NO_OWNER_LINES.inactive);
     expect(out).toContain(`Value, week 12 of shop: cannot tell. Read the note: ${PR}`);
     expect(out).toContain('Host sessions (3)');
-    expect(out).toContain('operator-read via sshd: opened 2026-12-01 10:00 UTC, closed 2026-12-01 10:30 UTC, 30 min');
-    expect(out).toContain('operator-write via sudo: opened 2026-12-02 08:00 UTC, still open');
+    expect(out).toContain('other via sshd: opened 2026-12-01 10:00 UTC, closed 2026-12-01 10:30 UTC, 30 min');
+    expect(out).toContain('root via sudo: opened 2026-12-02 08:00 UTC, still open');
     expect(out).toContain('unreadable hook report at 2026-12-03 09:00 UTC');
   });
 

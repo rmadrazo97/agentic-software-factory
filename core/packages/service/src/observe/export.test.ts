@@ -407,12 +407,12 @@ const PER_ENTRY = {
     const { calls } = await exportRows([
       row(
         'operator.access',
-        { kind: 'open', at, account: 'operator-write', service: 'sshd', session: 4242 },
+        { kind: 'open', at, account: 'root', service: 'sshd', session: 4242 },
         { run: null, key: null, decision: 'info' },
       ),
     ]);
     expect(calls).toMatchObject([{ kind: 'event', a: { event: 'operator.access', extras: {} } }]);
-    expect(JSON.stringify(calls)).not.toMatch(/operator-write|sshd|4242/);
+    expect(JSON.stringify(calls)).not.toMatch(/"root"|sshd|4242/);
   },
   'patch.stale': async () => {
     const { calls } = await exportRows([

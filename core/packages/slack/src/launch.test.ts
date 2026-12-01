@@ -68,7 +68,7 @@ const LAUNCH: Partial<DigestView> = {
   valueNote: { app: 'shop', week: 12, governing: 'better', prUrl: PR },
   operatorSessions: [
     {
-      account: 'operator-read',
+      account: 'other',
       service: 'sshd',
       openedAt: '2026-12-01T10:00:00.000Z',
       closedAt: '2026-12-01T10:30:00.000Z',
@@ -261,7 +261,7 @@ describe('the digest’s v0.8 fields (inv-74, inv-75, inv-84)', () => {
     expect(post).toContain(`Value, week 12 of shop: better · <${PR}|the note>`);
     expect(post).toContain('Host sessions (1):');
     expect(post).toContain(
-      '• operator-read via sshd · opened 2026-12-01 10:00 UTC · closed 2026-12-01 10:30 UTC · 30 min',
+      '• other via sshd · opened 2026-12-01 10:00 UTC · closed 2026-12-01 10:30 UTC · 30 min',
     );
   });
 
