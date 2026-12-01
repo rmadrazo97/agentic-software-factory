@@ -115,7 +115,8 @@
       "id": "V5-9",
       "name": "Digest",
       "wave": "B",
-      "status": "in-progress"
+      "status": "done",
+      "tests": 43
     },
     {
       "id": "V5-10",
