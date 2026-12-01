@@ -134,13 +134,13 @@
       "id": "V6-11",
       "name": "Wiring, image, e2e",
       "wave": "C",
-      "status": "in-progress"
+      "status": "done"
     },
     {
       "id": "R6",
       "name": "Code review and fixes",
       "wave": "D",
-      "status": "todo"
+      "status": "in-progress"
     },
     {
       "id": "V6-12",
