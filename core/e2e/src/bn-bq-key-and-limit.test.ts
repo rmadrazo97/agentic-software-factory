@@ -64,7 +64,12 @@ describe.skipIf(!hasDatabase)('(bn), (bq) the key and the provider limit', () =>
     expect(calls?.calls).toBe(1);
     // A 401 is a call that cost nothing (no usage, a real non-2xx) and is never retried elsewhere.
     expect(Number(calls?.spendUsd ?? 0)).toBe(0);
-    expect((await w.item(key)).run?.id).toBe(runId);
+    // Plan 3.1, (bn) (review fix C2): the answer class `auth` stops the step and the run queues
+    // (requeued, nothing published), never failed and never sent to another route.
+    expect((await w.item(key)).run).toMatchObject({ id: runId, state: 'queued' });
+    const deferred = (await w.events()).filter((e) => e.event === 'run.deferred');
+    expect(deferred.map((e) => e.data)).toEqual([{ why: 'answer-auth' }]);
+    expect(await w.branches()).not.toContain(`factory/${key}-${runId}`);
   }, 120_000);
 
   it('(bq) count mode, provider limit above the monthly cap: no run starts; service start says so', async () => {
@@ -72,15 +77,17 @@ describe.skipIf(!hasDatabase)('(bn), (bq) the key and the provider limit', () =>
     expect(
       w.log.lines.some((l) => l.includes('startup.budget_preflight') && l.includes('provider-limit-mismatch')),
     ).toBe(true);
-    const { key, runId } = await w.accepted();
-    const creates = w.sandbox.creates.length;
-    await w.tick();
+    // Review fix S2 (inv-68): nothing starts, triage included: the owner's request is not triaged
+    // (no step, no lease, no microVM) and waits, `created`, until the caps and the limit agree.
+    const creates = w.sandbox.creates.filter((c) => c.runId !== 'health').length;
+    const key = await w.request();
     await w.tick();
     const s = await w.item(key);
-    expect(s.run).toMatchObject({ id: runId, state: 'queued' });
-    expect(w.sandbox.creates.slice(creates)).toEqual([]);
+    expect(s.item.state).toBe('created');
+    expect(s.run ?? null).toBeNull();
+    expect(w.sandbox.creates.filter((c) => c.runId !== 'health')).toHaveLength(creates);
     expect(w.modelApi?.calls).toEqual([]);
-    const refused = (await w.events()).filter((e) => e.event === 'run.start_refused').map((e) => e.data);
-    expect(JSON.stringify(refused)).toContain('provider-limit-mismatch');
+    expect((await w.events()).filter((e) => e.event === 'credential.issued')).toEqual([]);
+    expect(w.log.lines.some((l) => l.includes('intake.triage.deferred') && l.includes('preflight'))).toBe(true);
   }, 120_000);
 });

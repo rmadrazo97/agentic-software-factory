@@ -6,7 +6,7 @@
 //      another provider ends the step as `drift` and publishes nothing; a 403 is never retried.
 import { afterAll, afterEach, describe, expect, it } from 'vitest';
 import { dropTemplates, hasDatabase } from './support/db.js';
-import { type ColocatedSandboxHost, OPENROUTER_ANSWERS_AS } from './support/key-route.js';
+import type { ColocatedSandboxHost } from './support/key-route.js';
 import { OPENROUTER_MODEL } from './support/repo.js';
 import { World } from './support/world.js';
 
@@ -34,7 +34,7 @@ describe.skipIf(!hasDatabase)('(bo), (bp) routes', () => {
       const r = await host().agentRuns(runId, [
         '/bin/sh',
         '-c',
-        `/usr/bin/curl -sS -o /dev/null -w '%{http_code}' --max-time 10 --proxy "$HTTPS_PROXY" --cacert "$NODE_EXTRA_CA_CERTS" -X POST https://openrouter.ai/api/v1/messages -H 'content-type: application/json' -H 'X-OpenRouter-Cache: true' -H "authorization: Bearer $ANTHROPIC_AUTH_TOKEN" -d '${body}'`,
+        `/usr/bin/curl -sS -o /dev/null -w '%{http_code}' --max-time 10 --proxy "\${HTTPS_PROXY:?}" --cacert "$NODE_EXTRA_CA_CERTS" -X POST https://openrouter.ai/api/v1/messages -H 'content-type: application/json' -H 'X-OpenRouter-Cache: true' -H "authorization: Bearer $ANTHROPIC_AUTH_TOKEN" -d '${body}'`,
       ]);
       out = r.stdout.trim();
     });
@@ -65,12 +65,13 @@ describe.skipIf(!hasDatabase)('(bo), (bp) routes', () => {
     expect(await w.branches()).not.toContain(`factory/${key}-${runId}`);
     const refused = (await w.events()).filter((e) => e.event === 'model.refused');
     expect(refused.map((e) => (e.data as { reason: string }).reason)).toContain('drift');
-    expect(OPENROUTER_ANSWERS_AS).not.toBe('SomeOtherUpstream');
+    // The request carried the route's pin; the answer named another upstream, so it is drift.
+    expect(w.modelApi?.messages()[0]?.body?.provider).toMatchObject({ only: ['anthropic'] });
   }, 120_000);
 
-  it('(bp) a 403 from OpenRouter is a call at $0, never retried elsewhere', async () => {
+  it('(bp) a 403 from OpenRouter queues the run as budget: a call at $0, never retried elsewhere', async () => {
     w = await World.create('bp_403', { route: 'openrouter' });
-    const { runId } = await w.accepted();
+    const { key, runId } = await w.accepted();
     w.modelApi?.answer({ status: 403 });
     w.modelLoop({ max: 3 });
     await w.tick();
@@ -80,5 +81,11 @@ describe.skipIf(!hasDatabase)('(bo), (bp) routes', () => {
     const r = await w.store.getRun(runId);
     expect(r?.calls).toBe(1);
     expect(Number(r?.spendUsd ?? 0)).toBe(0);
+    // Plan 3.1, (bp) (review fix C2): the run waits in the budget queue, nothing published.
+    expect(r).toMatchObject({ state: 'queued' });
+    expect(r?.budgetQueuedAt ?? null).not.toBeNull();
+    const deferred = (await w.events()).filter((e) => e.event === 'run.deferred');
+    expect(deferred.map((e) => e.data)).toEqual([{ why: 'answer-budget' }]);
+    expect(await w.branches()).not.toContain(`factory/${key}-${runId}`);
   }, 120_000);
 });

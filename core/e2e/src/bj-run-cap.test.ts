@@ -6,6 +6,7 @@
 import { git } from '@asf/seams';
 import { afterAll, afterEach, describe, expect, it } from 'vitest';
 import { dropTemplates, hasDatabase } from './support/db.js';
+import type { ColocatedSandboxHost } from './support/key-route.js';
 import { World } from './support/world.js';
 
 /** What the run row says of its meter (status shows the same). */
@@ -40,7 +41,9 @@ describe.skipIf(!hasDatabase)('(bj) the run cap at the proxy', () => {
     expect(Number((await w.store.getRun(runId))?.spendUsd ?? 0)).toBe(0);
     const refused = (await w.events()).filter((e) => e.event === 'model.refused');
     expect(refused.map((e) => (e.data as { reason: string }).reason)).toContain('call-cap');
-    // The step was ended by the service (the harness never gave up), and what it wrote is pushed.
+    // The step was ended by the service (the harness never gave up: review fix W6, the host's kill
+    // is asserted), and what it wrote is pushed.
+    expect((w.seatHost as ColocatedSandboxHost).kills.some((k) => k.runId === runId)).toBe(true);
     const branch = `factory/${key}-${runId}`;
     expect(await w.branches()).toContain(branch);
     expect(await branchFiles(w, branch)).toContain('FAKE_CLAUDE.md');

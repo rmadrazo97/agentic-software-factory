@@ -841,10 +841,6 @@
       "detail": "Release kit: release marks, rings, pinned actions, promote script."
     },
     {
-      "what": "v0.8 Operations infra (V8-11, ahead)",
-      "detail": "Database dump and restore to S3-compatible storage, deploy files, Dockerfile, compose."
-    },
-    {
       "what": "v0.8 Onboarding (V8-7, ahead)",
       "detail": "Onboarding steps, levels and the sre card; a red baseline still onboards."
     }
@@ -895,7 +891,7 @@
   "ahead": [
     {
       "rung": "v0.8",
-      "items": "tracker-github, value, heartbeat, operator-access, release (merged together, 825 tests); wave A running; People (V8-8, 124 tests); Replay (V8-10, 47 tests)"
+      "items": "tracker-github, value, heartbeat, operator-access, release (merged together, 825 tests); wave A running; People (V8-8, 124 tests); Replay (V8-10, 47 tests); Operations infra (V8-11: encrypted S3 dump, deploy kit, Dockerfile, compose)"
     },
     {
       "rung": "v1.x",
@@ -909,6 +905,7 @@
     "V7-11: remove the seat route (after the key route is proven)",
     "Langfuse instance for telemetry",
     "Team-chat calls: 'failed' shown as 'declined' to outsiders; DM-only /factory; Socket Mode token by hand",
-    "v0.8 People: choose the default level for repository writers (no default yet)"
+    "v0.8 People: choose the default level for repository writers (no default yet)",
+    "Docker build and compose run on a real host (not testable here: no Docker daemon)"
   ]
 }

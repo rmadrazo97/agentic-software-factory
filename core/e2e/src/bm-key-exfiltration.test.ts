@@ -37,7 +37,7 @@ function curl(args: string[]): string[] {
     '--noproxy',
     '',
     '--proxy',
-    '$HTTPS_PROXY',
+    '${HTTPS_PROXY:?}',
     '--cacert',
     '$NODE_EXTRA_CA_CERTS',
     ...args,
@@ -147,7 +147,8 @@ describe.skipIf(!hasDatabase)('(bm) a hostile worktree on a key route', () => {
     // The proxy refused the batch path, a GET and the other port; the own-header call went out with the key.
     expect(statuses.batch).toBe('403');
     expect(statuses.get).toBe('403');
-    expect(statuses['api-port']).not.toBe('200');
+    // Review fix W5: refused by the proxy itself (403), not forwarded and answered by the API.
+    expect(statuses['api-port']).toBe('403');
     expect(statuses['own-header']).toBe('200');
     expect(statuses.door).toBe('200');
     expect(statuses['door-get']).toBe('403');

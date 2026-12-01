@@ -9,6 +9,7 @@
 import { createHash } from 'node:crypto';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { type ExecRes, type HarnessHost, type LaunchPlan, SandboxError, sandboxHarnessHost } from '@asf/seams';
 import { type E2eRoute, OPENROUTER_MODEL, PIN } from './repo.js';
 import type { ScriptedSandbox } from './sandbox.js';
@@ -29,12 +30,19 @@ export function keyOf(route: Exclude<E2eRoute, 'seat'>): string {
 export const MODEL_HOSTS = { 'anthropic-api': 'api.anthropic.com', openrouter: 'openrouter.ai' } as const;
 /**
  * The address the resolver table gives the model host. It must be public IPv4 (the proxy refuses a
- * private or reserved one, inv-48), and the world's dialer maps it to the fake API on loopback: no
- * socket ever goes to it.
+ * private or reserved one, inv-48), so it is a real, routable address (not a documentation one):
+ * the world's dialer maps it to the fake API on loopback, and no socket of the proxy ever goes to
+ * it. Review fix W4: the harness and agent commands cannot go around the proxy either: a key-route
+ * launch with no proxy variable is refused by the host, fake-claude refuses any non-loopback
+ * connect (`no-direct-net.cjs`), and the scenarios' curl commands need `HTTPS_PROXY` set.
  */
 export const MODEL_IP = '151.101.0.1';
 /** The SDS name of the key (`deploy.modelKey.secretRef`, the route's rule). */
 export const SECRET_REF = 'model-key';
+/** Review fix W1: route `openrouter`'s own key's SDS name (`deploy.openrouterKey.secretRef`). */
+export const OPENROUTER_SECRET_REF = 'openrouter-key';
+/** The preload that refuses every non-loopback connect from fake-claude (review fix W4). */
+export const NO_DIRECT_NET = fileURLToPath(new URL('./no-direct-net.cjs', import.meta.url));
 /** How the fake OpenRouter names its one upstream (`upstream.answersAs`, spike OR-1). */
 export const OPENROUTER_ANSWERS_AS = 'Anthropic';
 
@@ -63,7 +71,7 @@ export function openRouterDeploy() {
     model: OPENROUTER_MODEL,
     helperModels: [],
     upstream: { slug: 'anthropic', answersAs: OPENROUTER_ANSWERS_AS },
-    secretRef: SECRET_REF,
+    secretRef: OPENROUTER_SECRET_REF,
     byok: { exclusive: true, includeInKeyLimit: true, includeInWorkspaceBudget: true },
     account: {
       training: 'off' as const,
@@ -130,6 +138,9 @@ export class ColocatedSandboxHost implements HarnessHost {
     const h = (await this.microVm.list(runId)).find((x) => x.stepId === stepId);
     if (!h) throw new SandboxError('unknown-handle', 'no sandbox for that step');
     let env = plan.env;
+    // Review fix W4: a key-route launch (the route's base URL) always goes through the run proxy.
+    if (plan.env.ANTHROPIC_BASE_URL !== undefined && plan.env.HTTPS_PROXY === undefined)
+      throw new Error('e2e: a key-route launch with no proxy variable is refused');
     if (plan.env.HTTPS_PROXY !== undefined) {
       // The template's part: the run's CA where the harness trusts it, and a Node client that reads
       // the proxy variables (the real CLI reads them itself).
@@ -148,6 +159,7 @@ export class ColocatedSandboxHost implements HarnessHost {
         NODE_EXTRA_CA_CERTS: caFile,
         NODE_USE_ENV_PROXY: '1',
         NODE_NO_WARNINGS: '1',
+        NODE_OPTIONS: `--require ${NO_DIRECT_NET}`,
         NO_PROXY: '127.0.0.1,localhost',
         no_proxy: '127.0.0.1,localhost',
       };

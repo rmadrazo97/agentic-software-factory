@@ -1,0 +1,3756 @@
+From 33a509bbbef9bb0718c046b060454b5a4a96a680 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Tue, 1 Dec 2026 13:47:21 +0000
+Subject: [PATCH] v0.8 ahead: dump-s3, deploy kit, compose and Dockerfile
+ (V8-11 infrastructure half)
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01XFDgWAx11SfQwBccSAMnQs
+---
+ core/.build/notes/ahead-v08-ops.md            |  70 +++
+ core/.build/requests/ahead-v08-ops.md         | 100 +++++
+ core/.dependency-cruiser.cjs                  |   2 +-
+ core/Dockerfile                               |  42 +-
+ core/compose.build.yaml                       |  13 +
+ core/compose.yaml                             |  26 +-
+ core/deploy/deploy.example.yaml               |  21 +
+ core/deploy/hook/asf-session-hook             |  62 +++
+ core/deploy/install.sh                        | 173 ++++++++
+ core/e2e/src/deploy-kit.test.ts               | 401 ++++++++++++++++++
+ core/e2e/src/image-compose.test.ts            |  43 +-
+ core/packages/dump-s3/package.json            |  35 ++
+ core/packages/dump-s3/src/credentials.test.ts |  83 ++++
+ core/packages/dump-s3/src/credentials.ts      | 129 ++++++
+ .../dump-s3/src/fake-dump-store.test.ts       |  63 +++
+ core/packages/dump-s3/src/index.ts            |  16 +
+ .../dump-s3/src/proposed-contract.test.ts     | 180 ++++++++
+ .../packages/dump-s3/src/proposed-contract.ts | 244 +++++++++++
+ core/packages/dump-s3/src/s3.test.ts          | 290 +++++++++++++
+ core/packages/dump-s3/src/s3.ts               | 397 +++++++++++++++++
+ core/packages/dump-s3/src/sigv4.test.ts       |  91 ++++
+ core/packages/dump-s3/src/sigv4.ts            | 104 +++++
+ .../src/testing/dump-store-contract.ts        | 157 +++++++
+ .../dump-s3/src/testing/fake-dump-store.ts    |  58 +++
+ .../dump-s3/src/testing/fake-imds-server.ts   |  71 ++++
+ .../dump-s3/src/testing/fake-s3-server.ts     | 368 ++++++++++++++++
+ core/packages/dump-s3/src/testing/fixtures.ts | 105 +++++
+ core/packages/dump-s3/tsconfig.json           |  14 +
+ core/pnpm-lock.yaml                           |  19 +
+ core/scripts/image-build.sh                   |   8 +-
+ core/scripts/lint-sh.sh                       |   2 +
+ 31 files changed, 3364 insertions(+), 23 deletions(-)
+ create mode 100644 core/.build/notes/ahead-v08-ops.md
+ create mode 100644 core/.build/requests/ahead-v08-ops.md
+ create mode 100644 core/compose.build.yaml
+ create mode 100644 core/deploy/deploy.example.yaml
+ create mode 100755 core/deploy/hook/asf-session-hook
+ create mode 100755 core/deploy/install.sh
+ create mode 100644 core/e2e/src/deploy-kit.test.ts
+ create mode 100644 core/packages/dump-s3/package.json
+ create mode 100644 core/packages/dump-s3/src/credentials.test.ts
+ create mode 100644 core/packages/dump-s3/src/credentials.ts
+ create mode 100644 core/packages/dump-s3/src/fake-dump-store.test.ts
+ create mode 100644 core/packages/dump-s3/src/index.ts
+ create mode 100644 core/packages/dump-s3/src/proposed-contract.test.ts
+ create mode 100644 core/packages/dump-s3/src/proposed-contract.ts
+ create mode 100644 core/packages/dump-s3/src/s3.test.ts
+ create mode 100644 core/packages/dump-s3/src/s3.ts
+ create mode 100644 core/packages/dump-s3/src/sigv4.test.ts
+ create mode 100644 core/packages/dump-s3/src/sigv4.ts
+ create mode 100644 core/packages/dump-s3/src/testing/dump-store-contract.ts
+ create mode 100644 core/packages/dump-s3/src/testing/fake-dump-store.ts
+ create mode 100644 core/packages/dump-s3/src/testing/fake-imds-server.ts
+ create mode 100644 core/packages/dump-s3/src/testing/fake-s3-server.ts
+ create mode 100644 core/packages/dump-s3/src/testing/fixtures.ts
+ create mode 100644 core/packages/dump-s3/tsconfig.json
+
+diff --git a/core/.build/notes/ahead-v08-ops.md b/core/.build/notes/ahead-v08-ops.md
+new file mode 100644
+index 0000000..c9e37db
+--- /dev/null
++++ b/core/.build/notes/ahead-v08-ops.md
+@@ -0,0 +1,70 @@
++# Build-ahead v08-ops: V8-11 Operations, infrastructure half (plan v0.8 3.1, §7 inv-57, inv-82, inv-84)
++
++State: `tsc -b packages/dump-s3 e2e` passes; `@asf/dump-s3` 57 tests (5 files, stable over 3 runs); e2e
++`image-compose.test.ts` (inv-57, 11) and `deploy-kit.test.ts` (25) green without Postgres; Biome, dependency-cruiser
++(whole workspace) and `lint-sh.sh` (shellcheck, 22 files) clean. No new npm dependency (zod only). Contract changes:
++`core/.build/requests/ahead-v08-ops.md`. **No Docker daemon here**: the Dockerfile and Compose files are tested by
++parsing and asserting, `install.sh` with stub `docker`/`socat` on a scratch root.
++
++## What was built
++- `packages/dump-s3`: `S3DumpStore` (`s3DumpStore`), SigV4 over node:http(s) (no SDK: the AWS SDK pulls `tslib`,
++  0BSD, which the licence gate refuses), instance-role credentials through IMDSv2, `proposed-contract.ts`
++  (`DumpStore`, errors, `checkAgeHeader`, `DeployDumpConfigSchema`, `install.restore_checked`, `compareRowCounts`,
++  `installGate`, `ageHours`), `testing/` (fake S3 server, fake IMDS, `FakeDumpStore`, `dumpStoreContract`, fixtures).
++- `deploy/install.sh`, `deploy/deploy.example.yaml`, `deploy/hook/asf-session-hook`.
++- `compose.yaml` (image by digest, no build, hook socket folder), `compose.build.yaml` (new build overlay),
++  `Dockerfile` (Postgres client 16 from PGDG + `age`, `factory-admin`), `scripts/image-build.sh` (overlay).
++
++## Invariants covered (tests)
++- inv-82 (storage half): `put` refuses clear text (`PGDMP`, SQL with a canary), armored age, `scrypt`, SSH recipients,
++  a bare magic line, an empty stream, before one request (the fake S3 and IMDS see nothing); `get` refuses a planted
++  non-age object; the contract runs on both the fake store and the adapter. Real `age` binary (skipped if absent):
++  host encrypts to the recipient, the identity on a pipe decrypts, the recipient alone and another identity cannot.
++  `DeployDumpConfigSchema` has exactly seven fields, none an identity, and refuses an identity anywhere.
++  `install.sh` refuses an identity in deploy.yaml, the config folder (any file, any depth) or the channel folder, and
++  the restore check's identity reaches `docker compose exec -T` on stdin only (no file under root holds it).
++- inv-82 (runtime half, pure): `installGate` (only `session` before a passed check); `compareRowCounts`.
++- inv-84 (deploy half): `install.sh` on a scratch root adds exactly the expected files (snapshot diff), leaves
++  passwd/group/shadow alone, creates no `.ssh`, `authorized_keys` or sudoers file, runs no `docker login`, build or
++  run; text scan of the script for user/key/token commands. The hook: fixed-field line, hostile `PAM_USER` → `?`,
++  one line only, never fails a login, sends to the socket compose mounts into `service` only.
++- inv-57 (extended): service image `${ASF_SERVICE_IMAGE:?}` with no build in compose.yaml; Postgres pinned; the
++  build overlay pins Node, Envoy and Postgres; FROM/COPY lines exact; PG_MAJOR 16 matches compose's Postgres; the
++  hook folder mounted into `service` only; the v0.6 checks unchanged.
++- Idempotency: a second `install.sh` leaves the root byte-identical; refusals change nothing.
++
++## Choices *(ours)*, one line each
++- Multipart above one part (8 MiB default, 5 MiB minimum), so memory stays bounded and the object appears only on
++  completion; `If-None-Match: *` on PutObject and CompleteMultipartUpload, so a dump is never replaced.
++- Abort is best effort: the role has put/get/list only (plan 3.1), so a failed upload is cleaned by a lifecycle rule.
++- `latest` by S3 `LastModified`, ties by name; keys that are not dump names (or in sub-folders) are ignored.
++- Every payload is hashed and signed (no `UNSIGNED-PAYLOAD`); one retry after `ExpiredToken`, with fresh credentials.
++- Endpoint: AWS virtual-hosted by default; an S3-compatible origin path-style, `https` only (`http` on loopback).
++- Metadata address fixed to `169.254.169.254` / `fd00:ec2::254` (loopback for tests), IMDSv2 token always.
++- Errors carry codes only: S3 error codes are reduced to letters; no key, token, URL query or byte in a message.
++- Restore check's scratch target is a database `asf_restore_check` on the same server (no third container), and the
++  counts compared are those taken in the dump's own snapshot (request §4, new columns).
++- The build moved to `compose.build.yaml`: build args with `:?` made every `docker compose up` on a host demand Node
++  and Envoy pins; the host now never builds (`up --no-build`, `pull_policy: missing`).
++- `pg_dump` 16 comes from PGDG with the source line and key copied from the pinned Postgres image (no key fetched at
++  build); the build fails if that source is not for the Node image's Debian release or not for PG_MAJOR.
++- deploy.yaml is flat `key: value` (four keys) so bash reads it without a YAML parser; nested or quoted values,
++  unknown or repeated keys are refused. The organisation and DeployConfig stay in `service.yaml` (V8-0).
++- `--restore-check` reads the identity from stdin only (refused on a terminal); `--root` exists for tests.
++- No OS users (`asf-read`/`asf-ops`) are created, against the operator-access request (request §6: owner call).
++
++## Unverified here (wave D, the dry-run install)
++- That the pinned `postgres:16-bookworm` image keeps `/usr/local/share/keyrings/postgres.gpg.asc` and
++  `/etc/apt/sources.list.d/pgdg.list` (docker-library layout as of 2025-26, from memory) and that
++  `postgresql-client-16` installs on `node:*-bookworm-slim` (the man-folder workaround is added).
++- `docker compose up --wait` on the host; IMDSv2 from a host-network container; S3 conditional writes on the
++  client's storage if it is not AWS S3 (MinIO and others vary).
++
++## Sources (public documentation; nothing recorded)
++Amazon S3 API reference: PutObject (`If-None-Match`, 412 `PreconditionFailed`, 409 `ConditionalRequestConflict`),
++CreateMultipartUpload, UploadPart, CompleteMultipartUpload (200 with an error body; `EntityTooSmall`, 5 MiB parts,
++10,000 parts), AbortMultipartUpload, GetObject, ListObjectsV2 (`continuation-token`, `IsTruncated`), the error
++document. SigV4: "Authenticating Requests: Using the Authorization Header", with its GET Object and List Objects
++example signatures as known answers (`sigv4.test.ts`). EC2 IMDSv2: token PUT with
++`X-aws-ec2-metadata-token-ttl-seconds`, `iam/security-credentials/<role>` document. age v1 format spec
++(age-encryption.org/v1; stanzas, 64-column bodies, `---` MAC line). `pam_exec(8)`.
+diff --git a/core/.build/requests/ahead-v08-ops.md b/core/.build/requests/ahead-v08-ops.md
+new file mode 100644
+index 0000000..12c66a1
+--- /dev/null
++++ b/core/.build/requests/ahead-v08-ops.md
+@@ -0,0 +1,100 @@
++# Request ahead-v08-ops: contract deltas for V8-11 Operations (infrastructure half), apply at V8-0
++
++From: build-ahead agent `v08-ops`. Built: `packages/dump-s3` (new), `deploy/**`, `Dockerfile`, `compose.yaml`,
++`compose.build.yaml` (new). Left to wave B: `service/src/ops/**`, `service/src/health.ts`, `admin.ts`'s commands.
++Everything below is defined and tested in `packages/dump-s3/src/proposed-contract.ts`; once V8-0 lands it, that file
++becomes re-exports. Additions beyond plan §5 are marked **(new)** with the reason.
++
++## 1. `packages/seams/src/types.ts`, `errors.ts` (plan §5 verbatim, plus errors)
++
++```diff
+++export interface DumpStore {
+++  put(name: string, data: Readable): Promise<void>;          // never overwrites: `exists`
+++  latest(): Promise<{ name: string; at: Date } | null>;      // storage's time, ties by name
+++  get(name: string): Promise<Readable>;                      // still encrypted; unknown: `not-found`
+++}
+++export const DUMP_STORE_ERRORS = ['refused', 'exists', 'not-found', 'denied', 'unavailable'] as const;
+++export const DUMP_REFUSALS = ['name', 'empty', 'not-age', 'age-recipient', 'too-large', 'source'] as const;
+++export class DumpStoreError extends Error { code: DumpStoreErrorCode; reason: DumpRefusal | string }
++```
++
++**(new) pure helpers in seams** (the service may not import an adapter, and `ops/**` needs them):
++`DUMP_NAME_RE`, `isDumpName`, `dumpName(at)` (`asf-20261201T023000Z.dump.age`), `AGE_MAGIC`,
++`AGE_IDENTITY_MARK` (`AGE-SECRET-KEY-1`), `AGE_RECIPIENT_RE`, `AGE_HEADER_MAX`, `checkAgeHeader(bytes)`.
++Why: inv-82's storage half is enforced at the seam, not trusted to the caller. A store refuses (before any byte leaves)
++anything that is not a binary `age` v1 file whose every stanza is X25519 (or grease). `scrypt` is refused because the
++host would hold the passphrase; SSH and plugin recipients because `DeployConfig.dump` cannot name them (thin: a client
++with a YubiKey recipient is a named need).
++
++## 2. `packages/seams/src/contract/small.ts`, `fakes/`
++
++- `dumpStoreContract(name, make)`: written, `packages/dump-s3/src/testing/dump-store-contract.ts` (9 cases; env
++  `{ store, received(), largeSize?, cleanup? }`). It imports fixtures from `testing/fixtures.ts` (`ageFile`,
++  `scryptAgeFile`, `sshAgeFile`, `armoredAge`, `clearDump`, `clearSqlDump`, `streamOf`, `failingStream`, `readAll`):
++  move them with it.
++- `FakeDumpStore`: written, `packages/dump-s3/src/testing/fake-dump-store.ts` (same checks, `received`, `down`).
++
++## 3. `packages/api/src/config.ts`: `DeployConfig.dump`
++
++```diff
++ export interface DeployConfig {
+++  /** Null: no dump configured, so no restore check can pass and only `session` starts. */
+++  dump: DeployDumpConfig | null;
++```
++`DeployDumpConfigSchema` (strict): `{ adapter: 's3', bucket, prefix, region, endpoint?: https origin only,
++recipients: age1…[1..4], at: 'HH:MM' UTC }`. No identity, key, token or secret field; any string holding
++`AGE-SECRET-KEY-1` is refused (inv-82 "DeployConfig has no field for an age identity": tested on the field list).
++
++## 4. `packages/api/src/states.ts`, `events.ts`, migration
++
++- Reason `install-incomplete` (plan §5 already).
++- `install.restore_checked` data: `{ ok, dump: name | null, tables, mismatched, failure: null | 'no-dump' |
++  'identity' | 'decrypt' | 'restore' | 'counts' | 'store-unavailable' | 'store-denied' }`, `ok` exactly when
++  `failure` is null. Codes and numbers only.
++- **(new)** `factory_state` also gains `last_dump_name text NULL` and `last_dump_counts jsonb NULL` (table → rows,
++  counted in the dump's own snapshot). Why: plan 3.1 "compares row counts", and the live database has moved on since
++  the dump; only counts taken in the same snapshot can be compared exactly (`compareRowCounts`).
++
++## 5. What the service half (wave B, V8-11) builds on this
++
++- `ops/dump.ts`, nightly at `dump.at` in the loop and as `factory-admin dump [--if-older-hours N]`:
++  `BEGIN ISOLATION LEVEL REPEATABLE READ` + `pg_export_snapshot()`, count rows per table in it,
++  `pg_dump --format=custom --no-owner --snapshot=<id>` piped through `age -r <each recipient>` straight into
++  `dumpStore.put(dumpName(now), …)`; then `last_dump_at`, `last_dump_name`, `last_dump_counts`. Nothing touches disk.
++- `ops/restore.ts`, `factory-admin restore --check --identity -`: the identity is read from stdin into memory and
++  handed to `age -d -i /dev/fd/3` on a pipe (never a file; `install.sh --restore-check` pipes it through
++  `docker compose exec -T`). `latest()` → `get()` → `age -d` → `pg_restore --no-owner` into a scratch database
++  `asf_restore_check` on the same server (created, compared, dropped) → `compareRowCounts(last_dump_counts, restored)`
++  when the names match, else `failure: 'counts'` → one `install.restore_checked` row; `restore_checked_at` on ok.
++  Exit 0 only on ok.
++- Run start: `installGate(lane, restore_checked_at)` → `install-incomplete` for every lane but `session`.
++- `health.ts`: `OpsHealth { lastDumpAgeHours, restoreCheckAgeHours }` via `ageHours`.
++- `ops/access.ts`: listen on `/run/asf/access/access.sock` in the container (host `/run/asf-access/access.sock`,
++  mounted into `service` only), parse with `@asf/operator-access`'s `parseHookLine`.
++- `wiring.ts`: `s3DumpStore({ bucket, prefix, region, endpoint })` from `DeployConfig.dump`; no credential argument
++  (the instance role through IMDSv2).
++- `factory-admin` is `/usr/local/bin/factory-admin` → `node …/packages/service/dist/admin.js` (Dockerfile).
++
++## 6. Files outside the package (coordinator)
++
++- `core/tsconfig.json`: add `{ "path": "./packages/dump-s3" }` (it builds alone with `tsc -b packages/dump-s3`).
++- `core/.dependency-cruiser.cjs`: `ADAPTERS` gains `dump-s3` (edited, brief rule 2).
++- `core/scripts/lint-sh.sh`: `deploy/` added to the find (edited; WP-0a file, one line).
++- `core/scripts/image-build.sh`: builds with `-f compose.yaml -f compose.build.yaml`, tags `asf-service:local`
++  (edited: the build moved out of compose.yaml so a host never builds).
++- `core/e2e/src/image-compose.test.ts` (inv-57, edited) and `core/e2e/src/deploy-kit.test.ts` (new): in V8-14's
++  folder because that is where the v0.6 structural test lives; neither needs Postgres or Docker.
++- `core/OWNERS`: `packages/dump-s3/**`, `deploy/**`, `compose.build.yaml` → V8-11 (full review).
++- `core/README.md` line 920 (V8-14): `ASF_SERVICE_IMAGE=asf-service:local docker compose -f core/compose.yaml up -d`
++  after `scripts/image-build.sh`; a client host uses `deploy/install.sh`.
++- `@asf/operator-access` (ahead branch `worktree-agent-a0f71fd696ed26aa5`): the hook now lives in
++  `deploy/hook/asf-session-hook` (socket `/run/asf-access/access.sock`); drop its reference copy. Its request asked
++  `deploy/` to create OS users `asf-read`/`asf-ops`: **not done**, plan 3.1 and inv-84 say `install.sh` adds no user;
++  owner call (spike OP-1): the client creates them, or the grant's own feature does.
++
++## 7. For the client's checklist (V8-12 or V8-11's wave B)
++
++Bucket and role, created by the client: the role allows `s3:PutObject`, `s3:GetObject` on
++`arn:aws:s3:::<bucket>/<prefix>/*` and `s3:ListBucket` on the bucket with `s3:prefix` = `<prefix>/*`; nothing else
++(no delete, no abort). A lifecycle rule `AbortIncompleteMultipartUpload` after 1 day cleans an upload a failed night
++left. IMDSv2 required; the service uses the host network, so hop limit 1 suffices.
+diff --git a/core/.dependency-cruiser.cjs b/core/.dependency-cruiser.cjs
+index 42d300b..ed65728 100644
+--- a/core/.dependency-cruiser.cjs
++++ b/core/.dependency-cruiser.cjs
+@@ -4,7 +4,7 @@
+ 
+ // v0.6 (V6-0): `proxy` (C5) and `seat-box` join `sandbox-e2b`; like every adapter they import seams only.
+ const ADAPTERS =
+-  '(sandbox-poc|sandbox-e2b|proxy|seat-box|harness-claude|forge-github|telemetry-otlp|route-anthropic|route-openrouter)';
++  '(sandbox-poc|sandbox-e2b|proxy|seat-box|harness-claude|forge-github|telemetry-otlp|route-anthropic|route-openrouter|dump-s3)';
+ // The reference proxy (plan-v0.6 owner call 5): test code only, never wiring.
+ const REFERENCE_PROXY = '^packages/proxy/src/(node-proxy\\.ts|testing/)';
+ // An adapter's own test code (test files and testing/ folders).
+diff --git a/core/Dockerfile b/core/Dockerfile
+index 68c77fb..505a574 100644
+--- a/core/Dockerfile
++++ b/core/Dockerfile
+@@ -1,18 +1,25 @@
+ # syntax=docker/dockerfile:1
+-# The service image (plan-v0.6 §3.7): Node 22, the built service and the pinned Envoy. One image;
++# The service image (plan-v0.6 §3.7, plan-v0.8 3.1): Node, the built service, the pinned Envoy and
++# the dump tools (pg_dump/pg_restore of the server's major version, and age). One image;
+ # `compose.yaml` runs it beside Postgres 16. Build from the repository root (the core pack lives
+-# beside core/), with both bases pinned by digest: `scripts/image-build.sh` refuses anything else.
++# beside core/), with every base pinned by digest: `scripts/image-build.sh` refuses anything else.
+ #
+ #   ASF_NODE_IMAGE=node:22-bookworm-slim@sha256:<digest> \
+-#   ASF_ENVOY_IMAGE=envoyproxy/envoy:v1.34.1@sha256:<digest> scripts/image-build.sh
++#   ASF_ENVOY_IMAGE=envoyproxy/envoy:v1.34.1@sha256:<digest> \
++#   ASF_POSTGRES_IMAGE=postgres:16-bookworm@sha256:<digest> scripts/image-build.sh
+ #
+ # No secret is built in: service.yaml, the App key, the API tokens and the E2B key are mounted at
+-# run time (compose.yaml), each a 0600 file of the service user.
++# run time (compose.yaml), each a 0600 file of the service user. No age identity ever: the image
++# holds the age binary, and the host config holds only the recipient (inv-82).
+ ARG NODE_IMAGE
+ ARG ENVOY_IMAGE
++ARG POSTGRES_IMAGE
+ 
+ FROM ${ENVOY_IMAGE} AS envoy
+ 
++# The pinned Postgres image is read for its PGDG apt source and signing key only (below).
++FROM ${POSTGRES_IMAGE} AS pg
++
+ FROM ${NODE_IMAGE} AS build
+ ENV CI=true
+ WORKDIR /src
+@@ -26,11 +33,26 @@ RUN corepack enable \
+  && pnpm prune --prod --config.ignore-scripts=true
+ 
+ FROM ${NODE_IMAGE}
+-# git (forge mirrors, the checkout), ssh (the seat box's runner, the PoC VM), CA certificates.
++# v0.8 3.1: the dump and the restore check run `pg_dump`/`pg_restore` of the server's own major
++# version, so they come from PGDG, whose source line and signing key are copied from the pinned
++# Postgres image (no key is fetched at build time). The build fails if that source is not for this
++# Debian release or does not name PG_MAJOR: the Node and Postgres bases must share a release.
++ARG PG_MAJOR=16
++COPY --from=pg /usr/local/share/keyrings/postgres.gpg.asc /usr/local/share/keyrings/postgres.gpg.asc
++COPY --from=pg /etc/apt/sources.list.d/pgdg.list /etc/apt/sources.list.d/pgdg.list
++# git (forge mirrors, the checkout), ssh (the seat box's runner, the PoC VM), CA certificates,
++# age (the dump is encrypted before it leaves the host), the Postgres client of PG_MAJOR.
+ # No Docker, no sudo; nothing setuid is added.
+-RUN apt-get update \
+- && apt-get install -y --no-install-recommends git openssh-client ca-certificates \
+- && rm -rf /var/lib/apt/lists/*
++# (slim images drop the man folders, which postgresql-client-common's update-alternatives needs.)
++RUN . /etc/os-release \
++ && grep -q "signed-by=/usr/local/share/keyrings/postgres.gpg.asc .* ${VERSION_CODENAME}-pgdg main ${PG_MAJOR}\$" \
++      /etc/apt/sources.list.d/pgdg.list \
++ && mkdir -p /usr/share/man/man1 /usr/share/man/man7 \
++ && apt-get update \
++ && apt-get install -y --no-install-recommends git openssh-client ca-certificates age "postgresql-client-${PG_MAJOR}" \
++ && rm -rf /var/lib/apt/lists/* \
++ && pg_dump --version | grep -q " ${PG_MAJOR}\." \
++ && age --version
+ # Envoy runs as its own user (`deploy.proxy.envoyUser`): the host firewall is keyed on this uid
+ # (scripts/envoy-firewall.sh). Never root, never the service's own.
+ RUN groupadd --system --gid 990 asf-envoy \
+@@ -39,6 +61,10 @@ RUN groupadd --system --gid 990 asf-envoy \
+ COPY --from=envoy /usr/local/bin/envoy /opt/asf/envoy/envoy
+ COPY --from=build /src /opt/asf/src
+ WORKDIR /opt/asf/src/core
++# `factory-admin` (plan-v0.8 3.1): the host-only command table, run with `docker compose exec`;
++# not a door (it listens on nothing).
++RUN printf '#!/bin/sh\nexec node /opt/asf/src/core/packages/service/dist/admin.js "$@"\n' > /usr/local/bin/factory-admin \
++ && chmod 0755 /usr/local/bin/factory-admin
+ # The service runs as root inside the container so it can start Envoy as asf-envoy (CAP_SETUID);
+ # compose.yaml drops every other capability. Its config is the mounted service.yaml.
+ # Accepted risk (review m3), until a later rung moves Envoy's start into a small root helper (or a
+diff --git a/core/compose.build.yaml b/core/compose.build.yaml
+new file mode 100644
+index 0000000..0b884e0
+--- /dev/null
++++ b/core/compose.build.yaml
+@@ -0,0 +1,13 @@
++# Build overlay for `scripts/image-build.sh` only (plan-v0.8 3.1): it adds the build to
++# compose.yaml's service. A client host never builds: install.sh runs compose.yaml alone, by digest.
++# Every base image is pinned by digest; image-build.sh refuses anything else.
++services:
++  service:
++    build:
++      context: ..
++      dockerfile: core/Dockerfile
++      args:
++        NODE_IMAGE: ${ASF_NODE_IMAGE:?pin node by digest}
++        ENVOY_IMAGE: ${ASF_ENVOY_IMAGE:?pin envoyproxy/envoy by digest}
++        # The same Postgres image compose.yaml runs: the dump tools come from its PGDG source.
++        POSTGRES_IMAGE: ${ASF_POSTGRES_IMAGE:?pin postgres:16 by digest}
+diff --git a/core/compose.yaml b/core/compose.yaml
+index 9789579..2f89e69 100644
+--- a/core/compose.yaml
++++ b/core/compose.yaml
+@@ -1,11 +1,16 @@
+-# The service and Postgres 16 (plan-v0.6 §3.7, inv-57). `docker compose up -d` on the KVM host.
++# The service and Postgres 16 (plan-v0.6 §3.7, inv-57; plan-v0.8 3.1). On the client's KVM host,
++# `deploy/install.sh` runs this file with the image by digest (`up --no-build`): a host never builds.
++# `scripts/image-build.sh` adds `compose.build.yaml` to build the image.
+ #
+ # - Postgres listens on its unix socket only and publishes no port; the service reaches it through
+ #   the shared socket volume (`postgres.url: postgresql://asf@localhost/asf?host=/run/postgresql`).
+-# - The service shares the host's network (its API and MCP door bind 127.0.0.1 only; E2B Embed and
+-#   Envoy's listeners are on the host, where the microVMs and the seat box reach them).
++#   The nightly dump and the restore check run in the service, over the same socket (v0.8 3.1).
++# - The service shares the host's network (its API and MCP door bind a private address only; E2B
++#   Embed and Envoy's listeners are on the host, where the microVMs reach them; the dump goes out
++#   on the host's instance role).
+ # - The one root-equivalent channel to E2B Embed (spike RT-1b; the E2B key file, 0600) is mounted
+ #   into the service only, read-only. No container is privileged; no Docker socket is mounted.
++# - The session hook's socket folder (v0.8 3.1, inv-84) is mounted into the service only.
+ # - Images are pinned by digest through the environment; compose refuses to start without them.
+ name: asf
+ 
+@@ -28,24 +33,23 @@ services:
+     security_opt: ["no-new-privileges:true"]
+ 
+   service:
+-    build:
+-      context: ..
+-      dockerfile: core/Dockerfile
+-      args:
+-        NODE_IMAGE: ${ASF_NODE_IMAGE:?pin node:22 by digest}
+-        ENVOY_IMAGE: ${ASF_ENVOY_IMAGE:?pin envoyproxy/envoy by digest}
+-    image: asf-service:local
++    # By digest from the client's own registry (install.sh), or asf-service:local after a build.
++    image: ${ASF_SERVICE_IMAGE:?the service image by digest (registry/asf/service@sha256:...)}
++    pull_policy: missing
+     restart: unless-stopped
+     depends_on: [postgres]
+     network_mode: host
+     volumes:
+       - pgsocket:/run/postgresql
+-      # service.yaml and the files it names (App key, API tokens, seat-box key): 0600, root-owned.
++      # service.yaml and the files it names (App key, API tokens): 0600, root-owned. Never an age
++      # identity: install.sh refuses a folder that holds one (inv-82).
+       - ${ASF_CONFIG_DIR:?the folder holding service.yaml}:/etc/asf:ro
+       # The root-equivalent channel to E2B Embed: here, and in no other service.
+       - ${ASF_E2B_CHANNEL:?the folder holding the 0600 E2B key file}:/run/asf/e2b:ro
+       # Envoy's per-run folders (0711; each run's 0700, owned by asf-envoy).
+       - envoy-runs:/var/lib/asf/envoy
++      # The session hook posts to access.sock here (`operator.access`); the service owns the socket.
++      - /run/asf-access:/run/asf/access
+     # Root in the container only to start Envoy as asf-envoy and own its run folders.
+     cap_drop: [ALL]
+     cap_add: [CHOWN, DAC_OVERRIDE, FOWNER, KILL, SETGID, SETUID]
+diff --git a/core/deploy/deploy.example.yaml b/core/deploy/deploy.example.yaml
+new file mode 100644
+index 0000000..30c7d77
+--- /dev/null
++++ b/core/deploy/deploy.example.yaml
+@@ -0,0 +1,21 @@
++# deploy.yaml: the input of `deploy/install.sh --config deploy.yaml` (plan v0.8 3.1). Copy this
++# file, fill it in, keep it beside the kit. Flat `key: value` lines only; install.sh refuses any
++# other key, a nested value, a repeated key, an image not pinned by digest and any age identity.
++#
++# It holds no secret and no endpoint the service reads from: two image references in the client's
++# own registry and two folders on this host. The service's own settings (DeployConfig:
++# credentials, dump, pages, tracker, listen) are in <configDir>/service.yaml, which install.sh checks
++# for an age identity and never prints.
++
++# The service image, promoted and copied into the client's registry by its own mirror job
++# (packs/kit/ci/mirror.yml), pinned by digest. Replace the digest; install.sh refuses this one.
++image: registry.acme.example/asf/service@sha256:REPLACE-WITH-THE-PROMOTED-DIGEST
++
++# Postgres 16, from the same registry, by digest (the image the service was built against).
++postgresImage: registry.acme.example/mirror/postgres:16-bookworm@sha256:REPLACE-WITH-THE-PINNED-DIGEST
++
++# service.yaml and the 0600 files it names (App key, API tokens), root-owned. Never an age identity.
++configDir: /etc/asf
++
++# The folder holding the 0600 E2B key file (the root-equivalent channel; mounted into the service only).
++channelDir: /etc/asf-e2b
+diff --git a/core/deploy/hook/asf-session-hook b/core/deploy/hook/asf-session-hook
+new file mode 100755
+index 0000000..c21ecf3
+--- /dev/null
++++ b/core/deploy/hook/asf-session-hook
+@@ -0,0 +1,62 @@
++#!/usr/bin/env bash
++# Factory session hook (plan v0.8 3.1, inv-84, operator model): reports each host session open and
++# close to the service's Unix socket as one fixed-field line, which the service writes as
++# `operator.access`. The line format is the one `@asf/operator-access` parses (`parseHookLine`):
++#
++#   asf-access v1 <open|close> <time Z> <os user> <service> <ppid>
++#
++# install.sh installs it as /usr/local/lib/asf/asf-session-hook and adds to /etc/pam.d/sshd and
++# /etc/pam.d/login (not common-session: cron would flood the log):
++#
++#   session optional pam_exec.so quiet /usr/local/lib/asf/asf-session-hook
++#
++# `optional`: the hook never blocks a login, so the client's break-glass login works with the
++# service down. Root can silence it; the cloud audit log is the record that counts.
++#
++# Arguments come only from the PAM line (a user cannot add any):
++#   --socket PATH   the service's socket (default /run/asf-access/access.sock; compose.yaml mounts
++#                   /run/asf-access into the service only)
++#   --print         print the line instead of sending it (tests)
++# Reads PAM_TYPE, PAM_USER and PAM_SERVICE, set by pam_exec. The session ID is $PPID: the sshd or
++# login process that opens and closes the session, so open and close carry the same one.
++set -u
++
++socket=/run/asf-access/access.sock
++print=0
++while [ "$#" -gt 0 ]; do
++  case "$1" in
++    --socket)
++      socket="${2:-}"
++      shift 2 || exit 0
++      ;;
++    --print)
++      print=1
++      shift
++      ;;
++    *) shift ;;
++  esac
++done
++
++case "${PAM_TYPE:-}" in
++  open_session) kind=open ;;
++  close_session) kind=close ;;
++  *) exit 0 ;;
++esac
++
++# Fields keep their fixed shape here; a value that does not fit becomes `?`, which the service
++# records as an unreadable report rather than dropping it.
++user="${PAM_USER:-}"
++service="${PAM_SERVICE:-}"
++[[ "$user" =~ ^[a-z_][a-z0-9_-]{0,31}$ ]] || user='?'
++[[ "$service" =~ ^[a-z][a-z0-9-]{0,31}$ ]] || service='?'
++at="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
++line="asf-access v1 ${kind} ${at} ${user} ${service} ${PPID}"
++
++if [ "$print" -eq 1 ]; then
++  printf '%s\n' "$line"
++  exit 0
++fi
++
++# One line per connection; give up after two seconds so a stuck service never holds a login.
++printf '%s\n' "$line" | timeout 2 socat -u - "UNIX-CONNECT:${socket}" >/dev/null 2>&1 || true
++exit 0
+diff --git a/core/deploy/install.sh b/core/deploy/install.sh
+new file mode 100755
+index 0000000..6537fcd
+--- /dev/null
++++ b/core/deploy/install.sh
+@@ -0,0 +1,173 @@
++#!/usr/bin/env bash
++# The factory's install kit (plan v0.8 3.1): one KVM host in the client's cloud account.
++#
++#   deploy/install.sh --config deploy.yaml                  # image by digest, Compose, dump, hook
++#   deploy/install.sh --config deploy.yaml --restore-check < identity-file
++#
++# Steps, each idempotent (a second run changes nothing it already did):
++#   1. refuse a host with no KVM, no Docker Compose or no socat (the session hook sends with it);
++#   2. read deploy.yaml: both images pinned by digest; refuse any age identity in it, in the config
++#      folder or in the channel folder (inv-82: the host holds only the recipient);
++#   3. lay down /opt/asf/{compose.yaml,compose.env}, the session hook and its PAM lines;
++#   4. pull by digest and `up --no-build`: the host never builds;
++#   5. the first encrypted dump (`factory-admin dump`, skipped when one is less than 20 hours old);
++#   6. with --restore-check: the restore check, the identity read from stdin and handed to the
++#      container on a pipe; it is never written to this host. Until it passes, no lane but
++#      `session` starts (`install-incomplete`).
++#
++# It adds no user, SSH key, token or agent of ours (inv-84): no useradd, no authorized_keys, no
++# `docker login` (the registry is the client's, reached with the host's own credentials).
++#
++# --root DIR installs under DIR instead of / (tests, image builds); everything else is the same.
++set -euo pipefail
++umask 077
++
++kit_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
++core_dir="$(cd "$kit_dir/.." && pwd)"
++
++die() {
++  echo "install: refused: $*" >&2
++  exit 1
++}
++say() { echo "install: $*"; }
++usage() {
++  echo "usage: install.sh --config deploy.yaml [--restore-check] [--root DIR]" >&2
++  exit 2
++}
++
++config=''
++root='/'
++restore=0
++while [ "$#" -gt 0 ]; do
++  case "$1" in
++    --config)
++      [ "$#" -ge 2 ] || usage
++      config="$2"
++      shift 2
++      ;;
++    --root)
++      [ "$#" -ge 2 ] || usage
++      root="$2"
++      shift 2
++      ;;
++    --restore-check)
++      restore=1
++      shift
++      ;;
++    -h | --help) usage ;;
++    *) usage ;;
++  esac
++done
++[ -n "$config" ] || usage
++[ -f "$config" ] || die "no such config file: $config"
++[ -d "$root" ] || die "no such root: $root"
++R="${root%/}"
++
++# ---- 1. the host -------------------------------------------------------------------------------
++if [ "$R" = '' ] && [ "$(id -u)" -ne 0 ]; then die "run as root"; fi
++[ -c "$R/dev/kvm" ] || die "no KVM on this host (/dev/kvm): the factory's sandboxes need it"
++command -v docker >/dev/null 2>&1 || die "docker is required"
++docker compose version >/dev/null 2>&1 || die "the docker compose plugin is required"
++command -v socat >/dev/null 2>&1 || die "socat is required (the session hook sends with it)"
++
++# ---- 2. deploy.yaml ----------------------------------------------------------------------------
++AGE_IDENTITY='AGE-SECRET-KEY-1'
++grep -qi -- "$AGE_IDENTITY" "$config" && die "the config holds an age identity; the host holds the recipient only"
++
++declare -A cfg=()
++n=0
++while IFS= read -r line || [ -n "$line" ]; do
++  n=$((n + 1))
++  [[ "$line" =~ ^[[:space:]]*(#.*)?$ ]] && continue
++  if [[ "$line" =~ ^([A-Za-z]+):[[:space:]]+([^[:space:]#\"\']+)[[:space:]]*(#.*)?$ ]]; then
++    key="${BASH_REMATCH[1]}"
++    value="${BASH_REMATCH[2]}"
++  else
++    die "line $n: only flat 'key: value' lines are read"
++  fi
++  case "$key" in
++    image | postgresImage | configDir | channelDir) ;;
++    *) die "line $n: unknown key '$key'" ;;
++  esac
++  [ -z "${cfg[$key]+x}" ] || die "line $n: '$key' given twice"
++  cfg[$key]="$value"
++done <"$config"
++for key in image postgresImage configDir channelDir; do
++  [ -n "${cfg[$key]+x}" ] || die "missing key '$key'"
++done
++
++pinned() { [[ $1 =~ ^[a-z0-9][a-z0-9._-]*(:[0-9]{1,5})?(/[a-z0-9][a-z0-9._-]*)*(:[A-Za-z0-9._-]{1,128})?@sha256:[0-9a-f]{64}$ ]]; }
++pinned "${cfg[image]}" || die "image must be pinned by digest (name[:tag]@sha256:<64 hex>)"
++pinned "${cfg[postgresImage]}" || die "postgresImage must be pinned by digest (name[:tag]@sha256:<64 hex>)"
++for key in configDir channelDir; do
++  d="${cfg[$key]}"
++  [[ $d =~ ^/[A-Za-z0-9._/-]*$ && $d != *..* ]] || die "$key must be an absolute path"
++  [ -d "$R$d" ] || die "$key does not exist: $d"
++done
++[ -f "$R${cfg[configDir]}/service.yaml" ] || die "no service.yaml in ${cfg[configDir]}"
++for d in "${cfg[configDir]}" "${cfg[channelDir]}"; do
++  if grep -rqsi -- "$AGE_IDENTITY" "$R$d"; then
++    die "$d holds an age identity; the host holds the recipient only (the client's vault holds the key)"
++  fi
++done
++
++# ---- 3. files ----------------------------------------------------------------------------------
++changed=0
++# put SRC DEST MODE: writes DEST only when its content differs.
++put() {
++  if [ -f "$2" ] && cmp -s "$1" "$2"; then
++    chmod "$3" "$2"
++    return 0
++  fi
++  install -D -m "$3" "$1" "$2"
++  changed=1
++}
++tmp="$(mktemp -d)"
++trap 'rm -rf "$tmp"' EXIT
++
++put "$core_dir/compose.yaml" "$R/opt/asf/compose.yaml" 0644
++{
++  echo "# Written by deploy/install.sh from deploy.yaml. Image references and host folders only."
++  echo "ASF_SERVICE_IMAGE=${cfg[image]}"
++  echo "ASF_POSTGRES_IMAGE=${cfg[postgresImage]}"
++  echo "ASF_CONFIG_DIR=${cfg[configDir]}"
++  echo "ASF_E2B_CHANNEL=${cfg[channelDir]}"
++} >"$tmp/compose.env"
++put "$tmp/compose.env" "$R/opt/asf/compose.env" 0600
++
++# The session hook (inv-84) and its socket folder, recreated at boot by systemd-tmpfiles.
++put "$kit_dir/hook/asf-session-hook" "$R/usr/local/lib/asf/asf-session-hook" 0755
++echo 'd /run/asf-access 0700 root root -' >"$tmp/asf-access.conf"
++put "$tmp/asf-access.conf" "$R/etc/tmpfiles.d/asf-access.conf" 0644
++[ -d "$R/run/asf-access" ] || install -d -m 0700 "$R/run/asf-access"
++pam_line='session optional pam_exec.so quiet /usr/local/lib/asf/asf-session-hook'
++for svc in sshd login; do
++  pam="$R/etc/pam.d/$svc"
++  if [ ! -f "$pam" ]; then
++    say "no /etc/pam.d/$svc: its sessions are not reported"
++    continue
++  fi
++  if ! grep -qxF -- "$pam_line" "$pam"; then
++    printf '%s\n' "$pam_line" >>"$pam"
++    changed=1
++  fi
++done
++if [ "$changed" -eq 1 ]; then say "files written"; else say "files unchanged"; fi
++
++# ---- 4. Compose, by digest ---------------------------------------------------------------------
++dc() { docker compose --env-file "$R/opt/asf/compose.env" -f "$R/opt/asf/compose.yaml" "$@"; }
++dc pull --quiet
++dc up --detach --wait --no-build --remove-orphans
++
++# ---- 5. the first dump -------------------------------------------------------------------------
++dc exec -T service factory-admin dump --if-older-hours 20
++
++# ---- 6. the restore check ----------------------------------------------------------------------
++if [ "$restore" -eq 1 ]; then
++  [ -t 0 ] && die "pipe the identity file on stdin; it is never copied to this host"
++  dc exec -T service factory-admin restore --check --identity -
++  say "restore check passed: every lane may start"
++else
++  say "install incomplete: no lane but 'session' starts until the restore check passes."
++  say "the client's contact runs: deploy/install.sh --config <deploy.yaml> --restore-check < <identity file>"
++fi
+diff --git a/core/e2e/src/deploy-kit.test.ts b/core/e2e/src/deploy-kit.test.ts
+new file mode 100644
+index 0000000..02ad137
+--- /dev/null
++++ b/core/e2e/src/deploy-kit.test.ts
+@@ -0,0 +1,401 @@
++// V8-11 (plan-v0.8 3.1): the install kit, structurally. No Docker daemon here, so `docker` and
++// `socat` are stubs that record their calls; the owner's dry-run install on a clean KVM VM is §10
++// check 2. What this proves:
++// - inv-84: install.sh on a scratch root adds no key, user or token of ours, and no `docker login`;
++//   every host session the hook sees becomes one fixed-field line to the service's socket.
++// - inv-82: an age identity in deploy.yaml, the config folder or the channel folder is refused; the
++//   restore check's identity reaches the container on a pipe and never lands on the host.
++// - The kit is idempotent, refuses a host with no KVM, and runs the image by digest, never a build.
++import { spawnSync } from 'node:child_process';
++import { createHash } from 'node:crypto';
++import {
++  chmodSync,
++  lstatSync,
++  mkdirSync,
++  mkdtempSync,
++  readdirSync,
++  readFileSync,
++  readlinkSync,
++  rmSync,
++  symlinkSync,
++  writeFileSync,
++} from 'node:fs';
++import { tmpdir } from 'node:os';
++import { join } from 'node:path';
++import { fileURLToPath } from 'node:url';
++import { afterEach, beforeEach, describe, expect, it } from 'vitest';
++import { parse } from 'yaml';
++
++const CORE = fileURLToPath(new URL('../../', import.meta.url));
++const INSTALL = join(CORE, 'deploy/install.sh');
++const HOOK = join(CORE, 'deploy/hook/asf-session-hook');
++const DIGEST = `sha256:${'ab12'.repeat(16)}`;
++const IDENTITY = ['AGE-SECRET-KEY-1', 'QZ'.repeat(29)].join('');
++const PAM_LINE = 'session optional pam_exec.so quiet /usr/local/lib/asf/asf-session-hook';
++
++interface Env {
++  dir: string;
++  root: string;
++  stubs: string;
++  dockerLog: string;
++  dockerStdin: string;
++  config: string;
++}
++
++function stub(path: string, body: string): void {
++  writeFileSync(path, `#!/usr/bin/env bash\n${body}\n`);
++  chmodSync(path, 0o755);
++}
++
++function makeEnv(): Env {
++  const dir = mkdtempSync(join(tmpdir(), 'asf-kit-'));
++  const root = join(dir, 'root');
++  const stubs = join(dir, 'bin');
++  for (const d of ['dev', 'etc/pam.d', 'etc/asf', 'etc/asf-e2b', 'root', 'home/admin'])
++    mkdirSync(join(root, d), { recursive: true });
++  mkdirSync(stubs);
++  symlinkSync('/dev/null', join(root, 'dev/kvm')); // a character device, as /dev/kvm is
++  writeFileSync(join(root, 'etc/pam.d/sshd'), '@include common-auth\n@include common-session\n');
++  writeFileSync(join(root, 'etc/pam.d/login'), '@include common-session\n');
++  writeFileSync(
++    join(root, 'etc/passwd'),
++    'root:x:0:0:root:/root:/bin/bash\nadmin:x:1000:1000::/home/admin:/bin/bash\n',
++  );
++  writeFileSync(join(root, 'etc/group'), 'root:x:0:\nadmin:x:1000:\n');
++  writeFileSync(join(root, 'etc/shadow'), 'root:*:20000:0:99999:7:::\n');
++  writeFileSync(join(root, 'etc/asf/service.yaml'), `deploy:\n  dump:\n    recipients: [age1${'q'.repeat(58)}]\n`);
++  writeFileSync(join(root, 'etc/asf-e2b/e2b.key'), 'e2b-placeholder\n');
++  const dockerLog = join(dir, 'docker.log');
++  const dockerStdin = join(dir, 'docker.stdin');
++  stub(
++    join(stubs, 'docker'),
++    [
++      'printf "%s\\n" "$*" >> "$DOCKER_LOG"',
++      'case "$*" in',
++      '  *"factory-admin restore"*) cat > "$DOCKER_STDIN"; exit "$DOCKER_RESTORE_EXIT" ;;',
++      'esac',
++      'exit 0',
++    ].join('\n'),
++  );
++  stub(join(stubs, 'socat'), 'cat > "$SOCAT_OUT"; printf "%s\\n" "$*" > "$SOCAT_OUT.args"');
++  const config = join(dir, 'deploy.yaml');
++  writeConfig({ dir, config } as Env, {});
++  return { dir, root, stubs, dockerLog, dockerStdin, config };
++}
++
++function writeConfig(env: Pick<Env, 'config'>, over: Record<string, string | null>, extra = ''): void {
++  const base: Record<string, string | null> = {
++    image: `registry.acme.example/asf/service@${DIGEST}`,
++    postgresImage: `registry.acme.example:5000/mirror/postgres:16-bookworm@${DIGEST}`,
++    configDir: '/etc/asf',
++    channelDir: '/etc/asf-e2b',
++    ...over,
++  };
++  const lines = Object.entries(base)
++    .filter(([, v]) => v !== null)
++    .map(([k, v]) => `${k}: ${v}`);
++  writeFileSync(env.config, `# test deploy.yaml\n${lines.join('\n')}\n${extra}`);
++}
++
++function run(
++  env: Env,
++  args: string[] = [],
++  o: { input?: string; path?: string; extraEnv?: Record<string, string> } = {},
++) {
++  const r = spawnSync('bash', [INSTALL, '--config', env.config, '--root', env.root, ...args], {
++    encoding: 'utf8',
++    input: o.input ?? '',
++    env: {
++      PATH: o.path ?? `${env.stubs}:/usr/bin:/bin`,
++      DOCKER_LOG: env.dockerLog,
++      DOCKER_STDIN: env.dockerStdin,
++      DOCKER_RESTORE_EXIT: '0',
++      ...o.extraEnv,
++    },
++  });
++  return { status: r.status, out: r.stdout, err: r.stderr };
++}
++
++function dockerCalls(env: Env): string[] {
++  try {
++    return readFileSync(env.dockerLog, 'utf8').trim().split('\n').filter(Boolean);
++  } catch {
++    return [];
++  }
++}
++
++/** path → kind, mode and content hash of every entry under `root`. */
++function snapshot(root: string): Record<string, string> {
++  const out: Record<string, string> = {};
++  const walk = (rel: string) => {
++    const p = join(root, rel);
++    const st = lstatSync(p);
++    const mode = (st.mode & 0o7777).toString(8);
++    if (st.isSymbolicLink()) out[rel] = `link ${readlinkSync(p)}`;
++    else if (st.isDirectory()) {
++      if (rel) out[rel] = `dir ${mode}`;
++      for (const e of readdirSync(p)) walk(rel ? `${rel}/${e}` : e);
++    } else out[rel] = `file ${mode} ${createHash('sha256').update(readFileSync(p)).digest('hex').slice(0, 16)}`;
++  };
++  walk('');
++  return out;
++}
++
++describe('deploy/install.sh on a scratch root', () => {
++  let env: Env;
++  beforeEach(() => {
++    env = makeEnv();
++  });
++  afterEach(() => {
++    rmSync(env.dir, { recursive: true, force: true });
++  });
++
++  it('inv-84: installs the hook, Compose by digest and the first dump, and adds no user, key or token', () => {
++    const before = snapshot(env.root);
++    const r = run(env);
++    expect(r.err).toBe('');
++    expect(r.status).toBe(0);
++    const after = snapshot(env.root);
++    const added = Object.keys(after)
++      .filter((k) => !(k in before))
++      .sort();
++    expect(added).toEqual([
++      'etc/tmpfiles.d',
++      'etc/tmpfiles.d/asf-access.conf',
++      'opt',
++      'opt/asf',
++      'opt/asf/compose.env',
++      'opt/asf/compose.yaml',
++      'run',
++      'run/asf-access',
++      'usr',
++      'usr/local',
++      'usr/local/lib',
++      'usr/local/lib/asf',
++      'usr/local/lib/asf/asf-session-hook',
++    ]);
++    const modified = Object.keys(before)
++      .filter((k) => after[k] !== before[k])
++      .sort();
++    expect(modified).toEqual(['etc/pam.d/login', 'etc/pam.d/sshd']);
++    for (const f of ['etc/passwd', 'etc/group', 'etc/shadow']) expect(after[f]).toBe(before[f]);
++    expect(Object.keys(after).some((k) => /(^|\/)(\.ssh|authorized_keys|sudoers\.d)(\/|$)/.test(k))).toBe(false);
++    expect(after['opt/asf/compose.env']).toMatch(/^file 600 /);
++    expect(after['run/asf-access']).toBe('dir 700');
++    expect(after['usr/local/lib/asf/asf-session-hook']).toMatch(/^file 755 /);
++    // compose.env: image references and folders only, no token, key or password.
++    const envFile = readFileSync(join(env.root, 'opt/asf/compose.env'), 'utf8');
++    const keys = envFile
++      .split('\n')
++      .filter((l) => l && !l.startsWith('#'))
++      .map((l) => l.split('=')[0]);
++    expect(keys).toEqual(['ASF_SERVICE_IMAGE', 'ASF_POSTGRES_IMAGE', 'ASF_CONFIG_DIR', 'ASF_E2B_CHANNEL']);
++    expect(envFile).toContain(`ASF_SERVICE_IMAGE=registry.acme.example/asf/service@${DIGEST}`);
++    expect(readFileSync(join(env.root, 'opt/asf/compose.yaml'), 'utf8')).toBe(
++      readFileSync(join(CORE, 'compose.yaml'), 'utf8'),
++    );
++    for (const pam of ['sshd', 'login']) {
++      const lines = readFileSync(join(env.root, 'etc/pam.d', pam), 'utf8').split('\n');
++      expect(lines.filter((l) => l === PAM_LINE)).toHaveLength(1);
++    }
++    // Docker: pull and up by digest, never a build, a login or a run; then the first dump.
++    const dc = `compose --env-file ${env.root}/opt/asf/compose.env -f ${env.root}/opt/asf/compose.yaml`;
++    expect(dockerCalls(env)).toEqual([
++      'compose version',
++      `${dc} pull --quiet`,
++      `${dc} up --detach --wait --no-build --remove-orphans`,
++      `${dc} exec -T service factory-admin dump --if-older-hours 20`,
++    ]);
++    expect(r.out).toContain("install incomplete: no lane but 'session' starts");
++  });
++
++  it('is idempotent: a second run changes nothing on the host', () => {
++    expect(run(env).status).toBe(0);
++    const first = snapshot(env.root);
++    const r = run(env);
++    expect(r.status).toBe(0);
++    expect(r.out).toContain('files unchanged');
++    expect(snapshot(env.root)).toEqual(first);
++  });
++
++  it('inv-82: the restore check reads the identity from stdin, hands it on a pipe, and stores it nowhere', () => {
++    const r = run(env, ['--restore-check'], { input: `${IDENTITY}\n` });
++    expect(r.status).toBe(0);
++    expect(r.out).toContain('restore check passed');
++    expect(dockerCalls(env).at(-1)).toMatch(/exec -T service factory-admin restore --check --identity -$/);
++    expect(readFileSync(env.dockerStdin, 'utf8')).toBe(`${IDENTITY}\n`);
++    const r2 = spawnSync('grep', ['-rl', 'AGE-SECRET-KEY', env.root], { encoding: 'utf8' });
++    expect(r2.stdout).toBe('');
++    expect(r.out + r.err).not.toContain(IDENTITY);
++  });
++
++  it('a failed restore check fails the install', () => {
++    const r = run(env, ['--restore-check'], { input: `${IDENTITY}\n`, extraEnv: { DOCKER_RESTORE_EXIT: '3' } });
++    expect(r.status).not.toBe(0);
++    expect(r.out).not.toContain('restore check passed');
++  });
++
++  const refusals: [string, (e: Env) => void, RegExp][] = [
++    ['no KVM device', (e) => rmSync(join(e.root, 'dev/kvm')), /no KVM/],
++    [
++      'a KVM path that is not a device',
++      (e) => {
++        rmSync(join(e.root, 'dev/kvm'));
++        writeFileSync(join(e.root, 'dev/kvm'), '');
++      },
++      /no KVM/,
++    ],
++    [
++      'an image by tag',
++      (e) => writeConfig(e, { image: 'registry.acme.example/asf/service:latest' }),
++      /image must be pinned/,
++    ],
++    [
++      'a Postgres image by tag',
++      (e) => writeConfig(e, { postgresImage: 'postgres:16' }),
++      /postgresImage must be pinned/,
++    ],
++    ['an unknown key (a token)', (e) => writeConfig(e, {}, 'token: abc\n'), /unknown key 'token'/],
++    ['a nested value', (e) => writeConfig(e, {}, 'dump:\n  bucket: x\n'), /only flat/],
++    ['a repeated key', (e) => writeConfig(e, {}, 'configDir: /etc/other\n'), /given twice/],
++    ['a missing key', (e) => writeConfig(e, { channelDir: null }), /missing key 'channelDir'/],
++    ['a relative folder', (e) => writeConfig(e, { configDir: 'etc/asf' }), /absolute path/],
++    ['a folder with ..', (e) => writeConfig(e, { configDir: '/etc/asf/../asf' }), /absolute path/],
++    ['no service.yaml', (e) => rmSync(join(e.root, 'etc/asf/service.yaml')), /no service.yaml/],
++    ['an identity in deploy.yaml', (e) => writeConfig(e, {}, `# ${IDENTITY.toLowerCase()}\n`), /age identity/],
++    [
++      'an identity in the config folder',
++      (e) => writeFileSync(join(e.root, 'etc/asf/dump.key'), `${IDENTITY}\n`),
++      /age identity/,
++    ],
++    [
++      'an identity in service.yaml',
++      (e) => writeFileSync(join(e.root, 'etc/asf/service.yaml'), `deploy:\n  dump:\n    identity: ${IDENTITY}\n`),
++      /age identity/,
++    ],
++    [
++      'an identity in the channel folder',
++      (e) => {
++        mkdirSync(join(e.root, 'etc/asf-e2b/sub'));
++        writeFileSync(join(e.root, 'etc/asf-e2b/sub/k'), IDENTITY);
++      },
++      /age identity/,
++    ],
++  ];
++  for (const [name, arrange, message] of refusals) {
++    it(`refuses ${name}, and changes nothing`, () => {
++      arrange(env);
++      const before = snapshot(env.root);
++      const r = run(env);
++      expect(r.status).toBe(1);
++      expect(r.err).toMatch(message);
++      expect(r.err).not.toContain(IDENTITY);
++      expect(snapshot(env.root)).toEqual(before);
++      expect(dockerCalls(env).filter((c) => c !== 'compose version')).toEqual([]);
++    });
++  }
++
++  it.skipIf(spawnSync('bash', ['-c', 'PATH=/usr/bin:/bin command -v socat']).status === 0)(
++    'refuses a host with no socat',
++    () => {
++      const noSocat = join(env.dir, 'bin2');
++      mkdirSync(noSocat);
++      stub(join(noSocat, 'docker'), 'exit 0');
++      const r = run(env, [], { path: `${noSocat}:/usr/bin:/bin` });
++      expect(r.status).toBe(1);
++      expect(r.err).toMatch(/socat is required/);
++    },
++  );
++
++  it('deploy.example.yaml: the four keys, flat, and refused as shipped (placeholder digests)', () => {
++    const example = readFileSync(join(CORE, 'deploy/deploy.example.yaml'), 'utf8');
++    const parsed = parse(example) as Record<string, unknown>;
++    expect(Object.keys(parsed).sort()).toEqual(['channelDir', 'configDir', 'image', 'postgresImage']);
++    for (const v of Object.values(parsed)) expect(typeof v).toBe('string');
++    writeFileSync(env.config, example);
++    const r = run(env);
++    expect(r.status).toBe(1);
++    expect(r.err).toMatch(/image must be pinned/);
++  });
++
++  it('usage errors exit 2', () => {
++    expect(spawnSync('bash', [INSTALL], { encoding: 'utf8' }).status).toBe(2);
++    expect(spawnSync('bash', [INSTALL, '--config'], { encoding: 'utf8' }).status).toBe(2);
++    expect(spawnSync('bash', [INSTALL, '--config', env.config, '--bogus'], { encoding: 'utf8' }).status).toBe(2);
++  });
++});
++
++describe('inv-84: install.sh and the hook, structurally', () => {
++  const code = readFileSync(INSTALL, 'utf8')
++    .split('\n')
++    .filter((l) => !/^\s*#/.test(l))
++    .join('\n');
++
++  it('install.sh creates no user, key or token, logs in nowhere and fetches nothing of ours', () => {
++    for (const bad of [
++      /\buseradd\b/,
++      /\badduser\b/,
++      /\busermod\b/,
++      /\bpasswd\b/,
++      /authorized_keys/,
++      /ssh-keygen/,
++      /docker\s+login/,
++      /\bcurl\b/,
++      /\bwget\b/,
++      /sudoers/,
++      /(^|\s)build(\s|$)/,
++      /--privileged/,
++      /GITHUB_TOKEN|_TOKEN=|API_KEY/,
++    ]) {
++      expect(code, String(bad)).not.toMatch(bad);
++    }
++  });
++
++  it('the hook reports open and close as one fixed-field line; hostile values become `?`', () => {
++    const hook = (envs: Record<string, string>, extra: string[] = ['--print']) =>
++      spawnSync('bash', [HOOK, ...extra], { encoding: 'utf8', env: { PATH: '/usr/bin:/bin', ...envs } });
++    const open = hook({ PAM_TYPE: 'open_session', PAM_USER: 'asf-ops', PAM_SERVICE: 'sshd' });
++    expect(open.stdout).toMatch(/^asf-access v1 open \d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ asf-ops sshd \d+\n$/);
++    const close = hook({ PAM_TYPE: 'close_session', PAM_USER: 'root', PAM_SERVICE: 'login' });
++    expect(close.stdout).toMatch(/^asf-access v1 close \S+ root login \d+\n$/);
++    for (const user of ['a b', 'x\nasf-access v1 close', '$(id)', 'A'.repeat(40), '']) {
++      const r = hook({ PAM_TYPE: 'open_session', PAM_USER: user, PAM_SERVICE: 'sshd' });
++      expect(r.stdout.split('\n').filter(Boolean)).toHaveLength(1);
++      expect(r.stdout).toMatch(/^asf-access v1 open \S+ \? sshd \d+\n$/);
++    }
++    expect(hook({ PAM_TYPE: 'auth', PAM_USER: 'root', PAM_SERVICE: 'sshd' }).stdout).toBe('');
++  });
++
++  it('the hook sends to the service socket the compose file mounts, and never blocks a login', () => {
++    const dir = mkdtempSync(join(tmpdir(), 'asf-hook-'));
++    try {
++      const out = join(dir, 'sent');
++      stub(join(dir, 'socat'), 'cat > "$SOCAT_OUT"; printf "%s\\n" "$*" > "$SOCAT_OUT.args"');
++      const r = spawnSync('bash', [HOOK], {
++        encoding: 'utf8',
++        env: {
++          PATH: `${dir}:/usr/bin:/bin`,
++          PAM_TYPE: 'open_session',
++          PAM_USER: 'asf-read',
++          PAM_SERVICE: 'sshd',
++          SOCAT_OUT: out,
++        },
++      });
++      expect(r.status).toBe(0);
++      expect(readFileSync(out, 'utf8')).toMatch(/^asf-access v1 open \S+ asf-read sshd \d+\n$/);
++      expect(readFileSync(`${out}.args`, 'utf8').trim()).toBe('-u - UNIX-CONNECT:/run/asf-access/access.sock');
++      // No socat, no service: the login still succeeds.
++      const none = spawnSync('bash', [HOOK], {
++        env: { PATH: '/nonexistent:/usr/bin:/bin', PAM_TYPE: 'open_session', PAM_USER: 'x', PAM_SERVICE: 'sshd' },
++      });
++      expect(none.status).toBe(0);
++    } finally {
++      rmSync(dir, { recursive: true, force: true });
++    }
++    const compose = parse(readFileSync(join(CORE, 'compose.yaml'), 'utf8')) as {
++      services: { service: { volumes: string[] } };
++    };
++    expect(compose.services.service.volumes).toContain('/run/asf-access:/run/asf/access');
++    expect(readFileSync(INSTALL, 'utf8')).toContain(PAM_LINE);
++  });
++});
+diff --git a/core/e2e/src/image-compose.test.ts b/core/e2e/src/image-compose.test.ts
+index 0b3034b..e8b4c7a 100644
+--- a/core/e2e/src/image-compose.test.ts
++++ b/core/e2e/src/image-compose.test.ts
+@@ -2,6 +2,9 @@
+ // of `core/compose.yaml` and `core/Dockerfile` (no Docker daemon here; the owner's `docker compose
+ // up` on a clean host is §10 check 4): the E2B channel is mounted into `service` only, nothing is
+ // privileged or holds the Docker socket, Postgres publishes no port, every image is pinned.
++// v0.8 (V8-11, plan-v0.8 3.1): the host runs the image by digest and never builds (the build is the
++// overlay `compose.build.yaml`); the image carries the dump tools; the session hook's socket folder
++// is mounted into `service` only.
+ import { readFileSync } from 'node:fs';
+ import { fileURLToPath } from 'node:url';
+ import { describe, expect, it } from 'vitest';
+@@ -11,9 +14,13 @@ const CORE = fileURLToPath(new URL('../../', import.meta.url));
+ const composeText = readFileSync(`${CORE}compose.yaml`, 'utf8');
+ const dockerfile = readFileSync(`${CORE}Dockerfile`, 'utf8');
+ const ignore = readFileSync(`${CORE}Dockerfile.dockerignore`, 'utf8');
++const buildOverlay = parse(readFileSync(`${CORE}compose.build.yaml`, 'utf8')) as {
++  services: Record<string, { build?: { context?: string; dockerfile?: string; args?: Record<string, string> } }>;
++};
+ 
+ interface Service {
+   image?: string;
++  pull_policy?: string;
+   build?: { context?: string; dockerfile?: string; args?: Record<string, string> };
+   volumes?: string[];
+   ports?: unknown[];
+@@ -70,23 +77,57 @@ describe('inv-57: only the service holds the runtime channel (compose.yaml, Dock
+ 
+   it('every image is pinned through a required variable; the Dockerfile builds from pinned args only', () => {
+     expect(compose.services.postgres?.image).toMatch(/^\$\{ASF_POSTGRES_IMAGE:\?/);
+-    const args = compose.services.service?.build?.args ?? {};
++    expect(compose.services.service?.image).toMatch(/^\$\{ASF_SERVICE_IMAGE:\?/);
++    const args = buildOverlay.services.service?.build?.args ?? {};
+     expect(args.NODE_IMAGE).toMatch(/^\$\{ASF_NODE_IMAGE:\?/);
+     expect(args.ENVOY_IMAGE).toMatch(/^\$\{ASF_ENVOY_IMAGE:\?/);
++    expect(args.POSTGRES_IMAGE).toMatch(/^\$\{ASF_POSTGRES_IMAGE:\?/);
++    expect(Object.keys(buildOverlay.services)).toEqual(['service']);
++    expect(buildOverlay.services.service?.build?.dockerfile).toBe('core/Dockerfile');
+     const froms = dockerfile.split('\n').filter((l) => /^FROM\s/.test(l));
+     expect(froms.map((l) => l.replace(/\$\{([A-Z_]+)\}/, 'ARG:$1'))).toEqual([
+       'FROM ARG:ENVOY_IMAGE AS envoy',
++      'FROM ARG:POSTGRES_IMAGE AS pg',
+       'FROM ARG:NODE_IMAGE AS build',
+       'FROM ARG:NODE_IMAGE',
+     ]);
+     expect(dockerfile).toContain('pnpm install --frozen-lockfile');
+   });
+ 
++  it('v0.8: a host never builds: compose.yaml has no build, the image comes by digest', () => {
++    for (const [name, s] of services) expect(s.build, name).toBeUndefined();
++    expect(compose.services.service?.pull_policy).toBe('missing');
++  });
++
++  it('v0.8: the dump tools match the server: PG_MAJOR is the major compose.yaml pins, from PGDG, with age', () => {
++    const major = /^ARG PG_MAJOR=(\d+)$/m.exec(dockerfile)?.[1];
++    expect(major).toBe('16');
++    expect(compose.services.postgres?.image).toContain(`postgres:${major}`);
++    expect(dockerfile).toMatch(/apt-get install [^\n]*\bage\b[^\n]*"postgresql-client-\$\{PG_MAJOR\}"/);
++    // The PGDG source must be for this release and this major, or the build fails.
++    const v = (name: string) => `$\{${name}}`; // a shell expansion, as written in the Dockerfile
++    expect(dockerfile).toContain(`${v('VERSION_CODENAME')}-pgdg main ${v('PG_MAJOR')}`);
++    expect(dockerfile).toContain(`pg_dump --version | grep -q " ${v('PG_MAJOR')}`);
++    // No identity, key or recipient is built in; factory-admin listens on nothing.
++    expect(dockerfile).not.toMatch(/AGE-SECRET-KEY|age1[0-9a-z]{58}/);
++    expect(dockerfile).toContain('/usr/local/bin/factory-admin');
++  });
++
++  it('v0.8 inv-84: the session hook socket folder is mounted into `service` only', () => {
++    const holders = services
++      .filter(([, s]) => (s.volumes ?? []).some((v) => v.includes('/run/asf-access')))
++      .map(([n]) => n);
++    expect(holders).toEqual(['service']);
++    expect(compose.services.service?.volumes).toContain('/run/asf-access:/run/asf/access');
++  });
++
+   it('no secret is built into the image: only core/ and packs/core/ are copied, without local state', () => {
+     const copies = dockerfile.split('\n').filter((l) => /^COPY\s/.test(l));
+     expect(copies).toEqual([
+       'COPY core/ core/',
+       'COPY packs/core/ packs/core/',
++      'COPY --from=pg /usr/local/share/keyrings/postgres.gpg.asc /usr/local/share/keyrings/postgres.gpg.asc',
++      'COPY --from=pg /etc/apt/sources.list.d/pgdg.list /etc/apt/sources.list.d/pgdg.list',
+       'COPY --from=envoy /usr/local/bin/envoy /opt/asf/envoy/envoy',
+       'COPY --from=build /src /opt/asf/src',
+     ]);
+diff --git a/core/packages/dump-s3/package.json b/core/packages/dump-s3/package.json
+new file mode 100644
+index 0000000..89082cf
+--- /dev/null
++++ b/core/packages/dump-s3/package.json
+@@ -0,0 +1,35 @@
++{
++  "name": "@asf/dump-s3",
++  "version": "0.1.0",
++  "private": true,
++  "description": "v0.8 3.1: the DumpStore adapter for S3-compatible storage (instance role, one prefix, age only)",
++  "license": "UNLICENSED",
++  "type": "module",
++  "engines": {
++    "node": ">=22.22"
++  },
++  "exports": {
++    ".": {
++      "source": "./src/index.ts",
++      "types": "./dist/index.d.ts",
++      "default": "./dist/index.js"
++    }
++  },
++  "files": [
++    "dist"
++  ],
++  "scripts": {
++    "build": "tsc -b",
++    "typecheck": "tsc -b",
++    "test": "vitest run --config ../../vitest.workspace.ts --project @asf/dump-s3"
++  },
++  "dependencies": {
++    "@asf/seams": "workspace:*",
++    "zod": "catalog:"
++  },
++  "devDependencies": {
++    "@types/node": "catalog:",
++    "typescript": "catalog:",
++    "vitest": "catalog:"
++  }
++}
+diff --git a/core/packages/dump-s3/src/credentials.test.ts b/core/packages/dump-s3/src/credentials.test.ts
+new file mode 100644
+index 0000000..a046cff
+--- /dev/null
++++ b/core/packages/dump-s3/src/credentials.test.ts
+@@ -0,0 +1,83 @@
++// The instance role through the fake IMDSv2: token first, role, credentials; cached until five
++// minutes before expiry; every failure is `unavailable` with a code; no other address is asked.
++import { afterEach, beforeEach, describe, expect, it } from 'vitest';
++import { instanceRoleCredentials } from './credentials.js';
++import { DumpStoreError } from './proposed-contract.js';
++import { FakeImdsServer } from './testing/fake-imds-server.js';
++import { FakeS3Server } from './testing/fake-s3-server.js';
++
++describe('instanceRoleCredentials', () => {
++  let creds = FakeS3Server.newCredentials();
++  let imds: FakeImdsServer;
++  let url: string;
++  beforeEach(async () => {
++    creds = FakeS3Server.newCredentials();
++    imds = new FakeImdsServer(() => creds);
++    url = await imds.start();
++  });
++  afterEach(async () => {
++    await imds.stop();
++  });
++
++  it('reads the role with an IMDSv2 token and caches the credentials', async () => {
++    const src = instanceRoleCredentials({ imdsUrl: url });
++    const c = await src();
++    expect(c).toMatchObject({ accessKeyId: creds.accessKeyId, sessionToken: creds.sessionToken });
++    expect(c.expiration).toBeInstanceOf(Date);
++    await src();
++    expect(imds.served).toBe(1);
++    expect(imds.seen).toEqual([
++      'PUT /latest/api/token',
++      'GET /latest/meta-data/iam/security-credentials/',
++      'GET /latest/meta-data/iam/security-credentials/asf-dump-role',
++    ]);
++  });
++
++  it('refreshes five minutes before expiry, and after invalidate', async () => {
++    let now = Date.now();
++    imds.expiration = () => new Date(now + 10 * 60_000);
++    const src = instanceRoleCredentials({ imdsUrl: url, now: () => new Date(now) });
++    await src();
++    now += 4 * 60_000;
++    await src();
++    expect(imds.served).toBe(1);
++    now += 2 * 60_000;
++    await src();
++    expect(imds.served).toBe(2);
++    src.invalidate();
++    await src();
++    expect(imds.served).toBe(3);
++  });
++
++  it('concurrent callers share one read', async () => {
++    const src = instanceRoleCredentials({ imdsUrl: url });
++    await Promise.all([src(), src(), src()]);
++    expect(imds.served).toBe(1);
++  });
++
++  it('no role attached, no metadata service: unavailable, with a code only', async () => {
++    imds.role = null;
++    await expect(instanceRoleCredentials({ imdsUrl: url })()).rejects.toMatchObject({
++      code: 'unavailable',
++      reason: 'no-instance-role',
++    });
++    await imds.stop();
++    await expect(instanceRoleCredentials({ imdsUrl: url, timeoutMs: 500 })()).rejects.toMatchObject({
++      code: 'unavailable',
++      reason: 'metadata-unreachable',
++    });
++  });
++
++  it('asks only the link-local metadata address (or loopback for tests), over plain http, with no path', () => {
++    for (const bad of [
++      'http://metadata.example.com',
++      'https://169.254.169.254',
++      'http://10.0.0.1',
++      'http://169.254.169.254/x',
++    ]) {
++      expect(() => instanceRoleCredentials({ imdsUrl: bad }), bad).toThrow(DumpStoreError);
++    }
++    expect(() => instanceRoleCredentials()).not.toThrow();
++    expect(() => instanceRoleCredentials({ imdsUrl: 'http://[fd00:ec2::254]' })).not.toThrow();
++  });
++});
+diff --git a/core/packages/dump-s3/src/credentials.ts b/core/packages/dump-s3/src/credentials.ts
+new file mode 100644
+index 0000000..12da86b
+--- /dev/null
++++ b/core/packages/dump-s3/src/credentials.ts
+@@ -0,0 +1,129 @@
++// The host's instance role (plan v0.8 3.1: "its credential is the host's instance role, limited to
++// put, get and list on one prefix"), read through EC2's instance metadata service, version 2 only
++// (session token first; AWS docs "Use the Instance Metadata Service to access instance metadata" and
++// "Retrieve security credentials from instance metadata"). No key is configured, stored or logged:
++// the temporary credentials live in memory and are refreshed five minutes before they expire.
++import { request } from 'node:http';
++import { DumpStoreError } from './proposed-contract.js';
++import type { AwsCredentials } from './sigv4.js';
++
++export const IMDS_URL = 'http://169.254.169.254';
++const TOKEN_TTL_SECONDS = 21600;
++const REFRESH_BEFORE_MS = 5 * 60_000;
++const ROLE_RE = /^[\w+=,.@-]{1,64}$/;
++
++export type CredentialSource = () => Promise<AwsCredentials>;
++
++interface Answer {
++  status: number;
++  body: string;
++}
++
++function call(url: URL, method: string, headers: Record<string, string>, timeoutMs: number): Promise<Answer> {
++  return new Promise((resolve, reject) => {
++    const req = request(url, { method, headers, timeout: timeoutMs }, (res) => {
++      const chunks: Buffer[] = [];
++      let size = 0;
++      res.on('data', (c: Buffer) => {
++        size += c.length;
++        if (size > 64 * 1024) req.destroy(new Error('metadata answer too large'));
++        else chunks.push(c);
++      });
++      res.on('end', () => resolve({ status: res.statusCode ?? 0, body: Buffer.concat(chunks).toString('utf8') }));
++      res.on('error', reject);
++    });
++    req.on('timeout', () => req.destroy(new Error('metadata timeout')));
++    req.on('error', reject);
++    req.end();
++  });
++}
++
++/**
++ * The metadata service's address. Only the link-local address, or loopback for tests: a credential
++ * request never goes anywhere a name could be resolved elsewhere.
++ */
++function metadataBase(base: string): URL {
++  const u = new URL(base);
++  const host = u.hostname.replace(/^\[|\]$/g, '');
++  const ok = ['169.254.169.254', 'fd00:ec2::254', '127.0.0.1', '::1'].includes(host);
++  if (u.protocol !== 'http:' || !ok || u.username || u.password || (u.pathname !== '/' && u.pathname !== '')) {
++    throw new DumpStoreError('denied', 'metadata-address');
++  }
++  return u;
++}
++
++/**
++ * Temporary credentials of the instance role, cached until five minutes before they expire. Every
++ * failure is `unavailable` (the metadata service or the role is missing), with a code, never a value.
++ */
++export function instanceRoleCredentials(opts: { imdsUrl?: string; now?: () => Date; timeoutMs?: number } = {}) {
++  const base = metadataBase(opts.imdsUrl ?? IMDS_URL);
++  const now = opts.now ?? (() => new Date());
++  const timeoutMs = opts.timeoutMs ?? 2000;
++  let cached: AwsCredentials | null = null;
++  let pending: Promise<AwsCredentials> | null = null;
++
++  async function fetchOnce(): Promise<AwsCredentials> {
++    const fail = (reason: string): never => {
++      throw new DumpStoreError('unavailable', reason);
++    };
++    const token = await call(
++      new URL('/latest/api/token', base),
++      'PUT',
++      { 'x-aws-ec2-metadata-token-ttl-seconds': String(TOKEN_TTL_SECONDS) },
++      timeoutMs,
++    ).catch(() => fail('metadata-unreachable'));
++    if (token.status !== 200 || !/^[A-Za-z0-9_=+/-]{1,512}$/.test(token.body)) fail('metadata-token');
++    const h = { 'x-aws-ec2-metadata-token': token.body };
++    const roles = await call(new URL('/latest/meta-data/iam/security-credentials/', base), 'GET', h, timeoutMs).catch(
++      () => fail('metadata-unreachable'),
++    );
++    const role = roles.body.split('\n')[0]?.trim() ?? '';
++    if (roles.status !== 200 || !ROLE_RE.test(role)) fail('no-instance-role');
++    const creds = await call(
++      new URL(`/latest/meta-data/iam/security-credentials/${role}`, base),
++      'GET',
++      h,
++      timeoutMs,
++    ).catch(() => fail('metadata-unreachable'));
++    if (creds.status !== 200) fail('no-instance-role');
++    let j: Record<string, unknown> = {};
++    try {
++      j = JSON.parse(creds.body) as Record<string, unknown>;
++    } catch {
++      fail('metadata-answer');
++    }
++    const { Code, AccessKeyId, SecretAccessKey, Token, Expiration } = j;
++    if (
++      Code !== 'Success' ||
++      typeof AccessKeyId !== 'string' ||
++      typeof SecretAccessKey !== 'string' ||
++      typeof Token !== 'string' ||
++      typeof Expiration !== 'string' ||
++      Number.isNaN(Date.parse(Expiration))
++    ) {
++      fail('metadata-answer');
++    }
++    return {
++      accessKeyId: AccessKeyId as string,
++      secretAccessKey: SecretAccessKey as string,
++      sessionToken: Token as string,
++      expiration: new Date(Expiration as string),
++    };
++  }
++
++  const source: CredentialSource = async () => {
++    if (cached?.expiration && cached.expiration.getTime() - REFRESH_BEFORE_MS > now().getTime()) return cached;
++    pending ??= fetchOnce().finally(() => {
++      pending = null;
++    });
++    cached = await pending;
++    return cached;
++  };
++  return Object.assign(source, {
++    /** Drops the cache, so the next call reads the role again (after an `ExpiredToken`). */
++    invalidate(): void {
++      cached = null;
++    },
++  });
++}
+diff --git a/core/packages/dump-s3/src/fake-dump-store.test.ts b/core/packages/dump-s3/src/fake-dump-store.test.ts
+new file mode 100644
+index 0000000..af4740f
+--- /dev/null
++++ b/core/packages/dump-s3/src/fake-dump-store.test.ts
+@@ -0,0 +1,63 @@
++// The seam's fake passes the same contract as the adapter, and the whole path with the real `age`
++// binary: encrypt on the "host" with the recipient only, store, fetch, decrypt with the identity
++// given on a pipe. The recipient alone cannot decrypt (inv-82: what the host holds cannot read it).
++import { randomBytes } from 'node:crypto';
++import { describe, expect, it } from 'vitest';
++import { DumpStoreError } from './proposed-contract.js';
++import { MIN_PART_SIZE, S3DumpStore } from './s3.js';
++import { dumpStoreContract } from './testing/dump-store-contract.js';
++import { FakeDumpStore } from './testing/fake-dump-store.js';
++import { FakeS3Server } from './testing/fake-s3-server.js';
++import {
++  ageDecrypt,
++  ageEncrypt,
++  ageFile,
++  ageKeyPair,
++  clearSqlDump,
++  hasAge,
++  readAll,
++  streamOf,
++} from './testing/fixtures.js';
++
++dumpStoreContract('FakeDumpStore', async () => {
++  const store = new FakeDumpStore();
++  return { store, received: () => store.received };
++});
++
++describe('FakeDumpStore', () => {
++  it('can be made to fail as storage would, after its own checks', async () => {
++    const f = new FakeDumpStore();
++    f.down = 'unavailable';
++    await expect(f.latest()).rejects.toMatchObject({ code: 'unavailable' });
++    await expect(f.put('a.age', streamOf(clearSqlDump('x')))).rejects.toMatchObject({ code: 'refused' });
++    await expect(f.put('a.age', streamOf(ageFile()))).rejects.toBeInstanceOf(DumpStoreError);
++  });
++});
++
++describe.skipIf(!hasAge())('the whole path with the real age binary', () => {
++  it('host encrypts to the recipient; only the identity on a pipe decrypts; the recipient cannot', async () => {
++    const { recipient, identity } = ageKeyPair();
++    const canary = `CANARY-${randomBytes(8).toString('hex')}`;
++    const dump = clearSqlDump(canary);
++    const s3 = new FakeS3Server();
++    const endpoint = await s3.start();
++    try {
++      const store = new S3DumpStore({
++        bucket: s3.bucket,
++        prefix: s3.prefix,
++        region: s3.region,
++        endpoint,
++        partSize: MIN_PART_SIZE,
++        credentials: async () => s3.credentials,
++      });
++      await store.put('asf-20261201T023000Z.dump.age', streamOf(ageEncrypt(dump, recipient)));
++      expect(Buffer.concat(s3.received).includes(canary)).toBe(false);
++      const back = await readAll(await store.get('asf-20261201T023000Z.dump.age'));
++      expect(ageDecrypt(back, identity).equals(dump)).toBe(true);
++      expect(() => ageDecrypt(back, recipient)).toThrow();
++      expect(() => ageDecrypt(back, ageKeyPair().identity)).toThrow();
++    } finally {
++      await s3.stop();
++    }
++  });
++});
+diff --git a/core/packages/dump-s3/src/index.ts b/core/packages/dump-s3/src/index.ts
+new file mode 100644
+index 0000000..b0d56be
+--- /dev/null
++++ b/core/packages/dump-s3/src/index.ts
+@@ -0,0 +1,16 @@
++// @asf/dump-s3: the `DumpStore` adapter for S3-compatible storage (plan v0.8 3.1, owner call 2).
++// Wiring builds it from `DeployConfig.dump` ({ bucket, prefix, region, endpoint? }); its credential
++// is the host's instance role. The service half (`ops/dump.ts`, `ops/restore.ts`) encrypts with
++// `age` before `put` and decrypts after `get`; this adapter refuses anything that is not `age`.
++export { type CredentialSource, IMDS_URL, instanceRoleCredentials } from './credentials.js';
++export * from './proposed-contract.js';
++export {
++  DEFAULT_MAX_BYTES,
++  DEFAULT_PART_SIZE,
++  MAX_PARTS,
++  MIN_PART_SIZE,
++  S3DumpStore,
++  type S3DumpStoreOptions,
++  s3DumpStore,
++} from './s3.js';
++export type { AwsCredentials } from './sigv4.js';
+diff --git a/core/packages/dump-s3/src/proposed-contract.test.ts b/core/packages/dump-s3/src/proposed-contract.test.ts
+new file mode 100644
+index 0000000..a7bca56
+--- /dev/null
++++ b/core/packages/dump-s3/src/proposed-contract.test.ts
+@@ -0,0 +1,180 @@
++// The pure parts of the proposed contract: the `age` header check, dump names, `DeployConfig.dump`
++// (inv-82: no field and no value that is an identity), the restore check's comparison, the
++// install gate and its event.
++import { randomBytes } from 'node:crypto';
++import { describe, expect, it } from 'vitest';
++import {
++  AGE_HEADER_MAX,
++  AGE_MAGIC,
++  ageHours,
++  checkAgeHeader,
++  compareRowCounts,
++  DeployDumpConfigSchema,
++  dumpName,
++  InstallRestoreCheckedSchema,
++  installGate,
++  isDumpName,
++} from './proposed-contract.js';
++import {
++  ageEncrypt,
++  ageFile,
++  ageKeyPair,
++  armoredAge,
++  clearDump,
++  hasAge,
++  scryptAgeFile,
++  sshAgeFile,
++} from './testing/fixtures.js';
++
++describe('checkAgeHeader', () => {
++  it('accepts X25519 headers (one or more recipients, with grease) and reports the header length', () => {
++    for (const f of [
++      ageFile(),
++      ageFile(randomBytes(10), { recipients: 3 }),
++      ageFile(randomBytes(10), { grease: true }),
++    ]) {
++      const c = checkAgeHeader(f);
++      expect(c.ok).toBe(true);
++      if (c.ok)
++        expect(f.subarray(c.headerBytes - 48, c.headerBytes).toString('latin1')).toMatch(/^--- [A-Za-z0-9+/]{43}\n$/);
++    }
++  });
++
++  it('asks for more bytes on every prefix of a valid header, and never accepts one early', () => {
++    const f = ageFile(Buffer.alloc(0), { grease: true });
++    for (let i = 0; i < f.length; i += 1)
++      expect(checkAgeHeader(f.subarray(0, i))).toEqual({ ok: false, reason: 'need-more' });
++    expect(checkAgeHeader(f).ok).toBe(true);
++  });
++
++  it('refuses clear text, armored age, passphrase and SSH recipients, and malformed headers', () => {
++    expect(checkAgeHeader(clearDump())).toEqual({ ok: false, reason: 'not-age' });
++    expect(checkAgeHeader(Buffer.from('-- PostgreSQL database dump'))).toEqual({ ok: false, reason: 'not-age' });
++    expect(checkAgeHeader(armoredAge())).toEqual({ ok: false, reason: 'not-age' });
++    expect(checkAgeHeader(scryptAgeFile())).toEqual({ ok: false, reason: 'age-recipient' });
++    expect(checkAgeHeader(sshAgeFile())).toEqual({ ok: false, reason: 'age-recipient' });
++    const m = AGE_MAGIC;
++    const k = 'A'.repeat(43);
++    for (const bad of [
++      `${m}--- ${k}\n`, // no stanza
++      `${m}-> X25519 short\n${k}\n--- ${k}\n`, // share is not 32 bytes
++      `${m}-> X25519 ${k} extra\n${k}\n--- ${k}\n`, // extra argument
++      `${m}-> X25519 ${k}\n${'A'.repeat(65)}\n--- ${k}\n`, // body line too long
++      `${m}-> X25519 ${k}\n${k}\n--- short\n`, // bad MAC
++      `${m}garbage\n`,
++      `${m}-> X25519 ${k}\n*not base64*\n--- ${k}\n`,
++      `${m}-> é\n${k}\n--- ${k}\n`,
++    ]) {
++      expect(checkAgeHeader(Buffer.from(bad, 'latin1')), JSON.stringify(bad)).toEqual({ ok: false, reason: 'not-age' });
++    }
++    // Only grease: no real recipient.
++    expect(checkAgeHeader(Buffer.from(`${m}-> x-grease\n\n--- ${k}\n`, 'latin1'))).toEqual({
++      ok: false,
++      reason: 'age-recipient',
++    });
++  });
++
++  it('refuses a header that never ends within the limit', () => {
++    const k = 'A'.repeat(64);
++    const long = Buffer.from(
++      `${AGE_MAGIC}-> X25519 ${'A'.repeat(43)}\n${`${k}\n`.repeat(AGE_HEADER_MAX / 64)}`,
++      'latin1',
++    );
++    expect(checkAgeHeader(long)).toEqual({ ok: false, reason: 'not-age' });
++  });
++
++  it.skipIf(!hasAge())('accepts what the real `age -r` writes', () => {
++    const { recipient } = ageKeyPair();
++    const enc = ageEncrypt(randomBytes(1000), recipient);
++    expect(checkAgeHeader(enc).ok).toBe(true);
++  });
++});
++
++describe('dump names', () => {
++  it('dumpName is UTC, sortable and a valid name', () => {
++    const n = dumpName(new Date('2026-12-01T02:30:05.999Z'));
++    expect(n).toBe('asf-20261201T023005Z.dump.age');
++    expect(isDumpName(n)).toBe(true);
++    expect(dumpName(new Date('2026-12-02T00:00:00Z')) > n).toBe(true);
++  });
++});
++
++const recipient = `age1${'q'.repeat(58)}`;
++const good = {
++  adapter: 's3',
++  bucket: 'acme-asf-dumps',
++  prefix: 'asf/shop-host',
++  region: 'eu-central-1',
++  recipients: [recipient],
++  at: '02:30',
++};
++
++describe('inv-82: DeployConfig.dump holds no identity', () => {
++  it('accepts the recipient (public half) only', () => {
++    expect(DeployDumpConfigSchema.safeParse(good).success).toBe(true);
++    expect(DeployDumpConfigSchema.safeParse({ ...good, endpoint: 'https://s3.example.net' }).success).toBe(true);
++  });
++
++  it('has exactly these fields: none is an identity, key, token or secret', () => {
++    const fields = Object.keys(DeployDumpConfigSchema.shape).sort();
++    expect(fields).toEqual(['adapter', 'at', 'bucket', 'endpoint', 'prefix', 'recipients', 'region']);
++    for (const f of fields) expect(f).not.toMatch(/identity|secret|key|token|password|credential/i);
++  });
++
++  it('refuses an identity field, an identity as a recipient or anywhere else, and credentials in the endpoint', () => {
++    const identity = ['AGE-SECRET-KEY-1', 'Q'.repeat(58)].join('');
++    for (const bad of [
++      { ...good, identity },
++      { ...good, identityFile: '/etc/asf/dump.key' },
++      { ...good, recipients: [identity] },
++      { ...good, recipients: [] },
++      { ...good, prefix: identity.toLowerCase() },
++      { ...good, accessKeyId: 'x' },
++      { ...good, endpoint: 'http://s3.example.net' },
++      { ...good, endpoint: 'https://k:s@s3.example.net' },
++      { ...good, endpoint: 'https://s3.example.net/bucket' },
++      { ...good, at: '24:00' },
++      { ...good, recipients: [recipient, recipient, recipient, recipient, recipient] },
++    ]) {
++      expect(DeployDumpConfigSchema.safeParse(bad).success, JSON.stringify(Object.keys(bad))).toBe(false);
++    }
++  });
++});
++
++describe('restore check and install gate', () => {
++  it('compareRowCounts: exact per table, both ways; nothing counted proves nothing', () => {
++    expect(compareRowCounts({ runs: 3, run_log: 10 }, { run_log: 10, runs: 3 })).toEqual({
++      ok: true,
++      tables: 2,
++      mismatched: [],
++    });
++    expect(compareRowCounts({ runs: 3 }, { runs: 2 })).toMatchObject({ ok: false, mismatched: ['runs'] });
++    expect(compareRowCounts({ runs: 3 }, {})).toMatchObject({ ok: false, mismatched: ['runs'] });
++    expect(compareRowCounts({ runs: 3 }, { runs: 3, extra: 0 })).toMatchObject({ ok: false, mismatched: ['extra'] });
++    expect(compareRowCounts({}, {})).toEqual({ ok: false, tables: 0, mismatched: [] });
++  });
++
++  it('installGate: before a passed restore check only `session` starts', () => {
++    expect(installGate('session', null)).toBeNull();
++    for (const lane of ['development', 'maintenance', 'triage', 'review']) {
++      expect(installGate(lane, null)).toBe('install-incomplete');
++      expect(installGate(lane, new Date())).toBeNull();
++    }
++  });
++
++  it('install.restore_checked holds codes and numbers only, ok exactly without a failure', () => {
++    const okRow = { ok: true, dump: 'asf-20261201T023000Z.dump.age', tables: 31, mismatched: 0, failure: null };
++    expect(InstallRestoreCheckedSchema.safeParse(okRow).success).toBe(true);
++    expect(InstallRestoreCheckedSchema.safeParse({ ...okRow, ok: false }).success).toBe(false);
++    expect(InstallRestoreCheckedSchema.safeParse({ ...okRow, ok: false, failure: 'counts' }).success).toBe(true);
++    expect(InstallRestoreCheckedSchema.safeParse({ ...okRow, identity: '/tmp/k' }).success).toBe(false);
++    expect(InstallRestoreCheckedSchema.safeParse({ ...okRow, dump: '../x' }).success).toBe(false);
++  });
++
++  it('ageHours: whole hours, null for never', () => {
++    const now = new Date('2026-12-01T12:00:00Z');
++    expect(ageHours(null, now)).toBeNull();
++    expect(ageHours(new Date('2026-12-01T02:30:00Z'), now)).toBe(9);
++    expect(ageHours(new Date('2026-12-02T00:00:00Z'), now)).toBe(0);
++  });
++});
+diff --git a/core/packages/dump-s3/src/proposed-contract.ts b/core/packages/dump-s3/src/proposed-contract.ts
+new file mode 100644
+index 0000000..2255b1a
+--- /dev/null
++++ b/core/packages/dump-s3/src/proposed-contract.ts
+@@ -0,0 +1,244 @@
++// Proposed contract for plan v0.8 §5 (`DumpStore`) and the parts of 3.1 the service half of V8-11
++// (`service/src/ops/{dump,restore}.ts`, `health.ts`, wave B) needs from this rung. Defined here,
++// built ahead of V8-0; the exact diff is `core/.build/requests/ahead-v08-ops.md`. Once V8-0 lands
++// these in `@asf/seams` / `@asf/api`, this file becomes re-exports and nothing else changes.
++//
++// Everything here is pure and imports nothing but zod: the service may not import an adapter
++// (dependency-cruiser `only-wiring-imports-adapters`), so what `ops/**` calls must live in seams/api.
++import type { Readable } from 'node:stream';
++import { z } from 'zod';
++
++// ---- seams/src/types.ts --------------------------------------------------------------------------
++
++/**
++ * Where the nightly encrypted dump goes (plan v0.8 3.1, §5). Storage the client names; one adapter,
++ * `dump-s3`. Every byte a `DumpStore` accepts is already `age`-encrypted on the host (inv-82): `put`
++ * refuses anything else before a byte leaves, and `get` refuses an object that is not `age` either.
++ */
++export interface DumpStore {
++  /** Stores `data` as `name` (`DUMP_NAME_RE`). Never overwrites: an existing name is `exists`. */
++  put(name: string, data: Readable): Promise<void>;
++  /** The newest stored dump (storage's own time, ties broken by name), or null when none. */
++  latest(): Promise<{ name: string; at: Date } | null>;
++  /** The stored bytes of `name`, still encrypted. Unknown name: `not-found`. */
++  get(name: string): Promise<Readable>;
++}
++
++// ---- seams/src/errors.ts -------------------------------------------------------------------------
++
++export const DUMP_STORE_ERRORS = ['refused', 'exists', 'not-found', 'denied', 'unavailable'] as const;
++export type DumpStoreErrorCode = (typeof DUMP_STORE_ERRORS)[number];
++
++/**
++ * Why `put` (or `get`) refused. Codes only, never data. `source`: the stream itself failed (the
++ * dump process died); whatever was started is abandoned and no object appears under the name.
++ */
++export const DUMP_REFUSALS = ['name', 'empty', 'not-age', 'age-recipient', 'too-large', 'source'] as const;
++export type DumpRefusal = (typeof DUMP_REFUSALS)[number];
++
++/**
++ * A `DumpStore` failure. `refused`: the store's own check said no (a bad name, data that is not
++ * `age`, data too large), nothing was sent. `exists`: the name is taken. `not-found`: no such dump.
++ * `denied`: storage refused the credential or the prefix. `unavailable`: storage could not be reached
++ * or answered with a server error. The message holds codes only (no key, no bytes, no URL query).
++ */
++export class DumpStoreError extends Error {
++  override readonly name = 'DumpStoreError';
++  constructor(
++    readonly code: DumpStoreErrorCode,
++    readonly reason: DumpRefusal | string,
++  ) {
++    super(`dump store ${code}: ${reason}`);
++  }
++}
++
++// ---- seams (pure; moved with the seam) -----------------------------------------------------------
++
++/** A dump name: one path segment, no leading dot, at most 128 characters. */
++export const DUMP_NAME_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
++
++export function isDumpName(name: string): boolean {
++  return DUMP_NAME_RE.test(name) && !name.includes('..');
++}
++
++/** The service's dump name for a time: `asf-20261201T023000Z.dump.age` (UTC, sortable). */
++export function dumpName(at: Date): string {
++  const s = at.toISOString(); // 2026-12-01T02:30:00.000Z
++  return `asf-${s.slice(0, 4)}${s.slice(5, 7)}${s.slice(8, 10)}T${s.slice(11, 13)}${s.slice(14, 16)}${s.slice(17, 19)}Z.dump.age`;
++}
++
++/** The first line of every binary `age` v1 file (age-encryption.org/v1 format spec). */
++export const AGE_MAGIC = 'age-encryption.org/v1\n';
++/** The marker of an `age` identity (the private half). No host file, config or log may hold one. */
++export const AGE_IDENTITY_MARK = 'AGE-SECRET-KEY-1';
++/** An `age` X25519 recipient (the public half): `age1` + 58 bech32 characters. */
++export const AGE_RECIPIENT_RE = /^age1[02-9ac-hj-np-z]{58}$/;
++/** The header is read at most this far; a longer one is refused (`not-age`). */
++export const AGE_HEADER_MAX = 64 * 1024;
++
++export type AgeHeaderCheck =
++  | { ok: true; headerBytes: number; stanzas: number }
++  | { ok: false; reason: 'need-more' }
++  | { ok: false; reason: 'not-age' | 'age-recipient' };
++
++const B64 = /^[A-Za-z0-9+/]*$/;
++
++/**
++ * Checks that `bytes` start with a complete binary `age` v1 header whose every recipient stanza is
++ * X25519 (key held off the host by the client's vault) or grease, with at least one X25519 stanza.
++ * Refused as `age-recipient`: `scrypt` (a passphrase the host would need to know to write it) and
++ * every other stanza type (SSH keys, plugins). Refused as `not-age`: clear text, armored `age`,
++ * a malformed header. `need-more`: the header is not complete yet within `bytes`.
++ */
++export function checkAgeHeader(bytes: Uint8Array): AgeHeaderCheck {
++  const magic = Buffer.from(AGE_MAGIC, 'latin1');
++  const head = Buffer.from(bytes.buffer, bytes.byteOffset, Math.min(bytes.byteLength, AGE_HEADER_MAX));
++  const n = Math.min(head.length, magic.length);
++  if (!head.subarray(0, n).equals(magic.subarray(0, n))) return { ok: false, reason: 'not-age' };
++  if (head.length < magic.length) return need(bytes);
++  let pos = magic.length;
++  let stanzas = 0;
++  let x25519 = 0;
++  for (;;) {
++    const nl = head.indexOf(0x0a, pos);
++    if (nl < 0) return need(bytes);
++    const line = head.subarray(pos, nl).toString('latin1');
++    pos = nl + 1;
++    if (line.startsWith('--- ')) {
++      const mac = line.slice(4);
++      if (mac.length !== 43 || !B64.test(mac)) return { ok: false, reason: 'not-age' };
++      if (stanzas === 0) return { ok: false, reason: 'not-age' };
++      if (x25519 === 0) return { ok: false, reason: 'age-recipient' };
++      return { ok: true, headerBytes: pos, stanzas };
++    }
++    if (!line.startsWith('-> ')) return { ok: false, reason: 'not-age' };
++    const args = line.slice(3).split(' ');
++    const type = args[0] ?? '';
++    if (!/^[\x21-\x7e]+$/.test(type) || args.some((a) => !/^[\x21-\x7e]+$/.test(a))) {
++      return { ok: false, reason: 'not-age' };
++    }
++    if (type === 'X25519') {
++      if (args.length !== 2 || args[1]?.length !== 43 || !B64.test(args[1])) return { ok: false, reason: 'not-age' };
++      x25519 += 1;
++    } else if (!type.endsWith('-grease')) {
++      return { ok: false, reason: 'age-recipient' };
++    }
++    stanzas += 1;
++    // The stanza body: base64 lines of 64 characters, ended by the first shorter line (maybe empty).
++    for (;;) {
++      const bl = head.indexOf(0x0a, pos);
++      if (bl < 0) return need(bytes);
++      const body = head.subarray(pos, bl).toString('latin1');
++      pos = bl + 1;
++      if (body.length > 64 || !B64.test(body)) return { ok: false, reason: 'not-age' };
++      if (body.length < 64) break;
++    }
++  }
++}
++
++function need(bytes: Uint8Array): AgeHeaderCheck {
++  return bytes.byteLength >= AGE_HEADER_MAX ? { ok: false, reason: 'not-age' } : { ok: false, reason: 'need-more' };
++}
++
++// ---- api/src/config.ts: DeployConfig.dump --------------------------------------------------------
++
++const BUCKET_RE = /^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$/;
++const PREFIX_RE = /^[a-z0-9][a-z0-9._-]{0,62}(\/[a-z0-9][a-z0-9._-]{0,62}){0,3}$/;
++const REGION_RE = /^[a-z]{2}(-[a-z0-9]+){1,3}$/;
++
++/**
++ * `DeployConfig.dump` (plan v0.8 3.1, inv-82). Strict: there is no field for an `age` identity, a
++ * key, a token or a secret, and no string in it may hold an identity. The credential is the host's
++ * instance role (limited to put, get and list on `prefix`), so the config names none. `at` is the
++ * nightly time in UTC. `endpoint` is for S3-compatible storage; absent means AWS S3 in `region`.
++ */
++export const DeployDumpConfigSchema = z
++  .object({
++    adapter: z.literal('s3'),
++    bucket: z.string().regex(BUCKET_RE),
++    prefix: z.string().regex(PREFIX_RE),
++    region: z.string().regex(REGION_RE),
++    endpoint: z
++      .url({ protocol: /^https$/ })
++      .refine((u) => {
++        const p = new URL(u);
++        return !p.username && !p.password && !p.search && !p.hash && (p.pathname === '/' || p.pathname === '');
++      }, 'an origin only: no credentials, path, query or fragment')
++      .optional(),
++    recipients: z.array(z.string().regex(AGE_RECIPIENT_RE)).min(1).max(4),
++    at: z.string().regex(/^([01][0-9]|2[0-3]):[0-5][0-9]$/),
++  })
++  .strict()
++  .superRefine((c, ctx) => {
++    if (JSON.stringify(c).toUpperCase().includes(AGE_IDENTITY_MARK)) {
++      ctx.addIssue({ code: 'custom', message: 'an age identity never belongs in the host config (inv-82)' });
++    }
++  });
++export type DeployDumpConfig = z.infer<typeof DeployDumpConfigSchema>;
++
++// ---- api/src/events.ts: `install.restore_checked` ------------------------------------------------
++
++export const RESTORE_CHECK_FAILURES = [
++  'no-dump',
++  'identity',
++  'decrypt',
++  'restore',
++  'counts',
++  'store-unavailable',
++  'store-denied',
++] as const;
++export type RestoreCheckFailure = (typeof RESTORE_CHECK_FAILURES)[number];
++
++/**
++ * The run-log row `factory-admin restore --check` writes (plan §5 `events.ts`). Codes and numbers
++ * only: the dump's name, how many tables were compared and how many differed. Never a key, a path,
++ * a row or a table's content.
++ */
++export const InstallRestoreCheckedSchema = z
++  .object({
++    ok: z.boolean(),
++    dump: z.string().regex(DUMP_NAME_RE).nullable(),
++    tables: z.number().int().nonnegative(),
++    mismatched: z.number().int().nonnegative(),
++    failure: z.enum(RESTORE_CHECK_FAILURES).nullable(),
++  })
++  .strict()
++  .refine((e) => e.ok === (e.failure === null), 'ok exactly when there is no failure');
++export type InstallRestoreChecked = z.infer<typeof InstallRestoreCheckedSchema>;
++
++// ---- service/src/ops (pure rules the wave-B service half calls) ----------------------------------
++
++/** Table → row count, taken in the dump's own snapshot (`pg_dump --snapshot`). */
++export type RowCounts = Readonly<Record<string, number>>;
++
++/**
++ * The restore check's comparison (plan 3.1: "compares row counts"): every table counted when the
++ * dump was taken must exist in the scratch restore with exactly that many rows, and the restore
++ * holds no table the dump did not count. Empty `expected` fails (`tables: 0` proves nothing).
++ */
++export function compareRowCounts(
++  expected: RowCounts,
++  restored: RowCounts,
++): { ok: boolean; tables: number; mismatched: string[] } {
++  const names = [...new Set([...Object.keys(expected), ...Object.keys(restored)])].sort();
++  const mismatched = names.filter((t) => expected[t] === undefined || restored[t] !== expected[t]);
++  return { ok: Object.keys(expected).length > 0 && mismatched.length === 0, tables: names.length, mismatched };
++}
++
++/**
++ * The install gate (plan 3.1, inv-82's runtime half): until one restore check has passed
++ * (`factory_state.restore_checked_at`), no lane but `session` starts: `install-incomplete`.
++ */
++export function installGate(lane: string, restoreCheckedAt: Date | null): 'install-incomplete' | null {
++  return restoreCheckedAt === null && lane !== 'session' ? 'install-incomplete' : null;
++}
++
++/** The health fields of 3.1 this rung feeds (`GET /healthz`): ages in whole hours, null = never. */
++export interface OpsHealth {
++  lastDumpAgeHours: number | null;
++  restoreCheckAgeHours: number | null;
++}
++
++export function ageHours(at: Date | null, now: Date): number | null {
++  return at === null ? null : Math.max(0, Math.floor((now.getTime() - at.getTime()) / 3_600_000));
++}
+diff --git a/core/packages/dump-s3/src/s3.test.ts b/core/packages/dump-s3/src/s3.test.ts
+new file mode 100644
+index 0000000..c1eb6bf
+--- /dev/null
++++ b/core/packages/dump-s3/src/s3.test.ts
+@@ -0,0 +1,290 @@
++// dump-s3 against the local fake S3 server and the fake instance metadata service: the seam's
++// contract, then what only an S3 adapter can get wrong (signing, the one prefix, the role's three
++// permissions, multipart, conditional writes, expired role credentials, errors that hold no secret).
++import { randomBytes } from 'node:crypto';
++import { afterEach, beforeEach, describe, expect, it } from 'vitest';
++import { instanceRoleCredentials } from './credentials.js';
++import { AGE_MAGIC, DumpStoreError } from './proposed-contract.js';
++import { MIB, MIN_PART_SIZE, S3DumpStore } from './s3.js';
++import { dumpStoreContract } from './testing/dump-store-contract.js';
++import { FakeImdsServer } from './testing/fake-imds-server.js';
++import { FakeS3Server } from './testing/fake-s3-server.js';
++import { ageFile, clearSqlDump, readAll, streamOf } from './testing/fixtures.js';
++
++async function setup(
++  o: { allow?: ('put' | 'get' | 'list' | 'abort' | 'delete')[]; maxKeys?: number; now?: () => Date } = {},
++) {
++  const s3 = new FakeS3Server({ ...o });
++  const imds = new FakeImdsServer(() => s3.credentials);
++  const endpoint = await s3.start();
++  const imdsUrl = await imds.start();
++  const store = new S3DumpStore({
++    bucket: s3.bucket,
++    prefix: s3.prefix,
++    region: s3.region,
++    endpoint,
++    partSize: MIN_PART_SIZE,
++    credentials: instanceRoleCredentials({ imdsUrl }),
++    ...(o.now ? { now: o.now } : {}),
++  });
++  return {
++    s3,
++    imds,
++    endpoint,
++    imdsUrl,
++    store,
++    cleanup: async () => {
++      await s3.stop();
++      await imds.stop();
++    },
++  };
++}
++
++dumpStoreContract('dump-s3 on the fake S3 server', async () => {
++  const e = await setup();
++  return { store: e.store, received: () => e.s3.received, largeSize: 12 * MIB, cleanup: e.cleanup };
++});
++
++describe('dump-s3: S3 specifics', () => {
++  let e: Awaited<ReturnType<typeof setup>>;
++  beforeEach(async () => {
++    e = await setup();
++  });
++  afterEach(async () => {
++    await e.cleanup();
++  });
++
++  it('every request is signed with the instance role and stays under the one prefix', async () => {
++    await e.store.put('asf-1.dump.age', streamOf(ageFile()));
++    await e.store.latest();
++    await readAll(await e.store.get('asf-1.dump.age'));
++    expect(e.s3.requests.length).toBe(3);
++    for (const r of e.s3.requests) {
++      expect(r.error).toBeNull();
++      expect(r.headers['x-amz-security-token']).toBe(e.s3.credentials.sessionToken);
++      const inPrefix = r.path.startsWith(`/${e.s3.bucket}/${e.s3.prefix}/`) || r.query.prefix === `${e.s3.prefix}/`;
++      expect(inPrefix).toBe(true);
++    }
++    expect(Object.keys(e.s3.objects)).toEqual([]);
++    expect([...e.s3.objects.keys()]).toEqual([`${e.s3.prefix}/asf-1.dump.age`]);
++    // The metadata service was asked once, with IMDSv2's session token.
++    expect(e.imds.served).toBe(1);
++    expect(e.imds.seen[0]).toBe('PUT /latest/api/token');
++  });
++
++  it('a small dump is one conditional PutObject; a large one is a multipart upload of 5 MiB parts', async () => {
++    await e.store.put('asf-small.dump.age', streamOf(ageFile(randomBytes(1000))));
++    const put = e.s3.requests.at(-1);
++    expect(put?.method).toBe('PUT');
++    expect(put?.headers['if-none-match']).toBe('*');
++    const big = ageFile(randomBytes(11 * MIB));
++    await e.store.put('asf-big.dump.age', streamOf(big, 64 * 1024));
++    const multi = e.s3.requests.slice(1).map((r) => `${r.method} ${Object.keys(r.query).sort().join(',')}`);
++    expect(multi).toEqual([
++      'POST uploads',
++      'PUT partNumber,uploadId',
++      'PUT partNumber,uploadId',
++      'PUT partNumber,uploadId',
++      'POST uploadId',
++    ]);
++    expect(e.s3.requests.at(-1)?.headers['if-none-match']).toBe('*');
++    expect(e.s3.requests.slice(2, 4).map((r) => r.bodyLength)).toEqual([MIN_PART_SIZE, MIN_PART_SIZE]);
++    expect((await readAll(await e.store.get('asf-big.dump.age'))).equals(big)).toBe(true);
++  });
++
++  it('a dump of exactly one part is one PutObject', async () => {
++    const exact = ageFile(randomBytes(MIN_PART_SIZE - 200));
++    const data = Buffer.concat([exact, randomBytes(MIN_PART_SIZE - exact.length)]);
++    expect(data.length).toBe(MIN_PART_SIZE);
++    await e.store.put('asf-exact.dump.age', streamOf(data, 1000));
++    expect(e.s3.requests.map((r) => r.method)).toEqual(['PUT']);
++  });
++
++  it('inv-82: a clear-text dump never makes a request at all', async () => {
++    const canary = `CANARY-${randomBytes(6).toString('hex')}`;
++    await expect(e.store.put('asf-x.dump.age', streamOf(clearSqlDump(canary)))).rejects.toMatchObject({
++      code: 'refused',
++      reason: 'not-age',
++    });
++    expect(e.s3.requests).toEqual([]);
++    expect(e.imds.seen).toEqual([]);
++  });
++
++  it('a part cut mid-upload fails the put; nothing appears under the name; no clear text was sent', async () => {
++    e.s3.cutPart = 2;
++    await expect(
++      e.store.put('asf-cut.dump.age', streamOf(ageFile(randomBytes(11 * MIB)), 65536)),
++    ).rejects.toMatchObject({
++      code: 'unavailable',
++    });
++    expect(e.s3.objects.size).toBe(0);
++    expect(await e.store.latest()).toBeNull();
++    // The role cannot abort: the attempt is made and denied; the bucket's lifecycle rule cleans up.
++    expect(e.s3.requests.some((r) => r.method === 'DELETE' && r.error === 'AccessDenied')).toBe(true);
++    for (const b of e.s3.received.slice(0, 1)) expect(b.subarray(0, AGE_MAGIC.length).toString()).toBe(AGE_MAGIC);
++  });
++
++  it('with abort allowed, a failed multipart upload is aborted', async () => {
++    e.s3.allow.add('abort');
++    e.s3.cutPart = 2;
++    await expect(e.store.put('asf-cut.dump.age', streamOf(ageFile(randomBytes(11 * MIB))))).rejects.toBeInstanceOf(
++      DumpStoreError,
++    );
++    expect(e.s3.uploads.size).toBe(0);
++  });
++
++  it('expired role credentials are read again once, and the request is retried', async () => {
++    await e.store.put('asf-1.dump.age', streamOf(ageFile()));
++    expect(e.imds.served).toBe(1);
++    const old = e.s3.credentials.sessionToken;
++    e.s3.rotate();
++    expect(await e.store.latest()).toMatchObject({ name: 'asf-1.dump.age' });
++    expect(e.imds.served).toBe(2);
++    const [expired, retried] = e.s3.requests.slice(-2);
++    expect(expired?.error).toBe('ExpiredToken');
++    expect(expired?.headers['x-amz-security-token']).toBe(old);
++    expect(retried?.error).toBeNull();
++    // Unknown credentials are denied and not retried.
++    const unknown = new S3DumpStore({
++      bucket: e.s3.bucket,
++      prefix: e.s3.prefix,
++      region: e.s3.region,
++      endpoint: e.endpoint,
++      credentials: async () => ({ ...FakeS3Server.newCredentials() }),
++    });
++    await expect(unknown.latest()).rejects.toMatchObject({ code: 'denied', reason: 'InvalidAccessKeyId' });
++  });
++
++  it('the role is refused outside its prefix and for actions it lacks', async () => {
++    const other = new S3DumpStore({
++      bucket: e.s3.bucket,
++      prefix: 'asf/another-host',
++      region: e.s3.region,
++      endpoint: e.endpoint,
++      credentials: instanceRoleCredentials({ imdsUrl: e.imdsUrl }),
++    });
++    await expect(other.put('asf-1.dump.age', streamOf(ageFile()))).rejects.toMatchObject({
++      code: 'denied',
++      reason: 'AccessDenied',
++    });
++    await expect(other.latest()).rejects.toMatchObject({ code: 'denied' });
++    e.s3.allow.delete('get');
++    await e.store.put('asf-1.dump.age', streamOf(ageFile()));
++    await expect(e.store.get('asf-1.dump.age')).rejects.toMatchObject({ code: 'denied' });
++  });
++
++  it('a wrong signature, a wrong region or a skewed clock is denied, with codes only', async () => {
++    const wrongRegion = new S3DumpStore({
++      bucket: e.s3.bucket,
++      prefix: e.s3.prefix,
++      region: 'us-east-1',
++      endpoint: e.endpoint,
++      credentials: instanceRoleCredentials({ imdsUrl: e.imdsUrl }),
++    });
++    await expect(wrongRegion.latest()).rejects.toMatchObject({
++      code: 'unavailable',
++      reason: 'AuthorizationHeaderMalformed',
++    });
++    const skewed = new S3DumpStore({
++      bucket: e.s3.bucket,
++      prefix: e.s3.prefix,
++      region: e.s3.region,
++      endpoint: e.endpoint,
++      now: () => new Date(Date.now() - 3600_000),
++      credentials: instanceRoleCredentials({ imdsUrl: e.imdsUrl }),
++    });
++    await expect(skewed.latest()).rejects.toMatchObject({ code: 'denied', reason: 'RequestTimeTooSkewed' });
++    const forged = new S3DumpStore({
++      bucket: e.s3.bucket,
++      prefix: e.s3.prefix,
++      region: e.s3.region,
++      endpoint: e.endpoint,
++      credentials: async () => ({ ...e.s3.credentials, secretAccessKey: 'x'.repeat(40) }),
++    });
++    const err = await forged.latest().catch((x: unknown) => x as DumpStoreError);
++    expect(err).toMatchObject({ code: 'denied', reason: 'SignatureDoesNotMatch' });
++    expect(String((err as Error).message)).not.toContain(e.s3.credentials.sessionToken);
++    expect(String((err as Error).message)).not.toContain(e.s3.credentials.accessKeyId);
++  });
++
++  it('latest pages through a long listing and ignores keys that are not dump names', async () => {
++    const t0 = Date.parse('2026-12-01T02:30:00Z');
++    let now = t0;
++    const paged = await setup({ maxKeys: 2, now: () => new Date(now) });
++    try {
++      for (let d = 1; d <= 5; d += 1) {
++        now = t0 + d * 86_400_000;
++        await paged.store.put(`asf-2026120${d}T023000Z.dump.age`, streamOf(ageFile()));
++      }
++      paged.s3.objects.set(`${paged.s3.prefix}/sub/zzz`, {
++        data: Buffer.alloc(1),
++        lastModified: new Date(now + 1e9),
++        etag: '"x"',
++      });
++      const l = await paged.store.latest();
++      expect(l).toEqual({ name: 'asf-20261205T023000Z.dump.age', at: new Date(t0 + 5 * 86_400_000) });
++      expect(paged.s3.requests.filter((r) => r.query['list-type'] === '2').length).toBe(3);
++    } finally {
++      await paged.cleanup();
++    }
++  });
++
++  it('an object that is not age is refused on the way back too', async () => {
++    e.s3.objects.set(`${e.s3.prefix}/planted.dump.age`, {
++      data: clearSqlDump('row'),
++      lastModified: new Date(),
++      etag: '"p"',
++    });
++    await expect(e.store.get('planted.dump.age')).rejects.toMatchObject({ code: 'refused', reason: 'not-age' });
++  });
++
++  it('a server error is unavailable; an unreachable endpoint is unavailable', async () => {
++    e.s3.failNext = { status: 503, code: 'SlowDown' };
++    await expect(e.store.latest()).rejects.toMatchObject({ code: 'unavailable', reason: 'SlowDown' });
++    await e.cleanup();
++    await expect(e.store.latest()).rejects.toMatchObject({ code: 'unavailable' });
++  });
++
++  it('a dump over the size limit is refused while streaming', async () => {
++    const small = new S3DumpStore({
++      bucket: e.s3.bucket,
++      prefix: e.s3.prefix,
++      region: e.s3.region,
++      endpoint: e.endpoint,
++      partSize: MIN_PART_SIZE,
++      maxBytes: 6 * MIB,
++      credentials: instanceRoleCredentials({ imdsUrl: e.imdsUrl }),
++    });
++    await expect(small.put('asf-huge.dump.age', streamOf(ageFile(randomBytes(7 * MIB)), MIB))).rejects.toMatchObject({
++      code: 'refused',
++      reason: 'too-large',
++    });
++    expect(e.s3.objects.size).toBe(0);
++  });
++});
++
++describe('dump-s3: configuration', () => {
++  const base = { bucket: 'client-dumps', prefix: 'asf/host-1', region: 'eu-central-1' };
++  it('AWS S3 by default: virtual-hosted, https', () => {
++    expect(
++      () => new S3DumpStore({ ...base, credentials: async () => ({ accessKeyId: 'a', secretAccessKey: 'b' }) }),
++    ).not.toThrow();
++  });
++  it('refuses plain http off loopback, credentials or paths in the endpoint, and bad names', () => {
++    const bad: Partial<typeof base & { endpoint: string; partSize: number }>[] = [
++      { endpoint: 'http://storage.example.com' },
++      { endpoint: 'https://user:pw@storage.example.com' },
++      { endpoint: 'https://storage.example.com/path' },
++      { endpoint: 'https://storage.example.com/?x=1' },
++      { endpoint: 'ftp://127.0.0.1' },
++      { bucket: 'Bad_Bucket' },
++      { prefix: '/abs' },
++      { prefix: 'a/../b' },
++      { region: 'nowhere' },
++      { partSize: 1024 },
++    ];
++    for (const b of bad) expect(() => new S3DumpStore({ ...base, ...b }), JSON.stringify(b)).toThrow(DumpStoreError);
++    expect(() => new S3DumpStore({ ...base, endpoint: 'http://127.0.0.1:9000' })).not.toThrow();
++    expect(() => new S3DumpStore({ ...base, endpoint: 'https://storage.example.com' })).not.toThrow();
++  });
++});
+diff --git a/core/packages/dump-s3/src/s3.ts b/core/packages/dump-s3/src/s3.ts
+new file mode 100644
+index 0000000..b1065b8
+--- /dev/null
++++ b/core/packages/dump-s3/src/s3.ts
+@@ -0,0 +1,397 @@
++// `DumpStore` on S3-compatible storage (plan v0.8 3.1, owner call 2). Five S3 calls, from the
++// Amazon S3 API reference: PutObject, CreateMultipartUpload / UploadPart / CompleteMultipartUpload
++// (and a best-effort AbortMultipartUpload), GetObject, ListObjectsV2. No SDK: SigV4 over node:https.
++//
++// Safety (inv-82): `put` reads the stream's first bytes and refuses anything that is not a binary
++// `age` file to an X25519 recipient before one request is made; `get` refuses an object that is not
++// one either. Writes are conditional (`If-None-Match: *`), so a dump is never replaced. Every request
++// stays under `<prefix>/`; the credential is the host's instance role, never a configured key.
++import { request as httpRequest, type IncomingMessage } from 'node:http';
++import { request as httpsRequest } from 'node:https';
++import { Readable } from 'node:stream';
++import { type CredentialSource, instanceRoleCredentials } from './credentials.js';
++import {
++  AGE_HEADER_MAX,
++  checkAgeHeader,
++  type DumpRefusal,
++  type DumpStore,
++  DumpStoreError,
++  isDumpName,
++} from './proposed-contract.js';
++import { type AwsCredentials, EMPTY_SHA256, sha256Hex, sign } from './sigv4.js';
++
++export const MIB = 1024 * 1024;
++/** S3's smallest part but the last (5 MiB); ours is 8 MiB. */
++export const MIN_PART_SIZE = 5 * MIB;
++export const DEFAULT_PART_SIZE = 8 * MIB;
++/** S3's part-count limit. */
++export const MAX_PARTS = 10_000;
++export const DEFAULT_MAX_BYTES = 64 * 1024 * MIB;
++
++export interface S3DumpStoreOptions {
++  bucket: string;
++  /** The one prefix the role may use (`a/b`); objects are `<prefix>/<name>`. */
++  prefix: string;
++  region: string;
++  /**
++   * S3-compatible storage's origin (path-style). Absent: AWS S3 in `region`, virtual-hosted.
++   * `https:` only; `http:` is accepted on a loopback address alone (tests and local fakes).
++   */
++  endpoint?: string;
++  /** Default: the instance role through IMDSv2. Tests pass their own. */
++  credentials?: CredentialSource & { invalidate?: () => void };
++  /** Default 8 MiB; at least 5 MiB (S3's minimum for a part that is not the last). */
++  partSize?: number;
++  /** A dump larger than this is refused (`too-large`). Default 64 GiB. */
++  maxBytes?: number;
++  now?: () => Date;
++  /** Idle socket timeout per request. Default 60 s. */
++  timeoutMs?: number;
++}
++
++interface Target {
++  origin: URL;
++  host: string;
++  /** Path of the bucket root: `/` (virtual-hosted) or `/<bucket>/` (path-style). */
++  root: string;
++}
++
++const LOOPBACK = new Set(['127.0.0.1', '::1', 'localhost']);
++
++function target(o: S3DumpStoreOptions): Target {
++  if (!/^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$/.test(o.bucket)) throw new DumpStoreError('refused', 'bucket');
++  if (!/^[a-z0-9][a-z0-9._-]{0,62}(\/[a-z0-9][a-z0-9._-]{0,62}){0,3}$/.test(o.prefix)) {
++    throw new DumpStoreError('refused', 'prefix');
++  }
++  if (!/^[a-z]{2}(-[a-z0-9]+){1,3}$/.test(o.region)) throw new DumpStoreError('refused', 'region');
++  if (o.endpoint === undefined) {
++    const origin = new URL(`https://${o.bucket}.s3.${o.region}.amazonaws.com`);
++    return { origin, host: origin.host, root: '/' };
++  }
++  const u = new URL(o.endpoint);
++  const loopback = LOOPBACK.has(u.hostname.replace(/^\[|\]$/g, ''));
++  const plain = u.protocol === 'http:' && loopback;
++  if (
++    (u.protocol !== 'https:' && !plain) ||
++    u.username ||
++    u.password ||
++    u.search ||
++    u.hash ||
++    (u.pathname !== '/' && u.pathname !== '')
++  ) {
++    throw new DumpStoreError('refused', 'endpoint');
++  }
++  return { origin: new URL(u.origin), host: u.host, root: `/${o.bucket}/` };
++}
++
++interface Answer {
++  status: number;
++  headers: IncomingMessage['headers'];
++  body: Buffer;
++}
++
++const xmlUnescape = (s: string): string =>
++  s
++    .replace(/&lt;/g, '<')
++    .replace(/&gt;/g, '>')
++    .replace(/&quot;/g, '"')
++    .replace(/&apos;/g, "'")
++    .replace(/&amp;/g, '&');
++
++const tag = (xml: string, name: string): string | null => {
++  const m = new RegExp(`<${name}>([^<]*)</${name}>`).exec(xml);
++  return m?.[1] === undefined ? null : xmlUnescape(m[1]);
++};
++
++/** An S3 error code made safe for a message: letters only. */
++const errorCode = (body: Buffer): string => {
++  const c = tag(body.toString('utf8'), 'Code') ?? '';
++  return /^[A-Za-z]{1,64}$/.test(c) ? c : '';
++};
++
++const DENIED = new Set([
++  'AccessDenied',
++  'InvalidAccessKeyId',
++  'SignatureDoesNotMatch',
++  'InvalidToken',
++  'ExpiredToken',
++  'TokenRefreshRequired',
++  'AllAccessDisabled',
++]);
++
++function failure(a: Answer): DumpStoreError {
++  const code = errorCode(a.body);
++  if (a.status === 404 && (code === 'NoSuchKey' || code === '')) return new DumpStoreError('not-found', 'no-such-key');
++  if (a.status === 412 || code === 'PreconditionFailed') return new DumpStoreError('exists', 'name-taken');
++  if (a.status === 409 && code === 'ConditionalRequestConflict') return new DumpStoreError('exists', 'name-taken');
++  if (a.status === 403 || DENIED.has(code)) return new DumpStoreError('denied', code || `http-${a.status}`);
++  return new DumpStoreError('unavailable', code || `http-${a.status}`);
++}
++
++/** Splits a stream into bounded parts, after its first bytes pass the `age` check. */
++class PartReader {
++  private readonly it: AsyncIterator<unknown>;
++  private pending: Buffer[] = [];
++  private pendingLen = 0;
++  total = 0;
++  private ended = false;
++
++  constructor(
++    private readonly data: Readable,
++    private readonly partSize: number,
++    private readonly maxBytes: number,
++  ) {
++    this.it = data[Symbol.asyncIterator]();
++  }
++
++  private async pull(): Promise<boolean> {
++    if (this.ended) return false;
++    let r: IteratorResult<unknown>;
++    try {
++      r = await this.it.next();
++    } catch {
++      throw new DumpStoreError('refused', 'source');
++    }
++    if (r.done) {
++      this.ended = true;
++      return false;
++    }
++    const c = typeof r.value === 'string' ? Buffer.from(r.value) : Buffer.from(r.value as Uint8Array);
++    this.total += c.length;
++    if (this.total > this.maxBytes) this.refuse('too-large');
++    this.pending.push(c);
++    this.pendingLen += c.length;
++    return true;
++  }
++
++  refuse(reason: DumpRefusal): never {
++    this.data.destroy();
++    throw new DumpStoreError('refused', reason);
++  }
++
++  /** Reads until the `age` header is complete and acceptable; refuses otherwise. */
++  async checkHeader(): Promise<void> {
++    for (;;) {
++      const more = await this.pull();
++      const head = Buffer.concat(this.pending, Math.min(this.pendingLen, AGE_HEADER_MAX));
++      if (!more && this.total === 0) this.refuse('empty');
++      const c = checkAgeHeader(head);
++      if (c.ok) return;
++      if (c.reason !== 'need-more') this.refuse(c.reason);
++      if (!more) this.refuse('not-age');
++    }
++  }
++
++  /** The next part (at most `partSize`); `last` when the stream has ended after it. */
++  async next(): Promise<{ part: Buffer; last: boolean }> {
++    while (this.pendingLen <= this.partSize && (await this.pull()));
++    const all = Buffer.concat(this.pending, this.pendingLen);
++    const part = all.subarray(0, Math.min(all.length, this.partSize));
++    const rest = all.subarray(part.length);
++    this.pending = rest.length ? [rest] : [];
++    this.pendingLen = rest.length;
++    return { part, last: this.ended && rest.length === 0 };
++  }
++}
++
++export class S3DumpStore implements DumpStore {
++  private readonly t: Target;
++  private readonly credentials: CredentialSource & { invalidate?: () => void };
++  private readonly partSize: number;
++  private readonly maxBytes: number;
++  private readonly now: () => Date;
++  private readonly timeoutMs: number;
++
++  constructor(private readonly o: S3DumpStoreOptions) {
++    this.t = target(o);
++    this.credentials = o.credentials ?? instanceRoleCredentials();
++    this.partSize = o.partSize ?? DEFAULT_PART_SIZE;
++    if (!Number.isInteger(this.partSize) || this.partSize < MIN_PART_SIZE) {
++      throw new DumpStoreError('refused', 'part-size');
++    }
++    this.maxBytes = o.maxBytes ?? DEFAULT_MAX_BYTES;
++    this.now = o.now ?? (() => new Date());
++    this.timeoutMs = o.timeoutMs ?? 60_000;
++  }
++
++  private key(name: string): string {
++    return `${this.o.prefix}/${name}`;
++  }
++
++  /** One signed request; the answer's body is read whole unless `stream` is set. */
++  private async send(
++    method: string,
++    path: string,
++    query: Record<string, string>,
++    headers: Record<string, string>,
++    body: Buffer | null,
++    stream = false,
++    retried = false,
++  ): Promise<{ answer: Answer; res: IncomingMessage | null }> {
++    const credentials: AwsCredentials = await this.credentials();
++    const signed = sign({
++      method,
++      path,
++      query,
++      headers: body ? { ...headers, 'content-length': String(body.length) } : headers,
++      payloadHash: body ? sha256Hex(body) : EMPTY_SHA256,
++      host: this.t.host,
++      region: this.o.region,
++      service: 's3',
++      now: this.now(),
++      credentials,
++    });
++    const url = new URL(this.t.origin);
++    url.pathname = path;
++    const qs = new URLSearchParams(query).toString().replace(/\+/g, '%20');
++    url.search = qs;
++    const res = await new Promise<IncomingMessage>((resolve, reject) => {
++      const req = (url.protocol === 'https:' ? httpsRequest : httpRequest)(
++        url,
++        { method, headers: signed.headers, timeout: this.timeoutMs },
++        resolve,
++      );
++      req.on('timeout', () => req.destroy(new Error('timeout')));
++      req.on('error', reject);
++      req.end(body ?? undefined);
++    }).catch(() => {
++      throw new DumpStoreError('unavailable', 'unreachable');
++    });
++    const status = res.statusCode ?? 0;
++    if (stream && status === 200) return { answer: { status, headers: res.headers, body: Buffer.alloc(0) }, res };
++    const chunks: Buffer[] = [];
++    let size = 0;
++    for await (const c of res) {
++      size += (c as Buffer).length;
++      if (size <= MIB) chunks.push(c as Buffer);
++    }
++    const answer = { status, headers: res.headers, body: Buffer.concat(chunks) };
++    if (!retried && (status === 400 || status === 403) && errorCode(answer.body) === 'ExpiredToken') {
++      this.credentials.invalidate?.();
++      return this.send(method, path, query, headers, body, stream, true);
++    }
++    return { answer, res: null };
++  }
++
++  private async ok(
++    method: string,
++    path: string,
++    query: Record<string, string>,
++    headers: Record<string, string>,
++    body: Buffer | null,
++  ): Promise<Answer> {
++    const { answer } = await this.send(method, path, query, headers, body);
++    if (answer.status < 200 || answer.status > 299) throw failure(answer);
++    // CompleteMultipartUpload may answer 200 with an error document.
++    if (answer.body.subarray(0, 512).toString('utf8').includes('<Error>')) throw failure({ ...answer, status: 500 });
++    return answer;
++  }
++
++  async put(name: string, data: Readable): Promise<void> {
++    if (!isDumpName(name)) {
++      data.destroy();
++      throw new DumpStoreError('refused', 'name');
++    }
++    const reader = new PartReader(data, this.partSize, this.maxBytes);
++    await reader.checkHeader();
++    const path = `${this.t.root}${this.key(name)}`;
++    const first = await reader.next();
++    if (first.last) {
++      await this.ok('PUT', path, {}, { 'if-none-match': '*' }, first.part);
++      return;
++    }
++    const created = await this.ok('POST', path, { uploads: '' }, {}, null);
++    const uploadId = tag(created.body.toString('utf8'), 'UploadId');
++    if (!uploadId) throw new DumpStoreError('unavailable', 'no-upload-id');
++    try {
++      const etags: string[] = [];
++      let part = first;
++      for (let n = 1; ; n += 1) {
++        if (n > MAX_PARTS) reader.refuse('too-large');
++        const a = await this.ok('PUT', path, { partNumber: String(n), uploadId }, {}, part.part);
++        const etag = a.headers.etag;
++        if (typeof etag !== 'string' || !/^"?[A-Za-z0-9-]{1,128}"?$/.test(etag)) {
++          throw new DumpStoreError('unavailable', 'no-etag');
++        }
++        etags.push(etag);
++        if (part.last) break;
++        part = await reader.next();
++        if (part.part.length === 0) break;
++      }
++      const xml = `<CompleteMultipartUpload>${etags
++        .map((e, i) => `<Part><PartNumber>${i + 1}</PartNumber><ETag>${e.replace(/"/g, '&quot;')}</ETag></Part>`)
++        .join('')}</CompleteMultipartUpload>`;
++      await this.ok('POST', path, { uploadId }, { 'if-none-match': '*' }, Buffer.from(xml, 'utf8'));
++    } catch (e) {
++      // Best effort: the role may lack s3:AbortMultipartUpload; the bucket's lifecycle rule
++      // (AbortIncompleteMultipartUpload) removes what is left. No object exists under the name.
++      await this.send('DELETE', path, { uploadId }, {}, null).catch(() => undefined);
++      throw e;
++    }
++  }
++
++  async latest(): Promise<{ name: string; at: Date } | null> {
++    const listPath = this.t.root === '/' ? '/' : this.t.root.slice(0, -1);
++    const prefix = `${this.o.prefix}/`;
++    let best: { name: string; at: Date } | null = null;
++    let token: string | null = null;
++    for (let page = 0; page < 1000; page += 1) {
++      const query: Record<string, string> = { 'list-type': '2', prefix };
++      if (token) query['continuation-token'] = token;
++      const a = await this.ok('GET', listPath, query, {}, null);
++      const xml = a.body.toString('utf8');
++      for (const m of xml.matchAll(/<Contents>([\s\S]*?)<\/Contents>/g)) {
++        const key = tag(m[1] ?? '', 'Key');
++        const modified = tag(m[1] ?? '', 'LastModified');
++        if (!key?.startsWith(prefix) || !modified) continue;
++        const name = key.slice(prefix.length);
++        const at = new Date(modified);
++        if (!isDumpName(name) || Number.isNaN(at.getTime())) continue;
++        if (!best || at > best.at || (at.getTime() === best.at.getTime() && name > best.name)) best = { name, at };
++      }
++      token = tag(xml, 'IsTruncated') === 'true' ? tag(xml, 'NextContinuationToken') : null;
++      if (!token) return best;
++    }
++    throw new DumpStoreError('unavailable', 'list-too-long');
++  }
++
++  async get(name: string): Promise<Readable> {
++    if (!isDumpName(name)) throw new DumpStoreError('refused', 'name');
++    const { answer, res } = await this.send('GET', `${this.t.root}${this.key(name)}`, {}, {}, null, true);
++    if (!res) throw failure(answer);
++    // Read the header before handing the stream on: an object that is not `age` is refused.
++    const it = res[Symbol.asyncIterator]();
++    const head: Buffer[] = [];
++    let len = 0;
++    for (;;) {
++      const r = await it.next();
++      if (!r.done) {
++        head.push(r.value as Buffer);
++        len += (r.value as Buffer).length;
++      }
++      const c = checkAgeHeader(Buffer.concat(head, Math.min(len, AGE_HEADER_MAX)));
++      if (c.ok) break;
++      if (c.reason !== 'need-more' || r.done) {
++        res.destroy();
++        throw new DumpStoreError('refused', c.reason === 'need-more' ? 'not-age' : c.reason);
++      }
++    }
++    const first = Buffer.concat(head, len);
++    return Readable.from(
++      (async function* () {
++        yield first;
++        for (;;) {
++          const r = await it.next();
++          if (r.done) return;
++          yield r.value as Buffer;
++        }
++      })(),
++      { objectMode: false },
++    );
++  }
++}
++
++/** The adapter wiring builds from `DeployConfig.dump` (its `recipients` and `at` are the service's). */
++export function s3DumpStore(o: S3DumpStoreOptions): DumpStore {
++  return new S3DumpStore(o);
++}
+diff --git a/core/packages/dump-s3/src/sigv4.test.ts b/core/packages/dump-s3/src/sigv4.test.ts
+new file mode 100644
+index 0000000..63eb478
+--- /dev/null
++++ b/core/packages/dump-s3/src/sigv4.test.ts
+@@ -0,0 +1,91 @@
++// Known answers from the AWS documentation's SigV4 S3 examples ("Examples: Signature Calculations
++// in AWS Signature Version 4", Authorization header, single chunk): GET Object with a Range header
++// and GET Bucket (List Objects). The example key pair is AWS's published documentation pair, built
++// by concatenation so no scanner reads it as a credential.
++import { describe, expect, it } from 'vitest';
++import { amzDate, canonicalQuery, EMPTY_SHA256, sha256Hex, sign, uriEncode } from './sigv4.js';
++
++const credentials = {
++  accessKeyId: ['AKIA', 'IOSFODNN7', 'EXAMPLE'].join(''),
++  secretAccessKey: ['wJalrXUtnFEMI', '/K7MDENG/', 'bPxRfiCYEXAMPLEKEY'].join(''),
++};
++const now = new Date('2013-05-24T00:00:00Z');
++const host = 'examplebucket.s3.amazonaws.com';
++
++describe('sigv4 (AWS documentation vectors)', () => {
++  it('GET Object with Range', () => {
++    const s = sign({
++      method: 'GET',
++      path: '/test.txt',
++      query: {},
++      headers: { Range: 'bytes=0-9' },
++      payloadHash: EMPTY_SHA256,
++      host,
++      region: 'us-east-1',
++      service: 's3',
++      now,
++      credentials,
++    });
++    expect(s.canonicalRequest).toBe(
++      [
++        'GET',
++        '/test.txt',
++        '',
++        `host:${host}`,
++        'range:bytes=0-9',
++        `x-amz-content-sha256:${EMPTY_SHA256}`,
++        'x-amz-date:20130524T000000Z',
++        '',
++        'host;range;x-amz-content-sha256;x-amz-date',
++        EMPTY_SHA256,
++      ].join('\n'),
++    );
++    expect(sha256Hex(s.canonicalRequest)).toBe('7344ae5b7ee6c3e7e6b0fe0640412a37625d1fbfff95c48bbb2dc43964946972');
++    expect(s.signature).toBe('f0e8bdb87c964420e857bd35b5d6ed310bd44f0170aba48dd91039c6036bdb41');
++    expect(s.headers.authorization).toBe(
++      `AWS4-HMAC-SHA256 Credential=${credentials.accessKeyId}/20130524/us-east-1/s3/aws4_request, SignedHeaders=host;range;x-amz-content-sha256;x-amz-date, Signature=f0e8bdb87c964420e857bd35b5d6ed310bd44f0170aba48dd91039c6036bdb41`,
++    );
++  });
++
++  it('GET Bucket (List Objects) with a sorted query', () => {
++    const s = sign({
++      method: 'GET',
++      path: '/',
++      query: { prefix: 'J', 'max-keys': '2' },
++      headers: {},
++      payloadHash: EMPTY_SHA256,
++      host,
++      region: 'us-east-1',
++      service: 's3',
++      now,
++      credentials,
++    });
++    expect(s.canonicalRequest.split('\n')[2]).toBe('max-keys=2&prefix=J');
++    expect(s.signature).toBe('34b48302e7b5fa45bde8084f4b7868a86f0a534bc59db6670ed5711ef69dc6f7');
++  });
++
++  it('a session token is signed and sent', () => {
++    const s = sign({
++      method: 'GET',
++      path: '/x',
++      query: {},
++      headers: {},
++      payloadHash: EMPTY_SHA256,
++      host,
++      region: 'us-east-1',
++      service: 's3',
++      now,
++      credentials: { ...credentials, sessionToken: 'tok' },
++    });
++    expect(s.headers['x-amz-security-token']).toBe('tok');
++    expect(s.headers.authorization).toContain('x-amz-security-token');
++  });
++
++  it('encodes keys once, keeps `/`, and sorts query parameters by encoded name', () => {
++    expect(uriEncode('a b/c+d~e', true)).toBe('a%20b/c%2Bd~e');
++    expect(uriEncode('a/b', false)).toBe('a%2Fb');
++    expect(uriEncode('é', false)).toBe('%C3%A9');
++    expect(canonicalQuery({ uploads: '', 'list-type': '2', prefix: 'a/b' })).toBe('list-type=2&prefix=a%2Fb&uploads=');
++    expect(amzDate(new Date('2026-12-01T02:30:05.123Z'))).toBe('20261201T023005Z');
++  });
++});
+diff --git a/core/packages/dump-s3/src/sigv4.ts b/core/packages/dump-s3/src/sigv4.ts
+new file mode 100644
+index 0000000..d6d2bd6
+--- /dev/null
++++ b/core/packages/dump-s3/src/sigv4.ts
+@@ -0,0 +1,104 @@
++// AWS Signature Version 4 for S3, header form only (AWS docs: "Signature Calculations for the
++// Authorization Header: Transferring Payload in a Single Chunk"). We write no crypto: HMAC-SHA256 and
++// SHA-256 are node:crypto's. No query-string (presigned) form: nothing here hands a URL to anyone.
++import { createHash, createHmac } from 'node:crypto';
++
++export interface AwsCredentials {
++  accessKeyId: string;
++  secretAccessKey: string;
++  /** The session token of a role's temporary credentials (`x-amz-security-token`). */
++  sessionToken?: string;
++  /** When the temporary credentials expire; absent: never refreshed. */
++  expiration?: Date;
++}
++
++export const EMPTY_SHA256 = 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855';
++
++export function sha256Hex(data: string | Uint8Array): string {
++  return createHash('sha256').update(data).digest('hex');
++}
++
++const hmac = (key: string | Buffer, data: string): Buffer => createHmac('sha256', key).update(data, 'utf8').digest();
++
++/** RFC 3986 encoding as SigV4 wants it: everything but `A-Za-z0-9-._~` is %XX (upper case). */
++export function uriEncode(s: string, keepSlash: boolean): string {
++  let out = '';
++  for (const b of Buffer.from(s, 'utf8')) {
++    const c = String.fromCharCode(b);
++    if (/[A-Za-z0-9\-._~]/.test(c) || (keepSlash && c === '/')) out += c;
++    else out += `%${b.toString(16).toUpperCase().padStart(2, '0')}`;
++  }
++  return out;
++}
++
++/** `20130524T000000Z` */
++export function amzDate(d: Date): string {
++  return d
++    .toISOString()
++    .replace(/[-:]/g, '')
++    .replace(/\.\d{3}/, '');
++}
++
++export interface SignInput {
++  method: string;
++  /** The path, not yet encoded (S3 keys are encoded once, `/` kept). */
++  path: string;
++  /** Query parameters, not yet encoded. A value of '' still signs as `name=`. */
++  query: Record<string, string>;
++  /** Header names in any case; `host` and `x-amz-date` are added. All given headers are signed. */
++  headers: Record<string, string>;
++  payloadHash: string;
++  host: string;
++  region: string;
++  service: string;
++  now: Date;
++  credentials: AwsCredentials;
++}
++
++export interface Signed {
++  /** Every header to send, lower-case names, `authorization` included. */
++  headers: Record<string, string>;
++  canonicalRequest: string;
++  stringToSign: string;
++  signature: string;
++}
++
++export function canonicalQuery(query: Record<string, string>): string {
++  return Object.entries(query)
++    .map(([k, v]) => [uriEncode(k, false), uriEncode(v, false)] as const)
++    .sort(([a, av], [b, bv]) => (a < b ? -1 : a > b ? 1 : av < bv ? -1 : av > bv ? 1 : 0))
++    .map(([k, v]) => `${k}=${v}`)
++    .join('&');
++}
++
++export function signingKey(secret: string, date: string, region: string, service: string): Buffer {
++  return hmac(hmac(hmac(hmac(`AWS4${secret}`, date), region), service), 'aws4_request');
++}
++
++/** Signs one request. Header values are trimmed and inner runs of spaces collapsed, as SigV4 says. */
++export function sign(i: SignInput): Signed {
++  const date = amzDate(i.now);
++  const day = date.slice(0, 8);
++  const headers: Record<string, string> = {};
++  for (const [k, v] of Object.entries(i.headers)) headers[k.toLowerCase()] = v.trim().replace(/ +/g, ' ');
++  headers.host = i.host;
++  headers['x-amz-date'] = date;
++  headers['x-amz-content-sha256'] = i.payloadHash;
++  if (i.credentials.sessionToken) headers['x-amz-security-token'] = i.credentials.sessionToken;
++  const names = Object.keys(headers).sort();
++  const canonicalRequest = [
++    i.method,
++    uriEncode(i.path, true),
++    canonicalQuery(i.query),
++    `${names.map((n) => `${n}:${headers[n]}`).join('\n')}\n`,
++    names.join(';'),
++    i.payloadHash,
++  ].join('\n');
++  const scope = `${day}/${i.region}/${i.service}/aws4_request`;
++  const stringToSign = ['AWS4-HMAC-SHA256', date, scope, sha256Hex(canonicalRequest)].join('\n');
++  const signature = hmac(signingKey(i.credentials.secretAccessKey, day, i.region, i.service), stringToSign).toString(
++    'hex',
++  );
++  headers.authorization = `AWS4-HMAC-SHA256 Credential=${i.credentials.accessKeyId}/${scope}, SignedHeaders=${names.join(';')}, Signature=${signature}`;
++  return { headers, canonicalRequest, stringToSign, signature };
++}
+diff --git a/core/packages/dump-s3/src/testing/dump-store-contract.ts b/core/packages/dump-s3/src/testing/dump-store-contract.ts
+new file mode 100644
+index 0000000..7765b27
+--- /dev/null
++++ b/core/packages/dump-s3/src/testing/dump-store-contract.ts
+@@ -0,0 +1,157 @@
++// `dumpStoreContract` (plan v0.8 §5: `contract/small.ts`; proposed for `@asf/seams/contract`).
++// Run on `FakeDumpStore` and on `dump-s3` against its fake server. inv-82's storage half: no byte
++// that is not a binary `age` file to an X25519 recipient reaches storage, and a dump is never replaced.
++import { randomBytes } from 'node:crypto';
++import type { Readable } from 'node:stream';
++import { describe, expect, it } from 'vitest';
++import { AGE_MAGIC, type DumpStore, DumpStoreError } from '../proposed-contract.js';
++import {
++  ageFile,
++  armoredAge,
++  clearDump,
++  clearSqlDump,
++  failingStream,
++  readAll,
++  scryptAgeFile,
++  sshAgeFile,
++  streamOf,
++} from './fixtures.js';
++
++export interface DumpStoreContractEnv {
++  store: DumpStore;
++  /** Every body that reached storage (bytes the backing store received), in order. */
++  received(): Buffer[];
++  /** A dump size that spans several upload parts, if the adapter has parts. Default 64 KiB. */
++  largeSize?: number;
++  cleanup?(): Promise<void>;
++}
++
++const refused = (code: string, reason?: string) =>
++  expect.objectContaining({ name: 'DumpStoreError', code, ...(reason ? { reason } : {}) });
++
++async function expectRefused(p: Promise<unknown>, code: string, reason?: string): Promise<void> {
++  await expect(p).rejects.toBeInstanceOf(DumpStoreError);
++  await expect(p).rejects.toEqual(refused(code, reason));
++}
++
++export function dumpStoreContract(name: string, make: () => Promise<DumpStoreContractEnv>): void {
++  describe(`dumpStoreContract: ${name}`, () => {
++    const withEnv = (fn: (env: DumpStoreContractEnv) => Promise<void>) => async () => {
++      const env = await make();
++      try {
++        await fn(env);
++      } finally {
++        await env.cleanup?.();
++      }
++    };
++
++    it(
++      'an empty store has no latest dump; an unknown name is not-found',
++      withEnv(async ({ store }) => {
++        expect(await store.latest()).toBeNull();
++        await expectRefused(store.get('asf-20261201T023000Z.dump.age'), 'not-found');
++      }),
++    );
++
++    it(
++      'round-trips an age file byte for byte; latest names it with a time',
++      withEnv(async ({ store, received }) => {
++        const data = ageFile(randomBytes(3000));
++        const before = Date.now();
++        await store.put('asf-20261201T023000Z.dump.age', streamOf(data, 100));
++        const l = await store.latest();
++        expect(l?.name).toBe('asf-20261201T023000Z.dump.age');
++        expect(l?.at).toBeInstanceOf(Date);
++        expect(Math.abs((l?.at.getTime() ?? 0) - before)).toBeLessThan(60_000);
++        expect((await readAll(await store.get('asf-20261201T023000Z.dump.age'))).equals(data)).toBe(true);
++        expect(Buffer.concat(received()).includes(data.subarray(-100))).toBe(true);
++      }),
++    );
++
++    it(
++      'latest is the newest of several (ties broken by name)',
++      withEnv(async ({ store }) => {
++        await store.put('asf-20261201T023000Z.dump.age', streamOf(ageFile()));
++        await store.put('asf-20261202T023000Z.dump.age', streamOf(ageFile()));
++        expect((await store.latest())?.name).toBe('asf-20261202T023000Z.dump.age');
++      }),
++    );
++
++    it(
++      'a dump larger than one upload part round-trips',
++      withEnv(async ({ store, largeSize }) => {
++        const data = ageFile(randomBytes(largeSize ?? 64 * 1024));
++        await store.put('asf-big.dump.age', streamOf(data, 256 * 1024));
++        expect((await readAll(await store.get('asf-big.dump.age'))).equals(data)).toBe(true);
++      }),
++    );
++
++    it(
++      'inv-82: clear text, armored, passphrase and SSH-key files are refused before any byte is stored',
++      withEnv(async ({ store, received }) => {
++        const canary = `CANARY-${randomBytes(8).toString('hex')}`;
++        const cases: [Buffer, string][] = [
++          [clearDump(), 'not-age'],
++          [clearSqlDump(canary), 'not-age'],
++          [armoredAge(), 'not-age'],
++          [scryptAgeFile(), 'age-recipient'],
++          [sshAgeFile(), 'age-recipient'],
++          [Buffer.from(AGE_MAGIC), 'not-age'],
++          [Buffer.from(`${AGE_MAGIC}--- ${'A'.repeat(43)}\n`), 'not-age'],
++          [Buffer.alloc(0), 'empty'],
++        ];
++        for (const [data, reason] of cases) {
++          await expectRefused(store.put('asf-x.dump.age', streamOf(data, 5)), 'refused', reason);
++        }
++        expect(await store.latest()).toBeNull();
++        expect(received()).toEqual([]);
++      }),
++    );
++
++    it(
++      'inv-82: everything that reached storage starts with an age header',
++      withEnv(async ({ store, received, largeSize }) => {
++        await store.put('asf-a.dump.age', streamOf(ageFile(randomBytes(500), { grease: true, recipients: 2 })));
++        await store.put('asf-b.dump.age', streamOf(ageFile(randomBytes(largeSize ?? 64 * 1024)), 4096));
++        const bodies = received();
++        expect(bodies.length).toBeGreaterThan(0);
++        // Each stored object (the concatenation of its parts) starts with the magic line.
++        for (const n of ['asf-a.dump.age', 'asf-b.dump.age']) {
++          const back = await readAll(await store.get(n));
++          expect(back.subarray(0, AGE_MAGIC.length).toString('latin1')).toBe(AGE_MAGIC);
++        }
++        expect(bodies[0]?.subarray(0, AGE_MAGIC.length).toString('latin1')).toBe(AGE_MAGIC);
++      }),
++    );
++
++    it(
++      'a dump is never replaced: a second put of the same name is `exists`, the first is intact',
++      withEnv(async ({ store }) => {
++        const first = ageFile(Buffer.from('first'));
++        await store.put('asf-same.dump.age', streamOf(first));
++        await expectRefused(store.put('asf-same.dump.age', streamOf(ageFile(Buffer.from('second')))), 'exists');
++        expect((await readAll(await store.get('asf-same.dump.age'))).equals(first)).toBe(true);
++      }),
++    );
++
++    it(
++      'names are one safe path segment',
++      withEnv(async ({ store }) => {
++        for (const bad of ['', '../x', 'a/b', '.hidden', 'a b', 'x'.repeat(129), 'a..b', 'ü.age', 'a\nb']) {
++          await expectRefused(store.put(bad, streamOf(ageFile())), 'refused', 'name');
++          await expectRefused(store.get(bad), 'refused', 'name');
++        }
++      }),
++    );
++
++    it(
++      'a source stream that fails is refused and leaves nothing under the name',
++      withEnv(async ({ store, largeSize }) => {
++        const head = ageFile(randomBytes(largeSize ?? 64 * 1024));
++        await expectRefused(store.put('asf-died.dump.age', failingStream(head) as Readable), 'refused', 'source');
++        expect(await store.latest()).toBeNull();
++        await expectRefused(store.get('asf-died.dump.age'), 'not-found');
++      }),
++    );
++  });
++}
+diff --git a/core/packages/dump-s3/src/testing/fake-dump-store.ts b/core/packages/dump-s3/src/testing/fake-dump-store.ts
+new file mode 100644
+index 0000000..11a9961
+--- /dev/null
++++ b/core/packages/dump-s3/src/testing/fake-dump-store.ts
+@@ -0,0 +1,58 @@
++// `FakeDumpStore` (plan v0.8 §5 `fakes/`; proposed for `@asf/seams/fakes`): an in-memory dump store
++// with the seam's rules (names, `age` only, no overwrite) and a record of every byte it accepted,
++// so a service test can assert inv-82: what reached storage starts with an `age` header.
++import { Readable } from 'node:stream';
++import { AGE_HEADER_MAX, checkAgeHeader, type DumpStore, DumpStoreError, isDumpName } from '../proposed-contract.js';
++
++export class FakeDumpStore implements DumpStore {
++  readonly objects = new Map<string, { data: Buffer; at: Date }>();
++  /** Every accepted dump's bytes, in order. Refused data never lands here. */
++  readonly received: Buffer[] = [];
++  /** Set to make every call fail as storage would. */
++  down: 'unavailable' | 'denied' | null = null;
++  constructor(private readonly now: () => Date = () => new Date()) {}
++
++  private check(): void {
++    if (this.down) throw new DumpStoreError(this.down, 'fake-down');
++  }
++
++  async put(name: string, data: Readable): Promise<void> {
++    if (!isDumpName(name)) {
++      data.destroy();
++      throw new DumpStoreError('refused', 'name');
++    }
++    const chunks: Buffer[] = [];
++    try {
++      for await (const c of data) chunks.push(Buffer.from(c as Uint8Array));
++    } catch {
++      throw new DumpStoreError('refused', 'source');
++    }
++    const all = Buffer.concat(chunks);
++    if (all.length === 0) throw new DumpStoreError('refused', 'empty');
++    const c = checkAgeHeader(all.subarray(0, AGE_HEADER_MAX));
++    if (!c.ok) throw new DumpStoreError('refused', c.reason === 'need-more' ? 'not-age' : c.reason);
++    this.check();
++    if (this.objects.has(name)) throw new DumpStoreError('exists', 'name-taken');
++    this.received.push(all);
++    this.objects.set(name, { data: all, at: new Date(Math.floor(this.now().getTime() / 1000) * 1000) });
++  }
++
++  async latest(): Promise<{ name: string; at: Date } | null> {
++    this.check();
++    let best: { name: string; at: Date } | null = null;
++    for (const [name, o] of this.objects) {
++      if (!best || o.at > best.at || (o.at.getTime() === best.at.getTime() && name > best.name)) {
++        best = { name, at: o.at };
++      }
++    }
++    return best;
++  }
++
++  async get(name: string): Promise<Readable> {
++    if (!isDumpName(name)) throw new DumpStoreError('refused', 'name');
++    this.check();
++    const o = this.objects.get(name);
++    if (!o) throw new DumpStoreError('not-found', 'no-such-key');
++    return Readable.from([o.data], { objectMode: false });
++  }
++}
+diff --git a/core/packages/dump-s3/src/testing/fake-imds-server.ts b/core/packages/dump-s3/src/testing/fake-imds-server.ts
+new file mode 100644
+index 0000000..8400c3d
+--- /dev/null
++++ b/core/packages/dump-s3/src/testing/fake-imds-server.ts
+@@ -0,0 +1,71 @@
++// A local fake of EC2's instance metadata service, version 2 (AWS docs: "Use IMDSv2"; "Retrieve
++// security credentials from instance metadata"): a session token by PUT, then the role name and its
++// temporary credentials by GET with that token. A GET without a token is 401, as with IMDSv2 required.
++import { randomUUID } from 'node:crypto';
++import { once } from 'node:events';
++import { createServer, type Server } from 'node:http';
++import type { AddressInfo } from 'node:net';
++import type { FakeCredentials } from './fake-s3-server.js';
++
++export class FakeImdsServer {
++  role: string | null = 'asf-dump-role';
++  /** Number of credential documents served. */
++  served = 0;
++  /** Requests seen, `METHOD path`. */
++  readonly seen: string[] = [];
++  expiration: () => Date = () => new Date(Date.now() + 6 * 3600_000);
++  private readonly tokens = new Set<string>();
++  private server: Server | null = null;
++
++  constructor(private readonly credentials: () => FakeCredentials) {}
++
++  async start(): Promise<string> {
++    this.server = createServer((req, res) => {
++      this.seen.push(`${req.method} ${req.url}`);
++      const send = (status: number, body = '') => {
++        res.writeHead(status, { 'content-type': 'text/plain' });
++        res.end(body);
++      };
++      if (req.method === 'PUT' && req.url === '/latest/api/token') {
++        if (!req.headers['x-aws-ec2-metadata-token-ttl-seconds']) return send(400);
++        const t = `AQAE${randomUUID().replace(/-/g, '')}==`;
++        this.tokens.add(t);
++        return send(200, t);
++      }
++      const token = String(req.headers['x-aws-ec2-metadata-token'] ?? '');
++      if (!this.tokens.has(token)) return send(401);
++      if (req.method !== 'GET') return send(405);
++      if (req.url === '/latest/meta-data/iam/security-credentials/') {
++        return this.role ? send(200, this.role) : send(404);
++      }
++      if (this.role && req.url === `/latest/meta-data/iam/security-credentials/${this.role}`) {
++        const c = this.credentials();
++        this.served += 1;
++        return send(
++          200,
++          JSON.stringify({
++            Code: 'Success',
++            LastUpdated: new Date().toISOString(),
++            Type: 'AWS-HMAC',
++            AccessKeyId: c.accessKeyId,
++            SecretAccessKey: c.secretAccessKey,
++            Token: c.sessionToken,
++            Expiration: this.expiration().toISOString(),
++          }),
++        );
++      }
++      return send(404);
++    });
++    this.server.listen(0, '127.0.0.1');
++    await once(this.server, 'listening');
++    const { port } = this.server.address() as AddressInfo;
++    return `http://127.0.0.1:${port}`;
++  }
++
++  async stop(): Promise<void> {
++    if (!this.server) return;
++    this.server.closeAllConnections();
++    await new Promise<void>((r) => this.server?.close(() => r()));
++    this.server = null;
++  }
++}
+diff --git a/core/packages/dump-s3/src/testing/fake-s3-server.ts b/core/packages/dump-s3/src/testing/fake-s3-server.ts
+new file mode 100644
+index 0000000..6406d79
+--- /dev/null
++++ b/core/packages/dump-s3/src/testing/fake-s3-server.ts
+@@ -0,0 +1,368 @@
++// A local HTTP fake of the S3 calls `dump-s3` makes, from the Amazon S3 API reference (PutObject
++// with `If-None-Match`, CreateMultipartUpload, UploadPart, CompleteMultipartUpload,
++// AbortMultipartUpload, GetObject, ListObjectsV2, the error document) and the SigV4 documentation.
++// Path-style, loopback only. It checks every request's signature, payload hash, date and session
++// token, and plays the instance role's policy: put, get and list on one prefix only (abort and
++// delete are denied unless allowed). It records every request and every object byte it received.
++import { createHash, createHmac, randomUUID } from 'node:crypto';
++import { once } from 'node:events';
++import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
++import type { AddressInfo } from 'node:net';
++import { canonicalQuery, sha256Hex, signingKey, uriEncode } from '../sigv4.js';
++
++export interface FakeCredentials {
++  accessKeyId: string;
++  secretAccessKey: string;
++  sessionToken: string;
++}
++
++export type FakeAction = 'put' | 'get' | 'list' | 'abort' | 'delete';
++
++export interface FakeS3Options {
++  bucket?: string;
++  region?: string;
++  /** The role's one prefix (no trailing slash). */
++  prefix?: string;
++  allow?: FakeAction[];
++  /** ListObjectsV2 page size. */
++  maxKeys?: number;
++  /** Smallest part but the last; S3's is 5 MiB. */
++  minPartSize?: number;
++  now?: () => Date;
++}
++
++export interface RecordedS3Request {
++  method: string;
++  path: string;
++  query: Record<string, string>;
++  headers: IncomingMessage['headers'];
++  bodyLength: number;
++  status: number;
++  /** The S3 error code answered, if any. */
++  error: string | null;
++}
++
++interface StoredObject {
++  data: Buffer;
++  lastModified: Date;
++  etag: string;
++}
++
++const xmlEscape = (s: string) =>
++  s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
++
++export class FakeS3Server {
++  readonly bucket: string;
++  readonly region: string;
++  readonly prefix: string;
++  allow: Set<FakeAction>;
++  maxKeys: number;
++  minPartSize: number;
++  now: () => Date;
++  credentials: FakeCredentials;
++  readonly objects = new Map<string, StoredObject>();
++  readonly uploads = new Map<string, { key: string; parts: Map<number, { data: Buffer; etag: string }> }>();
++  readonly requests: RecordedS3Request[] = [];
++  /** Every body that carried object bytes (PutObject, UploadPart), in arrival order. */
++  readonly received: Buffer[] = [];
++  /** The next request answers this, once (after its signature is checked). */
++  failNext: { status: number; code: string } | null = null;
++  /** Every credential the fake ever issued; all but the current one are expired. */
++  private readonly issued = new Map<string, { secret: string; token: string; expired: boolean }>();
++  /** Drop the connection of the next UploadPart number N (simulates a cut). */
++  cutPart: number | null = null;
++  private server: Server | null = null;
++  private seq = 0;
++
++  constructor(o: FakeS3Options = {}) {
++    this.bucket = o.bucket ?? 'client-dumps';
++    this.region = o.region ?? 'eu-central-1';
++    this.prefix = o.prefix ?? 'asf/host-1';
++    this.allow = new Set(o.allow ?? ['put', 'get', 'list']);
++    this.maxKeys = o.maxKeys ?? 1000;
++    this.minPartSize = o.minPartSize ?? 5 * 1024 * 1024;
++    this.now = o.now ?? (() => new Date());
++    this.credentials = this.issue();
++  }
++
++  private issue(): FakeCredentials {
++    const c = FakeS3Server.newCredentials();
++    this.issued.set(c.accessKeyId, { secret: c.secretAccessKey, token: c.sessionToken, expired: false });
++    return c;
++  }
++
++  /** Credential-shaped values built at run time (no fixture looks like a real key). */
++  static newCredentials(): FakeCredentials {
++    const r = () => randomUUID().replace(/-/g, '').toUpperCase();
++    return {
++      accessKeyId: ['ASIA', r().slice(0, 16)].join(''),
++      secretAccessKey: `${r()}${r()}`.slice(0, 40),
++      sessionToken: `fake-session-${r()}`,
++    };
++  }
++
++  /**
++   * The role's credentials expire and new ones are issued (what the metadata service hands out
++   * next). A request signed with the old ones is answered `ExpiredToken`.
++   */
++  rotate(): FakeCredentials {
++    for (const c of this.issued.values()) c.expired = true;
++    this.credentials = this.issue();
++    return this.credentials;
++  }
++
++  async start(): Promise<string> {
++    this.server = createServer((req, res) => {
++      this.handle(req, res).catch(() => {
++        if (!res.headersSent) res.writeHead(500);
++        res.end();
++      });
++    });
++    this.server.listen(0, '127.0.0.1');
++    await once(this.server, 'listening');
++    const { port } = this.server.address() as AddressInfo;
++    return `http://127.0.0.1:${port}`;
++  }
++
++  async stop(): Promise<void> {
++    if (!this.server) return;
++    this.server.closeAllConnections();
++    await new Promise<void>((r) => this.server?.close(() => r()));
++    this.server = null;
++  }
++
++  private error(res: ServerResponse, rec: RecordedS3Request, status: number, code: string): void {
++    rec.status = status;
++    rec.error = code;
++    res.writeHead(status, { 'content-type': 'application/xml' });
++    res.end(`<?xml version="1.0" encoding="UTF-8"?><Error><Code>${code}</Code><Message>fake</Message></Error>`);
++  }
++
++  private xml(res: ServerResponse, rec: RecordedS3Request, body: string, headers: Record<string, string> = {}): void {
++    rec.status = 200;
++    res.writeHead(200, { 'content-type': 'application/xml', ...headers });
++    res.end(`<?xml version="1.0" encoding="UTF-8"?>${body}`);
++  }
++
++  /** Recomputes the SigV4 signature from what arrived; returns an S3 error code or null. */
++  private verify(req: IncomingMessage, rawPath: string, query: Record<string, string>, body: Buffer): string | null {
++    const auth = req.headers.authorization ?? '';
++    const m =
++      /^AWS4-HMAC-SHA256 Credential=([^/]+)\/(\d{8})\/([^/]+)\/s3\/aws4_request, SignedHeaders=([a-z0-9;-]+), Signature=([0-9a-f]{64})$/.exec(
++        auth,
++      );
++    if (!m) return 'AccessDenied';
++    const [, akid, day, region, signedList, signature] = m as unknown as string[];
++    const cred = this.issued.get(akid ?? '');
++    if (!cred) return 'InvalidAccessKeyId';
++    if (region !== this.region) return 'AuthorizationHeaderMalformed';
++    const date = String(req.headers['x-amz-date'] ?? '');
++    if (!/^\d{8}T\d{6}Z$/.test(date) || date.slice(0, 8) !== day) return 'AccessDenied';
++    const at = Date.parse(
++      `${date.slice(0, 4)}-${date.slice(4, 6)}-${date.slice(6, 8)}T${date.slice(9, 11)}:${date.slice(11, 13)}:${date.slice(13, 15)}Z`,
++    );
++    if (Math.abs(at - this.now().getTime()) > 15 * 60_000) return 'RequestTimeTooSkewed';
++    const signed = (signedList ?? '').split(';');
++    for (const h of ['host', 'x-amz-date', 'x-amz-content-sha256', 'x-amz-security-token']) {
++      if (!signed.includes(h)) return 'AccessDenied';
++    }
++    if (req.headers['x-amz-security-token'] !== cred.token) return 'InvalidToken';
++    if (cred.expired) return 'ExpiredToken';
++    const payloadHash = String(req.headers['x-amz-content-sha256'] ?? '');
++    if (payloadHash !== sha256Hex(body)) return 'XAmzContentSHA256Mismatch';
++    const canonical = [
++      req.method,
++      uriEncode(decodeURIComponent(rawPath), true),
++      canonicalQuery(query),
++      `${signed
++        .map(
++          (h) =>
++            `${h}:${String(req.headers[h] ?? '')
++              .trim()
++              .replace(/ +/g, ' ')}`,
++        )
++        .join('\n')}\n`,
++      signed.join(';'),
++      payloadHash,
++    ].join('\n');
++    const sts = ['AWS4-HMAC-SHA256', date, `${day}/${region}/s3/aws4_request`, sha256Hex(canonical)].join('\n');
++    const expected = createHmac('sha256', signingKey(cred.secret, day ?? '', region ?? '', 's3'))
++      .update(sts)
++      .digest('hex');
++    return expected === signature ? null : 'SignatureDoesNotMatch';
++  }
++
++  private underPrefix(key: string): boolean {
++    return key.startsWith(`${this.prefix}/`) && !key.includes('..');
++  }
++
++  private async handle(req: IncomingMessage, res: ServerResponse): Promise<void> {
++    const url = new URL(req.url ?? '/', 'http://fake');
++    const query: Record<string, string> = {};
++    for (const [k, v] of url.searchParams) query[k] = v;
++    const rec: RecordedS3Request = {
++      method: req.method ?? '',
++      path: url.pathname,
++      query,
++      headers: req.headers,
++      bodyLength: 0,
++      status: 0,
++      error: null,
++    };
++    this.requests.push(rec);
++    if (req.method === 'PUT' && query.partNumber && Number(query.partNumber) === this.cutPart) {
++      this.cutPart = null;
++      req.socket.destroy();
++      return;
++    }
++    const chunks: Buffer[] = [];
++    for await (const c of req) chunks.push(c as Buffer);
++    const body = Buffer.concat(chunks);
++    rec.bodyLength = body.length;
++
++    const bad = this.verify(req, url.pathname, query, body);
++    if (bad)
++      return this.error(res, rec, ['ExpiredToken', 'AuthorizationHeaderMalformed'].includes(bad) ? 400 : 403, bad);
++    if (this.failNext) {
++      const f = this.failNext;
++      this.failNext = null;
++      return this.error(res, rec, f.status, f.code);
++    }
++
++    const parts = url.pathname.split('/');
++    const bucket = decodeURIComponent(parts[1] ?? '');
++    const key = decodeURIComponent(parts.slice(2).join('/'));
++    if (bucket !== this.bucket) return this.error(res, rec, 404, 'NoSuchBucket');
++
++    // ListObjectsV2
++    if (req.method === 'GET' && key === '') {
++      if (!this.allow.has('list') || query['list-type'] !== '2') return this.error(res, rec, 403, 'AccessDenied');
++      const prefix = query.prefix ?? '';
++      if (!prefix.startsWith(`${this.prefix}/`)) return this.error(res, rec, 403, 'AccessDenied');
++      const keys = [...this.objects.keys()].filter((k) => k.startsWith(prefix)).sort();
++      const start = query['continuation-token'] ? Number(query['continuation-token'].replace(/^t/, '')) : 0;
++      const page = keys.slice(start, start + this.maxKeys);
++      const truncated = start + this.maxKeys < keys.length;
++      const contents = page
++        .map((k) => {
++          const o = this.objects.get(k) as StoredObject;
++          return `<Contents><Key>${xmlEscape(k)}</Key><LastModified>${o.lastModified.toISOString()}</LastModified><ETag>${xmlEscape(o.etag)}</ETag><Size>${o.data.length}</Size><StorageClass>STANDARD</StorageClass></Contents>`;
++        })
++        .join('');
++      return this.xml(
++        res,
++        rec,
++        `<ListBucketResult><Name>${this.bucket}</Name><Prefix>${xmlEscape(prefix)}</Prefix><KeyCount>${page.length}</KeyCount><MaxKeys>${this.maxKeys}</MaxKeys><IsTruncated>${truncated}</IsTruncated>${contents}${truncated ? `<NextContinuationToken>t${start + this.maxKeys}</NextContinuationToken>` : ''}</ListBucketResult>`,
++      );
++    }
++    if (!this.underPrefix(key)) return this.error(res, rec, 403, 'AccessDenied');
++
++    if (req.method === 'GET') {
++      if (!this.allow.has('get')) return this.error(res, rec, 403, 'AccessDenied');
++      const o = this.objects.get(key);
++      if (!o) return this.error(res, rec, 404, 'NoSuchKey');
++      rec.status = 200;
++      res.writeHead(200, { 'content-type': 'application/octet-stream', etag: o.etag, 'content-length': o.data.length });
++      // Several writes, so the client sees the body in more than one chunk.
++      for (let i = 0; i < o.data.length; i += 7) res.write(o.data.subarray(i, i + 7));
++      res.end();
++      return;
++    }
++
++    if (req.method === 'PUT' && query.uploadId === undefined) {
++      if (!this.allow.has('put')) return this.error(res, rec, 403, 'AccessDenied');
++      if (req.headers['content-length'] === undefined) return this.error(res, rec, 411, 'MissingContentLength');
++      this.received.push(body);
++      if (req.headers['if-none-match'] === '*' && this.objects.has(key)) {
++        return this.error(res, rec, 412, 'PreconditionFailed');
++      }
++      const etag = `"${createHash('md5').update(body).digest('hex')}"`;
++      this.objects.set(key, { data: body, lastModified: this.lastModified(), etag });
++      rec.status = 200;
++      res.writeHead(200, { etag });
++      res.end();
++      return;
++    }
++
++    if (req.method === 'POST' && query.uploads !== undefined) {
++      if (!this.allow.has('put')) return this.error(res, rec, 403, 'AccessDenied');
++      this.seq += 1;
++      const id = `up-${this.seq}-${randomUUID()}`;
++      this.uploads.set(id, { key, parts: new Map() });
++      return this.xml(
++        res,
++        rec,
++        `<InitiateMultipartUploadResult><Bucket>${this.bucket}</Bucket><Key>${xmlEscape(key)}</Key><UploadId>${id}</UploadId></InitiateMultipartUploadResult>`,
++      );
++    }
++
++    const upload = query.uploadId === undefined ? undefined : this.uploads.get(query.uploadId);
++    if (req.method === 'PUT' && query.uploadId !== undefined) {
++      if (!this.allow.has('put')) return this.error(res, rec, 403, 'AccessDenied');
++      if (!upload || upload.key !== key) return this.error(res, rec, 404, 'NoSuchUpload');
++      const n = Number(query.partNumber);
++      if (!Number.isInteger(n) || n < 1 || n > 10_000) return this.error(res, rec, 400, 'InvalidArgument');
++      this.received.push(body);
++      const etag = `"${createHash('md5').update(body).digest('hex')}"`;
++      upload.parts.set(n, { data: body, etag });
++      rec.status = 200;
++      res.writeHead(200, { etag });
++      res.end();
++      return;
++    }
++
++    if (req.method === 'POST' && query.uploadId !== undefined) {
++      if (!this.allow.has('put')) return this.error(res, rec, 403, 'AccessDenied');
++      if (!upload || upload.key !== key) return this.error(res, rec, 404, 'NoSuchUpload');
++      const listed = [
++        ...body.toString('utf8').matchAll(/<Part><PartNumber>(\d+)<\/PartNumber><ETag>([^<]+)<\/ETag><\/Part>/g),
++      ].map((m) => ({ n: Number(m[1]), etag: (m[2] ?? '').replace(/&quot;/g, '"') }));
++      if (listed.length === 0) return this.error(res, rec, 400, 'MalformedXML');
++      const chosen: Buffer[] = [];
++      for (const [i, p] of listed.entries()) {
++        const stored = upload.parts.get(p.n);
++        if (!stored || stored.etag !== p.etag || (i > 0 && (listed[i - 1]?.n ?? 0) >= p.n)) {
++          return this.error(res, rec, 400, 'InvalidPart');
++        }
++        if (i < listed.length - 1 && stored.data.length < this.minPartSize) {
++          return this.error(res, rec, 400, 'EntityTooSmall');
++        }
++        chosen.push(stored.data);
++      }
++      if (req.headers['if-none-match'] === '*' && this.objects.has(key)) {
++        return this.error(res, rec, 412, 'PreconditionFailed');
++      }
++      const data = Buffer.concat(chosen);
++      this.objects.set(key, { data, lastModified: this.lastModified(), etag: `"multi-${listed.length}"` });
++      this.uploads.delete(query.uploadId as string);
++      return this.xml(
++        res,
++        rec,
++        `<CompleteMultipartUploadResult><Bucket>${this.bucket}</Bucket><Key>${xmlEscape(key)}</Key><ETag>"multi"</ETag></CompleteMultipartUploadResult>`,
++      );
++    }
++
++    if (req.method === 'DELETE' && query.uploadId !== undefined) {
++      if (!this.allow.has('abort')) return this.error(res, rec, 403, 'AccessDenied');
++      this.uploads.delete(query.uploadId);
++      rec.status = 204;
++      res.writeHead(204);
++      res.end();
++      return;
++    }
++    if (req.method === 'DELETE') {
++      if (!this.allow.has('delete')) return this.error(res, rec, 403, 'AccessDenied');
++      this.objects.delete(key);
++      rec.status = 204;
++      res.writeHead(204);
++      res.end();
++      return;
++    }
++    return this.error(res, rec, 405, 'MethodNotAllowed');
++  }
++
++  /** S3 keeps LastModified to the second. */
++  private lastModified(): Date {
++    return new Date(Math.floor(this.now().getTime() / 1000) * 1000);
++  }
++}
+diff --git a/core/packages/dump-s3/src/testing/fixtures.ts b/core/packages/dump-s3/src/testing/fixtures.ts
+new file mode 100644
+index 0000000..65b9bd4
+--- /dev/null
++++ b/core/packages/dump-s3/src/testing/fixtures.ts
+@@ -0,0 +1,105 @@
++// Test data for the dump seam: `age` files (synthetic, and real when the `age` binary is
++// installed), the clear-text and wrongly-encrypted forms a dump store must refuse, and streams.
++import { spawnSync } from 'node:child_process';
++import { randomBytes } from 'node:crypto';
++import { Readable } from 'node:stream';
++import { AGE_MAGIC } from '../proposed-contract.js';
++
++const raw64 = (n: number) => randomBytes(n).toString('base64').replace(/=+$/, '');
++
++/** A well-formed binary `age` header to one X25519 recipient (random values), then `payload`. */
++export function ageFile(payload: Buffer = randomBytes(64), opts: { grease?: boolean; recipients?: number } = {}) {
++  const stanzas: string[] = [];
++  for (let i = 0; i < (opts.recipients ?? 1); i += 1) stanzas.push(`-> X25519 ${raw64(32)}\n${raw64(32)}\n`);
++  // A grease stanza whose body spans two lines (a full 64-character line, then a short one).
++  if (opts.grease) stanzas.push(`-> 7v-grease abc\n${raw64(48)}\n${raw64(10)}\n`);
++  return Buffer.concat([Buffer.from(`${AGE_MAGIC}${stanzas.join('')}--- ${raw64(32)}\n`, 'latin1'), payload]);
++}
++
++/** A passphrase (`scrypt`) `age` file: the host would have to know the passphrase to write it. */
++export function scryptAgeFile(payload: Buffer = randomBytes(64)): Buffer {
++  return Buffer.concat([
++    Buffer.from(`${AGE_MAGIC}-> scrypt ${raw64(16)} 18\n${raw64(32)}\n--- ${raw64(32)}\n`, 'latin1'),
++    payload,
++  ]);
++}
++
++/** An `age` file to an SSH key: a recipient type the host config cannot name. */
++export function sshAgeFile(): Buffer {
++  return Buffer.concat([
++    Buffer.from(`${AGE_MAGIC}-> ssh-ed25519 AbCdEf ${raw64(32)}\n${raw64(32)}\n--- ${raw64(32)}\n`, 'latin1'),
++    randomBytes(32),
++  ]);
++}
++
++/** Armored `age` (PEM-like): not the one form a store accepts. */
++export const armoredAge = (): Buffer =>
++  Buffer.from(
++    `-----BEGIN AGE ENCRYPTED FILE-----\n${randomBytes(90).toString('base64')}\n-----END AGE ENCRYPTED FILE-----\n`,
++  );
++
++/** What `pg_dump --format=custom` writes first: a clear-text dump. */
++export const clearDump = (): Buffer =>
++  Buffer.concat([Buffer.from('PGDMP\x01\x10\x00\x04\x08\x08\x01\x01'), randomBytes(200)]);
++
++/** A plain SQL dump, with a recognisable canary row. */
++export const clearSqlDump = (canary: string): Buffer =>
++  Buffer.from(`--\n-- PostgreSQL database dump\n--\nCOPY public.work_items (key) FROM stdin;\n${canary}\n\\.\n`);
++
++/** A readable that yields `data` in chunks of `size` bytes (default: one chunk). */
++export function streamOf(data: Buffer, size = data.length || 1): Readable {
++  const chunks: Buffer[] = [];
++  for (let i = 0; i < data.length; i += size) chunks.push(data.subarray(i, i + size));
++  return Readable.from(chunks, { objectMode: false });
++}
++
++/** A readable that yields `first`, then fails (a dump process that died). */
++export function failingStream(first: Buffer): Readable {
++  return Readable.from(
++    (async function* () {
++      yield first;
++      throw new Error('pg_dump exited 1');
++    })(),
++    { objectMode: false },
++  );
++}
++
++export async function readAll(r: Readable): Promise<Buffer> {
++  const chunks: Buffer[] = [];
++  for await (const c of r) chunks.push(Buffer.from(c as Uint8Array));
++  return Buffer.concat(chunks);
++}
++
++/** True when the `age` and `age-keygen` binaries are installed (CI may not have them). */
++export function hasAge(): boolean {
++  return (
++    spawnSync('age', ['--version'], { encoding: 'utf8' }).status === 0 &&
++    spawnSync('age-keygen', ['--help'], { encoding: 'utf8' }).error === undefined
++  );
++}
++
++/** A fresh key pair from `age-keygen` (the identity stays in this process). */
++export function ageKeyPair(): { recipient: string; identity: string } {
++  const out = spawnSync('age-keygen', [], { encoding: 'utf8' });
++  const recipient = /public key: (age1[0-9a-z]+)/.exec(out.stdout + out.stderr)?.[1];
++  const identity = out.stdout.split('\n').find((l) => l.startsWith('AGE-SECRET-KEY-1'));
++  if (!recipient || !identity) throw new Error('age-keygen gave no key pair');
++  return { recipient, identity };
++}
++
++/** Real `age` encryption to `recipient`, as the host's dump job does. */
++export function ageEncrypt(data: Buffer, recipient: string): Buffer {
++  const r = spawnSync('age', ['-r', recipient], { input: data });
++  if (r.status !== 0) throw new Error('age failed');
++  return r.stdout;
++}
++
++/** Real `age` decryption with an identity given on a pipe (never a file), as the restore check does. */
++export function ageDecrypt(data: Buffer, identity: string): Buffer {
++  const r = spawnSync('bash', ['-c', 'age -d -i <(printf "%s\\n" "$ID") '], {
++    input: data,
++    env: { PATH: process.env.PATH ?? '', ID: identity },
++  });
++  if (r.status !== 0) throw new Error('age -d failed');
++  return r.stdout;
++}
+diff --git a/core/packages/dump-s3/tsconfig.json b/core/packages/dump-s3/tsconfig.json
+new file mode 100644
+index 0000000..e1196fd
+--- /dev/null
++++ b/core/packages/dump-s3/tsconfig.json
+@@ -0,0 +1,14 @@
++{
++  "extends": "../../tsconfig.base.json",
++  "compilerOptions": {
++    "rootDir": "src",
++    "outDir": "dist",
++    "tsBuildInfoFile": "dist/.tsbuildinfo"
++  },
++  "include": ["src/**/*"],
++  "references": [
++    {
++      "path": "../seams"
++    }
++  ]
++}
+diff --git a/core/pnpm-lock.yaml b/core/pnpm-lock.yaml
+index 2c901c4..dd9598a 100644
+--- a/core/pnpm-lock.yaml
++++ b/core/pnpm-lock.yaml
+@@ -275,6 +275,25 @@ importers:
+         specifier: 'catalog:'
+         version: 5.1.2(@opentelemetry/api@1.10.0)(@types/node@22.20.7)(vite@8.4.0(@types/node@22.20.7)(jiti@2.7.0)(yaml@2.9.1))
+ 
++  packages/dump-s3:
++    dependencies:
++      '@asf/seams':
++        specifier: workspace:*
++        version: link:../seams
++      zod:
++        specifier: 'catalog:'
++        version: 4.6.7
++    devDependencies:
++      '@types/node':
++        specifier: 'catalog:'
++        version: 22.20.7
++      typescript:
++        specifier: 'catalog:'
++        version: 5.9.3
++      vitest:
++        specifier: 'catalog:'
++        version: 5.1.2(@opentelemetry/api@1.10.0)(@types/node@22.20.7)(vite@8.4.0(@types/node@22.20.7)(jiti@2.7.0)(yaml@2.9.1))
++
+   packages/forge-github:
+     dependencies:
+       '@asf/seams':
+diff --git a/core/scripts/image-build.sh b/core/scripts/image-build.sh
+index 5852b05..675e305 100755
+--- a/core/scripts/image-build.sh
++++ b/core/scripts/image-build.sh
+@@ -1,7 +1,10 @@
+ #!/usr/bin/env bash
+ # Builds the service image (plan-v0.6 §3.7) with `docker compose build`, after checking that every
+ # base image is pinned by digest (`<name>[:tag]@sha256:<64 hex>`): an unpinned base could change
+-# under the same name. Postgres's image must be pinned too (compose.yaml refuses it unset).
++# under the same name. Postgres's image must be pinned too: compose.yaml runs it, and the build
++# takes the dump tools' PGDG source from it (plan-v0.8 3.1). v0.8: the build lives in the overlay
++# compose.build.yaml, so a client host (deploy/install.sh) runs compose.yaml by digest and never
++# builds. The result is tagged `asf-service:local` unless ASF_SERVICE_IMAGE names another tag.
+ #
+ #   ASF_NODE_IMAGE=... ASF_ENVOY_IMAGE=... ASF_POSTGRES_IMAGE=... \
+ #   ASF_CONFIG_DIR=... ASF_E2B_CHANNEL=... scripts/image-build.sh
+@@ -15,4 +18,5 @@ for v in ASF_NODE_IMAGE ASF_ENVOY_IMAGE ASF_POSTGRES_IMAGE; do
+   pinned "${!v:-}" || die "$v must name an image pinned by digest (name[:tag]@sha256:<64 hex>)"
+ done
+ command -v docker >/dev/null 2>&1 || die "docker is required"
+-docker compose -f "$core_dir/compose.yaml" build service
++export ASF_SERVICE_IMAGE="${ASF_SERVICE_IMAGE:-asf-service:local}"
++docker compose -f "$core_dir/compose.yaml" -f "$core_dir/compose.build.yaml" build service
+diff --git a/core/scripts/lint-sh.sh b/core/scripts/lint-sh.sh
+index f2f8fc1..34d81e3 100755
+--- a/core/scripts/lint-sh.sh
++++ b/core/scripts/lint-sh.sh
+@@ -22,6 +22,8 @@ while IFS= read -r -d '' f; do files+=("$f"); done < <(
+   find packages/sandbox-e2b/template -type f \( -name '*.sh' -o -name 'asf-lockdown' \) -print0 2>/dev/null
+   # v0.6 (request V6-6 1): the seat box's runner and its tests (deleted in v0.7 with the seat box).
+   find packages/seat-box/vm -type f \( -name '*.sh' -o -name 'asf-seat-runner' \) -print0 2>/dev/null
++  # v0.8 (V8-11): the install kit and the session hook (no .sh extension).
++  find deploy -type f \( -name '*.sh' -o -name 'asf-session-hook' \) -print0 2>/dev/null
+   # The onboard skill's scripts (request V3-4 #2): bash, with no .sh extension.
+   find ../packs/core/skills/onboard/scripts -type f -print0 2>/dev/null
+ )
+-- 
+2.43.0
+

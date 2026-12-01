@@ -48,6 +48,7 @@ import {
   MODEL_IP,
   modelAccount,
   OPENROUTER_ANSWERS_AS,
+  OPENROUTER_SECRET_REF,
   openRouterDeploy,
   SECRET_REF,
 } from './key-route.js';
@@ -85,6 +86,8 @@ export const E2E_DEPLOY = {
 export function keyRouteDeploy(o: {
   route: Exclude<E2eRoute, 'seat'>;
   keyFile: string;
+  /** Route openrouter: the `anthropic-api` key file a key-route deployment also names. */
+  anthropicKeyFile?: string;
   digest: string;
   usage: boolean;
   account?: Partial<E2eModelAccount>;
@@ -93,7 +96,9 @@ export function keyRouteDeploy(o: {
   const provider = o.route === 'openrouter' ? 'openrouter' : 'anthropic';
   return {
     ...rest,
-    modelKey: { file: o.keyFile, secretRef: SECRET_REF },
+    modelKey: { file: o.anthropicKeyFile ?? o.keyFile, secretRef: SECRET_REF },
+    // Review fix W1: route openrouter reads its own key file, under its own name.
+    ...(o.route === 'openrouter' ? { openrouterKey: { file: o.keyFile, secretRef: OPENROUTER_SECRET_REF } } : {}),
     modelAccount: modelAccount(o.account),
     harness: digestsFor(o.digest),
     ...(o.usage ? { meter: { usage: { [provider]: true } } } : {}),
@@ -278,6 +283,8 @@ export class World {
   private lastSweep = Date.now();
   /** v0.7: the key file the deployment names (key routes only). */
   keyFile = '';
+  /** Route openrouter: the anthropic-api key file beside its own (review fix W1). */
+  anthropicKeyFile = '';
 
   /** v0.6: the real seat runner, with `seatRunner`. */
   seatRunner: SeatRunnerRig | null = null;
@@ -376,7 +383,11 @@ export class World {
         answersAs: OPENROUTER_ANSWERS_AS,
       });
       await this.modelApi.start();
-      this.keyFile = await this.writePrivate('model-key', `${this.opts.keyText ?? keyOf(key)}\n`);
+      // Review fix W1: one key per file; route openrouter's is its own.
+      if (key === 'openrouter') {
+        this.anthropicKeyFile = await this.writePrivate('model-key', `${keyOf('anthropic-api')}\n`);
+        this.keyFile = await this.writePrivate('openrouter-key', `${this.opts.keyText ?? keyOf(key)}\n`);
+      } else this.keyFile = await this.writePrivate('model-key', `${this.opts.keyText ?? keyOf(key)}\n`);
     }
     this.proxy = this.makeProxy();
     if (this.opts.seatRunner) this.seatRunner = await userModeSeatRunner(this.harness.binPath);
@@ -519,6 +530,7 @@ export class World {
     return keyRouteDeploy({
       route: key,
       keyFile: this.keyFile,
+      ...(this.anthropicKeyFile ? { anthropicKeyFile: this.anthropicKeyFile } : {}),
       digest: await fileDigest(this.harness.binPath),
       usage: this.opts.usage === true || key === 'openrouter',
       ...(this.opts.account ? { account: this.opts.account } : {}),

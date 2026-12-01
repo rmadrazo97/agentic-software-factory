@@ -15,6 +15,7 @@ import {
   budgetFor,
   createAdapters,
   DeployWiringError,
+  keyRouteStartProblems,
   modelRouteProblem,
   modelRoutesFor,
   SEAT_ROUTE,
@@ -300,3 +301,102 @@ describe('the budget timer (V7-5: the month never older than 10 minutes)', () =>
     expect(errors).toContain('budget.timer_failed');
   });
 });
+
+const OR_CONFIG = {
+  enabled: true,
+  spikes: { or1: 'passed', t1: 'passed' },
+  model: 'anthropic/claude-sonnet-5.5',
+  helperModels: [],
+  upstream: { slug: 'anthropic', answersAs: 'Anthropic' },
+  secretRef: 'openrouter-key',
+  byok: { exclusive: true, includeInKeyLimit: true, includeInWorkspaceBudget: true },
+  account: { training: 'off', promptLogging: 'off', responseCache: 'off', zdr: false, checkedOn: '2026-11-25' },
+} as const;
+const OR_DEPLOY: DeployConfig = {
+  ...KEY_DEPLOY,
+  openrouter: OR_CONFIG as never,
+  openrouterKey: { file: '/etc/asf/openrouter-key', secretRef: 'openrouter-key' },
+};
+
+describe('v0.7 review fix W1: route openrouter has its own key', () => {
+  it('wired only with deploy.openrouterKey under the name its config names, apart from modelKey', () => {
+    const now = new Date('2026-12-14T12:00:00Z');
+    expect(Object.keys(modelRoutesFor(OR_DEPLOY, { now }).routes).sort()).toEqual(['anthropic-api', 'openrouter']);
+    const { openrouterKey: _k, ...noKey } = OR_DEPLOY;
+    expect(modelRoutesFor(noKey, { now })).toMatchObject({ off: [{ rule: 'openrouter-key-missing' }] });
+    expect(modelRoutesFor(noKey, { now }).routes.openrouter).toBeUndefined();
+    const shared = { ...OR_DEPLOY, openrouterKey: { file: '/etc/asf/model-key', secretRef: 'model-key' } };
+    expect(modelRoutesFor(shared, { now })).toMatchObject({ off: [{ rule: 'openrouter-key-mismatch' }] });
+    const other = { ...OR_DEPLOY, openrouterKey: { file: '/etc/asf/or', secretRef: 'another-key' } };
+    expect(modelRoutesFor(other, { now }).routes.openrouter).toBeUndefined();
+  });
+
+  it('each route reads its own key file (the lease and the start checks)', async () => {
+    const routes = modelRoutesFor(OR_DEPLOY, { now: new Date('2026-12-14T12:00:00Z') }).routes;
+    const read: string[] = [];
+    const readKey = async (f: string) => {
+      read.push(f);
+      return f.includes('openrouter') ? ['sk', 'or', 'v1', 'ab12'.repeat(16)].join('-') : ['sk', 'ant', 'api03', 'Z'.repeat(40)].join('-');
+    };
+    const ctx = {
+      config: { deploy: OR_DEPLOY },
+      routes,
+      factory: { current: () => ({ runner: { harness: { version: '2.1.7' } } }) },
+      proxy: { adapter: 'fake-proxy', carriesModelRule: true },
+    } as unknown as ServiceContext;
+    expect(await keyRouteStartProblems(ctx, readKey)).toEqual([]);
+    expect(read.sort()).toEqual(['/etc/asf/model-key', '/etc/asf/openrouter-key']);
+  });
+});
+
+describe('v0.7 review fix W2: start-up names what would refuse every key-route step', () => {
+  it('a refused key file, a missing digest, a route left off and a proxy with no model rule: each a rule and a Needs-you line', async () => {
+    const { ctx, lines } = budgetContext({ deploy: { ...KEY_DEPLOY, openrouter: { enabled: true } as never } });
+    const w = budgetFor();
+    w.bind(() => ctx);
+    const pinless = { ...(ctx.factory.current() as object), runner: { harness: { version: '9.9.9' }, maxTurns: 40, limits: { maxBudgetUsd: 6 } } };
+    const full = {
+      ...ctx,
+      budget: w.budget,
+      factory: { current: () => pinless },
+      proxy: { adapter: 'envoy', carriesModelRule: false },
+    } as unknown as ServiceContext;
+    const out = await startBudget(full, { readKey: async () => ['sk', 'ant', 'oat01', 'y'.repeat(40)].join('-') });
+    expect(out).toEqual({ monthLoaded: true });
+    const rules = lines.filter((l) => l.event === 'startup.key_route').map((l) => l.fields?.rule);
+    expect(rules).toEqual(expect.arrayContaining(['key-form', 'digest-missing', 'proxy-no-model-rule', 'config-missing']));
+    const needs = w.budget.needsYou(ctx.clock.now());
+    expect(needs.some((n) => n.includes('cannot carry a model rule'))).toBe(true);
+    expect(needs.some((n) => n.includes('no digest for harness 9.9.9'))).toBe(true);
+    expect(JSON.stringify(needs)).not.toContain('oat01');
+  });
+
+  it('a seat deployment has none', async () => {
+    const ctx = { config: { deploy: SEAT_DEPLOY }, routes: {}, factory: { current: () => null }, proxy: {} } as never;
+    expect(await keyRouteStartProblems(ctx)).toEqual([]);
+  });
+});
+
+describe('v0.7 review fix W3: the budget sweep never hangs the timer', () => {
+  it('a sweep past its time is logged and the timer goes on; stop returns', async () => {
+    const errors: string[] = [];
+    const log = { info: () => {}, warn: () => {}, error: (e: string) => void errors.push(e) };
+    let calls = 0;
+    const ctx = {
+      budget: {
+        sweep: () => {
+          calls += 1;
+          return new Promise<void>(() => undefined);
+        },
+      },
+      clock: { now: () => new Date() },
+    };
+    const t = createBudgetTimer(ctx as never, log, { everyMs: 5, timeoutMs: 10, firstMs: 1 });
+    t.start();
+    await new Promise((r) => setTimeout(r, 80));
+    await t.stop();
+    expect(calls).toBeGreaterThan(1);
+    expect(errors).toContain('budget.sweep_timeout');
+  });
+});
+

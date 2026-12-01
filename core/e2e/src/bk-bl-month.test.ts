@@ -51,7 +51,10 @@ describe.skipIf(!hasDatabase)('(bk), (bl) the month', () => {
     const triages = w.sandbox.of('triage').length;
     await w.tick();
     expect(w.sandbox.of('triage')).toHaveLength(triages);
-    expect((await w.item('ASF-2')).item.state).not.toBe('triaged');
+    // Review fix (V7-10b requests §5b): it waits, `created`, with no step and no failure; the
+    // deferral names the month.
+    expect((await w.item('ASF-2')).item).toMatchObject({ state: 'created', reason: null });
+    expect(w.log.lines.some((l) => l.includes('intake.triage.deferred') && l.includes('"budget"'))).toBe(true);
 
     // The owner's own request is triaged (person-accepted, call 5), accepted, runs and merges.
     const next = await w.accepted('Add a --yaml flag to the export command');
@@ -60,6 +63,8 @@ describe.skipIf(!hasDatabase)('(bk), (bl) the month', () => {
     expect((await w.item(next.key)).item.state).toBe('merged');
     await w.sweep();
     expect((await notices(w)).sort()).toEqual(['day', 'p80']);
+    // The agent-raised item still waits for the month.
+    expect((await w.item('ASF-2')).item.state).toBe('created');
   }, 180_000);
 
   it('(bl) at 100%: an accepted request does not start; Slack names the line; a merged higher cap resumes it', async () => {
