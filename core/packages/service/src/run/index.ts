@@ -2,6 +2,7 @@
 // RunControl, `status`, `retry`, and restart recovery. WP-10's wiring calls
 // `createRunParts(() => ctx)` once and puts `steps`, `control` and `stepInputs` in the context;
 // the parts read the context lazily, when they work.
+import { ApiError } from '@asf/api';
 import type { Http, Module, ServiceContext } from '../context.js';
 import { kill, retry } from './actions.js';
 import { Control, type ControlOptions } from './control.js';
@@ -81,6 +82,11 @@ export function createRunModule(opts: RunModuleOptions & { ctx?: () => ServiceCo
         return { paused: false };
       });
       http.handle('retry', (input, caller) => retry(c, input, caller));
+      // V3-0 placeholder (wave A): V3-10 serves an item's accepted brief here (`factory brief`,
+      // plan-v0.3 §3.6). Refuses, reading nothing.
+      http.handle('getStepInput', async () => {
+        throw new ApiError('unavailable', 'the brief is not available here yet', 'not-built');
+      });
     },
     async tick(c: ServiceContext): Promise<void> {
       await sweepTexts(c);

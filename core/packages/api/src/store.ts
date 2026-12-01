@@ -284,7 +284,13 @@ export interface StoreQueries {
    * `run.answered { count }` and both transitions. One transaction. The caller checks the
    * requester and masks the text first.
    */
-  answerRun(i: { runId: string; maskedAnswersJson: string; count: number; textExpiresAt: Date; actor: Actor }): Promise<Run>;
+  answerRun(i: {
+    runId: string;
+    maskedAnswersJson: string;
+    count: number;
+    textExpiresAt: Date;
+    actor: Actor;
+  }): Promise<Run>;
   /**
    * Accept of a waiting run's changed-criteria draft (§3.1 step 6; CLI only, §3.8): the brief must
    * be the item's latest `draft` at `version` with `sha256`, unexpired, and the run `waiting` on

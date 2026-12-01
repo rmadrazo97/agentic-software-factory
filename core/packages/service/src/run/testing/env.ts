@@ -21,8 +21,8 @@ import {
   type Repo,
   type Run,
   type Store,
-  type WorkItem,
   unbuiltSpecParts,
+  type WorkItem,
 } from '@asf/api';
 import { corePack } from '@asf/pack-core';
 import { readTar, type TarEntry, tarFromEntries } from '@asf/seams';

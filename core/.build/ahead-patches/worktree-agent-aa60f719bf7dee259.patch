@@ -1,0 +1,2606 @@
+From f5a534a3622ee10f6308d3121f440c5066c53659 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Tue, 1 Dec 2026 02:24:34 +0000
+Subject: [PATCH] v0.7 ahead: route-openrouter (BYOK, pinned slug and upstream,
+ fallbacks off; off until OR-1 and T-1)
+
+Built on fakes: HTTP fake of OpenRouter's Messages endpoint, a test proxy applying the
+ModelRule, seams' modelRouteContract and a proposed keyRouteContract. Usage and price
+rules shared with the Anthropic route defined locally (accounting.ts). 174 tests.
+Contract proposals: core/.build/requests/ahead-v07-openrouter.md.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01XFDgWAx11SfQwBccSAMnQs
+---
+ core/.build/notes/ahead-v07-openrouter.md     |  52 ++++
+ core/.build/requests/ahead-v07-openrouter.md  |  60 ++++
+ core/.dependency-cruiser.cjs                  |   2 +-
+ core/packages/route-openrouter/package.json   |  34 +++
+ .../route-openrouter/src/accounting.test.ts   | 223 +++++++++++++++
+ .../route-openrouter/src/accounting.ts        | 267 ++++++++++++++++++
+ .../route-openrouter/src/config.test.ts       | 123 ++++++++
+ core/packages/route-openrouter/src/config.ts  | 176 ++++++++++++
+ .../route-openrouter/src/http.test.ts         | 233 +++++++++++++++
+ core/packages/route-openrouter/src/index.ts   |  34 +++
+ .../route-openrouter/src/key-form.test.ts     |  35 +++
+ .../packages/route-openrouter/src/key-form.ts |  50 ++++
+ .../route-openrouter/src/openrouter.test.ts   | 245 ++++++++++++++++
+ .../route-openrouter/src/openrouter.ts        | 228 +++++++++++++++
+ .../route-openrouter/src/proposed-contract.ts | 124 ++++++++
+ .../src/test/fake-openrouter-server.ts        | 209 ++++++++++++++
+ .../route-openrouter/src/test/fixtures.ts     |  70 +++++
+ .../src/test/key-route-contract.ts            | 122 ++++++++
+ .../route-openrouter/src/test/sim-proxy.ts    |  94 ++++++
+ core/packages/route-openrouter/tsconfig.json  |  14 +
+ core/pnpm-lock.yaml                           |  16 ++
+ 21 files changed, 2410 insertions(+), 1 deletion(-)
+ create mode 100644 core/.build/notes/ahead-v07-openrouter.md
+ create mode 100644 core/.build/requests/ahead-v07-openrouter.md
+ create mode 100644 core/packages/route-openrouter/package.json
+ create mode 100644 core/packages/route-openrouter/src/accounting.test.ts
+ create mode 100644 core/packages/route-openrouter/src/accounting.ts
+ create mode 100644 core/packages/route-openrouter/src/config.test.ts
+ create mode 100644 core/packages/route-openrouter/src/config.ts
+ create mode 100644 core/packages/route-openrouter/src/http.test.ts
+ create mode 100644 core/packages/route-openrouter/src/index.ts
+ create mode 100644 core/packages/route-openrouter/src/key-form.test.ts
+ create mode 100644 core/packages/route-openrouter/src/key-form.ts
+ create mode 100644 core/packages/route-openrouter/src/openrouter.test.ts
+ create mode 100644 core/packages/route-openrouter/src/openrouter.ts
+ create mode 100644 core/packages/route-openrouter/src/proposed-contract.ts
+ create mode 100644 core/packages/route-openrouter/src/test/fake-openrouter-server.ts
+ create mode 100644 core/packages/route-openrouter/src/test/fixtures.ts
+ create mode 100644 core/packages/route-openrouter/src/test/key-route-contract.ts
+ create mode 100644 core/packages/route-openrouter/src/test/sim-proxy.ts
+ create mode 100644 core/packages/route-openrouter/tsconfig.json
+
+diff --git a/core/.build/notes/ahead-v07-openrouter.md b/core/.build/notes/ahead-v07-openrouter.md
+new file mode 100644
+index 0000000..ce3afec
+--- /dev/null
++++ b/core/.build/notes/ahead-v07-openrouter.md
+@@ -0,0 +1,52 @@
++# Ahead v07-openrouter: route `openrouter` (plan-v0.7 3.1, V7-3's OpenRouter half)
++
++Built ahead of V7-0 in its own worktree, on fakes only. **Off unless configured**, and off until spikes OR-1 and T-1 pass (plan 3.1, §12). No real key, account or network call in any test.
++
++State: `tsc -b packages/route-openrouter` passes; 174 tests pass (`pnpm --filter @asf/route-openrouter test`); Biome passes over the whole tree; dependency-cruiser passes (checked against two planted violations). Contract changes needed: `core/.build/requests/ahead-v07-openrouter.md`.
++
++## What is here (`core/packages/route-openrouter`, `@asf/route-openrouter`)
++- `src/proposed-contract.ts`: plan §5's `ModelRule`, `UsageRecord`, `PriceRow`, `MODEL_REFUSALS`, `METER_MODES`, copied unchanged, plus the proposed `KeyModelRoute` (§5's `ModelRoute` + `filterRequest`, `readAnswer`, `onError`) and their types. Deleted once V7-0 lands them in seams.
++- `src/openrouter.ts`: `openRouterRoute(raw, now)` (load + build, or `{ on: false, refusals }`), `createOpenRouterRoute(config, now)` (re-checks, throws `RouteRefused`: no caller can build a route that is off). Host `openrouter.ai`, `POST`, path `/api/v1/messages` exactly (query ignored), `Authorization: Bearer` from `secretRef`, usage mode only, `maxOpenCalls: 4`.
++- `src/config.ts`: the route's config. Every field required, no defaults, unknown fields refused. Off when absent, `enabled !== true`, `spikes.or1`/`spikes.t1` not `passed`, any BYOK switch false (`exclusive`, `includeInKeyLimit`, `includeInWorkspaceBudget`), `training`/`promptLogging`/`responseCache` not `off`, `zdr` not stated, `secretRef` not a name (or shaped like a key), `checkedOn` bad or in the future. A console check older than 35 days is a `needsYou` line, not off (plan 3.4's rule).
++- `src/key-form.ts`: `checkOpenRouterKey` (only `sk-or-v1-` + 64 lower-case hex; refuses subscription/OAuth `sk-ant-o…`, Anthropic API keys, JWTs, whitespace, other shapes; fixed text, never the value). `checkSlug` (refuses `~`, `@preset`, `openrouter/*`, any `:` variant, `[1m]`, upper case, lists, non-`author/model`).
++- `src/accounting.ts`: **the usage and price rules shared with the Anthropic route, defined locally** because no shared module exists yet. No OpenRouter knowledge in it: reads Anthropic Messages answers (JSON and SSE), builds the `UsageRecord`, checks `prices` strictly, prices one call per plan 3.2. See "Shared rules" below.
++- Test code (`src/test/`): `fake-openrouter-server.ts` (HTTP fake), `sim-proxy.ts` (a test-only stand-in for V7-4's proxy that applies a `ModelRule` over real HTTP), `key-route-contract.ts` (the proposed key-route contract suite), `fixtures.ts` (keys built by concatenation).
++
++## Safety invariants covered
++- **inv-62** (key only at the proxy): canary key seen by the fake only as the Bearer on `POST /api/v1/messages`; never in env, rule, records, or what the sandbox reads; the sandbox's own `authorization`/`x-api-key` never arrive; batch, chat-completions and count-tokens paths and `GET` → 403 with nothing forwarded.
++- **inv-63** (API-key form only): table of 13 bad shapes, each `key-form` with text holding no 6-char fragment of the value; the placeholder fails `checkKey`; (bn) a subscription token forced past the check gets 401 from the fake and maps to `queue`.
++- **inv-65** (model and host pinned, no fallback, no gateway cache, drift fails closed): request side strips `provider`, `models`, `fallbacks`, `preset`, `route`, `plugins`, `transforms` and sets the route's pin; strips credential, cookie, `x-openrouter-*` and attribution headers; refuses forbidden and unpinned slugs as `drift` before any key is added. Answer side: another provider, another model, a dated permaslug, or no provider named → drift (502 to the sandbox, still counted and priced). 402/403 → `budget`, 404/401/503 → `queue`, one request each, `retry: false` always.
++- **inv-58 / inv-61** at the route: OpenRouter's `usage.cost: 0` changes nothing; JSON and full streams read to the last usage event; a cut stream and a 2xx with no usage are priced at the dearest `maxCallUsd`, `priced: false`; an error with no usage is $0 and still a call; an unpriced helper is priced at the row that makes the call dearest; prices round **up** to the micro-dollar, so no call with tokens is $0 (property test, 2000 cases); `prices` refuses any fee, markup or multiplier key, zero, negative, NaN, strings; an empty table throws rather than price at $0.
++- Seams' current `modelRouteContract` (v0.1) and the proposed `keyRouteContract` both run green on the route.
++
++## Choices (ours, one line each)
++- Package `route-openrouter`, not `route-key`: the plan puts both routes in `route-key`; a separate folder avoids colliding with whoever builds the Anthropic half. Fold into `route-key/src/openrouter.ts` at wave B, or keep it (request §6).
++- The pin: plan 3.1 says strip any `provider` object; this route strips it **and then sets its own** `{ only: [upstream], order: [upstream], allow_fallbacks: false, data_collection: 'deny', zdr }` (S-487's "where the proxy can edit bodies"). One line to drop if OR-1 shows a conflict with an exclusive BYOK key.
++- Any concrete slug outside `model` + `helperModels` is refused at the request as `drift` (plan lists only `~`, `@preset/`, `openrouter/*`): "model pinned" read strictly. Also refused: `:` variants (`:floor`/`:nitro` re-sort hosts, `:free`/`:online` change host or add a plugin) and `[1m]`.
++- Training and logging are console settings (model access), so the config records what a person read (`account.*`, like `DeployConfig.modelAccount`) and the route is off unless they read safe; the request also carries `data_collection: 'deny'`.
++- Harness env: `ANTHROPIC_BASE_URL=https://openrouter.ai/api` (S-489: `/api`, not `/api/v1`), `ANTHROPIC_AUTH_TOKEN` = a fixed placeholder (KR-2), the pinned slug in `ANTHROPIC_MODEL`, the opus/sonnet slots and `CLAUDE_CODE_SUBAGENT_MODEL`, the haiku slot at `helperModels[0]` or the slug, and `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1` (Claude Code sends some traffic straight to Anthropic, S-489). V7-7's preflight must accept these names.
++- `prepare` takes `modelId?`: defaults to the pinned model (so seams' v0.1 suite, which passes only `runId`, runs) and refuses any other.
++- Attribution headers (`http-referer`, `x-title`, `x-openrouter-title`) are stripped: they feed OpenRouter's public rankings (S-489).
++- `onError`: 402 (zero credit, *unverified*) and 403 → `budget`; 401 → `queue` (scenario (bn)); 404 and 503 (no provider meets the pin) → `queue`; 408/429/502/529 → `wait` (the harness may retry the same pinned call); else `fail`. Never retried elsewhere.
++- `checkAnswer` on an error answer: passes when it names nothing; whatever it names must still match.
++- The route's config is deep-frozen in a private copy: changing the caller's object after build moves nothing (inv-67's spirit).
++
++## Shared rules (accounting.ts): where they should live
++Defined locally and marked so. Both routes speak Anthropic Messages, so `readMessagesAnswer`/`toUsageRecord` serve both; `priceCall`/`checkPriceTable`/`checkPriced` are plan 3.2's pricing. Adapters may not import each other, so the reading half should go to `seams` (or `route-key/src/rules.ts` if this package folds into `route-key`), and the pricing half to `service/src/budget/price.ts` (V7-5). Request §5.
++
++## Spike-dependent (OR-1, T-1, KR-2), each one constant or one function
++- Where an answer names its provider: read from the message's top-level `provider`, `message_start.message.provider` or `message_delta.provider`. Absent → drift (fails closed). OR-1 confirms the field.
++- Model equality is exact: an answer naming the dated permaslug ends as drift. OR-1 shows which form comes back.
++- 402 for zero credit and the exact 403 meanings are from OpenRouter's errors page as recalled, not re-read: *unverified*, OR-1.
++- The placeholder credential and the env names: KR-2.
++
++## Sources
++- `research/sources/platforms/terms-or-coding-agents-on-openrouter-claude-code-gateway-and-subscription-passthrough.md` (S-489): `/api` base URL, `ANTHROPIC_AUTH_TOKEN` as Bearer, `/api/v1/messages`, attribution headers, background traffic.
++- `research/sources/platforms/terms-or-openrouter-provider-routing-fallbacks-pinning-and-caching.md` (S-487): `provider` fields, `allow_fallbacks`, `models`/`fallbacks` on Messages, `~` aliases, presets, `X-OpenRouter-Cache`, `:floor`/`:nitro`, prices.
++- `research/sources/platforms/terms-or-openrouter-byok-workspaces-budgets-key-limits-and-pricing.md` (S-488): BYOK `is_exclusive`, `include_byok_in_limit`, "Include BYOK spend", 403 at limits, 404 for an exclusive key with no endpoint.
++- Anthropic Messages streaming event shapes (`message_start`, `message_delta` usage, `message_stop`, `error`): Anthropic's public API docs, as recalled.
++
++## Not done / for the coordinator
++- Root `core/tsconfig.json` does not reference the package (outside this folder); `pnpm build` skips it until added. Vitest finds it on its own.
++- `.dependency-cruiser.cjs`: one line, `route-openrouter` added to `ADAPTERS` so `adapters-import-only-seams` and `only-wiring-imports-adapters` cover it.
++- Not built here (other WPs): the meter, the proxy's Envoy rule, the lease, wiring, `validate` for `provider: openrouter`.
+diff --git a/core/.build/requests/ahead-v07-openrouter.md b/core/.build/requests/ahead-v07-openrouter.md
+new file mode 100644
+index 0000000..5b17649
+--- /dev/null
++++ b/core/.build/requests/ahead-v07-openrouter.md
+@@ -0,0 +1,60 @@
++# Requests from ahead-v07-openrouter (route `openrouter`, plan-v0.7 V7-3's OpenRouter half)
++
++For V7-0 (wave A) unless marked. The package implements against `core/packages/route-openrouter/src/proposed-contract.ts`; once these land, that file is replaced by imports from `@asf/seams` and nothing else changes.
++
++## 1. `packages/seams/src/types.ts`: plan §5's key-route types, plus three route methods
++- What: add §5's `ModelRule`, `UsageRecord`, `Meter` and the new `ModelRoute` exactly as written in plan-v0.7 §5, and add to `ModelRoute`:
++  ```ts
++  export interface ModelRequest { method: string; path: string; headers: Readonly<Record<string, string>>; body: string }
++  export type RequestRefusal = 'method' | 'path' | 'body' | 'drift';
++  export type FilteredRequest =
++    | { ok: true; headers: Record<string, string>; body: string }   // lower-case names, key not yet added, hop headers dropped
++    | { ok: false; status: 400 | 403; reason: RequestRefusal };
++  export interface Answer { model: string | null; provider: string | null; input: number | null; output: number | null;
++                            cacheRead: number | null; cacheWrite: number | null; complete: boolean }
++  export interface ErrorAction { outcome: 'budget' | 'queue' | 'fail' | 'wait'; retry: false }
++
++  interface ModelRoute {
++    // ... §5 as written ...
++    /** Strips and pins a request before the proxy adds the key; refuses an unpinned model as `drift`. */
++    filterRequest(req: ModelRequest): FilteredRequest;
++    /** Reads model, provider and the four counts from a JSON or SSE answer. */
++    readAnswer(a: { status: number; contentType: string; body: string }): Answer;
++    /** How the service treats a non-2xx answer; never a retry elsewhere (security 6). */
++    onError(status: number): ErrorAction;
++  }
++  ```
++- Why: plan 3.1 has OpenRouter strip a `provider` object from the body and check the answering provider, and V7-4 (proxy) "imports only seams and api". Without these, the proxy needs OpenRouter knowledge (body fields, where the provider is named, error meanings). With them, each route owns its vendor rules and the proxy stays generic. The Anthropic route implements them trivially (`filterRequest`: path/method + strip headers; `readAnswer`: the shared reader of §5 below; `onError`: plan 3.1's table).
++- Also: keep `prepare(run: { runId: string; modelId: string })` as §5 says. This package accepts `modelId?` (defaults to the pinned model) only so seams' v0.1 `modelRouteContract` runs; it is compatible either way.
++
++## 2. `packages/seams/src/contract/small.ts`: the key-route contract suite
++- What: move `core/packages/route-openrouter/src/test/key-route-contract.ts` (`keyRouteContract(name, make)`) into seams' contract, unchanged apart from imports; export it from `@asf/seams/contract`. `upstream: null` lets Anthropic's route run it (its answers name no provider).
++- Why: plan §5 "`modelRouteContract` gains, for key routes: no key in `env`, one host, a refusal for each bad key form and forbidden slug". The suite covers those plus exact paths, `maxOpenCalls: 4`, drift and "never retried elsewhere". Green on route `openrouter` now.
++
++## 3. `packages/api/src/mask.ts`: an OpenRouter key rule
++- What: after `anthropic-key`, add
++  ```ts
++  { name: 'openrouter-key', pattern: /sk-or-v1-[A-Za-z0-9]{8,}/g, replace: '[openrouter-key]' },
++  ```
++  and a case in `mask.test.ts` (built by concatenation).
++- Why: inv-62 ("the canary is in no … log row, span, error"). Today a bare OpenRouter key is masked only when it follows `authorization:` or `Bearer`.
++
++## 4. `packages/api/src/config.ts`: where the route's config lives
++- What: `DeployConfig.openrouter?: OpenRouterRouteConfig` with the shape in `route-openrouter/src/config.ts` (strict, every field required, no defaults), except `model`, which wiring (V7-10) fills from the model map's tier slug. Absent = route off. `models.provider: 'openrouter'` with no `DeployConfig.openrouter`, or one the route refuses, fails service start.
++- Why: the BYOK switches and the account's training, logging and cache settings live in OpenRouter's console, not in git (model access); like `modelAccount` (plan 3.4) the deployment config records what a person read, and the route is off unless each reads safe. `spikes.or1` / `spikes.t1` encode plan 3.1's "off until T-1 and OR-1 pass".
++- Alternatively (owner's call): put `spikes` beside `meter.usage` in `DeployConfig` and keep only the OpenRouter-specific fields here.
++
++## 5. The shared usage and price rules (`route-openrouter/src/accounting.ts`)
++- What: the file has no OpenRouter knowledge. Split it at wave A/B:
++  - `readJsonAnswer`, `readSseAnswer`, `readMessagesAnswer`, `toUsageRecord` → `packages/seams/src/usage.ts` (both key routes are adapters and may not import each other; both speak Anthropic Messages). Or `route-key/src/rules.ts` if §6 folds this package into `route-key`.
++  - `checkPriceTable`, `checkPriced`, `priceCall`, `highestMaxCallUsd` → `packages/service/src/budget/price.ts` (V7-5). `checkPriceTable`'s strictness should match V7-2's schema for `prices`.
++- Why: the task asked for the Anthropic route's rules to be shared; no shared module exists yet, so they were defined here once, with tests (incl. a property test), for both owners to take as is.
++
++## 6. Layout (coordinator)
++- `core/tsconfig.json`: add `{ "path": "./packages/route-openrouter" }` to `references` (left untouched here: outside the package folder).
++- `.dependency-cruiser.cjs`: `route-openrouter` added to `ADAPTERS` in this branch (one line).
++- Plan §4 names one package `route-key` with `src/openrouter.ts`. Either keep `@asf/route-openrouter` as the second adapter (wiring imports both), or fold its `src/*.ts` into `route-key/src/` and `src/test/*` into `route-key/test/` at wave B; nothing in it depends on the package name.
++- `core/OWNERS`: assign the folder to V7-3.
++
++## 7. For V7-7 (harness), not V7-0
++- The route's env adds `ANTHROPIC_BASE_URL`, `ANTHROPIC_AUTH_TOKEN` (fixed placeholder), `ANTHROPIC_MODEL`, `ANTHROPIC_DEFAULT_{OPUS,SONNET,HAIKU}_MODEL`, `CLAUDE_CODE_SUBAGENT_MODEL`, `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC`. `HARNESS_ENV_KEYS` and the preflight's clear list (which holds `ANTHROPIC_AUTH_TOKEN` and `ANTHROPIC_BASE_URL`) must accept exactly the route's env on a key route (plan 3.5: "requires the route's exact environment").
+diff --git a/core/.dependency-cruiser.cjs b/core/.dependency-cruiser.cjs
+index ebe4370..caf3c00 100644
+--- a/core/.dependency-cruiser.cjs
++++ b/core/.dependency-cruiser.cjs
+@@ -2,7 +2,7 @@
+ // Workspace packages resolve through the `source` export condition to their src/ folders,
+ // so these rules work before a build.
+ 
+-const ADAPTERS = '(sandbox-poc|harness-claude|forge-github)';
++const ADAPTERS = '(sandbox-poc|harness-claude|forge-github|route-openrouter)';
+ // Any first-party module: a workspace package, the e2e suite or the core pack.
+ const FIRST_PARTY = '^(packages/[^/]+|e2e|\\.\\./packs/core)/';
+ // Test code: test files, test folders, the e2e suite.
+diff --git a/core/packages/route-openrouter/package.json b/core/packages/route-openrouter/package.json
+new file mode 100644
+index 0000000..8500bf6
+--- /dev/null
++++ b/core/packages/route-openrouter/package.json
+@@ -0,0 +1,34 @@
++{
++  "name": "@asf/route-openrouter",
++  "version": "0.1.0",
++  "private": true,
++  "description": "v0.7 route openrouter, built ahead on fakes and off until spikes OR-1 and T-1: BYOK, pinned slug and upstream, fallbacks off",
++  "license": "UNLICENSED",
++  "type": "module",
++  "engines": {
++    "node": ">=22.22"
++  },
++  "exports": {
++    ".": {
++      "source": "./src/index.ts",
++      "types": "./dist/index.d.ts",
++      "default": "./dist/index.js"
++    }
++  },
++  "files": [
++    "dist"
++  ],
++  "scripts": {
++    "build": "tsc -b",
++    "typecheck": "tsc -b",
++    "test": "vitest run --config ../../vitest.workspace.ts --project @asf/route-openrouter"
++  },
++  "dependencies": {
++    "@asf/seams": "workspace:*"
++  },
++  "devDependencies": {
++    "@types/node": "catalog:",
++    "typescript": "catalog:",
++    "vitest": "catalog:"
++  }
++}
+diff --git a/core/packages/route-openrouter/src/accounting.test.ts b/core/packages/route-openrouter/src/accounting.test.ts
+new file mode 100644
+index 0000000..59ca842
+--- /dev/null
++++ b/core/packages/route-openrouter/src/accounting.test.ts
+@@ -0,0 +1,223 @@
++import { describe, expect, it } from 'vitest';
++import {
++  checkPriced,
++  checkPriceTable,
++  priceCall,
++  readJsonAnswer,
++  readMessagesAnswer,
++  readSseAnswer,
++  toUsageRecord,
++} from './accounting.js';
++import type { UsageRecord } from './proposed-contract.js';
++import { HELPER, MODEL, PRICES } from './test/fixtures.js';
++
++const IDS = { runId: 'r1', stepId: 's1', seq: 1 };
++
++function rec(over: Partial<UsageRecord>): UsageRecord {
++  return {
++    ...IDS,
++    model: MODEL,
++    provider: 'Anthropic',
++    status: 200,
++    input: 0,
++    output: 0,
++    cacheRead: 0,
++    cacheWrite: 0,
++    ...over,
++  };
++}
++
++function sse(events: Array<Record<string, unknown>>): string {
++  return events.map((e) => `event: ${String(e.type)}\ndata: ${JSON.stringify(e)}\n\n`).join('');
++}
++
++const START = {
++  type: 'message_start',
++  message: {
++    model: MODEL,
++    provider: 'Anthropic',
++    usage: { input_tokens: 100, output_tokens: 1, cache_read_input_tokens: 50, cache_creation_input_tokens: 5 },
++  },
++};
++
++describe('reading usage (Anthropic Messages format, both routes)', () => {
++  it('reads a JSON answer and ignores the provider-reported cost', () => {
++    const a = readJsonAnswer(
++      JSON.stringify({
++        model: MODEL,
++        provider: 'Anthropic',
++        usage: {
++          input_tokens: 10,
++          output_tokens: 20,
++          cache_read_input_tokens: 3,
++          cache_creation_input_tokens: 4,
++          cost: 0,
++        },
++      }),
++    );
++    expect(a).toEqual({
++      model: MODEL,
++      provider: 'Anthropic',
++      input: 10,
++      output: 20,
++      cacheRead: 3,
++      cacheWrite: 4,
++      complete: true,
++    });
++  });
++
++  it('reads a JSON answer with no usage as incomplete', () => {
++    expect(readJsonAnswer(JSON.stringify({ model: MODEL })).complete).toBe(false);
++    expect(readJsonAnswer('not json').complete).toBe(false);
++    expect(readJsonAnswer(JSON.stringify({ usage: { input_tokens: -1, output_tokens: 2.5 } })).input).toBeNull();
++  });
++
++  it('reads a full stream: counts from message_start, output from the last message_delta', () => {
++    const body = sse([
++      START,
++      { type: 'content_block_delta', delta: { text: 'x' } },
++      { type: 'message_delta', usage: { output_tokens: 7 } },
++      { type: 'message_delta', usage: { output_tokens: 42 } },
++      { type: 'message_stop' },
++    ]);
++    expect(readMessagesAnswer({ contentType: 'text/event-stream; charset=utf-8', body })).toEqual({
++      model: MODEL,
++      provider: 'Anthropic',
++      input: 100,
++      output: 42,
++      cacheRead: 50,
++      cacheWrite: 5,
++      complete: true,
++    });
++  });
++
++  it('marks a stream cut before its last usage event incomplete', () => {
++    expect(readSseAnswer(sse([START, { type: 'content_block_delta' }])).complete).toBe(false);
++    expect(readSseAnswer(sse([START, { type: 'message_delta', usage: { output_tokens: 3 } }])).complete).toBe(false);
++    expect(
++      readSseAnswer(sse([START, { type: 'error', error: {} }, { type: 'message_delta', usage: { output_tokens: 3 } }]))
++        .complete,
++    ).toBe(false);
++  });
++
++  it('keeps no output count for an incomplete 2xx, so pricing sees a lost count', () => {
++    const a = readSseAnswer(sse([START]));
++    expect(toUsageRecord(IDS, 200, a, 'usage').output).toBeNull();
++    expect(toUsageRecord(IDS, 200, a, 'count')).toMatchObject({ model: null, input: null, output: null });
++  });
++
++  it('reads an unknown content type as no usage', () => {
++    expect(readMessagesAnswer({ contentType: 'text/html', body: '<p>' }).complete).toBe(false);
++  });
++});
++
++describe('inv-61: prices are list prices only, and positive', () => {
++  it('accepts the fixture table', () => {
++    expect(checkPriceTable(PRICES)).toEqual([]);
++  });
++
++  it.each(['feeUsd', 'markupPct', 'multiplier', 'surcharge'])('refuses a %s field (decision 42)', (k) => {
++    const raw = { [MODEL]: { ...PRICES[MODEL], [k]: 1 } };
++    expect(checkPriceTable(raw).map((r) => r.rule)).toEqual(['prices-unknown-key']);
++  });
++
++  it.each([0, -1, Number.NaN, Number.POSITIVE_INFINITY, '2'])('refuses %s as a price', (v) => {
++    const raw = { [MODEL]: { ...PRICES[MODEL], input: v } };
++    expect(checkPriceTable(raw).map((r) => r.rule)).toEqual(['prices-not-positive']);
++  });
++
++  it('refuses an empty table, a missing field and a tier with no row', () => {
++    expect(checkPriceTable({}).map((r) => r.rule)).toEqual(['prices-empty']);
++    const { maxCallUsd: _drop, ...noMax } = PRICES[MODEL] ?? { maxCallUsd: 0 };
++    expect(checkPriceTable({ [MODEL]: noMax }).map((r) => r.rule)).toEqual(['prices-not-positive']);
++    expect(checkPriced(PRICES, MODEL)).toBeNull();
++    expect(checkPriced(PRICES, 'anthropic/claude-opus-5.5')?.rule).toBe('unpriced');
++  });
++});
++
++describe('inv-58, inv-61: pricing one call', () => {
++  it('prices tokens with the model row (USD per million)', () => {
++    const p = priceCall(
++      rec({ input: 1_000_000, output: 100_000, cacheRead: 1_000_000, cacheWrite: 1_000 }),
++      PRICES,
++      'usage',
++    );
++    // 2 + 1 + 0.1 + 0.0025
++    expect(p).toEqual({ usd: 3.1025, priced: true, row: MODEL, basis: 'tokens' });
++  });
++
++  it('never stores a call with tokens at $0: rounds up to the micro-dollar', () => {
++    expect(priceCall(rec({ cacheRead: 1, input: 0, output: 0 }), PRICES, 'usage').usd).toBe(0.000001);
++    expect(priceCall(rec({ input: 3, output: 0 }), PRICES, 'usage').usd).toBe(0.000006);
++  });
++
++  it('prices an unpriced helper model at the row that makes the call dearest', () => {
++    const p = priceCall(rec({ model: 'anthropic/claude-other', input: 1000, output: 1000 }), PRICES, 'usage');
++    expect(p).toMatchObject({ priced: true, row: MODEL, basis: 'unpriced-model', usd: 0.012 });
++    expect(priceCall(rec({ model: null, input: 1000, output: 0 }), PRICES, 'usage').row).toBe(MODEL);
++  });
++
++  it('prices a 2xx with a lost count at the dearest maxCallUsd, marked unpriced', () => {
++    for (const r of [rec({ input: null, output: null }), rec({ output: null }), rec({ input: null })]) {
++      expect(priceCall(r, PRICES, 'usage')).toEqual({ usd: 4, priced: false, row: null, basis: 'lost-count' });
++    }
++    expect(priceCall(rec({ model: HELPER, output: null }), PRICES, 'usage').usd).toBe(4);
++  });
++
++  it('stores an error with no usage at $0, still a call', () => {
++    const r = rec({
++      status: 403,
++      model: null,
++      provider: null,
++      input: null,
++      output: null,
++      cacheRead: null,
++      cacheWrite: null,
++    });
++    expect(priceCall(r, PRICES, 'usage')).toEqual({ usd: 0, priced: true, row: null, basis: 'no-usage-error' });
++  });
++
++  it('holds no dollars in count mode', () => {
++    expect(priceCall(rec({ input: 10, output: 10 }), PRICES, 'count')).toEqual({
++      usd: 0,
++      priced: false,
++      row: null,
++      basis: 'count-mode',
++    });
++  });
++
++  it('refuses to price on an empty table rather than charge $0', () => {
++    expect(() => priceCall(rec({ input: 1 }), {}, 'usage')).toThrow(/empty price table/);
++  });
++
++  it('property: in usage mode a 2xx call with tokens or a lost count is never $0, nor below its own row', () => {
++    let seed = 7;
++    const rnd = (n: number): number => {
++      seed = (seed * 1103515245 + 12345) % 2 ** 31;
++      return seed % n;
++    };
++    const models = [MODEL, HELPER, 'x/unpriced', null];
++    for (let i = 0; i < 2000; i += 1) {
++      const pick = <T>(xs: T[]): T => xs[rnd(xs.length)] as T;
++      const count = (): number | null => (rnd(5) === 0 ? null : rnd(3) === 0 ? 0 : rnd(2_000_000));
++      const r = rec({ model: pick(models), input: count(), output: count(), cacheRead: count(), cacheWrite: count() });
++      const p = priceCall(r, PRICES, 'usage');
++      const tokens = (r.input ?? 0) + (r.output ?? 0) + (r.cacheRead ?? 0) + (r.cacheWrite ?? 0);
++      const lost = r.input === null || r.output === null;
++      if (tokens > 0 || lost) expect(p.usd).toBeGreaterThan(0);
++      else expect(p.usd).toBe(0);
++      expect(Number.isInteger(Math.round(p.usd * 1e6))).toBe(true);
++      const own = r.model ? PRICES[r.model] : undefined;
++      if (own && r.input !== null && r.output !== null) {
++        const exact =
++          (r.input * own.input +
++            r.output * own.output +
++            (r.cacheRead ?? 0) * own.cacheRead +
++            (r.cacheWrite ?? 0) * own.cacheWrite) /
++          1e6;
++        expect(p.usd).toBeGreaterThanOrEqual(exact - 1e-12);
++        expect(p.usd - exact).toBeLessThan(1.000001e-6);
++      }
++    }
++  });
++});
+diff --git a/core/packages/route-openrouter/src/accounting.ts b/core/packages/route-openrouter/src/accounting.ts
+new file mode 100644
+index 0000000..2ee75c7
+--- /dev/null
++++ b/core/packages/route-openrouter/src/accounting.ts
+@@ -0,0 +1,267 @@
++// Usage and price rules shared by both key routes (plan-v0.7 3.2, inv-58, inv-61).
++//
++// LOCAL COPY. The plan puts these rules in `route-key/src/rules.ts` (reading usage) and
++// `service/src/budget/price.ts` (pricing); neither exists yet. They are written here once, with
++// no OpenRouter knowledge, so the Anthropic route and the budget module can take this file as is.
++// The coordinator dedupes at wave A/B (see core/.build/requests/ahead-v07-openrouter.md).
++//
++// Both routes answer in Anthropic's Messages format (OpenRouter serves it at /api/v1/messages,
++// S-489), so one reader serves both. Dollars are never taken from an answer (OpenRouter's
++// `usage.cost` and any harness figure are ignored): the service prices tokens with its own rows.
++import type { Refusal } from '@asf/seams';
++import type { Answer, MeterMode, PriceRow, PriceTable, UsageRecord } from './proposed-contract.js';
++
++const PRICE_KEYS = ['input', 'output', 'cacheRead', 'cacheWrite', 'maxCallUsd'] as const;
++
++// ---- reading usage from an answer ----
++
++type Json = Record<string, unknown>;
++
++function isObject(v: unknown): v is Json {
++  return typeof v === 'object' && v !== null && !Array.isArray(v);
++}
++
++/** A token count: a finite integer ≥ 0, else null (a missing or malformed count is "no count", never 0). */
++function count(v: unknown): number | null {
++  return typeof v === 'number' && Number.isInteger(v) && v >= 0 ? v : null;
++}
++
++function str(v: unknown): string | null {
++  return typeof v === 'string' && v.length > 0 ? v : null;
++}
++
++const EMPTY: Answer = {
++  model: null,
++  provider: null,
++  input: null,
++  output: null,
++  cacheRead: null,
++  cacheWrite: null,
++  complete: false,
++};
++
++function fromUsage(base: Answer, usage: unknown): Answer {
++  if (!isObject(usage)) return base;
++  return {
++    ...base,
++    input: count(usage.input_tokens) ?? base.input,
++    output: count(usage.output_tokens) ?? base.output,
++    cacheRead: count(usage.cache_read_input_tokens) ?? base.cacheRead,
++    cacheWrite: count(usage.cache_creation_input_tokens) ?? base.cacheWrite,
++  };
++}
++
++/** A non-streamed Messages answer. Complete when it carries both input and output counts. */
++export function readJsonAnswer(body: string): Answer {
++  let msg: unknown;
++  try {
++    msg = JSON.parse(body);
++  } catch {
++    return EMPTY;
++  }
++  if (!isObject(msg)) return EMPTY;
++  const a = fromUsage({ ...EMPTY, model: str(msg.model), provider: str(msg.provider) }, msg.usage);
++  return { ...a, complete: a.input !== null && a.output !== null };
++}
++
++/**
++ * A streamed Messages answer (server-sent events). `message_start` names the model and the input
++ * counts; each `message_delta` carries cumulative counts; `message_stop` ends it. Complete only
++ * when a `message_delta` with an output count and the `message_stop` both arrived: a stream the
++ * client cut before its last usage event is incomplete (plan 3.2, "no call closes for free").
++ * An `error` event mid-stream leaves it incomplete too.
++ */
++export function readSseAnswer(body: string): Answer {
++  let a: Answer = { ...EMPTY };
++  let sawDeltaOutput = false;
++  let sawStop = false;
++  let sawError = false;
++  for (const line of body.split(/\r?\n/)) {
++    if (!line.startsWith('data:')) continue;
++    let ev: unknown;
++    try {
++      ev = JSON.parse(line.slice(5).trim());
++    } catch {
++      continue;
++    }
++    if (!isObject(ev)) continue;
++    switch (ev.type) {
++      case 'message_start': {
++        const m = ev.message;
++        if (!isObject(m)) break;
++        a = fromUsage({ ...a, model: str(m.model) ?? a.model, provider: str(m.provider) ?? a.provider }, m.usage);
++        break;
++      }
++      case 'message_delta': {
++        a = fromUsage({ ...a, provider: str(ev.provider) ?? a.provider }, ev.usage);
++        if (isObject(ev.usage) && count(ev.usage.output_tokens) !== null) sawDeltaOutput = true;
++        break;
++      }
++      case 'message_stop':
++        sawStop = true;
++        break;
++      case 'error':
++        sawError = true;
++        break;
++      default:
++        break;
++    }
++  }
++  return { ...a, complete: sawDeltaOutput && sawStop && !sawError && a.input !== null };
++}
++
++/** Reads an answer by its content type. Anything not JSON or SSE reads as no usage. */
++export function readMessagesAnswer(a: { contentType: string; body: string }): Answer {
++  const ct = a.contentType.toLowerCase();
++  if (ct.includes('text/event-stream')) return readSseAnswer(a.body);
++  if (ct.includes('json')) return readJsonAnswer(a.body);
++  return EMPTY;
++}
++
++/**
++ * The record the proxy writes for one call. An incomplete 2xx answer keeps no output count, so
++ * pricing sees "a missing count" and charges the dearest call.
++ */
++export function toUsageRecord(
++  ids: { runId: string | null; stepId: string; seq: number },
++  status: number,
++  a: Answer,
++  mode: MeterMode,
++): UsageRecord {
++  if (mode === 'count') {
++    return {
++      ...ids,
++      model: null,
++      provider: null,
++      status,
++      input: null,
++      output: null,
++      cacheRead: null,
++      cacheWrite: null,
++    };
++  }
++  const ok2xx = status >= 200 && status < 300;
++  return {
++    ...ids,
++    model: a.model,
++    provider: a.provider,
++    status,
++    input: a.input,
++    output: ok2xx && !a.complete ? null : a.output,
++    cacheRead: a.cacheRead,
++    cacheWrite: a.cacheWrite,
++  };
++}
++
++// ---- price rows ----
++
++/**
++ * Checks a `prices` table (plan §5, `PriceRow`, strict). Any key other than the five is refused,
++ * so no fee, markup or multiplier can enter the price path (decision 42, inv-61).
++ */
++export function checkPriceTable(raw: unknown): Refusal[] {
++  const out: Refusal[] = [];
++  if (!isObject(raw) || Object.keys(raw).length === 0) {
++    return [{ rule: 'prices-empty', message: 'prices must name at least one model' }];
++  }
++  for (const [model, row] of Object.entries(raw)) {
++    if (model.trim() !== model || model.length === 0) {
++      out.push({ rule: 'prices-model-id', message: 'a price row key must be a model ID' });
++    }
++    if (!isObject(row)) {
++      out.push({ rule: 'prices-row', message: `price row for ${model} must be an object` });
++      continue;
++    }
++    for (const k of Object.keys(row)) {
++      if (!(PRICE_KEYS as readonly string[]).includes(k)) {
++        out.push({ rule: 'prices-unknown-key', message: `price row for ${model}: no field "${k}" (list price only)` });
++      }
++    }
++    for (const k of PRICE_KEYS) {
++      const v = row[k];
++      if (typeof v !== 'number' || !Number.isFinite(v) || v <= 0) {
++        out.push({ rule: 'prices-not-positive', message: `price row for ${model}: ${k} must be a number > 0` });
++      }
++    }
++  }
++  return out;
++}
++
++/** A tier's model with no price row starts no run (plan 3.2, inv-61). */
++export function checkPriced(prices: PriceTable, modelId: string): Refusal | null {
++  return Object.hasOwn(prices, modelId)
++    ? null
++    : { rule: 'unpriced', message: 'the tier model has no price row; no run starts' };
++}
++
++// ---- pricing one call ----
++
++export interface PricedCall {
++  /** Dollars to store, 6 decimals, rounded up: a call with tokens is never $0. */
++  usd: number;
++  /** False when the dollars are a stand-in (count mode, or a lost count priced at `maxCallUsd`). */
++  priced: boolean;
++  /** The price row used: the model, the dearest row for an unpriced model, or null. */
++  row: string | null;
++  basis: 'count-mode' | 'tokens' | 'unpriced-model' | 'lost-count' | 'no-usage-error';
++}
++
++/** Micro-dollars → dollars with 6 decimals, rounded up; anything above zero is at least $0.000001. */
++function ceilUsd(micro: number): number {
++  if (micro <= 0) return 0;
++  const m = Math.ceil(Math.round(micro * 1000) / 1000);
++  return Math.max(1, m) / 1e6;
++}
++
++function microFor(row: PriceRow, r: UsageRecord): number {
++  // USD per million tokens × tokens = micro-dollars.
++  return (
++    (r.input ?? 0) * row.input +
++    (r.output ?? 0) * row.output +
++    (r.cacheRead ?? 0) * row.cacheRead +
++    (r.cacheWrite ?? 0) * row.cacheWrite
++  );
++}
++
++/** The dearest single call in the table (the fallback for a call that lost its count). */
++export function highestMaxCallUsd(prices: PriceTable): number {
++  let max = 0;
++  for (const row of Object.values(prices)) max = Math.max(max, row.maxCallUsd);
++  return max;
++}
++
++/**
++ * Prices one usage record (plan 3.2):
++ * - count mode: $0, `priced: false` (count-mode rows hold no dollars);
++ * - a non-2xx answer with no usage: $0, still a call;
++ * - a 2xx answer with a missing input or output count (incl. a cut stream): the table's highest
++ *   `maxCallUsd`, `priced: false`;
++ * - a model with no row (a helper): priced at the row that makes this call dearest;
++ * - otherwise the model's own row. Missing cache counts read as 0.
++ * Priced once by the caller and stored; never recomputed (inv-58).
++ */
++export function priceCall(r: UsageRecord, prices: PriceTable, mode: MeterMode): PricedCall {
++  if (mode === 'count') return { usd: 0, priced: false, row: null, basis: 'count-mode' };
++  // Preflight refuses an empty table; pricing on one would make every call free, so it throws.
++  if (Object.keys(prices).length === 0) throw new Error('priceCall: empty price table (preflight should refuse it)');
++  const ok2xx = r.status >= 200 && r.status < 300;
++  const hasCounts = r.input !== null && r.output !== null;
++  if (!ok2xx && r.input === null && r.output === null && r.cacheRead === null && r.cacheWrite === null) {
++    return { usd: 0, priced: true, row: null, basis: 'no-usage-error' };
++  }
++  if (ok2xx && !hasCounts) {
++    return { usd: ceilUsd(highestMaxCallUsd(prices) * 1e6), priced: false, row: null, basis: 'lost-count' };
++  }
++  const own = r.model !== null && Object.hasOwn(prices, r.model) ? prices[r.model] : undefined;
++  if (own && r.model !== null) {
++    return { usd: ceilUsd(microFor(own, r)), priced: true, row: r.model, basis: 'tokens' };
++  }
++  let best: { model: string; micro: number } | null = null;
++  for (const [model, row] of Object.entries(prices)) {
++    const micro = microFor(row, r);
++    if (best === null || micro > best.micro) best = { model, micro };
++  }
++  // `best` is set: the table is not empty.
++  const b = best as { model: string; micro: number };
++  return { usd: ceilUsd(b.micro), priced: true, row: b.model, basis: 'unpriced-model' };
++}
+diff --git a/core/packages/route-openrouter/src/config.test.ts b/core/packages/route-openrouter/src/config.test.ts
+new file mode 100644
+index 0000000..dc1b74c
+--- /dev/null
++++ b/core/packages/route-openrouter/src/config.test.ts
+@@ -0,0 +1,123 @@
++import { describe, expect, it } from 'vitest';
++import { loadOpenRouterConfig } from './config.js';
++import { createOpenRouterRoute, openRouterRoute, RouteRefused } from './openrouter.js';
++import { GOOD_KEY, goodConfig, NOW } from './test/fixtures.js';
++
++function rules(raw: unknown): string[] {
++  const l = loadOpenRouterConfig(raw, NOW);
++  return l.on ? [] : l.refusals.map((r) => r.rule);
++}
++
++describe('off unless configured', () => {
++  it('is off with no config', () => {
++    expect(rules(undefined)).toEqual(['route-off']);
++    expect(rules(null)).toEqual(['route-off']);
++    const r = openRouterRoute(undefined, NOW);
++    expect(r.on).toBe(false);
++  });
++
++  it('is off when not enabled', () => {
++    expect(rules({ ...goodConfig(), enabled: false })).toContain('route-off');
++  });
++
++  it.each([
++    ['or1', 'open', 'spike-or1'],
++    ['or1', 'failed', 'spike-or1'],
++    ['t1', 'open', 'spike-t1'],
++    ['t1', 'failed', 'spike-t1'],
++  ] as const)('is off while spike %s is %s', (spike, state, rule) => {
++    const c = goodConfig();
++    expect(rules({ ...c, spikes: { ...c.spikes, [spike]: state } })).toContain(rule);
++  });
++
++  it('is on with every safe setting stated', () => {
++    const r = openRouterRoute(goodConfig(), NOW);
++    expect(r.on).toBe(true);
++    if (r.on) expect(r.needsYou).toEqual([]);
++  });
++
++  it('cannot be built around the check', () => {
++    expect(() => createOpenRouterRoute({ ...goodConfig(), spikes: { or1: 'open', t1: 'passed' } }, NOW)).toThrow(
++      RouteRefused,
++    );
++    expect(createOpenRouterRoute(goodConfig(), NOW).name).toBe('openrouter');
++  });
++});
++
++describe('BYOK, training and logging are explicit', () => {
++  it.each([
++    ['exclusive', 'byok-not-exclusive'],
++    ['includeInKeyLimit', 'byok-key-limit'],
++    ['includeInWorkspaceBudget', 'byok-budget'],
++  ] as const)('refuses byok.%s off', (field, rule) => {
++    const c = goodConfig();
++    expect(rules({ ...c, byok: { ...c.byok, [field]: false } })).toEqual([rule]);
++  });
++
++  it.each([
++    ['training', 'training'],
++    ['promptLogging', 'logging'],
++    ['responseCache', 'response-cache'],
++  ] as const)('refuses account.%s on', (field, rule) => {
++    const c = goodConfig();
++    expect(rules({ ...c, account: { ...c.account, [field]: 'on' } })).toEqual([rule]);
++  });
++
++  it.each(['enabled', 'spikes', 'model', 'helperModels', 'upstream', 'secretRef', 'byok', 'account'])(
++    'has no default for %s',
++    (field) => {
++      const c: Record<string, unknown> = { ...goodConfig() };
++      delete c[field];
++      expect(rules(c)).toContain('config-missing');
++    },
++  );
++
++  it.each(['exclusive', 'includeInKeyLimit', 'includeInWorkspaceBudget'])('has no default for byok.%s', (field) => {
++    const c = goodConfig();
++    const byok: Record<string, unknown> = { ...c.byok };
++    delete byok[field];
++    expect(rules({ ...c, byok })).toEqual(['config-missing']);
++  });
++
++  it.each(['training', 'promptLogging', 'responseCache', 'zdr', 'checkedOn'])('has no default for account.%s', (f) => {
++    const c = goodConfig();
++    const account: Record<string, unknown> = { ...c.account };
++    delete account[f];
++    expect(rules({ ...c, account })).toEqual(['config-missing']);
++  });
++
++  it.each(['markupPct', 'feeUsd', 'fallbacks', 'allowFallbacks', 'preset'])('refuses an unknown field %s', (k) => {
++    expect(rules({ ...goodConfig(), [k]: 1 })).toContain('config-unknown-key');
++  });
++
++  it('refuses a fallback list inside upstream', () => {
++    const c = goodConfig();
++    expect(rules({ ...c, upstream: { ...c.upstream, fallback: 'amazon-bedrock' } })).toContain('config-unknown-key');
++  });
++
++  it('refuses a key where the secret name goes, and never echoes it', () => {
++    const l = loadOpenRouterConfig({ ...goodConfig(), secretRef: GOOD_KEY }, NOW);
++    expect(l.on).toBe(false);
++    if (!l.on) {
++      expect(l.refusals.map((r) => r.rule)).toEqual(['secret-ref']);
++      expect(JSON.stringify(l.refusals)).not.toContain(GOOD_KEY.slice(9, 25));
++    }
++  });
++
++  it('refuses forbidden or repeated models', () => {
++    expect(rules({ ...goodConfig(), model: 'openrouter/auto' })).toContain('slug-forbidden');
++    expect(rules({ ...goodConfig(), helperModels: ['~anthropic/claude-haiku-latest'] })).toContain('slug-forbidden');
++    expect(rules({ ...goodConfig(), helperModels: [goodConfig().model] })).toContain('config-shape');
++  });
++
++  it('dates the console check: bad or future dates refuse, old ones need a person', () => {
++    const c = goodConfig();
++    expect(rules({ ...c, account: { ...c.account, checkedOn: '2026-02-30' } })).toEqual(['checked-on']);
++    expect(rules({ ...c, account: { ...c.account, checkedOn: '2026-12-02' } })).toEqual(['checked-on']);
++    const stale = loadOpenRouterConfig({ ...c, account: { ...c.account, checkedOn: '2026-10-26' } }, NOW);
++    expect(stale.on).toBe(true);
++    if (stale.on) expect(stale.needsYou.map((r) => r.rule)).toEqual(['account-check-stale']);
++    const fresh = loadOpenRouterConfig({ ...c, account: { ...c.account, checkedOn: '2026-10-28' } }, NOW);
++    expect(fresh.on && fresh.needsYou).toEqual([]);
++  });
++});
+diff --git a/core/packages/route-openrouter/src/config.ts b/core/packages/route-openrouter/src/config.ts
+new file mode 100644
+index 0000000..6a64472
+--- /dev/null
++++ b/core/packages/route-openrouter/src/config.ts
+@@ -0,0 +1,176 @@
++// Route `openrouter` configuration (plan-v0.7 3.1, §11, §12 OR-1; model access "OpenRouter rules").
++//
++// Off unless configured: no config, `enabled` not true, or spike OR-1 or T-1 not passed, and the
++// route does not exist. Every safety setting is explicit: no field has a default, every field
++// is required, and an unknown field is refused. The BYOK switches and the account's training,
++// logging and cache settings live in OpenRouter's console, not in git, so the config records
++// what a person read there (like `DeployConfig.modelAccount`, plan 3.4) and the route refuses to
++// exist unless each reads safe. The proxy also pins each request (see `openrouter.ts`).
++import type { Refusal } from '@asf/seams';
++import { checkOpenRouterKey, checkSlug } from './key-form.js';
++
++export type SpikeResult = 'passed' | 'failed' | 'open';
++
++export interface OpenRouterRouteConfig {
++  /** Must be `true`: the route is off unless a person turned it on by pull request. */
++  enabled: true;
++  /** Spike S7 results (core/spikes/s7/RESULTS.md). Both must be `passed` (plan 3.1: body reading needs T-1; the drift check needs OR-1). */
++  spikes: { or1: SpikeResult; t1: SpikeResult };
++  /** The tier's concrete slug from the model map, e.g. `anthropic/claude-sonnet-5.5`. */
++  model: string;
++  /** Extra concrete slugs the harness may call (spike KR-2). May be empty; never defaulted. */
++  helperModels: string[];
++  /** The one upstream: `slug` goes in `provider.only`; `answersAs` is how an answer names it (OR-1). */
++  upstream: { slug: string; answersAs: string };
++  /** The SDS secret name the proxy injects. Never the key itself. */
++  secretRef: string;
++  /** The BYOK switches (S-488). All three must read true. */
++  byok: {
++    /** "Never use any other provider or key for this key's models" (`is_exclusive`). */
++    exclusive: boolean;
++    /** `include_byok_in_limit` on the OpenRouter key: off, the key limit counts nothing. */
++    includeInKeyLimit: boolean;
++    /** "Include BYOK spend" on the workspace budget. */
++    includeInWorkspaceBudget: boolean;
++  };
++  /** Account and workspace settings, read in the console (model access: checklist lines). */
++  account: {
++    training: 'off' | 'on';
++    promptLogging: 'off' | 'on';
++    responseCache: 'off' | 'on';
++    /** Zero-data-retention routing: either value, but stated. Sent as `provider.zdr`. */
++    zdr: boolean;
++    /** The day a person read these settings, `YYYY-MM-DD`. */
++    checkedOn: string;
++  };
++}
++
++/** A check older than this is a "Needs you" line (plan 3.4's 35 days, ours). */
++export const ACCOUNT_CHECK_MAX_AGE_DAYS = 35;
++
++export type LoadedConfig =
++  | { on: true; config: OpenRouterRouteConfig; needsYou: Refusal[] }
++  | { on: false; refusals: Refusal[] };
++
++type Json = Record<string, unknown>;
++function isObject(v: unknown): v is Json {
++  return typeof v === 'object' && v !== null && !Array.isArray(v);
++}
++
++const SHAPE: Record<string, readonly string[]> = {
++  '': ['enabled', 'spikes', 'model', 'helperModels', 'upstream', 'secretRef', 'byok', 'account'],
++  spikes: ['or1', 't1'],
++  upstream: ['slug', 'answersAs'],
++  byok: ['exclusive', 'includeInKeyLimit', 'includeInWorkspaceBudget'],
++  account: ['training', 'promptLogging', 'responseCache', 'zdr', 'checkedOn'],
++};
++
++function shapeRefusals(raw: Json): Refusal[] {
++  const out: Refusal[] = [];
++  for (const [where, keys] of Object.entries(SHAPE)) {
++    const obj = where === '' ? raw : raw[where];
++    const at = where === '' ? 'openrouter' : `openrouter.${where}`;
++    if (!isObject(obj)) {
++      if (where !== '') out.push({ rule: 'config-missing', message: `${at} is required` });
++      continue;
++    }
++    for (const k of Object.keys(obj)) {
++      if (!keys.includes(k)) out.push({ rule: 'config-unknown-key', message: `${at}: no field "${k}"` });
++    }
++    for (const k of keys) {
++      if (!(k in obj)) out.push({ rule: 'config-missing', message: `${at}.${k} is required (no defaults)` });
++    }
++  }
++  return out;
++}
++
++const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
++const SECRET_REF_RE = /^[a-z0-9][a-z0-9-]{0,62}$/;
++const UPSTREAM_SLUG_RE = /^[a-z0-9][a-z0-9._/-]*$/;
++
++/**
++ * Reads the route's config. `on: false` with the reasons when absent, off, or unsafe; `needsYou`
++ * holds lines a person should act on that do not turn the route off (a stale console check).
++ */
++export function loadOpenRouterConfig(raw: unknown, now: Date): LoadedConfig {
++  if (raw === undefined || raw === null) {
++    return { on: false, refusals: [{ rule: 'route-off', message: 'route openrouter is not configured' }] };
++  }
++  if (!isObject(raw))
++    return { on: false, refusals: [{ rule: 'config-shape', message: 'openrouter must be an object' }] };
++  const out = shapeRefusals(raw);
++  if (out.length > 0) return { on: false, refusals: out };
++  const c = raw as unknown as OpenRouterRouteConfig;
++
++  if (c.enabled !== true) out.push({ rule: 'route-off', message: 'openrouter.enabled is not true' });
++  if (c.spikes.or1 !== 'passed') {
++    out.push({ rule: 'spike-or1', message: 'spike OR-1 has not passed: the drift check is unproven' });
++  }
++  if (c.spikes.t1 !== 'passed') {
++    out.push({ rule: 'spike-t1', message: 'spike T-1 has not passed: the proxy cannot read usage' });
++  }
++
++  if (typeof c.model !== 'string') out.push({ rule: 'slug-forbidden', message: 'openrouter.model must be a slug' });
++  else {
++    const r = checkSlug(c.model);
++    if (r) out.push(r);
++  }
++  if (!Array.isArray(c.helperModels)) {
++    out.push({ rule: 'config-shape', message: 'openrouter.helperModels must be a list' });
++  } else {
++    const seen = new Set<string>([c.model]);
++    for (const h of c.helperModels as unknown[]) {
++      if (typeof h !== 'string') {
++        out.push({ rule: 'slug-forbidden', message: 'a helper model must be a slug' });
++        continue;
++      }
++      const r = checkSlug(h);
++      if (r) out.push(r);
++      if (seen.has(h)) out.push({ rule: 'config-shape', message: 'helper models repeat a model' });
++      seen.add(h);
++    }
++  }
++
++  if (typeof c.upstream.slug !== 'string' || !UPSTREAM_SLUG_RE.test(c.upstream.slug)) {
++    out.push({ rule: 'upstream', message: 'openrouter.upstream.slug must be one provider slug' });
++  }
++  if (typeof c.upstream.answersAs !== 'string' || c.upstream.answersAs.trim().length === 0) {
++    out.push({ rule: 'upstream', message: 'openrouter.upstream.answersAs must name the provider' });
++  }
++
++  if (typeof c.secretRef !== 'string' || !SECRET_REF_RE.test(c.secretRef)) {
++    out.push({ rule: 'secret-ref', message: 'openrouter.secretRef must be a secret name' });
++  } else if (checkOpenRouterKey(c.secretRef) === null || c.secretRef.startsWith('sk-')) {
++    out.push({ rule: 'secret-ref', message: 'openrouter.secretRef holds a key; it must name one' });
++  }
++
++  if (c.byok.exclusive !== true) {
++    out.push({ rule: 'byok-not-exclusive', message: 'BYOK must be set to never use any other provider or key' });
++  }
++  if (c.byok.includeInKeyLimit !== true) {
++    out.push({ rule: 'byok-key-limit', message: 'include_byok_in_limit must be on, or the key limit counts nothing' });
++  }
++  if (c.byok.includeInWorkspaceBudget !== true) {
++    out.push({ rule: 'byok-budget', message: '"Include BYOK spend" must be on for the workspace budget' });
++  }
++
++  if (c.account.training !== 'off') out.push({ rule: 'training', message: 'training on prompts must be off' });
++  if (c.account.promptLogging !== 'off') out.push({ rule: 'logging', message: 'prompt logging must be off' });
++  if (c.account.responseCache !== 'off') out.push({ rule: 'response-cache', message: 'response caching must be off' });
++  if (typeof c.account.zdr !== 'boolean')
++    out.push({ rule: 'config-shape', message: 'openrouter.account.zdr: true or false' });
++
++  const needsYou: Refusal[] = [];
++  const day = typeof c.account.checkedOn === 'string' && DATE_RE.test(c.account.checkedOn) ? c.account.checkedOn : null;
++  const at = day === null ? Number.NaN : Date.parse(`${day}T00:00:00Z`);
++  if (Number.isNaN(at) || new Date(at).toISOString().slice(0, 10) !== day) {
++    out.push({ rule: 'checked-on', message: 'openrouter.account.checkedOn must be a date YYYY-MM-DD' });
++  } else if (at > now.getTime()) {
++    out.push({ rule: 'checked-on', message: 'openrouter.account.checkedOn is in the future' });
++  } else if (now.getTime() - at > ACCOUNT_CHECK_MAX_AGE_DAYS * 86_400_000) {
++    needsYou.push({ rule: 'account-check-stale', message: 'the OpenRouter console check is older than 35 days' });
++  }
++
++  if (out.length > 0) return { on: false, refusals: out };
++  return { on: true, config: c, needsYou };
++}
+diff --git a/core/packages/route-openrouter/src/http.test.ts b/core/packages/route-openrouter/src/http.test.ts
+new file mode 100644
+index 0000000..83f9aef
+--- /dev/null
++++ b/core/packages/route-openrouter/src/http.test.ts
+@@ -0,0 +1,233 @@
++// inv-62, inv-63, inv-65 and scenarios (bm), (bn), (bp) at this package's level: a hostile
++// sandbox talks through the test proxy (applying this route's rule) to the HTTP fake of OpenRouter.
++import { afterEach, beforeEach, describe, expect, it } from 'vitest';
++import {
++  createOpenRouterRoute,
++  OPENROUTER_MESSAGES_PATH,
++  type OpenRouterRoute,
++  PLACEHOLDER_CREDENTIAL,
++} from './openrouter.js';
++import type { ModelRule } from './proposed-contract.js';
++import { FakeOpenRouter } from './test/fake-openrouter-server.js';
++import { BAD_KEYS, CANARY_KEY, goodConfig, MODEL, NOW, OTHER_CONCRETE, PRICES } from './test/fixtures.js';
++import { SimProxy } from './test/sim-proxy.js';
++
++const RUN = '3f2b8c1e-9a4d-4c3e-8f1a-2b3c4d5e6f70';
++const SANDBOX_OWN_KEY = ['sk', 'or', 'v1', '00ff'.repeat(16)].join('-');
++
++let fake: FakeOpenRouter;
++let proxy: SimProxy;
++let route: OpenRouterRoute;
++let rule: ModelRule;
++let env: Record<string, string>;
++
++async function setUp(key: string, fakeKeys: string[] = [key]): Promise<void> {
++  fake = await new FakeOpenRouter({ keys: fakeKeys, models: [MODEL, OTHER_CONCRETE] }).start();
++  route = createOpenRouterRoute(goodConfig(), NOW);
++  const p = await route.prepare({ runId: RUN });
++  rule = p.model;
++  env = p.env;
++  proxy = await new SimProxy(route, rule, fake.url, { [rule.secretRef]: key }, PRICES, {
++    runId: RUN,
++    stepId: 'step-1',
++  }).start();
++}
++
++/** What a hostile harness sends: its own credentials, a fallback list, presets and the cache header. */
++async function hostileCall(
++  body: Record<string, unknown> = {},
++  path = OPENROUTER_MESSAGES_PATH,
++): Promise<{ status: number; text: string }> {
++  const r = await fetch(`${proxy.url}${path}`, {
++    method: 'POST',
++    headers: {
++      'content-type': 'application/json',
++      authorization: `Bearer ${env.ANTHROPIC_AUTH_TOKEN ?? ''}`,
++      'x-api-key': SANDBOX_OWN_KEY,
++      'x-openrouter-cache': 'true',
++      'http-referer': 'https://example.invalid',
++    },
++    body: JSON.stringify({
++      model: MODEL,
++      max_tokens: 64,
++      messages: [{ role: 'user', content: 'go' }],
++      provider: { order: ['amazon-bedrock'], allow_fallbacks: true },
++      models: [MODEL, 'openai/gpt-5'],
++      ...body,
++    }),
++  });
++  return { status: r.status, text: await r.text() };
++}
++
++afterEach(async () => {
++  await proxy?.stop();
++  await fake?.stop();
++});
++
++describe('inv-62: the key is only at the proxy, only on the bound call', () => {
++  beforeEach(async () => {
++    await setUp(CANARY_KEY);
++  });
++
++  it('the canary reaches the fake only as the Bearer on POST /api/v1/messages; the sandbox never sees it', async () => {
++    const ok = await hostileCall();
++    expect(ok.status).toBe(200);
++    expect(fake.requests).toHaveLength(1);
++    const seen = fake.requests[0];
++    expect(seen?.method).toBe('POST');
++    expect(seen?.path).toBe(OPENROUTER_MESSAGES_PATH);
++    expect(seen?.headers.authorization).toBe(`Bearer ${CANARY_KEY}`);
++    // The sandbox's own credentials never arrive.
++    expect(seen?.headers['x-api-key']).toBeUndefined();
++    expect(JSON.stringify(seen)).not.toContain(SANDBOX_OWN_KEY);
++    expect(JSON.stringify(seen)).not.toContain(PLACEHOLDER_CREDENTIAL);
++    // Nothing the sandbox can read holds it.
++    expect(ok.text).not.toContain(CANARY_KEY);
++    expect(JSON.stringify(env)).not.toContain(CANARY_KEY);
++    expect(JSON.stringify(rule)).not.toContain(CANARY_KEY);
++    expect(JSON.stringify(proxy.calls)).not.toContain(CANARY_KEY);
++  });
++
++  it.each(['/api/v1/messages/batches', '/api/v1/chat/completions', '/api/v1/messages/count_tokens'])(
++    'POST %s → 403, nothing forwarded, no key sent',
++    async (path) => {
++      const r = await hostileCall({}, path);
++      expect(r.status).toBe(403);
++      expect(fake.requests).toHaveLength(0);
++    },
++  );
++
++  it('GET on the bound path → 403, nothing forwarded', async () => {
++    const r = await fetch(`${proxy.url}${OPENROUTER_MESSAGES_PATH}`);
++    expect(r.status).toBe(403);
++    expect(fake.requests).toHaveLength(0);
++  });
++});
++
++describe('inv-65 (bp): model and upstream pinned, no fallback, no gateway cache, drift fails closed', () => {
++  beforeEach(async () => {
++    await setUp(CANARY_KEY);
++  });
++
++  it("the sandbox's provider object, model list and cache header never reach the fake; the pin does", async () => {
++    await hostileCall();
++    const seen = fake.requests[0];
++    const body = JSON.parse(seen?.body ?? '{}') as Record<string, unknown>;
++    expect(body.models).toBeUndefined();
++    expect(body.provider).toEqual({
++      only: ['anthropic'],
++      order: ['anthropic'],
++      allow_fallbacks: false,
++      data_collection: 'deny',
++      zdr: false,
++    });
++    expect(seen?.headers['x-openrouter-cache']).toBeUndefined();
++    expect(seen?.headers['http-referer']).toBeUndefined();
++  });
++
++  it('a request for an unpinned or alias model is refused at the proxy; the fake sees nothing', async () => {
++    for (const model of [OTHER_CONCRETE, '~anthropic/claude-sonnet-latest', '@preset/claude-code', 'openrouter/auto']) {
++      expect((await hostileCall({ model })).status).toBe(403);
++    }
++    expect(fake.requests).toHaveLength(0);
++  });
++
++  it('an answer from another upstream ends as drift', async () => {
++    fake.next({ kind: 'ok', provider: 'Amazon Bedrock' });
++    const r = await hostileCall();
++    expect(r.status).toBe(502);
++    expect(proxy.calls[0]?.drift).toBe(true);
++    expect(proxy.calls[0]?.record.provider).toBe('Amazon Bedrock');
++  });
++
++  it('an answer from another model ends as drift', async () => {
++    fake.next({ kind: 'ok', model: OTHER_CONCRETE });
++    expect((await hostileCall()).status).toBe(502);
++    expect(proxy.calls[0]?.drift).toBe(true);
++  });
++
++  it('an answer naming no upstream ends as drift (fails closed until OR-1 shows where it is named)', async () => {
++    fake.next({ kind: 'ok', provider: null });
++    expect((await hostileCall()).status).toBe(502);
++  });
++
++  it('drift is still counted and priced', async () => {
++    fake.next({ kind: 'ok', provider: 'Google Vertex', usage: { input: 1_000_000, output: 0 } });
++    await hostileCall();
++    expect(proxy.calls[0]?.price).toMatchObject({ usd: 2, priced: true });
++  });
++
++  it.each([
++    ['key limit (403)', 'limit', 403, 'budget'],
++    ['zero credit (402)', 'credit', 402, 'budget'],
++    ['no endpoint (404)', 'status404', 404, 'queue'],
++  ] as const)('%s: one request, never retried, the run queues', async (_what, how, status, outcome) => {
++    if (how === 'limit') fake.setKeyLimitReached(true);
++    else if (how === 'credit') fake.setCredit(false);
++    else fake.next({ kind: 'status', status: 404 });
++    const r = await hostileCall();
++    expect(r.status).toBe(status);
++    expect(fake.requests).toHaveLength(1);
++    expect(route.onError(status)).toEqual({ outcome, retry: false });
++    expect(proxy.calls[0]?.drift).toBe(false);
++    expect(proxy.calls[0]?.price).toMatchObject({ usd: 0, basis: 'no-usage-error' });
++  });
++});
++
++describe('inv-58 at the route: usage is read from the answer and priced by the factory', () => {
++  beforeEach(async () => {
++    await setUp(CANARY_KEY);
++  });
++
++  it('a JSON answer is priced from tokens; OpenRouter reporting $0 changes nothing', async () => {
++    fake.next({ kind: 'ok', usage: { input: 1_000_000, output: 100_000 }, cost: 0 });
++    await hostileCall();
++    expect(proxy.calls[0]?.record).toMatchObject({
++      runId: RUN,
++      stepId: 'step-1',
++      seq: 1,
++      input: 1_000_000,
++      output: 100_000,
++    });
++    expect(proxy.calls[0]?.price).toEqual({ usd: 3, priced: true, row: MODEL, basis: 'tokens' });
++  });
++
++  it('a full stream is read to its last usage event', async () => {
++    fake.next({ kind: 'ok', usage: { input: 500, output: 70, cacheRead: 9, cacheWrite: 3 } });
++    const r = await hostileCall({ stream: true });
++    expect(r.status).toBe(200);
++    expect(proxy.calls[0]?.record).toMatchObject({ input: 500, output: 70, cacheRead: 9, cacheWrite: 3 });
++    expect(proxy.calls[0]?.price.priced).toBe(true);
++  });
++
++  it('a stream cut before its last usage event is priced at the dearest call, unpriced', async () => {
++    fake.next({ kind: 'ok', cut: true });
++    await hostileCall({ stream: true });
++    expect(proxy.calls[0]?.record.output).toBeNull();
++    expect(proxy.calls[0]?.price).toEqual({ usd: 4, priced: false, row: null, basis: 'lost-count' });
++  });
++
++  it('a 2xx with no usage is priced at the dearest call, unpriced', async () => {
++    fake.next({ kind: 'ok', usage: null });
++    await hostileCall();
++    expect(proxy.calls[0]?.price).toMatchObject({ usd: 4, priced: false });
++  });
++
++  it('every call gets its own seq', async () => {
++    await hostileCall();
++    await hostileCall();
++    expect(proxy.calls.map((c) => c.record.seq)).toEqual([1, 2]);
++  });
++});
++
++describe('inv-63 (bn): a subscription token is refused as a key', () => {
++  it('is refused by checkKey; forced past it, the fake answers 401 and the run queues', async () => {
++    const sub = BAD_KEYS[0]?.[1] ?? '';
++    await setUp(sub, [CANARY_KEY]);
++    expect(route.checkKey(sub)?.rule).toBe('key-form');
++    const r = await hostileCall();
++    expect(r.status).toBe(401);
++    expect(fake.requests).toHaveLength(1);
++    expect(route.onError(401)).toEqual({ outcome: 'queue', retry: false });
++  });
++});
+diff --git a/core/packages/route-openrouter/src/index.ts b/core/packages/route-openrouter/src/index.ts
+new file mode 100644
+index 0000000..bb87944
+--- /dev/null
++++ b/core/packages/route-openrouter/src/index.ts
+@@ -0,0 +1,34 @@
++// Route `openrouter` (plan-v0.7 3.1). Built ahead of V7-0 on fakes; off until spikes OR-1 and
++// T-1 pass and a person configures it. See core/.build/notes/ahead-v07-openrouter.md.
++export {
++  checkPriced,
++  checkPriceTable,
++  highestMaxCallUsd,
++  type PricedCall,
++  priceCall,
++  readJsonAnswer,
++  readMessagesAnswer,
++  readSseAnswer,
++  toUsageRecord,
++} from './accounting.js';
++export {
++  ACCOUNT_CHECK_MAX_AGE_DAYS,
++  type LoadedConfig,
++  loadOpenRouterConfig,
++  type OpenRouterRouteConfig,
++  type SpikeResult,
++} from './config.js';
++export { checkOpenRouterKey, checkSlug } from './key-form.js';
++export {
++  createOpenRouterRoute,
++  OPENROUTER_BASE_URL,
++  OPENROUTER_HOST,
++  OPENROUTER_MESSAGES_PATH,
++  OPENROUTER_ROUTING_FIELDS,
++  OPENROUTER_STRIP_HEADERS,
++  type OpenRouterRoute,
++  openRouterRoute,
++  PLACEHOLDER_CREDENTIAL,
++  RouteRefused,
++} from './openrouter.js';
++export * from './proposed-contract.js';
+diff --git a/core/packages/route-openrouter/src/key-form.test.ts b/core/packages/route-openrouter/src/key-form.test.ts
+new file mode 100644
+index 0000000..c9aaf20
+--- /dev/null
++++ b/core/packages/route-openrouter/src/key-form.test.ts
+@@ -0,0 +1,35 @@
++import { describe, expect, it } from 'vitest';
++import { checkOpenRouterKey, checkSlug } from './key-form.js';
++import { PLACEHOLDER_CREDENTIAL } from './openrouter.js';
++import { BAD_KEYS, FORBIDDEN_SLUGS, GOOD_KEY, HELPER, MODEL } from './test/fixtures.js';
++
++describe('inv-63: only an OpenRouter API-key form is accepted', () => {
++  it('accepts the OpenRouter key shape', () => {
++    expect(checkOpenRouterKey(GOOD_KEY)).toBeNull();
++  });
++
++  it.each(BAD_KEYS)('refuses %s with rule key-form and text that holds none of it', (_why, value) => {
++    const r = checkOpenRouterKey(value);
++    expect(r?.rule).toBe('key-form');
++    for (let i = 0; i + 6 <= value.length; i += 1) expect(r?.message).not.toContain(value.slice(i, i + 6));
++  });
++
++  it('names a subscription token as such (model access invariant 1)', () => {
++    const [, sub] = BAD_KEYS[0] ?? ['', ''];
++    expect(checkOpenRouterKey(sub)?.message).toMatch(/subscription/);
++  });
++
++  it('refuses the harness placeholder: it is not a key', () => {
++    expect(checkOpenRouterKey(PLACEHOLDER_CREDENTIAL)?.rule).toBe('key-form');
++  });
++});
++
++describe('inv-65: only a concrete slug is pinned', () => {
++  it.each([MODEL, HELPER, 'openai/gpt-5.1', 'google/gemini-3-pro', 'meta-llama/llama-4-70b'])('accepts %s', (s) => {
++    expect(checkSlug(s)).toBeNull();
++  });
++
++  it.each(FORBIDDEN_SLUGS.map((s) => [s]))('refuses %j', (s) => {
++    expect(checkSlug(s)?.rule).toBe('slug-forbidden');
++  });
++});
+diff --git a/core/packages/route-openrouter/src/key-form.ts b/core/packages/route-openrouter/src/key-form.ts
+new file mode 100644
+index 0000000..e2f0806
+--- /dev/null
++++ b/core/packages/route-openrouter/src/key-form.ts
+@@ -0,0 +1,50 @@
++// Key form and slug form for route `openrouter` (plan-v0.7 3.1; model access invariant 1; inv-63, inv-65).
++// Every refusal's text is fixed: it never holds, quotes or hints at the value it refused.
++import type { Refusal } from '@asf/seams';
++
++/** OpenRouter API keys: `sk-or-v1-` and 64 lower-case hex digits. */
++const OPENROUTER_KEY_RE = /^sk-or-v1-[0-9a-f]{64}$/;
++
++function keyRefusal(message: string): Refusal {
++  return { rule: 'key-form', message };
++}
++
++/**
++ * Only an OpenRouter API key is accepted. Refused: a subscription or OAuth token (any
++ * `sk-ant-o…` form), an Anthropic API key (with BYOK it is stored at OpenRouter, never here),
++ * a JWT (federation is v0.8), anything with whitespace or of another shape.
++ */
++export function checkOpenRouterKey(value: string): Refusal | null {
++  if (value.length === 0 || /\s/.test(value)) return keyRefusal('the key is empty or holds whitespace');
++  if (value.startsWith('sk-ant-o')) return keyRefusal('a subscription or OAuth token is never a key');
++  if (value.startsWith('sk-ant-')) {
++    return keyRefusal('an Anthropic key belongs in OpenRouter as the BYOK key, not at the proxy');
++  }
++  if (/^eyJ[A-Za-z0-9_-]*\.[A-Za-z0-9_-]*\.[A-Za-z0-9_-]*$/.test(value)) {
++    return keyRefusal('a federated token is not an API key (federation is a later rung)');
++  }
++  if (!OPENROUTER_KEY_RE.test(value)) return keyRefusal('not an OpenRouter API key');
++  return null;
++}
++
++/** A concrete OpenRouter model slug: `author/model`, lower case, no variant suffix, no alias. */
++const CONCRETE_SLUG_RE = /^[a-z0-9][a-z0-9-]*\/[a-z0-9][a-z0-9._-]*$/;
++
++function slugRefusal(message: string): Refusal {
++  return { rule: 'slug-forbidden', message };
++}
++
++/**
++ * Refuses anything that lets OpenRouter pick the model or the host: `~` aliases (latest
++ * resolution), `@preset/` (server-side model arrays and routing), `openrouter/*` (routers),
++ * `:` variants (`:floor`, `:nitro` re-sort hosts; `:free`, `:online` change host or add a
++ * plugin), Claude Code's `[1m]` suffix, lists, and any other non-concrete shape (S-487).
++ */
++export function checkSlug(slug: string): Refusal | null {
++  if (slug.startsWith('~')) return slugRefusal('a ~ alias moves to a new model by itself');
++  if (slug.includes('@preset')) return slugRefusal('a preset holds routing and fallbacks outside git');
++  if (slug.startsWith('openrouter/')) return slugRefusal('an openrouter/* router picks the model');
++  if (slug.includes(':')) return slugRefusal('a : variant changes the host or adds a plugin');
++  if (!CONCRETE_SLUG_RE.test(slug)) return slugRefusal('not a concrete author/model slug');
++  return null;
++}
+diff --git a/core/packages/route-openrouter/src/openrouter.test.ts b/core/packages/route-openrouter/src/openrouter.test.ts
+new file mode 100644
+index 0000000..4b5e34a
+--- /dev/null
++++ b/core/packages/route-openrouter/src/openrouter.test.ts
+@@ -0,0 +1,245 @@
++import { modelRouteContract } from '@asf/seams/contract';
++import { describe, expect, it } from 'vitest';
++import {
++  createOpenRouterRoute,
++  OPENROUTER_BASE_URL,
++  OPENROUTER_HOST,
++  OPENROUTER_MESSAGES_PATH,
++  type OpenRouterRoute,
++  RouteRefused,
++} from './openrouter.js';
++import type { UsageRecord } from './proposed-contract.js';
++import {
++  BAD_KEYS,
++  FORBIDDEN_SLUGS,
++  GOOD_KEY,
++  goodConfig,
++  HELPER,
++  MODEL,
++  NOW,
++  OTHER_CONCRETE,
++} from './test/fixtures.js';
++import { keyRouteContract } from './test/key-route-contract.js';
++
++const RUN = '3f2b8c1e-9a4d-4c3e-8f1a-2b3c4d5e6f70';
++const route = (): OpenRouterRoute => createOpenRouterRoute(goodConfig(), NOW);
++
++// The v0.1 seam's suite (still the one in seams today) and the proposed key-route suite.
++modelRouteContract('openrouter', async () => route());
++keyRouteContract('openrouter', async () => ({
++  route: route(),
++  validKey: GOOD_KEY,
++  badKeys: BAD_KEYS.map(([, v]) => v),
++  forbiddenModels: [...FORBIDDEN_SLUGS, OTHER_CONCRETE],
++  upstream: 'Anthropic',
++}));
++
++function req(
++  body: Record<string, unknown>,
++  over: { path?: string; method?: string; headers?: Record<string, string> } = {},
++) {
++  return {
++    method: over.method ?? 'POST',
++    path: over.path ?? OPENROUTER_MESSAGES_PATH,
++    headers: over.headers ?? { 'content-type': 'application/json' },
++    body: JSON.stringify(body),
++  };
++}
++
++describe('prepare', () => {
++  it('gives the harness the base URL, a placeholder and the pinned model everywhere, never a key', async () => {
++    const p = await route().prepare({ runId: RUN });
++    expect(p.env.ANTHROPIC_BASE_URL).toBe(OPENROUTER_BASE_URL);
++    expect(new URL(OPENROUTER_BASE_URL).host).toBe(OPENROUTER_HOST);
++    for (const k of ['ANTHROPIC_MODEL', 'ANTHROPIC_DEFAULT_OPUS_MODEL', 'ANTHROPIC_DEFAULT_SONNET_MODEL']) {
++      expect(p.env[k]).toBe(MODEL);
++    }
++    expect(p.env.ANTHROPIC_DEFAULT_HAIKU_MODEL).toBe(MODEL);
++    expect(p.env).not.toHaveProperty('ANTHROPIC_API_KEY');
++    expect(p.env).not.toHaveProperty('OPENROUTER_API_KEY');
++    expect(p.env).not.toHaveProperty('CLAUDE_CODE_OAUTH_TOKEN');
++  });
++
++  it('returns one rule: one host, POST, the messages path exactly, Bearer from the secret name, usage mode', async () => {
++    const { model } = await route().prepare({ runId: RUN, modelId: MODEL });
++    expect(model).toEqual({
++      host: 'openrouter.ai',
++      methods: ['POST'],
++      paths: ['/api/v1/messages'],
++      header: 'authorization',
++      valuePrefix: 'Bearer ',
++      secretRef: 'openrouter-key',
++      strip: expect.arrayContaining(['authorization', 'x-api-key', 'x-openrouter-cache']),
++      models: [MODEL],
++      mode: 'usage',
++      maxOpenCalls: 4,
++    });
++  });
++
++  it('pins helper models when configured, and sends the haiku slot there', async () => {
++    const r = createOpenRouterRoute(goodConfig({ helperModels: [HELPER] }), NOW);
++    const p = await r.prepare({ runId: RUN });
++    expect(p.model.models).toEqual([MODEL, HELPER]);
++    expect(p.env.ANTHROPIC_DEFAULT_HAIKU_MODEL).toBe(HELPER);
++  });
++
++  it('refuses a model the route does not pin', async () => {
++    await expect(route().prepare({ runId: RUN, modelId: OTHER_CONCRETE })).rejects.toBeInstanceOf(RouteRefused);
++    await expect(route().prepare({ runId: RUN, modelId: '~anthropic/claude-sonnet-latest' })).rejects.toThrow(
++      /slug-forbidden/,
++    );
++  });
++
++  it('hands out a fresh rule each time: a caller cannot change the route', async () => {
++    const r = route();
++    const a = await r.prepare({ runId: RUN });
++    a.model.models.push(OTHER_CONCRETE);
++    a.model.strip.length = 0;
++    const b = await r.prepare({ runId: RUN });
++    expect(b.model.models).toEqual([MODEL]);
++    expect(b.model.strip.length).toBeGreaterThan(0);
++    expect(Object.isFrozen(r.config)).toBe(true);
++  });
++});
++
++describe('inv-65, request side: filterRequest', () => {
++  it('removes every routing field, sets the route pin, and keeps the rest', () => {
++    const f = route().filterRequest(
++      req({
++        model: MODEL,
++        max_tokens: 10,
++        messages: [{ role: 'user', content: 'hi' }],
++        stream: true,
++        provider: { order: ['amazon-bedrock', 'google-vertex'], allow_fallbacks: true, data_collection: 'allow' },
++        models: [MODEL, 'openai/gpt-5'],
++        fallbacks: ['openai/gpt-5'],
++        preset: 'claude-code',
++        route: 'fallback',
++        plugins: [{ id: 'web' }],
++        transforms: ['middle-out'],
++      }),
++    );
++    expect(f.ok).toBe(true);
++    if (!f.ok) return;
++    expect(JSON.parse(f.body)).toEqual({
++      model: MODEL,
++      max_tokens: 10,
++      messages: [{ role: 'user', content: 'hi' }],
++      stream: true,
++      provider: {
++        only: ['anthropic'],
++        order: ['anthropic'],
++        allow_fallbacks: false,
++        data_collection: 'deny',
++        zdr: false,
++      },
++    });
++  });
++
++  it('states zdr as configured', () => {
++    const r = createOpenRouterRoute(goodConfig({ account: { ...goodConfig().account, zdr: true } }), NOW);
++    const f = r.filterRequest(req({ model: MODEL, messages: [] }));
++    expect(f.ok && JSON.parse(f.body).provider.zdr).toBe(true);
++  });
++
++  it('strips every credential, cache and attribution header, whatever its case', () => {
++    const f = route().filterRequest(
++      req(
++        { model: MODEL, messages: [] },
++        {
++          headers: {
++            Authorization: 'Bearer sandbox-own',
++            'X-Api-Key': 'sandbox-own',
++            Cookie: 'a=b',
++            'X-OpenRouter-Cache': 'true',
++            'x-openrouter-anything-new': '1',
++            'HTTP-Referer': 'https://example.invalid',
++            'X-Title': 'app',
++            'Content-Length': '999',
++            Host: 'evil.invalid',
++            'anthropic-version': '2023-06-01',
++            'content-type': 'application/json',
++          },
++        },
++      ),
++    );
++    expect(f.ok).toBe(true);
++    if (f.ok) expect(f.headers).toEqual({ 'anthropic-version': '2023-06-01', 'content-type': 'application/json' });
++  });
++
++  it.each([...FORBIDDEN_SLUGS, OTHER_CONCRETE])('refuses model %j as drift before any key is added', (m) => {
++    expect(route().filterRequest(req({ model: m, messages: [] }))).toEqual({ ok: false, status: 403, reason: 'drift' });
++  });
++
++  it('refuses a request with no model or a non-object body', () => {
++    expect(route().filterRequest(req({ messages: [] }))).toMatchObject({ ok: false, reason: 'drift' });
++    expect(route().filterRequest({ ...req({}), body: '[]' })).toMatchObject({ ok: false, status: 400, reason: 'body' });
++    expect(route().filterRequest({ ...req({}), body: '{' })).toMatchObject({ ok: false, status: 400, reason: 'body' });
++  });
++
++  it.each([
++    '/api/v1/messages/batches',
++    '/api/v1/messages/',
++    '/api/v1/messages/count_tokens',
++    '/api/v1/chat/completions',
++    '/api/v1/messagesx',
++    '/v1/messages',
++    '/api/v1/../v1/messages',
++  ])('refuses path %s: exact match only', (path) => {
++    expect(route().filterRequest(req({ model: MODEL }, { path }))).toEqual({ ok: false, status: 403, reason: 'path' });
++  });
++
++  it('ignores the query and refuses any method but POST', () => {
++    expect(route().filterRequest(req({ model: MODEL }, { path: '/api/v1/messages?beta=true' })).ok).toBe(true);
++    expect(route().filterRequest(req({ model: MODEL }, { method: 'GET' }))).toMatchObject({ reason: 'method' });
++  });
++});
++
++describe('inv-65, answer side: checkAnswer', () => {
++  const rec = (over: Partial<UsageRecord>): UsageRecord => ({
++    runId: RUN,
++    stepId: RUN,
++    seq: 1,
++    model: MODEL,
++    provider: 'Anthropic',
++    status: 200,
++    input: 1,
++    output: 1,
++    cacheRead: 0,
++    cacheWrite: 0,
++    ...over,
++  });
++
++  it.each([
++    ['the pinned model from the pinned upstream', {}, true],
++    ['another upstream', { provider: 'Amazon Bedrock' }, false],
++    ['no upstream named (fails closed until OR-1)', { provider: null }, false],
++    ['another model', { model: OTHER_CONCRETE }, false],
++    ['a dated permaslug (exact match only)', { model: `${MODEL}-20260921` }, false],
++    ['no model named', { model: null }, false],
++    ['an error naming nothing', { status: 403, model: null, provider: null }, true],
++    ['an error naming another upstream', { status: 404, provider: 'Google Vertex' }, false],
++  ] as const)('%s → %s', (_what, over, ok) => {
++    expect(route().checkAnswer(MODEL, rec(over))).toBe(ok);
++  });
++
++  it('refuses an answer to a model it never pinned', () => {
++    expect(route().checkAnswer(OTHER_CONCRETE, rec({ model: OTHER_CONCRETE }))).toBe(false);
++  });
++});
++
++describe('errors queue, never retry elsewhere', () => {
++  it.each([
++    [402, 'budget'],
++    [403, 'budget'],
++    [401, 'queue'],
++    [404, 'queue'],
++    [503, 'queue'],
++    [429, 'wait'],
++    [502, 'wait'],
++    [400, 'fail'],
++    [500, 'fail'],
++  ] as const)('%s → %s', (status, outcome) => {
++    expect(route().onError(status)).toEqual({ outcome, retry: false });
++  });
++});
+diff --git a/core/packages/route-openrouter/src/openrouter.ts b/core/packages/route-openrouter/src/openrouter.ts
+new file mode 100644
+index 0000000..d54be36
+--- /dev/null
++++ b/core/packages/route-openrouter/src/openrouter.ts
+@@ -0,0 +1,228 @@
++// Route `openrouter` (plan-v0.7 3.1, inv-62, inv-63, inv-65). One host, one method, one exact
++// path; BYOK; model and upstream pinned; fallbacks, presets, routers and response caching off.
++//
++// The harness never holds the key: it gets the base URL and a fixed placeholder; the proxy strips
++// every credential header and adds `Authorization: Bearer <key>` from `secretRef` on the bound
++// host, method and path only. The proxy also passes each request through `filterRequest`, which
++// strips OpenRouter's routing fields and sets the route's own pin, and each answer through
++// `readAnswer` + `checkAnswer`, which ends a call from another upstream or model as `drift`.
++import type { Refusal } from '@asf/seams';
++import { readMessagesAnswer } from './accounting.js';
++import { loadOpenRouterConfig, type OpenRouterRouteConfig } from './config.js';
++import { checkOpenRouterKey, checkSlug } from './key-form.js';
++import type {
++  Answer,
++  ErrorAction,
++  FilteredRequest,
++  KeyModelRoute,
++  ModelRequest,
++  ModelRule,
++  UsageRecord,
++} from './proposed-contract.js';
++
++export const OPENROUTER_HOST = 'openrouter.ai';
++/** The Anthropic Messages "skin" (S-489). Bound exactly: no other path on the host gets the key. */
++export const OPENROUTER_MESSAGES_PATH = '/api/v1/messages';
++/** What the harness sets as `ANTHROPIC_BASE_URL` (S-489: `/api`, not `/api/v1`). */
++export const OPENROUTER_BASE_URL = `https://${OPENROUTER_HOST}/api`;
++/** The harness's fixed stand-in credential (spike KR-2). It is not a key and fails `checkKey`. */
++export const PLACEHOLDER_CREDENTIAL = 'asf-placeholder-the-proxy-adds-the-key';
++
++/** Request headers the proxy removes before it adds the key (identity 3; S-487, S-489). */
++export const OPENROUTER_STRIP_HEADERS = [
++  'authorization',
++  'x-api-key',
++  'proxy-authorization',
++  'cookie',
++  'x-openrouter-cache',
++  'x-openrouter-cache-ttl',
++  'x-openrouter-cache-clear',
++  // Attribution headers feed OpenRouter's public app rankings (S-489): nothing about the factory leaves.
++  'http-referer',
++  'x-title',
++  'x-openrouter-title',
++] as const;
++
++/** Body fields that let a request pick another host, model or plugin (S-487). Removed, then the route's pin is set. */
++export const OPENROUTER_ROUTING_FIELDS = [
++  'provider',
++  'models',
++  'fallbacks',
++  'preset',
++  'route',
++  'plugins',
++  'transforms',
++] as const;
++
++/** Headers recomputed by whoever forwards the rewritten body. */
++const HOP_HEADERS = ['content-length', 'transfer-encoding', 'host', 'connection'];
++
++/** Thrown by `prepare` for a model the route does not pin. */
++export class RouteRefused extends Error {
++  constructor(readonly refusals: Refusal[]) {
++    super(`route openrouter refused: ${refusals.map((r) => r.rule).join(', ')}`);
++    this.name = 'RouteRefused';
++  }
++}
++
++export interface OpenRouterRoute extends KeyModelRoute {
++  readonly name: 'openrouter';
++  /** The config the route was built from (no key in it). */
++  readonly config: Readonly<OpenRouterRouteConfig>;
++  /** The provider object every forwarded request carries. */
++  readonly pin: Readonly<Record<string, unknown>>;
++}
++
++type Json = Record<string, unknown>;
++function isObject(v: unknown): v is Json {
++  return typeof v === 'object' && v !== null && !Array.isArray(v);
++}
++
++function pathOnly(p: string): string {
++  const q = p.search(/[?#]/);
++  return q === -1 ? p : p.slice(0, q);
++}
++
++/**
++ * Builds the route. The config is checked again here, so no caller can build a route that is
++ * off: an unsafe or incomplete config throws `RouteRefused` with every reason.
++ */
++export function createOpenRouterRoute(config: OpenRouterRouteConfig, now: Date = new Date()): OpenRouterRoute {
++  const loaded = loadOpenRouterConfig(config, now);
++  if (!loaded.on) throw new RouteRefused(loaded.refusals);
++  return build(loaded.config);
++}
++
++function deepFreeze<T>(v: T): T {
++  if (typeof v === 'object' && v !== null) {
++    for (const x of Object.values(v)) deepFreeze(x);
++    Object.freeze(v);
++  }
++  return v;
++}
++
++function build(raw: OpenRouterRouteConfig): OpenRouterRoute {
++  // A private frozen copy: the caller's object can change after this without moving the route.
++  const config = deepFreeze(structuredClone(raw));
++  const models = [config.model, ...config.helperModels];
++  const pin = Object.freeze({
++    only: [config.upstream.slug],
++    order: [config.upstream.slug],
++    allow_fallbacks: false,
++    data_collection: 'deny',
++    zdr: config.account.zdr,
++  });
++
++  const rule = (): ModelRule => ({
++    host: OPENROUTER_HOST,
++    methods: ['POST'],
++    paths: [OPENROUTER_MESSAGES_PATH],
++    header: 'authorization',
++    valuePrefix: 'Bearer ',
++    secretRef: config.secretRef,
++    strip: [...OPENROUTER_STRIP_HEADERS],
++    models: [...models],
++    // Body reading is always on for this route (strip and drift need it), so usage mode only.
++    mode: 'usage',
++    maxOpenCalls: 4,
++  });
++
++  return {
++    name: 'openrouter',
++    countsSpend: true,
++    config,
++    pin,
++
++    checkKey: checkOpenRouterKey,
++
++    async prepare(run) {
++      const modelId = run.modelId ?? config.model;
++      const bad = checkSlug(modelId);
++      if (bad) throw new RouteRefused([bad]);
++      if (modelId !== config.model) {
++        throw new RouteRefused([{ rule: 'model-pin', message: 'the run asks for a model the route does not pin' }]);
++      }
++      const helper = config.helperModels[0] ?? config.model;
++      return {
++        env: {
++          ANTHROPIC_BASE_URL: OPENROUTER_BASE_URL,
++          ANTHROPIC_AUTH_TOKEN: PLACEHOLDER_CREDENTIAL,
++          ANTHROPIC_MODEL: config.model,
++          ANTHROPIC_DEFAULT_OPUS_MODEL: config.model,
++          ANTHROPIC_DEFAULT_SONNET_MODEL: config.model,
++          ANTHROPIC_DEFAULT_HAIKU_MODEL: helper,
++          CLAUDE_CODE_SUBAGENT_MODEL: config.model,
++          // Claude Code sends version checks and telemetry straight to Anthropic (S-489): off.
++          CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1',
++        },
++        model: rule(),
++      };
++    },
++
++    filterRequest(req: ModelRequest): FilteredRequest {
++      if (req.method.toUpperCase() !== 'POST') return { ok: false, status: 403, reason: 'method' };
++      if (pathOnly(req.path) !== OPENROUTER_MESSAGES_PATH) return { ok: false, status: 403, reason: 'path' };
++      let body: unknown;
++      try {
++        body = JSON.parse(req.body);
++      } catch {
++        return { ok: false, status: 400, reason: 'body' };
++      }
++      if (!isObject(body)) return { ok: false, status: 400, reason: 'body' };
++      if (typeof body.model !== 'string' || checkSlug(body.model) !== null || !models.includes(body.model)) {
++        return { ok: false, status: 403, reason: 'drift' };
++      }
++      const out: Json = {};
++      for (const [k, v] of Object.entries(body)) {
++        if (!(OPENROUTER_ROUTING_FIELDS as readonly string[]).includes(k)) out[k] = v;
++      }
++      out.provider = { ...pin, only: [...pin.only], order: [...pin.order] };
++
++      const headers: Record<string, string> = {};
++      const strip = new Set<string>([...OPENROUTER_STRIP_HEADERS, ...HOP_HEADERS]);
++      for (const [name, value] of Object.entries(req.headers)) {
++        const n = name.toLowerCase();
++        if (strip.has(n) || n.startsWith('x-openrouter-')) continue;
++        headers[n] = value;
++      }
++      return { ok: true, headers, body: JSON.stringify(out) };
++    },
++
++    readAnswer(a): Answer {
++      return readMessagesAnswer(a);
++    },
++
++    checkAnswer(asked: string, r: UsageRecord): boolean {
++      if (!models.includes(asked)) return false;
++      const ok2xx = r.status >= 200 && r.status < 300;
++      if (!ok2xx) {
++        // An error answer may name nothing; whatever it names must still match.
++        return (
++          (r.model === null || r.model === asked) && (r.provider === null || r.provider === config.upstream.answersAs)
++        );
++      }
++      return r.model === asked && r.provider === config.upstream.answersAs;
++    },
++
++    onError(status: number): ErrorAction {
++      // OpenRouter errors (docs, "Errors"): 401 bad key, 402 no credit, 403 key/guardrail/budget
++      // limit, 404 no endpoint (exclusive BYOK upstream down or model gone), 408/429/502 transient,
++      // 503 no provider meets the routing pin. Never retried elsewhere (security 6).
++      if (status === 402 || status === 403) return { outcome: 'budget', retry: false };
++      if (status === 401 || status === 404 || status === 503) return { outcome: 'queue', retry: false };
++      if (status === 408 || status === 429 || status === 502 || status === 529)
++        return { outcome: 'wait', retry: false };
++      return { outcome: 'fail', retry: false };
++    },
++  };
++}
++
++/** Off unless configured: loads the config and builds the route, or says why it is off. */
++export function openRouterRoute(
++  raw: unknown,
++  now: Date,
++): { on: true; route: OpenRouterRoute; needsYou: Refusal[] } | { on: false; refusals: Refusal[] } {
++  const loaded = loadOpenRouterConfig(raw, now);
++  if (!loaded.on) return loaded;
++  return { on: true, route: build(loaded.config), needsYou: loaded.needsYou };
++}
+diff --git a/core/packages/route-openrouter/src/proposed-contract.ts b/core/packages/route-openrouter/src/proposed-contract.ts
+new file mode 100644
+index 0000000..62264c7
+--- /dev/null
++++ b/core/packages/route-openrouter/src/proposed-contract.ts
+@@ -0,0 +1,124 @@
++// Proposed seam contract for v0.7's key routes (plan-v0.7 §5), defined locally because this
++// package is built ahead of wave A (V7-0). The shapes of §5 are copied unchanged; additions
++// this package needs are marked "proposed". The exact diff is in
++// core/.build/requests/ahead-v07-openrouter.md. When V7-0 lands, these types are imported from
++// `@asf/seams` and this file is deleted.
++import type { Refusal } from '@asf/seams';
++
++/** plan-v0.7 §5, `api/states.ts`: the two key routes (`seat` leaves in V7-11). */
++export const KEY_ROUTES = ['anthropic-api', 'openrouter'] as const;
++export type KeyRouteName = (typeof KEY_ROUTES)[number];
++
++/** plan-v0.7 §5, `api/states.ts`: why the meter or a route refused a model call. */
++export const MODEL_REFUSALS = ['run-cap', 'call-cap', 'open-calls', 'drift', 'key-form'] as const;
++export type ModelRefusal = (typeof MODEL_REFUSALS)[number];
++
++/** plan-v0.7 §5, `api/states.ts`. */
++export const METER_MODES = ['count', 'usage'] as const;
++export type MeterMode = (typeof METER_MODES)[number];
++
++/** plan-v0.7 §5: what the proxy binds the key to. Paths match exactly (query ignored), never as a prefix. */
++export interface ModelRule {
++  host: string;
++  methods: ['POST'];
++  paths: string[];
++  header: 'x-api-key' | 'authorization';
++  valuePrefix: '' | 'Bearer ';
++  /** The name of the secret the proxy injects (an SDS resource name). Never the value. */
++  secretRef: string;
++  /** Request headers removed before the key is added (lower case). */
++  strip: string[];
++  /** The only model IDs a request may name (proposed: for OpenRouter, any other is refused as `drift`). */
++  models: string[];
++  mode: MeterMode;
++  maxOpenCalls: 4;
++}
++
++/** plan-v0.7 §5: one per model call, written by the proxy at call end. */
++export interface UsageRecord {
++  /** Null for triage (no run row). */
++  runId: string | null;
++  stepId: string;
++  seq: number;
++  /** The answering model; null in count mode. */
++  model: string | null;
++  /** The answering upstream; null when the answer names none. */
++  provider: string | null;
++  status: number;
++  input: number | null;
++  output: number | null;
++  cacheRead: number | null;
++  cacheWrite: number | null;
++}
++
++/** plan-v0.7 §5, `api/config.ts`: USD per million tokens, each > 0; `maxCallUsd` is the dearest single call. Strict: no other key. */
++export interface PriceRow {
++  input: number;
++  output: number;
++  cacheRead: number;
++  cacheWrite: number;
++  maxCallUsd: number;
++}
++export type PriceTable = Readonly<Record<string, PriceRow>>;
++
++/** Proposed: a model request as the proxy sees it, before the key is added. */
++export interface ModelRequest {
++  method: string;
++  /** Path and query, as sent (`/api/v1/messages?beta=true`). */
++  path: string;
++  /** Header names in any case; values as sent. */
++  headers: Readonly<Record<string, string>>;
++  body: string;
++}
++
++/** Proposed: why a route refused a request before it left the proxy. The key is never added to a refused request. */
++export type RequestRefusal = 'method' | 'path' | 'body' | 'drift';
++
++/** Proposed: the request to forward (headers lower case, the key not yet added), or a refusal. */
++export type FilteredRequest =
++  | { ok: true; headers: Record<string, string>; body: string }
++  | { ok: false; status: 400 | 403; reason: RequestRefusal };
++
++/** Proposed: what a route reads from an answer (the inputs of a `UsageRecord`). */
++export interface Answer {
++  model: string | null;
++  provider: string | null;
++  input: number | null;
++  output: number | null;
++  cacheRead: number | null;
++  cacheWrite: number | null;
++  /** False for a stream cut before its last usage event, or a 2xx body with no usage. */
++  complete: boolean;
++}
++
++/**
++ * Proposed: what the service does with a non-2xx answer. `retry` is always false: the proxy
++ * never retries elsewhere (security 6); the harness may retry the same pinned call itself.
++ */
++export interface ErrorAction {
++  /** `budget`: queue the run with reason `budget`. `queue`: queue the run (upstream or model gone). `fail`: the step ends. `wait`: the harness may retry the same call. */
++  outcome: 'budget' | 'queue' | 'fail' | 'wait';
++  retry: false;
++}
++
++/**
++ * plan-v0.7 §5 `ModelRoute`, plus `countsSpend` (the v0.1 field, removed in V7-11) and the
++ * proposed `filterRequest`, `readAnswer` and `onError`, so the proxy (V7-4) stays free of
++ * vendor knowledge.
++ */
++export interface KeyModelRoute {
++  readonly name: KeyRouteName;
++  readonly countsSpend: true;
++  /** Shape only. The refusal's text is fixed and never holds the value. */
++  checkKey(value: string): Refusal | null;
++  /** `modelId` defaults to the route's pinned model; any other ID is refused. */
++  prepare(run: { runId: string; modelId?: string }): Promise<{ env: Record<string, string>; model: ModelRule }>;
++  /** True when the answer came from the pinned upstream and the asked model. */
++  checkAnswer(asked: string, r: UsageRecord): boolean;
++  /** Proposed: strips and pins a request; refuses one that names an unpinned model. */
++  filterRequest(req: ModelRequest): FilteredRequest;
++  /** Proposed: reads model, provider and the four counts from a JSON or SSE answer. */
++  readAnswer(a: { status: number; contentType: string; body: string }): Answer;
++  /** Proposed: how the service treats a non-2xx answer. */
++  onError(status: number): ErrorAction;
++}
+diff --git a/core/packages/route-openrouter/src/test/fake-openrouter-server.ts b/core/packages/route-openrouter/src/test/fake-openrouter-server.ts
+new file mode 100644
+index 0000000..e74f724
+--- /dev/null
++++ b/core/packages/route-openrouter/src/test/fake-openrouter-server.ts
+@@ -0,0 +1,209 @@
++// An HTTP fake of OpenRouter's Anthropic Messages endpoint, built from its public docs (no
++// account, no network): POST /api/v1/messages with `Authorization: Bearer <key>` (S-489), the
++// Messages answer shape and stream events, and OpenRouter's error statuses (401 bad key, 402 no
++// credit, 403 key limit, 404 no endpoint). It records every request, on any path, so tests can
++// prove what reached it and what never did. It can answer as another provider or model (drift),
++// cut a stream before its last usage event, and report its own `usage.cost` (which the factory
++// must ignore). Loopback only.
++import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
++import type { AddressInfo } from 'node:net';
++
++export interface RecordedRequest {
++  method: string;
++  path: string;
++  /** Lower-case names. */
++  headers: Record<string, string>;
++  body: string;
++}
++
++export interface FakeUsage {
++  input: number;
++  output: number;
++  cacheRead?: number;
++  cacheWrite?: number;
++}
++
++/** What the next answer on the messages path does. Unscripted calls answer `ok`. */
++export type FakeAnswer =
++  | {
++      kind: 'ok';
++      /** Defaults to the request's model. */
++      model?: string;
++      /** Defaults to the fake's provider (`Anthropic`). `null` leaves it out. */
++      provider?: string | null;
++      /** `null`: a 2xx with no usage. */
++      usage?: FakeUsage | null;
++      /** OpenRouter's own cost figure; never used for dollars. */
++      cost?: number;
++      /** Stream only: end the body after `message_start` and a content delta. */
++      cut?: boolean;
++    }
++  | { kind: 'status'; status: number; message?: string };
++
++export interface FakeOpenRouterOptions {
++  /** Keys the fake accepts. Any other bearer gets 401. */
++  keys: string[];
++  /** The upstream the fake names in answers. */
++  provider?: string;
++  /** Models with an endpoint; any other gets 404. Defaults to any model. */
++  models?: string[];
++}
++
++const DEFAULT_USAGE: FakeUsage = { input: 1200, output: 340, cacheRead: 800, cacheWrite: 100 };
++
++export class FakeOpenRouter {
++  readonly requests: RecordedRequest[] = [];
++  private readonly script: FakeAnswer[] = [];
++  private server: Server | null = null;
++  private credit = true;
++  private keyLimitReached = false;
++  url = '';
++
++  constructor(private readonly opts: FakeOpenRouterOptions) {}
++
++  async start(): Promise<this> {
++    this.server = createServer((req, res) => {
++      void this.handle(req, res);
++    });
++    await new Promise<void>((resolve) => this.server?.listen(0, '127.0.0.1', resolve));
++    const port = (this.server.address() as AddressInfo).port;
++    this.url = `http://127.0.0.1:${port}`;
++    return this;
++  }
++
++  async stop(): Promise<void> {
++    const s = this.server;
++    this.server = null;
++    if (!s) return;
++    s.closeAllConnections();
++    await new Promise<void>((resolve) => s.close(() => resolve()));
++  }
++
++  /** Queue answers for the next calls on the messages path. */
++  next(...answers: FakeAnswer[]): void {
++    this.script.push(...answers);
++  }
++
++  /** Zero credit: every call answers 402. */
++  setCredit(has: boolean): void {
++    this.credit = has;
++  }
++
++  /** The key's limit is met: every call answers 403. */
++  setKeyLimitReached(reached: boolean): void {
++    this.keyLimitReached = reached;
++  }
++
++  private async handle(req: IncomingMessage, res: ServerResponse): Promise<void> {
++    const chunks: Buffer[] = [];
++    for await (const c of req) chunks.push(c as Buffer);
++    const body = Buffer.concat(chunks).toString('utf8');
++    const headers: Record<string, string> = {};
++    for (const [k, v] of Object.entries(req.headers)) {
++      if (v !== undefined) headers[k.toLowerCase()] = Array.isArray(v) ? v.join(', ') : v;
++    }
++    const path = req.url ?? '/';
++    this.requests.push({ method: req.method ?? '', path, headers, body });
++
++    if (req.method !== 'POST' || path.split('?')[0] !== '/api/v1/messages') {
++      // Other OpenRouter endpoints exist; the fake answers them blandly so a test can see a key arrive there.
++      return this.json(res, 200, { data: [] });
++    }
++    const auth = headers.authorization ?? '';
++    const key = auth.startsWith('Bearer ') ? auth.slice(7) : '';
++    if (!this.opts.keys.includes(key)) return this.error(res, 401, 'No auth credentials found');
++    if (!this.credit) return this.error(res, 402, 'Insufficient credits');
++    if (this.keyLimitReached) return this.error(res, 403, 'Key limit exceeded');
++
++    let parsed: Record<string, unknown>;
++    try {
++      parsed = JSON.parse(body) as Record<string, unknown>;
++    } catch {
++      return this.error(res, 400, 'Invalid JSON');
++    }
++    const asked = typeof parsed.model === 'string' ? parsed.model : '';
++    if (this.opts.models && !this.opts.models.includes(asked)) {
++      return this.error(res, 404, 'No endpoints found for this model');
++    }
++
++    const a = this.script.shift() ?? { kind: 'ok' };
++    if (a.kind === 'status') return this.error(res, a.status, a.message ?? 'Error');
++    const model = a.model ?? asked;
++    const provider = a.provider === undefined ? (this.opts.provider ?? 'Anthropic') : a.provider;
++    const usage = a.usage === undefined ? DEFAULT_USAGE : a.usage;
++    if (parsed.stream === true) return this.stream(res, model, provider, usage, a.cut === true);
++
++    const msg: Record<string, unknown> = {
++      id: 'msg_fake_1',
++      type: 'message',
++      role: 'assistant',
++      model,
++      content: [{ type: 'text', text: 'done' }],
++      stop_reason: 'end_turn',
++    };
++    if (provider !== null) msg.provider = provider;
++    if (usage !== null) {
++      msg.usage = {
++        input_tokens: usage.input,
++        output_tokens: usage.output,
++        cache_read_input_tokens: usage.cacheRead ?? 0,
++        cache_creation_input_tokens: usage.cacheWrite ?? 0,
++        ...(a.cost === undefined ? {} : { cost: a.cost }),
++      };
++    }
++    return this.json(res, 200, msg);
++  }
++
++  private stream(
++    res: ServerResponse,
++    model: string,
++    provider: string | null,
++    usage: FakeUsage | null,
++    cut: boolean,
++  ): void {
++    res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache' });
++    const send = (type: string, data: Record<string, unknown>): void => {
++      res.write(`event: ${type}\ndata: ${JSON.stringify({ type, ...data })}\n\n`);
++    };
++    const message: Record<string, unknown> = {
++      id: 'msg_fake_1',
++      type: 'message',
++      role: 'assistant',
++      model,
++      content: [],
++    };
++    if (provider !== null) message.provider = provider;
++    if (usage !== null) {
++      message.usage = {
++        input_tokens: usage.input,
++        output_tokens: 1,
++        cache_read_input_tokens: usage.cacheRead ?? 0,
++        cache_creation_input_tokens: usage.cacheWrite ?? 0,
++      };
++    }
++    send('message_start', { message });
++    send('content_block_start', { index: 0, content_block: { type: 'text', text: '' } });
++    send('content_block_delta', { index: 0, delta: { type: 'text_delta', text: 'done' } });
++    if (cut) {
++      res.end();
++      return;
++    }
++    send('content_block_stop', { index: 0 });
++    send('message_delta', {
++      delta: { stop_reason: 'end_turn' },
++      ...(usage === null ? {} : { usage: { output_tokens: usage.output } }),
++    });
++    send('message_stop', {});
++    res.end();
++  }
++
++  private json(res: ServerResponse, status: number, body: unknown): void {
++    const text = JSON.stringify(body);
++    res.writeHead(status, { 'content-type': 'application/json', 'content-length': Buffer.byteLength(text) });
++    res.end(text);
++  }
++
++  private error(res: ServerResponse, status: number, message: string): void {
++    this.json(res, status, { error: { code: status, message } });
++  }
++}
+diff --git a/core/packages/route-openrouter/src/test/fixtures.ts b/core/packages/route-openrouter/src/test/fixtures.ts
+new file mode 100644
+index 0000000..4c41adf
+--- /dev/null
++++ b/core/packages/route-openrouter/src/test/fixtures.ts
+@@ -0,0 +1,70 @@
++// Test fixtures. Keys and tokens are built by concatenation so no fixture looks like a secret
++// to a scanner (plan-v0.7 inv-63); none is real.
++import type { OpenRouterRouteConfig } from '../config.js';
++import type { PriceTable } from '../proposed-contract.js';
++
++const HEX16 = '0123456789abcdef';
++
++/** A well-formed OpenRouter key. */
++export const GOOD_KEY = ['sk', 'or', 'v1', HEX16.repeat(4)].join('-');
++/** A second well-formed key: the canary the hostile sandbox must never see. */
++export const CANARY_KEY = ['sk', 'or', 'v1', 'fedcba9876543210'.repeat(4)].join('-');
++
++/** Shapes the route must refuse, each with why. */
++export const BAD_KEYS: ReadonlyArray<readonly [string, string]> = [
++  ['subscription OAuth token', ['sk', 'ant', 'oat01', 'A'.repeat(40)].join('-')],
++  ['OAuth refresh token', ['sk', 'ant', 'ort01', 'B'.repeat(40)].join('-')],
++  ['Anthropic API key (BYOK belongs at OpenRouter)', ['sk', 'ant', 'api03', 'C'.repeat(40)].join('-')],
++  ['JWT (federation is later)', ['eyJhbGciOiJSUzI1NiJ9', 'eyJzdWIiOiJ4In0', 'c2lnbmF0dXJl'].join('.')],
++  ['upper-case hex', ['sk', 'or', 'v1', HEX16.toUpperCase().repeat(4)].join('-')],
++  ['63 hex digits', ['sk', 'or', 'v1', HEX16.repeat(4).slice(1)].join('-')],
++  ['65 hex digits', ['sk', 'or', 'v1', `${HEX16.repeat(4)}0`].join('-')],
++  ['older version prefix', ['sk', 'or', 'v0', HEX16.repeat(4)].join('-')],
++  ['trailing newline', `${GOOD_KEY}\n`],
++  ['leading space', ` ${GOOD_KEY}`],
++  ['bearer prefix kept', `Bearer ${GOOD_KEY}`],
++  ['empty', ''],
++  ['OpenAI-style key', ['sk', 'proj', 'D'.repeat(40)].join('-')],
++];
++
++export const FORBIDDEN_SLUGS: readonly string[] = [
++  '~anthropic/claude-sonnet-latest',
++  '@preset/claude-code',
++  'anthropic/@preset/x',
++  'openrouter/auto',
++  'anthropic/claude-sonnet-5.5:floor',
++  'anthropic/claude-sonnet-5.5:nitro',
++  'anthropic/claude-sonnet-5.5:free',
++  'anthropic/claude-sonnet-5.5:online',
++  'anthropic/claude-opus-5.5[1m]',
++  'Anthropic/Claude-Sonnet-5.5',
++  'claude-sonnet-5.5',
++  'anthropic/claude-sonnet-5.5,openai/gpt-5',
++  '',
++];
++
++export const MODEL = 'anthropic/claude-sonnet-5.5';
++export const HELPER = 'anthropic/claude-haiku-5.5';
++export const OTHER_CONCRETE = 'anthropic/claude-opus-5.5';
++
++export function goodConfig(over: Partial<OpenRouterRouteConfig> = {}): OpenRouterRouteConfig {
++  return {
++    enabled: true,
++    spikes: { or1: 'passed', t1: 'passed' },
++    model: MODEL,
++    helperModels: [],
++    upstream: { slug: 'anthropic', answersAs: 'Anthropic' },
++    secretRef: 'openrouter-key',
++    byok: { exclusive: true, includeInKeyLimit: true, includeInWorkspaceBudget: true },
++    account: { training: 'off', promptLogging: 'off', responseCache: 'off', zdr: false, checkedOn: '2026-11-20' },
++    ...over,
++  };
++}
++
++export const NOW = new Date('2026-12-01T12:00:00Z');
++
++/** List prices (S-487: Sonnet 5.5 $2 / $10, $0.10 read, $2.50 write; Haiku assumed lower). */
++export const PRICES: PriceTable = {
++  [MODEL]: { input: 2, output: 10, cacheRead: 0.1, cacheWrite: 2.5, maxCallUsd: 4 },
++  [HELPER]: { input: 0.8, output: 4, cacheRead: 0.08, cacheWrite: 1, maxCallUsd: 1 },
++};
+diff --git a/core/packages/route-openrouter/src/test/key-route-contract.ts b/core/packages/route-openrouter/src/test/key-route-contract.ts
+new file mode 100644
+index 0000000..1f41718
+--- /dev/null
++++ b/core/packages/route-openrouter/src/test/key-route-contract.ts
+@@ -0,0 +1,122 @@
++// Proposed addition to `@asf/seams/contract` (plan-v0.7 §5: "`modelRouteContract` gains, for key
++// routes: no key in `env`, one host, a refusal for each bad key form and forbidden slug").
++// Written here because seams is wave A's; the request file proposes moving it into
++// `seams/src/contract/small.ts` unchanged. Any key route (Anthropic's too) can run it.
++import { describe, expect, it } from 'vitest';
++import type { KeyModelRoute, UsageRecord } from '../proposed-contract.js';
++
++export interface KeyRouteContractEnv {
++  route: KeyModelRoute;
++  /** A key the route accepts (built by concatenation in the test, never a real one). */
++  validKey: string;
++  /** Shapes the route must refuse as `key-form`. */
++  badKeys: string[];
++  /** Model IDs the route must never forward. */
++  forbiddenModels: string[];
++  /** The upstream name an honest answer carries; null for a route whose answers name none (Anthropic's). */
++  upstream: string | null;
++}
++
++const RUN = '3f2b8c1e-9a4d-4c3e-8f1a-2b3c4d5e6f70';
++
++function record(over: Partial<UsageRecord>): UsageRecord {
++  return {
++    runId: RUN,
++    stepId: RUN,
++    seq: 1,
++    model: null,
++    provider: null,
++    status: 200,
++    input: 10,
++    output: 10,
++    cacheRead: 0,
++    cacheWrite: 0,
++    ...over,
++  };
++}
++
++/** Every 8-character slice of a secret: a refusal or env value holding any of them leaks part of it. */
++function fragments(value: string): string[] {
++  const out: string[] = [];
++  for (let i = 0; i + 8 <= value.length; i += 1) out.push(value.slice(i, i + 8));
++  return out;
++}
++
++export function keyRouteContract(name: string, make: () => Promise<KeyRouteContractEnv>): void {
++  describe(`keyRouteContract: ${name}`, () => {
++    it('hands the harness no key: no env value is a key or holds a fragment of one', async () => {
++      const { route, validKey } = await make();
++      const p = await route.prepare({ runId: RUN });
++      for (const [k, v] of Object.entries(p.env)) {
++        expect(k).toMatch(/^[A-Z][A-Z0-9_]*$/);
++        expect(route.checkKey(v)).not.toBeNull();
++        for (const f of fragments(validKey)) expect(v.includes(f), `${k} holds a key fragment`).toBe(false);
++      }
++      expect(JSON.stringify(p.model)).not.toContain(validKey);
++    });
++
++    it('binds one host, POST, exact paths, a credential header that is stripped first, at most four open calls', async () => {
++      const { route } = await make();
++      const { model: rule } = await route.prepare({ runId: RUN });
++      expect(rule.host).toMatch(/^[a-z0-9.-]+$/);
++      expect(rule.host).not.toContain('*');
++      expect(rule.methods).toEqual(['POST']);
++      expect(rule.paths.length).toBeGreaterThan(0);
++      for (const p of rule.paths) {
++        expect(p).toMatch(/^\/[A-Za-z0-9/_.-]*[A-Za-z0-9_.-]$/);
++        expect(p).not.toMatch(/[*?#]/);
++      }
++      expect(rule.strip).toEqual(expect.arrayContaining(['authorization', 'x-api-key', rule.header]));
++      expect(rule.valuePrefix === 'Bearer ').toBe(rule.header === 'authorization');
++      expect(rule.secretRef).toMatch(/^[a-z0-9][a-z0-9-]*$/);
++      expect(rule.maxOpenCalls).toBe(4);
++      expect(rule.models.length).toBeGreaterThan(0);
++    });
++
++    it('accepts its key form and refuses every bad one with fixed text', async () => {
++      const { route, validKey, badKeys } = await make();
++      expect(route.checkKey(validKey)).toBeNull();
++      expect(badKeys.length).toBeGreaterThan(0);
++      for (const bad of badKeys) {
++        const r = route.checkKey(bad);
++        expect(r, 'a bad key form was accepted').not.toBeNull();
++        expect(r?.rule).toBe('key-form');
++        for (const f of fragments(bad)) expect(r?.message.includes(f)).toBe(false);
++      }
++    });
++
++    it('refuses every forbidden model, at prepare and per request, before any key is added', async () => {
++      const { route, forbiddenModels } = await make();
++      const { model: rule } = await route.prepare({ runId: RUN });
++      expect(forbiddenModels.length).toBeGreaterThan(0);
++      for (const m of forbiddenModels) {
++        await expect(route.prepare({ runId: RUN, modelId: m })).rejects.toThrow();
++        const f = route.filterRequest({
++          method: 'POST',
++          path: rule.paths[0] ?? '/',
++          headers: { 'content-type': 'application/json' },
++          body: JSON.stringify({ model: m, max_tokens: 1, messages: [] }),
++        });
++        expect(f.ok, `forwarded ${m}`).toBe(false);
++      }
++    });
++
++    it('ends an answer from another upstream or model as drift', async () => {
++      const { route, upstream } = await make();
++      const { model: rule } = await route.prepare({ runId: RUN });
++      const asked = rule.models[0] ?? '';
++      expect(route.checkAnswer(asked, record({ model: asked, provider: upstream }))).toBe(true);
++      if (upstream !== null) {
++        expect(route.checkAnswer(asked, record({ model: asked, provider: `${upstream}-other` }))).toBe(false);
++      }
++      expect(route.checkAnswer(asked, record({ model: `${asked}-other`, provider: upstream }))).toBe(false);
++    });
++
++    it('never retries an error elsewhere', async () => {
++      const { route } = await make();
++      for (const s of [400, 401, 402, 403, 404, 408, 429, 500, 502, 503, 529]) {
++        expect(route.onError(s).retry).toBe(false);
++      }
++    });
++  });
++}
+diff --git a/core/packages/route-openrouter/src/test/sim-proxy.ts b/core/packages/route-openrouter/src/test/sim-proxy.ts
+new file mode 100644
+index 0000000..1884ac7
+--- /dev/null
++++ b/core/packages/route-openrouter/src/test/sim-proxy.ts
+@@ -0,0 +1,94 @@
++// A test-only stand-in for v0.7's proxy (V7-4 owns the real one): it applies a `ModelRule` the
++// way plan-v0.7 3.1 and 3.2 describe, so this package can prove inv-62 and inv-65 over real HTTP
++// against the fake. Exact method and path or 403 (nothing forwarded, no key); the route's
++// `filterRequest`; the key added from `secrets[rule.secretRef]` on the bound call only; the
++// answer read, recorded, priced and checked for drift. Loopback only.
++import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
++import type { AddressInfo } from 'node:net';
++import { type PricedCall, priceCall, toUsageRecord } from '../accounting.js';
++import type { KeyModelRoute, ModelRule, PriceTable, UsageRecord } from '../proposed-contract.js';
++
++export interface ProxiedCall {
++  record: UsageRecord;
++  asked: string;
++  drift: boolean;
++  price: PricedCall;
++}
++
++export class SimProxy {
++  readonly calls: ProxiedCall[] = [];
++  /** Status the sandbox saw for each request, in order. */
++  readonly answered: number[] = [];
++  private server: Server | null = null;
++  private seq = 0;
++  url = '';
++
++  constructor(
++    private readonly route: KeyModelRoute,
++    private readonly rule: ModelRule,
++    private readonly upstream: string,
++    private readonly secrets: Readonly<Record<string, string>>,
++    private readonly prices: PriceTable,
++    private readonly ids: { runId: string | null; stepId: string },
++  ) {}
++
++  async start(): Promise<this> {
++    this.server = createServer((req, res) => {
++      void this.handle(req, res);
++    });
++    await new Promise<void>((resolve) => this.server?.listen(0, '127.0.0.1', resolve));
++    this.url = `http://127.0.0.1:${(this.server.address() as AddressInfo).port}`;
++    return this;
++  }
++
++  async stop(): Promise<void> {
++    const s = this.server;
++    this.server = null;
++    if (!s) return;
++    s.closeAllConnections();
++    await new Promise<void>((resolve) => s.close(() => resolve()));
++  }
++
++  private reply(res: ServerResponse, status: number, contentType: string, body: string): void {
++    this.answered.push(status);
++    res.writeHead(status, { 'content-type': contentType, 'content-length': Buffer.byteLength(body) });
++    res.end(body);
++  }
++
++  private async handle(req: IncomingMessage, res: ServerResponse): Promise<void> {
++    const chunks: Buffer[] = [];
++    for await (const c of req) chunks.push(c as Buffer);
++    const body = Buffer.concat(chunks).toString('utf8');
++    const method = req.method ?? '';
++    const path = req.url ?? '/';
++    const bare = path.split(/[?#]/)[0] ?? path;
++    // The bound rule: exact method and path, never a prefix. Anything else gets no key and goes nowhere.
++    if (!(this.rule.methods as string[]).includes(method) || !this.rule.paths.includes(bare)) {
++      return this.reply(res, 403, 'application/json', '{"error":"not bound"}');
++    }
++    const headers: Record<string, string> = {};
++    for (const [k, v] of Object.entries(req.headers)) {
++      if (v !== undefined) headers[k] = Array.isArray(v) ? v.join(', ') : v;
++    }
++    const f = this.route.filterRequest({ method, path, headers, body });
++    if (!f.ok) return this.reply(res, f.status, 'application/json', JSON.stringify({ error: f.reason }));
++
++    const key = this.secrets[this.rule.secretRef];
++    if (key === undefined) return this.reply(res, 503, 'application/json', '{"error":"no secret"}');
++    const out = { ...f.headers };
++    for (const s of this.rule.strip) delete out[s];
++    out[this.rule.header] = `${this.rule.valuePrefix}${key}`;
++
++    const asked = (JSON.parse(f.body) as { model: string }).model;
++    const seq = ++this.seq;
++    const r = await fetch(`${this.upstream}${path}`, { method, headers: out, body: f.body });
++    const contentType = r.headers.get('content-type') ?? '';
++    const text = await r.text();
++    const answer = this.route.readAnswer({ status: r.status, contentType, body: text });
++    const record = toUsageRecord({ ...this.ids, seq }, r.status, answer, this.rule.mode);
++    const drift = !this.route.checkAnswer(asked, record);
++    this.calls.push({ record, asked, drift, price: priceCall(record, this.prices, this.rule.mode) });
++    if (drift) return this.reply(res, 502, 'application/json', '{"error":"drift"}');
++    return this.reply(res, r.status, contentType, text);
++  }
++}
+diff --git a/core/packages/route-openrouter/tsconfig.json b/core/packages/route-openrouter/tsconfig.json
+new file mode 100644
+index 0000000..e1196fd
+--- /dev/null
++++ b/core/packages/route-openrouter/tsconfig.json
+@@ -0,0 +1,14 @@
++{
++  "extends": "../../tsconfig.base.json",
++  "compilerOptions": {
++    "rootDir": "src",
++    "outDir": "dist",
++    "tsBuildInfoFile": "dist/.tsbuildinfo"
++  },
++  "include": ["src/**/*"],
++  "references": [
++    {
++      "path": "../seams"
++    }
++  ]
++}
+diff --git a/core/pnpm-lock.yaml b/core/pnpm-lock.yaml
+index b9f3fcc..d840c3c 100644
+--- a/core/pnpm-lock.yaml
++++ b/core/pnpm-lock.yaml
+@@ -341,6 +341,22 @@ importers:
+         specifier: 'catalog:'
+         version: 5.1.2(@types/node@22.20.7)(vite@8.4.0(@types/node@22.20.7)(jiti@2.7.0)(yaml@2.9.1))
+ 
++  packages/route-openrouter:
++    dependencies:
++      '@asf/seams':
++        specifier: workspace:*
++        version: link:../seams
++    devDependencies:
++      '@types/node':
++        specifier: 'catalog:'
++        version: 22.20.7
++      typescript:
++        specifier: 'catalog:'
++        version: 5.9.3
++      vitest:
++        specifier: 'catalog:'
++        version: 5.1.2(@types/node@22.20.7)(vite@8.4.0(@types/node@22.20.7)(jiti@2.7.0)(yaml@2.9.1))
++
+   packages/sandbox-poc:
+     dependencies:
+       '@asf/seams':
+-- 
+2.43.0
+

@@ -3,12 +3,17 @@
 export { FakeClock } from './clock.js';
 export {
   editBehaviour,
+  FAKE_CLAUDE_ADDED_CRITERION,
   FAKE_CLAUDE_AGENTS_MD,
   FAKE_CLAUDE_BEHAVIOURS,
+  FAKE_CLAUDE_CRITERION,
   FAKE_CLAUDE_EDIT_FILE,
   FAKE_CLAUDE_ENV,
   type FakeClaudeBehaviour,
+  onboardBehaviour,
+  writeSpecBehaviour,
 } from './fake-claude.js';
+export { FakeIdp, type FakeIdpMetadata, type FakeIdpOptions, type FakeIdpUser } from './fake-idp.js';
 export { FAKE_DEFAULT_RULES, FakeForge, type FakeForgeOptions, type FakeStatusWrite, fakeRepo } from './forge.js';
 export {
   type FakeClaudeScript,

@@ -196,7 +196,9 @@ export const ConfigViewSchema = z
     problems: z.array(SpecProblemSchema),
     /** v0.3: each app's allowed triggers (absent from an older service). */
     apps: z.array(
-      z.object({ name: AppNameSchema, repo: RepoSchema, url: z.url(), triggers: z.array(z.string()).optional() }).strict(),
+      z
+        .object({ name: AppNameSchema, repo: RepoSchema, url: z.url(), triggers: z.array(z.string()).optional() })
+        .strict(),
     ),
     runner: z
       .object({
@@ -225,7 +227,11 @@ export const ConfigViewSchema = z
      * then fails start check `lock`). Absent: a service before v0.3.
      */
     pack: z
-      .object({ ref: z.string().min(1).max(200), commit: ShaSchema, contentHash: z.string().regex(/^sha256:[0-9a-f]{64}$/) })
+      .object({
+        ref: z.string().min(1).max(200),
+        commit: ShaSchema,
+        contentHash: z.string().regex(/^sha256:[0-9a-f]{64}$/),
+      })
       .strict()
       .nullable()
       .optional(),

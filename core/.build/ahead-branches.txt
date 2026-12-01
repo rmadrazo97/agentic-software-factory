@@ -1,0 +1,6 @@
+worktree-agent-aa60f719bf7dee259  v0.7 route-openrouter  f5a534a
+worktree-agent-a3b0080615c4a27f2  v0.7 route-anthropic  fa35c05
+worktree-agent-aa763e04060543487  v0.8 tracker-github  1afbc45
+worktree-agent-a26d2258138afe962  v0.4 telemetry-otlp  95ee05f
+worktree-agent-a3d41a72cc34bf60a  v0.6 egress-envoy  292ba5c
+worktree-agent-a19af285472143d8f  v0.6 sandbox-e2b  aae0fc0

@@ -6,6 +6,7 @@ import {
   ApiError,
   type Brief,
   type BriefView,
+  isAcceptableRoute,
   OPEN_ITEM_STATES,
   type OpenItemRow,
   type Repo,
@@ -14,7 +15,6 @@ import {
   type RunLogEntryWire,
   type RunStartFrom,
   type WorkItem,
-  isAcceptableRoute,
 } from '@asf/api';
 import type { ServiceContext } from '../context.js';
 import { dailyRunsUsed } from './checks.js';

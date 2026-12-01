@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { forgeContract } from '../contract/forge.js';
 import { ForgeError } from '../errors.js';
-import { commitFiles, git } from '../git.js';
+import { commitFiles, git, revParse as revParseIn } from '../git.js';
 import { FAKE_DEFAULT_RULES, FakeForge, fakeRepo } from './forge.js';
 
 forgeContract('FakeForge', async () => {
@@ -10,10 +10,22 @@ forgeContract('FakeForge', async () => {
   await forge.addRepo(repo, { 'README.md': 'hello\n', 'src/a.ts': 'export const a = 1;\n' });
   const user = { token: 'gho_valid-user-token', ...forge.owner };
   forge.addUser(user.token, forge.owner);
+  forge.addUser('gho_expired-user-token', forge.owner, { expiresAt: new Date(Date.now() - 1000) });
   return {
     forge,
     repo,
     user,
+    expiredUserToken: 'gho_expired-user-token',
+    arrangeTag: async (tag, files) => {
+      const commit = await commitFiles(forge.originDir(repo), {
+        parent: (await forge.defaultBranch(repo)).sha,
+        files,
+        message: `release ${tag}`,
+      });
+      await forge.addTag(repo, tag, commit);
+      const tree = (await git(['rev-parse', `${commit}^{tree}`], { gitDir: forge.originDir(repo) })).stdout.trim();
+      return { commit, tree };
+    },
     defaultBranchRules: FAKE_DEFAULT_RULES,
     arrangeReview: async (n, r) => {
       forge.addReview(repo, n, r);
@@ -101,5 +113,54 @@ describe('FakeForge scripting', () => {
     expect(await forge.checks(repo, sha)).toEqual([{ name: 'factory/review-slot', status: 'success' }]);
     expect(forge.statusDescription(repo, sha, 'factory/review-slot')).toBe('in review');
     await forge.cleanup();
+  });
+
+  describe('v0.3: a second repo, a pack repo, tampering and expiring tokens', () => {
+    it('serves a second app repo and a tagged pack repo side by side', async () => {
+      const forge = new FakeForge();
+      const control = fakeRepo();
+      const shop = fakeRepo();
+      const pack = { owner: 'owner', name: 'asf-pack-core' };
+      await forge.addRepo(control, { '.factory/factory.yaml': 'x\n' });
+      await forge.addRepo(shop, { 'package.json': '{}\n' });
+      const { commit } = await forge.addPackRepo(pack, { 'pack.yaml': 'name: core\n' }, 'v0.3.0');
+      const { gitDir } = await forge.mirror(pack);
+      expect(await revParseIn(gitDir, 'refs/tags/v0.3.0')).toBe(commit);
+      expect((await forge.readProtected(shop, ['package.json'])).files.get('package.json')?.toString()).toBe('{}\n');
+      expect((await forge.installation(shop)).ownerId).toBe(forge.owner.id);
+      await forge.cleanup();
+    });
+
+    it('tamperPack moves the tag to a one-byte change and drops the locked commit', async () => {
+      const forge = new FakeForge();
+      const pack = { owner: 'owner', name: 'asf-pack-core' };
+      const { commit } = await forge.addPackRepo(pack, { 'pack.yaml': 'name: core\n', 'z.txt': 'z\n' }, 'v0.3.0');
+      await forge.mirror(pack);
+      const t = await forge.tamperPack(pack, 'v0.3.0');
+      expect(t.previous).toBe(commit);
+      expect(t.commit).not.toBe(commit);
+      const { gitDir } = await forge.mirror(pack);
+      expect(await revParseIn(gitDir, 'refs/tags/v0.3.0')).toBe(t.commit);
+      // The locked commit is gone from what the forge serves.
+      expect((await git(['cat-file', '-e', `${commit}^{commit}`], { gitDir, check: false })).code).not.toBe(0);
+      const before = 'name: core\n';
+      const after = (await git(['cat-file', 'blob', `${t.commit}:pack.yaml`], { gitDir })).stdoutBuffer;
+      expect(after.length).toBe(before.length);
+      expect([...after].filter((b, i) => b !== before.charCodeAt(i))).toHaveLength(1);
+      expect((await git(['cat-file', 'blob', `${t.commit}:z.txt`], { gitDir })).stdout).toBe('z\n');
+      await forge.cleanup();
+    });
+
+    it('a user token stops being accepted at its expiry, or at once with expireUser', async () => {
+      let now = new Date('2026-12-01T10:00:00Z');
+      const forge = new FakeForge({ now: () => now });
+      forge.addUser('gho_a', forge.owner, { expiresAt: new Date('2026-12-01T18:00:00Z') });
+      forge.addUser('gho_b', forge.owner);
+      await expect(forge.verifyUserSession('gho_a')).resolves.toEqual(forge.owner);
+      now = new Date('2026-12-01T18:00:00Z');
+      await expect(forge.verifyUserSession('gho_a')).rejects.toMatchObject({ code: 'bad-token' });
+      forge.expireUser('gho_b');
+      await expect(forge.verifyUserSession('gho_b')).rejects.toMatchObject({ code: 'bad-token' });
+    });
   });
 });

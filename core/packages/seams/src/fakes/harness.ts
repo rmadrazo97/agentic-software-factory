@@ -35,6 +35,8 @@ export interface FakeClaudeScript {
   behaviour: FakeClaudeBehaviour;
   /** Structured output per step kind (default: a valid minimal output). */
   outputs?: Partial<Record<StepKind, unknown>>;
+  /** v0.3: the item key a `spec` step writes under (`specs/<key>/`); default `ASF-1`. */
+  key?: string;
 }
 
 export interface FakeHarnessOptions {

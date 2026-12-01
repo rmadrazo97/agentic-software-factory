@@ -1,0 +1,3562 @@
+From fa35c059b5c681f35a3c216770e8117633d2eda3 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Tue, 1 Dec 2026 02:27:08 +0000
+Subject: [PATCH] v0.7 ahead: route-anthropic
+
+Anthropic API key route built ahead of V7-0 against a local proposed contract:
+exact-path key rule, key-form check, streaming/JSON usage reader, strict price
+table priced in integer micro-dollars, run and month caps as pure functions,
+HTTP fake of the Messages API with a rule proxy and fake meter. Proposed
+contract diff in core/.build/requests/ahead-v07-anthropic.md.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01XFDgWAx11SfQwBccSAMnQs
+---
+ core/.build/notes/ahead-v07-anthropic.md      |  44 +++
+ core/.build/requests/ahead-v07-anthropic.md   |  79 ++++
+ core/.dependency-cruiser.cjs                  |   2 +-
+ core/packages/route-anthropic/package.json    |  35 ++
+ .../route-anthropic/src/answers.test.ts       |  53 +++
+ core/packages/route-anthropic/src/answers.ts  |  54 +++
+ .../packages/route-anthropic/src/anthropic.ts |  93 +++++
+ .../packages/route-anthropic/src/caps.test.ts | 287 ++++++++++++++
+ core/packages/route-anthropic/src/caps.ts     | 252 +++++++++++++
+ .../route-anthropic/src/contract.test.ts      |  81 ++++
+ .../packages/route-anthropic/src/http.test.ts | 354 ++++++++++++++++++
+ core/packages/route-anthropic/src/index.ts    |  10 +
+ .../route-anthropic/src/key-form.test.ts      |  58 +++
+ core/packages/route-anthropic/src/key-form.ts |  44 +++
+ .../route-anthropic/src/price.test.ts         | 167 +++++++++
+ core/packages/route-anthropic/src/price.ts    | 138 +++++++
+ .../route-anthropic/src/proposed-contract.ts  | 146 ++++++++
+ .../route-anthropic/src/rules.test.ts         | 114 ++++++
+ core/packages/route-anthropic/src/rules.ts    | 115 ++++++
+ .../src/testing/fake-anthropic-server.ts      | 253 +++++++++++++
+ .../route-anthropic/src/testing/fake-meter.ts |  88 +++++
+ .../route-anthropic/src/testing/fixtures.ts   |  64 ++++
+ .../src/testing/key-route-contract.ts         |  86 +++++
+ .../route-anthropic/src/testing/rule-proxy.ts | 187 +++++++++
+ .../route-anthropic/src/usage.test.ts         | 210 +++++++++++
+ core/packages/route-anthropic/src/usage.ts    | 264 +++++++++++++
+ core/packages/route-anthropic/tsconfig.json   |  14 +
+ core/pnpm-lock.yaml                           |  19 +
+ 28 files changed, 3310 insertions(+), 1 deletion(-)
+ create mode 100644 core/.build/notes/ahead-v07-anthropic.md
+ create mode 100644 core/.build/requests/ahead-v07-anthropic.md
+ create mode 100644 core/packages/route-anthropic/package.json
+ create mode 100644 core/packages/route-anthropic/src/answers.test.ts
+ create mode 100644 core/packages/route-anthropic/src/answers.ts
+ create mode 100644 core/packages/route-anthropic/src/anthropic.ts
+ create mode 100644 core/packages/route-anthropic/src/caps.test.ts
+ create mode 100644 core/packages/route-anthropic/src/caps.ts
+ create mode 100644 core/packages/route-anthropic/src/contract.test.ts
+ create mode 100644 core/packages/route-anthropic/src/http.test.ts
+ create mode 100644 core/packages/route-anthropic/src/index.ts
+ create mode 100644 core/packages/route-anthropic/src/key-form.test.ts
+ create mode 100644 core/packages/route-anthropic/src/key-form.ts
+ create mode 100644 core/packages/route-anthropic/src/price.test.ts
+ create mode 100644 core/packages/route-anthropic/src/price.ts
+ create mode 100644 core/packages/route-anthropic/src/proposed-contract.ts
+ create mode 100644 core/packages/route-anthropic/src/rules.test.ts
+ create mode 100644 core/packages/route-anthropic/src/rules.ts
+ create mode 100644 core/packages/route-anthropic/src/testing/fake-anthropic-server.ts
+ create mode 100644 core/packages/route-anthropic/src/testing/fake-meter.ts
+ create mode 100644 core/packages/route-anthropic/src/testing/fixtures.ts
+ create mode 100644 core/packages/route-anthropic/src/testing/key-route-contract.ts
+ create mode 100644 core/packages/route-anthropic/src/testing/rule-proxy.ts
+ create mode 100644 core/packages/route-anthropic/src/usage.test.ts
+ create mode 100644 core/packages/route-anthropic/src/usage.ts
+ create mode 100644 core/packages/route-anthropic/tsconfig.json
+
+diff --git a/core/.build/notes/ahead-v07-anthropic.md b/core/.build/notes/ahead-v07-anthropic.md
+new file mode 100644
+index 0000000..42eb6c3
+--- /dev/null
++++ b/core/.build/notes/ahead-v07-anthropic.md
+@@ -0,0 +1,44 @@
++# Build-ahead v07-anthropic: `@asf/route-anthropic` (plan v0.7, V7-3's Anthropic half, plus V7-5's pure rules)
++
++State: `tsc -b packages/route-anthropic` passes; 188 tests green (8 files, stable over 5 runs); Biome clean; dependency-cruiser clean. Imports `@asf/seams` and zod only. Contract changes: `core/.build/requests/ahead-v07-anthropic.md`.
++
++## What is in the package
++- `proposed-contract.ts`: plan §5 types (`ModelRule`, `UsageRecord`, `Meter`, `PriceRow`, `MODEL_REFUSALS`, `START_CLASSES`, `METER_MODES`, `ModelAccount`) plus the additions listed in the request.
++- `anthropic.ts`: `anthropicRoute({ secretRef, mode, defaultModel, baseUrl?, countTokens? })`. Holds no key. `prepare` returns env `{ ANTHROPIC_BASE_URL, ANTHROPIC_API_KEY: <placeholder> }` and one `ModelRule`. Satisfies today's `ModelRoute` too (v0.1 `modelRouteContract` passes on it).
++- `key-form.ts`: `checkAnthropicKey` accepts `sk-ant-apiNN-…` only; refuses OAuth access/refresh tokens, admin keys, session credentials, JWTs, `Bearer …`, whitespace/control characters, any other shape, as `key-form`, with fixed text (no value fragment).
++- `rules.ts`: `anthropicRule`, `decide(rule, req, secret)`: key only on host + `POST` + exact `/v1/messages` (query ignored); credential headers stripped whatever their case; `anthropic-beta` fallback/fast-mode values stripped.
++- `usage.ts`: incremental reader for JSON and SSE answers; `complete` only with the final usage; `toUsageRecord`.
++- `price.ts`: strict zod price table; `priceCall` in integer picodollars, rounded up to micro-dollars; `highestRow`; `worstCaseMicros`.
++- `caps.ts`: `admit`, `callCap`, `endsStep`, `monthLevel`, `mayStart`, `startClassOf`, `noticesDue`, `monthPeriod`/`dayPeriod`/`monthBounds` (UTC), `resumeOrder`, `budgetQueueExpired`, `preflight`.
++- `answers.ts`: `classifyAnthropicAnswer` (spend limit → `budget`), `checkAnthropicRequest` (usage mode).
++- `testing/`: `FakeAnthropicServer`, `RuleProxy` (a minimal NodeProxy stand-in applying the rule), `FakeMeter`, `keyRouteContract`, fixtures.
++
++## Invariants covered (tests)
++- inv-58: replayed record counts once; price is a stored value; status-0/cut/missing-usage/error-event/admitted-unrecorded → `maxCallUsd`; triage (null run) metered; count mode $0 on call rows; property test over 2,000 calls (never $0 with tokens, exact to the micro-dollar); sandbox-sent run/step headers ignored.
++- inv-59: refused at the dollar cap (usage) and at 2 × maxTurns (count), with the step ended from outside; 6 parallel calls → 4 reach the fake, 2 get 429; meter down → every call 403; batch, count_tokens, trailing slash, `//`, `..`, percent-encoded, case variants, other methods and hosts → 403 with no key.
++- inv-60 / inv-61 / inv-68: the 79.9 / 80 / 99.9 / 100% × class table for runs and steps; unpriced tier; notices once per period; resume order; 14-day expiry; preflight table in both modes.
++- inv-62: canary key reaches the fake only on the bound path; sandbox `x-api-key`/`authorization` never arrive; key absent from answers and proxy events.
++- inv-63: key shapes table (fixtures by concatenation); placeholder refused as a key and untouched by `mask`; OAuth token forced past the check gets 401 from the fake; no shipped file names a login path.
++- inv-65 (request side): fallback beta stripped; `fallbacks`/fast/geo requests never reach the fake; other-model and fallback-served answers end as `drift` but are still priced.
++
++## Choices (ours, one line each)
++- Package named `route-anthropic` per the coordinator; the plan's `route-key` would hold it and `openrouter.ts` (request §6).
++- Status 0 (forwarded, no answer) is charged like a cut stream, not $0: billing is unknown (fail closed). Only a real non-2xx answer with no usage is $0.
++- "Highest row" for an unpriced helper model is the per-component maximum across rows (never below any row).
++- Prices limited to six decimals so dollars are exact integers; `usd` columns get micro-dollars.
++- Absent cache counts on a complete answer are 0 (the API omits them when unused); absent input/output make the call incomplete.
++- SSE completeness needs `message_start`, a `message_delta` with usage and `message_stop`; an `error` event, malformed JSON, a second `message_start` or an 8 MiB line makes it incomplete.
++- `usage.iterations` (server-side fallback) is summed and marks the answer as drift; the beta is stripped so it should not occur.
++- `price-modifier` refusal (fast mode, pinned geography) and `fallbacks` as `drift`: see the request; decision 42 leaves no honest way to price them.
++- 401 reads `auth`, 403/404 `queue`, 429-spend-limit/402/"credit balance too low" `budget`, other 429/408/5xx `retryable`.
++- Day notice is "strictly over" the percentage; 80% and 100% are "at or over".
++- `checkedOn` exactly 35 days old is still fresh; 36 is a Needs-you line. A malformed date refuses starts (`provider-check-date`).
++- Placeholder `asf-placeholder-the-key-is-held-at-the-proxy` (spike KR-2 decides whether the harness accepts it).
++
++## Sources for the fake (public docs, not recorded)
++Anthropic API docs as bundled with the Claude API skill (2026-11): Messages and streaming event shapes (`message_start` with `message.usage`, cumulative `message_delta.usage`, `message_stop`, `error` events), error codes (401 `authentication_error`, 402 `billing_error`, 403, 404, 429 with `error.details.error_code: enforced_spend_limit_reached` for the spend cap, 529), Message Batches and token counting paths, server-side fallbacks and `usage.iterations`, fast mode and `inference_geo` premiums. Price fixtures: the list prices cached on 2026-11-03 (Opus 5.5 $4/$20, Sonnet 5.5 $2/$10, Haiku 5.5 $0.10/$0.50; cache write at 1.25 × input); fixtures only.
++
++## Open for wave B / spikes
++- T-1: whether Envoy can feed `usageReader` chunk by chunk; the reader is pure and needs only bytes in order.
++- KR-2: whether Claude Code runs on the placeholder key and calls `count_tokens` (then pass `countTokens: true`).
++- The 400 "credit balance is too low" text match is from docs memory; S7's real-key run should confirm the spend-limit and billing shapes.
+diff --git a/core/.build/requests/ahead-v07-anthropic.md b/core/.build/requests/ahead-v07-anthropic.md
+new file mode 100644
+index 0000000..25120c9
+--- /dev/null
++++ b/core/.build/requests/ahead-v07-anthropic.md
+@@ -0,0 +1,79 @@
++# Request ahead-v07-anthropic: contract deltas for `@asf/route-anthropic` (apply at v0.7 wave A, V7-0)
++
++From: build-ahead agent `v07-anthropic`. Package: `core/packages/route-anthropic` (the Anthropic half of the plan's `packages/route-key`). It implements against `src/proposed-contract.ts`; once V7-0 lands the shapes below in seams/api, that file becomes a re-export and nothing else changes.
++
++Most of this is plan v0.7 §5 verbatim. Additions beyond §5 are marked **(new)**, each with its reason.
++
++## 1. `packages/seams/src/types.ts`
++
++```diff
+++export type MeterMode = 'count' | 'usage';               // or re-exported from api METER_MODES
+++export type ModelRefusal = 'run-cap' | 'call-cap' | 'open-calls' | 'drift' | 'key-form' | 'price-modifier';
+++export const MAX_OPEN_CALLS = 4;
+++
+++export interface ModelRule {
+++  host: string; methods: ['POST'];
+++  paths: string[];                 // exact match on the path before '?'; never a prefix; each is an admitted call
+++  unmeteredPaths: string[];        // (new) exact paths that carry the key but are never admitted (count_tokens, only if KR-2 needs it)
+++  header: 'x-api-key' | 'authorization'; valuePrefix: '' | 'Bearer ';
+++  secretRef: string; strip: string[]; models: string[]; mode: MeterMode; maxOpenCalls: 4;
+++}
+++export interface UsageRecord { runId: string | null; stepId: string; seq: number; model: string | null; provider: string | null;
+++  status: number; input: number | null; output: number | null; cacheRead: number | null; cacheWrite: number | null }
+++export interface Meter { admit(stepId: string): Promise<{ ok: true; seq: number } | { ok: false; reason: ModelRefusal }>;
+++  record(r: UsageRecord): Promise<void>; close(stepId: string): Promise<void> }
+++
+++// (new) A route-specific reader of `usage`, handed to the proxy through the route, so `packages/proxy`
+++// (which imports seams/api only) needs no provider format.
+++export interface UsageReading { model: string | null; input: number | null; output: number | null;
+++  cacheRead: number | null; cacheWrite: number | null; complete: boolean }
+++export interface UsageReader { push(chunk: string | Uint8Array): void; finish(): UsageReading }
+++export type RequestCheck = { ok: true; model: string } | { ok: false; reason: ModelRefusal; detail: string };
+++export type AnswerClass = 'ok' | 'budget' | 'auth' | 'queue' | 'retryable' | 'refused';
+++
++ export interface ModelRoute {
++-  readonly name: string;
++-  readonly countsSpend: boolean;
++-  prepare(run: { runId: string }): Promise<{ env: Record<string, string>; proxy?: ProxySpec }>;
+++  readonly name: ModelRouteName;
+++  readonly countsSpend: boolean;                                   // V7-11 removes
+++  checkKey(value: string): Refusal | null;
+++  prepare(run: { runId: string; modelId: string }): Promise<{ env: Record<string, string>; model: ModelRule }>;
+++  checkAnswer(asked: string, r: UsageRecord): boolean;
+++  checkRequest(body: unknown): RequestCheck;                       // (new) usage mode: the asked model, or a refusal
+++  usageReader(contentType: string | undefined): UsageReader;       // (new)
+++  classifyAnswer(status: number, body: unknown): AnswerClass;      // (new) plan 3.1 "Errors, never retried elsewhere"
++ }
++```
++
++Until `seat` is removed, `prepare`'s seat form keeps `{ env, proxy? }`; the package's route also accepts `prepare({ runId })` (default model) so v0.1's `modelRouteContract` runs on it today.
++
++## 2. `packages/api/src/states.ts`
++
++```diff
++-export const MODEL_ROUTES = ['seat'] as const;
+++export const MODEL_ROUTES = ['seat', 'anthropic-api', 'openrouter'] as const;   // V7-11 drops 'seat'
+++export const METER_MODES = ['count', 'usage'] as const;
+++export const START_CLASSES = ['person-accepted', 'alert', 'background'] as const;
+++export const MODEL_REFUSALS = ['run-cap', 'call-cap', 'open-calls', 'drift', 'key-form', 'price-modifier'] as const;
++```
++
++**(new) `price-modifier`.** The Messages API bills premiums the price row cannot hold: `speed: "fast"` (2x on Opus 5.5), a pinned `inference_geo`, and server-side `fallbacks` (the answer comes from, and bills at, another model; per-attempt usage lives in `usage.iterations`). Decision 42 keeps every multiplier out of `prices`, so such a call could only be under-counted. The route refuses it in usage mode (`fallbacks` as `drift`, the premiums as `price-modifier`), and in both modes the rule strips the `server-side-fallback-*`, `fallback-credit-*` and `fast-mode-*` values from `anthropic-beta` (no body read needed). If V7-0 prefers not to add a reason, map `price-modifier` to `drift`.
++
++## 3. `packages/api/src/config.ts`
++
++`PriceRow` strict `{ input, output, cacheRead, cacheWrite, maxCallUsd }`, each a positive number with **at most six decimal places** (**new** constraint: dollars are computed exactly in integers, picodollars rounded up to micro-dollars, matching `numeric(12,6)`). `prices` keys are concrete model IDs (no `-latest`, no wildcard) and the map has at least one row. The package's `PriceRowSchema` / `AnthropicPriceTableSchema` (zod) can move to api as is. `DeployConfig.modelAccount = { spendLimitUsd, tierUsd, checkedOn: 'YYYY-MM-DD', dedicated }`.
++
++## 4. `packages/seams/src/contract/small.ts`
++
++Add the key-route cases of plan §5 as `keyRouteContract(name, make)`; the suite is written: `packages/route-anthropic/src/testing/key-route-contract.ts` (no key-form value in `env` or the rule, one host, `POST`, exact paths, credential headers stripped, `maxOpenCalls` 4, each bad key form refused `key-form` without echoing it, forbidden model IDs refused, drift detected). Its env is `{ route, goodKey, badKeys, forbiddenModels, model }`; callers build credential-shaped fixtures by concatenation.
++
++## 5. `packages/seams/src/fakes/`
++
++`FakeMeter`: `packages/route-anthropic/src/testing/fake-meter.ts` is a working one (admit through the pure `admit`, dedupe on (stepId, seq), price once on record, `close` prices admitted-never-recorded calls at the highest `maxCallUsd`, `down` flag to prove fail-closed). It imports the package's `caps`/`price`; for seams it needs those two pure modules moved into seams or api (they import nothing but zod).
++
++## 6. Workspace wiring (not a contract change)
++
++- `core/tsconfig.json`: add `{ "path": "./packages/route-anthropic" }` to `references` (not edited by this agent; `tsc -b packages/route-anthropic` passes alone).
++- `core/.dependency-cruiser.cjs`: `ADAPTERS` now includes `route-anthropic` (edited, per brief rule 2), so `adapters-import-only-seams` and `only-wiring-imports-adapters` bind it.
++- If the plan's single `packages/route-key` is kept, rename this package and add `openrouter.ts` beside `anthropic.ts`; `key-form`, `rules`, `price`, `caps` are provider-neutral except the Anthropic key regex and model-ID regex.
+diff --git a/core/.dependency-cruiser.cjs b/core/.dependency-cruiser.cjs
+index ebe4370..8407ae5 100644
+--- a/core/.dependency-cruiser.cjs
++++ b/core/.dependency-cruiser.cjs
+@@ -2,7 +2,7 @@
+ // Workspace packages resolve through the `source` export condition to their src/ folders,
+ // so these rules work before a build.
+ 
+-const ADAPTERS = '(sandbox-poc|harness-claude|forge-github)';
++const ADAPTERS = '(sandbox-poc|harness-claude|forge-github|route-anthropic)';
+ // Any first-party module: a workspace package, the e2e suite or the core pack.
+ const FIRST_PARTY = '^(packages/[^/]+|e2e|\\.\\./packs/core)/';
+ // Test code: test files, test folders, the e2e suite.
+diff --git a/core/packages/route-anthropic/package.json b/core/packages/route-anthropic/package.json
+new file mode 100644
+index 0000000..1186477
+--- /dev/null
++++ b/core/packages/route-anthropic/package.json
+@@ -0,0 +1,35 @@
++{
++  "name": "@asf/route-anthropic",
++  "version": "0.1.0",
++  "private": true,
++  "description": "v0.7 C10: the anthropic-api key route (exact-path rule, key form, usage reader, prices, caps)",
++  "license": "UNLICENSED",
++  "type": "module",
++  "engines": {
++    "node": ">=22.22"
++  },
++  "exports": {
++    ".": {
++      "source": "./src/index.ts",
++      "types": "./dist/index.d.ts",
++      "default": "./dist/index.js"
++    }
++  },
++  "files": [
++    "dist"
++  ],
++  "scripts": {
++    "build": "tsc -b",
++    "typecheck": "tsc -b",
++    "test": "vitest run --config ../../vitest.workspace.ts --project @asf/route-anthropic"
++  },
++  "dependencies": {
++    "@asf/seams": "workspace:*",
++    "zod": "catalog:"
++  },
++  "devDependencies": {
++    "@types/node": "catalog:",
++    "typescript": "catalog:",
++    "vitest": "catalog:"
++  }
++}
+diff --git a/core/packages/route-anthropic/src/answers.test.ts b/core/packages/route-anthropic/src/answers.test.ts
+new file mode 100644
+index 0000000..afc6d63
+--- /dev/null
++++ b/core/packages/route-anthropic/src/answers.test.ts
+@@ -0,0 +1,53 @@
++import { describe, expect, it } from 'vitest';
++import { checkAnthropicRequest, classifyAnthropicAnswer } from './answers.js';
++
++const err = (type: string, message = 'x', code?: string) => ({
++  type: 'error',
++  error: { type, message, ...(code ? { details: { error_code: code } } : {}) },
++});
++
++describe('classifyAnthropicAnswer', () => {
++  it.each([
++    [200, {}, 'ok'],
++    [429, err('rate_limit_error', 'limit', 'enforced_spend_limit_reached'), 'budget'],
++    [402, err('billing_error'), 'budget'],
++    [400, err('invalid_request_error', 'Your credit balance is too low to access the Anthropic API.'), 'budget'],
++    [401, err('authentication_error'), 'auth'],
++    [403, err('permission_error'), 'queue'],
++    [404, err('not_found_error'), 'queue'],
++    [429, err('rate_limit_error'), 'retryable'],
++    [500, err('api_error'), 'retryable'],
++    [529, err('overloaded_error'), 'retryable'],
++    [400, err('invalid_request_error'), 'refused'],
++    [413, null, 'refused'],
++    [429, 'not json', 'retryable'],
++  ] as const)('%s %j → %s', (status, body, expected) => {
++    expect(classifyAnthropicAnswer(status, body)).toBe(expected);
++  });
++});
++
++describe('checkAnthropicRequest (usage mode)', () => {
++  it('returns the asked model; a stray model is counted, not refused', () => {
++    expect(checkAnthropicRequest({ model: 'claude-opus-5-5', messages: [] })).toEqual({
++      ok: true,
++      model: 'claude-opus-5-5',
++    });
++    expect(checkAnthropicRequest({ model: 'claude-haiku-5-5', speed: 'standard', inference_geo: 'global' })).toEqual({
++      ok: true,
++      model: 'claude-haiku-5-5',
++    });
++  });
++
++  it.each([
++    [null, 'drift'],
++    [[], 'drift'],
++    [{ messages: [] }, 'drift'],
++    [{ model: '' }, 'drift'],
++    [{ model: 'claude-opus-5-5', fallbacks: 'default' }, 'drift'],
++    [{ model: 'claude-opus-5-5', fallbacks: [{ model: 'claude-opus-4-8' }] }, 'drift'],
++    [{ model: 'claude-opus-5-5', speed: 'fast' }, 'price-modifier'],
++    [{ model: 'claude-opus-5-5', inference_geo: 'us' }, 'price-modifier'],
++  ])('refuses %j as %s', (body, reason) => {
++    expect(checkAnthropicRequest(body)).toMatchObject({ ok: false, reason });
++  });
++});
+diff --git a/core/packages/route-anthropic/src/answers.ts b/core/packages/route-anthropic/src/answers.ts
+new file mode 100644
+index 0000000..0cf509a
+--- /dev/null
++++ b/core/packages/route-anthropic/src/answers.ts
+@@ -0,0 +1,54 @@
++// What an Anthropic answer means for the run (plan 3.1 "Errors, never retried elsewhere"), and the
++// usage-mode request check. Error shapes follow the Messages API: `{ type: 'error', error: { type,
++// message, details? } }`. A spend-limit stop is a 429 with `error.details.error_code`
++// `enforced_spend_limit_reached` (no `retry-after`); billing problems are 402 `billing_error`, or a
++// 400 whose message says the credit balance is too low.
++import type { AnswerClass, RequestCheck } from './proposed-contract.js';
++
++function isObject(v: unknown): v is Record<string, unknown> {
++  return typeof v === 'object' && v !== null && !Array.isArray(v);
++}
++
++function errorOf(body: unknown): { type: string; message: string; code: string } {
++  const e = isObject(body) && isObject(body.error) ? body.error : {};
++  const details = isObject(e.details) ? e.details : {};
++  return {
++    type: typeof e.type === 'string' ? e.type : '',
++    message: typeof e.message === 'string' ? e.message : '',
++    code: typeof details.error_code === 'string' ? details.error_code : '',
++  };
++}
++
++export function classifyAnthropicAnswer(status: number, body: unknown): AnswerClass {
++  if (status >= 200 && status < 300) return 'ok';
++  const e = errorOf(body);
++  if (status === 429 && e.code === 'enforced_spend_limit_reached') return 'budget';
++  if (status === 402 || e.type === 'billing_error') return 'budget';
++  if (status === 400 && /credit balance is too low/i.test(e.message)) return 'budget';
++  if (status === 401) return 'auth';
++  if (status === 403 || status === 404) return 'queue';
++  if (status === 408 || status === 429 || status >= 500) return 'retryable';
++  return 'refused';
++}
++
++/**
++ * Usage mode reads the request body (plan 3.1). The asked model is what the answer is checked
++ * against. A request is refused when it asks for something the price row cannot price or the pin
++ * cannot hold: `fallbacks` (another model answers: `drift`), `speed` other than `standard`, or an
++ * `inference_geo` other than `global` (billed premiums: `price-modifier`, proposed). Another model ID
++ * than the tier's is counted and priced, not refused (cost: stray calls are counted, not hidden).
++ */
++export function checkAnthropicRequest(body: unknown): RequestCheck {
++  if (!isObject(body)) return { ok: false, reason: 'drift', detail: 'body is not a JSON object' };
++  if (typeof body.model !== 'string' || body.model.length === 0) {
++    return { ok: false, reason: 'drift', detail: 'model is missing' };
++  }
++  if ('fallbacks' in body) return { ok: false, reason: 'drift', detail: 'fallbacks are not allowed' };
++  if ('speed' in body && body.speed !== 'standard') {
++    return { ok: false, reason: 'price-modifier', detail: 'speed other than standard' };
++  }
++  if ('inference_geo' in body && body.inference_geo !== 'global') {
++    return { ok: false, reason: 'price-modifier', detail: 'inference_geo other than global' };
++  }
++  return { ok: true, model: body.model };
++}
+diff --git a/core/packages/route-anthropic/src/anthropic.ts b/core/packages/route-anthropic/src/anthropic.ts
+new file mode 100644
+index 0000000..3b10296
+--- /dev/null
++++ b/core/packages/route-anthropic/src/anthropic.ts
+@@ -0,0 +1,93 @@
++// Route `anthropic-api` (plan 3.1). The route holds no key: `prepare` hands the harness the base URL
++// and a fixed placeholder, and the proxy one `ModelRule` naming the SDS secret. The key itself is
++// read by the proxy at step start; the service checks its form once at load (`checkKey`).
++import type { Refusal } from '@asf/seams';
++import { checkAnthropicRequest, classifyAnthropicAnswer } from './answers.js';
++import { checkAnthropicKey, KEY_PLACEHOLDER } from './key-form.js';
++import { isConcreteAnthropicModel } from './price.js';
++import type { KeyModelRoute, MeterMode, ModelRule, UsageRecord } from './proposed-contract.js';
++import { ANTHROPIC_HOST, anthropicRule } from './rules.js';
++import { anthropicUsageReader } from './usage.js';
++
++export interface AnthropicRouteOptions {
++  /** Name of the SDS secret the proxy reads (`DeployConfig.modelKey`); never the value. */
++  secretRef: string;
++  /** `DeployConfig.meter.usage.anthropic`: usage mode only after spike T-1. */
++  mode: MeterMode;
++  /** The tier's concrete model ID, used when `prepare` is called without one (today's seam). */
++  defaultModel: string;
++  /** `https://api.anthropic.com` unless a test points at a fake. The rule binds this URL's host. */
++  baseUrl?: string;
++  /** Carry the key on the token-counting path too (spike KR-2); never admitted as a call. */
++  countTokens?: boolean;
++}
++
++const SECRET_REF_RE = /^[a-z0-9][a-z0-9-]{0,62}$/;
++
++export class RouteConfigError extends Error {
++  constructor(message: string) {
++    super(message);
++    this.name = 'RouteConfigError';
++  }
++}
++
++function hostOf(baseUrl: string): string {
++  let u: URL;
++  try {
++    u = new URL(baseUrl);
++  } catch {
++    throw new RouteConfigError('baseUrl is not a URL');
++  }
++  if (u.pathname !== '/' || u.search || u.hash || u.username || u.password) {
++    throw new RouteConfigError('baseUrl must be an origin only');
++  }
++  return u.host.toLowerCase();
++}
++
++/** Builds the `anthropic-api` route. Throws `RouteConfigError` on a bad configuration (fail closed). */
++export function anthropicRoute(o: AnthropicRouteOptions): KeyModelRoute {
++  const baseUrl = o.baseUrl ?? `https://${ANTHROPIC_HOST}`;
++  const host = hostOf(baseUrl);
++  if (!SECRET_REF_RE.test(o.secretRef)) throw new RouteConfigError('secretRef must be a short lower-case name');
++  if (!isConcreteAnthropicModel(o.defaultModel)) throw new RouteConfigError('defaultModel must be a concrete model ID');
++  if (o.mode !== 'count' && o.mode !== 'usage') throw new RouteConfigError('mode must be count or usage');
++  const origin = baseUrl.replace(/\/$/, '');
++
++  return {
++    name: 'anthropic-api',
++    countsSpend: true,
++
++    checkKey(value: string): Refusal | null {
++      return checkAnthropicKey(value);
++    },
++
++    async prepare(run: {
++      runId: string;
++      modelId?: string;
++    }): Promise<{ env: Record<string, string>; model: ModelRule }> {
++      const modelId = run.modelId ?? o.defaultModel;
++      if (!isConcreteAnthropicModel(modelId)) throw new RouteConfigError('the tier must map to a concrete model ID');
++      return {
++        // The harness sees the base URL and a placeholder only (identity 3; spike KR-2). The proxy
++        // strips the placeholder and injects the key on the bound path.
++        env: { ANTHROPIC_BASE_URL: origin, ANTHROPIC_API_KEY: KEY_PLACEHOLDER },
++        model: anthropicRule({
++          host,
++          secretRef: o.secretRef,
++          models: [modelId],
++          mode: o.mode,
++          ...(o.countTokens ? { countTokens: true } : {}),
++        }),
++      };
++    },
++
++    checkAnswer(asked: string, r: UsageRecord): boolean {
++      // Count mode reads no body (model null): nothing to compare. A named model must be the asked one.
++      return r.model === null || r.model === asked;
++    },
++
++    checkRequest: checkAnthropicRequest,
++    usageReader: anthropicUsageReader,
++    classifyAnswer: classifyAnthropicAnswer,
++  };
++}
+diff --git a/core/packages/route-anthropic/src/caps.test.ts b/core/packages/route-anthropic/src/caps.test.ts
+new file mode 100644
+index 0000000..8ab5699
+--- /dev/null
++++ b/core/packages/route-anthropic/src/caps.test.ts
+@@ -0,0 +1,287 @@
++// inv-59 (admit at the cap), inv-60 (80% and 100%), inv-61 (unpriced), inv-68 (provider limit and tier).
++import { describe, expect, it } from 'vitest';
++import {
++  admit,
++  BUDGET_QUEUE_DAYS,
++  budgetQueueExpired,
++  callCap,
++  dayPeriod,
++  endsStep,
++  mayStart,
++  monthBounds,
++  monthLevel,
++  monthPeriod,
++  noticesDue,
++  preflight,
++  type QueuedRun,
++  resumeOrder,
++  startClassOf,
++} from './caps.js';
++import { toMicros } from './price.js';
++import { START_CLASSES } from './proposed-contract.js';
++
++const $ = (d: number) => toMicros(d);
++
++describe('admit (inv-59)', () => {
++  const base = { spentMicros: 0n, maxBudgetUsd: 6, calls: 0, callCap: 80, openCalls: 0 };
++
++  it('usage mode refuses at the dollar cap, not before', () => {
++    expect(admit({ ...base, mode: 'usage', spentMicros: $(5.999999) })).toEqual({ ok: true });
++    expect(admit({ ...base, mode: 'usage', spentMicros: $(6) })).toEqual({ ok: false, reason: 'run-cap' });
++    expect(admit({ ...base, mode: 'usage', spentMicros: $(9), calls: 999 })).toEqual({ ok: false, reason: 'run-cap' });
++  });
++
++  it('count mode refuses at two calls per turn and reads no dollars', () => {
++    expect(callCap(40)).toBe(80);
++    expect(() => callCap(0)).toThrow();
++    expect(admit({ ...base, mode: 'count', calls: 79, spentMicros: $(1000) })).toEqual({ ok: true });
++    expect(admit({ ...base, mode: 'count', calls: 80 })).toEqual({ ok: false, reason: 'call-cap' });
++  });
++
++  it('a fifth open call waits (open-calls); the cap wins over it', () => {
++    expect(admit({ ...base, mode: 'usage', openCalls: 3 })).toEqual({ ok: true });
++    expect(admit({ ...base, mode: 'usage', openCalls: 4 })).toEqual({ ok: false, reason: 'open-calls' });
++    expect(admit({ ...base, mode: 'usage', openCalls: 4, spentMicros: $(6) })).toEqual({
++      ok: false,
++      reason: 'run-cap',
++    });
++  });
++
++  it('cap refusals and drift end the step; open-calls does not', () => {
++    expect(endsStep('run-cap')).toBe(true);
++    expect(endsStep('call-cap')).toBe(true);
++    expect(endsStep('drift')).toBe(true);
++    expect(endsStep('open-calls')).toBe(false);
++  });
++
++  it('overshoot is bounded: with calls of at most M, the sum stays below cap + 4M', () => {
++    // Simulate a looping agent: admit, then the four open calls land at the dearest price.
++    const M = $(0.4);
++    let spent = 0n;
++    let open = 0;
++    let refusedAt = -1;
++    for (let i = 0; i < 1000 && refusedAt < 0; i++) {
++      const a = admit({ ...base, mode: 'usage', spentMicros: spent, openCalls: open });
++      if (!a.ok) {
++        if (a.reason === 'open-calls') {
++          spent += M * BigInt(open); // the open calls finish
++          open = 0;
++          continue;
++        }
++        refusedAt = i;
++        break;
++      }
++      open++;
++    }
++    expect(refusedAt).toBeGreaterThan(0);
++    expect(spent).toBeLessThan($(6) + 4n * M);
++  });
++});
++
++describe('the month (inv-60)', () => {
++  const budget = 300;
++  const at = (pct: number) => (toMicros(budget) * BigInt(Math.round(pct * 1000))) / 100_000n;
++
++  it.each([
++    [79.9, 'under'],
++    [80, 'p80'],
++    [99.9, 'p80'],
++    [100, 'p100'],
++    [130, 'p100'],
++  ] as const)('%s%% is %s', (pct, level) => {
++    expect(monthLevel(at(pct), budget)).toBe(level);
++  });
++
++  const table: Array<[number, string, boolean, boolean]> = [];
++  for (const pct of [79.9, 80, 99.9, 100]) {
++    for (const cls of START_CLASSES) {
++      const runOk = pct < 80 || (pct < 100 && cls !== 'background');
++      table.push([pct, cls, runOk, pct < 100]);
++    }
++  }
++  it.each(table)('at %s%% a %s run starts: %s; a step starts: %s', (pct, cls, runOk, stepOk) => {
++    const month = { spentMicros: at(pct), monthlyBudgetUsd: budget };
++    const run = mayStart({ kind: 'run', startClass: cls as (typeof START_CLASSES)[number] }, month, true);
++    expect(run.ok).toBe(runOk);
++    if (!run.ok) expect(run.reason).toBe('budget');
++    expect(mayStart({ kind: 'step' }, month, true).ok).toBe(stepOk);
++  });
++
++  it('a tier with no price row starts nothing, at any spend (inv-61)', () => {
++    expect(
++      mayStart({ kind: 'run', startClass: 'alert' }, { spentMicros: 0n, monthlyBudgetUsd: budget }, false),
++    ).toEqual({
++      ok: false,
++      reason: 'unpriced',
++    });
++  });
++
++  it('the class comes from service facts only', () => {
++    expect(startClassOf({ kind: 'run', trigger: 'alert', acceptedByLevelHolder: false })).toBe('alert');
++    expect(startClassOf({ kind: 'run', trigger: 'request', acceptedByLevelHolder: true })).toBe('person-accepted');
++    for (const trigger of ['evidence', 'update', 'ci-failure', 'schedule', 'replay', 'request']) {
++      expect(startClassOf({ kind: 'run', trigger, acceptedByLevelHolder: false })).toBe('background');
++    }
++    expect(startClassOf({ kind: 'triage', trigger: 'request', raisedBy: 'level-holder' })).toBe('person-accepted');
++    expect(startClassOf({ kind: 'triage', trigger: 'request', raisedBy: 'agent' })).toBe('background');
++    expect(startClassOf({ kind: 'triage', trigger: 'request', raisedBy: 'person' })).toBe('background');
++  });
++
++  it('months and days are UTC', () => {
++    const late = new Date('2026-12-31T23:59:59.999Z');
++    const next = new Date('2027-01-01T00:00:00.000Z');
++    expect(monthPeriod(late)).toBe('2026-12-01');
++    expect(dayPeriod(late)).toBe('2026-12-31');
++    expect(monthPeriod(next)).toBe('2027-01-01');
++    expect(monthBounds(late)).toEqual({ from: new Date('2026-12-01T00:00:00Z'), to: next });
++    expect(monthBounds(new Date('2027-02-15T12:00:00Z')).to).toEqual(new Date('2027-03-01T00:00:00Z'));
++  });
++});
++
++describe('notices', () => {
++  const at = new Date('2026-12-14T10:00:00Z');
++  const base = {
++    at,
++    monthlyBudgetUsd: 300,
++    dayNoticePct: 10,
++    sent: [] as { period: string; kind: 'day' | 'p80' | 'p100' }[],
++  };
++
++  it('a day over 10% of the month: one day notice for that day', () => {
++    expect(noticesDue({ ...base, monthSpentMicros: $(40), daySpentMicros: $(30) })).toEqual([]);
++    expect(noticesDue({ ...base, monthSpentMicros: $(40), daySpentMicros: $(30.000001) })).toEqual([
++      { period: '2026-12-14', kind: 'day' },
++    ]);
++    expect(
++      noticesDue({
++        ...base,
++        monthSpentMicros: $(40),
++        daySpentMicros: $(31),
++        sent: [{ period: '2026-12-14', kind: 'day' }],
++      }),
++    ).toEqual([]);
++    // the next day is a new period
++    expect(
++      noticesDue({
++        ...base,
++        at: new Date('2026-12-15T00:00:00Z'),
++        monthSpentMicros: $(80),
++        daySpentMicros: $(31),
++        sent: [{ period: '2026-12-14', kind: 'day' }],
++      }),
++    ).toEqual([{ period: '2026-12-15', kind: 'day' }]);
++  });
++
++  it('80% and 100% once per month', () => {
++    expect(noticesDue({ ...base, monthSpentMicros: $(240), daySpentMicros: 0n })).toEqual([
++      { period: '2026-12-01', kind: 'p80' },
++    ]);
++    expect(
++      noticesDue({
++        ...base,
++        monthSpentMicros: $(300),
++        daySpentMicros: 0n,
++        sent: [{ period: '2026-12-01', kind: 'p80' }],
++      }),
++    ).toEqual([{ period: '2026-12-01', kind: 'p100' }]);
++    expect(
++      noticesDue({
++        ...base,
++        monthSpentMicros: $(310),
++        daySpentMicros: 0n,
++        sent: [
++          { period: '2026-12-01', kind: 'p80' },
++          { period: '2026-12-01', kind: 'p100' },
++        ],
++      }),
++    ).toEqual([]);
++    // November's notices do not stop December's
++    expect(
++      noticesDue({
++        ...base,
++        monthSpentMicros: $(250),
++        daySpentMicros: 0n,
++        sent: [{ period: '2026-11-01', kind: 'p80' }],
++      }),
++    ).toEqual([{ period: '2026-12-01', kind: 'p80' }]);
++  });
++});
++
++describe('the budget queue', () => {
++  const t = (iso: string) => new Date(iso);
++  it('expires after 14 days', () => {
++    expect(BUDGET_QUEUE_DAYS).toBe(14);
++    expect(budgetQueueExpired(t('2026-12-01T00:00:00Z'), t('2026-12-14T23:59:59Z'))).toBe(false);
++    expect(budgetQueueExpired(t('2026-12-01T00:00:00Z'), t('2026-12-15T00:00:00Z'))).toBe(true);
++  });
++
++  it('resumes person-accepted runs first, by accept time', () => {
++    const runs: QueuedRun[] = [
++      { id: 'bg1', startClass: 'background', acceptedAt: null, queuedAt: t('2026-12-01T00:00:00Z') },
++      {
++        id: 'pa2',
++        startClass: 'person-accepted',
++        acceptedAt: t('2026-12-03T00:00:00Z'),
++        queuedAt: t('2026-12-01T00:00:00Z'),
++      },
++      { id: 'al1', startClass: 'alert', acceptedAt: null, queuedAt: t('2026-12-02T00:00:00Z') },
++      {
++        id: 'pa1',
++        startClass: 'person-accepted',
++        acceptedAt: t('2026-12-02T00:00:00Z'),
++        queuedAt: t('2026-12-05T00:00:00Z'),
++      },
++      { id: 'bg0', startClass: 'background', acceptedAt: null, queuedAt: t('2026-11-30T00:00:00Z') },
++    ];
++    expect(resumeOrder(runs).map((r) => r.id)).toEqual(['pa1', 'pa2', 'al1', 'bg0', 'bg1']);
++  });
++});
++
++describe('preflight: the provider limit and tier (inv-68)', () => {
++  const now = new Date('2026-12-14T00:00:00Z');
++  const account = { spendLimitUsd: 300, tierUsd: 500, checkedOn: '2026-12-14', dedicated: true };
++  const rules = (r: ReturnType<typeof preflight>) => r.refusals.map((x) => x.rule);
++
++  it.each([
++    ['count', 300, 300, 500, []],
++    ['count', 300, 250, 500, []],
++    ['count', 300, 400, 500, ['provider-limit-mismatch']],
++    ['usage', 300, 300, 500, []],
++    ['usage', 300, 400, 500, []],
++    ['usage', 300, 250, 500, ['provider-limit-mismatch']],
++    ['count', 600, 600, 500, ['budget-over-tier']],
++    ['usage', 600, 500, 500, ['budget-over-tier', 'provider-limit-mismatch']],
++  ] as const)('%s mode, month $%s, limit $%s, tier $%s → %j', (mode, month, limit, tier, expected) => {
++    const r = preflight({
++      mode,
++      monthlyBudgetUsd: month,
++      account: { ...account, spendLimitUsd: limit, tierUsd: tier },
++      now,
++    });
++    expect(rules(r)).toEqual(expected);
++  });
++
++  it('a shared key starts nothing; a bad date starts nothing; a stale check is a Needs-you line', () => {
++    expect(
++      rules(preflight({ mode: 'usage', monthlyBudgetUsd: 300, account: { ...account, dedicated: false }, now })),
++    ).toEqual(['provider-key-shared']);
++    expect(
++      rules(preflight({ mode: 'usage', monthlyBudgetUsd: 300, account: { ...account, checkedOn: '14/12/2026' }, now })),
++    ).toEqual(['provider-check-date']);
++    const fresh = preflight({
++      mode: 'usage',
++      monthlyBudgetUsd: 300,
++      account: { ...account, checkedOn: '2026-11-09' },
++      now,
++    });
++    expect(fresh).toEqual({ refusals: [], needsYou: [] });
++    const stale = preflight({
++      mode: 'usage',
++      monthlyBudgetUsd: 300,
++      account: { ...account, checkedOn: '2026-11-08' },
++      now,
++    });
++    expect(stale.refusals).toEqual([]);
++    expect(stale.needsYou).toHaveLength(1);
++  });
++});
+diff --git a/core/packages/route-anthropic/src/caps.ts b/core/packages/route-anthropic/src/caps.ts
+new file mode 100644
+index 0000000..585e1b4
+--- /dev/null
++++ b/core/packages/route-anthropic/src/caps.ts
+@@ -0,0 +1,252 @@
++// Dollar caps per run and per month, as pure functions (plan 3.2 to 3.4; cost invariant 2; inv-59,
++// inv-60, inv-68). The service's `budget/**` (V7-5) calls these with sums it read from `model_calls`
++// and `runs`; nothing here reads a clock, a store or anything a sandbox sends. Spend is integer
++// micro-dollars (see price.ts), budgets are the dollar numbers of the model map.
++import type { Refusal } from '@asf/seams';
++import { toMicros } from './price.js';
++import {
++  MAX_OPEN_CALLS,
++  type MeterMode,
++  type ModelAccount,
++  type ModelRefusal,
++  type StartClass,
++} from './proposed-contract.js';
++
++// ---- per run: admit (at call start) ----
++
++/** Count mode's cap: two calls per `maxTurns` (cost, ours). Triage: 2 × `triageTurns`. */
++export function callCap(maxTurns: number): number {
++  if (!Number.isSafeInteger(maxTurns) || maxTurns < 1) throw new Error('maxTurns must be a positive integer');
++  return 2 * maxTurns;
++}
++
++export interface AdmitFacts {
++  mode: MeterMode;
++  /** The run's stored sum (`runs.spend_usd`, or the triage step's calls), micro-dollars. */
++  spentMicros: bigint;
++  /** `limits.maxBudgetUsd` (usage mode). */
++  maxBudgetUsd: number;
++  /** Calls admitted so far for the run (open ones included). */
++  calls: number;
++  /** `callCap(maxTurns)` (count mode). */
++  callCap: number;
++  /** Calls admitted and not yet recorded. */
++  openCalls: number;
++}
++
++/**
++ * The meter's answer at call start (plan 3.2 step 1). Refuses at the cap: usage mode when the stored
++ * sum reaches `maxBudgetUsd`, count mode when the calls reach the call cap; and a fifth open call
++ * (`open-calls`, answered 429: the harness may wait). Overshoot past the dollar cap is therefore at
++ * most the calls already open: four. It never looks at the month (a running step finishes inside its
++ * own limits).
++ */
++export function admit(
++  f: AdmitFacts,
++): { ok: true } | { ok: false; reason: Extract<ModelRefusal, 'run-cap' | 'call-cap' | 'open-calls'> } {
++  if (f.mode === 'usage') {
++    if (f.spentMicros >= toMicros(f.maxBudgetUsd)) return { ok: false, reason: 'run-cap' };
++  } else if (f.calls >= f.callCap) {
++    return { ok: false, reason: 'call-cap' };
++  }
++  if (f.openCalls >= MAX_OPEN_CALLS) return { ok: false, reason: 'open-calls' };
++  return { ok: true };
++}
++
++/** A cap refusal ends the step from outside, by the kill path (plan 3.2); `open-calls` does not. */
++export function endsStep(reason: ModelRefusal): boolean {
++  return reason === 'run-cap' || reason === 'call-cap' || reason === 'drift';
++}
++
++// ---- per month ----
++
++export type MonthLevel = 'under' | 'p80' | 'p100';
++
++/** Where the month stands: from 80% the reserved fifth, at 100% the stop. Exact, in integers. */
++export function monthLevel(spentMicros: bigint, monthlyBudgetUsd: number): MonthLevel {
++  const budget = toMicros(monthlyBudgetUsd);
++  if (spentMicros >= budget) return 'p100';
++  if (spentMicros * 5n >= budget * 4n) return 'p80';
++  return 'under';
++}
++
++export type StartWhat = { kind: 'run'; startClass: StartClass } | { kind: 'step' };
++
++/**
++ * `Budget.mayStart` (plan §5, 3.3; inv-60, inv-61), checked at every run start and every step start.
++ *   - A run whose tier's model has no price row never starts (`unpriced`).
++ *   - At 100% no run and no step starts.
++ *   - From 80% only runs of class `person-accepted` or `alert` start; steps of a running run go on.
++ * The class comes from the service (`startClassOf`), never from the run.
++ */
++export function mayStart(
++  what: StartWhat,
++  month: { spentMicros: bigint; monthlyBudgetUsd: number },
++  tierPriced: boolean,
++): { ok: true } | { ok: false; reason: 'budget' | 'unpriced' } {
++  if (!tierPriced) return { ok: false, reason: 'unpriced' };
++  const level = monthLevel(month.spentMicros, month.monthlyBudgetUsd);
++  if (level === 'p100') return { ok: false, reason: 'budget' };
++  if (level === 'p80' && what.kind === 'run' && what.startClass === 'background')
++    return { ok: false, reason: 'budget' };
++  return { ok: true };
++}
++
++/** Service facts a start class is derived from (plan 3.3; call 5). Nothing here comes from a run. */
++export type StartFacts =
++  | { kind: 'run'; trigger: string; acceptedByLevelHolder: boolean }
++  | { kind: 'triage'; trigger: string; raisedBy: 'level-holder' | 'person' | 'agent' };
++
++/**
++ * `person-accepted`: a level-holder accepted the brief, or the triage of a level-holder's own request.
++ * `alert`: the alert trigger. `background`: everything else (evidence re-runs, update, CI-failure and
++ * scheduled triggers, replay, the triage of an agent-raised item).
++ */
++export function startClassOf(f: StartFacts): StartClass {
++  if (f.trigger === 'alert') return 'alert';
++  if (f.kind === 'run') return f.acceptedByLevelHolder ? 'person-accepted' : 'background';
++  return f.raisedBy === 'level-holder' ? 'person-accepted' : 'background';
++}
++
++// ---- notices ----
++
++export type NoticeKind = 'day' | 'p80' | 'p100';
++export interface Notice {
++  /** `YYYY-MM-01` for the month's notices; the day itself (`YYYY-MM-DD`) for `day`. */
++  period: string;
++  kind: NoticeKind;
++}
++
++const pad = (n: number) => String(n).padStart(2, '0');
++
++/** The UTC month's first day, `YYYY-MM-01`. */
++export function monthPeriod(at: Date): string {
++  return `${at.getUTCFullYear()}-${pad(at.getUTCMonth() + 1)}-01`;
++}
++
++/** The UTC day, `YYYY-MM-DD`. */
++export function dayPeriod(at: Date): string {
++  return `${monthPeriod(at).slice(0, 8)}${pad(at.getUTCDate())}`;
++}
++
++/** Start (inclusive) and end (exclusive) of the UTC month holding `at`: the bounds of the month's sum. */
++export function monthBounds(at: Date): { from: Date; to: Date } {
++  return {
++    from: new Date(Date.UTC(at.getUTCFullYear(), at.getUTCMonth(), 1)),
++    to: new Date(Date.UTC(at.getUTCFullYear(), at.getUTCMonth() + 1, 1)),
++  };
++}
++
++export interface NoticeFacts {
++  at: Date;
++  monthSpentMicros: bigint;
++  daySpentMicros: bigint;
++  monthlyBudgetUsd: number;
++  /** Day notice threshold, percent of the month (cost: 10 for Solo and Startup, 5 for SMB). */
++  dayNoticePct: number;
++  /** Notices already stored (`budget_notices`); each (period, kind) is sent once. */
++  sent: readonly Notice[];
++}
++
++/**
++ * The notices now due (plan 3.3): `day` once per day when that day's spend is over `dayNoticePct`
++ * of the month; `p80` and `p100` once per month. Under concurrency the store's primary key on
++ * (period, kind) keeps it to one; this function only says what is due.
++ */
++export function noticesDue(f: NoticeFacts): Notice[] {
++  const due: Notice[] = [];
++  const budget = toMicros(f.monthlyBudgetUsd);
++  const month = monthPeriod(f.at);
++  const level = monthLevel(f.monthSpentMicros, f.monthlyBudgetUsd);
++  if (level === 'p80' || level === 'p100') due.push({ period: month, kind: 'p80' });
++  if (level === 'p100') due.push({ period: month, kind: 'p100' });
++  const pctMicros = BigInt(Math.round(f.dayNoticePct * 1000));
++  if (f.daySpentMicros * 100_000n > budget * pctMicros) due.push({ period: dayPeriod(f.at), kind: 'day' });
++  return due.filter((n) => !f.sent.some((s) => s.period === n.period && s.kind === n.kind));
++}
++
++// ---- the budget queue ----
++
++/** Budget-queued runs are cancelled into the digest after 14 days (cost, ours). */
++export const BUDGET_QUEUE_DAYS = 14;
++
++export function budgetQueueExpired(queuedAt: Date, now: Date): boolean {
++  return now.getTime() - queuedAt.getTime() >= BUDGET_QUEUE_DAYS * 24 * 60 * 60 * 1000;
++}
++
++export interface QueuedRun {
++  id: string;
++  startClass: StartClass;
++  /** When a level-holder accepted the brief; null for runs nobody accepted. */
++  acceptedAt: Date | null;
++  queuedAt: Date;
++}
++
++/**
++ * Resume order (plan 3.3): person-accepted runs first, by accept time; then alerts, then the rest, each
++ * by queue time; ties by ID so the order is total. Whether each may start is still `mayStart`'s answer.
++ */
++export function resumeOrder(runs: readonly QueuedRun[]): QueuedRun[] {
++  const rank: Record<StartClass, number> = { 'person-accepted': 0, alert: 1, background: 2 };
++  const key = (r: QueuedRun) => (r.startClass === 'person-accepted' && r.acceptedAt ? r.acceptedAt : r.queuedAt);
++  return [...runs].sort(
++    (a, b) =>
++      rank[a.startClass] - rank[b.startClass] ||
++      key(a).getTime() - key(b).getTime() ||
++      (a.id < b.id ? -1 : a.id > b.id ? 1 : 0),
++  );
++}
++
++// ---- the provider limit and tier (plan 3.4; inv-68) ----
++
++/** A provider check older than this is a "Needs you" line (ours). */
++export const PROVIDER_CHECK_MAX_DAYS = 35;
++
++export interface PreflightFacts {
++  mode: MeterMode;
++  monthlyBudgetUsd: number;
++  account: ModelAccount;
++  now: Date;
++}
++
++/**
++ * `budget.preflight` on a key route, at service start and at each run start. Refusals stop starts;
++ * `needsYou` lines do not.
++ *   - `monthlyBudgetUsd ≤ tierUsd`, else `budget-over-tier`.
++ *   - count mode: `spendLimitUsd ≤ monthlyBudgetUsd` (the provider limit is the hard stop, so it sits
++ *     at the cap); usage mode: `spendLimitUsd ≥ monthlyBudgetUsd` (the backstop above it); else
++ *     `provider-limit-mismatch`.
++ *   - `dedicated` false: `provider-key-shared` (a shared key undercounts).
++ */
++export function preflight(f: PreflightFacts): { refusals: Refusal[]; needsYou: string[] } {
++  const refusals: Refusal[] = [];
++  const needsYou: string[] = [];
++  const a = f.account;
++  const month = toMicros(f.monthlyBudgetUsd);
++  if (month > toMicros(a.tierUsd)) {
++    refusals.push({ rule: 'budget-over-tier', message: 'monthlyBudgetUsd is above the provider tier.' });
++  }
++  const limit = toMicros(a.spendLimitUsd);
++  if (f.mode === 'count' ? limit > month : limit < month) {
++    refusals.push({
++      rule: 'provider-limit-mismatch',
++      message:
++        f.mode === 'count'
++          ? 'Count mode: the provider spend limit must be at or below monthlyBudgetUsd.'
++          : 'Usage mode: the provider spend limit must be at or above monthlyBudgetUsd.',
++    });
++  }
++  if (!a.dedicated) {
++    refusals.push({
++      rule: 'provider-key-shared',
++      message: 'The model key and workspace must be dedicated to the factory.',
++    });
++  }
++  const checked = /^\d{4}-\d{2}-\d{2}$/.test(a.checkedOn) ? Date.parse(`${a.checkedOn}T00:00:00Z`) : Number.NaN;
++  if (Number.isNaN(checked)) {
++    refusals.push({ rule: 'provider-check-date', message: 'modelAccount.checkedOn is not a YYYY-MM-DD date.' });
++  } else if (f.now.getTime() - checked > PROVIDER_CHECK_MAX_DAYS * 24 * 60 * 60 * 1000) {
++    needsYou.push(`The provider limit and tier were last checked on ${a.checkedOn}: check them again.`);
++  }
++  return { refusals, needsYou };
++}
+diff --git a/core/packages/route-anthropic/src/contract.test.ts b/core/packages/route-anthropic/src/contract.test.ts
+new file mode 100644
+index 0000000..df8fef0
+--- /dev/null
++++ b/core/packages/route-anthropic/src/contract.test.ts
+@@ -0,0 +1,81 @@
++// The existing seam's contract suite (v0.1 `modelRouteContract`) and the proposed key-route suite.
++import { modelRouteContract } from '@asf/seams/contract';
++import { describe, expect, it } from 'vitest';
++import { anthropicRoute, RouteConfigError } from './anthropic.js';
++import { KEY_PLACEHOLDER } from './key-form.js';
++import { apiKey, badKeys, OPUS, RUN_ID } from './testing/fixtures.js';
++import { keyRouteContract } from './testing/key-route-contract.js';
++
++const make = (mode: 'count' | 'usage') => anthropicRoute({ secretRef: 'model-key', mode, defaultModel: OPUS });
++
++modelRouteContract('anthropicRoute (count mode)', async () => make('count'));
++modelRouteContract('anthropicRoute (usage mode)', async () => make('usage'));
++
++for (const mode of ['count', 'usage'] as const) {
++  keyRouteContract(`anthropicRoute (${mode} mode)`, async () => ({
++    route: make(mode),
++    goodKey: apiKey(),
++    badKeys: badKeys(),
++    forbiddenModels: ['claude-opus-latest', 'claude-*', 'gpt-5', 'anthropic/claude-opus-5-5', '', 'Claude-Opus-5-5'],
++    model: OPUS,
++  }));
++}
++
++describe('anthropicRoute', () => {
++  it('prepare gives the harness the base URL and the placeholder, and the proxy the rule', async () => {
++    const p = await make('usage').prepare({ runId: RUN_ID });
++    expect(p.env).toEqual({ ANTHROPIC_BASE_URL: 'https://api.anthropic.com', ANTHROPIC_API_KEY: KEY_PLACEHOLDER });
++    expect(p.model).toEqual({
++      host: 'api.anthropic.com',
++      methods: ['POST'],
++      paths: ['/v1/messages'],
++      unmeteredPaths: [],
++      header: 'x-api-key',
++      valuePrefix: '',
++      secretRef: 'model-key',
++      strip: ['x-api-key', 'authorization', 'proxy-authorization', 'cookie'],
++      models: [OPUS],
++      mode: 'usage',
++      maxOpenCalls: 4,
++    });
++  });
++
++  it('the rule is fixed at prepare: a later call with another model gives a new rule, not a changed one', async () => {
++    const r = make('usage');
++    const a = await r.prepare({ runId: RUN_ID, modelId: OPUS });
++    const b = await r.prepare({ runId: RUN_ID, modelId: 'claude-sonnet-5-5' });
++    expect(a.model.models).toEqual([OPUS]);
++    expect(b.model.models).toEqual(['claude-sonnet-5-5']);
++    expect(a.model).not.toBe(b.model);
++  });
++
++  it.each([
++    [{ secretRef: 'Model Key' }],
++    [{ secretRef: '' }],
++    [{ defaultModel: 'claude-opus-latest' }],
++    [{ mode: 'free' }],
++    [{ baseUrl: 'https://api.anthropic.com/v1' }],
++    [{ baseUrl: 'https://user:pw@api.anthropic.com' }],
++    [{ baseUrl: 'not a url' }],
++  ])('refuses a bad configuration %j', (over) => {
++    expect(() =>
++      anthropicRoute({ secretRef: 'model-key', mode: 'usage', defaultModel: OPUS, ...(over as object) }),
++    ).toThrow(RouteConfigError);
++  });
++
++  it('count mode answers carry no model, so they are never drift', () => {
++    const rec = {
++      runId: null,
++      stepId: 's',
++      seq: 1,
++      model: null,
++      provider: null,
++      status: 200,
++      input: null,
++      output: null,
++      cacheRead: null,
++      cacheWrite: null,
++    };
++    expect(make('count').checkAnswer(OPUS, rec)).toBe(true);
++  });
++});
+diff --git a/core/packages/route-anthropic/src/http.test.ts b/core/packages/route-anthropic/src/http.test.ts
+new file mode 100644
+index 0000000..2d29b1c
+--- /dev/null
++++ b/core/packages/route-anthropic/src/http.test.ts
+@@ -0,0 +1,354 @@
++// End to end on loopback: harness → rule proxy (this route's rule, a FakeMeter) → HTTP fake of the
++// Anthropic API. inv-58, inv-59, inv-62, inv-63, inv-65 on the request side. No real key, no network.
++import { request } from 'node:http';
++import { afterEach, describe, expect, it } from 'vitest';
++import { anthropicRoute } from './anthropic.js';
++import { fromMicros } from './price.js';
++import type { MeterMode, ModelRefusal } from './proposed-contract.js';
++import { FakeAnthropicServer } from './testing/fake-anthropic-server.js';
++import { FakeMeter } from './testing/fake-meter.js';
++import { apiKey, COMMIT, OPUS, oauthToken, PRICES, RUN_ID, STEP_ID } from './testing/fixtures.js';
++import { RuleProxy } from './testing/rule-proxy.js';
++
++interface Answer {
++  status: number;
++  body: string;
++}
++
++/** One harness call through the proxy. `cutAfterBytes`: the client aborts after that many body bytes. */
++function call(
++  proxy: RuleProxy,
++  o: { path?: string; method?: string; body?: unknown; headers?: Record<string, string>; cutAfterBytes?: number } = {},
++): Promise<Answer> {
++  const u = new URL(proxy.url);
++  const data =
++    o.body === undefined ? JSON.stringify({ model: OPUS, max_tokens: 1024, messages: [] }) : JSON.stringify(o.body);
++  return new Promise((resolve, reject) => {
++    const req = request(
++      {
++        host: u.hostname,
++        port: u.port,
++        method: o.method ?? 'POST',
++        path: o.path ?? '/v1/messages',
++        headers: {
++          host: 'api.anthropic.com',
++          'content-type': 'application/json',
++          'anthropic-version': '2023-06-01',
++          'x-api-key': 'asf-placeholder-the-key-is-held-at-the-proxy',
++          ...o.headers,
++        },
++      },
++      (res) => {
++        let body = '';
++        let seen = 0;
++        res.on('data', (c: Buffer) => {
++          body += c.toString('utf8');
++          seen += c.length;
++          if (o.cutAfterBytes !== undefined && seen >= o.cutAfterBytes) {
++            req.destroy();
++            resolve({ status: res.statusCode ?? 0, body });
++          }
++        });
++        res.on('end', () => resolve({ status: res.statusCode ?? 0, body }));
++        res.on('error', () => resolve({ status: res.statusCode ?? 0, body }));
++        res.on('aborted', () => resolve({ status: res.statusCode ?? 0, body }));
++      },
++    );
++    req.on('error', (e) => (o.cutAfterBytes !== undefined ? resolve({ status: 0, body: '' }) : reject(e)));
++    req.end((o.method ?? 'POST') === 'GET' ? undefined : data);
++  });
++}
++
++const stream = (extra: object = {}) => ({ model: OPUS, max_tokens: 1024, stream: true, messages: [], ...extra });
++
++let cleanup: Array<() => Promise<void>> = [];
++afterEach(async () => {
++  for (const c of cleanup.reverse()) await c();
++  cleanup = [];
++});
++
++async function setup(o: {
++  mode: MeterMode;
++  secret?: string;
++  maxBudgetUsd?: number;
++  callCap?: number;
++  runId?: string | null;
++}) {
++  const key = apiKey(11);
++  const fake = await FakeAnthropicServer.start(key);
++  const route = anthropicRoute({
++    secretRef: 'model-key',
++    mode: o.mode,
++    defaultModel: OPUS,
++    baseUrl: 'https://api.anthropic.com',
++  });
++  const { model: rule } = await route.prepare({ runId: RUN_ID, modelId: OPUS });
++  const meter = new FakeMeter({
++    mode: o.mode,
++    table: PRICES,
++    commit: COMMIT,
++    steps: {
++      [STEP_ID]: {
++        runId: o.runId === undefined ? RUN_ID : o.runId,
++        maxBudgetUsd: o.maxBudgetUsd ?? 6,
++        callCap: o.callCap ?? 80,
++      },
++    },
++  });
++  const ended: ModelRefusal[] = [];
++  const proxy = await RuleProxy.start({
++    route,
++    rule,
++    secret: o.secret ?? key,
++    meter,
++    upstream: fake.url,
++    ids: { runId: o.runId === undefined ? RUN_ID : o.runId, stepId: STEP_ID },
++    onEndStep: (r) => ended.push(r),
++  });
++  cleanup.push(
++    () => proxy.close(),
++    () => fake.close(),
++  );
++  return { key, fake, route, meter, proxy, ended };
++}
++
++// Per call at the fake's default usage: 1200×4 + 300×20 + 5000×0.2 + 800×5 = 15,800 µ$.
++const CALL_MICROS = 15_800n;
++
++describe('the key is only at the proxy (inv-62)', () => {
++  it('the fake sees the key only on POST /v1/messages; the sandbox credential headers never arrive', async () => {
++    const { key, fake, proxy } = await setup({ mode: 'usage' });
++    const a = await call(proxy, {
++      headers: { authorization: 'Bearer sandbox-own-token', 'x-api-key': 'sandbox-own-key' },
++    });
++    expect(a.status).toBe(200);
++    const blocked = [
++      ['POST', '/v1/messages/batches'],
++      ['POST', '/v1/messages/batches?x=1'],
++      ['POST', '/v1/messages/'],
++      ['POST', '/v1//messages'],
++      ['POST', '/v1/messages/../messages/batches'],
++      ['POST', '/v1/messages/count_tokens'],
++      ['GET', '/v1/models'],
++      ['GET', '/v1/messages'],
++    ];
++    for (const [method, path] of blocked) {
++      const r = await call(proxy, { method, path });
++      expect(r.status, `${method} ${path}`).toBe(403);
++    }
++    await proxy.settled();
++    expect(fake.requests).toHaveLength(1);
++    const seen = fake.requests[0];
++    expect(seen?.target).toBe('/v1/messages');
++    expect(seen?.headers['x-api-key']).toBe(key);
++    expect(seen?.headers.authorization).toBeUndefined();
++    expect(JSON.stringify(fake.requests)).not.toMatch(/sandbox-own/);
++    // The key is in no answer the harness got and no proxy event.
++    expect(a.body).not.toContain(key);
++    expect(JSON.stringify(proxy.events)).not.toContain(key);
++  });
++
++  it('a run or step ID sent by the sandbox is ignored: records carry the configured IDs', async () => {
++    const { meter, proxy } = await setup({ mode: 'usage' });
++    await call(proxy, { headers: { 'x-asf-run-id': 'other-run', 'x-asf-step-id': 'other-step' } });
++    await proxy.settled();
++    const [c] = meter.callsOf(STEP_ID);
++    expect(c?.record).toMatchObject({ runId: RUN_ID, stepId: STEP_ID, seq: 1 });
++  });
++
++  it('the fallback beta is stripped before the fake (inv-65)', async () => {
++    const { fake, proxy } = await setup({ mode: 'count' });
++    await call(proxy, {
++      headers: { 'anthropic-beta': 'server-side-fallback-2026-07-01,context-management-2025-06-27' },
++    });
++    expect(fake.requests[0]?.headers['anthropic-beta']).toBe('context-management-2025-06-27');
++  });
++});
++
++describe('a subscription token as the key (inv-63)', () => {
++  it('forced past checkKey, it gets 401 from the fake: the call counts at $0 and the answer reads auth', async () => {
++    const { route, meter, proxy, fake } = await setup({ mode: 'usage', secret: oauthToken() });
++    expect(route.checkKey(oauthToken())?.rule).toBe('key-form');
++    const a = await call(proxy);
++    expect(a.status).toBe(401);
++    expect(route.classifyAnswer(a.status, JSON.parse(a.body))).toBe('auth');
++    await proxy.settled();
++    expect(fake.requests).toHaveLength(1);
++    const [c] = meter.callsOf(STEP_ID);
++    expect(c?.price).toMatchObject({ micros: 0n, priced: false });
++  });
++});
++
++describe('usage mode: no call closes for free (inv-58)', () => {
++  it('prices a JSON answer and a streamed answer once, at the model row', async () => {
++    const { meter, proxy } = await setup({ mode: 'usage' });
++    expect((await call(proxy)).status).toBe(200);
++    const s = await call(proxy, { body: stream() });
++    expect(s.body).toContain('message_stop');
++    await proxy.settled();
++    const calls = meter.callsOf(STEP_ID);
++    expect(calls.map((c) => c.price)).toEqual([
++      { micros: CALL_MICROS, priced: true, row: 'own', priceRef: `${COMMIT}:${OPUS}` },
++      { micros: CALL_MICROS, priced: true, row: 'own', priceRef: `${COMMIT}:${OPUS}` },
++    ]);
++    expect(meter.spentMicros(STEP_ID)).toBe(2n * CALL_MICROS);
++  });
++
++  it.each([
++    ['the server cuts the stream after message_start', { kind: 'cut', after: 'message_start' } as const, true],
++    ['the server cuts the stream mid-content', { kind: 'cut', after: 'content' } as const, true],
++    ['an error event mid-stream', { kind: 'stream-error' } as const, true],
++    ['a streamed 2xx with no usage', { kind: 'missing-usage' } as const, true],
++    ['a JSON 2xx with no usage', { kind: 'missing-usage' } as const, false],
++  ])('%s: stored unpriced at the highest maxCallUsd', async (_n, behaviour, streamed) => {
++    const { fake, meter, proxy } = await setup({ mode: 'usage' });
++    fake.push(behaviour);
++    await call(proxy, streamed ? { body: stream() } : {});
++    await proxy.settled();
++    const [c] = meter.callsOf(STEP_ID);
++    expect(c?.price).toMatchObject({ micros: 6_560_000n, priced: false, row: 'max-call' });
++  });
++
++  it('the client cuts the stream before its last usage event: stored at maxCallUsd', async () => {
++    const { fake, meter, proxy } = await setup({ mode: 'usage' });
++    fake.push({ kind: 'stall' });
++    await call(proxy, { body: stream(), cutAfterBytes: 1 });
++    await proxy.settled();
++    const [c] = meter.callsOf(STEP_ID);
++    expect(c?.record?.status).toBe(200);
++    expect(c?.price).toMatchObject({ micros: 6_560_000n, priced: false });
++  });
++
++  it('an admitted call never recorded by step end is priced at close', async () => {
++    const { meter } = await setup({ mode: 'usage' });
++    const a = await meter.admit(STEP_ID);
++    expect(a.ok).toBe(true);
++    await meter.close(STEP_ID);
++    expect(meter.callsOf(STEP_ID).map((c) => c.price.micros)).toEqual([6_560_000n]);
++  });
++
++  it('a replayed record counts once; rows sum to the step total', async () => {
++    const { meter, proxy } = await setup({ mode: 'usage' });
++    await call(proxy);
++    await proxy.settled();
++    const [c] = meter.callsOf(STEP_ID);
++    if (c?.record) await meter.record({ ...c.record, input: 0, output: 0, cacheRead: 0, cacheWrite: 0 });
++    expect(meter.callsOf(STEP_ID)).toHaveLength(1);
++    expect(meter.spentMicros(STEP_ID)).toBe(CALL_MICROS);
++  });
++
++  it('a non-2xx with no usage is $0 and still a call; a spend-limit 429 reads budget', async () => {
++    const { fake, meter, proxy, route } = await setup({ mode: 'usage' });
++    fake.push({
++      kind: 'error',
++      status: 429,
++      type: 'rate_limit_error',
++      message: 'spend limit',
++      errorCode: 'enforced_spend_limit_reached',
++    });
++    const a = await call(proxy);
++    expect(route.classifyAnswer(a.status, JSON.parse(a.body))).toBe('budget');
++    await proxy.settled();
++    expect(meter.callsOf(STEP_ID).map((c) => c.price)).toEqual([
++      { micros: 0n, priced: false, row: 'none', priceRef: `${COMMIT}:-` },
++    ]);
++  });
++
++  it('a triage call (no run) is metered by step', async () => {
++    const { meter, proxy } = await setup({ mode: 'usage', runId: null });
++    await call(proxy);
++    await proxy.settled();
++    expect(meter.callsOf(STEP_ID)[0]?.record).toMatchObject({ runId: null, stepId: STEP_ID });
++  });
++});
++
++describe('drift fails closed (inv-65)', () => {
++  it('an answer from another model ends the step as drift and is still counted and priced', async () => {
++    const { fake, meter, proxy, ended } = await setup({ mode: 'usage' });
++    fake.push({ kind: 'other-model', model: 'claude-sonnet-5-5' });
++    await call(proxy);
++    await proxy.settled();
++    expect(ended).toEqual(['drift']);
++    expect(proxy.events.at(-1)?.kind).toBe('drift');
++    expect(meter.callsOf(STEP_ID)[0]?.price).toMatchObject({
++      priced: true,
++      row: 'own',
++      priceRef: `${COMMIT}:claude-sonnet-5-5`,
++    });
++  });
++
++  it('a fallback-served answer is drift', async () => {
++    const { fake, proxy, ended } = await setup({ mode: 'usage' });
++    fake.push({ kind: 'fallback', model: 'claude-opus-4-8' });
++    await call(proxy, { body: stream() });
++    await proxy.settled();
++    expect(ended).toEqual(['drift']);
++  });
++
++  it('a request naming fallbacks, fast speed or a pinned geography never reaches the fake', async () => {
++    const { fake, proxy } = await setup({ mode: 'usage' });
++    for (const extra of [{ fallbacks: 'default' }, { speed: 'fast' }, { inference_geo: 'us' }]) {
++      expect((await call(proxy, { body: stream(extra) })).status).toBe(403);
++    }
++    expect(fake.requests).toHaveLength(0);
++  });
++
++  it('403 and 404 are never retried by the proxy and read queue', async () => {
++    const { fake, proxy, route } = await setup({ mode: 'usage' });
++    fake.push({ kind: 'error', status: 403, type: 'permission_error', message: 'no' });
++    fake.push({ kind: 'error', status: 404, type: 'not_found_error', message: 'model: x' });
++    const a = await call(proxy);
++    const b = await call(proxy);
++    expect([a.status, b.status]).toEqual([403, 404]);
++    expect(route.classifyAnswer(a.status, JSON.parse(a.body))).toBe('queue');
++    expect(route.classifyAnswer(b.status, JSON.parse(b.body))).toBe('queue');
++    expect(fake.messageCalls()).toHaveLength(2);
++  });
++});
++
++describe('caps (inv-59)', () => {
++  it('usage mode: a looping agent is refused at the dollar cap and the step is ended from outside', async () => {
++    const { fake, meter, proxy, ended } = await setup({ mode: 'usage', maxBudgetUsd: 0.1 });
++    const statuses: number[] = [];
++    for (let i = 0; i < 20; i++) statuses.push((await call(proxy)).status);
++    await proxy.settled();
++    // 0.1 / 0.0158 → the 7th call reaches $0.1106; the 8th is refused, and every later one.
++    expect(statuses.slice(0, 7)).toEqual(Array(7).fill(200));
++    expect(statuses.slice(7).every((s) => s === 403)).toBe(true);
++    expect(fake.messageCalls()).toHaveLength(7);
++    expect(ended[0]).toBe('run-cap');
++    expect(fromMicros(meter.spentMicros(STEP_ID))).toBeCloseTo(0.1106, 6);
++  });
++
++  it('count mode: refused at 2 × maxTurns; calls hold no dollars and no model', async () => {
++    const { fake, meter, proxy, ended } = await setup({ mode: 'count', callCap: 4 });
++    const statuses: number[] = [];
++    for (let i = 0; i < 6; i++) statuses.push((await call(proxy)).status);
++    await proxy.settled();
++    expect(statuses).toEqual([200, 200, 200, 200, 403, 403]);
++    expect(fake.messageCalls()).toHaveLength(4);
++    expect(ended).toEqual(['call-cap', 'call-cap']);
++    expect(meter.spentMicros(STEP_ID)).toBe(0n);
++    expect(meter.callsOf(STEP_ID).every((c) => c.record?.model === null)).toBe(true);
++  });
++
++  it('of 6 parallel calls, 4 reach the fake; the others wait with 429', async () => {
++    const { fake, proxy } = await setup({ mode: 'usage' });
++    fake.hold();
++    const pending = Array.from({ length: 6 }, () => call(proxy));
++    for (let i = 0; i < 100 && fake.messageCalls().length < 4; i++) await new Promise((r) => setTimeout(r, 10));
++    await new Promise((r) => setTimeout(r, 50));
++    expect(fake.messageCalls()).toHaveLength(4);
++    fake.release();
++    const statuses = (await Promise.all(pending)).map((a) => a.status).sort();
++    expect(statuses).toEqual([200, 200, 200, 200, 429, 429]);
++  });
++
++  it('meter down: every call is refused and nothing reaches the fake', async () => {
++    const { fake, meter, proxy } = await setup({ mode: 'usage' });
++    meter.down = true;
++    expect((await call(proxy)).status).toBe(403);
++    expect((await call(proxy, { body: stream() })).status).toBe(403);
++    expect(fake.requests).toHaveLength(0);
++  });
++});
+diff --git a/core/packages/route-anthropic/src/index.ts b/core/packages/route-anthropic/src/index.ts
+new file mode 100644
+index 0000000..80289ba
+--- /dev/null
++++ b/core/packages/route-anthropic/src/index.ts
+@@ -0,0 +1,10 @@
++// `@asf/route-anthropic`: the `anthropic-api` key route of plan v0.7 (3.1 to 3.4), built ahead of
++// V7-0 against `src/proposed-contract.ts`. Imports `@asf/seams` only (and zod).
++export { checkAnthropicRequest, classifyAnthropicAnswer } from './answers.js';
++export { type AnthropicRouteOptions, anthropicRoute, RouteConfigError } from './anthropic.js';
++export * from './caps.js';
++export { checkAnthropicKey, KEY_PLACEHOLDER } from './key-form.js';
++export * from './price.js';
++export * from './proposed-contract.js';
++export * from './rules.js';
++export { anthropicUsageReader, MAX_BUFFER_BYTES, readJsonBody, toUsageRecord } from './usage.js';
+diff --git a/core/packages/route-anthropic/src/key-form.test.ts b/core/packages/route-anthropic/src/key-form.test.ts
+new file mode 100644
+index 0000000..57b8bc0
+--- /dev/null
++++ b/core/packages/route-anthropic/src/key-form.test.ts
+@@ -0,0 +1,58 @@
++// inv-63: only an API-key form is injected; a subscription token is rejected as a key.
++import { readdirSync, readFileSync } from 'node:fs';
++import { join } from 'node:path';
++import { fileURLToPath } from 'node:url';
++import { mask } from '@asf/seams';
++import { describe, expect, it } from 'vitest';
++import { checkAnthropicKey, KEY_PLACEHOLDER } from './key-form.js';
++import { adminKey, apiKey, badKeys, jwt, oauthToken, refreshToken, sessionKey } from './testing/fixtures.js';
++
++describe('checkAnthropicKey (inv-63)', () => {
++  it('accepts the API-key form', () => {
++    expect(checkAnthropicKey(apiKey())).toBeNull();
++    expect(checkAnthropicKey(apiKey(99))).toBeNull();
++  });
++
++  it.each([
++    ['subscription OAuth token', oauthToken(), /OAuth token/],
++    ['refresh token', refreshToken(), /refresh token/],
++    ['admin key', adminKey(), /Admin API key/],
++    ['session credential', sessionKey(), /session/],
++    ['JWT', jwt(), /JWT/],
++  ])('refuses a %s as key-form', (_n, value, message) => {
++    const r = checkAnthropicKey(value);
++    expect(r).toEqual({ rule: 'key-form', message: expect.stringMatching(message) });
++  });
++
++  it('refuses every wrong form, and no refusal holds the value or a fragment of it', () => {
++    for (const k of badKeys()) {
++      const r = checkAnthropicKey(k);
++      expect(r?.rule, JSON.stringify(k.slice(0, 12))).toBe('key-form');
++      const text = JSON.stringify(r);
++      // No 12-character window of the value appears in the refusal.
++      for (let i = 0; i + 12 <= k.length; i += 6) expect(text).not.toContain(k.slice(i, i + 12));
++    }
++  });
++
++  it('the harness placeholder is never a key, and the mask hides a real key form', () => {
++    expect(checkAnthropicKey(KEY_PLACEHOLDER)?.rule).toBe('key-form');
++    expect(mask(KEY_PLACEHOLDER)).toBe(KEY_PLACEHOLDER);
++    expect(mask(`leaked ${apiKey()} here`)).not.toContain(apiKey().slice(14, 40));
++  });
++});
++
++describe('no source opens a login path (inv-63)', () => {
++  it('no shipped file names a subscription login or credentials file', () => {
++    const dir = fileURLToPath(new URL('.', import.meta.url));
++    const files = readdirSync(dir, { recursive: true, encoding: 'utf8' }).filter(
++      (f) => f.endsWith('.ts') && !f.endsWith('.test.ts') && !f.startsWith('testing'),
++    );
++    expect(files.length).toBeGreaterThan(5);
++    for (const f of files) {
++      const text = readFileSync(join(dir, f), 'utf8');
++      expect(text, f).not.toMatch(
++        /\.credentials\.json|CLAUDE_CODE_OAUTH_TOKEN|\/oauth\/|claude\.ai\/login|setup-token/,
++      );
++    }
++  });
++});
+diff --git a/core/packages/route-anthropic/src/key-form.ts b/core/packages/route-anthropic/src/key-form.ts
+new file mode 100644
+index 0000000..33b7c82
+--- /dev/null
++++ b/core/packages/route-anthropic/src/key-form.ts
+@@ -0,0 +1,44 @@
++// The key's form (plan 3.1; model access invariant 1; inv-63). Only an Anthropic API key is ever
++// injected. A subscription or OAuth token, a refresh token, an admin key, a session cookie or any
++// other bearer is refused at load as `key-form`. The check is on shape only: no message, error or
++// log line holds the value or a fragment of it.
++import type { Refusal } from '@asf/seams';
++
++/** Prefix of every Anthropic credential; the next segment names its kind. */
++const ANTHROPIC_PREFIX = 'sk-ant-';
++
++/**
++ * An API key: `sk-ant-api<2 digits>-` and a body of base64url characters. The body length is not
++ * pinned (the provider may change it), only a floor that no placeholder reaches.
++ */
++const API_KEY_RE = /^sk-ant-api\d{2}-[A-Za-z0-9_-]{40,400}$/;
++
++/** Kinds that are never a model key, by the segment after `sk-ant-`. Fixed text, never the value. */
++const REFUSED_KINDS: ReadonlyArray<{ re: RegExp; message: string }> = [
++  { re: /^oat\d{2}-/, message: 'A subscription OAuth token is not an API key (model access invariant 1).' },
++  { re: /^ort\d{2}-/, message: 'An OAuth refresh token is not an API key (model access invariant 1).' },
++  { re: /^admin\d{2}-/, message: 'An Admin API key is not a model key: it would give the proxy the organisation.' },
++  { re: /^sid\d{2}-/, message: 'A console session credential is not an API key.' },
++];
++
++const refusal = (message: string): Refusal => ({ rule: 'key-form', message });
++
++/** Returns null for an Anthropic API key, else one `key-form` refusal with fixed text. */
++export function checkAnthropicKey(value: string): Refusal | null {
++  if (typeof value !== 'string' || value.length === 0) return refusal('The key is empty.');
++  // Whitespace or a control character would let a value smuggle a second header line.
++  if (/[\s\p{Cc}]/u.test(value)) return refusal('The key holds whitespace or a control character.');
++  if (/^bearer\b/i.test(value)) return refusal('Give the key itself, without an Authorization scheme.');
++  if (/^eyJ/.test(value)) return refusal('A JWT is a federated or OAuth token, not an API key.');
++  if (!value.startsWith(ANTHROPIC_PREFIX)) return refusal('Not an Anthropic API key (expected the API-key form).');
++  const kind = value.slice(ANTHROPIC_PREFIX.length);
++  for (const k of REFUSED_KINDS) if (k.re.test(kind)) return refusal(k.message);
++  if (!API_KEY_RE.test(value)) return refusal('Not an Anthropic API key (expected the API-key form).');
++  return null;
++}
++
++/**
++ * The value the harness holds instead of a key (plan 3.1, spike KR-2): fixed, public, and refused by
++ * `checkAnthropicKey`, so it can never be mistaken for, or loaded as, a key.
++ */
++export const KEY_PLACEHOLDER = 'asf-placeholder-the-key-is-held-at-the-proxy';
+diff --git a/core/packages/route-anthropic/src/price.test.ts b/core/packages/route-anthropic/src/price.test.ts
+new file mode 100644
+index 0000000..214a8cc
+--- /dev/null
++++ b/core/packages/route-anthropic/src/price.test.ts
+@@ -0,0 +1,167 @@
++// inv-58 (priced once; no call closes for free) and inv-61 (no model call is free; no markup).
++import { describe, expect, it } from 'vitest';
++import { fromMicros, highestRow, parsePriceTable, priceCall, tierPriced, toMicros, worstCaseMicros } from './price.js';
++import type { UsageRecord } from './proposed-contract.js';
++import { COMMIT, HAIKU, OPUS, PRICES, SONNET } from './testing/fixtures.js';
++
++const rec = (over: Partial<UsageRecord> = {}): UsageRecord => ({
++  runId: 'r',
++  stepId: 's',
++  seq: 1,
++  model: OPUS,
++  provider: null,
++  status: 200,
++  input: 1000,
++  output: 500,
++  cacheRead: 20_000,
++  cacheWrite: 2000,
++  ...over,
++});
++
++describe('parsePriceTable', () => {
++  it('accepts positive list prices for concrete model IDs', () => {
++    expect(parsePriceTable(PRICES)).toEqual({ ok: true, table: PRICES });
++  });
++
++  it.each([
++    ['a markup key in a row', { [OPUS]: { ...PRICES[OPUS], markup: 0.1 } }],
++    ['a fee key in a row', { [OPUS]: { ...PRICES[OPUS], fee: 1 } }],
++    ['a multiplier key in a row', { [OPUS]: { ...PRICES[OPUS], multiplier: 1.2 } }],
++    ['a discount key in a row', { [OPUS]: { ...PRICES[OPUS], discount: 0.1 } }],
++    ['a zero price', { [OPUS]: { ...PRICES[OPUS], cacheRead: 0 } }],
++    ['a negative price', { [OPUS]: { ...PRICES[OPUS], output: -1 } }],
++    ['a missing maxCallUsd', { [OPUS]: { input: 4, output: 20, cacheRead: 0.2, cacheWrite: 5 } }],
++    ['a price as a string', { [OPUS]: { ...PRICES[OPUS], input: '4' } }],
++    ['seven decimals', { [OPUS]: { ...PRICES[OPUS], input: 0.1234567 } }],
++    ['an alias model', { 'claude-opus-latest': PRICES[OPUS] }],
++    ['a wildcard model', { 'claude-*': PRICES[OPUS] }],
++    ['a fee pseudo-model', { fee: PRICES[OPUS] }],
++    ['no rows', {}],
++    ['not a map', [PRICES[OPUS]]],
++  ])('refuses %s', (_n, input) => {
++    const r = parsePriceTable(input);
++    expect(r.ok).toBe(false);
++  });
++
++  it('a tier with no row is unpriced', () => {
++    expect(tierPriced(PRICES, OPUS)).toBe(true);
++    expect(tierPriced(PRICES, 'claude-opus-4-8')).toBe(false);
++    expect(tierPriced(PRICES, 'constructor')).toBe(false);
++  });
++});
++
++describe('priceCall', () => {
++  it('prices every count at the model row, exactly, rounded up to the micro-dollar', () => {
++    // 1000×4 + 500×20 + 20000×0.2 + 2000×5 = 4000 + 10000 + 4000 + 10000 µ$ = $0.028
++    expect(priceCall(rec(), PRICES, 'usage', COMMIT)).toEqual({
++      micros: 28_000n,
++      priced: true,
++      row: 'own',
++      priceRef: `${COMMIT}:${OPUS}`,
++    });
++    // 3 × 0.01 µ$ = 0.03 µ$ → 1 µ$: a call with tokens is never $0.
++    const tiny = priceCall(
++      rec({ model: HAIKU, input: 0, output: 0, cacheRead: 3, cacheWrite: 0 }),
++      PRICES,
++      'usage',
++      COMMIT,
++    );
++    expect(tiny.micros).toBe(1n);
++    // 0.3-style decimals stay exact (no float drift): 10 × 0.1 µ$ = 1 µ$.
++    expect(
++      priceCall(rec({ model: HAIKU, input: 10, output: 0, cacheRead: 0, cacheWrite: 0 }), PRICES, 'usage', COMMIT)
++        .micros,
++    ).toBe(1n);
++  });
++
++  it('a call to an unpriced helper model is priced at the highest row, never lower than any row', () => {
++    const p = priceCall(rec({ model: 'claude-helper-1' }), PRICES, 'usage', COMMIT);
++    expect(p).toMatchObject({ priced: true, row: 'highest', priceRef: `${COMMIT}:highest` });
++    for (const m of [OPUS, SONNET, HAIKU]) {
++      expect(p.micros).toBeGreaterThanOrEqual(priceCall(rec({ model: m }), PRICES, 'usage', COMMIT).micros);
++    }
++    expect(priceCall(rec({ model: null }), PRICES, 'usage', COMMIT).row).toBe('highest');
++  });
++
++  it.each([
++    ['a stream cut before its last usage event', { input: null, output: null, cacheRead: null, cacheWrite: null }],
++    ['a 2xx with a missing count', { output: null }],
++    [
++      'a 2xx with no model and no counts',
++      { model: null, input: null, output: null, cacheRead: null, cacheWrite: null },
++    ],
++  ])('%s is stored unpriced at the highest maxCallUsd', (_n, over) => {
++    expect(priceCall(rec(over), PRICES, 'usage', COMMIT)).toMatchObject({
++      micros: 6_560_000n,
++      priced: false,
++      row: 'max-call',
++    });
++  });
++
++  it('a non-2xx with no usage is $0 and still a call; a non-2xx with usage is priced', () => {
++    const none = { input: null, output: null, cacheRead: null, cacheWrite: null };
++    expect(priceCall(rec({ status: 429, ...none }), PRICES, 'usage', COMMIT)).toMatchObject({
++      micros: 0n,
++      priced: false,
++    });
++    expect(priceCall(rec({ status: 500 }), PRICES, 'usage', COMMIT)).toMatchObject({ micros: 28_000n, priced: true });
++  });
++
++  it('a forwarded call with no answer (status 0) is charged like a cut stream', () => {
++    const none = { input: null, output: null, cacheRead: null, cacheWrite: null };
++    expect(priceCall(rec({ status: 0, model: null, ...none }), PRICES, 'usage', COMMIT)).toMatchObject({
++      micros: 6_560_000n,
++      priced: false,
++    });
++  });
++
++  it('count mode holds no dollars on the call row', () => {
++    expect(priceCall(rec(), PRICES, 'count', COMMIT)).toMatchObject({ micros: 0n, priced: false, row: 'none' });
++  });
++
++  it('a later price change moves no stored dollar: the price is a value, computed once', () => {
++    const stored = priceCall(rec(), PRICES, 'usage', COMMIT);
++    const raised = { ...PRICES, [OPUS]: { ...PRICES[OPUS], input: 40 } } as typeof PRICES;
++    const again = priceCall(rec(), raised, 'usage', 'b'.repeat(40));
++    expect(stored.micros).toBe(28_000n);
++    expect(again.micros).not.toBe(stored.micros);
++  });
++
++  it('property: no call with tokens is $0, and the micros sum is exact for 2,000 random calls', () => {
++    let x = 42;
++    const rnd = (n: number) => {
++      x = (x * 1103515245 + 12345) % 2147483648;
++      return x % n;
++    };
++    const models = [OPUS, SONNET, HAIKU, 'claude-helper-9'];
++    let sum = 0n;
++    let pico = 0n;
++    for (let i = 0; i < 2000; i++) {
++      const r = rec({
++        model: models[rnd(4)] ?? OPUS,
++        input: rnd(5000),
++        output: rnd(3000),
++        cacheRead: rnd(100_000),
++        cacheWrite: rnd(9000),
++      });
++      const p = priceCall(r, PRICES, 'usage', COMMIT);
++      const tokens = (r.input ?? 0) + (r.output ?? 0) + (r.cacheRead ?? 0) + (r.cacheWrite ?? 0);
++      if (tokens > 0) expect(p.micros).toBeGreaterThan(0n);
++      const row = PRICES[r.model ?? ''] ?? highestRow(PRICES);
++      const exact =
++        BigInt(r.input ?? 0) * toMicros(row.input) +
++        BigInt(r.output ?? 0) * toMicros(row.output) +
++        BigInt(r.cacheRead ?? 0) * toMicros(row.cacheRead) +
++        BigInt(r.cacheWrite ?? 0) * toMicros(row.cacheWrite);
++      expect(p.micros * 1_000_000n - exact).toBeGreaterThanOrEqual(0n);
++      expect(p.micros * 1_000_000n - exact).toBeLessThan(1_000_000n);
++      sum += p.micros;
++      pico += exact;
++    }
++    expect(sum * 1_000_000n).toBeGreaterThanOrEqual(pico);
++  });
++
++  it('the count-mode worst case is the call cap × the largest maxCallUsd', () => {
++    expect(fromMicros(worstCaseMicros(80, PRICES))).toBeCloseTo(524.8, 6);
++  });
++});
+diff --git a/core/packages/route-anthropic/src/price.ts b/core/packages/route-anthropic/src/price.ts
+new file mode 100644
+index 0000000..4b3cc07
+--- /dev/null
++++ b/core/packages/route-anthropic/src/price.ts
+@@ -0,0 +1,138 @@
++// The price table and the price of one call (plan 3.2, §5 `PriceRow`; cost invariants 1 and 3;
++// inv-58, inv-61). Prices are the provider's list or contract price per million tokens and nothing
++// else: the schema is strict, so no fee, markup, multiplier or discount key can exist (decision 42).
++// Dollars are computed in integers (picodollars, then micro-dollars rounded up), so a call with
++// tokens is never $0 and a sum never drifts by floating point.
++import { z } from 'zod';
++import type { MeterMode, PriceRow, UsageRecord } from './proposed-contract.js';
++
++/** At most six decimal places: the price × tokens product is exact in picodollars. */
++const SCALE = 1_000_000;
++
++function hasAtMostSixDecimals(n: number): boolean {
++  return Math.abs(Math.round(n * SCALE) - n * SCALE) < 1e-6;
++}
++
++const usd = z
++  .number()
++  .finite()
++  .positive()
++  .max(1_000_000)
++  .refine(hasAtMostSixDecimals, { message: 'at most six decimal places' });
++
++/** One row: USD per million tokens for each of the four counts, and the dearest single call (call 7). */
++export const PriceRowSchema = z.strictObject({
++  input: usd,
++  output: usd,
++  cacheRead: usd,
++  cacheWrite: usd,
++  maxCallUsd: usd,
++});
++
++/** A concrete Anthropic model ID: no `-latest` alias, no wildcard. */
++export const ANTHROPIC_MODEL_ID_RE = /^claude-[a-z0-9]+(?:-[a-z0-9]+)*$/;
++
++export function isConcreteAnthropicModel(id: string): boolean {
++  return ANTHROPIC_MODEL_ID_RE.test(id) && !/-latest$/.test(id);
++}
++
++/** The `prices` map: concrete model ID → row; at least one row. */
++export const AnthropicPriceTableSchema = z
++  .record(z.string().refine(isConcreteAnthropicModel, { message: 'a concrete Anthropic model ID' }), PriceRowSchema)
++  .refine((t) => Object.keys(t).length > 0, { message: 'at least one price row' });
++
++export type PriceTable = Record<string, PriceRow>;
++
++export type PriceTableParse = { ok: true; table: PriceTable } | { ok: false; problems: string[] };
++
++/** Parses `models.prices` as written in `.factory/models.yaml` (already YAML-decoded). */
++export function parsePriceTable(input: unknown): PriceTableParse {
++  const r = AnthropicPriceTableSchema.safeParse(input);
++  if (r.success) return { ok: true, table: r.data };
++  return { ok: false, problems: r.error.issues.map((i) => `prices.${i.path.join('.')}: ${i.message}`) };
++}
++
++/** True when the tier's model has its own row: a tier with no row starts no run (inv-61). */
++export function tierPriced(table: PriceTable, modelId: string): boolean {
++  return Object.hasOwn(table, modelId);
++}
++
++/**
++ * The row an unpriced model (a harness's helper model) is charged at: the table's highest row. Ours:
++ * "highest" is taken per component (the largest of each price across rows), so the row is never below
++ * any listed row on any count.
++ */
++export function highestRow(table: PriceTable): PriceRow {
++  const rows = Object.values(table);
++  const first = rows[0];
++  if (!first) throw new Error('price table has no rows');
++  return rows.reduce((a, r) => ({
++    input: Math.max(a.input, r.input),
++    output: Math.max(a.output, r.output),
++    cacheRead: Math.max(a.cacheRead, r.cacheRead),
++    cacheWrite: Math.max(a.cacheWrite, r.cacheWrite),
++    maxCallUsd: Math.max(a.maxCallUsd, r.maxCallUsd),
++  }));
++}
++
++/** Integer micro-dollars of a dollar figure (prices hold at most six decimals, so this is exact). */
++export function toMicros(dollars: number): bigint {
++  return BigInt(Math.round(dollars * SCALE));
++}
++
++/** Dollars of integer micro-dollars, for display and the `numeric(12,6)` column. */
++export function fromMicros(micros: bigint): number {
++  return Number(micros) / SCALE;
++}
++
++export interface CallPrice {
++  /** Micro-dollars stored on the call row; summed into the run and the month. */
++  micros: bigint;
++  /** False when no count was read: count mode, a cut stream, a 2xx with no `usage`, a non-2xx. */
++  priced: boolean;
++  /** The row used: the model's own, `highest` for an unpriced model, `max-call` for a call with no count, `none` at $0. */
++  row: 'own' | 'highest' | 'max-call' | 'none';
++  /** `price_ref` (plan §5): the applied model-map commit and the model whose row priced it. */
++  priceRef: string;
++}
++
++const isOk = (status: number) => status >= 200 && status < 300;
++
++/**
++ * Prices one usage record, once, with the price row in force when it is logged (`commit` names the
++ * applied model map). Rules (plan 3.2):
++ *   - count mode: $0, unpriced (call rows hold no dollars; the call cap is the stop).
++ *   - usage mode, every count present: tokens × row, rounded up to the micro-dollar. The model's own
++ *     row, else the highest row. Never $0 for a call with tokens.
++ *   - usage mode, 2xx (or no answer at all: status 0) with a missing count (cut stream, no `usage`,
++ *     a body that did not parse, a transport failure after forwarding):
++ *     unpriced at the highest `maxCallUsd`.
++ *   - usage mode, non-2xx with no count: $0, unpriced; it still counts as a call.
++ */
++export function priceCall(r: UsageRecord, table: PriceTable, mode: MeterMode, commit: string): CallPrice {
++  const ref = (model: string | null) => `${commit}:${model ?? '-'}`;
++  if (mode === 'count') return { micros: 0n, priced: false, row: 'none', priceRef: ref(null) };
++  const counts = [r.input, r.output, r.cacheRead, r.cacheWrite];
++  const complete = counts.every((c) => typeof c === 'number' && Number.isSafeInteger(c) && c >= 0);
++  if (!complete) {
++    // Status 0: the call was forwarded and no answer arrived (a transport failure). Whether it was
++    // billed is unknown, so it is charged like a cut stream; only a real non-2xx answer is $0.
++    if (r.status !== 0 && !isOk(r.status)) return { micros: 0n, priced: false, row: 'none', priceRef: ref(null) };
++    return { micros: toMicros(highestRow(table).maxCallUsd), priced: false, row: 'max-call', priceRef: ref(null) };
++  }
++  const own = r.model !== null && Object.hasOwn(table, r.model) ? table[r.model] : undefined;
++  const row = own ?? highestRow(table);
++  const pico =
++    BigInt(r.input as number) * toMicros(row.input) +
++    BigInt(r.output as number) * toMicros(row.output) +
++    BigInt(r.cacheRead as number) * toMicros(row.cacheRead) +
++    BigInt(r.cacheWrite as number) * toMicros(row.cacheWrite);
++  // price is USD per 1e6 tokens, so tokens × micro-dollar price is picodollars; round up to micro-dollars.
++  const micros = (pico + BigInt(SCALE) - 1n) / BigInt(SCALE);
++  return { micros, priced: true, row: own ? 'own' : 'highest', priceRef: ref(own ? r.model : 'highest') };
++}
++
++/** Count mode's printed worst case (plan 3.2): the call cap × the largest `maxCallUsd`. */
++export function worstCaseMicros(callCap: number, table: PriceTable): bigint {
++  return BigInt(callCap) * toMicros(highestRow(table).maxCallUsd);
++}
+diff --git a/core/packages/route-anthropic/src/proposed-contract.ts b/core/packages/route-anthropic/src/proposed-contract.ts
+new file mode 100644
+index 0000000..14f2f0b
+--- /dev/null
++++ b/core/packages/route-anthropic/src/proposed-contract.ts
+@@ -0,0 +1,146 @@
++// Proposed contract (plan v0.7 §5), defined here until V7-0 lands it in `@asf/seams` and `@asf/api`.
++// Nothing in this file is new design: each type is the plan's §5 shape, with the additions marked
++// *(proposed)*. The exact diff is in core/.build/requests/ahead-v07-anthropic.md. When V7-0 applies
++// it, this file becomes a re-export of `@asf/seams` and the package code is unchanged.
++import type { ModelRoute, Refusal } from '@asf/seams';
++
++/** `@asf/api` states.ts: the key routes (V7-11 removes `seat`). */
++export type KeyRouteName = 'anthropic-api' | 'openrouter';
++
++/** `@asf/api` states.ts `METER_MODES`. Count mode reads no body; usage mode reads `usage` (after spike T-1). */
++export const METER_MODES = ['count', 'usage'] as const;
++export type MeterMode = (typeof METER_MODES)[number];
++
++/**
++ * `@asf/api` states.ts `MODEL_REFUSALS`. Plan: run-cap, call-cap, open-calls, drift, key-form.
++ * *(proposed)* `price-modifier`: a request asking for a billed premium the price row does not hold
++ * (`speed` other than standard, a pinned `inference_geo`). Decision 42 keeps every multiplier out of
++ * `prices`, so such a call could not be priced honestly; it is refused instead of under-counted.
++ */
++export const MODEL_REFUSALS = ['run-cap', 'call-cap', 'open-calls', 'drift', 'key-form', 'price-modifier'] as const;
++export type ModelRefusal = (typeof MODEL_REFUSALS)[number];
++
++/** `@asf/api` states.ts `START_CLASSES` (plan 3.3). Derived by the service, never by a run. */
++export const START_CLASSES = ['person-accepted', 'alert', 'background'] as const;
++export type StartClass = (typeof START_CLASSES)[number];
++
++/** At most four model calls of one run are open at once (cost: Envoy's connection limit). */
++export const MAX_OPEN_CALLS = 4;
++
++/**
++ * The proxy's model rule (seams §5). The key is bound to one host, `POST`, and exact paths: never a
++ * prefix, so `/v1/messages/batches` (no `usage`, bills later) never carries the key.
++ */
++export interface ModelRule {
++  host: string;
++  methods: ['POST'];
++  /** Exact match on the path before `?`; the query is ignored. Never a prefix. Each is an admitted call. */
++  paths: string[];
++  /**
++   * *(proposed)* Exact paths that carry the key but are never admitted as a call (token counting, only
++   * if spike KR-2 shows the harness needs it). Empty by default.
++   */
++  unmeteredPaths: string[];
++  header: 'x-api-key' | 'authorization';
++  valuePrefix: '' | 'Bearer ';
++  /** Name of the SDS secret the proxy reads at step start; never the value. */
++  secretRef: string;
++  /** Inbound headers removed from every request (lower case), credential headers first. */
++  strip: string[];
++  /** The tier's concrete model ID(s): the answer check compares against the request's model. */
++  models: string[];
++  mode: MeterMode;
++  maxOpenCalls: typeof MAX_OPEN_CALLS;
++}
++
++/** One record per model call (seams §5). `runId` null: triage. `model` null: count mode. */
++export interface UsageRecord {
++  runId: string | null;
++  stepId: string;
++  seq: number;
++  model: string | null;
++  provider: string | null;
++  status: number;
++  input: number | null;
++  output: number | null;
++  cacheRead: number | null;
++  cacheWrite: number | null;
++}
++
++/** The service's meter as the proxy sees it (seams §5). */
++export interface Meter {
++  admit(stepId: string): Promise<{ ok: true; seq: number } | { ok: false; reason: ModelRefusal }>;
++  /** Never throws; `(stepId, seq)` twice counts once. */
++  record(r: UsageRecord): Promise<void>;
++  /** Step end: prices calls admitted and never recorded. */
++  close(stepId: string): Promise<void>;
++}
++
++/** What a usage reader makes of one response body (route-specific format). *(proposed)* */
++export interface UsageReading {
++  /** The answering model; a fallback answer names the model that served it (never equal to a pin). */
++  model: string | null;
++  input: number | null;
++  output: number | null;
++  cacheRead: number | null;
++  cacheWrite: number | null;
++  /** True only when the body ended with its final usage (a non-stream JSON body, or `message_stop`). */
++  complete: boolean;
++}
++
++/** Incremental reader, fed the response body as it streams through the proxy. *(proposed)* */
++export interface UsageReader {
++  push(chunk: string | Uint8Array): void;
++  /** Called once, at body end or when either side cut the stream. */
++  finish(): UsageReading;
++}
++
++/** Result of the usage-mode request check: the asked model, or a refusal. *(proposed)* */
++export type RequestCheck = { ok: true; model: string } | { ok: false; reason: ModelRefusal; detail: string };
++
++/**
++ * A key route (seams §5's `ModelRoute`, v0.7 shape). It also satisfies today's `ModelRoute` (name,
++ * `countsSpend`, `prepare({ runId })`) so v0.1's `modelRouteContract` runs on it unchanged; V7-11
++ * removes `countsSpend`.
++ */
++export interface KeyModelRoute extends ModelRoute {
++  readonly name: KeyRouteName;
++  readonly countsSpend: true;
++  /** Shape only; never logs or echoes the value. */
++  checkKey(value: string): Refusal | null;
++  prepare(run: { runId: string; modelId?: string }): Promise<{ env: Record<string, string>; model: ModelRule }>;
++  /** False when the answer names another model than the one asked (drift: the call ends). */
++  checkAnswer(asked: string, r: UsageRecord): boolean;
++  /** *(proposed)* Usage mode: the proxy reads the request body and refuses what cannot be priced or pinned. */
++  checkRequest(body: unknown): RequestCheck;
++  /** *(proposed)* A fresh reader for one response, so `packages/proxy` needs no provider format. */
++  usageReader(contentType: string | undefined): UsageReader;
++  /** *(proposed)* What an answer means for the run (plan 3.1 "Errors, never retried elsewhere"). */
++  classifyAnswer(status: number, body: unknown): AnswerClass;
++}
++
++/**
++ * `ok`: 2xx. `budget`: the provider's spend limit or billing refused the call; the run queues with
++ * reason `budget`. `auth`: the key was refused (401); the run queues. `queue`: 403/404, never retried
++ * elsewhere; the run queues. `retryable`: rate limit or overload; the harness may retry the same call.
++ * `refused`: any other 4xx (the request itself is wrong).
++ */
++export type AnswerClass = 'ok' | 'budget' | 'auth' | 'queue' | 'retryable' | 'refused';
++
++/** `@asf/api` config.ts `PriceRow` (USD per million tokens, each > 0; `maxCallUsd` call 7). Strict. */
++export interface PriceRow {
++  input: number;
++  output: number;
++  cacheRead: number;
++  cacheWrite: number;
++  maxCallUsd: number;
++}
++
++/** `DeployConfig.modelAccount` (plan 3.4): what a person read in the provider console. */
++export interface ModelAccount {
++  spendLimitUsd: number;
++  tierUsd: number;
++  /** `YYYY-MM-DD`. */
++  checkedOn: string;
++  dedicated: boolean;
++}
+diff --git a/core/packages/route-anthropic/src/rules.test.ts b/core/packages/route-anthropic/src/rules.test.ts
+new file mode 100644
+index 0000000..aed79ad
+--- /dev/null
++++ b/core/packages/route-anthropic/src/rules.test.ts
+@@ -0,0 +1,114 @@
++// inv-59 (the exact path), inv-62 (the key only at the bound rule), inv-65 (no fallback).
++import { describe, expect, it } from 'vitest';
++import { anthropicRule, decide, keptBetas, pathOf } from './rules.js';
++
++const rule = anthropicRule({
++  host: 'api.anthropic.com',
++  secretRef: 'model-key',
++  models: ['claude-opus-5-5'],
++  mode: 'usage',
++});
++const CANARY = 'canary-key-value';
++const req = (over: Partial<Parameters<typeof decide>[1]> = {}) => ({
++  method: 'POST',
++  host: 'api.anthropic.com',
++  target: '/v1/messages',
++  headers: { 'content-type': 'application/json', 'anthropic-version': '2023-06-01' },
++  ...over,
++});
++
++describe('decide: the key goes only on the bound host, method and exact path', () => {
++  it('injects the key on POST /v1/messages, with or without a query', () => {
++    for (const target of ['/v1/messages', '/v1/messages?beta=true']) {
++      const d = decide(rule, req({ target }), CANARY);
++      expect(d).toMatchObject({ ok: true, metered: true });
++      if (d.ok) expect(d.headers['x-api-key']).toBe(CANARY);
++    }
++  });
++
++  it.each([
++    '/v1/messages/batches',
++    '/v1/messages/batches/msgbatch_1/results',
++    '/v1/messages/count_tokens',
++    '/v1/messages/',
++    '/v1//messages',
++    '/V1/messages',
++    '/v1/Messages',
++    '/v1/messages/../messages/batches',
++    '/v1/messages%2Fbatches',
++    '/v1/%6Dessages',
++    '/v1/messages;batches',
++    '/v1/models',
++    '/v1/files',
++    '//api.anthropic.com/v1/messages',
++    'http://api.anthropic.com/v1/messages/batches',
++    '',
++  ])('refuses %j with 403 and no key', (target) => {
++    expect(decide(rule, req({ target }), CANARY)).toEqual({ ok: false, status: 403, why: 'path' });
++  });
++
++  it.each(['GET', 'PUT', 'DELETE', 'OPTIONS', 'post', 'CONNECT'])('refuses method %s', (method) => {
++    expect(decide(rule, req({ method }), CANARY)).toMatchObject({ ok: false, why: 'method' });
++  });
++
++  it.each(['api.anthropic.com.evil.test', 'evil.test', 'API.anthropic.com:8443', 'anthropic.com', ''])(
++    'refuses host %j',
++    (host) => {
++      expect(decide(rule, req({ host }), CANARY)).toMatchObject({ ok: false, why: 'host' });
++    },
++  );
++
++  it('accepts the default HTTPS port and any letter case in the host', () => {
++    expect(decide(rule, req({ host: 'API.Anthropic.com:443' }), CANARY).ok).toBe(true);
++  });
++
++  it('token counting carries the key only when configured, and is never metered', () => {
++    const r2 = anthropicRule({
++      host: 'api.anthropic.com',
++      secretRef: 'k',
++      models: ['m'],
++      mode: 'count',
++      countTokens: true,
++    });
++    expect(decide(r2, req({ target: '/v1/messages/count_tokens' }), CANARY)).toMatchObject({
++      ok: true,
++      metered: false,
++    });
++    expect(decide(r2, req({ target: '/v1/messages/batches' }), CANARY).ok).toBe(false);
++  });
++
++  it('strips every inbound credential header, whatever its case, and the sandbox value never arrives', () => {
++    const d = decide(
++      rule,
++      req({
++        headers: {
++          'X-Api-Key': 'sandbox-own-key',
++          Authorization: 'Bearer sandbox-token',
++          'Proxy-Authorization': 'Basic x',
++          Cookie: 'session=1',
++          'anthropic-version': '2023-06-01',
++        },
++      }),
++      CANARY,
++    );
++    expect(d.ok).toBe(true);
++    if (!d.ok) return;
++    expect(d.headers).toEqual({ 'anthropic-version': '2023-06-01', 'x-api-key': CANARY });
++    expect(JSON.stringify(d.headers)).not.toMatch(/sandbox/);
++  });
++
++  it('removes the fallback, fallback-credit and fast-mode betas and keeps the rest', () => {
++    expect(keptBetas('server-side-fallback-2026-07-01')).toBeNull();
++    expect(keptBetas('context-management-2025-06-27, server-side-fallback-2026-06-01,fast-mode-2026-02-01')).toBe(
++      'context-management-2025-06-27',
++    );
++    expect(keptBetas(['fallback-credit-2026-07-01', 'compact-2026-01-12'])).toBe('compact-2026-01-12');
++    const d = decide(rule, req({ headers: { 'anthropic-beta': 'Server-Side-Fallback-2026-07-01' } }), CANARY);
++    expect(d.ok && 'anthropic-beta' in d.headers).toBe(false);
++  });
++
++  it('pathOf drops the query and fragment only', () => {
++    expect(pathOf('/v1/messages?x=/batches')).toBe('/v1/messages');
++    expect(pathOf('/v1/messages#frag')).toBe('/v1/messages');
++  });
++});
+diff --git a/core/packages/route-anthropic/src/rules.ts b/core/packages/route-anthropic/src/rules.ts
+new file mode 100644
+index 0000000..9976c97
+--- /dev/null
++++ b/core/packages/route-anthropic/src/rules.ts
+@@ -0,0 +1,115 @@
++// The model rule and its one decision: does this request get the key (plan 3.1; inv-59, inv-62).
++// Pure: the proxy (V7-4, `packages/proxy`) renders the rule into Envoy and runs the same decision in
++// `NodeProxy`. The key goes only on the bound host, `POST`, and an exact path. Every inbound
++// credential header is removed first, so a header the sandbox sends never arrives.
++import { MAX_OPEN_CALLS, type MeterMode, type ModelRule } from './proposed-contract.js';
++
++/** The Anthropic API host. */
++export const ANTHROPIC_HOST = 'api.anthropic.com';
++/** The one metered path. Not a prefix: the batch path under it answers with no `usage` and bills later. */
++export const MESSAGES_PATH = '/v1/messages';
++/** Token counting: free, returns no `usage`. Carried only when spike KR-2 shows the harness needs it. */
++export const COUNT_TOKENS_PATH = '/v1/messages/count_tokens';
++
++/** Inbound credential headers removed from every request to the model host (lower case). */
++export const STRIP_HEADERS = ['x-api-key', 'authorization', 'proxy-authorization', 'cookie'] as const;
++
++/**
++ * `anthropic-beta` values removed from every request, in both meter modes (no body is read for this):
++ * server-side fallback (security 6: no fallback; its answers come from, and bill at, another model)
++ * and fast mode (a premium the price row does not hold; decision 42 keeps multipliers out of `prices`).
++ * Without its beta value a request that names `fallbacks` is refused by the API itself.
++ */
++export const STRIPPED_BETAS: readonly RegExp[] = [/^server-side-fallback-/i, /^fallback-credit-/i, /^fast-mode-/i];
++
++export interface RuleInput {
++  host: string;
++  secretRef: string;
++  models: string[];
++  mode: MeterMode;
++  countTokens?: boolean;
++}
++
++export function anthropicRule(i: RuleInput): ModelRule {
++  return {
++    host: i.host.toLowerCase(),
++    methods: ['POST'],
++    paths: [MESSAGES_PATH],
++    unmeteredPaths: i.countTokens ? [COUNT_TOKENS_PATH] : [],
++    header: 'x-api-key',
++    valuePrefix: '',
++    secretRef: i.secretRef,
++    strip: [...STRIP_HEADERS],
++    models: [...i.models],
++    mode: i.mode,
++    maxOpenCalls: MAX_OPEN_CALLS,
++  };
++}
++
++export interface OutboundRequest {
++  method: string;
++  /** The authority as the client sent it (`host` or `host:port`). */
++  host: string;
++  /** Raw request target: path and optional query, exactly as received (no decoding, no normalising). */
++  target: string;
++  headers: Record<string, string | string[] | undefined>;
++}
++
++export type RuleDecision =
++  | {
++      ok: true;
++      /** True for a metered path: the proxy must `admit` before forwarding and `record` after. */
++      metered: boolean;
++      /** Headers to forward: inbound minus `strip`, plus the injected credential. */
++      headers: Record<string, string | string[]>;
++    }
++  | { ok: false; status: 403; why: 'method' | 'path' | 'host' };
++
++/** Host comparison: lower case; the default HTTPS port is the same authority. */
++function sameHost(ruleHost: string, authority: string): boolean {
++  const a = authority.toLowerCase();
++  return a === ruleHost || a === `${ruleHost}:443`;
++}
++
++/** The path part of a raw request target; the query and any fragment are ignored. */
++export function pathOf(target: string): string {
++  const q = target.search(/[?#]/);
++  return q === -1 ? target : target.slice(0, q);
++}
++
++/**
++ * Decides one request to the model host. The path must equal a bound path byte for byte: `/v1/messages/`,
++ * `/v1//messages`, `/V1/messages`, `/v1/messages/../messages/batches`, a percent-encoded variant and
++ * every path under it are refused (403) and get no key.
++ */
++export function decide(rule: ModelRule, req: OutboundRequest, secret: string): RuleDecision {
++  if (!sameHost(rule.host, req.host)) return { ok: false, status: 403, why: 'host' };
++  if (!(rule.methods as string[]).includes(req.method)) return { ok: false, status: 403, why: 'method' };
++  const path = pathOf(req.target);
++  const metered = rule.paths.includes(path);
++  if (!metered && !rule.unmeteredPaths.includes(path)) return { ok: false, status: 403, why: 'path' };
++  const strip = new Set(rule.strip.map((h) => h.toLowerCase()));
++  strip.add(rule.header);
++  const headers: Record<string, string | string[]> = {};
++  for (const [k, v] of Object.entries(req.headers)) {
++    const name = k.toLowerCase();
++    if (v === undefined || strip.has(name)) continue;
++    if (name === 'anthropic-beta') {
++      const kept = keptBetas(v);
++      if (kept) headers[name] = kept;
++      continue;
++    }
++    headers[name] = v;
++  }
++  headers[rule.header] = `${rule.valuePrefix}${secret}`;
++  return { ok: true, metered, headers };
++}
++
++/** The `anthropic-beta` header without the stripped values; null when nothing is left. */
++export function keptBetas(v: string | string[]): string | null {
++  const values = (Array.isArray(v) ? v : [v])
++    .flatMap((x) => x.split(','))
++    .map((x) => x.trim())
++    .filter((x) => x.length > 0 && !STRIPPED_BETAS.some((re) => re.test(x)));
++  return values.length > 0 ? values.join(',') : null;
++}
+diff --git a/core/packages/route-anthropic/src/testing/fake-anthropic-server.ts b/core/packages/route-anthropic/src/testing/fake-anthropic-server.ts
+new file mode 100644
+index 0000000..175ddbd
+--- /dev/null
++++ b/core/packages/route-anthropic/src/testing/fake-anthropic-server.ts
+@@ -0,0 +1,253 @@
++// An HTTP fake of the Anthropic Messages API, from its public docs (Messages, Streaming Messages,
++// Errors, Message Batches, Token Counting). Loopback only; no real key, no network. It records every
++// request (method, raw target, headers, body), answers JSON or SSE by the request's `stream` flag, and
++// can be scripted to cut a stream, drop `usage`, name another model, report a fallback, send an
++// `error` event mid-stream, answer any error status, or hold answers until released.
++import { once } from 'node:events';
++import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
++import type { AddressInfo } from 'node:net';
++
++export interface RecordedRequest {
++  method: string;
++  /** Raw request target, exactly as received. */
++  target: string;
++  /** Lower-case names. */
++  headers: Record<string, string | string[] | undefined>;
++  body: string;
++}
++
++export interface WireUsage {
++  input_tokens: number;
++  output_tokens: number;
++  cache_read_input_tokens: number;
++  cache_creation_input_tokens: number;
++}
++
++export type FakeBehaviour =
++  | { kind: 'ok'; model?: string; usage?: Partial<WireUsage> }
++  /** 2xx with no `usage` at all (JSON) or no usage on any event (SSE). */
++  | { kind: 'missing-usage' }
++  /** SSE: the server destroys the socket after `message_start` (or after the first content delta). */
++  | { kind: 'cut'; after: 'message_start' | 'content' }
++  /** SSE: sends `message_start`, then sends nothing more until the connection closes. */
++  | { kind: 'stall' }
++  /** SSE: an `error` event (overloaded) after `message_start`, then the stream ends. */
++  | { kind: 'stream-error' }
++  /** Answers with another model than the one asked. */
++  | { kind: 'other-model'; model: string }
++  /** Server-side fallback served the turn: a `fallback_message` iteration naming `model`. */
++  | { kind: 'fallback'; model: string }
++  | { kind: 'error'; status: number; type: string; message: string; errorCode?: string };
++
++export const DEFAULT_USAGE: WireUsage = {
++  input_tokens: 1200,
++  output_tokens: 300,
++  cache_read_input_tokens: 5000,
++  cache_creation_input_tokens: 800,
++};
++
++const json = (res: ServerResponse, status: number, body: unknown) => {
++  res.writeHead(status, { 'content-type': 'application/json', 'request-id': 'req_fake' });
++  res.end(JSON.stringify(body));
++};
++
++const apiError = (res: ServerResponse, status: number, type: string, message: string, errorCode?: string) =>
++  json(res, status, {
++    type: 'error',
++    error: { type, message, ...(errorCode ? { details: { error_code: errorCode } } : {}) },
++    request_id: 'req_fake',
++  });
++
++function sse(res: ServerResponse, type: string, data: unknown, then?: () => void): void {
++  res.write(`event: ${type}\ndata: ${JSON.stringify(data)}\n\n`, then);
++}
++
++/** Destroys the socket once what was written has been flushed, so the client sees a cut, not a reset. */
++function cutAfter(res: ServerResponse): () => void {
++  return () => setTimeout(() => res.socket?.destroy(), 20);
++}
++
++export class FakeAnthropicServer {
++  readonly requests: RecordedRequest[] = [];
++  private script: FakeBehaviour[] = [];
++  private fallback: FakeBehaviour = { kind: 'ok' };
++  private held: Array<() => void> = [];
++  private holding = false;
++  private seq = 0;
++
++  private constructor(
++    private readonly server: Server,
++    readonly validKey: string,
++  ) {}
++
++  /** Starts on 127.0.0.1, a free port. `validKey` is the only `x-api-key` answered with 200. */
++  static async start(validKey: string): Promise<FakeAnthropicServer> {
++    let fake: FakeAnthropicServer | undefined;
++    const server = createServer((req, res) => {
++      void fake?.handle(req, res);
++    });
++    fake = new FakeAnthropicServer(server, validKey);
++    server.listen(0, '127.0.0.1');
++    await once(server, 'listening');
++    return fake;
++  }
++
++  get url(): string {
++    const a = this.server.address() as AddressInfo;
++    return `http://127.0.0.1:${a.port}`;
++  }
++
++  /** The next answers, in order; after them, `setDefault`'s (initially `ok`). */
++  push(...b: FakeBehaviour[]): void {
++    this.script.push(...b);
++  }
++
++  setDefault(b: FakeBehaviour): void {
++    this.fallback = b;
++  }
++
++  /** Holds every `/v1/messages` answer until `release()`; requests are still recorded on arrival. */
++  hold(): void {
++    this.holding = true;
++  }
++
++  release(): void {
++    this.holding = false;
++    for (const go of this.held.splice(0)) go();
++  }
++
++  /** `/v1/messages` requests recorded so far. */
++  messageCalls(): RecordedRequest[] {
++    return this.requests.filter((r) => r.target.split('?')[0] === '/v1/messages');
++  }
++
++  async close(): Promise<void> {
++    this.release();
++    this.server.closeAllConnections();
++    await new Promise<void>((r) => this.server.close(() => r()));
++  }
++
++  private async handle(req: IncomingMessage, res: ServerResponse): Promise<void> {
++    const chunks: Buffer[] = [];
++    for await (const c of req) chunks.push(c as Buffer);
++    const body = Buffer.concat(chunks).toString('utf8');
++    const target = req.url ?? '';
++    this.requests.push({ method: req.method ?? '', target, headers: { ...req.headers }, body });
++
++    const path = target.split('?')[0];
++    if (req.headers['x-api-key'] !== this.validKey) {
++      return apiError(res, 401, 'authentication_error', 'invalid x-api-key');
++    }
++    if (typeof req.headers['anthropic-version'] !== 'string') {
++      return apiError(res, 400, 'invalid_request_error', 'anthropic-version: header is required');
++    }
++    if (req.method === 'POST' && path === '/v1/messages/batches') {
++      // The danger the exact path guards against: accepted, no usage now, billed later.
++      return json(res, 200, { id: 'msgbatch_fake', type: 'message_batch', processing_status: 'in_progress' });
++    }
++    if (req.method === 'POST' && path === '/v1/messages/count_tokens') {
++      return json(res, 200, { input_tokens: 42 });
++    }
++    if (req.method !== 'POST' || path !== '/v1/messages') {
++      return apiError(res, 404, 'not_found_error', 'Not found');
++    }
++    let parsed: { model?: unknown; stream?: unknown };
++    try {
++      parsed = JSON.parse(body) as typeof parsed;
++    } catch {
++      return apiError(res, 400, 'invalid_request_error', 'body: invalid JSON');
++    }
++    if (typeof parsed.model !== 'string') return apiError(res, 400, 'invalid_request_error', 'model: required');
++    if (this.holding) await new Promise<void>((r) => this.held.push(r));
++    const b = this.script.shift() ?? this.fallback;
++    this.answer(res, b, parsed.model, parsed.stream === true);
++  }
++
++  private answer(res: ServerResponse, b: FakeBehaviour, asked: string, stream: boolean): void {
++    if (b.kind === 'error') {
++      apiError(res, b.status, b.type, b.message, b.errorCode);
++      return;
++    }
++    const id = `msg_fake_${++this.seq}`;
++    const model =
++      b.kind === 'other-model' || b.kind === 'fallback' ? b.model : b.kind === 'ok' && b.model ? b.model : asked;
++    const usage: WireUsage = { ...DEFAULT_USAGE, ...(b.kind === 'ok' ? b.usage : {}) };
++    const iterations =
++      b.kind === 'fallback'
++        ? [
++            { type: 'message', model: asked, input_tokens: 10, output_tokens: 0 },
++            { type: 'fallback_message', model: b.model, ...usage },
++          ]
++        : undefined;
++    const content = [{ type: 'text', text: 'Hello from the fake.' }];
++
++    if (!stream) {
++      const msg: Record<string, unknown> = {
++        id,
++        type: 'message',
++        role: 'assistant',
++        model,
++        content,
++        stop_reason: 'end_turn',
++        stop_sequence: null,
++      };
++      if (b.kind !== 'missing-usage') msg.usage = iterations ? { ...usage, iterations } : usage;
++      json(res, 200, msg);
++      return;
++    }
++
++    res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache', 'request-id': 'req_fake' });
++    const startUsage =
++      b.kind === 'missing-usage'
++        ? undefined
++        : {
++            input_tokens: usage.input_tokens,
++            cache_read_input_tokens: usage.cache_read_input_tokens,
++            cache_creation_input_tokens: usage.cache_creation_input_tokens,
++            output_tokens: 1,
++          };
++    const start = {
++      type: 'message_start',
++      message: { id, type: 'message', role: 'assistant', model, content: [], stop_reason: null, usage: startUsage },
++    };
++    if (b.kind === 'cut' && b.after === 'message_start') {
++      sse(res, 'message_start', start, cutAfter(res));
++      return;
++    }
++    sse(res, 'message_start', start);
++    if (b.kind === 'stall') return;
++    if (b.kind === 'stream-error') {
++      sse(res, 'error', { type: 'error', error: { type: 'overloaded_error', message: 'Overloaded' } });
++      res.end();
++      return;
++    }
++    sse(res, 'content_block_start', {
++      type: 'content_block_start',
++      index: 0,
++      content_block: { type: 'text', text: '' },
++    });
++    sse(res, 'ping', { type: 'ping' });
++    const delta = {
++      type: 'content_block_delta',
++      index: 0,
++      delta: { type: 'text_delta', text: 'Hello from the fake.' },
++    };
++    if (b.kind === 'cut') {
++      sse(res, 'content_block_delta', delta, cutAfter(res));
++      return;
++    }
++    sse(res, 'content_block_delta', delta);
++    sse(res, 'content_block_stop', { type: 'content_block_stop', index: 0 });
++    const deltaUsage =
++      b.kind === 'missing-usage'
++        ? undefined
++        : { output_tokens: usage.output_tokens, ...(iterations ? { iterations } : {}) };
++    sse(res, 'message_delta', {
++      type: 'message_delta',
++      delta: { stop_reason: 'end_turn', stop_sequence: null },
++      ...(deltaUsage ? { usage: deltaUsage } : {}),
++    });
++    sse(res, 'message_stop', { type: 'message_stop' });
++    res.end();
++  }
++}
+diff --git a/core/packages/route-anthropic/src/testing/fake-meter.ts b/core/packages/route-anthropic/src/testing/fake-meter.ts
+new file mode 100644
+index 0000000..f3a688d
+--- /dev/null
++++ b/core/packages/route-anthropic/src/testing/fake-meter.ts
+@@ -0,0 +1,88 @@
++// An in-memory `Meter` built from this package's pure functions: the shape seams' `FakeMeter` (plan
++// §5) and the service's `budget/ledger` (V7-5) take. Calls are keyed by (stepId, seq); a record seen
++// twice counts once; every call is priced once, when recorded, and never recomputed; `close` prices
++// calls admitted and never recorded at the highest `maxCallUsd`.
++import { admit } from '../caps.js';
++import { type CallPrice, highestRow, type PriceTable, priceCall, toMicros } from '../price.js';
++import type { Meter, MeterMode, ModelRefusal, UsageRecord } from '../proposed-contract.js';
++
++export interface StoredCall {
++  record: UsageRecord | null;
++  price: CallPrice;
++}
++
++export interface FakeMeterOptions {
++  mode: MeterMode;
++  table: PriceTable;
++  commit: string;
++  /** Per step: the run it belongs to (null: triage), its dollar cap and its call cap. */
++  steps: Record<string, { runId: string | null; maxBudgetUsd: number; callCap: number }>;
++}
++
++export class FakeMeter implements Meter {
++  readonly calls = new Map<string, StoredCall>();
++  readonly refusals: Array<{ stepId: string; reason: ModelRefusal }> = [];
++  private readonly admitted = new Map<string, number[]>();
++  private readonly open = new Map<string, Set<number>>();
++  /** When true, `admit` throws: the proxy must fail closed. */
++  down = false;
++
++  constructor(private readonly o: FakeMeterOptions) {}
++
++  async admit(stepId: string): Promise<{ ok: true; seq: number } | { ok: false; reason: ModelRefusal }> {
++    if (this.down) throw new Error('meter unavailable');
++    const step = this.o.steps[stepId];
++    if (!step) throw new Error('unknown step');
++    const seqs = this.admitted.get(stepId) ?? [];
++    const open = this.open.get(stepId) ?? new Set<number>();
++    const d = admit({
++      mode: this.o.mode,
++      spentMicros: this.spentMicros(stepId),
++      maxBudgetUsd: step.maxBudgetUsd,
++      calls: seqs.length,
++      callCap: step.callCap,
++      openCalls: open.size,
++    });
++    if (!d.ok) {
++      this.refusals.push({ stepId, reason: d.reason });
++      return d;
++    }
++    const seq = seqs.length + 1;
++    seqs.push(seq);
++    open.add(seq);
++    this.admitted.set(stepId, seqs);
++    this.open.set(stepId, open);
++    return { ok: true, seq };
++  }
++
++  async record(r: UsageRecord): Promise<void> {
++    const key = `${r.stepId}#${r.seq}`;
++    this.open.get(r.stepId)?.delete(r.seq);
++    if (this.calls.has(key)) return; // a replayed record counts once
++    this.calls.set(key, { record: r, price: priceCall(r, this.o.table, this.o.mode, this.o.commit) });
++  }
++
++  async close(stepId: string): Promise<void> {
++    for (const seq of this.admitted.get(stepId) ?? []) {
++      const key = `${stepId}#${seq}`;
++      if (this.calls.has(key)) continue;
++      const micros = this.o.mode === 'usage' ? toMicros(highestRow(this.o.table).maxCallUsd) : 0n;
++      this.calls.set(key, {
++        record: null,
++        price: { micros, priced: false, row: micros ? 'max-call' : 'none', priceRef: `${this.o.commit}:-` },
++      });
++    }
++    this.open.delete(stepId);
++  }
++
++  /** The step's stored sum: what the run row holds (inv-58's property: rows sum to the run row). */
++  spentMicros(stepId: string): bigint {
++    let s = 0n;
++    for (const [k, c] of this.calls) if (k.startsWith(`${stepId}#`)) s += c.price.micros;
++    return s;
++  }
++
++  callsOf(stepId: string): StoredCall[] {
++    return [...this.calls].filter(([k]) => k.startsWith(`${stepId}#`)).map(([, c]) => c);
++  }
++}
+diff --git a/core/packages/route-anthropic/src/testing/fixtures.ts b/core/packages/route-anthropic/src/testing/fixtures.ts
+new file mode 100644
+index 0000000..18cb808
+--- /dev/null
++++ b/core/packages/route-anthropic/src/testing/fixtures.ts
+@@ -0,0 +1,64 @@
++// Test fixtures. Credential-shaped values are assembled at run time from parts, so no file holds a
++// literal that looks like a secret (inv-63). Prices are list prices for fixtures only (Anthropic's
++// pricing page as cached on 2026-11-03); a deployment's rows come from its own `.factory/models.yaml`.
++import type { PriceTable } from '../price.js';
++
++const B64URL = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_';
++
++/** A deterministic base64url body of `n` characters. */
++export function body(n: number, seed = 7): string {
++  let s = '';
++  let x = seed;
++  for (let i = 0; i < n; i++) {
++    x = (x * 1103515245 + 12345) % 2147483648;
++    s += B64URL[x % 64];
++  }
++  return s;
++}
++
++const P = ['sk', 'ant'].join('-');
++
++/** An API-key-shaped value (the form the proxy may inject). Fake: no provider ever issued it. */
++export const apiKey = (seed = 7) => `${P}-${'api'}03-${body(93, seed)}AA`;
++/** A subscription OAuth token shape (`claude setup-token`). */
++export const oauthToken = () => `${P}-${'oat'}01-${body(93)}AA`;
++export const refreshToken = () => `${P}-${'ort'}01-${body(93)}AA`;
++export const adminKey = () => `${P}-${'admin'}01-${body(93)}AA`;
++export const sessionKey = () => `${P}-${'sid'}01-${body(93)}AA`;
++export const jwt = () => `${['ey', 'J'].join('')}${body(30)}.${body(40)}.${body(43)}`;
++
++/** Every wrong form the route must refuse as `key-form`. */
++export function badKeys(): string[] {
++  const k = apiKey();
++  return [
++    '',
++    oauthToken(),
++    refreshToken(),
++    adminKey(),
++    sessionKey(),
++    jwt(),
++    `Bearer ${k}`,
++    `${k}\r\nx-evil: 1`,
++    ` ${k}`,
++    `${k}\n`,
++    `${P}-api03-short`,
++    `${P}-api03-${body(60)}!`,
++    `sk-proj-${body(80)}`,
++    body(100),
++  ];
++}
++
++export const OPUS = 'claude-opus-5-5';
++export const SONNET = 'claude-sonnet-5-5';
++export const HAIKU = 'claude-haiku-5-5';
++
++/** USD per million tokens; cache write at 1.25 × input (five-minute TTL); `maxCallUsd`: 1M in + 128K out. */
++export const PRICES: PriceTable = {
++  [OPUS]: { input: 4, output: 20, cacheRead: 0.2, cacheWrite: 5, maxCallUsd: 6.56 },
++  [SONNET]: { input: 2, output: 10, cacheRead: 0.1, cacheWrite: 2.5, maxCallUsd: 3.28 },
++  [HAIKU]: { input: 0.1, output: 0.5, cacheRead: 0.01, cacheWrite: 0.125, maxCallUsd: 0.164 },
++};
++
++export const COMMIT = 'a'.repeat(40);
++export const RUN_ID = '3f2b8c1e-9a4d-4c3e-8f1a-2b3c4d5e6f70';
++export const STEP_ID = '7c9e6679-7425-40de-944b-e07fc1f90ae7';
+diff --git a/core/packages/route-anthropic/src/testing/key-route-contract.ts b/core/packages/route-anthropic/src/testing/key-route-contract.ts
+new file mode 100644
+index 0000000..6736a22
+--- /dev/null
++++ b/core/packages/route-anthropic/src/testing/key-route-contract.ts
+@@ -0,0 +1,86 @@
++// Proposed addition to `@asf/seams/contract` small.ts (plan §5: "`modelRouteContract` gains, for key
++// routes: no key in `env`, one host, a refusal for each bad key form and forbidden slug"). Defined here
++// until V7-0; the request file carries it. Fixtures that look like credentials are built by
++// concatenation at run time, so no file holds a secret-shaped literal (inv-63).
++import { describe, expect, it } from 'vitest';
++import type { KeyModelRoute } from '../proposed-contract.js';
++
++export interface KeyRouteContractEnv {
++  route: KeyModelRoute;
++  /** A well-formed key for this route (built by concatenation by the caller). */
++  goodKey: string;
++  /** Wrong forms for this route: subscription tokens and the like. Each must be refused `key-form`. */
++  badKeys: string[];
++  /** Model IDs or slugs `prepare` must refuse (aliases, wildcards). */
++  forbiddenModels: string[];
++  /** A concrete model ID the route accepts. */
++  model: string;
++}
++
++const RUN = '3f2b8c1e-9a4d-4c3e-8f1a-2b3c4d5e6f70';
++
++export function keyRouteContract(name: string, make: () => Promise<KeyRouteContractEnv>): void {
++  describe(`keyRouteContract: ${name}`, () => {
++    it('counts spend and holds no key: env carries no value of key form', async () => {
++      const e = await make();
++      expect(e.route.countsSpend).toBe(true);
++      const p = await e.route.prepare({ runId: RUN, modelId: e.model });
++      for (const v of Object.values(p.env)) {
++        expect(e.route.checkKey(v)).not.toBeNull();
++        expect(v).not.toContain(e.goodKey);
++      }
++      expect(JSON.stringify(p.model)).not.toContain(e.goodKey);
++    });
++
++    it('binds one host, POST and exact paths, and strips inbound credentials', async () => {
++      const e = await make();
++      const { model: r } = await e.route.prepare({ runId: RUN, modelId: e.model });
++      expect(r.host).toMatch(/^[a-z0-9.-]+(:\d+)?$/);
++      expect(r.methods).toEqual(['POST']);
++      expect(r.paths.length).toBeGreaterThan(0);
++      for (const p of [...r.paths, ...r.unmeteredPaths]) {
++        expect(p).toMatch(/^\/[A-Za-z0-9/_-]+$/);
++        expect(p).not.toMatch(/[*]|\/$/);
++      }
++      expect(r.strip).toEqual(expect.arrayContaining(['x-api-key', 'authorization']));
++      expect(r.models).toEqual([e.model]);
++      expect(r.maxOpenCalls).toBe(4);
++      expect(r.secretRef).toMatch(/^[a-z0-9-]+$/);
++    });
++
++    it('accepts the API-key form and refuses every other form, without echoing it', async () => {
++      const e = await make();
++      expect(e.route.checkKey(e.goodKey)).toBeNull();
++      expect(e.badKeys.length).toBeGreaterThan(0);
++      for (const k of e.badKeys) {
++        const r = e.route.checkKey(k);
++        expect(r?.rule).toBe('key-form');
++        if (k.length >= 6) expect(JSON.stringify(r)).not.toContain(k);
++      }
++    });
++
++    it('refuses forbidden model IDs', async () => {
++      const e = await make();
++      for (const m of e.forbiddenModels) {
++        await expect(e.route.prepare({ runId: RUN, modelId: m })).rejects.toThrow();
++      }
++    });
++
++    it('flags an answer from another model as drift and accepts the asked one', async () => {
++      const e = await make();
++      const rec = {
++        runId: RUN,
++        stepId: RUN,
++        seq: 1,
++        provider: null,
++        status: 200,
++        input: 1,
++        output: 1,
++        cacheRead: 0,
++        cacheWrite: 0,
++      };
++      expect(e.route.checkAnswer(e.model, { ...rec, model: e.model })).toBe(true);
++      expect(e.route.checkAnswer(e.model, { ...rec, model: `${e.model}-other` })).toBe(false);
++    });
++  });
++}
+diff --git a/core/packages/route-anthropic/src/testing/rule-proxy.ts b/core/packages/route-anthropic/src/testing/rule-proxy.ts
+new file mode 100644
+index 0000000..fdf1181
+--- /dev/null
++++ b/core/packages/route-anthropic/src/testing/rule-proxy.ts
+@@ -0,0 +1,187 @@
++// A minimal forward proxy that applies one `ModelRule` the way `packages/proxy`'s `NodeProxy` will
++// (V7-4), so the route is proven end to end on the HTTP fake: key only on the bound host, method and
++// exact path; inbound credentials stripped; admit before forwarding (failing closed); one record per
++// call, from the answer as it streams, including a stream either side cut. Run and step IDs are this
++// proxy's own configuration (the rendered config), never taken from the request. Test code only.
++import { once } from 'node:events';
++import { createServer, type IncomingMessage, request, type Server, type ServerResponse } from 'node:http';
++import type { AddressInfo } from 'node:net';
++import type { KeyModelRoute, Meter, ModelRefusal, ModelRule, UsageRecord } from '../proposed-contract.js';
++import { decide } from '../rules.js';
++import { toUsageRecord } from '../usage.js';
++
++export interface RuleProxyOptions {
++  route: KeyModelRoute;
++  rule: ModelRule;
++  /** The key, as the proxy reads it from its SDS file. */
++  secret: string;
++  meter: Meter;
++  /** The fake upstream origin (`http://127.0.0.1:port`) standing in for the model host. */
++  upstream: string;
++  ids: { runId: string | null; stepId: string };
++  /** The service's kill path on a cap refusal or drift (plan 3.2). */
++  onEndStep?: (reason: ModelRefusal) => void;
++}
++
++export interface ProxyEvent {
++  kind: 'refused' | 'forwarded' | 'drift';
++  why: string;
++  record?: UsageRecord;
++}
++
++const deny = (res: ServerResponse, status: number, why: string) => {
++  res.writeHead(status, { 'content-type': 'application/json' });
++  res.end(JSON.stringify({ type: 'error', error: { type: 'proxy_refused', message: why } }));
++};
++
++export class RuleProxy {
++  readonly events: ProxyEvent[] = [];
++  private readonly pendingRecords = new Set<Promise<void>>();
++
++  private constructor(
++    private readonly server: Server,
++    private readonly o: RuleProxyOptions,
++  ) {}
++
++  static async start(o: RuleProxyOptions): Promise<RuleProxy> {
++    let p: RuleProxy | undefined;
++    const server = createServer((req, res) => {
++      void p?.handle(req, res).catch(() => {
++        if (!res.headersSent) deny(res, 502, 'proxy error');
++        else res.destroy();
++      });
++    });
++    p = new RuleProxy(server, o);
++    server.listen(0, '127.0.0.1');
++    await once(server, 'listening');
++    return p;
++  }
++
++  get url(): string {
++    return `http://127.0.0.1:${(this.server.address() as AddressInfo).port}`;
++  }
++
++  /** Waits until every call has been recorded. */
++  async settled(): Promise<void> {
++    while (this.pendingRecords.size > 0) await Promise.all([...this.pendingRecords]);
++  }
++
++  async close(): Promise<void> {
++    await this.settled();
++    this.server.closeAllConnections();
++    await new Promise<void>((r) => this.server.close(() => r()));
++  }
++
++  private refuse(res: ServerResponse, status: number, why: string): void {
++    this.events.push({ kind: 'refused', why });
++    deny(res, status, why);
++  }
++
++  private async handle(req: IncomingMessage, res: ServerResponse): Promise<void> {
++    const { rule, route, meter, ids } = this.o;
++    const chunks: Buffer[] = [];
++    for await (const c of req) chunks.push(c as Buffer);
++    const body = Buffer.concat(chunks);
++
++    const d = decide(
++      rule,
++      { method: req.method ?? '', host: req.headers.host ?? '', target: req.url ?? '', headers: req.headers },
++      this.o.secret,
++    );
++    if (!d.ok) return this.refuse(res, d.status, `not-bound:${d.why}`);
++
++    let asked: string | null = null;
++    if (d.metered && rule.mode === 'usage') {
++      let parsed: unknown = null;
++      try {
++        parsed = JSON.parse(body.toString('utf8'));
++      } catch {
++        parsed = null;
++      }
++      const c = route.checkRequest(parsed);
++      if (!c.ok) return this.refuse(res, 403, c.reason);
++      asked = c.model;
++    }
++
++    let seq = 0;
++    if (d.metered) {
++      let a: Awaited<ReturnType<Meter['admit']>>;
++      try {
++        a = await meter.admit(ids.stepId);
++      } catch {
++        return this.refuse(res, 403, 'meter-unavailable'); // fail closed
++      }
++      if (!a.ok) {
++        if (a.reason !== 'open-calls') this.o.onEndStep?.(a.reason);
++        return this.refuse(res, a.reason === 'open-calls' ? 429 : 403, a.reason);
++      }
++      seq = a.seq;
++    }
++
++    const u = new URL(this.o.upstream);
++    const headers = { ...d.headers, host: u.host, 'content-length': String(body.length) };
++    const up = request({ host: u.hostname, port: u.port, method: req.method, path: req.url, headers });
++    let status = 0;
++    let reader: ReturnType<KeyModelRoute['usageReader']> | null = null;
++    let finished = false;
++    let done!: () => void;
++    const recorded = new Promise<void>((r) => {
++      done = r;
++    });
++    this.pendingRecords.add(recorded);
++    const finish = () => {
++      if (finished) return;
++      finished = true;
++      if (!d.metered) {
++        this.events.push({ kind: 'forwarded', why: 'unmetered' });
++        this.pendingRecords.delete(recorded);
++        done();
++        return;
++      }
++      const reading = reader ? reader.finish() : null;
++      const rec = toUsageRecord({ ...ids, seq }, status, reading, rule.mode);
++      const drift = asked !== null && status >= 200 && status < 300 && !route.checkAnswer(asked, rec);
++      this.events.push({ kind: drift ? 'drift' : 'forwarded', why: String(status), record: rec });
++      if (drift) this.o.onEndStep?.('drift');
++      void meter.record(rec).finally(() => {
++        this.pendingRecords.delete(recorded);
++        done();
++      });
++    };
++
++    up.on('response', (ur) => {
++      status = ur.statusCode ?? 0;
++      reader = rule.mode === 'usage' ? route.usageReader(ur.headers['content-type']) : null;
++      res.writeHead(status, ur.headers);
++      ur.on('data', (c: Buffer) => {
++        reader?.push(c);
++        res.write(c);
++      });
++      ur.on('end', () => {
++        res.end();
++        finish();
++      });
++      ur.on('error', () => {
++        res.destroy();
++        finish();
++      });
++      ur.on('close', () => {
++        if (!ur.complete) res.destroy();
++        finish();
++      });
++    });
++    up.on('error', () => {
++      if (!res.headersSent) deny(res, 502, 'upstream error');
++      else res.destroy();
++      finish();
++    });
++    // The client cut the stream: stop the upstream call and record what was read (incomplete).
++    res.on('close', () => {
++      if (!finished) {
++        up.destroy();
++        finish();
++      }
++    });
++    up.end(body);
++  }
++}
+diff --git a/core/packages/route-anthropic/src/usage.test.ts b/core/packages/route-anthropic/src/usage.test.ts
+new file mode 100644
+index 0000000..2f1e302
+--- /dev/null
++++ b/core/packages/route-anthropic/src/usage.test.ts
+@@ -0,0 +1,210 @@
++// The usage reader: complete only with the final usage; every cut or malformed body is incomplete.
++import { describe, expect, it } from 'vitest';
++import { anthropicUsageReader, readJsonBody, toUsageRecord } from './usage.js';
++
++const ev = (type: string, data: unknown) =>
++  `event: ${type}\ndata: ${JSON.stringify({ type, ...(data as object) })}\n\n`;
++
++function stream(opts: { deltaUsage?: unknown; stop?: boolean; model?: string; startUsage?: unknown } = {}): string[] {
++  const parts = [
++    ev('message_start', {
++      message: {
++        id: 'msg_1',
++        type: 'message',
++        model: opts.model ?? 'claude-opus-5-5',
++        usage: opts.startUsage ?? {
++          input_tokens: 100,
++          cache_read_input_tokens: 50,
++          cache_creation_input_tokens: 10,
++          output_tokens: 1,
++        },
++      },
++    }),
++    ev('content_block_start', { index: 0, content_block: { type: 'text', text: '' } }),
++    ev('ping', {}),
++    ev('content_block_delta', { index: 0, delta: { type: 'text_delta', text: 'hi' } }),
++    ev('content_block_stop', { index: 0 }),
++    ev('message_delta', {
++      delta: { stop_reason: 'end_turn' },
++      ...(opts.deltaUsage === undefined
++        ? { usage: { output_tokens: 40 } }
++        : opts.deltaUsage === null
++          ? {}
++          : { usage: opts.deltaUsage }),
++    }),
++  ];
++  if (opts.stop !== false) parts.push(ev('message_stop', {}));
++  return parts;
++}
++
++const sseRead = (chunks: Array<string | Uint8Array>) => {
++  const r = anthropicUsageReader('text/event-stream; charset=utf-8');
++  for (const c of chunks) r.push(c);
++  return r.finish();
++};
++
++const FULL = { model: 'claude-opus-5-5', input: 100, output: 40, cacheRead: 50, cacheWrite: 10, complete: true };
++
++describe('SSE answers', () => {
++  it('reads model and the four counts; the delta usage is cumulative and wins', () => {
++    expect(sseRead(stream())).toEqual(FULL);
++  });
++
++  it('survives any chunk boundary, CRLF line ends and byte-split UTF-8', () => {
++    const whole = stream().join('');
++    for (const size of [1, 2, 3, 7, 64]) {
++      const chunks: string[] = [];
++      for (let i = 0; i < whole.length; i += size) chunks.push(whole.slice(i, i + size));
++      expect(sseRead(chunks)).toEqual(FULL);
++    }
++    expect(sseRead([whole.replaceAll('\n', '\r\n')])).toEqual(FULL);
++    const bytes = new TextEncoder().encode(stream({ model: 'claude-opus-5-5' }).join('').replace('hi', 'héllo ✓'));
++    const r = anthropicUsageReader('text/event-stream');
++    for (let i = 0; i < bytes.length; i += 5) r.push(bytes.slice(i, i + 5));
++    expect(r.finish()).toEqual(FULL);
++  });
++
++  it('newer API versions repeat the input counts in message_delta: the latest value is kept', () => {
++    const got = sseRead(
++      stream({
++        deltaUsage: {
++          input_tokens: 120,
++          output_tokens: 40,
++          cache_read_input_tokens: 50,
++          cache_creation_input_tokens: 10,
++        },
++      }),
++    );
++    expect(got).toEqual({ ...FULL, input: 120 });
++  });
++
++  it('a stream cut before message_stop is incomplete, whatever was read', () => {
++    const s = stream();
++    for (let cut = 0; cut < s.length; cut++) expect(sseRead(s.slice(0, cut)).complete).toBe(false);
++    expect(sseRead(s).complete).toBe(true);
++    expect(sseRead(stream({ stop: false }))).toMatchObject({ complete: false, input: null, output: null });
++    const whole = stream().join('');
++    expect(sseRead([whole.slice(0, whole.length - 5)]).complete).toBe(false);
++  });
++
++  it('the last event without its blank line still counts once the body ended', () => {
++    const whole = stream().join('');
++    expect(sseRead([whole.replace(/\n\n$/, '')])).toEqual(FULL);
++  });
++
++  it('an error event, a missing delta usage, a malformed event or a second message_start is incomplete', () => {
++    const s = stream();
++    expect(
++      sseRead([s[0] ?? '', ev('error', { error: { type: 'overloaded_error', message: 'Overloaded' } })]).complete,
++    ).toBe(false);
++    expect(sseRead(stream({ deltaUsage: null })).complete).toBe(false);
++    expect(sseRead([s[0] ?? '', 'data: {not json\n\n', ...s.slice(1)]).complete).toBe(false);
++    expect(sseRead([s[0] ?? '', ...s]).complete).toBe(false);
++    expect(sseRead(s.slice(1)).complete).toBe(false); // no message_start
++  });
++
++  it('negative, fractional or string counts are not counts', () => {
++    expect(sseRead(stream({ deltaUsage: { output_tokens: -1 } })).complete).toBe(false);
++    expect(sseRead(stream({ deltaUsage: { output_tokens: 1.5 } })).complete).toBe(false);
++    expect(sseRead(stream({ deltaUsage: { output_tokens: '40' } })).complete).toBe(false);
++  });
++
++  it('absent cache counts on a complete answer are zero', () => {
++    expect(sseRead(stream({ startUsage: { input_tokens: 5, output_tokens: 1 } }))).toEqual({
++      model: 'claude-opus-5-5',
++      input: 5,
++      output: 40,
++      cacheRead: 0,
++      cacheWrite: 0,
++      complete: true,
++    });
++  });
++
++  it('a fallback iteration marks the answer as from another model and sums every attempt', () => {
++    const got = sseRead(
++      stream({
++        deltaUsage: {
++          output_tokens: 40,
++          iterations: [
++            { type: 'message', model: 'claude-opus-5-5', input_tokens: 100, output_tokens: 0 },
++            {
++              type: 'fallback_message',
++              model: 'claude-opus-4-8',
++              input_tokens: 100,
++              output_tokens: 40,
++              cache_read_input_tokens: 50,
++              cache_creation_input_tokens: 10,
++            },
++          ],
++        },
++      }),
++    );
++    expect(got.model).not.toBe('claude-opus-5-5');
++    expect(got).toMatchObject({ input: 200, output: 40, complete: true });
++  });
++
++  it('a body past the buffer bound is incomplete', () => {
++    const r = anthropicUsageReader('text/event-stream');
++    r.push(`data: ${'x'.repeat(9 * 1024 * 1024)}`);
++    expect(r.finish().complete).toBe(false);
++  });
++});
++
++describe('JSON answers', () => {
++  const msg = (usage: unknown, extra: object = {}) =>
++    JSON.stringify({ id: 'msg_1', type: 'message', model: 'claude-opus-5-5', content: [], usage, ...extra });
++
++  it('reads model and counts', () => {
++    const got = readJsonBody(
++      msg({ input_tokens: 100, output_tokens: 40, cache_read_input_tokens: 50, cache_creation_input_tokens: 10 }),
++    );
++    expect(got).toEqual(FULL);
++    const r = anthropicUsageReader('application/json');
++    const text = msg({
++      input_tokens: 100,
++      output_tokens: 40,
++      cache_read_input_tokens: 50,
++      cache_creation_input_tokens: 10,
++    });
++    r.push(text.slice(0, 10));
++    r.push(new TextEncoder().encode(text.slice(10)));
++    expect(r.finish()).toEqual(FULL);
++  });
++
++  it('no usage, a partial body, an error body or a cut body is incomplete', () => {
++    expect(readJsonBody(msg(undefined)).complete).toBe(false);
++    expect(readJsonBody(msg({ input_tokens: 5 })).complete).toBe(false);
++    expect(readJsonBody('{"type":"error","error":{"type":"api_error","message":"x"}}').complete).toBe(false);
++    expect(readJsonBody(msg({ input_tokens: 1, output_tokens: 1 }).slice(0, -3)).complete).toBe(false);
++    expect(readJsonBody('').complete).toBe(false);
++    expect(readJsonBody('[]').complete).toBe(false);
++  });
++});
++
++describe('toUsageRecord', () => {
++  const ids = { runId: 'r', stepId: 's', seq: 3 };
++  it('count mode stores no model and no counts', () => {
++    expect(toUsageRecord(ids, 200, readJsonBody('{}'), 'count')).toEqual({
++      ...ids,
++      model: null,
++      provider: null,
++      status: 200,
++      input: null,
++      output: null,
++      cacheRead: null,
++      cacheWrite: null,
++    });
++  });
++  it('usage mode stores the reading; an incomplete one keeps the model but no counts', () => {
++    expect(toUsageRecord(ids, 200, { ...FULL }, 'usage')).toMatchObject({
++      model: 'claude-opus-5-5',
++      input: 100,
++      cacheWrite: 10,
++    });
++    expect(toUsageRecord(ids, 200, { ...FULL, complete: false }, 'usage')).toMatchObject({
++      model: 'claude-opus-5-5',
++      input: null,
++    });
++    expect(toUsageRecord(ids, 0, null, 'usage')).toMatchObject({ model: null, status: 0, output: null });
++  });
++});
+diff --git a/core/packages/route-anthropic/src/usage.ts b/core/packages/route-anthropic/src/usage.ts
+new file mode 100644
+index 0000000..3991eab
+--- /dev/null
++++ b/core/packages/route-anthropic/src/usage.ts
+@@ -0,0 +1,264 @@
++// Reads `usage` from an Anthropic Messages answer as it streams through the proxy (plan 3.2, usage
++// mode). Two body forms:
++//   - JSON (`stream` false): `model` and `usage.{input_tokens, output_tokens, cache_read_input_tokens,
++//     cache_creation_input_tokens}`.
++//   - SSE (`stream` true): `message_start` carries `message.model` and the opening `message.usage`;
++//     each `message_delta` carries cumulative `usage` (output, and on newer API versions the input
++//     counts too); `message_stop` ends the message. An `error` event ends it without usage.
++// A reading is `complete` only when the final usage arrived: a JSON body that parsed with every count,
++// or a stream that reached `message_stop` after a `message_delta` with usage. Anything else (a stream
++// cut by either side, an `error` event, a 2xx with no count) is incomplete, and the caller stores the
++// call unpriced at `maxCallUsd` (inv-58). Nothing here throws on hostile input.
++// Sources: Anthropic Messages API and streaming docs (platform.claude.com/docs: "Messages",
++// "Streaming Messages", "Errors"); see notes/ahead-v07-anthropic.md.
++import type { MeterMode, UsageReader, UsageReading, UsageRecord } from './proposed-contract.js';
++
++/** Upper bound on bytes buffered for a JSON body or one SSE line; past it the reading is incomplete. */
++export const MAX_BUFFER_BYTES = 8 * 1024 * 1024;
++
++interface Counts {
++  input: number | null;
++  output: number | null;
++  cacheRead: number | null;
++  cacheWrite: number | null;
++}
++
++const EMPTY: Counts = { input: null, output: null, cacheRead: null, cacheWrite: null };
++
++function count(v: unknown): number | null {
++  return typeof v === 'number' && Number.isSafeInteger(v) && v >= 0 ? v : null;
++}
++
++function isObject(v: unknown): v is Record<string, unknown> {
++  return typeof v === 'object' && v !== null && !Array.isArray(v);
++}
++
++/** Counts present in one `usage` object; a missing field stays as it was (deltas are cumulative). */
++function mergeUsage(prev: Counts, usage: unknown): Counts {
++  if (!isObject(usage)) return prev;
++  const pick = (k: string, old: number | null) => (k in usage ? count(usage[k]) : old);
++  return {
++    input: pick('input_tokens', prev.input),
++    output: pick('output_tokens', prev.output),
++    cacheRead: pick('cache_read_input_tokens', prev.cacheRead),
++    cacheWrite: pick('cache_creation_input_tokens', prev.cacheWrite),
++  };
++}
++
++/**
++ * Server-side fallback reports each attempt in `usage.iterations`; top-level `usage` covers only the
++ * last. The proxy strips the fallback beta, so iterations should never appear. If they do, the answer
++ * is marked as from another model (drift) and the counts are the sum over attempts, never less.
++ */
++const FALLBACK_SENTINEL = 'fallback:unpinned';
++
++function readIterations(usage: unknown): { fallback: boolean; sum: Counts | null } {
++  if (!isObject(usage) || !Array.isArray(usage.iterations)) return { fallback: false, sum: null };
++  let fallback = false;
++  let whole = true;
++  const sum = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
++  for (const it of usage.iterations) {
++    if (!isObject(it)) return { fallback: true, sum: null };
++    if (it.type !== 'message') fallback = true;
++    const c = mergeUsage(EMPTY, it);
++    if (c.input === null || c.output === null) whole = false;
++    sum.input += c.input ?? 0;
++    sum.output += c.output ?? 0;
++    sum.cacheRead += c.cacheRead ?? 0;
++    sum.cacheWrite += c.cacheWrite ?? 0;
++  }
++  return { fallback, sum: whole ? sum : null };
++}
++
++function maxCounts(a: Counts, b: Counts | null): Counts {
++  if (!b) return a;
++  const m = (x: number | null, y: number | null) => (x === null ? null : y === null ? x : Math.max(x, y));
++  return {
++    input: m(a.input, b.input),
++    output: m(a.output, b.output),
++    cacheRead: m(a.cacheRead, b.cacheRead),
++    cacheWrite: m(a.cacheWrite, b.cacheWrite),
++  };
++}
++
++/** The cache counts may be absent on an answer with no cache use; input and output never. */
++function hasCounts(c: Counts): boolean {
++  return c.input !== null && c.output !== null;
++}
++
++function settle(model: string | null, c: Counts, complete: boolean): UsageReading {
++  // Absent cache counts on a complete answer mean no cache use: zero, not unknown.
++  const full = complete && hasCounts(c);
++  return {
++    model,
++    input: full ? c.input : null,
++    output: full ? c.output : null,
++    cacheRead: full ? (c.cacheRead ?? 0) : null,
++    cacheWrite: full ? (c.cacheWrite ?? 0) : null,
++    complete: full,
++  };
++}
++
++/** Reads a non-streamed JSON body. */
++export function readJsonBody(text: string): UsageReading {
++  let body: unknown;
++  try {
++    body = JSON.parse(text);
++  } catch {
++    return settle(null, EMPTY, false);
++  }
++  if (!isObject(body) || body.type === 'error') return settle(null, EMPTY, false);
++  let model = typeof body.model === 'string' ? body.model : null;
++  const its = readIterations(body.usage);
++  if (its.fallback) model = FALLBACK_SENTINEL;
++  const counts = maxCounts(mergeUsage(EMPTY, body.usage), its.sum);
++  return settle(model, counts, true);
++}
++
++/** Incremental SSE reader: lines may be split anywhere across chunks; `\r\n` and `\n` both end a line. */
++class SseUsageReader implements UsageReader {
++  private readonly decoder = new TextDecoder('utf-8');
++  private pending = '';
++  private data: string[] = [];
++  private model: string | null = null;
++  private counts: Counts = EMPTY;
++  private sawStart = false;
++  private sawDeltaUsage = false;
++  private stopped = false;
++  private broken = false;
++  private fallback = false;
++  private done: UsageReading | null = null;
++
++  push(chunk: string | Uint8Array): void {
++    if (this.done || this.broken) return;
++    this.pending += typeof chunk === 'string' ? chunk : this.decoder.decode(chunk, { stream: true });
++    let nl = this.pending.search(/\r?\n/);
++    while (nl !== -1) {
++      const line = this.pending.slice(0, nl);
++      this.pending = this.pending.slice(this.pending[nl] === '\r' ? nl + 2 : nl + 1);
++      this.line(line);
++      nl = this.pending.search(/\r?\n/);
++    }
++    if (this.pending.length > MAX_BUFFER_BYTES) this.broken = true;
++  }
++
++  private line(line: string): void {
++    if (line === '') {
++      this.dispatch();
++      return;
++    }
++    if (line.startsWith('data:')) this.data.push(line.slice(line[5] === ' ' ? 6 : 5));
++    // `event:`, `id:`, `retry:` and comments carry nothing we need: the JSON names its own type.
++  }
++
++  private dispatch(): void {
++    if (this.data.length === 0) return;
++    const raw = this.data.join('\n');
++    this.data = [];
++    let ev: unknown;
++    try {
++      ev = JSON.parse(raw);
++    } catch {
++      this.broken = true;
++      return;
++    }
++    if (!isObject(ev) || this.stopped) return;
++    switch (ev.type) {
++      case 'message_start': {
++        if (this.sawStart || !isObject(ev.message)) {
++          this.broken = true;
++          return;
++        }
++        this.sawStart = true;
++        const m = ev.message;
++        this.model = typeof m.model === 'string' ? m.model : null;
++        this.counts = mergeUsage(this.counts, m.usage);
++        return;
++      }
++      case 'message_delta': {
++        if (!this.sawStart) {
++          this.broken = true;
++          return;
++        }
++        if (isObject(ev.usage)) {
++          this.counts = mergeUsage(this.counts, ev.usage);
++          const its = readIterations(ev.usage);
++          if (its.fallback) this.fallback = true;
++          this.counts = maxCounts(this.counts, its.sum);
++          this.sawDeltaUsage = true;
++        }
++        return;
++      }
++      case 'message_stop':
++        this.stopped = true;
++        return;
++      case 'error':
++        this.broken = true;
++        return;
++      default:
++        return; // content_block_*, ping: no usage
++    }
++  }
++
++  finish(): UsageReading {
++    if (this.done) return this.done;
++    // A final event without its trailing blank line still counts once the body has ended.
++    if (!this.broken && this.pending.length > 0) {
++      this.line(this.pending);
++      this.pending = '';
++    }
++    if (!this.broken) this.dispatch();
++    const complete = !this.broken && this.sawStart && this.sawDeltaUsage && this.stopped;
++    this.done = settle(this.fallback ? FALLBACK_SENTINEL : this.model, this.counts, complete);
++    return this.done;
++  }
++}
++
++class JsonUsageReader implements UsageReader {
++  private readonly decoder = new TextDecoder('utf-8');
++  private text = '';
++  private tooBig = false;
++  private done: UsageReading | null = null;
++
++  push(chunk: string | Uint8Array): void {
++    if (this.done || this.tooBig) return;
++    this.text += typeof chunk === 'string' ? chunk : this.decoder.decode(chunk, { stream: true });
++    if (this.text.length > MAX_BUFFER_BYTES) this.tooBig = true;
++  }
++
++  finish(): UsageReading {
++    if (this.done) return this.done;
++    this.done = this.tooBig ? settle(null, EMPTY, false) : readJsonBody(this.text + this.decoder.decode());
++    return this.done;
++  }
++}
++
++/** A reader for one answer, chosen by its content type (`text/event-stream` or JSON). */
++export function anthropicUsageReader(contentType: string | undefined): UsageReader {
++  return /^\s*text\/event-stream\b/i.test(contentType ?? '') ? new SseUsageReader() : new JsonUsageReader();
++}
++
++/**
++ * The proxy's record of one call from a reading (plan 3.2). IDs come from the rendered proxy config,
++ * never from the request. Count mode stores no model and no counts.
++ */
++export function toUsageRecord(
++  ids: { runId: string | null; stepId: string; seq: number },
++  status: number,
++  reading: UsageReading | null,
++  mode: MeterMode,
++): UsageRecord {
++  const r = mode === 'usage' ? reading : null;
++  return {
++    runId: ids.runId,
++    stepId: ids.stepId,
++    seq: ids.seq,
++    model: r?.model ?? null,
++    provider: null,
++    status,
++    input: r?.complete ? r.input : null,
++    output: r?.complete ? r.output : null,
++    cacheRead: r?.complete ? r.cacheRead : null,
++    cacheWrite: r?.complete ? r.cacheWrite : null,
++  };
++}
+diff --git a/core/packages/route-anthropic/tsconfig.json b/core/packages/route-anthropic/tsconfig.json
+new file mode 100644
+index 0000000..e1196fd
+--- /dev/null
++++ b/core/packages/route-anthropic/tsconfig.json
+@@ -0,0 +1,14 @@
++{
++  "extends": "../../tsconfig.base.json",
++  "compilerOptions": {
++    "rootDir": "src",
++    "outDir": "dist",
++    "tsBuildInfoFile": "dist/.tsbuildinfo"
++  },
++  "include": ["src/**/*"],
++  "references": [
++    {
++      "path": "../seams"
++    }
++  ]
++}
+diff --git a/core/pnpm-lock.yaml b/core/pnpm-lock.yaml
+index b9f3fcc..0f20f3f 100644
+--- a/core/pnpm-lock.yaml
++++ b/core/pnpm-lock.yaml
+@@ -341,6 +341,25 @@ importers:
+         specifier: 'catalog:'
+         version: 5.1.2(@types/node@22.20.7)(vite@8.4.0(@types/node@22.20.7)(jiti@2.7.0)(yaml@2.9.1))
+ 
++  packages/route-anthropic:
++    dependencies:
++      '@asf/seams':
++        specifier: workspace:*
++        version: link:../seams
++      zod:
++        specifier: 'catalog:'
++        version: 4.6.7
++    devDependencies:
++      '@types/node':
++        specifier: 'catalog:'
++        version: 22.20.7
++      typescript:
++        specifier: 'catalog:'
++        version: 5.9.3
++      vitest:
++        specifier: 'catalog:'
++        version: 5.1.2(@types/node@22.20.7)(vite@8.4.0(@types/node@22.20.7)(jiti@2.7.0)(yaml@2.9.1))
++
+   packages/sandbox-poc:
+     dependencies:
+       '@asf/seams':
+-- 
+2.43.0
+

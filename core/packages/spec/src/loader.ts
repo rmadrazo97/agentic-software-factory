@@ -3,7 +3,14 @@
 // FACTORY_FILES read at the protected head; `factory validate` passes the whole `.factory/`
 // tree, so local agents, skills and extra policies are refused rather than unseen. A file
 // that is never passed cannot loosen anything: whatever would use it fails to resolve.
-import { type EffectiveConfig, type Repo, type SpecApi, type SpecProblem, type SpecResult, unbuiltSpecParts } from '@asf/api';
+import {
+  type EffectiveConfig,
+  type Repo,
+  type SpecApi,
+  type SpecProblem,
+  type SpecResult,
+  unbuiltSpecParts,
+} from '@asf/api';
 import { buildEffectiveConfig } from './effective.js';
 import { checkGuardrails } from './guardrails.js';
 import { checkModelMap } from './model-map.js';

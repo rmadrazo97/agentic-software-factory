@@ -270,7 +270,9 @@ export const LOG_EVENTS = {
    * The crash sweep queued a `running` run again (§3.3): `attempt` is its new `attempts` (1 to 3);
    * `fromSha` the pushed head it resumes from (null: nothing was pushed, so `app_commit`).
    */
-  'run.requeued': z.object({ attempt: z.number().int().min(1).max(MAX_ATTEMPTS), fromSha: ShaSchema.nullable() }).strict(),
+  'run.requeued': z
+    .object({ attempt: z.number().int().min(1).max(MAX_ATTEMPTS), fromSha: ShaSchema.nullable() })
+    .strict(),
   /** A pack version was applied (§3.5): the locked commit whose tree matched. */
   'pack.applied': z.object({ commit: ShaSchema }).strict(),
   /** A pack version was refused; the last valid version stays (invariant 24). */

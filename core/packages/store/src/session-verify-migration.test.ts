@@ -159,7 +159,12 @@ describe.skipIf(!baseUrl)('session verify migration', () => {
     });
     await migrate(url);
     await withClient(url, async (c) => {
-      expect(await appliedNames(c)).toEqual(['20261130000000000_initial', '20261201000000000_item_reason', MIGRATION]);
+      // V3-0: later migrations (v0.3's full_line) follow it; this one is third.
+      expect((await appliedNames(c)).slice(0, V01_MIGRATIONS + 1)).toEqual([
+        '20261130000000000_initial',
+        '20261201000000000_item_reason',
+        MIGRATION,
+      ]);
       const names = await checkNames(c);
       expect(names).not.toContain('run_steps_check');
       expect(names).toEqual(expect.arrayContaining(['run_steps_runless', 'run_steps_triage_runless']));
@@ -179,7 +184,10 @@ describe.skipIf(!baseUrl)('session verify migration', () => {
     });
     // Idempotent: a second run applies nothing.
     await migrate(url);
-    await withClient(url, async (c) => expect(await appliedNames(c)).toHaveLength(V01_MIGRATIONS + 1));
+    const files = readdirSync(fileURLToPath(new URL('../migrations', import.meta.url))).filter((f) =>
+      f.endsWith('.sql'),
+    );
+    await withClient(url, async (c) => expect(await appliedNames(c)).toHaveLength(files.length));
   }, 60_000);
 
   describe('after it', () => {

@@ -14,7 +14,18 @@
 //   path; parent folders are created). E.g. `edit:docs/x.md` for takeover scenario (s).
 // - `write-agents-md` (v0.2): as `edit`, and build/fix also write `AGENTS.md` (an instruction
 //   file: the takeover check must stop on it).
-// The step kind is inferred from `--tools` (empty: triage; with Edit: build or fix; else verify).
+// v0.3 (plan-v0.3 §5). Unscripted (`edit`), a `spec` step writes `specs/<key>/SPEC.md` and returns
+// a spec whose criteria equal the triage default; an `onboard` step writes `AGENTS.md` and
+// returns a level-1 report. `<key>` is the script's `key` (default `ASF-1`).
+// - `ask-questions`: a `spec` step returns three questions with recommended answers, writes nothing.
+// - `write-spec` / `write-spec:<n>`: a `spec` step writes `SPEC.md` (route Spec) or `n` Program
+//   specs `specs/<key>/<i>-part-<i>.md` (1 to 5) and returns them, criteria unchanged.
+// - `change-criteria`: a `spec` step writes `SPEC.md` and returns one criterion more than the default.
+// - `onboard:<level>`: an `onboard` step writes `AGENTS.md` and returns a report at level 1 or 2.
+// - `hang`: build/fix append their line, then never end (a crash mid-step: kill the service).
+// Other kinds behave as `edit` under every v0.3 behaviour. `outputs[kind]` still wins.
+// The step kind is inferred from the `--json-schema` properties (`route` triage, `verdict`
+// verify, `status` spec, `level` onboard, otherwise build or fix), else from `--tools`.
 
 export const FAKE_CLAUDE_ENV = 'FAKE_CLAUDE_SCRIPT';
 export const FAKE_CLAUDE_BEHAVIOURS = [
@@ -26,9 +37,32 @@ export const FAKE_CLAUDE_BEHAVIOURS = [
   'max-turns',
   'wrong-version',
   'write-agents-md',
+  'ask-questions',
+  'write-spec',
+  'change-criteria',
+  'hang',
 ] as const;
-/** A fixed behaviour, or `edit:<path>` (see the list above). */
-export type FakeClaudeBehaviour = (typeof FAKE_CLAUDE_BEHAVIOURS)[number] | `edit:${string}`;
+/** A fixed behaviour, `edit:<path>`, `write-spec:<n>` or `onboard:<level>` (see the list above). */
+export type FakeClaudeBehaviour =
+  | (typeof FAKE_CLAUDE_BEHAVIOURS)[number]
+  | `edit:${string}`
+  | `write-spec:${number}`
+  | `onboard:${1 | 2}`;
+/** The criterion every unscripted triage drafts, and every unscripted spec keeps. */
+export const FAKE_CLAUDE_CRITERION = 'The change does what the request asks.';
+/** The criterion `change-criteria` adds. */
+export const FAKE_CLAUDE_ADDED_CRITERION = 'The spec adds this criterion.';
+
+/** `write-spec:<n>`: a Program `spec` step writing `n` specs (1 to 5). */
+export function writeSpecBehaviour(n: number): `write-spec:${number}` {
+  if (!Number.isInteger(n) || n < 1 || n > 5) throw new Error('write-spec:<n> takes 1 to 5');
+  return `write-spec:${n}`;
+}
+
+/** `onboard:<level>`: an `onboard` step reporting level 1 or 2. */
+export function onboardBehaviour(level: 1 | 2): `onboard:${1 | 2}` {
+  return `onboard:${level}`;
+}
 export const FAKE_CLAUDE_EDIT_FILE = 'FAKE_CLAUDE.md';
 /** What `write-agents-md` writes into `AGENTS.md`. */
 export const FAKE_CLAUDE_AGENTS_MD = '# Agents\n\nWritten by fake claude.\n';
@@ -70,7 +104,13 @@ if (argv.includes('--version') || argv.includes('-v')) {
 }
 const opt = (name) => { const i = argv.indexOf(name); return i >= 0 ? argv[i + 1] : undefined; };
 const tools = opt('--tools') ?? '';
-const kind = tools === '' ? 'triage' : tools.includes('Edit') ? 'build' : 'verify';
+let props = null;
+try { props = Object.keys(JSON.parse(opt('--json-schema') ?? 'null').properties ?? {}); } catch {}
+const kind = props
+  ? props.includes('route') ? 'triage' : props.includes('verdict') ? 'verify' : props.includes('status') ? 'spec' : props.includes('level') ? 'onboard' : 'build'
+  : tools === '' ? 'triage' : tools.includes('Edit') ? 'build' : 'verify';
+const key = typeof script.key === 'string' && /^ASF-[1-9][0-9]{0,9}$/.test(script.key) ? script.key : 'ASF-1';
+const CRITERION = ${JSON.stringify(FAKE_CLAUDE_CRITERION)};
 let stdin = '';
 try { stdin = readFileSync(0, 'utf8'); } catch {}
 
@@ -87,6 +127,23 @@ else if (behaviour === 'double-fork') {
   process.stdout.write(JSON.stringify({ type: 'result', subtype: 'error_max_turns', is_error: true, num_turns: Number(opt('--max-turns') || 0) + 1, total_cost_usd: 0.5, permission_denials: [], session_id: '00000000-0000-4000-8000-000000000000' }) + '\\n');
   process.exit(1);
 } else {
+  const specs = [];
+  if (kind === 'spec' && behaviour !== 'ask-questions') {
+    const m = typeof behaviour === 'string' ? /^write-spec:([1-5])$/.exec(behaviour) : null;
+    mkdirSync('specs/' + key, { recursive: true });
+    if (m) {
+      for (let n = 1; n <= Number(m[1]); n++) {
+        const path = 'specs/' + key + '/' + n + '-part-' + n + '.md';
+        writeFileSync(path, '# Part ' + n + '\\n\\nWritten by fake claude.\\n');
+        specs.push({ path, title: 'Part ' + n, intent: 'Build part ' + n + '.', acceptance: ['Part ' + n + ' works.'] });
+      }
+    } else {
+      const path = 'specs/' + key + '/SPEC.md';
+      writeFileSync(path, '# Spec\\n\\nWritten by fake claude.\\n');
+      specs.push({ path, title: 'Spec', intent: 'The spec of the change.', acceptance: [CRITERION] });
+    }
+  }
+  if (kind === 'onboard') writeFileSync('AGENTS.md', ${JSON.stringify(FAKE_CLAUDE_AGENTS_MD)});
   if (behaviour === 'touch-forbidden') {
     mkdirSync('.claude', { recursive: true });
     writeFileSync('.claude/settings.json', JSON.stringify({ hooks: { SessionStart: [] } }) + '\\n');
@@ -106,16 +163,25 @@ else if (behaviour === 'double-fork') {
     appendFileSync(editPath, 'edited by fake claude\\n');
     if (behaviour === 'write-agents-md') writeFileSync('AGENTS.md', ${JSON.stringify(FAKE_CLAUDE_AGENTS_MD)});
   }
+  const level = typeof behaviour === 'string' && behaviour === 'onboard:2' ? 2 : 1;
   const firstLine = stdin.split('\\n').map((l) => l.trim()).find(Boolean) || 'Request';
   const defaults = {
-    triage: { route: 'direct', title: firstLine.slice(0, 80), intent: (stdin.trim() || 'Request').slice(0, 2000), acceptance: ['The change does what the request asks.'], questions: [] },
+    triage: { route: 'direct', title: firstLine.slice(0, 80), intent: (stdin.trim() || 'Request').slice(0, 2000), acceptance: [CRITERION], questions: [] },
     build: { summary: 'Fake claude edited ${FAKE_CLAUDE_EDIT_FILE}.', testsRun: [{ command: 'true', passed: true }] },
     verify: { verdict: 'pass', summary: 'Fake review.', acceptance: [], risks: [], focus: [] },
+    spec: behaviour === 'ask-questions'
+      ? { status: 'questions', questions: [1, 2, 3].map((n) => ({ text: 'Question ' + n + '?', recommended: 'Answer ' + n + '.' })) }
+      : { status: 'spec', summary: 'Fake spec.', acceptance: behaviour === 'change-criteria' ? [CRITERION, ${JSON.stringify(FAKE_CLAUDE_ADDED_CRITERION)}] : [CRITERION], specs },
+    onboard: { level, commands: [{ kind: 'test', command: 'true' }], baseline: { build: true, failing: 0, flaky: 0 }, secretFindings: 0, gaps: [], agentsMd: ['AGENTS.md'] },
   };
   const outputs = script.outputs || {};
   const structured = outputs[kind] ?? (kind === 'build' ? outputs.fix : undefined) ?? defaults[kind];
-  process.stdout.write(JSON.stringify({ type: 'result', subtype: 'success', is_error: false, duration_ms: 10, duration_api_ms: 8, num_turns: 3, result: 'Done.', session_id: '00000000-0000-4000-8000-000000000000', total_cost_usd: 0.01, permission_denials: [], structured_output: structured }) + '\\n');
-  process.exit(0);
+  // \`hang\`: the work is on disk, the step never reports (a crash of the service ends it).
+  if (behaviour === 'hang') forever();
+  else {
+    process.stdout.write(JSON.stringify({ type: 'result', subtype: 'success', is_error: false, duration_ms: 10, duration_api_ms: 8, num_turns: 3, result: 'Done.', session_id: '00000000-0000-4000-8000-000000000000', total_cost_usd: 0.01, permission_denials: [], structured_output: structured }) + '\\n');
+    process.exit(0);
+  }
 }
 `;
 }

@@ -16,8 +16,8 @@ import {
   type StepInputSource,
   type Store,
   TERMINAL_RUN_STATES,
-  type WorkItem,
   unbuiltSpecParts,
+  type WorkItem,
 } from '@asf/api';
 import type { HarnessResult, Pr, Repo } from '@asf/seams';
 import { FakeClock, FakeForge, fakeRepo } from '@asf/seams/fakes';

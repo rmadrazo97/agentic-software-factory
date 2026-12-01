@@ -1,11 +1,19 @@
 import { randomUUID } from 'node:crypto';
-import { stepOutputJsonSchema } from '@asf/api';
+import { STEP_OUTPUT_SCHEMAS, type StepKind, stepOutputJsonSchema } from '@asf/api';
 import { afterAll, describe, expect, it } from 'vitest';
 import { harnessContract } from '../contract/harness.js';
 import { listLocalProcesses } from '../contract/processes.js';
 import { STEP_DIRS } from '../layout.js';
 import { readTar, tarFromFiles } from '../tar.js';
-import { editBehaviour, FAKE_CLAUDE_AGENTS_MD, FAKE_CLAUDE_EDIT_FILE } from './fake-claude.js';
+import {
+  editBehaviour,
+  FAKE_CLAUDE_ADDED_CRITERION,
+  FAKE_CLAUDE_AGENTS_MD,
+  FAKE_CLAUDE_CRITERION,
+  FAKE_CLAUDE_EDIT_FILE,
+  onboardBehaviour,
+  writeSpecBehaviour,
+} from './fake-claude.js';
 import { FakeHarness } from './harness.js';
 import { FakeSandbox } from './sandbox.js';
 
@@ -22,11 +30,7 @@ describe('fake-claude behaviours through FakeSandbox', () => {
     hs.cleanup();
   });
 
-  async function runStep(
-    kind: 'triage' | 'build' | 'verify',
-    behaviour?: Parameters<FakeHarness['setScript']>[0],
-    timeoutMs = 20_000,
-  ) {
+  async function runStep(kind: StepKind, behaviour?: Parameters<FakeHarness['setScript']>[0], timeoutMs = 20_000) {
     hs.setScript(behaviour);
     const h = await sb.create(randomUUID(), randomUUID(), {});
     await sb.putFiles(h, tarFromFiles({ 'README.md': 'app\n' }), STEP_DIRS.worktree);
@@ -116,6 +120,74 @@ describe('fake-claude behaviours through FakeSandbox', () => {
     expect(res.timedOut).toBe(true);
     expect((await listLocalProcesses()).filter((c) => c.includes('sleep 3600')).length).toBeLessThanOrEqual(before);
     await sb.destroy(h);
+  });
+  describe('v0.3 behaviours', () => {
+    const paths = async (h: Awaited<ReturnType<typeof runStep>>['h']) =>
+      (await readTar(await sb.getFiles(h, { kind: 'worktree', srcRel: STEP_DIRS.worktree }))).map((f) => f.path);
+    const parsed = <K extends StepKind>(kind: K, stdout: string) =>
+      STEP_OUTPUT_SCHEMAS[kind].parse(hs.parseResult(stdout).structured);
+
+    it('unscripted spec writes specs/<key>/SPEC.md and keeps the criteria; the output parses', async () => {
+      const { h, res } = await runStep('spec', { behaviour: 'edit', key: 'ASF-9' });
+      expect(parsed('spec', res.stdout)).toEqual({
+        status: 'spec',
+        summary: 'Fake spec.',
+        acceptance: [FAKE_CLAUDE_CRITERION],
+        specs: [
+          {
+            path: 'specs/ASF-9/SPEC.md',
+            title: 'Spec',
+            intent: 'The spec of the change.',
+            acceptance: [FAKE_CLAUDE_CRITERION],
+          },
+        ],
+      });
+      expect(await paths(h)).toEqual(expect.arrayContaining(['specs/ASF-9/SPEC.md']));
+      expect(await paths(h)).not.toContain(FAKE_CLAUDE_EDIT_FILE);
+      await sb.destroy(h);
+    });
+    it('ask-questions returns three questions with recommended answers and writes nothing', async () => {
+      const { h, res } = await runStep('spec', { behaviour: 'ask-questions' });
+      const out = parsed('spec', res.stdout);
+      expect(out.status).toBe('questions');
+      expect(out.status === 'questions' ? out.questions : []).toHaveLength(3);
+      expect(await paths(h)).toEqual(['README.md']);
+      await sb.destroy(h);
+    });
+    it('write-spec:<n> writes n Program specs', async () => {
+      const { h, res } = await runStep('spec', { behaviour: writeSpecBehaviour(3), key: 'ASF-4' });
+      const out = parsed('spec', res.stdout);
+      expect(out.status === 'spec' ? out.specs.map((s) => s.path) : []).toEqual([
+        'specs/ASF-4/1-part-1.md',
+        'specs/ASF-4/2-part-2.md',
+        'specs/ASF-4/3-part-3.md',
+      ]);
+      expect(await paths(h)).toEqual(expect.arrayContaining(['specs/ASF-4/3-part-3.md']));
+      expect(() => writeSpecBehaviour(6)).toThrow();
+      await sb.destroy(h);
+    });
+    it('change-criteria adds a criterion', async () => {
+      const { h, res } = await runStep('spec', { behaviour: 'change-criteria' });
+      const out = parsed('spec', res.stdout);
+      expect(out.status === 'spec' ? out.acceptance : []).toEqual([FAKE_CLAUDE_CRITERION, FAKE_CLAUDE_ADDED_CRITERION]);
+      await sb.destroy(h);
+    });
+    it('onboard:<level> writes AGENTS.md and reports that level; unscripted onboard is level 1', async () => {
+      const a = await runStep('onboard', { behaviour: onboardBehaviour(2) });
+      expect(parsed('onboard', a.res.stdout)).toMatchObject({ level: 2, secretFindings: 0, agentsMd: ['AGENTS.md'] });
+      expect(await paths(a.h)).toContain('AGENTS.md');
+      const b = await runStep('onboard');
+      expect(parsed('onboard', b.res.stdout)).toMatchObject({ level: 1 });
+      await sb.destroy(a.h);
+      await sb.destroy(b.h);
+    });
+    it('hang: build writes its edit and never reports', async () => {
+      const { h, res } = await runStep('build', { behaviour: 'hang' }, 1500);
+      expect(res.timedOut).toBe(true);
+      expect(hs.parseResult(res.stdout).ok).toBe(false);
+      expect(await paths(h)).toContain(FAKE_CLAUDE_EDIT_FILE);
+      await sb.destroy(h);
+    });
   });
   it('wrong-version changes --version', async () => {
     hs.setScript({ behaviour: 'wrong-version' });

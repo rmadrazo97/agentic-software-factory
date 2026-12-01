@@ -367,7 +367,10 @@ export type AcceptHandover = z.infer<typeof AcceptHandoverSchema>;
 /** One answer of `answer`: the text, or the step's recommended answer for that question. */
 export const AnswerItemSchema = z.union([
   z
-    .object({ n: z.number().int().min(1).max(STEP_LIMITS.questionsMax), text: z.string().min(1).max(STEP_LIMITS.answer) })
+    .object({
+      n: z.number().int().min(1).max(STEP_LIMITS.questionsMax),
+      text: z.string().min(1).max(STEP_LIMITS.answer),
+    })
     .strict(),
   z.object({ n: z.number().int().min(1).max(STEP_LIMITS.questionsMax), recommended: z.literal(true) }).strict(),
 ]);

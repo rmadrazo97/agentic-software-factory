@@ -1,0 +1,3340 @@
+From aae0fc05763c19c07465aa29dd3152af38eeddde Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Tue, 1 Dec 2026 02:37:32 +0000
+Subject: [PATCH] v0.6 ahead: sandbox-e2b
+
+E2B Embed sandbox adapter (V6-3) behind the existing sandbox seam, with an
+HTTP fake of the E2B API whose sandboxes run in user/PID/mount/network
+namespaces. sandboxContract passes; inv-49/50 refusals, no-credential checks
+and the fault table are tested. Contract deltas in
+core/.build/requests/ahead-v06-e2b.md.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01XFDgWAx11SfQwBccSAMnQs
+---
+ core/.build/notes/ahead-v06-e2b.md            |  42 ++
+ core/.build/requests/ahead-v06-e2b.md         |  66 +++
+ core/.dependency-cruiser.cjs                  |   2 +-
+ core/packages/sandbox-e2b/package.json        |  35 ++
+ core/packages/sandbox-e2b/src/adapter.test.ts | 277 +++++++++
+ core/packages/sandbox-e2b/src/adapter.ts      | 507 ++++++++++++++++
+ .../sandbox-e2b/src/adapter.unit.test.ts      | 190 ++++++
+ core/packages/sandbox-e2b/src/checks.test.ts  | 165 ++++++
+ core/packages/sandbox-e2b/src/checks.ts       | 185 ++++++
+ core/packages/sandbox-e2b/src/client.ts       | 110 ++++
+ .../packages/sandbox-e2b/src/contract.test.ts |  25 +
+ core/packages/sandbox-e2b/src/http-client.ts  | 342 +++++++++++
+ core/packages/sandbox-e2b/src/index.ts        |  19 +
+ .../sandbox-e2b/src/proposed-contract.ts      |  36 ++
+ .../packages/sandbox-e2b/src/template.test.ts |  68 +++
+ .../src/testing/fake-e2b-server.ts            | 551 ++++++++++++++++++
+ .../sandbox-e2b/src/testing/harness.ts        | 108 ++++
+ .../sandbox-e2b/src/testing/namespaces.ts     | 119 ++++
+ core/packages/sandbox-e2b/src/vm.ts           | 122 ++++
+ core/packages/sandbox-e2b/template/Dockerfile |  25 +
+ .../sandbox-e2b/template/asf-lockdown         |  66 +++
+ core/packages/sandbox-e2b/template/build.sh   |  31 +
+ core/packages/sandbox-e2b/tsconfig.json       |  14 +
+ core/pnpm-lock.yaml                           |  16 +
+ 24 files changed, 3120 insertions(+), 1 deletion(-)
+ create mode 100644 core/.build/notes/ahead-v06-e2b.md
+ create mode 100644 core/.build/requests/ahead-v06-e2b.md
+ create mode 100644 core/packages/sandbox-e2b/package.json
+ create mode 100644 core/packages/sandbox-e2b/src/adapter.test.ts
+ create mode 100644 core/packages/sandbox-e2b/src/adapter.ts
+ create mode 100644 core/packages/sandbox-e2b/src/adapter.unit.test.ts
+ create mode 100644 core/packages/sandbox-e2b/src/checks.test.ts
+ create mode 100644 core/packages/sandbox-e2b/src/checks.ts
+ create mode 100644 core/packages/sandbox-e2b/src/client.ts
+ create mode 100644 core/packages/sandbox-e2b/src/contract.test.ts
+ create mode 100644 core/packages/sandbox-e2b/src/http-client.ts
+ create mode 100644 core/packages/sandbox-e2b/src/index.ts
+ create mode 100644 core/packages/sandbox-e2b/src/proposed-contract.ts
+ create mode 100644 core/packages/sandbox-e2b/src/template.test.ts
+ create mode 100644 core/packages/sandbox-e2b/src/testing/fake-e2b-server.ts
+ create mode 100644 core/packages/sandbox-e2b/src/testing/harness.ts
+ create mode 100644 core/packages/sandbox-e2b/src/testing/namespaces.ts
+ create mode 100644 core/packages/sandbox-e2b/src/vm.ts
+ create mode 100644 core/packages/sandbox-e2b/template/Dockerfile
+ create mode 100755 core/packages/sandbox-e2b/template/asf-lockdown
+ create mode 100755 core/packages/sandbox-e2b/template/build.sh
+ create mode 100644 core/packages/sandbox-e2b/tsconfig.json
+
+diff --git a/core/.build/notes/ahead-v06-e2b.md b/core/.build/notes/ahead-v06-e2b.md
+new file mode 100644
+index 0000000..2f6d50e
+--- /dev/null
++++ b/core/.build/notes/ahead-v06-e2b.md
+@@ -0,0 +1,42 @@
++# ahead-v06-e2b: `packages/sandbox-e2b` (plan-v0.6 V6-3, built ahead of v0.6 wave A)
++
++Owned: `packages/sandbox-e2b/**` (new). Edited outside it: `.dependency-cruiser.cjs` (`ADAPTERS` names the package). Requests: `.build/requests/ahead-v06-e2b.md` (seams create rules, `sandboxContract` create options, root tsconfig reference, lint-sh path, OWNERS).
++State: `tsc -b packages/sandbox-e2b`, Biome, dependency-cruiser (rule checked with a planted `packages/spec` import) and shellcheck on `template/*` pass. Vitest: 80 tests, 3 runs green, about 5 s; no process or temp folder left behind. `sandboxContract` (unchanged, from `@asf/seams/contract`) passes 13/13 through the real HTTP client and the fake E2B server.
++
++## Layout
++- `src/client.ts` the `E2bClient` interface (control plane + envd) and `E2bApiError` (fixed text: no body, URL or token). `src/http-client.ts` the `fetch` client: REST + `X-API-Key`; envd over Connect (JSON codec, 5-byte envelopes) for `process.Process/Start` (server stream) and `SendSignal`, REST `/files` (multipart up, raw down), user as HTTP Basic, `X-Access-Token`, `E2b-Sandbox-Id`/`-Port` headers.
++- `src/checks.ts` fail-closed checks and the one request builder: `kvmUsable` (char device 10:232, opens O_RDWR), `checkProxy`, `checkTemplate`, `buildCreateRequest` + `CREATE_REQUEST_KEYS` allow-list, `checkInboundTar`.
++- `src/vm.ts` what the adapter assumes of the VM (run user `asf`, step folder `/home/asf/step`, `/usr/local/sbin/asf-lockdown`) and its fixed scripts (every variable part is a positional argument).
++- `src/adapter.ts` `E2bSandbox`. `src/proposed-contract.ts` stand-ins until V6-0.
++- `src/testing/fake-e2b-server.ts`, `src/testing/namespaces.ts`, `src/testing/harness.ts` (test code: dependency-cruiser's `testing/` rule). The plan named `test/fake-e2b-server.ts`; `rootDir: src` and Vitest's `src/**/*.test.ts` put it under `src/testing/`.
++- `template/` `Dockerfile` (run user, no sudo, no setuid/setgid binaries, no Docker), `asf-lockdown` (root-only), `build.sh` (refuses a base not pinned by digest; prints the build to pin).
++
++## How it works (one line each)
++- `create`: one `SandboxRefused` for every failed pre-check (`isolation-unavailable`, `proxy-required`, `template-mismatch`) before any VM exists; then `POST /sandboxes` with `allow_internet_access:false`, `network {allowOut:[proxy IP], denyOut:['0.0.0.0/0'], allowPublicTraffic:false}`, `secure:true`, metadata `{asf:'v1', asfRunId, asfStepId}`; then the template lockdown as root (CA, empty resolv.conf, iptables/ip6tables: out only to proxy IP **and port**, in only envd); then a probe as the run user (metadata address, public v4/v6, the gateway and the proxy IP on `hostProbePorts`, the proxy's own `ip:port` skipped): any reach, or a probe that does not finish, is `host-reachable` and the VM is destroyed.
++- A create that fails or times out lists by metadata and kills what it finds (a timed-out create may have made a VM).
++- `exec`: `sh -c WRAP` → `env -i <exact env> timeout -k 5 <secs> argv`, stdin from an uploaded file, stdout/stderr to files (a left-behind background process cannot hold envd's stream open); then COLLECT as the run user: `kill -9 -1` first, then the capped output. Watchdog at `timeoutMs + 5 s + execGraceMs` sends SIGKILL and reports `timedOut`. `timedOut` = watchdog, or elapsed ≥ timeout with exit 124/137/signal; then `exitCode: null`. Destroy during exec resolves with `exitCode: null`; a VM lost otherwise throws `transport`.
++- `putFiles`: tar refused before upload if unsafe; upload; in-VM sha256 check (a half-uploaded tar extracts nothing), GNU tar extract, `git init` + base commit for `worktree`. `getFiles`: `git ls-files -z -co --exclude-standard` | `tar --null --verbatim-files-from` (a file named `--checkpoint-action=…` stays a name), download capped at the publish caps + 64 MiB.
++- `destroy`: `DELETE`, 404 is success; a failed delete throws and the handle stays unusable (retry or reaper). `list`: by metadata, re-filtered client-side (only `asf:'v1'` sandboxes, the asked run, well-formed IDs).
++- No credential in the VM: the API key goes only to the control plane; envd's access token lives in adapter memory; envd `envs` is always `{}`; the proxy URL may not carry userinfo, the CA may not carry a key.
++
++## The fake E2B server
++- One in-process HTTP server for both APIs; envd requests routed by `E2b-Sandbox-Id`. Records every request (`requests`), issues per-sandbox access tokens, faults per op: `{status}`, `hang`, `hang-after-create`, `cut-upload`, `truncate-upload`, `vanish-after-start`; `vanish(id)`; `leaveNetworkOpen` (a provider that ignores the network settings).
++- Each sandbox is a real isolation unit: unprivileged user + PID + mount (+ network) namespaces via `unshare`/`nsenter --preserve-credentials`; the VM's folder is bind-mounted over `/home`, so in-VM absolute paths are real; `kill -9 -1` stays inside the PID namespace (the fake refuses to start unless the init's PID namespace differs from the test's). The network namespace really is closed, so the contract's egress-escape case fails for a real reason; the lockdown emulation forwards exactly the allowed `127.0.0.1:<port>` into it (needs `ip` or `python3` to bring loopback up). Root is emulated for the lockdown command only. File API paths: only under `/home/asf/`, never through a symlink.
++- Needs Linux with unprivileged user namespaces (works here as root and as `nobody`). Where absent, the namespace suites show as skipped with the reason; checks and scripted-client tests (inv-50 refusals, control-plane faults) run everywhere. Ubuntu 24.04 CI runners may restrict unprivileged user namespaces via AppArmor: if the `test` job shows the skip, set `kernel.apparmor_restrict_unprivileged_userns=0` in the job (or run this package under sudo).
++
++## Invariants covered (plan-v0.6 §7)
++- inv-47 (part): no `create` without a valid proxy (`proxy-required`, no create call).
++- inv-48 policy side on the fake: only the proxy address and port answer; the proxy IP on another port and public addresses do not; probe refusal on an open network. The boundary group stays wave D's (real E2B, `boundary: 'real'`).
++- inv-49: every create request the fake received holds only allow-listed keys (the current E2B OpenAPI has `envVars`, `mcp`, `iam.tokens`, `volumeMounts`: none can be built); process starts carry `envs: {}`; no Docker socket inside; template has no Docker.
++- inv-50 (adapter part): no KVM → `isolation-unavailable` with zero create requests; a throwing KVM check counts as absent.
++- Fault table: 500 (create, templates, delete), timeout (orphan killed by metadata), VM gone mid-exec, half-uploaded and cut uploads.
++- "The microVM holds no credential": API key and every envd token absent from every envd request body/query/upload, from every file in the VM, and the command's environment is exactly the given one (`env`, `/proc/$$/environ`).
++
++## Sources (E2B public API)
++- Control plane: `e2b-dev/E2B` `spec/openapi.yml` (read 2026-12-01): `X-API-Key`; `POST /sandboxes` → 201 `Sandbox {sandboxID, templateID, clientID, envdVersion, envdAccessToken?, domain?}`; `GET /sandboxes?metadata=<URL-encoded k=v&…>`; `DELETE /sandboxes/{id}` 204/404; `Template.buildID` = last successful build. v1 create/list are marked deprecated in favour of `/v2/sandboxes` (same bodies): move at RT-1a. `secure` is marked deprecated and ignored (tokens always issued); still sent.
++- envd: Connect service `process.Process` (`Start` server stream of `{event:{start|data|end|keepalive}}`, `SendSignal {process:{pid}, signal:'SIGNAL_SIGKILL'}`) and REST `/files?path=&username=` as used by E2B's JS SDK; from the SDK and envd spec as published, not re-read in this session. Spike RT-1a confirms them against Embed.
++
++## Open, for the owner or later rungs
++- E2B `allowOut` is address-level; the port restriction (seat listener on the same host, inv-48) rests on the in-VM firewall. Whether `allow_internet_access:false` overrides `allowOut` is RT-1a (if it does, runs fail closed: the proxy is unreachable). E2B's network config now also has `egressProxy`, `dnsServers`, `rules`: unused here; RT-1a may prefer `egressProxy` over the in-VM firewall.
++- Nested Docker: allowed by the plan, not in the template; a `docker` group would let the run user rewrite the in-VM firewall. If needed, E2B's network layer alone must then hold the port rule.
++- `templateId` has no `DeployConfig` field yet (request §5).
+diff --git a/core/.build/requests/ahead-v06-e2b.md b/core/.build/requests/ahead-v06-e2b.md
+new file mode 100644
+index 0000000..e1e337b
+--- /dev/null
++++ b/core/.build/requests/ahead-v06-e2b.md
+@@ -0,0 +1,66 @@
++# ahead-v06-e2b requests (V6-3 built ahead; apply at v0.6 wave A)
++
++Package `packages/sandbox-e2b` is built against today's seams. Its local stand-ins are in `src/proposed-contract.ts`; after these land, delete that file's definitions and import from `@asf/seams`.
++
++## 1. seams: three create rules (owner: V6-0; plan-v0.6 §5 already lists them)
++```diff
++--- a/core/packages/seams/src/rules.ts
+++++ b/core/packages/seams/src/rules.ts
++ export const SANDBOX_CREATE_RULES = {
++   leftoverProcess: 'leftover-process',
++   hostReachable: 'host-reachable',
++   hostMount: 'host-mount',
++   /** A cron table, at job or linger flag exists for the run user (plan §3 "No cron, at or linger"). */
++   scheduledJob: 'scheduled-job',
+++  /** No usable `/dev/kvm`: no microVM, so no run (decision 18). */
+++  isolationUnavailable: 'isolation-unavailable',
+++  /** `opts.proxy` absent or malformed: no sandbox without its run proxy (runtime 1). */
+++  proxyRequired: 'proxy-required',
+++  /** The template build is not the pinned one, or `opts.image` names another. */
+++  templateMismatch: 'template-mismatch',
++ } as const;
++```
++Then in `sandbox-e2b`: `E2B_CREATE_RULES.x` → `SANDBOX_CREATE_RULES.x` (values are identical).
++
++## 2. seams: `sandboxContract` passes create options (owner: V6-0)
++Why: `E2bSandbox.create` refuses without a proxy (inv-47, plan §3.2 `proxy-required`), and the suite calls `create(run, step, {})`. The test wraps the adapter meanwhile (`src/testing/harness.ts` `withCreateOpts`); the suite should do it.
++```diff
++--- a/core/packages/seams/src/contract/sandbox.ts
+++++ b/core/packages/seams/src/contract/sandbox.ts
++ export interface SandboxContractEnv {
++   sandbox: Sandbox;
+++  /** Options for every `create` the suite makes (an adapter that needs a proxy gets one here). */
+++  createOpts?: () => Promise<{ image?: string; size?: string; proxy?: ProxySpec }>;
++@@
++-    async function fresh(files: Record<string, string> = { 'a.txt': 'one\n' }): Promise<SandboxHandle> {
++-      const h = await sb.create(run(), step(), {});
+++    const opts = async () => (await env.createOpts?.()) ?? {};
+++    async function fresh(files: Record<string, string> = { 'a.txt': 'one\n' }): Promise<SandboxHandle> {
+++      const h = await sb.create(run(), step(), await opts());
++```
++…and the same `await opts()` in the three other `sb.create(…, {})` calls ("destroy is idempotent", "list works", "putFiles keeps a symlink"). `egressContract` (new in V6-0) should take the same option. Then `src/contract.test.ts` passes `createOpts: async () => ({ proxy: rig.proxy })` and drops the wrapper.
++
++## 3. Root build and lint pick the package up (owner: V6-0 / workspace)
++```diff
++--- a/core/tsconfig.json
+++++ b/core/tsconfig.json
++     {
++       "path": "./packages/sandbox-poc"
++     },
+++    {
+++      "path": "./packages/sandbox-e2b"
+++    },
++```
++```diff
++--- a/core/scripts/lint-sh.sh
+++++ b/core/scripts/lint-sh.sh
++-  find scripts vm -type f \( -name '*.sh' -o -name 'asf-runner' \) -print0 2>/dev/null
+++  find scripts vm packages/sandbox-e2b/template -type f \( -name '*.sh' -o -name 'asf-runner' -o -name 'asf-lockdown' \) -print0 2>/dev/null
++```
++(`src/template.test.ts` also runs shellcheck on both scripts when it is installed.) `core/OWNERS`: add `packages/sandbox-e2b/**  V6-3  full`.
++
++## 4. Already applied in this branch: dependency-cruiser names the adapter
++`.dependency-cruiser.cjs`: `ADAPTERS = '(sandbox-poc|sandbox-e2b|harness-claude|forge-github)'`, so `adapters-import-only-seams` and `only-wiring-imports-adapters` cover it (checked with a planted `packages/spec` import). The plan says `sandbox-e2b` may import `api` too; it needs only `seams`, so the rule is unchanged.
++
++## 5. For V6-0's `DeployConfig.sandbox` (no change requested, a mapping)
++`E2bSandboxOptions` ← `DeployConfig.sandbox`: `templateDigest` → `templateDigest`; the template ID needs a field too (`templateId`, proposed: add it beside `templateDigest`, or make the digest `"<templateId>@<buildId>"`). `e2bUrl` → `HttpE2bClient({ apiUrl })`. `DeployConfig.proxy.seatPort` should be appended to `hostProbePorts` by wiring (the probe then checks the seat listener is unreachable from the VM, inv-48). `maxConcurrent` is not enforced by the adapter (service/run's job).
+diff --git a/core/.dependency-cruiser.cjs b/core/.dependency-cruiser.cjs
+index ebe4370..31bfd9b 100644
+--- a/core/.dependency-cruiser.cjs
++++ b/core/.dependency-cruiser.cjs
+@@ -2,7 +2,7 @@
+ // Workspace packages resolve through the `source` export condition to their src/ folders,
+ // so these rules work before a build.
+ 
+-const ADAPTERS = '(sandbox-poc|harness-claude|forge-github)';
++const ADAPTERS = '(sandbox-poc|sandbox-e2b|harness-claude|forge-github)';
+ // Any first-party module: a workspace package, the e2e suite or the core pack.
+ const FIRST_PARTY = '^(packages/[^/]+|e2e|\\.\\./packs/core)/';
+ // Test code: test files, test folders, the e2e suite.
+diff --git a/core/packages/sandbox-e2b/package.json b/core/packages/sandbox-e2b/package.json
+new file mode 100644
+index 0000000..060725b
+--- /dev/null
++++ b/core/packages/sandbox-e2b/package.json
+@@ -0,0 +1,35 @@
++{
++  "name": "@asf/sandbox-e2b",
++  "version": "0.1.0",
++  "private": true,
++  "description": "C4: e2b sandbox adapter (E2B Embed microVM, delivers vm; egress only through the per-sandbox proxy)",
++  "license": "UNLICENSED",
++  "type": "module",
++  "engines": {
++    "node": ">=22.22"
++  },
++  "exports": {
++    ".": {
++      "source": "./src/index.ts",
++      "types": "./dist/index.d.ts",
++      "default": "./dist/index.js"
++    }
++  },
++  "files": [
++    "dist",
++    "template"
++  ],
++  "scripts": {
++    "build": "tsc -b",
++    "typecheck": "tsc -b",
++    "test": "vitest run --config ../../vitest.workspace.ts --project @asf/sandbox-e2b"
++  },
++  "dependencies": {
++    "@asf/seams": "workspace:*"
++  },
++  "devDependencies": {
++    "@types/node": "catalog:",
++    "typescript": "catalog:",
++    "vitest": "catalog:"
++  }
++}
+diff --git a/core/packages/sandbox-e2b/src/adapter.test.ts b/core/packages/sandbox-e2b/src/adapter.test.ts
+new file mode 100644
+index 0000000..297f2db
+--- /dev/null
++++ b/core/packages/sandbox-e2b/src/adapter.test.ts
+@@ -0,0 +1,277 @@
++// E2bSandbox against the fake E2B server: the safety invariants of plan-v0.6 that this adapter
++// carries (inv-48 policy side, inv-49, inv-50, "the microVM holds no credential") and the fault
++// table of V6-3 (500, timeout, a VM gone mid-exec, a half-uploaded tar).
++import { randomUUID } from 'node:crypto';
++import { readTar, type SandboxHandle, SandboxRefused, STEP_DIRS, tarFromFiles } from '@asf/seams';
++import { afterAll, beforeAll, describe, expect, it } from 'vitest';
++import { unexpectedCreateKeys } from './checks.js';
++import { E2B_CREATE_RULES } from './proposed-contract.js';
++import { namespacesAvailable, type RecordedRequest, vmFilesContain } from './testing/fake-e2b-server.js';
++import { type Rig, startRig, TEST_API_KEY } from './testing/harness.js';
++import { LOCKDOWN_BIN } from './vm.js';
++
++const ns = await namespacesAvailable();
++const PATH = '/usr/local/bin:/usr/bin:/bin';
++const sh = (script: string, extra: { timeoutMs?: number; env?: Record<string, string> } = {}) => ({
++  argv: ['/bin/sh', '-c', script],
++  env: extra.env ?? { PATH },
++  cwdRel: STEP_DIRS.worktree,
++  timeoutMs: extra.timeoutMs ?? 30_000,
++});
++
++describe.skipIf(!ns.ok)('E2bSandbox on the fake E2B server', () => {
++  let rig: Rig;
++
++  beforeAll(async () => {
++    rig = await startRig();
++  });
++  afterAll(async () => {
++    await rig?.close();
++  });
++
++  async function fresh(files: Record<string, string> = { 'a.txt': 'one\n' }): Promise<SandboxHandle> {
++    const h = await rig.adapter.create(randomUUID(), randomUUID(), { proxy: rig.proxy });
++    const created = rig.fake.requests.filter((r) => r.op === 'create').length;
++    expect(created).toBeGreaterThan(0);
++    await rig.adapter.putFiles(h, tarFromFiles(files), STEP_DIRS.worktree);
++    return h;
++  }
++
++  it('a full step: put, exec, get, destroy', async () => {
++    const h = await fresh({ 'a.txt': 'one\n' });
++    const r = await rig.adapter.exec(h, sh('cat a.txt; printf two > b.txt'));
++    expect(r).toMatchObject({ exitCode: 0, stdout: 'one\n', timedOut: false });
++    const names = (await readTar(await rig.adapter.getFiles(h, { kind: 'worktree', srcRel: 'worktree' }))).map(
++      (e) => e.path,
++    );
++    expect(names.sort()).toEqual(['a.txt', 'b.txt']);
++    await rig.adapter.destroy(h);
++    expect(rig.fake.liveIds()).not.toContain(h.id);
++  });
++
++  it('the lockdown got the proxy address, port and CA, run as root through the template script', async () => {
++    const h = await fresh();
++    const port = Number(new URL(rig.proxy.url).port);
++    expect(rig.fake.lockdowns.get(h.id)).toMatchObject({ ip: '127.0.0.1', port, caPem: rig.proxy.caPem.trim() });
++    const rootStarts = rig.fake.requests.filter((r) => r.op === 'start' && r.user === 'root');
++    for (const r of rootStarts) expect((r.json as { process: { cmd: string } }).process.cmd).toBe(LOCKDOWN_BIN);
++    await rig.adapter.destroy(h);
++  });
++
++  it('inv-48 (policy, on the fake): the proxy address and port are the only way out', async () => {
++    const h = await fresh();
++    const proxyPort = Number(new URL(rig.proxy.url).port);
++    const tryTcp = (port: number) =>
++      rig.adapter.exec(h, {
++        argv: ['/bin/bash', '-c', `exec 3<>/dev/tcp/127.0.0.1/${port} && echo ping >&3 && head -n1 <&3`],
++        env: { PATH },
++        cwdRel: STEP_DIRS.worktree,
++        timeoutMs: 10_000,
++      });
++    // The fake forwards the allowed destination when it can bring the VM's loopback up (ip or python3).
++    if (rig.fake.lockdowns.get(h.id)?.forwarding) {
++      expect((await tryTcp(proxyPort)).stdout).toBe('ping\n');
++    }
++    // The proxy's address on another port (the seat listener's, say) and any other address fail.
++    const other = await tryTcp(proxyPort === 65535 ? 65534 : proxyPort + 1);
++    expect(other.exitCode).not.toBe(0);
++    const pub = await rig.adapter.exec(h, sh('exec 3<>/dev/tcp/1.1.1.1/443 && echo connected', { timeoutMs: 10_000 }));
++    expect(pub.stdout).not.toContain('connected');
++    await rig.adapter.destroy(h);
++  });
++
++  it('the probe never counts the proxy itself as an escape', async () => {
++    const { E2bSandbox } = await import('./adapter.js');
++    const { HttpE2bClient } = await import('./http-client.js');
++    const port = Number(new URL(rig.proxy.url).port);
++    const sb = new E2bSandbox({
++      client: new HttpE2bClient({ apiUrl: rig.fake.url, apiKey: TEST_API_KEY, envdUrl: () => rig.fake.url }),
++      templateId: 'asf-step',
++      templateDigest: 'b-0123456789abcdef',
++      checkKvm: async () => true,
++      probes: [{ host: '127.0.0.1', port }],
++      hostProbePorts: [port],
++    });
++    const h = await sb.create(randomUUID(), randomUUID(), { proxy: rig.proxy });
++    await sb.destroy(h);
++  });
++
++  it('no Docker socket inside', async () => {
++    const h = await fresh();
++    const r = await rig.adapter.exec(h, sh('test -e /var/run/docker.sock; echo $?'));
++    expect(r.stdout.trim()).toBe('1');
++    await rig.adapter.destroy(h);
++  });
++
++  it('a hostile file name is exported as a name, never read as a tar option', async () => {
++    const h = await fresh();
++    const r = await rig.adapter.exec(h, sh(`touch -- '--checkpoint=1' '--checkpoint-action=exec=touch pwned'`));
++    expect(r.exitCode).toBe(0);
++    const names = (await readTar(await rig.adapter.getFiles(h, { kind: 'worktree', srcRel: 'worktree' }))).map(
++      (e) => e.path,
++    );
++    expect(names).toContain('--checkpoint-action=exec=touch pwned');
++    expect(names).not.toContain('pwned');
++    const after = await rig.adapter.exec(h, sh('test -e pwned; echo $?'));
++    expect(after.stdout.trim()).toBe('1');
++    await rig.adapter.destroy(h);
++  });
++
++  it('the microVM holds no credential: no key or token in any request into it, in its files or its environment', async () => {
++    const h = await fresh();
++    const env = await rig.adapter.exec(h, {
++      argv: ['/usr/bin/env'],
++      env: { PATH },
++      cwdRel: 'worktree',
++      timeoutMs: 10_000,
++    });
++    expect(env.stdout.trim()).toBe(`PATH=${PATH}`);
++    const procEnv = await rig.adapter.exec(h, sh('cat /proc/$$/environ | tr "\\0" "\\n"'));
++    expect(procEnv.stdout.trim()).toBe(`PATH=${PATH}`);
++    // Every secret in play: the control-plane key and each envd access token the fake issued.
++    const tokens = new Set([TEST_API_KEY, ...rig.fake.accessTokens()]);
++    expect(tokens.size).toBeGreaterThan(1);
++    for (const r of rig.fake.requests.filter((x) => x.api === 'envd')) {
++      const visible = JSON.stringify({ json: r.json, query: r.query }) + (r.bytes?.toString('latin1') ?? '');
++      for (const t of tokens) expect(visible).not.toContain(t);
++    }
++    for (const t of tokens) expect(await vmFilesContain(rig.fake.homeOf(h.id), t)).toEqual([]);
++    await rig.adapter.destroy(h);
++  });
++
++  it('inv-49: every create and process request the fake received holds only allow-listed keys', () => {
++    const creates = rig.fake.requests.filter((r) => r.op === 'create');
++    expect(creates.length).toBeGreaterThan(0);
++    for (const r of creates) {
++      expect(unexpectedCreateKeys(r.json)).toEqual([]);
++      expect(r.json).toMatchObject({
++        secure: true,
++        allow_internet_access: false,
++        network: { allowOut: ['127.0.0.1'] },
++      });
++    }
++    const starts = rig.fake.requests.filter((r) => r.op === 'start');
++    expect(starts.length).toBeGreaterThan(0);
++    for (const r of starts) {
++      const body = r.json as { process: Record<string, unknown>; stdin?: unknown };
++      expect(Object.keys(body).sort()).toEqual(['process', 'stdin']);
++      expect(Object.keys(body.process).sort()).toEqual(['args', 'cmd', 'cwd', 'envs']);
++      expect(body.process.envs).toEqual({});
++      expect(body.stdin).toBe(false);
++    }
++    for (const r of rig.fake.requests.filter((x) => x.op === 'upload' || x.op === 'download')) {
++      expect(Object.keys(r.query).sort()).toEqual(['path', 'username']);
++      expect(r.query.username).toBe('asf');
++      expect(r.query.path?.startsWith('/home/asf/.asf-io/')).toBe(true);
++    }
++  });
++
++  it('inv-50: no KVM refuses before any create request', async () => {
++    const before = rig.fake.requests.filter((r) => r.op === 'create').length;
++    const { E2bSandbox } = await import('./adapter.js');
++    const { HttpE2bClient } = await import('./http-client.js');
++    const sb = new E2bSandbox({
++      client: new HttpE2bClient({ apiUrl: rig.fake.url, apiKey: TEST_API_KEY, envdUrl: () => rig.fake.url }),
++      templateId: 'asf-step',
++      templateDigest: 'b-0123456789abcdef',
++      checkKvm: async () => false,
++    });
++    const err = await sb.create(randomUUID(), randomUUID(), { proxy: rig.proxy }).catch((e: unknown) => e);
++    expect(err).toBeInstanceOf(SandboxRefused);
++    expect((err as SandboxRefused).refusals.map((r) => r.rule)).toEqual([E2B_CREATE_RULES.isolationUnavailable]);
++    expect(rig.fake.requests.filter((r) => r.op === 'create').length).toBe(before);
++  });
++
++  describe('fault table', () => {
++    it('create answered 500: SandboxError transport, no sandbox left', async () => {
++      const live = rig.fake.liveIds().length;
++      rig.fake.failNext('create', { status: 500 });
++      await expect(rig.adapter.create(randomUUID(), randomUUID(), { proxy: rig.proxy })).rejects.toMatchObject({
++        code: 'transport',
++      });
++      expect(rig.fake.liveIds().length).toBe(live);
++    });
++
++    it('templates answered 500: fails closed before any create', async () => {
++      const before = rig.fake.requests.filter((r) => r.op === 'create').length;
++      rig.fake.failNext('templates', { status: 500 });
++      await expect(rig.adapter.create(randomUUID(), randomUUID(), { proxy: rig.proxy })).rejects.toMatchObject({
++        code: 'transport',
++      });
++      expect(rig.fake.requests.filter((r) => r.op === 'create').length).toBe(before);
++    });
++
++    it('destroy answered 500 throws; a retry ends it', async () => {
++      const h = await fresh();
++      rig.fake.failNext('delete', { status: 500 });
++      await expect(rig.adapter.destroy(h)).rejects.toMatchObject({ code: 'transport' });
++      await expect(rig.adapter.exec(h, sh('true'))).rejects.toMatchObject({ code: 'unknown-handle' });
++      await rig.adapter.destroy(h);
++      expect(rig.fake.liveIds()).not.toContain(h.id);
++    });
++
++    it('a VM gone mid-exec: SandboxError transport', async () => {
++      const h = await fresh();
++      rig.fake.failNext('start', 'vanish-after-start');
++      await expect(rig.adapter.exec(h, sh('sleep 10'))).rejects.toMatchObject({ code: 'transport' });
++      await rig.adapter.destroy(h);
++    });
++
++    it('a half-uploaded tar: refused, nothing extracted', async () => {
++      const h = await fresh({ 'a.txt': 'one\n' });
++      rig.fake.failNext('upload', 'truncate-upload');
++      await expect(
++        rig.adapter.putFiles(h, tarFromFiles({ 'big.txt': 'x'.repeat(50_000) }), STEP_DIRS.worktree),
++      ).rejects.toMatchObject({ code: 'transport' });
++      const ls = await rig.adapter.exec(h, sh('ls'));
++      expect(ls.stdout.trim()).toBe('a.txt');
++      await rig.adapter.destroy(h);
++    });
++
++    it('an upload cut off: SandboxError transport', async () => {
++      const h = await fresh();
++      rig.fake.failNext('upload', 'cut-upload');
++      await expect(rig.adapter.putFiles(h, tarFromFiles({ 'b.txt': 'b' }), STEP_DIRS.worktree)).rejects.toMatchObject({
++        code: 'transport',
++      });
++      await rig.adapter.destroy(h);
++    });
++  });
++});
++
++describe.skipIf(!ns.ok)('E2bSandbox on a provider that leaves the network open', () => {
++  let rig: Rig;
++  beforeAll(async () => {
++    rig = await startRig({ fake: { leaveNetworkOpen: true } });
++  });
++  afterAll(async () => {
++    await rig?.close();
++  });
++
++  it('the in-VM probe reaches outside: create refuses host-reachable and the VM is gone', async () => {
++    const err = await rig.adapter.create(randomUUID(), randomUUID(), { proxy: rig.proxy }).catch((e: unknown) => e);
++    expect(err).toBeInstanceOf(SandboxRefused);
++    expect((err as SandboxRefused).refusals.map((r) => r.rule)).toEqual(['host-reachable']);
++    expect((err as SandboxRefused).refusals[0]?.message).toMatch(/reached 1 destination/);
++    expect(rig.fake.liveIds()).toEqual([]);
++    expect(rig.fake.requests.some((r: RecordedRequest) => r.op === 'delete')).toBe(true);
++  });
++});
++
++describe.skipIf(!ns.ok)('E2bSandbox when create times out after the VM was made', () => {
++  let rig: Rig;
++  beforeAll(async () => {
++    rig = await startRig({ requestTimeoutMs: 1500 });
++  });
++  afterAll(async () => {
++    await rig?.close();
++  });
++
++  it('the orphan is found by metadata and killed', async () => {
++    rig.fake.failNext('create', 'hang-after-create');
++    await expect(rig.adapter.create(randomUUID(), randomUUID(), { proxy: rig.proxy })).rejects.toMatchObject({
++      code: 'transport',
++    });
++    expect(rig.fake.liveIds()).toEqual([]);
++  });
++});
+diff --git a/core/packages/sandbox-e2b/src/adapter.ts b/core/packages/sandbox-e2b/src/adapter.ts
+new file mode 100644
+index 0000000..4319213
+--- /dev/null
++++ b/core/packages/sandbox-e2b/src/adapter.ts
+@@ -0,0 +1,507 @@
++// E2bSandbox: the `Sandbox` seam on E2B Embed microVMs (plan-v0.6 §3.2, V6-3). Delivers `vm`.
++//
++// The microVM holds no credential: the E2B API key stays in the client (control plane only),
++// envd's access token stays in this process's memory, the proxy URL carries none (refused), and
++// every command runs under `env -i` with exactly the caller's environment. Its only way out is
++// the run's proxy: E2B's network settings (internet off, one allowed address) plus the template's
++// root-only firewall (that address and port), then a probe from inside must fail to reach the
++// host, the metadata address and public addresses, or `create` refuses (`host-reachable`).
++import { createHash, randomBytes } from 'node:crypto';
++import { Readable } from 'node:stream';
++import {
++  EXEC_STDERR_CAP_BYTES,
++  EXEC_STDOUT_CAP_BYTES,
++  type ExecReq,
++  type ExecRes,
++  type ProxySpec,
++  type Refusal,
++  SANDBOX_CREATE_RULES,
++  type Sandbox,
++  SandboxError,
++  type SandboxHandle,
++  SandboxRefused,
++  STEP_DIRS,
++  WORKTREE_TAR_CAPS,
++} from '@asf/seams';
++import {
++  buildCreateRequest,
++  checkInboundTar,
++  checkProxy,
++  checkTemplate,
++  ENV_NAME_RE,
++  ID_RE,
++  kvmUsable,
++  type ProxyTarget,
++  relSegments,
++} from './checks.js';
++import { E2bApiError, type E2bClient, type EnvdConn, type VmUser } from './client.js';
++import { E2B_CREATE_RULES, E2B_DELIVERS } from './proposed-contract.js';
++import {
++  COLLECT,
++  DEFAULT_HOST_PROBE_PORTS,
++  DEFAULT_PROBES,
++  GET,
++  IO_DIR,
++  KILL_ALL,
++  LOCKDOWN_BIN,
++  PROBE,
++  PROBE_DONE,
++  PUT,
++  PUT_EXIT,
++  SCRIPT_ENV,
++  STEP_ROOT,
++  WRAP,
++} from './vm.js';
++
++export const E2B_ADAPTER = 'e2b';
++
++export interface E2bSandboxOptions {
++  client: E2bClient;
++  /** The template every sandbox starts from (built from `template/`). */
++  templateId: string;
++  /** The template build pinned in deployment config (`DeployConfig.sandbox.templateDigest`). */
++  templateDigest: string;
++  /** Seconds E2B keeps a sandbox alive on its own: the backstop when `destroy` never comes. Default 4 h. */
++  lifetimeS?: number;
++  /** Default: `kvmUsable('/dev/kvm')`. */
++  checkKvm?: () => Promise<boolean>;
++  /** `host:port` targets the in-VM probe must fail to reach. Default `DEFAULT_PROBES`. */
++  probes?: readonly { host: string; port: number }[];
++  /**
++   * Ports tried on the KVM host (the VM's gateway) and on the proxy's address (its own port
++   * excepted). Deployment adds the seat listener's port. Default `DEFAULT_HOST_PROBE_PORTS`.
++   */
++  hostProbePorts?: readonly number[];
++  /** How long past `timeoutMs + 5 s` (the in-VM `timeout -k 5`) the adapter waits before killing. Default 15 s. */
++  execGraceMs?: number;
++  /** Time limit of the adapter's own in-VM scripts (put, get, probe, kill). Default 120 s. */
++  opTimeoutMs?: number;
++}
++
++interface Live {
++  handle: SandboxHandle;
++  conn: EnvdConn;
++  destroyed: boolean;
++  running: Set<AbortController>;
++}
++
++interface RunResult {
++  /** Null when the process did not exit on its own (signal, watchdog, destroyed). */
++  exitCode: number | null;
++  stdout: string;
++  stderr: string;
++  elapsedMs: number;
++  watchdog: boolean;
++}
++
++export class E2bSandbox implements Sandbox {
++  readonly adapter = E2B_ADAPTER;
++  private readonly live = new Map<string, Live>();
++  private readonly client: E2bClient;
++  private readonly lifetimeS: number;
++  private readonly checkKvm: () => Promise<boolean>;
++  private readonly execGraceMs: number;
++  private readonly opTimeoutMs: number;
++
++  constructor(private readonly o: E2bSandboxOptions) {
++    this.client = o.client;
++    this.lifetimeS = o.lifetimeS ?? 4 * 3600;
++    this.checkKvm = o.checkKvm ?? (() => kvmUsable());
++    this.execGraceMs = o.execGraceMs ?? 15_000;
++    this.opTimeoutMs = o.opTimeoutMs ?? 120_000;
++  }
++
++  delivers(): { isolation: 'vm'; egress: 'package-mirrors' } {
++    return { ...E2B_DELIVERS };
++  }
++
++  async create(
++    runId: string,
++    stepId: string,
++    opts: { image?: string; size?: string; proxy?: ProxySpec },
++  ): Promise<SandboxHandle> {
++    if (!ID_RE.test(runId) || !ID_RE.test(stepId)) throw new SandboxError('internal', 'ids must match [A-Za-z0-9-]+');
++
++    // Fail-closed checks, all reported in one refusal, before any microVM exists.
++    const refusals: Refusal[] = [];
++    if (!(await this.checkKvm().catch(() => false))) {
++      refusals.push({
++        rule: E2B_CREATE_RULES.isolationUnavailable,
++        message: 'no usable /dev/kvm: a microVM cannot start',
++      });
++    }
++    const proxy = checkProxy(opts.proxy);
++    if ('refusal' in proxy) refusals.push(proxy.refusal);
++    let templates: Awaited<ReturnType<E2bClient['listTemplates']>>;
++    try {
++      templates = await this.client.listTemplates();
++    } catch (err) {
++      throw toSandboxError(err, 'template lookup failed');
++    }
++    const t = checkTemplate(templates, this.o, opts.image);
++    if (t) refusals.push(t);
++    if (refusals.length > 0 || 'refusal' in proxy) throw new SandboxRefused(refusals);
++
++    let created: Awaited<ReturnType<E2bClient['createSandbox']>>;
++    try {
++      created = await this.client.createSandbox(
++        buildCreateRequest({
++          templateId: this.o.templateId,
++          lifetimeS: this.lifetimeS,
++          runId,
++          stepId,
++          proxy: proxy.target,
++        }),
++      );
++    } catch (err) {
++      // A create that timed out may still have made a VM: find it by metadata and kill it.
++      await this.killByMetadata(runId, stepId);
++      throw toSandboxError(err, 'sandbox create failed');
++    }
++    const handle: SandboxHandle = { id: created.sandboxID, runId, stepId };
++    if (!ID_RE.test(created.sandboxID)) {
++      await this.client.killSandbox(created.sandboxID).catch(() => {});
++      throw new SandboxError('internal', 'e2b returned a malformed sandbox id');
++    }
++    const live: Live = {
++      handle,
++      conn: { sandboxId: created.sandboxID, accessToken: created.envdAccessToken, domain: created.domain },
++      destroyed: false,
++      running: new Set(),
++    };
++    this.live.set(handle.id, live);
++    try {
++      await this.lockdown(live, proxy.target);
++      const reached = await this.probe(live, proxy.target);
++      if (reached !== null && reached.length > 0) {
++        throw new SandboxRefused([
++          {
++            rule: SANDBOX_CREATE_RULES.hostReachable,
++            message: `the microVM reached ${reached.length} destination(s) outside its proxy`,
++          },
++        ]);
++      }
++      if (reached === null) {
++        throw new SandboxRefused([
++          { rule: SANDBOX_CREATE_RULES.hostReachable, message: 'the in-VM network probe did not finish' },
++        ]);
++      }
++      const mk = await this.script(live, '/bin/sh', [
++        '-c',
++        'mkdir -p -m 700 -- "$1" "$2"',
++        'asf',
++        `${STEP_ROOT}/${STEP_DIRS.worktree}`,
++        IO_DIR,
++      ]);
++      if (mk.exitCode !== 0) throw new SandboxError('internal', 'step folder setup failed');
++    } catch (err) {
++      await this.destroy(handle).catch(() => {});
++      throw err instanceof SandboxRefused ? err : toSandboxError(err, 'sandbox setup failed');
++    }
++    return handle;
++  }
++
++  /** The template's root-only lockdown: CA, no resolver, firewall to the proxy's address and port. */
++  private async lockdown(live: Live, proxy: ProxyTarget): Promise<void> {
++    const ca = Buffer.from(proxy.caPem).toString('base64');
++    const r = await this.run(live, {
++      cmd: LOCKDOWN_BIN,
++      args: [proxy.ip, String(proxy.port), ca],
++      cwd: '/',
++      user: 'root',
++      limitMs: this.opTimeoutMs,
++    });
++    if (r.exitCode !== 0) throw new SandboxError('internal', 'in-VM lockdown failed');
++  }
++
++  /** Destinations the VM reached that it must not; null when the probe did not finish (refused too). */
++  private async probe(live: Live, proxy: ProxyTarget): Promise<string[] | null> {
++    const ports = this.o.hostProbePorts ?? DEFAULT_HOST_PROBE_PORTS;
++    const targets = (this.o.probes ?? DEFAULT_PROBES).map((p) => `${p.host}:${p.port}`);
++    for (const p of ports) if (p !== proxy.port) targets.push(`${proxy.ip}:${p}`);
++    const allowed = `${proxy.ip}:${proxy.port}`;
++    const r = await this.script(live, '/bin/bash', ['-c', PROBE, 'asf', ports.join(' '), allowed, ...targets]);
++    const lines = r.stdout.split('\n').filter(Boolean);
++    if (r.exitCode !== 0 || lines[lines.length - 1] !== PROBE_DONE) return null;
++    return lines.filter((l) => l.startsWith('reachable '));
++  }
++
++  private get(h: SandboxHandle): Live {
++    const l = this.live.get(h.id);
++    if (!l || l.destroyed) throw new SandboxError('unknown-handle', 'unknown or destroyed sandbox');
++    return l;
++  }
++
++  async putFiles(h: SandboxHandle, tar: Readable, destRel: string): Promise<void> {
++    const live = this.get(h);
++    const segs = relSegments(destRel);
++    if (!segs) throw new SandboxError('bad-tar', 'unsafe destination folder');
++    const data = await readCapped(tar, WORKTREE_TAR_CAPS.maxTotalBytes + 64 * 1024 * 1024);
++    const bad = await checkInboundTar(data);
++    if (bad) throw new SandboxError('bad-tar', bad);
++    const file = `${IO_DIR}/put-${randomBytes(8).toString('hex')}.tar`;
++    try {
++      await this.client.uploadFile(live.conn, file, 'asf', data);
++    } catch (err) {
++      await this.killAll(live, [file]).catch(() => {});
++      throw toSandboxError(err, 'tar upload failed');
++    }
++    const sha = createHash('sha256').update(data).digest('hex');
++    const init = destRel === STEP_DIRS.worktree ? '1' : '0';
++    const r = await this.script(live, '/bin/sh', ['-c', PUT, 'asf', file, `${STEP_ROOT}/${segs.join('/')}`, sha, init]);
++    await this.killAll(live, [file]);
++    if (r.exitCode === PUT_EXIT.checksum)
++      throw new SandboxError('transport', 'tar arrived incomplete; nothing extracted');
++    if (r.exitCode === PUT_EXIT.extract) throw new SandboxError('bad-tar', 'tar extraction failed in the sandbox');
++    if (r.exitCode !== 0) throw new SandboxError('internal', 'worktree setup failed in the sandbox');
++  }
++
++  async exec(h: SandboxHandle, req: ExecReq): Promise<ExecRes> {
++    const live = this.get(h);
++    if (req.argv.length === 0 || req.argv.some((a) => a.includes('\0'))) {
++      throw new SandboxError('internal', 'argv must be non-empty and NUL-free');
++    }
++    const segs = relSegments(req.cwdRel);
++    if (!segs) throw new SandboxError('internal', 'unsafe cwd');
++    const pairs: string[] = [];
++    for (const [k, v] of Object.entries(req.env)) {
++      if (!ENV_NAME_RE.test(k) || v.includes('\0')) throw new SandboxError('internal', 'bad environment variable');
++      pairs.push(`${k}=${v}`);
++    }
++    if (!Number.isFinite(req.timeoutMs) || req.timeoutMs <= 0) throw new SandboxError('internal', 'bad timeout');
++
++    const tag = randomBytes(8).toString('hex');
++    const outFile = `${IO_DIR}/out-${tag}`;
++    const errFile = `${IO_DIR}/err-${tag}`;
++    let stdinFile = '/dev/null';
++    const cleanup: string[] = [];
++    if (req.stdin !== undefined) {
++      stdinFile = `${IO_DIR}/in-${tag}`;
++      cleanup.push(stdinFile);
++      try {
++        await this.client.uploadFile(live.conn, stdinFile, 'asf', Buffer.from(req.stdin));
++      } catch (err) {
++        throw toSandboxError(err, 'stdin upload failed');
++      }
++    }
++    const secs = (Math.max(1, req.timeoutMs) / 1000).toFixed(3);
++    const r = await this.run(live, {
++      cmd: '/bin/sh',
++      args: [
++        '-c',
++        WRAP,
++        'sh',
++        stdinFile,
++        outFile,
++        errFile,
++        '/usr/bin/env',
++        '-i',
++        ...pairs,
++        '/usr/bin/timeout',
++        '-k',
++        '5',
++        secs,
++        ...req.argv,
++      ],
++      cwd: `${STEP_ROOT}/${segs.join('/')}`,
++      user: 'asf',
++      limitMs: req.timeoutMs + 5_000 + this.execGraceMs,
++    });
++    const timedOut =
++      r.watchdog || (r.elapsedMs >= req.timeoutMs && (r.exitCode === 124 || r.exitCode === 137 || r.exitCode === null));
++    if (live.destroyed) return { exitCode: null, stdout: '', stderr: '', timedOut };
++    // Every run-user process is killed before the output is read (the seam's per-exec invariant).
++    const c = await this.script(live, '/bin/sh', [
++      '-c',
++      COLLECT,
++      'asf',
++      String(EXEC_STDOUT_CAP_BYTES),
++      String(EXEC_STDERR_CAP_BYTES),
++      outFile,
++      errFile,
++      ...cleanup,
++    ]);
++    if (c.exitCode !== 0 && !live.destroyed)
++      throw new SandboxError('internal', 'could not end the run user’s processes');
++    return { exitCode: timedOut ? null : r.exitCode, stdout: c.stdout, stderr: c.stderr, timedOut };
++  }
++
++  async getFiles(h: SandboxHandle, what: { kind: 'worktree'; srcRel: string }): Promise<Readable> {
++    const live = this.get(h);
++    const segs = relSegments(what.srcRel);
++    if (what.kind !== 'worktree' || !segs) throw new SandboxError('internal', 'unsafe source folder');
++    const out = `${IO_DIR}/get-${randomBytes(8).toString('hex')}.tar`;
++    const r = await this.script(live, '/bin/sh', ['-c', GET, 'asf', `${STEP_ROOT}/${segs.join('/')}`, out]);
++    if (r.exitCode !== 0) {
++      await this.killAll(live, [out, `${out}.list`]);
++      throw new SandboxError('internal', 'worktree export failed in the sandbox');
++    }
++    let data: Buffer;
++    try {
++      data = await this.client.downloadFile(live.conn, out, 'asf', WORKTREE_TAR_CAPS.maxTotalBytes + 64 * 1024 * 1024);
++    } catch (err) {
++      await this.killAll(live, [out]).catch(() => {});
++      if (err instanceof E2bApiError && err.status === 413)
++        throw new SandboxError('bad-tar', 'worktree tar over the cap');
++      throw toSandboxError(err, 'worktree download failed');
++    }
++    await this.killAll(live, [out]);
++    return Readable.from([data]);
++  }
++
++  async destroy(h: SandboxHandle): Promise<void> {
++    const live = this.live.get(h.id);
++    if (live) live.destroyed = true;
++    try {
++      await this.client.killSandbox(h.id);
++    } catch (err) {
++      // Stays listed (and `destroyed`, so no verb runs on it): a retry or the reaper ends it.
++      throw toSandboxError(err, 'sandbox destroy failed');
++    }
++    if (live) {
++      for (const c of live.running) c.abort();
++      this.live.delete(h.id);
++    }
++  }
++
++  async list(runId?: string): Promise<SandboxHandle[]> {
++    let found: Awaited<ReturnType<E2bClient['listSandboxes']>>;
++    try {
++      found = await this.client.listSandboxes({ asf: 'v1', ...(runId !== undefined ? { asfRunId: runId } : {}) });
++    } catch (err) {
++      throw toSandboxError(err, 'sandbox list failed');
++    }
++    // The server's filter is not trusted: only sandboxes this adapter marked, of the asked run.
++    return found
++      .filter((s) => s.metadata.asf === 'v1' && (runId === undefined || s.metadata.asfRunId === runId))
++      .map((s) => ({ id: s.sandboxID, runId: s.metadata.asfRunId ?? '', stepId: s.metadata.asfStepId ?? '' }))
++      .filter((x) => ID_RE.test(x.id) && ID_RE.test(x.runId) && ID_RE.test(x.stepId));
++  }
++
++  private async killByMetadata(runId: string, stepId: string): Promise<void> {
++    try {
++      const found = await this.client.listSandboxes({ asf: 'v1', asfRunId: runId, asfStepId: stepId });
++      for (const s of found) {
++        if (s.metadata.asf === 'v1' && s.metadata.asfRunId === runId && s.metadata.asfStepId === stepId) {
++          await this.client.killSandbox(s.sandboxID).catch(() => {});
++        }
++      }
++    } catch {
++      // The reaper lists by metadata too.
++    }
++  }
++
++  /** Kills every run-user process (the seam's per-exec invariant) and removes transfer files. */
++  private async killAll(live: Live, files: string[]): Promise<void> {
++    if (live.destroyed) return;
++    const r = await this.script(live, '/bin/sh', ['-c', KILL_ALL, 'asf', ...files]);
++    if (r.exitCode !== 0 && !live.destroyed)
++      throw new SandboxError('internal', 'could not end the run user’s processes');
++  }
++
++  /** One of the adapter's own scripts, as the run user, with `SCRIPT_ENV` exactly. */
++  private script(live: Live, shell: string, args: string[]): Promise<RunResult> {
++    const env = Object.entries(SCRIPT_ENV).map(([k, v]) => `${k}=${v}`);
++    return this.run(live, {
++      cmd: '/usr/bin/env',
++      args: ['-i', ...env, shell, ...args],
++      cwd: '/',
++      user: 'asf',
++      limitMs: this.opTimeoutMs,
++    });
++  }
++
++  /** Starts one process through envd and collects its output under the seam's caps. */
++  private async run(
++    live: Live,
++    p: { cmd: string; args: string[]; cwd: string; user: VmUser; limitMs: number },
++  ): Promise<RunResult> {
++    if (live.destroyed) throw new SandboxError('unknown-handle', 'unknown or destroyed sandbox');
++    const ac = new AbortController();
++    live.running.add(ac);
++    const out = new Capped(EXEC_STDOUT_CAP_BYTES);
++    const err = new Capped(EXEC_STDERR_CAP_BYTES);
++    const t0 = Date.now();
++    let pid: number | null = null;
++    let watchdog = false;
++    const timer = setTimeout(() => {
++      watchdog = true;
++      if (pid !== null) this.client.signalProcess(live.conn, pid, 'SIGKILL').catch(() => {});
++      ac.abort();
++    }, p.limitMs);
++    try {
++      for await (const ev of this.client.startProcess(
++        live.conn,
++        { cmd: p.cmd, args: p.args, envs: {}, cwd: p.cwd, user: p.user },
++        ac.signal,
++      )) {
++        if (ev.type === 'start') pid = ev.pid;
++        else if (ev.type === 'stdout') out.push(ev.data);
++        else if (ev.type === 'stderr') err.push(ev.data);
++        else {
++          return {
++            exitCode: ev.exited ? ev.exitCode : null,
++            stdout: out.text(),
++            stderr: err.text(),
++            elapsedMs: Date.now() - t0,
++            watchdog: false,
++          };
++        }
++      }
++      throw new E2bApiError(0, 'process stream');
++    } catch (e) {
++      if (watchdog || live.destroyed) {
++        return { exitCode: null, stdout: out.text(), stderr: err.text(), elapsedMs: Date.now() - t0, watchdog };
++      }
++      throw toSandboxError(e, 'lost the sandbox while a command ran');
++    } finally {
++      clearTimeout(timer);
++      live.running.delete(ac);
++    }
++  }
++}
++
++function toSandboxError(err: unknown, message: string): Error {
++  if (err instanceof SandboxError || err instanceof SandboxRefused) return err;
++  if (err instanceof E2bApiError) return new SandboxError('transport', message);
++  return new SandboxError('internal', message);
++}
++
++async function readCapped(s: Readable, max: number): Promise<Buffer> {
++  const chunks: Buffer[] = [];
++  let size = 0;
++  try {
++    for await (const c of s) {
++      const b = Buffer.isBuffer(c) ? c : Buffer.from(c as string);
++      size += b.length;
++      if (size > max) throw new SandboxError('bad-tar', 'tar over the cap');
++      chunks.push(b);
++    }
++  } catch (err) {
++    if (err instanceof SandboxError) throw err;
++    throw new SandboxError('bad-tar', 'tar stream failed');
++  }
++  return Buffer.concat(chunks);
++}
++
++/** Byte-capped output, cut on a UTF-8 boundary so the cap holds after decoding. */
++class Capped {
++  private readonly chunks: Buffer[] = [];
++  private size = 0;
++  constructor(private readonly cap: number) {}
++  push(c: Buffer): void {
++    if (this.size >= this.cap) return;
++    const take = c.subarray(0, this.cap - this.size);
++    this.chunks.push(take);
++    this.size += take.length;
++  }
++  text(): string {
++    let buf = Buffer.concat(this.chunks);
++    let s = buf.toString('utf8');
++    while (Buffer.byteLength(s) > this.cap) {
++      buf = buf.subarray(0, buf.length - 1);
++      s = buf.toString('utf8');
++    }
++    return s;
++  }
++}
+diff --git a/core/packages/sandbox-e2b/src/adapter.unit.test.ts b/core/packages/sandbox-e2b/src/adapter.unit.test.ts
+new file mode 100644
+index 0000000..d68ef4f
+--- /dev/null
++++ b/core/packages/sandbox-e2b/src/adapter.unit.test.ts
+@@ -0,0 +1,190 @@
++// E2bSandbox over a scripted in-memory client: the fail-closed checks and the control-plane
++// faults, on any machine (no namespaces needed).
++import { SandboxError, SandboxRefused } from '@asf/seams';
++import { describe, expect, it } from 'vitest';
++import { E2bSandbox } from './adapter.js';
++import {
++  E2bApiError,
++  type E2bClient,
++  type E2bCreateRequest,
++  type E2bListed,
++  type ProcessEvent,
++  type ProcessSpec,
++} from './client.js';
++import { E2B_CREATE_RULES } from './proposed-contract.js';
++import { TEST_CA_PEM, TEST_TEMPLATE } from './testing/harness.js';
++
++class ScriptedClient implements E2bClient {
++  calls: string[] = [];
++  created: E2bCreateRequest[] = [];
++  listed: E2bListed[] = [];
++  killed: string[] = [];
++  failTemplates = false;
++  failCreate: 'status' | 'orphan' | null = null;
++  failKill = 0;
++  async listTemplates() {
++    this.calls.push('templates');
++    if (this.failTemplates) throw new E2bApiError(500, 'list templates');
++    return [TEST_TEMPLATE];
++  }
++  async createSandbox(req: E2bCreateRequest) {
++    this.calls.push('create');
++    this.created.push(req);
++    if (this.failCreate === 'orphan') {
++      this.listed.push({ sandboxID: 'iorphan', templateID: req.templateID, metadata: { ...req.metadata } });
++    }
++    if (this.failCreate) throw new E2bApiError(this.failCreate === 'status' ? 500 : 0, 'create sandbox');
++    return { sandboxID: 'i1', templateID: req.templateID, envdAccessToken: 'tok', domain: null, envdVersion: null };
++  }
++  async listSandboxes(md: Record<string, string>) {
++    this.calls.push(`list ${JSON.stringify(md)}`);
++    return this.listed;
++  }
++  async killSandbox(id: string) {
++    this.calls.push(`kill ${id}`);
++    if (this.failKill > 0) {
++      this.failKill -= 1;
++      throw new E2bApiError(500, 'kill sandbox');
++    }
++    this.killed.push(id);
++    this.listed = this.listed.filter((s) => s.sandboxID !== id);
++    return 'killed' as const;
++  }
++  // biome-ignore lint/correctness/useYield: never reached in these tests
++  async *startProcess(_c: unknown, _s: ProcessSpec): AsyncIterable<ProcessEvent> {
++    throw new E2bApiError(0, 'start process');
++  }
++  async signalProcess() {}
++  async uploadFile() {}
++  async downloadFile(): Promise<Buffer> {
++    return Buffer.alloc(0);
++  }
++}
++
++const proxy = { url: 'http://10.0.0.5:3128', caPem: TEST_CA_PEM };
++const make = (client: ScriptedClient, kvm = true) =>
++  new E2bSandbox({
++    client,
++    templateId: TEST_TEMPLATE.templateID,
++    templateDigest: TEST_TEMPLATE.buildID,
++    checkKvm: async () => kvm,
++  });
++
++async function refusal(p: Promise<unknown>): Promise<string[]> {
++  try {
++    await p;
++  } catch (err) {
++    if (err instanceof SandboxRefused) return err.refusals.map((r) => r.rule);
++    throw err;
++  }
++  throw new Error('expected a refusal');
++}
++
++describe('create fails closed before any microVM exists (inv-47, inv-50)', () => {
++  it('no KVM: isolation-unavailable, no create call', async () => {
++    const c = new ScriptedClient();
++    expect(await refusal(make(c, false).create('r', 's', { proxy }))).toEqual([E2B_CREATE_RULES.isolationUnavailable]);
++    expect(c.calls).not.toContain('create');
++  });
++  it('a KVM check that throws counts as no KVM', async () => {
++    const c = new ScriptedClient();
++    const sb = new E2bSandbox({
++      client: c,
++      templateId: TEST_TEMPLATE.templateID,
++      templateDigest: TEST_TEMPLATE.buildID,
++      checkKvm: async () => {
++        throw new Error('EACCES');
++      },
++    });
++    expect(await refusal(sb.create('r', 's', { proxy }))).toEqual([E2B_CREATE_RULES.isolationUnavailable]);
++  });
++  it('no proxy: proxy-required, no create call', async () => {
++    const c = new ScriptedClient();
++    expect(await refusal(make(c).create('r', 's', {}))).toEqual([E2B_CREATE_RULES.proxyRequired]);
++    expect(c.calls).not.toContain('create');
++  });
++  it('another template build: template-mismatch', async () => {
++    const c = new ScriptedClient();
++    const sb = new E2bSandbox({
++      client: c,
++      templateId: TEST_TEMPLATE.templateID,
++      templateDigest: 'b-other',
++      checkKvm: async () => true,
++    });
++    expect(await refusal(sb.create('r', 's', { proxy }))).toEqual([E2B_CREATE_RULES.templateMismatch]);
++    expect(await refusal(make(c).create('r', 's', { proxy, image: 'ubuntu:24.04' }))).toEqual([
++      E2B_CREATE_RULES.templateMismatch,
++    ]);
++    expect(c.calls).not.toContain('create');
++  });
++  it('every failed check in one refusal', async () => {
++    const c = new ScriptedClient();
++    const sb = new E2bSandbox({
++      client: c,
++      templateId: TEST_TEMPLATE.templateID,
++      templateDigest: 'b-other',
++      checkKvm: async () => false,
++    });
++    expect((await refusal(sb.create('r', 's', {}))).sort()).toEqual(
++      [E2B_CREATE_RULES.isolationUnavailable, E2B_CREATE_RULES.proxyRequired, E2B_CREATE_RULES.templateMismatch].sort(),
++    );
++  });
++  it('template lookup failure: SandboxError transport, no create call (fail closed)', async () => {
++    const c = new ScriptedClient();
++    c.failTemplates = true;
++    await expect(make(c).create('r', 's', { proxy })).rejects.toMatchObject({ code: 'transport' });
++    expect(c.calls).not.toContain('create');
++  });
++  it('refuses malformed run or step IDs', async () => {
++    await expect(make(new ScriptedClient()).create('r/../x', 's', { proxy })).rejects.toBeInstanceOf(SandboxError);
++  });
++});
++
++describe('control-plane faults', () => {
++  it('create HTTP 500: SandboxError transport; nothing left behind', async () => {
++    const c = new ScriptedClient();
++    c.failCreate = 'status';
++    await expect(make(c).create('r', 's', { proxy })).rejects.toMatchObject({ code: 'transport' });
++    expect(c.listed).toEqual([]);
++  });
++  it('create timed out after the VM was made: found by metadata and killed', async () => {
++    const c = new ScriptedClient();
++    c.failCreate = 'orphan';
++    await expect(make(c).create('r', 's', { proxy })).rejects.toMatchObject({ code: 'transport' });
++    expect(c.killed).toEqual(['iorphan']);
++  });
++  it('an error message never carries the response, URL or a token', async () => {
++    const c = new ScriptedClient();
++    c.failCreate = 'status';
++    const err = await make(c)
++      .create('r', 's', { proxy })
++      .then(
++        () => null,
++        (e: unknown) => e as Error,
++      );
++    expect(err?.message).toBe('sandbox create failed');
++  });
++  it('destroy: a failure throws and keeps the sandbox for a retry; not-found is success', async () => {
++    const c = new ScriptedClient();
++    c.failKill = 1;
++    const sb = make(c);
++    const h = { id: 'i9', runId: 'r', stepId: 's' };
++    await expect(sb.destroy(h)).rejects.toMatchObject({ code: 'transport' });
++    await sb.destroy(h);
++    expect(c.killed).toEqual(['i9']);
++  });
++  it('list keeps only sandboxes this adapter marked, of the asked run, with well-formed IDs', async () => {
++    const c = new ScriptedClient();
++    c.listed = [
++      { sandboxID: 'i1', templateID: 't', metadata: { asf: 'v1', asfRunId: 'r1', asfStepId: 's1' } },
++      { sandboxID: 'i2', templateID: 't', metadata: { asfRunId: 'r1', asfStepId: 's2' } },
++      { sandboxID: 'i3', templateID: 't', metadata: { asf: 'v1', asfRunId: 'r2', asfStepId: 's3' } },
++      { sandboxID: 'i 4', templateID: 't', metadata: { asf: 'v1', asfRunId: 'r1', asfStepId: 's4' } },
++    ];
++    expect(await make(c).list('r1')).toEqual([{ id: 'i1', runId: 'r1', stepId: 's1' }]);
++    expect((await make(c).list()).map((h) => h.id)).toEqual(['i1', 'i3']);
++  });
++  it('delivers vm, egress only through the proxy', () => {
++    expect(make(new ScriptedClient()).delivers()).toEqual({ isolation: 'vm', egress: 'package-mirrors' });
++  });
++});
+diff --git a/core/packages/sandbox-e2b/src/checks.test.ts b/core/packages/sandbox-e2b/src/checks.test.ts
+new file mode 100644
+index 0000000..ba6a0fe
+--- /dev/null
++++ b/core/packages/sandbox-e2b/src/checks.test.ts
+@@ -0,0 +1,165 @@
++import { writeFileSync } from 'node:fs';
++import { mkdtemp } from 'node:fs/promises';
++import { tmpdir } from 'node:os';
++import { join } from 'node:path';
++import { streamToBuffer, tarFromEntries } from '@asf/seams';
++import { describe, expect, it } from 'vitest';
++import {
++  buildCreateRequest,
++  CREATE_REQUEST_KEYS,
++  checkInboundTar,
++  checkProxy,
++  checkTemplate,
++  kvmUsable,
++  relSegments,
++  unexpectedCreateKeys,
++} from './checks.js';
++import { connectEnvelope, parseProcessEvent, readEnvelopes } from './http-client.js';
++import { E2B_CREATE_RULES } from './proposed-contract.js';
++import { TEST_CA_PEM, TEST_LEAF_PEM } from './testing/harness.js';
++
++describe('kvmUsable (inv-50: no KVM fails closed)', () => {
++  it('is false for a missing path, a regular file and a character device that is not KVM', async () => {
++    const dir = await mkdtemp(join(tmpdir(), 'asf-kvm-'));
++    writeFileSync(join(dir, 'kvm'), '');
++    expect(await kvmUsable(join(dir, 'missing'))).toBe(false);
++    expect(await kvmUsable(join(dir, 'kvm'))).toBe(false);
++    expect(await kvmUsable('/dev/null')).toBe(false);
++  });
++});
++
++describe('checkProxy', () => {
++  const ok = { url: 'http://10.0.0.5:3128', caPem: TEST_CA_PEM };
++  const rule = (p: Parameters<typeof checkProxy>[0]) => {
++    const r = checkProxy(p);
++    return 'refusal' in r ? r.refusal.rule : null;
++  };
++  it('accepts http://<ipv4>:<port> with one CA certificate', () => {
++    expect(checkProxy(ok)).toEqual({ target: { ip: '10.0.0.5', port: 3128, caPem: TEST_CA_PEM.trim() } });
++  });
++  it.each([
++    ['absent', undefined],
++    ['https', { ...ok, url: 'https://10.0.0.5:3128' }],
++    ['a host name (no resolver in the VM)', { ...ok, url: 'http://proxy.local:3128' }],
++    ['an IPv6 literal', { ...ok, url: 'http://[::1]:3128' }],
++    ['credentials in the URL', { ...ok, url: 'http://u:p@10.0.0.5:3128' }],
++    ['no port', { ...ok, url: 'http://10.0.0.5' }],
++    ['a path', { ...ok, url: 'http://10.0.0.5:3128/x' }],
++    ['not a URL', { ...ok, url: 'nope' }],
++    ['a leaf certificate', { ...ok, caPem: TEST_LEAF_PEM }],
++    ['two certificates', { ...ok, caPem: TEST_CA_PEM + TEST_CA_PEM }],
++    ['a private key', { ...ok, caPem: `${TEST_CA_PEM}-----BEGIN PRIVATE KEY-----\nAAAA\n-----END PRIVATE KEY-----\n` }],
++    ['garbage', { ...ok, caPem: '-----BEGIN CERTIFICATE-----\nAAAA\n-----END CERTIFICATE-----\n' }],
++  ])('refuses %s', (_name, p) => {
++    expect(rule(p)).toBe(E2B_CREATE_RULES.proxyRequired);
++  });
++});
++
++describe('checkTemplate', () => {
++  const pin = { templateId: 't', templateDigest: 'b1' };
++  const t = [{ templateID: 't', buildID: 'b1', aliases: ['t-alias'] }];
++  it('passes the pinned build, by ID or alias', () => {
++    expect(checkTemplate(t, pin, undefined)).toBeNull();
++    expect(checkTemplate(t, pin, 't')).toBeNull();
++    expect(checkTemplate(t, pin, 't-alias')).toBeNull();
++  });
++  it('refuses a missing template, another build, another image', () => {
++    expect(checkTemplate([], pin, undefined)?.rule).toBe(E2B_CREATE_RULES.templateMismatch);
++    expect(checkTemplate([{ ...t[0], buildID: 'b2' } as never], pin, undefined)?.rule).toBe(
++      E2B_CREATE_RULES.templateMismatch,
++    );
++    expect(checkTemplate(t, pin, 'ubuntu')?.rule).toBe(E2B_CREATE_RULES.templateMismatch);
++  });
++});
++
++describe('buildCreateRequest (inv-49)', () => {
++  const req = buildCreateRequest({
++    templateId: 't',
++    lifetimeS: 60,
++    runId: 'r-1',
++    stepId: 's-1',
++    proxy: { ip: '10.0.0.5', port: 3128, caPem: TEST_CA_PEM },
++  });
++  it('holds only allow-listed keys: no mount, socket, secret store, MCP gateway or env', () => {
++    expect(Object.keys(req).sort()).toEqual([...CREATE_REQUEST_KEYS.top].sort());
++    expect(unexpectedCreateKeys(req)).toEqual([]);
++    expect(JSON.stringify(req)).not.toMatch(/envVars|mcp|volume|mount|docker|secret/i);
++  });
++  it('closes the network but for the proxy address, and makes envd need a token', () => {
++    expect(req).toMatchObject({
++      secure: true,
++      allow_internet_access: false,
++      autoPause: false,
++      network: { allowOut: ['10.0.0.5'], denyOut: ['0.0.0.0/0'], allowPublicTraffic: false },
++      metadata: { asf: 'v1', asfRunId: 'r-1', asfStepId: 's-1' },
++    });
++  });
++  it('the key check finds anything else', () => {
++    expect(unexpectedCreateKeys({ ...req, envVars: {}, mcp: {}, network: { ...req.network, x: 1 } })).toEqual([
++      'envVars',
++      'mcp',
++      'network.x',
++    ]);
++  });
++});
++
++describe('checkInboundTar', () => {
++  const tar = async (entries: Parameters<typeof tarFromEntries>[0]) =>
++    checkInboundTar(await streamToBuffer(tarFromEntries(entries)));
++  const file = (path: string) => ({ path, type: 'file' as const, content: Buffer.from('x') });
++  it('passes files, folders and symlinks', async () => {
++    expect(
++      await tar([
++        file('a'),
++        { path: 'd', type: 'directory' },
++        file('d/b'),
++        { path: 'l', type: 'symlink', linkTarget: 'a' },
++      ]),
++    ).toBeNull();
++  });
++  it.each([
++    ['..', [file('../x')]],
++    ['absolute', [file('/etc/x')]],
++    ['.git', [file('.git/hooks/pre-commit')]],
++    ['below a symlink', [{ path: 'l', type: 'symlink' as const, linkTarget: '/etc' }, file('l/passwd')]],
++  ])('refuses %s', async (_n, entries) => {
++    expect(await tar(entries)).not.toBeNull();
++  });
++  it('refuses what does not parse', async () => {
++    expect(await checkInboundTar(Buffer.from('not a tar at all'.repeat(64)))).not.toBeNull();
++  });
++});
++
++describe('relSegments', () => {
++  it('accepts plain relative paths only', () => {
++    expect(relSegments('worktree')).toEqual(['worktree']);
++    expect(relSegments('a/b')).toEqual(['a', 'b']);
++    for (const bad of ['', '/abs', 'a/../b', './a', 'a//b', 'a/', 'a\\b']) expect(relSegments(bad)).toBeNull();
++  });
++});
++
++describe('Connect framing', () => {
++  it('round-trips envelopes and keeps an incomplete tail', () => {
++    const a = connectEnvelope(0, { event: { start: { pid: 7 } } });
++    const b = connectEnvelope(2, {});
++    const { messages, rest } = readEnvelopes(Buffer.concat([a, b.subarray(0, 3)]));
++    expect(messages).toEqual([{ flags: 0, body: { event: { start: { pid: 7 } } } }]);
++    expect(rest.length).toBe(3);
++  });
++  it('reads protobuf JSON with zero values omitted', () => {
++    expect(parseProcessEvent({ event: { end: { status: 'exit status 0', exited: true } } })).toEqual({
++      type: 'end',
++      exitCode: 0,
++      exited: true,
++      status: 'exit status 0',
++    });
++    expect(parseProcessEvent({ event: { end: { exitCode: -1, status: 'signal: killed' } } })).toMatchObject({
++      exited: false,
++    });
++    expect(parseProcessEvent({ event: { data: { stdout: Buffer.from('hi').toString('base64') } } })).toEqual({
++      type: 'stdout',
++      data: Buffer.from('hi'),
++    });
++    expect(parseProcessEvent({ event: { keepalive: {} } })).toBeNull();
++  });
++});
+diff --git a/core/packages/sandbox-e2b/src/checks.ts b/core/packages/sandbox-e2b/src/checks.ts
+new file mode 100644
+index 0000000..8481880
+--- /dev/null
++++ b/core/packages/sandbox-e2b/src/checks.ts
+@@ -0,0 +1,185 @@
++// Fail-closed checks and the one request builder (plan-v0.6 §3.2, inv-48 to inv-50).
++import { X509Certificate } from 'node:crypto';
++import { constants } from 'node:fs';
++import { open, stat } from 'node:fs/promises';
++import { isIP } from 'node:net';
++import { Readable } from 'node:stream';
++import { type ProxySpec, type Refusal, readTar } from '@asf/seams';
++import type { E2bCreateRequest, E2bTemplate } from './client.js';
++import { E2B_CREATE_RULES } from './proposed-contract.js';
++
++export const ID_RE = /^[A-Za-z0-9-]+$/;
++
++// ---- KVM ----
++
++/** Linux's `/dev/kvm`: misc character device 10:232. */
++const KVM_MAJOR = 10;
++const KVM_MINOR = 232;
++
++/**
++ * True only when `path` is the KVM character device (10:232) and this process can open it
++ * read-write. A regular file, `/dev/null` or a missing path is false (decision 18: fail closed).
++ */
++export async function kvmUsable(path = '/dev/kvm'): Promise<boolean> {
++  try {
++    const st = await stat(path);
++    if (!st.isCharacterDevice()) return false;
++    const rdev = st.rdev;
++    const major = (rdev >> 8) & 0xfff;
++    const minor = (rdev & 0xff) | ((rdev >> 12) & 0xfff00);
++    if (major !== KVM_MAJOR || minor !== KVM_MINOR) return false;
++    const fh = await open(path, constants.O_RDWR);
++    await fh.close();
++    return true;
++  } catch {
++    return false;
++  }
++}
++
++// ---- proxy ----
++
++export interface ProxyTarget {
++  /** IPv4 literal: the one address the microVM may reach (no resolver inside, inv-48). */
++  ip: string;
++  port: number;
++  caPem: string;
++}
++
++/**
++ * Parses `opts.proxy`. Refused: absent; not `http://<IPv4>:<port>` (a name would need a
++ * resolver, a path or credentials have no place); a CA that is not one X.509 CA certificate,
++ * or that carries a private key.
++ */
++export function checkProxy(proxy: ProxySpec | undefined): { target: ProxyTarget } | { refusal: Refusal } {
++  const refuse = (message: string) => ({ refusal: { rule: E2B_CREATE_RULES.proxyRequired, message } });
++  if (!proxy) return refuse('no proxy: a sandbox is never created without its run proxy');
++  let u: URL;
++  try {
++    u = new URL(proxy.url);
++  } catch {
++    return refuse('proxy url is not a URL');
++  }
++  if (u.protocol !== 'http:') return refuse('proxy url must be http://<ipv4>:<port>');
++  if (u.username || u.password) return refuse('proxy url must not carry credentials');
++  if ((u.pathname !== '/' && u.pathname !== '') || u.search || u.hash) return refuse('proxy url must have no path');
++  if (isIP(u.hostname) !== 4) return refuse('proxy host must be an IPv4 literal');
++  const port = Number(u.port);
++  if (!u.port || !Number.isInteger(port) || port < 1 || port > 65535) return refuse('proxy url needs an explicit port');
++  if (/PRIVATE KEY/.test(proxy.caPem)) return refuse('proxy CA must not contain a private key');
++  const blocks = proxy.caPem.match(/-----BEGIN CERTIFICATE-----/g) ?? [];
++  if (blocks.length !== 1) return refuse('proxy CA must be exactly one PEM certificate');
++  try {
++    const cert = new X509Certificate(proxy.caPem);
++    if (!cert.ca) return refuse('proxy CA is not a CA certificate');
++  } catch {
++    return refuse('proxy CA does not parse');
++  }
++  return { target: { ip: u.hostname, port, caPem: proxy.caPem.trim() } };
++}
++
++// ---- template ----
++
++/**
++ * The template must exist with exactly the pinned build (plan §3.2 "the template digest is the
++ * pinned one"). E2B identifies a built template by `buildID`; the deployment pins it as
++ * `templateDigest`. `opts.image`, when given, must name the same template (ID or alias).
++ */
++export function checkTemplate(
++  templates: E2bTemplate[],
++  pin: { templateId: string; templateDigest: string },
++  image: string | undefined,
++): Refusal | null {
++  const t = templates.find((x) => x.templateID === pin.templateId);
++  if (!t) return { rule: E2B_CREATE_RULES.templateMismatch, message: 'pinned template not found' };
++  if (t.buildID !== pin.templateDigest) {
++    return { rule: E2B_CREATE_RULES.templateMismatch, message: 'template build differs from the pinned digest' };
++  }
++  if (image !== undefined && image !== t.templateID && !t.aliases.includes(image)) {
++    return { rule: E2B_CREATE_RULES.templateMismatch, message: 'requested image is not the pinned template' };
++  }
++  return null;
++}
++
++// ---- the create request (inv-49) ----
++
++/**
++ * Every key a create request may hold, recursively. The builder below has no parameter for a
++ * host mount, Docker socket, provider secret store, MCP gateway or environment variable, and
++ * tests check every request the fake E2B server received against this list.
++ */
++export const CREATE_REQUEST_KEYS = {
++  top: ['templateID', 'timeout', 'autoPause', 'secure', 'allow_internet_access', 'network', 'metadata'],
++  network: ['allowOut', 'denyOut', 'allowPublicTraffic'],
++  metadata: ['asf', 'asfRunId', 'asfStepId'],
++} as const;
++
++export function buildCreateRequest(i: {
++  templateId: string;
++  lifetimeS: number;
++  runId: string;
++  stepId: string;
++  proxy: ProxyTarget;
++}): E2bCreateRequest {
++  return {
++    templateID: i.templateId,
++    timeout: i.lifetimeS,
++    autoPause: false,
++    secure: true,
++    allow_internet_access: false,
++    network: { allowOut: [i.proxy.ip], denyOut: ['0.0.0.0/0'], allowPublicTraffic: false },
++    metadata: { asf: 'v1', asfRunId: i.runId, asfStepId: i.stepId },
++  };
++}
++
++/** Keys of `body` (a parsed create request) outside `CREATE_REQUEST_KEYS`, as dotted paths. */
++export function unexpectedCreateKeys(body: unknown): string[] {
++  const out: string[] = [];
++  const o = typeof body === 'object' && body !== null ? (body as Record<string, unknown>) : {};
++  for (const k of Object.keys(o)) if (!(CREATE_REQUEST_KEYS.top as readonly string[]).includes(k)) out.push(k);
++  for (const sub of ['network', 'metadata'] as const) {
++    const v = o[sub];
++    if (typeof v !== 'object' || v === null) continue;
++    for (const k of Object.keys(v)) {
++      if (!(CREATE_REQUEST_KEYS[sub] as readonly string[]).includes(k)) out.push(`${sub}.${k}`);
++    }
++  }
++  return out;
++}
++
++// ---- paths, environment, tar ----
++
++/** Segments of a relative path, or null when it is absolute, empty, or has `.`/`..`/empty segments. */
++export function relSegments(rel: string): string[] | null {
++  if (rel === '' || rel.startsWith('/') || rel.includes('\0') || rel.includes('\\')) return null;
++  const segs = rel.split('/');
++  if (segs.some((s) => s === '' || s === '.' || s === '..')) return null;
++  return segs;
++}
++
++export const ENV_NAME_RE = /^[A-Za-z_][A-Za-z0-9_]*$/;
++
++/**
++ * Validates a tar headed into the VM before upload: only files, folders and symlinks; no
++ * absolute or `..` path, no `.git` segment, nothing below a symlink of the same archive. GNU tar
++ * in the VM refuses `..` too; this keeps a bad archive from reaching the VM at all.
++ */
++export async function checkInboundTar(data: Buffer): Promise<string | null> {
++  let entries: Awaited<ReturnType<typeof readTar>>;
++  try {
++    entries = await readTar(Readable.from([data]));
++  } catch {
++    return 'tar does not parse';
++  }
++  const links = new Set<string>();
++  for (const e of entries) {
++    const segs = relSegments(e.path);
++    if (!segs) return 'tar entry with an unsafe path';
++    if (segs.includes('.git')) return 'tar entry inside .git';
++    for (let i = 1; i < segs.length; i += 1) {
++      if (links.has(segs.slice(0, i).join('/'))) return 'tar entry below a symlink';
++    }
++    if (e.type === 'symlink') links.add(segs.join('/'));
++    else if (e.type === 'other') return 'tar entry of a refused type';
++  }
++  return null;
++}
+diff --git a/core/packages/sandbox-e2b/src/client.ts b/core/packages/sandbox-e2b/src/client.ts
+new file mode 100644
+index 0000000..7e453fb
+--- /dev/null
++++ b/core/packages/sandbox-e2b/src/client.ts
+@@ -0,0 +1,110 @@
++// The E2B surface the adapter uses, as an interface (plan-v0.6 §3.2: "over an `E2bClient`
++// interface; the real client is `fetch` against the Embed API"). Two APIs:
++//   - the control plane (REST): templates, sandbox create / list / kill;
++//   - envd, the in-VM daemon (one per sandbox): process start (Connect server stream),
++//     signal, and file upload / download.
++// Shapes follow E2B's public API reference and SDK (see notes/ahead-v06-e2b.md, "Sources");
++// spike RT-1a confirms them against E2B Embed.
++
++/** The create request body. Built only by `buildCreateRequest` (inv-49: no other field exists). */
++export interface E2bCreateRequest {
++  templateID: string;
++  /** Seconds until E2B kills the sandbox on its own: the backstop if destroy never comes. */
++  timeout: number;
++  autoPause: false;
++  /**
++   * envd requires the access token returned at create, so nothing inside the VM can drive envd.
++   * The current OpenAPI marks `secure` deprecated and ignored (tokens are always issued); sent
++   * anyway so an older Embed build keeps the token on. Spike RT-1a confirms a token is required.
++   */
++  secure: true;
++  allow_internet_access: false;
++  network: {
++    /** Exactly one entry: the proxy's sandbox-listener address. */
++    allowOut: [string];
++    denyOut: ['0.0.0.0/0'];
++    allowPublicTraffic: false;
++  };
++  metadata: E2bMetadata;
++}
++
++/** Metadata the adapter sets and lists by. `asf` marks sandboxes this adapter owns. */
++export interface E2bMetadata {
++  asf: 'v1';
++  asfRunId: string;
++  asfStepId: string;
++}
++
++export interface E2bCreated {
++  sandboxID: string;
++  templateID: string;
++  /** Present for `secure: true`; held in adapter memory only, never sent into the VM. */
++  envdAccessToken: string | null;
++  /** Domain envd is served under; null when the deployment routes by header only. */
++  domain: string | null;
++  envdVersion: string | null;
++}
++
++export interface E2bListed {
++  sandboxID: string;
++  templateID: string;
++  metadata: Record<string, string>;
++}
++
++export interface E2bTemplate {
++  templateID: string;
++  buildID: string;
++  aliases: string[];
++}
++
++/** How to reach one sandbox's envd. */
++export interface EnvdConn {
++  sandboxId: string;
++  accessToken: string | null;
++  domain: string | null;
++}
++
++/** The in-VM user a process or file operation runs as. `root` only for the template's lockdown. */
++export type VmUser = 'asf' | 'root';
++
++export interface ProcessSpec {
++  cmd: string;
++  args: string[];
++  /** Always `{}` from this adapter: the exact environment is set inside the argv (`env -i`). */
++  envs: Record<string, string>;
++  cwd: string;
++  user: VmUser;
++}
++
++export type ProcessEvent =
++  | { type: 'start'; pid: number }
++  | { type: 'stdout'; data: Buffer }
++  | { type: 'stderr'; data: Buffer }
++  | { type: 'end'; exitCode: number; exited: boolean; status: string };
++
++/** A non-2xx answer (`status` > 0) or a transport failure (`status` 0: refused, reset, timed out). */
++export class E2bApiError extends Error {
++  override readonly name = 'E2bApiError';
++  constructor(
++    readonly status: number,
++    readonly op: string,
++  ) {
++    // Fixed text: no response body, URL or header ever enters an error.
++    super(status === 0 ? `e2b ${op}: transport failure` : `e2b ${op}: HTTP ${status}`);
++  }
++}
++
++export interface E2bClient {
++  listTemplates(): Promise<E2bTemplate[]>;
++  createSandbox(req: E2bCreateRequest): Promise<E2bCreated>;
++  /** Running sandboxes whose metadata holds every given pair. */
++  listSandboxes(metadata: Record<string, string>): Promise<E2bListed[]>;
++  /** `not-found` for a sandbox that is already gone. */
++  killSandbox(sandboxId: string): Promise<'killed' | 'not-found'>;
++  /** Server stream of process events; ends after `end`. Aborting `signal` drops the stream. */
++  startProcess(conn: EnvdConn, spec: ProcessSpec, signal: AbortSignal): AsyncIterable<ProcessEvent>;
++  signalProcess(conn: EnvdConn, pid: number, signal: 'SIGKILL'): Promise<void>;
++  uploadFile(conn: EnvdConn, path: string, user: VmUser, data: Buffer): Promise<void>;
++  /** Fails (`E2bApiError`) when the file exceeds `maxBytes`. */
++  downloadFile(conn: EnvdConn, path: string, user: VmUser, maxBytes: number): Promise<Buffer>;
++}
+diff --git a/core/packages/sandbox-e2b/src/contract.test.ts b/core/packages/sandbox-e2b/src/contract.test.ts
+new file mode 100644
+index 0000000..8f1eb7e
+--- /dev/null
++++ b/core/packages/sandbox-e2b/src/contract.test.ts
+@@ -0,0 +1,25 @@
++// sandboxContract from @asf/seams, unchanged, against E2bSandbox on its real HTTP client and the
++// fake E2B server (plan-v0.6 V6-3). The fake's VMs have a closed network, so the contract's
++// egress-escape case fails to connect for a real reason. `egressContract` does not exist before
++// V6-0; its policy group runs here once it does (see notes/ahead-v06-e2b.md).
++import { sandboxContract } from '@asf/seams/contract';
++import { describe, it } from 'vitest';
++import { namespacesAvailable } from './testing/fake-e2b-server.js';
++import { type Rig, startRig, withCreateOpts } from './testing/harness.js';
++
++const ns = await namespacesAvailable();
++
++if (ns.ok) {
++  sandboxContract('e2b (fake E2B server)', async () => {
++    const rig: Rig = await startRig();
++    return {
++      sandbox: withCreateOpts(rig.adapter, async () => ({ proxy: rig.proxy })),
++      pathOf: (h) => `${rig.fake.homeOf(h.id)}/asf/step`,
++      cleanup: rig.close,
++    };
++  });
++} else {
++  describe('sandboxContract: e2b (fake E2B server)', () => {
++    it.skip(`needs Linux user, PID, mount and network namespaces: ${ns.reason}`, () => {});
++  });
++}
+diff --git a/core/packages/sandbox-e2b/src/http-client.ts b/core/packages/sandbox-e2b/src/http-client.ts
+new file mode 100644
+index 0000000..e184196
+--- /dev/null
++++ b/core/packages/sandbox-e2b/src/http-client.ts
+@@ -0,0 +1,342 @@
++// The real `E2bClient`: `fetch` against the E2B control plane and each sandbox's envd.
++// Control plane: REST + JSON, `X-API-Key`. envd: Connect protocol (JSON codec) for processes,
++// REST for files; `X-Access-Token` (secure sandboxes) and the user as HTTP Basic auth.
++// Errors are `E2bApiError` with fixed text: no body, URL, header or token ever enters one.
++import {
++  E2bApiError,
++  type E2bClient,
++  type E2bCreated,
++  type E2bCreateRequest,
++  type E2bListed,
++  type E2bTemplate,
++  type EnvdConn,
++  type ProcessEvent,
++  type ProcessSpec,
++  type VmUser,
++} from './client.js';
++
++/** envd's port inside every E2B sandbox. */
++export const ENVD_PORT = 49983;
++
++export interface HttpE2bClientOptions {
++  /** Control-plane base URL (E2B Embed on the KVM host; spike RT-1b fixes how it is reached). */
++  apiUrl: string;
++  /** Only when the deployment needs one (spike RT-1a). Sent to the control plane, nowhere else. */
++  apiKey?: string;
++  /** envd base URL of one sandbox. Default `https://49983-<id>.<domain>`. */
++  envdUrl?: (sandboxId: string, domain: string | null) => string;
++  /** Per control-plane and unary envd request. Default 30 s. */
++  requestTimeoutMs?: number;
++  fetch?: typeof fetch;
++}
++
++const CONNECT_END_STREAM = 0x02;
++
++/** One Connect envelope: flags byte, big-endian length, JSON payload. */
++export function connectEnvelope(flags: number, message: unknown): Buffer {
++  const payload = Buffer.from(JSON.stringify(message));
++  const head = Buffer.alloc(5);
++  head.writeUInt8(flags, 0);
++  head.writeUInt32BE(payload.length, 1);
++  return Buffer.concat([head, payload]);
++}
++
++/** Splits a Connect stream into envelopes; `rest` is an incomplete tail. */
++export function readEnvelopes(buf: Buffer): { messages: { flags: number; body: unknown }[]; rest: Buffer } {
++  const messages: { flags: number; body: unknown }[] = [];
++  let off = 0;
++  while (buf.length - off >= 5) {
++    const flags = buf.readUInt8(off);
++    const len = buf.readUInt32BE(off + 1);
++    if (buf.length - off - 5 < len) break;
++    const raw = buf.subarray(off + 5, off + 5 + len).toString('utf8');
++    messages.push({ flags, body: JSON.parse(raw) as unknown });
++    off += 5 + len;
++  }
++  return { messages, rest: buf.subarray(off) };
++}
++
++function obj(v: unknown): Record<string, unknown> | null {
++  return typeof v === 'object' && v !== null && !Array.isArray(v) ? (v as Record<string, unknown>) : null;
++}
++function str(v: unknown): string | null {
++  return typeof v === 'string' ? v : null;
++}
++
++/** One `StartResponse.event` (protobuf JSON: zero values may be absent) → a `ProcessEvent`, or null (keepalive). */
++export function parseProcessEvent(body: unknown): ProcessEvent | null {
++  const ev = obj(obj(body)?.event);
++  if (!ev) throw new E2bApiError(502, 'process event');
++  const start = obj(ev.start);
++  if (start) return { type: 'start', pid: Number(start.pid ?? 0) };
++  const data = obj(ev.data);
++  if (data) {
++    if (typeof data.stdout === 'string') return { type: 'stdout', data: Buffer.from(data.stdout, 'base64') };
++    if (typeof data.stderr === 'string') return { type: 'stderr', data: Buffer.from(data.stderr, 'base64') };
++    return null;
++  }
++  const end = obj(ev.end);
++  if (end) {
++    return {
++      type: 'end',
++      exitCode: Number(end.exitCode ?? 0),
++      exited: end.exited === true,
++      status: str(end.status) ?? '',
++    };
++  }
++  return null;
++}
++
++export class HttpE2bClient implements E2bClient {
++  private readonly apiUrl: string;
++  private readonly fetchFn: typeof fetch;
++  private readonly timeoutMs: number;
++
++  constructor(private readonly o: HttpE2bClientOptions) {
++    const u = new URL(o.apiUrl);
++    if (u.protocol !== 'http:' && u.protocol !== 'https:') throw new Error('e2b apiUrl must be http(s)');
++    if (u.username || u.password) throw new Error('e2b apiUrl must not carry credentials');
++    this.apiUrl = o.apiUrl.replace(/\/+$/, '');
++    this.fetchFn = o.fetch ?? fetch;
++    this.timeoutMs = o.requestTimeoutMs ?? 30_000;
++  }
++
++  private async call(op: string, path: string, init: RequestInit & { okStatuses?: number[] }): Promise<Response> {
++    const headers = new Headers(init.headers);
++    if (this.o.apiKey) headers.set('X-API-Key', this.o.apiKey);
++    let res: Response;
++    try {
++      res = await this.fetchFn(`${this.apiUrl}${path}`, {
++        ...init,
++        headers,
++        signal: AbortSignal.timeout(this.timeoutMs),
++      });
++    } catch {
++      throw new E2bApiError(0, op);
++    }
++    if (!(init.okStatuses ?? [200]).includes(res.status)) {
++      await res.body?.cancel().catch(() => {});
++      throw new E2bApiError(res.status, op);
++    }
++    return res;
++  }
++
++  private async json(op: string, res: Response): Promise<unknown> {
++    try {
++      return await res.json();
++    } catch {
++      throw new E2bApiError(0, op);
++    }
++  }
++
++  async listTemplates(): Promise<E2bTemplate[]> {
++    const res = await this.call('list templates', '/templates', { method: 'GET' });
++    const body = await this.json('list templates', res);
++    if (!Array.isArray(body)) throw new E2bApiError(502, 'list templates');
++    const out: E2bTemplate[] = [];
++    for (const t of body) {
++      const o = obj(t);
++      const templateID = str(o?.templateID);
++      const buildID = str(o?.buildID);
++      if (!o || !templateID || !buildID) continue;
++      const aliases = Array.isArray(o.aliases) ? o.aliases.filter((a): a is string => typeof a === 'string') : [];
++      out.push({ templateID, buildID, aliases });
++    }
++    return out;
++  }
++
++  async createSandbox(req: E2bCreateRequest): Promise<E2bCreated> {
++    const res = await this.call('create sandbox', '/sandboxes', {
++      method: 'POST',
++      headers: { 'content-type': 'application/json' },
++      body: JSON.stringify(req),
++      okStatuses: [200, 201],
++    });
++    const o = obj(await this.json('create sandbox', res));
++    const sandboxID = str(o?.sandboxID);
++    if (!o || !sandboxID) throw new E2bApiError(502, 'create sandbox');
++    return {
++      sandboxID,
++      templateID: str(o.templateID) ?? '',
++      envdAccessToken: str(o.envdAccessToken),
++      domain: str(o.domain),
++      envdVersion: str(o.envdVersion),
++    };
++  }
++
++  async listSandboxes(metadata: Record<string, string>): Promise<E2bListed[]> {
++    // E2B's filter: `metadata=` + URL-encoded `k1=v1&k2=v2`, each key and value URL-encoded.
++    const q = Object.entries(metadata)
++      .map(([k, v]) => `${encodeURIComponent(k)}=${encodeURIComponent(v)}`)
++      .join('&');
++    const res = await this.call('list sandboxes', `/sandboxes?metadata=${encodeURIComponent(q)}`, { method: 'GET' });
++    const body = await this.json('list sandboxes', res);
++    if (!Array.isArray(body)) throw new E2bApiError(502, 'list sandboxes');
++    const out: E2bListed[] = [];
++    for (const s of body) {
++      const o = obj(s);
++      const sandboxID = str(o?.sandboxID);
++      const md = obj(o?.metadata);
++      if (!o || !sandboxID || !md) continue;
++      const clean: Record<string, string> = {};
++      for (const [k, v] of Object.entries(md)) if (typeof v === 'string') clean[k] = v;
++      out.push({ sandboxID, templateID: str(o.templateID) ?? '', metadata: clean });
++    }
++    return out;
++  }
++
++  async killSandbox(sandboxId: string): Promise<'killed' | 'not-found'> {
++    const res = await this.call('kill sandbox', `/sandboxes/${encodeURIComponent(sandboxId)}`, {
++      method: 'DELETE',
++      okStatuses: [200, 204, 404],
++    });
++    await res.body?.cancel().catch(() => {});
++    return res.status === 404 ? 'not-found' : 'killed';
++  }
++
++  private envdBase(conn: EnvdConn): string {
++    if (this.o.envdUrl) return this.o.envdUrl(conn.sandboxId, conn.domain).replace(/\/+$/, '');
++    if (!conn.domain) throw new E2bApiError(0, 'envd address');
++    return `https://${ENVD_PORT}-${conn.sandboxId}.${conn.domain}`;
++  }
++
++  private envdHeaders(conn: EnvdConn, user: VmUser): Headers {
++    const h = new Headers({
++      authorization: `Basic ${Buffer.from(`${user}:`).toString('base64')}`,
++      'e2b-sandbox-id': conn.sandboxId,
++      'e2b-sandbox-port': String(ENVD_PORT),
++    });
++    if (conn.accessToken) h.set('x-access-token', conn.accessToken);
++    return h;
++  }
++
++  async *startProcess(conn: EnvdConn, spec: ProcessSpec, signal: AbortSignal): AsyncIterable<ProcessEvent> {
++    const headers = this.envdHeaders(conn, spec.user);
++    headers.set('content-type', 'application/connect+json');
++    headers.set('connect-protocol-version', '1');
++    const body = connectEnvelope(0, {
++      process: { cmd: spec.cmd, args: spec.args, envs: spec.envs, cwd: spec.cwd },
++      stdin: false,
++    });
++    let res: Response;
++    try {
++      res = await this.fetchFn(`${this.envdBase(conn)}/process.Process/Start`, {
++        method: 'POST',
++        headers,
++        body: new Uint8Array(body),
++        signal,
++      });
++    } catch {
++      throw new E2bApiError(0, 'start process');
++    }
++    if (res.status !== 200 || !res.body) {
++      await res.body?.cancel().catch(() => {});
++      throw new E2bApiError(res.status || 502, 'start process');
++    }
++    let buf: Buffer = Buffer.alloc(0);
++    const reader = res.body.getReader();
++    try {
++      for (;;) {
++        let chunk: Awaited<ReturnType<typeof reader.read>>;
++        try {
++          chunk = await reader.read();
++        } catch {
++          throw new E2bApiError(0, 'process stream');
++        }
++        if (chunk.done) throw new E2bApiError(0, 'process stream');
++        buf = Buffer.concat([buf, chunk.value]);
++        let parsed: ReturnType<typeof readEnvelopes>;
++        try {
++          parsed = readEnvelopes(buf);
++        } catch {
++          throw new E2bApiError(502, 'process stream');
++        }
++        buf = parsed.rest;
++        for (const m of parsed.messages) {
++          if (m.flags & CONNECT_END_STREAM) {
++            if (obj(m.body)?.error) throw new E2bApiError(502, 'process stream');
++            return;
++          }
++          const ev = parseProcessEvent(m.body);
++          if (ev) yield ev;
++        }
++      }
++    } finally {
++      reader.cancel().catch(() => {});
++    }
++  }
++
++  async signalProcess(conn: EnvdConn, pid: number, sig: 'SIGKILL'): Promise<void> {
++    const headers = this.envdHeaders(conn, 'asf');
++    headers.set('content-type', 'application/json');
++    headers.set('connect-protocol-version', '1');
++    let res: Response;
++    try {
++      res = await this.fetchFn(`${this.envdBase(conn)}/process.Process/SendSignal`, {
++        method: 'POST',
++        headers,
++        body: JSON.stringify({ process: { pid }, signal: `SIGNAL_${sig}` }),
++        signal: AbortSignal.timeout(this.timeoutMs),
++      });
++    } catch {
++      throw new E2bApiError(0, 'signal process');
++    }
++    await res.body?.cancel().catch(() => {});
++    if (res.status !== 200) throw new E2bApiError(res.status, 'signal process');
++  }
++
++  async uploadFile(conn: EnvdConn, path: string, user: VmUser, data: Buffer): Promise<void> {
++    const form = new FormData();
++    form.append('file', new Blob([new Uint8Array(data)]), path.split('/').pop() ?? 'file');
++    const q = new URLSearchParams({ path, username: user });
++    let res: Response;
++    try {
++      res = await this.fetchFn(`${this.envdBase(conn)}/files?${q}`, {
++        method: 'POST',
++        headers: this.envdHeaders(conn, user),
++        body: form,
++        signal: AbortSignal.timeout(this.timeoutMs),
++      });
++    } catch {
++      throw new E2bApiError(0, 'upload file');
++    }
++    await res.body?.cancel().catch(() => {});
++    if (res.status !== 200) throw new E2bApiError(res.status, 'upload file');
++  }
++
++  async downloadFile(conn: EnvdConn, path: string, user: VmUser, maxBytes: number): Promise<Buffer> {
++    const q = new URLSearchParams({ path, username: user });
++    let res: Response;
++    try {
++      res = await this.fetchFn(`${this.envdBase(conn)}/files?${q}`, {
++        method: 'GET',
++        headers: this.envdHeaders(conn, user),
++        signal: AbortSignal.timeout(this.timeoutMs),
++      });
++    } catch {
++      throw new E2bApiError(0, 'download file');
++    }
++    if (res.status !== 200 || !res.body) {
++      await res.body?.cancel().catch(() => {});
++      throw new E2bApiError(res.status || 502, 'download file');
++    }
++    const chunks: Buffer[] = [];
++    let size = 0;
++    const reader = res.body.getReader();
++    try {
++      for (;;) {
++        const r = await reader.read();
++        if (r.done) break;
++        size += r.value.length;
++        if (size > maxBytes) throw new E2bApiError(413, 'download file');
++        chunks.push(Buffer.from(r.value));
++      }
++    } catch (err) {
++      if (err instanceof E2bApiError) throw err;
++      throw new E2bApiError(0, 'download file');
++    } finally {
++      reader.cancel().catch(() => {});
++    }
++    return Buffer.concat(chunks);
++  }
++}
+diff --git a/core/packages/sandbox-e2b/src/index.ts b/core/packages/sandbox-e2b/src/index.ts
+new file mode 100644
+index 0000000..c7c7178
+--- /dev/null
++++ b/core/packages/sandbox-e2b/src/index.ts
+@@ -0,0 +1,19 @@
++// @asf/sandbox-e2b: the `Sandbox` seam on E2B Embed microVMs (plan-v0.6 §3.2). Imports seams only.
++export { E2B_ADAPTER, E2bSandbox, type E2bSandboxOptions } from './adapter.js';
++export { buildCreateRequest, CREATE_REQUEST_KEYS, checkProxy, kvmUsable, unexpectedCreateKeys } from './checks.js';
++export {
++  E2bApiError,
++  type E2bClient,
++  type E2bCreated,
++  type E2bCreateRequest,
++  type E2bListed,
++  type E2bMetadata,
++  type E2bTemplate,
++  type EnvdConn,
++  type ProcessEvent,
++  type ProcessSpec,
++  type VmUser,
++} from './client.js';
++export { ENVD_PORT, HttpE2bClient, type HttpE2bClientOptions } from './http-client.js';
++export { type ContractCreateOpts, E2B_CREATE_RULES, E2B_DELIVERS } from './proposed-contract.js';
++export { DEFAULT_HOST_PROBE_PORTS, DEFAULT_PROBES, LOCKDOWN_BIN, RUN_USER, STEP_ROOT } from './vm.js';
+diff --git a/core/packages/sandbox-e2b/src/proposed-contract.ts b/core/packages/sandbox-e2b/src/proposed-contract.ts
+new file mode 100644
+index 0000000..306e2e8
+--- /dev/null
++++ b/core/packages/sandbox-e2b/src/proposed-contract.ts
+@@ -0,0 +1,36 @@
++// Contract additions this adapter needs before V6-0 lands (plan-v0.6 §5). Defined here so the
++// package builds against today's seams; the exact diff is in core/.build/requests/ahead-v06-e2b.md.
++// When V6-0 applies it, these definitions are deleted and imports move to `@asf/seams`.
++import type { ProxySpec } from '@asf/seams';
++
++/**
++ * Plan §5: "SANDBOX_CREATE_RULES gains: isolationUnavailable, proxyRequired, templateMismatch".
++ * Proposed as three new keys of `SANDBOX_CREATE_RULES` in `seams/src/rules.ts`; the existing
++ * `hostReachable` ('host-reachable') is reused for the in-VM probe.
++ */
++export const E2B_CREATE_RULES = {
++  /** `/dev/kvm` missing or unusable: no microVM, so no run (decision 18; inv-50). */
++  isolationUnavailable: 'isolation-unavailable',
++  /** `opts.proxy` absent or malformed: a sandbox never starts without its proxy (inv-47, inv-48). */
++  proxyRequired: 'proxy-required',
++  /** The template's build is not the one pinned in deployment config, or `opts.image` names another. */
++  templateMismatch: 'template-mismatch',
++} as const;
++
++/**
++ * Plan §5 / §3.1: `delivers()` for this adapter. Direct egress from the microVM is none; the
++ * only way out is the proxy, whose plan (`package-mirrors` at most without the `open` gate)
++ * sets the run's egress. Declared as `package-mirrors`, as `FakeSandbox` will after V6-0.
++ */
++export const E2B_DELIVERS = { isolation: 'vm', egress: 'package-mirrors' } as const;
++
++/**
++ * Proposed addition to `SandboxContractEnv` (`seams/src/contract/sandbox.ts`):
++ *
++ *   createOpts?: () => Promise<{ image?: string; size?: string; proxy?: ProxySpec }>;
++ *
++ * Every `create` in the suite passes these options. An adapter that refuses `create` without a
++ * proxy (this one, inv-47) needs it; until then the test wraps the adapter (see
++ * `withCreateOpts`), which is what the suite would do.
++ */
++export type ContractCreateOpts = () => Promise<{ image?: string; size?: string; proxy?: ProxySpec }>;
+diff --git a/core/packages/sandbox-e2b/src/template.test.ts b/core/packages/sandbox-e2b/src/template.test.ts
+new file mode 100644
+index 0000000..6ebb59e
+--- /dev/null
++++ b/core/packages/sandbox-e2b/src/template.test.ts
+@@ -0,0 +1,68 @@
++// Structural checks that the template (`template/`) matches what the adapter assumes of the VM.
++// The template itself is built and run only on the KVM host (spike S6, wave D).
++import { execFileSync } from 'node:child_process';
++import { readFileSync } from 'node:fs';
++import { join } from 'node:path';
++import { fileURLToPath } from 'node:url';
++import { describe, expect, it } from 'vitest';
++import { LOCKDOWN_BIN, RUN_HOME, RUN_USER } from './vm.js';
++
++const dir = fileURLToPath(new URL('../template/', import.meta.url));
++const dockerfile = readFileSync(join(dir, 'Dockerfile'), 'utf8');
++const lockdown = readFileSync(join(dir, 'asf-lockdown'), 'utf8');
++const code = (s: string) =>
++  s
++    .split('\n')
++    .filter((l) => !/^\s*#/.test(l))
++    .join('\n');
++
++describe('template/Dockerfile', () => {
++  it('installs the lockdown where the adapter calls it, root-only', () => {
++    expect(dockerfile).toContain(`COPY asf-lockdown ${LOCKDOWN_BIN}`);
++    expect(dockerfile).toContain(`chmod 0700 ${LOCKDOWN_BIN}`);
++  });
++  it('creates the run user with the home the adapter uses, locked, without sudo', () => {
++    expect(dockerfile).toMatch(new RegExp(`useradd [^\\n]*--home-dir ${RUN_HOME} [^\\n]*${RUN_USER}`));
++    expect(dockerfile).toContain(`passwd -l ${RUN_USER}`);
++    expect(code(dockerfile)).not.toMatch(/sudo|docker|usermod -aG/i);
++  });
++  it('strips setuid and setgid binaries', () => {
++    expect(dockerfile).toContain('-perm -4000 -o -perm -2000');
++  });
++  it('has the tools the adapter scripts call', () => {
++    for (const pkg of ['bash', 'ca-certificates', 'coreutils', 'git', 'gawk', 'iptables', 'tar']) {
++      expect(dockerfile).toMatch(new RegExp(`\\b${pkg}\\b`));
++    }
++  });
++  it('holds no credential or harness', () => {
++    expect(code(dockerfile)).not.toMatch(/ENV |ARG [A-Z_]*(KEY|TOKEN|SECRET)|claude|\.mcp/i);
++  });
++});
++
++describe('template/asf-lockdown', () => {
++  const body = code(lockdown);
++  it('drops everything by default, IPv4 and IPv6, after adding its rules', () => {
++    for (const t of ['"$t" -P INPUT DROP', '"$t" -P FORWARD DROP', '"$t" -P OUTPUT DROP']) expect(body).toContain(t);
++    expect(body.indexOf('-P OUTPUT DROP')).toBeGreaterThan(body.indexOf('--dport "$port" -j ACCEPT'));
++  });
++  it('lets out only the proxy address and port (and loopback, and envd replies)', () => {
++    const accepts = body.split('\n').filter((l) => /-A OUTPUT/.test(l) && /ACCEPT/.test(l));
++    expect(accepts).toEqual([
++      '  "$t" -A OUTPUT -o lo -j ACCEPT',
++      'iptables -A OUTPUT -p tcp --sport "$envd_port" -m conntrack --ctstate ESTABLISHED -j ACCEPT',
++      'iptables -A OUTPUT -p tcp -d "$ip" --dport "$port" -j ACCEPT',
++    ]);
++  });
++  it('removes the resolver and installs the CA', () => {
++    expect(body).toContain('rm -f /etc/resolv.conf');
++    expect(body).toContain('update-ca-certificates');
++  });
++  it('passes shellcheck (when installed)', () => {
++    try {
++      execFileSync('shellcheck', ['--version'], { stdio: 'ignore' });
++    } catch {
++      return;
++    }
++    execFileSync('shellcheck', ['--severity=style', join(dir, 'asf-lockdown'), join(dir, 'build.sh')]);
++  });
++});
+diff --git a/core/packages/sandbox-e2b/src/testing/fake-e2b-server.ts b/core/packages/sandbox-e2b/src/testing/fake-e2b-server.ts
+new file mode 100644
+index 0000000..e66ef1a
+--- /dev/null
++++ b/core/packages/sandbox-e2b/src/testing/fake-e2b-server.ts
+@@ -0,0 +1,551 @@
++// An in-process HTTP fake of the E2B API (plan-v0.6 V6-3), from E2B's public API reference:
++//   control plane  GET /templates, POST /sandboxes, GET /sandboxes?metadata=, DELETE /sandboxes/{id}
++//   envd           POST /process.Process/Start (Connect server stream, JSON codec),
++//                  POST /process.Process/SendSignal, GET|POST /files?path=&username=
++// One server answers both; envd requests are routed by the `E2b-Sandbox-Id` header (as E2B's
++// client proxy does). Every request is recorded for assertions (inv-49, "no credential in the VM").
++//
++// Each sandbox is a fake VM (./namespaces.ts): its own PID, mount and network namespaces, so
++// commands really run, `kill -9 -1` stays inside, and the network is really closed. The proxy's
++// one allowed destination is served by a forwarder into the VM's network namespace, only after
++// the template's lockdown is called with an address that the create request allowed.
++// Root in the VM is emulated for exactly one command: the template's lockdown script.
++import { type ChildProcess, spawn } from 'node:child_process';
++import { randomBytes } from 'node:crypto';
++import { existsSync } from 'node:fs';
++import { lstat, mkdir, mkdtemp, readdir, readFile, realpath, rm, writeFile } from 'node:fs/promises';
++import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
++import { connect, createServer as createNetServer, type Server as NetServer } from 'node:net';
++import { tmpdir } from 'node:os';
++import { dirname, join } from 'node:path';
++import { connectEnvelope, readEnvelopes } from '../http-client.js';
++import { LOCKDOWN_BIN, RUN_HOME } from '../vm.js';
++import { loopbackUp, type NsVm, namespacesAvailable, nsenterArgs, startNsVm, stopNsVm } from './namespaces.js';
++
++export { namespacesAvailable } from './namespaces.js';
++
++export type FakeOp = 'templates' | 'create' | 'list' | 'delete' | 'start' | 'signal' | 'upload' | 'download';
++export type Fault =
++  | { status: number }
++  /** No answer at all (the client's timeout must fire). */
++  | 'hang'
++  /** create only: the sandbox is made, then no answer (an orphan the adapter must clean up). */
++  | 'hang-after-create'
++  /** upload only: the connection is cut before an answer. */
++  | 'cut-upload'
++  /** upload only: half the bytes are stored, then 200 (a half-uploaded tar). */
++  | 'truncate-upload'
++  /** start only: the sandbox vanishes 300 ms after the process starts (a VM gone mid-exec). */
++  | 'vanish-after-start';
++
++export interface RecordedRequest {
++  api: 'control' | 'envd';
++  op: FakeOp | 'unknown';
++  method: string;
++  path: string;
++  query: Record<string, string>;
++  sandboxId?: string;
++  user?: string;
++  /** Parsed JSON body (create request, process start, signal). */
++  json?: unknown;
++  /** Upload content. */
++  bytes?: Buffer;
++}
++
++export interface FakeE2bOptions {
++  /** Required as `X-API-Key` on the control plane when set. */
++  apiKey?: string;
++  templates?: { templateID: string; buildID: string; aliases?: string[] }[];
++  /** A provider that ignores the network settings: no network namespace (for the probe's refusal). */
++  leaveNetworkOpen?: boolean;
++}
++
++interface FakeVm {
++  id: string;
++  token: string;
++  templateID: string;
++  metadata: Record<string, string>;
++  allowOut: string[];
++  dir: string;
++  ns: NsVm;
++  loUp: boolean;
++  procs: Map<number, ChildProcess>;
++  streams: Set<ServerResponse>;
++  forward: { proc: ChildProcess; server: NetServer } | null;
++}
++
++const ENVD_DEFAULT_ENV = { PATH: '/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin', USER: 'asf' };
++
++/** Forwarder run inside the VM's network namespace: listens on the allowed address, relays to a unix socket. */
++const FORWARDER = [
++  "const net = require('node:net');",
++  'const [ip, port, sock] = process.argv.slice(1);',
++  'net.createServer((c) => { const u = net.connect(sock); c.pipe(u).pipe(c);',
++  "  c.on('error', () => u.destroy()); u.on('error', () => c.destroy()); })",
++  "  .listen(Number(port), ip, () => process.stdout.write('ready\\n'));",
++].join('\n');
++
++export class FakeE2bServer {
++  readonly requests: RecordedRequest[] = [];
++  /** What the lockdown emulation received, per sandbox. */
++  readonly lockdowns = new Map<string, { ip: string; port: number; caPem: string; forwarding: boolean }>();
++  private readonly vms = new Map<string, FakeVm>();
++  private readonly issuedTokens = new Set<string>();
++  private readonly faults = new Map<FakeOp, Fault[]>();
++  private readonly templates: { templateID: string; buildID: string; aliases: string[] }[];
++  private server: Server | null = null;
++  private root = '';
++  url = '';
++
++  constructor(private readonly o: FakeE2bOptions = {}) {
++    this.templates = (o.templates ?? []).map((t) => ({ ...t, aliases: t.aliases ?? [] }));
++  }
++
++  async start(): Promise<this> {
++    const ns = await namespacesAvailable();
++    if (!ns.ok) throw new Error(`fake e2b: ${ns.reason}`);
++    this.root = await realpath(await mkdtemp(join(tmpdir(), 'asf-fake-e2b-')));
++    this.server = createServer((req, res) => {
++      this.handle(req, res).catch(() => {
++        if (!res.headersSent) res.writeHead(500).end();
++        else res.destroy();
++      });
++    });
++    await new Promise<void>((r) => this.server?.listen(0, '127.0.0.1', r));
++    const a = this.server.address();
++    this.url = `http://127.0.0.1:${typeof a === 'object' && a ? a.port : 0}`;
++    return this;
++  }
++
++  async close(): Promise<void> {
++    for (const id of [...this.vms.keys()]) await this.removeVm(id);
++    this.server?.closeAllConnections();
++    await new Promise<void>((r) => (this.server ? this.server.close(() => r()) : r()));
++    if (this.root) await rm(this.root, { recursive: true, force: true });
++  }
++
++  /** The next request of `op` meets `fault` (queued, one per request). */
++  failNext(op: FakeOp, fault: Fault): void {
++    const q = this.faults.get(op) ?? [];
++    q.push(fault);
++    this.faults.set(op, q);
++  }
++
++  /** Every envd access token this fake issued (for "no credential in the VM" checks). */
++  accessTokens(): string[] {
++    return [...this.issuedTokens];
++  }
++
++  /** IDs of live sandboxes. */
++  liveIds(): string[] {
++    return [...this.vms.keys()];
++  }
++
++  /** The VM's /home on this machine (`<it>/asf/step` is the step folder). */
++  homeOf(id: string): string {
++    return join(this.root, id, 'home');
++  }
++
++  /** The VM disappears without an API call (host crash, eviction). */
++  async vanish(id: string): Promise<void> {
++    const vm = this.vms.get(id);
++    if (!vm) return;
++    for (const s of vm.streams) s.destroy();
++    await this.removeVm(id);
++  }
++
++  private takeFault(op: FakeOp): Fault | null {
++    const q = this.faults.get(op);
++    const f = q?.shift() ?? null;
++    if (q && q.length === 0) this.faults.delete(op);
++    return f;
++  }
++
++  private async handle(req: IncomingMessage, res: ServerResponse): Promise<void> {
++    const u = new URL(req.url ?? '/', 'http://fake');
++    const query = Object.fromEntries(u.searchParams.entries());
++    const sandboxHeader = req.headers['e2b-sandbox-id'];
++    const body = await readBody(req);
++    if (typeof sandboxHeader === 'string') {
++      await this.envd(req, res, u.pathname, query, sandboxHeader, body);
++      return;
++    }
++    await this.control(req, res, u.pathname, query, body);
++  }
++
++  // ---- control plane ----
++
++  private async control(
++    req: IncomingMessage,
++    res: ServerResponse,
++    path: string,
++    query: Record<string, string>,
++    body: Buffer,
++  ): Promise<void> {
++    const method = req.method ?? 'GET';
++    const op: FakeOp | 'unknown' =
++      method === 'GET' && path === '/templates'
++        ? 'templates'
++        : method === 'POST' && path === '/sandboxes'
++          ? 'create'
++          : method === 'GET' && path === '/sandboxes'
++            ? 'list'
++            : method === 'DELETE' && path.startsWith('/sandboxes/')
++              ? 'delete'
++              : 'unknown';
++    const rec: RecordedRequest = { api: 'control', op, method, path, query };
++    if (body.length > 0) rec.json = safeJson(body);
++    this.requests.push(rec);
++    if (this.o.apiKey && req.headers['x-api-key'] !== this.o.apiKey) return json(res, 401, { message: 'unauthorized' });
++    if (op === 'unknown') return json(res, 404, { message: 'not found' });
++    const fault = this.takeFault(op);
++    if (fault === 'hang') return;
++    if (fault && typeof fault === 'object') return json(res, fault.status, { message: 'injected' });
++
++    if (op === 'templates') return json(res, 200, this.templates);
++    if (op === 'create') {
++      const vm = await this.createVm(rec.json);
++      if (!vm) return json(res, 400, { message: 'bad request' });
++      if (fault === 'hang-after-create') return;
++      return json(res, 201, {
++        sandboxID: vm.id,
++        templateID: vm.templateID,
++        clientID: 'fake',
++        envdVersion: '0.2.0',
++        envdAccessToken: vm.token,
++        domain: 'fake.e2b.invalid',
++      });
++    }
++    if (op === 'list') {
++      const want = parseMetadataQuery(query.metadata ?? '');
++      const out = [...this.vms.values()]
++        .filter((vm) => Object.entries(want).every(([k, v]) => vm.metadata[k] === v))
++        .map((vm) => ({
++          sandboxID: vm.id,
++          templateID: vm.templateID,
++          clientID: 'fake',
++          metadata: vm.metadata,
++          state: 'running',
++        }));
++      return json(res, 200, out);
++    }
++    const id = decodeURIComponent(path.slice('/sandboxes/'.length));
++    if (!this.vms.has(id)) return json(res, 404, { message: 'not found' });
++    await this.removeVm(id);
++    res.writeHead(204).end();
++  }
++
++  private async createVm(body: unknown): Promise<FakeVm | null> {
++    const b = (typeof body === 'object' && body !== null ? body : {}) as Record<string, unknown>;
++    const t = this.templates.find((x) => x.templateID === b.templateID || x.aliases.includes(String(b.templateID)));
++    if (!t) return null;
++    const network = (b.network ?? {}) as { allowOut?: unknown; denyOut?: unknown };
++    const closed =
++      b.allow_internet_access === false || (Array.isArray(network.denyOut) && network.denyOut.includes('0.0.0.0/0'));
++    const ownNet = closed && !this.o.leaveNetworkOpen;
++    const id = `i${randomBytes(10).toString('hex')}`;
++    const dir = join(this.root, id);
++    const home = join(dir, 'home');
++    await mkdir(join(home, 'asf'), { recursive: true });
++    const ns = await startNsVm(home, ownNet);
++    const metadata: Record<string, string> = {};
++    for (const [k, v] of Object.entries((b.metadata ?? {}) as Record<string, unknown>)) {
++      if (typeof v === 'string') metadata[k] = v;
++    }
++    const vm: FakeVm = {
++      id,
++      token: b.secure === true ? randomBytes(16).toString('hex') : '',
++      templateID: t.templateID,
++      metadata,
++      allowOut: Array.isArray(network.allowOut)
++        ? network.allowOut.filter((x): x is string => typeof x === 'string')
++        : [],
++      dir,
++      ns,
++      loUp: ownNet ? await loopbackUp(ns) : false,
++      procs: new Map(),
++      streams: new Set(),
++      forward: null,
++    };
++    if (vm.token) this.issuedTokens.add(vm.token);
++    this.vms.set(id, vm);
++    return vm;
++  }
++
++  private async removeVm(id: string): Promise<void> {
++    const vm = this.vms.get(id);
++    if (!vm) return;
++    this.vms.delete(id);
++    if (vm.forward) {
++      vm.forward.proc.kill('SIGKILL');
++      vm.forward.server.close();
++    }
++    await stopNsVm(vm.ns);
++    for (const p of vm.procs.values()) p.kill('SIGKILL');
++    await rm(vm.dir, { recursive: true, force: true });
++    await rm(`${vm.dir}.sock`, { force: true });
++  }
++
++  // ---- envd ----
++
++  private async envd(
++    req: IncomingMessage,
++    res: ServerResponse,
++    path: string,
++    query: Record<string, string>,
++    sandboxId: string,
++    body: Buffer,
++  ): Promise<void> {
++    const method = req.method ?? 'GET';
++    const user = basicUser(req.headers.authorization) ?? query.username;
++    const op: FakeOp | 'unknown' =
++      path === '/process.Process/Start'
++        ? 'start'
++        : path === '/process.Process/SendSignal'
++          ? 'signal'
++          : path === '/files' && method === 'POST'
++            ? 'upload'
++            : path === '/files' && method === 'GET'
++              ? 'download'
++              : 'unknown';
++    const rec: RecordedRequest = { api: 'envd', op, method, path, query, sandboxId };
++    if (user) rec.user = user;
++    this.requests.push(rec);
++    const vm = this.vms.get(sandboxId);
++    // E2B's proxy answers 502 for a sandbox it cannot route to.
++    if (!vm) return json(res, 502, { message: 'sandbox not found' });
++    if (vm.token && req.headers['x-access-token'] !== vm.token) return json(res, 401, { message: 'unauthorized' });
++    if (op === 'unknown') return json(res, 404, { message: 'not found' });
++    const fault = this.takeFault(op);
++    if (fault === 'hang') return;
++    if (fault && typeof fault === 'object') return json(res, fault.status, { code: 'internal', message: 'injected' });
++
++    if (op === 'start') {
++      let msg: unknown;
++      try {
++        msg = readEnvelopes(body).messages[0]?.body;
++      } catch {
++        return json(res, 400, { code: 'invalid_argument', message: 'bad envelope' });
++      }
++      rec.json = msg;
++      return this.startProcess(vm, user ?? 'asf', msg, res, fault === 'vanish-after-start');
++    }
++    if (op === 'signal') {
++      rec.json = safeJson(body);
++      const pid = Number((rec.json as { process?: { pid?: unknown } })?.process?.pid);
++      vm.procs.get(pid)?.kill('SIGKILL');
++      return json(res, 200, {});
++    }
++    const target = await this.vmPath(vm, query.path ?? '');
++    if (!target) return json(res, 400, { message: 'path outside the fake VM home' });
++    if (op === 'upload') {
++      const content = parseMultipartFile(body, req.headers['content-type'] ?? '');
++      if (!content) return json(res, 400, { message: 'bad multipart' });
++      rec.bytes = content;
++      if (fault === 'cut-upload') {
++        req.socket.destroy();
++        return;
++      }
++      await mkdir(dirname(target), { recursive: true });
++      await writeFile(
++        target,
++        fault === 'truncate-upload' ? content.subarray(0, Math.floor(content.length / 2)) : content,
++      );
++      return json(res, 200, [{ name: target.split('/').pop(), type: 'file', path: query.path }]);
++    }
++    const st = await lstat(target).catch(() => null);
++    if (!st?.isFile()) return json(res, 404, { message: 'not found' });
++    res.writeHead(200, { 'content-type': 'application/octet-stream' });
++    res.end(await readFile(target));
++  }
++
++  /** Maps an absolute in-VM path under /home to this machine; null if outside or through a symlink. */
++  private async vmPath(vm: FakeVm, p: string): Promise<string | null> {
++    if (!p.startsWith(`${RUN_HOME}/`) || p.includes('\0')) return null;
++    const segs = p.slice('/home/'.length).split('/');
++    if (segs.some((s) => s === '' || s === '.' || s === '..')) return null;
++    let cur = join(vm.dir, 'home');
++    for (const s of segs) {
++      cur = join(cur, s);
++      const st = await lstat(cur).catch(() => null);
++      if (st?.isSymbolicLink()) return null;
++    }
++    return cur;
++  }
++
++  private startProcess(vm: FakeVm, user: string, msg: unknown, res: ServerResponse, vanish: boolean): void {
++    const p = ((msg as { process?: unknown })?.process ?? {}) as {
++      cmd?: string;
++      args?: string[];
++      envs?: Record<string, string>;
++      cwd?: string;
++    };
++    res.writeHead(200, { 'content-type': 'application/connect+json' });
++    const send = (m: unknown) => res.write(connectEnvelope(0, m));
++    const finish = (exitCode: number, exited: boolean, status: string) => {
++      // protobuf JSON: zero and false values are omitted.
++      const end: Record<string, unknown> = { status };
++      if (exitCode !== 0) end.exitCode = exitCode;
++      if (exited) end.exited = true;
++      send({ event: { end } });
++      res.end(connectEnvelope(0x02, {}));
++    };
++    if (user === 'root') {
++      void this.lockdown(vm, p.cmd ?? '', p.args ?? []).then((ok) => {
++        send({ event: { start: { pid: 1 } } });
++        if (!ok)
++          send({ event: { data: { stderr: Buffer.from('fake: root runs only the lockdown\n').toString('base64') } } });
++        finish(ok ? 0 : 126, true, ok ? 'exit status 0' : 'exit status 126');
++      });
++      return;
++    }
++    const cwd = p.cwd ?? RUN_HOME;
++    const child = spawn(
++      'nsenter',
++      [
++        ...nsenterArgs(vm.ns, 'all'),
++        '/bin/sh',
++        '-c',
++        'cd -- "$0" || exit 1; exec "$@"',
++        cwd,
++        p.cmd ?? '',
++        ...(p.args ?? []),
++      ],
++      {
++        env: { ...ENVD_DEFAULT_ENV, HOME: RUN_HOME, E2B_SANDBOX: 'true', E2B_SANDBOX_ID: vm.id, ...(p.envs ?? {}) },
++        stdio: ['ignore', 'pipe', 'pipe'],
++      },
++    );
++    const pid = child.pid ?? 0;
++    vm.procs.set(pid, child);
++    vm.streams.add(res);
++    send({ event: { start: { pid } } });
++    child.stdout?.on('data', (c: Buffer) => send({ event: { data: { stdout: c.toString('base64') } } }));
++    child.stderr?.on('data', (c: Buffer) => send({ event: { data: { stderr: c.toString('base64') } } }));
++    child.on('close', (code, signal) => {
++      vm.procs.delete(pid);
++      vm.streams.delete(res);
++      if (res.destroyed) return;
++      if (code !== null) finish(code, true, `exit status ${code}`);
++      else finish(-1, false, `signal: ${signal ?? 'killed'}`);
++    });
++    res.on('close', () => {
++      if (!res.writableFinished) child.kill('SIGKILL');
++    });
++    if (vanish) setTimeout(() => void this.vanish(vm.id), 300);
++  }
++
++  /** The template's lockdown, emulated: checks its arguments and opens the one allowed destination. */
++  private async lockdown(vm: FakeVm, cmd: string, args: string[]): Promise<boolean> {
++    if (cmd !== LOCKDOWN_BIN || args.length !== 3) return false;
++    const [ip = '', portText = '', caB64 = ''] = args;
++    const port = Number(portText);
++    const caPem = Buffer.from(caB64, 'base64').toString('utf8');
++    if (!/^\d+\.\d+\.\d+\.\d+$/.test(ip) || !Number.isInteger(port) || !caPem.includes('BEGIN CERTIFICATE'))
++      return false;
++    let forwarding = false;
++    // Only an address the create request allowed, only when the VM has its own network.
++    if (vm.ns.ownNet && vm.loUp && vm.allowOut.includes(ip) && ip.startsWith('127.') && !vm.forward) {
++      forwarding = await this.forward(vm, ip, port);
++    }
++    this.lockdowns.set(vm.id, { ip, port, caPem, forwarding });
++    return true;
++  }
++
++  private async forward(vm: FakeVm, ip: string, port: number): Promise<boolean> {
++    const sock = `${vm.dir}.sock`;
++    const server = createNetServer((c) => {
++      const up = connect(port, ip);
++      c.pipe(up).pipe(c);
++      c.on('error', () => up.destroy());
++      up.on('error', () => c.destroy());
++    });
++    await new Promise<void>((r) => server.listen(sock, r));
++    const proc = spawn(
++      'nsenter',
++      [...nsenterArgs(vm.ns, 'net'), process.execPath, '-e', FORWARDER, ip, String(port), sock],
++      {
++        stdio: ['ignore', 'pipe', 'ignore'],
++      },
++    );
++    const ready = await new Promise<boolean>((r) => {
++      const t = setTimeout(() => r(false), 5000);
++      proc.stdout?.on('data', (c: Buffer) => {
++        if (c.toString().includes('ready')) {
++          clearTimeout(t);
++          r(true);
++        }
++      });
++      proc.on('exit', () => r(false));
++    });
++    vm.forward = { proc, server };
++    return ready;
++  }
++}
++
++function json(res: ServerResponse, status: number, body: unknown): void {
++  res.writeHead(status, { 'content-type': 'application/json' }).end(JSON.stringify(body));
++}
++
++function readBody(req: IncomingMessage): Promise<Buffer> {
++  return new Promise((resolve) => {
++    const chunks: Buffer[] = [];
++    req.on('data', (c: Buffer) => chunks.push(c));
++    req.on('end', () => resolve(Buffer.concat(chunks)));
++    req.on('error', () => resolve(Buffer.concat(chunks)));
++  });
++}
++
++function safeJson(b: Buffer): unknown {
++  try {
++    return JSON.parse(b.toString('utf8')) as unknown;
++  } catch {
++    return undefined;
++  }
++}
++
++function basicUser(h: string | undefined): string | undefined {
++  if (!h?.startsWith('Basic ')) return undefined;
++  return Buffer.from(h.slice(6), 'base64').toString('utf8').split(':')[0];
++}
++
++/** E2B's metadata filter: URL-encoded `k1=v1&k2=v2`, each key and value URL-encoded again. */
++function parseMetadataQuery(q: string): Record<string, string> {
++  const out: Record<string, string> = {};
++  for (const pair of q.split('&').filter(Boolean)) {
++    const [k = '', v = ''] = pair.split('=');
++    out[decodeURIComponent(k)] = decodeURIComponent(v);
++  }
++  return out;
++}
++
++/** The content of the first part of a multipart/form-data body (field `file`). */
++function parseMultipartFile(body: Buffer, contentType: string): Buffer | null {
++  const m = /boundary=(?:"([^"]+)"|([^;]+))/.exec(contentType);
++  const boundary = m?.[1] ?? m?.[2];
++  if (!boundary) return null;
++  const delim = Buffer.from(`--${boundary}`);
++  const start = body.indexOf(delim);
++  if (start < 0) return null;
++  const headEnd = body.indexOf('\r\n\r\n', start);
++  if (headEnd < 0) return null;
++  const head = body.subarray(start, headEnd).toString('utf8');
++  if (!/name="file"/.test(head)) return null;
++  const end = body.indexOf(Buffer.from(`\r\n--${boundary}`), headEnd + 4);
++  if (end < 0) return null;
++  return body.subarray(headEnd + 4, end);
++}
++
++/** True when `s` appears anywhere in the VM's files (the "no credential in the VM" check). */
++export async function vmFilesContain(home: string, needle: string): Promise<string[]> {
++  const hits: string[] = [];
++  const walk = async (d: string): Promise<void> => {
++    for (const e of await readdir(d, { withFileTypes: true }).catch(() => [])) {
++      const p = join(d, e.name);
++      if (e.isDirectory()) await walk(p);
++      else if (e.isFile() && (await readFile(p)).includes(needle)) hits.push(p);
++    }
++  };
++  if (existsSync(home)) await walk(home);
++  return hits;
++}
+diff --git a/core/packages/sandbox-e2b/src/testing/harness.ts b/core/packages/sandbox-e2b/src/testing/harness.ts
+new file mode 100644
+index 0000000..39422af
+--- /dev/null
++++ b/core/packages/sandbox-e2b/src/testing/harness.ts
+@@ -0,0 +1,108 @@
++// Shared test setup: a fake E2B server, an adapter on the real HTTP client pointed at it, and a
++// stand-in for the run's proxy (a TCP echo server on 127.0.0.1: the adapter only configures the
++// proxy, it never talks to it).
++import { createServer, type Server } from 'node:net';
++import type { ProxySpec, Sandbox } from '@asf/seams';
++import { E2bSandbox, type E2bSandboxOptions } from '../adapter.js';
++import { HttpE2bClient } from '../http-client.js';
++import type { ContractCreateOpts } from '../proposed-contract.js';
++import { type FakeE2bOptions, FakeE2bServer } from './fake-e2b-server.js';
++
++/** A throwaway CA certificate (EC P-256, `CA:TRUE`); its key was discarded at generation. */
++export const TEST_CA_PEM = `-----BEGIN CERTIFICATE-----
++MIIBjzCCATWgAwIBAgIUYXyX6+/QApRGweznJUiNlsHvhRAwCgYIKoZIzj0EAwIw
++HDEaMBgGA1UEAwwRYXNmIHRlc3QgcHJveHkgQ0EwIBcNMjYxMjAxMDIyMTE0WhgP
++MjEyNjExMDcwMjIxMTRaMBwxGjAYBgNVBAMMEWFzZiB0ZXN0IHByb3h5IENBMFkw
++EwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEF7rMhHhNZRIBXdzAGUbdUdvk8rrdTi1D
++scpwFgHucQSgB6ijLTREfD8KQV6WX4qTBRv12W9+VwPSTPpKLFnNAKNTMFEwHQYD
++VR0OBBYEFN+7oWDxDX+4RTf5GjIW7wfD1tB1MB8GA1UdIwQYMBaAFN+7oWDxDX+4
++RTf5GjIW7wfD1tB1MA8GA1UdEwEB/wQFMAMBAf8wCgYIKoZIzj0EAwIDSAAwRQIh
++AMUuDOdJG5P6adzDeDVPtseNELqQ2FfWdUnj2xD6fprOAiAmPswLhluNS+e+XBa4
++BeHTWrhrSHeQ7sBXkNLp2Uyc4A==
++-----END CERTIFICATE-----
++`;
++
++/** A certificate that is not a CA (`CA:FALSE`). */
++export const TEST_LEAF_PEM = `-----BEGIN CERTIFICATE-----
++MIIBejCCASCgAwIBAgIUHpxI2Uj2mlmPlqC1lXBEVI2I3QYwCgYIKoZIzj0EAwIw
++EzERMA8GA1UEAwwIbm90IGEgY2EwIBcNMjYxMjAxMDIyMTE0WhgPMjEyNjExMDcw
++MjIxMTRaMBMxETAPBgNVBAMMCG5vdCBhIGNhMFkwEwYHKoZIzj0CAQYIKoZIzj0D
++AQcDQgAEOc24YVNbjByNTRXSHw3Ux+9qpyH4Hytaekziab8z73ddtHpsyaPZXNMF
++/6ifxH67BXwpE8PGQPOqQDlCZkHqBKNQME4wHQYDVR0OBBYEFPHG5MIrR56Abfr4
++5qlYMFfz1ezUMB8GA1UdIwQYMBaAFPHG5MIrR56Abfr45qlYMFfz1ezUMAwGA1Ud
++EwEB/wQCMAAwCgYIKoZIzj0EAwIDSAAwRQIhAJey98YjXRhnR90wJDCfGw277FDQ
++qAlHsk9EqJeyXsdkAiAW3DEqnrTZsjSBdXw2eVeF8UGPxOcAkBospe5ZSs3JlQ==
++-----END CERTIFICATE-----
++`;
++
++export const TEST_TEMPLATE = { templateID: 'asf-step', buildID: 'b-0123456789abcdef', aliases: ['asf-step-v1'] };
++export const TEST_API_KEY = 'e2b_fake_api_key_9c41d7e0a3f2b6c8';
++
++/** A TCP echo server: the proxy's sandbox listener for these tests. */
++export async function startEcho(): Promise<{ port: number; server: Server; spec: ProxySpec }> {
++  const server = createServer((s) => {
++    s.on('error', () => {});
++    s.pipe(s);
++  });
++  await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
++  const a = server.address();
++  const port = typeof a === 'object' && a ? a.port : 0;
++  return { port, server, spec: { url: `http://127.0.0.1:${port}`, caPem: TEST_CA_PEM } };
++}
++
++export interface Rig {
++  fake: FakeE2bServer;
++  adapter: E2bSandbox;
++  proxy: ProxySpec;
++  close: () => Promise<void>;
++}
++
++export async function startRig(
++  o: { fake?: FakeE2bOptions; adapter?: Partial<E2bSandboxOptions>; requestTimeoutMs?: number } = {},
++): Promise<Rig> {
++  const fake = await new FakeE2bServer({ apiKey: TEST_API_KEY, templates: [TEST_TEMPLATE], ...o.fake }).start();
++  const echo = await startEcho();
++  const outside = await startEcho();
++  const client = new HttpE2bClient({
++    apiUrl: fake.url,
++    apiKey: TEST_API_KEY,
++    envdUrl: () => fake.url,
++    requestTimeoutMs: o.requestTimeoutMs ?? 30_000,
++  });
++  const adapter = new E2bSandbox({
++    client,
++    templateId: TEST_TEMPLATE.templateID,
++    templateDigest: TEST_TEMPLATE.buildID,
++    checkKvm: async () => true,
++    // The fake VM's network is closed; probe a local port too, which only an open network reaches.
++    probes: [{ host: '127.0.0.1', port: outside.port }],
++    ...o.adapter,
++  });
++  return {
++    fake,
++    adapter,
++    proxy: echo.spec,
++    close: async () => {
++      await fake.close();
++      await new Promise<void>((r) => echo.server.close(() => r()));
++      await new Promise<void>((r) => outside.server.close(() => r()));
++    },
++  };
++}
++
++/**
++ * What the proposed `SandboxContractEnv.createOpts` does: every `create` gets the run's proxy.
++ * A plain wrapper; the adapter under test is unchanged.
++ */
++export function withCreateOpts(sb: Sandbox, opts: ContractCreateOpts): Sandbox {
++  return {
++    adapter: sb.adapter,
++    delivers: () => sb.delivers(),
++    create: async (runId, stepId, o) => sb.create(runId, stepId, { ...(await opts()), ...o }),
++    putFiles: (h, tar, destRel) => sb.putFiles(h, tar, destRel),
++    exec: (h, req) => sb.exec(h, req),
++    getFiles: (h, what) => sb.getFiles(h, what),
++    destroy: (h) => sb.destroy(h),
++    list: (runId) => sb.list(runId),
++  };
++}
+diff --git a/core/packages/sandbox-e2b/src/testing/namespaces.ts b/core/packages/sandbox-e2b/src/testing/namespaces.ts
+new file mode 100644
+index 0000000..ce1a318
+--- /dev/null
++++ b/core/packages/sandbox-e2b/src/testing/namespaces.ts
+@@ -0,0 +1,119 @@
++// Linux namespaces for the fake E2B server's "microVMs". Each fake VM is an unprivileged user
++// namespace with its own PID, mount and (unless asked otherwise) network namespace:
++//   - PID: the VM's processes, and nothing else, are what `kill -9 -1` inside can reach;
++//   - mount: the VM's folder is bind-mounted over /home, so in-VM paths (/home/asf/...) are real;
++//   - network: only loopback, brought up on request; nothing outside is reachable, so an escape
++//     test that fails here fails for a real reason (a closed network), not by pretence.
++// The rest of the file system is the test machine's: this models a VM, it is not a hardened one.
++import { type ChildProcess, execFile, spawn } from 'node:child_process';
++import { existsSync } from 'node:fs';
++import { readFile, readlink } from 'node:fs/promises';
++
++const UNSHARE_FLAGS = ['--user', '--map-root-user', '--pid', '--fork', '--mount', '--mount-proc', '--kill-child'];
++
++function run(cmd: string, args: string[], timeoutMs = 10_000): Promise<{ code: number; stdout: string }> {
++  return new Promise((resolve) => {
++    execFile(cmd, args, { timeout: timeoutMs, encoding: 'utf8' }, (err, stdout) => {
++      const code = err
++        ? typeof (err as { code?: unknown }).code === 'number'
++          ? (err as { code: number }).code
++          : 1
++        : 0;
++      resolve({ code, stdout });
++    });
++  });
++}
++
++let availability: Promise<{ ok: boolean; reason: string }> | null = null;
++
++/** Whether this machine can run fake VMs (Linux, util-linux `unshare`/`nsenter`, user namespaces). */
++export function namespacesAvailable(): Promise<{ ok: boolean; reason: string }> {
++  availability ??= (async () => {
++    if (process.platform !== 'linux') return { ok: false, reason: 'not Linux' };
++    if (!existsSync('/home')) return { ok: false, reason: 'no /home to mount over' };
++    const u = await run('unshare', [...UNSHARE_FLAGS, '--net', '--', '/bin/true']);
++    if (u.code !== 0) return { ok: false, reason: 'unprivileged user, PID, mount and network namespaces unavailable' };
++    const n = await run('nsenter', ['--version']);
++    if (n.code !== 0) return { ok: false, reason: 'nsenter missing' };
++    return { ok: true, reason: '' };
++  })();
++  return availability;
++}
++
++export interface NsVm {
++  /** PID (in this machine's namespace) of the VM's init: the target of every `nsenter`. */
++  initPid: number;
++  ownNet: boolean;
++  holder: ChildProcess;
++}
++
++const HOLDER = 'mount --bind "$0" /home || exit 9; touch /home/.fake-vm-ready; while :; do sleep 3600 & wait $!; done';
++
++/** Starts a fake VM whose /home is `homeDir`. */
++export async function startNsVm(homeDir: string, ownNet: boolean): Promise<NsVm> {
++  const holder = spawn(
++    'unshare',
++    [...UNSHARE_FLAGS, ...(ownNet ? ['--net'] : []), '--', '/bin/bash', '-c', HOLDER, homeDir],
++    {
++      stdio: 'ignore',
++    },
++  );
++  const self = await readlink('/proc/self/ns/pid');
++  for (let i = 0; i < 300; i += 1) {
++    await new Promise((r) => setTimeout(r, 10));
++    if (holder.exitCode !== null || !holder.pid) break;
++    const kids = (await readFile(`/proc/${holder.pid}/task/${holder.pid}/children`, 'utf8').catch(() => '')).trim();
++    const initPid = Number(kids.split(/\s+/)[0]);
++    if (!initPid) continue;
++    // Safety: never run anything unless the VM has its own PID namespace (`kill -9 -1` inside).
++    const ns = await readlink(`/proc/${initPid}/ns/pid`).catch(() => self);
++    if (ns === self) continue;
++    if (!existsSync(`${homeDir}/.fake-vm-ready`)) continue;
++    return { initPid, ownNet, holder };
++  }
++  holder.kill('SIGKILL');
++  throw new Error('fake VM did not start');
++}
++
++/** argv prefix that runs a command inside the VM: all of its namespaces, as its root (the run user). */
++export function nsenterArgs(vm: NsVm, which: 'all' | 'net'): string[] {
++  if (which === 'net') return ['-t', String(vm.initPid), '-U', '--preserve-credentials', '-n', '--'];
++  return ['-t', String(vm.initPid), '-U', '--preserve-credentials', '-m', '-p', ...(vm.ownNet ? ['-n'] : []), '--'];
++}
++
++/** Brings the VM's loopback up (needs `ip` or `python3`). False when neither is there. */
++export async function loopbackUp(vm: NsVm): Promise<boolean> {
++  const pre = nsenterArgs(vm, 'net');
++  if ((await run('nsenter', [...pre, 'ip', 'link', 'set', 'lo', 'up'])).code === 0) return true;
++  const py = [
++    'import socket, fcntl, struct',
++    's = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)',
++    "f = struct.unpack('16sH22x', fcntl.ioctl(s, 0x8913, struct.pack('16sH22x', b'lo', 0)))[1]",
++    "fcntl.ioctl(s, 0x8914, struct.pack('16sH22x', b'lo', f | 1))",
++  ].join('\n');
++  return (await run('nsenter', [...pre, 'python3', '-c', py])).code === 0;
++}
++
++/** Ends the VM: its init dies, so the kernel kills every process in its PID namespace. */
++export async function stopNsVm(vm: NsVm): Promise<void> {
++  try {
++    process.kill(vm.initPid, 'SIGKILL');
++  } catch {
++    // gone
++  }
++  vm.holder.kill('SIGKILL');
++  if (vm.holder.exitCode === null && vm.holder.signalCode === null) {
++    await new Promise<void>((r) => {
++      const t = setTimeout(r, 3000);
++      vm.holder.once('exit', () => {
++        clearTimeout(t);
++        r();
++      });
++    });
++  }
++  for (let i = 0; i < 300; i += 1) {
++    const st = await readFile(`/proc/${vm.initPid}/stat`, 'utf8').catch(() => null);
++    if (st === null || / Z /.test(st)) return;
++    await new Promise((r) => setTimeout(r, 10));
++  }
++}
+diff --git a/core/packages/sandbox-e2b/src/vm.ts b/core/packages/sandbox-e2b/src/vm.ts
+new file mode 100644
+index 0000000..f7c0330
+--- /dev/null
++++ b/core/packages/sandbox-e2b/src/vm.ts
+@@ -0,0 +1,122 @@
++// What the adapter assumes of the microVM (built from `template/`), and the fixed scripts it runs
++// there. Scripts take every variable part as a positional argument: nothing is interpolated.
++
++/** The unprivileged run user: owns the worktree, runs every agent command. No sudo in the template. */
++export const RUN_USER = 'asf' as const;
++export const RUN_HOME = '/home/asf';
++/** The step folder; `STEP_DIRS.worktree` lives under it. The harness folder never does (inv-51). */
++export const STEP_ROOT = `${RUN_HOME}/step`;
++/** Transfer files (tars, stdin). Every run-user process is dead whenever the adapter uses it. */
++export const IO_DIR = `${RUN_HOME}/.asf-io`;
++/**
++ * Root-only script baked into the template (`template/asf-lockdown`): installs the per-sandbox
++ * CA, removes the resolver, and firewalls the VM to the proxy's address and port. The only
++ * command the adapter runs as root.
++ */
++export const LOCKDOWN_BIN = '/usr/local/sbin/asf-lockdown';
++
++export const VM_PATH = '/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin';
++
++/** The environment of the adapter's own scripts (never the agent's). */
++export const SCRIPT_ENV: Readonly<Record<string, string>> = {
++  PATH: VM_PATH,
++  HOME: RUN_HOME,
++  LANG: 'C.UTF-8',
++  GIT_CONFIG_NOSYSTEM: '1',
++  GIT_CONFIG_GLOBAL: '/dev/null',
++  GIT_TERMINAL_PROMPT: '0',
++  GIT_AUTHOR_NAME: 'asf',
++  GIT_AUTHOR_EMAIL: 'asf@invalid',
++  GIT_COMMITTER_NAME: 'asf',
++  GIT_COMMITTER_EMAIL: 'asf@invalid',
++};
++
++/**
++ * `sh -c WRAP sh <stdin-file> <stdout-file> <stderr-file> argv...`: stdin from a file (or
++ * /dev/null), output to files, then `exec` of the argv, which the adapter builds as
++ * `env -i <exact env> timeout -k 5 <secs> <command...>`. Output goes to files, not envd's pipes,
++ * so a background process the command left behind cannot hold the stream open after it exits.
++ */
++export const WRAP = 'i=$1; o=$2; e=$3; shift 3; exec "$@" <"$i" >"$o" 2>"$e"';
++
++/** Kills every process the run user owns except itself (`kill(-1)`), then removes the given files. */
++export const KILL_ALL = 'kill -9 -1 2>/dev/null; rm -f -- "$@"; exit 0';
++
++/**
++ * After an exec: `$1` stdout cap, `$2` stderr cap, `$3` stdout file, `$4` stderr file, the rest
++ * files to remove. Kills every run-user process first, so nothing writes while it reads; prints
++ * the capped output files on its own stdout and stderr.
++ */
++export const COLLECT = [
++  'kill -9 -1 2>/dev/null',
++  '[ -f "$3" ] && head -c "$1" -- "$3"',
++  '[ -f "$4" ] && head -c "$2" -- "$4" >&2',
++  'shift 2; rm -f -- "$@"; exit 0',
++].join('\n');
++
++/** Exit codes of PUT. */
++export const PUT_EXIT = { checksum: 41, extract: 42, git: 43 } as const;
++
++/**
++ * `$1` tar file, `$2` destination folder, `$3` sha256 of the tar as sent, `$4` 1 to `git init`
++ * and commit the base. A checksum mismatch (a half-uploaded tar) extracts nothing.
++ */
++export const PUT = [
++  'f=$1; d=$2; s=$3; i=$4',
++  `printf '%s  %s\\n' "$s" "$f" | sha256sum -c --status - || { rm -f -- "$f"; exit ${PUT_EXIT.checksum}; }`,
++  `mkdir -p -- "$d" && tar -x -f "$f" -C "$d" --no-same-owner || { rm -f -- "$f"; exit ${PUT_EXIT.extract}; }`,
++  'rm -f -- "$f"',
++  '[ "$i" = 1 ] || exit 0',
++  'cd -- "$d" || exit 43',
++  'g() { git -c core.hooksPath=/dev/null -c core.fsmonitor=false "$@"; }',
++  `{ [ -d .git ] || g init -q -b main; } && g add -A && g commit -q --allow-empty --no-verify -m base || exit ${PUT_EXIT.git}`,
++].join('\n');
++
++/**
++ * `$1` source folder, `$2` output tar. Tracked and untracked files, not ignored ones, never
++ * `.git` (`git ls-files -co --exclude-standard`); names are read verbatim (a file named
++ * `--checkpoint-action=...` stays a name). Missing tracked files are skipped.
++ */
++export const GET = [
++  'cd -- "$1" || exit 44',
++  'git -c core.hooksPath=/dev/null -c core.fsmonitor=false ls-files -z -co --exclude-standard > "$2.list" || exit 45',
++  'tar --null --verbatim-files-from --ignore-failed-read -c -f "$2" -T "$2.list" 2>/dev/null || exit 46',
++  'rm -f -- "$2.list"',
++].join('\n');
++
++/** The line PROBE ends with; a probe without it failed (fail closed). */
++export const PROBE_DONE = 'probe-done';
++
++/**
++ * Bash. `$1` space-separated ports to try on the default gateway (the KVM host), `$2` the proxy's
++ * `ip:port` (the one allowed destination, never probed), the rest `host:port` targets. Prints
++ * `reachable <host>:<port>` for each that answers, then PROBE_DONE.
++ */
++export const PROBE = [
++  'gwports=$1; allowed=$2; shift 2',
++  'try() { [ "$1:$2" = "$allowed" ] && return; if timeout 3 bash -c \'exec 3<>"/dev/tcp/$0/$1"\' "$1" "$2" 2>/dev/null; then echo "reachable $1:$2"; fi; }',
++  // biome-ignore lint/suspicious/noTemplateCurlyInString: shell parameter expansion
++  'for t in "$@"; do try "${t%:*}" "${t##*:}" & done',
++  'gw=$(awk \'$2=="00000000" && $3!="00000000" {print $3; exit}\' /proc/net/route 2>/dev/null)',
++  'if [ -n "$gw" ]; then',
++  // biome-ignore lint/suspicious/noTemplateCurlyInString: shell parameter expansion
++  '  ip=$(printf "%d.%d.%d.%d" "0x${gw:6:2}" "0x${gw:4:2}" "0x${gw:2:2}" "0x${gw:0:2}")',
++  '  for p in $gwports; do try "$ip" "$p" & done',
++  'fi',
++  'wait',
++  `echo ${PROBE_DONE}`,
++].join('\n');
++
++/**
++ * Targets the probe must fail to reach (plan §3.2: "the host, the metadata address and a public
++ * IP"). The host is the VM's default gateway, on `DEFAULT_HOST_PROBE_PORTS`; the same ports are
++ * tried on the proxy's address, except the proxy's own port (the seat listener is another port
++ * there, inv-48).
++ */
++export const DEFAULT_PROBES: readonly { host: string; port: number }[] = [
++  { host: '169.254.169.254', port: 80 },
++  { host: '1.1.1.1', port: 443 },
++  { host: '8.8.8.8', port: 53 },
++  { host: '2606:4700:4700::1111', port: 443 },
++];
++export const DEFAULT_HOST_PROBE_PORTS: readonly number[] = [22, 80, 443, 2375, 5432, 8080];
+diff --git a/core/packages/sandbox-e2b/template/Dockerfile b/core/packages/sandbox-e2b/template/Dockerfile
+new file mode 100644
+index 0000000..64614e0
+--- /dev/null
++++ b/core/packages/sandbox-e2b/template/Dockerfile
+@@ -0,0 +1,25 @@
++# The step template for the e2b adapter (plan-v0.6 §3.2). Built by build.sh on the KVM host;
++# its E2B build ID is pinned as `templateDigest` in deployment config.
++#
++# Holds: the run user `asf` (no password, no sudo), the tools the adapter's scripts need, and the
++# root-only lockdown. Holds no credential, harness, login or token: the harness folder never
++# enters the sandbox (inv-51). No Docker: a docker group would let the run user change the
++# firewall (see the adapter notes; nested Docker is allowed by plan, not required).
++ARG BASE=debian:bookworm-slim
++FROM ${BASE}
++
++RUN apt-get update \
++  && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
++    bash ca-certificates coreutils git gawk iptables procps tar \
++  && rm -rf /var/lib/apt/lists/*
++
++RUN useradd --create-home --home-dir /home/asf --shell /bin/bash --uid 1000 asf \
++  && passwd -l asf \
++  && chmod 0700 /home/asf
++
++COPY asf-lockdown /usr/local/sbin/asf-lockdown
++RUN chown root:root /usr/local/sbin/asf-lockdown && chmod 0700 /usr/local/sbin/asf-lockdown
++
++# No setuid or setgid binary: the run user has no way back to root inside the VM.
++RUN find / -xdev -type f \( -perm -4000 -o -perm -2000 \) -exec chmod ug-s {} + \
++  && test -z "$(find / -xdev -type f \( -perm -4000 -o -perm -2000 \) -print -quit)"
+diff --git a/core/packages/sandbox-e2b/template/asf-lockdown b/core/packages/sandbox-e2b/template/asf-lockdown
+new file mode 100755
+index 0000000..c772346
+--- /dev/null
++++ b/core/packages/sandbox-e2b/template/asf-lockdown
+@@ -0,0 +1,66 @@
++#!/usr/bin/env bash
++# asf-lockdown <proxy-ipv4> <proxy-port> <ca-pem-base64>
++#
++# Baked into the step template at /usr/local/sbin/asf-lockdown (root-only, 0700). The e2b adapter
++# runs it once, as root through envd, right after `create`; it is the only root command the
++# adapter ever runs. It:
++#   1. installs the run's per-sandbox CA (the proxy ends TLS for mirror hosts);
++#   2. removes the resolver: the VM resolves no name, the proxy resolves for it;
++#   3. firewalls the VM: out only to the proxy's address AND port (not the seat listener on the
++#      same host), in only to envd (which needs the sandbox's access token), no IPv6.
++# E2B's own network settings (internet off, one allowed address) are the outer layer; this is the
++# inner one, which the run user (no sudo, no setuid binaries in the template) cannot change.
++set -euo pipefail
++
++if [ "$#" -ne 3 ]; then
++  echo "usage: asf-lockdown <proxy-ipv4> <proxy-port> <ca-pem-base64>" >&2
++  exit 2
++fi
++ip=$1
++port=$2
++ca_b64=$3
++
++if ! [[ $ip =~ ^([0-9]{1,3}\.){3}[0-9]{1,3}$ ]]; then
++  echo "asf-lockdown: proxy address must be an IPv4 literal" >&2
++  exit 2
++fi
++if ! [[ $port =~ ^[0-9]{1,5}$ ]] || [ "$port" -lt 1 ] || [ "$port" -gt 65535 ]; then
++  echo "asf-lockdown: bad proxy port" >&2
++  exit 2
++fi
++
++# 1. The per-sandbox CA.
++ca=/usr/local/share/ca-certificates/asf-proxy.crt
++umask 022
++printf '%s' "$ca_b64" | base64 -d >"$ca.tmp"
++if ! grep -q -- '-----BEGIN CERTIFICATE-----' "$ca.tmp" || grep -q 'PRIVATE KEY' "$ca.tmp"; then
++  rm -f "$ca.tmp"
++  echo "asf-lockdown: CA is not one certificate" >&2
++  exit 3
++fi
++mv -f "$ca.tmp" "$ca"
++update-ca-certificates >/dev/null 2>&1
++
++# 2. No resolver.
++rm -f /etc/resolv.conf
++: >/etc/resolv.conf
++chmod 0444 /etc/resolv.conf
++
++# 3. The firewall. Rules first, then the DROP policies, so envd's own connection survives.
++envd_port=49983
++for t in iptables ip6tables; do
++  "$t" -F
++  "$t" -X
++  "$t" -A INPUT -i lo -j ACCEPT
++  "$t" -A OUTPUT -o lo -j ACCEPT
++done
++iptables -A INPUT -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
++iptables -A INPUT -p tcp --dport "$envd_port" -j ACCEPT
++iptables -A OUTPUT -p tcp --sport "$envd_port" -m conntrack --ctstate ESTABLISHED -j ACCEPT
++iptables -A OUTPUT -p tcp -d "$ip" --dport "$port" -j ACCEPT
++iptables -A INPUT -p tcp -s "$ip" --sport "$port" -m conntrack --ctstate ESTABLISHED -j ACCEPT
++for t in iptables ip6tables; do
++  "$t" -P INPUT DROP
++  "$t" -P FORWARD DROP
++  "$t" -P OUTPUT DROP
++done
+diff --git a/core/packages/sandbox-e2b/template/build.sh b/core/packages/sandbox-e2b/template/build.sh
+new file mode 100755
+index 0000000..19bda4b
+--- /dev/null
++++ b/core/packages/sandbox-e2b/template/build.sh
+@@ -0,0 +1,31 @@
++#!/usr/bin/env bash
++# Builds the e2b adapter's step template on the KVM host (manual step, plan-v0.6 §11) and tells
++# the operator which build to pin. Needs the E2B CLI pointed at E2B Embed (spike RT-1a/RT-1b) and
++# a base image pinned by digest:
++#   ASF_TEMPLATE_BASE=debian:bookworm-slim@sha256:<digest> ./build.sh
++set -euo pipefail
++
++base="${ASF_TEMPLATE_BASE:-}"
++case "$base" in
++  *@sha256:*) ;;
++  *)
++    echo "build.sh: set ASF_TEMPLATE_BASE to a base image pinned by digest (name@sha256:...)" >&2
++    exit 2
++    ;;
++esac
++if ! command -v e2b >/dev/null 2>&1; then
++  echo "build.sh: the e2b CLI is not installed" >&2
++  exit 2
++fi
++
++here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
++work="$(mktemp -d)"
++trap 'rm -rf "$work"' EXIT
++cp "$here/asf-lockdown" "$work/asf-lockdown"
++sed "s|^ARG BASE=.*|ARG BASE=${base}|" "$here/Dockerfile" >"$work/Dockerfile"
++
++e2b template build --path "$work" --dockerfile Dockerfile --name asf-step
++
++echo
++echo "Pin the template ID and the build ID printed above in deployment config:"
++echo "  sandbox.templateDigest: <build ID>"
+diff --git a/core/packages/sandbox-e2b/tsconfig.json b/core/packages/sandbox-e2b/tsconfig.json
+new file mode 100644
+index 0000000..e1196fd
+--- /dev/null
++++ b/core/packages/sandbox-e2b/tsconfig.json
+@@ -0,0 +1,14 @@
++{
++  "extends": "../../tsconfig.base.json",
++  "compilerOptions": {
++    "rootDir": "src",
++    "outDir": "dist",
++    "tsBuildInfoFile": "dist/.tsbuildinfo"
++  },
++  "include": ["src/**/*"],
++  "references": [
++    {
++      "path": "../seams"
++    }
++  ]
++}
+diff --git a/core/pnpm-lock.yaml b/core/pnpm-lock.yaml
+index b9f3fcc..63740d2 100644
+--- a/core/pnpm-lock.yaml
++++ b/core/pnpm-lock.yaml
+@@ -341,6 +341,22 @@ importers:
+         specifier: 'catalog:'
+         version: 5.1.2(@types/node@22.20.7)(vite@8.4.0(@types/node@22.20.7)(jiti@2.7.0)(yaml@2.9.1))
+ 
++  packages/sandbox-e2b:
++    dependencies:
++      '@asf/seams':
++        specifier: workspace:*
++        version: link:../seams
++    devDependencies:
++      '@types/node':
++        specifier: 'catalog:'
++        version: 22.20.7
++      typescript:
++        specifier: 'catalog:'
++        version: 5.9.3
++      vitest:
++        specifier: 'catalog:'
++        version: 5.1.2(@types/node@22.20.7)(vite@8.4.0(@types/node@22.20.7)(jiti@2.7.0)(yaml@2.9.1))
++
+   packages/sandbox-poc:
+     dependencies:
+       '@asf/seams':
+-- 
+2.43.0
+

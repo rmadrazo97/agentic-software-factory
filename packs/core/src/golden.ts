@@ -8,10 +8,10 @@ import {
   FixInputSchema,
   OnboardInputSchema,
   type ReviewBrief,
+  SpecInputSchema,
   STEP_KINDS,
   STEP_LIMITS,
   STEP_OUTPUT_SCHEMAS,
-  SpecInputSchema,
   type StepKind,
   type VerifyInput,
   VerifyInputSchema,
@@ -84,7 +84,8 @@ export function checkGolden(root: string): PackProblem[] {
 
   for (const kind of STEP_KINDS) {
     const cases = listDirs(join(dir, kind));
-    if (cases.length === 0 && !GOLDEN_OPTIONAL_KINDS.includes(kind)) add(`${GOLDEN_DIR}/${kind}`, 'golden-missing', `no golden case for ${kind}`);
+    if (cases.length === 0 && !GOLDEN_OPTIONAL_KINDS.includes(kind))
+      add(`${GOLDEN_DIR}/${kind}`, 'golden-missing', `no golden case for ${kind}`);
     for (const c of cases) {
       const base = `${GOLDEN_DIR}/${kind}/${c}`;
       const read = (file: string): string | null => {

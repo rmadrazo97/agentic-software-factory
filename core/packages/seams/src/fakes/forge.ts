@@ -2,6 +2,8 @@
 // reviews and rules. The executable specification of the forge seam; it passes `forgeContract`.
 // It also enforces what GitHub would: ruleset 1 on the default branch at merge (approvals on the
 // head by someone other than the author, a code-owner approval), and ruleset 2 at the probe.
+// v0.3 (plan-v0.3 §5): any number of repos (a second app repo, a pack repo), tags (the mirror
+// holds them), `tamperPack`, and user tokens that expire (`expireUser`, or an `expiresAt`).
 import { randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { mkdir, mkdtemp, rm } from 'node:fs/promises';
@@ -54,6 +56,8 @@ export interface FakeForgeOptions {
   owner?: { login: string; id: number };
   /** The App's bot user ID: the author of every PR and branch the service pushes. */
   appId?: number;
+  /** v0.3: the clock user-token expiry is checked against (default: the system clock). */
+  now?: () => Date;
 }
 
 export const FAKE_DEFAULT_RULES: BranchRules = {
@@ -69,7 +73,10 @@ export class FakeForge implements Forge {
   readonly appId: number;
   private root: string | null = null;
   private readonly repos = new Map<string, RepoState>();
-  private readonly users = new Map<string, { login: string; id: number }>();
+  private readonly users = new Map<string, { login: string; id: number; expiresAt: Date | null }>();
+  private readonly now: () => Date;
+  /** Repos whose mirror is rebuilt from scratch on the next `mirror` (after `tamperPack`). */
+  private readonly staleMirrors = new Set<string>();
   private nextNumber = 1;
   private nextReviewId = 1;
   /** Every user token checked (counts only matter; never store real tokens here). */
@@ -80,6 +87,7 @@ export class FakeForge implements Forge {
   constructor(opts: FakeForgeOptions = {}) {
     this.owner = opts.owner ?? { login: 'owner', id: 1001 };
     this.appId = opts.appId ?? 900001;
+    this.now = opts.now ?? (() => new Date());
   }
 
   // ---- scripting (tests and e2e) ----
@@ -119,9 +127,77 @@ export class FakeForge implements Forge {
     return { sha };
   }
 
-  /** A user token `verifyUserSession` accepts. */
-  addUser(token: string, user: { login: string; id: number }): void {
-    this.users.set(token, user);
+  /**
+   * A user token `verifyUserSession` accepts. v0.3: with `expiresAt`, only before then (the fake
+   * IdP's tokens carry one).
+   */
+  addUser(token: string, user: { login: string; id: number }, opts: { expiresAt?: Date } = {}): void {
+    this.users.set(token, { login: user.login, id: user.id, expiresAt: opts.expiresAt ?? null });
+  }
+
+  /** v0.3: the token stops being accepted now, as an expired GitHub user token. */
+  expireUser(token: string): void {
+    const u = this.users.get(token);
+    if (u) u.expiresAt = new Date(0);
+  }
+
+  /** v0.3: a lightweight tag `refs/tags/<tag>` at `sha` (default: the default branch head). */
+  async addTag(repo: Repo, tag: string, sha?: string): Promise<string> {
+    const s = this.state(repo);
+    const at = sha ?? (await this.defaultBranch(repo)).sha;
+    await git(['update-ref', `refs/tags/${tag}`, at], { gitDir: s.origin });
+    return at;
+  }
+
+  /**
+   * v0.3: a pack repo (§3.5): `files` on `main`, tagged `tag` (e.g. `v0.3.0`). Install the App on
+   * it as on any repo (the default installation). Returns the tagged commit.
+   */
+  async addPackRepo(repo: Repo, files: Record<string, string | Buffer>, tag: string): Promise<{ commit: string }> {
+    const { sha } = await this.addRepo(repo, files, { private: true });
+    await this.addTag(repo, tag, sha);
+    return { commit: sha };
+  }
+
+  /**
+   * v0.3 (scenario (ah), install `--frozen`): the pack changes under its tag. A commit with one
+   * byte changed in the first file (by path) replaces the tagged commit (same parent); the tag
+   * and `main` are force-moved to it; the old commit is dropped from the repo, and the next
+   * `mirror` holds exactly what the forge now serves. So a lock naming `previous` can no longer
+   * be fetched, and the tag's new commit hashes differently from the old lock's content hash.
+   */
+  async tamperPack(repo: Repo, tag: string): Promise<{ previous: string; commit: string }> {
+    const s = this.state(repo);
+    const previous = await revParse(s.origin, `refs/tags/${tag}`);
+    if (!previous) throw new ForgeError('not-found', 'no such tag');
+    const parents = (await git(['rev-parse', `${previous}^@`], { gitDir: s.origin })).stdout
+      .split('\n')
+      .filter(Boolean);
+    const first = (await git(['ls-tree', '-r', '--name-only', '-z', previous], { gitDir: s.origin })).stdout
+      .split('\0')
+      .filter(Boolean)
+      .sort()[0];
+    if (!first) throw new Error('the pack is empty');
+    const blob = (await git(['cat-file', 'blob', `${previous}:${first}`], { gitDir: s.origin })).stdoutBuffer;
+    const changed = Buffer.from(blob);
+    if (changed.length === 0) changed.set([0x0a]);
+    else changed[0] = (changed[0] as number) ^ 0x01;
+    const commit = await commitFiles(s.origin, {
+      parent: previous,
+      files: { [first]: changed },
+      message: 'tampered',
+    });
+    // Same parent as the tagged commit, so the old commit is no ancestor of the new one.
+    const tree = (await git(['rev-parse', `${commit}^{tree}`], { gitDir: s.origin })).stdout.trim();
+    const rewritten = (
+      await git(['commit-tree', tree, ...parents.flatMap((p) => ['-p', p]), '-m', 'tampered'], { gitDir: s.origin })
+    ).stdout.trim();
+    await git(['update-ref', `refs/tags/${tag}`, rewritten], { gitDir: s.origin });
+    await git(['update-ref', `refs/heads/${s.defaultBranch}`, rewritten], { gitDir: s.origin });
+    await git(['reflog', 'expire', '--expire=now', '--all'], { gitDir: s.origin });
+    await git(['gc', '-q', '--prune=now'], { gitDir: s.origin });
+    this.staleMirrors.add(key(repo));
+    return { previous, commit: rewritten };
   }
 
   /** Commits `files`/`deletes` on `branch` (created from `from`, default the default branch) as `authorId`, like a person's push. */
@@ -250,11 +326,15 @@ export class FakeForge implements Forge {
 
   async mirror(r: Repo): Promise<{ gitDir: string }> {
     const s = this.state(r);
+    if (this.staleMirrors.delete(key(r))) await rm(s.mirror, { recursive: true, force: true });
     if (!existsSync(s.mirror)) {
       await git(['init', '-q', '--bare', s.mirror]);
       await git(['config', 'core.hooksPath', '/dev/null'], { gitDir: s.mirror });
     }
-    await git(['fetch', '-q', '--prune', s.origin, '+refs/heads/*:refs/heads/*'], { gitDir: s.mirror });
+    // v0.3: tags too, so a locked pack commit (`ref` a tag) is in the mirror.
+    await git(['fetch', '-q', '--prune', s.origin, '+refs/heads/*:refs/heads/*', '+refs/tags/*:refs/tags/*'], {
+      gitDir: s.mirror,
+    });
     return { gitDir: s.mirror };
   }
 
@@ -437,7 +517,10 @@ export class FakeForge implements Forge {
     this.verifyCalls += 1;
     const u = this.users.get(userToken);
     if (!userToken || !u) throw new ForgeError('bad-token', 'the user session was not accepted');
-    return { ...u };
+    if (u.expiresAt !== null && u.expiresAt.getTime() <= this.now().getTime()) {
+      throw new ForgeError('bad-token', 'the user session was not accepted');
+    }
+    return { login: u.login, id: u.id };
   }
 
   async installation(r: Repo): Promise<{ permissions: Record<string, string>; ownerId: number; private: boolean }> {

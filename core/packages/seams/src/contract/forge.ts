@@ -23,6 +23,14 @@ export interface ForgeContractEnv {
    * case is skipped (the forge seam itself has no draft toggle; the service only reads `draft`).
    */
   arrangeDraft?(n: number, draft: boolean): Promise<void>;
+  /**
+   * v0.3 (§3.5): makes a new commit holding `files` on top of the default branch and tags it
+   * `tag`, as a pack release would; returns the commit and its tree. Optional: without it the
+   * tagged-mirror case is skipped (the forge seam has no tag method; the service only reads).
+   */
+  arrangeTag?(tag: string, files: Record<string, string>): Promise<{ commit: string; tree: string }>;
+  /** v0.3 (inv-27): a user token that has expired; without it the expiry case is skipped. */
+  expiredUserToken?: string;
   cleanup?: () => Promise<void>;
 }
 
@@ -187,6 +195,31 @@ export function forgeContract(name: string, make: () => Promise<ForgeContractEnv
       await expect(f.verifyUserSession(env.user.token)).resolves.toEqual({ login: env.user.login, id: env.user.id });
       await isForgeError(f.verifyUserSession('gho_not-a-real-token'), 'bad-token');
       await isForgeError(f.verifyUserSession(''), 'bad-token');
+    });
+
+    it('v0.3: verifyUserSession rejects an expired user token', async (t) => {
+      if (env.expiredUserToken === undefined) return t.skip();
+      await isForgeError(f.verifyUserSession(env.expiredUserToken), 'bad-token');
+      // The valid one is still accepted: expiry is per token.
+      await expect(f.verifyUserSession(env.user.token)).resolves.toMatchObject({ id: env.user.id });
+    });
+
+    it('v0.3: the mirror holds a tagged commit with its exact tree, after main moves on', async (t) => {
+      if (!env.arrangeTag) return t.skip();
+      const tag = `v0.3.${randomUUID().slice(0, 8)}`;
+      const files = { 'pack.yaml': `name: core ${randomUUID()}\n`, 'skills/spec/SKILL.md': '# spec\n' };
+      const { commit, tree } = await env.arrangeTag(tag, files);
+      const { gitDir } = await f.mirror(r);
+      expect(await revParse(gitDir, `refs/tags/${tag}^{commit}`)).toBe(commit);
+      expect((await git(['rev-parse', `${commit}^{tree}`], { gitDir })).stdout.trim()).toBe(tree);
+      for (const [path, content] of Object.entries(files)) {
+        expect((await git(['cat-file', 'blob', `${commit}:${path}`], { gitDir })).stdout).toBe(content);
+      }
+      // A later push leaves the tagged commit as it was.
+      const later = await newCommit(gitDir);
+      await f.push(r, gitDir, later, `factory/ASF-1-tag-${randomUUID().slice(0, 8)}`, null);
+      const again = await f.mirror(r);
+      expect(await revParse(again.gitDir, `refs/tags/${tag}^{commit}`)).toBe(commit);
     });
 
     it('branchRules reports the default branch rules', async () => {

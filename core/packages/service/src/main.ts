@@ -41,6 +41,7 @@ import {
 import { createHealth, type HealthProbe } from './health.js';
 import { createHttpApi, type HttpApi } from './http.js';
 import { createLoop, type Loop, orderModules, type ServiceParts, type ServicePartsFactory } from './loop.js';
+import { onboardModule } from './onboard/index.js';
 import { createAdapters, defaultServiceParts } from './wiring.js';
 
 export class ServiceStartError extends Error {
@@ -258,7 +259,9 @@ export async function startService(
         probeMs: options.probeEveryMs ?? DEFAULT_PROBE_EVERY_MS,
       },
     );
-    const modules = orderModules([core, ...parts.modules]);
+    // V3-0 placeholder (wave A): the `onboard` action's module until V3-15 wires V3-14's.
+    const withOnboard = parts.modules.some((m) => m.name === 'onboard') ? [] : [onboardModule];
+    const modules = orderModules([core, ...withOnboard, ...parts.modules]);
 
     const http: HttpApi = createHttpApi({
       apiToken,
