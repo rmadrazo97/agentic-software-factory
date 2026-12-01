@@ -7,13 +7,13 @@
 // the crash sweep takes it on its next pass.
 import { type DeferredWhy, MAX_ATTEMPTS, type Run, StoreConflictError } from '@asf/api';
 import type { ServiceContext } from '../context.js';
-import { runStartClass } from './key-route.js';
-import type { StepDeferred } from './places.js';
 import { decideRequeue } from '../recovery/decide.js';
 import { ownCommitOnTop } from '../recovery/own-commit.js';
 import { repoOfRun } from '../recovery/repo.js';
+import { runStartClass } from './key-route.js';
 import { runTimeoutMs } from './limits.js';
 import { failRun } from './outcome.js';
+import type { StepDeferred } from './places.js';
 
 export type ProxyLossOutcome = 'requeued' | 'failed' | 'left' | 'not-running';
 

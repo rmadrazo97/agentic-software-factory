@@ -1045,10 +1045,7 @@ export interface Budget {
    * new month not yet loaded): retryable, never read as 100% (the start waits; a running run's
    * next step is never failed for it).
    */
-  mayStart(
-    run: RunFacts,
-    now: Date,
-  ): { ok: true } | { ok: false; reason: 'budget' | 'unpriced' | 'month-unknown' };
+  mayStart(run: RunFacts, now: Date): { ok: true } | { ok: false; reason: 'budget' | 'unpriced' | 'month-unknown' };
   meterFor(step: { runId: string | null; stepId: string }): Meter;
   price(r: UsageRecord, at: Date): number;
   sweep(now: Date): Promise<void>;

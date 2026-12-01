@@ -103,8 +103,10 @@ describe.skipIf(!hasDatabase)('(bj) the run cap at the proxy', () => {
     // What the fix step wrote was pushed onto the pull request (publish what exists, plan 3.2).
     expect(pr.headSha).not.toBe(before);
     const s = await w.item(key);
-    expect(s.run?.id).toBe(runId);
-    expect(s.run?.reason ?? null).not.toBe('budget');
+    // Review fix W6: a limit after green checks is v0.1 §12's: the run ends `limit`, its pull
+    // request stays open for a person's full review (no tier, never auto-merged).
+    expect(s.run).toMatchObject({ id: runId, state: 'failed', reason: 'limit', prNumber: pr.number, tier: null });
+    expect(s.run?.wouldAutoMerge).toBe(false);
     const refused = (await w.events()).filter((e) => e.event === 'model.refused');
     expect(refused.map((e) => (e.data as { reason: string }).reason)).toContain('call-cap');
   }, 120_000);

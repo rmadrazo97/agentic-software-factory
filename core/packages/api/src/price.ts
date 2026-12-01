@@ -126,7 +126,8 @@ export function priceCall(r: PricedCounts, prices: Prices, mode: MeterMode, comm
     BigInt(r.cacheWrite as number) * toMicros(row.cacheWrite);
   // USD per 1e6 tokens × tokens, in micro-dollar prices, is picodollars; round up to micro-dollars.
   const micros = (pico + BigInt(SCALE) - 1n) / BigInt(SCALE);
-  const tier = r.model !== null && Object.hasOwn(TIERED_PROMPT_TOKENS, r.model) ? TIERED_PROMPT_TOKENS[r.model] : undefined;
+  const tier =
+    r.model !== null && Object.hasOwn(TIERED_PROMPT_TOKENS, r.model) ? TIERED_PROMPT_TOKENS[r.model] : undefined;
   const prompt = (r.input as number) + (r.cacheRead as number) + (r.cacheWrite as number);
   if (tier !== undefined && prompt > tier) {
     const max = toMicros(highestRow(prices).maxCallUsd);

@@ -8,7 +8,8 @@ const connect = net.Socket.prototype.connect;
 net.Socket.prototype.connect = function guardedConnect(...args) {
   const first = args[0];
   const o = Array.isArray(first) ? first[0] : first;
-  const opts = typeof o === 'object' && o !== null ? o : { port: o, host: typeof args[1] === 'string' ? args[1] : undefined };
+  const opts =
+    typeof o === 'object' && o !== null ? o : { port: o, host: typeof args[1] === 'string' ? args[1] : undefined };
   if (opts.path === undefined) {
     const host = opts.host === undefined ? 'localhost' : String(opts.host);
     if (!LOOPBACK.has(host)) throw new Error(`e2e: a direct connection to ${host} is refused (no proxy)`);

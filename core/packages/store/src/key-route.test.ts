@@ -757,7 +757,12 @@ describe.skipIf(!baseUrl)('key-route queries', () => {
     it('S3/C4/C6: a step reports once, a count-mode run grows with it, triage counts, the month and the day sum by date', async () => {
       const { run } = await queuedKeyRun();
       await s.setRunMeter(run.id, { meterMode: 'count', startClass: 'person-accepted', budgetUsd: 6, callCap: 40 });
-      await s.moveRun(run.id, { from: 'queued', to: 'running', actor: 'service', item: { from: 'queued', to: 'running' } });
+      await s.moveRun(run.id, {
+        from: 'queued',
+        to: 'running',
+        actor: 'service',
+        item: { from: 'queued', to: 'running' },
+      });
       const stepId = await startedStep(run);
       await endStep(stepId);
       const triage = await triageStep();
@@ -794,10 +799,17 @@ describe.skipIf(!baseUrl)('key-route queries', () => {
       // A running step's admissions are its meter's own.
       const live = await queuedKeyRun();
       await s.setRunMeter(live.run.id, { meterMode: 'count', startClass: 'person-accepted', budgetUsd: 6, callCap: 4 });
-      await s.moveRun(live.run.id, { from: 'queued', to: 'running', actor: 'service', item: { from: 'queued', to: 'running' } });
+      await s.moveRun(live.run.id, {
+        from: 'queued',
+        to: 'running',
+        actor: 'service',
+        item: { from: 'queued', to: 'running' },
+      });
       const liveStep = await startedStep(live.run);
       await s.admitCall({ stepId: liveStep, seq: 1, runId: live.run.id, mode: 'count' });
-      expect((await s.unclosedAdmissions({ olderThan: later, limit: 100 })).some((a) => a.stepId === liveStep)).toBe(false);
+      expect((await s.unclosedAdmissions({ olderThan: later, limit: 100 })).some((a) => a.stepId === liveStep)).toBe(
+        false,
+      );
       await endStep(liveStep);
     });
 

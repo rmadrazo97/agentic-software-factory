@@ -214,13 +214,13 @@ export function createBudget(ctx: BudgetContext | (() => BudgetContext), o: Budg
       if (gen !== generation) return;
       const extra = inflight ?? { micros: 0n, reported: 0n };
       month = {
-          period: monthPeriod(at),
-          day: dayPeriod(at),
-          micros: s.micros + extra.micros,
-          reportedMicros: s.reportedMicros + extra.reported,
-          dayMicros: s.dayMicros + extra.micros + extra.reported,
-          loadedAt: Date.now(),
-        };
+        period: monthPeriod(at),
+        day: dayPeriod(at),
+        micros: s.micros + extra.micros,
+        reportedMicros: s.reportedMicros + extra.reported,
+        dayMicros: s.dayMicros + extra.micros + extra.reported,
+        loadedAt: Date.now(),
+      };
     })();
     loading = Promise.race([load, timeout]).finally(() => {
       clearTimeout(timer);

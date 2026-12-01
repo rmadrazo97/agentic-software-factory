@@ -27,3 +27,4 @@ v1x-merge-prep  v1.x merge prep (on v0.8 prep; 18 commits incl. v0.8)  d05d4bd
 worktree-agent-a825447621382859e  v0.8 people (V8-8)  168993d  (1 commits, base v0.6)
 worktree-agent-a2a56c1b3e9acb037  v0.8 replay (V8-10)  e3a5f50  (1 commit, base v0.7 WIP 0332e34)
 worktree-agent-a75687534c0fd7d18  v0.8 ops infra (V8-11: dump-s3, deploy, Dockerfile, compose)  33a509b  (1 commits)
+v08-wave-a  v0.8 merge prep + wave A contracts (base v0.6; 7 commits)  60bdb16

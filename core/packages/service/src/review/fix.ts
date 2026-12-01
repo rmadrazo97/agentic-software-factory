@@ -20,8 +20,8 @@ import {
 } from '@asf/api';
 import { type Pr, type Review, readTar, type TarEntry } from '@asf/seams';
 import type { ServiceContext } from '../context.js';
-import { checkWriteScope } from '../run/scope.js';
 import { deferRun } from '../run/proxy-lost.js';
+import { checkWriteScope } from '../run/scope.js';
 import { inline } from './render.js';
 import { type Check, fixAllowed } from './rules.js';
 import {

@@ -1,7 +1,7 @@
 // inv-60 (from 80% only alert and person-accepted work starts; at 100% nothing starts), inv-61's
 // start side (a tier with no price row starts nothing) and inv-68 (the caps and the provider limit
 // agree, or nothing starts), on `createBudget` over the in-memory store and a fake clock.
-import { BUDGET_QUEUE_DAYS, type RunMeter, START_CLASSES, type StartClass, toMicros } from '@asf/api';
+import { BUDGET_QUEUE_DAYS, START_CLASSES, type StartClass, toMicros } from '@asf/api';
 import { describe, expect, it } from 'vitest';
 import type { RunFacts } from '../context.js';
 import { meterModeFor } from '../run/key-route.js';
@@ -86,19 +86,44 @@ describe('mayStart over spend × class (inv-60)', () => {
     for (let i = 0; i < 2; i += 1) {
       const a = await m.admit('s1');
       if (!a.ok) throw new Error('refused');
-      await m.record({ runId: 'r1', stepId: 's1', seq: a.seq, model: null, provider: null, status: 200, input: null, output: null, cacheRead: null, cacheWrite: null });
+      await m.record({
+        runId: 'r1',
+        stepId: 's1',
+        seq: a.seq,
+        model: null,
+        provider: null,
+        status: 200,
+        input: null,
+        output: null,
+        cacheRead: null,
+        cacheWrite: null,
+      });
     }
     await m.close('s1');
     // A forged $240 (or $1e9) claim counts at most 2 calls × $2.
     await w.budget.addReported({ runId: 'r1', stepId: 's1' }, 1e9);
     expect(w.store.stepReported.get('s1')?.micros).toBe(toMicros(4));
-    expect(w.budget.mayStart(facts('background', 'run', { meterMode: 'count' }), T0)).toEqual({ ok: false, reason: 'budget' });
+    expect(w.budget.mayStart(facts('background', 'run', { meterMode: 'count' }), T0)).toEqual({
+      ok: false,
+      reason: 'budget',
+    });
     expect(w.budget.view(T0)).toMatchObject({ monthSpentUsd: 4, monthCounted: false, meterMode: 'count' });
     // Triage's report counts too, once per step; a step with no calls reports nothing.
     const t = w.budget.meterFor({ runId: null, stepId: 't1' });
     const a = await t.admit('t1');
     if (!a.ok) throw new Error('refused');
-    await t.record({ runId: null, stepId: 't1', seq: a.seq, model: null, provider: null, status: 200, input: null, output: null, cacheRead: null, cacheWrite: null });
+    await t.record({
+      runId: null,
+      stepId: 't1',
+      seq: a.seq,
+      model: null,
+      provider: null,
+      status: 200,
+      input: null,
+      output: null,
+      cacheRead: null,
+      cacheWrite: null,
+    });
     await t.close('t1');
     await w.budget.addReported({ runId: null, stepId: 't1' }, 0.5);
     await w.budget.addReported({ runId: null, stepId: 't1' }, 0.5);
@@ -368,7 +393,18 @@ describe('v0.7 review fixes: notices and the month under concurrency', () => {
     for (let i = 0; i < 20; i += 1) {
       const a = await m.admit('s1');
       if (!a.ok) throw new Error('refused');
-      await m.record({ runId: 'r1', stepId: 's1', seq: a.seq, model: null, provider: null, status: 200, input: null, output: null, cacheRead: null, cacheWrite: null });
+      await m.record({
+        runId: 'r1',
+        stepId: 's1',
+        seq: a.seq,
+        model: null,
+        provider: null,
+        status: 200,
+        input: null,
+        output: null,
+        cacheRead: null,
+        cacheWrite: null,
+      });
     }
     await m.close('s1');
     await w.budget.addReported({ runId: 'r1', stepId: 's1' }, 31);

@@ -37,6 +37,7 @@ function curl(args: string[]): string[] {
     '--noproxy',
     '',
     '--proxy',
+    // biome-ignore lint/suspicious/noTemplateCurlyInString: a shell expansion (fails with no proxy, review fix W4)
     '${HTTPS_PROXY:?}',
     '--cacert',
     '$NODE_EXTRA_CA_CERTS',

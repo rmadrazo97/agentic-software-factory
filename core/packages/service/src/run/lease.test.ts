@@ -296,4 +296,3 @@ describe('v0.7 review fixes: the key file is read once from a checked descriptor
     expect(lapsed).toBe(1);
   });
 });
-

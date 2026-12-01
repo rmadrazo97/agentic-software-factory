@@ -79,9 +79,9 @@ import {
   reportedMicros,
   routeChanged,
   runStartClass,
+  type StopAnswer,
   selectedRoute,
   stepStartClass,
-  type StopAnswer,
   watchedMeter,
 } from './key-route.js';
 import { issueLease, type LeaseOptions, LeaseRefused, type StepLease } from './lease.js';
@@ -751,8 +751,7 @@ export class Executor implements StepExecutor {
     } catch {
       refusals = [{ rule: 'budget-unavailable' }];
     }
-    if (refusals.length > 0)
-      throw new StepDeferred('preflight', ruleCodes(refusals.map((r) => r.rule)), false, stepId);
+    if (refusals.length > 0) throw new StepDeferred('preflight', ruleCodes(refusals.map((r) => r.rule)), false, stepId);
   }
 
   /**

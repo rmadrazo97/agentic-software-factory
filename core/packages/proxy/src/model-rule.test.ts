@@ -179,7 +179,10 @@ describe('mcpRuleProblems (inv-69)', () => {
 
 describe('v0.7 review fixes: decideModel', () => {
   it('S1: keepValues forwards only the listed values of a list header (default deny), after stripValues', () => {
-    const r: ModelRule = { ...RULE, keepValues: [{ header: 'anthropic-beta', prefixes: ['claude-code-', 'Interleaved-'] }] };
+    const r: ModelRule = {
+      ...RULE,
+      keepValues: [{ header: 'anthropic-beta', prefixes: ['claude-code-', 'Interleaved-'] }],
+    };
     const d = decideModel(
       r,
       req({ headers: { 'anthropic-beta': ['claude-code-1, mcp-client-2', 'interleaved-thinking-3,fast-mode-x'] } }),
@@ -200,4 +203,3 @@ describe('v0.7 review fixes: decideModel', () => {
     expect(decideModel(RULE, req({ target: '/v1/messages#/batches' }), KEY)).toEqual({ ok: false, why: 'fragment' });
   });
 });
-

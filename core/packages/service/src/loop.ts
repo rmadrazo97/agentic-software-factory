@@ -375,20 +375,23 @@ function createPartTimers(timers: readonly PartTimer[], log: ServiceLogger, fail
 
   function arm(t: PartTimer, first = false): void {
     if (!started) return;
-    const h = setTimeout(() => {
-      handles.delete(t.name);
-      const p: Promise<void> = t
-        .run()
-        .then(
-          () => undefined,
-          (e: unknown) => log.error(failEvent, { part: t.name, error: e instanceof Error ? e.name : 'unknown' }),
-        )
-        .finally(() => {
-          inFlight.delete(p);
-          arm(t);
-        });
-      inFlight.add(p);
-    }, first && t.firstMs !== undefined ? t.firstMs : t.everyMs);
+    const h = setTimeout(
+      () => {
+        handles.delete(t.name);
+        const p: Promise<void> = t
+          .run()
+          .then(
+            () => undefined,
+            (e: unknown) => log.error(failEvent, { part: t.name, error: e instanceof Error ? e.name : 'unknown' }),
+          )
+          .finally(() => {
+            inFlight.delete(p);
+            arm(t);
+          });
+        inFlight.add(p);
+      },
+      first && t.firstMs !== undefined ? t.firstMs : t.everyMs,
+    );
     h.unref?.();
     handles.set(t.name, h);
   }

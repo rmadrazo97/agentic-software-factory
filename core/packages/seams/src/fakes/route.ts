@@ -156,7 +156,8 @@ export function fakeKeyRoute(o: FakeKeyRouteOptions = {}): KeyRoute {
       }
       if ('fallbacks' in body) return { ok: false, reason: 'drift', detail: 'fallbacks are not allowed' };
       // As route-key's guard (review fix S1), in short: no remote MCP server, no provider-run tool.
-      const typed = Array.isArray(body.tools) && body.tools.some((t) => isObject(t) && 'type' in t && t.type !== 'custom');
+      const typed =
+        Array.isArray(body.tools) && body.tools.some((t) => isObject(t) && 'type' in t && t.type !== 'custom');
       if ('mcp_servers' in body || typed) return { ok: false, reason: 'server-tool', detail: 'a provider-side tool' };
       return { ok: true, model: body.model };
     },

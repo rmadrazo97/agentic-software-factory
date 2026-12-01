@@ -436,26 +436,29 @@ describe.skipIf(!hasDatabase)('v0.7 key route: a run step', () => {
     ['auth', null],
     ['queue', null],
     ['budget', 'held'],
-  ] as const)('review fix C2: a %s answer stops the step; the run is requeued (%s), nothing published, never failed', async (cls, held) => {
-    const k = await keyWorld(`v7c2${cls}`);
-    k.host.script = async ({ stepId, handle, killed }) => {
-      await agentWrites(k, handle);
-      const meter = k.proxy.bindings.at(-1)?.meter as Meter;
-      const r = await meter.admit(stepId);
-      if (r.ok) await meter.record({ ...NO_USAGE, runId: null, stepId, seq: r.seq, status: 401, answer: cls });
-      await aborted(killed);
-      return undefined;
-    };
-    const { run } = await keyRun(k.w);
-    await k.w.run.worker.tick();
-    const after = await k.w.store.getRun(run.id);
-    expect(after).toMatchObject({ state: 'queued', reason: null });
-    expect(after?.budgetQueuedAt != null).toBe(held === 'held');
-    expect((await events(k.w.store, run.id)).filter((e) => e.event === 'run.deferred').map((e) => e.data)).toEqual([
-      { why: `answer-${cls}` },
-    ]);
-    expect(k.w.publisher.published).toEqual([]);
-  });
+  ] as const)(
+    'review fix C2: a %s answer stops the step; the run is requeued (%s), nothing published, never failed',
+    async (cls, held) => {
+      const k = await keyWorld(`v7c2${cls}`);
+      k.host.script = async ({ stepId, handle, killed }) => {
+        await agentWrites(k, handle);
+        const meter = k.proxy.bindings.at(-1)?.meter as Meter;
+        const r = await meter.admit(stepId);
+        if (r.ok) await meter.record({ ...NO_USAGE, runId: null, stepId, seq: r.seq, status: 401, answer: cls });
+        await aborted(killed);
+        return undefined;
+      };
+      const { run } = await keyRun(k.w);
+      await k.w.run.worker.tick();
+      const after = await k.w.store.getRun(run.id);
+      expect(after).toMatchObject({ state: 'queued', reason: null });
+      expect(after?.budgetQueuedAt != null).toBe(held === 'held');
+      expect((await events(k.w.store, run.id)).filter((e) => e.event === 'run.deferred').map((e) => e.data)).toEqual([
+        { why: `answer-${cls}` },
+      ]);
+      expect(k.w.publisher.published).toEqual([]);
+    },
+  );
 
   it('review fix S6: the lease end makes the proxy drop the key; count mode reports go to the budget per step (S3/C4)', async () => {
     const k = await keyWorld('v7s6');

@@ -338,11 +338,19 @@ describe('inv-59: the meter admits every metered call first; overshoot is at mos
     const meter = meterFor('count');
     const { h } = await startModel({ meter });
     expect((await call(h, { body: 'not json' })).status).toBe(403);
-    const mcp = JSON.stringify({ model: MODEL, messages: [], mcp_servers: [{ type: 'url', url: 'https://evil.example' }] });
+    const mcp = JSON.stringify({
+      model: MODEL,
+      messages: [],
+      mcp_servers: [{ type: 'url', url: 'https://evil.example' }],
+    });
     const r = await call(h, { body: mcp });
     expect(r.status).toBe(403);
     expect(r.body).toContain('server-tool');
-    const web = JSON.stringify({ model: MODEL, messages: [], tools: [{ type: 'web_search_20260209', name: 'web_search' }] });
+    const web = JSON.stringify({
+      model: MODEL,
+      messages: [],
+      tools: [{ type: 'web_search_20260209', name: 'web_search' }],
+    });
     expect((await call(h, { body: web })).status).toBe(403);
     expect(seen).toHaveLength(0);
     expect(meter.calls.size).toBe(0);

@@ -182,7 +182,10 @@ describe('review fix S9: names the store would refuse are kept as null; the answ
       model: 'claude-opus-5-5',
       provider: null,
     });
-    expect(usageRecordOf(ids, 200, reading('vendor/model+1', 'x:y'), 'usage')).toMatchObject({ model: null, provider: null });
+    expect(usageRecordOf(ids, 200, reading('vendor/model+1', 'x:y'), 'usage')).toMatchObject({
+      model: null,
+      provider: null,
+    });
   });
 
   it('parseUsageLine keeps a known answer class and drops an unknown one', () => {

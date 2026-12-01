@@ -833,10 +833,6 @@
       "detail": "Fixing the findings of three reviews (security, correctness, wiring): unmetered provider tools, triage skipping the spend-limit check, count-mode month totals, budget-hold order, 401/403 must queue the run, pricing gaps, OpenRouter key, silent start-up, e2e that could reach real hosts."
     },
     {
-      "what": "v0.8 wave A (ahead)",
-      "detail": "Shared interfaces for the five v0.8 packages, built in a separate copy on top of the v0.8 merge prep."
-    },
-    {
       "what": "v0.8 Kit (V8-12, ahead)",
       "detail": "Release kit: release marks, rings, pinned actions, promote script."
     },
@@ -891,7 +887,7 @@
   "ahead": [
     {
       "rung": "v0.8",
-      "items": "tracker-github, value, heartbeat, operator-access, release (merged together, 825 tests); wave A running; People (V8-8, 124 tests); Replay (V8-10, 47 tests); Operations infra (V8-11: encrypted S3 dump, deploy kit, Dockerfile, compose)"
+      "items": "tracker-github, value, heartbeat, operator-access, release (merged together, 825 tests); wave A running; People (V8-8, 124 tests); Replay (V8-10, 47 tests); Operations infra (V8-11: encrypted S3 dump, deploy kit, Dockerfile, compose); wave A contracts done on a v0.6 base (3769 tests), to rebase onto v0.7"
     },
     {
       "rung": "v1.x",

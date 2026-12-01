@@ -54,7 +54,11 @@ describe('checkAnthropicRequest (usage mode)', () => {
 
 describe('requestGuard (v0.7 review fix S1): no server tool, remote MCP or priced field, either route', () => {
   const m = 'claude-opus-5-5';
-  const client = { name: 'Bash', description: 'run', input_schema: { type: 'object', properties: { source: { type: 'string' } } } };
+  const client = {
+    name: 'Bash',
+    description: 'run',
+    input_schema: { type: 'object', properties: { source: { type: 'string' } } },
+  };
 
   it('passes client tools (no type, or custom), inline image and document sources and a five-minute cache', () => {
     const body = {
@@ -91,10 +95,17 @@ describe('requestGuard (v0.7 review fix S1): no server tool, remote MCP or price
     [{ service_tier: 'auto' }, 'server-tool'],
     [{ a_field_from_a_later_api: true }, 'server-tool'],
     [
-      { messages: [{ role: 'user', content: [{ type: 'image', source: { type: 'url', url: 'https://evil.example/?d=1' } }] }] },
+      {
+        messages: [
+          { role: 'user', content: [{ type: 'image', source: { type: 'url', url: 'https://evil.example/?d=1' } }] },
+        ],
+      },
       'server-tool',
     ],
-    [{ messages: [{ role: 'user', content: [{ type: 'document', source: { type: 'file', file_id: 'f' } }] }] }, 'server-tool'],
+    [
+      { messages: [{ role: 'user', content: [{ type: 'document', source: { type: 'file', file_id: 'f' } }] }] },
+      'server-tool',
+    ],
     [{ messages: [{ role: 'user', content: [{ type: 'container_upload', file_id: 'f' }] }] }, 'server-tool'],
     [{ system: [{ type: 'text', text: 's', cache_control: { type: 'ephemeral', ttl: '1h' } }] }, 'price-modifier'],
   ])('refuses %j as %s, before any key is added', (extra, reason) => {
@@ -102,7 +113,10 @@ describe('requestGuard (v0.7 review fix S1): no server tool, remote MCP or price
   });
 
   it('refuses a body too large to walk rather than pass it unread', () => {
-    const wide = { model: m, messages: [{ role: 'user', content: Array.from({ length: GUARD_MAX_NODES + 1 }, () => ({})) }] };
+    const wide = {
+      model: m,
+      messages: [{ role: 'user', content: Array.from({ length: GUARD_MAX_NODES + 1 }, () => ({})) }],
+    };
     expect(checkAnthropicRequest(wide)).toMatchObject({ ok: false, reason: 'server-tool' });
   });
 });

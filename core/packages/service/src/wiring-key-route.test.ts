@@ -336,7 +336,9 @@ describe('v0.7 review fix W1: route openrouter has its own key', () => {
     const read: string[] = [];
     const readKey = async (f: string) => {
       read.push(f);
-      return f.includes('openrouter') ? ['sk', 'or', 'v1', 'ab12'.repeat(16)].join('-') : ['sk', 'ant', 'api03', 'Z'.repeat(40)].join('-');
+      return f.includes('openrouter')
+        ? ['sk', 'or', 'v1', 'ab12'.repeat(16)].join('-')
+        : ['sk', 'ant', 'api03', 'Z'.repeat(40)].join('-');
     };
     const ctx = {
       config: { deploy: OR_DEPLOY },
@@ -354,7 +356,10 @@ describe('v0.7 review fix W2: start-up names what would refuse every key-route s
     const { ctx, lines } = budgetContext({ deploy: { ...KEY_DEPLOY, openrouter: { enabled: true } as never } });
     const w = budgetFor();
     w.bind(() => ctx);
-    const pinless = { ...(ctx.factory.current() as object), runner: { harness: { version: '9.9.9' }, maxTurns: 40, limits: { maxBudgetUsd: 6 } } };
+    const pinless = {
+      ...(ctx.factory.current() as object),
+      runner: { harness: { version: '9.9.9' }, maxTurns: 40, limits: { maxBudgetUsd: 6 } },
+    };
     const full = {
       ...ctx,
       budget: w.budget,
@@ -364,7 +369,9 @@ describe('v0.7 review fix W2: start-up names what would refuse every key-route s
     const out = await startBudget(full, { readKey: async () => ['sk', 'ant', 'oat01', 'y'.repeat(40)].join('-') });
     expect(out).toEqual({ monthLoaded: true });
     const rules = lines.filter((l) => l.event === 'startup.key_route').map((l) => l.fields?.rule);
-    expect(rules).toEqual(expect.arrayContaining(['key-form', 'digest-missing', 'proxy-no-model-rule', 'config-missing']));
+    expect(rules).toEqual(
+      expect.arrayContaining(['key-form', 'digest-missing', 'proxy-no-model-rule', 'config-missing']),
+    );
     const needs = w.budget.needsYou(ctx.clock.now());
     expect(needs.some((n) => n.includes('cannot carry a model rule'))).toBe(true);
     expect(needs.some((n) => n.includes('no digest for harness 9.9.9'))).toBe(true);
@@ -399,4 +406,3 @@ describe('v0.7 review fix W3: the budget sweep never hangs the timer', () => {
     expect(errors).toContain('budget.sweep_timeout');
   });
 });
-

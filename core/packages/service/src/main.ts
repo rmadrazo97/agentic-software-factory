@@ -60,8 +60,8 @@ import { createDoorAuthLog } from './door-auth-log.js';
 import { createHealth, type HealthProbe } from './health.js';
 import { createHttpApi, type HttpApi } from './http.js';
 import {
-  type BudgetTimerOptions,
   BUDGET_RETRY_AFTER_FAILED_START_MS,
+  type BudgetTimerOptions,
   createBudgetTimer,
   createLoop,
   createObserveTimers,

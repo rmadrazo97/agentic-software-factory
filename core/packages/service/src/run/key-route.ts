@@ -4,11 +4,8 @@
 // Pure, except `watchedMeter`'s callbacks. The budget's own rules are V7-5's (`ctx.budget`).
 import {
   ApiError,
-  type DeployConfig,
   type EffectiveConfig,
   MCP_PATH,
-  type MeterMode,
-  type ModelProvider,
   type ModelRefusal,
   type ModelRouteName,
   routeOf,

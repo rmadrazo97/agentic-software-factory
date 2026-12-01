@@ -128,15 +128,25 @@ describe('decide: the key goes only on the bound host, method and exact path', (
         CANARY,
       );
       expect(d.ok && d.headers['anthropic-beta']).toBe('claude-code-20250219,Interleaved-Thinking-2025-05-14');
-      const none = decide(r, req({ headers: { 'anthropic-beta': ['mcp-client-2025-04-04', 'skills-2025-10-02'] } }), CANARY);
+      const none = decide(
+        r,
+        req({ headers: { 'anthropic-beta': ['mcp-client-2025-04-04', 'skills-2025-10-02'] } }),
+        CANARY,
+      );
       expect(none.ok && 'anthropic-beta' in none.headers).toBe(false);
     }
     expect(onlyValues('a-1, b-2', ['B-'])).toBe('b-2');
-    expect(METERED_BETA_PREFIXES.some((p) => /mcp|fetch|code-exec|context-1m|files|skills|cache-ttl/.test(p))).toBe(false);
+    expect(METERED_BETA_PREFIXES.some((p) => /mcp|fetch|code-exec|context-1m|files|skills|cache-ttl/.test(p))).toBe(
+      false,
+    );
   });
 
   it('S8: a target with a fragment is refused, not cut at the #', () => {
-    expect(decide(rule, req({ target: '/v1/messages#/batches' }), CANARY)).toEqual({ ok: false, status: 403, why: 'fragment' });
+    expect(decide(rule, req({ target: '/v1/messages#/batches' }), CANARY)).toEqual({
+      ok: false,
+      status: 403,
+      why: 'fragment',
+    });
     expect(decide(rule, req({ target: '/v1/messages?x=1#y' }), CANARY)).toMatchObject({ ok: false, why: 'fragment' });
   });
 });
