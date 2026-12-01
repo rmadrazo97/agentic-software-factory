@@ -9,22 +9,14 @@
 // - two apps on the same repo and path (v0.1 could not tell their runs apart).
 // Egress, isolation, tools and pack trust are refused by the subset layer instead (v0.1 cannot
 // deliver them), so they have no guardrail here yet.
-import type { SpecProblem } from '@asf/api';
+import type { PolicySpec, SpecProblem } from '@asf/api';
 import type { CombinedPolicy } from './combine.js';
-import { combinePolicies } from './combine.js';
+import { policiesInForce, toCombined, treePolicy } from './combine.js';
 import type { Factory } from './generated/factory.js';
 import type { ModelMap } from './generated/models.js';
 import type { Policy } from './generated/policy.js';
 import { problem, quote } from './problems.js';
 import type { ManifestFile, Tree } from './tree.js';
-
-/** The local policy files listed in `spec.policies` (the ones in force). */
-export function policiesInForce(tree: Tree): ManifestFile[] {
-  const listed = ((tree.factory?.parsed.value as Factory | undefined)?.spec.policies ?? []).filter(
-    (r) => !r.includes(':'),
-  );
-  return listed.map((n) => tree.policies.get(n)).filter((p): p is ManifestFile => p !== undefined);
-}
 
 function policyNames(files: readonly ManifestFile[]): string {
   return files.map((f) => f.path).join(', ') || 'no policy';
@@ -190,15 +182,19 @@ function modelProblems(f: ManifestFile, factory: Factory, models: ManifestFile |
     );
 }
 
-/** Layer 4 over a factory tree that passed layers 1 and 2. */
-export function checkGuardrails(tree: Tree): SpecProblem[] {
+/**
+ * Layer 4 over a factory tree that passed layers 1 and 2. `packs`: the listed core pack policies
+ * when the pack is loaded (v0.3); their ceilings bind the settings too.
+ */
+export function checkGuardrails(tree: Tree, packs: readonly PolicySpec[] = []): SpecProblem[] {
   const f = tree.factory;
   if (tree.mode !== 'factory' || !f) return [];
   const factory = f.parsed.value as Factory;
   const inForce = policiesInForce(tree);
-  const combined = combinePolicies(inForce.map((p) => p.parsed.value as Policy));
+  const combined = toCombined(treePolicy(tree, packs));
+  const from = packs.length > 0 ? `${policyNames(inForce)} and the core pack policies` : policyNames(inForce);
   return [
-    ...ceilingProblems(f, factory, combined, policyNames(inForce)),
+    ...ceilingProblems(f, factory, combined, from),
     ...appProblems(f, factory, inForce),
     ...modelProblems(f, factory, tree.models),
   ];

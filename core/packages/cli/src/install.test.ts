@@ -10,8 +10,8 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { INSTALL_RULES, parseTree, serializeLock } from './commands/install.js';
 import type { SpecLock } from './deps.js';
 import { makeGit } from './git.js';
-import { testSpecLock } from './testing/spec-lock.js';
 import { makeTestEnv, type TestEnv } from './testing/env.js';
+import { testSpecLock } from './testing/spec-lock.js';
 
 const PACK_URL = 'https://github.com/asf-packs/core';
 const GIT_ENV = {
@@ -200,7 +200,9 @@ describe('factory install --frozen: the three faults (each exits 1 and writes no
     expect(tagCommit()).not.toBe(before);
 
     expect(await t.run('install', '--frozen')).toBe(1);
-    expect(t.stdout()).toContain(`${INSTALL_RULES.tampered} v0.3.0 now names commit ${tagCommit()}; the lock says ${before}`);
+    expect(t.stdout()).toContain(
+      `${INSTALL_RULES.tampered} v0.3.0 now names commit ${tagCommit()}; the lock says ${before}`,
+    );
     expect(await readLockText()).toBe(locked);
   });
 
@@ -208,7 +210,9 @@ describe('factory install --frozen: the three faults (each exits 1 and writes no
     expect(await t.run('install', '--update')).toBe(0);
     const hash = await flipLockHash();
     expect(await t.run('install', '--frozen')).toBe(1);
-    expect(t.stdout()).toContain(`${INSTALL_RULES.tampered} the fetched tree of ${tagCommit()} hashes to sha256:${hash}`);
+    expect(t.stdout()).toContain(
+      `${INSTALL_RULES.tampered} the fetched tree of ${tagCommit()} hashes to sha256:${hash}`,
+    );
   });
 });
 
@@ -248,10 +252,19 @@ describe('factory install: usage', () => {
     const text = serializeLock({
       lockVersion: 1,
       packs: {
-        core: { alias: 'core', git: PACK_URL, ref: 'v1.2.3', commit: '1'.repeat(40), contentHash: `sha256:${'a'.repeat(64)}` },
+        core: {
+          alias: 'core',
+          git: PACK_URL,
+          ref: 'v1.2.3',
+          commit: '1'.repeat(40),
+          contentHash: `sha256:${'a'.repeat(64)}`,
+        },
       },
     });
-    expect(testSpecLock.readLock(Buffer.from(text))).toMatchObject({ ok: true, lock: { packs: { core: { commit: '1'.repeat(40) } } } });
+    expect(testSpecLock.readLock(Buffer.from(text))).toMatchObject({
+      ok: true,
+      lock: { packs: { core: { commit: '1'.repeat(40) } } },
+    });
   });
 });
 

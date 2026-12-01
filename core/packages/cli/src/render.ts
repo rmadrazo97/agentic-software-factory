@@ -3,15 +3,15 @@
 // terminal control and invisible characters before it reaches the terminal.
 import {
   type ActionOutput,
+  acceptCommand,
   type BriefView,
   type ConfigView,
+  MAX_ATTEMPTS,
   type NeedsYouRow,
   type RunLogEntryWire,
   type SessionInput,
   type SessionLaneCount,
   type SessionRowState,
-  acceptCommand,
-  MAX_ATTEMPTS,
   terminalClean,
   terminalLine,
 } from '@asf/api';

@@ -1,7 +1,8 @@
 // `PackSource` (plan-v0.3 §3.5, invariant 24): the pack that runs is the locked one. In order:
 // the URL passes `packs.allow` (`not-allowed`), the mirror holds exactly the locked commit
 // (`fetch`), its tree hashes to the lock's content hash (`hash`), and `loadPack` builds a
-// `CorePack` from the files (`invalid`). Only then is it cached, in memory and on disk, by hash.
+// `CorePack` from the files (`invalid`). Only then is it cached, in memory and on disk, by hash
+// and commit.
 // A refusal caches nothing; the caller logs `pack.refused` and keeps the last valid version.
 import {
   type CorePack,
@@ -89,10 +90,10 @@ export class LockedPackSource implements PackSource {
 
   private async fetchAndLoad(l: LockedPack): Promise<CorePack> {
     const origin: PackOrigin = { commit: l.commit, contentHash: l.contentHash };
-    const cached = (await this.disk?.get(l.contentHash)) ?? null;
+    const cached = (await this.disk?.get(l.contentHash, l.commit)) ?? null;
     const tree = cached ?? (await this.fetchTree(l));
     const pack = this.build(tree, origin);
-    if (!cached) await this.disk?.put(l.contentHash, tree);
+    if (!cached) await this.disk?.put(l.contentHash, l.commit, tree);
     return pack;
   }
 

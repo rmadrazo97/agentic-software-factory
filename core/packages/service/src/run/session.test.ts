@@ -17,7 +17,7 @@ import {
 import { corePack } from '@asf/pack-core';
 import { afterEach, describe, expect, it } from 'vitest';
 import { HandoverRefused, SESSION_VERIFY_OVERLAY, StartRefused, StepPaused } from '../context.js';
-import { recover } from './index.js';
+import { startUp } from './index.js';
 import {
   APP_FILES,
   BRIEF,
@@ -396,16 +396,19 @@ describe.skipIf(!hasDatabase)('daily cap and restart recovery (v0.2 §3.3)', () 
     expect(refused.map((e) => e.data)).toEqual([{ check: 'daily-cap', rules: ['daily-cap'] }]);
   });
 
-  it('a stale run-less running step is failed at restart; no run is moved for it', async () => {
+  it('plan-v0.3 §3.3: start-up marks nothing; the stale run-less step is no run’s, and the next tick ends it (M5)', async () => {
     w = await makeWorld('session_recover');
     const { item, run } = await queuedRun(w);
     const step = await runlessStep(w, item.id);
     expect(await w.store.getRunningStep()).toMatchObject({ id: step.id, runId: null });
 
-    await recover(w.ctx);
-    expect(await w.store.getStep(step.id)).toMatchObject({ state: 'failed', runId: null });
-    expect(await w.store.getRunningStep()).toBeNull();
+    await startUp(w.ctx);
+    // The crash sweep (V3-13) owns restart handling: start-up leaves the row as it is.
+    expect(await w.store.getStep(step.id)).toMatchObject({ state: 'running', runId: null });
     expect(await w.store.getRun(run.id)).toMatchObject({ state: 'queued' });
-    expect((await w.store.getWorkItem(item.id))?.state).toBe('queued');
+
+    await w.run.worker.tick();
+    expect(await w.store.getStep(step.id)).toMatchObject({ state: 'failed', runId: null });
+    expect(await w.store.getRun(run.id)).toMatchObject({ state: 'waiting', waitKind: 'ci' });
   });
 });

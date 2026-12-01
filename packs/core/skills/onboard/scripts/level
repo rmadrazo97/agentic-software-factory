@@ -138,9 +138,13 @@ json_string() { # printable ASCII only, quotes and backslashes escaped, at most 
   s=${s//\"/\\\"}
   printf '"%s"' "$s"
 }
-join() {
-  local IFS=,
-  printf '%s' "$*"
+join() { # items -> `a, b, c`
+  local first=1 item
+  for item in "$@"; do
+    [[ $first == 1 ]] || printf ', '
+    printf '%s' "$item"
+    first=0
+  done
 }
 
 commands=()

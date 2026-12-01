@@ -1,18 +1,21 @@
 // The pack cache on disk (plan-v0.3 §6: files keyed by content hash, rebuilt from the forge). One
-// JSON file per content hash holds the tree listing and the files `loadPack` reads, so no pack
-// path is ever used as a file name. A read is trusted only after it is verified again: the listing
-// must hash to the key and every file must be the blob its entry names. Anything else is a miss.
+// JSON file per content hash and commit holds the tree listing and the files `loadPack` reads, so
+// no pack path is ever used as a file name. The commit is part of the key: a lock pairing a known
+// hash with another commit is fetched and checked, never served from here (invariant 24). A read
+// is trusted only after it is verified again: the listing must hash to the key and every file must
+// be the blob its entry names. Anything else is a miss.
 import { createHash } from 'node:crypto';
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { PackTreeEntry, SpecApi } from '@asf/api';
-import { isPackReadPath, type PackTree } from './tree.js';
+import { isPackReadPath, OBJECT_ID, type PackTree } from './tree.js';
 
 const CONTENT_HASH = /^sha256:([0-9a-f]{64})$/;
 
 interface CacheFile {
   v: 1;
   contentHash: string;
+  commit: string;
   entries: PackTreeEntry[];
   files: Record<string, string>;
 }
@@ -35,14 +38,14 @@ export class DiskPackCache {
     private readonly treeHash: SpecApi['treeHash'],
   ) {}
 
-  private file(contentHash: string): string | null {
+  private file(contentHash: string, commit: string): string | null {
     const m = CONTENT_HASH.exec(contentHash);
-    return m ? join(this.dir, `${m[1]}.json`) : null;
+    return m && OBJECT_ID.test(commit) ? join(this.dir, `${m[1]}.${commit}.json`) : null;
   }
 
-  /** The verified tree for `contentHash`, or null (absent, unreadable or not matching). */
-  async get(contentHash: string): Promise<PackTree | null> {
-    const path = this.file(contentHash);
+  /** The verified tree for `contentHash` at `commit`, or null (absent, unreadable or not matching). */
+  async get(contentHash: string, commit: string): Promise<PackTree | null> {
+    const path = this.file(contentHash, commit);
     if (!path) return null;
     let parsed: unknown;
     try {
@@ -50,13 +53,13 @@ export class DiskPackCache {
     } catch {
       return null;
     }
-    return this.verify(parsed, contentHash);
+    return this.verify(parsed, contentHash, commit);
   }
 
-  private verify(parsed: unknown, contentHash: string): PackTree | null {
+  private verify(parsed: unknown, contentHash: string, commit: string): PackTree | null {
     if (typeof parsed !== 'object' || parsed === null) return null;
     const c = parsed as Partial<CacheFile>;
-    if (c.v !== 1 || c.contentHash !== contentHash || !Array.isArray(c.entries) || !c.entries.every(isEntry)) {
+    if (c.v !== 1 || c.contentHash !== contentHash || c.commit !== commit || !Array.isArray(c.entries) || !c.entries.every(isEntry)) {
       return null;
     }
     if (typeof c.files !== 'object' || c.files === null) return null;
@@ -83,13 +86,14 @@ export class DiskPackCache {
     return { entries: c.entries.map(({ mode, path, blobSha }) => ({ mode, path, blobSha })), files };
   }
 
-  /** Writes the tree under `contentHash` (atomically: a temp file, then a rename). Best effort. */
-  async put(contentHash: string, tree: PackTree): Promise<boolean> {
-    const path = this.file(contentHash);
+  /** Writes the tree under `contentHash` and `commit` (a temp file, then a rename). Best effort. */
+  async put(contentHash: string, commit: string, tree: PackTree): Promise<boolean> {
+    const path = this.file(contentHash, commit);
     if (!path) return false;
     const body: CacheFile = {
       v: 1,
       contentHash,
+      commit,
       entries: [...tree.entries],
       files: Object.fromEntries([...tree.files].map(([p, b]) => [p, b.toString('base64')])),
     };

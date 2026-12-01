@@ -1,0 +1,174 @@
+// `onboard {repo, name}` (plan-v0.3 §3.4 step 1): the estimate from the mirror, a fixed-template
+// brief, and every refusal creating nothing. FakeForge (real git) and a stub store.
+import {
+  ApiError,
+  BriefBodySchema,
+  briefSha256,
+  type EffectiveConfig,
+  type LogEntryInput,
+  type Repo,
+  StoreConflictError,
+  type StoreQueries,
+} from '@asf/api';
+import { ForgeError } from '@asf/seams';
+import { FakeClock, FakeForge, fakeRepo } from '@asf/seams/fakes';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import type { Caller } from '../context.js';
+import { handleOnboard, type OnboardActionDeps } from './action.js';
+import { appliedConfig, OWNER, recordingLog, workItem } from './testing/fixtures.js';
+
+type Created = Parameters<StoreQueries['createOnboardItem']>[0];
+
+const CALLER: Caller = { door: 'cli', owner: OWNER, actor: `owner:${OWNER.id}@cli` };
+
+describe('onboard action', () => {
+  let forge: FakeForge;
+  let control: Repo;
+  let shop: Repo;
+  let created: Created[];
+  let logRows: LogEntryInput[];
+  let openItems: ReturnType<typeof workItem>[];
+  let config: EffectiveConfig | null;
+  let paused: boolean;
+  let createError: Error | null;
+  let deps: OnboardActionDeps;
+
+  beforeEach(async () => {
+    forge = new FakeForge({ owner: OWNER });
+    control = fakeRepo('owner');
+    shop = { owner: 'owner', name: 'shop' };
+    await forge.addRepo(control, { '.factory/factory.yaml': 'x' });
+    await forge.addRepo(shop, { 'package.json': '{}', 'src/index.ts': 'export {}\n', 'README.md': '# shop\n' });
+    created = [];
+    logRows = [];
+    openItems = [];
+    config = appliedConfig(control);
+    paused = false;
+    createError = null;
+    deps = {
+      config: { owner: OWNER, controlRepo: control },
+      store: {
+        listWorkItems: async () => openItems,
+        appendLog: async (e) => {
+          logRows.push(e);
+          return logRows.length;
+        },
+        createOnboardItem: async (i) => {
+          if (createError) throw createError;
+          created.push(i);
+          return {
+            item: workItem({ key: 'ASF-9', state: 'triaged', app: i.app }),
+            brief: {
+              id: 'b',
+              workItemId: 'i',
+              version: 1,
+              status: 'draft',
+              body: i.brief,
+              sha256: i.sha256,
+              acceptedBy: null,
+              acceptedAt: null,
+              expiresAt: i.expiresAt,
+            },
+          };
+        },
+      },
+      forge,
+      factory: { current: () => config },
+      control: { paused: async () => paused },
+      clock: new FakeClock('2026-12-01T09:00:00Z'),
+      log: recordingLog(),
+    };
+  });
+  afterEach(() => forge.cleanup());
+
+  const onboard = (name = 'shop', repo = 'https://github.com/owner/shop') => handleOnboard(deps, { repo, name }, CALLER);
+
+  async function refusedWith(p: Promise<unknown>, code: string, rule: string | undefined): Promise<void> {
+    const err = await p.then(
+      () => null,
+      (e: unknown) => e,
+    );
+    expect(err).toBeInstanceOf(ApiError);
+    expect((err as ApiError).code).toBe(code);
+    expect((err as ApiError).rule).toBe(rule);
+    expect(created).toEqual([]);
+  }
+
+  it('stores the estimate as a fixed-template brief and waits in triaged', async () => {
+    await expect(onboard()).resolves.toEqual({ key: 'ASF-9', state: 'triaged' });
+    expect(created).toHaveLength(1);
+    const c = created[0] as Created;
+    expect(c.app).toBe('shop');
+    expect(c.repoUrl).toBe('https://github.com/owner/shop');
+    expect(c.requesterId).toBe(OWNER.id);
+    expect(c.brief.route).toBe('onboard');
+    expect(BriefBodySchema.parse(c.brief)).toEqual(c.brief);
+    expect(c.sha256).toBe(briefSha256(c.brief));
+    expect(c.brief.questions).toEqual([]);
+    // Counts from the mirror: three files, one commit. Limits: min(runner, ceilings).
+    expect(c.brief.intent).toContain('3 files and 1 commits');
+    expect(c.brief.intent).toContain('at most 40 turns and 45 minutes');
+    expect(c.brief.acceptance.join('\n')).toContain('A secret finding opens no pull request');
+    expect(c.expiresAt.toISOString()).toBe('2026-12-15T09:00:00.000Z');
+    expect(c.textExpiresAt.toISOString()).toBe('2026-12-31T09:00:00.000Z');
+    expect(logRows).toEqual([]);
+  });
+
+  it('builds the same brief for the same repo state (a fixed template)', async () => {
+    await onboard();
+    await onboard();
+    expect(created[0]?.sha256).toBe(created[1]?.sha256);
+  });
+
+  it('refuses a caller other than the owner', async () => {
+    const other: Caller = { door: 'cli', owner: { login: 'x', id: 7 }, actor: 'owner:7@cli' };
+    await refusedWith(handleOnboard(deps, { repo: 'https://github.com/owner/shop', name: 'shop' }, other), 'refused', 'not-owner');
+    expect(logRows.map((r) => r.event)).toEqual(['request.refused']);
+  });
+
+  it('refuses while paused and without an applied config', async () => {
+    paused = true;
+    await refusedWith(onboard(), 'refused', 'paused');
+    paused = false;
+    config = null;
+    await refusedWith(onboard(), 'refused', 'config-invalid');
+  });
+
+  it('refuses a name factory.yaml or the Policy already lists (app-exists)', async () => {
+    await refusedWith(onboard('core'), 'conflict', 'app-exists');
+    (config as EffectiveConfig).policy.apps.shop = { triggers: [] };
+    await refusedWith(onboard('shop'), 'conflict', 'app-exists');
+  });
+
+  it('refuses a repo that is already an app, or the control repo', async () => {
+    config = appliedConfig(control, { web: shop });
+    await refusedWith(onboard('shop2'), 'conflict', 'app-exists');
+    await refusedWith(onboard('ctl', `https://github.com/${control.owner}/${control.name}`), 'conflict', 'app-exists');
+  });
+
+  it('refuses a name an open item already uses, and a race the store catches', async () => {
+    openItems = [workItem({ state: 'triaged' })];
+    await refusedWith(onboard(), 'conflict', 'app-exists');
+    openItems = [];
+    createError = new StoreConflictError('unique', 'taken');
+    await expect(onboard()).rejects.toMatchObject({ code: 'conflict', rule: 'app-exists' });
+  });
+
+  it('refuses a repo the App is not installed on, or not the owner’s (repo-not-installed)', async () => {
+    await refusedWith(onboard('other', 'https://github.com/owner/nowhere'), 'refused', 'repo-not-installed');
+    forge.setInstallation(shop, { ownerId: 4242 });
+    await refusedWith(onboard(), 'refused', 'repo-not-installed');
+    expect(logRows.map((r) => r.event)).toEqual(['request.refused', 'request.refused']);
+  });
+
+  it('answers unavailable when the forge cannot be read, creating nothing', async () => {
+    deps.forge = {
+      installation: async () => {
+        throw new ForgeError('unavailable', 'down');
+      },
+      defaultBranch: forge.defaultBranch.bind(forge),
+      mirror: forge.mirror.bind(forge),
+    };
+    await refusedWith(onboard(), 'unavailable', undefined);
+  });
+});

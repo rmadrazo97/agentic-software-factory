@@ -26,6 +26,7 @@ import {
 import { OAuthProtectedResourceMetadataSchema } from '@modelcontextprotocol/sdk/shared/auth.js';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { z } from 'zod';
+import { OwnerSessions } from './authorize.js';
 import { callDoorTool, listDoorTools, readStepInput, signInToDoor } from './client.js';
 import { startMcpDoor } from './server.js';
 import { type FakeIdpLike, FakeUsers, StubInvoker, startFakeIdp } from './testing/fakes.js';
@@ -547,7 +548,6 @@ describe('invariant 27: one refusal per token fault, each calling nothing', () =
 describe('the 60-second user cache', () => {
   it('asks the forge once per token per 60 s, keyed by its SHA-256, and checks the owner ID on every call', async () => {
     const t = await signIn();
-    const key = createHash('sha256').update(t, 'utf8').digest('hex');
     await withDoor(async (d) => {
       const before = users.calls.length;
       for (let i = 0; i < 3; i += 1) {
@@ -566,7 +566,15 @@ describe('the 60-second user cache', () => {
         refusal: 'expired',
       });
     });
-    expect(key).toMatch(/^[0-9a-f]{64}$/);
+  });
+
+  it('keeps the token only as its SHA-256, never the token itself', async () => {
+    const t = await signIn();
+    const sessions = new OwnerSessions({ verifyUser: users.verifyUser, ownerId: OWNER.id }, clock);
+    expect(await sessions.verify(t)).toEqual({ ok: true, user: OWNER });
+    expect(sessions.size).toBe(1);
+    expect(sessions.hasKey(createHash('sha256').update(t, 'utf8').digest('hex'))).toBe(true);
+    expect(sessions.hasKey(t)).toBe(false);
   });
 
   it('a cached session of another user stays refused on every call', async () => {

@@ -46,7 +46,11 @@ describe('factory answer', () => {
     expect(call?.door).toBe('cli');
     expect(call?.body).toEqual({
       key: 'ASF-9',
-      answers: [{ n: 1, text: 'JSON and CSV' }, { n: 2, recommended: true }, { n: 3, recommended: true }],
+      answers: [
+        { n: 1, text: 'JSON and CSV' },
+        { n: 2, recommended: true },
+        { n: 3, recommended: true },
+      ],
     });
     expect(t.stdout()).toContain(`Answered 3 questions of ASF-9: run ${RUN_ID} is queued on its branch`);
     // The answers were given as arguments: no status read, no prompt.
@@ -59,7 +63,10 @@ describe('factory answer', () => {
     expect(await t.run('answer', 'ASF-9', '2', '-x is fine', '1', '--recommended')).toBe(0);
     expect(t.server.callsOf('answer')[0]?.body).toEqual({
       key: 'ASF-9',
-      answers: [{ n: 1, recommended: true }, { n: 2, text: '-x is fine' }],
+      answers: [
+        { n: 1, recommended: true },
+        { n: 2, text: '-x is fine' },
+      ],
     });
   });
 
@@ -92,7 +99,11 @@ describe('factory answer', () => {
     expect(t.prompts).toHaveLength(3);
     expect(t.server.callsOf('answer')[0]?.body).toEqual({
       key: 'ASF-9',
-      answers: [{ n: 1, text: 'CSV too' }, { n: 2, recommended: true }, { n: 3, text: 'yes, pretty' }],
+      answers: [
+        { n: 1, text: 'CSV too' },
+        { n: 2, recommended: true },
+        { n: 3, text: 'yes, pretty' },
+      ],
     });
   });
 
@@ -193,7 +204,15 @@ describe('needs-you, status and config (v0.3 fields)', () => {
   it('a question row shows the key, the count, the expiry and the command, never question text', async () => {
     t.server.on('needsYou', () => ({
       rows: [
-        { kind: 'question', id: `question:${RUN_ID}:3`, key: 'ASF-9', app: 'my-app', runId: RUN_ID, count: 3, expiresAt: T0 },
+        {
+          kind: 'question',
+          id: `question:${RUN_ID}:3`,
+          key: 'ASF-9',
+          app: 'my-app',
+          runId: RUN_ID,
+          count: 3,
+          expiresAt: T0,
+        },
         {
           kind: 'run-pr',
           id: `run-pr:${RUN_ID}:full-review`,
@@ -229,8 +248,12 @@ describe('needs-you, status and config (v0.3 fields)', () => {
     }));
     expect(await t.run('needs-you')).toBe(0);
     const out = t.stdout();
-    expect(out).toContain(`Questions to answer\n  ASF-9     my-app  question  3 parked until ${T0}  factory answer ASF-9`);
-    expect(out).toContain('[onboarding]  https://github.com/owner/shop/pull/4  control #7 https://github.com/owner/my-app/pull/7');
+    expect(out).toContain(
+      `Questions to answer\n  ASF-9     my-app  question  3 parked until ${T0}  factory answer ASF-9`,
+    );
+    expect(out).toContain(
+      '[onboarding]  https://github.com/owner/shop/pull/4  control #7 https://github.com/owner/my-app/pull/7',
+    );
     expect(out).toContain('[onboard, 2 criteria, 0 questions]  factory accept ASF-13');
   });
 
@@ -261,7 +284,12 @@ describe('needs-you, status and config (v0.3 fields)', () => {
         pack: { ref: 'v0.3.0', commit: 'c'.repeat(40), contentHash: `sha256:${'d'.repeat(64)}` },
         oauth: { issuer: 'https://github.com/login/oauth' },
         apps: [
-          { name: 'my-app', repo: { owner: 'owner', name: 'my-app' }, url: 'https://github.com/owner/my-app', triggers: ['request'] },
+          {
+            name: 'my-app',
+            repo: { owner: 'owner', name: 'my-app' },
+            url: 'https://github.com/owner/my-app',
+            triggers: ['request'],
+          },
           { name: 'shop', repo: { owner: 'owner', name: 'shop' }, url: 'https://github.com/owner/shop', triggers: [] },
         ],
       }),

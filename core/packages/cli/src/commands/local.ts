@@ -29,8 +29,9 @@ function printHits(deps: CliDeps, d: TakeoverHitsDetail): void {
 /**
  * `start <key> --agent claude`: the local launcher (WP-8), not a service action. The launcher
  * checks the item (accepted brief, no live run), the folder and the branch; the CLI gives it the
- * read-only API client, the API token (the session-token HMAC key), and the kit text and MCP URL
- * the service serves in the `config` action (`session`). v0.2: `--reviewed <commit>` (a full SHA,
+ * read-only API client and the kit text and MCP URL the service serves in the `config` action
+ * (`session`). v0.3 §3.6: no API token: the session token is retired and the session's MCP
+ * config holds no secret. v0.2: `--reviewed <commit>` (a full SHA,
  * checked by the parser) is passed through; the launcher checks it against the run branch.
  */
 export async function startCommand(
@@ -38,14 +39,13 @@ export async function startCommand(
   key: string,
   o: { agent: string; reviewed?: string },
 ): Promise<ExitCode> {
-  const { client, apiToken } = await connect(deps);
+  const { client } = await connect(deps);
   const { session } = await client.config({});
   const start = await deps.loadLauncher();
   const outcome = await start(
     { key, agent: o.agent, ...(o.reviewed ? { reviewed: o.reviewed } : {}) },
     {
       api: client,
-      apiToken,
       kitText: session.kitText,
       mcpUrl: session.mcpUrl,
       cwd: deps.cwd,

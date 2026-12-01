@@ -1,12 +1,10 @@
 // Builds the `EffectiveConfig` (api) from a tree that passed all five layers. Only enforced
 // leaves appear in it. A ceiling no policy sets adds no constraint, so the effective ceiling is
 // the setting it would bound.
-import type { EffectiveConfig, EffectivePolicy, LockedPack, Repo, Tier } from '@asf/api';
-import { combinePolicies } from './combine.js';
+import type { EffectiveConfig, EffectivePolicy, LockedPack, PolicySpec, Repo, Tier } from '@asf/api';
+import { policiesInForce, toCombined, treePolicy } from './combine.js';
 import type { Factory, Lane } from './generated/factory.js';
 import type { ModelMap } from './generated/models.js';
-import type { Policy } from './generated/policy.js';
-import { policiesInForce } from './guardrails.js';
 import { toEffectiveModelMap } from './model-map.js';
 import { laneKind, parseGitHubUrl, V01_POLICY, V01_REQUEST_LANE } from './subset-table.js';
 import type { Tree } from './tree.js';
@@ -30,6 +28,8 @@ export interface EffectivePacks {
   pack: LockedPack | null;
   /** The effective `packs.allow`. */
   allow: string[];
+  /** The listed core pack policies, looked up in the loaded pack (none before it loads). */
+  policies?: readonly PolicySpec[];
 }
 
 export function buildEffectiveConfig(
@@ -56,7 +56,7 @@ export function buildEffectiveConfig(
   if (inForce.length !== 1 || inForce[0]?.fileName !== V01_POLICY) {
     throw new EffectiveConfigError('validated tree lacks exactly the local policy');
   }
-  const combined = combinePolicies(inForce.map((p) => p.parsed.value as Policy));
+  const combined = toCombined(treePolicy(tree, packs.policies ?? []));
   const policy: EffectivePolicy = {
     name: V01_POLICY,
     apps: Object.fromEntries([...combined.apps].map(([app, triggers]) => [app, { triggers: triggers ?? ['request'] }])),

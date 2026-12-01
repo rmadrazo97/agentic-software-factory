@@ -163,7 +163,9 @@ export function buildProgram(deps: CliDeps, setResult: (code: ExitCode) => void)
 
   program
     .command('accept')
-    .description('Print the whole brief, type the key, accept (GitHub sign-in at most once per 8 hours)')
+    .description(
+      'Print the whole brief, type the key, accept (GitHub sign-in at most once per 8 hours). The only place a brief is accepted: it needs a terminal',
+    )
     .argument('<key>', 'the item key', parseKey)
     .action(
       run(async (key: string) => {
@@ -191,9 +193,7 @@ export function buildProgram(deps: CliDeps, setResult: (code: ExitCode) => void)
     .description('Propose onboarding another repo of yours as an app: an estimate to read and accept')
     .argument('<repo>', 'https://github.com/<owner>/<name>')
     .requiredOption('--name <app>', 'the new app’s name', parseAppName)
-    .action(
-      run(async (repo: string, o: { name: string }) => onboardCommand(deps, (await api()).client, repo, o)),
-    );
+    .action(run(async (repo: string, o: { name: string }) => onboardCommand(deps, (await api()).client, repo, o)));
 
   program
     .command('brief')
@@ -217,7 +217,7 @@ export function buildProgram(deps: CliDeps, setResult: (code: ExitCode) => void)
   program
     .command('needs-you')
     .description(
-      'Briefs to accept, run pull requests by tier, failed runs, session reviews, your own session rows and lane',
+      'Briefs to accept, questions to answer, run pull requests by tier, failed runs, session reviews, your own session rows and lane',
     )
     .option('--app <name>', 'only this app')
     .option('--json', 'print the answer as JSON')

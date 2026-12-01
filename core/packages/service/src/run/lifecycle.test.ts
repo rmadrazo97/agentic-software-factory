@@ -167,7 +167,7 @@ describe.skipIf(!hasDatabase)('M3: maxOpenPRs per lane (inv-08)', () => {
 });
 
 describe.skipIf(!hasDatabase)('M4 and m8: restart recovery', () => {
-  it('P5: a VM that does not answer: start succeeds, running runs fail `interrupted`, own claims are released', async () => {
+  it('P5: a VM that does not answer: start succeeds, own claims are released; running runs are left to the crash sweep (v0.3 §3.3)', async () => {
     w = await makeWorld('m4');
     const live = await queuedRun(w);
     await w.store.moveRun(live.run.id, {
@@ -183,7 +183,8 @@ describe.skipIf(!hasDatabase)('M4 and m8: restart recovery', () => {
       throw new Error('vm down');
     };
     await expect(w.run.module.start?.(w.ctx)).resolves.toBeUndefined();
-    expect(await w.store.getRun(live.run.id)).toMatchObject({ state: 'failed', reason: 'interrupted' });
+    // No start-up `interrupted` marking any more: `Recovery.sweep` requeues or fails it.
+    expect(await w.store.getRun(live.run.id)).toMatchObject({ state: 'running', reason: null });
     expect(await w.store.getRun(claimed.run.id)).toMatchObject({ state: 'queued', claimedBy: null });
     expect(w.log.lines.map((l) => l.event)).toContain('run.recover_list_failed');
   }, 60_000);

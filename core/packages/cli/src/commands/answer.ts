@@ -34,7 +34,8 @@ export function parseAnswers(tokens: readonly string[]): AnswerItem[] {
       out.push({ n, recommended: true });
       continue;
     }
-    if (value.trim() === '') throw new CliError(`the answer to question ${n} is empty: give a text or ${RECOMMENDED_FLAG}`);
+    if (value.trim() === '')
+      throw new CliError(`the answer to question ${n} is empty: give a text or ${RECOMMENDED_FLAG}`);
     if (value.length > STEP_LIMITS.answer) {
       throw new CliError(`the answer to question ${n} is longer than ${STEP_LIMITS.answer} characters`);
     }
@@ -70,7 +71,7 @@ export async function answerCommand(
   } else {
     const s = await itemStatus(client, key);
     const r = s.run;
-    if (!r || r.state !== 'waiting' || r.waitKind !== 'answer') {
+    if (r?.state !== 'waiting' || r.waitKind !== 'answer') {
       throw new CliError(`${key} is not waiting for answers (state ${s.item.state})`, EXIT.refused);
     }
     const questions = r.questions ?? [];

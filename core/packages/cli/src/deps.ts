@@ -1,7 +1,8 @@
 // Everything the commands touch outside their own logic, injected so each command runs against a
 // stub server, a temp home and fake prompts in tests. `bin.ts` builds the real set.
-import type { StartDeps, StartOptions, StartOutcome } from '@asf/launcher';
+
 import type { SpecApi } from '@asf/api';
+import type { StartDeps, StartOptions, StartOutcome } from '@asf/launcher';
 import type { validateFactory } from '@asf/spec';
 
 export interface Io {

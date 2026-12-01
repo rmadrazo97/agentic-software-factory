@@ -312,14 +312,16 @@ describe('factory start, up, logout', () => {
     t.server.on('config', () => configView());
   });
 
-  it('start hands the key, agent, read-only client, API token, kit text and MCP URL to the launcher', async () => {
+  it('start hands the key, agent, read-only client, kit text and MCP URL to the launcher, never the API token', async () => {
     expect(await t.run('start', 'ASF-2', '--agent', 'claude')).toBe(0);
     expect(t.server.callsOf('config').map((c) => c.body)).toEqual([{}]);
     expect(t.launches).toHaveLength(1);
     const [l] = t.launches;
     expect(l?.opts).toEqual({ key: 'ASF-2', agent: 'claude' });
+    // v0.3 §3.6: the session token is retired; the launcher gets no secret.
+    expect(l?.deps).not.toHaveProperty('apiToken');
+    expect(JSON.stringify(l?.deps)).not.toContain(API_TOKEN);
     expect(l?.deps).toMatchObject({
-      apiToken: API_TOKEN,
       kitText: SESSION_KIT_TEXT,
       mcpUrl: SESSION_MCP_URL,
       cwd: t.home,

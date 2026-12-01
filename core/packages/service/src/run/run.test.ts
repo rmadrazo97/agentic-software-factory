@@ -1,5 +1,5 @@
 // Runs (WP-12) on the seams fakes and the real store (plan §14): a timeout publishes then fails;
-// `kill` leaves no process; restart marks running runs `interrupted`; the daily cap and the
+// `kill` leaves no process; restart marks nothing (v0.3: the crash sweep's job); the daily cap and the
 // harness pin refuse a start; plus pause/resume, kill --all, preflight, the CI check, the lane
 // limit, step tokens, status and retry.
 import { readFile } from 'node:fs/promises';
@@ -230,7 +230,7 @@ describe.skipIf(!hasDatabase)('run worker', () => {
     expect(await w.store.getRun(run.id)).toMatchObject({ state: 'waiting' });
   });
 
-  it('restart: sandboxes from before are destroyed and running runs become `failed (interrupted)`; retry starts again', async () => {
+  it('plan-v0.3 §3.3: start-up destroys sandboxes from before and marks no run `interrupted` (the crash sweep decides)', async () => {
     w = await makeWorld('restart');
     const { item, run } = await queuedRun(w);
     await w.store.moveRun(run.id, {
@@ -250,18 +250,13 @@ describe.skipIf(!hasDatabase)('run worker', () => {
 
     await w.run.module.start?.(w.ctx);
 
-    expect(await w.store.getRun(run.id)).toMatchObject({ state: 'failed', reason: 'interrupted' });
-    expect((await w.store.getWorkItem(item.id))?.state).toBe('failed');
-    expect((await w.store.getStep(step.id))?.state).toBe('failed');
     expect(await w.sandbox.list()).toEqual([]);
-
-    const r = await w.http.call('retry', { key: item.key });
-    expect(r.state).toBe('queued');
-    const again = await w.store.getRun(r.runId);
-    expect(again).toMatchObject({ trigger: 'retry', branch: `factory/${item.key}-${r.runId}`, briefId: run.briefId });
-    expect(again?.wallMs).toBe(0);
-    await w.run.worker.tick();
-    expect(await w.store.getRun(r.runId)).toMatchObject({ state: 'waiting' });
+    expect(await w.store.getRun(run.id)).toMatchObject({ state: 'running', reason: null });
+    expect((await w.store.getWorkItem(item.id))?.state).toBe('running');
+    expect(await w.store.getStep(step.id)).toMatchObject({ state: 'running' });
+    expect((await events(w.store, item.id)).some((e) => e.reason === 'interrupted')).toBe(false);
+    // The run module never reports a run of an earlier process as its own.
+    expect(w.run.liveRunIds().has(run.id)).toBe(false);
   });
 
   it('inv-08: daily cap: the run over the cap stays queued, refused once in the log', async () => {

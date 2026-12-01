@@ -5,12 +5,10 @@
 // configuration applies with no pack, so every run fails start check `lock` until the lock pull
 // request is merged (no built-in fallback). A lock that disagrees is refused.
 import type { LockedPack, SpecProblem } from '@asf/api';
-import { BUILT_IN_POLICY, combine } from '../combine/table.js';
-import { policySpecOf } from '../combine.js';
+import type { PolicySpec } from '@asf/api';
+import { treePolicy } from '../combine.js';
 import { CORE_PACK_ALIAS } from '../core-pack.js';
 import type { Factory } from '../generated/factory.js';
-import type { Policy } from '../generated/policy.js';
-import { policiesInForce } from '../guardrails.js';
 import type { SpecNotice } from '../problems.js';
 import { notice, problem, quote } from '../problems.js';
 import type { Tree } from '../tree.js';
@@ -30,17 +28,19 @@ const FIX_LOCK = 'Run `factory install --update` and merge the lock change.';
 const FIX_ALLOW =
   'Point packs.core.git at an allowed source, or allow it with a packs.allow line in a local policy.';
 
-/** The effective `packs.allow` of a tree's local policies (local lines replace the default). */
-export function packsAllowOf(tree: Tree): string[] {
-  const local = policiesInForce(tree).map((p) => policySpecOf(p.parsed.value as Policy));
-  return combine({ builtIn: BUILT_IN_POLICY, local, packs: [] }).packs?.allow ?? [];
+/**
+ * The effective `packs.allow`: local lines replace the official default; listed pack policies
+ * (once the pack is loaded) can only narrow it.
+ */
+export function packsAllowOf(tree: Tree, packs: readonly PolicySpec[] = []): string[] {
+  return treePolicy(tree, packs).packs?.allow ?? [];
 }
 
-export function resolvePacks(tree: Tree): PackResolution {
+export function resolvePacks(tree: Tree, packPolicies: readonly PolicySpec[] = []): PackResolution {
   const out: PackResolution = { problems: [], notices: [], pack: null, allow: [] };
   const f = tree.factory;
   if (tree.mode !== 'factory' || !f) return out;
-  out.allow = packsAllowOf(tree);
+  out.allow = packsAllowOf(tree, packPolicies);
   const declared = (f.parsed.value as Factory).spec.packs?.[CORE_PACK_ALIAS];
   const corePath = ['spec', 'packs', CORE_PACK_ALIAS];
 

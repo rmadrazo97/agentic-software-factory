@@ -218,6 +218,7 @@ export class StubPublisher implements Publisher {
   overlayFrom: string | null = null;
   next: PublishResult['kind'] | { refused: Extract<PublishResult, { kind: 'refused' }>['check'] } = 'published';
   private pr = 0;
+  private heads = 0;
 
   constructor(private readonly store: () => Store) {}
 
@@ -248,10 +249,15 @@ export class StubPublisher implements Publisher {
     this.published.push({ runId, stepId, entries, extras });
     if (this.next === 'unchanged') return { kind: 'unchanged' };
     if (typeof this.next === 'object') return { kind: 'refused', check: this.next.refused, paths: [] };
-    this.pr += 1;
-    const head = 'd'.repeat(40);
-    const run = await this.store().updateRun(runId, { prNumber: this.pr, headSha: head });
-    return { kind: 'published', commit: head, changedPaths: [], prNumber: this.pr, branch: run.branch };
+    // As WP-13: one pull request per run (updated by later publishes), a new head each time,
+    // and the step's `commit_sha`.
+    const before = await this.store().getRun(runId);
+    const prNumber = before?.prNumber ?? (this.pr += 1);
+    this.heads += 1;
+    const head = this.heads === 1 ? 'd'.repeat(40) : this.heads.toString(16).padStart(40, 'd');
+    const run = await this.store().updateRun(runId, { prNumber, headSha: head });
+    await this.store().setStepCommit(stepId, head);
+    return { kind: 'published', commit: head, changedPaths: [], prNumber, branch: run.branch };
   }
 }
 

@@ -156,7 +156,12 @@ async function gitOk(git: GitRunner, cwd: string, args: readonly string[]): Prom
 }
 
 function firstErrorLine(stderr: string): string {
-  return line(stderr.split('\n').find((l) => l.trim() !== '')?.trim() ?? 'git failed').slice(0, 200);
+  return line(
+    stderr
+      .split('\n')
+      .find((l) => l.trim() !== '')
+      ?.trim() ?? 'git failed',
+  ).slice(0, 200);
 }
 
 /** Parses `git ls-tree -r -z --full-tree`: `<mode> <type> <sha>\t<path>\0`. Every entry is kept. */
@@ -202,7 +207,9 @@ async function fetchPack(deps: CliDeps, pack: DeclaredPack): Promise<Fetched> {
       ]);
     }
     const name = tag ? `refs/tags/${pack.ref}^{commit}` : `${pack.ref}^{commit}`;
-    const commit = (await gitOk(deps.git, dir, ['--git-dir', dir, 'rev-parse', '--verify', '--end-of-options', name]))?.trim();
+    const commit = (
+      await gitOk(deps.git, dir, ['--git-dir', dir, 'rev-parse', '--verify', '--end-of-options', name])
+    )?.trim();
     if (!commit || !FULL_SHA.test(commit)) throw new CliError(`${pack.ref} does not name a commit in ${pack.git}`);
     const tree = await gitOk(deps.git, dir, ['--git-dir', dir, 'ls-tree', '-r', '-z', '--full-tree', commit]);
     if (tree === null) throw new CliError(`cannot read the tree of ${commit}`);
@@ -349,7 +356,9 @@ async function update(deps: CliDeps, s: SpecLock, root: string, pack: DeclaredPa
 export async function installCommand(deps: CliDeps, path: string | undefined, o: InstallOptions): Promise<ExitCode> {
   if (o.frozen === o.update) {
     throw new CliError(
-      o.frozen ? 'install takes --frozen or --update, not both' : 'install needs --frozen (check) or --update (rewrite)',
+      o.frozen
+        ? 'install takes --frozen or --update, not both'
+        : 'install needs --frozen (check) or --update (rewrite)',
     );
   }
   let root = resolve(deps.cwd, path ?? '.');

@@ -93,7 +93,8 @@
       "id": "V3-5",
       "name": "MCP door with OAuth",
       "wave": "B",
-      "status": "in-progress"
+      "status": "done",
+      "tests": 67
     },
     {
       "id": "V3-6",

@@ -10,7 +10,10 @@ import { renderAcceptedBrief } from '../render.js';
  * `.git` (as a clone URL is often copied) is dropped; anything else must already be that form.
  */
 export function onboardUrl(raw: string): string {
-  const u = raw.trim().replace(/\/+$/, '').replace(/\.git$/, '');
+  const u = raw
+    .trim()
+    .replace(/\/+$/, '')
+    .replace(/\.git$/, '');
   if (!OnboardRepoUrlSchema.safeParse(u).success || !repoOfOnboardUrl(u)) {
     throw new CliError('the repo must be https://github.com/<owner>/<name>');
   }
