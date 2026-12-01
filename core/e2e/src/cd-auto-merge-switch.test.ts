@@ -2,11 +2,13 @@
 // - Off (the v0.5 `docs/**` block, no `mode`): a green docs change reports "would auto-merge: yes"
 //   and nothing merges for 10 ticks, under branch rules that would let the App merge, with the
 //   merge guard on (inv-43 as before): report-only exactly as before.
-// - On (`mode: low-risk`, the owner's merged policy line): the same change waits while the
-//   branch's rules want the owner's review (`merge.auto` refused `reviews-required`); once the
-//   rules need none, the service merges it with no person's click (`merge.auto` merged, the merge
-//   row the service's). A change outside `docs/**` beside it (approve-merge, `path-outside`) stays
-//   report-only: open, no `merge.auto` row.
+// - On (`mode: low-risk`, the owner's merged policy line) on a repo marked
+//   `apps.my-app.reviews: optional` (decision 75): the same change waits while the branch's rules
+//   want the owner's review (`merge.auto` refused `reviews-required`); once the client relaxes
+//   them (status checks, force-push and deletion blocks kept), the service merges it with no
+//   person's click (`merge.auto` merged, the merge row the service's). A change outside `docs/**`
+//   beside it (approve-merge, `path-outside`) stays report-only: open, no `merge.auto` row.
+//   An unmarked repo under the same switch: scenario (ce).
 import { CODE_HEALTH_STATUS, DIFF_COVERAGE_STATUS } from '@asf/api';
 import type { BranchRules } from '@asf/seams';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
@@ -16,13 +18,18 @@ import { BOTH_ROUTES, type FactoryOptions } from './support/repo.js';
 import { World } from './support/world.js';
 
 const DOCS: NonNullable<FactoryOptions['autoMerge']> = { paths: ['docs/**'], maxLines: 50, require: ['ci'] };
-/** Rules under which GitHub lets the App merge with no review (the App still cannot bypass them). */
+/**
+ * Rules under which GitHub lets the App merge with no review (the App still cannot bypass them), as
+ * a review-optional repo keeps them (decision 75): required checks, force-push and deletion blocked.
+ */
 const NO_REVIEW: BranchRules = {
   requiresPR: true,
   approvals: 0,
   codeOwnerReview: false,
   appCanBypass: false,
-  requiredChecks: [],
+  requiredChecks: ['ci'],
+  blocksForcePush: true,
+  blocksDeletion: true,
 };
 
 describe.skipIf(!hasDatabase).each(BOTH_ROUTES)('(cd) the auto-merge switch, route %s', (route) => {
@@ -67,6 +74,7 @@ describe.skipIf(!hasDatabase).each(BOTH_ROUTES)('(cd) the auto-merge switch, rou
     w = await World.create(`cd_on_${route.replace(/\W/g, '_')}`, {
       route,
       autoMerge: { ...DOCS, mode: 'low-risk' },
+      reviews: 'optional',
       maxOpenPRs: 3,
     });
     const docs = await reviewed('docs/usage.md', 'Document the --json flag');

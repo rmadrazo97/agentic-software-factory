@@ -1,114 +1,161 @@
 # v0.8 amendment: agentic defence
 
-> **Status: v0, 2026-12-01, for [decision 74](../decisions/README.md).** It amends the [v0.8 plan](plan-v0.8.md) and moves parts of two modules out of the [v1.x plan](plan-v1.x.md). It rewrites neither. Design: [security, Agentic defence](../security/README.md#agentic-defence). Other sources: decisions 50, 59, 62, 68 and 70 to 73; `core/.build/notes/V1x-contracts-design.md`, `V1x-0.md` and `V1x-23.md`. Its own choices are marked *(ours)*.
+> **Status: v1, 2026-12-01, for [decision 74](../decisions/README.md).** Fixes [review A](reviews/review-security-v08-A.md) and [review B](reviews/review-security-v08-B.md) (§10). It amends the [v0.8 plan](plan-v0.8.md) and moves parts of two [v1.x](plan-v1.x.md) modules. Design: [security, Agentic defence](../security/README.md#agentic-defence). Own choices: *(ours)*.
 >
-> **It supersedes** these items in v0.8 §2's "Out" column: `alert`, the security pack, the script monitor and the private-raise page. It also supersedes v0.8's call 3, and TRG's alert half and SEC in v1.x.
+> **It supersedes** v0.8 §2's "Out" items `alert`, the security pack, the script monitor and the private-raise page; v0.8's call 3; and TRG's alert half and SEC in v1.x.
 >
-> **Numbering.** v0.8 ends at inv-84, scenario (cb) and migrations `20261207…`; v1.x uses module prefixes. So this plan uses inv-85 to inv-92, scenarios (cc) to (ci) and migrations `20261208…`. The moved TRG and SEC migrations are renamed `20261208…`, so v1.x's `ask`, `cht` and `map` files still sort after them.
->
-> **Thin rule.** Reuse what v1.x built; new code only for the fast lane, the watch, token auth and `link`. Tests use fakes; real tools wait for the spikes and wave D.
+> **Numbering.** inv-85 to inv-92; scenarios (ce) to (ch) and (cj) to (cl), since `core/e2e/src` holds (cc) and (cd) and "(ci)" is a run state in [plan.md](plan.md); migrations `20261208000000000` to `…002`, after HEAD's `20261207000000003`.
 
 ## 1. Goal and "you can now"
 
-**Goal.** A known-vulnerable dependency becomes a fix pull request, ready for review, within a day of the advisory, with nobody noticing it first. A production alert reaches a person with a verdict, and no agent reads raw logs.
+**Goal.** A `critical` or `high` advisory on a dependency becomes a fix pull request, ready for a person, within a day of the watch first seeing it. A production alert from one app reaches a person with a verdict, and no agent reads raw logs.
 
 ```
-factory-admin depwatch --app shop   # the daily job, now: items opened, occurrences, not watched
-factory digest                      # security line: advisories, hours to PR; alerts, benign, raised, capped
+factory-admin depwatch --app shop   # the daily job, now
+factory digest                      # security and alert lines
 ```
 
 ## 2. Scope
 
-| In | Out (stays v1.x or held) |
+**In:** the fast lane, the watch, TRG's hooks and `alert` trigger, SEC, and log watch. **Out** (v1.x or held): preemption, a reserved worker, images and OS packages, `schedule` lanes, the clock, CUR, CMP, running `security:scanner`, a relay, reading logs, cross-app correlation, a second tool example.
+
+## 3. Build order
+
+1. **Close v0.8:** V8-14 merged, scenarios green, tag `v0.8`. Port `core/e2e/src/x1-default-install.test.ts` and its snapshot from `v1x-wave1`; record the baseline at the tag.
+2. **Spikes** DW-1, FL-1, LW-1 (§8).
+3. **Port** (one agent, owner-merged): only the files below, read with `git show v1x-wave23:<path>`. Do **not** merge `v1x-wave23`: it carries the contracts of ACC, ASK, CHT, CUR, MAP and PRS, which stay v1.x.
+4. **VS-0** (one agent, owner-merged): §4, with stubs and barrels.
+5. **Wave B:** VS-1 to VS-5 in parallel, on non-overlapping paths (§5).
+6. **Wave C:** VS-6; v0.8's wave D then covers this amendment.
+7. **Rebase** `v1x-wave1`, `v1x-wave23`, `v1x-chat` in turn: drop the moved hunks and their `trg`/`sec` migrations (else tables are created twice), restore `schedules` in CUR's migration, fix `LATER_MIGRATIONS`, re-record X-1.
+
+| Port from `v1x-wave23` (under `core/` unless `packs/`) | Change |
 |---|---|
-| Fast lane; the watch | Preemption; a reserved worker; container images and OS packages |
-| TRG: inbound hooks and the `alert` trigger; the clock tick for the watch | `schedule` lanes, `DeployConfig.schedules`, CUR, CMP scans |
-| SEC: `packs/security`, the script monitor, `alert.raise`, the digest line | Running `security:scanner` (it needs a `schedule` lane) |
-| Log watch: field set, token auth, `link`, `log-triage`, the setup guide | A relay; reading logs; correlation across apps |
+| `packages/webhooks/**` | Whole; VS-1 lifts the `app`/`lane` refusal in `config.ts` |
+| `packages/script-monitor/**`, `packs/security/**` | Whole |
+| `packages/spec/src/pack/addon.ts` and its test | `security` pack only |
+| `packages/api/src/triggers.ts` | Without `CronSchema`, `DeploySchedules*`, `SCHEDULE*` |
+| `packages/api/src/script-monitor.ts` | Whole |
+| Hunks of `api/src/{steps,harness,raise,launch,deploy,events,export,store,pack}.ts` | `scan` rows and `RAISE_STEP_KINDS`; `AlertRaiseInputSchema`; `alert.raise`; `hooks` and `hook-secret`; `alert.received`; `TriggerStore` and `PagedKeys` interfaces; `loadAddOnPack` types |
+| `packages/store/migrations/20261210000000000_trg.sql` | As `20261208000000000_trg.sql`, without `schedules` and `runs_form`'s `schedule` arm |
+| `packages/store/migrations/20261220000000001_sec.sql` | As `20261208000000001_sec.sql`, unchanged |
 
-## 3. What moves from v1.x
+**Write new** (no source on any branch): `store/src/triggers.ts` (Postgres `TriggerStore`), `store/src/pages.ts` (Postgres `PagedKeys`), `service/src/triggers/{hooks,alert,verify}.ts`, `packs/core/kit/scan.md` (the executor refuses `scan` without it), `packages/advisory-osv/**`, `forge-github/src/dependencies.ts`, `service/src/watch/**`, `service/src/egress/pm-config.ts`, `packs/kit/log-watch/**`, and the `log-triage` agent, skill and goldens. No `clock.ts`: the watch is a daily timer in `loop.ts`.
 
-| Piece | From | Change in v0.8 |
-|---|---|---|
-| `packages/webhooks/**`, `service/src/triggers/{alert,hooks,verify}.ts` | `v1x-wave1` (TRG) | Adds `auth: token` and the `link` kind |
-| `triggers/clock.ts` | TRG | Ticks only the watch; it fires no lane |
-| `api/src/triggers.ts`, `TriggerStore`, `scan` step (alert variant), `alert.received`, `AlertWeekCounts` | `V1x-0` §2 | Unchanged |
-| `packs/security/**`, `packages/script-monitor/**`, `spec/src/pack/addon.ts` (`security` only), `api/src/script-monitor.ts`, `PagedKeys` | `v1x-wave23` (SEC, D5) | Adds the `log-triage` agent, skill and goldens |
-| Migrations `trg`, `sec` | `20261210…0`, `20261220…1` | Renamed `20261208…0`, `…1`; content unchanged |
-
-## 4. Contract deltas (wave A2, one agent, owner-merged)
+## 4. Contract deltas (VS-0)
 
 **`packages/api`**
-- `states.ts`: `START_CLASSES` gains `security`; `AutoMergeBlocker` gains `cooldown-exception`; `ECOSYSTEMS` (closed list); `ADVISORY_SEVERITIES = ['critical','high','medium','low','unknown']`.
-- `steps.ts`: the `security-update` wake-up gains `{ecosystem, package, version, advisory, aliases ≤ 10, fixed ≤ 10, source: 'forge'|'osv'}`; `alertNumber` becomes optional. Package and version follow `^[A-Za-z0-9@][A-Za-z0-9@/._~+:-]{0,213}$` *(ours)*.
-- `triggers.ts`: `ALERT_FIELD_KINDS` gains `link`; `HookSourceConfig` gains `auth?: 'hmac'|'token'` and `linkHosts?`; `LOG_WATCH_ALERT_FIELDS`; `logRaiseKey(app, rule)`.
-- `launch.ts`: `PAGE_KINDS` gains `security.fix` (the sixth).
-- `deploy.ts`: `depWatch? {hourUtc: 0–23, osv: boolean}`, default `{4, true}` *(ours)*.
-- `events.ts`: `depwatch.ran {apps, packages, opened, occurrences, notWatched, failed}` and `cooldown.excepted {versions}`, both text-free; `EXPORT_MAP` is null for both.
-- `actions.ts`: `DigestView.security {advisories, medianHoursToPr | null, notWatched}`.
+- `tracker.ts`: the existing `ADVISORY_SEVERITIES` gains `unknown`; no second export.
+- `sre.ts`: `ADVISORY_ECOSYSTEMS` stays the one closed list; `ECOSYSTEM_NAMES` maps each to its OSV and purl names (`pip`↔`PyPI`↔`pypi`). `SreWakeupSchema`'s `security-update` gains `{package, version, advisory, aliases ≤ 10, fixed: version | null, malicious, source: 'forge'|'osv'}`; `alertNumber` becomes nullable. `fixed` is the lowest fixed version above the current one that a reviewed source names (a reviewed GHSA or the forge alert). Package and version match `^[A-Za-z0-9@][A-Za-z0-9@/._~+:-]{0,213}$` *(ours)*. `depKey()` = `security-update:<ecosystem>:<sha256 hex of package@version>`, which the current `SreDedupKeySchema` accepts.
+- `states.ts`: `START_CLASSES` gains `security`. `startClassOf` returns it for `alert` runs, `sre` runs of `critical`, `high` and `MAL-` items, and runs of accepted private items. It no longer returns `alert`, which stays for old rows and claims as `security`. `AutoMergeBlocker` gains `cooldown-exception`. `REFUSED_APP_TRIGGERS` drops `alert`.
+- `triggers.ts`: `HookSourceConfig` gains `auth: 'hmac'|'token'` (token on alert sources only) and `caps {perRuleHour: 2, perHour: 6, perDay: 24}` *(ours)*. `LOG_WATCH_ALERT_FIELDS`: `app`, `rule`, `severity`, `count`, `window`, `alert_id`, all existing kinds; no `link`. `LogRulesSchema`: at most 10 rules, each `id`, `owner`, `dashboard` (https) and runbook text. `logRaiseKey(app, rule)`.
+- `launch.ts`: `PAGE_KINDS` gains `alert.raise` and `security.fix`; to `ours`, either is `{kind, count}` only.
+- `deploy.ts`: `depWatch? {hourUtc: 0–23, osv: boolean, privatePrefixes: string[]}`, default `{4, true, []}` *(ours)*.
+- `events.ts`: `depwatch.ran` (the digest's counts) and `cooldown.excepted {runs}`; text-free, `EXPORT_MAP` null.
+- `actions.ts`: `DigestView.security {advisories, medianHoursToPr | null, notWatched, notChecked, waiting}`, `alerts?: AlertWeekCounts`. Hours run from first seen to pull request ready.
+- `store.ts`: `NewRun.startClass` becomes required; `DepWatchStore`.
 
 **`packages/seams`**
 ```ts
-interface DepRow { ecosystem: Ecosystem; name: string; version: string }
-// Forge gains: dependencies(r, ref): Promise<DepRow[]>        (dependency-graph SBOM)
-//              lockfiles(r, ref): Promise<{ path: string; ecosystem: Ecosystem }[]>  (fixed name table)
+interface DepRow { ecosystem: AdvisoryEcosystem; name: string; version: string; publicRegistry: boolean }
+// Forge gains: dependencies(r): Promise<DepRow[]>   (dependency-graph SBOM: default branch, no ref)
+//              lockfiles(r, ref): Promise<{ path: string; ecosystem: AdvisoryEcosystem }[]>  (fixed name table)
 interface AdvisoryHit { row: DepRow; id: string; aliases: string[]; severity: AdvisorySeverity;
-  fixed: string[]; malicious: boolean }                         // never a summary or reference
+  fixed: { version: string; reviewed: boolean }[]; malicious: boolean; published: Date } // no summary or reference
 interface AdvisorySource { query(rows: DepRow[]): Promise<AdvisoryHit[]> }   // throws 'unavailable'
 ```
-`contract/advisory.ts` runs on `FakeAdvisorySource`; `FakeForge` gains `dependencies` and `lockfiles`.
+Stubs throwing `unavailable` in `forge-github/src/forge.ts` and `testing/emulator.ts`; `FakeForge`, `FakeAdvisorySource`, `contract/advisory.ts`.
 
-**`packages/spec`**: `subset-table.ts` moves `alert` in `apps.*.triggers` from refused to enforced. `schedule` stays refused.
+**`packages/spec`**: `subset-table.ts` enforces `alert` in `apps.*.triggers` and adds `hooks` and `depWatch`; `schedule` stays refused. `dataBoundaries` names `api.osv.dev`.
 
-**Migration `20261208000000002_defence.sql`**: the `runs.start_class` CHECK gains `security`; `work_items` gains `dep_key text NULL`, with a unique index over open items; new table `depwatch_runs (app, ran_at, packages, failed, not_watched text[])`.
+**Migration `20261208000000002_defence.sql`**
+- `runs`: drop and re-add `runs_start_class_check` with `security`; classes are written at insert, so `runs_meter_one_way` is unchanged. Drop and re-add `runs_auto_merge_blockers` with v0.8's 18 values plus `cooldown-exception`. Add `cooldown_version text NULL`.
+- `work_items`: drop and re-add `work_items_person_plain` so a `security-update` event item may have `occurrences > 1`, a close reason and time, and `private` (`MAL-`). Add `dep_key` (security items only, one-way, unique per app over open items), `dep_first_seen_at`, `dep_published_at`.
+- New `depwatch_runs (app, ran_at, packages, failed, not_watched text[], not_checked)`.
+
+**VS-0 alone owns the shared files:** `api/**`, `seams/**`, `store/src/{queries,index}.ts`, the three migrations and `LATER_MIGRATIONS` (4 to 7), `subset-table.ts`, `service/src/context.ts`, `budget/start-class.ts`, the `Forge` stubs, and the root files (`.dependency-cruiser.cjs`, `tsconfig.json`, `pnpm-workspace.yaml`, `Dockerfile`, the licence gate, `OWNERS`).
 
 ## 5. Work packages
 
 | ID | Owns | Builds | Acceptance |
 |---|---|---|---|
-| **VS-0** Contracts | `api/**`, `seams/**`, `subset-table.ts`, the three migrations | §4; the TRG and SEC contract parts taken from the v1.x branches | `tsc`; the v1.x migration tests still pass; X-1 snapshots re-recorded once, in this pull request |
-| **VS-1** Triggers | `packages/webhooks/**`, `service/src/triggers/**` | §3; token auth; `link`; `app` must equal the source's app | E-TRG-b; inv-90, inv-92 |
-| **VS-2** Pack | `packs/security/**`, `packages/script-monitor/**`, `spec/src/pack/addon.ts` | §3; `log-triage` | E-SEC-a; goldens for benign, unclear, suspected, an injected `rules.yaml`, and a rule missing from the file; inv-91 |
-| **VS-3** Fast lane | `store/src/runs.ts`, `service/src/egress/pm-config.ts` (new), `service/src/gates/**` | Claim order; the per-ecosystem release-age config [S-351] and its exception; the blocker | inv-85, inv-86; a package-manager × exception table |
-| **VS-4** Watch | `packages/advisory-osv/**` (new), `forge-github/src/{dependencies,lockfiles}.ts`, `service/src/watch/**` (new), `service/src/events/fields.ts` | The daily job, dedupe, aliases, `MAL-` | inv-87, inv-88, on recorded SBOM and OSV fixtures with hostile names and summaries |
-| **VS-5** Kit | `packs/kit/log-watch/**` | `SETUP.md`, `rules.example.yaml`, three tool examples | `rules.yaml` lint |
-| **VS-6** Wiring | `wiring.ts`, `ops/pages.ts`, `observe/digest*.ts`, `admin.ts` (`depwatch`), the doors' digest fields, `e2e/**` | Everything switched on; §6 | Every scenario from v0.1 to (ci) is green |
+| **VS-0** | §4's shared files | §4 | `tsc`; v0.8's migration tests and X-1 pass unchanged |
+| **VS-1** Triggers | `webhooks/**`, `store/src/triggers.ts`, `service/src/triggers/**`, `spec/src/effective.ts`, `onboard/levels.ts` (`triggerAllowed`) | `POST /v1/hooks/<source>` only, 8 KiB cap *(ours)*, token checked before parsing; `rule` must be in `rules.yaml` at the protected commit; the caps; ledger keyed by `alert_id`, kept 7 days *(ours)*; one `tamper.signal` per source and hour; the alert insert with class `security` | E-TRG-b; inv-90, inv-92 |
+| **VS-2** Pack | `packs/security/**`, `script-monitor/**`, `spec/src/pack/addon.ts`, `spec/src/resolve/lock.ts`, `store/src/pages.ts`, `packs/core/kit/scan.md` | `log-triage` | E-SEC-a; goldens: benign, unclear, suspected, injected `rules.yaml`; inv-91 |
+| **VS-3** Fast lane | `store/src/{runs,briefs}.ts`, the run insert in `store/src/launch.ts`, `service/src/run/key-route.ts`, `service/src/egress/pm-config.ts`, `service/src/gates/**` | Class written at every insert (`insertRun`, `acceptBrief`, `acceptEventBrief`, launch); claim order; user-level package-manager files via `putFiles`; the exception; a post-install check that the lockfile resolves the named version; the blocker | inv-85, inv-86; a package-manager × exception table |
+| **VS-4** Watch | `advisory-osv/**`, `forge-github/src/dependencies.ts`, `service/src/watch/**`, `service/src/events/{poll,fields}.ts`, `release/src/sre.ts`, `tracker-github/src/mapping.ts` | The daily job; dedupe and aliases (a forge alert joins the latest SBOM row, else keys by GHSA); `MAL-`; the per-app run cap | inv-87, inv-88, on recorded SBOM and OSV fixtures with hostile names, paths and summaries |
+| **VS-5** Kit | `packs/kit/log-watch/**`, `packs/kit/compliance/sheet.md` | `SETUP.md` with token rotation, `rules.example.yaml`, one tool example; OSV in the sheet | `rules.yaml` lint |
+| **VS-6** Wiring | `wiring.ts`, `loop.ts`, `apply.ts`, `launch-context.ts`, `run/executor.ts`, `credentials/**`, `ops/pages.ts`, `observe/digest*.ts`, `admin.ts`, the doors' digest fields, `e2e/**` | Watch timer; hooks route; no credential and model-only egress for `alert` runs; the `security.fix` publish hook; unfurling off; §6 | Every scenario, v0.1 to (cl); inv-89 |
 
-**Waves.** A2 (VS-0, owner-merged), B2 (VS-1 to VS-5 in parallel), C2 (VS-6). A2 starts after V8-14 merges (both own `wiring.ts`); v0.8's wave D then covers this amendment.
+**Package names**, never copied in v0.8, now travel shape-checked and quoted as data.
 
 ## 6. End-to-end scenarios
 
-- **(cc)** The watch opens one item from fixed fields. The next day, the same finding and a GHSA alias from the forge poll each add an occurrence. A hostile package summary appears nowhere. An uncovered lockfile is listed. With OSV down the digest shows "not checked" and no item closes.
-- **(cd)** A security run is claimed before an older `person-accepted` run. The sandbox config excepts exactly the named version, and a second package inside the cooldown fails to install. The pull request reports `would auto-merge: no (cooldown-exception)`. One `security.fix` page goes out, and the digest shows the hours to PR.
-- **(ce)** A `MAL-` record opens a `critical` item with no exception, and one page goes out.
-- **(cf)** A token-auth, Datadog-shaped alert starts one run with no credential and no `link` in its input. The verdict is benign: one digest count and no raise.
-- **(cg)** A suspected attack gives one private raise and one `alert.raise` page with the link. A second alert on the same rule adds an occurrence and sends no page. Once accepted, the item is claimed first.
-- **(ch)** None of these starts a run: a wrong token, a wrong `app`, a prose field, a link on an unlisted host, or a replayed `alert_id`. Fifty valid alerts in an hour start `perHour` runs; the rest are counted as "capped", with one notice.
-- **(ci)** With no hooks and no pack, the served catalogue equals v0.8's plus the fast lane and the watch. An app without `security-update` is never queried.
+- **(ce)** The watch opens one `critical` item from fixed fields. Next day, the same finding and a GHSA alias from the forge poll each add an occurrence. Hostile summaries appear nowhere; names only quoted. An uncovered lockfile and a rejected row show "not watched"; a `privatePrefixes` package is never sent. With OSV down the digest shows "not checked" and no item closes.
+- **(cf)** A `critical` run is claimed before an older `person-accepted` run; a `medium` one is not, and the app's fourth watch run that day waits. The sandbox files except exactly the reviewed version (asserted as config; one real test runs behind FL-1); a lockfile resolving another version fails the check. The pull request shows the version's publish time and `would auto-merge: no (cooldown-exception)`. The client gets one `security.fix` page, we get a count, and the digest shows hours from first seen.
+- **(cg)** A `MAL-` record opens a private `critical` item with no exception and one page: "possible compromise: rotate CI secrets". The app's next run gets no test credentials and has the version denied in its config.
+- **(ch)** A token-auth alert in the pilot tool's body starts one run with no credential and model-only egress. Benign: one digest count, no raise.
+- **(cj)** A suspected attack gives one private raise and one `alert.raise` page to the client, linking the rule's `dashboard`. A second alert on the rule adds an occurrence and no page. Once accepted, the item is claimed first.
+- **(ck)** No run starts for a wrong token (one `tamper.signal` that hour), a wrong `app`, an unknown or prose field, a rule missing from `rules.yaml`, a replayed `alert_id`, an oversized body or a `GET`. Past 2 per rule-hour, 6 per hour or 24 per day, alerts are counted "capped", with one notice per hour.
+- **(cl)** With no hooks, pack pin or `security-update`, X-1 holds: v0.8's catalogue plus the fast lane and the watch, and no app is queried.
 
 ## 7. Exit check additions (after v0.8 §10)
 
 8. Every scenario and invariant above is green.
-9. **Ring 0, 7 days:** the watch runs daily on every ring-0 repo. Each "not watched" lockfile is explained. A fixture repo pinned to a known-vulnerable version goes from item to `sre` pull request to human merge, and the advisory-to-PR hours are recorded.
-10. **Dry-run install:** log watch runs end to end on one app with one of the three tools. A benign test alert gives one digest count; a forced suspected alert gives a private raise and a page to both destinations. One forged source and one flooded source are drilled. E-SEC-a runs on a fixture storefront.
-11. The owner checks that the setup guide, filled in for one real app, fits on one page.
+9. **Ring 0, 7 days:** the watch runs daily on every ring-0 repo; each "not watched" lockfile is explained. A fixture repo pinned to a known-vulnerable version goes from item to `sre` pull request to human merge, timed from first seen. The exception is proven on a fixture registry with a fresh fixed release.
+10. **Dry-run install:** log watch end to end on one app with the pilot's tool. A benign test alert gives one digest count; a forced suspected alert gives a private raise, a client page and a content-free count to us. One forged and one flooded source are drilled. E-SEC-a runs on a fixture storefront.
+11. The owner checks that one real app's setup guide fits on one page.
 
-## 8. Spikes (the owner, before VS-0)
+## 8. Spikes (the owner, before the port)
 
 | # | Question | If "no" |
 |---|---|---|
-| DW-1 | Does the dependency-graph SBOM cover ring 0's lockfiles, private repos and transitive versions included? | OSV-Scanner, pinned, in a sandbox with no model and egress to `api.osv.dev` only; its JSON is parsed as data |
-| FL-1 | Do ring 0's package managers (pnpm, npm, uv) honour a per-package release-age exclusion? | That ecosystem gets no exception: the fix waits 7 days, or a person installs it |
-| LW-1 | Can Datadog, Grafana and CloudWatch each send the Bearer header, the field body and a unique `alert_id`? | That tool needs a relay (call 1) |
+| DW-1 | Does the dependency-graph SBOM cover ring 0's lockfiles, private repos and transitive versions, and mark public-registry rows? | OSV-Scanner, pinned, in a sandbox with no model and egress to `api.osv.dev` only; JSON parsed as data |
+| FL-1 | pnpm, npm, uv: can user-level files exclude one version (or only a package) from the release age; do `.npmrc`, `pnpm-workspace.yaml`, `[tool.uv]` or CLI flags override them; can one version be denied? | No exception for that ecosystem: the fix waits 7 days or a person installs it. The post-install check runs regardless |
+| LW-1 | Can the pilot's tool send the Bearer header, the field body and an `alert_id` unique per firing? | A per-monitor ID is joined with the firing time in the template; no header: a relay (call 1) |
 
 ## 9. Owner calls
 
 | # | Call | Recommendation |
 |---|---|---|
-| 1 | Tools that cannot sign | Token auth. The alternative is a client-owned relay that signs with the existing scheme: no service change, but one more thing to run |
-| 2 | Where the watch reads dependencies | The dependency graph plus OSV; OSV-Scanner if DW-1 fails |
-| 3 | Watch on by default | Yes, wherever `security-update` is merged. `depWatch.osv: false` for a client that refuses the host |
-| 4 | Which advisories send `security.fix` pages | `critical` and `high` |
+| 1 | Tools that cannot sign | Token auth, TRG-2 amended for alert sources; else a client-owned relay |
+| 2 | Where the watch reads dependencies | Dependency graph plus OSV; OSV-Scanner if DW-1 fails |
+| 3 | Watch on by default | Yes where `security-update` is merged; public-registry rows only; `depWatch.osv: false` to refuse the host |
+| 4 | What pages `security.fix` and takes the fast lane | `critical`, `high`, `MAL-` |
 | 5 | Log-watch page frequency | Once per open item |
 | 6 | `security:scanner` | Inert until `schedule` lanes have a named need |
-| 7 | Malicious-package reports | `critical`, paged, no fixed version |
+| 7 | Malicious-package reports | `critical`, private, paged, no fixed version |
+| 8 | Every watch-opened pull request carries `cooldown-exception` in v0.8? | Yes: a person merges each one |
+| 9 | The pilot's monitoring tool | Name it; the example and LW-1 use it alone |
+| 10 | Defaults *(ours)* | 2 alerts per rule-hour, 6 per hour, 24 per day; 3 watch runs per app-day; 7-day ledger; 10 rules |
+
+## 10. Review changes
+
+| Finding | Fix |
+|---|---|
+| A1 Blocker: any `rule` makes a private raise | `rule` must be in `rules.yaml` (≤ 10) at the protected commit; per-rule cap |
+| A2 Spend unbounded | `perDay: 24`; the rest counted |
+| A3 Attacker-controlled `link` | Removed; the rule's `dashboard` comes from the person-merged `rules.yaml` |
+| A4 Pages leak private items to us | `ours` gets `{kind, count}`; unfurling off; exit 10 |
+| A5 Exception trusts the newest release | One version: the lowest reviewed fix above current; `MAL-` checked on it; publish time in the pull request |
+| A6 "Used the exception" unreliable | Blocker whenever `cooldown_version` is written; call 8 |
+| A7 Fast-lane volume | `critical`, `high`, `MAL-` only; 3 watch runs per app-day; "waiting" in the digest |
+| A8 `MAL-` installs malware | Private; no test credentials and the version denied for the app's runs; rotate page |
+| A9 Full SBOM to OSV | Public-registry rows, `privatePrefixes`; OSV in the sheet and `dataBoundaries` |
+| A10 Ingress unspecified | POST only, 8 KiB, token before parsing, `tamper.signal` per source-hour, 7-day ledger, rotation in `SETUP.md` |
+| A11 Hostile strings | Rejected rows counted "not watched"; paths from the fixed table; names quoted |
+| A12 Alert-run egress | Model only |
+| A13 Three tools | The pilot's only (call 9) |
+| B1 Reused unbuilt code | §3 splits port from write-new; refusals lifted by named owners; `loop.ts` timer, no clock |
+| B2 Migration incomplete | `person_plain` relaxed; blocker list; first-seen and published times |
+| B3 Name collisions | Existing lists and `SreWakeupSchema` extended; one name map; `depKey()`; `security` vs `alert` stated |
+| B4 Claim order | Class written at VS-3's four insert sites; one-way trigger untouched |
+| B5 Ownership gaps | VS-0's shared-file list; every named file in §5; inv-89 to VS-6 |
+| B6 Digest short | `notChecked`, `waiting`, `alerts?`, `published`; hours from first seen |
+| B7 Forge alerts lack the key | Join the latest SBOM row, else key by GHSA |
+| B8 No ref | `dependencies(r)` |
+| B9 Cooldown unenforced | User-level files via `putFiles`; post-install check; FL-1 tests precedence |
+| B10 Letters collide | (ce) on, skipping (ci); (cf) asserts config |
+| B11 Token vs TRG-2 | TRG-2 amended; LW-1 checks per-firing `alert_id` |
+| B12 Port details | Rebase drops copies; no `schedules`; after `…003`; X-1 ported |
+| B13 Exit 9 | Timed from first seen; exception on a fixture registry |

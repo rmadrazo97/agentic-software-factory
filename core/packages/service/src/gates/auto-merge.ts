@@ -16,12 +16,16 @@
 // - Decision 75: the switch acts only on a repo every judging Policy marks
 //   `apps.<name>.reviews: optional`. Any other repo stays report-only: the attempt is refused
 //   `reviews-required` alone (expected there, not an error) and nothing else is read. On a marked
-//   repo the branch's rules must still be the §11 ones for such a repo (a pull request, required
-//   status checks, force-push and deletion blocked, no App bypass), or the refusal is `branch-rules`.
+//   repo with relaxed reviews the branch's rules must still be the §11 ones for such a repo (a pull
+//   request, required status checks, force-push and deletion blocked), or the refusal is
+//   `branch-rules`; the App bypass refuses on every repo.
 import {
   ALWAYS_HUMAN_PATHS,
+  APP_REVIEWS_DEFAULT,
+  AUTO_MERGE_MODE,
   AUTO_MERGE_REFUSALS,
   type AutoMergeRefusal,
+  type AutoMergeSwitchView,
   CODE_HEALTH_STATUS,
   type EffectiveConfig,
   matchAny,
@@ -30,6 +34,9 @@ import {
 } from '@asf/api';
 import type { BranchRules, Review } from '@asf/seams';
 import type { AutoMergeReport } from '../context.js';
+import { relaxedRulesHold, reviewsRequiredBy } from './ci-check.js';
+
+export { relaxedRulesHold } from './ci-check.js';
 
 /** The one value that turns the switch on (decision 68). */
 export const AUTO_MERGE_ON = 'low-risk' as const;
@@ -56,6 +63,19 @@ export function reviewsOptional(configs: readonly (EffectiveConfig | null)[], ap
     configs.length > 0 &&
     configs.every((c) => c !== null && Object.hasOwn(c.policy.apps, app) && c.policy.apps[app]?.reviews === 'optional')
   );
+}
+
+/**
+ * Decisions 68 and 75 as the factory `status` and the digest show them: the applied Policy's switch
+ * and, per listed app (name order), whether its repo is marked review-optional.
+ */
+export function autoMergeSwitchView(config: EffectiveConfig): AutoMergeSwitchView {
+  return {
+    mode: autoMergeSwitch([config]) ? AUTO_MERGE_ON : AUTO_MERGE_MODE,
+    apps: Object.keys(config.apps)
+      .sort()
+      .map((app) => ({ app, reviews: reviewsOptional([config], app) ? 'optional' : APP_REVIEWS_DEFAULT })),
+  };
 }
 
 /** A run in the lowest-risk tier: approve-merge, and "would" when its tier was chosen. */
@@ -114,20 +134,6 @@ function rulesUsable(rules: BranchRules | null): rules is BranchRules {
   );
 }
 
-/**
- * Decision 75: the guards a review-optional repo's default branch must keep (§11 rule 2 for such a
- * repo): a pull request, at least one required status check, force-push and deletion blocked.
- */
-export function relaxedRulesHold(rules: BranchRules): boolean {
-  return (
-    rules.requiresPR === true &&
-    Array.isArray(rules.requiredChecks) &&
-    rules.requiredChecks.length > 0 &&
-    rules.blocksForcePush === true &&
-    rules.blocksDeletion === true
-  );
-}
-
 /** The facts read right before a merge; null where a read failed. */
 export interface AutoMergeFacts {
   /** The run as stored (its tier and its report at the tier). */
@@ -178,8 +184,8 @@ export function autoMergeRefusals(f: AutoMergeFacts): AutoMergeRefusal[] {
     r.add('branch-rules');
     r.add('reviews-required');
   } else {
-    // A marked repo's branch must keep the guards §11 still wants there.
-    if (f.reviewsOptional && !relaxedRulesHold(f.rules)) r.add('branch-rules');
+    // A marked repo whose reviews are relaxed must keep the guards §11 still wants there.
+    if (f.reviewsOptional && !reviewsRequiredBy(f.rules) && !relaxedRulesHold(f.rules)) r.add('branch-rules');
     if (f.reviews === null) {
       r.add('data-unavailable');
       r.add('reviews-required');

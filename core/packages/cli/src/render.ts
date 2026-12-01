@@ -22,6 +22,7 @@ import {
   terminalClean,
   terminalLine,
 } from '@asf/api';
+import { renderAutoMergeSwitch } from './render-auto-merge.js';
 import { BUDGET_REASON_NOTES, renderBudgetConfig, renderSpend, spendMarker } from './render-budget.js';
 import { deniedMarker, renderSandbox, renderSandboxConfig, SANDBOX_REASON_NOTES } from './render-sandbox.js';
 
@@ -178,6 +179,8 @@ export function renderFactoryStatus(s: FactoryStatus): string {
   out.push(
     `live step    ${s.liveStep ? `${s.liveStep.key} ${s.liveStep.kind} since ${s.liveStep.startedAt}` : 'none'}`,
   );
+  // Decisions 68 and 75: the switch and the review-optional repos (absent from an older service).
+  if (s.autoMerge) out.push(`auto-merge   ${renderAutoMergeSwitch(s.autoMerge)}`);
   out.push('');
   if (s.items.length === 0) {
     out.push('No open items.');

@@ -329,7 +329,15 @@ export function renderOnboarding(input: OnboardingRender): OnboardingResult {
 
   let markdown: string;
   try {
-    markdown = reportMarkdown({ app: i.app, repoUrl, key: i.key, level: i.level, report, serviceGaps, reviewsOptional });
+    markdown = reportMarkdown({
+      app: i.app,
+      repoUrl,
+      key: i.key,
+      level: i.level,
+      report,
+      serviceGaps,
+      reviewsOptional,
+    });
   } catch (e) {
     if (!(e instanceof HiddenText)) throw e;
     return refuse(

@@ -3,6 +3,7 @@
 // but every string is still cleaned before it reaches the terminal.
 import { type ActionOutput, DIGEST_FOOTER, HEARTBEAT_NUMBERS, type HeartbeatRow, PERSON_CLOSE_REASONS } from '@asf/api';
 import { formatAge, line } from './render.js';
+import { renderMergeAutoDigest } from './render-auto-merge.js';
 import { renderBudgetDigest } from './render-budget.js';
 import { renderHeartbeats, renderLaunchDigest } from './render-launch.js';
 import { renderDeniedDigest } from './render-sandbox.js';
@@ -49,9 +50,11 @@ function raisedLine(r: RaisedRow, width: number): string {
 }
 
 /** v0.5 3.6: the auto-merge report block (report only: nothing merged by it). */
-function autoMergeLines(a: NonNullable<DigestOutput['autoMerge']>): string[] {
+function autoMergeLines(a: NonNullable<DigestOutput['autoMerge']>, switchOn = false): string[] {
   const out = [
-    `Would auto-merge (report only; every change merged on your approval): ${a.would} of ${a.total}`,
+    switchOn
+      ? `Would auto-merge (the switch merges these on review-optional repos only): ${a.would} of ${a.total}`
+      : `Would auto-merge (report only; every change merged on your approval): ${a.would} of ${a.total}`,
     `  later changed: ${a.laterChanged} (changes requested, a fix step or a revert after "would")`,
   ];
   if (a.byBlocker.length > 0) out.push(`  blockers: ${a.byBlocker.map((b) => `${b.blocker} ${b.count}`).join(', ')}`);
@@ -121,7 +124,9 @@ export function renderDigest(d: DigestOutput): string {
     const width = Math.max(...d.raised.map((r) => line(r.raisedBy).length));
     for (const r of d.raised) out.push(raisedLine(r, width));
   }
-  if (d.autoMerge) out.push('', ...autoMergeLines(d.autoMerge));
+  if (d.autoMerge) out.push('', ...autoMergeLines(d.autoMerge, d.mergeAuto?.switch.mode === 'low-risk'));
+  // Decisions 68 and 75: the switch, the review-optional repos and every merge.auto row.
+  if (d.mergeAuto) out.push('', ...renderMergeAutoDigest(d.mergeAuto));
   // v0.6: denied egress in the window, counts only (absent from an older service).
   if (d.deniedEgress) out.push('', renderDeniedDigest(d.deniedEgress));
   // v0.7: the month, the budget queue and the notices sent (absent before v0.7; null on `seat`).

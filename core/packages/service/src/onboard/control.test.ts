@@ -406,5 +406,87 @@ describe('ControlPublisher', () => {
     const md = await show(REPORT_PATH);
     expect(md).toContain('``no `CODEOWNERS` file``');
     expect(md).toContain('pnpm build');
+
+    // Decision 75: the standard rules (reviews required) record no mark.
+    expect(policy).not.toContain('reviews');
+    expect(forge.prText(real, pr.number).body).not.toContain('Required reviews');
+  });
+
+  describe('decision 75: onboarding records the review mark', () => {
+    const RELAXED = {
+      requiresPR: true,
+      approvals: 0,
+      codeOwnerReview: false,
+      appCanBypass: false,
+      requiredChecks: ['ci'],
+      blocksForcePush: true,
+      blocksDeletion: true,
+    };
+
+    it('the standard rules: no mark passed to the render, no line in the body', async () => {
+      const { pr } = await publisher.publishOnboarding(RUN_ID, report());
+      expect(renders.at(-1)).not.toHaveProperty('reviews');
+      expect(forge.prText(control, pr.number).body).not.toContain('Required reviews');
+    });
+
+    it('relaxed reviews on the new repo: the render gets optional; the body records it', async () => {
+      forge.setBranchRules(shop, 'main', RELAXED);
+      render = (i) => {
+        const r = fakeRender(i);
+        if (!r.ok) return r;
+        const policy = r.files['.factory/policies/local.yaml'] as string;
+        return {
+          ok: true,
+          files: {
+            ...r.files,
+            '.factory/policies/local.yaml': policy.replace(
+              /(\s+shop: \{ triggers: \[[^\]]*\]) \}/,
+              '$1, reviews: optional }',
+            ),
+          },
+        };
+      };
+      const { pr } = await publisher.publishOnboarding(RUN_ID, report());
+      expect(renders.at(-1)?.reviews).toBe('optional');
+      expect(forge.prText(control, pr.number).body).toContain('marks it `reviews: optional` (decision 75)');
+      const origin = forge.originDir(control);
+      const policy = (await git(['show', `refs/heads/${branch()}:.factory/policies/local.yaml`], { gitDir: origin }))
+        .stdout;
+      expect(policy).toContain('shop: { triggers: [request], reviews: optional }');
+    });
+
+    it('a render that drops, adds or moves the mark is refused (defence in depth)', async () => {
+      // Relaxed repo, render without the mark.
+      forge.setBranchRules(shop, 'main', RELAXED);
+      await refused(report(), 'render');
+      // Standard repo, render that adds the mark.
+      forge.setBranchRules(shop, 'main', { ...RELAXED, approvals: 1, codeOwnerReview: true });
+      render = (i) => {
+        const r = fakeRender(i);
+        if (!r.ok) return r;
+        const policy = r.files['.factory/policies/local.yaml'] as string;
+        return {
+          ok: true,
+          files: {
+            ...r.files,
+            '.factory/policies/local.yaml': policy.replace(
+              /(\s+shop: \{ triggers: \[[^\]]*\]) \}/,
+              '$1, reviews: optional }',
+            ),
+          },
+        };
+      };
+      await refused(report(), 'render');
+    });
+
+    it('rules the forge cannot read record nothing (reviews stay required)', async () => {
+      const real = forge.branchRules.bind(forge);
+      forge.branchRules = async (r, b) => {
+        if (r.name === 'shop') throw new Error('unavailable');
+        return real(r, b);
+      };
+      await publisher.publishOnboarding(RUN_ID, report());
+      expect(renders.at(-1)).not.toHaveProperty('reviews');
+    });
   });
 });

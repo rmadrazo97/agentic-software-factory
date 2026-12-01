@@ -77,6 +77,8 @@ export interface FactoryOptions {
   levels?: { ship?: string[]; build?: string[]; propose?: string[] };
   /** v0.8 (3.6): `apps.my-app.triggers` (default `[request]`), e.g. with an event kind. */
   appTriggers?: string[];
+  /** Decision 75: `apps.my-app.reviews` (absent: required, the default). */
+  reviews?: 'required' | 'optional';
   /** v0.8 (3.6): `runners.next`, the candidate runner replay measures (same pin, tier and limits). */
   nextRunner?: boolean;
   /** v0.8 (3.4, (ca)): no app yet; the factory's only app comes through onboarding. */
@@ -153,7 +155,7 @@ export function policyYaml(o: FactoryOptions = {}): string {
 kind: Policy
 metadata: { name: local }
 spec:
-  apps: {${o.noApps ? '' : ` my-app: { triggers: ${list(o.appTriggers ?? ['request'])} }${foreign} `}}
+  apps: {${o.noApps ? '' : ` my-app: { triggers: ${list(o.appTriggers ?? ['request'])}${o.reviews ? `, reviews: ${o.reviews}` : ''} }${foreign} `}}
   mergeTiers: { ${auto}approveMerge: { maxLines: 200, require: ${list(o.require ?? ['factory/verify'])} } }
   ceilings: { maxTurns: 80, timeoutMinutes: 60, maxOpenPRs: 3, models: [tier/coding-mid]${budget}${tools}${sb} }
   dataBoundaries: { deny: [".env*", "secrets/**"] }${o.levels ? levelsYaml(o.levels) : ''}

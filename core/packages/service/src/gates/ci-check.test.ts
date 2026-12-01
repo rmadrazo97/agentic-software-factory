@@ -139,7 +139,14 @@ describe('runCiCheck', () => {
     it('optional: no required review passes; the standard rules pass too', async () => {
       forge.setBranchRules(repo, 'main', RELAXED);
       expect(await marked('optional')).toEqual([]);
-      forge.setBranchRules(repo, 'main', { ...RELAXED, approvals: 1, codeOwnerReview: true });
+      // Reviews kept: the relaxed repo's guards are not asked (as for an unmarked repo).
+      forge.setBranchRules(repo, 'main', {
+        ...RELAXED,
+        approvals: 1,
+        codeOwnerReview: true,
+        requiredChecks: [],
+        blocksForcePush: null,
+      });
       expect(await marked('optional')).toEqual([]);
     });
 

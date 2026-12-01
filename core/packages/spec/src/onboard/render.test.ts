@@ -288,4 +288,36 @@ describe('renderOnboarding v0.5: service-computed gaps and the auto-merge tier',
   it('refuses a policy that already lists the new app in autoMerge.apps', () => {
     expect(refusedRules({ localPolicy: withAutoMerge('apps: [my-app, shop], ') })).toEqual(['onboard.auto-merge-app']);
   });
+
+  describe('decision 75: the review mark the service read', () => {
+    const shopEntry = (files: Record<string, string>) =>
+      (parse(files['.factory/policies/local.yaml'] as string) as { spec: { apps: Record<string, unknown> } }).spec.apps
+        .shop;
+    const reportOf = (files: Record<string, string>) => files[onboardingReportPath('shop')] as string;
+
+    it('optional: the policy entry gains reviews: optional and the report one fixed line', () => {
+      const files = rendered({ reviews: 'optional' });
+      expect(shopEntry(files)).toEqual({ triggers: ['request'], reviews: 'optional' });
+      expect(reportOf(files)).toContain('- Required reviews: off on this repo, so this pull request marks it');
+      expect(findHiddenText(reportOf(files))).toEqual([]);
+      // Every other app is as it was.
+      const after = parse(files['.factory/policies/local.yaml'] as string) as {
+        spec: { apps: Record<string, unknown> };
+      };
+      expect(after.spec.apps['my-app']).toEqual({ triggers: ['request'] });
+    });
+
+    it('required or absent: nothing written, exactly as before', () => {
+      for (const reviews of [undefined, 'required'] as const) {
+        const files = rendered(reviews ? { reviews } : {});
+        expect(shopEntry(files)).toEqual({ triggers: ['request'] });
+        expect(reportOf(files)).not.toContain('Required reviews');
+        expect(files).toEqual(rendered());
+      }
+    });
+
+    it('refuses a mark that is not one of the two', () => {
+      expect(refusedRules({ reviews: 'off' as never })).toEqual(['onboard.input-invalid']);
+    });
+  });
 });

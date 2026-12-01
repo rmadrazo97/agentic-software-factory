@@ -20,6 +20,7 @@ import {
   type WorkItem,
 } from '@asf/api';
 import type { Caller, ServiceContext } from '../context.js';
+import { autoMergeSwitchView } from '../gates/auto-merge.js';
 import { dailyRunsUsed } from './checks.js';
 import { openQuestions } from './parked.js';
 
@@ -75,6 +76,8 @@ async function factoryStatus(
   const open = await ctx.store.listWorkItems({ states: OPEN_ITEM_STATES, limit: 200 });
   const items: OpenItemRow[] = [];
   for (const item of open) items.push((await itemRow(ctx, item, agentBriefs)).row);
+  // Decisions 68 and 75: the switch and the review-optional repos, from the applied config.
+  const config = ctx.factory.current();
   return {
     kind: 'factory',
     health: await health(ctx),
@@ -86,6 +89,7 @@ async function factoryStatus(
         ? { key: liveItem.key, kind: running.kind, startedAt: running.startedAt.toISOString() }
         : null,
     items,
+    ...(config ? { autoMerge: autoMergeSwitchView(config) } : {}),
   };
 }
 

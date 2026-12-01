@@ -114,7 +114,9 @@ describe('decision 68: the switch', () => {
 
 describe('decision 75: review-optional repos', () => {
   const marked = (reviews?: string, app = 'shop') =>
-    ({ policy: { apps: { [app]: { triggers: ['request'], ...(reviews ? { reviews } : {}) } } } }) as unknown as EffectiveConfig;
+    ({
+      policy: { apps: { [app]: { triggers: ['request'], ...(reviews ? { reviews } : {}) } } },
+    }) as unknown as EffectiveConfig;
 
   it('a repo is review-optional only when every judging Policy marks it', () => {
     expect(reviewsOptional([marked('optional')], 'shop')).toBe(true);
@@ -248,6 +250,16 @@ describe('decision 68: every refusal', () => {
       'marked, but the ruleset still wants the owner',
       { rules: { ...OPEN, approvals: 1, codeOwnerReview: true } },
       ['reviews-required'],
+    ],
+    [
+      'marked, reviews kept: the relaxed guards are not asked',
+      { rules: { ...OPEN, approvals: 1, codeOwnerReview: true, requiredChecks: [], blocksDeletion: false } },
+      ['reviews-required'],
+    ],
+    [
+      'marked, one approval but no code-owner review: relaxed, so the guards are asked',
+      { rules: { ...OPEN, approvals: 1, requiredChecks: [] } },
+      ['reviews-required', 'branch-rules'],
     ],
     ['the head moved after the checks', { now: { headSha: OTHER, mergeable: true, state: 'open' } }, ['head-moved']],
     [

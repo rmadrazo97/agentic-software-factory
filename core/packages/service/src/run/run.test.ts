@@ -634,6 +634,10 @@ describe.skipIf(!hasDatabase)('status and retry', () => {
     expect(f.liveStep).toBeNull();
     expect(f.health.harnessPin).toMatchObject({ pinned: PIN });
     expect(f.health.extraUsageOffConfirmedAt).toBe('2026-11-30');
+    // Decisions 68 and 75: the switch and the review-optional repos (off, none marked here).
+    expect(f.autoMerge?.mode).toBe('report-only');
+    expect(f.autoMerge?.apps.length).toBeGreaterThan(0);
+    expect(f.autoMerge?.apps.every((a) => a.reviews === 'required')).toBe(true);
     expect(f.items).toEqual([
       expect.objectContaining({
         key: item.key,

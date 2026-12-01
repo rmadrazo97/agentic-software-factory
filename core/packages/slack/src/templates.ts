@@ -865,6 +865,24 @@ function autoMergeDigest(a: NonNullable<DigestView['autoMerge']>): string[] {
   return lines;
 }
 
+/** Decisions 68 and 75: the switch, the review-optional repos, then each `merge.auto` row. Codes only. */
+function mergeAutoDigest(m: NonNullable<DigestView['mergeAuto']>): string[] {
+  const optional = m.switch.apps.filter((a) => a.reviews === 'optional').map((a) => field(a.app));
+  const merged = m.rows.filter((r) => r.merged).length;
+  const lines = [
+    join([
+      `Auto-merge: ${m.switch.mode === 'low-risk' ? 'low-risk (review-optional repos only)' : 'report-only'}`,
+      `review-optional repos: ${optional.length ? optional.join(', ') : 'none'}`,
+      `merge.auto ${m.rows.length + m.more} (${merged} merged)`,
+    ]),
+  ];
+  for (const r of m.rows) {
+    lines.push(`• ${field(r.key, 32)} ${field(r.app)} ${r.merged ? 'merged' : `refused ${r.refusals.join(', ')}`}`);
+  }
+  if (m.more) lines.push(`• ${m.more} more`);
+  return lines;
+}
+
 /** v0.6: denied egress in the window: requests, of them internal, runs. Never a host. */
 export function deniedDigest(d: NonNullable<DigestView['deniedEgress']>): string {
   if (d.total === 0) return 'Denied egress: none';
@@ -911,6 +929,8 @@ export function digest(v: DigestView, head = 'Digest'): string {
     for (const r of v.raised) lines.push(`• ${raisedDigestLine(r)}`);
   }
   if (v.autoMerge) lines.push(...autoMergeDigest(v.autoMerge));
+  // Decisions 68 and 75: the switch, the review-optional repos and every merge.auto row.
+  if (v.mergeAuto) lines.push(...mergeAutoDigest(v.mergeAuto));
   // v0.6: denied egress in the window, counts only (absent from an older service).
   if (v.deniedEgress) lines.push(deniedDigest(v.deniedEgress));
   // v0.7: the month, the budget queue and the notices sent (absent before v0.7; null on `seat`).

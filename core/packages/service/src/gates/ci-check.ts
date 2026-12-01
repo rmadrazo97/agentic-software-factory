@@ -2,13 +2,13 @@
 // four rules against one app's repo at its protected head and returns `file:line rule fix`
 // failures. Any read that fails is itself a failure (`data-unavailable`), never a pass.
 // Decision 75: rule 2 per the app's `reviews` mark. `required` (the default): one approval and a
-// code owner's review, as before. `optional` (only the factory's own Policy can mark it): no
-// review is required, but the default branch must still require a pull request and status
-// checks, block force-push and deletion, keep the App off the bypass list, and `CODEOWNERS` must
-// name the owner. A repo without required reviews passes only when it is marked.
+// code owner's review, as before. `optional` (only the factory's own Policy can mark it): the
+// reviews may be relaxed, and then the default branch must still require a pull request and
+// status checks and block force-push and deletion; the App stays off the bypass list and
+// `CODEOWNERS` names the owner either way. A repo without required reviews passes only when marked.
 import { randomBytes } from 'node:crypto';
 import type { AppReviews, Repo } from '@asf/api';
-import { type Forge, git, revParse } from '@asf/seams';
+import { type BranchRules, type Forge, git, revParse } from '@asf/seams';
 import { CODEOWNERS_PATHS, checkCodeowners, pickCodeowners } from './codeowners.js';
 import { type CheckFailure, checkWorkflow, isWorkflowPath } from './workflows.js';
 
@@ -132,6 +132,26 @@ async function installationRule(i: CiCheckInput): Promise<CheckFailure[]> {
   }
 }
 
+/** The branch's rules require one approval and a code owner's review (§11 rule 2 as v0.1 has it). */
+export function reviewsRequiredBy(rules: Pick<BranchRules, 'approvals' | 'codeOwnerReview'>): boolean {
+  return rules.approvals >= 1 && rules.codeOwnerReview === true;
+}
+
+/**
+ * Decision 75: the guards a review-optional repo's default branch keeps when its reviews are
+ * relaxed (§11 rule 2 for such a repo): a pull request, at least one required status check,
+ * force-push and deletion blocked. The App bypass and `CODEOWNERS` rules apply to every repo.
+ */
+export function relaxedRulesHold(rules: BranchRules): boolean {
+  return (
+    rules.requiresPR === true &&
+    Array.isArray(rules.requiredChecks) &&
+    rules.requiredChecks.length > 0 &&
+    rules.blocksForcePush === true &&
+    rules.blocksDeletion === true
+  );
+}
+
 // Rule 2: ruleset 1 on the default branch, and CODEOWNERS at the protected head.
 async function branchRule(i: CiCheckInput, gitDir: string, head: string): Promise<CheckFailure[]> {
   const f = SETTINGS_FILES.rules;
@@ -140,15 +160,15 @@ async function branchRule(i: CiCheckInput, gitDir: string, head: string): Promis
     const { name } = await i.forge.defaultBranch(i.repo);
     const rules = await i.forge.branchRules(i.repo, name);
     if (rules.requiresPR !== true) out.push(failure(f, 'branch-requires-pr'));
-    if (i.reviews === 'optional') {
-      // Decision 75: reviews off by the client's mark; what still guards the branch is required.
+    if (i.reviews !== 'optional') {
+      if (!(rules.approvals >= 1)) out.push(failure(f, 'branch-approvals'));
+      if (rules.codeOwnerReview !== true) out.push(failure(f, 'branch-code-owner-review'));
+    } else if (!reviewsRequiredBy(rules)) {
+      // Decision 75: reviews relaxed under the client's mark; what still guards the branch is required.
       const checks = rules.requiredChecks;
       if (!Array.isArray(checks) || checks.length === 0) out.push(failure(f, 'branch-required-checks'));
       if (rules.blocksForcePush !== true) out.push(failure(f, 'branch-force-push'));
       if (rules.blocksDeletion !== true) out.push(failure(f, 'branch-deletion'));
-    } else {
-      if (!(rules.approvals >= 1)) out.push(failure(f, 'branch-approvals'));
-      if (rules.codeOwnerReview !== true) out.push(failure(f, 'branch-code-owner-review'));
     }
     // `null` means the bypass list could not be read: fail closed.
     if (rules.appCanBypass !== false) out.push(failure(f, 'branch-app-bypass'));

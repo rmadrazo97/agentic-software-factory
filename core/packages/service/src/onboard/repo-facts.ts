@@ -121,7 +121,10 @@ export function contractCheckRequired(requiredChecks: readonly string[] | null):
  * else `required` (unreadable included: the default, fail closed). The person who merges the
  * control pull request confirms it.
  */
-export async function readReviewsMark(forge: Pick<Forge, 'defaultBranch' | 'branchRules'>, repo: Repo): Promise<AppReviews> {
+export async function readReviewsMark(
+  forge: Pick<Forge, 'defaultBranch' | 'branchRules'>,
+  repo: Repo,
+): Promise<AppReviews> {
   try {
     const branch = await forge.defaultBranch(repo);
     const rules = await forge.branchRules(repo, branch.name);

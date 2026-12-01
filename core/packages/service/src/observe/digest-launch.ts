@@ -9,6 +9,8 @@
 //   cancelled in the window and the notices sent in it. The month is the ledger's; number 6 reads
 //   each run's dollars from one source (`value/facts.ts`'s `runUsd`), so no dollar is counted twice
 //   and the two lines are never added together.
+// - `mergeAuto` (decisions 68 and 75): the switch, the review-optional repos and every `merge.auto`
+//   row of the window (`digest-merge-auto.ts`).
 // Each part is read on its own: one that fails is left out of the view (the doors print what is
 // there), logged, and never guessed as zero.
 import {
@@ -26,6 +28,7 @@ import type { ServiceContext } from '../context.js';
 import { readOwnerStatus } from '../gates/owner.js';
 import { gatherFacts, teamSize } from '../value/facts.js';
 import { committedBaseline } from '../value/files.js';
+import { mergeAutoDigest } from './digest-merge-auto.js';
 
 const DAY_MS = 86_400_000;
 /** Week mode reads this far back: Solo's four-week window and the miss line's window before it. */
@@ -40,7 +43,7 @@ export type LaunchDigestContext = Pick<
 
 export type LaunchDigestFields = Pick<
   DigestView,
-  'heartbeats' | 'noOwner' | 'valueNote' | 'operatorSessions' | 'budget'
+  'heartbeats' | 'noOwner' | 'valueNote' | 'operatorSessions' | 'budget' | 'mergeAuto'
 >;
 
 async function part<T>(ctx: LaunchDigestContext, name: string, fn: () => Promise<T>): Promise<T | undefined> {
@@ -82,6 +85,8 @@ export async function launchDigest(
   if (sessions !== undefined) out.operatorSessions = sessions;
   const budget = await part(ctx, 'budget', () => budgetLine(ctx, start, end, now));
   if (budget !== undefined) out.budget = budget;
+  const mergeAuto = await part(ctx, 'mergeAuto', () => mergeAutoDigest(ctx, start, end));
+  if (mergeAuto !== undefined) out.mergeAuto = mergeAuto;
   return out;
 }
 
