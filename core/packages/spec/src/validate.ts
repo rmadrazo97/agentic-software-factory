@@ -42,6 +42,12 @@ export interface ValidationOptions {
    * service sets this: a pack policy it has not loaded must never be silently skipped.
    */
   requirePackPolicies?: boolean;
+  /**
+   * v0.4 (`explain`): the listed pack policies, already looked up by the caller (an unnamed list,
+   * `ExplainOptions.packPolicies`). Used only when `packPolicies` is absent and the tree lists at
+   * least one `core:<name>`; the names are then not checked here (the caller fetched them).
+   */
+  packPolicySpecs?: readonly PolicySpec[];
 }
 
 /** The listed pack policies, looked up; a missing one is a problem (fail closed). */
@@ -52,6 +58,10 @@ function lookUpPackPolicies(
   const refs = packPolicyRefs(tree);
   const out = { specs: [] as PolicySpec[], problems: [] as SpecProblem[], notices: [] as SpecNotice[] };
   const file = tree.factory?.path ?? '.factory/factory.yaml';
+  if (!options.packPolicies && options.packPolicySpecs && refs.length > 0) {
+    out.specs.push(...options.packPolicySpecs);
+    return out;
+  }
   for (const ref of refs) {
     const spec = options.packPolicies?.get(ref.name);
     if (spec) {

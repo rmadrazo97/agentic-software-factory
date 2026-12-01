@@ -116,7 +116,8 @@ function apps(a: PolicySpec['apps'], b: PolicySpec['apps'], mode: Mode): PolicyS
   return out;
 }
 
-function areaKey(area: Area): string {
+/** An area's identity in the table: its apps and paths, sorted (explain attributes by it too). */
+export function areaKey(area: Area): string {
   return JSON.stringify([[...(area.apps ?? ['*'])].sort(), [...area.paths].sort()]);
 }
 
