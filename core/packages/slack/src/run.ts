@@ -35,13 +35,22 @@ export async function runSlackDoor(d: RunDeps): Promise<RunningDoor> {
     ? d.makeApi(baseUrl, apiToken, pin)
     : createApiClient({ baseUrl, apiToken, door: { kind: 'slack', pin } });
   const port = d.makePort ? d.makePort(config) : createBoltSlackPort({ config, logger: d.logger });
-  const door = await startDoor({ port, api, pin, logger: d.logger });
+  // `accept <key>` answers from the notifier's last brief rows: it calls no action (§3.8).
+  let notifierRef: Notifier | null = null;
+  const door = await startDoor({
+    port,
+    api,
+    pin,
+    logger: d.logger,
+    handOver: (key) => notifierRef?.handOver(key) ?? null,
+  });
   const notifier = createNotifier({
     api,
     post: door.post,
     logger: d.logger,
     ...(d.pollMs ? { intervalMs: d.pollMs } : {}),
   });
+  notifierRef = notifier;
   await notifier.start();
   d.logger.info('started');
   return {

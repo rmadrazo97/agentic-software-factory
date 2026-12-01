@@ -6,7 +6,11 @@
 // v0.2 (§3.4, attended lane "pull, not push"): `session-review` rows are never posted, and a
 // session pull request's slot (`waiting_slot`, its place, its review brief) is not compared, so a
 // slot change posts nothing. Rows are matched by id only; a session-pr row keeps its id.
-import type { NeedsYouRow, OpenItemRow } from '@asf/api';
+//
+// v0.3 (§3.7, §3.8): a `question` row posts the key, the count and the commands (never the
+// question text); a new brief row posts the accept hand-over, and the last brief rows read are
+// what `accept <key>` answers with, so that command calls no action.
+import type { AcceptHandover, NeedsYouRow, OpenItemRow } from '@asf/api';
 import type { SlackApi } from './door.js';
 import { type DoorLogger, errorName } from './log.js';
 import * as t from './templates.js';
@@ -38,6 +42,8 @@ export interface Notifier {
   /** Runs the first tick, then one every `intervalMs` until `stop`. */
   start(): Promise<void>;
   stop(): void;
+  /** The hand-over of the latest brief row for `key` in the last answer read; null when none. */
+  handOver(key: string): AcceptHandover | null;
 }
 
 function snapshot(i: OpenItemRow): t.ItemSnapshot {
@@ -166,8 +172,19 @@ export function createNotifier(o: NotifierOptions): Notifier {
     }, intervalMs);
   }
 
+  function handOver(key: string): AcceptHandover | null {
+    let latest: t.BriefRow | null = null;
+    for (const r of baseline?.rows.values() ?? []) {
+      if (r.kind === 'brief' && r.key === key && r.acceptable && (latest === null || r.version > latest.version)) {
+        latest = r;
+      }
+    }
+    return latest === null ? null : t.handOverOf(latest);
+  }
+
   return {
     tick,
+    handOver,
     async start() {
       await tick();
       schedule();

@@ -2,6 +2,9 @@
 // runs with reason and branch, and the owner's own session rows with overlap. Read only.
 // v0.2 §3.4: session rows carry the lane's slot and posted brief; `session-review` rows; the
 // lane counts per app (`sessionLane`) for the launcher's print.
+// v0.3 §3.1, §3.4: `question` rows for runs parked on `answer` (the key, the count and the expiry;
+// never question text), `brief` rows also for a waiting run's changed-criteria version, and the
+// control-repo pull request of an onboarding run on its `run-pr` and `failed-run` rows.
 // Every string is masked and capped here; rows the service cannot build are reported as missing
 // (`forgeUnavailable`), never as an empty list.
 import {
@@ -12,13 +15,16 @@ import {
   type NeedsYouRow,
   type Repo,
   type Run,
+  repoOfOnboardUrl,
   type SessionLaneCount,
   TIER_REASONS,
   type TierReason,
+  type WorkItem,
 } from '@asf/api';
 import type { LaneReads, ServiceContext } from '../context.js';
 import { laneReads } from '../session/lane.js';
 import { branchUrl, displayLine, prUrl, repoOf } from './common.js';
+import { parseParkedQuestions } from './parked.js';
 import { briefCandidates, type LaneRows, laneRows, postedBriefs } from './lane-rows.js';
 import { readSessionRows } from './session-rows.js';
 
@@ -41,9 +47,10 @@ export async function handleNeedsYou(
   let unavailable = config === null; // no applied config: the app list (and so session rows) is unknown
 
   const briefs = await briefRows(ctx, app, now);
+  const questions = await questionRows(ctx, app, now);
   const runPrs = await runPrRows(ctx, app);
   const failed = await failedRunRows(ctx, app);
-  unavailable ||= runPrs.missing || failed.missing;
+  unavailable ||= questions.missing || runPrs.missing || failed.missing;
 
   // Session rows: every configured app is read (the open count and the lane counts are across
   // apps); rows are filtered. An app whose forge reads or lane snapshot fail has no session rows
@@ -83,7 +90,7 @@ export async function handleNeedsYou(
   }
 
   return {
-    rows: [...briefs.rows, ...runPrs.rows, ...failed.rows, ...session.reviews, ...session.prs, ...session.branches],
+    rows: [...briefs.rows, ...questions.rows, ...runPrs.rows, ...failed.rows, ...session.reviews, ...session.prs, ...session.branches],
     briefsTotal: briefs.total,
     openSessionPrs,
     sessionLane,
@@ -100,13 +107,27 @@ async function readApp(ctx: ServiceContext, name: string, repo: Repo, reads: Lan
   return { rows, snapshot };
 }
 
-/** Drafts waiting for accept, soonest to expire first. */
+/**
+ * Drafts waiting for accept, soonest to expire first: items in `triaged` (a first accept, an
+ * onboarding estimate, a Program child) and runs waiting `(accept)` on a changed version (§3.1
+ * step 6; the item stays `running`).
+ */
 async function briefRows(
   ctx: ServiceContext,
   app: string | undefined,
   now: Date,
 ): Promise<{ rows: Row<'brief'>[]; total: number }> {
   const items = await ctx.store.listWorkItems({ states: ['triaged'], ...(app ? { app } : {}), limit: 1000 });
+  const waiting = await ctx.store.listRuns({
+    states: ['waiting'],
+    waitKind: 'accept',
+    ...(app ? { app } : {}),
+    limit: 1000,
+  });
+  for (const run of waiting) {
+    const item = await ctx.store.getWorkItem(run.workItemId);
+    if (item?.state === 'running') items.push(item);
+  }
   const all: Row<'brief'>[] = [];
   for (const item of items) {
     const b = await ctx.store.getLatestBrief(item.id);
@@ -129,6 +150,57 @@ async function briefRows(
   return { rows: all.slice(0, MAX_BRIEF_ROWS), total: all.length };
 }
 
+/**
+ * Runs parked on `answer` (§3.1 step 2), soonest to expire first. The count comes from the parked
+ * text, else from the run's `run.parked` row; a run with neither is missing, not dropped.
+ */
+async function questionRows(
+  ctx: ServiceContext,
+  app: string | undefined,
+  now: Date,
+): Promise<{ rows: Row<'question'>[]; missing: boolean }> {
+  const runs = await ctx.store.listRuns({ states: ['waiting'], waitKind: 'answer', ...(app ? { app } : {}), limit: 1000 });
+  const rows: Row<'question'>[] = [];
+  let missing = false;
+  for (const run of runs) {
+    // Past its expiry the run module's sweep ends it; it no longer needs the owner.
+    if (run.expiresAt !== null && run.expiresAt.getTime() <= now.getTime()) continue;
+    const item = await ctx.store.getWorkItem(run.workItemId);
+    const count = await parkedCount(ctx, run);
+    if (!item || count === null || run.expiresAt === null) {
+      ctx.log.warn('intake.needs-you.question-unreadable', { runId: run.id });
+      missing = true;
+      continue;
+    }
+    rows.push({
+      kind: 'question',
+      id: `question:${run.id}:${count}`,
+      key: item.key,
+      app: run.app,
+      runId: run.id,
+      count,
+      expiresAt: run.expiresAt.toISOString(),
+    });
+  }
+  rows.sort((a, b) => a.expiresAt.localeCompare(b.expiresAt) || a.key.localeCompare(b.key));
+  return { rows, missing };
+}
+
+/** How many questions a parked run holds: its question text, else its latest `run.parked` row. */
+async function parkedCount(ctx: ServiceContext, run: Run): Promise<number | null> {
+  const questions = parseParkedQuestions(run.questionTextId ? await ctx.store.getText(run.questionTextId) : null);
+  if (questions) return questions.length;
+  let afterId: number | undefined;
+  let count: number | null = null;
+  for (;;) {
+    const page = await ctx.store.listLog({ runId: run.id, limit: 1000, ...(afterId !== undefined ? { afterId } : {}) });
+    for (const e of page) if (e.event === 'run.parked') count = e.data.count;
+    const last = page.at(-1);
+    if (page.length < 1000 || !last) return count !== null && count >= 1 ? count : null;
+    afterId = last.id;
+  }
+}
+
 /** Live runs with a pull request and a chosen tier, approve-merge first. */
 async function runPrRows(
   ctx: ServiceContext,
@@ -139,8 +211,8 @@ async function runPrRows(
   let missing = false;
   for (const run of runs) {
     if (run.prNumber === null || run.tier === null) continue;
-    const repo = repoOf(ctx.factory.current(), run.app);
     const facts = await runFacts(ctx, run);
+    const repo = facts?.repo;
     if (!repo || !facts) {
       missing = true;
       continue;
@@ -158,6 +230,7 @@ async function runPrRows(
       tierReasons: await tierReasons(ctx, run.id),
       state: run.state,
       waitKind: run.waitKind,
+      ...controlPr(ctx, run),
     });
   }
   rows.sort((a, b) => TIER_ORDER[a.tier] - TIER_ORDER[b.tier] || a.key.localeCompare(b.key));
@@ -191,8 +264,8 @@ async function failedRunRows(
       continue;
     }
     if (run.state !== 'failed' || run.reason === null) continue;
-    const repo = repoOf(ctx.factory.current(), run.app);
     const facts = await runFacts(ctx, run);
+    const repo = facts?.repo;
     if (!repo || !facts) {
       missing = true;
       continue;
@@ -210,15 +283,36 @@ async function failedRunRows(
       branchUrl: pushed ? branchUrl(repo, run.branch) : null,
       prNumber: run.prNumber,
       prUrl: run.prNumber !== null ? prUrl(repo, run.prNumber) : null,
+      ...controlPr(ctx, run),
     });
   }
   return { rows, missing };
 }
 
-async function runFacts(ctx: ServiceContext, run: Run): Promise<{ key: string; title: string } | null> {
+async function runFacts(
+  ctx: ServiceContext,
+  run: Run,
+): Promise<{ key: string; title: string; repo: Repo | null } | null> {
   const [item, brief] = await Promise.all([ctx.store.getWorkItem(run.workItemId), ctx.store.getBrief(run.briefId)]);
   if (!item || !brief) return null;
-  return { key: item.key, title: displayLine(brief.body.title) };
+  return { key: item.key, title: displayLine(brief.body.title), repo: await runRepo(ctx, run, item) };
+}
+
+/**
+ * The repo of a run's pull request: the configured app's, or (§3.4) an onboarding run's new repo,
+ * not yet in `factory.yaml`, read back from its item's canonical URL.
+ */
+async function runRepo(ctx: ServiceContext, run: Run, item: WorkItem): Promise<Repo | null> {
+  const configured = repoOf(ctx.factory.current(), run.app);
+  if (configured || item.route !== 'onboard' || !item.requestTextId) return configured;
+  const url = await ctx.store.getText(item.requestTextId);
+  return url === null ? null : repoOfOnboardUrl(url.trim());
+}
+
+/** §3.4: an onboarding run's control-repo pull request, in the control repo. */
+function controlPr(ctx: ServiceContext, run: Run): { controlPr?: { number: number; url: string } } {
+  if (run.controlPrNumber === null) return {};
+  return { controlPr: { number: run.controlPrNumber, url: prUrl(ctx.config.controlRepo, run.controlPrNumber) } };
 }
 
 /** The reasons of the run's latest `tier.chosen` row (the run row keeps only the tier). */
