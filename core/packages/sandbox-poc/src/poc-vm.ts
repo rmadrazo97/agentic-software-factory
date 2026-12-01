@@ -23,6 +23,7 @@ import {
 } from '@asf/seams';
 import { type CallInput, type CallResult, callRunner, utf8Capped } from './call.js';
 import type { RunnerChannel } from './channel.js';
+import { isOpenEgress } from './local.js';
 import {
   encodeExecHeader,
   execSeconds,
@@ -88,7 +89,9 @@ export class PocVmSandbox implements Sandbox {
   ): Promise<SandboxHandle> {
     if (!isRunnerId(runId) || !isRunnerId(stepId)) throw new SandboxError('internal', 'ids must match [A-Za-z0-9-]+');
     // Egress is open and no proxy can be enforced in the PoC VM; a route that needs one cannot run here.
-    if (opts.proxy) throw new SandboxError('internal', 'poc-vm cannot apply a proxy');
+    // Decision 80: local mode's open-local proxy names no listener (`OPEN_EGRESS`), so there is
+    // nothing to apply; any real proxy is still refused.
+    if (opts.proxy && !isOpenEgress(opts.proxy)) throw new SandboxError('internal', 'poc-vm cannot apply a proxy');
     const r = await this.call('create', [runId, stepId]);
     if (r.code === RUNNER_EXIT.refused) throw new SandboxRefused(parseRefusals(r.stdout.toString('utf8')));
     if (r.code !== RUNNER_EXIT.ok) this.fail('create', r);

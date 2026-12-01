@@ -19,6 +19,7 @@ import {
   WorkItemKeySchema,
 } from '@asf/api';
 import type { Caller, Digests, ServiceContext } from '../context.js';
+import { localModeViewOf } from '../local-mode.js';
 import { type AutoMergeRun, autoMergeBlock, autoMergeRuns, isLaterChange, revertedAfter } from './digest-automerge.js';
 import {
   buildDigest,
@@ -58,7 +59,9 @@ export interface DigestOptions {
 export function createDigests(ctx: DigestContext, o: DigestOptions = {}): Digests {
   return {
     async build(week, reader) {
-      const view = await buildFor(ctx, week, reader);
+      // Decision 80: local mode heads the digest (absent in cloud mode).
+      const local = localModeViewOf(ctx.config);
+      const view = { ...(await buildFor(ctx, week, reader)), ...(local ? { localMode: local } : {}) };
       if (o.launch === false) return view;
       const { start, end } = weekBounds(week);
       return DigestViewSchema.parse({ ...view, ...(await launchDigest(ctx, week, start, end)) });

@@ -28,7 +28,10 @@ import { PACK_ROOT } from './root.js';
 export interface SecurityPack {
   readonly name: typeof PACK_NAME;
   readonly version: string;
-  /** `security:script-triage` (the `alert` lane) and `security:scanner` (the `schedule` lane). */
+  /**
+   * `security:script-triage` and (v0.8 log watch) `security:log-triage`, each an `alert` lane's
+   * agent, and `security:scanner` (a v1.x `schedule` lane: inert in v0.8).
+   */
   readonly agents: Readonly<Record<AgentName, PackAgent>>;
   readonly skills: Readonly<Record<SkillName, PackSkill>>;
   /**
@@ -51,7 +54,11 @@ export function loadSecurityPack(root: string = PACK_ROOT): SecurityPack {
   const manifest = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')) as { version: string };
   const agent = (a: AgentName): PackAgent =>
     Object.freeze({ name: `${PACK_NAME}:${a}`, card: body(root, agentFile(a)), tools: [...AGENT_TOOLS] });
-  const agents: Record<AgentName, PackAgent> = { 'script-triage': agent('script-triage'), scanner: agent('scanner') };
+  const agents: Record<AgentName, PackAgent> = {
+    'script-triage': agent('script-triage'),
+    scanner: agent('scanner'),
+    'log-triage': agent('log-triage'),
+  };
   if (Object.keys(agents).sort().join() !== [...AGENTS].sort().join())
     throw new Error('security pack: agent list drift');
   const skills = Object.fromEntries(

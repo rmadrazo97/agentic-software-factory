@@ -20,13 +20,42 @@ export const ALERT_FIELDS = {
   firing: { kind: 'bool', required: true },
 } as const;
 
-export function baseConfig(over: { github?: Record<string, unknown>; alert?: Record<string, unknown> } = {}) {
+/** v0.8 agentic defence: a token-auth log-watch source (the six fixed fields filled in by default). */
+export const LOGS_SOURCE = {
+  name: 'shop-logs',
+  kind: 'alert',
+  auth: 'token',
+  secret: 'hooks.shop-logs',
+  app: 'shop',
+  lane: 'log-watch',
+} as const;
+export const LOGS_TOKEN = 'b7c1e0f4a9d2c3b4a5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c';
+
+export function baseConfig(
+  over: { github?: Record<string, unknown>; alert?: Record<string, unknown>; logs?: Record<string, unknown> } = {},
+) {
   return {
     listen: { host: '127.0.0.1', port: 8790 },
     sources: [
       { name: 'github', kind: 'github', secret: 'hooks.github', ...over.github },
-      { name: 'sensor', kind: 'alert', secret: 'hooks.sensor', fields: ALERT_FIELDS, ...over.alert },
-      { name: 'other', kind: 'alert', secret: 'hooks.other', fields: { alert_id: { kind: 'id' } } },
+      {
+        name: 'sensor',
+        kind: 'alert',
+        secret: 'hooks.sensor',
+        app: 'shop',
+        lane: 'sensor',
+        fields: ALERT_FIELDS,
+        ...over.alert,
+      },
+      {
+        name: 'other',
+        kind: 'alert',
+        secret: 'hooks.other',
+        app: 'shop',
+        lane: 'other',
+        fields: { alert_id: { kind: 'id' } },
+      },
+      ...(over.logs ? [{ ...LOGS_SOURCE, ...over.logs }] : []),
     ],
   };
 }
@@ -35,6 +64,7 @@ export const REGISTRY: Record<string, string> = {
   'hooks.github': GH_SECRET,
   'hooks.sensor': ALERT_SECRET,
   'hooks.other': OTHER_SECRET,
+  'hooks.shop-logs': LOGS_TOKEN,
 };
 
 export function fixture(path: string): Buffer {
@@ -204,4 +234,36 @@ export function tamperEvents(t: RecordingTelemetry) {
 
 export function nowSeconds(clock: FakeClock): number {
   return Math.floor(clock.now().getTime() / 1000);
+}
+
+/** A log-watch alert as a monitoring tool sends it: one Bearer header and the JSON body. */
+export function tokenDelivery(i: {
+  body: Buffer | string | Record<string, unknown>;
+  token?: string | null;
+  authorization?: string;
+  source?: string;
+  method?: string;
+  contentType?: string;
+  headers?: Record<string, string | undefined>;
+}): InboundDelivery & { tracked: TrackedBody } {
+  const raw = typeof i.body === 'string' || Buffer.isBuffer(i.body) ? i.body : JSON.stringify(i.body);
+  const body = typeof raw === 'string' ? Buffer.from(raw, 'utf8') : raw;
+  const tracked = TrackedBody.of(body);
+  const headers: Record<string, string> = {
+    'content-type': i.contentType ?? 'application/json',
+    'content-length': String(body.length),
+  };
+  const token = i.token === undefined ? LOGS_TOKEN : i.token;
+  if (i.authorization !== undefined) headers.authorization = i.authorization;
+  else if (token !== null) headers.authorization = `Bearer ${token}`;
+  for (const [k, v] of Object.entries(i.headers ?? {})) {
+    if (v === undefined) delete headers[k];
+    else headers[k] = v;
+  }
+  return { method: i.method ?? 'POST', source: i.source ?? 'shop-logs', headers, body: tracked, tracked };
+}
+
+/** A well-formed log-watch body for `shop`. */
+export function logAlert(over: Record<string, unknown> = {}): Record<string, unknown> {
+  return { app: 'shop', rule: 'login-failures', severity: 'high', count: 412, window: 300, alert_id: 'mon-17-1796000000', ...over };
 }

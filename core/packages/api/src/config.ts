@@ -2,7 +2,7 @@
 // files at the control repo's protected head, and what the service enforces. Only the
 // `enforced` leaves of the subset table appear here; a refused leaf never loads.
 import { z } from 'zod';
-import type { DeployLaunchFields } from './deploy.js';
+import type { DeployLaunchFields, DeployMode } from './deploy.js';
 import type { Repo } from './ids.js';
 import { AppNameSchema, RepoSchema, ShaSchema } from './ids.js';
 import type { FactoryLock, LockedPack, PackTreeEntry } from './pack.js';
@@ -136,6 +136,13 @@ export interface DeploySeatBoxConfig {
 
 /** v0.8 adds the launch fields (`deploy.ts`: credentials, dump, pages, tracker, listen, channel, organisation). */
 export interface DeployConfig extends DeployLaunchFields {
+  /** Decision 80: `local` runs on the owner's Mac (`DEPLOY_MODES`, `deploy.ts`). Absent: `cloud`. */
+  mode?: DeployMode;
+  /**
+   * Decision 80: whether this install does client work. Local mode starts only when it is the
+   * literal `false` (absent is unknown, so refused: fail closed). Cloud mode does not read it.
+   */
+  clientWork?: boolean;
   /** Null: no sandbox adapter configured, so no run starts (`isolation-unavailable`). */
   sandbox: DeploySandboxConfig | null;
   /** Null: no proxy configured, so no run starts (`proxy-required`). */

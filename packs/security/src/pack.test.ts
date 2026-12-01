@@ -41,7 +41,9 @@ describe('the switch: the lock', () => {
     expect(pack?.name).toBe('security');
     expect(pack?.agents['script-triage']).toMatchObject({ name: 'security:script-triage', tools: ['raise'] });
     expect(pack?.agents.scanner).toMatchObject({ name: 'security:scanner', tools: ['raise'] });
-    expect(Object.keys(pack?.skills ?? {}).sort()).toEqual(['scan', 'script-audit', 'script-triage']);
+    expect(pack?.agents['log-triage']).toMatchObject({ name: 'security:log-triage', tools: ['raise'] });
+    expect(Object.keys(pack?.skills ?? {}).sort()).toEqual(['log-triage', 'scan', 'script-audit', 'script-triage']);
+    expect(pack?.skills['log-triage'].name).toBe('security:log-triage');
     expect(pack?.skills['script-triage'].name).toBe('security:script-triage');
     expect(pack?.skills['script-triage'].body.startsWith('---')).toBe(false);
     expect(pack?.sensorTemplate.monitor).toContain('source-sha256:');

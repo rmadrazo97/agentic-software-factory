@@ -1,0 +1,37 @@
+lockfileVersion: '9.0'
+
+settings:
+  autoInstallPeers: true
+  excludeLinksFromLockfile: false
+
+importers:
+
+  .:
+    dependencies:
+      '@acme/ui':
+        specifier: workspace:*
+        version: link:packages/ui
+      lodash:
+        specifier: ^4.17.20
+        version: 4.17.20
+
+packages:
+
+  '@babel/core@7.24.0':
+    resolution: {integrity: sha512-AAAA}
+    engines: {node: '>=6.9.0'}
+
+  lodash@4.17.20:
+    resolution: {integrity: sha512-PlhdFcillOINfeV7Ni6oF1TAEayyZBoZ8bcshTHqOYJYlrqzRK5hagpagky5o4HfCzzd1TRkXPMFq6cKk9rGmA==}
+
+  '@acme/secret@1.0.0':
+    resolution: {integrity: sha512-CCCC, tarball: https://npm.acme.example/@acme/secret/-/secret-1.0.0.tgz}
+
+  local-thing@file:vendor/local-thing:
+    resolution: {directory: vendor/local-thing, type: directory}
+
+snapshots:
+
+  '@babel/core@7.24.0': {}
+
+  lodash@4.17.20: {}

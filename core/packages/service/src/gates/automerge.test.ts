@@ -16,7 +16,7 @@ import {
 import type { Pr } from '@asf/seams';
 import { describe, expect, it } from 'vitest';
 import type { AutoMergeReport, AutoMergeReportInput, People, TierDecision } from '../context.js';
-import { joinReports, reportAutoMerge } from './automerge.js';
+import { joinReports, reportAutoMerge, withCooldownException } from './automerge.js';
 import { createGates, type GatesDeps } from './gates.js';
 import { addBlockers, itemBlockers, withNoOwner } from './launch-blockers.js';
 import { chooseTier } from './tier.js';
@@ -156,8 +156,10 @@ describe('Gates.autoMergeReport (3.6)', () => {
     ['data-unavailable', { pr: null }],
   ];
 
-  // v0.8 (V8-6): the three blockers `judgeHead` adds after the report, each with its facts.
+  // v0.8 (V8-6): the blockers `judgeHead` adds after the report, each with its facts; and (VS-3,
+  // inv-86) `cooldown-exception`, from the run's written `runs.cooldown_version`.
   const v08Cases: [AutoMergeBlocker, () => Promise<AutoMergeReport>][] = [
+    ['cooldown-exception', async () => withCooldownException(gates.autoMergeReport(facts()), '1.3.1')],
     [
       'non-member',
       async () =>
@@ -184,10 +186,7 @@ describe('Gates.autoMergeReport (3.6)', () => {
   ];
 
   it('covers every blocker once', () => {
-    // v0.8 agentic defence: `cooldown-exception` is VS-3's (`runs.cooldown_version`), which adds its case.
-    expect([...cases.map(([b]) => b), ...v08Cases.map(([b]) => b)].sort()).toEqual(
-      AUTO_MERGE_BLOCKERS.filter((b) => b !== 'cooldown-exception').sort(),
-    );
+    expect([...cases.map(([b]) => b), ...v08Cases.map(([b]) => b)].sort()).toEqual([...AUTO_MERGE_BLOCKERS].sort());
   });
 
   for (const [blocker, judgeV08] of v08Cases) {
@@ -421,5 +420,28 @@ describe('inv-46: diff coverage is built in (decision 44)', () => {
       });
     expect(t(null)).toEqual(t('success'));
     expect(t('failure')).toEqual(t('success'));
+  });
+});
+
+describe('cooldown-exception (VS-3, inv-86, decision 76)', () => {
+  it('a run with an exception written never would auto-merge; one without is judged as any other', () => {
+    const would = gates.autoMergeReport(facts());
+    expect(would).toEqual({ would: true, blockers: [] });
+    // Decision 76: no blanket blocker on watch fixes; only the written exception adds one.
+    expect(withCooldownException(would, null)).toBe(would);
+    expect(withCooldownException(would, '1.3.1')).toEqual({ would: false, blockers: ['cooldown-exception'] });
+  });
+
+  it('only adds: other blockers stay, in api order, and a reasonless "no" stays unreadable', () => {
+    const blocked = gates.autoMergeReport(facts({ origin: 'agent', diffTruncated: true }));
+    const r = withCooldownException(blocked, '2.0.0');
+    expect(r.would).toBe(false);
+    expect(r.blockers).toEqual(AUTO_MERGE_BLOCKERS.filter((b) => [...blocked.blockers, 'cooldown-exception'].includes(b)));
+    expect(withCooldownException({ would: false, blockers: [] }, '2.0.0')).toEqual({
+      would: false,
+      blockers: ['data-unavailable', 'cooldown-exception'],
+    });
+    // Joined with another Policy's report, the blocker survives.
+    expect(joinReports([r, gates.autoMergeReport(facts())]).blockers).toContain('cooldown-exception');
   });
 });

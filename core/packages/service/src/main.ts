@@ -70,6 +70,14 @@ import { createHttpApi, type DoorAuthorization, type HttpApi } from './http.js';
 import { privateTracker } from './items/index.js';
 import type { People } from './launch-context.js';
 import {
+  isLocalMode,
+  localModeAppProblems,
+  localModeRefusal,
+  localModeStartProblems,
+  localModeViewOf,
+  logLocalMode,
+} from './local-mode.js';
+import {
   BUDGET_RETRY_AFTER_FAILED_START_MS,
   type BudgetTimerOptions,
   createBudgetTimer,
@@ -314,6 +322,12 @@ export async function startService(
   };
   const log = options.log ?? jsonLogger();
   const clock = adapters.clock ?? systemClock;
+  // Decision 80: `deploy.mode: local` starts only inside decision 47's scope (never client work,
+  // never a key route, the owner's own repos and tracker); say which protections are off. Cloud
+  // mode (the default) is unchanged: wiring refuses it without `deploy.sandbox` (review M3).
+  const localProblems = localModeStartProblems(config);
+  if (localProblems.length > 0) throw new ServiceStartError('config', localModeRefusal(localProblems));
+  if (isLocalMode(config)) logLocalMode(log);
   // v0.8 (inv-79; decision 7; request V8-9 §2): the credential registry before anything is wired. A
   // production entry, a duplicate, a file that is not this user's 0600 file or a value with a known
   // live prefix refuses the start; problems name the rule and the entry, never a value or a path.
@@ -446,6 +460,7 @@ export async function startService(
       factory,
       log,
       now: () => clock.now(),
+      localMode: localModeViewOf(config),
     });
 
     // The configured port until the MCP door listens; then the door's bound address.
@@ -629,6 +644,14 @@ export async function startService(
     } catch (e) {
       log.warn('startup.config_unreadable', { error: e instanceof Error ? e.name : 'unknown' });
     }
+    // Decision 80: in local mode an applied config must hold only the owner's own repos and the
+    // seat route. With none applied yet nothing runs; later, each run's start refuses a repo outside
+    // the owner's account (`repo-not-owned`) and a route this deployment does not wire.
+    const applied = factory.current();
+    if (applied) {
+      const appProblems = localModeAppProblems(config, applied);
+      if (appProblems.length > 0) throw new ServiceStartError('config', localModeRefusal(appProblems));
+    } else if (isLocalMode(config)) log.warn('startup.local_mode_apps_unchecked', { rule: 'not-applied' });
 
     // v0.7 (3.4, V7-5): the month is loaded before any module starts a step; preflight is logged.
     const budgetStart = await startBudget(ctx);

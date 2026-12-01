@@ -5,6 +5,7 @@
 import { createHash } from 'node:crypto';
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
+import { LOG_WATCH_ALERT_FIELDS } from '@asf/api';
 import { SCRIPT_MONITOR_ALERT_FIELDS } from '@asf/script-monitor';
 import { InventoryError, parseInventory } from '@asf/script-monitor/sensor';
 import { parse } from 'yaml';
@@ -15,6 +16,7 @@ import {
   AGENT_TOOLS,
   AGENTS,
   agentFile,
+  LOG_RULES_PATH,
   PACK_MANIFEST,
   PACK_NAME,
   PACK_TOP_LEVEL,
@@ -22,6 +24,7 @@ import {
   skillFile,
   TEMPLATE_FILES,
 } from './layout.js';
+import { readLogGoldens } from './log-golden.js';
 import type { PackProblem } from './problems.js';
 import { checkText } from './text-rules.js';
 
@@ -56,6 +59,23 @@ const TRIAGE_MUST_HOLD = [
   'never get the script',
   `Script <script> may be compromised`,
   `Script <script> changed: owner to review`,
+];
+
+/** Phrases the log triage skill must keep, so its fixed rules and the goldens' checks cannot drift. */
+const LOG_TRIAGE_MUST_HOLD = [
+  'log:<app>#<rule>',
+  '"kind": "alert"',
+  '`private: true`',
+  '`private: false`',
+  'judged benign by a', // "judged benign by a model, not reviewed" (line-wrapped in the skill)
+  'You never read a log',
+  'cannot make an alert benign',
+  'has no entry whose `id` equals `rule`',
+  'Never copy the runbook',
+  'Possible attack: log rule <rule>',
+  'Log rule <rule>: owner to review',
+  'a guess from the alert',
+  LOG_RULES_PATH,
 ];
 
 function read(root: string, rel: string, add: Add): string | null {
@@ -196,7 +216,17 @@ function problemsOf(ps: PackProblem[], add: Add): void {
   for (const p of ps) add(p.file, p.line, p.rule, p.message);
 }
 
-function checkDrift(triage: string | null, scan: string | null, add: Add): void {
+function checkDrift(triage: string | null, scan: string | null, logTriage: string | null, add: Add): void {
+  if (logTriage !== null) {
+    const flat = logTriage.replace(/\s*\n\s*/g, ' ');
+    for (const phrase of LOG_TRIAGE_MUST_HOLD) {
+      if (!flat.includes(phrase)) add(skillFile('log-triage'), 0, 'skill-drift', `must keep "${phrase}"`);
+    }
+    for (const field of Object.keys(LOG_WATCH_ALERT_FIELDS)) {
+      if (!logTriage.includes(`\`${field}\``))
+        add(skillFile('log-triage'), 0, 'skill-drift', `must name the field \`${field}\``);
+    }
+  }
   if (triage !== null) {
     const flat = triage.replace(/\s*\n\s*/g, ' ');
     for (const phrase of TRIAGE_MUST_HOLD) {
@@ -337,10 +367,10 @@ export function lintPack(root: string): PackProblem[] {
     (typeof SKILLS)[number],
     string | null
   >;
-  checkDrift(bodies['script-triage'], bodies.scan, add);
+  checkDrift(bodies['script-triage'], bodies.scan, bodies['log-triage'], add);
   checkWorkflow(root, add);
   checkInventoryExample(root, add);
   checkBundle(root, add);
-  problems.push(...readGoldens(root).problems);
+  problems.push(...readGoldens(root).problems, ...readLogGoldens(root).problems);
   return problems;
 }

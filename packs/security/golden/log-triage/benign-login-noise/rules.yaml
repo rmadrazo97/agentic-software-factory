@@ -1,0 +1,17 @@
+rules:
+  - id: login-failures
+    owner: "@acme/identity"
+    dashboard: https://grafana.example/d/logins
+    runbook: |
+      What it means: failed sign-ins on the storefront, counted by the tool over the window.
+      Benign when: fewer than 50 in 300 seconds. People mistype passwords.
+      Suspect an attack when: more than 500 in 300 seconds, or any firing with severity critical. That is credential stuffing.
+      Steps: open the dashboard, check the top source networks, and if it is an attack turn on the sign-in rate limit.
+  - id: admin-404s
+    owner: "@acme/platform"
+    dashboard: https://grafana.example/d/admin
+    runbook: |
+      What it means: requests for admin paths that do not exist.
+      Benign when: fewer than 20 in 600 seconds. Crawlers probe these paths all day.
+      Suspect an attack when: more than 200 in 600 seconds.
+      Steps: check the dashboard for one source sending most of them, and block it at the edge.

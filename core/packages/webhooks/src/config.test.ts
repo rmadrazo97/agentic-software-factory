@@ -4,7 +4,7 @@ import { ALERT_FIELDS } from './testing/harness.js';
 
 const listen = { host: '127.0.0.1', port: 8790 };
 const gh = { name: 'github', kind: 'github', secret: 'hooks.github' };
-const alert = { name: 'sensor', kind: 'alert', secret: 'hooks.sensor', fields: ALERT_FIELDS };
+const alert = { name: 'sensor', kind: 'alert', secret: 'hooks.sensor', app: 'shop', lane: 'sensor', fields: ALERT_FIELDS };
 
 function problems(raw: unknown): string[] {
   try {
@@ -109,3 +109,67 @@ describe('refusals', () => {
     expect(p.length).toBe(3);
   });
 });
+
+describe('v0.8 agentic defence: app, lane, token auth and caps', () => {
+  const logs = { name: 'shop-logs', kind: 'alert', auth: 'token', secret: 'hooks.shop-logs', app: 'shop', lane: 'log-watch' };
+
+  it('a token source gets the log-watch fields, the default caps, no window and a 7-day ledger', () => {
+    const s = resolveHooksConfig({ listen, sources: [logs] })?.sources.get('shop-logs');
+    expect(s).toMatchObject({
+      auth: 'token',
+      app: 'shop',
+      lane: 'log-watch',
+      caps: { perRuleHour: 2, perHour: 6, perDay: 24 },
+      windowSeconds: 0,
+      retentionMs: 7 * 24 * 3600e3,
+      maxBodyBytes: 8192,
+      logWatch: true,
+    });
+    expect([...(s?.fields.keys() ?? [])].sort()).toEqual(['alert_id', 'app', 'count', 'rule', 'severity', 'window']);
+  });
+
+  it('an hmac alert source keeps its scheme; github has no app, lane, caps or auth', () => {
+    const r = resolveHooksConfig({ listen, sources: [gh, alert] });
+    expect(r?.sources.get('sensor')).toMatchObject({ auth: 'hmac', app: 'shop', lane: 'sensor', logWatch: false });
+    expect(r?.sources.get('github')).toMatchObject({ auth: 'hmac', app: null, lane: null, caps: null });
+  });
+
+  it('a source may lower a cap', () => {
+    const s = resolveHooksConfig({ listen, sources: [{ ...logs, caps: { perDay: 10 } }] })?.sources.get('shop-logs');
+    expect(s?.caps).toEqual({ perRuleHour: 2, perHour: 6, perDay: 10 });
+  });
+
+  it.each([
+    ['an alert source without app', { ...alert, app: undefined }, /\.app/],
+    ['an alert source without lane', { ...alert, lane: undefined }, /\.lane/],
+    ['an app that is not a name', { ...alert, app: 'Shop App' }, /\.app/],
+    ['a lane that is not a name', { ...alert, lane: '../x' }, /\.lane/],
+    ['github with token auth', { ...gh, auth: 'token' }, /alert sources only/],
+    ['github with an app', { ...gh, app: 'shop' }, /\.app: alert sources only/],
+    ['github with caps', { ...gh, caps: { perDay: 1 } }, /\.caps: alert sources only/],
+    ['an unknown auth', { ...logs, auth: 'basic' }, /\.auth/],
+    ['a token source with other fields', { ...logs, fields: ALERT_FIELDS }, /exactly the log-watch fields/],
+    [
+      'a token source with an optional alert_id',
+      { ...logs, fields: { ...LOG_FIELDS, alert_id: { kind: 'id' } } },
+      /exactly the log-watch fields/,
+    ],
+    ['a token source with a window', { ...logs, windowSeconds: 60 }, /windowSeconds: hmac sources only/],
+    ['a cap raised (decision 78)', { ...logs, caps: { perDay: 25 } }, /perDay: 1\.\.24/],
+    ['a cap of zero', { ...logs, caps: { perRuleHour: 0 } }, /perRuleHour/],
+    ['caps out of order', { ...logs, caps: { perRuleHour: 2, perHour: 1 } }, /perRuleHour <= perHour/],
+    ['an unknown cap', { ...logs, caps: { perMinute: 1 } }, /unknown key "perMinute"/],
+    ['an alert body cap over 8 KiB', { ...logs, maxBodyBytes: 8193 }, /maxBodyBytes: 64\.\.8192/],
+  ])('%s is refused', (_n, source, re) => {
+    expect(problems({ listen, sources: [source] }).join('\n')).toMatch(re);
+  });
+});
+
+const LOG_FIELDS = {
+  app: { kind: 'id', required: true },
+  rule: { kind: 'id', required: true },
+  severity: { kind: 'id', required: true },
+  count: { kind: 'number', required: true },
+  window: { kind: 'number', required: true },
+  alert_id: { kind: 'id', required: true },
+};

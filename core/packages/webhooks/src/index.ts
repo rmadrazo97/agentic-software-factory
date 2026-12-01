@@ -1,9 +1,11 @@
-// @asf/webhooks: signed inbound webhook intake for the v1.x TRG module. Off unless
-// `DeployConfig.hooks` names a source; its only output is a fixed-field `WakeUp`.
+// @asf/webhooks: signed inbound webhook intake for TRG (v0.8 agentic defence: the alert half and
+// token auth). Off unless `DeployConfig.hooks` names a source; its only output is a fixed-field
+// `WakeUp`.
 export { checkDeclaredLength, readCapped } from './body.js';
 export {
   DEFAULTS,
   HooksConfigError,
+  isLogWatchFields,
   LIMITS,
   type ResolvedHooks,
   type ResolvedSource,
@@ -18,7 +20,9 @@ export {
   type InboundDelivery,
   type IntakeResult,
   type SourceCounts,
+  tokensEqual,
   UNKNOWN_SOURCE_LABEL,
+  type WakeVerdict,
 } from './intake.js';
 export { MemoryDeliveryLedger } from './ledger.js';
 export {

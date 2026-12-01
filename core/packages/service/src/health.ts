@@ -13,7 +13,7 @@
 // v0.4 §1: the export line (on or off, backlog rows, oldest unsent age), read live from the cursor.
 // v0.8 (3.1): `createHealthz`, the fixed fields of `GET /healthz` and `factory-admin health`.
 import { stat } from 'node:fs/promises';
-import type { ExportHealth, Store } from '@asf/api';
+import { type ExportHealth, type LocalModeView, LocalModeViewSchema, type Store } from '@asf/api';
 import {
   type EgressPlan,
   type Harness,
@@ -64,6 +64,8 @@ export interface HealthDeps {
   };
   log: ServiceLogger;
   now: () => Date;
+  /** Decision 80: local mode's view (what it sets aside); null or absent in cloud mode. */
+  localMode?: LocalModeView | null;
 }
 
 const RULE_RE = /^[a-z0-9-]{1,64}$/;
@@ -270,6 +272,8 @@ export function createHealth(deps: HealthDeps): HealthProbe {
         extraUsageOffConfirmedAt: deps.config.extraUsageOffConfirmedAt,
         // Absent when the backlog cannot be read: the doors show "unknown", never a guess.
         ...(exp ? { export: exp } : {}),
+        // Decision 80: local mode, first in every door (absent in cloud mode).
+        ...(deps.localMode ? { localMode: deps.localMode } : {}),
       };
     },
   };
@@ -318,13 +322,15 @@ export const HealthzSchema = z
       .object({ release: z.string().regex(OFFERED_RE), offeredAgeDays: z.number().int().nonnegative().nullable() })
       .strict()
       .nullable(),
+    /** Decision 80: present only in local mode (`deploy.mode: local`): the seat route and what is off. */
+    localMode: LocalModeViewSchema.optional(),
   })
   .strict();
 export type Healthz = z.infer<typeof HealthzSchema>;
 
 export interface HealthzDeps {
   /** The service's reporter; `factory-admin health` passes its own (no probe: `not-probed`). */
-  health: { report(): Promise<Pick<FactoryHealth, 'vm' | 'export'>> };
+  health: { report(): Promise<Pick<FactoryHealth, 'vm' | 'export' | 'localMode'>> };
   store: Pick<Store, 'getFactoryState'>;
   now: () => Date;
   /** `ASF_RELEASE`, `ASF_BUILT_AT` (the Dockerfile), `ASF_SERVICE_IMAGE` (compose.yaml). Default `process.env`. */
@@ -387,6 +393,7 @@ export function createHealthz(d: HealthzDeps): { read(): Promise<Healthz> } {
                     : Math.max(0, Math.floor((now.getTime() - offeredAt.getTime()) / 86_400_000)),
               }
             : null,
+        ...(report.localMode ? { localMode: report.localMode } : {}),
       });
     },
   };

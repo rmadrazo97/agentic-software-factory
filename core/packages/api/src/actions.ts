@@ -12,6 +12,7 @@
 // anything else the `ApiErrorBody`. Outputs are already masked by the service.
 import { z } from 'zod';
 import { ConfigViewSchema } from './config.js';
+import { LocalModeViewSchema } from './deploy.js';
 import type { DoorKind } from './door.js';
 import { ApiError, type ApiErrorCode } from './errors.js';
 import {
@@ -789,6 +790,8 @@ export const DigestViewSchema = z
     valueNote: DigestValueNoteSchema.optional(),
     /** v0.8 (3.1, inv-84): host sessions the hook saw in the window, one line each. Optional as above. */
     operatorSessions: z.array(OperatorSessionRowSchema).max(200).optional(),
+    /** Decision 80: present only in local mode (`deploy.mode: local`), what it sets aside. */
+    localMode: LocalModeViewSchema.optional(),
     /**
      * Decisions 68 and 75: the switch and the review-optional repos now, and every `merge.auto`
      * row in the window, oldest first (at most `DIGEST_MERGE_AUTO_MAX`; `more` counts the rest).
@@ -979,6 +982,8 @@ export const ACTIONS = {
                * Optional only so an older service's answer parses; every v0.4 producer sets it.
                */
               export: ExportHealthSchema.optional(),
+              /** Decision 80: present only in local mode (`deploy.mode: local`), what it sets aside. */
+              localMode: LocalModeViewSchema.optional(),
             })
             .strict(),
           paused: z.boolean(),

@@ -6,14 +6,14 @@ export const PACK_NAME = 'security';
 export const PACK_MANIFEST = 'pack.yaml';
 
 /** Agent cards: `agents/<name>.md`. Each holds `raise` as its only tool. */
-export const AGENTS = ['script-triage', 'scanner'] as const;
+export const AGENTS = ['script-triage', 'scanner', 'log-triage'] as const;
 export type AgentName = (typeof AGENTS)[number];
 export const agentFile = (n: AgentName): string => `agents/${n}.md`;
 /** The only tool a security agent may name (`RAISE_TOOL`; a pack can only shrink the tool list, inv-25). */
 export const AGENT_TOOLS = ['raise'] as const;
 export const AGENT_CARD_MAX_LINES = 40;
 
-export const SKILLS = ['scan', 'script-triage', 'script-audit'] as const;
+export const SKILLS = ['scan', 'script-triage', 'script-audit', 'log-triage'] as const;
 export type SkillName = (typeof SKILLS)[number];
 export const skillFile = (n: SkillName): string => `skills/${n}/SKILL.md`;
 
@@ -28,6 +28,16 @@ export const TEMPLATE_FILES = {
 /** Golden cases of the triage skill: `golden/script-triage/<case>/{input,output}.json`. */
 export const GOLDEN_DIR = 'golden/script-triage';
 export const GOLDEN_MIN_CASES = 8;
+
+/**
+ * v0.8 agentic defence (VS-2): golden cases of the `log-triage` skill,
+ * `golden/log-triage/<case>/{input.json,rules.yaml,output.json}`; `rules.yaml` is the app's
+ * `LOG_RULES_PATH` as the run would read it, hostile cases included.
+ */
+export const LOG_GOLDEN_DIR = 'golden/log-triage';
+export const LOG_GOLDEN_MIN_CASES = 5;
+/** Where an app keeps its log-watch rules (VS-5's kit); `.github/**` is always-human. */
+export const LOG_RULES_PATH = '.github/log-watch/rules.yaml';
 
 /** Folders and files that may exist in the pack. `policies/` is absent on purpose (inv-X-3). */
 export const PACK_TOP_LEVEL = [
@@ -79,10 +89,10 @@ export const FORGE_VENDOR_NAMES = ['github', 'gitlab', 'bitbucket', 'gitea', 'fo
 export const PLACEHOLDER_MARKERS = ['{{', '${', 'TODO', 'TBD', 'FIXME', 'XXX'] as const;
 
 /**
- * The one forge path pack text may name: the monitor's folder, which the design fixes
- * (`.github/script-monitor/`). It is a path the triage run reads, not a vendor claim.
+ * The forge paths pack text may name: the monitor's folder and the log-watch folder, which the
+ * design fixes. They are paths a triage run reads, not a vendor claim.
  */
-export const ALLOWED_FORGE_PATH = '.github/script-monitor/';
+export const ALLOWED_FORGE_PATHS = ['.github/script-monitor/', '.github/log-watch/'] as const;
 
 /** Words a triage raise about a critical script must not hold: no removal is proposed (SEC-3). */
 export const REMOVAL_WORDS = /\b(remov|delet|quarantin|block|disabl|uninstall|strip|take it off|turn it off)\w*/i;

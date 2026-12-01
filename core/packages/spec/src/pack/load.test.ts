@@ -4,7 +4,7 @@
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, relative, sep } from 'node:path';
 import type { LockedPack, V08StepKind } from '@asf/api';
-import { V08_STEP_KINDS } from '@asf/api';
+import { STEP_KINDS, V08_STEP_KINDS } from '@asf/api';
 import { describe, expect, it } from 'vitest';
 import { stringify } from 'yaml';
 import { SPEC_DIR } from '../testing/tree-files.js';
@@ -110,6 +110,23 @@ describe('loadPack: a valid tree', () => {
       onboard: 'Run kit: call get_step_input.\n\nOnboard kit.\n\n# onboard\n\nThe onboard skill body.\n',
     };
     expect(pack.kitText).toEqual(expected);
+  });
+
+  it('v0.8 agentic defence: a pack without the scan kit still loads, with no scan text (an older pin stays valid)', () => {
+    expect(pack.kitText.scan).toBeUndefined();
+    expect(pack.stdin.scan).toBeUndefined();
+  });
+
+  it('v0.8 agentic defence: a pack with the scan kit composes it alone, with its stdin sentence', () => {
+    const stdin = 'build: a\nfix: b\nverify: c\nspec: d\nonboard: e\nscan: Scan sentence.\n';
+    const withScan = loadPack({
+      files: files({ 'kit/scan.md': '\nScan kit.\n\n', 'kit/stdin.yaml': stdin }),
+      lock: LOCK,
+    });
+    if (!withScan.ok) throw new Error(JSON.stringify(withScan.problems));
+    expect(withScan.pack.kitText.scan).toBe('Scan kit.\n');
+    expect(withScan.pack.stdin.scan).toBe('Scan sentence.');
+    expect(Object.keys(withScan.pack.kitText).sort()).toEqual([...STEP_KINDS].sort());
   });
 
   it('triageStdin places the request verbatim at the end, never as a pattern', () => {
@@ -328,6 +345,18 @@ describe('loadPack refuses a malformed pack (invariant 24: invalid)', () => {
       { 'kit/stdin.yaml': 'build: a\nfix: b\nverify: c\nspec: d\nonboard: "e\\nf"\n' },
       'pack.stdin',
     ],
+    // v0.8 agentic defence (VS-2): `scan`'s kit part and stdin sentence come together, or not at all.
+    ['a scan kit part without its stdin sentence', { 'kit/scan.md': 'Scan kit.\n' }, 'pack.missing-file'],
+    [
+      'a scan stdin sentence without its kit part',
+      { 'kit/stdin.yaml': 'build: a\nfix: b\nverify: c\nspec: d\nonboard: e\nscan: f\n' },
+      'pack.missing-file',
+    ],
+    [
+      'an empty scan kit part',
+      { 'kit/scan.md': '\n', 'kit/stdin.yaml': 'build: a\nfix: b\nverify: c\nspec: d\nonboard: e\nscan: f\n' },
+      'pack.empty',
+    ],
     ['a zero-width character in kit text', { 'kit/run.md': 'Run​ kit.\n' }, 'pack.hidden-text'],
     [
       'a bidi control in a skill',
@@ -427,6 +456,9 @@ describe('the packs/core folder (the pack source and test fixture)', () => {
     expect(r.pack.skills.spec.body.length).toBeGreaterThan(0);
     expect(r.pack.onboardScripts.length).toBeGreaterThan(0);
     for (const kind of V08_STEP_KINDS) expect(r.pack.kitText[kind].length, kind).toBeGreaterThan(0);
+    // v0.8 agentic defence (VS-2): packs/core ships the scan kit, composed alone.
+    expect(r.pack.kitText.scan).toBe(`${readFileSync(join(dir, 'kit', 'scan.md'), 'utf8').trim()}\n`);
+    expect(r.pack.stdin.scan).toMatch(/get_step_input/);
     expect(r.pack.triageStdin('REQ').endsWith('----- REQUEST -----\nREQ')).toBe(true);
     expect(r.policies.size).toBe(0); // core ships no policy (§13 call 6)
     // v0.5 (V5-10): when the pack ships the raise skill and tool, both load; neither is required.

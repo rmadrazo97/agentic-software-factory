@@ -1,0 +1,15 @@
+{
+  "verdict": "unclear",
+  "raiseKey": "log:shop#admin-404s",
+  "raise": {
+    "app": "shop",
+    "title": "Log rule admin-404s: owner to review",
+    "text": "The log watch alert for rule admin-404s fired on shop: severity info, 8 events in 600 seconds. It is unclear by rule 1: the rules file does not read as a rules file, so its entries were not used. This verdict is a guess from the alert's fields and the rule's runbook: no log was read. The owner checks the rule's dashboard and decides.",
+    "dedupeKey": "log:shop#admin-404s",
+    "private": false,
+    "evidence": {
+      "kind": "alert",
+      "alertId": "a-1008"
+    }
+  }
+}

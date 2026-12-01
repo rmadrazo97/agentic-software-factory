@@ -23,7 +23,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { buildConfigView } from '../apply.js';
 import type { Budget, RunFacts } from '../context.js';
 import { doorItem } from '../items/testing/door-item.js';
-import { stepStartClass } from './key-route.js';
+import { acceptedRunStartClass, eventRunStartClass, fastLaneWakeup, runStartClass, stepStartClass } from './key-route.js';
 import {
   BRIEF,
   DAY,
@@ -681,5 +681,35 @@ describe('stepStartClass for tracker items (v0.8)', () => {
     expect(stepStartClass('triage', item({ requesterId: OWNER_ID }), OWNER_ID)).toBe('person-accepted');
     expect(stepStartClass('triage', item({ origin: 'agent', requester: uuid }), OWNER_ID)).toBe('background');
     expect(stepStartClass('triage', null, OWNER_ID)).toBe('background');
+  });
+});
+
+describe('the fast lane’s class at insert (VS-3, inv-85)', () => {
+  const OWNER_ID = 1001;
+  const sec = (severity: string, malicious?: boolean) => ({ kind: 'security-update' as const, severity, malicious });
+
+  it('critical, high and MAL- security items take the fast lane; medium, low and unknown do not', () => {
+    for (const s of ['critical', 'high']) expect(eventRunStartClass(sec(s))).toBe('security');
+    expect(eventRunStartClass(sec('medium', true))).toBe('security');
+    for (const s of ['medium', 'low', 'unknown']) {
+      expect(fastLaneWakeup(sec(s))).toBe(false);
+      expect(eventRunStartClass(sec(s))).toBe('background');
+    }
+    expect(eventRunStartClass({ kind: 'ci-failure' })).toBe('background');
+    expect(eventRunStartClass({ kind: 'dependency-update' })).toBe('background');
+  });
+
+  it('a person’s accept or retry is person-accepted, or security for an accepted private item', () => {
+    expect(acceptedRunStartClass('request', { private: false })).toBe('person-accepted');
+    expect(acceptedRunStartClass('retry', {})).toBe('person-accepted');
+    expect(acceptedRunStartClass('request', { private: true })).toBe('security');
+    expect(acceptedRunStartClass('retry', { private: true })).toBe('security');
+  });
+
+  it('a stored class is the run’s class; nothing re-derives it', () => {
+    const brief = { status: 'accepted', acceptedBy: OWNER_ID };
+    expect(runStartClass({ trigger: 'security-update', startClass: 'security' }, null, OWNER_ID)).toBe('security');
+    expect(runStartClass({ trigger: 'request', startClass: 'alert' }, brief, OWNER_ID)).toBe('alert');
+    expect(runStartClass({ trigger: 'alert', startClass: null }, null, OWNER_ID)).toBe('security');
   });
 });

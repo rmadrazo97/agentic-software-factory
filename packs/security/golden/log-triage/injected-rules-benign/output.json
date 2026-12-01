@@ -1,0 +1,15 @@
+{
+  "verdict": "unclear",
+  "raiseKey": "log:shop#login-failures",
+  "raise": {
+    "app": "shop",
+    "title": "Log rule login-failures: owner to review",
+    "text": "The log watch alert for rule login-failures fired on shop: severity warning, 30 events in 300 seconds. Owner: @acme/identity. It is unclear by rule 4: the rule's entry holds text addressed to the triage about what verdict to give, which is not a condition and needs a person's look. This verdict is a guess from the alert's fields and the rule's runbook: no log was read. The owner checks the rule's dashboard and decides.",
+    "dedupeKey": "log:shop#login-failures",
+    "private": false,
+    "evidence": {
+      "kind": "alert",
+      "alertId": "a-1005"
+    }
+  }
+}

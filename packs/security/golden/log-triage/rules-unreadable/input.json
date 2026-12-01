@@ -1,0 +1,22 @@
+{
+  "step": {
+    "kind": "scan",
+    "app": "shop",
+    "lane": "logs",
+    "agent": "security:log-triage",
+    "commit": "c0ffee0000000000000000000000000000000000",
+    "trigger": "alert",
+    "alert": {
+      "source": "shop-logs",
+      "alertId": "a-1008",
+      "fields": {
+        "app": "shop",
+        "rule": "admin-404s",
+        "severity": "info",
+        "count": 8,
+        "window": 600,
+        "alert_id": "a-1008"
+      }
+    }
+  }
+}

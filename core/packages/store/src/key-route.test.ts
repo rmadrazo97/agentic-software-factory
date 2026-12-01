@@ -14,6 +14,7 @@ import {
   type NewModelCall,
   type NewRun,
   type Run,
+  type StartClass,
   type Store,
   StoreConflictError,
   type WorkItem,
@@ -89,9 +90,10 @@ describe.skipIf(!baseUrl)('key-route queries', () => {
     throw new Error('expected a refusal');
   }
 
-  function keyRun(item: WorkItem): Omit<NewRun, 'briefId' | 'trigger'> {
+  function keyRun(item: WorkItem, startClass: StartClass): Omit<NewRun, 'briefId' | 'trigger'> {
     return {
       ...newRun(item),
+      startClass,
       route: 'anthropic-api',
       spendNote: null,
       isolationDelivered: 'vm',
@@ -99,8 +101,11 @@ describe.skipIf(!baseUrl)('key-route queries', () => {
     };
   }
 
-  /** A queued run on route `anthropic-api`, accepted by the owner. */
-  async function queuedKeyRun(): Promise<{ item: WorkItem; run: Run }> {
+  /**
+   * A queued run on route `anthropic-api`, accepted by the owner. v0.8 agentic defence (VS-3): the
+   * class is written at insert, so a case that needs another one asks for it here.
+   */
+  async function queuedKeyRun(startClass: StartClass = 'person-accepted'): Promise<{ item: WorkItem; run: Run }> {
     const item = await createItem(s);
     const brief = await s.insertDraftBrief({
       workItemId: item.id,
@@ -115,7 +120,7 @@ describe.skipIf(!baseUrl)('key-route queries', () => {
       sha256: brief.sha256,
       acceptedBy: 4242,
       at: new Date(),
-      run: keyRun(item),
+      run: keyRun(item, startClass),
       actor: ACTOR,
     });
     return { item, run };
@@ -211,7 +216,7 @@ describe.skipIf(!baseUrl)('key-route queries', () => {
         route: 'anthropic-api',
         spendNote: null,
         meterMode: null,
-        startClass: null,
+        startClass: 'person-accepted',
         budgetUsd: null,
         callCap: null,
         spendUsd: 0,
@@ -224,15 +229,15 @@ describe.skipIf(!baseUrl)('key-route queries', () => {
 
   describe('setRunMeter', () => {
     it('fixes the meter facts once; the same again is a no-op, another is refused (inv-67)', async () => {
-      const { run } = await queuedKeyRun();
-      const m = { meterMode: 'usage', startClass: 'alert', budgetUsd: 1.25, callCap: null } as const;
+      const { run } = await queuedKeyRun('security');
+      const m = { meterMode: 'usage', startClass: 'security', budgetUsd: 1.25, callCap: null } as const;
       await s.setRunMeter(run.id, m);
       await s.setRunMeter(run.id, m);
-      expect(await s.getRun(run.id)).toMatchObject({ meterMode: 'usage', startClass: 'alert', budgetUsd: 1.25 });
+      expect(await s.getRun(run.id)).toMatchObject({ meterMode: 'usage', startClass: 'security', budgetUsd: 1.25 });
       for (const other of [
         { ...m, budgetUsd: 2 },
         { ...m, startClass: 'background' as const },
-        { meterMode: 'count' as const, startClass: 'alert' as const, budgetUsd: 1.25, callCap: 40 },
+        { meterMode: 'count' as const, startClass: 'security' as const, budgetUsd: 1.25, callCap: 40 },
       ]) {
         await expect(s.setRunMeter(run.id, other)).rejects.toMatchObject({ code: 'state' });
       }
@@ -240,7 +245,7 @@ describe.skipIf(!baseUrl)('key-route queries', () => {
     });
 
     it('sets count mode with its call cap', async () => {
-      const { run } = await queuedKeyRun();
+      const { run } = await queuedKeyRun('background');
       await s.setRunMeter(run.id, { meterMode: 'count', startClass: 'background', budgetUsd: 6, callCap: 40 });
       expect(await s.getRun(run.id)).toMatchObject({ meterMode: 'count', callCap: 40, budgetUsd: 6 });
     });
@@ -596,7 +601,7 @@ describe.skipIf(!baseUrl)('key-route queries', () => {
 
     it('holds a queued run out of the claim, lists it, and resumes it', async () => {
       await drain();
-      const held = await queuedKeyRun();
+      const held = await queuedKeyRun('background');
       const behind = await queuedKeyRun();
       await s.setBudgetHold(held.run.id, { held: true, startClass: 'background', actor: 'service' });
       // Holding again keeps the first time and writes no second row.
@@ -650,10 +655,10 @@ describe.skipIf(!baseUrl)('key-route queries', () => {
     });
 
     it('cancels runs held longer than the cut-off with reason budget, run and item', async () => {
-      const old = await queuedKeyRun();
-      const young = await queuedKeyRun();
+      const old = await queuedKeyRun('background');
+      const young = await queuedKeyRun('security');
       await s.setBudgetHold(old.run.id, { held: true, startClass: 'background', actor: 'service' });
-      await s.setBudgetHold(young.run.id, { held: true, startClass: 'alert', actor: 'service' });
+      await s.setBudgetHold(young.run.id, { held: true, startClass: 'security', actor: 'service' });
       await admin(`UPDATE runs SET budget_queued_at = now() - interval '15 days' WHERE id = $1`, [old.run.id]);
       const cutoff = new Date(Date.now() - 14 * DAY);
       const stores = [s, ...others];
@@ -666,7 +671,7 @@ describe.skipIf(!baseUrl)('key-route queries', () => {
       const moves = (await s.listLog({ runId: old.run.id })).filter((e) => e.event === 'run.transition');
       expect(moves.at(-1)).toMatchObject({ data: { from: 'queued', to: 'cancelled' }, reason: 'budget' });
       expect((await s.budgetQueued()).map((q) => q.runId)).toEqual([young.run.id]);
-      await s.setBudgetHold(young.run.id, { held: false, startClass: 'alert', actor: 'service' });
+      await s.setBudgetHold(young.run.id, { held: false, startClass: 'security', actor: 'service' });
     });
   });
 
@@ -823,7 +828,7 @@ describe.skipIf(!baseUrl)('key-route queries', () => {
       for (;;) {
         if (!(await s.claimNextRun({ workerId: 'w-c1', now: new Date(), leaseMs: 3_600_000 }))) break;
       }
-      const background = await queuedKeyRun();
+      const background = await queuedKeyRun('background');
       const accepted = await queuedKeyRun();
       await s.setBudgetHold(background.run.id, { held: true, startClass: 'background', actor: 'service' });
       await s.setBudgetHold(accepted.run.id, { held: true, startClass: 'person-accepted', actor: 'service' });

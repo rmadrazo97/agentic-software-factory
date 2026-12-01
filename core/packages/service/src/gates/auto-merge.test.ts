@@ -296,3 +296,21 @@ describe('decision 68: every refusal', () => {
     );
   });
 });
+
+describe('cooldown-exception at merge (VS-3, inv-86)', () => {
+  it('a written exception refuses the merge even on a review-optional repo with a clean report', () => {
+    expect(autoMergeRefusals(facts())).toEqual([]);
+    expect(autoMergeRefusals(facts({ cooldownVersion: null }))).toEqual([]);
+    expect(autoMergeRefusals(facts({ cooldownVersion: '1.3.1' }))).toEqual(['report-blocked']);
+  });
+
+  it('a stored report carrying the blocker leaves the run out of the lowest tier', () => {
+    const run = {
+      tier: 'approve-merge' as const,
+      wouldAutoMerge: false,
+      autoMergeBlockers: ['cooldown-exception' as const],
+      headSha: HEAD,
+    };
+    expect(autoMergeRefusals(facts({ run }))).toEqual(expect.arrayContaining(['not-lowest-tier']));
+  });
+});

@@ -6,6 +6,7 @@ import { dirname, join } from 'node:path';
 import {
   type DeployConfig,
   type DeployProxyConfig,
+  deployModeOf,
   type EffectiveModels,
   type ModelRouteName,
   routeOf,
@@ -18,11 +19,12 @@ import { ClaudeHarness } from '@asf/harness-claude';
 import { EnvoyRunner, type GuardResult, probeHostFirewall } from '@asf/proxy';
 import { anthropicRoute, openRouterRoute } from '@asf/route-key';
 import { createE2bSandbox, STEP_ROOT } from '@asf/sandbox-e2b';
-import { type RunnerChannel, sshChannel } from '@asf/sandbox-poc';
+import { OpenLocalProxy, PocVmSandbox, type RunnerChannel, sshChannel, vmSeatHost } from '@asf/sandbox-poc';
 import {
   type Clock,
   type DumpStore,
   type Environment,
+  hashRunToken,
   type KeyRoute,
   type ModelRoute,
   type ModelRoutes,
@@ -35,7 +37,7 @@ import {
   type Telemetry,
   type Tracker,
 } from '@asf/seams';
-import { createSeatBox, type SeatBox, type SeatRunnerChannel, sshSeatChannel } from '@asf/seat-box';
+import { createSeatBox, SandboxTools, type SeatBox, type SeatRunnerChannel, sshSeatChannel } from '@asf/seat-box';
 import { OtlpTelemetry, otlpConfigFromEnv } from '@asf/telemetry-otlp';
 import { createGitHubTracker } from '@asf/tracker-github';
 import { linkedAccount } from './account.js';
@@ -60,6 +62,7 @@ import {
   type Retention,
   type Reviewer,
   type RunControl,
+  type SeatTools,
   type ServiceAdapters,
   type ServiceConfig,
   type ServiceContext,
@@ -70,6 +73,7 @@ import * as egressFolder from './egress/index.js';
 import * as gatesFolder from './gates/index.js';
 import * as intakeFolder from './intake/index.js';
 import { privateTracker } from './items/index.js';
+import { isLocalMode, localEgress, localModeRefusal, localModeStartProblems } from './local-mode.js';
 import type { ServiceParts, ServicePartsFactory } from './loop.js';
 import * as observeFolder from './observe/index.js';
 import * as onboardFolder from './onboard/index.js';
@@ -250,6 +254,11 @@ export function budgetFor(o: BudgetOptions = {}): BudgetWiring {
     return lines;
   };
   return { budget, bind };
+}
+
+/** Decision 80: the egress module as local mode needs it (cloud mode: unchanged). */
+function withLocalEgress(c: Pick<ServiceContext, 'config'>, real: EgressModule): EgressModule {
+  return isLocalMode(c.config) ? localEgress(real) : real;
 }
 
 /** Binds a budget made by `budgetFor` to the context; false for any other budget (left as it is). */
@@ -461,7 +470,8 @@ export class DeployWiringError extends Error {
  */
 export const NO_DEPLOY_MESSAGE =
   'v0.6 needs deploy.sandbox, deploy.proxy and deploy.seatBox in service.yaml (README §8.2); ' +
-  'until the real conformance run (plan-v0.6 §10 check 2, README §8.8) has passed, ring 0 stays on the v0.5 release';
+  'until the real conformance run (plan-v0.6 §10 check 2, README §8.8) has passed, ring 0 stays on the v0.5 release, ' +
+  'or runs deploy.mode: local on the owner’s own machine (decision 80)';
 
 /**
  * v0.6 (request V6-5): the run proxy, one Envoy per run. No `guard` override: the default
@@ -523,16 +533,56 @@ export function seatChannel(
 }
 
 /**
+ * Decision 80 (`deploy.mode: local`): the sandbox, proxy, harness host and tools over one VM sandbox
+ * (the Lima VM's `PocVmSandbox` in wiring; a fake in the e2e suite, so the scenarios run this code).
+ * The open-local proxy starts nothing (egress is open, decision 66); the `seat-box` host runs the
+ * harness in the step's own VM folder with candidate A's argv; the four tools exec in that same VM.
+ * There is no seat guard: the login, the harness folder and the agent's commands share the VM
+ * (what local mode sets aside, `LOCAL_MODE_PROTECTIONS_OFF`).
+ */
+export function localModeParts(o: {
+  vm: Sandbox;
+}): Required<Pick<ServiceAdapters, 'sandbox' | 'proxy' | 'harnessHosts' | 'seatTools'>> {
+  const tools = new SandboxTools({ sandbox: o.vm });
+  const seatTools: SeatTools = {
+    tools,
+    startStep(i) {
+      return { end: tools.bind(hashRunToken(i.runToken), { handle: i.handle, kind: i.kind, env: i.env }) };
+    },
+  };
+  return { sandbox: o.vm, proxy: new OpenLocalProxy(), harnessHosts: { 'seat-box': vmSeatHost(o.vm) }, seatTools };
+}
+
+/**
+ * Decision 80: local mode's adapters, after its start checks (`localModeStartProblems`: client work,
+ * an organisation, a key route, cloud sandbox parts, the tracker and control repo outside the
+ * owner's account all refuse). The Lima VM is reached through the PoC VM's runner channel
+ * (`vm`, `vmChannel`); its delivery (`poc-vm`, open egress) is recorded on every run row.
+ */
+export function localSandboxAdapters(
+  config: ServiceConfig,
+): Required<Pick<ServiceAdapters, 'sandbox' | 'proxy' | 'harnessHosts' | 'seatTools'>> {
+  const problems = localModeStartProblems(config);
+  if (problems.length > 0) throw new DeployWiringError(localModeRefusal(problems));
+  // The harness in the VM reaches the MCP door through the channel's forward of `ports.mcp`.
+  if (!(config.ports.mcp > 0))
+    throw new DeployWiringError('local mode needs ports.mcp: the Lima VM reaches the MCP door through its ssh forward');
+  return localModeParts({ vm: new PocVmSandbox({ channel: vmChannel(config) }) });
+}
+
+/**
  * v0.6: the sandbox, proxy, harness host and tools a deployment wires (plan §3, §5): the guarded
  * E2B microVM, the seat box and its tools, and Envoy. Without `deploy.sandbox`, `deploy.proxy` and
- * `deploy.seatBox` it refuses (`DeployWiringError`, review M3): the PoC VM is no longer wired, and
- * ring 0 stays on the v0.5 release until the real conformance run (plan §8 wave D, §10 check 2).
+ * `deploy.seatBox` it refuses (`DeployWiringError`, review M3): the PoC VM is not wired in cloud
+ * mode, and ring 0 stays on the v0.5 release until the real conformance run (plan §8 wave D, §10
+ * check 2). Decision 80: only an explicit `deploy.mode: local` wires the Lima VM instead.
  */
 export async function sandboxAdapters(
   config: ServiceConfig,
   o: { fetch?: typeof fetch } = {},
 ): Promise<Pick<ServiceAdapters, 'sandbox' | 'proxy' | 'harnessHosts' | 'seatTools'>> {
   const deploy = config.deploy;
+  if (deployModeOf(deploy) === 'local') return localSandboxAdapters(config);
   if (!deploy?.sandbox) throw new DeployWiringError(NO_DEPLOY_MESSAGE);
   // v0.7 (3.5, inv-64): a key-route deployment runs the harness in the microVM and builds no seat
   // box, no seat tools and no `seat-box` host; a seat box beside a key is refused.
@@ -1002,30 +1052,34 @@ export function defaultServiceParts(
       ),
       // v0.6: the egress module reads the context when a method runs (proxy, store, mask, log,
       // config); the reaper takes the getter.
-      egress: hasMethods<EgressModule>(
-        factoryOf(
-          egress,
-          E.egress.factory,
-          E.egress.path,
-        )({
-          get proxy() {
-            return ctx().proxy;
-          },
-          get store() {
-            return ctx().store;
-          },
-          get mask() {
-            return ctx().mask;
-          },
-          get log() {
-            return ctx().log;
-          },
-          get config() {
-            return ctx().config;
-          },
-        }),
-        ['plan', 'collect'],
-        'egress',
+      // Decision 80: in local mode the plan is local mode's (open egress, nothing enforced, decision 66).
+      egress: withLocalEgress(
+        c,
+        hasMethods<EgressModule>(
+          factoryOf(
+            egress,
+            E.egress.factory,
+            E.egress.path,
+          )({
+            get proxy() {
+              return ctx().proxy;
+            },
+            get store() {
+              return ctx().store;
+            },
+            get mask() {
+              return ctx().mask;
+            },
+            get log() {
+              return ctx().log;
+            },
+            get config() {
+              return ctx().config;
+            },
+          }),
+          ['plan', 'collect'],
+          'egress',
+        ),
       ),
       reaper: hasMethods<Reaper>(factoryOf(reaper, E.reaper.factory, E.reaper.path)(ctx), ['sweep'], 'reaper'),
     } satisfies ServiceParts;

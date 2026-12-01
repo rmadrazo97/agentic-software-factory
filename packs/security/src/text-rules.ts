@@ -1,9 +1,9 @@
 // Checks every prompt-text file of the pack gets (role cards, skills): no hidden text, no control
 // characters, no model, harness or forge vendor names, no template placeholders, a size cap. Same
-// rules as the core pack's; the one difference is the monitor's fixed folder (`ALLOWED_FORGE_PATH`).
+// rules as the core pack's; the one difference is the fixed folders triage reads (`ALLOWED_FORGE_PATHS`).
 import { findHiddenText } from '@asf/api';
 import {
-  ALLOWED_FORGE_PATH,
+  ALLOWED_FORGE_PATHS,
   FORGE_VENDOR_NAMES,
   PLACEHOLDER_MARKERS,
   TEXT_FILE_MAX_BYTES,
@@ -33,7 +33,7 @@ export function checkText(file: string, text: string, firstLine = 1): PackProble
   text.split('\n').forEach((lineText, i) => {
     const line = i + firstLine;
     if (CONTROL.test(lineText)) add(line, 'control-char', 'a control character (carriage returns included)');
-    const vendor = ALL_VENDORS.exec(lineText.split(ALLOWED_FORGE_PATH).join(''));
+    const vendor = ALL_VENDORS.exec(ALLOWED_FORGE_PATHS.reduce((t, p) => t.split(p).join(''), lineText));
     if (vendor)
       add(line, 'vendor-name', `names a vendor, model, harness or forge ("${vendor[1]}"); pack text is neutral`);
     for (const marker of PLACEHOLDER_MARKERS) {

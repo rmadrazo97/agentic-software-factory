@@ -1,0 +1,15 @@
+{
+  "verdict": "suspected",
+  "raiseKey": "log:shop#login-failures",
+  "raise": {
+    "app": "shop",
+    "title": "Possible attack: log rule login-failures",
+    "text": "The log watch alert for rule login-failures fired on shop: severity critical, 40 events in 300 seconds. Owner: @acme/identity. It may be an attack by rule 3: the runbook treats any critical firing as an attack, whatever the count. This verdict is a guess from the alert's fields and the rule's runbook: no log was read. No change is proposed: a person decides what to do, following the runbook.",
+    "dedupeKey": "log:shop#login-failures",
+    "private": true,
+    "evidence": {
+      "kind": "alert",
+      "alertId": "a-1004"
+    }
+  }
+}

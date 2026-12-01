@@ -8,7 +8,7 @@ export {
   protectedPathHits,
   reviewsMet,
 } from './auto-merge.js';
-export { joinReports, reportAutoMerge } from './automerge.js';
+export { joinReports, reportAutoMerge, withCooldownException } from './automerge.js';
 export {
   type CiCheckInput,
   type CiCheckRun,

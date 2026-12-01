@@ -1,5 +1,22 @@
 // Validation of `DeployConfig.hooks` and the defaults each source gets. Strict: an unknown key, a
 // bad name or an out-of-range number is a problem, never silently dropped.
+//
+// v0.8 agentic defence (plan-v0.8-security §5 VS-1; security README "Ingress and auth"): an alert
+// source names its `app` and `lane` (both required: whose alert run starts), may use `auth: token`
+// (TRG-2 amended: a static Bearer secret, alert sources only, exactly the log-watch fields so the
+// ledger keys by `alert_id`), and carries the caps (`HOOK_ALERT_CAPS`, decision 78: a source may
+// lower them, never raise them). An alert body is at most `HOOK_BODY_MAX_BYTES` (8 KiB).
+import {
+  ALERT_LEDGER_DAYS,
+  HOOK_ALERT_CAPS,
+  HOOK_AUTHS,
+  HOOK_BODY_MAX_BYTES,
+  type HookAlertCaps,
+  type HookAuth,
+  LOG_WATCH_ALERT_FIELDS,
+  LaneNameSchema,
+  TOKEN_AUTH_KINDS,
+} from '@asf/api';
 import {
   ALERT_FIELD_KINDS,
   type AlertFieldSpec,
@@ -13,6 +30,18 @@ export const SOURCE_NAME_RE = /^[a-z][a-z0-9-]{0,31}$/;
 export const FIELD_NAME_RE = /^[a-z][a-z0-9_]{0,31}$/;
 const RESERVED_FIELD_NAMES = new Set(['constructor', 'prototype', 'hasownproperty', 'tostring', 'valueof']);
 const SECRET_NAME_RE = /^[a-z0-9][a-z0-9._-]{0,63}$/;
+/** An app name, as `runs.app` and `alert_events.app` hold it. */
+export const APP_NAME_RE = /^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$/;
+const CAP_KEYS = ['perRuleHour', 'perHour', 'perDay'] as const;
+
+/** True when `fields` declares exactly the log-watch alert fields (`LOG_WATCH_ALERT_FIELDS`), each required. */
+export function isLogWatchFields(fields: ReadonlyMap<string, AlertFieldSpec>): boolean {
+  const want = Object.entries(LOG_WATCH_ALERT_FIELDS);
+  return (
+    fields.size === want.length &&
+    want.every(([k, spec]) => fields.get(k)?.kind === spec.kind && fields.get(k)?.required === true)
+  );
+}
 
 export const LIMITS = {
   /** Hard ceiling for any source's body cap. */
@@ -44,8 +73,17 @@ export interface ResolvedSource {
   secretName: string;
   maxBodyBytes: number;
   perHour: number;
-  /** alert: seconds of accepted clock difference. */
+  /** alert: seconds of accepted clock difference (hmac only; 0 for token sources and github). */
   windowSeconds: number;
+  /** v0.8 agentic defence: alert only (null for github): whose alert run starts, and its lane. */
+  app: string | null;
+  lane: string | null;
+  /** v0.8 agentic defence: `hmac` (the signature headers) or `token` (alert sources only). */
+  auth: HookAuth;
+  /** v0.8 agentic defence: alert only (null for github): the caps, defaults filled. */
+  caps: HookAlertCaps | null;
+  /** The source declares exactly `LOG_WATCH_ALERT_FIELDS` (so its `app` field must equal `app`). */
+  logWatch: boolean;
   /** How long ledger rows for this source live, in ms. */
   retentionMs: number;
   fields: ReadonlyMap<string, AlertFieldSpec>;
@@ -115,7 +153,20 @@ export function resolveHooksConfig(raw: unknown): ResolvedHooks | null {
     const src = s as Partial<HookSourceConfig> & Record<string, unknown>;
     extraKeys(
       src,
-      ['name', 'kind', 'secret', 'maxBodyBytes', 'perHour', 'fields', 'windowSeconds', 'replayRetentionHours'],
+      [
+        'name',
+        'kind',
+        'secret',
+        'auth',
+        'caps',
+        'app',
+        'lane',
+        'maxBodyBytes',
+        'perHour',
+        'fields',
+        'windowSeconds',
+        'replayRetentionHours',
+      ],
       at,
       problems,
     );
@@ -137,26 +188,52 @@ export function resolveHooksConfig(raw: unknown): ResolvedHooks | null {
       problems.push(`${at}.secret: "${secret}" is already used by another source (one secret per source)`);
     } else secrets.add(secret);
     const d = DEFAULTS[k];
+    const auth = (src.auth ?? 'hmac') as HookAuth;
+    if (!HOOK_AUTHS.includes(auth)) problems.push(`${at}.auth: one of ${HOOK_AUTHS.join(', ')}`);
+    else if (auth === 'token' && !(TOKEN_AUTH_KINDS as readonly string[]).includes(k)) {
+      problems.push(`${at}.auth: token is for alert sources only (a forge always signs)`);
+    }
     const maxBodyBytes = src.maxBodyBytes ?? d.maxBodyBytes;
-    if (!intIn(maxBodyBytes, 64, LIMITS.maxBodyBytes)) problems.push(`${at}.maxBodyBytes: 64..${LIMITS.maxBodyBytes}`);
+    // An alert carries a few fixed fields: its cap is at most 8 KiB (ours), whatever is configured.
+    const bodyCeiling = k === 'alert' ? HOOK_BODY_MAX_BYTES : LIMITS.maxBodyBytes;
+    if (!intIn(maxBodyBytes, 64, bodyCeiling)) problems.push(`${at}.maxBodyBytes: 64..${bodyCeiling}`);
     const perHour = src.perHour ?? d.perHour;
     if (!intIn(perHour, 1, LIMITS.maxPerHour)) problems.push(`${at}.perHour: 1..${LIMITS.maxPerHour}`);
 
     const fields = new Map<string, AlertFieldSpec>();
     let windowSeconds = 0;
     let retentionMs = 0;
+    let app: string | null = null;
+    let lane: string | null = null;
+    let caps: HookAlertCaps | null = null;
     if (k === 'alert') {
       if (src.replayRetentionHours !== undefined) problems.push(`${at}.replayRetentionHours: github sources only`);
-      windowSeconds = src.windowSeconds ?? d.windowSeconds;
-      if (!intIn(windowSeconds, LIMITS.minWindowSeconds, LIMITS.maxWindowSeconds)) {
-        problems.push(`${at}.windowSeconds: ${LIMITS.minWindowSeconds}..${LIMITS.maxWindowSeconds}`);
+      if (typeof src.app !== 'string' || !APP_NAME_RE.test(src.app)) {
+        problems.push(`${at}.app: an alert source names its app (${APP_NAME_RE})`);
+      } else app = src.app;
+      if (typeof src.lane !== 'string' || !LaneNameSchema.safeParse(src.lane).success) {
+        problems.push(`${at}.lane: an alert source names its alert lane`);
+      } else lane = src.lane;
+      caps = resolveCaps(src.caps, `${at}.caps`, problems);
+      if (auth === 'token') {
+        // No signed timestamp: the ledger keys the body's `alert_id` for 7 days instead (ours).
+        if (src.windowSeconds !== undefined) problems.push(`${at}.windowSeconds: hmac sources only`);
+        retentionMs = ALERT_LEDGER_DAYS * 24 * 3600 * 1000;
+      } else {
+        windowSeconds = src.windowSeconds ?? d.windowSeconds;
+        if (!intIn(windowSeconds, LIMITS.minWindowSeconds, LIMITS.maxWindowSeconds)) {
+          problems.push(`${at}.windowSeconds: ${LIMITS.minWindowSeconds}..${LIMITS.maxWindowSeconds}`);
+        }
+        // A delivery ID must outlive the whole window on both sides of `now`, plus slack.
+        retentionMs = (2 * windowSeconds + 60) * 1000;
       }
-      // A delivery ID must outlive the whole window on both sides of `now`, plus slack.
-      retentionMs = (2 * windowSeconds + 60) * 1000;
-      if (!isRecord(src.fields) || Object.keys(src.fields).length === 0) {
+      // A token source takes exactly the log-watch fields (decision 77: the generic alert input);
+      // absent, they are filled in.
+      const rawFields = auth === 'token' && src.fields === undefined ? LOG_WATCH_ALERT_FIELDS : src.fields;
+      if (!isRecord(rawFields) || Object.keys(rawFields).length === 0) {
         problems.push(`${at}.fields: an alert source declares its fields`);
       } else {
-        const entries = Object.entries(src.fields);
+        const entries = Object.entries(rawFields);
         if (entries.length > LIMITS.maxAlertFields) problems.push(`${at}.fields: at most ${LIMITS.maxAlertFields}`);
         for (const [fname, spec] of entries) {
           const fat = `${at}.fields.${fname}`;
@@ -177,8 +254,14 @@ export function resolveHooksConfig(raw: unknown): ResolvedHooks | null {
             problems.push(`${fat}.required: yes/no`);
           fields.set(fname, { kind: spec.kind as AlertFieldSpec['kind'], required: spec.required === true });
         }
+        if (auth === 'token' && !isLogWatchFields(fields)) {
+          problems.push(`${at}.fields: a token source declares exactly the log-watch fields, each required`);
+        }
       }
     } else {
+      for (const key of ['app', 'lane', 'caps'] as const) {
+        if (src[key] !== undefined) problems.push(`${at}.${key}: alert sources only`);
+      }
       if (src.fields !== undefined) problems.push(`${at}.fields: alert sources only`);
       if (src.windowSeconds !== undefined) problems.push(`${at}.windowSeconds: alert sources only`);
       const hours = src.replayRetentionHours ?? d.replayRetentionHours;
@@ -199,9 +282,39 @@ export function resolveHooksConfig(raw: unknown): ResolvedHooks | null {
         windowSeconds,
         retentionMs,
         fields,
+        app,
+        lane,
+        auth,
+        caps,
+        logWatch: k === 'alert' && isLogWatchFields(fields),
       });
     }
   });
   if (problems.length) throw new HooksConfigError(problems);
   return { listen, sources };
+}
+
+/**
+ * An alert source's caps (`HOOK_ALERT_CAPS` for an absent key). Each a whole number from 1 to its
+ * default (decision 78 keeps the limits: a source may lower a cap, never raise it), and
+ * `perRuleHour <= perHour <= perDay`.
+ */
+function resolveCaps(raw: unknown, at: string, problems: string[]): HookAlertCaps {
+  const caps: HookAlertCaps = { ...HOOK_ALERT_CAPS };
+  if (raw === undefined) return caps;
+  if (!isRecord(raw)) {
+    problems.push(`${at}: must be {perRuleHour?, perHour?, perDay?}`);
+    return caps;
+  }
+  extraKeys(raw, CAP_KEYS, at, problems);
+  for (const key of CAP_KEYS) {
+    const v = raw[key];
+    if (v === undefined) continue;
+    if (!intIn(v, 1, HOOK_ALERT_CAPS[key])) problems.push(`${at}.${key}: 1..${HOOK_ALERT_CAPS[key]} (decision 78)`);
+    else caps[key] = v;
+  }
+  if (caps.perRuleHour > caps.perHour || caps.perHour > caps.perDay) {
+    problems.push(`${at}: perRuleHour <= perHour <= perDay`);
+  }
+  return caps;
 }

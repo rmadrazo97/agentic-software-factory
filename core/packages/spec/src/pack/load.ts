@@ -388,7 +388,8 @@ export function loadPack(i: LoadPackInput): PackLoadResult {
   if (kit !== null && stdin !== null) {
     for (const kind of PACK_OPTIONAL_STDIN_KINDS) {
       if ((kit[kind] === undefined) !== (stdin[kind] === undefined)) {
-        const [file, what] = kit[kind] === undefined ? [PACK_OPTIONAL_KIT_FILES[kind], 'kit text'] : [PACK_STDIN_FILE, 'stdin sentence'];
+        const [file, what] =
+          kit[kind] === undefined ? [PACK_OPTIONAL_KIT_FILES[kind], 'kit text'] : [PACK_STDIN_FILE, 'stdin sentence'];
         r.add('pack.missing-file', file, null, `the ${kind} step has no ${what}`, 'Ship both or neither.');
       }
     }

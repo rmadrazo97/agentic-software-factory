@@ -5,6 +5,7 @@
 import { isDeepStrictEqual } from 'node:util';
 import {
   type EffectiveConfig,
+  type HooksConfig,
   LEVEL_CHECKS,
   LEVEL_TRIGGERS,
   type LevelCheck,
@@ -111,21 +112,25 @@ export function appTriggers(config: Pick<EffectiveConfig, 'apps' | 'policy'>, ap
 
 /**
  * inv-77, first clause: an app starts only the triggers a person merged. `session` is always
- * allowed (onboarding §4, level 1); a trigger v0.8 refuses (`backlog`, `schedule`, `alert`) never
- * starts, even when a Policy lists it; an app with no entry starts nothing else.
+ * allowed (onboarding §4, level 1); a trigger v0.8 refuses (`backlog`, `schedule`) never starts,
+ * even when a Policy lists it; an app with no entry starts nothing else.
+ *
+ * v0.8 agentic defence (inv-92): `alert` needs both switches merged: `alert` in the app's triggers
+ * and a `DeployConfig.hooks` source of kind `alert` naming the app (`hooks`). Without `hooks` it is
+ * refused (fail closed), whatever the Policy lists.
  */
 export function triggerAllowed(
   config: Pick<EffectiveConfig, 'apps' | 'policy'>,
   app: string,
   trigger: string,
+  hooks?: Pick<HooksConfig, 'sources'> | null,
 ): boolean {
   if (trigger === 'session') return true;
   if ((REFUSED_APP_TRIGGERS as readonly string[]).includes(trigger)) return false;
-  // v0.8 agentic defence: `alert` left `REFUSED_APP_TRIGGERS`, but stays refused here (fail closed)
-  // until VS-1 adds the check that a `DeployConfig.hooks` source names the app.
-  if (trigger === 'alert') return false;
   const merged = appTriggers(config, app);
-  return merged?.includes(trigger) ?? false;
+  if (!(merged?.includes(trigger) ?? false)) return false;
+  if (trigger === 'alert') return (hooks?.sources ?? []).some((s) => s.kind === 'alert' && s.app === app);
+  return true;
 }
 
 /**

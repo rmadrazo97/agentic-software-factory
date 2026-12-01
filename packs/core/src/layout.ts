@@ -10,8 +10,8 @@ import {
   PACK_ONBOARD_SCRIPTS_DIR,
   PACK_TRIAGE_STDIN_FILE,
   RAISE_TOOL,
-  type StepKind,
   STEP_WRITE_SCOPE,
+  type StepKind,
   TRIAGE_STDIN_PLACEHOLDER,
   type V08StepKind,
 } from '@asf/api';

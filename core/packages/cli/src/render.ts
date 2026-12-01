@@ -10,6 +10,7 @@ import {
   type EvidenceState,
   type ExportHealth,
   type ItemOrigin,
+  localModeLine,
   MAX_ATTEMPTS,
   NEEDS_YOU_RAISED_MAX,
   type NeedsYouRow,
@@ -152,6 +153,8 @@ function check(name: string, c: { status: string; rule?: string | undefined }, e
 export function renderFactoryStatus(s: FactoryStatus): string {
   const h = s.health;
   const out: string[] = [];
+  // Decision 80: local mode first (absent in cloud mode and from an older service).
+  if (h.localMode) out.push(`mode         ${localModeLine(h.localMode)}`);
   out.push(check('postgres', h.postgres));
   out.push(check('vm', h.vm));
   out.push(

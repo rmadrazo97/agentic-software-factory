@@ -5,6 +5,7 @@ import { homedir } from 'node:os';
 import { isAbsolute, join, normalize } from 'node:path';
 import {
   DEFAULT_PORTS,
+  DEPLOY_MODES,
   DeployCredentialSchema,
   DeployDumpSchema,
   DeployImageSchema,
@@ -151,6 +152,11 @@ const TEMPLATE_RE = /^[A-Za-z0-9._@:-]{1,128}$/;
  */
 const DeploySchema = z
   .object({
+    // Decision 80: `local` wires the Lima VM, the seat route and the owner's own repos only; absent
+    // is `cloud` (today's path). `local-mode.ts` refuses the start on anything local mode excludes.
+    mode: z.enum(DEPLOY_MODES).optional(),
+    // Decision 80: local mode needs the literal `false` (absent: unknown, refused).
+    clientWork: z.boolean().optional(),
     sandbox: z
       .object({
         adapter: z.literal('e2b'),
@@ -259,6 +265,18 @@ const DeploySchema = z
     if (d.sandbox && !d.proxy) c.addIssue({ code: 'custom', path: ['proxy'], message: 'required with sandbox' });
   });
 
+/** Decision 80: `mode: local` with no `sandbox` or `proxy` key reads them as null (nothing else changes). */
+function localDeployDefaults(raw: unknown): unknown {
+  if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) return raw;
+  const d = raw as Record<string, unknown>;
+  if (d.mode !== 'local') return raw;
+  return {
+    ...d,
+    sandbox: Object.hasOwn(d, 'sandbox') ? d.sandbox : null,
+    proxy: Object.hasOwn(d, 'proxy') ? d.proxy : null,
+  };
+}
+
 export const ServiceConfigSchema = z
   .object({
     controlRepo: z.union([
@@ -359,7 +377,9 @@ export const ServiceConfigSchema = z
       .strict()
       .optional(),
     // v0.6 §5: the sandbox adapter, the run proxy and the seat box (V6-11).
-    deploy: DeploySchema.optional(),
+    // Decision 80: a local block may leave out `sandbox` and `proxy` (local mode wires neither);
+    // a cloud block still names both (null when absent), as before.
+    deploy: z.preprocess(localDeployDefaults, DeploySchema).optional(),
   })
   .strict()
   .superRefine((c, ctx) => {

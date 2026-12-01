@@ -463,10 +463,23 @@ describe('resource bounds', () => {
   it('telemetry is throttled per source per hour; the digest still counts every rejection', async () => {
     const r = await rig({ telemetryPerHour: 2 });
     for (let i = 0; i < 5; i++) {
-      await r.intake.receive(prDelivery({ headers: { 'x-hub-signature-256': `sha256=${'0'.repeat(64)}` } }));
+      await r.intake.receive(prDelivery({ headers: { 'x-github-delivery': 'not-a-uuid' } }));
     }
     expect(tamperEvents(r.telemetry)).toHaveLength(2);
-    expect(r.intake.counts().github).toMatchObject({ rejected: { bad_signature: 5 }, telemetrySuppressed: 3 });
+    expect(r.intake.counts().github).toMatchObject({ rejected: { bad_headers: 5 }, telemetrySuppressed: 3 });
+    r.intake.resetCounts();
+    expect(r.intake.counts()).toEqual({});
+  });
+
+  it('v0.8 agentic defence: a bad secret gives one tamper.signal per source and hour, every one counted', async () => {
+    const r = await rig({ telemetryPerHour: 2 });
+    const forged = () => prDelivery({ headers: { 'x-hub-signature-256': `sha256=${'0'.repeat(64)}` } });
+    for (let i = 0; i < 5; i++) await r.intake.receive(forged());
+    expect(tamperEvents(r.telemetry)).toHaveLength(1);
+    expect(r.intake.counts().github).toMatchObject({ rejected: { bad_signature: 5 }, telemetrySuppressed: 4 });
+    r.clock.advance(3_600_000);
+    await r.intake.receive(forged());
+    expect(tamperEvents(r.telemetry)).toHaveLength(2);
     r.intake.resetCounts();
     expect(r.intake.counts()).toEqual({});
   });

@@ -183,6 +183,65 @@ export const DeployImageSchema = z
   .strict();
 export type DeployImage = z.infer<typeof DeployImageSchema>;
 
+// ---- Decision 80: `deploy.mode: local` (the owner's Mac; decisions 47, 66, 69, 79) ----
+
+/**
+ * Where the install runs. `cloud` (also when `mode` is absent): today's path, the E2B microVM, Envoy
+ * and the seat box or a key route, with every v0.6+ check. `local`: the owner's own machine, the
+ * Lima VM sandbox (`poc-vm`, open egress, decision 66), the seat route only (decision 69), the
+ * owner's own repos and GitHub Issues on the owner's repo (decision 80). Never client work: start-up
+ * refuses local mode unless `clientWork` is the literal `false` (`service/src/local-mode.ts`).
+ */
+export const DEPLOY_MODES = ['cloud', 'local'] as const;
+export type DeployMode = (typeof DEPLOY_MODES)[number];
+
+/** The mode a deploy block names (absent: `cloud`, today's behaviour). */
+export function deployModeOf(d: { mode?: DeployMode | undefined } | null | undefined): DeployMode {
+  return d?.mode === 'local' ? 'local' : 'cloud';
+}
+
+/**
+ * What local mode sets aside (decision 66; shown by health, status, the digest and the start-up
+ * log): no microVM (runs share one Lima VM, isolation `poc-vm`), open egress (no run proxy), and the
+ * `claude` login in the same VM as the agent's commands.
+ */
+export const LOCAL_MODE_PROTECTIONS_OFF = ['microvm', 'egress-proxy', 'login-separation'] as const;
+export type LocalModeProtectionOff = (typeof LOCAL_MODE_PROTECTIONS_OFF)[number];
+/** Fixed text per protection set aside (doors print these; never a host, path or name). */
+export const LOCAL_MODE_PROTECTION_TEXT: Readonly<Record<LocalModeProtectionOff, string>> = Object.freeze({
+  microvm: 'no microVM: every run shares one Lima VM (poc-vm)',
+  'egress-proxy': 'open egress: no run proxy',
+  'login-separation': 'the claude login is in the same VM as agent commands',
+});
+
+/**
+ * The run proxy local mode wires (`@asf/sandbox-poc`'s `OpenLocalProxy`): it starts nothing and
+ * enforces nothing (egress is open, decision 66); the sandbox gate accepts it in local mode only.
+ */
+export const LOCAL_OPEN_PROXY_ADAPTER = 'open-local';
+
+/** Health, `status` and the digest in local mode (absent in cloud mode). */
+export const LocalModeViewSchema = z
+  .object({
+    mode: z.literal('local'),
+    route: z.literal('seat'),
+    protectionsOff: z.array(z.enum(LOCAL_MODE_PROTECTIONS_OFF)).min(1),
+  })
+  .strict();
+export type LocalModeView = z.infer<typeof LocalModeViewSchema>;
+
+/** The local-mode view (the same in every door). */
+export function localModeView(): LocalModeView {
+  return { mode: 'local', route: 'seat', protectionsOff: [...LOCAL_MODE_PROTECTIONS_OFF] };
+}
+
+/** One line for a door: `LOCAL MODE (seat route; off: ...)`. Fixed text only. */
+export function localModeLine(v: LocalModeView): string {
+  return `LOCAL MODE (${v.route} route; owner's own repos only; off: ${v.protectionsOff
+    .map((p) => LOCAL_MODE_PROTECTION_TEXT[p])
+    .join('; ')})`;
+}
+
 /** The v0.8 deployment fields, as `DeployConfig` holds them. Each absent: fails closed where read. */
 export interface DeployLaunchFields {
   /** The one GitHub organisation this install serves (inv-84: nothing of ours reaches two clients). */

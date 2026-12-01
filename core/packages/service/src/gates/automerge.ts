@@ -43,3 +43,20 @@ export function joinReports(reports: readonly AutoMergeReport[]): AutoMergeRepor
   const blockers = AUTO_MERGE_BLOCKERS.filter((b) => all.has(b));
   return { would: blockers.length === 0, blockers };
 }
+
+/**
+ * v0.8 agentic defence (plan-v0.8-security §4, review A6; inv-86): a run whose sandbox files
+ * excepted a version (`runs.cooldown_version` written) carries `cooldown-exception`, whatever else
+ * the report says, so its pull request never auto-merges and a person merges it. Decision 76 is the
+ * owner's answer to call 8: only a run with an exception written carries it, not every watch-opened
+ * pull request, so a low-risk watch fix with no exception is judged as any other (on a
+ * review-optional repo it may auto-merge if every other rule allows). Only adds a blocker.
+ */
+export function withCooldownException(r: AutoMergeReport, cooldownVersion: string | null): AutoMergeReport {
+  if (cooldownVersion === null) return r;
+  const all = new Set<AutoMergeBlocker>([...r.blockers, 'cooldown-exception']);
+  // A report that said "no" with no reason stays read as unreadable (`joinReports`' rule).
+  if (!r.would && r.blockers.length === 0) all.add('data-unavailable');
+  const blockers = AUTO_MERGE_BLOCKERS.filter((b) => all.has(b));
+  return { would: false, blockers };
+}

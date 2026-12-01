@@ -158,6 +158,12 @@ export interface AutoMergeFacts {
   now: { headSha: string; mergeable: boolean | null; state: string } | null;
   /** Paused, killed, or the app killed; null: unreadable (read as killed). */
   killed: boolean | null;
+  /**
+   * v0.8 agentic defence (inv-86): the run's `runs.cooldown_version` read again right before the
+   * merge; a version refuses `report-blocked` (its report carries `cooldown-exception`). Absent: a
+   * caller from before VS-3, whose stored report at the tier already holds the blocker.
+   */
+  cooldownVersion?: string | null;
 }
 
 const green = (checks: readonly { name: string; status: string }[]) =>
@@ -167,6 +173,7 @@ const green = (checks: readonly { name: string; status: string }[]) =>
 export function autoMergeRefusals(f: AutoMergeFacts): AutoMergeRefusal[] {
   const r = new Set<AutoMergeRefusal>();
   if (!f.report.would || f.report.blockers.length > 0) r.add('report-blocked');
+  if (f.cooldownVersion !== undefined && f.cooldownVersion !== null) r.add('report-blocked');
   if (!isLowestTier(f.run)) r.add('not-lowest-tier');
 
   if (f.ci === null) r.add('data-unavailable');

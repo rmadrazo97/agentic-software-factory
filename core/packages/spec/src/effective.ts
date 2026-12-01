@@ -10,6 +10,11 @@
 // each app's `credentials` when set (absent: none), `policy.history` always (the built-in default
 // `aggregates`; anything but `none` or `aggregates` reads `none`, fail closed), and `nextRunner`,
 // the candidate runner `runners.next`, when the factory declares one.
+// v0.8 agentic defence (plan-v0.8-security §5 VS-1; inv-92): `effectiveAlertSources`, the alert
+// sources in force: a `DeployConfig.hooks` source of kind `alert` naming an app whose merged
+// triggers list `alert`. Log watch is off unless both switches are merged; neither alone starts a
+// run. `factory.yaml` lanes stay request and session only (the subset table), so the lane is the
+// source's own name for the run's `scan` input.
 import type {
   CorePack,
   EffectiveConfig,
@@ -17,12 +22,15 @@ import type {
   EffectivePolicy,
   EffectiveRunner,
   HistoryMode,
+  HookAlertCaps,
+  HookAuth,
+  HooksConfig,
   LockedPack,
   PolicySpec,
   Repo,
   Tier,
 } from '@asf/api';
-import { HISTORY_MODES, RAISE_DEFAULTS } from '@asf/api';
+import { HISTORY_MODES, HOOK_ALERT_CAPS, LOG_WATCH_ALERT_FIELDS, RAISE_DEFAULTS } from '@asf/api';
 import { DEFAULT_APP_TRIGGERS } from './combine/table.js';
 import type { CombinedPolicy } from './combine.js';
 import { policiesInForce, toCombined, treePolicy } from './combine.js';
@@ -224,4 +232,58 @@ export function buildEffectiveConfig(
     models: toEffectiveModelMap(need(tree.models, 'models.yaml').parsed.value as ModelMapV07),
     pack: packs.pack === null ? null : { ...packs.pack },
   };
+}
+
+/** v0.8 agentic defence: one alert source in force (both switches merged). */
+export interface EffectiveAlertSource {
+  /** The source's name: `POST /v1/hooks/<source>`. */
+  source: string;
+  app: string;
+  /** The source's alert lane name (the `scan` input's `lane`). */
+  lane: string;
+  auth: HookAuth;
+  /** The source's caps, `HOOK_ALERT_CAPS` for an absent key. */
+  caps: HookAlertCaps;
+  /** The source takes exactly the log-watch fields (`LOG_WATCH_ALERT_FIELDS`): its `rule` must be in `rules.yaml`. */
+  logWatch: boolean;
+}
+
+/** True when `fields` is exactly `LOG_WATCH_ALERT_FIELDS`, each required. */
+export function isLogWatchSource(s: { auth?: HookAuth; fields?: Readonly<Record<string, unknown>> }): boolean {
+  if (s.fields === undefined) return s.auth === 'token';
+  const want = Object.entries(LOG_WATCH_ALERT_FIELDS);
+  const got = s.fields;
+  if (typeof got !== 'object' || got === null || Object.keys(got).length !== want.length) return false;
+  return want.every(([k, spec]) => {
+    const g = Object.hasOwn(got, k) ? (got[k] as { kind?: unknown; required?: unknown } | null) : null;
+    return g !== null && typeof g === 'object' && g.kind === spec.kind && g.required === true;
+  });
+}
+
+/**
+ * The alert sources in force (inv-92): each `hooks` source of kind `alert` that names an app whose
+ * merged triggers (`apps.<app>.triggers`, else `policy.apps.<app>.triggers`) list `alert`. A source
+ * without an app or lane, or an app that does not list `alert`, is left out (fail closed). Pure; the
+ * hook source's own checks are `@asf/webhooks`' at wiring.
+ */
+export function effectiveAlertSources(
+  config: Pick<EffectiveConfig, 'apps' | 'policy'>,
+  hooks: Pick<HooksConfig, 'sources'> | null | undefined,
+): EffectiveAlertSource[] {
+  const out: EffectiveAlertSource[] = [];
+  for (const s of hooks?.sources ?? []) {
+    if (s.kind !== 'alert' || typeof s.app !== 'string' || typeof s.lane !== 'string') continue;
+    const own = Object.hasOwn(config.apps, s.app) ? config.apps[s.app]?.triggers : undefined;
+    const merged = own ?? (Object.hasOwn(config.policy.apps, s.app) ? config.policy.apps[s.app]?.triggers : undefined);
+    if (!merged?.includes('alert')) continue;
+    out.push({
+      source: s.name,
+      app: s.app,
+      lane: s.lane,
+      auth: s.auth ?? 'hmac',
+      caps: { ...HOOK_ALERT_CAPS, ...(s.caps ?? {}) },
+      logWatch: isLogWatchSource(s),
+    });
+  }
+  return out;
 }

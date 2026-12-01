@@ -30,6 +30,7 @@ import {
   type HeartbeatRow,
   type ItemOrigin,
   KEY_BLOCK_DAYS,
+  localModeLine,
   MAX_ATTEMPTS,
   maskLine,
   NEEDS_YOU_RAISED_MAX,
@@ -446,6 +447,8 @@ export function factoryStatus(s: FactoryStatus, now: Date): string {
   const h = s.health;
   const ci = h.ciCheck.map((c) => checkLine(`ci-check ${field(c.app)}`, c));
   const lines = [
+    // Decision 80: local mode first, in capitals (absent in cloud mode and from an older service).
+    ...(h.localMode ? [`*${localModeLine(h.localMode)}*`] : []),
     `Factory ${s.paused ? 'paused' : 'running'} · runs today ${s.dailyRuns.used}/${s.dailyRuns.cap}`,
     join([
       checkLine('postgres', h.postgres),
@@ -901,6 +904,8 @@ export function deniedDigest(d: NonNullable<DigestView['deniedEgress']>): string
 /** The digest of one week, as `digest [week]` answers it and the Monday post sends it. */
 export function digest(v: DigestView, head = 'Digest'): string {
   const lines = [windowLine(v.window, head)];
+  // Decision 80: local mode under the heading (absent in cloud mode and from an older service).
+  if (v.localMode) lines.push(`*${localModeLine(v.localMode)}*`);
   // v0.8 (V8-13): the per-app blocks replace v0.4's one block when the service sends them.
   if (v.heartbeats) lines.push(...slackHeartbeats(v.heartbeats));
   else {

@@ -1,13 +1,15 @@
-// v0.8 agentic defence (ported from v1.x D5, the `security` pack only): `loadAddOnPack` over the
-// shipped pack's real files. Nothing is read without a pin (the caller asks only for a pinned
-// alias); a pack that would switch something on, or give an agent a tool beyond `raise`, is refused
-// and named (X3, X4). The lock's add-on entries (`resolve/lock.ts`) and their test are VS-2's.
+// v0.8 agentic defence (ported from v1.x D5, the `security` pack only): the add-on pack in the lock,
+// and `loadAddOnPack` over the shipped pack's real files. Nothing is read without a pin (the caller
+// asks only for a pinned alias); a pack that would switch something on, or give an agent a tool
+// beyond `raise`, is refused and named (X3, X4). `addOnKitText`: a `scan` step's kit text.
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import type { AddOnPack } from '@asf/api';
+import type { AddOnPack, FactoryLock } from '@asf/api';
 import { describe, expect, it } from 'vitest';
-import { AddOnPackError, loadAddOnPack } from './addon.js';
+import { stringify } from 'yaml';
+import { formatLock, readLock } from '../resolve/lock.js';
+import { AddOnPackError, addOnKitText, loadAddOnPack } from './addon.js';
 
 const PACKS = fileURLToPath(new URL('../../../../../packs/', import.meta.url));
 const PIN = {
@@ -32,6 +34,31 @@ function packFiles(alias: AddOnPack): Map<string, Buffer | null> {
   return out;
 }
 
+describe('the lock admits the security pack, and nothing else', () => {
+  it('core plus security read back as typed entries', () => {
+    const r = readLock(Buffer.from(stringify({ lockVersion: 1, packs: { core: { ...PIN }, security: { ...PIN } } })));
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    expect(r.lock.packs.security).toEqual({ alias: 'security', ...PIN });
+    expect(readLock(Buffer.from(formatLock(r.lock)))).toEqual(r);
+  });
+
+  it('a core-only lock has no add-on entry (off: X-1), and formats as v0.8 did', () => {
+    const lock: FactoryLock = { lockVersion: 1, packs: { core: { alias: 'core', ...PIN } } };
+    expect(formatLock(lock)).not.toContain('security');
+    const r = readLock(Buffer.from(formatLock(lock)));
+    expect(r.ok && Object.keys(r.lock.packs)).toEqual(['core']);
+  });
+
+  it.each([
+    ['an unknown alias', { core: { ...PIN }, 'stack-nextjs': { ...PIN } }],
+    ['a v1.x alias not in v0.8', { core: { ...PIN }, 'new-product': { ...PIN } }],
+    ['security without core', { security: { ...PIN } }],
+  ])('refuses %s', (_n, packs) => {
+    expect(readLock(Buffer.from(stringify({ lockVersion: 1, packs }))).ok).toBe(false);
+  });
+});
+
 describe('loadAddOnPack', () => {
   it.each(['security'] as const)('loads the shipped %s pack: named, text only, tools raise only', (alias) => {
     const p = loadAddOnPack(alias, { files: packFiles(alias), lock: { alias, ...PIN } });
@@ -45,10 +72,11 @@ describe('loadAddOnPack', () => {
     expect(Object.keys(p.skills).length).toBeGreaterThan(0);
   });
 
-  it('the security pack’s agents are the two lanes’ cards', () => {
+  it('the security pack’s agents are the lanes’ cards', () => {
     const p = loadAddOnPack('security', { files: packFiles('security') });
-    expect(Object.keys(p.agents).sort()).toEqual(['scanner', 'script-triage']);
+    expect(Object.keys(p.agents).sort()).toEqual(['log-triage', 'scanner', 'script-triage']);
     expect(p.agents['script-triage']?.tools).toEqual(['raise']);
+    expect(p.agents['log-triage']?.tools).toEqual(['raise']);
   });
 
   const refuse = (alias: AddOnPack, edit: (f: Map<string, Buffer | null>) => void) => {
@@ -84,5 +112,33 @@ describe('loadAddOnPack', () => {
     expect(load).toThrow(AddOnPackError);
     expect(load).toThrow(/^security pack refused: /);
     expect(load).toThrow(message);
+  });
+});
+
+describe('addOnKitText: a scan step’s kit text', () => {
+  const pack = loadAddOnPack('security', { files: packFiles('security'), lock: { alias: 'security', ...PIN } });
+  const CORE_SCAN = '# Factory step: scan\n\nRead only.\n';
+
+  it.each(['security:log-triage', 'security:script-triage'])('%s: the core rules, its card, its skill', (ref) => {
+    const name = ref.slice('security:'.length);
+    const t = addOnKitText(CORE_SCAN, pack, ref);
+    expect(t).not.toBeNull();
+    expect(t?.startsWith(CORE_SCAN)).toBe(true);
+    const card = (pack.agents[name]?.card ?? '').trim();
+    const skill = (pack.skills[name]?.body ?? '').trim();
+    expect(t?.indexOf(card)).toBeGreaterThan(0);
+    expect(t?.indexOf(skill)).toBeGreaterThan(t?.indexOf(card) ?? 0);
+    expect(t?.endsWith('\n')).toBe(true);
+  });
+
+  it.each([
+    ['no core scan text (an older core pin)', undefined, 'security:log-triage'],
+    ['another pack', CORE_SCAN, 'core:log-triage'],
+    ['an agent with no skill of its name', CORE_SCAN, 'security:scanner'],
+    ['an unknown agent', CORE_SCAN, 'security:nobody'],
+    ['an inherited name', CORE_SCAN, 'security:constructor'],
+    ['no alias', CORE_SCAN, 'log-triage'],
+  ])('null (no launch) for %s', (_n, core, ref) => {
+    expect(addOnKitText(core, pack, ref)).toBeNull();
   });
 });

@@ -22,6 +22,7 @@ import type {
 import { ForgeError, git, revParse } from '@asf/seams';
 import { AppAuth, type Kit, makeKit, type TokenClass } from './auth.js';
 import { ConditionalCache, type ConditionalStats } from './conditional.js';
+import { lockfilesOf } from './dependencies.js';
 import { call, githubMessage, statusOf, toForgeError } from './errors.js';
 import { GitTransport } from './git-transport.js';
 import {
@@ -902,11 +903,24 @@ export class GitHubForge implements Forge {
   }
 
   /**
-   * v0.8 agentic defence (plan-v0.8-security §4): the lockfiles at `ref` (`LOCKFILE_TABLE`). A
-   * fail-closed stub until VS-4's `dependencies.ts` reads the tree: every lockfile is "not watched".
+   * v0.8 agentic defence (plan-v0.8-security §4; DW-1's fallback): the lockfiles at `ref` (a commit
+   * SHA or a branch), read from the mirror's tree (`git ls-tree`, no REST call past the ref), kept by
+   * `lockfilesOf` (`LOCKFILE_TABLE` base names, `LOCKFILE_MAX_DEPTH`). An unknown ref is
+   * `not-found`; a tree the mirror cannot list is `unavailable` (the watch shows "not watched").
    */
-  async lockfiles(_r: Repo, _ref: string): Promise<LockfileRef[]> {
-    throw new ForgeError('unavailable', 'lockfiles: not built');
+  async lockfiles(r: Repo, ref: string): Promise<LockfileRef[]> {
+    checkRepo(r);
+    let sha: string;
+    if (isSha(ref)) sha = ref;
+    else if (isValidBranchName(ref)) {
+      const at = await this.refSha(r, ref);
+      if (!at) throw new ForgeError('not-found', 'no such branch');
+      sha = at;
+    } else throw new ForgeError('not-found', 'not a commit SHA or branch name');
+    const gitDir = await this.mirrorWith(r, sha);
+    const res = await git(['ls-tree', '-r', '-z', '--full-tree', '--name-only', sha], { gitDir, check: false });
+    if (res.code !== 0) throw new ForgeError('unavailable', 'GitHub: the tree could not be listed');
+    return lockfilesOf(res.stdoutBuffer.toString('utf8').split('\0'));
   }
 
   /** Open Dependabot alerts, read with a token that holds the alerts permission only. */

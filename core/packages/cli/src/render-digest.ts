@@ -1,7 +1,14 @@
 // Plain-text views of v0.4's observation outputs: the weekly digest (plan-v0.4 §3.2) and the
 // export line of `status` (3.1 step 8). The digest holds fixed fields only (no title, no person),
 // but every string is still cleaned before it reaches the terminal.
-import { type ActionOutput, DIGEST_FOOTER, HEARTBEAT_NUMBERS, type HeartbeatRow, PERSON_CLOSE_REASONS } from '@asf/api';
+import {
+  type ActionOutput,
+  DIGEST_FOOTER,
+  HEARTBEAT_NUMBERS,
+  type HeartbeatRow,
+  localModeLine,
+  PERSON_CLOSE_REASONS,
+} from '@asf/api';
 import { formatAge, line } from './render.js';
 import { renderMergeAutoDigest } from './render-auto-merge.js';
 import { renderBudgetDigest } from './render-budget.js';
@@ -91,6 +98,8 @@ export function renderDigest(d: DigestOutput): string {
   ].filter(Boolean);
   // `end` is exclusive (the next Monday): the last day shown is the Sunday before it.
   out.push(`Digest ${w.week} (${day(w.start)} to ${day(w.end, -1)})${flags.length ? `: ${flags.join('; ')}` : ''}`);
+  // Decision 80: local mode under the heading (absent in cloud mode and from an older service).
+  if (d.localMode) out.push(localModeLine(d.localMode));
   out.push('');
 
   // v0.8 (V8-13): the per-app blocks replace v0.4's one block when the service sends them.

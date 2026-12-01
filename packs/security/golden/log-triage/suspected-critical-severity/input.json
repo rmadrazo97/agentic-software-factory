@@ -1,0 +1,22 @@
+{
+  "step": {
+    "kind": "scan",
+    "app": "shop",
+    "lane": "logs",
+    "agent": "security:log-triage",
+    "commit": "c0ffee0000000000000000000000000000000000",
+    "trigger": "alert",
+    "alert": {
+      "source": "shop-logs",
+      "alertId": "a-1004",
+      "fields": {
+        "app": "shop",
+        "rule": "login-failures",
+        "severity": "critical",
+        "count": 40,
+        "window": 300,
+        "alert_id": "a-1004"
+      }
+    }
+  }
+}

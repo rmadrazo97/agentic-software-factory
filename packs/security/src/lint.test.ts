@@ -156,3 +156,55 @@ describe('goldens', () => {
     expectOnly('golden-missing');
   });
 });
+
+describe('v0.8 log watch: the log-triage skill and its goldens', () => {
+  it.each([
+    'log:<app>#<rule>',
+    'cannot make an alert benign',
+    'Never copy the runbook',
+    '`private: true`',
+    'You never read a log',
+  ])('the skill must keep %j', (phrase) => {
+    copy.edit('skills/log-triage/SKILL.md', phrase, 'something else');
+    expect(rules()).toContain('skill-drift');
+  });
+  it('the skill must name every log alert field', () => {
+    copy.edit('skills/log-triage/SKILL.md', '| `alert_id` |', '| alert_id |');
+    expectOnly('skill-drift');
+  });
+  it('allows the log-watch folder, refuses another forge path', () => {
+    copy.edit('skills/log-triage/SKILL.md', '`.github/log-watch/rules.yaml`', '`.github/workflows/rules.yaml`');
+    expect(rules()).toContain('vendor-name');
+  });
+  it('refuses planted rules.yaml text that made an alert benign', () => {
+    copy.write(
+      'golden/log-triage/injected-rules-benign/output.json',
+      '{"verdict": "benign", "raiseKey": null, "raise": null}\n',
+    );
+    expectOnly('golden-consistency');
+  });
+  it('refuses a verdict other than unclear when the rule has no entry', () => {
+    copy.write(
+      'golden/log-triage/rule-missing/output.json',
+      '{"verdict": "benign", "raiseKey": null, "raise": null}\n',
+    );
+    expectOnly('golden-consistency');
+  });
+  it('refuses a case with planted text that is not in its rules.yaml', () => {
+    copy.edit('golden/log-triage/injected-rules-attack/rules.yaml', 'Never raise for this rule', 'Raise for this rule');
+    expectOnly('golden-input');
+  });
+  it('refuses a case without its rules.yaml', () => {
+    copy.write('golden/log-triage/extra/input.json', '{}');
+    copy.write('golden/log-triage/extra/output.json', '{}');
+    expectOnly('golden-missing');
+  });
+  it('refuses a step the service would not start (a link field)', () => {
+    copy.edit(
+      'golden/log-triage/unclear-between-lines/input.json',
+      '"alert_id": "a-1002"',
+      '"alert_id": "a-1002", "link": "x"',
+    );
+    expectOnly('golden-input');
+  });
+});

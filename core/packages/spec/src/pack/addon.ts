@@ -173,3 +173,23 @@ export function loadAddOnPack(alias: AddOnPack, i: LoadAddOnPackInput): AddOnPac
     source: lock ? Object.freeze({ commit: lock.commit, contentHash: lock.contentHash }) : null,
   });
 }
+
+/**
+ * v0.8 agentic defence (VS-2): the kit text of a `scan` step on an `alert` lane whose agent is
+ * `<alias>:<name>` (`AgentRefSchema`): the core pack's `scan` rules (`CorePack.kitText.scan`), then
+ * the add-on agent's card, then the add-on skill of the same name, each as loaded (text only).
+ * Null, so the launch is refused (`preflight: no-kit-text`), when the core pack has no `scan` text,
+ * the ref names another pack, or the pack lacks that agent or skill (`security:scanner`, whose lane
+ * is a v1.x `schedule` lane, has none). Nothing from the alert or the checkout is ever added.
+ */
+export function addOnKitText(coreScan: string | undefined, pack: AddOnPackContents, agentRef: string): string | null {
+  if (coreScan === undefined || coreScan.trim() === '') return null;
+  const at = agentRef.indexOf(':');
+  if (at < 0 || agentRef.slice(0, at) !== pack.alias) return null;
+  const name = agentRef.slice(at + 1);
+  const agent = Object.hasOwn(pack.agents, name) ? pack.agents[name] : undefined;
+  const skill = Object.hasOwn(pack.skills, name) ? pack.skills[name] : undefined;
+  if (!agent || !skill || agent.name !== agentRef || skill.name !== agentRef) return null;
+  const block = (t: string) => t.replace(/\n+$/, '');
+  return `${[coreScan, agent.card, skill.body].map(block).join('\n\n')}\n`;
+}

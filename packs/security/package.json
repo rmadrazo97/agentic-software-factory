@@ -2,7 +2,7 @@
   "name": "@asf/pack-security",
   "version": "0.1.0",
   "private": true,
-  "description": "v1.x SEC: the security add-on pack: scheduled scan, script-monitor sensor template and its alert triage skill, one-time script audit",
+  "description": "The security add-on pack (v0.8 agentic defence, from v1.x SEC): scheduled scan, script-monitor sensor template and its alert triage skill, log-watch triage, one-time script audit",
   "license": "UNLICENSED",
   "type": "module",
   "engines": {

@@ -3,7 +3,14 @@
 // signature (constant time), timestamp window, fixed shape, replay ledger, rate cap, wake-up.
 // Until the signature passes nothing is parsed; nothing of a body is ever stored; the only output
 // is a `WakeUp` with fixed fields.
-import { createHash } from 'node:crypto';
+//
+// v0.8 agentic defence (TRG-2 amended; security README "Ingress and auth"): a `token` alert source
+// sends only `Authorization: Bearer <secret>` and `Content-Type: application/json`. The token is
+// compared in constant time before a byte of body is read; the delivery is the body's `alert_id`,
+// kept in the ledger 7 days. A log-watch source's `app` field must be the source's app. A bad
+// secret (signature or token) gives at most one `tamper.signal` per source and hour (every one is
+// still counted). `onWake` may answer a verdict (`WakeVerdict`): the service's caps and checks.
+import { createHash, timingSafeEqual } from 'node:crypto';
 import type { Clock, Telemetry } from '@asf/seams';
 import { noopTelemetry, systemClock } from '@asf/seams';
 import { checkDeclaredLength, readCapped } from './body.js';
@@ -35,6 +42,29 @@ export const UNKNOWN_SOURCE_LABEL = '*';
 const GITHUB_DELIVERY_RE = /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/;
 const GITHUB_EVENT_RE = /^[a-z_]{1,64}$/;
 const JSON_TYPE_RE = /^application\/json[ \t]*(;[ -~]*)?$/i;
+/** `Authorization: Bearer <token>`: printable ASCII without spaces, at most 512 characters. */
+const BEARER_RE = /^Bearer ([!-~]{1,512})$/;
+
+/**
+ * What the service answers for a wake-up (`onWake`). Nothing (`undefined`): woken. `capped`: the
+ * source's caps refused it (counted, one notice per hour, 429). `duplicate`: the alert is known
+ * already (as a ledger replay). `ignored`: authentic but nothing to do now (200). `{reject}`: a
+ * check only the service can make failed (the rule is not in `rules.yaml`, the app's log watch is
+ * off): rejected with that reason, no run.
+ */
+export type WakeVerdict =
+  | undefined
+  | 'capped'
+  | 'duplicate'
+  | 'ignored'
+  | { reject: Extract<RejectReason, 'bad_shape' | 'unknown_source'> };
+
+/** Constant-time equality of two tokens of any length: both are hashed first, so no length leaks. */
+export function tokensEqual(given: Uint8Array, secret: Uint8Array): boolean {
+  const a = createHash('sha256').update(given).digest();
+  const b = createHash('sha256').update(secret).digest();
+  return timingSafeEqual(a, b);
+}
 
 export interface InboundDelivery {
   method: string;
@@ -69,8 +99,11 @@ export interface HookIntakeOptions {
   config: unknown;
   secrets: HookSecretResolver;
   ledger: DeliveryLedger;
-  /** Receives each wake-up. Should only enqueue; a throw answers 500 and polling covers the miss. */
-  onWake: (w: WakeUp) => void | Promise<void>;
+  /**
+   * Receives each wake-up. Should only enqueue; a throw answers 500 and polling covers the miss. A
+   * verdict (`WakeVerdict`) reports the service's own caps and checks.
+   */
+  onWake: (w: WakeUp) => WakeVerdict | void | Promise<WakeVerdict | void>;
   onCapNotice?: (n: CapNotice) => void | Promise<void>;
   clock?: Clock;
   telemetry?: Telemetry;
@@ -167,12 +200,17 @@ export async function createHookIntake(opts: HookIntakeOptions): Promise<HookInt
   const rateCap = new SlidingCap(HOUR_MS);
   const notices = new OncePerWindow(HOUR_MS);
   const telemetryCap = new SlidingCap(HOUR_MS);
+  // A bad secret gives one `tamper.signal` per source and hour (security README); the rest are counted.
+  const badSecretSignal = new OncePerWindow(HOUR_MS);
   let inFlight = 0;
 
   const reject = (label: string, reason: RejectReason): IntakeResult => {
     const c = countsFor(label);
     c.rejected[reason] = (c.rejected[reason] ?? 0) + 1;
-    if (telemetryCap.admit(label, telemetryPerHour, clock.now().getTime())) {
+    const at = clock.now().getTime();
+    const signal =
+      reason === 'bad_signature' ? badSecretSignal.take(label, at) : telemetryCap.admit(label, telemetryPerHour, at);
+    if (signal) {
       telemetry.event({
         event: 'tamper.signal',
         decision: reason === 'replay' ? 'duplicate' : 'rejected',
@@ -187,13 +225,20 @@ export async function createHookIntake(opts: HookIntakeOptions): Promise<HookInt
   async function handle(d: InboundDelivery, src: ResolvedSource, secret: Buffer): Promise<IntakeResult> {
     const label = src.name;
     const h = d.headers;
+    const token = src.auth === 'token';
+    if (token) {
+      // The secret before anything else of the request is used: no body is read on a bad token.
+      const m = BEARER_RE.exec(single(h, 'authorization') ?? '');
+      if (!m || !tokensEqual(Buffer.from(m[1] as string, 'utf8'), secret)) return reject(label, 'bad_signature');
+    }
     if (!JSON_TYPE_RE.test(single(h, 'content-type') ?? '')) return reject(label, 'content_type');
 
     // Header formats, before a byte of body is read.
-    let deliveryId: string;
+    let deliveryId = '';
     let event: string | undefined;
     let timestamp: string | undefined;
-    if (src.kind === 'github') {
+    // A token source sends nothing else: its delivery is the body's `alert_id`, read after the cap.
+    if (!token && src.kind === 'github') {
       const id = single(h, GITHUB_HEADERS.delivery);
       event = single(h, GITHUB_HEADERS.event);
       if (!id || !GITHUB_DELIVERY_RE.test(id) || !event || !GITHUB_EVENT_RE.test(event)) {
@@ -201,7 +246,7 @@ export async function createHookIntake(opts: HookIntakeOptions): Promise<HookInt
       }
       if (single(h, GITHUB_HEADERS.signature) === undefined) return reject(label, 'bad_signature');
       deliveryId = id.toLowerCase();
-    } else {
+    } else if (!token) {
       const id = single(h, ALERT_HEADERS.delivery);
       timestamp = single(h, ALERT_HEADERS.timestamp);
       if (!id || !ALERT_DELIVERY_RE.test(id) || !timestamp || !ALERT_TIMESTAMP_RE.test(timestamp)) {
@@ -218,9 +263,10 @@ export async function createHookIntake(opts: HookIntakeOptions): Promise<HookInt
     if (!read.ok) return reject(label, read.reason);
     const body = read.body;
 
-    // Signature over the raw bytes, constant-time compare.
+    // Signature over the raw bytes, constant-time compare (a token source passed its check above).
     const signed =
-      src.kind === 'github'
+      token ||
+      (src.kind === 'github'
         ? verifyGithubSignature(secret, body, single(h, GITHUB_HEADERS.signature))
         : verifyAlertSignature(secret, {
             source: src.name,
@@ -228,11 +274,11 @@ export async function createHookIntake(opts: HookIntakeOptions): Promise<HookInt
             deliveryId,
             body,
             header: single(h, ALERT_HEADERS.signature),
-          });
+          }));
     if (!signed) return reject(label, 'bad_signature');
 
     const now = clock.now();
-    if (src.kind === 'alert') {
+    if (src.kind === 'alert' && !token) {
       const skewMs = Math.abs(now.getTime() - Number(timestamp) * 1000);
       if (skewMs > src.windowSeconds * 1000) return reject(label, 'stale');
     }
@@ -241,7 +287,7 @@ export async function createHookIntake(opts: HookIntakeOptions): Promise<HookInt
     const parsed = parseJsonObject(body);
     if (!parsed) return reject(label, 'bad_shape');
     let wake: WakeUp;
-    const ledgerKeys = [`id:${deliveryId}`];
+    const ledgerKeys: string[] = token ? [] : [`id:${deliveryId}`];
     if (src.kind === 'github') {
       if (!(GITHUB_WAKE_EVENTS as readonly string[]).includes(event as string)) {
         countsFor(label).ignored += 1;
@@ -256,6 +302,13 @@ export async function createHookIntake(opts: HookIntakeOptions): Promise<HookInt
     } else {
       const fields = alertFields(src, parsed);
       if (!fields) return reject(label, 'bad_shape');
+      // A log-watch alert names its own app: any other is rejected, not redirected (TRG-1, inv-90).
+      if (src.logWatch && fields.app !== src.app) return reject(label, 'bad_shape');
+      if (token) {
+        // The tool's `alert_id` (unique per firing, spike LW-1) is the delivery and the ledger key.
+        deliveryId = fields.alert_id as string;
+        ledgerKeys.push(`alert:${deliveryId}`);
+      }
       wake = { kind: 'alert', source: label, deliveryId, receivedAt: now, fields };
     }
 
@@ -263,24 +316,33 @@ export async function createHookIntake(opts: HookIntakeOptions): Promise<HookInt
     if (claim === 'seen') return reject(label, 'replay');
     if (claim === 'full') return reject(label, 'ledger_full');
 
-    if (!rateCap.admit(label, src.perHour, now.getTime())) {
+    const capped = async (perHour: number): Promise<IntakeResult> => {
       countsFor(label).capped += 1;
       if (notices.take(label, now.getTime()) && opts.onCapNotice) {
         try {
-          await opts.onCapNotice({ source: label, perHour: src.perHour, at: now });
+          await opts.onCapNotice({ source: label, perHour, at: now });
         } catch {
           // A failed notice changes nothing about the delivery; the digest still counts it.
         }
       }
       return { outcome: 'capped', status: 429 };
-    }
+    };
+    if (!rateCap.admit(label, src.perHour, now.getTime())) return capped(src.perHour);
 
+    let verdict: WakeVerdict | void;
     try {
-      await opts.onWake(wake);
+      verdict = await opts.onWake(wake);
     } catch {
       countsFor(label).error += 1;
       return { outcome: 'error', status: 500 };
     }
+    if (verdict === 'capped') return capped(src.caps?.perHour ?? src.perHour);
+    if (verdict === 'duplicate') return reject(label, 'replay');
+    if (verdict === 'ignored') {
+      countsFor(label).ignored += 1;
+      return { outcome: 'ignored', status: 200 };
+    }
+    if (typeof verdict === 'object' && verdict !== null) return reject(label, verdict.reject);
     countsFor(label).woken += 1;
     return { outcome: 'woken', status: 202 };
   }
