@@ -10,6 +10,8 @@ import {
   CLAUDE_STEP_SWITCHES,
   HARNESS_ENV_KEYS,
   MCP_SERVER_NAME,
+  RAISE_STEP_KINDS,
+  RAISE_TOOL_ID,
   STEP_KINDS,
   STEP_TOOLS,
   type StepKind,
@@ -88,7 +90,7 @@ const MARK_TOKEN = 'asfr_TOKENMARKERtokenmarkerTOKENMARKER123456';
 const MARK_KIT = 'KIT-MARKER-55d1 fixed kit text';
 const MCP_URL = 'http://127.0.0.1:7462/mcp';
 
-function launchInput(kind: StepKind): LaunchInput {
+function launchInput(kind: StepKind, raise?: boolean): LaunchInput {
   return {
     kind,
     modelId: 'model-id-placeholder',
@@ -97,6 +99,7 @@ function launchInput(kind: StepKind): LaunchInput {
     outputSchema: stepOutputJsonSchema(kind),
     kitText: MARK_KIT,
     stdinText: MARK_STDIN,
+    ...(raise === undefined ? {} : { raise }),
   };
 }
 
@@ -299,6 +302,63 @@ export function harnessContract(name: string, make: () => Promise<HarnessContrac
       it('refuses output with no version', async () => {
         const { sb, h } = stubSandbox('command not found\n', []);
         await expect(hs.version(sb, h)).rejects.toThrow();
+      });
+    });
+  });
+}
+
+/**
+ * v0.5 §5 (`LaunchInput.raise`): the `raise` tool is added per launch, to `--allowedTools` only, for
+ * `build` and `fix` only. Every other kind throws with `raise: true`; `raise` absent or false adds
+ * nothing; `--tools` and the MCP config never change (the `factory` server already serves the tool
+ * to the run token). Every harness adapter and the fake run it (V5-3 adds it to harness-claude).
+ */
+export function harnessRaiseContract(name: string, make: () => Promise<HarnessContractEnv>): void {
+  describe(`harnessRaiseContract: ${name}`, () => {
+    let env: HarnessContractEnv;
+    beforeAll(async () => {
+      env = await make();
+    });
+    afterAll(async () => {
+      await env?.cleanup?.();
+    });
+    const allowed = (plan: LaunchPlan): string[] => {
+      const a = parseArgv(plan.argv).options.get('--allowedTools');
+      return a === undefined || a === '' ? [] : a.split(',');
+    };
+
+    describe.each(RAISE_STEP_KINDS)('launch(%s)', (kind) => {
+      it('with raise: the tool is allowed once, and nothing else changes', () => {
+        const base = env.harness.launch(launchInput(kind));
+        const plan = env.harness.launch(launchInput(kind, true));
+        expect(allowed(plan).filter((t) => t === RAISE_TOOL_ID)).toHaveLength(1);
+        expect(
+          allowed(plan)
+            .filter((t) => t !== RAISE_TOOL_ID)
+            .sort(),
+        ).toEqual(allowed(base).sort());
+        const pa = parseArgv(plan.argv);
+        const pb = parseArgv(base.argv);
+        expect(pa.unknown).toEqual([]);
+        expect(pa.options.get('--tools')).toBe(pb.options.get('--tools'));
+        expect(plan.files).toEqual(base.files);
+        expect(plan.env).toEqual(base.env);
+        expect(plan.stdin).toBe(base.stdin);
+      });
+      it('without raise, or raise false: no raise tool', () => {
+        expect(allowed(env.harness.launch(launchInput(kind)))).not.toContain(RAISE_TOOL_ID);
+        expect(allowed(env.harness.launch(launchInput(kind, false)))).not.toContain(RAISE_TOOL_ID);
+      });
+    });
+
+    const others = STEP_KINDS.filter((k) => !(RAISE_STEP_KINDS as readonly StepKind[]).includes(k));
+    describe.each(others)('launch(%s)', (kind) => {
+      it('with raise: throws', () => {
+        expect(() => env.harness.launch(launchInput(kind, true))).toThrow();
+      });
+      it('without raise: carries no raise tool', () => {
+        expect(allowed(env.harness.launch(launchInput(kind)))).not.toContain(RAISE_TOOL_ID);
+        expect(STEP_TOOLS[kind].allowedTools ?? []).not.toContain(RAISE_TOOL_ID);
       });
     });
   });

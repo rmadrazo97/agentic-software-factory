@@ -11,7 +11,7 @@ import type { World } from './world.js';
 export const HEAD_SETTLE_MS = 2 * 60 * 1000;
 
 /** Branch protection off for the owner's own merge (admin bypass, v0.1 §11). */
-const OPEN_RULES = { requiresPR: false, approvals: 0, codeOwnerReview: false, appCanBypass: false };
+const OPEN_RULES = { requiresPR: false, approvals: 0, codeOwnerReview: false, appCanBypass: false, requiredChecks: [] };
 
 /**
  * `n` items accepted and then killed before any run started: each has an accepted brief and an
@@ -87,7 +87,7 @@ export async function sessionReviews(w: World): Promise<[number, string, string]
 export async function ownerMerges(w: World, pr: Pr): Promise<void> {
   w.forge.setBranchRules(w.repo, 'main', OPEN_RULES);
   const head = (await w.forge.getPR(w.repo, pr.number)).headSha;
-  await w.forge.merge(w.repo, pr.number, head, `Merge ${pr.headRef}`);
+  await w.forge.mergeByOwner(w.repo, pr.number, head, `Merge ${pr.headRef}`);
 }
 
 /** Every session review step ran in the sandbox with the same tools as a run's verify (v0.1 §6). */

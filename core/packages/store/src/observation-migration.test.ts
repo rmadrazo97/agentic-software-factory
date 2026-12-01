@@ -23,6 +23,8 @@ if (!baseUrl && process.env.CI) throw new Error('DATABASE_URL must be set in CI'
 const MIGRATION = '20261203000000000_observation';
 /** v0.1's two, v0.2's one and v0.3's one. */
 const V03_MIGRATIONS = 4;
+/** Migrations after this one (v0.5's gates), applied by a plain `migrate(url)` too. */
+const LATER_MIGRATIONS = 1;
 const created: string[] = [];
 
 function urlFor(database: string): string {
@@ -130,12 +132,12 @@ describe('observation migration file', () => {
     expect(text.match(/^\s*--[\s-]*up\s+migration/gim)).toHaveLength(1);
     expect(text).not.toMatch(/^\s*--[\s-]*down\s+migration/im);
   });
-  it('sorts after every v0.1 to v0.3 migration, last', () => {
+  it('sorts after every v0.1 to v0.3 migration', () => {
     const files = readdirSync(migrationsDir)
       .filter((f) => f.endsWith('.sql'))
       .sort((a, b) => a.localeCompare(b));
-    expect(files).toHaveLength(V03_MIGRATIONS + 1);
-    expect(files[files.length - 1]).toBe(`${MIGRATION}.sql`);
+    expect(files).toHaveLength(V03_MIGRATIONS + 1 + LATER_MIGRATIONS);
+    expect(files[V03_MIGRATIONS]).toBe(`${MIGRATION}.sql`);
   });
   it('the trigger function tests TG_OP before it reads OLD, and reads no table', () => {
     const fn = text.slice(text.indexOf('CREATE OR REPLACE FUNCTION'), text.indexOf('$$;'));
@@ -160,7 +162,7 @@ describe.skipIf(!baseUrl)('observation migration', () => {
       expect(await columns(c, 'briefs')).not.toContain('redacted_at');
       return seed(c);
     });
-    await migrate(url);
+    await migrate(url, 1);
     await withClient(url, async (c) => {
       const names = await appliedNames(c);
       expect(names).toHaveLength(V03_MIGRATIONS + 1);
@@ -186,8 +188,13 @@ describe.skipIf(!baseUrl)('observation migration', () => {
       const byEvent = await c.query(`SELECT indexdef FROM pg_indexes WHERE indexname = 'run_log_event_at'`);
       expect(byEvent.rows[0]?.indexdef).toMatch(/ON public\.run_log USING btree \(event, at\)/);
     });
+    // The later migrations apply on top; this one stays in its place.
     await migrate(url);
-    await withClient(url, async (c) => expect(await appliedNames(c)).toHaveLength(V03_MIGRATIONS + 1));
+    await withClient(url, async (c) => {
+      const names = await appliedNames(c);
+      expect(names).toHaveLength(V03_MIGRATIONS + 1 + LATER_MIGRATIONS);
+      expect(names[V03_MIGRATIONS]).toBe(MIGRATION);
+    });
   }, 60_000);
 
   describe('after it', () => {

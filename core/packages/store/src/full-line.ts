@@ -377,7 +377,7 @@ async function insertItem(
   const item = toWorkItem(rows[0] ?? {});
   await appendLog(db, {
     event: 'item.created',
-    data: { key: item.key, app: item.app, requesterId: item.requesterId },
+    data: { key: item.key, app: item.app, requesterId: i.requesterId },
     workItemId: item.id,
     runId: null,
     stepId: null,
@@ -463,14 +463,18 @@ export async function createChildItems(
     );
     if (existing.length > 0) return existing.map(toWorkItem);
     if (parent.route !== 'program') throw new StoreConflictError('state', 'only a Program item has children');
+    // v0.5: an agent item has no requester until accepted; a child needs its parent's (V5-0).
+    const { requesterId, requesterLogin } = parent;
+    if (requesterId === null || requesterLogin === null)
+      throw new StoreConflictError('state', 'the parent has no requester');
 
     const children: WorkItem[] = [];
     for (const c of bodies) {
       // A child has no request text of its own: its brief is the validated spec entry.
       const created = await insertItem(t, {
         app: parent.app,
-        requesterId: parent.requesterId,
-        requesterLogin: parent.requesterLogin,
+        requesterId,
+        requesterLogin,
         route: 'brief',
         textId: null,
         parentId: parent.id,

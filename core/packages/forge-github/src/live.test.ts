@@ -66,7 +66,13 @@ if (!live) {
       forge,
       repo,
       user: { token: userToken, login: me.login, id: me.id },
-      defaultBranchRules: { requiresPR: true, approvals: 1, codeOwnerReview: true, appCanBypass: false },
+      defaultBranchRules: {
+        requiresPR: true,
+        approvals: 1,
+        codeOwnerReview: true,
+        appCanBypass: false,
+        requiredChecks: null,
+      },
       arrangeReview: async (n, r) => {
         const event =
           r.state === 'approved' ? 'APPROVE' : r.state === 'changes_requested' ? 'REQUEST_CHANGES' : 'COMMENT';

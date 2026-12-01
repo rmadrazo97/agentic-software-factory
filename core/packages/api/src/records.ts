@@ -4,8 +4,11 @@
 
 import type { HarnessErrorCode } from './events.js';
 import type { Repo } from './ids.js';
+import type { CloseReason, EvidenceState } from './raise.js';
 import type {
+  AutoMergeBlocker,
   BriefStatus,
+  ItemOrigin,
   ItemRoute,
   ItemState,
   Lane,
@@ -25,8 +28,13 @@ export interface WorkItem {
   id: string;
   key: string;
   app: string;
-  requesterId: number;
-  requesterLogin: string;
+  /**
+   * The requester's forge ID and login. v0.5 §3.1 step 4: null for an agent-raised item until a
+   * person accepts it (the accepter becomes requester, once; the database refuses any other change).
+   * Every person's item has both.
+   */
+  requesterId: number | null;
+  requesterLogin: string | null;
   state: ItemState;
   /** Triage's route, or (v0.3) the service's `onboard`; null before triage ends. */
   route: ItemRoute | null;
@@ -41,6 +49,34 @@ export interface WorkItem {
   parentId: string | null;
   createdAt: Date;
   updatedAt: Date;
+  /**
+   * v0.5 §6: who made the item. One-way in the database. Absent: a record built before v0.5, read
+   * as `person`. Every v0.5 reader treats an absent `origin` as `person` and every v0.5 store sets it.
+   */
+  origin?: ItemOrigin;
+  /** v0.5 §6: set exactly on an agent item (`origin` `agent`); absent or null on a person's. */
+  raise?: WorkItemRaise | null;
+}
+
+/**
+ * v0.5 §6: the raise columns of an agent item. Never the title, text, dedupe key or evidence:
+ * those stay in the `raised` text row and the store (`RaiseStore`).
+ */
+export interface WorkItemRaise {
+  /** The raising agent, `<pack>:<agent>` (the run's `agent`). */
+  raisedBy: string;
+  raisedRunId: string;
+  /** One-way: never goes true to false (§13 call 5). */
+  private: boolean;
+  /** NULL until the check has run, then set once (inv-40). */
+  evidence: EvidenceState | null;
+  /** 1 plus the occurrences other runs added while it was open. */
+  occurrences: number;
+  /** Set when a person closed it, or the daily tick expired it (state `cancelled`). */
+  closeReason: CloseReason | null;
+  closedAt: Date | null;
+  /** The merged item this one regresses (a raise whose key matched a merged item). */
+  regressionOf: string | null;
 }
 
 export interface Brief {
@@ -127,6 +163,13 @@ export interface Run {
    */
   onboardReportTextId?: string | null;
   createdAt: Date;
+  /**
+   * v0.5 3.6: the latest auto-merge report (`runs.would_auto_merge`, `auto_merge_blockers`); null
+   * before the tier was chosen. Report only (inv-43): nothing reads it to merge. Absent: a record
+   * built before v0.5 (read as null).
+   */
+  wouldAutoMerge?: boolean | null;
+  autoMergeBlockers?: AutoMergeBlocker[] | null;
 }
 
 /**

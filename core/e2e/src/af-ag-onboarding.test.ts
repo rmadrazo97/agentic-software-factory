@@ -15,7 +15,7 @@ import { World } from './support/world.js';
 
 const SHOP: Repo = { owner: OWNER.login, name: 'shop' };
 const SHOP_URL = `https://github.com/${SHOP.owner}/${SHOP.name}`;
-const OPEN_RULES = { requiresPR: false, approvals: 0, codeOwnerReview: false, appCanBypass: false };
+const OPEN_RULES = { requiresPR: false, approvals: 0, codeOwnerReview: false, appCanBypass: false, requiredChecks: [] };
 
 /** A second repo of the owner's: CI that passes the credential check, no `AGENTS.md` yet. */
 const SHOP_FILES = {
@@ -109,13 +109,13 @@ describe.skipIf(!hasDatabase)('(af), (ag) onboarding a second repo', () => {
     // The owner merges the app pull request first: still not an app (the control repo lists nothing).
     w.forge.setBranchRules(SHOP, 'main', OPEN_RULES);
     w.forge.setBranchRules(w.repo, 'main', OPEN_RULES);
-    await w.forge.merge(SHOP, app.number, app.headSha, 'Add AGENTS.md');
+    await w.forge.mergeByOwner(SHOP, app.number, app.headSha, 'Add AGENTS.md');
     await w.client.config({ refresh: true });
     await expect(w.client.request({ app: 'shop', text: 'Add a coupon field' })).rejects.toMatchObject({
       code: 'refused',
     });
     // Then the control pull request: the app is listed with `request` (level 2), and live.
-    await w.forge.merge(w.repo, control.number, control.headSha, 'Onboard shop');
+    await w.forge.mergeByOwner(w.repo, control.number, control.headSha, 'Onboard shop');
     const view = await w.client.config({ refresh: true });
     expect(view.apps.find((a) => a.name === 'shop')).toMatchObject({ repo: SHOP, triggers: ['request'] });
     await w.tick();

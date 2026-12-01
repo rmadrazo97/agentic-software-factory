@@ -166,8 +166,14 @@ async function programRun(db: TestDb, forge: FakeForge, repo: Repo): Promise<{ r
   );
   await forge.pushAs(repo, branch, { authorId: forge.appId, files });
   const pr = await forge.openPrAs(repo, { branch, title: 'specs', authorId: forge.appId });
-  forge.setBranchRules(repo, 'main', { requiresPR: false, approvals: 0, codeOwnerReview: false, appCanBypass: false });
-  await forge.merge(repo, pr.number, pr.headSha, 'merge');
+  forge.setBranchRules(repo, 'main', {
+    requiresPR: false,
+    approvals: 0,
+    codeOwnerReview: false,
+    appCanBypass: false,
+    requiredChecks: [],
+  });
+  await forge.mergeByOwner(repo, pr.number, pr.headSha, 'merge');
   const withPr = await db.store.updateRun(run.id, { prNumber: pr.number });
   return { run: withPr, item: (await db.store.getWorkItem(created.id)) as WorkItem };
 }

@@ -145,9 +145,10 @@ describe.skipIf(!baseUrl)('initial migration', () => {
         'app_checks',
         'briefs',
         'factory_state',
-        // v0.4 (plan-v0.4 §6): the one table added since v0.1.
+        // v0.4 (plan-v0.4 §6) and v0.5 (plan-v0.5 §6): the two tables added since v0.1.
         'person_ids',
         'pgmigrations',
+        'raise_occurrences',
         'run_log',
         'run_steps',
         'run_text',

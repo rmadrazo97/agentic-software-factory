@@ -15,6 +15,7 @@ import type {
   Parked,
   Programs,
   Publisher,
+  Raises,
   Recovery,
   Retention,
   Reviewer,
@@ -54,6 +55,8 @@ export interface ServiceParts {
   digests: Digests;
   /** v0.4: text expiry and run-log pruning (`observe/`, V4-8); hourly, by `createObserveTimers`. */
   retention: Retention;
+  /** v0.5: agent requests (`raise/`, V5-6); the evidence and expiry ticks are V5-11's. */
+  raises: Raises;
 }
 
 /**
@@ -80,6 +83,8 @@ export const MODULE_ORDER: readonly ModuleName[] = [
   'onboard',
   // v0.4: registers `digest`; no tick (its timers run apart from the loop, V4-9).
   'observe',
+  // v0.5: registers `close` (V5-6); its evidence and expiry ticks are placed by V5-11.
+  'raise',
 ];
 
 export interface LoopOptions {

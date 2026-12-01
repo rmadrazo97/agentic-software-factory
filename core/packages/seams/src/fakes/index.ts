@@ -9,12 +9,20 @@ export {
   FAKE_CLAUDE_CRITERION,
   FAKE_CLAUDE_EDIT_FILE,
   FAKE_CLAUDE_ENV,
+  FAKE_CLAUDE_RAISE_INPUT,
   type FakeClaudeBehaviour,
   onboardBehaviour,
   writeSpecBehaviour,
 } from './fake-claude.js';
 export { FakeIdp, type FakeIdpMetadata, type FakeIdpOptions, type FakeIdpUser } from './fake-idp.js';
-export { FAKE_DEFAULT_RULES, FakeForge, type FakeForgeOptions, type FakeStatusWrite, fakeRepo } from './forge.js';
+export {
+  FAKE_DEFAULT_RULES,
+  FakeForge,
+  type FakeForgeOptions,
+  type FakeStatusWrite,
+  fakeRepo,
+  MergeGuardTripped,
+} from './forge.js';
 export {
   type FakeClaudeScript,
   FakeHarness,

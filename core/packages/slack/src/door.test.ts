@@ -98,6 +98,8 @@ describe('each command calls exactly one catalogue action', () => {
     ['config --refresh', 'config', { refresh: true }],
     ['digest', 'digest', {}],
     ['digest 2026-w50', 'digest', { week: '2026-W50' }],
+    // v0.5 §3.3 (V5-0).
+    ['close ASF-3 wrong', 'close', { key: 'ASF-3', reason: 'wrong' }],
   ];
   for (const [text, action, body] of cases) {
     it(`${text} → ${action}`, async () => {

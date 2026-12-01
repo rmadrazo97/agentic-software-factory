@@ -126,6 +126,7 @@ describe('branch rules', () => {
       approvals: 1,
       codeOwnerReview: true,
       appCanBypass: false,
+      requiredChecks: null,
     });
     expect(mapBranchRules(rules, new Map([[42, 'pull_requests_only']])).appCanBypass).toBe(true);
     expect(mapBranchRules(rules, new Map([[42, 'always']])).appCanBypass).toBe(true);
@@ -152,6 +153,7 @@ describe('branch rules', () => {
       approvals: 2,
       codeOwnerReview: true,
       appCanBypass: true,
+      requiredChecks: null,
     });
     expect(mapBranchRules([...rules, org], new Map([[42, 'always']])).appCanBypass).toBe(true);
   });
@@ -162,6 +164,7 @@ describe('branch rules', () => {
       approvals: 0,
       codeOwnerReview: false,
       appCanBypass: false,
+      requiredChecks: null,
     });
   });
 });

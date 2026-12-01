@@ -42,7 +42,8 @@ forgeContract('FakeForge', async () => {
 
 describe('FakeForge scripting', () => {
   it('merges only with the owner’s approval on the head', async () => {
-    const forge = new FakeForge();
+    // The ruleset check itself, so without the v0.5 merge guard (which would refuse first).
+    const forge = new FakeForge({ mergeGuard: false });
     const repo = fakeRepo();
     await forge.addRepo(repo, { 'a.txt': 'a\n' });
     const { gitDir } = await forge.mirror(repo);

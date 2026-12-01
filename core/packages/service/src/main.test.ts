@@ -19,6 +19,7 @@ import {
   ACTION_OWNERS,
   type ActionHandler,
   type Module,
+  notWiredRaiseParts,
   type RunningService,
   type ServiceConfig,
   type ServiceLogger,
@@ -119,7 +120,15 @@ describe.skipIf(!baseUrl)('startService', () => {
       },
     });
     return {
-      modules: [owned('intake'), owned('run'), owned('session'), owned('review'), owned('onboard'), owned('observe')],
+      modules: [
+        owned('intake'),
+        owned('run'),
+        owned('session'),
+        owned('review'),
+        owned('onboard'),
+        owned('observe'),
+        owned('raise'),
+      ],
       steps: {
         runStep: async () => Promise.reject(new Error('unused')),
         holdLive: async () => Promise.reject(new Error('unused')),
@@ -133,6 +142,7 @@ describe.skipIf(!baseUrl)('startService', () => {
       gates: {
         ciCheck: async () => ({ passed: true, treeSha: 'd'.repeat(40), failures: [] }),
         tier: () => ({ tier: 'full-review', reasons: [] }),
+        autoMergeReport: () => ({ would: false, blockers: ['data-unavailable'] }),
       },
       sessionLane: { snapshot: async () => Promise.reject(new Error('unused')) },
       handover: { resolveStart: async () => Promise.reject(new Error('unused')) },
@@ -144,6 +154,7 @@ describe.skipIf(!baseUrl)('startService', () => {
       retention: { sweep: async () => ({ texts: 0, briefs: 0, logRows: 0 }) },
       controlPublisher: { publishOnboarding: async () => Promise.reject(new Error('unused')) },
       programs: { spawn: async () => Promise.reject(new Error('unused')) },
+      ...notWiredRaiseParts(),
     };
   }
 
@@ -390,7 +401,7 @@ describe.skipIf(!baseUrl)('startService', () => {
   it('ticks core and then the modules in order', async () => {
     svc = await start();
     await svc.tick();
-    expect(ticks).toEqual(['intake', 'run', 'session', 'review', 'onboard', 'observe']);
+    expect(ticks).toEqual(['intake', 'run', 'session', 'review', 'onboard', 'observe', 'raise']);
   });
 
   it('refuses accept through the Slack door and logs it', async () => {

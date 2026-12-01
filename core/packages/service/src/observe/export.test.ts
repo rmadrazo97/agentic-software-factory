@@ -334,6 +334,14 @@ const PER_ENTRY = {
       },
     ]);
   },
+  // v0.5 §5 (V5-0): a cap hit is a guardrail span with its cap, and nothing else of the raise.
+  'raise.cap_hit': async () => {
+    const { calls } = await exportRows([row('raise.cap_hit', { cap: 'per-day' }, { decision: 'refused' })]);
+    expect(calls).toMatchObject([
+      { kind: 'event', a: { event: 'raise.cap_hit', decision: 'refused', extras: { cap: 'per-day' }, runId: RUN } },
+    ]);
+    expect(calls[0]?.a).toHaveProperty('extras', { cap: 'per-day' });
+  },
 } satisfies Record<Exported, () => Promise<void>>;
 
 describe('the mapper: one case per EXPORT_MAP entry', () => {

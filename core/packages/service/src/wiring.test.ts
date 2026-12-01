@@ -249,6 +249,11 @@ const reviewer = { reviewHead: async () => ({}) };
 const exporter = { tick: async () => ({ sent: 0, backlog: 0 }) };
 const digests = { build: async () => ({}) };
 const retention = { sweep: async () => ({ texts: 0, briefs: 0, logRows: 0 }) };
+const raises = {
+  raise: async () => ({ refused: 'not-allowed' }),
+  checkEvidence: async () => {},
+  sweep: async () => ({ expired: 0 }),
+};
 
 function importer(over: Record<string, Record<string, unknown>> = {}): ModuleImporter {
   const table: Record<string, Record<string, unknown>> = {
@@ -282,7 +287,7 @@ function importer(over: Record<string, Record<string, unknown>> = {}): ModuleImp
     [MODULE_EXPORTS.gates.path]: {
       createGates: (c: unknown) => {
         expect(c).toBe(theCtx);
-        return { ciCheck: async () => {}, tier: () => {} };
+        return { ciCheck: async () => {}, tier: () => {}, autoMergeReport: () => {} };
       },
     },
     [MODULE_EXPORTS.recovery.path]: {
@@ -321,6 +326,14 @@ function importer(over: Record<string, Record<string, unknown>> = {}): ModuleImp
         return retention;
       },
     },
+    [MODULE_EXPORTS.raise.path]: {
+      raiseModule: aModule('raise'),
+      createRaises: (c: unknown) => {
+        // A getter: a raise, a check or a sweep reads the context when it runs.
+        expect(c).toBe(ctx);
+        return raises;
+      },
+    },
     ...over,
   };
   return async (path) => {
@@ -341,6 +354,7 @@ describe('defaultServiceParts', () => {
       'review',
       'onboard',
       'observe',
+      'raise',
     ]);
     expect(parts.steps).toBe(run.steps);
     expect(parts.control).toBe(run.control);
@@ -357,6 +371,22 @@ describe('defaultServiceParts', () => {
     expect(parts.exporter).toBe(exporter);
     expect(parts.digests).toBe(digests);
     expect(parts.retention).toBe(retention);
+    // v0.5: the raise part, never the placeholder.
+    expect(parts.raises).toBe(raises);
+  });
+
+  it('v0.5: fails closed without the raise module or the raise part', async () => {
+    await expect(
+      defaultServiceParts(importer({ [MODULE_EXPORTS.raise.path]: { createRaises: () => raises } }))(ctx),
+    ).rejects.toThrow(/does not export raiseModule/);
+    await expect(
+      defaultServiceParts(importer({ [MODULE_EXPORTS.raise.path]: { raiseModule: aModule('raise') } }))(ctx),
+    ).rejects.toThrow(/does not export createRaises/);
+    await expect(
+      defaultServiceParts(
+        importer({ [MODULE_EXPORTS.raise.path]: { raiseModule: aModule('raise'), createRaises: () => ({}) } }),
+      )(ctx),
+    ).rejects.toThrow(/does not implement raise, checkEvidence, sweep/);
   });
 
   it('v0.4: fails closed without the exporter, the digests or retention', async () => {
@@ -412,6 +442,7 @@ describe('defaultServiceParts', () => {
       'review',
       'onboard',
       'observe',
+      'raise',
     ]);
   });
 
@@ -468,6 +499,7 @@ describe('defaultServiceParts', () => {
       'intake',
       'observe',
       'onboard',
+      'raise',
       'recovery',
       'review',
       'run',
@@ -479,5 +511,6 @@ describe('defaultServiceParts', () => {
     expect(typeof parts.exporter.tick).toBe('function');
     expect(typeof parts.digests.build).toBe('function');
     expect(typeof parts.retention.sweep).toBe('function');
+    expect(typeof parts.raises.raise).toBe('function');
   });
 });

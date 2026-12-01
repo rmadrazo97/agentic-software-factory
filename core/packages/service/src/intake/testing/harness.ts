@@ -334,6 +334,8 @@ export function makeCtx(i: { store: Store; forge: Forge; config: EffectiveConfig
     exporter: unused('exporter'),
     digests: unused('digests'),
     retention: unused('retention'),
+    // v0.5: intake uses no raise part (V5-8 reads agent items through the store).
+    raises: unused('raises'),
     sessionLane,
     handover,
     mcpUrl: () => {

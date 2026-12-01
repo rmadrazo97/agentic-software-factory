@@ -5,7 +5,7 @@
 import { createHash } from 'node:crypto';
 import { AppNameSchema, type Repo } from '@asf/api';
 import { git } from '@asf/seams';
-import type { CiCheckResult, Gates, ServiceContext } from '../context.js';
+import { type CiCheckResult, type Gates, notBuiltAutoMergeReport, type ServiceContext } from '../context.js';
 import { readProtectedTree, runCiCheck } from './ci-check.js';
 import { CODEOWNERS_PATHS } from './codeowners.js';
 import { chooseTier } from './tier.js';
@@ -75,6 +75,11 @@ export function createGates(deps: GatesDeps): Gates {
         config: i.config,
         diffTruncated: i.diffTruncated,
       });
+    },
+
+    // v0.5 3.6: wave-A placeholder (V5-0); V5-7 builds the report. Never `would` until then.
+    autoMergeReport() {
+      return notBuiltAutoMergeReport();
     },
   };
 }

@@ -16,7 +16,7 @@ import {
 } from './tick.js';
 
 const MIN = 60_000;
-const OPEN_RULES = { requiresPR: false, approvals: 0, codeOwnerReview: false, appCanBypass: false };
+const OPEN_RULES = { requiresPR: false, approvals: 0, codeOwnerReview: false, appCanBypass: false, requiredChecks: [] };
 
 let env: Env;
 let mem: SessionMemory;
@@ -77,7 +77,7 @@ describe('inv-19: a session pull request beyond the lane number gets no review b
     ]);
 
     env.forge.setBranchRules(env.repo, 'main', OPEN_RULES);
-    await env.forge.merge(env.repo, a.number, a.headSha, 'merge');
+    await env.forge.mergeByOwner(env.repo, a.number, a.headSha, 'merge');
     await tick();
     expect(slotState(c.headSha)).toBe('success');
     expect(env.reviewer.calls.map((x) => x.pr.number)).toEqual([a.number, b.number, c.number]);
@@ -327,7 +327,7 @@ describe('slot statuses', () => {
     ]);
     mem = newSessionMemory(); // restart
     env.forge.setBranchRules(env.repo, 'main', OPEN_RULES);
-    await env.forge.merge(env.repo, a.number, a.headSha, 'merge');
+    await env.forge.mergeByOwner(env.repo, a.number, a.headSha, 'merge');
     await tick();
     expect(env.forge.statusWrites.filter((w) => w.sha === c.headSha).map((w) => w.description)).toEqual([
       'waiting for a review slot, 2 ahead (lane number 1)',

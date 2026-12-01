@@ -57,67 +57,67 @@
       "id": "V5-0",
       "name": "Contracts",
       "wave": "A",
-      "status": "in-progress"
+      "status": "done"
     },
     {
       "id": "V5-1",
       "name": "Store",
       "wave": "B",
-      "status": "todo"
+      "status": "in-progress"
     },
     {
       "id": "V5-2",
       "name": "Spec",
       "wave": "B",
-      "status": "todo"
+      "status": "in-progress"
     },
     {
       "id": "V5-3",
       "name": "MCP and harness",
       "wave": "B",
-      "status": "todo"
+      "status": "in-progress"
     },
     {
       "id": "V5-4",
       "name": "Forge",
       "wave": "B",
-      "status": "todo"
+      "status": "in-progress"
     },
     {
       "id": "V5-5",
       "name": "CLI and Slack",
       "wave": "B",
-      "status": "todo"
+      "status": "in-progress"
     },
     {
       "id": "V5-6",
       "name": "Raise",
       "wave": "B",
-      "status": "todo"
+      "status": "in-progress"
     },
     {
       "id": "V5-7",
       "name": "Gates and review",
       "wave": "B",
-      "status": "todo"
+      "status": "in-progress"
     },
     {
       "id": "V5-8",
       "name": "Intake and onboard",
       "wave": "B",
-      "status": "todo"
+      "status": "in-progress"
     },
     {
       "id": "V5-9",
       "name": "Digest",
       "wave": "B",
-      "status": "todo"
+      "status": "in-progress"
     },
     {
       "id": "V5-10",
       "name": "Pack",
       "wave": "B",
-      "status": "todo"
+      "status": "in-progress"
     },
     {
       "id": "V5-11",

@@ -58,3 +58,12 @@ function. `null` adds `data-unavailable`.
   The checkout needs the full history (`fetch-depth: 0`), or there is no merge base and the job is red.
   The job's config lives in `.github/code-health/`: `ratchet.json` (`{"version":1,"tools":[{"id":"biome","version":"2.6.9"},{"id":"biome-suppressions"},{"id":"jscpd","version":"5.4.3","reportOnly":true}]}`), `biome.json` and `.jscpd.json`.
 - No dependency-cruiser rule names this package. The existing rules cover it.
+
+## Status (V5-0, 2026-12-01)
+- §1 applied: `api/src/states.ts`. §2 applied: `api/src/paths.ts` (`DEPENDENCY_MANIFEST_PATHS` is the
+  very `NEVER_AUTO_MERGE_PATHS['dependency-manifest']` array; the plan's premise is recorded as an
+  amendment in `.build/notes/V5-0.md`). §3 applied, as an optional field (`autoMerge?: … | null`,
+  absent reads as null); `automerge.ts`'s input type now takes the optional field. §4 applied:
+  `context.ts` `AutoMergeReport`, `AutoMergeReportInput`, `Gates.autoMergeReport` (V5-7 builds it;
+  a fail-closed placeholder until then). §5: root `tsconfig.json` and `service` (dependency and
+  reference) done; `proposed-contract.ts` now re-exports from `@asf/api` (two service mirrors kept).

@@ -248,6 +248,9 @@ export class StubGates implements Gates {
   tier(): never {
     throw new Error('not used');
   }
+  autoMergeReport(): never {
+    throw new Error('not used');
+  }
 }
 
 export class RecordingLog implements ServiceLogger {

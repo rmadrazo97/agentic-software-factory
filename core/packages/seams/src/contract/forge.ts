@@ -246,6 +246,16 @@ export function forgeContract(name: string, make: () => Promise<ForgeContractEnv
       expect(await f.branchRules(r, head.name)).toEqual(env.defaultBranchRules);
     });
 
+    it('v0.5: requiredChecks is a list of check names, or null when the forge does not say', async () => {
+      const head = await f.defaultBranch(r);
+      const { requiredChecks } = await f.branchRules(r, head.name);
+      if (requiredChecks !== null) {
+        expect(Array.isArray(requiredChecks)).toBe(true);
+        for (const c of requiredChecks) expect(typeof c === 'string' && c.length > 0).toBe(true);
+        expect(new Set(requiredChecks).size).toBe(requiredChecks.length);
+      }
+    });
+
     it('probeRefCreate is refused outside factory/** and leaves no ref', async () => {
       const ref = `asf-probe-${randomUUID()}`;
       expect(await f.probeRefCreate(r, ref)).toBe('refused');

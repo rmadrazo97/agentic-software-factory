@@ -31,6 +31,7 @@
     "pg": "catalog:"
   },
   "devDependencies": {
+    "@asf/raise": "workspace:*",
     "@types/node": "catalog:",
     "@types/pg": "catalog:",
     "typescript": "catalog:",

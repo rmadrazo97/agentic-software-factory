@@ -134,3 +134,14 @@ EvidenceKind, result: EvidenceState}`, `raise.closed {reason: CloseReason}`.
   dependency): add `@asf/raise` to `package.json` and a tsconfig reference.
 - No dependency-cruiser rule names this package. Shipped code imports `@asf/api` and `zod` only;
   `./contract` imports vitest as a peer, like `@asf/seams/contract`; `./testing` is test code.
+
+## Status (V5-0, 2026-12-01)
+- §1 applied: `api/src/raise.ts` (the tool's names in `harness.ts`, `ITEM_ORIGINS` in `states.ts`).
+- §2 applied: `api/src/mcp.ts` (`RaiseAnswer`, `RaiseSink`, optional `McpDoorOptions.raises`).
+- §3 applied as proposed: `RaiseStore` in `api/src/store.ts`, extended by `StoreQueries`; no
+  `raiseCounts` or `addOccurrence`. Plus `setAutoMergeReport` and `acceptBrief.acceptorLogin`.
+- §4 applied: `evidence_tries`, the evidence check, and more checks and triggers (see the migration).
+- §5 applied (`ADMITTED_EVIDENCE`, `EVIDENCE_CHECK_KINDS` adds `none`). §6 applied (`raised` row,
+  the four counts, `close`, `V05_ACTION_ERRORS`).
+- §8: root `tsconfig.json`; `service` dependency and `store` dev dependency with references; done.
+  `proposed-contract.ts` now re-exports from `@asf/api`.

@@ -23,6 +23,7 @@ import {
 } from './events.js';
 import { CLAUDE_HARNESS_TYPE } from './harness.js';
 import { mask } from './mask.js';
+import { RAISE_CAPS } from './raise.js';
 import { LANES, RUN_REASONS, RUN_TRIGGERS, type RunState, TERMINAL_RUN_STATES, TIERS } from './states.js';
 import { STEP_KINDS } from './steps.js';
 
@@ -105,11 +106,11 @@ export const TAMPER_SIGNALS = ['proxy_stopped', 'orphan', 'webhook_signature'] a
 /** `isolation.unavailable`'s `requested` and `available`: an isolation level, `poc-vm` (decision 55) or `none`. */
 export const ISOLATION_CODES = ['vm', 'gvisor', 'container', 'poc-vm', 'none'] as const;
 /**
- * `credential.issued`'s `class` and `raise.cap_hit`'s `cap`: empty until the rung that writes the
- * event (v0.6, v0.5) lists its values. Empty means every value is dropped and counted.
+ * `credential.issued`'s `class`: empty until the rung that writes the event (v0.6) lists its
+ * values. Empty means every value is dropped and counted. `raise.cap_hit`'s `cap` is
+ * `RAISE_CAPS` (`raise.ts`) from v0.5.
  */
 export const CREDENTIAL_CLASSES = [] as const satisfies readonly string[];
-export const RAISE_CAPS = [] as const satisfies readonly string[];
 
 /**
  * Security events (telemetry "Security events"), their observation type and level. `level` is
@@ -493,6 +494,19 @@ export const EXPORT_MAP = {
   'log.pruned': null,
   'digest.posted': null,
   'person.created': null,
+  // v0.5 §5: of the six raise and report events only a cap hit leaves, as a guardrail with its cap.
+  'raise.admitted': null,
+  'raise.refused': null,
+  'raise.cap_hit': {
+    span: 'event',
+    event: 'raise.cap_hit',
+    ...EVENT_LEVELS['raise.cap_hit'],
+    decision: 'column',
+    extras: { cap: { data: 'cap' } },
+  },
+  'evidence.checked': null,
+  'raise.closed': null,
+  'automerge.report': null,
 } as const satisfies Record<LogEventName, ExportEntry>;
 
 function matches(

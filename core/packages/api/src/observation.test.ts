@@ -73,7 +73,7 @@ describe('EXPORT_MAP (plan 3.1 steps 1, 4, 5)', () => {
     expect(Object.keys(EXPORT_MAP).sort()).toEqual([...LOG_EVENT_NAMES].sort());
   });
 
-  it('maps exactly the events of 3.1 step 5, plus the run, step and run.end spans', () => {
+  it('maps exactly the events of 3.1 step 5, plus the run, step and run.end spans (and v0.5 raise.cap_hit)', () => {
     const exported = LOG_EVENT_NAMES.filter((e) => EXPORT_MAP[e] !== null).sort();
     expect(exported).toEqual(
       [
@@ -83,6 +83,8 @@ describe('EXPORT_MAP (plan 3.1 steps 1, 4, 5)', () => {
         'kill_switch',
         'merge.decision',
         'publish.refused',
+        // v0.5 §5: a cap hit is a guardrail span.
+        'raise.cap_hit',
         'request.refused',
         'run.created',
         'run.start_refused',
@@ -98,6 +100,7 @@ describe('EXPORT_MAP (plan 3.1 steps 1, 4, 5)', () => {
         'kill_switch',
         'gate.refused',
         'isolation.unavailable',
+        'raise.cap_hit',
       ]),
     );
   });

@@ -130,6 +130,14 @@ export interface LaunchInput {
   kitText: string;
   /** Fixed sentence, or triage's masked request. The only place it may appear is `LaunchPlan.stdin`. */
   stdinText: string;
+  /**
+   * v0.5 §3.1 step 1: also allow the `raise` tool (`RAISE_TOOL_ID` added to `--allowedTools`; the
+   * `factory` MCP server already serves it to the run token). Only for `build` and `fix`: a harness
+   * throws for any other kind. The run module sets it only when the effective agent's `tools` and
+   * `ceilings.tools` both hold `raise`; absent or false: no raise tool. The service checks the same
+   * again on every call, so a fooled harness changes nothing.
+   */
+  raise?: boolean;
 }
 
 /**
@@ -185,6 +193,12 @@ export interface BranchRules {
   codeOwnerReview: boolean;
   /** Null when the forge does not say (treated as "can bypass": fail closed). */
   appCanBypass: boolean | null;
+  /**
+   * v0.5 §5: the status checks the default branch's rulesets require, by name (e.g. `code-health`,
+   * `diff-coverage`). Null when the forge does not say (an unreadable ruleset, spike S5-2): the
+   * onboarding gap then reads "check by hand", never "required".
+   */
+  requiredChecks: string[] | null;
 }
 
 /**

@@ -35,8 +35,11 @@ export interface AutoMergeInput {
   pr: AutoMergePr | null;
   /** Checks and statuses on the head, merged; null when they could not be read. */
   checks: readonly { name: string; status: string }[] | null;
-  /** The Policy to judge by (only `policy.autoMerge` is read); null when none could be read. */
-  config: { policy: { autoMerge: EffectiveAutoMerge | null } } | null;
+  /**
+   * The Policy to judge by (only `policy.autoMerge` is read); null when none could be read. An
+   * absent `autoMerge` (a config built before v0.5) reads as null: no auto-merge tier.
+   */
+  config: { policy: { autoMerge?: EffectiveAutoMerge | null } } | null;
   diffTruncated: boolean;
   /** The tier the service chose for this head (v0.1's tier function). Taken as given. */
   tier: TierDecision;

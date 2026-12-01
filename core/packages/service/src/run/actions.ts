@@ -129,6 +129,8 @@ const HANDOVER_REFUSAL_TEXT: Record<HandoverCheck, string> = {
  */
 async function resolveStart(ctx: ServiceContext, item: WorkItem, caller: Caller): Promise<HandoverStart> {
   try {
+    // v0.5: an agent item has no requester until a person accepts it; a retry needs one (fail closed).
+    if (item.requesterId === null) throw new HandoverRefused('unreadable', null);
     return await ctx.handover.resolveStart({ key: item.key, app: item.app, requesterId: item.requesterId });
   } catch (err) {
     const refused = err instanceof HandoverRefused ? err : new HandoverRefused('unreadable', null);

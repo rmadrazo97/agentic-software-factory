@@ -208,6 +208,19 @@ export const NEVER_AUTO_MERGE_PATHS = {
 } as const satisfies Record<string, readonly string[]>;
 export type NeverAutoMergeClass = keyof typeof NEVER_AUTO_MERGE_PATHS;
 
+/**
+ * v0.5 §3.6: dependency manifests and lockfiles, which the auto-merge report always blocks
+ * (`dependency-manifest`): security lets them auto-merge only on the `dependency-update` and
+ * `security-update` triggers, and no such trigger exists yet.
+ *
+ * Reconciled with v0.1 (V5-0, request ahead-v05-health §2): the plan says v0.1's never-auto-merge
+ * list leaves manifests out; the list as built holds them (`dependency-manifest` above), so a
+ * manifest change is already `full-review` by the tier. This is the very same array, so the two
+ * cannot drift, and the blocker is reported whatever the tier says: it still holds if a later rung
+ * moves manifests out of the never-auto-merge list for the update triggers.
+ */
+export const DEPENDENCY_MANIFEST_PATHS: readonly string[] = NEVER_AUTO_MERGE_PATHS['dependency-manifest'];
+
 export function neverAutoMergeClass(path: string): NeverAutoMergeClass | null {
   for (const [cls, patterns] of Object.entries(NEVER_AUTO_MERGE_PATHS)) {
     if (matchAny(patterns, path)) return cls as NeverAutoMergeClass;

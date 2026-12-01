@@ -38,7 +38,7 @@ export async function createWorkItem(
     const item = toWorkItem(rows[0] ?? {});
     await appendLog(t, {
       event: 'item.created',
-      data: { key: item.key, app: item.app, requesterId: item.requesterId },
+      data: { key: item.key, app: item.app, requesterId: i.requesterId },
       workItemId: item.id,
       runId: null,
       stepId: null,

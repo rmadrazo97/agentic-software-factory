@@ -434,6 +434,9 @@ importers:
       '@asf/api':
         specifier: workspace:*
         version: link:../api
+      '@asf/code-health':
+        specifier: workspace:*
+        version: link:../code-health
       '@asf/forge-github':
         specifier: workspace:*
         version: link:../forge-github
@@ -446,6 +449,9 @@ importers:
       '@asf/pack-core':
         specifier: workspace:*
         version: link:../../../packs/core
+      '@asf/raise':
+        specifier: workspace:*
+        version: link:../raise
       '@asf/sandbox-poc':
         specifier: workspace:*
         version: link:../sandbox-poc
@@ -552,6 +558,9 @@ importers:
         specifier: 'catalog:'
         version: 8.23.1
     devDependencies:
+      '@asf/raise':
+        specifier: workspace:*
+        version: link:../raise
       '@types/node':
         specifier: 'catalog:'
         version: 22.20.7

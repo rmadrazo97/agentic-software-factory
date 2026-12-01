@@ -23,9 +23,21 @@
 // - `change-criteria`: a `spec` step writes `SPEC.md` and returns one criterion more than the default.
 // - `onboard:<level>`: an `onboard` step writes `AGENTS.md` and returns a report at level 1 or 2.
 // - `hang`: build/fix append their line, then never end (a crash mid-step: kill the service).
+// v0.5 (plan-v0.5 §5).
+// - `raise`: as `edit`, and a build/fix step then calls the `raise` tool on its `factory` MCP
+//   server (from `--mcp-config`) the way an MCP client does: `initialize`, `notifications/
+//   initialized`, `tools/call`. It sends `script.raise.input` (default `FAKE_CLAUDE_RAISE_INPUT`)
+//   `script.raise.times` times (default 1). Like `claude` under `dontAsk`, it calls only when
+//   `--allowedTools` holds `mcp__factory__raise`; otherwise each call is a permission denial (in
+//   the result's `permission_denials`). Each answer, `{"ok":true,"value":...}`, `{"ok":false,
+//   "text":...}`, `{"denied":true}` or `{"error":...}`, is appended as one JSON line to
+//   `script.raise.answersFile` (an absolute path outside the worktree) when set. Nothing is written
+//   to the worktree beyond the `edit` line, so the change still publishes.
 // Other kinds behave as `edit` under every v0.3 behaviour. `outputs[kind]` still wins.
 // The step kind is inferred from the `--json-schema` properties (`route` triage, `verdict`
 // verify, `status` spec, `level` onboard, otherwise build or fix), else from `--tools`.
+
+import { RAISE_TOOL_ID } from '@asf/api';
 
 export const FAKE_CLAUDE_ENV = 'FAKE_CLAUDE_SCRIPT';
 export const FAKE_CLAUDE_BEHAVIOURS = [
@@ -41,6 +53,7 @@ export const FAKE_CLAUDE_BEHAVIOURS = [
   'write-spec',
   'change-criteria',
   'hang',
+  'raise',
 ] as const;
 /** A fixed behaviour, `edit:<path>`, `write-spec:<n>` or `onboard:<level>` (see the list above). */
 export type FakeClaudeBehaviour =
@@ -48,6 +61,14 @@ export type FakeClaudeBehaviour =
   | `edit:${string}`
   | `write-spec:${number}`
   | `onboard:${1 | 2}`;
+/** The `raise` input of behaviour `raise` when the script gives none (app `web`, no evidence). */
+export const FAKE_CLAUDE_RAISE_INPUT = {
+  app: 'web',
+  title: 'Fake finding',
+  text: 'Fake claude found something worth a look.',
+  dedupeKey: 'fake:finding',
+  private: false,
+} as const;
 /** The criterion every unscripted triage drafts, and every unscripted spec keeps. */
 export const FAKE_CLAUDE_CRITERION = 'The change does what the request asks.';
 /** The criterion `change-criteria` adds. */
@@ -111,6 +132,45 @@ const kind = props
   : tools === '' ? 'triage' : tools.includes('Edit') ? 'build' : 'verify';
 const key = typeof script.key === 'string' && /^ASF-[1-9][0-9]{0,9}$/.test(script.key) ? script.key : 'ASF-1';
 const CRITERION = ${JSON.stringify(FAKE_CLAUDE_CRITERION)};
+const RAISE_TOOL_ID = ${JSON.stringify(RAISE_TOOL_ID)};
+const DEFAULT_RAISE_INPUT = ${JSON.stringify(FAKE_CLAUDE_RAISE_INPUT)};
+const denials = [];
+// v0.5: one MCP JSON-RPC request to the factory server (stateless streamable HTTP, JSON answers).
+async function mcpPost(server, body, protocolVersion) {
+  const headers = { 'content-type': 'application/json', accept: 'application/json, text/event-stream', ...(server.headers || {}) };
+  if (protocolVersion) headers['mcp-protocol-version'] = protocolVersion;
+  const res = await fetch(server.url, { method: 'POST', headers, body: JSON.stringify(body) });
+  const text = await res.text();
+  if (!res.ok) throw new Error('http ' + res.status);
+  return text ? JSON.parse(text) : null;
+}
+async function raiseOnce(server, input) {
+  const init = await mcpPost(server, { jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'fake-claude', version: VERSION } } });
+  const pv = init && init.result && init.result.protocolVersion;
+  await mcpPost(server, { jsonrpc: '2.0', method: 'notifications/initialized' }, pv);
+  const r = await mcpPost(server, { jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'raise', arguments: input } }, pv);
+  const res = r && r.result;
+  const first = res && Array.isArray(res.content) ? res.content[0] : null;
+  const text = first && first.type === 'text' ? String(first.text) : '';
+  if (!res) return { error: (r && r.error && r.error.message) || 'no result' };
+  if (res.isError) return { ok: false, text };
+  try { return { ok: true, value: JSON.parse(text) }; } catch { return { ok: true, value: text }; }
+}
+async function raiseCalls() {
+  const cfg = script.raise && typeof script.raise === 'object' ? script.raise : {};
+  const times = Number.isInteger(cfg.times) && cfg.times >= 0 && cfg.times <= 200 ? cfg.times : 1;
+  const input = cfg.input && typeof cfg.input === 'object' ? cfg.input : DEFAULT_RAISE_INPUT;
+  const allowed = (opt('--allowedTools') ?? '').split(',').includes(RAISE_TOOL_ID);
+  let server = null;
+  try { server = JSON.parse(readFileSync(opt('--mcp-config') ?? '', 'utf8')).mcpServers.factory ?? null; } catch {}
+  for (let n = 0; n < times; n++) {
+    let answer;
+    if (!allowed) { denials.push({ tool_name: RAISE_TOOL_ID }); answer = { denied: true }; }
+    else if (!server) answer = { error: 'no factory server' };
+    else { try { answer = await raiseOnce(server, input); } catch (e) { answer = { error: e instanceof Error ? e.message : 'failed' }; } }
+    if (typeof cfg.answersFile === 'string' && cfg.answersFile.startsWith('/')) appendFileSync(cfg.answersFile, JSON.stringify(answer) + '\\n');
+  }
+}
 let stdin = '';
 try { stdin = readFileSync(0, 'utf8'); } catch {}
 
@@ -163,6 +223,7 @@ else if (behaviour === 'double-fork') {
     if (editPath.includes('/')) mkdirSync(dirname(editPath), { recursive: true });
     appendFileSync(editPath, 'edited by fake claude\\n');
     if (behaviour === 'write-agents-md') writeFileSync('AGENTS.md', ${JSON.stringify(FAKE_CLAUDE_AGENTS_MD)});
+    if (behaviour === 'raise') await raiseCalls();
   }
   const level = typeof behaviour === 'string' && behaviour === 'onboard:2' ? 2 : 1;
   const firstLine = stdin.split('\\n').map((l) => l.trim()).find(Boolean) || 'Request';
@@ -181,7 +242,7 @@ else if (behaviour === 'double-fork') {
   // of the service ends them); every other kind behaves as \`edit\`, as the header says.
   if (behaviour === 'hang' && kind === 'build') forever();
   else {
-    process.stdout.write(JSON.stringify({ type: 'result', subtype: 'success', is_error: false, duration_ms: 10, duration_api_ms: 8, num_turns: 3, result: 'Done.', session_id: '00000000-0000-4000-8000-000000000000', total_cost_usd: 0.01, permission_denials: [], structured_output: structured }) + '\\n');
+    process.stdout.write(JSON.stringify({ type: 'result', subtype: 'success', is_error: false, duration_ms: 10, duration_api_ms: 8, num_turns: 3, result: 'Done.', session_id: '00000000-0000-4000-8000-000000000000', total_cost_usd: 0.01, permission_denials: denials, structured_output: structured }) + '\\n');
     process.exit(0);
   }
 }

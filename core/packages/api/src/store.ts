@@ -17,6 +17,15 @@
 import type { Actor, LogEntryInput, LogEventName, RunLogEntry } from './events.js';
 import type { Repo } from './ids.js';
 import type {
+  AdmitRaiseInput,
+  AdmitRaiseResult,
+  CloseError,
+  EvidenceState,
+  PendingEvidence,
+  PersonCloseReason,
+  RaisedItemView,
+} from './raise.js';
+import type {
   AppCheck,
   Brief,
   FactoryState,
@@ -28,6 +37,8 @@ import type {
   WorkItem,
 } from './records.js';
 import type {
+  AutoMergeBlocker,
+  AutoMergeReportPoint,
   ItemState,
   Lane,
   ModelRouteName,
@@ -203,7 +214,83 @@ export type RunPatch = Partial<
   >
 > & { tier?: Tier | null; fixSteps?: number };
 
-export interface StoreQueries {
+// ---- v0.5 (plan-v0.5 §3.1 to §3.3, §5, §6): raise ----
+
+/**
+ * The raise part of the store port (V5-1 implements it over Postgres; `@asf/raise/testing` holds an
+ * in-memory reference, and `@asf/raise/contract`'s `raiseStoreContract` checks both). It replaces
+ * plan §5's `admitRaise, addOccurrence, raiseCounts, ..., raisedDigestRows` (request
+ * ahead-v05-raise §3): a count read by one call and an insert by another is the race the review
+ * found, so there is none. Invariants every implementation holds:
+ *
+ * 1. **One lock, one transaction.** `admitRaise` takes `RAISE_LOCK` (`pg_advisory_xact_lock`)
+ *    first, reads the whole `RaiseSnapshot` in that transaction, calls `decide` exactly once,
+ *    applies the decision and its log rows, and commits. No count is read outside it, so
+ *    concurrent raises at a cap admit exactly the remainder (inv-39). Snapshot reads: `runAdmitted`
+ *    = an item with `raised_run_id = run` or a `raise_occurrences` row with `run_id = run`;
+ *    `refusalsLogged` = the run's `raise.refused` rows; `matches` = items with the same `(app,
+ *    private, dedupe_key)`, any state; `admittedToday` = agent items with `raised_by = agent`, the
+ *    same `private`, `created_at` in the UTC day of `now`; `undecided` = agent items in
+ *    `UNDECIDED_ITEM_STATES` with the same `private`.
+ * 2. **Backstops.** `UNIQUE (raised_run_id)`, `raise_occurrences UNIQUE (run_id)`, the triggers
+ *    that keep a run from both making an item and adding an occurrence, and the partial unique
+ *    index on open `(app, private, dedupe_key)` hold even if a caller skips the lock; a violation
+ *    is a refusal (`one-per-run`) or a retry, never a second item.
+ * 3. **Bounded log.** A refusal writes `raise.refused {check}` only when `decision.log` is true
+ *    (first time for that run and code); a cap refusal also writes `raise.cap_hit {cap}`. An
+ *    admitted raise writes `raise.admitted {evidence, private, occurrence}` (`run_id` the raiser's
+ *    run). A new item writes no `item.created` (that event names a person). Codes and counts only.
+ * 4. **Evidence is set once.** `setEvidence` writes only where `evidence IS NULL` (else
+ *    `StoreConflictError('state')`) and writes `evidence.checked {kind, result}`. Only the check calls it.
+ * 5. **One-way flags.** `origin` never changes; `private` never goes true to false; the requester,
+ *    once set (at accept), never changes (database trigger).
+ * 6. **Text stays inside.** Title, text and evidence are stored as one `run_text` row of kind
+ *    `raised` (`{title, text, evidence}` JSON, masked) against the raiser's run; the item's request
+ *    text for triage is `raisedRequestText(prepared)` (kind `request`). No method here returns them
+ *    except `pendingEvidence` (the evidence, to the check).
+ * 7. **State moves log as usual.** `closeRaised` and `expireRaised` move the item to `cancelled` with
+ *    its `item.transition` row and a `raise.closed {reason}` row in the same transaction.
+ */
+export interface RaiseStore {
+  admitRaise(input: AdmitRaiseInput): Promise<AdmitRaiseResult>;
+  /** Agent items whose `evidence` is NULL and whose `evidence_tries < EVIDENCE_TRIES`, oldest first. */
+  pendingEvidence(limit: number): Promise<PendingEvidence[]>;
+  /** A check was cut short (pause, kill, the reaper): `evidence_tries + 1`, returned. Refuses a set label. */
+  evidenceInterrupted(itemId: string): Promise<{ tries: number }>;
+  /** Sets the label once; writes `evidence.checked {kind, result}` (kind `none` when there was no evidence). */
+  setEvidence(itemId: string, state: EvidenceState): Promise<void>;
+  /**
+   * `close {key, reason}`: under the item's row lock, refuses `not-found`, `not-agent-raised` and
+   * `already-decided` (not in `UNDECIDED_ITEM_STATES`), else moves it to `cancelled` with the reason
+   * and `closed_at = now` (see invariant 7). The caller maps the refusals to `V05_ACTION_ERRORS`.
+   */
+  closeRaised(i: CloseRaisedInput): Promise<{ ok: true } | { ok: false; error: CloseError }>;
+  /**
+   * The daily tick: non-private undecided agent items created at or before `cutoff` (`now −
+   * RAISED_EXPIRY_DAYS`) close as `expired`, actor `service`. Private items never expire.
+   */
+  expireRaised(i: { cutoff: Date; now: Date }): Promise<{ expired: number }>;
+  /** Every agent item, for the digest and "needs you" (rendering filters; nothing textual is returned). */
+  raisedItems(): Promise<RaisedItemView[]>;
+}
+
+/** `RaiseStore.closeRaised`'s input (v0.5 3.3). */
+export interface CloseRaisedInput {
+  key: string;
+  reason: PersonCloseReason;
+  now: Date;
+  actor: Actor;
+}
+
+/** v0.5 3.6: one auto-merge report, as `setAutoMergeReport` stores and logs it. */
+export interface AutoMergeReportRecord {
+  would: boolean;
+  /** Each at most once, in `AUTO_MERGE_BLOCKERS` order; empty exactly when `would`. */
+  blockers: AutoMergeBlocker[];
+  at: AutoMergeReportPoint;
+}
+
+export interface StoreQueries extends RaiseStore {
   // ---- work items ----
   /**
    * Creates an item in `created` with a new key (`ASF-<n>`, from a sequence), stores the masked
@@ -245,6 +332,9 @@ export interface StoreQueries {
    * `accepted`, creates the run (`queued`), moves the item `triaged → queued`, logs
    * `brief.accepted`, `run.created` and both transitions. One transaction. At most one accepted
    * brief per item. v0.2: `run.created` carries `startFrom` and `sessionPr` (see `RunStart`).
+   * v0.5 §3.1 step 5: on an agent item with no requester yet, the acceptor becomes the requester in
+   * the same transaction (`requester_id = acceptedBy`, `requester_login = acceptorLogin`, which is
+   * then required: a `StoreInputError` without it). An item that has a requester keeps it.
    */
   acceptBrief(
     i: {
@@ -252,6 +342,8 @@ export interface StoreQueries {
       version: number;
       sha256: string;
       acceptedBy: number;
+      /** v0.5: the acceptor's forge login, written as `requester_login` of an agent item (see above). */
+      acceptorLogin?: string;
       at: Date;
       run: Omit<NewRun, 'briefId' | 'trigger'>;
       actor: Actor;
@@ -591,6 +683,16 @@ export interface StoreQueries {
    * both write it. True when this call wrote it.
    */
   claimDigestPost(i: { week: IsoWeek; actor: Actor }): Promise<boolean>;
+
+  // ---- v0.5: the auto-merge report (plan-v0.5 3.6); the raise queries are `RaiseStore` above ----
+
+  /**
+   * Stores the run's latest report (`runs.would_auto_merge`, `auto_merge_blockers`) and writes
+   * `automerge.report {would, blockers, at}` (decision `info`) in one transaction. Report only
+   * (inv-43): it changes no tier, state or merge. Refuses (`StoreInputError`) a report whose
+   * `would` disagrees with its blockers, or a blocker twice or out of order.
+   */
+  setAutoMergeReport(runId: string, report: AutoMergeReportRecord, actor: Actor): Promise<void>;
 
   // ---- run log ----
   /** v0.4: takes `EXPORT_LOCK` shared for its transaction before the insert (3.1 step 2). */

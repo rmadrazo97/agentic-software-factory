@@ -114,7 +114,7 @@ function controlPrLink(pr: { number: number; url: string } | undefined): string 
 // ---- replies to commands ----
 
 export const HELP =
-  'Commands: `request [--app <name>] <text>` · `status [key]` · `needs-you` · `digest [YYYY-Www]` · `brief <key>` · `answer <key> <n> "<text>" <n> --recommended` · `retry <key>` · `onboard <repo URL> --name <app>` · `config [--refresh]` · `pause` · `resume` · `kill <key>` · `kill --all`. Accept stays on the CLI: `factory accept <key>`.';
+  'Commands: `request [--app <name>] <text>` · `status [key]` · `needs-you` · `digest [YYYY-Www]` · `brief <key>` · `answer <key> <n> "<text>" <n> --recommended` · `retry <key>` · `close <key> <reason>` · `onboard <repo URL> --name <app>` · `config [--refresh]` · `pause` · `resume` · `kill <key>` · `kill --all`. Accept stays on the CLI: `factory accept <key>`.';
 
 const HELP_PROBLEM: Record<HelpProblem, string> = {
   unknown: 'Not a command.',
@@ -229,6 +229,11 @@ export function refused(code: string, rule: string | undefined): string {
 
 export function retried(r: ActionOutput<'retry'>): string {
   return `${r.key}: a new run is queued from the same accepted brief.`;
+}
+
+/** v0.5 §3.3: the item is closed; its key stays blocked for the reason's window. */
+export function closed(r: ActionOutput<'close'>): string {
+  return `${r.key}: closed (${r.reason}).`;
 }
 
 /** Never the answers themselves: how many were sent. */
@@ -481,6 +486,14 @@ export function needsYouRow(r: NeedsYouRow): string {
       ]);
     case 'question':
       return questionRow(r);
+    // v0.5 (V5-0 thin line; V5-5 owns the wording): codes, names and counts only, never raised text.
+    case 'raised':
+      return join([
+        `${r.key} raised by ${field(r.raisedBy)}`,
+        field(r.app),
+        'evidence checked',
+        plural(r.occurrences, 'occurrence'),
+      ]);
     // The reviewer's row (v0.2 §3.4): shown on `needs-you`, never posted by the notifier.
     case 'session-review':
       return join([
@@ -564,6 +577,8 @@ export function rowCleared(r: NotifiedRow): string {
       return `Cleared: session branch on ${field(r.app)}.`;
     case 'question':
       return `Cleared: ${r.key} questions (answered or expired).`;
+    case 'raised':
+      return `Cleared: ${r.key} raised item (accepted, closed or expired).`;
   }
 }
 

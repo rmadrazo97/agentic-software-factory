@@ -4,6 +4,7 @@
 import type { ActionInput, ActionName, ActionOutput } from './actions.js';
 import type { DoorKind } from './door.js';
 import type { DoorAuthOutcome } from './events.js';
+import type { RaiseInput, RaiseRefusal } from './raise.js';
 import type { SessionInput, StepInput } from './steps.js';
 
 export interface StepInputSource {
@@ -23,6 +24,22 @@ export interface StepInputSource {
    * takeover token is served nothing in any other case.
    */
   forSession(key: string, o?: { takeoverRunId?: string | null }): Promise<SessionInput | null>;
+}
+
+/** v0.5 §5: what the raising agent learns: the item key, or the refusal code. Never the evidence result. */
+export type RaiseAnswer = { key: string } | { refused: RaiseRefusal };
+
+/**
+ * v0.5 §3.1, §5: the `raise` tool's sink (`McpDoorOptions.raises`), implemented by the service's
+ * `raise` module (`ServiceContext.raises`). The door serves the tool on `/mcp` to run tokens only:
+ * it checks the token's kind and form, parses the input with `RaiseInputSchema` (a failure is the
+ * door's `malformed`, nothing reflected) and passes the token's hash. The service does every check
+ * of 3.1 step 3 again from the token's step: a running `build` or `fix` step whose run may raise
+ * (else `not-allowed`), whatever the door or the harness listed. A token with no running step is
+ * the door's `not-running`. Must not throw for a refusal; a thrown error is the door's `unavailable`.
+ */
+export interface RaiseSink {
+  raise(tokenHash: string, input: RaiseInput): Promise<RaiseAnswer>;
 }
 
 /**
@@ -108,6 +125,12 @@ export interface McpDoorOptions {
    * token the door accepts is not reported (its step is logged already). Must not throw.
    */
   onAuth?: (outcome: DoorAuthOutcome) => void;
+  /**
+   * v0.5 §5: the `raise` tool's sink. Absent: the tool is not listed (a call is an unknown tool).
+   * Never served on `/session` nor to an OAuth owner session: only a run token can raise, and the
+   * service answers only for a running `build` or `fix` step.
+   */
+  raises?: RaiseSink;
 }
 
 /** v0.3 §3.6: the endpoint the launcher's `--mcp-config` names. It lists only tools with `readOnlyHint`. */

@@ -197,6 +197,20 @@ const SpecOutputWireSchema = z
   .strict();
 
 /** What a command in an `OnboardReport` is for. */
+/**
+ * v0.5 3.4 step 4: the onboarding gap codes the service computes itself, from `Forge.readProtected`
+ * (the two workflow files) and `BranchRules.requiredChecks`, and renders beside the agent's
+ * `OnboardReport.gaps`. Never read from the step's report: an agent cannot report a gate as present.
+ * With `requiredChecks` null (the forge does not say), `code-health-not-required` is reported
+ * (fail closed) and the rendering says to check by hand (S5-2).
+ */
+export const ONBOARD_GAP_CODES = [
+  'code-health-job-missing',
+  'code-health-not-required',
+  'diff-coverage-missing',
+] as const;
+export type OnboardGapCode = (typeof ONBOARD_GAP_CODES)[number];
+
 export const ONBOARD_COMMAND_KINDS = ['install', 'build', 'test', 'lint', 'format', 'run'] as const;
 /** v0.3 §3.4 (onboarding §1): level 1, no lane trigger yet; level 2, `request` allowed. */
 export const ONBOARD_LEVELS = [1, 2] as const;

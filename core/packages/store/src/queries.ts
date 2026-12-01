@@ -1,6 +1,7 @@
 import type { StoreQueries } from '@asf/api';
 import * as briefs from './briefs.js';
 import type { Db } from './db.js';
+import { StoreNotBuilt } from './errors.js';
 import * as fullLine from './full-line.js';
 import * as items from './items.js';
 import * as log from './log.js';
@@ -90,7 +91,21 @@ export function bindQueries(db: Db): StoreQueries {
     digestRefusals: (i) => observation.digestRefusals(db, i),
     claimDigestPost: (i) => observation.claimDigestPost(db, i),
 
+    // v0.5 (plan-v0.5 §5): wave-A placeholders (V5-0); V5-1 builds them. Each rejects (fail closed).
+    admitRaise: () => notBuilt('admitRaise'),
+    pendingEvidence: () => notBuilt('pendingEvidence'),
+    evidenceInterrupted: () => notBuilt('evidenceInterrupted'),
+    setEvidence: () => notBuilt('setEvidence'),
+    closeRaised: () => notBuilt('closeRaised'),
+    expireRaised: () => notBuilt('expireRaised'),
+    raisedItems: () => notBuilt('raisedItems'),
+    setAutoMergeReport: () => notBuilt('setAutoMergeReport'),
+
     appendLog: (entry) => log.appendLog(db, entry),
     listLog: (f) => log.listLog(db, f),
   };
+}
+
+function notBuilt(method: string): Promise<never> {
+  return Promise.reject(new StoreNotBuilt(method));
 }

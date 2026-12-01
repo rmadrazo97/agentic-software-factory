@@ -62,24 +62,54 @@ describe('runCiCheck', () => {
   });
 
   it('rule 2: no pull request required fails', async () => {
-    forge.setBranchRules(repo, 'main', { requiresPR: false, approvals: 1, codeOwnerReview: true, appCanBypass: false });
+    forge.setBranchRules(repo, 'main', {
+      requiresPR: false,
+      approvals: 1,
+      codeOwnerReview: true,
+      appCanBypass: false,
+      requiredChecks: [],
+    });
     expect(await rules()).toEqual(['github:rulesets:branch-requires-pr']);
   });
 
   it('rule 2: zero approvals fails', async () => {
-    forge.setBranchRules(repo, 'main', { requiresPR: true, approvals: 0, codeOwnerReview: true, appCanBypass: false });
+    forge.setBranchRules(repo, 'main', {
+      requiresPR: true,
+      approvals: 0,
+      codeOwnerReview: true,
+      appCanBypass: false,
+      requiredChecks: [],
+    });
     expect(await rules()).toEqual(['github:rulesets:branch-approvals']);
   });
 
   it('rule 2: no code-owner review fails', async () => {
-    forge.setBranchRules(repo, 'main', { requiresPR: true, approvals: 1, codeOwnerReview: false, appCanBypass: false });
+    forge.setBranchRules(repo, 'main', {
+      requiresPR: true,
+      approvals: 1,
+      codeOwnerReview: false,
+      appCanBypass: false,
+      requiredChecks: [],
+    });
     expect(await rules()).toEqual(['github:rulesets:branch-code-owner-review']);
   });
 
   it('rule 2: an App bypass fails, and an unreadable bypass list fails closed', async () => {
-    forge.setBranchRules(repo, 'main', { requiresPR: true, approvals: 1, codeOwnerReview: true, appCanBypass: true });
+    forge.setBranchRules(repo, 'main', {
+      requiresPR: true,
+      approvals: 1,
+      codeOwnerReview: true,
+      appCanBypass: true,
+      requiredChecks: [],
+    });
     expect(await rules()).toEqual(['github:rulesets:branch-app-bypass']);
-    forge.setBranchRules(repo, 'main', { requiresPR: true, approvals: 1, codeOwnerReview: true, appCanBypass: null });
+    forge.setBranchRules(repo, 'main', {
+      requiresPR: true,
+      approvals: 1,
+      codeOwnerReview: true,
+      appCanBypass: null,
+      requiredChecks: [],
+    });
     expect(await rules()).toEqual(['github:rulesets:branch-app-bypass']);
   });
 

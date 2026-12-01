@@ -60,9 +60,10 @@ async function refusal(p: Promise<unknown>): Promise<ApiError> {
 }
 
 describe('observe module (V4-0 scaffold)', () => {
-  it('owns digest, last in the module order', () => {
+  it('owns digest, after every v0.1 to v0.3 module in the order', () => {
     expect(ACTION_OWNERS.digest).toBe('observe');
-    expect(MODULE_ORDER.at(-1)).toBe('observe');
+    // v0.5: `raise` follows it (V5-0).
+    expect(MODULE_ORDER.slice(-2)).toEqual(['observe', 'raise']);
     const handled: string[] = [];
     observeModule.register({} as ServiceContext, { handle: (n: string) => handled.push(n) } as never);
     expect(handled).toEqual(['digest']);

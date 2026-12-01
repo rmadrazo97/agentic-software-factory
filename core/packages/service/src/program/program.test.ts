@@ -112,8 +112,14 @@ describe('Programs.spawn', () => {
   /** Merges the pull request (the service's way); returns the squash commit. */
   async function merge(): Promise<string> {
     const pr = await forge.getPR(app, prNumber);
-    forge.setBranchRules(app, 'main', { requiresPR: false, approvals: 0, codeOwnerReview: false, appCanBypass: false });
-    return (await forge.merge(app, prNumber, pr.headSha, 'merge')).sha;
+    forge.setBranchRules(app, 'main', {
+      requiresPR: false,
+      approvals: 0,
+      codeOwnerReview: false,
+      appCanBypass: false,
+      requiredChecks: [],
+    });
+    return (await forge.mergeByOwner(app, prNumber, pr.headSha, 'merge')).sha;
   }
 
   async function refused(check: string, permanent: boolean, mergeSha?: string): Promise<void> {

@@ -5,6 +5,8 @@ import {
   ApiError,
   AppNameSchema,
   NO_ACCEPTED_BRIEF_RULE,
+  PERSON_CLOSE_REASONS,
+  type PersonCloseReason,
   SESSION_HEAD_REFUSAL_RULES,
   ShaSchema,
   type V03ActionErrorRule,
@@ -56,6 +58,8 @@ export const CLI_COMMAND_OF: Readonly<Record<ActionName, string>> = {
   takeover: 'start',
   // v0.4 §3.2: the weekly digest (`claimPost` is the Slack door's; the CLI never sends it).
   digest: 'digest',
+  // v0.5 §3.3: close an undecided agent-raised item with a reason (V5-0 thin command; V5-5 owns it).
+  close: 'close',
 };
 
 function parseKey(v: string): string {
@@ -64,6 +68,11 @@ function parseKey(v: string): string {
 }
 
 /** `--reviewed`: a full commit SHA (v0.2 §3.6 step 5). An abbreviation could name another commit. */
+function parseCloseReason(v: string): PersonCloseReason {
+  if ((PERSON_CLOSE_REASONS as readonly string[]).includes(v)) return v as PersonCloseReason;
+  throw new InvalidArgumentError(`one of ${PERSON_CLOSE_REASONS.join(', ')}`);
+}
+
 function parseCommit(v: string): string {
   const sha = v.trim().toLowerCase();
   if (!ShaSchema.safeParse(sha).success) throw new InvalidArgumentError('a full commit SHA (40 hex characters)');
@@ -264,6 +273,19 @@ export function buildProgram(deps: CliDeps, setResult: (code: ExitCode) => void)
     )
     .argument('<key>', 'the item key', parseKey)
     .action(run(async (key: string) => retryCommand(deps, (await api()).client, key)));
+
+  program
+    .command('close')
+    .description('Close an undecided agent-raised item; its key is blocked (later: 14 days, the others: 90)')
+    .argument('<key>', 'the item key', parseKey)
+    .requiredOption('--reason <reason>', `one of ${PERSON_CLOSE_REASONS.join(', ')}`, parseCloseReason)
+    .action(
+      run(async (key: string, o: { reason: PersonCloseReason }) => {
+        const r = await (await api()).client.close({ key, reason: o.reason });
+        deps.io.out(`${r.key}: ${r.state} (${r.reason}).`);
+        return EXIT.ok;
+      }),
+    );
 
   program
     .command('digest')

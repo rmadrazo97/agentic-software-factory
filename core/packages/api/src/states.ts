@@ -89,10 +89,18 @@ export const RUN_TEXT_KINDS = [
   'question',
   'answer',
   'onboard_report',
+  /**
+   * v0.5 §5: an agent-raised item's payload, `{title, text, evidence}` as JSON (title and text
+   * masked; evidence kept only when the mask leaves it unchanged), stored against the raiser's run.
+   */
+  'raised',
 ] as const;
 export type RunTextKind = (typeof RUN_TEXT_KINDS)[number];
 
-/** Merge tiers available in v0.1 (auto-merge is v0.5). */
+/**
+ * Merge tiers. v0.5 adds none: auto-merge is a report only (`AUTO_MERGE_MODE`, inv-43), so no
+ * `auto-merge` tier exists in this list or in the `runs.tier` check.
+ */
 export const TIERS = ['approve-merge', 'full-review'] as const;
 export type Tier = (typeof TIERS)[number];
 
@@ -260,3 +268,58 @@ export function canMoveRun(from: RunState, to: RunState): boolean {
 export const LOG_RETENTION_MONTHS = 12;
 /** v0.4 §3.2: the digest's "Needs you" rows; the rest is one count (`DigestView.needsYouMore`). */
 export const DIGEST_NEEDS_YOU_MAX = 3;
+
+// ---- v0.5 (plan-v0.5 §3.4 to §3.6, §5): gates ----
+
+/** Who created a work item (`work_items.origin`, one-way in the database). Absent on a record: `person`. */
+export const ITEM_ORIGINS = ['person', 'agent'] as const;
+export type ItemOrigin = (typeof ITEM_ORIGINS)[number];
+
+/** The name of the code-health ratchet's check run (code health §2; v0.5 3.4). An ordinary `require` name. */
+export const CODE_HEALTH_STATUS = 'code-health' as const;
+/** The status the diff-coverage job posts (v0.5 3.5); built into the auto-merge report, listed or not. */
+export const DIFF_COVERAGE_STATUS = 'diff-coverage' as const;
+
+/**
+ * Report only (3.6, inv-43): a constant with no config, flag or setter behind it. Nothing in the
+ * factory reads it to decide a merge; the merge path stays v0.1's (the owner's approval on the head).
+ */
+export const AUTO_MERGE_MODE = 'report-only' as const;
+export type AutoMergeMode = typeof AUTO_MERGE_MODE;
+
+/**
+ * Why a change would not auto-merge (3.6). `autoMergeReport` lists every one that applies, in this
+ * order; `would` holds only with none.
+ * - `no-auto-merge-tier`: the Policy has no `mergeTiers.autoMerge`.
+ * - `not-approve-merge`: the tier is `full-review` (any tier reason).
+ * - `app-not-listed`, `path-outside`, `too-many-lines`: the `autoMerge` block's bounds.
+ * - `required-status-missing`, `required-status-not-green`: a name in `autoMerge.require`.
+ * - `verify-not-pass`: `factory/verify` is anything but `success`, missing included.
+ * - `coverage-unknown`, `coverage-red`: `diff-coverage` missing, or not `success` (built in, inv-46).
+ * - `dependency-manifest`: a changed file is in `DEPENDENCY_MANIFEST_PATHS`.
+ * - `agent-raised`: the item's `origin` is `agent` (inv-38).
+ * - `not-a-run`: a session pull request.
+ * - `diff-truncated`, `data-unavailable`: missing facts, read as the worst case.
+ */
+export const AUTO_MERGE_BLOCKERS = [
+  'no-auto-merge-tier',
+  'not-approve-merge',
+  'app-not-listed',
+  'path-outside',
+  'too-many-lines',
+  'required-status-missing',
+  'required-status-not-green',
+  'verify-not-pass',
+  'coverage-unknown',
+  'coverage-red',
+  'dependency-manifest',
+  'agent-raised',
+  'not-a-run',
+  'diff-truncated',
+  'data-unavailable',
+] as const;
+export type AutoMergeBlocker = (typeof AUTO_MERGE_BLOCKERS)[number];
+
+/** Where `autoMergeReport` ran (3.6): when the tier was chosen, and again at merge. */
+export const AUTO_MERGE_REPORT_POINTS = ['tier', 'merge'] as const;
+export type AutoMergeReportPoint = (typeof AUTO_MERGE_REPORT_POINTS)[number];

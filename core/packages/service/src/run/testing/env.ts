@@ -51,8 +51,10 @@ import {
   type Handover,
   type HandoverStart,
   NotWired,
+  notBuiltAutoMergeReport,
   notWiredFullLineParts,
   notWiredObservationParts,
+  notWiredRaiseParts,
   PackRefused,
 } from '../../context.js';
 import { basicHealth, createRunModule, type RunModule, type RunModuleOptions } from '../index.js';
@@ -285,6 +287,9 @@ export class StubGates implements Gates {
   tier(): ReturnType<Gates['tier']> {
     return { tier: 'full-review', reasons: ['data-unavailable'] };
   }
+  autoMergeReport(): ReturnType<Gates['autoMergeReport']> {
+    return notBuiltAutoMergeReport();
+  }
 }
 
 /**
@@ -492,6 +497,8 @@ export async function makeWorld(
     ...notWiredFullLineParts(),
     // v0.4: the observation parts are not the run module's.
     ...notWiredObservationParts(),
+    // v0.5: the raise part is V5-6's; a placeholder that admits nothing until it is wired.
+    ...notWiredRaiseParts(),
     packSource,
     parked: run.parked,
     controlPublisher,

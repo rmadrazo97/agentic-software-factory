@@ -11,10 +11,16 @@ export interface PackAgent {
   readonly name: string;
   /** The role card body: at most 40 lines, names no model, harness or vendor (pack lint). */
   readonly card: string;
+  /**
+   * v0.5 §4: the Agent's `spec.tools` as `loadPack` read it. Only `RAISE_TOOL` is admitted (any
+   * other name stays refused by the subset table, V5-2). Absent: none. The effective list is
+   * `EffectiveLane.agentTools`; a pack can only shrink it (inv-25).
+   */
+  readonly tools?: readonly string[];
 }
 
 export interface PackSkill {
-  /** `core:triage`, `core:verify`, and (v0.3) `core:interview`, `core:spec`, `core:onboard`. */
+  /** `core:triage`, `core:verify`, (v0.3) `core:interview`, `core:spec`, `core:onboard`, (v0.5) `core:raise`. */
   readonly name: string;
   readonly body: string;
 }
@@ -46,6 +52,12 @@ export interface CorePack {
     readonly interview: PackSkill;
     readonly spec: PackSkill;
     readonly onboard: PackSkill;
+    /**
+     * v0.5 §4 (V5-10): the `raise` skill, carried in the build and fix kit text when the run may
+     * raise. Optional until the pack ships it: a pack without it simply has no skill to load. The
+     * caps hold with no skill loaded (inv-39); the tool itself is gated by `tools`, never by this.
+     */
+    readonly raise?: PackSkill;
   };
   /**
    * The fixed system-prompt text per step kind, passed as `kitText` to `Harness.launch` and

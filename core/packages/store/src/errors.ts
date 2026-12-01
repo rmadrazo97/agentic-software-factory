@@ -8,11 +8,34 @@ import { StoreConflictError } from '@asf/api';
 export class StoreInputError extends Error {
   override readonly name = 'StoreInputError';
   constructor(
-    readonly code: 'log-entry' | 'brief' | 'pause-reason' | 'worker-id' | 'run' | 'step' | 'export' | 'week',
+    readonly code:
+      | 'log-entry'
+      | 'brief'
+      | 'pause-reason'
+      | 'worker-id'
+      | 'run'
+      | 'step'
+      | 'export'
+      | 'week'
+      // v0.5 (V5-0): a malformed raise, accept or auto-merge report.
+      | 'raise'
+      | 'accept'
+      | 'automerge',
     message: string,
     options?: { cause?: unknown },
   ) {
     super(message, options);
+  }
+}
+
+/**
+ * A wave-A placeholder (V5-0) for a query of the port that is not built yet. Every call rejects, so
+ * a caller fails closed. V5-1 replaces each one in `queries.ts` and then deletes this class.
+ */
+export class StoreNotBuilt extends Error {
+  override readonly name = 'StoreNotBuilt';
+  constructor(readonly method: string) {
+    super(`store: ${method} is not built yet`);
   }
 }
 

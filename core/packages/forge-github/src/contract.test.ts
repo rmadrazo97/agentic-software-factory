@@ -13,7 +13,13 @@ forgeContract('GitHubForge on nock fixtures', async () => {
     forge: env.forge,
     repo: env.repo,
     user: { token: OWNER_TOKEN, ...OWNER },
-    defaultBranchRules: { requiresPR: true, approvals: 1, codeOwnerReview: true, appCanBypass: false },
+    defaultBranchRules: {
+      requiresPR: true,
+      approvals: 1,
+      codeOwnerReview: true,
+      appCanBypass: false,
+      requiredChecks: null,
+    },
     arrangeReview: async (n, r) => {
       const state =
         r.state === 'approved' ? 'APPROVED' : r.state === 'changes_requested' ? 'CHANGES_REQUESTED' : 'COMMENTED';

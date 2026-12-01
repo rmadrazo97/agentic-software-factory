@@ -33,10 +33,13 @@ import {
   WorkItemKeySchema,
 } from './ids.js';
 import { PACK_REFUSALS } from './pack.js';
+import { EVIDENCE_STATES, PERSON_CLOSE_REASONS } from './raise.js';
 import {
+  AUTO_MERGE_BLOCKERS,
   DIGEST_NEEDS_YOU_MAX,
   HANDOVER_CHECKS,
   type HandoverCheck,
+  ITEM_ORIGINS,
   ITEM_ROUTES,
   ITEM_STATES,
   MAX_ATTEMPTS,
@@ -101,6 +104,32 @@ export const BriefViewSchema = BriefBodySchema.extend({
 }).strict();
 export type BriefView = z.infer<typeof BriefViewSchema>;
 
+/**
+ * v0.5 §5: an agent's name as the service stamps it on a raise (`work_items.raised_by`): the
+ * raiser's run's `agent` (`core:implementer`), never input. The `runs.agent` column's pattern.
+ */
+export const AgentNameSchema = z
+  .string()
+  .regex(/^(?:[a-z0-9](?:[-a-z0-9]{0,61}[a-z0-9])?:)?[a-z0-9](?:[-a-z0-9]{0,61}[a-z0-9])?$/);
+
+/** v0.5 3.6: the auto-merge report's blockers, each once, in `AUTO_MERGE_BLOCKERS` order. */
+const AutoMergeBlockersSchema = z.array(z.enum(AUTO_MERGE_BLOCKERS)).max(AUTO_MERGE_BLOCKERS.length);
+
+/**
+ * v0.5 §5: the fields `status` rows gain. Each optional only so an older service's answer parses;
+ * every v0.5 producer sets them. `wouldAutoMerge` and `autoMergeBlockers` are the latest
+ * `automerge.report` of the item's run (null before its tier was chosen; report only, inv-43);
+ * `origin`, `evidence` and `occurrences` describe the item (`evidence` null: a person's item, or
+ * an agent item whose check has not run). Never the raised title, text or dedupe key.
+ */
+const V05StatusFields = {
+  origin: z.enum(ITEM_ORIGINS).optional(),
+  evidence: z.enum(EVIDENCE_STATES).nullable().optional(),
+  occurrences: z.number().int().positive().optional(),
+  wouldAutoMerge: z.boolean().nullable().optional(),
+  autoMergeBlockers: AutoMergeBlockersSchema.nullable().optional(),
+} as const;
+
 /** One open item, for `status` with no key (and the Slack door's state-change notices). */
 export const OpenItemRowSchema = z
   .object({
@@ -116,6 +145,7 @@ export const OpenItemRowSchema = z
     prNumber: z.number().int().positive().nullable(),
     prUrl: url.nullable(),
     updatedAt: TimestampSchema,
+    ...V05StatusFields,
   })
   .strict();
 export type OpenItemRow = z.infer<typeof OpenItemRowSchema>;
@@ -307,6 +337,23 @@ export const NeedsYouRowSchema = z.discriminatedUnion('kind', [
       branchUrl: url,
     })
     .strict(),
+  /**
+   * v0.5 §5: an agent-raised item to decide (`raised:<key>`): checked evidence, undecided, not
+   * private. At most `NEEDS_YOU_RAISED_MAX` rows; the rest, unverified, pending and private items
+   * are counts on the answer (`raisedTotal`, `raisedUnverified`, `raisedPending`, `raisedPrivate`).
+   * Never a title or text: the person reads the brief on the accept screen, by choice.
+   */
+  z
+    .object({
+      kind: z.literal('raised'),
+      id: z.string(),
+      key: WorkItemKeySchema,
+      app: AppNameSchema,
+      raisedBy: AgentNameSchema,
+      evidence: z.literal('checked'),
+      occurrences: z.number().int().positive(),
+    })
+    .strict(),
 ]);
 export type NeedsYouRow = z.infer<typeof NeedsYouRowSchema>;
 
@@ -332,6 +379,19 @@ export const NO_ACCEPTED_BRIEF_RULE = 'no-accepted-brief';
  * - `repo-not-installed`: `onboard` on a repo the App is not installed on, or not the owner's.
  * - `app-exists`: `onboard` with a name `factory.yaml` already lists (or an open item uses).
  */
+/**
+ * v0.5 §5: refusal rules of `close`, each with the `ApiError` code it is thrown with
+ * (`new ApiError(V05_ACTION_ERRORS[rule], <fixed text>, rule)`).
+ * - `not-agent-raised`: the item is a person's (`origin` `person`).
+ * - `already-decided`: the item is not undecided (accepted, closed, expired, merged, failed, ...).
+ * An unknown key is `not-found`. `expired` is not a reason a person can pass (the schema refuses it).
+ */
+export const V05_ACTION_ERRORS = {
+  'not-agent-raised': 'refused',
+  'already-decided': 'conflict',
+} as const satisfies Record<string, ApiErrorCode>;
+export type V05ActionErrorRule = keyof typeof V05_ACTION_ERRORS;
+
 export const V03_ACTION_ERRORS = {
   'not-waiting': 'conflict',
   'answers-incomplete': 'invalid-input',
@@ -512,6 +572,8 @@ export const DigestViewSchema = z
               'session-pr',
               'session-review',
               'session-branch',
+              // v0.5: a checked, undecided, public agent item.
+              'raised',
             ]),
             ageDays: z.number().int().nonnegative(),
           })
@@ -527,7 +589,10 @@ export const DigestViewSchema = z
     refusals: z
       .array(z.object({ check: z.enum(DIGEST_REFUSAL_CHECKS), count: z.number().int().positive() }).strict())
       .max(DIGEST_REFUSAL_CHECKS.length),
-    /** Changes merged without verified evidence: a count, never a row (0 until v0.5). */
+    /**
+     * Unverified findings: a count, never a row (0 until v0.5). v0.5 (3.2): undecided public agent
+     * items whose evidence check said `unverified` (never a needs-you or digest row).
+     */
     unverified: z.number().int().nonnegative(),
     /** The export backlog (3.1): rows after the cursor, and the oldest one's age; null with none. */
     export: z
@@ -537,6 +602,55 @@ export const DigestViewSchema = z
         oldestAgeSeconds: z.number().int().nonnegative().nullable(),
       })
       .strict(),
+    /**
+     * v0.5 §5: agent requests per agent in the window (agent requests, "Owner controls"): raised
+     * (occurrences are not raises), of those private (counted, never listed) and accepted; closed
+     * per person reason, expired; undecided now. Codes and counts only. Optional only so an older
+     * service's answer parses; every v0.5 producer sets it.
+     */
+    raised: z
+      .array(
+        z
+          .object({
+            raisedBy: AgentNameSchema,
+            raised: z.number().int().nonnegative(),
+            private: z.number().int().nonnegative(),
+            accepted: z.number().int().nonnegative(),
+            closed: z
+              .object(
+                Object.fromEntries(PERSON_CLOSE_REASONS.map((r) => [r, z.number().int().nonnegative()])) as Record<
+                  (typeof PERSON_CLOSE_REASONS)[number],
+                  z.ZodNumber
+                >,
+              )
+              .strict(),
+            expired: z.number().int().nonnegative(),
+            undecided: z.number().int().nonnegative(),
+          })
+          .strict(),
+      )
+      .max(50)
+      .optional(),
+    /**
+     * v0.5 3.6: the auto-merge report over the window's run pull requests (the latest report per
+     * run): `would` of `total`, the count per blocker (most first), and how many `would` changes
+     * later got "changes requested", a fix step or a revert (decision 46's calibration input).
+     * Report only: nothing merged by it. Optional only so an older service's answer parses.
+     */
+    autoMerge: z
+      .object({
+        would: z.number().int().nonnegative(),
+        total: z.number().int().nonnegative(),
+        byBlocker: z
+          .array(z.object({ blocker: z.enum(AUTO_MERGE_BLOCKERS), count: z.number().int().positive() }).strict())
+          .max(AUTO_MERGE_BLOCKERS.length),
+        laterChanged: z.number().int().nonnegative(),
+      })
+      .strict()
+      .refine((a) => a.would <= a.total && a.laterChanged <= a.would, {
+        message: 'would ≤ total, laterChanged ≤ would',
+      })
+      .optional(),
   })
   .strict();
 export type DigestView = z.infer<typeof DigestViewSchema>;
@@ -630,6 +744,16 @@ export const ACTIONS = {
         sessionLane: z.array(SessionLaneCountSchema).optional(),
         /** Session rows could not be read from the forge (rows are then missing, not empty). */
         forgeUnavailable: z.boolean(),
+        /**
+         * v0.5 §5: undecided public agent items with checked evidence (`raised` rows plus those
+         * over `NEEDS_YOU_RAISED_MAX`), with unverified evidence, still waiting for their check,
+         * and private ones (whatever their evidence: one count). Optional only so an older
+         * service's answer parses; every v0.5 producer sets all four.
+         */
+        raisedTotal: z.number().int().nonnegative().optional(),
+        raisedUnverified: z.number().int().nonnegative().optional(),
+        raisedPending: z.number().int().nonnegative().optional(),
+        raisedPrivate: z.number().int().nonnegative().optional(),
       })
       .strict(),
     doors: ALL_DOORS,
@@ -747,6 +871,12 @@ export const ACTIONS = {
               questions: z.array(QuestionViewSchema).max(STEP_LIMITS.questionsMax).optional(),
               /** v0.3 §3.4: an onboarding run's control-repo pull request. */
               controlPr: ControlPrSchema.optional(),
+              /**
+               * v0.5 3.6: the run's latest auto-merge report (`runs.would_auto_merge`,
+               * `auto_merge_blockers`); null before its tier was chosen. Report only (inv-43).
+               */
+              wouldAutoMerge: z.boolean().nullable().optional(),
+              autoMergeBlockers: AutoMergeBlockersSchema.nullable().optional(),
             })
             .strict()
             .nullable(),
@@ -940,6 +1070,24 @@ export const ACTIONS = {
     path: '/v1/digest',
     mcpTool: 'digest',
     mutates: false,
+  }),
+  /**
+   * v0.5 3.3: closes an undecided agent-raised item (`created` or `triaged`, `origin` `agent`) with
+   * a person's reason; the item goes `cancelled` with `close_reason` and `closed_at`, and its key is
+   * blocked for `KEY_BLOCK_DAYS[reason]` (`later` 14 days, the others 90). Refusals: `not-found`,
+   * `not-agent-raised`, `already-decided` (`V05_ACTION_ERRORS`). `expired` is the daily tick's only.
+   */
+  close: action({
+    name: 'close',
+    summary: 'Close an undecided agent-raised item with a reason',
+    input: z.object({ key: WorkItemKeySchema, reason: z.enum(PERSON_CLOSE_REASONS) }).strict(),
+    output: z
+      .object({ key: WorkItemKeySchema, state: z.literal('cancelled'), reason: z.enum(PERSON_CLOSE_REASONS) })
+      .strict(),
+    doors: ALL_DOORS,
+    path: '/v1/close',
+    mcpTool: 'close',
+    mutates: true,
   }),
 } as const;
 

@@ -41,6 +41,12 @@
       "path": "./packages/telemetry-otlp"
     },
     {
+      "path": "./packages/code-health"
+    },
+    {
+      "path": "./packages/raise"
+    },
+    {
       "path": "./e2e"
     },
     {

@@ -11,6 +11,22 @@ export const MCP_SERVER_NAME = 'factory';
 export const GET_STEP_INPUT_TOOL = 'get_step_input';
 /** The tool's name as `claude` sees it (in `--allowedTools`). */
 export const GET_STEP_INPUT_TOOL_ID = `mcp__${MCP_SERVER_NAME}__${GET_STEP_INPUT_TOOL}`;
+/**
+ * v0.5 §3.1 step 1: the second tool on the run-token MCP endpoint. `STEP_TOOLS` is unchanged: the
+ * tool is added per launch (`LaunchInput.raise`), and only to `build` and `fix` steps whose
+ * effective agent's `tools` and `ceilings.tools` both hold `raise` (an absent `ceilings.tools`
+ * allows nothing, §13 call 8). The service checks the same again when the tool is called.
+ */
+export const RAISE_TOOL = 'raise' as const;
+/** The `raise` tool's name as `claude` sees it (in `--allowedTools`). */
+export const RAISE_TOOL_ID = `mcp__${MCP_SERVER_NAME}__${RAISE_TOOL}` as const;
+/** The only step kinds that may carry the `raise` tool; a harness throws for any other (v0.5 §5 seams). */
+export const RAISE_STEP_KINDS = ['build', 'fix'] as const satisfies readonly StepKind[];
+/** True for `build` and `fix`. */
+export function isRaiseStepKind(kind: StepKind): boolean {
+  return (RAISE_STEP_KINDS as readonly StepKind[]).includes(kind);
+}
+
 /** HTTP path of the MCP door (streamable HTTP transport) on its loopback port. */
 export const MCP_PATH = '/mcp';
 

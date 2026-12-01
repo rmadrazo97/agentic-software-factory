@@ -28,6 +28,7 @@ export type SlackApi = Pick<
   | 'answer'
   | 'onboard'
   | 'digest'
+  | 'close'
 >;
 
 export type Outcome =
@@ -199,6 +200,11 @@ export async function startDoor(o: DoorOptions): Promise<Door> {
         const week = c.week;
         const r = await call('digest', () => o.api.digest(week === null ? {} : { week }));
         return r.ok ? t.digest(r.value) : r.reply;
+      }
+      case 'close': {
+        const { key, reason } = c;
+        const r = await call('close', () => o.api.close({ key, reason }));
+        return r.ok ? t.closed(r.value) : r.reply;
       }
       case 'accept':
         return t.acceptHandOver(c.key, c.key === null ? null : (o.handOver?.(c.key) ?? null));

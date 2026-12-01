@@ -8,7 +8,7 @@ import type { FactoryLock, LockedPack, PackTreeEntry } from './pack.js';
 import type { PolicySpec } from './policy.js';
 import type { Tier } from './states.js';
 import { TIERS } from './states.js';
-import type { OnboardLevel, OnboardReport } from './steps.js';
+import type { OnboardGapCode, OnboardLevel, OnboardReport } from './steps.js';
 
 export interface EffectiveRunner {
   harness: { type: 'claude-code'; version: string };
@@ -28,6 +28,24 @@ export interface EffectiveLane {
   agent: 'core:implementer';
   intake: 'core:triage';
   maxOpenPRs: number;
+  /**
+   * v0.5 §5: the effective agent's `tools` (the pack Agent's `spec.tools`, `PackAgent.tools`, as
+   * combined by the spec layer, V5-2). Only `RAISE_TOOL` may appear. A `build` or `fix` launch
+   * carries the `raise` tool only when this and `policy.ceilings.tools` both hold it. Absent:
+   * none (fail closed).
+   */
+  agentTools?: string[];
+}
+
+/**
+ * v0.5 §5: `mergeTiers.autoMerge`, read for the report only (`AUTO_MERGE_MODE`, inv-43): nothing
+ * merges by it. `apps: null` means the field was omitted, which the spec reads as every app.
+ */
+export interface EffectiveAutoMerge {
+  apps: string[] | null;
+  paths: string[];
+  maxLines: number;
+  require: string[];
 }
 
 export interface EffectivePolicy {
@@ -37,7 +55,28 @@ export interface EffectivePolicy {
   areas: { apps: string[] | null; paths: string[]; maxTier: Tier }[];
   /** Null: no approve-merge tier, so everything is full review. */
   approveMerge: { maxLines: number; require: string[] } | null;
-  ceilings: { maxTurns: number; timeoutMinutes: number; maxOpenPRs: number; models: string[] };
+  /**
+   * v0.5 §5: `mergeTiers.autoMerge` (subset class `report-only`). Null or absent: no auto-merge
+   * tier, so every report holds `no-auto-merge-tier`. The service-written onboarding Policy never
+   * holds `autoMerge.apps` (3.4 step 4).
+   */
+  autoMerge?: EffectiveAutoMerge | null;
+  /**
+   * v0.5 §5 adds three, each optional so a configuration built before v0.5 still types; the
+   * spec layer (V5-2) sets all three from v0.5 on:
+   * - `maxRaisedPerDay`, `maxOpenRaised`: absent reads as `RAISE_DEFAULTS` (Solo's 2 and 3); a
+   *   value that is not a non-negative integer reads as 0 (raising paused). 0 per day pauses.
+   * - `tools`: `ceilings.tools`; absent or null allows no tool at all, so no `raise` (§13 call 8).
+   */
+  ceilings: {
+    maxTurns: number;
+    timeoutMinutes: number;
+    maxOpenPRs: number;
+    models: string[];
+    maxRaisedPerDay?: number;
+    maxOpenRaised?: number;
+    tools?: string[] | null;
+  };
   /** `dataBoundaries.deny`: kept out of every checkout, refused in every change, kept on export. */
   deny: string[];
   /**
@@ -95,6 +134,11 @@ export interface OnboardingRender {
   report: OnboardReport;
   /** The item key, for the report's heading. */
   key: string;
+  /**
+   * v0.5 3.4 step 4: the gate gaps the service computed itself (never the agent's report), rendered
+   * beside `report.gaps` as fixed lines. Absent: none computed (a caller before v0.5).
+   */
+  serviceGaps?: readonly OnboardGapCode[];
 }
 
 /** One validation problem, printed as `file:line rule-id message fix`. */

@@ -20,6 +20,12 @@
       "path": "../store"
     },
     {
+      "path": "../code-health"
+    },
+    {
+      "path": "../raise"
+    },
+    {
       "path": "../mcp"
     },
     {

@@ -288,6 +288,7 @@ describe('branchRules and probeRefCreate against the shipped rulesets', () => {
       approvals: 1,
       codeOwnerReview: true,
       appCanBypass: false,
+      requiredChecks: null,
     });
   });
 
@@ -319,6 +320,7 @@ describe('branchRules and probeRefCreate against the shipped rulesets', () => {
       approvals: 0,
       codeOwnerReview: false,
       appCanBypass: false,
+      requiredChecks: null,
     });
   });
 

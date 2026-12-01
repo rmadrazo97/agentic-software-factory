@@ -189,5 +189,7 @@ export function mapBranchRules(rules: BranchRuleLike[], bypass: Map<number, Bypa
       appCanBypass = true;
     }
   }
-  return { requiresPR: pr.length > 0, approvals, codeOwnerReview, appCanBypass };
+  // v0.5 §5 (V5-0 placeholder): the required status checks are not read yet, so the forge "does
+  // not say" (null: the onboarding gap reads "check by hand"). V5-4 reads them from the rulesets.
+  return { requiresPR: pr.length > 0, approvals, codeOwnerReview, appCanBypass, requiredChecks: null };
 }

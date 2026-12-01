@@ -29,12 +29,19 @@
 //   Digests .................................................. V4-7 (observe/digest*.ts)
 //   Retention, the `observe` module .......................... V4-8 (observe/{retention,index}.ts)
 //   wiring the three, the observe timers, health's export .... V4-9 (wiring.ts, health.ts, loop.ts, config.ts)
+//
+// v0.5 (plan-v0.5 §5), wave B:
+//   Raises (RaiseSink, the evidence check, the expiry sweep), the `raise` module, `close`
+//   ........................................................ V5-6 (raise/, run/)
+//   Gates.autoMergeReport and its two call points ........... V5-7 (gates/, review/)
+//   wiring `raises`, the evidence and expiry ticks, the door's `raises`  V5-11 (wiring.ts, main.ts, loop.ts)
 import type { Readable } from 'node:stream';
 import {
   type ActionInput,
   type ActionInvoker,
   type ActionOutput,
   type Actor,
+  type AutoMergeBlocker,
   type CorePack,
   type DigestView,
   type DoorKind,
@@ -43,12 +50,14 @@ import {
   type HandoverCheck,
   type HttpActionName,
   type IsoWeek,
+  type ItemOrigin,
   type LockedPack,
   type Mask,
   type McpAuthMode,
   type OnboardReport,
   type PackRefusal,
   type PublishCheck,
+  type RaiseSink,
   type Repo,
   type RunReason,
   type RunStartFrom,
@@ -207,6 +216,8 @@ export const ACTION_OWNERS = {
   takeover: 'run',
   // v0.4 §3.2: the `observe` module (V4-8's `observe/index.ts`, over V4-7's `Digests`).
   digest: 'observe',
+  // v0.5 §5: the `raise` module (V5-6's `raise/index.ts`, over `store.closeRaised`).
+  close: 'raise',
 } as const satisfies Record<HttpActionName, ModuleName>;
 
 /**
@@ -216,6 +227,8 @@ export const ACTION_OWNERS = {
  * V3-15 places both in `MODULE_ORDER`.
  * v0.4: `observe` is V4-8's (the `digest` action; the export, expiry and prune timers run apart
  * from the loop, V4-9).
+ * v0.5: `raise` is V5-6's (the `close` action; the evidence check and the daily expiry, ticked by
+ * V5-11's wiring through `ServiceContext.raises`).
  */
 export type ModuleName =
   | 'core'
@@ -226,7 +239,8 @@ export type ModuleName =
   | 'session'
   | 'recovery'
   | 'onboard'
-  | 'observe';
+  | 'observe'
+  | 'raise';
 
 /** A service module (WP-10..14 each export one). `tick` runs from the loop, one at a time, never concurrently with itself. */
 export interface Module {
@@ -406,6 +420,41 @@ export interface TierDecision {
   reasons: TierReason[];
 }
 
+/**
+ * v0.5 3.6: "would auto-merge", report only (`AUTO_MERGE_MODE`, inv-43). `would` holds exactly when
+ * `blockers` is empty; blockers are listed each once, in `AUTO_MERGE_BLOCKERS` order.
+ */
+export interface AutoMergeReport {
+  would: boolean;
+  blockers: AutoMergeBlocker[];
+}
+
+/** `Gates.autoMergeReport`'s input: service-computed facts, plus the `factory/verify` status among `checks`. */
+export interface AutoMergeReportInput {
+  app: string;
+  /** Null when the pull request could not be read (`data-unavailable`). */
+  pr: Pr | null;
+  /** Checks and statuses on the head, merged; null when they could not be read (`data-unavailable`). */
+  checks: { name: string; status: string }[] | null;
+  /** The Policy to judge by (only `policy.autoMerge` is read); null when none could be read. */
+  config: EffectiveConfig | null;
+  diffTruncated: boolean;
+  /** The tier `Gates.tier` chose for this head. Taken as given: the report never computes or lowers it. */
+  tier: TierDecision;
+  /** The item's origin (`WorkItem.origin ?? 'person'`); `agent` always blocks (inv-38). */
+  origin: ItemOrigin;
+  /** False for a session pull request (`not-a-run`). */
+  isRun: boolean;
+}
+
+/**
+ * The wave-A placeholder of `Gates.autoMergeReport` (V5-0), until V5-7 builds it, and for test
+ * gates that never reach it: never `would`, `data-unavailable` (fail closed; report only anyway).
+ */
+export function notBuiltAutoMergeReport(): AutoMergeReport {
+  return { would: false, blockers: ['data-unavailable'] };
+}
+
 export interface Gates {
   /**
    * The CI credential check of §11 for one app, cached per `.github` tree SHA. Fails closed.
@@ -423,6 +472,15 @@ export interface Gates {
     config: EffectiveConfig;
     diffTruncated: boolean;
   }): TierDecision;
+  /**
+   * v0.5 3.6 (V5-7): the report-only auto-merge evaluation, pure. Called when the tier is chosen
+   * and again at merge; the caller stores it with `store.setAutoMergeReport`. A model's output
+   * (the verify status) can add a blocker and remove none (inv-42); a green status the Policy does
+   * not list removes nothing; `diff-coverage` is built in, listed or not (inv-46); a dependency
+   * manifest always blocks. It decides nothing: the merge path stays v0.1's (inv-43). V5-7 may
+   * pass it through to `@asf/code-health`'s `autoMergeReport` (a `Pr` is structurally its input).
+   */
+  autoMergeReport(i: AutoMergeReportInput): AutoMergeReport;
 }
 
 // ---- session lane, hand-over, review (v0.2 §3; V2-4, V2-5) ----
@@ -593,7 +651,8 @@ export type WirablePart =
   | 'invoker'
   | 'exporter'
   | 'digests'
-  | 'retention';
+  | 'retention'
+  | 'raises';
 
 /** A service part that is not wired yet. Every call fails, so a caller fails closed. */
 export class NotWired extends Error {
@@ -758,6 +817,42 @@ export function notWiredObservationParts(): Pick<ServiceContext, 'exporter' | 'd
   };
 }
 
+// ---- v0.5: raise (plan-v0.5 §3.1 to §3.3, §5) ----
+
+/**
+ * V5-6 (`raise/`, `createRaises(ctx)`): agent requests. **No method throws**: a failure is a
+ * refusal, a count or a retry on the next tick.
+ * - `raise` (`RaiseSink`, behind the MCP door's `raise` tool): resolves the token to its running
+ *   step (`store.findRunningStepByTokenHash`), checks 3.1 step 3 in order from the step and the
+ *   effective config (never from the door or the harness), scans and masks the payload, and calls
+ *   `store.admitRaise` with the pure decision bound in. Answers `{key}` or `{refused}`; a token
+ *   with no running step is `not-allowed` (the door answers `not-running` before reaching it).
+ * - `checkEvidence`: one due check at a time (`store.pendingEvidence`), by kind (3.2): a fresh
+ *   sandbox at the protected head with no harness, token, MCP config or environment; the run log;
+ *   `Forge.readProtected`. Stopped by pause and kill; a check cut short counts a try
+ *   (`evidenceInterrupted`) and after `EVIDENCE_TRIES` is `unverified`. Sets the label once.
+ * - `sweep`: the daily tick, `store.expireRaised` at `now − RAISED_EXPIRY_DAYS`.
+ */
+export interface Raises extends RaiseSink {
+  checkEvidence(): Promise<void>;
+  sweep(): Promise<{ expired: number }>;
+}
+
+/**
+ * The placeholder until V5-11 wires the real part (and for test contexts that do not use it). It
+ * never throws, as `Raises` promises: every raise is refused `not-allowed` (no item is made), the
+ * evidence check does nothing and the sweep expires nothing. Fail closed: nothing is admitted.
+ */
+export function notWiredRaiseParts(): Pick<ServiceContext, 'raises'> {
+  return {
+    raises: {
+      raise: async () => ({ refused: 'not-allowed' }),
+      checkEvidence: async () => {},
+      sweep: async () => ({ expired: 0 }),
+    },
+  };
+}
+
 // ---- health (WP-10) ----
 
 export type FactoryHealth = Extract<ActionOutput<'status'>, { kind: 'factory' }>['health'];
@@ -832,6 +927,8 @@ export interface ServiceContext {
   readonly digests: Digests;
   /** v0.4: text expiry and run-log pruning (V4-8). */
   readonly retention: Retention;
+  /** v0.5: agent requests: the `raise` tool's sink, the evidence check and the daily expiry (V5-6). */
+  readonly raises: Raises;
   /**
    * The URL the agent's MCP client is given for `get_step_input`: the MCP door's bound address
    * once it listens (so a test can bind port 0), the configured port before that.

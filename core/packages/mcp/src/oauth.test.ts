@@ -123,6 +123,8 @@ const CASES: { [N in Exclude<ActionName, CliOnlyAction>]: { input: Record<string
   pause: { input: {}, output: { paused: true } },
   resume: { input: {}, output: { paused: false } },
   retry: { input: { key: 'ASF-1' }, output: { key: 'ASF-1', runId: UUID, state: 'queued' } },
+  // v0.5 §3.3 (V5-0).
+  close: { input: { key: 'ASF-3', reason: 'later' }, output: { key: 'ASF-3', state: 'cancelled', reason: 'later' } },
   config: { input: { refresh: true }, output: { apps: [] } },
   getStepInput: {
     input: { key: 'ASF-1' },

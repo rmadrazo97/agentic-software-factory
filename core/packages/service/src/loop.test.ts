@@ -73,6 +73,8 @@ describe('the tick loop', () => {
       'review',
       'onboard',
       'observe',
+      // v0.5: registers `close`; its ticks are V5-11's.
+      'raise',
     ]);
   });
 

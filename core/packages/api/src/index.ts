@@ -15,6 +15,7 @@ export * from './mcp.js';
 export * from './pack.js';
 export * from './paths.js';
 export * from './private-file.js';
+export * from './raise.js';
 export * from './records.js';
 export * from './states.js';
 export * from './steps.js';

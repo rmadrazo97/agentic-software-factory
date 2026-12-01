@@ -12,8 +12,10 @@ import {
   CLAUDE_HARNESS_TYPE,
   CLAUDE_PERMISSION_MODE,
   CLAUDE_PERMISSION_PROMPTS,
+  isRaiseStepKind,
   mcpConfigFor,
   parseClaudeVersion,
+  RAISE_TOOL_ID,
   STEP_TOOLS,
   type StepKind,
 } from '@asf/api';
@@ -37,6 +39,12 @@ export interface FakeClaudeScript {
   outputs?: Partial<Record<StepKind, unknown>>;
   /** v0.3: the item key a `spec` step writes under (`specs/<key>/`); default `ASF-1`. */
   key?: string;
+  /**
+   * v0.5, behaviour `raise`: the `raise` tool input each call sends (default `FAKE_CLAUDE_RAISE_INPUT`),
+   * how many calls a build or fix step makes (default 1), and an absolute file (outside the
+   * worktree) the answers are appended to, one JSON line each. See `fake-claude.ts`.
+   */
+  raise?: { input?: Record<string, unknown>; times?: number; answersFile?: string };
 }
 
 export interface FakeHarnessOptions {
@@ -115,6 +123,9 @@ export class FakeHarness implements Harness {
 
   launch(i: LaunchInput): LaunchPlan {
     const t = STEP_TOOLS[i.kind];
+    // v0.5 §5: the raise tool only for build and fix; anything else is a caller's bug, refused.
+    if (i.raise === true && !isRaiseStepKind(i.kind)) throw new Error(`${i.kind} cannot carry the raise tool`);
+    const allowed = t.allowedTools && i.raise === true ? [...t.allowedTools, RAISE_TOOL_ID] : t.allowedTools;
     const turns = t.maxTurns === 'limits' ? i.maxTurns : t.maxTurns;
     const ref = (f: string) => `${HARNESS_DIR_FROM_CWD}/${f}`;
     const argv = [
@@ -142,7 +153,7 @@ export class FakeHarness implements Harness {
       JSON.stringify(i.outputSchema),
       '--tools',
       t.tools.join(','),
-      ...(t.allowedTools ? ['--allowedTools', t.allowedTools.join(',')] : []),
+      ...(allowed ? ['--allowedTools', allowed.join(',')] : []),
     ];
     const mcp = t.mcp ? (i.mcp ?? null) : null;
     if (t.mcp && !mcp) throw new Error(`${i.kind} needs an MCP token`);

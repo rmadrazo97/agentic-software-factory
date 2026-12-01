@@ -7,6 +7,16 @@ import { DOOR_KINDS, type DoorKind } from './door.js';
 import { AppNameSchema, ForgeUserIdSchema, Sha256HexSchema, ShaSchema, UuidSchema, WorkItemKeySchema } from './ids.js';
 import { PACK_REFUSALS } from './pack.js';
 import {
+  ADMITTED_EVIDENCE,
+  CLOSE_REASONS,
+  EVIDENCE_CHECK_KINDS,
+  EVIDENCE_STATES,
+  RAISE_CAPS,
+  RAISE_REFUSALS,
+} from './raise.js';
+import {
+  AUTO_MERGE_BLOCKERS,
+  AUTO_MERGE_REPORT_POINTS,
   HANDOVER_CHECKS,
   ITEM_ROUTES,
   ITEM_STATES,
@@ -417,6 +427,61 @@ export const LOG_EVENTS = {
    * the forge ID nor the opaque ID.
    */
   'person.created': z.object({}).strict(),
+
+  // ---- v0.5 (plan-v0.5 §5): raise and the auto-merge report. Codes and counts only. ----
+
+  /**
+   * A raise was admitted (3.1 step 4): a new agent item (`occurrence` false; `work_item_id` is the
+   * new item) or an occurrence on an open one (`occurrence` true, `evidence` `dropped`). `run_id` is
+   * the raiser's run. Never the title, text, dedupe key or evidence. Decision `ok`.
+   */
+  'raise.admitted': z
+    .object({ evidence: z.enum(ADMITTED_EVIDENCE), private: z.boolean(), occurrence: z.boolean() })
+    .strict()
+    .refine((d) => d.occurrence === (d.evidence === 'dropped'), {
+      message: 'an occurrence, and only an occurrence, drops its payload',
+    }),
+  /**
+   * A raise was refused at `check` (3.1 step 3). At most one row per run and code: a repeat is
+   * answered and not logged, so a looping agent cannot fill the log (inv-39). Decision `refused`.
+   */
+  'raise.refused': z.object({ check: z.enum(RAISE_REFUSALS) }).strict(),
+  /**
+   * A cap refused a raise (`cap-per-day` → `per-day`, `cap-open` → `open`), written beside its
+   * `raise.refused` row, and as rarely. Exported as a `guardrail` span (`EXPORT_MAP`). Decision `refused`.
+   */
+  'raise.cap_hit': z.object({ cap: z.enum(RAISE_CAPS) }).strict(),
+  /**
+   * The evidence check set an agent item's label, once (3.2, inv-40): `kind` the evidence kind (or
+   * `none`: nothing to check), `result` the label. Never the script, quote, path or output. Decision `info`.
+   */
+  'evidence.checked': z.object({ kind: z.enum(EVIDENCE_CHECK_KINDS), result: z.enum(EVIDENCE_STATES) }).strict(),
+  /**
+   * An undecided agent item was closed (3.3): by a person (`close`, actor the owner), or `expired`
+   * by the daily tick (actor `service`). Its `item.transition` row is written too. Decision `ok`.
+   */
+  'raise.closed': z.object({ reason: z.enum(CLOSE_REASONS) }).strict(),
+  /**
+   * "Would auto-merge" (3.6), report only: written when the tier is chosen (`at: tier`) and again
+   * at merge (`at: merge`). `would` holds exactly when `blockers` is empty; each blocker at most
+   * once, in `AUTO_MERGE_BLOCKERS` order. It never changes the tier and never merges. Decision `info`.
+   */
+  'automerge.report': z
+    .object({
+      would: z.boolean(),
+      blockers: z.array(z.enum(AUTO_MERGE_BLOCKERS)).max(AUTO_MERGE_BLOCKERS.length),
+      at: z.enum(AUTO_MERGE_REPORT_POINTS),
+    })
+    .strict()
+    .refine((d) => d.would === (d.blockers.length === 0), { message: 'would exactly when no blocker' })
+    .refine(
+      (d) =>
+        d.blockers.every(
+          (b, i) =>
+            i === 0 || AUTO_MERGE_BLOCKERS.indexOf(d.blockers[i - 1] as typeof b) < AUTO_MERGE_BLOCKERS.indexOf(b),
+        ),
+      { message: 'each blocker once, in AUTO_MERGE_BLOCKERS order' },
+    ),
 } as const satisfies Record<string, z.ZodType>;
 
 export type LogEventName = keyof typeof LOG_EVENTS;

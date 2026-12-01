@@ -20,6 +20,7 @@ import type {
   Parked,
   Programs,
   Publisher,
+  Raises,
   Recovery,
   Retention,
   Reviewer,
@@ -36,6 +37,7 @@ import * as observeFolder from './observe/index.js';
 import * as onboardFolder from './onboard/index.js';
 import * as programFolder from './program/index.js';
 import * as publishFolder from './publish/index.js';
+import * as raiseFolder from './raise/index.js';
 import * as recoveryFolder from './recovery/index.js';
 import * as reviewFolder from './review/index.js';
 import * as runFolder from './run/index.js';
@@ -200,6 +202,7 @@ export function vmChannel(config: Pick<ServiceConfig, 'vm' | 'ports'>): RunnerCh
  *   program/index.ts  createPrograms(deps); textSpecSource(store, textIdOf)             (v0.3, V3-14)
  *   observe/index.ts  observeModule: Module; createExporter(ctx): Exporter (V4-6);
  *                     createDigests(ctx): Digests (V4-7); createRetention(ctx): Retention (V4-8)   (v0.4)
+ *   raise/index.ts    raiseModule: Module; createRaises(ctx: () => ServiceContext): Raises  (v0.5, V5-6)
  * The run parts also give `parked` and `isLive` (v0.3, V3-10): the crash sweep never touches a
  * run or step this process holds live.
  * `createRunParts` and `createSessionParts` get a getter (their parts read the context when they
@@ -225,6 +228,8 @@ export const MODULE_EXPORTS = {
     digests: 'createDigests',
     retention: 'createRetention',
   },
+  // v0.5: the `raise` module (the `close` action) and the `Raises` part; its ticks are V5-11's.
+  raise: { path: './raise/index.js', module: 'raiseModule', factory: 'createRaises' },
 } as const;
 
 export type ModuleImporter = (path: string) => Promise<Record<string, unknown>>;
@@ -245,6 +250,7 @@ const MODULE_FOLDERS: Readonly<Record<string, Record<string, unknown>>> = {
   [MODULE_EXPORTS.onboard.path]: onboardFolder,
   [MODULE_EXPORTS.program.path]: programFolder,
   [MODULE_EXPORTS.observe.path]: observeFolder,
+  [MODULE_EXPORTS.raise.path]: raiseFolder,
 };
 
 /** A module folder by its `MODULE_EXPORTS` path. Tests inject another importer to check the start-up checks. */
@@ -303,18 +309,20 @@ export function defaultServiceParts(importer: ModuleImporter = importServiceModu
       }
     };
     const E = MODULE_EXPORTS;
-    const [intake, run, publish, review, gates, session, recovery, onboard, program, observe] = await Promise.all([
-      load(E.intake.path),
-      load(E.run.path),
-      load(E.publish.path),
-      load(E.review.path),
-      load(E.gates.path),
-      load(E.session.path),
-      load(E.recovery.path),
-      load(E.onboard.path),
-      load(E.program.path),
-      load(E.observe.path),
-    ]);
+    const [intake, run, publish, review, gates, session, recovery, onboard, program, observe, raise] =
+      await Promise.all([
+        load(E.intake.path),
+        load(E.run.path),
+        load(E.publish.path),
+        load(E.review.path),
+        load(E.gates.path),
+        load(E.session.path),
+        load(E.recovery.path),
+        load(E.onboard.path),
+        load(E.program.path),
+        load(E.observe.path),
+        load(E.raise.path),
+      ]);
 
     const runParts = factoryOf(run, E.run.factory, E.run.path)(ctx) as Record<string, unknown>;
     const sessionParts = factoryOf(session, E.session.factory, E.session.path)(ctx) as Record<string, unknown>;
@@ -326,6 +334,7 @@ export function defaultServiceParts(importer: ModuleImporter = importServiceModu
       moduleFrom(exported(review, E.review.module, E.review.path), E.review.module),
       moduleFrom(exported(onboard, E.onboard.module, E.onboard.path), E.onboard.module),
       moduleFrom(exported(observe, E.observe.module, E.observe.path), E.observe.module),
+      moduleFrom(exported(raise, E.raise.module, E.raise.path), E.raise.module),
     ];
     // v0.3: the crash sweep never touches what this process holds live (V3-13, V3-10).
     if (typeof runParts.isLive !== 'function') throw new ModuleWiringError('run parts do not implement isLive');
@@ -345,7 +354,11 @@ export function defaultServiceParts(importer: ModuleImporter = importServiceModu
         ['checkout', 'publishStep'],
         'publisher',
       ),
-      gates: hasMethods<Gates>(factoryOf(gates, E.gates.factory, E.gates.path)(ctx()), ['ciCheck', 'tier'], 'gates'),
+      gates: hasMethods<Gates>(
+        factoryOf(gates, E.gates.factory, E.gates.path)(ctx()),
+        ['ciCheck', 'tier', 'autoMergeReport'],
+        'gates',
+      ),
       sessionLane: hasMethods<SessionLane>(sessionParts.sessionLane, ['snapshot'], 'sessionLane'),
       handover: hasMethods<Handover>(sessionParts.handover, ['resolveStart'], 'handover'),
       reviewer: hasMethods<Reviewer>(
@@ -397,6 +410,12 @@ export function defaultServiceParts(importer: ModuleImporter = importServiceModu
         factoryOf(observe, E.observe.retention, E.observe.path)(ctx),
         ['sweep'],
         'retention',
+      ),
+      // v0.5: a getter too; the part reads the context when a raise, check or sweep runs.
+      raises: hasMethods<Raises>(
+        factoryOf(raise, E.raise.factory, E.raise.path)(ctx),
+        ['raise', 'checkEvidence', 'sweep'],
+        'raises',
       ),
     } satisfies ServiceParts;
   };

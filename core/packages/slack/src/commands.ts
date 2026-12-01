@@ -7,6 +7,8 @@ import {
   AppNameSchema,
   IsoWeekSchema,
   OnboardRepoUrlSchema,
+  PERSON_CLOSE_REASONS,
+  type PersonCloseReason,
   STEP_LIMITS,
   WorkItemKeySchema,
 } from '@asf/api';
@@ -41,6 +43,8 @@ export type Command =
   | { kind: 'config'; refresh: boolean }
   /** v0.4 §3.2: the weekly digest; `week` an ISO week (`2026-W50`), null for this week. */
   | { kind: 'digest'; week: string | null }
+  /** v0.5 §3.3: close an undecided agent-raised item (`close <key> <reason>`). */
+  | { kind: 'close'; key: string; reason: PersonCloseReason }
   /** Accept is never completed here: the door answers with the hand-over and calls nothing. */
   | { kind: 'accept'; key: string | null }
   | { kind: 'cli-only'; name: CliOnlyCommand }
@@ -212,6 +216,16 @@ export function parseCommand(input: string): Command {
       const week = args.length === 1 ? args[0]?.toUpperCase() : undefined;
       return week !== undefined && IsoWeekSchema.safeParse(week).success
         ? { kind: 'digest', week }
+        : { kind: 'help', problem: 'bad-arguments' };
+    }
+    case 'close': {
+      // `close <key> <reason>`, or `close <key> --reason <reason>` as on the CLI.
+      const words = args.length === 3 && args[1] === '--reason' ? [args[0], args[2]] : args;
+      const k = words.length === 2 ? key(words[0]) : null;
+      const reason = words[1];
+      if (!k) return { kind: 'help', problem: 'bad-key' };
+      return reason !== undefined && (PERSON_CLOSE_REASONS as readonly string[]).includes(reason)
+        ? { kind: 'close', key: k, reason: reason as PersonCloseReason }
         : { kind: 'help', problem: 'bad-arguments' };
     }
     case 'accept':

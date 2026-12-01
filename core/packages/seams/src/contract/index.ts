@@ -7,6 +7,7 @@ export {
   type ClaudeFixtures,
   type HarnessContractEnv,
   harnessContract,
+  harnessRaiseContract,
   loadClaudeFixtures,
 } from './harness.js';
 export { listLocalProcesses } from './processes.js';

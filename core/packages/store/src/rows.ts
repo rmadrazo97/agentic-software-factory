@@ -53,16 +53,19 @@ function strOrNull(v: unknown): string | null {
 
 // ---- records ----
 
+// v0.5 (migration 20261204000000000_gates, V5-0): origin and the raise columns.
 export const ITEM_COLUMNS =
-  'id, key, app, requester_id, requester_login, state, route, request_text_id, reason, parent_id, created_at, updated_at';
+  'id, key, app, requester_id, requester_login, state, route, request_text_id, reason, parent_id, created_at, updated_at, ' +
+  'origin, raised_by, raised_run_id, private, evidence, occurrences, close_reason, closed_at, regression_of';
 
 export function toWorkItem(r: Row): WorkItem {
   return {
     id: str(r.id),
     key: str(r.key),
     app: str(r.app),
-    requesterId: num(r.requester_id),
-    requesterLogin: str(r.requester_login),
+    // v0.5: null on an agent item until a person accepts it.
+    requesterId: numOrNull(r.requester_id),
+    requesterLogin: strOrNull(r.requester_login),
     state: r.state as WorkItem['state'],
     route: (r.route ?? null) as WorkItem['route'],
     // Null once the text row has expired (ON DELETE SET NULL).
@@ -72,6 +75,20 @@ export function toWorkItem(r: Row): WorkItem {
     parentId: strOrNull(r.parent_id),
     createdAt: date(r.created_at),
     updatedAt: date(r.updated_at),
+    origin: r.origin === 'agent' ? 'agent' : 'person',
+    raise:
+      r.origin === 'agent'
+        ? {
+            raisedBy: str(r.raised_by),
+            raisedRunId: str(r.raised_run_id),
+            private: r.private === true,
+            evidence: (r.evidence ?? null) as NonNullable<WorkItem['raise']>['evidence'],
+            occurrences: num(r.occurrences),
+            closeReason: (r.close_reason ?? null) as NonNullable<WorkItem['raise']>['closeReason'],
+            closedAt: r.closed_at === null || r.closed_at === undefined ? null : date(r.closed_at),
+            regressionOf: strOrNull(r.regression_of),
+          }
+        : null,
   };
 }
 
@@ -99,7 +116,7 @@ export const RUN_COLUMNS = `r.id, r.work_item_id, r.brief_id, r.app, r.lane, r.a
   r.harness_type, r.harness_version, r.model_tier, r.model_id, r.factory_commit, r.app_commit, r.branch,
   r.head_sha, r.pr_number, r.tier, r.fix_steps, r.turns, r.wall_ms, r.claimed_by, r.claimed_at,
   r.expires_at, r.attempts, r.question_text_id, r.answer_text_id, r.control_pr_number, r.specs_text_id,
-  r.onboard_report_text_id, r.created_at`;
+  r.onboard_report_text_id, r.created_at, r.would_auto_merge, r.auto_merge_blockers`;
 
 export function toRun(r: Row): Run {
   return {
@@ -141,6 +158,12 @@ export function toRun(r: Row): Run {
     specsTextId: strOrNull(r.specs_text_id),
     onboardReportTextId: strOrNull(r.onboard_report_text_id),
     createdAt: date(r.created_at),
+    // v0.5 (V5-0): the latest auto-merge report; null before the tier was chosen.
+    wouldAutoMerge:
+      r.would_auto_merge === null || r.would_auto_merge === undefined ? null : r.would_auto_merge === true,
+    autoMergeBlockers: Array.isArray(r.auto_merge_blockers)
+      ? (r.auto_merge_blockers as Run['autoMergeBlockers'])
+      : null,
   };
 }
 

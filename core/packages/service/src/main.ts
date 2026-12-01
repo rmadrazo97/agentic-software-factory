@@ -383,6 +383,10 @@ export async function startService(
       get retention() {
         return wired((p) => p.retention);
       },
+      // v0.5: agent requests (V5-6): the `raise` tool's sink, the evidence check, the daily expiry.
+      get raises() {
+        return wired((p) => p.raises);
+      },
       // The catalogue's handlers in-process (§5 `ActionInvoker`); `accept` only from `cli`.
       invoker: {
         call<N extends ActionName>(n: N, input: ActionInput<N>, caller: InvokeCaller): Promise<ActionOutput<N>> {

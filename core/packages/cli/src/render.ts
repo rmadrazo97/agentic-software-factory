@@ -222,6 +222,9 @@ export function renderSessionLane(l: SessionLaneCount): string {
 
 function needsYouRow(r: NeedsYouRow): string {
   switch (r.kind) {
+    // v0.5 (V5-0 thin line; V5-5 owns the wording): never a title or text, only codes and counts.
+    case 'raised':
+      return `  ${r.key.padEnd(9)} ${line(r.app)}  raised by ${line(r.raisedBy)}  [evidence checked, ${r.occurrences} occurrence${r.occurrences === 1 ? '' : 's'}]  factory status ${r.key}; factory close ${r.key} --reason <reason>`;
     case 'brief':
       return `  ${r.key.padEnd(9)} ${line(r.app)}  ${line(r.title)}  [${r.route}, ${r.acceptanceCount} criteria, ${r.questionCount} questions]  ${r.acceptable ? acceptCommand(r.key) : 'this service cannot accept its route'}`;
     case 'run-pr':

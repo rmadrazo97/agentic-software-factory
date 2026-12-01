@@ -43,6 +43,9 @@ vm/asf-runner.test.sh                           WP-3    full
 packages/harness-claude/**                      WP-4    full
 packages/forge-github/**                        WP-5    standard
 packages/telemetry-otlp/**                      V4-2    full
+# v0.5 (plan-v0.5 §8): the two packages built ahead, and the service's raise module.
+packages/code-health/**                         V5-7    full
+packages/raise/**                               V5-6    full
 github/rulesets/*.json                          WP-5    full
 github/app-url.txt                              WP-5    full
 packs/core/**                                   WP-6    standard
@@ -64,6 +67,7 @@ packages/service/src/run/**                     WP-12   full
 packages/service/src/publish/**                 WP-13   full
 packages/service/src/review/**                  WP-14   standard
 packages/service/src/gates/**                   WP-14   full
+packages/service/src/raise/**                   V5-6    full
 e2e/**                                          WP-15   standard
 scripts/poc-setup.sh                            WP-16   standard
 scripts/poc.sh                                  WP-16   standard

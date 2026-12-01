@@ -4,6 +4,9 @@
 // head by someone other than the author, a code-owner approval), and ruleset 2 at the probe.
 // v0.3 (plan-v0.3 §5): any number of repos (a second app repo, a pack repo), tags (the mirror
 // holds them), `tamperPack`, and user tokens that expire (`expireUser`, or an `expiresAt`).
+// v0.5 (plan-v0.5 §5): `BranchRules.requiredChecks` (default `[]`: the fake's ruleset names no
+// check; script it with `setBranchRules`), and the `mergeGuard` (on by default): `merge` throws
+// `MergeGuardTripped` on a head the owner has not approved, whatever the rules say (inv-43).
 import { randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { mkdir, mkdtemp, rm } from 'node:fs/promises';
@@ -54,12 +57,34 @@ export interface FakeStatusWrite {
   description: string;
 }
 
+/**
+ * v0.5 §5 (inv-43): `FakeForge.merge` was called on a head with no owner approval. Not a
+ * `ForgeError`, so no caller can read it as an ordinary "not mergeable" and carry on: a test that
+ * meets it has found a merge without the owner, the one thing report-only must never do.
+ */
+export class MergeGuardTripped extends Error {
+  override readonly name = 'MergeGuardTripped';
+  constructor(
+    readonly repo: Repo,
+    readonly prNumber: number,
+  ) {
+    super('merge guard: no owner approval on the head');
+  }
+}
+
 export interface FakeForgeOptions {
   owner?: { login: string; id: number };
   /** The App's bot user ID: the author of every PR and branch the service pushes. */
   appId?: number;
   /** v0.3: the clock user-token expiry is checked against (default: the system clock). */
   now?: () => Date;
+  /**
+   * v0.5 §5: refuse (`MergeGuardTripped`) every `merge` of a head whose latest review by the owner
+   * is not `approved` on that head, whatever the branch rules (under `OPEN_RULES` the ruleset check
+   * passes anything). Default true; e2e keeps it on everywhere. Turn it off only to test the
+   * ruleset check itself.
+   */
+  mergeGuard?: boolean;
 }
 
 export const FAKE_DEFAULT_RULES: BranchRules = {
@@ -67,8 +92,15 @@ export const FAKE_DEFAULT_RULES: BranchRules = {
   approvals: 1,
   codeOwnerReview: true,
   appCanBypass: false,
+  requiredChecks: [],
 };
-const OPEN_RULES: BranchRules = { requiresPR: false, approvals: 0, codeOwnerReview: false, appCanBypass: false };
+const OPEN_RULES: BranchRules = {
+  requiresPR: false,
+  approvals: 0,
+  codeOwnerReview: false,
+  appCanBypass: false,
+  requiredChecks: [],
+};
 
 export class FakeForge implements Forge {
   readonly owner: { login: string; id: number };
@@ -85,11 +117,20 @@ export class FakeForge implements Forge {
   verifyCalls = 0;
   /** Every `setStatus` call, in order (statuses written by the service under test). */
   readonly statusWrites: FakeStatusWrite[] = [];
+  /** v0.5: whether `merge` checks the owner's approval on the head (`FakeForgeOptions.mergeGuard`). */
+  mergeGuard: boolean;
+  /** v0.5: every merge the guard refused (a test asserts this stays empty). */
+  readonly mergeGuardTrips: { repo: Repo; prNumber: number }[] = [];
+  /** v0.5: every merge that went through, in order (inv-43: one call site, owner-approved heads only). */
+  readonly merges: { repo: Repo; prNumber: number; headSha: string }[] = [];
+  /** v0.5: the merges the owner made by hand (`mergeByOwner`), also in `merges`. */
+  readonly ownerMerges: { repo: Repo; prNumber: number; headSha: string }[] = [];
 
   constructor(opts: FakeForgeOptions = {}) {
     this.owner = opts.owner ?? { login: 'owner', id: 1001 };
     this.appId = opts.appId ?? 900001;
     this.now = opts.now ?? (() => new Date());
+    this.mergeGuard = opts.mergeGuard ?? true;
   }
 
   // ---- scripting (tests and e2e) ----
@@ -494,12 +535,37 @@ export class FakeForge implements Forge {
   }
 
   async merge(r: Repo, n: number, expectHeadSha: string, title: string): Promise<{ sha: string }> {
+    return this.mergeIn(r, n, expectHeadSha, title, this.mergeGuard);
+  }
+
+  /**
+   * v0.5 (scripting): a merge the owner makes by hand, on the forge (a person's own merge, not a
+   * call of the service). The merge guard watches the service's `merge` calls only, so this skips
+   * it; the ruleset check still applies. Recorded in `merges` and in `ownerMerges`.
+   */
+  async mergeByOwner(r: Repo, n: number, expectHeadSha: string, title: string): Promise<{ sha: string }> {
+    const out = await this.mergeIn(r, n, expectHeadSha, title, false);
+    this.ownerMerges.push({ repo: r, prNumber: n, headSha: expectHeadSha });
+    return out;
+  }
+
+  private async mergeIn(
+    r: Repo,
+    n: number,
+    expectHeadSha: string,
+    title: string,
+    guard: boolean,
+  ): Promise<{ sha: string }> {
     const s = this.state(r);
     const p = this.pr(r, n);
     if (p.state !== 'open') throw new ForgeError('not-mergeable', 'pull request is not open');
     const pr = await this.getPR(r, n);
     if (pr.headSha !== expectHeadSha) throw new ForgeError('head-mismatch', 'head moved');
     if (pr.mergeable !== true) throw new ForgeError('not-mergeable', 'not mergeable');
+    if (guard && !this.ownerApprovedHead(s, n, pr.headSha)) {
+      this.mergeGuardTrips.push({ repo: r, prNumber: n });
+      throw new MergeGuardTripped(r, n);
+    }
     const rules = s.rules.get(s.defaultBranch) ?? OPEN_RULES;
     if (rules.requiresPR) {
       const latest = new Map<number, Review>();
@@ -521,7 +587,17 @@ export class FakeForge implements Forge {
     await git(['update-ref', `refs/heads/${s.defaultBranch}`, sha, main as string], { gitDir: s.origin });
     p.frozen = { ...pr, state: 'merged' };
     p.state = 'merged';
+    this.merges.push({ repo: r, prNumber: n, headSha: pr.headSha });
     return { sha };
+  }
+
+  /** The owner's latest non-comment review of `n` is `approved`, on `headSha`. */
+  private ownerApprovedHead(s: RepoState, n: number, headSha: string): boolean {
+    let latest: Review | undefined;
+    for (const rv of s.reviews.get(n) ?? []) {
+      if (rv.authorId === s.installation.ownerId && rv.state !== 'commented') latest = rv;
+    }
+    return latest?.state === 'approved' && latest.commitSha === headSha;
   }
 
   async comment(r: Repo, n: number, body: string): Promise<void> {
