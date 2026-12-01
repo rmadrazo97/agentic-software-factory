@@ -193,7 +193,13 @@ describe.skipIf(!baseUrl)('full line migration', () => {
       expect(names).toHaveLength(V02_MIGRATIONS + 1);
       expect(names[names.length - 1]).toBe(MIGRATION);
       expect(await columns(c, 'runs')).toEqual(
-        expect.arrayContaining(['attempts', 'question_text_id', 'answer_text_id', 'control_pr_number', 'specs_text_id']),
+        expect.arrayContaining([
+          'attempts',
+          'question_text_id',
+          'answer_text_id',
+          'control_pr_number',
+          'specs_text_id',
+        ]),
       );
       expect(await columns(c, 'work_items')).toContain('parent_id');
       const r = await c.query(

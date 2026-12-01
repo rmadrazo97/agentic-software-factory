@@ -10,9 +10,9 @@ import {
   AcceptHandoverInputSchema,
   AcceptHandoverSchema,
   type ActionName,
-  CLI_ONLY_ACTIONS,
   ApiError,
   type BriefView,
+  type CLI_ONLY_ACTIONS,
   generateRunToken,
   hashRunToken,
   MCP_ACTION_NAMES,
@@ -629,9 +629,9 @@ describe('/session: the launcher’s session gets read-only tools only', () => {
 
   it('a /session call carries the verified owner ID (the takeover marker’s reader); /mcp never does', async () => {
     await withDoor(async (d) => {
-      expect((await readStepInput({ url: d.url.replace(/\/mcp$/, '/session'), token: ownerToken, key: 'ASF-1' })).ok).toBe(
-        true,
-      );
+      expect(
+        (await readStepInput({ url: d.url.replace(/\/mcp$/, '/session'), token: ownerToken, key: 'ASF-1' })).ok,
+      ).toBe(true);
       expect((await readStepInput({ url: d.url, token: ownerToken, key: 'ASF-1' })).ok).toBe(true);
       expect(invoker.calls.map((c) => c.sessionUserId)).toEqual([OWNER.id, undefined]);
     });
@@ -656,7 +656,8 @@ describe('door.auth (request V3-5): the door reports each bearer check, never th
           'bad-token',
         );
         await expectOnly(
-          () => callDoorTool({ url: d.url, token: `asfs.ASF-1.1893456000.${'A'.repeat(43)}`, name: 'status', args: {} }),
+          () =>
+            callDoorTool({ url: d.url, token: `asfs.ASF-1.1893456000.${'A'.repeat(43)}`, name: 'status', args: {} }),
           'session-token-retired',
         );
         await expectOnly(

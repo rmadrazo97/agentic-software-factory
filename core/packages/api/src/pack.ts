@@ -3,7 +3,7 @@
 // locked commit, hashes its tree, and `loadPack` (spec, V3-2) builds this value from its files
 // only: it never imports, builds or executes anything from the fetched tree. All text is fixed:
 // none of it ever holds request, brief or repo text.
-import type { PolicySpec } from './config.js';
+import type { PolicySpec } from './policy.js';
 import type { StepKind } from './steps.js';
 
 export interface PackAgent {

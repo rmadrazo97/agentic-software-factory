@@ -3,6 +3,7 @@ import {
   ACCEPT_HANDOVER_TOOL,
   ACTION_NAMES,
   ACTIONS,
+  CLI_ONLY_ACTIONS,
   doorHolds,
   HTTP_ACTION_NAMES,
   MCP_ACTION_NAMES,
@@ -15,7 +16,7 @@ import { LOG_EVENTS, parseLogEntry } from './events.js';
 import { STEP_KINDS, STEP_OUTPUT_SCHEMAS, stepOutputJsonSchema } from './steps.js';
 
 describe('catalogue', () => {
-  it('holds exactly the v0.3 actions (v0.1 and answer, onboard)', () => {
+  it('holds exactly the v0.3 actions (v0.1 and answer, onboard, takeover)', () => {
     expect([...ACTION_NAMES].sort()).toEqual(
       [
         'accept',
@@ -30,6 +31,7 @@ describe('catalogue', () => {
         'resume',
         'retry',
         'status',
+        'takeover',
       ].sort(),
     );
   });
@@ -40,8 +42,16 @@ describe('catalogue', () => {
     expect(doorHolds('mcp', 'accept')).toBe(false);
     expect(MCP_ACTION_NAMES).not.toContain('accept');
   });
-  it('invariant 28: every action but accept is on all three doors, with an MCP tool and an HTTP path', () => {
-    for (const n of ACTION_NAMES.filter((x) => x !== 'accept')) {
+  it('takeover (v0.2 review M1 under OAuth) is CLI only, mutating, with no MCP tool', () => {
+    expect(ACTIONS.takeover.doors).toEqual(['cli']);
+    expect(ACTIONS.takeover.mcpTool).toBeNull();
+    expect(ACTIONS.takeover.mutates).toBe(true);
+    expect(ACTIONS.takeover.path).toBe('/v1/takeover');
+    expect(MCP_ACTION_NAMES).not.toContain('takeover');
+    expect(MCP_SESSION_ACTION_NAMES).not.toContain('takeover');
+  });
+  it('invariant 28: every action but the CLI-only ones is on all three doors, with an MCP tool and an HTTP path', () => {
+    for (const n of ACTION_NAMES.filter((x) => !(CLI_ONLY_ACTIONS as readonly string[]).includes(x))) {
       expect([...ACTIONS[n].doors].sort(), n).toEqual(['cli', 'mcp', 'slack']);
       expect(ACTIONS[n].mcpTool, n).not.toBeNull();
       expect(HTTP_ACTION_NAMES, n).toContain(n);

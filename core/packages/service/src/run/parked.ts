@@ -10,11 +10,11 @@
 import {
   ANSWER_WAIT_EXPIRY_DAYS,
   maskLine,
+  ParkedAnswersSchema,
+  ParkedQuestionsSchema,
   type Run,
   type SpecInput,
-  SpecInputSchema,
   type SpecQuestion,
-  SpecQuestionSchema,
   STEP_LIMITS,
   StoreConflictError,
 } from '@asf/api';
@@ -71,9 +71,9 @@ export async function wasParked(ctx: Pick<ServiceContext, 'store'>, run: Run): P
   return (await ctx.store.listLog({ runId: run.id, limit: 1000 })).some((e) => e.event === 'run.parked');
 }
 
-const QuestionsSchema = z.array(SpecQuestionSchema).min(1).max(STEP_LIMITS.questionsMax);
-const QuestionsTextSchema = z.union([QuestionsSchema, z.object({ questions: QuestionsSchema }).strict()]);
-const AnswersTextSchema = SpecInputSchema.shape.answers.unwrap();
+// The shared formats (api `ParkedQuestionsSchema`, `ParkedAnswersSchema`; request V3-9).
+const QuestionsTextSchema = z.union([ParkedQuestionsSchema, z.object({ questions: ParkedQuestionsSchema }).strict()]);
+const AnswersTextSchema = ParkedAnswersSchema;
 
 function parseJson(text: string | null): unknown {
   if (text === null) return undefined;

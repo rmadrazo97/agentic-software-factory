@@ -352,7 +352,10 @@ export class GitHubEmulator {
   addComment(repo: Repo, n: number, c: { authorId: number; body: string }): void {
     const e = this.repoOf(repo);
     if (!e.prs.has(n)) throw new Error('no such PR');
-    e.comments.set(n, [...(e.comments.get(n) ?? []), { id: this.nextId++, authorId: c.authorId, appId: null, body: c.body }]);
+    e.comments.set(n, [
+      ...(e.comments.get(n) ?? []),
+      { id: this.nextId++, authorId: c.authorId, appId: null, body: c.body },
+    ]);
   }
 
   prText(repo: Repo, n: number): { title: string; body: string } {
@@ -603,7 +606,11 @@ export class GitHubEmulator {
     return {
       id: c.id,
       body: c.body,
-      user: { id: c.authorId, login: bot ? 'asf-factory[bot]' : (this.usersById.get(c.authorId)?.login ?? 'someone'), type: bot ? 'Bot' : 'User' },
+      user: {
+        id: c.authorId,
+        login: bot ? 'asf-factory[bot]' : (this.usersById.get(c.authorId)?.login ?? 'someone'),
+        type: bot ? 'Bot' : 'User',
+      },
       performed_via_github_app: bot ? { id: c.appId, slug: 'asf-factory' } : null,
     };
   }
@@ -784,7 +791,10 @@ export class GitHubEmulator {
     if (m && method === 'GET') {
       const n = Number(m[1]);
       if (!e.prs.has(n)) return [404, { message: 'Not Found' }];
-      return this.page(ctx, (e.comments.get(n) ?? []).map((c) => this.commentJson(c)));
+      return this.page(
+        ctx,
+        (e.comments.get(n) ?? []).map((c) => this.commentJson(c)),
+      );
     }
     m = /^\/compare\/([0-9a-f]{40})\.\.\.([0-9a-f]{40})$/.exec(rest);
     if (m && method === 'GET') {

@@ -24,7 +24,12 @@ export interface StartOptions {
 }
 
 /** The subset of the API client the launcher calls (all read-only). */
-export type LauncherApi = Pick<ApiClient, 'status' | 'needsYou' | 'config'>;
+/**
+ * What the launcher calls. `takeover` (CLI door only) records a passed takeover check so the
+ * session's read-only `/session` brief read may serve the ended item's brief (v0.2 review M1
+ * kept under OAuth); it starts, resumes and writes no run.
+ */
+export type LauncherApi = Pick<ApiClient, 'status' | 'needsYou' | 'config' | 'takeover'>;
 
 export interface StartDeps {
   api: LauncherApi;

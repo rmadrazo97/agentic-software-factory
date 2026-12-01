@@ -390,7 +390,8 @@ describe('one catalogue (inv-28)', () => {
       expect((ACTIONS[n].doors as readonly string[]).includes('cli'), n).toBe(true);
       expect(commands, n).toContain(CLI_COMMAND_OF[n]);
     }
-    const local = ['validate', 'install', 'start', 'up', 'logout'];
+    // `start` is also `takeover`'s command (the launcher records the takeover marker).
+    const local = ['validate', 'install', 'up', 'logout'];
     expect(commands.filter((c) => !Object.values(CLI_COMMAND_OF).includes(c)).sort()).toEqual(local.sort());
   });
 });

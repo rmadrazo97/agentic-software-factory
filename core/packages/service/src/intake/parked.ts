@@ -7,17 +7,17 @@
 import {
   type AnswerItem,
   type Mask,
-  type SpecInput,
+  type ParkedAnswers as ParkedAnswersText,
+  ParkedQuestionsSchema,
   type SpecQuestion,
-  SpecQuestionSchema,
   STEP_LIMITS,
 } from '@asf/api';
 import { z } from 'zod';
 
-const QuestionsSchema = z.array(SpecQuestionSchema).min(1).max(STEP_LIMITS.questionsMax);
-const ParkedTextSchema = z.union([QuestionsSchema, z.object({ questions: QuestionsSchema }).strict()]);
+// The shared formats (api `ParkedQuestionsSchema`, `ParkedAnswersSchema`; request V3-9).
+const ParkedTextSchema = z.union([ParkedQuestionsSchema, z.object({ questions: ParkedQuestionsSchema }).strict()]);
 
-export type ParkedAnswers = NonNullable<SpecInput['answers']>;
+export type ParkedAnswers = ParkedAnswersText;
 
 /** The parked questions of a `question` text row, or null when it is absent or not that shape. */
 export function parseParkedQuestions(text: string | null): SpecQuestion[] | null {

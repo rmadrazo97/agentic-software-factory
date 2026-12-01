@@ -1,0 +1,38 @@
+// One Policy document's guardrail fields (spec "Policy"; v0.3 §3.5), shared by `config.ts`
+// (`SpecApi.combine`, `EffectiveConfig`) and `pack.ts` (`CorePack.policies`). Types only.
+import type { Tier } from './states.js';
+
+export type EgressLevel = 'none' | 'package-mirrors' | 'open';
+export type IsolationLevel = 'vm' | 'gvisor' | 'container';
+export type HistoryLevel = 'none' | 'aggregates' | 'full';
+
+/**
+ * One Policy document's guardrail fields as parsed (spec "Policy"), every field optional: a field
+ * left unset adds no constraint. The input and output of `SpecApi.combine`. Lists are
+ * intersected or unioned, numbers take the min, ordered levels the least permissive, per the
+ * spec's table; no field uses max.
+ */
+export interface PolicySpec {
+  levels?: { ship?: string[]; build?: string[]; propose?: string[] };
+  apps?: Record<string, { triggers?: string[]; readers?: string[]; credentials?: string[] }>;
+  areas?: { apps?: string[]; paths: string[]; ship?: string[]; build?: string[]; maxTier?: Tier }[];
+  mergeTiers?: {
+    autoMerge?: { apps?: string[]; paths?: string[]; maxLines?: number; require?: string[] };
+    approveMerge?: { paths?: string[]; maxLines?: number; require?: string[] };
+  };
+  ceilings?: {
+    tools?: string[];
+    models?: string[];
+    egress?: EgressLevel;
+    allowHosts?: string[];
+    maxTurns?: number;
+    maxBudgetUsd?: number;
+    timeoutMinutes?: number;
+    maxOpenPRs?: number;
+    maxRaisedPerDay?: number;
+    maxOpenRaised?: number;
+    isolation?: IsolationLevel;
+  };
+  dataBoundaries?: { deny?: string[]; history?: HistoryLevel };
+  packs?: { allow?: string[] };
+}

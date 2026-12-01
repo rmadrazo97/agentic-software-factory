@@ -276,9 +276,12 @@ async function onboardTarget(
     });
   }
   if (Object.hasOwn(config.apps, item.app)) {
-    // `brief.refused` has no `app-exists` check (V3-0 request): the operator log only.
-    ctx.log.warn('intake.accept.refused', { check: 'app-exists', rule: 'app-exists' });
-    throw new ApiError(V03_ACTION_ERRORS['app-exists'], 'an app of that name is already configured', 'app-exists');
+    throw await refuse(ctx, caller, item.id, {
+      check: 'app-exists',
+      code: V03_ACTION_ERRORS['app-exists'],
+      rule: 'app-exists',
+      message: 'an app of that name is already configured',
+    });
   }
   const url = item.requestTextId ? await ctx.store.getText(item.requestTextId) : null;
   const repo = url === null ? null : repoOfOnboardUrl(url.trim());

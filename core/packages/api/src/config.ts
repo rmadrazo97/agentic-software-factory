@@ -5,6 +5,7 @@ import { z } from 'zod';
 import type { Repo } from './ids.js';
 import { AppNameSchema, RepoSchema, ShaSchema } from './ids.js';
 import type { FactoryLock, LockedPack, PackTreeEntry } from './pack.js';
+import type { PolicySpec } from './policy.js';
 import type { Tier } from './states.js';
 import { TIERS } from './states.js';
 import type { OnboardLevel, OnboardReport } from './steps.js';
@@ -77,40 +78,8 @@ export interface EffectiveConfig {
 
 // ---- v0.3 §3.5: policy combine (spec "Reuse and merging") ----
 
-export type EgressLevel = 'none' | 'package-mirrors' | 'open';
-export type IsolationLevel = 'vm' | 'gvisor' | 'container';
-export type HistoryLevel = 'none' | 'aggregates' | 'full';
-
-/**
- * One Policy document's guardrail fields as parsed (spec "Policy"), every field optional: a field
- * left unset adds no constraint. The input and output of `SpecApi.combine`. Lists are
- * intersected or unioned, numbers take the min, ordered levels the least permissive, per the
- * spec's table; no field uses max.
- */
-export interface PolicySpec {
-  levels?: { ship?: string[]; build?: string[]; propose?: string[] };
-  apps?: Record<string, { triggers?: string[]; readers?: string[]; credentials?: string[] }>;
-  areas?: { apps?: string[]; paths: string[]; ship?: string[]; build?: string[]; maxTier?: Tier }[];
-  mergeTiers?: {
-    autoMerge?: { apps?: string[]; paths?: string[]; maxLines?: number; require?: string[] };
-    approveMerge?: { paths?: string[]; maxLines?: number; require?: string[] };
-  };
-  ceilings?: {
-    tools?: string[];
-    models?: string[];
-    egress?: EgressLevel;
-    allowHosts?: string[];
-    maxTurns?: number;
-    maxBudgetUsd?: number;
-    timeoutMinutes?: number;
-    maxOpenPRs?: number;
-    maxRaisedPerDay?: number;
-    maxOpenRaised?: number;
-    isolation?: IsolationLevel;
-  };
-  dataBoundaries?: { deny?: string[]; history?: HistoryLevel };
-  packs?: { allow?: string[] };
-}
+// `PolicySpec` and its levels live in `policy.ts` (so `pack.ts` can name them without a cycle).
+export type { EgressLevel, HistoryLevel, IsolationLevel, PolicySpec } from './policy.js';
 
 /** `SpecApi.renderOnboarding` input (v0.3 §3.4 step 4): validated fields only, never agent prose. */
 export interface OnboardingRender {

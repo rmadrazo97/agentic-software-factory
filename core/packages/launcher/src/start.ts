@@ -1,7 +1,8 @@
 // `factory start <key> --agent claude` (plan §10, attended slice; attended lane; model access).
-// A local launcher, not a service action: it reads the API, never writes it, and never stops,
-// resumes or writes to a run (attended-lane invariant 1). v0.3 §3.6: the session's MCP config
-// names the door's read-only `/session` endpoint and holds no token; the person signs in once.
+// A local launcher, not a service action: it reads the API and never stops, resumes or writes
+// to a run (attended-lane invariant 1); its one write is the takeover marker after a passed
+// takeover check (`takeover`, a run-log row). v0.3 §3.6: the session's MCP config names the
+// door's read-only `/session` endpoint and holds no token; the person signs in once.
 import {
   ACTIVE_RUN_STATES,
   type ActionOutput,
@@ -75,6 +76,16 @@ export function signInLines(oauth: OAuthView, key: string): string[] {
     `The factory MCP server holds no token: sign in${at} once, in the session's /mcp menu (server ${MCP_SERVER_NAME}).`,
     `Its tools here are read-only. The agent reads the brief with ${GET_STEP_INPUT_TOOL} and key ${key}.`,
   ];
+}
+
+/** Records the passed takeover check; the marker's expiry (ISO), or null when the service refused it. */
+async function recordTakeover(deps: StartDeps, key: string, runId: string): Promise<string | null> {
+  try {
+    const m = await deps.api.takeover({ key, runId });
+    return m.runId === runId ? m.expiresAt : null;
+  } catch {
+    return null;
+  }
 }
 
 function isAgent(a: string): a is LauncherAgent {
@@ -228,10 +239,14 @@ async function run(opts: StartOptions, deps: StartDeps): Promise<StartOutcome> {
     out('  their hooks, status line and helpers would run files this run wrote. Read the diff before you load them.');
   }
   if (item.item.state === 'failed' || item.item.state === 'cancelled') {
-    // v0.2's takeover token (review M1) named the run taken over; v0.3 retires it, so the launcher
-    // can no longer vouch for a takeover and the door decides alone what an ended item serves.
+    // v0.2 review M1, kept under OAuth: the takeover check passed, so the service records a short
+    // marker for this item and run; the session's `/session` brief read honours it while the run
+    // is still the item's latest and ended. No takeover, or a refused marker: no brief is served.
+    const marked = takeover && run ? await recordTakeover(deps, key, run.id) : null;
     out(
-      `${key} is ${item.item.state}: the factory may serve no brief for it in this session; show the agent its criteria yourself if so.`,
+      marked
+        ? `${key} is ${item.item.state}: the factory serves its accepted brief to this session until ${marked} (the run you took over stays ended).`
+        : `${key} is ${item.item.state}: the factory may serve no brief for it in this session; show the agent its criteria yourself if so.`,
     );
   }
 

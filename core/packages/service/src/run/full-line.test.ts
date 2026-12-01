@@ -8,11 +8,14 @@ import {
   ApiError,
   briefSha256,
   type DraftBrief,
+  ownerActor,
   ProgramSpecsSchema,
   type Run,
   type RunLogEntry,
   type SpecInput,
   type Store,
+  TAKEOVER_CLOSED_RULE,
+  TAKEOVER_MARKER_TTL_MS,
 } from '@asf/api';
 import { readTar, STEP_DIRS, type TarEntry } from '@asf/seams';
 import {
@@ -23,10 +26,11 @@ import {
   writeSpecBehaviour,
 } from '@asf/seams/fakes';
 import { afterEach, describe, expect, it } from 'vitest';
-import type { RunStepRequest } from '../context.js';
+import type { Caller, RunStepRequest } from '../context.js';
 import { specPathsValid } from './index.js';
 import { lineCount } from './scope.js';
 import {
+  BRIEF,
   caller,
   DAY,
   hasDatabase,
@@ -602,6 +606,93 @@ describe.skipIf(!hasDatabase)('getStepInput over HTTP (factory brief)', () => {
     expect(out).toMatchObject({ kind: 'session', key: item.key, brief: { title: SPEC_BRIEF.title } });
     await expect(w.http.call('getStepInput', {})).rejects.toMatchObject({ code: 'invalid-input' });
     await expect(w.http.call('getStepInput', { key: 'ASF-999' })).rejects.toBeInstanceOf(ApiError);
+  });
+});
+
+describe.skipIf(!hasDatabase)('the takeover marker (v0.2 review M1 under OAuth)', () => {
+  const session = (uid: number = OWNER.id): Caller => ({
+    ...caller(),
+    door: 'mcp',
+    actor: ownerActor(OWNER.id, 'mcp'),
+    sessionUserId: uid,
+  });
+
+  async function failedItem(world: World) {
+    const { item, run } = await queuedRun(world, BRIEF);
+    await world.store.moveRun(run.id, {
+      from: 'queued',
+      to: 'failed',
+      reason: 'harness',
+      actor: 'service',
+      item: { from: 'queued', to: 'failed' },
+    });
+    return { item, run };
+  }
+
+  it('an ended item’s brief reaches /session only after factory start records a passed takeover', async () => {
+    const world = await makeWorld('takeover_marker');
+    w = world;
+    const { item, run } = await failedItem(world);
+    const read = (c: Caller) => world.http.call('getStepInput', { key: item.key }, c);
+    // Ended item: nothing for anyone (review m6), /session included, before the marker.
+    await expect(read(session())).rejects.toMatchObject({ code: 'not-found' });
+
+    const m = await world.http.call('takeover', { key: item.key, runId: run.id });
+    expect(m).toMatchObject({ key: item.key, runId: run.id });
+    expect(new Date(m.expiresAt).getTime()).toBeGreaterThan(world.clock.now().getTime());
+    expect(await read(session())).toMatchObject({ kind: 'session', key: item.key, brief: { title: BRIEF.title } });
+    // Only /session, only the owner who recorded it: /mcp, the HTTP API, another ID serve nothing.
+    const { sessionUserId: _drop, ...onMcp } = session();
+    await expect(read(onMcp)).rejects.toMatchObject({ code: 'not-found' });
+    await expect(read(caller())).rejects.toMatchObject({ code: 'not-found' });
+    await expect(read(session(OWNER.id + 1))).rejects.toMatchObject({ code: 'not-found' });
+    // Nothing moved.
+    expect(await world.store.getRun(run.id)).toMatchObject({ state: 'failed' });
+
+    // Expired: nothing again.
+    world.clock.advance(TAKEOVER_MARKER_TTL_MS);
+    await expect(read(session())).rejects.toMatchObject({ code: 'not-found' });
+  });
+
+  it('a retry revokes it; another door or an unknown item is refused', async () => {
+    const world = await makeWorld('takeover_refused');
+    w = world;
+    const { item, run } = await failedItem(world);
+    await world.http.call('takeover', { key: item.key, runId: run.id });
+    await world.store.createRetryRun({
+      workItemId: item.id,
+      run: {
+        workItemId: item.id,
+        app: run.app,
+        lane: run.lane,
+        agent: run.agent,
+        route: run.route,
+        spendNote: run.spendNote,
+        isolationDelivered: run.isolationDelivered,
+        egressDelivered: run.egressDelivered,
+        harnessType: run.harnessType,
+        harnessVersion: run.harnessVersion,
+        modelTier: run.modelTier,
+        modelId: run.modelId,
+        factoryCommit: run.factoryCommit,
+        appCommit: run.appCommit,
+        branch: `factory/${item.key}-retry`,
+      },
+      actor: OWNER_ACTOR,
+      startFrom: 'base',
+    });
+    // The item is live again: a plain session read serves it; the old marker plays no part.
+    expect(await world.http.call('getStepInput', { key: item.key }, session())).toMatchObject({ key: item.key });
+    await expect(world.http.call('takeover', { key: item.key, runId: run.id })).rejects.toMatchObject({
+      code: 'conflict',
+      rule: TAKEOVER_CLOSED_RULE,
+    });
+    await expect(world.http.call('takeover', { key: item.key, runId: run.id }, caller('slack'))).rejects.toMatchObject({
+      code: 'forbidden',
+    });
+    await expect(world.http.call('takeover', { key: 'ASF-999', runId: run.id })).rejects.toMatchObject({
+      code: 'not-found',
+    });
   });
 });
 

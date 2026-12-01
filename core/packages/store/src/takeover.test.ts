@@ -97,13 +97,21 @@ describe.skipIf(!baseUrl)('takeover marker', () => {
     const live = await queuedRun(s);
     const before = (await s.listLog({ workItemId: live.item.id })).length;
     expect(
-      (await conflict(s.recordTakeover({ workItemId: live.item.id, runId: live.run.id, ownerId: OWNER, now, expiresAt: soon })))
-        .code,
+      (
+        await conflict(
+          s.recordTakeover({ workItemId: live.item.id, runId: live.run.id, ownerId: OWNER, now, expiresAt: soon }),
+        )
+      ).code,
     ).toBe('state');
     expect(await s.listLog({ workItemId: live.item.id })).toHaveLength(before);
 
     const { item, run } = await failedRun();
-    const retry = await s.createRetryRun({ workItemId: item.id, run: newRun(item, 2), actor: ACTOR, startFrom: 'base' });
+    const retry = await s.createRetryRun({
+      workItemId: item.id,
+      run: newRun(item, 2),
+      actor: ACTOR,
+      startFrom: 'base',
+    });
     expect(retry.state).toBe('queued');
     // A retry (a newer run) closes the takeover of the old one.
     expect(

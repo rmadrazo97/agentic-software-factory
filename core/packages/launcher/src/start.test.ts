@@ -200,6 +200,11 @@ function stubApi(
       calls.push('config');
       return configView;
     },
+    // A service that records no takeover marker (the safe default): the session serves no brief.
+    takeover: async () => {
+      calls.push('takeover');
+      throw new ApiError('unavailable', 'no marker');
+    },
   } as LauncherApi & { calls: string[] };
 }
 
@@ -622,6 +627,43 @@ describe('factory start: takeover check (inv-18)', () => {
     );
     // No factory/** ref and no private ref remain.
     expect(localRefs().filter((ref) => ref.includes(RUN_ID) || ref.startsWith('refs/asf/'))).toEqual([]);
+  });
+
+  it('review M1 under OAuth: a passed takeover check records the marker, and the session is told', async () => {
+    const head = pushRun({ 'src/a.ts': 'export const a = 2;\n' });
+    const api = failedRun(head);
+    const marks: ActionInput<'takeover'>[] = [];
+    const expiresAt = '2026-12-01T12:30:00.000Z';
+    const withMark = {
+      ...api,
+      takeover: async (i: ActionInput<'takeover'>) => {
+        marks.push(i);
+        return { key: i.key, runId: i.runId, expiresAt };
+      },
+    } as LauncherApi;
+    const r = await factoryStart({ key: KEY, agent: 'claude' }, deps(withMark));
+    expect(r).toMatchObject({ ok: true, from: 'takeover', commit: head });
+    expect(marks).toEqual([{ key: KEY, runId: RUN_UUID }]);
+    expect(out).toContain(
+      `${KEY} is failed: the factory serves its accepted brief to this session until ${expiresAt} (the run you took over stays ended).`,
+    );
+    expectTokenFreeConfig(record());
+  });
+
+  it('a refused takeover marker serves nothing, and says so', async () => {
+    const head = pushRun({ 'src/a.ts': 'export const a = 3;\n' });
+    const api = failedRun(head);
+    const refused = {
+      ...api,
+      takeover: async () => {
+        throw new ApiError('conflict', 'closed', 'takeover-closed');
+      },
+    } as LauncherApi;
+    const r = await factoryStart({ key: KEY, agent: 'claude' }, deps(refused));
+    expect(r).toMatchObject({ ok: true, from: 'takeover' });
+    expect(out).toContain(
+      `${KEY} is failed: the factory may serve no brief for it in this session; show the agent its criteria yourself if so.`,
+    );
   });
 
   it('a cancelled run is taken over too', async () => {
