@@ -1,7 +1,8 @@
 // `packs.allow` for a locked pack's git URL (plan-v0.3 §3.5, invariant 24). The resolve layer
 // (spec) checks the lock against the policy first; `PackSource` checks again before any fetch, so
 // a URL outside the allow list never reaches the forge.
-import { type Repo, RepoSchema } from '@asf/api';
+import { type EffectiveConfig, OFFICIAL_PACK_PREFIX, type Repo, RepoSchema } from '@asf/api';
+import { packUrlAllowed } from '@asf/spec';
 
 /** The only pack URL shape the PoC fetches: a GitHub repo over HTTPS, optionally `.git`. */
 const PACK_URL = /^https:\/\/github\.com\/([A-Za-z0-9-]+)\/([A-Za-z0-9._-]+)$/;
@@ -19,16 +20,17 @@ export function packRepo(url: string): Repo | null {
 }
 
 /**
- * Whether `url` passes `allow` (git URL prefixes). A prefix matches the URL itself or a path below
- * it, never a longer name: `https://github.com/me` allows `https://github.com/me/core`, not
- * `https://github.com/meteor/core`. A URL that is not a fetchable pack URL passes nothing.
+ * Whether `url` passes `allow`: spec's `packUrlAllowed`, the one matcher resolve, apply and the run
+ * start check share (review v0.3-security M2), so a line resolve accepts (a prefix, or a
+ * `https://github.com/<owner>/*` pattern) is never refused later. On top, the URL must be a
+ * fetchable pack URL (`packRepo`). A prefix matches on a path-segment boundary only:
+ * `https://github.com/me` allows `https://github.com/me/core`, not `https://github.com/meteor/core`.
  */
 export function packAllowed(url: string, allow: readonly string[]): boolean {
-  if (!packRepo(url)) return false;
-  return allow.some((p) => {
-    if (!p.startsWith('https://')) return false;
-    if (url === p) return true;
-    if (!url.startsWith(p)) return false;
-    return p.endsWith('/') || url[p.length] === '/';
-  });
+  return packRepo(url) !== null && packUrlAllowed(url, allow);
+}
+
+/** The `packs.allow` a config's pack is loaded under: its own, else the built-in default. */
+export function packsAllowOf(config: Pick<EffectiveConfig, 'policy'>): readonly string[] {
+  return config.policy.packsAllow ?? [OFFICIAL_PACK_PREFIX];
 }

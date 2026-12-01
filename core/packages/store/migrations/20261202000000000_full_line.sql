@@ -2,6 +2,7 @@
 -- v0.3 "full line" (docs/poc/plan-v0.3.md §6). Forward only. Five columns, four widened checks,
 -- and (V3-0) the run log's actor check widened for the MCP door. No table, index or grant.
 -- Wave B (v0.3 unreleased, so changed in place): a sixth column, runs.specs_text_id (V3-14).
+-- Fix round (still unreleased): runs.onboard_report_text_id and run_steps.seen_at.
 --
 -- The widened checks were column checks without a name in the initial migration, so PostgreSQL
 -- named them <table>_<column>_check. Each is dropped by that name, with no IF EXISTS (a database
@@ -26,6 +27,14 @@ ALTER TABLE runs ADD COLUMN control_pr_number int CHECK (control_pr_number > 0);
 -- Program (§3.2; request V3-14): the run's validated, masked specs, one text row. Children are made
 -- from it on the merge, days and restarts after the spec step; gone with the text, nothing spawns.
 ALTER TABLE runs ADD COLUMN specs_text_id uuid REFERENCES run_text (id) ON DELETE SET NULL;
+
+-- Fix round (lifecycle review M3): an onboarding run's masked report, one text row, so a run
+-- redone after a crash renders the same control-repo pull request.
+ALTER TABLE runs ADD COLUMN onboard_report_text_id uuid REFERENCES run_text (id) ON DELETE SET NULL;
+
+-- Fix round (lifecycle review M1): the executor's heartbeat for a running step. A step lost to a
+-- crash is charged its time up to its last beat, never the downtime after it.
+ALTER TABLE run_steps ADD COLUMN seen_at timestamptz;
 
 -- The two new step kinds (§5 steps.ts).
 ALTER TABLE run_steps DROP CONSTRAINT run_steps_kind_check;

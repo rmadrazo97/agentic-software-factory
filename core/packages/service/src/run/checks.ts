@@ -21,6 +21,7 @@ import {
   type WorkItem,
 } from '@asf/api';
 import { PackRefused, type ServiceContext } from '../context.js';
+import { packsAllowOf } from '../packs/allow.js';
 import { laneOpenPrLimit, utcDayStart } from './limits.js';
 
 export type StartCheckResult =
@@ -147,7 +148,9 @@ export async function runStartChecks(ctx: CheckCtx, run: Run, item: WorkItem): P
 
 /**
  * The applied config's locked core pack, loaded through `PackSource` (fetched at the locked
- * commit, tree-hashed, files only). The loaded pack must name the locked commit and hash.
+ * commit, tree-hashed, files only) under the config's own `packs.allow`, exactly as apply loaded
+ * it (M2: a pack a local line allows runs; one it does not is refused here and at apply). The
+ * loaded pack must name the locked commit and hash.
  */
 export async function lockedPack(
   ctx: Pick<ServiceContext, 'packSource'>,
@@ -157,7 +160,7 @@ export async function lockedPack(
   if (!lock) return { rules: ['no-lock'] };
   let pack: CorePack;
   try {
-    pack = await ctx.packSource.load(lock);
+    pack = await ctx.packSource.load(lock, packsAllowOf(config));
   } catch (err) {
     return { rules: [err instanceof PackRefused ? `pack-${err.check}` : 'pack-unavailable'] };
   }

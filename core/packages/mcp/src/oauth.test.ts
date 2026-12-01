@@ -27,7 +27,7 @@ import {
 import { OAuthProtectedResourceMetadataSchema } from '@modelcontextprotocol/sdk/shared/auth.js';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { z } from 'zod';
-import { OwnerSessions } from './authorize.js';
+import { MCP_VERIFY_PER_MINUTE, OwnerSessions } from './authorize.js';
 import { callDoorTool, listDoorTools, readStepInput, signInToDoor } from './client.js';
 import { startMcpDoor } from './server.js';
 import { type FakeIdpLike, FakeUsers, StubInvoker, startFakeIdp } from './testing/fakes.js';
@@ -593,6 +593,72 @@ describe('the 60-second user cache', () => {
       }
       expect(users.calls.length - before).toBe(1);
     });
+  });
+});
+
+describe('m3: bearer checks are bounded (code in a sandbox can reach the door)', () => {
+  function counting(
+    fail: (token: string) => Error | null = () => Object.assign(new Error('bad'), { code: 'expired' }),
+  ) {
+    const calls: string[] = [];
+    let t = T0.getTime();
+    const sessions = new OwnerSessions(
+      {
+        ownerId: OWNER.id,
+        verifyUser: async (token) => {
+          calls.push(createHash('sha256').update(token).digest('hex'));
+          const e = fail(token);
+          if (e) throw e;
+          return OWNER;
+        },
+      },
+      () => new Date(t),
+    );
+    return { sessions, calls, advance: (ms: number) => (t += ms) };
+  }
+
+  it('a refused token is refused again for 60 s without asking the forge', async () => {
+    const c = counting();
+    for (let i = 0; i < 5; i += 1) {
+      expect(await c.sessions.verify('ghu_bogus')).toEqual({
+        ok: false,
+        refusal: { status: 401, code: 'expired', challenge: 'invalid-token' },
+      });
+    }
+    expect(c.calls).toHaveLength(1);
+    c.advance(MCP_USER_CACHE_MS);
+    await c.sessions.verify('ghu_bogus');
+    expect(c.calls).toHaveLength(2);
+  });
+
+  it('at most MCP_VERIFY_PER_MINUTE forge checks of new tokens a minute; then unavailable, cached owners still served', async () => {
+    let owner = true;
+    const c = counting((token) =>
+      owner && token === 'ghu_owner' ? null : Object.assign(new Error('x'), { code: 'expired' }),
+    );
+    expect((await c.sessions.verify('ghu_owner')).ok).toBe(true);
+    owner = false;
+    for (let i = 1; i < MCP_VERIFY_PER_MINUTE; i += 1) await c.sessions.verify(`ghu_flood_${i}`);
+    expect(c.calls).toHaveLength(MCP_VERIFY_PER_MINUTE);
+    expect(await c.sessions.verify('ghu_flood_over')).toEqual({
+      ok: false,
+      refusal: { status: 503, code: 'unavailable', challenge: null },
+    });
+    expect(c.calls).toHaveLength(MCP_VERIFY_PER_MINUTE);
+    // The owner's cached session is not a forge check: still served.
+    expect((await c.sessions.verify('ghu_owner')).ok).toBe(true);
+    // A minute later the window has room again.
+    c.advance(60_000);
+    await c.sessions.verify('ghu_flood_over');
+    expect(c.calls).toHaveLength(MCP_VERIFY_PER_MINUTE + 1);
+  });
+
+  it('a forge outage is not remembered as a refusal', async () => {
+    let down = true;
+    const c = counting(() => (down ? Object.assign(new Error('x'), { code: 'unavailable' }) : null));
+    expect(await c.sessions.verify('ghu_owner')).toMatchObject({ ok: false, refusal: { code: 'unavailable' } });
+    down = false;
+    expect((await c.sessions.verify('ghu_owner')).ok).toBe(true);
   });
 });
 

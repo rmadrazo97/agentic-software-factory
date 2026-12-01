@@ -114,6 +114,11 @@ export interface Run {
    * specs (`ProgramSpecsSchema` JSON), written before publish; null otherwise or once expired.
    */
   specsTextId: string | null;
+  /**
+   * v0.3 §3.4 (lifecycle review M3): an onboarding run's `onboard_report` text row (the masked
+   * report its control pull request was rendered from), reused when the run is redone after a crash.
+   */
+  onboardReportTextId?: string | null;
   createdAt: Date;
 }
 
@@ -147,6 +152,12 @@ export interface RunStep {
   mcpTokenHash: string | null;
   startedAt: Date;
   endedAt: Date | null;
+  /**
+   * v0.3 §3.3 (lifecycle review M1): the last time the service saw the step running (its
+   * executor's heartbeat); null before the first beat. A step lost to a crash is charged its time
+   * from `startedAt` to here, never the downtime after it.
+   */
+  seenAt?: Date | null;
 }
 
 export interface RunText {

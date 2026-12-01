@@ -13,6 +13,7 @@ import {
   CI_WAIT_EXPIRY_DAYS,
   type ItemRoute,
   type OnboardInput,
+  type OnboardReport,
   OnboardReportSchema,
   PROGRAM_SPECS_TEXT_DAYS,
   ProgramSpecsSchema,
@@ -31,6 +32,7 @@ import {
 } from '@asf/api';
 import { HARNESS_DIR_FROM_CWD, readTar, type TarEntry } from '@asf/seams';
 import { type RunStepRequest, type RunStepResult, type ServiceContext, StartRefused, StepPaused } from '../context.js';
+import { checkReport } from '../onboard/report.js';
 import { runStartChecks, type StartCheckResult } from './checks.js';
 import { parkForAccept, sameCriteria } from './criteria.js';
 import type { Executor } from './executor.js';
@@ -73,6 +75,8 @@ const GLOBAL_CHECKS: readonly StartCheck[] = [
 ];
 
 const DAY_MS = 24 * 60 * 60 * 1000;
+/** How long an onboarding run's stored report lives (M3): a crash redo comes long before. */
+const ONBOARD_REPORT_TEXT_DAYS = 30;
 
 export class Worker {
   private inFlight: Promise<void> | null = null;
@@ -178,30 +182,32 @@ export class Worker {
 
   private async start(claimed: Run, item: WorkItem, checks: StartReady): Promise<void> {
     const ctx = this.ctx();
-    let run: Run;
-    try {
-      // Invariant 16 (M1): the move reads the pause flag under a share lock, so a pause (or a
-      // `kill --all`) during the start checks leaves the run queued.
-      run = await ctx.store.moveRun(claimed.id, {
-        from: 'queued',
-        to: 'running',
-        actor: 'service',
-        unlessPaused: true,
-        item: { from: 'queued', to: 'running' },
-      });
-    } catch (err) {
-      // Paused, or killed, between the claim and here.
-      if (err instanceof StoreConflictError) {
-        await ctx.store.releaseClaim(claimed.id, ctx.config.workerId).catch(() => undefined);
-        return;
-      }
-      throw err;
-    }
-    this.current = run.id;
     // Registered for the whole sequence (no step row, no sandbox): V3-13's sweep sees the run as
     // live in this process between its steps, and a kill still reaches each step's own entry.
-    const held = this.live?.register({ runId: run.id, workItemId: run.workItemId }) ?? null;
+    // Lifecycle review L2: registered before the move, so no sweep can find the run `running`
+    // and not live, even with `detach`.
+    this.current = claimed.id;
+    const held = this.live?.register({ runId: claimed.id, workItemId: claimed.workItemId }) ?? null;
     try {
+      let run: Run;
+      try {
+        // Invariant 16 (M1): the move reads the pause flag under a share lock, so a pause (or a
+        // `kill --all`) during the start checks leaves the run queued.
+        run = await ctx.store.moveRun(claimed.id, {
+          from: 'queued',
+          to: 'running',
+          actor: 'service',
+          unlessPaused: true,
+          item: { from: 'queued', to: 'running' },
+        });
+      } catch (err) {
+        // Paused, or killed, between the claim and here.
+        if (err instanceof StoreConflictError) {
+          await ctx.store.releaseClaim(claimed.id, ctx.config.workerId).catch(() => undefined);
+          return;
+        }
+        throw err;
+      }
       await this.sequence(run, item, checks);
     } finally {
       held?.settle();
@@ -215,9 +221,19 @@ export class Worker {
    * `build` with `specPath`. `program`: `spec` with 1 to 5 specs, no `build`. `onboard`: one
    * `onboard` step, the control-repo pull request, then the app-repo pull request. Each ends in
    * `waiting (ci)` once something is published. A run queued again (an answer, an accept, a crash
-   * requeue) continues from where its steps say, on its branch head.
+   * requeue) continues from where its steps say, on its branch head (`resumePoint`): a lost `fix`
+   * goes back to the poller, a published final step goes straight to CI.
    */
   private async sequence(run: Run, item: WorkItem, c: StartReady): Promise<void> {
+    const resume = await resumePoint(this.ctx(), run, c.route);
+    if (resume === 'ci') {
+      await this.toCi(run.id);
+      return;
+    }
+    if (resume === 'lost-fix') {
+      await this.fixLost(run.id);
+      return;
+    }
     if (c.route === 'onboard') {
       await this.onboardStep(run, item, c);
       return;
@@ -280,7 +296,53 @@ export class Worker {
     }
     // The validated claim goes into the PR body (§6 "Agent's claim (not verified)"); WP-13 masks it.
     const pub = await this.publish(run, res.stepId, res.worktree, report.data);
-    if ((await this.published(run.id, pub, false)) === 'ok') await this.toCi(run.id);
+    // A build redone after a crash whose first try was already on the pull request may add nothing.
+    const redo = run.attempts > 0 && run.prNumber !== null && (await this.ranBefore(run.id, 'build', res.stepId));
+    if ((await this.published(run.id, pub, redo)) === 'ok') await this.toCi(run.id);
+  }
+
+  /** Whether the run has a step of `kind` other than `stepId` (the step is a redo). */
+  private async ranBefore(runId: string, kind: RunStepRequest['kind'], stepId: string): Promise<boolean> {
+    return (await this.ctx().store.listSteps({ runId })).some((s) => s.kind === kind && s.id !== stepId);
+  }
+
+  /**
+   * Lifecycle review H1: the run's `fix` step was lost to a crash and nothing of it was published.
+   * The fix is not redone blind here (its inputs are forge facts: the failed checks, the owner's
+   * review): the run goes back to waiting on CI with the lost fix uncounted, and the review that
+   * asked for it is reopened (`fix.lost { reviewId }`), so the poller starts the fix again.
+   */
+  private async fixLost(runId: string): Promise<void> {
+    const ctx = this.ctx();
+    const run = await this.fresh(runId);
+    if (!run) return;
+    const started = (await ctx.store.listLog({ runId, limit: 1000 })).filter((e) => e.event === 'fix.started').at(-1);
+    const reviewId = started?.event === 'fix.started' ? started.data.reviewId : undefined;
+    const fixSteps = Math.max(0, run.fixSteps - 1);
+    try {
+      await ctx.store.tx(async (q) => {
+        await q.updateRun(runId, { fixSteps });
+        await q.appendLog({
+          event: 'fix.lost',
+          data: { fixSteps, ...(reviewId !== undefined ? { reviewId } : {}) },
+          workItemId: run.workItemId,
+          runId,
+          stepId: null,
+          decision: 'info',
+          reason: null,
+          actor: 'service',
+        });
+        await q.moveRun(runId, {
+          from: 'running',
+          to: 'waiting',
+          waitKind: 'ci',
+          expiresAt: new Date(ctx.clock.now().getTime() + CI_WAIT_EXPIRY_DAYS * DAY_MS),
+          actor: 'service',
+        });
+      });
+    } catch (err) {
+      if (!(err instanceof StoreConflictError)) throw err;
+    }
   }
 
   /**
@@ -366,7 +428,7 @@ export class Worker {
     if (checked === 'ended') return 'ended';
     // §3.2 (request V3-14): the children are made from these fields on the merge, never the files.
     if (c.route === 'program' && !(await this.recordSpecs(run.id, out.specs))) return 'ended';
-    const pub = await this.publish(run, res.stepId, checked);
+    const pub = await this.publish(run, res.stepId, checked.worktree);
     // A redone spec step (after a crash) finds its spec already on the branch: nothing to push.
     const redone = (await ctx.store.listSteps({ runId: run.id })).some(
       (s) => s.kind === 'spec' && s.id !== res.stepId && s.commitSha !== null,
@@ -456,13 +518,13 @@ export class Worker {
       await failRun(ctx, run.id, 'limit');
       return;
     }
-    const report = res.result.ok ? OnboardReportSchema.safeParse(res.result.structured) : null;
-    if (!report?.success) {
+    const fresh = res.result.ok ? OnboardReportSchema.safeParse(res.result.structured) : null;
+    if (!fresh?.success) {
       await failRun(ctx, run.id, 'harness');
       return;
     }
     // §3.4 step 4: a secret finding opens no pull request.
-    if (report.data.secretFindings > 0) {
+    if (fresh.data.secretFindings > 0) {
       await failRun(ctx, run.id, 'checks');
       return;
     }
@@ -472,13 +534,24 @@ export class Worker {
     }
     const checked = await this.scopeChecked(run, c, commit, res.worktree, scope, AGENTS_MD_LINES_MAX);
     if (checked === 'ended') return;
+    // Lifecycle review L4: nothing changed and nothing pushed before: there is nothing to review,
+    // so no control pull request either.
+    if (checked.changed === 0 && run.headSha === null) {
+      await failRun(ctx, run.id, 'harness');
+      return;
+    }
+    // Lifecycle review M3: the control pull request is rendered from one report for the run's
+    // life. A run redone after a crash reuses the one stored before its first control publish,
+    // so the control branch it may have pushed already has the same tree.
+    const report = await this.onboardReport(run, fresh.data);
+    if (report === 'ended') return;
 
     const control = await ctx.steps.holdLive(
       { runId: run.id, workItemId: run.workItemId, stepId: res.stepId },
       async (signal) => {
         if (signal.aborted || !(await this.stillRunning(run.id))) return 'ended' as const;
         try {
-          return await ctx.controlPublisher.publishOnboarding(run.id, report.data);
+          return await ctx.controlPublisher.publishOnboarding(run.id, report);
         } catch (err) {
           if (signal.aborted || !(await this.stillRunning(run.id))) return 'ended' as const;
           ctx.log.error('run.control_publish_error', {
@@ -494,15 +567,16 @@ export class Worker {
       await failRun(ctx, run.id, 'checks');
       return;
     }
-    const pub = await this.publish(run, res.stepId, checked);
-    if ((await this.published(run.id, pub, false)) !== 'ok') return;
+    const pub = await this.publish(run, res.stepId, checked.worktree);
+    // A redo whose app pull request exists already (its `AGENTS.md` pushed) may add nothing.
+    if ((await this.published(run.id, pub, run.prNumber !== null)) !== 'ok') return;
     // §5 (V3-15 fix): both pull requests exist, the control repo's first (`onboard.published`).
     const after = await ctx.store.getRun(run.id);
     if (after?.prNumber) {
       await ctx.store
         .appendLog({
           event: 'onboard.published',
-          data: { controlPr: control.pr.number, appPr: after.prNumber, level: report.data.level },
+          data: { controlPr: control.pr.number, appPr: after.prNumber, level: report.level },
           workItemId: run.workItemId,
           runId: run.id,
           stepId: res.stepId,
@@ -513,6 +587,40 @@ export class Worker {
         .catch(() => ctx.log.error('run.onboard_published_log_failed', { runId: run.id }));
     }
     await this.toCi(run.id);
+  }
+
+  /**
+   * The report the control pull request is rendered from (M3): the one stored for this run, else
+   * this step's, masked and stored now, before anything is pushed. `ended` when it cannot be
+   * stored (the run fails `harness`: a redo could not render the same pull request).
+   */
+  private async onboardReport(run: Run, report: OnboardReport): Promise<OnboardReport | 'ended'> {
+    const ctx = this.ctx();
+    const id = run.onboardReportTextId ?? null;
+    if (id !== null) {
+      const stored = await ctx.store.getText(id);
+      let parsed: unknown = null;
+      try {
+        parsed = stored === null ? null : JSON.parse(stored);
+      } catch {
+        parsed = null;
+      }
+      const kept = OnboardReportSchema.safeParse(parsed);
+      if (kept.success) return kept.data;
+    }
+    const checked = checkReport(report);
+    // A report the publisher will refuse anyway is not stored; the publisher says why.
+    if (!checked.ok) return report;
+    try {
+      const expires = new Date(ctx.clock.now().getTime() + ONBOARD_REPORT_TEXT_DAYS * DAY_MS);
+      const textId = await ctx.store.putText('onboard_report', JSON.stringify(checked.report), expires);
+      await ctx.store.updateRun(run.id, { onboardReportTextId: textId });
+      return checked.report;
+    } catch (err) {
+      ctx.log.error('run.onboard_report_unrecorded', { runId: run.id, error: err instanceof Error ? err.name : 'unknown' });
+      await failRun(ctx, run.id, 'harness');
+      return 'ended';
+    }
   }
 
   /**
@@ -557,7 +665,7 @@ export class Worker {
     worktree: Readable,
     scope: readonly string[],
     agentsMdLinesMax?: number,
-  ): Promise<Readable | 'ended'> {
+  ): Promise<{ worktree: Readable; changed: number } | 'ended'> {
     const ctx = this.ctx();
     let parent: TarEntry[];
     try {
@@ -572,7 +680,7 @@ export class Worker {
       scope,
       agentsMdLinesMax === undefined ? {} : { agentsMdLinesMax },
     );
-    if (r.ok) return r.worktree;
+    if (r.ok) return { worktree: r.worktree, changed: r.changed };
     ctx.log.warn('run.write_scope_refused', { runId: run.id, paths: r.paths.length });
     await failRun(ctx, run.id, r.reason);
     return 'ended';
@@ -699,4 +807,37 @@ export async function specDecided(ctx: Pick<ServiceContext, 'store'>, run: Run):
   if (changed.length === 0) return false;
   const brief = await ctx.store.getBrief(run.briefId);
   return brief?.status === 'accepted' && brief.version >= Math.max(...changed);
+}
+
+/** Where a run that starts again picks up (§3.3 "the interrupted step is redone from that head"). */
+export type ResumePoint =
+  /** The route's own sequence (`specDecided` and the parked texts say where in it). */
+  | 'route'
+  /** Its last step published the route's last change: nothing to redo, wait on CI. */
+  | 'ci'
+  /** A `fix` step was lost: back to waiting on CI, the fix uncounted and its review reopened. */
+  | 'lost-fix';
+
+/**
+ * Lifecycle review H1. The run's last step (verify steps aside: they run while it waits) says
+ * where it was. A `fix` step whose commit is the run's head published, so only the move to CI
+ * was lost; any other `fix` step was lost and is started again by the poller. The route's final
+ * producing step (`build`; `onboard` once its control pull request is recorded too) whose commit
+ * is the head goes to CI. Everything else, a `spec` step included (its criteria decision runs
+ * again: invariant 22), runs the route's sequence.
+ */
+export async function resumePoint(
+  ctx: Pick<ServiceContext, 'store'>,
+  run: Pick<Run, 'id' | 'headSha' | 'prNumber' | 'controlPrNumber'>,
+  route: ItemRoute,
+): Promise<ResumePoint> {
+  const steps = (await ctx.store.listSteps({ runId: run.id })).filter((s) => s.kind !== 'verify');
+  const last = steps.sort((a, b) => a.seq - b.seq).at(-1);
+  if (!last) return 'route';
+  const published = last.commitSha !== null && last.commitSha === run.headSha && run.prNumber !== null;
+  if (last.kind === 'fix') return published ? 'ci' : 'lost-fix';
+  if (!published) return 'route';
+  if (last.kind === 'build' && route !== 'program' && route !== 'onboard') return 'ci';
+  if (last.kind === 'onboard' && route === 'onboard' && run.controlPrNumber !== null) return 'ci';
+  return 'route';
 }

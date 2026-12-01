@@ -4,6 +4,7 @@ import { MAX_ATTEMPTS, StoreConflictError } from '@asf/api';
 import { describe, expect, it } from 'vitest';
 import { NotWired, type ServiceContext } from '../context.js';
 import { decideRequeue } from './decide.js';
+import { parseCommit } from './own-commit.js';
 import { recoveryModule } from './module.js';
 import { createRecovery, type LiveCheck } from './sweep.js';
 import { APP_REPO, SHA_A, SHA_B, sweepEnv, T0 } from './testing/memory.js';
@@ -33,6 +34,41 @@ describe('inv-23: the requeue decision', () => {
     expect(decideRequeue({ attempts, stored, forge })).toEqual(want);
   });
 
+  it('L1: adopts the run’s own commit on top of its head; anything else still fails closed', () => {
+    expect(decideRequeue({ attempts: 0, stored: SHA_A, forge: SHA_B, ownOnTop: true })).toEqual({
+      kind: 'requeue',
+      fromSha: SHA_A,
+      adoptSha: SHA_B,
+    });
+    expect(decideRequeue({ attempts: 1, stored: null, forge: SHA_B, ownOnTop: true })).toEqual({
+      kind: 'requeue',
+      fromSha: null,
+      adoptSha: SHA_B,
+    });
+    expect(decideRequeue({ attempts: 0, stored: SHA_A, forge: null, ownOnTop: true })).toEqual({
+      kind: 'fail',
+      why: 'moved',
+    });
+    expect(decideRequeue({ attempts: 3, stored: SHA_A, forge: SHA_B, ownOnTop: true })).toEqual({
+      kind: 'fail',
+      why: 'attempts',
+    });
+    expect(decideRequeue({ attempts: 0, stored: SHA_A, forge: SHA_B, ownOnTop: false })).toEqual({
+      kind: 'fail',
+      why: 'moved',
+    });
+  });
+
+  it('L1: a commit is the run’s own only with its `Run:` trailer in the last paragraph', () => {
+    const raw = (trailer: string, parents: string[]) =>
+      [`tree ${'e'.repeat(40)}`, ...parents.map((p) => `parent ${p}`), 'author a <a@b> 1 +0000', '', 'ASF-1: x', '', 'Body.', '', 'Refs: ASF-1', trailer, ''].join('\n');
+    expect(parseCommit(raw('Run: r1', [SHA_A]), 'r1')).toEqual({ parents: [SHA_A], namesRun: true });
+    expect(parseCommit(raw('Run: r2', [SHA_A]), 'r1').namesRun).toBe(false);
+    expect(parseCommit(raw('Run: r1', [SHA_A, SHA_B]), 'r1').parents).toHaveLength(2);
+    const inBody = [`tree ${'e'.repeat(40)}`, `parent ${SHA_A}`, '', 'ASF-1: x', '', 'Run: r1', '', 'Refs: ASF-1', ''].join('\n');
+    expect(parseCommit(inBody, 'r1').namesRun).toBe(false);
+  });
+
   it('allows exactly three requeues', () => {
     expect(MAX_ATTEMPTS).toBe(3);
     const ok = [0, 1, 2, 3, 4].filter(
@@ -46,7 +82,14 @@ describe('inv-23: the crash sweep', () => {
   it('requeues a run whose branch is where it left it, ending the stale step killed and its sandbox', async () => {
     const env = sweepEnv();
     env.store.addRun({ id: 'r1', headSha: SHA_A, wallMs: 5 * MIN });
-    env.store.addStep({ id: 's1', runId: 'r1', workItemId: 'item-r1', startedAt: T0 });
+    // Last seen running 10 minutes after it started (its heartbeat), when the service died.
+    env.store.addStep({
+      id: 's1',
+      runId: 'r1',
+      workItemId: 'item-r1',
+      startedAt: T0,
+      seenAt: new Date(T0.getTime() + 10 * MIN),
+    });
     env.forge.set(APP_REPO, 'factory/r1', SHA_A);
     env.sandbox.handles.push({ id: 'h1', runId: 'r1', stepId: 's1' }, { id: 'h2', runId: 'other', stepId: 'x' });
 
@@ -58,7 +101,7 @@ describe('inv-23: the crash sweep', () => {
     expect(env.store.items.get('item-r1')?.state).toBe('queued');
     expect(env.store.requeues).toEqual([{ runId: 'r1', fromSha: SHA_A, stepCapMs: 55 * MIN }]);
     expect(env.store.steps.get('s1')?.state).toBe('killed');
-    // The lost step keeps its time: started 10 minutes before the sweep, under its cap.
+    // The lost step keeps its time: 10 minutes to its last heartbeat, under its cap.
     expect(run?.wallMs).toBe(15 * MIN);
     expect(env.sandbox.destroyed).toEqual(['h1']);
   });
@@ -82,12 +125,41 @@ describe('inv-23: the crash sweep', () => {
 
   it('caps the lost step at its own limit', async () => {
     const env = sweepEnv();
-    env.now.at = new Date(T0.getTime() + 10 * 60 * MIN); // the service was down ten hours
+    env.now.at = new Date(T0.getTime() + 10 * 60 * MIN);
     env.store.addRun({ id: 'r1', wallMs: 20 * MIN });
-    env.store.addStep({ id: 's1', runId: 'r1', workItemId: 'item-r1', startedAt: T0 });
+    // Seen running for 50 minutes: more than the 40 left of the run's limit.
+    env.store.addStep({
+      id: 's1',
+      runId: 'r1',
+      workItemId: 'item-r1',
+      startedAt: T0,
+      seenAt: new Date(T0.getTime() + 50 * MIN),
+    });
     await createRecovery(env.ctx, nothingLive).sweep();
     expect(env.store.ended[0]?.end.wallMs).toBe(40 * MIN);
     expect(env.store.runs.get('r1')?.wallMs).toBe(60 * MIN);
+  });
+
+  it('M1: charges a lost step up to its last heartbeat, never the downtime after the crash', async () => {
+    const env = sweepEnv();
+    env.now.at = new Date(T0.getTime() + 10 * 60 * MIN); // the service was down ten hours
+    env.store.addRun({ id: 'r1', wallMs: 5 * MIN });
+    env.store.addStep({
+      id: 's1',
+      runId: 'r1',
+      workItemId: 'item-r1',
+      startedAt: T0,
+      seenAt: new Date(T0.getTime() + 3 * MIN),
+    });
+    expect(await createRecovery(env.ctx, nothingLive).sweep()).toEqual({ requeued: 1, failed: 0 });
+    expect(env.store.runs.get('r1')).toMatchObject({ state: 'queued', wallMs: 8 * MIN });
+    // No heartbeat at all (lost in its first minute): nothing is charged.
+    const env2 = sweepEnv();
+    env2.now.at = env.now.at;
+    env2.store.addRun({ id: 'r2', wallMs: 5 * MIN });
+    env2.store.addStep({ id: 's2', runId: 'r2', workItemId: 'item-r2', startedAt: T0 });
+    await createRecovery(env2.ctx, nothingLive).sweep();
+    expect(env2.store.runs.get('r2')?.wallMs).toBe(5 * MIN);
   });
 
   it('three crashes requeue, the fourth fails interrupted without reading the forge', async () => {
@@ -171,7 +243,7 @@ describe('inv-23: the crash sweep', () => {
       const env = sweepEnv();
       const recovery = createRecovery(env.ctx, nothingLive);
       env.store.addRun({ id: 'r1', headSha: SHA_A });
-      env.store.addStep({ id: 's1', runId: 'r1', workItemId: 'item-r1' });
+      env.store.addStep({ id: 's1', runId: 'r1', workItemId: 'item-r1', seenAt: new Date(T0.getTime() + 10 * MIN) });
       env.forge.set(APP_REPO, 'factory/r1', SHA_A);
       env.forge.down = true;
       expect(await recovery.sweep()).toEqual({ requeued: 0, failed: 0 });
@@ -264,6 +336,16 @@ describe('inv-23: the crash sweep', () => {
       env.sandbox.down = true;
       await createRecovery(env.ctx, nothingLive).sweep();
       expect(env.store.orphansFailed).toEqual([]);
+    });
+
+    it('M1: a run step lost while its run waits on CI (verify) is charged to its heartbeat, capped at what is left', async () => {
+      const env = sweepEnv(); // limit 60 minutes
+      env.now.at = new Date(T0.getTime() + 10 * 60 * MIN);
+      env.store.addRun({ id: 'r1', state: 'waiting', waitKind: 'ci', wallMs: 25 * MIN });
+      env.store.addStep({ id: 'v1', kind: 'verify', runId: 'r1', workItemId: 'item-r1', startedAt: T0 });
+      await createRecovery(env.ctx, nothingLive).sweep();
+      expect(env.store.orphansFailed).toEqual(['v1']);
+      expect(env.store.orphanCaps).toEqual([35 * MIN]);
     });
 
     it('fails a running step whose run has ended', async () => {

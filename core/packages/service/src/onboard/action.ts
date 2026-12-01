@@ -35,7 +35,7 @@ const OPEN_ITEM_STATES: readonly ItemState[] = ITEM_STATES.filter((s) => !TERMIN
 /** What the handler reads and writes: a narrow view of the context, so tests can stub it. */
 export interface OnboardActionDeps {
   config: Pick<ServiceContext['config'], 'owner' | 'controlRepo'>;
-  store: Pick<StoreQueries, 'listWorkItems' | 'createOnboardItem' | 'appendLog'>;
+  store: Pick<StoreQueries, 'listWorkItems' | 'createOnboardItem' | 'appendLog' | 'getText'>;
   forge: Pick<ServiceContext['forge'], 'installation' | 'defaultBranch' | 'mirror'>;
   factory: Pick<ServiceContext['factory'], 'current'>;
   control: Pick<RunControl, 'paused'>;
@@ -91,6 +91,8 @@ export async function handleOnboard(
   }
   const open = await deps.store.listWorkItems({ states: OPEN_ITEM_STATES, app: input.name, limit: 1 });
   if (open.length > 0) throw appExists(deps);
+  // m6: an open onboarding of the same repo under another name (two control pull requests).
+  if (await repoOnboarding(deps, repo)) throw appExists(deps);
 
   await checkInstalled(deps, caller.actor, repo);
 
@@ -147,6 +149,26 @@ function repoTaken(config: EffectiveConfig, control: Repo, repo: Repo): boolean 
   const same = (a: Repo) =>
     a.owner.toLowerCase() === repo.owner.toLowerCase() && a.name.toLowerCase() === repo.name.toLowerCase();
   return same(control) || Object.values(config.apps).some((a) => same(a.repo));
+}
+
+/** Open items looked at for an onboarding of the same repo; more than this fails closed. */
+const OPEN_ITEMS_MAX = 1000;
+
+/**
+ * True when an open `onboard` item names `repo` (its request text is the canonical URL `onboard`
+ * stored). Unreadable or too many open items: the repo is treated as taken (fail closed).
+ */
+async function repoOnboarding(deps: OnboardActionDeps, repo: Repo): Promise<boolean> {
+  const items = await deps.store.listWorkItems({ states: OPEN_ITEM_STATES, limit: OPEN_ITEMS_MAX });
+  if (items.length >= OPEN_ITEMS_MAX) return true;
+  const want = canonicalRepoUrl(repo).toLowerCase();
+  for (const item of items) {
+    if (item.route !== 'onboard') continue;
+    if (!item.requestTextId) return true;
+    const url = await deps.store.getText(item.requestTextId);
+    if (url === null || url.trim().toLowerCase() === want) return true;
+  }
+  return false;
 }
 
 /** The App must be installed on the repo (a 404 means it is not) and the repo the owner's. */

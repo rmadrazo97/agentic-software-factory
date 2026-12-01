@@ -17,7 +17,6 @@ import {
   FACTORY_LOCK_FILE,
   type LockedPack,
   MCP_SESSION_PATH,
-  OFFICIAL_PACK_PREFIX,
   type PackRefusal,
   type PolicySpec,
   type Repo,
@@ -29,6 +28,7 @@ import {
 } from '@asf/api';
 import { type Forge, git } from '@asf/seams';
 import { type AppliedConfig, PackRefused, type ServiceContext, type ServiceLogger } from './context.js';
+import { packsAllowOf } from './packs/allow.js';
 
 /** The pack source apply uses: `LockedPackSource.load` with the `packs.allow` of the version being applied. */
 export interface ApplyPackSource {
@@ -165,7 +165,7 @@ export function createAppliedConfig(deps: ApplyDeps): FactoryConfig {
     const lock = config.pack;
     if (!lock || !deps.packSource) throw new Error('no lock or pack source');
     try {
-      const pack = await deps.packSource.load(lock, config.policy.packsAllow ?? [OFFICIAL_PACK_PREFIX]);
+      const pack = await deps.packSource.load(lock, packsAllowOf(config));
       return { ok: true, pack };
     } catch (e) {
       // Anything but a typed refusal is a fetch failure: fail closed, the last version stays.

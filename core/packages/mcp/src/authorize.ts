@@ -4,7 +4,11 @@
 //   - an `asfs.` token: the v0.2 session token, retired (`session-token-retired`).
 //   - anything else: an OAuth bearer, checked with `Forge.verifyUserSession` (the `verifyUser`
 //     option) and the owner's forge ID on every request. A verified user is cached 60 s in memory
-//     under the token's SHA-256; the token itself is never stored, logged or passed on.
+//     under the token's SHA-256; the token itself is never stored, logged or passed on. A token
+//     the forge refused is remembered (by hash) for the same 60 s, and forge checks of new tokens
+//     are capped per minute (review v0.3-security m3): code in a sandbox can reach the door, and
+//     a flood of made-up bearers must not turn into a flood of bad-credential calls at GitHub,
+//     which could get the owner's own sign-in blocked. Over the cap the door answers `unavailable`.
 // Refusals carry a code from `MCP_REFUSALS` and no other detail.
 import { createHash } from 'node:crypto';
 import {
@@ -38,9 +42,17 @@ export interface OwnerCheck {
 
 /** Most verified sessions held at once (one person, a few agents). */
 const MAX_CACHED = 64;
+/** Most refused token hashes remembered at once (oldest dropped first). */
+const MAX_REFUSED = 1024;
+/** Forge checks of uncached tokens per rolling minute (one person signs in a few times a day). */
+export const MCP_VERIFY_PER_MINUTE = 20;
+const MINUTE_MS = 60_000;
 
 /** `verifyUser` failures that are the forge's, not the token's: never cached, answered `unavailable`. */
 const FORGE_DOWN_CODES = new Set(['unavailable', 'rate-limited']);
+
+const EXPIRED: AuthRefusal = { status: 401, code: 'expired', challenge: 'invalid-token' };
+const UNAVAILABLE: AuthRefusal = { status: 503, code: 'unavailable', challenge: null };
 
 function forgeDown(e: unknown): boolean {
   const code = typeof e === 'object' && e !== null ? (e as { code?: unknown }).code : undefined;
@@ -50,6 +62,10 @@ function forgeDown(e: unknown): boolean {
 /** Verified forge users by token SHA-256, each trusted for `MCP_USER_CACHE_MS`. */
 export class OwnerSessions {
   private readonly cache = new Map<string, { user: VerifiedUser; at: number }>();
+  /** Token hashes the forge refused, with when: refused again without asking for 60 s. */
+  private readonly refused = new Map<string, number>();
+  /** When each recent forge check began (rolling minute). */
+  private checks: number[] = [];
 
   constructor(
     private readonly check: OwnerCheck,
@@ -70,13 +86,15 @@ export class OwnerSessions {
     const t = this.now().getTime();
     let user = this.fresh(key, t);
     if (!user) {
+      if (this.recentlyRefused(key, t)) return { ok: false, refusal: { ...EXPIRED } };
+      if (!this.mayCheck(t)) return { ok: false, refusal: { ...UNAVAILABLE } };
       try {
         const u = await this.check.verifyUser(token);
         user = { login: String(u.login), id: Number(u.id) };
       } catch (e) {
-        return forgeDown(e)
-          ? { ok: false, refusal: { status: 503, code: 'unavailable', challenge: null } }
-          : { ok: false, refusal: { status: 401, code: 'expired', challenge: 'invalid-token' } };
+        if (forgeDown(e)) return { ok: false, refusal: { ...UNAVAILABLE } };
+        this.rememberRefused(key, t);
+        return { ok: false, refusal: { ...EXPIRED } };
       }
       this.remember(key, user, t);
     }
@@ -85,6 +103,34 @@ export class OwnerSessions {
       return { ok: false, refusal: { status: 403, code: 'not-owner', challenge: null } };
     }
     return { ok: true, user };
+  }
+
+  private recentlyRefused(key: string, t: number): boolean {
+    const at = this.refused.get(key);
+    if (at === undefined) return false;
+    if (t - at >= MCP_USER_CACHE_MS || t < at) {
+      this.refused.delete(key);
+      return false;
+    }
+    return true;
+  }
+
+  private rememberRefused(key: string, t: number): void {
+    this.refused.delete(key);
+    while (this.refused.size >= MAX_REFUSED) {
+      const oldest = this.refused.keys().next().value;
+      if (oldest === undefined) break;
+      this.refused.delete(oldest);
+    }
+    this.refused.set(key, t);
+  }
+
+  /** Counts one forge check against the rolling minute; false (nothing counted) when it is full. */
+  private mayCheck(t: number): boolean {
+    this.checks = this.checks.filter((at) => t - at < MINUTE_MS && at <= t);
+    if (this.checks.length >= MCP_VERIFY_PER_MINUTE) return false;
+    this.checks.push(t);
+    return true;
   }
 
   private fresh(key: string, t: number): VerifiedUser | null {

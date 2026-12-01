@@ -36,7 +36,8 @@ export class MemoryStore {
   readonly texts = new Map<string, string>();
   readonly ended: Ended[] = [];
   readonly orphansFailed: string[] = [];
-  readonly requeues: { runId: string; fromSha: string | null; stepCapMs: number }[] = [];
+  readonly orphanCaps: (number | undefined)[] = [];
+  readonly requeues: { runId: string; fromSha: string | null; adoptSha?: string; stepCapMs: number }[] = [];
   /** Throw this from the next `requeueRun` (once). */
   requeueError: Error | null = null;
   private n = 0;
@@ -148,10 +149,11 @@ export class MemoryStore {
       getText: async (id) => this.texts.get(id) ?? null,
       getRunningStep: async () => [...this.steps.values()].find((s) => s.state === 'running') ?? null,
       finishStep: async (id, end: StepEnd, _actor: Actor) => this.endStep(id, end),
-      failOrphanStep: async (id) => {
+      failOrphanStep: async (id, _actor, capMs) => {
         const s = this.steps.get(id);
         if (s?.state !== 'running') return null;
         this.orphansFailed.push(id);
+        this.orphanCaps.push(capMs);
         const done = { ...s, state: 'failed' as const };
         this.steps.set(id, done);
         return done;
@@ -177,7 +179,9 @@ export class MemoryStore {
         if (r.headSha !== i.fromSha) throw new StoreConflictError('sha', 'not the head');
         for (const s of [...this.steps.values()]) {
           if (s.runId === r.id && s.state === 'running') {
-            const elapsed = Math.max(0, i.now.getTime() - s.startedAt.getTime());
+            // As the real store: charged to the last heartbeat, never the downtime after it.
+            const seen = Math.min(i.now.getTime(), (s.seenAt ?? s.startedAt).getTime());
+            const elapsed = Math.max(0, seen - s.startedAt.getTime());
             this.endStep(s.id, {
               state: 'killed',
               exitCode: null,
@@ -191,10 +195,22 @@ export class MemoryStore {
           }
         }
         const cur = this.runs.get(r.id) as Run;
-        const next: Run = { ...cur, state: 'queued', attempts: cur.attempts + 1, claimedBy: null, claimedAt: null };
+        const next: Run = {
+          ...cur,
+          state: 'queued',
+          attempts: cur.attempts + 1,
+          claimedBy: null,
+          claimedAt: null,
+          ...(i.adoptSha !== undefined ? { headSha: i.adoptSha } : {}),
+        };
         this.runs.set(r.id, next);
         this.moveItem(r.workItemId, 'queued');
-        this.requeues.push({ runId: i.runId, fromSha: i.fromSha, stepCapMs: i.stepCapMs });
+        this.requeues.push({
+          runId: i.runId,
+          fromSha: i.fromSha,
+          ...(i.adoptSha !== undefined ? { adoptSha: i.adoptSha } : {}),
+          stepCapMs: i.stepCapMs,
+        });
         return next;
       },
     };

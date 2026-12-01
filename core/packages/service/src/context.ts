@@ -607,7 +607,11 @@ export class PackRefused extends Error {
  * hash. Throws `PackRefused`. A run reads the pack of its own `factory_commit`'s lock.
  */
 export interface PackSource {
-  load(l: LockedPack): Promise<CorePack>;
+  /**
+   * `allow`: the `packs.allow` of the configuration the lock came from (`EffectivePolicy
+   * .packsAllow`). Apply and the run start check pass the same list (review v0.3-security M2).
+   */
+  load(l: LockedPack, allow?: readonly string[]): Promise<CorePack>;
 }
 
 /**

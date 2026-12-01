@@ -6,9 +6,7 @@ import { FakeForge } from '@asf/seams/fakes';
 import { afterEach, describe, expect, it } from 'vitest';
 import { nameFinding, SECRET_RULES, scanCommit, scanContent } from './secrets.js';
 
-const SCRIPT = fileURLToPath(
-  new URL('../../../../../packs/core/skills/onboard/scripts/secret-scan', import.meta.url),
-);
+const SCRIPT = fileURLToPath(new URL('../../../../../packs/core/skills/onboard/scripts/secret-scan', import.meta.url));
 // Built at run time so this file holds no secret-shaped text.
 const KEY = ['AKIA', 'Z7Q2EXAMPLE0FAKE'].join('');
 const TOKEN = ['ghp', '_', 'a'.repeat(36)].join('');

@@ -19,9 +19,9 @@ import {
 } from '@asf/api';
 import { type Forge, ForgeError } from '@asf/seams';
 import type { AppliedConfig, PublishExtras, Publisher, PublishResult, ServiceLogger } from '../context.js';
+import { scanContent } from '../onboard/secrets.js';
 import { checkoutTar } from './checkout.js';
 import { exportTree } from './export.js';
-import { scanContent } from '../onboard/secrets.js';
 import { BlobReader, commitExists, commitTree, createScratch, MODE_GITLINK, type TreeChange } from './git-objects.js';
 import { commitMessage, prBody, prTitle } from './message.js';
 import { classifyParent } from './parent.js';

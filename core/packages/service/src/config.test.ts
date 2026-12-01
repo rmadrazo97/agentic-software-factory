@@ -98,18 +98,27 @@ describe('parseServiceConfig', () => {
 
   it('v0.3 (request V3-16): takes the oauth block setup writes, never with the factory App as client', () => {
     const oauth = { issuer: 'https://github.com/login/oauth', clientId: 'Iv23liIDENTITY', mode: 'direct' };
-    expect(parseServiceConfig({ ...VALID, oauth }).oauth).toEqual(oauth);
-    expect(parseServiceConfig({ ...VALID, oauth: { ...oauth, mode: undefined } }).oauth?.mode).toBeUndefined();
+    const V = { ...VALID, identityApp: { clientId: 'Iv23liIDENTITY' } };
+    expect(parseServiceConfig({ ...V, oauth }).oauth).toEqual(oauth);
+    expect(parseServiceConfig({ ...V, oauth: { ...oauth, mode: undefined } }).oauth?.mode).toBeUndefined();
     // The fake IdP in tests: loopback http only.
-    expect(parseServiceConfig({ ...VALID, oauth: { ...oauth, issuer: 'http://127.0.0.1:4567' } }).oauth?.issuer).toBe(
+    expect(parseServiceConfig({ ...V, oauth: { ...oauth, issuer: 'http://127.0.0.1:4567' } }).oauth?.issuer).toBe(
       'http://127.0.0.1:4567',
     );
     for (const issuer of ['http://github.com/login/oauth', 'https://u:p@github.com/x', 'https://x/?a=1', 'nope']) {
-      expect(codeOf(() => parseServiceConfig({ ...VALID, oauth: { ...oauth, issuer } }))).toBe('invalid');
+      expect(codeOf(() => parseServiceConfig({ ...V, oauth: { ...oauth, issuer } }))).toBe('invalid');
     }
-    expect(codeOf(() => parseServiceConfig({ ...VALID, oauth: { ...oauth, clientId: 'Iv1.abc123' } }))).toBe('invalid');
-    expect(codeOf(() => parseServiceConfig({ ...VALID, oauth: { ...oauth, mode: 'open' } }))).toBe('invalid');
-    expect(codeOf(() => parseServiceConfig({ ...VALID, oauth: { ...oauth, secret: 'x' } }))).toBe('invalid');
+    expect(codeOf(() => parseServiceConfig({ ...V, oauth: { ...oauth, clientId: 'Iv1.abc123' } }))).toBe('invalid');
+    expect(codeOf(() => parseServiceConfig({ ...V, oauth: { ...oauth, mode: 'open' } }))).toBe('invalid');
+    expect(codeOf(() => parseServiceConfig({ ...V, oauth: { ...oauth, secret: 'x' } }))).toBe('invalid');
+    // m5: with GitHub as issuer the door's client is the identity client (the only one whose
+    // tokens `verifyUserSession` takes); a test server's client may differ.
+    expect(codeOf(() => parseServiceConfig({ ...V, oauth: { ...oauth, clientId: 'Iv23liOTHER' } }))).toBe('invalid');
+    expect(codeOf(() => parseServiceConfig({ ...VALID, oauth }))).toBe('invalid');
+    expect(
+      parseServiceConfig({ ...V, oauth: { ...oauth, issuer: 'http://127.0.0.1:4567', clientId: 'test-client' } }).oauth
+        ?.clientId,
+    ).toBe('test-client');
     // Spike S3 answers and the pack cache are optional.
     const c = parseServiceConfig({
       ...VALID,

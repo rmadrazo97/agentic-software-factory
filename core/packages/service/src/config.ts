@@ -83,6 +83,15 @@ export function checkOAuthIssuer(raw: string): string | null {
   return 'must be https (or http on 127.0.0.1)';
 }
 
+/** True when the issuer is GitHub's own authorization server (any other is a test server). */
+function isGitHubIssuer(raw: string): boolean {
+  try {
+    return new URL(raw).hostname.toLowerCase() === 'github.com';
+  } catch {
+    return false;
+  }
+}
+
 export const ServiceConfigSchema = z
   .object({
     controlRepo: z.union([
@@ -193,6 +202,12 @@ export const ServiceConfigSchema = z
     // approve and merge, so the door's client is never the factory App.
     if (c.oauth && c.oauth.clientId === c.githubApp.clientId) {
       ctx.addIssue({ code: 'custom', path: ['oauth', 'clientId'], message: 'must not be the factory App' });
+    }
+    // Review v0.3-security m5: with GitHub as the issuer, the door's bearers are checked by
+    // `verifyUserSession`, which takes only the identity client's tokens. Another client would sign
+    // in at GitHub and then be refused at the door as `expired`, with no visible cause.
+    if (c.oauth && isGitHubIssuer(c.oauth.issuer) && c.oauth.clientId !== c.identityApp?.clientId) {
+      ctx.addIssue({ code: 'custom', path: ['oauth', 'clientId'], message: 'must be identityApp.clientId' });
     }
     if (c.slackApiTokenPath !== undefined && c.slackApiTokenPath === c.apiTokenPath) {
       ctx.addIssue({ code: 'custom', path: ['slackApiTokenPath'], message: 'must differ from apiTokenPath' });

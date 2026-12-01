@@ -215,7 +215,17 @@ export const LOG_EVENTS = {
   'run.start_refused': z
     .object({ check: z.enum(START_CHECKS), rules: z.array(z.string().regex(/^[a-z0-9-]{1,64}$/)).max(20) })
     .strict(),
-  'step.started': z.object({ kind: z.enum(STEP_KINDS), seq: z.number().int().positive() }).strict(),
+  /**
+   * v0.3 §3.5 (V3-15 fix): `pack` names the core pack the step ran with: the locked commit, or
+   * `builtin` (the service's own pack, triage and session reviews before any lock applies).
+   */
+  'step.started': z
+    .object({
+      kind: z.enum(STEP_KINDS),
+      seq: z.number().int().positive(),
+      pack: z.union([z.literal('builtin'), ShaSchema]).optional(),
+    })
+    .strict(),
   'step.ended': z
     .object({
       kind: z.enum(STEP_KINDS),
@@ -258,7 +268,20 @@ export const LOG_EVENTS = {
     })
     .strict(),
   /** A fix step was started for red checks or a changes-requested review. */
-  'fix.started': z.object({ cause: z.enum(['checks', 'review']), fixSteps: count }).strict(),
+  /** `reviewId` (cause `review`): the owner's review this fix acts on (lifecycle review H1). */
+  'fix.started': z
+    .object({
+      cause: z.enum(['checks', 'review']),
+      fixSteps: count,
+      reviewId: z.number().int().positive().optional(),
+    })
+    .strict(),
+  /**
+   * v0.3 §3.3 (lifecycle review H1): a requeued run whose `fix` step was lost to a crash goes back
+   * to waiting on CI, so the poller starts the fix again from forge facts; the lost fix is not
+   * counted (`fixSteps` is the count after), and the review it acted on (`reviewId`) is open again.
+   */
+  'fix.lost': z.object({ fixSteps: count, reviewId: z.number().int().positive().optional() }).strict(),
   kill_switch: z.object({ scope: z.enum(['run', 'factory']), killLive: z.boolean() }).strict(),
   'factory.paused': z.object({ killLive: z.boolean() }).strict(),
   'factory.resumed': z.object({}).strict(),
@@ -299,6 +322,11 @@ export const LOG_EVENTS = {
     .strict(),
   /** A merged Program run made `count` child items (§3.2), once per run. Logged on the parent. */
   'program.spawned': z.object({ count: z.number().int().min(1).max(5) }).strict(),
+  /**
+   * A merged Program run's children could never be made (lifecycle review M4): the merged spec
+   * files are missing, invalid or carry hidden text. The merge is recorded; no child exists.
+   */
+  'program.spawn_refused': z.object({ check: z.enum(['no-specs', 'invalid-specs', 'hidden-text']) }).strict(),
   /**
    * A door's authentication outcome (invariant 27). Logged for refusals; never the token, its
    * hash, the login or the user ID of a non-owner.

@@ -373,7 +373,11 @@ describe.skipIf(!baseUrl)('startService', () => {
     const onAuth = () => {};
     const invoker = { call: async () => Promise.reject(new Error('unused')) } as never;
     expect(mcpOAuthOptions(config(), { forge }, { invoker }, onAuth)).toEqual({ onAuth });
-    const withOAuth = config({ oauth: { issuer: 'https://github.com/login/oauth', clientId: 'Iv23liIDENTITY' } });
+    const identityApp = { clientId: 'Iv23liIDENTITY' };
+    const withOAuth = config({
+      identityApp,
+      oauth: { issuer: 'https://github.com/login/oauth', clientId: 'Iv23liIDENTITY' },
+    });
     const o = mcpOAuthOptions(withOAuth, { forge }, { invoker }, onAuth);
     expect(o).toMatchObject({
       ownerId: OWNER.id,
@@ -383,6 +387,7 @@ describe.skipIf(!baseUrl)('startService', () => {
     });
     expect(o.oauth?.resource).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/mcp$/);
     const proxy = config({
+      identityApp,
       oauth: { issuer: 'https://github.com/login/oauth', clientId: 'Iv23liIDENTITY' },
       spikeS3: { mcpAuthMode: 'proxy' },
     });

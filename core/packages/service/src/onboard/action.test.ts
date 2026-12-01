@@ -15,7 +15,7 @@ import { FakeClock, FakeForge, fakeRepo } from '@asf/seams/fakes';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { Caller } from '../context.js';
 import { handleOnboard, type OnboardActionDeps } from './action.js';
-import { appliedConfig, OWNER, recordingLog, workItem } from './testing/fixtures.js';
+import { appliedConfig, OWNER, recordingLog, TEXT_ID, workItem } from './testing/fixtures.js';
 
 type Created = Parameters<StoreQueries['createOnboardItem']>[0];
 
@@ -28,6 +28,7 @@ describe('onboard action', () => {
   let created: Created[];
   let logRows: LogEntryInput[];
   let openItems: ReturnType<typeof workItem>[];
+  let texts: Map<string, string>;
   let config: EffectiveConfig | null;
   let paused: boolean;
   let createError: Error | null;
@@ -42,13 +43,15 @@ describe('onboard action', () => {
     created = [];
     logRows = [];
     openItems = [];
+    texts = new Map();
     config = appliedConfig(control);
     paused = false;
     createError = null;
     deps = {
       config: { owner: OWNER, controlRepo: control },
       store: {
-        listWorkItems: async () => openItems,
+        listWorkItems: async (f) => openItems.filter((i) => f.app === undefined || i.app === f.app),
+        getText: async (id) => texts.get(id) ?? null,
         appendLog: async (e) => {
           logRows.push(e);
           return logRows.length;
@@ -157,6 +160,21 @@ describe('onboard action', () => {
     openItems = [];
     createError = new StoreConflictError('unique', 'taken');
     await expect(onboard()).rejects.toMatchObject({ code: 'conflict', rule: 'app-exists' });
+  });
+
+  it('m6: refuses a repo an open onboarding holds under another name; a request item does not count', async () => {
+    texts.set(TEXT_ID, 'https://github.com/owner/shop');
+    openItems = [workItem({ app: 'shop-old', state: 'triaged', route: 'onboard', requestTextId: TEXT_ID })];
+    await refusedWith(onboard('shop'), 'conflict', 'app-exists');
+    // GitHub names compare case-insensitively.
+    await refusedWith(onboard('shop', 'https://github.com/Owner/Shop'), 'conflict', 'app-exists');
+    // A request item's text is not a repo; an unreadable onboarding text fails closed.
+    openItems = [workItem({ app: 'shop-old', state: 'triaged', route: 'brief', requestTextId: TEXT_ID })];
+    await expect(onboard('shop')).resolves.toMatchObject({ state: 'triaged' });
+    created = [];
+    texts.clear();
+    openItems = [workItem({ app: 'shop-old', state: 'triaged', route: 'onboard', requestTextId: TEXT_ID })];
+    await refusedWith(onboard('shop'), 'conflict', 'app-exists');
   });
 
   it('refuses a repo the App is not installed on, or not the owner’s (repo-not-installed)', async () => {

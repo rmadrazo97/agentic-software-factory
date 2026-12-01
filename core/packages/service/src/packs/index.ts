@@ -1,5 +1,5 @@
 // V3-13: core as a pinned pack (plan-v0.3 §3.5). `PackSource` for the service context.
-export { packAllowed, packRepo } from './allow.js';
+export { packAllowed, packRepo, packsAllowOf } from './allow.js';
 export { DiskPackCache, gitBlobId } from './cache.js';
 export {
   createPackSource,

@@ -8,11 +8,15 @@
 // Missing data never requeues (invariant 16): a sandbox that will not go, no applied
 // configuration, or an unreadable forge leaves the run `running` for the next sweep. A stale
 // run-less step (triage, a session review's `verify`) is failed as before (V2-7).
+// Fix round (lifecycle review M1): a lost step is charged its time up to its last heartbeat
+// (`seen_at`), capped at what was left of the run's limit, never the downtime after the crash.
+// L1: a forge head that is the run's own commit on top of its recorded head is adopted.
 import { MAX_ATTEMPTS, type Repo, type Run, type RunStep, StoreConflictError } from '@asf/api';
 import type { Recovery, ServiceContext } from '../context.js';
 import { runTimeoutMs } from '../run/limits.js';
 import { failRun } from '../run/outcome.js';
 import { decideRequeue } from './decide.js';
+import { ownCommitOnTop } from './own-commit.js';
 import { repoOfRun } from './repo.js';
 
 /**
@@ -26,9 +30,6 @@ export type RecoveryContext = Pick<ServiceContext, 'store' | 'forge' | 'sandbox'
 
 type Outcome = 'requeued' | 'failed' | 'waiting' | 'live' | 'moved-on';
 type WaitReason = 'sandbox' | 'config' | 'forge';
-
-/** At most this many stale run-less steps are ended per sweep (one is normal: one sandbox slot). */
-const MAX_ORPHANS_PER_SWEEP = 16;
 
 export class CrashRecovery implements Recovery {
   /** Runs already logged as waiting, by reason, so a long forge outage logs once per run. */
@@ -79,17 +80,19 @@ export class CrashRecovery implements Recovery {
       return this.waiting(c, run, 'forge');
     }
 
-    const d = decideRequeue({ attempts: run.attempts, stored: run.headSha, forge: head });
+    const ownOnTop = head !== null && head !== run.headSha && (await ownCommitOnTop(c, where.repo, run, head));
+    const d = decideRequeue({ attempts: run.attempts, stored: run.headSha, forge: head, ownOnTop });
     if (d.kind === 'fail') return this.fail(c, run, stale, capMs, d.why);
     try {
       const moved = await c.store.requeueRun({
         runId: run.id,
         fromSha: d.fromSha,
+        ...(d.adoptSha !== undefined ? { adoptSha: d.adoptSha } : {}),
         stepCapMs: capMs,
         now: c.clock.now(),
         actor: 'service',
       });
-      c.log.warn('recovery.requeued', { runId: run.id, attempt: moved.attempts });
+      c.log.warn('recovery.requeued', { runId: run.id, attempt: moved.attempts, adopted: d.adoptSha !== undefined });
       return 'requeued';
     } catch (err) {
       if (!(err instanceof StoreConflictError)) throw err;
@@ -126,11 +129,15 @@ export class CrashRecovery implements Recovery {
     return 'failed';
   }
 
-  /** Ends each stale step `killed`, its wall time from `started_at` to now, capped at `capMs` (null: uncapped). */
+  /**
+   * Ends each stale step `killed`, charged from `started_at` to its last heartbeat (`seen_at`;
+   * nothing before the first beat), capped at `capMs` (null: uncapped): never the downtime.
+   */
   private async endStale(c: RecoveryContext, stale: readonly RunStep[], capMs: number | null): Promise<void> {
     const now = c.clock.now().getTime();
     for (const s of stale) {
-      const elapsed = Math.max(0, now - s.startedAt.getTime());
+      const seen = Math.min(now, (s.seenAt ?? s.startedAt).getTime());
+      const elapsed = Math.max(0, seen - s.startedAt.getTime());
       try {
         await c.store.finishStep(
           s.id,
@@ -180,25 +187,24 @@ export class CrashRecovery implements Recovery {
   }
 
   /**
-   * A `running` step of no `running` run (triage, a session review's `verify`, or a step whose
-   * run has ended) that no one in this process holds: failed as an orphan (v0.2, V2-7), after its
-   * sandbox is gone. A step of a `running` run belongs to that run's recovery above.
+   * A `running` step of no `running` run (triage, a session review's `verify`, a run's `verify`
+   * while it waits on CI, or a step whose run has ended) that no one in this process holds: failed
+   * as an orphan (v0.2, V2-7), after its sandbox is gone, charged to its last heartbeat and at most
+   * what was left of its run's limit (M1). A step of a `running` run belongs to that run's
+   * recovery above. The database allows one `running` step at all (`run_steps_one_running`), so
+   * there is at most one to look at (L5: nothing waits behind it).
    */
   private async endOrphanSteps(c: RecoveryContext): Promise<void> {
-    let last: string | null = null;
-    for (let n = 0; n < MAX_ORPHANS_PER_SWEEP; n += 1) {
-      const step = await c.store.getRunningStep();
-      if (!step || step.id === last) return;
-      last = step.id;
-      if (this.live({ runId: step.runId, stepId: step.id })) return;
-      if (step.runId) {
-        const run = await c.store.getRun(step.runId);
-        if (run?.state === 'running') return;
-      }
-      if (!(await this.destroySandboxes(c, null, step.id))) return;
-      const ended = await c.store.failOrphanStep(step.id, 'service');
-      if (ended) c.log.warn('recovery.orphan_step_failed', { stepId: step.id, kind: step.kind });
-    }
+    const step = await c.store.getRunningStep();
+    if (!step) return;
+    if (this.live({ runId: step.runId, stepId: step.id })) return;
+    const run = step.runId ? await c.store.getRun(step.runId) : null;
+    if (run?.state === 'running') return;
+    if (!(await this.destroySandboxes(c, null, step.id))) return;
+    const config = c.factory.current();
+    const capMs = run && config ? Math.max(0, runTimeoutMs(config) - run.wallMs) : undefined;
+    const ended = await c.store.failOrphanStep(step.id, 'service', capMs);
+    if (ended) c.log.warn('recovery.orphan_step_failed', { stepId: step.id, kind: step.kind });
   }
 }
 

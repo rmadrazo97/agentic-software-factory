@@ -14,6 +14,8 @@ export interface StartStepInput {
   mcpTokenHash: string | null;
   /** v0.2 §3.3: the head a run-less `verify` step (a session review) reviews; omit otherwise. */
   commitSha?: string;
+  /** v0.3 §3.5: the core pack the step runs with, a locked commit or `builtin` (`step.started`). */
+  pack?: string;
   actor: Actor;
 }
 
@@ -40,6 +42,9 @@ function checkStepShape(i: StartStepInput): void {
   }
   if (i.mcpTokenHash !== null && !HASH.test(i.mcpTokenHash)) {
     throw new StoreInputError('step', 'mcpTokenHash must be a sha256 hex digest');
+  }
+  if (i.pack !== undefined && i.pack !== 'builtin' && !ShaSchema.safeParse(i.pack).success) {
+    throw new StoreInputError('step', 'pack must be a git object id or builtin');
   }
 }
 
@@ -75,7 +80,7 @@ export async function startStep(db: Db, i: StartStepInput): Promise<RunStep> {
     const step = toStep(rows[0] ?? {});
     await appendLog(t, {
       event: 'step.started',
-      data: { kind: step.kind, seq: step.seq },
+      data: { kind: step.kind, seq: step.seq, ...(i.pack !== undefined ? { pack: i.pack } : {}) },
       workItemId: step.workItemId,
       runId: step.runId,
       stepId: step.id,
@@ -145,29 +150,61 @@ const FAILED_END: Omit<StepEnd, 'wallMs'> = {
   errorCode: null,
 };
 
-async function failSteps(db: Db, where: string, params: readonly unknown[], actor: Actor): Promise<RunStep[]> {
+/**
+ * The time a lost step is charged (v0.3 §3.3, lifecycle review M1): from its start to its last
+ * heartbeat (`seen_at`), in milliseconds. Nothing before the first beat, and never the downtime
+ * after a crash: the service saw the step run until `seen_at`, no longer.
+ */
+export const LOST_STEP_WALL_MS_SQL = `greatest(0, floor(extract(epoch FROM least(coalesce(seen_at, started_at), now()) - started_at) * 1000))::bigint`;
+
+/** The charge of a lost step, capped (`capMs` null: uncapped). */
+export function lostStepWallMs(charged: number, capMs: number | null): number {
+  const ms = Math.max(0, charged);
+  return capMs === null ? ms : Math.min(ms, Math.max(0, Math.floor(capMs)));
+}
+
+async function failSteps(
+  db: Db,
+  where: string,
+  params: readonly unknown[],
+  actor: Actor,
+  capMs: number | null,
+): Promise<RunStep[]> {
   const rows = await db.query<{ id: string; wall_ms: string }>(
-    `SELECT id, greatest(0, floor(extract(epoch FROM now() - started_at) * 1000))::bigint AS wall_ms
+    `SELECT id, ${LOST_STEP_WALL_MS_SQL} AS wall_ms
      FROM run_steps WHERE state = 'running' ${where} FOR UPDATE`,
     params,
   );
   const ended: RunStep[] = [];
   for (const row of rows) {
-    ended.push(await finishStepIn(db, row.id, { ...FAILED_END, wallMs: Number(row.wall_ms) }, actor));
+    const wallMs = lostStepWallMs(Number(row.wall_ms), capMs);
+    ended.push(await finishStepIn(db, row.id, { ...FAILED_END, wallMs }, actor));
   }
   return ended;
 }
 
-/** Start-up recovery for steps: every `running` step ends `failed`, its wall time added to its run. */
+/** Start-up recovery for steps: every `running` step ends `failed`, its seen time added to its run. */
 export function failRunningSteps(db: Db, actor: Actor): Promise<RunStep[]> {
-  return failSteps(db, '', [], actor);
+  return failSteps(db, '', [], actor, null);
 }
 
-/** One `running` step whose executor is gone ends `failed`; null when it is not `running`. */
-export async function failOrphanStep(db: Db, id: string, actor: Actor): Promise<RunStep | null> {
+/**
+ * One `running` step whose executor is gone ends `failed`, charged up to its last heartbeat and
+ * at most `capMs`; null when it is not `running`.
+ */
+export async function failOrphanStep(db: Db, id: string, actor: Actor, capMs?: number): Promise<RunStep | null> {
   if (!isUuid(id)) return null;
-  const ended = await db.atomic((t) => failSteps(t, 'AND id = $1', [id], actor));
+  if (capMs !== undefined && (!Number.isFinite(capMs) || capMs < 0)) {
+    throw new StoreInputError('step', 'capMs must be a non-negative number');
+  }
+  const ended = await db.atomic((t) => failSteps(t, 'AND id = $1', [id], actor, capMs ?? null));
   return ended[0] ?? null;
+}
+
+/** The executor's heartbeat: a `running` step was seen now (a no-op for any other step). */
+export async function touchStep(db: Db, id: string): Promise<void> {
+  if (!isUuid(id)) return;
+  await db.query(`UPDATE run_steps SET seen_at = now() WHERE id = $1 AND state = 'running'`, [id]);
 }
 
 export async function setStepCommit(db: Db, id: string, commitSha: string): Promise<void> {

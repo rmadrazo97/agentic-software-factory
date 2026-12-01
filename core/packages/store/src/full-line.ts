@@ -25,7 +25,7 @@ import { isUuid, lockItem, moveItemIn } from './items.js';
 import { appendLog } from './log.js';
 import { BRIEF_COLUMNS, ITEM_COLUMNS, RUN_COLUMNS, toBrief, toRun, toWorkItem } from './rows.js';
 import { moveRunIn } from './runs.js';
-import { finishStepIn } from './steps.js';
+import { finishStepIn, LOST_STEP_WALL_MS_SQL, lostStepWallMs } from './steps.js';
 
 /** At most this many parked questions, and this many Program children (§3.1, §3.2). */
 const MAX_PARKED = 5;
@@ -202,6 +202,13 @@ export async function answerRun(
       [i.maskedAnswersJson, i.textExpiresAt],
     );
     await t.query('UPDATE runs SET answer_text_id = $2 WHERE id = $1', [run.id, text[0]?.id]);
+    // Lifecycle review M2: the questions are read again by the next `spec` step, which may start
+    // long after the wait's deadline (a full lane, a pause, a crash requeue). They live as long
+    // as the answers do.
+    await t.query('UPDATE run_text SET expires_at = greatest(expires_at, $2) WHERE id = $1', [
+      run.questionTextId,
+      i.textExpiresAt,
+    ]);
     await appendLog(t, {
       event: 'run.answered',
       data: { count: parked },
@@ -277,13 +284,16 @@ export async function resumeWithBrief(
 
 export async function requeueRun(
   db: Db,
-  i: { runId: string; fromSha: string | null; stepCapMs: number; now: Date; actor: Actor },
+  i: { runId: string; fromSha: string | null; adoptSha?: string; stepCapMs: number; now: Date; actor: Actor },
 ): Promise<Run> {
   if (!Number.isFinite(i.stepCapMs) || i.stepCapMs < 0) {
     throw new StoreInputError('run', 'stepCapMs must be a non-negative number');
   }
   if (i.fromSha !== null && !ShaSchema.safeParse(i.fromSha).success) {
     throw new StoreInputError('run', 'fromSha must be a git object id');
+  }
+  if (i.adoptSha !== undefined && (!ShaSchema.safeParse(i.adoptSha).success || i.adoptSha === i.fromSha)) {
+    throw new StoreInputError('run', 'adoptSha must be a git object id other than fromSha');
   }
   return db.atomic(async (t) => {
     const run = await lockRunRecord(t, i.runId);
@@ -292,14 +302,15 @@ export async function requeueRun(
     // Fail closed on a moved head: the caller compared the forge, the store compares its own record.
     if (run.headSha !== i.fromSha) throw new StoreConflictError('sha', 'fromSha is not the run head');
 
-    const stale = await t.query<{ id: string; started_at: Date }>(
-      `SELECT id, started_at FROM run_steps WHERE run_id = $1 AND state = 'running' ORDER BY seq FOR UPDATE`,
+    const stale = await t.query<{ id: string; wall_ms: string }>(
+      `SELECT id, ${LOST_STEP_WALL_MS_SQL} AS wall_ms
+       FROM run_steps WHERE run_id = $1 AND state = 'running' ORDER BY seq FOR UPDATE`,
       [run.id],
     );
     const ended: RunStep[] = [];
     for (const s of stale) {
-      // The lost step keeps its time, capped at its own limit.
-      const elapsed = Math.max(0, i.now.getTime() - new Date(s.started_at).getTime());
+      // The lost step keeps the time the service saw it run (to its last heartbeat), capped at
+      // its own limit: the downtime after the crash is not charged (lifecycle review M1).
       ended.push(
         await finishStepIn(
           t,
@@ -312,7 +323,7 @@ export async function requeueRun(
             reportedCostUsd: null,
             permissionDenials: 0,
             errorCode: null,
-            wallMs: Math.min(elapsed, Math.floor(i.stepCapMs)),
+            wallMs: lostStepWallMs(Number(s.wall_ms), i.stepCapMs),
           },
           i.actor,
         ),
@@ -323,9 +334,11 @@ export async function requeueRun(
       run.id,
       attempt,
     ]);
+    // Lifecycle review L1: this run's own commit on top of its recorded head is kept.
+    if (i.adoptSha !== undefined) await t.query('UPDATE runs SET head_sha = $2 WHERE id = $1', [run.id, i.adoptSha]);
     await appendLog(t, {
       event: 'run.requeued',
-      data: { attempt, fromSha: i.fromSha },
+      data: { attempt, fromSha: i.adoptSha ?? i.fromSha },
       workItemId: run.workItemId,
       runId: run.id,
       stepId: ended[0]?.id ?? null,

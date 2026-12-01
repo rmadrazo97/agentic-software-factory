@@ -9,7 +9,8 @@ import { matchGlobWhole, STEP_LIMITS } from '@asf/api';
 import { readTar, type TarEntry } from '@asf/seams';
 
 export type ScopeCheck =
-  | { ok: true; worktree: Readable }
+  /** `changed`: added or changed paths, all in scope (deletions are publish's to count). */
+  | { ok: true; worktree: Readable; changed: number }
   /** `paths`: changed paths outside the scope (for the log count only; never shown). */
   | { ok: false; reason: 'forbidden-path' | 'harness'; paths: string[] };
 
@@ -38,8 +39,10 @@ export async function checkWriteScope(
   const before = new Map(parent.map((e) => [e.path, e]));
   const outside: string[] = [];
   let agentsLines = 0;
+  let inScope = 0;
   for (const e of entries) {
     if (e.type === 'directory' || !changed(before.get(e.path), e)) continue;
+    inScope += 1;
     if (!scope.some((p) => matchGlobWhole(p, e.path))) outside.push(e.path);
     else if (e.type === 'file' && (e.path === 'AGENTS.md' || e.path.endsWith('/AGENTS.md')))
       agentsLines += lineCount(e.content);
@@ -47,7 +50,7 @@ export async function checkWriteScope(
   if (outside.length > 0) return { ok: false, reason: 'forbidden-path', paths: outside };
   if (o.agentsMdLinesMax !== undefined && agentsLines > o.agentsMdLinesMax)
     return { ok: false, reason: 'forbidden-path', paths: [] };
-  return { ok: true, worktree: Readable.from([bytes]) };
+  return { ok: true, worktree: Readable.from([bytes]), changed: inScope };
 }
 
 /** Lines of a text file: newline count, plus one for a last line without a newline. */

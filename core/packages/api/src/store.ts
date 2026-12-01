@@ -103,6 +103,7 @@ export type RunPatch = Partial<
     | 'prNumber'
     | 'controlPrNumber'
     | 'specsTextId'
+    | 'onboardReportTextId'
     | 'turns'
     | 'wallMs'
   >
@@ -232,18 +233,27 @@ export interface StoreQueries {
     mcpTokenHash: string | null;
     /** v0.2: the reviewed head of a run-less `verify` step; omit otherwise. */
     commitSha?: string;
+    /** v0.3 §3.5: the core pack the step runs with (a locked commit, or `builtin`); logged on `step.started`. */
+    pack?: string;
     actor: Actor;
   }): Promise<RunStep>;
+  /**
+   * v0.3 §3.3: the executor's heartbeat for a `running` step (`seen_at = now()`). A no-op for a
+   * step that is not `running`. A step lost to a crash is charged up to its last beat only.
+   */
+  touchStep(id: string): Promise<void>;
   /**
    * Ends a step; logs `step.ended` with the same facts and adds `wallMs` and `turns` to its run,
    * all in one transaction. Refuses a step that is not `running`.
    */
   finishStep(id: string, end: StepEnd, actor: Actor): Promise<RunStep>;
   /**
-   * Ends a `running` step whose executor is gone (its end was never recorded) as `failed`, with
-   * the wall time since it started added to its run. Null when the step is not `running`.
+   * Ends a `running` step whose executor is gone (its end was never recorded) as `failed`. The
+   * wall time added to its run is from its start to its last heartbeat (`seen_at`; nothing before
+   * the first beat), never the downtime after it, and at most `capMs` when given.
+   * Null when the step is not `running`.
    */
-  failOrphanStep(id: string, actor: Actor): Promise<RunStep | null>;
+  failOrphanStep(id: string, actor: Actor, capMs?: number): Promise<RunStep | null>;
   setStepCommit(id: string, commitSha: string): Promise<void>;
   getStep(id: string): Promise<RunStep | null>;
   listSteps(f: { runId?: string; workItemId?: string }): Promise<RunStep[]>;
@@ -336,12 +346,23 @@ export interface StoreQueries {
   /**
    * The crash sweep's requeue (§3.3 step 2): the run must be `running` with `attempts <
    * MAX_ATTEMPTS` (else `StoreConflictError` 'attempts', nothing written). Ends the run's
-   * `running` step `killed`, adding `min(now − started_at, stepCapMs)` to its wall time; moves the
+   * `running` step `killed`, adding `min(seen_at − started_at, stepCapMs)` to its wall time (the
+   * step's time up to its last heartbeat: the downtime after a crash is not charged); moves the
    * run `running → queued` with `attempts + 1` (claim cleared) and the item `running → queued`;
    * logs `step.ended`, `run.requeued { attempt, fromSha }` and both transitions. One transaction.
    * The caller has checked the forge branch head equals `head_sha` (or neither exists).
+   * `adoptSha` (lifecycle review L1): the forge holds one more commit of this run's own on top of
+   * `fromSha` (pushed, then the crash came before `head_sha` was recorded); it becomes the run's
+   * head in the same transaction, so the pushed work is kept.
    */
-  requeueRun(i: { runId: string; fromSha: string | null; stepCapMs: number; now: Date; actor: Actor }): Promise<Run>;
+  requeueRun(i: {
+    runId: string;
+    fromSha: string | null;
+    adoptSha?: string;
+    stepCapMs: number;
+    now: Date;
+    actor: Actor;
+  }): Promise<Run>;
   /**
    * `onboard` (§3.4 step 1): creates an item for app `name` (not yet in `factory.yaml`) in
    * `triaged`, route `onboard`, with the canonical repo URL (`https://github.com/<owner>/<name>`)

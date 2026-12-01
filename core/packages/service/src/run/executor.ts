@@ -40,7 +40,7 @@ import {
   StepPaused,
 } from '../context.js';
 import { lockedPack } from './checks.js';
-import { runnerModelId, stepMaxTurns } from './limits.js';
+import { runnerModelId, runTimeoutMs, stepMaxTurns } from './limits.js';
 import type { LiveEntry, LiveSteps } from './live.js';
 import { runStartFrom } from './status.js';
 import type { StepInputs } from './step-inputs.js';
@@ -55,6 +55,11 @@ export interface ExecutorOptions {
   monotonicMs?: () => number;
   /** Waits before each retry of a failed `finishStep` (default 100 ms, 500 ms, 2 s). */
   finishRetryMs?: readonly number[];
+  /**
+   * How often a running step's row is stamped seen (`touchStep`, default 30 s). A step lost to a
+   * crash is charged up to its last stamp (v0.3 §3.3, lifecycle review M1).
+   */
+  heartbeatMs?: number;
 }
 
 /** Step kinds whose worktree is taken for publish (v0.3: `spec` and `onboard` publish too). */
@@ -70,6 +75,7 @@ export class Executor implements StepExecutor {
   private readonly graceMs: number;
   private readonly mono: () => number;
   private readonly finishRetryMs: readonly number[];
+  private readonly heartbeatMs: number;
 
   constructor(
     private readonly ctx: () => ServiceContext,
@@ -80,6 +86,7 @@ export class Executor implements StepExecutor {
     this.graceMs = opts.backstopGraceMs ?? 30_000;
     this.mono = opts.monotonicMs ?? (() => performance.now());
     this.finishRetryMs = opts.finishRetryMs ?? [100, 500, 2000];
+    this.heartbeatMs = opts.heartbeatMs ?? 30_000;
   }
 
   /**
@@ -89,9 +96,13 @@ export class Executor implements StepExecutor {
    */
   async reapOrphanStep(): Promise<boolean> {
     const store = this.ctx().store;
-    if (!(await store.getRunningStep())) return true;
+    const running = await store.getRunningStep();
+    if (!running) return true;
     // A step of this process is live, or about to take the slot: never touch it.
     if (this.live.all().length > 0) return false;
+    // Lifecycle review M1: the stale step of a `running` run belongs to the crash sweep (§3.3,
+    // the only restart handling), which may be waiting for the sandbox to answer. Leave it.
+    if (running.runId && (await store.getRun(running.runId))?.state === 'running') return false;
     const slot = await store.withSandboxSlot(
       async () => {
         await this.reapInSlot(null);
@@ -108,7 +119,11 @@ export class Executor implements StepExecutor {
     const running = await ctx.store.getRunningStep();
     if (!running) return;
     if (this.live.all().some((e) => e !== own && e.stepId === running.id)) return;
-    await ctx.store.failOrphanStep(running.id, 'service');
+    // Charged to its last heartbeat, and never past what was left of its run's limit (M1).
+    const run = running.runId ? await ctx.store.getRun(running.runId) : null;
+    const config = ctx.factory.current();
+    const capMs = run && config ? Math.max(0, runTimeoutMs(config) - run.wallMs) : undefined;
+    await ctx.store.failOrphanStep(running.id, 'service', capMs);
     ctx.log.error('run.orphan_step_failed', { stepId: running.id, runId: running.runId });
   }
 
@@ -153,13 +168,19 @@ export class Executor implements StepExecutor {
     if (i.runId && !run) throw new StoreConflictError('not-found', 'run not found');
     const modelId = run ? run.modelId : runnerModelId(config);
     if (!modelId) throw new StartRefused('preflight', ['model-not-allowed']);
-    // v0.3 §3.5, invariant 24: a run's step gets its kit from the locked pack, never a fallback.
-    // Triage and a session review (no run) still use the service's pack (V3-15 wires it).
+    // v0.3 §3.5, invariant 24: a run's step gets its kit and its stdin from the locked pack,
+    // never a fallback, whatever the caller passed (V3-15 choice 1: the built-in pack serves
+    // triage and session reviews only). A requeued run uses the lock applied now (choice 2);
+    // `step.started` records which pack each step ran with.
     let kitText = ctx.pack.kitText[i.kind];
+    let stdinText = i.stdinText;
+    let packUsed: string = ctx.pack.source?.commit ?? 'builtin';
     if (run) {
       const locked = await lockedPack(ctx, config);
       if ('rules' in locked) throw new StartRefused('preflight', ['lock']);
       kitText = locked.pack.kitText[i.kind];
+      if (i.kind !== 'triage') stdinText = locked.pack.stdin[i.kind];
+      packUsed = locked.pack.source?.commit ?? 'builtin';
     }
 
     // Invariant 16 (M1): a pause that landed after the caller's own check stops a run's step
@@ -179,9 +200,15 @@ export class Executor implements StepExecutor {
       mcpTokenHash: tokenHash,
       // v0.2 §3.3: a run-less verify step names the head it reviews (its `commit_sha`).
       ...(runless && i.checkout ? { commitSha: i.checkout.commit } : {}),
+      pack: packUsed,
       actor: 'service',
     });
     entry.stepId = step.id;
+    // The heartbeat (M1): a crash loses at most one interval of the step's charged time.
+    const beat = setInterval(() => {
+      ctx.store.touchStep(step.id).catch(() => undefined);
+    }, this.heartbeatMs);
+    beat.unref();
     if (tokenHash && i.input) this.inputs.hold(tokenHash, i.input);
 
     let handle: SandboxHandle | null = null;
@@ -240,7 +267,7 @@ export class Executor implements StepExecutor {
         ...(token ? { mcp: { url: ctx.mcpUrl(), token } } : {}),
         outputSchema: stepOutputJsonSchema(i.kind),
         kitText,
-        stdinText: i.stdinText,
+        stdinText,
       });
       // v0.3 §3.4 step 3: fixed pack files (the onboard scripts) beside the worktree, never in it.
       const own = new Set(plan.files.map((f) => f.pathRel));
@@ -281,6 +308,7 @@ export class Executor implements StepExecutor {
         throw err;
       } else throw err;
     } finally {
+      clearInterval(beat);
       if (tokenHash) this.inputs.drop(tokenHash);
       if (handle) await this.destroy(handle);
       entry.handle = null;
