@@ -22,6 +22,7 @@ import {
   ACTOR,
   BRIEF,
   baseUrl,
+  createItem,
   DAY,
   newRun,
   OWNER,
@@ -62,9 +63,8 @@ interface Env {
   cleanup(): Promise<void>;
 }
 
-/** Accept an agent item as `factory accept` would: a draft, then accept with the acceptor's login. */
-/** `acceptorLogin` null: the field is left out. */
-async function accept(store: Store, key: string, acceptorLogin: string | null = 'octo-owner') {
+/** Accept an item as `factory accept` would: a draft, then accept (v0.8: no login is stored). */
+async function accept(store: Store, key: string, acceptedBy = OWNER) {
   const item = await store.getWorkItemByKey(key);
   if (!item) throw new Error('no item');
   const brief = await store.insertDraftBrief({
@@ -78,8 +78,7 @@ async function accept(store: Store, key: string, acceptorLogin: string | null = 
     briefId: brief.id,
     version: brief.version,
     sha256: brief.sha256,
-    acceptedBy: OWNER,
-    ...(acceptorLogin === null ? {} : { acceptorLogin }),
+    acceptedBy,
     at: new Date(),
     run: newRun(item, 9),
     actor: ACTOR,
@@ -103,15 +102,7 @@ async function makeEnv(): Promise<Env> {
       await admin('UPDATE work_items SET state = $2 WHERE key = $1', [key, state]);
     },
     async addPersonItem(app) {
-      const item = await store.createWorkItem({
-        app,
-        requesterId: OWNER,
-        requesterLogin: 'octo-owner',
-        maskedRequestText: 'a person asks',
-        textExpiresAt: new Date(Date.now() + 30 * DAY),
-        actor: ACTOR,
-      });
-      return item.key;
+      return (await createItem(store, app)).key;
     },
     events: () => admin('SELECT event, data, run_id, work_item_id, actor, decision FROM run_log ORDER BY id'),
     cleanup: () => db.drop(),
@@ -168,7 +159,7 @@ describe.skipIf(!baseUrl)('raise store: postgres only', () => {
       const r = await raiseAt({ runId, key: 'k', evidence: { kind: 'command', script: 'npm test' } });
       if (!('admitted' in r) || r.admitted !== 'new') throw new Error('not admitted');
       const item = await env.store.getWorkItem(r.itemId);
-      expect(item).toMatchObject({ origin: 'agent', requesterId: null, requesterLogin: null, state: 'created' });
+      expect(item).toMatchObject({ origin: 'agent', requesterId: null, state: 'created' });
       expect(item?.raise).toMatchObject({
         raisedBy: 'core:implementer',
         raisedRunId: runId,
@@ -176,7 +167,9 @@ describe.skipIf(!baseUrl)('raise store: postgres only', () => {
         evidence: null,
       });
       const prepared = preparedFor({ runId, key: 'k' });
-      expect(await env.store.getText(item?.requestTextId ?? '')).toBe(raisedRequestText(prepared));
+      // v0.8 (inv-70): triage reads the `raised` row; no `request` row is written.
+      expect(await env.store.raisedTriageText(r.itemId)).toBe(raisedRequestText(prepared));
+      expect(await env.admin(`SELECT 1 FROM run_text WHERE kind <> 'raised'`)).toEqual([]);
       const [payload] = await env.admin<{ kind: string; body: string }>(
         'SELECT kind, body FROM run_text WHERE id = $1',
         [runId],
@@ -355,33 +348,28 @@ describe.skipIf(!baseUrl)('raise store: postgres only', () => {
   });
 
   describe('accept: the acceptor becomes the requester, once', () => {
-    it('needs the login on an agent item; sets both; raisedItems says accepted', async () => {
+    it('sets the requester on an agent item (no login, inv-70); raisedItems says accepted', async () => {
       const a = await raiseAt({ runId: await env.newRun(), key: 'k' });
       const key = 'key' in a ? a.key : '';
-      await expect(accept(env.store, key, null)).rejects.toMatchObject({ name: 'StoreInputError', code: 'accept' });
-      await expect(accept(env.store, key, 'not a login!')).rejects.toMatchObject({ code: 'accept' });
       expect((await env.store.getWorkItemByKey(key))?.state).toBe('triaged');
-      const { run } = await accept(env.store, key, 'octo-owner');
+      const { run } = await accept(env.store, key);
       expect(run.state).toBe('queued');
-      expect(await env.store.getWorkItemByKey(key)).toMatchObject({
-        requesterId: OWNER,
-        requesterLogin: 'octo-owner',
-        state: 'queued',
-        origin: 'agent',
-      });
+      const item = await env.store.getWorkItemByKey(key);
+      expect(item).toMatchObject({ requesterId: OWNER, state: 'queued', origin: 'agent' });
+      expect(item).not.toHaveProperty('requesterLogin');
       expect((await env.store.raisedItems())[0]?.accepted).toBe(true);
-      await expect(
-        env.admin(`UPDATE work_items SET requester_id = 7, requester_login = 'other' WHERE key = $1`, [key]),
-      ).rejects.toMatchObject({ code: '23514' });
+      await expect(env.admin(`UPDATE work_items SET requester_id = 7 WHERE key = $1`, [key])).rejects.toMatchObject({
+        code: '23514',
+      });
       await expect(env.admin(`UPDATE work_items SET origin = 'person' WHERE key = $1`, [key])).rejects.toMatchObject({
         code: '23514',
       });
     });
 
-    it('a person item keeps its requester whatever login is passed', async () => {
+    it('a person item keeps its requester whoever accepts', async () => {
       const key = await env.addPersonItem(CONTRACT_APP, T0);
-      await accept(env.store, key, 'someone-else');
-      expect((await env.store.getWorkItemByKey(key))?.requesterLogin).toBe('octo-owner');
+      await accept(env.store, key, 7);
+      expect((await env.store.getWorkItemByKey(key))?.requesterId).toBe(OWNER);
     });
 
     it('private never goes back to false', async () => {

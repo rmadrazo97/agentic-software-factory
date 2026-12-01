@@ -207,9 +207,11 @@ export interface LaunchStore {
   /** The forge ID behind an opaque ID; null once forgotten (or never known). Never creates. */
   forgeIdOf(opaqueId: string): Promise<number | null>;
   /**
-   * `factory-admin forget <id>` (C7): deletes the `person_ids` row and writes `person.forgotten`
-   * (actor `service`) in one transaction, so the opaque ID no longer names anyone; text-free log
-   * rows stay their 12 months. False: no such row, nothing written.
+   * `factory-admin forget <id>` (C7): deletes the `person_ids` row, clears that forge ID from
+   * `work_items.requester_id` and `briefs.accepted_by` (V8-14), and writes `person.forgotten`
+   * (actor `service`) in one transaction, so the opaque ID no longer names anyone and no forge ID
+   * of the person stays in either table; text-free log rows stay their 12 months. False: no such
+   * row, nothing written.
    */
   forgetPerson(opaqueId: string): Promise<boolean>;
   /** Sets `factory_state`'s operations columns (restore check, dump, offered release). */

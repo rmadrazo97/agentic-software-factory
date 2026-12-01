@@ -413,7 +413,7 @@ describe.skipIf(!baseUrl)('observation queries', () => {
       // A call site that asked for more than 30 days (the backstop needs no caller to be right).
       const stray = await s.putText('report', 'a report', new Date(now.getTime() + 90 * DAY));
       const young = await s.putText('report', 'a young report', new Date(now.getTime() + 90 * DAY));
-      for (const id of [idle.requestTextId ?? '', stray]) await backdate('run_text', id, 31);
+      await backdate('run_text', stray, 31);
       await backdate('run_text', young, 29);
       for (const id of [draft.id, liveBrief?.id ?? '', queuedBrief?.id ?? '']) await backdate('briefs', id, 31);
 
@@ -421,10 +421,9 @@ describe.skipIf(!baseUrl)('observation queries', () => {
         ...(await s.listLog({ workItemId: idle.id })),
         ...(await s.listLog({ workItemId: live.item.id })),
       ];
-      expect(await s.deleteExpiredTexts(now)).toBeGreaterThanOrEqual(2);
+      expect(await s.deleteExpiredTexts(now)).toBeGreaterThanOrEqual(1);
       expect(await s.getText(stray)).toBeNull();
       expect(await s.getText(young)).toBe('a young report');
-      expect((await s.getWorkItem(idle.id))?.requestTextId).toBeNull();
 
       const olderThan = new Date(now.getTime() - 30 * DAY);
       expect(await s.redactBriefs({ olderThan })).toBe(2);

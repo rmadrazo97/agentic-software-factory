@@ -412,7 +412,7 @@ describe.skipIf(!baseUrl)('sandbox and egress queries', () => {
 
     it('the sweep still counts only run_text rows', async () => {
       const at = new Date(Date.now() + 2 * DAY);
-      await s.putText('request', 'gone soon', new Date(Date.now() + DAY));
+      await s.putText('report', 'gone soon', new Date(Date.now() + DAY));
       const run = await vmRun();
       await s.addDenials(run.id, [{ host: 'x.example', port: 1, internal: false, count: 1 }], 'service');
       await admin(`UPDATE egress_denials SET first_at = now() - interval '40 days' WHERE run_id = $1`, [run.id]);

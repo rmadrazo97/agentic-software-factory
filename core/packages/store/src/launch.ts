@@ -591,15 +591,23 @@ export async function forgeIdOf(db: Db, opaqueId: string): Promise<number | null
 }
 
 /**
- * Deletes the link row (an item's `requester` goes NULL by its foreign key) and writes
- * `person.forgotten` (actor `service`, no data) in one transaction. The run log is not touched:
+ * Deletes the link row (an item's `requester` goes NULL by its foreign key), clears that forge ID
+ * from `work_items.requester_id` and `briefs.accepted_by` (V8-14; security review v0.8 finding 5:
+ * no forge ID of a forgotten person stays in either table, or in a dump), and writes
+ * `person.forgotten` (actor `service`, no data), in one transaction. The run log is not touched:
  * its text-free rows keep the opaque ID, which now names nobody, for their 12 months (C7).
  */
 export async function forgetPerson(db: Db, opaqueId: string): Promise<boolean> {
   if (!isPerson(opaqueId)) return false;
   return db.atomic(async (t) => {
-    const gone = await t.query('DELETE FROM person_ids WHERE opaque_id = $1 RETURNING 1', [opaqueId]);
+    const gone = await t.query<{ forge_id: string }>(
+      'DELETE FROM person_ids WHERE opaque_id = $1 RETURNING forge_id',
+      [opaqueId],
+    );
     if (!gone[0]) return false;
+    const forgeId = gone[0].forge_id;
+    await t.query('UPDATE work_items SET requester_id = NULL WHERE requester_id = $1', [forgeId]);
+    await t.query('UPDATE briefs SET accepted_by = NULL WHERE accepted_by = $1', [forgeId]);
     await appendLog(t, personRow('person.forgotten'));
     return true;
   });

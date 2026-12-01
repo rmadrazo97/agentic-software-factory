@@ -66,7 +66,8 @@ BEGIN
   IF OLD.evidence IS NOT NULL AND NEW.evidence IS DISTINCT FROM OLD.evidence THEN
     RAISE EXCEPTION 'work_items.evidence is set once' USING ERRCODE = 'check_violation';
   END IF;
-  IF OLD.requester_id IS NOT NULL AND NEW.requester_id IS DISTINCT FROM OLD.requester_id THEN
+  -- NULL -> id (set once) and id -> NULL (`forgetPerson`) only.
+  IF OLD.requester_id IS NOT NULL AND NEW.requester_id IS NOT NULL AND NEW.requester_id <> OLD.requester_id THEN
     RAISE EXCEPTION 'the requester is set once' USING ERRCODE = 'check_violation';
   END IF;
   IF NEW.onboard_repo IS DISTINCT FROM OLD.onboard_repo THEN
@@ -81,6 +82,38 @@ $$;
 
 ALTER TABLE work_items DROP CONSTRAINT IF EXISTS work_items_requester_pair;
 ALTER TABLE work_items DROP COLUMN requester_login;
+
+-- ---- forgetting a person (C7; security review v0.8 finding 5) ----
+-- `forgetPerson` also clears the forge ID it unlinks from `work_items.requester_id` and
+-- `briefs.accepted_by`, in the same transaction, so no forge ID of a forgotten person stays in either
+-- table (or in a dump). The rules that named a person therefore hold when the row is written, not
+-- forever after: a person's item is created naming its requester (an INSERT trigger, in place of
+-- the CHECK), and a brief is accepted naming its acceptor (event items excepted, as before).
+ALTER TABLE work_items DROP CONSTRAINT work_items_requester;
+CREATE FUNCTION work_items_created_requester() RETURNS trigger
+LANGUAGE plpgsql AS $$
+BEGIN
+  IF NOT (NEW.origin = 'agent' OR NEW.requester_id IS NOT NULL OR NEW.tracker_id IS NOT NULL) THEN
+    RAISE EXCEPTION 'work_items: a person''s item names its requester' USING ERRCODE = 'check_violation';
+  END IF;
+  RETURN NEW;
+END
+$$;
+REVOKE ALL ON FUNCTION work_items_created_requester() FROM PUBLIC;
+CREATE TRIGGER work_items_created_requester BEFORE INSERT ON work_items
+  FOR EACH ROW EXECUTE FUNCTION work_items_created_requester();
+
+CREATE OR REPLACE FUNCTION briefs_event_acceptor() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  -- Checked when the brief becomes accepted; a later NULL is the acceptor forgotten.
+  IF NEW.status = 'accepted' AND NEW.accepted_by IS NULL
+     AND (TG_OP = 'INSERT' OR OLD.status IS DISTINCT FROM 'accepted')
+     AND NOT EXISTS (SELECT 1 FROM work_items w WHERE w.id = NEW.work_item_id AND w.event_kind IS NOT NULL) THEN
+    RAISE EXCEPTION 'briefs: only an event item''s brief is accepted by no person' USING ERRCODE = 'check_violation';
+  END IF;
+  RETURN NEW;
+END;
+$$;
 
 -- ---- the request text ----
 ALTER TABLE work_items DROP COLUMN request_text_id;
