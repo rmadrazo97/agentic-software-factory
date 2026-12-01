@@ -2,17 +2,30 @@
 // service modules. It is the only file that imports an adapter package (dependency-cruiser rule
 // `only-wiring-imports-adapters`); everything else sees the seams.
 import { homedir } from 'node:os';
-import { join } from 'node:path';
-import { type DeployConfig, type DeployProxyConfig, SEAT_PASS_THROUGH_HOSTS, type StepInputSource } from '@asf/api';
+import { dirname, join } from 'node:path';
+import {
+  type DeployConfig,
+  type DeployProxyConfig,
+  type EffectiveModels,
+  type ModelRouteName,
+  routeOf,
+  SEAT_PASS_THROUGH_HOSTS,
+  type StepInputSource,
+} from '@asf/api';
 import { createGitHubForge } from '@asf/forge-github';
 import { ClaudeHarness } from '@asf/harness-claude';
 import { EnvoyRunner, type GuardResult, probeHostFirewall } from '@asf/proxy';
-import { createE2bSandbox } from '@asf/sandbox-e2b';
+import { anthropicRoute, openRouterRoute } from '@asf/route-key';
+import { createE2bSandbox, STEP_ROOT } from '@asf/sandbox-e2b';
 import { type RunnerChannel, sshChannel } from '@asf/sandbox-poc';
 import {
   type Clock,
   type Environment,
+  type KeyRoute,
+  type ModelRoute,
+  type ModelRoutes,
   noopTelemetry,
+  type Refusal,
   type Sandbox,
   type SeatListener,
   type SeatRoute,
@@ -21,28 +34,32 @@ import {
 } from '@asf/seams';
 import { createSeatBox, type SeatBox, type SeatRunnerChannel, sshSeatChannel } from '@asf/seat-box';
 import { OtlpTelemetry, otlpConfigFromEnv } from '@asf/telemetry-otlp';
+import { type BudgetOptions, createBudget, type LedgerBudget, meterModeOf } from './budget/index.js';
 import { readPrivateFile } from './config.js';
-import type {
-  ControlPublisher,
-  Digests,
-  EgressModule,
-  Exporter,
-  Gates,
-  Handover,
-  Module,
-  Parked,
-  Programs,
-  Publisher,
-  Raises,
-  Reaper,
-  Recovery,
-  Retention,
-  Reviewer,
-  RunControl,
-  ServiceAdapters,
-  ServiceConfig,
-  SessionLane,
-  StepExecutor,
+import {
+  type Budget,
+  BudgetNotWired,
+  type ControlPublisher,
+  type Digests,
+  type EgressModule,
+  type Exporter,
+  type Gates,
+  type Handover,
+  type Module,
+  type Parked,
+  type Programs,
+  type Publisher,
+  type Raises,
+  type Reaper,
+  type Recovery,
+  type Retention,
+  type Reviewer,
+  type RunControl,
+  type ServiceAdapters,
+  type ServiceConfig,
+  type ServiceContext,
+  type SessionLane,
+  type StepExecutor,
 } from './context.js';
 import * as egressFolder from './egress/index.js';
 import * as gatesFolder from './gates/index.js';
@@ -70,6 +87,160 @@ export const SEAT_ROUTE: SeatRoute = Object.freeze({
   countsSpend: false,
   prepare: async () => ({ env: {}, passThroughHosts: [...SEAT_PASS_THROUGH_HOSTS], harnessHost: 'seat-box' as const }),
 });
+
+// ---- v0.7: the key routes and the budget (plan-v0.7 3.1 to 3.6) ----
+
+/**
+ * What `anthropicRoute` needs as a default model. Never used: `KeyRoute.prepare` always gets the
+ * run's concrete model from the model map's tier (`run.modelId`), and the rule pins that one.
+ */
+const NO_DEFAULT_MODEL = 'claude-from-the-model-map';
+
+export interface KeyRouteWiringOptions {
+  /**
+   * Tests only: the origin of a fake Messages API (its host is what the rule binds). Default the
+   * provider's own (`https://api.anthropic.com`). No config field sets it.
+   */
+  anthropicBaseUrl?: string;
+  /** For route `openrouter`'s console-check age (default now). */
+  now?: Date;
+}
+
+/**
+ * Route `anthropic-api` for this deployment (3.1): the key's SDS name from `deploy.modelKey`, the
+ * meter mode from `deploy.meter.usage.anthropic` (count mode until spike T-1). Holds no key.
+ */
+export function anthropicApiRoute(deploy: DeployConfig, o: KeyRouteWiringOptions = {}): KeyRoute {
+  if (!deploy.modelKey) throw new DeployWiringError('route anthropic-api needs deploy.modelKey');
+  try {
+    return anthropicRoute({
+      secretRef: deploy.modelKey.secretRef,
+      mode: meterModeOf(deploy, 'anthropic'),
+      defaultModel: NO_DEFAULT_MODEL,
+      ...(o.anthropicBaseUrl ? { baseUrl: o.anthropicBaseUrl } : {}),
+    });
+  } catch (e) {
+    // The route's messages name the field, never a value.
+    throw new DeployWiringError(`route anthropic-api: ${e instanceof Error ? e.message : 'not configured'}`);
+  }
+}
+
+/** The routes a deployment wires (the route map), and why a route it names is off. */
+export interface ModelRouteWiring {
+  routes: ModelRoutes;
+  /** Route `openrouter` configured but off (spikes OR-1 and T-1, the console checks): its reasons. */
+  off: Refusal[];
+}
+
+/**
+ * The route map (3.1, 3.6, inv-64). A deployment with `deploy.modelKey` is on a key route: it wires
+ * `anthropic-api`, and `openrouter` when `deploy.openrouter` loads on, and **no `seat` route** (before
+ * V7-11 a key-route deployment builds no seat listener or host). Without `modelKey`: `seat` only, as
+ * v0.6. A run uses the route its row names (fixed at its start); a route missing here fails the
+ * step closed (`route-not-wired`), so a `seat` run never crosses the switch.
+ */
+export function modelRoutesFor(deploy: DeployConfig | undefined, o: KeyRouteWiringOptions = {}): ModelRouteWiring {
+  if (!deploy?.modelKey) return { routes: { seat: SEAT_ROUTE }, off: [] };
+  const routes: { -readonly [K in keyof ModelRoutes]: ModelRoutes[K] } = { 'anthropic-api': anthropicApiRoute(deploy, o) };
+  const off: Refusal[] = [];
+  if (deploy.openrouter !== undefined) {
+    const r = openRouterRoute(deploy.openrouter, o.now ?? new Date());
+    if (r.on) routes.openrouter = r.route;
+    else off.push(...r.refusals);
+  }
+  return { routes, off };
+}
+
+/**
+ * The model map against the route map (3.1): the route its provider and plan select, and whether
+ * this deployment wires it. Null when it does; else one refusal (fixed text, rule first).
+ */
+export function modelRouteProblem(models: Pick<EffectiveModels, 'provider' | 'plan'>, routes: ModelRoutes): Refusal | null {
+  const name: ModelRouteName | null = routeOf(models.provider, models.plan);
+  if (name === null) return { rule: 'route-unknown', message: 'models.provider and models.plan name no model route.' };
+  const route: ModelRoute | undefined = routes[name];
+  if (!route) {
+    return {
+      rule: 'route-not-wired',
+      message: `the model map selects route ${name}; this deployment does not wire it (deploy.modelKey, deploy.openrouter)`,
+    };
+  }
+  return null;
+}
+
+/** Marks a budget `defaultServiceParts` binds to the finished context. */
+const BUDGET_BINDER: unique symbol = Symbol('asf.budget.bind');
+
+type BindableBudget = LedgerBudget & { readonly [BUDGET_BINDER]: (ctx: () => ServiceContext) => void };
+
+export interface BudgetWiring {
+  budget: LedgerBudget;
+  /** Gives the budget its context (the store, the applied config, the log, the clock). */
+  bind(ctx: () => ServiceContext): void;
+}
+
+/**
+ * V7-5's budget for `ServiceAdapters.budget`, over a context it is given once the service exists
+ * (`defaultServiceParts` binds it; before that every call fails closed: `BudgetNotWired`). A notice
+ * sent once (3.3) is logged by kind; the doors read it from `config` (`ConfigView.budget`).
+ */
+export function budgetFor(o: BudgetOptions = {}): BudgetWiring {
+  let ctx: (() => ServiceContext) | null = null;
+  const budget = createBudget(
+    () => {
+      if (!ctx) throw new BudgetNotWired();
+      return ctx();
+    },
+    {
+      ...o,
+      onNotice: async (n) => {
+        ctx?.().log.info('budget.notice_sent', { kind: n.kind, period: n.period, counted: n.counted });
+        await o.onNotice?.(n);
+      },
+    },
+  );
+  const bind = (c: () => ServiceContext) => {
+    ctx = c;
+  };
+  Object.defineProperty(budget, BUDGET_BINDER, { value: bind });
+  return { budget, bind };
+}
+
+/** Binds a budget made by `budgetFor` to the context; false for any other budget (left as it is). */
+export function bindBudget(budget: Budget | undefined, ctx: () => ServiceContext): boolean {
+  const bind = budget ? (budget as Partial<BindableBudget>)[BUDGET_BINDER] : undefined;
+  if (typeof bind !== 'function') return false;
+  bind(ctx);
+  return true;
+}
+
+/**
+ * Service start (plan 3.4, V7-5): loads the month before any step can ask, then logs what would
+ * stop a key-route start (the route map, `preflight`) and the "Needs you" lines, by rule and count
+ * only. Never throws: a refusal shows in `status` and refuses each start, it does not stop the service.
+ */
+export async function startBudget(
+  ctx: Pick<ServiceContext, 'budget' | 'routes' | 'factory' | 'log' | 'clock'>,
+): Promise<void> {
+  const b = ctx.budget as Partial<LedgerBudget>;
+  try {
+    if (typeof b.refresh === 'function') await b.refresh(ctx.clock.now());
+  } catch (e) {
+    ctx.log.error('startup.budget_refresh_failed', { error: e instanceof Error ? e.name : 'unknown' });
+  }
+  const cfg = ctx.factory.current();
+  if (cfg) {
+    const p = modelRouteProblem(cfg.models, ctx.routes);
+    if (p) ctx.log.warn('startup.model_route', { rule: p.rule });
+  }
+  try {
+    for (const r of ctx.budget.preflight()) ctx.log.warn('startup.budget_preflight', { rule: r.rule });
+    const needs = typeof b.needsYou === 'function' ? b.needsYou(ctx.clock.now()) : [];
+    if (needs.length > 0) ctx.log.warn('startup.budget_needs_you', { lines: needs.length });
+  } catch (e) {
+    ctx.log.error('startup.budget_preflight_failed', { error: e instanceof Error ? e.name : 'unknown' });
+  }
+}
 
 export interface WiringOptions {
   /** Host folder for the forge's bare mirrors (default `~/.local/share/asf/mirrors`). */
@@ -255,8 +426,12 @@ export async function sandboxAdapters(
 ): Promise<Pick<ServiceAdapters, 'sandbox' | 'proxy' | 'harnessHosts' | 'seatTools'>> {
   const deploy = config.deploy;
   if (!deploy?.sandbox) throw new DeployWiringError(NO_DEPLOY_MESSAGE);
-  if (!deploy.proxy || !deploy.seatBox)
-    throw new DeployWiringError('deploy.sandbox needs deploy.proxy and deploy.seatBox');
+  // v0.7 (3.5, inv-64): a key-route deployment runs the harness in the microVM and builds no seat
+  // box, no seat tools and no `seat-box` host; a seat box beside a key is refused.
+  if (deploy.modelKey && deploy.seatBox)
+    throw new DeployWiringError('deploy.modelKey and deploy.seatBox exclude each other (inv-64)');
+  if (!deploy.proxy || (!deploy.seatBox && !deploy.modelKey))
+    throw new DeployWiringError('deploy.sandbox needs deploy.proxy and deploy.seatBox (or deploy.modelKey)');
   const proxy = envoyRunnerFor(deploy.proxy);
   let microVm: Sandbox | null;
   try {
@@ -266,6 +441,9 @@ export async function sandboxAdapters(
     throw new DeployWiringError(e instanceof Error ? e.message : 'deploy.sandbox could not be wired');
   }
   if (!microVm) throw new DeployWiringError('deploy.sandbox could not be wired');
+  // v0.7: the raw microVM (the harness folder lives there, 3.5); the step's `sandbox` harness host
+  // is the harness's own (`Harness.sandboxHost`), made per microVM by the run module.
+  if (!deploy.seatBox) return { sandbox: microVm, proxy, harnessHosts: {} };
   const seatBox = seatBoxParts({
     microVm,
     seatRunner: seatChannel(config, deploy.seatBox),
@@ -313,9 +491,15 @@ export async function createAdapters(config: ServiceConfig, opts: WiringOptions 
     mirrorRoot: opts.mirrorRoot ?? join(homedir(), '.local', 'share', 'asf', 'mirrors'),
   });
   const places = await sandboxAdapters(config);
+  // v0.7: the route map (3.1, inv-64); a key-route deployment wires no `seat`.
+  const { routes } = modelRoutesFor(config.deploy);
   // Spike S3-1 (request V3-3 #3): undefined keeps the safe default (settings may load mid-run).
   const harness = new ClaudeHarness({
     binaryPath: config.harnessBinaryPath,
+    // v0.7 (3.5; request V7-7 §4): on a key route the harness runs as the microVM's run user
+    // (the template's `/opt/asf/harness/<pin>/claude`, `harnessBinaryPath`), whose home is the
+    // step root's parent; on `seat` the seat box's own default.
+    ...(config.deploy?.modelKey ? { home: dirname(STEP_ROOT) } : {}),
     ...(config.spikeS3?.settingsMayLoadMidRun !== undefined
       ? { settingsMayLoadMidRun: config.spikeS3.settingsMayLoadMidRun }
       : {}),
@@ -324,8 +508,9 @@ export async function createAdapters(config: ServiceConfig, opts: WiringOptions 
     forge,
     ...places,
     harness,
-    // v0.7: `seat` only until V7-10 wires the key routes from the model map and `deploy`.
-    routes: { seat: SEAT_ROUTE },
+    routes,
+    // v0.7 (V7-5): spend, caps, the month; bound to the context by `defaultServiceParts`.
+    budget: budgetFor().budget,
     telemetry: opts.telemetry ?? noopTelemetry,
     clock: systemClock,
   };
@@ -503,6 +688,8 @@ export function defaultServiceParts(
       c: unknown,
       opts: unknown,
     ) => Record<string, unknown>;
+    // v0.7: a budget made by `budgetFor` reads this context (the store, the applied map, the log).
+    bindBudget(ctx().budget, ctx);
     const runParts = runFactory(ctx, o.seatTools ? { executor: { seatTools: o.seatTools } } : {});
     const sessionParts = factoryOf(session, E.session.factory, E.session.path)(ctx) as Record<string, unknown>;
     const modules: Module[] = [

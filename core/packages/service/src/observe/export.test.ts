@@ -9,6 +9,7 @@ import {
   type ExportStepColumns,
   type LogEntryInput,
   type LogEventName,
+  type ModelCall,
   type RunLogEntry,
   type StoreQueries,
 } from '@asf/api';
@@ -101,9 +102,26 @@ class FakeExportStore {
     this.appended.push(e);
     return 0;
   }
+  /** v0.7: the stored calls, and the steps whose calls were read. */
+  modelCalls: ModelCall[] = [];
+  readonly callsRead: string[] = [];
+  async modelCallsOf(stepId: string): Promise<ModelCall[]> {
+    this.callsRead.push(stepId);
+    return this.modelCalls.filter((c) => c.stepId === stepId);
+  }
 }
 
-function setup(o: { enabled?: boolean; tickMs?: number; batchRows?: number; runnerModel?: string | null } = {}) {
+function setup(
+  o: {
+    enabled?: boolean;
+    tickMs?: number;
+    batchRows?: number;
+    runnerModel?: string | null;
+    /** v0.7: the applied map's plan (default `seat`) and whether the deployment is in usage mode. */
+    plan?: 'seat' | 'api';
+    usage?: boolean;
+  } = {},
+) {
   const store = new FakeExportStore();
   const telemetry = new RecordingTelemetry();
   const clock = new FakeClock(AT);
@@ -112,13 +130,14 @@ function setup(o: { enabled?: boolean; tickMs?: number; batchRows?: number; runn
   const cfg = {
     policy: { ceilings: { models: runner === null ? [] : ['standard'] } },
     runner: { model: 'standard' },
-    models: { provider: 'anthropic', plan: 'seat', tiers: { standard: runner ?? 'x' } },
+    models: { provider: 'anthropic', plan: o.plan ?? 'seat', tiers: { standard: runner ?? 'x' } },
   };
   const ctx = {
     config: {
       owner: { login: 'owner-login-canary', id: OWNER },
       environment: 'local',
       telemetry: { enabled: o.enabled ?? true, environment: 'pilot' },
+      deploy: { meter: { usage: { anthropic: o.usage === true } } },
     },
     store: store as unknown as StoreQueries,
     telemetry,
@@ -434,6 +453,97 @@ describe('the mapper: steps and places', () => {
         },
       },
     ]);
+  });
+
+  // v0.7 (request V7-9 §2): per-call generations from `model_calls` in usage mode, no double count.
+  const call = (seq: number, over: Partial<ModelCall> = {}): ModelCall => ({
+    runId: RUN,
+    stepId: STEP,
+    seq,
+    model: 'claude-run-model',
+    provider: 'anthropic-canary-provider',
+    status: 200,
+    input: 100,
+    output: 20,
+    cacheRead: 5,
+    cacheWrite: null,
+    micros: 1_234_567n,
+    priced: true,
+    priceRef: `${'c'.repeat(40)}:claude-run-model`,
+    drift: false,
+    at: new Date(AT.getTime() - 1_000 * (10 - seq)),
+    ...over,
+  });
+  const usageRun = { ...RUN_COLS, route: 'anthropic-api' as const, meterMode: 'usage' as const };
+
+  it('usage mode: one proxy generation per stored call; the harness result carries no dollars', async () => {
+    const s = setup({ plan: 'api', usage: true });
+    s.store.modelCalls = [call(1), call(2, { priced: false, input: null, output: null, cacheRead: null, model: null })];
+    s.store.rows = [
+      row('step.ended', { ...end, kind: 'build', turns: 4, reportedCostUsd: 9.99 }, { run: usageRun, stepId: STEP }),
+    ];
+    await s.exporter.tick();
+    const gens = s.telemetry.calls.filter((c) => c.kind === 'generation').map((c) => c.a);
+    expect(gens).toHaveLength(3);
+    expect(gens[0]).toMatchObject({ source: 'harness-result', turns: 4 });
+    expect(gens[0]).not.toHaveProperty('reportedCostUsd');
+    expect(gens[1]).toEqual({
+      runId: RUN,
+      run: expect.objectContaining({ runId: RUN, providerPlan: 'anthropic/anthropic-api' }),
+      stepId: STEP,
+      seq: 1,
+      model: 'claude-run-model',
+      turns: 1,
+      source: 'proxy',
+      priced: true,
+      inputTokens: 100,
+      outputTokens: 20,
+      cacheReadTokens: 5,
+      costUsd: 1.234567,
+      at: call(1).at,
+    });
+    expect(gens[2]).toEqual(expect.objectContaining({ seq: 2, priced: false, costUsd: 1.234567 }));
+    expect(gens[2]).not.toHaveProperty('model');
+    expect(gens[2]).not.toHaveProperty('inputTokens');
+    // The ledger's dollars once: nothing but the proxy generations carries a cost.
+    const total = gens.reduce((m, g) => m + (g.costUsd ?? 0) + (g.reportedCostUsd ?? 0), 0);
+    expect(total).toBeCloseTo(2.469134, 6);
+    // Never the provider, the price reference or the status.
+    const text = JSON.stringify(gens);
+    for (const never of ['anthropic-canary-provider', 'c'.repeat(40), 'status']) expect(text).not.toContain(never);
+  });
+
+  it('count mode or seat: no call is read; the harness result keeps its reported figure (evidence)', async () => {
+    for (const run of [{ ...RUN_COLS, route: 'anthropic-api' as const, meterMode: 'count' as const }, RUN_COLS]) {
+      const s = setup({ plan: 'api' });
+      s.store.modelCalls = [call(1)];
+      s.store.rows = [row('step.ended', { ...end, kind: 'build', turns: 4, reportedCostUsd: 0.42 }, { run, stepId: STEP })];
+      await s.exporter.tick();
+      const gens = s.telemetry.calls.filter((c) => c.kind === 'generation').map((c) => c.a);
+      expect(gens).toEqual([expect.objectContaining({ source: 'harness-result', reportedCostUsd: 0.42 })]);
+      expect(s.store.callsRead).toEqual([]);
+    }
+  });
+
+  it('a run-less step on a usage-mode key route: its calls by item key; on seat none are read', async () => {
+    const s = setup({ plan: 'api', usage: true });
+    s.store.modelCalls = [call(1, { runId: null })];
+    s.store.rows = [
+      row('step.ended', { ...end, kind: 'triage', turns: 2, reportedCostUsd: null }, { run: null, key: 'ASF-8', stepId: STEP }),
+    ];
+    await s.exporter.tick();
+    const gens = s.telemetry.calls.filter((c) => c.kind === 'generation').map((c) => c.a);
+    expect(gens.map((g) => [g.source, g.workItemKey, g.runId])).toEqual([
+      ['harness-result', 'ASF-8', undefined],
+      ['proxy', 'ASF-8', undefined],
+    ]);
+    const seat = setup({ usage: true });
+    seat.store.modelCalls = [call(1, { runId: null })];
+    seat.store.rows = [
+      row('step.ended', { ...end, kind: 'triage', turns: 2, reportedCostUsd: null }, { run: null, key: 'ASF-8', stepId: STEP }),
+    ];
+    await seat.exporter.tick();
+    expect(seat.store.callsRead).toEqual([]);
   });
 
   it('no turns, or no model for a run-less step: the step only', async () => {

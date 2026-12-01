@@ -12,7 +12,11 @@ import {
   CLAUDE_HARNESS_TYPE,
   CLAUDE_PERMISSION_MODE,
   CLAUDE_PERMISSION_PROMPTS,
+  isKeyRoute,
   isRaiseStepKind,
+  KEY_PLACEHOLDER_RE,
+  KEY_ROUTE_CREDENTIAL_ENV,
+  KEY_ROUTE_ENV_KEYS,
   mcpConfigFor,
   parseClaudeVersion,
   RAISE_TOOL_ID,
@@ -20,11 +24,13 @@ import {
   stepToolsFor,
 } from '@asf/api';
 import { HARNESS_DIR_FROM_CWD } from '../layout.js';
+import { proxyEnvFor } from '../proxy-env.js';
 import { PREFLIGHT_RULES } from '../rules.js';
 import type {
   Harness,
   HarnessHost,
   HarnessResult,
+  KeyRouteLaunch,
   LaunchInput,
   LaunchPlan,
   PreflightInput,
@@ -172,7 +178,7 @@ export class FakeHarness implements Harness {
     if (t.mcp && !mcp) throw new Error(`${i.kind} needs an MCP token`);
     return {
       argv,
-      env: this.env(),
+      env: i.route === undefined ? this.env() : { ...this.env(), ...keyRouteEnv(i) },
       stdin: i.stdinText,
       files: [
         { pathRel: HARNESS_FILES.mcpConfig, content: JSON.stringify(mcpConfigFor(mcp)), mode: 0o600 },
@@ -231,4 +237,26 @@ export function parseClaudeResult(stdout: string): HarnessResult {
   }
   if (structured === null || typeof structured !== 'object') return { ...base, errorCode: 'bad-output' };
   return { ...base, ok: true, structured };
+}
+
+/**
+ * v0.7 (3.5): a key-route launch's added environment, checked as `harnessKeyRouteContract` says:
+ * the sandbox host only; exactly the route's variables, its credential the placeholder; never a
+ * subscription login or a cloud flag; then nonessential traffic off and the proxy variables.
+ */
+function keyRouteEnv(i: LaunchInput): Record<string, string> {
+  const r = i.route as KeyRouteLaunch;
+  if (i.harnessHost !== 'sandbox') throw new Error('a key route runs the harness on the sandbox host only');
+  if (!isKeyRoute(r.name)) throw new Error('not a key route');
+  const names = Object.keys(r.env).sort();
+  if (JSON.stringify(names) !== JSON.stringify([...KEY_ROUTE_ENV_KEYS[r.name]].sort()))
+    throw new Error("the route environment is not exactly the route's variables");
+  if (!KEY_PLACEHOLDER_RE.test(r.env[KEY_ROUTE_CREDENTIAL_ENV[r.name]] ?? ''))
+    throw new Error("the route's credential is not its placeholder");
+  if (!/^http:\/\/[0-9.]+:\d{1,5}$/.test(r.proxyUrl)) throw new Error('the proxy URL is not http://<IPv4>:<port>');
+  return {
+    ...r.env,
+    CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1',
+    ...proxyEnvFor({ url: r.proxyUrl, caPem: '' }),
+  };
 }

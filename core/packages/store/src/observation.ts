@@ -70,6 +70,7 @@ const EXPORT_COLUMNS = `l.id, l.at, l.work_item_id, l.run_id, l.step_id, l.event
   r.id AS r_id, rwi.key AS r_item_key, r.app AS r_app, r.agent AS r_agent, r.lane AS r_lane,
   r.trigger AS r_trigger, r.harness_type AS r_harness_type, r.route AS r_route, r.model_id AS r_model_id,
   r.app_commit AS r_app_commit, r.factory_commit AS r_factory_commit, rwi.requester_id AS r_requester_id,
+  r.meter_mode AS r_meter_mode,
   s.id AS s_id, s.kind AS s_kind, s.started_at AS s_started_at, s.ended_at AS s_ended_at, s.commit_sha AS s_commit_sha`;
 
 function toExportRow(r: Row): ExportRow {
@@ -94,6 +95,10 @@ function toExportRow(r: Row): ExportRow {
             appCommit: String(r.r_app_commit),
             factoryCommit: String(r.r_factory_commit),
             requesterForgeId: Number(r.r_requester_id),
+            meterMode:
+              r.r_meter_mode === 'count' || r.r_meter_mode === 'usage'
+                ? (r.r_meter_mode as NonNullable<ExportRow['run']>['meterMode'])
+                : null,
           },
     step:
       r.s_id === null || r.s_id === undefined

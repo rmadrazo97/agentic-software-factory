@@ -6,8 +6,9 @@
 // The tick runs on its own timer (V4-9), outside every run transaction, and never throws: a store
 // error, a throwing adapter or a hanging endpoint costs at most this tick (invariant 32). With
 // export off it maps nothing and creates no `person_ids` row: the cursor follows the log.
-import { EXPORT_BATCH_MAX, type ExportBatch } from '@asf/api';
+import { EXPORT_BATCH_MAX, type ExportBatch, isKeyRoute, routeOf } from '@asf/api';
 import type { Environment, ExportFailureStatus, Telemetry } from '@asf/seams';
+import { meterModeOf } from '../budget/facts.js';
 import type { Exporter, ServiceContext } from '../context.js';
 import { runnerModelId } from '../run/limits.js';
 import {
@@ -89,6 +90,15 @@ export function createExporter(ctx: ExporterContext, opts: ExporterOptions = {})
         const cfg = ctx.factory.current();
         return cfg === null ? null : runnerModelId(cfg);
       },
+      // v0.7 (request V7-9 §2): run-less steps are metered on the applied map's route.
+      runlessMeterMode() {
+        const cfg = ctx.factory.current();
+        const route = cfg === null ? null : routeOf(cfg.models.provider, cfg.models.plan);
+        return cfg !== null && route !== null && isKeyRoute(route)
+          ? meterModeOf(ctx.config.deploy, cfg.models.provider)
+          : null;
+      },
+      stepCalls: (stepId) => ctx.store.modelCallsOf(stepId),
     };
   }
 

@@ -30,6 +30,7 @@ import {
 } from '@asf/api';
 import { ForgeError } from '@asf/seams';
 import { type Caller, HandoverRefused, type HandoverStart, NotWired, type ServiceContext } from '../context.js';
+import { newRunRoute } from '../run/key-route.js';
 import { type BriefRefusalCheck, displayLine, refuseAccept, requestApp } from './common.js';
 import { isUnacceptedAgentItem, mayAccept } from './raised.js';
 
@@ -367,17 +368,16 @@ function newRunFields(
     ? config.models.tiers[config.runner.model]
     : undefined;
   if (!modelId) throw new ApiError('refused', 'the Runner model tier has no model ID', 'model-not-mapped');
-  // v0.7 (V7-0): runs are made on `seat` until V7-6 records the model map's route.
-  if (ctx.routes.seat?.name !== 'seat')
-    throw new ApiError('refused', 'only route seat exists in v0.1', 'route-not-seat');
+  // v0.7 (3.1, 3.6; request V7-6 #4): the run is made on the route the applied model map selects.
+  const { route, spendNote } = newRunRoute(ctx, config);
   const delivered = ctx.sandbox.delivers();
   return {
     workItemId: i.workItemId,
     app: i.app,
     lane: 'development',
     agent: config.lane.agent,
-    route: 'seat',
-    spendNote: 'seat, uncounted',
+    route,
+    spendNote,
     isolationDelivered: delivered.isolation,
     egressDelivered: delivered.egress,
     harnessType: config.runner.harness.type,

@@ -14,6 +14,8 @@ import {
   DeniedHostSchema,
   type ItemState,
   METER_MODES,
+  MODEL_CALLS_OF_MAX,
+  type ModelCall,
   type MonthSpend,
   type NewModelCall,
   type RunMeter,
@@ -36,6 +38,8 @@ type KeyRouteQueries = Pick<
   | 'addReportedUsd'
   | 'monthSpend'
   | 'putNotice'
+  | 'noticesOf'
+  | 'modelCallsOf'
   | 'setBudgetHold'
   | 'budgetQueued'
   | 'expireBudgetQueued'
@@ -52,6 +56,8 @@ export function keyRouteQueries(db: Db): KeyRouteQueries {
     addReportedUsd: (runId, micros) => addReportedUsd(db, runId, micros),
     monthSpend: (at) => monthSpend(db, at),
     putNotice: (n) => putNotice(db, n),
+    noticesOf: (month) => noticesOf(db, month),
+    modelCallsOf: (stepId) => modelCallsOf(db, stepId),
     setBudgetHold: (runId, h) => setBudgetHold(db, runId, h),
     budgetQueued: () => budgetQueued(db),
     expireBudgetQueued: (i) => expireBudgetQueued(db, i),
@@ -403,6 +409,58 @@ export async function putNotice(db: Db, n: { period: string; kind: BudgetNoticeK
     });
     return true;
   });
+}
+
+const MONTH = /^(\d{4})-(\d{2})$/;
+
+/** The notices sent in the UTC month `YYYY-MM` (request V7-8 §2), by period then kind. */
+export async function noticesOf(db: Db, month: string): Promise<{ period: string; kind: BudgetNoticeKind }[]> {
+  const m = typeof month === 'string' ? MONTH.exec(month) : null;
+  const mo = m ? Number(m[2]) : 0;
+  if (!m || mo < 1 || mo > 12) throw new StoreInputError('notice', 'month must be YYYY-MM');
+  const from = `${m[1]}-${m[2]}-01`;
+  const rows = await db.query<{ period: string; kind: string }>(
+    `SELECT to_char(period, 'YYYY-MM-DD') AS period, kind FROM budget_notices
+      WHERE period >= $1::date AND period < ($1::date + interval '1 month')
+      ORDER BY period, kind`,
+    [from],
+  );
+  return rows
+    .filter((r) => (BUDGET_NOTICE_KINDS as readonly string[]).includes(r.kind))
+    .map((r) => ({ period: r.period, kind: r.kind as BudgetNoticeKind }));
+}
+
+// ---- the exporter's read of a step's calls (request V7-9 §2) ----
+
+const num = (v: unknown): number | null => (v === null || v === undefined ? null : Number(v));
+const str = (v: unknown): string | null => (v === null || v === undefined ? null : String(v));
+
+/** A step's `model_calls` rows by `seq` (at most `MODEL_CALLS_OF_MAX`); none for a malformed step ID. */
+export async function modelCallsOf(db: Db, stepId: string): Promise<ModelCall[]> {
+  if (!isUuid(stepId)) return [];
+  const rows = await db.query<Record<string, unknown>>(
+    `SELECT run_id, step_id, seq, model, provider, status, input, output, cache_read, cache_write,
+            usd::text AS usd, priced, price_ref, drift, at
+       FROM model_calls WHERE step_id = $1 ORDER BY seq ASC LIMIT $2`,
+    [stepId, MODEL_CALLS_OF_MAX],
+  );
+  return rows.map((r) => ({
+    runId: str(r.run_id),
+    stepId: String(r.step_id),
+    seq: Number(r.seq),
+    model: str(r.model),
+    provider: str(r.provider),
+    status: Number(r.status),
+    input: num(r.input),
+    output: num(r.output),
+    cacheRead: num(r.cache_read),
+    cacheWrite: num(r.cache_write),
+    micros: usdToMicros(r.usd),
+    priced: r.priced === true,
+    priceRef: String(r.price_ref ?? ''),
+    drift: r.drift === true,
+    at: r.at instanceof Date ? r.at : new Date(String(r.at)),
+  }));
 }
 
 // ---- the budget queue (3.3) ----

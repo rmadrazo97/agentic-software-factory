@@ -47,6 +47,7 @@ import {
   type ActionOutput,
   type Actor,
   type AutoMergeBlocker,
+  type ConfigView,
   type CorePack,
   type DeployConfig,
   type DigestView,
@@ -928,6 +929,11 @@ export interface EgressPlanRequest {
    */
   appCredentials: readonly string[] | null;
   deploy: DeployConfig;
+  /**
+   * v0.7 (3.5, inv-69): the MCP door the microVM may reach (its port, `MCP_PATH`), for a step with a
+   * run token whose harness runs in the microVM; null or absent: no service path at all.
+   */
+  mcp?: { port: number; path: string } | null;
 }
 
 /**
@@ -1038,6 +1044,11 @@ export interface Budget {
   meterFor(step: { runId: string | null; stepId: string }): Meter;
   price(r: UsageRecord, at: Date): number;
   sweep(now: Date): Promise<void>;
+  /**
+   * v0.7 (request V7-8 §2): `ConfigView.budget` without `notices` (the `config` action reads those
+   * from the store): null on `seat` or with no applied config. Absent: the `config` view has none.
+   */
+  view?(now?: Date): ConfigView['budget'];
 }
 
 /** Thrown by the placeholder budget's `price` and by its meter's `admit` (fail closed). */

@@ -31,6 +31,7 @@ import type {
   BudgetQueuedRun,
   CredentialLease,
   FactoryState,
+  ModelCall,
   MonthSpend,
   NewModelCall,
   NewRun,
@@ -48,6 +49,7 @@ import type {
   Containment,
   ItemState,
   Lane,
+  MeterMode,
   ModelRouteName,
   RunReason,
   RunStartFrom,
@@ -70,6 +72,8 @@ import type { IsoWeek } from './week.js';
  * `max(id)` and skips the tick when a writer holds it. The same bound applies when export is off.
  */
 export const EXPORT_LOCK = { namespace: 0x41534602, key: 1 } as const;
+/** v0.7: `model_calls` rows `modelCallsOf` returns for one step at most (the rest are not exported). */
+export const MODEL_CALLS_OF_MAX = 5000;
 /** Rows one export tick reads at most (3.1 step 2). */
 export const EXPORT_BATCH_MAX = 500;
 
@@ -106,6 +110,12 @@ export interface ExportRunColumns {
    * owner's opaque ID (`opaqueId`) as `user.id`, and nothing for anyone else (3.1 step 6).
    */
   requesterForgeId: number;
+  /**
+   * v0.7: `runs.meter_mode` (null on `seat` or before the run's start). In usage mode the step's
+   * per-call generations come from `model_calls` (`modelCallsOf`), and the harness-result
+   * generation carries no dollars (request V7-9 §2: no double count).
+   */
+  meterMode?: MeterMode | null;
 }
 
 /** The `run_steps` row of a `step.ended` row (the step span and its `generation`, 3.1 step 4). */
@@ -802,6 +812,16 @@ export interface StoreQueries extends RaiseStore {
    * callers never both send one (inv-60).
    */
   putNotice(n: { period: string; kind: BudgetNoticeKind; actor: Actor }): Promise<boolean>;
+  /**
+   * v0.7 (request V7-8 §2): the notices sent in the UTC month `month` (`YYYY-MM`): every row of
+   * `budget_notices` whose `period` falls in it, ordered by period then kind (`ConfigView.budget.notices`).
+   */
+  noticesOf(month: string): Promise<{ period: string; kind: BudgetNoticeKind }[]>;
+  /**
+   * v0.7 (request V7-9 §2): the step's `model_calls` rows by `seq`, at most `MODEL_CALLS_OF_MAX`
+   * (the exporter's per-call generations; usage mode). Empty for an unknown or malformed step.
+   */
+  modelCallsOf(stepId: string): Promise<ModelCall[]>;
   /**
    * Puts a `queued` run in the budget queue (`runs.budget_queued_at = now()`, set once while
    * queued) and writes `run.budget_queued {startClass}`; or, with `held: false`, takes it out

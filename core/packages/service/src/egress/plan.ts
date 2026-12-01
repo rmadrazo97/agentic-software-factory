@@ -39,15 +39,11 @@ export interface McpDoorRule {
   path: string;
 }
 
-/**
- * `EgressModule.plan`'s input with the MCP door (V7-6; request V7-6 §1 asks for the field on
- * `EgressPlanRequest`). `mcp`: the step has a run token and its harness runs in the microVM; null
- * or absent: no service path at all.
- */
-export type KeyEgressPlanRequest = EgressPlanRequest & { mcp?: McpDoorRule | null };
+/** `EgressModule.plan`'s input (request V7-6 §1 landed: `EgressPlanRequest.mcp`); kept as a name. */
+export type KeyEgressPlanRequest = EgressPlanRequest;
 
-/** `buildEgressPlan`'s input with v0.7's two fields (V7-4 adds them to `EgressPlanInput`). */
-type PlanInputV07 = EgressPlanInput & { model?: ModelRule | null; mcp?: McpDoorRule | null };
+/** `buildEgressPlan`'s input (V7-4 gave `EgressPlanInput` both v0.7 fields); kept as a name. */
+type PlanInputV07 = EgressPlanInput;
 
 function asRefusal(g: GateRefusal): Refusal {
   return { rule: g.check, message: `${g.rule}: ${g.message}` };

@@ -18,11 +18,13 @@ import {
   FACTORY_FILES,
   FACTORY_LOCK_FILE,
   INJECTION_MODE,
+  isKeyRoute,
   type LockedPack,
   MCP_SESSION_PATH,
   type PackRefusal,
   type PolicySpec,
   type Repo,
+  routeOf,
   type SpecApi,
   type SpecProblem,
   type SpecResult,
@@ -404,7 +406,33 @@ export async function buildConfigView(ctx: ServiceContext, mcpUrl: string): Prom
     pack: cfg?.pack ? { ref: cfg.pack.ref, commit: cfg.pack.commit, contentHash: cfg.pack.contentHash } : null,
     oauth: ctx.config.oauth ? { issuer: ctx.config.oauth.issuer } : null,
     sandbox: sandboxView(ctx, cfg),
+    budget: await budgetView(ctx),
   };
+}
+
+/**
+ * v0.7 (3.3, 3.4; request V7-8 §2): the `config` budget block: the budget's own view (route, mode,
+ * month, provider limit and tier, prices; null on `seat`) and the notices sent this UTC month, so
+ * every door can post each notice once (the day notice included). A failed notices read leaves the
+ * list out (a door then falls back to the month's level); it never fails the `config` action.
+ */
+async function budgetView(ctx: Pick<ServiceContext, 'budget' | 'store' | 'clock' | 'log'>): Promise<ConfigView['budget']> {
+  const now = ctx.clock.now();
+  let view: ConfigView['budget'];
+  try {
+    view = ctx.budget.view?.(now) ?? null;
+  } catch {
+    ctx.log.warn('config.budget_view_failed', {});
+    return null;
+  }
+  if (!view) return null;
+  try {
+    const notices = await ctx.store.noticesOf(now.toISOString().slice(0, 7));
+    return { ...view, notices: notices.slice(0, 64) };
+  } catch {
+    ctx.log.warn('config.notices_unreadable', {});
+    return view;
+  }
 }
 
 /**
@@ -430,8 +458,8 @@ function sandboxView(
       isolation: isolation as (typeof DELIVERED_ISOLATION)[number],
       egress: egress as (typeof EGRESS_ORDER)[number],
     },
-    // v0.6 runs only `seat`, whose harness is in the seat box (candidate A).
-    containment: 'candidate-a',
+    // `seat`: the harness in the seat box (candidate A); a key route: inside the microVM (v0.7 3.5).
+    containment: cfg && isKeyRoute(routeOf(cfg.models.provider, cfg.models.plan) ?? 'seat') ? 'in-sandbox' : 'candidate-a',
     lane: lane ? { isolation: lane.isolation, egress: lane.egress, allowHosts: [...lane.allowHosts] } : null,
     mirrors: deploy.mirrors.map((host) => ({ host, readOnly: true })),
     injection: INJECTION_MODE,

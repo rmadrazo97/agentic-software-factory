@@ -6,6 +6,7 @@
 // (3.2), the meter closed at step end, and `route-changed` (3.6 step 3).
 import {
   briefSha256,
+  ConfigViewSchema,
   type EffectiveConfig,
   MCP_PATH,
   type ModelRefusal,
@@ -16,6 +17,7 @@ import {
 import { type Meter, type Refusal, readTar, STEP_DIRS, tarFromEntries, type UsageRecord } from '@asf/seams';
 import { FAKE_KEY_PLACEHOLDER, FAKE_MODEL_HOST, fakeKeyRoute, fakeSeatRoute } from '@asf/seams/fakes';
 import { afterEach, describe, expect, it } from 'vitest';
+import { buildConfigView } from '../apply.js';
 import type { Budget, RunFacts } from '../context.js';
 import {
   BRIEF,
@@ -278,6 +280,41 @@ describe.skipIf(!hasDatabase)('v0.7 key route: a run step', () => {
     expect(await proxy.list()).toEqual([]);
   });
 
+  it('3.5 (request V7-7 #1, #3): the harness host per microVM from `harness.sandboxHost`; the launch carries the route', async () => {
+    const k = await keyWorld('v710host');
+    const { w, host } = k;
+    const made: string[] = [];
+    Object.assign(w.ctx, { harnessHosts: { 'seat-box': w.seatHost } });
+    w.ctx.harness.sandboxHost = (_sb, h) => {
+      made.push(h.stepId);
+      return host;
+    };
+    const { run } = await keyRun(w);
+    await w.run.worker.tick();
+    expect(await w.store.getRun(run.id)).toMatchObject({ state: 'waiting', waitKind: 'ci' });
+    const [step] = await w.store.listSteps({ runId: run.id });
+    expect(made).toEqual([step?.id]);
+    expect(host.digests).toEqual([{ runId: run.id, stepId: step?.id }]);
+    // The harness built the whole environment: the route's variables and the proxy's, never the key.
+    const launch = host.execs.find((e) => !e.argv.includes('--version'));
+    expect(launch?.env).toMatchObject({
+      ANTHROPIC_BASE_URL: `https://${FAKE_MODEL_HOST}`,
+      ANTHROPIC_API_KEY: FAKE_KEY_PLACEHOLDER,
+      HTTPS_PROXY: expect.stringMatching(/^http:\/\/127\.0\.0\.1:\d+$/),
+    });
+    expect(JSON.stringify(host.execs)).not.toContain(KEY);
+  });
+
+  it('3.5: no fixed `sandbox` host and no `harness.sandboxHost`: the key-route step is refused', async () => {
+    const k = await keyWorld('v710nohost');
+    Object.assign(k.w.ctx, { harnessHosts: { 'seat-box': k.w.seatHost } });
+    const { run } = await keyRun(k.w);
+    await k.w.run.worker.tick();
+    expect(k.host.execs).toEqual([]);
+    expect(k.budget.admits).toEqual([]);
+    expect((await k.w.store.getRun(run.id))?.state).not.toBe('waiting');
+  });
+
   it('inv-66: a changed binary digest refuses the step before any launch; zero model calls', async () => {
     const k = await keyWorld('v76digest');
     k.host.binaryDigest = `sha256:${'0'.repeat(64)}`;
@@ -505,5 +542,45 @@ describe.skipIf(!hasDatabase)('v0.7 key route: starts', () => {
     expect(k.budget.bound[0]?.runId).toBeNull();
     expect(k.proxy.starts[0]?.plan.mcp).toBeUndefined();
     expect(k.proxy.starts[0]?.plan.model?.host).toBe(FAKE_MODEL_HOST);
+  });
+});
+
+describe.skipIf(!hasDatabase)('v0.7 key route: the config budget block', () => {
+  it("request V7-8 §2: the budget's view with this UTC month's notices (no other month's)", async () => {
+    const k = await keyWorld('v710cfg');
+    const view = {
+      route: 'anthropic-api' as const,
+      meterMode: 'count' as const,
+      monthlyBudgetUsd: 300,
+      monthSpentUsd: 250,
+      monthCounted: false,
+      providerLimitUsd: 300,
+      tierUsd: 500,
+      checkedOn: '2026-11-20',
+      prices: [],
+    };
+    Object.assign(k.budget, { view: () => view });
+    const now = k.w.ctx.clock.now();
+    const month = now.toISOString().slice(0, 7);
+    const day = now.toISOString().slice(0, 10);
+    const last = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - 1, 1)).toISOString().slice(0, 10);
+    for (const n of [
+      { period: `${month}-01`, kind: 'p80' as const },
+      { period: day, kind: 'day' as const },
+      { period: last, kind: 'p100' as const },
+    ])
+      await k.w.store.putNotice({ ...n, actor: 'service' });
+    const out = await buildConfigView(k.w.ctx, k.w.ctx.mcpUrl());
+    const want = [
+      { period: `${month}-01`, kind: 'p80' },
+      { period: day, kind: 'day' },
+    ].sort((a, b) => a.period.localeCompare(b.period) || a.kind.localeCompare(b.kind));
+    expect(out.budget).toEqual({ ...view, notices: want });
+    expect(ConfigViewSchema.parse(out).budget?.notices).toEqual(want);
+  });
+
+  it('no budget view (seat, or a budget without one): no block', async () => {
+    const k = await keyWorld('v710cfgnone');
+    expect((await buildConfigView(k.w.ctx, k.w.ctx.mcpUrl())).budget).toBeNull();
   });
 });

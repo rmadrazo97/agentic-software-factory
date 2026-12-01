@@ -8,7 +8,31 @@ export const STRANGER = { login: 'someone', id: 2002 } as const;
 export const REPO: Repo = { owner: OWNER.login, name: 'my-app' };
 export const APP = 'my-app';
 export const PIN = '2.1.7';
-export const MODEL_ID = 'model-id-from-setup';
+/** v0.7: the tier's concrete model (a key route refuses anything else; `seat` ignores the form). */
+export const MODEL_ID = 'claude-e2e-model-1';
+/** v0.7: the same tier on route `openrouter`: a concrete `author/model` slug. */
+export const OPENROUTER_MODEL = 'anthropic/claude-e2e-model-1';
+
+/** v0.7: the route a scenario's model map selects. */
+export type E2eRoute = 'seat' | 'anthropic-api' | 'openrouter';
+
+/**
+ * v0.7 (plan-v0.7 §8 V7-10): every scenario runs on a key route unless it names one; v0.6's seat
+ * scenarios name `seat`. `ASF_E2E_ROUTE=seat` runs the whole suite on `seat` (a route name, never a key).
+ */
+export const E2E_ROUTE: E2eRoute = process.env.ASF_E2E_ROUTE === 'seat' ? 'seat' : 'anthropic-api';
+
+/** v0.7: one price row (USD per million tokens, and the dearest single call). */
+export interface E2ePriceRow {
+  input: number;
+  output: number;
+  cacheRead: number;
+  cacheWrite: number;
+  maxCallUsd: number;
+}
+
+/** v0.7: the scenarios' default price row (list prices of a mid tier; `maxCallUsd` ours). */
+export const E2E_PRICE: E2ePriceRow = { input: 3, output: 15, cacheRead: 0.3, cacheWrite: 3.75, maxCallUsd: 2 };
 
 export interface FactoryOptions {
   timeoutMinutes?: number;
@@ -31,7 +55,21 @@ export interface FactoryOptions {
   sandbox?: { isolation?: string; egress?: string; allowHosts?: string[] };
   /** v0.6: the local policy's `ceilings.{isolation, egress, allowHosts}` (absent: the built-in ones). */
   sandboxCeilings?: { isolation?: string; egress?: string; allowHosts?: string[] };
+  /** v0.7: the route the model map selects (default `E2E_ROUTE`). */
+  route?: E2eRoute;
+  /** v0.7: `limits.maxTurns` (default 60; count mode's call cap is twice it). */
+  maxTurns?: number;
+  /** v0.7: `limits.maxBudgetUsd` on a key route (default 6, cost's Solo default). */
+  maxBudgetUsd?: number;
+  /** v0.7: the local policy's `ceilings.maxBudgetUsd` on a key route (default 10). */
+  ceilingBudgetUsd?: number;
+  /** v0.7: `monthlyBudgetUsd` on a key route (default 300, cost's Solo default). */
+  monthlyBudgetUsd?: number;
+  /** v0.7: the tier's price row (default `E2E_PRICE`). */
+  price?: E2ePriceRow;
 }
+
+const keyed = (o: FactoryOptions) => (o.route ?? E2E_ROUTE) !== 'seat';
 
 /** A YAML flow map of the set fields (v0.6 sandbox blocks). */
 function flowMap(o: Record<string, string | string[] | undefined>): string {
@@ -55,7 +93,7 @@ spec:
     default:
       harness: { type: claude-code, version: "${PIN}" }
       model: tier/coding-mid
-      limits: { maxTurns: 60, timeoutMinutes: ${o.timeoutMinutes ?? 45} }${o.sandbox ? `\n      sandbox: ${flowMap(o.sandbox)}` : ''}
+      limits: { maxTurns: ${o.maxTurns ?? 60}, timeoutMinutes: ${o.timeoutMinutes ?? 45}${keyed(o) ? `, maxBudgetUsd: ${o.maxBudgetUsd ?? 6}` : ''} }${o.sandbox ? `\n      sandbox: ${flowMap(o.sandbox)}` : ''}
   lanes:
     development: { triggers: [request], agent: core:implementer, intake: core:triage, maxOpenPRs: ${o.maxOpenPRs ?? 2} }
     attended: { triggers: [session], maxOpenPRs: 2 }
@@ -74,6 +112,7 @@ export function policyYaml(o: FactoryOptions = {}): string {
     ? `autoMerge: { paths: ${list(o.autoMerge.paths)}, maxLines: ${o.autoMerge.maxLines}, require: ${list(o.autoMerge.require)} }, `
     : '';
   const tools = o.raiseTools ? ', tools: [raise]' : '';
+  const budget = keyed(o) ? `, maxBudgetUsd: ${o.ceilingBudgetUsd ?? 10}` : '';
   const sb = o.sandboxCeilings
     ? Object.entries(o.sandboxCeilings)
         .filter(([, v]) => v !== undefined)
@@ -86,12 +125,28 @@ metadata: { name: local }
 spec:
   apps: { my-app: { triggers: [request] }${foreign} }
   mergeTiers: { ${auto}approveMerge: { maxLines: 200, require: ${list(o.require ?? ['factory/verify'])} } }
-  ceilings: { maxTurns: 80, timeoutMinutes: 60, maxOpenPRs: 3, models: [tier/coding-mid]${tools}${sb} }
+  ceilings: { maxTurns: 80, timeoutMinutes: 60, maxOpenPRs: 3, models: [tier/coding-mid]${budget}${tools}${sb} }
   dataBoundaries: { deny: [".env*", "secrets/**"] }
 `;
 }
 
-export const MODELS_YAML = `provider: anthropic\nplan: seat\ntiers: { tier/coding-mid: ${MODEL_ID} }\n`;
+/** The model map: `seat` (v0.1 to v0.6), or a key route with its prices and month (v0.7, 3.1 to 3.4). */
+export function modelsYaml(o: FactoryOptions = {}): string {
+  const route = o.route ?? E2E_ROUTE;
+  if (route === 'seat') return `provider: anthropic\nplan: seat\ntiers: { tier/coding-mid: ${MODEL_ID} }\n`;
+  const model = route === 'openrouter' ? OPENROUTER_MODEL : MODEL_ID;
+  const p = o.price ?? E2E_PRICE;
+  const row = `{ input: ${p.input}, output: ${p.output}, cacheRead: ${p.cacheRead}, cacheWrite: ${p.cacheWrite}, maxCallUsd: ${p.maxCallUsd} }`;
+  return `provider: ${route === 'openrouter' ? 'openrouter' : 'anthropic'}
+plan: api
+tiers: { tier/coding-mid: ${model} }
+prices: { ${model}: ${row} }
+monthlyBudgetUsd: ${o.monthlyBudgetUsd ?? 300}
+`;
+}
+
+/** The default route's model map (scenario bi validates a tree with it). */
+export const MODELS_YAML = modelsYaml();
 
 /** A workflow inside the CI credential check's scope that passes every rule of §11.4. */
 export const GOOD_WORKFLOW = `name: ci
@@ -122,7 +177,7 @@ export function appFiles(o: FactoryOptions = {}): Record<string, string> {
   return {
     '.factory/factory.yaml': factoryYaml(o),
     '.factory/policies/local.yaml': policyYaml(o),
-    '.factory/models.yaml': MODELS_YAML,
+    '.factory/models.yaml': modelsYaml(o),
     ...(o.lock ? { '.factory/factory.lock': o.lock } : {}),
     CODEOWNERS: `* @${OWNER.login}\n`,
     '.github/workflows/ci.yml': GOOD_WORKFLOW,

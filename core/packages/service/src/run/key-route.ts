@@ -3,6 +3,7 @@
 // step's meter as the proxy sees it, watched for the refusals that end the step from outside.
 // Pure, except `watchedMeter`'s callbacks. The budget's own rules are V7-5's (`ctx.budget`).
 import {
+  ApiError,
   type DeployConfig,
   type EffectiveConfig,
   MCP_PATH,
@@ -11,6 +12,7 @@ import {
   type ModelRefusal,
   type ModelRouteName,
   routeOf,
+  type SpendNote,
   type StartClass,
   toMicros,
   type WorkItem,
@@ -27,6 +29,23 @@ import { stepMaxTurns } from './limits.js';
  */
 export function selectedRoute(config: EffectiveConfig): ModelRouteName | null {
   return routeOf(config.models.provider, config.models.plan);
+}
+
+/**
+ * The route fields of a new run (plan 3.1, 3.6; request V7-6 #4): the route the applied model map
+ * selects, fixed on the row (inv-67), and `spendNote` on `seat` only (a key route counts its spend).
+ * Refuses (`ApiError`, `refused`) a map that names no route and a route the service has not wired,
+ * so no run is made that could never start.
+ */
+export function newRunRoute(
+  ctx: Pick<ServiceContext, 'routes'>,
+  config: EffectiveConfig,
+): { route: ModelRouteName; spendNote: SpendNote | null } {
+  const route = selectedRoute(config);
+  if (!route) throw new ApiError('refused', 'the model map names no route', 'route-unknown');
+  if (ctx.routes[route]?.name !== route)
+    throw new ApiError('refused', 'the model map’s route is not wired in this service', 'route-not-wired');
+  return { route, spendNote: route === 'seat' ? 'seat, uncounted' : null };
 }
 
 /**

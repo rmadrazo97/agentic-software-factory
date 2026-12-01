@@ -279,6 +279,21 @@ describe.skipIf(!baseUrl)('key-route queries', () => {
       expect(await sumRows(run.id)).toEqual({ n: 2, micros: 1_840_001n });
     });
 
+    it("modelCallsOf: the step's rows by seq, exact micros, the stored fields only (request V7-9 §2)", async () => {
+      const { run, stepId } = await meteredRun();
+      await s.addCall(call({ runId: run.id, stepId, seq: 2, micros: 1n, priced: false, input: null, output: null }));
+      await s.addCall(call({ runId: run.id, stepId, seq: 1, micros: 1_234_567n, cacheWrite: 7 }));
+      const rows = await s.modelCallsOf(stepId);
+      expect(rows.map((r) => r.seq)).toEqual([1, 2]);
+      expect(rows[0]).toEqual({
+        ...call({ runId: run.id, stepId, seq: 1, micros: 1_234_567n, cacheWrite: 7 }),
+        at: expect.any(Date),
+      });
+      expect(rows[1]).toMatchObject({ micros: 1n, priced: false, input: null, output: null });
+      expect(await s.modelCallsOf('not-a-uuid')).toEqual([]);
+      expect(await s.modelCallsOf('00000000-0000-4000-8000-000000000000')).toEqual([]);
+    });
+
     it('adds every call of concurrent writers: no lost update, rows sum to the run row', async () => {
       const { run, stepId } = await meteredRun(1000);
       const stores = [s, ...others];
@@ -537,6 +552,23 @@ describe.skipIf(!baseUrl)('key-route queries', () => {
         [{ kind: 'day' }, 'info'],
         [{ kind: 'day' }, 'info'],
       ]);
+    });
+
+    it('noticesOf: the notices of one UTC month, by period and kind (request V7-8 §2)', async () => {
+      await s.putNotice({ period: '2032-07-01', kind: 'p100', actor: 'service' });
+      await s.putNotice({ period: '2032-07-01', kind: 'p80', actor: 'service' });
+      await s.putNotice({ period: '2032-07-31', kind: 'day', actor: 'service' });
+      await s.putNotice({ period: '2032-08-01', kind: 'p80', actor: 'service' });
+      await s.putNotice({ period: '2032-06-30', kind: 'day', actor: 'service' });
+      expect(await s.noticesOf('2032-07')).toEqual([
+        { period: '2032-07-01', kind: 'p100' },
+        { period: '2032-07-01', kind: 'p80' },
+        { period: '2032-07-31', kind: 'day' },
+      ]);
+      expect(await s.noticesOf('2032-09')).toEqual([]);
+      for (const bad of ['2032-13', '2032-7', '2032-07-01', '', 7]) {
+        await expect(s.noticesOf(bad as never)).rejects.toBeInstanceOf(StoreInputError);
+      }
     });
 
     it('refuses a month notice not keyed by the first day, and malformed periods', async () => {

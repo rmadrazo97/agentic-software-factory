@@ -300,6 +300,39 @@ export function createReaperTimer(
   );
 }
 
+// ---- v0.7: the budget sweep (plan-v0.7 3.3; V7-5) ----
+
+/**
+ * How often the budget sweeps: the notices, the 14-day expiry of the budget queue, held runs
+ * released in resume order, and the month reloaded. Below the budget's 10-minute snapshot age
+ * (`BudgetOptions.snapshotMaxAgeMs`), past which every key-route start fails closed.
+ */
+export const BUDGET_SWEEP_EVERY_MS = 5 * 60_000;
+
+export interface BudgetTimerOptions {
+  /** Default `BUDGET_SWEEP_EVERY_MS`; never 10 minutes or more (the month would go stale first). */
+  everyMs?: number;
+}
+
+/**
+ * The budget's sweep every five minutes, apart from the loop as the other timers: a long step that
+ * holds the loop never lets the month go stale (a stale month refuses every key-route start, and a
+ * running run's next step with it). `sweep` never throws by contract; a throw anyway is logged by name.
+ */
+export function createBudgetTimer(
+  ctx: Pick<ServiceContext, 'budget' | 'clock'>,
+  log: ServiceLogger,
+  opts: BudgetTimerOptions = {},
+): ObserveTimers {
+  const everyMs = opts.everyMs ?? BUDGET_SWEEP_EVERY_MS;
+  if (!(everyMs > 0 && everyMs < 10 * 60_000)) throw new RangeError('the budget sweep must run more often than every 10 minutes');
+  return createPartTimers(
+    [{ name: 'budget', everyMs, run: () => ctx.budget.sweep(ctx.clock.now()) }],
+    log,
+    'budget.timer_failed',
+  );
+}
+
 interface PartTimer {
   name: string;
   everyMs: number;

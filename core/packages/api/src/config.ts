@@ -8,6 +8,7 @@ import type { FactoryLock, LockedPack, PackTreeEntry } from './pack.js';
 import type { EgressLevel, IsolationLevel, PolicySpec } from './policy.js';
 import type { ModelPlan, ModelProvider, Tier } from './states.js';
 import {
+  BUDGET_NOTICE_KINDS,
   CONTAINMENT,
   DELIVERED_ISOLATION,
   EGRESS_ORDER,
@@ -643,6 +644,14 @@ export const ConfigViewSchema = z
         tierUsd: z.number().nonnegative().nullable(),
         checkedOn: z.iso.date().nullable(),
         prices: z.array(z.object({ model: PriceModelIdSchema }).extend(PriceRowSchema.shape).strict()).max(50),
+        /**
+         * v0.7 (3.3; request V7-8 §2): the notices sent this UTC month (`budget_notices`): `period`
+         * `YYYY-MM-01`, or the day for `day`. Absent from a service that cannot read them.
+         */
+        notices: z
+          .array(z.object({ period: z.iso.date(), kind: z.enum(BUDGET_NOTICE_KINDS) }).strict())
+          .max(64)
+          .optional(),
       })
       .strict()
       .nullable()

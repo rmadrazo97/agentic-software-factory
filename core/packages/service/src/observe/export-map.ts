@@ -11,6 +11,9 @@ import {
   type ExportRunColumns,
   exportRuleFor,
   forgeIdOfActor,
+  fromMicros,
+  type MeterMode,
+  type ModelCall,
   type RunLogEntry,
 } from '@asf/api';
 import type { Environment, EventAttrs, GenAttrs, RunAttrs, RunFields, StepAttrs } from '@asf/seams';
@@ -38,6 +41,17 @@ export interface MapContext {
    * the applied config, as the executor picks it. Null: no generation is sent for that step.
    */
   runlessModel(): string | null;
+  /**
+   * v0.7 (request V7-9 §2): the meter mode of a run-less step (triage, a session review) under the
+   * applied config and deployment: `usage` only on a key route whose provider is in usage mode.
+   * Absent or null: no per-call generations for run-less steps.
+   */
+  runlessMeterMode?(): MeterMode | null;
+  /**
+   * v0.7: the step's `model_calls` rows (`store.modelCallsOf`). Read only for a usage-mode step,
+   * whose calls were all stored before its `step.ended` row (`Meter.close` runs first).
+   */
+  stepCalls?(stepId: string): Promise<readonly ModelCall[]>;
 }
 
 /** Why a row the map names produced no call (counted by the tick, never exported). */
@@ -113,6 +127,31 @@ async function eventExtras(
   return out;
 }
 
+/**
+ * One stored model call as a proxy generation (request V7-9 §2): its `(stepId, seq)` identity, model,
+ * the four counts and the ledger's dollars; never provider, status, price reference or any body.
+ */
+function callGeneration(c: ModelCall, where: Pick<GenAttrs, 'runId' | 'run' | 'workItemKey'>): SeamCall {
+  return {
+    kind: 'generation',
+    a: {
+      ...where,
+      stepId: c.stepId,
+      seq: c.seq,
+      ...(c.model !== null ? { model: c.model } : {}),
+      turns: 1,
+      source: 'proxy',
+      priced: c.priced,
+      ...(c.input !== null ? { inputTokens: c.input } : {}),
+      ...(c.output !== null ? { outputTokens: c.output } : {}),
+      ...(c.cacheRead !== null ? { cacheReadTokens: c.cacheRead } : {}),
+      ...(c.cacheWrite !== null ? { cacheWriteTokens: c.cacheWrite } : {}),
+      costUsd: fromMicros(c.micros),
+      at: c.at,
+    },
+  };
+}
+
 /** The seam calls for one exported row, in order; none when its rule is `null` or does not match. */
 export async function mapRow(row: ExportRow, ctx: MapContext): Promise<MapResult> {
   const { entry } = row;
@@ -171,6 +210,11 @@ export async function mapRow(row: ExportRow, ctx: MapContext): Promise<MapResult
           },
         },
       ];
+      // v0.7 (request V7-9 §2): in usage mode the proxy's records are the truth: one generation per
+      // stored call, its dollars the ledger's. The harness result then goes without dollars, so a
+      // backend that sums cost over generations counts each call once (no double count).
+      const mode = row.run !== null ? (row.run.meterMode ?? null) : (ctx.runlessMeterMode?.() ?? null);
+      const usage = mode === 'usage' && ctx.stepCalls !== undefined;
       // One generation per step from the harness result, as the executor sent it: only when the
       // harness reported turns (a step that never ran its harness has no result).
       const model = row.run?.modelId ?? ctx.runlessModel();
@@ -179,21 +223,18 @@ export async function mapRow(row: ExportRow, ctx: MapContext): Promise<MapResult
           kind: 'generation',
           a: {
             // A run-less step's generation carries its item key (`session.id`), like its step (request V4-2).
-            ...(run !== undefined
-              ? { runId: run.runId, run }
-              : row.workItemKey !== null
-                ? { workItemKey: row.workItemKey }
-                : {}),
+            ...where,
             stepId,
             model,
             turns: d.turns,
-            ...(d.reportedCostUsd !== null ? { reportedCostUsd: d.reportedCostUsd } : {}),
+            ...(d.reportedCostUsd !== null && !usage ? { reportedCostUsd: d.reportedCostUsd } : {}),
             source: 'harness-result',
             at,
             logId,
           },
         });
       }
+      if (usage) for (const c of await ctx.stepCalls?.(stepId) ?? []) calls.push(callGeneration(c, where));
       return { calls };
     }
 

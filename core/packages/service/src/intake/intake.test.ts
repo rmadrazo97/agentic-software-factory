@@ -2,7 +2,7 @@
 // stored; a bad triage output fails the item; session rows carry overlap; a Slack or MCP door
 // identity cannot complete accept; drafts expire.
 import { ApiError, briefSha256, type DraftBrief, type Repo, type Store, type Verdict } from '@asf/api';
-import { FakeForge, fakeRepo } from '@asf/seams/fakes';
+import { FakeForge, fakeKeyRoute, fakeRepo, fakeSeatRoute } from '@asf/seams/fakes';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { HandoverRefused, NotWired, StartRefused } from '../context.js';
 import { intakeModule } from './index.js';
@@ -337,6 +337,37 @@ describe.skipIf(!hasDatabase)('intake: accept (invariant 13, decision 24)', () =
     expect(await w.db.store.getAcceptedBrief(itemId)).toBeNull();
     expect(await w.db.store.listRuns({ workItemId: itemId })).toEqual([]);
   }
+
+  it('v0.7 (3.1, request V7-6 #4): a model map on a key route makes the run on that route, uncounted note gone', async () => {
+    const before = w.t.state.config;
+    const routes = w.t.ctx.routes;
+    try {
+      if (!before) throw new Error('no config');
+      w.t.state.config = { ...before, models: { ...before.models, provider: 'anthropic', plan: 'api' } };
+      Object.assign(w.t.ctx, { routes: { seat: fakeSeatRoute, 'anthropic-api': fakeKeyRoute({ model: MODEL_ID }) } });
+      const { key, brief } = await drafted(w);
+      const out = await w.http.call('accept', acceptInput(key, brief), caller());
+      expect(await w.db.store.getRun(out.runId)).toMatchObject({ route: 'anthropic-api', spendNote: null });
+    } finally {
+      w.t.state.config = before;
+      Object.assign(w.t.ctx, { routes });
+    }
+  });
+
+  it('v0.7: a key-route map whose route is not wired refuses the accept and makes no run', async () => {
+    const before = w.t.state.config;
+    try {
+      if (!before) throw new Error('no config');
+      w.t.state.config = { ...before, models: { ...before.models, provider: 'anthropic', plan: 'api' } };
+      const { key, item, brief } = await drafted(w);
+      await expect(w.http.call('accept', acceptInput(key, brief), caller())).rejects.toMatchObject({
+        rule: 'route-not-wired',
+      });
+      await unchanged(item.id);
+    } finally {
+      w.t.state.config = before;
+    }
+  });
 
   it('stores the whole-brief snapshot and a queued run that reads it', async () => {
     const { key, item, brief } = await drafted(w);

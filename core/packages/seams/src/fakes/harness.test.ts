@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { OnboardReportSchema, SpecOutputSchema, type StepKind, stepOutputJsonSchema } from '@asf/api';
 import { afterAll, describe, expect, it } from 'vitest';
-import { harnessContract } from '../contract/harness.js';
+import { harnessContract, harnessKeyRouteContract } from '../contract/harness.js';
 import { listLocalProcesses } from '../contract/processes.js';
 import { sandboxHarnessHost } from '../harness-host.js';
 import { STEP_DIRS } from '../layout.js';
@@ -19,6 +19,10 @@ import { FakeHarness } from './harness.js';
 import { FakeSandbox } from './sandbox.js';
 
 harnessContract('FakeHarness', async () => {
+  const harness = new FakeHarness();
+  return { harness, cleanup: async () => harness.cleanup() };
+});
+harnessKeyRouteContract('FakeHarness', async () => {
   const harness = new FakeHarness();
   return { harness, cleanup: async () => harness.cleanup() };
 });

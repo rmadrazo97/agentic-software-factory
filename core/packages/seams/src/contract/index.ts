@@ -8,6 +8,7 @@ export {
   type ClaudeFixtures,
   type HarnessContractEnv,
   harnessContract,
+  harnessKeyRouteContract,
   harnessRaiseContract,
   harnessSeatContract,
   loadClaudeFixtures,

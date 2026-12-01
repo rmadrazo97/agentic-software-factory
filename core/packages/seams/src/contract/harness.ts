@@ -8,7 +8,12 @@ import {
   CLAUDE_NEVER_PERMISSION_MODES,
   CLAUDE_STEP_OPTIONS,
   CLAUDE_STEP_SWITCHES,
+  checkAnthropicKey,
   HARNESS_ENV_KEYS,
+  KEY_PLACEHOLDER_RE,
+  KEY_ROUTE_CREDENTIAL_ENV,
+  KEY_ROUTE_ENV_KEYS,
+  type KeyRouteName,
   MCP_SERVER_NAME,
   RAISE_STEP_KINDS,
   RAISE_TOOL_ID,
@@ -21,7 +26,8 @@ import {
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { HARNESS_DIR_FROM_CWD } from '../layout.js';
 import { PREFLIGHT_RULES } from '../rules.js';
-import type { Harness, HarnessHost, HarnessResult, LaunchInput, LaunchPlan } from '../types.js';
+import { proxyEnvFor } from '../proxy-env.js';
+import type { Harness, HarnessHost, HarnessResult, KeyRouteLaunch, LaunchInput, LaunchPlan } from '../types.js';
 
 /** Where the recorded (in v0.1: provisional) `claude` result fixtures live. */
 export const CLAUDE_FIXTURES_DIR = fileURLToPath(new URL('../../fixtures/claude/', import.meta.url));
@@ -420,6 +426,95 @@ export function harnessSeatContract(name: string, make: () => Promise<HarnessCon
         expect(got.filter((t) => t !== RAISE_TOOL_ID).sort()).toEqual(
           [...(SEAT_BOX_STEP_TOOLS[kind].allowedTools ?? [])].sort(),
         );
+      });
+    });
+  });
+}
+
+/** A route environment as each key route's `prepare` returns it (placeholders, never a key). */
+const ROUTE_ENV: Readonly<Record<KeyRouteName, Record<string, string>>> = {
+  'anthropic-api': { ANTHROPIC_BASE_URL: 'https://api.anthropic.com', ANTHROPIC_API_KEY: 'asf-placeholder-contract' },
+  openrouter: {
+    ANTHROPIC_BASE_URL: 'https://openrouter.ai/api',
+    ANTHROPIC_AUTH_TOKEN: 'asf-placeholder-contract',
+    ANTHROPIC_MODEL: 'anthropic/claude-sonnet-4.5',
+    ANTHROPIC_DEFAULT_OPUS_MODEL: 'anthropic/claude-sonnet-4.5',
+    ANTHROPIC_DEFAULT_SONNET_MODEL: 'anthropic/claude-sonnet-4.5',
+    ANTHROPIC_DEFAULT_HAIKU_MODEL: 'anthropic/claude-sonnet-4.5',
+    CLAUDE_CODE_SUBAGENT_MODEL: 'anthropic/claude-sonnet-4.5',
+    CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1',
+  },
+};
+const CONTRACT_PROXY_URL = 'http://10.11.0.1:3128';
+/** Names a harness may add on a key route besides the base, the route's and the proxy's. */
+const HARNESS_OWN_KEY_ROUTE_ENV = ['CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC', 'NODE_EXTRA_CA_CERTS'];
+
+/**
+ * v0.7 (plan-v0.7 3.5; request V7-7 #1): a key-route launch (`LaunchInput.route`, host `sandbox`).
+ * The environment's names are the base (`HARNESS_ENV_KEYS`), exactly the route's, the proxy's and
+ * at most the harness's own two switches; the credential is the route's placeholder. Refused (the
+ * launch throws): a key-shaped credential, a missing or an extra route variable,
+ * `CLAUDE_CODE_OAUTH_TOKEN`, a cloud-provider flag, and a key route on the `seat-box` host. The run
+ * token stays in the MCP config file only.
+ */
+export function harnessKeyRouteContract(name: string, make: () => Promise<HarnessContractEnv>): void {
+  describe(`harnessKeyRouteContract: ${name}`, () => {
+    let env: HarnessContractEnv;
+    beforeAll(async () => {
+      env = await make();
+    });
+    afterAll(async () => {
+      await env?.cleanup?.();
+    });
+    const route = (r: KeyRouteName, over: Partial<KeyRouteLaunch> = {}): KeyRouteLaunch => ({
+      name: r,
+      env: { ...ROUTE_ENV[r] },
+      proxyUrl: CONTRACT_PROXY_URL,
+      ...over,
+    });
+    const input = (kind: StepKind, r: KeyRouteLaunch, host: 'sandbox' | 'seat-box' = 'sandbox'): LaunchInput => ({
+      ...launchInput(kind),
+      harnessHost: host,
+      route: r,
+    });
+
+    describe.each(['anthropic-api', 'openrouter'] as const)('route %s', (r) => {
+      it.each(STEP_KINDS)('launch(%s): the base, the route, the proxy and nothing else', (kind) => {
+        const plan = env.harness.launch(input(kind, route(r)));
+        const allowed = new Set([
+          ...HARNESS_ENV_KEYS,
+          ...KEY_ROUTE_ENV_KEYS[r],
+          ...Object.keys(proxyEnvFor({ url: CONTRACT_PROXY_URL, caPem: '' })),
+          ...HARNESS_OWN_KEY_ROUTE_ENV,
+        ]);
+        for (const k of Object.keys(plan.env)) expect(allowed.has(k), k).toBe(true);
+        for (const [k, v] of Object.entries(ROUTE_ENV[r])) expect(plan.env[k], k).toBe(v);
+        for (const [k, v] of Object.entries(proxyEnvFor({ url: CONTRACT_PROXY_URL, caPem: '' })))
+          expect(plan.env[k], k).toBe(v);
+        expect(plan.env[KEY_ROUTE_CREDENTIAL_ENV[r]]).toMatch(KEY_PLACEHOLDER_RE);
+        expect(plan.env.CLAUDE_CODE_OAUTH_TOKEN).toBeUndefined();
+        for (const a of plan.argv) expect(a).not.toContain(MARK_TOKEN);
+        expect(JSON.stringify(plan.env)).not.toContain(MARK_TOKEN);
+      });
+
+      it('refuses a key-shaped credential, a missing or an extra variable', () => {
+        const cred = KEY_ROUTE_CREDENTIAL_ENV[r];
+        const keyShaped = ['sk', 'ant', 'api03', 'A'.repeat(60)].join('-');
+        expect(checkAnthropicKey(keyShaped)).toBeNull();
+        const bad: Record<string, string>[] = [
+          { ...ROUTE_ENV[r], [cred]: keyShaped },
+          Object.fromEntries(Object.entries(ROUTE_ENV[r]).filter(([k]) => k !== cred)),
+          Object.fromEntries(Object.entries(ROUTE_ENV[r]).filter(([k]) => k !== 'ANTHROPIC_BASE_URL')),
+          { ...ROUTE_ENV[r], EXTRA_VARIABLE: 'x' },
+          { ...ROUTE_ENV[r], CLAUDE_CODE_OAUTH_TOKEN: 'asf-placeholder-contract' },
+          { ...ROUTE_ENV[r], CLAUDE_CODE_USE_BEDROCK: '1' },
+          { ...ROUTE_ENV[r], CLAUDE_CODE_USE_VERTEX: '1' },
+        ];
+        for (const e of bad) expect(() => env.harness.launch(input('build', route(r, { env: e })))).toThrow();
+      });
+
+      it('refuses a key route on the seat-box host', () => {
+        expect(() => env.harness.launch(input('build', route(r), 'seat-box'))).toThrow();
       });
     });
   });

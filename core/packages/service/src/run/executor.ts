@@ -363,11 +363,16 @@ export class Executor implements StepExecutor {
       if (keyRoute && (route.harnessHost !== 'sandbox' || !route.model || route.passThroughHosts.length > 0))
         throw new SandboxStartRefused('sandbox-refused', ['route-prepare'], 'preflight');
       if (!keyRoute && route.model) throw new SandboxStartRefused('sandbox-refused', ['route-prepare'], 'preflight');
-      // 3.4: the harness runs where the route says; a host that is not wired fails closed.
-      const host = ctx.harnessHosts[route.harnessHost];
-      if (!host || host.name !== route.harnessHost)
+      // 3.4: the harness runs where the route says; a host that is not wired fails closed. v0.7
+      // (3.5; request V7-7 #3): the `sandbox` host is per microVM: a fixed `ctx.harnessHosts.sandbox`
+      // when wired, else the harness's own `sandboxHost(sb, handle)`, made right after `create`.
+      const fixedHost = ctx.harnessHosts[route.harnessHost];
+      const perMicroVm =
+        route.harnessHost === 'sandbox' && fixedHost === undefined && typeof ctx.harness.sandboxHost === 'function';
+      if (!perMicroVm && (!fixedHost || fixedHost.name !== route.harnessHost))
         throw new SandboxStartRefused('sandbox-refused', ['harness-host-missing'], 'sandbox');
-      if (host.name === 'seat-box' && token && !this.seatTools)
+      const hostName = route.harnessHost;
+      if (hostName === 'seat-box' && token && !this.seatTools)
         throw new SandboxStartRefused('sandbox-refused', ['step-tools-missing'], 'sandbox');
       // 3.6, inv-50, runtime 1 (V6-8's gate): the isolation floor, a closed adapter network, the
       // lane within its egress ceilings, a configured and wired proxy. For every step, triage and
@@ -382,7 +387,7 @@ export class Executor implements StepExecutor {
       // 3.5, inv-69: with the harness in the microVM, a step with a run token reaches the MCP door
       // through the proxy: its port and path only. No token (triage): no service path at all.
       let mcp: KeyEgressPlanRequest['mcp'] = null;
-      if (token && host.name === 'sandbox') {
+      if (token && hostName === 'sandbox') {
         mcp = mcpDoorOf(ctx.mcpUrl());
         if (!mcp) throw refusedAs('proxy-refused', ['bad-mcp-rule']);
       }
@@ -460,6 +465,7 @@ export class Executor implements StepExecutor {
       stop();
       // 3.5, inv-66: in the microVM, the harness binary is hashed right after `create`, before
       // anything of the worktree arrives or the binary runs, and must be the deployment's digest.
+      const host = this.hostFor(fixedHost, handle);
       if (host.name === 'sandbox') await this.checkDigest(host, sbRunId, step.id, config);
       stop();
       // For the reaper (runtime 7): the step owns this sandbox and this proxy.
@@ -498,6 +504,9 @@ export class Executor implements StepExecutor {
         stdinText,
         ...(raise ? { raise: true } : {}),
         harnessHost: host.name,
+        // 3.5 (request V7-7 #1): the route's exact environment and the proxy; the harness checks
+        // both and builds the whole closed environment from them.
+        ...(keyRoute ? { route: { name: keyRoute.name, env: { ...route.env }, proxyUrl: proxy.sandbox.url } } : {}),
       });
       // v0.3 §3.4 step 3: fixed pack files (the onboard scripts) beside the worktree, never in it.
       // v0.6: in the microVM, where the agent's commands run, in its own `kit/` folder: the
@@ -522,8 +531,9 @@ export class Executor implements StepExecutor {
         tools = this.seatTools.startStep({ runToken: token, handle, kind: i.kind, env: proxyEnvFor(proxy.sandbox) });
       }
       const timeoutMs = Math.max(1, Math.floor(i.budgetMs - (this.mono() - t0)));
-      // The plan's closed set wins over anything the route adds (seat adds nothing).
-      const toRun: LaunchPlan = { ...launch, env: { ...route.env, ...launch.env } };
+      // A key route's environment is the harness's plan alone (it took the route's variables in
+      // `launch`). On `seat` the plan's closed set wins over anything the route adds (it adds nothing).
+      const toRun: LaunchPlan = keyRoute ? launch : { ...launch, env: { ...route.env, ...launch.env } };
       res = await this.execWithBackstop(places, toRun, timeoutMs, entry);
       stop();
 
@@ -669,6 +679,18 @@ export class Executor implements StepExecutor {
     }
     if (!may.ok)
       throw new SandboxStartRefused('sandbox-refused', [may.reason], may.reason === 'budget' ? 'limit' : 'preflight');
+  }
+
+  /**
+   * The step's harness host: the wired one, else (3.5) the harness's own `sandbox` host over this
+   * microVM. A host of another name than the route's fails closed.
+   */
+  private hostFor(fixed: HarnessHost | undefined, handle: SandboxHandle): HarnessHost {
+    const ctx = this.ctx();
+    const host = fixed ?? ctx.harness.sandboxHost?.(ctx.sandbox, handle);
+    if (!host || (fixed === undefined && host.name !== 'sandbox'))
+      throw new SandboxStartRefused('sandbox-refused', ['harness-host-missing'], 'sandbox');
+    return host;
   }
 
   /** 3.5, inv-66: the host's hash of the harness binary equals `deploy.harness.digests[pin]`. */

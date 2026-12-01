@@ -14,6 +14,7 @@ import {
 } from '@asf/api';
 import { type Caller, HandoverRefused, type HandoverStart, type ServiceContext } from '../context.js';
 import type { Control } from './control.js';
+import { newRunRoute } from './key-route.js';
 import { runnerModelId } from './limits.js';
 import { textExpired } from './step-inputs.js';
 
@@ -78,6 +79,8 @@ export async function retry(
   if (!repo) throw new ApiError('refused', 'the app is not configured', 'unknown-app');
   const modelId = runnerModelId(config);
   if (!modelId) throw new ApiError('refused', 'the runner model is not allowed', 'model-not-allowed');
+  // v0.7 (3.1, 3.6): a retry is a new run, on the route the applied model map selects now.
+  const { route, spendNote } = newRunRoute(ctx, config);
   const start = await resolveStart(ctx, item, caller);
   const delivered = ctx.sandbox.delivers();
   const fields: Omit<NewRun, 'briefId' | 'trigger'> = {
@@ -85,8 +88,8 @@ export async function retry(
     app: item.app,
     lane: 'development',
     agent: config.lane.agent,
-    route: 'seat',
-    spendNote: 'seat, uncounted',
+    route,
+    spendNote,
     isolationDelivered: delivered.isolation,
     egressDelivered: delivered.egress,
     harnessType: config.runner.harness.type,

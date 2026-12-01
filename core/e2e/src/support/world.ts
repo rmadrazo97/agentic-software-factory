@@ -19,23 +19,42 @@ import {
   type StepReport,
   type Store,
 } from '@asf/api';
+import { connect } from 'node:net';
 import { NodeProxy, type NodeProxyOptions } from '@asf/proxy/testing';
 import type { Clock, HarnessHost, Telemetry } from '@asf/seams';
 import type { FakeClaudeBehaviour, FakeClaudeScript } from '@asf/seams/fakes';
 import { FakeForge, FakeHarness, FakeIdp, FakeSandbox, fakeSeatRoute } from '@asf/seams/fakes';
 import {
+  budgetFor,
+  modelRoutesFor,
   parseServiceConfig,
   type RunningService,
+  type ServiceAdapters,
   type ServiceLogger,
   type StartOptions,
   seatBoxParts,
+  startBudget,
   startService,
   telemetryFromEnv,
 } from '@asf/service';
 import { openStore } from '@asf/store';
 import { type Database, freshDatabase } from './db.js';
+import {
+  ColocatedSandboxHost,
+  digestsFor,
+  type E2eModelAccount,
+  fileDigest,
+  keyOf,
+  MODEL_HOSTS,
+  MODEL_IP,
+  modelAccount,
+  OPENROUTER_ANSWERS_AS,
+  openRouterDeploy,
+  SECRET_REF,
+} from './key-route.js';
+import { FakeModelApi } from './model-api.js';
 import { corePackFiles, lockText, publishPack } from './pack.js';
-import { APP, appFiles, type FactoryOptions, OWNER, PIN, REPO } from './repo.js';
+import { APP, appFiles, E2E_ROUTE, type E2eRoute, type FactoryOptions, OWNER, PIN, REPO } from './repo.js';
 import { ScriptedSandbox } from './sandbox.js';
 import { ColocatedSeatHost, SEAT, SEAT_PORT, type SeatRunnerRig, userModeSeatRunner } from './seat.js';
 
@@ -62,6 +81,26 @@ export const E2E_DEPLOY = {
   },
   seatBox: { sshTarget: 'asf-seat@vm', sshKeyPath: '/nonexistent/seat-key' },
 };
+
+/** v0.7: a key-route deployment builds no seat box (inv-64); the rest is the same as E2E_DEPLOY. */
+export function keyRouteDeploy(o: {
+  route: Exclude<E2eRoute, 'seat'>;
+  keyFile: string;
+  digest: string;
+  usage: boolean;
+  account?: Partial<E2eModelAccount>;
+}) {
+  const { seatBox: _seatBox, ...rest } = E2E_DEPLOY;
+  const provider = o.route === 'openrouter' ? 'openrouter' : 'anthropic';
+  return {
+    ...rest,
+    modelKey: { file: o.keyFile, secretRef: SECRET_REF },
+    modelAccount: modelAccount(o.account),
+    harness: digestsFor(o.digest),
+    ...(o.usage ? { meter: { usage: { [provider]: true } } } : {}),
+    ...(o.route === 'openrouter' ? { openrouter: openRouterDeploy() } : {}),
+  };
+}
 
 export const API_TOKEN = `asf-e2e-${randomBytes(24).toString('base64url')}`;
 /** The Slack door's own API token: the service tells doors apart by token, never by header. */
@@ -199,6 +238,12 @@ export interface WorldOptions extends FactoryOptions {
   seatRunner?: boolean;
   /** v0.6: the fake harness's `HOME` (the seat box's login lives there in scenario bf). */
   harnessHome?: string;
+  /** v0.7: usage mode for the route's provider (`deploy.meter.usage`, after spike T-1); default count mode. */
+  usage?: boolean;
+  /** v0.7: what the deployment records of the provider console (3.4). */
+  account?: Partial<E2eModelAccount>;
+  /** v0.7: the key file's content (default the route's canary key). */
+  keyText?: string;
 }
 
 /** The identity App's client ID the fake IdP registers (never the factory App's `Iv1.e2e`). */
@@ -223,9 +268,17 @@ export class World {
   sandbox = new ScriptedSandbox(this.fakeSandbox);
   readonly harness: FakeHarness;
   /** v0.6: one reference proxy for every start (a restarted service finds the orphans it left, bh). */
-  readonly proxy: NodeProxy;
-  /** v0.6: the `seat-box` host of the last start. */
+  proxy!: NodeProxy;
+  /** v0.6: the `seat-box` host of the last start (v0.7: the `sandbox` host on a key route). */
   seatHost!: HarnessHost;
+  /** v0.7: the route this world's model map selects. */
+  readonly route: E2eRoute;
+  /** v0.7: the fake model API behind the proxy (key routes only). */
+  modelApi: FakeModelApi | null = null;
+  /** v0.7: the key file the deployment names (key routes only). */
+  keyFile = '';
+  /** v0.7: the MCP door's port (fixed on a key route: the proxy's door rule forwards to it). */
+  mcpPort = 0;
   /** v0.6: the real seat runner, with `seatRunner`. */
   seatRunner: SeatRunnerRig | null = null;
   readonly log = recordingLogger();
@@ -250,7 +303,46 @@ export class World {
     private readonly opts: WorldOptions,
   ) {
     this.harness = new FakeHarness({ version: PIN, ...(opts.harnessHome ? { home: opts.harnessHome } : {}) });
-    this.proxy = new NodeProxy({ resolve: async () => [], ...opts.proxy });
+    this.route = opts.route ?? E2E_ROUTE;
+  }
+
+  /** The model rule's route name on a key route; null on `seat`. */
+  get keyRoute(): Exclude<E2eRoute, 'seat'> | null {
+    return this.route === 'seat' ? null : this.route;
+  }
+
+  /**
+   * The reference proxy. On a key route its resolver maps the route's model host (and nothing else
+   * it was not given) to a documentation address its dialer sends to the fake API on loopback, it
+   * ends TLS with a per-run CA (the harness trusts only that), and the MCP door rule forwards to the
+   * door's fixed port. No socket ever goes to a real model host.
+   */
+  private makeProxy(): NodeProxy {
+    const o = this.opts.proxy ?? {};
+    const key = this.keyRoute;
+    if (!key) return new NodeProxy({ resolve: async () => [], ...o });
+    const modelHost = MODEL_HOSTS[key];
+    const world = this;
+    const options: NodeProxyOptions & Record<string, unknown> = {
+      ...o,
+      resolve: async (host: string) => (host === modelHost ? [MODEL_IP] : (o.resolve ?? (async () => []))(host)),
+      dial: (address: string, port: number) =>
+        address === MODEL_IP
+          ? connect({ host: '127.0.0.1', port: world.modelApi?.port ?? 1 })
+          : o.dial
+            ? o.dial(address, port)
+            : connect({ host: '127.0.0.1', port: 1 }),
+      endedTls: 'per-run',
+      upstreamTls: false,
+      // V7-10a: where the proxy's MCP door rule forwards (the door listens on loopback).
+      mcpUpstream: {
+        address: '127.0.0.1',
+        get port() {
+          return world.mcpPort;
+        },
+      },
+    };
+    return new NodeProxy(options);
   }
 
   static async create(tag: string, opts: WorldOptions = {}): Promise<World> {
@@ -282,6 +374,18 @@ export class World {
     await this.writePrivate(LOCAL_FILES.apiToken, `${API_TOKEN}\n`);
     await this.writePrivate(LOCAL_FILES.slackApiToken, `${SLACK_API_TOKEN}\n`);
     this.ports = { api: await freePort() };
+    const key = this.keyRoute;
+    if (key) {
+      this.mcpPort = await freePort();
+      this.modelApi = new FakeModelApi({
+        kind: key === 'openrouter' ? 'openrouter' : 'anthropic',
+        key: keyOf(key),
+        answersAs: OPENROUTER_ANSWERS_AS,
+      });
+      await this.modelApi.start();
+      this.keyFile = await this.writePrivate('model-key', `${this.opts.keyText ?? keyOf(key)}\n`);
+    }
+    this.proxy = this.makeProxy();
     if (this.opts.seatRunner) this.seatRunner = await userModeSeatRunner(this.harness.binPath);
     this.script('edit');
     await this.start();
@@ -308,6 +412,8 @@ export class World {
     key?: string,
     raise?: FakeClaudeScript['raise'],
     tools?: FakeClaudeScript['tools'],
+    /** v0.7: `loop` (behaviour `model-loop`) and `cost` (the harness-reported dollars). */
+    extra: Pick<FakeClaudeScript, 'loop' | 'cost'> = {},
   ): void {
     this.outputs = { triage: BRIEF, build: REPORT, verify: PASSING_REVIEW, ...outputs };
     this.harness.setScript({
@@ -316,7 +422,13 @@ export class World {
       ...(key ? { key } : {}),
       ...(raise ? { raise } : {}),
       ...(tools ? { tools } : {}),
+      ...extra,
     });
+  }
+
+  /** v0.7: the fake agent calls the model in its build or fix step (`model-loop`), as `claude` does. */
+  modelLoop(loop: NonNullable<FakeClaudeScript['loop']>, cost?: number): void {
+    this.script('model-loop', {}, undefined, undefined, undefined, { loop, ...(cost !== undefined ? { cost } : {}) });
   }
 
   /** v0.6: a waiting run to its merge: CI green, verify, the owner's approval on the head. */
@@ -342,7 +454,7 @@ export class World {
       vm: { sshTarget: 'asf-ctl@vm', sshKeyPath: '/nonexistent/key' },
       // The API port is fixed up front (the CLI bin finds the service by it); the MCP door binds
       // an ephemeral port and the agent is told the bound address (v0.1 close-out).
-      ports: { api: this.ports.api, mcp: 0 },
+      ports: { api: this.ports.api, mcp: this.keyRoute ? this.mcpPort : 0 },
       harnessBinaryPath: `/opt/asf/harness/${PIN}/claude`,
       extraUsageOffConfirmedAt: '2026-11-30',
       apiTokenPath: join(this.home, LOCAL_FILES.apiToken),
@@ -350,30 +462,48 @@ export class World {
       workerId: 'asf-e2e',
       ...(this.idp ? { oauth: { issuer: this.idp.issuer, clientId: OAUTH_CLIENT_ID, mode: 'direct' } } : {}),
       telemetry: otlp.settings,
-      deploy: E2E_DEPLOY,
+      deploy: await this.deploy(),
     });
-    // v0.6: the shipped seat box over the scripted microVM; its guarded sandbox is the service's.
-    const seat = seatBoxParts({
-      microVm: this.sandbox,
-      seatRunner: this.seatRunner?.channel ?? { prefix: ['/bin/false'] },
-      seat: SEAT,
-      harnessBinary: this.harness.binPath,
-    });
-    this.seatHost = this.seatRunner ? seat.host : new ColocatedSeatHost(this.sandbox);
-    const svc = await startService(
-      config,
-      {
-        forge: this.forge,
+    const common = {
+      forge: this.forge,
+      harness: this.harness,
+      telemetry: otlp.telemetry,
+      clock: this.clock,
+      hostEnv: o.hostEnv ?? this.opts.hostEnv ?? { PATH: '/usr/bin:/bin', HOME: this.home },
+      proxy: this.proxy,
+    };
+    let adapters: ServiceAdapters;
+    if (this.keyRoute) {
+      // v0.7: the shipped route map and budget over this deployment; the harness in the raw microVM
+      // (no seat box, inv-64), the step's `sandbox` host colocated there.
+      this.seatHost = new ColocatedSandboxHost(this.sandbox, this.harness.binPath);
+      adapters = {
+        ...common,
+        sandbox: this.sandbox,
+        routes: modelRoutesFor(config.deploy).routes,
+        budget: budgetFor().budget,
+        harnessHosts: { sandbox: this.seatHost },
+      };
+    } else {
+      // v0.6: the shipped seat box over the scripted microVM; its guarded sandbox is the service's.
+      const seat = seatBoxParts({
+        microVm: this.sandbox,
+        seatRunner: this.seatRunner?.channel ?? { prefix: ['/bin/false'] },
+        seat: SEAT,
+        harnessBinary: this.harness.binPath,
+      });
+      this.seatHost = this.seatRunner ? seat.host : new ColocatedSeatHost(this.sandbox);
+      adapters = {
+        ...common,
         sandbox: seat.sandbox,
-        harness: this.harness,
         routes: { seat: fakeSeatRoute },
-        telemetry: otlp.telemetry,
-        clock: this.clock,
-        hostEnv: o.hostEnv ?? this.opts.hostEnv ?? { PATH: '/usr/bin:/bin', HOME: this.home },
-        proxy: this.proxy,
         harnessHosts: { 'seat-box': this.seatHost },
         seatTools: seat,
-      },
+      };
+    }
+    const svc = await startService(
+      config,
+      adapters,
       // The scenarios tick the loop by hand: the session lane polls on every tick.
       {
         loop: { auto: false },
@@ -385,8 +515,28 @@ export class World {
     );
     this.services.push(svc);
     this.svc = svc;
+    // v0.7 (request V7-10b §1): the month loaded at start; idempotent once `main` does it too.
+    await startBudget(svc.ctx);
     this.client = createApiClient({ baseUrl: svc.apiUrl, apiToken: API_TOKEN, door: { kind: 'cli' } });
     return svc;
+  }
+
+  /** The deployment block: v0.6's seat deployment, or a key route's (v0.7). */
+  async deploy() {
+    const key = this.keyRoute;
+    if (!key) return E2E_DEPLOY;
+    return keyRouteDeploy({
+      route: key,
+      keyFile: this.keyFile,
+      digest: await fileDigest(this.harness.binPath),
+      usage: this.opts.usage === true || key === 'openrouter',
+      ...(this.opts.account ? { account: this.opts.account } : {}),
+    });
+  }
+
+  /** v0.7: the budget sweep now (the timer's job; scenarios tick by hand). */
+  async sweep(): Promise<void> {
+    await this.svc.ctx.budget.sweep(this.clock.now());
   }
 
   /** A store this world opens itself (closed at the end), e.g. for a service that will "crash". */
@@ -492,11 +642,12 @@ export class World {
     for (const s of this.services.reverse()) await s.stop().catch(() => undefined);
     for (const c of this.cleanups.reverse()) await c().catch(() => undefined);
     await this.fakeSandbox.cleanup().catch(() => undefined);
-    for (const h of await this.proxy.list()) await this.proxy.stop(h).catch(() => undefined);
+    if (this.proxy) for (const h of await this.proxy.list()) await this.proxy.stop(h).catch(() => undefined);
     await this.seatRunner?.cleanup().catch(() => undefined);
     this.harness.cleanup();
     await this.forge.cleanup().catch(() => undefined);
     await this.idp?.close().catch(() => undefined);
+    await this.modelApi?.close().catch(() => undefined);
     if (this.home) await rm(this.home, { recursive: true, force: true });
     await this.db.drop().catch(() => undefined);
   }

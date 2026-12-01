@@ -18,3 +18,4 @@ worktree-agent-ab45551d7456dee77  v1.x shadowing  068a286
 worktree-agent-a0f71fd696ed26aa5  v0.8 operator-access  9a262d8
 worktree-agent-a8080f66979ecb50b  v0.6 seat-box  baf552d
 worktree-agent-ac435c445a106d729  v0.8 release  df40857
+worktree-agent-a5633eb3e658213ca  v1.x ask  b2fdeba
