@@ -1,0 +1,380 @@
+// V8-0 acceptance for migrations/20261207000000000_launch.sql (plan-v0.8 §6): it applies over a
+// v0.6/v0.7 database holding a person's item and gives the requester an opaque ID; keys widen to
+// `<prefix>-<n>`; the tracker ID, the gate, the event kind and the requester are one-way; a tracker
+// item needs no forge ID; replay runs have no item, brief or branch, and other runs keep all three;
+// replay tables are insert-only; the blockers and the actor form gain v0.8's codes; factory_state
+// gains its operations facts. Needs Postgres (DATABASE_URL, or
+// `scripts/dev-pg.sh run -- pnpm --filter @asf/store test`). V8-1 owns this file after wave A.
+import { execFile } from 'node:child_process';
+import { randomBytes } from 'node:crypto';
+import { readdirSync, readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import { promisify } from 'node:util';
+import { AUTO_MERGE_BLOCKERS, EVENT_KINDS, WAIT_KINDS } from '@asf/api';
+import pg from 'pg';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+
+const run = promisify(execFile);
+const storeDir = fileURLToPath(new URL('..', import.meta.url));
+const migrationsDir = fileURLToPath(new URL('../migrations', import.meta.url));
+const migrateBin = fileURLToPath(new URL('../node_modules/node-pg-migrate/bin/node-pg-migrate.js', import.meta.url));
+const baseUrl = process.env.DATABASE_URL;
+if (!baseUrl && process.env.CI) throw new Error('DATABASE_URL must be set in CI');
+
+const MIGRATION = '20261207000000000_launch';
+const SHA = 'a'.repeat(40);
+const SET = 'e'.repeat(64);
+const created: string[] = [];
+
+function urlFor(database: string): string {
+  const url = new URL(baseUrl ?? '');
+  url.pathname = `/${database}`;
+  return url.toString();
+}
+
+async function withClient<T>(url: string, fn: (c: pg.Client) => Promise<T>): Promise<T> {
+  const client = new pg.Client({ connectionString: url });
+  await client.connect();
+  try {
+    return await fn(client);
+  } finally {
+    await client.end();
+  }
+}
+
+async function freshDatabase(): Promise<string> {
+  const name = `asf_v80_${randomBytes(6).toString('hex')}`;
+  await withClient(urlFor('postgres'), (c) => c.query(`CREATE DATABASE ${name}`));
+  created.push(name);
+  return urlFor(name);
+}
+
+async function migrate(url: string, count?: number): Promise<void> {
+  await run(
+    process.execPath,
+    [
+      migrateBin,
+      'up',
+      ...(count === undefined ? [] : [String(count)]),
+      '--migrations-dir',
+      'migrations',
+      '--database-url-var',
+      'DATABASE_URL',
+    ],
+    { cwd: storeDir, env: { ...process.env, DATABASE_URL: url } },
+  );
+}
+
+async function codeOf(p: Promise<unknown>): Promise<string | undefined> {
+  try {
+    await p;
+  } catch (e) {
+    return (e as { code?: string }).code;
+  }
+  throw new Error('expected a refusal');
+}
+
+async function one<T extends Record<string, unknown>>(c: pg.Client, sql: string, params: unknown[] = []): Promise<T> {
+  const r = await c.query<T>(sql, params);
+  if (!r.rows[0]) throw new Error('no row');
+  return r.rows[0];
+}
+
+const migrationFiles = (): string[] =>
+  readdirSync(migrationsDir)
+    .filter((f) => f.endsWith('.sql'))
+    .sort((a, b) => a.localeCompare(b));
+
+/** A person's item (v0.7 shape: forge ID and login), an accepted brief and a run on it. */
+async function personRun(c: pg.Client, forgeId = 1001): Promise<{ item: string; brief: string; run: string }> {
+  const item = await one<{ id: string }>(
+    c,
+    `INSERT INTO work_items (app, requester_id, requester_login, state, route) VALUES ('my-app', $1, 'owner', 'running', 'brief') RETURNING id`,
+    [forgeId],
+  );
+  const brief = await one<{ id: string }>(
+    c,
+    `INSERT INTO briefs (work_item_id, version, status, body, sha256, accepted_by, accepted_at, expires_at)
+     VALUES ($1, 1, 'accepted', '{"title":"Add a page"}', $2, $3, now(), now() + interval '14 days') RETURNING id`,
+    [item.id, 'b'.repeat(64), forgeId],
+  );
+  const r = await one<{ id: string }>(
+    c,
+    `INSERT INTO runs (work_item_id, brief_id, app, lane, agent, trigger, state, route, spend_note, isolation_delivered,
+       egress_delivered, harness_type, harness_version, model_tier, model_id, factory_commit, app_commit, branch)
+     VALUES ($1, $2, 'my-app', 'development', 'core:implementer', 'request', 'running', 'seat', 'seat, uncounted', 'vm', 'none',
+       'claude-code', '2.1.3', 'tier/coding-mid', 'claude-sonnet-4-5', $3, $3, $4) RETURNING id`,
+    [item.id, brief.id, SHA, `factory/ASF-${randomBytes(3).toString('hex')}-r1`],
+  );
+  return { item: item.id, brief: brief.id, run: r.id };
+}
+
+/** A replay run of set `SET` (its set must exist): no item, brief or branch. */
+function replayRunSql(n: 1 | 2 | 3, extra = ''): string {
+  return `INSERT INTO runs (app, lane, agent, trigger, state, route, spend_note, isolation_delivered, egress_delivered,
+     harness_type, harness_version, model_tier, model_id, factory_commit, app_commit, replay_set_id, replay_plan_run_id${extra ? `, ${extra}` : ''})
+   VALUES ('my-app', 'development', 'core:implementer', 'replay', 'running', 'seat', 'seat, uncounted', 'vm', 'none',
+     'claude-code', '2.1.3', 'tier/coding-mid', 'claude-sonnet-4-5', '${SHA}', '${SHA}', '${SET}', '${planRun(n)}'${extra ? ', $1' : ''}) RETURNING id`;
+}
+
+const planRun = (n: 1 | 2 | 3, set = SET): string => `${set.slice(0, 16)}:GH-7:next:${n}`;
+const planJson = (set: string): string =>
+  JSON.stringify({ setId: set, runner: 'next', incumbent: 'default', fixedAt: '2026-12-01T00:00:00Z' });
+
+describe('launch migration file', () => {
+  const text = readFileSync(`${migrationsDir}/${MIGRATION}.sql`, 'utf8');
+  it('is forward only, with one up marker on line 1 and no other marker line', () => {
+    expect(text.startsWith('-- Up Migration\n')).toBe(true);
+    expect(text.match(/^\s*--[\s-]*up\s+migration/gim)).toHaveLength(1);
+    expect(text).not.toMatch(/^\s*--[\s-]*down\s+migration/im);
+  });
+  it('sorts after every earlier migration, last', () => {
+    const files = migrationFiles();
+    expect(files[files.length - 1]).toBe(`${MIGRATION}.sql`);
+  });
+  it('names exactly the api’s event kinds, auto-merge blockers and wait kinds', () => {
+    const kinds = /event_kind IN \(([^)]*)\)/.exec(text)?.[1] ?? '';
+    expect(kinds.match(/'[^']+'/g)?.map((w) => w.slice(1, -1))).toEqual([...EVENT_KINDS]);
+    const blockers = /auto_merge_blockers <@ ARRAY\[([^\]]*)\]/.exec(text)?.[1] ?? '';
+    expect(blockers.match(/'[^']+'/g)?.map((w) => w.slice(1, -1))).toEqual([...AUTO_MERGE_BLOCKERS]);
+    const waits = /runs_wait_kind_check CHECK \(wait_kind IN \(([^)]*)\)/.exec(text)?.[1] ?? '';
+    expect(waits.match(/'[^']+'/g)?.map((w) => w.slice(1, -1))).toEqual([...WAIT_KINDS]);
+  });
+  it('adds no text column to work_items (inv-70)', () => {
+    const added = [...text.matchAll(/ADD COLUMN (\w+) (\w+)/g)].map((m) => [m[1], m[2]]);
+    for (const [col, type] of added) expect(`${col} ${type}`).not.toMatch(/title|body|text_id|login/);
+  });
+});
+
+describe.skipIf(!baseUrl)('launch migration', () => {
+  let url: string;
+  beforeAll(async () => {
+    url = await freshDatabase();
+    await migrate(url);
+  }, 60_000);
+  afterAll(async () => {
+    if (!baseUrl) return;
+    await withClient(urlFor('postgres'), async (c) => {
+      for (const name of created.splice(0)) await c.query(`DROP DATABASE IF EXISTS ${name} WITH (FORCE)`);
+    });
+  });
+
+  it('applies over the earlier database; a requester gets an opaque ID, other values stay', async () => {
+    const before = migrationFiles().length - 1;
+    const old = await freshDatabase();
+    await migrate(old, before);
+    const seeded = await withClient(old, (c) => personRun(c, 4242));
+    await migrate(old);
+    await withClient(old, async (c) => {
+      const names = (await c.query<{ name: string }>('SELECT name FROM pgmigrations ORDER BY id')).rows.map(
+        (r) => r.name,
+      );
+      expect(names[names.length - 1]).toBe(MIGRATION);
+      const item = await one<{ key: string; requester: string; requester_id: string; gated: boolean }>(
+        c,
+        'SELECT key, requester, requester_id, gated FROM work_items WHERE id = $1',
+        [seeded.item],
+      );
+      expect(item.key).toMatch(/^ASF-[1-9][0-9]*$/);
+      expect(item.gated).toBe(false);
+      expect(Number(item.requester_id)).toBe(4242);
+      const p = await one<{ forge_id: string }>(c, 'SELECT forge_id FROM person_ids WHERE opaque_id = $1', [
+        item.requester,
+      ]);
+      expect(Number(p.forge_id)).toBe(4242);
+      expect(await one(c, 'SELECT trigger, replay_set_id FROM runs WHERE id = $1', [seeded.run])).toEqual({
+        trigger: 'request',
+        replay_set_id: null,
+      });
+    });
+  }, 60_000);
+
+  it('keys are <prefix>-<n>: GH-7 and ASF-7 pass, #7 and lower case fail', async () => {
+    await withClient(url, async (c) => {
+      for (const key of ['GH-7', 'ACME2-12']) {
+        await c.query(`INSERT INTO work_items (key, app, tracker_id) VALUES ($1, 'my-app', $2)`, [
+          key,
+          randomBytes(4).toString('hex'),
+        ]);
+      }
+      for (const key of ['#7', 'gh-7', 'G-7', 'GH-07', 'GH-0']) {
+        expect(
+          await codeOf(c.query(`INSERT INTO work_items (key, app, tracker_id) VALUES ($1, 'my-app', 'x1')`, [key])),
+        ).toBe('23514');
+      }
+      // The v0.7 path (no key given) still mints `ASF-<n>`.
+      const r = await personRun(c);
+      const k = await one<{ key: string }>(c, 'SELECT key FROM work_items WHERE id = $1', [r.item]);
+      expect(k.key).toMatch(/^ASF-[1-9][0-9]*$/);
+    });
+  });
+
+  it('a tracker item needs no forge ID; an untracked person item still does', async () => {
+    await withClient(url, async (c) => {
+      await c.query(`INSERT INTO work_items (key, app, tracker_id) VALUES ('GH-101', 'my-app', '9001')`);
+      expect(await codeOf(c.query(`INSERT INTO work_items (app) VALUES ('my-app')`))).toBe('23514');
+      // The tracker ID is unique.
+      expect(
+        await codeOf(c.query(`INSERT INTO work_items (key, app, tracker_id) VALUES ('GH-102', 'my-app', '9001')`)),
+      ).toBe('23505');
+    });
+  });
+
+  it('gated never goes back; tracker ID set once; event kind never changes; requester set once (inv-71)', async () => {
+    await withClient(url, async (c) => {
+      const p1 = await one<{ opaque_id: string }>(
+        c,
+        `INSERT INTO person_ids (forge_id) VALUES (7001) RETURNING opaque_id`,
+      );
+      const p2 = await one<{ opaque_id: string }>(
+        c,
+        `INSERT INTO person_ids (forge_id) VALUES (7002) RETURNING opaque_id`,
+      );
+      const it = await one<{ id: string }>(
+        c,
+        `INSERT INTO work_items (key, app, tracker_id, gated) VALUES ('GH-201', 'my-app', '9201', true) RETURNING id`,
+      );
+      expect(await codeOf(c.query('UPDATE work_items SET gated = false WHERE id = $1', [it.id]))).toBe('23514');
+      expect(await codeOf(c.query(`UPDATE work_items SET tracker_id = '9999' WHERE id = $1`, [it.id]))).toBe('23514');
+      await c.query('UPDATE work_items SET requester = $2 WHERE id = $1', [it.id, p1.opaque_id]);
+      expect(await codeOf(c.query('UPDATE work_items SET requester = $2 WHERE id = $1', [it.id, p2.opaque_id]))).toBe(
+        '23514',
+      );
+      // Forgetting the person (deleting the link row) clears the requester; the item stays.
+      await c.query('DELETE FROM person_ids WHERE opaque_id = $1', [p1.opaque_id]);
+      expect(await one(c, 'SELECT requester, gated FROM work_items WHERE id = $1', [it.id])).toEqual({
+        requester: null,
+        gated: true,
+      });
+      const ev = await one<{ id: string }>(
+        c,
+        `INSERT INTO work_items (key, app, tracker_id, event_kind) VALUES ('GH-202', 'my-app', '9202', 'ci-failure') RETURNING id`,
+      );
+      expect(await codeOf(c.query(`UPDATE work_items SET event_kind = 'security-update' WHERE id = $1`, [ev.id]))).toBe(
+        '23514',
+      );
+      // An event item has no requester and is not gated.
+      expect(
+        await codeOf(
+          c.query(
+            `INSERT INTO work_items (key, app, tracker_id, event_kind, gated) VALUES ('GH-203', 'my-app', '9203', 'ci-failure', true)`,
+          ),
+        ),
+      ).toBe('23514');
+      expect(
+        await codeOf(
+          c.query(
+            `INSERT INTO work_items (key, app, tracker_id, event_kind) VALUES ('GH-204', 'my-app', '9204', 'backlog')`,
+          ),
+        ),
+      ).toBe('23514');
+    });
+  });
+
+  it('a replay run has no item, brief or branch; other runs keep all three; one row per plan run (inv-80)', async () => {
+    await withClient(url, async (c) => {
+      await c.query(
+        `INSERT INTO replay_sets (id, runner, incumbent, fixed_at, plan) VALUES ($1, 'next', 'default', now(), $2)`,
+        [SET, planJson(SET)],
+      );
+      expect((await one<{ id: string }>(c, replayRunSql(1))).id).toMatch(/^[0-9a-f-]{36}$/);
+      expect(await codeOf(c.query(replayRunSql(1)))).toBe('23505');
+      expect(await codeOf(c.query(replayRunSql(2, 'branch'), ['factory/GH-7-r1']))).toBe('23514');
+      const r = await personRun(c);
+      expect(await codeOf(c.query('UPDATE runs SET replay_set_id = $2 WHERE id = $1', [r.run, SET]))).toBe('23514');
+      expect(await codeOf(c.query('UPDATE runs SET branch = NULL WHERE id = $1', [r.run]))).toBe('23514');
+      expect(await codeOf(c.query(`UPDATE runs SET trigger = 'bogus' WHERE id = $1`, [r.run]))).toBe('23514');
+    });
+  });
+
+  it('a replay set is fixed and ends once; results are bounded, insert-only rows', async () => {
+    const set = 'f'.repeat(64);
+    await withClient(url, async (c) => {
+      expect(
+        await codeOf(
+          c.query(
+            `INSERT INTO replay_sets (id, runner, incumbent, fixed_at, plan) VALUES ($1, 'next', 'default', now(), $2)`,
+            [set, planJson(SET)],
+          ),
+        ),
+      ).toBe('23514');
+      await c.query(
+        `INSERT INTO replay_sets (id, runner, incumbent, fixed_at, plan) VALUES ($1, 'next', 'default', now(), $2)`,
+        [set, planJson(set)],
+      );
+      expect(await codeOf(c.query(`UPDATE replay_sets SET runner = 'other' WHERE id = $1`, [set]))).toBe('23514');
+      await c.query(`UPDATE replay_sets SET ended = 'scored', ended_at = now() WHERE id = $1`, [set]);
+      expect(await codeOf(c.query(`UPDATE replay_sets SET ended = 'killed' WHERE id = $1`, [set]))).toBe('23514');
+      const run = await one<{ id: string }>(c, replayRunSql(3));
+      const result = `INSERT INTO replay_results (set_id, plan_run_id, run_id, item, runner, n, outcome, usd)
+        VALUES ($1, $2, $3, 'GH-7', 'next', 3, $4, 0.5)`;
+      await c.query(result, [SET, planRun(3), run.id, 'infra']);
+      expect(await codeOf(c.query(result, [SET, planRun(3), run.id, 'passed']))).toBe('23505');
+      expect(await codeOf(c.query(result, [SET, planRun(2), run.id, 'flaky']))).toBe('23514');
+      const grants = await c.query<{ table_name: string; privilege_type: string }>(
+        `SELECT table_name, privilege_type FROM information_schema.role_table_grants
+         WHERE grantee = 'asf_service' AND table_name IN ('replay_sets', 'replay_results', 'tracker_cursor')
+         ORDER BY table_name, privilege_type`,
+      );
+      expect(grants.rows.map((g) => `${g.table_name}:${g.privilege_type}`)).toEqual([
+        'replay_results:INSERT',
+        'replay_results:SELECT',
+        'replay_sets:INSERT',
+        'replay_sets:SELECT',
+        'replay_sets:UPDATE',
+        'tracker_cursor:INSERT',
+        'tracker_cursor:SELECT',
+        'tracker_cursor:UPDATE',
+      ]);
+    });
+  });
+
+  it('the blockers gain non-member and no-owner; the actor gains the opaque form', async () => {
+    await withClient(url, async (c) => {
+      const r = await personRun(c);
+      await c.query(
+        `UPDATE runs SET would_auto_merge = false, auto_merge_blockers = ARRAY['non-member', 'no-owner'] WHERE id = $1`,
+        [r.run],
+      );
+      expect(
+        await codeOf(
+          c.query(`UPDATE runs SET would_auto_merge = false, auto_merge_blockers = ARRAY['bogus'] WHERE id = $1`, [
+            r.run,
+          ]),
+        ),
+      ).toBe('23514');
+      const opaque = '0f8b7a52-0b7e-4c47-9d0e-3d4b8e5a6c71';
+      for (const actor of [`person:${opaque}`, `person:${opaque}@mcp`, 'owner:1001@cli', 'forge:7', 'service']) {
+        await c.query(`INSERT INTO run_log (event, actor) VALUES ('item.gated', $1)`, [actor]);
+      }
+      for (const actor of ['person:alice', `person:${opaque}@web`, 'owner:alice@cli']) {
+        expect(await codeOf(c.query(`INSERT INTO run_log (event, actor) VALUES ('item.gated', $1)`, [actor]))).toBe(
+          '23514',
+        );
+      }
+    });
+  });
+
+  it('factory_state gains the operations facts; an offered release goes with its time', async () => {
+    await withClient(url, async (c) => {
+      expect(
+        await one(
+          c,
+          'SELECT restore_checked_at, last_dump_at, last_dump_name, last_dump_counts, last_offered_release, offered_at FROM factory_state',
+        ),
+      ).toEqual({
+        restore_checked_at: null,
+        last_dump_at: null,
+        last_dump_name: null,
+        last_dump_counts: null,
+        last_offered_release: null,
+        offered_at: null,
+      });
+      await c.query(
+        `UPDATE factory_state SET last_offered_release = '0.8.0', offered_at = now(), restore_checked_at = now()`,
+      );
+      expect(await codeOf(c.query(`UPDATE factory_state SET offered_at = NULL`))).toBe('23514');
+      expect(await codeOf(c.query(`UPDATE factory_state SET last_offered_release = 'latest'`))).toBe('23514');
+    });
+  });
+});

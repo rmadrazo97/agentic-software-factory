@@ -1,0 +1,39 @@
+{
+  "name": "@asf/tracker-github",
+  "version": "0.1.0",
+  "private": true,
+  "description": "V8-3: the tracker door on GitHub Issues (one tracker repo, polled)",
+  "license": "UNLICENSED",
+  "type": "module",
+  "engines": {
+    "node": ">=24.11"
+  },
+  "exports": {
+    ".": {
+      "source": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "tsc -b",
+    "typecheck": "tsc -b",
+    "test": "vitest run --config ../../vitest.workspace.ts --project @asf/tracker-github"
+  },
+  "dependencies": {
+    "@asf/seams": "workspace:*",
+    "@octokit/auth-app": "catalog:",
+    "@octokit/plugin-retry": "catalog:",
+    "@octokit/plugin-throttling": "catalog:",
+    "@octokit/rest": "catalog:"
+  },
+  "devDependencies": {
+    "@types/node": "catalog:",
+    "nock": "catalog:",
+    "typescript": "catalog:",
+    "vitest": "catalog:"
+  }
+}

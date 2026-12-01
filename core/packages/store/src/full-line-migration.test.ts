@@ -22,8 +22,8 @@ if (!baseUrl && process.env.CI) throw new Error('DATABASE_URL must be set in CI'
 const MIGRATION = '20261202000000000_full_line';
 /** v0.1's two migrations and v0.2's one. */
 const V02_MIGRATIONS = 3;
-/** Migrations after this one (v0.4's observation, v0.5's gates, v0.6's sandbox), applied by a plain `migrate(url)` too. */
-const LATER_MIGRATIONS = 5;
+/** Migrations after this one (v0.4 to v0.8: observation, gates, sandbox, the two key-route, launch), applied by a plain `migrate(url)` too. */
+const LATER_MIGRATIONS = 6;
 const SHA = 'a'.repeat(40);
 const HEAD = 'c'.repeat(40);
 const created: string[] = [];

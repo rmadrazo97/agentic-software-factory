@@ -60,6 +60,7 @@ import {
   tarFromEntries,
 } from '@asf/seams';
 import {
+  type AnyStepRequest,
   NotWired,
   type RepoFacts,
   type RunStepRequest,
@@ -214,7 +215,10 @@ export class Executor implements StepExecutor {
     ctx.log.error('run.orphan_step_failed', { stepId: running.id, runId: running.runId });
   }
 
-  async runStep(i: RunStepRequest): Promise<RunStepResult> {
+  async runStep(r: AnyStepRequest): Promise<RunStepResult> {
+    // v0.8 (V8-0): the replay form is V8-9's to build; until then it starts nothing.
+    if (r.workItemId === null) throw new StartRefused('preflight', ['replay-not-built']);
+    const i: RunStepRequest = r;
     const entry = this.live.register({ runId: i.runId ?? null, workItemId: i.workItemId });
     try {
       const slot = await this.ctx().store.withSandboxSlot(() => this.inSlot(i, entry), { wait: true });

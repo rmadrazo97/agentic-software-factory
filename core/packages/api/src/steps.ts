@@ -3,7 +3,7 @@
 // the agent only through the MCP tool `get_step_input` (never argv, environment or a file).
 import { z } from 'zod';
 import { AppNameSchema, RepoSchema, ShaSchema, WorkItemKeySchema } from './ids.js';
-import { ITEM_ROUTES, ROUTES } from './states.js';
+import { EVENT_KINDS, ITEM_ROUTES, type OnboardTrigger, ROUTES } from './states.js';
 
 /**
  * Steps the service runs in a sandbox. `session` is not a step: it is `factory start`.
@@ -216,6 +216,64 @@ export const ONBOARD_COMMAND_KINDS = ['install', 'build', 'test', 'lint', 'forma
 export const ONBOARD_LEVELS = [1, 2] as const;
 export type OnboardLevel = (typeof ONBOARD_LEVELS)[number];
 
+// ---- v0.8 (plan-v0.8 3.5; request ahead-v08-onboard 1, 2): levels 3 and 4, the smoke boot ----
+
+/**
+ * The four readiness levels (onboarding §4). Levels 1 and 2 are checked in the sandbox by the
+ * pack's fixed scripts (the agent reports them: `OnboardReport.level`); levels 3 and 4 add the
+ * service's own fixed checks of the repo and the forge (`onboard/levels.ts`). The level the
+ * service proposes is never above what the agent reported for the sandbox part.
+ */
+export const ONBOARD_LEVELS_V08 = [1, 2, 3, 4] as const;
+export type OnboardLevelV08 = (typeof ONBOARD_LEVELS_V08)[number];
+
+/**
+ * What onboarding proposes per level (onboarding §4; plan-v0.8 3.5). Level 4 adds no trigger:
+ * it only makes the app eligible for `mergeTiers.autoMerge.apps`, which a person adds by hand
+ * (the service-written Policy never lists it, v0.5 3.4 step 4).
+ */
+export const LEVEL_TRIGGERS: Readonly<Record<OnboardLevelV08, readonly OnboardTrigger[]>> = {
+  1: [],
+  2: ['request'],
+  3: ['request', ...EVENT_KINDS],
+  4: ['request', ...EVENT_KINDS],
+};
+
+/**
+ * The service's fixed level checks, by code (rendered as fixed text; never agent prose). The
+ * first three are level 1 and 2's (read from the agent's report and the service's own scans),
+ * the rest level 3's and 4's (read by the service itself).
+ */
+export const LEVEL_CHECKS = [
+  /** Level 1: the service's scans of the tree and of history are clean, or history is acknowledged. */
+  'secret-scan',
+  /** Level 2: the sandbox part the agent reported (build and test ran, baseline, `AGENTS.md`). */
+  'sandbox',
+  /** `dataBoundaries.deny` is not empty and the build failed without the denied paths (onboarding §3). */
+  'deny-build',
+  /** Level 3: no test fails in every baseline run (flaky ones are quarantined, never deleted). */
+  'no-failing-tests',
+  /** Level 3: the app's smoke command booted in the baseline (`OnboardReport.smoke`). */
+  'smoke-boot',
+  /** Level 3: a workflow runs on every pull request (no branch, path or type filter that skips one). */
+  'ci-on-every-pr',
+  /** Level 3: `CODEOWNERS` has a catch-all line with an owner, and no later line unsets it. */
+  'codeowners',
+  /**
+   * Level 3: identity's CI credential check passes (`gates/ci-check.ts`, v0.1 §11), with security's
+   * four CI checks: no secret on `factory/**`, a read-only token, no persistent self-hosted runner,
+   * no environment on pull request runs (previews only behind a protected environment).
+   */
+  'ci-credential-check',
+  /** Level 4: a contract or end-to-end check is a required status check of the default branch. */
+  'required-contract-check',
+] as const;
+export type LevelCheck = (typeof LEVEL_CHECKS)[number];
+
+/** v0.8 3.5 (request ahead-v08-onboard 1): the smoke boot of the baseline, as `level` prints it. */
+export const SMOKE_RESULTS = ['passed', 'failed', 'none'] as const;
+export type SmokeResult = (typeof SMOKE_RESULTS)[number];
+
 /**
  * `onboard` step output (v0.3 §3.4 step 4): fixed fields from the pack's fixed scripts, as the
  * agent reports them (a claim; the person merging the control pull request checks it, §7).
@@ -244,6 +302,8 @@ export const OnboardReportSchema = z
     agentsMd: z
       .array(relPath.refine((p) => p === 'AGENTS.md' || p.endsWith('/AGENTS.md'), 'an AGENTS.md path'))
       .max(STEP_LIMITS.agentsMdFilesMax),
+    /** v0.8: the baseline's smoke boot; absent reads as `none` (level 3 fails closed). */
+    smoke: z.enum(SMOKE_RESULTS).optional(),
   })
   .strict();
 export type OnboardReport = z.infer<typeof OnboardReportSchema>;
@@ -420,8 +480,126 @@ export type ProgramSpecs = z.infer<typeof ProgramSpecsSchema>;
  * `secret-scan`, `level`) arrive beside the worktree, relative to the step's working directory
  * (e.g. `../kit/scripts`). The step may write only `AGENTS.md` files (`STEP_WRITE_SCOPE`).
  */
+// ---- v0.8 (onboarding §2; plan-v0.8 3.5 step 3; request ahead-v08-onboard 1): history aggregates ----
+
+/** Fixed bounds of step 3 (onboarding §2: a 24-month window and 20,000 commits by default). */
+export const HISTORY_LIMITS = {
+  windowMonths: 24,
+  maxCommits: 20_000,
+  hotspots: 10,
+  couplings: 10,
+  areas: 20,
+  /** A contributor under this share of an area's commits is a minor contributor (onboarding §2). */
+  minorShare: 0.05,
+  /** Commits touching more files than this are left out of coupling (a sweep says nothing). */
+  couplingMaxFiles: 20,
+  /** A pair must change together at least this often to be listed. *(ours)* */
+  couplingMinTogether: 3,
+  /** Areas with this many minor contributors are suggested for `maxTier: full-review`. *(ours)* */
+  riskyMinorContributors: 5,
+  /** A hotspot file at least this large (bytes) marks its area for `full-review`. *(ours)* */
+  riskyHotspotBytes: 50_000,
+} as const;
+
+/** A repo-relative path as the aggregates print it: a safe character set only, capped. */
+export const AggregatePathSchema = z
+  .string()
+  .min(1)
+  .max(STEP_LIMITS.reportedPath)
+  .regex(/^[A-Za-z0-9._@+-]+(\/[A-Za-z0-9._@+-]+)*$/);
+
+/** What step 3 could not compute from git alone; the report says so (onboarding §2). */
+export const HISTORY_NOT_COMPUTED = [
+  'review-wait',
+  'pr-open-to-merge',
+  'deployment-frequency',
+  'change-lead-time',
+  'change-fail-rate',
+] as const;
+
+/**
+ * Step 3's output: numbers and safe paths only. No name, email, subject or pseudonym leaves the
+ * service (onboarding §2 privacy rules: reports name areas, never people; ownership is a count
+ * or a share). Computed by the service from its mirror with git plumbing; never by a model.
+ * Given to the `onboard` step (`OnboardInput.history`) and rendered into the drafts.
+ */
+export const HistoryAggregatesSchema = z
+  .object({
+    /** The commit the aggregates were computed at. */
+    head: z.string().regex(/^[0-9a-f]{40}([0-9a-f]{24})?$/),
+    window: z
+      .object({
+        months: z.number().int().positive(),
+        commits: z.number().int().nonnegative(),
+        /** More commits than `HISTORY_LIMITS.maxCommits` were in the window; the oldest were left out. */
+        truncated: z.boolean(),
+        /** Commits by a bot or the factory's own identity, left out (onboarding §2). */
+        botCommits: z.number().int().nonnegative(),
+      })
+      .strict(),
+    contributors: z.number().int().nonnegative(),
+    conventions: z
+      .object({
+        medianLines: z.number().nonnegative(),
+        p90Lines: z.number().nonnegative(),
+        medianFiles: z.number().nonnegative(),
+        mergeShare: z.number().min(0).max(1),
+        revertShare: z.number().min(0).max(1),
+        hotfixShare: z.number().min(0).max(1),
+        conventionalShare: z.number().min(0).max(1),
+        commitsPerWeek: z.number().nonnegative(),
+      })
+      .strict(),
+    hotspots: z
+      .array(
+        z
+          .object({
+            path: AggregatePathSchema,
+            changes: z.number().int().positive(),
+            bytes: z.number().int().nonnegative(),
+          })
+          .strict(),
+      )
+      .max(HISTORY_LIMITS.hotspots),
+    coupling: z
+      .array(
+        z.object({ a: AggregatePathSchema, b: AggregatePathSchema, together: z.number().int().positive() }).strict(),
+      )
+      .max(HISTORY_LIMITS.couplings),
+    areas: z
+      .array(
+        z
+          .object({
+            area: AggregatePathSchema,
+            commits: z.number().int().positive(),
+            contributors: z.number().int().positive(),
+            topShare: z.number().min(0).max(1),
+            minor: z.number().int().nonnegative(),
+            /** Onboarding §2: suggested for `Policy.areas` with `maxTier: full-review`. */
+            fullReview: z.boolean(),
+          })
+          .strict(),
+      )
+      .max(HISTORY_LIMITS.areas),
+    /** Changed paths left out: denied (`dataBoundaries.deny`) or with characters outside the safe set. */
+    skippedPaths: z.number().int().nonnegative(),
+    notComputed: z.array(z.enum(HISTORY_NOT_COMPUTED)),
+  })
+  .strict();
+export type HistoryAggregates = z.infer<typeof HistoryAggregatesSchema>;
+
 export const OnboardInputSchema = z
-  .object({ kind: z.literal('onboard'), app: AppNameSchema, repo: RepoSchema, scriptsDir: z.string().min(1).max(200) })
+  .object({
+    kind: z.literal('onboard'),
+    app: AppNameSchema,
+    repo: RepoSchema,
+    scriptsDir: z.string().min(1).max(200),
+    /**
+     * v0.8: the service's aggregates, or null when `dataBoundaries.history` is `none` or the repo
+     * has no history. Optional until V8-9's `onboardStep` passes it (absent reads as null).
+     */
+    history: HistoryAggregatesSchema.nullable().optional(),
+  })
   .strict();
 export type OnboardInput = z.infer<typeof OnboardInputSchema>;
 

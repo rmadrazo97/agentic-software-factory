@@ -2,6 +2,9 @@
 // of `core/compose.yaml` and `core/Dockerfile` (no Docker daemon here; the owner's `docker compose
 // up` on a clean host is §10 check 4): the E2B channel is mounted into `service` only, nothing is
 // privileged or holds the Docker socket, Postgres publishes no port, every image is pinned.
+// v0.8 (V8-11, plan-v0.8 3.1): the host runs the image by digest and never builds (the build is the
+// overlay `compose.build.yaml`); the image carries the dump tools; the session hook's socket folder
+// is mounted into `service` only.
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
@@ -11,9 +14,13 @@ const CORE = fileURLToPath(new URL('../../', import.meta.url));
 const composeText = readFileSync(`${CORE}compose.yaml`, 'utf8');
 const dockerfile = readFileSync(`${CORE}Dockerfile`, 'utf8');
 const ignore = readFileSync(`${CORE}Dockerfile.dockerignore`, 'utf8');
+const buildOverlay = parse(readFileSync(`${CORE}compose.build.yaml`, 'utf8')) as {
+  services: Record<string, { build?: { context?: string; dockerfile?: string; args?: Record<string, string> } }>;
+};
 
 interface Service {
   image?: string;
+  pull_policy?: string;
   build?: { context?: string; dockerfile?: string; args?: Record<string, string> };
   volumes?: string[];
   ports?: unknown[];
@@ -70,16 +77,48 @@ describe('inv-57: only the service holds the runtime channel (compose.yaml, Dock
 
   it('every image is pinned through a required variable; the Dockerfile builds from pinned args only', () => {
     expect(compose.services.postgres?.image).toMatch(/^\$\{ASF_POSTGRES_IMAGE:\?/);
-    const args = compose.services.service?.build?.args ?? {};
+    expect(compose.services.service?.image).toMatch(/^\$\{ASF_SERVICE_IMAGE:\?/);
+    const args = buildOverlay.services.service?.build?.args ?? {};
     expect(args.NODE_IMAGE).toMatch(/^\$\{ASF_NODE_IMAGE:\?/);
     expect(args.ENVOY_IMAGE).toMatch(/^\$\{ASF_ENVOY_IMAGE:\?/);
+    expect(args.POSTGRES_IMAGE).toMatch(/^\$\{ASF_POSTGRES_IMAGE:\?/);
+    expect(Object.keys(buildOverlay.services)).toEqual(['service']);
+    expect(buildOverlay.services.service?.build?.dockerfile).toBe('core/Dockerfile');
     const froms = dockerfile.split('\n').filter((l) => /^FROM\s/.test(l));
     expect(froms.map((l) => l.replace(/\$\{([A-Z_]+)\}/, 'ARG:$1'))).toEqual([
       'FROM ARG:ENVOY_IMAGE AS envoy',
+      'FROM ARG:POSTGRES_IMAGE AS pg',
       'FROM ARG:NODE_IMAGE AS build',
       'FROM ARG:NODE_IMAGE',
     ]);
     expect(dockerfile).toContain('pnpm install --frozen-lockfile');
+  });
+
+  it('v0.8: a host never builds: compose.yaml has no build, the image comes by digest', () => {
+    for (const [name, s] of services) expect(s.build, name).toBeUndefined();
+    expect(compose.services.service?.pull_policy).toBe('missing');
+  });
+
+  it('v0.8: the dump tools match the server: PG_MAJOR is the major compose.yaml pins, from PGDG, with age', () => {
+    const major = /^ARG PG_MAJOR=(\d+)$/m.exec(dockerfile)?.[1];
+    expect(major).toBe('16');
+    expect(compose.services.postgres?.image).toContain(`postgres:${major}`);
+    expect(dockerfile).toMatch(/apt-get install [^\n]*\bage\b[^\n]*"postgresql-client-\$\{PG_MAJOR\}"/);
+    // The PGDG source must be for this release and this major, or the build fails.
+    const v = (name: string) => `$\{${name}}`; // a shell expansion, as written in the Dockerfile
+    expect(dockerfile).toContain(`${v('VERSION_CODENAME')}-pgdg main ${v('PG_MAJOR')}`);
+    expect(dockerfile).toContain(`pg_dump --version | grep -q " ${v('PG_MAJOR')}`);
+    // No identity, key or recipient is built in; factory-admin listens on nothing.
+    expect(dockerfile).not.toMatch(/AGE-SECRET-KEY|age1[0-9a-z]{58}/);
+    expect(dockerfile).toContain('/usr/local/bin/factory-admin');
+  });
+
+  it('v0.8 inv-84: the session hook socket folder is mounted into `service` only', () => {
+    const holders = services
+      .filter(([, s]) => (s.volumes ?? []).some((v) => v.includes('/run/asf-access')))
+      .map(([n]) => n);
+    expect(holders).toEqual(['service']);
+    expect(compose.services.service?.volumes).toContain('/run/asf-access:/run/asf/access');
   });
 
   it('no secret is built into the image: only core/ and packs/core/ are copied, without local state', () => {
@@ -87,6 +126,8 @@ describe('inv-57: only the service holds the runtime channel (compose.yaml, Dock
     expect(copies).toEqual([
       'COPY core/ core/',
       'COPY packs/core/ packs/core/',
+      'COPY --from=pg /usr/local/share/keyrings/postgres.gpg.asc /usr/local/share/keyrings/postgres.gpg.asc',
+      'COPY --from=pg /etc/apt/sources.list.d/pgdg.list /etc/apt/sources.list.d/pgdg.list',
       'COPY --from=envoy /usr/local/bin/envoy /opt/asf/envoy/envoy',
       'COPY --from=build /src /opt/asf/src',
     ]);

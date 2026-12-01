@@ -16,6 +16,7 @@
 // - No method takes or returns a secret (tokens are hashed by the caller).
 import type { Actor, LogEntryInput, LogEventName, RunLogEntry } from './events.js';
 import type { Repo } from './ids.js';
+import type { LaunchStore } from './launch-store.js';
 import type {
   AdmitRaiseInput,
   AdmitRaiseResult,
@@ -356,7 +357,7 @@ export interface AutoMergeReportRecord {
   at: AutoMergeReportPoint;
 }
 
-export interface StoreQueries extends RaiseStore {
+export interface StoreQueries extends RaiseStore, LaunchStore {
   // ---- work items ----
   /**
    * Creates an item in `created` with a new key (`ASF-<n>`, from a sequence), stores the masked

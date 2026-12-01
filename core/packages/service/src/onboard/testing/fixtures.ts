@@ -39,6 +39,7 @@ export function appliedConfig(control: Repo, apps: Record<string, Repo> = {}): E
       approveMerge: null,
       ceilings: { maxTurns: 40, timeoutMinutes: 60, maxOpenPRs: 2, models: ['tier/coding-mid'] },
       deny: [],
+      history: 'aggregates',
     },
     models: { provider: 'anthropic', plan: 'seat', tiers: { 'tier/coding-mid': 'model-x' } },
   };

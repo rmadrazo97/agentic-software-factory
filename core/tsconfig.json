@@ -59,6 +59,24 @@
       "path": "./packages/raise"
     },
     {
+      "path": "./packages/value"
+    },
+    {
+      "path": "./packages/operator-access"
+    },
+    {
+      "path": "./packages/heartbeat"
+    },
+    {
+      "path": "./packages/release"
+    },
+    {
+      "path": "./packages/tracker-github"
+    },
+    {
+      "path": "./packages/dump-s3"
+    },
+    {
       "path": "./e2e"
     },
     {

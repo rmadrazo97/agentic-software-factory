@@ -33,6 +33,9 @@ export async function kill(
     }
     return { cancelled, paused: true, killedLiveStep: r.killedLiveStep };
   }
+  // v0.8 (3.1, inv-83): the app level of the kill switch is V8-9's. Until it is built the request is
+  // refused, never widened: `kill --all` stays the way to stop everything.
+  if ('app' in input) throw new ApiError('refused', 'the app kill is not built yet', 'app-kill-not-built');
   const item = await ctx.store.getWorkItemByKey(input.key);
   if (!item) throw new ApiError('not-found', 'no such item', 'unknown-key');
   const active = await ctx.store.getActiveRun(item.id);

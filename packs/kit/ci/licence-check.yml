@@ -1,0 +1,67 @@
+# licence-check: are the dependencies' declared licences inside the policy? (compliance
+# "Licence and snippet checks"; plan-v0.8 3.7). For a client with no licence check of its own;
+# onboarding proposes the status name `licence-check` in `mergeTiers.*.require`. A client that
+# already runs one (dependency review, FOSSA) names that check instead and skips this file.
+#
+# Copy into the app repo (the factory never writes under .github/):
+#   licence-check.yml   -> .github/workflows/licence-check.yml
+#   licence-check.mjs   -> .github/licence-check/licence-check.mjs
+#   licence-policy.yml  -> .github/licence-policy.yml
+# Then edit the one app step below so that it installs the dependencies without running any of
+# their scripts, and set SCAN_PATH to where they land.
+#
+# The policy and the judge are read from the pull request's base commit, so a pull request cannot
+# change what judges it; until the base holds them the status is red (fail closed). ScanCode reads
+# the installed packages' manifests as data; no dependency code runs. Results go to the job
+# summary only, with a read-only token. Not before counsel has read the policy (K1).
+name: licence-check
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: licence-check-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  licence-check:
+    name: licence-check
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      BASE_SHA: ${{ github.event.pull_request.base.sha }}
+      SCAN_PATH: node_modules
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "22"
+      - name: The policy and the judge, from the base commit
+        run: |
+          set -euo pipefail
+          git show "$BASE_SHA:.github/licence-policy.yml" > "$RUNNER_TEMP/licence-policy.yml"
+          git show "$BASE_SHA:.github/licence-check/licence-check.mjs" > "$RUNNER_TEMP/licence-check.mjs"
+      # The app's own step: install without running any dependency script.
+      - name: Install the app's dependencies (no scripts)
+        run: npm ci --ignore-scripts
+      - name: ScanCode 32.5.0 (Apache-2.0), by sha256
+        run: |
+          set -euo pipefail
+          curl -fsSL -o "$RUNNER_TEMP/scancode.tgz" \
+            https://github.com/aboutcode-org/scancode-toolkit/releases/download/v32.5.0/scancode-toolkit-v32.5.0_py3.12-linux.tar.gz
+          echo "638adcd0af576d1f4d5b64dde228724b3ca4fdee2c4de20d88e4356be353f027  $RUNNER_TEMP/scancode.tgz" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/scancode.tgz" -C "$RUNNER_TEMP"
+      - name: Scan the installed packages' declared licences
+        run: |
+          set -euo pipefail
+          "$RUNNER_TEMP/scancode-toolkit-v32.5.0/scancode" --package --processes 4 --timeout 300 --quiet \
+            --json "$RUNNER_TEMP/scan.json" "$SCAN_PATH"
+      - name: Apply the policy
+        run: node "$RUNNER_TEMP/licence-check.mjs" "$RUNNER_TEMP/licence-policy.yml" "$RUNNER_TEMP/scan.json"

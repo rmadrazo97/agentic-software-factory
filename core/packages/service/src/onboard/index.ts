@@ -9,6 +9,7 @@ import type { Module } from '../context.js';
 import { handleOnboard } from './action.js';
 
 export { DAY_MS, handleOnboard, ONBOARD_TEXT_DAYS, type OnboardActionDeps } from './action.js';
+export type { OnboardV08Deps } from './control.js';
 export {
   autoMergeKept,
   type ControlPrPatch,
@@ -20,6 +21,8 @@ export {
   OnboardRefused,
   onboardRepo,
 } from './control.js';
+// v0.8 (V8-7, plan-v0.8 3.5): levels 1 to 4, the history gate and aggregates, step 5's drafts.
+export { draftFiles, handoverMd, verifySkillMd } from './drafts.js';
 export { canonicalRepoUrl, countRepo, onboardBrief, onboardLimits } from './estimate.js';
 export {
   CODE_HEALTH_WORKFLOW_PATHS,
@@ -30,6 +33,11 @@ export {
   onboardGateGaps,
   readGateFacts,
 } from './gaps.js';
+export { onboardStepFacts, type StepFacts, type StepFactsDeps } from './gate.js';
+export { readHistory } from './history.js';
+export { ackLine, ackState, scanFingerprint, scanHistory } from './history-secrets.js';
+export { appTriggers, assessLevel, proposedTriggers, triggerAllowed, triggersKept } from './levels.js';
+export { ciOnEveryPr, codeownersCovers, contractCheckRequired, readRepoFacts } from './repo-facts.js';
 export { checkReport } from './report.js';
 
 export const onboardModule: Module = {

@@ -1,0 +1,15 @@
+app,n,state,value,count,numerator,denominator,window,before
+web,1,value,12,12,,,week,
+web,2,value,50,11,,,week,
+web,3,value,16,25,4,25,week,10
+web,5,value,80,10,8,10,week,
+web,4,value,5.5,10,,,4 weeks,6
+web,6,value,0.63,10,6.3,10,week,
+web,7,value,1.18,22,26,22,week,2
+web,8,value,2,12,2,12,week,
+api,1,no-release-data,,0,,,week,
+api,2,no-release-data,,0,,,week,
+api,3,counts-only,,3,0,3,4 weeks,
+api,5,counts-only,,0,0,0,4 weeks,
+api,6,counts-only,,1,0.8,1,4 weeks,
+api,8,not-measured,,0,,,week,

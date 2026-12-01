@@ -4,7 +4,18 @@
 import { existsSync } from 'node:fs';
 import { mkdir } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
-import type { BranchRules, Forge, ForgeCheckStatus, Pr, Repo, Review } from '@asf/seams';
+import type {
+  BranchRules,
+  Forge,
+  ForgeAdvisory,
+  ForgeCheckStatus,
+  ForgeEvent,
+  ForgeReviewEvent,
+  OrgRoster,
+  Pr,
+  Repo,
+  Review,
+} from '@asf/seams';
 import { ForgeError, git, revParse } from '@asf/seams';
 import { AppAuth, type Kit, makeKit, type TokenClass } from './auth.js';
 import { ConditionalCache, type ConditionalStats } from './conditional.js';
@@ -673,6 +684,35 @@ export class GitHubForge implements Forge {
     }
     return 'created';
   }
+
+  // ---- v0.8 (plan-v0.8 §5): the five reads. PLACEHOLDERS (V8-0): each throws `unavailable`, which
+  // every caller reads as the worst case (no level, nobody named, no event). Built in wave B with the
+  // App's three new permissions (members read, issues, security alerts read); see notes/V8-0.md. ----
+
+  async teams(_org: string, _only: readonly string[]): Promise<OrgRoster> {
+    throw notBuilt();
+  }
+
+  async codeowners(_r: Repo, _ref: string): Promise<string | null> {
+    throw notBuilt();
+  }
+
+  async reviewEvents(_r: Repo, _n: number): Promise<ForgeReviewEvent[]> {
+    throw notBuilt();
+  }
+
+  async events(_r: Repo, _since: Date): Promise<ForgeEvent[]> {
+    throw notBuilt();
+  }
+
+  async advisories(_r: Repo): Promise<ForgeAdvisory[]> {
+    throw notBuilt();
+  }
+}
+
+/** The v0.8 reads' placeholder: fixed text, fail closed. */
+function notBuilt(): ForgeError {
+  return new ForgeError('unavailable', 'not built (v0.8 wave B)');
 }
 
 export function createGitHubForge(options: GitHubForgeOptions): Forge {

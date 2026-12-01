@@ -7,15 +7,15 @@
   "type": "module",
   "packageManager": "pnpm@10.28.0",
   "engines": {
-    "node": ">=22.22",
+    "node": ">=24.11",
     "pnpm": ">=10.28"
   },
   "scripts": {
     "build": "tsc -b",
     "typecheck": "tsc -b",
     "clean": "tsc -b --clean",
-    "lint": "biome check . ../packs/core && pnpm run lint:sh",
-    "lint:fix": "biome check --write . ../packs/core",
+    "lint": "biome check . ../packs/core ../packs/kit && pnpm run lint:sh",
+    "lint:fix": "biome check --write . ../packs/core ../packs/kit",
     "lint:sh": "bash scripts/lint-sh.sh",
     "depcruise": "depcruise --config .dependency-cruiser.cjs packages e2e ../packs/core",
     "licence-gate": "bash scripts/licence-gate.sh",

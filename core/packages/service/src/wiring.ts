@@ -72,6 +72,7 @@ import * as publishFolder from './publish/index.js';
 import * as raiseFolder from './raise/index.js';
 import * as reaperFolder from './reaper/index.js';
 import * as recoveryFolder from './recovery/index.js';
+import * as replayFolder from './replay/index.js';
 import * as reviewFolder from './review/index.js';
 import * as runFolder from './run/index.js';
 import * as sessionFolder from './session/index.js';
@@ -646,6 +647,7 @@ export function vmChannel(config: Pick<ServiceConfig, 'vm' | 'ports'>): RunnerCh
  *   raise/index.ts    raiseModule: Module; createRaises(ctx: () => ServiceContext): Raises  (v0.5, V5-6)
  *   egress/index.ts   egressModule: Module; createEgress(ctx): EgressModule                 (v0.6, V6-8)
  *   reaper/index.ts   reaperModule: Module; createReaper(ctx: () => ServiceContext): Reaper (v0.6, V6-9)
+ *   replay/index.ts   replayModule: Module                                                 (v0.8, V8-10)
  * v0.6: the run parts get candidate A's tool binding (`seatTools`, request V6-9 §2) as executor
  * options; `defaultServiceParts` takes it from the adapters.
  * The run parts also give `parked` and `isLive` (v0.3, V3-10): the crash sweep never touches a
@@ -680,6 +682,8 @@ export const MODULE_EXPORTS = {
   // (`createReaperTimer`).
   egress: { path: './egress/index.js', module: 'egressModule', factory: 'createEgress' },
   reaper: { path: './reaper/index.js', module: 'reaperModule', factory: 'createReaper' },
+  // v0.8: the `replay` action (V8-10; a refusing scaffold until then).
+  replay: { path: './replay/index.js', module: 'replayModule' },
 } as const;
 
 export type ModuleImporter = (path: string) => Promise<Record<string, unknown>>;
@@ -703,6 +707,7 @@ const MODULE_FOLDERS: Readonly<Record<string, Record<string, unknown>>> = {
   [MODULE_EXPORTS.raise.path]: raiseFolder,
   [MODULE_EXPORTS.egress.path]: egressFolder,
   [MODULE_EXPORTS.reaper.path]: reaperFolder,
+  [MODULE_EXPORTS.replay.path]: replayFolder,
 };
 
 /** A module folder by its `MODULE_EXPORTS` path. Tests inject another importer to check the start-up checks. */
@@ -764,22 +769,37 @@ export function defaultServiceParts(
       }
     };
     const E = MODULE_EXPORTS;
-    const [intake, run, publish, review, gates, session, recovery, onboard, program, observe, raise, egress, reaper] =
-      await Promise.all([
-        load(E.intake.path),
-        load(E.run.path),
-        load(E.publish.path),
-        load(E.review.path),
-        load(E.gates.path),
-        load(E.session.path),
-        load(E.recovery.path),
-        load(E.onboard.path),
-        load(E.program.path),
-        load(E.observe.path),
-        load(E.raise.path),
-        load(E.egress.path),
-        load(E.reaper.path),
-      ]);
+    const [
+      intake,
+      run,
+      publish,
+      review,
+      gates,
+      session,
+      recovery,
+      onboard,
+      program,
+      observe,
+      raise,
+      egress,
+      reaper,
+      replay,
+    ] = await Promise.all([
+      load(E.intake.path),
+      load(E.run.path),
+      load(E.publish.path),
+      load(E.review.path),
+      load(E.gates.path),
+      load(E.session.path),
+      load(E.recovery.path),
+      load(E.onboard.path),
+      load(E.program.path),
+      load(E.observe.path),
+      load(E.raise.path),
+      load(E.egress.path),
+      load(E.reaper.path),
+      load(E.replay.path),
+    ]);
 
     const runFactory = factoryOf(run, E.run.factory, E.run.path) as unknown as (
       c: unknown,
@@ -800,6 +820,7 @@ export function defaultServiceParts(
       moduleFrom(exported(raise, E.raise.module, E.raise.path), E.raise.module),
       moduleFrom(exported(egress, E.egress.module, E.egress.path), E.egress.module),
       moduleFrom(exported(reaper, E.reaper.module, E.reaper.path), E.reaper.module),
+      moduleFrom(exported(replay, E.replay.module, E.replay.path), E.replay.module),
     ];
     // v0.3: the crash sweep never touches what this process holds live (V3-13, V3-10).
     if (typeof runParts.isLive !== 'function') throw new ModuleWiringError('run parts do not implement isLive');

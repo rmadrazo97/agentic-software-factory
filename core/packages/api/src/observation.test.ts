@@ -37,7 +37,6 @@ import {
   factoryRootSpanId,
   factoryTraceId,
   forgeIdOfActor,
-  KILL_SCOPES,
   OBSERVATION_METADATA_CLASSES,
   PERSON_ATTRIBUTE_KEYS,
   RESOURCE_ALLOW_LIST,
@@ -46,6 +45,7 @@ import {
   traceIdFor,
   UUID_CLASS,
 } from './export.js';
+import { KILL_SCOPES } from './launch.js';
 import {
   DIGEST_NEEDS_YOU_MAX,
   LOG_RETENTION_MONTHS,

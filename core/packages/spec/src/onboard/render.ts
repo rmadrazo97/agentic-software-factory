@@ -218,7 +218,14 @@ function stubModels(factoryText: string): string {
   return `provider: anthropic\nplan: seat\ntiers:\n${lines.join('\n')}\n`;
 }
 
-export function renderOnboarding(i: OnboardingRender): OnboardingResult {
+export function renderOnboarding(input: OnboardingRender): OnboardingResult {
+  // v0.8 (request ahead-v08-onboard 4): levels 3 and 4 are the service's; refused until V8-2 renders them.
+  const level = input.level;
+  if (level !== 1 && level !== 2) {
+    const file = DNS_LABEL.test(input.app) ? onboardingReportPath(input.app) : FACTORY_YAML;
+    return refuse('onboard.level-mismatch', file, "the level differs from the report's", 'Run onboarding again.');
+  }
+  const i = { ...input, level };
   const reportFile = DNS_LABEL.test(i.app) ? onboardingReportPath(i.app) : FACTORY_YAML;
   if (!DNS_LABEL.test(i.app)) {
     return refuse('onboard.app-name', FACTORY_YAML, 'the app name is not a DNS label', 'Use a-z, 0-9 and -.');

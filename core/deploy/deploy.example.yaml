@@ -1,0 +1,21 @@
+# deploy.yaml: the input of `deploy/install.sh --config deploy.yaml` (plan v0.8 3.1). Copy this
+# file, fill it in, keep it beside the kit. Flat `key: value` lines only; install.sh refuses any
+# other key, a nested value, a repeated key, an image not pinned by digest and any age identity.
+#
+# It holds no secret and no endpoint the service reads from: two image references in the client's
+# own registry and two folders on this host. The service's own settings (DeployConfig:
+# credentials, dump, pages, tracker, listen) are in <configDir>/service.yaml, which install.sh checks
+# for an age identity and never prints.
+
+# The service image, promoted and copied into the client's registry by its own mirror job
+# (packs/kit/ci/mirror.yml), pinned by digest. Replace the digest; install.sh refuses this one.
+image: registry.acme.example/asf/service@sha256:REPLACE-WITH-THE-PROMOTED-DIGEST
+
+# Postgres 16, from the same registry, by digest (the image the service was built against).
+postgresImage: registry.acme.example/mirror/postgres:16-bookworm@sha256:REPLACE-WITH-THE-PINNED-DIGEST
+
+# service.yaml and the 0600 files it names (App key, API tokens), root-owned. Never an age identity.
+configDir: /etc/asf
+
+# The folder holding the 0600 E2B key file (the root-equivalent channel; mounted into the service only).
+channelDir: /etc/asf-e2b

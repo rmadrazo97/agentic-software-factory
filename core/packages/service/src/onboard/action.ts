@@ -26,6 +26,7 @@ import {
 import { ForgeError } from '@asf/seams';
 import type { Caller, RunControl, ServiceContext } from '../context.js';
 import { canonicalRepoUrl, countRepo, onboardBrief, onboardLimits } from './estimate.js';
+import { type HistoryScan, scanHistory } from './history-secrets.js';
 
 export const DAY_MS = 24 * 60 * 60 * 1000;
 /** Days the item's request text (the canonical repo URL) is kept: as a request's text. */
@@ -98,10 +99,14 @@ export async function handleOnboard(
   await checkInstalled(deps, caller.actor, repo);
 
   let counts: Awaited<ReturnType<typeof countRepo>>;
+  let history: HistoryScan;
   try {
     const head = await deps.forge.defaultBranch(repo);
     const { gitDir } = await deps.forge.mirror(repo);
     counts = await countRepo(gitDir, head.sha);
+    // v0.8 (onboarding §3): the history secret scan, before any model call. Its result goes into
+    // the estimate; accepting the estimate acknowledges its findings (`history-secrets.ts`).
+    history = await scanHistory(gitDir, head.sha);
   } catch (err) {
     if (err instanceof ForgeError && err.code === 'not-found') {
       throw new ApiError('refused', 'the repository has no commits to onboard', 'repo-empty');
@@ -110,7 +115,18 @@ export async function handleOnboard(
     throw new ApiError('unavailable', 'the repository could not be read; nothing was created');
   }
 
-  const brief = onboardBrief({ app: input.name, repo, counts, limits: onboardLimits(config) });
+  if (!history.ok) {
+    deps.log.warn('onboard.history_unreadable', {});
+    throw new ApiError('unavailable', 'the repository history could not be scanned; nothing was created');
+  }
+  if (history.findings.length > 0 || history.truncated) {
+    deps.log.warn('onboard.history_findings', {
+      findings: history.findings.reduce((n, f) => n + f.count, 0),
+      commits: new Set(history.findings.map((f) => f.commit)).size,
+      truncated: history.truncated,
+    });
+  }
+  const brief = onboardBrief({ app: input.name, repo, counts, limits: onboardLimits(config), history });
   const now = deps.clock.now();
   let created: Awaited<ReturnType<OnboardActionDeps['store']['createOnboardItem']>>;
   try {

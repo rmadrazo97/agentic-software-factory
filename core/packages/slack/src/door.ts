@@ -29,6 +29,7 @@ export type SlackApi = Pick<
   | 'onboard'
   | 'digest'
   | 'close'
+  | 'replay'
 >;
 
 export type Outcome =
@@ -205,6 +206,11 @@ export async function startDoor(o: DoorOptions): Promise<Door> {
         const { key, reason } = c;
         const r = await call('close', () => o.api.close({ key, reason }));
         return r.ok ? t.closed(r.value) : r.reply;
+      }
+      case 'replay': {
+        const runner = c.runner;
+        const r = await call('replay', () => o.api.replay({ runner }));
+        return r.ok ? t.replayed(r.value) : r.reply;
       }
       case 'accept':
         return t.acceptHandOver(c.key, c.key === null ? null : (o.handOver?.(c.key) ?? null));

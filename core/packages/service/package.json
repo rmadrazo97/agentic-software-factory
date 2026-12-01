@@ -6,7 +6,7 @@
   "license": "UNLICENSED",
   "type": "module",
   "engines": {
-    "node": ">=22.22"
+    "node": ">=24.11"
   },
   "exports": {
     ".": {
@@ -29,10 +29,13 @@
     "@asf/code-health": "workspace:*",
     "@asf/forge-github": "workspace:*",
     "@asf/harness-claude": "workspace:*",
+    "@asf/heartbeat": "workspace:*",
     "@asf/mcp": "workspace:*",
+    "@asf/operator-access": "workspace:*",
     "@asf/pack-core": "workspace:*",
     "@asf/proxy": "workspace:*",
     "@asf/raise": "workspace:*",
+    "@asf/release": "workspace:*",
     "@asf/route-key": "workspace:*",
     "@asf/sandbox-e2b": "workspace:*",
     "@asf/sandbox-poc": "workspace:*",
@@ -41,6 +44,8 @@
     "@asf/spec": "workspace:*",
     "@asf/store": "workspace:*",
     "@asf/telemetry-otlp": "workspace:*",
+    "@asf/tracker-github": "workspace:*",
+    "@asf/value": "workspace:*",
     "fastify": "catalog:",
     "tar-stream": "catalog:",
     "yaml": "catalog:",

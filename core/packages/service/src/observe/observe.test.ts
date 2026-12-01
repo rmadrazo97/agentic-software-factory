@@ -63,7 +63,7 @@ describe('observe module (V4-0 scaffold)', () => {
   it('owns digest, after every v0.1 to v0.3 module in the order', () => {
     expect(ACTION_OWNERS.digest).toBe('observe');
     // v0.5: `raise` follows it (V5-0); v0.6: then `egress` (V6-11).
-    expect(MODULE_ORDER.slice(-3)).toEqual(['observe', 'raise', 'egress']);
+    expect(MODULE_ORDER.slice(-4)).toEqual(['observe', 'raise', 'egress', 'replay']);
     const handled: string[] = [];
     observeModule.register({} as ServiceContext, { handle: (n: string) => handled.push(n) } as never);
     expect(handled).toEqual(['digest']);

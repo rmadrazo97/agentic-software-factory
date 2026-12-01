@@ -1,0 +1,19 @@
+Heartbeat 2026-W50: api
+  1. Changes released: no release data
+  2. Lead time, median: no release data
+  3. Change fail rate: counts only (0 of 3 changes, 4 weeks) [reverts and hotfixes, plus reopened items]
+  5. Merge rate: counts only (0 of 0 pull requests, 4 weeks) [early weeks]
+  6. Model cost per accepted change: counts only ($0.80 over 1 accepted changes, 4 weeks) [early weeks; at list price, not a bill]
+  8. Health-gate trips: not measured
+Heartbeat 2026-W50: web
+  1. Changes released: 12 (12 items)
+  2. Lead time, median: 2.1 d (11 items)
+  3. Change fail rate: 16.0% (4 of 25 changes; before 10.0%) [reverts and hotfixes, plus reopened items]
+  5. Merge rate: 80.0% (8 of 10 pull requests) [still inside 30 days]
+  4. Review wait, median: 5.5 h (10 pull requests, 4 weeks; before 6.0 h)
+  6. Model cost per accepted change: $0.63 ($6.30 over 10 accepted changes)
+  7. Review minutes per accepted change: 1.2 min (26.0 min over 22 changes; before 2.0 min) [forge-visible minutes, a floor]
+  8. Health-gate trips: 2 (2 of 12 checks)
+  Miss: Change fail rate worse than before for two windows. Lever: shrink mergeTiers.autoMerge, by pull request.
+No owner: no owner of .factory/** has merged or accepted a brief for 8 weeks. Every merge waits for a person; an owner's next merge lifts this.
+measured from events; not a with-and-without-AI comparison

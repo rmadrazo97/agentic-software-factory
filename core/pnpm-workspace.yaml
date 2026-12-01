@@ -32,7 +32,7 @@ catalog:
   zod: 4.6.7
   # build and test
   "@biomejs/biome": 2.6.9
-  "@types/node": 22.20.7
+  "@types/node": 24.10.1
   "@types/pg": 8.23.1
   "@types/tar-stream": 3.1.5
   dependency-cruiser: 18.9.0
@@ -46,5 +46,5 @@ catalog:
 # pnpm 10 runs no dependency install scripts unless listed here. None are needed.
 onlyBuiltDependencies: []
 
-# Refuse to install on a Node older than the engines field (>=22.22).
+# Refuse to install on a Node older than the engines field (>=24.11; v0.8 moved to Node 24, V8-0).
 engineStrict: true

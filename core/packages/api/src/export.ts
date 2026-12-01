@@ -22,6 +22,8 @@ import {
   START_CHECKS,
 } from './events.js';
 import { CLAUDE_HARNESS_TYPE } from './harness.js';
+import { WORK_ITEM_KEY_RE } from './ids.js';
+import { KILL_SCOPES } from './launch.js';
 import { mask } from './mask.js';
 import { RAISE_CAPS } from './raise.js';
 import { LANES, RUN_REASONS, RUN_TRIGGERS, type RunState, TERMINAL_RUN_STATES, TIERS } from './states.js';
@@ -51,7 +53,7 @@ const SEG = '[a-z0-9][a-z0-9._-]{0,62}';
  */
 export const UUID_CLASS = pattern('uuid', /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/);
 /** Work-item key (`WorkItemKeySchema`). */
-export const KEY_CLASS = pattern('key', /^ASF-[1-9][0-9]{0,9}$/);
+export const KEY_CLASS = pattern('key', WORK_ITEM_KEY_RE);
 /** Git object ID (`ShaSchema`). */
 export const SHA_CLASS = pattern('sha', /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/);
 /** A registered name (app, tool, component; `AppNameSchema`). A name, never a code field. */
@@ -99,8 +101,7 @@ export const EXPORT_GATES = [
 ];
 /** `publish.refused` and `merge.decision`'s `check`. */
 export const EXPORT_CHECKS = [...new Set([...PUBLISH_CHECKS, ...MERGE_CHECKS] as const)];
-/** `kill_switch`'s `scope`. */
-export const KILL_SCOPES = ['run', 'factory'] as const;
+/** `kill_switch`'s `scope`: `KILL_SCOPES` (`launch.ts`; v0.8 adds `app`). */
 /** `tamper.signal`'s `signal` (telemetry's event table; none is written before v0.6). */
 export const TAMPER_SIGNALS = ['proxy_stopped', 'orphan', 'webhook_signature'] as const;
 /** `isolation.unavailable`'s `requested` and `available`: an isolation level, `poc-vm` (decision 55) or `none`. */
@@ -546,6 +547,19 @@ export const EXPORT_MAP = {
   'budget.notice': null,
   'run.budget_queued': null,
   'run.deferred': null,
+  // v0.8 (plan-v0.8 §5): not exported in wave A; the run log keeps them. `operator.access` and
+  // `patch.stale` are in `EVENT_LEVELS` already: their span rules (and value classes for their
+  // fields) are V8-11's to request, with the observe mapper.
+  'operator.access': null,
+  'patch.stale': null,
+  'item.gated': null,
+  'event.item_opened': null,
+  'value.note': null,
+  'owner.absent': null,
+  'owner.returned': null,
+  'install.restore_checked': null,
+  'page.sent': null,
+  'person.forgotten': null,
 } as const satisfies Record<LogEventName, ExportEntry>;
 
 function matches(

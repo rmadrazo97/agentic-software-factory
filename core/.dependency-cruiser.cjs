@@ -4,7 +4,8 @@
 
 // v0.6 (V6-0): `proxy` (C5) and `seat-box` join `sandbox-e2b`; like every adapter they import seams only.
 // v0.7 (V7-0): `route-key` (C10, both key routes; was route-anthropic and route-openrouter).
-const ADAPTERS = '(sandbox-poc|sandbox-e2b|proxy|seat-box|harness-claude|forge-github|telemetry-otlp|route-key)';
+const ADAPTERS =
+  '(sandbox-poc|sandbox-e2b|proxy|seat-box|harness-claude|forge-github|telemetry-otlp|route-key|tracker-github|dump-s3)';
 // The reference proxy (plan-v0.6 owner call 5): test code only, never wiring.
 const REFERENCE_PROXY = '^packages/proxy/src/(node-proxy\\.ts|testing/)';
 // An adapter's own test code (test files and testing/ folders).
@@ -101,6 +102,30 @@ module.exports = {
       severity: 'error',
       from: { path: '^packages/seams/' },
       to: { path: FIRST_PARTY, pathNot: ['^packages/(seams|api)/'] },
+    },
+    {
+      name: 'heartbeat-imports-only-api-value',
+      comment:
+        'v0.8 (plan 3.4, request ahead-v08-heartbeat 1): the heartbeat is a fixed, pure script: api and (owner call, option a) value only; no node built-in, no npm package.',
+      severity: 'error',
+      from: { path: '^packages/heartbeat/', pathNot: TEST_CODE },
+      to: { pathNot: ['^packages/(heartbeat|api|value)/'] },
+    },
+    {
+      name: 'value-imports-nothing',
+      comment:
+        "v0.8 (value 4, request ahead-v08-value 5): the value judgement imports nothing but its own files, so the client's CI can rerun it alone.",
+      severity: 'error',
+      from: { path: '^packages/value/', pathNot: TEST_CODE },
+      to: { pathNot: ['^packages/value/'] },
+    },
+    {
+      name: 'release-and-operator-access-import-only-api',
+      comment:
+        'v0.8 (requests ahead-v08-release 1, ahead-v08-operator 3): pure packages on api; no other workspace package.',
+      severity: 'error',
+      from: { path: '^packages/(release|operator-access)/' },
+      to: { path: FIRST_PARTY, pathNot: ['^packages/$1/', '^packages/api/'] },
     },
     {
       name: 'no-fakes-outside-tests',

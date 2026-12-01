@@ -1,0 +1,81 @@
+# factory-mirror: copies the factory image you pinned into your own registry, by digest
+# (plan-v0.8 3.1; delivery: "the pinned image sits in the client's registry from week one").
+# Client-owned: it runs with this job's own token. Nothing of ours pushes to your registry, and
+# nothing of ours holds a credential to it.
+#
+# Copy into the repo that holds `factory-release.yaml` (packs/kit/update-bot):
+#   mirror.yml -> .github/workflows/factory-mirror.yml
+#
+# Flow: our `stable` tag moves only after a release has aged on ring 0 and a person of ours has
+# promoted it. Your update bot then opens a pull request that changes the digest in
+# `factory-release.yaml`; a person of yours merges it; this job copies exactly that digest and
+# checks that the copy has the same digest. The host installs `<FACTORY_MIRROR_IMAGE>@<digest>`.
+#
+# Set up once:
+# - Repository variable FACTORY_MIRROR_IMAGE: where the copy goes, e.g. ghcr.io/<your-org>/factory.
+# - On GHCR the job's own token logs in (`packages: write` below). For another registry, replace
+#   the login step with that cloud's OIDC login action, pinned by commit SHA, and grant
+#   `id-token: write`: still no stored key.
+# - The default branch is `main` below; change it if yours differs.
+name: factory-mirror
+
+on:
+  push:
+    branches: [main]
+    paths: [factory-release.yaml]
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: factory-mirror
+  cancel-in-progress: false
+
+jobs:
+  mirror:
+    name: factory-mirror
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      packages: write
+    env:
+      DESTINATION: ${{ vars.FACTORY_MIRROR_IMAGE }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: crane 0.20.7 (Apache-2.0), by its published sha256
+        run: |
+          set -euo pipefail
+          curl -fsSL -o "$RUNNER_TEMP/crane.tgz" \
+            https://github.com/google/go-containerregistry/releases/download/v0.20.7/go-containerregistry_Linux_x86_64.tar.gz
+          echo "8ef3564d264e6b5ca93f7b7f5652704c4dd29d33935aff6947dd5adefd05953e  $RUNNER_TEMP/crane.tgz" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/crane.tgz" -C "$RUNNER_TEMP" crane
+      - name: Read the pin (one image line, pinned by digest to our stable tag)
+        run: |
+          set -euo pipefail
+          repo='[a-z0-9][a-z0-9.-]*(:[0-9]+)?(/[a-z0-9][a-z0-9._-]*)+'
+          [[ ${DESTINATION:-} =~ ^${repo}$ ]] || { echo "FACTORY_MIRROR_IMAGE is not <registry>/<name>" >&2; exit 1; }
+          [ "$(grep -c '^image:' factory-release.yaml || true)" = 1 ] || {
+            echo "factory-release.yaml needs exactly one image line" >&2; exit 1; }
+          line="$(grep '^image:' factory-release.yaml)"
+          [[ $line =~ ^image:\ (${repo}):stable@(sha256:[0-9a-f]{64})$ ]] || {
+            echo "the image line is not <registry>/<name>:stable@sha256:<64 hex>" >&2; exit 1; }
+          {
+            echo "SOURCE=${BASH_REMATCH[1]}"
+            echo "DIGEST=${BASH_REMATCH[4]}"
+          } >> "$GITHUB_ENV"
+      - name: Log in to GHCR with the job's own token
+        if: startsWith(vars.FACTORY_MIRROR_IMAGE, 'ghcr.io/')
+        env:
+          TOKEN: ${{ github.token }}
+        run: printf '%s' "$TOKEN" | "$RUNNER_TEMP/crane" auth login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+      - name: Copy by digest, then check the copy's digest
+        run: |
+          set -euo pipefail
+          tag="sha256-${DIGEST#sha256:}"
+          "$RUNNER_TEMP/crane" copy "$SOURCE@$DIGEST" "$DESTINATION:$tag"
+          got="$("$RUNNER_TEMP/crane" digest "$DESTINATION:$tag")"
+          [ "$got" = "$DIGEST" ] || { echo "the copy's digest differs from the pin" >&2; exit 1; }
+          echo "Mirrored \`$DESTINATION@$DIGEST\`" >> "$GITHUB_STEP_SUMMARY"

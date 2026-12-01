@@ -26,6 +26,7 @@ import {
   type SpecApi,
   type Store,
 } from '@asf/api';
+import * as heartbeatScript from '@asf/heartbeat';
 import { startMcpDoor } from '@asf/mcp';
 import { corePack } from '@asf/pack-core';
 import { ForgeError, noopTelemetry, systemClock } from '@asf/seams';
@@ -48,6 +49,7 @@ import {
 import {
   type Module,
   notWiredBudget,
+  notWiredLaunchParts,
   notWiredSandboxParts,
   type PackSource,
   type RunningService,
@@ -330,6 +332,7 @@ export async function startService(
     // v0.6: the run proxy and the harness hosts the deployment wired (`notWiredSandboxParts` fills
     // what it did not: no proxy refuses every step, no host fails the step closed).
     const notWired = notWiredSandboxParts();
+    const launchNotWired = notWiredLaunchParts();
     const proxy = adapters.proxy ?? notWired.proxy;
     const harnessHosts = adapters.harnessHosts ?? notWired.harnessHosts;
     const health = createHealth({
@@ -434,6 +437,13 @@ export async function startService(
       get reaper() {
         return wired((p) => p.reaper);
       },
+      // v0.8 (V8-0): the tracker and the dump store when the deployment passes them, else the
+      // fail-closed placeholders; nobody holds a level until V8-8's `people`; the heartbeat is the
+      // pure module itself. V8-14 wires the real parts.
+      tracker: adapters.tracker ?? launchNotWired.tracker,
+      dumpStore: adapters.dumpStore ?? launchNotWired.dumpStore,
+      people: launchNotWired.people,
+      heartbeat: heartbeatScript,
       // The catalogue's handlers in-process (§5 `ActionInvoker`); `accept` only from `cli`.
       invoker: {
         call<N extends ActionName>(n: N, input: ActionInput<N>, caller: InvokeCaller): Promise<ActionOutput<N>> {

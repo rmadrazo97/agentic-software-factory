@@ -213,6 +213,8 @@ describe.skipIf(!hasDatabase)('(aj), (ak), (al) the MCP door', () => {
       digest: {},
       // v0.5: `close` answers on every door (a refusal until V5-1 builds the query; V5-0).
       close: { key: 'ASF-99', reason: 'wrong' },
+      // v0.8: `replay` answers on every door (refused `replay-not-built` until V8-10; V8-0).
+      replay: { runner: 'next' },
     };
     for (const n of MCP_ACTION_NAMES) {
       const r = await tool(w, bearer, ACTIONS[n].mcpTool as string, mcp[n] ?? {});
@@ -233,6 +235,7 @@ describe.skipIf(!hasDatabase)('(aj), (ak), (al) the MCP door', () => {
       onboard: 'onboard https://github.com/owner/not-installed --name nope',
       digest: 'digest',
       close: 'close ASF-99 wrong',
+      replay: 'replay --runner next',
     };
     for (const n of MCP_ACTION_NAMES) {
       const at = d.calls.length;

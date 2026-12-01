@@ -12,9 +12,20 @@ export type { Mask } from '@asf/api';
 // v0.7 (plan-v0.7 §5; requests ahead-v07-*): what the key routes (`route-key`) and the proxy's
 // model rule (V7-4) need from api: the route, meter and refusal names, the price rules (shared with
 // the service's budget module and `FakeMeter`), the lease length.
+// v0.8 (plan-v0.8 §5; requests ahead-v08-*): the tracker door's data shapes and the forge's new
+// read shapes, for `tracker-github` and `forge-github`, which import seams only; the dump rules
+// (`api/src/dump.ts`) for `dump-s3` (request ahead-v08-ops 1).
 export {
+  ADVISORY_SEVERITIES,
+  type AdvisorySeverity,
+  AGE_HEADER_MAX,
+  AGE_IDENTITY_MARK,
+  AGE_MAGIC,
+  AGE_RECIPIENT_RE,
+  type AgeHeaderCheck,
   ANSWER_CLASSES,
   ATTRIBUTE_ALLOW_LIST,
+  type AuthorOf,
   type CallPrice,
   CLAUDE_AUTOUPDATE_ENV,
   CLAUDE_CLEAR_LIST,
@@ -28,21 +39,34 @@ export {
   CONTAINMENT,
   type Containment,
   CREDENTIAL_LEASE_MS,
+  type CreateItem,
+  checkAgeHeader,
   checkAnthropicKey,
   checkOpenRouterKey,
   checkValue,
   DELIVERED_ISOLATION,
+  DUMP_NAME_RE,
+  dumpName,
   type EditInput,
   EditInputSchema,
   type EditOutput,
   EGRESS_ORDER,
   ENVIRONMENTS,
   type Environment,
+  EVENT_KINDS,
   EVENT_LEVELS,
+  type EventFields,
+  type EventKind,
   EXTRA_CLASSES,
   type ExtraKey,
   eventLevel,
   FILE_MAX_BYTES,
+  type ForgeAdvisory,
+  type ForgeCheckEvent,
+  type ForgeEvent,
+  type ForgePullEvent,
+  type ForgeReviewEvent,
+  type ForgeTeam,
   factoryBranch,
   factoryRootSpanId,
   factoryTraceId,
@@ -58,6 +82,10 @@ export {
   INJECTION_MODE,
   type InjectionMode,
   ISOLATION_ORDER,
+  ITEM_STATUSES,
+  type ItemFacts,
+  type ItemStatus,
+  isDumpName,
   isFactoryBranch,
   isKeyRoute,
   isolationRank,
@@ -65,6 +93,7 @@ export {
   isRaiseStepKind,
   KEY_FORM_CHECKS,
   KEY_PLACEHOLDER_RE,
+  KEY_PREFIX_RE,
   KEY_ROUTE_CREDENTIAL_ENV,
   KEY_ROUTE_ENV_KEYS,
   KEY_ROUTES,
@@ -84,8 +113,11 @@ export {
   maskDeep,
   maskLine,
   mcpConfigFor,
+  NO_AUTHOR_REASONS,
+  type NoAuthorReason,
   OBSERVATION_TYPES,
   type ObservationType,
+  type OrgRoster,
   PERSON_ATTRIBUTE_KEYS,
   PROVIDER_CHECK_MAX_DAYS,
   type PricedCounts,
@@ -96,6 +128,7 @@ export {
   RAISE_STEP_KINDS,
   RAISE_TOOL,
   RAISE_TOOL_ID,
+  type RawText,
   RESOURCE_ALLOW_LIST,
   type ReadInput,
   ReadInputSchema,
@@ -110,6 +143,7 @@ export {
   type SandboxToolRefusal,
   type SandboxToolSink,
   SEAT_BOX_STEP_TOOLS,
+  type SetMergedResult,
   SH_ARGV_MAX_BYTES,
   SH_ARGV_MAX_WORDS,
   SH_STDERR_MAX_BYTES,
@@ -133,6 +167,8 @@ export {
   type TelemetryEventName,
   TOOL_PATH_MAX_BYTES,
   type ToolResult,
+  TRACKER_ERROR_CODES,
+  type TrackerErrorCode,
   tierPriced,
   toMicros,
   traceIdFor,
@@ -140,12 +176,14 @@ export {
   utcDate,
   type ValueClass,
   type ValueRefusal,
+  WORK_ITEM_KEY_RE,
   type WriteInput,
   WriteInputSchema,
   type WriteOutput,
   worstCaseMicros,
 } from '@asf/api';
 export { systemClock } from './clock.js';
+export * from './dump-store.js';
 export * from './errors.js';
 export { commitFiles, GIT_ENV, GIT_SAFE_ARGS, type GitResult, git, revParse } from './git.js';
 export { sandboxHarnessHost } from './harness-host.js';
@@ -155,4 +193,5 @@ export { proxyEnvFor } from './proxy-env.js';
 export * from './rules.js';
 export * from './tar.js';
 export { noopTelemetry } from './telemetry.js';
+export * from './tracker.js';
 export type * from './types.js';

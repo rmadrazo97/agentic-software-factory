@@ -1,0 +1,13 @@
+# Build overlay for `scripts/image-build.sh` only (plan-v0.8 3.1): it adds the build to
+# compose.yaml's service. A client host never builds: install.sh runs compose.yaml alone, by digest.
+# Every base image is pinned by digest; image-build.sh refuses anything else.
+services:
+  service:
+    build:
+      context: ..
+      dockerfile: core/Dockerfile
+      args:
+        NODE_IMAGE: ${ASF_NODE_IMAGE:?pin node by digest}
+        ENVOY_IMAGE: ${ASF_ENVOY_IMAGE:?pin envoyproxy/envoy by digest}
+        # The same Postgres image compose.yaml runs: the dump tools come from its PGDG source.
+        POSTGRES_IMAGE: ${ASF_POSTGRES_IMAGE:?pin postgres:16 by digest}

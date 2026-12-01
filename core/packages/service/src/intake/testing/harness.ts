@@ -33,7 +33,7 @@ import type {
   SessionLane,
   SessionLaneSnapshot,
 } from '../../context.js';
-import { notWiredSessionParts } from '../../context.js';
+import { notWiredLaunchParts, notWiredSessionParts } from '../../context.js';
 
 const baseUrl = process.env.DATABASE_URL;
 if (!baseUrl && process.env.CI) throw new Error('DATABASE_URL must be set in CI');
@@ -278,6 +278,8 @@ export function makeCtx(i: { store: Store; forge: Forge; config: EffectiveConfig
   const sessionLane = new StubSessionLane(i.forge, () => state.config, OWNER.id);
   const handover = new StubHandover(i.forge, () => state.config);
   const ctx: ServiceContext = {
+    // v0.8: the tracker, dump store, people and heartbeat placeholders (V8-0; wave B replaces).
+    ...notWiredLaunchParts(),
     config: serviceConfig(i.controlRepo),
     store: i.store,
     forge: i.forge,

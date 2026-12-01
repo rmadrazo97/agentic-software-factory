@@ -100,6 +100,8 @@ describe('each command calls exactly one catalogue action', () => {
     ['digest 2026-w50', 'digest', { week: '2026-W50' }],
     // v0.5 §3.3 (V5-0).
     ['close ASF-3 wrong', 'close', { key: 'ASF-3', reason: 'wrong' }],
+    // v0.8 3.6 (V8-0).
+    ['replay --runner next', 'replay', { runner: 'next' }],
   ];
   for (const [text, action, body] of cases) {
     it(`${text} → ${action}`, async () => {

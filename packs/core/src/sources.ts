@@ -19,6 +19,7 @@ import { splitFrontmatter } from './frontmatter.js';
 import {
   AGENT_FILES,
   AGENT_TOOLS,
+  type AgentName,
   KIT_COMPOSITION,
   KIT_FILES,
   KIT_PARTS_LISTING_FORBIDDEN,
@@ -82,6 +83,8 @@ export interface PackSources {
   readonly card: string;
   /** (v0.5) The role card's `spec.tools`, each one of `AGENT_TOOLS`; empty when absent. */
   readonly tools: readonly string[];
+  /** (v0.8) The `sre` role card body and tools, read and checked like the implementer's. */
+  readonly sre: { readonly card: string; readonly tools: readonly string[] };
   readonly skills: Readonly<Record<SkillName, string>>;
   readonly kit: Readonly<Record<KitPart, string>>;
   readonly stdin: StdinSentences;
@@ -230,8 +233,8 @@ function skillRefProblems(r: Reader, file: string, text: string, firstLine: numb
   });
 }
 
-function readCard(r: Reader): { card: string; tools: readonly string[] } | null {
-  const file = AGENT_FILES.implementer;
+function readCard(r: Reader, name: AgentName): { card: string; tools: readonly string[] } | null {
+  const file = AGENT_FILES[name];
   const text = r.read(file);
   if (text === null) return null;
   const fm = splitFrontmatter(text);
@@ -244,13 +247,8 @@ function readCard(r: Reader): { card: string; tools: readonly string[] } | null 
     r.add(file, 1, 'frontmatter', zodMessage(parsed.error));
     return null;
   }
-  if (parsed.data.metadata.name !== 'implementer') {
-    r.add(
-      file,
-      1,
-      'name-mismatch',
-      `metadata.name "${parsed.data.metadata.name}" must equal the file name "implementer"`,
-    );
+  if (parsed.data.metadata.name !== name) {
+    r.add(file, 1, 'name-mismatch', `metadata.name "${parsed.data.metadata.name}" must equal the file name "${name}"`);
   }
   for (const ref of parsed.data.spec.skills ?? []) {
     const [alias, name] = ref.includes(':') ? ref.split(':') : [undefined, ref];
@@ -587,7 +585,8 @@ export function readPackSources(root: string): { sources: PackSources | null; pr
   const r = new Reader(root);
   readManifest(r);
   const version = readVersion(r);
-  const agent = readCard(r);
+  const agent = readCard(r, 'implementer');
+  const sre = readCard(r, 'sre');
   const skills = {} as Record<SkillName, string>;
   let skillsOk = true;
   for (const name of Object.keys(SKILL_FILES) as SkillName[]) {
@@ -603,12 +602,13 @@ export function readPackSources(root: string): { sources: PackSources | null; pr
   const sources =
     version !== null &&
     agent !== null &&
+    sre !== null &&
     skillsOk &&
     kit !== null &&
     stdin !== null &&
     triageStdin !== null &&
     onboardScripts !== null
-      ? { version, card: agent.card, tools: agent.tools, skills, kit, stdin, triageStdin, onboardScripts }
+      ? { version, card: agent.card, tools: agent.tools, sre, skills, kit, stdin, triageStdin, onboardScripts }
       : null;
   return { sources, problems: r.problems };
 }

@@ -457,6 +457,8 @@ function importer(over: Record<string, Record<string, unknown>> = {}): ModuleImp
         return reaper;
       },
     },
+    // v0.8: the `replay` module (V8-10).
+    [MODULE_EXPORTS.replay.path]: { replayModule: aModule('replay') },
     ...over,
   };
   return async (path) => {
@@ -480,6 +482,7 @@ describe('defaultServiceParts', () => {
       'raise',
       'egress',
       'reaper',
+      'replay',
     ]);
     expect(parts.steps).toBe(run.steps);
     expect(parts.control).toBe(run.control);
@@ -590,6 +593,7 @@ describe('defaultServiceParts', () => {
       'raise',
       'egress',
       'reaper',
+      'replay',
     ]);
   });
 
@@ -650,6 +654,7 @@ describe('defaultServiceParts', () => {
       'raise',
       'reaper',
       'recovery',
+      'replay',
       'review',
       'run',
       'session',

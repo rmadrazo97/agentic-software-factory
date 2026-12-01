@@ -50,7 +50,7 @@ export const MASK_RULES: readonly MaskRule[] = [
   },
   {
     name: 'factory-token',
-    pattern: /\b(?:asfr_[A-Za-z0-9_-]{16,}|asfs\.ASF-[0-9]+\.[0-9]+\.[A-Za-z0-9_-]{16,})/g,
+    pattern: /\b(?:asfr_[A-Za-z0-9_-]{16,}|asfs\.[A-Z][A-Z0-9]{1,9}-[0-9]+\.[0-9]+\.[A-Za-z0-9_-]{16,})/g,
     replace: '[factory-token]',
   },
   {

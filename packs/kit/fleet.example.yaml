@@ -1,0 +1,16 @@
+# The fleet list: a template only (plan-v0.8 3.6; operator model "Releases: two rings").
+# The real list names clients, so it lives in our private operations repo, never in this tree,
+# which every client receives. One entry per client. No credential, no endpoint, no client data:
+# a name, the line, who owns the cloud account, what runs and when the last drill passed.
+#
+# - ring: 1 for every client (ring 0 is our own factory). There is no third ring.
+# - version: the release the client runs, as its merged update pull request pins it.
+# - lastDrill: the date of the last 90-day drill (health read, kill switch, dump decrypt).
+schema: 1
+clients:
+  - client: example-client
+    line: A
+    accountOwner: the client
+    ring: 1
+    version: 0.0.0
+    lastDrill: 1970-01-01

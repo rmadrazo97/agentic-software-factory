@@ -1,0 +1,32 @@
+{
+  "name": "@asf/value",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Value verdicts (docs/value): criteria, baseline, the judging model, d, the three words and the plain facts. Pure functions",
+  "license": "UNLICENSED",
+  "type": "module",
+  "engines": {
+    "node": ">=24.11"
+  },
+  "exports": {
+    ".": {
+      "source": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "tsc -b",
+    "typecheck": "tsc -b",
+    "test": "vitest run --config ../../vitest.workspace.ts --project @asf/value"
+  },
+  "devDependencies": {
+    "@asf/api": "workspace:*",
+    "@types/node": "catalog:",
+    "typescript": "catalog:",
+    "vitest": "catalog:"
+  }
+}

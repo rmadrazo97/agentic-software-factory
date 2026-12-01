@@ -114,3 +114,27 @@ vm/provision.sh                                 WP-16   full
 vm/nftables.conf                                WP-16   full
 vm/skel/**                                      WP-16   full
 README.md                                       WP-16   standard
+
+# v0.8 (V8-0): the five build-ahead packages, the v0.8 service contracts (as context.ts) and the
+# wave-B module folders (items/, people/ and ops/ hold V8-0's factory-admin scaffolds).
+packages/tracker-github/**                      V8-3    full
+packages/heartbeat/**                           V8-5    full
+packages/value/**                               V8-5    full
+packages/operator-access/**                     V8-11   full
+packages/release/**                             V8-12   full
+packages/service/src/launch-context.ts          WP-0b   full
+packages/service/src/admin.ts                   V8-0    full
+packages/service/src/admin-command.ts           V8-0    full
+packages/service/src/items/**                   V8-4    full
+packages/service/src/events/**                  V8-4    full
+packages/service/src/people/**                  V8-8    full
+packages/service/src/credentials/**             V8-9    full
+packages/service/src/replay/**                  V8-10   full
+packages/service/src/value/**                   V8-6    full
+packages/service/src/ops/**                     V8-11   full
+# v0.8 integration: the ahead packages' requests (ahead-v08-ops 6, ahead-v08-kit 3).
+packages/dump-s3/**                             V8-11   full
+deploy/**                                       V8-11   full
+compose.build.yaml                              V8-11   full
+packs/kit/**                                    V8-12   full
+scripts/promote.sh                              V8-12   full

@@ -1,11 +1,16 @@
-# The service and Postgres 16 (plan-v0.6 §3.7, inv-57). `docker compose up -d` on the KVM host.
+# The service and Postgres 16 (plan-v0.6 §3.7, inv-57; plan-v0.8 3.1). On the client's KVM host,
+# `deploy/install.sh` runs this file with the image by digest (`up --no-build`): a host never builds.
+# `scripts/image-build.sh` adds `compose.build.yaml` to build the image.
 #
 # - Postgres listens on its unix socket only and publishes no port; the service reaches it through
 #   the shared socket volume (`postgres.url: postgresql://asf@localhost/asf?host=/run/postgresql`).
-# - The service shares the host's network (its API and MCP door bind 127.0.0.1 only; E2B Embed and
-#   Envoy's listeners are on the host, where the microVMs and the seat box reach them).
+#   The nightly dump and the restore check run in the service, over the same socket (v0.8 3.1).
+# - The service shares the host's network (its API and MCP door bind a private address only; E2B
+#   Embed and Envoy's listeners are on the host, where the microVMs reach them; the dump goes out
+#   on the host's instance role).
 # - The one root-equivalent channel to E2B Embed (spike RT-1b; the E2B key file, 0600) is mounted
 #   into the service only, read-only. No container is privileged; no Docker socket is mounted.
+# - The session hook's socket folder (v0.8 3.1, inv-84) is mounted into the service only.
 # - Images are pinned by digest through the environment; compose refuses to start without them.
 name: asf
 
@@ -28,24 +33,23 @@ services:
     security_opt: ["no-new-privileges:true"]
 
   service:
-    build:
-      context: ..
-      dockerfile: core/Dockerfile
-      args:
-        NODE_IMAGE: ${ASF_NODE_IMAGE:?pin node:22 by digest}
-        ENVOY_IMAGE: ${ASF_ENVOY_IMAGE:?pin envoyproxy/envoy by digest}
-    image: asf-service:local
+    # By digest from the client's own registry (install.sh), or asf-service:local after a build.
+    image: ${ASF_SERVICE_IMAGE:?the service image by digest (registry/asf/service@sha256:...)}
+    pull_policy: missing
     restart: unless-stopped
     depends_on: [postgres]
     network_mode: host
     volumes:
       - pgsocket:/run/postgresql
-      # service.yaml and the files it names (App key, API tokens, seat-box key): 0600, root-owned.
+      # service.yaml and the files it names (App key, API tokens): 0600, root-owned. Never an age
+      # identity: install.sh refuses a folder that holds one (inv-82).
       - ${ASF_CONFIG_DIR:?the folder holding service.yaml}:/etc/asf:ro
       # The root-equivalent channel to E2B Embed: here, and in no other service.
       - ${ASF_E2B_CHANNEL:?the folder holding the 0600 E2B key file}:/run/asf/e2b:ro
       # Envoy's per-run folders (0711; each run's 0700, owned by asf-envoy).
       - envoy-runs:/var/lib/asf/envoy
+      # The session hook posts to access.sock here (`operator.access`); the service owns the socket.
+      - /run/asf-access:/run/asf/access
     # Root in the container only to start Envoy as asf-envoy and own its run folders.
     cap_drop: [ALL]
     cap_add: [CHOWN, DAC_OVERRIDE, FOWNER, KILL, SETGID, SETUID]

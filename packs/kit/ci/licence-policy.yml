@@ -1,0 +1,20 @@
+# .github/licence-policy.yml: which dependency licences may merge (compliance, "Licence and
+# snippet checks"). Always-human: `.github/**` is a built-in always-human path and the factory's
+# App cannot push it. licence-check reads this file from the pull request's base branch.
+#
+# Format (nothing else is accepted): two lists. `allow` holds ScanCode licence keys
+# (scancode-licensedb.aboutcode.org); `a WITH b` is allowed only when listed as that exact pair.
+# `exceptions` holds package URLs a person has decided to accept whatever they declare: say why in
+# the pull request that adds one. A starting list for counsel and the client to edit, not advice.
+allow:
+  - mit
+  - apache-2.0
+  - bsd-new
+  - bsd-simplified
+  - isc
+  - 0bsd
+  - zlib
+  - python
+  - unlicense
+  - cc0-1.0
+exceptions: []

@@ -1,0 +1,50 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "description": [
+    "The factory's update-bot config (plan-v0.8 3.6, rings). Your own Renovate runs it; no bot of ours writes to your repos.",
+    "It follows our `stable` tag of the image and of each pack, which moves only after a release has aged on ring 0 and a person of ours promoted it.",
+    "It opens one pull request with the new pinned digest or commit. A person of yours merges it; nothing here merges alone.",
+    "Copy into the repo that holds factory-release.yaml and .factory/, as renovate.json, or merge these rules into your own config.",
+    "A pack pull request changes the commit in .factory/factory.yaml; run `factory install --update` on its branch before merging, so the lock matches (CI's `factory install --frozen` stays red until then)."
+  ],
+  "enabledManagers": ["custom.regex"],
+  "automerge": false,
+  "platformAutomerge": false,
+  "dependencyDashboard": false,
+  "labels": ["factory-release"],
+  "commitMessagePrefix": "factory:",
+  "customManagers": [
+    {
+      "description": "The factory image: `image: <registry>/<name>:stable@sha256:<digest>` in factory-release.yaml",
+      "customType": "regex",
+      "managerFilePatterns": ["/(^|/)factory-release\\.yaml$/"],
+      "matchStrings": [
+        "image: (?<depName>[a-z0-9][a-z0-9.-]*(?::[0-9]+)?(?:/[a-z0-9][a-z0-9._-]*)+):(?<currentValue>stable)@(?<currentDigest>sha256:[0-9a-f]{64})"
+      ],
+      "datasourceTemplate": "docker"
+    },
+    {
+      "description": "Each factory pack: `git: <https url>` then `ref: <commit>  # stable` under packs.<alias> in .factory/factory.yaml. promote.sh moves `stable` as a lightweight tag, so the ref is the commit",
+      "customType": "regex",
+      "managerFilePatterns": ["/(^|/)\\.factory/factory\\.yaml$/"],
+      "matchStrings": [
+        "git: (?<depName>https://[A-Za-z0-9./_-]+)\\n[ ]+ref: (?<currentDigest>[0-9a-f]{40}) +# (?<currentValue>stable)"
+      ],
+      "datasourceTemplate": "git-refs"
+    }
+  ],
+  "packageRules": [
+    {
+      "description": "Only digest moves of the `stable` tag: never a version jump, a pin change or another tag",
+      "matchManagers": ["custom.regex"],
+      "matchUpdateTypes": ["major", "minor", "patch", "pin", "pinDigest", "rollback", "bump", "replacement"],
+      "enabled": false
+    },
+    {
+      "description": "One pull request per move, human-merged",
+      "matchManagers": ["custom.regex"],
+      "matchUpdateTypes": ["digest"],
+      "automerge": false
+    }
+  ]
+}

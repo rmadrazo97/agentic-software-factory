@@ -40,8 +40,8 @@ catalogs:
       specifier: 4.7.3
       version: 4.7.3
     '@types/node':
-      specifier: 22.20.7
-      version: 22.20.7
+      specifier: 24.10.1
+      version: 24.10.1
     '@types/pg':
       specifier: 8.23.1
       version: 8.23.1
@@ -112,7 +112,7 @@ importers:
         version: 2.6.9
       '@types/node':
         specifier: 'catalog:'
-        version: 22.20.7
+        version: 24.10.1
       dependency-cruiser:
         specifier: 'catalog:'
         version: 18.9.0
@@ -124,10 +124,10 @@ importers:
         version: 5.9.3
       vite:
         specifier: 'catalog:'
-        version: 8.4.0(@types/node@22.20.7)(jiti@2.7.0)(yaml@2.9.1)
+        version: 8.4.0(@types/node@24.10.1)(jiti@2.7.0)(yaml@2.9.1)
       vitest:
         specifier: 'catalog:'
-        version: 5.1.2(@opentelemetry/api@1.10.0)(@types/node@22.20.7)(vite@8.4.0(@types/node@22.20.7)(jiti@2.7.0)(yaml@2.9.1))
+        version: 5.1.2(@opentelemetry/api@1.10.0)(@types/node@24.10.1)(vite@8.4.0(@types/node@24.10.1)(jiti@2.7.0)(yaml@2.9.1))
 
   ../packs/core:
     dependencies:
@@ -143,13 +143,13 @@ importers:
     devDependencies:
       '@types/node':
         specifier: 'catalog:'
-        version: 22.20.7
+        version: 24.10.1
       typescript:
         specifier: 'catalog:'
         version: 5.9.3
       vitest:
         specifier: 'catalog:'
-        version: 5.1.2(@opentelemetry/api@1.10.0)(@types/node@22.20.7)(vite@8.4.0(@types/node@22.20.7)(jiti@2.7.0)(yaml@2.9.1))
+        version: 5.1.2(@opentelemetry/api@1.10.0)(@types/node@24.10.1)(vite@8.4.0(@types/node@24.10.1)(jiti@2.7.0)(yaml@2.9.1))
 
   e2e:
     dependencies:
@@ -192,7 +192,7 @@ importers:
     devDependencies:
       '@types/node':
         specifier: 'catalog:'
-        version: 22.20.7
+        version: 24.10.1
       '@types/pg':
         specifier: 'catalog:'
         version: 8.23.1
@@ -204,7 +204,7 @@ importers:
         version: 5.9.3
       vitest:
         specifier: 'catalog:'
-        version: 5.1.2(@opentelemetry/api@1.10.0)(@types/node@22.20.7)(vite@8.4.0(@types/node@22.20.7)(jiti@2.7.0)(yaml@2.9.1))
+        version: 5.1.2(@opentelemetry/api@1.10.0)(@types/node@24.10.1)(vite@8.4.0(@types/node@24.10.1)(jiti@2.7.0)(yaml@2.9.1))
 
   packages/api:
     dependencies:
@@ -214,13 +214,13 @@ importers:
     devDependencies:
       '@types/node':
         specifier: 'catalog:'
-        version: 22.20.7
+        version: 24.10.1
       typescript:
         specifier: 'catalog:'
         version: 5.9.3
       vitest:
         specifier: 'catalog:'
-        version: 5.1.2(@opentelemetry/api@1.10.0)(@types/node@22.20.7)(vite@8.4.0(@types/node@22.20.7)(jiti@2.7.0)(yaml@2.9.1))
+        version: 5.1.2(@opentelemetry/api@1.10.0)(@types/node@24.10.1)(vite@8.4.0(@types/node@24.10.1)(jiti@2.7.0)(yaml@2.9.1))
 
   packages/cli:
     dependencies:
@@ -248,7 +248,7 @@ importers:
     devDependencies:
       '@types/node':
         specifier: 'catalog:'
-        version: 22.20.7
+        version: 24.10.1
       nock:
         specifier: 'catalog:'
         version: 15.0.7
@@ -257,13 +257,32 @@ importers:
         version: 5.9.3
       vitest:
         specifier: 'catalog:'
-        version: 5.1.2(@opentelemetry/api@1.10.0)(@types/node@22.20.7)(vite@8.4.0(@types/node@22.20.7)(jiti@2.7.0)(yaml@2.9.1))
+        version: 5.1.2(@opentelemetry/api@1.10.0)(@types/node@24.10.1)(vite@8.4.0(@types/node@24.10.1)(jiti@2.7.0)(yaml@2.9.1))
 
   packages/code-health:
     dependencies:
       '@asf/api':
         specifier: workspace:*
         version: link:../api
+    devDependencies:
+      '@types/node':
+        specifier: 'catalog:'
+        version: 24.10.1
+      typescript:
+        specifier: 'catalog:'
+        version: 5.9.3
+      vitest:
+        specifier: 'catalog:'
+        version: 5.1.2(@opentelemetry/api@1.10.0)(@types/node@24.10.1)(vite@8.4.0(@types/node@24.10.1)(jiti@2.7.0)(yaml@2.9.1))
+
+  packages/dump-s3:
+    dependencies:
+      '@asf/seams':
+        specifier: workspace:*
+        version: link:../seams
+      zod:
+        specifier: 'catalog:'
+        version: 4.6.7
     devDependencies:
       '@types/node':
         specifier: 'catalog:'
@@ -298,7 +317,7 @@ importers:
     devDependencies:
       '@types/node':
         specifier: 'catalog:'
-        version: 22.20.7
+        version: 24.10.1
       nock:
         specifier: 'catalog:'
         version: 15.0.7
@@ -307,7 +326,7 @@ importers:
         version: 5.9.3
       vitest:
         specifier: 'catalog:'
-        version: 5.1.2(@opentelemetry/api@1.10.0)(@types/node@22.20.7)(vite@8.4.0(@types/node@22.20.7)(jiti@2.7.0)(yaml@2.9.1))
+        version: 5.1.2(@opentelemetry/api@1.10.0)(@types/node@24.10.1)(vite@8.4.0(@types/node@24.10.1)(jiti@2.7.0)(yaml@2.9.1))
 
   packages/harness-claude:
     dependencies:
@@ -320,13 +339,32 @@ importers:
     devDependencies:
       '@types/node':
         specifier: 'catalog:'
-        version: 22.20.7
+        version: 24.10.1
       typescript:
         specifier: 'catalog:'
         version: 5.9.3
       vitest:
         specifier: 'catalog:'
-        version: 5.1.2(@opentelemetry/api@1.10.0)(@types/node@22.20.7)(vite@8.4.0(@types/node@22.20.7)(jiti@2.7.0)(yaml@2.9.1))
+        version: 5.1.2(@opentelemetry/api@1.10.0)(@types/node@24.10.1)(vite@8.4.0(@types/node@24.10.1)(jiti@2.7.0)(yaml@2.9.1))
+
+  packages/heartbeat:
+    dependencies:
+      '@asf/api':
+        specifier: workspace:*
+        version: link:../api
+      '@asf/value':
+        specifier: workspace:*
+        version: link:../value
+    devDependencies:
+      '@types/node':
+        specifier: 'catalog:'
+        version: 24.10.1
+      typescript:
+        specifier: 'catalog:'
+        version: 5.9.3
+      vitest:
+        specifier: 'catalog:'
+        version: 5.1.2(@opentelemetry/api@1.10.0)(@types/node@24.10.1)(vite@8.4.0(@types/node@24.10.1)(jiti@2.7.0)(yaml@2.9.1))
 
   packages/launcher:
     dependencies:
@@ -342,13 +380,13 @@ importers:
     devDependencies:
       '@types/node':
         specifier: 'catalog:'
-        version: 22.20.7
+        version: 24.10.1
       typescript:
         specifier: 'catalog:'
         version: 5.9.3
       vitest:
         specifier: 'catalog:'
-        version: 5.1.2(@opentelemetry/api@1.10.0)(@types/node@22.20.7)(vite@8.4.0(@types/node@22.20.7)(jiti@2.7.0)(yaml@2.9.1))
+        version: 5.1.2(@opentelemetry/api@1.10.0)(@types/node@24.10.1)(vite@8.4.0(@types/node@24.10.1)(jiti@2.7.0)(yaml@2.9.1))
 
   packages/mcp:
     dependencies:
@@ -364,13 +402,29 @@ importers:
     devDependencies:
       '@types/node':
         specifier: 'catalog:'
-        version: 22.20.7
+        version: 24.10.1
       typescript:
         specifier: 'catalog:'
         version: 5.9.3
       vitest:
         specifier: 'catalog:'
-        version: 5.1.2(@opentelemetry/api@1.10.0)(@types/node@22.20.7)(vite@8.4.0(@types/node@22.20.7)(jiti@2.7.0)(yaml@2.9.1))
+        version: 5.1.2(@opentelemetry/api@1.10.0)(@types/node@24.10.1)(vite@8.4.0(@types/node@24.10.1)(jiti@2.7.0)(yaml@2.9.1))
+
+  packages/operator-access:
+    dependencies:
+      '@asf/api':
+        specifier: workspace:*
+        version: link:../api
+    devDependencies:
+      '@types/node':
+        specifier: 'catalog:'
+        version: 24.10.1
+      typescript:
+        specifier: 'catalog:'
+        version: 5.9.3
+      vitest:
+        specifier: 'catalog:'
+        version: 5.1.2(@opentelemetry/api@1.10.0)(@types/node@24.10.1)(vite@8.4.0(@types/node@24.10.1)(jiti@2.7.0)(yaml@2.9.1))
 
   packages/proxy:
     dependencies:
@@ -389,13 +443,13 @@ importers:
     devDependencies:
       '@types/node':
         specifier: 'catalog:'
-        version: 22.20.7
+        version: 24.10.1
       typescript:
         specifier: 'catalog:'
         version: 5.9.3
       vitest:
         specifier: 'catalog:'
-        version: 5.1.2(@opentelemetry/api@1.10.0)(@types/node@22.20.7)(vite@8.4.0(@types/node@22.20.7)(jiti@2.7.0)(yaml@2.9.1))
+        version: 5.1.2(@opentelemetry/api@1.10.0)(@types/node@24.10.1)(vite@8.4.0(@types/node@24.10.1)(jiti@2.7.0)(yaml@2.9.1))
 
   packages/raise:
     dependencies:
@@ -408,13 +462,32 @@ importers:
     devDependencies:
       '@types/node':
         specifier: 'catalog:'
-        version: 22.20.7
+        version: 24.10.1
       typescript:
         specifier: 'catalog:'
         version: 5.9.3
       vitest:
         specifier: 'catalog:'
-        version: 5.1.2(@opentelemetry/api@1.10.0)(@types/node@22.20.7)(vite@8.4.0(@types/node@22.20.7)(jiti@2.7.0)(yaml@2.9.1))
+        version: 5.1.2(@opentelemetry/api@1.10.0)(@types/node@24.10.1)(vite@8.4.0(@types/node@24.10.1)(jiti@2.7.0)(yaml@2.9.1))
+
+  packages/release:
+    dependencies:
+      '@asf/api':
+        specifier: workspace:*
+        version: link:../api
+      zod:
+        specifier: 'catalog:'
+        version: 4.6.7
+    devDependencies:
+      '@types/node':
+        specifier: 'catalog:'
+        version: 24.10.1
+      typescript:
+        specifier: 'catalog:'
+        version: 5.9.3
+      vitest:
+        specifier: 'catalog:'
+        version: 5.1.2(@opentelemetry/api@1.10.0)(@types/node@24.10.1)(vite@8.4.0(@types/node@24.10.1)(jiti@2.7.0)(yaml@2.9.1))
 
   packages/route-key:
     dependencies:
@@ -424,13 +497,13 @@ importers:
     devDependencies:
       '@types/node':
         specifier: 'catalog:'
-        version: 22.20.7
+        version: 24.10.1
       typescript:
         specifier: 'catalog:'
         version: 5.9.3
       vitest:
         specifier: 'catalog:'
-        version: 5.1.2(@opentelemetry/api@1.10.0)(@types/node@22.20.7)(vite@8.4.0(@types/node@22.20.7)(jiti@2.7.0)(yaml@2.9.1))
+        version: 5.1.2(@opentelemetry/api@1.10.0)(@types/node@24.10.1)(vite@8.4.0(@types/node@24.10.1)(jiti@2.7.0)(yaml@2.9.1))
 
   packages/sandbox-e2b:
     dependencies:
@@ -443,13 +516,13 @@ importers:
         version: link:../proxy
       '@types/node':
         specifier: 'catalog:'
-        version: 22.20.7
+        version: 24.10.1
       typescript:
         specifier: 'catalog:'
         version: 5.9.3
       vitest:
         specifier: 'catalog:'
-        version: 5.1.2(@opentelemetry/api@1.10.0)(@types/node@22.20.7)(vite@8.4.0(@types/node@22.20.7)(jiti@2.7.0)(yaml@2.9.1))
+        version: 5.1.2(@opentelemetry/api@1.10.0)(@types/node@24.10.1)(vite@8.4.0(@types/node@24.10.1)(jiti@2.7.0)(yaml@2.9.1))
 
   packages/sandbox-poc:
     dependencies:
@@ -462,7 +535,7 @@ importers:
     devDependencies:
       '@types/node':
         specifier: 'catalog:'
-        version: 22.20.7
+        version: 24.10.1
       '@types/tar-stream':
         specifier: 'catalog:'
         version: 3.1.5
@@ -471,7 +544,7 @@ importers:
         version: 5.9.3
       vitest:
         specifier: 'catalog:'
-        version: 5.1.2(@opentelemetry/api@1.10.0)(@types/node@22.20.7)(vite@8.4.0(@types/node@22.20.7)(jiti@2.7.0)(yaml@2.9.1))
+        version: 5.1.2(@opentelemetry/api@1.10.0)(@types/node@24.10.1)(vite@8.4.0(@types/node@24.10.1)(jiti@2.7.0)(yaml@2.9.1))
 
   packages/seams:
     dependencies:
@@ -487,7 +560,7 @@ importers:
     devDependencies:
       '@types/node':
         specifier: 'catalog:'
-        version: 22.20.7
+        version: 24.10.1
       '@types/tar-stream':
         specifier: 'catalog:'
         version: 3.1.5
@@ -496,7 +569,7 @@ importers:
         version: 5.9.3
       vitest:
         specifier: 'catalog:'
-        version: 5.1.2(@opentelemetry/api@1.10.0)(@types/node@22.20.7)(vite@8.4.0(@types/node@22.20.7)(jiti@2.7.0)(yaml@2.9.1))
+        version: 5.1.2(@opentelemetry/api@1.10.0)(@types/node@24.10.1)(vite@8.4.0(@types/node@24.10.1)(jiti@2.7.0)(yaml@2.9.1))
 
   packages/seat-box:
     dependencies:
@@ -506,13 +579,13 @@ importers:
     devDependencies:
       '@types/node':
         specifier: 'catalog:'
-        version: 22.20.7
+        version: 24.10.1
       typescript:
         specifier: 'catalog:'
         version: 5.9.3
       vitest:
         specifier: 'catalog:'
-        version: 5.1.2(@opentelemetry/api@1.10.0)(@types/node@22.20.7)(vite@8.4.0(@types/node@22.20.7)(jiti@2.7.0)(yaml@2.9.1))
+        version: 5.1.2(@opentelemetry/api@1.10.0)(@types/node@24.10.1)(vite@8.4.0(@types/node@24.10.1)(jiti@2.7.0)(yaml@2.9.1))
 
   packages/service:
     dependencies:
@@ -528,9 +601,15 @@ importers:
       '@asf/harness-claude':
         specifier: workspace:*
         version: link:../harness-claude
+      '@asf/heartbeat':
+        specifier: workspace:*
+        version: link:../heartbeat
       '@asf/mcp':
         specifier: workspace:*
         version: link:../mcp
+      '@asf/operator-access':
+        specifier: workspace:*
+        version: link:../operator-access
       '@asf/pack-core':
         specifier: workspace:*
         version: link:../../../packs/core
@@ -540,6 +619,9 @@ importers:
       '@asf/raise':
         specifier: workspace:*
         version: link:../raise
+      '@asf/release':
+        specifier: workspace:*
+        version: link:../release
       '@asf/route-key':
         specifier: workspace:*
         version: link:../route-key
@@ -564,6 +646,12 @@ importers:
       '@asf/telemetry-otlp':
         specifier: workspace:*
         version: link:../telemetry-otlp
+      '@asf/tracker-github':
+        specifier: workspace:*
+        version: link:../tracker-github
+      '@asf/value':
+        specifier: workspace:*
+        version: link:../value
       fastify:
         specifier: 'catalog:'
         version: 5.12.8
@@ -579,7 +667,7 @@ importers:
     devDependencies:
       '@types/node':
         specifier: 'catalog:'
-        version: 22.20.7
+        version: 24.10.1
       '@types/pg':
         specifier: 'catalog:'
         version: 8.23.1
@@ -594,7 +682,7 @@ importers:
         version: 5.9.3
       vitest:
         specifier: 'catalog:'
-        version: 5.1.2(@opentelemetry/api@1.10.0)(@types/node@22.20.7)(vite@8.4.0(@types/node@22.20.7)(jiti@2.7.0)(yaml@2.9.1))
+        version: 5.1.2(@opentelemetry/api@1.10.0)(@types/node@24.10.1)(vite@8.4.0(@types/node@24.10.1)(jiti@2.7.0)(yaml@2.9.1))
 
   packages/slack:
     dependencies:
@@ -607,13 +695,13 @@ importers:
     devDependencies:
       '@types/node':
         specifier: 'catalog:'
-        version: 22.20.7
+        version: 24.10.1
       typescript:
         specifier: 'catalog:'
         version: 5.9.3
       vitest:
         specifier: 'catalog:'
-        version: 5.1.2(@opentelemetry/api@1.10.0)(@types/node@22.20.7)(vite@8.4.0(@types/node@22.20.7)(jiti@2.7.0)(yaml@2.9.1))
+        version: 5.1.2(@opentelemetry/api@1.10.0)(@types/node@24.10.1)(vite@8.4.0(@types/node@24.10.1)(jiti@2.7.0)(yaml@2.9.1))
 
   packages/spec:
     dependencies:
@@ -632,7 +720,7 @@ importers:
     devDependencies:
       '@types/node':
         specifier: 'catalog:'
-        version: 22.20.7
+        version: 24.10.1
       json-schema-to-typescript:
         specifier: 'catalog:'
         version: 16.0.0
@@ -641,7 +729,7 @@ importers:
         version: 5.9.3
       vitest:
         specifier: 'catalog:'
-        version: 5.1.2(@opentelemetry/api@1.10.0)(@types/node@22.20.7)(vite@8.4.0(@types/node@22.20.7)(jiti@2.7.0)(yaml@2.9.1))
+        version: 5.1.2(@opentelemetry/api@1.10.0)(@types/node@24.10.1)(vite@8.4.0(@types/node@24.10.1)(jiti@2.7.0)(yaml@2.9.1))
 
   packages/store:
     dependencies:
@@ -660,7 +748,7 @@ importers:
         version: link:../raise
       '@types/node':
         specifier: 'catalog:'
-        version: 22.20.7
+        version: 24.10.1
       '@types/pg':
         specifier: 'catalog:'
         version: 8.23.1
@@ -669,7 +757,7 @@ importers:
         version: 5.9.3
       vitest:
         specifier: 'catalog:'
-        version: 5.1.2(@opentelemetry/api@1.10.0)(@types/node@22.20.7)(vite@8.4.0(@types/node@22.20.7)(jiti@2.7.0)(yaml@2.9.1))
+        version: 5.1.2(@opentelemetry/api@1.10.0)(@types/node@24.10.1)(vite@8.4.0(@types/node@24.10.1)(jiti@2.7.0)(yaml@2.9.1))
 
   packages/telemetry-otlp:
     dependencies:
@@ -682,13 +770,59 @@ importers:
     devDependencies:
       '@types/node':
         specifier: 'catalog:'
-        version: 22.20.7
+        version: 24.10.1
       typescript:
         specifier: 'catalog:'
         version: 5.9.3
       vitest:
         specifier: 'catalog:'
-        version: 5.1.2(@opentelemetry/api@1.10.0)(@types/node@22.20.7)(vite@8.4.0(@types/node@22.20.7)(jiti@2.7.0)(yaml@2.9.1))
+        version: 5.1.2(@opentelemetry/api@1.10.0)(@types/node@24.10.1)(vite@8.4.0(@types/node@24.10.1)(jiti@2.7.0)(yaml@2.9.1))
+
+  packages/tracker-github:
+    dependencies:
+      '@asf/seams':
+        specifier: workspace:*
+        version: link:../seams
+      '@octokit/auth-app':
+        specifier: 'catalog:'
+        version: 8.3.1
+      '@octokit/plugin-retry':
+        specifier: 'catalog:'
+        version: 8.1.1(@octokit/core@7.0.8)
+      '@octokit/plugin-throttling':
+        specifier: 'catalog:'
+        version: 11.0.5(@octokit/core@7.0.8)
+      '@octokit/rest':
+        specifier: 'catalog:'
+        version: 22.0.1
+    devDependencies:
+      '@types/node':
+        specifier: 'catalog:'
+        version: 24.10.1
+      nock:
+        specifier: 'catalog:'
+        version: 15.0.7
+      typescript:
+        specifier: 'catalog:'
+        version: 5.9.3
+      vitest:
+        specifier: 'catalog:'
+        version: 5.1.2(@opentelemetry/api@1.10.0)(@types/node@24.10.1)(vite@8.4.0(@types/node@24.10.1)(jiti@2.7.0)(yaml@2.9.1))
+
+  packages/value:
+    devDependencies:
+      '@asf/api':
+        specifier: workspace:*
+        version: link:../api
+      '@types/node':
+        specifier: 'catalog:'
+        version: 24.10.1
+      typescript:
+        specifier: 'catalog:'
+        version: 5.9.3
+      vitest:
+        specifier: 'catalog:'
+        version: 5.1.2(@opentelemetry/api@1.10.0)(@types/node@24.10.1)(vite@8.4.0(@types/node@24.10.1)(jiti@2.7.0)(yaml@2.9.1))
 
 packages:
 
@@ -1228,6 +1362,9 @@ packages:
 
   '@types/node@22.20.7':
     resolution: {integrity: sha512-F/Mcc4pD3YwXQCG50hb8BjB5RmrOere6hge7n2XHf0V8tpkZOVEjwYv9Ql7n0MpMn8Bv7+q12P9w6UHsBm0Sfw==}
+
+  '@types/node@24.10.1':
+    resolution: {integrity: sha512-GNWcUTRBgIRJD5zj+Tq0fKOJ5XZajIiBroOF0yvj2bSU1WvNdYS/dn9UxwsujGW4JX06dnHyjV2y9rRaybH0iQ==}
 
   '@types/pg@8.23.1':
     resolution: {integrity: sha512-fKVHpikPdg4GKks3JuLEhvwSyvwzF23hnabPy6DD8ljVbC7+6J5dQzdv4arV6jqq57djnMgs1HKBxX4P8aBI3A==}
@@ -2577,6 +2714,9 @@ packages:
   undici-types@6.21.0:
     resolution: {integrity: sha512-iwDZqg0QAGrg9Rav5H4n0M64c3mkR59cJ6wQp+7C4nI0gsmExaedaYLNO44eT4AtBBwjbTiGPMlt2Md0T9H9JQ==}
 
+  undici-types@7.16.0:
+    resolution: {integrity: sha512-Zz+aZWSj8LE6zoxD+xrjh4VfkIG8Ya6LvYkZqtUQGJPZjYl53ypCaUwWqo7eI0x66KBGeRo+mlBEkMSeSZ38Nw==}
+
   universal-github-app-jwt@2.2.2:
     resolution: {integrity: sha512-dcmbeSrOdTnsjGjUfAlqNDJrhxXizjAz94ija9Qw8YkZ1uu0d+GoZzyH+Jb9tIIqvGsadUfwg+22k5aDqqwzbw==}
 
@@ -3250,14 +3390,14 @@ snapshots:
 
   '@slack/logger@4.0.1':
     dependencies:
-      '@types/node': 22.20.7
+      '@types/node': 24.10.1
 
   '@slack/oauth@3.0.5':
     dependencies:
       '@slack/logger': 4.0.1
       '@slack/web-api': 7.19.0
       '@types/jsonwebtoken': 9.0.10
-      '@types/node': 22.20.7
+      '@types/node': 24.10.1
       jsonwebtoken: 9.0.3
     transitivePeerDependencies:
       - debug
@@ -3267,7 +3407,7 @@ snapshots:
     dependencies:
       '@slack/logger': 4.0.1
       '@slack/web-api': 7.19.0
-      '@types/node': 22.20.7
+      '@types/node': 24.10.1
       '@types/ws': 8.18.2
       eventemitter3: 5.0.4
       ws: 8.23.1
@@ -3283,7 +3423,7 @@ snapshots:
     dependencies:
       '@slack/logger': 4.0.1
       '@slack/types': 2.22.0
-      '@types/node': 22.20.7
+      '@types/node': 24.10.1
       '@types/retry': 0.12.0
       axios: 1.21.1
       eventemitter3: 5.0.4
@@ -3300,7 +3440,7 @@ snapshots:
   '@types/body-parser@2.2.0':
     dependencies:
       '@types/connect': 3.4.38
-      '@types/node': 22.20.7
+      '@types/node': 24.10.1
 
   '@types/chai@5.2.3':
     dependencies:
@@ -3309,7 +3449,7 @@ snapshots:
 
   '@types/connect@3.4.38':
     dependencies:
-      '@types/node': 22.20.7
+      '@types/node': 24.10.1
 
   '@types/debug@4.1.13':
     dependencies:
@@ -3321,7 +3461,7 @@ snapshots:
 
   '@types/express-serve-static-core@5.1.3':
     dependencies:
-      '@types/node': 22.20.7
+      '@types/node': 24.10.1
       '@types/qs': 6.15.1
       '@types/range-parser': 1.2.7
       '@types/send': 1.2.1
@@ -3339,7 +3479,7 @@ snapshots:
   '@types/jsonwebtoken@9.0.10':
     dependencies:
       '@types/ms': 2.1.0
-      '@types/node': 22.20.7
+      '@types/node': 24.10.1
 
   '@types/lodash@4.17.28': {}
 
@@ -3349,9 +3489,13 @@ snapshots:
     dependencies:
       undici-types: 6.21.0
 
+  '@types/node@24.10.1':
+    dependencies:
+      undici-types: 7.16.0
+
   '@types/pg@8.23.1':
     dependencies:
-      '@types/node': 22.20.7
+      '@types/node': 24.10.1
       pg-protocol: 1.16.1
       pg-types: 2.2.0
 
@@ -3363,20 +3507,20 @@ snapshots:
 
   '@types/send@1.2.1':
     dependencies:
-      '@types/node': 22.20.7
+      '@types/node': 24.10.1
 
   '@types/serve-static@2.2.0':
     dependencies:
       '@types/http-errors': 2.0.5
-      '@types/node': 22.20.7
+      '@types/node': 24.10.1
 
   '@types/tar-stream@3.1.5':
     dependencies:
-      '@types/node': 22.20.7
+      '@types/node': 24.10.1
 
   '@types/ws@8.18.2':
     dependencies:
-      '@types/node': 22.20.7
+      '@types/node': 24.10.1
 
   '@vitest/mocker@5.1.2(vite@8.4.0(@types/node@22.20.7)(jiti@2.7.0)(yaml@2.9.1))':
     dependencies:
@@ -3386,6 +3530,15 @@ snapshots:
       magic-string: 1.4.5
     optionalDependencies:
       vite: 8.4.0(@types/node@22.20.7)(jiti@2.7.0)(yaml@2.9.1)
+
+  '@vitest/mocker@5.1.2(vite@8.4.0(@types/node@24.10.1)(jiti@2.7.0)(yaml@2.9.1))':
+    dependencies:
+      '@jridgewell/trace-mapping': 0.3.31
+      '@vitest/spy': 5.1.2
+      estree-walker: 3.0.3
+      magic-string: 1.4.5
+    optionalDependencies:
+      vite: 8.4.0(@types/node@24.10.1)(jiti@2.7.0)(yaml@2.9.1)
 
   '@vitest/spy@5.1.2': {}
 
@@ -4692,6 +4845,8 @@ snapshots:
 
   undici-types@6.21.0: {}
 
+  undici-types@7.16.0: {}
+
   universal-github-app-jwt@2.2.2: {}
 
   universal-user-agent@7.0.3: {}
@@ -4719,6 +4874,20 @@ snapshots:
       napi-windows-process-start-time: 0.1.0
       yaml: 2.9.1
 
+  vite@8.4.0(@types/node@24.10.1)(jiti@2.7.0)(yaml@2.9.1):
+    dependencies:
+      lightningcss: 1.33.0
+      picomatch: 4.0.7
+      postcss: 8.5.34
+      rolldown: 1.3.4
+      tinyglobby: 0.2.17
+    optionalDependencies:
+      '@types/node': 24.10.1
+      fsevents: 2.3.3
+      jiti: 2.7.0
+      napi-windows-process-start-time: 0.1.0
+      yaml: 2.9.1
+
   vitest@5.1.2(@opentelemetry/api@1.10.0)(@types/node@22.20.7)(vite@8.4.0(@types/node@22.20.7)(jiti@2.7.0)(yaml@2.9.1)):
     dependencies:
       '@types/chai': 5.2.3
@@ -4738,6 +4907,28 @@ snapshots:
     optionalDependencies:
       '@opentelemetry/api': 1.10.0
       '@types/node': 22.20.7
+    transitivePeerDependencies:
+      - msw
+
+  vitest@5.1.2(@opentelemetry/api@1.10.0)(@types/node@24.10.1)(vite@8.4.0(@types/node@24.10.1)(jiti@2.7.0)(yaml@2.9.1)):
+    dependencies:
+      '@types/chai': 5.2.3
+      '@vitest/mocker': 5.1.2(vite@8.4.0(@types/node@24.10.1)(jiti@2.7.0)(yaml@2.9.1))
+      chai: 6.3.0
+      es-module-lexer: 2.3.2
+      expect-type: 1.4.0
+      magic-string: 1.4.5
+      obug: 3.0.0
+      picomatch: 4.0.7
+      std-env: 4.3.0
+      tinybench: 6.2.5
+      tinyexec: 1.4.0
+      tinyglobby: 0.2.17
+      vite: 8.4.0(@types/node@24.10.1)(jiti@2.7.0)(yaml@2.9.1)
+      why-is-node-running: 3.2.1
+    optionalDependencies:
+      '@opentelemetry/api': 1.10.0
+      '@types/node': 24.10.1
     transitivePeerDependencies:
       - msw
 

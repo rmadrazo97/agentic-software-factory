@@ -2,10 +2,11 @@
 // files at the control repo's protected head, and what the service enforces. Only the
 // `enforced` leaves of the subset table appear here; a refused leaf never loads.
 import { z } from 'zod';
+import type { DeployLaunchFields } from './deploy.js';
 import type { Repo } from './ids.js';
 import { AppNameSchema, RepoSchema, ShaSchema } from './ids.js';
 import type { FactoryLock, LockedPack, PackTreeEntry } from './pack.js';
-import type { EgressLevel, IsolationLevel, PolicySpec } from './policy.js';
+import type { EgressLevel, HistoryLevel, IsolationLevel, PolicySpec } from './policy.js';
 import type { ModelPlan, ModelProvider, Tier } from './states.js';
 import {
   BUDGET_NOTICE_KINDS,
@@ -18,7 +19,7 @@ import {
   MODEL_ROUTES,
   TIERS,
 } from './states.js';
-import type { OnboardGapCode, OnboardLevel, OnboardReport } from './steps.js';
+import type { OnboardGapCode, OnboardLevelV08, OnboardReport } from './steps.js';
 
 export interface EffectiveRunner {
   harness: { type: 'claude-code'; version: string };
@@ -133,7 +134,8 @@ export interface DeploySeatBoxConfig {
   address?: string;
 }
 
-export interface DeployConfig {
+/** v0.8 adds the launch fields (`deploy.ts`: credentials, dump, pages, tracker, listen, channel, organisation). */
+export interface DeployConfig extends DeployLaunchFields {
   /** Null: no sandbox adapter configured, so no run starts (`isolation-unavailable`). */
   sandbox: DeploySandboxConfig | null;
   /** Null: no proxy configured, so no run starts (`proxy-required`). */
@@ -353,10 +355,40 @@ export interface EffectiveAutoMerge {
   require: string[];
 }
 
+/**
+ * v0.8 (plan-v0.8 3.5): `levels.{ship,build,propose}`, each a list of host teams: `'*'` (the
+ * linked organisation's members) or `@org/team`; lists intersect across policies. A person in none
+ * is a non-member; a missing or unreadable team holds nobody.
+ */
+/** `dataBoundaries.history` as the service applies it (request ahead-v08-onboard 3). */
+export const HISTORY_MODES = ['none', 'aggregates'] as const satisfies readonly Exclude<HistoryLevel, 'full'>[];
+export type HistoryMode = (typeof HISTORY_MODES)[number];
+
+export interface EffectiveLevels {
+  ship: string[];
+  build: string[];
+  propose: string[];
+}
+
 export interface EffectivePolicy {
   name: string;
-  /** App → allowed triggers. An app absent here allows nothing. */
-  apps: Record<string, { triggers: string[] }>;
+  /**
+   * App → allowed triggers. An app absent here allows nothing. v0.8: `credentials`, the registry
+   * names (`DeployConfig.credentials[].name`) a run of the app gets (inv-79); absent: none.
+   */
+  apps: Record<string, { triggers: string[]; credentials?: string[] }>;
+  /**
+   * v0.8 (3.5): who holds which level. Absent or null: no level from teams, so only the configured
+   * owner acts (v0.7's single-owner rule) and every other person is a non-member.
+   */
+  levels?: EffectiveLevels | null;
+  /**
+   * v0.8 (3.5): `dataBoundaries.history`: `none` or `aggregates` (`full` stays refused; the
+   * Policy's default is `aggregates`, filled by V8-2). Absent (an older spec): `none`, fail closed.
+   * `dataBoundaries.deny` stays the flat `deny` below (request ahead-v08-onboard 3's nested
+   * `dataBoundaries` is not taken: one field, one name).
+   */
+  history?: HistoryMode;
   areas: { apps: string[] | null; paths: string[]; maxTier: Tier }[];
   /** Null: no approve-merge tier, so everything is full review. */
   approveMerge: { maxLines: number; require: string[] } | null;
@@ -447,8 +479,12 @@ export interface OnboardingRender {
   /** The new app's name (unused in `factoryYaml`) and its HTTPS repo. */
   app: string;
   repo: Repo;
-  /** Sets `Policy.apps.<app>.triggers`: level 1 `[]`, level 2 `['request']`; never more. */
-  level: OnboardLevel;
+  /**
+   * Sets `Policy.apps.<app>.triggers`: level 1 `[]`, level 2 `['request']`. v0.8: the service's
+   * assessed level (1 to 4; `report.level` stays the sandbox's 1 or 2); the render refuses 3 and 4
+   * until V8-2 renders `LEVEL_TRIGGERS[level]`.
+   */
+  level: OnboardLevelV08;
   /** The step's validated, masked report; `command` and `gaps` are rendered as code spans only. */
   report: OnboardReport;
   /** The item key, for the report's heading. */

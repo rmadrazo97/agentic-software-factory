@@ -1,0 +1,252 @@
+// `FakeTracker` (plan v0.8 §5): an in-memory tracker with the same rules as the GitHub adapter, for
+// service tests. Moved from `tracker-github/src/testing/fake-tracker.ts` (request ahead-v08-tracker
+// 3); it passes `trackerContract`.
+import {
+  type AuthorOf,
+  type CreateItem,
+  EVENT_KINDS,
+  type ItemFacts,
+  type ItemStatus,
+  KEY_PREFIX_RE,
+  type RawText,
+  type SetMergedResult,
+  WORK_ITEM_KEY_RE,
+} from '@asf/api';
+import { type Tracker, TrackerError } from '../tracker.js';
+
+export type FakeAuthor =
+  | { kind: 'person'; forgeId: number }
+  | { kind: 'bot' }
+  | { kind: 'app-on-behalf'; forgeId: number }
+  | { kind: 'deleted' };
+
+interface FItem {
+  n: number;
+  trackerId: string;
+  title: string;
+  body: string;
+  author: FakeAuthor | { kind: 'factory' };
+  status: ItemStatus;
+  /** Carries the "Merged" mark (a label on GitHub): a reopened item reads merged again. */
+  merged: boolean;
+  completedAt: Date | null;
+  reopenedAt: Date[];
+  updatedAt: number;
+  labelled: boolean;
+}
+
+const EVENT_FIELDS = new Set(['kind', 'commit', 'checkRunId', 'pullRequest', 'advisory', 'alertNumber', 'severity']);
+
+export class FakeTracker implements Tracker {
+  readonly keyPrefix: string;
+  private readonly webBaseUrl: string;
+  private readonly items = new Map<number, FItem>();
+  private next = 1;
+  private nowMs = Date.UTC(2026, 10, 2, 9);
+  /** Every write the factory made: `create`, `merged`, `comment`, with its text. */
+  readonly written: { op: 'create' | 'merged' | 'comment'; key: string; text: string }[] = [];
+  private authorFails = false;
+
+  constructor(o: { keyPrefix?: string; webBaseUrl?: string } = {}) {
+    this.keyPrefix = o.keyPrefix ?? 'GH';
+    if (!KEY_PREFIX_RE.test(this.keyPrefix)) throw new TypeError('keyPrefix');
+    this.webBaseUrl = o.webBaseUrl ?? 'https://github.com';
+  }
+
+  // ---- scripting ----
+
+  now(): Date {
+    return new Date(this.nowMs);
+  }
+
+  advance(seconds = 1): void {
+    this.nowMs += seconds * 1000;
+  }
+
+  /** An item filed in the tracker directly (with the poll label unless `labelled: false`). */
+  fileAs(author: FakeAuthor, t: { title: string; body: string; labelled?: boolean }): string {
+    return this.add(author, t.title, t.body, t.labelled ?? true);
+  }
+
+  complete(key: string): void {
+    this.close(key, 'completed');
+  }
+
+  cancel(key: string): void {
+    this.close(key, 'cancelled');
+  }
+
+  reopen(key: string): void {
+    const i = this.get(key);
+    if (i.status !== 'completed' && i.status !== 'cancelled') return;
+    i.status = i.merged ? 'merged' : 'open';
+    i.completedAt = null;
+    i.reopenedAt.push(this.now());
+    i.updatedAt = this.nowMs;
+  }
+
+  /** The next `authorOf` calls see a forge error. */
+  failAuthorOf(on = true): void {
+    this.authorFails = on;
+  }
+
+  // ---- seam ----
+
+  url(key: string): string {
+    return `${this.webBaseUrl}/tracker/issues/${this.num(key)}`;
+  }
+
+  async create(i: CreateItem): Promise<ItemFacts> {
+    let title: string;
+    let body: string;
+    if (i?.kind === 'request') {
+      if (typeof i.title !== 'string' || i.title.trim() === '' || i.title.length > 256) throw this.bad('title');
+      if (typeof i.body !== 'string' || i.body.length > 65536) throw this.bad('body');
+      title = i.title;
+      body = i.body;
+    } else if (i?.kind === 'event') {
+      const f = i.event as unknown as Record<string, unknown>;
+      if (typeof f !== 'object' || f === null) throw this.bad('event');
+      for (const k of Object.keys(f)) if (!EVENT_FIELDS.has(k)) throw this.bad('unknown event field');
+      if (!(EVENT_KINDS as readonly unknown[]).includes(f.kind)) throw this.bad('event kind');
+      for (const k of ['checkRunId', 'pullRequest', 'alertNumber']) {
+        if (f[k] !== undefined && !(Number.isSafeInteger(f[k]) && (f[k] as number) > 0)) throw this.bad(k);
+      }
+      if (f.commit !== undefined && !/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(String(f.commit))) throw this.bad('sha');
+      if (f.advisory !== undefined && !/^GHSA(?:-[23456789cfghjmpqrvwx]{4}){3}$/.test(String(f.advisory))) {
+        throw this.bad('advisory');
+      }
+      if (f.severity !== undefined && !['low', 'medium', 'high', 'critical'].includes(String(f.severity))) {
+        throw this.bad('severity');
+      }
+      title = `Factory event: ${String(f.kind)} in ${i.app}`;
+      body = Object.entries(f)
+        .map(([k, v]) => `${k}: ${String(v)}`)
+        .join('\n');
+    } else {
+      throw this.bad('kind');
+    }
+    const key = this.add({ kind: 'factory' }, title, body, true);
+    this.written.push({ op: 'create', key, text: `${title}\n${body}` });
+    return this.factsOf(key, this.get(key));
+  }
+
+  async facts(keys: string[]): Promise<ItemFacts[]> {
+    const nums = keys.map((k) => this.num(k));
+    return nums.flatMap((n, idx) => {
+      const i = this.items.get(n);
+      return i ? [this.factsOf(keys[idx] as string, i)] : [];
+    });
+  }
+
+  async changedSince(cursor: string | null): Promise<{ items: ItemFacts[]; cursor: string }> {
+    let since = 0;
+    if (cursor !== null) {
+      const m = /^fake:(\d+)$/.exec(cursor);
+      if (!m) throw this.bad('cursor');
+      since = Number(m[1]);
+    }
+    const changed = [...this.items.values()]
+      .filter((i) => i.labelled && i.updatedAt >= since)
+      .sort((a, b) => a.updatedAt - b.updatedAt || a.n - b.n);
+    const last = changed.at(-1)?.updatedAt ?? since;
+    return {
+      items: changed.map((i) => this.factsOf(`${this.keyPrefix}-${i.n}`, i)),
+      cursor: `fake:${last}`,
+    };
+  }
+
+  async rawText(key: string): Promise<RawText> {
+    const i = this.items.get(this.num(key));
+    if (!i) throw new TrackerError('not-found', 'tracker: no such item');
+    return { title: i.title, body: i.body, truncated: false };
+  }
+
+  async setMerged(key: string, prUrl: string): Promise<SetMergedResult> {
+    const esc = this.webBaseUrl.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    if (!new RegExp(`^${esc}/[A-Za-z0-9-]{1,39}/[A-Za-z0-9._-]{1,100}/pull/[1-9][0-9]{0,9}$`).test(prUrl)) {
+      throw this.bad('not a pull request URL');
+    }
+    const i = this.items.get(this.num(key));
+    if (!i) throw new TrackerError('not-found', 'tracker: no such item');
+    if (i.status === 'completed' || i.status === 'cancelled') return 'closed';
+    if (i.status === 'merged') return 'already';
+    i.status = 'merged';
+    i.merged = true;
+    i.updatedAt = this.nowMs;
+    this.written.push({ op: 'merged', key, text: 'factory:merged' });
+    this.written.push({ op: 'comment', key, text: `Merged in pull request ${prUrl}.` });
+    return 'set';
+  }
+
+  async authorOf(key: string): Promise<AuthorOf> {
+    let n: number;
+    try {
+      n = this.num(key);
+    } catch {
+      return { forgeId: null, reason: 'not-found' };
+    }
+    if (this.authorFails) return { forgeId: null, reason: 'unavailable' };
+    const i = this.items.get(n);
+    if (!i) return { forgeId: null, reason: 'not-found' };
+    const a = i.author;
+    if (a.kind === 'person') return { forgeId: a.forgeId, reason: 'user' };
+    if (a.kind === 'app-on-behalf' || a.kind === 'factory') return { forgeId: null, reason: 'app' };
+    if (a.kind === 'bot') return { forgeId: null, reason: 'bot' };
+    return { forgeId: null, reason: 'missing' };
+  }
+
+  // ---- internals ----
+
+  private bad(what: string): TrackerError {
+    return new TrackerError('bad-input', `tracker: ${what}`);
+  }
+
+  private num(key: string): number {
+    if (typeof key !== 'string' || !WORK_ITEM_KEY_RE.test(key) || !key.startsWith(`${this.keyPrefix}-`)) {
+      throw new TrackerError('bad-key', 'not a work-item key of this tracker');
+    }
+    return Number(key.slice(this.keyPrefix.length + 1));
+  }
+
+  private get(key: string): FItem {
+    const i = this.items.get(this.num(key));
+    if (!i) throw new Error('no such item');
+    return i;
+  }
+
+  private add(author: FItem['author'], title: string, body: string, labelled: boolean): string {
+    const n = this.next++;
+    this.items.set(n, {
+      n,
+      trackerId: String(100_000 + n),
+      title,
+      body,
+      author,
+      status: 'open',
+      merged: false,
+      completedAt: null,
+      reopenedAt: [],
+      updatedAt: this.nowMs,
+      labelled,
+    });
+    return `${this.keyPrefix}-${n}`;
+  }
+
+  private close(key: string, status: 'completed' | 'cancelled'): void {
+    const i = this.get(key);
+    i.status = status;
+    i.completedAt = this.now();
+    i.updatedAt = this.nowMs;
+  }
+
+  private factsOf(key: string, i: FItem): ItemFacts {
+    return {
+      key,
+      trackerId: i.trackerId,
+      status: i.status,
+      completedAt: i.completedAt,
+      reopenedAt: [...i.reopenedAt],
+    };
+  }
+}

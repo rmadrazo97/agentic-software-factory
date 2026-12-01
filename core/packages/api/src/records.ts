@@ -9,6 +9,7 @@ import type {
   AutoMergeBlocker,
   BriefStatus,
   Containment,
+  EventKind,
   ItemOrigin,
   ItemRoute,
   ItemState,
@@ -50,6 +51,25 @@ export interface WorkItem {
   reason: RunReason | null;
   /** v0.3 §3.2: the Program item this child was made from (`work_items.parent_id`); null otherwise. */
   parentId: string | null;
+  /**
+   * v0.8 §6 (3.2): the item's tracker ID (`work_items.tracker_id`, unique); null for an item made
+   * before the tracker door (Ring 0's `ASF-n` items until the export) or before `create` answered.
+   * Absent: a record built before v0.8 (read as null).
+   */
+  trackerId?: string | null;
+  /**
+   * v0.8 §6 (inv-71): a polled item no level-holder created. One-way in the database: triage only
+   * until a member accepts the brief, and the `non-member` auto-merge blocker for good. Absent: false.
+   */
+  gated?: boolean;
+  /** v0.8 §6 (3.6): the event kind of an `sre` item, null otherwise. Absent: null. */
+  eventKind?: EventKind | null;
+  /**
+   * v0.8 §6 (3.5): the requester as an opaque ID (`person_ids.opaque_id`), replacing
+   * `requesterId`/`requesterLogin` once V8-14's migration drops them. Null for an event item, an
+   * undecided agent item, or after `forgetPerson`. Absent: a record built before v0.8.
+   */
+  requester?: string | null;
   createdAt: Date;
   updatedAt: Date;
   /**
@@ -164,6 +184,12 @@ export interface Run {
    */
   specsTextId: string | null;
   /**
+   * v0.8 §6 (3.6, inv-80): the replay set of a `replay` run (`runs.replay_set_id`), null otherwise.
+   * Replay runs are not `Run` records in wave A: the store keeps them apart until V8-1 and V8-10
+   * land them (`ReplayStepRequest` in the service). Absent: null.
+   */
+  replaySetId?: string | null;
+  /**
    * v0.3 §3.4 (lifecycle review M3): an onboarding run's `onboard_report` text row (the masked
    * report its control pull request was rendered from), reused when the run is redone after a crash.
    */
@@ -271,6 +297,22 @@ export interface FactoryState {
   pauseReason: string | null;
   /** Tier → model ID. Write-once per tier (§9). */
   modelMap: Record<string, string>;
+  /**
+   * v0.8 §6 (3.1, inv-82): the last passed `factory-admin restore --check`; null until one has, and
+   * until then no lane but `session` starts (`install-incomplete`). Absent: read as null.
+   */
+  restoreCheckedAt?: Date | null;
+  /** v0.8 §6: when the last nightly dump reached the `DumpStore`; null before the first. */
+  lastDumpAt?: Date | null;
+  /**
+   * v0.8 (request ahead-v08-ops 4): the last dump's name and its row counts per table, counted in
+   * the dump's own snapshot; the restore check compares a restore against them. Null with `lastDumpAt`.
+   */
+  lastDumpName?: string | null;
+  lastDumpCounts?: Readonly<Record<string, number>> | null;
+  /** v0.8 §6 (3.6, OP-2): the last release offered to this install, and when (`patch.stale` counts from it). */
+  lastOfferedRelease?: string | null;
+  offeredAt?: Date | null;
 }
 
 export interface AppCheck {

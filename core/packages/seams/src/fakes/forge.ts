@@ -7,6 +7,9 @@
 // v0.5 (plan-v0.5 §5): `BranchRules.requiredChecks` (default `[]`: the fake's ruleset names no
 // check; script it with `setBranchRules`), and the `mergeGuard` (on by default): `merge` throws
 // `MergeGuardTripped` on a head the owner has not approved, whatever the rules say (inv-43).
+// v0.8 (plan-v0.8 §5): the five reads, scripted per repo (`setTeams`, `setReviewEvents`, `setEvents`,
+// `setAdvisories`; `codeowners` reads the file from the repo at `ref`), and `failReads` to make any of
+// them throw `ForgeError('unavailable')` (the fail-closed cases: forge down → non-member, no owner).
 import { randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { mkdir, mkdtemp, rm } from 'node:fs/promises';
@@ -15,7 +18,20 @@ import { join } from 'node:path';
 import { isFactoryBranch } from '@asf/api';
 import { ForgeError } from '../errors.js';
 import { commitFiles, git, revParse } from '../git.js';
-import type { BranchRules, Forge, ForgeCheckStatus, Pr, Repo, Review, ReviewState } from '../types.js';
+import type {
+  BranchRules,
+  Forge,
+  ForgeAdvisory,
+  ForgeCheckStatus,
+  ForgeEvent,
+  ForgeReviewEvent,
+  ForgeTeam,
+  OrgRoster,
+  Pr,
+  Repo,
+  Review,
+  ReviewState,
+} from '../types.js';
 
 interface PrState {
   number: number;
@@ -653,7 +669,103 @@ export class FakeForge implements Forge {
     if (!p) throw new ForgeError('not-found', 'pull request not found');
     return p;
   }
+
+  // ---- v0.8 (plan-v0.8 §5): the five reads ----
+
+  private readonly rosters = new Map<string, OrgRoster>();
+  private readonly reviewEventsByPr = new Map<string, ForgeReviewEvent[]>();
+  private readonly eventsByRepo = new Map<string, ForgeEvent[]>();
+  private readonly advisoriesByRepo = new Map<string, ForgeAdvisory[]>();
+  /** Reads that throw `ForgeError('unavailable')` until cleared (`failReads(new Set())`). */
+  private failing = new Set<FakeForgeRead>();
+
+  /** Scripts `teams(org, only)`. An org never set throws `not-found` (no roster, nobody a member). */
+  setRoster(roster: OrgRoster): void {
+    this.rosters.set(roster.org.toLowerCase(), {
+      org: roster.org,
+      members: [...roster.members],
+      teams: roster.teams.map((t) => ({ slug: t.slug, memberIds: [...t.memberIds] })),
+    });
+  }
+
+  setReviewEvents(repo: Repo, n: number, events: ForgeReviewEvent[]): void {
+    this.state(repo);
+    this.reviewEventsByPr.set(
+      `${key(repo)}#${n}`,
+      events.map((e) => ({ ...e })),
+    );
+  }
+
+  /** Scripts `events(repo, since)`: the list is filtered by time (`completedAt` for checks; pulls always). */
+  setEvents(repo: Repo, events: ForgeEvent[]): void {
+    this.state(repo);
+    this.eventsByRepo.set(key(repo), [...events]);
+  }
+
+  setAdvisories(repo: Repo, advisories: ForgeAdvisory[]): void {
+    this.state(repo);
+    this.advisoriesByRepo.set(key(repo), [...advisories]);
+  }
+
+  /** Makes the named reads throw `ForgeError('unavailable')` (replaces the earlier set). */
+  failReads(reads: ReadonlySet<FakeForgeRead>): void {
+    this.failing = new Set(reads);
+  }
+
+  private down(read: FakeForgeRead): void {
+    if (this.failing.has(read)) throw new ForgeError('unavailable', 'forge unavailable');
+  }
+
+  async teams(org: string, only: readonly string[]): Promise<OrgRoster> {
+    this.down('teams');
+    const r = this.rosters.get(org.toLowerCase());
+    if (!r) throw new ForgeError('not-found', 'no such organisation');
+    const wanted = new Set(only.map((s) => s.toLowerCase()));
+    const seen = new Set<string>();
+    const teams: ForgeTeam[] = [];
+    for (const t of r.teams) {
+      const slug = t.slug.toLowerCase();
+      if (!wanted.has(slug) || seen.has(slug)) continue;
+      seen.add(slug);
+      teams.push({ slug: t.slug, memberIds: [...t.memberIds] });
+    }
+    return { org: r.org, members: [...r.members], teams };
+  }
+
+  async codeowners(r: Repo, ref: string): Promise<string | null> {
+    this.down('codeowners');
+    const s = this.state(r);
+    for (const p of CODEOWNERS_PATHS) {
+      const res = await git(['cat-file', 'blob', `${ref}:${p}`], { gitDir: s.origin, check: false });
+      if (res.code === 0) return res.stdoutBuffer.toString('utf8');
+    }
+    return null;
+  }
+
+  async reviewEvents(r: Repo, n: number): Promise<ForgeReviewEvent[]> {
+    this.down('reviewEvents');
+    this.pr(r, n);
+    return (this.reviewEventsByPr.get(`${key(r)}#${n}`) ?? []).map((e) => ({ ...e }));
+  }
+
+  async events(r: Repo, since: Date): Promise<ForgeEvent[]> {
+    this.down('events');
+    this.state(r);
+    return (this.eventsByRepo.get(key(r)) ?? []).filter((e) => e.type === 'pull' || e.completedAt >= since);
+  }
+
+  async advisories(r: Repo): Promise<ForgeAdvisory[]> {
+    this.down('advisories');
+    this.state(r);
+    return [...(this.advisoriesByRepo.get(key(r)) ?? [])];
+  }
 }
+
+/** The v0.8 reads `FakeForge.failReads` can take down. */
+export type FakeForgeRead = 'teams' | 'codeowners' | 'reviewEvents' | 'events' | 'advisories';
+
+/** Where GitHub looks for `CODEOWNERS`, in its order. */
+const CODEOWNERS_PATHS = ['.github/CODEOWNERS', 'CODEOWNERS', 'docs/CODEOWNERS'] as const;
 
 function key(r: Repo): string {
   return `${r.owner}/${r.name}`.toLowerCase();

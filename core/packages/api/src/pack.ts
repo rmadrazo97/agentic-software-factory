@@ -42,7 +42,8 @@ export interface CorePack {
   readonly name: 'core';
   /** The pack's version, e.g. `0.1.0`. */
   readonly version: string;
-  readonly agents: { readonly implementer: PackAgent };
+  /** v0.8 3.6: `sre`, the maintenance lane's card (`agents/sre.md`); optional until every pinned pack ships it. */
+  readonly agents: { readonly implementer: PackAgent; readonly sre?: PackAgent };
   /**
    * v0.3 adds `interview` and `spec` (the `spec` step's kit, §3.1) and `onboard` (§3.4).
    */

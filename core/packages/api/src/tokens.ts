@@ -30,7 +30,7 @@ const RUN_ID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}
 
 const RUN_TOKEN_RE = /^asfr_[A-Za-z0-9_-]{43}$/;
 const SESSION_TOKEN_RE =
-  /^asfs\.(ASF-[1-9][0-9]{0,9})\.([1-9][0-9]{0,12})(?:\.t-([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}))?\.([A-Za-z0-9_-]{43})$/;
+  /^asfs\.([A-Z][A-Z0-9]{1,9}-[1-9][0-9]{0,9})\.([1-9][0-9]{0,12})(?:\.t-([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}))?\.([A-Za-z0-9_-]{43})$/;
 
 export function tokenKind(token: string): TokenKind | null {
   if (RUN_TOKEN_RE.test(token)) return 'run';

@@ -55,6 +55,24 @@ export async function closeCommand(
   return EXIT.ok;
 }
 
+/**
+ * v0.8 3.6 (V8-0's thin command; V8-13 builds the table): `replay --runner <name>`. Prints the
+ * worst-case cost first, then the table once scored. Keys and counts only.
+ */
+export async function replayCommand(deps: CliDeps, client: ApiClient, o: { runner: string }): Promise<ExitCode> {
+  const r = await client.replay({ runner: o.runner });
+  const left = r.excluded.reduce((n, e) => n + e.count, 0);
+  deps.io.out(`worst case $${r.worstCaseUsd.toFixed(2)}`);
+  deps.io.out(
+    `replay ${r.runner} vs ${r.incumbent} (${r.phase}): ${r.items} items, ${r.graded}/${r.runs} runs graded, ${left} left out`,
+  );
+  const t = r.table;
+  if (t) {
+    deps.io.out(`${t.itemsCompared} items compared; ${t.regressions.length} regressions; ${t.recommendation}`);
+  }
+  return EXIT.ok;
+}
+
 export async function needsYouCommand(
   deps: CliDeps,
   client: ApiClient,

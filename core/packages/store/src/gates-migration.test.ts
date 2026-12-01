@@ -25,8 +25,8 @@ if (!baseUrl && process.env.CI) throw new Error('DATABASE_URL must be set in CI'
 const MIGRATION = '20261204000000000_gates';
 /** v0.1's two, v0.2's one, v0.3's one and v0.4's one. */
 const V04_MIGRATIONS = 5;
-/** Migrations after this one (v0.6's sandbox migration, V6-0). */
-const LATER_MIGRATIONS = 3;
+/** Migrations after this one (v0.6 sandbox, v0.7 key route and its fixes, v0.8 launch). */
+const LATER_MIGRATIONS = 4;
 const SHA = 'a'.repeat(40);
 const created: string[] = [];
 
@@ -143,7 +143,9 @@ describe('gates migration file', () => {
     expect(files[V04_MIGRATIONS]).toBe(`${MIGRATION}.sql`);
   });
   it('names exactly the api’s blockers, close reasons and text kinds', () => {
-    for (const b of AUTO_MERGE_BLOCKERS) expect(text).toContain(`'${b}'`);
+    // v0.8 adds `non-member`, `no-owner` and `below-ship` in its own migration (launch-migration.test.ts).
+    for (const b of AUTO_MERGE_BLOCKERS.filter((x) => !['non-member', 'no-owner', 'below-ship'].includes(x)))
+      expect(text).toContain(`'${b}'`);
     const closeCheck = /close_reason IN \(([^)]*)\)/.exec(text)?.[1] ?? '';
     expect(closeCheck.match(/'[^']+'/g)?.map((w) => w.slice(1, -1))).toEqual([...CLOSE_REASONS]);
     const kinds = /run_text_kind_check\s+CHECK \(kind IN \(([^)]*)\)/.exec(text)?.[1] ?? '';

@@ -47,6 +47,7 @@ import {
   type ActionOutput,
   type Actor,
   type AutoMergeBlocker,
+  type BuildInput,
   type ConfigView,
   type CorePack,
   type DeployConfig,
@@ -68,6 +69,7 @@ import {
   type PackRefusal,
   type PublishCheck,
   type RaiseSink,
+  type ReplayRun,
   type Repo,
   type RunReason,
   type RunStartFrom,
@@ -86,6 +88,7 @@ import {
 } from '@asf/api';
 import type {
   Clock,
+  DumpStore,
   EgressPlan,
   Forge,
   Harness,
@@ -101,10 +104,14 @@ import type {
   Sandbox,
   SandboxHandle,
   Telemetry,
+  Tracker,
   UsageRecord,
 } from '@asf/seams';
+import type { ActingPerson, HeartbeatScript, LaunchAdapters, People } from './launch-context.js';
 
 export type { ActionInvoker, InvokeCaller } from '@asf/api';
+// v0.8 (plan-v0.8 §5): `People`, `HeartbeatScript`, the replay form, `notWiredLaunchParts`.
+export * from './launch-context.js';
 
 // ---- configuration ----
 
@@ -213,6 +220,11 @@ export interface Caller {
    * (`store.findTakeover`) only then; the HTTP API never sets it.
    */
   sessionUserId?: number;
+  /**
+   * v0.8 (3.5; request ahead-v08-people 6): the person behind the call after `people.authorize`
+   * (opaque ID and the level read just now). Absent: v0.7's single-owner path.
+   */
+  person?: ActingPerson;
 }
 
 /**
@@ -255,6 +267,8 @@ export const ACTION_OWNERS = {
   digest: 'observe',
   // v0.5 §5: the `raise` module (V5-6's `raise/index.ts`, over `store.closeRaised`).
   close: 'raise',
+  // v0.8 §5: the `replay` module (V8-10's `replay/index.ts`).
+  replay: 'replay',
 } as const satisfies Record<HttpActionName, ModuleName>;
 
 /**
@@ -281,7 +295,9 @@ export type ModuleName =
   // v0.6: `egress` (V6-8: the plan and the denial collector; no action, no tick) and `reaper`
   // (V6-9: its sweep runs at start and every `REAPER_INTERVAL_MS`, apart from the loop, V6-11).
   | 'egress'
-  | 'reaper';
+  | 'reaper'
+  // v0.8: `replay` (V8-10: the `replay` action; replays wait behind live work).
+  | 'replay';
 
 /** A service module (WP-10..14 each export one). `tick` runs from the loop, one at a time, never concurrently with itself. */
 export interface Module {
@@ -336,6 +352,28 @@ export interface RunStepRequest {
   writeScope?: readonly string[];
 }
 
+/**
+ * v0.8 (plan §5 "RunStepRequest gains the replay form"; request ahead-v08-replay 5, inv-80): one
+ * build step of a replay run, from the stored brief. No work item, no publish, no `raise`, no
+ * branch: `replay` is the planned `ReplayRun`, whose literals say so. The executor (V8-9, `run/**`)
+ * must, for this form: read the run row named by `runId` (trigger `replay`, `replay_set_id` =
+ * `replay.setId`); mint a run token whose MCP tools exclude `raise`; serve `input` only on
+ * `get_step_input`; check out `replay.start.appCommit` minus `replay.deny` and the applied deny
+ * lists (never the merge commit); start class `background`, meter budget at most
+ * `replay.maxBudgetUsd`; never call `holdLive`, the publisher or the forge; return the worktree.
+ * Until V8-9 builds it the executor refuses the form (`preflight`, rule `replay-not-built`).
+ */
+export interface ReplayStepRequest extends Omit<RunStepRequest, 'workItemId' | 'input' | 'kitFiles' | 'writeScope'> {
+  workItemId: null;
+  runId: string;
+  kind: 'build';
+  input: BuildInput;
+  replay: ReplayRun;
+}
+
+/** What `StepExecutor.runStep` takes: an item's step or a replay step (narrow on `workItemId`). */
+export type AnyStepRequest = RunStepRequest | ReplayStepRequest;
+
 export interface RunStepResult {
   stepId: string;
   /** Parsed by the harness; `structured` not yet validated or masked (the caller does both). */
@@ -358,7 +396,8 @@ export interface RunStepResult {
  * worktree, destroys the sandbox, ends the step row. Never publishes.
  */
 export interface StepExecutor {
-  runStep(i: RunStepRequest): Promise<RunStepResult>;
+  /** v0.8: also the replay form (`ReplayStepRequest`); see there. */
+  runStep(i: AnyStepRequest): Promise<RunStepResult>;
   /**
    * Runs `publish` (the publish of a step that has ended) as live work of the run (isolation
    * review 5): a `kill` or `pause(…, killLive)` that lands meanwhile aborts `signal` and waits
@@ -1189,6 +1228,14 @@ export interface ServiceContext {
   readonly reaper: Reaper;
   /** v0.7: spend, caps, the month and the provider limit (V7-5; `notWiredBudget` until wired). */
   readonly budget: Budget;
+  /** v0.8: the tracker door (3.2): items live in the client's tracker (inv-70). */
+  readonly tracker: Tracker;
+  /** v0.8: where the nightly `age`-encrypted dump goes (3.1, inv-82). */
+  readonly dumpStore: DumpStore;
+  /** v0.8: people's levels from host teams and their opaque IDs (3.5, inv-78). */
+  readonly people: People;
+  /** v0.8: the heartbeat script (3.4), `@asf/heartbeat` itself. */
+  readonly heartbeat: HeartbeatScript;
   /**
    * The URL the agent's MCP client is given for `get_step_input`: the MCP door's bound address
    * once it listens (so a test can bind port 0), the configured port before that.
@@ -1197,7 +1244,7 @@ export interface ServiceContext {
 }
 
 /** The adapters `startService` takes; `main.ts` passes real ones, tests pass the seams fakes. */
-export interface ServiceAdapters {
+export interface ServiceAdapters extends LaunchAdapters {
   forge: Forge;
   sandbox: Sandbox;
   harness: Harness;
