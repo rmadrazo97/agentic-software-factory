@@ -1,6 +1,6 @@
 {
-  "updated": "2026-12-01 17:55 UTC",
-  "current_rung": "v0.8",
+  "updated": "2026-12-01 18:50 UTC",
+  "current_rung": "v1.x",
   "rungs": [
     {
       "id": "v0.1",
@@ -46,121 +46,44 @@
     {
       "id": "v0.8",
       "name": "Launch-ready",
-      "status": "building"
+      "status": "done"
     },
     {
       "id": "v1.x",
       "name": "Full design",
-      "status": "planned"
+      "status": "building"
     }
   ],
   "work_packages": [
     {
-      "id": "V8-0",
-      "name": "Contracts + integration onto v0.7",
-      "wave": "A",
-      "status": "done",
-      "tests": 5817
+      "id": "S-0",
+      "name": "Security contracts (agentic defence)",
+      "wave": "S",
+      "status": "todo"
     },
     {
-      "id": "V8-1",
-      "name": "Store",
-      "wave": "B",
-      "status": "done",
-      "tests": 388
+      "id": "S-B",
+      "name": "Security build: port TRG/SEC, fast lane, dependency watch (OSV-Scanner), alert intake, log watch",
+      "wave": "S",
+      "status": "todo"
     },
     {
-      "id": "V8-2",
-      "name": "Spec",
-      "wave": "B",
-      "status": "done",
-      "tests": 571
+      "id": "S-C",
+      "name": "Security wiring, e2e (ce)-(cl), review, fix",
+      "wave": "S",
+      "status": "todo"
     },
     {
-      "id": "V8-3",
-      "name": "Tracker adapter (built ahead)",
-      "wave": "B",
-      "status": "done",
-      "tests": 70
+      "id": "X-1",
+      "name": "v1.x: rebase modules onto v0.8 + security",
+      "wave": "1",
+      "status": "todo"
     },
     {
-      "id": "V8-4",
-      "name": "Items and events",
-      "wave": "B",
-      "status": "done",
-      "tests": 64,
-      "note": "event items wait triaged until request \u00a71 (api+store) lands in wave C"
-    },
-    {
-      "id": "V8-5",
-      "name": "Heartbeat (built ahead)",
-      "wave": "B",
-      "status": "done"
-    },
-    {
-      "id": "V8-6",
-      "name": "Value and digest (built ahead)",
-      "wave": "B",
-      "status": "done"
-    },
-    {
-      "id": "V8-7",
-      "name": "Onboarding (built ahead)",
-      "wave": "B",
-      "status": "done"
-    },
-    {
-      "id": "V8-8",
-      "name": "People (built ahead)",
-      "wave": "B",
-      "status": "done"
-    },
-    {
-      "id": "V8-9",
-      "name": "Credentials and control",
-      "wave": "B",
-      "status": "done"
-    },
-    {
-      "id": "V8-10",
-      "name": "Replay (built ahead)",
-      "wave": "B",
-      "status": "done"
-    },
-    {
-      "id": "V8-11",
-      "name": "Operations (infra built ahead)",
-      "wave": "B",
-      "status": "done",
-      "tests": 98
-    },
-    {
-      "id": "V8-12",
-      "name": "Kit (built ahead)",
-      "wave": "B",
-      "status": "done",
-      "tests": 84
-    },
-    {
-      "id": "V8-13",
-      "name": "Doors",
-      "wave": "B",
-      "status": "done",
-      "tests": 688
-    },
-    {
-      "id": "V8-14",
-      "name": "Wiring, e2e, removal",
-      "wave": "C",
-      "status": "done",
-      "note": "wiring, e2e both routes, decision 56 removal"
-    },
-    {
-      "id": "R8",
-      "name": "Review and fixes",
-      "wave": "D",
-      "status": "in-progress",
-      "note": "reviews done; fix round done except after-removal request"
+      "id": "X-R",
+      "name": "v1.x review and fixes",
+      "wave": "2",
+      "status": "todo"
     }
   ],
   "archive": {
@@ -933,22 +856,126 @@
         "wave": "E",
         "status": "owner"
       }
+    ],
+    "v0.8": [
+      {
+        "id": "V8-0",
+        "name": "Contracts + integration onto v0.7",
+        "wave": "A",
+        "status": "done",
+        "tests": 5817
+      },
+      {
+        "id": "V8-1",
+        "name": "Store",
+        "wave": "B",
+        "status": "done",
+        "tests": 388
+      },
+      {
+        "id": "V8-2",
+        "name": "Spec",
+        "wave": "B",
+        "status": "done",
+        "tests": 571
+      },
+      {
+        "id": "V8-3",
+        "name": "Tracker adapter (built ahead)",
+        "wave": "B",
+        "status": "done",
+        "tests": 70
+      },
+      {
+        "id": "V8-4",
+        "name": "Items and events",
+        "wave": "B",
+        "status": "done",
+        "tests": 64,
+        "note": "event items wait triaged until request \u00a71 (api+store) lands in wave C"
+      },
+      {
+        "id": "V8-5",
+        "name": "Heartbeat (built ahead)",
+        "wave": "B",
+        "status": "done"
+      },
+      {
+        "id": "V8-6",
+        "name": "Value and digest (built ahead)",
+        "wave": "B",
+        "status": "done"
+      },
+      {
+        "id": "V8-7",
+        "name": "Onboarding (built ahead)",
+        "wave": "B",
+        "status": "done"
+      },
+      {
+        "id": "V8-8",
+        "name": "People (built ahead)",
+        "wave": "B",
+        "status": "done"
+      },
+      {
+        "id": "V8-9",
+        "name": "Credentials and control",
+        "wave": "B",
+        "status": "done"
+      },
+      {
+        "id": "V8-10",
+        "name": "Replay (built ahead)",
+        "wave": "B",
+        "status": "done"
+      },
+      {
+        "id": "V8-11",
+        "name": "Operations (infra built ahead)",
+        "wave": "B",
+        "status": "done",
+        "tests": 98
+      },
+      {
+        "id": "V8-12",
+        "name": "Kit (built ahead)",
+        "wave": "B",
+        "status": "done",
+        "tests": 84
+      },
+      {
+        "id": "V8-13",
+        "name": "Doors",
+        "wave": "B",
+        "status": "done",
+        "tests": 688
+      },
+      {
+        "id": "V8-14",
+        "name": "Wiring, e2e, removal",
+        "wave": "C",
+        "status": "done",
+        "note": "wiring, e2e both routes, decision 56 removal"
+      },
+      {
+        "id": "R8",
+        "name": "Review and fixes",
+        "wave": "D",
+        "status": "done",
+        "note": "reviews done; fix round done except after-removal request"
+      }
     ]
   },
   "ring0_release": "ffcd558 (v0.5)",
   "now": [
     {
-      "what": "v0.8 final pass",
-      "detail": "Forge reports force-push/deletion protection; operator access without OS users; docs aligned with decisions 58-78; full test gate. Then v0.8 goes to main and GitHub CI is checked."
-    },
-    {
-      "what": "Security spikes FL-1, DW-1",
-      "detail": "Can package managers exempt one exact version from the 7-day wait? Does GitHub's dependency graph cover lockfiles for the daily watch?"
+      "what": "Push v0.8 to main and confirm GitHub CI",
+      "detail": "First CI run with the CI fixes."
     }
   ],
   "next": [
-    "Push v0.8 to main; confirm GitHub CI green (CI fix merged)",
-    "Build agentic defence (decision 74): port TRG/SEC pieces, fast lane, dependency watch, alert intake, log watch; review; fix",
+    "Build agentic defence (decision 74) in the security plan's order",
     "v1.x: rebase remaining modules, review, push to main",
     "Morning report"
   ],
@@ -987,6 +1014,11 @@
       "rung": "v0.7",
       "what": "Key route: dollar caps, monthly 80/100% rule, proxy-only key, metering",
       "tests": 5946
+    },
+    {
+      "rung": "v0.8",
+      "what": "Launch-ready: client install, tracker, levels, ops, replay, kit, owner decisions 58-63, 68, 75",
+      "tests": 7747
     }
   ],
   "ahead": [
