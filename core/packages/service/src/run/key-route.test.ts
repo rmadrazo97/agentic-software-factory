@@ -500,14 +500,57 @@ describe.skipIf(!hasDatabase)('v0.7 key route: starts', () => {
     expect(k.proxy.starts).toEqual([]);
   });
 
-  it("inv-60: at 100% a running run's next step does not start (`limit`)", async () => {
+  it("inv-60 (review fix C3): at 100% a running run's next step does not start; the run waits in the budget queue", async () => {
     const k = await keyWorld('v76full');
     k.budget.may = (f) => (f.kind === 'step' ? { ok: false, reason: 'budget' } : { ok: true });
     const { run } = await keyRun(k.w);
     await k.w.run.worker.tick();
-    expect(await k.w.store.getRun(run.id)).toMatchObject({ state: 'failed', reason: 'limit' });
+    const after = await k.w.store.getRun(run.id);
+    expect(after).toMatchObject({ state: 'queued', reason: null });
+    expect(after?.budgetQueuedAt ?? null).not.toBeNull();
+    expect((await events(k.w.store, run.id)).filter((e) => e.event === 'run.deferred').map((e) => e.data)).toEqual([
+      { why: 'budget' },
+    ]);
     expect(k.proxy.starts).toEqual([]);
     expect(k.host.execs).toEqual([]);
+  });
+
+  it("review fix C3: an unknown month never fails a running run's next step; the run is requeued, not held", async () => {
+    const k = await keyWorld('v76unknown');
+    k.budget.may = (f) => (f.kind === 'step' ? { ok: false, reason: 'month-unknown' } : { ok: true });
+    const { run } = await keyRun(k.w);
+    await k.w.run.worker.tick();
+    const after = await k.w.store.getRun(run.id);
+    expect(after).toMatchObject({ state: 'queued', reason: null, budgetQueuedAt: null });
+    expect(k.budget.refreshes).toBeGreaterThan(0);
+    expect(k.proxy.starts).toEqual([]);
+  });
+
+  it('review fix C3: a run start with the month unknown stays queued and claimable (no hold, no 14-day clock)', async () => {
+    const k = await keyWorld('v76unknown2');
+    k.budget.may = () => ({ ok: false, reason: 'month-unknown' });
+    const { run } = await keyRun(k.w);
+    await k.w.run.worker.tick();
+    expect(await k.w.store.getRun(run.id)).toMatchObject({ state: 'queued', budgetQueuedAt: null });
+    expect(k.proxy.starts).toEqual([]);
+  });
+
+  it('review fix S2 (inv-68): a preflight refusal stops a triage before any step row or lease', async () => {
+    const k = await keyWorld('v76pretriage');
+    k.budget.refusals = [{ rule: 'provider-limit-mismatch', message: 'limit above the month' }];
+    const item = await k.w.store.createWorkItem({
+      app: 'my-app',
+      origin: 'cli',
+      requesterId: OWNER_ID,
+      requestTextId: null,
+      requestText: 'Add a button',
+      actor: 'person',
+    } as never);
+    await expect(
+      k.w.run.steps.runStep({ kind: 'triage', workItemId: item.id, stdinText: 'x', budgetMs: 60_000 }),
+    ).rejects.toMatchObject({ name: 'StepDeferred', why: 'preflight', stepId: null });
+    expect(await k.w.store.listSteps({ workItemId: item.id })).toEqual([]);
+    expect(k.proxy.starts).toEqual([]);
   });
 
   it('inv-68 and inv-63 at start: a preflight refusal or a subscription-shaped key keeps the run queued', async () => {
