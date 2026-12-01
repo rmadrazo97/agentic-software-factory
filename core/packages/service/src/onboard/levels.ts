@@ -121,6 +121,9 @@ export function triggerAllowed(
 ): boolean {
   if (trigger === 'session') return true;
   if ((REFUSED_APP_TRIGGERS as readonly string[]).includes(trigger)) return false;
+  // v0.8 agentic defence: `alert` left `REFUSED_APP_TRIGGERS`, but stays refused here (fail closed)
+  // until VS-1 adds the check that a `DeployConfig.hooks` source names the app.
+  if (trigger === 'alert') return false;
   const merged = appTriggers(config, app);
   return merged?.includes(trigger) ?? false;
 }

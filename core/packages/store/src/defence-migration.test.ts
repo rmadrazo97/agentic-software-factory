@@ -98,9 +98,9 @@ async function itemRun(
   );
   const brief = await one<{ id: string }>(
     c,
-    `INSERT INTO briefs (work_item_id, version, status, body, sha256, accepted_at, expires_at)
-     VALUES ($1, 1, 'accepted', '{"title":"Fix"}', $2, now(), now() + interval '14 days') RETURNING id`,
-    [item.id, 'b'.repeat(64)],
+    `INSERT INTO briefs (work_item_id, version, status, body, sha256, accepted_by, accepted_at, expires_at)
+     VALUES ($1, 1, 'accepted', '{"title":"Fix"}', $2, $3, now(), now() + interval '14 days') RETURNING id`,
+    [item.id, 'b'.repeat(64), eventKind === null ? 1001 : null],
   );
   const r = await one<{ id: string }>(
     c,
@@ -218,6 +218,11 @@ describe.skipIf(!baseUrl)('agentic-defence migrations over a v0.8 database', () 
       const ci = await itemRun(c, 'ci-failure');
       expect(await codeOf(c.query('UPDATE work_items SET occurrences = 2 WHERE id = $1', [ci.item]))).toBe('23514');
       expect(await codeOf(c.query('UPDATE work_items SET private = true WHERE id = $1', [ci.item]))).toBe('23514');
+      // A person's item (no event kind: NULL must not pass the CHECK) keeps v0.5's rule.
+      const person = await itemRun(c);
+      for (const set of ['occurrences = 2', 'private = true']) {
+        expect(await codeOf(c.query(`UPDATE work_items SET ${set} WHERE id = $1`, [person.item])), set).toBe('23514');
+      }
       // Evidence stays agent-only.
       expect(
         await codeOf(
@@ -231,12 +236,18 @@ describe.skipIf(!baseUrl)('agentic-defence migrations over a v0.8 database', () 
 
   it('`dep_key`: security items only, with first-seen, one open item per app and key, set once', async () => {
     await withClient(url, async (c) => {
-      const other = await itemRun(c, 'ci-failure');
-      expect(
-        await codeOf(
-          c.query('UPDATE work_items SET dep_key = $2, dep_first_seen_at = now() WHERE id = $1', [other.item, DEP_KEY]),
-        ),
-      ).toBe('23514');
+      for (const kind of ['ci-failure', null]) {
+        const other = await itemRun(c, kind);
+        expect(
+          await codeOf(
+            c.query('UPDATE work_items SET dep_key = $2, dep_first_seen_at = now() WHERE id = $1', [
+              other.item,
+              DEP_KEY,
+            ]),
+          ),
+          String(kind),
+        ).toBe('23514');
+      }
       const a = await itemRun(c, 'security-update');
       expect(await codeOf(c.query('UPDATE work_items SET dep_key = $2 WHERE id = $1', [a.item, DEP_KEY]))).toBe(
         '23514',

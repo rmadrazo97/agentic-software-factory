@@ -324,6 +324,8 @@ describe('launch plan', () => {
       ['verify', '30'],
       ['spec', '40'],
       ['onboard', '7'],
+      // v0.8 agentic defence (v1.x D3): fixed turns.
+      ['scan', '30'],
     ]);
     // A larger item limit does not lift spec's fixed 40 turns (v0.3 §3.1).
     expect(turns('spec', 200)).toBe('40');

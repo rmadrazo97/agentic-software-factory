@@ -145,13 +145,20 @@ describe('launch migration file', () => {
       '20261207000000001_items_out.sql',
       '20261207000000002_request_text_out.sql',
       '20261207000000003_offered_image.sql',
+      // v0.8 agentic defence (plan-v0.8-security §3, §4).
+      '20261208000000000_trg.sql',
+      '20261208000000001_sec.sql',
+      '20261208000000002_defence.sql',
     ]);
   });
   it('names exactly the api’s event kinds, auto-merge blockers and wait kinds', () => {
     const kinds = /event_kind IN \(([^)]*)\)/.exec(text)?.[1] ?? '';
     expect(kinds.match(/'[^']+'/g)?.map((w) => w.slice(1, -1))).toEqual([...EVENT_KINDS]);
     const blockers = /auto_merge_blockers <@ ARRAY\[([^\]]*)\]/.exec(text)?.[1] ?? '';
-    expect(blockers.match(/'[^']+'/g)?.map((w) => w.slice(1, -1))).toEqual([...AUTO_MERGE_BLOCKERS]);
+    // v0.8 agentic defence appends `cooldown-exception` in its own migration (defence-migration.test.ts).
+    expect(blockers.match(/'[^']+'/g)?.map((w) => w.slice(1, -1))).toEqual(
+      AUTO_MERGE_BLOCKERS.filter((b) => b !== 'cooldown-exception'),
+    );
     const waits = /runs_wait_kind_check CHECK \(wait_kind IN \(([^)]*)\)/.exec(text)?.[1] ?? '';
     expect(waits.match(/'[^']+'/g)?.map((w) => w.slice(1, -1))).toEqual([...WAIT_KINDS]);
   });

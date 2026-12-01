@@ -37,6 +37,10 @@ const WORK_ITEM_COLUMNS = [
   'closed_at',
   'created_at',
   'dedupe_key',
+  // v0.8 agentic defence (`…08000000002_defence`): the watch's key and times; no text.
+  'dep_first_seen_at',
+  'dep_key',
+  'dep_published_at',
   'event_kind',
   'evidence',
   'evidence_tries',
@@ -137,7 +141,11 @@ describe('request text out: the migration file', () => {
   });
   it('sorts after every other v0.8 migration but decision 63 offered image', () => {
     const files = migrationFiles();
-    expect(files.slice(-2)).toEqual([`${MIGRATION}.sql`, '20261207000000003_offered_image.sql']);
+    // v0.8 agentic defence's three (`20261208…`) follow v0.8's last.
+    expect(files.filter((f) => f < '20261208').slice(-2)).toEqual([
+      `${MIGRATION}.sql`,
+      '20261207000000003_offered_image.sql',
+    ]);
     expect(files.filter((f) => f.startsWith('20261207')).indexOf(`${MIGRATION}.sql`)).toBe(2);
   });
   it("names exactly the api's text kinds, none of them `request`", () => {

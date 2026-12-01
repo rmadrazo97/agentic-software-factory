@@ -184,7 +184,10 @@ describe('Gates.autoMergeReport (3.6)', () => {
   ];
 
   it('covers every blocker once', () => {
-    expect([...cases.map(([b]) => b), ...v08Cases.map(([b]) => b)].sort()).toEqual([...AUTO_MERGE_BLOCKERS].sort());
+    // v0.8 agentic defence: `cooldown-exception` is VS-3's (`runs.cooldown_version`), which adds its case.
+    expect([...cases.map(([b]) => b), ...v08Cases.map(([b]) => b)].sort()).toEqual(
+      AUTO_MERGE_BLOCKERS.filter((b) => b !== 'cooldown-exception').sort(),
+    );
   });
 
   for (const [blocker, judgeV08] of v08Cases) {

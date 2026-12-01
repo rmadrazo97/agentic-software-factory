@@ -276,11 +276,12 @@ const REFUSED: [string, Edit, string][] = [
     'separate lanes',
   ],
   [
+    // v0.8 agentic defence admits `alert`; `schedule` stays refused (it needs a clock).
     'another policy trigger',
     (d) => {
-      d.policy.spec.apps = { 'my-app': { triggers: ['request', 'alert'] } };
+      d.policy.spec.apps = { 'my-app': { triggers: ['request', 'schedule'] } };
     },
-    'trigger alert',
+    'trigger schedule',
   ],
   [
     'a second request lane',

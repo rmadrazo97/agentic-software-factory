@@ -40,31 +40,35 @@ factory digest                      # security and alert lines
 | `packages/store/migrations/20261210000000000_trg.sql` | As `20261208000000000_trg.sql`, without `schedules` and `runs_form`'s `schedule` arm |
 | `packages/store/migrations/20261220000000001_sec.sql` | As `20261208000000001_sec.sql`, unchanged |
 
-**Write new** (no source on any branch): `store/src/triggers.ts` (Postgres `TriggerStore`), `store/src/pages.ts` (Postgres `PagedKeys`), `service/src/triggers/{hooks,alert,verify}.ts`, `packs/core/kit/scan.md` (the executor refuses `scan` without it), `packages/advisory-osv/**`, `forge-github/src/dependencies.ts`, `service/src/watch/**`, `service/src/egress/pm-config.ts`, `packs/kit/log-watch/**`, and the `log-triage` agent, skill and goldens. No `clock.ts`: the watch is a daily timer in `loop.ts`.
+**Write new** (no source on any branch): `store/src/triggers.ts` (Postgres `TriggerStore`), `store/src/pages.ts` (Postgres `PagedKeys`), `store/src/depwatch.ts` (Postgres `DepWatchStore`), `service/src/triggers/{hooks,alert,verify}.ts`, `packs/core/kit/scan.md` (the executor refuses `scan` without it), `packages/advisory-osv/**`, `forge-github/src/dependencies.ts` (`lockfiles`), `service/src/watch/**`, `service/src/egress/pm-config.ts`, `packs/kit/log-watch/**`, and the `log-triage` agent, skill and goldens. No `clock.ts`: the watch is a daily timer in `loop.ts`. VS-0 leaves the three store files, `advisory-osv` and `lockfiles` as fail-closed stubs (`core/.build/notes/VS-0.md`).
+
+**Spike results** ([RESULTS](../../core/spikes/security/RESULTS.md)). DW-1 failed (the SBOM is not readable for ring 0, and its synchronous endpoint is retired): the watch reads the lockfiles itself with OSV-Scanner, pinned, in a sandbox with no model; its JSON is parsed as data; the watch's only egress is `api.osv.dev`, sent the public, non-private rows. FL-1 partial: only pnpm can exempt one exact version from a user-level file; for npm and uv there is no exception (the fix waits 7 days or a person installs it). Every user-level file can be overridden from inside the sandbox, so the post-install lockfile check is the control, for all three.
 
 ## 4. Contract deltas (VS-0)
 
 **`packages/api`**
 - `tracker.ts`: the existing `ADVISORY_SEVERITIES` gains `unknown`; no second export.
-- `sre.ts`: `ADVISORY_ECOSYSTEMS` stays the one closed list; `ECOSYSTEM_NAMES` maps each to its OSV and purl names (`pip`↔`PyPI`↔`pypi`). `SreWakeupSchema`'s `security-update` gains `{package, version, advisory, aliases ≤ 10, fixed: version | null, malicious, source: 'forge'|'osv'}`; `alertNumber` becomes nullable. `fixed` is the lowest fixed version above the current one that a reviewed source names (a reviewed GHSA or the forge alert). Package and version match `^[A-Za-z0-9@][A-Za-z0-9@/._~+:-]{0,213}$` *(ours)*. `depKey()` = `security-update:<ecosystem>:<sha256 hex of package@version>`, which the current `SreDedupKeySchema` accepts.
-- `states.ts`: `START_CLASSES` gains `security`. `startClassOf` returns it for `alert` runs, `sre` runs of `critical`, `high` and `MAL-` items, and runs of accepted private items. It no longer returns `alert`, which stays for old rows and claims as `security`. `AutoMergeBlocker` gains `cooldown-exception`. `REFUSED_APP_TRIGGERS` drops `alert`.
+- `sre.ts`: `ADVISORY_ECOSYSTEMS` stays the one closed list; `ECOSYSTEM_NAMES` maps each to its OSV and purl names (`pip`↔`PyPI`↔`pypi`). `SreWakeupSchema`'s `security-update` gains `{package, version, advisory, aliases ≤ 10, fixed: version | null, malicious, source: 'forge'|'osv'}`; `alertNumber` and `ghsaId` become nullable (a `MAL-` record may have no GHSA); the new fields are optional so v0.8's rows still parse, and the watch always sets them. `fixed` is the lowest fixed version above the current one that a reviewed source names (a reviewed GHSA or the forge alert). Package and version match `^[A-Za-z0-9@][A-Za-z0-9@/._~+:-]{0,213}$` *(ours)*. `depKey()` = `security-update:<ecosystem>:<sha256 hex of package@version>`, which the current `SreDedupKeySchema` accepts.
+- `states.ts`: `START_CLASSES` gains `security`. `startClassOf` returns it for `alert` runs, `sre` runs of `critical`, `high` and `MAL-` items, and runs of accepted private items. It no longer returns `alert`, which stays for old rows and claims as `security`. `AutoMergeBlocker` gains `cooldown-exception` (with decision 76: a low-risk watch fix on a review-optional repo may still merge; the exception names only the advisory's fixed version, and npm and uv get none). `REFUSED_APP_TRIGGERS` drops `alert`.
 - `triggers.ts`: `HookSourceConfig` gains `auth: 'hmac'|'token'` (token on alert sources only) and `caps {perRuleHour: 2, perHour: 6, perDay: 24}` *(ours)*. `LOG_WATCH_ALERT_FIELDS`: `app`, `rule`, `severity`, `count`, `window`, `alert_id`, all existing kinds; no `link`. `LogRulesSchema`: at most 10 rules, each `id`, `owner`, `dashboard` (https) and runbook text. `logRaiseKey(app, rule)`.
 - `launch.ts`: `PAGE_KINDS` gains `alert.raise` and `security.fix`; to `ours`, either is `{kind, count}` only.
-- `deploy.ts`: `depWatch? {hourUtc: 0–23, osv: boolean, privatePrefixes: string[]}`, default `{4, true, []}` *(ours)*.
+- `deploy.ts`: `depWatch? {hourUtc: 0–23, osv: boolean, privatePrefixes: string[]}`, default `{4, true, []}` *(ours)*; `hooks?`; the registry gains kind `hook-secret` (never a run's).
 - `events.ts`: `depwatch.ran` (the digest's counts) and `cooldown.excepted {runs}`; text-free, `EXPORT_MAP` null.
-- `actions.ts`: `DigestView.security {advisories, medianHoursToPr | null, notWatched, notChecked, waiting}`, `alerts?: AlertWeekCounts`. Hours run from first seen to pull request ready.
-- `store.ts`: `NewRun.startClass` becomes required; `DepWatchStore`.
+- `actions.ts`: `DigestView.security? {advisories, medianHoursToPr | null, notWatched, notChecked, waiting}` (absent while the watch is off), `alerts?: AlertWeekCounts`. Hours run from first seen to pull request ready.
+- `store.ts`: `NewRun.startClass` becomes required; `TriggerStore` and `DepWatchStore`, ports of their own (`PgStore.triggers`, `.depWatch`, `.pagedKeys`).
 
 **`packages/seams`**
 ```ts
 interface DepRow { ecosystem: AdvisoryEcosystem; name: string; version: string; publicRegistry: boolean }
-// Forge gains: dependencies(r): Promise<DepRow[]>   (dependency-graph SBOM: default branch, no ref)
-//              lockfiles(r, ref): Promise<{ path: string; ecosystem: AdvisoryEcosystem }[]>  (fixed name table)
+// Forge gains: lockfiles(r, ref): Promise<LockfileRef[]>   (fixed name table, `LOCKFILE_TABLE`)
+// No `dependencies(r)`: DW-1 failed, so no SBOM read (re-run DW-1 before adding one).
+interface DependencyScanner { scan(files: LockfileText[]): Promise<{ rows: DepRow[]; rejected: number; unparsed: string[] }> }
+//   OSV-Scanner, pinned, sandboxed, no model; throws AdvisoryUnavailable
 interface AdvisoryHit { row: DepRow; id: string; aliases: string[]; severity: AdvisorySeverity;
   fixed: { version: string; reviewed: boolean }[]; malicious: boolean; published: Date } // no summary or reference
-interface AdvisorySource { query(rows: DepRow[]): Promise<AdvisoryHit[]> }   // throws 'unavailable'
+interface AdvisorySource { query(rows: DepRow[]): Promise<AdvisoryHit[]> }   // api.osv.dev; throws AdvisoryUnavailable
 ```
-Stubs throwing `unavailable` in `forge-github/src/forge.ts` and `testing/emulator.ts`; `FakeForge`, `FakeAdvisorySource`, `contract/advisory.ts`.
+A stub throwing `unavailable` in `forge-github/src/forge.ts`; `FakeForge.lockfiles`, `FakeDependencyScanner`, `FakeAdvisorySource`, `contract/advisory.ts`.
 
 **`packages/spec`**: `subset-table.ts` enforces `alert` in `apps.*.triggers` and adds `hooks` and `depWatch`; `schedule` stays refused. `dataBoundaries` names `api.osv.dev`.
 
@@ -113,6 +117,8 @@ Stubs throwing `unavailable` in `forge-github/src/forge.ts` and `testing/emulato
 | DW-1 | Does the dependency-graph SBOM cover ring 0's lockfiles, private repos and transitive versions, and mark public-registry rows? | OSV-Scanner, pinned, in a sandbox with no model and egress to `api.osv.dev` only; JSON parsed as data |
 | FL-1 | pnpm, npm, uv: can user-level files exclude one version (or only a package) from the release age; do `.npmrc`, `pnpm-workspace.yaml`, `[tool.uv]` or CLI flags override them; can one version be denied? | No exception for that ecosystem: the fix waits 7 days or a person installs it. The post-install check runs regardless |
 | LW-1 | Can the pilot's tool send the Bearer header, the field body and an `alert_id` unique per firing? | A per-monitor ID is joined with the firing time in the template; no header: a relay (call 1) |
+
+**Results, 2026-12-01** ([RESULTS](../../core/spikes/security/RESULTS.md)). **DW-1: no.** The SBOM endpoint answers 404 on ring 0 and its synchronous form is retired; the fallback holds (re-run once an admin enables the dependency graph). **FL-1: partial.** pnpm exempts one exact version (`minimum-release-age-exclude`); npm and uv exempt only a whole package, so they get no exception. A project file, flag, environment variable or lockfile overrides every user-level file, so the post-install check (every locked version at least 7 days old, or exactly `cooldown_version`) is the control, and (cf) asserts that it rejects overridden config. **LW-1: waiting** for a client's tool (decision 77).
 
 ## 9. Owner calls
 

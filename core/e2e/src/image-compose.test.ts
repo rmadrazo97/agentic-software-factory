@@ -147,17 +147,27 @@ describe('inv-57: only the service holds the runtime channel (compose.yaml, Dock
     expect(Object.keys(args)).toEqual(expect.arrayContaining(['ASF_RELEASE', 'ASF_BUILT_AT']));
   });
 
-  it('no secret is built into the image: only core/ and packs/core/ are copied, without local state', () => {
+  it('no secret is built into the image: only core/ and the packs are copied, without local state', () => {
     const copies = dockerfile.split('\n').filter((l) => /^COPY\s/.test(l));
     expect(copies).toEqual([
       'COPY core/ core/',
       'COPY packs/core/ packs/core/',
+      // v0.8 agentic defence: the security add-on pack is a workspace member; the lock switches it on.
+      'COPY packs/security/ packs/security/',
       'COPY --from=pg /usr/local/share/keyrings/postgres.gpg.asc /usr/local/share/keyrings/postgres.gpg.asc',
       'COPY --from=pg /etc/apt/sources.list.d/pgdg.list /etc/apt/sources.list.d/pgdg.list',
       'COPY --from=envoy /usr/local/bin/envoy /opt/asf/envoy/envoy',
       'COPY --from=build /src /opt/asf/src',
     ]);
-    for (const line of ['**', '!core/', '!packs/core/', '**/node_modules', '**/.git', 'core/.build'])
+    for (const line of [
+      '**',
+      '!core/',
+      '!packs/core/',
+      '!packs/security/',
+      '**/node_modules',
+      '**/.git',
+      'core/.build',
+    ])
       expect(ignore.split('\n')).toContain(line);
     expect(dockerfile).not.toMatch(/\b(ENV|ARG)\s+\S*(KEY|TOKEN|SECRET|PASSWORD)/i);
   });

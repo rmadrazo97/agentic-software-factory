@@ -208,7 +208,8 @@ describe('key-route migration file', () => {
     expect(reasons).toEqual([[...RUN_REASONS], [...RUN_REASONS]]);
     expect(inList(text, /route IN \(([^)]*)\)/)).toEqual([...MODEL_ROUTES]);
     expect(inList(text, /meter_mode IN \(([^)]*)\)/)).toEqual([...METER_MODES]);
-    expect(inList(text, /start_class IN \(([^)]*)\)/)).toEqual([...START_CLASSES]);
+    // v0.8 agentic defence appends `security` in its own migration (defence-migration.test.ts).
+    expect(inList(text, /start_class IN \(([^)]*)\)/)).toEqual(START_CLASSES.filter((c) => c !== 'security'));
     expect(inList(text, /kind IN \(([^)]*)\)/)).toEqual([...BUDGET_NOTICE_KINDS]);
   });
   it('leaves seat valid (V7-11 refuses it, after the real key-route run)', () => {

@@ -153,8 +153,11 @@ describe('gates migration file', () => {
     expect(files[V04_MIGRATIONS]).toBe(`${MIGRATION}.sql`);
   });
   it('names exactly the api’s blockers, close reasons and text kinds', () => {
-    // v0.8 adds `non-member`, `no-owner` and `below-ship` in its own migration (launch-migration.test.ts).
-    for (const b of AUTO_MERGE_BLOCKERS.filter((x) => !['non-member', 'no-owner', 'below-ship'].includes(x)))
+    // v0.8 adds `non-member`, `no-owner` and `below-ship` in its own migration (launch-migration.test.ts),
+    // and its agentic defence `cooldown-exception` (defence-migration.test.ts).
+    for (const b of AUTO_MERGE_BLOCKERS.filter(
+      (x) => !['non-member', 'no-owner', 'below-ship', 'cooldown-exception'].includes(x),
+    ))
       expect(text).toContain(`'${b}'`);
     const closeCheck = /close_reason IN \(([^)]*)\)/.exec(text)?.[1] ?? '';
     expect(closeCheck.match(/'[^']+'/g)?.map((w) => w.slice(1, -1))).toEqual([...CLOSE_REASONS]);

@@ -48,12 +48,13 @@ REVOKE ALL ON FUNCTION runs_cooldown_once() FROM PUBLIC;
 -- A `security-update` event item the watch opened carries raise-like state: more occurrences (the
 -- next day's run, a forge alias), a close reason and time (the advisory withdrawn or fixed), and
 -- `private` (a `MAL-` record). Evidence and regressions stay agent-only. Every other person's or
--- event item keeps v0.5's rule.
+-- event item keeps v0.5's rule. (`IS NOT DISTINCT FROM`: a NULL `event_kind` must not pass the CHECK.)
 ALTER TABLE work_items DROP CONSTRAINT work_items_person_plain;
 ALTER TABLE work_items
   ADD CONSTRAINT work_items_person_plain CHECK (
     origin = 'agent'
-    OR (event_kind = 'security-update' AND evidence IS NULL AND evidence_tries = 0 AND regression_of IS NULL)
+    OR (event_kind IS NOT DISTINCT FROM 'security-update' AND evidence IS NULL AND evidence_tries = 0
+        AND regression_of IS NULL)
     OR (NOT private AND evidence IS NULL AND evidence_tries = 0 AND occurrences = 1
         AND close_reason IS NULL AND closed_at IS NULL AND regression_of IS NULL)
   );
@@ -65,7 +66,7 @@ ALTER TABLE work_items
   ADD COLUMN dep_first_seen_at timestamptz,
   -- The advisory's publish time as the source gave it (shown in the pull request); may stay null.
   ADD COLUMN dep_published_at timestamptz,
-  ADD CONSTRAINT work_items_dep_kind CHECK (dep_key IS NULL OR event_kind = 'security-update'),
+  ADD CONSTRAINT work_items_dep_kind CHECK (dep_key IS NULL OR event_kind IS NOT DISTINCT FROM 'security-update'),
   ADD CONSTRAINT work_items_dep_seen CHECK ((dep_key IS NULL) = (dep_first_seen_at IS NULL)),
   ADD CONSTRAINT work_items_dep_published CHECK (dep_key IS NOT NULL OR dep_published_at IS NULL);
 
