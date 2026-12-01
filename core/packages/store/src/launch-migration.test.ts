@@ -139,11 +139,12 @@ describe('launch migration file', () => {
     expect(text.match(/^\s*--[\s-]*up\s+migration/gim)).toHaveLength(1);
     expect(text).not.toMatch(/^\s*--[\s-]*down\s+migration/im);
   });
-  it("sorts after every earlier migration; only V8-14's two `items_out` parts follow it", () => {
+  it("sorts after every earlier migration; only V8-14's two `items_out` parts and decision 63's offer follow it", () => {
     const files = migrationFiles();
     expect(files.slice(files.indexOf(`${MIGRATION}.sql`) + 1)).toEqual([
       '20261207000000001_items_out.sql',
       '20261207000000002_request_text_out.sql',
+      '20261207000000003_offered_image.sql',
     ]);
   });
   it('names exactly the api’s event kinds, auto-merge blockers and wait kinds', () => {

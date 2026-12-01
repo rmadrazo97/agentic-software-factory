@@ -135,9 +135,9 @@ describe('request text out: the migration file', () => {
     expect(text.match(/^\s*--[\s-]*up\s+migration/gim)).toHaveLength(1);
     expect(text).not.toMatch(/^\s*--[\s-]*down\s+migration/im);
   });
-  it('sorts last, after every other v0.8 migration', () => {
+  it('sorts after every other v0.8 migration but decision 63 offered image', () => {
     const files = migrationFiles();
-    expect(files.at(-1)).toBe(`${MIGRATION}.sql`);
+    expect(files.slice(-2)).toEqual([`${MIGRATION}.sql`, '20261207000000003_offered_image.sql']);
     expect(files.filter((f) => f.startsWith('20261207')).indexOf(`${MIGRATION}.sql`)).toBe(2);
   });
   it("names exactly the api's text kinds, none of them `request`", () => {

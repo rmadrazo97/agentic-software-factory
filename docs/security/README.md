@@ -4,6 +4,8 @@
 
 > Amended 2026-11-30 with [Proactive defence: browser scripts](#proactive-defence-browser-scripts), from [draft](drafts/proactive-v0.md) and reviews proactive-A, B, C. Research: S-510 to S-516 (S-513, S-515 and S-516 are partial reads, *(unverified)*).
 
+> Amended 2026-12-01 with [Agentic defence](#agentic-defence), for decision 74. Research: Q28, S-344 (partial read), S-351, S-286, S-287.
+
 ## Summary
 Assume every agent will be fooled and every kernel, browser and runtime has an unpatched bug: flaws are found faster than they are patched [S-343, S-344], and plain containers do not contain untrusted code [S-333, S-342]. Defence is therefore **architectural, not detection** [S-338, S-337]: a compromised run holds nothing worth stealing, reaches only what it was given, and leaves nothing a later run trusts. Identity and runtime deliver most of this. This document is the **blast-radius index** and closes the gaps: memory and caches, files that agents load, the service itself, client CI, and us. New surface: no component, no manifest field, eight invariants, one built-in never-auto-merge list, four CI checks, one event list. The proactive-defence amendment adds one service page and one digest line; no component, field, event, invariant or path rule.
 
@@ -133,6 +135,91 @@ A client who wants pages that load scripts kept at full review writes `areas: [{
 - **A dead schedule is silent.** The sheet names who checks the workflow.
 - **PCI DSS.** The inventory and alerts *support* requirement 6.4.3. They do not satisfy 6.4.3 or 11.6.1: 11.6.1 means changes "as received by the consumer browser" [S-514]. An app that takes cards uses a browser-based monitor, which can post to the same `alert` trigger.
 - **No CSP.** 68 of 256 affected organisations had none [S-512]. An enforcing CSP can break inline scripts, so the audit proposes `Content-Security-Policy-Report-Only` first. Where the header lives in a CDN console, outside git, the request carries the header text for a person to paste. Until then the baseline records "no CSP" and the client's sheet says so ([compliance](../compliance/README.md)).
+
+## Agentic defence
+> Added 2026-12-01 for [decision 74](../decisions/README.md): it ships in the first version, v0.8 ([plan amendment](../poc/plan-v0.8-security.md)). Invariants continue the PoC plans' numbers (inv-85 on).
+
+**Thesis.** AI now finds and fixes real bugs cheaply: DARPA's AIxCC finalists found 86% and patched 68% of planted bugs, at about 45 minutes and $152 a task, and Big Sleep cut off an SQLite exploit before it was used [S-344]. Attackers use the same tools to weaponise known flaws: monthly CVE disclosures doubled in 2026, the median time from publication to exploitation fell from 120 to 80 days, and one AI-found bug was exploited four days after disclosure [S-344]; most supply-chain attacks live for hours to days [S-351]. The owner's thesis follows: only agentic development can find, fix and patch at the speed and scale of agentic attacks. Speed without evidence is slop, though: uncurated AI reports buried curl, while curated ones with evidence gave about 50 merged fixes [S-286, S-287]. So **fixed code detects, agents triage and fix, people merge**, and nothing here widens a right or a merge tier.
+
+| Part | Detects | Agent | Person |
+|---|---|---|---|
+| Fast lane | — | Security work runs first | Reviews it first |
+| Dependency watch | A fixed daily job | `sre` writes the fix | Merges |
+| `alert` trigger and security pack | The client's CI sensor | Triage from fixed fields | Decides |
+| Log watch (optional, per app) | The client's monitoring tool | Triage from fixed fields and the runbook | Acts on a page |
+
+### Security fast lane
+- **Queue.** `security-update` items (v0.8's forge poll and the watch), `alert` runs and runs of accepted `private` items get start class `security` and are claimed before all other queued runs, `person-accepted` ones included. Nothing is preempted. Under decision 59 no budget line queues anything.
+- **Cooldown exception.** The service writes the package-manager config of Supply chain (7 days, install scripts off) into every sandbox; no code writes it yet, so v0.8 builds it. On an `sre` run of a `security-update` item, and only there, it excludes exactly the fixed versions that the item's advisories name for that package. The service reads them from the advisory record, never from the agent or the brief. Every other package, transitive ones included, keeps 7 days. With no named fixed version there is no exception: the brief says so, and the run proposes a mitigation or stops.
+- **Review.** Tiers are unchanged. A pull request whose run used the exception carries the auto-merge blocker `cooldown-exception`, so a person always reviews it, even where decision 68's low-risk switch is on. Other security updates follow decision 68 as before. Fast-lane pull requests take the first slots of "Needs you". For `critical` and `high` advisories the service sends one `security.fix` page per item when the pull request is ready, with fixed fields and links only.
+- **Measure.** The digest shows the median hours from an advisory to a ready pull request: the thesis's own number.
+
+### Daily dependency watch
+- **A fixed service job:** no model, sandbox or run. It runs once a day for each app whose merged `triggers` list `security-update` (onboarding level 3). It reads the app's dependencies at the protected commit from the forge's dependency graph, an SBOM built from the repo's manifests and lockfiles, and checks them in one batch against OSV. OSV carries GitHub's advisories (GHSA), the ecosystems' own databases and malicious-package reports. v0.8's Dependabot-alert poll stays as the second source.
+- **Fixed fields only** (decision 50): ecosystem (a closed list), package and version (shape-checked, no spaces), advisory ID (GHSA, CVE or OSV pattern), severity (`critical`, `high`, `medium`, `low`, `unknown`) and the fixed versions, if any. No summary, description or reference text reaches the item, the brief or a run.
+- **Dedupe.** There is one open item per app, package and version. A new advisory for it, the same advisory under an alias, or the same finding from the forge poll adds an occurrence. Closed items follow agent requests' blocking rule.
+- **All ecosystems** the dependency graph resolves. The job also lists lockfiles in the tree from a fixed name table. A lockfile whose ecosystem has no package in the graph shows as "not watched" in the digest and is never skipped silently. A failed query shows as "not checked today", never as "clean".
+- **Malicious packages** (OSV `MAL-` records) open a `critical` item with no fixed version: remove the package or pin it back. The item is paged.
+- **Egress.** The service, never a sandbox, gains `api.osv.dev`; `depWatch.osv: false` leaves only the forge poll.
+
+### `alert` trigger and security pack, moved into v0.8
+They move as built on the v1.x branches (list: the plan amendment, §3).
+- **From TRG:** `/v1/hooks/<source>`, all the client's ingress exposes (decision 72); the `alert` trigger and its `scan` step; TRG-1, 2, 4, 5 and 6. The clock comes only as the watch's daily tick; `schedule` lanes stay in v1.x. Polling stays the default.
+- **From SEC:** `packs/security` as a pinned add-on, the script monitor, the `alert.raise` page and the digest's alert line; SEC-1 to 4. `security:scanner` ships inert: it needs a `schedule` lane.
+- **New:** log watch's fields, token auth and `link` kind; a `log-triage` agent and skill.
+- `alert` runs never use route `seat`; they are proven on the dry-run install's key route.
+
+### Production log watch (optional, per app)
+**Off by default.** It turns on for one app when a person merges a hook source in `DeployConfig.hooks` naming the app and its `alert` lane, and `alert` in that app's `triggers`. Each app has its own source, secret, rules and runbook: what looks suspicious depends on the app.
+
+**Flow.**
+1. The client's own tool runs its own rules on its own logs. When a rule fires, the tool POSTs to `/v1/hooks/<app>-logs`.
+2. The body holds fixed fields only: `app`, `rule`, `severity`, `count`, `window` (seconds), `link` and `alert_id`. Each value is an ID, a number or a link. An unknown field, prose or a wrong `app` is rejected, not trimmed (TRG-1).
+3. The `alert` run starts from these fields. It reads the app's checkout, including `.github/log-watch/rules.yaml`: for each rule, what it means, its owner, when it is benign, when to suspect an attack, and the runbook steps. `.github/**` is always-human, so no lane can rewrite what triage reads.
+4. **The run never reads raw logs.** An `alert` run is given no credential, whatever the app lists. The fields hold no log line, and `link` is withheld from the run.
+
+| Outcome | What happens |
+|---|---|
+| Benign | No raise. Counted as "judged benign by a model, not reviewed" |
+| Unclear | One raise naming the rule's owner, with the alert as evidence |
+| Suspected attack | One `private` raise, and one `alert.raise` page to the app's code owners with the link. No pull request before a person accepts. An accepted item takes the fast lane |
+
+The raise key is `log:<app>:<rule>`.
+
+**Auth and link.** Monitoring tools cannot compute the factory's HMAC scheme, so a log source may use `auth: token`. The tool sends a static secret of at least 32 bytes as `Authorization: Bearer`, and the service compares it in constant time. This is weaker than HMAC: a replayed `alert_id` is refused while the ledger remembers it, and a leaked token buys runs and pages up to the cap but widens nothing. `link` is a new field kind: an `https` URL of at most 512 characters whose host is in the source's `linkHosts`. It is shown, escaped, only to people.
+
+**Flood control. Nothing is dropped silently.**
+- A repeated `alert_id` costs nothing. A rule that fires again while its item is open adds an occurrence and sends no page.
+- `perHour` per source (default 6 *(ours)*): over it, alerts are counted as "capped" and one notice goes out per hour (TRG-6). Raise caps apply; private raises never expire.
+- The guide asks for 48 hours on the tool's own notifications first, and alerts on change, not on every evaluation.
+
+**Setup guide** (`packs/kit/log-watch/SETUP.md`, one page per app): (1) the 3 to 10 rules worth waking someone for, with IDs; (2) `rules.yaml`; (3) the hook source and secret in `DeployConfig`; (4) the tool's webhook: header, body template and which events; (5) a test post, which should give one benign count in the digest; (6) who gets the page; (7) the off switch, which is to remove the source.
+
+| Tool | How it posts (exact variables: spike LW-1, *unverified*) |
+|---|---|
+| Datadog | Webhooks integration: a custom header with the token and a custom payload from monitor variables, named in each monitor's message |
+| Grafana | Webhook contact point: an Authorization header and a custom payload template; a notification policy routes the app's rules |
+| CloudWatch | Alarm state change, then an EventBridge rule, then an API destination with an API-key connection (the header) and an input transformer that builds the fields |
+| Others (Sentry, anything that POSTs) | Works if the tool can send one header and shape the body. Otherwise the client runs a relay (owner call) |
+
+**Honest limits.**
+- The tool decides what fires: no rule, no alert. Nothing correlates alerts across apps. This is not a SIEM.
+- The verdict is a guess from a few fields and a runbook, shown as a claim. A benign verdict is counted, never trusted [S-515].
+- Speed is the tool's window plus one run; the page has no acknowledgement, and with no 24/7 cover (C3) nobody may be awake.
+- On the PoC runner (decision 66) egress is open. There, "never reads raw logs" rests on no credential and no log line, not on the network.
+- Token auth is weaker than HMAC. Base images and OS packages are in no lockfile; `patch.stale` covers only our images.
+
+### Invariants
+| # | Invariant |
+|---|---|
+| 85 | Security work is claimed first. Order changes nothing else: no gate, level or tier |
+| 86 | The cooldown exception covers only the advisory-named fixed versions of the item's package, only on an `sre` run of a `security-update` item, from fields the service read. A pull request that used it never auto-merges |
+| 87 | The watch is fixed code with no model or run. Its items hold only shape-checked fields; no advisory text reaches an item, brief or run |
+| 88 | There is one open item per app, package and version; aliases and repeats add occurrences. A lockfile with no coverage, or a failed query, is shown and never read as clean |
+| 89 | The moved code keeps TRG-1, 2, 4 to 6 and SEC-1 to 4. With no hook source and no pack pin, the install serves what v0.8 served, plus the fast lane and the watch |
+| 90 | A log alert holds only its declared fields, and `app` matches the source. `link` is `https` on `linkHosts` and never reaches a run. An `alert` run is given no credential |
+| 91 | A log alert run's only output is at most one raise. A suspected attack is private and paged once per item. Nothing publishes |
+| 92 | Log watch is off unless both switches are merged. Token auth is allowed only on alert sources, at least 32 bytes, compared in constant time. Repeats and floods are counted, never dropped silently |
 
 ## Security events
 The service and the proxy, never the sandbox, emit these as OpenTelemetry events on the run's trace: to Langfuse by default (decision 13; transport and retention in [telemetry](../telemetry/README.md)). The run log in Postgres stays the audit record: its event rows hold no text and are kept 12 months ([telemetry](../telemetry/README.md), Retention).
