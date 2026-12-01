@@ -11,6 +11,7 @@ import {
   TERMINAL_RUN_STATES,
 } from '@asf/api';
 import { type RunStepRequest, type RunStepResult, type ServiceContext, StartRefused, StepPaused } from '../context.js';
+import { StepDeferred } from '../run/places.js';
 
 export const SERVICE: Actor = 'service';
 
@@ -36,7 +37,9 @@ export type StepOutcome =
   /** A start check refused the step (version, preflight, sandbox) or the executor failed: no output exists. */
   | { kind: 'refused'; reason: RunReason }
   /** The factory was paused before the step began (invariant 16): nothing ran. */
-  | { kind: 'paused' };
+  | { kind: 'paused' }
+  /** Review fixes S2, C2, C3: the budget or the provider's answer deferred the step: nothing is published, the work waits. */
+  | { kind: 'deferred'; deferred: StepDeferred };
 
 /** A refused start's run reason (v0.6, request V6-9: the sandbox gates and the proxy too). */
 const START_REFUSED_REASON: Readonly<Record<StartRefused['check'], RunReason>> = {
@@ -54,6 +57,7 @@ export async function runStep(ctx: ServiceContext, req: RunStepRequest): Promise
     return { kind: 'ran', result: await ctx.steps.runStep(req) };
   } catch (err) {
     if (err instanceof StepPaused) return { kind: 'paused' };
+    if (err instanceof StepDeferred) return { kind: 'deferred', deferred: err };
     if (err instanceof StartRefused) {
       return { kind: 'refused', reason: START_REFUSED_REASON[err.check] };
     }

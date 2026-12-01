@@ -51,7 +51,8 @@ import { remainingBudgetMs } from './limits.js';
 import type { LiveSteps } from './live.js';
 import { failRun, publishRefusalReason } from './outcome.js';
 import { answersFor, wasParked } from './parked.js';
-import { SandboxStartRefused } from './places.js';
+import { SandboxStartRefused, StepDeferred } from './places.js';
+import { deferRun } from './proxy-lost.js';
 import { AGENTS_MD_LINES_MAX, checkWriteScope } from './scope.js';
 
 type StartReady = Extract<StartCheckResult, { ok: true }>;
@@ -224,6 +225,13 @@ export class Worker {
     }
     if (may.ok) return 'go';
     if (may.reason === 'unpriced') return 'unpriced';
+    if (may.reason === 'month-unknown') {
+      // Review fix C3: the month is loading; the run stays queued and claimable, never held (no
+      // 14-day clock starts), and is asked again on the next tick.
+      await ctx.store.releaseClaim(run.id, ctx.config.workerId).catch(() => undefined);
+      ctx.log.info('run.month_unknown', { runId: run.id });
+      return 'refused';
+    }
     try {
       // The store drops the claim and writes `run.budget_queued {startClass}` (once per hold).
       await ctx.store.setBudgetHold(run.id, { held: true, startClass, actor: 'service' });
@@ -760,6 +768,19 @@ export class Worker {
         // Paused after the run turned `running` but before its step began: nothing ran. A
         // `kill --all` has cancelled it already; a plain pause ends it as v0.1 did.
         await failRun(ctx, run.id, 'interrupted');
+        return 'ended';
+      }
+      // Review fixes S2, C2, C3: the budget or the provider's answer deferred the step: the run
+      // is requeued (held in the budget queue for the month), never failed for it.
+      if (err instanceof StepDeferred) {
+        await deferRun(ctx, run, err);
+        return 'ended';
+      }
+      // Review fix C9 (plan 3.6 step 3): a run whose route the map no longer selects is
+      // cancelled into the digest, not failed.
+      if (err instanceof SandboxStartRefused && err.reason === 'route-changed') {
+        await this.logRefusal(run, err.startCheck, err.rules);
+        await this.cancelRun(run.id, 'route-changed');
         return 'ended';
       }
       // v0.6: the isolation floor, the egress gate, the proxy and the sandbox's own refusals

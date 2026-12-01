@@ -23,3 +23,4 @@ worktree-agent-a9d2f31a80eb23e25  v1.x multi-app  e0e33c3  (merge: add root tsco
 worktree-agent-a8e0aa8bb12c144cf  v1.x chat-team  fba76c5
 worktree-agent-a32a17bde6fb9f616  v1.x security pack + script-monitor  4f06d84  (merge: workspace/depcruise lines overlap NPR)
 worktree-agent-a0f596c8dfda5b7a1  v0.8 merge prep (5 packages + fixes, 6 commits)  b33e1d1
+v1x-merge-prep  v1.x merge prep (on v0.8 prep; 18 commits incl. v0.8)  d05d4bd

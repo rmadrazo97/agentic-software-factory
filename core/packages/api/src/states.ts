@@ -246,6 +246,21 @@ export type ModelRefusal = (typeof MODEL_REFUSALS)[number];
 export const MODEL_CALL_MODEL_RE = /^[A-Za-z0-9][A-Za-z0-9._:@/-]{0,127}$/;
 export const MODEL_CALL_PROVIDER_RE = /^[A-Za-z0-9][A-Za-z0-9 ._/-]{0,127}$/;
 
+/**
+ * v0.7 review fixes S2, C2, C3: why a step was deferred instead of failing its work
+ * (`run.deferred {why}`): the month not known yet, the month at 100%, the caps and the provider
+ * limit disagreeing, or the provider's answer (spend limit or billing, refused key, no upstream).
+ */
+export const DEFERRED_WHYS = [
+  'month-unknown',
+  'budget',
+  'preflight',
+  'answer-budget',
+  'answer-auth',
+  'answer-queue',
+] as const;
+export type DeferredWhy = (typeof DEFERRED_WHYS)[number];
+
 /** `name` when it fits `re`, else null. */
 export function storableName(name: unknown, re: RegExp): string | null {
   return typeof name === 'string' && re.test(name) ? name : null;

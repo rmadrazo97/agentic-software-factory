@@ -14,6 +14,7 @@ import {
   type WorkItem,
 } from '@asf/api';
 import { type RunStepResult, type ServiceContext, StartRefused } from '../context.js';
+import { StepDeferred } from '../run/places.js';
 import { DAY_MS, requestApp } from './common.js';
 import { mayTriage } from './raised.js';
 
@@ -104,13 +105,21 @@ export async function triageNext(ctx: ServiceContext): Promise<string | null> {
       await fail(ctx, item, 'expired');
       return item.key;
     }
-    await runTriage(ctx, item, text, Math.min(TRIAGE_BUDGET_MS, config.runner.timeoutMinutes * 60_000));
+    const ran = await runTriage(ctx, item, text, Math.min(TRIAGE_BUDGET_MS, config.runner.timeoutMinutes * 60_000));
+    // A deferred triage started nothing: the next item may still start (at 80% the owner's own
+    // request goes ahead of an agent-raised item that waits).
+    if (ran === 'deferred') continue;
     return item.key;
   }
   return null;
 }
 
-async function runTriage(ctx: ServiceContext, item: WorkItem, maskedText: string, budgetMs: number): Promise<void> {
+async function runTriage(
+  ctx: ServiceContext,
+  item: WorkItem,
+  maskedText: string,
+  budgetMs: number,
+): Promise<'ran' | 'deferred'> {
   let result: RunStepResult;
   try {
     result = await ctx.steps.runStep({
@@ -120,6 +129,19 @@ async function runTriage(ctx: ServiceContext, item: WorkItem, maskedText: string
       budgetMs,
     });
   } catch (e) {
+    if (e instanceof StepDeferred && e.stepId === null) {
+      // Review fixes S2, C3 (V7-10b requests §5b, §5c): the month (80% for an agent-raised item,
+      // 100% for any), a month not loaded yet or the provider limit: nothing started, no step row;
+      // the item stays `created` and a later tick triages it (plan 3.3 "others queue").
+      ctx.log.info('intake.triage.deferred', { key: item.key, why: e.why });
+      return 'deferred';
+    }
+    if (e instanceof StepDeferred) {
+      // The provider's answer stopped the step (a refused key, no upstream, its spend limit).
+      ctx.log.warn('intake.triage.answer_stopped', { key: item.key, why: e.why });
+      await fail(ctx, item, e.why === 'answer-budget' ? 'limit' : e.why === 'answer-queue' ? 'sandbox' : 'preflight');
+      return 'ran';
+    }
     if (e instanceof StartRefused) {
       ctx.log.warn('intake.triage.start-refused', { key: item.key, check: e.check });
       await fail(ctx, item, START_REFUSED_REASON[e.check]);
@@ -127,19 +149,19 @@ async function runTriage(ctx: ServiceContext, item: WorkItem, maskedText: string
       ctx.log.error('intake.triage.error', { key: item.key, error: e instanceof Error ? e.name : 'unknown' });
       await fail(ctx, item, 'sandbox');
     }
-    return;
+    return 'ran';
   }
   const outcome = triageOutcome(result, ctx.mask);
   if (outcome.kind === 'failed') {
     ctx.log.warn('intake.triage.failed', { key: item.key, reason: outcome.reason });
     await fail(ctx, item, outcome.reason);
-    return;
+    return 'ran';
   }
   if (outcome.kind === 'cancelled') {
     await moved(ctx, item, () =>
       ctx.store.moveItem(item.id, { from: 'created', to: 'cancelled', reason: 'killed', actor: 'service' }),
     );
-    return;
+    return 'ran';
   }
   const now = ctx.clock.now();
   await moved(ctx, item, () =>
@@ -152,6 +174,7 @@ async function runTriage(ctx: ServiceContext, item: WorkItem, maskedText: string
     }),
   );
   ctx.log.info('intake.triage.drafted', { key: item.key, route: outcome.body.route });
+  return 'ran';
 }
 
 async function fail(ctx: ServiceContext, item: WorkItem, reason: RunReason): Promise<void> {

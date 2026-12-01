@@ -8,12 +8,9 @@ import {
   type MeterMode,
   type ModelProvider,
   type ModelRouteName,
-  type RunMeter,
   routeOf,
   STEP_LIMITS,
-  type StartClass,
 } from '@asf/api';
-import type { Refusal } from '@asf/seams';
 import { callCap } from './admit.js';
 
 /** Usage mode only where deployment config says T-1 passed for the provider; else count mode. */

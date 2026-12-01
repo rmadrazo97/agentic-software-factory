@@ -282,6 +282,9 @@ export async function startVerify(ctx: ServiceContext, v: VerifyRequest): Promis
   const { outcome, truncated } = await runVerifyStep(ctx, head);
   // Paused before the step began: the run still waits on CI and is verified after `resume`.
   if (outcome.kind === 'paused') return NOT_REVIEWED;
+  // Review fixes S2, C2, C3: deferred by the budget or the provider: the run still waits on CI and
+  // is verified on a later tick.
+  if (outcome.kind === 'deferred') return NOT_REVIEWED;
   if (outcome.kind === 'refused') {
     await failRun(ctx, run.id, outcome.reason);
     return NOT_REVIEWED;

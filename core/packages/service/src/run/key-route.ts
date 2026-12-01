@@ -18,6 +18,8 @@ import {
   type WorkItem,
 } from '@asf/api';
 import type { Meter, UsageRecord } from '@asf/seams';
+import { endsStep } from '../budget/admit.js';
+import { meterModeOf } from '../budget/facts.js';
 import { startClassOf } from '../budget/start-class.js';
 import type { ServiceContext } from '../context.js';
 import type { McpDoorRule } from '../egress/index.js';
@@ -57,10 +59,11 @@ export function routeChanged(run: { route: ModelRouteName }, config: EffectiveCo
   return selectedRoute(config) !== run.route;
 }
 
-/** Usage mode only where the deployment turned it on for the provider (after spike T-1); else count. */
-export function meterModeFor(deploy: DeployConfig | null | undefined, provider: ModelProvider): MeterMode {
-  return deploy?.meter?.usage?.[provider] === true ? 'usage' : 'count';
-}
+/**
+ * Usage mode only where the deployment turned it on for the provider (after spike T-1); else count.
+ * Review fix C8: the budget's own rule, not a copy.
+ */
+export const meterModeFor = meterModeOf;
 
 /**
  * The run's dollar cap: `limits.maxBudgetUsd`, never above `ceilings.maxBudgetUsd` (combined by
@@ -126,9 +129,14 @@ export function mcpDoorOf(mcpUrl: string): McpDoorRule | null {
   return Number.isSafeInteger(port) && port > 0 ? { port, path: MCP_PATH } : null;
 }
 
-/** A refusal or a record that ends the step from outside (3.2): the caps and drift; not `open-calls`. */
-export function endsStepOn(reason: ModelRefusal): boolean {
-  return reason === 'run-cap' || reason === 'call-cap' || reason === 'drift';
+/** A refusal or a record that ends the step from outside (3.2): the caps and drift; not `open-calls`. Review fix C8: the budget's rule. */
+export const endsStepOn = endsStep;
+
+/** Answer classes that stop the step and queue its run (plan 3.1; review fix C2). */
+export type StopAnswer = 'budget' | 'auth' | 'queue';
+
+export function isStopAnswer(c: string): c is StopAnswer {
+  return c === 'budget' || c === 'auth' || c === 'queue';
 }
 
 /**
@@ -141,6 +149,7 @@ export function watchedMeter(
   stepId: string,
   onEnd: (reason: ModelRefusal) => void,
   log: ServiceContext['log'],
+  onAnswer?: (cls: StopAnswer) => void,
 ): Meter {
   return {
     async admit(s) {
@@ -155,6 +164,9 @@ export function watchedMeter(
         log.error('run.meter_record_failed', { stepId: r.stepId, seq: r.seq });
       }
       if (r.drift === true && r.stepId === stepId) onEnd('drift');
+      // Review fix C2 (plan 3.1): a spend-limit or billing answer, a refused key or no upstream
+      // stops the step; its run waits, and is never retried elsewhere.
+      if (r.stepId === stepId && r.answer !== undefined && isStopAnswer(r.answer)) onAnswer?.(r.answer);
     },
     close: (s) => inner.close(s),
   };

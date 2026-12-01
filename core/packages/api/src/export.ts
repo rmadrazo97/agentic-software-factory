@@ -545,6 +545,7 @@ export const EXPORT_MAP = {
   'model.refused': null,
   'budget.notice': null,
   'run.budget_queued': null,
+  'run.deferred': null,
 } as const satisfies Record<LogEventName, ExportEntry>;
 
 function matches(

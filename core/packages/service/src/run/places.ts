@@ -7,7 +7,7 @@
 // runtime 1, inv-47; review M1: a failed destroy keeps the proxy for the reaper to end in order). Kill switch: the proxy first,
 // then the harness host, then the sandbox (runtime). Proxy loss: the proxy is gone already; the
 // harness and the sandbox go at once.
-import type { Containment, RunReason, StartCheck, StepKind } from '@asf/api';
+import type { Containment, DeferredWhy, RunReason, StartCheck, StepKind } from '@asf/api';
 import type { HarnessHost, ProxyHandle, SandboxHandle } from '@asf/seams';
 import { type ServiceContext, StartRefused } from '../context.js';
 
@@ -78,6 +78,28 @@ export class SandboxStartRefused extends StartRefused {
     readonly reason: Exclude<RunReason, 'killed' | 'expired' | 'closed'>,
   ) {
     super(startCheck, rules);
+  }
+}
+
+
+/**
+ * v0.7 review fixes S2, C2, C3: the step did not start, or the provider's answer stopped it, for a
+ * reason that waits instead of failing the work. `month-unknown`: the month is not loaded yet;
+ * `budget`: the month is at 100% (inv-60); `preflight`: the caps and the provider limit disagree
+ * (inv-68); `answer-*`: the provider answered a spend-limit or billing error (`budget`), a refused
+ * key (`auth`) or no upstream (`queue`), plan 3.1 "Errors, never retried elsewhere". A run's caller
+ * requeues the run (and holds it in the budget queue when `hold`); triage leaves its item to a
+ * later tick. Nothing of the step is published.
+ */
+export class StepDeferred extends Error {
+  override readonly name = 'StepDeferred';
+  constructor(
+    readonly why: DeferredWhy,
+    readonly rules: string[],
+    readonly hold: boolean,
+    readonly stepId: string | null = null,
+  ) {
+    super(`step deferred: ${why}`);
   }
 }
 

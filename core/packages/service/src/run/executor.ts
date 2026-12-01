@@ -46,6 +46,7 @@ import {
   type LaunchPlan,
   type Meter,
   type ModelBinding,
+  type ProxyHandle,
   ProxyRefused,
   proxyEnvFor,
   type Refusal,
@@ -80,6 +81,7 @@ import {
   runStartClass,
   selectedRoute,
   stepStartClass,
+  type StopAnswer,
   watchedMeter,
 } from './key-route.js';
 import { issueLease, type LeaseOptions, LeaseRefused, type StepLease } from './lease.js';
@@ -94,6 +96,7 @@ import {
   type SandboxStartCheck,
   SandboxStartRefused,
   type SeatStepTools,
+  StepDeferred,
   type StepPlaces,
   stopProxy,
 } from './places.js';
@@ -276,6 +279,10 @@ export class Executor implements StepExecutor {
     if (i.kind !== 'triage' && (await ctx.store.getFactoryState()).paused) throw new StepPaused();
     // We hold the slot: a `running` step row no live executor owns is left from a failed end.
     await this.reapInSlot(entry);
+    // Review fixes S2, C3 (V7-10b requests §5b, §5c): triage and a session review ask the budget
+    // before any step row exists, so a deferred one leaves nothing behind and is tried again on a
+    // later tick (the item stays `created`). Asked again inside, as every start is.
+    if (!run) await this.runlessBudgetGate(i, config, modelId);
 
     const token = i.kind === 'triage' ? null : generateRunToken();
     const tokenHash = token ? hashRunToken(token) : null;
@@ -316,10 +323,15 @@ export class Executor implements StepExecutor {
     let lease: StepLease | null = null;
     let meter: Meter | null = null;
     let meterMode: 'count' | 'usage' | null = null;
+    let keyRouteStep = false;
     const cap: { reason: ModelRefusal | null; ending: Promise<void> | null; worktree?: Readable } = {
       reason: null,
       ending: null,
     };
+    // Review fix C2: an answer that stops the step (spend limit, refused key, no upstream).
+    const stopped: { answer: StopAnswer | null } = { answer: null };
+    // Review fix S6: the proxy that holds this step's key, so the lease's end can make it drop it.
+    let leasedProxy: ProxyHandle | null = null;
     const stop = () => {
       if (entry.killed) throw new Killed();
       if (loss.lost) throw new Lost();
@@ -347,10 +359,12 @@ export class Executor implements StepExecutor {
       if (!modelRoute || modelRoute.name !== routeName)
         throw new SandboxStartRefused('sandbox-refused', ['route-not-wired'], 'sandbox');
       const keyRoute: KeyRoute | null = modelRoute.name === 'seat' ? null : modelRoute;
+      keyRouteStep = keyRoute !== null;
       if (keyRoute) meterMode = run?.meterMode ?? meterModeFor(ctx.config.deploy, config.models.provider);
+      if (keyRoute) this.preflightKeyRoute(step.id);
       // 3.3, inv-60: every start asks the budget. A run's step is a step start (at 100% none
       // starts); triage and a session review are starts of their own, with a class the service derives.
-      await this.mayStart(i, run, routeName, modelId, meterMode ?? 'count');
+      await this.mayStart(i, run, routeName, modelId, meterMode ?? 'count', step.id);
       stop();
 
       let route: RoutePrep;
@@ -411,6 +425,11 @@ export class Executor implements StepExecutor {
               stepId: step.id,
               mayRenew: () => this.mono() < deadline,
               onLost: () => this.endFromMeter(i, places, cap, 'drift'),
+              // Review fix S6 (identity 9): at the lease's end or lapse the proxy drops the key, even
+              // a proxy kept for a quarantined sandbox.
+              onRevoke: async () => {
+                if (leasedProxy && ctx.proxy.revoke) await ctx.proxy.revoke(leasedProxy);
+              },
               // Identity 7 (request V7-6 #3): the renewed value reaches the running proxy.
               onRenew: async (renewed) => {
                 if (places.proxy && ctx.proxy.renew) await ctx.proxy.renew(places.proxy, { ...renewed });
@@ -428,6 +447,7 @@ export class Executor implements StepExecutor {
           step.id,
           (reason) => this.endFromMeter(i, places, cap, reason),
           ctx.log,
+          (cls) => this.endFromAnswer(places, cap, stopped, cls),
         );
         binding = { meter, route: keyRoute, runId: i.runId ?? null, stepId: step.id };
       }
@@ -445,6 +465,7 @@ export class Executor implements StepExecutor {
         secrets = {};
       }
       const proxy = places.proxy;
+      if (lease) leasedProxy = proxy;
       ctx.proxy.onExit(proxy, () => {
         if (loss.lost || entry.killed) return;
         loss.lost = true;
@@ -543,7 +564,12 @@ export class Executor implements StepExecutor {
 
       parsed = ctx.harness.parseResult(res.stdout);
       result = trustedResult(parsed, res);
-      if (cap.reason) {
+      if (stopped.answer) {
+        // Review fix C2: the provider's answer stopped the step; nothing of it is published.
+        await cap.ending;
+        stop();
+        result = { ok: false, turns: result.turns, permissionDenials: result.permissionDenials };
+      } else if (cap.reason) {
         // 3.2: the meter ended the step. What the step wrote was taken before the harness was
         // killed; a drift publishes nothing (the answer came from another model or provider).
         await cap.ending;
@@ -579,7 +605,9 @@ export class Executor implements StepExecutor {
         }
       }
       await lease?.end();
-      if (run && meterMode === 'count') await this.addReported(run.id, parsed);
+      // Review fix S3/C4: count mode's reported dollars, triage and session reviews included,
+      // capped and counted in the month at once (the budget's `addReported`).
+      if (keyRouteStep && meterMode === 'count') await this.addReported(i.runId ?? null, step.id, parsed);
       const wallMs = Math.max(0, Math.round(this.mono() - t0));
       const end: StepEnd = {
         state:
@@ -593,6 +621,12 @@ export class Executor implements StepExecutor {
         wallMs,
       };
       await this.endStep(step.id, end);
+    }
+    if (stopped.answer && outcome === 'done') {
+      // Review fix C2: the caller requeues the run (a `budget` answer into the budget queue), or
+      // leaves a triage item for a later tick; never retried elsewhere.
+      ctx.log.warn('run.step_answer_stopped', { stepId: step.id, answer: stopped.answer });
+      throw new StepDeferred(`answer-${stopped.answer}`, [stopped.answer], stopped.answer === 'budget', step.id);
     }
     if (outcome === 'lost') {
       // A run-less step has nothing to requeue: its caller fails it.
@@ -664,6 +698,7 @@ export class Executor implements StepExecutor {
     route: ModelRouteName,
     modelId: string,
     meterMode: 'count' | 'usage',
+    stepId: string | null = null,
   ): Promise<void> {
     const ctx = this.ctx();
     let startClass: Run['startClass'];
@@ -672,17 +707,52 @@ export class Executor implements StepExecutor {
       const item = await ctx.store.getWorkItem(i.workItemId).catch(() => null);
       startClass = stepStartClass('triage', item, ctx.config.owner.id);
     } else startClass = stepStartClass('session-review', null, ctx.config.owner.id);
-    let may: ReturnType<ServiceContext['budget']['mayStart']>;
-    try {
-      may = ctx.budget.mayStart(
-        { route, kind: run ? 'step' : 'run', startClass: startClass ?? 'background', modelId, meterMode },
-        ctx.clock.now(),
-      );
-    } catch {
-      throw new SandboxStartRefused('sandbox-refused', ['budget-unavailable'], 'sandbox');
+    const ask = (): ReturnType<ServiceContext['budget']['mayStart']> => {
+      try {
+        return ctx.budget.mayStart(
+          { route, kind: run ? 'step' : 'run', startClass: startClass ?? 'background', modelId, meterMode },
+          ctx.clock.now(),
+        );
+      } catch {
+        throw new SandboxStartRefused('sandbox-refused', ['budget-unavailable'], 'sandbox');
+      }
+    };
+    let may = ask();
+    if (!may.ok && may.reason === 'month-unknown' && ctx.budget.refresh) {
+      // Review fix C3: the month is loading (just after 00:00 UTC on the 1st, or a failed sweep):
+      // wait on one load, then ask again. Still unknown: the step waits, it never fails `limit`.
+      await withinMs(ctx.budget.refresh(ctx.clock.now()), MONTH_LOAD_WAIT_MS).catch(() => undefined);
+      may = ask();
     }
-    if (!may.ok)
-      throw new SandboxStartRefused('sandbox-refused', [may.reason], may.reason === 'budget' ? 'limit' : 'preflight');
+    if (may.ok) return;
+    if (may.reason === 'unpriced') throw new SandboxStartRefused('sandbox-refused', ['unpriced'], 'preflight');
+    // 100% (inv-60) or unknown: the run waits (held for the month at 100%); triage waits too.
+    throw new StepDeferred(may.reason, [may.reason], may.reason === 'budget', stepId);
+  }
+
+  /** A run-less step's budget questions, before its step row: preflight, then `mayStart`. */
+  private async runlessBudgetGate(i: RunStepRequest, config: EffectiveConfig, modelId: string): Promise<void> {
+    const ctx = this.ctx();
+    const routeName = selectedRoute(config);
+    if (!routeName || routeName === 'seat' || ctx.routes[routeName]?.name !== routeName) return; // refused inside
+    this.preflightKeyRoute();
+    await this.mayStart(i, null, routeName, modelId, meterModeFor(ctx.config.deploy, config.models.provider));
+  }
+
+  /**
+   * Review fix S2 (inv-68): every key-route step, triage and session reviews included, starts only
+   * while `budget.preflight()` has no refusal (the caps and the provider's limit agree), before any
+   * lease is issued. A throw fails closed.
+   */
+  private preflightKeyRoute(stepId: string | null = null): void {
+    let refusals: { rule: string }[];
+    try {
+      refusals = this.ctx().budget.preflight();
+    } catch {
+      refusals = [{ rule: 'budget-unavailable' }];
+    }
+    if (refusals.length > 0)
+      throw new StepDeferred('preflight', ruleCodes(refusals.map((r) => r.rule)), false, stepId);
   }
 
   /**
@@ -736,14 +806,40 @@ export class Executor implements StepExecutor {
     });
   }
 
-  /** Count mode (3.2): the harness-reported dollars go to `runs.reported_usd`, evidence only. */
-  private async addReported(runId: string, parsed: HarnessResult | null): Promise<void> {
+  /**
+   * Review fix C2: the provider answered a spend-limit or billing error, a refused key or no
+   * upstream. The harness is killed (by the kill path); nothing of the step is taken. Once per step.
+   */
+  private endFromAnswer(
+    places: StepPlaces,
+    cap: { reason: ModelRefusal | null; ending: Promise<void> | null },
+    stopped: { answer: StopAnswer | null },
+    cls: StopAnswer,
+  ): void {
+    if (cap.reason || stopped.answer) return;
+    stopped.answer = cls;
+    const ctx = this.ctx();
+    cap.ending = killHarness(ctx, places).catch(() => {
+      ctx.log.error('run.answer_end_failed', { answer: cls });
+    });
+  }
+
+  /**
+   * Count mode (3.2; review fix S3/C4): the harness-reported dollars of the step, run or triage,
+   * go to the budget (capped, stored as evidence, counted in the month at once); never `spend_usd`.
+   */
+  private async addReported(runId: string | null, stepId: string, parsed: HarnessResult | null): Promise<void> {
     const micros = reportedMicros(parsed?.reportedCostUsd);
     if (micros === null) return;
+    const ctx = this.ctx();
+    if (!ctx.budget.addReported) {
+      ctx.log.warn('run.reported_usd_uncounted', { stepId });
+      return;
+    }
     try {
-      await this.ctx().store.addReportedUsd(runId, micros);
+      await ctx.budget.addReported({ runId, stepId }, parsed?.reportedCostUsd ?? 0);
     } catch {
-      this.ctx().log.warn('run.reported_usd_unrecorded', { runId });
+      ctx.log.warn('run.reported_usd_unrecorded', { stepId });
     }
   }
 
@@ -1009,4 +1105,17 @@ function egressRefused(refusals: readonly Refusal[]): SandboxStartRefused {
 function ruleCodes(rules: string[]): string[] {
   const clean = [...new Set(rules.map((r) => (RULE_RE.test(r) ? r : 'unknown-rule')))];
   return clean.slice(0, 20);
+}
+
+/** Review fix C3: how long a start waits on one month load before it defers. */
+const MONTH_LOAD_WAIT_MS = 10_000;
+
+/** `p`, or a rejection after `ms` (the timer never keeps the process up). */
+function withinMs<T>(p: Promise<T>, ms: number): Promise<T> {
+  let t: NodeJS.Timeout | undefined;
+  const timer = new Promise<never>((_, reject) => {
+    t = setTimeout(() => reject(new Error('timeout')), ms);
+    t.unref();
+  });
+  return Promise.race([p, timer]).finally(() => clearTimeout(t));
 }

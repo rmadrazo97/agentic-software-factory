@@ -837,10 +837,6 @@
       "detail": "Shared interfaces for the five v0.8 packages, built in a separate copy on top of the v0.8 merge prep."
     },
     {
-      "what": "v1.x merge prep",
-      "detail": "Merging the 11 early-built v1.x modules on top of v0.8 and consolidating their contract asks by wave."
-    },
-    {
       "what": "v0.8 Kit (V8-12, ahead)",
       "detail": "Release kit: release marks, rings, pinned actions, promote script."
     },
@@ -911,7 +907,7 @@
     },
     {
       "rung": "v1.x",
-      "items": "webhooks, accept screen, campaigns, curator, Presidio redactor, shadowing, new-product pack, Ask (128 tests), team chat (116), multi-app (168), security pack (184); OpenRouter route built in v0.7"
+      "items": "webhooks, accept screen, campaigns, curator, Presidio redactor, shadowing, new-product pack, Ask (128 tests), team chat (116), multi-app (168), security pack (184); OpenRouter route built in v0.7; all 11 merged together (1357 tests); 4 contract conflicts to settle at v1.x wave A"
     }
   ],
   "owner_items": [

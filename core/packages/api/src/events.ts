@@ -18,6 +18,7 @@ import {
   AUTO_MERGE_BLOCKERS,
   AUTO_MERGE_REPORT_POINTS,
   BUDGET_NOTICE_KINDS,
+  DEFERRED_WHYS,
   HANDOVER_CHECKS,
   ITEM_ROUTES,
   ITEM_STATES,
@@ -570,6 +571,12 @@ export const LOG_EVENTS = {
    * the budget queue (`runs.budget_queued_at`) with its derived class. Decision `refused`.
    */
   'run.budget_queued': z.object({ startClass: z.enum(START_CLASSES) }).strict(),
+  /**
+   * v0.7 review fixes S2, C2, C3: a run's step was deferred (the month not known, at 100%, the
+   * provider limit disagreeing, or the provider's answer): the run is requeued, never failed for
+   * it (held in the budget queue for `budget` and `answer-budget`). Decision `failed`.
+   */
+  'run.deferred': z.object({ why: z.enum(DEFERRED_WHYS) }).strict(),
 } as const satisfies Record<string, z.ZodType>;
 
 export type LogEventName = keyof typeof LOG_EVENTS;

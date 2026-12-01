@@ -1,7 +1,7 @@
 // V7-6: the lease writer (plan-v0.7 3.1 "Lease"; inv-62, inv-63, inv-67): the key file's checks,
 // the API-key form only, the issue recorded before the key leaves, renewal at 60 minutes on a fake
 // clock, the end recorded, and the value in no refusal, log line or record.
-import { chmod, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
+import { chmod, chown, mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { CREDENTIAL_LEASE_MS, type DeployConfig } from '@asf/api';
@@ -227,3 +227,73 @@ describe('the lease', () => {
     ).rejects.toMatchObject({ rule: LEASE_RULES.leaseUnrecorded });
   });
 });
+
+describe('v0.7 review fixes: the key file is read once from a checked descriptor, and the proxy drops it at the end', () => {
+  const isRoot = typeof process.getuid === 'function' && process.getuid() === 0;
+
+  it.skipIf(!isRoot)('S5: a key file another user owns, or one in a folder others can write, is refused', async () => {
+    const theirs = join(dir, 'theirs');
+    await writeFile(theirs, KEY, { mode: 0o600 });
+    await chown(theirs, 1, 1);
+    const open = join(dir, 'open-folder');
+    await mkdir(open, { mode: 0o777 });
+    await chmod(open, 0o777);
+    const inOpen = join(open, 'key');
+    await writeFile(inOpen, KEY, { mode: 0o600 });
+    for (const f of [theirs, inOpen]) {
+      const err = await readModelKey(f).catch((e) => e);
+      expect(err).toMatchObject({ rule: LEASE_RULES.keyFileOwner });
+      expect(String(err.message)).not.toContain(KEY);
+    }
+  });
+
+  it('S6: the proxy is told to drop the key at end, once; and when the lease lapses with no renewal left', async () => {
+    const store = new LeaseStore();
+    const clock = new FakeClock();
+    const { c } = ctx(store);
+    let revokes = 0;
+    const lease = await issueLease(
+      c,
+      {
+        route,
+        rule,
+        runId: 'run-1',
+        stepId: 'step-r1',
+        mayRenew: () => true,
+        onLost: () => undefined,
+        onRevoke: async () => {
+          revokes += 1;
+        },
+      },
+      { readKey: async () => KEY, sleep: (ms) => clock.sleep(ms) },
+    );
+    expect(revokes).toBe(0);
+    await lease.end();
+    await lease.end();
+    expect(revokes).toBe(1);
+
+    let lapsed = 0;
+    const lapsing = await issueLease(
+      c,
+      {
+        route,
+        rule,
+        runId: 'run-1',
+        stepId: 'step-r2',
+        mayRenew: () => false,
+        onLost: () => undefined,
+        onRevoke: async () => {
+          lapsed += 1;
+        },
+      },
+      { readKey: async () => KEY, sleep: (ms) => clock.sleep(ms) },
+    );
+    clock.advance(CREDENTIAL_LEASE_MS);
+    await flush();
+    expect(lapsed).toBe(1);
+    expect(store.issued.filter((l) => l.stepId === 'step-r2')).toHaveLength(1);
+    await lapsing.end();
+    expect(lapsed).toBe(1);
+  });
+});
+

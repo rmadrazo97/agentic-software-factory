@@ -7,8 +7,7 @@
 // (`credential.ended`) or at `CREDENTIAL_LEASE_MS`, when it is renewed, up to the run's time left;
 // a renewal that fails ends the step (fail closed). The value is never logged, never in an error,
 // a refusal or a row: refusals are fixed rule codes.
-import { lstat, readFile } from 'node:fs/promises';
-import { CREDENTIAL_LEASE_MS, type DeployConfig } from '@asf/api';
+import { CREDENTIAL_LEASE_MS, type DeployConfig, PrivateFileError, readPrivateFileChecked } from '@asf/api';
 import type { KeyRoute, ModelRule } from '@asf/seams';
 import type { ServiceContext } from '../context.js';
 
@@ -22,6 +21,8 @@ export const LEASE_RULES = {
   keyUnreadable: 'key-unreadable',
   /** The key file is readable by its group or others (it must be 0600 or stricter). */
   keyFileMode: 'key-file-mode',
+  /** Review fix S5: the key file or its folder is not this service user's, or the folder is writable by others. */
+  keyFileOwner: 'key-file-owner',
   /** The route refused the value's form (`checkKey`; inv-63). */
   keyForm: 'key-form',
   /** The issue could not be recorded: no record, no key (identity 9). */
@@ -44,25 +45,24 @@ export type ModelKeyReader = (file: string) => Promise<string>;
 const KEY_FILE_MAX_BYTES = 8192;
 
 /**
- * The key file's value: a regular file (not a symlink), mode 0600 or stricter, 1 to 8192 bytes,
- * with at most one trailing newline removed. Throws `LeaseRefused` with a fixed code only.
+ * The key file's value (review fix S5: one open, every check on that descriptor, no
+ * time-of-check race): opened with no-follow (a symlink is refused), then `fstat`: a regular file,
+ * mode 0600 or stricter, owned by this service's user, 1 to 8192 bytes, read from the same
+ * descriptor; its folder this user's and writable by no one else (`readPrivateFileChecked`). At
+ * most one trailing newline is removed. Throws `LeaseRefused` with a fixed code only.
  */
 export async function readModelKey(file: string): Promise<string> {
-  let st: Awaited<ReturnType<typeof lstat>>;
+  let buf: Buffer;
   try {
-    st = await lstat(file);
-  } catch {
+    buf = await readPrivateFileChecked(file, { maxBytes: KEY_FILE_MAX_BYTES });
+  } catch (err) {
+    const p = err instanceof PrivateFileError ? err.problem : 'unreadable';
+    if (p === 'mode') throw new LeaseRefused(LEASE_RULES.keyFileMode);
+    if (p === 'owner' || p === 'folder') throw new LeaseRefused(LEASE_RULES.keyFileOwner);
     throw new LeaseRefused(LEASE_RULES.keyUnreadable);
   }
-  if (!st.isFile() || st.size < 1 || st.size > KEY_FILE_MAX_BYTES) throw new LeaseRefused(LEASE_RULES.keyUnreadable);
-  if ((st.mode & 0o077) !== 0) throw new LeaseRefused(LEASE_RULES.keyFileMode);
-  let text: string;
-  try {
-    text = await readFile(file, 'utf8');
-  } catch {
-    throw new LeaseRefused(LEASE_RULES.keyUnreadable);
-  }
-  const value = text.replace(/\r?\n$/, '');
+  const value = buf.toString('utf8').replace(/\r?\n$/, '');
+  buf.fill(0);
   if (value.length === 0) throw new LeaseRefused(LEASE_RULES.keyUnreadable);
   return value;
 }
@@ -135,6 +135,12 @@ export interface LeaseRequest {
    * a failed renewal (`proxy-renew`): the step ends. Absent: the proxy keeps its first value.
    */
   onRenew?: (secrets: Readonly<Record<string, string>>) => Promise<void>;
+  /**
+   * Review fix S6 (identity 9): the lease is over, at `end` or when it lapses (`mayRenew()` false at
+   * its hour, or a renewal failed): the proxy must drop the key (`Proxy.revoke`). Called once;
+   * a throw is logged. Absent: the proxy keeps the key until it stops.
+   */
+  onRevoke?: () => Promise<void>;
 }
 
 /** A live lease: `secrets` goes to `Proxy.start` once; `end` stops renewals and ends the record. */
@@ -173,10 +179,26 @@ export async function issueLease(ctx: LeaseCtx, r: LeaseRequest, o: LeaseOptions
   const aborted = new Promise<void>((resolve) =>
     stop.signal.addEventListener('abort', () => resolve(), { once: true }),
   );
+  let revoked: Promise<void> | null = null;
+  const revoke = (): Promise<void> => {
+    revoked ??= (async () => {
+      try {
+        await r.onRevoke?.();
+      } catch {
+        ctx.log.error('run.lease_revoke_failed', { stepId: r.stepId });
+      }
+    })();
+    return revoked;
+  };
   const renewals = (async () => {
     for (;;) {
       await Promise.race([sleep(leaseMs, stop.signal), aborted]);
-      if (stop.signal.aborted || !r.mayRenew()) return;
+      if (stop.signal.aborted) return;
+      if (!r.mayRenew()) {
+        // The lease lapsed at its hour with no renewal left: the proxy holds the key no longer.
+        await revoke();
+        return;
+      }
       try {
         const renewed = await checkedModelKey(ctx.config.deploy, r.route, name, readKey);
         if (stop.signal.aborted) return;
@@ -193,6 +215,7 @@ export async function issueLease(ctx: LeaseCtx, r: LeaseRequest, o: LeaseOptions
         if (stop.signal.aborted) return;
         const rule = err instanceof LeaseRefused ? err.rule : LEASE_RULES.leaseUnrecorded;
         ctx.log.error('run.lease_renewal_failed', { stepId: r.stepId, rule });
+        await revoke();
         r.onLost(rule);
         return;
       }
@@ -206,6 +229,7 @@ export async function issueLease(ctx: LeaseCtx, r: LeaseRequest, o: LeaseOptions
       ended ??= (async () => {
         stop.abort();
         await renewals.catch(() => undefined);
+        await revoke();
         try {
           await ctx.store.endLeases(r.stepId);
         } catch {

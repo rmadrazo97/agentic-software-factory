@@ -21,6 +21,7 @@ import {
 import { type Pr, type Review, readTar, type TarEntry } from '@asf/seams';
 import type { ServiceContext } from '../context.js';
 import { checkWriteScope } from '../run/scope.js';
+import { deferRun } from '../run/proxy-lost.js';
 import { inline } from './render.js';
 import { type Check, fixAllowed } from './rules.js';
 import {
@@ -124,6 +125,11 @@ export async function startFix(ctx: ServiceContext, f: FixRequest): Promise<void
   });
   // Paused after the run turned `running`, before the step began: nothing ran (as the worker does).
   if (outcome.kind === 'paused') return failRun(ctx, run.id, 'interrupted');
+  // Review fixes S2, C2, C3: the run waits (requeued, held for the month), never failed for it.
+  if (outcome.kind === 'deferred') {
+    await deferRun(ctx, run, outcome.deferred);
+    return;
+  }
   if (outcome.kind === 'refused') return failRun(ctx, run.id, outcome.reason);
   const { result } = outcome;
   // A kill cancelled the run and ended the step: nothing is published (as the worker does).
