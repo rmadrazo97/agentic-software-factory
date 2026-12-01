@@ -1,0 +1,57 @@
+#!/usr/bin/env bash
+# Factory session hook (plan v0.8 3.1, operator model): reports each host session open and close
+# to the service's Unix socket as one fixed-field line, which the service writes as
+# `operator.access`. Reference copy for deploy/ (V8-11), which installs it as
+# /usr/local/lib/asf/asf-session-hook and adds to /etc/pam.d/sshd and /etc/pam.d/login:
+#
+#   session optional pam_exec.so quiet /usr/local/lib/asf/asf-session-hook
+#
+# `optional`: the hook never blocks a login, so the client's break-glass owner login works with the
+# service down. Root can silence it; the cloud audit log is the record that counts.
+#
+# Arguments come only from the PAM line (a user cannot add any):
+#   --socket PATH   the service's socket (default /run/asf/access.sock)
+#   --print         print the line instead of sending it (tests)
+# Reads PAM_TYPE, PAM_USER and PAM_SERVICE, set by pam_exec. The session ID is $PPID: the sshd or
+# login process that opens and closes the session, so open and close carry the same one.
+set -u
+
+socket=/run/asf/access.sock
+print=0
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    --socket)
+      socket="${2:-}"
+      shift 2 || exit 0
+      ;;
+    --print)
+      print=1
+      shift
+      ;;
+    *) shift ;;
+  esac
+done
+
+case "${PAM_TYPE:-}" in
+  open_session) kind=open ;;
+  close_session) kind=close ;;
+  *) exit 0 ;;
+esac
+
+# Fields keep their fixed shape here; a value that does not fit becomes `?`, which the service
+# records as an unreadable report rather than dropping it.
+user="${PAM_USER:-}"
+service="${PAM_SERVICE:-}"
+[[ "$user" =~ ^[a-z_][a-z0-9_-]{0,31}$ ]] || user='?'
+[[ "$service" =~ ^[a-z][a-z0-9-]{0,31}$ ]] || service='?'
+at="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+line="asf-access v1 ${kind} ${at} ${user} ${service} ${PPID}"
+
+if [ "$print" -eq 1 ]; then
+  printf '%s\n' "$line"
+  exit 0
+fi
+
+# One line per connection; give up after two seconds so a stuck service never holds a login.
+printf '%s\n' "$line" | timeout 2 socat -u - "UNIX-CONNECT:${socket}" >/dev/null 2>&1 || true
+exit 0
