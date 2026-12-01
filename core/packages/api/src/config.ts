@@ -7,7 +7,7 @@ import type { Repo } from './ids.js';
 import { AppNameSchema, RepoSchema, ShaSchema } from './ids.js';
 import type { FactoryLock, LockedPack, PackTreeEntry } from './pack.js';
 import type { EgressLevel, HistoryLevel, IsolationLevel, PolicySpec } from './policy.js';
-import type { ModelPlan, ModelProvider, Tier } from './states.js';
+import type { AutoMergeMode, ModelPlan, ModelProvider, Tier } from './states.js';
 import {
   BUDGET_NOTICE_KINDS,
   CONTAINMENT,
@@ -345,14 +345,16 @@ export const PricesSchema = z
   .refine((t) => Object.keys(t).length <= 50, { message: 'at most 50 price rows' });
 
 /**
- * v0.5 §5: `mergeTiers.autoMerge`, read for the report only (`AUTO_MERGE_MODE`, inv-43): nothing
- * merges by it. `apps: null` means the field was omitted, which the spec reads as every app.
+ * v0.5 §5: `mergeTiers.autoMerge`, read for the would-auto-merge report. `apps: null` means the
+ * field was omitted, which the spec reads as every app. Decision 68: `mode`, the switch; absent
+ * (an older config) or anything but `low-risk` is `report-only`, and nothing merges by it.
  */
 export interface EffectiveAutoMerge {
   apps: string[] | null;
   paths: string[];
   maxLines: number;
   require: string[];
+  mode?: AutoMergeMode;
 }
 
 /**

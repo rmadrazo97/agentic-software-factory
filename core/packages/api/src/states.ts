@@ -121,8 +121,9 @@ export const RUN_TEXT_KINDS = [
 export type RunTextKind = (typeof RUN_TEXT_KINDS)[number];
 
 /**
- * Merge tiers. v0.5 adds none: auto-merge is a report only (`AUTO_MERGE_MODE`, inv-43), so no
- * `auto-merge` tier exists in this list or in the `runs.tier` check.
+ * Merge tiers. v0.5 adds none: auto-merge is a report (`AUTO_MERGE_MODE`, inv-43), so no
+ * `auto-merge` tier exists in this list or in the `runs.tier` check. Decision 68's switch adds none
+ * either: a `low-risk` merge is of an `approve-merge` run whose report says "would".
  */
 export const TIERS = ['approve-merge', 'full-review'] as const;
 export type Tier = (typeof TIERS)[number];
@@ -467,11 +468,53 @@ export const CODE_HEALTH_STATUS = 'code-health' as const;
 export const DIFF_COVERAGE_STATUS = 'diff-coverage' as const;
 
 /**
- * Report only (3.6, inv-43): a constant with no config, flag or setter behind it. Nothing in the
- * factory reads it to decide a merge; the merge path stays v0.1's (the owner's approval on the head).
+ * The auto-merge switch (decision 68; v0.5 3.6 made it a report only). `mergeTiers.autoMerge.mode`
+ * in the factory's own Policy, which only a person's merged pull request changes (the control
+ * repo's protected branch; the service never merges a change to `.factory/**`):
+ * - `report-only` (the default, and every value that cannot be read): "would auto-merge" is
+ *   reported and nothing merges without the owner's approval on the head (inv-43 as v0.5 built it).
+ * - `low-risk`: the service also merges a run whose change is in the lowest-risk tier (its report
+ *   says "would" at the tier and again, from facts read again, right before the merge), and only
+ *   when every check and blocker passes. Every other tier stays report-only.
+ * Packs cannot turn it on: under the floor rule a pack policy's `mode` only narrows the base's.
  */
-export const AUTO_MERGE_MODE = 'report-only' as const;
-export type AutoMergeMode = typeof AUTO_MERGE_MODE;
+export const AUTO_MERGE_MODES = ['report-only', 'low-risk'] as const;
+export type AutoMergeMode = (typeof AUTO_MERGE_MODES)[number];
+/** The default: the switch is off (decision 68). */
+export const AUTO_MERGE_MODE = 'report-only' as const satisfies AutoMergeMode;
+
+/**
+ * Why the service did not merge a `low-risk` candidate (decision 68), in this order, each once,
+ * on `merge.auto`. Read again right before the merge; any fact that cannot be read refuses.
+ * - `report-blocked`: the auto-merge report, judged again on fresh facts, has a blocker (listed
+ *   beside it: `no-owner`, `non-member`, `below-ship`, ...).
+ * - `not-lowest-tier`: the run's recorded tier, or its report at the tier, was not "would".
+ * - `checks-not-green`: the repo's CI on the head SHA is not all finished and green.
+ * - `code-health-not-green`: the `code-health` check is missing or not `success` (built in).
+ * - `protected-path`: the change touches the factory's own files (`.factory/**`, `.github/**`,
+ *   `CODEOWNERS`): only a person merges those, so the switch cannot turn itself on.
+ * - `reviews-required`: the branch's rules want more approvals on the head (or a code owner's)
+ *   than it holds, or a change was requested.
+ * - `branch-rules`: the rules cannot be read, or the App could bypass them.
+ * - `head-moved`: the head changed after the checks were read.
+ * - `killed`: the factory is paused or killed, or the app is killed (or that cannot be read).
+ * - `not-mergeable`: the forge says it cannot merge (or refused the merge).
+ * - `data-unavailable`: a fact the decision needs could not be read.
+ */
+export const AUTO_MERGE_REFUSALS = [
+  'report-blocked',
+  'not-lowest-tier',
+  'checks-not-green',
+  'code-health-not-green',
+  'protected-path',
+  'reviews-required',
+  'branch-rules',
+  'head-moved',
+  'killed',
+  'not-mergeable',
+  'data-unavailable',
+] as const;
+export type AutoMergeRefusal = (typeof AUTO_MERGE_REFUSALS)[number];
 
 /**
  * Why a change would not auto-merge (3.6). `autoMergeReport` lists every one that applies, in this

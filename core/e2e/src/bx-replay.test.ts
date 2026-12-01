@@ -5,14 +5,17 @@
 // test files in a fresh sandbox with `egress: none`. A live request starts first. The forge and
 // the tracker record zero writes from the replay; the result is one table.
 //
-// The baseline test command is an open owner call (notes/V8-F.md): the service names none by
-// default (the set refused `no-test-command`, with that reason); the scenario passes one.
-// The scenario names its route: a replay needs a dollar cap, which only a key route has.
+// Decision 61: no test command is stored or configured; the grader runs the locked pack's `detect`
+// and `baseline` on the graded tree, as onboarding step 2 did (here `detect` finds the app's own
+// `make test`, which needs the held-out test file). The scenario names its route: a replay needs a
+// dollar cap, which only a key route has.
 import { afterAll, afterEach, describe, expect, it } from 'vitest';
 import { dropTemplates, hasDatabase } from './support/db.js';
 import { World } from './support/world.js';
 
 const TEST_FILE = 'test/export.test.ts';
+/** The app's own test entry point (`detect` reads it; the grader never gets a command from us). */
+const MAKEFILE = `.PHONY: test\ntest:\n\ttest -f ${TEST_FILE}\n`;
 
 describe.skipIf(!hasDatabase)('(bx) replay', () => {
   let w: World;
@@ -20,22 +23,19 @@ describe.skipIf(!hasDatabase)('(bx) replay', () => {
   afterAll(dropTemplates);
 
   it('replay --runner next: worst case first, a live request first, zero forge and tracker writes, one table', async () => {
-    w = await World.create('bx', { route: 'anthropic-api', tracker: true, nextRunner: true });
-    // Without a test command (the default, an owner call) a set is refused before anything runs.
+    w = await World.create('bx', {
+      route: 'anthropic-api',
+      tracker: true,
+      nextRunner: true,
+      files: { Makefile: MAKEFILE },
+    });
     w.script(`edit:${TEST_FILE}`);
     const merged = await w.accepted('Add a --json flag to the export command');
     await w.tick();
     await w.mergeOnApproval(merged.key);
     expect((await w.item(merged.key)).item.state).toBe('merged');
-    // Correctness review 4: refused with the reason (no app's baseline test command is known).
-    await expect(w.client.replay({ runner: 'next' })).rejects.toMatchObject({
-      code: 'refused',
-      rule: 'no-test-command',
-    });
 
-    // With the test command named, the set is fixed: one item, three runs per runner.
-    await w.svc.stop();
-    await w.start({ freshPorts: true, options: { replay: { testCommand: () => `test -f ${TEST_FILE}` } } });
+    // The set is fixed with no command to configure: one item, three runs per runner.
     // A live request is accepted and queued before the set is fixed.
     w.script('edit');
     const live = await w.accepted('Add a --csv flag to the export command');
@@ -66,6 +66,9 @@ describe.skipIf(!hasDatabase)('(bx) replay', () => {
     expect(view.phase).toBe('scored');
     expect(view.graded).toBe(6);
     expect(view.table).not.toBeNull();
+    // Decision 61: graded by the pack's detect and baseline: the held-out test is there, so each passes.
+    const outcomes = (await w.store.replayResults(planned.setId)).map((r) => r.outcome);
+    expect(outcomes).toEqual(Array(6).fill('passed'));
     // inv-80: the replay wrote nothing to the forge or the tracker, and raised nothing.
     expect((await w.branches()).length).toBe(branchesAfterLive);
     expect(branchesAfterLive).toBe(branchesBefore + 1);

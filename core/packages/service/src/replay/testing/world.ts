@@ -6,8 +6,10 @@ import type { Readable } from 'node:stream';
 import { type Brief, briefSha256, matchAny, type PersonLevel } from '@asf/api';
 import { tarFromFiles } from '@asf/seams';
 import { FakeProxy, FakeSandbox } from '@asf/seams/fakes';
+import { corePack } from '@asf/pack-core';
 import { world as budgetWorld, keyConfig, MODEL, RecordingLog, T0, type World } from '../../budget/testing/world.js';
 import type { Caller, RunStepResult } from '../../context.js';
+import { replayScriptsOf } from '../grader.js';
 import { createReplay, type ReplayDeps, type ReplayModule } from '../replay.js';
 import type { ReplayAppFacts, ReplayExecutor, ReplayRunnerFacts, ReplayStepRequest } from '../types.js';
 import { MemoryReplayStore } from './memory-store.js';
@@ -22,10 +24,17 @@ export const SECRET = 'API_KEY=canary-replay-env\n';
 
 export const mergeCommitOf = (n: number) => n.toString(16).padStart(40, 'c');
 
-/** The files at a commit: the app commit is buggy; every merge commit holds the fix and the test. */
-export function filesAt(commit: string): Record<string, string> {
-  if (commit === APP_COMMIT) return { 'src/add.sh': BUGGY, 'README.md': 'shop\n', '.env': SECRET };
-  return { 'src/add.sh': FIXED, 'test/check.sh': HELD_OUT, 'README.md': 'shop\n', '.env': SECRET };
+/** Decision 61: the app's own test entry point, which the pack's `detect` finds (`make test`). */
+export const MAKEFILE = '.PHONY: test\ntest:\n\tsh test/check.sh\n';
+
+/**
+ * The files at a commit: the app commit is buggy; every merge commit holds the fix and the test.
+ * `makefile: false`: a tree in which `detect` finds no test command.
+ */
+export function filesAt(commit: string, makefile = true): Record<string, string> {
+  const make: Record<string, string> = makefile ? { Makefile: MAKEFILE } : {};
+  if (commit === APP_COMMIT) return { 'src/add.sh': BUGGY, 'README.md': 'shop\n', '.env': SECRET, ...make };
+  return { 'src/add.sh': FIXED, 'test/check.sh': HELD_OUT, 'README.md': 'shop\n', '.env': SECRET, ...make };
 }
 
 /**
@@ -45,6 +54,8 @@ export class FakeReplayExecutor implements ReplayExecutor {
   /** Spend each run reports to the ledger, micro-dollars. */
   spendMicros = 500_000n;
   onStep: ((r: ReplayStepRequest) => void) | null = null;
+  /** False: the app's tree has no `Makefile`, so `detect` finds no test command. */
+  makefile = true;
 
   constructor(private readonly store: MemoryReplayStore) {}
 
@@ -57,7 +68,7 @@ export class FakeReplayExecutor implements ReplayExecutor {
     const base = { stepId: randomUUID(), wallMs: 5, timedOut: false, killed: false };
     const ok = { ok: true, turns: 3, permissionDenials: 0, structured: REPORT };
     const files = Object.fromEntries(
-      Object.entries(filesAt(r.checkout?.commit ?? '')).filter(([p]) => !matchAny(r.replay.deny, p)),
+      Object.entries(filesAt(r.checkout?.commit ?? '', this.makefile)).filter(([p]) => !matchAny(r.replay.deny, p)),
     );
     if (b === 'killed') return { ...base, killed: true, result: { ...ok, ok: false } };
     if (b === 'timeout')
@@ -125,7 +136,7 @@ export interface ReplayWorld {
   addItems(count: number): Brief[];
 }
 
-export async function replayWorld(o: { testCommand?: string | null } = {}): Promise<ReplayWorld> {
+export async function replayWorld(): Promise<ReplayWorld> {
   const store = new MemoryReplayStore();
   const steps = new FakeReplayExecutor(store);
   const sandbox = new FakeSandbox();
@@ -137,7 +148,7 @@ export async function replayWorld(o: { testCommand?: string | null } = {}): Prom
   const paused = { value: false };
   const killed = new Set<string>();
   const apps: Record<string, ReplayAppFacts> = {
-    shop: { repo: REPO, testCommand: o.testCommand === undefined ? 'sh test/check.sh' : o.testCommand },
+    shop: { repo: REPO },
   };
   const runners = { default: runnerFacts('default'), next: runnerFacts('next', 4) };
   const setSize = { value: 10 };
@@ -149,7 +160,9 @@ export async function replayWorld(o: { testCommand?: string | null } = {}): Prom
     proxy,
     checkout: async (i) => {
       checkouts.push({ commit: i.commit, deny: i.deny });
-      const files = Object.fromEntries(Object.entries(filesAt(i.commit)).filter(([p]) => !matchAny(i.deny, p)));
+      const files = Object.fromEntries(
+        Object.entries(filesAt(i.commit, steps.makefile)).filter(([p]) => !matchAny(i.deny, p)),
+      );
       return tarFromFiles(files) as Readable;
     },
     budget: budget.budget,
@@ -166,6 +179,8 @@ export async function replayWorld(o: { testCommand?: string | null } = {}): Prom
     deny: () => ['.env*'],
     setSize: () => setSize.value,
     stdin: async () => 'Build what the brief asks.',
+    // Decision 61: the core pack's own `detect` and `baseline`.
+    scripts: async () => replayScriptsOf(corePack),
     clock: { now: () => budget.clock.now() },
     log,
   };

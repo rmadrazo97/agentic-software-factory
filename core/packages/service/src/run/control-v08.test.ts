@@ -36,8 +36,14 @@ async function queuedRunOf(
   world: World,
   app: string,
   brief: DraftBrief = BRIEF,
+  requester?: string,
 ): Promise<{ item: WorkItem; run: Run }> {
-  const item = await doorItem(world.store, { app: app, requesterId: OWNER.id, actor: OWNER_ACTOR });
+  const item = await doorItem(world.store, {
+    app: app,
+    requesterId: OWNER.id,
+    actor: OWNER_ACTOR,
+    ...(requester ? { requester } : {}),
+  });
   const draft = await world.store.insertDraftBrief({
     workItemId: item.id,
     body: brief,
@@ -285,16 +291,15 @@ describe.skipIf(!hasDatabase)('the level re-read (3.5, identity 8)', () => {
     w = await makeWorld('levelwriter');
     const WRITER = 4401;
     w.forge.setPermission(w.repo, WRITER, 'write');
-    const { item, run } = await queuedRun(w);
+    // A writer's request: the door records the writer as the requester (the configured owner's forge ID).
     const writer = (await w.store.personId(WRITER)).id;
-    await w.db.admin('UPDATE work_items SET requester = $1 WHERE id = $2', [writer, item.id]);
+    const { run } = await queuedRunOf(w, 'my-app', BRIEF, writer);
     w.forge.failReads(new Set(['permission']));
     await w.run.worker.tick();
     expect(await w.store.getRun(run.id)).toMatchObject({ state: 'waiting', waitKind: 'level' });
     w.forge.failReads(new Set());
     await w.run.module.tick?.(w.ctx);
-    expect((await w.store.getRun(run.id))?.state).toBe('queued');
-    await w.run.worker.tick();
+    await w.run.worker.whenIdle();
     expect(await w.store.getRun(run.id)).toMatchObject({ state: 'waiting', waitKind: 'ci' });
   }, 30_000);
 });

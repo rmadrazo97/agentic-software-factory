@@ -35,7 +35,9 @@ import {
 import { SreWakeupSchema } from './sre.js';
 import {
   AUTO_MERGE_BLOCKERS,
+  AUTO_MERGE_REFUSALS,
   AUTO_MERGE_REPORT_POINTS,
+  type AutoMergeMode,
   BUDGET_NOTICE_KINDS,
   DEFERRED_WHYS,
   HANDOVER_CHECKS,
@@ -592,6 +594,42 @@ export const LOG_EVENTS = {
             i === 0 || AUTO_MERGE_BLOCKERS.indexOf(d.blockers[i - 1] as typeof b) < AUTO_MERGE_BLOCKERS.indexOf(b),
         ),
       { message: 'each blocker once, in AUTO_MERGE_BLOCKERS order' },
+    ),
+  /**
+   * Decision 68: the service's own merge of a `low-risk` candidate (an `approve-merge` run whose
+   * report said "would" at the tier), decided on facts read again right before the merge. `merged`
+   * holds exactly when `refusals` is empty; then `mergeSha` is the forge's merge commit and the
+   * run's `merge.decision` row (actor `service`, no person) is written too. A refusal names every
+   * reason, each once in `AUTO_MERGE_REFUSALS` order, and the report's blockers (`report-blocked`
+   * exactly when there is one). Logged once per head and set of reasons. Codes only. Decision `ok`
+   * when merged, else `refused`.
+   */
+  'merge.auto': z
+    .object({
+      mode: z.literal('low-risk' satisfies AutoMergeMode),
+      merged: z.boolean(),
+      headSha: ShaSchema,
+      refusals: z.array(z.enum(AUTO_MERGE_REFUSALS)).max(AUTO_MERGE_REFUSALS.length),
+      blockers: z.array(z.enum(AUTO_MERGE_BLOCKERS)).max(AUTO_MERGE_BLOCKERS.length),
+      mergeSha: ShaSchema.nullable(),
+    })
+    .strict()
+    .refine((d) => d.merged === (d.refusals.length === 0), { message: 'merged exactly when no refusal' })
+    .refine((d) => d.merged === (d.mergeSha !== null), { message: 'a merge commit exactly when merged' })
+    .refine((d) => d.refusals.includes('report-blocked') === d.blockers.length > 0, {
+      message: 'report-blocked exactly when the report has a blocker',
+    })
+    .refine(
+      (d) =>
+        d.refusals.every(
+          (r, i) =>
+            i === 0 || AUTO_MERGE_REFUSALS.indexOf(d.refusals[i - 1] as typeof r) < AUTO_MERGE_REFUSALS.indexOf(r),
+        ) &&
+        d.blockers.every(
+          (b, i) =>
+            i === 0 || AUTO_MERGE_BLOCKERS.indexOf(d.blockers[i - 1] as typeof b) < AUTO_MERGE_BLOCKERS.indexOf(b),
+        ),
+      { message: 'each reason once, in order' },
     ),
 
   // ---- v0.6 (plan-v0.6 §5): sandbox and egress. Codes, counts and masked hosts only. ----

@@ -160,13 +160,15 @@ export function buildEffectiveConfig(
           require: combined.approveMerge.require,
         }
       : null,
-    // v0.5: read for the would-auto-merge report only; nothing merges by it (inv-43).
+    // v0.5: read for the would-auto-merge report. Decision 68: `mode`, the switch; unset is
+    // `report-only` (nothing merges by it, inv-43).
     autoMerge: combined.autoMerge
       ? {
           apps: combined.autoMerge.apps,
           paths: need(combined.autoMerge.paths, 'autoMerge.paths'),
           maxLines: need(combined.autoMerge.maxLines, 'autoMerge.maxLines'),
           require: combined.autoMerge.require,
+          ...(combined.autoMerge.mode ? { mode: combined.autoMerge.mode } : {}),
         }
       : null,
     ceilings: {

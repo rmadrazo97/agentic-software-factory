@@ -133,20 +133,16 @@ describe('replayModule', () => {
     expect(await store.openReplaySets()).toEqual([]);
   });
 
-  it('with no baseline test command (the owner call) every item is left out and no set is fixed', async () => {
-    const { ctx, store } = ctxWith({ people: shipPeople() });
-    expect(replayExtrasFromContext(ctx).apps()).toEqual({ shop: { repo: REPO, testCommand: null } });
+  it('decision 61: no test command to configure; every merged item of a configured app is a candidate', async () => {
+    const { ctx } = ctxWith({ people: shipPeople() });
+    expect(replayExtrasFromContext(ctx).apps()).toEqual({ shop: { repo: REPO } });
     const read = await readCandidates(replayStoreOf(ctx.store), replayExtrasFromContext(ctx).apps(), T0);
-    expect(read.candidates).toEqual([]);
-    expect(read.excluded.map((x) => x.reason)).toEqual(['no-test-command', 'no-test-command', 'no-test-command']);
-    const e = await refusal(registered(replayModuleWith(), ctx)({ runner: 'next' }, SHIP));
-    expect(e.code).toBe('refused');
-    expect(await store.openReplaySets()).toEqual([]);
+    expect(read.excluded.map((x) => x.reason)).not.toContain('no-test-command');
   });
 
-  it('with a test command the planner is reached; `next` is refused until the config names it', async () => {
+  it('the planner is reached; `next` is refused until the config names it', async () => {
     const { ctx, store } = ctxWith({ people: shipPeople() });
-    const m = replayModuleWith({ testCommand: (app) => (app === 'shop' ? 'sh test/check.sh' : null) });
+    const m = replayModuleWith();
     const e = await refusal(registered(m, ctx)({ runner: 'next' }, SHIP));
     expect(e.code).toBe('refused');
     expect(e.rule).toContain('unknown-runner');

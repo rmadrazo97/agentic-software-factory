@@ -44,6 +44,10 @@
 // is read by loadPack (`agents/sre.md`), not by these rows. `mergeTiers.autoMerge` stays
 // `report-only`.
 //
+// Decision 68: `mergeTiers.autoMerge.mode` (new leaf), enforced: the auto-merge switch, off
+// (`report-only`) by default. A pack repo's policy cannot set `low-risk` (refused by `checkSubset`; the
+// combine table's floor drops it anyway); the block's other leaves stay `report-only` (they bound the tier).
+//
 // The unclassified-leaf test (subset-table.test.ts) walks every schema and fails on a leaf with
 // no row, a row with no schema node, or a duplicate. Widening a later rung = changing rows here.
 import { AUTO_MERGE_MODE, HISTORY_MODES, ONBOARD_TRIGGERS, RAISE_TOOL, REFUSED_APP_TRIGGERS } from '@asf/api';
@@ -124,7 +128,9 @@ const LOCK = 'factory.lock pins packs.core: resolve checks it against factory.ya
 const LEVELS =
   "the people module: a person's level from these host teams ('*': the linked organisation's members; writers: the control repository's writers), read again at each step start; a person in none is a non-member; absent, the owner is Ship, writers Build and readers Propose (decision 60); a pack policy can only narrow a list";
 const AREA_LEVELS = 'v0.8 reads levels per factory: an area cannot replace the teams of a level';
-const AUTO_MERGE = `read for the would-auto-merge report only (${AUTO_MERGE_MODE}): nothing merges without the owner's approval`;
+const AUTO_MERGE = `read for the would-auto-merge report; with mode ${AUTO_MERGE_MODE} (the default) nothing merges without the owner's approval`;
+const AUTO_MERGE_SWITCH =
+  "the auto-merge switch (decision 68): report-only (the default), or low-risk, where the service merges a run whose change is in this tier once every check and blocker passes again right before the merge; every other tier stays report-only; a pack policy cannot turn it on";
 const RAISE_CAP = 'the raise admission caps, counted under the raise lock (built-in default 2 a day, 3 open)';
 const NO_READERS = 'v0.8 runs read no other app: cross-app changes wait for a pilot with two coupled apps';
 const CREDENTIALS =
@@ -538,6 +544,11 @@ export const SUBSET_TABLE: readonly SubsetRow[] = [
   { path: 'policy:spec.mergeTiers.autoMerge.paths', class: 'report-only', reason: AUTO_MERGE },
   { path: 'policy:spec.mergeTiers.autoMerge.maxLines', class: 'report-only', reason: AUTO_MERGE },
   { path: 'policy:spec.mergeTiers.autoMerge.require', class: 'report-only', reason: AUTO_MERGE },
+  {
+    path: 'policy:spec.mergeTiers.autoMerge.mode',
+    class: 'enforced',
+    reason: AUTO_MERGE_SWITCH,
+  },
   { path: 'policy:spec.mergeTiers.approveMerge.maxLines', class: 'enforced', reason: 'tier function: size bound' },
   { path: 'policy:spec.mergeTiers.approveMerge.require', class: 'enforced', reason: 'tier function: required checks' },
   { path: 'policy:spec.ceilings.tools', class: 'enforced', reason: RAISE_ONLY, narrow: allowedToolsNarrow },

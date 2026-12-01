@@ -93,13 +93,21 @@ export function replayPeopleOf(people: Pick<People, 'authorize'>): ReplayPeople 
 export type ReplayStdin = (agent: string) => Promise<string>;
 
 /**
- * The app's repo and its baseline test command (onboarding step 2, merged by a person); null: none.
- * Open (request ahead-v08-replay §6): where the baseline test command is stored (V8-7/V8-14 call).
+ * The app's repo. Decision 61: no stored test command; the grader runs the locked pack's `detect`
+ * and `baseline` steps on the graded tree, as onboarding step 2 ran them.
  */
 export interface ReplayAppFacts {
   readonly repo: { readonly owner: string; readonly name: string };
-  readonly testCommand: string | null;
 }
+
+/** Decision 61: the locked pack's onboarding scripts the grader runs (`detect`, then `baseline`). */
+export interface ReplayScripts {
+  readonly detect: string;
+  readonly baseline: string;
+}
+
+/** The locked pack's `detect` and `baseline` (`CorePack.onboardScripts`); throws when there is no lock. */
+export type ReplayScriptsSource = () => Promise<ReplayScripts>;
 
 /** The checkout reader (`Publisher.checkout`): a read of the mirror, never a forge write. */
 export type ReplayCheckout = (i: {

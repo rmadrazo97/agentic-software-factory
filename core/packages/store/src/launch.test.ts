@@ -273,7 +273,7 @@ describe.skipIf(!baseUrl)('launch queries', () => {
 
   it('stores a fixed set once and reads the plan back exactly', async () => {
     const p = plan();
-    const excluded = [{ key: 'GH-3', reason: 'no-test-command' as const }];
+    const excluded = [{ key: 'GH-3', reason: 'unknown-app' as const }];
     expect(await s.putReplaySet(p, excluded)).toEqual({ created: true });
     expect(await s.putReplaySet({ ...p, runner: 'other' }, [])).toEqual({ created: false });
     expect(await s.getReplaySet(p.setId)).toEqual({ plan: p, serviceExcluded: excluded, endedAt: null, ended: null });

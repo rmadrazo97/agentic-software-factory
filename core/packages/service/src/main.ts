@@ -165,7 +165,7 @@ export interface StartOptions {
    * fakes (the tools, the socket path, fetch, the environment).
    */
   ops?: { auto?: boolean } & Partial<Pick<OpsDeps, 'tools' | 'accessSocketPath' | 'fetch' | 'env' | 'access'>>;
-  /** v0.8 (3.6): the replay module's test command source and grader options (default: none, owner call). */
+  /** v0.8 (3.6): the replay grader's options (decision 61: the grader runs the locked pack's detect and baseline). */
   replay?: ReplayWiring;
 }
 

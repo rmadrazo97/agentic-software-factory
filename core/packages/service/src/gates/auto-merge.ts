@@ -1,0 +1,166 @@
+// The auto-merge switch (decision 68): pure rules, facts in, reasons out. `review/auto-merge.ts`
+// reads the facts again right before a merge and calls `tryMerge` only when `autoMergeRefusals`
+// gives none.
+//
+// - The switch is the Policy's `mergeTiers.autoMerge.mode`. It is on only when every Policy the
+//   head is judged by (the applied one, and on the control repo the merge base's) says `low-risk`;
+//   one that cannot be read, or says anything else, keeps it off (report-only exactly as v0.5).
+//   The applied Policy comes from the control repo's protected branch, so only a person's merged
+//   pull request turns it on; a pack policy cannot (spec's combine floor), and the service never
+//   merges a change to the factory's own files (`AUTO_MERGE_PROTECTED_PATHS`).
+// - A candidate is a run in the lowest-risk tier: `approve-merge`, with a report at the tier that
+//   said "would". Every other run stays report-only: no reason is logged for it.
+// - Every reason that applies is listed, in `AUTO_MERGE_REFUSALS` order; a fact that could not be
+//   read is the worst case (fail closed).
+import {
+  AUTO_MERGE_REFUSALS,
+  type AutoMergeRefusal,
+  CODE_HEALTH_STATUS,
+  type EffectiveConfig,
+  matchAny,
+  type Run,
+} from '@asf/api';
+import type { BranchRules, Review } from '@asf/seams';
+import type { AutoMergeReport } from '../context.js';
+
+/** The one value that turns the switch on (decision 68). */
+export const AUTO_MERGE_ON = 'low-risk' as const;
+
+/**
+ * Paths only a person merges, whatever the switch and the Policy's `autoMerge.paths` say: the
+ * factory's own definition (the switch itself among it), the CI and its checks, and the owners.
+ */
+export const AUTO_MERGE_PROTECTED_PATHS: readonly string[] = [
+  '.factory/**',
+  '.github/**',
+  'CODEOWNERS',
+  'docs/CODEOWNERS',
+];
+
+/** Whether the switch is on: every judging Policy readable and set to `low-risk`. */
+export function autoMergeSwitch(configs: readonly (EffectiveConfig | null)[]): boolean {
+  return (
+    configs.length > 0 && configs.every((c) => c !== null && c.policy.autoMerge?.mode === AUTO_MERGE_ON)
+  );
+}
+
+/** A run in the lowest-risk tier: approve-merge, and "would" when its tier was chosen. */
+export function isLowestTier(run: Pick<Run, 'tier' | 'wouldAutoMerge' | 'autoMergeBlockers'>): boolean {
+  return (
+    run.tier === 'approve-merge' &&
+    run.wouldAutoMerge === true &&
+    (run.autoMergeBlockers === undefined || run.autoMergeBlockers === null || run.autoMergeBlockers.length === 0)
+  );
+}
+
+/** Changed files only a person merges. */
+export function protectedPathHits(files: readonly string[]): string[] {
+  return files.filter((f) => matchAny(AUTO_MERGE_PROTECTED_PATHS, f));
+}
+
+/**
+ * Whether the branch's rules are met on `headSha` (GitHub's reading): no reviewer's latest review
+ * requests changes; at least `approvals` people other than the pull request's author approved this
+ * head; with `codeOwnerReview`, one of them is a code owner. `codeOwnerIds` is who the service can
+ * prove is one (the configured owner: §11 has CODEOWNERS name only them).
+ */
+export function reviewsMet(i: {
+  rules: Pick<BranchRules, 'approvals' | 'codeOwnerReview'>;
+  reviews: readonly Review[];
+  headSha: string;
+  prAuthorId: number;
+  codeOwnerIds: ReadonlySet<number>;
+}): boolean {
+  const latest = new Map<number, Review>();
+  for (const r of [...i.reviews].sort((a, b) => a.id - b.id)) {
+    if (r.state !== 'commented') latest.set(r.authorId, r);
+  }
+  const all = [...latest.values()];
+  if (all.some((r) => r.state === 'changes_requested')) return false;
+  const approvers = all.filter((r) => r.state === 'approved' && r.commitSha === i.headSha && r.authorId !== i.prAuthorId);
+  if (approvers.length < i.rules.approvals) return false;
+  if (i.rules.codeOwnerReview && !approvers.some((r) => i.codeOwnerIds.has(r.authorId))) return false;
+  return true;
+}
+
+/** Rules the service can rely on: read, a sane count, and the App cannot bypass them. */
+function rulesUsable(rules: BranchRules | null): rules is BranchRules {
+  return (
+    rules !== null &&
+    rules.appCanBypass === false &&
+    Number.isSafeInteger(rules.approvals) &&
+    rules.approvals >= 0 &&
+    typeof rules.codeOwnerReview === 'boolean'
+  );
+}
+
+/** The facts read right before a merge; null where a read failed. */
+export interface AutoMergeFacts {
+  /** The run as stored (its tier and its report at the tier). */
+  run: Pick<Run, 'tier' | 'wouldAutoMerge' | 'autoMergeBlockers' | 'headSha'>;
+  /** The auto-merge report judged again on the facts below (blockers in api order). */
+  report: AutoMergeReport;
+  /** The head the checks were read on. */
+  checkedSha: string;
+  /** The repo's own CI on `checkedSha` (no `factory/*` status); null: unreadable. */
+  ci: readonly { name: string; status: string }[] | null;
+  /** Every check and status on `checkedSha` (`code-health` among them); null: unreadable. */
+  all: readonly { name: string; status: string }[] | null;
+  /** The pull request's changed files and author. */
+  files: readonly string[];
+  prAuthorId: number;
+  rules: BranchRules | null;
+  reviews: readonly Review[] | null;
+  codeOwnerIds: ReadonlySet<number>;
+  /** The head and mergeable flag read again after everything else; null: unreadable. */
+  now: { headSha: string; mergeable: boolean | null; state: string } | null;
+  /** Paused, killed, or the app killed; null: unreadable (read as killed). */
+  killed: boolean | null;
+}
+
+const green = (checks: readonly { name: string; status: string }[]) =>
+  checks.length > 0 && checks.every((c) => c.status === 'success' || c.status === 'neutral');
+
+/** Every reason not to merge, in `AUTO_MERGE_REFUSALS` order; empty: merge. */
+export function autoMergeRefusals(f: AutoMergeFacts): AutoMergeRefusal[] {
+  const r = new Set<AutoMergeRefusal>();
+  if (!f.report.would || f.report.blockers.length > 0) r.add('report-blocked');
+  if (!isLowestTier(f.run)) r.add('not-lowest-tier');
+
+  if (f.ci === null) r.add('data-unavailable');
+  // The repo's CI as §12 reads it: at least one check, all finished, none failed.
+  if (f.ci === null || !green(f.ci)) r.add('checks-not-green');
+  if (f.all === null) r.add('data-unavailable');
+  const health = (f.all ?? []).filter((c) => c.name === CODE_HEALTH_STATUS);
+  if (health.length === 0 || !health.every((c) => c.status === 'success')) r.add('code-health-not-green');
+
+  if (protectedPathHits(f.files).length > 0) r.add('protected-path');
+
+  if (!rulesUsable(f.rules)) {
+    r.add('branch-rules');
+    r.add('reviews-required');
+  } else if (f.reviews === null) {
+    r.add('data-unavailable');
+    r.add('reviews-required');
+  } else if (
+    !reviewsMet({
+      rules: f.rules,
+      reviews: f.reviews,
+      headSha: f.checkedSha,
+      prAuthorId: f.prAuthorId,
+      codeOwnerIds: f.codeOwnerIds,
+    })
+  ) {
+    r.add('reviews-required');
+  }
+
+  if (f.now === null) {
+    r.add('data-unavailable');
+    r.add('head-moved');
+  } else {
+    if (f.now.headSha !== f.checkedSha || f.run.headSha !== f.checkedSha) r.add('head-moved');
+    if (f.now.state !== 'open' || f.now.mergeable !== true) r.add('not-mergeable');
+  }
+  if (f.killed !== false) r.add('killed');
+  return AUTO_MERGE_REFUSALS.filter((x) => r.has(x));
+}

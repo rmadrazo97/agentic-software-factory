@@ -2,7 +2,7 @@
 // (combine/table.ts), in the shape the guardrails layer and the effective configuration read. One
 // implementation of the table serves both this and `SpecApi.combine`, so validation and the
 // service cannot disagree.
-import type { EgressLevel, HistoryLevel, IsolationLevel, PolicySpec, Tier } from '@asf/api';
+import type { AutoMergeMode, EgressLevel, HistoryLevel, IsolationLevel, PolicySpec, Tier } from '@asf/api';
 import { BUILT_IN_POLICY, combine } from './combine/table.js';
 import { CORE_PACK_ALIAS } from './core-pack.js';
 import type { Factory } from './generated/factory.js';
@@ -35,6 +35,8 @@ export interface CombinedAutoMerge {
   paths: string[] | null;
   maxLines: number | null;
   require: string[];
+  /** Decision 68: the switch; null when no policy sets it (`report-only`). */
+  mode: AutoMergeMode | null;
 }
 
 /** v0.8: one app's combined gate. */
@@ -58,7 +60,7 @@ export interface CombinedPolicy {
   levels: CombinedLevels | null;
   areas: { apps: string[] | null; paths: string[]; maxTier: Tier | null }[];
   approveMerge: { maxLines: number | null; require: string[] } | null;
-  /** v0.5: report only (`AUTO_MERGE_MODE`); null: no auto-merge tier. */
+  /** v0.5: the would-auto-merge report's tier, with decision 68's switch; null: no auto-merge tier. */
   autoMerge: CombinedAutoMerge | null;
   ceilings: CombinedCeilings;
   deny: string[];
@@ -93,6 +95,7 @@ export function toCombined(spec: PolicySpec): CombinedPolicy {
           paths: auto.paths ?? null,
           maxLines: auto.maxLines ?? null,
           require: auto.require ?? [],
+          mode: auto.mode ?? null,
         }
       : null,
     ceilings: {

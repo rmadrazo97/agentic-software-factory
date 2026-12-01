@@ -147,7 +147,7 @@ function replay(over: Partial<Replay> = {}): Replay {
     tooFewItems: false,
     excluded: [
       { reason: 'private', count: 2 },
-      { reason: 'no-test-command', count: 1 },
+      { reason: 'unknown-app', count: 1 },
     ],
     waiting: null,
     ended: null,
@@ -228,7 +228,7 @@ describe('replay (v0.8 3.6, inv-80)', () => {
     expect(out.split('\n')[0]).toBe('Worst case: $144.00 (every run at its runner’s dollar limit)');
     expect(out).toContain(`Replay next vs pinned: scored. Set ${SET_ID}, fixed 2026-12-01 09:00 UTC.`);
     expect(out).toContain('12 items, 72 of 72 runs graded. Publishes nothing.');
-    expect(out).toContain('left out: private 2, no-test-command 1');
+    expect(out).toContain('left out: private 2, unknown-app 1');
     expect(out).toContain('Table (11 items compared)');
     expect(out).toMatch(/next\s+9\s+\$0\.84\s+\$3\.10\s+\$1\.90\s+1/);
     expect(out).toMatch(/pinned\s+10\s+\$1\.12\s+\$2\.00\s+\$2\.40\s+0/);

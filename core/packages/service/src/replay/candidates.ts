@@ -80,8 +80,8 @@ export async function readCandidates(
   const excluded: ServiceExclusion[] = [];
   for (const row of rows) {
     const app = Object.hasOwn(apps, row.app) ? apps[row.app] : undefined;
-    if (!app?.testCommand) {
-      excluded.push({ key: row.key, reason: 'no-test-command' });
+    if (!app) {
+      excluded.push({ key: row.key, reason: 'unknown-app' });
       continue;
     }
     const brief = row.briefId ? await store.getBrief(row.briefId) : null;

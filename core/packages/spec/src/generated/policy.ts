@@ -100,6 +100,10 @@ export interface AutoMergeTier {
   paths?: PathGlobs;
   maxLines?: number;
   require?: StatusChecks;
+  /**
+   * The auto-merge switch (decision 68). report-only (the default): nothing merges without a person. low-risk: the service merges a change in this tier once every check and blocker passes again at merge. A pack policy cannot turn it on.
+   */
+  mode?: "report-only" | "low-risk";
 }
 /**
  * What may merge with one click.

@@ -273,7 +273,10 @@ export function checkSubset(tree: Tree): SubsetFindings {
     // A pack repo: its manifest and its policies (v0.3 applies the core pack's policies). Its
     // agents and skills are read by loadPack, which holds them to the CorePack layout.
     if (tree.pack) walkFile(tree.pack, null, null, out);
-    for (const p of tree.policies.values()) walkFile(p, null, null, out);
+    for (const p of tree.policies.values()) {
+      walkFile(p, null, null, out);
+      out.problems.push(...packSwitchProblems(p));
+    }
     return out;
   }
   const factory = (tree.factory?.parsed.value as Factory | undefined) ?? null;
@@ -293,4 +296,23 @@ export function checkSubset(tree: Tree): SubsetFindings {
   }
   out.problems.push(...requirements(tree, out.notices));
   return out;
+}
+
+/**
+ * Decision 68: a pack's policy cannot turn the auto-merge switch on. The combine table's floor
+ * drops it anyway; refusing it here says so to the pack's author instead of ignoring it.
+ */
+function packSwitchProblems(f: ManifestFile): SpecProblem[] {
+  const mode = (f.parsed.value as Policy | undefined)?.spec?.mergeTiers?.autoMerge?.mode;
+  if (mode !== 'low-risk') return [];
+  return [
+    problem(
+      'subset',
+      UNSUPPORTED_RULE,
+      f.path,
+      f.parsed.locate(['spec', 'mergeTiers', 'autoMerge', 'mode']),
+      'mergeTiers.autoMerge.mode low-risk is not supported in a pack policy: only the factory policy, merged by a person, turns auto-merge on',
+      'Remove mode, or set it to report-only.',
+    ),
+  ];
 }

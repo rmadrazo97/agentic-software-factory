@@ -72,10 +72,14 @@ export interface ReplayCandidateRow {
   mergedFiles: string[];
 }
 
-/** An item the service left out before planning: the app has no baseline test command, or no build brief. */
+/**
+ * An item the service left out before planning: its app is no longer in the config, or it has no
+ * build brief. (Decision 61: the grader runs the locked pack's `detect` and `baseline`, so no item is
+ * left out for lack of a stored test command.)
+ */
 export interface ServiceExclusion {
   key: string;
-  reason: 'no-test-command' | 'no-build-brief';
+  reason: 'unknown-app' | 'no-build-brief';
 }
 
 /**

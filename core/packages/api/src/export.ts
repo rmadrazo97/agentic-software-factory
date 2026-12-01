@@ -510,6 +510,8 @@ export const EXPORT_MAP = {
   'evidence.checked': null,
   'raise.closed': null,
   'automerge.report': null,
+  // Decision 68: the service's own merge (or its refusal) of a low-risk run; `merge.decision` leaves for a merge.
+  'merge.auto': null,
   // v0.6 §5: all three leave as guardrails. A denial carries its (masked) host, port and class.
   'egress.denied': {
     span: 'event',

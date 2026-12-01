@@ -10,7 +10,7 @@ import { meterModeOf } from '../budget/facts.js';
 import type { Module, ServiceContext } from '../context.js';
 import { lockedPack } from '../run/checks.js';
 import { runBudgetUsd, selectedRoute } from '../run/key-route.js';
-import type { GraderOptions } from './grader.js';
+import { type GraderOptions, replayScriptsOf } from './grader.js';
 import {
   createReplay,
   INCUMBENT_RUNNER,
@@ -25,15 +25,10 @@ import { type ReplayAppFacts, type ReplayRunnerFacts, replayPeopleOf, replayStor
 export const CANDIDATE_RUNNER = 'next';
 
 /**
- * Where an app's baseline test command comes from. The plan names none (onboarding keeps commands
- * in `AGENTS.md`, prose, and "the service reads only" `repo`, `path`, `environment`): an owner call,
- * recorded in `core/.build/notes/V8-F.md`. Until it is made the default is none, so every item is
- * left out (`no-test-command`) and a set is refused (`no-items`): replay fails closed.
+ * What wiring may set. Decision 61: there is no test command source; the grader runs the locked
+ * pack's `detect` and `baseline` steps (`replayScriptsOf`).
  */
-export type ReplayTestCommandSource = (app: string, config: EffectiveConfig) => string | null;
-
 export interface ReplayWiring {
-  testCommand?: ReplayTestCommandSource;
   grader?: GraderOptions;
 }
 
@@ -78,8 +73,7 @@ export function replayRunners(
 }
 
 /** The parts `replayDepsFromContext` does not take from the context itself. */
-export function replayExtrasFromContext(ctx: ServiceContext, w: ReplayWiring = {}): ReplayExtras {
-  const testCommand = w.testCommand ?? (() => null);
+export function replayExtrasFromContext(ctx: ServiceContext): ReplayExtras {
   return {
     store: replayStoreOf(ctx.store),
     steps: ctx.steps,
@@ -94,7 +88,7 @@ export function replayExtrasFromContext(ctx: ServiceContext, w: ReplayWiring = {
       const out: Record<string, ReplayAppFacts> = {};
       if (!config) return out;
       for (const [name, a] of Object.entries(config.apps)) {
-        out[name] = { repo: { owner: a.repo.owner, name: a.repo.name }, testCommand: testCommand(name, config) };
+        out[name] = { repo: { owner: a.repo.owner, name: a.repo.name } };
       }
       return out;
     },
@@ -119,6 +113,14 @@ export function replayExtrasFromContext(ctx: ServiceContext, w: ReplayWiring = {
       if ('rules' in locked) throw new Error('replay: no locked pack');
       return locked.pack.stdin.build;
     },
+    // Decision 61: the grader's test steps are the locked pack's `detect` and `baseline`.
+    async scripts() {
+      const config = ctx.factory.current();
+      if (!config) throw new Error('replay: no applied config');
+      const locked = await lockedPack(ctx, config);
+      if ('rules' in locked) throw new Error('replay: no locked pack');
+      return replayScriptsOf(locked.pack);
+    },
   };
 }
 
@@ -128,7 +130,7 @@ export function replayModuleWith(w: ReplayWiring = {}): Module {
   return {
     name: 'replay',
     register(ctx, http) {
-      const r = createReplay(replayDepsFromContext(ctx, replayExtrasFromContext(ctx, w)), w.grader);
+      const r = createReplay(replayDepsFromContext(ctx, replayExtrasFromContext(ctx)), w.grader);
       replay = r;
       http.handle('replay', (input, caller) => r.invoke(input, caller));
     },

@@ -283,7 +283,7 @@ export const ReplayViewSchema = z
     worstCaseUsd: usd,
     advisory: z.boolean(),
     tooFewItems: z.boolean(),
-    /** Counts per exclusion reason (the planner's and the service's own, e.g. `no-test-command`). */
+    /** Counts per exclusion reason (the planner's and the service's own, e.g. `unknown-app`). */
     excluded: z
       .array(z.object({ reason: z.string().regex(/^[a-z][a-z-]{0,39}$/), count: z.number().int().positive() }).strict())
       .max(32),

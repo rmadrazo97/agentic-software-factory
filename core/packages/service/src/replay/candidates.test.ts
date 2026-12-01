@@ -39,7 +39,7 @@ describe('readCandidates', () => {
     expect(candidateOf(row, b).agent).toBe('implementer');
   });
 
-  it('leaves out apps without a test command and briefs that are no build brief', async () => {
+  it('leaves out apps no longer configured and briefs that are no build brief', async () => {
     const w = await replayWorld();
     w.addItems(2);
     const [, second] = w.store.candidates;
@@ -50,13 +50,9 @@ describe('readCandidates', () => {
     const read = await readCandidates(w.store, w.apps, T0);
     expect(read.candidates.map((c) => c.key)).toEqual(['ASF-1']);
     expect(read.excluded).toEqual([{ key: 'ASF-2', reason: 'no-build-brief' }]);
-    const none = await readCandidates(
-      w.store,
-      { shop: { repo: { owner: 'acme', name: 'shop' }, testCommand: null } },
-      T0,
-    );
+    const none = await readCandidates(w.store, { other: { repo: { owner: 'acme', name: 'other' } } }, T0);
     expect(none.candidates).toEqual([]);
-    expect(none.excluded.map((e) => e.reason)).toEqual(['no-test-command', 'no-test-command']);
+    expect(none.excluded.map((e) => e.reason)).toEqual(['unknown-app', 'unknown-app']);
   });
 
   it('buildBrief takes only title, intent and acceptance', () => {

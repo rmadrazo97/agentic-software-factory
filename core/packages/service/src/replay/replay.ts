@@ -40,6 +40,8 @@ import {
   type ReplayOutcome,
   type ReplayPeople,
   type ReplayRunnerFacts,
+  type ReplayScripts,
+  type ReplayScriptsSource,
   type ReplayStdin,
   type ReplayStore,
   type ReplayView,
@@ -70,7 +72,7 @@ export interface ReplayDeps {
   factoryCommit(): string | null;
   /** Registered runners by name, from the applied config; null when no config applies. */
   runners(): Readonly<Record<string, ReplayRunnerFacts>> | null;
-  /** Apps by name: repo and baseline test command. */
+  /** Apps by name: their repo. */
   apps(): Readonly<Record<string, ReplayAppFacts>>;
   /** The paths a merged change touched (the app's mirror, read-only); absent: none are known. */
   mergedFiles?: MergedFilesReader;
@@ -79,6 +81,8 @@ export interface ReplayDeps {
   /** Items per set (per size: 10, 20, 30). */
   setSize(): number;
   stdin: ReplayStdin;
+  /** Decision 61: the locked pack's `detect` and `baseline`, the grader's test steps. */
+  scripts: ReplayScriptsSource;
   clock: Pick<Clock, 'now'>;
   log: ServiceLogger;
 }
@@ -94,7 +98,7 @@ export interface ReplayModule {
 /** What `replayDepsFromContext` takes besides the context: v0.8's parts V8-0, V8-1, V8-2, V8-8 add. */
 export type ReplayExtras = Pick<
   ReplayDeps,
-  'store' | 'steps' | 'people' | 'factoryCommit' | 'runners' | 'apps' | 'deny' | 'setSize' | 'stdin'
+  'store' | 'steps' | 'people' | 'factoryCommit' | 'runners' | 'apps' | 'deny' | 'setSize' | 'stdin' | 'scripts'
 > &
   Partial<Pick<ReplayDeps, 'mergedFiles'>>;
 
@@ -186,17 +190,8 @@ class Replay implements ReplayModule {
     const now = this.d.clock.now();
     const runners = this.d.runners();
     if (!runners) throw new ApiError('refused', 'No applied config: no runner is registered.', 'no-config');
-    // v0.8 (correctness review 4): with no app's baseline test command known, every item would be left
-    // out and the set refused `no-items`; say why instead. Where the command comes from is an owner
-    // call (core/.build/notes/V8-F.md, "replay baseline"); until it is made replay cannot grade.
+    // Decision 61: no stored test command; the grader runs the locked pack's `detect` and `baseline`.
     const apps = this.d.apps();
-    if (!Object.values(apps).some((a) => a.testCommand)) {
-      throw new ApiError(
-        'refused',
-        'No app has a baseline test command, so nothing can be graded: where it comes from is an open owner call.',
-        'no-test-command',
-      );
-    }
     const read = await readCandidates(this.d.store, apps, now, this.d.mergedFiles);
     const planned = planReplay({
       runner: input.runner,
@@ -306,11 +301,11 @@ class Replay implements ReplayModule {
       return this.end(plan, 'inputs-expired');
     const app = Object.hasOwn(this.d.apps(), run.app) ? this.d.apps()[run.app] : undefined;
     const runner = this.d.runners()?.[run.runner];
-    // The app, its baseline test command or the runner went away after the set was fixed: the set
-    // can never finish, so it ends now (`set-changed`) rather than stay open and refuse every later
-    // replay `replay-open` (v0.8 correctness review 4).
-    if (!app?.testCommand || !runner) {
-      this.d.log.warn('replay.inputs_gone', { app: !!app, testCommand: !!app?.testCommand, runner: !!runner });
+    // The app or the runner went away after the set was fixed: the set can never finish, so it ends
+    // now (`set-changed`) rather than stay open and refuse every later replay `replay-open` (v0.8
+    // correctness review 4).
+    if (!app || !runner) {
+      this.d.log.warn('replay.inputs_gone', { app: !!app, runner: !!runner });
       return this.end(plan, 'set-changed');
     }
     // v0.8 (inv-83): a killed app's replay ends `killed` (an unreadable block too: fail closed).
@@ -373,14 +368,18 @@ class Replay implements ReplayModule {
     // report can only fail a run; whatever it claims, only the grader passes one.
     else if (!res.result.ok || !StepReportSchema.safeParse(res.result.structured).success) outcome = 'failed';
     else if (!res.worktree) outcome = 'infra';
-    else
-      outcome = await this.grader.grade({
-        run,
-        runId,
-        repo: app.repo,
-        testCommand: app.testCommand,
-        worktree: res.worktree,
-      });
+    else {
+      // Decision 61: the locked pack's scripts; no lock (or an unloadable one) is `infra`.
+      let scripts: ReplayScripts | null = null;
+      try {
+        scripts = await this.d.scripts();
+      } catch {
+        this.d.log.error('replay.grade_scripts_unavailable', { runId });
+      }
+      outcome = scripts
+        ? await this.grader.grade({ run, runId, repo: app.repo, scripts, worktree: res.worktree })
+        : 'infra';
+    }
     await this.record(plan, run, runId, outcome);
     await this.d.store.endReplayRun(runId, outcome === 'infra' ? 'failed' : 'done');
     const after = await this.d.store.replayResults(plan.setId);

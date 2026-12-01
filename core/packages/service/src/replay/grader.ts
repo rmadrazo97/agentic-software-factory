@@ -4,13 +4,17 @@
 // In a fresh microVM with no model, no harness and a run proxy that allows nothing (`egress:
 // none`, the evidence check's closed plan), the service puts the candidate's worktree, deletes the
 // merged change's test files that the merge deleted, adds the ones it kept from the merge commit
-// (read from the mirror by `Publisher.checkout`, minus the set's deny list), and runs the app's
-// baseline test command. The tests were never in the candidate's checkout, and the sandbox cannot
-// reach the forge. The service never parses the candidate's worktree: the sandbox extracts it, and
+// (read from the mirror by `Publisher.checkout`, minus the set's deny list), and runs the locked
+// pack's onboarding steps on that tree as onboarding step 2 ran them (decision 61): `detect` picks
+// the commands, `baseline` runs install, build and the test command once. No command is stored or
+// configured. The tests were never in the candidate's checkout, and the sandbox cannot reach the
+// forge (so an install that needs the network fails there and the tests run on what the tree and the
+// image hold). The service never parses the candidate's worktree: the sandbox extracts it, and
 // refuses an entry below a symlink (a planted link at a test path's folder fails the run).
 //
-// Outcomes: exit 0 → `passed`; a non-zero exit, a timeout or a refused tar entry → `failed`; a
-// sandbox, proxy or put failure that is not the candidate's doing → `infra` (shown apart).
+// Outcomes: the test phase exits 0 → `passed`; a non-zero exit, a timeout or a refused tar entry →
+// `failed`; no test command found, a script that could not run, or a sandbox, proxy or put failure
+// that is not the candidate's doing → `infra` (shown apart).
 import { randomUUID } from 'node:crypto';
 import type { Readable } from 'node:stream';
 import type { ReplayRun } from '@asf/release';
@@ -28,10 +32,47 @@ import {
 } from '@asf/seams';
 import type { ServiceLogger } from '../context.js';
 import { closedEgressPlan } from '../raise/evidence.js';
-import type { ReplayCheckout, ReplayOutcome, ReplayStore } from './types.js';
+import type { ReplayCheckout, ReplayOutcome, ReplayScripts, ReplayStore } from './types.js';
 
-/** The test command's limit (ours: the baseline's tests, not a build; 15 minutes). */
+/** Each baseline command's limit (ours: install, build and the tests each; 15 minutes). */
 export const REPLAY_TEST_TIMEOUT_MS = 15 * 60_000;
+
+/** Where the grader puts the locked pack's scripts in the sandbox: beside the worktree, never in it. */
+export const REPLAY_KIT_DIR = 'replay-kit';
+
+/**
+ * Decision 61: the grader's test step, `sh -c` from the worktree. `detect` and `baseline` keep their
+ * state outside the tree (`ASF_ONBOARD_STATE`); output is thrown away; the exit code alone speaks:
+ * 0 the test phase passed, 1 it failed (a timed-out test included), 90/91 a script could not run,
+ * 92 no test command was found.
+ */
+export const GRADE_SCRIPT = [
+  `bash ../${REPLAY_KIT_DIR}/detect >/dev/null 2>&1 || exit 90`,
+  `bash ../${REPLAY_KIT_DIR}/baseline install build test-1 >/dev/null 2>&1 || exit 91`,
+  'code=$(cat "$ASF_ONBOARD_STATE/baseline/test-1.exit" 2>/dev/null) || exit 91',
+  'case $code in 0) exit 0 ;; none) exit 92 ;; *) exit 1 ;; esac',
+].join('\n');
+
+/** The graded tree as one commit, as `detect` reads a checkout (tracked files only). */
+export const PREPARE_SCRIPT = [
+  'set -e',
+  '[ -d .git ] || git init -q',
+  'git add -A',
+  'git -c user.name=replay -c user.email=replay@localhost -c commit.gpgsign=false commit -q --allow-empty --no-verify -m replay',
+].join('\n');
+
+/** Grade-script exit codes that say nothing about the code: the grade is `infra`. */
+const NOT_GRADED_CODES: ReadonlySet<number> = new Set([90, 91, 92]);
+
+/** The locked pack's `detect` and `baseline` from its onboarding scripts; throws when either is missing. */
+export function replayScriptsOf(pack: { readonly onboardScripts: readonly { pathRel: string; content: string }[] }): ReplayScripts {
+  const of = (name: string): string => {
+    const f = pack.onboardScripts.find((s) => s.pathRel === name);
+    if (!f) throw new Error(`replay: the locked pack has no ${name} script`);
+    return f.content;
+  };
+  return { detect: of('detect'), baseline: of('baseline') };
+}
 
 /**
  * The test command's whole environment: no secret, no token, no proxy variable. `CI` makes common
@@ -57,8 +98,8 @@ export interface GradeInput {
   /** The `runs` row the grader's sandbox is named by (no step row is made). */
   readonly runId: string;
   readonly repo: { readonly owner: string; readonly name: string };
-  /** The app's baseline test command (onboarding step 2), run with `sh -c`. */
-  readonly testCommand: string;
+  /** Decision 61: the locked pack's `detect` and `baseline` (onboarding step 2), run on the graded tree. */
+  readonly scripts: ReplayScripts;
   /** The candidate's worktree tar (hostile data: only the sandbox reads it). */
   readonly worktree: Readable;
 }
@@ -160,14 +201,36 @@ export class ReplayGrader {
     }
     // A second put into the worktree: the held-out files win over whatever the candidate wrote there.
     if (held.add.length > 0) await this.put(h, tarFromEntries(held.add));
+    // The pack's scripts beside the worktree (the candidate's tree cannot replace them).
+    await this.putKit(h, i.scripts);
     if (lost.yes) return 'infra';
-    const res = await d.sandbox.exec(h, this.req(['sh', '-c', i.testCommand], this.testTimeoutMs));
+    const prep = await d.sandbox.exec(h, this.req(['sh', '-c', PREPARE_SCRIPT], 120_000));
+    if (prep.exitCode !== 0) return 'infra';
+    const seconds = Math.max(1, Math.ceil(this.testTimeoutMs / 1000));
+    const res = await d.sandbox.exec(h, {
+      ...this.req(['bash', '-c', GRADE_SCRIPT], 3 * this.testTimeoutMs + 60_000),
+      env: { ...GRADER_ENV, ASF_ONBOARD_STATE: '../replay-state', ASF_BASELINE_TIMEOUT: String(seconds) },
+    });
     // A sandbox destroyed under the grade (the reaper, a lost proxy) says nothing about the code.
     if (lost.yes) return 'infra';
     // Output is discarded: neither stdout nor stderr is read, stored or logged.
     if (res.timedOut) return 'failed';
     if (res.exitCode === 0) return 'passed';
-    return res.exitCode === null ? 'infra' : 'failed';
+    if (res.exitCode === null || NOT_GRADED_CODES.has(res.exitCode)) return 'infra';
+    return 'failed';
+  }
+
+  /** The two scripts, executable, in their own folder; a failure here is never the candidate's. */
+  private async putKit(h: SandboxHandle, s: ReplayScripts): Promise<void> {
+    const entries: TarEntry[] = [
+      { path: 'detect', type: 'file', content: Buffer.from(s.detect, 'utf8'), mode: 0o755 },
+      { path: 'baseline', type: 'file', content: Buffer.from(s.baseline, 'utf8'), mode: 0o755 },
+    ];
+    try {
+      await this.deps.sandbox.putFiles(h, tarFromEntries(entries), REPLAY_KIT_DIR);
+    } catch {
+      throw new Graded('infra');
+    }
   }
 
   /** A refused tar entry is the candidate's doing (`failed`); any other put error is `infra`. */

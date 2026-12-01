@@ -353,8 +353,11 @@ export async function startVerify(ctx: ServiceContext, v: VerifyRequest): Promis
 
 type TierFacts = { app: string; pr: Pr; repo: Repo; config: EffectiveConfig; route?: ItemRoute | null };
 
-/** The Policies a head is judged by: the applied one, and on the control repo the merge base's (null: unreadable). */
-async function judgingConfigs(ctx: ServiceContext, v: TierFacts): Promise<(EffectiveConfig | null)[]> {
+/**
+ * The Policies a head is judged by: the applied one, and on the control repo the merge base's
+ * (null: unreadable). Decision 68 reads the auto-merge switch from the same ones.
+ */
+export async function judgingConfigs(ctx: ServiceContext, v: TierFacts): Promise<(EffectiveConfig | null)[]> {
   const configs: (EffectiveConfig | null)[] = [v.config];
   const control = ctx.config.controlRepo;
   const sameRepo =

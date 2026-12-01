@@ -118,7 +118,11 @@
                 "apps": { "$ref": "#/$defs/appNames" },
                 "paths": { "$ref": "#/$defs/pathGlobs" },
                 "maxLines": { "type": "integer", "minimum": 0 },
-                "require": { "$ref": "#/$defs/statusChecks" }
+                "require": { "$ref": "#/$defs/statusChecks" },
+                "mode": {
+                  "description": "The auto-merge switch (decision 68). report-only (the default): nothing merges without a person. low-risk: the service merges a change in this tier once every check and blocker passes again at merge. A pack policy cannot turn it on.",
+                  "enum": ["report-only", "low-risk"]
+                }
               }
             },
             "approveMerge": {

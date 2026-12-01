@@ -330,7 +330,7 @@ export async function replayCandidates(db: Db, i: { since: Date; limit: number }
 function checkExclusions(excluded: readonly ServiceExclusion[]): ServiceExclusion[] {
   if (!Array.isArray(excluded)) throw new StoreInputError('replay', 'serviceExcluded is a list');
   return excluded.map((e) => {
-    if (!isKey(e?.key) || (e.reason !== 'no-test-command' && e.reason !== 'no-build-brief')) {
+    if (!isKey(e?.key) || (e.reason !== 'unknown-app' && e.reason !== 'no-build-brief')) {
       throw new StoreInputError('replay', 'a service exclusion is a key and a known reason');
     }
     return { key: e.key, reason: e.reason };

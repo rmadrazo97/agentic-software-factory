@@ -7,11 +7,12 @@ let made = 0;
 
 export async function doorItem(
   store: Pick<Store, 'putItemRef' | 'personId' | 'getWorkItem'>,
-  i: { app: string; requesterId: number; actor: Actor; key?: string },
+  /** `requester`: the person who asked (default the `requesterId`'s opaque ID; a door's item names the configured owner's forge ID). */
+  i: { app: string; requesterId: number; actor: Actor; key?: string; requester?: string },
 ): Promise<WorkItem> {
   made += 1;
   const key = i.key ?? `GH-${made}`;
-  const requester = (await store.personId(i.requesterId)).id;
+  const requester = i.requester ?? (await store.personId(i.requesterId)).id;
   const { ref } = await store.putItemRef({
     key,
     trackerId: `test-${key.toLowerCase()}`,

@@ -13,10 +13,18 @@ export {
   REPLAY_CANDIDATE_ROWS,
   readCandidates,
 } from './candidates.js';
-export { GRADER_ENV, heldOutFiles, REPLAY_TEST_TIMEOUT_MS, ReplayGrader } from './grader.js';
+export {
+  GRADE_SCRIPT,
+  GRADER_ENV,
+  heldOutFiles,
+  PREPARE_SCRIPT,
+  REPLAY_KIT_DIR,
+  REPLAY_TEST_TIMEOUT_MS,
+  ReplayGrader,
+  replayScriptsOf,
+} from './grader.js';
 export {
   CANDIDATE_RUNNER,
-  type ReplayTestCommandSource,
   type ReplayWiring,
   replayExtrasFromContext,
   replayModuleWith,

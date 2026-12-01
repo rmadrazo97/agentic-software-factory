@@ -12,10 +12,15 @@
 //
 // v0.5 (3.6, inv-43): the auto-merge report is made again at merge (`reportAtMerge`), after the
 // merge, from the facts it was taken on. Report only: the forge's merge is called from `tryMerge`
-// alone (inv-43, `merge-site.test.ts`), and only on the owner's approval of the head (`reviewAction`).
+// alone (inv-43, `merge-site.test.ts`), on the owner's approval of the head (`reviewAction`) or,
+// with decision 68's switch on, on the auto basis.
 //
 // v0.8 (3.2, 3.4): the at-merge report gains `non-member`, `below-ship` and `no-owner`
 // (`judgeHead`), and a merged tracker item is marked "Merged" (`tracker-merged.ts`).
+//
+// Decision 68: `tryMerge` has a second basis, `auto` (the auto-merge switch, `auto-merge.ts`), for
+// a low-risk run whose facts were just read again. It is still the one call site of the forge's
+// merge, behind the same run lock, head and mergeable checks; with the switch off nothing reaches it.
 import {
   type Actor,
   type EffectiveConfig,
@@ -65,15 +70,28 @@ export function mergeTitle(title: string, key: string): string {
   return `${maskLine(title, 200)} (${key})`;
 }
 
+/**
+ * Why the service merges (decision 68). `owner`: the configured owner's approval of the head
+ * (v0.1; the merge row is the owner's act). `auto`: the auto-merge switch, on a low-risk run whose
+ * facts `review/auto-merge.ts` just read again; `stillClear` is asked once more under the run lock,
+ * right before the forge's merge (a pause or an app kill that landed meanwhile refuses it), and
+ * the merge row is the service's, with its `merge.auto` row in the same transaction.
+ */
+export type MergeBasis =
+  | { by: 'owner' }
+  | { by: 'auto'; stillClear: () => Promise<boolean>; onKilled?: () => Promise<void> };
+
 /** Returns the decision taken; `merged` only when the forge merged and the run is done. */
 export async function tryMerge(
   ctx: ServiceContext,
   m: MergeRequest,
   logOnce: (check: MergeCheck) => boolean,
+  basis: MergeBasis = { by: 'owner' },
 ): Promise<MergeCheck | 'waiting'> {
   const { run, pr } = m;
   const log = async (check: MergeCheck, mergeSha: string | null = null) => {
-    if (check !== 'merged' && !logOnce(check)) return;
+    // Decision 68: an auto attempt's refusals are its `merge.auto` rows (the caller's), not these.
+    if (check !== 'merged' && (basis.by === 'auto' || !logOnce(check))) return;
     await ctx.store.appendLog({
       ...runRow(run),
       event: 'merge.decision',
@@ -96,15 +114,20 @@ export async function tryMerge(
   if (!brief) return 'waiting';
   const title = mergeTitle(brief.body.title, m.item.key);
   const hooked = hasMergeHook(m.item);
-  // v0.8 (3.4, inv-75): the service merges only on the configured owner's approval of the head, so
-  // the merge row is that person's act (by the opaque ID made at start), which the no-owner rule counts.
-  const approver = await ownerPersonActor(ctx);
-  type Outcome = { kind: 'merged'; sha: string } | { kind: 'ended' | 'head-mismatch' | 'not-mergeable' };
+  // v0.8 (3.4, inv-75): on the owner basis the service merges on the configured owner's approval of
+  // the head, so the merge row is that person's act (by the opaque ID made at start), which the
+  // no-owner rule counts. Decision 68: an auto merge is nobody's act (actor `service`).
+  const approver = basis.by === 'owner' ? await ownerPersonActor(ctx) : undefined;
+  type Outcome =
+    | { kind: 'merged'; sha: string }
+    | { kind: 'ended' | 'killed' | 'head-mismatch' | 'not-mergeable' };
   const outcome = await ctx.store.tx(async (q): Promise<Outcome> => {
     // m1: a kill or expiry that landed while the facts were read is seen here; one that lands
     // now waits on this lock, then finds the run done.
     const cur = await q.lockRun(run.id);
     if (cur?.state !== 'waiting' || cur.waitKind !== 'review' || cur.headSha !== pr.headSha) return { kind: 'ended' };
+    // Decision 68: a pause or kill read once more, right before the merge (fail closed).
+    if (basis.by === 'auto' && !(await basis.stillClear().catch(() => false))) return { kind: 'killed' };
     let sha: string;
     try {
       ({ sha } = await ctx.forge.merge(m.repo, pr.number, pr.headSha, title));
@@ -116,9 +139,21 @@ export async function tryMerge(
     }
     // A run with a merge hook is recorded after the hook, outside this lock (below).
     if (!hooked) await recordMerged(q, run, m.item, sha, approver);
+    if (basis.by === 'auto') {
+      await q.appendLog({
+        ...runRow(run),
+        event: 'merge.auto',
+        data: { mode: 'low-risk', merged: true, headSha: pr.headSha, refusals: [], blockers: [], mergeSha: sha },
+        decision: 'ok',
+      });
+    }
     return { kind: 'merged', sha };
   });
   if (outcome.kind === 'ended') return 'waiting';
+  if (outcome.kind === 'killed') {
+    if (basis.by === 'auto') await basis.onKilled?.();
+    return 'waiting';
+  }
   if (outcome.kind !== 'merged') {
     await log(outcome.kind);
     return outcome.kind;
@@ -132,7 +167,7 @@ export async function tryMerge(
 }
 
 /** The run's stored tier as a floor for the at-merge report; none recorded reads as full review. */
-function storedTier(run: Run): TierDecision {
+export function storedTier(run: Run): TierDecision {
   return run.tier === 'approve-merge'
     ? { tier: 'approve-merge', reasons: [] }
     : { tier: 'full-review', reasons: run.tier === null ? ['data-unavailable'] : [] };

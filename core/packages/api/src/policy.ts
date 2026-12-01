@@ -1,6 +1,6 @@
 // One Policy document's guardrail fields (spec "Policy"; v0.3 §3.5), shared by `config.ts`
 // (`SpecApi.combine`, `EffectiveConfig`) and `pack.ts` (`CorePack.policies`). Types only.
-import type { Tier } from './states.js';
+import type { AutoMergeMode, Tier } from './states.js';
 
 export type EgressLevel = 'none' | 'package-mirrors' | 'open';
 export type IsolationLevel = 'vm' | 'gvisor' | 'container';
@@ -17,7 +17,7 @@ export interface PolicySpec {
   apps?: Record<string, { triggers?: string[]; readers?: string[]; credentials?: string[] }>;
   areas?: { apps?: string[]; paths: string[]; ship?: string[]; build?: string[]; maxTier?: Tier }[];
   mergeTiers?: {
-    autoMerge?: { apps?: string[]; paths?: string[]; maxLines?: number; require?: string[] };
+    autoMerge?: { apps?: string[]; paths?: string[]; maxLines?: number; require?: string[]; mode?: AutoMergeMode };
     approveMerge?: { paths?: string[]; maxLines?: number; require?: string[] };
   };
   ceilings?: {

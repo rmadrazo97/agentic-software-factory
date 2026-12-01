@@ -6,7 +6,8 @@
 //   areas                                                   union of entries; maxTier most reviewed
 //   mergeTiers.*.require, dataBoundaries.deny               union
 //   maxLines, ceilings.max*, ceilings.timeoutMinutes        min
-//   ceilings.egress, ceilings.isolation, dataBoundaries.history   min in their order
+//   ceilings.egress, ceilings.isolation, dataBoundaries.history,
+//   mergeTiers.autoMerge.mode                               min in their order
 // A field a policy leaves unset adds no constraint. No field uses max.
 //
 // Floor rule: local policies combine with each other by the table, then replace the built-in
@@ -22,8 +23,11 @@
 // `triggers` allows only `DEFAULT_APP_TRIGGERS` (`request`, effective.ts), not every trigger, so
 // under the floor a pack's list is intersected with that default: a pack cannot add an event kind
 // (or any trigger) the base does not allow. Levels and credentials were grants already.
+// Decision 68: `mergeTiers.autoMerge.mode: low-risk` (the auto-merge switch) is a grant too: a
+// pack's `mode` is dropped unless the base sets one, and then only narrows it.
 import type { EgressLevel, HistoryLevel, IsolationLevel, PolicySpec, Tier } from '@asf/api';
 import {
+  AUTO_MERGE_MODES,
   EGRESS_ORDER as API_EGRESS_ORDER,
   ISOLATION_ORDER as API_ISOLATION_ORDER,
   OFFICIAL_PACK_PREFIX,
@@ -206,6 +210,10 @@ function autoMerge(a: AutoMerge | undefined, b: AutoMerge | undefined, mode: Mod
       paths: intersect(a?.paths, b?.paths),
       maxLines: min(a?.maxLines, b?.maxLines),
       require: union(a?.require, b?.require),
+      // Decision 68: the switch, least permissive first. Turning it on is a grant (unset is
+      // `report-only`): under the floor a pack can turn the base's switch off, never on.
+      mode:
+        mode === 'floor' && a?.mode === undefined ? undefined : ordered(AUTO_MERGE_MODES, a?.mode, b?.mode),
     }) ?? {}
   );
 }

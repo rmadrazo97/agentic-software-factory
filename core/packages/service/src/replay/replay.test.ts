@@ -57,21 +57,33 @@ describe('the set (inv-80)', () => {
     await expect(w.replay.invoke({ runner: 'other' }, SHIP)).rejects.toMatchObject({ rule: 'replay-open' });
   });
 
-  it('no app has a baseline test command: refused, and says why (correctness review 4: an owner call)', async () => {
-    const w = await replayWorld({ testCommand: null });
-    w.addItems(2);
-    await expect(w.replay.invoke({ runner: 'next' }, SHIP)).rejects.toMatchObject({
-      code: 'refused',
-      rule: 'no-test-command',
-    });
-    expect(w.store.sets.size).toBe(0);
+  it('decision 61: no stored test command; a tree in which detect finds none grades infra, never passed', async () => {
+    const w = await replayWorld();
+    w.steps.makefile = false;
+    w.addItems(1);
+    const v = await w.replay.invoke({ runner: 'next' }, SHIP);
+    for (let i = 0; i < 4; i += 1) await w.replay.tick();
+    const results = await w.store.replayResults(v.setId);
+    expect(results.length).toBeGreaterThan(0);
+    expect(new Set(results.map((r) => r.outcome))).toEqual(new Set(['infra']));
   });
 
-  it('correctness review 4: a set whose test command goes away after planning ends (set-changed), never hangs open', async () => {
+  it('decision 61: the grader runs the locked pack scripts beside the worktree, then detect and baseline', async () => {
+    const w = await replayWorld();
+    w.addItems(1);
+    await w.replay.invoke({ runner: 'next' }, SHIP);
+    await w.replay.tick();
+    const argv = w.sandbox.execLog.map((e) => e.req.argv.join(' '));
+    expect(argv.some((a) => a.includes('../replay-kit/detect') && a.includes('../replay-kit/baseline'))).toBe(true);
+    // No stored or configured command reaches the sandbox: only the fixed scripts.
+    expect(argv.some((a) => a.includes('test/check.sh'))).toBe(false);
+  });
+
+  it('correctness review 4: a set whose app goes away after planning ends (set-changed), never hangs open', async () => {
     const w = await replayWorld();
     w.addItems(2);
     const v = await w.replay.invoke({ runner: 'next' }, SHIP);
-    (w.apps.shop as { testCommand: string | null }).testCommand = null;
+    delete (w.apps as Record<string, unknown>).shop;
     await w.replay.tick();
     expect((await w.store.getReplaySet(v.setId))?.ended).toBe('set-changed');
     expect(await w.store.openReplaySets()).toEqual([]);
@@ -186,6 +198,7 @@ describe('the runs publish nothing and have no raise (inv-80)', () => {
       deny: w.deps.deny,
       setSize: w.deps.setSize,
       stdin: w.deps.stdin,
+      scripts: w.deps.scripts,
     });
     for (const k of ['forge', 'tracker', 'raises', 'publisher']) expect(deps).not.toHaveProperty(k);
     const replay = createReplay(deps, { testTimeoutMs: 20_000 });
