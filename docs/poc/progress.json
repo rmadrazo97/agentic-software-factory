@@ -128,15 +128,16 @@
       "id": "V7-10",
       "name": "Wiring and e2e",
       "wave": "C",
-      "status": "building",
-      "note": "split: V7-10a requests, V7-10b wiring and e2e"
+      "status": "done",
+      "note": "service 1510, e2e 94 key route / 90 seat",
+      "tests": 1604
     },
     {
       "id": "R7",
       "name": "Code review and fixes",
       "wave": "D",
       "status": "building",
-      "note": "security + correctness reviews running in parallel with V7-10b"
+      "note": "reviews done (security 3 major, correctness 5 major); fix round running"
     },
     {
       "id": "V7-11",
