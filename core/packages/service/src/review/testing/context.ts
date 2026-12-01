@@ -2,6 +2,7 @@
 // run control and WP-13's publisher stubbed (the plan's wave-2 rule: cross-module calls are
 // stubbed in unit tests). A run is brought to `waiting (ci)` with an open PR, as the worker
 // would leave it after the build step.
+import { createPeople } from '../../people/index.js';
 import { Readable } from 'node:stream';
 import {
   type Actor,
@@ -377,6 +378,16 @@ export async function makeHarness(store: Store, opts: { spec?: SpecApi } = {}): 
     ...notWiredFullLineParts(),
     ...notWiredObservationParts(),
     programs,
+    // v0.8: the real people module as `main.ts` wires it (decision 60's default without `levels`:
+    // the owner Ship with no forge read, the control repo's writers Build).
+    people: createPeople({
+      forge,
+      store,
+      org: repo.owner,
+      levels: () => factory.current()?.policy.levels ?? null,
+      builtIn: () => (factory.current() ? forge.owner.id : null),
+      writersRepo: repo,
+    }),
   };
   const ctx = { ...partial, gates: createGates(partial as unknown as ServiceContext) } as unknown as ServiceContext;
   (ctx as { reviewer: ServiceContext['reviewer'] }).reviewer = createReviewer(ctx);

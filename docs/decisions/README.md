@@ -305,6 +305,10 @@ I-012, I-018 and I-025 to I-028 were already adopted and are unchanged.
 | 67 | Cloud for the v0.8 dry run | **The first pilot's cloud**, once a likely pilot is known | Build for one cloud, the one that matters | [plan v0.8](../poc/plan-v0.8.md) |
 | 68 | Auto-merge | **On for low-risk tiers only.** A real switch, off by default, enabled by a human-merged config pull request; every merge blocker still applies; higher tiers stay report-only | The owner wants merges without a click where the risk is lowest | [plan v0.5](../poc/plan-v0.5.md), [plan v0.8](../poc/plan-v0.8.md) |
 | 69 | Route for the PoC | **Stay on the Claude subscription (seat route) for the PoC** until there is a product to ship, then move to pay-as-you-go API usage. V7-11 (seat-route removal) waits until then. Decision 47 still holds: the seat route is for the owner's own work only, never client work; client installs use the client's own key | Cost and speed while building; API keys when it ships | [plan v0.7](../poc/plan-v0.7.md) |
+| 70 | v1.x holds | **Hold all five** (Teams, cloud model routes, Kubernetes and Line B, OpenBao, SPIRE) until a named client need; seams stay adapter-neutral | No user to test against | [plan v1.x](../poc/plan-v1.x.md) |
+| 71 | Slack app for client teams | **Per-client app** from our manifest; the client's admin creates and installs it; their tokens never reach us | Client keeps control of its workspace | [plan v1.x](../poc/plan-v1.x.md) |
+| 72 | Inbound webhooks | **The client's ingress exposes only `/v1/hooks/*`**; polling stays the fallback when it is not set | Smallest exposed surface | [plan v1.x](../poc/plan-v1.x.md) |
+| 73 | Team chat history scope | With `chat.history: true` and no channel list, **the bot reads every channel it is in**; a list narrows it | The client invites the bot to the channels it wants read | [plan v1.x](../poc/plan-v1.x.md) |
 
 ## Proposed (PoC plan, pending the owner)
 

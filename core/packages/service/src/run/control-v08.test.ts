@@ -246,7 +246,7 @@ describe.skipIf(!hasDatabase)('the level re-read (3.5, identity 8)', () => {
   it('no accountable person, or a people part that fails: the run waits (fail closed)', async () => {
     w = await makeWorld('levelnone');
     withLevels(w);
-    // `notWiredLaunchParts().people` answers `level-unreadable` for everyone.
+    // The item has no accountable person (`requester` null, not the configured owner's path).
     const { item, run } = await queuedRun(w);
     await w.run.worker.tick();
     expect(await w.store.getRun(run.id)).toMatchObject({ state: 'waiting', waitKind: 'level' });
@@ -263,14 +263,39 @@ describe.skipIf(!hasDatabase)('the level re-read (3.5, identity 8)', () => {
     expect(await w.store.getRun(run.id)).toMatchObject({ state: 'waiting', waitKind: 'level' });
   }, 30_000);
 
-  it('without `policy.levels` the v0.7 owner rule stands and no level is read', async () => {
+  it('decision 60: without `policy.levels` the level is still read at each step; gone, the run waits', async () => {
     w = await makeWorld('leveloff');
     const state = { holds: false, asked: [] as string[] };
     people(w, state);
     const { run } = await queuedRun(w);
     await w.run.worker.tick();
+    expect(await w.store.getRun(run.id)).toMatchObject({ state: 'waiting', waitKind: 'level' });
+    expect(state.asked).toHaveLength(1);
+  }, 30_000);
+
+  it("decision 60: the owner's run reads no repository permission: the forge's permission read down, it runs", async () => {
+    w = await makeWorld('levelowner');
+    w.forge.failReads(new Set(['permission', 'teams']));
+    const { run } = await queuedRun(w);
+    await w.run.worker.tick();
     expect(await w.store.getRun(run.id)).toMatchObject({ state: 'waiting', waitKind: 'ci' });
-    expect(state.asked).toEqual([]);
+  }, 30_000);
+
+  it("decision 60: a writer's run waits while the permission read is down (fail closed), then goes", async () => {
+    w = await makeWorld('levelwriter');
+    const WRITER = 4401;
+    w.forge.setPermission(w.repo, WRITER, 'write');
+    const { item, run } = await queuedRun(w);
+    const writer = (await w.store.personId(WRITER)).id;
+    await w.db.admin('UPDATE work_items SET requester = $1 WHERE id = $2', [writer, item.id]);
+    w.forge.failReads(new Set(['permission']));
+    await w.run.worker.tick();
+    expect(await w.store.getRun(run.id)).toMatchObject({ state: 'waiting', waitKind: 'level' });
+    w.forge.failReads(new Set());
+    await w.run.module.tick?.(w.ctx);
+    expect((await w.store.getRun(run.id))?.state).toBe('queued');
+    await w.run.worker.tick();
+    expect(await w.store.getRun(run.id)).toMatchObject({ state: 'waiting', waitKind: 'ci' });
   }, 30_000);
 });
 

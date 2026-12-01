@@ -971,9 +971,12 @@ would not reap them. On the KVM host, as root, with the deployment's `service.ya
 
 v0.7 ([plan](../docs/poc/plan-v0.7.md)) runs every lane on a per-token API key you own, held only
 at the run's proxy. The harness moves into the microVM with built-in tools; the seat box and your
-`claude` login are no longer used by a key-route deployment. The service counts spend at the
-proxy, stops a run at its cap and the factory at its monthly cap. Route `seat` stays in the code
-until V7-11 (owner-gated, below), so ring 0 can go back.
+`claude` login are no longer used by a key-route deployment. The service meters every model call at
+the proxy and records calls, tokens and dollars per run and per UTC month. **Budgets are
+record-only** (decision 59): you pay the provider directly with your own key; the run caps and the
+80%/100% month rules warn and report, and never stop, hold or refuse work. Your provider spend
+limit is the hard stop. Route `seat` stays in the code until V7-11 (owner-gated, below), so ring 0
+can go back.
 
 ### 9.1 Which route runs
 
@@ -1024,7 +1027,7 @@ deploy:
     spendLimitUsd: 300                       # the workspace spend limit
     tierUsd: 500                             # the organisation's usage tier
     checkedOn: 2026-12-01                    # older than 35 days: a "Needs you" line
-    dedicated: true                          # nothing else spends on this key; false starts nothing
+    dedicated: true                          # nothing else spends on this key; false is a warning (decision 59)
   harness:
     digests: { "2.1.7": "sha256:<what template/build.sh printed>" }   # inv-66: one byte off, no step
   meter:
@@ -1041,19 +1044,21 @@ harness runs as the microVM's run user. Build the template with `packages/sandbo
 provider: anthropic
 plan: api
 tiers: { tier/coding-mid: claude-sonnet-5-5 }            # a concrete model ID, never an alias
-prices:                                                  # the provider's list or contract price only
+prices:                                                  # optional: the provider's list or contract price only
   claude-sonnet-5-5: { input: 3, output: 15, cacheRead: 0.3, cacheWrite: 3.75, maxCallUsd: 2 }
-monthlyBudgetUsd: 300                                    # summed per UTC month
+monthlyBudgetUsd: 300                                    # optional: the figure the UTC month is reported against
 ```
 
-- Prices are USD per million tokens; `maxCallUsd` is the dearest single call you expect of the
-  model (full context in, largest output out): a call that lost its count is charged at the
-  highest row's. Every tier needs a row (a tier with no row starts nothing). A model with tiered
-  list prices: write the higher tier (it over-counts, never under-counts). There is no field for a
-  fee, markup or multiplier, and none is accepted (decision 42).
+- `prices` and `monthlyBudgetUsd` are optional (decision 59): `plan: api` validates without them.
+  Dollars are recorded only where a price row is given: a model with no row of its own has its calls
+  and tokens recorded at $0, and `validate` notes each tier with no row. Prices are USD per million
+  tokens; `maxCallUsd` is the dearest single call you expect of the model (full context in, largest
+  output out): a call that lost its count is recorded at the highest row's. A model with tiered list
+  prices: write the higher tier. There is no field for a fee, markup or multiplier, and none is
+  accepted (decision 42).
 - `runners.<name>.limits.maxBudgetUsd` in `factory.yaml` (first month: `6`) is the run's dollar
   cap, held under `ceilings.maxBudgetUsd` in your local policy (a pack can lower it, never raise
-  it). Both are required on a key route.
+  it). Both are still required on a key route; a run past its cap is reported, not stopped.
 - Every change to these numbers is a pull request to the control repo; there is no command to raise
   a cap.
 
@@ -1062,38 +1067,52 @@ monthlyBudgetUsd: 300                                    # summed per UTC month
 | | Count mode (default, until spike T-1) | Usage mode (`deploy.meter.usage.<provider>: true`) |
 |---|---|---|
 | The proxy reads | Nothing of the body | `usage` of every answer; the model in each request |
-| A run stops at | `2 × maxTurns` model calls | `maxBudgetUsd`, priced once per call and stored |
-| `spend_usd` | $0 (calls counted, not priced) | The sum of the proxy's priced records |
+| The run's cap (reported, never a stop) | `2 × maxTurns` model calls | `maxBudgetUsd`, priced once per call and stored |
+| `spend_usd` | $0 (calls counted, not priced) | The sum of the proxy's priced records ($0 for a model with no price row) |
 | The month | The harness-reported dollars: evidence, "reported, not counted" | The stored dollars, triage included |
-| Provider spend limit (`modelAccount.spendLimitUsd`) | **At or below** `monthlyBudgetUsd`: it is the real stop | At or above `monthlyBudgetUsd` |
+| Provider spend limit (`modelAccount.spendLimitUsd`) | Recommended at or below `monthlyBudgetUsd` (a warning otherwise) | Recommended at or above `monthlyBudgetUsd` (a warning otherwise) |
 
-A refusal at the cap ends the step from outside: before green checks the branch is pushed with
-what exists and the run fails `limit`; after green checks the pull request stays for your review.
-Overshoot is at most the four calls a run may have open. A call to another path on the model host
-(the batch path included) is refused at the proxy with no key sent. Do not start client work on
-count mode (plan §13 call 8).
+A run that passes its cap goes on: the meter logs `budget.warning {kind: 'run-cap' | 'call-cap'}`
+once per step, and `factory status` adds `over the cap: recorded, not enforced`. Nothing of ours ends
+the step. What still stops a step is not a budget rule: a `drift` answer (another model or
+provider), the provider's own refusal (a spend-limit, billing, key or overload answer stops the step
+and requeues the run; a spend-limit answer holds it in the budget queue until the next sweep), a
+meter the proxy cannot reach (a call nobody can record never goes), and every host, path and body
+rule: a call to another path on the model host (the batch path included) is refused at the proxy
+with no key sent. The provider's spend limit is the hard stop: set it in the Console.
+
+The enforcing path of v0.7 (caps that refuse, 80%/100% holds, a refusing preflight) is kept in the
+code behind one constant, `BUDGET_ENFORCE` in `packages/service/src/budget/enforce.ts`, `false`;
+turning it back on is a human-merged pull request.
 
 ### 9.6 The month, notices and the budget queue
+
+With `monthlyBudgetUsd` set, the month is reported against it (decision 59: nothing is held):
 
 | Spend this UTC month | What happens |
 |---|---|
 | A day over 10% | One notice for that day |
-| 80% | One notice. Only runs you accepted (and alerts) start; background work queues with reason `budget` |
-| 100% | No run and no step starts; running steps finish inside their own limits. The notice names `monthlyBudgetUsd in .factory/models.yaml` |
-| Back under (a merged higher number, or a new month) | Held runs resume, the ones you accepted first, by accept time; held runs are cancelled into the digest after 14 days |
+| 80% | One notice (`budget.warning {kind: 'p80'}`, the digest, Slack). Work goes on |
+| 100% | One notice naming `monthlyBudgetUsd in .factory/models.yaml`. Work goes on; your provider spend limit is the stop |
+| Back under (a merged higher number, or a new month) | Slack says so |
+
+The budget queue now holds only a run the provider refused for its spend limit (`answer-budget`);
+the five-minute sweep puts it back in the queue (accepted work first), the provider answers again,
+and the run's attempts bound the retries. A run held 14 days is cancelled into the digest (`budget`).
 
 `factory status <key>` shows `route anthropic-api · usage mode · $1.84 of $6.00 · month $212.00 of
-$300.00` (count mode: `3 of 120 calls · reported $0.42 (evidence, not counted)`); `factory config`
-shows the month, the provider limit and tier with the date you checked them, and the price rows.
-Slack posts the 80% and 100% notices once each, and the line to change. The service sweeps the
-month every five minutes (notices, expiry, resume); a month it has not read for ten minutes refuses
-key-route starts until it has (fail closed).
+$300.00` (count mode: `3 of 120 calls · reported $0.42 (evidence, not counted)`; past a cap:
+`· over the cap: recorded, not enforced`); `factory config` shows the month, the provider limit and
+tier with the date you checked them, the price rows and the line `budget record-only: …`. Slack
+posts the 80% and 100% notices once each, and the line to change. The service sweeps the month
+every five minutes (notices, warnings, the queue).
 
-At start the service checks (3.4, inv-68) and logs `startup.budget_preflight {rule}` for each
-refusal; each refused rule also refuses every run start (`run.start_refused`, the run stays queued):
-`budget-over-tier` (`monthlyBudgetUsd` above `tierUsd`), `provider-limit-mismatch` (the limit on the
-wrong side of the month for the mode), a key not `dedicated`, and missing prices, month, run cap or
-`modelAccount`.
+At start, and again on each sweep when they change, the service logs `budget.warning {kind:
+'preflight', rule}` for each budget rule that does not hold, and lists it under "Needs you"
+(`recorded, not enforced`); none refuses a start: `budget-over-tier` (`monthlyBudgetUsd` above
+`tierUsd`), `provider-limit-mismatch` (the limit on the other side of the month for the mode), a
+key not `dedicated`, and missing prices, month, run cap or `modelAccount`. Only `route-unknown` (a
+map that names no route) still refuses, as `startup.budget_preflight`.
 
 ### 9.7 What stays with you (owner-gated)
 
@@ -1103,15 +1122,16 @@ wrong side of the month for the mode), a key not `dedicated`, and missing prices
   (`--bare`), OR-1 (OpenRouter). Results in `core/spikes/s7/RESULTS.md`; until then count mode
   stands and OpenRouter stays off.
 - **The Console organisation**, its workspace-scoped key and spend limit, reading the tier, and
-  recording them in `deploy.modelAccount` and your sheet (plan §11).
+  recording them in `deploy.modelAccount` and your sheet (plan §11). The workspace spend limit is
+  the only hard stop on model spend (decision 59).
 - **The switch** (wave D): pause the factory, merge the `.factory/models.yaml` pull request to
-  `plan: api` with prices and the month, change `service.yaml` (add `modelKey`, `modelAccount`,
+  `plan: api` (prices and the month optional), change `service.yaml` (add `modelKey`, `modelAccount`,
   `harness`; remove `seatBox`), restart. No `seat` run crosses it.
 - **V7-11, the removal of route `seat`** (wave E, after the real key-route run): until it merges,
   `plan: seat` still validates and scenario (bo) is skipped. Afterwards: sign out, delete the seat
   box (the PoC VM), record decision 47 as retired.
-- `INJECTION_MODE` stays `off` (its own pull request after ID-1); `AUTO_MERGE_MODE` stays
-  `report-only`.
+- `INJECTION_MODE` stays `off` (its own pull request after ID-1) for every secret but the model
+  key, which the proxy injects now (decision 58); `AUTO_MERGE_MODE` stays `report-only`.
 
 The e2e suite runs every scenario on route `anthropic-api` on fakes (the fake API behind the
 reference proxy; no real key, no socket to a model host); `ASF_E2E_ROUTE=seat` runs it on `seat`.
@@ -1485,10 +1505,10 @@ v0.6 (plan-v0.6 §10, after spike S6):
 - [ ] `docker compose up` on a clean host reaches a merge; `kill` leaves no microVM and no Envoy.
 
 v0.7 (plan-v0.7 §10, after spike S7; §9 of this page):
-- [ ] **A run stops at its cap**: one real run with `maxBudgetUsd: 0.5` ends `limit` with its branch pushed. In count mode the stop shown is the call cap (`maxTurns: 2`); write on the sheet that the dollar cap is not yet proven.
-- [ ] **At 80%, background work queues**: with `monthlyBudgetUsd` just above the month's spend, background work queues `budget` and a request you accept runs.
+- [ ] **A run past its cap is reported** (decision 59 replaced "a run stops at its cap"): one real run with `maxBudgetUsd: 0.5` passes it, logs `budget.warning run-cap` (count mode: `call-cap` with `maxTurns: 2`) and shows `over the cap` in `factory status`; it is not stopped.
+- [ ] **At 80%, a notice** (decision 59 replaced "background work queues"): with `monthlyBudgetUsd` just above the month's spend, the 80% notice is posted and background work still runs.
 - [ ] **A sandbox cannot exfiltrate the key**: the fixture of scenario (bm) for real, and the conformance run with the model rule on; output in `spikes/s7/`.
 - [ ] **A subscription token is rejected as a key** by the real API (KR-1), and by `factory credential check`.
-- [ ] Usage mode is on for Anthropic after T-1, or T-1's failure is recorded and count mode stands with the provider limit at the monthly cap.
+- [ ] Usage mode is on for Anthropic after T-1, or T-1's failure is recorded and count mode stands with the provider limit at the monthly figure (the provider's limit is the hard stop, decision 59).
 - [ ] Three real changes merged on the key route, each with route, mode and dollars in `factory status`; in usage mode the sum matches the console within 5%; in count mode the console figure is written beside the reported one.
 - [ ] After V7-11: `plan: seat` fails `validate` and the service; no `seat` run is non-terminal; the seat box is deleted and decision 47 recorded as retired.

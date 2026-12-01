@@ -468,7 +468,8 @@ describe.skipIf(!hasDatabase)('intake: accept (invariant 13, decision 24)', () =
     const other = await refusal(
       w.http.call('accept', acceptInput(key, brief, { userToken: 'gho_OtherPersonsToken' }), caller()),
     );
-    expect([other.code, other.rule]).toEqual(['refused', 'not-owner']);
+    // Decision 60: without `levels` a person with no access to the control repo is a non-member.
+    expect([other.code, other.rule]).toEqual(['refused', 'not-a-member']);
     await unchanged(item.id);
     expect(JSON.stringify(await logEvents(w.db.store, item.id))).not.toContain('gho_');
   });
@@ -825,7 +826,8 @@ describe.skipIf(!hasDatabase)('intake: accept through Handover (v0.2 §3.5, inv-
         data: { check, sessionPr, paths },
         decision: 'refused',
         runId: null,
-        actor: `owner:${OWNER.id}@cli`,
+        // v0.8: the accept is the person's act, so its rows carry the owner's opaque ID.
+        actor: `person:${(await w.db.store.personId(OWNER.id)).id}@cli`,
       });
       expect(JSON.stringify(last)).not.toMatch(/github|AGENTS|CLAUDE/);
 

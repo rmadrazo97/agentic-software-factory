@@ -1,5 +1,5 @@
 {
-  "updated": "2026-12-01 17:25 UTC",
+  "updated": "2026-12-01 17:45 UTC",
   "current_rung": "v0.8",
   "rungs": [
     {
@@ -950,12 +950,8 @@
       "detail": "CI on main has failed since v0.5 (green in this container): real Envoy rejects the inject config, VM sandbox over ssh refuses the harness binary, ~25 e2e scenarios fail on the runner. Fixing product code only."
     },
     {
-      "what": "v1.x chat decisions 64-65",
-      "detail": "Safe failure reasons for outsiders; optional channel history in the factory code definition."
-    },
-    {
-      "what": "Owner runbook",
-      "detail": "One document with every manual step waiting on you, with commands and pass criteria."
+      "what": "Low-risk auto-merge (decision 68)",
+      "detail": "Real switch, off by default, enabled by a human-merged config PR; lowest tier only; every blocker re-checked right before merge."
     }
   ],
   "next": [
@@ -1011,13 +1007,12 @@
     }
   ],
   "owner_items": [
+    "Follow docs/poc/owner-runbook.md (all manual steps with commands and pass criteria)",
     "Run spikes by hand: S0, S3-S7; for v0.7 ID-1, T-1, OR-1, KR-2",
     "Real E2B and Envoy conformance run (ring 0 stays on v0.5 ffcd558 until then)",
-    "v0.7 wave D: real Anthropic key, switch PR, exit checks 2-4; server tools off in Console",
-    "V7-11: remove the seat route (after the key route is proven)",
     "Langfuse instance for telemetry",
     "Docker build and compose run on a real host (not testable here: no Docker daemon)",
     "Kit, real-service checks: GitHub deployment_status trigger, Renovate digest updates, real ScanCode output (running ScanCode here was denied)"
   ],
-  "decided": "Decisions 58-65 (2026-12-01): model key injected before ID-1; budgets record-only; writers Build; replay uses pack steps; cloud-managed operator pass; offered release from the update PR; chat shows safe failure reasons; chat history optional."
+  "decided": "Decisions 58-73 (2026-12-01): see docs/decisions/README.md Rounds 11. Highlights: PoC stays on the Claude subscription until ship; budgets record-only; low-risk auto-merge; decision 55 accepted; dry run on the first pilot's cloud; v1.x holds kept."
 }
