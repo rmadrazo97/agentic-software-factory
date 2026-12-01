@@ -1,4 +1,4 @@
-import { type Actor, type RunStep, type StepEnd, type StepKind, StoreConflictError } from '@asf/api';
+import { type Actor, type RunStep, ShaSchema, type StepEnd, type StepKind, StoreConflictError } from '@asf/api';
 import type { Db } from './db.js';
 import { StoreInputError } from './errors.js';
 import { isUuid, lockItem } from './items.js';
@@ -7,16 +7,44 @@ import { STEP_COLUMNS, toStep } from './rows.js';
 
 const HASH = /^[0-9a-f]{64}$/;
 
-export async function startStep(
-  db: Db,
-  i: { runId: string | null; workItemId: string; kind: StepKind; mcpTokenHash: string | null; actor: Actor },
-): Promise<RunStep> {
-  if ((i.kind === 'triage') !== (i.runId === null)) {
-    throw new StoreInputError('step', 'a triage step has no run; every other step has one');
+export interface StartStepInput {
+  runId: string | null;
+  workItemId: string;
+  kind: StepKind;
+  mcpTokenHash: string | null;
+  /** v0.2 §3.3: the head a run-less `verify` step (a session review) reviews; omit otherwise. */
+  commitSha?: string;
+  actor: Actor;
+}
+
+/**
+ * Which steps may lack a run (the database's `run_steps_runless` and `run_steps_triage_runless`
+ * checks, refused here first with a code): triage never has one; a `verify` step may, and then
+ * names its head; build and fix always have one. Only a run-less `verify` step names a head at start.
+ */
+function checkStepShape(i: StartStepInput): void {
+  const runless = i.runId === null;
+  if (i.kind === 'triage' && !runless) throw new StoreInputError('step', 'a triage step has no run');
+  if (runless && i.kind !== 'triage' && i.kind !== 'verify') {
+    throw new StoreInputError('step', `a ${i.kind} step needs a run`);
+  }
+  const sessionVerify = runless && i.kind === 'verify';
+  if (sessionVerify && i.commitSha === undefined) {
+    throw new StoreInputError('step', 'a verify step with no run names the head it reviews');
+  }
+  if (!sessionVerify && i.commitSha !== undefined) {
+    throw new StoreInputError('step', 'only a verify step with no run names a head at start');
+  }
+  if (i.commitSha !== undefined && !ShaSchema.safeParse(i.commitSha).success) {
+    throw new StoreInputError('step', 'commitSha must be a git object id');
   }
   if (i.mcpTokenHash !== null && !HASH.test(i.mcpTokenHash)) {
     throw new StoreInputError('step', 'mcpTokenHash must be a sha256 hex digest');
   }
+}
+
+export async function startStep(db: Db, i: StartStepInput): Promise<RunStep> {
+  checkStepShape(i);
   return db.atomic(async (t) => {
     // The item lock serialises seq allocation for the item.
     await lockItem(t, i.workItemId);
@@ -31,12 +59,18 @@ export async function startStep(
       if (!['queued', 'running', 'waiting'].includes(run.state)) {
         throw new StoreConflictError('state', `run is ${run.state}, cannot start a step`);
       }
+    } else if (i.kind === 'verify') {
+      // A session review reads the item's accepted brief (§3.3: no accepted brief, no step).
+      const accepted = await t.query(`SELECT 1 FROM briefs WHERE work_item_id = $1 AND status = 'accepted'`, [
+        i.workItemId,
+      ]);
+      if (!accepted[0]) throw new StoreConflictError('state', 'item has no accepted brief');
     }
     const rows = await t.query(
-      `INSERT INTO run_steps (run_id, work_item_id, seq, kind, mcp_token_hash)
-       VALUES ($1, $2, (SELECT coalesce(max(seq), 0) + 1 FROM run_steps WHERE work_item_id = $2), $3, $4)
+      `INSERT INTO run_steps (run_id, work_item_id, seq, kind, mcp_token_hash, commit_sha)
+       VALUES ($1, $2, (SELECT coalesce(max(seq), 0) + 1 FROM run_steps WHERE work_item_id = $2), $3, $4, $5)
        RETURNING ${STEP_COLUMNS}`,
-      [i.runId, i.workItemId, i.kind, i.mcpTokenHash],
+      [i.runId, i.workItemId, i.kind, i.mcpTokenHash, i.commitSha ?? null],
     );
     const step = toStep(rows[0] ?? {});
     await appendLog(t, {
@@ -179,4 +213,25 @@ export async function findRunningStepByTokenHash(db: Db, hash: string): Promise<
     hash,
   ]);
   return rows[0] ? toStep(rows[0]) : null;
+}
+
+/** v0.2 §3.3: run-less `verify` steps of an item on one head, any state, oldest first. */
+export async function listSessionVerifySteps(db: Db, workItemId: string, commitSha: string): Promise<RunStep[]> {
+  if (!isUuid(workItemId) || !ShaSchema.safeParse(commitSha).success) return [];
+  const rows = await db.query(
+    `SELECT ${STEP_COLUMNS} FROM run_steps
+     WHERE run_id IS NULL AND kind = 'verify' AND work_item_id = $1 AND commit_sha = $2
+     ORDER BY seq`,
+    [workItemId, commitSha],
+  );
+  return rows.map(toStep);
+}
+
+/** v0.2 §3.3: run-less `verify` steps started at or after `since`, any state (the daily run cap). */
+export async function countSessionVerifyStepsSince(db: Db, since: Date): Promise<number> {
+  const rows = await db.query<{ n: number }>(
+    `SELECT count(*)::int AS n FROM run_steps WHERE run_id IS NULL AND kind = 'verify' AND started_at >= $1`,
+    [since],
+  );
+  return rows[0]?.n ?? 0;
 }

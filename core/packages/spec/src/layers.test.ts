@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest';
 import { stringify } from 'yaml';
 import type { Lane } from './generated/factory.js';
 import { validateFactory } from './loader.js';
-import { filesOf } from './testing/tree-files.js';
+import { filesOf, readDirFiles, V01_FIXTURE_DIR } from './testing/tree-files.js';
 import type { V01Docs } from './testing/v01.js';
 import { v01Docs, v01Files } from './testing/v01.js';
 
@@ -455,6 +455,71 @@ const REFUSED: [string, Edit, string][] = [
     'only seat',
   ],
 ];
+
+describe('v0.2: the session lane number (review budget, plan-v0.2 §3.2 step 2)', () => {
+  const fixture = (number: string, ceiling = 'maxOpenPRs: 3, ') => {
+    const all = readDirFiles(V01_FIXTURE_DIR);
+    const text = (f: string) => (all.get(f) ?? Buffer.from('')).toString('utf8');
+    const factory = text('.factory/factory.yaml').replace(
+      'attended: { triggers: [session], maxOpenPRs: 2 }',
+      `attended: { triggers: [session]${number} }`,
+    );
+    const policy = text('.factory/policies/local.yaml').replace('maxOpenPRs: 3, ', ceiling);
+    return new Map([
+      ...all,
+      ['.factory/factory.yaml', Buffer.from(factory)],
+      ['.factory/policies/local.yaml', Buffer.from(policy)],
+    ]);
+  };
+
+  it('is enforced: no inert notice for it, and it reaches the effective configuration', () => {
+    const report = run(fixture(', maxOpenPRs: 3'));
+    expect(report.problems).toEqual([]);
+    expect(report.notices.filter((n) => n.message.includes('maxOpenPRs'))).toEqual([]);
+    expect(report.config?.attended).toEqual({ maxOpenPRs: 3 });
+  });
+
+  it('above the ceiling is refused at its line with rule and fix, and gives no configuration', () => {
+    const report = run(fixture(', maxOpenPRs: 4'));
+    expect(report.problems.map(formatSpecProblem)).toEqual([
+      ".factory/factory.yaml:15 guardrail.ceiling-max-open-prs lane 'attended' maxOpenPRs is 4, above the ceiling 3 " +
+        'set by .factory/policies/local.yaml Lower it to 3 or less, or raise the ceiling in a local policy.',
+    ]);
+    expect(report.config).toBeNull();
+  });
+
+  it('0 is accepted: no slot, no review brief', () => {
+    const report = run(fixture(', maxOpenPRs: 0'));
+    expect(report.problems).toEqual([]);
+    expect(report.config?.attended).toEqual({ maxOpenPRs: 0 });
+  });
+
+  it('a session lane with no number is accepted and gives no attended number (the service reads 0)', () => {
+    const report = run(fixture(''));
+    expect(report.problems).toEqual([]);
+    expect(report.config?.attended).toBeNull();
+  });
+
+  it('with no ceiling set, the effective ceiling never clamps an accepted session number', () => {
+    const report = run(fixture(', maxOpenPRs: 5', ''));
+    expect(report.problems).toEqual([]);
+    expect(report.config?.attended).toEqual({ maxOpenPRs: 5 });
+    expect(report.config?.lane.maxOpenPRs).toBe(2);
+    expect(report.config?.policy.ceilings.maxOpenPRs).toBe(5);
+  });
+
+  it('with no ceiling set and no session lane, the effective ceiling is the request lane number', () => {
+    const report = run(
+      v01Files((d) => {
+        delete lanes(d).attended;
+        delete d.policy.spec.ceilings?.maxOpenPRs;
+      }),
+    );
+    expect(report.problems).toEqual([]);
+    expect(report.config?.attended).toBeNull();
+    expect(report.config?.policy.ceilings.maxOpenPRs).toBe(2);
+  });
+});
 
 describe('subset layer: refused (unsupported-in-v0.1)', () => {
   it.each(REFUSED)('%s', (_name, edit, fragment) => {

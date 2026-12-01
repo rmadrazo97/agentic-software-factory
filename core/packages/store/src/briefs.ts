@@ -6,6 +6,7 @@ import {
   DraftBriefSchema,
   type NewRun,
   type Run,
+  type RunStart,
   StoreConflictError,
 } from '@asf/api';
 import type { Db } from './db.js';
@@ -13,7 +14,7 @@ import { StoreInputError } from './errors.js';
 import { isUuid, lockItem, moveItemIn } from './items.js';
 import { appendLog } from './log.js';
 import { BRIEF_COLUMNS, toBrief } from './rows.js';
-import { insertRun } from './runs.js';
+import { insertRun, runStartFields } from './runs.js';
 
 export async function insertDraftBrief(
   db: Db,
@@ -93,8 +94,9 @@ export async function acceptBrief(
     at: Date;
     run: Omit<NewRun, 'briefId' | 'trigger'>;
     actor: Actor;
-  },
+  } & RunStart,
 ): Promise<{ brief: Brief; run: Run }> {
+  const start = runStartFields(i);
   if (!isUuid(i.briefId)) throw new StoreConflictError('not-found', 'brief not found');
   return db.atomic(async (t) => {
     const found = await t.query(`SELECT ${BRIEF_COLUMNS} FROM briefs WHERE id = $1`, [i.briefId]);
@@ -134,7 +136,7 @@ export async function acceptBrief(
       event: 'brief.accepted',
       data: { briefId: brief.id, version: brief.version, sha256: brief.sha256, acceptorId: i.acceptedBy },
     });
-    await appendLog(t, { ...common, event: 'run.created', data: { trigger: 'request', briefId: brief.id } });
+    await appendLog(t, { ...common, event: 'run.created', data: { trigger: 'request', briefId: brief.id, ...start } });
     await moveItemIn(t, item.id, { from: 'triaged', to: 'queued', actor: i.actor }, { runId: run.id, stepId: null });
     return { brief: toBrief(accepted[0] ?? {}), run };
   });

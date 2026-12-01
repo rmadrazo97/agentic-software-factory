@@ -366,7 +366,7 @@ describe.skipIf(!baseUrl)('lifecycle', () => {
       expect((await s.getRun(run.id))?.trigger).toBe('request');
       expect((await s.getWorkItem(item.id))?.state).toBe('queued');
       const created = (await s.listLog({ runId: retry.id })).find((e) => e.event === 'run.created');
-      expect(created?.data).toEqual({ trigger: 'retry', briefId: run.briefId });
+      expect(created?.data).toEqual({ trigger: 'retry', briefId: run.briefId, startFrom: 'base', sessionPr: null });
       expect((await s.listRuns({ workItemId: item.id })).map((r) => r.id)).toEqual([retry.id, run.id]);
     });
   });

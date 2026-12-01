@@ -50,10 +50,8 @@ export function bindQueries(db: Db): StoreQueries {
     listSteps: (f) => steps.listSteps(db, f),
     getRunningStep: () => steps.getRunningStep(db),
     findRunningStepByTokenHash: (hash) => steps.findRunningStepByTokenHash(db, hash),
-    // v0.2 contract stubs (V2-0): V2-1 replaces both with real queries.
-    listSessionVerifySteps: () => Promise.reject(new Error('listSessionVerifySteps is not built yet (V2-1)')),
-    countSessionVerifyStepsSince: () =>
-      Promise.reject(new Error('countSessionVerifyStepsSince is not built yet (V2-1)')),
+    listSessionVerifySteps: (workItemId, commitSha) => steps.listSessionVerifySteps(db, workItemId, commitSha),
+    countSessionVerifyStepsSince: (since) => steps.countSessionVerifyStepsSince(db, since),
 
     putText: (kind, body, expiresAt) => state.putText(db, kind, body, expiresAt),
     getText: (id) => state.getText(db, id),

@@ -59,7 +59,9 @@ export function buildEffectiveConfig(tree: Tree, commit: string, controlRepo: Re
     ceilings: {
       maxTurns: combined.ceilings.maxTurns ?? maxTurns,
       timeoutMinutes: combined.ceilings.timeoutMinutes ?? timeoutMinutes,
-      maxOpenPRs: combined.ceilings.maxOpenPRs ?? laneMax,
+      // With no ceiling set, the larger lane number, so the service's
+      // min(lane, ceiling) never clamps a number that validation accepted.
+      maxOpenPRs: combined.ceilings.maxOpenPRs ?? Math.max(laneMax, session?.maxOpenPRs ?? 0),
       models: combined.ceilings.models ?? [runner.model],
     },
     deny: combined.deny,

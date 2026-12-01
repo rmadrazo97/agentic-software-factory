@@ -113,3 +113,12 @@ describe('the classes of plan §9', () => {
   it.each(refused)('%s is refused', (p) => expect(classOf(p)).toBe('refused'));
   it.each(inert)('%s is inert', (p) => expect(classOf(p)).toBe('inert'));
 });
+
+describe('v0.2 widening', () => {
+  it('the session lane maxOpenPRs is enforced with no narrowing: no inert session leaf remains', () => {
+    const row = SUBSET_TABLE.find((r) => r.path === 'factory:spec.lanes.*.maxOpenPRs');
+    expect(row?.class).toBe('enforced');
+    expect(row?.narrow).toBeUndefined();
+    expect(row?.reason).toContain('review slot');
+  });
+});

@@ -6,6 +6,9 @@ import {
   type Run,
   type RunMove,
   type RunPatch,
+  RUN_START_FROM,
+  type RunStart,
+  type RunStartFrom,
   type RunState,
   type RunTrigger,
   StoreConflictError,
@@ -55,24 +58,56 @@ export async function insertRun(db: Db, n: Omit<NewRun, 'trigger'>, trigger: Run
   return run;
 }
 
+/**
+ * The v0.2 `run.created` start fields (§3.5), with the v0.1 defaults (`base`, no pull request).
+ * Refused before any write: `session-head` must name its pull request and `base` must not.
+ */
+export function runStartFields(i: RunStart): { startFrom: RunStartFrom; sessionPr: number | null } {
+  const startFrom = i.startFrom ?? 'base';
+  const sessionPr = i.sessionPr ?? null;
+  if (!RUN_START_FROM.includes(startFrom)) throw new StoreInputError('run', 'unknown startFrom');
+  if (sessionPr !== null && !(Number.isSafeInteger(sessionPr) && sessionPr > 0)) {
+    throw new StoreInputError('run', 'sessionPr must be a pull request number');
+  }
+  if (startFrom === 'session-head' && sessionPr === null) {
+    throw new StoreInputError('run', 'a session-head start names its pull request');
+  }
+  if (startFrom === 'base' && sessionPr !== null) throw new StoreInputError('run', 'a base start has no pull request');
+  return { startFrom, sessionPr };
+}
+
+/**
+ * `retry`: item `failed` or (v0.2) `cancelled` → `queued` with a new run from the accepted brief.
+ * Needs an accepted brief and an earlier run, so a declined or expired draft stays `cancelled`.
+ */
 export async function createRetryRun(
   db: Db,
-  i: { workItemId: string; run: Omit<NewRun, 'briefId' | 'trigger'>; actor: Actor },
+  i: { workItemId: string; run: Omit<NewRun, 'briefId' | 'trigger'>; actor: Actor } & RunStart,
 ): Promise<Run> {
   if (i.run.workItemId !== i.workItemId) throw new StoreInputError('run', 'run.workItemId differs from workItemId');
+  const start = runStartFields(i);
   return db.atomic(async (t) => {
     const item = await lockItem(t, i.workItemId);
-    if (item.state !== 'failed') throw new StoreConflictError('state', `item is ${item.state}, cannot retry`);
+    if (item.state !== 'failed' && item.state !== 'cancelled') {
+      throw new StoreConflictError('state', `item is ${item.state}, cannot retry`);
+    }
     const briefs = await t.query<{ id: string }>(
       `SELECT id FROM briefs WHERE work_item_id = $1 AND status = 'accepted'`,
       [i.workItemId],
     );
     const briefId = briefs[0]?.id;
-    if (!briefId) throw new StoreConflictError('not-found', 'item has no accepted brief');
+    if (!briefId) throw new StoreConflictError('state', 'item has no accepted brief');
+    const earlier = await t.query<{ state: RunState }>('SELECT state FROM runs WHERE work_item_id = $1', [
+      i.workItemId,
+    ]);
+    if (earlier.length === 0) throw new StoreConflictError('state', 'item has no earlier run');
+    if (earlier.some((r) => ['queued', 'running', 'waiting'].includes(r.state))) {
+      throw new StoreConflictError('state', 'item has a live run');
+    }
     const run = await insertRun(t, { ...i.run, briefId }, 'retry');
     await appendLog(t, {
       event: 'run.created',
-      data: { trigger: 'retry', briefId },
+      data: { trigger: 'retry', briefId, ...start },
       workItemId: i.workItemId,
       runId: run.id,
       stepId: null,
@@ -83,7 +118,7 @@ export async function createRetryRun(
     await moveItemIn(
       t,
       i.workItemId,
-      { from: 'failed', to: 'queued', actor: i.actor },
+      { from: item.state, to: 'queued', actor: i.actor },
       { runId: run.id, stepId: null },
     );
     return run;

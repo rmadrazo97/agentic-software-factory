@@ -3,7 +3,8 @@
 // a container that is refused or inert is reported once and its leaves are not visited.
 //
 // A row may `narrow`: v0.1 enforces the leaf only for some values (one runner, the `request`
-// and `session` lanes, GitHub repos, ...). Narrowing returns a refusal (rule
+// and `session` lanes, GitHub repos, ...). v0.2 widens one row: the session lane's `maxOpenPRs`
+// is enforced (the review budget), no longer inert. Narrowing returns a refusal (rule
 // `unsupported-in-v0.1`), an inert notice, or null to keep the row's class.
 //
 // The unclassified-leaf test (subset-table.test.ts) walks every schema and fails on a leaf with
@@ -171,11 +172,6 @@ const laneRef = (field: 'agent' | 'intake', expected: string) => {
   };
 };
 
-const laneMaxOpenPRs = (v: SubsetValue): Narrowing =>
-  laneKind(laneOf(v)) === 'session'
-    ? { inert: "the session lane's maxOpenPRs is printed by factory start; it binds at the review step in v0.2" }
-    : null;
-
 const appRepo = (v: SubsetValue): Narrowing =>
   v.value === '.' || parseGitHubUrl(v.value as string)
     ? null
@@ -289,10 +285,13 @@ export const SUBSET_TABLE: readonly SubsetRow[] = [
     narrow: laneRef('intake', V01_INTAKE),
   },
   {
+    // v0.2: the session lane's number binds too (it was inert in v0.1). Both are checked against
+    // ceilings.maxOpenPRs by the guardrails layer.
     path: 'factory:spec.lanes.*.maxOpenPRs',
     class: 'enforced',
-    reason: 'the queue holds a run while the lane has this many open pull requests',
-    narrow: laneMaxOpenPRs,
+    reason:
+      'request lane: the queue holds a run while the lane has this many open pull requests; ' +
+      'session lane: this many ready session pull requests hold a review slot',
   },
   {
     path: 'factory:spec.apps.*.repo',

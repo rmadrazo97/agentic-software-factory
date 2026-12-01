@@ -18,7 +18,7 @@ describe('the v0.1 files of plan §9', () => {
     expect(report.problems).toEqual([]);
     expect(report.notices.map((n) => `${n.file}:${n.line} ${n.rule}`)).toEqual([
       '.factory/factory.yaml:6 inert-in-v0.1', // packs.core: the built-in pack
-      '.factory/factory.yaml:15 inert-in-v0.1', // the session lane's maxOpenPRs
+      // v0.2: the session lane's maxOpenPRs (line 15) is enforced, no longer an inert notice.
     ]);
   });
 

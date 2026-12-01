@@ -2,7 +2,8 @@
 // that v0.1 can check from the files alone. Settings are checked against the combined local
 // policies, never clamped:
 // - a runner's model tier outside `ceilings.models`, or a limit above its ceiling;
-// - a lane's `maxOpenPRs` above `ceilings.maxOpenPRs`;
+// - a lane's `maxOpenPRs` above `ceilings.maxOpenPRs`: the request lane's queue bound and, from
+//   v0.2, the session lane's review budget (plan-v0.2 §3.2 step 2);
 // - an app in `Factory.apps` with no `Policy.apps` entry, or a policy naming an unlisted app;
 // - a runner's model tier missing from `.factory/models.yaml` (a run uses only the mapped model);
 // - two apps on the same repo and path (v0.1 could not tell their runs apart).
