@@ -140,7 +140,7 @@ describe('the ledger prices each record once and stores it (inv-58)', () => {
     w.store.addRun('r1', countRun(80));
     const m = w.budget.meterFor({ runId: 'r1', stepId: 's1' });
     await m.record(rec('r1', 's1', await admitOk(m, 's1'), { model: null, input: null, output: null }));
-    await w.budget.addReported('r1', 1.84);
+    await w.budget.addReported({ runId: 'r1', stepId: 's1' }, 1.84);
     expect(w.store.calls[0]).toMatchObject({ micros: 0n, priced: false });
     expect(await w.store.spendOf({ runId: 'r1' })).toEqual({ calls: 1, micros: 0n });
     expect(w.store.runs.get('r1')?.reported.map((r) => r.micros)).toEqual([$(1.84)]);
@@ -149,8 +149,8 @@ describe('the ledger prices each record once and stores it (inv-58)', () => {
   it('a harness result claiming $0 changes no sum', async () => {
     const w = world({ usage: false });
     w.store.addRun('r1', countRun(80));
-    await w.budget.addReported('r1', 0);
-    await w.budget.addReported('r1', -5);
+    await w.budget.addReported({ runId: 'r1', stepId: 's1' }, 0);
+    await w.budget.addReported({ runId: 'r1', stepId: 's1' }, -5);
     expect(w.store.runs.get('r1')?.reported).toEqual([]);
   });
 

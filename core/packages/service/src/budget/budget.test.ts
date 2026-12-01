@@ -4,8 +4,9 @@
 import { BUDGET_QUEUE_DAYS, type RunMeter, START_CLASSES, type StartClass, toMicros } from '@asf/api';
 import { describe, expect, it } from 'vitest';
 import type { RunFacts } from '../context.js';
+import { meterModeFor } from '../run/key-route.js';
 import { createBudget, type SentNotice } from './budget.js';
-import { runMeterOf } from './facts.js';
+import { meterModeOf } from './facts.js';
 import { ACCOUNT, deployConfig, keyConfig, MODEL, T0, type World, world } from './testing/world.js';
 
 const DAY = 24 * 60 * 60 * 1000;
@@ -77,30 +78,49 @@ describe('mayStart over spend × class (inv-60)', () => {
     expect(w.budget.mayStart(facts('background'), T0)).toEqual({ ok: false, reason: 'budget' });
   });
 
-  it('count mode: the month is the harness-reported sum', async () => {
-    const w = world({ usage: false });
+  it('count mode: the month is the harness-reported sum, grown at once (S3/C4), each step capped at calls × maxCallUsd', async () => {
+    const w = world({ usage: false, config: keyConfig({ monthlyBudgetUsd: 5 }) });
     w.store.addRun('r1', { meterMode: 'count', startClass: 'background', budgetUsd: 6, callCap: 80 });
     await w.budget.refresh(T0);
-    await w.budget.addReported('r1', 240);
-    expect(w.budget.mayStart(facts('background', 'run', { meterMode: 'count' }), T0)).toEqual({
-      ok: false,
-      reason: 'budget',
-    });
-    expect(w.budget.view(T0)).toMatchObject({ monthSpentUsd: 240, monthCounted: false, meterMode: 'count' });
+    const m = w.budget.meterFor({ runId: 'r1', stepId: 's1' });
+    for (let i = 0; i < 2; i += 1) {
+      const a = await m.admit('s1');
+      if (!a.ok) throw new Error('refused');
+      await m.record({ runId: 'r1', stepId: 's1', seq: a.seq, model: null, provider: null, status: 200, input: null, output: null, cacheRead: null, cacheWrite: null });
+    }
+    await m.close('s1');
+    // A forged $240 (or $1e9) claim counts at most 2 calls × $2.
+    await w.budget.addReported({ runId: 'r1', stepId: 's1' }, 1e9);
+    expect(w.store.stepReported.get('s1')?.micros).toBe(toMicros(4));
+    expect(w.budget.mayStart(facts('background', 'run', { meterMode: 'count' }), T0)).toEqual({ ok: false, reason: 'budget' });
+    expect(w.budget.view(T0)).toMatchObject({ monthSpentUsd: 4, monthCounted: false, meterMode: 'count' });
+    // Triage's report counts too, once per step; a step with no calls reports nothing.
+    const t = w.budget.meterFor({ runId: null, stepId: 't1' });
+    const a = await t.admit('t1');
+    if (!a.ok) throw new Error('refused');
+    await t.record({ runId: null, stepId: 't1', seq: a.seq, model: null, provider: null, status: 200, input: null, output: null, cacheRead: null, cacheWrite: null });
+    await t.close('t1');
+    await w.budget.addReported({ runId: null, stepId: 't1' }, 0.5);
+    await w.budget.addReported({ runId: null, stepId: 't1' }, 0.5);
+    await w.budget.addReported({ runId: null, stepId: 'no-calls' }, 3);
+    expect(w.budget.view(T0)).toMatchObject({ monthSpentUsd: 4.5 });
+    await w.budget.refresh(T0);
+    expect(w.budget.view(T0)).toMatchObject({ monthSpentUsd: 4.5 });
   });
 
   it('fails closed until the month is known: never loaded, stale, or another UTC month', async () => {
     const w = world();
-    expect(w.budget.mayStart(facts('alert'), T0)).toEqual({ ok: false, reason: 'budget' });
+    // Review fix C3: an unknown month is its own, retryable answer, never read as 100%.
+    expect(w.budget.mayStart(facts('alert'), T0)).toEqual({ ok: false, reason: 'month-unknown' });
     await new Promise((r) => setTimeout(r, 0)); // the refused start began a reload
     expect(w.store.monthReads).toBe(1);
     expect(w.budget.mayStart(facts('alert'), T0)).toEqual({ ok: true });
     const nextMonth = new Date('2027-01-01T00:00:01Z');
-    expect(w.budget.mayStart(facts('alert'), nextMonth)).toEqual({ ok: false, reason: 'budget' });
+    expect(w.budget.mayStart(facts('alert'), nextMonth)).toEqual({ ok: false, reason: 'month-unknown' });
 
     const stale = world({ options: { snapshotMaxAgeMs: -1 } });
     await stale.budget.refresh(T0);
-    expect(stale.budget.mayStart(facts('alert'), T0)).toEqual({ ok: false, reason: 'budget' });
+    expect(stale.budget.mayStart(facts('alert'), T0)).toEqual({ ok: false, reason: 'month-unknown' });
   });
 
   it('a tier with no price row starts nothing (inv-61); route seat is not metered', async () => {
@@ -269,23 +289,11 @@ describe('preflight: the caps and the provider limit agree, or nothing starts (i
 });
 
 describe('a run meter at start (inv-67) and the config view', () => {
-  it('count mode caps calls at 2 × maxTurns; usage mode carries the dollar cap; no dollar cap refuses', () => {
-    expect(runMeterOf(keyConfig(), deployConfig(false), 'alert')).toEqual({
-      ok: true,
-      meter: { meterMode: 'count', startClass: 'alert', budgetUsd: 6, callCap: 80 } satisfies RunMeter,
-    });
-    expect(runMeterOf(keyConfig(), deployConfig(true), 'background')).toEqual({
-      ok: true,
-      meter: { meterMode: 'usage', startClass: 'background', budgetUsd: 6, callCap: null },
-    });
-    expect(runMeterOf(keyConfig({}, null), deployConfig(true), 'alert')).toMatchObject({
-      ok: false,
-      refusal: { rule: 'run-budget-missing' },
-    });
-    // Usage mode only where deployment config says T-1 passed for the provider.
-    expect(runMeterOf(keyConfig(), { sandbox: null, proxy: null }, 'alert')).toMatchObject({
-      meter: { meterMode: 'count' },
-    });
+  it('usage mode only where deployment config says T-1 passed for the provider (review fix C8: one helper)', () => {
+    expect(meterModeOf(deployConfig(false), 'anthropic')).toBe('count');
+    expect(meterModeOf(deployConfig(true), 'anthropic')).toBe('usage');
+    expect(meterModeOf({ sandbox: null, proxy: null }, 'anthropic')).toBe('count');
+    expect(meterModeFor).toBe(meterModeOf);
   });
 
   it('view: the month, the provider account and the price rows; null on seat', async () => {

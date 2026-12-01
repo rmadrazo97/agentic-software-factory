@@ -29,35 +29,6 @@ export function configRoute(cfg: EffectiveConfig): ModelRouteName | null {
 /** The line a person changes to raise the month (the 100% notice names it, plan 3.3). */
 export const MONTH_LINE = '.factory/models.yaml: monthlyBudgetUsd';
 
-/**
- * A run's meter facts at its start (`Store.setRunMeter`, inv-67), from the applied config: count
- * mode's cap `2 × maxTurns`, usage mode's `limits.maxBudgetUsd`. A key-route run needs
- * `limits.maxBudgetUsd` in either mode (fail closed: `run-budget-missing`).
- */
-export function runMeterOf(
-  cfg: EffectiveConfig,
-  deploy: DeployConfig | undefined,
-  startClass: StartClass,
-): { ok: true; meter: RunMeter } | { ok: false; refusal: Refusal } {
-  const budgetUsd = cfg.runner.limits?.maxBudgetUsd;
-  if (budgetUsd === undefined) {
-    return {
-      ok: false,
-      refusal: { rule: 'run-budget-missing', message: 'runner.limits.maxBudgetUsd is required on a key route.' },
-    };
-  }
-  const meterMode = meterModeOf(deploy, cfg.models.provider);
-  return {
-    ok: true,
-    meter: {
-      meterMode,
-      startClass,
-      budgetUsd,
-      callCap: meterMode === 'count' ? callCap(cfg.runner.maxTurns) : null,
-    },
-  };
-}
-
 /** Triage's caps (plan 3.2, ours): 2 × `triageTurns` calls in count mode, the runner's `maxBudgetUsd` in usage mode. */
 export function triageCaps(cfg: EffectiveConfig): { callCap: number; maxBudgetUsd: number | null } {
   return { callCap: callCap(STEP_LIMITS.triageTurns), maxBudgetUsd: cfg.runner.limits?.maxBudgetUsd ?? null };
