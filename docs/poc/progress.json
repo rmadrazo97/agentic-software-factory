@@ -99,7 +99,8 @@
       "id": "V6-6",
       "name": "Seat box",
       "wave": "B",
-      "status": "in-progress"
+      "status": "done",
+      "tests": 117
     },
     {
       "id": "V6-7",

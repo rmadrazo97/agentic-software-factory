@@ -77,8 +77,10 @@ describe.skipIf(!hasDatabase)('v0.6 step: proxy, microVM, harness host', () => {
     expect(await w.store.liveSteps()).toEqual([]);
     expect(await w.sandbox.list()).toEqual([]);
     expect(await w.proxy.list()).toEqual([]);
-    // Normal end: harness, sandbox, then the proxy, last.
-    expect(order).toEqual(['host.kill', 'sandbox.destroy', 'proxy.stop']);
+    // Normal end: harness, sandbox, then the proxy, last (the co-located test host's kill destroys
+    // the microVM too, so `destroy` comes twice; it is idempotent).
+    expect([...new Set(order)]).toEqual(['host.kill', 'sandbox.destroy', 'proxy.stop']);
+    expect(order.at(-1)).toBe('proxy.stop');
 
     // The four tools were bound to this step's microVM with the sandbox listener's variables, and unbound.
     expect(w.stepTools.bindings).toEqual([
