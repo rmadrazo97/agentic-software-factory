@@ -171,7 +171,13 @@ describe('levels and types', () => {
       logId: 14,
     });
     t.event({ event: 'publish.refused', runId: RUN_ID, extras: { check: 'hidden-text' }, at, logId: 15 });
-    t.event({ event: 'brief.accepted', runId: RUN_ID, extras: { acceptor: CONTRACT_RUN.requesterId ?? '' }, at, logId: 16 });
+    t.event({
+      event: 'brief.accepted',
+      runId: RUN_ID,
+      extras: { acceptor: CONTRACT_RUN.requesterId ?? '' },
+      at,
+      logId: 16,
+    });
     await t.flush();
     const lv = (id: number) => {
       const s = collector.spans.find((x) => x.spanId === spanIdFor({ kind: 'log', id }));

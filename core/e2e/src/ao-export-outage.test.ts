@@ -75,7 +75,8 @@ describe.skipIf(!hasDatabase)('(ao) export outage', () => {
     for (const id of refused) expect(refillIds.has(id)).toBe(true);
     const run = refill.filter((sp) => sp.traceId === traceIdFor(runId) && sp.name !== 'factory');
     const order = run.map((sp) => sp.name);
-    expect(order[0]).toMatch(/^development\//);
+    // Log order: the acceptance, then the run's root (both written by `accept`), ..., `run.end`.
+    expect(order.slice(0, 2)).toEqual(['brief.accepted', expect.stringMatching(/^development\//)]);
     expect(order.at(-1)).toBe('run.end');
     expect(order.indexOf('step/build')).toBeLessThan(order.indexOf('step/verify'));
     expect(order.indexOf('step/verify')).toBeLessThan(order.indexOf('merge.decision'));

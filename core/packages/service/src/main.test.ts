@@ -293,6 +293,38 @@ describe.skipIf(!baseUrl)('startService', () => {
     expect((await svc.ctx.health.report()).export).toEqual({ on: true, backlog: 0, oldestAgeSeconds: null });
   });
 
+  it('door.auth rows are written in the order the door refused (V4-9 fix: inserts take the export lock)', async () => {
+    svc = await start();
+    const mcpUrl = svc.mcpUrl;
+    const post = (origin: boolean) =>
+      fetch(mcpUrl, {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          accept: 'application/json, text/event-stream',
+          ...(origin ? { origin: 'http://127.0.0.1:9' } : {}),
+        },
+        body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list', params: {} }),
+      });
+    // The database is shared with the other cases: count from here on.
+    const from = Math.max(0, ...(await store.listLog({ limit: 1000 })).map((e) => e.id));
+    const expected: string[] = [];
+    for (let i = 0; i < 4; i += 1) {
+      for (const origin of [false, true]) {
+        expect((await post(origin)).status).toBeGreaterThanOrEqual(400);
+        expected.push(origin ? 'bad-origin' : 'no-token');
+      }
+    }
+    const outcomes = async () =>
+      (await store.listLog({ limit: 1000 }))
+        .filter((e) => e.event === 'door.auth' && e.id > from)
+        .map((e) => (e.data as { outcome: string }).outcome);
+    for (let i = 0; i < 100 && (await outcomes()).length < expected.length; i += 1) {
+      await new Promise((r) => setTimeout(r, 20));
+    }
+    expect(await outcomes()).toEqual(expected);
+  });
+
   it('ticks core and then the modules in order', async () => {
     svc = await start();
     await svc.tick();

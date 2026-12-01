@@ -357,7 +357,11 @@ export function defaultServiceParts(importer: ModuleImporter = importServiceModu
       exporter: hasMethods<Exporter>(factoryOf(observe, E.observe.exporter, E.observe.path)(c), ['tick'], 'exporter'),
       digests: hasMethods<Digests>(factoryOf(observe, E.observe.digests, E.observe.path)(c), ['build'], 'digests'),
       // A getter, like the recovery part: the sweep reads the context when it runs.
-      retention: hasMethods<Retention>(factoryOf(observe, E.observe.retention, E.observe.path)(ctx), ['sweep'], 'retention'),
+      retention: hasMethods<Retention>(
+        factoryOf(observe, E.observe.retention, E.observe.path)(ctx),
+        ['sweep'],
+        'retention',
+      ),
     } satisfies ServiceParts;
   };
 }

@@ -282,9 +282,15 @@ describe('pack policies', () => {
 
   it('request V4-3: a map by name combines like the list, and a listed name missing from it is refused', () => {
     const spec2: PolicySpec = { ceilings: { maxOpenPRs: 2, maxTurns: 90 } };
-    const byMap = spec.explain(v01Files(listed), undefined, { controlRepo, packPolicies: new Map([['baseline', spec2]]) });
+    const byMap = spec.explain(v01Files(listed), undefined, {
+      controlRepo,
+      packPolicies: new Map([['baseline', spec2]]),
+    });
     expect(byMap).toEqual(spec.explain(v01Files(listed), undefined, { controlRepo, packPolicies: [spec2] }));
-    const missing = spec.explain(v01Files(listed), undefined, { controlRepo, packPolicies: new Map([['other', spec2]]) });
+    const missing = spec.explain(v01Files(listed), undefined, {
+      controlRepo,
+      packPolicies: new Map([['other', spec2]]),
+    });
     expect(missing.ok).toBe(false);
     if (!missing.ok) expect(missing.problems.map((p) => p.rule)).toContain('resolve.ref-dangling');
   });

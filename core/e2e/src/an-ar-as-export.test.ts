@@ -75,9 +75,9 @@ describe.skipIf(!hasDatabase)('v0.4 export', () => {
       expect(r.path).toBe('/otel/v1/traces');
       expect(r.headers.authorization).toBe(`Basic ${OTLP_KEY}`);
       expect(r.headers['x-langfuse-ingestion-version']).toBe('4');
-      expect(r.resources.every((res) => Object.keys(res).sort().join() === 'deployment.environment.name,service.name')).toBe(
-        true,
-      );
+      expect(
+        r.resources.every((res) => Object.keys(res).sort().join() === 'deployment.environment.name,service.name'),
+      ).toBe(true);
     }
     expect(allowListProblems(collector)).toEqual([]);
     expect(canariesFound(collector, canaries)).toEqual([]);
@@ -96,10 +96,12 @@ describe.skipIf(!hasDatabase)('v0.4 export', () => {
     const merge = run.find((s) => s.name === 'merge.decision');
     expect(merge?.attributes['factory.decision']).toBe('merged');
     expect(merge?.attributes['langfuse.observation.level']).toBe('DEFAULT');
-    const userIds = new Set(collector.spans.flatMap((s) => (s.attributes['user.id'] ? [s.attributes['user.id']] : [])));
+    const userIds = new Set(
+      collector.spans.flatMap((s) => (typeof s.attributes['user.id'] === 'string' ? [s.attributes['user.id']] : [])),
+    );
     expect(userIds.size).toBe(1);
     const acceptor = run.find((s) => s.name === 'brief.accepted')?.attributes['factory.acceptor'];
-    expect(userIds.has(acceptor ?? null)).toBe(true);
+    expect(userIds.has(String(acceptor))).toBe(true);
     // Triage ran without a run: its step is on the day's factory trace, under the item key.
     const triage = collector.spans.find((s) => s.name === 'step/triage');
     expect(triage?.traceId).toBe(factoryTraceId('local', new Date()));
@@ -112,6 +114,13 @@ describe.skipIf(!hasDatabase)('v0.4 export', () => {
     const person = await withAdmin(w.db.name, (c) => c.query('SELECT opaque_id, forge_id FROM person_ids'));
     expect(person.rows).toEqual([{ opaque_id: [...userIds][0], forge_id: String(OWNER.id) }]);
     expect(canariesFound(collector, [String(OWNER.id), USER_TOKEN, API_TOKEN])).toEqual([]);
+    // Invariant 33: the key and the endpoint are in no health line, config view, log row or log line.
+    const status = await w.client.status({});
+    if (status.kind !== 'factory') throw new Error('status answered without the factory');
+    expect(status.health.export).toEqual({ on: true, backlog: 0, oldestAgeSeconds: null });
+    const shown = JSON.stringify([status, await w.client.config({}), await w.events()]) + w.log.lines.join('\n');
+    for (const secret of [OTLP_KEY, collector.endpoint, `127.0.0.1:${collector.port}`])
+      expect(shown).not.toContain(secret);
   }, 120_000);
 
   it('(ar) a refused publish and a refused MCP token: two guardrail spans at WARNING, the second run-less', async () => {

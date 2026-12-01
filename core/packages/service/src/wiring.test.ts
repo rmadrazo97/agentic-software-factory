@@ -115,7 +115,12 @@ describe('telemetryFromEnv (v0.4 §3.1 steps 7 to 9, invariant 33)', () => {
       expect(w.droppedResourceKeys).toBe(1);
       // The settings `ServiceConfig.telemetry` keeps hold no endpoint, header or key.
       expect(JSON.stringify(w.settings)).not.toMatch(/sk-lf|127\.0\.0\.1|Basic/);
-      w.telemetry.event({ event: 'kill_switch', decision: 'cancelled', reason: 'killed', extras: { scope: 'factory' } });
+      w.telemetry.event({
+        event: 'kill_switch',
+        decision: 'cancelled',
+        reason: 'killed',
+        extras: { scope: 'factory' },
+      });
       await w.telemetry.flush();
       const req = collector.requests[0];
       expect(req?.headers.authorization).toBe(`Basic ${KEY}`);

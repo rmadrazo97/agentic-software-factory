@@ -107,7 +107,9 @@ describe.skipIf(!baseUrl)('observation queries', () => {
     const r = await withAdmin(db.url, (c) =>
       c.query<{ n: number }>(
         `SELECT count(*)::int AS n FROM pg_locks
-          WHERE locktype = 'advisory' AND classid = $1 AND objid = $2 AND objsubid = 2 AND mode = 'ShareLock' AND granted`,
+          WHERE locktype = 'advisory' AND classid = $1 AND objid = $2 AND objsubid = 2 AND mode = 'ShareLock' AND granted
+            -- Advisory locks are per database: other test files' databases on the cluster do not count.
+            AND database = (SELECT oid FROM pg_database WHERE datname = current_database())`,
         [EXPORT_LOCK.namespace, EXPORT_LOCK.key],
       ),
     );

@@ -1,10 +1,12 @@
 // `startService` (plan §4: the only entry) and the process entry point (`pnpm --filter
 // @asf/service start`). Start-up order: config → Postgres check → context and modules → routes
 // complete → apply `.factory/` (with its locked pack, v0.3 §3.5) → module start (the crash sweep
-// first, then the run module's start-up: v0.3 §3.3) → MCP door (run tokens; with `oauth`, owner
-// sessions calling the catalogue through the invoker) → VM and pin probe → loopback API → loop. Postgres down, a module missing or a route without a handler refuses to
-// start; a bad `.factory/`, a VM that does not answer or a wrong pin start the service anyway and
-// show in `status` (runs then fail their own start checks: fail visible, never run unchecked).
+// first, then the run module's start-up: v0.3 §3.3) → one retention sweep (v0.4 §3.4) → MCP door
+// (run tokens; with `oauth`, owner sessions calling the catalogue through the invoker) → VM and pin
+// probe → loopback API → loop, and beside it the export and sweep timers (v0.4 §3.1 step 2).
+// Postgres down, a module missing or a route without a handler refuses to start; a bad
+// `.factory/`, a VM that does not answer or a wrong pin start the service anyway and show in
+// `status` (runs then fail their own start checks: fail visible, never run unchecked).
 import { realpathSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import {
@@ -42,14 +44,14 @@ import {
   readApiToken,
   readSlackApiToken,
 } from './config.js';
-import {
-  type Module,
-  type PackSource,
-  type RunningService,
-  type ServiceAdapters,
-  type ServiceConfig,
-  type ServiceContext,
-  type ServiceLogger,
+import type {
+  Module,
+  PackSource,
+  RunningService,
+  ServiceAdapters,
+  ServiceConfig,
+  ServiceContext,
+  ServiceLogger,
 } from './context.js';
 import { createHealth, type HealthProbe } from './health.js';
 import { createHttpApi, type HttpApi } from './http.js';
@@ -224,7 +226,10 @@ export async function startService(
   // and the cursor follows the log, whatever the config says (never "on" into `noopTelemetry`).
   const telemetry = adapters.telemetry ?? noopTelemetry;
   const exportOn = config.telemetry?.enabled === true && telemetry !== noopTelemetry;
-  config = { ...config, telemetry: { enabled: exportOn, environment: config.telemetry?.environment ?? config.environment } };
+  config = {
+    ...config,
+    telemetry: { enabled: exportOn, environment: config.telemetry?.environment ?? config.environment },
+  };
   const log = options.log ?? jsonLogger();
   const clock = adapters.clock ?? systemClock;
   const apiToken = adapters.apiToken ?? (await readApiToken(config.apiTokenPath));
@@ -459,22 +464,27 @@ export async function startService(
 
     // `door.auth` (invariant 27): every refusal is a run-log row (never the token or a
     // non-owner's identity); an owner session goes to the operator log only.
+    // The rows are written one after another, in the order the door refused (each insert takes
+    // the export lock in its own transaction, so fire-and-forget inserts could commit out of order).
+    let doorAuthWrites: Promise<unknown> = Promise.resolve();
     const doorAuth = (outcome: DoorAuthOutcome): void => {
       if (outcome === 'ok') {
         log.info('door.auth', { door: 'mcp', outcome });
         return;
       }
-      void store
-        .appendLog({
-          event: 'door.auth',
-          data: { door: 'mcp', outcome },
-          workItemId: null,
-          runId: null,
-          stepId: null,
-          decision: 'refused',
-          reason: null,
-          actor: 'service',
-        })
+      doorAuthWrites = doorAuthWrites
+        .then(() =>
+          store.appendLog({
+            event: 'door.auth',
+            data: { door: 'mcp', outcome },
+            workItemId: null,
+            runId: null,
+            stepId: null,
+            decision: 'refused',
+            reason: null,
+            actor: 'service',
+          }),
+        )
         .catch(() => log.error('door.auth_log_failed'));
     };
 
@@ -517,7 +527,11 @@ export async function startService(
     // Start-up just applied and probed; the loop does both again once their intervals pass.
     if (options.loop?.auto !== false) activeLoop.start();
     // v0.4: the export tick and the hourly sweep, apart from the loop (a hanging endpoint delays no step).
-    const observeTimers = createObserveTimers({ exporter: ctx.exporter, retention: ctx.retention }, log, options.observe);
+    const observeTimers = createObserveTimers(
+      { exporter: ctx.exporter, retention: ctx.retention },
+      log,
+      options.observe,
+    );
     cleanups.push(() => observeTimers.stop());
     if ((options.observe?.auto ?? options.loop?.auto) !== false) observeTimers.start();
     log.info('startup.listening', { api: apiUrl, mcp: mcpUrl });

@@ -221,7 +221,8 @@ export function createObserveTimers(
         .run()
         .then(
           () => undefined,
-          (e: unknown) => log.error('observe.timer_failed', { part: t.name, error: e instanceof Error ? e.name : 'unknown' }),
+          (e: unknown) =>
+            log.error('observe.timer_failed', { part: t.name, error: e instanceof Error ? e.name : 'unknown' }),
         )
         .finally(() => {
           inFlight.delete(p);

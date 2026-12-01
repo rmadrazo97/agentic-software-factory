@@ -20,7 +20,13 @@ export interface SlackDoor {
   poll(): Promise<string[]>;
 }
 
-export async function startSlackDoor(w: World): Promise<SlackDoor> {
+/** v0.4: the weekly post's clock and check interval (scenario aq drives `door.weekly.tick()` by hand). */
+export interface SlackDoorOptions {
+  now?: () => Date;
+  weeklyMs?: number;
+}
+
+export async function startSlackDoor(w: World, o: SlackDoorOptions = {}): Promise<SlackDoor> {
   await w.writePrivate(
     LOCAL_FILES.slack,
     `workspaceId: ${PIN.workspaceId}\nuserId: ${PIN.userId}\nbotToken: ${BOT_TOKEN}\nappToken: ${APP_TOKEN}\n`,
@@ -38,6 +44,9 @@ export async function startSlackDoor(w: World): Promise<SlackDoor> {
     env: { [API_URL_ENV]: w.svc.apiUrl },
     logger: log,
     pollMs: 60 * 60 * 1000,
+    // The weekly check never fires on its own in a scenario: an hour by default.
+    weeklyMs: o.weeklyMs ?? 60 * 60 * 1000,
+    ...(o.now ? { now: o.now } : {}),
     makePort: () => slack,
     makeApi: (baseUrl, apiToken, pin) =>
       createApiClient({ baseUrl, apiToken, door: { kind: 'slack', pin }, fetch: counting }),
