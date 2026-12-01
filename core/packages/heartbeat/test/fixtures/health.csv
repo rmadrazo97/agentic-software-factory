@@ -1,0 +1,14 @@
+app,at,passed
+web,2026-12-07T08:00:00Z,true
+web,2026-12-07T14:00:00Z,true
+web,2026-12-08T08:00:00Z,true
+web,2026-12-08T14:00:00Z,false
+web,2026-12-09T08:00:00Z,true
+web,2026-12-09T14:00:00Z,true
+web,2026-12-10T08:00:00Z,true
+web,2026-12-10T14:00:00Z,true
+web,2026-12-11T08:00:00Z,true
+web,2026-12-11T14:00:00Z,false
+web,2026-12-12T08:00:00Z,true
+web,2026-12-12T14:00:00Z,true
+web,2026-12-04T08:00:00Z,false

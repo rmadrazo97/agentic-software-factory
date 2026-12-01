@@ -1,0 +1,16 @@
+key,app,status,completedAt,reopenedAt
+GH-1,web,completed,2026-12-10T12:00:00Z,
+GH-2,web,completed,2026-12-10T12:00:00Z,
+GH-3,web,completed,2026-12-10T12:00:00Z,
+GH-4,web,completed,2026-12-10T12:00:00Z,
+GH-5,web,completed,2026-12-10T12:00:00Z,
+GH-6,web,completed,2026-12-10T12:00:00Z,
+GH-7,web,completed,2026-12-10T12:00:00Z,
+GH-8,web,completed,2026-12-10T12:00:00Z,
+GH-9,web,completed,2026-12-10T12:00:00Z,
+GH-10,web,completed,2026-12-10T12:00:00Z,
+GH-11,web,completed,2026-12-10T12:00:00Z,
+GH-12,web,open,2026-12-08T12:00:00Z,2026-12-11T12:00:00Z
+GH-13,web,completed,2026-12-10T12:00:00Z,2026-12-09T12:00:00Z
+GH-14,web,completed,2026-12-02T12:00:00Z,
+GH-50,api,merged,,

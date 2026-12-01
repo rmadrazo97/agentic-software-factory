@@ -1,0 +1,10 @@
+app,trigger,key,startedAt,usd
+web,request,GH-1,2026-12-10T02:00:00Z,1.50
+web,request,GH-2,2026-12-09T16:00:00Z,2.25
+web,request,GH-3,2026-12-09T06:00:00Z,0.75
+web,ci-failure,GH-11,2026-12-10T07:00:00Z,0.40
+web,request,GH-13,2026-12-08T09:00:00Z,1.10
+web,request,,2026-12-11T00:00:00Z,0.30
+web,replay,,2026-12-12T00:00:00Z,9.99
+web,request,GH-9,2026-12-06T18:00:00Z,5.00
+api,request,GH-50,2026-12-09T00:00:00Z,0.80

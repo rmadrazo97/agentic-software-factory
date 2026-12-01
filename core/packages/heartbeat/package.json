@@ -1,0 +1,34 @@
+{
+  "name": "@asf/heartbeat",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Delivery's heartbeat: the fixed script (week and series modes, the verdict table, the no-owner rule, the digest block). Pure functions; no store, no model, no network",
+  "license": "UNLICENSED",
+  "type": "module",
+  "engines": {
+    "node": ">=22.22"
+  },
+  "exports": {
+    ".": {
+      "source": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "tsc -b",
+    "typecheck": "tsc -b",
+    "test": "vitest run --config ../../vitest.workspace.ts --project @asf/heartbeat"
+  },
+  "dependencies": {
+    "@asf/api": "workspace:*"
+  },
+  "devDependencies": {
+    "@types/node": "catalog:",
+    "typescript": "catalog:",
+    "vitest": "catalog:"
+  }
+}

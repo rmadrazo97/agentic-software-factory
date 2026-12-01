@@ -1,0 +1,14 @@
+week,app,n,variant,rule,value,count,numerator,denominator
+2026-W29,web,3,all,change-fail.v0,90,10,9,10
+2026-W30,web,3,all,change-fail.v1,10,10,1,10
+2026-W30,web,3,no-auto,change-fail.v1,10,10,1,10
+2026-W30,web,4,all,review-wait.v1,4,12,,
+2026-W30,web,7,all,review-minutes.v1,2,10,20,10
+2026-W31,web,3,all,change-fail.v1,20,10,2,10
+2026-W31,web,3,no-auto,change-fail.v1,20,10,2,10
+2026-W31,web,4,all,review-wait.v1,6,11,,
+2026-W31,web,7,all,review-minutes.v1,1,10,10,10
+2026-W32,web,3,all,change-fail.v1,0,10,0,10
+2026-W32,web,3,no-auto,change-fail.v1,0,10,0,10
+2026-W32,web,4,all,review-wait.v1,8,13,,
+2026-W32,web,7,all,review-minutes.v1,3,10,30,10
