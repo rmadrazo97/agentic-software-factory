@@ -1,63 +1,118 @@
-// The MCP door (plan §10, decision 57): a loopback HTTP server with one tool, `get_step_input`,
-// on the official MCP SDK's streamable HTTP transport in stateless JSON mode. One MCP server
-// and transport per request, so a token is bound to exactly the request that carried it.
-import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
+// The MCP door (v0.1 §10, v0.3 §3.6): a loopback HTTP server on the official MCP SDK's
+// streamable HTTP transport in stateless JSON mode. One MCP server and transport per request,
+// so a bearer is bound to exactly the request that carried it, and the owner check runs on every
+// call. Two endpoints: `/mcp` (step runs with a run token; the owner's agent with an OAuth bearer)
+// and `/session` (the launcher's session: read-only tools only). The door is a resource server
+// only: it serves RFC 9728 metadata naming the authorization server and never issues a token.
+import { createServer, type IncomingMessage, type Server as HttpServer, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { ACTIONS, GET_STEP_INPUT_TOOL, LOOPBACK_HOST, MCP_PATH, type McpDoor, type McpDoorOptions } from '@asf/api';
-import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+import {
+  type ActionInvoker,
+  LOOPBACK_HOST,
+  MCP_PATH,
+  MCP_PROTECTED_RESOURCE_PATH,
+  type McpDoor,
+  type McpDoorOptions,
+  type McpOAuthOptions,
+  S3_DEFAULT_MCP_AUTH_MODE,
+} from '@asf/api';
+import { Server } from '@modelcontextprotocol/sdk/server/index.js';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
-import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
-import { type AuthorizeDeps, authorize } from './authorize.js';
-import { bearerToken, checkRequest, type GuardRefusal, readJsonBody } from './http-guard.js';
+import { CallToolRequestSchema, ListToolsRequestSchema } from '@modelcontextprotocol/sdk/types.js';
+import { type AuthRefusal, identify, OwnerSessions, type Principal } from './authorize.js';
+import { type CallDeps, callTool } from './calls.js';
+import {
+  bearerToken,
+  checkRequest,
+  ENDPOINT_PATHS,
+  type GuardRefusal,
+  type McpEndpoint,
+  readJsonBody,
+} from './http-guard.js';
+import { annotationsOf, findTool, toolsFor } from './tools.js';
 
-export const MCP_SERVER_INFO = { name: 'asf-factory', version: '0.1.0' } as const;
+export const MCP_SERVER_INFO = { name: 'asf-factory', version: '0.3.0' } as const;
 
-const TOOL_DESCRIPTION =
-  'Returns the input of the current factory step (or, in a session, the accepted brief) as JSON. Takes no arguments.';
-
-/** Text of a refused or failed tool call: the code alone, never why in more detail. */
-export function refusalText(code: string): string {
-  return `refused: ${code}`;
+/** What the door was started with, checked once. */
+interface DoorDeps extends CallDeps {
+  sessions: OwnerSessions | null;
+  oauth: McpOAuthOptions | null;
 }
 
-async function callTool(token: string | null, deps: AuthorizeDeps): Promise<CallToolResult> {
-  const result = await authorize(token, deps);
-  if (result.ok) {
-    return {
-      content: [{ type: 'text', text: JSON.stringify(result.input) }],
-      structuredContent: result.input,
-    };
+/** RFC 9728 metadata of one endpoint; the resource is the URL the client reached it by. */
+export function protectedResourceMetadata(host: string, endpoint: McpEndpoint, oauth: McpOAuthOptions) {
+  return {
+    resource: `http://${host}${ENDPOINT_PATHS[endpoint]}`,
+    authorization_servers: [oauth.issuer],
+    bearer_methods_supported: ['header'],
+    resource_name: MCP_SERVER_INFO.name,
+  };
+}
+
+function metadataUrl(host: string, endpoint: McpEndpoint): string {
+  return `http://${host}${MCP_PROTECTED_RESOURCE_PATH}${ENDPOINT_PATHS[endpoint]}`;
+}
+
+function sendRefusal(res: ServerResponse, status: number, message: string, headers: Record<string, string> = {}): void {
+  res.writeHead(status, { 'content-type': 'application/json', connection: 'close', ...headers });
+  res.end(JSON.stringify({ jsonrpc: '2.0', error: { code: -32000, message }, id: null }));
+}
+
+function refuseGuard(res: ServerResponse, r: GuardRefusal): void {
+  sendRefusal(res, r.status, r.message);
+}
+
+/** A 401 always names the scheme (RFC 6750 §3); with OAuth on it also names the metadata (RFC 9728 §5.1). */
+function refuseAuth(res: ServerResponse, r: AuthRefusal, host: string, endpoint: McpEndpoint, deps: DoorDeps): void {
+  const headers: Record<string, string> = {};
+  if (r.status === 401) {
+    const parts: string[] = [];
+    if (r.challenge === 'invalid-token') parts.push('error="invalid_token"');
+    if (deps.oauth) parts.push(`resource_metadata="${metadataUrl(host, endpoint)}"`);
+    headers['www-authenticate'] = parts.length ? `Bearer ${parts.join(', ')}` : 'Bearer';
   }
-  const code = 'refusal' in result ? result.refusal : result.fault;
-  return { isError: true, content: [{ type: 'text', text: refusalText(code) }] };
+  sendRefusal(res, r.status, `refused: ${r.code}`, headers);
 }
 
-function buildServer(token: string | null, deps: AuthorizeDeps): McpServer {
-  const server = new McpServer(MCP_SERVER_INFO, { capabilities: { tools: {} } });
-  server.registerTool(
-    GET_STEP_INPUT_TOOL,
-    {
-      description: TOOL_DESCRIPTION,
-      inputSchema: ACTIONS.getStepInput.input,
-      annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
-    },
-    () => callTool(token, deps),
-  );
+function buildServer(principal: Principal, endpoint: McpEndpoint, deps: DoorDeps): Server {
+  const tools = toolsFor(principal, endpoint, deps.invoke);
+  const server = new Server(MCP_SERVER_INFO, { capabilities: { tools: {} } });
+  server.setRequestHandler(ListToolsRequestSchema, () => ({
+    tools: tools.map((t) => ({
+      name: t.name,
+      description: t.description,
+      inputSchema: t.inputSchema,
+      annotations: annotationsOf(t),
+    })),
+  }));
+  server.setRequestHandler(CallToolRequestSchema, async (req) => {
+    const tool = findTool(tools, req.params.name);
+    if (!tool) return { isError: true, content: [{ type: 'text' as const, text: 'refused: unknown-tool' }] };
+    return callTool(principal, tool, req.params.arguments, deps);
+  });
   return server;
 }
 
-function refuse(res: ServerResponse, r: GuardRefusal): void {
-  res.writeHead(r.status, { 'content-type': 'application/json', connection: 'close' });
-  res.end(JSON.stringify({ jsonrpc: '2.0', error: { code: -32000, message: r.message }, id: null }));
-}
+async function handle(req: IncomingMessage, res: ServerResponse, deps: DoorDeps): Promise<void> {
+  const checked = checkRequest(req);
+  if (!checked.ok) return refuseGuard(res, checked.refusal);
+  const { route } = checked;
+  // `checkRequest` has checked the Host is loopback.
+  const host = req.headers.host as string;
 
-async function handle(req: IncomingMessage, res: ServerResponse, deps: AuthorizeDeps): Promise<void> {
-  const refused = checkRequest(req);
-  if (refused) return refuse(res, refused);
+  if (route.kind === 'resource-metadata') {
+    if (!deps.oauth) return refuseGuard(res, { status: 404, message: 'not found' });
+    res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' });
+    res.end(JSON.stringify(protectedResourceMetadata(host, route.endpoint, deps.oauth)));
+    return;
+  }
+
+  const who = await identify(bearerToken(req), route.endpoint, deps.sessions);
+  if (!who.ok) return refuseAuth(res, who.refusal, host, route.endpoint, deps);
   const body = await readJsonBody(req);
-  if (!body.ok) return refuse(res, body.refusal);
+  if (!body.ok) return refuseGuard(res, body.refusal);
 
-  const server = buildServer(bearerToken(req), deps);
+  const server = buildServer(who.principal, route.endpoint, deps);
   const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
   res.on('close', () => {
     void transport.close();
@@ -67,15 +122,40 @@ async function handle(req: IncomingMessage, res: ServerResponse, deps: Authorize
   await transport.handleRequest(req, res, body.body);
 }
 
+/**
+ * OAuth is on only with all of `verifyUser`, `ownerId` and `oauth`; with any one missing every
+ * OAuth bearer is refused (closed). Spike S3-2 has not run: only `direct` is built.
+ */
+function oauthDeps(opts: McpDoorOptions): { sessions: OwnerSessions | null; oauth: McpOAuthOptions | null } {
+  if (!opts.verifyUser || opts.ownerId === undefined || !opts.oauth) return { sessions: null, oauth: null };
+  const mode = opts.oauth.mode ?? S3_DEFAULT_MCP_AUTH_MODE;
+  if (mode !== 'direct') throw new Error('MCP door OAuth mode proxy is not built (spike S3-2 has not run)');
+  if (!Number.isSafeInteger(opts.ownerId) || opts.ownerId <= 0) throw new Error('MCP door owner ID invalid');
+  let issuer: URL;
+  try {
+    issuer = new URL(opts.oauth.issuer);
+  } catch {
+    throw new Error('MCP door OAuth issuer invalid');
+  }
+  if (issuer.protocol !== 'https:' && !(issuer.protocol === 'http:' && issuer.hostname === LOOPBACK_HOST)) {
+    throw new Error('MCP door OAuth issuer must be https (or loopback http, for tests)');
+  }
+  return {
+    sessions: new OwnerSessions({ verifyUser: opts.verifyUser, ownerId: opts.ownerId }, opts.now),
+    oauth: opts.oauth,
+  };
+}
+
 /** Starts the MCP door on `127.0.0.1` only; any other host is refused before binding. */
 export async function startMcpDoor(opts: McpDoorOptions): Promise<McpDoor> {
   if (opts.host !== LOOPBACK_HOST) throw new Error(`MCP door binds ${LOOPBACK_HOST} only`);
   if (!Number.isInteger(opts.port) || opts.port < 0 || opts.port > 65535) throw new Error('MCP door port invalid');
-  const deps: AuthorizeDeps = { apiToken: opts.apiToken, source: opts.source, now: opts.now };
+  const invoke: ActionInvoker | null = opts.invoke ?? null;
+  const deps: DoorDeps = { source: opts.source, invoke, ...oauthDeps(opts) };
 
-  const http: Server = createServer((req, res) => {
+  const http: HttpServer = createServer((req, res) => {
     handle(req, res, deps).catch(() => {
-      if (!res.headersSent) refuse(res, { status: 400, message: 'bad request' });
+      if (!res.headersSent) refuseGuard(res, { status: 400, message: 'bad request' });
       else res.destroy();
     });
   });

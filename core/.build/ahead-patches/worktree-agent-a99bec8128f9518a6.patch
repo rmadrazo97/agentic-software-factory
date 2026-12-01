@@ -1,0 +1,3902 @@
+From 559976b9422807cedc9684dbdfbf09ac761ff7bd Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Tue, 1 Dec 2026 02:50:21 +0000
+Subject: [PATCH] v0.8 ahead: packages/value (value verdicts: criteria,
+ baseline, judging model, d, words, plain facts)
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01XFDgWAx11SfQwBccSAMnQs
+---
+ core/.build/notes/ahead-v08-value.md         |  97 ++++
+ core/.build/requests/ahead-v08-value.md      |  60 +++
+ core/packages/value/package.json             |  31 ++
+ core/packages/value/src/criteria.test.ts     | 186 +++++++
+ core/packages/value/src/criteria.ts          | 313 +++++++++++
+ core/packages/value/src/facts.test.ts        |  66 +++
+ core/packages/value/src/facts.ts             | 110 ++++
+ core/packages/value/src/index.ts             |  78 +++
+ core/packages/value/src/judge.test.ts        | 438 +++++++++++++++
+ core/packages/value/src/judge.ts             | 526 +++++++++++++++++++
+ core/packages/value/src/model.test.ts        | 140 +++++
+ core/packages/value/src/model.ts             | 193 +++++++
+ core/packages/value/src/proposed-contract.ts |  34 ++
+ core/packages/value/src/render.test.ts       | 103 ++++
+ core/packages/value/src/render.ts            | 109 ++++
+ core/packages/value/src/rng.ts               |  47 ++
+ core/packages/value/src/series.test.ts       | 101 ++++
+ core/packages/value/src/series.ts            | 200 +++++++
+ core/packages/value/src/simulate.test.ts     | 102 ++++
+ core/packages/value/src/simulate.ts          | 164 ++++++
+ core/packages/value/src/stats.test.ts        |  79 +++
+ core/packages/value/src/stats.ts             |  97 ++++
+ core/packages/value/src/testing/synthetic.ts | 150 ++++++
+ core/packages/value/src/types.ts             |  90 ++++
+ core/packages/value/src/weeks.test.ts        |  57 ++
+ core/packages/value/src/weeks.ts             |  67 +++
+ core/packages/value/tsconfig.json            |  10 +
+ core/pnpm-lock.yaml                          |  12 +
+ 28 files changed, 3660 insertions(+)
+ create mode 100644 core/.build/notes/ahead-v08-value.md
+ create mode 100644 core/.build/requests/ahead-v08-value.md
+ create mode 100644 core/packages/value/package.json
+ create mode 100644 core/packages/value/src/criteria.test.ts
+ create mode 100644 core/packages/value/src/criteria.ts
+ create mode 100644 core/packages/value/src/facts.test.ts
+ create mode 100644 core/packages/value/src/facts.ts
+ create mode 100644 core/packages/value/src/index.ts
+ create mode 100644 core/packages/value/src/judge.test.ts
+ create mode 100644 core/packages/value/src/judge.ts
+ create mode 100644 core/packages/value/src/model.test.ts
+ create mode 100644 core/packages/value/src/model.ts
+ create mode 100644 core/packages/value/src/proposed-contract.ts
+ create mode 100644 core/packages/value/src/render.test.ts
+ create mode 100644 core/packages/value/src/render.ts
+ create mode 100644 core/packages/value/src/rng.ts
+ create mode 100644 core/packages/value/src/series.test.ts
+ create mode 100644 core/packages/value/src/series.ts
+ create mode 100644 core/packages/value/src/simulate.test.ts
+ create mode 100644 core/packages/value/src/simulate.ts
+ create mode 100644 core/packages/value/src/stats.test.ts
+ create mode 100644 core/packages/value/src/stats.ts
+ create mode 100644 core/packages/value/src/testing/synthetic.ts
+ create mode 100644 core/packages/value/src/types.ts
+ create mode 100644 core/packages/value/src/weeks.test.ts
+ create mode 100644 core/packages/value/src/weeks.ts
+ create mode 100644 core/packages/value/tsconfig.json
+
+diff --git a/core/.build/notes/ahead-v08-value.md b/core/.build/notes/ahead-v08-value.md
+new file mode 100644
+index 0000000..8357b5b
+--- /dev/null
++++ b/core/.build/notes/ahead-v08-value.md
+@@ -0,0 +1,97 @@
++# ahead-v08-value: `packages/value` (`@asf/value`)
++
++Built ahead for v0.8 (plan-v0.8 §3.4, V8-5's `judge`/`simulate`, V8-6's value pull requests;
++inv-76, scenario (ca)) from docs/value and decision P8. Pure functions: no store, no model, no
++network, no workspace import, no runtime dependency. One line per choice; "(ours)" marks a choice
++with no source in the design.
++
++## Files
++- `src/types.ts`: `WeekRow`, the three words, the fixed constants of docs/value §3, the reason texts.
++- `src/weeks.ts`: ISO weeks in UTC; week 0 is the ISO week of the app's first run row.
++- `src/series.ts`: `computeSeries` (forge facts → weekly rows, one rule on both sides), `baseline.csv`
++  render/parse (strict), `seriesDrift` (weeks a fresh recompute differs; the note prints the count).
++- `src/criteria.ts`: `criteria.md` loader and validator, `pinFile` (the version merged before the
++  first run row is pinned; later merges are edits with date and author), `criteriaVoided`.
++- `src/model.ts`: the judging model (below). `src/simulate.ts`: d. `src/judge.ts`: the rule, forced
++  "cannot tell", standing, the guard, number 3's worse reading, `judge`, `noteTerms`.
++- `src/facts.ts`: plain facts and the P8 terms. `src/render.ts`: the d line, the criteria template,
++  one verdict line per number. `src/proposed-contract.ts`: `VERDICTS` and event shapes for V8-0.
++- `src/testing/synthetic.ts`: seeded synthetic series with a known change, criteria files.
++
++## The statistics choice
++- **Method:** interrupted time series, two-step. A least-squares line (the pre-trend) is fitted to
++  the baseline weeks and projected; the level change is the mean gap of the judged weeks from it.
++  Number 3 is the weekly proportion, number 4 ln(median wait hours), floored at one minute (ours).
++- **Interval:** 95% percentile interval from a **circular block bootstrap** of the residuals
++  (Politis and Romano 1992; Künsch 1989 for the moving-block form), 2,000 resamples (ours), block
++  length round(n^(1/3)) (Hall, Horowitz and Jing 1995). Each resample refits the line, so the
++  trend's uncertainty is in the interval; blocks keep neighbouring weeks together, which is the
++  "robust to autocorrelation" docs/value §3 asks for. A permutation test was rejected: it destroys
++  both trend and autocorrelation.
++- **Why in-package and not a library:** docs/value asks for "a proven statistics package" and plan
++  call 6 recommends `statsmodels` (Python). No permissive JS library offers interrupted time series
++  with autocorrelation-robust errors; `simple-statistics` (ISC) has only the primitives (mean, a
++  one-x regression, quantiles), which are 5 lines each here. So the package has no dependency, and
++  every primitive is tested against NumPy reference values (type-7 quantile, `polyfit`, sample SD),
++  plus a hand-check fixture a spreadsheet reproduces (LINEST, projection, AVERAGE). Call 6 stays open
++  (request 6).
++- **Unweighted weeks (ours):** every qualifying week counts once (≥ 10 events, on both sides); a
++  weighted fit would need a weighted bootstrap and is not checkable in a spreadsheet.
++- **Seeded:** mulberry32, one stream per (seed, computation label), `DEFAULT_SEED = 20261130`. The
++  seed is part of the method: d with another seed prints another d line, which voids the criteria.
++
++## d, the smallest detectable change
++- Simulated per docs/value §3: 1,000 no-change series from the baseline's own trend and residuals
++  by the same block bootstrap, with the horizon's judged weeks (5..12 or 5..24, all present: the
++  weeks the client will exclude cannot be known at install). Under the model a true change g shifts
++  every estimate by g, so "better in 80% of 1,000 series" is exactly g > −q2.5(noise) −
++  noise₍₂₀₁₎; that bound is d_sim (≈ 2.8 standard errors with normal noise; tested against the
++  analytic SE). The interval's half-width is taken from the same simulated noise rather than a
++  nested bootstrap per series (ours, for cost).
++- Fake install dates: every fake week 0 inside the baseline leaving **half the baseline, at least
++  12 weeks**, before it (ours) and 6 judged weeks after its weeks 1–4. With 12 pre-weeks only, the
++  placebo measured trend extrapolation, not noise (a flat 52-week baseline gave d = 10 points
++  against d_sim = 2). d = max(d_sim, largest |change| found).
++- d is a function of the baseline file, the judged directions, the excluded weeks and the seed
++  only, so the service prints it at install (`computeDLine`) and the judge recomputes it; a
++  different line forces "cannot tell: criteria changed" ("computed, never typed"). The line shows
++  d for both numbers at weeks 12 and 24. `checkDLine` is the pre-merge check for the criteria PR.
++- "d exceeds the whole baseline level": number 3 compares d with the mean baseline rate; for number 4
++  the check is made in hours, where a fall can never exceed the level, so it never forces.
++
++## The rule and the words
++- `wordFor` is docs/value §3's table in its order; "better" needs the whole interval above zero
++  (touching zero is not enough) and the guard inside its margin.
++- Week 12 can only count against us: a week-12 "better" is printed with standing `provisional`
++  ("better" stands from week 24); "no better" and "cannot tell" are binding at week 12. This keeps
++  scenario (ca)'s "a week-12 note reads 'better'" and the white paper's "stands only from week 24".
++- Guard: number 3's interval, in **both** readings, must lie below the margin (points); a forced
++  number 3 blocks "better". Number 3's word is its worse reading (worse word, then smaller gain).
++- Forced "cannot tell" (the fixed reasons in `REASONS`): no baseline agreed before install (criteria
++  or baseline not merged before the first run row, or not readable); criteria changed (an edit to
++  Outcome, Judged numbers or the d line after install, for good, even if put back; or a typed d);
++  short baseline (< 12 weeks with ≥ 10 events); d exceeds the level; an other change dated in weeks
++  5..N; fewer than 6 qualifying judged weeks (ours); number 4 with under three reviewers or an
++  unknown count (fail closed). Forced numbers still carry their estimate and counts as evidence.
++- Pinned vs current: the first three lines, the excluded weeks ("named in advance") and the
++  baseline come from the pinned versions; terms, plain facts and constants from the latest merge up
++  to the note date (`asOf`). Other changes are the union of every merged version: never removed,
++  and a removal is printed.
++- Weeks 1–4, weeks after N, baseline rows on or after week 0 and excluded weeks are never read
++  (each tested by planting an outlier there).
++
++## Terms (P8) (ours where docs/value is open; owner to confirm)
++- Governing word: primary 3 → number 3's word. Primary 4 → "better" if 4 is better; else number 4
++  never triggers a term alone, so "no better" only if the guard reads "no better: worse", else
++  "cannot tell". Guard only → "no better" only on "worse", else "cannot tell". Nothing → "cannot tell".
++- "no better" → last month credited, exit free; "cannot tell" → a credit only if an agreed plain
++  fact fails; a blank term → "no term agreed".
++- Plain-fact grammar: `reverts at most <n>`, `monthly spend at most <p>% of reference`,
++  `exit checks done`. A fact we cannot measure counts as failed (ours: what we cannot show we
++  cannot claim). The reference comes from the constant "reference monthly spend".
++
++## Verification (in the worktree)
++- `npx tsc -b packages/value`: ok. Tests: 139 passed, 9 files, ~2 s (`pnpm --filter @asf/value test`).
++- `biome check packages/value`: clean. `pnpm run depcruise`: no violations (432 modules).
++- Licence gate: no runtime dependency added.
++- Not done here (outside the package): the solution `tsconfig.json` reference (request 1).
+diff --git a/core/.build/requests/ahead-v08-value.md b/core/.build/requests/ahead-v08-value.md
+new file mode 100644
+index 0000000..bd5e261
+--- /dev/null
++++ b/core/.build/requests/ahead-v08-value.md
+@@ -0,0 +1,60 @@
++# Requests from ahead-v08-value (`packages/value`, built ahead for v0.8 V8-5/V8-6)
++
++The package imports no workspace package, so nothing below blocks it. These are for V8-0 (wave A)
++and the coordinator. Status lines are for the coordinator.
++
++## 1. (coordinator) Register the package in the solution build
++- Why: `core/tsconfig.json` lists every project; the brief forbids editing it from a build-ahead
++  worktree. Vitest, Biome and dependency-cruiser already pick the package up (verified).
++- Diff (`core/tsconfig.json`, `references`): add `{ "path": "./packages/value" }` (no dependencies, any position).
++- `pnpm-lock.yaml` gains the `packages/value` importer (dev deps from the catalog only); it is in the commit.
++
++## 2. (V8-0, api `states.ts`) `VERDICTS`
++- Why: plan §5 names `VERDICTS`; the package defines it in `src/proposed-contract.ts`.
++- Diff:
++  ```ts
++  +/** The three words of a value note (docs/value §3), in the table's order. */
++  +export const VERDICTS = ['better', 'no better', 'cannot tell'] as const;
++  +export type Verdict = (typeof VERDICTS)[number];
++  ```
++  Then `@asf/value` re-exports `VERDICTS` from `@asf/api` and `src/proposed-contract.ts` goes.
++
++## 3. (V8-0, api `events.ts`) `value.note` event data
++- Why: plan §5 lists `value.note`; docs/value §4 "linked from one digest event line". Counts and words only.
++- Diff (`LOG_EVENTS`):
++  ```ts
++  +  'value.note': z
++  +    .object({
++  +      app: z.string().min(1).max(64),
++  +      week: z.number().int().min(12).multipleOf(12),
++  +      path: z.string().regex(/^\.factory\/value\/week-\d{2,3}\.md$/),
++  +      prUrl: z.string().url(),
++  +      governing: z.enum(VERDICTS),
++  +      words: z
++  +        .array(z.object({ number: z.union([z.literal(3), z.literal(4)]), word: z.enum(VERDICTS),
++  +          standing: z.enum(['binding', 'provisional']) }).strict())
++  +        .max(2),
++  +    })
++  +    .strict(),
++  ```
++  (Shape in `src/proposed-contract.ts` `ValueNoteEventData`.)
++
++## 4. (V8-0, api `actions.ts`) `DigestView.valueNote?`
++- Diff: `valueNote?: { app: string; week: number; governing: Verdict; prUrl: string }` on the digest view
++  (shape `DigestValueNote` in `src/proposed-contract.ts`).
++
++## 5. (owner / V8-5) Where the code lives, and the import rule
++- Plan §4 puts `judge.ts` and `simulate.ts` inside `packages/heartbeat`, and §8 wave B says heartbeat
++  imports only `seams` and `api`. Two options:
++  - (a) V8-5 adds `@asf/value` as a dependency of `@asf/heartbeat` and a dependency-cruiser rule
++    `heartbeat-imports-only-seams-api-value`; `judge`/`simulate` in heartbeat are one-line calls
++    (plan 3.4: "thin calls to it"). Recommended: the client's CI rerun can depend on this one
++    small package, with no seams or api.
++  - (b) V8-5 moves `packages/value/src/**` into `packages/heartbeat/src/value/**` unchanged.
++
++## 6. (owner, call 6) The statistics package
++- Plan call 6 recommends `statsmodels` in a network-less job and "no hand-written statistics (value 4)".
++  This package implements the model in TypeScript with no dependency (reasons in
++  `notes/ahead-v08-value.md`, "The statistics choice"). If VA-1 keeps `statsmodels`, this package
++  stays the reference the fixtures are checked against and V8-5 makes `judge` call the Python job;
++  if VA-1 accepts the in-package method, value §"Values check" row 4 needs the owner's amendment.
+diff --git a/core/packages/value/package.json b/core/packages/value/package.json
+new file mode 100644
+index 0000000..ecb9063
+--- /dev/null
++++ b/core/packages/value/package.json
+@@ -0,0 +1,31 @@
++{
++  "name": "@asf/value",
++  "version": "0.1.0",
++  "private": true,
++  "description": "Value verdicts (docs/value): criteria, baseline, the judging model, d, the three words and the plain facts. Pure functions",
++  "license": "UNLICENSED",
++  "type": "module",
++  "engines": {
++    "node": ">=22.22"
++  },
++  "exports": {
++    ".": {
++      "source": "./src/index.ts",
++      "types": "./dist/index.d.ts",
++      "default": "./dist/index.js"
++    }
++  },
++  "files": [
++    "dist"
++  ],
++  "scripts": {
++    "build": "tsc -b",
++    "typecheck": "tsc -b",
++    "test": "vitest run --config ../../vitest.workspace.ts --project @asf/value"
++  },
++  "devDependencies": {
++    "@types/node": "catalog:",
++    "typescript": "catalog:",
++    "vitest": "catalog:"
++  }
++}
+diff --git a/core/packages/value/src/criteria.test.ts b/core/packages/value/src/criteria.test.ts
+new file mode 100644
+index 0000000..a1f2a6c
+--- /dev/null
++++ b/core/packages/value/src/criteria.test.ts
+@@ -0,0 +1,186 @@
++import { describe, expect, it } from 'vitest';
++import {
++  criteriaVoided,
++  parseCriteria,
++  parseExcludedWeeks,
++  parseJudgedNumbers,
++  pinFile,
++  pinnedLines,
++  type Revision,
++} from './criteria.js';
++import { renderCriteriaTemplate } from './render.js';
++import { criteriaText } from './testing/synthetic.js';
++
++describe('criteria.md loader', () => {
++  it('reads a filled file', () => {
++    const r = parseCriteria(
++      criteriaText({
++        judgedNumbers: 'primary 4 down; guard 3 margin 1.5 points',
++        dLine: 'number 3: 4.10 points at week 12',
++        excludedWeeks: '2026-W52 to 2027-W01, 2026-W30',
++        otherChanges: ['2026-10-12: two   hires'],
++      }),
++    );
++    expect(r.ok).toBe(true);
++    if (!r.ok) return;
++    expect(r.findings).toEqual([]);
++    expect(r.criteria).toMatchObject({
++      outcome: 'Fewer broken releases, so the team ships on Fridays',
++      judged: { primary: { number: 4, direction: 'down' }, guard: { number: 3, marginPoints: 1.5 } },
++      dLine: 'number 3: 4.10 points at week 12',
++      excludedWeeks: ['2026-W30', '2026-W52', '2026-W53', '2027-W01'],
++      otherChanges: [{ date: '2026-10-12', text: 'two hires' }],
++      terms: {
++        ifNoBetter: 'The last month is credited and exit is free.',
++        ifCannotTell: 'A credit only if an agreed plain fact fails.',
++      },
++    });
++    expect(r.criteria.plainFacts.map((f) => f.kind)).toEqual(['reverts', 'spend', 'exit-checks']);
++    expect(r.criteria.constants['reference monthly spend']).toBe('400 USD');
++  });
++
++  it('reads the onboarding template, with warnings for its blanks', () => {
++    const r = parseCriteria(
++      renderCriteriaTemplate({ app: 'shop', judgedNumbers: 'primary 3 down; guard 3 margin 2 points', dLine: 'x' }),
++    );
++    expect(r.ok).toBe(true);
++    if (!r.ok) return;
++    const messages = r.findings.map((f) => `${f.severity}: ${f.message}`);
++    expect(messages).toContain('warning: a term line is blank: every note prints "no term agreed"');
++    expect(messages).toContain('warning: no plain fact agreed: at "cannot tell" no credit can be due');
++    expect(messages).toContain('warning: constant "hourly rate" is not entered');
++    expect(r.criteria.terms).toEqual({ ifNoBetter: '', ifCannotTell: '' });
++  });
++
++  it.each([
++    [
++      'primary 3 down; guard 3 margin 2 points',
++      { primary: { number: 3, direction: 'down' }, guard: { number: 3, marginPoints: 2 } },
++    ],
++    [
++      'Primary 4 DOWN ;  guard 3 margin 0.5 point',
++      { primary: { number: 4, direction: 'down' }, guard: { number: 3, marginPoints: 0.5 } },
++    ],
++    ['guard 3 margin 2 points', { primary: null, guard: { number: 3, marginPoints: 2 } }],
++    ['none', { primary: null, guard: null }],
++  ])('judged numbers: "%s"', (text, expected) => {
++    expect(parseJudgedNumbers(text)).toEqual(expected);
++  });
++
++  it.each([
++    ['primary 4 down', /always the guard/],
++    ['primary 7 down; guard 3 margin 2 points', /cannot read/],
++    ['primary 3 down; primary 4 down; guard 3 margin 2 points', /two primaries/],
++    ['primary 3 down; guard 4 margin 2 points', /cannot read/],
++    ['primary 3 down; guard 3 margin 0 points', /above zero/],
++    ['primary 3 sideways; guard 3 margin 2 points', /cannot read/],
++  ])('judged numbers refuse "%s"', (text, message) => {
++    expect(parseJudgedNumbers(text)).toMatch(message);
++  });
++
++  it('excluded weeks: lists, ranges and refusals', () => {
++    expect(parseExcludedWeeks('none')).toEqual([]);
++    expect(parseExcludedWeeks('2026-W01, 2026-W01')).toEqual(['2026-W01']);
++    expect(parseExcludedWeeks('2026-W02 to 2026-W01')).toMatch(/backwards/);
++    expect(parseExcludedWeeks('christmas')).toMatch(/not an ISO week/);
++    expect(parseExcludedWeeks('2020-W01 to 2026-W01')).toMatch(/two years/);
++  });
++
++  it.each([
++    ['an unknown line', (t: string) => `${t}\nSpeed: much faster\n`, /unknown line/],
++    ['a missing Outcome', (t: string) => t.replace(/^Outcome:.*$/m, ''), /missing "Outcome:"/],
++    ['a blank Outcome', (t: string) => t.replace(/^Outcome:.*$/m, 'Outcome:'), /"Outcome" is blank/],
++    ['a repeated line', (t: string) => `${t}\nOutcome: again\n`, /appears twice/],
++    [
++      'a bad other change',
++      (t: string) => t.replace('Other changes:', 'Other changes:\n- last spring: a hire'),
++      /YYYY-MM-DD/,
++    ],
++    [
++      'an unknown plain fact',
++      (t: string) => t.replace('Plain facts:', 'Plain facts:\n- it feels faster'),
++      /a plain fact reads/,
++    ],
++    ['an unknown term', (t: string) => t.replace('Terms:', 'Terms:\n- If better: a bonus'), /a term reads/],
++    ['a list item outside a list', (t: string) => `- stray\n${t}`, /outside a list/],
++  ])('refuses %s', (_name, edit, message) => {
++    const r = parseCriteria(edit(criteriaText({})));
++    expect(r.ok).toBe(false);
++    expect(r.findings.map((f) => f.message).join('\n')).toMatch(message);
++  });
++});
++
++describe('pinning at install and the void rule', () => {
++  const firstRunAt = '2026-03-04T10:00:00Z';
++  const v1 = criteriaText({ dLine: 'number 3: 4.10 points at week 12' });
++  const rev = (mergedAt: string, text: string, author = 'p-1'): Revision => ({ mergedAt, author, text });
++
++  it('the version merged before the first run row is pinned', () => {
++    const pin = pinFile([rev('2026-03-01T00:00:00Z', 'old'), rev('2026-03-03T00:00:00Z', v1)], firstRunAt);
++    expect(pin.status).toBe('agreed');
++    if (pin.status === 'agreed') expect(pin.pinned.text).toBe(v1);
++  });
++
++  it('never merged before install: not agreed', () => {
++    expect(pinFile([], firstRunAt)).toEqual({ status: 'not agreed' });
++    expect(pinFile([rev('2026-03-04T10:00:00Z', v1)], firstRunAt)).toEqual({ status: 'not agreed' });
++  });
++
++  it('edits to constants, terms, facts and other changes are printed and do not void', () => {
++    const later = v1
++      .replace('- seats: 5', '- seats: 6')
++      .replace('Other changes:', 'Other changes:\n- 2026-05-01: re-organisation')
++      .replace('reverts at most 40', 'reverts at most 30');
++    const pin = pinFile([rev('2026-03-03T00:00:00Z', v1), rev('2026-04-01T00:00:00Z', later, 'p-2')], firstRunAt);
++    expect(pin.status === 'agreed' && pin.edits).toEqual([
++      { mergedAt: '2026-04-01T00:00:00Z', author: 'p-2', changedPinnedLines: [], voids: false },
++    ]);
++    expect(criteriaVoided(pin)).toBe(false);
++    expect(pin.status === 'agreed' && pin.current.text).toBe(later);
++  });
++
++  it.each([
++    ['Outcome', v1.replace('ships on Fridays', 'ships faster')],
++    ['Judged numbers', v1.replace('margin 2 points', 'margin 5 points')],
++    ['Smallest detectable change', v1.replace('4.10 points', '2.00 points')],
++  ])('an edit to %s voids the verdict', (key, edited) => {
++    const pin = pinFile([rev('2026-03-03T00:00:00Z', v1), rev('2026-04-01T00:00:00Z', edited, 'p-2')], firstRunAt);
++    expect(criteriaVoided(pin)).toBe(true);
++    expect(pin.status === 'agreed' && pin.edits[0]?.changedPinnedLines).toEqual([key]);
++  });
++
++  it('whitespace alone is not an edit', () => {
++    const pin = pinFile(
++      [
++        rev('2026-03-03T00:00:00Z', v1),
++        rev('2026-04-01T00:00:00Z', v1.replace('Outcome: Fewer', 'Outcome:   Fewer  ')),
++      ],
++      firstRunAt,
++    );
++    expect(criteriaVoided(pin)).toBe(false);
++  });
++
++  it('voiding is for good: putting the line back does not restore the verdict', () => {
++    const edited = v1.replace('ships on Fridays', 'ships faster');
++    const pin = pinFile(
++      [rev('2026-03-03T00:00:00Z', v1), rev('2026-04-01T00:00:00Z', edited), rev('2026-04-02T00:00:00Z', v1)],
++      firstRunAt,
++    );
++    expect(criteriaVoided(pin)).toBe(true);
++  });
++
++  it('an edit merged after the note date does not alter that note', () => {
++    const edited = v1.replace('ships on Fridays', 'ships faster');
++    const revs = [rev('2026-03-03T00:00:00Z', v1), rev('2026-06-01T00:00:00Z', edited)];
++    expect(criteriaVoided(pinFile(revs, firstRunAt, '2026-05-31T00:00:00Z'))).toBe(false);
++    expect(criteriaVoided(pinFile(revs, firstRunAt, '2026-06-02T00:00:00Z'))).toBe(true);
++  });
++
++  it('reads the pinned lines by key, not position', () => {
++    expect(pinnedLines('Judged numbers: none\nOutcome:  a  b ')).toEqual({
++      Outcome: 'a b',
++      'Judged numbers': 'none',
++      'Smallest detectable change': null,
++    });
++  });
++});
+diff --git a/core/packages/value/src/criteria.ts b/core/packages/value/src/criteria.ts
+new file mode 100644
+index 0000000..71bce64
+--- /dev/null
++++ b/core/packages/value/src/criteria.ts
+@@ -0,0 +1,313 @@
++// `.factory/value/criteria.md`: the loader, the validator, the pin at install and the void rule
++// (docs/value §1). The file is a template the service opens at onboarding and people edit and
++// merge; this module reads it line by line, so a person can write it in the forge's editor.
++//
++// Layout (ours, one `Key: value` per line, lists as `- ` bullets under a key with no value):
++//
++//   Outcome: <the business reason, in the client's words>
++//   Judged numbers: primary 4 down; guard 3 margin 2 points      (or: guard 3 margin 2 points | none)
++//   Smallest detectable change: <computed by the service; never typed>
++//   Excluded weeks: 2026-W52, 2027-W01 to 2027-W02               (or: none)
++//   Other changes:
++//   - 2026-10-12: two hires
++//   Terms:
++//   - If no better: <text>
++//   - If cannot tell or no history: <text>
++//   Plain facts:
++//   - reverts at most 4
++//   Constants:
++//   - fee: 1500 USD a month
++//
++// Headings (`#`) and one-line HTML comments are ignored.
++
++import { type PlainFact, parsePlainFact } from './facts.js';
++import type { Direction, Finding, JudgedNumber } from './types.js';
++import { isIsoWeek, parseInstant, weekFromOrdinal, weekOrdinal } from './weeks.js';
++
++export interface JudgedNumbers {
++  primary: { number: JudgedNumber; direction: Direction } | null;
++  /** Number 3 is always the guard, with a not-worse margin in percentage points. */
++  guard: { number: 3; marginPoints: number } | null;
++}
++
++export interface OtherChange {
++  date: string;
++  text: string;
++}
++
++export interface Criteria {
++  outcome: string;
++  judged: JudgedNumbers;
++  /** The "Smallest detectable change" line's value, as written. */
++  dLine: string;
++  excludedWeeks: string[];
++  otherChanges: OtherChange[];
++  terms: { ifNoBetter: string; ifCannotTell: string };
++  plainFacts: PlainFact[];
++  constants: Record<string, string>;
++}
++
++/** The first three lines: an edit to any of them voids the verdict. */
++export const PINNED_KEYS = ['Outcome', 'Judged numbers', 'Smallest detectable change'] as const;
++const LIST_KEYS = ['Other changes', 'Terms', 'Plain facts', 'Constants'] as const;
++const LINE_KEYS = [...PINNED_KEYS, 'Excluded weeks'] as const;
++/** Constants the cost section needs (docs/value §1). */
++export const REQUIRED_CONSTANTS = [
++  'fee',
++  'seats',
++  'hosts',
++  'telemetry plan',
++  'hourly rate',
++  'reference monthly spend',
++] as const;
++export const TERM_NO_BETTER = 'If no better';
++export const TERM_CANNOT_TELL = 'If cannot tell or no history';
++
++export type ParsedCriteria = { ok: true; criteria: Criteria; findings: Finding[] } | { ok: false; findings: Finding[] };
++
++function norm(s: string): string {
++  return s.trim().replace(/\s+/g, ' ');
++}
++
++export function parseJudgedNumbers(value: string): JudgedNumbers | string {
++  const v = norm(value).toLowerCase();
++  if (v === 'none') return { primary: null, guard: null };
++  const out: JudgedNumbers = { primary: null, guard: null };
++  for (const part of v.split(';').map((p) => p.trim())) {
++    let m = /^primary ([34]) (down|up)$/.exec(part);
++    if (m) {
++      if (out.primary) return 'two primaries';
++      out.primary = { number: Number(m[1]) as JudgedNumber, direction: m[2] as Direction };
++      continue;
++    }
++    m = /^guard 3 margin (\d{1,3}(?:\.\d{1,2})?) points?$/.exec(part);
++    if (m) {
++      if (out.guard) return 'two guards';
++      const margin = Number(m[1]);
++      if (!(margin > 0)) return 'the guard margin must be above zero';
++      out.guard = { number: 3, marginPoints: margin };
++      continue;
++    }
++    return `cannot read "${part}": write "primary 3|4 down|up; guard 3 margin <points> points", a guard alone, or "none"`;
++  }
++  if (out.primary && !out.guard) return 'number 3 is always the guard: add "guard 3 margin <points> points"';
++  return out;
++}
++
++export function parseExcludedWeeks(value: string): string[] | string {
++  const v = norm(value);
++  if (v === '' || v.toLowerCase() === 'none') return [];
++  const weeks: string[] = [];
++  for (const part of v.split(',').map((p) => p.trim())) {
++    const m = /^(\S+)(?: to (\S+))?$/.exec(part);
++    const a = m?.[1] ?? '';
++    const b = m?.[2] ?? a;
++    if (!isIsoWeek(a) || !isIsoWeek(b)) return `not an ISO week or range: "${part}"`;
++    const from = weekOrdinal(a);
++    const to = weekOrdinal(b);
++    if (to < from) return `range runs backwards: "${part}"`;
++    if (to - from > 104) return `range longer than two years: "${part}"`;
++    for (let o = from; o <= to; o += 1) weeks.push(weekFromOrdinal(o));
++  }
++  return [...new Set(weeks)].sort((x, y) => weekOrdinal(x) - weekOrdinal(y));
++}
++
++/** Reads criteria.md. `ok` is false only on errors; warnings (blank terms, missing constants) stay. */
++export function parseCriteria(text: string): ParsedCriteria {
++  const findings: Finding[] = [];
++  const err = (line: number, message: string) => findings.push({ severity: 'error', line, message });
++  const lineValues = new Map<string, { value: string; line: number }>();
++  const lists = new Map<string, { value: string; line: number }[]>();
++  let current: string | null = null;
++
++  const lines = text.replace(/\r\n/g, '\n').split('\n');
++  for (const [i, raw] of lines.entries()) {
++    const line = i + 1;
++    const t = raw.trim();
++    if (t === '' || t.startsWith('#') || /^<!--.*-->$/.test(t)) continue;
++    if (t.startsWith('- ')) {
++      if (current) lists.get(current)?.push({ value: t.slice(2).trim(), line });
++      else err(line, 'a list item outside a list');
++      continue;
++    }
++    const m = /^([^:]+):(.*)$/.exec(t);
++    const key = m ? norm(m[1] ?? '') : '';
++    const value = m ? (m[2] ?? '').trim() : '';
++    if ((LIST_KEYS as readonly string[]).includes(key)) {
++      if (lists.has(key)) err(line, `"${key}" appears twice`);
++      else if (value !== '') err(line, `"${key}:" takes a list of "- " lines below it`);
++      else {
++        lists.set(key, []);
++        current = key;
++      }
++      continue;
++    }
++    current = null;
++    if ((LINE_KEYS as readonly string[]).includes(key)) {
++      if (lineValues.has(key)) err(line, `"${key}" appears twice`);
++      else lineValues.set(key, { value, line });
++      continue;
++    }
++    err(line, `unknown line: "${t.slice(0, 60)}"`);
++  }
++
++  for (const key of PINNED_KEYS) {
++    const v = lineValues.get(key);
++    if (!v) err(0, `missing "${key}:" line`);
++    else if (v.value === '' && key !== 'Smallest detectable change') err(v.line, `"${key}" is blank`);
++  }
++
++  let judged: JudgedNumbers = { primary: null, guard: null };
++  const jn = lineValues.get('Judged numbers');
++  if (jn && jn.value !== '') {
++    const r = parseJudgedNumbers(jn.value);
++    if (typeof r === 'string') err(jn.line, r);
++    else judged = r;
++  }
++
++  let excludedWeeks: string[] = [];
++  const ex = lineValues.get('Excluded weeks');
++  if (ex) {
++    const r = parseExcludedWeeks(ex.value);
++    if (typeof r === 'string') err(ex.line, r);
++    else excludedWeeks = r;
++  }
++
++  const otherChanges: OtherChange[] = [];
++  for (const item of lists.get('Other changes') ?? []) {
++    const m = /^(\d{4}-\d{2}-\d{2}):\s*(.+)$/.exec(item.value);
++    if (!m || Number.isNaN(parseInstant(m[1] ?? '').getTime())) {
++      err(item.line, 'an other change reads "- YYYY-MM-DD: what changed"');
++      continue;
++    }
++    otherChanges.push({ date: m[1] ?? '', text: norm(m[2] ?? '') });
++  }
++
++  const terms = { ifNoBetter: '', ifCannotTell: '' };
++  for (const item of lists.get('Terms') ?? []) {
++    const m = /^([^:]+):(.*)$/.exec(item.value);
++    const key = m ? norm(m[1] ?? '') : '';
++    if (key === TERM_NO_BETTER) terms.ifNoBetter = norm(m?.[2] ?? '');
++    else if (key === TERM_CANNOT_TELL) terms.ifCannotTell = norm(m?.[2] ?? '');
++    else err(item.line, `a term reads "- ${TERM_NO_BETTER}: ..." or "- ${TERM_CANNOT_TELL}: ..."`);
++  }
++  if (terms.ifNoBetter === '' || terms.ifCannotTell === '') {
++    findings.push({ severity: 'warning', message: 'a term line is blank: every note prints "no term agreed"' });
++  }
++
++  const plainFacts: PlainFact[] = [];
++  for (const item of lists.get('Plain facts') ?? []) {
++    const f = parsePlainFact(item.value);
++    if (!f) {
++      err(
++        item.line,
++        'a plain fact reads "reverts at most <n>", "monthly spend at most <p>% of reference" or "exit checks done"',
++      );
++      continue;
++    }
++    plainFacts.push(f);
++  }
++  if (plainFacts.length === 0) {
++    findings.push({ severity: 'warning', message: 'no plain fact agreed: at "cannot tell" no credit can be due' });
++  }
++
++  const constants: Record<string, string> = {};
++  for (const item of lists.get('Constants') ?? []) {
++    const m = /^([^:]+):(.*)$/.exec(item.value);
++    if (!m) {
++      err(item.line, 'a constant reads "- name: value"');
++      continue;
++    }
++    constants[norm(m[1] ?? '').toLowerCase()] = norm(m[2] ?? '');
++  }
++  for (const c of REQUIRED_CONSTANTS) {
++    if (!constants[c]) findings.push({ severity: 'warning', message: `constant "${c}" is not entered` });
++  }
++
++  if (findings.some((f) => f.severity === 'error')) return { ok: false, findings };
++  return {
++    ok: true,
++    findings,
++    criteria: {
++      outcome: norm(lineValues.get('Outcome')?.value ?? ''),
++      judged,
++      dLine: norm(lineValues.get('Smallest detectable change')?.value ?? ''),
++      excludedWeeks,
++      otherChanges,
++      terms,
++      plainFacts,
++      constants,
++    },
++  };
++}
++
++/** The values of the three pinned lines, whitespace-normalised, for the void rule. */
++export function pinnedLines(text: string): Record<(typeof PINNED_KEYS)[number], string | null> {
++  const out: Record<string, string | null> = {};
++  for (const key of PINNED_KEYS) out[key] = null;
++  for (const raw of text.replace(/\r\n/g, '\n').split('\n')) {
++    const m = /^([^:]+):(.*)$/.exec(raw.trim());
++    const key = m ? norm(m[1] ?? '') : '';
++    if ((PINNED_KEYS as readonly string[]).includes(key) && out[key] === null) out[key] = norm(m?.[2] ?? '');
++  }
++  return out as Record<(typeof PINNED_KEYS)[number], string | null>;
++}
++
++/** A merged version of a file under `.factory/value/`, from the forge's history. */
++export interface Revision {
++  /** When the pull request merged it: an ISO 8601 date-time. */
++  mergedAt: string;
++  /** Opaque ID of whoever merged it (printed, never resolved here). */
++  author: string;
++  text: string;
++}
++
++export interface Edit {
++  mergedAt: string;
++  author: string;
++  /** Pinned lines this edit changed against the pinned version. */
++  changedPinnedLines: string[];
++  voids: boolean;
++}
++
++export type PinnedFile =
++  | { status: 'not agreed' }
++  | { status: 'agreed'; pinned: Revision; current: Revision; edits: Edit[] };
++
++function sortedRevisions(revisions: readonly Revision[], asOf?: string): Revision[] {
++  const at = (r: Revision) => {
++    const t = parseInstant(r.mergedAt).getTime();
++    if (Number.isNaN(t)) throw new RangeError(`revision mergedAt is not a date-time: ${r.mergedAt}`);
++    return t;
++  };
++  const limit = asOf === undefined ? Number.POSITIVE_INFINITY : parseInstant(asOf).getTime();
++  return [...revisions].filter((r) => at(r) <= limit).sort((a, b) => at(a) - at(b));
++}
++
++/**
++ * Pins a file at install: the version merged before the app's first run row is the agreed one.
++ * Never merged before it: "not agreed". Every later merge is an edit, printed with its date and
++ * author; for criteria.md, an edit that changes a pinned line voids the verdict, for good, even if
++ * a later edit puts the line back. Revisions merged after `asOf` (the note's date) are ignored.
++ */
++export function pinFile(revisions: readonly Revision[], firstRunAt: string, asOf?: string): PinnedFile {
++  const firstRun = parseInstant(firstRunAt).getTime();
++  if (Number.isNaN(firstRun)) throw new RangeError(`firstRunAt is not a date-time: ${firstRunAt}`);
++  const all = sortedRevisions(revisions, asOf);
++  const before = all.filter((r) => parseInstant(r.mergedAt).getTime() < firstRun);
++  const pinned = before[before.length - 1];
++  if (!pinned) return { status: 'not agreed' };
++  const after = all.filter((r) => parseInstant(r.mergedAt).getTime() >= firstRun);
++  const base = pinnedLines(pinned.text);
++  const edits = after.map((r): Edit => {
++    const lines = pinnedLines(r.text);
++    const changed = PINNED_KEYS.filter((k) => lines[k] !== base[k]);
++    return { mergedAt: r.mergedAt, author: r.author, changedPinnedLines: [...changed], voids: changed.length > 0 };
++  });
++  return { status: 'agreed', pinned, current: after[after.length - 1] ?? pinned, edits };
++}
++
++/** True when an edit after install changed one of the first three criteria lines. */
++export function criteriaVoided(pin: PinnedFile): boolean {
++  return pin.status === 'agreed' && pin.edits.some((e) => e.voids);
++}
+diff --git a/core/packages/value/src/facts.test.ts b/core/packages/value/src/facts.test.ts
+new file mode 100644
+index 0000000..dd1824f
+--- /dev/null
++++ b/core/packages/value/src/facts.test.ts
+@@ -0,0 +1,66 @@
++import { describe, expect, it } from 'vitest';
++import { checkPlainFacts, type PlainFact, parsePlainFact, termOutcome } from './facts.js';
++
++const facts = ['reverts at most 3', 'monthly spend at most 120% of reference', 'exit checks done'].map(
++  (l) => parsePlainFact(l) as PlainFact,
++);
++
++describe('plain facts (P8: at "cannot tell", a credit only if an agreed plain fact fails)', () => {
++  it('parses the three kinds and nothing else', () => {
++    expect(facts.map((f) => f.kind)).toEqual(['reverts', 'spend', 'exit-checks']);
++    expect(parsePlainFact('Reverts  at most 3')).toMatchObject({ kind: 'reverts', atMost: 3 });
++    expect(parsePlainFact('monthly spend at most 99.5% of reference')).toMatchObject({
++      atMostPercentOfReference: 99.5,
++    });
++    expect(parsePlainFact('reverts at most a few')).toBeNull();
++    expect(parsePlainFact('the team is happy')).toBeNull();
++  });
++
++  it('every fact holds', () => {
++    const r = checkPlainFacts(facts, {
++      revertsInJudgedWeeks: 3,
++      referenceMonthlySpend: 400,
++      monthlySpend: [
++        { month: '2026-04', amount: 300 },
++        { month: '2026-05', amount: 480 },
++      ],
++      exitChecks: { done: 4, total: 4 },
++    });
++    expect(r.map((c) => c.result)).toEqual(['holds', 'holds', 'holds']);
++    expect(r[1]?.observed).toBe('highest month 2026-05: 480 against a limit of 480');
++  });
++
++  it('each fact can fail', () => {
++    const r = checkPlainFacts(facts, {
++      revertsInJudgedWeeks: 4,
++      referenceMonthlySpend: 400,
++      monthlySpend: [{ month: '2026-04', amount: 481 }],
++      exitChecks: { done: 3, total: 4 },
++    });
++    expect(r.map((c) => c.result)).toEqual(['fails', 'fails', 'fails']);
++  });
++
++  it('a fact we cannot measure is not measured, and counts as failed', () => {
++    const r = checkPlainFacts(facts, {});
++    expect(r.map((c) => c.result)).toEqual(['not measured', 'not measured', 'not measured']);
++    const t = termOutcome({ word: 'cannot tell', termsAgreed: true, facts: r });
++    expect(t.kind).toBe('credit');
++  });
++});
++
++describe('the terms', () => {
++  const holds = checkPlainFacts(facts.slice(0, 1), { revertsInJudgedWeeks: 0 });
++  const fails = checkPlainFacts(facts.slice(0, 1), { revertsInJudgedWeeks: 9 });
++
++  it.each([
++    ['better', true, holds, 'nothing'],
++    ['no better', true, holds, 'credit last month, free exit'],
++    ['cannot tell', true, holds, 'no credit'],
++    ['cannot tell', true, fails, 'credit'],
++    ['cannot tell', true, [], 'no credit'],
++    ['no better', false, holds, 'no term agreed'],
++    ['cannot tell', false, fails, 'no term agreed'],
++  ] as const)('%s, terms agreed %s → %s', (word, termsAgreed, f, kind) => {
++    expect(termOutcome({ word, termsAgreed, facts: f }).kind).toBe(kind as string);
++  });
++});
+diff --git a/core/packages/value/src/facts.ts b/core/packages/value/src/facts.ts
+new file mode 100644
+index 0000000..304f9e3
+--- /dev/null
++++ b/core/packages/value/src/facts.ts
+@@ -0,0 +1,110 @@
++// Plain facts and the two terms (decision P8, docs/value §5). At "cannot tell" the client gets a
++// credit only if an agreed plain fact fails; the facts are the note's section 2: reverts, spend
++// against the reference, exit checks. At "no better" the last month is credited and exit is free.
++
++import type { Word } from './types.js';
++
++/**
++ * A plain fact as written under "Plain facts:" in criteria.md. Grammar (ours), one per line:
++ * - `reverts at most <n>`: reverts and hotfixes in the judged weeks, all changes counted
++ * - `monthly spend at most <p>% of reference`: every judged month's model spend
++ * - `exit checks done`: every exit check in HANDOVER.md is done
++ */
++export type PlainFact =
++  | { kind: 'reverts'; atMost: number; text: string }
++  | { kind: 'spend'; atMostPercentOfReference: number; text: string }
++  | { kind: 'exit-checks'; text: string };
++
++export function parsePlainFact(line: string): PlainFact | null {
++  const text = line.trim().replace(/\s+/g, ' ');
++  const lower = text.toLowerCase();
++  let m = /^reverts at most (0|[1-9]\d{0,5})$/.exec(lower);
++  if (m) return { kind: 'reverts', atMost: Number(m[1]), text };
++  m = /^monthly spend at most ([1-9]\d{0,3}(?:\.\d{1,2})?)% of reference$/.exec(lower);
++  if (m) return { kind: 'spend', atMostPercentOfReference: Number(m[1]), text };
++  if (lower === 'exit checks done') return { kind: 'exit-checks', text };
++  return null;
++}
++
++/** What the note's section 2 shows. A missing field is a fact we could not measure. */
++export interface ObservedFacts {
++  /** Reverts and hotfixes in the judged weeks. */
++  revertsInJudgedWeeks?: number;
++  /** The reference monthly spend from the criteria's constants. */
++  referenceMonthlySpend?: number;
++  /** Model spend per month in the judged weeks (cost invariant 1). */
++  monthlySpend?: readonly { month: string; amount: number }[];
++  exitChecks?: { done: number; total: number };
++}
++
++export interface FactCheck {
++  fact: PlainFact;
++  /** `not measured` counts as failed: a fact we cannot show is one we cannot claim (ours). */
++  result: 'holds' | 'fails' | 'not measured';
++  observed: string;
++}
++
++export function checkPlainFacts(facts: readonly PlainFact[], observed: ObservedFacts): FactCheck[] {
++  return facts.map((fact) => checkPlainFact(fact, observed));
++}
++
++function checkPlainFact(fact: PlainFact, observed: ObservedFacts): FactCheck {
++  switch (fact.kind) {
++    case 'reverts': {
++      const n = observed.revertsInJudgedWeeks;
++      if (n === undefined) return { fact, result: 'not measured', observed: 'reverts not measured' };
++      return { fact, result: n <= fact.atMost ? 'holds' : 'fails', observed: `${n} reverts and hotfixes` };
++    }
++    case 'spend': {
++      const ref = observed.referenceMonthlySpend;
++      const months = observed.monthlySpend;
++      if (ref === undefined || !(ref > 0) || !months || months.length === 0) {
++        return { fact, result: 'not measured', observed: 'spend or reference not measured' };
++      }
++      const highest = months.reduce((a, b) => (b.amount > a.amount ? b : a));
++      const limit = (ref * fact.atMostPercentOfReference) / 100;
++      return {
++        fact,
++        result: highest.amount <= limit ? 'holds' : 'fails',
++        observed: `highest month ${highest.month}: ${highest.amount} against a limit of ${limit}`,
++      };
++    }
++    case 'exit-checks': {
++      const e = observed.exitChecks;
++      if (!e || e.total === 0) return { fact, result: 'not measured', observed: 'exit checks not measured' };
++      return { fact, result: e.done >= e.total ? 'holds' : 'fails', observed: `${e.done} of ${e.total} done` };
++    }
++  }
++}
++
++/** What a note's word means under the terms (P8). */
++export type TermOutcome =
++  | { kind: 'nothing'; text: string }
++  | { kind: 'credit last month, free exit'; text: string }
++  | { kind: 'credit'; text: string; failed: FactCheck[] }
++  | { kind: 'no credit'; text: string }
++  | { kind: 'no term agreed'; text: string };
++
++export interface TermInput {
++  /** The governing word: number 3's (the guard is always judged), or "cannot tell" with none. */
++  word: Word;
++  termsAgreed: boolean;
++  /** At "cannot tell", the checked plain facts. No facts agreed means none can fail. */
++  facts: readonly FactCheck[];
++}
++
++export function termOutcome(input: TermInput): TermOutcome {
++  if (!input.termsAgreed) return { kind: 'no term agreed', text: 'no term agreed' };
++  switch (input.word) {
++    case 'better':
++      return { kind: 'nothing', text: 'better: nothing follows' };
++    case 'no better':
++      return { kind: 'credit last month, free exit', text: 'no better: the last month is credited and exit is free' };
++    case 'cannot tell': {
++      const failed = input.facts.filter((f) => f.result !== 'holds');
++      return failed.length > 0
++        ? { kind: 'credit', text: 'cannot tell: an agreed plain fact fails, so a credit is due', failed }
++        : { kind: 'no credit', text: 'cannot tell: every agreed plain fact holds, so no credit is due' };
++    }
++  }
++}
+diff --git a/core/packages/value/src/index.ts b/core/packages/value/src/index.ts
+new file mode 100644
+index 0000000..8d7bed5
+--- /dev/null
++++ b/core/packages/value/src/index.ts
+@@ -0,0 +1,78 @@
++// @asf/value: the value verdict (docs/value, plan-v0.8 §3.4). Pure functions over committed
++// files and the weekly series: no store, no model, no network, no workspace package. The heartbeat
++// (V8-5) calls `judge` and `computeDLine` as its `judge` and `simulate`; the client's CI can run
++// the same functions on its own committed files.
++
++export {
++  type Criteria,
++  criteriaVoided,
++  type Edit,
++  type JudgedNumbers,
++  type OtherChange,
++  type ParsedCriteria,
++  PINNED_KEYS,
++  type PinnedFile,
++  parseCriteria,
++  parseExcludedWeeks,
++  parseJudgedNumbers,
++  pinFile,
++  pinnedLines,
++  REQUIRED_CONSTANTS,
++  type Revision,
++  TERM_CANNOT_TELL,
++  TERM_NO_BETTER,
++} from './criteria.js';
++export {
++  checkPlainFacts,
++  type FactCheck,
++  type ObservedFacts,
++  type PlainFact,
++  parsePlainFact,
++  type TermInput,
++  type TermOutcome,
++  termOutcome,
++} from './facts.js';
++export {
++  assertJudgingWeek,
++  checkDLine,
++  computeDLine,
++  computeDOutcomes,
++  D_LINE_HORIZONS,
++  governingWord,
++  type JudgeInput,
++  judge,
++  type NumberVerdict,
++  noteTerms,
++  type ReadingResult,
++  type RuleInput,
++  standingOf,
++  type ValueNote,
++  wordFor,
++} from './judge.js';
++export {
++  bootstrapInterval,
++  buildSeries,
++  type Fit,
++  fitLevelChange,
++  type Interval,
++  type ModelResult,
++  type Point,
++  pointValue,
++  runModel,
++  type Series,
++} from './model.js';
++export { dDisplay, renderCriteriaTemplate, renderDLine, type VerdictLineInput, verdictLine } from './render.js';
++export { DEFAULT_SEED, mulberry32, type Rng, rngFor } from './rng.js';
++export {
++  type ChangeFact,
++  computeSeries,
++  type ParsedSeries,
++  parseSeriesCsv,
++  type ReviewFact,
++  renderSeriesCsv,
++  SERIES_CSV_HEADER,
++  seriesDrift,
++} from './series.js';
++export { type DOutcome, type DResult, dExceedsLevel, smallestDetectableChange } from './simulate.js';
++export * from './types.js';
++export { isoWeekOf, weekFromOrdinal, weekIndex, weekOrdinal } from './weeks.js';
+diff --git a/core/packages/value/src/judge.test.ts b/core/packages/value/src/judge.test.ts
+new file mode 100644
+index 0000000..fdca4ce
+--- /dev/null
++++ b/core/packages/value/src/judge.test.ts
+@@ -0,0 +1,438 @@
++import { describe, expect, it } from 'vitest';
++import { parseCriteria, type Revision } from './criteria.js';
++import {
++  checkDLine,
++  governingWord,
++  type JudgeInput,
++  judge,
++  type NumberVerdict,
++  noteTerms,
++  standingOf,
++  wordFor,
++} from './judge.js';
++import { DEFAULT_SEED } from './rng.js';
++import { renderSeriesCsv } from './series.js';
++import { agreedFiles, criteriaText, dateInWeek, type SyntheticSpec, synthetic } from './testing/synthetic.js';
++import { REASONS, type WeekRow } from './types.js';
++import { weekFromOrdinal, weekOrdinal } from './weeks.js';
++
++const firstRunAt = '2026-03-04T10:00:00Z';
++const week0 = '2026-W10';
++
++/** A team with a year of history: 200 merges a week at a 10% fail rate, 20 reviews a week. */
++const base: SyntheticSpec = {
++  week0,
++  baselineWeeks: 52,
++  sinceWeeks: 30,
++  merged: 200,
++  failRate: 0.1,
++  reviews: 20,
++  waitHours: 10,
++  waitNoiseSd: 0.15,
++  seed: 7,
++};
++
++function setup(spec: Partial<SyntheticSpec>, criteria: Parameters<typeof agreedFiles>[1] = {}) {
++  const s = synthetic({ ...base, ...spec });
++  return { s, files: agreedFiles(s.baseline, criteria, firstRunAt) };
++}
++
++function note(spec: Partial<SyntheticSpec>, judgingWeek: number, extra: Partial<JudgeInput> = {}, criteria = {}) {
++  const { s, files } = setup(spec, criteria);
++  return judge({ judgingWeek, firstRunAt, ...files, since: s.since, reviewersInWindow: 5, ...extra });
++}
++
++const verdict = (n: ReturnType<typeof judge>, number: 3 | 4) =>
++  n.verdicts.find((v) => v.number === number) as NumberVerdict;
++
++describe('the rule (docs/value §3 table)', () => {
++  it.each([
++    // lo, hi, d, forced, guardOk → word
++    [0.01, 0.05, 0.03, false, true, 'better', false],
++    [0.01, 0.05, 0.03, false, false, 'cannot tell', false], // guard outside its margin blocks "better"
++    [0.01, 0.02, 0.03, false, false, 'no better', false], // rules out d, though on the good side
++    [-0.01, 0.02, 0.03, false, true, 'no better', false], // rules out an improvement of d
++    [-0.05, -0.01, 0.03, false, true, 'no better', true], // wholly on the bad side: "no better: worse"
++    [-0.01, 0.04, 0.03, false, true, 'cannot tell', false], // anything else
++    [0.0, 0.04, 0.03, false, true, 'cannot tell', false], // touching zero is not "the whole interval"
++    [0.01, 0.05, 0.03, true, true, 'cannot tell', false], // forced
++    [-0.05, -0.01, 0.03, true, true, 'cannot tell', false], // forced beats "worse"
++  ] as const)('lo %s hi %s d %s forced %s guard %s → %s', (lo, hi, d, forced, guardOk, word, worse) => {
++    expect(wordFor({ lo, hi, d, forced, guardOk })).toEqual({ word, worse });
++  });
++
++  it('week 12 can only count against us: "better" before week 24 is provisional', () => {
++    expect(standingOf('better', 12)).toBe('provisional');
++    expect(standingOf('better', 24)).toBe('binding');
++    expect(standingOf('better', 36)).toBe('binding');
++    expect(standingOf('no better', 12)).toBe('binding');
++    expect(standingOf('cannot tell', 12)).toBe('binding');
++  });
++
++  it('notes come at weeks 12 and 24, then every 12', () => {
++    const { s, files } = setup({});
++    for (const w of [0, 4, 6, 13, 18, 25.5]) {
++      expect(() => judge({ judgingWeek: w, firstRunAt, ...files, since: s.since })).toThrow(RangeError);
++    }
++  });
++});
++
++describe('inv-76: a synthetic series with a known change gives all three words', () => {
++  it('better: the fail rate halves (week 24, binding)', () => {
++    const n = note({ failChange: -0.05 }, 24);
++    const v = verdict(n, 3);
++    expect(v).toMatchObject({ word: 'better', standing: 'binding', forced: [], role: 'primary and guard' });
++    expect(v.estimate?.hi).toBeLessThan(0);
++    expect(n.governingWord).toBe('better');
++  });
++
++  it('no better: nothing changed, and the interval rules out an improvement of d', () => {
++    const n = note({}, 24);
++    const v = verdict(n, 3);
++    expect(v).toMatchObject({ word: 'no better', worse: false, forced: [] });
++    expect((v.estimate?.lo ?? 0) < 0 && (v.estimate?.hi ?? 0) > 0).toBe(true);
++    expect(-(v.estimate?.lo ?? 0) / 100).toBeLessThan(v.d?.d ?? 0);
++  });
++
++  it('no better: worse, when the fail rate rises', () => {
++    const v = verdict(note({ failChange: 0.06 }, 24), 3);
++    expect(v).toMatchObject({ word: 'no better', worse: true });
++    expect(v.estimate?.lo).toBeGreaterThan(0);
++  });
++
++  it('cannot tell: an improvement the guard cannot vouch for, and no ruling out of d', () => {
++    // Review wait halves, but a 0.5-point margin is tighter than number 3's interval: the guard
++    // blocks "better", and an interval far above d rules nothing out.
++    const n = note({ waitFactor: 0.5 }, 24, {}, { judgedNumbers: 'primary 4 down; guard 3 margin 0.5 points' });
++    const v = verdict(n, 4);
++    expect(v.forced).toEqual([]);
++    expect(v.word).toBe('cannot tell');
++    expect(v.readings[0]?.good?.lo).toBeGreaterThan(0);
++    expect(v.readings[0]?.good?.hi).toBeGreaterThan(v.d?.d ?? Number.POSITIVE_INFINITY);
++  });
++});
++
++describe('scenario (ca), package side', () => {
++  it('a week-12 note reads "cannot tell" on a short baseline', () => {
++    const n = note({ baselineWeeks: 8, failChange: -0.05 }, 12);
++    expect(verdict(n, 3)).toMatchObject({ word: 'cannot tell', forced: [REASONS.shortBaseline] });
++    expect(verdict(n, 3).estimate).not.toBeNull(); // the evidence is still printed
++    expect(n.dLine?.expected).toBe(
++      'number 3: not computable (the baseline is short); number 4: not computable (the baseline is short)',
++    );
++  });
++
++  it('a week-12 note reads "better" on a fixture with a known change, provisionally', () => {
++    const v = verdict(note({ failChange: -0.05 }, 12), 3);
++    expect(v).toMatchObject({ word: 'better', standing: 'provisional' });
++  });
++
++  it('a criteria edit voids it', () => {
++    const { s, files } = setup({ failChange: -0.05 });
++    const pinned = files.criteria[0] as Revision;
++    const edited: Revision = {
++      mergedAt: '2026-04-20T00:00:00Z',
++      author: 'p-9',
++      text: pinned.text.replace('margin 2 points', 'margin 4 points'),
++    };
++    const n = judge({ judgingWeek: 12, firstRunAt, ...files, criteria: [pinned, edited], since: s.since });
++    expect(n.forced).toEqual([REASONS.criteriaChanged]);
++    expect(verdict(n, 3)).toMatchObject({ word: 'cannot tell', forced: [REASONS.criteriaChanged] });
++    expect(verdict(n, 3).detail[0]).toBe('Judged numbers edited on 2026-04-20T00:00:00Z by p-9');
++    expect(n.criteriaEdits).toHaveLength(1);
++  });
++});
++
++describe('forced "cannot tell"', () => {
++  it('no criteria merged before install: every note says "no baseline agreed before install"', () => {
++    const { s, files } = setup({ failChange: -0.05 });
++    const late = files.criteria.map((r) => ({ ...r, mergedAt: '2026-03-05T00:00:00Z' }));
++    const n = judge({ judgingWeek: 24, firstRunAt, criteria: late, baseline: files.baseline, since: s.since });
++    expect(n.forced).toEqual([REASONS.noBaseline]);
++    expect(n.verdicts).toEqual([]);
++    expect(n.governingWord).toBe('cannot tell');
++    const none = judge({ judgingWeek: 24, firstRunAt, criteria: [], baseline: [], since: s.since });
++    expect(none.forced).toEqual([REASONS.noBaseline]);
++  });
++
++  it('no baseline merged before install: the judged numbers read "cannot tell"', () => {
++    const { s, files } = setup({ failChange: -0.05 });
++    const n = judge({ judgingWeek: 24, firstRunAt, criteria: files.criteria, baseline: [], since: s.since });
++    expect(n.forced).toEqual([REASONS.noBaseline]);
++    expect(verdict(n, 3)).toMatchObject({ word: 'cannot tell', forced: [REASONS.noBaseline], estimate: null });
++  });
++
++  it('a baseline file that does not read counts as no baseline', () => {
++    const { s, files } = setup({ failChange: -0.05 });
++    const bad = files.baseline.map((r) => ({ ...r, text: 'week,merged\n' }));
++    const n = judge({ judgingWeek: 24, firstRunAt, criteria: files.criteria, baseline: bad, since: s.since });
++    expect(n.forced).toEqual([REASONS.noBaseline]);
++    expect(n.findings.length).toBeGreaterThan(0);
++  });
++
++  it('a typed d line voids: d is computed, never typed', () => {
++    const n = note(
++      { failChange: -0.05 },
++      24,
++      {},
++      { dLine: 'number 3: 0.10 points at week 12, 0.10 points at week 24' },
++    );
++    expect(n.forced).toEqual([REASONS.criteriaChanged]);
++    expect(verdict(n, 3).word).toBe('cannot tell');
++  });
++
++  it('the seed is part of the method: d computed with another seed does not match', () => {
++    // 20 baseline weeks leave no fake install date, so d is the simulated one and moves with the seed.
++    const { s, files } = setup({ failChange: -0.05, baselineWeeks: 20 });
++    const n = judge({ judgingWeek: 24, firstRunAt, ...files, since: s.since, seed: DEFAULT_SEED + 1 });
++    expect(n.forced).toEqual([REASONS.criteriaChanged]);
++  });
++
++  it('an other change dated inside the judged weeks', () => {
++    const inside = note({ failChange: -0.05 }, 24, {}, { otherChanges: [`${dateInWeek(week0, 7)}: two hires`] });
++    expect(verdict(inside, 3)).toMatchObject({ word: 'cannot tell', forced: [REASONS.otherChange] });
++    expect(verdict(inside, 3).detail).toContain(`${dateInWeek(week0, 7)}: two hires`);
++    // In weeks 1 to 4, or before install, it is listed but does not force.
++    const early = note({ failChange: -0.05 }, 24, {}, { otherChanges: [`${dateInWeek(week0, 3)}: a re-organisation`] });
++    expect(verdict(early, 3).word).toBe('better');
++    // After the judged weeks (a change dated in week 30 does not touch the week-24 note).
++    const after = note({ failChange: -0.05 }, 24, {}, { otherChanges: [`${dateInWeek(week0, 30)}: a big release`] });
++    expect(verdict(after, 3).word).toBe('better');
++  });
++
++  it('an other change listed after install still forces later notes (the latest criteria list it)', () => {
++    const { s, files } = setup({ failChange: -0.05 });
++    const pinned = files.criteria[0] as Revision;
++    const listed: Revision = {
++      mergedAt: '2026-06-01T00:00:00Z',
++      author: 'p-2',
++      text: pinned.text.replace('Other changes:', `Other changes:\n- ${dateInWeek(week0, 10)}: a hire`),
++    };
++    const n = judge({ judgingWeek: 24, firstRunAt, ...files, criteria: [pinned, listed], since: s.since });
++    expect(n.forced).toEqual([]);
++    expect(verdict(n, 3).forced).toEqual([REASONS.otherChange]);
++    // The week-12 note was dated before the listing, so it is unchanged.
++    const n12 = judge({
++      judgingWeek: 12,
++      firstRunAt,
++      ...files,
++      criteria: [pinned, listed],
++      since: s.since,
++      asOf: '2026-05-31T00:00:00Z',
++    });
++    expect(verdict(n12, 3).forced).toEqual([]);
++  });
++
++  it('an other change is never removed: deleting the line does not lift the forcing', () => {
++    const { s, files } = setup({ failChange: -0.05 }, { otherChanges: [`${dateInWeek(week0, 8)}: a hire`] });
++    const pinned = files.criteria[0] as Revision;
++    const removed: Revision = {
++      mergedAt: '2026-06-01T00:00:00Z',
++      author: 'p-3',
++      text: pinned.text.replace(`- ${dateInWeek(week0, 8)}: a hire\n`, ''),
++    };
++    expect(removed.text).not.toBe(pinned.text);
++    const n = judge({ judgingWeek: 24, firstRunAt, ...files, criteria: [pinned, removed], since: s.since });
++    expect(verdict(n, 3).forced).toEqual([REASONS.otherChange]);
++    expect(n.findings.map((f) => f.message)).toContain(
++      `an other change was removed and still counts: ${dateInWeek(week0, 8)}: a hire`,
++    );
++  });
++
++  it('too few judged weeks', () => {
++    const { s, files } = setup({ failChange: -0.05 });
++    const thin = s.since.map((r, i) => (i >= 5 && i <= 9 ? { ...r, merged: 5, revertsHotfixes: 0 } : r));
++    const n = judge({ judgingWeek: 12, firstRunAt, ...files, since: thin });
++    expect(verdict(n, 3)).toMatchObject({ word: 'cannot tell', forced: [REASONS.fewJudgedWeeks] });
++    expect(verdict(n, 3).counts.judgedWeeks).toBe(3);
++  });
++
++  it('d exceeds the whole baseline level', () => {
++    const n = note({ merged: 12, failRate: 0.01, baselineWeeks: 20 }, 24);
++    expect(verdict(n, 3).forced).toContain(REASONS.dExceedsLevel);
++  });
++
++  it('number 4 under three reviewers, or with the count unknown', () => {
++    const judged = { judgedNumbers: 'primary 4 down; guard 3 margin 3 points' };
++    expect(verdict(note({ waitFactor: 0.5 }, 24, { reviewersInWindow: 2 }, judged), 4).forced).toEqual([
++      REASONS.underThreeReviewers,
++    ]);
++    expect(verdict(note({ waitFactor: 0.5 }, 24, { reviewersInWindow: undefined }, judged), 4).forced).toEqual([
++      REASONS.underThreeReviewers,
++    ]);
++  });
++});
++
++describe('number 4 and the guard', () => {
++  const judged = { judgedNumbers: 'primary 4 down; guard 3 margin 3 points' };
++
++  it('review wait halves, the fail rate holds: 4 is better, 3 is the guard', () => {
++    const n = note({ waitFactor: 0.5 }, 24, {}, judged);
++    expect(verdict(n, 4)).toMatchObject({ word: 'better', role: 'primary', clientControlled: true });
++    expect(verdict(n, 4).estimate?.unit).toBe('%');
++    expect(verdict(n, 4).estimate?.value).toBeLessThan(-30);
++    expect(verdict(n, 3).role).toBe('guard');
++    expect(n.governingWord).toBe('better');
++  });
++
++  it('the guard blocks "better" when the fail rate rises past its margin', () => {
++    const n = note({ waitFactor: 0.5, failChange: 0.05 }, 24, {}, judged);
++    expect(verdict(n, 4).word).not.toBe('better');
++    expect(verdict(n, 3)).toMatchObject({ word: 'no better', worse: true });
++    expect(n.governingWord).toBe('no better');
++  });
++
++  it('a forced guard blocks "better" too', () => {
++    const n = note({ waitFactor: 0.5 }, 24, {}, { ...judged, otherChanges: [] });
++    expect(verdict(n, 4).word).toBe('better');
++    const { s, files } = setup({ waitFactor: 0.5 }, judged);
++    const thin = s.since.map((r) => ({ ...r, merged: 5, revertsHotfixes: 0 }));
++    const blocked = judge({ judgingWeek: 24, firstRunAt, ...files, since: thin, reviewersInWindow: 5 });
++    expect(verdict(blocked, 3).forced).toContain(REASONS.fewJudgedWeeks);
++    expect(verdict(blocked, 4).word).not.toBe('better');
++  });
++
++  it('number 4 "no better" never triggers a term alone', () => {
++    const n = note({}, 24, {}, judged);
++    expect(verdict(n, 4).word).toBe('no better');
++    expect(verdict(n, 3).worse).toBe(false);
++    expect(n.governingWord).toBe('cannot tell');
++  });
++});
++
++describe('number 3: the worse reading is judged', () => {
++  it('auto-merged small changes that never fail cannot make the rate look better', () => {
++    // Since install 300 auto-merged changes a week that never fail: "all changes" halves the rate,
++    // "without auto-merged" is flat. The flat reading is judged.
++    const n = note({ autoMerged: 300, autoMergedFailRate: 0 }, 24);
++    const v = verdict(n, 3);
++    const all = v.readings.find((r) => r.reading === 'all changes');
++    expect(all?.good?.lo).toBeGreaterThan(0); // alone, it would read as an improvement
++    expect(v.reading).toBe('without auto-merged');
++    expect(v.word).toBe('no better');
++    expect(n.governingWord).toBe('no better');
++  });
++
++  it('a real improvement shows in both readings', () => {
++    const v = verdict(note({ failChange: -0.05, autoMerged: 50, autoMergedFailRate: 0.05 }, 24), 3);
++    expect(v.readings.map((r) => r.word)).toEqual(['better', 'better']);
++    expect(v.word).toBe('better');
++  });
++});
++
++describe('what the judgement ignores', () => {
++  it('weeks 1 to 4 are never judged', () => {
++    const { s, files } = setup({ failChange: -0.05 });
++    const a = judge({ judgingWeek: 24, firstRunAt, ...files, since: s.since });
++    const spiky = s.since.map((r, i) => (i >= 1 && i <= 4 ? { ...r, revertsHotfixes: r.merged } : r));
++    const b = judge({ judgingWeek: 24, firstRunAt, ...files, since: spiky });
++    expect(b.verdicts).toEqual(a.verdicts);
++  });
++
++  it('an excluded week is dropped on both sides', () => {
++    const excludedOrdinal = weekOrdinal(week0) + 9;
++    const excluded = weekFromOrdinal(excludedOrdinal);
++    const { s, files } = setup({ failChange: -0.05 }, { excludedWeeks: excluded });
++    const a = judge({ judgingWeek: 24, firstRunAt, ...files, since: s.since });
++    const outlier = s.since.map((r) => (r.week === excluded ? { ...r, revertsHotfixes: r.merged } : r));
++    const b = judge({ judgingWeek: 24, firstRunAt, ...files, since: outlier });
++    expect(b.verdicts).toEqual(a.verdicts);
++    expect(verdict(a, 3).counts.judgedWeeks).toBe(19);
++  });
++
++  it('weeks after the judging week are not read', () => {
++    const { s, files } = setup({ failChange: -0.05 });
++    const a = judge({ judgingWeek: 24, firstRunAt, ...files, since: s.since });
++    const later = s.since.map((r, i) => (i > 24 ? { ...r, revertsHotfixes: r.merged } : r));
++    expect(judge({ judgingWeek: 24, firstRunAt, ...files, since: later }).verdicts).toEqual(a.verdicts);
++  });
++
++  it('baseline rows dated after week 0 are not read as baseline', () => {
++    const { s, files } = setup({ failChange: -0.05 });
++    const a = judge({ judgingWeek: 24, firstRunAt, ...files, since: s.since });
++    const rows: WeekRow[] = [...s.baseline];
++    const extra = { ...(s.since[2] as WeekRow), revertsHotfixes: 0 };
++    const baseline = files.baseline.map((r) => ({ ...r, text: renderSeriesCsv([...rows, extra]) }));
++    // The d line now differs (d reads the whole file), so the criteria are recomputed for it.
++    const criteria = agreedFiles([...rows, extra], {}, firstRunAt).criteria;
++    const b = judge({ judgingWeek: 24, firstRunAt, criteria, baseline, since: s.since });
++    expect(verdict(b, 3).counts).toEqual(verdict(a, 3).counts);
++  });
++});
++
++describe('determinism', () => {
++  it('the same files, series and seed give the same note', () => {
++    const { s, files } = setup(
++      { failChange: -0.03, waitFactor: 0.7 },
++      { judgedNumbers: 'primary 4 down; guard 3 margin 3 points' },
++    );
++    const input = { judgingWeek: 24, firstRunAt, ...files, since: s.since, reviewersInWindow: 4 };
++    expect(judge(input)).toEqual(judge(input));
++    expect(JSON.stringify(judge(input))).toBe(JSON.stringify(judge(structuredClone(input))));
++  });
++});
++
++describe('the criteria check before merge', () => {
++  it('passes for the computed d line and names the expected one otherwise', () => {
++    const { s, files } = setup({});
++    const parsed = parseCriteria((files.criteria[0] as Revision).text);
++    if (!parsed.ok) throw new Error('fixture');
++    expect(checkDLine(parsed.criteria, s.baseline)).toBeNull();
++    const typed = parseCriteria(criteriaText({ dLine: 'number 3: 1 point' }));
++    if (!typed.ok) throw new Error('fixture');
++    expect(checkDLine(typed.criteria, s.baseline)).toBe(parsed.criteria.dLine);
++  });
++});
++
++describe('the terms of a note (P8)', () => {
++  it('"no better" credits the last month', () => {
++    const n = note({ failChange: 0.06 }, 12);
++    expect(n.governingWord).toBe('no better');
++    expect(noteTerms(n, {}).outcome.kind).toBe('credit last month, free exit');
++  });
++
++  it('"cannot tell" credits only when an agreed plain fact fails; the reference comes from the constants', () => {
++    const n = note({ baselineWeeks: 8 }, 12);
++    expect(n.governingWord).toBe('cannot tell');
++    const good = {
++      revertsInJudgedWeeks: 10,
++      monthlySpend: [{ month: '2026-04', amount: 470 }],
++      exitChecks: { done: 4, total: 4 },
++    };
++    expect(noteTerms(n, good).outcome.kind).toBe('no credit');
++    expect(noteTerms(n, { ...good, monthlySpend: [{ month: '2026-04', amount: 490 }] }).outcome.kind).toBe('credit');
++  });
++
++  it('a blank term: "no term agreed"', () => {
++    const n = note({ failChange: 0.06 }, 12, {}, { terms: { ifNoBetter: '', ifCannotTell: 'x' } });
++    expect(n.termsAgreed).toBe(false);
++    expect(noteTerms(n, {}).outcome.kind).toBe('no term agreed');
++  });
++
++  it('governing word table', () => {
++    const v = (number: 3 | 4, word: NumberVerdict['word'], worse = false) => ({ number, word, worse }) as NumberVerdict;
++    const p3 = {
++      primary: { number: 3 as const, direction: 'down' as const },
++      guard: { number: 3 as const, marginPoints: 2 },
++    };
++    const p4 = {
++      primary: { number: 4 as const, direction: 'down' as const },
++      guard: { number: 3 as const, marginPoints: 2 },
++    };
++    const g = { primary: null, guard: { number: 3 as const, marginPoints: 2 } };
++    expect(governingWord(p3, [v(3, 'no better')])).toBe('no better');
++    expect(governingWord(p3, [v(3, 'better')])).toBe('better');
++    expect(governingWord(p4, [v(3, 'no better'), v(4, 'better')])).toBe('better');
++    expect(governingWord(p4, [v(3, 'no better'), v(4, 'no better')])).toBe('cannot tell');
++    expect(governingWord(p4, [v(3, 'no better', true), v(4, 'cannot tell')])).toBe('no better');
++    expect(governingWord(g, [v(3, 'better')])).toBe('cannot tell');
++    expect(governingWord(g, [v(3, 'no better', true)])).toBe('no better');
++    expect(governingWord({ primary: null, guard: null }, [])).toBe('cannot tell');
++    expect(governingWord(null, [])).toBe('cannot tell');
++  });
++
++  it('the season caveat holds below a year of baseline', () => {
++    expect(note({ baselineWeeks: 30 }, 12).seasonCaveat).toBe(true);
++    expect(note({ baselineWeeks: 52 }, 12).seasonCaveat).toBe(false);
++  });
++});
+diff --git a/core/packages/value/src/judge.ts b/core/packages/value/src/judge.ts
+new file mode 100644
+index 0000000..3cacccc
+--- /dev/null
++++ b/core/packages/value/src/judge.ts
+@@ -0,0 +1,526 @@
++// The judgement (docs/value §3): the fixed rule and table, unchanged, over the pinned criteria
++// and baseline and the series since install. Pure: the same files, series and seed give the same
++// note, whether the service or the client's CI computes it. No run, store, model or network.
++
++import {
++  type Criteria,
++  criteriaVoided,
++  type Edit,
++  type JudgedNumbers,
++  type OtherChange,
++  type PinnedFile,
++  parseCriteria,
++  pinFile,
++  type Revision,
++} from './criteria.js';
++import { checkPlainFacts, type FactCheck, type ObservedFacts, type TermOutcome, termOutcome } from './facts.js';
++import { buildSeries, goodSign, type ModelResult, runModel, toGood } from './model.js';
++import { renderDLine } from './render.js';
++import { DEFAULT_SEED } from './rng.js';
++import { parseSeriesCsv } from './series.js';
++import { type DOutcome, type DResult, dExceedsLevel, smallestDetectableChange } from './simulate.js';
++import {
++  BETTER_STANDS_FROM_WEEK,
++  type Direction,
++  FIRST_JUDGED_WEEK,
++  type Finding,
++  type JudgedNumber,
++  MIN_JUDGED_WEEKS,
++  MIN_REVIEWERS,
++  NOTE_EVERY_WEEKS,
++  NUMBER_NAMES,
++  REASONS,
++  type Reading,
++  type Reason,
++  SINCE_INSTALL,
++  type WeekRow,
++  type Word,
++} from './types.js';
++import { isoWeekOf, parseInstant, weekIndex } from './weeks.js';
++
++// ---------------------------------------------------------------------------------------------
++// The rule
++
++export interface RuleInput {
++  /** The interval, turned so that positive is an improvement. */
++  lo: number;
++  hi: number;
++  /** The smallest detectable change, as an improvement size. */
++  d: number;
++  /** A forced "cannot tell" (short baseline, criteria changed, ...). */
++  forced: boolean;
++  /** The guard's interval lies inside its margin. */
++  guardOk: boolean;
++}
++
++/**
++ * The table of docs/value §3, in its order:
++ * - better: the whole interval is on the good side of zero, and the guard's interval lies inside its margin;
++ * - no better: the interval rules out an improvement of d, or lies wholly on the bad side ("worse");
++ * - cannot tell: anything else, and always when forced.
++ */
++export function wordFor(r: RuleInput): { word: Word; worse: boolean } {
++  if (r.forced) return { word: 'cannot tell', worse: false };
++  if (r.lo > 0 && r.guardOk) return { word: 'better', worse: false };
++  if (r.hi < 0) return { word: 'no better', worse: true };
++  if (r.hi < r.d) return { word: 'no better', worse: false };
++  return { word: 'cannot tell', worse: false };
++}
++
++/** Week 12 can only count against us: a "better" before week 24 is provisional. */
++export function standingOf(word: Word, judgingWeek: number): 'binding' | 'provisional' {
++  return word === 'better' && judgingWeek < BETTER_STANDS_FROM_WEEK ? 'provisional' : 'binding';
++}
++
++export function assertJudgingWeek(week: number): void {
++  if (!Number.isInteger(week) || week < NOTE_EVERY_WEEKS || week % NOTE_EVERY_WEEKS !== 0) {
++    throw new RangeError(`a note is written at weeks 12 and 24, then every 12: not at week ${week}`);
++  }
++}
++
++// ---------------------------------------------------------------------------------------------
++// d for the criteria line and the note
++
++export const D_LINE_HORIZONS = [12, 24] as const;
++
++function directionOf(judged: JudgedNumbers, number: JudgedNumber): Direction {
++  return judged.primary?.number === number ? judged.primary.direction : 'down';
++}
++
++/**
++ * d for both numbers with a "before", at weeks 12 and 24: the content of the criteria's
++ * "Smallest detectable change" line. A function of the baseline file, the judged numbers' directions,
++ * the excluded weeks and the seed only, so the service prints it at install and the judge checks it.
++ */
++export function computeDOutcomes(
++  baseline: readonly WeekRow[],
++  judged: JudgedNumbers,
++  excludedWeeks: readonly string[],
++  seed: number = DEFAULT_SEED,
++): DOutcome[] {
++  const excluded = new Set(excludedWeeks);
++  const out: DOutcome[] = [];
++  for (const number of [3, 4] as const) {
++    for (const horizon of D_LINE_HORIZONS) {
++      out.push(smallestDetectableChange(baseline, number, directionOf(judged, number), horizon, excluded, seed));
++    }
++  }
++  return out;
++}
++
++export function computeDLine(
++  baseline: readonly WeekRow[],
++  judged: JudgedNumbers,
++  excludedWeeks: readonly string[],
++  seed: number = DEFAULT_SEED,
++): string {
++  return renderDLine(computeDOutcomes(baseline, judged, excludedWeeks, seed));
++}
++
++/**
++ * The check a criteria pull request runs before merge (and the judge after): the d line must be
++ * the computed one. Returns the expected line, or null when it matches.
++ */
++export function checkDLine(
++  criteria: Criteria,
++  baseline: readonly WeekRow[],
++  seed: number = DEFAULT_SEED,
++): string | null {
++  const expected = computeDLine(baseline, criteria.judged, criteria.excludedWeeks, seed);
++  return criteria.dLine === expected ? null : expected;
++}
++
++// ---------------------------------------------------------------------------------------------
++// The note's verdicts
++
++export interface JudgeInput {
++  /** 12, 24, then every 12. */
++  judgingWeek: number;
++  /** The app's first run row: its week is week 0, and files merged before it are pinned. */
++  firstRunAt: string;
++  /** The forge history of `.factory/value/criteria.md`. */
++  criteria: readonly Revision[];
++  /** The forge history of `.factory/value/baseline.csv`. */
++  baseline: readonly Revision[];
++  /** The series since install (series mode), any range covering weeks 5 to the judging week. */
++  since: readonly WeekRow[];
++  /** Distinct reviewers in the judged weeks; number 4 needs three. Unknown counts as under three. */
++  reviewersInWindow?: number;
++  /** The note's date: revisions merged after it are ignored. */
++  asOf?: string;
++  seed?: number;
++}
++
++export interface ReadingResult {
++  reading: Reading;
++  word: Word;
++  worse: boolean;
++  /** Turned so that positive is an improvement; null without a model. */
++  good: { g: number; lo: number; hi: number } | null;
++  model: ModelResult | null;
++  judgedWeeks: number;
++  judgedEvents: number;
++}
++
++export interface NumberVerdict {
++  number: JudgedNumber;
++  name: string;
++  role: 'primary' | 'guard' | 'primary and guard';
++  direction: Direction;
++  word: Word;
++  /** "no better: worse": the whole interval on the bad side. */
++  worse: boolean;
++  standing: 'binding' | 'provisional';
++  /** Reasons a "cannot tell" was forced; empty when the rule decided. */
++  forced: Reason[];
++  detail: string[];
++  /** The reading judged: number 3's worse reading, else "all changes". */
++  reading: Reading;
++  readings: ReadingResult[];
++  /** The change in the number's own units: points (3) or percent of the wait (4); null without a model. */
++  estimate: { value: number; lo: number; hi: number; unit: 'points' | '%' } | null;
++  d: DResult | null;
++  counts: { baselineWeeks: number; baselineEvents: number; judgedWeeks: number; judgedEvents: number };
++  /** Number 4: the client sets review speed; it never triggers a term alone. */
++  clientControlled: boolean;
++}
++
++export interface ValueNote {
++  judgingWeek: number;
++  week0: string;
++  judgedWeeks: { from: number; to: number };
++  /** Reasons that force every word: no baseline agreed, criteria changed. */
++  forced: Reason[];
++  verdicts: NumberVerdict[];
++  /** The word the terms read (see governingWord). */
++  governingWord: Word;
++  termsAgreed: boolean;
++  /** The criteria in force for terms, plain facts and other changes (the latest merged), if any. */
++  criteria: Criteria | null;
++  criteriaEdits: Edit[];
++  baselineEdits: Edit[];
++  /** The d line as pinned, and as recomputed. */
++  dLine: { pinned: string; expected: string } | null;
++  /** Twelve baseline weeks cannot show a season: true below 52 baseline weeks. */
++  seasonCaveat: boolean;
++  wording: typeof SINCE_INSTALL;
++  findings: Finding[];
++}
++
++function rank(r: { word: Word; worse: boolean }): number {
++  if (r.word === 'no better') return r.worse ? 0 : 1;
++  return r.word === 'cannot tell' ? 2 : 3;
++}
++
++/** The less favourable of two readings: the worse word, then the smaller improvement. */
++function worseReading(a: ReadingResult, b: ReadingResult): ReadingResult {
++  const ra = rank(a);
++  const rb = rank(b);
++  if (ra !== rb) return ra < rb ? a : b;
++  const ga = a.good?.g ?? Number.NEGATIVE_INFINITY;
++  const gb = b.good?.g ?? Number.NEGATIVE_INFINITY;
++  return gb < ga ? b : a;
++}
++
++function displayEstimate(number: JudgedNumber, model: ModelResult): NumberVerdict['estimate'] {
++  const { delta } = model.fit;
++  const { lo, hi } = model.interval;
++  if (number === 3) return { value: delta * 100, lo: lo * 100, hi: hi * 100, unit: 'points' };
++  const pct = (x: number) => (Math.exp(x) - 1) * 100;
++  return { value: pct(delta), lo: pct(lo), hi: pct(hi), unit: '%' };
++}
++
++/**
++ * The word the terms read (P8), ours where docs/value leaves it open:
++ * - primary 3: number 3's word;
++ * - primary 4: "better" if 4 is better (which already needs the guard inside its margin); otherwise
++ *   number 4 never triggers a term alone, so "no better" only if the guard itself reads
++ *   "no better: worse", else "cannot tell" (the terms then rest on plain facts);
++ * - the guard alone: "no better" only if it reads "no better: worse", else "cannot tell";
++ * - nothing judged, or no baseline: "cannot tell".
++ */
++export function governingWord(judged: JudgedNumbers | null, verdicts: readonly NumberVerdict[]): Word {
++  const three = verdicts.find((v) => v.number === 3);
++  const four = verdicts.find((v) => v.number === 4);
++  if (!judged) return 'cannot tell';
++  if (judged.primary?.number === 3 && three) return three.word;
++  if (judged.primary?.number === 4 && four?.word === 'better') return 'better';
++  if (three?.word === 'no better' && three.worse) return 'no better';
++  return 'cannot tell';
++}
++
++function judgedNumbersOf(judged: JudgedNumbers): { number: JudgedNumber; role: NumberVerdict['role'] }[] {
++  const out: { number: JudgedNumber; role: NumberVerdict['role'] }[] = [];
++  if (judged.guard) out.push({ number: 3, role: judged.primary?.number === 3 ? 'primary and guard' : 'guard' });
++  if (judged.primary?.number === 4) out.push({ number: 4, role: 'primary' });
++  return out;
++}
++
++const EMPTY_COUNTS = { baselineWeeks: 0, baselineEvents: 0, judgedWeeks: 0, judgedEvents: 0 };
++
++function forcedOnly(judged: JudgedNumbers, reasons: Reason[], detail: string[], judgingWeek: number): NumberVerdict[] {
++  return judgedNumbersOf(judged).map(({ number, role }) => ({
++    number,
++    name: NUMBER_NAMES[number],
++    role,
++    direction: directionOf(judged, number),
++    word: 'cannot tell',
++    worse: false,
++    standing: standingOf('cannot tell', judgingWeek),
++    forced: [...reasons],
++    detail: [...detail],
++    reading: 'all changes',
++    readings: [],
++    estimate: null,
++    d: null,
++    counts: { ...EMPTY_COUNTS },
++    clientControlled: number === 4,
++  }));
++}
++
++function edits(pin: PinnedFile): Edit[] {
++  return pin.status === 'agreed' ? pin.edits : [];
++}
++
++/** Judges one note. Throws only on a judging week that is not 12, 24, 36, ... */
++export function judge(input: JudgeInput): ValueNote {
++  assertJudgingWeek(input.judgingWeek);
++  const N = input.judgingWeek;
++  const seed = input.seed ?? DEFAULT_SEED;
++  const week0 = isoWeekOf(input.firstRunAt);
++  const findings: Finding[] = [];
++  const pinC = pinFile(input.criteria, input.firstRunAt, input.asOf);
++  const pinB = pinFile(input.baseline, input.firstRunAt, input.asOf);
++
++  const note = (part: Partial<ValueNote> & Pick<ValueNote, 'forced' | 'verdicts'>): ValueNote => {
++    const criteria = part.criteria ?? null;
++    return {
++      judgingWeek: N,
++      week0,
++      judgedWeeks: { from: FIRST_JUDGED_WEEK, to: N },
++      governingWord: 'cannot tell',
++      termsAgreed: criteria !== null && criteria.terms.ifNoBetter !== '' && criteria.terms.ifCannotTell !== '',
++      criteria,
++      criteriaEdits: edits(pinC),
++      baselineEdits: edits(pinB),
++      dLine: null,
++      seasonCaveat: true,
++      wording: SINCE_INSTALL,
++      findings,
++      ...part,
++    };
++  };
++
++  // No criteria merged before install, or criteria that do not read: no baseline agreed.
++  if (pinC.status !== 'agreed') return note({ forced: [REASONS.noBaseline], verdicts: [] });
++  const pinnedParsed = parseCriteria(pinC.pinned.text);
++  if (!pinnedParsed.ok) {
++    findings.push(...pinnedParsed.findings, {
++      severity: 'error',
++      message: 'the criteria merged before install do not read',
++    });
++    return note({ forced: [REASONS.noBaseline], verdicts: [] });
++  }
++  const pinned = pinnedParsed.criteria;
++  const currentParsed = parseCriteria(pinC.current.text);
++  let current = pinned;
++  if (currentParsed.ok) current = currentParsed.criteria;
++  else
++    findings.push(...currentParsed.findings, {
++      severity: 'error',
++      message: 'the latest criteria do not read: the pinned version is used',
++    });
++  const judged = pinned.judged;
++
++  if (pinB.status !== 'agreed') {
++    return note({
++      forced: [REASONS.noBaseline],
++      verdicts: forcedOnly(judged, [REASONS.noBaseline], ['baseline.csv was not merged before install'], N),
++      criteria: current,
++    });
++  }
++  const baselineParsed = parseSeriesCsv(pinB.pinned.text);
++  if (!baselineParsed.ok) {
++    findings.push(...baselineParsed.findings);
++    return note({
++      forced: [REASONS.noBaseline],
++      verdicts: forcedOnly(judged, [REASONS.noBaseline], ['baseline.csv as merged before install does not read'], N),
++      criteria: current,
++    });
++  }
++  const rows = baselineParsed.rows;
++
++  // Note-wide forcing: an edit to the first three lines, or a d line that is not the computed one.
++  const noteForced: Reason[] = [];
++  const noteDetail: string[] = [];
++  if (criteriaVoided(pinC)) {
++    noteForced.push(REASONS.criteriaChanged);
++    for (const e of edits(pinC).filter((x) => x.voids)) {
++      noteDetail.push(`${e.changedPinnedLines.join(', ')} edited on ${e.mergedAt} by ${e.author}`);
++    }
++  }
++  const expectedDLine = computeDLine(rows, judged, pinned.excludedWeeks, seed);
++  if (pinned.dLine !== expectedDLine) {
++    if (!noteForced.includes(REASONS.criteriaChanged)) noteForced.push(REASONS.criteriaChanged);
++    noteDetail.push('the smallest detectable change line is not the one computed from the pinned baseline');
++  }
++
++  // Other changes dated inside the judged weeks force "cannot tell" for every number. They are
++  // never removed: one listed in any merged version still counts, and its removal is printed.
++  const listed = new Map<string, OtherChange>();
++  for (const r of input.criteria) {
++    if (input.asOf !== undefined && parseInstant(r.mergedAt).getTime() > parseInstant(input.asOf).getTime()) continue;
++    const parsed = parseCriteria(r.text);
++    if (parsed.ok) for (const c of parsed.criteria.otherChanges) listed.set(`${c.date} ${c.text}`, c);
++  }
++  for (const [key, c] of listed) {
++    if (!current.otherChanges.some((x) => `${x.date} ${x.text}` === key)) {
++      findings.push({
++        severity: 'warning',
++        message: `an other change was removed and still counts: ${c.date}: ${c.text}`,
++      });
++    }
++  }
++  const otherInside = [...listed.values()].filter((c) => {
++    const i = weekIndex(isoWeekOf(c.date), week0);
++    return i >= FIRST_JUDGED_WEEK && i <= N;
++  });
++
++  const excluded = new Set(pinned.excludedWeeks);
++  const seriesInput = { baseline: rows, since: input.since, week0, judgingWeek: N, excludedWeeks: excluded };
++
++  // First pass: models, d and forcing for each judged number.
++  interface Work {
++    number: JudgedNumber;
++    role: NumberVerdict['role'];
++    direction: Direction;
++    forced: Reason[];
++    detail: string[];
++    d: DResult | null;
++    models: {
++      reading: Reading;
++      model: ModelResult | null;
++      judgedWeeks: number;
++      judgedEvents: number;
++      baselineWeeks: number;
++      baselineEvents: number;
++    }[];
++  }
++  const work: Work[] = judgedNumbersOf(judged).map(({ number, role }) => {
++    const direction = directionOf(judged, number);
++    const forced: Reason[] = [...noteForced];
++    const detail: string[] = [...noteDetail];
++    const add = (r: Reason, why?: string) => {
++      if (!forced.includes(r)) forced.push(r);
++      if (why) detail.push(why);
++    };
++    for (const c of otherInside) add(REASONS.otherChange, `${c.date}: ${c.text}`);
++    const dOut = smallestDetectableChange(rows, number, direction, N, excluded, seed);
++    let d: DResult | null = null;
++    if ('short' in dOut)
++      add(REASONS.shortBaseline, `${dOut.baselineWeeks} baseline weeks with 10 events or more; 12 needed`);
++    else {
++      d = dOut;
++      if (dExceedsLevel(dOut)) add(REASONS.dExceedsLevel);
++    }
++    if (number === 4 && !((input.reviewersInWindow ?? 0) >= MIN_REVIEWERS)) add(REASONS.underThreeReviewers);
++    const readings: Reading[] = number === 3 ? ['all changes', 'without auto-merged'] : ['all changes'];
++    const models = readings.map((reading) => {
++      const series = buildSeries(seriesInput, number, reading);
++      if (series.judged.length < MIN_JUDGED_WEEKS) {
++        add(
++          REASONS.fewJudgedWeeks,
++          `${series.judged.length} judged weeks with 10 events or more (${reading}); ${MIN_JUDGED_WEEKS} needed`,
++        );
++      }
++      return {
++        reading,
++        model: runModel(series, seed, `${number}:${reading}:${N}`),
++        judgedWeeks: series.judged.length,
++        judgedEvents: series.judged.reduce((a, p) => a + p.count, 0),
++        baselineWeeks: series.baseline.length,
++        baselineEvents: series.baseline.reduce((a, p) => a + p.count, 0),
++      };
++    });
++    return { number, role, direction, forced, detail, d, models };
++  });
++
++  // The guard: number 3's interval, in every reading, lies inside the margin (in points).
++  const three = work.find((w) => w.number === 3);
++  const guardOk =
++    judged.guard !== null &&
++    three !== undefined &&
++    three.forced.length === 0 &&
++    three.models.every((m) => m.model !== null && m.model.interval.hi * 100 < (judged.guard?.marginPoints ?? 0));
++
++  const verdicts = work.map((w): NumberVerdict => {
++    const sign = goodSign(w.direction);
++    const readings = w.models.map((m): ReadingResult => {
++      const good = m.model ? toGood(sign, m.model.fit.delta, m.model.interval) : null;
++      const r = good
++        ? wordFor({
++            lo: good.lo,
++            hi: good.hi,
++            d: w.d?.d ?? Number.POSITIVE_INFINITY,
++            forced: w.forced.length > 0,
++            guardOk,
++          })
++        : { word: 'cannot tell' as const, worse: false };
++      return {
++        reading: m.reading,
++        ...r,
++        good,
++        model: m.model,
++        judgedWeeks: m.judgedWeeks,
++        judgedEvents: m.judgedEvents,
++      };
++    });
++    // biome-ignore lint/style/noNonNullAssertion: every number has at least one reading
++    const chosen = readings.reduce(worseReading, readings[0]!);
++    // biome-ignore lint/style/noNonNullAssertion: the chosen reading is one of the models
++    const counts = w.models.find((m) => m.reading === chosen.reading)!;
++    return {
++      number: w.number,
++      name: NUMBER_NAMES[w.number],
++      role: w.role,
++      direction: w.direction,
++      word: chosen.word,
++      worse: chosen.worse,
++      standing: standingOf(chosen.word, N),
++      forced: w.forced,
++      detail: w.detail,
++      reading: chosen.reading,
++      readings,
++      estimate: chosen.model ? displayEstimate(w.number, chosen.model) : null,
++      d: w.d,
++      counts: {
++        baselineWeeks: counts.baselineWeeks,
++        baselineEvents: counts.baselineEvents,
++        judgedWeeks: counts.judgedWeeks,
++        judgedEvents: counts.judgedEvents,
++      },
++      clientControlled: w.number === 4,
++    };
++  });
++
++  return note({
++    forced: noteForced,
++    verdicts,
++    governingWord: governingWord(judged, verdicts),
++    criteria: current,
++    dLine: { pinned: pinned.dLine, expected: expectedDLine },
++    seasonCaveat: rows.length < 52,
++  });
++}
++
++/** The terms (P8) for a note: at "cannot tell", the agreed plain facts decide a credit. */
++export function noteTerms(note: ValueNote, observed: ObservedFacts): { outcome: TermOutcome; facts: FactCheck[] } {
++  const fromConstants = Number.parseFloat(note.criteria?.constants['reference monthly spend'] ?? '');
++  const withReference: ObservedFacts = {
++    ...observed,
++    referenceMonthlySpend:
++      observed.referenceMonthlySpend ?? (Number.isFinite(fromConstants) ? fromConstants : undefined),
++  };
++  const facts = note.criteria ? checkPlainFacts(note.criteria.plainFacts, withReference) : [];
++  return { outcome: termOutcome({ word: note.governingWord, termsAgreed: note.termsAgreed, facts }), facts };
++}
+diff --git a/core/packages/value/src/model.test.ts b/core/packages/value/src/model.test.ts
+new file mode 100644
+index 0000000..4a13f85
+--- /dev/null
++++ b/core/packages/value/src/model.test.ts
+@@ -0,0 +1,140 @@
++import { describe, expect, it } from 'vitest';
++import { bootstrapInterval, buildSeries, fitLevelChange, type Point, pointValue, runModel, toGood } from './model.js';
++import { rngFor } from './rng.js';
++import { mean } from './stats.js';
++import { normal, synthetic } from './testing/synthetic.js';
++import type { WeekRow } from './types.js';
++import { weekFromOrdinal, weekOrdinal } from './weeks.js';
++
++const row = (week: string, over: Partial<WeekRow> = {}): WeekRow => ({
++  week,
++  merged: 20,
++  revertsHotfixes: 2,
++  autoMerged: 0,
++  autoMergedRevertsHotfixes: 0,
++  reviews: 10,
++  reviewWaitMedianHours: 4,
++  ...over,
++});
++
++describe('one point per qualifying week', () => {
++  it('number 3 is a proportion, in both readings', () => {
++    const r = row('2026-W20', { merged: 30, revertsHotfixes: 6, autoMerged: 10, autoMergedRevertsHotfixes: 1 });
++    expect(pointValue(r, 3)).toEqual({ y: 0.2, count: 30 });
++    expect(pointValue(r, 3, 'without auto-merged')).toEqual({ y: 0.25, count: 20 });
++  });
++
++  it('number 4 is the log of the median wait, floored at one minute', () => {
++    expect(pointValue(row('2026-W20', { reviewWaitMedianHours: Math.E }), 4)).toEqual({ y: 1, count: 10 });
++    expect(pointValue(row('2026-W20', { reviewWaitMedianHours: 0 }), 4)?.y).toBeCloseTo(Math.log(1 / 60), 12);
++  });
++
++  it('a week under 10 events does not qualify, on either side', () => {
++    expect(pointValue(row('2026-W20', { merged: 9, revertsHotfixes: 0 }), 3)).toBeNull();
++    expect(pointValue(row('2026-W20', { merged: 15, autoMerged: 6 }), 3, 'without auto-merged')).toBeNull();
++    expect(pointValue(row('2026-W20', { reviews: 9 }), 4)).toBeNull();
++  });
++});
++
++describe('buildSeries', () => {
++  const week0 = '2026-W10';
++  const o0 = weekOrdinal(week0);
++  const at = (t: number, over: Partial<WeekRow> = {}) => row(weekFromOrdinal(o0 + t), over);
++
++  it('reads the baseline before week 0 only, and weeks 5 to N since install only', () => {
++    const baseline = [at(-3), at(-2), at(-1), at(0), at(1)];
++    const since = [at(-1), ...Array.from({ length: 16 }, (_, i) => at(i))];
++    const s = buildSeries({ baseline, since, week0, judgingWeek: 12, excludedWeeks: new Set() }, 3);
++    expect(s.baseline.map((p) => p.t)).toEqual([-3, -2, -1]);
++    expect(s.judged.map((p) => p.t)).toEqual([5, 6, 7, 8, 9, 10, 11, 12]);
++  });
++
++  it('drops excluded weeks on both sides', () => {
++    const baseline = [at(-3), at(-2), at(-1)];
++    const since = Array.from({ length: 13 }, (_, i) => at(i));
++    const excludedWeeks = new Set([weekFromOrdinal(o0 - 2), weekFromOrdinal(o0 + 7)]);
++    const s = buildSeries({ baseline, since, week0, judgingWeek: 12, excludedWeeks }, 3);
++    expect(s.baseline.map((p) => p.t)).toEqual([-3, -1]);
++    expect(s.judged.map((p) => p.t)).toEqual([5, 6, 8, 9, 10, 11, 12]);
++  });
++});
++
++const pts = (ts: number[], f: (t: number) => number): Point[] =>
++  ts.map((t) => ({ t, y: f(t), count: 20, week: weekFromOrdinal(1000 + t) }));
++const range = (a: number, b: number) => Array.from({ length: b - a + 1 }, (_, i) => a + i);
++
++describe('the level change against the projected pre-trend', () => {
++  it('recovers an exact level change on a trending, noise-free series', () => {
++    const line = (t: number) => 0.2 + 0.001 * t;
++    const fit = fitLevelChange(
++      pts(range(-20, -1), line),
++      pts(range(5, 24), (t) => line(t) - 0.05),
++    );
++    expect(fit.delta).toBeCloseTo(-0.05, 12);
++    expect(fit.line.slope).toBeCloseTo(0.001, 12);
++    expect(Math.max(...fit.baselineResiduals.map(Math.abs))).toBeLessThan(1e-12);
++  });
++
++  it('a trend alone is not a change: a falling series that keeps falling has delta 0', () => {
++    const fit = fitLevelChange(
++      pts(range(-12, -1), (t) => 0.3 - 0.01 * t),
++      pts(range(5, 12), (t) => 0.3 - 0.01 * t),
++    );
++    expect(fit.delta).toBeCloseTo(0, 12);
++  });
++
++  it('with no noise the interval collapses on the estimate', () => {
++    const b = pts(range(-12, -1), () => 0.1);
++    const j = pts(range(5, 12), () => 0.07);
++    const fit = fitLevelChange(b, j);
++    const i = bootstrapInterval(b, j, fit, rngFor(1, 'x'), 200);
++    expect(i.lo).toBeCloseTo(-0.03, 12);
++    expect(i.hi).toBeCloseTo(-0.03, 12);
++  });
++
++  it('the interval covers the true change about 95% of the time (seeded, 200 series)', () => {
++    const rng = rngFor(42, 'coverage');
++    let covered = 0;
++    const trials = 200;
++    for (let k = 0; k < trials; k += 1) {
++      const b = pts(range(-26, -1), () => 0.1 + 0.02 * normal(rng));
++      const j = pts(range(5, 24), () => 0.08 + 0.02 * normal(rng));
++      const fit = fitLevelChange(b, j);
++      const i = bootstrapInterval(b, j, fit, rngFor(k, 'boot'), 400);
++      if (i.lo <= -0.02 && -0.02 <= i.hi) covered += 1;
++    }
++    // A residual bootstrap runs slightly narrow on small samples; it must still be close to 95%.
++    expect(covered / trials).toBeGreaterThan(0.88);
++    expect(covered / trials).toBeLessThanOrEqual(1);
++  });
++
++  it('is reproducible: same series and seed, same interval', () => {
++    const s = synthetic({
++      week0: '2026-W10',
++      baselineWeeks: 20,
++      sinceWeeks: 24,
++      merged: 40,
++      failRate: 0.1,
++      reviews: 20,
++      waitHours: 6,
++      seed: 3,
++    });
++    const input = { ...s, week0: '2026-W10', judgingWeek: 24, excludedWeeks: new Set<string>() };
++    const a = runModel(buildSeries(input, 3), 99, 'l');
++    const b = runModel(buildSeries(input, 3), 99, 'l');
++    expect(a?.interval).toEqual(b?.interval);
++    // Residuals are centred on both sides, so the resampled series are centred too.
++    expect(mean(a?.fit.judgedResiduals ?? [1])).toBeCloseTo(0, 12);
++    expect(mean(a?.fit.baselineResiduals ?? [1])).toBeCloseTo(0, 12);
++  });
++
++  it('turns an interval so that positive is an improvement', () => {
++    expect(toGood(-1, -0.03, { lo: -0.05, hi: -0.01 })).toEqual({ g: 0.03, lo: 0.01, hi: 0.05 });
++    expect(toGood(1, 0.03, { lo: 0.01, hi: 0.05 })).toEqual({ g: 0.03, lo: 0.01, hi: 0.05 });
++  });
++
++  it('needs three baseline weeks and one judged week', () => {
++    expect(runModel({ baseline: pts([-2, -1], () => 0), judged: pts([5], () => 0) }, 1, 'x')).toBeNull();
++    expect(runModel({ baseline: pts([-3, -2, -1], () => 0), judged: [] }, 1, 'x')).toBeNull();
++  });
++});
+diff --git a/core/packages/value/src/model.ts b/core/packages/value/src/model.ts
+new file mode 100644
+index 0000000..2c1875a
+--- /dev/null
++++ b/core/packages/value/src/model.ts
+@@ -0,0 +1,193 @@
++// The judging model (docs/value §3): an interrupted time series, one model per number, fixed here.
++//
++// 1. Each qualifying week becomes one point: number 3 as a proportion (reverts and hotfixes ÷
++//    merged), number 4 on the log scale (ln of the median wait in hours). A week qualifies with at
++//    least 10 events, on both sides (delivery's same rule); excluded weeks are dropped on both sides.
++// 2. A straight line (the pre-trend) is fitted to the baseline weeks by least squares and projected
++//    into the judged weeks. The level change is the mean gap between the judged weeks and that
++//    projection. A spreadsheet can check this estimate: LINEST, the projection, AVERAGE.
++// 3. Its 95% interval comes from a circular block bootstrap of the residuals (baseline residuals
++//    from the line, judged residuals from the projection plus the change), in time order, so runs
++//    of correlated weeks stay together: the interval is robust to autocorrelation. Each resample
++//    refits the line, so the trend's own uncertainty, which grows with distance, is in the interval.
++
++import { type Rng, rngFor } from './rng.js';
++import { blockLength, circularBlockIndices, type Line, mean, olsLine, quantileSorted } from './stats.js';
++import {
++  BOOTSTRAP_RESAMPLES,
++  type Direction,
++  FIRST_JUDGED_WEEK,
++  INTERVAL_LEVEL,
++  type JudgedNumber,
++  MIN_EVENTS_PER_WEEK,
++  REVIEW_WAIT_FLOOR_HOURS,
++  type Reading,
++  type WeekRow,
++} from './types.js';
++import { weekIndex } from './weeks.js';
++
++export interface Point {
++  /** Weeks since week 0. */
++  t: number;
++  /** The model's value: a proportion (number 3) or ln hours (number 4). */
++  y: number;
++  /** Events behind the value: merged changes (3) or reviews (4). */
++  count: number;
++  week: string;
++}
++
++/** The model's value for one week, or null when the week does not qualify. */
++export function pointValue(
++  row: WeekRow,
++  number: JudgedNumber,
++  reading: Reading = 'all changes',
++): { y: number; count: number } | null {
++  if (number === 3) {
++    const withoutAuto = reading === 'without auto-merged';
++    const n = withoutAuto ? row.merged - row.autoMerged : row.merged;
++    const e = withoutAuto ? row.revertsHotfixes - row.autoMergedRevertsHotfixes : row.revertsHotfixes;
++    if (n < MIN_EVENTS_PER_WEEK) return null;
++    return { y: e / n, count: n };
++  }
++  if (row.reviews < MIN_EVENTS_PER_WEEK || row.reviewWaitMedianHours === null) return null;
++  return { y: Math.log(Math.max(row.reviewWaitMedianHours, REVIEW_WAIT_FLOOR_HOURS)), count: row.reviews };
++}
++
++export interface SeriesInput {
++  /** The pinned baseline: only weeks before week 0 are read from it. */
++  baseline: readonly WeekRow[];
++  /** The series since install: only weeks 5 to the judging week are read from it. */
++  since: readonly WeekRow[];
++  week0: string;
++  judgingWeek: number;
++  excludedWeeks: ReadonlySet<string>;
++}
++
++export interface Series {
++  baseline: Point[];
++  judged: Point[];
++}
++
++export function buildSeries(input: SeriesInput, number: JudgedNumber, reading: Reading = 'all changes'): Series {
++  const take = (rows: readonly WeekRow[], keep: (t: number) => boolean): Point[] => {
++    const out: Point[] = [];
++    for (const row of rows) {
++      if (input.excludedWeeks.has(row.week)) continue;
++      const t = weekIndex(row.week, input.week0);
++      if (!keep(t)) continue;
++      const v = pointValue(row, number, reading);
++      if (v) out.push({ t, y: v.y, count: v.count, week: row.week });
++    }
++    return out.sort((a, b) => a.t - b.t);
++  };
++  return {
++    baseline: take(input.baseline, (t) => t < 0),
++    judged: take(input.since, (t) => t >= FIRST_JUDGED_WEEK && t <= input.judgingWeek),
++  };
++}
++
++export interface Fit {
++  line: Line;
++  /** The level change: mean of (judged value − projected value). */
++  delta: number;
++  baselineResiduals: number[];
++  judgedResiduals: number[];
++}
++
++/** Needs at least three baseline points (a line and one residual) and one judged point. */
++export function fitLevelChange(baseline: readonly Point[], judged: readonly Point[]): Fit {
++  if (baseline.length < 3) throw new RangeError('fitLevelChange: needs three baseline weeks');
++  if (judged.length < 1) throw new RangeError('fitLevelChange: needs one judged week');
++  const line = olsLine(
++    baseline.map((p) => p.t),
++    baseline.map((p) => p.y),
++  );
++  const at = (t: number) => line.intercept + line.slope * t;
++  const gaps = judged.map((p) => p.y - at(p.t));
++  const delta = mean(gaps);
++  return {
++    line,
++    delta,
++    baselineResiduals: baseline.map((p) => p.y - at(p.t)),
++    judgedResiduals: gaps.map((g) => g - delta),
++  };
++}
++
++/** The level change of a synthetic series: the same estimator, no allocation beyond the line. */
++export function levelChangeOf(
++  bt: readonly number[],
++  by: readonly number[],
++  jt: readonly number[],
++  jy: readonly number[],
++) {
++  const line = olsLine(bt, by);
++  let s = 0;
++  for (let i = 0; i < jt.length; i += 1) {
++    // biome-ignore lint/style/noNonNullAssertion: same length by construction
++    s += jy[i]! - (line.intercept + line.slope * jt[i]!);
++  }
++  return s / jt.length;
++}
++
++export interface Interval {
++  lo: number;
++  hi: number;
++}
++
++/** The percentile interval at `INTERVAL_LEVEL` from the circular block bootstrap of the residuals. */
++export function bootstrapInterval(
++  baseline: readonly Point[],
++  judged: readonly Point[],
++  fit: Fit,
++  rng: Rng,
++  resamples = BOOTSTRAP_RESAMPLES,
++): Interval {
++  const pool = [...fit.baselineResiduals, ...fit.judgedResiduals];
++  const n = pool.length;
++  const block = blockLength(n);
++  const bt = baseline.map((p) => p.t);
++  const jt = judged.map((p) => p.t);
++  const at = (t: number) => fit.line.intercept + fit.line.slope * t;
++  const by = new Array<number>(bt.length);
++  const jy = new Array<number>(jt.length);
++  const draws: number[] = [];
++  for (let r = 0; r < resamples; r += 1) {
++    const idx = circularBlockIndices(n, n, block, rng);
++    // biome-ignore lint/style/noNonNullAssertion: indices are inside the pool
++    for (let i = 0; i < bt.length; i += 1) by[i] = at(bt[i]!) + pool[idx[i]!]!;
++    for (let i = 0; i < jt.length; i += 1) {
++      // biome-ignore lint/style/noNonNullAssertion: indices are inside the pool
++      jy[i] = at(jt[i]!) + fit.delta + pool[idx[bt.length + i]!]!;
++    }
++    draws.push(levelChangeOf(bt, by, jt, jy));
++  }
++  draws.sort((a, b) => a - b);
++  const tail = (1 - INTERVAL_LEVEL) / 2;
++  return { lo: quantileSorted(draws, tail), hi: quantileSorted(draws, 1 - tail) };
++}
++
++/** +1 when a rise is an improvement, −1 when a fall is. */
++export function goodSign(direction: Direction): 1 | -1 {
++  return direction === 'up' ? 1 : -1;
++}
++
++/** An estimate and interval turned so that positive is always an improvement. */
++export function toGood(sign: 1 | -1, delta: number, interval: Interval): { g: number; lo: number; hi: number } {
++  return sign === 1
++    ? { g: delta, lo: interval.lo, hi: interval.hi }
++    : { g: -delta, lo: -interval.hi, hi: -interval.lo };
++}
++
++export interface ModelResult {
++  series: Series;
++  fit: Fit;
++  interval: Interval;
++}
++
++/** Fits and bootstraps one number and reading, with its own seeded stream. Null if too few points. */
++export function runModel(series: Series, seed: number, label: string): ModelResult | null {
++  if (series.baseline.length < 3 || series.judged.length < 1) return null;
++  const fit = fitLevelChange(series.baseline, series.judged);
++  const interval = bootstrapInterval(series.baseline, series.judged, fit, rngFor(seed, `interval:${label}`));
++  return { series, fit, interval };
++}
+diff --git a/core/packages/value/src/proposed-contract.ts b/core/packages/value/src/proposed-contract.ts
+new file mode 100644
+index 0000000..6df3df1
+--- /dev/null
++++ b/core/packages/value/src/proposed-contract.ts
+@@ -0,0 +1,34 @@
++// Proposed contract additions for V8-0 (plan-v0.8 §5), defined here so this package builds before
++// wave A. The exact diff is in core/.build/requests/ahead-v08-value.md. Once V8-0 lands them in
++// `@asf/api`, this file goes and the package re-exports from there. Nothing here is imported by
++// the judgement itself, which stays free of workspace packages.
++
++import type { Word } from './types.js';
++
++/** `@asf/api` `states.ts`: `VERDICTS` (plan §5). Same values, same order as this package's WORDS. */
++export const VERDICTS = ['better', 'no better', 'cannot tell'] as const satisfies readonly Word[];
++export type Verdict = (typeof VERDICTS)[number];
++
++/**
++ * `@asf/api` `events.ts`: the `value.note` event's data (plan §5), the one digest event line
++ * (docs/value §4). Counts and words only; no person, no item title.
++ */
++export interface ValueNoteEventData {
++  app: string;
++  /** 12, 24, then every 12. */
++  week: number;
++  /** `.factory/value/week-NN.md` on the pull request the service opened. */
++  path: string;
++  prUrl: string;
++  /** The word the terms read, and each judged number's word. */
++  governing: Verdict;
++  words: { number: 3 | 4; word: Verdict; standing: 'binding' | 'provisional' }[];
++}
++
++/** `@asf/api` `actions.ts`: `DigestView.valueNote?` (plan §5): the digest's one line. */
++export interface DigestValueNote {
++  app: string;
++  week: number;
++  governing: Verdict;
++  prUrl: string;
++}
+diff --git a/core/packages/value/src/render.test.ts b/core/packages/value/src/render.test.ts
+new file mode 100644
+index 0000000..4d9bbaa
+--- /dev/null
++++ b/core/packages/value/src/render.test.ts
+@@ -0,0 +1,103 @@
++import { describe, expect, it } from 'vitest';
++import { judge } from './judge.js';
++import { buildSeries, fitLevelChange } from './model.js';
++import { dDisplay, renderDLine, verdictLine } from './render.js';
++import { agreedFiles, synthetic } from './testing/synthetic.js';
++import { SINCE_INSTALL, type WeekRow } from './types.js';
++import { weekFromOrdinal, weekOrdinal } from './weeks.js';
++
++describe('verdict lines (docs/value §6: never a figure without interval and count)', () => {
++  const firstRunAt = '2026-03-04T10:00:00Z';
++  const s = synthetic({
++    week0: '2026-W10',
++    baselineWeeks: 52,
++    sinceWeeks: 24,
++    merged: 200,
++    failRate: 0.1,
++    failChange: -0.05,
++    reviews: 20,
++    waitHours: 10,
++    waitNoiseSd: 0.15,
++    seed: 7,
++  });
++  const files = agreedFiles(s.baseline, {}, firstRunAt);
++
++  it('every line carries the estimate, its interval, the counts, d and "since install"', () => {
++    for (const week of [12, 24]) {
++      const n = judge({ judgingWeek: week, firstRunAt, ...files, since: s.since });
++      for (const v of n.verdicts) {
++        const line = verdictLine({
++          ...v,
++          d: v.d ? dDisplay(v.number, v.d.d) : undefined,
++          estimate: v.estimate ?? undefined,
++        });
++        expect(line).toMatch(/95% interval [-+]\d+\.\d\d to [-+]\d+\.\d\d/);
++        expect(line).toMatch(/\d+ events in \d+ judged weeks against \d+ in \d+ baseline weeks/);
++        expect(line).toContain(SINCE_INSTALL);
++        expect(line).toMatch(/, d \d+\.\d\d points/);
++        if (week === 12) expect(line).toContain('provisional: "better" stands from week 24');
++      }
++    }
++  });
++
++  it('a forced "cannot tell" names its reasons; "worse" is spelled out; number 4 is client-controlled', () => {
++    const counts = { judgedWeeks: 0, judgedEvents: 0, baselineWeeks: 0, baselineEvents: 0 };
++    expect(
++      verdictLine({
++        number: 3,
++        word: 'cannot tell',
++        worse: false,
++        standing: 'binding',
++        forced: ['the baseline is short'],
++        counts,
++      }),
++    ).toBe(
++      `number 3, change fail rate: cannot tell: the baseline is short. no estimate, 0 events in 0 judged weeks against 0 in 0 baseline weeks; ${SINCE_INSTALL}.`,
++    );
++    expect(
++      verdictLine({
++        number: 4,
++        word: 'no better',
++        worse: true,
++        standing: 'binding',
++        forced: [],
++        counts,
++        estimate: { value: 12.5, lo: 3, hi: 25, unit: '%' },
++      }),
++    ).toContain('number 4, review wait (client-controlled): no better: worse. +12.50 % (95% interval +3.00 to +25.00)');
++  });
++
++  it('d is shown as points for number 3 and as a share of the wait for number 4', () => {
++    expect(dDisplay(3, 0.0412)).toBe('4.12 points');
++    expect(dDisplay(4, Math.log(2))).toBe('50.0% (ln 0.693)');
++    expect(renderDLine([{ number: 3, horizon: 12, short: true, baselineWeeks: 3 }])).toBe(
++      'number 3: not computable (the baseline is short)',
++    );
++  });
++});
++
++describe('a spreadsheet can check the estimate (hand-check fixture)', () => {
++  // Twelve baseline weeks and eight judged weeks of 50 merges each. Reference values from
++  // numpy: s, i = polyfit(t_b, y_b, 1); mean(y_j - (i + s * t_j)).
++  const week0 = '2026-W10';
++  const o0 = weekOrdinal(week0);
++  const row = (t: number, reverts: number): WeekRow => ({
++    week: weekFromOrdinal(o0 + t),
++    merged: 50,
++    revertsHotfixes: reverts,
++    autoMerged: 0,
++    autoMergedRevertsHotfixes: 0,
++    reviews: 0,
++    reviewWaitMedianHours: null,
++  });
++  const baseline = [5, 6, 4, 5, 7, 5, 4, 6, 5, 4, 6, 5].map((r, i) => row(i - 12, r));
++  const since = [0, 0, 0, 0, 0, 3, 4, 3, 2, 4, 3, 3, 4].map((r, i) => row(i, r));
++
++  it('matches numpy to 12 places', () => {
++    const series = buildSeries({ baseline, since, week0, judgingWeek: 12, excludedWeeks: new Set() }, 3);
++    const fit = fitLevelChange(series.baseline, series.judged);
++    expect(fit.line.slope).toBeCloseTo(-0.00027972027972028476, 12);
++    expect(fit.line.intercept).toBeCloseTo(0.10151515151515145, 12);
++    expect(fit.delta).toBeCloseTo(-0.03413752913752903, 12);
++  });
++});
+diff --git a/core/packages/value/src/render.ts b/core/packages/value/src/render.ts
+new file mode 100644
+index 0000000..222de7f
+--- /dev/null
++++ b/core/packages/value/src/render.ts
+@@ -0,0 +1,109 @@
++// Text the judgement owns: the d line of criteria.md, the criteria template the onboarding pull
++// request opens, and one verdict line per judged number. The rest of the note (charts, facts, cost)
++// is the heartbeat's renderer (V8-5); these lines are here because the void rule and the
++// "never claimed" table (docs/value §6) depend on their exact text.
++
++import { REQUIRED_CONSTANTS, TERM_CANNOT_TELL, TERM_NO_BETTER } from './criteria.js';
++import type { DOutcome } from './simulate.js';
++import { type JudgedNumber, NUMBER_NAMES, SINCE_INSTALL } from './types.js';
++
++/** d in display units: points for number 3, percent of the wait for number 4. */
++export function dDisplay(number: JudgedNumber, d: number): string {
++  return number === 3
++    ? `${(d * 100).toFixed(2)} points`
++    : `${((1 - Math.exp(-d)) * 100).toFixed(1)}% (ln ${d.toFixed(3)})`;
++}
++
++/**
++ * The "Smallest detectable change" value: per judged number, d at weeks 12 and 24. The judge
++ * recomputes it from the pinned baseline; a different text means the line was typed or edited.
++ */
++export function renderDLine(outcomes: readonly DOutcome[]): string {
++  if (outcomes.length === 0) return 'nothing judged';
++  const byNumber = new Map<JudgedNumber, DOutcome[]>();
++  for (const o of outcomes) byNumber.set(o.number, [...(byNumber.get(o.number) ?? []), o]);
++  const parts: string[] = [];
++  for (const number of [...byNumber.keys()].sort()) {
++    const list = (byNumber.get(number) ?? []).sort((a, b) => a.horizon - b.horizon);
++    if (list.some((o) => 'short' in o)) {
++      parts.push(`number ${number}: not computable (the baseline is short)`);
++      continue;
++    }
++    const items = list.map((o) => ('short' in o ? '' : `${dDisplay(number, o.d)} at week ${o.horizon}`));
++    parts.push(`number ${number}: ${items.join(', ')}`);
++  }
++  return parts.join('; ');
++}
++
++export interface TemplateInput {
++  app: string;
++  judgedNumbers: string;
++  dLine: string;
++  excludedWeeks?: string;
++}
++
++/** criteria.md as the onboarding pull request opens it. People fill the blanks and merge it. */
++export function renderCriteriaTemplate(input: TemplateInput): string {
++  return [
++    `# Value criteria: ${input.app}`,
++    '',
++    '<!-- The first three lines are pinned at install: editing any of them later voids the verdict. -->',
++    'Outcome: <the business reason, in your words>',
++    `Judged numbers: ${input.judgedNumbers}`,
++    `Smallest detectable change: ${input.dLine}`,
++    `Excluded weeks: ${input.excludedWeeks ?? 'none'}`,
++    '',
++    '<!-- Hires, re-organisations, big releases: dated, listed, never removed. -->',
++    'Other changes:',
++    '',
++    'Terms:',
++    `- ${TERM_NO_BETTER}: `,
++    `- ${TERM_CANNOT_TELL}: `,
++    '',
++    '<!-- One per line: "reverts at most <n>", "monthly spend at most <p>% of reference", "exit checks done". -->',
++    'Plain facts:',
++    '',
++    'Constants:',
++    ...REQUIRED_CONSTANTS.map((c) => `- ${c}: `),
++    '',
++  ].join('\n');
++}
++
++export interface VerdictLineInput {
++  number: JudgedNumber;
++  word: string;
++  worse: boolean;
++  standing: 'binding' | 'provisional';
++  forced: readonly string[];
++  /** Display-unit estimate and interval, when computed. */
++  estimate?: { value: number; lo: number; hi: number; unit: 'points' | '%' };
++  counts: { judgedWeeks: number; judgedEvents: number; baselineWeeks: number; baselineEvents: number };
++  d?: string;
++}
++
++function signed(x: number, digits: number): string {
++  const s = x.toFixed(digits);
++  return x > 0 ? `+${s}` : s;
++}
++
++/**
++ * One line per judged number. Every figure carries its interval and counts (docs/value §6: never a
++ * percentage without interval and count), and the line always says "since install".
++ */
++export function verdictLine(v: VerdictLineInput): string {
++  const head =
++    v.word === 'cannot tell' && v.forced.length > 0
++      ? `cannot tell: ${v.forced.join('; ')}`
++      : v.word === 'no better' && v.worse
++        ? 'no better: worse'
++        : v.word;
++  const standing = v.standing === 'provisional' ? ' (provisional: "better" stands from week 24)' : '';
++  const name = `number ${v.number}, ${NUMBER_NAMES[v.number]}${v.number === 4 ? ' (client-controlled)' : ''}`;
++  const c = v.counts;
++  const counts = `${c.judgedEvents} events in ${c.judgedWeeks} judged weeks against ${c.baselineEvents} in ${c.baselineWeeks} baseline weeks`;
++  const est = v.estimate
++    ? `${signed(v.estimate.value, 2)} ${v.estimate.unit} (95% interval ${signed(v.estimate.lo, 2)} to ${signed(v.estimate.hi, 2)})`
++    : 'no estimate';
++  const d = v.d ? `, d ${v.d}` : '';
++  return `${name}: ${head}${standing}. ${est}, ${counts}${d}; ${SINCE_INSTALL}.`;
++}
+diff --git a/core/packages/value/src/rng.ts b/core/packages/value/src/rng.ts
+new file mode 100644
+index 0000000..1921d20
+--- /dev/null
++++ b/core/packages/value/src/rng.ts
+@@ -0,0 +1,47 @@
++// Seeded pseudo-random numbers. Every resample in this package draws from a generator made here,
++// so the same inputs and seed give the same note on any machine: the client's own CI rerun
++// (value §"Service vs skill") must print what the service printed.
++//
++// Generator: mulberry32 (Tommy Ettinger, public domain), a 32-bit state generator with a full
++// 2^32 period. It is not cryptographic; it only has to be fast, uniform enough for resampling and
++// exactly reproducible with 32-bit integer arithmetic (Math.imul), which every engine does alike.
++
++/** A uniform draw in [0, 1). */
++export type Rng = () => number;
++
++/** The default seed. Fixed so a rerun without arguments reproduces the service's note. */
++export const DEFAULT_SEED = 20261130;
++
++export function mulberry32(seed: number): Rng {
++  let state = seed >>> 0;
++  return () => {
++    state = (state + 0x6d2b79f5) >>> 0;
++    let t = state;
++    t = Math.imul(t ^ (t >>> 15), t | 1);
++    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
++    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
++  };
++}
++
++/** FNV-1a over a label, mixed with the seed: one independent stream per (seed, label). */
++export function streamSeed(seed: number, label: string): number {
++  let h = (0x811c9dc5 ^ (seed >>> 0)) >>> 0;
++  for (let i = 0; i < label.length; i += 1) {
++    h ^= label.charCodeAt(i);
++    h = Math.imul(h, 0x01000193) >>> 0;
++  }
++  return h;
++}
++
++/**
++ * A generator for one named computation. Each computation (a number, a reading, a horizon) gets
++ * its own stream, so its result does not depend on what else was computed before it.
++ */
++export function rngFor(seed: number, label: string): Rng {
++  return mulberry32(streamSeed(seed, label));
++}
++
++/** An integer in [0, n). */
++export function randomIndex(rng: Rng, n: number): number {
++  return Math.floor(rng() * n);
++}
+diff --git a/core/packages/value/src/series.test.ts b/core/packages/value/src/series.test.ts
+new file mode 100644
+index 0000000..cff372a
+--- /dev/null
++++ b/core/packages/value/src/series.test.ts
+@@ -0,0 +1,101 @@
++import { describe, expect, it } from 'vitest';
++import { computeSeries, parseSeriesCsv, renderSeriesCsv, SERIES_CSV_HEADER, seriesDrift } from './series.js';
++import type { WeekRow } from './types.js';
++
++describe('computeSeries: one rule on both sides', () => {
++  it('counts changes by merge week and waits by first-review week, hand-counted', () => {
++    const rows = computeSeries(
++      [
++        { mergedAt: '2026-01-05T09:00:00Z', revertedOrHotfixed: false, autoMerged: false }, // W02
++        { mergedAt: '2026-01-06T09:00:00Z', revertedOrHotfixed: true, autoMerged: false }, // W02
++        { mergedAt: '2026-01-07T09:00:00Z', revertedOrHotfixed: true, autoMerged: true }, // W02
++        { mergedAt: '2026-01-14T09:00:00Z', revertedOrHotfixed: false, autoMerged: true }, // W03
++        { mergedAt: '2025-12-01T09:00:00Z', revertedOrHotfixed: true, autoMerged: false }, // outside the range
++      ],
++      [
++        { readyAt: '2026-01-05T08:00:00Z', firstReviewAt: '2026-01-05T10:00:00Z' }, // W02, 2 h
++        { readyAt: '2026-01-04T10:00:00Z', firstReviewAt: '2026-01-06T10:00:00Z' }, // W02, 48 h
++        { readyAt: '2026-01-06T10:00:00Z', firstReviewAt: '2026-01-06T10:30:00Z' }, // W02, 0.5 h
++        { readyAt: '2026-01-14T10:00:00Z', firstReviewAt: '2026-01-14T09:00:00Z' }, // W03, clamped to 0
++      ],
++      '2026-W01',
++      '2026-W04',
++    );
++    expect(rows.map((r) => r.week)).toEqual(['2026-W01', '2026-W02', '2026-W03', '2026-W04']);
++    expect(rows[0]).toEqual({
++      week: '2026-W01',
++      merged: 0,
++      revertsHotfixes: 0,
++      autoMerged: 0,
++      autoMergedRevertsHotfixes: 0,
++      reviews: 0,
++      reviewWaitMedianHours: null,
++    });
++    expect(rows[1]).toEqual({
++      week: '2026-W02',
++      merged: 3,
++      revertsHotfixes: 2,
++      autoMerged: 1,
++      autoMergedRevertsHotfixes: 1,
++      reviews: 3,
++      reviewWaitMedianHours: 2,
++    });
++    expect(rows[2]).toMatchObject({ merged: 1, autoMerged: 1, reviews: 1, reviewWaitMedianHours: 0 });
++  });
++});
++
++const rows: WeekRow[] = [
++  {
++    week: '2026-W01',
++    merged: 12,
++    revertsHotfixes: 1,
++    autoMerged: 0,
++    autoMergedRevertsHotfixes: 0,
++    reviews: 11,
++    reviewWaitMedianHours: 3.25,
++  },
++  {
++    week: '2026-W02',
++    merged: 0,
++    revertsHotfixes: 0,
++    autoMerged: 0,
++    autoMergedRevertsHotfixes: 0,
++    reviews: 0,
++    reviewWaitMedianHours: null,
++  },
++];
++
++describe('baseline.csv', () => {
++  it('round-trips', () => {
++    const text = renderSeriesCsv(rows);
++    expect(text).toBe(`${SERIES_CSV_HEADER}\n2026-W01,12,1,0,0,11,3.25\n2026-W02,0,0,0,0,0,\n`);
++    expect(parseSeriesCsv(text)).toEqual({ ok: true, rows });
++    expect(parseSeriesCsv(text.replace(/\n/g, '\r\n'))).toEqual({ ok: true, rows });
++  });
++
++  it.each([
++    ['a wrong header', 'week,merged\n', 1],
++    ['weeks out of order', `${SERIES_CSV_HEADER}\n2026-W02,1,0,0,0,0,\n2026-W01,1,0,0,0,0,\n`, 3],
++    ['a repeated week', `${SERIES_CSV_HEADER}\n2026-W02,1,0,0,0,0,\n2026-W02,1,0,0,0,0,\n`, 3],
++    ['not an ISO week', `${SERIES_CSV_HEADER}\n2025-W53,1,0,0,0,0,\n`, 2],
++    ['more reverts than merges', `${SERIES_CSV_HEADER}\n2026-W01,1,2,0,0,0,\n`, 2],
++    ['more auto merges than merges', `${SERIES_CSV_HEADER}\n2026-W01,1,0,2,0,0,\n`, 2],
++    ['a median with no reviews', `${SERIES_CSV_HEADER}\n2026-W01,1,0,0,0,0,2\n`, 2],
++    ['no median with reviews', `${SERIES_CSV_HEADER}\n2026-W01,1,0,0,0,3,\n`, 2],
++    ['a negative count', `${SERIES_CSV_HEADER}\n2026-W01,-1,0,0,0,0,\n`, 2],
++    ['a fraction count', `${SERIES_CSV_HEADER}\n2026-W01,1.5,0,0,0,0,\n`, 2],
++    ['a missing cell', `${SERIES_CSV_HEADER}\n2026-W01,1,0,0,0,0\n`, 2],
++  ])('refuses %s', (_name, text, line) => {
++    const r = parseSeriesCsv(text);
++    expect(r.ok).toBe(false);
++    if (!r.ok) expect(r.findings[0]?.line).toBe(line);
++  });
++
++  it('counts the weeks a fresh recompute differs', () => {
++    const changed = rows.map((r) => (r.week === '2026-W01' ? { ...r, revertsHotfixes: 2 } : r));
++    expect(seriesDrift(rows, rows)).toEqual([]);
++    expect(seriesDrift(rows, changed)).toEqual(['2026-W01']);
++    const extra = [...rows, { ...(rows[1] as WeekRow), week: '2026-W03' }];
++    expect(seriesDrift(rows, extra)).toEqual(['2026-W03']);
++  });
++});
+diff --git a/core/packages/value/src/series.ts b/core/packages/value/src/series.ts
+new file mode 100644
+index 0000000..2c76a0b
+--- /dev/null
++++ b/core/packages/value/src/series.ts
+@@ -0,0 +1,200 @@
++// The weekly series: computed from forge facts by one rule on both sides of install (delivery's
++// like-for-like baseline), written to and read from `.factory/value/baseline.csv`, and compared
++// with a fresh recompute (the note prints how many weeks differ, docs/value §1).
++
++import { median } from './stats.js';
++import type { Finding, WeekRow } from './types.js';
++import { isIsoWeek, isoWeekOf, parseInstant, weekFromOrdinal, weekOrdinal } from './weeks.js';
++
++/** One merged change, as onboarding's history aggregates classify it. No author. */
++export interface ChangeFact {
++  mergedAt: Date | string;
++  /** Reverted or hotfixed later, by onboarding's rule. */
++  revertedOrHotfixed: boolean;
++  /** Merged by the factory without a person (never true before install). */
++  autoMerged: boolean;
++}
++
++/** One pull request's wait: ready for review to first human review. No reviewer. */
++export interface ReviewFact {
++  readyAt: Date | string;
++  firstReviewAt: Date | string;
++}
++
++function instant(at: Date | string): Date {
++  const d = typeof at === 'string' ? parseInstant(at) : at;
++  if (Number.isNaN(d.getTime())) throw new RangeError(`not a date: ${String(at)}`);
++  return d;
++}
++
++/**
++ * The weekly series over `[fromWeek, toWeek]`, every week present (empty weeks are zeros).
++ * A change counts in the week it merged; a review wait counts in the week of the first review.
++ */
++export function computeSeries(
++  changes: readonly ChangeFact[],
++  reviews: readonly ReviewFact[],
++  fromWeek: string,
++  toWeek: string,
++): WeekRow[] {
++  const from = weekOrdinal(fromWeek);
++  const to = weekOrdinal(toWeek);
++  if (to < from) throw new RangeError(`computeSeries: ${toWeek} is before ${fromWeek}`);
++  const rows = new Map<number, WeekRow>();
++  const waits = new Map<number, number[]>();
++  for (let o = from; o <= to; o += 1) {
++    rows.set(o, {
++      week: weekFromOrdinal(o),
++      merged: 0,
++      revertsHotfixes: 0,
++      autoMerged: 0,
++      autoMergedRevertsHotfixes: 0,
++      reviews: 0,
++      reviewWaitMedianHours: null,
++    });
++    waits.set(o, []);
++  }
++  for (const c of changes) {
++    const row = rows.get(weekOrdinal(isoWeekOf(instant(c.mergedAt))));
++    if (!row) continue;
++    row.merged += 1;
++    if (c.revertedOrHotfixed) row.revertsHotfixes += 1;
++    if (c.autoMerged) row.autoMerged += 1;
++    if (c.autoMerged && c.revertedOrHotfixed) row.autoMergedRevertsHotfixes += 1;
++  }
++  for (const r of reviews) {
++    const ready = instant(r.readyAt).getTime();
++    const first = instant(r.firstReviewAt);
++    const list = waits.get(weekOrdinal(isoWeekOf(first)));
++    if (!list) continue;
++    list.push(Math.max(0, first.getTime() - ready) / 3_600_000);
++  }
++  for (const [o, row] of rows) {
++    const list = waits.get(o) ?? [];
++    row.reviews = list.length;
++    row.reviewWaitMedianHours = list.length === 0 ? null : roundHours(median(list));
++  }
++  return [...rows.values()];
++}
++
++/** Hours are kept to four decimals (well under a second), so the CSV round-trips exactly. */
++function roundHours(h: number): number {
++  return Number(h.toFixed(4));
++}
++
++export const SERIES_CSV_HEADER =
++  'week,merged,reverts_hotfixes,auto_merged,auto_merged_reverts_hotfixes,reviews,review_wait_median_hours';
++
++export function renderSeriesCsv(rows: readonly WeekRow[]): string {
++  const lines = [SERIES_CSV_HEADER];
++  for (const r of rows) {
++    lines.push(
++      [
++        r.week,
++        r.merged,
++        r.revertsHotfixes,
++        r.autoMerged,
++        r.autoMergedRevertsHotfixes,
++        r.reviews,
++        r.reviewWaitMedianHours === null ? '' : String(r.reviewWaitMedianHours),
++      ].join(','),
++    );
++  }
++  return `${lines.join('\n')}\n`;
++}
++
++export type ParsedSeries = { ok: true; rows: WeekRow[] } | { ok: false; findings: Finding[] };
++
++const COUNT = /^(0|[1-9]\d{0,8})$/;
++const HOURS = /^(0|[1-9]\d{0,6})(\.\d{1,6})?$/;
++
++/**
++ * Reads a committed series file. Strict: the exact header, weeks ascending without repeats,
++ * non-negative integer counts that add up, and a median exactly when there are reviews.
++ */
++export function parseSeriesCsv(text: string): ParsedSeries {
++  const findings: Finding[] = [];
++  const lines = text.replace(/\r\n/g, '\n').split('\n');
++  while (lines.length > 0 && lines[lines.length - 1] === '') lines.pop();
++  if (lines[0] !== SERIES_CSV_HEADER) {
++    return {
++      ok: false,
++      findings: [{ severity: 'error', line: 1, message: `the header must read ${SERIES_CSV_HEADER}` }],
++    };
++  }
++  const rows: WeekRow[] = [];
++  let previous = Number.NEGATIVE_INFINITY;
++  for (let i = 1; i < lines.length; i += 1) {
++    const line = i + 1;
++    const cells = (lines[i] ?? '').split(',');
++    const err = (message: string) => findings.push({ severity: 'error', line, message });
++    if (cells.length !== 7) {
++      err(`expected 7 cells, found ${cells.length}`);
++      continue;
++    }
++    const [week = '', ...rest] = cells;
++    if (!isIsoWeek(week)) {
++      err(`not an ISO week: ${week}`);
++      continue;
++    }
++    const o = weekOrdinal(week);
++    if (o <= previous) err(`week ${week} is not after the week before it`);
++    previous = o;
++    const counts = rest.slice(0, 5);
++    if (!counts.every((c) => COUNT.test(c))) {
++      err('counts must be non-negative integers');
++      continue;
++    }
++    const [merged, revertsHotfixes, autoMerged, autoMergedRevertsHotfixes, reviews] = counts.map(Number) as [
++      number,
++      number,
++      number,
++      number,
++      number,
++    ];
++    const hoursCell = rest[5] ?? '';
++    if (revertsHotfixes > merged) err('reverts_hotfixes exceeds merged');
++    if (autoMerged > merged) err('auto_merged exceeds merged');
++    if (autoMergedRevertsHotfixes > autoMerged || autoMergedRevertsHotfixes > revertsHotfixes) {
++      err('auto_merged_reverts_hotfixes exceeds auto_merged or reverts_hotfixes');
++    }
++    if (reviews === 0 && hoursCell !== '') err('a median wait with no reviews');
++    if (reviews > 0 && !HOURS.test(hoursCell)) err('review_wait_median_hours must be a non-negative number');
++    rows.push({
++      week,
++      merged,
++      revertsHotfixes,
++      autoMerged,
++      autoMergedRevertsHotfixes,
++      reviews,
++      reviewWaitMedianHours: hoursCell === '' ? null : Number(hoursCell),
++    });
++  }
++  return findings.length > 0 ? { ok: false, findings } : { ok: true, rows };
++}
++
++function sameRow(a: WeekRow, b: WeekRow): boolean {
++  return (
++    a.merged === b.merged &&
++    a.revertsHotfixes === b.revertsHotfixes &&
++    a.autoMerged === b.autoMerged &&
++    a.autoMergedRevertsHotfixes === b.autoMergedRevertsHotfixes &&
++    a.reviews === b.reviews &&
++    a.reviewWaitMedianHours === b.reviewWaitMedianHours
++  );
++}
++
++/**
++ * Weeks where a fresh recompute differs from the committed series (forge history changes). The
++ * committed series stays the evidence; the note prints this count.
++ */
++export function seriesDrift(committed: readonly WeekRow[], recomputed: readonly WeekRow[]): string[] {
++  const a = new Map(committed.map((r) => [r.week, r]));
++  const b = new Map(recomputed.map((r) => [r.week, r]));
++  const weeks = [...new Set([...a.keys(), ...b.keys()])].sort((x, y) => weekOrdinal(x) - weekOrdinal(y));
++  return weeks.filter((w) => {
++    const x = a.get(w);
++    const y = b.get(w);
++    return !x || !y || !sameRow(x, y);
++  });
++}
+diff --git a/core/packages/value/src/simulate.test.ts b/core/packages/value/src/simulate.test.ts
+new file mode 100644
+index 0000000..232bcfd
+--- /dev/null
++++ b/core/packages/value/src/simulate.test.ts
+@@ -0,0 +1,102 @@
++import { describe, expect, it } from 'vitest';
++import { baselinePointsForD, type DResult, dExceedsLevel, smallestDetectableChange } from './simulate.js';
++import { sampleSd } from './stats.js';
++import { synthetic } from './testing/synthetic.js';
++import { POWER } from './types.js';
++
++const none = new Set<string>();
++
++function flat(baselineWeeks: number, seed: number, merged = 200, failRate = 0.1) {
++  return synthetic({
++    week0: '2026-W10',
++    baselineWeeks,
++    sinceWeeks: 0,
++    merged,
++    failRate,
++    reviews: 20,
++    waitHours: 8,
++    waitNoiseSd: 0.3,
++    seed,
++  }).baseline;
++}
++
++describe('d: the smallest detectable change', () => {
++  it('a baseline under 12 qualifying weeks is short: no d', () => {
++    expect(smallestDetectableChange(flat(11, 1), 3, 'down', 24, none, 1)).toEqual({
++      number: 3,
++      horizon: 24,
++      short: true,
++      baselineWeeks: 11,
++    });
++    // Twelve weeks, but one under 10 merges: still short.
++    const rows = flat(12, 1);
++    rows[0] = { ...(rows[0] as (typeof rows)[0]), merged: 9, revertsHotfixes: 1 };
++    expect('short' in smallestDetectableChange(rows, 3, 'down', 24, none, 1)).toBe(true);
++    // An excluded week does not count either.
++    expect(
++      'short' in smallestDetectableChange(flat(12, 1), 3, 'down', 24, new Set([flat(12, 1)[0]?.week ?? '']), 1),
++    ).toBe(true);
++  });
++
++  it('with independent noise, d is close to (1.96 + 0.84) standard errors of the estimate', () => {
++    // Analytic standard error of the projected-trend estimator with weekly noise sigma:
++    // sigma² (1/nJ + 1/nB + (mean tJ − mean tB)² / Sxx).
++    const rows = flat(52, 11);
++    const r = smallestDetectableChange(rows, 3, 'down', 24, none, 5) as DResult;
++    const ys = baselinePointsForD(rows, 3, none).map((p) => p.y);
++    const sigma = sampleSd(ys);
++    const nB = 52;
++    const nJ = 20;
++    const tB = (-52 + -1) / 2;
++    const tJ = (5 + 24) / 2;
++    const sxx = (nB * (nB * nB - 1)) / 12;
++    const se = sigma * Math.sqrt(1 / nJ + 1 / nB + (tJ - tB) ** 2 / sxx);
++    expect(r.simulated / se).toBeGreaterThan(2.8 * 0.8);
++    expect(r.simulated / se).toBeLessThan(2.8 * 1.25);
++  });
++
++  it('is the bound that 80% of the simulated series clear', () => {
++    expect(POWER).toBe(0.8);
++    const r = smallestDetectableChange(flat(30, 2), 4, 'down', 12, none, 3) as DResult;
++    expect(r.d).toBeGreaterThan(0);
++    expect(r.d).toBeGreaterThanOrEqual(r.simulated);
++  });
++
++  it('fake install dates: none in a 12-week baseline, several in a long one, and d is at least the largest', () => {
++    const short = smallestDetectableChange(flat(12, 3), 3, 'down', 24, none, 1) as DResult;
++    expect(short.placeboDates).toBe(0);
++    expect(short.placebo).toBeNull();
++    const long = smallestDetectableChange(flat(60, 3), 3, 'down', 24, none, 1) as DResult;
++    expect(long.placeboDates).toBeGreaterThan(10);
++    expect(long.d).toBe(Math.max(long.simulated, long.placebo ?? 0));
++  });
++
++  it('a step inside the baseline raises d through the fake install dates', () => {
++    const rows = flat(60, 4).map((r, i) =>
++      i >= 30 ? { ...r, revertsHotfixes: Math.max(0, r.revertsHotfixes - 15) } : r,
++    );
++    const r = smallestDetectableChange(rows, 3, 'down', 24, none, 1) as DResult;
++    expect(r.placebo).not.toBeNull();
++    expect(r.d).toBe(r.placebo);
++    expect(r.d).toBeGreaterThan(r.simulated);
++  });
++
++  it('is deterministic for a seed', () => {
++    const rows = flat(30, 5);
++    expect(smallestDetectableChange(rows, 3, 'down', 24, none, 9)).toEqual(
++      smallestDetectableChange(rows, 3, 'down', 24, none, 9),
++    );
++  });
++
++  it('forces "cannot tell" when d exceeds the whole baseline level of number 3, never for number 4', () => {
++    // 1% fail rate over 12 merges a week: the rate is noise.
++    const tiny = flat(20, 6, 12, 0.01);
++    const r3 = smallestDetectableChange(tiny, 3, 'down', 24, none, 1) as DResult;
++    expect(r3.baselineLevel).toBeLessThan(0.05);
++    expect(dExceedsLevel(r3)).toBe(true);
++    const ok = smallestDetectableChange(flat(52, 6), 3, 'down', 24, none, 1) as DResult;
++    expect(dExceedsLevel(ok)).toBe(false);
++    const r4 = smallestDetectableChange(tiny, 4, 'down', 24, none, 1) as DResult;
++    expect(dExceedsLevel(r4)).toBe(false);
++  });
++});
+diff --git a/core/packages/value/src/simulate.ts b/core/packages/value/src/simulate.ts
+new file mode 100644
+index 0000000..9f46a37
+--- /dev/null
++++ b/core/packages/value/src/simulate.ts
+@@ -0,0 +1,164 @@
++// The smallest detectable change, d (docs/value §3). Computed, never typed.
++//
++// Simulated: from the baseline's own trend and residuals, 1,000 series with no true change are
++// built by the same circular block bootstrap the judge uses, each with the judged weeks of the
++// horizon (weeks 5 to 12, or 5 to 24), and the judge's estimator is run on each. Under the model a
++// true change g shifts every estimate by g and leaves the noise as it is, so the rule's lower bound
++// is ĝ + q2.5(noise), and "better" in 80% of the 1,000 series needs g > −q2.5 − noise(201st smallest).
++// That bound is d_sim. (With normal noise it is the familiar (1.96 + 0.84) standard errors.)
++//
++// Floor from fake install dates: the method is run on every fake week 0 inside the baseline that
++// leaves half the baseline (at least 12 weeks) before it and 6 judged weeks after its weeks 1 to 4.
++// If the largest change found there is bigger than d_sim, that is d.
++//
++// d depends only on the committed baseline and the criteria, so the service can print it at install
++// and the judge recomputes the same value at every note. The horizon's judged weeks are taken as
++// all present (weeks 5 to N): the weeks the client will name later cannot be known at install.
++
++import { goodSign, levelChangeOf, type Point, pointValue } from './model.js';
++import { rngFor } from './rng.js';
++import { blockLength, circularBlockIndices, mean, olsLine, quantileSorted } from './stats.js';
++import {
++  type Direction,
++  FIRST_JUDGED_WEEK,
++  INTERVAL_LEVEL,
++  type JudgedNumber,
++  MIN_BASELINE_WEEKS,
++  MIN_EVENTS_PER_WEEK,
++  MIN_JUDGED_WEEKS,
++  PLACEBO_MIN_PRE_SHARE,
++  POWER,
++  SIMULATED_SERIES,
++  type WeekRow,
++} from './types.js';
++import { weekOrdinal } from './weeks.js';
++
++export interface DResult {
++  number: JudgedNumber;
++  horizon: number;
++  /** d in the model's units: a proportion (3) or ln hours (4), always as an improvement size. */
++  d: number;
++  simulated: number;
++  /** The largest |change| at a fake install date, or null when the baseline allows none. */
++  placebo: number | null;
++  placeboDates: number;
++  /** The baseline's mean level in the number's own units (a proportion, or hours for 4). */
++  baselineLevel: number;
++  baselineWeeks: number;
++  baselineEvents: number;
++}
++
++export type DOutcome = DResult | { number: JudgedNumber; horizon: number; short: true; baselineWeeks: number };
++
++/**
++ * The baseline as the d computation sees it: qualifying, non-excluded rows, with t counted back
++ * from the week after the baseline's last row (the install week). Pure function of the file.
++ */
++export function baselinePointsForD(
++  baseline: readonly WeekRow[],
++  number: JudgedNumber,
++  excludedWeeks: ReadonlySet<string>,
++): Point[] {
++  if (baseline.length === 0) return [];
++  const end = Math.max(...baseline.map((r) => weekOrdinal(r.week))) + 1;
++  const out: Point[] = [];
++  for (const row of baseline) {
++    if (excludedWeeks.has(row.week)) continue;
++    const v = pointValue(row, number);
++    if (v) out.push({ t: weekOrdinal(row.week) - end, y: v.y, count: v.count, week: row.week });
++  }
++  return out.sort((a, b) => a.t - b.t);
++}
++
++/** Qualifying weeks: a baseline is short below 12 weeks with 10 events each. */
++export function qualifyingWeeks(points: readonly Point[]): number {
++  return points.filter((p) => p.count >= MIN_EVENTS_PER_WEEK).length;
++}
++
++function placebo(points: readonly Point[], horizon: number): { max: number | null; dates: number } {
++  let max: number | null = null;
++  let dates = 0;
++  const first = points[0]?.t ?? 0;
++  const last = points[points.length - 1]?.t ?? 0;
++  const minPre = Math.max(MIN_BASELINE_WEEKS, Math.ceil(points.length * PLACEBO_MIN_PRE_SHARE));
++  for (let t0 = first + 1; t0 <= last; t0 += 1) {
++    const pre = points.filter((p) => p.t < t0);
++    const post = points.filter((p) => p.t >= t0 + FIRST_JUDGED_WEEK && p.t <= t0 + horizon);
++    if (pre.length < minPre || post.length < MIN_JUDGED_WEEKS) continue;
++    dates += 1;
++    const delta = levelChangeOf(
++      pre.map((p) => p.t),
++      pre.map((p) => p.y),
++      post.map((p) => p.t),
++      post.map((p) => p.y),
++    );
++    max = max === null ? Math.abs(delta) : Math.max(max, Math.abs(delta));
++  }
++  return { max, dates };
++}
++
++export function smallestDetectableChange(
++  baseline: readonly WeekRow[],
++  number: JudgedNumber,
++  direction: Direction,
++  horizon: number,
++  excludedWeeks: ReadonlySet<string>,
++  seed: number,
++  series = SIMULATED_SERIES,
++): DOutcome {
++  const points = baselinePointsForD(baseline, number, excludedWeeks);
++  const weeks = qualifyingWeeks(points);
++  if (weeks < MIN_BASELINE_WEEKS) return { number, horizon, short: true, baselineWeeks: weeks };
++
++  const bt = points.map((p) => p.t);
++  const line = olsLine(
++    bt,
++    points.map((p) => p.y),
++  );
++  const at = (t: number) => line.intercept + line.slope * t;
++  const residuals = points.map((p) => p.y - at(p.t));
++  const jt: number[] = [];
++  for (let t = FIRST_JUDGED_WEEK; t <= horizon; t += 1) jt.push(t);
++  const nB = bt.length;
++  const block = blockLength(nB + jt.length);
++  const sign = goodSign(direction);
++  const rng = rngFor(seed, `d:${number}:${horizon}`);
++  const by = new Array<number>(nB);
++  const jy = new Array<number>(jt.length);
++  const noise: number[] = [];
++  for (let s = 0; s < series; s += 1) {
++    const idx = circularBlockIndices(nB, nB + jt.length, block, rng);
++    // biome-ignore lint/style/noNonNullAssertion: indices are inside the residuals
++    for (let i = 0; i < nB; i += 1) by[i] = at(bt[i]!) + residuals[idx[i]!]!;
++    // biome-ignore lint/style/noNonNullAssertion: indices are inside the residuals
++    for (let i = 0; i < jt.length; i += 1) jy[i] = at(jt[i]!) + residuals[idx[nB + i]!]!;
++    noise.push(sign * levelChangeOf(bt, by, jt, jy));
++  }
++  noise.sort((a, b) => a - b);
++  const q = quantileSorted(noise, (1 - INTERVAL_LEVEL) / 2);
++  // biome-ignore lint/style/noNonNullAssertion: the index is inside the list
++  const simulated = Math.max(0, -q - noise[Math.floor(series * (1 - POWER))]!);
++  const p = placebo(points, horizon);
++  const d = p.max === null ? simulated : Math.max(simulated, p.max);
++  const levelValues = number === 3 ? points.map((pt) => pt.y) : points.map((pt) => Math.exp(pt.y));
++  return {
++    number,
++    horizon,
++    d,
++    simulated,
++    placebo: p.max,
++    placeboDates: p.dates,
++    baselineLevel: mean(levelValues),
++    baselineWeeks: weeks,
++    baselineEvents: points.reduce((a, pt) => a + pt.count, 0),
++  };
++}
++
++/**
++ * Forced "cannot tell" when d exceeds the number's whole baseline level: for number 3, a d in
++ * points above the baseline's mean rate. For number 4 the check is made in hours, where a fall of
++ * d on the log scale is 1 − e^(−d) of the level and can never exceed it, so it never forces.
++ */
++export function dExceedsLevel(r: DResult): boolean {
++  return r.number === 3 ? r.d > r.baselineLevel : false;
++}
+diff --git a/core/packages/value/src/stats.test.ts b/core/packages/value/src/stats.test.ts
+new file mode 100644
+index 0000000..cc76ab4
+--- /dev/null
++++ b/core/packages/value/src/stats.test.ts
+@@ -0,0 +1,79 @@
++import { describe, expect, it } from 'vitest';
++import { DEFAULT_SEED, mulberry32, rngFor, streamSeed } from './rng.js';
++import { blockLength, circularBlockIndices, mean, median, olsLine, quantileSorted, sampleSd } from './stats.js';
++
++describe('rng', () => {
++  it('matches the reference mulberry32 (bryc) for seed 1', () => {
++    const r = mulberry32(1);
++    expect([r(), r(), r()]).toEqual([0.6270739405881613, 0.002735721180215478, 0.5274470399599522]);
++  });
++
++  it('is reproducible and stays in [0, 1)', () => {
++    const a = rngFor(DEFAULT_SEED, 'x');
++    const b = rngFor(DEFAULT_SEED, 'x');
++    for (let i = 0; i < 10_000; i += 1) {
++      const v = a();
++      expect(v).toBe(b());
++      expect(v >= 0 && v < 1).toBe(true);
++    }
++  });
++
++  it('gives each label and seed its own stream', () => {
++    expect(streamSeed(1, 'a')).not.toBe(streamSeed(1, 'b'));
++    expect(streamSeed(1, 'a')).not.toBe(streamSeed(2, 'a'));
++    expect(rngFor(1, 'a')()).not.toBe(rngFor(1, 'b')());
++  });
++});
++
++describe('statistics primitives, against NumPy', () => {
++  it('quantile is type 7 (numpy.percentile default)', () => {
++    expect(quantileSorted([1, 2, 3, 4], 0.25)).toBe(1.75);
++    const ten = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10];
++    expect(quantileSorted(ten, 0.025)).toBeCloseTo(1.225, 12);
++    expect(quantileSorted(ten, 0.975)).toBeCloseTo(9.775, 12);
++    expect(quantileSorted([5], 0.3)).toBe(5);
++    expect(() => quantileSorted([], 0.5)).toThrow(RangeError);
++    expect(() => quantileSorted([1], 1.5)).toThrow(RangeError);
++  });
++
++  it('least squares line (numpy.polyfit degree 1)', () => {
++    const l = olsLine([1, 2, 3, 4, 5], [2, 4, 5, 4, 5]);
++    expect(l.slope).toBeCloseTo(0.6, 12);
++    expect(l.intercept).toBeCloseTo(2.2, 12);
++    const exact = olsLine([-3, -2, -1], [-7, -4, -1]);
++    expect(exact).toEqual({ intercept: 2, slope: 3 });
++    expect(() => olsLine([1, 1], [1, 2])).toThrow(RangeError);
++    expect(() => olsLine([1], [1])).toThrow(RangeError);
++  });
++
++  it('mean, median and sample standard deviation', () => {
++    expect(mean([1, 2, 3, 4])).toBe(2.5);
++    expect(median([3, 1, 2])).toBe(2);
++    expect(median([4, 1, 3, 2])).toBe(2.5);
++    expect(sampleSd([2, 4, 4, 4, 5, 5, 7, 9])).toBeCloseTo(2.138089935299395, 12);
++  });
++});
++
++describe('circular block bootstrap', () => {
++  it('block length is n^(1/3), rounded, at least 1', () => {
++    expect(blockLength(1)).toBe(1);
++    expect(blockLength(27)).toBe(3);
++    expect(blockLength(32)).toBe(3);
++    expect(blockLength(64)).toBe(4);
++  });
++
++  it('draws whole blocks of consecutive positions, wrapping at the end', () => {
++    const idx = circularBlockIndices(10, 30, 3, rngFor(7, 'blocks'));
++    expect(idx).toHaveLength(30);
++    for (let b = 0; b < 30; b += 3) {
++      expect(idx[b + 1]).toBe(((idx[b] ?? 0) + 1) % 10);
++      expect(idx[b + 2]).toBe(((idx[b] ?? 0) + 2) % 10);
++    }
++    expect(idx.every((i) => i >= 0 && i < 10)).toBe(true);
++  });
++
++  it('truncates the last block to the asked length and is reproducible', () => {
++    expect(circularBlockIndices(5, 7, 3, rngFor(1, 'a'))).toHaveLength(7);
++    expect(circularBlockIndices(5, 7, 3, rngFor(1, 'a'))).toEqual(circularBlockIndices(5, 7, 3, rngFor(1, 'a')));
++  });
++});
+diff --git a/core/packages/value/src/stats.ts b/core/packages/value/src/stats.ts
+new file mode 100644
+index 0000000..4dcfab4
+--- /dev/null
++++ b/core/packages/value/src/stats.ts
+@@ -0,0 +1,97 @@
++// The few statistical primitives the judging model needs, written out so a reader can check each
++// against a spreadsheet. Why they are written here and not borrowed: see core/.build/notes/ahead-v08-value.md
++// ("The statistics choice"). Each has a test against values from a reference implementation.
++
++import { type Rng, randomIndex } from './rng.js';
++
++export function sum(xs: readonly number[]): number {
++  let s = 0;
++  for (const x of xs) s += x;
++  return s;
++}
++
++export function mean(xs: readonly number[]): number {
++  if (xs.length === 0) throw new RangeError('mean of an empty list');
++  return sum(xs) / xs.length;
++}
++
++export function median(xs: readonly number[]): number {
++  if (xs.length === 0) throw new RangeError('median of an empty list');
++  const s = [...xs].sort((a, b) => a - b);
++  const mid = Math.floor(s.length / 2);
++  // biome-ignore lint/style/noNonNullAssertion: indices are inside the sorted list
++  return s.length % 2 === 1 ? s[mid]! : (s[mid - 1]! + s[mid]!) / 2;
++}
++
++/** Sample standard deviation (n - 1). */
++export function sampleSd(xs: readonly number[]): number {
++  if (xs.length < 2) throw new RangeError('sample standard deviation needs two values');
++  const m = mean(xs);
++  let ss = 0;
++  for (const x of xs) ss += (x - m) ** 2;
++  return Math.sqrt(ss / (xs.length - 1));
++}
++
++/**
++ * Quantile of an ascending list, linear interpolation between order statistics: Hyndman and
++ * Fan's type 7, the default of R's `quantile`, NumPy's `percentile` and spreadsheets' PERCENTILE.
++ */
++export function quantileSorted(sorted: readonly number[], p: number): number {
++  if (sorted.length === 0) throw new RangeError('quantile of an empty list');
++  if (!(p >= 0 && p <= 1)) throw new RangeError(`quantile probability ${p} is outside [0, 1]`);
++  const h = (sorted.length - 1) * p;
++  const lo = Math.floor(h);
++  const hi = Math.min(lo + 1, sorted.length - 1);
++  // biome-ignore lint/style/noNonNullAssertion: lo and hi are inside the list
++  return sorted[lo]! + (h - lo) * (sorted[hi]! - sorted[lo]!);
++}
++
++export interface Line {
++  intercept: number;
++  slope: number;
++}
++
++/** Ordinary least squares line y = intercept + slope * t (a spreadsheet's LINEST with one x). */
++export function olsLine(ts: readonly number[], ys: readonly number[]): Line {
++  if (ts.length !== ys.length) throw new RangeError('olsLine: lengths differ');
++  if (ts.length < 2) throw new RangeError('olsLine: needs two points');
++  const tm = mean(ts);
++  const ym = mean(ys);
++  let sxy = 0;
++  let sxx = 0;
++  for (let i = 0; i < ts.length; i += 1) {
++    // biome-ignore lint/style/noNonNullAssertion: same length, checked above
++    const dt = ts[i]! - tm;
++    // biome-ignore lint/style/noNonNullAssertion: same length, checked above
++    sxy += dt * (ys[i]! - ym);
++    sxx += dt * dt;
++  }
++  if (sxx === 0) throw new RangeError('olsLine: every point has the same t');
++  const slope = sxy / sxx;
++  return { intercept: ym - slope * tm, slope };
++}
++
++/**
++ * Block length for the circular block bootstrap: n^(1/3), rounded, at least 1. The n^(1/3) rate
++ * is the MSE-optimal order for variance estimation (Hall, Horowitz and Jing 1995, Biometrika 82).
++ */
++export function blockLength(n: number): number {
++  return Math.max(1, Math.round(Math.cbrt(n)));
++}
++
++/**
++ * Indices of a circular block bootstrap resample (Politis and Romano 1992): blocks of `block`
++ * consecutive positions of a source of length `n`, wrapping at the end, each block starting at a
++ * uniform random position, concatenated until `length` indices are drawn. Keeping runs of
++ * neighbouring weeks together keeps their autocorrelation in the resample, which a plain
++ * bootstrap or a permutation would destroy.
++ */
++export function circularBlockIndices(n: number, length: number, block: number, rng: Rng): number[] {
++  if (n < 1) throw new RangeError('circularBlockIndices: empty source');
++  const out: number[] = [];
++  while (out.length < length) {
++    const start = randomIndex(rng, n);
++    for (let j = 0; j < block && out.length < length; j += 1) out.push((start + j) % n);
++  }
++  return out;
++}
+diff --git a/core/packages/value/src/testing/synthetic.ts b/core/packages/value/src/testing/synthetic.ts
+new file mode 100644
+index 0000000..a433fbf
+--- /dev/null
++++ b/core/packages/value/src/testing/synthetic.ts
+@@ -0,0 +1,150 @@
++// Seeded synthetic series and criteria files for tests. A series has a known change from week 1,
++// so a test can say which word the rule must give.
++
++import { parseCriteria, type Revision } from '../criteria.js';
++import { computeDLine } from '../judge.js';
++import { mulberry32, type Rng } from '../rng.js';
++import { renderSeriesCsv } from '../series.js';
++import type { WeekRow } from '../types.js';
++import { weekFromOrdinal, weekOrdinal } from '../weeks.js';
++
++export function normal(rng: Rng): number {
++  // Box-Muller; 1 - u keeps the logarithm finite.
++  const u = 1 - rng();
++  const v = rng();
++  return Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * v);
++}
++
++export function binomial(rng: Rng, n: number, p: number): number {
++  const q = Math.min(1, Math.max(0, p));
++  let k = 0;
++  for (let i = 0; i < n; i += 1) if (rng() < q) k += 1;
++  return k;
++}
++
++export interface SyntheticSpec {
++  week0: string;
++  baselineWeeks: number;
++  /** Weeks 0 to `sinceWeeks` are produced since install. */
++  sinceWeeks: number;
++  merged: number;
++  failRate: number;
++  /** Added to the fail rate from week 1 (a proportion; negative is an improvement). */
++  failChange?: number;
++  failTrendPerWeek?: number;
++  /** Since install, auto-merged changes per week, added on top of `merged`, and their fail rate. */
++  autoMerged?: number;
++  autoMergedFailRate?: number;
++  reviews: number;
++  waitHours: number;
++  /** Multiplies the wait from week 1 (0.5 halves it). */
++  waitFactor?: number;
++  /** Standard deviation of the log wait. */
++  waitNoiseSd?: number;
++  /** AR(1) coefficient of the log-wait noise, to test autocorrelation. */
++  waitAr?: number;
++  seed: number;
++}
++
++export function synthetic(spec: SyntheticSpec): { baseline: WeekRow[]; since: WeekRow[] } {
++  const rng = mulberry32(spec.seed);
++  const o0 = weekOrdinal(spec.week0);
++  const baseline: WeekRow[] = [];
++  const since: WeekRow[] = [];
++  let ar = 0;
++  for (let t = -spec.baselineWeeks; t <= spec.sinceWeeks; t += 1) {
++    const after = t >= 1;
++    const p = spec.failRate + (spec.failTrendPerWeek ?? 0) * t + (after ? (spec.failChange ?? 0) : 0);
++    const merged = spec.merged;
++    const fails = binomial(rng, merged, p);
++    const auto = after || t === 0 ? (spec.autoMerged ?? 0) : 0;
++    const autoFails = binomial(rng, auto, spec.autoMergedFailRate ?? 0);
++    ar = (spec.waitAr ?? 0) * ar + normal(rng) * (spec.waitNoiseSd ?? 0.2);
++    const wait = spec.waitHours * (after ? (spec.waitFactor ?? 1) : 1) * Math.exp(ar);
++    const row: WeekRow = {
++      week: weekFromOrdinal(o0 + t),
++      merged: merged + auto,
++      revertsHotfixes: fails + autoFails,
++      autoMerged: auto,
++      autoMergedRevertsHotfixes: autoFails,
++      reviews: spec.reviews,
++      reviewWaitMedianHours: spec.reviews > 0 ? Number(wait.toFixed(4)) : null,
++    };
++    (t < 0 ? baseline : since).push(row);
++  }
++  return { baseline, since };
++}
++
++export interface CriteriaSpec {
++  judgedNumbers?: string;
++  dLine?: string;
++  excludedWeeks?: string;
++  otherChanges?: string[];
++  terms?: { ifNoBetter: string; ifCannotTell: string };
++  plainFacts?: string[];
++  outcome?: string;
++}
++
++export function criteriaText(spec: CriteriaSpec): string {
++  const terms = spec.terms ?? {
++    ifNoBetter: 'The last month is credited and exit is free.',
++    ifCannotTell: 'A credit only if an agreed plain fact fails.',
++  };
++  return [
++    '# Value criteria: shop',
++    '',
++    `Outcome: ${spec.outcome ?? 'Fewer broken releases, so the team ships on Fridays'}`,
++    `Judged numbers: ${spec.judgedNumbers ?? 'primary 3 down; guard 3 margin 2 points'}`,
++    `Smallest detectable change: ${spec.dLine ?? ''}`,
++    `Excluded weeks: ${spec.excludedWeeks ?? 'none'}`,
++    'Other changes:',
++    ...(spec.otherChanges ?? []).map((c) => `- ${c}`),
++    'Terms:',
++    `- If no better: ${terms.ifNoBetter}`,
++    `- If cannot tell or no history: ${terms.ifCannotTell}`,
++    'Plain facts:',
++    ...(spec.plainFacts ?? ['reverts at most 40', 'monthly spend at most 120% of reference', 'exit checks done']).map(
++      (f) => `- ${f}`,
++    ),
++    'Constants:',
++    '- fee: 1500 USD a month',
++    '- seats: 5',
++    '- hosts: 1',
++    '- telemetry plan: free',
++    '- hourly rate: 90 USD',
++    '- reference monthly spend: 400 USD',
++    '',
++  ].join('\n');
++}
++
++/**
++ * Criteria and baseline as the service would open them, both merged a day before the first run:
++ * the d line is the computed one.
++ */
++export function agreedFiles(
++  baseline: readonly WeekRow[],
++  spec: CriteriaSpec,
++  firstRunAt: string,
++  seed?: number,
++): { criteria: Revision[]; baseline: Revision[] } {
++  const parsedJudged = spec.judgedNumbers ?? 'primary 3 down; guard 3 margin 2 points';
++  // Compute the d line through the real parser, so the test files agree with the judge.
++  const draft = criteriaText({ ...spec, judgedNumbers: parsedJudged, dLine: 'pending' });
++  const dLine = spec.dLine ?? dLineFor(draft, baseline, seed);
++  const day = new Date(new Date(firstRunAt).getTime() - 86_400_000).toISOString();
++  return {
++    criteria: [{ mergedAt: day, author: 'p-1', text: criteriaText({ ...spec, dLine }) }],
++    baseline: [{ mergedAt: day, author: 'p-1', text: renderSeriesCsv(baseline) }],
++  };
++}
++
++function dLineFor(draft: string, baseline: readonly WeekRow[], seed?: number): string {
++  const parsed = parseCriteria(draft);
++  if (!parsed.ok) throw new Error(`test criteria do not read: ${JSON.stringify(parsed.findings)}`);
++  return computeDLine(baseline, parsed.criteria.judged, parsed.criteria.excludedWeeks, seed);
++}
++
++/** The Monday of week `t` after week 0, as a date-time inside that week. */
++export function dateInWeek(week0: string, t: number): string {
++  return `${new Date(Date.UTC(1969, 11, 29) + (weekOrdinal(week0) + t) * 7 * 86_400_000 + 2 * 86_400_000).toISOString().slice(0, 10)}`;
++}
+diff --git a/core/packages/value/src/types.ts b/core/packages/value/src/types.ts
+new file mode 100644
+index 0000000..ee6eb11
+--- /dev/null
++++ b/core/packages/value/src/types.ts
+@@ -0,0 +1,90 @@
++// Shared shapes and the fixed constants of the judgement (docs/value §3). A constant marked
++// "(ours)" has no source in the design and is this package's choice; the note documents each.
++
++/** The three words (docs/value §3). Proposed for `@asf/api` `VERDICTS`: see proposed-contract.ts. */
++export const WORDS = ['better', 'no better', 'cannot tell'] as const;
++export type Word = (typeof WORDS)[number];
++
++/** Heartbeat numbers with a true "before" (docs/value §2): 3 change fail rate, 4 review wait. */
++export type JudgedNumber = 3 | 4;
++export type Direction = 'down' | 'up';
++
++/** Number 3 is computed with and without auto-merged changes; the worse reading is judged. */
++export type Reading = 'all changes' | 'without auto-merged';
++
++export const NUMBER_NAMES: Record<JudgedNumber, string> = {
++  3: 'change fail rate',
++  4: 'review wait',
++};
++
++/**
++ * One week of the series: the script's weekly row, as committed in `baseline.csv` (pre-install)
++ * and as the heartbeat's series mode produces it since install. Counts only, no person.
++ */
++export interface WeekRow {
++  /** ISO week, `2026-W05`. */
++  week: string;
++  /** Merged changes (number 3's denominator). */
++  merged: number;
++  /** Of those, reverted or hotfixed, by onboarding's rule (number 3's numerator). */
++  revertsHotfixes: number;
++  /** Of `merged`, auto-merged (always 0 before install). */
++  autoMerged: number;
++  /** Of `revertsHotfixes`, changes that were auto-merged. */
++  autoMergedRevertsHotfixes: number;
++  /** Pull requests whose first human review fell in the week (number 4's count). */
++  reviews: number;
++  /** Median hours from ready to first human review, or null with no reviews. */
++  reviewWaitMedianHours: number | null;
++}
++
++/** Weeks 1 to 4 are never judged (novelty, docs/value §3): judged weeks start at 5. */
++export const FIRST_JUDGED_WEEK = 5;
++/** Notes are written at weeks 12 and 24, then every 12. */
++export const NOTE_EVERY_WEEKS = 12;
++/** "Better" stands from week 24; before it a "better" is provisional. */
++export const BETTER_STANDS_FROM_WEEK = 24;
++/** Baseline minimum: 12 weeks with 10 events each (docs/value §3, ours there). */
++export const MIN_BASELINE_WEEKS = 12;
++export const MIN_EVENTS_PER_WEEK = 10;
++/** One interval level everywhere. */
++export const INTERVAL_LEVEL = 0.95;
++/** d: the smallest change called "better" in 80% of 1,000 simulated series. */
++export const POWER = 0.8;
++export const SIMULATED_SERIES = 1000;
++/** Bootstrap resamples behind each interval (ours). */
++export const BOOTSTRAP_RESAMPLES = 2000;
++/** A judging window with fewer qualifying weeks than this is "cannot tell" (ours: 6 of week 12's 8). */
++export const MIN_JUDGED_WEEKS = 6;
++/**
++ * A fake install date leaves at least this share of the baseline's weeks before it, and never
++ * fewer than a real baseline needs (ours): the placebo fits its trend on comparable history, not on
++ * 12 weeks projected 24 ahead, which would make d a measure of extrapolation rather than of noise.
++ */
++export const PLACEBO_MIN_PRE_SHARE = 0.5;
++/** Review wait floor before the log: one minute (ours), so a zero wait has a logarithm. */
++export const REVIEW_WAIT_FLOOR_HOURS = 1 / 60;
++/** Numbers 4 and 7 need three reviewers in the window (delivery). */
++export const MIN_REVIEWERS = 3;
++
++/** The wording every verdict carries (docs/value §3). */
++export const SINCE_INSTALL = 'since install (factory, onboarding fixes, listed changes)';
++
++/** Fixed reasons for a forced "cannot tell". */
++export const REASONS = {
++  noBaseline: 'no baseline agreed before install',
++  criteriaChanged: 'criteria changed',
++  shortBaseline: 'the baseline is short',
++  dExceedsLevel: "d exceeds the number's whole baseline level",
++  otherChange: 'an other change is dated inside the judged weeks',
++  fewJudgedWeeks: 'too few judged weeks',
++  underThreeReviewers: 'under three reviewers',
++} as const;
++export type Reason = (typeof REASONS)[keyof typeof REASONS];
++
++/** A problem with an input file, with its 1-based line where there is one. */
++export interface Finding {
++  severity: 'error' | 'warning';
++  line?: number;
++  message: string;
++}
+diff --git a/core/packages/value/src/weeks.test.ts b/core/packages/value/src/weeks.test.ts
+new file mode 100644
+index 0000000..9f780d9
+--- /dev/null
++++ b/core/packages/value/src/weeks.test.ts
+@@ -0,0 +1,57 @@
++import { describe, expect, it } from 'vitest';
++import {
++  isIsoWeek,
++  isoWeekOf,
++  parseInstant,
++  weekFromOrdinal,
++  weekIndex,
++  weekOrdinal,
++  weeksInIsoYear,
++} from './weeks.js';
++
++describe('ISO weeks', () => {
++  it('names the week a date falls in, across year ends', () => {
++    expect(isoWeekOf('2026-01-01')).toBe('2026-W01'); // a Thursday
++    expect(isoWeekOf('2026-12-31')).toBe('2026-W53');
++    expect(isoWeekOf('2027-01-01')).toBe('2026-W53'); // a Friday: still 2026's last week
++    expect(isoWeekOf('2027-01-04')).toBe('2027-W01');
++    expect(isoWeekOf('2024-12-30')).toBe('2025-W01'); // a Monday: already 2025's first week
++    expect(isoWeekOf('2026-03-04T10:00:00Z')).toBe('2026-W10');
++    expect(isoWeekOf('2026-03-08T23:59:59Z')).toBe('2026-W10'); // Sunday
++    expect(isoWeekOf('2026-03-09T00:00:00Z')).toBe('2026-W11'); // Monday
++  });
++
++  it('knows 52- and 53-week years', () => {
++    expect(weeksInIsoYear(2020)).toBe(53);
++    expect(weeksInIsoYear(2025)).toBe(52);
++    expect(weeksInIsoYear(2026)).toBe(53);
++    expect(isIsoWeek('2026-W53')).toBe(true);
++    expect(isIsoWeek('2025-W53')).toBe(false);
++    expect(isIsoWeek('2026-W00')).toBe(false);
++    expect(isIsoWeek('2026-5')).toBe(false);
++  });
++
++  it('ordinals are consecutive and round-trip over twenty years', () => {
++    const start = weekOrdinal('2015-W01');
++    for (let o = start; o < start + 1100; o += 1) {
++      const w = weekFromOrdinal(o);
++      expect(weekOrdinal(w)).toBe(o);
++    }
++    expect(weekOrdinal('2027-W01') - weekOrdinal('2026-W53')).toBe(1);
++  });
++
++  it('counts weeks since week 0', () => {
++    expect(weekIndex('2026-W10', '2026-W10')).toBe(0);
++    expect(weekIndex('2026-W22', '2026-W10')).toBe(12);
++    expect(weekIndex('2025-W50', '2026-W10')).toBe(-12); // 2025 has 52 weeks
++  });
++
++  it('parses dates strictly', () => {
++    expect(Number.isNaN(parseInstant('2026-02-30').getTime())).toBe(true);
++    expect(Number.isNaN(parseInstant('yesterday').getTime())).toBe(true);
++    expect(parseInstant('2026-02-28').toISOString()).toBe('2026-02-28T00:00:00.000Z');
++    expect(parseInstant('2026-02-28T12:00:00+02:00').toISOString()).toBe('2026-02-28T10:00:00.000Z');
++    expect(() => weekOrdinal('2026-W54')).toThrow(RangeError);
++    expect(() => isoWeekOf('not a date')).toThrow(RangeError);
++  });
++});
+diff --git a/core/packages/value/src/weeks.ts b/core/packages/value/src/weeks.ts
+new file mode 100644
+index 0000000..8e2dcb8
+--- /dev/null
++++ b/core/packages/value/src/weeks.ts
+@@ -0,0 +1,67 @@
++// ISO 8601 weeks (Monday start, week 1 holds the year's first Thursday), in UTC. The series,
++// the excluded weeks and week 0 are all named this way: `2026-W05`.
++
++const DAY_MS = 86_400_000;
++const WEEK_MS = 7 * DAY_MS;
++/** A Monday: ordinal 0. */
++const ORDINAL_EPOCH = Date.UTC(1969, 11, 29);
++const ISO_WEEK = /^(\d{4})-W(\d{2})$/;
++
++export function isIsoWeek(s: string): boolean {
++  const m = ISO_WEEK.exec(s);
++  if (!m) return false;
++  const week = Number(m[2]);
++  return week >= 1 && week <= weeksInIsoYear(Number(m[1]));
++}
++
++/** Monday 00:00 UTC of ISO week 1 of `year`. */
++function week1Monday(year: number): number {
++  const jan4 = Date.UTC(year, 0, 4);
++  const dow = (new Date(jan4).getUTCDay() + 6) % 7; // Monday = 0
++  return jan4 - dow * DAY_MS;
++}
++
++export function weeksInIsoYear(year: number): number {
++  return Math.round((week1Monday(year + 1) - week1Monday(year)) / WEEK_MS);
++}
++
++/** Week ordinal: whole weeks since the Monday 1969-12-29. Consecutive weeks differ by one. */
++export function weekOrdinal(week: string): number {
++  const m = ISO_WEEK.exec(week);
++  if (!m || !isIsoWeek(week)) throw new RangeError(`not an ISO week: ${JSON.stringify(week)}`);
++  const monday = week1Monday(Number(m[1])) + (Number(m[2]) - 1) * WEEK_MS;
++  return Math.round((monday - ORDINAL_EPOCH) / WEEK_MS);
++}
++
++export function weekFromOrdinal(ordinal: number): string {
++  if (!Number.isInteger(ordinal)) throw new RangeError(`week ordinal ${ordinal} is not an integer`);
++  return isoWeekOf(new Date(ORDINAL_EPOCH + ordinal * WEEK_MS));
++}
++
++/** The ISO week a moment falls in, in UTC. Accepts a Date or an ISO 8601 date or date-time. */
++export function isoWeekOf(at: Date | string): string {
++  const d = typeof at === 'string' ? parseInstant(at) : at;
++  if (Number.isNaN(d.getTime())) throw new RangeError(`not a date: ${String(at)}`);
++  const day = Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate());
++  const dow = (new Date(day).getUTCDay() + 6) % 7;
++  const thursday = new Date(day + (3 - dow) * DAY_MS);
++  const year = thursday.getUTCFullYear();
++  const week = Math.floor((thursday.getTime() - week1Monday(year)) / WEEK_MS) + 1;
++  return `${year}-W${String(week).padStart(2, '0')}`;
++}
++
++/** Parses `YYYY-MM-DD` (as UTC midnight) or a full ISO 8601 date-time; anything else is invalid. */
++export function parseInstant(s: string): Date {
++  if (/^\d{4}-\d{2}-\d{2}$/.test(s)) {
++    const d = new Date(`${s}T00:00:00Z`);
++    // Reject 2026-02-30 and the like, which Date would roll over.
++    return d.toISOString().slice(0, 10) === s ? d : new Date(Number.NaN);
++  }
++  if (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:\d{2})$/.test(s)) return new Date(s);
++  return new Date(Number.NaN);
++}
++
++/** Weeks since week 0: negative before install, 0 for the week of the app's first run row. */
++export function weekIndex(week: string, week0: string): number {
++  return weekOrdinal(week) - weekOrdinal(week0);
++}
+diff --git a/core/packages/value/tsconfig.json b/core/packages/value/tsconfig.json
+new file mode 100644
+index 0000000..dc0ffd7
+--- /dev/null
++++ b/core/packages/value/tsconfig.json
+@@ -0,0 +1,10 @@
++{
++  "extends": "../../tsconfig.base.json",
++  "compilerOptions": {
++    "rootDir": "src",
++    "outDir": "dist",
++    "tsBuildInfoFile": "dist/.tsbuildinfo"
++  },
++  "include": ["src/**/*"],
++  "references": []
++}
+diff --git a/core/pnpm-lock.yaml b/core/pnpm-lock.yaml
+index b9f3fcc..2f0a2eb 100644
+--- a/core/pnpm-lock.yaml
++++ b/core/pnpm-lock.yaml
+@@ -518,6 +518,18 @@ importers:
+         specifier: 'catalog:'
+         version: 5.1.2(@types/node@22.20.7)(vite@8.4.0(@types/node@22.20.7)(jiti@2.7.0)(yaml@2.9.1))
+ 
++  packages/value:
++    devDependencies:
++      '@types/node':
++        specifier: 'catalog:'
++        version: 22.20.7
++      typescript:
++        specifier: 'catalog:'
++        version: 5.9.3
++      vitest:
++        specifier: 'catalog:'
++        version: 5.1.2(@types/node@22.20.7)(vite@8.4.0(@types/node@22.20.7)(jiti@2.7.0)(yaml@2.9.1))
++
+ packages:
+ 
+   '@apidevtools/json-schema-ref-parser@11.9.3':
+-- 
+2.43.0
+

@@ -7,6 +7,7 @@ import {
   type Actor,
   briefSha256,
   type CorePack,
+  controlBranch,
   type DraftBrief,
   type EffectiveConfig,
   mask,
@@ -24,6 +25,8 @@ import { FakeClock, FakeForge, fakeRepo } from '@asf/seams/fakes';
 import {
   type AppliedConfig,
   NotWired,
+  notWiredFullLineParts,
+  type Programs,
   type Publisher,
   type PublishResult,
   type RunControl,
@@ -271,8 +274,23 @@ export class StubLane implements SessionLane {
   }
 }
 
+/** V3-14's `Programs`, stubbed: counts calls; `fail` plays a spawn that throws. Idempotent like the real one. */
+export class StubPrograms implements Programs {
+  readonly calls: string[] = [];
+  fail = 0;
+  async spawn(runId: string): Promise<{ keys: string[] }> {
+    this.calls.push(runId);
+    if (this.fail > 0) {
+      this.fail -= 1;
+      throw new NotWired('programs');
+    }
+    return { keys: ['ASF-901', 'ASF-902', 'ASF-903'] };
+  }
+}
+
 export interface Harness {
   ctx: ServiceContext;
+  programs: StubPrograms;
   lane: StubLane;
   forge: FakeForge;
   clock: FakeClock;
@@ -317,6 +335,7 @@ export async function makeHarness(store: Store, opts: { spec?: SpecApi } = {}): 
   const lane = new StubLane(forge, repo);
   const publisher = new StubPublisher(store, forge, repo);
   const control = new StubControl(store);
+  const programs = new StubPrograms();
   const warnings: string[] = [];
   const log = {
     info: () => undefined,
@@ -346,32 +365,49 @@ export async function makeHarness(store: Store, opts: { spec?: SpecApi } = {}): 
     sessionLane: lane,
     handover: { resolveStart: () => Promise.reject(new NotWired('handover')) },
     mcpUrl: () => 'http://127.0.0.1:7462/mcp',
+    ...notWiredFullLineParts(),
+    programs,
   };
   const ctx = { ...partial, gates: createGates(partial as unknown as ServiceContext) } as unknown as ServiceContext;
   (ctx as { reviewer: ServiceContext['reviewer'] }).reviewer = createReviewer(ctx);
-  return { ctx, forge, clock, steps, publisher, control, repo, config, warnings, lane };
+  return { ctx, forge, clock, steps, publisher, control, programs, repo, config, warnings, lane };
+}
+
+export interface WaitingRunOptions {
+  /** The brief's route (default `direct`); `program` makes a Program run (v0.3 §3.2). */
+  route?: DraftBrief['route'];
+  /** The app (default `APP`) and the repo its pull request is on (default `h.repo`). */
+  app?: string;
+  repo?: Repo;
+  requestText?: string;
 }
 
 /** An item through accept, claim and build: run `waiting (ci)` with an open factory PR. */
-export async function waitingRun(h: Harness): Promise<{ run: Run; item: WorkItem; pr: Pr }> {
+export async function waitingRun(
+  h: Harness,
+  opts: WaitingRunOptions = {},
+): Promise<{ run: Run; item: WorkItem; pr: Pr }> {
   const { store } = h.ctx;
+  const app = opts.app ?? APP;
+  const repo = opts.repo ?? h.repo;
+  const body: DraftBrief = { ...BRIEF, route: opts.route ?? BRIEF.route };
   const owner: Actor = `owner:${h.forge.owner.id}@cli`;
   const item = await store.createWorkItem({
-    app: APP,
+    app,
     requesterId: h.forge.owner.id,
     requesterLogin: h.forge.owner.login,
-    maskedRequestText: 'add a json flag',
+    maskedRequestText: opts.requestText ?? 'add a json flag',
     textExpiresAt: new Date(Date.now() + 30 * DAY),
     actor: owner,
   });
   const draft = await store.insertDraftBrief({
     workItemId: item.id,
-    body: BRIEF,
-    sha256: briefSha256(BRIEF),
+    body,
+    sha256: briefSha256(body),
     expiresAt: new Date(Date.now() + 14 * DAY),
     actor: 'service',
   });
-  const base = await h.forge.defaultBranch(h.repo);
+  const base = await h.forge.defaultBranch(repo);
   const branch = `factory/${item.key}-r1`;
   const { run: queued } = await store.acceptBrief({
     briefId: draft.id,
@@ -382,7 +418,7 @@ export async function waitingRun(h: Harness): Promise<{ run: Run; item: WorkItem
     actor: owner,
     run: {
       workItemId: item.id,
-      app: APP,
+      app,
       lane: 'development',
       agent: 'core:implementer',
       route: 'seat',
@@ -405,11 +441,11 @@ export async function waitingRun(h: Harness): Promise<{ run: Run; item: WorkItem
     actor: 'service',
     item: { from: 'queued', to: 'running' },
   });
-  const head = await h.forge.pushAs(h.repo, branch, {
+  const head = await h.forge.pushAs(repo, branch, {
     authorId: h.forge.appId,
     files: { 'src/export.ts': 'export const x = 2;\nexport const json = true;\n' },
   });
-  const pr = await h.forge.openOrUpdatePR(h.repo, { branch, title: BRIEF.title, body: 'brief' });
+  const pr = await h.forge.openOrUpdatePR(repo, { branch, title: BRIEF.title, body: 'brief' });
   await store.updateRun(queued.id, { headSha: head, prNumber: pr.number, wallMs: 5 * 60_000 });
   const run = await store.moveRun(queued.id, {
     from: 'running',
@@ -433,3 +469,37 @@ export function reviewBrief(verdict: 'pass' | 'concerns' | 'fail' = 'pass', met:
 }
 
 export const STEP_REPORT = { summary: 'Fixed the failing test.', testsRun: [{ command: 'pnpm test', passed: true }] };
+
+/** The new app of an onboarding run: not in the applied config (its control PR adds it). */
+export const NEW_APP = 'shop';
+
+/**
+ * v0.3 §3.4: an onboarding run as V3-10 and V3-14 leave it after the `onboard` step, `waiting
+ * (ci)` with two open pull requests: the new repo's (`AGENTS.md`) and the control repo's (written
+ * by the service, its number in `runs.control_pr_number`). `setControlPr` writes that column (no
+ * store query writes it yet).
+ */
+export async function onboardingRun(
+  h: Harness,
+  setControlPr: (runId: string, n: number) => Promise<void>,
+): Promise<{ run: Run; item: WorkItem; appRepo: Repo; appPr: Pr; controlPr: Pr }> {
+  const appRepo: Repo = { owner: h.forge.owner.login, name: `shop-${Math.random().toString(36).slice(2, 8)}` };
+  await h.forge.addRepo(appRepo, { 'README.md': 'shop\n', 'src/index.ts': 'export {};\n' });
+  const url = `https://github.com/${appRepo.owner}/${appRepo.name}`;
+  const { run, item, pr } = await waitingRun(h, { app: NEW_APP, repo: appRepo, requestText: url });
+  await h.ctx.store.setItemRoute(item.id, 'onboard');
+  const branch = controlBranch(item.key, run.id);
+  await h.forge.pushAs(h.repo, branch, {
+    authorId: h.forge.appId,
+    files: { '.factory/onboarding/shop/onboarding-report.md': '# Onboarding report\n' },
+  });
+  const controlPr = await h.forge.openOrUpdatePR(h.repo, { branch, title: 'Onboard shop', body: 'report' });
+  await setControlPr(run.id, controlPr.number);
+  return {
+    run: (await h.ctx.store.getRun(run.id)) as Run,
+    item: (await h.ctx.store.getWorkItem(item.id)) as WorkItem,
+    appRepo,
+    appPr: pr,
+    controlPr,
+  };
+}

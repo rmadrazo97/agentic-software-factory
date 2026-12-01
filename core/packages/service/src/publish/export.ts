@@ -9,7 +9,10 @@
 //      it may not leave the tree, loop, or reach or pass through a forbidden or kept path. Two
 //      paths that fold to one name (`Agents.md` beside `AGENTS.md`) are refused: on a macOS or
 //      Windows checkout one silently overwrites the other.
-//   5. `hidden-text` if an instruction or skill file gains invisible or bidi characters, a bare
+//      A changed path reached through a link that stands at a guardrail path (upstream's
+//      `.claude -> cfg` makes `cfg/settings.json` harness config) is refused the same way.
+//      v0.3: a step kind with a write scope (`scope.ts`) may change nothing outside it.
+//   5. `hidden-text` if an instruction, skill or (v0.3) spec file gains invisible or bidi characters, a bare
 //      CR, `<!--` or a Markdown comment. The scope includes every path an in-scope symlink
 //      resolves to (`CLAUDE.md -> docs/notes.md` puts `docs/notes.md` in scope), and a link that
 //      newly points somewhere makes all of its target's text count as added.
@@ -38,11 +41,12 @@ import {
   keptIndex,
   type ParentView,
 } from './parent.js';
+import { checkWriteScope, type WriteScope } from './scope.js';
 import type { WorktreeEntry } from './tar-reader.js';
 
 export type ExportRefusal = {
   ok: false;
-  check: 'forbidden-path' | 'hidden-text' | 'bad-tar';
+  check: 'forbidden-path' | 'hidden-text' | 'bad-tar' | 'too-large';
   /** Offending paths (worktree data: mask before display). */
   paths: string[];
   /** Forbidden classes hit, for tests and operators. */
@@ -60,6 +64,8 @@ export interface ExportInput {
   parent: ParentView;
   entries: readonly WorktreeEntry[];
   deny: readonly string[];
+  /** v0.3: the step's write scope (`writeScopeFor`); null or absent: none beyond step 4. */
+  scope?: WriteScope | null;
 }
 
 const KEPT_CLASS: Record<KeptReason, ForbiddenClass | 'submodule' | 'unexportable'> = {
@@ -142,15 +148,22 @@ export async function exportTree(i: ExportInput): Promise<ExportResult> {
   // Step 4 again, on git's own diff: what the commit would really change.
   const changes = await diffTrees(scratch.gitDir, parentTree, tree);
   const post = new Refusals();
+  const guarded = guardedLinkTargets(i.entries, resolved);
   for (const c of changes) {
     if (c.path === null) return { ok: false, check: 'bad-tar', paths: [], classes: ['not-utf8'] };
     if (c.oldMode === MODE_GITLINK || c.newMode === MODE_GITLINK) post.add(c.path, 'submodule');
     const cls = forbiddenClassFolded(c.path, deny);
     if (cls) post.add(c.path, cls);
     if (parent.kept.has(c.path)) post.add(c.path, `kept-${parent.kept.get(c.path)}`);
+    for (const [to, guard] of guarded) if (within(c.path, to)) post.add(c.path, `via-link-${guard}`);
   }
   for (const path of foldCollisions(changes, i.entries, parent)) post.add(path, 'case-collision');
   if (post.any) return post.result('forbidden-path');
+
+  if (i.scope) {
+    const out = await checkWriteScope(i.scope, changes, async (c) => newContent.get(c.path as string) ?? i.reader.read(c.newId));
+    if (out) return { ok: false, ...out };
+  }
 
   // Step 5: hidden text added to instruction and skill files, and to what their links reach.
   const scope = hiddenTextScope(i.entries, resolved);
@@ -203,6 +216,25 @@ function parentLinkMap(parent: ParentView): Map<string, string> {
   const m = new Map<string, string>();
   for (const [path, e] of parent.exportable) if (e.linkTarget !== undefined) m.set(path, e.linkTarget);
   return m;
+}
+
+/**
+ * Where links that stand at a guardrail path lead (`.claude -> cfg`, `.mcp.json -> conf/m.json`):
+ * the harness or forge reads what is there as its own config, so a change there is a change to
+ * the guardrail. Upstream's links count too: a link the step left alone still leads there.
+ */
+function guardedLinkTargets(
+  entries: readonly WorktreeEntry[],
+  resolved: ReadonlyMap<string, LinkResolution>,
+): [string, ForbiddenClass][] {
+  const out: [string, ForbiddenClass][] = [];
+  for (const e of entries) {
+    if (e.kind !== 'symlink') continue;
+    const cls = forbiddenClassFolded(e.path, []);
+    const r = resolved.get(e.path);
+    if (cls && r?.ok) out.push([r.path, cls]);
+  }
+  return out;
 }
 
 /** The refusal class of a link's resolution: escaping, looping, or reaching a guarded path. */

@@ -1,47 +1,150 @@
-// Token check for `get_step_input` (plan §10, decision 57). The bearer token alone decides what
-// is served: a `run` token gives its step's input while that step is `running`; a `session`
-// token gives one item's accepted brief. Anything else is refused with a code from
-// `MCP_REFUSALS` and no other detail.
+// Who is calling (v0.3 §3.6, invariant 27). The bearer alone decides:
+//   - a `run` token (`asfr_…`): one step; it reaches only `get_step_input` on `/mcp`, and only
+//     while its step is `running` (checked per call, as v0.1).
+//   - an `asfs.` token: the v0.2 session token, retired (`session-token-retired`).
+//   - anything else: an OAuth bearer, checked with `Forge.verifyUserSession` (the `verifyUser`
+//     option) and the owner's forge ID on every request. A verified user is cached 60 s in memory
+//     under the token's SHA-256; the token itself is never stored, logged or passed on.
+// Refusals carry a code from `MCP_REFUSALS` and no other detail.
+import { createHash } from 'node:crypto';
 import {
   hashRunToken,
+  MCP_USER_CACHE_MS,
   type McpFault,
   type McpRefusal,
-  SessionInputSchema,
   type StepInput,
   StepInputSchema,
   type StepInputSource,
   tokenKind,
-  verifySessionToken,
+  type VerifiedUser,
 } from '@asf/api';
+import type { McpEndpoint } from './http-guard.js';
 
-/** A served input, a refusal (the caller's fault), or a fault (the source failed or answered badly). */
-export type AuthorizeResult =
-  | { ok: true; input: StepInput }
+/** A caller the door serves. */
+export type Principal = { kind: 'run'; token: string } | { kind: 'owner'; user: VerifiedUser };
+
+/** Why a request was refused before any tool ran; `challenge`: the client should sign in (again). */
+export type AuthRefusal = {
+  status: 401 | 403 | 503;
+  code: McpRefusal | McpFault;
+  challenge: 'sign-in' | 'invalid-token' | null;
+};
+
+/** The door's OAuth settings once all three parts are there; otherwise OAuth is off (closed). */
+export interface OwnerCheck {
+  verifyUser: (token: string) => Promise<VerifiedUser>;
+  ownerId: number;
+}
+
+/** Most verified sessions held at once (one person, a few agents). */
+const MAX_CACHED = 64;
+
+/** `verifyUser` failures that are the forge's, not the token's: never cached, answered `unavailable`. */
+const FORGE_DOWN_CODES = new Set(['unavailable', 'rate-limited']);
+
+function forgeDown(e: unknown): boolean {
+  const code = typeof e === 'object' && e !== null ? (e as { code?: unknown }).code : undefined;
+  return typeof code === 'string' && FORGE_DOWN_CODES.has(code);
+}
+
+/** Verified forge users by token SHA-256, each trusted for `MCP_USER_CACHE_MS`. */
+export class OwnerSessions {
+  private readonly cache = new Map<string, { user: VerifiedUser; at: number }>();
+
+  constructor(
+    private readonly check: OwnerCheck,
+    private readonly now: () => Date,
+  ) {}
+
+  /** Number of cached sessions (tests: the token itself is never a key). */
+  get size(): number {
+    return this.cache.size;
+  }
+
+  hasKey(key: string): boolean {
+    return this.cache.has(key);
+  }
+
+  async verify(token: string): Promise<{ ok: true; user: VerifiedUser } | { ok: false; refusal: AuthRefusal }> {
+    const key = createHash('sha256').update(token, 'utf8').digest('hex');
+    const t = this.now().getTime();
+    let user = this.fresh(key, t);
+    if (!user) {
+      try {
+        const u = await this.check.verifyUser(token);
+        user = { login: String(u.login), id: Number(u.id) };
+      } catch (e) {
+        return forgeDown(e)
+          ? { ok: false, refusal: { status: 503, code: 'unavailable', challenge: null } }
+          : { ok: false, refusal: { status: 401, code: 'expired', challenge: 'invalid-token' } };
+      }
+      this.remember(key, user, t);
+    }
+    // The ID is compared on every call, cached or not.
+    if (!Number.isSafeInteger(user.id) || user.id !== this.check.ownerId) {
+      return { ok: false, refusal: { status: 403, code: 'not-owner', challenge: null } };
+    }
+    return { ok: true, user };
+  }
+
+  private fresh(key: string, t: number): VerifiedUser | null {
+    const hit = this.cache.get(key);
+    if (!hit) return null;
+    if (t - hit.at >= MCP_USER_CACHE_MS || t < hit.at) {
+      this.cache.delete(key);
+      return null;
+    }
+    return hit.user;
+  }
+
+  private remember(key: string, user: VerifiedUser, t: number): void {
+    for (const [k, v] of this.cache) if (t - v.at >= MCP_USER_CACHE_MS) this.cache.delete(k);
+    while (this.cache.size >= MAX_CACHED) {
+      const oldest = this.cache.keys().next().value;
+      if (oldest === undefined) break;
+      this.cache.delete(oldest);
+    }
+    this.cache.set(key, { user, at: t });
+  }
+}
+
+/**
+ * Classifies the bearer of one HTTP request to `endpoint`. `sessions` is null when OAuth is off:
+ * then only run tokens are served.
+ */
+export async function identify(
+  token: string | null,
+  endpoint: McpEndpoint,
+  sessions: OwnerSessions | null,
+): Promise<{ ok: true; principal: Principal } | { ok: false; refusal: AuthRefusal }> {
+  if (token === null) return { ok: false, refusal: { status: 401, code: 'no-token', challenge: 'sign-in' } };
+  if (token === '') return { ok: false, refusal: { status: 401, code: 'malformed', challenge: 'invalid-token' } };
+  if (token.startsWith('asfs.')) {
+    return { ok: false, refusal: { status: 403, code: 'session-token-retired', challenge: null } };
+  }
+  if (tokenKind(token) === 'run' || token.startsWith('asfr_')) {
+    // A run token reaches its step input on `/mcp` only; `/session` is the owner's.
+    if (endpoint !== 'mcp' || tokenKind(token) !== 'run') {
+      return { ok: false, refusal: { status: 403, code: 'malformed', challenge: null } };
+    }
+    return { ok: true, principal: { kind: 'run', token } };
+  }
+  if (!sessions) return { ok: false, refusal: { status: 401, code: 'malformed', challenge: 'invalid-token' } };
+  const v = await sessions.verify(token);
+  return v.ok ? { ok: true, principal: { kind: 'owner', user: v.user } } : v;
+}
+
+/** A served step input, a refusal (the caller's fault), or a fault (the source failed). */
+export type RunInputResult =
+  | { ok: true; input: Exclude<StepInput, { kind: 'session' }> }
   | { ok: false; refusal: McpRefusal }
   | { ok: false; fault: McpFault };
 
-export interface AuthorizeDeps {
-  apiToken: string;
-  source: StepInputSource;
-  now: () => Date;
-}
-
-/** Longest token string looked at; both real kinds are far shorter. */
-const MAX_TOKEN_LENGTH = 256;
-
-export async function authorize(token: string | null, deps: AuthorizeDeps): Promise<AuthorizeResult> {
-  if (token === null || token === '') return { ok: false, refusal: 'no-token' };
-  if (token.length > MAX_TOKEN_LENGTH) return { ok: false, refusal: 'malformed' };
-  const kind = tokenKind(token);
-  if (kind === 'run') return forRun(token, deps);
-  if (kind === 'session') return forSession(token, deps);
-  return { ok: false, refusal: 'malformed' };
-}
-
-async function forRun(token: string, deps: AuthorizeDeps): Promise<AuthorizeResult> {
+/** v0.1, unchanged: a run token's step input while that step is `running`. */
+export async function readRunInput(token: string, source: StepInputSource): Promise<RunInputResult> {
   let found: unknown;
   try {
-    found = await deps.source.forRunToken(hashRunToken(token));
+    found = await source.forRunToken(hashRunToken(token));
   } catch {
     return { ok: false, fault: 'unavailable' };
   }
@@ -50,26 +153,5 @@ async function forRun(token: string, deps: AuthorizeDeps): Promise<AuthorizeResu
   const parsed = StepInputSchema.safeParse(found);
   // A run token never serves a session input, whatever the source returns.
   if (!parsed.success || parsed.data.kind === 'session') return { ok: false, fault: 'unavailable' };
-  return { ok: true, input: parsed.data };
-}
-
-async function forSession(token: string, deps: AuthorizeDeps): Promise<AuthorizeResult> {
-  const check = verifySessionToken(token, { apiToken: deps.apiToken, now: deps.now() });
-  if (!check.ok) return { ok: false, refusal: check.reason };
-  let found: unknown;
-  try {
-    // A takeover token (v0.2 close-out, review M1) names the run it took over; the source serves
-    // it only while that run is the item's latest and the item is still failed or cancelled.
-    found = await deps.source.forSession(
-      check.key,
-      check.takeoverRunId === null ? undefined : { takeoverRunId: check.takeoverRunId },
-    );
-  } catch {
-    return { ok: false, fault: 'unavailable' };
-  }
-  if (found === null) return { ok: false, refusal: 'no-brief' };
-  const parsed = SessionInputSchema.safeParse(found);
-  // The token names one item; an answer about any other item is never served.
-  if (!parsed.success || parsed.data.key !== check.key) return { ok: false, fault: 'unavailable' };
   return { ok: true, input: parsed.data };
 }

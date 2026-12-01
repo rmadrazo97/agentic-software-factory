@@ -2,11 +2,14 @@
 // first, and moves it on: CI wait → fix (red) or verify (finished) → review wait → merge on the
 // owner's approval, fix on "request changes", cancel on close or expiry. A run whose facts
 // cannot be read is left where it is (fail closed) and tried again next tick.
+// v0.3: an onboarding run goes to `onboarding.ts` (never merged); a Program run's merge, by the
+// service or by hand, runs the merge hook (`merge.ts`).
 import { type EffectiveConfig, type LogEntryInput, type Run, ShaSchema, StoreConflictError } from '@asf/api';
 import type { Pr, Repo, Review } from '@asf/seams';
 import type { ServiceContext } from '../context.js';
 import { startFix } from './fix.js';
-import { finishMerged, tryMerge } from './merge.js';
+import { finishMerged, neverMerged, tryMerge } from './merge.js';
+import { pollOnboarding } from './onboarding.js';
 import { ciChecks, ciState, NO_CHECKS_GRACE_MS, reviewAction } from './rules.js';
 import { ciWaitExpiry, errorName, runRow, SERVICE } from './steps.js';
 import { startVerify } from './verify.js';
@@ -61,8 +64,13 @@ async function pollRun(
     await ctx.control.kill(run.id, 'expired', SERVICE);
     return;
   }
-  const repo = config.apps[run.app]?.repo;
   const item = await ctx.store.getWorkItem(run.workItemId);
+  // v0.3 §3.4: two pull requests, merged by a person only; the app is not in the config yet.
+  if (item && neverMerged(item)) {
+    await pollOnboarding(ctx, config, run, item);
+    return;
+  }
+  const repo = config.apps[run.app]?.repo;
   if (!repo || !item || run.prNumber === null || run.headSha === null) {
     ctx.log.warn('review.run_unreadable', { runId: run.id });
     return;

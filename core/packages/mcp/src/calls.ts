@@ -1,0 +1,133 @@
+// Running one tool call. Inputs are parsed with the catalogue's Zod schema before anything is
+// called; outputs pass `maskDeep` again (§3.6). Errors are answered in two forms:
+//   `refused: <code>`                 the door refused (an `McpRefusal`) or a source failed (`McpFault`)
+//   `error: <code>[ (<rule>)]`        the action refused (`ApiError`), with the `ApiErrorBody` as
+//                                     structured content
+// No other detail (no stack, no forge or database text) ever reaches the caller.
+import {
+  type AcceptHandover,
+  AcceptHandoverInputSchema,
+  AcceptHandoverSchema,
+  ACTIONS,
+  type ActionInput,
+  type ActionInvoker,
+  ApiError,
+  type ApiErrorBody,
+  acceptCommand,
+  type McpActionName,
+  type McpFault,
+  type McpRefusal,
+  type StepInputSource,
+  maskDeep,
+  maskLine,
+} from '@asf/api';
+import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
+import { type Principal, readRunInput } from './authorize.js';
+import type { DoorTool } from './tools.js';
+
+/** Longest hand-over title (§3.8). */
+const HANDOVER_TITLE_MAX = 80;
+
+/** Text of a refused or failed tool call: the code alone, never why in more detail. */
+export function refusalText(code: McpRefusal | McpFault): string {
+  return `refused: ${code}`;
+}
+
+function refused(code: McpRefusal | McpFault): CallToolResult {
+  return { isError: true, content: [{ type: 'text', text: refusalText(code) }] };
+}
+
+function apiErrorResult(e: ApiError): CallToolResult {
+  const body: ApiErrorBody = maskDeep(e.toBody());
+  const rule = body.error.rule ? ` (${body.error.rule})` : '';
+  return {
+    isError: true,
+    content: [{ type: 'text', text: `error: ${body.error.code}${rule}: ${body.error.message}` }],
+    structuredContent: body as unknown as Record<string, unknown>,
+  };
+}
+
+function invalidInput(): CallToolResult {
+  return apiErrorResult(new ApiError('invalid-input', 'the arguments do not match the tool input schema'));
+}
+
+function ok(value: unknown): CallToolResult {
+  const masked = maskDeep(value);
+  return {
+    content: [{ type: 'text', text: JSON.stringify(masked) }],
+    structuredContent: masked as Record<string, unknown>,
+  };
+}
+
+/** Calls `invoke`, turning anything but an `ApiError` into the `unavailable` fault. */
+async function guarded(f: () => Promise<unknown>): Promise<CallToolResult> {
+  try {
+    return ok(await f());
+  } catch (e) {
+    return e instanceof ApiError ? apiErrorResult(e) : refused('unavailable');
+  }
+}
+
+export interface CallDeps {
+  source: StepInputSource;
+  invoke: ActionInvoker | null;
+}
+
+/**
+ * The hand-over of §3.8 for `key`, read from the item's `status` (read-only). The catalogue's
+ * `accept` is never called: the door holds no path to it (`ACTIONS.accept.mcpTool` is null and the
+ * service refuses `accept` from `mcp`).
+ */
+export async function handover(key: string, invoke: ActionInvoker): Promise<AcceptHandover> {
+  const s = await invoke.call('status', { key }, { door: 'mcp' });
+  if (s.kind !== 'item' || s.item.key !== key) throw new ApiError('internal', 'unexpected status answer');
+  const b = s.brief;
+  if (b === null) throw new ApiError('not-found', 'the item has no brief yet', 'no-brief');
+  if (b.status !== 'draft') throw new ApiError('conflict', 'the item has no draft brief to accept', 'not-draft');
+  return AcceptHandoverSchema.parse({
+    key,
+    title: maskLine(b.title, HANDOVER_TITLE_MAX),
+    route: b.route,
+    criteria: b.acceptance.length,
+    questions: b.questions.length,
+    command: acceptCommand(key),
+  });
+}
+
+async function callAction(
+  principal: Principal,
+  action: McpActionName,
+  args: unknown,
+  deps: CallDeps,
+): Promise<CallToolResult> {
+  const parsed = ACTIONS[action].input.safeParse(args ?? {});
+  if (principal.kind === 'run') {
+    // A run token reaches its own step's input and nothing else (v0.1, unchanged).
+    if (action !== 'getStepInput' || !parsed.success || (parsed.data as { key?: string }).key !== undefined) {
+      return refused('malformed');
+    }
+    const r = await readRunInput(principal.token, deps.source);
+    if (r.ok) return { content: [{ type: 'text', text: JSON.stringify(r.input) }], structuredContent: r.input };
+    return refused('refusal' in r ? r.refusal : r.fault);
+  }
+  if (!parsed.success) return invalidInput();
+  const invoke = deps.invoke;
+  if (!invoke) return refused('unavailable');
+  // The owner reads an item's accepted brief by key; with no key there is no step to read.
+  if (action === 'getStepInput' && (parsed.data as { key?: string }).key === undefined) return invalidInput();
+  return guarded(() => invoke.call(action, parsed.data as ActionInput<typeof action>, { door: 'mcp' }));
+}
+
+export async function callTool(
+  principal: Principal,
+  tool: DoorTool,
+  args: unknown,
+  deps: CallDeps,
+): Promise<CallToolResult> {
+  if (tool.kind === 'action') return callAction(principal, tool.action, args, deps);
+  if (principal.kind !== 'owner' || !deps.invoke) return refused('malformed');
+  const parsed = AcceptHandoverInputSchema.safeParse(args ?? {});
+  if (!parsed.success) return invalidInput();
+  const invoke = deps.invoke;
+  return guarded(() => handover(parsed.data.key, invoke));
+}

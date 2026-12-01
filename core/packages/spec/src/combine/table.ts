@@ -1,0 +1,262 @@
+// The spec's combine table (docs/factory-as-code, "Reuse and merging") and its floor rule, as one
+// pure function (plan-v0.3 §3.5, invariant 25). Every row:
+//   levels.*, areas[].ship/build, apps.<name>.{triggers, readers, credentials},
+//   mergeTiers.*.paths, mergeTiers.autoMerge.apps, ceilings.{tools, models, allowHosts},
+//   packs.allow                                             intersect
+//   areas                                                   union of entries; maxTier most reviewed
+//   mergeTiers.*.require, dataBoundaries.deny               union
+//   maxLines, ceilings.max*, ceilings.timeoutMinutes        min
+//   ceilings.egress, ceilings.isolation, dataBoundaries.history   min in their order
+// A field a policy leaves unset adds no constraint. No field uses max.
+//
+// Floor rule: local policies combine with each other by the table, then replace the built-in
+// default for the fields they set; pack policies then combine with that result by the table.
+// Where the table's "unset adds no constraint" would let a pack *grant* something the base does
+// not have (a merge tier, readers, credentials, a level's teams), the pack's entry is dropped:
+// a pack policy can only tighten.
+import type { EgressLevel, HistoryLevel, IsolationLevel, PolicySpec, Tier } from '@asf/api';
+import { OFFICIAL_PACK_PREFIX } from '@asf/api';
+
+type Ceilings = NonNullable<PolicySpec['ceilings']>;
+type Area = NonNullable<PolicySpec['areas']>[number];
+type AppGate = NonNullable<PolicySpec['apps']>[string];
+type Levels = NonNullable<PolicySpec['levels']>;
+type AutoMerge = NonNullable<NonNullable<PolicySpec['mergeTiers']>['autoMerge']>;
+type ApproveMerge = NonNullable<NonNullable<PolicySpec['mergeTiers']>['approveMerge']>;
+
+/** Least permissive first: `min` picks the lowest index. */
+export const EGRESS_ORDER: readonly EgressLevel[] = ['none', 'package-mirrors', 'open'];
+export const ISOLATION_ORDER: readonly IsolationLevel[] = ['vm', 'gvisor', 'container'];
+export const HISTORY_ORDER: readonly HistoryLevel[] = ['none', 'aggregates', 'full'];
+/** Most reviewed first. */
+export const TIER_ORDER: readonly Tier[] = ['full-review', 'approve-merge'];
+
+/**
+ * The built-in defaults the spec names that a Policy field can express ("Built-in defaults with
+ * no policy"): egress `package-mirrors`, isolation `vm`, history `aggregates`, official packs only,
+ * two raised requests a day with three open. Nothing auto-merges and no approve-merge tier, no
+ * readers, no credentials: those are absent (a pack cannot add them).
+ */
+export const BUILT_IN_POLICY: PolicySpec = {
+  ceilings: { egress: 'package-mirrors', isolation: 'vm', maxRaisedPerDay: 2, maxOpenRaised: 3 },
+  dataBoundaries: { history: 'aggregates' },
+  packs: { allow: [OFFICIAL_PACK_PREFIX] },
+};
+
+// ---- primitives (undefined = unset = no constraint) ----
+
+function intersect(a: readonly string[] | undefined, b: readonly string[] | undefined): string[] | undefined {
+  if (a === undefined) return b === undefined ? undefined : dedupe(b);
+  if (b === undefined) return dedupe(a);
+  return dedupe(a.filter((x) => b.includes(x)));
+}
+
+function union(a: readonly string[] | undefined, b: readonly string[] | undefined): string[] | undefined {
+  if (a === undefined && b === undefined) return undefined;
+  return dedupe([...(a ?? []), ...(b ?? [])]);
+}
+
+function min(a: number | undefined, b: number | undefined): number | undefined {
+  if (a === undefined) return b;
+  if (b === undefined) return a;
+  return Math.min(a, b);
+}
+
+function ordered<T>(order: readonly T[], a: T | undefined, b: T | undefined): T | undefined {
+  if (a === undefined) return b;
+  if (b === undefined) return a;
+  // An unknown value ranks as the least permissive (fail closed).
+  const rank = (v: T) => {
+    const i = order.indexOf(v);
+    return i < 0 ? -1 : i;
+  };
+  return rank(a) <= rank(b) ? a : b;
+}
+
+function dedupe(list: readonly string[]): string[] {
+  return [...new Set(list)];
+}
+
+/** Drops keys whose value is undefined, and an object left empty. */
+function prune<T extends object>(o: T): T | undefined {
+  const out = Object.fromEntries(Object.entries(o).filter(([, v]) => v !== undefined)) as T;
+  return Object.keys(out).length === 0 ? undefined : out;
+}
+
+// ---- per block ----
+
+/** How a combine treats grants the second policy has and the first lacks. */
+type Mode = 'table' | 'floor';
+
+function levels(a: Levels | undefined, b: Levels | undefined, mode: Mode): Levels | undefined {
+  if (mode === 'floor' && a === undefined) return undefined;
+  const pick = (k: keyof Levels) => (mode === 'floor' && a?.[k] === undefined ? undefined : intersect(a?.[k], b?.[k]));
+  return prune({ ship: pick('ship'), build: pick('build'), propose: pick('propose') });
+}
+
+function appGate(a: AppGate | undefined, b: AppGate | undefined, mode: Mode): AppGate | undefined {
+  // Readers and credentials default to none: a pack can narrow a list the base sets, never add one.
+  const grant = (k: 'readers' | 'credentials') =>
+    mode === 'floor' && a?.[k] === undefined ? undefined : intersect(a?.[k], b?.[k]);
+  return prune({ triggers: intersect(a?.triggers, b?.triggers), readers: grant('readers'), credentials: grant('credentials') });
+}
+
+function apps(a: PolicySpec['apps'], b: PolicySpec['apps'], mode: Mode): PolicySpec['apps'] {
+  if (a === undefined && b === undefined) return undefined;
+  const out: Record<string, AppGate> = {};
+  for (const name of dedupe([...Object.keys(a ?? {}), ...Object.keys(b ?? {})])) {
+    const gate = appGate(a?.[name], b?.[name], mode);
+    // An app entry with no field set still says "this app is gated" (every trigger): keep it.
+    out[name] = gate ?? {};
+  }
+  return out;
+}
+
+function areaKey(area: Area): string {
+  return JSON.stringify([[...(area.apps ?? ['*'])].sort(), [...area.paths].sort()]);
+}
+
+function areas(a: PolicySpec['areas'], b: PolicySpec['areas'], base: Levels | undefined, mode: Mode): Area[] | undefined {
+  if (a === undefined && b === undefined) return undefined;
+  const out = new Map<string, Area>();
+  for (const area of a ?? []) mergeArea(out, area, 'table');
+  for (const raw of b ?? []) {
+    // A pack area's ship/build replace the level's teams for its paths: under the floor they may
+    // only narrow the base's teams (none set in the base: the area keeps the base's levels).
+    const area: Area =
+      mode === 'floor'
+        ? (prune({
+            ...raw,
+            ship: raw.ship === undefined || base?.ship === undefined ? undefined : intersect(base.ship, raw.ship),
+            build: raw.build === undefined || base?.build === undefined ? undefined : intersect(base.build, raw.build),
+          }) as Area)
+        : raw;
+    mergeArea(out, area, mode);
+  }
+  return [...out.values()];
+}
+
+function mergeArea(out: Map<string, Area>, area: Area, mode: Mode): void {
+  const key = areaKey(area);
+  const prev = out.get(key);
+  if (!prev) {
+    out.set(key, copyArea(area));
+    return;
+  }
+  const merged: Area = {
+    ...(prev.apps ? { apps: [...prev.apps] } : {}),
+    paths: [...prev.paths],
+    ...(prune({
+      ship: mode === 'floor' && prev.ship === undefined ? undefined : intersect(prev.ship, area.ship),
+      build: mode === 'floor' && prev.build === undefined ? undefined : intersect(prev.build, area.build),
+      maxTier: ordered(TIER_ORDER, prev.maxTier, area.maxTier),
+    }) ?? {}),
+  };
+  out.set(key, merged);
+}
+
+function copyArea(area: Area): Area {
+  return prune({
+    apps: area.apps ? dedupe(area.apps) : undefined,
+    paths: dedupe(area.paths),
+    ship: area.ship ? dedupe(area.ship) : undefined,
+    build: area.build ? dedupe(area.build) : undefined,
+    maxTier: area.maxTier,
+  }) as Area;
+}
+
+function autoMerge(a: AutoMerge | undefined, b: AutoMerge | undefined, mode: Mode): AutoMerge | undefined {
+  // A merge tier is a grant: under the floor a pack can narrow the base's tier, never create one.
+  if (mode === 'floor' && a === undefined) return undefined;
+  if (a === undefined && b === undefined) return undefined;
+  return (
+    prune({
+      apps: intersect(a?.apps, b?.apps),
+      paths: intersect(a?.paths, b?.paths),
+      maxLines: min(a?.maxLines, b?.maxLines),
+      require: union(a?.require, b?.require),
+    }) ?? {}
+  );
+}
+
+function approveMerge(a: ApproveMerge | undefined, b: ApproveMerge | undefined, mode: Mode): ApproveMerge | undefined {
+  if (mode === 'floor' && a === undefined) return undefined;
+  if (a === undefined && b === undefined) return undefined;
+  return (
+    prune({
+      paths: intersect(a?.paths, b?.paths),
+      maxLines: min(a?.maxLines, b?.maxLines),
+      require: union(a?.require, b?.require),
+    }) ?? {}
+  );
+}
+
+function ceilings(a: Ceilings | undefined, b: Ceilings | undefined): Ceilings | undefined {
+  return prune({
+    tools: intersect(a?.tools, b?.tools),
+    models: intersect(a?.models, b?.models),
+    egress: ordered(EGRESS_ORDER, a?.egress, b?.egress),
+    allowHosts: intersect(a?.allowHosts, b?.allowHosts),
+    maxTurns: min(a?.maxTurns, b?.maxTurns),
+    maxBudgetUsd: min(a?.maxBudgetUsd, b?.maxBudgetUsd),
+    timeoutMinutes: min(a?.timeoutMinutes, b?.timeoutMinutes),
+    maxOpenPRs: min(a?.maxOpenPRs, b?.maxOpenPRs),
+    maxRaisedPerDay: min(a?.maxRaisedPerDay, b?.maxRaisedPerDay),
+    maxOpenRaised: min(a?.maxOpenRaised, b?.maxOpenRaised),
+    isolation: ordered(ISOLATION_ORDER, a?.isolation, b?.isolation),
+  });
+}
+
+/** Two policies combined by the table. `floor`: `b` is a pack policy and `a` the base. */
+export function meet(a: PolicySpec, b: PolicySpec, mode: Mode = 'table'): PolicySpec {
+  const mt = prune({
+    autoMerge: autoMerge(a.mergeTiers?.autoMerge, b.mergeTiers?.autoMerge, mode),
+    approveMerge: approveMerge(a.mergeTiers?.approveMerge, b.mergeTiers?.approveMerge, mode),
+  });
+  return (
+    prune({
+      levels: levels(a.levels, b.levels, mode),
+      apps: apps(a.apps, b.apps, mode),
+      areas: areas(a.areas, b.areas, a.levels, mode),
+      mergeTiers: mt,
+      ceilings: ceilings(a.ceilings, b.ceilings),
+      dataBoundaries: prune({
+        deny: union(a.dataBoundaries?.deny, b.dataBoundaries?.deny),
+        history: ordered(HISTORY_ORDER, a.dataBoundaries?.history, b.dataBoundaries?.history),
+      }),
+      packs: prune({ allow: intersect(a.packs?.allow, b.packs?.allow) }),
+    }) ?? {}
+  );
+}
+
+function isPlainObject(v: unknown): v is Record<string, unknown> {
+  return typeof v === 'object' && v !== null && !Array.isArray(v);
+}
+
+/** `top` replaces `under` for every field it sets; objects merge field by field, lists replace. */
+function overlay(under: unknown, top: unknown): unknown {
+  if (top === undefined) return structuredClone(under);
+  if (!isPlainObject(under) || !isPlainObject(top)) return structuredClone(top);
+  const out: Record<string, unknown> = {};
+  for (const k of dedupe([...Object.keys(under), ...Object.keys(top)])) {
+    const v = overlay(under[k], top[k]);
+    if (v !== undefined) out[k] = v;
+  }
+  return out;
+}
+
+/**
+ * `SpecApi.combine`: local policies by the table, over the built-in default (local fields replace
+ * it), then each pack policy by the table under the floor rule. A pack policy can only tighten.
+ */
+export function combine(i: {
+  builtIn: PolicySpec;
+  local: readonly PolicySpec[];
+  packs: readonly PolicySpec[];
+}): PolicySpec {
+  const local = i.local.reduce<PolicySpec>((acc, p) => meet(acc, p, 'table'), {});
+  const base = overlay(i.builtIn, local) as PolicySpec;
+  // Normalise the base once (dedupe lists, drop empties) so the result's shape does not depend on
+  // whether any pack policy was given.
+  return i.packs.reduce<PolicySpec>((acc, p) => meet(acc, p, 'floor'), meet(base, {}, 'table'));
+}

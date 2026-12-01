@@ -2,6 +2,9 @@
 // Accept prints the whole brief, asks the person to type the key (only at a terminal, never from
 // piped input or an agent's shell: review M2), then sends a GitHub user token
 // (cached for at most 8 hours) with the brief's version and the hash of exactly what was shown.
+// v0.3 §3.8: this is the only door where accept completes (MCP and Slack hand over to
+// `factory accept <key>`); it covers a first accept, a waiting run's changed criteria, an
+// onboarding estimate and each Program child. Without a terminal it refuses before any call.
 import { type ActionOutput, type ApiClient, ApiError, type BriefBody, briefSha256 } from '@asf/api';
 import { resolveApp } from '../app.js';
 import type { CliDeps } from '../deps.js';
@@ -53,7 +56,7 @@ export async function acceptFlow(
   deps.io.out(renderBrief(key, b));
   deps.io.out('');
   if (!b.acceptable) {
-    throw new CliError(`route ${b.route} needs v0.3: this brief cannot be accepted`, EXIT.refused);
+    throw new CliError(`this service cannot accept route ${b.route}: nothing accepted`, EXIT.refused);
   }
   if (Date.parse(b.expiresAt) <= deps.now().getTime()) {
     throw new CliError(`${key}'s brief expired at ${b.expiresAt}`, EXIT.refused);
@@ -95,6 +98,9 @@ export async function acceptFlow(
 }
 
 export async function acceptCommand(deps: CliDeps, client: ApiClient, key: string): Promise<ExitCode> {
+  // v0.3 §3.8: piped stdin is not a typed key. Refused before anything is read or sent.
+  const refusal = typedKeyRefusal(deps);
+  if (refusal) throw new CliError(`${refusal}. Nothing accepted.`, EXIT.refused);
   return acceptFlow(deps, client, key);
 }
 

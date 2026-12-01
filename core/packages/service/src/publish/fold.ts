@@ -12,6 +12,7 @@ import {
   forbiddenClass,
   isHiddenTextScope,
   NEVER_AUTO_MERGE_PATHS,
+  SPEC_PATHS,
 } from '@asf/api';
 
 /**
@@ -113,9 +114,9 @@ export function hasGitSegment(path: string): boolean {
   return path.split('/').some((s) => foldSegment(s) === '.git');
 }
 
-const HIDDEN_TEXT_SCOPE = [...NEVER_AUTO_MERGE_PATHS.instruction, ...NEVER_AUTO_MERGE_PATHS.skill];
+const HIDDEN_TEXT_SCOPE = [...NEVER_AUTO_MERGE_PATHS.instruction, ...NEVER_AUTO_MERGE_PATHS.skill, ...SPEC_PATHS];
 
-/** §7 step 5's scope (instruction and skill files), raw or folded. */
+/** §7 step 5's scope (instruction and skill files; v0.3: `specs/**`), raw or folded. */
 export function isHiddenTextScopeFolded(path: string): boolean {
   return isHiddenTextScope(path) || matchAnyFolded(HIDDEN_TEXT_SCOPE, path);
 }

@@ -7,8 +7,11 @@ import {
   type ConfigView,
   type NeedsYouRow,
   type RunLogEntryWire,
+  type SessionInput,
   type SessionLaneCount,
   type SessionRowState,
+  acceptCommand,
+  MAX_ATTEMPTS,
   terminalClean,
   terminalLine,
 } from '@asf/api';
@@ -53,6 +56,32 @@ export function renderBrief(key: string, b: BriefView): string {
 
 type FactoryStatus = Extract<ActionOutput<'status'>, { kind: 'factory' }>;
 type ItemStatus = Extract<ActionOutput<'status'>, { kind: 'item' }>;
+type QuestionView = NonNullable<NonNullable<ItemStatus['run']>['questions']>[number];
+
+/**
+ * v0.3 §3.1: a parked run's questions with the step's recommended answers. Text a model wrote
+ * from untrusted input: cleaned, one line each. Only the CLI and MCP show it (never Slack).
+ */
+export function renderQuestions(key: string, questions: readonly QuestionView[]): string {
+  const out: string[] = [`${key}: ${questions.length} question${questions.length === 1 ? '' : 's'} to answer`];
+  for (const q of questions) {
+    out.push(`  ${q.n}. ${line(q.text)}`);
+    out.push(`     recommended: ${line(q.recommended)}`);
+  }
+  out.push(`Answer all at once: factory answer ${key} <n> "<text>" | <n> --recommended ...`);
+  return out.join('\n');
+}
+
+/** v0.3 `factory brief <key>`: the item's accepted brief, as a session would get it. */
+export function renderAcceptedBrief(i: SessionInput): string {
+  const out: string[] = [`${i.key}  ${line(i.app)}  ${line(i.brief.title)}  (accepted brief)`, '', 'Intent'];
+  for (const l of clean(i.brief.intent).split('\n')) out.push(`  ${l}`);
+  out.push('', `Acceptance criteria (${i.brief.acceptance.length})`);
+  i.brief.acceptance.forEach((c, n) => {
+    out.push(`  ${n + 1}. ${line(c)}`);
+  });
+  return out.join('\n');
+}
 
 function check(name: string, c: { status: string; rule?: string | undefined }, extra = ''): string {
   return `${name.padEnd(12)} ${c.status}${c.rule ? ` (${c.rule})` : ''}${extra}`;
@@ -106,7 +135,9 @@ export function renderItemHeader(s: ItemStatus, now: Date): string {
   const i = s.item;
   const out: string[] = [];
   out.push(`${i.key}  ${line(i.app)}  ${line(i.title ?? '(triage running)')}`);
-  out.push(`state: ${i.state}${i.reason ? ` (${i.reason})` : ''}${i.route ? `   route: ${i.route}` : ''}`);
+  out.push(
+    `state: ${i.state}${i.reason ? ` (${i.reason})` : ''}${i.route ? `   route: ${i.route}` : ''}${i.parentKey ? `   from: ${i.parentKey}` : ''}`,
+  );
   if (s.run) {
     const r = s.run;
     out.push(
@@ -121,6 +152,12 @@ export function renderItemHeader(s: ItemStatus, now: Date): string {
     if (from || head) {
       out.push([from ? `started from: ${from}` : '', head ? `head: ${head}` : ''].filter(Boolean).join('   '));
     }
+    // v0.3 §3.3: crash requeues of this run; §3.4: the onboarding run's control-repo pull request.
+    if (r.attempts) out.push(`requeued after a crash: ${r.attempts} of ${MAX_ATTEMPTS}`);
+    if (r.controlPr) out.push(`control pr: #${r.controlPr.number} ${line(r.controlPr.url)}`);
+    if (r.state === 'waiting' && r.waitKind === 'answer') {
+      out.push(r.questions?.length ? renderQuestions(i.key, r.questions) : `questions parked: factory answer ${i.key}`);
+    }
   }
   if (s.step) {
     const st = s.step;
@@ -128,7 +165,7 @@ export function renderItemHeader(s: ItemStatus, now: Date): string {
     out.push(`step: ${st.kind} #${st.seq} ${st.state}   ${formatElapsed(end - Date.parse(st.startedAt))}`);
   }
   if (s.brief && s.brief.status === 'draft') {
-    out.push(`brief: draft v${s.brief.version}, waiting for you: factory accept ${i.key}`);
+    out.push(`brief: draft v${s.brief.version}, waiting for you: ${acceptCommand(i.key)}`);
   }
   return out.join('\n');
 }
@@ -141,6 +178,11 @@ export function renderEvent(e: RunLogEntryWire): string {
 }
 
 type Slot = Extract<NeedsYouRow, { kind: 'session-pr' }>['slot'];
+
+/** v0.3 §3.4: an onboarding run's control-repo pull request (both need the owner's merge). */
+function controlPr(pr: { number: number; url: string } | undefined): string {
+  return pr ? `  control #${pr.number} ${line(pr.url)}` : '';
+}
 
 /** `waiting_slot` with its place in the queue (v0.2 §3.2); other states as their name. */
 function sessionState(st: SessionRowState, slot: Slot): string {
@@ -161,11 +203,11 @@ export function renderSessionLane(l: SessionLaneCount): string {
 function needsYouRow(r: NeedsYouRow): string {
   switch (r.kind) {
     case 'brief':
-      return `  ${r.key.padEnd(9)} ${line(r.app)}  ${line(r.title)}  [${r.route}, ${r.acceptanceCount} criteria, ${r.questionCount} questions]  ${r.acceptable ? `factory accept ${r.key}` : 'needs v0.3: cannot be accepted'}`;
+      return `  ${r.key.padEnd(9)} ${line(r.app)}  ${line(r.title)}  [${r.route}, ${r.acceptanceCount} criteria, ${r.questionCount} questions]  ${r.acceptable ? acceptCommand(r.key) : 'this service cannot accept its route'}`;
     case 'run-pr':
-      return `  ${r.key.padEnd(9)} ${line(r.app)}  ${line(r.title)}  ${r.state}${r.waitKind ? ` (${r.waitKind})` : ''}${r.tierReasons.length ? ` [${r.tierReasons.join(', ')}]` : ''}  ${line(r.prUrl)}`;
+      return `  ${r.key.padEnd(9)} ${line(r.app)}  ${line(r.title)}  ${r.state}${r.waitKind ? ` (${r.waitKind})` : ''}${r.tierReasons.length ? ` [${r.tierReasons.join(', ')}]` : ''}  ${line(r.prUrl)}${controlPr(r.controlPr)}`;
     case 'failed-run':
-      return `  ${r.key.padEnd(9)} ${line(r.app)}  ${line(r.title)}  failed (${r.reason})${r.branch ? `  branch ${line(r.branch)}` : ''}${r.prUrl ? `  ${line(r.prUrl)}` : ''}  factory retry ${r.key}`;
+      return `  ${r.key.padEnd(9)} ${line(r.app)}  ${line(r.title)}  failed (${r.reason})${r.branch ? `  branch ${line(r.branch)}` : ''}${r.prUrl ? `  ${line(r.prUrl)}` : ''}${controlPr(r.controlPr)}  factory retry ${r.key}`;
     case 'failed-triage':
       // No brief exists, so there is nothing to retry: the owner sends the request again.
       return `  ${r.key.padEnd(9)} ${line(r.app)}  triage failed (${r.reason})  factory status ${r.key}; request again to retry`;
@@ -182,14 +224,15 @@ function needsYouRow(r: NeedsYouRow): string {
       return `  ${(r.key ?? '-').padEnd(9)} ${line(r.app)}  branch ${line(r.branch)} has no pull request  ${line(r.branchUrl)}`;
     case 'session-review':
       return `  ${r.key.padEnd(9)} ${line(r.app)}  #${r.prNumber} ${line(r.title)}  review brief: ${r.reviewBrief.verdict} on ${r.headSha.slice(0, 12)}  ${line(r.reviewBrief.url)}`;
-    // V3-0 placeholder (wave A; V3-6 owns the section): never the question text.
+    // v0.3 §3.1: never the question text here; `factory answer <key>` shows it to the requester.
     case 'question':
-      return `  ${r.key.padEnd(9)} ${line(r.app)}  question  ${r.count} parked  factory answer ${r.key}`;
+      return `  ${r.key.padEnd(9)} ${line(r.app)}  question  ${r.count} parked until ${r.expiresAt}  factory answer ${r.key}`;
   }
 }
 
 const SECTIONS: { title: string; tierOrKind: (r: NeedsYouRow) => boolean }[] = [
   { title: 'Briefs to accept', tierOrKind: (r) => r.kind === 'brief' },
+  { title: 'Questions to answer', tierOrKind: (r) => r.kind === 'question' },
   { title: 'Run pull requests: full review', tierOrKind: (r) => r.kind === 'run-pr' && r.tier === 'full-review' },
   { title: 'Run pull requests: approve-merge', tierOrKind: (r) => r.kind === 'run-pr' && r.tier === 'approve-merge' },
   { title: 'Failed runs', tierOrKind: (r) => r.kind === 'failed-run' },
@@ -230,6 +273,12 @@ export function renderConfig(c: ConfigView): string {
   out.push(`applied        ${c.appliedCommit ?? 'none'}`);
   if (c.lastFailedCommit) out.push(`last failed    ${c.lastFailedCommit}`);
   for (const p of c.problems) out.push(`  ${line(p.file)}:${p.line ?? 0} ${p.rule} ${line(p.message)} ${line(p.fix)}`);
+  if (c.pack !== undefined) {
+    out.push(
+      `pack core      ${c.pack ? `${line(c.pack.ref)} at ${c.pack.commit}, ${c.pack.contentHash}` : 'NO valid lock applied: every run fails start check lock'}`,
+    );
+  }
+  if (c.oauth !== undefined) out.push(`mcp sign-in    ${c.oauth ? line(c.oauth.issuer) : 'off'}`);
   out.push(`paused         ${c.paused ? 'yes' : 'no'}`);
   out.push(`daily run cap  ${c.dailyRunCap}`);
   if (c.runner) {
@@ -245,6 +294,9 @@ export function renderConfig(c: ConfigView): string {
   }
   out.push('apps');
   if (c.apps.length === 0) out.push('  none');
-  for (const a of c.apps) out.push(`  ${line(a.name).padEnd(16)} ${a.repo.owner}/${a.repo.name}  ${line(a.url)}`);
+  for (const a of c.apps) {
+    const triggers = a.triggers ? `  triggers: ${a.triggers.map(line).join(', ') || 'none'}` : '';
+    out.push(`  ${line(a.name).padEnd(16)} ${a.repo.owner}/${a.repo.name}  ${line(a.url)}${triggers}`);
+  }
   return out.join('\n');
 }

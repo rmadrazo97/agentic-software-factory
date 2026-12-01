@@ -1,7 +1,17 @@
 export { cutUtf8, readDiff } from './diff.js';
 export { type FixRequest, startFix } from './fix.js';
-export { checksAllowMerge, finishMerged, type MergeRequest, mergeTitle, tryMerge } from './merge.js';
+export {
+  checksAllowMerge,
+  finishMerged,
+  hasMergeHook,
+  type MergeRequest,
+  mergeTitle,
+  neverMerged,
+  recordMerged,
+  tryMerge,
+} from './merge.js';
 export { createReviewModule } from './module.js';
+export { ONBOARDING_TIER, onboardingRepo, pollOnboarding } from './onboarding.js';
 export { newPollerMemory, type PollerMemory, type PollerOptions, pollReviews } from './poller.js';
 export { inline, type ReviewFacts, renderReviewComment } from './render.js';
 export { appOfRepo, createReviewer, type ReviewHeadInput } from './reviewer.js';

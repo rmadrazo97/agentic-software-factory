@@ -18,12 +18,14 @@ function urlFor(database: string): string {
   return url.toString();
 }
 
-async function psql(sql: string): Promise<void> {
-  await run('psql', [urlFor('postgres'), '-v', 'ON_ERROR_STOP=1', '-qc', sql]);
+async function psql(sql: string, database = 'postgres'): Promise<void> {
+  await run('psql', [urlFor(database), '-v', 'ON_ERROR_STOP=1', '-qc', sql]);
 }
 
 export interface TestDb {
   store: Store;
+  /** Runs one SQL statement on this database, for a column no store query writes yet. */
+  sql(statement: string): Promise<void>;
   drop(): Promise<void>;
 }
 
@@ -35,6 +37,7 @@ export async function freshDatabase(tag: string): Promise<TestDb> {
   const store = await openStore({ databaseUrl: url, poolMax: 4 });
   return {
     store,
+    sql: (statement) => psql(statement, name),
     async drop() {
       await store.close().catch(() => undefined);
       await psql(`DROP DATABASE IF EXISTS ${name} WITH (FORCE)`);

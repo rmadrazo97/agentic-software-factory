@@ -134,12 +134,7 @@ async function runMergeHook(ctx: ServiceContext, run: Run, item: WorkItem): Prom
 }
 
 /** The merge row, item through `in_review` if needed, run `done`, item `merged`. Inside a `tx`. */
-export async function recordMerged(
-  q: StoreQueries,
-  run: Run,
-  item: WorkItem,
-  mergeSha: string | null,
-): Promise<void> {
+export async function recordMerged(q: StoreQueries, run: Run, item: WorkItem, mergeSha: string | null): Promise<void> {
   await q.appendLog({
     ...runRow(run),
     event: 'merge.decision',

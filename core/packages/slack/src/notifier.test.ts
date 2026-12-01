@@ -9,6 +9,7 @@ import {
   needsYou,
   openItem,
   PR_URL,
+  RUN_ID,
   runPrRow,
   sessionPrRow,
 } from './testing/fixtures.js';
@@ -99,11 +100,55 @@ describe('changes', () => {
     ]);
   });
 
-  it('a brief on a route that needs v0.3 says so and offers no accept command', async () => {
+  it('a brief the service says is not acceptable says so and offers no accept command', async () => {
     rows = [briefRow({ route: 'spec', acceptable: false })];
     const [p] = await tick();
-    expect(p).toContain('needs v0.3');
+    expect(p).toContain('cannot be accepted');
     expect(p).not.toContain('factory accept');
+    expect(notifier.handOver('ASF-1')).toBeNull();
+  });
+
+  it('v0.3: spec, program and onboard briefs (and a changed-criteria version) post the same hand-over', async () => {
+    rows = [
+      briefRow({ key: 'ASF-2', route: 'spec' }),
+      briefRow({ key: 'ASF-3', route: 'onboard', title: 'Onboard shop', acceptanceCount: 3 }),
+    ];
+    expect(await tick()).toEqual([
+      'ASF-2 brief ready · “Add a --json flag to the export command” · route spec · 2 acceptance criteria · 0 questions\nRead the whole brief and accept it on the CLI: `factory accept ASF-2`',
+      'ASF-3 brief ready · “Onboard shop” · route onboard · 3 acceptance criteria · 0 questions\nRead the whole brief and accept it on the CLI: `factory accept ASF-3`',
+    ]);
+    // The waiting run's new version is a new row: posted again, and `accept` answers with it.
+    rows = [...rows, briefRow({ key: 'ASF-2', route: 'spec', version: 2, acceptanceCount: 3 })];
+    expect(await tick()).toEqual([
+      'ASF-2 brief ready · “Add a --json flag to the export command” · route spec · 3 acceptance criteria · 0 questions\nRead the whole brief and accept it on the CLI: `factory accept ASF-2`',
+    ]);
+    expect(notifier.handOver('ASF-2')).toEqual({
+      key: 'ASF-2',
+      title: 'Add a --json flag to the export command',
+      route: 'spec',
+      criteria: 3,
+      questions: 0,
+      command: 'factory accept ASF-2',
+    });
+    expect(notifier.handOver('ASF-4')).toBeNull();
+  });
+
+  it('v0.3: a question row posts the key, the count and the commands, and its clearing', async () => {
+    const q: NeedsYouRow = {
+      kind: 'question',
+      id: `question:${RUN_ID}:3`,
+      key: 'ASF-9',
+      app: 'my-app',
+      runId: RUN_ID,
+      count: 3,
+      expiresAt: '2026-12-14T10:00:00.000Z',
+    };
+    rows = [q];
+    expect(await tick()).toEqual([
+      'Needs you: ASF-9 3 questions parked · expires 2026-12-14 · read them on the CLI: `factory status ASF-9` · answer here: `answer ASF-9 1 "<text>" 2 --recommended …`',
+    ]);
+    rows = [];
+    expect(await tick()).toEqual(['Cleared: ASF-9 questions (answered or expired).']);
   });
 
   it('state transitions post state, run state, tier and the PR link', async () => {

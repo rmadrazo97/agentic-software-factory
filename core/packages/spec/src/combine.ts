@@ -1,7 +1,8 @@
-// Combines the listed local policies by the spec's table (docs/factory-as-code, "Reuse and
-// merging"), for the fields v0.1 enforces. v0.1 admits one policy (`local`); combining several
-// keeps the guardrails layer correct for the full spec, so a later rung only drops a subset row.
-import type { Tier } from '@asf/api';
+// The local policies in force, combined by the spec's table (combine/table.ts), in the shape the
+// guardrails layer and the effective configuration read. One implementation of the table serves
+// both this and `SpecApi.combine`, so validation and the service cannot disagree.
+import type { PolicySpec, Tier } from '@asf/api';
+import { meet } from './combine/table.js';
 import type { Policy } from './generated/policy.js';
 
 export interface CombinedCeilings {
@@ -22,56 +23,35 @@ export interface CombinedPolicy {
   deny: string[];
 }
 
-function minOf(a: number | null, b: number | undefined): number | null {
-  if (b === undefined) return a;
-  return a === null ? b : Math.min(a, b);
+/** A parsed Policy document's spec as the api's `PolicySpec` (the same fields). */
+export function policySpecOf(p: Policy): PolicySpec {
+  return p.spec as PolicySpec;
 }
 
-function intersect(a: string[] | null, b: readonly string[] | undefined): string[] | null {
-  if (b === undefined) return a;
-  return a === null ? [...b] : a.filter((x) => b.includes(x));
+/** Projects a combined `PolicySpec` onto the fields the guardrails and effective config read. */
+export function toCombined(spec: PolicySpec): CombinedPolicy {
+  const am = spec.mergeTiers?.approveMerge;
+  const c = spec.ceilings ?? {};
+  return {
+    apps: new Map(Object.entries(spec.apps ?? {}).map(([app, gate]) => [app, gate.triggers ?? null])),
+    areas: (spec.areas ?? []).map((a) => ({ apps: a.apps ?? null, paths: [...a.paths], maxTier: a.maxTier ?? null })),
+    approveMerge: am ? { maxLines: am.maxLines ?? null, require: am.require ?? [] } : null,
+    ceilings: {
+      maxTurns: c.maxTurns ?? null,
+      timeoutMinutes: c.timeoutMinutes ?? null,
+      maxOpenPRs: c.maxOpenPRs ?? null,
+      maxBudgetUsd: c.maxBudgetUsd ?? null,
+      models: c.models ?? null,
+    },
+    deny: spec.dataBoundaries?.deny ?? [],
+  };
 }
 
-function union(a: readonly string[], b: readonly string[] | undefined): string[] {
-  return b === undefined ? [...a] : [...a, ...b.filter((x) => !a.includes(x))];
+/** The listed local policies combined by the table (no built-in default, no pack policy). */
+export function combineLocalSpecs(policies: readonly PolicySpec[]): PolicySpec {
+  return policies.reduce<PolicySpec>((acc, p) => meet(acc, p, 'table'), {});
 }
 
 export function combinePolicies(policies: readonly Policy[]): CombinedPolicy {
-  const out: CombinedPolicy = {
-    apps: new Map(),
-    areas: [],
-    approveMerge: null,
-    ceilings: { maxTurns: null, timeoutMinutes: null, maxOpenPRs: null, maxBudgetUsd: null, models: null },
-    deny: [],
-  };
-  for (const { spec } of policies) {
-    for (const [app, gate] of Object.entries(spec.apps ?? {})) {
-      const prev = out.apps.get(app) ?? null;
-      out.apps.set(app, intersect(prev, gate.triggers));
-    }
-    for (const area of spec.areas ?? []) {
-      out.areas.push({
-        apps: area.apps ? [...area.apps] : null,
-        paths: [...area.paths],
-        maxTier: area.maxTier ?? null,
-      });
-    }
-    const am = spec.mergeTiers?.approveMerge;
-    if (am) {
-      out.approveMerge = {
-        maxLines: minOf(out.approveMerge?.maxLines ?? null, am.maxLines),
-        require: union(out.approveMerge?.require ?? [], am.require),
-      };
-    }
-    const c = spec.ceilings ?? {};
-    out.ceilings = {
-      maxTurns: minOf(out.ceilings.maxTurns, c.maxTurns),
-      timeoutMinutes: minOf(out.ceilings.timeoutMinutes, c.timeoutMinutes),
-      maxOpenPRs: minOf(out.ceilings.maxOpenPRs, c.maxOpenPRs),
-      maxBudgetUsd: minOf(out.ceilings.maxBudgetUsd, c.maxBudgetUsd),
-      models: intersect(out.ceilings.models, c.models),
-    };
-    out.deny = union(out.deny, spec.dataBoundaries?.deny);
-  }
-  return out;
+  return toCombined(combineLocalSpecs(policies.map(policySpecOf)));
 }

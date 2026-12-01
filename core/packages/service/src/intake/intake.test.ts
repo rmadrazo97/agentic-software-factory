@@ -461,12 +461,16 @@ describe.skipIf(!hasDatabase)('intake: accept (invariant 13, decision 24)', () =
     expect((await refusal(w.http.call('accept', acceptInput(key, v2), caller()))).code).toBe('conflict');
   });
 
-  // V3-0 (wave A): v0.3 makes spec and program acceptable (plan-v0.3 §5 `ACCEPTABLE_ROUTES`).
-  // V3-9 replaces this with the v0.3 accept tests (the spec step comes first: V3-10).
-  it('v0.3: a spec-route brief passes the route check', async () => {
-    const { key, brief } = await drafted(w, { ...BRIEF, route: 'spec' });
-    const out = await w.http.call('accept', acceptInput(key, brief), caller());
-    expect(out.state).toBe('queued');
+  // v0.3 §3.1, §3.2: Spec and Program briefs are accepted like any other (the run's step sequence
+  // is V3-10's); the further v0.3 accept cases are in `full-line.test.ts`.
+  it('v0.3: Spec and Program briefs are accepted and queue a run', async () => {
+    for (const route of ['spec', 'program'] as const) {
+      const { key, item, brief } = await drafted(w, { ...BRIEF, route });
+      const out = await w.http.call('accept', acceptInput(key, brief), caller());
+      expect(out.state).toBe('queued');
+      expect((await w.db.store.getRun(out.runId))?.briefId).toBe(brief.id);
+      expect((await w.db.store.getWorkItem(item.id))?.state).toBe('queued');
+    }
   });
 
   it('an expired draft cannot be accepted', async () => {

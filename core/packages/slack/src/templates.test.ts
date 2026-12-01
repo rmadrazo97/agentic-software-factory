@@ -1,12 +1,13 @@
 // Template snapshots: each post holds only the allowed fields (key, state, step kind, reason code,
 // tier, counts, elapsed time, the capped title, links). Every other string the API returns is
 // set to a SECRET marker and must not appear.
-import type { NeedsYouRow, RunLogEntryWire } from '@asf/api';
+import type { ConfigView, NeedsYouRow, RunLogEntryWire } from '@asf/api';
 import { describe, expect, it } from 'vitest';
 import * as t from './templates.js';
 import {
   briefRow,
   briefView,
+  configView,
   factoryStatus,
   itemStatus,
   needsYou,
@@ -188,6 +189,104 @@ describe('template snapshots', () => {
         prUrl: PR_URL,
       }),
     ).toBe(`ASF-1 → failed · run failed · reason checks · tier full-review · <${PR_URL}|PR #12>`);
+  });
+});
+
+describe('v0.3 templates (plan-v0.3 §3.7, §3.8)', () => {
+  const CONTROL = { number: 3, url: 'https://github.com/owner/control/pull/3' };
+
+  it('question rows: key, count, expiry and commands; never question text', () => {
+    const row = (count: number): NeedsYouRow => ({
+      kind: 'question',
+      id: `question:${RUN_ID}:${count}`,
+      key: 'ASF-9',
+      app: 'my-app',
+      runId: RUN_ID,
+      count,
+      expiresAt: '2026-12-14T10:00:00.000Z',
+    });
+    expect(t.needsYouRow(row(1))).toBe(
+      'ASF-9 1 question parked · expires 2026-12-14 · read them on the CLI: `factory status ASF-9` · answer here: `answer ASF-9 1 "<text>"`',
+    );
+    expect(t.needsYouRow(row(2))).toBe(
+      'ASF-9 2 questions parked · expires 2026-12-14 · read them on the CLI: `factory status ASF-9` · answer here: `answer ASF-9 1 "<text>" 2 --recommended`',
+    );
+  });
+
+  it('run rows link the onboarding control pull request', () => {
+    expect(t.needsYouRow(runPrRow({ controlPr: CONTROL }))).toContain(
+      `<${PR_URL}|PR #12> · <https://github.com/owner/control/pull/3|control PR #3>`,
+    );
+    expect(t.rowAdded(runPrRow({ controlPr: CONTROL }))).toContain('control PR #3');
+  });
+
+  it('item status: parent, restarts, control PR and parked questions as a count', () => {
+    const s = t.itemStatus({
+      ...secretItem,
+      item: { ...secretItem.item, parentKey: 'ASF-2' },
+      run: {
+        ...(secretItem.run as NonNullable<typeof secretItem.run>),
+        state: 'waiting',
+        waitKind: 'answer',
+        attempts: 1,
+        controlPr: CONTROL,
+        questions: [{ n: 1, text: 'SECRET question', recommended: 'SECRET recommended' }],
+      },
+    });
+    expect(s.split('\n').slice(1, 4)).toEqual([
+      'state running · route brief · from ASF-2',
+      'run waiting (answer) · elapsed 2m05s · 1 fix step · restarted 1 of 3 · <https://github.com/owner/control/pull/3|control PR #3>',
+      '1 question parked · read them on the CLI: `factory status ASF-4` · answer here: `answer ASF-4 1 "<text>"`',
+    ]);
+    expect(s).not.toContain('SECRET');
+  });
+
+  it('the hand-over is the MCP tool’s fields: masked, capped title, counts, the command', () => {
+    const h = t.handOverOf(
+      briefRow({ key: 'ASF-5', route: 'program', title: `T ${'x'.repeat(78)}`, questionCount: 2 }),
+    );
+    expect(h).toMatchObject({
+      key: 'ASF-5',
+      route: 'program',
+      criteria: 2,
+      questions: 2,
+      command: 'factory accept ASF-5',
+    });
+    expect([...(h?.title ?? '')].length).toBeLessThanOrEqual(80);
+    expect(t.handOverOf(briefRow({ title: 'Leak xoxb-123456789-abcdefgh' }))?.title).toBe('Leak [slack-token]');
+    expect(t.handOver(h as NonNullable<typeof h>)).toMatch(
+      /^ASF-5 brief · “T x+” · route program · 2 acceptance criteria · 2 questions\nRead the whole brief and accept it on the CLI: `factory accept ASF-5`$/,
+    );
+  });
+
+  it('config: applied version, pack, apps with triggers; problems as a count; no kit text', () => {
+    const c = {
+      ...configView(['my-app', 'shop']),
+      lastFailedCommit: 'd'.repeat(40),
+      problems: [
+        { file: 'SECRET.yaml', line: 1, rule: 'r', layer: 'schema', message: 'SECRET message', fix: 'SECRET fix' },
+      ],
+      pack: {
+        ref: 'https://github.com/asf-packs/core@v1.0.0',
+        commit: 'e'.repeat(40),
+        contentHash: `sha256:${'f'.repeat(64)}`,
+      },
+    } as ConfigView;
+    c.apps[1] = { ...(c.apps[1] as ConfigView['apps'][number]), triggers: ['request', 'session'] };
+    const s = t.config(c);
+    expect(s).toBe(
+      [
+        'Config owner/my-app · applied aaaaaaaaaaaa · last failed dddddddddddd (1 problem)',
+        'running · daily runs 10',
+        'Pack https://github.com/asf-packs/core@v1.0.0 · eeeeeeeeeeee',
+        'Apps (2):',
+        '• <https://github.com/owner/my-app|my-app>',
+        '• <https://github.com/owner/shop|shop> · triggers request, session',
+        'Details on the CLI: `factory config`',
+      ].join('\n'),
+    );
+    expect(s).not.toContain('SECRET');
+    expect(t.config({ ...configView(), pack: null })).toContain('no valid lock applied');
   });
 });
 

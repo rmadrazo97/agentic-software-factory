@@ -1,9 +1,18 @@
 // The `factory` command line (plan §1, §10). A thin client of the loopback API plus four local
 // commands. `main` never throws and never prints a stack: it returns an exit code.
-import { ApiError, NO_ACCEPTED_BRIEF_RULE, SESSION_HEAD_REFUSAL_RULES, ShaSchema, WorkItemKeySchema } from '@asf/api';
+import {
+  ApiError,
+  AppNameSchema,
+  NO_ACCEPTED_BRIEF_RULE,
+  SESSION_HEAD_REFUSAL_RULES,
+  ShaSchema,
+  type V03ActionErrorRule,
+  WorkItemKeySchema,
+} from '@asf/api';
 import { Command, CommanderError, InvalidArgumentError } from 'commander';
 import { ZodError } from 'zod';
 import { acceptCommand, requestCommand } from './commands/accept.js';
+import { answerCommand, RECOMMENDED_FLAG } from './commands/answer.js';
 import {
   configCommand,
   killCommand,
@@ -12,6 +21,8 @@ import {
   resumeCommand,
   retryCommand,
 } from './commands/control.js';
+import { installCommand } from './commands/install.js';
+import { briefCommand, onboardCommand } from './commands/items.js';
 import { logoutCommand, startCommand, upCommand } from './commands/local.js';
 import { statusCommand } from './commands/status.js';
 import { validateCommand } from './commands/validate.js';
@@ -32,6 +43,11 @@ function parseCommit(v: string): string {
   return sha;
 }
 
+function parseAppName(v: string): string {
+  if (!AppNameSchema.safeParse(v).success) throw new InvalidArgumentError('letters, digits, ".", "_" or "-"');
+  return v;
+}
+
 function parseMinutes(v: string): number {
   const n = Number(v);
   if (!Number.isInteger(n) || n < 1 || n > 24 * 60) throw new InvalidArgumentError('whole minutes, 1 to 1440');
@@ -43,6 +59,15 @@ const API_FAILURE: ReadonlySet<string> = new Set(['unauthorized', 'unavailable',
 const SESSION_HEAD_FIX =
   'merge that part of your session pull request yourself (or drop it from the branch), then repeat';
 
+/** What to do next after a v0.3 action refusal (`V03_ACTION_ERRORS`). */
+const V03_HINTS: Readonly<Record<V03ActionErrorRule, string>> = {
+  'not-waiting': 'the run is not waiting for answers: factory status <key>',
+  'answers-incomplete': 'answer every open question at once (factory answer <key> shows them)',
+  'not-requester': 'only the person who requested the item can answer its questions',
+  'repo-not-installed': 'install the factory App on that repo (it must be yours), then repeat',
+  'app-exists': 'that app name is taken: pick another --name',
+};
+
 /** What to do next after a v0.2 refusal rule (§3.5); the service's message says what was found. */
 const REFUSAL_HINTS: Readonly<Record<string, string>> = {
   [SESSION_HEAD_REFUSAL_RULES['forbidden-path']]: `the session diff touches a guardrail path: ${SESSION_HEAD_FIX}`,
@@ -50,6 +75,7 @@ const REFUSAL_HINTS: Readonly<Record<string, string>> = {
   [SESSION_HEAD_REFUSAL_RULES.unreadable]:
     'your session pull request could not be read; nothing was started: try again',
   [NO_ACCEPTED_BRIEF_RULE]: 'this item has no accepted brief and earlier run to hand over: request it again',
+  ...V03_HINTS,
 };
 
 function report(deps: CliDeps, e: unknown, url: string | null): ExitCode {
@@ -122,6 +148,36 @@ export function buildProgram(deps: CliDeps, setResult: (code: ExitCode) => void)
     .action(run(async (key: string) => acceptCommand(deps, (await api()).client, key)));
 
   program
+    .command('answer')
+    .description(
+      `Answer every parked question of a Spec or Program run at once (${RECOMMENDED_FLAG} takes the recommended answer); with no answers, show the questions and ask`,
+    )
+    .usage(`<key> [<n> "<text>" | <n> ${RECOMMENDED_FLAG}]...`)
+    .argument('<key>', 'the item key', parseKey)
+    .argument('[answers...]', `pairs: a question number, then its text or ${RECOMMENDED_FLAG}`)
+    // `--recommended` is a value inside the pairs, not an option of the command.
+    .allowUnknownOption()
+    .action(
+      run(async (key: string, answers: string[]) => answerCommand(deps, (await api()).client, key, answers ?? [])),
+    );
+
+  program
+    .command('onboard')
+    .description('Propose onboarding another repo of yours as an app: an estimate to read and accept')
+    .argument('<repo>', 'https://github.com/<owner>/<name>')
+    .requiredOption('--name <app>', 'the new app’s name', parseAppName)
+    .action(
+      run(async (repo: string, o: { name: string }) => onboardCommand(deps, (await api()).client, repo, o)),
+    );
+
+  program
+    .command('brief')
+    .description('Print an item’s accepted brief')
+    .argument('<key>', 'the item key', parseKey)
+    .option('--json', 'print the answer as JSON')
+    .action(run(async (key: string, o: { json?: boolean }) => briefCommand(deps, (await api()).client, key, o)));
+
+  program
     .command('status')
     .description('Factory health and open items, or one item: state, step, elapsed time, events')
     .argument('[key]', 'the item key', parseKey)
@@ -181,6 +237,16 @@ export function buildProgram(deps: CliDeps, setResult: (code: ExitCode) => void)
     .description('Validate .factory/ (or a pack) with the service’s own code (exit 0 valid, 1 refused)')
     .argument('[path]', 'a repo root holding .factory/, the .factory folder, or a pack folder', '.')
     .action(run(async (path: string) => validateCommand(deps, path)));
+
+  program
+    .command('install')
+    .description(
+      'Check .factory/factory.lock against factory.yaml and the fetched pack (--frozen), or rewrite it for a pull request (--update); local, with your own git',
+    )
+    .argument('[path]', 'a repo root holding .factory/, or the .factory folder', '.')
+    .option('--frozen', 'fail on a missing, stale or tampered lock; write nothing')
+    .option('--update', 'fetch packs.core at its ref and rewrite the lock')
+    .action(run(async (path: string, o: { frozen?: boolean; update?: boolean }) => installCommand(deps, path, o)));
 
   program
     .command('start')

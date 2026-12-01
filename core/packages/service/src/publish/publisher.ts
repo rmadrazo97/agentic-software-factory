@@ -2,7 +2,21 @@
 // the step's worktree. The service, never the sandbox, builds the commit, pushes and opens the
 // pull request through the forge seam. Writes `head_sha`, `pr_number`, the step's `commit_sha`
 // and the `publish.*` log rows itself; run and item state moves stay with the caller (WP-12).
-import { type BriefBody, isFactoryBranch, type Mask, type PublishCheck, type Repo, type StoreQueries } from '@asf/api';
+// v0.3: a `spec` or `onboard` step publishes only inside its write scope (`scope.ts`); an
+// `onboard` run publishes to the repo its item names; a republish after a crash pushes and opens
+// nothing twice (the push carries the expected head; the pull request is found by its branch).
+import {
+  type BriefBody,
+  type EffectiveConfig,
+  isFactoryBranch,
+  type Mask,
+  type PublishCheck,
+  type Repo,
+  type Run,
+  type StoreQueries,
+  sameRepo,
+  type WorkItem,
+} from '@asf/api';
 import { type Forge, ForgeError } from '@asf/seams';
 import type { AppliedConfig, PublishExtras, Publisher, PublishResult, ServiceLogger } from '../context.js';
 import { checkoutTar } from './checkout.js';
@@ -10,12 +24,13 @@ import { exportTree } from './export.js';
 import { BlobReader, commitExists, commitTree, createScratch } from './git-objects.js';
 import { commitMessage, prBody, prTitle } from './message.js';
 import { classifyParent } from './parent.js';
+import { writeScopeFor } from './scope.js';
 import { DEFAULT_TAR_LIMITS, readWorktreeTar, type TarLimits } from './tar-reader.js';
 
 /** The store calls the publisher makes (a narrow view of `Store`, so tests can stub it). */
 export type PublisherStore = Pick<
   StoreQueries,
-  'getRun' | 'getWorkItem' | 'getBrief' | 'getStep' | 'updateRun' | 'setStepCommit' | 'appendLog'
+  'getRun' | 'getWorkItem' | 'getBrief' | 'getStep' | 'updateRun' | 'setStepCommit' | 'appendLog' | 'getText'
 >;
 
 export interface PublisherDeps {
@@ -56,6 +71,28 @@ export type { PublishExtras };
 export type FactoryPublisher = Publisher;
 
 const MAX_REPORTED_PATHS = 50;
+
+/**
+ * The repo a run publishes to. An `onboard` run's app is not listed yet (§3.4): its repo is the
+ * one its item was created for (the item's request text, `createOnboardItem`), and if the app is
+ * listed meanwhile it must be that same repo. Anything unreadable fails closed (`unknown-app`).
+ */
+async function repoOf(
+  store: PublisherStore,
+  config: EffectiveConfig,
+  run: Run,
+  item: WorkItem,
+): Promise<Repo> {
+  const listed = config.apps[run.app]?.repo ?? null;
+  if (item.route !== 'onboard') {
+    if (!listed) throw new PublishError('unknown-app');
+    return listed;
+  }
+  const url = item.requestTextId === null ? null : await store.getText(item.requestTextId);
+  const repo = url === null ? null : repoOfOnboardUrl(url.trim());
+  if (!repo || (listed && !sameRepo(listed, repo))) throw new PublishError('unknown-app');
+  return repo;
+}
 const DENY_MEMORY = 64;
 
 export function createPublisher(deps: PublisherDeps): FactoryPublisher {
@@ -94,6 +131,40 @@ export function createPublisher(deps: PublisherDeps): FactoryPublisher {
     if (now?.state !== 'running' || signal?.aborted) throw new PublishError('run-ended', pushed);
   }
 
+  /**
+   * Opens or updates the run's one pull request for a pushed `commit`. `openOrUpdatePR` finds
+   * the open pull request by its branch, so a republish updates it and never opens a second.
+   */
+  async function openPr(
+    ids: { runId: string; stepId: string; workItemId: string },
+    workItemId: string,
+    repo: Repo,
+    i: { branch: string; title: string; body: string; commit: string },
+    changedPaths: string[],
+    signal: AbortSignal | undefined,
+  ): Promise<PublishResult> {
+    await stillRunning(ids.runId, i.commit, signal);
+    let prNumber: number;
+    try {
+      prNumber = (await deps.forge.openOrUpdatePR(repo, { branch: i.branch, title: i.title, body: i.body })).number;
+    } catch (err) {
+      if (err instanceof ForgeError) throw new PublishError('forge-unavailable', i.commit);
+      throw err;
+    }
+    await deps.store.updateRun(ids.runId, { prNumber });
+    await deps.store.appendLog({
+      event: 'publish.done',
+      data: { commit: i.commit, changedPaths: changedPaths.length, prNumber },
+      workItemId,
+      runId: ids.runId,
+      stepId: ids.stepId,
+      decision: 'ok',
+      reason: null,
+      actor: 'service',
+    });
+    return { kind: 'published', commit: i.commit, changedPaths, prNumber, branch: i.branch };
+  }
+
   return {
     async checkout(i) {
       if (i.overlayProtected && i.overlayProtected.length > 0) {
@@ -120,10 +191,8 @@ export function createPublisher(deps: PublisherDeps): FactoryPublisher {
       if (!item) throw new PublishError('unknown-run');
       const config = deps.factory.current();
       if (!config) throw new PublishError('no-config');
-      const app = config.apps[run.app];
-      if (!app) throw new PublishError('unknown-app');
+      const repo = await repoOf(deps.store, config, run, item);
       if (!isFactoryBranch(run.branch)) throw new PublishError('bad-branch');
-      const repo = app.repo;
       const ids = { runId, stepId, workItemId: run.workItemId };
       const parentCommit = run.headSha ?? run.appCommit;
       const deny = [...new Set([...config.policy.deny, ...(denyUsed.get(denyKey(repo, parentCommit)) ?? [])])];
@@ -138,14 +207,35 @@ export function createPublisher(deps: PublisherDeps): FactoryPublisher {
       try {
         if (!(await commitExists(scratch.gitDir, parentCommit))) throw new PublishError('parent-missing');
         const parent = await classifyParent(scratch.gitDir, parentCommit, deny, reader);
-        const exp = await exportTree({ scratch, reader, parentCommit, parent, entries: tar.entries, deny });
+        const scope = writeScopeFor(step.kind, item.key, item.route);
+        const exp = await exportTree({ scratch, reader, parentCommit, parent, entries: tar.entries, deny, scope });
         if (!exp.ok) return refuse(ids, exp.check, exp.paths);
+        const brief: BriefBody | null = (await deps.store.getBrief(run.briefId))?.body ?? null;
+        const pr = (commit: string, changed: number) => ({
+          branch: run.branch,
+          title: prTitle({ key: item.key, title: brief?.title ?? null, mask: deps.mask }),
+          body: prBody({
+            key: item.key,
+            runId,
+            kind: step.kind,
+            brief,
+            report: extras.report ?? null,
+            changed,
+            mask: deps.mask,
+          }),
+          commit,
+        });
         if (exp.changes.length === 0) {
+          // A crash (or a forge failure) after the push and before the pull request leaves a
+          // pushed head with no pull request: a redone step that adds nothing opens it now,
+          // pushing nothing, so the pushed work is not lost (§3.3).
+          if (run.headSha !== null && run.prNumber === null) {
+            return openPr(ids, run.workItemId, repo, pr(run.headSha, 0), [], extras.signal);
+          }
           deps.log?.info('publish.unchanged', { runId, stepId });
           return { kind: 'unchanged' };
         }
 
-        const brief: BriefBody | null = (await deps.store.getBrief(run.briefId))?.body ?? null;
         const changed = exp.changedPaths.length;
         const message = commitMessage({
           key: item.key,
@@ -170,40 +260,7 @@ export function createPublisher(deps: PublisherDeps): FactoryPublisher {
         }
         await deps.store.updateRun(runId, { headSha: commit });
         await deps.store.setStepCommit(stepId, commit);
-
-        let prNumber: number;
-        await stillRunning(runId, commit, extras.signal);
-        try {
-          const pr = await deps.forge.openOrUpdatePR(repo, {
-            branch: run.branch,
-            title: prTitle({ key: item.key, title: brief?.title ?? null, mask: deps.mask }),
-            body: prBody({
-              key: item.key,
-              runId,
-              kind: step.kind,
-              brief,
-              report: extras.report ?? null,
-              changed,
-              mask: deps.mask,
-            }),
-          });
-          prNumber = pr.number;
-        } catch (err) {
-          if (err instanceof ForgeError) throw new PublishError('forge-unavailable', commit);
-          throw err;
-        }
-        await deps.store.updateRun(runId, { prNumber });
-        await deps.store.appendLog({
-          event: 'publish.done',
-          data: { commit, changedPaths: changed, prNumber },
-          workItemId: run.workItemId,
-          runId,
-          stepId,
-          decision: 'ok',
-          reason: null,
-          actor: 'service',
-        });
-        return { kind: 'published', commit, changedPaths: exp.changedPaths, prNumber, branch: run.branch };
+        return await openPr(ids, run.workItemId, repo, pr(commit, changed), exp.changedPaths, extras.signal);
       } finally {
         reader.close();
         await scratch.cleanup();

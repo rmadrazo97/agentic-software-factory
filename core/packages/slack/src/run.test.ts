@@ -149,11 +149,14 @@ describe('scenario (o) and (r) against the stub: request, brief hand-over, state
     expect(handOver.join('\n')).toContain('`factory accept ASF-1`');
     expect(handOver.join('\n')).toContain('2 acceptance criteria');
 
-    // `accept` typed in Slack does nothing (q).
+    // `accept` typed in Slack does nothing (q): it calls no action at all and answers with the
+    // hand-over built from the brief row the notifier last read (plan-v0.3 §3.8).
+    const before = stub.calls.length;
     await slack.deliver(ownerMessage('accept ASF-1'));
-    expect(stub.callsOf('request')).toHaveLength(1);
-    expect(stub.calls.some((c) => (c.name as string) === 'accept')).toBe(false);
-    slack.take();
+    expect(stub.calls.length).toBe(before);
+    expect(slack.take()).toEqual([
+      'Slack cannot accept a brief.\nASF-1 brief · “Add a --json flag” · route direct · 2 acceptance criteria · 0 questions\nRead the whole brief and accept it on the CLI: `factory accept ASF-1`',
+    ]);
 
     // Accepted on the CLI; the run goes on to review and merge.
     rows = [];

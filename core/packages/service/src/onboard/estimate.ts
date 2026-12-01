@@ -1,0 +1,82 @@
+// The onboarding estimate (plan-v0.3 §3.4 step 1; onboarding §1 "It first prints an estimate and
+// waits"): file and commit counts from the service's own mirror of the new repo, and a brief built
+// from a fixed template. Nothing in it is model or repo text: the repo and app names are validated
+// by the action's schema, the counts are numbers, the limits come from the applied config.
+import {
+  type BriefBody,
+  BriefBodySchema,
+  type EffectiveConfig,
+  maskLine,
+  type Repo,
+  STEP_LIMITS,
+  STEP_WRITE_SCOPE,
+} from '@asf/api';
+import { git } from '@asf/seams';
+
+export interface RepoCounts {
+  /** The default branch head the counts were taken at. */
+  head: string;
+  files: number;
+  commits: number;
+}
+
+/**
+ * Counts with plumbing only (no checkout, hooks off: `@asf/seams` `git`): `ls-tree -r` entries at
+ * `head` and `rev-list --count head`. Throws when the mirror cannot be read; the caller refuses.
+ */
+export async function countRepo(gitDir: string, head: string): Promise<RepoCounts> {
+  const tree = await git(['ls-tree', '-r', '-z', '--name-only', head], { gitDir });
+  const files = tree.stdout.split('\0').filter((p) => p.length > 0).length;
+  const commits = Number.parseInt((await git(['rev-list', '--count', head], { gitDir })).stdout.trim(), 10);
+  if (!Number.isSafeInteger(commits) || commits < 1) throw new Error('commit count unreadable');
+  return { head, files, commits };
+}
+
+/** The Runner's limits an onboarding step runs under: the runner's, capped by the Policy ceilings. */
+export function onboardLimits(config: EffectiveConfig): { maxTurns: number; timeoutMinutes: number } {
+  return {
+    maxTurns: Math.min(config.runner.maxTurns, config.policy.ceilings.maxTurns),
+    timeoutMinutes: Math.min(config.runner.timeoutMinutes, config.policy.ceilings.timeoutMinutes),
+  };
+}
+
+/** The canonical URL the item stores as its request text (`OnboardRepoUrlSchema` form). */
+export function canonicalRepoUrl(repo: Repo): string {
+  return `https://github.com/${repo.owner}/${repo.name}`;
+}
+
+/**
+ * The fixed-template estimate (route `onboard`). Every string is service text around validated
+ * names and numbers; `maskLine` still runs over the names so the brief obeys the one mask.
+ */
+export function onboardBrief(i: {
+  app: string;
+  repo: Repo;
+  counts: RepoCounts;
+  limits: { maxTurns: number; timeoutMinutes: number };
+}): BriefBody {
+  const url = maskLine(canonicalRepoUrl(i.repo), 200);
+  const app = maskLine(i.app, 64);
+  const scope = STEP_WRITE_SCOPE.onboard.join(', ');
+  const body: BriefBody = {
+    route: 'onboard',
+    title: maskLine(`Onboard ${i.repo.owner}/${i.repo.name} as app ${i.app}`, STEP_LIMITS.title),
+    intent: [
+      `Onboard ${url} as app ${app}.`,
+      `Estimate: ${i.counts.files} files and ${i.counts.commits} commits at ${i.counts.head.slice(0, 12)}.`,
+      `One onboard step runs in a checkout of the repo, within the Runner's limits: at most ${i.limits.maxTurns} turns and ${i.limits.timeoutMinutes} minutes.`,
+      'It detects the stack, builds and tests as found (tests three times), scans the tree for secrets and proposes level 1 or 2.',
+      `The agent may write only ${scope} (at most ${STEP_LIMITS.agentsMdLinesMax} lines in all).`,
+      'The service then opens two pull requests, the control repo first. It merges neither.',
+    ].join(' '),
+    acceptance: [
+      `The control-repo pull request adds only apps.${app}, Policy.apps.${app}.triggers and the onboarding report`,
+      `The app pull request changes only AGENTS.md files, at most ${STEP_LIMITS.agentsMdLinesMax} lines in all`,
+      'The proposed triggers do not exceed the level: level 1 none, level 2 request',
+      'A secret finding opens no pull request',
+    ],
+    questions: [],
+  };
+  // The template is fixed; a schema failure here is a bug, never input. Fail loudly.
+  return BriefBodySchema.parse(body);
+}
