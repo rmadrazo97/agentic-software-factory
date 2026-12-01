@@ -86,7 +86,8 @@
       "id": "V7-4",
       "name": "Proxy metering",
       "wave": "B",
-      "status": "in-progress"
+      "status": "done",
+      "tests": 405
     },
     {
       "id": "V7-5",
