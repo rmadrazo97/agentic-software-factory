@@ -25,8 +25,8 @@ import {
 } from '@asf/api';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { HARNESS_DIR_FROM_CWD } from '../layout.js';
-import { PREFLIGHT_RULES } from '../rules.js';
 import { proxyEnvFor } from '../proxy-env.js';
+import { PREFLIGHT_RULES } from '../rules.js';
 import type { Harness, HarnessHost, HarnessResult, KeyRouteLaunch, LaunchInput, LaunchPlan } from '../types.js';
 
 /** Where the recorded (in v0.1: provisional) `claude` result fixtures live. */

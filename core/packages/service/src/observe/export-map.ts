@@ -234,7 +234,7 @@ export async function mapRow(row: ExportRow, ctx: MapContext): Promise<MapResult
           },
         });
       }
-      if (usage) for (const c of await ctx.stepCalls?.(stepId) ?? []) calls.push(callGeneration(c, where));
+      if (usage) for (const c of (await ctx.stepCalls?.(stepId)) ?? []) calls.push(callGeneration(c, where));
       return { calls };
     }
 

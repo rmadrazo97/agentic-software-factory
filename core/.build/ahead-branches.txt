@@ -20,3 +20,4 @@ worktree-agent-a8080f66979ecb50b  v0.6 seat-box  baf552d
 worktree-agent-ac435c445a106d729  v0.8 release  df40857
 worktree-agent-a5633eb3e658213ca  v1.x ask  b2fdeba
 worktree-agent-a9d2f31a80eb23e25  v1.x multi-app  e0e33c3  (merge: add root tsconfig reference)
+worktree-agent-a8e0aa8bb12c144cf  v1.x chat-team  fba76c5

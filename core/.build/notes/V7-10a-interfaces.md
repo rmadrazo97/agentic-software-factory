@@ -37,9 +37,23 @@
   and `route-not-wired` (the selected route missing from `ctx.routes`). **Wiring must put the key route in
   `ServiceAdapters.routes`** or accept refuses.
 
-## Planned (not landed yet)
-- `Proxy.renew?(h, secrets)` (lease renewal reaches the proxy).
-- proxy `NodeProxyOptions.mcpUpstream?: { address: string; port: number }`: where the MCP door rule forwards.
-  Without it a plan with `mcp` stays refused (`bad-mcp-rule`).
-- observe: per-call `generation`s from `model_calls` at the step's `step.ended` row (usage mode), harness-result
-  generation without dollars then.
+## proxy
+- landed: `NodeProxyOptions.mcpUpstream?: { address: string; port?: number }` (port defaults to the plan's
+  door port). The MCP door: the harness's MCP URL `http://127.0.0.1:<door port>/mcp` (or `localhost`), sent
+  through the sandbox listener as an absolute-form plain-HTTP request (HTTP_PROXY; `NO_PROXY` is empty). Only
+  `POST` on the exact path, no query; forwarded with `Host: 127.0.0.1:<port>`, no Origin/cookie/proxy auth,
+  nothing injected; the sandbox's `Authorization` (run token) passes. Without `mcpUpstream` a plan with `mcp`
+  is refused `bad-mcp-rule`. **Wiring: `new NodeProxy({ ..., mcpUpstream: { address: '127.0.0.1' } })`** (or
+  the MCP listener's address). EnvoyRunner/render still refuse `mcp` (key routes need T-1 there anyway).
+  `HOST_CLASSES` gains `mcp` (access log class).
+- landed: `proxyContract` env `mcp?: boolean` (MCP group, inv-69); NodeProxy runs it.
+- landed: seams `Proxy.renew?(h, secrets)`; `NodeProxy.renew` swaps the held value; `FakeProxy.renew` records
+  names (`renewals`). The executor's lease pushes each renewal (`LeaseRequest.onRenew`); a refused push ends
+  the step (`LEASE_RULES.proxyRenew = 'proxy-renew'`).
+
+## observe
+- landed: per-call `generation`s (source `proxy`, `seq`, `priced`, `costUsd`, tokens; never provider/status/
+  price_ref) are emitted at the step's `step.ended` row when the step is in usage mode (run: `runs.meter_mode`
+  via `ExportRunColumns.meterMode`; run-less: the applied map's key route + `deploy.meter.usage[provider]`).
+  The harness-result generation then has no `reportedCostUsd`. Count mode / seat: unchanged. No new cursor:
+  the run-log cursor is the durable one (calls are all stored before `step.ended`: `Meter.close` runs first).

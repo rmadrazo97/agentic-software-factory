@@ -9,8 +9,8 @@
 // the 0600 MCP config file only.
 import {
   isKeyRoute,
-  KEY_ROUTE_CREDENTIAL_ENV,
   KEY_PLACEHOLDER_RE,
+  KEY_ROUTE_CREDENTIAL_ENV,
   KEY_ROUTE_ENV_KEYS,
   MCP_PATH,
   proxyEnvFor,
@@ -24,10 +24,8 @@ export const ROUTE_ENV_RULE = 'route-env';
  * What each key route's `prepare` hands the harness, and its credential variable: one list in
  * `@asf/api` (request V7-7 §1), so `route-key`'s contract asserts the same names.
  */
-export { KEY_ROUTE_CREDENTIAL_ENV, KEY_ROUTE_ENV_KEYS };
-
 /** The form of every route's placeholder: one definition in `@asf/api`. */
-export { KEY_PLACEHOLDER_RE };
+export { KEY_PLACEHOLDER_RE, KEY_ROUTE_CREDENTIAL_ENV, KEY_ROUTE_ENV_KEYS };
 
 /** Model variables of a route: a concrete model ID or slug, never a flag. */
 const MODEL_ENV_KEYS = [

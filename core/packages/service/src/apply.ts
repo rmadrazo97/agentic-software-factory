@@ -416,7 +416,9 @@ export async function buildConfigView(ctx: ServiceContext, mcpUrl: string): Prom
  * every door can post each notice once (the day notice included). A failed notices read leaves the
  * list out (a door then falls back to the month's level); it never fails the `config` action.
  */
-async function budgetView(ctx: Pick<ServiceContext, 'budget' | 'store' | 'clock' | 'log'>): Promise<ConfigView['budget']> {
+async function budgetView(
+  ctx: Pick<ServiceContext, 'budget' | 'store' | 'clock' | 'log'>,
+): Promise<ConfigView['budget']> {
   const now = ctx.clock.now();
   let view: ConfigView['budget'];
   try {
@@ -459,7 +461,8 @@ function sandboxView(
       egress: egress as (typeof EGRESS_ORDER)[number],
     },
     // `seat`: the harness in the seat box (candidate A); a key route: inside the microVM (v0.7 3.5).
-    containment: cfg && isKeyRoute(routeOf(cfg.models.provider, cfg.models.plan) ?? 'seat') ? 'in-sandbox' : 'candidate-a',
+    containment:
+      cfg && isKeyRoute(routeOf(cfg.models.provider, cfg.models.plan) ?? 'seat') ? 'in-sandbox' : 'candidate-a',
     lane: lane ? { isolation: lane.isolation, egress: lane.egress, allowHosts: [...lane.allowHosts] } : null,
     mirrors: deploy.mirrors.map((host) => ({ host, readOnly: true })),
     injection: INJECTION_MODE,

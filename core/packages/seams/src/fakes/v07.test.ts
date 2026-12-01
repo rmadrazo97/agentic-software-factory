@@ -161,7 +161,14 @@ describe('FakeProxy (v0.7)', () => {
     const h = await proxy.start({ ...base, model: rule }, { [rule.secretRef]: goodKey }, binding);
     expect(proxy.starts.at(-1)?.model).toEqual({ route: 'anthropic-api', runId: RUN, stepId: STEP });
     expect(JSON.stringify(proxy.starts)).not.toContain(goodKey);
+    // Request V7-6 #3: a renewal names only secrets the proxy holds; names are kept, never values.
+    await proxy.renew(h, { [rule.secretRef]: `${goodKey}0` });
+    expect(proxy.renewals).toEqual([{ id: h.id, secretNames: [rule.secretRef] }]);
+    expect(await rules(proxy.renew(h, { other: 'x' }))).toEqual([EGRESS_PLAN_RULES.missingSecret]);
+    expect(await rules(proxy.renew(h, { [rule.secretRef]: 'a\nb' }))).toEqual([EGRESS_PLAN_RULES.missingSecret]);
+    expect(JSON.stringify(proxy.renewals)).not.toContain(goodKey);
     await proxy.stop(h);
+    expect(await rules(proxy.renew(h, { [rule.secretRef]: goodKey }))).toEqual([EGRESS_PLAN_RULES.missingSecret]);
   });
 });
 

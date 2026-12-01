@@ -103,7 +103,14 @@ export const MODEL_BODY_MAX = 32 * 1024 * 1024;
 const MCP_DOOR_NAMES = new Set(['127.0.0.1', 'localhost']);
 
 /** Headers never forwarded to the MCP door: nothing a browser or another credential could bring. */
-const MCP_DROPPED_HEADERS = new Set(['origin', 'cookie', 'proxy-authorization', 'referer', 'forwarded', 'x-forwarded-for']);
+const MCP_DROPPED_HEADERS = new Set([
+  'origin',
+  'cookie',
+  'proxy-authorization',
+  'referer',
+  'forwarded',
+  'x-forwarded-for',
+]);
 
 /** The port of a plain-HTTP request whose authority names none. */
 const HTTP_PORT = 80;
@@ -217,7 +224,12 @@ export class NodeProxy implements EgressProxy {
     const run = this.running.get(h.id);
     const names = Object.keys(secrets);
     const usable = (v: unknown) => typeof v === 'string' && v.length > 0 && v.length <= 4096 && !/[\r\n\0]/.test(v);
-    if (!run || run.stopped || names.length === 0 || names.some((n) => !Object.hasOwn(run.secrets, n) || !usable(secrets[n])))
+    if (
+      !run ||
+      run.stopped ||
+      names.length === 0 ||
+      names.some((n) => !Object.hasOwn(run.secrets, n) || !usable(secrets[n]))
+    )
       throw new ProxyRefused([{ rule: EGRESS_PLAN_RULES.missingSecret, message: 'renew: unknown or unusable secret' }]);
     for (const n of names) run.secrets[n] = secrets[n] as string;
   }
@@ -585,8 +597,10 @@ export class NodeProxy implements EgressProxy {
       u.password !== '' ||
       headerHost !== u.host.toLowerCase() ||
       Object.keys(req.headers).some((k) => k.includes('_'))
-    )
-      return deny();
+    ) {
+      deny();
+      return;
+    }
     const port = up.port ?? door.port;
     const headers: Record<string, string | string[]> = {};
     for (const [k, v] of Object.entries(req.headers)) {

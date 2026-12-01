@@ -5,24 +5,14 @@
   "description": ".factory/models.yaml: the deployment's model map (plan \u00a79, decision D11). Not a spec kind: no envelope. Read from the control repo's protected head; a tier's model ID is write-once (checked at apply, not here).",
   "type": "object",
   "additionalProperties": false,
-  "required": [
-    "provider",
-    "plan",
-    "tiers"
-  ],
+  "required": ["provider", "plan", "tiers"],
   "$defs": {
     "priceRow": {
       "title": "PriceRow",
       "description": "The provider's list or contract price in USD per million tokens, and maxCallUsd: the dearest single call a person expects of the model. No other key (decision 42).",
       "type": "object",
       "additionalProperties": false,
-      "required": [
-        "input",
-        "output",
-        "cacheRead",
-        "cacheWrite",
-        "maxCallUsd"
-      ],
+      "required": ["input", "output", "cacheRead", "cacheWrite", "maxCallUsd"],
       "properties": {
         "input": {
           "type": "number",

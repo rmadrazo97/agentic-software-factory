@@ -22,6 +22,9 @@ export type E2eRoute = 'seat' | 'anthropic-api' | 'openrouter';
  */
 export const E2E_ROUTE: E2eRoute = process.env.ASF_E2E_ROUTE === 'seat' ? 'seat' : 'anthropic-api';
 
+/** v0.7: route-neutral v0.6 scenarios run on the default key route and still on `seat`. */
+export const BOTH_ROUTES: readonly E2eRoute[] = E2E_ROUTE === 'seat' ? ['seat'] : [E2E_ROUTE, 'seat'];
+
 /** v0.7: one price row (USD per million tokens, and the dearest single call). */
 export interface E2ePriceRow {
   input: number;

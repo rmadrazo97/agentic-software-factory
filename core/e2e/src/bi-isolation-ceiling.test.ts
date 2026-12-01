@@ -9,12 +9,11 @@ import { join } from 'node:path';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { ensureCliBuilt, factory } from './support/cli.js';
 import { dropTemplates, hasDatabase } from './support/db.js';
-import { factoryYaml, MODELS_YAML, policyYaml } from './support/repo.js';
+import { BOTH_ROUTES, factoryYaml, modelsYaml, policyYaml } from './support/repo.js';
 import { World } from './support/world.js';
 
-const CONTAINER_RUNNER = { sandbox: { isolation: 'container' } } as const;
-
-describe.skipIf(!hasDatabase)('(bi) the isolation ceiling', () => {
+describe.skipIf(!hasDatabase).each(BOTH_ROUTES)('(bi) the isolation ceiling, route %s', (route) => {
+  const CONTAINER_RUNNER = { route, sandbox: { isolation: 'container' } } as const;
   let w: World;
   let dir: string | undefined;
   beforeAll(ensureCliBuilt, 180_000);
@@ -30,14 +29,14 @@ describe.skipIf(!hasDatabase)('(bi) the isolation ceiling', () => {
     await mkdir(join(root, '.factory', 'policies'), { recursive: true });
     await writeFile(join(root, '.factory', 'factory.yaml'), factoryYaml(CONTAINER_RUNNER));
     await writeFile(join(root, '.factory', 'policies', 'local.yaml'), policy);
-    await writeFile(join(root, '.factory', 'models.yaml'), MODELS_YAML);
+    await writeFile(join(root, '.factory', 'models.yaml'), modelsYaml(CONTAINER_RUNNER));
     return root;
   }
 
   it('(bi) a container Runner fails validate without a local ceiling; with one it runs, delivered vm', async () => {
-    w = await World.create('bi_refused', CONTAINER_RUNNER);
+    w = await World.create(`bi_refused_${route.replace('-', '_')}`, CONTAINER_RUNNER);
     // `factory validate`: the built-in ceiling is `vm`, and `container` is weaker.
-    dir = await tree(policyYaml());
+    dir = await tree(policyYaml({ route }));
     const refused = await factory(w, ['validate', dir]);
     expect(refused.code).toBe(1);
     expect(`${refused.stdout}${refused.stderr}`).toContain('ceiling-isolation');
@@ -48,14 +47,14 @@ describe.skipIf(!hasDatabase)('(bi) the isolation ceiling', () => {
     await rm(dir, { recursive: true, force: true });
 
     // A local policy may lower its own ceiling (a pack policy may not, inv-25): validate passes.
-    dir = await tree(policyYaml({ sandboxCeilings: { isolation: 'container' } }));
+    dir = await tree(policyYaml({ route, sandboxCeilings: { isolation: 'container' } }));
     const ok = await factory(w, ['validate', dir]);
     expect(`${ok.stdout}${ok.stderr}`).not.toContain('ceiling-isolation');
     expect(ok.code).toBe(0);
     await w.close();
 
     // The run: stronger is always allowed, so the container Runner gets the microVM (`vm`).
-    w = await World.create('bi_runs', { ...CONTAINER_RUNNER, sandboxCeilings: { isolation: 'container' } });
+    w = await World.create(`bi_runs_${route.replace('-', '_')}`, { ...CONTAINER_RUNNER, sandboxCeilings: { isolation: 'container' } });
     const { key, runId } = await w.accepted();
     await w.tick();
     const waiting = await w.item(key);
@@ -64,7 +63,8 @@ describe.skipIf(!hasDatabase)('(bi) the isolation ceiling', () => {
     expect((await w.client.config({})).sandbox).toEqual({
       adapter: w.sandbox.adapter,
       delivers: { isolation: 'vm', egress: 'package-mirrors' },
-      containment: 'candidate-a',
+      // v0.7 (3.5): on a key route the harness runs in the microVM; on `seat`, candidate A.
+      containment: route === 'seat' ? 'candidate-a' : 'in-sandbox',
       lane: { isolation: 'container', egress: 'package-mirrors', allowHosts: [] },
       mirrors: [{ host: 'registry.npmjs.org', readOnly: true }],
       injection: 'off',

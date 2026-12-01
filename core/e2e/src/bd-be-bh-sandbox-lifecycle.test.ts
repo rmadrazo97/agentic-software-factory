@@ -10,15 +10,17 @@ import { afterAll, afterEach, describe, expect, it } from 'vitest';
 import { crashMidBuild, doomedService, restart } from './support/crash.js';
 import { dropTemplates, hasDatabase } from './support/db.js';
 import { startSlackDoor } from './support/slack.js';
+import { BOTH_ROUTES } from './support/repo.js';
 import { World } from './support/world.js';
 
-describe.skipIf(!hasDatabase)('(bd), (be), (bh) the sandbox and its proxy', () => {
+describe.skipIf(!hasDatabase).each(BOTH_ROUTES)('(bd), (be), (bh) the sandbox and its proxy, route %s', (route) => {
+  const tag = (t: string) => `${t}_${route.replace('-', '_')}`;
   let w: World;
   afterEach(async () => w?.close(), 30_000);
   afterAll(dropTemplates);
 
   it('(bd) no usable /dev/kvm: the run fails isolation-unavailable, no harness call; Slack says so', async () => {
-    w = await World.create('bd');
+    w = await World.create(tag('bd'), { route });
     const d = await startSlackDoor(w);
     d.slack.take();
     const { key, runId } = await w.accepted();
@@ -51,7 +53,7 @@ describe.skipIf(!hasDatabase)('(bd), (be), (bh) the sandbox and its proxy', () =
   }, 120_000);
 
   it('(be) the proxy dies mid-step: sandbox destroyed, proxy.lost, requeued, merged on the next attempt', async () => {
-    w = await World.create('be');
+    w = await World.create(tag('be'), { route });
     const { key, runId } = await w.accepted();
     // While the build step is live (its agent done, its result not yet read), the run proxy dies.
     w.sandbox.duringNext('build-or-fix', async () => {
@@ -82,7 +84,7 @@ describe.skipIf(!hasDatabase)('(bd), (be), (bh) the sandbox and its proxy', () =
   }, 120_000);
 
   it('(bh) a restart reaps the orphan microVM and proxy; the run resumes on a new pair and merges', async () => {
-    w = await World.create('bh');
+    w = await World.create(tag('bh'), { route });
     w.script('hang');
     const { key, runId } = await w.accepted();
     await w.svc.stop();

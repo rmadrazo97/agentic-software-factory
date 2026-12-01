@@ -1,4 +1,4 @@
-# Factory Core PoC: runbook (v0.1 to v0.6)
+# Factory Core PoC: runbook (v0.1 to v0.7)
 
 How to set up and run the factory on your own machine (macOS or Linux), following
 [the PoC plan](../docs/poc/plan.md) §1, [the v0.2 attended plan](../docs/poc/plan-v0.2.md),
@@ -9,8 +9,9 @@ in your own sessions (takeover, hand-over, review slots), the full line of v0.3 
 questions, your own agent on the MCP door, Slack, a second repo, the pinned core pack, crash
 recovery), observation in v0.4 (traces in your Langfuse project, the weekly digest, `factory
 explain`, text that expires), the gates of v0.5 (agent requests and `close`, the code-health and
-diff-coverage jobs you install, the auto-merge report), the files setup writes, troubleshooting,
-and the checks that only you can run.
+diff-coverage jobs you install, the auto-merge report), the sandbox and egress of v0.6, the key
+route of v0.7 (the key file, prices and the month, count and usage mode, what stays owner-gated),
+the files setup writes, troubleshooting, and the checks that only you can run.
 
 The factory runs on your machine and works only on your own GitHub repositories. Every agent run
 happens inside one Lima VM. That VM holds only the `claude` login and the run folders. The
@@ -78,7 +79,7 @@ skipped, and the end of the output lists what is still to do.
 5. **MCP door sign-in** (v0.3; `--no-oauth` skips it). Your own agent signs in to the factory's
    MCP door with GitHub, through the identity App (§5.3). Setup writes `oauth` into `service.yaml`:
    the issuer `https://github.com/login/oauth`, the identity App's client ID, and `mode: direct`
-   (spike S3-2, §12). The door is only a resource server: it names GitHub in its metadata and checks
+   (spike S3-2, §13). The door is only a resource server: it names GitHub in its metadata and checks
    each bearer with `GET /user`; it issues no token and stores none. The factory App is never the
    door's client (setup refuses it): an agent holds the bearer, and that App's user token could
    approve and merge as you. An identity App made by an earlier setup has no callback URLs: setup
@@ -152,7 +153,7 @@ It must be a whole number from 0 to the policy's ceiling (`ceilings.maxOpenPRs`,
 as 3); setup asks again on any other answer. 0 means no session pull request ever gets a review
 brief. `--lane-number <n>` (or `ASF_LANE_NUMBER`) sets it without asking; without a terminal the
 default is used. Running `--init-repo` again before `asf-init` is merged keeps the number you gave
-last time. An existing `.factory/` is left as it is: change the number there by a pull request (§10).
+last time. An existing `.factory/` is left as it is: change the number there by a pull request (§11).
 
 ## 3. Every day
 
@@ -327,7 +328,7 @@ but gets no brief. The service never merges a session pull request: you merge yo
 |---|---|---|
 | `success` | `in review` | It holds a slot: a review brief follows when the head is ready |
 | `pending` | `waiting for a review slot, n ahead (lane number m)` | n pull requests come before it; nothing is reviewed until one clears |
-| `pending` | `waiting: no session lane number in .factory/factory.yaml` | The lane number is 0 or missing: nothing is reviewed (§10) |
+| `pending` | `waiting: no session lane number in .factory/factory.yaml` | The lane number is 0 or missing: nothing is reviewed (§11) |
 
 No ruleset requires `factory/review-slot`, so a pending status never blocks a merge, and the
 factory's own checks ignore it. `factory needs-you` shows the same: `waiting for a review slot (1
@@ -398,7 +399,7 @@ claude            # then /mcp → factory → Authenticate: GitHub asks you to a
 GitHub has no dynamic client registration, so the agent must sign in as the identity App: its
 client ID is in `service.yaml` (`oauth.clientId`), and `factory config` shows the issuer. How your
 `claude` takes a pre-registered client ID, and whether GitHub accepts the loopback sign-in at all,
-is spike S3-2 (§12): record the exact command that worked in `core/spikes/s3/RESULTS.md`. Until
+is spike S3-2 (§13): record the exact command that worked in `core/spikes/s3/RESULTS.md`. Until
 then sign-in may fail; it fails closed (no tool answers), and the CLI and Slack are unaffected.
 
 - The agent can call every action but accept (`request`, `retry`, `answer`, `onboard`, `kill`,
@@ -960,7 +961,157 @@ would not reap them. On the KVM host, as root, with the deployment's `service.ya
    (the login must not print), the seat box's one exit (if PoC-4 passed), and one real request
    with `/dev/kvm` hidden ending `isolation-unavailable`. Then checks 3 and 4, and V6-12.
 
-## 9. Files
+## 9. The key route (v0.7)
+
+v0.7 ([plan](../docs/poc/plan-v0.7.md)) runs every lane on a per-token API key you own, held only
+at the run's proxy. The harness moves into the microVM with built-in tools; the seat box and your
+`claude` login are no longer used by a key-route deployment. The service counts spend at the
+proxy, stops a run at its cap and the factory at its monthly cap. Route `seat` stays in the code
+until V7-11 (owner-gated, below), so ring 0 can go back.
+
+### 9.1 Which route runs
+
+The model map picks the route; the deployment decides which routes exist (the route map):
+
+| `.factory/models.yaml` | Route | Needs in `service.yaml` |
+|---|---|---|
+| `provider: anthropic`, `plan: api` | `anthropic-api` | `deploy.modelKey` (and `modelAccount`, `harness.digests`) |
+| `provider: openrouter`, `plan: api` | `openrouter` | the same, plus `deploy.openrouter` with spikes OR-1 **and** T-1 `passed` (off otherwise; usage mode only) |
+| `provider: anthropic`, `plan: seat` | `seat` (until V7-11) | v0.6's `deploy` with `seatBox`, and no `modelKey` |
+
+A deployment with `deploy.modelKey` wires the key routes and **no** seat box, seat tools or seat
+route (inv-64): `modelKey` beside `seatBox` refuses to start. A run keeps the route it started on;
+a run whose route the deployment no longer wires fails its step closed (`route-not-wired`), and one
+whose route the applied map no longer selects is cancelled `route-changed`. At start the service
+logs `startup.model_route {rule}` when the applied map selects a route this deployment does not wire.
+
+### 9.2 The key file
+
+Create the key in a Console organisation used by the factory only (a workspace-scoped key, with
+the workspace spend limit set; see 9.5). Then, on the KVM host:
+
+```bash
+umask 077
+printf '%s\n' '<paste the key>' > ~/.config/asf/model-key   # 0600, yours; one line, nothing else
+chmod 600 ~/.config/asf/model-key
+factory credential check --file ~/.config/asf/model-key      # --route openrouter for an OpenRouter key
+# credential check: pass (anthropic-api: the API-key form; ... is 0600 and yours)
+```
+
+Only the API-key form is accepted (`sk-ant-api…`, or `sk-or-v1-…` on `openrouter`): a
+subscription or OAuth token, a refresh token, an admin key or a JWT is refused as `key-form`
+(model access invariant 1), by `credential check` and again by the service before any step. The
+key is never in `service.yaml`, the environment, a log, a run log row, a span or the microVM: the
+lease writer reads the file at step start and hands it to the run's proxy only (an SDS file, ended
+at step end or after 60 minutes, renewed up to the run's timeout; `credential.issued`/`ended` rows
+name the secret and host, never the value). The harness gets the base URL and a fixed placeholder.
+
+### 9.3 `deploy` for a key route
+
+```yaml
+# ~/.config/asf/service.yaml (0600): v0.6's sandbox and proxy blocks, no seatBox, and:
+deploy:
+  modelKey:
+    file: /home/you/.config/asf/model-key    # the file of 9.2
+    secretRef: model-key                     # the SDS name the proxy reads; never the value
+  modelAccount:                              # what you read in the provider console (3.4)
+    spendLimitUsd: 300                       # the workspace spend limit
+    tierUsd: 500                             # the organisation's usage tier
+    checkedOn: 2026-12-01                    # older than 35 days: a "Needs you" line
+    dedicated: true                          # nothing else spends on this key; false starts nothing
+  harness:
+    digests: { "2.1.7": "sha256:<what template/build.sh printed>" }   # inv-66: one byte off, no step
+  meter:
+    usage: { anthropic: false }              # true only after spike T-1 passed for that provider
+```
+
+`harnessBinaryPath` names the template's pinned binary (`/opt/asf/harness/<pin>/claude`); the
+harness runs as the microVM's run user. Build the template with `packages/sandbox-e2b/template/build.sh`
+(it needs the binary and its SHA-256, and prints the `harness.digests` line).
+
+### 9.4 `.factory/models.yaml`, the run cap and the ceiling
+
+```yaml
+provider: anthropic
+plan: api
+tiers: { tier/coding-mid: claude-sonnet-5-5 }            # a concrete model ID, never an alias
+prices:                                                  # the provider's list or contract price only
+  claude-sonnet-5-5: { input: 3, output: 15, cacheRead: 0.3, cacheWrite: 3.75, maxCallUsd: 2 }
+monthlyBudgetUsd: 300                                    # summed per UTC month
+```
+
+- Prices are USD per million tokens; `maxCallUsd` is the dearest single call you expect of the
+  model (full context in, largest output out): a call that lost its count is charged at the
+  highest row's. Every tier needs a row (a tier with no row starts nothing). A model with tiered
+  list prices: write the higher tier (it over-counts, never under-counts). There is no field for a
+  fee, markup or multiplier, and none is accepted (decision 42).
+- `runners.<name>.limits.maxBudgetUsd` in `factory.yaml` (first month: `6`) is the run's dollar
+  cap, held under `ceilings.maxBudgetUsd` in your local policy (a pack can lower it, never raise
+  it). Both are required on a key route.
+- Every change to these numbers is a pull request to the control repo; there is no command to raise
+  a cap.
+
+### 9.5 Count mode and usage mode
+
+| | Count mode (default, until spike T-1) | Usage mode (`deploy.meter.usage.<provider>: true`) |
+|---|---|---|
+| The proxy reads | Nothing of the body | `usage` of every answer; the model in each request |
+| A run stops at | `2 × maxTurns` model calls | `maxBudgetUsd`, priced once per call and stored |
+| `spend_usd` | $0 (calls counted, not priced) | The sum of the proxy's priced records |
+| The month | The harness-reported dollars: evidence, "reported, not counted" | The stored dollars, triage included |
+| Provider spend limit (`modelAccount.spendLimitUsd`) | **At or below** `monthlyBudgetUsd`: it is the real stop | At or above `monthlyBudgetUsd` |
+
+A refusal at the cap ends the step from outside: before green checks the branch is pushed with
+what exists and the run fails `limit`; after green checks the pull request stays for your review.
+Overshoot is at most the four calls a run may have open. A call to another path on the model host
+(the batch path included) is refused at the proxy with no key sent. Do not start client work on
+count mode (plan §13 call 8).
+
+### 9.6 The month, notices and the budget queue
+
+| Spend this UTC month | What happens |
+|---|---|
+| A day over 10% | One notice for that day |
+| 80% | One notice. Only runs you accepted (and alerts) start; background work queues with reason `budget` |
+| 100% | No run and no step starts; running steps finish inside their own limits. The notice names `monthlyBudgetUsd in .factory/models.yaml` |
+| Back under (a merged higher number, or a new month) | Held runs resume, the ones you accepted first, by accept time; held runs are cancelled into the digest after 14 days |
+
+`factory status <key>` shows `route anthropic-api · usage mode · $1.84 of $6.00 · month $212.00 of
+$300.00` (count mode: `3 of 120 calls · reported $0.42 (evidence, not counted)`); `factory config`
+shows the month, the provider limit and tier with the date you checked them, and the price rows.
+Slack posts the 80% and 100% notices once each, and the line to change. The service sweeps the
+month every five minutes (notices, expiry, resume); a month it has not read for ten minutes refuses
+key-route starts until it has (fail closed).
+
+At start the service checks (3.4, inv-68) and logs `startup.budget_preflight {rule}` for each
+refusal; each refused rule also refuses every run start (`run.start_refused`, the run stays queued):
+`budget-over-tier` (`monthlyBudgetUsd` above `tierUsd`), `provider-limit-mismatch` (the limit on the
+wrong side of the month for the mode), a key not `dedicated`, and missing prices, month, run cap or
+`modelAccount`.
+
+### 9.7 What stays with you (owner-gated)
+
+- **Spike S7, by hand, before any real key-route run** (plan §12): ID-1 (the key filter against a
+  hostile sandbox), T-1 (usage mode), KR-1 (the real API refuses a subscription token as a key),
+  KR-2 (the pinned harness headless in the microVM through the proxy; if no, stop the rung), KR-3
+  (`--bare`), OR-1 (OpenRouter). Results in `core/spikes/s7/RESULTS.md`; until then count mode
+  stands and OpenRouter stays off.
+- **The Console organisation**, its workspace-scoped key and spend limit, reading the tier, and
+  recording them in `deploy.modelAccount` and your sheet (plan §11).
+- **The switch** (wave D): pause the factory, merge the `.factory/models.yaml` pull request to
+  `plan: api` with prices and the month, change `service.yaml` (add `modelKey`, `modelAccount`,
+  `harness`; remove `seatBox`), restart. No `seat` run crosses it.
+- **V7-11, the removal of route `seat`** (wave E, after the real key-route run): until it merges,
+  `plan: seat` still validates and scenario (bo) is skipped. Afterwards: sign out, delete the seat
+  box (the PoC VM), record decision 47 as retired.
+- `INJECTION_MODE` stays `off` (its own pull request after ID-1); `AUTO_MERGE_MODE` stays
+  `report-only`.
+
+The e2e suite runs every scenario on route `anthropic-api` on fakes (the fake API behind the
+reference proxy; no real key, no socket to a model host); `ASF_E2E_ROUTE=seat` runs it on `seat`.
+v0.6's seat-box scenarios (bc, bf, bg) run on `seat` either way.
+
+## 10. Files
 
 | Path | What | Mode |
 |---|---|---|
@@ -975,6 +1126,7 @@ would not reap them. On the KVM host, as root, with the deployment's `service.ya
 | `~/.config/asf/vm_ed25519`, `vm_known_hosts`, `ssh_config` | The service's runner login to the VM (`ssh -F ssh_config`, `vm.sshConfigPath`) | 0600 |
 | `~/.config/asf/e2b-key` | v0.6: the E2B Embed key, if Embed needs one (`deploy.sandbox.apiKeyPath`); to the control plane only | 0600 |
 | `~/.config/asf/seat_ed25519` | v0.6: the seat box's runner login (`deploy.seatBox.sshKeyPath`), never the v0.1 runner key | 0600 |
+| `~/.config/asf/model-key` | v0.7: the key route's API key (`deploy.modelKey.file`), one line; read at each step start into the run proxy's SDS file only (§9.2) | 0600 |
 | `/var/lib/asf/envoy/` | v0.6: one folder per run proxy (config, per-sandbox CA leaf, access log), owned by Envoy's user, removed with the proxy | 0711 (each run 0700) |
 | `~/.config/asf/setup/` | Setup's answers, one value per file (App ID, client IDs, key path, owner, control repo, harness version, model ID, extra-usage date; v0.3: pack URL and tag, OAuth issuer, client ID and mode overrides, the date you confirmed the callback URLs) | 0600 |
 | `~/.local/share/asf/pg/` | Postgres data and socket (`run/`) | 0700 |
@@ -995,7 +1147,7 @@ http URL for a test endpoint) and `ASF_LANGFUSE_KEY_FILE` (a file with the publi
 the secret key on line 2, for setup without a terminal). Set them when you run setup; setup records
 them.
 
-## 10. Changing things
+## 11. Changing things
 
 - **Upgrade `claude`.** Run `./scripts/poc-setup.sh --claude-version <x.y.z>`. Then change
   `runners.default.harness.version` in the control repo's `.factory/factory.yaml` and merge that
@@ -1033,7 +1185,7 @@ them.
   (raise both in one pull request if you need more). The service uses the number at the default
   branch's head, from its next tick; slots and statuses follow.
 
-## 11. Troubleshooting
+## 12. Troubleshooting
 
 | Symptom | Fix |
 |---|---|
@@ -1052,7 +1204,7 @@ them.
 | `branch asf-init exists with commits setup did not write` | Rename or delete your own `asf-init` branch, then run again |
 | Slack door does not start | `~/.local/share/asf/logs/slack.log` has a one-line reason (file mode, a token for another workspace) |
 | `cannot reach the factory service` | `factory up`; then read `service.log` |
-| `--init-repo`: `the session lane number must be a whole number from 0 to 3` | Answer with a number within the policy's ceiling, or pass `--lane-number <n>`. For more, raise `ceilings.maxOpenPRs` by a pull request after `asf-init` is merged (§10) |
+| `--init-repo`: `the session lane number must be a whole number from 0 to 3` | Answer with a number within the policy's ceiling, or pass `--lane-number <n>`. For more, raise `ceilings.maxOpenPRs` by a pull request after `asf-init` is merged (§11) |
 | `factory validate`: `guardrail.ceiling-max-open-prs` | A lane's `maxOpenPRs` is above the policy's `ceilings.maxOpenPRs`: lower the number or raise the ceiling in the same pull request |
 | `start` exits 3 and lists `path  class` lines | Takeover hits (§4.2). Read each file on GitHub at the printed commit, then `factory start <key> --agent claude --reviewed <sha>`. Nothing was created |
 | `start`: `the service published <sha>` / `but the forge now has <sha>` | Someone pushed to the run branch after the service. Read the extra commits, then use `--reviewed` with the commit you read |
@@ -1065,7 +1217,7 @@ them.
 | `retry`/`accept` refused: `session-head-unreadable` | GitHub could not be read, or `session/<key>` is at another commit than its pull request's head (a push in flight). Try again |
 | `retry` refused: `no-accepted-brief` | The item's draft was never accepted (declined or expired): request it again |
 | A handed-over run fails with `preflight` | Your session branch is behind a `.claude/**` or `.mcp.json` change on the default branch: rebase, push, `retry` |
-| `factory/review-slot` pending: `waiting: no session lane number` | The lane number is 0 or missing in `.factory/factory.yaml`: set it (§10) |
+| `factory/review-slot` pending: `waiting: no session lane number` | The lane number is 0 or missing in `.factory/factory.yaml`: set it (§11) |
 | A ready pull request shows `in review` but gets no review brief | Its checks are still running; its head is under 2 minutes old (restarting the service restarts the wait); both attempts on this head are used (push again); the daily run cap is reached (`factory status`); the factory is paused; extra usage is not confirmed or the CI credential check fails; or it is not on `session/<key>` or its item has no accepted brief |
 | Every run fails start check `lock` | No valid core pack is applied: the control repo has no `.factory/factory.lock`, or it was refused. Publish, pin and lock the pack and merge the pull request (§5.6); `factory config` shows the applied pack and `service.log` a `pack.refused` line with its check |
 | `factory install`: `install.lock-missing` / `install.lock-stale` | Run `factory install --update` in the control repo and merge the lock with the `factory.yaml` change it belongs to |
@@ -1086,7 +1238,7 @@ them.
 | Setup: `the endpoint did not answer`, saved anyway | No network, or a typo in the host. Check `factory status` after `scripts/poc.sh restart`; if the backlog grows, `--redo telemetry` |
 | `factory up`: `otlp-endpoint and otlp-headers must both be 0600 files of yours` | One file is missing, a link, or readable by others: `--redo telemetry` (or `chmod 600` both). The service does not start with a key it cannot trust |
 | `factory status`: `export: off` after the telemetry step | The service reads the files when it starts: `scripts/poc.sh restart` |
-| `factory status`: the export backlog grows | `service.log` has `export.failed` lines with the status. `401`/`403`: rotate the key (§10); network or `5xx`: wait, it retries every 15 minutes at most and the backlog drains in order. Runs are not affected |
+| `factory status`: the export backlog grows | `service.log` has `export.failed` lines with the status. `401`/`403`: rotate the key (§11); network or `5xx`: wait, it retries every 15 minutes at most and the backlog drains in order. Runs are not affected |
 | `factory brief <key>` or `retry`: `text-expired` | By design: the text is past 30 days (§6.4). `factory status <key>` still lists the events; request the change again for a new brief |
 | `factory digest`: `bad-week` | Use an ISO week such as `2026-W50`; `W53` exists only in some years |
 | `factory explain --diff`: unknown ref | `git fetch` first; the ref must name a commit in your checkout |
@@ -1103,7 +1255,7 @@ them.
 | A run failed `proxy-lost` (v0.6) | Its Envoy died on every attempt (v0.3's requeue ran out): read `service.log` and the run's events |
 | The service refuses `deploy.*` at start (v0.6) | The message names the field, never its value: fix it in `service.yaml` (§8.2) |
 
-## 12. What spikes S0, S3, S4, S5 and S6 check, and what setup assumes until then
+## 13. What spikes S0, S3, S4, S5 and S6 check, and what setup assumes until then
 
 Spike S0 (plan §5) runs by hand on your machine before the build. Until its results are in
 `spikes/s0/RESULTS.md`, setup takes the safer choice:
@@ -1164,7 +1316,7 @@ tokens are narrowed per call, but the key itself can mint a full token. Keep `re
 behind a protected `environment` with required reviewers. The CI check refuses an App holding
 Actions or Secrets, so the App cannot dispatch or re-run a workflow.
 
-## 13. Manual acceptance (only on your machine)
+## 14. Manual acceptance (only on your machine)
 
 CI runs `poc-setup.sh --no-github --no-slack` twice in a job that has no Lima, no GitHub and no
 terminal, so its telemetry step is skipped and export stays off. Only you can check the rest:
@@ -1252,7 +1404,7 @@ project (§6.1):
       reach day 31: `factory brief <key>` answers `text-expired` and `factory status <key>` still
       lists its events.
 - [ ] One `.factory/` pull request carried an `explain --diff` (§6.3).
-- [ ] Telemetry spikes 2 to 5, and the key-scope check (review m5), are recorded in `spikes/s4/RESULTS.md` (§12).
+- [ ] Telemetry spikes 2 to 5, and the key-scope check (review m5), are recorded in `spikes/s4/RESULTS.md` (§13).
 - [ ] The H5 clock's start date is written down.
 
 v0.5 (gates; [plan-v0.5](../docs/poc/plan-v0.5.md) §10), on ring 0, after §7.1:
@@ -1275,3 +1427,12 @@ v0.6 (plan-v0.6 §10, after spike S6):
 - [ ] With `/dev/kvm` hidden, one real request ends `isolation-unavailable`.
 - [ ] Three real changes merge through the microVM, each showing `vm`, its egress and `candidate-a` in `factory status`.
 - [ ] `docker compose up` on a clean host reaches a merge; `kill` leaves no microVM and no Envoy.
+
+v0.7 (plan-v0.7 §10, after spike S7; §9 of this page):
+- [ ] **A run stops at its cap**: one real run with `maxBudgetUsd: 0.5` ends `limit` with its branch pushed. In count mode the stop shown is the call cap (`maxTurns: 2`); write on the sheet that the dollar cap is not yet proven.
+- [ ] **At 80%, background work queues**: with `monthlyBudgetUsd` just above the month's spend, background work queues `budget` and a request you accept runs.
+- [ ] **A sandbox cannot exfiltrate the key**: the fixture of scenario (bm) for real, and the conformance run with the model rule on; output in `spikes/s7/`.
+- [ ] **A subscription token is rejected as a key** by the real API (KR-1), and by `factory credential check`.
+- [ ] Usage mode is on for Anthropic after T-1, or T-1's failure is recorded and count mode stands with the provider limit at the monthly cap.
+- [ ] Three real changes merged on the key route, each with route, mode and dollars in `factory status`; in usage mode the sum matches the console within 5%; in count mode the console figure is written beside the reported one.
+- [ ] After V7-11: `plan: seat` fails `validate` and the service; no `seat` run is non-terminal; the seat box is deleted and decision 47 recorded as retired.

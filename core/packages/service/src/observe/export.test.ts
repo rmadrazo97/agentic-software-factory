@@ -517,7 +517,9 @@ describe('the mapper: steps and places', () => {
     for (const run of [{ ...RUN_COLS, route: 'anthropic-api' as const, meterMode: 'count' as const }, RUN_COLS]) {
       const s = setup({ plan: 'api' });
       s.store.modelCalls = [call(1)];
-      s.store.rows = [row('step.ended', { ...end, kind: 'build', turns: 4, reportedCostUsd: 0.42 }, { run, stepId: STEP })];
+      s.store.rows = [
+        row('step.ended', { ...end, kind: 'build', turns: 4, reportedCostUsd: 0.42 }, { run, stepId: STEP }),
+      ];
       await s.exporter.tick();
       const gens = s.telemetry.calls.filter((c) => c.kind === 'generation').map((c) => c.a);
       expect(gens).toEqual([expect.objectContaining({ source: 'harness-result', reportedCostUsd: 0.42 })]);
@@ -529,7 +531,11 @@ describe('the mapper: steps and places', () => {
     const s = setup({ plan: 'api', usage: true });
     s.store.modelCalls = [call(1, { runId: null })];
     s.store.rows = [
-      row('step.ended', { ...end, kind: 'triage', turns: 2, reportedCostUsd: null }, { run: null, key: 'ASF-8', stepId: STEP }),
+      row(
+        'step.ended',
+        { ...end, kind: 'triage', turns: 2, reportedCostUsd: null },
+        { run: null, key: 'ASF-8', stepId: STEP },
+      ),
     ];
     await s.exporter.tick();
     const gens = s.telemetry.calls.filter((c) => c.kind === 'generation').map((c) => c.a);
@@ -540,7 +546,11 @@ describe('the mapper: steps and places', () => {
     const seat = setup({ usage: true });
     seat.store.modelCalls = [call(1, { runId: null })];
     seat.store.rows = [
-      row('step.ended', { ...end, kind: 'triage', turns: 2, reportedCostUsd: null }, { run: null, key: 'ASF-8', stepId: STEP }),
+      row(
+        'step.ended',
+        { ...end, kind: 'triage', turns: 2, reportedCostUsd: null },
+        { run: null, key: 'ASF-8', stepId: STEP },
+      ),
     ];
     await seat.exporter.tick();
     expect(seat.store.callsRead).toEqual([]);

@@ -178,6 +178,43 @@ describe('the lease', () => {
     await lease.end();
   });
 
+  it('request V7-6 #3: a renewal hands the re-read value to the proxy; a proxy that refuses it ends the step', async () => {
+    const store = new LeaseStore();
+    const clock = new FakeClock();
+    const rotated = ['fake', 'model', 'key', 'fedcba9876543210fedcba9876543210'].join('-');
+    let value = KEY;
+    const pushed: Record<string, string>[] = [];
+    const lost: string[] = [];
+    let refuse = false;
+    const { c, log } = ctx(store);
+    const lease = await issueLease(
+      c,
+      {
+        route,
+        rule,
+        runId: 'run-1',
+        stepId: 'step-1',
+        mayRenew: () => true,
+        onLost: (r) => lost.push(r),
+        onRenew: async (s) => {
+          if (refuse) throw new Error('refused');
+          pushed.push({ ...s });
+        },
+      },
+      { readKey: async () => value, sleep: (ms) => clock.sleep(ms) },
+    );
+    value = rotated;
+    clock.advance(CREDENTIAL_LEASE_MS);
+    await flush();
+    expect(pushed).toEqual([{ 'model-key': rotated }]);
+    refuse = true;
+    clock.advance(CREDENTIAL_LEASE_MS);
+    await flush();
+    expect(lost).toEqual([LEASE_RULES.proxyRenew]);
+    expect(JSON.stringify(log.lines)).not.toContain(rotated);
+    await lease.end();
+  });
+
   it('no record, no key: an issue that cannot be recorded refuses the lease', async () => {
     const store = new LeaseStore();
     store.failIssue = true;
