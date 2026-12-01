@@ -205,6 +205,64 @@ describe('loadPack executes nothing (plan-v0.3 §3.5)', () => {
   });
 });
 
+const implementer = (spec: Record<string, unknown>) =>
+  `---\n${stringify({ apiVersion: 'asf.dev/v1alpha1', kind: 'Agent', metadata: { name: 'implementer' }, spec: { description: 'Implements.', ...spec } })}---\nCard.\n`;
+
+describe('loadPack v0.5: the Agent tools and the raise skill (plan-v0.5 §4)', () => {
+  const load = (edit: Record<string, string | null>) => {
+    const r = loadPack({ files: files(edit), lock: LOCK });
+    if (!r.ok) throw new Error(JSON.stringify(r.problems));
+    return r.pack;
+  };
+
+  it('reads spec.tools: [raise] as PackAgent.tools', () => {
+    const pack = load({ 'agents/implementer.md': implementer({ tools: ['raise'] }) });
+    expect(pack.agents.implementer.tools).toEqual(['raise']);
+    expect(Object.isFrozen(pack.agents.implementer.tools)).toBe(true);
+  });
+
+  it('no tools (or an empty list) leaves PackAgent.tools out: none', () => {
+    expect(load({}).agents.implementer.tools).toBeUndefined();
+    expect(load({ 'agents/implementer.md': implementer({ tools: [] }) }).agents.implementer.tools).toBeUndefined();
+  });
+
+  it('refuses any other tool name, at its line', () => {
+    const r = loadPack({ files: files({ 'agents/implementer.md': implementer({ tools: ['raise', 'shell'] }) }), lock: LOCK });
+    expect(r.ok).toBe(false);
+    if (!r.ok) {
+      expect(r.problems.map((p) => [p.rule, p.file])).toEqual([['pack.agent-tools', 'agents/implementer.md']]);
+      expect(r.problems[0]?.message).toContain('tool shell');
+    }
+  });
+
+  it('reads skills/raise when shipped (optional), and keeps the kit text unchanged', () => {
+    const without = load({});
+    expect(without.skills.raise).toBeUndefined();
+    const pack = load({ 'skills/raise/SKILL.md': skill('raise') });
+    expect(pack.skills.raise).toEqual({ name: 'core:raise', body: '# raise\n\nThe raise skill body.\n' });
+    expect(pack.kitText).toEqual(without.kitText);
+  });
+
+  it.each([
+    ['a raise folder with no SKILL.md', { 'skills/raise/notes.md': 'notes\n' }, 'pack.missing-file'],
+    ['a raise skill named otherwise', { 'skills/raise/SKILL.md': skill('raised') }, 'pack.name-mismatch'],
+    ['a raise skill with hidden text', { 'skills/raise/SKILL.md': skill('raise', 'Body\u200b.\n') }, 'pack.hidden-text'],
+  ] as const)('refuses %s (never skipped)', (_name, edit, rule) => {
+    expect(rulesOf(edit as Record<string, string>)).toContain(rule);
+  });
+
+  it('a pack policy may list ceilings.tools: [raise] and lower the caps; another tool is refused', () => {
+    const policy = (ceilings: Record<string, unknown>) =>
+      stringify({ apiVersion: 'asf.dev/v1alpha1', kind: 'Policy', metadata: { name: 'strict' }, spec: { ceilings } });
+    const r = loadPack({
+      files: files({ 'policies/strict.yaml': policy({ tools: ['raise'], maxRaisedPerDay: 1, maxOpenRaised: 1 }) }),
+      lock: LOCK,
+    });
+    expect(r.ok && r.policies.get('strict')?.ceilings).toEqual({ tools: ['raise'], maxRaisedPerDay: 1, maxOpenRaised: 1 });
+    expect(rulesOf({ 'policies/strict.yaml': policy({ tools: ['github'] }) })).toEqual(['unsupported-in-v0.1']);
+  });
+});
+
 describe('loadPack refuses a malformed pack (invariant 24: invalid)', () => {
   it.each([
     ['no pack.yaml', { 'pack.yaml': null }, 'pack.missing-file'],
@@ -341,5 +399,9 @@ describe('the packs/core folder (the pack source and test fixture)', () => {
     for (const kind of STEP_KINDS) expect(r.pack.kitText[kind].length, kind).toBeGreaterThan(0);
     expect(r.pack.triageStdin('REQ').endsWith('----- REQUEST -----\nREQ')).toBe(true);
     expect(r.policies.size).toBe(0); // core ships no policy (§13 call 6)
+    // v0.5 (V5-10): when the pack ships the raise skill and tool, both load; neither is required.
+    const tools = r.pack.agents.implementer.tools ?? [];
+    expect(tools.every((t) => t === 'raise')).toBe(true);
+    if (existsSync(join(dir, 'skills', 'raise'))) expect(r.pack.skills.raise?.name).toBe('core:raise');
   });
 });

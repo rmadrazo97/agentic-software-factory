@@ -52,6 +52,8 @@ export interface EvidenceCheckOptions {
   graceMs?: number;
   /** The sandbox's step ID (default a new UUID; no `run_steps` row is made). */
   newId?: () => string;
+  /** The script's limit (default `COMMAND_CHECK_TIMEOUT_MS`, 5 minutes; tests shorten it). */
+  commandTimeoutMs?: number;
 }
 
 /** What one attempt came to: a label, or cut short (pause, kill, the reaper, a failed read). */
@@ -81,6 +83,7 @@ export class EvidenceChecker {
   private readonly pollMs: number;
   private readonly graceMs: number;
   private readonly newId: () => string;
+  private readonly commandTimeoutMs: number | null;
 
   constructor(
     private readonly deps: () => EvidenceDeps,
@@ -89,6 +92,7 @@ export class EvidenceChecker {
     this.pollMs = opts.pollMs ?? 1000;
     this.graceMs = opts.graceMs ?? 30_000;
     this.newId = opts.newId ?? randomUUID;
+    this.commandTimeoutMs = opts.commandTimeoutMs ?? null;
   }
 
   /** `Raises.checkEvidence`: at most one due check per call, one call at a time. Never throws. */
@@ -118,7 +122,8 @@ export class EvidenceChecker {
       // step holds it); it is tried again on a later tick.
       const plan = planCommandCheck(next.evidence);
       if ('result' in plan) return this.label(next, plan.result);
-      await d.store.withSandboxSlot(() => this.attempt(next, () => this.runCommand(next, plan.run, config)), {
+      const run = this.commandTimeoutMs === null ? plan.run : { ...plan.run, timeoutMs: this.commandTimeoutMs };
+      await d.store.withSandboxSlot(() => this.attempt(next, () => this.runCommand(next, run, config)), {
         wait: false,
       });
       return;
