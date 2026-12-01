@@ -430,9 +430,9 @@ export class Executor implements StepExecutor {
  */
 function checkRunlessVerify(i: RunStepRequest): void {
   if (i.kind !== 'verify') throw new Error('only triage and a session verify step run without a run');
-  if (!i.checkout || !i.checkout.overlayProtected || i.checkout.overlayProtected.length === 0)
-    throw new Error('a session verify step needs the protected overlay');
-  if (!SESSION_VERIFY_OVERLAY.every((g) => i.checkout?.overlayProtected?.includes(g)))
+  const overlay = i.checkout?.overlayProtected ?? [];
+  if (!i.checkout || overlay.length === 0) throw new Error('a session verify step needs the protected overlay');
+  if (!SESSION_VERIFY_OVERLAY.every((g) => overlay.includes(g)))
     throw new Error('a session verify step overlays every harness-config path');
   if (i.input?.kind !== 'verify' || i.input.headSha !== i.checkout.commit)
     throw new Error('a session verify step reviews the head it checks out');
