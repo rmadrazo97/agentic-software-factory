@@ -1,6 +1,14 @@
 import { describe, expect, it } from 'vitest';
 import type { Module, ModuleName, ServiceContext, ServiceLogger } from './context.js';
-import { createLoop, createObserveTimers, MODULE_ORDER, orderModules } from './loop.js';
+import {
+  createLoop,
+  createObserveTimers,
+  createRaiseTimers,
+  EVIDENCE_EVERY_MS,
+  MODULE_ORDER,
+  orderModules,
+  RAISE_SWEEP_EVERY_MS,
+} from './loop.js';
 
 const ctx = {} as ServiceContext;
 
@@ -220,5 +228,52 @@ describe('the observe timers (v0.4 3.1 step 2, invariant 32)', () => {
     release();
     await stopping;
     expect(stopped).toBe(true);
+  });
+
+  it('v0.5: the evidence check and the daily expiry run on their own timers; a throw is logged and goes on', async () => {
+    expect(EVIDENCE_EVERY_MS).toBe(30_000);
+    expect(RAISE_SWEEP_EVERY_MS).toBe(24 * 60 * 60_000);
+    const { events, errors, log } = recorder();
+    let release: () => void = () => {};
+    const hanging = new Promise<void>((r) => {
+      release = r;
+    });
+    let checks = 0;
+    let sweeps = 0;
+    const timers = createRaiseTimers(
+      {
+        async checkEvidence() {
+          checks += 1;
+          await hanging;
+        },
+        async sweep() {
+          sweeps += 1;
+          throw new TypeError('boom');
+        },
+      },
+      log,
+      { evidenceEveryMs: 1, sweepEveryMs: 5 },
+    );
+    timers.start();
+    timers.start();
+    await wait(30);
+    // A command check that takes long holds up no loop iteration, and calls never stack.
+    const loop = createLoop(ctx, [mod('review', events)], log);
+    await loop.tick();
+    expect(events).toEqual(['review:start', 'review:end']);
+    expect(checks).toBe(1);
+    expect(sweeps).toBeGreaterThan(1);
+    expect(errors).toContainEqual({ part: 'expiry', error: 'TypeError' });
+    let stopped = false;
+    const stopping = timers.stop().then(() => {
+      stopped = true;
+    });
+    await wait(5);
+    expect(stopped).toBe(false);
+    release();
+    await stopping;
+    const after = { checks, sweeps };
+    await wait(20);
+    expect({ checks, sweeps }).toEqual(after);
   });
 });

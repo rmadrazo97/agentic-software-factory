@@ -11,8 +11,11 @@ import { readStepInput } from '@asf/mcp';
 import { type ExecReq, type ExecRes, type Sandbox, type SandboxHandle, STEP_DIRS } from '@asf/seams';
 import type { FakeSandbox } from '@asf/seams/fakes';
 
-/** v0.3: `spec` and `onboard` steps (told apart by their output schema, as `fake-claude` does). */
-export type ExecKind = 'triage' | 'build-or-fix' | 'verify' | 'version' | 'spec' | 'onboard';
+/**
+ * v0.3: `spec` and `onboard` steps (told apart by their output schema, as `fake-claude` does).
+ * v0.5: `evidence`, the raise module's command check (`/bin/sh -e -s`, the script on stdin): no harness.
+ */
+export type ExecKind = 'triage' | 'build-or-fix' | 'verify' | 'version' | 'spec' | 'onboard' | 'evidence';
 
 export interface ExecRecord {
   kind: ExecKind;
@@ -37,6 +40,7 @@ export interface ExecRecord {
 
 function execKind(argv: readonly string[]): ExecKind {
   if (argv.includes('--version')) return 'version';
+  if (argv.length === 3 && argv[0] === '/bin/sh' && argv[1] === '-e' && argv[2] === '-s') return 'evidence';
   const j = argv.indexOf('--json-schema');
   if (j >= 0) {
     try {

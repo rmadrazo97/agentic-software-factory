@@ -493,13 +493,16 @@ export const RING0_HEARTBEAT: readonly HeartbeatNumber[] = [1, 2, 3, 5, 6, 8];
 /**
  * A number's fixed note (3.2, *ours* for the PoC inputs). `merged, not released`: 1 and 2 (no
  * release step); `reverts only`: 3 (no hotfix rule, §13 call 9); `harness-reported, at list price,
- * not a bill`: 6 on route `seat`; `not measured`: 8 (no code-health job).
+ * not a bill`: 6 on route `seat`; `not measured`: 8 (no code-health job). v0.5 3.4 step 5
+ * (request V5-9): `includes merges over red`: 8 counts a pull request merged while `code-health`
+ * failed (the owner's bypass) as a trip, "marked as such" (code health §4).
  */
 export const HEARTBEAT_NOTES = [
   'merged, not released',
   'reverts only',
   'harness-reported, at list price, not a bill',
   'not measured',
+  'includes merges over red',
 ] as const;
 /** Every digest's footer, rendered by each door (delivery: no self-reported time saved). */
 export const DIGEST_FOOTER = 'measured from events; not a with-and-without-AI comparison';

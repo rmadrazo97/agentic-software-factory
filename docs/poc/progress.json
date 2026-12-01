@@ -133,13 +133,14 @@
       "id": "V5-11",
       "name": "Wiring, e2e, runbook",
       "wave": "C",
-      "status": "in-progress"
+      "status": "done",
+      "tests": 62
     },
     {
       "id": "R5",
       "name": "Code review and fixes",
       "wave": "D",
-      "status": "todo"
+      "status": "in-progress"
     },
     {
       "id": "M5",

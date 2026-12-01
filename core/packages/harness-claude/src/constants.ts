@@ -11,7 +11,6 @@ import {
   CLAUDE_AUTOUPDATE_ENV,
   CLAUDE_NEVER_PERMISSION_MODES,
   CLAUDE_PERMISSION_MODE,
-  MCP_SERVER_NAME,
   S3_SETTINGS_MAY_LOAD_MID_RUN,
   STEP_TOOLS,
   type StepKind,
@@ -24,8 +23,13 @@ export {
   CLAUDE_NEVER_FLAGS,
   CLAUDE_PERMISSION_PROMPTS,
   GET_STEP_INPUT_TOOL_ID,
+  isRaiseStepKind,
   MCP_SERVER_NAME,
   parseClaudeVersion,
+  // v0.5 §3.1 step 1: the `raise` tool as `claude` sees it, added to `--allowedTools` per launch
+  // (`LaunchInput.raise`) and only for `RAISE_STEP_KINDS` (request V5-3: from api through seams).
+  RAISE_STEP_KINDS,
+  RAISE_TOOL_ID,
   STEP_KINDS,
 } from '@asf/seams';
 
@@ -89,19 +93,6 @@ export function stepMayWrite(kind: StepKind): boolean {
  * on a recorded "no".
  */
 export const DEFAULT_SETTINGS_MAY_LOAD_MID_RUN: boolean = S3_SETTINGS_MAY_LOAD_MID_RUN;
-
-/**
- * v0.5 §3.1 step 1: the `raise` tool as `claude` sees it, added to `--allowedTools` per launch
- * (`LaunchInput.raise`) and only for these kinds. Defined here because `@asf/seams` does not
- * re-export api's `RAISE_TOOL_ID` and `RAISE_STEP_KINDS` yet (request V5-3); `constants.test.ts`
- * pins the literals and `harnessRaiseContract` compares them with api's.
- */
-export const RAISE_TOOL_ID = `mcp__${MCP_SERVER_NAME}__raise` as const;
-export const RAISE_STEP_KINDS = ['build', 'fix'] as const satisfies readonly StepKind[];
-
-export function isRaiseStepKind(kind: StepKind): boolean {
-  return (RAISE_STEP_KINDS as readonly StepKind[]).includes(kind);
-}
 
 /** Refusal rule of the pin check; the same code as the `harness-version` start check. */
 export const HARNESS_VERSION_RULE = 'harness-version';

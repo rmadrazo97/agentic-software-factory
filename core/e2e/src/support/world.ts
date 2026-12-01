@@ -17,7 +17,7 @@ import {
   type Store,
 } from '@asf/api';
 import type { Clock, Telemetry } from '@asf/seams';
-import type { FakeClaudeBehaviour } from '@asf/seams/fakes';
+import type { FakeClaudeBehaviour, FakeClaudeScript } from '@asf/seams/fakes';
 import { FakeForge, FakeHarness, FakeIdp, FakeSandbox, fakeSeatRoute } from '@asf/seams/fakes';
 import {
   parseServiceConfig,
@@ -249,10 +249,18 @@ export class World {
     return this.svc.ctx.store;
   }
 
-  /** Sets the fake agent's behaviour; outputs default to a valid brief, report and passing review. */
-  script(behaviour: FakeClaudeBehaviour, outputs: Outputs = {}, key?: string): void {
+  /**
+   * Sets the fake agent's behaviour; outputs default to a valid brief, report and passing review.
+   * v0.5: `raise` is behaviour `raise`'s tool input, call count and answers file (`support/raise.ts`).
+   */
+  script(behaviour: FakeClaudeBehaviour, outputs: Outputs = {}, key?: string, raise?: FakeClaudeScript['raise']): void {
     this.outputs = { triage: BRIEF, build: REPORT, verify: PASSING_REVIEW, ...outputs };
-    this.harness.setScript({ behaviour, outputs: this.outputs as Record<string, unknown>, ...(key ? { key } : {}) });
+    this.harness.setScript({
+      behaviour,
+      outputs: this.outputs as Record<string, unknown>,
+      ...(key ? { key } : {}),
+      ...(raise ? { raise } : {}),
+    });
   }
 
   /** Starts a service on this world's database (a restart when one ran before). */

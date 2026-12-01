@@ -1,9 +1,10 @@
 // `startService` (plan §4: the only entry) and the process entry point (`pnpm --filter
 // @asf/service start`). Start-up order: config → Postgres check → context and modules → routes
 // complete → apply `.factory/` (with its locked pack, v0.3 §3.5) → module start (the crash sweep
-// first, then the run module's start-up: v0.3 §3.3) → one retention sweep (v0.4 §3.4) → MCP door
-// (run tokens; with `oauth`, owner sessions calling the catalogue through the invoker) → VM and pin
-// probe → loopback API → loop, and beside it the export and sweep timers (v0.4 §3.1 step 2).
+// first, then the run module's start-up: v0.3 §3.3) → one retention sweep (v0.4 §3.4) and one
+// raise expiry (v0.5 3.3) → MCP door (run tokens, with the `raise` tool for build and fix steps;
+// with `oauth`, owner sessions calling the catalogue through the invoker) → VM and pin probe →
+// loopback API → loop, and beside it the export, sweep, evidence and expiry timers.
 // Postgres down, a module missing or a route without a handler refuses to start; a bad
 // `.factory/`, a VM that does not answer or a wrong pin start the service anyway and show in
 // `status` (runs then fail their own start checks: fail visible, never run unchecked).
@@ -59,9 +60,11 @@ import { createHttpApi, type HttpApi } from './http.js';
 import {
   createLoop,
   createObserveTimers,
+  createRaiseTimers,
   type Loop,
   type ObserveTimerOptions,
   orderModules,
+  type RaiseTimerOptions,
   type ServiceParts,
   type ServicePartsFactory,
 } from './loop.js';
@@ -116,6 +119,12 @@ export interface StartOptions {
   observe?: ObserveTimerOptions & { auto?: boolean };
   /** For tests: the `door.auth` coalescing window (default `DOOR_AUTH_WINDOW_MS`, review M1). */
   doorAuthWindowMs?: number;
+  /**
+   * v0.5: the evidence check and the daily expiry of agent-raised items, on their own timers
+   * apart from the loop (3.2, 3.3). `auto` defaults to the loop's; with `auto: false` tests call
+   * `ctx.raises.checkEvidence()` and `ctx.raises.sweep()` by hand. The start-up expiry always runs.
+   */
+  raise?: RaiseTimerOptions & { auto?: boolean };
 }
 
 export const DEFAULT_APPLY_EVERY_MS = 60_000;
@@ -475,6 +484,10 @@ export async function startService(
       log.warn('startup.retention_failed', { error: e instanceof Error ? e.name : 'unknown' });
     }
     log.info('startup.export', { on: exportOn });
+    // v0.5 3.3: one expiry sweep at start-up too (a service that was down over a day closes what
+    // expired meanwhile now, not a day later). Never throws.
+    const expired = await ctx.raises.sweep();
+    log.info('startup.raise_expiry', { expired: expired.expired });
 
     // `door.auth` (invariant 27): refusals are run-log rows (never the token or a non-owner's
     // identity), coalesced per outcome to one row per window (v0.4 review M1); an owner session
@@ -493,6 +506,8 @@ export async function startService(
         apiToken,
         source: ctx.stepInputs,
         now: () => clock.now(),
+        // v0.5 §3.1: the `raise` tool on `/mcp`, for run tokens of a running build or fix step.
+        raises: ctx.raises,
         ...mcpOAuthOptions(config, adapters, ctx, (outcome) => doorAuth(outcome)),
       });
     } catch (e) {
@@ -530,6 +545,10 @@ export async function startService(
     );
     cleanups.push(() => observeTimers.stop());
     if ((options.observe?.auto ?? options.loop?.auto) !== false) observeTimers.start();
+    // v0.5: the evidence check and the daily expiry, apart from the loop as well.
+    const raiseTimers = createRaiseTimers(ctx.raises, log, options.raise);
+    cleanups.push(() => raiseTimers.stop());
+    if ((options.raise?.auto ?? options.loop?.auto) !== false) raiseTimers.start();
     log.info('startup.listening', { api: apiUrl, mcp: mcpUrl });
 
     let stopped: Promise<void> | null = null;

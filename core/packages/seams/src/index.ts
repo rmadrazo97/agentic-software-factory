@@ -4,6 +4,7 @@ export type { Mask } from '@asf/api';
 // the factory branch names (forge adapter).
 // v0.4 (plan-v0.4 §5; request ahead-v04-otlp item 4): the trace export contract for the OTLP
 // adapter: the allow-list, its value classes and check, the event table and the derived IDs.
+// v0.5 (request V5-3): the `raise` tool's names, for the harness adapter's `LaunchInput.raise`.
 export {
   ATTRIBUTE_ALLOW_LIST,
   CLAUDE_AUTOUPDATE_ENV,
@@ -29,6 +30,7 @@ export {
   GET_STEP_INPUT_TOOL_ID,
   HARNESS_ENV_KEYS,
   isFactoryBranch,
+  isRaiseStepKind,
   LEVELS,
   type Level,
   MASK_RULES,
@@ -42,6 +44,9 @@ export {
   type ObservationType,
   PERSON_ATTRIBUTE_KEYS,
   parseClaudeVersion,
+  RAISE_STEP_KINDS,
+  RAISE_TOOL,
+  RAISE_TOOL_ID,
   RESOURCE_ALLOW_LIST,
   S3_SETTINGS_MAY_LOAD_MID_RUN,
   SPAN_NAME_CLASS,

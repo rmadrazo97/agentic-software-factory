@@ -9,6 +9,7 @@
 import { createHash } from 'node:crypto';
 import { Readable } from 'node:stream';
 import {
+  type CorePack,
   type EffectiveConfig,
   FORBIDDEN_PATHS,
   generateRunToken,
@@ -42,7 +43,7 @@ import {
 import { lockedPack } from './checks.js';
 import { runnerModelId, runTimeoutMs, stepMaxTurns } from './limits.js';
 import type { LiveEntry, LiveSteps } from './live.js';
-import { launchRaise } from './raise-launch.js';
+import { launchRaise, withRaiseSkill } from './raise-launch.js';
 import { runStartFrom } from './status.js';
 import type { StepInputs } from './step-inputs.js';
 
@@ -176,9 +177,11 @@ export class Executor implements StepExecutor {
     let kitText = ctx.pack.kitText[i.kind];
     let stdinText = i.stdinText;
     let packUsed: string = ctx.pack.source?.commit ?? 'builtin';
+    let runPack: CorePack | null = null;
     if (run) {
       const locked = await lockedPack(ctx, config);
       if ('rules' in locked) throw new StartRefused('preflight', ['lock']);
+      runPack = locked.pack;
       kitText = locked.pack.kitText[i.kind];
       if (i.kind !== 'triage') stdinText = locked.pack.stdin[i.kind];
       packUsed = locked.pack.source?.commit ?? 'builtin';
@@ -194,6 +197,11 @@ export class Executor implements StepExecutor {
 
     const token = i.kind === 'triage' ? null : generateRunToken();
     const tokenHash = token ? hashRunToken(token) : null;
+    // v0.5 §3.1 step 1: the `raise` tool only for a run's build or fix step, and only when the
+    // effective agent's `tools` and `ceilings.tools` both hold it (the sink checks again). Its skill
+    // rides in that launch's kit text only (V5-10 choice 1): a run without the tool is never told of it.
+    const raise = runPack !== null && token !== null && launchRaise(i.kind, config);
+    if (raise && runPack) kitText = withRaiseSkill(kitText, runPack);
     const step = await ctx.store.startStep({
       runId: i.runId ?? null,
       workItemId: i.workItemId,
@@ -269,9 +277,7 @@ export class Executor implements StepExecutor {
         outputSchema: stepOutputJsonSchema(i.kind),
         kitText,
         stdinText,
-        // v0.5 §3.1 step 1: the `raise` tool only for a run's build or fix step, and only when the
-        // effective agent's `tools` and `ceilings.tools` both hold it (the sink checks again).
-        ...(run && token && launchRaise(i.kind, config) ? { raise: true } : {}),
+        ...(raise ? { raise: true } : {}),
       });
       // v0.3 §3.4 step 3: fixed pack files (the onboard scripts) beside the worktree, never in it.
       const own = new Set(plan.files.map((f) => f.pathRel));

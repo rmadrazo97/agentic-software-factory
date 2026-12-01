@@ -21,6 +21,12 @@ export interface FactoryOptions {
   packPolicies?: string[];
   /** v0.3: `packs.core.git` (default the official `https://github.com/asf-packs/core`). */
   packUrl?: string;
+  /** v0.5: `mergeTiers.approveMerge.require` (default `[factory/verify]`), e.g. with `code-health`. */
+  require?: string[];
+  /** v0.5: a `mergeTiers.autoMerge` block (report only), e.g. `docs/**` (§11: the owner's merged line). */
+  autoMerge?: { paths: string[]; maxLines: number; require: string[] };
+  /** v0.5: `ceilings.tools: [raise]` (§13 call 8: absent allows no raise). */
+  raiseTools?: boolean;
 }
 
 export function factoryYaml(o: FactoryOptions = {}): string {
@@ -46,15 +52,23 @@ spec:
 `;
 }
 
+/** A YAML flow list; plain names stay plain (so the default policy is byte-for-byte v0.4's). */
+const list = (xs: readonly string[]) =>
+  `[${xs.map((x) => (/^[A-Za-z0-9._/-][A-Za-z0-9._/*-]*$/.test(x) ? x : JSON.stringify(x))).join(', ')}]`;
+
 export function policyYaml(o: FactoryOptions = {}): string {
   const foreign = o.foreignApp ? ', their-app: { triggers: [request] }' : '';
+  const auto = o.autoMerge
+    ? `autoMerge: { paths: ${list(o.autoMerge.paths)}, maxLines: ${o.autoMerge.maxLines}, require: ${list(o.autoMerge.require)} }, `
+    : '';
+  const tools = o.raiseTools ? ', tools: [raise]' : '';
   return `apiVersion: asf.dev/v1alpha1
 kind: Policy
 metadata: { name: local }
 spec:
   apps: { my-app: { triggers: [request] }${foreign} }
-  mergeTiers: { approveMerge: { maxLines: 200, require: [factory/verify] } }
-  ceilings: { maxTurns: 80, timeoutMinutes: 60, maxOpenPRs: 3, models: [tier/coding-mid] }
+  mergeTiers: { ${auto}approveMerge: { maxLines: 200, require: ${list(o.require ?? ['factory/verify'])} } }
+  ceilings: { maxTurns: 80, timeoutMinutes: 60, maxOpenPRs: 3, models: [tier/coding-mid]${tools} }
   dataBoundaries: { deny: [".env*", "secrets/**"] }
 `;
 }

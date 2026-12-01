@@ -228,7 +228,8 @@ export const MODULE_EXPORTS = {
     digests: 'createDigests',
     retention: 'createRetention',
   },
-  // v0.5: the `raise` module (the `close` action) and the `Raises` part; its ticks are V5-11's.
+  // v0.5: the `raise` module (the `close` action) and the `Raises` part (the MCP door's `raise`
+  // sink); its evidence and expiry timers are main's (`createRaiseTimers`).
   raise: { path: './raise/index.js', module: 'raiseModule', factory: 'createRaises' },
 } as const;
 

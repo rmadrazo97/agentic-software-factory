@@ -25,7 +25,7 @@ import {
   type ServiceLogger,
 } from './context.js';
 import type { ServiceParts } from './loop.js';
-import { mcpOAuthOptions, ServiceStartError, startService } from './main.js';
+import { mcpOAuthOptions, ServiceStartError, type StartOptions, startService } from './main.js';
 
 const run = promisify(execFile);
 const baseUrl = process.env.DATABASE_URL;
@@ -103,7 +103,7 @@ describe.skipIf(!baseUrl)('startService', () => {
     });
 
   /** Stub WP-11..14: every action they own answers `refused`; ticks are recorded. */
-  function parts(omit: HttpActionName[] = []): ServiceParts {
+  function parts(omit: HttpActionName[] = [], raises?: ServiceParts['raises']): ServiceParts {
     const owned = (name: Module['name']): Module => ({
       name,
       register(_ctx, http) {
@@ -155,6 +155,7 @@ describe.skipIf(!baseUrl)('startService', () => {
       controlPublisher: { publishOnboarding: async () => Promise.reject(new Error('unused')) },
       programs: { spawn: async () => Promise.reject(new Error('unused')) },
       ...notWiredRaiseParts(),
+      ...(raises ? { raises } : {}),
     };
   }
 
@@ -166,6 +167,8 @@ describe.skipIf(!baseUrl)('startService', () => {
       clock?: FakeClock;
       real?: boolean;
       telemetry?: Telemetry;
+      raises?: ServiceParts['raises'];
+      raise?: StartOptions['raise'];
     } = {},
   ) =>
     startService(
@@ -181,7 +184,13 @@ describe.skipIf(!baseUrl)('startService', () => {
         ...(o.clock ? { clock: o.clock } : {}),
         ...(o.telemetry ? { telemetry: o.telemetry } : {}),
       },
-      { ...(o.real ? {} : { parts: () => parts(o.omit) }), loop: { auto: false }, store, log: quiet },
+      {
+        ...(o.real ? {} : { parts: () => parts(o.omit, o.raises) }),
+        loop: { auto: false },
+        store,
+        log: quiet,
+        ...(o.raise ? { raise: o.raise } : {}),
+      },
     );
   const cli = (s: RunningService) => createApiClient({ baseUrl: s.apiUrl, apiToken: TOKEN, door: { kind: 'cli' } });
 
@@ -396,6 +405,46 @@ describe.skipIf(!baseUrl)('startService', () => {
     const now = Date.now();
     const refusals = await store.digestRefusals({ from: new Date(now - 3_600_000), to: new Date(now + 3_600_000) });
     expect(refusals.find((r) => r.check === 'door-auth')?.count).toBeGreaterThanOrEqual(FLOOD);
+  });
+
+  it('v0.5: one raise expiry at start-up; the evidence and expiry timers run apart from the loop and stop', async () => {
+    const calls: string[] = [];
+    const raises: ServiceParts['raises'] = {
+      raise: async () => ({ refused: 'not-allowed' }),
+      checkEvidence: async () => {
+        calls.push('evidence');
+      },
+      sweep: async () => {
+        calls.push('sweep');
+        return { expired: 0 };
+      },
+    };
+    // Timers off with the loop: only the start-up sweep.
+    svc = await start({ raises });
+    expect(calls).toEqual(['sweep']);
+    await svc.tick();
+    expect(calls).toEqual(['sweep']);
+    await svc.stop();
+    svc = null;
+    calls.length = 0;
+    // Timers on: the evidence check ticks on its own; stop ends both.
+    svc = await start({ raises, raise: { auto: true, evidenceEveryMs: 5, sweepEveryMs: 60_000 } });
+    await new Promise((r) => setTimeout(r, 60));
+    expect(calls[0]).toBe('sweep');
+    expect(calls.filter((c) => c === 'evidence').length).toBeGreaterThan(1);
+    await svc.stop();
+    svc = null;
+    const after = calls.length;
+    await new Promise((r) => setTimeout(r, 30));
+    expect(calls.length).toBe(after);
+  });
+
+  it('v0.5: the real raise part is wired: the MCP door holds the sink, close is served', async () => {
+    svc = await start({ real: true });
+    expect(typeof svc.ctx.raises.raise).toBe('function');
+    // No such item: the real `close` handler answers through the store.
+    await expect(cli(svc).close({ key: 'ASF-404', reason: 'wrong' })).rejects.toMatchObject({ code: 'not-found' });
+    expect(await svc.ctx.raises.sweep()).toEqual({ expired: 0 });
   });
 
   it('ticks core and then the modules in order', async () => {

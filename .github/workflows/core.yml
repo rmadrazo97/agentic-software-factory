@@ -94,6 +94,19 @@ jobs:
         run: pnpm install --frozen-lockfile
       - name: Build
         run: pnpm run build
+      # v0.5 (request V5-10): the pack's CI-template tests run these when set, and skip otherwise.
+      # actionlint (MIT) from its release, by checksum; diff-cover (Apache-2.0) and its
+      # dependencies (0BSD, BSD, MIT) from the template's own hash-pinned requirements.
+      - name: actionlint and diff-cover for the pack templates
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/al.tgz" https://github.com/rhysd/actionlint/releases/download/v1.7.12/actionlint_1.7.12_linux_amd64.tar.gz
+          echo "8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8  $RUNNER_TEMP/al.tgz" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/al.tgz" -C "$RUNNER_TEMP" actionlint
+          echo "ACTIONLINT=$RUNNER_TEMP/actionlint" >> "$GITHUB_ENV"
+          python3 -m venv "$RUNNER_TEMP/dc"
+          "$RUNNER_TEMP/dc/bin/pip" install --require-hashes --no-deps --only-binary :all: \
+            -r ../packs/core/templates/ci/diff-coverage/requirements.txt
+          echo "ASF_DIFF_COVER=$RUNNER_TEMP/dc/bin/diff-cover" >> "$GITHUB_ENV"
       - name: Tests
         run: pnpm test
 

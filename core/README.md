@@ -1,14 +1,16 @@
-# Factory Core PoC: runbook (v0.1 to v0.4)
+# Factory Core PoC: runbook (v0.1 to v0.5)
 
 How to set up and run the factory on your own machine (macOS or Linux), following
 [the PoC plan](../docs/poc/plan.md) §1, [the v0.2 attended plan](../docs/poc/plan-v0.2.md),
-[the v0.3 full-line plan](../docs/poc/plan-v0.3.md) and [the v0.4 observation
-plan](../docs/poc/plan-v0.4.md). The code is in `packages/`; the core pack's source is
-`../packs/core`. This page covers setup, daily use, working in your own sessions (takeover,
-hand-over, review slots), the full line of v0.3 (accept, parked questions, your own agent on the
-MCP door, Slack, a second repo, the pinned core pack, crash recovery), observation in v0.4 (traces
-in your Langfuse project, the weekly digest, `factory explain`, text that expires), the files setup
-writes, troubleshooting, and the checks that only you can run.
+[the v0.3 full-line plan](../docs/poc/plan-v0.3.md), [the v0.4 observation
+plan](../docs/poc/plan-v0.4.md) and [the v0.5 gates plan](../docs/poc/plan-v0.5.md). The code is in
+`packages/`; the core pack's source is `../packs/core`. This page covers setup, daily use, working
+in your own sessions (takeover, hand-over, review slots), the full line of v0.3 (accept, parked
+questions, your own agent on the MCP door, Slack, a second repo, the pinned core pack, crash
+recovery), observation in v0.4 (traces in your Langfuse project, the weekly digest, `factory
+explain`, text that expires), the gates of v0.5 (agent requests and `close`, the code-health and
+diff-coverage jobs you install, the auto-merge report), the files setup writes, troubleshooting,
+and the checks that only you can run.
 
 The factory runs on your machine and works only on your own GitHub repositories. Every agent run
 happens inside one Lima VM. That VM holds only the `claude` login and the run folders. The
@@ -76,7 +78,7 @@ skipped, and the end of the output lists what is still to do.
 5. **MCP door sign-in** (v0.3; `--no-oauth` skips it). Your own agent signs in to the factory's
    MCP door with GitHub, through the identity App (§5.3). Setup writes `oauth` into `service.yaml`:
    the issuer `https://github.com/login/oauth`, the identity App's client ID, and `mode: direct`
-   (spike S3-2, §10). The door is only a resource server: it names GitHub in its metadata and checks
+   (spike S3-2, §11). The door is only a resource server: it names GitHub in its metadata and checks
    each bearer with `GET /user`; it issues no token and stores none. The factory App is never the
    door's client (setup refuses it): an agent holds the bearer, and that App's user token could
    approve and merge as you. An identity App made by an earlier setup has no callback URLs: setup
@@ -121,7 +123,7 @@ repository is prepared the same way and then onboarded (§5.5).
   plumbing only, so your working tree and your current branch are not touched. The branch holds:
   - `.factory/` (validated with `factory validate` first): `factory.yaml` with the session lane
     number you choose (see below) and `packs.core` (default `https://github.com/<you>/asf-pack-core`
-    at `v0.3.0`; `--pack-url`, `--pack-ref`), `policies/local.yaml` with one `packs.allow` line for
+    at `v0.5.0`; `--pack-url`, `--pack-ref`), `policies/local.yaml` with one `packs.allow` line for
     that repository, `models.yaml`, and `factory.lock`, written by `factory install --update` with
     your own git. Without `--no-github` and with the pack published, the lock arrives with
     `asf-init`; otherwise setup lists it as to do (§5.6);
@@ -150,7 +152,7 @@ It must be a whole number from 0 to the policy's ceiling (`ceilings.maxOpenPRs`,
 as 3); setup asks again on any other answer. 0 means no session pull request ever gets a review
 brief. `--lane-number <n>` (or `ASF_LANE_NUMBER`) sets it without asking; without a terminal the
 default is used. Running `--init-repo` again before `asf-init` is merged keeps the number you gave
-last time. An existing `.factory/` is left as it is: change the number there by a pull request (§8).
+last time. An existing `.factory/` is left as it is: change the number there by a pull request (§9).
 
 ## 3. Every day
 
@@ -325,7 +327,7 @@ but gets no brief. The service never merges a session pull request: you merge yo
 |---|---|---|
 | `success` | `in review` | It holds a slot: a review brief follows when the head is ready |
 | `pending` | `waiting for a review slot, n ahead (lane number m)` | n pull requests come before it; nothing is reviewed until one clears |
-| `pending` | `waiting: no session lane number in .factory/factory.yaml` | The lane number is 0 or missing: nothing is reviewed (§8) |
+| `pending` | `waiting: no session lane number in .factory/factory.yaml` | The lane number is 0 or missing: nothing is reviewed (§9) |
 
 No ruleset requires `factory/review-slot`, so a pending status never blocks a merge, and the
 factory's own checks ignore it. `factory needs-you` shows the same: `waiting for a review slot (1
@@ -396,7 +398,7 @@ claude            # then /mcp → factory → Authenticate: GitHub asks you to a
 GitHub has no dynamic client registration, so the agent must sign in as the identity App: its
 client ID is in `service.yaml` (`oauth.clientId`), and `factory config` shows the issuer. How your
 `claude` takes a pre-registered client ID, and whether GitHub accepts the loopback sign-in at all,
-is spike S3-2 (§10): record the exact command that worked in `core/spikes/s3/RESULTS.md`. Until
+is spike S3-2 (§11): record the exact command that worked in `core/spikes/s3/RESULTS.md`. Until
 then sign-in may fail; it fails closed (no tool answers), and the CLI and Slack are unaffected.
 
 - The agent can call every action but accept (`request`, `retry`, `answer`, `onboard`, `kill`,
@@ -472,8 +474,8 @@ gh repo create <you>/asf-pack-core --private
 pack="$(mktemp -d)"
 git archive HEAD:packs/core pack.yaml agents skills kit | tar -x -C "$pack"
 factory validate "$pack"                      # "valid (pack)"
-cd "$pack" && git init -q -b main && git add -A && git commit -qm "core pack v0.3.0"
-git tag v0.3.0 && git push https://github.com/<you>/asf-pack-core main v0.3.0
+cd "$pack" && git init -q -b main && git add -A && git commit -qm "core pack v0.5.0"
+git tag v0.5.0 && git push https://github.com/<you>/asf-pack-core main v0.5.0
 ```
 
 Install the factory App on `asf-pack-core` too: the service fetches the pack as the App. Never move
@@ -483,11 +485,11 @@ a tag you have locked: publish a new tag instead.
 (`--init-repo` does this for a new `.factory/`):
 
 ```sh
-# .factory/factory.yaml:        packs: { core: { git: "https://github.com/<you>/asf-pack-core", ref: v0.3.0 } }
+# .factory/factory.yaml:        packs: { core: { git: "https://github.com/<you>/asf-pack-core", ref: v0.5.0 } }
 # .factory/policies/local.yaml: packs: { allow: ["https://github.com/<you>/asf-pack-core"] }
 factory install --update      # fetches the tag with your own git, writes .factory/factory.lock
 factory validate .            # the lock agrees with factory.yaml and packs.allow
-git add .factory && git commit -m "Pin the core pack v0.3.0" && git push   # then the pull request
+git add .factory && git commit -m "Pin the core pack v0.5.0" && git push   # then the pull request
 ```
 
 A local `packs.allow` line replaces the built-in default (official packs only). `factory install`
@@ -598,12 +600,18 @@ and `factory digest --week` still shows it).
   both labelled "merged, not released" (the PoC has no release step); 3 change fail rate,
   labelled "reverts only" (reverts of a merge the factory recorded, read from the mirror); 5 merge
   rate; 6 model cost per accepted change, labelled "harness-reported, at list price, not a bill"
-  (every run counts, failed ones too); 8 health-gate trips, "not measured". 4 and 7 are hidden:
+  (every run counts, failed ones too); 8 health-gate trips (v0.5, §7.3: pull requests whose final
+  head's `code-health` failed; "includes merges over red" when you merged one anyway; "not
+  measured" until a pull request has the check). 4 and 7 are hidden:
   ring 0 has one reviewer. Every number shows its count. Under 10 events the window widens to four
   weeks; under 10 there too, it shows counts only. The first four weeks read "early weeks".
 - **Below it:** "Needs you" (three rows at most, then "N more"; a row is key, app, kind and age,
   never a title), runs that failed at a limit with their branch, refusals by check, `unverified:
-  <n>` (always a count, never a row; 0 until v0.5), and the export backlog when it is not zero.
+  <n>` (agent-raised items whose evidence did not check out: always a count, never a row), and the
+  export backlog when it is not zero.
+- **v0.5:** "Agent requests" per agent (raised, of them private, accepted, closed per reason,
+  expired, undecided) and the auto-merge report (`would` of the runs reported, how many `would`
+  changes later got "changes requested", a fix step or a revert, and the count per blocker; §7.4).
 - The footer is always "measured from events; not a with-and-without-AI comparison". There is no
   per-person number.
 
@@ -643,7 +651,134 @@ title, and lists every log event. Not covered by expiry: text the factory alread
 GitHub (pull request bodies, review brief comments: the repo's record), traces in Langfuse (§6.1),
 and database dumps or backups you make, which hold text for their own lifetime: delete old ones.
 
-## 7. Files
+## 7. Gates and agent requests (v0.5)
+
+Agents may report what they find, under caps, with evidence the service runs again. A change that
+makes the code worse gets full review. The factory reports which changes *would* have merged on
+their own; **nothing merges without your approval on the head**, on any path, by any switch
+(`AUTO_MERGE_MODE` is `report-only`, a constant with no setting behind it).
+
+### 7.1 Turning it on (once, by hand; plan-v0.5 §11)
+
+Nothing in v0.5 is on until you merge it:
+
+1. **Publish the core pack at a new tag** (§5.6; the default for a new setup is `v0.5.0`), change
+   `packs.core.ref`, run `factory install --update` and merge the lock. Until then no run has the
+   `raise` skill or the tool.
+2. **Merge a Policy change** in the control repo, checked with `factory validate .` and
+   `factory explain --diff origin/main`:
+
+   ```yaml
+   # .factory/policies/local.yaml (spec)
+   mergeTiers:
+     autoMerge: { paths: ["docs/**"], maxLines: 50, require: [ci] }      # read for the report only
+     approveMerge: { maxLines: 200, require: [factory/verify, code-health] }
+   ceilings: { maxTurns: 80, timeoutMinutes: 60, maxOpenPRs: 3, models: [tier/coding-mid], tools: [raise] }
+   ```
+
+   `ceilings.tools: [raise]` lets an agent raise; absent, no agent can (plan-v0.5 §13 call 8).
+   `raise` is the only tool name accepted there. `ceilings.maxRaisedPerDay` and `maxOpenRaised`
+   default to 2 and 3; a pack policy can only lower them. `validate` notes `autoMerge` as
+   "report-only".
+3. **Install both CI jobs in each app repo** (§7.3). The App has no `workflows` permission, so the
+   factory never writes under `.github/`.
+4. **Make `code-health` a required status** of each app's default branch (Settings → Rules, the
+   default-branch ruleset `--init-repo` made: "Require status checks to pass"), where your GitHub
+   plan allows. Keep yourself on its bypass list if you want to be able to merge over red.
+
+### 7.2 Agent requests: `raise` and `close`
+
+During a `build` or `fix` step the agent may call one tool besides `get_step_input`: `raise`, at
+most once per run, for a separate problem outside its brief. The harness lists the tool only when
+the pack's implementer and `ceilings.tools` both name `raise`, and only then does the step's kit
+text carry the `core:raise` skill. The service checks everything again on each call (the run
+token's step, the app and its `request` trigger, hidden text, the key, the caps), so a fooled
+harness changes nothing. The agent learns the new key or a refusal code, never the evidence result.
+
+- **Caps.** Per agent per UTC day (`maxRaisedPerDay`, default 2) and undecided agent items
+  (`maxOpenRaised`, default 3); private items have their own tally. A refusal is one log row per
+  run and code; a cap refusal also writes `raise.cap_hit` (a `guardrail` span in Langfuse).
+- **Dedupe.** The agent's dedupe key is matched per app and per private flag. A key that matches
+  an open item adds an occurrence (no cap is used); a closed one is refused `key-blocked` for its
+  block (`wrong`, `not-worth-it`, `duplicate`: 90 days; `later`: 14); a merged one opens a new item
+  that names it as a regression. The key is never shown, posted or exported.
+- **Evidence** is run again by the service, never believed: a `command` runs at the app's
+  protected head in a fresh sandbox (`sh -e`, 5-minute limit, an empty environment, no token, no
+  harness, output discarded; `checked` on exit 1 to 125); a `run` must be another run of the app
+  that failed or was refused; a `quote` of 40 to 1000 characters must appear verbatim at the
+  protected head, outside `dataBoundaries.deny` and the factory's forbidden paths. Anything else
+  is `unverified`: triaged, counted (`unverified: <n>`), never a row. The check runs every 30
+  seconds, one at a time, stops on `pause` and on a kill of the raiser's run, and is tried three
+  times at most.
+- **Deciding.** A checked, undecided, public item is a `raised` row in `factory needs-you` and the
+  digest (key, app, agent, occurrences; never its title or text: Slack never posts them). Read
+  the brief triage drafted with `factory brief <key>`. Then:
+
+  ```sh
+  factory accept ASF-31                         # in your terminal only; you become the requester
+  factory close ASF-31 --reason not-worth-it    # or wrong, duplicate, later; blocks the key
+  ```
+
+  Slack has `close <key> <reason>`, the MCP door the `close` tool. `close` takes only undecided
+  agent-raised items; `expired` is the daily tick's reason, never yours. An agent item's fix is
+  never reported "would auto-merge" (`agent-raised`).
+- **Expiry.** Once a day (and at start-up) undecided public agent items older than 14 days close
+  as `expired`, which blocks nothing. Private items never expire; their text still goes after 30
+  days (§6.4).
+
+### 7.3 The code-health and diff-coverage jobs (installed by you)
+
+Both are templates in the core pack, `../packs/core/templates/ci/`. Copy them into each app repo
+on a branch, read them, and merge the pull request yourself; each workflow's header lists every
+file's place:
+
+| Template | Goes to | Then |
+|---|---|---|
+| `code-health/workflow.yml` | `.github/workflows/code-health.yml` | Required status `code-health` (§7.1 step 4); `code-health` in `approveMerge.require` |
+| `code-health/{compare.mjs,ratchet.json,biome.json,.jscpd.json}` | `.github/code-health/` | Clones (jscpd) are report-only for a month: set `reportOnly: false` in `ratchet.json` then |
+| `code-health/tools/{package.json,package-lock.json}` | `.github/code-health/tools/` | The pinned Biome and jscpd; never your app's manifest |
+| `diff-coverage/workflow.yml` | `.github/workflows/diff-coverage.yml` | Edit its two app steps so your tests write the coverage file `config.json` names |
+| `diff-coverage/{rule.mjs,config.json,requirements.txt}` | `.github/diff-coverage/` | List your code and test files in `config.json` |
+
+- **code-health** compares the merge base with the head, per rule: a count that rises, a new rule
+  above 0, an added suppression, a tool crash or no merge base is red. The step, its tools and its
+  config are read from the merge base, so a change cannot move its own ratchet; until the merge
+  base holds them the job is red (commit them first). With `code-health` in `require`, red or
+  absent is full review (v0.1's tier function, unchanged). A `failure` is red CI first: the run
+  gets a fix step with `code-health` as the failed check.
+- **diff-coverage** is red when a changed code file has measured changed lines and none ran, is
+  missing from the coverage report, or gains a coverage-ignore comment; green when no changed file
+  is code. It never changes the tier: without `success`, a change is never "would auto-merge",
+  listed in `require` or not (decision 44). Its tests are the head's own code, so green is evidence,
+  not proof.
+- **Onboarding** (§5.5) checks the new repo itself and lists `code-health-job-missing`,
+  `code-health-not-required` (also when GitHub does not say) and `diff-coverage-missing` under
+  "Checked by the factory service" in the onboarding pull request. What the onboarding step
+  reports cannot remove them.
+- **Number 8** in the digest counts the pull requests whose final head's `code-health` failed,
+  marked "includes merges over red" when you merged one anyway.
+
+### 7.4 The auto-merge report
+
+When the tier is chosen and again at merge, the service records whether the change *would* have
+merged with no person, and why not. `factory status <key>` shows it:
+
+```
+branch: factory/ASF-27-…   pr: https://github.com/<you>/<app>/pull/12   tier: approve-merge
+would auto-merge: no (coverage-unknown)
+```
+
+The blockers, in report order: `no-auto-merge-tier`, `not-approve-merge`, `app-not-listed`,
+`path-outside`, `too-many-lines`, `required-status-missing`, `required-status-not-green`,
+`verify-not-pass`, `coverage-unknown`, `coverage-red`, `dependency-manifest` (a manifest or
+lockfile: always), `agent-raised`, `not-a-run` (a session head), `diff-truncated`,
+`data-unavailable`. A status outside `require` (a vendor's approval, say) removes none, and a
+`factory/verify` other than `success` adds one. The report is not shown on the pull request, so
+it does not bias your review. The digest counts `would: n of m`, the blockers, and how many
+`would` changes later got "changes requested", a fix step or a revert: the input for deciding,
+later, whether anything should ever merge alone.
+
+## 8. Files
 
 | Path | What | Mode |
 |---|---|---|
@@ -675,7 +810,7 @@ http URL for a test endpoint) and `ASF_LANGFUSE_KEY_FILE` (a file with the publi
 the secret key on line 2, for setup without a terminal). Set them when you run setup; setup records
 them.
 
-## 8. Changing things
+## 9. Changing things
 
 - **Upgrade `claude`.** Run `./scripts/poc-setup.sh --claude-version <x.y.z>`. Then change
   `runners.default.harness.version` in the control repo's `.factory/factory.yaml` and merge that
@@ -700,13 +835,20 @@ them.
 - **Turn trace export off (or on).** `--redo telemetry`: answer no, then yes to deleting the files
   (or give the keys to turn it on); then `scripts/poc.sh restart`. `--no-telemetry` only skips the
   step and leaves saved files as they are.
+- **Raise caps, the raise tool, the auto-merge report's scope** (v0.5): edit
+  `ceilings.{tools, maxRaisedPerDay, maxOpenRaised}` and `mergeTiers.autoMerge` in
+  `.factory/policies/local.yaml`, check with `factory validate .`, and merge the pull request
+  (§7.1). Removing `raise` from `ceilings.tools` stops new raises at the next launch; items already
+  raised stay for you to accept or close.
+- **Turn the clone ratchet on** after a month: `reportOnly: false` for `jscpd` in each app's
+  `.github/code-health/ratchet.json`, by a pull request you merge (§7.3).
 - **Change the session lane number.** Edit `lanes.attended.maxOpenPRs` in the control repo's
   `.factory/factory.yaml`, check it with `factory validate .` in that repo, and merge the pull
   request yourself. It may not exceed `ceilings.maxOpenPRs` in `.factory/policies/local.yaml`
   (raise both in one pull request if you need more). The service uses the number at the default
   branch's head, from its next tick; slots and statuses follow.
 
-## 9. Troubleshooting
+## 10. Troubleshooting
 
 | Symptom | Fix |
 |---|---|
@@ -725,7 +867,7 @@ them.
 | `branch asf-init exists with commits setup did not write` | Rename or delete your own `asf-init` branch, then run again |
 | Slack door does not start | `~/.local/share/asf/logs/slack.log` has a one-line reason (file mode, a token for another workspace) |
 | `cannot reach the factory service` | `factory up`; then read `service.log` |
-| `--init-repo`: `the session lane number must be a whole number from 0 to 3` | Answer with a number within the policy's ceiling, or pass `--lane-number <n>`. For more, raise `ceilings.maxOpenPRs` by a pull request after `asf-init` is merged (§8) |
+| `--init-repo`: `the session lane number must be a whole number from 0 to 3` | Answer with a number within the policy's ceiling, or pass `--lane-number <n>`. For more, raise `ceilings.maxOpenPRs` by a pull request after `asf-init` is merged (§9) |
 | `factory validate`: `guardrail.ceiling-max-open-prs` | A lane's `maxOpenPRs` is above the policy's `ceilings.maxOpenPRs`: lower the number or raise the ceiling in the same pull request |
 | `start` exits 3 and lists `path  class` lines | Takeover hits (§4.2). Read each file on GitHub at the printed commit, then `factory start <key> --agent claude --reviewed <sha>`. Nothing was created |
 | `start`: `the service published <sha>` / `but the forge now has <sha>` | Someone pushed to the run branch after the service. Read the extra commits, then use `--reviewed` with the commit you read |
@@ -738,7 +880,7 @@ them.
 | `retry`/`accept` refused: `session-head-unreadable` | GitHub could not be read, or `session/<key>` is at another commit than its pull request's head (a push in flight). Try again |
 | `retry` refused: `no-accepted-brief` | The item's draft was never accepted (declined or expired): request it again |
 | A handed-over run fails with `preflight` | Your session branch is behind a `.claude/**` or `.mcp.json` change on the default branch: rebase, push, `retry` |
-| `factory/review-slot` pending: `waiting: no session lane number` | The lane number is 0 or missing in `.factory/factory.yaml`: set it (§8) |
+| `factory/review-slot` pending: `waiting: no session lane number` | The lane number is 0 or missing in `.factory/factory.yaml`: set it (§9) |
 | A ready pull request shows `in review` but gets no review brief | Its checks are still running; its head is under 2 minutes old (restarting the service restarts the wait); both attempts on this head are used (push again); the daily run cap is reached (`factory status`); the factory is paused; extra usage is not confirmed or the CI credential check fails; or it is not on `session/<key>` or its item has no accepted brief |
 | Every run fails start check `lock` | No valid core pack is applied: the control repo has no `.factory/factory.lock`, or it was refused. Publish, pin and lock the pack and merge the pull request (§5.6); `factory config` shows the applied pack and `service.log` a `pack.refused` line with its check |
 | `factory install`: `install.lock-missing` / `install.lock-stale` | Run `factory install --update` in the control repo and merge the lock with the `factory.yaml` change it belongs to |
@@ -759,13 +901,19 @@ them.
 | Setup: `the endpoint did not answer`, saved anyway | No network, or a typo in the host. Check `factory status` after `scripts/poc.sh restart`; if the backlog grows, `--redo telemetry` |
 | `factory up`: `otlp-endpoint and otlp-headers must both be 0600 files of yours` | One file is missing, a link, or readable by others: `--redo telemetry` (or `chmod 600` both). The service does not start with a key it cannot trust |
 | `factory status`: `export: off` after the telemetry step | The service reads the files when it starts: `scripts/poc.sh restart` |
-| `factory status`: the export backlog grows | `service.log` has `export.failed` lines with the status. `401`/`403`: rotate the key (§8); network or `5xx`: wait, it retries every 15 minutes at most and the backlog drains in order. Runs are not affected |
+| `factory status`: the export backlog grows | `service.log` has `export.failed` lines with the status. `401`/`403`: rotate the key (§9); network or `5xx`: wait, it retries every 15 minutes at most and the backlog drains in order. Runs are not affected |
 | `factory brief <key>` or `retry`: `text-expired` | By design: the text is past 30 days (§6.4). `factory status <key>` still lists the events; request the change again for a new brief |
 | `factory digest`: `bad-week` | Use an ISO week such as `2026-W50`; `W53` exists only in some years |
 | `factory explain --diff`: unknown ref | `git fetch` first; the ref must name a commit in your checkout |
+| No agent ever raises; the build argv has no `mcp__factory__raise` | `ceilings.tools: [raise]` is not in the applied Policy, or the applied pack is older than v0.5 (`factory config` shows the pack; §7.1) |
+| An agent's raise answers `refused: <code>` | `not-allowed` (the tool is off, or not a running build or fix step), `raise-paused` (`maxRaisedPerDay: 0`), `one-per-run`, `bad-app` (unknown app or no `request` trigger), `hidden-text`, `key-blocked` (closed inside its block), `cap-per-day`, `cap-open`. By design; `factory digest` counts them per check |
+| `factory close`: `not-agent-raised` / `already-decided` | Only an undecided agent-raised item can be closed; stop your own item with `factory kill <key>`. An accepted, closed or expired item is decided: `factory status <key>` |
+| A raised item stays out of `needs-you` | Its evidence check has not run yet (counted as waiting), it was `unverified` (counted), or it is private (counted). `factory status <key>` shows the label |
+| `code-health` is red on every pull request | The merge base does not hold the job's files yet (commit them first, §7.3), or a tool version in `ratchet.json` differs from the locked one (`tool-version`) |
+| `would auto-merge: no (coverage-unknown)` on every change | The `diff-coverage` job is not installed or does not report (§7.3) |
 | A run is `failed (interrupted)` after a restart | Its branch on GitHub moved after the service's last push, or it had three attempts (§5.7). `factory retry <key>` starts a new run |
 
-## 10. What spikes S0, S3 and S4 check, and what setup assumes until then
+## 11. What spikes S0, S3, S4 and S5 check, and what setup assumes until then
 
 Spike S0 (plan §5) runs by hand on your machine before the build. Until its results are in
 `spikes/s0/RESULTS.md`, setup takes the safer choice:
@@ -795,6 +943,14 @@ body. Until its results are in `spikes/s4/RESULTS.md`:
 | 5. Are spans backdated by hours or days accepted, and does a re-sent span ID replace the first? | Span IDs are derived, so a re-send is identical; the cursor moves only after a successful post | Refill is capped at the accepted age; if re-sends duplicate, the cursor moves before the post |
 | Key scope (v0.4 review m5). Can the project's key pair (`pk:sk`, the one setup saves) read or delete traces (`GET` and `DELETE /api/public/traces`)? Is there an ingest-only key? | Nothing: the service never reads or deletes (it has no such call, inv-37). The docs' "it sends and cannot read" is unconfirmed | If it can read or delete and no ingest-only key exists: record it as accepted in `spikes/s4/RESULTS.md`, treat the headers file as a read-and-delete key (it already never leaves the service and its 0600 file), and rotate it on the key-rotation schedule and after a factory-level kill. If an ingest-only key exists: `--redo telemetry` with it |
 
+Spike S5 (plan-v0.5 §12) runs by hand on ring 0. Until its results are in `spikes/s5/RESULTS.md`:
+
+| S5 question | The service and the templates assume | If S5 says no |
+|---|---|---|
+| CH-1. Does the comparison step work for Biome and jscpd on this repo, with discovery off and the base's config and ignore files, and how long does it take? | `compare.mjs` as shipped; clones report-only | Over 5 minutes: compare only changed packages. No way to switch discovery off: not a ratchet. jscpd unclear: clones stay report-only |
+| S5-2. Can the App read the default branch's rulesets? | Required checks are read from the rules; an unreadable answer is "not required" (onboarding says "check the branch rules by hand") | `code-health-not-required` stays on every onboarding pull request; check by hand |
+| DC-1 (design). Which lines count for diff coverage, the floor, a file absent from the report, coverage-ignore comments, a repo with no coverage tool | The assumed rule of §7.3 | A repo with no coverage keeps `coverage-unknown` |
+
 To check the key scope by hand (S4), with the pair in shell variables and off every command line: `printf 'user = "%s:%s"\n' "$pk" "$sk" | curl -s -o /dev/null -w '%{http_code}\n' -K - 'https://cloud.langfuse.com/api/public/traces?limit=1'`. A `200` means the key can read traces. Do not try `DELETE` on a real trace; the API reference for the key type is enough. Write the answer in `spikes/s4/RESULTS.md`.
 
 **Known residual risk (review m4).** Contents write lets whoever holds the App key create a
@@ -804,7 +960,7 @@ tokens are narrowed per call, but the key itself can mint a full token. Keep `re
 behind a protected `environment` with required reviewers. The CI check refuses an App holding
 Actions or Secrets, so the App cannot dispatch or re-run a workflow.
 
-## 11. Manual acceptance (only on your machine)
+## 12. Manual acceptance (only on your machine)
 
 CI runs `poc-setup.sh --no-github --no-slack` twice in a job that has no Lima, no GitHub and no
 terminal, so its telemetry step is skipped and export stays off. Only you can check the rest:
@@ -892,5 +1048,18 @@ project (§6.1):
       reach day 31: `factory brief <key>` answers `text-expired` and `factory status <key>` still
       lists its events.
 - [ ] One `.factory/` pull request carried an `explain --diff` (§6.3).
-- [ ] Telemetry spikes 2 to 5, and the key-scope check (review m5), are recorded in `spikes/s4/RESULTS.md` (§10).
+- [ ] Telemetry spikes 2 to 5, and the key-scope check (review m5), are recorded in `spikes/s4/RESULTS.md` (§11).
 - [ ] The H5 clock's start date is written down.
+
+v0.5 (gates; [plan-v0.5](../docs/poc/plan-v0.5.md) §10), on ring 0, after §7.1:
+
+- [ ] **A red `code-health` forces full review**: one real pull request that adds a lint warning
+      shows `required-status-not-green` in `factory status <key>`.
+- [ ] **A change whose changed lines no test runs is never "would auto-merge"**: one real code change
+      with no test, and one in a repo without the `diff-coverage` job.
+- [ ] **A raise past its cap is refused**: a third real raise in a day answers `cap-per-day`, with
+      its `guardrail` span in Langfuse.
+- [ ] One real agent-raised item reached a merged fix through `factory accept`; one real `docs/**`
+      change was reported `would` and merged on your approval.
+- [ ] Spike S5 is recorded in `spikes/s5/RESULTS.md`. A run-log query over `merge.decision` shows no
+      merge without your approval.

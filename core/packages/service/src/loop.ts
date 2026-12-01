@@ -55,7 +55,7 @@ export interface ServiceParts {
   digests: Digests;
   /** v0.4: text expiry and run-log pruning (`observe/`, V4-8); hourly, by `createObserveTimers`. */
   retention: Retention;
-  /** v0.5: agent requests (`raise/`, V5-6); the evidence and expiry ticks are V5-11's. */
+  /** v0.5: agent requests (`raise/`, V5-6); the evidence and expiry ticks are `createRaiseTimers`. */
   raises: Raises;
 }
 
@@ -83,7 +83,7 @@ export const MODULE_ORDER: readonly ModuleName[] = [
   'onboard',
   // v0.4: registers `digest`; no tick (its timers run apart from the loop, V4-9).
   'observe',
-  // v0.5: registers `close` (V5-6); its evidence and expiry ticks are placed by V5-11.
+  // v0.5: registers `close` (V5-6); no tick (its evidence and expiry timers run apart from the loop).
   'raise',
 ];
 
@@ -210,15 +210,65 @@ export function createObserveTimers(
   log: ServiceLogger,
   opts: ObserveTimerOptions = {},
 ): ObserveTimers {
-  const timers: { name: string; everyMs: number; run: () => Promise<unknown> }[] = [
-    { name: 'export', everyMs: opts.exportEveryMs ?? EXPORT_TICK_MS, run: () => parts.exporter.tick() },
-    { name: 'retention', everyMs: opts.sweepEveryMs ?? SWEEP_EVERY_MS, run: () => parts.retention.sweep() },
-  ];
+  return createPartTimers(
+    [
+      { name: 'export', everyMs: opts.exportEveryMs ?? EXPORT_TICK_MS, run: () => parts.exporter.tick() },
+      { name: 'retention', everyMs: opts.sweepEveryMs ?? SWEEP_EVERY_MS, run: () => parts.retention.sweep() },
+    ],
+    log,
+    'observe.timer_failed',
+  );
+}
+
+// ---- v0.5: the raise timers (plan-v0.5 3.2, 3.3) ----
+
+/** How often the evidence check looks for a due raise (one check per call, one at a time). */
+export const EVIDENCE_EVERY_MS = 30_000;
+/** 3.3: the expiry of undecided public agent items is a daily tick. */
+export const RAISE_SWEEP_EVERY_MS = 24 * 60 * 60_000;
+
+export interface RaiseTimerOptions {
+  /** Default `EVIDENCE_EVERY_MS`. */
+  evidenceEveryMs?: number;
+  /** Default `RAISE_SWEEP_EVERY_MS` (daily). */
+  sweepEveryMs?: number;
+}
+
+/**
+ * The evidence re-run and the daily expiry of agent-raised items, on their own timers apart from
+ * the loop, as the observe timers. The evidence check takes the sandbox slot without waiting for
+ * it (a run's step goes first), stops on pause and kill by itself, and runs one check per call;
+ * a command check can take `COMMAND_CHECK_TIMEOUT_MS`, which must not hold up review polling.
+ * Neither call throws by contract; a throw anyway is logged by name and the timer goes on.
+ */
+export function createRaiseTimers(
+  raises: Pick<Raises, 'checkEvidence' | 'sweep'>,
+  log: ServiceLogger,
+  opts: RaiseTimerOptions = {},
+): ObserveTimers {
+  return createPartTimers(
+    [
+      { name: 'evidence', everyMs: opts.evidenceEveryMs ?? EVIDENCE_EVERY_MS, run: () => raises.checkEvidence() },
+      { name: 'expiry', everyMs: opts.sweepEveryMs ?? RAISE_SWEEP_EVERY_MS, run: () => raises.sweep() },
+    ],
+    log,
+    'raise.timer_failed',
+  );
+}
+
+interface PartTimer {
+  name: string;
+  everyMs: number;
+  run: () => Promise<unknown>;
+}
+
+/** Timers that re-arm after each call ends (never stacking); a throw is logged as `failEvent` by name. */
+function createPartTimers(timers: readonly PartTimer[], log: ServiceLogger, failEvent: string): ObserveTimers {
   const handles = new Map<string, NodeJS.Timeout>();
   const inFlight = new Set<Promise<void>>();
   let started = false;
 
-  function arm(t: (typeof timers)[number]): void {
+  function arm(t: PartTimer): void {
     if (!started) return;
     const h = setTimeout(() => {
       handles.delete(t.name);
@@ -226,8 +276,7 @@ export function createObserveTimers(
         .run()
         .then(
           () => undefined,
-          (e: unknown) =>
-            log.error('observe.timer_failed', { part: t.name, error: e instanceof Error ? e.name : 'unknown' }),
+          (e: unknown) => log.error(failEvent, { part: t.name, error: e instanceof Error ? e.name : 'unknown' }),
         )
         .finally(() => {
           inFlight.delete(p);

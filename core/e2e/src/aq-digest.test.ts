@@ -56,8 +56,16 @@ describe.skipIf(!hasDatabase)('(aq) the weekly digest', () => {
     const bearer = await signIn(w);
     const viaMcp = await value<DigestView>(tool(w, bearer, 'digest', {}));
     const viaApi = await w.client.digest({ week });
-    expect(viaMcp).toEqual(viaCli);
-    expect(viaApi).toEqual(viaCli);
+    // The export line's age is read live by each call: equal up to a second boundary under load.
+    const sameView = (a: DigestView, b: DigestView) => {
+      const age = (v: DigestView) => v.export.oldestAgeSeconds;
+      if (age(a) !== null && age(b) !== null) expect(Math.abs((age(a) ?? 0) - (age(b) ?? 0))).toBeLessThanOrEqual(2);
+      else expect(age(a)).toBe(age(b));
+      const strip = (v: DigestView) => ({ ...v, export: { ...v.export, oldestAgeSeconds: null } });
+      expect(strip(a)).toEqual(strip(b));
+    };
+    sameView(viaMcp, viaCli);
+    sameView(viaApi, viaCli);
     const v = viaCli;
     expect(v.window.week).toBe(week);
     expect(v.needsYou).toHaveLength(3);

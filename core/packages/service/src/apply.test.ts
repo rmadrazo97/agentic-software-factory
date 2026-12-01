@@ -126,10 +126,9 @@ describe('createAppliedConfig', () => {
   it('keeps the last valid version on a commit the subset refuses', async () => {
     const applied = make();
     await applied.refresh();
-    const policy = GOOD_FILES['.factory/policies/local.yaml']?.replace(
-      'mergeTiers: { approveMerge',
-      'mergeTiers: { autoMerge: { maxLines: 10 }, approveMerge',
-    );
+    // v0.5 §4: `mergeTiers.autoMerge` is `report-only` now; `ceilings.maxBudgetUsd` stays refused
+    // (route `seat` counts no dollars).
+    const policy = GOOD_FILES['.factory/policies/local.yaml']?.replace('maxTurns: 80', 'maxTurns: 80, maxBudgetUsd: 5');
     await push({ '.factory/policies/local.yaml': policy ?? '' });
     const r = await applied.refresh();
     expect(r.applied).toBe(false);
@@ -237,9 +236,10 @@ describe('v0.3: the locked pack (invariants 24, 25)', () => {
     contentHash: `sha256:${'b'.repeat(64)}`,
   };
   const lockFile = (l = LOCK) => formatLock({ lockVersion: 1, packs: { core: l } });
-  const packOf = (l = LOCK, policies?: Record<string, PolicySpec>): CorePack =>
+  const packOf = (l = LOCK, policies?: Record<string, PolicySpec>, tools?: string[]): CorePack =>
     ({
       name: 'core',
+      agents: { implementer: { name: 'core:implementer', card: 'card\n', ...(tools ? { tools } : {}) } },
       source: { commit: l.commit, contentHash: l.contentHash },
       ...(policies ? { policies } : {}),
     }) as unknown as CorePack;
@@ -326,6 +326,31 @@ describe('v0.3: the locked pack (invariants 24, 25)', () => {
     expect(applied.pack()).toBeNull();
     expect(applied.current()?.pack ?? null).toBeNull();
     expect(loads).toEqual([]);
+    // v0.5: no pack, no Agent tools (read as none: no `raise` tool).
+    expect(applied.current()?.lane.agentTools).toBeUndefined();
+  });
+
+  it('v0.5 (request V5-2): lane.agentTools comes from the loaded pack’s Agent, with or without pack policies', async () => {
+    next = async (l) => packOf(l, undefined, ['raise']);
+    await push({ '.factory/factory.lock': lockFile() });
+    const applied = makeWithPack();
+    expect((await applied.refresh()).applied).toBe(true);
+    expect(applied.current()?.lane.agentTools).toEqual(['raise']);
+    // A pack whose Agent lists no tool: none.
+    next = async (l) => packOf(l);
+    await push({ '.factory/factory.lock': lockFile({ ...LOCK, commit: 'f'.repeat(40) }) });
+    expect((await applied.refresh()).applied).toBe(true);
+    expect(applied.current()?.lane.agentTools).toEqual([]);
+    // The `core:<policy>` path (loadWithPack) sets it too.
+    next = async (l) => packOf(l, { strict: { mergeTiers: { approveMerge: { maxLines: 50 } } } }, ['raise']);
+    await push({
+      '.factory/factory.lock': lockFile({ ...LOCK, commit: '9'.repeat(40) }),
+      '.factory/factory.yaml':
+        GOOD_FILES['.factory/factory.yaml']?.replace('policies: [local]', 'policies: [local, core:strict]') ?? '',
+    });
+    expect((await applied.refresh()).problems).toEqual([]);
+    expect(applied.current()?.policy.approveMerge?.maxLines).toBe(50);
+    expect(applied.current()?.lane.agentTools).toEqual(['raise']);
   });
 
   it('a listed core:<policy> applies with the loaded pack’s policy: a lower maxLines tightens', async () => {

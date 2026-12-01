@@ -2,7 +2,7 @@
 // `status` fields (pure). The executor's argv is checked in `raise-launch-run.test.ts`.
 import type { StepKind, WorkItem } from '@asf/api';
 import { describe, expect, it } from 'vitest';
-import { launchRaise } from './raise-launch.js';
+import { launchRaise, withRaiseSkill } from './raise-launch.js';
 import { v05ItemFields } from './status.js';
 
 function config(agentTools: string[] | undefined, tools: string[] | null | undefined) {
@@ -102,5 +102,16 @@ describe('v0.5 status fields', () => {
       wouldAutoMerge: null,
       autoMergeBlockers: null,
     });
+  });
+});
+
+describe('withRaiseSkill', () => {
+  const skill = { name: 'core:raise', body: '# Raise\nCall it once.\n' };
+  it('appends the pack’s raise skill after the kit text, separated as the kit parts are', () => {
+    expect(withRaiseSkill('card\n', { skills: { raise: skill } } as never)).toBe('card\n\n# Raise\nCall it once.\n');
+    expect(withRaiseSkill('card', { skills: { raise: skill } } as never)).toBe('card\n\n# Raise\nCall it once.\n');
+  });
+  it('adds nothing for a pack that ships no raise skill', () => {
+    expect(withRaiseSkill('card\n', { skills: {} } as never)).toBe('card\n');
   });
 });

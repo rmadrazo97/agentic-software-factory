@@ -27,6 +27,7 @@ import {
   StoreConflictError,
 } from '@asf/api';
 import { type Forge, git } from '@asf/seams';
+import { withPackAgentTools } from '@asf/spec';
 import { type AppliedConfig, PackRefused, type ServiceContext, type ServiceLogger } from './context.js';
 import { packsAllowOf } from './packs/allow.js';
 
@@ -186,7 +187,11 @@ export function createAppliedConfig(deps: ApplyDeps): FactoryConfig {
     if (loaded.ok) {
       if (!loaded.config.pack || !deps.packSource) return { ok: true, config: loaded.config, pack: null };
       const p = await loadPackOf(loaded.config);
-      return p.ok ? { ok: true, config: loaded.config, pack: p.pack } : { ok: false, problems: [packProblem(p.check)] };
+      // v0.5 §3.1 step 1 (request V5-2): `lane.agentTools` from the loaded pack's Agent, which
+      // `spec.load` never sees. A version without a pack keeps it absent (no `raise` tool).
+      return p.ok
+        ? { ok: true, config: withPackAgentTools(loaded.config, p.pack), pack: p.pack }
+        : { ok: false, problems: [packProblem(p.check)] };
     }
     const onlyPackPolicies = loaded.problems.every((p) => p.rule === PACK_POLICY_UNLOADED_RULE);
     if (!onlyPackPolicies || !deps.packPolicies || !deps.packSource) return { ok: false, problems: loaded.problems };
@@ -206,7 +211,7 @@ export function createAppliedConfig(deps: ApplyDeps): FactoryConfig {
       withPack.config.pack?.commit === preview.config.pack.commit &&
       withPack.config.pack?.contentHash === preview.config.pack.contentHash;
     if (!same) return { ok: false, problems: loaded.problems };
-    return { ok: true, config: withPack.config, pack: p.pack };
+    return { ok: true, config: withPackAgentTools(withPack.config, p.pack), pack: p.pack };
   }
 
   /** Validates files read at `commit` (and its pack) against the stored (write-once) model map. */

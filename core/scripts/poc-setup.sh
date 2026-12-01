@@ -31,7 +31,7 @@
 # pull requests get a review brief at a time (lanes.attended.maxOpenPRs, v0.2 §3.2). It must be 0 to
 # the policy's ceiling (3); 0 means no session pull request gets a review brief. --lane-number sets
 # it without asking. It pins the core pack (packs.core, default https://github.com/<you>/asf-pack-core
-# at v0.3.0; --pack-url, --pack-ref) and allows that URL in the local policy (packs.allow), then
+# at v0.5.0; --pack-url, --pack-ref) and allows that URL in the local policy (packs.allow), then
 # writes .factory/factory.lock with `factory install --update` (your own git; not with --no-github).
 # A .factory/ that already exists is left as it is: change it by a pull request.
 #
@@ -87,7 +87,7 @@ readonly CEILING_MAX_OPEN_PRS=3
 # The same patterns as the spec's packSource and `factory install` (a vX.Y.Z tag).
 readonly PACK_URL_RE='^https://[A-Za-z0-9.-]+(/[A-Za-z0-9._~-]+)+$'
 readonly PACK_REF_RE='^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$'
-readonly DEFAULT_PACK_REF=v0.3.0
+readonly DEFAULT_PACK_REF=v0.5.0
 readonly OFFICIAL_PACK_PREFIX='https://github.com/asf-packs/'
 # The MCP door's authorization server (plan-v0.3 §3.6): GitHub on ring 0. A test issuer may be a
 # loopback http URL (the seams FakeIdp listens on 127.0.0.1).
