@@ -81,7 +81,8 @@
       "id": "V4-4",
       "name": "CLI",
       "wave": "B",
-      "status": "in-progress"
+      "status": "done",
+      "tests": 148
     },
     {
       "id": "V4-5",
