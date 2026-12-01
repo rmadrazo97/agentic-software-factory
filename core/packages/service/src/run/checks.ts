@@ -83,7 +83,8 @@ export async function runStartChecks(
   const config = ctx.factory.current();
   if (!config) return refuse('config-invalid', ['no-applied-config']);
   // v0.7 (3.6 step 3): a queued run on a route the applied model map no longer selects never starts.
-  if (routeChanged(run, config)) return { ...refuse('config-invalid', ['route-changed'], true), cancel: 'route-changed' };
+  if (routeChanged(run, config))
+    return { ...refuse('config-invalid', ['route-changed'], true), cancel: 'route-changed' };
   // Invariant 13: the run reads only its stored, accepted snapshot; nothing else will do.
   const brief = await ctx.store.getBrief(run.briefId);
   if (brief?.status !== 'accepted' || brief.workItemId !== item.id)
@@ -209,7 +210,11 @@ async function keyRouteChecks(
   } catch {
     refusals = [{ rule: 'budget-unavailable' }];
   }
-  if (refusals.length > 0) return refuse('config-invalid', refusals.map((r) => r.rule));
+  if (refusals.length > 0)
+    return refuse(
+      'config-invalid',
+      refusals.map((r) => r.rule),
+    );
   const mode = run.meterMode ?? meterModeFor(ctx.config.deploy, config.models.provider);
   if (mode === 'usage' && (run.budgetUsd ?? runBudgetUsd(config)) === null)
     return refuse('limits-over-ceiling', ['max-budget-missing']);

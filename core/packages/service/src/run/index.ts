@@ -225,6 +225,7 @@ async function expireWaits(ctx: ServiceContext): Promise<void> {
     ctx.log.warn('run.wait_expiry_failed', { error: err instanceof Error ? err.name : 'unknown' });
   }
 }
+
 export {
   endsStepOn,
   mcpDoorOf,

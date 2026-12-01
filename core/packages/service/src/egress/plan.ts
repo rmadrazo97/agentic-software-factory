@@ -155,7 +155,10 @@ export function planEgress(i: KeyEgressPlanRequest): EgressPlan | Refusal[] {
   const model = i.route?.model ?? null;
   if (model) {
     if (host !== 'sandbox' || passThrough.length > 0)
-      refusals.push({ rule: EGRESS_PLAN_RULES.modelWithSeat, message: 'a model rule needs the harness in the microVM' });
+      refusals.push({
+        rule: EGRESS_PLAN_RULES.modelWithSeat,
+        message: 'a model rule needs the harness in the microVM',
+      });
     const problem = modelRuleProblem(model);
     if (problem) refusals.push({ rule: EGRESS_PLAN_RULES.badModelRule, message: `model rule: ${problem}` });
     else if ([...allowHosts, ...mirrors].some((h) => lower(h) === model.host))

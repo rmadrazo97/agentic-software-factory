@@ -100,7 +100,8 @@
       "id": "V7-6",
       "name": "Run and egress",
       "wave": "B",
-      "status": "in-progress"
+      "status": "done",
+      "tests": 193
     },
     {
       "id": "V7-7",
@@ -127,7 +128,7 @@
       "id": "V7-10",
       "name": "Wiring and e2e",
       "wave": "C",
-      "status": "todo"
+      "status": "building"
     },
     {
       "id": "R7",

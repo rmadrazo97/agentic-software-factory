@@ -82,7 +82,7 @@ import {
   stepStartClass,
   watchedMeter,
 } from './key-route.js';
-import { issueLease, LeaseRefused, type LeaseOptions, type StepLease } from './lease.js';
+import { issueLease, type LeaseOptions, LeaseRefused, type StepLease } from './lease.js';
 import { runnerModelId, runTimeoutMs, stepMaxTurns } from './limits.js';
 import type { LiveEntry, LiveSteps } from './live.js';
 import {
@@ -632,7 +632,9 @@ export class Executor implements StepExecutor {
     // v0.7 (inv-62, inv-64, inv-69): the plan carries exactly the route's model rule and the door asked for.
     if (Boolean(planned.model) !== Boolean(route.model) || (planned.model && planned.seat))
       throw refusedAs('proxy-refused', ['bad-model-rule']);
-    if ((planned.mcp ?? null) === null ? mcp !== null : planned.mcp?.port !== mcp?.port || planned.mcp?.path !== mcp?.path)
+    if (
+      (planned.mcp ?? null) === null ? mcp !== null : planned.mcp?.port !== mcp?.port || planned.mcp?.path !== mcp?.path
+    )
       throw refusedAs('proxy-refused', ['bad-mcp-rule']);
     return planned;
   }

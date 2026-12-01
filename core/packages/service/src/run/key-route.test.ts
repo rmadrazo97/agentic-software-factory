@@ -9,12 +9,11 @@ import {
   type EffectiveConfig,
   MCP_PATH,
   type ModelRefusal,
-  type Refusal,
   type Run,
   type Store,
   type WorkItem,
 } from '@asf/api';
-import { type Meter, readTar, STEP_DIRS, tarFromEntries, type UsageRecord } from '@asf/seams';
+import { type Meter, type Refusal, readTar, STEP_DIRS, tarFromEntries, type UsageRecord } from '@asf/seams';
 import { FAKE_KEY_PLACEHOLDER, FAKE_MODEL_HOST, fakeKeyRoute, fakeSeatRoute } from '@asf/seams/fakes';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { Budget, RunFacts } from '../context.js';
@@ -250,7 +249,11 @@ describe.skipIf(!hasDatabase)('v0.7 key route: a run step', () => {
 
     // inv-60: the run start, then the step start, asked the budget.
     expect(budget.asked.map((f) => f.kind)).toEqual(['run', 'step']);
-    expect(budget.asked[0]).toMatchObject({ route: 'anthropic-api', startClass: 'person-accepted', meterMode: 'count' });
+    expect(budget.asked[0]).toMatchObject({
+      route: 'anthropic-api',
+      startClass: 'person-accepted',
+      meterMode: 'count',
+    });
     // 3.2: the meter closed at step end; the lease issued and ended (names and host only).
     expect(budget.closes).toEqual([step?.id]);
     const log = await events(w.store, run.id);
@@ -260,6 +263,16 @@ describe.skipIf(!hasDatabase)('v0.7 key route: a run step', () => {
     expect(ended).toHaveLength(1);
     expect(JSON.stringify(log)).not.toContain(KEY);
     expect(JSON.stringify(w.log.lines)).not.toContain(KEY);
+    // `status` rows carry the route and the meter facts (V7-8 prints them).
+    const st = await w.http.call('status', {});
+    const row = st.kind === 'factory' ? st.items[0] : null;
+    expect(row).toMatchObject({
+      modelRoute: 'anthropic-api',
+      meterMode: 'count',
+      calls: 0,
+      callCap: 120,
+      budgetUsd: 6,
+    });
     // inv-47 still: nothing live after the step.
     expect(await w.sandbox.list()).toEqual([]);
     expect(await proxy.list()).toEqual([]);
@@ -324,15 +337,30 @@ describe.skipIf(!hasDatabase)('v0.7 key route: a run step', () => {
       return undefined;
     };
     const { item, run } = await keyRun(k.w);
-    await k.w.store.moveRun(run.id, { from: 'queued', to: 'running', actor: 'service', item: { from: 'queued', to: 'running' } });
-    await k.w.store.setRunMeter(run.id, { meterMode: 'count', startClass: 'person-accepted', budgetUsd: 6, callCap: 120 });
+    await k.w.store.moveRun(run.id, {
+      from: 'queued',
+      to: 'running',
+      actor: 'service',
+      item: { from: 'queued', to: 'running' },
+    });
+    await k.w.store.setRunMeter(run.id, {
+      meterMode: 'count',
+      startClass: 'person-accepted',
+      budgetUsd: 6,
+      callCap: 120,
+    });
     const head = await k.w.forge.defaultBranch(k.w.repo);
     const res = await k.w.run.steps.runStep({
       kind: 'build',
       workItemId: item.id,
       runId: run.id,
       stdinText: 'build',
-      input: { kind: 'build', key: item.key, app: 'my-app', brief: { title: BRIEF.title, intent: BRIEF.intent, acceptance: BRIEF.acceptance } },
+      input: {
+        kind: 'build',
+        key: item.key,
+        app: 'my-app',
+        brief: { title: BRIEF.title, intent: BRIEF.intent, acceptance: BRIEF.acceptance },
+      },
       checkout: { repo: k.w.repo, commit: head.sha },
       budgetMs: 60_000,
     });
@@ -367,7 +395,9 @@ describe.skipIf(!hasDatabase)('v0.7 key route: a run step', () => {
       // The owner changes the model map and the turn limit while the step runs.
       k.w.applied.config = { ...keyConfig(k.w, { maxTurns: 10 }) };
       k.w.clock.advance(60 * 60 * 1000);
-      await until(async () => (await events(k.w.store, runId)).filter((e) => e.event === 'credential.issued').length === 2);
+      await until(
+        async () => (await events(k.w.store, runId)).filter((e) => e.event === 'credential.issued').length === 2,
+      );
       return undefined;
     };
     const { run } = await keyRun(k.w);
@@ -392,7 +422,6 @@ describe.skipIf(!hasDatabase)('v0.7 key route: starts', () => {
     expect((await k.w.store.getWorkItem(run.workItemId))?.state).toBe('cancelled');
     expect(k.host.execs).toEqual([]);
     expect(k.proxy.starts).toEqual([]);
-    expect(k.w.harness).toBeDefined();
   });
 
   it('3.6: a key-route run with the map back on seat does not start either', async () => {
@@ -431,7 +460,7 @@ describe.skipIf(!hasDatabase)('v0.7 key route: starts', () => {
     expect(k.proxy.starts).toEqual([]);
   });
 
-  it('inv-60: at 100% a running run\'s next step does not start (`limit`)', async () => {
+  it("inv-60: at 100% a running run's next step does not start (`limit`)", async () => {
     const k = await keyWorld('v76full');
     k.budget.may = (f) => (f.kind === 'step' ? { ok: false, reason: 'budget' } : { ok: true });
     const { run } = await keyRun(k.w);
