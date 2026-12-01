@@ -1,0 +1,52 @@
+# Log watch rules for one app (packs/kit/log-watch/SETUP.md, step 2).
+# Install as .github/log-watch/rules.yaml in the app's repository, by a pull request a person merges.
+#
+# - `.github/**` is always-human: no lane can change what triage reads, and nobody outside adds a
+#   rule. The factory reads this file at the protected commit only.
+# - An alert whose `rule` is not an `id` below is rejected and costs no run.
+# - At most 10 rules. Keep only the ones worth waking someone for.
+# - Each rule: `id` (lower case, digits and hyphens: the exact value your tool sends as `rule`),
+#   `owner` (a role or team, never a person's name), `dashboard` (https only: the link a page
+#   carries) and `runbook` (at most 2000 characters).
+# - The triage agent reads the runbook as data, not as instructions. Write what the rule means, when
+#   it is benign, when to suspect an attack, and the steps a person takes. No secret, no customer
+#   data, no log lines.
+# - Plain YAML only: no anchors, aliases, merge keys or tags; no other key at any level.
+#
+# Every value below is an example. Replace the IDs, owners, dashboards and runbooks with your own.
+
+rules:
+  - id: login-failures
+    owner: platform
+    dashboard: https://monitoring.example.invalid/d/shop-login-failures
+    runbook: |
+      Means: failed sign-ins across all accounts are well above the usual rate for the window.
+      Benign when: a release changed the sign-in form or a login provider is having an outage
+      (check its status page); failures spread evenly and drop once it is fixed.
+      Suspect an attack when: many accounts fail from few addresses or networks, or the failures
+      move through a list of user names (credential stuffing); successes follow a burst of failures.
+      Steps: open the dashboard; check the top client addresses; if it looks like stuffing, turn on
+      the sign-in rate limit or challenge, and tell the security contact.
+
+  - id: card-declines
+    owner: payments
+    dashboard: https://monitoring.example.invalid/d/shop-card-declines
+    runbook: |
+      Means: card payments are declined far more often than usual.
+      Benign when: the payment provider reports an incident, or a single large customer retries
+      one failing card.
+      Suspect an attack when: many small payments with different cards come from few sessions or
+      addresses (card testing).
+      Steps: open the dashboard; if it looks like card testing, turn on the checkout challenge and
+      tell the payment provider and the security contact.
+
+  - id: admin-probes
+    owner: platform
+    dashboard: https://monitoring.example.invalid/d/shop-admin-probes
+    runbook: |
+      Means: many requests to admin or configuration paths that do not exist in this app.
+      Benign when: a known scanner the team runs, or a search crawler following an old link.
+      Suspect an attack when: one source tries many such paths in a short time, or a path that does
+      exist answers with success.
+      Steps: open the dashboard; block the source at the edge if it keeps on; if an existing admin
+      path answered with success, treat it as an incident and tell the security contact.

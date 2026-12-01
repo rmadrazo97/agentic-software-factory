@@ -26,6 +26,8 @@ const KIT_FILES = {
   'compliance/sheet.md': '.factory/sheet.md',
   'compliance/dpa-cover-page.md': null,
   'compliance/services-cover-page.md': null,
+  'log-watch/SETUP.md': null,
+  'log-watch/rules.example.yaml': '.github/log-watch/rules.yaml',
 };
 const WORKFLOWS = ['ci/release-mark.yml', 'ci/mirror.yml', 'ci/licence-check.yml'];
 

@@ -11,7 +11,9 @@ import {
   type RunStartFrom,
   type RunState,
   type RunTrigger,
+  PACKAGE_TOKEN_RE,
   SPEND_NOTES,
+  type StartClass,
   StoreConflictError,
   type WaitKind,
 } from '@asf/api';
@@ -28,12 +30,46 @@ async function selectRun(db: Db, where: string, params: readonly unknown[]): Pro
   return rows[0] ? toRun(rows[0]) : null;
 }
 
-/** Inserts a `queued` run. */
+/**
+ * The classes a new run may be inserted with. `alert` stays for v0.7's rows only (`startClassOf` no
+ * longer returns it, and it is claimed as `security`), so an insert naming it is refused.
+ */
+const INSERT_CLASSES: readonly StartClass[] = ['person-accepted', 'background', 'security'];
+
+/**
+ * v0.8 agentic defence (plan-v0.8-security §4, review B4; inv-85): the start class written with the
+ * row, never later. The service derives it (`startClassOf`); the store then applies the fast lane's
+ * floors from facts it holds under the insert, so a call site that missed one cannot demote a
+ * security run: the `alert` trigger, a `private` item (an accepted private raise, or a `MAL-`
+ * finding), and an item an earlier run of which was claimed as `security` or `alert` (its retry)
+ * are all `security`. A floor only raises a class to `security`, which starts past 80% as
+ * `person-accepted` does: it changes no gate, level or tier.
+ */
+async function insertClass(db: Db, n: Omit<NewRun, 'trigger'>, trigger: RunTrigger): Promise<StartClass> {
+  if (!INSERT_CLASSES.includes(n.startClass)) {
+    throw new StoreInputError('run', 'a new run is person-accepted, background or security');
+  }
+  if (n.startClass === 'security' || trigger === 'alert') return 'security';
+  const rows = await db.query<{ private: boolean; earlier: boolean }>(
+    `SELECT w.private, EXISTS (
+       SELECT 1 FROM runs r WHERE r.work_item_id = w.id AND r.start_class IN ('security', 'alert')
+     ) AS earlier
+     FROM work_items w WHERE w.id = $1`,
+    [n.workItemId],
+  );
+  const item = rows[0];
+  return item?.private === true || item?.earlier === true ? 'security' : n.startClass;
+}
+
+/** Inserts a `queued` run, its start class with it (inv-85). */
 export async function insertRun(db: Db, n: Omit<NewRun, 'trigger'>, trigger: RunTrigger): Promise<Run> {
+  if (!isUuid(n.workItemId)) throw new StoreConflictError('not-found', 'work item not found');
+  const startClass = await insertClass(db, n, trigger);
   const rows = await db.query<{ id: string }>(
     `INSERT INTO runs (work_item_id, brief_id, app, lane, agent, trigger, route, spend_note, isolation_delivered,
-       egress_delivered, harness_type, harness_version, model_tier, model_id, factory_commit, app_commit, branch)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17) RETURNING id`,
+       egress_delivered, harness_type, harness_version, model_tier, model_id, factory_commit, app_commit, branch,
+       start_class)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18) RETURNING id`,
     [
       n.workItemId,
       n.briefId,
@@ -53,6 +89,7 @@ export async function insertRun(db: Db, n: Omit<NewRun, 'trigger'>, trigger: Run
       n.factoryCommit,
       n.appCommit,
       n.branch,
+      startClass,
     ],
   );
   const run = await selectRun(db, 'r.id = $1', [rows[0]?.id]);
@@ -162,14 +199,15 @@ export async function listRuns(
 }
 
 /**
- * The queue claim. One statement picks the oldest claimable `queued` row with
+ * The queue claim. One statement picks the first claimable `queued` row with
  * `FOR UPDATE SKIP LOCKED` and stamps the claim; a row another worker is claiming is skipped,
  * and a row it already claimed fails the re-check of the WHERE clause on the new version.
  * v0.7 (3.3): a run in the budget queue (`budget_queued_at` set) is not claimable until the sweep
  * takes it out (`setBudgetHold(held: false)`), so a held run never blocks the runs behind it.
- * Review fix C1 (3.3 "person-accepted items first, by accept time"): a run whose stored class is
- * `person-accepted` (held and resumed, or requeued) is claimed first, by its brief's accept time;
- * every other run by creation. Runs never held have no class yet and keep v0.1's order.
+ * Order (plan-v0.8-security §4; inv-85): the fast lane first, class `security` and v0.7's `alert`
+ * rows, oldest first; then `person-accepted` by its brief's accept time (review fix C1); then every
+ * other run by creation. The class is the one written at insert, never a later one. Nothing is
+ * preempted: a running run keeps running.
  */
 export async function claimNextRun(db: Db, i: { workerId: string; now: Date; leaseMs: number }): Promise<Run | null> {
   if (!WORKER_ID.test(i.workerId)) throw new StoreInputError('worker-id', 'worker id must match [A-Za-z0-9-]{1,64}');
@@ -182,7 +220,8 @@ export async function claimNextRun(db: Db, i: { workerId: string; now: Date; lea
          SELECT r.id FROM runs r LEFT JOIN briefs b ON b.id = r.brief_id
          WHERE r.state = 'queued' AND r.budget_queued_at IS NULL
            AND (r.claimed_by IS NULL OR r.expires_at IS NULL OR r.expires_at <= $2)
-         ORDER BY (r.start_class IS DISTINCT FROM 'person-accepted'),
+         ORDER BY (r.start_class IS NOT NULL AND r.start_class IN ('security', 'alert')) DESC,
+           (r.start_class IS DISTINCT FROM 'person-accepted'),
            CASE WHEN r.start_class = 'person-accepted' THEN b.accepted_at END NULLS LAST,
            r.created_at, r.id
          LIMIT 1
@@ -372,4 +411,86 @@ export async function failRunningRuns(db: Db, actor: Actor): Promise<Run[]> {
     );
   }
   return moved;
+}
+
+// ---- v0.8 agentic defence: the cooldown exception (plan-v0.8-security §4, VS-3; inv-86) ----
+
+/**
+ * Writes the one version a run's sandbox package-manager files except from the release age
+ * (`runs.cooldown_version`), before any file naming it is written. Set once: the same version again
+ * is a no-op, another is refused (the trigger `runs_cooldown_once` holds it too). Refused unless the
+ * run is a live (`queued` or `running`) `maintenance` run of trigger `security-update` whose item is
+ * not `private`: a `MAL-` finding's item is private, and it never gets an exception (decision 76).
+ * The first write logs `cooldown.excepted {runs}`, the app's excepted runs that UTC day. The
+ * auto-merge blocker `cooldown-exception` follows from the column (`gates/automerge.ts`).
+ */
+export async function setCooldownVersion(
+  db: Db,
+  i: { runId: string; version: string; actor: Actor },
+): Promise<{ written: boolean; runs: number }> {
+  if (typeof i.version !== 'string' || !PACKAGE_TOKEN_RE.test(i.version)) {
+    throw new StoreInputError('run', 'the excepted version is a package version token');
+  }
+  if (!isUuid(i.runId)) throw new StoreConflictError('not-found', 'run not found');
+  return db.atomic(async (t) => {
+    const rows = await t.query<{
+      state: RunState;
+      trigger: string;
+      lane: string;
+      app: string;
+      work_item_id: string;
+      cooldown_version: string | null;
+      private: boolean;
+    }>(
+      `SELECT r.state, r.trigger, r.lane, r.app, r.work_item_id, r.cooldown_version, w.private
+       FROM runs r JOIN work_items w ON w.id = r.work_item_id WHERE r.id = $1 FOR UPDATE OF r`,
+      [i.runId],
+    );
+    const run = rows[0];
+    if (!run) throw new StoreConflictError('not-found', 'run not found');
+    const excepted = async () =>
+      (
+        await t.query<{ n: number }>(
+          `SELECT count(*)::int AS n FROM run_log l JOIN runs r ON r.id = l.run_id
+           WHERE l.event = 'cooldown.excepted' AND r.app = $1
+             AND l.at >= date_trunc('day', now() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC'`,
+          [run.app],
+        )
+      )[0]?.n ?? 0;
+    if (run.cooldown_version !== null) {
+      if (run.cooldown_version !== i.version) {
+        throw new StoreConflictError('state', "the run's excepted version is already set");
+      }
+      return { written: false, runs: await excepted() };
+    }
+    if (run.trigger !== 'security-update' || run.lane !== 'maintenance') {
+      throw new StoreConflictError('state', 'only an sre run of a security-update item takes a cooldown exception');
+    }
+    if (run.private) throw new StoreConflictError('state', 'a private (malicious-package) item takes no exception');
+    if (run.state !== 'queued' && run.state !== 'running') {
+      throw new StoreConflictError('state', `run is ${run.state}, cannot take a cooldown exception`);
+    }
+    await t.query('UPDATE runs SET cooldown_version = $2 WHERE id = $1', [i.runId, i.version]);
+    const runs = (await excepted()) + 1;
+    await appendLog(t, {
+      event: 'cooldown.excepted',
+      data: { runs },
+      workItemId: run.work_item_id,
+      runId: i.runId,
+      stepId: null,
+      decision: 'ok',
+      reason: null,
+      actor: i.actor,
+    });
+    return { written: true, runs };
+  });
+}
+
+/** The run's excepted version (`runs.cooldown_version`); null: none written, or no such run. */
+export async function cooldownVersionOf(db: Db, runId: string): Promise<string | null> {
+  if (!isUuid(runId)) return null;
+  const rows = await db.query<{ cooldown_version: string | null }>('SELECT cooldown_version FROM runs WHERE id = $1', [
+    runId,
+  ]);
+  return rows[0]?.cooldown_version ?? null;
 }

@@ -2,7 +2,7 @@
 // own layout (`packs/core/src/layout.ts`, V3-4), which spec cannot import: the pack is fetched
 // data, never code. A test loads the `packs/core` folder with `loadPack` so the two cannot drift
 // silently.
-import type { V08StepKind } from '@asf/api';
+import type { OptionalKitStepKind, StepKind, V08StepKind } from '@asf/api';
 import { PACK_ONBOARD_SCRIPTS_DIR, PACK_TRIAGE_STDIN_FILE } from '@asf/api';
 
 export const PACK_MANIFEST_FILE = 'pack.yaml';
@@ -32,20 +32,34 @@ export const PACK_KIT_FILES = {
   onboard: 'kit/onboard.md',
 } as const;
 export type PackKitPart = keyof typeof PACK_KIT_FILES;
+/**
+ * v0.8 agentic defence (VS-2): kit parts a pack may ship, one per `OptionalKitStepKind`. Read when
+ * present, with that kind's stdin sentence; absent, the kind has no kit text (its launch is refused)
+ * and the pack still loads, so a lock pinning an older core tag stays valid.
+ */
+export const PACK_OPTIONAL_KIT_FILES = { scan: 'kit/scan.md' } as const satisfies Record<OptionalKitStepKind, string>;
+export type PackOptionalKitPart = keyof typeof PACK_OPTIONAL_KIT_FILES;
 export const PACK_STDIN_FILE = 'kit/stdin.yaml';
 /** The step kinds with a fixed stdin sentence; triage's stdin is the template file. */
 export const PACK_STDIN_KINDS = ['build', 'fix', 'verify', 'spec', 'onboard'] as const satisfies readonly V08StepKind[];
+/** v0.8 agentic defence: stdin sentences a pack ships exactly when it ships the kind's kit part. */
+export const PACK_OPTIONAL_STDIN_KINDS = ['scan'] as const satisfies readonly OptionalKitStepKind[];
 export { PACK_ONBOARD_SCRIPTS_DIR, PACK_TRIAGE_STDIN_FILE };
 
 /** What each step's system-prompt text is made of, in order (`card` and `skill:*` are bodies). */
-export type PackKitSource = PackKitPart | 'card' | `skill:${PackSkillName}`;
-export const PACK_KIT_COMPOSITION: Readonly<Record<V08StepKind, readonly PackKitSource[]>> = {
+export type PackKitSource = PackKitPart | PackOptionalKitPart | 'card' | `skill:${PackSkillName}`;
+/**
+ * v0.8 agentic defence: keyed by every step kind. `scan` is its read-only rules alone (not `run`,
+ * which allows installing dependencies): the lane's add-on agent card and skill follow at launch.
+ */
+export const PACK_KIT_COMPOSITION: Readonly<Record<StepKind, readonly PackKitSource[]>> = {
   triage: ['triage', 'skill:triage'],
   build: ['run', 'change', 'card'],
   fix: ['run', 'change', 'fix', 'card'],
   verify: ['run', 'skill:verify'],
   spec: ['run', 'spec', 'skill:interview', 'skill:spec'],
   onboard: ['run', 'onboard', 'skill:onboard'],
+  scan: ['scan'],
 };
 export const PACK_SESSION_COMPOSITION: readonly PackKitSource[] = ['session'];
 

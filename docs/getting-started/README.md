@@ -33,6 +33,7 @@ Every run happens inside one Lima VM that holds only your `claude` login and the
 | 03 | [Start a new project](03-start-new-project.md) | An empty repo scaffolded, onboarded and ready for its first spec | An hour or two, mostly scaffolding |
 | 04 | [Your first request](04-first-request.md) | One change merged through the factory; one session of your own | 15 minutes of your time, plus the run |
 | 05 | [Daily use](05-daily-use.md) | The daily commands: status, needs-you, digest, kill and resume | Reference |
+| 06 | [Security](06-security.md) | What protects you locally; the fast lane, dependency watch and log watch, and how to switch each on (v0.8) | Reference |
 | | [Troubleshooting](troubleshooting.md) | Common failures and their fixes | Reference |
 
 Do 01 first. Then 04 on your control repo is the quickest proof that it works. Do 02 or 03 when you add more repos.

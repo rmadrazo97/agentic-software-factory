@@ -149,7 +149,14 @@ const SkillFrontmatterSchema = z
   .strict();
 
 const StdinSchema = z
-  .object({ build: z.string(), fix: z.string(), verify: z.string(), spec: z.string(), onboard: z.string() })
+  .object({
+    build: z.string(),
+    fix: z.string(),
+    verify: z.string(),
+    spec: z.string(),
+    onboard: z.string(),
+    scan: z.string(),
+  })
   .strict();
 const PackageSchema = z.object({ version: z.string().regex(/^\d+\.\d+\.\d+$/) });
 

@@ -10,10 +10,21 @@
 // v0.8 (plan-v0.8 3.6): `agents/sre.md`, when shipped, is read the same way into
 // `CorePack.agents.sre` (`core:sre`): its card checked like the implementer's, its tools held to the
 // same narrowing.
+// v0.8 agentic defence (VS-2): `kit/scan.md` and the `scan` stdin sentence are read when shipped,
+// both or neither; a pack without them loads as before and its `kitText` has no `scan`.
 //
 // Any problem refuses the whole pack (the caller keeps the last valid version: `PackRefused
 // ('invalid')`). The tree hash is the caller's check (`treeHash` over `git ls-tree` entries).
-import type { CorePack, LockedPack, PackFile, PackOrigin, PolicySpec, SpecProblem, V08StepKind } from '@asf/api';
+import type {
+  CorePack,
+  LockedPack,
+  OptionalKitStepKind,
+  PackFile,
+  PackOrigin,
+  PolicySpec,
+  SpecProblem,
+  StepKind,
+} from '@asf/api';
 import { findHiddenText, formatSpecProblem, TRIAGE_STDIN_PLACEHOLDER } from '@asf/api';
 import { policySpecOf } from '../combine.js';
 import type { Agent } from '../generated/agent.js';
@@ -31,7 +42,9 @@ import {
   PACK_KIT_FILES,
   PACK_MANIFEST_FILE,
   PACK_ONBOARD_SCRIPTS_DIR,
+  PACK_OPTIONAL_KIT_FILES,
   PACK_OPTIONAL_SKILLS,
+  PACK_OPTIONAL_STDIN_KINDS,
   PACK_SCRIPT_MAX_BYTES,
   PACK_SCRIPTS_MAX,
   PACK_SESSION_COMPOSITION,
@@ -45,6 +58,7 @@ import {
   PACK_TRIAGE_STDIN_FILE,
   type PackKitPart,
   type PackKitSource,
+  type PackOptionalKitPart,
   type PackOptionalSkillName,
   type PackSkillName,
   packSkillFile,
@@ -169,19 +183,25 @@ function readSkill(r: Reader, name: PackSkillName | PackOptionalSkillName): stri
   return body;
 }
 
-function readKit(r: Reader): Record<PackKitPart, string> | null {
-  const out: Partial<Record<PackKitPart, string>> = {};
-  for (const [part, file] of Object.entries(PACK_KIT_FILES) as [PackKitPart, string][]) {
+type Kit = Record<PackKitPart, string> & Partial<Record<PackOptionalKitPart, string>>;
+
+function readKit(r: Reader, present: ReadonlyMap<string, Buffer>): Kit | null {
+  const out: Partial<Record<PackKitPart | PackOptionalKitPart, string>> = {};
+  const optional = (Object.entries(PACK_OPTIONAL_KIT_FILES) as [PackOptionalKitPart, string][]).filter(([, f]) =>
+    present.has(f),
+  );
+  const parts = [...(Object.entries(PACK_KIT_FILES) as [PackKitPart, string][]), ...optional];
+  for (const [part, file] of parts) {
     const text = r.text(file, PACK_TEXT_MAX_BYTES);
     if (text === null) continue;
     const body = trimBlankLines(text);
     if (body === '') r.add('pack.empty', file, null, 'the kit text is empty', 'Write it.');
     else out[part] = body;
   }
-  return Object.keys(out).length === Object.keys(PACK_KIT_FILES).length ? (out as Record<PackKitPart, string>) : null;
+  return Object.keys(out).length === parts.length ? (out as Kit) : null;
 }
 
-type Stdin = Record<(typeof PACK_STDIN_KINDS)[number], string>;
+type Stdin = Record<(typeof PACK_STDIN_KINDS)[number], string> & Partial<Record<OptionalKitStepKind, string>>;
 
 function readStdin(r: Reader): Stdin | null {
   const file = PACK_STDIN_FILE;
@@ -193,11 +213,18 @@ function readStdin(r: Reader): Stdin | null {
     return null;
   }
   const v = parsed.parsed.value;
-  if (!isRecord(v) || Object.keys(v).sort().join(',') !== [...PACK_STDIN_KINDS].sort().join(',')) {
-    r.add('pack.stdin', file, 1, `the file must map exactly ${PACK_STDIN_KINDS.join(', ')}`, 'Fix the keys.');
+  const optional = isRecord(v) ? PACK_OPTIONAL_STDIN_KINDS.filter((k) => Object.hasOwn(v, k)) : [];
+  if (!isRecord(v) || Object.keys(v).sort().join(',') !== [...PACK_STDIN_KINDS, ...optional].sort().join(',')) {
+    r.add(
+      'pack.stdin',
+      file,
+      1,
+      `the file must map exactly ${PACK_STDIN_KINDS.join(', ')} (and ${PACK_OPTIONAL_STDIN_KINDS.join(', ')} with its kit text)`,
+      'Fix the keys.',
+    );
     return null;
   }
-  for (const kind of PACK_STDIN_KINDS) {
+  for (const kind of [...PACK_STDIN_KINDS, ...optional]) {
     const s = v[kind];
     const line = parsed.parsed.locate([kind]);
     if (typeof s !== 'string' || s.trim() === '' || s.includes('\n') || s.length > PACK_STDIN_SENTENCE_MAX) {
@@ -355,8 +382,17 @@ export function loadPack(i: LoadPackInput): PackLoadResult {
       readSkill(r, n),
     ]),
   );
-  const kit = readKit(r);
+  const kit = readKit(r, present);
   const stdin = readStdin(r);
+  // v0.8 agentic defence: an optional kind's kit text and stdin sentence come together.
+  if (kit !== null && stdin !== null) {
+    for (const kind of PACK_OPTIONAL_STDIN_KINDS) {
+      if ((kit[kind] === undefined) !== (stdin[kind] === undefined)) {
+        const [file, what] = kit[kind] === undefined ? [PACK_OPTIONAL_KIT_FILES[kind], 'kit text'] : [PACK_STDIN_FILE, 'stdin sentence'];
+        r.add('pack.missing-file', file, null, `the ${kind} step has no ${what}`, 'Ship both or neither.');
+      }
+    }
+  }
   const triagePrefix = readTriageStdin(r);
   const scripts = readScripts(r, [...present.keys()]);
 
@@ -380,15 +416,22 @@ export function loadPack(i: LoadPackInput): PackLoadResult {
     return { ok: false, problems: tidy(r.problems) };
   }
   const body = (n: PackSkillName) => skills[n] as string;
-  const part = (s: PackKitSource): string => {
+  const part = (s: PackKitSource): string | undefined => {
     if (s === 'card') return card as string;
     if (s.startsWith('skill:')) return body(s.slice('skill:'.length) as PackSkillName);
-    return kit[s as PackKitPart];
+    return kit[s as PackKitPart | PackOptionalKitPart];
   };
-  const compose = (parts: readonly PackKitSource[]) => `${parts.map(part).join('\n\n')}\n`;
+  const compose = (parts: readonly PackKitSource[]): string | null => {
+    const texts = parts.map(part);
+    return texts.every((t) => t !== undefined) ? `${texts.join('\n\n')}\n` : null;
+  };
+  // A kind whose optional part the pack does not ship has no kit text (its launch is refused).
   const kitText = Object.fromEntries(
-    (Object.keys(PACK_KIT_COMPOSITION) as V08StepKind[]).map((k) => [k, compose(PACK_KIT_COMPOSITION[k])]),
-  ) as Record<V08StepKind, string>;
+    (Object.keys(PACK_KIT_COMPOSITION) as StepKind[]).flatMap((k) => {
+      const t = compose(PACK_KIT_COMPOSITION[k]);
+      return t === null ? [] : [[k, t]];
+    }),
+  ) as CorePack['kitText'];
   const skill = (n: PackSkillName) => Object.freeze({ name: `core:${n}`, body: `${body(n)}\n` });
   const raise = optional.get('raise');
 
@@ -428,7 +471,7 @@ export function loadPack(i: LoadPackInput): PackLoadResult {
     stdin: Object.freeze({ ...stdin }),
     // Concatenation only: the request is never a pattern or a replacement string.
     triageStdin: (maskedRequest: string): string => triagePrefix + maskedRequest,
-    sessionKitText: compose(PACK_SESSION_COMPOSITION),
+    sessionKitText: compose(PACK_SESSION_COMPOSITION) as string,
     onboardScripts: Object.freeze(scripts),
     source: ((o) => (o ? Object.freeze(o) : null))(originOf(i)),
     // `CorePack.policies` (request V3-2): set only when the pack ships one, so a pack without

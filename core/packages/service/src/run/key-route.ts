@@ -10,6 +10,7 @@ import {
   type ModelRouteName,
   routeOf,
   type SpendNote,
+  type SreWakeup,
   type StartClass,
   toMicros,
   type WorkItem,
@@ -81,7 +82,9 @@ export function runCallCap(config: EffectiveConfig): number {
 /**
  * A run's start class (3.3, ours), derived by the service from its accepted brief: a level-holder
  * (the owner, v0.7) accepted it → `person-accepted`; anything else → `background`. A run's row,
- * once fixed (`setRunMeter`, `setBudgetHold`), keeps its class.
+ * once fixed (`setRunMeter`, `setBudgetHold`), keeps its class. v0.8 agentic defence: every run is
+ * inserted with its class (inv-85), so the stored one is returned; the derivation is for rows from
+ * before that only.
  */
 export function runStartClass(
   run: { trigger: string; startClass?: StartClass | null },
@@ -91,6 +94,33 @@ export function runStartClass(
   if (run.startClass) return run.startClass;
   const accepted = brief?.status === 'accepted' && brief.acceptedBy === ownerId;
   return startClassOf({ kind: 'run', trigger: run.trigger, acceptedByLevelHolder: accepted });
+}
+
+/**
+ * v0.8 agentic defence (plan-v0.8-security §4, call 4; inv-85): whether an `sre` wake-up's item takes
+ * the fast lane: a `security-update` of severity `critical` or `high`, or a malicious-package (`MAL-`)
+ * record. `medium`, `low` and `unknown` queue in normal order. Read from the parsed fixed fields only.
+ */
+export function fastLaneWakeup(w: Pick<SreWakeup, 'kind'> & { severity?: string; malicious?: boolean }): boolean {
+  if (w.kind !== 'security-update') return false;
+  return w.malicious === true || w.severity === 'critical' || w.severity === 'high';
+}
+
+/**
+ * The class an event run is inserted with (`acceptEventBrief`; nobody accepts it): `security` for a
+ * fast-lane wake-up, else `background`. The store also raises a `private` item's run (a `MAL-`
+ * finding) to `security` whatever is passed, so a missed call here cannot demote it.
+ */
+export function eventRunStartClass(w: Pick<SreWakeup, 'kind'> & { severity?: string; malicious?: boolean }): StartClass {
+  return startClassOf({ kind: 'run', trigger: w.kind, acceptedByLevelHolder: false, securityItem: fastLaneWakeup(w) });
+}
+
+/**
+ * The class a person-accepted run (accept, retry) is inserted with: `security` for an accepted
+ * `private` item, else `person-accepted`. The store applies the same floor at insert (inv-85).
+ */
+export function acceptedRunStartClass(trigger: 'request' | 'retry', item: { private?: boolean }): StartClass {
+  return startClassOf({ kind: 'run', trigger, acceptedByLevelHolder: true, securityItem: item.private === true });
 }
 
 /**

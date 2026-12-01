@@ -6,3 +6,4 @@ fix: Call get_step_input to read the brief, the failed checks and any review tex
 verify: Call get_step_input to read the brief, the diff and the checks, review the change in this checkout against the brief, and return your review brief.
 spec: Call get_step_input to read the accepted brief and any answers, then either return your questions or write the spec in this checkout, and return your result.
 onboard: Call get_step_input to read the app and the scripts folder, run the onboarding scripts, write the app's AGENTS.md in this checkout, and return your onboarding report.
+scan: Call get_step_input to read the alert's fixed fields, read what your skill names in this checkout without changing it, raise at most once, and return your verdict.

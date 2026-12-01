@@ -5,7 +5,13 @@
 // none of it ever holds request, brief or repo text.
 import { z } from 'zod';
 import type { PolicySpec } from './policy.js';
-import type { V08StepKind } from './steps.js';
+import type { StepKind, V08StepKind } from './steps.js';
+
+/**
+ * v0.8 agentic defence (VS-2): the step kinds whose kit text and stdin sentence a pinned core pack
+ * may lack (`scan`). A pack that ships one ships both; a pack that ships neither still loads.
+ */
+export type OptionalKitStepKind = Exclude<StepKind, V08StepKind>;
 
 export interface PackAgent {
   /** `core:implementer`. */
@@ -66,12 +72,20 @@ export interface CorePack {
    * written to the `--append-system-prompt-file`. Build and fix carry the role card plus the kit
    * rules (the brief arrives only from `get_step_input`); triage and verify carry their skill;
    * (v0.3) spec carries `interview` and `spec`, onboard carries `onboard`.
-   * v0.8 agentic defence: keyed by the v0.8 kinds; `scan` has no core kit text until VS-2's
-   * `packs/core/kit/scan.md` lands, so a launch of it is refused until then (fail closed).
+   * v0.8 agentic defence (VS-2): every v0.8 kind is required; `scan` (`OptionalKitStepKind`) is
+   * set only when the pinned pack ships `kit/scan.md` and its stdin sentence, so a lock pinning an
+   * older core tag still loads. Absent, a launch of that kind is refused (fail closed). The core
+   * text of `scan` is the read-only rules only: the lane's add-on agent card and skill are appended
+   * at launch (`@asf/spec` `addOnKitText`).
    */
-  readonly kitText: Readonly<Record<V08StepKind, string>>;
-  /** The fixed stdin sentence per step kind (triage's stdin is `triageStdin(maskedRequest)`). */
-  readonly stdin: Readonly<Record<Exclude<V08StepKind, 'triage'>, string>>;
+  readonly kitText: Readonly<Record<V08StepKind, string> & Partial<Record<OptionalKitStepKind, string>>>;
+  /**
+   * The fixed stdin sentence per step kind (triage's stdin is `triageStdin(maskedRequest)`).
+   * v0.8 agentic defence: `scan`'s is set exactly when its kit text is.
+   */
+  readonly stdin: Readonly<
+    Record<Exclude<V08StepKind, 'triage'>, string> & Partial<Record<OptionalKitStepKind, string>>
+  >;
   /**
    * Frames the masked request text as data for triage's stdin. Must return text that contains
    * the request verbatim and nothing derived from it. v0.3: `loadPack` builds it from the text

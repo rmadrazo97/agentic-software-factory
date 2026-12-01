@@ -10,6 +10,7 @@ import {
   PACK_ONBOARD_SCRIPTS_DIR,
   PACK_TRIAGE_STDIN_FILE,
   RAISE_TOOL,
+  type StepKind,
   STEP_WRITE_SCOPE,
   TRIAGE_STDIN_PLACEHOLDER,
   type V08StepKind,
@@ -73,11 +74,19 @@ export const KIT_FILES = {
   session: 'kit/session.md',
   spec: 'kit/spec.md',
   onboard: 'kit/onboard.md',
+  /**
+   * v0.8 agentic defence (VS-2): the read-only rules of a `scan` step (an `alert` run). Optional for
+   * the service's `loadPack` (an older pinned tag has none); this pack ships it.
+   */
+  scan: 'kit/scan.md',
 } as const;
 export type KitPart = keyof typeof KIT_FILES;
 export const STDIN_FILE = 'kit/stdin.yaml';
 /** The step kinds with a fixed stdin sentence (triage's stdin is `TRIAGE_STDIN_FILE`). */
-export const STDIN_KINDS = ['build', 'fix', 'verify', 'spec', 'onboard'] as const satisfies readonly V08StepKind[];
+export const STDIN_KINDS = ['build', 'fix', 'verify', 'spec', 'onboard', 'scan'] as const satisfies readonly Exclude<
+  StepKind,
+  'triage'
+>[];
 /**
  * Triage's stdin template (v0.3 §3.5): fixed text, then the marker line, then a last line that is
  * exactly `TRIAGE_STDIN_PLACEHOLDER`, with no newline after it. The masked request replaces the
@@ -90,18 +99,23 @@ export const TRIAGE_REQUEST_MARKER = '----- REQUEST -----';
 
 /** What each step's system-prompt text is made of, in order. `card` and `skill:*` are bodies. */
 export type KitSource = KitPart | 'card' | `skill:${SkillName}`;
-export const KIT_COMPOSITION: Readonly<Record<V08StepKind, readonly KitSource[]>> = {
+/**
+ * v0.8 agentic defence: keyed by every step kind. `scan` is its read-only rules alone (not `run`,
+ * which allows installs); the lane's add-on agent card and skill are appended at launch.
+ */
+export const KIT_COMPOSITION: Readonly<Record<StepKind, readonly KitSource[]>> = {
   triage: ['triage', 'skill:triage'],
   build: ['run', 'change', 'card'],
   fix: ['run', 'change', 'fix', 'card'],
   verify: ['run', 'skill:verify'],
   spec: ['run', 'spec', 'skill:interview', 'skill:spec'],
   onboard: ['run', 'onboard', 'skill:onboard'],
+  scan: ['scan'],
 };
 export const SESSION_COMPOSITION: readonly KitSource[] = ['session'];
 
 /** Kit parts that must tell the agent to read its input from `get_step_input`. */
-export const KIT_PARTS_NAMING_TOOL: readonly KitPart[] = ['run', 'session'];
+export const KIT_PARTS_NAMING_TOOL: readonly KitPart[] = ['run', 'session', 'scan'];
 /** Kit parts that must list the forbidden paths (§7 step 4) a change may not touch. */
 export const KIT_PARTS_LISTING_FORBIDDEN: readonly KitPart[] = ['change'];
 /**

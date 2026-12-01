@@ -40,6 +40,11 @@ Every change passes the fixed checks. A person approves changes on these tiers: 
 - Egress: `<none | package-mirrors | open, from the deployment's Policy>`.
 - Credentials stay outside the sandbox; a run gets only the credential names listed for its app: `<names, or "none">`.
 
+## Security watches
+
+- **Dependency watch:** `<"On for <apps>" | "Off">`. Once a day the factory service (never a sandbox or a model) sends **OSV** (`api.osv.dev`, Google's public open-source vulnerability database; no account and no contract; its terms read on `<date>`) the ecosystem, name and version of each dependency from a public registry, from the host's own address. Nothing else is sent: no code, file, path, repository or client name. Packages from a private registry and names starting with `<depWatch.privatePrefixes, or "none">` are never sent. `factory explain` names it under the Policy's `dataBoundaries`. `depWatch.osv: false` stops it; the forge's own alerts remain.
+- **Log watch:** `<"Off" | per app: the client's monitoring tool and its region>`. The client's own tool sends six fixed fields (app, rule, severity, count, window, alert ID) to the client's install; no log line, link or customer data. The triage run gets no credential and reaches only the model. A suspected attack is a private item; our destination gets only a page kind and a count.
+
 ## Browser scripts
 
 `<"Not applicable: no app loads third-party scripts", or per app:>` CSP state `<enforcing | report-only | none>`; script monitor `<installed | not installed>`, interval `<interval>`; who answers its page and checks it still runs: `<person>`. For pages that take cards: supports the script inventory of PCI DSS 6.4.3; does not by itself meet 6.4.3 or 11.6.1.
